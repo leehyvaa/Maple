@@ -1,7 +1,13 @@
-commandId,keyword,execSpace,argumentSchema,description,enabled
-HELP,help,CLIENT,NONE,사용 가능한 명령을 표시합니다.,true
-EVENTS,events,CLIENT,NONE,현재 공개 이벤트를 표시합니다.,true
-NOTICE,notice,SERVER,STRING,운영 공지를 즉시 발행합니다.,true
-FLAG,flag,SERVER,STRING_STRING,허용된 운영 플래그를 변경합니다.,true
-MAIL_GLOBAL,mailglobal,SERVER,STRING_STRING,전역 우편 캠페인을 등록합니다.,true
-MAIL_REVOKE,mailrevoke,SERVER,STRING,전역 우편 캠페인을 회수합니다.,true
+commandId,keyword,aliases,execSpace,argumentSchema,description,requiredCapability,isMutation,isPublishedBuildAllowed,redactionPolicy,handlerId,helpLocaleKey,minArgs,maxArgs,enabled
+HELP,help,?,CLIENT,NONE,사용 가능한 명령을 표시합니다.,OPERATOR_READ,false,true,COMMAND_ONLY,CLIENT_HELP,command.help.help,0,0,true
+EVENTS,events,liveops.events,CLIENT,NONE,현재 공개 이벤트를 표시합니다.,OPERATOR_READ,false,true,COMMAND_ONLY,CLIENT_EVENTS,command.help.events,0,0,true
+NOTICE,notice,announce,SERVER,STRING,운영 공지를 즉시 발행합니다.,LIVEOPS_MESSAGE_WRITE,true,true,COMMAND_ONLY,NOTICE,command.help.notice,1,1,true
+FLAG,flag,liveops.flag,SERVER,STRING_STRING,허용된 운영 플래그를 변경합니다.,LIVEOPS_FLAG_WRITE,true,true,TARGET_ONLY,FLAG_SET,command.help.flag,2,2,true
+MAIL_GLOBAL,mailglobal,mail.global,SERVER,STRING_STRING,전역 우편 캠페인을 등록합니다.,GLOBAL_MAIL_WRITE,true,true,TARGET_ONLY,MAIL_GLOBAL,command.help.mailglobal,2,2,true
+MAIL_REVOKE,mailrevoke,mail.revoke,SERVER,STRING,전역 우편 캠페인을 회수합니다.,GLOBAL_MAIL_WRITE,true,true,TARGET_ONLY,MAIL_REVOKE,command.help.mailrevoke,1,1,true
+MAIL_USER,mailuser,mail.user,SERVER,STRING_STRING_STRING,개인 우편을 오프라인 큐에 등록합니다.,GENERAL_MAIL_WRITE,true,true,TARGET_ONLY,MAIL_USER,command.help.mailuser,3,3,true
+RELOAD_P2,reloadp2,catalog.reload,SERVER,NONE,2순위 카탈로그 revision을 다시 불러옵니다.,PRIORITY2_ADMIN,true,false,COMMAND_ONLY,RELOAD_P2,command.help.reloadp2,0,0,true
+EVENT_UPSERT,eventupsert,liveops.event.upsert,SERVER,STRING_STRING,이벤트 UTC schedule을 CAS revision으로 저장합니다.,LIVEOPS_EVENT_WRITE,true,true,TARGET_ONLY,EVENT_UPSERT,command.help.eventupsert,2,2,true
+EVENT_DELETE,eventdelete,liveops.event.delete,SERVER,STRING,이벤트 schedule을 비활성화합니다.,LIVEOPS_EVENT_WRITE,true,true,TARGET_ONLY,EVENT_DELETE,command.help.eventdelete,1,1,true
+MESSAGE_UPSERT,messageupsert,liveops.message.upsert,SERVER,STRING_STRING,예약 공지를 CAS revision으로 저장합니다.,LIVEOPS_MESSAGE_WRITE,true,true,TARGET_ONLY,MESSAGE_UPSERT,command.help.messageupsert,2,2,true
+MESSAGE_DELETE,messagedelete,liveops.message.delete,SERVER,STRING,예약 공지를 삭제합니다.,LIVEOPS_MESSAGE_WRITE,true,true,TARGET_ONLY,MESSAGE_DELETE,command.help.messagedelete,1,1,true

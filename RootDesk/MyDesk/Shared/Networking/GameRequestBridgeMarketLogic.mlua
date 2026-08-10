@@ -48,7 +48,14 @@ script GameRequestBridgeMarketLogic extends Logic
 	method void RequestGetMarketMailbox(GameRequestBridgeComponent s, string requestId)
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetMarketMailbox", userId, requestId, function()
-			return _TransferMarketApplicationLogic:QueryMailbox(s.Entity)
+			local result = _TransferMarketApplicationLogic:QueryMailbox(s.Entity)
+			if result.ok and result.payloadJson ~= nil and result.payloadJson ~= "" then
+				local payload = _HttpService:JSONDecode(result.payloadJson)
+				payload.source = "MARKET"
+				payload.requestId = requestId
+				result.payloadJson = _HttpService:JSONEncode(payload)
+			end
+			return result
 		end)
 	end
 

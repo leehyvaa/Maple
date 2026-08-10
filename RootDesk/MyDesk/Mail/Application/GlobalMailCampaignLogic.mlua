@@ -5,53 +5,122 @@ script GlobalMailCampaignLogic extends Logic
 	property string StorageKey = "campaigns"
 
 	@ExecSpace("ServerOnly")
-	method table LoadCampaigns()
+	method table LoadCampaignState()
 		-- Loads the bounded global-mail campaign registry through the project storage adapter.
 		local loaded = _Priority2SharedStorageLogic:Get(self.StorageName, self.StorageKey)
-		if not loaded.ok or loaded.value == "" then return { schemaVersion = 1, campaigns = {} } end
-		local decoded = _HttpService:JSONDecode(loaded.value)
-		return decoded ~= nil and decoded.schemaVersion == 1 and decoded or { schemaVersion = 1, campaigns = {} }
+		if not loaded.ok then return { ok = false, code = loaded.code, raw = "", data = nil } end
+		if loaded.value == "" then return { ok = true, code = "OK", raw = "", data = { schemaVersion = 1, revision = 0, campaigns = {} } } end
+		local ok, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not ok or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.campaigns) ~= "table" then
+			_Priority2SharedStorageLogic:RecordCorrupt(self.StorageName, self.StorageKey, loaded.value, "MAIL_CAMPAIGN_SCHEMA_INVALID")
+			return { ok = false, code = "MAIL_CAMPAIGN_SCHEMA_INVALID", raw = loaded.value, data = nil }
+		end
+		decoded.revision = decoded.revision or 0
+		return { ok = true, code = "OK", raw = loaded.value, data = decoded }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadCampaigns()
+		local state = self:LoadCampaignState()
+		return state.ok and state.data or { schemaVersion = 1, revision = 0, campaigns = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveOnlineMail(Entity owner, string reason, integer revision)
+		local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+		if manager == nil or not manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.GeneralMailKey }, reason) then return false end
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge ~= nil then bridge:NotifyGeneralMailChanged(reason, revision) end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReconcileCampaigns(Entity owner, table data)
+		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+		if component == nil then return end
+		for _, campaign in ipairs(data.campaigns or {}) do
+			if not campaign.revoked then _GeneralMailLogic:DeliverTemplate(owner, campaign.templateId, "campaign:" .. campaign.campaignId) end
+		end
+		local mailbox = component:GetData()
+		local changed = false
+		for mailId, mail in pairs(mailbox.mails or {}) do
+			if mailId ~= "schemaVersion" then
+				for _, campaign in ipairs(data.campaigns or {}) do
+					if campaign.revoked and mail.mailId == "mail:campaign:" .. campaign.campaignId and not mail.claimed and not mail.revoked then
+						mail.revoked = true
+						changed = true
+					end
+				end
+			end
+		end
+		if changed then component:Store(mailbox) end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Register(string templateId, string campaignId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Registers one reconnect-safe global mail campaign idempotently.
-		if _Priority2CatalogLogic.MailTemplates[templateId] == nil or campaignId == "" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
-		local data = self:LoadCampaigns()
-		for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then return { ok = true, code = "ALREADY_REGISTERED" } end end
-		if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
-		table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
-		return _Priority2SharedStorageLogic:Set(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
+		if not _Priority2MailCatalogLogic:EnsureLoaded() or _Priority2MailCatalogLogic.MailTemplates[templateId] == nil
+			or campaignId == "" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+		for attempt = 1, 3 do
+			local state = self:LoadCampaignState()
+			if not state.ok then return { ok = false, code = state.code } end
+			local data = state.data
+			for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then return { ok = true, code = "ALREADY_REGISTERED", revision = data.revision } end end
+			if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
+			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
+			data.revision += 1
+			local committed = _Priority2SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
+			if committed.ok then
+				for _, owner in ipairs(_UserService.UserEntities.Values) do
+					self:ReconcileCampaigns(owner, data)
+					if not self:SaveOnlineMail(owner, "GLOBAL_MAIL_REGISTER", data.revision) then
+						log_error("DE-P2 GLOBAL_MAIL_ONLINE_SAVE_FAILED revision=" .. tostring(data.revision))
+					end
+				end
+				return { ok = true, code = "OK", revision = data.revision }
+			end
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		return { ok = false, code = "MAIL_CAMPAIGN_CONFLICT" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Revoke(string campaignId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Revokes a global campaign for future and reconnecting mailbox projections.
-		local data = self:LoadCampaigns()
-		local found = false
-		for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then campaign.revoked = true found = true end end
-		if not found then return { ok = false, code = "MAIL_CAMPAIGN_NOT_FOUND" } end
-		return _Priority2SharedStorageLogic:Set(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
+		for attempt = 1, 3 do
+			local state = self:LoadCampaignState()
+			if not state.ok then return { ok = false, code = state.code } end
+			local data = state.data
+			local found, alreadyRevoked = false, false
+			for _, campaign in ipairs(data.campaigns) do
+				if campaign.campaignId == campaignId then found = true alreadyRevoked = campaign.revoked campaign.revoked = true end
+			end
+			if not found then return { ok = false, code = "MAIL_CAMPAIGN_NOT_FOUND" } end
+			if alreadyRevoked then return { ok = true, code = "ALREADY_REVOKED", revision = data.revision } end
+			data.revision += 1
+			local committed = _Priority2SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
+			if committed.ok then
+				for _, owner in ipairs(_UserService.UserEntities.Values) do
+					self:ReconcileCampaigns(owner, data)
+					if not self:SaveOnlineMail(owner, "GLOBAL_MAIL_REVOKE", data.revision) then
+						log_error("DE-P2 GLOBAL_MAIL_REVOKE_SAVE_FAILED revision=" .. tostring(data.revision))
+					end
+				end
+				return { ok = true, code = "OK", revision = data.revision }
+			end
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		return { ok = false, code = "MAIL_CAMPAIGN_CONFLICT" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method void DeliverActiveCampaigns(Entity owner)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
 		-- Delivers missing campaigns and reconciles revocations whenever a player finishes loading.
 		local data = self:LoadCampaigns()
-		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
-		if component == nil then return end
-		for _, campaign in ipairs(data.campaigns) do
-			local deliveryId = "campaign:" .. campaign.campaignId
-			if not campaign.revoked then _GeneralMailLogic:DeliverTemplate(owner, campaign.templateId, deliveryId) end
-		end
-		local mailbox = component:GetData()
-		local changed = false
-		for _, mail in ipairs(mailbox.mails) do
-			for _, campaign in ipairs(data.campaigns) do
-				if campaign.revoked and mail.mailId == "mail:campaign:" .. campaign.campaignId and not mail.revoked then mail.revoked = true changed = true end
-			end
-		end
-		if changed then component:Store(mailbox) end
+		self:ReconcileCampaigns(owner, data)
 	end
 
 end

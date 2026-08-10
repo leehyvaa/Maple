@@ -17,6 +17,11 @@ const files = [
   "ui/RewardSummaryUI.ui",
   "ui/PopupGroup.ui",
   "ui/ToastGroup.ui",
+  "ui/LiveOpsEventBoardUI.ui",
+  "ui/QuestAchievementUI.ui",
+  "ui/DialogUI.ui",
+  "ui/OperationsAdminUI.ui",
+  "ui/OperatorCommandConsoleUI.ui",
 ];
 
 const failures = [];

@@ -190,6 +190,21 @@ const authorizingDispatchHelpers=[...supportLogicText.matchAll(/method void (Dis
   })
   .map(([,name])=>`_GameRequestBridgeSupportLogic:${name}(`);
 if(authorizingDispatchHelpers.length<1)failures.push("RPC_AUTH_DISPATCH_HELPERS_MISSING");
+function hasAuthorizedLeafDelegation(body){
+  if(!body.includes("senderUserId"))return false;
+  for(const match of body.matchAll(/_GameRequestBridge([A-Za-z0-9_]+)Logic:([A-Za-z0-9_]+)\(/g)){
+    const leafFile=bridgeLogicFiles.find(file=>path.basename(file)===`GameRequestBridge${match[1]}Logic.mlua`);
+    if(!leafFile)continue;
+    const leafText=fs.readFileSync(leafFile,"utf8");
+    const marker=`method void ${match[2]}(`;
+    const start=leafText.indexOf(marker);
+    if(start<0)continue;
+    const nextExec=leafText.indexOf("@ExecSpace",start+marker.length);
+    const leafBody=leafText.slice(start,nextExec>0?nextExec:leafText.length);
+    if(authorizingDispatchHelpers.some(call=>leafBody.includes(call)))return true;
+  }
+  return false;
+}
 for(const file of bridgeLogicFiles){
   const text=fs.readFileSync(file,"utf8");
   const methods=[...text.matchAll(/@ExecSpace\("Server"\)\s+method void (Request[A-Za-z0-9_]+)\(/g)];
@@ -204,7 +219,8 @@ for(const file of bridgeLogicFiles){
       ||body.includes("AuthorizeRead")
       ||body.includes("AuthorizeBootstrap");
     const hasDispatchAuthorization=authorizingDispatchHelpers.some(call=>body.includes(call));
-    if(!hasDirectAuthorization&&!hasDispatchAuthorization){
+    const hasDelegatedAuthorization=hasAuthorizedLeafDelegation(body);
+    if(!hasDirectAuthorization&&!hasDispatchAuthorization&&!hasDelegatedAuthorization){
       failures.push(`RPC_AUTH:${path.basename(file)}:${name}`);
     }
   }
@@ -823,7 +839,8 @@ const regressionScripts=[
   ["exploration_node_layout_regression.cjs","EXPLORATION_NODE_LAYOUT_REGRESSION_FAILED"],
   ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],
   ["audit_localization.cjs","LOCALIZATION_AUDIT_FAILED"],
-  ["audit_priority1_adoption.cjs","PRIORITY1_ADOPTION_AUDIT_FAILED"]
+  ["audit_priority1_adoption.cjs","PRIORITY1_ADOPTION_AUDIT_FAILED"],
+  ["audit_priority2_adoption.cjs","PRIORITY2_ADOPTION_AUDIT_FAILED"]
 ];
 // Structural guard against the recurrence itself: every gate entry point sitting in tools/msw root
 // must either run above or be listed here with a reason. Without this, "wired it in" stays a habit

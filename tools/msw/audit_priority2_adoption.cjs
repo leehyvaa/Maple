@@ -21,6 +21,11 @@ for (const name of expectedPackages) {
   const archive = path.join(manifest.sourceRoot, ...entry.archiveRelativePath.split("/"));
   if (!fs.existsSync(archive)) failures.push(`PACKAGE_ARCHIVE_MISSING:${name}`);
   else if (sha256(archive) !== entry.archiveSha256) failures.push(`PACKAGE_HASH_MISMATCH:${name}`);
+  const readme = path.join(path.dirname(archive), "README.md");
+  if (!entry.readmeSha256 || !fs.existsSync(readme) || sha256(readme) !== entry.readmeSha256) failures.push(`PACKAGE_README_EVIDENCE_INVALID:${name}`);
+  for (const field of ["officialSampleModels", "sampleStructureProfile", "extractedRuidEvidence"]) {
+    if (!Array.isArray(entry[field]) || entry[field].length === 0) failures.push(`PACKAGE_SAMPLE_EVIDENCE_INVALID:${name}:${field}`);
+  }
   if (!Array.isArray(entry.included) || !Array.isArray(entry.excluded) || !Array.isArray(entry.localPatches)) failures.push(`PACKAGE_DISCLOSURE_INVALID:${name}`);
 }
 
@@ -36,9 +41,11 @@ for (const file of uiFiles) {
 }
 const mailbox = UIBuilder.read("ui/MailboxUI.ui");
 const mailboxPaths = new Set(mailbox.listEntities().map((entity) => entity.path));
-for (const required of ["ScreenRoot/Window/GeneralTab", "ScreenRoot/Window/MarketTab", "ScreenRoot/Window/DetailPanel/ClaimButton"]) {
+for (const required of ["ScreenRoot/SafeArea/Window/GeneralTab", "ScreenRoot/SafeArea/Window/MarketTab", "ScreenRoot/SafeArea/Window/DetailPanel/ClaimButton", "ScreenRoot/SafeArea/Window/ClaimAllButton"]) {
   if (![...mailboxPaths].some((entityPath) => entityPath.endsWith(`/${required}`))) failures.push(`MAILBOX_SHELL_MISSING:${required}`);
 }
+const objectiveUi = UIBuilder.read("ui/QuestAchievementUI.ui");
+if (!objectiveUi.hasComponent("ScreenRoot/SafeArea/Window/Detail/ProgressBar", "script.UIFilledProgressBar")) failures.push("OBJECTIVE_OFFICIAL_PROGRESS_BAR_MISSING");
 
 const persistenceRows = rows("RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv");
 for (const key of ["QuestProgress", "AchievementProgress", "GeneralMail", "GameplayFactOutbox"]) {
@@ -55,6 +62,10 @@ for (const file of walk(path.join(ROOT, "RootDesk/MyDesk")).filter((file) => fil
 for (const request of requestNames) if (!rateNames.includes(request)) failures.push(`RATE_LIMIT_MISSING:${request}`);
 for (const rate of rateNames) if (!requestNames.includes(rate)) failures.push(`RATE_LIMIT_ORPHAN:${rate}`);
 if (new Set(rateNames).size !== rateNames.length) failures.push("RATE_LIMIT_DUPLICATE");
+const runtimePolicy = read("RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua");
+for (const request of rateNames.filter((name) => /OperatorCandidates|AcceptQuest|AbandonQuest|TrackQuest/.test(name))) {
+  if (!runtimePolicy.includes(`functionName == "${request}"`)) failures.push(`RATE_LIMIT_OWNER_MISSING:${request}`);
+}
 
 const priority2Roots = ["Dialog", "LiveOps", "Mail", "Objectives", "Operator", "Priority2"];
 for (const rootName of priority2Roots) {
@@ -66,6 +77,8 @@ for (const rootName of priority2Roots) {
 }
 const adapter = read("RootDesk/MyDesk/Shared/Storage/Priority2SharedStorageLogic.mlua");
 if (!adapter.includes("_DataStorageService")) failures.push("SHARED_STORAGE_ADAPTER_MISSING");
+if (!adapter.includes("method table CompareAndSwap") || !adapter.includes("UpdateAndWait")) failures.push("SHARED_STORAGE_CAS_MISSING");
+if (!adapter.includes("LastKnownGood") || !adapter.includes("RecordCorrupt") || !adapter.includes("MAX_PAYLOAD_BYTES")) failures.push("SHARED_STORAGE_RECOVERY_MISSING");
 
 // Empty Lua tables have no JSON object/array identity in MSW. Guard the durable P2
 // defaults and empty-list response adapter that were verified in Maker play.
@@ -82,10 +95,28 @@ for (const relative of [
 }
 const outbox = read("RootDesk/MyDesk/Objectives/Application/GameplayFactOutboxLogic.mlua");
 if (!outbox.includes("data.pending[factId]") || outbox.includes("ipairs(data.pending)")) failures.push("OUTBOX_PENDING_NOT_VERSIONED_MAP");
+if (!outbox.includes("method boolean Stage") || !outbox.includes("GameplayFactOutboxKey")
+  || !outbox.includes("if _ObjectiveProgressLogic:ApplyFactRecord")) failures.push("OUTBOX_ATOMIC_PROJECTION_MISSING");
+for (const relative of [
+  "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua",
+  "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua"
+]) {
+  const text = read(relative);
+  if (!text.includes("GameplayFactOutboxComponent") || !text.includes("GameplayFactOutboxLogic:Stage")) failures.push(`OUTBOX_UOW_PARTICIPANT_MISSING:${relative}`);
+}
 const generalMail = read("RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua");
 if (!generalMail.includes("data.mails[mailId]") || generalMail.includes("ipairs(data.mails)")) failures.push("GENERAL_MAIL_NOT_VERSIONED_MAP");
+const globalMail = read("RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogic.mlua");
+if (!globalMail.includes("CompareAndSwap") || !globalMail.includes("ReconcileCampaigns")) failures.push("GLOBAL_MAIL_CONCURRENCY_GUARD_MISSING");
+if (/ipairs\(mailbox\.mails/.test(globalMail) || !globalMail.includes("not mail.claimed")) failures.push("GLOBAL_MAIL_REVOKE_INVALID");
+const personalMail = read("RootDesk/MyDesk/Mail/Application/PersonalMailDeliveryLogic.mlua");
+if (!personalMail.includes("schemaVersion = 2") || !personalMail.includes("receipts")
+  || personalMail.indexOf("SaveNow(owner)") > personalMail.indexOf("CompareAndSwap")) failures.push("PERSONAL_MAIL_DURABILITY_ORDER_INVALID");
 const p2Bridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgePriority2Logic.mlua");
-if (!p2Bridge.includes("method string EncodeListPayload") || !p2Bridge.includes("preserve [] explicitly")) {
+const liveOpsBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLiveOpsLogic.mlua");
+const objectiveBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObjectiveLogic.mlua");
+if (!liveOpsBridge.includes("method string EncodeArray") || !objectiveBridge.includes("method string EncodeArray")
+  || liveOpsBridge.includes("_GameRequestBridgePriority2Logic") || objectiveBridge.includes("_GameRequestBridgePriority2Logic")) {
   failures.push("EMPTY_LIST_JSON_ADAPTER_MISSING");
 }
 const p2Catalog = read("RootDesk/MyDesk/Priority2/Catalog/Priority2CatalogLogic.mlua");
@@ -93,10 +124,80 @@ if (!/@ExecSpace\("ServerOnly"\)\s*method boolean EnsureLoaded\(\)/.test(p2Catal
   || !/@ExecSpace\("ServerOnly"\)\s*method void OnBeginPlay\(\)/.test(p2Catalog)) {
   failures.push("PRIORITY2_CATALOG_EXECSPACE_INVALID");
 }
+const liveOpsCatalog = read("RootDesk/MyDesk/Priority2/Catalog/Priority2LiveOpsCatalogLogic.mlua");
+const objectiveCatalog = read("RootDesk/MyDesk/Priority2/Catalog/Priority2ObjectiveCatalogLogic.mlua");
+const dialogCatalog = read("RootDesk/MyDesk/Priority2/Catalog/Priority2DialogCatalogLogic.mlua");
+if (!p2Catalog.includes("property integer Revision") || !p2Catalog.includes("method boolean Reload")
+  || !dialogCatalog.includes("DIALOG_NEXT_MISSING") || !liveOpsCatalog.includes("MESSAGE_INVALID")
+  || !objectiveCatalog.includes("OBJECTIVE_PREREQUISITE_CYCLE")
+  || liveOpsCatalog.includes("Priority2CatalogLogic") || objectiveCatalog.includes("Priority2CatalogLogic")
+  || dialogCatalog.includes("Priority2CatalogLogic")) {
+  failures.push("PRIORITY2_CATALOG_VALIDATION_INCOMPLETE");
+}
+if (!liveOpsCatalog.includes("UpsertEventSchedule") || !liveOpsCatalog.includes("UpsertAnnouncement")
+  || !liveOpsCatalog.includes("RevisionPollDelta") || !liveOpsCatalog.includes("EventStorageRevision")) failures.push("LIVEOPS_DYNAMIC_OVERRIDE_MISSING");
+if (liveOpsCatalog.includes("_Priority2SharedStorageLogic")
+  || !read("RootDesk/MyDesk/LiveOps/Infrastructure/Priority2LiveOpsOverrideSupportLogic.mlua").includes("CompareAndSwap")) failures.push("LIVEOPS_OVERRIDE_REPOSITORY_BOUNDARY_INVALID");
+
+const dialogFlow = read("RootDesk/MyDesk/Dialog/Application/DialogFlowLogic.mlua");
+if (!dialogFlow.includes("SessionsByUserId") || !dialogFlow.includes("DIALOG_SESSION_MISMATCH")
+  || !dialogFlow.includes("DIALOG_CHOICE_INVALID")) failures.push("DIALOG_SERVER_SESSION_MISSING");
+const dialogUi = read("RootDesk/MyDesk/Dialog/UI/DungeonDialogUILogic.mlua");
+if (!dialogUi.includes("PendingRequestId") || !dialogUi.includes("payload.requestId ~= self.PendingRequestId")
+  || !dialogUi.includes("StartTypewriter") || !dialogUi.includes("RequestCancelDialog") || !dialogUi.includes("ResolveLocalized")
+  || !dialogUi.includes("AvatarPortrait") || !dialogUi.includes("DefaultPortraitRuid")) failures.push("DIALOG_CLIENT_CORRELATION_MISSING");
+
+const overlayOwner = read("RootDesk/MyDesk/Shared/UIShell/UIScreenOverlayOwnerLogic.mlua");
+if (!overlayOwner.includes("method void Open") || !overlayOwner.includes("method void Restore")
+  || !overlayOwner.includes("AbandonIfInterrupted")) failures.push("OVERLAY_OWNER_RESTORE_MISSING");
+const mailboxUi = read("RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua");
+if (!mailboxUi.includes("RequestGeneration") || !mailboxUi.includes("STALE_SOURCE_IGNORED")
+  || !mailboxUi.includes("STALE_REQUEST_IGNORED")) failures.push("MAILBOX_ASYNC_GUARD_MISSING");
+const marketBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMarketLogic.mlua");
+if (!marketBridge.includes('payload.source = "MARKET"') || !marketBridge.includes("payload.requestId = requestId")) failures.push("MARKET_MAIL_CORRELATION_MISSING");
+
+const dbManager = read("RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
+if (!dbManager.includes(":day:")) failures.push("LOGIN_FACT_NOT_DAILY_IDEMPOTENT");
+const objectiveProgress = read("RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua");
+if (!objectiveProgress.includes("ApplyCycleReset") || !objectiveProgress.includes('"WEEK"')
+  || !objectiveProgress.includes("IsAvailable")) failures.push("OBJECTIVE_LIFECYCLE_INCOMPLETE");
+if (!objectiveProgress.includes("EnsureConditionValues") || !objectiveProgress.includes("repeatLimit")
+  || !objectiveProgress.includes("AddEquipmentOnce") || !objectiveProgress.includes("AddStackableOnce")) failures.push("OBJECTIVE_MULTI_CONDITION_OR_REWARD_MISSING");
+
+const operatorBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua");
+if (!operatorBridge.includes("GetAuthorizedCandidates") || !operatorBridge.includes("ExecuteServer")) failures.push("OPERATOR_CATALOG_AUTH_MISSING");
+const operatorCommand = read("RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua");
+if (!operatorCommand.includes("BuildAuditTarget") || !operatorCommand.includes("requiredCapability")) failures.push("OPERATOR_CAPABILITY_OR_REDACTION_MISSING");
+if (!operatorCommand.includes("ServerHandlers") || operatorCommand.includes('keyword == "notice"')) failures.push("OPERATOR_HANDLER_REGISTRY_MISSING");
+const operatorAudit = read("RootDesk/MyDesk/Operator/Infrastructure/OperatorAuditStorageLogic.mlua");
+if (!operatorAudit.includes("MaxRecordsPerDay") || !operatorAudit.includes("CompareAndSwap")
+  || !operatorAudit.includes("method string DayKey") || operatorAudit.includes("table.remove(data.records, 1)")) failures.push("OPERATOR_AUDIT_NOT_DURABLE_PARTITIONED");
+const operatorConsole = read("RootDesk/MyDesk/Operator/UI/OperatorCommandConsoleUILogic.mlua");
+if (!operatorConsole.includes("CandidateDebounceRemaining") || !operatorConsole.includes("CandidateRequestId")
+  || !operatorConsole.includes("envelope.clientActionId ~= self.CandidateRequestId")) failures.push("OPERATOR_AUTOCOMPLETE_CORRELATION_MISSING");
+const liveOps = read("RootDesk/MyDesk/LiveOps/Application/LiveOpsEventLogic.mlua");
+if (!liveOps.includes("NextBoundaryAtUtcMs") || !liveOps.includes("CatalogRevision")) failures.push("LIVEOPS_BOUNDARY_SCHEDULER_MISSING");
 
 const coordinator = read("RootDesk/MyDesk/Shared/UIShell/UIScreenCoordinatorLogic.mlua");
+const priority2Routes = read("RootDesk/MyDesk/Shared/UIShell/Priority2UIScreenRouteLogic.mlua");
 for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OPERATIONS_ADMIN", "OPEN_OPERATOR_COMMAND"]) {
-  if (!coordinator.includes(`handlers.${action}`)) failures.push(`NAVIGATION_ROUTE_MISSING:${action}`);
+  if (!priority2Routes.includes(`handlers.${action}`)) failures.push(`NAVIGATION_ROUTE_MISSING:${action}`);
+}
+if (!coordinator.includes("_Priority2UIScreenRouteLogic:Register") || !coordinator.includes("_UIScreenSessionResetLogic:ResetCurrent")) failures.push("UI_COORDINATOR_DELEGATION_MISSING");
+const headquarters = UIBuilder.read("ui/HeadquartersUI.ui");
+const headquartersLifecycle = read("RootDesk/MyDesk/Expedition/UI/HeadquartersLifecycleSupportLogic.mlua");
+for (const entry of ["LiveOpsButton", "ObjectivesButton", "GuideButton", "AdminButton"]) {
+  if (!headquarters.listEntities().some((entity) => entity.path.endsWith(`/HOME/${entry}`))) failures.push(`PRODUCT_ENTRY_MISSING:${entry}`);
+}
+for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OPERATIONS_ADMIN"]) {
+  if (!headquartersLifecycle.includes(action)) failures.push(`PRODUCT_ENTRY_ACTION_MISSING:${action}`);
+}
+for (const domain of ["LiveOps", "Objective", "Mail", "Dialog", "Operator"]) {
+  if (!fs.existsSync(path.join(ROOT, `RootDesk/MyDesk/Priority2/Catalog/Priority2${domain}CatalogLogic.mlua`))) failures.push(`DOMAIN_CATALOG_MISSING:${domain}`);
+}
+for (const file of uiFiles.filter((file) => file !== "GMMessageBannerUI.ui")) {
+  const builder = UIBuilder.read(`ui/${file}`);
+  if (!builder.listEntities().some((entity) => entity.path.endsWith("/SafeArea"))) failures.push(`SAFE_AREA_MISSING:${file}`);
 }
 
 const result = { ok: failures.length === 0, packageCount: expectedPackages.length, packageHashesVerified: expectedPackages.length - failures.filter((failure) => failure.includes("HASH") || failure.includes("ARCHIVE")).length, uiCounts, persistenceDomains: persistenceRows.length, rateLimits: rateRows.length, serverRequests: requestNames.length, failures };

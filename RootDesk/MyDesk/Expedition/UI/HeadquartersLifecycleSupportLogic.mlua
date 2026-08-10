@@ -87,6 +87,26 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.Handlers.history = view.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenHistory)
 		view.Handlers.operations = view.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
+		local priority2Actions = {
+			LiveOpsButton = { action = "OPEN_LIVEOPS", flagId = "EVENT_BOARD_ENABLED" },
+			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
+			GuideButton = { action = "OPEN_DIALOG", flagId = "DIALOG_ENABLED" },
+			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_CONSOLE_ENABLED" }
+		}
+		view.Handlers.priority2 = {}
+		for buttonName, route in pairs(priority2Actions) do
+			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/" .. buttonName)
+			if isvalid(entity) then
+				entity.Enable = false
+				local connection = entity:ConnectEvent(ButtonClickEvent, function()
+					view.ScreenRoot.Enable = false
+					_UIScreenStateLogic:Navigate(route.action, route.action == "OPEN_DIALOG" and "INTRO" or "")
+				end)
+				table.insert(view.Handlers.priority2, { entity = entity, connection = connection, flagId = route.flagId })
+			end
+		end
+		local bridge = view:GetBridge()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetPriority2Features(bridge, "p2-features:" .. _UtilLogic:NewGuid()) end
 		local scoutPath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton"
 		local scoutEntity = _EntityService:GetEntityByPath(scoutPath)
 		if isvalid(scoutEntity) then
@@ -189,6 +209,15 @@ script HeadquartersLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyPriority2FeatureVisibility(HeadquartersUILogic view)
+		for _, binding in ipairs(view.Handlers.priority2 or {}) do
+			if binding ~= nil and isvalid(binding.entity) then
+				binding.entity.Enable = _Priority2FeatureClientLogic:IsEnabled(binding.flagId)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
 		-- Clears session-scoped state when another screen takes over presentation.
 		-- Button wiring is owned by the Logic lifetime, so it must NOT be torn down here:
@@ -226,6 +255,11 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.champions)
 		view.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.history)
 		view.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.operations)
+		for _, binding in ipairs(view.Handlers.priority2 or {}) do
+			if isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+			end
+		end
 		if isvalid(view.Handlers.scoutEntity) and view.Handlers.scout ~= nil then
 			view.Handlers.scoutEntity:DisconnectEvent(ButtonClickEvent, view.Handlers.scout)
 		end

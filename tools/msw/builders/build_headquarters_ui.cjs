@@ -334,8 +334,8 @@ text(
 });
 
 panel("ScreenRoot/Window/ContentRoot/HOME/FacilityPanel", {
-  pos: [560, 45],
-  rect_size: [480, 420],
+	pos: [560, 45],
+	rect_size: [480, 500],
   image_ruid: R.menu,
 });
 text("ScreenRoot/Window/ContentRoot/HOME/FacilityPanel/Title", "시설 바로가기", {
@@ -381,6 +381,16 @@ button("ScreenRoot/Window/ContentRoot/HOME/HistoryButton", "원정 기록", {
   rect_size: [210, 96],
   font_size: 27,
   color: C.cream,
+});
+[
+  ["LiveOpsButton", "ui.p2.home.events", 390],
+  ["ObjectivesButton", "ui.p2.home.objectives", 505],
+  ["GuideButton", "ui.p2.home.guide", 620],
+  ["AdminButton", "ui.p2.home.admin", 735],
+].forEach(([name, key, x]) => {
+  const path = `ScreenRoot/Window/ContentRoot/HOME/${name}`;
+  button(path, key, { pos: [x, -170], rect_size: [105, 88], font_size: 22, color: C.cream });
+  b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", { IsLocalizationKey: true });
 });
 
 panel("ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticBadge", {

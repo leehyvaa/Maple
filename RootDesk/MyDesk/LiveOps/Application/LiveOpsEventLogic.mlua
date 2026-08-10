@@ -3,11 +3,13 @@ script LiveOpsEventLogic extends Logic
 
 	property table StatusById = {}
 	property number AccDelta = 0
+	property integer NextBoundaryAtUtcMs = 0
+	property integer CatalogRevision = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes official five-state event projections.
-		if _Priority2CatalogLogic:EnsureLoaded() then self:RefreshStatuses(true) end
+		if _Priority2LiveOpsCatalogLogic:EnsureLoaded() then self.CatalogRevision = _Priority2LiveOpsCatalogLogic.Revision self:RefreshStatuses(true) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -16,19 +18,33 @@ script LiveOpsEventLogic extends Logic
 		self.AccDelta += delta
 		if self.AccDelta < 1 then return end
 		self.AccDelta = 0
+		_Priority2LiveOpsCatalogLogic:EnsureLoaded()
+		if _Priority2LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then
+			self.CatalogRevision = _Priority2LiveOpsCatalogLogic.Revision
+			self:RefreshStatuses(true)
+			log("DE-P2 EVENT_CATALOG_REVISION revision=" .. tostring(self.CatalogRevision))
+			return
+		end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		if self.NextBoundaryAtUtcMs > 0 and now < self.NextBoundaryAtUtcMs then return end
 		self:RefreshStatuses(false)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RefreshStatuses(boolean isInit)
 		-- Resolves all enabled event statuses from one UTC clock.
-		if not _Priority2CatalogLogic.IsReady then return end
-		for id, item in pairs(_Priority2CatalogLogic.Events) do
+		if not _Priority2LiveOpsCatalogLogic:EnsureLoaded() then return end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		self.NextBoundaryAtUtcMs = 0
+		for id, item in pairs(_Priority2LiveOpsCatalogLogic.Events) do
 			if item.enabled then
 				local nextStatus = _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
 				local previous = self.StatusById[id] or 0
 				self.StatusById[id] = nextStatus
 				if isInit or previous ~= nextStatus then log("DE-P2 EVENT_STATUS id=" .. id .. " prev=" .. tostring(previous) .. " current=" .. tostring(nextStatus)) end
+				for _, boundary in ipairs({ item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs }) do
+					if boundary > now and (self.NextBoundaryAtUtcMs == 0 or boundary < self.NextBoundaryAtUtcMs) then self.NextBoundaryAtUtcMs = boundary end
+				end
 			end
 		end
 	end
@@ -37,10 +53,11 @@ script LiveOpsEventLogic extends Logic
 	method table BuildVisibleSnapshot()
 		-- Builds Preview Active and Grace rows for a requesting player.
 		local rows = _HttpService:JSONDecode("[]")
-		if not _Priority2CatalogLogic:EnsureLoaded() then return rows end
-		for id, item in pairs(_Priority2CatalogLogic.Events) do
+		if not _Priority2LiveOpsCatalogLogic:EnsureLoaded() then return rows end
+		if not _OperationalFlagLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED") then return rows end
+		for id, item in pairs(_Priority2LiveOpsCatalogLogic.Events) do
 			local status = self.StatusById[id] or _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
-			if item.enabled and status >= 2 and status <= 4 then table.insert(rows, { eventId = id, titleKey = item.titleKey, descriptionKey = item.descriptionKey, status = status, startUtcMs = item.startUtcMs, endUtcMs = item.endUtcMs, closeUtcMs = item.closeUtcMs }) end
+			if item.enabled and status >= 2 and status <= 4 then table.insert(rows, { eventId = id, titleKey = item.titleKey, descriptionKey = item.descriptionKey, status = status, startUtcMs = item.startUtcMs, endUtcMs = item.endUtcMs, closeUtcMs = item.closeUtcMs, ctaAction = item.ctaAction }) end
 		end
 		table.sort(rows, function(a, b) return a.startUtcMs < b.startUtcMs end)
 		return rows

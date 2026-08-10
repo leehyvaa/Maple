@@ -180,6 +180,12 @@ script GameRequestBridgeComponent extends Component
 		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, "")
 	end
 
+	@ExecSpace("Client")
+	method void NotifyGeneralMailChanged(string reason, integer revision)
+		_UIPresentationEventBusLogic:Publish("GENERAL_MAIL", "CHANGED",
+			_HttpService:JSONEncode({ reason = reason or "", revision = revision }))
+	end
+
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnCharacterMetaCacheInvalidation(UIPresentationEvent event)

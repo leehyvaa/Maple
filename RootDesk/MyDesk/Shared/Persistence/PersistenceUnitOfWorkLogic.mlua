@@ -35,7 +35,13 @@ script PersistenceUnitOfWorkLogic extends Logic
 		-- Performs rollback within the script's declared authority.
 		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
 			if entry.target ~= nil then
-				entry.target.PayloadJson = entry.payloadJson or ""
+				-- Hydrate also clears memoized decoded tables. Restoring only PayloadJson leaves
+				-- a mutated CachedData reference visible after a failed transaction.
+				if entry.target.Hydrate ~= nil then
+					entry.target:Hydrate(entry.payloadJson or "")
+				else
+					entry.target.PayloadJson = entry.payloadJson or ""
+				end
 			end
 		end
 	end

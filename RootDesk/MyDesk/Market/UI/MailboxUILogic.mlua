@@ -1,25 +1,33 @@
 @Logic
 script MailboxUILogic extends Logic
 
-	property Entity ScreenRoot = "368fa9f1-af69-47fe-acda-b0d8eda5c87d"
+	property Entity ScreenRoot = "d40a1a6a-86cb-4b08-a7f7-6543b2a2fec7"
 
-	property ButtonComponent CloseButton = "e311c12d-4495-4180-92fa-3d931b21b57b"
+	property ButtonComponent CloseButton = "56df1f71-5bd1-47a7-9ef7-f187a2d4fae0"
 
-	property ButtonComponent GeneralTab = "da56bc24-d5b4-4cdd-88fc-597b8c558ce7"
+	property ButtonComponent GeneralTab = "2ab9da2a-5a26-44b8-972b-f30ed4beaf95"
 
-	property ButtonComponent MarketTab = "252c40a1-1965-4d2b-a5d4-d7c0ba1642c8"
+	property ButtonComponent MarketTab = "79b974ba-6963-449e-929f-aa18740053d7"
 
-	property ButtonComponent RefreshButton = "45527c66-2939-4316-82b4-25f8940a1df7"
+	property ButtonComponent RefreshButton = "87b6e474-2c38-41d2-a2fd-aa818f158c29"
 
-	property Entity MailRecyclerEntity = "2701b467-fe61-4bad-85d8-76e8a4c037e1"
+	property ButtonComponent ClaimAllButton = "ee5d9d42-46be-4169-bc6b-64142602c4b8"
 
-	property ButtonComponent ReadButton = "7458e5c1-d8c8-4e9c-bc54-7851be20e8f1"
+	property Entity MailRecyclerEntity = "7d5d4585-6b05-4545-aa73-71bb14272eb8"
 
-	property ButtonComponent ClaimButton = "521cbc85-1c42-4683-a46a-c4b19aca72b0"
+	property ButtonComponent ReadButton = "3f528c70-dfd9-403c-9c4a-ebedd46f3c16"
 
-	property TextGUIRendererComponent DetailText = "b628f7ed-7d3c-4b3d-8eda-5fb78accafb7"
+	property ButtonComponent ClaimButton = "af7431c9-bf86-43d7-971a-3a4132daf076"
 
-	property TextGUIRendererComponent StatusText = "fed2eb81-8288-439b-8bb1-5871707fa34a"
+	property TextGUIRendererComponent MetaText = "4e724bac-aefd-4d9e-a192-87fbe8a978de"
+
+	property TextGUIRendererComponent DetailText = "082524be-aa47-4c44-9e5a-08e002c17d6f"
+
+	property GridViewComponent AttachmentGrid = "63945df9-b740-4ca3-95af-18b7680b4425"
+
+	property ButtonComponent AttachmentItemTemplate = "b166f813-e992-4e25-8f02-8bde8e2b9027"
+
+	property TextGUIRendererComponent StatusText = "0bf63254-56c9-4deb-a161-52926463047d"
 
 	property any Handlers = nil
 
@@ -31,7 +39,11 @@ script MailboxUILogic extends Logic
 
 	property any MailCellBindings = nil
 
+	property table AttachmentRows = nil
+
 	property string CurrentSource = "GENERAL"
+	property integer RequestGeneration = 0
+	property string PendingRequestId = ""
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -47,12 +59,15 @@ script MailboxUILogic extends Logic
 		self.Mails = {}
 		self.MailCellIndexes = {}
 		self.MailCellBindings = {}
+		self.AttachmentRows = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.read = self.ReadButton.Entity:ConnectEvent(ButtonClickEvent, self.MarkRead)
 		self.Handlers.general = self.GeneralTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSource("GENERAL") end)
 		self.Handlers.market = self.MarketTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSource("MARKET") end)
 		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.ClaimAttachment)
+		self.Handlers.claimAll = self.ClaimAllButton.Entity:ConnectEvent(ButtonClickEvent, self.ClaimAllAttachments)
+		self.AttachmentItemTemplate.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.mail.attachment")
 		if isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.RecycleScrollView ~= nil then
 			self.MailRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
 				self:UpdateMailRecycleCell(index, entity)
@@ -60,7 +75,46 @@ script MailboxUILogic extends Logic
 		else
 			log_error("DE-MAILBOX RECYCLE_MISSING")
 		end
+		if self.AttachmentGrid ~= nil and self.AttachmentItemTemplate ~= nil then
+			self.AttachmentGrid.ItemEntity = self.AttachmentItemTemplate.Entity
+			self.AttachmentGrid.OnRefresh = function(index, entity)
+				local row = self.AttachmentRows[index + 1]
+				entity.Enable = row ~= nil
+				if row ~= nil and entity.TextGUIRendererComponent ~= nil then
+					entity.TextGUIRendererComponent.Text = row.label
+				end
+			end
+			self.AttachmentGrid.OnClear = function(index, entity)
+				if isvalid(entity) then entity.Enable = false end
+			end
+		end
 		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildAttachmentRows(any mail)
+		local rows = {}
+		if mail == nil or mail.attachmentJson == nil or mail.attachmentJson == "" then return rows end
+		local ok, attachment = pcall(function() return _HttpService:JSONDecode(mail.attachmentJson) end)
+		if not ok or attachment == nil then return rows end
+		if attachment.wallet ~= nil then
+			for currencyId, amount in pairs(attachment.wallet) do
+				table.insert(rows, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
+					.. tostring(currencyId) .. " x" .. tostring(math.floor(amount or 0)) })
+			end
+		end
+		if attachment.stackables ~= nil then
+			for itemId, amount in pairs(attachment.stackables) do
+				table.insert(rows, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.018")
+					.. tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) })
+			end
+		end
+		for _, equipment in ipairs(attachment.equipment or {}) do
+			table.insert(rows, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.019")
+				.. tostring(equipment.templateId or "") })
+		end
+		while #rows > 6 do table.remove(rows) end
+		return rows
 	end
 
 	@ExecSpace("ClientOnly")
@@ -91,38 +145,63 @@ script MailboxUILogic extends Logic
 	method void Refresh()
 		-- Updates client presentation state for refresh.
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
+		self.RequestGeneration += 1
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.002")
 			return
 		end
 		if self.CurrentSource == "MARKET" then
-			_GameRequestBridgeMarketLogic:RequestGetMarketMailbox(bridge,"mailbox-query-" .. _UtilLogic:NewGuid())
+			self.PendingRequestId = "market-mail-query-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
+			_GameRequestBridgeMarketLogic:RequestGetMarketMailbox(bridge,self.PendingRequestId)
 		else
-			_GameRequestBridgePriority2Logic:RequestGetGeneralMail(bridge,"general-mail-query-" .. _UtilLogic:NewGuid())
+			self.PendingRequestId = "general-mail-query-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
+			_GameRequestBridgePriority2Logic:RequestGetGeneralMail(bridge,self.PendingRequestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Updates client presentation state for render.
+		local hasClaimable = false
+		for _, candidate in ipairs(self.Mails) do
+			if candidate.state ~= "EXPIRED" and candidate.state ~= "REVOKED" and not candidate.claimed then hasClaimable = true break end
+		end
+		self.ClaimAllButton.Entity.Enable = self.CurrentSource == "GENERAL" and hasClaimable
 		if isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.RecycleScrollView ~= nil then
 			self.MailRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Mails, false)
 		end
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		if mail == nil then
+			self.MetaText.Text = ""
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.005")
+			self.AttachmentRows = {}
 			self.ReadButton.Entity.Enable = false
 			self.ClaimButton.Entity.Enable = false
 		else
-			self.DetailText.Text = mail.title
-				.. "\n\n"
-				.. mail.message
-				.. _PresentationCopyCatalogLogic:Text("ui.mailbox.006")
-				.. mail.sender
 			local isRead = mail.isRead == true or mail.read == true
-			self.ReadButton.Entity.Enable = not isRead
-			self.ClaimButton.Entity.Enable = self.CurrentSource == "GENERAL" and not mail.claimed
+			local terminal = mail.state == "EXPIRED" or mail.state == "REVOKED"
+			local stateText = terminal and tostring(mail.state) or (mail.claimed == true
+				and _PresentationCopyCatalogLogic:Text("ui.mailbox.015")
+				or (isRead and _PresentationCopyCatalogLogic:Text("ui.mailbox.014")
+					or _PresentationCopyCatalogLogic:Text("ui.mailbox.013")))
+			local remainingHours = 0
+			if (mail.expiresAtUtcMs or 0) > 0 then
+				remainingHours = math.max(0, math.ceil((mail.expiresAtUtcMs - _UtcSchedulePolicyLogic:NowUtcMs()) / 3600000))
+			end
+			self.MetaText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.011") .. tostring(mail.sender or "")
+				.. "  |  " .. stateText
+				.. ((mail.expiresAtUtcMs or 0) > 0 and ("  |  " .. _PresentationCopyCatalogLogic:Text("ui.mailbox.012")
+					.. tostring(remainingHours) .. "h") or "")
+			self.DetailText.Text = tostring(mail.title or "") .. "\n\n" .. tostring(mail.message or "")
+			self.AttachmentRows = self:BuildAttachmentRows(mail)
+			if #self.AttachmentRows == 0 then self.MetaText.Text = self.MetaText.Text .. "  |  " .. _PresentationCopyCatalogLogic:Text("ui.mailbox.016") end
+			self.ReadButton.Entity.Enable = not terminal and not isRead
+			self.ClaimButton.Entity.Enable = self.CurrentSource == "GENERAL" and not terminal and not mail.claimed and #self.AttachmentRows > 0
+		end
+		if self.AttachmentGrid ~= nil then
+			self.AttachmentGrid.TotalCount = #self.AttachmentRows
+			self.AttachmentGrid:Refresh(true, true)
 		end
 	end
 
@@ -189,6 +268,16 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClaimAllAttachments()
+		local bridge = self:GetBridge()
+		if self.CurrentSource == "GENERAL" and bridge ~= nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
+			_GameRequestBridgePriority2Logic:RequestClaimAllGeneralMail(bridge,
+				"general-mail-claim-all-" .. _UtilLogic:NewGuid())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by mailbox ui logic.
 		if self.Handlers == nil then
@@ -200,6 +289,7 @@ script MailboxUILogic extends Logic
 		self.GeneralTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.general)
 		self.MarketTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.market)
 		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
+		self.ClaimAllButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claimAll)
 		for _, binding in pairs(self.MailCellBindings or {}) do
 			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
 				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
@@ -207,6 +297,12 @@ script MailboxUILogic extends Logic
 		end
 		self.MailCellBindings = {}
 		self.MailCellIndexes = {}
+		if self.AttachmentGrid ~= nil then
+			self.AttachmentGrid.OnRefresh = nil
+			self.AttachmentGrid.OnClear = nil
+			self.AttachmentGrid.TotalCount = 0
+		end
+		self.AttachmentRows = {}
 		self.Handlers = nil
 	end
 
@@ -227,7 +323,13 @@ script MailboxUILogic extends Logic
 		local operation = event.Action
 		if operation ~= "GetMarketMailbox" and operation ~= "ReadMarketMail"
 			and operation ~= "GetGeneralMail" and operation ~= "ReadGeneralMail"
-			and operation ~= "ClaimGeneralMail" then
+			and operation ~= "ClaimGeneralMail" and operation ~= "ClaimAllGeneralMail" then
+			return
+		end
+		local responseSource = (operation == "GetGeneralMail" or operation == "ReadGeneralMail"
+			or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail") and "GENERAL" or "MARKET"
+		if responseSource ~= self.CurrentSource then
+			log("DE-MAILBOX STALE_SOURCE_IGNORED expected=" .. self.CurrentSource .. " actual=" .. responseSource)
 			return
 		end
 		if envelope.ok ~= true then
@@ -239,7 +341,16 @@ script MailboxUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. "INVALID_PAYLOAD"
 			return
 		end
-		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" then
+		if operation == "GetGeneralMail" and payload.requestId ~= self.PendingRequestId then
+			log("DE-MAILBOX STALE_REQUEST_IGNORED")
+			return
+		end
+		if operation == "GetMarketMailbox" and payload.requestId ~= self.PendingRequestId then
+			log("DE-MAILBOX STALE_REQUEST_IGNORED")
+			return
+		end
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail"
+			or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" then
 			self.Mails = payload.mails or {}
 		else
 			self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
@@ -261,6 +372,13 @@ script MailboxUILogic extends Logic
 				and self.ScreenRoot.Enable then
 			self:Render()
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnGeneralMailChanged(UIPresentationEvent event)
+		if event.Topic == "GENERAL_MAIL" and event.Action == "CHANGED" and self.ScreenRoot.Enable
+			and self.CurrentSource == "GENERAL" then self:Refresh() end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -1,0 +1,122 @@
+@Logic
+script PersonalMailDeliveryLogic extends Logic
+
+	property string StorageName = "DE_GENERAL_MAIL_DELIVERY_V1"
+	property integer MaxDeliveriesPerRecipient = 64
+	property integer MaxDeliveryReceiptsPerRecipient = 256
+	property number PollDelta = 0
+	property number PollSeconds = 5
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		self.PollDelta += delta
+		if self.PollDelta < self.PollSeconds then return end
+		self.PollDelta = 0
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(owner) and owner.PlayerComponent ~= nil then self:Ingest(owner, owner.PlayerComponent.UserId) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadState(string userId)
+		local key = "recipient:" .. userId
+		local loaded = _Priority2SharedStorageLogic:Get(self.StorageName, key)
+		if not loaded.ok then return { ok = false, code = loaded.code } end
+		if loaded.value == "" then return { ok = true, code = "OK", key = key, raw = "", data = { schemaVersion = 2, revision = 0, deliveries = {}, receipts = { schemaVersion = 1 } } } end
+		local ok, data = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not ok or data == nil or (data.schemaVersion ~= 1 and data.schemaVersion ~= 2) or type(data.deliveries) ~= "table" then
+			_Priority2SharedStorageLogic:RecordCorrupt(self.StorageName, key, loaded.value, "PERSONAL_MAIL_STATE_INVALID")
+			return { ok = false, code = "PERSONAL_MAIL_STATE_INVALID" }
+		end
+		if data.schemaVersion == 1 then
+			local migrated = { schemaVersion = 2, revision = data.revision or 0, deliveries = {}, receipts = { schemaVersion = 1 } }
+			for _, delivery in ipairs(data.deliveries) do
+				if delivery.delivered then migrated.receipts[delivery.deliveryId] = _UtcSchedulePolicyLogic:NowUtcMs()
+				else table.insert(migrated.deliveries, delivery) end
+			end
+			data = migrated
+		end
+		data.receipts = data.receipts or { schemaVersion = 1 }
+		return { ok = true, code = "OK", key = key, raw = loaded.value, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CompactReceipts(table receipts)
+		local ids = {}
+		for deliveryId, _ in pairs(receipts or {}) do if deliveryId ~= "schemaVersion" then table.insert(ids, deliveryId) end end
+		if #ids <= self.MaxDeliveryReceiptsPerRecipient then return end
+		table.sort(ids, function(a, b) return (receipts[a] or 0) > (receipts[b] or 0) end)
+		for index = self.MaxDeliveryReceiptsPerRecipient + 1, #ids do receipts[ids[index]] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Queue(string userId, string templateId, string deliveryId, integer deliverAtUtcMs)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _Priority2MailCatalogLogic:EnsureLoaded() or userId == "" or deliveryId == ""
+			or _Priority2MailCatalogLogic.MailTemplates[templateId] == nil then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		for attempt = 1, 3 do
+			local state = self:LoadState(userId)
+			if not state.ok then return state end
+			if state.data.receipts[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED" } end
+			for _, delivery in ipairs(state.data.deliveries) do if delivery.deliveryId == deliveryId then return { ok = true, code = "ALREADY_QUEUED" } end end
+			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "PERSONAL_MAIL_QUEUE_FULL" } end
+			table.insert(state.data.deliveries, { deliveryId = deliveryId, templateId = templateId, deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
+			state.data.revision += 1
+			local saved = _Priority2SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			if saved.ok then
+				local owner = _UserService:GetUserEntityByUserId(userId)
+				if isvalid(owner) then self:Ingest(owner, userId) end
+				return { ok = true, code = "OK", revision = state.data.revision }
+			end
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		return { ok = false, code = "PERSONAL_MAIL_CONFLICT" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Ingest(Entity owner, string userId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
+		if not isvalid(owner) or userId == "" then return end
+		for attempt = 1, 3 do
+			local state = self:LoadState(userId)
+			if not state.ok then log_warning("DE-P2 PERSONAL_MAIL_LOAD_FAILED code=" .. tostring(state.code)) return end
+			local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+			if component == nil then return end
+			local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
+			})
+			if not unit.ok then log_error("DE-P2 PERSONAL_MAIL_UOW_FAILED") return end
+			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
+			local deliveredIds = { schemaVersion = 1 }
+			for _, delivery in ipairs(state.data.deliveries) do
+				if (delivery.deliverAtUtcMs or 0) <= now then
+					if _GeneralMailLogic:DeliverTemplate(owner, delivery.templateId, "personal:" .. delivery.deliveryId) then
+						deliveredIds[delivery.deliveryId] = true
+						changed = true
+					end
+				end
+			end
+			if not changed then _PersistenceUnitOfWorkLogic:Rollback(unit) return end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "PERSONAL_MAIL_INGEST", saveAll = true })
+			if not committed.ok then log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED user=" .. userId) return end
+			local pending = {}
+			for _, delivery in ipairs(state.data.deliveries) do
+				if deliveredIds[delivery.deliveryId] then state.data.receipts[delivery.deliveryId] = now
+				else table.insert(pending, delivery) end
+			end
+			state.data.deliveries = pending
+			self:CompactReceipts(state.data.receipts)
+			state.data.revision += 1
+			local saved = _Priority2SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			if saved.ok then
+				local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+				if bridge ~= nil then bridge:NotifyGeneralMailChanged("PERSONAL_MAIL_INGEST", state.data.revision) end
+				return
+			end
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		log_warning("DE-P2 PERSONAL_MAIL_INGEST_CONFLICT user=" .. userId)
+	end
+
+end

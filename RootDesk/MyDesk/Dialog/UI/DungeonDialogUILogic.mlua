@@ -1,0 +1,247 @@
+@Logic
+script DungeonDialogUILogic extends Logic
+
+	property Entity ScreenRoot = "a26bb3c5-f9b5-4e49-bd1c-4822c6623a12"
+	property SpriteGUIRendererComponent Portrait = "32b60679-9e90-4288-8b53-d9d454bea48f"
+	property AvatarGUIRendererComponent AvatarPortrait = "edec7665-2ba0-4023-91f0-1ab44ab94b40"
+	property any DefaultPortraitRuid = nil
+	property TextGUIRendererComponent SpeakerText = "3d05f192-e4e8-4d2e-b8a2-55ecda36ba44"
+	property TextGUIRendererComponent BodyText = "8fcaba26-872a-47dd-84db-e2c56225f6c1"
+	property ButtonComponent SkipButton = "f0c0d7ed-44e9-4238-88e5-1c960041dec2"
+	property ButtonComponent NextButton = "b49bf0ef-6661-4394-ae80-abbec1d2ffe7"
+	property Entity ChoiceRecyclerEntity = "c804e14e-2bd1-4e35-8c8c-d067c5ddc49f"
+	property any NextHandler = nil
+	property any SkipHandler = nil
+	property table CellBindings = {}
+	property table CellIndexes = {}
+	property table Choices = {}
+	property string CurrentScriptId = ""
+	property string PendingDialogId = ""
+	property string PendingRequestId = ""
+	property string FullBodyText = ""
+	property integer VisibleCharacters = 0
+	property integer TotalCharacters = 0
+	property integer TypewriterTimerId = 0
+	property boolean IsTyping = false
+	property table CurrentNode = {}
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns the local player's request bridge through the established dynamic component boundary.
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.DefaultPortraitRuid = self.Portrait.ImageRUID
+		-- Wires official dialog next and choice interactions once.
+		self.NextHandler = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, self.Next)
+		self.SkipHandler = self.SkipButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.SkipButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.dialog.skip")
+		self.ChoiceRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateChoiceCell(index, entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string dialogId)
+		-- Opens a dialog through the server-authored script catalog.
+		self.ScreenRoot.Enable = true
+		self.PendingDialogId = dialogId
+		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestStartDialog(bridge, dialogId, self.PendingRequestId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Next()
+		-- Advances the current node or closes an ended dialog.
+		if self.IsTyping then self:CompleteTypewriter() return end
+		if self.CurrentScriptId == "" then self:Close() return end
+		local bridge = self:GetBridge()
+		self.PendingRequestId = "dialog-next:" .. _UtilLogic:NewGuid()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestAdvanceDialog(bridge, self.CurrentScriptId, "", self.PendingRequestId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Choose(integer index)
+		-- Advances through one authored choice target.
+		local choice = self.Choices[index]
+		local bridge = self:GetBridge()
+		self.PendingRequestId = "dialog-choice:" .. _UtilLogic:NewGuid()
+		if choice ~= nil and bridge ~= nil then _GameRequestBridgePriority2Logic:RequestAdvanceDialog(bridge, self.CurrentScriptId, choice.choiceId, self.PendingRequestId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountUtf8Characters(string value)
+		local count = 0
+		local index = 1
+		while index <= #value do
+			local lead = string.byte(value, index)
+			if lead < 128 then index += 1 elseif lead < 224 then index += 2 elseif lead < 240 then index += 3 else index += 4 end
+			count += 1
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Utf8Prefix(string value, integer characterCount)
+		local index = 1
+		local count = 0
+		while index <= #value and count < characterCount do
+			local lead = string.byte(value, index)
+			if lead < 128 then index += 1 elseif lead < 224 then index += 2 elseif lead < 240 then index += 3 else index += 4 end
+			count += 1
+		end
+		return string.sub(value, 1, index - 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopTypewriter()
+		if self.TypewriterTimerId > 0 then _TimerService:ClearTimer(self.TypewriterTimerId) end
+		self.TypewriterTimerId = 0
+		self.IsTyping = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteTypewriter()
+		self:StopTypewriter()
+		self.VisibleCharacters = self.TotalCharacters
+		self.BodyText.Text = self.FullBodyText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceTypewriter()
+		if not self.IsTyping then return end
+		self.VisibleCharacters += 1
+		if self.VisibleCharacters >= self.TotalCharacters then self:CompleteTypewriter() return end
+		self.BodyText.Text = self:Utf8Prefix(self.FullBodyText, self.VisibleCharacters)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartTypewriter(string value)
+		self:StopTypewriter()
+		self.FullBodyText = value or ""
+		self.VisibleCharacters = 0
+		self.TotalCharacters = self:CountUtf8Characters(self.FullBodyText)
+		self.BodyText.Text = ""
+		if self.TotalCharacters == 0 then return end
+		self.IsTyping = true
+		self.TypewriterTimerId = _TimerService:SetTimerRepeat(self.AdvanceTypewriter, 0.03, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateChoiceCell(integer index, Entity entity)
+		-- Renders one recycled authored choice and owns one click connection.
+		if not isvalid(entity) then return end
+		local key = tostring(entity.Id)
+		self.CellIndexes[key] = index
+		if self.CellBindings[key] == nil then self.CellBindings[key] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:Choose(self.CellIndexes[key]) end) } end
+		local choice = self.Choices[index]
+		entity.Enable = choice ~= nil
+		if choice ~= nil then entity.TextGUIRendererComponent.Text = choice.text or choice.choiceId end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyNode(table node)
+		-- Applies speaker text portrait and choices from one validated dialog node.
+		self.CurrentNode = node
+		self.CurrentScriptId = node.scriptId
+		self.SpeakerText.Text = self:ResolveLocalized(node.speakerKey, node.speaker)
+		local sourceText = self:ResolveLocalized(node.textKey, node.text)
+		local tokenStart, tokenEnd = string.find(sourceText, "@Nick", 1, true)
+		local resolvedText = sourceText
+		if tokenStart ~= nil then
+			resolvedText = string.sub(sourceText, 1, tokenStart - 1) .. _UserService.LocalPlayer.Name
+				.. string.sub(sourceText, tokenEnd + 1)
+		end
+		self:StartTypewriter(resolvedText)
+		local useAvatar = node.portraitType == "AVATAR" and (node.avatarAppearanceJson or "") ~= ""
+		self.AvatarPortrait.Entity.Enable = useAvatar
+		self.Portrait.Entity.Enable = not useAvatar
+		if useAvatar then
+			local decodedOk, appearance = pcall(function() return _HttpService:JSONDecode(node.avatarAppearanceJson) end)
+			if decodedOk and type(appearance) == "table" then _AvatarAppearanceUILogic:Apply(self.AvatarPortrait.Entity, appearance)
+			else self.AvatarPortrait.Entity.Enable = false self.Portrait.Entity.Enable = true end
+		end
+		if self.Portrait.Entity.Enable then
+			self.Portrait.ImageRUID = (node.portraitRuid or "") ~= "" and DataRef(node.portraitRuid) or self.DefaultPortraitRuid
+			if (node.portraitRuid or "") == "" then log_warning("DE-P2 DIALOG_PORTRAIT_FALLBACK script=" .. tostring(node.scriptId)) end
+		end
+		self.Choices = node.choiceJson ~= nil and node.choiceJson ~= "" and _HttpService:JSONDecode(node.choiceJson) or {}
+		for _, choice in ipairs(self.Choices) do choice.text = self:ResolveLocalized(choice.textKey, choice.text) end
+		self.ChoiceRecyclerEntity.Enable = #self.Choices > 0
+		self.ChoiceRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Choices, false)
+		self.NextButton.Entity.Enable = #self.Choices == 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveLocalized(string key, string fallback)
+		if key ~= nil and key ~= "" then
+			local resolved = _LocalizationService:GetText(key)
+			if resolved ~= nil and resolved ~= "" and resolved ~= key then return resolved end
+		end
+		return fallback or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelServerSession()
+		if self.CurrentScriptId == "" and self.PendingDialogId == "" then return end
+		local bridge = self:GetBridge()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestCancelDialog(bridge, "dialog-cancel:" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Ends the dialog and restores the screen that owned presentation before the overlay.
+		self:CancelServerSession()
+		self:StopTypewriter()
+		self.CurrentScriptId = ""
+		self.PendingDialogId = ""
+		self.PendingRequestId = ""
+		_UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears transient dialog state while preserving lifetime handlers.
+		self:CancelServerSession()
+		self.ScreenRoot.Enable = false
+		self.CurrentScriptId = ""
+		self.PendingDialogId = ""
+		self.PendingRequestId = ""
+		self:StopTypewriter()
+		self.Choices = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases dialog and recycled-choice connections.
+		if self.NextHandler ~= nil then self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.NextHandler) end
+		if self.SkipHandler ~= nil then self.SkipButton.Entity:DisconnectEvent(ButtonClickEvent, self.SkipHandler) end
+		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRequestResult(UIPresentationEvent event)
+		-- Applies only dialog start and advance responses while this dialog owns presentation.
+		if event.Topic ~= "REQUEST_RESULT" or not self.ScreenRoot.Enable or (event.Action ~= "StartDialog" and event.Action ~= "AdvanceDialog") then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if payload == nil or payload.requestId ~= self.PendingRequestId then return end
+		if not envelope.ok then self:Close() return end
+		if payload.ended or payload.code == "DIALOG_END" then self:Close() return end
+		if payload.node ~= nil then self:ApplyNode(payload.node) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self.ScreenRoot.Enable
+			and self.CurrentNode ~= nil and self.CurrentNode.scriptId ~= nil then
+			self:ApplyNode(self.CurrentNode)
+		end
+	end
+
+end

@@ -1,0 +1,36 @@
+@Logic
+script Priority2LiveOpsOverrideSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Load(string policyKey, string stateKey)
+		local storageName = _SharedStoragePolicyCatalogLogic:GetString(policyKey)
+		if storageName == "" then return { ok = false, code = "STORAGE_POLICY_MISSING" } end
+		local loaded = _Priority2SharedStorageLogic:Get(storageName, stateKey)
+		if not loaded.ok then return { ok = false, code = loaded.code } end
+		if loaded.value == "" then return { ok = true, storageName = storageName, raw = "",
+			data = { schemaVersion = 1, revision = 0, items = { schemaVersion = 1 } } } end
+		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not decodedOk or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.items) ~= "table" then
+			_Priority2SharedStorageLogic:RecordCorrupt(storageName, stateKey, loaded.value, "LIVEOPS_OVERRIDE_INVALID")
+			return { ok = false, code = "LIVEOPS_OVERRIDE_INVALID" }
+		end
+		return { ok = true, storageName = storageName, raw = loaded.value, data = decoded }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Mutate(string policyKey, string stateKey, string itemId, table item, boolean remove)
+		if itemId == "" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		for attempt = 1, 3 do
+			local state = self:Load(policyKey, stateKey)
+			if not state.ok then return state end
+			if remove then state.data.items[itemId] = { deleted = true } else state.data.items[itemId] = item end
+			state.data.revision = (state.data.revision or 0) + 1
+			local saved = _Priority2SharedStorageLogic:CompareAndSwap(state.storageName, stateKey, state.raw,
+				_HttpService:JSONEncode(state.data))
+			if saved.ok then return { ok = true, code = "OK", revision = state.data.revision } end
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		return { ok = false, code = "LIVEOPS_OVERRIDE_CONFLICT" }
+	end
+
+end

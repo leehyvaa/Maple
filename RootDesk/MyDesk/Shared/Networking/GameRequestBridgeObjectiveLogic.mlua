@@ -1,0 +1,104 @@
+@Logic
+script GameRequestBridgeObjectiveLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method string EncodeString(string value)
+		return _GameRequestBridgeSupportLogic:JsonString(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeNumber(number value)
+		return _GameRequestBridgeSupportLogic:JsonNumber(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeBoolean(boolean value)
+		return _GameRequestBridgeSupportLogic:JsonBoolean(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeStringArray(table values)
+		return _GameRequestBridgeSupportLogic:JsonStringArray(values)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeConditions(table conditions)
+		local encoded = {}
+		for _, condition in ipairs(conditions or {}) do
+			table.insert(encoded, "{\"factType\":" .. self:EncodeString(condition.factType or "")
+				.. ",\"operator\":" .. self:EncodeString(condition["operator"] or "AT_LEAST")
+				.. ",\"dimensionKey\":" .. self:EncodeString(condition.dimensionKey or "")
+				.. ",\"dimensionValue\":" .. self:EncodeString(condition.dimensionValue or "")
+				.. ",\"value\":" .. self:EncodeNumber(condition.value)
+				.. ",\"targetValue\":" .. self:EncodeNumber(condition.targetValue) .. "}")
+		end
+		return "[" .. table.concat(encoded, ",") .. "]"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeRow(table row)
+		-- Field-by-field encoding keeps engine-backed nested tables out of JSONEncode.
+		return "{\"objectiveId\":" .. self:EncodeString(row.objectiveId or "")
+			.. ",\"kind\":" .. self:EncodeString(row.kind or "")
+			.. ",\"title\":" .. self:EncodeString(row.title or "")
+			.. ",\"description\":" .. self:EncodeString(row.description or "")
+			.. ",\"value\":" .. self:EncodeNumber(row.value)
+			.. ",\"targetValue\":" .. self:EncodeNumber(row.targetValue)
+			.. ",\"conditions\":" .. self:EncodeConditions(row.conditions)
+			.. ",\"state\":" .. self:EncodeString(row.state or "")
+			.. ",\"cycle\":" .. self:EncodeString(row.cycle or "")
+			.. ",\"parentObjectiveId\":" .. self:EncodeString(row.parentObjectiveId or "")
+			.. ",\"step\":" .. self:EncodeNumber(row.step)
+			.. ",\"prerequisiteIds\":" .. self:EncodeStringArray(row.prerequisiteIds)
+			.. ",\"rewardJson\":" .. self:EncodeString(row.rewardJson or "{}")
+			.. ",\"claimCount\":" .. self:EncodeNumber(row.claimCount)
+			.. ",\"accepted\":" .. self:EncodeBoolean(row.accepted == true)
+			.. ",\"tracked\":" .. self:EncodeBoolean(row.tracked == true)
+			.. ",\"repeatable\":" .. self:EncodeBoolean(row.repeatable == true)
+			.. ",\"repeatLimit\":" .. self:EncodeNumber(row.repeatLimit)
+			.. ",\"sortOrder\":" .. self:EncodeNumber(row.sortOrder) .. "}"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeArray(table rows)
+		if rows == nil or #rows == 0 then return "[]" end
+		local encoded = {}
+		for _, row in ipairs(rows) do table.insert(encoded, self:EncodeRow(row)) end
+		return "[" .. table.concat(encoded, ",") .. "]"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GetObjectives(GameRequestBridgeComponent bridge, string userId, string requestId)
+		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetObjectives", userId, requestId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			local rows = _ObjectiveProgressLogic:BuildSnapshot(bridge.Entity)
+			local payloadJson = "{\"objectives\":" .. self:EncodeArray(rows) .. "}"
+			return { ok = true, code = "OK", payloadJson = payloadJson, version = 2 }
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClaimObjective(GameRequestBridgeComponent bridge, string userId, string objectiveId, string clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimObjective", userId, clientActionId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			return _ObjectiveProgressLogic:Claim(bridge.Entity, objectiveId, clientActionId)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClaimAllObjectives(GameRequestBridgeComponent bridge, string userId, string kind, string clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAllObjectives", userId, clientActionId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			return _ObjectiveProgressLogic:ClaimAll(bridge.Entity, kind, clientActionId)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MutateQuest(GameRequestBridgeComponent bridge, string userId, string objectiveId, string action, string clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, action .. "Quest", userId, clientActionId, function()
+			local result = _ObjectiveProgressLogic:MutateQuestState(bridge.Entity, objectiveId, string.upper(action))
+			result.payloadJson, result.version = "{}", 2
+			return result
+		end)
+	end
+
+end

@@ -1,0 +1,36 @@
+@Logic
+script GameRequestBridgeDialogLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void StartDialog(GameRequestBridgeComponent bridge, string userId, string dialogId, string requestId)
+		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "StartDialog", userId, requestId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			local result = _DialogFlowLogic:StartForUser(userId, dialogId)
+			result.requestId = requestId
+			result.payloadJson = _HttpService:JSONEncode(result)
+			result.version = 2
+			return result
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AdvanceDialog(GameRequestBridgeComponent bridge, string userId, string scriptId, string choiceId, string requestId)
+		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "AdvanceDialog", userId, requestId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			local result = _DialogFlowLogic:AdvanceForUser(userId, scriptId, choiceId)
+			result.requestId = requestId
+			result.payloadJson = _HttpService:JSONEncode(result)
+			result.version = 2
+			return result
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CancelDialog(GameRequestBridgeComponent bridge, string userId, string requestId)
+		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "CancelDialog", userId, requestId, function()
+			_DialogFlowLogic:Cancel(userId)
+			return { ok = true, code = "OK", payloadJson = "{}", version = 2 }
+		end)
+	end
+
+end

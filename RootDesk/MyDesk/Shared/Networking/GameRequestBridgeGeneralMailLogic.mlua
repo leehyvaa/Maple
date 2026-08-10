@@ -1,0 +1,52 @@
+@Logic
+script GameRequestBridgeGeneralMailLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string Encode(table rows, string requestId)
+		if rows == nil or #rows == 0 then return "{\"mails\":[],\"source\":\"GENERAL\",\"requestId\":"
+			.. _GameRequestBridgeSupportLogic:JsonString(requestId or "") .. "}" end
+		return _HttpService:JSONEncode({ mails = rows, source = "GENERAL", requestId = requestId })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GetGeneralMail(GameRequestBridgeComponent bridge, string userId, string requestId)
+		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetGeneralMail", userId, requestId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = self:Encode({}, requestId), version = 2 } end
+			return { ok = true, code = "OK", payloadJson = self:Encode(_GeneralMailLogic:BuildSnapshot(bridge.Entity), requestId), version = 2 }
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReadGeneralMail(GameRequestBridgeComponent bridge, string userId, string mailId, string clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ReadGeneralMail", userId, clientActionId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = self:Encode({}, clientActionId), version = 2 } end
+			local result = _GeneralMailLogic:Read(bridge.Entity, mailId)
+			result.payloadJson = self:Encode(_GeneralMailLogic:BuildSnapshot(bridge.Entity), clientActionId)
+			result.version = 2
+			return result
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClaimGeneralMail(GameRequestBridgeComponent bridge, string userId, string mailId, string clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimGeneralMail", userId, clientActionId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = self:Encode({}, clientActionId), version = 2 } end
+			local result = _GeneralMailLogic:Claim(bridge.Entity, mailId, clientActionId)
+			result.payloadJson = self:Encode(_GeneralMailLogic:BuildSnapshot(bridge.Entity), clientActionId)
+			result.version = 2
+			return result
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClaimAllGeneralMail(GameRequestBridgeComponent bridge, string userId, string clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAllGeneralMail", userId, clientActionId, function()
+			if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = self:Encode({}, clientActionId), version = 2 } end
+			local result = _GeneralMailLogic:ClaimAll(bridge.Entity, clientActionId)
+			result.payloadJson = self:Encode(_GeneralMailLogic:BuildSnapshot(bridge.Entity), clientActionId)
+			result.version = 2
+			return result
+		end)
+	end
+
+end

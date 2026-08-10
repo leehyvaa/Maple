@@ -1,15 +1,23 @@
 @Logic
 script OperatorCommandConsoleUILogic extends Logic
 
-	property Entity ScreenRoot = "ccacb1c0-5ef0-41a6-b88b-f00dca541e85"
-	property ButtonComponent CloseButton = "4c88985d-ce45-4eaf-ae63-51a5809f803b"
-	property TextInputComponent CommandInput = "1bf8cbc6-c32b-4321-8951-7a2146d87f9f"
-	property ButtonComponent ExecuteButton = "fab42ebb-722b-44d8-a99f-ead4c4befdfb"
-	property Entity CandidateRecyclerEntity = "2897671b-fb16-4f82-80c2-0058c8a2087c"
-	property TextGUIRendererComponent ResultText = "91e837c6-53c4-47eb-b16a-ffd116acaee8"
-	property TextGUIRendererComponent StatusText = "90f2247f-0b2d-4b14-b228-4524ca91e7d3"
+	property Entity ScreenRoot = "aea7bec7-cb85-4365-9984-b2e2f157c9b7"
+	property ButtonComponent CloseButton = "67139147-66ce-4113-9cfa-9eba6d9a0d3a"
+	property TextGUIRendererInputComponent CommandInput = "a26d4505-9860-48b5-b0d1-6b2558b2bfa6"
+	property ButtonComponent ExecuteButton = "4556802c-72cb-4aaf-81f5-14037f202ce2"
+	property Entity CandidateRecyclerEntity = "fa676a65-8322-44e1-9449-84022e0488bd"
+	property TextGUIRendererComponent ResultText = "584ff792-f32d-482a-a594-1ea0682aef36"
+	property TextGUIRendererComponent StatusText = "bdbb6086-9ed5-47d0-9c2f-54444f4c15d7"
 	property table Handlers = {}
 	property table Candidates = {}
+	property table History = {}
+	property integer HistoryIndex = 0
+	property string AuthorizationRequestId = ""
+	property string CandidateRequestId = ""
+	property string PendingCandidatePrefix = ""
+	property number CandidateDebounceRemaining = 0
+	property table CellBindings = {}
+	property table CellIndexes = {}
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -23,23 +31,85 @@ script OperatorCommandConsoleUILogic extends Logic
 		-- Wires the allowlisted command console once.
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.execute = self.ExecuteButton.Entity:ConnectEvent(ButtonClickEvent, self.Execute)
+		self.Handlers.submit = self.CommandInput.Entity:ConnectEvent(TextInputSubmitEvent, function() self:Execute() end)
+		self.Handlers.change = self.CommandInput.Entity:ConnectEvent(TextInputValueChangeEvent, function(event) self:ScheduleCandidates(event.text or "") end)
 		self.CandidateRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateCandidateCell(index, entity) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the console and displays catalog-backed candidates.
-		self.ScreenRoot.Enable = true
+		self.ScreenRoot.Enable = false
+		self.AuthorizationRequestId = "commands:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetOperatorCommands(bridge, "", "commands:" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
+		else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleCandidates(string prefix)
+		self.PendingCandidatePrefix = prefix or ""
+		self.CandidateDebounceRemaining = 0.25
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.CandidateDebounceRemaining <= 0 or not self.ScreenRoot.Enable then return end
+		self.CandidateDebounceRemaining -= delta
+		if self.CandidateDebounceRemaining > 0 then return end
+		self:RequestCandidates(self.PendingCandidatePrefix)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestCandidates(string prefix)
+		local bridge = self:GetBridge()
+		self.CandidateRequestId = "candidates:" .. _UtilLogic:NewGuid()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetOperatorCandidates(bridge, prefix or "", self.CandidateRequestId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetDraft(string commandText)
+		if self.CommandInput ~= nil then self.CommandInput.Text = commandText or "" end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateCandidateCell(integer index, Entity entity)
-		-- Renders one read-only autocomplete candidate.
+		-- Renders one server-authorized autocomplete candidate and binds selection once per recycled cell.
+		if not isvalid(entity) then return end
+		local entityKey = tostring(entity.Id)
+		self.CellIndexes[entityKey] = index
+		if self.CellBindings[entityKey] == nil then
+			self.CellBindings[entityKey] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function()
+				local candidate = self.Candidates[self.CellIndexes[entityKey]]
+				if candidate ~= nil then self:SetDraft(candidate.keyword .. " ") end
+			end) }
+		end
 		local candidate = self.Candidates[index]
 		entity.Enable = candidate ~= nil
-		if candidate ~= nil then entity.TextGUIRendererComponent.Text = candidate.keyword .. " - " .. candidate.description end
+		if candidate ~= nil then entity.TextGUIRendererComponent.Text = candidate.keyword .. "  ["
+			.. tostring(candidate.execSpace) .. "/" .. tostring(candidate.requiredCapability) .. "] - "
+			.. self:ResolveLocalized(candidate.helpLocaleKey, candidate.description) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveLocalized(string key, string fallback)
+		if key ~= nil and key ~= "" then
+			local resolved = _PresentationCopyCatalogLogic:Text(key)
+			if resolved ~= nil and resolved ~= "" and resolved ~= key then return resolved end
+		end
+		return fallback or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAutocomplete()
+		if self.Candidates[1] ~= nil then self:SetDraft(self.Candidates[1].keyword .. " ") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveHistory(integer delta)
+		if #self.History == 0 then return end
+		self.HistoryIndex = math.max(1, math.min(#self.History, self.HistoryIndex + delta))
+		self:SetDraft(self.History[self.HistoryIndex] or "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -47,19 +117,30 @@ script OperatorCommandConsoleUILogic extends Logic
 		-- Sends entered text to the server allowlist rather than evaluating source.
 		local commandText = self.CommandInput.Text or ""
 		local bridge = self:GetBridge()
-		if bridge ~= nil and commandText ~= "" then _GameRequestBridgePriority2Logic:RequestExecuteOperatorCommand(bridge, commandText, "command:" .. _UtilLogic:NewGuid()) end
+		local keyword = string.lower(string.match(commandText, "^%S+") or "")
+		if keyword == "help" then self.ResultText.Text = "Allowlisted commands: " .. tostring(#self.Candidates) return end
+		if keyword == "events" then _UIScreenStateLogic:Navigate("OPEN_LIVEOPS", "") return end
+		if bridge ~= nil and commandText ~= "" then
+			table.insert(self.History, commandText)
+			while #self.History > 32 do table.remove(self.History, 1) end
+			self.HistoryIndex = #self.History + 1
+			_GameRequestBridgePriority2Logic:RequestExecuteOperatorCommand(bridge, commandText, "command:" .. _UtilLogic:NewGuid())
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Returns to the operator tool shell.
-		_UIScreenStateLogic:Navigate("OPEN_OPERATIONS_ADMIN", "")
+		_UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Hides this modal without disconnecting lifetime handlers.
 		self.ScreenRoot.Enable = false
+		self.AuthorizationRequestId = ""
+		self.CandidateRequestId = ""
+		self.CandidateDebounceRemaining = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -67,21 +148,53 @@ script OperatorCommandConsoleUILogic extends Logic
 		-- Releases command console event handlers.
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.ExecuteButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.execute)
+		self.CommandInput.Entity:DisconnectEvent(TextInputSubmitEvent, self.Handlers.submit)
+		self.CommandInput.Entity:DisconnectEvent(TextInputValueChangeEvent, self.Handlers.change)
+		for _, binding in pairs(self.CellBindings) do
+			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.CellBindings = {}
+		self.CellIndexes = {}
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnRequestResult(UIPresentationEvent event)
 		-- Displays the authoritative operator command result.
-		if event.Topic ~= "REQUEST_RESULT" or (event.Action ~= "ExecuteOperatorCommand" and event.Action ~= "GetOperatorCommands") or not self.ScreenRoot.Enable then return end
+		if event.Topic ~= "REQUEST_RESULT" or (event.Action ~= "ExecuteOperatorCommand" and event.Action ~= "GetOperatorCommands"
+			and event.Action ~= "GetOperatorCandidates")
+			or (not self.ScreenRoot.Enable and self.AuthorizationRequestId == "") then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if event.Action == "GetOperatorCommands" and envelope ~= nil and envelope.ok then
+		if event.Action == "GetOperatorCommands" and self.AuthorizationRequestId ~= "" then
+			if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
+			self.AuthorizationRequestId = ""
+			if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
+			self.ScreenRoot.Enable = true
+			self:ScheduleCandidates("")
+			return
+		end
+		if event.Action == "GetOperatorCandidates" then
+			if envelope == nil or envelope.clientActionId ~= self.CandidateRequestId then return end
+			self.CandidateRequestId = ""
+			if not envelope.ok then return end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			self.Candidates = payload ~= nil and (payload.candidates or {}) or {}
 			self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Candidates, false)
 			return
 		end
-		self.ResultText.Text = envelope ~= nil and tostring(envelope.code) or "INVALID_RESPONSE"
+		if event.Action == "ExecuteOperatorCommand" and envelope ~= nil then
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			self.ResultText.Text = tostring(envelope.code) .. "\naudit=" .. tostring(payload ~= nil and payload.auditId or "")
+				.. " [" .. tostring(payload ~= nil and payload.auditState or "UNKNOWN") .. "]"
+		else self.ResultText.Text = envelope ~= nil and tostring(envelope.code) or "INVALID_RESPONSE" end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self.ScreenRoot.Enable then
+			self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Candidates, true)
+		end
 	end
 
 end

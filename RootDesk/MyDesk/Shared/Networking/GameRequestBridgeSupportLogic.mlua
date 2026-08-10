@@ -1,5 +1,32 @@
 @Logic
 script GameRequestBridgeSupportLogic extends Logic
+	method string JsonString(string value)
+		local encoded = value or ""
+		encoded = string.gsub(encoded, "\\", "\\\\")
+		encoded = string.gsub(encoded, "\"", "\\\"")
+		encoded = string.gsub(encoded, "\b", "\\b")
+		encoded = string.gsub(encoded, "\f", "\\f")
+		encoded = string.gsub(encoded, "\n", "\\n")
+		encoded = string.gsub(encoded, "\r", "\\r")
+		encoded = string.gsub(encoded, "\t", "\\t")
+		return "\"" .. encoded .. "\""
+	end
+
+	method string JsonNumber(number value)
+		local normalized = value or 0
+		if normalized ~= normalized or normalized == math.huge or normalized == -math.huge then return "0" end
+		return tostring(normalized)
+	end
+
+	method string JsonBoolean(boolean value)
+		return value and "true" or "false"
+	end
+
+	method string JsonStringArray(table values)
+		local encoded = {}
+		for _, value in ipairs(values or {}) do table.insert(encoded, self:JsonString(tostring(value))) end
+		return "[" .. table.concat(encoded, ",") .. "]"
+	end
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()

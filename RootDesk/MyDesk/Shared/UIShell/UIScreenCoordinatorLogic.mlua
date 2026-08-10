@@ -1,8 +1,6 @@
 @Logic
 script UIScreenCoordinatorLogic extends Logic
-
 	property table ActionHandlers = nil
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Registers navigation handlers before the presentation bus starts routing.
@@ -13,7 +11,6 @@ script UIScreenCoordinatorLogic extends Logic
 		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens routes="
 			.. tostring(coordinator:CountRouteHandlers()))
 	end
-
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
 		self:SupportRegisterHubScreenHandlers(handlers)
@@ -23,27 +20,7 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterPriority2ScreenHandlers(table handlers)
-		-- Registers package-backed screens through the same exclusive-owner navigation path.
-		handlers.OPEN_LIVEOPS = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("LIVEOPS")
-			_LiveOpsEventBoardUILogic:Open()
-		end
-		handlers.OPEN_OBJECTIVES = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("OBJECTIVES")
-			_QuestAchievementUILogic:Open(payloadJson)
-		end
-		handlers.OPEN_DIALOG = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("DIALOG")
-			_DialogUILogic:Open(payloadJson)
-		end
-		handlers.OPEN_OPERATIONS_ADMIN = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("OPERATIONS_ADMIN")
-			_OperationsAdminUILogic:Open()
-		end
-		handlers.OPEN_OPERATOR_COMMAND = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("OPERATOR_COMMAND")
-			_OperatorCommandConsoleUILogic:Open()
-		end
+		_Priority2UIScreenRouteLogic:Register(handlers)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -228,51 +205,7 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetConflictingUiSession()
-		_AvatarAppearanceUILogic:ResetSession()
-		local layer = _UIScreenStateLogic.CurrentLayer
-		local screen = _UIScreenStateLogic.CurrentScreen
-		if layer ~= "MODAL" then
-			_ExpeditionPresentationUILogic:ResetSession()
-		elseif screen == "PRODUCT_HOME" then
-			_HeadquartersUILogic:ResetSession()
-		elseif screen == "MANAGEMENT" then
-			_ExpeditionMaintenanceUILogic:ResetSession()
-		elseif screen == "DUNGEON_EXPEDITION" then
-			_ExpeditionDispatchUILogic:ResetSession()
-		elseif screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" then
-			_ManualExplorationUILogic:ResetSession()
-		elseif screen == "REWARD_SUMMARY" then
-			_RewardSummaryUILogic:ResetSession()
-		elseif screen == "AUTO_EXPLORATION" then
-			_AutoExplorationUILogic:ResetSession()
-		elseif screen == "LIFECYCLE" or screen == "SCOUT" then
-			_FacilityManagementUILogic:ResetSession()
-		elseif screen == "CHARACTER_META" then
-			_CharacterDetailUILogic:ResetSession()
-		elseif screen == "CONVENIENCE" then
-			_SeasonPassUILogic:ResetSession()
-		elseif screen == "SHOP" then
-			_ShopUILogic:ResetSession()
-		elseif screen == "SKILL_CHOICE" or screen == "FIRST_ESCAPE_REWARD" or screen == "RETIREMENT" then
-			_SkillChoiceUILogic:ResetSession()
-		elseif screen == "TRANSFER_MARKET" then
-			_TransferMarketUILogic:ResetSession()
-		elseif screen == "MAILBOX" then
-			_MailboxUILogic:ResetSession()
-		elseif screen == "LIVEOPS" then
-			_LiveOpsEventBoardUILogic:ResetSession()
-		elseif screen == "OBJECTIVES" then
-			_QuestAchievementUILogic:ResetSession()
-		elseif screen == "DIALOG" then
-			_DialogUILogic:ResetSession()
-		elseif screen == "OPERATIONS_ADMIN" then
-			_OperationsAdminUILogic:ResetSession()
-		elseif screen == "OPERATOR_COMMAND" then
-			_OperatorCommandConsoleUILogic:ResetSession()
-		end
-		if not Environment:IsPublishedPlay() then
-			log("DE-U6 SESSION_RESET layer=" .. tostring(layer) .. " screen=" .. tostring(screen))
-		end
+		_UIScreenSessionResetLogic:ResetCurrent()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -282,6 +215,8 @@ script UIScreenCoordinatorLogic extends Logic
 			or action == "RESUME_MANUAL"
 			or action == "START_AUTO_BATTLE_REPLAY"
 			or action == "RESUME_AUTO_REPLAY"
+			or action == "OPEN_DIALOG"
+			or action == "OPEN_OPERATOR_COMMAND"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -291,6 +226,7 @@ script UIScreenCoordinatorLogic extends Logic
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
 			return
 		end
+		_UIScreenOverlayOwnerLogic:AbandonIfInterrupted(action)
 		if self:PreservesExplorationSession(action) then
 			if not Environment:IsPublishedPlay() then
 				log("DE-UI ROUTE_SESSION_PRESERVED action=" .. tostring(action))

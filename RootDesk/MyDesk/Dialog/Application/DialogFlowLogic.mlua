@@ -1,27 +1,81 @@
 @Logic
 script DialogFlowLogic extends Logic
 
+	property table SessionsByUserId = {}
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientNode(table node)
+		-- Never expose catalog-owned tables through an RPC payload. JSONDecode-backed
+		-- nested values use an engine table type that JSONEncode cannot nest safely.
+		if node == nil then return nil end
+		return {
+			scriptId = node.scriptId or "",
+			dialogId = node.dialogId or "",
+			sequence = node.sequence or 0,
+			speaker = node.speaker or "",
+			speakerKey = node.speakerKey or "",
+			text = node.text or "",
+			textKey = node.textKey or "",
+			portraitRuid = node.portraitRuid or "",
+			nextScriptId = node.nextScriptId or "",
+			choiceJson = node.choiceJson or ""
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartForUser(string userId, string dialogId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		-- Starts a declared dialog at its lowest sequence node.
+		if userId == nil or userId == "" then return { ok = false, code = "DIALOG_USER_INVALID" } end
+		if not _Priority2DialogCatalogLogic:EnsureLoaded() then return { ok = false, code = "DIALOG_CATALOG_INVALID" } end
+		local node = _Priority2DialogCatalogLogic.DialogFirstById[dialogId]
+		if node == nil or node.enabled == false then return { ok = false, code = "DIALOG_NOT_FOUND" } end
+		self.SessionsByUserId[userId] = { dialogId = dialogId, currentScriptId = node.scriptId }
+		return { ok = true, code = "OK", node = self:BuildClientNode(node) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceForUser(string userId, string scriptId, string choiceId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		-- Advances only through an authored next node or validated choice target.
+		local session = self.SessionsByUserId[userId]
+		if session == nil then return { ok = false, code = "DIALOG_SESSION_NOT_FOUND" } end
+		if session.currentScriptId ~= scriptId then return { ok = false, code = "DIALOG_SESSION_MISMATCH" } end
+		local current = _Priority2DialogCatalogLogic.DialogScripts ~= nil and _Priority2DialogCatalogLogic.DialogScripts[scriptId] or nil
+		if current == nil or current.enabled == false then return { ok = false, code = "DIALOG_NODE_NOT_FOUND" } end
+		local nextId = current.nextScriptId or ""
+		if choiceId ~= "" then
+			if current.choiceJson == nil or current.choiceJson == "" then return { ok = false, code = "DIALOG_CHOICE_INVALID" } end
+			local choices = _HttpService:JSONDecode(current.choiceJson)
+			local matched = false
+			for _, choice in ipairs(choices or {}) do
+				if choice.choiceId == choiceId then nextId = choice.nextScriptId or "" matched = true break end
+			end
+			if not matched then return { ok = false, code = "DIALOG_CHOICE_INVALID" } end
+		end
+		if nextId == "" then self.SessionsByUserId[userId] = nil return { ok = true, code = "DIALOG_END", ended = true } end
+		local node = _Priority2DialogCatalogLogic.DialogScripts[nextId]
+		if node == nil or node.enabled == false then return { ok = false, code = "DIALOG_NEXT_INVALID" } end
+		session.currentScriptId = node.scriptId
+		return { ok = true, code = "OK", node = self:BuildClientNode(node) }
+	end
+
 	@ExecSpace("ServerOnly")
 	method table Start(string dialogId)
-		-- Starts a declared dialog at its lowest sequence node.
-		if not _Priority2CatalogLogic:EnsureLoaded() then return { ok = false, code = "DIALOG_CATALOG_INVALID" } end
-		local node = _Priority2CatalogLogic.DialogFirstById[dialogId]
-		return node ~= nil and { ok = true, code = "OK", node = node } or { ok = false, code = "DIALOG_NOT_FOUND" }
+		-- Preserves the legacy signature while refusing calls that cannot establish an authenticated owner.
+		return { ok = false, code = "DIALOG_USER_REQUIRED" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Advance(string scriptId, string choiceId)
-		-- Advances only through an authored next node or validated choice target.
-		local current = _Priority2CatalogLogic.DialogScripts ~= nil and _Priority2CatalogLogic.DialogScripts[scriptId] or nil
-		if current == nil then return { ok = false, code = "DIALOG_NODE_NOT_FOUND" } end
-		local nextId = current.nextScriptId or ""
-		if choiceId ~= "" and current.choiceJson ~= "" then
-			local choices = _HttpService:JSONDecode(current.choiceJson)
-			for _, choice in ipairs(choices or {}) do if choice.choiceId == choiceId then nextId = choice.nextScriptId or "" end end
-		end
-		if nextId == "" then return { ok = true, code = "DIALOG_END", ended = true } end
-		local node = _Priority2CatalogLogic.DialogScripts[nextId]
-		return node ~= nil and { ok = true, code = "OK", node = node } or { ok = false, code = "DIALOG_NEXT_INVALID" }
+		-- Preserves the legacy signature while refusing ownerless progression.
+		return { ok = false, code = "DIALOG_SESSION_NOT_FOUND" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Cancel(string userId)
+		-- Releases server-side conversation state when another start replaces the visible dialog.
+		self.SessionsByUserId[userId] = nil
 	end
 
 end

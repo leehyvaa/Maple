@@ -34,6 +34,18 @@ script PlayerGeneralMailComponent extends Component
 			resolved.mails.schemaVersion = resolved.mails.schemaVersion or 1
 			resolved.delivered.schemaVersion = resolved.delivered.schemaVersion or 1
 			resolved.claimed.schemaVersion = resolved.claimed.schemaVersion or 1
+			for mailId, mail in pairs(resolved.mails) do
+				if mailId ~= "schemaVersion" then
+					mail.createdAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(mail.createdAtUtcMs or 0))
+					mail.expiresAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(mail.expiresAtUtcMs or 0))
+				end
+			end
+			for deliveryId, deliveredAt in pairs(resolved.delivered) do
+				if deliveryId ~= "schemaVersion" then resolved.delivered[deliveryId] = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(deliveredAt or 0)) end
+			end
+			for mailId, claimedAt in pairs(resolved.claimed) do
+				if mailId ~= "schemaVersion" then resolved.claimed[mailId] = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(claimedAt or 0)) end
+			end
 		end
 		return resolved
 	end

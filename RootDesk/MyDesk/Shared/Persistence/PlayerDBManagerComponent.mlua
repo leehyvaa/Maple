@@ -276,12 +276,14 @@ script PlayerDBManagerComponent extends Component
 		self.LoadComplete = true
 		self.IsLoading = false
 		self:EnsureAutosaveTimer()
+		local loginDay = math.floor(_UtcSchedulePolicyLogic:NowUtcMs() / 86400000)
 		if _GameplayFactOutboxLogic:Append(self.Entity, "login:" .. tostring(self.Entity.PlayerComponent.UserId)
-			.. ":" .. tostring(_UtcSchedulePolicyLogic:NowUtcMs()), "LOGIN", 1, "{}") then
+			.. ":day:" .. tostring(loginDay), "LOGIN", 1, "{}") then
 			_GameplayFactOutboxLogic:Drain(self.Entity)
 		end
 		_GeneralMailLogic:DeliverTemplate(self.Entity, "WELCOME_MAIL", "welcome:v1")
 		_GlobalMailCampaignLogic:DeliverActiveCampaigns(self.Entity)
+		_PersonalMailDeliveryLogic:Ingest(self.Entity, self.Entity.PlayerComponent.UserId)
 		if lockRepair.changed then
 			-- C-1: reconcile only touches the roster, so persist that one domain instead of
 			-- re-serializing and re-writing all eight account aggregates.

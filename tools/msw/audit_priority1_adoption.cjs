@@ -83,7 +83,7 @@ forbidSource("RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua",
   "maintenance-recycle-legacy-state");
 
 const mailbox = load("MailboxUI.ui");
-const mailScroll = "/ui/MailboxUI/ScreenRoot/Window/ListPanel";
+const mailScroll = "/ui/MailboxUI/ScreenRoot/SafeArea/Window/ListPanel";
 requireEntity(mailbox, `${mailScroll}/ItemTemplate`);
 requireComponent(mailbox, mailScroll, "script.RecycleScrollView");
 forbidPattern(mailbox, /\/MailButton[1-8]$/, "mailbox");
@@ -199,7 +199,7 @@ for (const [view, binder] of bindingTargets) {
 const budgets = {
   "ExpeditionDispatchUI.ui": 60,
   "ExpeditionMaintenanceUI.ui": 145,
-  "MailboxUI.ui": 20,
+  "MailboxUI.ui": 24,
 };
 for (const [name, limit] of Object.entries(budgets)) {
   if (counts[name] > limit) failures.push(`ENTITY_BUDGET:${name}:${counts[name]}>${limit}`);

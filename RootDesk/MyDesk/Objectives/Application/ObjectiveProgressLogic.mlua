@@ -2,65 +2,216 @@
 script ObjectiveProgressLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method boolean ApplyDailyReset(table questData, table achievementData)
-		-- Resets only DAY-scoped objective rows at the canonical UTC day boundary.
-		local dayStart = math.floor(_UtcSchedulePolicyLogic:NowUtcMs() / 86400000) * 86400000
+	method integer CycleStartUtcMs(string cycle, integer nowUtcMs)
+		return _UtcSchedulePolicyLogic:GetCycleStartUtcMs(cycle, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyCycleReset(table questData, table achievementData)
+		-- Resets daily and weekly rows independently at canonical UTC boundaries.
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local changed = false
-		if (questData.resetAtUtcMs or 0) < dayStart or (achievementData.resetAtUtcMs or 0) < dayStart then
-			for id, objective in pairs(_Priority2CatalogLogic.Objectives) do
-				if objective.cycle == "DAY" then
+		questData.cycleReset = questData.cycleReset or { schemaVersion = 1, DAY = questData.resetAtUtcMs or 0, WEEK = 0 }
+		achievementData.cycleReset = achievementData.cycleReset or { schemaVersion = 1, DAY = achievementData.resetAtUtcMs or 0, WEEK = 0 }
+		for _, cycle in ipairs({ "DAY", "WEEK" }) do
+			local cycleStart = self:CycleStartUtcMs(cycle, now)
+			if (questData.cycleReset[cycle] or 0) < cycleStart or (achievementData.cycleReset[cycle] or 0) < cycleStart then
+				for id, objective in pairs(_Priority2ObjectiveCatalogLogic.Objectives) do
+					if objective.cycle == cycle then
 					if objective.kind == "QUEST" then questData.quests[id] = nil else achievementData.achievements[id] = nil end
+					end
 				end
+				questData.cycleReset[cycle] = cycleStart
+				achievementData.cycleReset[cycle] = cycleStart
+				changed = true
 			end
-			questData.resetAtUtcMs = dayStart
-			achievementData.resetAtUtcMs = dayStart
-			changed = true
 		end
+		questData.resetAtUtcMs = questData.cycleReset.DAY
+		achievementData.resetAtUtcMs = achievementData.cycleReset.DAY
 		return changed
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyFact(Entity owner, string factType, integer amount)
+	method boolean IsAvailable(table objective, table questData, table achievementData, integer nowUtcMs)
+		if objective == nil or not objective.enabled then return false end
+		if (objective.startUtcMs or 0) > 0 and nowUtcMs < objective.startUtcMs then return false end
+		if (objective.endUtcMs or 0) > 0 and nowUtcMs >= objective.endUtcMs then return false end
+		for _, prerequisiteId in ipairs(objective.prerequisiteIds or {}) do
+			local prerequisite = _Priority2ObjectiveCatalogLogic.Objectives[prerequisiteId]
+			local source = prerequisite ~= nil and (prerequisite.kind == "QUEST" and questData.quests or achievementData.achievements) or nil
+			if source == nil or source[prerequisiteId] == nil or source[prerequisiteId].state ~= "CLAIMED" then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureConditionValues(table row, table objective)
+		row.values = row.values or { schemaVersion = 1 }
+		if row.value ~= nil and objective.conditions[1] ~= nil and row.values[objective.conditions[1].progressKey] == nil then
+			row.values[objective.conditions[1].progressKey] = row.values[objective.conditions[1].factType] or row.value
+		end
+		for _, condition in ipairs(objective.conditions or {}) do row.values[condition.progressKey] = math.floor(row.values[condition.progressKey] or 0) end
+		return row.values
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RefreshCompletion(table row, table objective)
+		local complete = true
+		local totalValue, totalTarget = 0, 0
+		local values = self:EnsureConditionValues(row, objective)
+		for _, condition in ipairs(objective.conditions or {}) do
+			local value = math.min(condition.targetValue, values[condition.progressKey] or 0)
+			totalValue += value
+			totalTarget += condition.targetValue
+			if value < condition.targetValue then complete = false end
+		end
+		row.value = totalValue
+		row.targetValue = totalTarget
+		if row.state ~= "CLAIMED" then row.state = complete and "COMPLETABLE" or "IN_PROGRESS" end
+		return complete
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesCondition(table fact, table condition)
+		if condition.factType ~= fact.factType then return false end
+		local dimensions = fact.dimensions or {}
+		if condition["operator"] == "HAS_DIMENSION" or condition["operator"] == "DISTINCT_COUNT" then
+			return dimensions[condition.dimensionKey] ~= nil and tostring(dimensions[condition.dimensionKey]) ~= ""
+		end
+		if condition["operator"] == "IN_SET" then
+			local actual = tostring(dimensions[condition.dimensionKey] or "")
+			for _, allowed in ipairs(condition.allowedValues or {}) do if tostring(allowed) == actual then return true end end
+			return false
+		end
+		if condition.dimensionKey ~= "" then return tostring(dimensions[condition.dimensionKey] or "") == tostring(condition.dimensionValue or "") end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyConditionValue(table row, table fact, table condition)
+		local values = row.values
+		local current = math.floor(values[condition.progressKey] or 0)
+		if condition["operator"] == "EQUALS" then
+			if condition.dimensionKey ~= "" or fact.amount == condition.targetValue then return condition.targetValue end
+			return current
+		end
+		if condition["operator"] == "HAS_DIMENSION" then return condition.targetValue end
+		if condition["operator"] == "DISTINCT_COUNT" then
+			row.distinctValues = row.distinctValues or { schemaVersion = 1 }
+			local bucket = row.distinctValues[condition.progressKey] or { schemaVersion = 1 }
+			bucket[tostring(fact.dimensions[condition.dimensionKey])] = true
+			row.distinctValues[condition.progressKey] = bucket
+			local count = 0
+			for key, _ in pairs(bucket) do if key ~= "schemaVersion" then count += 1 end end
+			return math.min(condition.targetValue, count)
+		end
+		return math.min(condition.targetValue, current + fact.amount)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyFactRecord(Entity owner, table fact)
+		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return false end
 		-- Projects one durable gameplay fact into quest and achievement aggregates.
-		if not _Priority2CatalogLogic:EnsureLoaded() or amount <= 0 then return end
+		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() or fact == nil or (fact.amount or 0) <= 0
+			or (fact.factType or "") == "" then return false end
 		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
-		if quests == nil or achievements == nil then return end
+		if quests == nil or achievements == nil then return false end
 		local questData = quests:GetData()
 		local achievementData = achievements:GetData()
-		self:ApplyDailyReset(questData, achievementData)
-		for id, objective in pairs(_Priority2CatalogLogic.Objectives) do
-			if objective.enabled and objective.factType == factType then
+		self:ApplyCycleReset(questData, achievementData)
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		for id, objective in pairs(_Priority2ObjectiveCatalogLogic.Objectives) do
+			if self:IsAvailable(objective, questData, achievementData, now) then
 				local targetData = objective.kind == "QUEST" and questData.quests or achievementData.achievements
-				local row = targetData[id] or { value = 0, state = "IN_PROGRESS", updatedAtUtcMs = 0 }
+				local row = targetData[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", updatedAtUtcMs = 0, claimCount = 0 }
 				if row.state ~= "CLAIMED" then
-					row.value = math.min(objective.targetValue, (row.value or 0) + amount)
-					row.state = row.value >= objective.targetValue and "COMPLETABLE" or "IN_PROGRESS"
-					row.updatedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
-					targetData[id] = row
+					local matched = false
+					local values = self:EnsureConditionValues(row, objective)
+					for _, condition in ipairs(objective.conditions or {}) do
+						if self:MatchesCondition(fact, condition) then
+							values[condition.progressKey] = self:ApplyConditionValue(row, fact, condition)
+							matched = true
+						end
+					end
+					if matched then self:RefreshCompletion(row, objective) row.updatedAtUtcMs = now targetData[id] = row end
 				end
 			end
 		end
 		quests:Store(questData)
 		achievements:Store(achievementData)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyFact(Entity owner, string factType, integer amount)
+		return self:ApplyFactRecord(owner, { factType = factType, amount = amount, dimensions = {} })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MutateQuestState(Entity owner, string objectiveId, string action)
+		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
+		local objective = _Priority2ObjectiveCatalogLogic.Objectives[objectiveId]
+		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
+		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
+		if objective == nil or objective.kind ~= "QUEST" or quests == nil or achievements == nil then return { ok = false, code = "QUEST_NOT_FOUND" } end
+		local questData, achievementData = quests:GetData(), achievements:GetData()
+		if not self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs()) then return { ok = false, code = "QUEST_LOCKED" } end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey }
+		})
+		if not unit.ok then return unit end
+		local row = questData.quests[objectiveId]
+		if action == "ACCEPT" then
+			if row == nil then row = { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", accepted = true, claimCount = 0 } end
+			row.accepted, row.updatedAtUtcMs = true, _UtcSchedulePolicyLogic:NowUtcMs()
+			questData.quests[objectiveId] = row
+		elseif action == "ABANDON" then
+			if row == nil or row.state == "COMPLETABLE" or row.state == "CLAIMED" then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "QUEST_ABANDON_FORBIDDEN" } end
+			questData.quests[objectiveId] = nil
+			if questData.trackedObjectiveId == objectiveId then questData.trackedObjectiveId = "" end
+		elseif action == "TRACK" then
+			if row == nil then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "QUEST_NOT_ACCEPTED" } end
+			questData.trackedObjectiveId = objectiveId
+		else _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "QUEST_ACTION_INVALID" } end
+		quests:Store(questData)
+		return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "QUEST_" .. action, saveAll = true })
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildSnapshot(Entity owner)
+		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return _HttpService:JSONDecode("[]") end
 		-- Builds a client-safe ordered objective snapshot.
-		local rows = _HttpService:JSONDecode("[]")
-		if not _Priority2CatalogLogic:EnsureLoaded() then return rows end
+		local rows = {}
+		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() then return rows end
 		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
 		if quests == nil or achievements == nil then return rows end
 		local questData, achievementData = quests:GetData(), achievements:GetData()
-		local reset = self:ApplyDailyReset(questData, achievementData)
+		local reset = self:ApplyCycleReset(questData, achievementData)
 		if reset then quests:Store(questData) achievements:Store(achievementData) end
-		for id, objective in pairs(_Priority2CatalogLogic.Objectives) do
+		for id, objective in pairs(_Priority2ObjectiveCatalogLogic.Objectives) do
 			if objective.enabled then
 				local source = objective.kind == "QUEST" and questData.quests or achievementData.achievements
-				local progress = source[id] or { value = 0, state = "IN_PROGRESS" }
-				table.insert(rows, { objectiveId = id, kind = objective.kind, title = objective.title, description = objective.description, value = progress.value or 0, targetValue = objective.targetValue, state = progress.state or "IN_PROGRESS", sortOrder = objective.sortOrder })
+				local available = self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs())
+				local progress = source[id] or { value = 0, values = { schemaVersion = 1 }, state = available and "AVAILABLE" or "LOCKED", claimCount = 0 }
+				if source[id] ~= nil then self:RefreshCompletion(progress, objective) end
+				local conditions = {}
+				for _, condition in ipairs(objective.conditions or {}) do table.insert(conditions, {
+					factType = condition.factType, ["operator"] = condition["operator"], dimensionKey = condition.dimensionKey,
+					value = progress.values ~= nil and (progress.values[condition.progressKey] or 0) or 0,
+					targetValue = condition.targetValue }) end
+				local prerequisiteIds = {}
+				for _, prerequisiteId in ipairs(objective.prerequisiteIds or {}) do table.insert(prerequisiteIds, prerequisiteId) end
+				local totalTarget = 0
+				for _, condition in ipairs(objective.conditions or {}) do totalTarget += condition.targetValue end
+				table.insert(rows, { objectiveId = id, kind = objective.kind, title = objective.title, description = objective.description, value = progress.value or 0, targetValue = progress.targetValue or totalTarget,
+					conditions = conditions, state = available and (progress.state or "AVAILABLE") or "LOCKED", cycle = objective.cycle, parentObjectiveId = objective.parentObjectiveId or "", step = objective.step or 0,
+					prerequisiteIds = prerequisiteIds, rewardJson = objective.rewardJson or "{}",
+					claimCount = progress.claimCount or 0, accepted = progress.accepted == true,
+					tracked = objective.kind == "QUEST" and questData.trackedObjectiveId == id,
+					repeatable = objective.repeatable, repeatLimit = objective.repeatLimit, sortOrder = objective.sortOrder })
 			end
 		end
 		table.sort(rows, function(a, b) return a.sortOrder < b.sortOrder end)
@@ -69,30 +220,83 @@ script ObjectiveProgressLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Claim(Entity owner, string objectiveId, string clientActionId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
 		-- Claims one completed objective atomically with its wallet reward.
-		local objective = _Priority2CatalogLogic.Objectives ~= nil and _Priority2CatalogLogic.Objectives[objectiveId] or nil
-		local progress = objective ~= nil and (objective.kind == "QUEST" and owner:GetComponent("script.PlayerQuestProgressComponent") or owner:GetComponent("script.PlayerAchievementProgressComponent")) or nil
+		local objective = _Priority2ObjectiveCatalogLogic.Objectives ~= nil and _Priority2ObjectiveCatalogLogic.Objectives[objectiveId] or nil
+		local questProgress = owner:GetComponent("script.PlayerQuestProgressComponent")
+		local achievementProgress = owner:GetComponent("script.PlayerAchievementProgressComponent")
+		local progress = objective ~= nil and (objective.kind == "QUEST" and questProgress or achievementProgress) or nil
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if objective == nil or progress == nil or resources == nil then return { ok = false, code = "OBJECTIVE_NOT_FOUND" } end
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if objective == nil or progress == nil or resources == nil or questProgress == nil or achievementProgress == nil then return { ok = false, code = "OBJECTIVE_NOT_FOUND" } end
 		local data = progress:GetData()
+		local questData = questProgress:GetData()
+		local achievementData = achievementProgress:GetData()
+		self:ApplyCycleReset(questData, achievementData)
+		if not self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs()) then return { ok = false, code = "OBJECTIVE_LOCKED" } end
 		local entries = objective.kind == "QUEST" and data.quests or data.achievements
 		local row = entries[objectiveId]
 		if row == nil or row.state ~= "COMPLETABLE" then return { ok = false, code = "OBJECTIVE_NOT_COMPLETABLE" } end
-		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = progress, domainKey = objective.kind == "QUEST" and _PersistenceDomainRegistryLogic.QuestProgressKey or _PersistenceDomainRegistryLogic.AchievementProgressKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unit.ok then return unit end
 		local reward = _HttpService:JSONDecode(objective.rewardJson or "{}")
+		local participants = {
+			{ target = questProgress, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey },
+			{ target = achievementProgress, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		}
+		if inventory ~= nil and (reward.stackables ~= nil or reward.equipment ~= nil) then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unit.ok then return unit end
 		local wallet = reward.wallet or {}
 		local grant = resources:AddWalletOnce("objective:" .. objectiveId .. ":" .. clientActionId, wallet)
 		if grant == nil or grant.ok ~= true then _PersistenceUnitOfWorkLogic:Rollback(unit) return grant or { ok = false, code = "REWARD_FAILED" } end
-		row.state = "CLAIMED"
+		if reward.stackables ~= nil then
+			if inventory == nil then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "INVENTORY_MISSING" } end
+			for stackableId, amount in pairs(reward.stackables) do
+				local inventoryData = inventory:GetData()
+				local itemGrant = inventory:AddStackableOnce("objective:" .. objectiveId .. ":" .. clientActionId .. ":" .. stackableId, stackableId, math.floor(amount or 0), inventoryData.dataVersion)
+				if not itemGrant.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return itemGrant end
+			end
+		end
+		if reward.equipment ~= nil then
+			if inventory == nil then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "INVENTORY_MISSING" } end
+			for index, equipment in ipairs(reward.equipment) do
+				local inventoryData = inventory:GetData()
+				local instanceId = "objective-" .. objectiveId .. "-" .. clientActionId .. "-" .. tostring(index)
+				local itemGrant = inventory:AddEquipmentOnce("objective:" .. objectiveId .. ":" .. clientActionId .. ":equipment:" .. tostring(index), instanceId, equipment.templateId or "", inventoryData.dataVersion)
+				if not itemGrant.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return itemGrant end
+			end
+		end
+		row.claimCount = (row.claimCount or 0) + 1
+		if objective.repeatable and row.claimCount < objective.repeatLimit then
+			row.values = { schemaVersion = 1 }
+			row.value = 0
+			row.targetValue = nil
+			row.state = "IN_PROGRESS"
+		else
+			row.state = "CLAIMED"
+		end
 		row.claimedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		entries[objectiveId] = row
-		progress:Store(data)
+		questProgress:Store(questData)
+		achievementProgress:Store(achievementData)
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OBJECTIVE_CLAIM", saveAll = true })
 		return committed.ok and { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode(self:BuildSnapshot(owner)) } or committed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAll(Entity owner, string kind, string clientActionId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		local snapshot = self:BuildSnapshot(owner)
+		local claimed, failed = 0, 0
+		for _, row in ipairs(snapshot) do
+			if row.kind == kind and row.state == "COMPLETABLE" then
+				local result = self:Claim(owner, row.objectiveId, clientActionId .. ":" .. row.objectiveId)
+				if result ~= nil and result.ok then claimed += 1 else failed += 1 end
+			end
+		end
+		return { ok = failed == 0, code = failed == 0 and "OK" or "PARTIAL_FAILURE",
+			payloadJson = _HttpService:JSONEncode({ claimed = claimed, failed = failed, objectives = self:BuildSnapshot(owner) }) }
 	end
 
 end

@@ -1,0 +1,74 @@
+@Logic
+script Priority2OperatorCatalogLogic extends Logic
+	property table Commands = nil
+	property table AliasToKeyword = nil
+	property boolean IsReady = false
+	property integer Revision = 0
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidate()
+		local data = _DataService:GetTable("CommandDefinitionData")
+		if data == nil then return { ok = false, code = "DATASET_MISSING" } end
+		local commands, aliases = {}, {}
+		for row = 1, data:GetRowCount() do
+			local keyword = string.lower(data:GetCell(row, "keyword") or "")
+			local mutationRaw = data:GetCell(row, "isMutation") or ""
+			local publishedRaw = data:GetCell(row, "isPublishedBuildAllowed") or ""
+			local item = { commandId = data:GetCell(row, "commandId") or "", keyword = keyword, aliases = {}, execSpace = data:GetCell(row, "execSpace") or "",
+				argumentSchema = data:GetCell(row, "argumentSchema") or "", description = data:GetCell(row, "description") or "", requiredCapability = data:GetCell(row, "requiredCapability") or "",
+				isMutation = mutationRaw == "true", isPublishedBuildAllowed = publishedRaw == "true", redactionPolicy = data:GetCell(row, "redactionPolicy") or "",
+				handlerId = data:GetCell(row, "handlerId") or "", helpLocaleKey = data:GetCell(row, "helpLocaleKey") or "",
+				minArgs = math.floor(tonumber(data:GetCell(row, "minArgs")) or -1), maxArgs = math.floor(tonumber(data:GetCell(row, "maxArgs")) or -1),
+				enabled = data:GetCell(row, "enabled") == "true" }
+			if keyword == "" or commands[keyword] ~= nil or item.commandId == "" or (item.execSpace ~= "SERVER" and item.execSpace ~= "CLIENT")
+				or item.argumentSchema == "" or item.requiredCapability == "" or item.handlerId == "" or item.helpLocaleKey == ""
+				or item.minArgs < 0 or item.maxArgs < item.minArgs or (mutationRaw ~= "true" and mutationRaw ~= "false")
+				or (publishedRaw ~= "true" and publishedRaw ~= "false") or (item.isMutation and item.execSpace ~= "SERVER") then
+				return { ok = false, code = "COMMAND_INVALID:" .. keyword }
+			end
+			commands[keyword] = item
+			local aliasesRaw = data:GetCell(row, "aliases") or ""
+			for alias in string.gmatch(aliasesRaw, "[^|]+") do
+				alias = string.lower(alias)
+				if alias == keyword or commands[alias] ~= nil or aliases[alias] ~= nil then return { ok = false, code = "COMMAND_ALIAS_DUPLICATE:" .. alias } end
+				aliases[alias] = keyword
+				table.insert(item.aliases, alias)
+			end
+		end
+		return { ok = true, commands = commands, aliases = aliases }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Load(boolean force)
+		if self.IsReady and not force then return true end
+		local executed, candidate = pcall(function() return self:BuildCandidate() end)
+		if not executed or candidate == nil or not candidate.ok then
+			self.LastErrorCode = executed and candidate ~= nil and candidate.code or "LOAD_EXCEPTION"
+			log_error("DE-P2 OPERATOR_CATALOG_REJECTED code=" .. tostring(self.LastErrorCode) .. " servingRevision=" .. tostring(self.Revision))
+			return false
+		end
+		self.Commands, self.AliasToKeyword = candidate.commands, candidate.aliases
+		self.IsReady, self.LastErrorCode = true, ""
+		self.Revision += 1
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resolve(string keyword)
+		if not self:EnsureLoaded() then return nil end
+		local normalized = string.lower(keyword or "")
+		local canonical = self.AliasToKeyword[normalized] or normalized
+		return self.Commands[canonical]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		return self:Load(false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Reload()
+		return self:Load(true)
+	end
+end

@@ -1,9 +1,41 @@
 @Logic
 script UtcSchedulePolicyLogic extends Logic
+	property integer UnixEpochOffsetMs = 62135596800000
 
 	method integer NowUtcMs()
-		-- Returns the engine-provided UTC elapsed time in milliseconds.
-		return DateTime.UtcNow.Elapsed
+		-- MSW DateTime.Elapsed is measured from 0001-01-01. Package schedules and
+		-- persisted DTOs use Unix epoch milliseconds, so normalize at one boundary.
+		return math.max(0, DateTime.UtcNow.Elapsed - self.UnixEpochOffsetMs)
+	end
+
+	method integer NormalizePersistedUtcMs(integer value)
+		-- Migrates Priority-2 values written before the Unix-epoch correction.
+		if value >= self.UnixEpochOffsetMs then return value - self.UnixEpochOffsetMs end
+		return math.max(0, value)
+	end
+
+	method integer ParseUtcMs(string value)
+		return self:NormalizePersistedUtcMs(math.floor(tonumber(value) or 0))
+	end
+
+	method integer GetCycleStartUtcMs(string cycle, integer atUtcMs)
+		local dayMs = 86400000
+		local dayStart = math.floor(math.max(0, atUtcMs) / dayMs) * dayMs
+		if cycle == "WEEK" then return math.floor(dayStart / (7 * dayMs)) * (7 * dayMs) end
+		return dayStart
+	end
+
+	method string GetCycleId(string cycle, integer atUtcMs)
+		return cycle .. ":" .. tostring(self:GetCycleStartUtcMs(cycle, atUtcMs))
+	end
+
+	method integer GetNextBoundaryUtcMs(string cycle, integer atUtcMs)
+		local span = cycle == "WEEK" and 604800000 or 86400000
+		return self:GetCycleStartUtcMs(cycle, atUtcMs) + span
+	end
+
+	method string FormatUtcMs(integer value)
+		return tostring(self:NormalizePersistedUtcMs(value))
 	end
 
 	method integer ResolveStatus(integer previewUtcMs, integer startUtcMs, integer endUtcMs, integer closeUtcMs)

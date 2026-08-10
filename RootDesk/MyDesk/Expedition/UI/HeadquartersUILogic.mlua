@@ -193,6 +193,7 @@ script HeadquartersUILogic extends Logic
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
 				_GameRequestBridgeSeasonLogic:RequestGetConvenience(bridge,"home-cosmetic-get-" .. _UtilLogic:NewGuid())
+				_GameRequestBridgePriority2Logic:RequestGetPriority2Features(bridge, "p2-features:" .. _UtilLogic:NewGuid())
 			end
 			self:RefreshResourceHud()
 		end
@@ -751,7 +752,7 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "AllianceIdentity"
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
 			and operation ~= "SeasonCosmetic" and operation ~= "GetConvenience"
-			and operation ~= "SetHomeCosmetic" and operation ~= "Load" then
+			and operation ~= "SetHomeCosmetic" and operation ~= "Load" and operation ~= "GetPriority2Features" then
 			return
 		end
 		if envelope.ok ~= true then
@@ -765,6 +766,11 @@ script HeadquartersUILogic extends Logic
 		end
 		if operation == "Load" then
 			self:ApplyResourceHud(result.gold, result.energy, result.wallet)
+			return
+		end
+		if operation == "GetPriority2Features" then
+			_Priority2FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true)
+			_HeadquartersLifecycleSupportLogic:ApplyPriority2FeatureVisibility(self)
 			return
 		end
 		if operation == "GetConvenience" or operation == "SetHomeCosmetic" then

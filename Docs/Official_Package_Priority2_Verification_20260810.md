@@ -72,3 +72,56 @@
 - 영속 상태: quest 1, achievement 1, mail 1, pending facts 0, fact receipts 2
 
 Published Play의 운영 명령 권한은 운영자 roster가 연결되기 전까지 의도적으로 fail-closed다.
+
+## 2026-08-11 재검토 보완 검증
+
+이번 재검토에서 확인된 구조·런타임 문제를 모두 수정한 뒤 다시 검증했다.
+
+- Maker Build Console: 511 logs, `Error 0`
+- Maker 새 Play 세션 초기화: 런타임 `Error 0`
+- `DE-P2 CATALOGS_READY sets=7 domains=5`
+- `DE-P2 FLAGS_READY count=7`
+- `RequestRateLimitData`: Server Request 95개와 exact 일치
+- `LocalizedUIBindingData`: 640행 exact 계약 일치
+- `node tools/msw/audit_priority2_adoption.cjs`: PASS, package hash 7/7, failures 0
+- P2 UI 7개 lint: clean
+- P2 UI suite 및 Mailbox builder 2회 연속 실행: 파일·바인딩 hash 변화 0
+- `git diff --check`: PASS
+
+정식 `Navigate` 경로 재검증 결과:
+
+| Action | 화면 소유권 | 응답 | 런타임 오류 |
+|---|---|---|---|
+| `OPEN_LIVEOPS` | `MODAL/LIVEOPS` | `GetLiveOps OK` | 0 |
+| `OPEN_OBJECTIVES` | `MODAL/OBJECTIVES` | `GetObjectives OK` | 0 |
+| `OPEN_MAILBOX` | `MODAL/MAILBOX` | `GetGeneralMail OK` | 0 |
+| `OPEN_DIALOG` | `MODAL/DIALOG` | `StartDialog OK` | 0 |
+| `OPEN_OPERATIONS_ADMIN` | `MODAL/OPERATIONS_ADMIN` | `GetOperatorCommands OK` | 0 |
+| `OPEN_OPERATOR_COMMAND` | `MODAL/OPERATOR_COMMAND` | `GetOperatorCommands OK` | 0 |
+
+추가 통제 시험:
+
+- 모든 기능 플래그가 `false`일 때 `OPEN_LIVEOPS`는 `DE-P2 ROUTE_BLOCKED`를 남기고 `PRODUCT_HOME`을 유지했다.
+- 테스트 중 활성화한 플래그 7개는 검증 종료 전에 모두 `false`로 복원했고, 클라이언트 스냅샷 갱신 후 차단 상태를 재확인했다.
+- 공유 저장 GET 장애 주입은 `LAST_KNOWN_GOOD`, `stale=true`, `injected=true`로 복구했다.
+- Objective/Dialog/Operator의 MSW 중첩 테이블 `JSONEncode` 오류를 명시적 wire DTO 인코딩으로 제거했다.
+
+전체 release/localization 감사에는 P1 및 미사용 공식 샘플 UI를 포함한 기존 전역 부채가 남아 있으나, P2 전용 감사와 P2 UI 경로에는 실패가 없다.
+
+## 2026-08-11 최종 수정 검증
+
+정적 검증:
+
+- `audit_priority2_adoption.cjs`: PASS, package/archive/README hash 7/7, server RPC 99개와 rate-limit/owner mapping exact 일치
+- `audit_priority1_adoption.cjs`: PASS, P1 회귀 0건, priority queue behavior 8,470 case 통과
+- `audit_ui_qa.cjs`: PASS, 기존 production UI와 P2 modal UI를 함께 검사
+- `audit_localization.cjs`: PASS, locale 1,920개, 현재 UI binding 549개, 실패 0건
+- `git diff --check`: PASS
+
+Maker 검증:
+
+- Refresh 후 Build Console: 476 logs, `Error 0`
+- Play 부팅: `DE-SECURITY RATE_LIMITS_READY ... functions=99`, `DE-P2 CATALOGS_READY sets=7 domains=5`, runtime `Error 0`
+- 기능 비활성 상태 `OPEN_LIVEOPS`: `DE-P2 ROUTE_BLOCKED flag=EVENT_BOARD_ENABLED`, owner는 `MODAL/PRODUCT_HOME` 유지
+- transient client snapshot으로 정식 Navigate 경로만 사용해 `OPEN_OBJECTIVES → OPEN_DIALOG → OPEN_LIVEOPS`를 검증했다. owner는 각각 `MODAL/OBJECTIVES`, `MODAL/DIALOG`, `MODAL/LIVEOPS`였고, Dialog 중단 시 `DE-UI OVERLAY_OWNER_ABANDONED action=OPEN_LIVEOPS screen=DIALOG`가 기록됐다.
+- 검증 snapshot은 `{}`/unauthorized로 복원하고 `OPEN_PRODUCT_HOME`으로 돌아간 뒤 `MODAL/PRODUCT_HOME`을 확인했다. 영속 operational flag는 변경하지 않았다.

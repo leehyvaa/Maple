@@ -1,12 +1,32 @@
 @Logic
 script OperatorAuthorizationLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table LoadEntry(string userId)
+		if userId == nil or userId == "" then return nil end
+		if not Environment:IsPublishedPlay() then return { enabled = true, capabilities = { ALL = true } } end
+		return _OperatorRosterStorageLogic:Load(userId)
+	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsAuthorized(string userId)
-		-- Allows local Maker operators and fails closed in published play until an external roster is configured.
-		if userId == nil or userId == "" then return false end
-		if not Environment:IsPublishedPlay() then return true end
-		return false
+		-- Maker remains convenient while published play resolves an explicit durable roster entry.
+		return self:LoadEntry(userId) ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasCapability(string userId, string capability)
+		-- Centralizes capability checks so a published roster can be introduced without changing handlers.
+		if capability == nil or capability == "" then return false end
+		local entry = self:LoadEntry(userId)
+		if entry == nil then return false end
+		return entry.capabilities.ALL == true or entry.capabilities[capability] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProvisionForPublished(string userId, table capabilities)
+		-- Bootstrap-only API: Maker test may provision the first published roster record; published callers cannot self-elevate.
+		if Environment:IsPublishedPlay() or userId == "" or type(capabilities) ~= "table" then return { ok = false, code = "ROSTER_PROVISION_FORBIDDEN" } end
+		return _OperatorRosterStorageLogic:Save(userId, capabilities)
 	end
 
 end

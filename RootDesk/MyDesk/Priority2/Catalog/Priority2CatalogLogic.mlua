@@ -1,93 +1,55 @@
 @Logic
 script Priority2CatalogLogic extends Logic
-
-	property table Events = nil
-	property table Flags = nil
-	property table Messages = nil
-	property table Objectives = nil
-	property table MailTemplates = nil
-	property table DialogScripts = nil
-	property table DialogFirstById = nil
-	property table Commands = nil
 	property boolean IsReady = false
+	property integer Revision = 0
+	property string LastErrorCode = ""
 
 	@ExecSpace("ServerOnly")
-	method boolean ParseBoolean(string value)
-		-- Parses strict dataset boolean cells.
-		return value == "true"
+	method boolean RefreshState(boolean reload)
+		-- Coordinates independent bounded-context catalogs without owning their data.
+		local operations = {
+			{ name = "LIVEOPS", target = _Priority2LiveOpsCatalogLogic },
+			{ name = "OBJECTIVE", target = _Priority2ObjectiveCatalogLogic },
+			{ name = "MAIL", target = _Priority2MailCatalogLogic },
+			{ name = "DIALOG", target = _Priority2DialogCatalogLogic },
+			{ name = "OPERATOR", target = _Priority2OperatorCatalogLogic }
+		}
+		local allReady = true
+		local revisions = 0
+		for _, operation in ipairs(operations) do
+			local ok = reload and operation.target:Reload() or operation.target:EnsureLoaded()
+			if ok then revisions += operation.target.Revision
+			else
+				allReady = false
+				self.LastErrorCode = operation.name .. ":" .. tostring(operation.target.LastErrorCode)
+				log_error("DE-P2 CATALOG_DOMAIN_INVALID domain=" .. operation.name .. " code=" .. tostring(operation.target.LastErrorCode))
+			end
+		end
+		self.IsReady = allReady
+		if allReady then
+			self.Revision = revisions
+			self.LastErrorCode = ""
+		end
+		return allReady
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		-- Atomically loads and validates all Priority-2 package adaptation catalogs.
-		if self.IsReady then return true end
-		local eventData = _DataService:GetTable("LiveOpsEventData")
-		local flagData = _DataService:GetTable("OperationalFlagData")
-		local messageData = _DataService:GetTable("GMMessageData")
-		local objectiveData = _DataService:GetTable("ObjectiveDefinitionData")
-		local mailData = _DataService:GetTable("GeneralMailTemplateData")
-		local dialogData = _DataService:GetTable("DialogScriptData")
-		local commandData = _DataService:GetTable("CommandDefinitionData")
-		if eventData == nil or flagData == nil or messageData == nil or objectiveData == nil
-			or mailData == nil or dialogData == nil or commandData == nil then
-			return false
-		end
-		local events = {}
-		local flags = {}
-		local messages = {}
-		local objectives = {}
-		local mailTemplates = {}
-		local dialogScripts = {}
-		local dialogFirstById = {}
-		local commands = {}
-		for row = 1, eventData:GetRowCount() do
-			local id = eventData:GetCell(row, "eventId")
-			local item = { eventId = id, titleKey = eventData:GetCell(row, "titleKey"), descriptionKey = eventData:GetCell(row, "descriptionKey"),
-				previewUtcMs = math.floor(tonumber(eventData:GetCell(row, "previewUtcMs")) or -1), startUtcMs = math.floor(tonumber(eventData:GetCell(row, "startUtcMs")) or -1),
-				endUtcMs = math.floor(tonumber(eventData:GetCell(row, "endUtcMs")) or -1), closeUtcMs = math.floor(tonumber(eventData:GetCell(row, "closeUtcMs")) or -1), enabled = self:ParseBoolean(eventData:GetCell(row, "enabled")) }
-			if id == "" or events[id] ~= nil or not _UtcSchedulePolicyLogic:IsValidWindow(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs) then return false end
-			events[id] = item
-		end
-		for row = 1, flagData:GetRowCount() do
-			local id = flagData:GetCell(row, "flagId")
-			if id == "" or flags[id] ~= nil then return false end
-			flags[id] = { flagId = id, valueType = flagData:GetCell(row, "valueType"), defaultValue = flagData:GetCell(row, "defaultValue"), clientSync = self:ParseBoolean(flagData:GetCell(row, "clientSync")), enabled = self:ParseBoolean(flagData:GetCell(row, "enabled")) }
-		end
-		for row = 1, messageData:GetRowCount() do
-			local id = messageData:GetCell(row, "messageId")
-			if id == "" or messages[id] ~= nil then return false end
-			messages[id] = { messageId = id, message = messageData:GetCell(row, "message"), startUtcMs = math.floor(tonumber(messageData:GetCell(row, "startUtcMs")) or -1), endUtcMs = math.floor(tonumber(messageData:GetCell(row, "endUtcMs")) or -1), intervalSeconds = math.floor(tonumber(messageData:GetCell(row, "intervalSeconds")) or 0), showSeconds = math.floor(tonumber(messageData:GetCell(row, "showSeconds")) or 0), enabled = self:ParseBoolean(messageData:GetCell(row, "enabled")) }
-		end
-		for row = 1, objectiveData:GetRowCount() do
-			local id = objectiveData:GetCell(row, "objectiveId")
-			if id == "" or objectives[id] ~= nil then return false end
-			objectives[id] = { objectiveId = id, kind = objectiveData:GetCell(row, "kind"), title = objectiveData:GetCell(row, "title"), description = objectiveData:GetCell(row, "description"), factType = objectiveData:GetCell(row, "factType"), targetValue = math.floor(tonumber(objectiveData:GetCell(row, "targetValue")) or 0), cycle = objectiveData:GetCell(row, "cycle"), rewardJson = objectiveData:GetCell(row, "rewardJson"), sortOrder = math.floor(tonumber(objectiveData:GetCell(row, "sortOrder")) or 0), enabled = self:ParseBoolean(objectiveData:GetCell(row, "enabled")) }
-		end
-		for row = 1, mailData:GetRowCount() do
-			local id = mailData:GetCell(row, "templateId")
-			mailTemplates[id] = { templateId = id, title = mailData:GetCell(row, "title"), message = mailData:GetCell(row, "message"), sender = mailData:GetCell(row, "sender"), retentionDays = math.floor(tonumber(mailData:GetCell(row, "retentionDays")) or 0), attachmentJson = mailData:GetCell(row, "attachmentJson"), enabled = self:ParseBoolean(mailData:GetCell(row, "enabled")) }
-		end
-		for row = 1, dialogData:GetRowCount() do
-			local scriptId = dialogData:GetCell(row, "scriptId")
-			local dialogId = dialogData:GetCell(row, "dialogId")
-			local sequence = math.floor(tonumber(dialogData:GetCell(row, "sequence")) or 0)
-			dialogScripts[scriptId] = { scriptId = scriptId, dialogId = dialogId, sequence = sequence, speaker = dialogData:GetCell(row, "speaker"), text = dialogData:GetCell(row, "text"), portraitRuid = dialogData:GetCell(row, "portraitRuid"), nextScriptId = dialogData:GetCell(row, "nextScriptId"), choiceJson = dialogData:GetCell(row, "choiceJson"), enabled = self:ParseBoolean(dialogData:GetCell(row, "enabled")) }
-			if dialogFirstById[dialogId] == nil or sequence < dialogFirstById[dialogId].sequence then dialogFirstById[dialogId] = dialogScripts[scriptId] end
-		end
-		for row = 1, commandData:GetRowCount() do
-			local keyword = string.lower(commandData:GetCell(row, "keyword") or "")
-			commands[keyword] = { commandId = commandData:GetCell(row, "commandId"), keyword = keyword, execSpace = commandData:GetCell(row, "execSpace"), argumentSchema = commandData:GetCell(row, "argumentSchema"), description = commandData:GetCell(row, "description"), enabled = self:ParseBoolean(commandData:GetCell(row, "enabled")) }
-		end
-		self.Events, self.Flags, self.Messages, self.Objectives = events, flags, messages, objectives
-		self.MailTemplates, self.DialogScripts, self.DialogFirstById, self.Commands = mailTemplates, dialogScripts, dialogFirstById, commands
-		self.IsReady = true
-		return true
+		return self:RefreshState(false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Reload()
+		-- Each domain retains its own last-known-good revision when its reload fails.
+		return self:RefreshState(true)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Validates all package adaptation catalogs at world startup.
-		if self:EnsureLoaded() then log("DE-P2 CATALOGS_READY sets=7") else log_error("DE-P2 CATALOGS_INVALID") end
+		if self:EnsureLoaded() then
+			log("DE-P2 CATALOGS_READY sets=7 domains=5")
+		else
+			log_error("DE-P2 CATALOGS_PARTIAL code=" .. self.LastErrorCode)
+		end
 	end
-
 end

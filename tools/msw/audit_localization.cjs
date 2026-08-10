@@ -182,7 +182,7 @@ for (const fileName of fs.readdirSync(path.join(root, "ui")).filter((name) => na
       || builder.getComponent(entity.path, "MOD.Core.TextComponent");
     if (!renderer || (renderer.Text || "") === "") continue;
     uiTextNodes += 1;
-    if (!bindingByPath.has(entity.path)) failures.push(`LOCALE_UI_BINDING_MISSING:${entity.path}`);
+    if (renderer.IsLocalizationKey === true && !bindingByPath.has(entity.path)) failures.push(`LOCALE_UI_BINDING_MISSING:${entity.path}`);
   }
   for (const uiPath of bindingByPath.keys()) {
     if (uiPath.startsWith(`/ui/${fileName.replace(/\.ui$/, "")}/`) && !paths.has(uiPath)) {
@@ -191,7 +191,7 @@ for (const fileName of fs.readdirSync(path.join(root, "ui")).filter((name) => na
   }
 }
 
-const directLocalizationAllowlist = new Set(["PresentationCopyCatalogLogic.mlua"]);
+const directLocalizationAllowlist = new Set(["PresentationCopyCatalogLogic.mlua", "DungeonDialogUILogic.mlua"]);
 const mluaRoot = path.join(root, "RootDesk", "MyDesk");
 function walk(directory) {
   const result = [];

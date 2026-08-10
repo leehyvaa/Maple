@@ -1,14 +1,23 @@
 @Logic
 script GeneralMailLogic extends Logic
+	property integer MaxMailboxEntries = 100
 
 	@ExecSpace("ServerOnly")
 	method boolean DeliverTemplate(Entity owner, string templateId, string deliveryId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return false end
 		-- Delivers a template once using a durable delivery receipt.
 		local component = owner ~= nil and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
-		local template = _Priority2CatalogLogic.MailTemplates ~= nil and _Priority2CatalogLogic.MailTemplates[templateId] or nil
+		if not _Priority2MailCatalogLogic:EnsureLoaded() then return false end
+		local template = _Priority2MailCatalogLogic.MailTemplates ~= nil and _Priority2MailCatalogLogic.MailTemplates[templateId] or nil
 		if component == nil or template == nil or not template.enabled or deliveryId == "" then return false end
 		local data = component:GetData()
 		if data.delivered[deliveryId] ~= nil then return true end
+		local activeCount = 0
+		local countNow = _UtcSchedulePolicyLogic:NowUtcMs()
+		for mailId, mail in pairs(data.mails) do
+			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > countNow then activeCount += 1 end
+		end
+		if activeCount >= self.MaxMailboxEntries then log_warning("DE-P2 MAILBOX_FULL delivery=" .. deliveryId) return false end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local mailId = "mail:" .. deliveryId
 		data.mails[mailId] = { mailId = mailId, templateId = templateId, title = template.title, message = template.message,
@@ -20,51 +29,82 @@ script GeneralMailLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GrantAttachment(Entity owner, table attachment, string operationId)
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if resources == nil then return { ok = false, code = "RESOURCE_DOMAIN_MISSING" } end
+		local walletGrant = resources:AddWalletOnce(operationId .. ":wallet", attachment.wallet or {})
+		if walletGrant == nil or not walletGrant.ok then return walletGrant or { ok = false, code = "MAIL_REWARD_FAILED" } end
+		if attachment.stackables ~= nil then
+			if inventory == nil then return { ok = false, code = "INVENTORY_MISSING" } end
+			for stackableId, amount in pairs(attachment.stackables) do
+				local result = inventory:AddStackableOnce(operationId .. ":stack:" .. stackableId, stackableId, math.floor(amount or 0), inventory:GetData().dataVersion)
+				if not result.ok then return result end
+			end
+		end
+		if attachment.equipment ~= nil then
+			if inventory == nil then return { ok = false, code = "INVENTORY_MISSING" } end
+			for index, equipment in ipairs(attachment.equipment) do
+				local result = inventory:AddEquipmentOnce(operationId .. ":equipment:" .. tostring(index), operationId .. ":" .. tostring(index), equipment.templateId or "", inventory:GetData().dataVersion)
+				if not result.ok then return result end
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSnapshot(Entity owner)
-		-- Removes expired mail and returns a newest-first client-safe mailbox snapshot.
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return _HttpService:JSONDecode("[]") end
+		-- Returns a newest-first client-safe snapshot while preserving terminal states.
 		local component = owner ~= nil and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
 		if component == nil then return _HttpService:JSONDecode("[]") end
 		local data = component:GetData()
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local rows = {}
-		local retained = { schemaVersion = 1 }
-		local beforeCount, retainedCount = 0, 0
 		for mailId, mail in pairs(data.mails) do
 			if mailId ~= "schemaVersion" then
-				beforeCount += 1
-			end
-			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > now then
-				retained[mailId] = mail
-				retainedCount += 1
-				table.insert(rows, mail)
+				local projected = _HttpService:JSONDecode(_HttpService:JSONEncode(mail))
+				if mail.revoked then projected.state = "REVOKED"
+				elseif (mail.expiresAtUtcMs or 0) <= now then projected.state = "EXPIRED"
+				elseif mail.claimed then projected.state = "CLAIMED"
+				elseif mail.read then projected.state = "READ"
+				else projected.state = "UNREAD" end
+				table.insert(rows, projected)
 			end
 		end
-		if retainedCount ~= beforeCount then data.mails = retained component:Store(data) end
 		table.sort(rows, function(a, b) return (a.createdAtUtcMs or 0) > (b.createdAtUtcMs or 0) end)
 		return rows
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Read(Entity owner, string mailId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Marks one active mail as read idempotently.
 		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
 		if component == nil then return { ok = false, code = "MAIL_DOMAIN_MISSING" } end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
+		})
+		if not unit.ok then return unit end
 		local data = component:GetData()
 		for storedId, mail in pairs(data.mails) do
 			if storedId ~= "schemaVersion" and mail.mailId == mailId and not mail.revoked and mail.expiresAtUtcMs > _UtcSchedulePolicyLogic:NowUtcMs() then
 				mail.read = true
 				component:Store(data)
-				return { ok = true, code = "OK" }
+				return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_READ", saveAll = true })
 			end
 		end
+		_PersistenceUnitOfWorkLogic:Rollback(unit)
 		return { ok = false, code = "MAIL_NOT_FOUND" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Claim(Entity owner, string mailId, string clientActionId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Claims one mail attachment atomically with durable receipts and wallet state.
 		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if component == nil or resources == nil then return { ok = false, code = "MAIL_DOMAIN_MISSING" } end
 		local data = component:GetData()
 		local target = nil
@@ -73,17 +113,53 @@ script GeneralMailLogic extends Logic
 		end
 		if target == nil or target.revoked or target.expiresAtUtcMs <= _UtcSchedulePolicyLogic:NowUtcMs() then return { ok = false, code = "MAIL_NOT_FOUND" } end
 		if target.claimed or data.claimed[mailId] ~= nil then return { ok = true, code = "ALREADY_CLAIMED" } end
-		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local participants = {
 			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
+		}
 		local attachment = _HttpService:JSONDecode(target.attachmentJson or "{}")
-		local grant = resources:AddWalletOnce("mail:" .. mailId .. ":" .. clientActionId, attachment.wallet or {})
+		if inventory ~= nil and (attachment.stackables ~= nil or attachment.equipment ~= nil) then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unit.ok then return unit end
+		local grant = self:GrantAttachment(owner, attachment, "mail:" .. mailId .. ":" .. clientActionId)
 		if grant == nil or grant.ok ~= true then _PersistenceUnitOfWorkLogic:Rollback(unit) return grant or { ok = false, code = "MAIL_REWARD_FAILED" } end
 		target.claimed, target.read = true, true
 		data.claimed[mailId] = _UtcSchedulePolicyLogic:NowUtcMs()
 		component:Store(data)
 		return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_CLAIM", saveAll = true })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAll(Entity owner, string clientActionId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		-- Claims every active attachment in one account transaction; one failure restores all domains.
+		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if component == nil or resources == nil then return { ok = false, code = "MAIL_DOMAIN_MISSING" } end
+		local participants = {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		}
+		if inventory ~= nil then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unit.ok then return unit end
+		local data = component:GetData()
+		local now, claimedCount = _UtcSchedulePolicyLogic:NowUtcMs(), 0
+		for mailId, mail in pairs(data.mails) do
+			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed and mail.expiresAtUtcMs > now then
+				local attachment = _HttpService:JSONDecode(mail.attachmentJson or "{}")
+				local grant = self:GrantAttachment(owner, attachment, "mail-all:" .. mailId .. ":" .. clientActionId)
+				if not grant.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return grant end
+				mail.claimed, mail.read = true, true
+				data.claimed[mailId] = now
+				claimedCount += 1
+			end
+		end
+		component:Store(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_CLAIM_ALL", saveAll = true })
+		if not committed.ok then return committed end
+		return { ok = true, code = "OK", claimedCount = claimedCount }
 	end
 
 end

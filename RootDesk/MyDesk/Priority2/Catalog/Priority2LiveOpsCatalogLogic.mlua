@@ -1,0 +1,193 @@
+@Logic
+script Priority2LiveOpsCatalogLogic extends Logic
+	property table Events = nil
+	property table Flags = nil
+	property table Messages = nil
+	property boolean IsReady = false
+	property integer Revision = 0
+	property string LastErrorCode = ""
+	property integer EventStorageRevision = 0
+	property integer AnnouncementStorageRevision = 0
+	property number RevisionPollDelta = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		self.RevisionPollDelta += delta
+		if self.RevisionPollDelta < 5 then return end
+		self.RevisionPollDelta = 0
+		if not self.IsReady then self:EnsureLoaded() return end
+		local events = self:LoadOverrideState("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules")
+		local announcements = self:LoadOverrideState("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements")
+		if events.ok and announcements.ok and ((events.data.revision or 0) ~= self.EventStorageRevision
+			or (announcements.data.revision or 0) ~= self.AnnouncementStorageRevision) then
+			self:Reload()
+			log("DE-P2 LIVEOPS_SHARED_REVISION event=" .. tostring(self.EventStorageRevision)
+				.. " announcement=" .. tostring(self.AnnouncementStorageRevision))
+		end
+	end
+
+	method boolean ParseBoolean(string value)
+		return value == "true"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadOverrideState(string policyKey, string stateKey)
+		return _Priority2LiveOpsOverrideSupportLogic:Load(policyKey, stateKey)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MutateOverride(string policyKey, string stateKey, string itemId, table item, boolean remove)
+		local result = _Priority2LiveOpsOverrideSupportLogic:Mutate(policyKey, stateKey, itemId, item, remove)
+		if result.ok and not self:Reload() then return { ok = false, code = self.LastErrorCode } end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpsertEventSchedule(string eventId, integer previewUtcMs, integer startUtcMs, integer endUtcMs,
+			integer closeUtcMs, boolean enabled)
+		if not self:EnsureLoaded() then return { ok = false, code = self.LastErrorCode } end
+		if not _UtcSchedulePolicyLogic:IsValidWindow(previewUtcMs, startUtcMs, endUtcMs, closeUtcMs) then
+			return { ok = false, code = "EVENT_WINDOW_INVALID" }
+		end
+		local definitionFound = self.Events ~= nil and self.Events[eventId] ~= nil
+		if not definitionFound then
+			local data = _DataService:GetTable("LiveOpsEventData")
+			for row = 1, data ~= nil and data:GetRowCount() or 0 do
+				if (data:GetCell(row, "eventId") or "") == eventId then definitionFound = true break end
+			end
+		end
+		if not definitionFound then return { ok = false, code = "EVENT_NOT_FOUND" } end
+		return self:MutateOverride("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules", eventId, {
+			eventId = eventId, previewUtcMs = previewUtcMs, startUtcMs = startUtcMs, endUtcMs = endUtcMs,
+			closeUtcMs = closeUtcMs, enabled = enabled
+		}, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteEventSchedule(string eventId)
+		return self:MutateOverride("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules", eventId, {}, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpsertAnnouncement(string messageId, integer startUtcMs, integer endUtcMs, integer intervalSeconds,
+			integer showSeconds, integer priority, string message)
+		if messageId == "" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
+			return { ok = false, code = "ANNOUNCEMENT_INVALID" }
+		end
+		return self:MutateOverride("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", messageId, {
+			messageId = messageId, message = message, priority = priority, startUtcMs = startUtcMs,
+			endUtcMs = endUtcMs, intervalSeconds = intervalSeconds, showSeconds = showSeconds, enabled = true
+		}, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteAnnouncement(string messageId)
+		return self:MutateOverride("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", messageId, {}, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidate()
+		local eventData = _DataService:GetTable("LiveOpsEventData")
+		local flagData = _DataService:GetTable("OperationalFlagData")
+		local messageData = _DataService:GetTable("GMMessageData")
+		if eventData == nil or flagData == nil or messageData == nil then return { ok = false, code = "DATASET_MISSING" } end
+		local events, flags, messages = {}, {}, {}
+		for row = 1, eventData:GetRowCount() do
+			local id = eventData:GetCell(row, "eventId") or ""
+			local item = { eventId = id, titleKey = eventData:GetCell(row, "titleKey") or "", descriptionKey = eventData:GetCell(row, "descriptionKey") or "",
+				previewUtcMs = math.floor(tonumber(eventData:GetCell(row, "previewUtcMs")) or -1), startUtcMs = math.floor(tonumber(eventData:GetCell(row, "startUtcMs")) or -1),
+				endUtcMs = math.floor(tonumber(eventData:GetCell(row, "endUtcMs")) or -1), closeUtcMs = math.floor(tonumber(eventData:GetCell(row, "closeUtcMs")) or -1),
+				ctaAction = eventData:GetCell(row, "ctaAction") or "", enabled = self:ParseBoolean(eventData:GetCell(row, "enabled")) }
+			if id == "" or events[id] ~= nil or item.titleKey == "" or item.descriptionKey == ""
+				or not _UtcSchedulePolicyLogic:IsValidWindow(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs) then
+				return { ok = false, code = "EVENT_INVALID:" .. id }
+			end
+			if item.ctaAction ~= "" and item.ctaAction ~= "OPEN_OBJECTIVES"
+				and item.ctaAction ~= "OPEN_MAILBOX" then
+				return { ok = false, code = "EVENT_CTA_NOT_ALLOWED:" .. id }
+			end
+			events[id] = item
+		end
+		for row = 1, flagData:GetRowCount() do
+			local id = flagData:GetCell(row, "flagId") or ""
+			local valueType = flagData:GetCell(row, "valueType") or ""
+			local defaultValue = flagData:GetCell(row, "defaultValue") or ""
+			if id == "" or flags[id] ~= nil or valueType ~= "boolean" or (defaultValue ~= "true" and defaultValue ~= "false") then
+				return { ok = false, code = "FLAG_INVALID:" .. id }
+			end
+			flags[id] = { flagId = id, valueType = valueType, defaultValue = defaultValue,
+				clientSync = self:ParseBoolean(flagData:GetCell(row, "clientSync")), enabled = self:ParseBoolean(flagData:GetCell(row, "enabled")) }
+		end
+		for _, required in ipairs({ "LIVEOPS_ENABLED", "EVENT_BOARD_ENABLED", "GM_MESSAGE_ENABLED", "OBJECTIVES_ENABLED", "GENERAL_MAIL_ENABLED", "DIALOG_ENABLED", "OPERATOR_CONSOLE_ENABLED" }) do
+			if flags[required] == nil then return { ok = false, code = "FLAG_REQUIRED_MISSING:" .. required } end
+		end
+		if flags.OPERATOR_CONSOLE_ENABLED.clientSync then return { ok = false, code = "SENSITIVE_FLAG_CLIENT_SYNC" } end
+		for row = 1, messageData:GetRowCount() do
+			local id = messageData:GetCell(row, "messageId") or ""
+			local item = { messageId = id, message = messageData:GetCell(row, "message") or "", priority = math.floor(tonumber(messageData:GetCell(row, "priority")) or 0),
+				startUtcMs = math.floor(tonumber(messageData:GetCell(row, "startUtcMs")) or -1), endUtcMs = math.floor(tonumber(messageData:GetCell(row, "endUtcMs")) or -1),
+				intervalSeconds = math.floor(tonumber(messageData:GetCell(row, "intervalSeconds")) or 0), showSeconds = math.floor(tonumber(messageData:GetCell(row, "showSeconds")) or 0),
+				enabled = self:ParseBoolean(messageData:GetCell(row, "enabled")) }
+			if id == "" or messages[id] ~= nil or item.message == "" or item.startUtcMs >= item.endUtcMs or item.intervalSeconds <= 0 or item.showSeconds <= 0 then
+				return { ok = false, code = "MESSAGE_INVALID:" .. id }
+			end
+			messages[id] = item
+		end
+		local eventOverrides = self:LoadOverrideState("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules")
+		local announcementOverrides = self:LoadOverrideState("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements")
+		if not eventOverrides.ok or not announcementOverrides.ok then
+			return { ok = false, code = not eventOverrides.ok and eventOverrides.code or announcementOverrides.code }
+		end
+		for id, storedItem in pairs(eventOverrides.data.items) do
+			if id ~= "schemaVersion" and events[id] ~= nil then
+				if storedItem.deleted then events[id] = nil
+				else
+					if not _UtcSchedulePolicyLogic:IsValidWindow(storedItem.previewUtcMs, storedItem.startUtcMs, storedItem.endUtcMs, storedItem.closeUtcMs) then
+						return { ok = false, code = "EVENT_OVERRIDE_INVALID:" .. id }
+					end
+					events[id].previewUtcMs, events[id].startUtcMs = storedItem.previewUtcMs, storedItem.startUtcMs
+					events[id].endUtcMs, events[id].closeUtcMs, events[id].enabled = storedItem.endUtcMs, storedItem.closeUtcMs, storedItem.enabled == true
+				end
+			end
+		end
+		for id, storedItem in pairs(announcementOverrides.data.items) do
+			if id ~= "schemaVersion" then
+				if storedItem.deleted then messages[id] = nil
+				elseif (storedItem.message or "") == "" or storedItem.startUtcMs >= storedItem.endUtcMs
+					or storedItem.intervalSeconds <= 0 or storedItem.showSeconds <= 0 then
+					return { ok = false, code = "ANNOUNCEMENT_OVERRIDE_INVALID:" .. id }
+				else messages[id] = storedItem end
+			end
+		end
+		return { ok = true, events = events, flags = flags, messages = messages,
+			eventStorageRevision = eventOverrides.data.revision or 0,
+			announcementStorageRevision = announcementOverrides.data.revision or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Load(boolean force)
+		if self.IsReady and not force then return true end
+		local executed, candidate = pcall(function() return self:BuildCandidate() end)
+		if not executed or candidate == nil or not candidate.ok then
+			self.LastErrorCode = executed and candidate ~= nil and candidate.code or "LOAD_EXCEPTION"
+			log_error("DE-P2 LIVEOPS_CATALOG_REJECTED code=" .. tostring(self.LastErrorCode) .. " servingRevision=" .. tostring(self.Revision))
+			return false
+		end
+		self.Events, self.Flags, self.Messages = candidate.events, candidate.flags, candidate.messages
+		self.EventStorageRevision = candidate.eventStorageRevision or 0
+		self.AnnouncementStorageRevision = candidate.announcementStorageRevision or 0
+		self.IsReady, self.LastErrorCode = true, ""
+		self.Revision += 1
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		return self:Load(false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Reload()
+		return self:Load(true)
+	end
+end

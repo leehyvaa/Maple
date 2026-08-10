@@ -24,9 +24,13 @@ script PlayerQuestProgressComponent extends Component
 			resolved.facts = resolved.facts or {}
 			resolved.quests = resolved.quests or {}
 			resolved.claimed = resolved.claimed or {}
+			resolved.cycleReset = resolved.cycleReset or { schemaVersion = 1, DAY = resolved.resetAtUtcMs or 0, WEEK = 0 }
 			resolved.facts.schemaVersion = resolved.facts.schemaVersion or 1
 			resolved.quests.schemaVersion = resolved.quests.schemaVersion or 1
 			resolved.claimed.schemaVersion = resolved.claimed.schemaVersion or 1
+			resolved.resetAtUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(resolved.resetAtUtcMs or 0))
+			resolved.cycleReset.DAY = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(resolved.cycleReset.DAY or 0))
+			resolved.cycleReset.WEEK = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(resolved.cycleReset.WEEK or 0))
 		end
 		return resolved
 	end
@@ -34,7 +38,7 @@ script PlayerQuestProgressComponent extends Component
 	@ExecSpace("ServerOnly")
 	method string BuildDefaultPayload()
 		-- Builds a bounded empty quest payload.
-		return "{\"schemaVersion\":1,\"facts\":{\"schemaVersion\":1},\"quests\":{\"schemaVersion\":1},\"claimed\":{\"schemaVersion\":1},\"resetAtUtcMs\":0}"
+		return "{\"schemaVersion\":1,\"facts\":{\"schemaVersion\":1},\"quests\":{\"schemaVersion\":1},\"claimed\":{\"schemaVersion\":1},\"cycleReset\":{\"schemaVersion\":1,\"DAY\":0,\"WEEK\":0},\"resetAtUtcMs\":0}"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -43,6 +47,7 @@ script PlayerQuestProgressComponent extends Component
 		local data = self:GetData()
 		return data ~= nil and data.schemaVersion == 1 and type(data.facts) == "table"
 			and type(data.quests) == "table" and type(data.claimed) == "table"
+			and type(data.cycleReset) == "table"
 	end
 
 	@ExecSpace("ServerOnly")

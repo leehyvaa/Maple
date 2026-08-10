@@ -342,18 +342,27 @@ script SkillEquipmentApplicationLogic extends Logic
 		-- Executes equip item and returns a stable operation result.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		if inventory == nil or characters == nil then
+		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		if inventory == nil or characters == nil or factOutbox == nil then
 			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
 		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
 		end
 		local result = inventory:ApplyEquip(characterId, itemInstanceId, expectedVersion, clientActionId, characters)
 		if result.ok and result.mutated then
+			if not _GameplayFactOutboxLogic:Stage(owner, "equip:" .. clientActionId, "EQUIPMENT_EQUIP", 1,
+				_HttpService:JSONEncode({ subjectProfileCode = characterId,
+					dimensions = { itemInstanceId = itemInstanceId }, sourceOperationId = clientActionId,
+					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return { ok = false, code = "FACT_OUTBOX_STAGE_FAILED", payloadJson = "", version = expectedVersion }
+			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "EQUIP_ITEM", saveAll = true, forceSave = false })
 			if not committed.ok then
@@ -363,10 +372,7 @@ script SkillEquipmentApplicationLogic extends Logic
 				result.version = expectedVersion
 				log_error("DE-PH4 EQUIP_SAVE_FAILED item=" .. itemInstanceId)
 			else
-				if _GameplayFactOutboxLogic:Append(owner, "equip:" .. clientActionId, "EQUIPMENT_EQUIP", 1,
-					_HttpService:JSONEncode({ characterId = characterId, itemInstanceId = itemInstanceId })) then
-					_GameplayFactOutboxLogic:Drain(owner)
-				end
+				_GameplayFactOutboxLogic:Drain(owner)
 			end
 		end
 		log("DE-APP EQUIP_ITEM item=" .. itemInstanceId .. " code=" .. result.code

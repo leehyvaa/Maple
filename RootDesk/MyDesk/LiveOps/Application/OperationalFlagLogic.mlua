@@ -4,19 +4,38 @@ script OperationalFlagLogic extends Logic
 	property table Values = {}
 
 	property string StorageName = "DE_OPERATIONAL_FLAGS_V1"
+	property integer CatalogRevision = 0
+	property number AccDelta = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Loads typed allowlisted defaults before any runtime override.
-		if not _Priority2CatalogLogic:EnsureLoaded() then return end
+		if not _Priority2LiveOpsCatalogLogic:EnsureLoaded() then return end
+		self:RefreshCatalog()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RefreshCatalog()
+		-- Reconciles persisted overrides with a newly loaded allowlist revision.
 		local count = 0
-		for id, flag in pairs(_Priority2CatalogLogic.Flags) do
+		for id, flag in pairs(_Priority2LiveOpsCatalogLogic.Flags) do
 			local stored = _Priority2SharedStorageLogic:Get(self.StorageName, id)
 			local raw = stored.ok and stored.value ~= "" and stored.value or flag.defaultValue
 			self.Values[id] = self:ParseValue(flag, raw)
 			count += 1
 		end
+		for id, _ in pairs(self.Values) do if _Priority2LiveOpsCatalogLogic.Flags[id] == nil then self.Values[id] = nil end end
+		self.CatalogRevision = _Priority2LiveOpsCatalogLogic.Revision
 		log("DE-P2 FLAGS_READY count=" .. tostring(count))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		self.AccDelta += delta
+		if self.AccDelta < 1 then return end
+		self.AccDelta = 0
+		_Priority2LiveOpsCatalogLogic:EnsureLoaded()
+		if _Priority2LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then self:RefreshCatalog() end
 	end
 
 	method any ParseValue(table flag, string raw)
@@ -33,9 +52,28 @@ script OperationalFlagLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsFeatureEnabled(string flagId)
+		if not _Priority2LiveOpsCatalogLogic:EnsureLoaded() then return false end
+		if self.Values[flagId] == nil then self:RefreshCatalog() end
+		if flagId == "EVENT_BOARD_ENABLED" or flagId == "GM_MESSAGE_ENABLED" then
+			return self.Values.LIVEOPS_ENABLED == true and self.Values[flagId] == true
+		end
+		return self.Values[flagId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientSnapshot()
+		local result = {}
+		for id, flag in pairs(_Priority2LiveOpsCatalogLogic.Flags or {}) do
+			if flag.enabled and flag.clientSync then result[id] = self.Values[id] end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean SetValue(string flagId, string raw)
 		-- Applies a typed value only to a declared enabled flag.
-		local flag = _Priority2CatalogLogic.Flags ~= nil and _Priority2CatalogLogic.Flags[flagId] or nil
+		local flag = _Priority2LiveOpsCatalogLogic.Flags ~= nil and _Priority2LiveOpsCatalogLogic.Flags[flagId] or nil
 		if flag == nil or not flag.enabled then return false end
 		if flag.valueType == "boolean" and raw ~= "true" and raw ~= "false" then return false end
 		local saved = _Priority2SharedStorageLogic:Set(self.StorageName, flagId, raw)
