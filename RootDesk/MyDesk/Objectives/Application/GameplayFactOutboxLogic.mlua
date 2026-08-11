@@ -12,8 +12,12 @@ script GameplayFactOutboxLogic extends Logic
 		if data.pending[factId] ~= nil then return true end
 		local decodedOk, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "{}") end)
 		if not decodedOk or type(payload) ~= "table" then payload = {} end
+		local dimensions = payload.dimensions
+		if type(dimensions) ~= "table" or next(dimensions) == nil then
+			dimensions = { schemaVersion = 1 }
+		end
 		data.pending[factId] = { factId = factId, factType = factType, amount = amount,
-			subjectProfileCode = tostring(payload.subjectProfileCode or ""), dimensions = payload.dimensions or {},
+			subjectProfileCode = tostring(payload.subjectProfileCode or ""), dimensions = dimensions,
 			occurredAtUtcMs = math.floor(payload.occurredAtUtcMs or _UtcSchedulePolicyLogic:NowUtcMs()),
 			sourceOperationId = tostring(payload.sourceOperationId or factId),
 			sourceFactOrdinal = math.floor(payload.sourceFactOrdinal or 0), sourceVersion = math.floor(payload.sourceVersion or 1),

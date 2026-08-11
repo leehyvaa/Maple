@@ -56,7 +56,7 @@ text("ScreenRoot/SafeArea/Window/DetailPanel/Header", "ui.p2.mail.detail", { anc
 text("ScreenRoot/SafeArea/Window/DetailPanel/MetaText", "", { anchor: "top-center", pos: [0, -88], rect_size: [560, 60], size: 21, color: "#8A5B22", alignment: 0, best_fit: true, min_size: 18 });
 text("ScreenRoot/SafeArea/Window/DetailPanel/DetailText", "ui.p2.mail.select", { anchor: "top-center", pos: [0, -150], rect_size: [560, 140], size: 25, color: "#4B3A28", alignment: 0, best_fit: true, min_size: 21 });
 b.gridView("ScreenRoot/SafeArea/Window/DetailPanel/AttachmentGrid", { pos: [0, -85], rect_size: [560, 100], color: "#F6E2B8", alpha: 0.72, raycast: true, total_count: 0, cell_size: { x: 170, y: 88 }, fixed_count: 3, fixed_type: 0, spacing: { x: 12, y: 0 }, padding: [0, 0, 0, 0], use_scroll: false });
-button("ScreenRoot/SafeArea/Window/DetailPanel/AttachmentItemTemplate", "ui.p2.mail.attachment", { pos: [0, -85], rect_size: [170, 88], font_size: 20, min_size: 17, enable: false });
+button("ScreenRoot/SafeArea/Window/DetailPanel/AttachmentItemTemplate", "ui.p2.mail.attachment", { pos: [0, -85], rect_size: [170, 88], font_size: 24, min_size: 20, enable: false });
 button("ScreenRoot/SafeArea/Window/DetailPanel/ReadButton", "ui.p2.mail.read", { anchor: "bottom-center", pos: [-150, 40], rect_size: [260, 88], image_ruid: R.ok });
 button("ScreenRoot/SafeArea/Window/DetailPanel/ClaimButton", "ui.p2.mail.claim", { anchor: "bottom-center", pos: [150, 40], rect_size: [260, 88], image_ruid: R.ok });
 

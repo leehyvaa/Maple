@@ -85,7 +85,7 @@ function recycler(b, path, header, itemKey) {
   b.upsertComponent("/ui/QuestAchievementUI/ScreenRoot/SafeArea/Window/Detail/ProgressBar", "script.UIFilledProgressBar", { Value: 0, MaxValue: 1, RenderTextType: 0, UseAnimation: true, AnimationTime: 0.2 });
   text(b, "ScreenRoot/SafeArea/Window/Detail/ProgressText", "", { pos: [0, -35], rect_size: [560, 50], size: 26, bold: true, color: "#6A4325" });
   b.gridView("ScreenRoot/SafeArea/Window/Detail/RewardGrid", { pos: [0, -105], rect_size: [520, 96], color: "#F6E2B8", alpha: 0.72, raycast: true, total_count: 0, cell_size: { x: 160, y: 88 }, fixed_count: 3, fixed_type: 0, spacing: { x: 12, y: 0 }, padding: [0, 0, 0, 0], use_scroll: false });
-  button(b, "ScreenRoot/SafeArea/Window/Detail/RewardItemTemplate", "ui.p2.objectives.reward", { pos: [0, -105], rect_size: [160, 88], font_size: 20, enable: false });
+  button(b, "ScreenRoot/SafeArea/Window/Detail/RewardItemTemplate", "ui.p2.objectives.reward", { pos: [0, -105], rect_size: [160, 88], font_size: 24, enable: false });
   button(b, "ScreenRoot/SafeArea/Window/Detail/AcceptButton", "ui.p2.objectives.accept", { anchor: "bottom-center", pos: [-225, 10], rect_size: [135, 88], image_ruid: R.ok, color: "#653122" });
   button(b, "ScreenRoot/SafeArea/Window/Detail/AbandonButton", "ui.p2.objectives.abandon", { anchor: "bottom-center", pos: [-75, 10], rect_size: [135, 88] });
   button(b, "ScreenRoot/SafeArea/Window/Detail/TrackButton", "ui.p2.objectives.track", { anchor: "bottom-center", pos: [75, 10], rect_size: [135, 88] });
@@ -107,24 +107,24 @@ function recycler(b, path, header, itemKey) {
   button(b, "ScreenRoot/SafeArea/DialogPanel/SkipButton", "ui.p2.dialog.skip", { anchor: "bottom-right", pos: [-360, 55], rect_size: [190, 88] });
   button(b, "ScreenRoot/SafeArea/DialogPanel/NextButton", "ui.p2.dialog.next", { anchor: "bottom-right", pos: [-135, 55], rect_size: [210, 88] });
   b.panel("ScreenRoot/SafeArea/DialogPanel/ChoiceList", { anchor: "top-right", pos: [-225, -55], rect_size: [410, 200], color: "#FFF3D6", alpha: 1, raycast: true, enable: false });
-  button(b, "ScreenRoot/SafeArea/DialogPanel/ChoiceList/ItemTemplate", "ui.p2.dialog.choice", { rect_size: [360, 88], font_size: 22 });
+  button(b, "ScreenRoot/SafeArea/DialogPanel/ChoiceList/ItemTemplate", "ui.p2.dialog.choice", { rect_size: [360, 88], font_size: 24 });
   b.upsertComponent("/ui/DialogUI/ScreenRoot/SafeArea/DialogPanel/ChoiceList", "script.RecycleScrollView", { ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1 });
   b.write("ui/DialogUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/Dialog/UI/DungeonDialogUILogic.mlua", props: { ScreenRoot: "ScreenRoot", Portrait: "ScreenRoot/SafeArea/DialogPanel/Portrait", AvatarPortrait: "ScreenRoot/SafeArea/DialogPanel/AvatarPortrait", SpeakerText: "ScreenRoot/SafeArea/DialogPanel/SpeakerText", BodyText: "ScreenRoot/SafeArea/DialogPanel/BodyText", SkipButton: "ScreenRoot/SafeArea/DialogPanel/SkipButton", NextButton: "ScreenRoot/SafeArea/DialogPanel/NextButton", ChoiceRecyclerEntity: "ScreenRoot/SafeArea/DialogPanel/ChoiceList" } } });
 }
 {
   const b = create("OperationsAdminUI"); shell(b, "ui.p2.admin.title", [1500, 820]);
   for (const [i, label] of ["ui.p2.admin.event", "ui.p2.admin.message", "ui.p2.admin.flag", "ui.p2.admin.mail", "ui.p2.admin.audit"].entries()) {
-    button(b, `ScreenRoot/SafeArea/Window/Tab${i + 1}`, label, { anchor: "top-left", pos: [205 + i * 215, -125], rect_size: [195, 88], font_size: 23, image_ruid: R.tab });
+    button(b, `ScreenRoot/SafeArea/Window/Tab${i + 1}`, label, { anchor: "top-left", pos: [205 + i * 215, -125], rect_size: [195, 88], font_size: 24, image_ruid: R.tab });
     b.sprite(`ScreenRoot/SafeArea/Window/Tab${i + 1}/Selected`, { anchor: "bottom-center", pos: [0, 8], rect_size: [165, 10], image_ruid: R.tabSelected, color: "#FFFFFF", raycast: false, enable: i === 0 });
   }
   b.panel("ScreenRoot/SafeArea/Window/Content", { pos: [0, -55], rect_size: [1280, 500], color: "#FFF3D6", alpha: 1, raycast: true });
   b.panel("ScreenRoot/SafeArea/Window/Content/Grid", { pos: [-350, 0], rect_size: [520, 420], color: "#F6E2B8", alpha: 1, raycast: true });
   text(b, "ScreenRoot/SafeArea/Window/Content/Grid/Header", "ui.p2.admin.grid", { anchor: "top-center", pos: [0, -28], rect_size: [460, 48], size: 28, bold: true, color: "#55351B" });
-  button(b, "ScreenRoot/SafeArea/Window/Content/Grid/ItemTemplate", "ui.p2.admin.item", { rect_size: [450, 88], font_size: 21 });
+  button(b, "ScreenRoot/SafeArea/Window/Content/Grid/ItemTemplate", "ui.p2.admin.item", { rect_size: [450, 88], font_size: 24 });
   b.upsertComponent("/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/Content/Grid", "script.RecycleScrollView", { ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1 });
   b.panel("ScreenRoot/SafeArea/Window/Content/Editor", { pos: [310, 0], rect_size: [700, 420], color: "#FFF8E8", alpha: 1, raycast: true });
   text(b, "ScreenRoot/SafeArea/Window/Content/Editor/BodyText", "ui.p2.admin.guide", { anchor: "top-center", pos: [0, -40], rect_size: [620, 105], size: 24, color: "#4B3A28" });
-  text(b, "ScreenRoot/SafeArea/Window/Content/Editor/TimezoneText", "ui.p2.admin.utc", { anchor: "top-center", pos: [0, -120], rect_size: [620, 42], size: 22, color: "#8A5B22" });
+  text(b, "ScreenRoot/SafeArea/Window/Content/Editor/TimezoneText", "ui.p2.admin.utc", { anchor: "top-center", pos: [0, -120], rect_size: [620, 44], size: 24, color: "#8A5B22" });
   b.textInput("ScreenRoot/SafeArea/Window/Content/Editor/KeyInput", { pos: [0, 15], rect_size: [580, 68], placeholder: "Target / ID" });
   b.textInput("ScreenRoot/SafeArea/Window/Content/Editor/ValueInput", { pos: [0, -70], rect_size: [580, 68], placeholder: "Value / Template" });
   button(b, "ScreenRoot/SafeArea/Window/Content/Editor/ApplyButton", "ui.p2.admin.apply", { anchor: "bottom-center", pos: [-220, 10], rect_size: [190, 88] });
@@ -142,7 +142,7 @@ function recycler(b, path, header, itemKey) {
   b.textInput("ScreenRoot/SafeArea/Window/CommandInput", { pos: [-80, 90], rect_size: [850, 88], placeholder: "Command" });
   button(b, "ScreenRoot/SafeArea/Window/ExecuteButton", "ui.p2.command.execute", { pos: [480, 90], rect_size: [210, 88] });
   b.panel("ScreenRoot/SafeArea/Window/CandidateList", { pos: [-270, -100], rect_size: [520, 300], color: "#FFF3D6", alpha: 1, raycast: true });
-  button(b, "ScreenRoot/SafeArea/Window/CandidateList/ItemTemplate", "ui.p2.command.item", { rect_size: [460, 88], font_size: 21 });
+  button(b, "ScreenRoot/SafeArea/Window/CandidateList/ItemTemplate", "ui.p2.command.item", { rect_size: [460, 88], font_size: 24 });
   b.upsertComponent("/ui/OperatorCommandConsoleUI/ScreenRoot/SafeArea/Window/CandidateList", "script.RecycleScrollView", { ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1 });
   text(b, "ScreenRoot/SafeArea/Window/ResultText", "", { pos: [290, -120], rect_size: [500, 250], size: 23, color: "#4B3A28" });
   b.write("ui/OperatorCommandConsoleUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/Operator/UI/OperatorCommandConsoleUILogic.mlua", props: { ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/SafeArea/Window/CloseButton", CommandInput: "ScreenRoot/SafeArea/Window/CommandInput", ExecuteButton: "ScreenRoot/SafeArea/Window/ExecuteButton", CandidateRecyclerEntity: "ScreenRoot/SafeArea/Window/CandidateList", ResultText: "ScreenRoot/SafeArea/Window/ResultText", StatusText: "ScreenRoot/SafeArea/Window/StatusText" } } });

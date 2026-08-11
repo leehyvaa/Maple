@@ -52,7 +52,13 @@ script PlayerGameplayFactOutboxComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Store(table data)
 		-- Commits outbox state and marks only its persistence domain dirty.
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		-- CopyJsonSafe drops empty `{}` branches that MSW JSONEncode rejects as UnknownType.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(data)
+		if safe == nil then
+			log_error("DE-P2 FACT_OUTBOX_STORE_INVALID")
+			return
+		end
+		self.PayloadJson = _HttpService:JSONEncode(safe)
 		self.CachedJson = ""
 		self.CachedData = nil
 		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")

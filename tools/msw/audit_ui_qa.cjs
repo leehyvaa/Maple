@@ -17,7 +17,9 @@ const files = [
   "ui/RewardSummaryUI.ui",
   "ui/PopupGroup.ui",
   "ui/ToastGroup.ui",
+  "ui/PartyStatusHudUI.ui",
   "ui/LiveOpsEventBoardUI.ui",
+  "ui/GMMessageBannerUI.ui",
   "ui/QuestAchievementUI.ui",
   "ui/DialogUI.ui",
   "ui/OperationsAdminUI.ui",
@@ -27,12 +29,33 @@ const files = [
 const failures = [];
 const warnings = [];
 const facts = [];
+const responsivePackageFiles = new Set([
+  "ui/LiveOpsEventBoardUI.ui",
+  "ui/GMMessageBannerUI.ui",
+  "ui/QuestAchievementUI.ui",
+  "ui/DialogUI.ui",
+  "ui/OperationsAdminUI.ui",
+  "ui/OperatorCommandConsoleUI.ui",
+  "ui/MailboxUI.ui",
+]);
+const longTextPaths = new Set([
+  "/ui/LiveOpsEventBoardUI/ScreenRoot/SafeArea/Window/Detail/BodyText",
+  "/ui/GMMessageBannerUI/BannerRoot/SafeArea/Frame/MessageText",
+  "/ui/QuestAchievementUI/ScreenRoot/SafeArea/Window/Detail/DescriptionText",
+  "/ui/DialogUI/ScreenRoot/SafeArea/DialogPanel/BodyText",
+  "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/Content/Editor/BodyText",
+  "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/ConfirmPopup/Message",
+  "/ui/OperatorCommandConsoleUI/ScreenRoot/SafeArea/Window/ResultText",
+  "/ui/MailboxUI/ScreenRoot/SafeArea/Window/DetailPanel/DetailText",
+]);
 for (const file of files) {
   const builder = UIBuilder.load(file);
   const entities = builder.listEntities();
   let buttons = 0;
   let smallText = 0;
   let suspiciousAlpha = 0;
+  let safeAreaCount = 0;
+  let longTextReady = 0;
   for (const entity of entities) {
     if (entity.kind === "BTN") {
       buttons += 1;
@@ -58,6 +81,14 @@ for (const file of files) {
       || builder.getComponent(entity.path, "MOD.Core.TextComponent");
     const textValue = textRenderer?.Text || "";
     const fontSize = textRenderer?.FontSize;
+    if (longTextPaths.has(entity.path)) {
+      if (textRenderer?.BestFit !== true || (textRenderer?.MinSize ?? 0) < 18
+          || ![1, 2].includes(textRenderer?.Overflow)) {
+        failures.push(`${file}:LONG_TEXT_CONTRACT:${entity.path}`);
+      } else {
+        longTextReady += 1;
+      }
+    }
     if (textValue !== "" && fontSize != null && fontSize < 24) {
       smallText += 1;
       if (!/(Badge|TypeText|Node|Edge|Arrow|Debug|Counter)/.test(entity.path)) {
@@ -93,21 +124,32 @@ for (const file of files) {
     if (entity.name === "OpenButton" && entity.enable) {
       warnings.push(`${file}:DEBUG_OPEN_BUTTON_ENABLED:${entity.path}`);
     }
+
+    if (entity.name === "SafeArea") {
+      safeAreaCount += 1;
+      const transform = builder.getComponent(entity.path, "MOD.Core.UITransformComponent");
+      if (transform?.AnchorsMin?.x !== 0 || transform?.AnchorsMin?.y !== 0
+          || transform?.AnchorsMax?.x !== 1 || transform?.AnchorsMax?.y !== 1) {
+        failures.push(`${file}:SAFE_AREA_NOT_STRETCHED:${entity.path}`);
+      }
+    }
   }
+  if (responsivePackageFiles.has(file) && safeAreaCount === 0) failures.push(`${file}:SAFE_AREA_MISSING`);
   const rootName = file.split("/").pop().replace(".ui", "");
   const root = builder.getComponent(`/ui/${rootName}`, "MOD.Core.CanvasGroupComponent");
   if (root?.GroupAlpha !== 1) failures.push(`${file}:ROOT_ALPHA:${root?.GroupAlpha}`);
   const group = builder.getComponent(`/ui/${rootName}`, "MOD.Core.UIGroupComponent");
   if (rootName === "PopupGroup" && group?.GroupOrder < 50) failures.push(`${file}:OVERLAY_ORDER:${group?.GroupOrder}`);
   if (rootName === "ToastGroup" && group?.GroupOrder < 60) failures.push(`${file}:OVERLAY_ORDER:${group?.GroupOrder}`);
-  facts.push({ file, entities: entities.length, buttons, smallText, suspiciousAlpha, groupOrder: group?.GroupOrder });
+  facts.push({ file, entities: entities.length, buttons, smallText, suspiciousAlpha, safeAreaCount, longTextReady, groupOrder: group?.GroupOrder });
 }
 
 console.log(JSON.stringify({
   ok: failures.length === 0,
   referenceLandscape: [1920, 1080],
-  referencePortrait: [1080, 1920],
-  safeAreaStrategy: "anchor/stretch + 88px minimum touch target",
+  referenceMobileLandscape: [960, 540],
+  safeAreaStrategy: "stretch anchors + 88px minimum touch target",
+  longTextStrategy: "BestFit + MinSize >= 18 + wrap/ellipsis overflow",
   facts,
   failures,
   warningCount: warnings.length,

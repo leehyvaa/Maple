@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -195,11 +196,21 @@ for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OP
 for (const domain of ["LiveOps", "Objective", "Mail", "Dialog", "Operator"]) {
   if (!fs.existsSync(path.join(ROOT, `RootDesk/MyDesk/Priority2/Catalog/Priority2${domain}CatalogLogic.mlua`))) failures.push(`DOMAIN_CATALOG_MISSING:${domain}`);
 }
-for (const file of uiFiles.filter((file) => file !== "GMMessageBannerUI.ui")) {
+for (const file of uiFiles) {
   const builder = UIBuilder.read(`ui/${file}`);
   if (!builder.listEntities().some((entity) => entity.path.endsWith("/SafeArea"))) failures.push(`SAFE_AREA_MISSING:${file}`);
 }
 
-const result = { ok: failures.length === 0, packageCount: expectedPackages.length, packageHashesVerified: expectedPackages.length - failures.filter((failure) => failure.includes("HASH") || failure.includes("ARCHIVE")).length, uiCounts, persistenceDomains: persistenceRows.length, rateLimits: rateRows.length, serverRequests: requestNames.length, failures };
+const integrationAudits = {};
+for (const [script, label] of [
+  ["tools/msw/audit_ui_qa.cjs", "UI_QA"],
+  ["tools/msw/audit_localization.cjs", "LOCALIZATION"],
+]) {
+  const result = spawnSync(process.execPath, [path.join(ROOT, script)], { cwd: ROOT, encoding: "utf8" });
+  integrationAudits[label] = result.status === 0;
+  if (result.status !== 0) failures.push(`INTEGRATION_AUDIT_FAILED:${label}`);
+}
+
+const result = { ok: failures.length === 0, packageCount: expectedPackages.length, packageHashesVerified: expectedPackages.length - failures.filter((failure) => failure.includes("HASH") || failure.includes("ARCHIVE")).length, uiCounts, persistenceDomains: persistenceRows.length, rateLimits: rateRows.length, serverRequests: requestNames.length, integrationAudits, failures };
 console.log(JSON.stringify(result, null, 2));
 if (!result.ok) process.exitCode = 1;

@@ -261,8 +261,10 @@ panel("ScreenRoot/Window/Content/MembersStep/MemberScroll", {
   pos: [-250, -5], rect_size: [850, 500], image_ruid: R.inner, raycast: true,
 });
 b.button("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate", "", {
-  rect_size: [190, 150], image_ruid: R.characterSlot, enable: false,
+  rect_size: [190, 150], image_ruid: R.characterSlot, bg_color: C.white, enable: false,
 });
+b.patchComponent("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate",
+  "MOD.Core.SpriteGUIRendererComponent", { Color: { r: 1, g: 1, b: 1, a: 1 } });
 b.avatar("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/Avatar", {
   anchor: "top-center", pos: [0, -5], rect_size: [110, 105], pivot: [0.5, 1],
   preserve_avatar: 1, raycast: false,
@@ -306,7 +308,7 @@ text("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/StateBadge
 for (let index = 1; index <= 5; index += 1) {
   b.sprite(`ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/Star${index}`, {
     anchor: "bottom-center", pos: [-48 + (index - 1) * 24, 6], rect_size: [20, 20],
-    image_ruid: R.select, raycast: false,
+    image_ruid: R.select, color: C.white, alpha: 1, raycast: false,
   });
 }
 b.upsertComponent("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll",
@@ -331,7 +333,7 @@ text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/StatsText", "", 
   anchor: "top-center", pos: [0, -264], rect_size: [380, 84], size: 18, overflow: 2,
 });
 text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentText", "", {
-  anchor: "top-center", pos: [0, -350], rect_size: [380, 58], size: 24, overflow: 2,
+  anchor: "top-center", pos: [0, -350], rect_size: [380, 36], size: 24, overflow: 2,
 });
 button("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentChangeButton",
   "CHANGE EQUIPMENT", {

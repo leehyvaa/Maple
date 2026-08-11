@@ -124,4 +124,32 @@ Maker 검증:
 - Play 부팅: `DE-SECURITY RATE_LIMITS_READY ... functions=99`, `DE-P2 CATALOGS_READY sets=7 domains=5`, runtime `Error 0`
 - 기능 비활성 상태 `OPEN_LIVEOPS`: `DE-P2 ROUTE_BLOCKED flag=EVENT_BOARD_ENABLED`, owner는 `MODAL/PRODUCT_HOME` 유지
 - transient client snapshot으로 정식 Navigate 경로만 사용해 `OPEN_OBJECTIVES → OPEN_DIALOG → OPEN_LIVEOPS`를 검증했다. owner는 각각 `MODAL/OBJECTIVES`, `MODAL/DIALOG`, `MODAL/LIVEOPS`였고, Dialog 중단 시 `DE-UI OVERLAY_OWNER_ABANDONED action=OPEN_LIVEOPS screen=DIALOG`가 기록됐다.
+
+## 2026-08-11 통합 회귀 보완 및 재검증
+
+후속 UI 변경으로 발생했던 Dispatch RecycleScrollView 셀의 기본 알파 회귀와 제거된 정비 UI 경로 8개의 현지화 바인딩 잔존을 정본 builder/생성기에서 수정했다.
+
+- `audit_priority1_adoption.cjs`: PASS, package hash 5/5, PriorityQueue 8,470 case, UI QA/localization 통합 gate 포함
+- `audit_priority2_adoption.cjs`: PASS, package hash 7/7, RPC/rate-limit 99/99, UI QA/localization 통합 gate 포함
+- `audit_ui_qa.cjs`: PASS, failure 0, warning 0
+  - `PartyStatusHudUI`, `GMMessageBannerUI`를 검사 범위에 추가
+  - PC `1920x1080`, Mobile landscape `960x540` 기준의 stretch SafeArea 계약 확인
+  - P2 장문 표면 8곳의 `BestFit`, `MinSize >= 18`, wrap/ellipsis overflow 계약 확인
+- `audit_localization.cjs`: PASS, 바인딩 537개, 누락 UI 경로 0
+- 관련 UI builder 11개 산출물 반복 실행 hash 변화 0
+- Maker Refresh 후 build log: Error 0 (`Info 450`, `Warning 7`)
+- Maker Play runtime: Error 0 (`Info 3184`, package와 무관한 auto baseline 성능 Warning 1)
+
+정식 Navigate 소유권 확인:
+
+- P1 `OPEN_MANAGEMENT` → `MODAL/MANAGEMENT`
+- P1 `OPEN_DUNGEON_EXPEDITION` → `MODAL/DUNGEON_EXPEDITION`
+- P2 `OPEN_OBJECTIVES` → `MODAL/OBJECTIVES`
+- P2 `OPEN_LIVEOPS` → `MODAL/LIVEOPS`
+- P2 `OPEN_DIALOG` → `MODAL/DIALOG`
+- P2 `OPEN_OPERATIONS_ADMIN` → `MODAL/OPERATIONS_ADMIN`
+- P2 `OPEN_OPERATOR_COMMAND` → `MODAL/OPERATOR_COMMAND`
+- P2 `OPEN_MAILBOX` with GENERAL payload → `MODAL/MAILBOX`
+
+P2 화면 검증에는 영속 feature flag나 운영자 roster를 변경하지 않고 `Priority2FeatureClientLogic:ApplySnapshot`의 클라이언트 임시 스냅샷을 사용했다. 실제 published 권한·플래그 정책은 변경하지 않았다.
 - 검증 snapshot은 `{}`/unauthorized로 복원하고 `OPEN_PRODUCT_HOME`으로 돌아간 뒤 `MODAL/PRODUCT_HOME`을 확인했다. 영속 operational flag는 변경하지 않았다.

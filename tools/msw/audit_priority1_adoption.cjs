@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { runPriority1BehaviorAudit } = require("./lib/audit_priority1_behavior.cjs");
 
@@ -238,12 +239,23 @@ for (const excluded of [
 const behavior = runPriority1BehaviorAudit(root);
 for (const failure of behavior.failures) failures.push(`PRIORITY_QUEUE_GOLDEN:${failure}`);
 
+const integrationAudits = {};
+for (const [script, label] of [
+  ["tools/msw/audit_ui_qa.cjs", "UI_QA"],
+  ["tools/msw/audit_localization.cjs", "LOCALIZATION"],
+]) {
+  const result = spawnSync(process.execPath, [projectPath(script)], { cwd: root, encoding: "utf8" });
+  integrationAudits[label] = result.status === 0;
+  if (result.status !== 0) failures.push(`INTEGRATION_AUDIT_FAILED:${label}`);
+}
+
 console.log(JSON.stringify({
   ok: failures.length === 0,
   counts,
   packageCount: packageEntries.length,
   packageHashesVerified: packageEntries.length - failures.filter((failure) => failure.startsWith("PACKAGE_")).length,
   behavior,
+  integrationAudits,
   failures,
 }, null, 2));
 process.exitCode = failures.length === 0 ? 0 : 1;

@@ -152,10 +152,10 @@ text("ScreenRoot/Window/GrowthItemsTab/GrowthItemsInventoryText", "보유 현황
 // Keep shortcut actions in a dedicated bottom row between the persistent roster
 // rail and the selected-item tooltip. Remedy items use the tooltip's Use button,
 // so the redundant injury shortcut is intentionally absent.
-button("ScreenRoot/Window/GrowthItemsTab/SkillStoneButton", "스킬석 사용", { anchor: "bottom-center", pivot: [0.5, 0], pos: [-330, 18], rect_size: [180, 88], font_size: 22, image_ruid: R.ok });
-button("ScreenRoot/Window/GrowthItemsTab/FragmentExchangeButton", "파편 교환", { anchor: "bottom-center", pivot: [0.5, 0], pos: [-140, 18], rect_size: [180, 88], font_size: 22 });
-button("ScreenRoot/Window/GrowthItemsTab/EngravingButton", "마법 각인", { anchor: "bottom-center", pivot: [0.5, 0], pos: [50, 18], rect_size: [180, 88], font_size: 22 });
-button("ScreenRoot/Window/GrowthItemsTab/AwakeningButton", "각성석 사용", { anchor: "bottom-center", pivot: [0.5, 0], pos: [240, 18], rect_size: [180, 88], font_size: 22 });
+button("ScreenRoot/Window/GrowthItemsTab/SkillStoneButton", "스킬석 사용", { anchor: "bottom-center", pivot: [0.5, 0], pos: [-330, 18], rect_size: [180, 88], font_size: 24, image_ruid: R.ok });
+button("ScreenRoot/Window/GrowthItemsTab/FragmentExchangeButton", "파편 교환", { anchor: "bottom-center", pivot: [0.5, 0], pos: [-140, 18], rect_size: [180, 88], font_size: 24 });
+button("ScreenRoot/Window/GrowthItemsTab/EngravingButton", "마법 각인", { anchor: "bottom-center", pivot: [0.5, 0], pos: [50, 18], rect_size: [180, 88], font_size: 24 });
+button("ScreenRoot/Window/GrowthItemsTab/AwakeningButton", "각성석 사용", { anchor: "bottom-center", pivot: [0.5, 0], pos: [240, 18], rect_size: [180, 88], font_size: 24 });
 text("ScreenRoot/Window/GrowthItemsTab/GrowthItemsDetailText", "서버 검증 안내", { pos: [-30, -90], rect_size: [700, 70], size: 24, color: "#725335", bestfit: true, min_size: 21, max_size: 24, overflow: 2 });
 
 // RAID and the two championship teams keep independent four-character records. Each slot cycles
@@ -173,10 +173,10 @@ function specialFormationPanel(key, titleValue, description, x) {
   b.sprite(root, { pos: [x, -20], rect_size: [420, 470], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });
   text(`${root}/Title`, titleValue, { anchor: "top-center", pos: [0, -30], rect_size: [380, 50], size: 30, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2 });
   text(`${root}/FormationText`, description, { anchor: "top-center", pos: [0, -82], rect_size: [380, 42], size: 24, color: "#FFF1C8", bestfit: true, min_size: 24, max_size: 24, overflow: 1 });
-  text(`${root}/Slot1Label`, "1번", { pos: [-102, 117], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
-  text(`${root}/Slot2Label`, "2번", { pos: [102, 117], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
-  text(`${root}/Slot3Label`, "3번", { pos: [-102, 4], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
-  text(`${root}/Slot4Label`, "4번", { pos: [102, 4], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
+  text(`${root}/Slot1Label`, "1번", { pos: [-102, 117], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
+  text(`${root}/Slot2Label`, "2번", { pos: [102, 117], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
+  text(`${root}/Slot3Label`, "3번", { pos: [-102, 4], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
+  text(`${root}/Slot4Label`, "4번", { pos: [102, 4], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
   button(`${root}/Slot1Button`, "대원 선택", { pos: [-102, 55], rect_size: [185, 96], font_size: 24 });
   button(`${root}/Slot2Button`, "대원 선택", { pos: [102, 55], rect_size: [185, 96], font_size: 24 });
   button(`${root}/Slot3Button`, "대원 선택", { pos: [-102, -58], rect_size: [185, 96], font_size: 24 });

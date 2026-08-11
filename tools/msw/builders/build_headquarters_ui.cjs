@@ -169,13 +169,32 @@ text("ScreenRoot/Window/StateText", "운영 준비 완료", {
 });
 b.patch("ScreenRoot/Window/StateText", { display_order: 900 });
 
-// The product home is the root destination, so it has no visible close affordance.
-// The bound legacy close entity stays disabled; BackButton is enabled by the
-// existing navigation logic only on child pages and supplies the shared 88/48 X.
 closeButton("ScreenRoot/Window/CloseButton", {
   anchor: "middle-center",
   pos: [0, -300],
   enable: false,
+});
+
+// Visible text back control for child sections (alliance / champions / report / settings).
+button("ScreenRoot/Window/BackButton", "돌아가기", {
+  anchor: "bottom-left",
+  pivot: [0, 0],
+  pos: [28, 22],
+  rect_size: [220, 88],
+  font_size: 26,
+  image_ruid: R.ok,
+  enable: false,
+  display_order: 920,
+});
+b.patch("ScreenRoot/Window/BackButton", { display_order: 920 });
+
+// Settings lives on the window chrome, pinned to the panel's top-right corner.
+button("ScreenRoot/Window/SettingsButton", "설정", {
+  anchor: "top-right",
+  pos: [-58, -48],
+  rect_size: [160, 88],
+  font_size: 26,
+  display_order: 950,
 });
 
 panel("ScreenRoot/Window/ContentRoot", {
@@ -389,7 +408,7 @@ button("ScreenRoot/Window/ContentRoot/HOME/HistoryButton", "원정 기록", {
   ["AdminButton", "ui.p2.home.admin", 735],
 ].forEach(([name, key, x]) => {
   const path = `ScreenRoot/Window/ContentRoot/HOME/${name}`;
-  button(path, key, { pos: [x, -170], rect_size: [105, 88], font_size: 22, color: C.cream });
+  button(path, key, { pos: [x, -170], rect_size: [105, 88], font_size: 24, color: C.cream });
   b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", { IsLocalizationKey: true });
 });
 
@@ -599,7 +618,6 @@ text("ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/IdentityPanel/IdentityText",
   });
 });
 
-closeButton("ScreenRoot/Window/BackButton", { enable: false });
 button("ScreenRoot/Window/PrimaryButton", "선택", {
   anchor: "bottom-right",
   pos: [-120, 55],
@@ -622,6 +640,7 @@ b.write("ui/HeadquartersUI.ui", {
       OpenButton: "OpenButton",
       CloseButton: "ScreenRoot/Window/CloseButton",
       BackButton: "ScreenRoot/Window/BackButton",
+      SettingsButton: "ScreenRoot/Window/SettingsButton",
       PrimaryButton: "ScreenRoot/Window/PrimaryButton",
       ManagementButton: "ScreenRoot/Window/ContentRoot/HOME/ManagementButton",
       ManualButton: "ScreenRoot/Window/ContentRoot/HOME/ManualButton",

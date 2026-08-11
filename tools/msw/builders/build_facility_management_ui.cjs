@@ -86,7 +86,7 @@ text("ScreenRoot/Window/Title", "원정대 성장 · 시설 관리", {
   outline_width: 3,
 });
 closeButton("ScreenRoot/Window/CloseButton");
-button("ScreenRoot/Window/BackButton", "메인으로", {
+button("ScreenRoot/Window/BackButton", "돌아가기", {
   anchor: "bottom-left",
   pivot: [0, 0],
   pos: [28, 22],
