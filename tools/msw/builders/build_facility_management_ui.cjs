@@ -54,6 +54,10 @@ function closeButton(p) {
   b.patch(p, { display_order: 1000 });
   b.patch(`${p}/Icon`, { display_order: 1001 });
 }
+function removeIfPresent(path) {
+  if (b.find(path)) b.remove(path);
+}
+
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.sprite("ScreenRoot/Dim", {
   anchor: "stretch",
@@ -82,6 +86,16 @@ text("ScreenRoot/Window/Title", "원정대 성장 · 시설 관리", {
   outline_width: 3,
 });
 closeButton("ScreenRoot/Window/CloseButton");
+button("ScreenRoot/Window/BackButton", "메인으로", {
+  anchor: "bottom-left",
+  pivot: [0, 0],
+  pos: [28, 22],
+  rect_size: [220, 88],
+  image_ruid: R.ok,
+  font_size: 26,
+  min_size: 22,
+});
+b.patch("ScreenRoot/Window/BackButton", { display_order: 920 });
 b.patch("ScreenRoot/Window/Title", { display_order: 900 });
 b.panel("ScreenRoot/Window/FacilityPanel", {
   pos: [-405, -10],
@@ -176,51 +190,35 @@ text("ScreenRoot/Window/JobPanel/JobText", "진행 중인 작업이 없습니다
   best_fit: true,
   min_size: 22,
 });
+// Maintenance/consumable duplicates removed: heal, train, promote, retire,
+// release, assign, and the disabled scout shortcut.
+for (const path of [
+  "ScreenRoot/Window/JobPanel/HealJobButton",
+  "ScreenRoot/Window/JobPanel/TrainJobButton",
+  "ScreenRoot/Window/JobPanel/PromoteJobButton",
+  "ScreenRoot/Window/JobPanel/RetireButton",
+  "ScreenRoot/Window/JobPanel/ReleaseButton",
+  "ScreenRoot/Window/JobPanel/AssignButton",
+  "ScreenRoot/Window/JobPanel/ScoutJobButton",
+  "ScreenRoot/Window/ReleaseConfirm",
+]) {
+  removeIfPresent(path);
+}
 button("ScreenRoot/Window/JobPanel/SelectCharacterButton", "다음 캐릭터", {
-  pos: [-190, 60],
+  pos: [-190, 40],
   rect_size: [330, 88],
 });
-button("ScreenRoot/Window/JobPanel/ScoutJobButton", "스카우트 시작", {
-  pos: [190, 60],
+button("ScreenRoot/Window/JobPanel/UnassignButton", "교관 해제", {
+  pos: [190, 40],
   rect_size: [330, 88],
-});
-button("ScreenRoot/Window/JobPanel/HealJobButton", "경상 치료", {
-  pos: [-190, -25],
-  rect_size: [330, 88],
-});
-button("ScreenRoot/Window/JobPanel/TrainJobButton", "중상 치료", {
-  pos: [190, -25],
-  rect_size: [330, 88],
-});
-button("ScreenRoot/Window/JobPanel/PromoteJobButton", "승급 준비", {
-  pos: [-250, -110],
-  rect_size: [230, 88],
-});
-button("ScreenRoot/Window/JobPanel/RetireButton", "은퇴하기", {
-  pos: [0, -110],
-  rect_size: [230, 88],
-  font_size: 24,
-});
-button("ScreenRoot/Window/JobPanel/ReleaseButton", "방출하기", {
-  pos: [250, -110],
-  rect_size: [230, 88],
-  font_size: 24,
 });
 button("ScreenRoot/Window/JobPanel/ClaimButton", "완료 수령", {
-  pos: [-190, -195],
+  pos: [-190, -55],
   rect_size: [330, 88],
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/JobPanel/CancelButton", "작업 취소", {
-  pos: [190, -195],
-  rect_size: [330, 88],
-});
-button("ScreenRoot/Window/JobPanel/AssignButton", "교관 배정", {
-  pos: [-190, -280],
-  rect_size: [330, 88],
-});
-button("ScreenRoot/Window/JobPanel/UnassignButton", "교관 해제", {
-  pos: [190, -280],
+  pos: [190, -55],
   rect_size: [330, 88],
 });
 button("ScreenRoot/Window/JobPanel/RefreshButton", "갱신", {
@@ -234,7 +232,7 @@ button("ScreenRoot/Window/JobPanel/RefreshButton", "갱신", {
 text("ScreenRoot/Window/StatusText", "서버 데이터 확인 중", {
   anchor: "bottom-center",
   pos: [0, 18],
-  rect_size: [1240, 48],
+  rect_size: [980, 48],
   size: 25,
   color: "#FFF1C8",
   outline: true,
@@ -242,66 +240,29 @@ text("ScreenRoot/Window/StatusText", "서버 데이터 확인 중", {
   outline_width: 2,
 });
 b.patch("ScreenRoot/Window/StatusText", { display_order: 910 });
-b.panel("ScreenRoot/Window/ReleaseConfirm", {
-  rect_size: [900, 500],
-  color: "#FFF3D6",
-  alpha: 1,
-  raycast: true,
-  enable: false,
-});
-b.patch("ScreenRoot/Window/ReleaseConfirm", { display_order: 850 });
-text("ScreenRoot/Window/ReleaseConfirm/Title", "캐릭터 방출 확인", {
-  anchor: "top-center",
-  pos: [0, -48],
-  rect_size: [780, 62],
-  size: 38,
-  bold: true,
-  color: "#55351B",
-});
-text(
-  "ScreenRoot/Window/ReleaseConfirm/ReleaseQuoteText",
-    "방출 견적을 불러오는 중...",
-  {
-    anchor: "top-center",
-    pivot: [0.5, 1],
-    pos: [0, -118],
-    rect_size: [780, 230],
-    size: 27,
-    color: "#4B3A28",
-    alignment: 0,
-    best_fit: true,
-    min_size: 24,
-  },
-);
-button(
-  "ScreenRoot/Window/ReleaseConfirm/ReleaseConfirmButton",
-  "방출 확정",
-  {
-    anchor: "bottom-center",
-    pivot: [0.5, 0],
-    pos: [-180, 50],
-    rect_size: [300, 88],
-    image_ruid: R.ok,
-  },
-);
-button(
-  "ScreenRoot/Window/ReleaseConfirm/ReleaseCancelButton",
-  "취소",
-  {
-    anchor: "bottom-center",
-    pivot: [0.5, 0],
-    pos: [180, 50],
-    rect_size: [300, 88],
-  },
-);
 b.write(UI_PATH, {
   lint: true,
   strict: true,
   lint_verbose: true,
   bind: {
-      mlua: "RootDesk/MyDesk/Facility/UI/FacilityManagementUILogic.mlua",
+    mlua: "RootDesk/MyDesk/Facility/UI/FacilityManagementUILogic.mlua",
     props: {
       ScreenRoot: "ScreenRoot",
+      CloseButton: "ScreenRoot/Window/CloseButton",
+      BackButton: "ScreenRoot/Window/BackButton",
+      ScoutUpgradeButton: "ScreenRoot/Window/FacilityPanel/ScoutUpgradeButton",
+      ClinicUpgradeButton: "ScreenRoot/Window/FacilityPanel/ClinicUpgradeButton",
+      AcademyUpgradeButton: "ScreenRoot/Window/FacilityPanel/AcademyUpgradeButton",
+      PromotionSpeedButton: "ScreenRoot/Window/FacilityPanel/PromotionSpeedButton",
+      SelectCharacterButton: "ScreenRoot/Window/JobPanel/SelectCharacterButton",
+      ClaimButton: "ScreenRoot/Window/JobPanel/ClaimButton",
+      CancelButton: "ScreenRoot/Window/JobPanel/CancelButton",
+      UnassignButton: "ScreenRoot/Window/JobPanel/UnassignButton",
+      RefreshButton: "ScreenRoot/Window/JobPanel/RefreshButton",
+      FacilityText: "ScreenRoot/Window/FacilityPanel/FacilityText",
+      SelectedText: "ScreenRoot/Window/JobPanel/SelectedText",
+      JobText: "ScreenRoot/Window/JobPanel/JobText",
+      StatusText: "ScreenRoot/Window/StatusText",
     },
   },
 });

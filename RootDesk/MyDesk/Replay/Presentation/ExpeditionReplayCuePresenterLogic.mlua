@@ -370,8 +370,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		local hideDelay = self:Rule("PARTY_DEATH_HIDE_SECONDS")
 		if _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.unitId) then
 			if isvalid(target) then
+				-- Official dead pose keeps Core=dead / Parts=stand1 on Loop so the ghost
+				-- body stays visible until HideDeadUnit; Onetime falls back to living idle.
 				_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(target, "dead", "stand1",
-					SpriteAnimClipPlayType.Onetime, self:Rule("DEATH_PLAY_RATE"))
+					SpriteAnimClipPlayType.Loop, self:Rule("DEATH_PLAY_RATE"))
 			end
 			if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
 				hideDelay = self:Rule("MONSTER_DEATH_HIDE_SECONDS")
@@ -385,7 +387,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.unitId, "die")
 		elseif isvalid(target) then
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(target, "dead", "stand1",
-				SpriteAnimClipPlayType.Onetime, self:Rule("DEATH_PLAY_RATE"))
+				SpriteAnimClipPlayType.Loop, self:Rule("DEATH_PLAY_RATE"))
 		end
 		context.deathHideTimerIds[cue.unitId] = _TimerService:SetTimerOnce(function()
 			-- Replay completion does not cancel corpse cleanup; a new replay clears this timer explicitly.
@@ -395,6 +397,11 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		end, hideDelay / math.max(self:Rule("MIN_TIMING_SPEED"), context.replaySpeed))
 		if context.deathHideTimerIds[cue.unitId] == 0 then
 			self:HideDeadUnit(context, cue.unitId)
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-PRESENTATION DEATH_GHOST_HOLD unit=" .. tostring(cue.unitId)
+				.. " hideDelay=" .. tostring(hideDelay)
+				.. " playType=Loop")
 		end
 	end
 

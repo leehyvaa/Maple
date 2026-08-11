@@ -20,6 +20,95 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table CollectOrderedMemberAppearances(table party)
+		-- Builds slot-ordered appearances (1..3) from projected memberHud rows.
+		local appearances = {}
+		if type(party) ~= "table" or type(party.memberHud) ~= "table" then
+			return appearances
+		end
+		local byIndex = {}
+		local maxIndex = 0
+		for _, row in ipairs(party.memberHud.rows or {}) do
+			if type(row) == "table" and type(row.appearance) == "table" then
+				local memberIndex = math.floor(row.memberIndex or 0)
+				if memberIndex > 0 then
+					byIndex[memberIndex] = row.appearance
+					if memberIndex > maxIndex then
+						maxIndex = memberIndex
+					end
+				end
+			end
+		end
+		local slotCount = math.min(3, maxIndex)
+		for index = 1, slotCount do
+			appearances[index] = byIndex[index]
+		end
+		return appearances
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildAppearanceListSignature(table appearances)
+		-- Stable signature so unchanged party costumes skip Preload/Apply.
+		local parts = {}
+		for index = 1, 3 do
+			table.insert(parts, _PartyStatusHudPresenterLogic:AppearanceSignature(appearances ~= nil and appearances[index] or nil))
+		end
+		return table.concat(parts, ";")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAppearancesToActors(table actors, table appearances, any isStaleCallback, string reason, any onAppliedCallback)
+		-- Preloads then applies party appearances onto ActivityRoot / marker actors.
+		if type(actors) ~= "table" or type(appearances) ~= "table" then
+			return
+		end
+		local pending = {}
+		local dense = {}
+		local appliedCount = 0
+		for index, actor in ipairs(actors) do
+			local appearance = appearances[index]
+			if isvalid(actor) and type(appearance) == "table" then
+				pending[index] = appearance
+				table.insert(dense, appearance)
+				appliedCount += 1
+			end
+		end
+		if appliedCount <= 0 then
+			log("DE-AVATAR PARTY_ACTORS_SKIP reason=" .. tostring(reason) .. " count=0")
+			return
+		end
+		local capturedGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
+		_AvatarAppearanceUILogic:PreloadAppearances(dense, function(ok)
+			if capturedGeneration ~= _AvatarAppearanceUILogic:GetSessionGeneration() then
+				log("DE-AVATAR PARTY_ACTORS_DROPPED_STALE reason=" .. tostring(reason)
+					.. " generation=" .. tostring(capturedGeneration))
+				return
+			end
+			if type(isStaleCallback) == "function" and isStaleCallback() == true then
+				log("DE-AVATAR PARTY_ACTORS_DROPPED_STALE reason=" .. tostring(reason) .. " gate=callback")
+				return
+			end
+			if ok ~= true then
+				log_warning("DE-AVATAR PARTY_ACTORS_PRELOAD_FAILED reason=" .. tostring(reason))
+				return
+			end
+			local liveCount = 0
+			for index, actor in ipairs(actors) do
+				local appearance = pending[index]
+				if isvalid(actor) and type(appearance) == "table" then
+					_AvatarAppearanceUILogic:Apply(actor, appearance)
+					liveCount += 1
+				end
+			end
+			if type(onAppliedCallback) == "function" then
+				onAppliedCallback()
+			end
+			log("DE-AVATAR PARTY_ACTORS_APPLIED reason=" .. tostring(reason)
+				.. " count=" .. tostring(liveCount))
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method string FormatRequestError(string code)
 		-- Delegates FormatRequestError while this class preserves its public compatibility boundary.
 		return _ManualExplorationActivitySupportLogic:BuildFormatRequestError(code)

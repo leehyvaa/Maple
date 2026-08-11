@@ -283,9 +283,11 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		if isvalid(view.ScoutRevealAvatarEntity) then
 			view.ScoutRevealAvatarEntity.Enable = false
 		end
-		view.ScoutJobButton.Entity.Enable = false
 		log("DE-SCOUT UI_READY slots=3")
 		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, view.Close)
+		if isvalid(view.BackButton) and isvalid(view.BackButton.Entity) then
+			view.Handlers.back = _UIScreenStateLogic:BindClick(view.Handlers, view.BackButton.Entity, view.Close)
+		end
 		view.Handlers.scoutUpgrade = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutUpgradeButton.Entity,
 			function()
 				-- Invokes Upgrade with the value captured for this button.
@@ -298,12 +300,24 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			end)
 		view.Handlers.rules = _UIScreenStateLogic:BindClick(view.Handlers, view.AcademyUpgradeButton.Entity,
 			view.CycleScoutPreference)
+		if isvalid(view.PromotionSpeedButton) and isvalid(view.PromotionSpeedButton.Entity) then
+			view.Handlers.promotionSpeed = _UIScreenStateLogic:BindClick(view.Handlers,
+				view.PromotionSpeedButton.Entity, view.AccelerateActiveJob)
+		end
 		view.Handlers.selectCharacter = _UIScreenStateLogic:BindClick(view.Handlers, view.SelectCharacterButton.Entity,
 			view.SelectNextCharacter)
-		view.Handlers.scout = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutJobButton.Entity,
-			function() view:StartJob("SCOUT",
-			"") end)
+		if isvalid(view.ClaimButton) and isvalid(view.ClaimButton.Entity) then
+			view.Handlers.claim = _UIScreenStateLogic:BindClick(view.Handlers, view.ClaimButton.Entity, view.ClaimReady)
+		end
 		view.Handlers.cancel = _UIScreenStateLogic:BindClick(view.Handlers, view.CancelButton.Entity, view.CancelActive)
+		if isvalid(view.UnassignButton) and isvalid(view.UnassignButton.Entity) then
+			view.Handlers.unassign = _UIScreenStateLogic:BindClick(view.Handlers, view.UnassignButton.Entity,
+				view.UnassignInstructor)
+		end
+		if isvalid(view.RefreshButton) and isvalid(view.RefreshButton.Entity) then
+			view.Handlers.refresh = _UIScreenStateLogic:BindClick(view.Handlers, view.RefreshButton.Entity, view.Refresh)
+		end
+		log("DE-FACILITY UI_WIRED back=true claim=true unassign=true refresh=true")
 	end
 
 end

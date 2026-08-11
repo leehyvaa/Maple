@@ -141,4 +141,28 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 		_AvatarAppearanceUILogic:Apply(avatarEntity, appearance)
 	end
 
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterAvatarCell(Entity avatar, table character, boolean rosterReady)
+		-- Applies one recycled roster-card avatar and reveals it only after settle.
+		if not isvalid(avatar) then
+			return
+		end
+		avatar.Enable = false
+		if character == nil then
+			return
+		end
+		local appearance = character.renderAppearance or character.appearance
+		if appearance == nil then
+			return
+		end
+		if avatar.CostumeManagerComponent == nil then
+			log_error("DE-DISPATCH ROSTER_AVATAR_COMPONENT_MISSING")
+			return
+		end
+		_AvatarAppearanceUILogic:Apply(avatar, appearance)
+		if rosterReady then
+			avatar.Enable = true
+		end
+	end
+
 end

@@ -387,6 +387,9 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PlayIdleMotion(table context, string unitId)
 		-- Restores the renderer-specific idle state for one living unit.
+		if context.deadUnits ~= nil and context.deadUnits[unitId] == true then
+			return
+		end
 		context.unitMotionStates[unitId] = "IDLE"
 		if self:IsAvatarCombatUnit(context, unitId) then
 			self:PlayAvatarAction(self:GetUnitEntity(context, unitId), "stand1", "stand1",

@@ -6,17 +6,25 @@ script FacilityManagementUILogic extends Logic
 
 	property ButtonComponent CloseButton = "ba891b05-8f19-477d-b28c-6cfd9e6397e7"
 
+	property ButtonComponent BackButton = "769d9238-2bdb-48b6-acd2-37a815a809d7"
+
 	property ButtonComponent ScoutUpgradeButton = "4dbc3055-4e83-4a28-a607-4c546cec0551"
 
 	property ButtonComponent ClinicUpgradeButton = "cf59d23d-7446-44d7-ad0e-da6718ee1975"
 
 	property ButtonComponent AcademyUpgradeButton = "eb1c2bb7-1d91-439c-be50-273d072ecdb8"
 
+	property ButtonComponent PromotionSpeedButton = "50d3a849-e4cb-409e-ac22-433ef0fc43e6"
+
 	property ButtonComponent SelectCharacterButton = "9e19387f-a02c-420a-b363-9979bcafa57a"
 
-	property ButtonComponent ScoutJobButton = "051657cd-f940-41d9-9f66-6d4d24edfedd"
+	property ButtonComponent ClaimButton = "3df1005a-520c-45c3-8c45-c4a217f19e66"
 
 	property ButtonComponent CancelButton = "92f6b214-7761-4008-9de6-028c062d2ac2"
+
+	property ButtonComponent UnassignButton = "58e940f0-3fad-4489-84f7-702468bb9f7b"
+
+	property ButtonComponent RefreshButton = "5e49b6f6-7a7a-47b9-a31d-4ef48f0d0ff8"
 
 	property TextGUIRendererComponent FacilityText = "fb60bbf2-ed2c-4f52-b6b9-f7a5910c0ede"
 
@@ -429,21 +437,8 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenRetirement()
-		-- Opens retirement in the owning client UI surface.
-		local character = self:FindSelectedCharacter()
-		if character == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028")
-			return
-		end
-		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
-			character = character, skillRules = self.Snapshot ~= nil and self.Snapshot.skillRules or nil }))
-	end
-
-	@ExecSpace("ClientOnly")
 	method void ClaimReady()
-		-- Updates client presentation state for claim ready.
+		-- Claims the first READY non-scout facility job for the selected lifecycle.
 		if self.ReadyJobId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.033")
 			return
@@ -454,7 +449,7 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CancelActive()
-		-- Returns whether the current state satisfies the cel active condition.
+		-- Cancels the current non-scout facility job and requests a refund path.
 		if self.ActiveJobId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.035")
 			return
@@ -465,7 +460,7 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AccelerateActiveJob()
-		-- Updates client presentation state for accelerate active job.
+		-- Spends a promotion accelerator on the active RUNNING promotion job.
 		local wallet = self.Snapshot ~= nil and self.Snapshot.wallet or {}
 		local acceleration = self.Snapshot ~= nil and self.Snapshot.facilityRules ~= nil
 			and self.Snapshot.facilityRules.promotionAcceleration or {}
@@ -486,31 +481,8 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void AssignFirstInstructor()
-		-- Updates client presentation state for assign first instructor.
-		if self.Snapshot == nil or self.Snapshot.lifecycle == nil or self.SelectedCharacterId == "" then
-			return
-		end
-		local instructorId = ""
-		for id, instructor in pairs(self.Snapshot.lifecycle.instructors or {}) do
-			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then
-				instructorId = id
-				break
-			end
-		end
-		if instructorId == "" then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.040")
-			return
-		end
-		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(self:GetBridge(),instructorId,
-			self.SelectedCharacterId,
-			"instructor-assign-" .. _UtilLogic:NewGuid())
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.041")
-	end
-
-	@ExecSpace("ClientOnly")
 	method void UnassignInstructor()
-		-- Updates client presentation state for unassign instructor.
+		-- Clears instructor assignment for the currently selected character.
 		if self.SelectedCharacterId == "" then
 			return
 		end
@@ -704,7 +676,7 @@ script FacilityManagementUILogic extends Logic
 		local watched = operation == "GetLifecycle" or operation == "StartLifecycleJob"
 			or operation == "ClaimLifecycleJob" or operation == "CancelLifecycleJob"
 			or operation == "AcceleratePromotion"
-			or operation == "UpgradeLifecycleFacility" or operation == "AssignLifecycleInstructor"
+			or operation == "UpgradeLifecycleFacility"
 			or operation == "UnassignLifecycleInstructor" or operation == "SetScoutPreference"
 		if not watched then
 			return

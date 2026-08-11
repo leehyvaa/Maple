@@ -149,20 +149,36 @@ text("ScreenRoot/Window/Content/DetailText", "소대 현황을 불러오는 중�
 b.patch("ScreenRoot/Window/Content/DetailText", { display_order: 800 });
 text("ScreenRoot/Window/StatusText", "서버 연결 중", {
   anchor: "bottom-left",
-  pos: [120, 45],
-  rect_size: [900, 44],
+  pos: [400, 45],
+  rect_size: [640, 44],
   size: 24,
   color: C.cream,
   alignment: 3,
 });
 b.patch("ScreenRoot/Window/StatusText", { display_order: 900 });
 button("ScreenRoot/Window/BackButton", "이전 단계", {
-  anchor: "bottom-right",
-  pos: [-120, 45],
+  anchor: "bottom-left",
+  pos: [120, 45],
   rect_size: [240, 88],
+  pivot: [0, 0],
   enable: false,
 });
 b.patch("ScreenRoot/Window/BackButton", { display_order: 900 });
+button("ScreenRoot/Window/ConfirmMembersButton", "CONFIRM PARTY", {
+  anchor: "bottom-right",
+  pos: [-120, 45],
+  rect_size: [240, 88],
+  pivot: [1, 0],
+  font_size: 24,
+  image_ruid: R.ok,
+  enable: false,
+});
+b.patch("ScreenRoot/Window/ConfirmMembersButton", { display_order: 900 });
+b.patchComponent(
+  "ScreenRoot/Window/ConfirmMembersButton",
+  "MOD.Core.TextGUIRendererComponent",
+  { BestFit: true, MinSize: 18, MaxSize: 24 },
+);
 
 b.empty("ScreenRoot/Window/Content/SquadStep", { anchor: "stretch" });
 text("ScreenRoot/Window/Content/SquadStep/Guide", "출격할 소대를 선택하세요", {
@@ -251,6 +267,35 @@ b.avatar("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/Avatar
   anchor: "top-center", pos: [0, -5], rect_size: [110, 105], pivot: [0.5, 1],
   preserve_avatar: 1, raycast: false,
 });
+// UIBuilder.avatar creates only UITransform + AvatarGUIRenderer. Runtime
+// appearance Apply() mutates 17 costume slots, so roster/detail avatars need
+// CostumeManagerComponent (same contract as ExpeditionMaintenanceUI).
+function addEmptyCostumeManager(path) {
+  b.addComponent(path, "MOD.Core.CostumeManagerComponent", {
+    "@type": "MOD.Core.CostumeManagerComponent",
+    DefaultEquipUserId: "",
+    UseCustomEquipOnly: true,
+    CustomBodyEquip: "",
+    CustomHairEquip: "",
+    CustomFaceEquip: "",
+    CustomCapEquip: "",
+    CustomCapeEquip: "",
+    CustomCoatEquip: "",
+    CustomLongcoatEquip: "",
+    CustomPantsEquip: "",
+    CustomGloveEquip: "",
+    CustomShoesEquip: "",
+    CustomOneHandedWeaponEquip: "",
+    CustomTwoHandedWeaponEquip: "",
+    CustomSubWeaponEquip: "",
+    CustomFaceAccessoryEquip: "",
+    CustomEyeAccessoryEquip: "",
+    CustomEarAccessoryEquip: "",
+    CustomEarEquip: "",
+    Enable: true,
+  });
+}
+addEmptyCostumeManager("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/Avatar");
 text("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/NameLevelText", "", {
   anchor: "bottom-center", pos: [0, 22], rect_size: [178, 34], size: 24, bold: true,
   color: C.cream,
@@ -266,7 +311,7 @@ for (let index = 1; index <= 5; index += 1) {
 }
 b.upsertComponent("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll",
   "script.RecycleScrollView", {
-    ScrollingType: 1, CrossAxisItemCount: 4, ChildAlignmentType: 1, ScrollSensitivity: 1,
+    ScrollingType: 1, CrossAxisItemCount: 4, ChildAlignmentType: 0, ScrollSensitivity: 1,
   });
 panel("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel", {
   pos: [495, 0], rect_size: [420, 500], image_ruid: R.panel, raycast: true,
@@ -275,6 +320,7 @@ b.avatar("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/DetailAvatar
   anchor: "top-center", pos: [0, -18], rect_size: [170, 155], pivot: [0.5, 1],
   preserve_avatar: 1, raycast: false, enable: false,
 });
+addEmptyCostumeManager("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/DetailAvatar");
 text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/NameLevelText", "", {
   anchor: "top-center", pos: [0, -176], rect_size: [380, 40], size: 24, bold: true,
 });
@@ -288,10 +334,19 @@ text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentText", 
   anchor: "top-center", pos: [0, -350], rect_size: [380, 58], size: 24, overflow: 2,
 });
 button("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentChangeButton",
-  "CHANGE EQUIPMENT", { anchor: "bottom-center", pos: [0, 22], rect_size: [320, 88], font_size: 24 });
-button("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton", "CONFIRM PARTY", {
-  anchor: "bottom-left", pos: [250, 22], rect_size: [360, 88], font_size: 24, image_ruid: R.ok,
-});
+  "CHANGE EQUIPMENT", {
+    anchor: "bottom-center", pos: [0, 22], rect_size: [320, 88], font_size: 24,
+  });
+b.patchComponent(
+  "ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentChangeButton",
+  "MOD.Core.TextGUIRendererComponent",
+  { BestFit: true, MinSize: 18, MaxSize: 24 },
+);
+// ConfirmMembersButton lives on Window (bottom-right) so it can replace the old
+// BackButton chrome slot; remove any leftover MembersStep copy from older layouts.
+if (b.find("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")) {
+  b.remove("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton");
+}
 
 b.empty("ScreenRoot/Window/Content/ModeStep", {
   anchor: "stretch",

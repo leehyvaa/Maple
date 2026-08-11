@@ -185,6 +185,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			end
 			view:ApplyMapCamera(view:GetNodePosition(cameraNodeId))
 		end
+		self:SupportApplyPartyMarkerAppearance(view, party)
 		local moveSet = {}
 		for _, nodeId in ipairs(view.MoveTargets) do
 			moveSet[nodeId] = true
@@ -212,10 +213,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- The node-function choice popup renders on every pass (not only detail changes) so it
 		-- follows server state transitions and localization changes immediately.
 		view:RenderNodeFunctionChoice(party)
-		-- Earthquake/edge notices last so a same-frame closure warning cannot overwrite them.
+		-- Earthquake notices last so a same-frame closure warning cannot overwrite them.
 		self:SupportPresentClosureWarningPopup(view)
 		self:SupportPresentCollapseActivePopup(view)
-		self:SupportPresentClosedEdgesPopup(view)
 		self:SupportPresentEarthquakePopup(view)
 		-- Re-apply both the request-phase and inventory-overlay locks after every render.
 		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
@@ -324,54 +324,15 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportPresentClosedEdgesPopup(ManualExplorationUILogic viewIn)
-		local view = viewIn
-		-- Ambient notice when permanent graph closures appear. ui.manual.016 is reserved for a
-		-- failed MOVE_PARTY (EDGE_CLOSED); this path must not reuse that "path you tried" copy.
-		if view == nil or view.Manual == nil or view.Manual.environment == nil then
-			return
-		end
-		local signature = self:BuildClosedEdgesSignature(view.Manual.environment.closedEdges)
-		if signature == "" then
-			return
-		end
-		local runId = tostring((view.Run ~= nil and view.Run.runId)
-			or view.Manual.runId
-			or view.Manual.id
-			or "")
-		if runId ~= "" and view.ClosedEdgesPopupRunId ~= runId then
-			view.ClosedEdgesPopupRunId = runId
-			view.ClosedEdgesPopupSignature = ""
-			view.ClosedEdgesPopupShown = false
-		end
-		if signature == view.ClosedEdgesPopupSignature then
-			return
-		end
-		-- Later interval closes expand the map silently; only the first ambient close is modal.
-		if view.ClosedEdgesPopupShown == true then
-			view.ClosedEdgesPopupSignature = signature
-			log("DE-MANUAL EDGE_CLOSED_MAP_ONLY signature=" .. signature .. " runId=" .. runId)
-			return
-		end
-		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
-			return
-		end
-		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.170"),
-			"MANUAL_DUNGEON_EDGE_CLOSED_AMBIENT") then
-			return
-		end
-		view.ClosedEdgesPopupSignature = signature
-		view.ClosedEdgesPopupShown = true
-		if runId ~= "" then
-			view.ClosedEdgesPopupRunId = runId
-		end
-		log("DE-MANUAL EDGE_CLOSED_POPUP signature=" .. signature .. " runId=" .. runId
-			.. " mode=AMBIENT_ONCE")
+		-- Retired ambient permanent-close notice. Temporary earthquake closures use
+		-- SupportPresentEarthquakePopup only.
+		return
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportPresentEarthquakePopup(ManualExplorationUILogic viewIn)
 		local view = viewIn
-		-- One notice per earthquake cycle when a temporary edge override toggles.
+		-- One notice per earthquake cycle when temporary paths close.
 		if view == nil or view.Manual == nil or view.Manual.environment == nil then
 			return
 		end
@@ -407,6 +368,61 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			.. " restoreTurn=" .. tostring(restoreTurn)
 			.. " edge=" .. tostring(quake ~= nil and quake.activeEdgeId or "")
 			.. " runId=" .. runId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyPartyMarkerAppearance(ManualExplorationUILogic viewIn, table party)
+		local view = viewIn
+		-- Replaces the authored prototype look on the map marker with the lead party member.
+		if view == nil then
+			return
+		end
+		local markerAvatar = view:GetPartyMarkerAvatar()
+		if not isvalid(markerAvatar) then
+			return
+		end
+		local appearances = _ManualExplorationActivityPresenterLogic:CollectOrderedMemberAppearances(party)
+		local lead = appearances[1]
+		if type(lead) ~= "table" then
+			return
+		end
+		local sig = _PartyStatusHudPresenterLogic:AppearanceSignature(lead)
+		if sig == "" or sig == view.PartyMarkerAppearanceSig then
+			return
+		end
+		local requestedSig = sig
+		_ManualExplorationActivityPresenterLogic:ApplyAppearancesToActors({ markerAvatar }, { lead }, function()
+			return view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true
+				or view.PartyMarkerAppearanceSig == requestedSig
+		end, "PARTY_MARKER", function()
+			view.PartyMarkerAppearanceSig = requestedSig
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyPartyActivityAppearances(ManualExplorationUILogic viewIn, string reason)
+		local view = viewIn
+		-- Replaces ActivityRoot Guardian/Scout/Mage prototype looks with the live expedition roster.
+		if view == nil then
+			return
+		end
+		local actors = { view.GatherGuardian, view.GatherScout, view.GatherMage }
+		local appearances = _ManualExplorationActivityPresenterLogic:CollectOrderedMemberAppearances(view:GetPlayerParty())
+		local sig = _ManualExplorationActivityPresenterLogic:BuildAppearanceListSignature(appearances)
+		if sig == "" or sig == ";;" then
+			log("DE-AVATAR PARTY_ACTORS_SKIP reason=" .. tostring(reason) .. " empty=true")
+			return
+		end
+		if sig == view.PartyActorAppearanceSig then
+			return
+		end
+		local requestedSig = sig
+		_ManualExplorationActivityPresenterLogic:ApplyAppearancesToActors(actors, appearances, function()
+			return view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true
+				or view.PartyActorAppearanceSig == requestedSig
+		end, reason, function()
+			view.PartyActorAppearanceSig = requestedSig
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -456,6 +472,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		view:ClearPresentationTimers()
 		view.ActiveActivity = activity
 		view:SetActivityActorsEnabled(true, "GATHER_START")
+		self:SupportApplyPartyActivityAppearances(view, "GATHER_START")
 		local gatheringView = { mapWindow = view:GetMapWindow(), activityRoot = view.ActivityRoot,
 			eventRoot = view.EventRoot, miniGamePopup = view.MiniGamePopup, trapNotice = view.TrapNotice,
 			titleText = view.ActivityTitle, logText = view.ActivityLog, ore1 = view.Ore1, ore2 = view.Ore2,
@@ -557,6 +574,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		view:ClearPresentationTimers()
 		view.ActiveActivity = activity
 		view:SetActivityActorsEnabled(true, "GATHER_CONTINUE")
+		self:SupportApplyPartyActivityAppearances(view, "GATHER_CONTINUE")
 		local mapWindow = view:GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = false

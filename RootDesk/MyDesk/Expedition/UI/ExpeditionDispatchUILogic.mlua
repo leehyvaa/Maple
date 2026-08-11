@@ -116,6 +116,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property integer DetailAvatarSerial = 0
 
+	property boolean RosterAvatarsReady = false
+
 	property integer AvatarRevealTimerId = 0
 
 	property integer DetailAvatarTimerId = 0
@@ -432,6 +434,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if self.Snapshot == nil then
 			return
 		end
+		self.RosterAvatarsReady = false
 		self.AvatarWarmSerial += 1
 		local requestSerial = self.AvatarWarmSerial
 		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(self.MemberAvatarEntities)
@@ -451,8 +454,11 @@ script ExpeditionDispatchUILogic extends Logic
 				if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then
 					return
 				end
+				self.RosterAvatarsReady = true
 				_ExpeditionDispatchRosterPresenterLogic:RevealRosterAvatars(
 					self.RosterCharacters, self.MemberAvatarEntities)
+				log("DE-DISPATCH ROSTER_AVATAR_READY count="
+					.. tostring(self.RosterCharacters ~= nil and #self.RosterCharacters or 0))
 			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS"))
 		end)
 	end
@@ -621,14 +627,10 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(
 			self.MemberEntries[index], entity, nameEntity, stateEntity, starEntities)
-		local avatar = self.MemberAvatarEntities[index]
-		local character = self.RosterCharacters[index]
-		if isvalid(avatar) then
-			avatar.Enable = false
-			if character ~= nil and (character.renderAppearance ~= nil or character.appearance ~= nil) then
-				_AvatarAppearanceUILogic:Apply(avatar, character.renderAppearance or character.appearance)
-			end
-		end
+		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
+			self.MemberAvatarEntities[index],
+			self.RosterCharacters ~= nil and self.RosterCharacters[index] or nil,
+			self.RosterAvatarsReady)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -751,6 +753,9 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		self.ModeStep.Enable = step == "MODE"
 		self.BackButton.Entity.Enable = step ~= "SQUADS"
+		if isvalid(self.ConfirmMembersEntity) then
+			self.ConfirmMembersEntity.Enable = step == "MEMBERS"
+		end
 		self.DetailText.Entity.Enable = step ~= "MEMBERS"
 		self.StepText.Text = step == "SQUADS"
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.076")
@@ -806,6 +811,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Closes the dispatch flow and releases its countdown timer.
 		self.SessionActive = false
 		self.RequestPhase = "IDLE"
+		self.RosterAvatarsReady = false
 		self.AvatarWarmSerial += 1
 		self.DetailAvatarSerial += 1
 		if self.AutoCountdownTimerId > 0 then

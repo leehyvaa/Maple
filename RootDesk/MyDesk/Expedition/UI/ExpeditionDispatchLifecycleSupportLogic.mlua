@@ -54,7 +54,11 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local membersStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep"
 		view.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
 		view.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
-		view.ConfirmMembersEntity = _EntityService:GetEntityByPath(membersStepPath .. "/ConfirmMembersButton")
+		view.ConfirmMembersEntity = _EntityService:GetEntityByPath(
+			"/ui/ExpeditionDispatchUI/ScreenRoot/Window/ConfirmMembersButton")
+		if isvalid(view.ConfirmMembersEntity) then
+			view.ConfirmMembersEntity.Enable = false
+		end
 		local detailPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel"
 		view.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
 		view.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
@@ -176,6 +180,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.DungeonPage = 1
 		view.RequestPhase = "LOADING:INITIAL"
 		log("DE-U4 DISPATCH_REQUEST_PHASE phase=" .. view.RequestPhase)
+		view.RosterAvatarsReady = false
 		view.AvatarWarmSerial += 1
 		view.DetailAvatarSerial += 1
 		if isvalid(view.DetailAvatarEntity) then
@@ -268,6 +273,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		view.SessionActive = false
+		view.RosterAvatarsReady = false
 		if view.AvatarRevealTimerId > 0 then
 			_TimerService:ClearTimer(view.AvatarRevealTimerId)
 		end
@@ -289,6 +295,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 		-- Releases timers and all UI event handlers owned by this screen.
 		view.SessionActive = false
+		view.RosterAvatarsReady = false
 		view.RequestPhase = "IDLE"
 		if view.AvatarRevealTimerId > 0 then
 			_TimerService:ClearTimer(view.AvatarRevealTimerId)

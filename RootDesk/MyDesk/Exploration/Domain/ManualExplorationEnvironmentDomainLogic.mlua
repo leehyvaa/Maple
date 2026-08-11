@@ -58,46 +58,142 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void UpdateEarthquake(table runIn)
+	method boolean IsEarthquakeActive(table run)
+		-- True while any temporary earthquake edge override is still pending restore.
+		local state = run ~= nil and run.environment ~= nil and run.environment.earthquakeState or nil
+		if state == nil then
+			return false
+		end
+		local restoreTurns = state.restoreTurns or {}
+		for edgeId, restoreTurn in pairs(restoreTurns) do
+			if edgeId ~= "schemaVersion" and type(restoreTurn) == "number" and run.turn < restoreTurn then
+				return true
+			end
+		end
+		local overrides = state.overrides or {}
+		for edgeId, closed in pairs(overrides) do
+			if edgeId ~= "schemaVersion" and closed == true then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCollectEarthquakeEdgeCandidates(table run)
+		-- Prefers authored earthquake edge ids; falls back to every closeable graph edge.
+		local candidates = {}
+		local seen = {}
+		local declaration = run.environment ~= nil and run.environment.gimmicks ~= nil
+			and run.environment.gimmicks.earthquake or nil
+		for _, edgeId in ipairs(declaration ~= nil and (declaration.edgeIds or {}) or {}) do
+			if edgeId ~= nil and edgeId ~= "" and seen[edgeId] ~= true then
+				seen[edgeId] = true
+				table.insert(candidates, edgeId)
+			end
+		end
+		if #candidates > 0 then
+			return candidates
+		end
+		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
+			if edge.closeable == true and edge.edgeId ~= nil and edge.edgeId ~= "" and seen[edge.edgeId] ~= true then
+				seen[edge.edgeId] = true
+				table.insert(candidates, edge.edgeId)
+			end
+		end
+		return candidates
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TriggerEarthquake(table runIn)
 		local run = runIn
-		-- Implements the UpdateEarthquake responsibility behind the manual exploration facade.
-		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.earthquake or nil
-		if declaration == nil or declaration.enabled ~= true then
-			return
+		-- Event-driven temporary close-only quake. While active, SelectEvent excludes this event.
+		if run == nil or run.environment == nil then
+			return false
+		end
+		if self:IsEarthquakeActive(run) then
+			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=ALREADY_ACTIVE turn=" .. tostring(run.turn))
+			return false
 		end
 		local state = run.environment.earthquakeState
 		if state == nil then
-			state = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
+			state = { schemaVersion = 2, cycle = 0, overrides = { schemaVersion = 1 },
+				restoreTurns = { schemaVersion = 1 } }
 			run.environment.earthquakeState = state
 		end
 		state.overrides = state.overrides or { schemaVersion = 1 }
-		if state.activeEdgeId ~= nil and state.activeEdgeId ~= "" and run.turn >= (state.restoreTurn or 0) then
-			state.overrides[state.activeEdgeId] = nil
-			log("DE-GDD10 EARTHQUAKE_RESTORED edge=" .. tostring(state.activeEdgeId) .. " turn=" .. tostring(run.turn))
-			state.activeEdgeId = ""
+		state.restoreTurns = state.restoreTurns or { schemaVersion = 1 }
+		local candidates = self:SupportCollectEarthquakeEdgeCandidates(run)
+		if #candidates == 0 then
+			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=NO_CLOSEABLE_EDGES turn=" .. tostring(run.turn))
+			return false
 		end
-		local activationTurn = declaration.activationTurn
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ACTIVATION_TURN")
-		local period = math.max(1, declaration.periodTurns
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_PERIOD_TURNS"))
-		if run.turn < activationTurn or (run.turn - activationTurn) % period ~= 0 or state.lastActivationTurn == run.turn then
-			return
-		end
-		local edgeIds = declaration.edgeIds or {}
-		if #edgeIds == 0 then
-			return
+		table.sort(candidates)
+		local closeCount = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_CLOSE_COUNT"))
+		closeCount = math.min(closeCount, #candidates)
+		local durationTurns = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_DURATION_TURNS"))
+		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.earthquake or nil
+		if declaration ~= nil and declaration.durationTurns ~= nil then
+			durationTurns = math.max(1, math.floor(declaration.durationTurns))
 		end
 		state.cycle = (state.cycle or 0) + 1
-		local edgeId = edgeIds[((run.seed + state.cycle
-			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_SEED_WEIGHT")) % #edgeIds) + 1]
-		local permanentlyClosed = run.environment.closedEdges[edgeId] == true
-		state.overrides[edgeId] = not permanentlyClosed
-		state.activeEdgeId = edgeId
-		state.restoreTurn = run.turn + math.max(1, declaration.durationTurns
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_DURATION_TURNS"))
 		state.lastActivationTurn = run.turn
-		log("DE-GDD10 EARTHQUAKE_TOGGLE edge=" .. edgeId .. " closed=" .. tostring(state.overrides[edgeId])
-			.. " restoreTurn=" .. tostring(state.restoreTurn))
+		local closedIds = {}
+		local remaining = {}
+		for _, edgeId in ipairs(candidates) do
+			table.insert(remaining, edgeId)
+		end
+		local seedWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_SEED_WEIGHT")
+		for pickIndex = 1, closeCount do
+			if #remaining == 0 then
+				break
+			end
+			local pickSlot = ((run.seed + state.cycle * seedWeight + pickIndex * 31) % #remaining) + 1
+			local pick = remaining[pickSlot]
+			table.remove(remaining, pickSlot)
+			state.overrides[pick] = true
+			state.restoreTurns[pick] = run.turn + durationTurns
+			table.insert(closedIds, pick)
+		end
+		if #closedIds == 0 then
+			return false
+		end
+		state.activeEdgeId = closedIds[1]
+		state.restoreTurn = state.restoreTurns[closedIds[1]] or (run.turn + durationTurns)
+		log("DE-GDD10 EARTHQUAKE_TRIGGERED turn=" .. tostring(run.turn)
+			.. " cycle=" .. tostring(state.cycle)
+			.. " edges=" .. table.concat(closedIds, ",")
+			.. " restoreTurn=" .. tostring(run.turn + durationTurns))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateEarthquake(table runIn)
+		local run = runIn
+		-- Expires temporary earthquake edge overrides after their dungeon-turn duration.
+		local state = run.environment ~= nil and run.environment.earthquakeState or nil
+		if state == nil then
+			return
+		end
+		state.overrides = state.overrides or { schemaVersion = 1 }
+		state.restoreTurns = state.restoreTurns or { schemaVersion = 1 }
+		local restored = {}
+		for edgeId, restoreTurn in pairs(state.restoreTurns) do
+			if edgeId ~= "schemaVersion" and type(restoreTurn) == "number" and run.turn >= restoreTurn then
+				state.overrides[edgeId] = nil
+				state.restoreTurns[edgeId] = nil
+				table.insert(restored, tostring(edgeId))
+			end
+		end
+		if #restored > 0 then
+			table.sort(restored)
+			log("DE-GDD10 EARTHQUAKE_RESTORED edges=" .. table.concat(restored, ",")
+				.. " turn=" .. tostring(run.turn))
+		end
+		if not self:IsEarthquakeActive(run) then
+			state.activeEdgeId = ""
+			state.restoreTurn = 0
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -143,9 +239,6 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			run.environment.closureWarning = true
 		end
 		run.environment.unstable = remainingTurns <= unstableTurns
-		if run.turn > 0 and run.turn % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EDGE_CLOSE_INTERVAL") == 0 then
-			self:CloseDeterministicEdge(run)
-		end
 		self:UpdateEarthquake(run)
 		self:UpdateFog(run)
 		_ManualExplorationBossDomainLogic:AdvanceBossSession(run)
@@ -233,19 +326,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void CloseDeterministicEdge(table run)
-		-- Closes only an edge authored into the active graph variant.
-		local candidates = {}
-		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
-			if edge.closeable == true then
-				table.insert(candidates, edge.edgeId)
-			end
-		end
-		if #candidates == 0 then
-			return
-		end
-		local edgeId = candidates[((run.seed + run.turn
-			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EDGE_CLOSE_SEED_WEIGHT")) % #candidates) + 1]
-		run.environment.closedEdges[edgeId] = true
+		-- Retired: permanent interval edge closure was removed. Earthquake events own temporary closes.
+		log("DE-GDD10 EDGE_CLOSE_RETIRED reason=EVENT_EARTHQUAKE_ONLY turn="
+			.. tostring(run ~= nil and run.turn or 0))
 	end
 
 end

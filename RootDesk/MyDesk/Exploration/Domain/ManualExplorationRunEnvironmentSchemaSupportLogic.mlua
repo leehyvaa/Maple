@@ -10,6 +10,19 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 	method void SupportEnsureRunEnvironmentCoreSchema(table run)
 		if run.environment.closedEdges == nil then
 			run.environment.closedEdges = { schemaVersion = 1 }
+		else
+			-- Legacy 12-turn permanent closes must not survive into the earthquake-only model.
+			local migratedClosed = { schemaVersion = 1 }
+			local cleared = 0
+			for edgeId, closed in pairs(run.environment.closedEdges) do
+				if edgeId ~= "schemaVersion" and closed == true then
+					cleared += 1
+				end
+			end
+			run.environment.closedEdges = migratedClosed
+			if cleared > 0 then
+				log("DE-GDD10 LEGACY_CLOSED_EDGES_CLEARED count=" .. tostring(cleared))
+			end
 		end
 		if run.environment.portsUsed == nil then
 			run.environment.portsUsed = { schemaVersion = 1 }
@@ -67,10 +80,21 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 				fog = { enabled = false }, obstacles = {} }
 		end
 		if run.environment.earthquakeState == nil then
-			run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
+			run.environment.earthquakeState = { schemaVersion = 2, cycle = 0, overrides = { schemaVersion = 1 },
+				restoreTurns = { schemaVersion = 1 } }
 		end
 		if run.environment.earthquakeState.overrides == nil then
 			run.environment.earthquakeState.overrides = { schemaVersion = 1 }
+		end
+		if run.environment.earthquakeState.restoreTurns == nil then
+			run.environment.earthquakeState.restoreTurns = { schemaVersion = 1 }
+			-- Migrate single-slot legacy restore into per-edge map when possible.
+			local legacyEdgeId = run.environment.earthquakeState.activeEdgeId
+			local legacyRestore = run.environment.earthquakeState.restoreTurn
+			if legacyEdgeId ~= nil and legacyEdgeId ~= "" and type(legacyRestore) == "number"
+				and run.environment.earthquakeState.overrides[legacyEdgeId] == true then
+				run.environment.earthquakeState.restoreTurns[legacyEdgeId] = legacyRestore
+			end
 		end
 		if run.environment.fogState == nil then
 			run.environment.fogState = { schemaVersion = 1, active = false }

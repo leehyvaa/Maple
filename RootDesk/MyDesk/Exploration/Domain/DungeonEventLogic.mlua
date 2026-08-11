@@ -53,23 +53,44 @@ script DungeonEventLogic extends Logic
 		local source = _DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)
 		local candidates = {}
 		local goodRateBp = self:GetGoodEventWeightRateBp(party.snapshots or {})
+		local earthquakeEventId = "evt_dungeon_earthquake"
+		local earthquakeActive = _ManualExplorationEnvironmentDomainLogic:IsEarthquakeActive(run)
 		for _, candidate in ipairs(source) do
-			local choice = candidate.data.choices[1]
-			local weight = candidate.weight
-			if choice ~= nil and choice.nature == "GOOD" then
-				weight = math.max(1, math.floor(weight * goodRateBp / bpFull))
-			end
-			table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
-		end
-		if #candidates == 0 then
-			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
-			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)) do
+			if candidate.data ~= nil and candidate.data.id == earthquakeEventId then
+				if earthquakeActive then
+					-- Active quake suppresses this event from the probability table entirely.
+				elseif #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) < 1 then
+					-- No closeable edges exist on this graph.
+				else
+					table.insert(candidates, { data = candidate.data, choice = candidate.data.choices[1],
+						weight = candidate.weight })
+				end
+			else
 				local choice = candidate.data.choices[1]
 				local weight = candidate.weight
 				if choice ~= nil and choice.nature == "GOOD" then
 					weight = math.max(1, math.floor(weight * goodRateBp / bpFull))
 				end
 				table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
+			end
+		end
+		if #candidates == 0 then
+			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
+			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)) do
+				if candidate.data ~= nil and candidate.data.id == earthquakeEventId then
+					if not earthquakeActive
+						and #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) > 0 then
+						table.insert(candidates, { data = candidate.data, choice = candidate.data.choices[1],
+							weight = candidate.weight })
+					end
+				else
+					local choice = candidate.data.choices[1]
+					local weight = candidate.weight
+					if choice ~= nil and choice.nature == "GOOD" then
+						weight = math.max(1, math.floor(weight * goodRateBp / bpFull))
+					end
+					table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
+				end
 			end
 		end
 		if #candidates == 0 then
@@ -123,7 +144,7 @@ script DungeonEventLogic extends Logic
 			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_TRIGGER_NODE_SALT"),
 			"HIDDEN_TRIGGER:" .. tostring(nodeId)) % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local eventIdPrefix = "EVT_"
-		return { kind = "EVENT", nodeId = nodeId, eventId = event.id, displayName = event.name,
+		local activity = { kind = "EVENT", nodeId = nodeId, eventId = event.id, displayName = event.name,
 			localeKey = event.localeKey,
 			description = _SystemTextCatalogLogic:Format("dungeon.event.description", { eventName = event.name }),
 			choiceLabel = choice.displayName, choiceLocaleKey = choice.localeKey,
@@ -137,6 +158,11 @@ script DungeonEventLogic extends Logic
 			triggerAvailable = triggerRoll
 				< _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_TRIGGER_THRESHOLD_BP"),
 			triggerRoll = triggerRoll }
+		-- Earthquake fires on event-node entry selection, not after the player confirms a choice.
+		if event.id == "evt_dungeon_earthquake" then
+			_ManualExplorationEnvironmentDomainLogic:TriggerEarthquake(run)
+		end
+		return activity
 	end
 
 	@ExecSpace("ServerOnly")
@@ -341,6 +367,8 @@ script DungeonEventLogic extends Logic
 		elseif op == "GRANT_FARM_PROFILE_RATE" then
 			party.farmProfileRateBp = math.max(party.farmProfileRateBp or bpFull,
 				math.floor((operation.value or 1) * bpFull))
+		elseif op == "TRIGGER_EARTHQUAKE" then
+			_ManualExplorationEnvironmentDomainLogic:TriggerEarthquake(run)
 		elseif op == "WEIGHTED_REWARD" then
 			local totalWeight = 0
 			for _, entry in ipairs(operation.entries or {}) do
