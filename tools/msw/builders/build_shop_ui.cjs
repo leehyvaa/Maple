@@ -9,7 +9,7 @@ function text(path, value, options = {}) {
   const size = options.size || 25;
   b.text(path, value, {
     size,
-    color: options.color || C.ink,
+    color: options.color || C.cream,
     bestfit: options.bestfit !== false,
     min_size: options.min_size || Math.min(21, size),
     max_size: options.max_size || size,
@@ -23,6 +23,9 @@ function text(path, value, options = {}) {
     MaxSize: options.max_size || size,
     Overflow: options.overflow === undefined ? 1 : options.overflow,
   });
+  if (b.hasComponent(path, "MOD.Core.SpriteGUIRendererComponent")) {
+    b.patchComponent(path, "MOD.Core.SpriteGUIRendererComponent", { RaycastTarget: false });
+  }
 }
 
 function panel(path, options = {}) {
@@ -37,7 +40,7 @@ function button(path, value, options = {}) {
     font_size: fontSize,
     image_ruid: options.image_ruid || R.button,
     bg_color: C.white,
-    color: options.color || C.cream,
+    color: options.color || C.ink,
     ...options,
   });
   b.patchComponent(path, "MOD.Core.SpriteGUIRendererComponent", { Color: { r: 1, g: 1, b: 1, a: 1 } });
@@ -48,21 +51,27 @@ function button(path, value, options = {}) {
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.panel("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#000000", alpha: 0.24, raycast: true });
-panel("ScreenRoot/Window", { pos: [0, -70], rect_size: [1740, 920], image_ruid: R.panel, raycast: true });
+panel("ScreenRoot/Window", { pos: [0, -16], rect_size: [1740, 1020], image_ruid: R.panel, raycast: true });
+
+panel("ScreenRoot/Window/HeaderBar", {
+  anchor: "top-center", pos: [0, -8], rect_size: [1696, 112], image_ruid: R.menu, pivot: [0.5, 1], raycast: false,
+});
+b.patch("ScreenRoot/Window/HeaderBar", { display_order: 1 });
 
 text("ScreenRoot/Window/Title", "원정대 상점", {
-  anchor: "top-left", pos: [100, -54], rect_size: [480, 64], size: 40, bold: true,
-  color: C.cream, outline: true, outline_color: C.ink, outline_width: 3,
+  anchor: "top-left", pos: [100, -34], rect_size: [480, 50], size: 40, bold: true,
+  color: C.cream, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0, 1],
 });
 b.patch("ScreenRoot/Window/Title", { display_order: 900 });
 text("ScreenRoot/Window/BalanceText", "캐시 0 · 성장 재화 0", {
-  anchor: "top-center", pos: [20, -52], rect_size: [560, 54], size: 28, bold: true, color: C.gold,
+  anchor: "top-center", pos: [40, -34], rect_size: [640, 50], size: 28, bold: true,
+  color: C.gold, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0.5, 1],
 });
 button("ScreenRoot/Window/RefreshButton", "새로고침", {
-  anchor: "top-right", pos: [-190, -52], rect_size: [210, 88], font_size: 24,
+  anchor: "top-right", pos: [-190, -16], rect_size: [210, 88], font_size: 24,
 });
 button("ScreenRoot/Window/CloseButton", "", {
-  anchor: "top-right", pos: [-64, -52], rect_size: [88, 88], image_ruid: R.button,
+  anchor: "top-right", pos: [-64, -16], rect_size: [88, 88], image_ruid: R.button,
   bg_color: { r: 1, g: 1, b: 1, a: 0 }, color: C.cream,
 });
 b.patchComponent("ScreenRoot/Window/CloseButton", "MOD.Core.SpriteGUIRendererComponent", { Color: { r: 1, g: 1, b: 1, a: 0 } });
@@ -71,53 +80,183 @@ b.patch("ScreenRoot/Window/CloseButton", { display_order: 1000 });
 b.sprite("ScreenRoot/Window/CloseButton/Icon", { rect_size: [46, 46], image_ruid: R.close, color: C.white, alpha: 1, raycast: false });
 b.patch("ScreenRoot/Window/CloseButton/Icon", { display_order: 1001 });
 
-panel("ScreenRoot/Window/TopBar", { anchor: "top-center", pos: [0, -138], rect_size: [1580, 104], image_ruid: R.menu });
-button("ScreenRoot/Window/TopBar/CashTabButton", "✓ 캐시샵", { pos: [-590, 0], rect_size: [260, 88], image_ruid: R.ok, color: C.ink });
-button("ScreenRoot/Window/TopBar/SupplyTabButton", "아이템샵", { pos: [-310, 0], rect_size: [260, 88] });
-text("ScreenRoot/Window/TopBar/InventoryText", "보유 아이템을 불러오는 중입니다.", {
-  pos: [300, 0], rect_size: [920, 58], size: 24, color: C.cream,
+panel("ScreenRoot/Window/TopBar", { anchor: "top-center", pos: [0, -128], rect_size: [1580, 96], image_ruid: R.menu, pivot: [0.5, 1] });
+button("ScreenRoot/Window/TopBar/CashTabButton", "✓ 캐시샵", { pos: [-500, 0], rect_size: [280, 88], image_ruid: R.ok, color: C.ink });
+button("ScreenRoot/Window/TopBar/SupplyTabButton", "아이템샵", { pos: [0, 0], rect_size: [280, 88], color: C.ink });
+button("ScreenRoot/Window/TopBar/ChargeTabButton", "차원 결정 충전", {
+  pos: [500, 0], rect_size: [280, 88], font_size: 24, color: C.ink,
+});
+text("ScreenRoot/Window/TopBar/InventoryText", "", {
+  pos: [740, 0], rect_size: [1, 1], size: 18, color: C.ink, enable: false,
 });
 
 const positions = [
-  // Keep the first row below TopBar (local y 270..374) and the last row
-  // above BottomBar (top edge local y -317). This prevents the tab rail and
-  // purchase status from being covered by later-created product cards.
-  [-385, 165], [385, 165],
-  [-385, -25], [385, -25],
-  [-385, -215], [385, -215],
+  [-385, 189], [385, 189],
+  [-385, 3], [385, 3],
+  [-385, -183], [385, -183],
 ];
 
 for (let index = 1; index <= 6; index += 1) {
   const [x, y] = positions[index - 1];
   const root = `ScreenRoot/Window/ProductCard${index}`;
-  panel(root, { pos: [x, y], rect_size: [740, 170], image_ruid: R.paper, raycast: true });
+  if (b.find(`${root}/ProductButton${index}`)) {
+    b.remove(`${root}/ProductButton${index}`);
+  }
+  if (b.find(`${root}/ProductPrice${index}`)) {
+    b.remove(`${root}/ProductPrice${index}`);
+  }
+  button(root, "", {
+    pos: [x, y], rect_size: [740, 170], image_ruid: R.paper, color: C.cream,
+  });
+  b.patchComponent(root, "MOD.Core.TextGUIRendererComponent", {
+    Text: "",
+    FontColor: { r: 1, g: 1, b: 1, a: 0 },
+  });
   text(`${root}/ProductName${index}`, "상품명", {
-    anchor: "top-left", pos: [28, -22], rect_size: [390, 42], size: 28, bold: true, alignment: 3,
+    anchor: "top-center", pos: [0, -40], rect_size: [700, 40], size: 28, bold: true,
+    alignment: 4, color: C.cream, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0.5, 1],
+  });
+  b.patchComponent(`${root}/ProductName${index}`, "MOD.Core.TextGUIRendererComponent", {
+    HorizontalAlignment: 2, VerticalAlignment: 512,
   });
   text(`${root}/ProductDesc${index}`, "상품 설명", {
-    anchor: "top-left", pos: [28, -66], rect_size: [390, 52], size: 24,
-    bestfit: true, min_size: 19, overflow: 2, alignment: 3, color: C.muted,
+    anchor: "top-center", pos: [0, -82], rect_size: [700, 36], size: 24,
+    bestfit: true, min_size: 19, overflow: 2, alignment: 4, color: C.cream,
+    outline: true, outline_color: C.ink, outline_width: 3, pivot: [0.5, 1],
   });
-  text(`${root}/ProductPrice${index}`, "캐시 0", {
-    anchor: "bottom-left", pos: [28, 10], rect_size: [260, 36], size: 24, bold: true, color: C.ink, alignment: 3,
+  b.patchComponent(`${root}/ProductDesc${index}`, "MOD.Core.TextGUIRendererComponent", {
+    HorizontalAlignment: 2, VerticalAlignment: 512,
   });
-  button(`${root}/ProductButton${index}`, "선택", {
-    anchor: "bottom-right", pos: [-112, 48], rect_size: [190, 88], font_size: 24, image_ruid: R.buy, color: C.ink,
+  panel(`${root}/PriceBox${index}`, {
+    anchor: "stretch-bottom", rect_size: [740, 44], image_ruid: R.inner,
+    color: "#E8E4DC", alpha: 1, raycast: false,
   });
+  b.patchComponent(`${root}/PriceBox${index}`, "MOD.Core.SpriteGUIRendererComponent", {
+    Color: { r: 0.91, g: 0.894, b: 0.863, a: 1 },
+    RaycastTarget: false,
+  });
+  text(`${root}/PriceBox${index}/ProductPrice${index}`, "캐시 0", {
+    anchor: "stretch", size: 24, bold: true, color: C.ink, alignment: 4,
+  });
+  b.panel(`${root}/DoubleBadge${index}`, {
+    anchor: "top-left", pos: [12, -8], rect_size: [76, 28], image_ruid: R.inner,
+    color: "#E87820", alpha: 1, enable: false, text: "2배", text_size: 20,
+    text_bold: true, text_color: "#FFFFFF", text_alignment: 4, raycast: false,
+  });
+  b.patchComponent(`${root}/DoubleBadge${index}`, "MOD.Core.TextGUIRendererComponent", {
+    Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 16, MaxSize: 20, Overflow: 1,
+  });
+  b.patchComponent(`${root}/DoubleBadge${index}`, "MOD.Core.SpriteGUIRendererComponent", { RaycastTarget: false });
+  b.patch(`${root}/DoubleBadge${index}`, { display_order: 40 });
+  b.panel(`${root}/LimitBadge${index}`, {
+    anchor: "top-left", pos: [96, -8], rect_size: [118, 28], image_ruid: R.inner,
+    color: "#2AA8C8", alpha: 1, enable: false, text: "1회 한정", text_size: 18,
+    text_bold: true, text_color: "#FFFFFF", text_alignment: 4, raycast: false,
+  });
+  b.patchComponent(`${root}/LimitBadge${index}`, "MOD.Core.TextGUIRendererComponent", {
+    Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 14, MaxSize: 18, Overflow: 1,
+  });
+  b.patchComponent(`${root}/LimitBadge${index}`, "MOD.Core.SpriteGUIRendererComponent", { RaycastTarget: false });
+  b.patch(`${root}/LimitBadge${index}`, { display_order: 41 });
+  text(`${root}/BonusAmount${index}`, "+0", {
+    anchor: "top-right", pos: [-16, -8], rect_size: [110, 40], size: 36, bold: true,
+    color: "#FF9A2E", outline: true, outline_color: C.ink, outline_width: 3, enable: false,
+    pivot: [1, 1],
+  });
+  b.patch(`${root}/BonusAmount${index}`, { display_order: 42 });
 }
 
-panel("ScreenRoot/Window/BottomBar", { anchor: "bottom-center", pos: [0, 68], rect_size: [1580, 150], image_ruid: R.menu });
+panel("ScreenRoot/Window/BottomBar", {
+  anchor: "bottom-center", pos: [0, 16], rect_size: [1580, 150], image_ruid: R.menu, pivot: [0.5, 0],
+});
 button("ScreenRoot/Window/BottomBar/PreviousPageButton", "이전", { pos: [-650, 24], rect_size: [180, 88], font_size: 24 });
-text("ScreenRoot/Window/BottomBar/PageText", "1 / 1", { pos: [-500, 24], rect_size: [110, 48], size: 24, color: C.cream, bold: true });
+text("ScreenRoot/Window/BottomBar/PageText", "1 / 1", {
+  pos: [-500, 24], rect_size: [110, 48], size: 24, color: C.cream, bold: true,
+  outline: true, outline_color: C.ink, outline_width: 3,
+});
 button("ScreenRoot/Window/BottomBar/NextPageButton", "다음", { pos: [-350, 24], rect_size: [180, 88], font_size: 24 });
-text("ScreenRoot/Window/BottomBar/SelectionText", "상품을 선택하면 최종 확인할 수 있습니다.", {
-  pos: [120, 26], rect_size: [650, 54], size: 24, color: C.cream,
+text("ScreenRoot/Window/BottomBar/SelectionText", "상품을 누르면 구매 확인이 열립니다.", {
+  pos: [280, 26], rect_size: [900, 54], size: 24, color: C.cream,
+  outline: true, outline_color: C.ink, outline_width: 3,
 });
-button("ScreenRoot/Window/BottomBar/PurchaseButton", "상품을 선택하세요", {
-  pos: [600, 24], rect_size: [300, 88], font_size: 25, image_ruid: R.ok, color: C.ink, enable: false,
-});
+if (b.find("ScreenRoot/Window/BottomBar/PurchaseButton")) {
+  b.remove("ScreenRoot/Window/BottomBar/PurchaseButton");
+}
+if (b.find("ScreenRoot/Window/BottomBar/Pagination")) {
+  b.remove("ScreenRoot/Window/BottomBar/Pagination");
+}
 text("ScreenRoot/Window/BottomBar/StatusText", "서버 상품 정보를 기다리고 있습니다.", {
-  anchor: "bottom-center", pos: [0, 4], rect_size: [1450, 30], size: 24, color: C.green,
+  anchor: "bottom-center", pos: [0, 4], rect_size: [1450, 30], size: 24, color: C.cream,
+  outline: true, outline_color: C.ink, outline_width: 3,
+});
+
+b.empty("ScreenRoot/ConfirmPopup", { anchor: "stretch", enable: false });
+b.patch("ScreenRoot/ConfirmPopup", { display_order: 2000 });
+b.panel("ScreenRoot/ConfirmPopup/Dim", {
+  anchor: "stretch", image_ruid: R.dim, color: "#000000", alpha: 0.55, raycast: true,
+});
+panel("ScreenRoot/ConfirmPopup/Panel", {
+  pos: [0, 0], rect_size: [780, 800], image_ruid: R.panel, raycast: true,
+});
+text("ScreenRoot/ConfirmPopup/Panel/Name", "상품명", {
+  anchor: "top-center", pos: [0, -22], rect_size: [700, 54], size: 32, bold: true,
+  color: C.cream, outline: true, outline_color: C.ink, outline_width: 3,
+});
+b.patch("ScreenRoot/ConfirmPopup/Panel/Name", { display_order: 30 });
+text("ScreenRoot/ConfirmPopup/Panel/Owned", "보유 0", {
+  anchor: "top-right", pos: [-20, -94], rect_size: [240, 36], size: 24, bold: true,
+  alignment: 5, color: "#E87820", pivot: [1, 1],
+});
+b.patch("ScreenRoot/ConfirmPopup/Panel/Owned", { display_order: 31 });
+text("ScreenRoot/ConfirmPopup/Panel/PayBalance", "재화 0", {
+  anchor: "top-left", pos: [20, -94], rect_size: [280, 36], size: 24, bold: true,
+  alignment: 3, color: "#E87820", pivot: [0, 1],
+});
+b.patch("ScreenRoot/ConfirmPopup/Panel/PayBalance", { display_order: 32 });
+b.sprite("ScreenRoot/ConfirmPopup/Panel/IconFrame", {
+  anchor: "top-center", pos: [0, -130], rect_size: [220, 220], image_ruid: R.itemSlot,
+  color: C.white, alpha: 1, raycast: false,
+});
+b.sprite("ScreenRoot/ConfirmPopup/Panel/Icon", {
+  anchor: "top-center", pos: [0, -148], rect_size: [184, 184], image_ruid: R.star,
+  color: C.white, alpha: 1, raycast: false,
+});
+text("ScreenRoot/ConfirmPopup/Panel/Desc", "상품 설명", {
+  anchor: "top-center", pos: [0, -368], rect_size: [680, 70], size: 24,
+  bestfit: true, min_size: 18, overflow: 1, color: C.ink,
+});
+text("ScreenRoot/ConfirmPopup/Panel/Price", "가격 0", {
+  anchor: "top-center", pos: [0, -454], rect_size: [680, 38], size: 26, bold: true,
+  color: C.ink,
+});
+b.empty("ScreenRoot/ConfirmPopup/Panel/QuantityRow", {
+  anchor: "top-center", pos: [0, -520], rect_size: [340, 72],
+});
+button("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Minus", "", {
+  pos: [-114, 0], rect_size: [72, 72], image_ruid: R.arrowLeft, color: C.ink,
+});
+b.patchComponent("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Minus", "MOD.Core.TextGUIRendererComponent", {
+  Text: "", FontColor: { r: 1, g: 1, b: 1, a: 0 },
+});
+text("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Count", "1", {
+  pos: [0, 0], rect_size: [140, 56], size: 36, bold: true, color: C.ink,
+});
+button("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Plus", "", {
+  pos: [114, 0], rect_size: [72, 72], image_ruid: R.arrowRight, color: C.ink,
+});
+b.patchComponent("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Plus", "MOD.Core.TextGUIRendererComponent", {
+  Text: "", FontColor: { r: 1, g: 1, b: 1, a: 0 },
+});
+button("ScreenRoot/ConfirmPopup/Panel/YesButton", "예", {
+  anchor: "bottom-center", pos: [-150, 28], rect_size: [240, 88], font_size: 28,
+  image_ruid: R.ok, color: C.ink,
+});
+button("ScreenRoot/ConfirmPopup/Panel/NoButton", "아니요", {
+  anchor: "bottom-center", pos: [150, 28], rect_size: [240, 88], font_size: 28, color: C.ink,
+});
+text("ScreenRoot/ConfirmPopup/Panel/Prompt", "구매하시겠습니까?", {
+  anchor: "bottom-center", pos: [0, 128], rect_size: [680, 40], size: 28, bold: true,
+  color: C.ink, pivot: [0.5, 0],
 });
 
 const props = {
@@ -126,23 +265,43 @@ const props = {
   RefreshButton: "ScreenRoot/Window/RefreshButton",
   CashTabButton: "ScreenRoot/Window/TopBar/CashTabButton",
   SupplyTabButton: "ScreenRoot/Window/TopBar/SupplyTabButton",
-  PurchaseButton: "ScreenRoot/Window/BottomBar/PurchaseButton",
+  ChargeTabButton: "ScreenRoot/Window/TopBar/ChargeTabButton",
+  PreviousPageButton: "ScreenRoot/Window/BottomBar/PreviousPageButton",
+  NextPageButton: "ScreenRoot/Window/BottomBar/NextPageButton",
+  PageText: "ScreenRoot/Window/BottomBar/PageText",
   BalanceText: "ScreenRoot/Window/BalanceText",
   InventoryText: "ScreenRoot/Window/TopBar/InventoryText",
   SelectionText: "ScreenRoot/Window/BottomBar/SelectionText",
   StatusText: "ScreenRoot/Window/BottomBar/StatusText",
+  ConfirmPopup: "ScreenRoot/ConfirmPopup",
+  ConfirmIcon: "ScreenRoot/ConfirmPopup/Panel/Icon",
+  ConfirmName: "ScreenRoot/ConfirmPopup/Panel/Name",
+  ConfirmDesc: "ScreenRoot/ConfirmPopup/Panel/Desc",
+  ConfirmOwned: "ScreenRoot/ConfirmPopup/Panel/Owned",
+  ConfirmPayBalance: "ScreenRoot/ConfirmPopup/Panel/PayBalance",
+  ConfirmPrice: "ScreenRoot/ConfirmPopup/Panel/Price",
+  ConfirmPrompt: "ScreenRoot/ConfirmPopup/Panel/Prompt",
+  ConfirmQuantityRow: "ScreenRoot/ConfirmPopup/Panel/QuantityRow",
+  ConfirmQuantityMinus: "ScreenRoot/ConfirmPopup/Panel/QuantityRow/Minus",
+  ConfirmQuantityPlus: "ScreenRoot/ConfirmPopup/Panel/QuantityRow/Plus",
+  ConfirmQuantityText: "ScreenRoot/ConfirmPopup/Panel/QuantityRow/Count",
+  ConfirmYesButton: "ScreenRoot/ConfirmPopup/Panel/YesButton",
+  ConfirmNoButton: "ScreenRoot/ConfirmPopup/Panel/NoButton",
 };
 for (let index = 1; index <= 6; index += 1) {
-  props[`ProductButton${index}`] = `ScreenRoot/Window/ProductCard${index}/ProductButton${index}`;
+  props[`ProductButton${index}`] = `ScreenRoot/Window/ProductCard${index}`;
   props[`ProductName${index}`] = `ScreenRoot/Window/ProductCard${index}/ProductName${index}`;
   props[`ProductDesc${index}`] = `ScreenRoot/Window/ProductCard${index}/ProductDesc${index}`;
-  props[`ProductPrice${index}`] = `ScreenRoot/Window/ProductCard${index}/ProductPrice${index}`;
+  props[`ProductPrice${index}`] = `ScreenRoot/Window/ProductCard${index}/PriceBox${index}/ProductPrice${index}`;
+  props[`ProductDoubleBadge${index}`] = `ScreenRoot/Window/ProductCard${index}/DoubleBadge${index}`;
+  props[`ProductLimitBadge${index}`] = `ScreenRoot/Window/ProductCard${index}/LimitBadge${index}`;
+  props[`ProductBonusAmount${index}`] = `ScreenRoot/Window/ProductCard${index}/BonusAmount${index}`;
 }
 
 b.write("ui/ShopUI.ui", {
   lint: true,
   strict: true,
   lint_verbose: true,
-    bind: { mlua: "RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", props },
+  bind: { mlua: "RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", props },
 });
 console.log(JSON.stringify({ output: "ui/ShopUI.ui", entities: b.listEntities().length }));

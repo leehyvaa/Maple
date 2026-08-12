@@ -199,19 +199,26 @@ script CommerceEntitlementDomainLogic extends Logic
 		local seenWallet = {}
 		for _, product in ipairs(self:GetShopCatalog()) do
 			local maxPerOrder = self:MaxShopOrderQuantity(product, characterData)
+			local firstPurchaseBonusAvailable = product.category == "CHARGE"
+				and resourceData.appliedOps["worldshop-first:" .. product.productId] ~= true
 			table.insert(products, { productId = product.productId, category = product.category,
 				sortOrder = product.sortOrder, displayName = product.displayName,
 				description = product.description, currencyKey = product.currencyKey,
 				currencyLabel = product.currencyLabel, price = product.price,
 				quantity = product.quantity, grantLabel = product.grantLabel,
+				grantKind = product.grantKind, walletKey = product.walletKey or "",
+				cosmeticId = product.cosmeticId or "",
+				firstPurchaseBonusAvailable = firstPurchaseBonusAvailable,
+				firstPurchaseQuantity = firstPurchaseBonusAvailable and product.quantity * 2 or product.quantity,
 				batchable = maxPerOrder > 1, maxPerOrder = maxPerOrder })
-			if not seenCurrency[product.currencyKey] then
+			if product.category ~= "CHARGE" and not seenCurrency[product.currencyKey] then
 				seenCurrency[product.currencyKey] = true
 				balances[product.currencyKey] = resourceData.wallet[product.currencyKey] or 0
 				table.insert(balanceRows, { walletKey = product.currencyKey, label = product.currencyLabel,
 					amount = balances[product.currencyKey] })
 			end
-			if product.walletKey ~= nil and product.walletKey ~= "" and not seenWallet[product.walletKey] then
+			if product.category ~= "CHARGE" and product.walletKey ~= nil and product.walletKey ~= ""
+				and not seenWallet[product.walletKey] then
 				seenWallet[product.walletKey] = true
 				table.insert(inventoryRows, { walletKey = product.walletKey,
 					label = product.displayName, amount = resourceData.wallet[product.walletKey] or 0 })
@@ -242,6 +249,11 @@ script CommerceEntitlementDomainLogic extends Logic
 		local product = self:FindShopProduct(productId)
 		if product == nil then
 			return { ok = false, code = "SHOP_PRODUCT_INVALID", mutated = false }
+		end
+		if product.category == "CHARGE" then
+			-- Only Dimension Crystal charge packages are granted from a validated
+			-- WorldShop receipt. They can never be invoked through the client shop RPC.
+			return { ok = false, code = "WORLD_SHOP_REQUIRED", mutated = false }
 		end
 		local opKey = "shop-purchase:" .. operationId
 		local fingerprint = productId .. ":" .. tostring(orderQuantity)

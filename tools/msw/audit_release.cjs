@@ -49,6 +49,9 @@ const directWriterWhitelist=new Set([
   "tools/msw/builders/dataset_generation_support.cjs",
   "tools/msw/builders/generate_class_roles.cjs",
   "tools/msw/builders/generate_domain_fixtures.cjs",
+  // Canonical UUID binder generator writes only generated .mlua adapters and
+  // their single OnBeginPlay hook; UI content remains builder-owned.
+  "tools/msw/generate_priority1_view_bindings.cjs",
 ]);
 for(const file of mswTools){
   const relative=path.relative(root,file).replaceAll("\\","/");
@@ -836,6 +839,7 @@ const regressionScripts=[
   ["weapon_reach_alignment.cjs","WEAPON_REACH_ALIGNMENT_FAILED"],
   ["audit_phase10_data.cjs","PHASE10_DATA_AUDIT_FAILED"],
   ["audit_avatar_motion_contract.cjs","AVATAR_MOTION_CONTRACT_AUDIT_FAILED"],
+  ["audit_worldshop_entitlement_adapter.cjs","WORLDSHOP_ENTITLEMENT_ADAPTER_AUDIT_FAILED"],
   ["audit_canonical_dungeon_content.cjs","CANONICAL_DUNGEON_CONTENT_AUDIT_FAILED"],
   ["exploration_node_layout_regression.cjs","EXPLORATION_NODE_LAYOUT_REGRESSION_FAILED"],
   ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],

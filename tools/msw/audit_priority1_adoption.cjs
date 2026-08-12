@@ -100,6 +100,14 @@ requireComponent(mailbox, mailScroll, "script.RecycleScrollView");
 forbidPattern(mailbox, /\/MailButton[1-8]$/, "mailbox");
 forbidSource("RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua", /MailButtons|GetMailButtons|MailCellHandlers/, "mailbox-recycle-legacy-state");
 
+const rewardSummary = load("RewardSummaryUI.ui");
+const rewardScroll = "/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport/Content";
+requireEntity(rewardSummary, `${rewardScroll}/ItemTemplate`);
+requireComponent(rewardSummary, rewardScroll, "script.RecycleScrollView");
+forbidPattern(rewardSummary, /\/RowTemplate$/, "reward-summary");
+forbidSource("RootDesk/MyDesk/Exploration/UI/RewardSummaryUILogic.mlua",
+  /RowPool|AcquireRow|:Clone\(|ScrollLayoutGroupComponent/, "reward-summary-manual-pool");
+
 const shop = load("ShopUI.ui");
 requireComponent(shop, "/ui/ShopUI/ScreenRoot/Window/BottomBar/Pagination", "script.UICenteredPagination");
 forbidSource("RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", /method void (?:PreviousPage|NextPage)\(/, "shop-legacy-pagination-methods");
@@ -204,7 +212,10 @@ const bindingTargets = [
 for (const [view, binder] of bindingTargets) {
   requireSource(view, new RegExp(`_${binder}:Bind\\(self\\)`), `view-binding-call-${binder}`);
   forbidSource(view, /PRIORITY1-UI-BINDING-RECOVERY|SupportRecoverPriority1UiBindings/, `legacy-binding-recovery-${binder}`);
-  requireFile(`RootDesk/MyDesk/Shared/UIShell/Bindings/${binder}.mlua`);
+  const binderPath = `RootDesk/MyDesk/Shared/UIShell/Bindings/${binder}.mlua`;
+  requireFile(binderPath);
+  requireSource(binderPath, /_EntityService:GetEntity\("[0-9a-f-]{36}"\)/, `uuid-binding-${binder}`);
+  forbidSource(binderPath, /GetEntityByPath/, `path-binding-${binder}`);
 }
 
 const budgets = {

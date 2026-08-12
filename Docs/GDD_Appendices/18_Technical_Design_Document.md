@@ -607,7 +607,7 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·캐시샵/아이템샵 편의권·월정액·시즌 상태는 현재 `Resources` stable key 안의 bounded 하위 구조다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태는 현재 `Resources` stable key 안의 bounded 하위 구조다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
@@ -653,10 +653,10 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 - 교관은 은퇴 캐릭터의 허용 스킬 하나를 상속한다.
 - claim에서만 캐릭터 생성·부상 회복·승급 효과를 적용한다.
 
-### 11.6 캐시샵·아이템샵
+### 11.6 차원 결정 상점·원정 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 캐시샵은 `premium_cash`, 아이템샵은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·탐험/승급 가속권·전승 보조제·외형/장식 토큰을 제공한다.
+- 차원 결정 상점은 MSW 월드샵에서 충전한 `dimension_crystal`, 원정 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·탐험/승급 가속권·전승 보조제·외형/장식 토큰을 제공한다.
 - 월정액, 시즌 프리미엄, 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 내부 Maker 구매는 기능 검증용이며 게시 월드에서는 플랫폼 영수증을 검증한 ServerOnly `ApplyTrustedEntitlement` 경계만 캐시 entitlement를 지급한다.
 - 구매는 Resources와 필요한 Characters payload를 먼저 snapshot하고, 저장 ACK 실패 시 전부 복구해 `SAVE_FAILED`를 반환한다. operation ID는 정확한 상품 ID fingerprint에 묶는다.
@@ -1281,7 +1281,7 @@ stop
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 20Hz 서버 권위 전투 결과를 클라이언트 월드 캐릭터로 재생하며 전투 UI는 속도와 지도 복귀만 제공
-- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·챔피언십·시즌 혜택·캐시샵/아이템샵 도메인
+- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
 모든 기능 변경의 종료 조건은 Stop → Refresh → build log → Play → runtime log → 실제 화면 상호작용 → Stop이다.

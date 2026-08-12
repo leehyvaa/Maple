@@ -1,0 +1,120 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { stripMluaForScan, collectMethodBlocks } = require("./lib/audit_mlua_extract.cjs");
+
+const ROOT = process.env.MSW_AUDIT_ROOT
+  ? path.resolve(process.env.MSW_AUDIT_ROOT)
+  : path.resolve(__dirname, "../..");
+const failures = [];
+const read = (relative) => fs.readFileSync(path.join(ROOT, relative), "utf8").replace(/^\uFEFF/, "");
+const fail = (message) => failures.push(message);
+
+function methodBody(text, methodName) {
+  const block = collectMethodBlocks(text).find((entry) => entry.name === methodName);
+  return block ? text.split(/\r?\n/).slice(block.bodyStart, block.end + 1).join("\n") : "";
+}
+
+function readCsv(relative) {
+  const lines = read(relative).split(/\r?\n/).filter(Boolean);
+  const headers = lines[0].split(",");
+  return lines.slice(1).map((line) => {
+    const cells = line.split(",");
+    return Object.fromEntries(headers.map((header, index) => [header, cells[index] || ""]));
+  });
+}
+
+try {
+  const adapterPath = "RootDesk/MyDesk/Season/Integration/WorldShopEntitlementAdapterLogic.mlua";
+  const adapter = read(adapterPath);
+  const begin = methodBody(adapter, "OnBeginPlay");
+  const purchase = methodBody(adapter, "ProcessPurchase");
+  if (!/WorldShopService:SetProcessPurchaseCallback\s*\(\s*self\.ProcessPurchase\s*\)/.test(begin)) {
+    fail("WorldShop callback is not registered by the entitlement adapter");
+  }
+  for (const pattern of [
+    /GetUserEntityByUserId/, /FindShopProduct/, /product\.category\s*~=\s*"CHARGE"/,
+    /product\.walletKey\s*~=\s*"dimension_crystal"/,
+    /WorldShopService:GetProductAndWait/, /WorldShopProductStatus\.Ing/,
+    /SeasonPassApplicationLogic:ApplyWorldShopCrystalPurchase\s*\(\s*owner\s*,/,
+    /LogStorageService:LogPurchaseInfo/,
+  ]) if (!pattern.test(purchase)) fail(`WorldShop purchase contract missing: ${pattern}`);
+
+  const shopUi = read("RootDesk/MyDesk/Season/UI/ShopUILogic.mlua");
+  const purchaseSelected = methodBody(shopUi, "PurchaseSelected");
+  if (!/product\.category\s*==\s*"CHARGE"[\s\S]*WorldShopService:PromptPurchase\s*\(\s*product\.productId\s*\)/.test(purchaseSelected)) {
+    fail("Dimension Crystal charge UI does not enter WorldShopService.PromptPurchase");
+  }
+  if (!/product\.category\s*~=\s*"CHARGE"\s*and\s*bridge\s*==\s*nil/.test(purchaseSelected)) {
+    fail("Dimension Crystal charge prompt is still coupled to the internal request bridge");
+  }
+
+  const application = read("RootDesk/MyDesk/Season/Application/SeasonPassApplicationLogic.mlua");
+  const applyCrystal = methodBody(application, "ApplyWorldShopCrystalPurchase");
+  if (!/if\s+not\s+committed\.ok[\s\S]*result\.ok\s*=\s*false[\s\S]*SAVE_FAILED/.test(applyCrystal)) {
+    fail("Dimension Crystal receipt grant does not fail closed when persistence commit fails");
+  }
+
+  const commerce = read("RootDesk/MyDesk/Season/Domain/CommerceEntitlementDomainLogic.mlua");
+  const internalPurchase = methodBody(commerce, "PurchaseShopProductState");
+  if (!/product\.category\s*==\s*"CHARGE"[\s\S]*WORLD_SHOP_REQUIRED/.test(internalPurchase)) {
+    fail("internal wallet purchase RPC can grant paid crystal packages without WorldShop");
+  }
+  const crystalDomain = read("RootDesk/MyDesk/Season/Domain/WorldShopCrystalDomainLogic.mlua");
+  const receiptGrant = methodBody(crystalDomain, "ApplyPurchaseState");
+  for (const pattern of [
+    /worldshop-crystal:/, /worldshop-first:/,
+    /firstPurchaseBonus\s+and\s+baseQuantity\s*\*\s*2\s+or\s+baseQuantity/,
+    /resourceData\.wallet\.dimension_crystal/,
+  ]) if (!pattern.test(receiptGrant)) fail(`Dimension Crystal receipt rule missing: ${pattern}`);
+
+  const products = readCsv("RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv");
+  const chargeProducts = products.filter((row) => row.category === "CHARGE" && row.enabled === "true");
+  if (chargeProducts.length !== 6) fail(`expected 6 enabled Dimension Crystal charge packages, found ${chargeProducts.length}`);
+  const expectedChargeTiers = [
+    ["1BFMEVQ54", 2, 100, 0],
+    ["DCW2GCWB3", 8, 400, 0],
+    ["RNVS9ZA2E", 35, 1600, 8.5714285714],
+    ["BGA2UUQ8N", 82, 3600, 12.1951219512],
+    ["3CXXH0I1H", 125, 5200, 16.8],
+    ["GX06MGNN4", 250, 10000, 20],
+  ];
+  for (let index = 0; index < expectedChargeTiers.length; index += 1) {
+    const [productId, quantity, price, discount] = expectedChargeTiers[index];
+    const product = chargeProducts.find((row) => row.productId === productId);
+    if (!product || Number(product.quantity) !== quantity || Number(product.price) !== price) {
+      fail(`Dimension Crystal tier drift: ${productId}`);
+      continue;
+    }
+    const actualDiscount = 100 - (Number(product.price) / (Number(product.quantity) * 50) * 100);
+    if (Math.abs(actualDiscount - discount) > 0.0001) {
+      fail(`Dimension Crystal discount drift: ${productId}:${actualDiscount}`);
+    }
+  }
+  for (const product of chargeProducts) {
+    if (product.currencyKey !== "world_coin" || product.grantKind !== "WALLET"
+      || product.walletKey !== "dimension_crystal" || product.maxOrderQuantity !== "1") {
+      fail(`invalid Dimension Crystal charge package contract: ${product.productId}`);
+    }
+  }
+  const crystalShopProducts = products.filter((row) => row.category === "CASH" && row.enabled === "true");
+  if (crystalShopProducts.length === 0) fail("no enabled Dimension Crystal shop products found");
+  for (const product of crystalShopProducts) {
+    if (product.currencyKey !== "dimension_crystal") {
+      fail(`shop product does not use Dimension Crystals: ${product.productId}`);
+    }
+  }
+
+  const worldConfig = JSON.parse(read("Global/WorldConfig.config"));
+  const configText = JSON.stringify(worldConfig);
+  if (!/"PlayerEntityAuthorityCheck":true/.test(configText)) {
+    fail("WorldConfig.PlayerEntityAuthorityCheck must be true for WorldShop");
+  }
+} catch (error) {
+  fail(error.message);
+}
+
+const result = { ok: failures.length === 0, failures };
+console.log(JSON.stringify(result, null, 2));
+if (!result.ok) process.exitCode = 1;

@@ -431,6 +431,26 @@ function refactorMailboxList() {
   });
 }
 
+function refactorRewardSummaryList() {
+  const file = path.join(UI_DIR, "RewardSummaryUI.ui");
+  const builder = UIBuilder.read(file);
+  const viewport = "/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport/Content";
+  const legacyTemplate = `${viewport}/RowTemplate`;
+  const template = `${viewport}/ItemTemplate`;
+  requireCanonicalTemplate(builder, template, [legacyTemplate]);
+  configureRecycler(builder, viewport, "ItemTemplate", 1);
+  applySimpleFantasyTheme(builder, "RewardSummaryUI");
+  builder.write(file, {
+    lint: true,
+    strict: true,
+    lint_verbose: true,
+    bind: {
+      mlua: "RootDesk/MyDesk/Exploration/UI/RewardSummaryUILogic.mlua",
+      props: { RewardRecyclerEntity: "ScreenRoot/Window/ScrollViewport/Content" },
+    },
+  });
+}
+
 function refactorPartyHudProgressBars() {
   const file = path.join(UI_DIR, "PartyStatusHudUI.ui");
   const builder = UIBuilder.read(file);
@@ -477,6 +497,7 @@ refactorMaintenance();
 refactorHeadquartersControls();
 refactorShopPagination();
 refactorMailboxList();
+refactorRewardSummaryList();
 refactorPartyHudProgressBars();
 themeRemainingUi();
 normalizeProductionUiQuality();

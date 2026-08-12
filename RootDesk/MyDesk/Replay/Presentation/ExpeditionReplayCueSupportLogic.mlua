@@ -118,19 +118,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ResolveUnitAttackMotionProfile(table context, string unitId)
-		local profile = ""
-		if context ~= nil and context.unitAttackMotionProfiles ~= nil then
-			profile = context.unitAttackMotionProfiles[unitId] or ""
-		end
-		if profile == "" then
-			return "UNARMED"
-		end
-		return profile
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SupportPlayUnitAttackAction(table context, Entity source, string unitId, integer attackOrdinal,
+	method void SupportPlayUnitAttackAction(table context, Entity source, string unitId,
 		string customAction, number avatarPlayRate, number attackReturnSeconds, integer replayGeneration)
 		-- Waits for costume Apply, then starts both the action and its idle-return clock together.
 		-- The retry timer occupies the same per-unit slot as the later idle timer so replay
@@ -138,7 +126,6 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		if not isvalid(source) then
 			return
 		end
-		local profile = self:ResolveUnitAttackMotionProfile(context, unitId)
 		local function attempt(remaining)
 			if not self:IsReplayGenerationCurrent(context, replayGeneration) then
 				return
@@ -152,8 +139,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 					_ExpeditionReplayMotionPresenterLogic:PlayAvatarCustomAction(source, customAction,
 						customAction, SpriteAnimClipPlayType.Onetime, avatarPlayRate)
 				else
-					_ExpeditionReplayMotionPresenterLogic:PlayAvatarBasicAttack(source, profile,
-						attackOrdinal, avatarPlayRate)
+					_ExpeditionReplayMotionPresenterLogic:PlayAvatarBasicAttack(source, "", 0, avatarPlayRate)
 				end
 				context.unitMotionTimerIds[unitId] = _TimerService:SetTimerOnce(function()
 					if self:IsReplayGenerationCurrent(context, replayGeneration)
@@ -182,7 +168,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			end
 			context.attackCounts[cue.sourceId] = (context.attackCounts[cue.sourceId] or 0) + 1
 			self:SupportPlayUnitAttackAction(context, source, cue.sourceId,
-				context.attackCounts[cue.sourceId], "", avatarPlayRate, rivalAttackSeconds, replayGeneration)
+				"", avatarPlayRate, rivalAttackSeconds, replayGeneration)
 			return true
 		end
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId) then
@@ -216,7 +202,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		local skillVisual = _PresentationAssetCatalogLogic:GetSkillVisual(cue.skillId or "")
 		local customAction = skillVisual ~= nil and skillVisual.coreActionCandidate or ""
 		self:SupportPlayUnitAttackAction(context, source, cue.sourceId,
-			context.attackCounts[cue.sourceId], customAction, avatarPlayRate, partyAttackSeconds,
+			customAction, avatarPlayRate, partyAttackSeconds,
 			replayGeneration)
 		local isSkill = cue.skillId ~= nil and cue.skillId ~= ""
 		if definition.skillCadence > 0
@@ -291,7 +277,6 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		context.monsterContentIds = {}
 		context.monsterMoveSpeedMultipliers = {}
 		context.unitVisualMode = {}
-		context.unitAttackMotionProfiles = {}
 		context.unitAppearanceReady = {}
 		_ExpeditionCombatIntroPresenterLogic:ResetCamera(context)
 		local presentationUnits = _ExpeditionPresentationRuleCatalogLogic:GetUnits()

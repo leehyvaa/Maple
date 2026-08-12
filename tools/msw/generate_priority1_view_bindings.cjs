@@ -32,8 +32,8 @@ function buildTarget(logicRelative, uiName, binderName, viewType) {
     const entityPath = idToPath.get(entityId);
     if (!entityPath) continue;
     const value = typeName === "Entity"
-      ? `_EntityService:GetEntityByPath("${entityPath}")`
-      : `_EntityService:GetEntityByPath("${entityPath}").${typeName}`;
+      ? `_EntityService:GetEntity("${entityId}")`
+      : `_EntityService:GetEntity("${entityId}").${typeName}`;
     assignments.push(`\t\tview.${propertyName} = ${value}`);
   }
   if (assignments.length === 0) throw new Error(`${logicRelative}: no UUID-backed bindings`);
@@ -50,7 +50,7 @@ function buildTarget(logicRelative, uiName, binderName, viewType) {
     "",
     '\t@ExecSpace("ClientOnly")',
     `\tmethod void Bind(${viewType} view)`,
-    `\t\t-- Generated from the canonical ${uiName} entity graph; keeps paths out of the view class.`,
+    `\t\t-- Generated from canonical UI UUIDs; hierarchy/name changes cannot invalidate bindings.`,
     ...assignments,
     `\t\tlog("DE-UI BINDINGS view=${uiName} count=${assignments.length}")`,
     "\tend",

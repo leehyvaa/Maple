@@ -1,0 +1,60 @@
+@Logic
+script WorldShopEntitlementAdapterLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Owns the single platform-paid purchase callback. Only Dimension Crystal
+		-- charge packages cross this boundary; every shop item is bought internally.
+		_WorldShopService:SetProcessPurchaseCallback(self.ProcessPurchase)
+		log("DE-WORLDSHOP ADAPTER_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ProcessPurchase(any purchaseInfoIn)
+		---@type WorldShopPurchaseInfo
+		local purchaseInfo = purchaseInfoIn
+		if purchaseInfo == nil or purchaseInfo.UserId == nil or purchaseInfo.UserId == ""
+			or purchaseInfo.ProductId == nil or purchaseInfo.ProductId == ""
+			or purchaseInfo.PurchaseId == nil or purchaseInfo.PurchaseId == "" then
+			log_error("DE-WORLDSHOP PURCHASE_INFO_INVALID")
+			return false
+		end
+		local owner = _UserService:GetUserEntityByUserId(purchaseInfo.UserId)
+		if not isvalid(owner) then
+			log_error("DE-WORLDSHOP USER_MISSING userId=" .. tostring(purchaseInfo.UserId))
+			return false
+		end
+		local product = _MonetizationCatalogLogic:FindShopProduct(purchaseInfo.ProductId)
+		if product == nil or product.category ~= "CHARGE" or product.walletKey ~= "dimension_crystal" then
+			log_error("DE-WORLDSHOP PRODUCT_NOT_AUTHORED product=" .. tostring(purchaseInfo.ProductId))
+			return false
+		end
+		local platformProduct = _WorldShopService:GetProductAndWait(purchaseInfo.ProductId)
+		if platformProduct == nil or platformProduct.Status ~= WorldShopProductStatus.Ing then
+			log_error("DE-WORLDSHOP PRODUCT_NOT_FOR_SALE product=" .. tostring(purchaseInfo.ProductId))
+			return false
+		end
+		local result = _SeasonPassApplicationLogic:ApplyWorldShopCrystalPurchase(owner,
+			purchaseInfo.PurchaseId, purchaseInfo.ProductId)
+		if result == nil or result.ok ~= true or (result.mutated == true and result.saveOk ~= true) then
+			log_error("DE-WORLDSHOP GRANT_FAILED product=" .. tostring(purchaseInfo.ProductId)
+				.. " purchase=" .. tostring(purchaseInfo.PurchaseId)
+				.. " code=" .. tostring(result ~= nil and result.code or "NO_RESULT"))
+			return false
+		end
+		_LogStorageService:LogPurchaseInfo(purchaseInfo,
+			result.duplicate == true and "DuplicateSuccess" or "Success")
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge ~= nil and result.payloadJson ~= nil and result.payloadJson ~= "" then
+			bridge:ReceiveResult("WorldShopCrystal", true, "OK", "",
+				result.payloadJson, result.version or 0, purchaseInfo.UserId)
+		end
+		log("DE-WORLDSHOP GRANT_OK product=" .. tostring(purchaseInfo.ProductId)
+			.. " purchase=" .. tostring(purchaseInfo.PurchaseId)
+			.. " granted=" .. tostring(result.grantedQuantity or 0)
+			.. " first=" .. tostring(result.firstPurchaseBonus == true)
+			.. " duplicate=" .. tostring(result.duplicate == true))
+		return true
+	end
+
+end

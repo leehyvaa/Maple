@@ -10,19 +10,12 @@ const ROOT = process.env.MSW_AUDIT_ROOT
 const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const failures = [];
 
-const ALLOWED_PROFILES = new Set([
-  "ONE_HAND_SLASH", "ONE_HAND_STAB", "ONE_HAND_BLUNT",
-  "TWO_HAND_SLASH", "TWO_HAND_STAB", "TWO_HAND_BLUNT",
-  "BOW", "MAGIC_ONE_HAND", "MAGIC_TWO_HAND",
-]);
-
 const AVATAR_VISUAL_HEADERS = [
   "templateId", "bodyRuid", "hairRuid", "faceRuid", "coatRuid", "pantsRuid", "longcoatRuid", "shoesRuid",
 ];
 
 const EQUIPMENT_HEADERS = [
-  "templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "attackMotionProfile",
-  "iconImageRuid", "rendererContract",
+  "templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract",
 ];
 
 function readCsv(filePath) {
@@ -53,8 +46,8 @@ function fail(message) {
 
 function playBasicContractOk(body) {
   return body != null
-    && /AvatarAttackActionResolverLogic:Resolve\s*\(\s*profile\s*,\s*attackOrdinal\s*\)/.test(body)
-    && /PlayCustomAction\s*\(\s*avatarEntity\s*,\s*action\.coreAction\s*,\s*action\.partsAction/.test(body);
+    && /PlayBodyActionState\s*\(\s*avatarEntity\s*,[\s\S]*MapleAvatarBodyActionState\.Attack/.test(body)
+    && !/PlayCustomAction|ActionStateChangedEvent|attackMotionProfile|attackOrdinal|swingO|swingT|stabO|stabT|shoot1/.test(body);
 }
 
 function auditMotionPresenter() {
@@ -89,9 +82,9 @@ function auditMotionPresenter() {
   if (!playBasic) {
     fail("PlayBasicAttack missing");
   } else if (!playBasicContractOk(playBasic)) {
-    fail("PlayBasicAttack must resolve the profile and forward the resolved custom action");
-  } else if (playBasicContractOk(playBasic.replace("AvatarAttackActionResolverLogic:Resolve", "BrokenResolver:Resolve"))) {
-    fail("audit mutation sentinel failed: PlayBasicAttack resolver bypass");
+    fail("PlayBasicAttack must delegate to MapleAvatarBodyActionState.Attack without a manual weapon profile");
+  } else if (playBasicContractOk(playBasic.replace("MapleAvatarBodyActionState.Attack", "MapleAvatarBodyActionState.Alert"))) {
+    fail("audit mutation sentinel failed: native Attack state bypass");
   }
 }
 
@@ -102,15 +95,11 @@ function auditCueSupport() {
   if (!/PlayAvatarBasicAttack/.test(stripped)) {
     fail("ExpeditionReplayCueSupportLogic must call PlayAvatarBasicAttack");
   }
-  if (/MapleAvatarBodyActionState\.Attack/.test(stripped)) {
-    fail("replay basic attack must not use MapleAvatarBodyActionState.Attack");
-  }
   if (/SCOUT.*shoot1|shoot1.*SCOUT|MAGE.*alert|alert.*MAGE/.test(stripped)) {
     fail("role-based attack fallback must not return");
   }
-  const resolveProfile = methodBody(text, "ResolveUnitAttackMotionProfile");
-  if (!resolveProfile || !/UNARMED/.test(resolveProfile)) {
-    fail("empty unit attack profiles must resolve to UNARMED");
+  if (/ResolveUnitAttackMotionProfile|attackMotionProfile|unitAttackMotionProfiles/.test(stripped)) {
+    fail("replay basic attack must not carry manual weapon motion profiles");
   }
   const playAttack = methodBody(stripped, "SupportPlayUnitAttackAction");
   if (!playAttack
@@ -129,8 +118,8 @@ function auditReplayStateLifecycle() {
   const supportPath = path.join(ROOT, "RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua");
   const support = stripMluaForScan(fs.readFileSync(supportPath, "utf8"));
   const buildContext = methodBody(support, "SupportBuildReplayContext");
-  if (!buildContext || !/unitAttackMotionProfiles/.test(buildContext) || !/unitAppearanceReady/.test(buildContext)) {
-    fail("replay context must carry attack profiles and appearance readiness");
+  if (!buildContext || !/unitAppearanceReady/.test(buildContext) || /unitAttackMotionProfiles/.test(buildContext)) {
+    fail("replay context must carry appearance readiness without attack profiles");
   }
 
   const releasePath = path.join(ROOT, "RootDesk/MyDesk/Expedition/Presentation/ExpeditionCombatSessionOrchestratorLogic.mlua");
@@ -138,11 +127,12 @@ function auditReplayStateLifecycle() {
   const release = methodBody(releaseText, "ReleaseCombatPresentation");
   const clearAvatar = methodBody(releaseText, "ClearReplayAvatarState");
   if (!release || !/ClearReplayAvatarState/.test(release)
-    || !clearAvatar || !/UnitAttackMotionProfiles\s*=\s*\{\}/.test(clearAvatar)
-    || !/UnitAppearanceReady\s*=\s*\{\}/.test(clearAvatar)
-    || !/unitAttackMotionProfiles\s*=\s*\{\}/.test(clearAvatar)
+    || !clearAvatar || !/UnitAppearanceReady\s*=\s*\{\}/.test(clearAvatar)
     || !/unitAppearanceReady\s*=\s*\{\}/.test(clearAvatar)) {
-    fail("replay release must clear facade and cached profile/readiness state");
+    fail("replay release must clear facade and cached appearance readiness state");
+  }
+  if (clearAvatar && /AttackMotionProfile|attackMotionProfile/.test(clearAvatar)) {
+    fail("replay release must not retain manual attack profile state");
   }
 }
 
@@ -164,43 +154,17 @@ function auditLegacyFacades() {
         || /:PlayAvatarAction\s*\(/.test(stripped)) {
         fail(`${path.relative(ROOT, full).replace(/\\/g, "/")}: PlayAvatarAction must be removed`);
       }
+      if (/attackMotionProfile|AvatarAttackActionResolverLogic/.test(stripped)) {
+        fail(`${path.relative(ROOT, full).replace(/\\/g, "/")}: manual basic-attack weapon mapping must be removed`);
+      }
     }
   }
 }
 
-function auditResolver() {
+function auditResolverRemoved() {
   const filePath = path.join(ROOT, "RootDesk/MyDesk/Shared/Presentation/AvatarAttackActionResolverLogic.mlua");
-  const text = fs.readFileSync(filePath, "utf8");
-  const stripped = stripMluaForScan(text);
-  if (/_UtilLogic:Random|os\.time|math\.random/.test(stripped)) {
-    fail("AvatarAttackActionResolverLogic must stay deterministic");
-  }
-  const candidates = methodBody(text, "GetCandidates");
-  const resolve = methodBody(stripped, "Resolve");
-  const expectedCandidatePatterns = [
-    /profile\s*==\s*"ONE_HAND_SLASH"\s*or\s*profile\s*==\s*"ONE_HAND_BLUNT"[\s\S]*?return\s*\{\s*"swingO1",\s*"swingO2",\s*"swingO3"\s*\}/,
-    /profile\s*==\s*"ONE_HAND_STAB"[\s\S]*?return\s*\{\s*"stabO1",\s*"stabO2"\s*\}/,
-    /profile\s*==\s*"TWO_HAND_SLASH"\s*or\s*profile\s*==\s*"TWO_HAND_BLUNT"[\s\S]*?return\s*\{\s*"swingT1",\s*"swingT2",\s*"swingT3"\s*\}/,
-    /profile\s*==\s*"TWO_HAND_STAB"[\s\S]*?return\s*\{\s*"stabT1",\s*"stabT2"\s*\}/,
-    /profile\s*==\s*"BOW"[\s\S]*?return\s*\{\s*"shoot1"\s*\}/,
-    /profile\s*==\s*"MAGIC_ONE_HAND"\s*or\s*profile\s*==\s*"MAGIC_TWO_HAND"[\s\S]*?return\s*\{\s*"swingO2",\s*"swingO1",\s*"swingO3"\s*\}/,
-    /profile\s*==\s*"UNARMED"[\s\S]*?return\s*\{\s*"swingO1",\s*"swingO2",\s*"swingO3"\s*\}/,
-  ];
-  const candidatesOk = (body) => body != null
-    && expectedCandidatePatterns.every((pattern) => pattern.test(body));
-  const resolveOk = (body) => body != null
-    && /GetCandidates\s*\(\s*profile\s*\)/.test(body)
-    && /\(\(ordinal\s*-\s*1\)\s*%\s*count\)\s*\+\s*1/.test(body)
-    && /playType\s*=\s*SpriteAnimClipPlayType\.Onetime/.test(body);
-  if (!candidatesOk(candidates)) {
-    fail("AvatarAttackActionResolverLogic candidate mapping drift");
-  }
-  if (!resolveOk(resolve)) {
-    fail("AvatarAttackActionResolverLogic modulo/Onetime contract drift");
-  }
-  if (candidatesOk(candidates.replace(/ONE_HAND_SLASH/g, "BROKEN_SLASH"))
-    || resolveOk(resolve.replace("% count", "/ count"))) {
-    fail("audit mutation sentinel failed: candidate/modulo drift");
+  if (fs.existsSync(filePath)) {
+    fail("AvatarAttackActionResolverLogic must stay removed; MSW owns weapon-to-basic-attack mapping");
   }
 }
 
@@ -210,16 +174,11 @@ function auditEquipmentData() {
     fail(`EquipmentVisualData headers drift: ${equipment.headers.join(",")}`);
   }
   const weaponRuids = new Set();
-  const profileCounts = {};
   let weaponCount = 0;
   for (const row of equipment.rows) {
     const isWeapon = row.avatarSlot === "ONE_HANDED_WEAPON" || row.avatarSlot === "TWO_HANDED_WEAPON";
-    const profile = row.attackMotionProfile || "";
     if (isWeapon) {
       weaponCount += 1;
-      if (!ALLOWED_PROFILES.has(profile)) {
-        fail(`weapon ${row.templateId}: invalid or missing profile`);
-      }
       if (row.rendererContract !== "EQUIP_AND_ICON") {
         fail(`weapon ${row.templateId}: rendererContract must be EQUIP_AND_ICON`);
       }
@@ -233,15 +192,12 @@ function auditEquipmentData() {
         fail(`weapon ${row.templateId}: duplicate avatarItemRuid`);
       }
       weaponRuids.add(row.avatarItemRuid);
-      profileCounts[profile] = (profileCounts[profile] || 0) + 1;
-    } else if (profile !== "") {
-      fail(`non-weapon ${row.templateId}: attackMotionProfile must be empty`);
     }
   }
   if (weaponCount !== 20) {
     fail(`expected 20 weapons, found ${weaponCount}`);
   }
-  return { weaponCount, profileCounts };
+  return { weaponCount };
 }
 
 function auditAvatarVisualHeaders() {
@@ -251,13 +207,13 @@ function auditAvatarVisualHeaders() {
   }
 }
 
-const stats = { weaponCount: 0, profileCounts: {} };
+const stats = { weaponCount: 0 };
 try {
   auditMotionPresenter();
   auditCueSupport();
   auditReplayStateLifecycle();
   auditLegacyFacades();
-  auditResolver();
+  auditResolverRemoved();
   Object.assign(stats, auditEquipmentData());
   auditAvatarVisualHeaders();
 } catch (error) {
@@ -268,7 +224,6 @@ const result = {
   ok: failures.length === 0,
   failures,
   weaponCount: stats.weaponCount,
-  profileCounts: stats.profileCounts,
 };
 console.log(JSON.stringify(result, null, 2));
 if (!result.ok) process.exitCode = 1;

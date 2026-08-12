@@ -13,23 +13,13 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RememberUnitAttackMotionProfile(table contextIn, table cue)
+	method void PrepareUnitAppearanceState(table contextIn, table cue)
 		local context = contextIn
-		-- Stores equipment attackMotionProfile before async appearance preload can finish.
+		-- Blocks attack playback until the equipped avatar items have finished applying.
 		if context == nil or cue == nil or cue.unitId == nil or cue.unitId == "" then
 			return
 		end
-		context.unitAttackMotionProfiles = context.unitAttackMotionProfiles or {}
 		context.unitAppearanceReady = context.unitAppearanceReady or {}
-		local appearance = cue.appearance
-		local profile = "UNARMED"
-		if type(appearance) == "table" then
-			profile = appearance.attackMotionProfile or ""
-			if profile == "" then
-				profile = "UNARMED"
-			end
-		end
-		context.unitAttackMotionProfiles[cue.unitId] = profile
 		context.unitAppearanceReady[cue.unitId] = false
 	end
 
@@ -47,7 +37,7 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 	method void ConfigurePartyAvatarSpawn(table context, table cue)
 		local avatar = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.unitId)
 		local appearance = cue.appearance
-		self:RememberUnitAttackMotionProfile(context, cue)
+		self:PrepareUnitAppearanceState(context, cue)
 		if not isvalid(avatar) or appearance == nil then
 			return
 		end
@@ -68,8 +58,7 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 				log("DE-PRESENTATION PARTY_WEAPON unit=" .. tostring(cue.unitId)
 					.. " hasWeapon=" .. tostring(hasWeapon)
 					.. " oneHand=" .. tostring((appearance.oneHandRuid or "") ~= "")
-					.. " twoHand=" .. tostring((appearance.twoHandRuid or "") ~= "")
-					.. " profile=" .. tostring(appearance.attackMotionProfile or ""))
+					.. " twoHand=" .. tostring((appearance.twoHandRuid or "") ~= ""))
 			end
 		end)
 	end
@@ -81,7 +70,7 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		if definition == nil then
 			return
 		end
-		self:RememberUnitAttackMotionProfile(context, cue)
+		self:PrepareUnitAppearanceState(context, cue)
 		context.unitVisualMode = context.unitVisualMode or {}
 		context.unitVisualMode[cue.unitId] = "AVATAR"
 		local sprite = context.spriteEntities ~= nil and context.spriteEntities[definition.entitySlot] or nil

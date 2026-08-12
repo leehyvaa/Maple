@@ -4,19 +4,21 @@ script RewardSummaryUILogic extends Logic
 	property Entity ScreenRoot = "08ee3952-9bad-4e0f-b595-914651dc4d80"
 	property TextGUIRendererComponent TitleText = "d0beba38-0597-4820-9f0d-d17f19a64058"
 	property TextGUIRendererComponent SubtitleText = "3844c00f-7760-464f-a4fb-208ffcbb4d2e"
-	property ScrollLayoutGroupComponent ScrollLayout = "c44b1735-837b-44c0-a279-cb03b1b06b38"
-	property Entity RowTemplate = "79f3a845-2269-4646-b0b8-836ca959d5a3"
+	property Entity RewardRecyclerEntity = "c44b1735-837b-44c0-a279-cb03b1b06b38"
 	property TextGUIRendererComponent EmptyText = "f616554a-b820-44be-b581-45a119166d67"
 	property ButtonComponent ConfirmButton = "1573c51a-cd10-486a-bcb9-69242e4ed5ee"
 	property any ConfirmHandler = nil
-	property any RowPool = nil
 	property any CurrentSummary = nil
 	property boolean Confirming = false
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_RewardSummaryUIViewBindingLogic:Bind(self)
-		self.RowPool = {}
+		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
+			self.RewardRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
+				self:UpdateRewardCell(index, entity)
+			end
+		end
 		self:CloseView()
 		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) and self.ConfirmHandler == nil then
 			self.ConfirmHandler = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.Confirm)
@@ -52,8 +54,8 @@ script RewardSummaryUILogic extends Logic
 		return isvalid(self.ScreenRoot)
 			and self.TitleText ~= nil and isvalid(self.TitleText.Entity)
 			and self.SubtitleText ~= nil and isvalid(self.SubtitleText.Entity)
-			and self.ScrollLayout ~= nil and isvalid(self.ScrollLayout.Entity)
-			and isvalid(self.RowTemplate)
+			and isvalid(self.RewardRecyclerEntity)
+			and self.RewardRecyclerEntity.RecycleScrollView ~= nil
 			and self.EmptyText ~= nil and isvalid(self.EmptyText.Entity)
 			and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity)
 	end
@@ -138,18 +140,19 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method Entity AcquireRow(integer index)
-		local row = self.RowPool[index]
-		if isvalid(row) then return row end
-		row = self.RowTemplate:Clone("RewardRow_" .. tostring(index))
-		self.RowPool[index] = row
-		return row
-	end
-
-	@ExecSpace("ClientOnly")
-	method void DisableRows()
-		for _, row in ipairs(self.RowPool or {}) do if isvalid(row) then row.Enable = false end end
-		if isvalid(self.RowTemplate) then self.RowTemplate.Enable = false end
+	method void UpdateRewardCell(integer index, Entity row)
+		if not isvalid(row) then return end
+		local rows = self.CurrentSummary ~= nil and (self.CurrentSummary.rows or {}) or {}
+		local data = rows[index]
+		row.Enable = data ~= nil
+		if data == nil then return end
+		local label = row:GetChildByName("Label", false)
+		local quantity = row:GetChildByName("Quantity", false)
+		if not isvalid(label) or not isvalid(quantity) then return end
+		self:BindResourceIcon(row, data)
+		label.TextGUIRendererComponent.Text = self:LabelText(data)
+		local signed = data.quantity or 0
+		quantity.TextGUIRendererComponent.Text = signed > 0 and ("+" .. tostring(signed)) or tostring(signed)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -167,28 +170,17 @@ script RewardSummaryUILogic extends Logic
 		end
 		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.empty")
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
-		self:DisableRows()
 		local rows = self.CurrentSummary.rows or {}
 		self.EmptyText.Entity.Enable = #rows == 0
-		for index, data in ipairs(rows) do
-			local row = self:AcquireRow(index)
-			local label = row:GetChildByName("Label", false)
-			local quantity = row:GetChildByName("Quantity", false)
-			if isvalid(label) and isvalid(quantity) then
-				self:BindResourceIcon(row, data)
-				label.TextGUIRendererComponent.Text = self:LabelText(data)
-				local signed = data.quantity or 0
-				quantity.TextGUIRendererComponent.Text = signed > 0 and ("+" .. tostring(signed)) or tostring(signed)
-				row.Enable = true
-			end
-		end
-		if self.ScrollLayout ~= nil then self.ScrollLayout:ResetScrollPosition(UITransformAxis.Vertical) end
+		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, true)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CloseView()
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
-		self:DisableRows()
+		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
+			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
+		end
 		if self.EmptyText ~= nil and isvalid(self.EmptyText.Entity) then self.EmptyText.Entity.Enable = false end
 	end
 
@@ -230,6 +222,9 @@ script RewardSummaryUILogic extends Logic
 			self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.ConfirmHandler)
 		end
 		self.ConfirmHandler = nil
+		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
+			self.RewardRecyclerEntity.RecycleScrollView.onUpdateCell = nil
+		end
 	end
 
 end

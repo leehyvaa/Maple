@@ -1,0 +1,49 @@
+@Logic
+script WorldShopCrystalDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPurchaseState(table resourceDataIn, string purchaseId,
+		string productId, integer nowUtcMs)
+		-- Converts one validated WorldShop receipt into Dimension Crystals. Each
+		-- charge SKU owns an independent, durable first-purchase x2 marker.
+		local resourceData = resourceDataIn
+		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
+		if policy == nil or purchaseId == nil or #purchaseId < policy.entitlementIdMinLength
+			or #purchaseId > policy.entitlementIdMaxLength then
+			return { ok = false, code = "ENTITLEMENT_ID_INVALID", mutated = false }
+		end
+		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
+		local product = _MonetizationCatalogLogic:FindShopProduct(productId)
+		if product == nil or product.category ~= "CHARGE" or product.grantKind ~= "WALLET"
+			or product.walletKey ~= "dimension_crystal" or product.maxOrderQuantity ~= 1 then
+			return { ok = false, code = "WORLD_SHOP_PRODUCT_INVALID", mutated = false }
+		end
+		local operationId = "worldshop-crystal:" .. purchaseId
+		local prior = resourceData.appliedOps[operationId]
+		if prior ~= nil and prior ~= false then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				productId = productId,
+				baseQuantity = type(prior) == "table" and (prior.baseQuantity or product.quantity) or product.quantity,
+				grantedQuantity = type(prior) == "table" and (prior.grantedQuantity or product.quantity) or product.quantity,
+				firstPurchaseBonus = type(prior) == "table" and prior.firstPurchaseBonus == true }
+		end
+		local firstKey = "worldshop-first:" .. productId
+		local firstPurchaseBonus = resourceData.appliedOps[firstKey] ~= true
+		local baseQuantity = math.max(1, product.quantity or 1)
+		local grantedQuantity = firstPurchaseBonus and baseQuantity * 2 or baseQuantity
+		resourceData.wallet.dimension_crystal = (resourceData.wallet.dimension_crystal or 0) + grantedQuantity
+		resourceData.appliedOps[firstKey] = true
+		resourceData.appliedOps[operationId] = { productId = productId, baseQuantity = baseQuantity,
+			grantedQuantity = grantedQuantity, firstPurchaseBonus = firstPurchaseBonus,
+			purchasedAtUtcMs = nowUtcMs }
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			productId = productId, baseQuantity = baseQuantity, grantedQuantity = grantedQuantity,
+			firstPurchaseBonus = firstPurchaseBonus,
+			newBalance = resourceData.wallet.dimension_crystal }
+	end
+
+end

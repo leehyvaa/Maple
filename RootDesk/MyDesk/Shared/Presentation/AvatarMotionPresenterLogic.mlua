@@ -97,24 +97,14 @@ script AvatarMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean PlayBasicAttack(Entity avatarEntity, string attackMotionProfile, integer attackOrdinal, number playRate)
-		-- Plays a deterministic equipment-profile basic attack through ActionStateChangedEvent.
-		-- Empty profile means bare hands; UNARMED is the intentional unarmed contract.
-		local profile = attackMotionProfile or ""
-		if profile == "" then
-			profile = "UNARMED"
-		end
-		local action = _AvatarAttackActionResolverLogic:Resolve(profile, attackOrdinal)
-		if action == nil then
-			log_error("DE-AVATAR ATTACK_PROFILE_INVALID profile=" .. tostring(profile))
-			return false
-		end
-		local ok = self:PlayCustomAction(avatarEntity, action.coreAction, action.partsAction,
-			action.playType, playRate)
+	method boolean PlayBasicAttack(Entity avatarEntity, string ignoredWeaponProfile, integer ignoredAttackOrdinal, number playRate)
+		-- Delegates basic attacks to MSW's weapon-aware preset pipeline. The equipped
+		-- avatar item decides the matching swing/shoot/cast action; project data must
+		-- not duplicate that mapping with sprite action ids.
+		local ok = self:PlayBodyActionState(avatarEntity,
+			MapleAvatarBodyActionState.Attack, true, playRate)
 		if ok and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
-			log("DE-AVATAR MOTION_BASIC profile=" .. tostring(profile)
-				.. " action=" .. tostring(action.coreAction)
-				.. " ordinal=" .. tostring(attackOrdinal or 1))
+			log("DE-AVATAR MOTION_BASIC state=Attack source=MSW_WEAPON_PRESET")
 		end
 		return ok
 	end
