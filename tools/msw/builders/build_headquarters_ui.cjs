@@ -377,27 +377,35 @@ text(
   },
 );
 
+// Historical HOME control placement (310c231 / d3bd1f8 topology).
+// Hub 2x2 raised; mailbox under hub; scout occupies former mailbox dock slot.
 button("ScreenRoot/Window/ContentRoot/HOME/AllianceButton", "연맹", {
-  pos: [455, 55],
-  rect_size: [210, 96],
+  pos: [450, 99],
+  rect_size: [200, 88],
   font_size: 27,
   color: C.cream,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ChampionsButton", "챔피언십", {
-  pos: [685, 55],
-  rect_size: [210, 96],
-  font_size: 27,
-  color: C.cream,
-});
-button("ScreenRoot/Window/ContentRoot/HOME/OperationsButton", "시설 관리", {
-  pos: [455, -70],
-  rect_size: [210, 96],
+  pos: [670, 99],
+  rect_size: [200, 88],
   font_size: 27,
   color: C.cream,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/HistoryButton", "원정 기록", {
-  pos: [685, -70],
-  rect_size: [210, 96],
+  pos: [450, -5],
+  rect_size: [200, 88],
+  font_size: 27,
+  color: C.cream,
+});
+button("ScreenRoot/Window/ContentRoot/HOME/OperationsButton", "시설 관리", {
+  pos: [670, -5],
+  rect_size: [200, 88],
+  font_size: 27,
+  color: C.cream,
+});
+button("ScreenRoot/Window/ContentRoot/HOME/MailboxButton", "우편함", {
+  pos: [560, -107],
+  rect_size: [420, 88],
   font_size: 27,
   color: C.cream,
 });
@@ -428,43 +436,43 @@ text("ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticText", "개인 거점 장�
 });
 
 panel("ScreenRoot/Window/ContentRoot/HOME/Dock", {
-  pos: [0, -270],
-  rect_size: [1600, 132],
+  pos: [0, -300],
+  rect_size: [1600, 120],
   image_ruid: R.menu,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ManagementButton", "정비하기", {
-  pos: [-650, -270],
-  rect_size: [245, 108],
+  pos: [-675, -300],
+  rect_size: [245, 100],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ManualButton", "탐험하기", {
-  pos: [-390, -270],
-  rect_size: [245, 108],
+  pos: [-405, -300],
+  rect_size: [245, 100],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/TransferMarketButton", "이적시장", {
-  pos: [-130, -270],
-  rect_size: [245, 108],
+  pos: [-135, -300],
+  rect_size: [245, 100],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ShopButton", "상점", {
-  pos: [130, -270],
-  rect_size: [245, 108],
+  pos: [135, -300],
+  rect_size: [245, 100],
   font_size: 27,
   image_ruid: R.ok,
 });
-button("ScreenRoot/Window/ContentRoot/HOME/MailboxButton", "우편함", {
-  pos: [390, -270],
-  rect_size: [245, 108],
+button("ScreenRoot/Window/ContentRoot/HOME/ScoutButton", "스카우트", {
+  pos: [405, -300],
+  rect_size: [245, 100],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton", "시즌패스", {
-  pos: [650, -270],
-  rect_size: [245, 108],
+  pos: [675, -300],
+  rect_size: [245, 100],
   font_size: 25,
   image_ruid: R.ok,
 });

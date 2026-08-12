@@ -835,6 +835,7 @@ const regressionScripts=[
   ["codec_rewrite_completion.cjs","CODEC_REWRITE_COMPLETION_FAILED"],
   ["weapon_reach_alignment.cjs","WEAPON_REACH_ALIGNMENT_FAILED"],
   ["audit_phase10_data.cjs","PHASE10_DATA_AUDIT_FAILED"],
+  ["audit_avatar_motion_contract.cjs","AVATAR_MOTION_CONTRACT_AUDIT_FAILED"],
   ["audit_canonical_dungeon_content.cjs","CANONICAL_DUNGEON_CONTENT_AUDIT_FAILED"],
   ["exploration_node_layout_regression.cjs","EXPLORATION_NODE_LAYOUT_REGRESSION_FAILED"],
   ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],

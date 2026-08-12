@@ -112,6 +112,18 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearReplayAvatarState(any facade)
+		-- Clears facade and cached avatar attack state through one replay-lifecycle boundary.
+		local facadeView = facade
+		facadeView.UnitAttackMotionProfiles = {}
+		facadeView.UnitAppearanceReady = {}
+		if facadeView.CachedReplayContext ~= nil then
+			facadeView.CachedReplayContext.unitAttackMotionProfiles = {}
+			facadeView.CachedReplayContext.unitAppearanceReady = {}
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ReleaseCombatPresentation(any facade, string reason)
 		-- Releases every combat-owned visual, timer, and replay identity before screen handoff.
 		local facadeView = facade
@@ -124,6 +136,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView:ClearAllUnitMotionTimers()
 		facadeView:ClearAllProjectileTimers()
 		facadeView:ClearAllDeathHideTimers()
+		self:ClearReplayAvatarState(facade)
 		if facadeView.TransientTimerId > 0 then
 			_TimerService:ClearTimer(facadeView.TransientTimerId)
 		end

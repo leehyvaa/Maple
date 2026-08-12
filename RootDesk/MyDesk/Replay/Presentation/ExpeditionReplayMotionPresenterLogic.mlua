@@ -8,7 +8,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnsureCache()
-		-- Caches immutable catalog copies for the 60 Hz replay presentation path.
 		if self.Rules ~= nil and self.Units ~= nil and self.OrderedUnitIds ~= nil then
 			return
 		end
@@ -24,21 +23,18 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number Rule(string ruleId)
-		-- Reads one cached scalar rule used by motion or layout code.
 		self:EnsureCache()
 		return self.Rules[ruleId] or 0
 	end
 
 	@ExecSpace("ClientOnly")
 	method any GetDefinition(string unitId)
-		-- Resolves one authored unit definition without exposing the UI facade.
 		self:EnsureCache()
 		return self.Units[unitId or ""]
 	end
 
 	@ExecSpace("ClientOnly")
 	method table GetReplayUnitIds()
-		-- Returns a caller-owned unit-id list in authored display order.
 		self:EnsureCache()
 		local result = {}
 		for _, unitId in ipairs(self.OrderedUnitIds) do
@@ -49,7 +45,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsMonsterUnit(string unitId)
-		-- Classifies a unit through typed layout data instead of identifier prefixes.
 		local definition = self:GetDefinition(unitId)
 		return definition ~= nil and definition.kind == "MONSTER"
 	end
@@ -60,7 +55,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 	method boolean IsAvatarCombatUnit(table context, string unitId)
-		-- Party units and rival-avatar monster slots share the AvatarGUI motion path.
 		local definition = self:GetDefinition(unitId)
 		if definition == nil then
 			return false
@@ -83,7 +77,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method TextGUIRendererComponent GetMonsterNameText(table context, string unitId)
-		-- Resolves an optional monster-name binding from the unit definition.
 		local definition = self:GetDefinition(unitId)
 		if definition == nil or definition.nameSlot == "" then
 			return nil
@@ -93,7 +86,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number ComputeUnitX(table context, string unitId, integer positionMilli)
-		-- Projects deterministic logical combat position into local UI coordinates.
 		-- 0 milli = screen center; arena span maps symmetrically to ARENA_TRAVEL_X.
 		local definition = self:GetDefinition(unitId)
 		if definition == nil then
@@ -107,7 +99,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number ComputeArenaScreenX(string unitId, integer positionMilli)
-		-- Shared arena projection for replay and encounter standoff scenes.
 		return self:ComputeUnitX(nil, unitId, positionMilli)
 	end
 
@@ -119,7 +110,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetAvatarTransform(Entity entityIn, Vector2 position, Vector2 size)
 		local entity = entityIn
-		-- Applies a catalog-derived avatar rectangle to one bound UI entity.
 		if not isvalid(entity) then
 			return
 		end
@@ -128,26 +118,22 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PlayAvatarAction(Entity entity, string coreAction, string partsAction, SpriteAnimClipPlayType playType, number playRate)
-		-- Sends one avatar action event through the established AvatarGUI body pipeline.
-		if not isvalid(entity) then
-			return
-		end
-		local body = entity.AvatarGUIRendererComponent:GetBodyEntity()
-		if not isvalid(body) then
-			return
-		end
-		local event = ActionStateChangedEvent()
-		event.CoreActionName = coreAction
-		event.PartsActionName = partsAction
-		event.PlayRate = playRate
-		event.PlayType = playType
-		body:SendEvent(event)
+	method boolean PlayAvatarBodyState(Entity entity, MapleAvatarBodyActionState actionState, boolean needResetAction, number playRate)
+		return _AvatarMotionPresenterLogic:PlayBodyActionState(entity, actionState, needResetAction, playRate)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayAvatarCustomAction(Entity entity, string coreAction, string partsAction, SpriteAnimClipPlayType playType, number playRate)
+		return _AvatarMotionPresenterLogic:PlayCustomAction(entity, coreAction, partsAction, playType, playRate)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayAvatarBasicAttack(Entity entity, string attackMotionProfile, integer attackOrdinal, number playRate)
+		return _AvatarMotionPresenterLogic:PlayBasicAttack(entity, attackMotionProfile, attackOrdinal, playRate)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PositionUnitHUD(table context, string unitId)
-		-- Keeps world HP and monster-name overlays aligned with their moving unit.
 		local unit = self:GetUnitEntity(context, unitId)
 		if not isvalid(unit) then
 			return
@@ -158,8 +144,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 			if isvalid(hp) then
 				local authoredOffset = self:IsMonsterUnit(unitId)
 					and self:Rule("MONSTER_HP_FEET_OFFSET") or self:Rule("PARTY_HP_FEET_OFFSET")
-				-- Both avatar and monster UI entities use a bottom pivot. Keep the bar directly below
-				-- that feet baseline instead of applying the legacy large portrait-space offsets.
 				local barHeight = hp.UITransformComponent.RectSize.y
 				local feetOffset = math.min(authoredOffset, math.max(8, barHeight / 2 + 4))
 				hp.UITransformComponent.anchoredPosition = Vector2(p.x, p.y - feetOffset)
@@ -174,7 +158,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlaceUnitInstant(table context, string unitId, integer positionMilli)
-		-- Stores authoritative world position separately from camera-projected UI position.
 		local x = self:ComputeUnitX(context, unitId, positionMilli)
 		if context.unitWorldX == nil then
 			context.unitWorldX = {}
@@ -186,8 +169,7 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean ShouldFaceByMovement(string unitId)
-		-- Party facing belongs to CHASE_TARGET / WINDUP cues so both melee approach and ranged
-		-- retreat keep looking at the active enemy. Non-party units retain movement-facing.
+		-- Party facing stays target-owned; non-party units may face movement.
 		local definition = self:GetDefinition(unitId)
 		return definition == nil or definition.kind ~= "PARTY"
 	end
@@ -195,8 +177,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void QueueUnitMove(table contextIn, string unitId, integer positionMilli, integer arriveTick)
 		local context = contextIn
-		-- Queues an interpolated move. Party facing remains target-owned while monsters and
-		-- legacy non-party actors may still face their movement direction.
 		if positionMilli == nil then
 			return
 		end
@@ -226,8 +206,7 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method number UpdateMotionInterpolation(table contextIn, number previousTime)
 		local context = contextIn
-		-- Advances every non-terminal unit toward its target using per-goal arriveTick timing.
-		-- SPAWN.speedMilliPerTick is fallback only when arriveTick is absent (legacy replays).
+		-- Advances units toward targets; SPAWN.speedMilliPerTick is arriveTick fallback only.
 		if context.unitTargetX == nil then
 			return previousTime
 		end
@@ -283,7 +262,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetFacing(table context, string unitId, boolean faceRight)
-		-- Applies facing to the renderer type declared by the unit definition.
 		local entity = self:GetUnitEntity(context, unitId)
 		if not isvalid(entity) then
 			return
@@ -297,7 +275,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FaceUnitTowards(table context, string sourceId, string targetId)
-		-- Faces a source unit toward the target's current local UI position.
 		local source = self:GetUnitEntity(context, sourceId)
 		local target = self:GetUnitEntity(context, targetId)
 		if not isvalid(source) or not isvalid(target) then
@@ -309,7 +286,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetMonsterVisualState(table context, string unitId, string state)
-		-- Resolves a monster animation frame through the asset catalog.
 		local entity = self:GetUnitEntity(context, unitId)
 		if not isvalid(entity) then
 			return
@@ -333,7 +309,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearUnitMotionTimer(table contextIn, string unitId)
 		local context = contextIn
-		-- Cancels the pending idle transition for one unit.
 		if context == nil or unitId == nil or unitId == "" then
 			return
 		end
@@ -350,7 +325,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearAllUnitMotionTimers(table contextIn)
 		local context = contextIn
-		-- Cancels all per-unit motion timers owned by the replay view.
 		if context.unitMotionTimerIds == nil then
 			context.unitMotionTimerIds = {}
 			return
@@ -365,15 +339,14 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlayWalkMotion(table context, string unitId)
-		-- Starts the correct renderer walk state and schedules its idle return.
 		if context.deadUnits[unitId] == true then
 			return
 		end
 		self:ClearUnitMotionTimer(context, unitId)
 		context.unitMotionStates[unitId] = "WALK"
 		if self:IsAvatarCombatUnit(context, unitId) then
-			self:PlayAvatarAction(self:GetUnitEntity(context, unitId), "walk1", "walk1",
-				SpriteAnimClipPlayType.Loop, self:Rule("WALK_PLAY_RATE"))
+			self:PlayAvatarBodyState(self:GetUnitEntity(context, unitId), MapleAvatarBodyActionState.Walk,
+				true, self:Rule("WALK_PLAY_RATE"))
 		else
 			self:SetMonsterVisualState(context, unitId, "move")
 		end
@@ -386,14 +359,13 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlayIdleMotion(table context, string unitId)
-		-- Restores the renderer-specific idle state for one living unit.
 		if context.deadUnits ~= nil and context.deadUnits[unitId] == true then
 			return
 		end
 		context.unitMotionStates[unitId] = "IDLE"
 		if self:IsAvatarCombatUnit(context, unitId) then
-			self:PlayAvatarAction(self:GetUnitEntity(context, unitId), "stand1", "stand1",
-				SpriteAnimClipPlayType.ZigzagLoop, self:Rule("IDLE_PLAY_RATE"))
+			self:PlayAvatarBodyState(self:GetUnitEntity(context, unitId), MapleAvatarBodyActionState.Stand,
+				false, self:Rule("IDLE_PLAY_RATE"))
 		else
 			self:SetMonsterVisualState(context, unitId, "stand")
 		end
@@ -401,7 +373,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyAttackLunge(table context, string sourceId, string targetId)
-		-- Applies and restores the local melee lunge without changing authoritative position.
 		local source = self:GetUnitEntity(context, sourceId)
 		local target = self:GetUnitEntity(context, targetId)
 		if not isvalid(source) or not isvalid(target) then
@@ -430,7 +401,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GetReplayUnitDisplayName(table context, string unitId)
-		-- Resolves a party unit name from the immutable run snapshot.
 		local definition = self:GetDefinition(unitId)
 		if definition == nil or definition.kind ~= "PARTY" or context.snapshotJson == "" then
 			return ""

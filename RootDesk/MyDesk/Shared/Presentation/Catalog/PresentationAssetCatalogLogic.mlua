@@ -168,23 +168,30 @@ script PresentationAssetCatalogLogic extends Logic
 			EYE_ACCESSORY = true, FACE_ACCESSORY = true, FACE = true, GLOVE = true,
 			HAIR = true, LONGCOAT = true, ONE_HANDED_WEAPON = true, PANTS = true,
 			SHOES = true, SUB_WEAPON = true, TWO_HANDED_WEAPON = true }
+		local allowedAttackProfiles = { ONE_HAND_SLASH = true, ONE_HAND_STAB = true, ONE_HAND_BLUNT = true,
+			TWO_HAND_SLASH = true, TWO_HAND_STAB = true, TWO_HAND_BLUNT = true, BOW = true, MAGIC_ONE_HAND = true, MAGIC_TWO_HAND = true }
 		for row = 1, equipmentVisualDataRows:GetRowCount() do
 			local templateId = equipmentVisualDataRows:GetCell(row, "templateId")
 			local legacyAlias = equipmentVisualDataRows:GetCell(row, "legacyAlias") or ""
 			local avatarItemRuid = equipmentVisualDataRows:GetCell(row, "avatarItemRuid")
 			local avatarSlot = string.upper(equipmentVisualDataRows:GetCell(row, "avatarSlot") or "")
+			local attackMotionProfile = equipmentVisualDataRows:GetCell(row, "attackMotionProfile") or ""
 			local iconImageRuid = equipmentVisualDataRows:GetCell(row, "iconImageRuid")
 			local rendererContract = equipmentVisualDataRows:GetCell(row, "rendererContract") or ""
+			local isWeapon = avatarSlot == "ONE_HANDED_WEAPON" or avatarSlot == "TWO_HANDED_WEAPON"
 			if templateId == nil or templateId == "" or equipmentVisuals[templateId] ~= nil
 				or not self:IsPlainRuid(avatarItemRuid) or allowedAvatarSlots[avatarSlot] ~= true
 				or iconImageRuid ~= "thumbnail://" .. avatarItemRuid
 				or (rendererContract ~= "EQUIP_AND_ICON" and rendererContract ~= "ICON_ONLY")
-				or (legacyAlias ~= "" and equipmentVisualAliases[legacyAlias] ~= nil) then
+				or (legacyAlias ~= "" and equipmentVisualAliases[legacyAlias] ~= nil)
+				or (isWeapon and (allowedAttackProfiles[attackMotionProfile] ~= true
+					or rendererContract ~= "EQUIP_AND_ICON"))
+				or (not isWeapon and attackMotionProfile ~= "") then
 				return { ok = false }
 			end
 			equipmentVisuals[templateId] = { templateId = templateId, avatarItemRuid = avatarItemRuid,
-				avatarSlot = avatarSlot, iconImageRuid = iconImageRuid,
-				rendererContract = rendererContract }
+				avatarSlot = avatarSlot, attackMotionProfile = attackMotionProfile,
+				iconImageRuid = iconImageRuid, rendererContract = rendererContract }
 			if legacyAlias ~= "" then
 				equipmentVisualAliases[legacyAlias] = templateId
 			end
@@ -216,10 +223,7 @@ script PresentationAssetCatalogLogic extends Logic
 				coatRuid = avatarVisualData:GetCell(row, "coatRuid"),
 				pantsRuid = avatarVisualData:GetCell(row, "pantsRuid"),
 				longcoatRuid = avatarVisualData:GetCell(row, "longcoatRuid"),
-				shoesRuid = avatarVisualData:GetCell(row, "shoesRuid"),
-				oneHandWeaponRuid = avatarVisualData:GetCell(row, "oneHandWeaponRuid"),
-				twoHandWeaponRuid = avatarVisualData:GetCell(row, "twoHandWeaponRuid"),
-				attackCoreAction = avatarVisualData:GetCell(row, "attackCoreAction")
+				shoesRuid = avatarVisualData:GetCell(row, "shoesRuid")
 			}
 			if templateId == nil or templateId == "" or avatarVisuals[templateId] ~= nil
 				or not self:IsPlainRuid(entry.bodyRuid) or not self:IsPlainRuid(entry.faceRuid)
@@ -228,11 +232,7 @@ script PresentationAssetCatalogLogic extends Logic
 				or (entry.pantsRuid ~= "" and not self:IsPlainRuid(entry.pantsRuid))
 				or (entry.longcoatRuid ~= "" and not self:IsPlainRuid(entry.longcoatRuid))
 				or (entry.longcoatRuid ~= "" and (entry.coatRuid ~= "" or entry.pantsRuid ~= ""))
-				or (entry.longcoatRuid == "" and (entry.coatRuid == "" or entry.pantsRuid == ""))
-				or (entry.oneHandWeaponRuid ~= "" and entry.twoHandWeaponRuid ~= "")
-				or (entry.oneHandWeaponRuid ~= "" and not self:IsPlainRuid(entry.oneHandWeaponRuid))
-				or (entry.twoHandWeaponRuid ~= "" and not self:IsPlainRuid(entry.twoHandWeaponRuid))
-				or entry.attackCoreAction == nil or entry.attackCoreAction == "" then
+				or (entry.longcoatRuid == "" and (entry.coatRuid == "" or entry.pantsRuid == "")) then
 				return { ok = false }
 			end
 			avatarVisuals[templateId] = entry

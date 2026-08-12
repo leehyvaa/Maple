@@ -1,0 +1,150 @@
+@Logic
+script AvatarMotionPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method number NormalizePlayRate(number playRate)
+		-- Clamps invalid play rates to the engine-safe default of 1.
+		if playRate == nil or playRate <= 0 then
+			return 1
+		end
+		return playRate
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeBodyActionState(MapleAvatarBodyActionState actionState)
+		-- Maps preset enums to short diagnostic labels without exposing raw enums.
+		if actionState == MapleAvatarBodyActionState.Stand then
+			return "Stand"
+		elseif actionState == MapleAvatarBodyActionState.Walk then
+			return "Walk"
+		elseif actionState == MapleAvatarBodyActionState.Attack then
+			return "Attack"
+		elseif actionState == MapleAvatarBodyActionState.Hit then
+			return "Hit"
+		elseif actionState == MapleAvatarBodyActionState.Dead then
+			return "Dead"
+		elseif actionState == MapleAvatarBodyActionState.Alert then
+			return "Alert"
+		elseif actionState == MapleAvatarBodyActionState.Crouch then
+			return "Crouch"
+		elseif actionState == MapleAvatarBodyActionState.Fall then
+			return "Fall"
+		elseif actionState == MapleAvatarBodyActionState.Sit then
+			return "Sit"
+		elseif actionState == MapleAvatarBodyActionState.Heal then
+			return "Heal"
+		elseif actionState == MapleAvatarBodyActionState.Fly then
+			return "Fly"
+		elseif actionState == MapleAvatarBodyActionState.Blink then
+			return "Blink"
+		elseif actionState == MapleAvatarBodyActionState.Rope then
+			return "Rope"
+		elseif actionState == MapleAvatarBodyActionState.Ladder then
+			return "Ladder"
+		end
+		return "Invalid"
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ResolveAvatarRoot(Entity avatarEntity)
+		-- BodyActionStateChangeEvent targets the AvatarGUIRenderer host entity.
+		-- Maker control tests show GetAvatarRootEntity() is not a reliable send target for UI avatars.
+		if not isvalid(avatarEntity) then
+			return nil
+		end
+		local renderer = avatarEntity.AvatarGUIRendererComponent
+		if not isvalid(renderer) then
+			return nil
+		end
+		return avatarEntity
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ResolveBodyEntity(Entity avatarEntity)
+		-- Resolves AvatarGUIRendererComponent body entity for ActionStateChangedEvent.
+		if not isvalid(avatarEntity) then
+			return nil
+		end
+		local renderer = avatarEntity.AvatarGUIRendererComponent
+		if not isvalid(renderer) then
+			return nil
+		end
+		local body = renderer:GetBodyEntity()
+		if not isvalid(body) then
+			return nil
+		end
+		return body
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayBodyActionState(Entity avatarEntity, MapleAvatarBodyActionState actionState, boolean needResetAction, number playRate)
+		-- Plays one MapleAvatarBodyActionState preset through BodyActionStateChangeEvent on root.
+		local root = self:ResolveAvatarRoot(avatarEntity)
+		if not isvalid(root) then
+			log_warning("DE-AVATAR MOTION_ROOT_MISSING")
+			return false
+		end
+		local event = BodyActionStateChangeEvent()
+		event.ActionState = actionState
+		event.needResetAction = needResetAction == true
+		event.playRate = self:NormalizePlayRate(playRate)
+		root:SendEvent(event)
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			log("DE-AVATAR MOTION_STATE state=" .. self:DescribeBodyActionState(actionState)
+				.. " target=root reset=" .. tostring(needResetAction == true))
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayBasicAttack(Entity avatarEntity, string attackMotionProfile, integer attackOrdinal, number playRate)
+		-- Plays a deterministic equipment-profile basic attack through ActionStateChangedEvent.
+		-- Empty profile means bare hands; UNARMED is the intentional unarmed contract.
+		local profile = attackMotionProfile or ""
+		if profile == "" then
+			profile = "UNARMED"
+		end
+		local action = _AvatarAttackActionResolverLogic:Resolve(profile, attackOrdinal)
+		if action == nil then
+			log_error("DE-AVATAR ATTACK_PROFILE_INVALID profile=" .. tostring(profile))
+			return false
+		end
+		local ok = self:PlayCustomAction(avatarEntity, action.coreAction, action.partsAction,
+			action.playType, playRate)
+		if ok and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			log("DE-AVATAR MOTION_BASIC profile=" .. tostring(profile)
+				.. " action=" .. tostring(action.coreAction)
+				.. " ordinal=" .. tostring(attackOrdinal or 1))
+		end
+		return ok
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayCustomAction(Entity avatarEntity, string coreAction, string partsAction, SpriteAnimClipPlayType playType, number playRate)
+		-- Plays an explicit sprite action ID through ActionStateChangedEvent on body.
+		local body = self:ResolveBodyEntity(avatarEntity)
+		if not isvalid(body) then
+			log_warning("DE-AVATAR MOTION_BODY_MISSING")
+			return false
+		end
+		if coreAction == nil or coreAction == "" then
+			log_warning("DE-AVATAR MOTION_CUSTOM_EMPTY")
+			return false
+		end
+		local resolvedParts = partsAction
+		if resolvedParts == nil or resolvedParts == "" then
+			resolvedParts = coreAction
+		end
+		local event = ActionStateChangedEvent()
+		event.CoreActionName = coreAction
+		event.PartsActionName = resolvedParts
+		event.PlayRate = self:NormalizePlayRate(playRate)
+		event.PlayType = playType
+		body:SendEvent(event)
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			log("DE-AVATAR MOTION_CUSTOM action=" .. tostring(coreAction))
+		end
+		return true
+	end
+
+end

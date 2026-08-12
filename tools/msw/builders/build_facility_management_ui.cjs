@@ -229,6 +229,168 @@ button("ScreenRoot/Window/JobPanel/RefreshButton", "갱신", {
   font_size: 24,
   min_size: 20,
 });
+
+// Explicit Scout focus surface (path-aware upsert). Keeps OPEN_SCOUT / Open("SCOUT")
+// recruit flow reproducible across builder regenerations.
+const SCOUT_SLOT_IMAGE = "c24adedc9faa457daf4e4aae7cd663bb";
+b.panel("ScreenRoot/Window/ScoutFocusPanel", {
+  pos: [0, -53],
+  rect_size: [1350, 736],
+  image_ruid: R.panel,
+  color: "#FFFFFF",
+  alpha: 1,
+  raycast: true,
+  enable: false,
+});
+b.patch("ScreenRoot/Window/ScoutFocusPanel", { display_order: 40, enable: false });
+// Keep UITransform enabled — SetOpenMode toggles Entity.Enable only.
+// Disabling UITransform leaves an empty Window shell (Back/Close only).
+b.setComponentEnabled("ScreenRoot/Window/ScoutFocusPanel", "MOD.Core.UITransformComponent", true);
+text("ScreenRoot/Window/ScoutFocusPanel/Title", "스카우트 본부 · 대원 탐색", {
+  pos: [0, 310],
+  rect_size: [790, 60],
+  size: 34,
+  bold: true,
+  color: "#55351B",
+});
+text("ScreenRoot/Window/ScoutFocusPanel/WalletText", "스카우트권 0 · 즉시완료권 0", {
+  pos: [0, 258],
+  rect_size: [880, 42],
+  size: 24,
+  color: "#4B3A28",
+});
+[
+  [1, -430],
+  [2, 0],
+  [3, 430],
+].forEach(([slotIndex, x]) => {
+  const slot = `ScreenRoot/Window/ScoutFocusPanel/Slot${slotIndex}`;
+  b.panel(slot, {
+    pos: [x, 0],
+    rect_size: [386, 480],
+    image_ruid: SCOUT_SLOT_IMAGE,
+    color: "#FFFFFF",
+    alpha: 1,
+    raycast: true,
+  });
+  text(`${slot}/Title`, `스카우트 슬롯 ${slotIndex}`, {
+    pos: [0, 190],
+    rect_size: [324, 52],
+    size: 28,
+    bold: true,
+    color: "#55351B",
+  });
+  // Preserve historical Slot1 StatusText width drift (do not "normalize").
+  const statusWidth = slotIndex === 1 ? 175 : 324;
+  const statusHeight = slotIndex === 1 ? 40 : 190;
+  text(`${slot}/StatusText`, "슬롯 정보를 불러오는 중...", {
+    pos: [0, 55],
+    rect_size: [statusWidth, statusHeight],
+    size: 22,
+    color: "#4B3A28",
+    best_fit: true,
+    min_size: 18,
+  });
+  button(`${slot}/ActionButton`, "스카우트 보내기", {
+    pos: [0, -95],
+    rect_size: [298, 88],
+    font_size: 24,
+    min_size: 20,
+  });
+  button(`${slot}/InstantButton`, "즉시완료권 사용", {
+    pos: [0, -190],
+    rect_size: [298, 88],
+    font_size: 24,
+    min_size: 20,
+  });
+});
+
+b.panel("ScreenRoot/Window/ScoutRevealOverlay", {
+  pos: [0, -20],
+  rect_size: [1350, 820],
+  image_ruid: R.panel,
+  color: "#FFF3D6",
+  alpha: 1,
+  raycast: true,
+  enable: false,
+});
+b.patch("ScreenRoot/Window/ScoutRevealOverlay", { display_order: 60, enable: false });
+b.setComponentEnabled("ScreenRoot/Window/ScoutRevealOverlay", "MOD.Core.UITransformComponent", true);
+b.sprite("ScreenRoot/Window/ScoutRevealOverlay/Glow", {
+  pos: [0, 0],
+  rect_size: [1480, 740],
+  image_ruid: R.inner,
+  color: "#FFF8E8",
+  alpha: 0.35,
+  raycast: false,
+});
+b.patch("ScreenRoot/Window/ScoutRevealOverlay/Glow", { display_order: 1 });
+text("ScreenRoot/Window/ScoutRevealOverlay/Title", "새로운 대원 영입!", {
+  pos: [0, 330],
+  rect_size: [1000, 70],
+  size: 40,
+  bold: true,
+  color: "#55351B",
+  outline: true,
+  outline_color: "#FFF8E8",
+  outline_width: 2,
+});
+b.patch("ScreenRoot/Window/ScoutRevealOverlay/Title", { display_order: 10 });
+b.avatar("ScreenRoot/Window/ScoutRevealOverlay/Avatar", {
+  pos: [-330, -270],
+  pivot: [0.5, 0],
+  rect_size: [430, 610],
+  preserve_avatar: 1,
+  raycast: false,
+  enable: false,
+});
+// Apply() requires CostumeManagerComponent; UIBuilder.avatar alone is not enough.
+if (!b.hasComponent("ScreenRoot/Window/ScoutRevealOverlay/Avatar", "MOD.Core.CostumeManagerComponent")) {
+  b.addComponent("ScreenRoot/Window/ScoutRevealOverlay/Avatar", "MOD.Core.CostumeManagerComponent", {
+    "@type": "MOD.Core.CostumeManagerComponent",
+    DefaultEquipUserId: "",
+    UseCustomEquipOnly: true,
+    CustomBodyEquip: "",
+    CustomHairEquip: "",
+    CustomFaceEquip: "",
+    CustomCapEquip: "",
+    CustomCapeEquip: "",
+    CustomCoatEquip: "",
+    CustomLongcoatEquip: "",
+    CustomPantsEquip: "",
+    CustomGloveEquip: "",
+    CustomShoesEquip: "",
+    CustomOneHandedWeaponEquip: "",
+    CustomTwoHandedWeaponEquip: "",
+    CustomSubWeaponEquip: "",
+    CustomFaceAccessoryEquip: "",
+    CustomEyeAccessoryEquip: "",
+    CustomEarAccessoryEquip: "",
+    CustomEarEquip: "",
+    Enable: true,
+  });
+}
+b.setComponentEnabled("ScreenRoot/Window/ScoutRevealOverlay/Avatar", "MOD.Core.UITransformComponent", true);
+b.patch("ScreenRoot/Window/ScoutRevealOverlay/Avatar", { display_order: 20, enable: false });
+text("ScreenRoot/Window/ScoutRevealOverlay/StatsText", "새 대원 정보를 공개합니다.", {
+  pos: [310, 0],
+  rect_size: [650, 570],
+  size: 26,
+  color: "#4B3A28",
+  alignment: 0,
+  best_fit: true,
+  min_size: 22,
+});
+b.patch("ScreenRoot/Window/ScoutRevealOverlay/StatsText", { display_order: 10 });
+button("ScreenRoot/Window/ScoutRevealOverlay/DismissButton", "탐험대에 합류", {
+  pos: [310, -320],
+  rect_size: [430, 88],
+  image_ruid: R.ok,
+  font_size: 26,
+  min_size: 22,
+});
+b.patch("ScreenRoot/Window/ScoutRevealOverlay/DismissButton", { display_order: 30 });
+
 text("ScreenRoot/Window/StatusText", "서버 데이터 확인 중", {
   anchor: "bottom-center",
   pos: [0, 18],

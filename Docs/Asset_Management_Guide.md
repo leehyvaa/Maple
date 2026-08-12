@@ -68,25 +68,27 @@
 
 - `avatarItemRuid`: 순수 32자리 avataritem RUID
 - `avatarSlot`: 실제 avataritem 카테고리에 대응하는 대문자 슬롯
+- `attackMotionProfile`: 무기 행만 필수. 허용값 `ONE_HAND_SLASH` / `ONE_HAND_STAB` / `ONE_HAND_BLUNT` / `TWO_HAND_SLASH` / `TWO_HAND_STAB` / `TWO_HAND_BLUNT` / `BOW` / `MAGIC_ONE_HAND` / `MAGIC_TWO_HAND`. 비무기 행은 빈 문자열
 - `iconImageRuid`: 반드시 `thumbnail://` + `avatarItemRuid`
 
 허용 슬롯은 `BODY`, `CAP`, `CAPE`, `COAT`, `EYE_ACCESSORY`, `FACE_ACCESSORY`, `FACE`, `GLOVE`, `HAIR`, `LONGCOAT`, `ONE_HANDED_WEAPON`, `PANTS`, `SHOES`, `SUB_WEAPON`, `TWO_HANDED_WEAPON`입니다.
 
 `rendererContract`의 의미는 다음과 같습니다.
 
-- `EQUIP_AND_ICON`: 캐릭터 아바타에 실제 장착하고 인벤토리 아이콘으로도 표시합니다.
+- `EQUIP_AND_ICON`: 캐릭터 아바타에 실제 장착하고 인벤토리 아이콘으로도 표시합니다. 무기는 반드시 이 계약입니다.
 - `ICON_ONLY`: 아이콘만 사용합니다. 액세서리 아이콘이 머리나 신발 외형을 덮지 않도록 아바타 합성 단계에서 제외됩니다.
 
 RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 수 있습니다. Maker의 아바타 아이템 정보에서 카테고리를 확인한 후 슬롯을 입력합니다. 한손·양손 무기, 상의+하의·한벌옷은 동시에 표시할 수 없습니다.
 
+무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `attackMotionProfile` → `AvatarAttackActionResolverLogic` → `ActionStateChangedEvent`(바디) 경로로 재생합니다. 무기를 해제하면 appearance/`context` profile은 `UNARMED`로 정규화되어 맨손 공격(`swingO*`)을 재생합니다. `MapleAvatarBodyActionState.Attack` 프리셋이나 역할 기반(`SCOUT→shoot1` 등) fallback을 쓰지 않습니다. `SkillVisualData.coreActionCandidate`는 전용 스킬 연출에만 사용합니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
+
 ### 시작 캐릭터 아바타
 
-`AvatarVisualData.csv`는 시작 캐릭터 및 이전 저장 데이터의 외형 폴백입니다. `templateId`는 `StarterRosterData.csv`의 `scoutTemplateId`와 일치해야 합니다.
+`AvatarVisualData.csv`는 시작 캐릭터 및 이전 저장 데이터의 기본 얼굴·헤어·의상 폴백입니다. `templateId`는 `StarterRosterData.csv`의 `scoutTemplateId`와 일치해야 합니다.
 
 - `bodyRuid`, `hairRuid`, `faceRuid`, `shoesRuid`는 필수입니다.
 - `coatRuid`와 `pantsRuid`를 함께 쓰거나 `longcoatRuid` 하나를 씁니다. 두 방식은 섞지 않습니다.
-- `oneHandWeaponRuid`와 `twoHandWeaponRuid` 중 정확히 하나만 씁니다.
-- `attackCoreAction`은 장착 무기에 맞는 실제 액션 ID입니다. 예: `swingO1`, `swingT1`, `shoot1`.
+- 무기 RUID와 기본 공격 액션 필드는 이 파일에 두지 않습니다. 무기는 `EquipmentVisualData.csv`가 소유합니다.
 
 실제 보유 캐릭터의 랜덤 외형은 저장 스냅샷의 appearance가 우선하고 이 파일은 폴백으로만 사용됩니다.
 

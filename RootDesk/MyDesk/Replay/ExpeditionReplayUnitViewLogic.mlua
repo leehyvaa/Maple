@@ -82,7 +82,10 @@ script ExpeditionReplayUnitViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean UsesPortraitHudHp(table context, string unitId)
-		-- Party slots and rival avatar slots feed the shared PartyStatusHud instead of world HP.
+		-- PartyStatusHud is owned only by MANUAL replay. AUTO intentionally has no portrait-HUD owner.
+		if context == nil or string.upper(context.replayOwner or "") ~= "MANUAL" then
+			return false
+		end
 		local definition = self:GetDefinition(unitId)
 		if definition == nil then
 			return false
@@ -147,5 +150,4 @@ script ExpeditionReplayUnitViewLogic extends Logic
 	end
 
 end
-
 

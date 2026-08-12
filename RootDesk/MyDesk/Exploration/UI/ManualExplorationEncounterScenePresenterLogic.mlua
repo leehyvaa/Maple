@@ -116,8 +116,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyStart[index],
 					layout.actorYBase + (index - 2) * layout.actorYStep)
 				actor.AvatarGUIRendererComponent.FlipX = false
-				facadeView:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
-					walkPlayRate)
+				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
 			end
 		end
 		local appearances = {}
@@ -128,8 +127,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 					layout.actorYBase + (index - 2) * layout.actorYStep)
 				actor.AvatarGUIRendererComponent.FlipX = true
 				appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
-				facadeView:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
-					walkPlayRate)
+				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
 			end
 		end
 		self:SupportPreloadRivalAppearances(facadeView, rivals, appearances, sceneKey)
@@ -202,12 +200,12 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		facadeView.EncounterSceneTimerId = 0
 		for _, actor in ipairs(allies) do
 			if isvalid(actor) then
-				facadeView:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
+				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
 		for _, actor in ipairs(rivals) do
 			if isvalid(actor) then
-				facadeView:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
+				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
 		facadeView.EncounterSceneReady = true

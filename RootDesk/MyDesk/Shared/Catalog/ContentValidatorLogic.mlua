@@ -276,21 +276,7 @@ script ContentValidatorLogic extends Logic
 				or (longcoat == "" and (coat == "" or pants == "")) then
 				return { ok = false, code = "AVATAR_OUTFIT_OCCUPANCY", id = templateId }
 			end
-			local one = avatars:GetCell(row, "oneHandWeaponRuid") or ""
-			local two = avatars:GetCell(row, "twoHandWeaponRuid") or ""
-			-- Both empty = bare-handed base template; weapons come from EquipmentVisualData.
-			if one ~= "" and two ~= "" then
-				return { ok = false, code = "AVATAR_WEAPON_OCCUPANCY", id = templateId }
-			end
-			if one ~= "" and not self:IsPlainRuid(one) then
-				return { ok = false, code = "AVATAR_WEAPON_RUID" }
-			end
-			if two ~= "" and not self:IsPlainRuid(two) then
-				return { ok = false, code = "AVATAR_WEAPON_RUID" }
-			end
-			if avatars:GetCell(row, "attackCoreAction") == nil or avatars:GetCell(row, "attackCoreAction") == "" then
-				return { ok = false, code = "AVATAR_ATTACK_ACTION_EMPTY", id = templateId }
-			end
+			-- Weapons and attack presets come from EquipmentVisualData + MSW Attack, not AvatarVisualData.
 			mappedAvatarIds[templateId] = true
 		end
 		for id, _ in pairs(starterAvatarIds) do
@@ -309,16 +295,29 @@ script ContentValidatorLogic extends Logic
 			EYE_ACCESSORY = true, FACE_ACCESSORY = true, FACE = true, GLOVE = true,
 			HAIR = true, LONGCOAT = true, ONE_HANDED_WEAPON = true, PANTS = true,
 			SHOES = true, SUB_WEAPON = true, TWO_HANDED_WEAPON = true }
+		local allowedAttackProfiles = { ONE_HAND_SLASH = true, ONE_HAND_STAB = true, ONE_HAND_BLUNT = true,
+			TWO_HAND_SLASH = true, TWO_HAND_STAB = true, TWO_HAND_BLUNT = true, BOW = true, MAGIC_ONE_HAND = true, MAGIC_TWO_HAND = true }
+		local weaponRuids = {}
 		for row = 1, equipment:GetRowCount() do
 			local id = equipment:GetCell(row, "templateId")
 			local plain = equipment:GetCell(row, "avatarItemRuid")
 			local avatarSlot = string.upper(equipment:GetCell(row, "avatarSlot") or "")
+			local attackMotionProfile = equipment:GetCell(row, "attackMotionProfile") or ""
 			local icon = equipment:GetCell(row, "iconImageRuid")
 			local rendererContract = equipment:GetCell(row, "rendererContract") or ""
+			local isWeapon = avatarSlot == "ONE_HANDED_WEAPON" or avatarSlot == "TWO_HANDED_WEAPON"
 			if equipmentIds[id] ~= true or not self:IsPlainRuid(plain)
 				or allowedAvatarSlots[avatarSlot] ~= true or icon ~= "thumbnail://" .. plain
 				or (rendererContract ~= "EQUIP_AND_ICON" and rendererContract ~= "ICON_ONLY") then
 				return { ok = false, code = "EQUIPMENT_VISUAL_INVALID", id = id }
+			end
+			if isWeapon then
+				if allowedAttackProfiles[attackMotionProfile] ~= true then return { ok = false, code = "EQUIPMENT_WEAPON_PROFILE_INVALID", id = id } end
+				if rendererContract ~= "EQUIP_AND_ICON" then return { ok = false, code = "EQUIPMENT_WEAPON_RENDERER_CONTRACT_INVALID", id = id } end
+				if weaponRuids[plain] ~= nil then return { ok = false, code = "EQUIPMENT_WEAPON_RUID_DUP", id = id } end
+				weaponRuids[plain] = id
+			elseif attackMotionProfile ~= "" then
+				return { ok = false, code = "EQUIPMENT_NON_WEAPON_PROFILE_PRESENT", id = id }
 			end
 			mappedEquipmentIds[id] = true
 		end

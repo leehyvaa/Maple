@@ -1,0 +1,49 @@
+@Logic
+script AvatarAttackActionResolverLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table GetCandidates(string attackMotionProfile)
+		local profile = attackMotionProfile or ""
+		if profile == "ONE_HAND_SLASH" or profile == "ONE_HAND_BLUNT" then
+			return { "swingO1", "swingO2", "swingO3" }
+		elseif profile == "ONE_HAND_STAB" then
+			return { "stabO1", "stabO2" }
+		elseif profile == "TWO_HAND_SLASH" or profile == "TWO_HAND_BLUNT" then
+			return { "swingT1", "swingT2", "swingT3" }
+		elseif profile == "TWO_HAND_STAB" then
+			return { "stabT1", "stabT2" }
+		elseif profile == "BOW" then
+			return { "shoot1" }
+		elseif profile == "MAGIC_ONE_HAND" or profile == "MAGIC_TWO_HAND" then
+			return { "swingO2", "swingO1", "swingO3" }
+		elseif profile == "UNARMED" then
+			return { "swingO1", "swingO2", "swingO3" }
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Resolve(string attackMotionProfile, integer attackOrdinal)
+		-- Maps an equipment attackMotionProfile to one deterministic sprite action.
+		-- Candidates are owned only here; callers must not duplicate profile tables.
+		local profile = attackMotionProfile or ""
+		local candidates = self:GetCandidates(profile)
+		if candidates == nil then
+			return nil
+		end
+		local ordinal = attackOrdinal
+		if ordinal == nil or ordinal <= 0 then
+			ordinal = 1
+		end
+		local count = #candidates
+		local index = ((ordinal - 1) % count) + 1
+		local action = candidates[index]
+		return {
+			profile = profile,
+			coreAction = action,
+			partsAction = action,
+			playType = SpriteAnimClipPlayType.Onetime
+		}
+	end
+
+end

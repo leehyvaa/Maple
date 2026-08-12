@@ -9,7 +9,7 @@
 | 현재 전투 스킬 효과·투사체·몬스터 애니메이션·클릭음 교체 | `PresentationAssetData.csv` |
 | 성장·탐험 스킬 외형 계약 | `SkillVisualData.csv` |
 | 몬스터 외형 | `MonsterVisualData.csv` |
-| 캐릭터 본체·헤어·얼굴·옷·무기 | `AvatarVisualData.csv` |
+| 캐릭터 본체·헤어·얼굴·옷 | `AvatarVisualData.csv` |
 | 랜덤 생성 아바타 후보 | `AvatarPartPoolData.csv` |
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |
@@ -34,7 +34,34 @@
 
 `node tools/msw/inventory/skill_inventory.cjs --summary`는 등급·종류별 개수와 무결성 문제만 짧게 출력합니다. `--id=skill_power_strike`처럼 안정 `skillId`를 넘기면 정의·표시명·등급·쿨다운·레거시 별칭·아바타 액션·효과/투사체 RUID·실시간 전투 타이밍과 효과 노드 수가 한 JSON에 나옵니다. 인자 없이 실행하면 모든 스킬을 출력합니다. `issues`가 비어 있지 않으면 Definition/Presentation/Visual 중 누락되거나 표시명이 어긋난 것이므로 새 스킬을 출시하지 않습니다.
 
-RUID만 교체할 때는 기존 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`를 유지하고 `ruid`만 바꿉니다. 장비는 RUID의 실제 avataritem 카테고리와 `avatarSlot`이 일치해야 합니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET PRESENTATION_BOUND`, `DE-PH10 CONTENT_OK`, `DE-ARCH PROJECT_READY` 로그를 확인합니다.
+RUID만 교체할 때는 기존 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`를 유지하고 `ruid`만 바꿉니다. 장비 무기는 `EquipmentVisualData.csv`가 유일한 외형 원본입니다. `avatarItemRuid`는 검증된 avataritem이어야 하고, `avatarSlot`은 실제 MSW category(`weapon`→`ONE_HANDED_WEAPON`, `twohandweapon`→`TWO_HANDED_WEAPON`)와 일치해야 하며, `iconImageRuid`는 `thumbnail://` + 같은 RUID입니다. 무기 행에는 허용된 `attackMotionProfile`이 필수이고 비무기 행은 비워야 합니다. UI 아바타 기본 공격은 `AvatarAttackActionResolverLogic`이 이 프로필을 결정적 액션(`swingO*`, `shoot1` 등)으로 해석합니다. `MapleAvatarBodyActionState.Attack` 프리셋이나 역할 기반 fallback을 쓰지 않습니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET PRESENTATION_BOUND`, `DE-PH10 CONTENT_OK`, `DE-ARCH PROJECT_READY` 로그를 확인합니다.
+
+## 무기 attackMotionProfile 승인 표 (수리 계획 §11)
+
+| templateId | gameName | officialResourceName | RUID | category | slot | attackMotionProfile | metadataApproved | visualApproved | testedAction |
+|---|---|---|---|---|---|---|---|---|---|
+| wp_rust_sword | 녹슨 철검 | Broken Sword | 26f4b8cab38042fd9faeeed5ab390814 | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
+| wp_hunter_shortbow | 사냥꾼 단궁 | Beginner Bowman's Bow | 89836b97bcbc4cb4b7e7973c09933534 | twohandweapon | TWO_HANDED_WEAPON | BOW | ✅ | 🟡 | shoot1 |
+| wp_ash_wand | 잿빛 완드 | Metal Wand | 83fb3aa0ec924e01bea17901b5320e26 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_scout_dagger | 길잡이 단검 | Iron Dagger | 11ccce1ca9224050897b2d59fe14a3bf | weapon | ONE_HANDED_WEAPON | ONE_HAND_STAB | ✅ | 🟡 | stabO1 |
+| wp_guard_mace | 보초 철퇴 | Amaranthine Mace | 69a7b34c5cb24096815fe57c839577e0 | weapon | ONE_HANDED_WEAPON | ONE_HAND_BLUNT | ✅ | 🟡 | swingO1 |
+| wp_spark_rod | 전광 막대 | VIP Wand | 1d639e715ef94d688825798897380609 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_frost_spear | 서리창 | Azure Spear | 9c1b15df931049939eed5ba862fb48ac | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_STAB | ✅ | 🟡 | stabT1 |
+| wp_mercenary_greatsword | 용병 대검 | Two-handed Sword | ca497c7d10034021a40d64e880bae4ae | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_SLASH | ✅ | 🟡 | swingT1 |
+| wp_runic_wand | 룬 완드 | Elemental Wand 1 | cacbebafaa7d41e18b6e65dae4e2a39a | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_eagle_longbow | 매눈 장궁 | Battle Bow | 0b85f005a25241189d274e61c5df0cdd | twohandweapon | TWO_HANDED_WEAPON | BOW | ✅ | 🟡 | shoot1 |
+| wp_flame_blade | 화염 장검 | Blazing Sword | b788d232966444309ab2aacbf18ccb4f | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
+| wp_plague_staff | 역병 지팡이 | Skull Staff | 6b1ddc08dd1e49c0ac47cff7b5b3cc85 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_thunder_hammer | 뇌광 망치 | 雷神之錘 | 5c301c88a8144e9a9a43f0b97f854ea7 | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_BLUNT | ✅ | 🟡 | swingT1 |
+| wp_shadow_twinblade | 그림자 쌍검 | Raven's Wing | 43195cca18eb4ed594778f2ff7af205f | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_SLASH | ✅ | 🟡 | swingT1 |
+| wp_guardian_blade | 수호자의 검 | Adventurer's Sword | ffda73c2f0ca4a6ca82434436663a001 | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
+| wp_frost_archon_staff | 서리군주 지팡이 | Ice Flower | d528e056626a417cb48189d6730a5b03 | twohandweapon | TWO_HANDED_WEAPON | MAGIC_TWO_HAND | ✅ | 🟡 | swingO2 |
+| wp_volcanic_greatsword | 화산심장 대검 | Flame Tongue | cb10a77628914be2b25270f649f781d3 | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_SLASH | ✅ | 🟡 | swingT1 |
+| wp_tempest_longbow | 폭풍 장궁 | Override Longbow | 4001ccb061234b92ad15aea65a176a63 | twohandweapon | TWO_HANDED_WEAPON | BOW | ✅ | 🟡 | shoot1 |
+| wp_worldroot_blade | 세계수 검 | 樹靈之劍 | 118c9207af9a4c52a5e601760420d586 | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
+| wp_starfall_focus | 성락 핵 | AbsoLab Shining Rod | b2718453e1fc42279fabe73b74b8938e | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+
+`metadataApproved=✅`는 2026-08-12 공식 검색/상세에서 존재·avataritem·category를 재확인했다는 뜻입니다. `visualApproved=🟡`는 실제 게임 화면의 최종 외형만 사용자 육안 승인을 기다린다는 뜻입니다. 의미가 약했던 역병/뇌광/쌍검/화산/폭풍/세계수 6종은 공식 이름과 category가 더 직접적인 후보로 교체했으며, 썸네일·장착 RUID·slot·profile도 함께 갱신했습니다.
 
 전체 절차는 `Docs/Asset_Management_Guide.md`를 참고합니다.
 

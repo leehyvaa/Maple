@@ -2,21 +2,13 @@
 script ManualExplorationActivityPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void PlayAvatarAction(Entity entity, string coreAction, string partsAction, SpriteAnimClipPlayType playType, number playRate)
-		-- Updates client presentation state for play avatar action.
-		if not isvalid(entity) then
-			return
-		end
-		local body = entity.AvatarGUIRendererComponent:GetBodyEntity()
-		if not isvalid(body) then
-			return
-		end
-		local actionEvent = ActionStateChangedEvent()
-		actionEvent.CoreActionName = coreAction
-		actionEvent.PartsActionName = partsAction
-		actionEvent.PlayRate = playRate
-		actionEvent.PlayType = playType
-		body:SendEvent(actionEvent)
+	method boolean PlayAvatarBodyState(Entity entity, MapleAvatarBodyActionState actionState, boolean needResetAction, number playRate)
+		return _AvatarMotionPresenterLogic:PlayBodyActionState(entity, actionState, needResetAction, playRate)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayAvatarCustomAction(Entity entity, string coreAction, string partsAction, SpriteAnimClipPlayType playType, number playRate)
+		return _AvatarMotionPresenterLogic:PlayCustomAction(entity, coreAction, partsAction, playType, playRate)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -182,7 +174,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local actorY = self:ResolveGatheringActorY(view)
 		for index, actor in ipairs(actors) do
 			actor.UITransformComponent.anchoredPosition = Vector2(positions[index].x, actorY)
-			self:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop, walkRate)
+			self:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkRate)
 		end
 		log("DE-MANUAL GATHER_LAYOUT actorY=" .. tostring(actorY)
 			.. " resourceY=" .. tostring(view.ore1.UITransformComponent.anchoredPosition.y))
@@ -196,7 +188,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 			view.trapNotice.Enable = true
 			view.trapNotice:GetChildByName("Text").TextGUIRendererComponent.Text = frame.trapText
 			view.logText.Text = frame.activityText
-			self:PlayAvatarAction(view.scout, frame.action, frame.action, SpriteAnimClipPlayType.Onetime,
+			self:PlayAvatarCustomAction(view.scout, frame.action, frame.action, SpriteAnimClipPlayType.Onetime,
 				_ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_ACTION_PLAY_RATE"))
 		end
 		local positions = self:BuildGatheringPositions(activity, frame.progress)
@@ -292,181 +284,6 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if dto.button ~= nil then
 			actionButton.Entity.TextGUIRendererComponent.Text = dto.button
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method table StepNeedle(number value, number direction, number delta, number senseBp)
-		-- Updates client presentation state for step needle.
-		local speedMin = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN")
-		local speedMax = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX")
-		local senseDivisor = _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")
-		local unitsPerSecond = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_UNITS_PER_SECOND")
-		local bound = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
-		local speedRate = math.max(speedMin, math.min(speedMax, 1 - senseBp / senseDivisor))
-		value += direction * unitsPerSecond * speedRate * delta
-		if value >= bound then
-			value = bound
-			direction = -1
-		elseif value <= 0 - bound then
-			value = 0 - bound
-			direction = 1
-		end
-		return { value = value, direction = direction, position = Vector2(value, 0) }
-	end
-
-	@ExecSpace("ClientOnly")
-	method integer ScoreNeedle(string kind, number value, table activity)
-		-- Updates client presentation state for score needle.
-		local displayUnits = activity ~= nil and (activity.displayUnits or {}) or {}
-		local scoreMax = math.max(0, math.floor(displayUnits.minigameScoreMax or 0))
-		if kind == "MINING" then
-			local target = _ManualExplorationPresentationCatalogLogic:GetNumber("MINING_TARGET_X")
-			local distance = _ManualExplorationPresentationCatalogLogic:GetNumber("MINING_SCORE_DISTANCE")
-			return math.max(0, math.min(scoreMax, math.floor(scoreMax - math.abs(value - target) / distance)))
-		end
-		if kind == "LOCKPICK" then
-			local target = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCKPICK_TARGET_X")
-			local distance = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCKPICK_SCORE_DISTANCE")
-			return math.max(0, math.min(scoreMax, math.floor(scoreMax - math.abs(value - target) / distance)))
-		end
-		return 0
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SetSpikeCellsRevealed(boolean revealed)
-		-- Updates client presentation state for set spike cells revealed.
-		local spikeRoutePattern = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
-		local safe = {}
-		for _, row in ipairs(spikeRoutePattern) do
-			safe[row.cellIndex] = true
-		end
-		local hidden = _ManualExplorationPresentationCatalogLogic:GetColor("SPIKE_HIDDEN")
-		local safeColor = _ManualExplorationPresentationCatalogLogic:GetColor("SPIKE_SAFE")
-		local danger = _ManualExplorationPresentationCatalogLogic:GetColor("SPIKE_DANGER")
-		if hidden == nil or safeColor == nil or danger == nil then
-			return
-		end
-		local hiddenValue = Color(hidden.r, hidden.g, hidden.b, hidden.a)
-		local safeValue = Color(safeColor.r, safeColor.g, safeColor.b, safeColor.a)
-		local dangerValue = Color(danger.r, danger.g, danger.b, danger.a)
-		local columns = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
-		local rows = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
-		local cellCount = columns * rows
-		local cellPath = "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/Cell"
-		local template = _EntityService:GetEntityByPath(cellPath .. "1")
-		local columnOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_COLUMN_ORIGIN_X")
-		local cellWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_WIDTH")
-		local rowOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_ROW_ORIGIN_Y")
-		local cellHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_HEIGHT")
-		for index = 1, cellCount do
-			local cell = _EntityService:GetEntityByPath(cellPath .. tostring(index))
-			if not isvalid(cell) and isvalid(template) then
-				cell = template:Clone("Cell" .. tostring(index))
-				local column = ((index - 1) % columns) + 1
-				local row = math.floor((index - 1) / columns) + 1
-				cell.UITransformComponent.anchoredPosition = Vector2(
-					0 - columnOrigin + cellWidth / 2 + (column - 1) * cellWidth,
-					rowOrigin - cellHeight / 2 - (row - 1) * cellHeight)
-			end
-			if isvalid(cell) then
-				if not revealed then
-					cell.SpriteGUIRendererComponent.Color = hiddenValue
-				elseif safe[index] then
-					cell.SpriteGUIRendererComponent.Color = safeValue
-				else
-					cell.SpriteGUIRendererComponent.Color = dangerValue
-				end
-			end
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method table ProjectSpikeDrag(Vector2 touchPoint, UITransformComponent panelTransform, integer currentStep)
-		-- Updates client presentation state for project spike drag.
-		local pointer = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
-		local boundX = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_BOUND_X")
-		local boundY = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_BOUND_Y")
-		local columns = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
-		local rows = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
-		local columnOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_COLUMN_ORIGIN_X")
-		local cellWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_WIDTH")
-		local rowOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_ROW_ORIGIN_Y")
-		local cellHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_HEIGHT")
-		local position = Vector2(math.max(0 - boundX, math.min(boundX, pointer.x)),
-			math.max(0 - boundY, math.min(boundY, pointer.y)))
-		local col = math.max(1, math.min(columns, math.floor((position.x + columnOrigin) / cellWidth) + 1))
-		local row = math.max(1, math.min(rows, math.floor((rowOrigin - position.y) / cellHeight) + 1))
-		local cellIndex = (row - 1) * columns + col
-		local routeRows = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
-		local route = {}
-		for _, routeRow in ipairs(routeRows) do
-			table.insert(route, routeRow.cellIndex)
-		end
-		local nextStep = currentStep
-		local textValue = ""
-		if cellIndex == route[currentStep + 1] then
-			nextStep += 1
-			textValue = _PresentationCopyCatalogLogic:Text("ui.manual.127") .. tostring(nextStep) .. " / " .. tostring(#route)
-		elseif cellIndex ~= route[currentStep] then
-			textValue = _PresentationCopyCatalogLogic:Text("ui.manual.128")
-		end
-		return { position = position, step = nextStep, text = textValue, complete = nextStep >= #route }
-	end
-
-	@ExecSpace("ClientOnly")
-	method Vector2 ProjectArrowPlayer(Vector2 touchPoint, UITransformComponent panelTransform)
-		-- Updates client presentation state for project arrow player.
-		local position = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
-		local boundX = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X")
-		local boundY = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y")
-		return Vector2(math.max(0 - boundX, math.min(boundX, position.x)),
-			math.max(0 - boundY, math.min(boundY, position.y)))
-	end
-
-	@ExecSpace("ClientOnly")
-	method Vector2 ArrowInitialPosition(integer index)
-		-- Updates client presentation state for arrow initial position.
-		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
-		return row ~= nil and Vector2(row.initialX, row.initialY) or Vector2(0, 0)
-	end
-
-	@ExecSpace("ClientOnly")
-	method table BuildArrowRound(table activity)
-		-- Builds one immutable arrow-round tuning snapshot for a running timer.
-		local senseBp = activity ~= nil and (activity.senseModifierBp or 0) or 0
-		local speedMin = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN")
-		local speedMax = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX")
-		local senseDivisor = _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")
-		return { speedRate = math.max(speedMin, math.min(speedMax, 1 - senseBp / senseDivisor)),
-			arrowCount = _ManualExplorationPresentationCatalogLogic:GetPatternCount("ARROW"),
-			duration = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_DURATION_SECONDS"),
-			hitPenalty = _ManualExplorationPresentationCatalogLogic:GetInteger("ARROW_HIT_PENALTY") }
-	end
-
-	@ExecSpace("ClientOnly")
-	method table StepArrow(integer index, Vector2 current, number elapsed, number speedRate, number delta, Vector2 playerPosition)
-		-- Updates client presentation state for step arrow.
-		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
-		if row == nil then
-			return { position = current, hit = false }
-		end
-		local wrapMin = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_WRAP_MIN_X")
-		local respawnX = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X")
-		local baseY = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_BASE_Y")
-		local laneModulus = _ManualExplorationPresentationCatalogLogic:GetInteger("ARROW_LANE_MODULUS")
-		local phaseRate = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_FRAMES_PER_SECOND")
-		local hitWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_WIDTH")
-		local hitHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_HEIGHT")
-		local position = Vector2(current.x - row.speedPerSecond * speedRate * delta, current.y)
-		if position.x < wrapMin then
-			position = Vector2(respawnX, baseY + ((row.respawnPhase + math.floor(elapsed * phaseRate)) % laneModulus))
-		end
-		local hit = math.abs(position.x - playerPosition.x) < hitWidth
-			and math.abs(position.y - playerPosition.y) < hitHeight
-		if hit then
-			position = Vector2(respawnX, position.y)
-		end
-		return { position = position, hit = hit }
 	end
 
 	@ExecSpace("ClientOnly")

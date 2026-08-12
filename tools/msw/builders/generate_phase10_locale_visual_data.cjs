@@ -34,8 +34,8 @@ const HEADERS = Object.freeze({
   LocaleData: ["Key", "Source", "Note", "ko", "en"],
   SkillVisualData: ["skillId", "legacyAlias", "stateKey", "bodyActionStateName", "coreActionCandidate", "effectRuid", "projectileRuid", "rendererContract"],
   MonsterVisualData: ["monsterId", "standRuid", "moveRuid", "hitRuid", "dieRuid", "authoredFacing", "rendererContract", "localeKey"],
-  AvatarVisualData: ["templateId", "bodyRuid", "hairRuid", "faceRuid", "coatRuid", "pantsRuid", "longcoatRuid", "shoesRuid", "oneHandWeaponRuid", "twoHandWeaponRuid", "attackCoreAction"],
-  EquipmentVisualData: ["templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract"],
+  AvatarVisualData: ["templateId", "bodyRuid", "hairRuid", "faceRuid", "coatRuid", "pantsRuid", "longcoatRuid", "shoesRuid"],
+  EquipmentVisualData: ["templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "attackMotionProfile", "iconImageRuid", "rendererContract"],
   StarterRosterData: ["sortOrder", "characterId", "templateId", "scoutTemplateId", "uniqueSkillId", "roleTag", "attackType", "scoutPolicyTagsCsv", "squadId", "isActive"],
   BalanceTargetData: ["metricId", "minValue", "maxValue", "unit", "adjustmentPriority", "hardGate"],
 });
@@ -52,6 +52,12 @@ const OUTPUT_NAMES = [
 const ALLOWED_AVATAR_SLOTS = new Set([
   "BODY", "CAP", "CAPE", "COAT", "EYE_ACCESSORY", "FACE_ACCESSORY", "FACE", "GLOVE",
   "HAIR", "LONGCOAT", "ONE_HANDED_WEAPON", "PANTS", "SHOES", "SUB_WEAPON", "TWO_HANDED_WEAPON",
+]);
+
+const ALLOWED_ATTACK_MOTION_PROFILES = new Set([
+  "ONE_HAND_SLASH", "ONE_HAND_STAB", "ONE_HAND_BLUNT",
+  "TWO_HAND_SLASH", "TWO_HAND_STAB", "TWO_HAND_BLUNT",
+  "BOW", "MAGIC_ONE_HAND", "MAGIC_TWO_HAND",
 ]);
 
 function loadTable(name) {
@@ -131,11 +137,9 @@ function validateAvatarRows(rows, starterRows) {
     const longcoat = row.longcoatRuid !== "";
     invariant(longcoat ? row.coatRuid === "" && row.pantsRuid === "" : row.coatRuid !== "" && row.pantsRuid !== "",
       `AvatarVisualData ${row.templateId}: outfit occupancy is invalid`);
-    const weaponCount = Number(row.oneHandWeaponRuid !== "") + Number(row.twoHandWeaponRuid !== "");
-    invariant(weaponCount === 1, `AvatarVisualData ${row.templateId}: exactly one fallback weapon is required`);
-    if (row.oneHandWeaponRuid !== "") assertPlainRuid(row.oneHandWeaponRuid, `${row.templateId}.oneHandWeaponRuid`);
-    if (row.twoHandWeaponRuid !== "") assertPlainRuid(row.twoHandWeaponRuid, `${row.templateId}.twoHandWeaponRuid`);
-    invariant(row.attackCoreAction !== "", `AvatarVisualData ${row.templateId}: attackCoreAction is required`);
+    invariant(row.oneHandWeaponRuid === undefined && row.twoHandWeaponRuid === undefined
+      && row.attackCoreAction === undefined,
+      `AvatarVisualData ${row.templateId}: legacy weapon/attack columns must stay removed`);
   }
   for (const starter of starterRows) {
     invariant(avatars.has(starter.scoutTemplateId),
@@ -236,6 +240,7 @@ function buildCanonicalPhase10Plan() {
   validateAvatarRows(tables.AvatarVisualData.rows, tables.StarterRosterData.rows);
 
   const equipmentVisualById = indexBy(tables.EquipmentVisualData.rows, "templateId", "EquipmentVisualData");
+  const weaponRuids = new Set();
   const equipmentVisualRows = equipment.map((definition) => {
     const row = equipmentVisualById.get(definition.templateId);
     invariant(row, `EquipmentVisualData: missing ${definition.templateId}`);
@@ -248,6 +253,22 @@ function buildCanonicalPhase10Plan() {
       `EquipmentVisualData ${definition.templateId}: iconImageRuid must thumbnail the avatar item`);
     invariant(row.rendererContract === "EQUIP_AND_ICON" || row.rendererContract === "ICON_ONLY",
       `EquipmentVisualData ${definition.templateId}: invalid rendererContract ${row.rendererContract}`);
+    const isWeapon = row.avatarSlot === "ONE_HANDED_WEAPON" || row.avatarSlot === "TWO_HANDED_WEAPON";
+    const profile = row.attackMotionProfile || "";
+    if (isWeapon) {
+      invariant(profile !== "",
+        `EquipmentVisualData ${definition.templateId}: weapon attackMotionProfile required`);
+      invariant(ALLOWED_ATTACK_MOTION_PROFILES.has(profile),
+        `EquipmentVisualData ${definition.templateId}: invalid attackMotionProfile ${profile}`);
+      invariant(row.rendererContract === "EQUIP_AND_ICON",
+        `EquipmentVisualData ${definition.templateId}: weapons require EQUIP_AND_ICON`);
+      invariant(!weaponRuids.has(row.avatarItemRuid),
+        `EquipmentVisualData ${definition.templateId}: unintended weapon avatarItemRuid duplicate`);
+      weaponRuids.add(row.avatarItemRuid);
+    } else {
+      invariant(profile === "",
+        `EquipmentVisualData ${definition.templateId}: non-weapon attackMotionProfile must be empty`);
+    }
     return row;
   });
   assertExactCoverage(equipment, "templateId", tables.EquipmentVisualData.rows, "templateId", "EquipmentVisualData");

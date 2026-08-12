@@ -15,9 +15,9 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			facadeView.LockPanel, facadeView.SpikePanel, facadeView.ArrowPanel, facadeView.MiniGameActionButton,
 			facadeView.MiniGameTitle, facadeView.MiniGameInstruction, facadeView.MiniGameScore)
 		local actionRate = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_ACTION_PLAY_RATE")
-		facadeView:PlayAvatarAction(facadeView.GatherGuardian, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
-		facadeView:PlayAvatarAction(facadeView.GatherScout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
-		facadeView:PlayAvatarAction(facadeView.GatherMage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, actionRate)
+		facadeView:PlayAvatarCustomAction(facadeView.GatherGuardian, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
+		facadeView:PlayAvatarCustomAction(facadeView.GatherScout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
+		facadeView:PlayAvatarCustomAction(facadeView.GatherMage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, actionRate)
 		if miniGameKind == "MINING" then
 			self:StartNeedleTimer(facade, facadeView.MiningNeedle)
 		elseif miniGameKind == "LOCKPICK" then
@@ -61,7 +61,7 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 				return
 			end
 			local now = _UtilLogic.ElapsedSeconds
-			local frame = _ManualExplorationActivityPresenterLogic:StepNeedle(facadeView.MiniGameValue,
+			local frame = _ManualExplorationMiniGameMotionLogic:StepNeedle(facadeView.MiniGameValue,
 				facadeView.MiniGameDirection, now - previous, senseBp)
 			previous = now
 			facadeView.MiniGameValue = frame.value
@@ -76,13 +76,13 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		if facadeView.MiniGameKind ~= "MINING" and facadeView.MiniGameKind ~= "LOCKPICK" then
 			return
 		end
-		self:CompleteMiniGame(facade, _ManualExplorationActivityPresenterLogic:ScoreNeedle(facadeView.MiniGameKind,
+		self:CompleteMiniGame(facade, _ManualExplorationMiniGameMotionLogic:ScoreNeedle(facadeView.MiniGameKind,
 			facadeView.MiniGameValue, facadeView.ActiveActivity))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetSpikeCellsRevealed(boolean revealed)
-		_ManualExplorationActivityPresenterLogic:SetSpikeCellsRevealed(revealed)
+		_ManualExplorationMiniGameMotionLogic:SetSpikeCellsRevealed(revealed)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -105,7 +105,7 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			facadeView.MiniGameDragLogged = true
 			log("DE-MINIGAME DRAG_START kind=SPIKE_PATH touchId=" .. tostring(event.TouchId))
 		end
-		local projection = _ManualExplorationActivityPresenterLogic:ProjectSpikeDrag(event.TouchPoint,
+		local projection = _ManualExplorationMiniGameMotionLogic:ProjectSpikeDrag(event.TouchPoint,
 			facadeView.SpikePanel.UITransformComponent, facadeView.SpikePathStep)
 		facadeView.SpikeCursor.UITransformComponent.anchoredPosition = projection.position
 		facadeView.SpikePathStep = projection.step
@@ -161,7 +161,7 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 	method void MoveArrowPlayer(any facade, Vector2 touchPoint)
 		local facadeView = facade
 		facadeView.ArrowPlayer.UITransformComponent.anchoredPosition =
-			_ManualExplorationActivityPresenterLogic:ProjectArrowPlayer(touchPoint, facadeView.ArrowPanel.UITransformComponent)
+			_ManualExplorationMiniGameMotionLogic:ProjectArrowPlayer(touchPoint, facadeView.ArrowPanel.UITransformComponent)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -175,12 +175,12 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StartArrowTimer(any facade)
 		local facadeView = facade
-		local round = _ManualExplorationActivityPresenterLogic:BuildArrowRound(facadeView.ActiveActivity)
+		local round = _ManualExplorationMiniGameMotionLogic:BuildArrowRound(facadeView.ActiveActivity)
 		local previous = _UtilLogic.ElapsedSeconds
 		facadeView.MiniGameElapsed = 0
 		for index = 1, round.arrowCount do
 			local arrow = facadeView:GetArrowEntity(index)
-			arrow.UITransformComponent.anchoredPosition = _ManualExplorationActivityPresenterLogic:ArrowInitialPosition(index)
+			arrow.UITransformComponent.anchoredPosition = _ManualExplorationMiniGameMotionLogic:ArrowInitialPosition(index)
 		end
 		facadeView.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
 			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.MiniGameKind == "" then
@@ -195,7 +195,7 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			local playerPosition = facadeView.ArrowPlayer.UITransformComponent.anchoredPosition
 			for index = 1, round.arrowCount do
 				local arrow = facadeView:GetArrowEntity(index)
-				local frame = _ManualExplorationActivityPresenterLogic:StepArrow(index,
+				local frame = _ManualExplorationMiniGameMotionLogic:StepArrow(index,
 					arrow.UITransformComponent.anchoredPosition, facadeView.MiniGameElapsed, round.speedRate, delta,
 					playerPosition)
 				if frame.hit then
