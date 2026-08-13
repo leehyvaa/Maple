@@ -16,8 +16,6 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent CloseButton = "97e9b86a-f5bf-4483-b2bf-35f37528447c"
 
-	property ButtonComponent BackButton = "bb74b1e2-ccb6-4812-93d1-da548476ebb6"
-
 	property ButtonComponent ManagementButton = "7233cd8c-8928-4d53-88ed-8b015f0253c1"
 
 	property ButtonComponent ManualButton = "d203b603-5f38-43c3-aba6-43012a5e4022"
@@ -237,16 +235,13 @@ script HeadquartersUILogic extends Logic
 		if isvalid(self.LoadingSpinnerEntity) then
 			self.LoadingSpinnerEntity.Enable = state == "LOADING"
 		end
-		self.BackButton.Entity.Enable = screenId ~= "HOME"
-		if isvalid(self.BackButton) and isvalid(self.BackButton.Entity) then
-			self.BackButton.Entity.TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.settings.005")
-		end
+		self.CloseButton.Entity.Enable = screenId ~= "HOME"
+		self:LayoutSettingsChrome(screenId)
 		self.PrimaryButton.Entity.Enable = false
 		if screenId == "SETTINGS" then
 			self:RefreshSettingsScreen()
 		end
-		log("DE-UI NAV screen=" .. screenId .. " back=" .. tostring(self.BackButton.Entity.Enable) .. " primary=false")
+		log("DE-UI NAV screen=" .. screenId .. " close=" .. tostring(self.CloseButton.Entity.Enable) .. " primary=false")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -302,6 +297,33 @@ script HeadquartersUILogic extends Logic
 				_ClientDisplaySettingsLogic:ShouldLogHotPath())
 		end
 		self.IsRefreshingSettingsControls = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LayoutSettingsChrome(string screenId)
+		-- Parks 설정 in the 돌아가기 corner on HOME; shifts it left when 돌아가기 is visible.
+		if not isvalid(self.SettingsButton) then
+			return
+		end
+		local transform = self.SettingsButton.Entity.UITransformComponent
+		local stateTransform = isvalid(self.StateText) and self.StateText.Entity.UITransformComponent or nil
+		if screenId == "HOME" then
+			transform.anchoredPosition = Vector2(-146, -52)
+			transform.RectSize = Vector2(260, 88)
+			if stateTransform ~= nil then
+				stateTransform.anchoredPosition = Vector2(-492, -48)
+			end
+		else
+			transform.anchoredPosition = Vector2(-372, -52)
+			transform.RectSize = Vector2(160, 88)
+			if stateTransform ~= nil then
+				stateTransform.anchoredPosition = Vector2(-468, -48)
+			end
+		end
+		log("DE-UI SETTINGS_CHROME screen=" .. screenId
+			.. " pos=" .. tostring(transform.anchoredPosition.x) .. "," .. tostring(transform.anchoredPosition.y)
+			.. " size=" .. tostring(transform.RectSize.x) .. "x" .. tostring(transform.RectSize.y)
+			.. " close=" .. tostring(self.CloseButton.Entity.Enable))
 	end
 
 	@ExecSpace("ClientOnly")

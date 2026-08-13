@@ -13,17 +13,6 @@ script GrowthChoiceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnsureFragmentBalances(table characterIn)
-		local character = characterIn
-		-- Ensures the fragment balances contract is loaded and valid before use.
-		character.skillFragmentBalances = character.skillFragmentBalances or { low = 0, mid = 0, high = 0 }
-		character.skillFragmentBalances.low = character.skillFragmentBalances.low or 0
-		character.skillFragmentBalances.mid = character.skillFragmentBalances.mid or 0
-		character.skillFragmentBalances.high = character.skillFragmentBalances.high or 0
-		return character.skillFragmentBalances
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean IsOfferedCandidate(table result, string selectedSkillId)
 		-- Returns whether the current state satisfies the offered candidate condition.
 		if result == nil or selectedSkillId == nil or selectedSkillId == "" then
@@ -119,8 +108,8 @@ script GrowthChoiceLogic extends Logic
 			acquiredOfferId = offerId
 		}
 		-- Appendix 12: replacing the old skill does not grant fragments, and the unselected
-		-- candidate never becomes fragments. Fragments are awarded only by RejectSkillChoice.
-		self:EnsureFragmentBalances(character)
+		-- candidate never becomes fragments. Fragments are awarded only by RejectSkillChoice
+		-- into shared inventory, not onto the character.
 		offer.result.selectedSkillId = selectedSkillId
 		offer.result.replacedSkillId = replacedSkillId
 		offer.result.fragmentedSkillId = ""
@@ -164,9 +153,10 @@ script GrowthChoiceLogic extends Logic
 		if amount < 1 then
 			return { ok = false, code = "SKILL_FRAGMENT_GRADE_INVALID" }
 		end
-		local balances = self:EnsureFragmentBalances(character)
-		balances[bucket] += amount
-		character.skillFragments = (balances.low or 0) + (balances.mid or 0) + (balances.high or 0)
+		local fragmentId = economyRule.fragmentId or ""
+		if fragmentId == "" then
+			return { ok = false, code = "SKILL_FRAGMENT_GRADE_INVALID" }
+		end
 		offer.result.selectedSkillId = ""
 		offer.result.replacedSkillId = ""
 		offer.result.fragmentedSkillId = rejectedSkillId
@@ -178,9 +168,10 @@ script GrowthChoiceLogic extends Logic
 			code = "OK",
 			duplicate = false,
 			offer = offer,
+			fragmentId = fragmentId,
 			fragmentGrade = string.upper(bucket),
 			fragmentAmount = amount,
-			skillFragments = character.skillFragments }
+			skillFragments = character.skillFragments or 0 }
 	end
 
 end

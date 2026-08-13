@@ -1,6 +1,6 @@
 const fs = require("fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
-const { R } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 
 const UI_PATH = "ui/MailboxUI.ui";
 const b = fs.existsSync(UI_PATH) ? UIBuilder.read(UI_PATH) : new UIBuilder("MailboxUI");
@@ -29,10 +29,7 @@ function button(path, key, options = {}) {
 }
 
 function closeButton(path) {
-  button(path, "", { anchor: "top-right", pos: [-58, -54], rect_size: [88, 88], image_ruid: R.close, alpha: 0 });
-  b.sprite(`${path}/Icon`, { rect_size: [48, 48], image_ruid: R.close, color: "#FFFFFF", alpha: 1, raycast: false });
-  b.patch(path, { display_order: 1000 });
-  b.patch(`${path}/Icon`, { display_order: 1001 });
+  applyCloseChrome(b, path);
 }
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
@@ -60,8 +57,8 @@ button("ScreenRoot/SafeArea/Window/DetailPanel/AttachmentItemTemplate", "ui.p2.m
 button("ScreenRoot/SafeArea/Window/DetailPanel/ReadButton", "ui.p2.mail.read", { anchor: "bottom-center", pos: [-150, 40], rect_size: [260, 88], image_ruid: R.ok });
 button("ScreenRoot/SafeArea/Window/DetailPanel/ClaimButton", "ui.p2.mail.claim", { anchor: "bottom-center", pos: [150, 40], rect_size: [260, 88], image_ruid: R.ok });
 
-button("ScreenRoot/SafeArea/Window/RefreshButton", "ui.p2.common.refresh", { anchor: "top-right", pivot: [1, 1], pos: [-235, -25], rect_size: [200, 88] });
-button("ScreenRoot/SafeArea/Window/ClaimAllButton", "ui.p2.mail.claim_all", { anchor: "top-right", pivot: [1, 1], pos: [-450, -25], rect_size: [200, 88], image_ruid: R.ok });
+button("ScreenRoot/SafeArea/Window/RefreshButton", "ui.p2.common.refresh", { anchor: "top-right", pivot: [1, 1], pos: [-292, -25], rect_size: [200, 88] });
+button("ScreenRoot/SafeArea/Window/ClaimAllButton", "ui.p2.mail.claim_all", { anchor: "top-right", pivot: [1, 1], pos: [-507, -25], rect_size: [200, 88], image_ruid: R.ok });
 text("ScreenRoot/SafeArea/Window/StatusText", "ui.p2.mail.loading", { anchor: "bottom-center", pos: [0, 14], rect_size: [980, 44], size: 24, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2 });
 
 const props = {

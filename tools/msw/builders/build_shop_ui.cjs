@@ -1,6 +1,6 @@
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 
 const b = UIBuilder.read("ui/ShopUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", { DefaultShow: true, GroupOrder: 15, GroupType: 1 });
@@ -68,17 +68,9 @@ text("ScreenRoot/Window/BalanceText", "캐시 0 · 성장 재화 0", {
   color: C.gold, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0.5, 1],
 });
 button("ScreenRoot/Window/RefreshButton", "새로고침", {
-  anchor: "top-right", pos: [-190, -16], rect_size: [210, 88], font_size: 24,
+  anchor: "top-right", pos: [-397, -52], rect_size: [210, 88], font_size: 24,
 });
-button("ScreenRoot/Window/CloseButton", "", {
-  anchor: "top-right", pos: [-64, -16], rect_size: [88, 88], image_ruid: R.button,
-  bg_color: { r: 1, g: 1, b: 1, a: 0 }, color: C.cream,
-});
-b.patchComponent("ScreenRoot/Window/CloseButton", "MOD.Core.SpriteGUIRendererComponent", { Color: { r: 1, g: 1, b: 1, a: 0 } });
-b.patchComponent("ScreenRoot/Window/CloseButton", "MOD.Core.ButtonComponent", { Transition: 0 });
-b.patch("ScreenRoot/Window/CloseButton", { display_order: 1000 });
-b.sprite("ScreenRoot/Window/CloseButton/Icon", { rect_size: [46, 46], image_ruid: R.close, color: C.white, alpha: 1, raycast: false });
-b.patch("ScreenRoot/Window/CloseButton/Icon", { display_order: 1001 });
+applyCloseChrome(b, "ScreenRoot/Window/CloseButton");
 
 panel("ScreenRoot/Window/TopBar", { anchor: "top-center", pos: [0, -128], rect_size: [1580, 96], image_ruid: R.menu, pivot: [0.5, 1] });
 button("ScreenRoot/Window/TopBar/CashTabButton", "✓ 캐시샵", { pos: [-500, 0], rect_size: [280, 88], image_ruid: R.ok, color: C.ink });

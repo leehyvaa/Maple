@@ -48,6 +48,51 @@ script SkillProjectionDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean FoldLegacyCharacterFragmentBalances(table characterData, table inventoryData)
+		-- Moves leftover per-character fragment pools into shared inventory. GDD appendix 02
+		-- stores skill fragments on Inventory, not on Characters.
+		if characterData == nil or inventoryData == nil or inventoryData.stackables == nil then
+			return false
+		end
+		if not _SkillEconomyCatalogLogic:EnsureLoaded() then
+			return false
+		end
+		local keyToFragmentId = {}
+		for _, grade in ipairs({ "LOW", "MID", "HIGH", "TOP" }) do
+			local rule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(grade)
+			if rule ~= nil and (rule.characterBalanceKey or "") ~= ""
+					and (rule.fragmentId or "") ~= ""
+					and keyToFragmentId[rule.characterBalanceKey] == nil then
+				keyToFragmentId[rule.characterBalanceKey] = rule.fragmentId
+			end
+		end
+		local changed = false
+		local moved = 0
+		for _, character in ipairs(characterData.characters or {}) do
+			local balances = character.skillFragmentBalances
+			if type(balances) == "table" then
+				for key, fragmentId in pairs(keyToFragmentId) do
+					local amount = math.floor(balances[key] or 0)
+					if amount > 0 then
+						inventoryData.stackables[fragmentId] = (inventoryData.stackables[fragmentId] or 0) + amount
+						moved += amount
+					end
+				end
+				character.skillFragmentBalances = nil
+				character.skillFragments = 0
+				changed = true
+			elseif (character.skillFragments or 0) ~= 0 then
+				character.skillFragments = 0
+				changed = true
+			end
+		end
+		if changed then
+			log("DE-GDD12 FRAGMENT_FOLD_TO_INVENTORY moved=" .. tostring(moved))
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildClientRuleSnapshot()
 		-- Projects only client-safe rules and excludes server-only dataset handles.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()

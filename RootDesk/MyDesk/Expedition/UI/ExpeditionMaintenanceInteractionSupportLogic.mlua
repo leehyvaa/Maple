@@ -277,8 +277,46 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		self.GrowthItemGridView.TotalCount = #(dto.slots or {})
 		self.GrowthFullRefreshCount += 1
 		self.GrowthItemGridView:Refresh(true, true)
+		local cell = self.GrowthItemGridView.CellSize
+		local spacing = self.GrowthItemGridView.Spacing
 		log("DE-MAINT GROWTH_ITEM_GRID_READY total=" .. tostring(self.GrowthItemGridView.TotalCount)
-			.. " virtualized=true fullRefresh=" .. tostring(self.GrowthFullRefreshCount))
+			.. " virtualized=true fullRefresh=" .. tostring(self.GrowthFullRefreshCount)
+			.. " fixedType=" .. tostring(self.GrowthItemGridView.FixedType)
+			.. " fixedCount=" .. tostring(self.GrowthItemGridView.FixedCount)
+			.. " cell=" .. tostring(cell.x) .. "x" .. tostring(cell.y)
+			.. " spacing=" .. tostring(spacing.x) .. "x" .. tostring(spacing.y))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportGrowthSlotLayoutEquals(table previousSlots, table nextSlots)
+		-- True when the visible inventory identity is unchanged, so GridView must not rebuild.
+		if previousSlots == nil or nextSlots == nil or #previousSlots ~= #nextSlots then
+			return false
+		end
+		for index, slot in ipairs(nextSlots) do
+			local previous = previousSlots[index]
+			if previous == nil or (previous.itemId or "") ~= (slot.itemId or "")
+					or (previous.kind or "") ~= (slot.kind or "") then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyVisibleGrowthTiles(ExpeditionMaintenanceUILogic view, table dto)
+		-- Rewrites count/icon/selection on already-visible tiles without GridView.Refresh.
+		if view == nil or dto == nil or self.GrowthVisibleByIndex == nil then
+			return
+		end
+		local slots = dto.slots or {}
+		local selectedIndex = view.SelectedGrowthSlotIndex
+		for slotIndex, entity in pairs(self.GrowthVisibleByIndex) do
+			if isvalid(entity) then
+				_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
+					entity, slots[slotIndex], slotIndex == selectedIndex)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -410,6 +448,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	method void SupportDisconnectMaintenanceCoreHandlers(ExpeditionMaintenanceUILogic view)
 		view.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.open)
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
+		if view.Handlers.characterRecord ~= nil and isvalid(view.CharacterRecordButton) then
+			view.CharacterRecordButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.characterRecord)
+		end
 		view.CharacterTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.charTab)
 		view.EquipmentTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipTab)
 		view.GrowthTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthTab)
@@ -473,18 +514,6 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportDisconnectMaintenanceGrowthHandlers(ExpeditionMaintenanceUILogic view)
-		if isvalid(view.SkillStoneButton) and view.Handlers.skillStone ~= nil then
-			view.SkillStoneButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.skillStone)
-		end
-		if isvalid(view.FragmentExchangeButton) and view.Handlers.fragmentExchange ~= nil then
-			view.FragmentExchangeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.fragmentExchange)
-		end
-		if isvalid(view.EngravingButton) and view.Handlers.engraving ~= nil then
-			view.EngravingButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.engraving)
-		end
-		if isvalid(view.AwakeningButton) and view.Handlers.awakening ~= nil then
-			view.AwakeningButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.awakening)
-		end
 		if isvalid(view.UseActionButton) and view.Handlers.useAction ~= nil then
 			view.UseActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.useAction)
 		end
@@ -531,6 +560,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			end
 			_ExpeditionMaintenancePresenterLogic:ApplyMain(dto, {
 				characterNameText = view.CharacterNameText, characterStatsText = view.CharacterStatsText,
+				characterPromotionText = view.CharacterPromotionText,
 				characterStatusText = view.CharacterStatusText, equipmentText = view.EquipmentText,
 				equipmentTitleText = view.EquipmentTitleText, itemInfoText = view.ItemInfoText,
 				weaponButton = view.WeaponItemButton,

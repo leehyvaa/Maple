@@ -5,7 +5,7 @@ script TransferMarketUILogic extends Logic
 
 	property ButtonComponent CloseButton = "60ad9926-7823-46ee-963b-60c725bba0f5"
 
-	property ButtonComponent RefreshButton = "69a570f8-df97-4c18-8a42-418c4e3a5a3f"
+	property ButtonComponent RefreshButton = "b0e665ce-c5db-42a7-ae25-8e58e395e6e6"
 
 	property ButtonComponent PreviousButton = "4e454a4e-72a8-4d01-92a2-b383720c8d1c"
 
@@ -39,13 +39,11 @@ script TransferMarketUILogic extends Logic
 
 	property ButtonComponent ListingRow8 = "5a144c03-fae5-42c7-ae5f-ad0c1f8a4a68"
 
-	property ButtonComponent BidMinusButton = "36e5d32f-abcc-43c3-8113-f8e9a56aa1e4"
-
-	property ButtonComponent BidPlusButton = "6c060cdc-b47f-46e6-9cd2-71d6f503279f"
-
 	property ButtonComponent BidButton = "9948a89e-8d7f-44d5-a6cd-75d32dc8e631"
 
-	property TextGUIRendererComponent BalanceText = "376a6e00-ce84-48ac-8c43-104ce3b8f309"
+	property TextGUIRendererInputComponent BidAmountInput = "720c33e9-b894-4b83-a6ab-7eced88048a8"
+
+	property TextGUIRendererComponent BalanceText = "96770038-77d8-4eb4-8ddc-2be749167d8e"
 
 	property TextGUIRendererComponent PageText = "a5395811-f177-4075-aabf-c915e50a8d55"
 
@@ -157,14 +155,16 @@ script TransferMarketUILogic extends Logic
 			-- Moves the market list by the captured page offset.
 			self:ChangePage(1)
 		end)
-		self.Handlers.minus = self.BidMinusButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Adjusts the bid by the captured step.
-			self:ChangeBid(-1)
-		end)
-		self.Handlers.plus = self.BidPlusButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Adjusts the bid by the captured step.
-			self:ChangeBid(1)
-		end)
+		if isvalid(self.BidAmountInput) then
+			self.Handlers.bidInput = self.BidAmountInput.Entity:ConnectEvent(TextInputEndEditEvent, function(event)
+				-- Commits the typed bid when the field loses focus.
+				self:ApplyBidInput(event.text, true)
+			end)
+			self.Handlers.bidInputChange = self.BidAmountInput.Entity:ConnectEvent(TextInputValueChangeEvent, function(event)
+				-- Tracks the typed bid while the player is still editing.
+				self:ApplyBidInput(event.text, false)
+			end)
+		end
 		self.Handlers.bid = self.BidButton.Entity:ConnectEvent(ButtonClickEvent, self.PlaceBid)
 		self.Handlers.rows = {}
 		for slot, button in ipairs(self:GetRowButtons()) do
@@ -221,6 +221,10 @@ script TransferMarketUILogic extends Logic
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.market.010")
 			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.011")
 			self.BidButton.Entity.Enable = false
+			if isvalid(self.BidAmountInput) then
+				self.BidAmountInput.Text = ""
+				self.BidAmountInput.Entity.Enable = false
+			end
 			return
 		end
 		local c = listing.character
@@ -259,10 +263,13 @@ script TransferMarketUILogic extends Logic
 			.. _PresentationCopyCatalogLogic:Text("ui.market.021") .. self:FormatRemaining(listing.remainingMs)
 			.. (listing.myHighestBid and _PresentationCopyCatalogLogic:Text("ui.market.022") or "")
 		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.023")
-			.. tostring(self.BidAmount)
 			.. _PresentationCopyCatalogLogic:Text("ui.market.024")
 			.. tostring(listing.minimumBid)
 		self.BidButton.Entity.Enable = true
+		if isvalid(self.BidAmountInput) then
+			self.BidAmountInput.Entity.Enable = true
+			self.BidAmountInput.Text = tostring(self.BidAmount)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -274,6 +281,7 @@ script TransferMarketUILogic extends Logic
 		end
 		self.SelectedIndex = index
 		self.BidAmount = self.Listings[index].minimumBid
+		log("DE-MARKET SELECT_ROW index=" .. tostring(index) .. " minBid=" .. tostring(self.BidAmount))
 		self:RenderDetail()
 	end
 
@@ -287,21 +295,32 @@ script TransferMarketUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ChangeBid(integer direction)
-		-- Updates client presentation state for change bid.
+	method void ApplyBidInput(string text, boolean commit)
+		-- Parses a typed bid. On commit, clamps to the listing minimum and rewrites the field.
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		if listing == nil then
 			return
 		end
-		local minimum = listing.bidIncrementMinimum or 0
-		local basisPoints = listing.bidIncrementBasisPoints or 0
-		if minimum <= 0 or basisPoints <= 0 then
+		local parsed = tonumber(text)
+		if parsed == nil then
+			if commit then
+				self.BidAmount = listing.minimumBid
+				if isvalid(self.BidAmountInput) then
+					self.BidAmountInput.Text = tostring(self.BidAmount)
+				end
+				log("DE-MARKET BID_INPUT invalid amount=" .. tostring(self.BidAmount))
+			end
 			return
 		end
-		local step = math.max(minimum,
-			_FixedPointMathLogic:MultiplyBasisPointsFloor(math.max(1, self.BidAmount), basisPoints))
-		self.BidAmount = math.max(listing.minimumBid, self.BidAmount + direction * step)
-		self:RenderDetail()
+		local amount = math.floor(parsed)
+		if commit then
+			amount = math.max(listing.minimumBid, amount)
+			if isvalid(self.BidAmountInput) then
+				self.BidAmountInput.Text = tostring(amount)
+			end
+		end
+		self.BidAmount = amount
+		log("DE-MARKET BID_INPUT amount=" .. tostring(self.BidAmount) .. " commit=" .. tostring(commit))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -311,6 +330,10 @@ script TransferMarketUILogic extends Logic
 		if listing == nil then
 			return
 		end
+		if isvalid(self.BidAmountInput) then
+			self:ApplyBidInput(self.BidAmountInput.Text, true)
+		end
+		log("DE-MARKET PLACE_BID amount=" .. tostring(self.BidAmount))
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.025")
 		self.BidButton.Entity.Enable = false
 		local bridge = self:GetBridge()
@@ -331,8 +354,14 @@ script TransferMarketUILogic extends Logic
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.PreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
 		self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
-		self.BidMinusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minus)
-		self.BidPlusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.plus)
+		if isvalid(self.BidAmountInput) then
+			if self.Handlers.bidInput ~= nil then
+				self.BidAmountInput.Entity:DisconnectEvent(TextInputEndEditEvent, self.Handlers.bidInput)
+			end
+			if self.Handlers.bidInputChange ~= nil then
+				self.BidAmountInput.Entity:DisconnectEvent(TextInputValueChangeEvent, self.Handlers.bidInputChange)
+			end
+		end
 		self.BidButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bid)
 		for slot, button in ipairs(self:GetRowButtons()) do
 			if isvalid(button) and self.Handlers.rows ~= nil and self.Handlers.rows[slot] ~= nil then

@@ -80,6 +80,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.Handlers.promote = view.PromotionButton.Entity:ConnectEvent(ButtonClickEvent, view.HandlePromotionAction)
 		view.Handlers.assignInstructor = view.InstructorAssignButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.AssignFirstInstructor)
+		view.Handlers.characterRecord = view.CharacterRecordButton.Entity:ConnectEvent(ButtonClickEvent,
+			view.OpenCharacterRecord)
 		view.Handlers.retire = view.RetireButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRetirement)
 		view.Handlers.release = view.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenReleaseQuote)
 		view.Handlers.releaseConfirm = view.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -105,6 +107,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local canAccelerate = _ExpeditionMaintenanceActionControllerLogic:CanAcceleratePromotion(
 			view.Snapshot, runningId)
 		view.InstructorAssignButton.Entity.Enable = hasCharacter
+		view.CharacterRecordButton.Entity.Enable = hasCharacter
 		view.RetireButton.Entity.Enable = hasCharacter; view.ReleaseButton.Entity.Enable = hasCharacter
 		view.PromotionButton.Entity.Enable = hasCharacter and (runningId == "" or canAccelerate)
 		if readyId ~= "" then
@@ -415,19 +418,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportWireGrowthItemButtons(ExpeditionMaintenanceUILogic view)
-		if isvalid(view.SkillStoneButton) then
-			view.Handlers.skillStone = view.SkillStoneButton.Entity:ConnectEvent(ButtonClickEvent, view.UseAvailableSkillStone)
-		end
-		if isvalid(view.FragmentExchangeButton) then
-			view.Handlers.fragmentExchange = view.FragmentExchangeButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.ExchangeAvailableFragments)
-		end
-		if isvalid(view.EngravingButton) then
-			view.Handlers.engraving = view.EngravingButton.Entity:ConnectEvent(ButtonClickEvent, view.ApplyAvailableEngraving)
-		end
-		if isvalid(view.AwakeningButton) then
-			view.Handlers.awakening = view.AwakeningButton.Entity:ConnectEvent(ButtonClickEvent, view.UseAvailableAwakeningStone)
-		end
 		-- Growth-item tiles are virtualized by GridViewComponent; handlers are attached in its
 		-- OnRefresh callback so scrolling and reuse remain symmetric.
 		if isvalid(view.UseActionButton) then
@@ -515,17 +505,62 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if dto == nil then
 			return
 		end
+		local previousSlots = view.GrowthSlotDtos ~= nil and view.GrowthSlotDtos.slots or nil
+		local previousItemId = ""
+		if previousSlots ~= nil and previousSlots[view.SelectedGrowthSlotIndex] ~= nil then
+			previousItemId = previousSlots[view.SelectedGrowthSlotIndex].itemId or ""
+		end
 		if dto.slots ~= nil and #dto.slots > 0 then
-			view.SelectedGrowthSlotIndex = math.max(1, math.min(view.SelectedGrowthSlotIndex, #dto.slots))
+			local matchedIndex = 0
+			if previousItemId ~= "" then
+				for index, slot in ipairs(dto.slots) do
+					if (slot.itemId or "") == previousItemId then
+						matchedIndex = index
+						break
+					end
+				end
+			end
+			if matchedIndex > 0 then
+				view.SelectedGrowthSlotIndex = matchedIndex
+			else
+				view.SelectedGrowthSlotIndex = math.max(1, math.min(view.SelectedGrowthSlotIndex, #dto.slots))
+			end
 		else
 			view.SelectedGrowthSlotIndex = 1
 		end
 		dto.selectedSlotIndex = view.SelectedGrowthSlotIndex
+		local layoutSame = _ExpeditionMaintenanceInteractionSupportLogic:SupportGrowthSlotLayoutEquals(
+			previousSlots, dto.slots)
+		local canUpdateInPlace = layoutSame and isvalid(_ExpeditionMaintenanceInteractionSupportLogic.GrowthItemGridView)
+			and _ExpeditionMaintenanceInteractionSupportLogic.GrowthItemGridView.TotalCount == #(dto.slots or {})
 		view.GrowthSlotDtos = dto
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportConfigureGrowthGrid("default", view, dto)
+		if canUpdateInPlace then
+			_ExpeditionMaintenanceInteractionSupportLogic:SupportApplyVisibleGrowthTiles(view, dto)
+		else
+			_ExpeditionMaintenanceInteractionSupportLogic:SupportConfigureGrowthGrid("default", view, dto)
+		end
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, view:BuildGrowthItemsPresenterView())
-		log("DE-MAINT GROWTH_ITEM_GRID owned=" .. tostring(#dto.slots)
-			.. " selected=" .. tostring(view.SelectedGrowthSlotIndex))
+		local fragmentParts = {}
+		local zeroCount = 0
+		local slotParts = {}
+		for _, slot in ipairs(dto.slots or {}) do
+			table.insert(slotParts, tostring(slot.itemId or "") .. "=" .. tostring(slot.count or 0))
+			if (slot.count or 0) <= 0 then
+				zeroCount += 1
+			end
+			if slot.kind == "FRAGMENT" then
+				table.insert(fragmentParts, tostring(slot.itemId or "") .. "=" .. tostring(slot.count or 0))
+			end
+		end
+		log("DE-MAINT GROWTH_ITEM_GRID owned=" .. tostring(#(dto.slots or {}))
+			.. " selected=" .. tostring(view.SelectedGrowthSlotIndex)
+			.. " character=" .. tostring(view.SelectedCharacterId)
+			.. " inplace=" .. tostring(canUpdateInPlace)
+			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceInteractionSupportLogic.GrowthFullRefreshCount)
+			.. " zeroCount=" .. tostring(zeroCount)
+			.. " fragments=" .. tostring(#fragmentParts)
+			.. " fragmentSlots=" .. table.concat(fragmentParts, ",")
+			.. " slots=" .. table.concat(slotParts, ","))
 	end
 
 	@ExecSpace("ClientOnly")

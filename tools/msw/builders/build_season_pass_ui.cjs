@@ -1,4 +1,5 @@
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 
 const INPUT = "ui/SeasonPassUI.ui";
 const OUTPUT = "ui/SeasonPassUI.ui";
@@ -30,8 +31,7 @@ b.patchComponent(NEW_ROOT, "MOD.Core.UIGroupComponent", {
 });
 b.patch("ScreenRoot/Window", { pos: [0, -90] });
 b.patch("ScreenRoot/Window/RightPanel/Guide", { pos: [0, 120] });
-b.patch("ScreenRoot/Window/CloseButton", { rect_size: [88, 88] });
-b.patch("ScreenRoot/Window/CloseButton/Icon", { rect_size: [40, 40] });
+applyCloseChrome(b, "ScreenRoot/Window/CloseButton");
 
 // Product-facing naming: the old convenience prototype is presented as one
 // coherent SeasonPass screen, while individual benefits stay explicit.

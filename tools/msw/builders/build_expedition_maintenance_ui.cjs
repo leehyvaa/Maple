@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 
 const OUTPUT = "ui/ExpeditionMaintenanceUI.ui";
 // Re-open the generated UI when it already exists so repeated builder runs keep
@@ -45,16 +45,7 @@ b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.sprite("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#1C1710", alpha: 0.62, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1670, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
 text("ScreenRoot/Window/Title", "원정대 관리", { anchor: "top-center", pos: [0, -32], rect_size: [720, 64], size: 44, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3 });
-// Keep a generous mobile hit target while rendering the source X at its native
-// visual scale.  The transparent parent remains the bound ButtonComponent.
-button("ScreenRoot/Window/CloseButton", "", {
-  anchor: "top-right", pos: [-90, -48], rect_size: [92, 92],
-  image_ruid: R.inner, bg_color: { r: 1, g: 1, b: 1, a: 0 },
-});
-b.sprite("ScreenRoot/Window/CloseButton/Icon", {
-  rect_size: [48, 48], image_ruid: R.close, color: "#FFFFFF", alpha: 1,
-  raycast: false,
-});
+applyCloseChrome(b, "ScreenRoot/Window/CloseButton");
 
 b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -126], rect_size: [1320, 88], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });
 button("ScreenRoot/Window/TabBar/CharacterTabButton", "캐릭터", { pos: [-480, 0], rect_size: [230, 88], font_size: 26 });
@@ -66,8 +57,17 @@ button("ScreenRoot/Window/TabBar/SpecialTabButton", "특수 편성", { pos: [480
 b.empty("ScreenRoot/Window/CharacterTab", { pos: [0, -90], rect_size: [1460, 560] });
 b.sprite("ScreenRoot/Window/CharacterTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
 b.panel("ScreenRoot/Window/CharacterTab/AvatarPanel", { pos: [-120, 0], rect_size: [450, 520], color: "#FFF7DD", alpha: 1 });
+button("ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterRecordButton", "대원 기록", {
+  anchor: "top-center",
+  pivot: [0.5, 0.5],
+  pos: [0, -52],
+  rect_size: [280, 88],
+  font_size: 24,
+  display_order: 50,
+  enable: false,
+});
 b.avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar", {
-  pos: [0, -230], rect_size: [310, 410], pivot: [0.5, 0], preserve_avatar: 1,
+  pos: [0, -250], rect_size: [310, 380], pivot: [0.5, 0], preserve_avatar: 1,
   raycast: false, enable: false,
 });
 // UIBuilder.avatar creates only UITransform + AvatarGUIRenderer. The runtime
@@ -99,8 +99,12 @@ b.addComponent("ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar",
   });
 b.panel("ScreenRoot/Window/CharacterTab/DetailPanel", { pos: [405, 0], rect_size: [570, 520], color: "#FFF7DD", alpha: 1 });
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText", "캐릭터", { anchor: "top-center", pos: [0, -54], rect_size: [520, 64], size: 36, bold: true, color: "#55351B", bestfit: true, min_size: 28, max_size: 36, overflow: 1 });
+text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText/PromotionText", "승급 0", {
+  anchor: "top-right", pos: [0, 0], rect_size: [110, 28], size: 20, bold: true,
+  color: "#725335", alignment: 2, bestfit: true, min_size: 16, max_size: 20, overflow: 1,
+});
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText", "능력치", { pos: [0, 25], rect_size: [520, 190], size: 28, color: "#4B3A28", alignment: 3, bestfit: true, min_size: 24, max_size: 28, overflow: 2 });
-text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText", "상태", { anchor: "bottom-center", pos: [0, 34], rect_size: [520, 104], size: 26, color: "#725335", bestfit: true, min_size: 22, max_size: 26, overflow: 2 });
+text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText", "상태", { anchor: "bottom-center", pos: [0, 34], rect_size: [520, 104], size: 26, color: "#725335", bestfit: true, min_size: 22, max_size: 26, overflow: 2, enable: false });
 
 b.empty("ScreenRoot/Window/EquipmentTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/EquipmentTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
@@ -145,18 +149,53 @@ button("ScreenRoot/Window/GrowthTab/GrowthPolicyButton", "성장 방식 변경",
 button("ScreenRoot/Window/GrowthTab/CustomSaveButton", "커스텀 저장", { anchor: "bottom-center", pos: [330, 18], rect_size: [290, 92], font_size: 27, image_ruid: R.ok });
 button("ScreenRoot/Window/GrowthTab/InheritanceBoosterButton", "전승 보조제", { anchor: "bottom-center", pos: [-450, 18], rect_size: [300, 92], font_size: 24 });
 
-b.empty("ScreenRoot/Window/GrowthItemsTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
+b.empty("ScreenRoot/Window/GrowthItemsTab", { pos: [90, -50], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/GrowthItemsTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
-text("ScreenRoot/Window/GrowthItemsTab/Title", "성장 소모품", { anchor: "top-center", pos: [0, -34], rect_size: [900, 52], size: 34, bold: true, color: "#55351B" });
-text("ScreenRoot/Window/GrowthItemsTab/GrowthItemsInventoryText", "보유 현황", { anchor: "top-center", pos: [0, -88], rect_size: [1280, 48], size: 24, color: "#5B432D", bestfit: true, min_size: 21, max_size: 24, overflow: 1 });
-// Keep shortcut actions in a dedicated bottom row between the persistent roster
-// rail and the selected-item tooltip. Remedy items use the tooltip's Use button,
-// so the redundant injury shortcut is intentionally absent.
-button("ScreenRoot/Window/GrowthItemsTab/SkillStoneButton", "스킬석 사용", { anchor: "bottom-center", pivot: [0.5, 0], pos: [-330, 18], rect_size: [180, 88], font_size: 24, image_ruid: R.ok });
-button("ScreenRoot/Window/GrowthItemsTab/FragmentExchangeButton", "파편 교환", { anchor: "bottom-center", pivot: [0.5, 0], pos: [-140, 18], rect_size: [180, 88], font_size: 24 });
-button("ScreenRoot/Window/GrowthItemsTab/EngravingButton", "마법 각인", { anchor: "bottom-center", pivot: [0.5, 0], pos: [50, 18], rect_size: [180, 88], font_size: 24 });
-button("ScreenRoot/Window/GrowthItemsTab/AwakeningButton", "각성석 사용", { anchor: "bottom-center", pivot: [0.5, 0], pos: [240, 18], rect_size: [180, 88], font_size: 24 });
-text("ScreenRoot/Window/GrowthItemsTab/GrowthItemsDetailText", "서버 검증 안내", { pos: [-30, -90], rect_size: [700, 70], size: 24, color: "#725335", bestfit: true, min_size: 21, max_size: 24, overflow: 2 });
+text("ScreenRoot/Window/GrowthItemsTab/Title", "성장 소모품", { anchor: "top-center", pos: [-35, -24], rect_size: [820, 52], size: 34, bold: true, color: "#55351B" });
+// Inventory/status copy used to paint over the item icons. Fragments belong in
+// the grid, and potential/injury already live on the roster and detail card.
+text("ScreenRoot/Window/GrowthItemsTab/GrowthItemsInventoryText", "보유 현황", {
+  anchor: "top-center", pos: [0, -88], rect_size: [1280, 48], size: 24, color: "#5B432D",
+  bestfit: true, min_size: 21, max_size: 24, overflow: 1, enable: false,
+});
+// Consumable actions go through the selected tile and the detail-card Use button,
+// the same path as injury remedies. The old category shortcut row is gone.
+text("ScreenRoot/Window/GrowthItemsTab/GrowthItemsDetailText", "서버 검증 안내", {
+  pos: [-30, -90], rect_size: [700, 70], size: 24, color: "#725335",
+  bestfit: true, min_size: 21, max_size: 24, overflow: 2, enable: false,
+});
+if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll")) {
+  // Window x of the grid left edge lands under the Equipment tab (~-355).
+  // Five square cells + tight spacing fit the viewport so only vertical scroll remains.
+  b.patch("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll", {
+    pos: [-35, 0], rect_size: [820, 440],
+  });
+  b.patchComponent("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll", "MOD.Core.GridViewComponent", {
+    CellSize: { x: 140, y: 140 },
+    FixedCount: 5,
+    FixedType: 0,
+    Padding: { left: 8, right: 8, top: 8, bottom: 8 },
+    Spacing: { x: 8, y: 8 },
+    ScrollBarThickness: 16,
+    ScrollBarVisible: 1,
+    UseScroll: true,
+  });
+}
+if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1")) {
+  b.patch("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1", {
+    rect_size: [140, 140],
+  });
+}
+if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1/Icon")) {
+  b.patch("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1/Icon", {
+    pos: [0, 2], rect_size: [116, 116],
+  });
+}
+if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemTooltip")) {
+  b.patch("ScreenRoot/Window/GrowthItemsTab/GrowthItemTooltip", {
+    pos: [555, 0], rect_size: [325, 500],
+  });
+}
 
 // RAID and the two championship teams keep independent four-character records. Each slot cycles
 // through the complete owned roster at runtime, so this layout supports roster
@@ -197,6 +236,25 @@ button("ScreenRoot/Window/CharacterRail/RosterScroll/ItemTemplate", "", {
   pos: [0, 0], rect_size: [380, 88], image_ruid: R.characterSlot,
   enable: false, display_order: 21,
 });
+// Injury status lives in a tight top-right mark so the centered name/level stay put.
+b.panel("ScreenRoot/Window/CharacterRail/RosterScroll/ItemTemplate/InjuryMark", {
+  anchor: "top-right", pivot: [1, 1], pos: [-6, -6], rect_size: [46, 22],
+  image_ruid: R.inner, color: C.gold, alpha: 1, raycast: false, enable: false,
+});
+text("ScreenRoot/Window/CharacterRail/RosterScroll/ItemTemplate/InjuryMark/Label", "경상", {
+  anchor: "stretch", pos: [0, 0], size: 16, bold: true, color: "#5A3219",
+  bestfit: true, min_size: 14, max_size: 16, overflow: 1,
+});
+b.patchComponent(
+  "ScreenRoot/Window/CharacterRail/RosterScroll/ItemTemplate/InjuryMark/Label",
+  "MOD.Core.TextGUIRendererComponent",
+  { Padding: { left: 4, right: 4, top: 1, bottom: 1 } },
+);
+b.patchComponent(
+  "ScreenRoot/Window/CharacterRail/RosterScroll/ItemTemplate/InjuryMark/Label",
+  "MOD.Core.SpriteGUIRendererComponent",
+  { RaycastTarget: false },
+);
 b.upsertComponent("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll",
   "script.RecycleScrollView", {
     ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1,
@@ -210,7 +268,6 @@ b.patch("ScreenRoot/Window/Title", { display_order: 900 });
 b.patch("ScreenRoot/Window/TabBar", { display_order: 800 });
 b.patch("ScreenRoot/Window/StatusText", { display_order: 850 });
 b.patch("ScreenRoot/Window/CloseButton", { display_order: 1000 });
-b.patch("ScreenRoot/Window/CloseButton/Icon", { display_order: 1001 });
 for (const tab of ["Character", "Equipment", "Growth", "GrowthItems", "Special"]) {
   // Upserting an existing sprite preserves its entity-level Enable flag.
   // Force these redundant package backgrounds off so they cannot cover content.
@@ -256,6 +313,14 @@ b.patchComponent(
 );
 const redundantInjuryShortcut = "ScreenRoot/Window/GrowthItemsTab/InjuryRemedyButton";
 if (b.find(redundantInjuryShortcut)) b.remove(redundantInjuryShortcut);
+for (const shortcut of [
+  "ScreenRoot/Window/GrowthItemsTab/SkillStoneButton",
+  "ScreenRoot/Window/GrowthItemsTab/FragmentExchangeButton",
+  "ScreenRoot/Window/GrowthItemsTab/EngravingButton",
+  "ScreenRoot/Window/GrowthItemsTab/AwakeningButton",
+]) {
+  if (b.find(shortcut)) b.remove(shortcut);
+}
 
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
@@ -298,11 +363,9 @@ b.write(OUTPUT, {
     VitPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/VitPolicyButton",
     SensePolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/SensePolicyButton",
     LuckPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/LuckPolicyButton",
-    SkillStoneButton: "ScreenRoot/Window/GrowthItemsTab/SkillStoneButton",
-    FragmentExchangeButton: "ScreenRoot/Window/GrowthItemsTab/FragmentExchangeButton",
-    EngravingButton: "ScreenRoot/Window/GrowthItemsTab/EngravingButton",
-    AwakeningButton: "ScreenRoot/Window/GrowthItemsTab/AwakeningButton",
+    CharacterRecordButton: "ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterRecordButton",
     CharacterNameText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText",
+    CharacterPromotionText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText/PromotionText",
     CharacterStatsText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText",
     CharacterStatusText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText",
     EquipmentText: "ScreenRoot/Window/EquipmentTab/CurrentPanel/EquipmentText",

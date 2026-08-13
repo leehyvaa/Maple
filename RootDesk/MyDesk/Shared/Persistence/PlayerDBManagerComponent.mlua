@@ -450,6 +450,16 @@ script PlayerDBManagerComponent extends Component
 			or not pendingResult.ok or not activeRunResult.ok then
 			return { ok = false, code = "DOMAIN_MIGRATION_FAILED", changedCount = 0 }
 		end
+		local characterData = characters:GetData()
+		local inventoryData = inventory:GetData()
+		if _SkillProjectionDomainLogic:FoldLegacyCharacterFragmentBalances(characterData, inventoryData) then
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
+			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			inventory.PayloadJson = _HttpService:JSONEncode(inventoryData)
+			charResult.changed = true
+			inventoryResult.changed = true
+		end
 		local values = {}
 		local keys = {}
 		if charResult.changed then

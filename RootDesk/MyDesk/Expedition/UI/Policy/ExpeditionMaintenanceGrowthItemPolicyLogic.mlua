@@ -27,14 +27,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer FragmentBalance(table snapshot, table character, table rule)
-		-- Evaluates fragment balance without presentation side effects.
+		-- Shared inventory stock. Skill fragments are account items, not per-character pools.
 		if rule == nil or rule.fragmentId == nil or rule.fragmentId == "" then
 			return 0
 		end
-		local account = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.fragmentId)
-		local balances = character ~= nil and character.skillFragmentBalances or nil
-		local personal = balances ~= nil and (balances[rule.characterBalanceKey or ""] or 0) or 0
-		return account + personal
+		return _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.fragmentId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -326,18 +323,14 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		local severity = character.injury ~= nil and character.injury.severity or "NONE"
 		local remedyId = severity == "LIGHT" and "minor_remedy" or (severity == "HEAVY" and "major_remedy" or "")
 		local remedyCount = remedyId ~= "" and ((snapshot.wallet or {})[remedyId] or 0) or 0
-		local fragmentParts = {}
-		for _, rule in ipairs(skillRules ~= nil and skillRules.fragmentExchangeRules or {}) do
-			table.insert(fragmentParts, tostring(rule.grade or "?") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.050")
-				.. tostring(self:FragmentBalance(snapshot, character, rule)))
-		end
-		local fragmentSummary = #fragmentParts > 0 and table.concat(fragmentParts, " / ")
-			or _PresentationCopyCatalogLogic:Text("ui.maintenance.051")
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local slots = {}
 		local slotIndex = 0
 		local function pushSlot(entry)
-			-- Owned-only tab: a stack the player does not hold is not a slot at all.
+			-- Owned-only tab: a zero stack is not a visible inventory tile.
+			if (entry.itemId or "") == "" then
+				return
+			end
 			if (entry.count or 0) <= 0 then
 				return
 			end
@@ -353,10 +346,8 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		self:DecorateGrowthSlots(catalog, slots)
 		return {
 			slots = slots,
-			inventoryText = fragmentSummary .. _PresentationCopyCatalogLogic:Text("ui.maintenance.052")
-				.. tostring(character.potential or 0) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.053")
-				.. _ExpeditionMaintenanceRosterPolicyLogic:InjuryLabel(severity),
-			detailText = _PresentationCopyCatalogLogic:Text("ui.maintenance.054"),
+			inventoryText = "",
+			detailText = "",
 			skillStoneEnabled = skillId ~= "",
 			skillStoneText = skillId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.055") .. skillId)
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.056"),

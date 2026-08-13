@@ -75,7 +75,53 @@ const C = Object.freeze({
   danger: "#E56B6F",
   disabled: "#8E96A8",
   overlay: "#111827",
+  closeBox: "#173A66",
 });
+
+// Shared close chrome: the settings-tab "돌아가기" button (260x88 sliced
+// fantasy plate, cream label) parked on the window's upper-right corner.
+const CLOSE_CHROME = Object.freeze({
+  size: [260, 88],
+  pos: [-146, -52],
+  label: "돌아가기",
+  font_size: 26,
+});
+
+function applyCloseChrome(builder, path, options = {}) {
+  const { display_order, ...rest } = options;
+  const displayOrder = display_order === undefined ? 1000 : display_order;
+  builder.button(path, CLOSE_CHROME.label, {
+    anchor: "top-right",
+    pivot: [0.5, 0.5],
+    pos: CLOSE_CHROME.pos,
+    rect_size: CLOSE_CHROME.size,
+    font_size: CLOSE_CHROME.font_size,
+    image_ruid: R.secondary,
+    bg_color: C.white,
+    alpha: 1,
+    color: C.cream,
+    sprite_type: 1,
+    ...rest,
+  });
+  builder.patch(path, { display_order: displayOrder });
+  builder.patchComponent(path, "MOD.Core.ButtonComponent", { Transition: 1 });
+  builder.patchComponent(path, "MOD.Core.SpriteGUIRendererComponent", {
+    Color: { r: 1, g: 1, b: 1, a: 1 },
+  });
+  builder.patchComponent(path, "MOD.Core.TextGUIRendererComponent", {
+    Font: "Maple",
+    FontStyle: 1,
+    BestFit: true,
+    MinSize: 22,
+    MaxSize: CLOSE_CHROME.font_size,
+    Overflow: 1,
+    FontColor: { r: 1, g: 0.95, b: 0.84, a: 1 },
+  });
+  if (builder.find(`${path}/Shadow`)) builder.remove(`${path}/Shadow`);
+  if (builder.find(`${path}/Face`)) builder.remove(`${path}/Face`);
+  if (builder.find(`${path}/Icon`)) builder.remove(`${path}/Icon`);
+  return builder;
+}
 
 const BUTTON_TRANSITIONS = Object.freeze({
   primary: Object.freeze({ normal: R.primary, pressed: "3f1488d7416a4d62b3c4a6dc4042ad22" }),
@@ -85,4 +131,4 @@ const BUTTON_TRANSITIONS = Object.freeze({
   back: Object.freeze({ normal: R.back, pressed: "92fcce8206a2423bb6eae5944c33c5a6" }),
 });
 
-module.exports = { R, C, BUTTON_TRANSITIONS };
+module.exports = { R, C, BUTTON_TRANSITIONS, CLOSE_CHROME, applyCloseChrome };

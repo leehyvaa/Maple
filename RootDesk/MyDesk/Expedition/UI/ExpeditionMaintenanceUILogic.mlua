@@ -20,6 +20,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent CloseButton = "2b2eecfc-df00-4d43-862f-5d7b6085b293"
 
+	property ButtonComponent CharacterRecordButton = "ca1896b9-77e1-44c1-88d2-6e2b446d1e70"
+
 	property ButtonComponent PromotionButton = "95060a87-d292-401a-a39f-bd5b096c2362"
 	property ButtonComponent InstructorAssignButton = "763fedcf-5c8c-4062-a8c0-3d54dc6f8394"
 	property ButtonComponent RetireButton = "2836ea77-4c7c-455f-8069-0591fb2478ef"
@@ -113,14 +115,6 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent LuckPolicyButton = "ced7ac59-eef4-4b87-bd3f-48cb6f46d831"
 
-	property ButtonComponent SkillStoneButton = "9424ef08-d9ba-476b-a1bb-b0c1ab5d9ec5"
-
-	property ButtonComponent FragmentExchangeButton = "53ff9ca1-8628-4e32-a264-4422694ccc4f"
-
-	property ButtonComponent EngravingButton = "e4a09edc-92aa-49ca-9b93-fcb88861c264"
-
-	property ButtonComponent AwakeningButton = "8e0408d9-7f67-4d59-a171-8b3225c1af2b"
-
 	property ButtonComponent GrowthItemSlot1 = "174125d1-5efa-49a1-b0be-bf184b5c70cd"
 
 	property Entity GrowthItemTooltip = "83a98216-b978-4135-8698-fd48a922ba02"
@@ -138,6 +132,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property table GrowthSlotDtos = nil
 
 	property TextGUIRendererComponent CharacterNameText = "d1187590-ea81-46b7-9f1a-703572c73120"
+
+	property TextGUIRendererComponent CharacterPromotionText = "b9a18b98-54a6-4922-9ff9-968b01ab4438"
 
 	property TextGUIRendererComponent CharacterStatsText = "b2b64f5f-815e-44b0-99fc-094f9019969c"
 
@@ -553,34 +549,6 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void UseAvailableSkillStone()
-		-- Updates client presentation state for use available skill stone.
-		local result = _ExpeditionMaintenanceActionControllerLogic:UseAvailableSkillStone(
-			self.Bridge, self.Snapshot, self:FindCharacter(), self.StatusText)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ExchangeAvailableFragments()
-		-- Updates client presentation state for exchange available fragments.
-		local result = _ExpeditionMaintenanceActionControllerLogic:ExchangeAvailableFragments(
-			self.Bridge, self.Snapshot, self:FindCharacter(), self.StatusText)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyAvailableEngraving()
-		-- Updates client presentation state for apply available engraving.
-		local result = _ExpeditionMaintenanceActionControllerLogic:ApplyAvailableEngraving(
-			self.Bridge, self.Snapshot, self.SelectedCharacterId, self.SelectedItemId, self.StatusText)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void UseAvailableAwakeningStone()
-		-- Updates client presentation state for use available awakening stone.
-		local result = _ExpeditionMaintenanceActionControllerLogic:UseAvailableAwakeningStone(
-			self.Bridge, self.Snapshot, self:FindCharacter(), self.StatusText)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Delegates Render while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
@@ -602,6 +570,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void AssignFirstInstructor()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportAssignFirstInstructor("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void OpenCharacterRecord()
+		-- Opens the selected member's record screen from the character avatar panel.
+		_UIScreenStateLogic:Navigate("OPEN_CHARACTER_META", "")
+		log("DE-MAINT OPEN_CHARACTER_RECORD")
 	end
 	@ExecSpace("ClientOnly")
 	method void OpenRetirement()

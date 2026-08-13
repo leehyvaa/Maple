@@ -65,9 +65,8 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 				local injury = character ~= nil and character.injury ~= nil and character.injury.severity or "NONE"
 				local pendingGrowth = character ~= nil and character.pendingLevelUps ~= nil
 					and (character.pendingLevelUps.count or 0) or 0
+				entry.injury = injury
 				entry.text = name .. "  Lv." .. tostring(character ~= nil and character.level or 1)
-					.. (injury == "HEAVY" and _PresentationCopyCatalogLogic:Text("ui.maintenance.019")
-						or (injury == "LIGHT" and _PresentationCopyCatalogLogic:Text("ui.maintenance.020") or ""))
 					.. (pendingGrowth > 0 and (_PresentationCopyCatalogLogic:Text("ui.maintenance.093")
 						.. tostring(pendingGrowth)) or "")
 			end
@@ -300,9 +299,10 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			selectedItemId = selectedItemId or "" }
 		dto.characterName = self:CharacterDisplayName(character) .. "  Lv." .. tostring(character.level)
 		dto.characterStats = _ClientDisplaySettingsLogic:FormatCharacterStats(character.stats)
+		dto.characterPromotion = _PresentationCopyCatalogLogic:Text("ui.maintenance.151")
+			.. tostring(character.promotion)
 		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")
 			.. self:InjuryLabel(character.injury.severity)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.078") .. tostring(character.promotion)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.079") .. tostring(character.equipmentVersion)
 		local inventory = snapshot.inventory
 		local slots = inventory.equippedByCharacter[selectedCharacterId] or { weapon = "", armor = "", accessory = "" }

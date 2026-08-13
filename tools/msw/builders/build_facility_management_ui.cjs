@@ -1,7 +1,7 @@
 const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
-const { R } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 const UI_PATH = "ui/FacilityManagementUI.ui";
 const b = UIBuilder.read(UI_PATH);
 function text(p, v, o = {}) {
@@ -37,22 +37,7 @@ function button(p, v, o = {}) {
   });
 }
 function closeButton(p) {
-  button(p, "", {
-    anchor: "top-right",
-    pos: [-58, -54],
-    rect_size: [88, 88],
-    image_ruid: R.close,
-    alpha: 0,
-  });
-  b.sprite(`${p}/Icon`, {
-    rect_size: [48, 48],
-    image_ruid: R.close,
-    color: "#FFFFFF",
-    alpha: 1,
-    raycast: false,
-  });
-  b.patch(p, { display_order: 1000 });
-  b.patch(`${p}/Icon`, { display_order: 1001 });
+  applyCloseChrome(b, p);
 }
 function removeIfPresent(path) {
   if (b.find(path)) b.remove(path);
@@ -86,16 +71,7 @@ text("ScreenRoot/Window/Title", "원정대 성장 · 시설 관리", {
   outline_width: 3,
 });
 closeButton("ScreenRoot/Window/CloseButton");
-button("ScreenRoot/Window/BackButton", "돌아가기", {
-  anchor: "bottom-left",
-  pivot: [0, 0],
-  pos: [28, 22],
-  rect_size: [220, 88],
-  image_ruid: R.ok,
-  font_size: 26,
-  min_size: 22,
-});
-b.patch("ScreenRoot/Window/BackButton", { display_order: 920 });
+if (b.find("ScreenRoot/Window/BackButton")) b.remove("ScreenRoot/Window/BackButton");
 b.patch("ScreenRoot/Window/Title", { display_order: 900 });
 b.panel("ScreenRoot/Window/FacilityPanel", {
   pos: [-405, -10],
@@ -411,7 +387,6 @@ b.write(UI_PATH, {
     props: {
       ScreenRoot: "ScreenRoot",
       CloseButton: "ScreenRoot/Window/CloseButton",
-      BackButton: "ScreenRoot/Window/BackButton",
       ScoutUpgradeButton: "ScreenRoot/Window/FacilityPanel/ScoutUpgradeButton",
       ClinicUpgradeButton: "ScreenRoot/Window/FacilityPanel/ClinicUpgradeButton",
       AcademyUpgradeButton: "ScreenRoot/Window/FacilityPanel/AcademyUpgradeButton",

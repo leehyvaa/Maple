@@ -314,14 +314,33 @@ script GrowthApplicationLogic extends Logic
 		if character == nil then
 			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion)
 		end
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if inventory == nil then
+			return self:Result(owner, { ok = false, code = "INVENTORY_MISSING" }, versionBefore)
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = versionBefore }
 		end
 		local result = _GrowthChoiceLogic:RejectSkillChoice(character, offerId, rejectedSkillId)
 		if result.ok and not result.duplicate then
+			local fragmentId = result.fragmentId or ""
+			local fragmentAmount = result.fragmentAmount or 0
+			if fragmentId ~= "" and fragmentAmount > 0 then
+				local inventoryData = inventory:GetData()
+				local grant = inventory:AddStackableOnce(
+					"reject-fragment:" .. clientActionId, fragmentId, fragmentAmount, inventoryData.dataVersion)
+				if grant == nil or grant.ok ~= true then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					log_error("DE-APP GROWTH_SKILL_REJECT_INVENTORY_FAILED character=" .. characterId
+						.. " code=" .. tostring(grant ~= nil and grant.code or "GRANT_FAILED"))
+					return self:Result(owner, { ok = false, code = grant ~= nil and grant.code or "INVENTORY_GRANT_FAILED" },
+						versionBefore)
+				end
+			end
 			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
@@ -329,11 +348,14 @@ script GrowthApplicationLogic extends Logic
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "GROWTH_SKILL_REJECT", saveAll = false, forceSave = false })
 			if not committed.ok then
-				data.dataVersion = versionBefore
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 				result.ok = false
 				result.code = "SAVE_FAILED"
 				result.mutated = false
 				log_error("DE-APP GROWTH_SKILL_REJECT_SAVE_FAILED character=" .. characterId)
+			else
+				log("DE-GDD12 FRAGMENT_GRANT_INVENTORY character=" .. characterId
+					.. " fragmentId=" .. fragmentId .. " amount=" .. tostring(fragmentAmount))
 			end
 		end
 		return self:Result(owner, result, data.dataVersion)

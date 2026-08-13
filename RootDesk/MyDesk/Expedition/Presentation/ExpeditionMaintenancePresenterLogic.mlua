@@ -34,14 +34,45 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyRosterEntry(table entry, Entity entity)
-		if not isvalid(entity) then return end
-		entity.Enable = entry ~= nil and entry.visible == true
-		if entry ~= nil and entry.visible == true then
-			entity.TextGUIRendererComponent.Text = entry.text
-			entity.ButtonComponent.Enable = true
-			self:SetSelectionVisual(entity.ButtonComponent, entry.selected == true)
+	method void ApplyRosterInjuryMark(Entity mark, Entity label, string injury)
+		-- Pins LIGHT/HEAVY status to the right-side mark without shifting the name.
+		if not isvalid(mark) then
+			return
 		end
+		if injury ~= "LIGHT" and injury ~= "HEAVY" then
+			mark.Enable = false
+			return
+		end
+		local isHeavy = injury == "HEAVY"
+		mark.Enable = true
+		mark.SpriteGUIRendererComponent.Color = self:ResolveColor(isHeavy
+			and "MAINTENANCE_INJURY_HEAVY_BG" or "MAINTENANCE_INJURY_LIGHT_BG")
+		if isvalid(label) then
+			label.TextGUIRendererComponent.Text = _ExpeditionMaintenanceRosterPolicyLogic:InjuryLabel(injury)
+			label.TextGUIRendererComponent.FontColor = self:ResolveColor(isHeavy
+				and "MAINTENANCE_AVAILABLE_TEXT" or "MAINTENANCE_SELECTED_TEXT")
+		end
+		log("DE-MAINT ROSTER_INJURY_MARK injury=" .. injury
+			.. " label=" .. tostring(isvalid(label) and label.TextGUIRendererComponent.Text or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterEntry(table entry, Entity entity)
+		-- Draws one roster row: centered name/level plus an optional right-side injury mark.
+		if not isvalid(entity) then return end
+		local mark = entity:GetChildByName("InjuryMark", false)
+		local label = isvalid(mark) and mark:GetChildByName("Label", false) or nil
+		entity.Enable = entry ~= nil and entry.visible == true
+		if entry == nil or entry.visible ~= true then
+			if isvalid(mark) then
+				mark.Enable = false
+			end
+			return
+		end
+		entity.TextGUIRendererComponent.Text = entry.text
+		entity.ButtonComponent.Enable = true
+		self:SetSelectionVisual(entity.ButtonComponent, entry.selected == true)
+		self:ApplyRosterInjuryMark(mark, label, entry.injury or "NONE")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -158,11 +189,15 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if dto == nil or view == nil then
 			return
 		end
-		if view.inventoryText ~= nil and isvalid(view.inventoryText) and dto.inventoryText ~= nil then
-			view.inventoryText.Text = dto.inventoryText
+		if view.inventoryText ~= nil and isvalid(view.inventoryText) then
+			view.inventoryText.Text = ""
+			view.inventoryText.Entity.Enable = false
+			log("DE-MAINT GROWTH_OVERLAY inventoryEnable=" .. tostring(view.inventoryText.Entity.Enable))
 		end
-		if view.detailText ~= nil and isvalid(view.detailText) and dto.detailText ~= nil then
-			view.detailText.Text = dto.detailText
+		if view.detailText ~= nil and isvalid(view.detailText) then
+			view.detailText.Text = ""
+			view.detailText.Entity.Enable = false
+			log("DE-MAINT GROWTH_OVERLAY detailEnable=" .. tostring(view.detailText.Entity.Enable))
 		end
 		if dto.slots == nil then
 			return
@@ -268,6 +303,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		view.characterNameText.Text = dto.characterName
 		view.characterStatsText.Text = dto.characterStats
+		if view.characterPromotionText ~= nil and isvalid(view.characterPromotionText) then
+			view.characterPromotionText.Text = dto.characterPromotion or ""
+			log("DE-MAINT PROMOTION_LABEL text=" .. tostring(view.characterPromotionText.Text))
+		end
 		view.characterStatusText.Text = dto.characterStatus
 		if view.isEquipmentTab == true and view.equipmentTitleText ~= nil
 				and isvalid(view.equipmentTitleText.Entity) then

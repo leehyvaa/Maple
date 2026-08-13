@@ -366,21 +366,11 @@ script PlayerInventoryComponent extends Component
 			return { ok = false, code = "FRAGMENT_EXCHANGE_INVALID", mutated = false, version = data.dataVersion }
 		end
 		local fragmentId = exchangeRule.fragmentId
-		local characterBalanceKey = exchangeRule.characterBalanceKey
 		local accountBalance = data.stackables[fragmentId] or 0
-		if character ~= nil and character.skillFragmentBalances == nil then
-			character.skillFragmentBalances = { low = 0, mid = 0, high = 0 }
-		end
-		local characterBalance = character ~= nil and (character.skillFragmentBalances[characterBalanceKey] or 0) or 0
-		if accountBalance + characterBalance < cost then
+		if accountBalance < cost then
 			return { ok = false, code = "SKILL_FRAGMENT_LOW", mutated = false, version = data.dataVersion }
 		end
-		local fromAccount = math.min(accountBalance, cost)
-		data.stackables[fragmentId] = accountBalance - fromAccount
-		local remaining = cost - fromAccount
-		if remaining > 0 then
-			character.skillFragmentBalances[characterBalanceKey] -= remaining
-		end
+		data.stackables[fragmentId] = accountBalance - cost
 		local canonical = skill.id
 		local stoneId = "skill_stone." .. canonical
 		data.stackables[stoneId] = (data.stackables[stoneId] or 0) + 1

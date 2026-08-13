@@ -1,6 +1,6 @@
 "use strict";
 
-const { R, C } = require("./dungeon_explorers_theme.cjs");
+const { R, C, applyCloseChrome } = require("./dungeon_explorers_theme.cjs");
 
 function applyText(builder, path, options = {}) {
   const size = options.size || options.font_size || 26;
@@ -48,16 +48,7 @@ function button(builder, path, value, options = {}) {
 }
 
 function closeButton(builder, path, options = {}) {
-  builder.button(path, "", {
-    anchor: options.anchor || "top-right",
-    pos: options.pos || [-58, -54],
-    rect_size: options.rect_size || [88, 88],
-    image_ruid: R.close,
-    bg_color: C.white,
-    color: C.white,
-    ...options,
-  });
-  builder.patch(path, { display_order: options.display_order || 1000 });
+  applyCloseChrome(builder, path, options);
 }
 
 function characterCell(builder, path, options = {}) {

@@ -2,7 +2,7 @@ const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 
 const b = UIBuilder.read("ui/ExpeditionDispatchUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", {
@@ -69,26 +69,7 @@ function panel(path, options = {}) {
 }
 
 function closeButton(path) {
-  b.button(path, "", {
-    anchor: "top-right",
-    pos: [-160, -48],
-    rect_size: [88, 88],
-    image_ruid: R.button,
-    bg_color: { r: 1, g: 1, b: 1, a: 0 },
-  });
-  b.patchComponent(path, "MOD.Core.SpriteGUIRendererComponent", {
-    Color: { r: 1, g: 1, b: 1, a: 0 },
-  });
-  b.patchComponent(path, "MOD.Core.ButtonComponent", { Transition: 0 });
-  b.patch(path, { display_order: 1000 });
-  b.sprite(`${path}/Icon`, {
-    rect_size: [48, 48],
-    image_ruid: R.close,
-    color: C.white,
-    alpha: 1,
-    raycast: false,
-  });
-  b.patch(`${path}/Icon`, { display_order: 1001 });
+  applyCloseChrome(b, path);
 }
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
@@ -122,7 +103,7 @@ text("ScreenRoot/Window/Title", "던전 탐험하기", {
 b.patch("ScreenRoot/Window/Title", { display_order: 900 });
 text("ScreenRoot/Window/StepText", "1 / 3  소대 현황", {
   anchor: "top-right",
-  pos: [-300, -52],
+  pos: [-292, -52],
   rect_size: [420, 56],
   size: 27,
   bold: true,

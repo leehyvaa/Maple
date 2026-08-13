@@ -2,7 +2,7 @@ const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C, applyCloseChrome, CLOSE_CHROME } = require("./lib/dungeon_explorers_theme.cjs");
 
 const BODY = "3cf4cb29ae344577b9eed37e531688a4";
 const LOOK = {
@@ -97,28 +97,7 @@ function addCostume(path, look) {
 }
 
 function closeButton(path, options = {}) {
-  b.button(path, "", {
-    anchor: "top-right",
-    pos: [-270, -48],
-    rect_size: [88, 88],
-    image_ruid: R.button,
-    bg_color: { r: 1, g: 1, b: 1, a: 0 },
-    color: C.cream,
-    ...options,
-  });
-  b.patchComponent(path, "MOD.Core.SpriteGUIRendererComponent", {
-    Color: { r: 1, g: 1, b: 1, a: 0 },
-  });
-  b.patchComponent(path, "MOD.Core.ButtonComponent", { Transition: 0 });
-  b.patch(path, { display_order: 1000 });
-  b.sprite(`${path}/Icon`, {
-    rect_size: [48, 48],
-    image_ruid: R.close,
-    color: C.white,
-    alpha: 1,
-    raycast: false,
-  });
-  b.patch(`${path}/Icon`, { display_order: 1001 });
+  applyCloseChrome(b, path, options);
 }
 
 button("OpenButton", "탐험대 메뉴", {
@@ -161,7 +140,7 @@ text("ScreenRoot/Window/HeaderText", "원정대 운영실", {
 b.patch("ScreenRoot/Window/HeaderText", { display_order: 900 });
 text("ScreenRoot/Window/StateText", "운영 준비 완료", {
   anchor: "top-right",
-  pos: [-370, -48],
+  pos: [-468, -48],
   rect_size: [400, 56],
   size: 24,
   bold: true,
@@ -170,30 +149,18 @@ text("ScreenRoot/Window/StateText", "운영 준비 완료", {
 b.patch("ScreenRoot/Window/StateText", { display_order: 900 });
 
 closeButton("ScreenRoot/Window/CloseButton", {
-  anchor: "middle-center",
-  pos: [0, -300],
   enable: false,
 });
+if (b.find("ScreenRoot/Window/BackButton")) b.remove("ScreenRoot/Window/BackButton");
 
-// Visible text back control for child sections (alliance / champions / report / settings).
-button("ScreenRoot/Window/BackButton", "돌아가기", {
-  anchor: "bottom-left",
-  pivot: [0, 0],
-  pos: [28, 22],
-  rect_size: [220, 88],
-  font_size: 26,
-  image_ruid: R.ok,
-  enable: false,
-  display_order: 920,
-});
-b.patch("ScreenRoot/Window/BackButton", { display_order: 920 });
-
-// Settings lives on the window chrome, pinned to the panel's top-right corner.
+// HOME uses the same top-right slot as 돌아가기. Child screens shift this
+// plate left at runtime so both chrome buttons can show together.
 button("ScreenRoot/Window/SettingsButton", "설정", {
   anchor: "top-right",
-  pos: [-58, -48],
-  rect_size: [160, 88],
-  font_size: 26,
+  pivot: [0.5, 0.5],
+  pos: CLOSE_CHROME.pos,
+  rect_size: CLOSE_CHROME.size,
+  font_size: CLOSE_CHROME.font_size,
   display_order: 950,
 });
 
@@ -647,7 +614,6 @@ b.write("ui/HeadquartersUI.ui", {
       StateText: "ScreenRoot/Window/StateText",
       OpenButton: "OpenButton",
       CloseButton: "ScreenRoot/Window/CloseButton",
-      BackButton: "ScreenRoot/Window/BackButton",
       SettingsButton: "ScreenRoot/Window/SettingsButton",
       PrimaryButton: "ScreenRoot/Window/PrimaryButton",
       ManagementButton: "ScreenRoot/Window/ContentRoot/HOME/ManagementButton",
