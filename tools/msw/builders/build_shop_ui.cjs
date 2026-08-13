@@ -51,28 +51,61 @@ function button(path, value, options = {}) {
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.panel("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#000000", alpha: 0.24, raycast: true });
-panel("ScreenRoot/Window", { pos: [0, -16], rect_size: [1740, 1020], image_ruid: R.panel, raycast: true });
+b.sprite("ScreenRoot/Window", {
+  pos: [0, -16], rect_size: [1740, 1020], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true,
+});
+b.patchComponent("ScreenRoot/Window", "MOD.Core.SpriteGUIRendererComponent", {
+  Color: { r: 1, g: 1, b: 1, a: 1 },
+});
+if (b.find("ScreenRoot/Window/Frame")) {
+  b.remove("ScreenRoot/Window/Frame");
+}
+panel("ScreenRoot/Window/InnerFill", {
+  anchor: "top-center",
+  pos: [0, -148],
+  rect_size: [1684, 844],
+  image_ruid: R.inner,
+  pivot: [0.5, 1],
+  raycast: false,
+});
+b.patch("ScreenRoot/Window/InnerFill", { display_order: 1 });
+if (b.find("ScreenRoot/Window/RefreshButton")) {
+  b.remove("ScreenRoot/Window/RefreshButton");
+}
+for (const leftover of [
+  "ScreenRoot/Window/Title",
+  "ScreenRoot/Window/BalanceText",
+]) {
+  if (b.find(leftover)) {
+    b.remove(leftover);
+  }
+}
 
 panel("ScreenRoot/Window/HeaderBar", {
-  anchor: "top-center", pos: [0, -8], rect_size: [1696, 112], image_ruid: R.menu, pivot: [0.5, 1], raycast: false,
+  anchor: "top-center", pos: [0, -8], rect_size: [1696, 136], image_ruid: R.menu, pivot: [0.5, 1], raycast: false,
 });
-b.patch("ScreenRoot/Window/HeaderBar", { display_order: 1 });
+b.patch("ScreenRoot/Window/HeaderBar", { display_order: 900 });
 
-text("ScreenRoot/Window/Title", "원정대 상점", {
-  anchor: "top-left", pos: [100, -34], rect_size: [480, 50], size: 40, bold: true,
+text("ScreenRoot/Window/HeaderBar/Title", "원정대 상점", {
+  anchor: "top-left", pos: [36, -10], rect_size: [900, 52], size: 40, bold: true,
   color: C.cream, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0, 1],
+  alignment: 3,
 });
-b.patch("ScreenRoot/Window/Title", { display_order: 900 });
-text("ScreenRoot/Window/BalanceText", "캐시 0 · 성장 재화 0", {
-  anchor: "top-center", pos: [40, -34], rect_size: [640, 50], size: 28, bold: true,
-  color: C.gold, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0.5, 1],
+b.patchComponent("ScreenRoot/Window/HeaderBar/Title", "MOD.Core.TextGUIRendererComponent", {
+  HorizontalAlignment: 1, VerticalAlignment: 512,
 });
-button("ScreenRoot/Window/RefreshButton", "새로고침", {
-  anchor: "top-right", pos: [-397, -52], rect_size: [210, 88], font_size: 24,
+text("ScreenRoot/Window/HeaderBar/BalanceText", "보유 원정 토큰 0  ·  차원 결정 0", {
+  anchor: "top-left", pos: [36, -66], rect_size: [1100, 40], size: 26, bold: true,
+  color: C.gold, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0, 1],
+  alignment: 3,
+});
+b.patchComponent("ScreenRoot/Window/HeaderBar/BalanceText", "MOD.Core.TextGUIRendererComponent", {
+  HorizontalAlignment: 1, VerticalAlignment: 512,
 });
 applyCloseChrome(b, "ScreenRoot/Window/CloseButton");
 
-panel("ScreenRoot/Window/TopBar", { anchor: "top-center", pos: [0, -128], rect_size: [1580, 96], image_ruid: R.menu, pivot: [0.5, 1] });
+panel("ScreenRoot/Window/TopBar", { anchor: "top-center", pos: [0, -160], rect_size: [1580, 96], image_ruid: R.menu, pivot: [0.5, 1] });
+b.patch("ScreenRoot/Window/TopBar", { display_order: 50 });
 button("ScreenRoot/Window/TopBar/CashTabButton", "✓ 캐시샵", { pos: [-500, 0], rect_size: [280, 88], image_ruid: R.ok, color: C.ink });
 button("ScreenRoot/Window/TopBar/SupplyTabButton", "아이템샵", { pos: [0, 0], rect_size: [280, 88], color: C.ink });
 button("ScreenRoot/Window/TopBar/ChargeTabButton", "차원 결정 충전", {
@@ -156,11 +189,13 @@ for (let index = 1; index <= 6; index += 1) {
     pivot: [1, 1],
   });
   b.patch(`${root}/BonusAmount${index}`, { display_order: 42 });
+  b.patch(root, { display_order: 10 });
 }
 
 panel("ScreenRoot/Window/BottomBar", {
   anchor: "bottom-center", pos: [0, 16], rect_size: [1580, 150], image_ruid: R.menu, pivot: [0.5, 0],
 });
+b.patch("ScreenRoot/Window/BottomBar", { display_order: 20 });
 button("ScreenRoot/Window/BottomBar/PreviousPageButton", "이전", { pos: [-650, 24], rect_size: [180, 88], font_size: 24 });
 text("ScreenRoot/Window/BottomBar/PageText", "1 / 1", {
   pos: [-500, 24], rect_size: [110, 48], size: 24, color: C.cream, bold: true,
@@ -254,14 +289,13 @@ text("ScreenRoot/ConfirmPopup/Panel/Prompt", "구매하시겠습니까?", {
 const props = {
   ScreenRoot: "ScreenRoot",
   CloseButton: "ScreenRoot/Window/CloseButton",
-  RefreshButton: "ScreenRoot/Window/RefreshButton",
   CashTabButton: "ScreenRoot/Window/TopBar/CashTabButton",
   SupplyTabButton: "ScreenRoot/Window/TopBar/SupplyTabButton",
   ChargeTabButton: "ScreenRoot/Window/TopBar/ChargeTabButton",
   PreviousPageButton: "ScreenRoot/Window/BottomBar/PreviousPageButton",
   NextPageButton: "ScreenRoot/Window/BottomBar/NextPageButton",
   PageText: "ScreenRoot/Window/BottomBar/PageText",
-  BalanceText: "ScreenRoot/Window/BalanceText",
+  BalanceText: "ScreenRoot/Window/HeaderBar/BalanceText",
   InventoryText: "ScreenRoot/Window/TopBar/InventoryText",
   SelectionText: "ScreenRoot/Window/BottomBar/SelectionText",
   StatusText: "ScreenRoot/Window/BottomBar/StatusText",

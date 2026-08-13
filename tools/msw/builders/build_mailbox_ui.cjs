@@ -57,8 +57,10 @@ button("ScreenRoot/SafeArea/Window/DetailPanel/AttachmentItemTemplate", "ui.p2.m
 button("ScreenRoot/SafeArea/Window/DetailPanel/ReadButton", "ui.p2.mail.read", { anchor: "bottom-center", pos: [-150, 40], rect_size: [260, 88], image_ruid: R.ok });
 button("ScreenRoot/SafeArea/Window/DetailPanel/ClaimButton", "ui.p2.mail.claim", { anchor: "bottom-center", pos: [150, 40], rect_size: [260, 88], image_ruid: R.ok });
 
-button("ScreenRoot/SafeArea/Window/RefreshButton", "ui.p2.common.refresh", { anchor: "top-right", pivot: [1, 1], pos: [-292, -25], rect_size: [200, 88] });
-button("ScreenRoot/SafeArea/Window/ClaimAllButton", "ui.p2.mail.claim_all", { anchor: "top-right", pivot: [1, 1], pos: [-507, -25], rect_size: [200, 88], image_ruid: R.ok });
+if (b.find("ScreenRoot/SafeArea/Window/RefreshButton")) {
+  b.remove("ScreenRoot/SafeArea/Window/RefreshButton");
+}
+button("ScreenRoot/SafeArea/Window/ClaimAllButton", "ui.p2.mail.claim_all", { anchor: "top-right", pivot: [1, 1], pos: [-292, -25], rect_size: [200, 88], image_ruid: R.ok });
 text("ScreenRoot/SafeArea/Window/StatusText", "ui.p2.mail.loading", { anchor: "bottom-center", pos: [0, 14], rect_size: [980, 44], size: 24, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2 });
 
 const props = {
@@ -66,7 +68,6 @@ const props = {
   CloseButton: "ScreenRoot/SafeArea/Window/CloseButton",
   GeneralTab: "ScreenRoot/SafeArea/Window/GeneralTab",
   MarketTab: "ScreenRoot/SafeArea/Window/MarketTab",
-  RefreshButton: "ScreenRoot/SafeArea/Window/RefreshButton",
   ClaimAllButton: "ScreenRoot/SafeArea/Window/ClaimAllButton",
   MailRecyclerEntity: "ScreenRoot/SafeArea/Window/ListPanel",
   ReadButton: "ScreenRoot/SafeArea/Window/DetailPanel/ReadButton",

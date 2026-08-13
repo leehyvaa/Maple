@@ -2,6 +2,7 @@
 script DungeonDialogUILogic extends Logic
 
 	property Entity ScreenRoot = "a26bb3c5-f9b5-4e49-bd1c-4822c6623a12"
+	property ButtonComponent CloseButton = "b626c5f6-7222-46a9-afa4-607a050520c8"
 	property SpriteGUIRendererComponent Portrait = "32b60679-9e90-4288-8b53-d9d454bea48f"
 	property AvatarGUIRendererComponent AvatarPortrait = "edec7665-2ba0-4023-91f0-1ab44ab94b40"
 	property any DefaultPortraitRuid = nil
@@ -12,6 +13,7 @@ script DungeonDialogUILogic extends Logic
 	property Entity ChoiceRecyclerEntity = "c804e14e-2bd1-4e35-8c8c-d067c5ddc49f"
 	property any NextHandler = nil
 	property any SkipHandler = nil
+	property any CloseHandler = nil
 	property table CellBindings = {}
 	property table CellIndexes = {}
 	property table Choices = {}
@@ -38,6 +40,7 @@ script DungeonDialogUILogic extends Logic
 		-- Wires official dialog next and choice interactions once.
 		self.NextHandler = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, self.Next)
 		self.SkipHandler = self.SkipButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.CloseHandler = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.SkipButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.dialog.skip")
 		self.ChoiceRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateChoiceCell(index, entity) end
 	end
@@ -218,6 +221,7 @@ script DungeonDialogUILogic extends Logic
 		-- Releases dialog and recycled-choice connections.
 		if self.NextHandler ~= nil then self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.NextHandler) end
 		if self.SkipHandler ~= nil then self.SkipButton.Entity:DisconnectEvent(ButtonClickEvent, self.SkipHandler) end
+		if self.CloseHandler ~= nil then self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.CloseHandler) end
 		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
 	end
 

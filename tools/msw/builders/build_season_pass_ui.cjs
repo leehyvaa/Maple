@@ -44,9 +44,9 @@ b.patchComponent("ScreenRoot/Window/LeftPanel/Header", "MOD.Core.TextGUIRenderer
 b.patchComponent("ScreenRoot/Window/RightPanel/Header", "MOD.Core.TextGUIRendererComponent", {
   Text: "시즌패스 보상",
 });
-b.patchComponent("ScreenRoot/Window/RefreshButton", "MOD.Core.TextGUIRendererComponent", {
-  Text: "새로고침",
-});
+if (b.find("ScreenRoot/Window/RefreshButton")) {
+  b.remove("ScreenRoot/Window/RefreshButton");
+}
 b.patchComponent("ScreenRoot/Window/LeftPanel/SelectAutoButton", "MOD.Core.TextGUIRendererComponent", {
   Text: "자동 탐험 선택",
 });

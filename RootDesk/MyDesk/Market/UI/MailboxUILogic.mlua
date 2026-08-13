@@ -9,8 +9,6 @@ script MailboxUILogic extends Logic
 
 	property ButtonComponent MarketTab = "79b974ba-6963-449e-929f-aa18740053d7"
 
-	property ButtonComponent RefreshButton = "87b6e474-2c38-41d2-a2fd-aa818f158c29"
-
 	property ButtonComponent ClaimAllButton = "ee5d9d42-46be-4169-bc6b-64142602c4b8"
 
 	property Entity MailRecyclerEntity = "7d5d4585-6b05-4545-aa73-71bb14272eb8"
@@ -61,7 +59,6 @@ script MailboxUILogic extends Logic
 		self.MailCellBindings = {}
 		self.AttachmentRows = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.read = self.ReadButton.Entity:ConnectEvent(ButtonClickEvent, self.MarkRead)
 		self.Handlers.general = self.GeneralTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSource("GENERAL") end)
 		self.Handlers.market = self.MarketTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSource("MARKET") end)
@@ -284,7 +281,6 @@ script MailboxUILogic extends Logic
 			return
 		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.ReadButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.read)
 		self.GeneralTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.general)
 		self.MarketTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.market)
@@ -377,8 +373,9 @@ script MailboxUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnGeneralMailChanged(UIPresentationEvent event)
-		if event.Topic == "GENERAL_MAIL" and event.Action == "CHANGED" and self.ScreenRoot.Enable
-			and self.CurrentSource == "GENERAL" then self:Refresh() end
+		if event.Topic == "GENERAL_MAIL" and event.Action == "CHANGED" and self.ScreenRoot.Enable then
+			log("DE-MAILBOX DEFERRED_UNTIL_REOPEN")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

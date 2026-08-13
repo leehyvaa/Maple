@@ -3,7 +3,6 @@ script LiveOpsEventBoardUILogic extends Logic
 
 	property Entity ScreenRoot = "a4f11b04-c5c4-43ba-b205-f079964e81dc"
 	property ButtonComponent CloseButton = "5dd0e0b7-90c6-4205-b115-a5983797acbb"
-	property ButtonComponent RefreshButton = "cc1cedc6-68b6-4526-87f7-1b54b76d9254"
 	property ButtonComponent EnterButton = "e6cd9e0e-b8b1-460a-a62e-7620b92e761b"
 	property Entity EventRecyclerEntity = "26c8af6d-8cca-4d9b-8980-4d06111a0134"
 	property TextGUIRendererComponent NameText = "87e353af-bd88-4e34-9a99-09c9945c410f"
@@ -27,7 +26,6 @@ script LiveOpsEventBoardUILogic extends Logic
 	method void OnBeginPlay()
 		-- Wires the official event-board sample interaction pattern to project navigation.
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.enter = self.EnterButton.Entity:ConnectEvent(ButtonClickEvent, self.EnterSelected)
 		self.EnterButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.liveops.enter")
 		if self.EventRecyclerEntity.RecycleScrollView ~= nil then self.EventRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateCell(index, entity) end end
@@ -124,7 +122,6 @@ script LiveOpsEventBoardUILogic extends Logic
 	method void OnEndPlay()
 		-- Releases button and recycled-cell event connections.
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.EnterButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.enter)
 		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
 	end
@@ -137,7 +134,6 @@ script LiveOpsEventBoardUILogic extends Logic
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or not envelope.ok then
 			self.StatusText.Text = envelope ~= nil and envelope.code or "INVALID_RESPONSE"
-			if envelope ~= nil and envelope.code == "FEATURE_DISABLED" then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)

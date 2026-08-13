@@ -188,7 +188,7 @@ if (!coordinator.includes("_Priority2UIScreenRouteLogic:Register") || !coordinat
 const headquarters = UIBuilder.read("ui/HeadquartersUI.ui");
 const headquartersLifecycle = read("RootDesk/MyDesk/Expedition/UI/HeadquartersLifecycleSupportLogic.mlua");
 for (const entry of ["LiveOpsButton", "ObjectivesButton", "GuideButton", "AdminButton"]) {
-  if (!headquarters.listEntities().some((entity) => entity.path.endsWith(`/HOME/${entry}`))) failures.push(`PRODUCT_ENTRY_MISSING:${entry}`);
+  if (!headquarters.listEntities().some((entity) => entity.path.endsWith(`/Window/${entry}`))) failures.push(`PRODUCT_ENTRY_MISSING:${entry}`);
 }
 for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OPERATIONS_ADMIN"]) {
   if (!headquartersLifecycle.includes(action)) failures.push(`PRODUCT_ENTRY_ACTION_MISSING:${action}`);

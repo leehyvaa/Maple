@@ -121,8 +121,8 @@ for (const file of files) {
       if (displayOrder < 800) warnings.push(`${file}:HEADER_Z_ORDER:${entity.path}:${displayOrder}`);
     }
 
-    if (entity.name === "OpenButton" && entity.enable) {
-      warnings.push(`${file}:DEBUG_OPEN_BUTTON_ENABLED:${entity.path}`);
+    if (entity.name === "OpenButton") {
+      failures.push(`${file}:LEGACY_OPEN_BUTTON_PRESENT:${entity.path}`);
     }
 
     if (entity.name === "SafeArea") {

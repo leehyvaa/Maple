@@ -59,11 +59,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportWireHeadquartersNavigation(HeadquartersUILogic view)
-		view.Handlers.open = view.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			view:Open("HOME")
-		end)
 		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Back)
-		view.Handlers.primary = view.PrimaryButton.Entity:ConnectEvent(ButtonClickEvent, view.Primary)
 		view.Handlers.management = view.ManagementButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "") end)
 		view.Handlers.manual = view.ManualButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -94,11 +90,10 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		}
 		view.Handlers.priority2 = {}
 		for buttonName, route in pairs(priority2Actions) do
-			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/" .. buttonName)
+			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/" .. buttonName)
 			if isvalid(entity) then
-				entity.Enable = false
+				entity.Enable = true
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
-					view.ScreenRoot.Enable = false
 					_UIScreenStateLogic:Navigate(route.action, route.action == "OPEN_DIALOG" and "INTRO" or "")
 				end)
 				table.insert(view.Handlers.priority2, { entity = entity, connection = connection, flagId = route.flagId })
@@ -209,11 +204,17 @@ script HeadquartersLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyPriority2FeatureVisibility(HeadquartersUILogic view)
+		-- Keeps the four product-home tiles visible at the HOME top-left.
+		-- Route guards still block a click when the matching feature flag is off.
+		local visible = view.CurrentScreen == "HOME"
+		local visibleCount = 0
 		for _, binding in ipairs(view.Handlers.priority2 or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
-				binding.entity.Enable = _Priority2FeatureClientLogic:IsEnabled(binding.flagId)
+				binding.entity.Enable = visible
+				if visible then visibleCount += 1 end
 			end
 		end
+		log("DE-P2 HOME_TILES visible=" .. tostring(visible) .. " count=" .. tostring(visibleCount))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -238,9 +239,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			return
 		end
 		log("DE-ARCH HEADQUARTERS_UI_UNWIRE")
-		view.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.open)
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
-		view.PrimaryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.primary)
 		view.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.management)
 		view.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.manual)
 		view.TransferMarketButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.transferMarket)

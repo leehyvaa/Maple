@@ -34,7 +34,7 @@ function avatar(path,look,o={}){
   b.addComponent(path,"MOD.Core.CostumeManagerComponent",{"@type":"MOD.Core.CostumeManagerComponent",DefaultEquipUserId:"",UseCustomEquipOnly:true,CustomBodyEquip:look.body,CustomHairEquip:look.hair,CustomFaceEquip:look.face,CustomCoatEquip:look.coat||"",CustomPantsEquip:look.pants||"",CustomLongcoatEquip:look.longcoat||"",CustomShoesEquip:look.shoes,CustomOneHandedWeaponEquip:look.one||"",CustomTwoHandedWeaponEquip:look.two||"",Enable:true});
 }
 
-button("OpenButton","수동 탐험",{anchor:"bottom-left",pos:[190,235],rect_size:[300,92],image_ruid:R.ok,enable:false});
+if (b.find("OpenButton")) b.remove("OpenButton");
 b.empty("ScreenRoot",{anchor:"stretch",enable:false});
 b.panel("ScreenRoot/Dim",{anchor:"stretch",color:"#000000",alpha:0.35,raycast:true});
 b.panel("ScreenRoot/Window",{rect_size:[1840,1000],color:"#4A2E18",alpha:1,raycast:true});
@@ -213,8 +213,10 @@ b.patch("ScreenRoot/Window/InventoryRoot/ItemTemplate",{display_order:2202});
 b.patch("ScreenRoot/Window/InventoryRoot/DetailText",{display_order:2203});
 b.patch("ScreenRoot/Window/InventoryRoot/Title",{display_order:2205});
 
+if (b.find("OpenButton")) b.remove("OpenButton");
+
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
-  ScreenRoot:"ScreenRoot",OpenButton:"OpenButton",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
+  ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",

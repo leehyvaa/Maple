@@ -40,7 +40,7 @@ function button(path, value, options = {}) {
   });
 }
 
-button("OpenButton", "대원 관리", { anchor: "bottom-left", pos: [190, 130], rect_size: [300, 96], image_ruid: R.ok, enable: false });
+if (b.find("OpenButton")) b.remove("OpenButton");
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.sprite("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#1C1710", alpha: 0.62, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1670, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
@@ -105,6 +105,18 @@ text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText/PromotionText
 });
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText", "능력치", { pos: [0, 25], rect_size: [520, 190], size: 28, color: "#4B3A28", alignment: 3, bestfit: true, min_size: 24, max_size: 28, overflow: 2 });
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText", "상태", { anchor: "bottom-center", pos: [0, 34], rect_size: [520, 104], size: 26, color: "#725335", bestfit: true, min_size: 22, max_size: 26, overflow: 2, enable: false });
+button("ScreenRoot/Window/CharacterTab/DetailPanel/PromotionButton", "승급하기", {
+  pos: [-115, -118], rect_size: [210, 88], image_ruid: R.ok, font_size: 25,
+});
+button("ScreenRoot/Window/CharacterTab/DetailPanel/InstructorAssignButton", "교관 배정", {
+  pos: [115, -118], rect_size: [210, 88], font_size: 25,
+});
+button("ScreenRoot/Window/CharacterTab/DetailPanel/RetireButton", "은퇴하기", {
+  pos: [-115, -210], rect_size: [210, 88], font_size: 25,
+});
+button("ScreenRoot/Window/CharacterTab/DetailPanel/ReleaseButton", "방출하기", {
+  pos: [115, -210], rect_size: [210, 88], font_size: 25,
+});
 
 b.empty("ScreenRoot/Window/EquipmentTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/EquipmentTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
@@ -321,6 +333,7 @@ for (const shortcut of [
 ]) {
   if (b.find(shortcut)) b.remove(shortcut);
 }
+if (b.find("OpenButton")) b.remove("OpenButton");
 
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
@@ -329,7 +342,7 @@ b.write(OUTPUT, {
     EquipmentTab: "ScreenRoot/Window/EquipmentTab", GrowthTab: "ScreenRoot/Window/GrowthTab",
     GrowthItemsTab: "ScreenRoot/Window/GrowthItemsTab",
     SpecialTab: "ScreenRoot/Window/SpecialTab", CharacterRail: "ScreenRoot/Window/CharacterRail",
-    OpenButton: "OpenButton", CloseButton: "ScreenRoot/Window/CloseButton",
+    CloseButton: "ScreenRoot/Window/CloseButton",
     CharacterTabButton: "ScreenRoot/Window/TabBar/CharacterTabButton",
     EquipmentTabButton: "ScreenRoot/Window/TabBar/EquipmentTabButton",
     GrowthTabButton: "ScreenRoot/Window/TabBar/GrowthTabButton",
@@ -364,6 +377,10 @@ b.write(OUTPUT, {
     SensePolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/SensePolicyButton",
     LuckPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/LuckPolicyButton",
     CharacterRecordButton: "ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterRecordButton",
+    PromotionButton: "ScreenRoot/Window/CharacterTab/DetailPanel/PromotionButton",
+    InstructorAssignButton: "ScreenRoot/Window/CharacterTab/DetailPanel/InstructorAssignButton",
+    RetireButton: "ScreenRoot/Window/CharacterTab/DetailPanel/RetireButton",
+    ReleaseButton: "ScreenRoot/Window/CharacterTab/DetailPanel/ReleaseButton",
     CharacterNameText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText",
     CharacterPromotionText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText/PromotionText",
     CharacterStatsText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText",

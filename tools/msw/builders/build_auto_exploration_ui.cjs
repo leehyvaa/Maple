@@ -91,15 +91,7 @@ function closeButton(path) {
   b.patch(`${path}/Icon`, { display_order: 1001 });
 }
 
-// Automatic exploration is entered from Dungeon Exploration. Keep the legacy
-// bound opener for compatibility, but do not expose a duplicate standalone menu.
-button("OpenButton", "자동 탐험", {
-  anchor: "bottom-left",
-  pos: [510, 235],
-  rect_size: [280, 92],
-  image_ruid: R.ok,
-  enable: false,
-});
+if (b.find("OpenButton")) b.remove("OpenButton");
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.panel("ScreenRoot/Dim", {
@@ -312,6 +304,8 @@ button("ScreenRoot/Window/ReplayPanel/ReplaySpeed4Button", "4배", {
   font_size: 25,
 });
 
+if (b.find("OpenButton")) b.remove("OpenButton");
+
 b.write("ui/AutoExplorationUI.ui", {
   lint: true,
   strict: true,
@@ -324,7 +318,6 @@ b.write("ui/AutoExplorationUI.ui", {
       WaitingPanel: "ScreenRoot/Window/WaitingPanel",
       CompletePanel: "ScreenRoot/Window/CompletePanel",
       ReplayPanel: "ScreenRoot/Window/ReplayPanel",
-      OpenButton: "OpenButton",
       CloseButton: "ScreenRoot/Window/CloseButton",
       SafeButton: "ScreenRoot/Window/DispatchPanel/SafeButton",
       FastButton: "ScreenRoot/Window/DispatchPanel/FastButton",

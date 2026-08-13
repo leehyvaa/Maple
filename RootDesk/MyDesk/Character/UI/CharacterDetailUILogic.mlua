@@ -1,8 +1,6 @@
 @Logic
 script CharacterDetailUILogic extends Logic
 
-	property ButtonComponent OpenButton = "cd3cfb2e-23d9-4f8a-bd88-ad576623fae1"
-
 	property Entity ScreenRoot = "748e2d86-871d-4077-8b6a-06404cbf1e08"
 
 	property ButtonComponent CloseButton = "565d2e89-bf70-4ecf-967d-e58bd7a89792"
@@ -35,15 +33,41 @@ script CharacterDetailUILogic extends Logic
 
 	property TextGUIRendererComponent StatusText = "dd8888fc-949b-42af-9bd0-12a15c044cf5"
 
-	property ButtonComponent HairButton = "c24bd7c0-3cb4-4607-b285-b8559124f8e1"
+	property ButtonComponent HairPrevButton = "2a1348b2-b0d1-4877-911c-0a57b497592e"
 
-	property ButtonComponent FaceButton = "7a9df05c-bb97-464c-a8a8-a1196f96f1ea"
+	property ButtonComponent HairNextButton = "39f0e819-26ff-40d4-aa04-fe966703aba7"
 
-	property ButtonComponent OutfitButton = "e11ac881-2e92-4a1a-96a7-881731311f52"
+	property TextGUIRendererComponent HairValueText = "515e4c7d-3dcf-4dd2-a593-a0604482e591"
 
-	property ButtonComponent WingButton = "0f209c30-ab60-4bb9-a7bd-b7f4d3635f30"
+	property ButtonComponent FacePrevButton = "fbe65a3d-7f36-413b-a9a8-db271dccf9bd"
+
+	property ButtonComponent FaceNextButton = "166eac8b-c25a-44f2-af0a-6622b689fe8b"
+
+	property TextGUIRendererComponent FaceValueText = "07a98cfc-573e-4fe0-aa8c-057685c3013c"
+
+	property ButtonComponent OutfitPrevButton = "114faac6-e8d1-43fe-a0cb-598336090858"
+
+	property ButtonComponent OutfitNextButton = "50dc5fbf-14e5-4b31-961e-315554907e81"
+
+	property TextGUIRendererComponent OutfitValueText = "443d308c-368c-4e7b-81a9-67e7d4dadc60"
+
+	property ButtonComponent WingPrevButton = "f9c6616a-20cd-4f08-9e64-713473317449"
+
+	property ButtonComponent WingNextButton = "adb3b61d-7dcb-4cca-8238-93ad4c3c6fb8"
+
+	property TextGUIRendererComponent WingValueText = "4ae9da18-e866-41c2-8fef-d1dfa1fb3cd3"
 
 	property ButtonComponent SaveAppearanceButton = "30ac6647-83ee-40c7-b320-aaf83da1c0ba"
+
+	property Entity AppearanceConfirmPopup = "8b276666-2d01-45db-afae-b86e13b19d9b"
+
+	property TextGUIRendererComponent AppearanceConfirmOwnedText = "a06b322f-50fc-44d2-8e5d-510c562e3673"
+
+	property TextGUIRendererComponent AppearanceConfirmMessage = "5fb0256f-7476-4c95-a561-565d4fe71d3f"
+
+	property ButtonComponent AppearanceConfirmYesButton = "266fda58-35ee-4856-b2dc-813a8b4bab08"
+
+	property ButtonComponent AppearanceConfirmNoButton = "674c2997-331f-4d27-b3f9-f3baf474ca6a"
 
 	property ButtonComponent PersonalityKeepButton = "515f26f9-d77d-4c37-ba0f-537174c4cb03"
 
@@ -52,8 +76,6 @@ script CharacterDetailUILogic extends Logic
 	property ButtonComponent InstructorCycleButton = "542befe8-6866-4c47-b36f-1ebee7c99c2f"
 
 	property ButtonComponent InstructorConfirmButton = "f6db9215-ac38-41ea-89c7-d0a056fbf17d"
-
-	property ButtonComponent InstantScoutButton = "268dd991-e8d9-4aec-8757-c9946e14bcc2"
 
 	property any Handlers = nil
 
@@ -75,6 +97,10 @@ script CharacterDetailUILogic extends Logic
 
 	property integer InstructorCandidateIndex = 1
 
+	property string AppearanceConfirmMode = ""
+
+	property boolean AppearancePurchaseInFlight = false
+
 	property integer SnapshotLoadSerial = 0
 
 	property integer AvatarApplySerial = 0
@@ -83,9 +109,8 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Wires the independent character-meta launcher and all modal controls.
+		-- Wires character-meta modal controls. The screen is opened from the maintenance avatar panel.
 		self.Handlers = {}
-		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.RequestOpen)
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.previous = self.PrevButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Cycles the roster by the step assigned to this button.
@@ -96,27 +121,52 @@ script CharacterDetailUILogic extends Logic
 			self:CycleCharacter(1)
 		end)
 		self.Handlers.rename = self.RenameButton.Entity:ConnectEvent(ButtonClickEvent, self.Rename)
-		self.Handlers.hair = self.HairButton.Entity:ConnectEvent(ButtonClickEvent,
+		self.Handlers.hairPrev = self.HairPrevButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				-- Invokes CycleAppearance with the value captured for this button.
-				self:CycleAppearance("HAIR")
+				-- Cycles the hair catalog backward.
+				self:CycleAppearance("HAIR", -1)
 			end)
-		self.Handlers.face = self.FaceButton.Entity:ConnectEvent(ButtonClickEvent,
+		self.Handlers.hairNext = self.HairNextButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				-- Invokes CycleAppearance with the value captured for this button.
-				self:CycleAppearance("FACE")
+				-- Cycles the hair catalog forward.
+				self:CycleAppearance("HAIR", 1)
 			end)
-		self.Handlers.outfit = self.OutfitButton.Entity:ConnectEvent(ButtonClickEvent,
+		self.Handlers.facePrev = self.FacePrevButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				-- Invokes CycleAppearance with the value captured for this button.
-				self:CycleAppearance("OUTFIT")
+				-- Cycles the face catalog backward.
+				self:CycleAppearance("FACE", -1)
 			end)
-		self.Handlers.wing = self.WingButton.Entity:ConnectEvent(ButtonClickEvent,
+		self.Handlers.faceNext = self.FaceNextButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				-- Invokes CycleAppearance with the value captured for this button.
-				self:CycleAppearance("WING")
+				-- Cycles the face catalog forward.
+				self:CycleAppearance("FACE", 1)
 			end)
-		self.Handlers.appearance = self.SaveAppearanceButton.Entity:ConnectEvent(ButtonClickEvent, self.SaveAppearance)
+		self.Handlers.outfitPrev = self.OutfitPrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Cycles the outfit catalog backward.
+				self:CycleAppearance("OUTFIT", -1)
+			end)
+		self.Handlers.outfitNext = self.OutfitNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Cycles the outfit catalog forward.
+				self:CycleAppearance("OUTFIT", 1)
+			end)
+		self.Handlers.wingPrev = self.WingPrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Cycles the wing catalog backward.
+				self:CycleAppearance("WING", -1)
+			end)
+		self.Handlers.wingNext = self.WingNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Cycles the wing catalog forward.
+				self:CycleAppearance("WING", 1)
+			end)
+		self.Handlers.appearance = self.SaveAppearanceButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.RequestAppearanceChange)
+		self.Handlers.appearanceConfirmYes = self.AppearanceConfirmYesButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.ConfirmAppearanceChange)
+		self.Handlers.appearanceConfirmNo = self.AppearanceConfirmNoButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.CloseAppearanceConfirm)
 		self.Handlers.interact = self.InteractButton.Entity:ConnectEvent(ButtonClickEvent, self.Interact)
 		self.Handlers.career = self.CareerTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
@@ -147,17 +197,16 @@ script CharacterDetailUILogic extends Logic
 			self.CycleInstructorCandidate)
 		self.Handlers.instructorConfirm = self.InstructorConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 			self.ConfirmInstructor)
-		self.OpenButton.Entity.Enable = false
-		self.InstantScoutButton.Entity.Enable = false
 		self.AvatarPreview.Entity.Enable = false
+		self.AppearanceConfirmPopup.Enable = false
 		self.ScreenRoot.Enable = false
+		log("DE-CHAR OnBeginPlay")
 		self:SyncScreenState()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SyncScreenState()
-		-- Keeps the legacy world HUD launcher hidden; 대원 기록 now lives on the maintenance avatar panel.
-		self.OpenButton.Entity.Enable = false
+		-- 대원 기록 is opened from the maintenance avatar panel, not a world HUD launcher.
 		if self.ScreenRoot.Enable and (_UIScreenStateLogic.CurrentLayer ~= "MODAL"
 			or _UIScreenStateLogic.CurrentScreen ~= "CHARACTER_META") then
 			self.ScreenRoot.Enable = false
@@ -185,17 +234,12 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RequestOpen()
-		-- Publishes the product-home launcher intent through the central screen coordinator.
-		_UIScreenStateLogic:Navigate("OPEN_CHARACTER_META", "")
-	end
-
-	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the coordinator-owned modal and requests fresh authoritative character data through the bridge.
 		self.ScreenRoot.Enable = true
-		self.OpenButton.Entity.Enable = false
 		self.AvatarPreview.Entity.Enable = false
+		self:CloseAppearanceConfirm()
+		self.AppearancePurchaseInFlight = false
 		self.SnapshotLoadSerial += 1
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.001")
 		local bridge = self:GetBridge()
@@ -216,6 +260,8 @@ script CharacterDetailUILogic extends Logic
 			self.AvatarSettleTimerId = 0
 		end
 		self.AvatarPreview.Entity.Enable = false
+		self:CloseAppearanceConfirm()
+		self.AppearancePurchaseInFlight = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
 	end
@@ -344,18 +390,29 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleAppearance(string category)
+	method integer WrapAppearanceIndex(integer index, integer count, integer direction)
+		-- Wraps a 1-based catalog index so left/right arrows stay inside the projected pool.
+		local safeCount = math.max(1, count)
+		return ((index - 1 + direction) % safeCount) + 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleAppearance(string category, integer direction)
 		-- Cycles only within the server-projected catalog boundary.
+		local step = direction == 0 and 1 or direction
 		if category == "HAIR" then
-			self.HairIndex = (self.HairIndex % self:AppearanceCount("HAIR")) + 1
+			self.HairIndex = self:WrapAppearanceIndex(self.HairIndex, self:AppearanceCount("HAIR"), step)
 		elseif category == "FACE" then
-			self.FaceIndex = (self.FaceIndex % self:AppearanceCount("FACE")) + 1
+			self.FaceIndex = self:WrapAppearanceIndex(self.FaceIndex, self:AppearanceCount("FACE"), step)
 		elseif category == "OUTFIT" then
-			self.OutfitIndex = (self.OutfitIndex % self:AppearanceCount("OUTFIT")) + 1
+			self.OutfitIndex = self:WrapAppearanceIndex(self.OutfitIndex, self:AppearanceCount("OUTFIT"), step)
 		else
 			local wings = self:WingCosmeticOptions()
-			self.WingIndex = #wings > 0 and ((self.WingIndex % #wings) + 1) or 1
+			self.WingIndex = self:WrapAppearanceIndex(self.WingIndex, math.max(1, #wings), step)
 		end
+		log("DE-CHAR APPEARANCE_CYCLE category=" .. category .. " dir=" .. tostring(step)
+			.. " hair=" .. tostring(self.HairIndex) .. " face=" .. tostring(self.FaceIndex)
+			.. " outfit=" .. tostring(self.OutfitIndex) .. " wing=" .. tostring(self.WingIndex))
 		self:RenderActionLabels()
 	end
 
@@ -381,6 +438,87 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RequestAppearanceChange()
+		-- Opens a confirm popup: spend an owned token, or buy one with dimension crystals.
+		local character = self:CurrentCharacter()
+		if character == nil or character.runLocked == true then
+			return
+		end
+		if self.AppearancePurchaseInFlight then
+			return
+		end
+		local tokens = self.Snapshot ~= nil and (self.Snapshot.appearanceTokens or 0) or 0
+		if tokens > 0 then
+			self:OpenAppearanceConfirm("APPLY")
+		else
+			self:OpenAppearanceConfirm("BUY")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenAppearanceConfirm(string mode)
+		-- Shows the appearance confirm popup with the owned-token count in the top-right.
+		self.AppearanceConfirmMode = mode
+		local tokens = self.Snapshot ~= nil and (self.Snapshot.appearanceTokens or 0) or 0
+		self.AppearanceConfirmOwnedText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.047") .. tostring(tokens)
+		self.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.045")
+		self.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.046")
+		if mode == "BUY" then
+			self.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.081")
+		else
+			self.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
+		end
+		self.AppearanceConfirmPopup.Enable = true
+		log("DE-CHAR APPEARANCE_CONFIRM mode=" .. mode .. " tokens=" .. tostring(tokens))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseAppearanceConfirm()
+		-- Hides the appearance confirm popup without changing catalog preview state.
+		self.AppearanceConfirmMode = ""
+		self.AppearanceConfirmPopup.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmAppearanceChange()
+		-- Confirms either a dimension-crystal purchase or a token spend for the previewed look.
+		local mode = self.AppearanceConfirmMode
+		if mode == "BUY" then
+			self:PurchaseAppearanceToken()
+			return
+		end
+		if mode == "APPLY" then
+			self:CloseAppearanceConfirm()
+			self:SaveAppearance()
+			return
+		end
+		self:CloseAppearanceConfirm()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PurchaseAppearanceToken()
+		-- Buys CASH_APPEARANCE_TOKEN with dimension crystals, then applies the previewed look.
+		if self.AppearancePurchaseInFlight then
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
+			self:CloseAppearanceConfirm()
+			return
+		end
+		local productId = self.Snapshot ~= nil and self.Snapshot.appearanceTokenProductId or "CASH_APPEARANCE_TOKEN"
+		if productId == nil or productId == "" then
+			productId = "CASH_APPEARANCE_TOKEN"
+		end
+		self.AppearancePurchaseInFlight = true
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.083")
+		log("DE-CHAR APPEARANCE_BUY product=" .. productId)
+		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, productId, 1,
+			"meta-appearance-buy-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SaveAppearance()
 		-- Requests an atomic appearance-token spend and saved appearance update.
 		local character = self:CurrentCharacter()
@@ -392,6 +530,9 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.007")
+		log("DE-CHAR APPEARANCE_APPLY hair=" .. tostring(self.HairIndex)
+			.. " face=" .. tostring(self.FaceIndex) .. " outfit=" .. tostring(self.OutfitIndex)
+			.. " wing=" .. self:CurrentWingCosmeticId())
 		_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomize(bridge, character.characterId, self.HairIndex, self.FaceIndex, self.OutfitIndex,
 			self:CurrentWingCosmeticId(),
 			"meta-appearance-" .. _UtilLogic:NewGuid())
@@ -610,27 +751,27 @@ script CharacterDetailUILogic extends Logic
 		-- Updates appearance-token, personality, and instructor action affordances.
 		local character = self:CurrentCharacter()
 		local busy = character ~= nil and character.runLocked == true
-		self.HairButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.037")
+		self.HairValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.037")
 			.. tostring(self.HairIndex)
 			.. " / " .. tostring(self:AppearanceCount("HAIR"))
-		self.FaceButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.038")
+		self.FaceValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.038")
 			.. tostring(self.FaceIndex)
 			.. " / " .. tostring(self:AppearanceCount("FACE"))
-		self.OutfitButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.039")
+		self.OutfitValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.039")
 			.. tostring(self.OutfitIndex)
 			.. " / " .. tostring(self:AppearanceCount("OUTFIT"))
-		self.WingButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.040")
+		self.WingValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.040")
 			.. self:WingCosmeticLabel(self:CurrentWingCosmeticId())
-		local saveAppearanceLabel = _PresentationCopyCatalogLogic:Text("ui.character.041")
-		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = saveAppearanceLabel
-			.. tostring(self.Snapshot.appearanceTokens
-			or 0)
-			.. ")"
-		self.HairButton.Entity.Enable = not busy
-		self.FaceButton.Entity.Enable = not busy
-		self.OutfitButton.Entity.Enable = not busy
-		self.WingButton.Entity.Enable = not busy
-		self.SaveAppearanceButton.Entity.Enable = not busy and (self.Snapshot.appearanceTokens or 0) > 0
+		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.084")
+		self.HairPrevButton.Entity.Enable = not busy
+		self.HairNextButton.Entity.Enable = not busy
+		self.FacePrevButton.Entity.Enable = not busy
+		self.FaceNextButton.Entity.Enable = not busy
+		self.OutfitPrevButton.Entity.Enable = not busy
+		self.OutfitNextButton.Entity.Enable = not busy
+		self.WingPrevButton.Entity.Enable = not busy
+		self.WingNextButton.Entity.Enable = not busy
+		self.SaveAppearanceButton.Entity.Enable = not busy
 		self.RenameInput.Entity.Enable = not busy
 		self.RenameButton.Entity.Enable = not busy
 		self.InteractButton.Entity.Enable = not busy
@@ -653,7 +794,6 @@ script CharacterDetailUILogic extends Logic
 			self.InstructorCycleButton.Entity.TextGUIRendererComponent.Text = instructorCycleLabel
 				.. self:TendencyName(instructor.candidates[self.InstructorCandidateIndex])
 		end
-		self.InstantScoutButton.Entity.Enable = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -702,6 +842,7 @@ script CharacterDetailUILogic extends Logic
 			NAME_RESERVED = _PresentationCopyCatalogLogic:Text("ui.character.057"),
 				NAME_DUPLICATE = _PresentationCopyCatalogLogic:Text("ui.character.058"),
 			RESOURCE_LOW_appearance_token = _PresentationCopyCatalogLogic:Text("ui.character.059"),
+			RESOURCE_LOW_dimension_crystal = _PresentationCopyCatalogLogic:Text("ui.character.085"),
 				COSMETIC_NOT_OWNED = _PresentationCopyCatalogLogic:Text("ui.character.060"),
 			INTERACTION_COOLDOWN = _PresentationCopyCatalogLogic:Text("ui.character.061"),
 			PERSONALITY_CHOICE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.062"),
@@ -784,16 +925,21 @@ script CharacterDetailUILogic extends Logic
 		if self.Handlers == nil then
 			return
 		end
-		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.PrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
 		self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
 		self.RenameButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rename)
-		self.HairButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hair)
-		self.FaceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.face)
-		self.OutfitButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.outfit)
-		self.WingButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.wing)
+		self.HairPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hairPrev)
+		self.HairNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hairNext)
+		self.FacePrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.facePrev)
+		self.FaceNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.faceNext)
+		self.OutfitPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.outfitPrev)
+		self.OutfitNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.outfitNext)
+		self.WingPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.wingPrev)
+		self.WingNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.wingNext)
 		self.SaveAppearanceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearance)
+		self.AppearanceConfirmYesButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearanceConfirmYes)
+		self.AppearanceConfirmNoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearanceConfirmNo)
 		self.InteractButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.interact)
 		self.CareerTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.career)
 		self.BondTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bond)
@@ -839,6 +985,47 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnCharacterDetailShopResult(UIPresentationEvent event)
+		-- Applies a dimension-crystal appearance-token purchase, then spends it on the previewed look.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REQUEST_RESULT")
+		if envelope == nil or event.Action ~= "PurchaseShop" then
+			return
+		end
+		if not self.AppearancePurchaseInFlight then
+			return
+		end
+		self.AppearancePurchaseInFlight = false
+		if not self.ScreenRoot.Enable then
+			return
+		end
+		self:CloseAppearanceConfirm()
+		if envelope.ok ~= true then
+			self.StatusText.Text = self:CodeMessage(envelope.code or "")
+			log("DE-CHAR APPEARANCE_BUY_FAIL code=" .. tostring(envelope.code or ""))
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if payload == nil then
+			self.StatusText.Text = self:CodeMessage("INVALID_PAYLOAD")
+			log("DE-CHAR APPEARANCE_BUY_FAIL code=INVALID_PAYLOAD")
+			return
+		end
+		local shop = payload.shop or {}
+		local wallet = shop.wallet or {}
+		if self.Snapshot ~= nil then
+			self.Snapshot.appearanceTokens = wallet.appearance_token or self.Snapshot.appearanceTokens or 0
+			self.Snapshot.dimensionCrystals = wallet.dimension_crystal or self.Snapshot.dimensionCrystals or 0
+		end
+		log("DE-CHAR APPEARANCE_BUY_OK tokens="
+			.. tostring(self.Snapshot ~= nil and self.Snapshot.appearanceTokens or 0))
+		self:SaveAppearance()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
@@ -848,6 +1035,8 @@ script CharacterDetailUILogic extends Logic
 			_TimerService:ClearTimer(self.AvatarSettleTimerId)
 			self.AvatarSettleTimerId = 0
 		end
+		self:CloseAppearanceConfirm()
+		self.AppearancePurchaseInFlight = false
 	end
 
 end

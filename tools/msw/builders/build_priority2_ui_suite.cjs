@@ -2,7 +2,7 @@
 
 const fs = require("fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
-const { R } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 
 function create(name) {
   const uiPath = `ui/${name}.ui`;
@@ -37,10 +37,7 @@ function shell(b, title, size = [1440, 780]) {
   safeArea(b, "ScreenRoot/SafeArea");
   b.sprite("ScreenRoot/SafeArea/Window", { pos: [0, -30], rect_size: size, image_ruid: R.panel, color: "#FFFFFF", raycast: true });
   text(b, "ScreenRoot/SafeArea/Window/Title", title, { anchor: "top-center", pos: [-Math.min(300, (size[0] - 720) / 2), -48], rect_size: [720, 64], size: 40, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3 });
-  button(b, "ScreenRoot/SafeArea/Window/CloseButton", "", { anchor: "top-right", pos: [-58, -54], rect_size: [88, 88], image_ruid: R.close, alpha: 0, display_order: 1000 });
-  b.sprite("ScreenRoot/SafeArea/Window/CloseButton/Icon", { rect_size: [48, 48], image_ruid: R.close, color: "#FFFFFF", alpha: 1, raycast: false, display_order: 1001 });
-  b.patch("ScreenRoot/SafeArea/Window/CloseButton", { display_order: 1000 });
-  b.patch("ScreenRoot/SafeArea/Window/CloseButton/Icon", { display_order: 1001 });
+  applyCloseChrome(b, "ScreenRoot/SafeArea/Window/CloseButton");
   text(b, "ScreenRoot/SafeArea/Window/StatusText", "", { anchor: "bottom-center", pos: [0, 18], rect_size: [1100, 44], size: 22, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2 });
 }
 function recycler(b, path, header, itemKey) {
@@ -58,8 +55,10 @@ function recycler(b, path, header, itemKey) {
   text(b, "ScreenRoot/SafeArea/Window/Detail/BodyText", "", { anchor: "top-center", pos: [0, -125], rect_size: [560, 200], size: 25, color: "#4B3A28" });
   text(b, "ScreenRoot/SafeArea/Window/Detail/TimeText", "", { anchor: "bottom-center", pos: [0, 135], rect_size: [560, 70], size: 24, color: "#6A4325" });
   button(b, "ScreenRoot/SafeArea/Window/Detail/EnterButton", "ui.p2.liveops.enter", { anchor: "bottom-center", pos: [0, 42], rect_size: [280, 88], image_ruid: R.ok, enable: false });
-  button(b, "ScreenRoot/SafeArea/Window/RefreshButton", "ui.p2.common.refresh", { anchor: "top-right", pos: [-300, -58], rect_size: [210, 88] });
-  b.write("ui/LiveOpsEventBoardUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/LiveOps/UI/LiveOpsEventBoardUILogic.mlua", props: { ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/SafeArea/Window/CloseButton", RefreshButton: "ScreenRoot/SafeArea/Window/RefreshButton", EnterButton: "ScreenRoot/SafeArea/Window/Detail/EnterButton", EventRecyclerEntity: "ScreenRoot/SafeArea/Window/EventList", NameText: "ScreenRoot/SafeArea/Window/Detail/NameText", BodyText: "ScreenRoot/SafeArea/Window/Detail/BodyText", TimeText: "ScreenRoot/SafeArea/Window/Detail/TimeText", StatusText: "ScreenRoot/SafeArea/Window/StatusText" } } });
+  if (b.find("ScreenRoot/SafeArea/Window/RefreshButton")) {
+    b.remove("ScreenRoot/SafeArea/Window/RefreshButton");
+  }
+  b.write("ui/LiveOpsEventBoardUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/LiveOps/UI/LiveOpsEventBoardUILogic.mlua", props: { ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/SafeArea/Window/CloseButton", EnterButton: "ScreenRoot/SafeArea/Window/Detail/EnterButton", EventRecyclerEntity: "ScreenRoot/SafeArea/Window/EventList", NameText: "ScreenRoot/SafeArea/Window/Detail/NameText", BodyText: "ScreenRoot/SafeArea/Window/Detail/BodyText", TimeText: "ScreenRoot/SafeArea/Window/Detail/TimeText", StatusText: "ScreenRoot/SafeArea/Window/StatusText" } } });
 }
 {
   const b = create("GMMessageBannerUI");
@@ -99,6 +98,7 @@ function recycler(b, path, header, itemKey) {
   b.upsertComponent("/ui/DialogUI/ScreenRoot", "script.Priority2KeyboardInputComponent", { Context: "DIALOG" });
   b.sprite("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#17120D", alpha: 0.46, raycast: true });
   safeArea(b, "ScreenRoot/SafeArea");
+  applyCloseChrome(b, "ScreenRoot/SafeArea/CloseButton");
   b.sprite("ScreenRoot/SafeArea/DialogPanel", { anchor: "bottom-center", pos: [0, 95], rect_size: [1440, 360], image_ruid: R.panel, color: "#FFFFFF", raycast: true });
   b.sprite("ScreenRoot/SafeArea/DialogPanel/Portrait", { anchor: "bottom-left", pos: [165, 165], rect_size: [250, 250], image_ruid: R.characterSlot, color: "#FFFFFF" });
   b.avatar("ScreenRoot/SafeArea/DialogPanel/AvatarPortrait", { anchor: "bottom-left", pos: [165, 40], rect_size: [250, 330], pivot: [0.5, 0], preserve_avatar: 1, raycast: false, enable: false });
@@ -109,7 +109,7 @@ function recycler(b, path, header, itemKey) {
   b.panel("ScreenRoot/SafeArea/DialogPanel/ChoiceList", { anchor: "top-right", pos: [-225, -55], rect_size: [410, 200], color: "#FFF3D6", alpha: 1, raycast: true, enable: false });
   button(b, "ScreenRoot/SafeArea/DialogPanel/ChoiceList/ItemTemplate", "ui.p2.dialog.choice", { rect_size: [360, 88], font_size: 24 });
   b.upsertComponent("/ui/DialogUI/ScreenRoot/SafeArea/DialogPanel/ChoiceList", "script.RecycleScrollView", { ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1 });
-  b.write("ui/DialogUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/Dialog/UI/DungeonDialogUILogic.mlua", props: { ScreenRoot: "ScreenRoot", Portrait: "ScreenRoot/SafeArea/DialogPanel/Portrait", AvatarPortrait: "ScreenRoot/SafeArea/DialogPanel/AvatarPortrait", SpeakerText: "ScreenRoot/SafeArea/DialogPanel/SpeakerText", BodyText: "ScreenRoot/SafeArea/DialogPanel/BodyText", SkipButton: "ScreenRoot/SafeArea/DialogPanel/SkipButton", NextButton: "ScreenRoot/SafeArea/DialogPanel/NextButton", ChoiceRecyclerEntity: "ScreenRoot/SafeArea/DialogPanel/ChoiceList" } } });
+  b.write("ui/DialogUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/Dialog/UI/DungeonDialogUILogic.mlua", props: { ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/SafeArea/CloseButton", Portrait: "ScreenRoot/SafeArea/DialogPanel/Portrait", AvatarPortrait: "ScreenRoot/SafeArea/DialogPanel/AvatarPortrait", SpeakerText: "ScreenRoot/SafeArea/DialogPanel/SpeakerText", BodyText: "ScreenRoot/SafeArea/DialogPanel/BodyText", SkipButton: "ScreenRoot/SafeArea/DialogPanel/SkipButton", NextButton: "ScreenRoot/SafeArea/DialogPanel/NextButton", ChoiceRecyclerEntity: "ScreenRoot/SafeArea/DialogPanel/ChoiceList" } } });
 }
 {
   const b = create("OperationsAdminUI"); shell(b, "ui.p2.admin.title", [1500, 820]);

@@ -1,7 +1,7 @@
 const fs = require("fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
 const UI_PATH = "ui/CharacterDetailUI.ui";
 const b = fs.existsSync(UI_PATH) ? UIBuilder.read(UI_PATH) : new UIBuilder("CharacterDetailUI", 5, true);
 
@@ -34,20 +34,50 @@ function button(path, value, options = {}) {
 }
 
 function closeButton(path) {
-  button(path, "", { anchor: "top-right", pos: [-58, -54], rect_size: [88, 88], image_ruid: R.close, alpha: 0 });
-  b.sprite(`${path}/Icon`, { rect_size: [46, 46], image_ruid: R.close, color: "#FFFFFF", alpha: 1, raycast: false });
-  b.patch(path, { display_order: 1000 });
-  b.patch(`${path}/Icon`, { display_order: 1001 });
+  applyCloseChrome(b, path);
 }
 
-button("OpenButton", "대원 기록", { anchor: "bottom-left", pos: [210, 72], rect_size: [230, 88], image_ruid: R.ok, enable: false });
-b.patch("OpenButton", { display_order: 1500 });
+function arrowButton(path, imageRuid, options = {}) {
+  button(path, "", {
+    rect_size: [88, 88], font_size: 24, image_ruid: imageRuid, color: "#5B351B",
+    ...options,
+  });
+  b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", {
+    Text: "", FontColor: { r: 1, g: 1, b: 1, a: 0 },
+  });
+}
+
+function appearanceRow(path, label, y) {
+  b.empty(path, { anchor: "top-center", pos: [0, y], rect_size: [420, 88] });
+  arrowButton(`${path}/Prev`, R.arrowLeft, { anchor: "middle-left", pos: [0, 0], rect_size: [88, 88] });
+  b.sprite(`${path}/Value`, {
+    anchor: "middle-center", pos: [0, 0], rect_size: [232, 88],
+    image_ruid: R.button, color: "#FFFFFF", alpha: 1, raycast: false,
+    text: label, text_size: 24, text_color: "#FFF1C8", text_bold: true, text_alignment: 4,
+  });
+  b.patchComponent(`${path}/Value`, "MOD.Core.TextGUIRendererComponent", {
+    Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 24, MaxSize: 24, Overflow: 2,
+    Padding: { left: 10, right: 10, top: 6, bottom: 6 },
+  });
+  arrowButton(`${path}/Next`, R.arrowRight, { anchor: "middle-right", pos: [0, 0], rect_size: [88, 88] });
+}
+
+for (const leftover of [
+  "OpenButton",
+  "ScreenRoot/Window/Right/InstantScoutButton",
+  "ScreenRoot/Window/Right/HairButton",
+  "ScreenRoot/Window/Right/FaceButton",
+  "ScreenRoot/Window/Right/OutfitButton",
+  "ScreenRoot/Window/Right/WingButton",
+]) {
+  if (b.find(leftover)) b.remove(leftover);
+}
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.panel("ScreenRoot/Dim", { anchor: "stretch", color: "#080604", alpha: 0.9, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1660, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
 text("ScreenRoot/Window/Title", "대원 기록 · 관계 · 외형", {
-  anchor: "top-center", pos: [0, -42], rect_size: [1100, 64], size: 42, bold: true,
+  anchor: "top-center", pos: [-80, -42], rect_size: [980, 64], size: 42, bold: true,
   color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3, min_size: 34,
 });
 b.patch("ScreenRoot/Window/Title", { display_order: 900 });
@@ -98,22 +128,45 @@ text("ScreenRoot/Window/Center/StatusText", "서버에서 대원 정보를 확�
 });
 
 text("ScreenRoot/Window/Right/AppearanceTitle", "외형 미리보기", { anchor: "top-center", pos: [0, -48], rect_size: [420, 50], size: 29, bold: true, color: "#5B351B" });
-button("ScreenRoot/Window/Right/HairButton", "헤어 1 / 3", { anchor: "top-center", pos: [0, -105], rect_size: [390, 88], font_size: 24 });
-button("ScreenRoot/Window/Right/FaceButton", "얼굴 1 / 3", { anchor: "top-center", pos: [0, -200], rect_size: [390, 88], font_size: 24 });
-button("ScreenRoot/Window/Right/OutfitButton", "복장 1 / 3", { anchor: "top-center", pos: [0, -295], rect_size: [390, 88], font_size: 24 });
-button("ScreenRoot/Window/Right/SaveAppearanceButton", "외형 저장 · 토큰 1", { anchor: "top-center", pos: [0, -390], rect_size: [390, 88], font_size: 25, image_ruid: R.ok });
-button("ScreenRoot/Window/Right/PersonalityKeepButton", "기존 성격 유지", { anchor: "top-center", pos: [-105, -485], rect_size: [195, 88], font_size: 22 });
-button("ScreenRoot/Window/Right/PersonalityApplyButton", "새 성격 선택", { anchor: "top-center", pos: [105, -485], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
-button("ScreenRoot/Window/Right/InstructorCycleButton", "교관 성향 후보", { anchor: "top-center", pos: [-105, -580], rect_size: [195, 88], font_size: 22 });
-button("ScreenRoot/Window/Right/InstructorConfirmButton", "교관 성향 확정", { anchor: "top-center", pos: [105, -580], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
-button("ScreenRoot/Window/Right/InstantScoutButton", "스카우트 즉시 완료", { anchor: "top-center", pivot: [0.5, 1], pos: [0, -675], rect_size: [390, 88], font_size: 25, image_ruid: R.ok });
+appearanceRow("ScreenRoot/Window/Right/HairRow", "헤어 1 / 3", -105);
+appearanceRow("ScreenRoot/Window/Right/FaceRow", "얼굴 1 / 3", -200);
+appearanceRow("ScreenRoot/Window/Right/OutfitRow", "복장 1 / 3", -295);
+appearanceRow("ScreenRoot/Window/Right/WingRow", "날개 · 없음", -390);
+button("ScreenRoot/Window/Right/SaveAppearanceButton", "외형 변경하기", { anchor: "top-center", pos: [0, -485], rect_size: [390, 88], font_size: 25, image_ruid: R.ok });
+button("ScreenRoot/Window/Right/PersonalityKeepButton", "기존 성격 유지", { anchor: "top-center", pos: [-105, -580], rect_size: [195, 88], font_size: 22 });
+button("ScreenRoot/Window/Right/PersonalityApplyButton", "새 성격 선택", { anchor: "top-center", pos: [105, -580], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
+button("ScreenRoot/Window/Right/InstructorCycleButton", "교관 성향 후보", { anchor: "top-center", pos: [-105, -675], rect_size: [195, 88], font_size: 22 });
+button("ScreenRoot/Window/Right/InstructorConfirmButton", "교관 성향 확정", { anchor: "top-center", pos: [105, -675], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
+
+b.empty("ScreenRoot/AppearanceConfirm", { anchor: "stretch", enable: false });
+b.patch("ScreenRoot/AppearanceConfirm", { display_order: 2500 });
+b.panel("ScreenRoot/AppearanceConfirm/Dim", {
+  anchor: "stretch", image_ruid: R.dim, color: "#000000", alpha: 0.55, raycast: true,
+});
+b.sprite("ScreenRoot/AppearanceConfirm/Panel", {
+  pos: [0, 0], rect_size: [720, 380], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true,
+});
+text("ScreenRoot/AppearanceConfirm/Panel/Owned", "보유 0", {
+  anchor: "top-right", pos: [-24, -24], rect_size: [240, 48], size: 24, bold: true,
+  alignment: 5, color: "#E87820",
+});
+text("ScreenRoot/AppearanceConfirm/Panel/Message", "외형을 변경하시겠습니까?", {
+  anchor: "middle-center", pos: [0, 24], rect_size: [640, 140], size: 28, bold: true,
+  color: "#4E321D", overflow: 0,
+});
+button("ScreenRoot/AppearanceConfirm/Panel/YesButton", "예", {
+  anchor: "bottom-center", pos: [-150, 28], rect_size: [240, 88], font_size: 28, image_ruid: R.ok,
+});
+button("ScreenRoot/AppearanceConfirm/Panel/NoButton", "아니요", {
+  anchor: "bottom-center", pos: [150, 28], rect_size: [240, 88], font_size: 28,
+});
 
 b.write(UI_PATH, {
   lint: true, strict: true, lint_verbose: true,
   bind: {
       mlua: "RootDesk/MyDesk/Character/UI/CharacterDetailUILogic.mlua",
     props: {
-      OpenButton: "OpenButton", ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/Window/CloseButton",
+      ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/Window/CloseButton",
       AvatarPreview: "ScreenRoot/Window/Left/AvatarPreview", NameText: "ScreenRoot/Window/Left/NameText",
       CharacterInfoText: "ScreenRoot/Window/Left/CharacterInfoText", RosterText: "ScreenRoot/Window/Left/RosterText",
       RenameInput: "ScreenRoot/Window/Left/RenameInput", RenameButton: "ScreenRoot/Window/Left/RenameButton",
@@ -121,13 +174,28 @@ b.write(UI_PATH, {
       CareerTabButton: "ScreenRoot/Window/Center/CareerTabButton", BondTabButton: "ScreenRoot/Window/Center/BondTabButton",
       HallTabButton: "ScreenRoot/Window/Center/HallTabButton", DetailText: "ScreenRoot/Window/Center/DetailText",
       InteractButton: "ScreenRoot/Window/Center/InteractButton", StatusText: "ScreenRoot/Window/Center/StatusText",
-      HairButton: "ScreenRoot/Window/Right/HairButton", FaceButton: "ScreenRoot/Window/Right/FaceButton",
-      OutfitButton: "ScreenRoot/Window/Right/OutfitButton", SaveAppearanceButton: "ScreenRoot/Window/Right/SaveAppearanceButton",
+      HairPrevButton: "ScreenRoot/Window/Right/HairRow/Prev",
+      HairNextButton: "ScreenRoot/Window/Right/HairRow/Next",
+      HairValueText: "ScreenRoot/Window/Right/HairRow/Value",
+      FacePrevButton: "ScreenRoot/Window/Right/FaceRow/Prev",
+      FaceNextButton: "ScreenRoot/Window/Right/FaceRow/Next",
+      FaceValueText: "ScreenRoot/Window/Right/FaceRow/Value",
+      OutfitPrevButton: "ScreenRoot/Window/Right/OutfitRow/Prev",
+      OutfitNextButton: "ScreenRoot/Window/Right/OutfitRow/Next",
+      OutfitValueText: "ScreenRoot/Window/Right/OutfitRow/Value",
+      WingPrevButton: "ScreenRoot/Window/Right/WingRow/Prev",
+      WingNextButton: "ScreenRoot/Window/Right/WingRow/Next",
+      WingValueText: "ScreenRoot/Window/Right/WingRow/Value",
+      SaveAppearanceButton: "ScreenRoot/Window/Right/SaveAppearanceButton",
+      AppearanceConfirmPopup: "ScreenRoot/AppearanceConfirm",
+      AppearanceConfirmOwnedText: "ScreenRoot/AppearanceConfirm/Panel/Owned",
+      AppearanceConfirmMessage: "ScreenRoot/AppearanceConfirm/Panel/Message",
+      AppearanceConfirmYesButton: "ScreenRoot/AppearanceConfirm/Panel/YesButton",
+      AppearanceConfirmNoButton: "ScreenRoot/AppearanceConfirm/Panel/NoButton",
       PersonalityKeepButton: "ScreenRoot/Window/Right/PersonalityKeepButton",
       PersonalityApplyButton: "ScreenRoot/Window/Right/PersonalityApplyButton",
       InstructorCycleButton: "ScreenRoot/Window/Right/InstructorCycleButton",
       InstructorConfirmButton: "ScreenRoot/Window/Right/InstructorConfirmButton",
-      InstantScoutButton: "ScreenRoot/Window/Right/InstantScoutButton",
     },
   },
 });

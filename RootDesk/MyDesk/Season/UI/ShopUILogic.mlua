@@ -5,8 +5,6 @@ script ShopUILogic extends Logic
 
 	property ButtonComponent CloseButton = "ed6b9369-dc67-4316-bd32-70752f39a1ec"
 
-	property ButtonComponent RefreshButton = "dd0ccf0e-d460-4689-8f90-cc043b245c1d"
-
 	property ButtonComponent CashTabButton = "54623b58-8567-46f1-92c6-8e5719d91ad5"
 
 	property ButtonComponent SupplyTabButton = "71c90d83-e364-4d02-85b9-4e27e4a0109d"
@@ -21,7 +19,7 @@ script ShopUILogic extends Logic
 
 	property TextGUIRendererComponent PageText = "8e6990fa-5019-466c-b13f-ba6c8f647a61"
 
-	property TextGUIRendererComponent BalanceText = "51e20524-7b41-4f92-a58e-376e94dd71a7"
+	property TextGUIRendererComponent BalanceText = "e6f1b8b7-4e6a-40bc-87f2-9de2b16d2169"
 
 	property TextGUIRendererComponent InventoryText = "94a8ec54-c186-48dd-afe7-088a2fd8ac08"
 
@@ -190,7 +188,6 @@ script ShopUILogic extends Logic
 			self.ProductBonusAmount4, self.ProductBonusAmount5, self.ProductBonusAmount6 }
 		self:CloseConfirmPopup()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.cash = self.CashTabButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the shop category assigned to this tab.
 			self:SetCategory("CASH")
@@ -368,11 +365,44 @@ script ShopUILogic extends Logic
 		self.PurchaseInFlight = false
 		self:CloseConfirmPopup()
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.001")
+		self:BringChromeForward()
 		if self.Snapshot ~= nil then
 			self:RebuildVisibleProducts()
 			self:Render()
 		end
 		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BringChromeForward()
+		-- Keeps the shop title and wallet row in front of the inner panel.
+		local header = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/HeaderBar")
+		local title = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/HeaderBar/Title")
+		local inner = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/InnerFill")
+		if isvalid(header) then
+			_UILogic:SetSiblingIndex(header.UITransformComponent, 999999)
+		end
+		if isvalid(self.CloseButton) then
+			_UILogic:SetSiblingIndex(self.CloseButton.Entity.UITransformComponent, 1000000)
+		end
+		local titleText = ""
+		if isvalid(title) and isvalid(title.TextGUIRendererComponent) then
+			titleText = title.TextGUIRendererComponent.Text
+		end
+		local balanceText = ""
+		if isvalid(self.BalanceText) then
+			balanceText = self.BalanceText.Text
+		end
+		local innerSize = "missing"
+		if isvalid(inner) then
+			local size = inner.UITransformComponent.RectSize
+			innerSize = tostring(size.x) .. "x" .. tostring(size.y)
+		end
+		log("DE-SHOP HEADER title=" .. tostring(titleText)
+			.. " balance=" .. tostring(balanceText)
+			.. " titleEnable=" .. tostring(isvalid(title) and title.Enable)
+			.. " headerEnable=" .. tostring(isvalid(header) and header.Enable)
+			.. " inner=" .. innerSize)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -747,19 +777,32 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderBalancesAndTabs()
-		self.RefreshButton.Enable = not self.PurchaseInFlight
 		local balances = self.Snapshot.balances or {}
-		local balanceParts = {}
+		local tokenAmount = balances["expedition_token"]
+		local crystalAmount = balances["dimension_crystal"]
 		for _, row in ipairs(self.Snapshot.balanceRows or {}) do
-			table.insert(balanceParts,
-				self:CurrencyCopy(row.walletKey) .. " " .. tostring(balances[row.walletKey] or row.amount or 0))
+			if row.walletKey == "expedition_token" and tokenAmount == nil then
+				tokenAmount = row.amount
+			end
+			if row.walletKey == "dimension_crystal" and crystalAmount == nil then
+				crystalAmount = row.amount
+			end
 		end
-		self.BalanceText.Text = table.concat(balanceParts, "  ·  ")
+		if tokenAmount == nil then
+			tokenAmount = 0
+		end
+		if crystalAmount == nil then
+			crystalAmount = 0
+		end
+		self.BalanceText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.047")
+			.. self:CurrencyCopy("expedition_token") .. " " .. tostring(tokenAmount)
+			.. "  ·  "
+			.. self:CurrencyCopy("dimension_crystal") .. " " .. tostring(crystalAmount)
 		if isvalid(self.InventoryText) then
 			self.InventoryText.Entity.Enable = false
 			self.InventoryText.Text = ""
 		end
-		log("DE-SHOP HUD inventoryHidden=true")
+		log("DE-SHOP HUD inventoryHidden=true balance=" .. tostring(self.BalanceText.Text))
 		self.CashTabButton.Enable = not self.PurchaseInFlight
 		self.SupplyTabButton.Enable = not self.PurchaseInFlight
 		self.ChargeTabButton.Enable = not self.PurchaseInFlight
@@ -849,6 +892,7 @@ script ShopUILogic extends Logic
 		if isvalid(self.NextPageButton) then
 			self.NextPageButton.Enable = self.Page < self:MaxPage() and not self.PurchaseInFlight
 		end
+		self:BringChromeForward()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -864,7 +908,6 @@ script ShopUILogic extends Logic
 			return
 		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.CashTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cash)
 		self.SupplyTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.supply)
 		self.ChargeTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.charge)

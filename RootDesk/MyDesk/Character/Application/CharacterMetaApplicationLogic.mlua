@@ -358,6 +358,7 @@ script CharacterMetaApplicationLogic extends Logic
 			or _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
 		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
 		local capacity = baseCapacity + math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
+		local offer = _SeasonPassEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
 			characters = characters, bonds = collections.bonds, hall = collections.hall,
 			hallPassiveBp = meta.hallOfFame.passiveBp or 0,
@@ -366,6 +367,10 @@ script CharacterMetaApplicationLogic extends Logic
 			scoutSlotCount = lifecycle.scoutSlotCount,
 			serverNowUtcMs = DateTime.UtcNow.Elapsed, rosterCurrent = current, rosterCapacity = capacity,
 			appearanceTokens = refreshed.resourceData.wallet.appearance_token or 0,
+			appearanceTokenProductId = (offer ~= nil and offer.productId) or "CASH_APPEARANCE_TOKEN",
+			appearanceTokenPrice = offer ~= nil and offer.price or 3,
+			appearanceTokenCurrencyKey = (offer ~= nil and offer.currencyKey) or "dimension_crystal",
+			dimensionCrystals = refreshed.resourceData.wallet.dimension_crystal or 0,
 			wingCosmetics = cosmetics.wingCosmetics,
 			appearanceOptions = {
 				counts = {

@@ -197,14 +197,7 @@ button("ScreenRoot/Window/JobPanel/CancelButton", "작업 취소", {
   pos: [190, -55],
   rect_size: [330, 88],
 });
-button("ScreenRoot/Window/JobPanel/RefreshButton", "갱신", {
-  anchor: "top-right",
-  pivot: [1, 1],
-  pos: [-18, -18],
-  rect_size: [88, 88],
-  font_size: 24,
-  min_size: 20,
-});
+removeIfPresent("ScreenRoot/Window/JobPanel/RefreshButton");
 
 // Explicit Scout focus surface (path-aware upsert). Keeps OPEN_SCOUT / Open("SCOUT")
 // recruit flow reproducible across builder regenerations.
@@ -395,7 +388,6 @@ b.write(UI_PATH, {
       ClaimButton: "ScreenRoot/Window/JobPanel/ClaimButton",
       CancelButton: "ScreenRoot/Window/JobPanel/CancelButton",
       UnassignButton: "ScreenRoot/Window/JobPanel/UnassignButton",
-      RefreshButton: "ScreenRoot/Window/JobPanel/RefreshButton",
       FacilityText: "ScreenRoot/Window/FacilityPanel/FacilityText",
       SelectedText: "ScreenRoot/Window/JobPanel/SelectedText",
       JobText: "ScreenRoot/Window/JobPanel/JobText",

@@ -100,13 +100,16 @@ function closeButton(path, options = {}) {
   applyCloseChrome(b, path, options);
 }
 
-button("OpenButton", "탐험대 메뉴", {
-  anchor: "bottom-right",
-  pos: [-210, 235],
-  rect_size: [280, 92],
-  image_ruid: R.ok,
-  enable: false,
-});
+for (const leftover of [
+  "OpenButton",
+  "ScreenRoot/Window/PrimaryButton",
+  "ScreenRoot/Window/ContentRoot/HOME/LiveOpsButton",
+  "ScreenRoot/Window/ContentRoot/HOME/ObjectivesButton",
+  "ScreenRoot/Window/ContentRoot/HOME/GuideButton",
+  "ScreenRoot/Window/ContentRoot/HOME/AdminButton",
+]) {
+  if (b.find(leftover)) b.remove(leftover);
+}
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.patch("ScreenRoot", { display_order: 20 });
@@ -126,10 +129,31 @@ panel("ScreenRoot/Window", {
 });
 b.patch("ScreenRoot/Window", { display_order: 10 });
 
+[
+  ["LiveOpsButton", "ui.p2.home.events"],
+  ["ObjectivesButton", "ui.p2.home.objectives"],
+  ["GuideButton", "ui.p2.home.guide"],
+  ["AdminButton", "ui.p2.home.admin"],
+].forEach(([name, key], index) => {
+  const path = `ScreenRoot/Window/${name}`;
+  button(path, key, {
+    anchor: "top-left",
+    pivot: [0, 1],
+    pos: [16 + index * 96, -16],
+    rect_size: [88, 88],
+    font_size: 22,
+    color: C.cream,
+    enable: true,
+  });
+  b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", { IsLocalizationKey: true });
+  b.patch(path, { display_order: 920 });
+});
+
 text("ScreenRoot/Window/HeaderText", "원정대 운영실", {
   anchor: "top-left",
-  pos: [270, -46],
-  rect_size: [620, 68],
+  pivot: [0, 1],
+  pos: [420, -46],
+  rect_size: [520, 68],
   size: 42,
   bold: true,
   color: C.cream,
@@ -259,7 +283,7 @@ b.patch("ScreenRoot/Window/ContentRoot/ALLIANCE/Body", { pos: [0, -116], rect_si
 
 // HOME: a readable headquarters hub instead of a modal-looking button grid.
 panel("ScreenRoot/Window/ContentRoot/HOME/PlazaPanel", {
-  pos: [-270, 45],
+  pos: [-270, 8],
   rect_size: [1060, 420],
   image_ruid: R.paper,
 });
@@ -376,19 +400,11 @@ button("ScreenRoot/Window/ContentRoot/HOME/MailboxButton", "우편함", {
   font_size: 27,
   color: C.cream,
 });
-[
-  ["LiveOpsButton", "ui.p2.home.events", 390],
-  ["ObjectivesButton", "ui.p2.home.objectives", 505],
-  ["GuideButton", "ui.p2.home.guide", 620],
-  ["AdminButton", "ui.p2.home.admin", 735],
-].forEach(([name, key, x]) => {
-  const path = `ScreenRoot/Window/ContentRoot/HOME/${name}`;
-  button(path, key, { pos: [x, -170], rect_size: [105, 88], font_size: 24, color: C.cream });
-  b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", { IsLocalizationKey: true });
-});
 
 panel("ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticBadge", {
-  pos: [-270, 288], rect_size: [760, 56], image_ruid: R.menu,
+  pos: [-270, 288],
+  rect_size: [760, 56],
+  image_ruid: R.menu,
 });
 text("ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticText", "개인 거점 장식 · 기본", {
   pos: [-270, 288],
@@ -593,13 +609,16 @@ text("ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/IdentityPanel/IdentityText",
   });
 });
 
-button("ScreenRoot/Window/PrimaryButton", "선택", {
-  anchor: "bottom-right",
-  pos: [-120, 55],
-  rect_size: [260, 88],
-  image_ruid: R.ok,
-  enable: false,
-});
+for (const leftover of [
+  "OpenButton",
+  "ScreenRoot/Window/PrimaryButton",
+  "ScreenRoot/Window/ContentRoot/HOME/LiveOpsButton",
+  "ScreenRoot/Window/ContentRoot/HOME/ObjectivesButton",
+  "ScreenRoot/Window/ContentRoot/HOME/GuideButton",
+  "ScreenRoot/Window/ContentRoot/HOME/AdminButton",
+]) {
+  if (b.find(leftover)) b.remove(leftover);
+}
 
 b.write("ui/HeadquartersUI.ui", {
   lint: true,
@@ -612,10 +631,8 @@ b.write("ui/HeadquartersUI.ui", {
       ContentRoot: "ScreenRoot/Window/ContentRoot",
       HeaderText: "ScreenRoot/Window/HeaderText",
       StateText: "ScreenRoot/Window/StateText",
-      OpenButton: "OpenButton",
       CloseButton: "ScreenRoot/Window/CloseButton",
       SettingsButton: "ScreenRoot/Window/SettingsButton",
-      PrimaryButton: "ScreenRoot/Window/PrimaryButton",
       ManagementButton: "ScreenRoot/Window/ContentRoot/HOME/ManagementButton",
       ManualButton: "ScreenRoot/Window/ContentRoot/HOME/ManualButton",
       TransferMarketButton: "ScreenRoot/Window/ContentRoot/HOME/TransferMarketButton",

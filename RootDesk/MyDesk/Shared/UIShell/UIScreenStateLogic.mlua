@@ -62,13 +62,8 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HideLegacyControls()
-		-- Keeps legacy direct-control UI outside the menu and replay presentation.
+		-- Keeps the unused DefaultGroup HUD off. Screen launchers live on product home, not world HUD buttons.
 		self:SetEnabled("/ui/DefaultGroup", false)
-		self:SetEnabled("/ui/ExpeditionMaintenanceUI/OpenButton", false)
-		self:SetEnabled("/ui/ManualExplorationUI/OpenButton", false)
-		self:SetEnabled("/ui/AutoExplorationUI/OpenButton", false)
-		self:SetEnabled("/ui/HeadquartersUI/OpenButton", false)
-		self:SetEnabled("/ui/CharacterDetailUI/OpenButton", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -109,6 +104,8 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
+		local rootPath = _UIScreenOverlayOwnerLogic:ResolveModalRootPath(screen)
+		if rootPath ~= "" then self:SetEnabled(rootPath, true) end
 		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
 		self:PublishStateChanged()
 	end

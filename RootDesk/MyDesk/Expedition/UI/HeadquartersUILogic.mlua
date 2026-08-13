@@ -12,8 +12,6 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent StateText = "1777dccf-779b-4182-8170-481e472f85fb"
 
-	property ButtonComponent OpenButton = "f83622f3-8965-43af-ab39-0c070ec6e609"
-
 	property ButtonComponent CloseButton = "97e9b86a-f5bf-4483-b2bf-35f37528447c"
 
 	property ButtonComponent ManagementButton = "7233cd8c-8928-4d53-88ed-8b015f0253c1"
@@ -103,8 +101,6 @@ script HeadquartersUILogic extends Logic
 	property ButtonComponent ReportPreviousButton = "6ccccd48-7915-4c35-88ef-05ef05be9478"
 
 	property ButtonComponent ReportNextButton = "413597f7-82a6-4df4-81a2-09da703780a7"
-
-	property ButtonComponent PrimaryButton = "72edc7dd-1031-4e54-a5b2-fe0c84eb29f8"
 
 	property ButtonComponent SettingsButton = "037cd955-698b-4984-9e82-3ebef22c74a2"
 
@@ -237,11 +233,11 @@ script HeadquartersUILogic extends Logic
 		end
 		self.CloseButton.Entity.Enable = screenId ~= "HOME"
 		self:LayoutSettingsChrome(screenId)
-		self.PrimaryButton.Entity.Enable = false
+		_HeadquartersLifecycleSupportLogic:ApplyPriority2FeatureVisibility(self)
 		if screenId == "SETTINGS" then
 			self:RefreshSettingsScreen()
 		end
-		log("DE-UI NAV screen=" .. screenId .. " close=" .. tostring(self.CloseButton.Entity.Enable) .. " primary=false")
+		log("DE-UI NAV screen=" .. screenId .. " close=" .. tostring(self.CloseButton.Entity.Enable))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -301,26 +297,23 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void LayoutSettingsChrome(string screenId)
-		-- Parks 설정 in the 돌아가기 corner on HOME; shifts it left when 돌아가기 is visible.
+		-- Settings lives only on HOME. Other headquarters tabs keep 돌아가기 without dragging 설정 along.
 		if not isvalid(self.SettingsButton) then
 			return
 		end
+		local onHome = screenId == "HOME"
+		self.SettingsButton.Entity.Enable = onHome
 		local transform = self.SettingsButton.Entity.UITransformComponent
 		local stateTransform = isvalid(self.StateText) and self.StateText.Entity.UITransformComponent or nil
-		if screenId == "HOME" then
+		if onHome then
 			transform.anchoredPosition = Vector2(-146, -52)
 			transform.RectSize = Vector2(260, 88)
-			if stateTransform ~= nil then
-				stateTransform.anchoredPosition = Vector2(-492, -48)
-			end
-		else
-			transform.anchoredPosition = Vector2(-372, -52)
-			transform.RectSize = Vector2(160, 88)
-			if stateTransform ~= nil then
-				stateTransform.anchoredPosition = Vector2(-468, -48)
-			end
+		end
+		if stateTransform ~= nil then
+			stateTransform.anchoredPosition = Vector2(-492, -48)
 		end
 		log("DE-UI SETTINGS_CHROME screen=" .. screenId
+			.. " enable=" .. tostring(self.SettingsButton.Entity.Enable)
 			.. " pos=" .. tostring(transform.anchoredPosition.x) .. "," .. tostring(transform.anchoredPosition.y)
 			.. " size=" .. tostring(transform.RectSize.x) .. "x" .. tostring(transform.RectSize.y)
 			.. " close=" .. tostring(self.CloseButton.Entity.Enable))
@@ -407,13 +400,6 @@ script HeadquartersUILogic extends Logic
 		local target = self.History[#self.History]
 		table.remove(self.History, #self.History)
 		self:Navigate(target, "CONTENT", false)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Primary()
-		-- The operations hub uses explicit feature tiles.  A generic linear
-		-- "continue" carousel made unrelated systems look like one required flow.
-		self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.020"))
 	end
 
 	@ExecSpace("ClientOnly")
