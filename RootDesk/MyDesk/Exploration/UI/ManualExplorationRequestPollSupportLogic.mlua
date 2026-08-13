@@ -25,6 +25,12 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer ParseReplayPartyNumber(string partyId)
+		-- Client-side PNN slot parser; AutoExplorationPartyIdentityLogic is ServerOnly.
+		return tonumber(string.sub(partyId or "", 2, 3)) or 1
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean IsPlayerAutoReplayRow(table row, string playerPartyId)
 		if row == nil or playerPartyId == nil or playerPartyId == "" then
 			return false
@@ -41,10 +47,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildPlayerAutoReplayTrace(table trace, string playerPartyId)
+	method table BuildPlayerAutoReplayTrace(table trace, string playerPartyId, boolean includeRivalMoves)
 		local visibleTrace = {}
 		for _, row in ipairs(trace or {}) do
 			if self:IsPlayerAutoReplayRow(row, playerPartyId) then
+				table.insert(visibleTrace, row)
+			elseif includeRivalMoves == true and (row.command or "") == "MOVE_PARTY"
+				and row.partyId ~= nil and row.partyId ~= "" and row.partyId ~= playerPartyId then
 				table.insert(visibleTrace, row)
 			end
 		end
@@ -77,22 +86,34 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.SelectedSquadId = job.snapshot ~= nil and (job.snapshot.squadId or view.SelectedSquadId)
 			or view.SelectedSquadId
 		view:EnsureAutoReplayNodeLayout(replay.graph)
-		local startNodeId = "N01"
-		for _, node in ipairs(replay.graph.presentationNodes or {}) do
-			if node.nodeId ~= nil and node.nodeId ~= "" then
-				startNodeId = node.nodeId
-				break
+		local partyId = replay.playerPartyId or "P01"
+		local championship = job.championshipRound == true
+		local startOrder = replay.graph.startOrder or {}
+		local partyNumber = self:ParseReplayPartyNumber(partyId)
+		local startNodeId = startOrder[partyNumber]
+		if startNodeId == nil or startNodeId == "" then
+			startNodeId = "N01"
+			for _, node in ipairs(replay.graph.presentationNodes or {}) do
+				if node.nodeId ~= nil and node.nodeId ~= "" then
+					startNodeId = node.nodeId
+					break
+				end
 			end
 		end
-		local partyId = replay.playerPartyId or "P01"
 		local rawTrace = replay.decisionTrace or {}
-		view.AutoReplayTrace = self:BuildPlayerAutoReplayTrace(rawTrace, partyId)
+		view.AutoReplayTrace = self:BuildPlayerAutoReplayTrace(rawTrace, partyId, championship)
 		view.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = view.SelectedDungeonId,
 			dungeonName = view.SelectedDungeonName }
 		local parties = {}
 		for rivalId, rival in pairs(replay.parties or {}) do
 			if rivalId ~= partyId and type(rival) == "table" then
-				parties[rivalId] = rival
+				local rivalNumber = self:ParseReplayPartyNumber(rivalId)
+				local rivalStart = startOrder[rivalNumber] or rival.startNodeId or rival.nodeId or startNodeId
+				parties[rivalId] = { partyId = rivalId, state = "ACTIVE", nodeId = rivalStart,
+					displayName = rival.displayName, sourceKind = rival.sourceKind,
+					visited = { [rivalStart] = true }, discoveredNodeTypes = {}, hpPercent = 100,
+					supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0, knowledge = 0,
+					exhaustionCount = 0 }
 			end
 		end
 		view.Manual = { graph = replay.graph, nodeStates = replay.nodeStates or {},
@@ -120,7 +141,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.069")
 		view:StartAutoReplayTimer()
-		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " trace=" .. tostring(#view.AutoReplayTrace)
+		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " playerPartyId=" .. tostring(partyId)
+			.. " startNode=" .. tostring(startNodeId)
+			.. " championship=" .. tostring(championship)
+			.. " trace=" .. tostring(#view.AutoReplayTrace)
 			.. " rawTrace=" .. tostring(#rawTrace)
 			.. " presentation=" .. tostring(#(replay.graph.presentationNodes or {})))
 	end
@@ -230,13 +254,23 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		view.Manual.turn = row.turn or view.Manual.turn
-		if row.partyId == party.partyId and row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
-			local fromNodeId = party.nodeId
-			party.nodeId = row.argument
-			party.visited[row.argument] = true
-			party.discoveredNodeTypes[row.argument] = view:GetCanonicalNodeType(row.argument)
-			view:Render()
-			view:AnimatePartyMarker(fromNodeId, row.argument)
+		if row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
+			if row.partyId == party.partyId then
+				local fromNodeId = party.nodeId
+				party.nodeId = row.argument
+				party.visited[row.argument] = true
+				party.discoveredNodeTypes[row.argument] = view:GetCanonicalNodeType(row.argument)
+				view:Render()
+				view:AnimatePartyMarker(fromNodeId, row.argument)
+			else
+				local rival = view.Manual.parties[row.partyId]
+				if rival ~= nil then
+					local fromNodeId = rival.nodeId
+					rival.nodeId = row.argument
+					view:Render()
+					view:AnimateRivalMarkers({ [row.partyId] = fromNodeId })
+				end
+			end
 		end
 		view:SetRunInteractionEnabled(false)
 		view.StatusText.Text = view:AutoReplayLabel(row)

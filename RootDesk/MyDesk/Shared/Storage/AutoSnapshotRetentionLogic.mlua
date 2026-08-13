@@ -98,11 +98,13 @@ script AutoSnapshotRetentionLogic extends Logic
 			completedAtUtcMs = completedAtUtcMs, purgeAtUtcMs = completedAtUtcMs + self.DetailRetentionMs,
 			detail = detailedInput, replay = { schemaVersion = 1,
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName,
-				memberIds = job.snapshot.memberIds, decisionTrace = simulationRun.decisionTrace or {},
-				parties = simulationRun.parties or {}, playerPartyId = simulationRun.playerPartyId or "",
-				graph = projectedGraph, environment = simulationRun.environment or {},
-				nodeStates = simulationRun.nodeStates or {},
-				battleReplays = simulationRun.autoBattleReplays or {} },
+				memberIds = job.snapshot.memberIds,
+				decisionTrace = _AsyncSnapshotLogic:CopyValue(simulationRun.decisionTrace or {}),
+				parties = _AsyncSnapshotLogic:CopyValue(simulationRun.parties or {}),
+				playerPartyId = simulationRun.playerPartyId or "",
+				graph = projectedGraph, environment = _AsyncSnapshotLogic:CopyValue(simulationRun.environment or {}),
+				nodeStates = _AsyncSnapshotLogic:CopyValue(simulationRun.nodeStates or {}),
+				battleReplays = _AsyncSnapshotLogic:CopyValue(simulationRun.autoBattleReplays or {}) },
 			resultSummary = report.summary or {}, report = report }
 	end
 

@@ -4,7 +4,7 @@ script SquadApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes squad application logic and its owned runtime resources.
-		log("DE-ARCH SQUAD_APPLICATION_READY pattern=ApplicationService")
+		log("DE-ARCH SQUAD_APPLICATION_READY pattern=ApplicationService presets=3")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -49,38 +49,10 @@ script SquadApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SetSpecialFormation(Entity owner, string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
-		-- Executes set special formation and returns a stable operation result.
-		local squads = owner:GetComponent("script.SquadDataComponent")
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		if squads == nil or characters == nil or pending == nil or manager == nil then
-			return self:Failure("DOMAIN_MISSING", expectedVersion)
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey }
-		})
-		if not unitOfWork.ok then
-			return self:Failure(unitOfWork.code, expectedVersion)
-		end
-		local result = squads:SetSpecialFormation(formationKind, firstCharacterId, secondCharacterId,
-			thirdCharacterId, fourthCharacterId, expectedVersion, clientActionId, characters, pending)
-		if result.ok and result.mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SPECIAL_FORMATION_UPDATE", saveAll = false, forceSave = false })
-			if not committed.ok then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedVersion
-				result.retryable = true
-			end
-		end
-		result.payloadJson = manager:BuildClientSnapshotJson()
-		log("DE-GDD09 SPECIAL_FORMATION_APP kind=" .. formationKind .. " code=" .. result.code
-			.. " version=" .. tostring(result.version) .. " mutated=" .. tostring(result.mutated))
-		return { ok = result.ok, code = result.code, payloadJson = result.payloadJson,
-			version = result.version or expectedVersion }
+		-- Special formations are retired; exploration presets use SetSquad instead.
+		log("DE-APP SPECIAL_FORMATION_REMOVED kind=" .. tostring(formationKind)
+			.. " action=" .. tostring(clientActionId))
+		return { ok = false, code = "FEATURE_REMOVED", payloadJson = "", version = expectedVersion or 0 }
 	end
 
 end

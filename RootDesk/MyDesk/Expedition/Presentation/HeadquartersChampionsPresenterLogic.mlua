@@ -1,0 +1,169 @@
+@Logic
+script HeadquartersChampionsPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		log("DE-UI HEADQUARTERS_CHAMPIONS_PRESENTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EnsureRosterIds(any facade)
+		local facadeView = facade
+		if facadeView.ChampionsRosterIds == nil then
+			facadeView.ChampionsRosterIds = { "", "", "", "", "", "", "", "", "" }
+		end
+		return facadeView.ChampionsRosterIds
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EncodeRosterJson(any facade)
+		local ids = self:EnsureRosterIds(facade)
+		local parts = {}
+		for index = 1, 9 do
+			table.insert(parts, "\"" .. tostring(ids[index] or "") .. "\"")
+		end
+		return "[" .. table.concat(parts, ",") .. "]"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CandidateLabel(table candidate)
+		if candidate == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.006")
+		end
+		return tostring(candidate.displayName or candidate.characterId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshRosterButtons(any facade)
+		local facadeView = facade
+		local ids = self:EnsureRosterIds(facade)
+		local candidates = facadeView.ChampionsCandidates or {}
+		local buttons = { facadeView.ChampionsRoster1Button, facadeView.ChampionsRoster2Button,
+			facadeView.ChampionsRoster3Button, facadeView.ChampionsRoster4Button, facadeView.ChampionsRoster5Button,
+			facadeView.ChampionsRoster6Button, facadeView.ChampionsRoster7Button, facadeView.ChampionsRoster8Button,
+			facadeView.ChampionsRoster9Button }
+		for index, button in ipairs(buttons) do
+			if isvalid(button) then
+				local label = "명단 " .. tostring(index)
+				local characterId = ids[index] or ""
+				for _, candidate in ipairs(candidates) do
+					if candidate.characterId == characterId then
+						label = tostring(index) .. ". " .. self:CandidateLabel(candidate)
+						break
+					end
+				end
+				button.Entity.TextGUIRendererComponent.Text = label
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleRosterSlot(any facade, integer slotIndex)
+		local facadeView = facade
+		local candidates = facadeView.ChampionsCandidates or {}
+		if #candidates < 1 or slotIndex < 1 or slotIndex > 9 then
+			return
+		end
+		local ids = self:EnsureRosterIds(facade)
+		local used = {}
+		for index = 1, 9 do
+			if index ~= slotIndex and ids[index] ~= nil and ids[index] ~= "" then
+				used[ids[index]] = true
+			end
+		end
+		local current = ids[slotIndex] or ""
+		local start = 0
+		for index, candidate in ipairs(candidates) do
+			if candidate.characterId == current then
+				start = index
+				break
+			end
+		end
+		for offset = 1, #candidates do
+			local nextIndex = ((start + offset - 1) % #candidates) + 1
+			local characterId = candidates[nextIndex].characterId
+			if used[characterId] ~= true then
+				ids[slotIndex] = characterId
+				self:RefreshRosterButtons(facade)
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CaptureSeasonPayload(any facade, table result)
+		local facadeView = facade
+		if result ~= nil and result.availableCharacters ~= nil then
+			facadeView.ChampionsCandidates = result.availableCharacters
+			local ids = self:EnsureRosterIds(facade)
+			local filled = 0
+			for index = 1, 9 do
+				if ids[index] ~= nil and ids[index] ~= "" then
+					filled += 1
+				end
+			end
+			if filled == 0 then
+				for index, candidate in ipairs(result.availableCharacters) do
+					if index > 9 then
+						break
+					end
+					ids[index] = candidate.characterId
+				end
+			end
+			self:RefreshRosterButtons(facade)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectStrategy(any facade, string strategyId)
+		local facadeView = facade
+		if strategyId ~= "BOSS" and strategyId ~= "FAST" and strategyId ~= "TREASURE" and strategyId ~= "SAFE" then
+			return
+		end
+		facadeView.SelectedStrategy = strategyId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterSeason(any facade)
+		local facadeView = facade
+		local bridge = facadeView:GetBridge()
+		if bridge == nil then
+			return
+		end
+		facadeView:SetState("SUBMITTING",
+			(facadeView.SelectedLeague == "TRACK_A"
+				and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.075"))
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.076"))
+		_GameRequestBridgeSeasonLogic:RequestRegisterChampionsRoster(bridge, facadeView.SelectedLeague,
+			self:EncodeRosterJson(facade), "season-register-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void JoinQueue(any facade)
+		local facadeView = facade
+		local bridge = facadeView:GetBridge()
+		if bridge == nil then
+			return
+		end
+		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.080"))
+		_GameRequestBridgeSeasonLogic:RequestJoinChampionsQueue(bridge, "season-queue-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SubmitRound(any facade)
+		local facadeView = facade
+		local bridge = facadeView:GetBridge()
+		if bridge == nil then
+			return
+		end
+		local ids = self:EnsureRosterIds(facade)
+		local plan = "{\"strategyId\":\"" .. (facadeView.SelectedStrategy or "SAFE")
+			.. "\",\"memberIds\":[\"" .. tostring(ids[1] or "") .. "\",\"" .. tostring(ids[2] or "")
+			.. "\",\"" .. tostring(ids[3] or "") .. "\"],\"huntToken\":\"\",\"avoidToken\":\"\"}"
+		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.081"))
+		_GameRequestBridgeSeasonLogic:RequestSubmitChampionsRound(bridge, plan,
+			"season-round-" .. _UtilLogic:NewGuid())
+	end
+
+end

@@ -5,6 +5,10 @@ script ChampionsSimulationDomainLogic extends Logic
 
 	property any SimulationScoreCacheOrder = nil
 
+	property any ChampionshipReplayCache = nil
+
+	property any ChampionshipReplayCacheOrder = nil
+
 	@ExecSpace("ServerOnly")
 	method table SquadSlotForTeam(integer teamSlot)
 		return _ChampionsLeaguePolicyLogic:GetSquadSlot(teamSlot)
@@ -85,6 +89,9 @@ script ChampionsSimulationDomainLogic extends Logic
 			gimmicks.fog = gimmicks.fog or {}
 			gimmicks.fog.enabled = true
 			local fogTurn = _ChampionsLeaguePolicyLogic:GetRuleInteger("FOG_ACTIVATION_TURN_MAX")
+			if fogTurn < 1 then
+				fogTurn = 99
+			end
 			gimmicks.fog.activationTurn = math.min(gimmicks.fog.activationTurn or fogTurn, fogTurn)
 		end
 		local layout = _AutoExplorationSimulationLogic:BuildDungeonLayoutSnapshotForSession(
@@ -113,10 +120,16 @@ script ChampionsSimulationDomainLogic extends Logic
 				table.insert(parties, { schemaVersion = 1, snapshotId = rival.teamId,
 					squadName = slot ~= nil and slot.displayName or "", profileCodeHash = "",
 					combatants = rival.combatants or {}, power = self:ComputeFairPower(rival),
-					sourceKind = "USER_SNAPSHOT" })
+					sourceKind = "USER_SNAPSHOT", ownerToken = rival.teamId, teamId = rival.teamId,
+					directive = rival.strategyId or rival.directive or "",
+					strategyId = rival.strategyId or rival.directive or "",
+					huntToken = rival.huntToken or "", avoidToken = rival.avoidToken or "" })
 			end
 		end
 		local rivalCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("RIVAL_COUNT")
+		if rivalCount < 1 then
+			rivalCount = math.max(0, _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT") - 1)
+		end
 		if #parties ~= rivalCount then
 			return { ok = false, code = "CHAMPIONS_RIVAL_ROSTER_INVALID" }
 		end
@@ -166,9 +179,365 @@ script ChampionsSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void PutChampionshipReplay(string cacheKey, table replay)
+		-- Keeps the shared dungeon archive off the 32KB season payload.
+		if cacheKey == nil or cacheKey == "" or replay == nil then
+			return
+		end
+		self.ChampionshipReplayCache = self.ChampionshipReplayCache or {}
+		self.ChampionshipReplayCacheOrder = self.ChampionshipReplayCacheOrder or {}
+		if self.ChampionshipReplayCache[cacheKey] == nil then
+			table.insert(self.ChampionshipReplayCacheOrder, cacheKey)
+		end
+		self.ChampionshipReplayCache[cacheKey] = _AsyncSnapshotLogic:CopyValue(replay)
+		local simulationCacheMax = _ChampionsLeaguePolicyLogic:GetRuleInteger("SIMULATION_CACHE_MAX")
+		while #self.ChampionshipReplayCacheOrder > simulationCacheMax do
+			local expiredKey = table.remove(self.ChampionshipReplayCacheOrder, 1)
+			self.ChampionshipReplayCache[expiredKey] = nil
+		end
+		log("DE-CHAMPIONS REPLAY_CACHE_PUT key=" .. cacheKey)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetChampionshipReplay(string cacheKey)
+		-- Returns a detached copy so per-owner stamps cannot mutate the shared archive.
+		self.ChampionshipReplayCache = self.ChampionshipReplayCache or {}
+		local cached = self.ChampionshipReplayCache[cacheKey or ""]
+		if cached == nil then
+			local loaded = _SharedEndgameStorageLogic:LoadChampionshipReplay(cacheKey or "")
+			if loaded == nil or loaded.ok ~= true or loaded.replay == nil then
+				return nil
+			end
+			self:PutChampionshipReplay(cacheKey, loaded.replay)
+			log("DE-CHAMPIONS REPLAY_CACHE_LOAD_DURABLE key=" .. tostring(cacheKey)
+				.. " durable=" .. tostring(loaded.durable == true))
+			return _AsyncSnapshotLogic:CopyValue(loaded.replay)
+		end
+		return _AsyncSnapshotLogic:CopyValue(cached)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ScoreChampionsDungeonResult(table simulation, table squad, table conditions)
 		-- Delegates all tunable score coefficients and caps to the policy layer.
 		return _ChampionsLeaguePolicyLogic:ScoreChampionsDungeonResult(simulation, squad, conditions)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRoundAttackBuff(table combatants, integer bossAttackBp)
+		if bossAttackBp == nil or bossAttackBp <= 0 then
+			return combatants or {}
+		end
+		local copy = _AsyncSnapshotLogic:CopyValue(combatants or {})
+		local denominator = math.max(1, _ChampionsLeaguePolicyLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR"))
+		for _, combatant in ipairs(copy) do
+			combatant.attack = math.max(1, math.floor((combatant.attack or 1) * (denominator + bossAttackBp) / denominator))
+		end
+		return copy
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolvePartyDirective(table squad, integer seed)
+		local strategyId = squad ~= nil and (squad.strategyId or "") or ""
+		if strategyId == "BOSS" or strategyId == "FAST" or strategyId == "TREASURE" or strategyId == "SAFE" then
+			return strategyId
+		end
+		return _ChampionsLeaguePolicyLogic:GetDirective(seed)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectHeavyInjuredIds(table squad, table simulation, string partyId)
+		-- Collects heavy-injury source IDs from one shared-run party slot.
+		local ids = {}
+		local seen = {}
+		local run = simulation ~= nil and simulation.run or nil
+		local targetPartyId = partyId
+		if targetPartyId == nil or targetPartyId == "" then
+			targetPartyId = run ~= nil and (run.playerPartyId or "") or ""
+		end
+		local simParty = run ~= nil and run.parties ~= nil and run.parties[targetPartyId] or nil
+		for _, snapshot in ipairs(simParty ~= nil and (simParty.snapshots or {}) or {}) do
+			if snapshot.injurySeverity == "HEAVY" then
+				local sourceId = ""
+				for _, combatant in ipairs(squad ~= nil and (squad.combatants or {}) or {}) do
+					if combatant.characterId == snapshot.characterId
+						or combatant.sourceCharacterId == snapshot.characterId then
+						sourceId = combatant.sourceCharacterId or combatant.characterId or ""
+						break
+					end
+				end
+				if sourceId ~= "" and seen[sourceId] ~= true then
+					seen[sourceId] = true
+					table.insert(ids, sourceId)
+				end
+			end
+		end
+		return ids
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionshipReplayJob(table squad, table context, table simulation, string directive, integer roundIndex)
+		local dungeon = _DungeonCatalogLogic:GetDungeon(context.dungeonId)
+		local memberIds = squad.memberIds or {}
+		if #memberIds < 1 then
+			for _, combatant in ipairs(squad.combatants or {}) do
+				table.insert(memberIds, combatant.sourceCharacterId or combatant.characterId or "")
+			end
+		end
+		local job = { jobId = "champions:" .. tostring(squad.teamId) .. ":R" .. tostring(roundIndex),
+			state = "SETTLEMENT", dungeonId = context.dungeonId,
+			dungeonName = dungeon ~= nil and (dungeon.displayName or dungeon.name or context.dungeonId) or context.dungeonId,
+			directive = directive, championshipRound = true, rewardMode = "PRACTICE",
+			snapshot = { squadId = squad.teamId, memberIds = memberIds, combatants = squad.combatants or {} },
+			dispatchSnapshot = context.frozenInput }
+		local record = _AutoSnapshotRetentionLogic:BuildArchiveRecord(job, simulation, DateTime.UtcNow.Elapsed)
+		job.dispatchSnapshot = nil
+		job.result = { status = "COMPLETE", replay = record.replay, report = record.report }
+		return job
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StampReplayViewerLabels(table replay, string partyId)
+		-- Relabels a detached copy so exactly one slot is first-person.
+		if replay == nil then
+			return
+		end
+		replay.playerPartyId = partyId
+		local playerSlots = 0
+		for id, party in pairs(replay.parties or {}) do
+			if id ~= "schemaVersion" and type(party) == "table" then
+				if id == partyId then
+					party.displayName = _SystemTextCatalogLogic:Get("dungeon.my_squad")
+					party.sourceKind = "PLAYER"
+				else
+					party.displayName = _SystemTextCatalogLogic:Get("dungeon.rival_squad")
+					if party.sourceKind == "PLAYER" then
+						party.sourceKind = "USER_SNAPSHOT"
+					end
+				end
+				if party.sourceKind == "PLAYER" then
+					playerSlots += 1
+				end
+			end
+		end
+		log("DE-CHAMPIONS REPLAY_STAMP party=" .. tostring(partyId) .. " playerSlots=" .. tostring(playerSlots))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionshipReplayJobForParty(table squad, table context, table simulation, string directive, integer roundIndex, string partyId)
+		-- Archives a detached copy, then stamps first-person labels without mutating the shared run.
+		local job = self:BuildChampionshipReplayJob(squad, context, simulation, directive, roundIndex)
+		if job ~= nil and job.result ~= nil and job.result.replay ~= nil then
+			self:StampReplayViewerLabels(job.result.replay, partyId)
+		end
+		log("DE-CHAMPIONS REPLAY_POV owner=" .. tostring(squad ~= nil and squad.teamId or "")
+			.. " partyId=" .. tostring(partyId) .. " job=" .. tostring(job ~= nil and job.jobId or ""))
+		return job
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean PartyParticipatedInBossSession(table run, string partyId)
+		-- True only when this slot actually joined the shared boss session.
+		local session = run ~= nil and run.environment ~= nil and run.environment.bossSession or nil
+		for _, participantId in ipairs(session ~= nil and (session.participantOrder or {}) or {}) do
+			if participantId == partyId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScoreSharedChampionshipParty(table simulation, table squad, string partyId, table conditions)
+		-- Scores one slot from the shared dungeon without permanently rebinding the run's player party.
+		local run = simulation ~= nil and simulation.run or nil
+		if run == nil then
+			return { score = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN"), bossWin = false,
+				heavyInjuredIds = {} }
+		end
+		local previousPartyId = run.playerPartyId
+		local previousReport = simulation.report
+		local previousWinner = simulation.winner
+		local previousSummary = simulation.summary
+		run.playerPartyId = partyId
+		local party = run.parties ~= nil and run.parties[partyId] or nil
+		local finishedPrefix = "FINISHED"
+		local finished = party ~= nil and string.sub(party.state or "", 1, string.len(finishedPrefix)) == finishedPrefix
+		simulation.winner = finished and "PARTY" or "MONSTER"
+		simulation.report = _DungeonResultReportLogic:Build(run, squad ~= nil and (squad.strategyId or "") or "", false)
+		local partyStats = _DungeonResultReportLogic:BuildTraceStatsForParty(run, partyId)
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+		local partyHidden = hidden ~= nil and hidden.defeatedByPartyId == partyId
+		if simulation.report ~= nil and simulation.report.summary ~= nil then
+			simulation.report.summary.eventCount = partyStats.eventCount
+			simulation.report.summary.combatCount = partyStats.combatCount
+			simulation.report.summary.rivalEncounterCount = partyStats.rivalEncounterCount
+			simulation.report.summary.cooperationCount = partyStats.cooperationCount
+			simulation.report.summary.miniGameCount = partyStats.miniGameCount
+			simulation.report.summary.hiddenBossDefeated = partyHidden == true
+		end
+		local overlaySummary = _AsyncSnapshotLogic:CopyValue(previousSummary or {})
+		local session = run.environment ~= nil and run.environment.bossSession or nil
+		local participated = self:PartyParticipatedInBossSession(run, partyId)
+		if session ~= nil and session.status == "VICTORY" and participated then
+			overlaySummary.bossSessionStatus = "VICTORY"
+		elseif participated then
+			overlaySummary.bossSessionStatus = session ~= nil and (session.status or "IDLE") or "IDLE"
+		else
+			overlaySummary.bossSessionStatus = "IDLE"
+		end
+		simulation.summary = overlaySummary
+		log("DE-CHAMPIONS SCORE_TRACE party=" .. tostring(partyId)
+			.. " combat=" .. tostring(partyStats.combatCount)
+			.. " events=" .. tostring(partyStats.eventCount)
+			.. " encounters=" .. tostring(partyStats.rivalEncounterCount))
+		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
+		local bossWin = party ~= nil and party.bossRewardEligible == true
+		log("DE-CHAMPIONS SCORE_BOSS party=" .. tostring(partyId)
+			.. " hidden=" .. tostring(partyHidden == true)
+			.. " session=" .. tostring(overlaySummary.bossSessionStatus)
+			.. " eligible=" .. tostring(party ~= nil and party.bossRewardEligible == true)
+			.. " bossWin=" .. tostring(bossWin == true))
+		local heavyInjuredIds = self:CollectHeavyInjuredIds(squad, simulation, partyId)
+		run.playerPartyId = previousPartyId
+		simulation.report = previousReport
+		simulation.winner = previousWinner
+		simulation.summary = previousSummary
+		return { score = scored.score, bossWin = bossWin == true, heavyInjuredIds = heavyInjuredIds,
+			outcomeCode = scored.outcomeCode or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateSharedChampionshipRound(table squads, string league, integer roundIndex, table conditions)
+		-- One frozen dungeon for every championship slot. Each owner later watches the same trace as first-person.
+		if squads == nil or #squads < 1 then
+			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
+		end
+		local seedText = league .. ":SHARED_ROUND:" .. tostring(roundIndex)
+			.. ":" .. tostring(conditions ~= nil and (conditions.periodSeed or 0) or 0)
+			.. ":" .. (conditions ~= nil and (conditions.mutationId or "") or "")
+			.. ":" .. (conditions ~= nil and (conditions.terrainId or "") or "")
+			.. ":" .. self:BuildChampionsEntrantSignature(squads)
+		local prepared = {}
+		for _, squad in ipairs(squads) do
+			table.insert(prepared, { teamId = squad.teamId, teamSlot = squad.teamSlot,
+				combatants = self:ApplyRoundAttackBuff(squad.combatants or {}, squad.bossAttackBp or 0),
+				formationVersion = squad.formationVersion or 1, strategyId = squad.strategyId,
+				huntToken = squad.huntToken or "", avoidToken = squad.avoidToken or "",
+				memberIds = squad.memberIds, isFill = squad.isFill == true, bossAttackBp = 0 })
+		end
+		local seed = _ChampionsLeaguePolicyLogic:StableHash(seedText)
+		local context = self:BuildChampionsDungeonContext(seed, league, conditions)
+		if not context.ok then
+			log("DE-CHAMPIONS ROUND_SIM_FAILED shared=true code=" .. tostring(context.code))
+			return { ok = false, code = context.code or "CHAMPIONS_DUNGEON_INVALID" }
+		end
+		local anchor = prepared[1]
+		local rivals = self:BuildChampionsRivalRoster(prepared, anchor.teamId)
+		if not rivals.ok then
+			log("DE-CHAMPIONS ROUND_SIM_FAILED shared=true code=" .. tostring(rivals.code))
+			return { ok = false, code = rivals.code or "CHAMPIONS_RIVAL_ROSTER_INVALID" }
+		end
+		rivals.roster.playerHuntToken = anchor.huntToken or ""
+		rivals.roster.playerAvoidToken = anchor.avoidToken or ""
+		rivals.roster.playerOwnerToken = anchor.teamId or ""
+		local directive = self:ResolvePartyDirective(anchor, seed)
+		context.frozenInput.simulateUntilAllPartiesStop = true
+		context.frozenInput.championshipSharedRound = true
+		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, anchor.combatants or {},
+			directive, rivals.roster, context.dungeonId, context.frozenInput)
+		if simulation == nil or simulation.ok ~= true or simulation.run == nil then
+			log("DE-CHAMPIONS ROUND_SIM shared=true ok=false code="
+				.. tostring(simulation ~= nil and simulation.code or "SIMULATION_FAILED"))
+			return { ok = false, code = simulation ~= nil and (simulation.code or "SIMULATION_FAILED") or "SIMULATION_FAILED" }
+		end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(context.dungeonId)
+		local dungeonName = dungeon ~= nil and (dungeon.displayName or dungeon.name or context.dungeonId) or context.dungeonId
+		local results = { schemaVersion = 1 }
+		local jobs = { schemaVersion = 1 }
+		local sharedReplay = nil
+		for index, squad in ipairs(prepared) do
+			local partyId = "P" .. string.format("%02d", index)
+			local scored = self:ScoreSharedChampionshipParty(simulation, squad, partyId, conditions)
+			results[squad.teamId] = { partyId = partyId, score = scored.score, bossWin = scored.bossWin,
+				heavyInjuredIds = scored.heavyInjuredIds, outcomeCode = scored.outcomeCode }
+			if squad.isFill ~= true then
+				local viewerDirective = self:ResolvePartyDirective(squad, seed)
+				if sharedReplay == nil then
+					local archiveJob = self:BuildChampionshipReplayJob(squad, context, simulation,
+						viewerDirective, roundIndex)
+					sharedReplay = archiveJob ~= nil and archiveJob.result ~= nil and archiveJob.result.replay or nil
+				end
+				local memberIds = squad.memberIds or {}
+				jobs[squad.teamId] = { jobId = "champions:" .. tostring(squad.teamId) .. ":R" .. tostring(roundIndex),
+					state = "SETTLEMENT", dungeonId = context.dungeonId, dungeonName = dungeonName,
+					directive = viewerDirective, championshipRound = true, rewardMode = "PRACTICE",
+					partyId = partyId, snapshot = { squadId = squad.teamId, memberIds = memberIds,
+						combatants = squad.combatants or {} } }
+			end
+		end
+		log("DE-CHAMPIONS ROUND_SIM shared=true parties=" .. tostring(#squads)
+			.. " dungeon=" .. tostring(context.dungeonId)
+			.. " replayOwners=" .. tostring(self:CountSharedReplayOwners(jobs)))
+		return { ok = true, code = "OK", results = results, jobs = jobs, replay = sharedReplay,
+			dungeonId = context.dungeonId, dungeonName = dungeonName }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountSharedReplayOwners(table jobs)
+		-- Counts human replay jobs produced from one shared championship round.
+		local count = 0
+		for ownerToken, job in pairs(jobs or {}) do
+			if ownerToken ~= "schemaVersion" and job ~= nil then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateChampionshipRound(table squad, string league, integer roundIndex, table conditions, table entrants)
+		local seedText = (squad.teamId or "") .. ":" .. league .. ":ROUND:" .. tostring(roundIndex)
+			.. ":" .. tostring(conditions ~= nil and (conditions.periodSeed or 0) or 0)
+			.. ":" .. (conditions ~= nil and (conditions.mutationId or "") or "")
+			.. ":" .. (conditions ~= nil and (conditions.terrainId or "") or "")
+			.. ":" .. self:BuildChampionsEntrantSignature(entrants)
+			.. ":" .. (squad.strategyId or "")
+		local seed = _ChampionsLeaguePolicyLogic:StableHash(seedText)
+		local context = self:BuildChampionsDungeonContext(seed, league, conditions)
+		if not context.ok then
+			log("DE-CHAMPIONS ROUND_SIM_FAILED team=" .. tostring(squad.teamId) .. " code=" .. tostring(context.code))
+			return { ok = false, code = context.code or "CHAMPIONS_DUNGEON_INVALID",
+				score = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN"), bossWin = false, heavyInjuredIds = {} }
+		end
+		local rivals = self:BuildChampionsRivalRoster(entrants, squad.teamId)
+		if not rivals.ok then
+			log("DE-CHAMPIONS ROUND_SIM_FAILED team=" .. tostring(squad.teamId) .. " code=" .. tostring(rivals.code))
+			return { ok = false, code = rivals.code or "CHAMPIONS_RIVAL_ROSTER_INVALID",
+				score = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN"), bossWin = false, heavyInjuredIds = {} }
+		end
+		rivals.roster.playerHuntToken = squad.huntToken or ""
+		rivals.roster.playerAvoidToken = squad.avoidToken or ""
+		local directive = self:ResolvePartyDirective(squad, seed)
+		local combatants = self:ApplyRoundAttackBuff(squad.combatants or {}, squad.bossAttackBp or 0)
+		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, combatants,
+			directive, rivals.roster, context.dungeonId, context.frozenInput)
+		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
+		local summary = simulation ~= nil and (simulation.summary or {}) or {}
+		local bossWin = summary.bossSessionStatus == "VICTORY"
+			or (simulation ~= nil and simulation.report ~= nil and simulation.report.summary ~= nil
+				and simulation.report.summary.hiddenBossDefeated == true)
+		local job = nil
+		if simulation ~= nil and simulation.ok == true and simulation.run ~= nil then
+			job = self:BuildChampionshipReplayJob(squad, context, simulation, directive, roundIndex)
+		end
+		log("DE-CHAMPIONS ROUND_SIM team=" .. tostring(squad.teamId) .. " dungeon=" .. tostring(context.dungeonId)
+			.. " directive=" .. tostring(directive) .. " score=" .. tostring(scored.score)
+			.. " bossWin=" .. tostring(bossWin) .. " replay=" .. tostring(job ~= nil))
+		return { ok = simulation ~= nil and simulation.ok == true, code = simulation ~= nil and (simulation.code or "OK") or "SIMULATION_FAILED",
+			score = scored.score, bossWin = bossWin == true,
+			heavyInjuredIds = self:CollectHeavyInjuredIds(squad, simulation,
+				simulation ~= nil and simulation.run ~= nil and (simulation.run.playerPartyId or "") or ""),
+			championshipJob = job }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -203,7 +572,9 @@ script ChampionsSimulationDomainLogic extends Logic
 			self:PutChampionsSimulationCache(cacheKey, failed)
 			return failed
 		end
-		local directive = _ChampionsLeaguePolicyLogic:GetDirective(seed)
+		rivals.roster.playerHuntToken = squad.huntToken or ""
+		rivals.roster.playerAvoidToken = squad.avoidToken or ""
+		local directive = self:ResolvePartyDirective(squad, seed)
 		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, squad.combatants or {},
 			directive, rivals.roster, context.dungeonId, context.frozenInput)
 		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
@@ -239,8 +610,8 @@ script ChampionsSimulationDomainLogic extends Logic
 		-- One authoritative full dungeon run feeds the score-only series facade. This keeps
 		-- map/node/minigame/combat rules real without multiplying the heavy run on CAS retries.
 		local base = self:SimulateDungeon(squad, league, stageId, roundIndex, 1, conditions, entrants)
-		local seriesVarianceMinBp = _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_MIN_BP")
-		local seriesVarianceRange = _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_RANGE")
+		local seriesVarianceMinBp = math.max(1, _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_MIN_BP"))
+		local seriesVarianceRange = math.max(1, _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_RANGE"))
 		local scoreMinimum = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN")
 		local basisPointsDenominator = _ChampionsLeaguePolicyLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
 		for runIndex = 1, runCount do

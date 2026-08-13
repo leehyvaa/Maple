@@ -13,7 +13,7 @@
 | 캐릭터 이름·생성 확률·스탯·외형 후보 | `CharacterNamePoolData.csv`, `CharacterGenerationRuleData.csv`, `ScoutGenerationBandData.csv`, `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` |
 | 캐릭터 이름 금칙어·비교 방식 | `CharacterReservedNameData.csv` |
 | 캐릭터 관계 레벨·관계 보상·명예의 전당 | `CharacterRelationshipLevelData.csv`, `CharacterRelationshipRuleData.csv` |
-| 일반 소대 수·정원·완성 인원, 특수 편성 인원, 챔피언 원본 소대 인원 | `SquadRuleData.csv` |
+| 탐험 편성 프리셋 슬롯 수·정원·완성 인원 | `SquadRuleData.csv` |
 | 성장 방침·레벨·잠재력·스킬 선택 확률 | `GrowthPolicyData.csv`, `GrowthStatTagData.csv`, `LevelGrowthData.csv`, `PotentialGrowthData.csv`, `SkillGradeRollData.csv`, `SkillPowerScoreData.csv`, `SkillSystemRuleData.csv` |
 | 스킬 정의·표시·연출·구버전 ID | `SkillCatalogData.csv`, `SkillPresentationData.csv`, `SkillVisualData.csv`, `SkillAliasData.csv` |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
@@ -36,7 +36,7 @@
 | 재화·상점·entitlement 검증·시즌·월정액·보상 | `WalletCurrencyData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
 | 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
-| 챔피언십 일정·리그·변이·지형·점수·보상·대진 | `Champions*Data.csv` 계열 |
+| 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
 | 플레이어 저장 key·스키마·크기 제한 | `PersistenceDomainData.csv` |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |

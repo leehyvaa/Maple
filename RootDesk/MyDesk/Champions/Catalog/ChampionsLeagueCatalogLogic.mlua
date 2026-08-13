@@ -80,34 +80,34 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table BuildRuleSpecs()
 		-- Defines stable rule types and safety envelopes while leaving live values in data.
 		return {
-			REGISTRATION_CAP = { unit = "COUNT", minimum = 1, maximum = 100 },
-			REQUIRED_ENTRANTS = { unit = "COUNT", minimum = 2, maximum = 100 },
-			EXACT_SQUADS_PER_USER = { unit = "COUNT", minimum = 1, maximum = 10 },
-			EXACT_MEMBERS_PER_SQUAD = { unit = "COUNT", minimum = 1, maximum = 10 },
-			RIVAL_COUNT = { unit = "COUNT", minimum = 1, maximum = 99 },
+			REGISTRATION_CAP = { unit = "COUNT", minimum = 1, maximum = 10000 },
+			ROSTER_SIZE = { unit = "COUNT", minimum = 9, maximum = 9 },
+			MATCH_PLAYER_COUNT = { unit = "COUNT", minimum = 6, maximum = 6 },
+			ROUND_COUNT = { unit = "COUNT", minimum = 3, maximum = 3 },
+			PRELIM_MATCH_LIMIT = { unit = "COUNT", minimum = 1, maximum = 10 },
+			FINALS_MATCH_LIMIT = { unit = "COUNT", minimum = 1, maximum = 10 },
+			QUALIFY_RANK_MAX = { unit = "COUNT", minimum = 1, maximum = 6 },
+			ROUND_PREP_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 600000 },
+			TRACK_B_ABILITY_MAX = { unit = "STAT", minimum = 1, maximum = 999 },
+			TRACK_B_EQUIP_LEVEL_MAX = { unit = "LEVEL", minimum = 1, maximum = 20 },
+			BOSS_NEXT_ROUND_ATTACK_BP = { unit = "BASIS_POINTS", minimum = 1, maximum = 100000 },
+			MAKER_FILL_ENABLED = { unit = "COUNT", minimum = 0, maximum = 1 },
 			GENERAL_SKILL_LIMIT = { unit = "COUNT", minimum = 1, maximum = 20 },
 			SIMULATION_CACHE_MAX = { unit = "COUNT", minimum = 1, maximum = 10000 },
 			DIFFICULTY_MIN_BP = { unit = "BASIS_POINTS", minimum = 1, maximum = 100000 },
 			BASIS_POINTS_DENOMINATOR = { unit = "BASIS_POINTS", minimum = 100, maximum = 1000000 },
-			SERIES_VARIANCE_MIN_BP = { unit = "BASIS_POINTS", minimum = 1, maximum = 100000 },
-			SERIES_VARIANCE_RANGE = { unit = "COUNT", minimum = 1, maximum = 100000 },
 			RANKING_LIMIT_MAX = { unit = "COUNT", minimum = 1, maximum = 10000 },
-			PRELIMINARY_ROUND_COUNT = { unit = "COUNT", minimum = 1, maximum = 20 },
-			BRACKET_SEED_COUNT = { unit = "COUNT", minimum = 4, maximum = 100 },
-			MAKER_FALLBACK_MAX_ENTRANTS = { unit = "COUNT", minimum = 0, maximum = 100 },
-			FOG_ACTIVATION_TURN_MAX = { unit = "TURN", minimum = 1, maximum = 1000 },
 			SCORE_MIN = { unit = "SCORE", minimum = 1, maximum = 1000000000 },
 			POWER_MIN = { unit = "SCORE", minimum = 1, maximum = 1000000000 },
 			BOSS_HP_MIN = { unit = "HP", minimum = 1, maximum = 1000000000 },
-			PRELIMINARY_MIN_RUNS = { unit = "COUNT", minimum = 1, maximum = 100 },
-			PRELIMINARY_MAX_RUNS = { unit = "COUNT", minimum = 1, maximum = 100 },
-			MATCH_MIN_RUNS = { unit = "COUNT", minimum = 1, maximum = 100 },
-			MATCH_MAX_RUNS = { unit = "COUNT", minimum = 1, maximum = 100 },
 			MAX_REWARD_RANK = { unit = "COUNT", minimum = 1, maximum = 10000 },
 			TERRAIN_SEED_DIVISOR = { unit = "DIVISOR", minimum = 1, maximum = 2147483647 },
 			COMBATANT_LEVEL_MIN = { unit = "LEVEL", minimum = 1, maximum = 1000 },
-			SOURCE_SQUAD_MEMBER_COUNT = { unit = "COUNT", minimum = 1, maximum = 10 },
-			PUBLIC_SNAPSHOT_QUERY_LIMIT = { unit = "COUNT", minimum = 1, maximum = 1000 }
+			PUBLIC_SNAPSHOT_QUERY_LIMIT = { unit = "COUNT", minimum = 1, maximum = 1000 },
+			EVENT_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
+			ROSTER_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
+			PRELIM_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
+			FINALS_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 }
 		}
 	end
 
@@ -142,16 +142,13 @@ script ChampionsLeagueCatalogLogic extends Logic
 				return nil
 			end
 		end
-		if rules.REQUIRED_ENTRANTS.value ~= rules.REGISTRATION_CAP.value * rules.EXACT_SQUADS_PER_USER.value
-			or rules.RIVAL_COUNT.value ~= rules.REQUIRED_ENTRANTS.value - 1
-			or rules.BRACKET_SEED_COUNT.value ~= rules.REQUIRED_ENTRANTS.value
-			or rules.BRACKET_SEED_COUNT.value % 2 ~= 0
-			or rules.PRELIMINARY_MIN_RUNS.value > rules.PRELIMINARY_MAX_RUNS.value
-			or rules.MATCH_MIN_RUNS.value > rules.MATCH_MAX_RUNS.value
-			or rules.MAKER_FALLBACK_MAX_ENTRANTS.value >= rules.REQUIRED_ENTRANTS.value
-			or rules.DIFFICULTY_MIN_BP.value > rules.BASIS_POINTS_DENOMINATOR.value
-			or rules.SERIES_VARIANCE_MIN_BP.value + rules.SERIES_VARIANCE_RANGE.value - 1
-				> rules.BASIS_POINTS_DENOMINATOR.value * 2 then
+		if rules.ROSTER_SIZE.value ~= 9
+			or rules.MATCH_PLAYER_COUNT.value ~= 6
+			or rules.ROUND_COUNT.value ~= 3
+			or rules.ROSTER_DURATION_MS.value + rules.PRELIM_DURATION_MS.value + rules.FINALS_DURATION_MS.value
+				~= rules.EVENT_DURATION_MS.value
+			or rules.QUALIFY_RANK_MAX.value > rules.MATCH_PLAYER_COUNT.value
+			or rules.DIFFICULTY_MIN_BP.value > rules.BASIS_POINTS_DENOMINATOR.value then
 				return nil
 			end
 		return rules
@@ -197,8 +194,8 @@ script ChampionsLeagueCatalogLogic extends Logic
 			previousOffset = item.offsetBp
 		end
 		local requiredFields = { START = "startsAtUtcMs", REGISTRATION_END = "registrationEndsAtUtcMs",
-			BRACKET = "bracketAtUtcMs", LOWER_FINAL = "lowerFinalAtUtcMs",
-			GRAND_FINAL = "grandFinalAtUtcMs", SETTLEMENT = "settlementAtUtcMs", END = "endsAtUtcMs" }
+			PRELIM_END = "preliminaryEndsAtUtcMs", FINALS_END = "finalsEndsAtUtcMs",
+			SETTLEMENT = "settlementAtUtcMs", END = "endsAtUtcMs" }
 		local requiredCount = 0
 		for phaseId, fieldName in pairs(requiredFields) do
 			requiredCount += 1
@@ -209,13 +206,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 		if byId.START.offsetBp ~= 0 or byId.END.offsetBp ~= rules.BASIS_POINTS_DENOMINATOR.value then
 			return nil
 		end
-		for index = 1, rules.PRELIMINARY_ROUND_COUNT.value do
-			local item = byId["PRELIMINARY_" .. tostring(index)]
-			if item == nil or item.fieldName ~= "preliminaryRound" .. tostring(index) .. "AtUtcMs" then
-				return nil
-			end
-		end
-		if #phases ~= requiredCount + rules.PRELIMINARY_ROUND_COUNT.value then
+		if #phases ~= requiredCount then
 			return nil
 		end
 		return phases
@@ -462,7 +453,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadBracketMatches(table rules)
 		-- Delegates LoadBracketMatches while this class preserves its public compatibility boundary.
-		return _ChampionsLeagueCatalogSupportLogic:BuildBracketMatches(rules, _DataSetManifestCatalogLogic:GetDeclaredMinimum("ChampionsBracketMatchData"))
+		return { BRACKET = {}, LOWER_FINAL = {}, GRAND_FINAL = {} }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -497,7 +488,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 				teamSuffix = data:GetCell(row, "teamSuffix") or "", displayName = data:GetCell(row, "displayName") or "",
 				sortOrder = tonumber(data:GetCell(row, "sortOrder")), operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if not _MasterDataValueLogic:IsInteger(item.slotIndex) or item.slotIndex < 1
-				or item.slotIndex > rules.EXACT_SQUADS_PER_USER.value or slots[item.slotIndex] ~= nil
+				or slots[item.slotIndex] ~= nil
 				or item.teamSuffix == "" or item.displayName == "" or item.operatorNote == "" or seenSuffix[item.teamSuffix]
 				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
@@ -506,11 +497,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 			slots[item.slotIndex] = item
 			seenSuffix[item.teamSuffix] = true
 			seenOrder[item.sortOrder] = true
-		end
-		for index = 1, rules.EXACT_SQUADS_PER_USER.value do
-			if slots[index] == nil then
-				return nil
-			end
 		end
 		return slots
 	end

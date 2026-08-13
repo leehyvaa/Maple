@@ -129,7 +129,7 @@ script PendingJobSupportLogic extends Logic
 		local active = squadValidation.active
 		local snapshots = squadValidation.snapshots
 		local rivalBuild = self:SupportBuildAutoExplorationRivals(ownerEntity, active, snapshots, dungeon, data,
-			nowUtcMs, rivalSnapshotCandidates)
+			nowUtcMs, rivalSnapshotCandidates, directive)
 		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resourcesHandle:GetData(), nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.dungeonConvenience = dungeonConvenience
@@ -203,7 +203,8 @@ script PendingJobSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildAutoExplorationRivals(Entity ownerEntity, table active, table snapshots, table dungeon,
-			table data, integer nowUtcMs, table rivalSnapshotCandidates)
+			table data, integer nowUtcMs, table rivalSnapshotCandidates, string directive)
+		-- Freezes the acting squad's published strategy so later matches treat this account as its own AI.
 		local jobSeed = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_OFFSET")
 			+ (nowUtcMs % _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_MODULUS"))
 		local selectedPower = 0
@@ -213,7 +214,8 @@ script PendingJobSupportLogic extends Logic
 		local core = ownerEntity:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local publicSnapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
-			combatants = snapshots, power = selectedPower }, nowUtcMs,
+			combatants = snapshots, power = selectedPower, directive = directive or "",
+			strategyId = directive or "" }, nowUtcMs,
 			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), data.dataVersion + 1)
 		local eligibleRivals = {}
 		for _, candidate in ipairs(rivalSnapshotCandidates or {}) do

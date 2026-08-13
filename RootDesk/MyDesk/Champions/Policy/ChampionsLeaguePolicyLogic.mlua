@@ -50,14 +50,15 @@ script ChampionsLeaguePolicyLogic extends Logic
 		if not self:EnsureReady() then
 			return nil
 		end
-		local weekMs = math.max(1, _CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"))
+		local eventMs = math.max(1, self:GetRuleInteger("EVENT_DURATION_MS"))
 		local weekIndex = tonumber(string.sub(seasonId or "", 2)) or 0
+		local weekMs = math.max(1, _CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"))
 		local startsAt = weekIndex * weekMs
 		local denominator = self:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
-		local result = { schemaVersion = 4 }
+		local result = { schemaVersion = 5 }
 		local schedulePhases = _ChampionsLeagueCatalogLogic:GetSchedulePhases()
 		for _, phase in ipairs(schedulePhases) do
-			result[phase.fieldName] = startsAt + math.floor(weekMs * phase.offsetBp / denominator)
+			result[phase.fieldName] = startsAt + math.floor(eventMs * phase.offsetBp / denominator)
 		end
 		return result
 	end
@@ -252,9 +253,9 @@ script ChampionsLeaguePolicyLogic extends Logic
 		-- Exposes data-backed competitive invariants without monetization-derived combat power.
 		return { paidPower = 0, allianceBuff = 0, monthlyPassPower = 0, cosmeticOnly = true,
 			serverSimulationOnly = true, clientScoreAccepted = false,
-			exactSquadsPerUser = self:GetRuleInteger("EXACT_SQUADS_PER_USER"),
-			exactMembersPerSquad = self:GetRuleInteger("EXACT_MEMBERS_PER_SQUAD"),
-			selectedRegularSquadsPerUser = self:GetRuleInteger("EXACT_SQUADS_PER_USER"),
+			rosterSize = self:GetRuleInteger("ROSTER_SIZE"),
+			matchPlayerCount = self:GetRuleInteger("MATCH_PLAYER_COUNT"),
+			roundCount = self:GetRuleInteger("ROUND_COUNT"),
 			realUserTeamsOnly = true, npcFallback = false, idempotentRegistration = true }
 	end
 

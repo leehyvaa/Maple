@@ -112,6 +112,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property string RequestPhase = "IDLE"
 
+	property string DispatchPurpose = ""
+
 	property integer AvatarWarmSerial = 0
 
 	property integer DetailAvatarSerial = 0
@@ -150,6 +152,16 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
+		self.DispatchPurpose = ""
+		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenWithPurpose(string payloadJson)
+		self.DispatchPurpose = ""
+		if string.find(payloadJson or "", "ALLIANCE_WAR", 1, true) ~= nil then
+			self.DispatchPurpose = "ALLIANCE_WAR"
+		end
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
 
@@ -853,6 +865,18 @@ script ExpeditionDispatchUILogic extends Logic
 		local ownsInitialLoad = operation == "Load" and self.RequestPhase == "LOADING:INITIAL"
 		local ownsRefreshLoad = operation == "Load" and self.RequestPhase == "LOADING:REFRESH"
 		local ownsSetSquad = operation == "SetSquad" and self.RequestPhase == "COMMAND:SET_SQUAD"
+		local ownsWarDispatch = operation == "AllianceWarDispatch" and self.DispatchPurpose == "ALLIANCE_WAR"
+		if ownsWarDispatch then
+			if envelope.ok ~= true then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+					.. tostring(envelope.code)
+				return
+			end
+			self.DispatchPurpose = ""
+			log("DE-DUNGEON-UI RAID_DISPATCH_CONFIRMED")
+			_UIScreenStateLogic:Navigate("SHOW_BASE", "")
+			return
+		end
 		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad then
 			return
 		end
@@ -886,6 +910,18 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		if ownsSetSquad then
 			self.RequestPhase = "IDLE"
+			if self.DispatchPurpose == "ALLIANCE_WAR" then
+				local bridge = self:GetBridge()
+				if bridge == nil or #self.SelectedMemberIds < 3 then
+					self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+					return
+				end
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
+				_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, "DungeonExplorers",
+					"alliance-war-dispatch-" .. _UtilLogic:NewGuid())
+				log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")
+				return
+			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
 			self:SetStep("MODE")
 			local squadRules = self.Snapshot.squadRules or {}

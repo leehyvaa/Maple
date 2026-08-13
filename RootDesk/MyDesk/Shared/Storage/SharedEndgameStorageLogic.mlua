@@ -17,6 +17,8 @@ script SharedEndgameStorageLogic extends Logic
 
 	property any MakerSeasonRevisions = nil
 
+	property any MakerChampionshipReplays = nil
+
 	property integer MaxPayloadBytes = 0
 
 	property integer MaxCasRetries = 0
@@ -37,6 +39,7 @@ script SharedEndgameStorageLogic extends Logic
 		self.MakerSeasons = {}
 		self.MakerAllianceRevisions = {}
 		self.MakerSeasonRevisions = {}
+		self.MakerChampionshipReplays = {}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -56,6 +59,9 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		if self.MakerSeasonRevisions == nil then
 			self.MakerSeasonRevisions = {}
+		end
+		if self.MakerChampionshipReplays == nil then
+			self.MakerChampionshipReplays = {}
 		end
 	end
 
@@ -494,6 +500,79 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
 		return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode), durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChampionshipReplayStorageKey(string cacheKey)
+		-- Keeps the shared dungeon archive off the season document while remaining globally addressable.
+		return "championship-replay:" .. tostring(cacheKey or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveChampionshipReplay(string cacheKey, table replay)
+		-- Persists one shared-round replay under a key separate from the 32KB season payload.
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
+		if cacheKey == nil or cacheKey == "" or replay == nil then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
+		end
+		self:EnsureMakerCaches()
+		local safeValue = _MasterDataValueLogic:CopyJsonSafe(replay)
+		if safeValue == nil then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
+		end
+		local encoded = _HttpService:JSONEncode(safeValue)
+		local payloadBytes = #encoded
+		log("DE-CHAMPIONS REPLAY_STORE_BYTES key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes))
+		local key = self:ChampionshipReplayStorageKey(cacheKey)
+		if not self:IsDurableRelease() then
+			self.MakerChampionshipReplays[key] = self:CloneJsonTable(safeValue)
+			return { ok = true, code = "OK", durable = false, payloadBytes = payloadBytes }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		local saveCode = storage:SetAndWait(key, encoded)
+		if saveCode == 0 then
+			return { ok = true, code = "OK", durable = true, payloadBytes = payloadBytes }
+		end
+		return { ok = false, code = "CHAMPIONSHIP_REPLAY_SAVE_" .. tostring(saveCode), durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadChampionshipReplay(string cacheKey)
+		-- Loads the shared-round replay by cache key; missing records stay missing.
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
+		if cacheKey == nil or cacheKey == "" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", missing = true,
+				durable = self:IsDurableRelease() }
+		end
+		self:EnsureMakerCaches()
+		local key = self:ChampionshipReplayStorageKey(cacheKey)
+		if not self:IsDurableRelease() then
+			local stored = self.MakerChampionshipReplays[key]
+			if stored == nil then
+				return { ok = false, code = "CHAMPIONSHIP_REPLAY_NOT_FOUND", missing = true, durable = false }
+			end
+			return { ok = true, code = "OK", replay = self:CloneJsonTable(stored), durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		local code, raw = storage:GetAndWait(key)
+		if code == 1000002 then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_NOT_FOUND", missing = true, durable = true }
+		end
+		if code ~= 0 then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_LOAD_" .. tostring(code), retryable = true, durable = true }
+		end
+		if raw == nil or raw == "" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_EMPTY", durable = true }
+		end
+		local replay = _HttpService:JSONDecode(raw)
+		if type(replay) ~= "table" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INVALID", durable = true }
+		end
+		return { ok = true, code = "OK", replay = replay, durable = true }
 	end
 
 end

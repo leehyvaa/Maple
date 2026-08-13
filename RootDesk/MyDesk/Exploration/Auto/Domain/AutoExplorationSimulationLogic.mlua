@@ -45,7 +45,10 @@ script AutoExplorationSimulationLogic extends Logic
 			table.remove(parties)
 		end
 		return { schemaVersion = 1, parties = parties, userCount = userCount,
-			npcCount = math.max(0, #parties - userCount), targetCount = targetCount }
+			npcCount = math.max(0, #parties - userCount), targetCount = targetCount,
+			playerHuntToken = roster.playerHuntToken or "",
+			playerAvoidToken = roster.playerAvoidToken or "",
+			playerOwnerToken = roster.playerOwnerToken or "" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -335,8 +338,8 @@ script AutoExplorationSimulationLogic extends Logic
 			return { ok = true, shouldContinue = false }
 		end
 		local partyId = party.partyId
-		local partyDirective = _AutoExplorationEncounterLogic:GetPartyDirective(
-			partyId, run.playerPartyId, directive)
+		local partyDirective = _AutoExplorationEncounterLogic:ResolveActingDirective(
+			run, party, directive)
 		local pendingEncounter = party.pendingEncounter
 		if pendingEncounter ~= nil and pendingEncounter.kind == "SQUAD" then
 			local resolvedEncounter = _AutoExplorationEncounterLogic:ResolveAutoEncounter(
@@ -347,6 +350,22 @@ script AutoExplorationSimulationLogic extends Logic
 				.. " result=" .. tostring(resolvedEncounter))
 			if resolvedEncounter == "SQUAD_ENCOUNTER" then
 				return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run, shouldContinue = false }
+			end
+			return { ok = true, shouldContinue = true }
+		end
+		if party.deferredNodeFunction == true and party.deferredNodeReason == "ARRIVAL_WINDOW"
+			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId) then
+			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
+			party.deferredNodeReason = ""
+			local arrivalStop = _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(run, party)
+			log("DE-AUTO ARRIVAL_WINDOW_RESOLVED party=" .. tostring(partyId)
+				.. " node=" .. tostring(party.nodeId) .. " stop=" .. tostring(arrivalStop))
+			party = run.parties[partyId]
+			local resolvedArrival = self:ResolveAutoStop(run, party, arrivalStop or "NONE",
+				partyDirective, dungeonId, summary)
+			if self:IsAutoSimulationHardFailure(resolvedArrival) then
+				return { ok = false, code = resolvedArrival, run = run, shouldContinue = false }
 			end
 			return { ok = true, shouldContinue = true }
 		end
@@ -473,6 +492,36 @@ script AutoExplorationSimulationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void StampActingDirectives(table run, string playerDirective, table roster)
+		-- Writes the acting player's directive overlay and logs every party's own strategy before the loop.
+		local player = run.parties[run.playerPartyId]
+		if player ~= nil then
+			player.directive = playerDirective
+			if roster ~= nil then
+				if (roster.playerHuntToken or "") ~= "" then
+					player.huntToken = roster.playerHuntToken
+				end
+				if (roster.playerAvoidToken or "") ~= "" then
+					player.avoidToken = roster.playerAvoidToken
+				end
+				if (roster.playerOwnerToken or "") ~= "" then
+					player.ownerToken = roster.playerOwnerToken
+					player.teamId = roster.playerOwnerToken
+				end
+			end
+		end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil then
+				log("DE-AUTO PARTY_DIRECTIVE party=" .. tostring(partyId)
+					.. " directive=" .. tostring(party.directive or "")
+					.. " hunt=" .. tostring(party.huntToken or "")
+					.. " avoid=" .. tostring(party.avoidToken or ""))
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SimulateWithFrozenSnapshot(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId, table frozenInput)
 		-- Advances all frozen squads through deterministic movement, node resolution, encounters, and combat.
 		if _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
@@ -483,7 +532,17 @@ script AutoExplorationSimulationLogic extends Logic
 			or frozenInput.dungeonLayout.invalid == true then
 			return { ok = false, code = "RECOVERY_REQUIRED" }
 		end
-		local normalized = self:NormalizeRivalRoster(seed, rivalRoster)
+		local normalized = nil
+		if frozenInput ~= nil and frozenInput.championshipSharedRound == true then
+			local sharedParties = _AsyncSnapshotLogic:CopyValue(rivalRoster ~= nil and (rivalRoster.parties or {}) or {})
+			normalized = { schemaVersion = 1, parties = sharedParties, userCount = #sharedParties,
+				npcCount = 0, targetCount = #sharedParties,
+				playerHuntToken = rivalRoster ~= nil and (rivalRoster.playerHuntToken or "") or "",
+				playerAvoidToken = rivalRoster ~= nil and (rivalRoster.playerAvoidToken or "") or "",
+				playerOwnerToken = rivalRoster ~= nil and (rivalRoster.playerOwnerToken or "") or "" }
+		else
+			normalized = self:NormalizeRivalRoster(seed, rivalRoster)
+		end
 		local frozenLayout = frozenInput ~= nil and frozenInput.dungeonLayout or nil
 		local frozenValidation = self:ValidateFrozenLayoutSnapshot(frozenLayout)
 		if frozenValidation.ok ~= true then return { ok = false, code = frozenValidation.code } end
@@ -494,6 +553,9 @@ script AutoExplorationSimulationLogic extends Logic
 			return { ok = false, code = "RECOVERY_REQUIRED" }
 		end
 		local partyCount = frozenLayout.partyCount or #frozenValidation.graph.startOrder
+		if frozenInput ~= nil and frozenInput.championshipSharedRound == true then
+			partyCount = 1 + #(normalized.parties or {})
+		end
 		local run = _ManualExplorationRunDomainLogic:CreateRunWithGraph(
 			seed, snapshots, normalized.parties, partyCount, frozenValidation.graph,
 			_ExplorationRunVersionLogic.GraphSchemaVersion,
@@ -508,7 +570,12 @@ script AutoExplorationSimulationLogic extends Logic
 		run.dungeonId = selectedDungeonId
 		run.dungeonTheme = selectedTheme
 		run.dungeonGrade = selectedGrade
+		self:StampActingDirectives(run, directive, normalized)
 		self:ApplyFrozenDispatchSnapshot(run, frozenInput)
+		if frozenInput ~= nil and frozenInput.championshipSharedRound == true then
+			run.championshipSharedRound = true
+			log("DE-AUTO SHARED_ROUND_MODE parties=" .. tostring(#(run.partyOrder or {})))
+		end
 		if run.layoutRecoveryRequired == true then return { ok = false, code = "RECOVERY_REQUIRED" } end
 		run.decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "AUTO_START",
 			argument = directive, stop = "NONE", reason = "FROZEN_RIVALS" } }
@@ -517,15 +584,35 @@ script AutoExplorationSimulationLogic extends Logic
 			encounterCount = 0, cooperationCount = 0, rivalBattleCount = 0,
 			obstacleRetryCount = 0, partyCount = partyCount, graphId = run.graph.graphId }
 		local maxSteps = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_MAX_STEPS")
+		local untilAllStop = frozenInput ~= nil and frozenInput.simulateUntilAllPartiesStop == true
+		if untilAllStop == true then
+			maxSteps = maxSteps * math.max(1, partyCount)
+			log("DE-AUTO SHARED_ROUND_STEPS max=" .. tostring(maxSteps) .. " parties=" .. tostring(partyCount))
+		end
 		for actionIndex = 1, maxSteps do
 			if run.state == "TIMEOUT" then
 				break
 			end
-			local player = run.parties[run.playerPartyId]
-			if player == nil or player.state ~= "ACTIVE" then
-				break
+			if untilAllStop ~= true then
+				local player = run.parties[run.playerPartyId]
+				if player == nil or player.state ~= "ACTIVE" then
+					break
+				end
 			end
 			local step = self:SimulateFrozenSnapshotStep(run, summary, directive, run.dungeonId)
+			if untilAllStop == true and (actionIndex == 1 or actionIndex % 16 == 0) then
+				local activeCount = 0
+				for _, partyId in ipairs(run.partyOrder or {}) do
+					local party = run.parties[partyId]
+					if party ~= nil and party.state == "ACTIVE" then
+						activeCount += 1
+					end
+				end
+				log("DE-AUTO SHARED_ROUND_STEP i=" .. tostring(actionIndex)
+					.. " active=" .. tostring(activeCount)
+					.. " parties=" .. tostring(#(run.partyOrder or {}))
+					.. " stop=" .. tostring(run.stopReason or "NONE"))
+			end
 			if not step.ok then
 				return step
 			end

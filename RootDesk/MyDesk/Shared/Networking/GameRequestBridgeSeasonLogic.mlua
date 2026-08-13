@@ -82,12 +82,39 @@ script GameRequestBridgeSeasonLogic extends Logic
 			s:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
 			return
 		end
-		if league ~= "MAJOR" and league ~= "MINOR" then
+		s:ReceiveResult("RegisterSeason", false, "CHAMPIONS_ROSTER_REQUIRED", "", "", 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRegisterChampionsRoster(GameRequestBridgeComponent s, string league, string rosterJson, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
+		if authCode ~= "OK" then
+			s:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
+			return
+		end
+		if league ~= "TRACK_A" and league ~= "TRACK_B" then
 			s:ReceiveResult("RegisterSeason", false, "CHAMPIONS_LEAGUE_INVALID", "", "", 0, userId)
 			return
 		end
-		local result = _EndgameApplicationLogic:RegisterSeason(s.Entity, league, clientActionId)
+		local result = _EndgameApplicationLogic:RegisterSeason(s.Entity, league, rosterJson, clientActionId)
 		s:ReceiveResult("RegisterSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestJoinChampionsQueue(GameRequestBridgeComponent s, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "JoinChampionsQueue", userId, clientActionId, function()
+			return _EndgameApplicationLogic:JoinChampionsQueue(s.Entity, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSubmitChampionsRound(GameRequestBridgeComponent s, string planJson, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "SubmitChampionsRound", userId, clientActionId, function()
+			return _EndgameApplicationLogic:SubmitChampionsRound(s.Entity, planJson, clientActionId)
+		end)
 	end
 
 end

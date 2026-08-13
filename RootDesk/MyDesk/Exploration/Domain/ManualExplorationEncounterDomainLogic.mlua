@@ -88,8 +88,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		elseif intel.senseDifference <= -detectionThreshold then
 			detectionState = "RIVAL_ONLY"
 		end
-		local rivalDirective = _RivalEncounterPolicyLogic:GetPartyDirective(other.partyId,
-			run.playerPartyId, run.autoDirective or _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective())
+		local rivalDirective = _RivalEncounterPolicyLogic:ResolveActingDirective(run, other,
+			run.autoDirective or _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective())
 		local rivalDecision = _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(
 			run, other, party, rivalDirective)
 		local rivalChoice = rivalDecision ~= nil and rivalDecision.action or "COOPERATE"
@@ -212,7 +212,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		if postStop ~= "NODE_DEFERRED" then
 			return postStop
 		end
-		if party.partyId ~= run.playerPartyId then
+		if not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			return postStop
 		end
 		party.deferredNodeFunction = false
@@ -297,7 +297,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local run = runIn
 		local attacker = attackerIn
 		local playerPartyId = run.playerPartyId
-		local rivalParty = attacker.partyId == playerPartyId and defender or attacker
+		local rivalParty = defender
+		if _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run) ~= true then
+			rivalParty = attacker.partyId == playerPartyId and defender or attacker
+		end
 		local ambushBonusBp = 0
 		local preBattleDamageBp = 0
 		local defenderDeltaPlan = nil
@@ -321,7 +324,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local prepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(rivalPreview, nil)
 		if not prepared.ok then return prepared end
 		local rivalSnapshots = prepared.snapshots
-		if ambush and attacker.partyId ~= playerPartyId then
+		if ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
+			or attacker.partyId ~= playerPartyId) then
 			for _, snapshot in ipairs(rivalSnapshots) do snapshot.rivalAmbushBonusBp = ambushBonusBp end
 		end
 		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(run)
@@ -332,16 +336,20 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		if defenderDeltaPlan ~= nil then
 			local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpDeltaPlan(defender, defenderDeltaPlan)
 			if not committed.ok then return committed end
-			if attacker.partyId == playerPartyId then attacker.ambushBonusBp = ambushBonusBp end
+			if _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
+				or attacker.partyId == playerPartyId then attacker.ambushBonusBp = ambushBonusBp end
 		end
 		run.pendingRivalBattle = {
 			attackerPartyId = attacker.partyId, defenderPartyId = defender.partyId,
 			rivalPartyId = rivalParty.partyId,
 			battleKey = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderBattleKey(run, attacker, defender),
 			defenderSnapshots = rivalSnapshots,
-			rivalAmbushBonusBp = ambush and attacker.partyId ~= playerPartyId and ambushBonusBp or 0,
-			ambushAgainstPlayer = ambush and defender.partyId == playerPartyId,
-			ambushByPlayer = ambush and attacker.partyId == playerPartyId,
+			rivalAmbushBonusBp = ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
+				or attacker.partyId ~= playerPartyId) and ambushBonusBp or 0,
+			ambushAgainstPlayer = ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
+				or defender.partyId == playerPartyId),
+			ambushByPlayer = ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
+				or attacker.partyId == playerPartyId),
 			preBattleDamageBp = preBattleDamageBp }
 		log("DE-GDD10 RIVAL_BATTLE attacker=" .. attacker.partyId .. " defender=" .. defender.partyId
 			.. " ambush=" .. tostring(ambush) .. " preDamageBp=" .. tostring(preBattleDamageBp))
@@ -402,7 +410,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void UpdateAlliances(table run, string actingPartyId)
 		-- Implements the UpdateAlliances responsibility behind the manual exploration facade.
-		if actingPartyId ~= run.playerPartyId then
+		if actingPartyId ~= run.playerPartyId
+			and _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run) ~= true then
 			return
 		end
 		for _, alliance in pairs(run.alliances or {}) do
@@ -431,7 +440,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		-- Implements the ResolveNpcSquadCollision responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, entrant)
-		if other == nil or other.partyId == run.playerPartyId then
+		if other == nil or other.partyId == run.playerPartyId
+			or _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run) then
 			return
 		end
 		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,

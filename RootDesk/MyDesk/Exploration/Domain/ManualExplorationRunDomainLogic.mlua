@@ -40,12 +40,50 @@ script ManualExplorationRunDomainLogic extends Logic
 			for _, snapshot in ipairs(combatants) do
 				power += snapshot.power or 0
 			end
+			local generatedDirective = self:ResolveGeneratedRivalDirective(index)
 			table.insert(result, { schemaVersion = 1, snapshotId = "generated:" .. tostring(seed) .. ":" .. tostring(index),
 				version = 1, createdAtUtcMs = 0,
 				expiresAtUtcMs = snapshotExpiryUtcMs,
-				combatants = combatants, power = power, sourceKind = "GENERATED" })
+				combatants = combatants, power = power, sourceKind = "GENERATED",
+				directive = generatedDirective, strategyId = generatedDirective, huntToken = "", avoidToken = "" })
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveGeneratedRivalDirective(integer index)
+		-- Gives each generated rival its own catalog strategy instead of sharing the player's directive.
+		local directives = _AutoExplorationPolicyCatalogLogic:GetRivalDirectiveOrder()
+		if #directives < 1 then
+			return _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective()
+		end
+		return directives[((math.max(1, index) - 1) % #directives) + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StampDefaultHuntAvoid(table parties, table partyOrder)
+		-- Fills empty hunt/avoid tokens so every rival has a simple chase and avoid target.
+		local count = #(partyOrder or {})
+		if count < 2 then
+			return
+		end
+		for index = 2, count do
+			local party = parties[partyOrder[index]]
+			if party ~= nil and (party.huntToken or "") == "" then
+				local huntIndex = (index % count) + 1
+				local avoidIndex = index - 1
+				if avoidIndex < 1 then
+					avoidIndex = count
+				end
+				party.huntToken = partyOrder[huntIndex]
+				if (party.avoidToken or "") == "" then
+					party.avoidToken = partyOrder[avoidIndex]
+					if party.avoidToken == party.huntToken then
+						party.avoidToken = partyOrder[1]
+					end
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -208,9 +246,23 @@ script ManualExplorationRunDomainLogic extends Logic
 					snapshots, "REVEAL_ADJACENT_LINK_RISK", "", "INFORMATION"),
 				percentCap = percentCap, bpFull = bpFull, snapshots = snapshots })
 			if not partyResult.ok then return partyResult end
-			parties[partyId] = partyResult.party
+			local party = partyResult.party
+			if index == 1 then
+				party.directive = ""
+				party.huntToken = ""
+				party.avoidToken = ""
+			else
+				party.snapshotId = rival ~= nil and (rival.snapshotId or "") or ""
+				party.publicOwnerId = rival ~= nil and (rival.publicOwnerId or "") or ""
+				party.ownerToken = rival ~= nil and (rival.ownerToken or rival.teamId or "") or ""
+				party.directive = _RivalEncounterPolicyLogic:ResolveSnapshotDirective(rival, partyId)
+				party.huntToken = rival ~= nil and (rival.huntToken or "") or ""
+				party.avoidToken = rival ~= nil and (rival.avoidToken or "") or ""
+			end
+			parties[partyId] = party
 			table.insert(partyOrder, partyId)
 		end
+		self:StampDefaultHuntAvoid(parties, partyOrder)
 		return { ok = true, code = "OK", built = { parties = parties, partyOrder = partyOrder,
 			userRivalCount = userRivalCount, generatedRivalCount = generatedRivalCount } }
 	end
@@ -421,9 +473,12 @@ script ManualExplorationRunDomainLogic extends Logic
 		if run.eventHistory ~= nil and (run.eventHistory.schemaVersion or 1) < 2 then
 			run.eventHistory.schemaVersion = 2
 		end
-		local cooldownTicks = _ManualExplorationNodeDomainLogic:GetNodeFunctionCooldownTicks()
 		local storedVersion = run.nodeFunctionCooldownRuleVersion or ""
 		local v3 = storedVersion == "node-function-cooldown-v3"
+		if v3 then
+			return true
+		end
+		local cooldownTicks = _ManualExplorationNodeDomainLogic:GetNodeFunctionCooldownTicks()
 		if not v3 and storedVersion ~= "" and storedVersion ~= "node-function-cooldown-v1"
 			and storedVersion ~= "node-function-cooldown-v2" then
 			-- Unknown future version: refuse to rewrite it as legacy.
@@ -548,18 +603,12 @@ script ManualExplorationRunDomainLogic extends Logic
 				end
 			end
 		end
-		if not v3 then
-			run.nodeFunctionCooldownRuleVersion = "node-function-cooldown-v3"
-			v3 = true
-			log("DE-NODE-COOLDOWN MIGRATED ruleVersion=node-function-cooldown-v3 (v1/v2->v3)"
-				.. " preserved=" .. tostring(migrationCounts.preservedCanonical)
-				.. " resetActive=" .. tostring(migrationCounts.resetActive)
-				.. " expired=" .. tostring(migrationCounts.expired)
-				.. " eventConverted=" .. tostring(eventConverted))
-		else
-			log("DE-NODE-COOLDOWN MIGRATED ruleVersion="
-				.. tostring(run.nodeFunctionCooldownRuleVersion or ""))
-		end
+		run.nodeFunctionCooldownRuleVersion = "node-function-cooldown-v3"
+		log("DE-NODE-COOLDOWN MIGRATED ruleVersion=node-function-cooldown-v3 (v1/v2->v3)"
+			.. " preserved=" .. tostring(migrationCounts.preservedCanonical)
+			.. " resetActive=" .. tostring(migrationCounts.resetActive)
+			.. " expired=" .. tostring(migrationCounts.expired)
+			.. " eventConverted=" .. tostring(eventConverted))
 		return true
 	end
 
@@ -567,6 +616,13 @@ script ManualExplorationRunDomainLogic extends Logic
 	method boolean EnsureGraphSchema(table runIn, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Backfills old saves without replacing the versions/topology frozen when an active run began.
 		local run = runIn
+		if run.layoutRecoveryRequired == true then
+			return false
+		end
+		if run.runtimeGraphSchemaReady == true
+			and (run.graphSchemaVersion or 0) >= graphSchemaVersion then
+			return true
+		end
 		local migrated = run.graphSchemaVersion == nil or run.graphSchemaVersion < graphSchemaVersion
 		if migrated then
 			run.graphSchemaVersion = graphSchemaVersion
@@ -631,6 +687,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		if migrated then
 			log("DE-MANUAL GRAPH_MIGRATED version=" .. tostring(graphSchemaVersion))
 		end
+		run.runtimeGraphSchemaReady = true
 		return true
 	end
 

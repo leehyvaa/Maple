@@ -462,7 +462,9 @@ script AutoExplorationDecisionLogic extends Logic
 		local competition = self:GetCompetitionPenaltyWithRoutes(run, party, nodeId, evaluation, path, rivalRoutes)
 		local uncertainty = self:GetUncertaintyPenalty(run, party, nodeId, evaluation)
 		local closure = self:GetClosurePenalty(run, party, nodeId, evaluation, path)
-		local total = base + directiveScore + reward + survival + tactical - path.cost - competition - uncertainty - closure
+		local huntAvoid = _RivalEncounterPolicyLogic:GetHuntAvoidNodeScore(run, party, nodeId)
+		local total = base + directiveScore + reward + survival + tactical + huntAvoid
+			- path.cost - competition - uncertainty - closure
 		local tieHash = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
 			party.partyId .. ":" .. tostring(run.turn) .. ":" .. nodeId)
 		return { valid = true, targetNodeId = nodeId, nodeKind = evaluation.kind, stage = evaluation.stage,
@@ -473,7 +475,7 @@ script AutoExplorationDecisionLogic extends Logic
 					and _AutoExplorationPolicyCatalogLogic:GetInteger("CANDIDATE_KNOWN_FRESHNESS") or 0),
 			directionChange = path.nextNodeId == party.lastNodeId and 1 or 0, tieHash = tieHash,
 			components = { base = base, directive = directiveScore, reward = reward, survival = survival,
-				tactical = tactical, path = path.cost, competition = competition,
+				tactical = tactical, huntAvoid = huntAvoid, path = path.cost, competition = competition,
 				uncertainty = uncertainty, closure = closure, total = total } }
 	end
 

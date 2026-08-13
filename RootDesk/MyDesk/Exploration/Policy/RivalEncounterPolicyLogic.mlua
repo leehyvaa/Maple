@@ -3,7 +3,7 @@ script RivalEncounterPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetPartyDirective(string partyId, string playerPartyId, string playerDirective)
-		-- Assigns every rival a stable designer-authored AI personality while preserving the player's directive.
+		-- Fallback when a party has no stamped directive: player keeps theirs, rivals use catalog order.
 		if partyId == playerPartyId then
 			return playerDirective
 		end
@@ -16,14 +16,154 @@ script RivalEncounterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveSnapshotDirective(table snapshot, string partyId)
+		-- Prefers the squad's own published or submitted strategy, then a stable per-squad catalog pick.
+		local stamped = snapshot ~= nil and (snapshot.directive or snapshot.strategyId or "") or ""
+		if stamped ~= "" and _AutoExplorationPolicyCatalogLogic:GetDirective(stamped) ~= nil then
+			return stamped
+		end
+		local directives = _AutoExplorationPolicyCatalogLogic:GetRivalDirectiveOrder()
+		if #directives == 0 then
+			return _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective()
+		end
+		local key = snapshot ~= nil and (snapshot.snapshotId or snapshot.publicOwnerId or snapshot.ownerToken or "") or ""
+		if key == "" then
+			key = partyId or ""
+		end
+		return directives[_AutoExplorationPartyIdentityLogic:GetStableDirectiveIndex(key, #directives)]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveActingDirective(table run, table party, string playerDirective)
+		-- Uses the directive stamped on that party so every rival keeps its own strategy.
+		if party ~= nil then
+			local stamped = party.directive or ""
+			if stamped ~= "" and _AutoExplorationPolicyCatalogLogic:GetDirective(stamped) ~= nil then
+				return stamped
+			end
+			return self:GetPartyDirective(party.partyId,
+				run ~= nil and (run.playerPartyId or "") or "", playerDirective)
+		end
+		return playerDirective
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesPartyToken(table party, string token)
+		-- Matches hunt/avoid tokens against party, snapshot, and championship owner identities.
+		if party == nil or token == nil or token == "" then
+			return false
+		end
+		return party.partyId == token or party.snapshotId == token or party.publicOwnerId == token
+			or party.ownerToken == token or party.teamId == token
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsMeetingParty(table party, table other)
+		-- Same-node contact or a pending squad encounter is a meeting, not a scouting lead.
+		if party == nil or other == nil then
+			return false
+		end
+		if party.nodeId ~= nil and party.nodeId ~= "" and party.nodeId == other.nodeId then
+			return true
+		end
+		local pending = party.pendingEncounter
+		return pending ~= nil and pending.kind == "SQUAD" and pending.otherPartyId == other.partyId
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TraceIntelHasDirection(string tier)
+		-- Directional trace tiers are the only ones that identify where a marked rival went.
+		return tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanSenseAdjacentRival(table run, table party, table other)
+		-- Adjacent rivals are known only at the same directional sense tier used for rival markers.
+		if party == nil or other == nil or other.state ~= "ACTIVE" then
+			return false
+		end
+		if party.nodeId == nil or party.nodeId == "" or other.nodeId == nil or other.nodeId == ""
+			or party.nodeId == other.nodeId then
+			return false
+		end
+		local adjacent = false
+		for _, neighborId in ipairs(run ~= nil and run.graph ~= nil and run.graph.adjacency ~= nil
+			and (run.graph.adjacency[party.nodeId] or {}) or {}) do
+			if neighborId == other.nodeId then
+				adjacent = true
+				break
+			end
+		end
+		if not adjacent then
+			return false
+		end
+		local tier = _ExplorationRuleCatalogLogic:GetTraceTierForDifference(
+			_ExplorationRunQueryLogic:GetBestSense(party) - _ExplorationRunQueryLogic:GetBestSense(other))
+		return self:TraceIntelHasDirection(tier)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetKnownRivalNodeId(table run, table party, table other)
+		-- Returns the node this party currently knows for a rival, or empty when meeting or uninformed.
+		if self:IsMeetingParty(party, other) then
+			return ""
+		end
+		local intel = party ~= nil and party.lastTraceIntel or nil
+		if intel ~= nil and other ~= nil and intel.partyId == other.partyId
+			and self:TraceIntelHasDirection(intel.tier or "") then
+			return intel.toNodeId or ""
+		end
+		if self:CanSenseAdjacentRival(run, party, other) then
+			return other.nodeId or ""
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetHuntAvoidNodeScore(table run, table party, string nodeId)
+		-- Applies hunt/avoid only toward a known scouting lead, never on contact or with no intel.
+		if party == nil then
+			return 0
+		end
+		local hunt = party.huntToken or ""
+		local avoid = party.avoidToken or ""
+		if hunt == "" and avoid == "" then
+			return 0
+		end
+		local occupied = _AutoExplorationPolicyCatalogLogic:GetInteger("COMPETITION_OCCUPIED_PENALTY")
+		local value = 0
+		for _, otherId in ipairs(run ~= nil and (run.partyOrder or {}) or {}) do
+			local other = run.parties[otherId]
+			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
+				local knownNodeId = ""
+				if hunt ~= "" and self:MatchesPartyToken(other, hunt) then
+					knownNodeId = self:GetKnownRivalNodeId(run, party, other)
+					if knownNodeId ~= "" and knownNodeId == nodeId then
+						value += occupied
+					end
+				end
+				if avoid ~= "" and self:MatchesPartyToken(other, avoid) then
+					if knownNodeId == "" then
+						knownNodeId = self:GetKnownRivalNodeId(run, party, other)
+					end
+					if knownNodeId ~= "" and knownNodeId == nodeId then
+						value -= occupied
+					end
+				end
+			end
+		end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildCooperationResponseContext(table run, table proposer, table responder, string playerDirective)
 		-- Computes responder policy for manual and auto encounter flows without reversing dependency direction.
 		if run == nil or proposer == nil or responder == nil then
 			return nil
 		end
 		local fallback = _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective()
-		local responderDirective = self:GetPartyDirective(responder.partyId,
-			run.playerPartyId, playerDirective or fallback)
+		local responderDirective = self:ResolveActingDirective(run, responder,
+			playerDirective or fallback)
 		local detail = self:ChooseEncounterActionDetail(run, responder, proposer, responderDirective)
 		return { responderDirective = responderDirective,
 			scores = detail ~= nil and detail.scores or { ATTACK = 0, COOPERATE = 0, RETREAT = 0 } }
@@ -58,6 +198,7 @@ script RivalEncounterPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportScoreEncounterActions(table run, table party, table other, string directive)
+		-- Scores encounter actions from the acting party's main directive only; hunt/avoid never apply on contact.
 		local scores = self:GetEncounterDirectiveScores(directive)
 		local ownPower = math.max(1, _ExplorationRunQueryLogic:PartyPower(party))
 		local percentScale = _AutoExplorationPolicyCatalogLogic:GetInteger("PERCENT_SCALE")

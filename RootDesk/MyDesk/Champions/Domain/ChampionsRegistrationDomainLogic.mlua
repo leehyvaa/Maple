@@ -80,32 +80,35 @@ script ChampionsRegistrationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildLeagueSquadSnapshot(table source, string registrationId, integer teamIndex)
-		-- Freezes one regular squad into a privacy-safe tournament-local identity.
-		local memberCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_MEMBERS_PER_SQUAD")
-		local slot = _ChampionsLeaguePolicyLogic:GetSquadSlot(teamIndex)
-		if slot == nil or source == nil or source.snapshotFrozen ~= true
-			or source.combatants == nil or #source.combatants ~= memberCount then
+	method table BuildFrozenRoster(table combatants, string registrationId)
+		-- Freezes nine submitted combatants into the tournament-local roster contract.
+		local rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE")
+		if combatants == nil or #combatants ~= rosterSize then
 			return nil
 		end
-		local compact = {}
+		local roster = {}
 		local fairPower = 0
-		local teamId = registrationId .. slot.teamSuffix
-		for slotIndex, combatant in ipairs(source.combatants) do
-			local row = self:NormalizePersistedCombatant(combatant, teamId, slotIndex)
-			-- Shared storage must not expose the account's real character id. The deterministic
-			-- tournament-local id is sufficient for multi-battle HP carry-over.
-			table.insert(compact, row)
+		local seenIds = {}
+		for slotIndex, combatant in ipairs(combatants) do
+			local sourceId = combatant ~= nil and (combatant.characterId or "") or ""
+			if sourceId == "" or seenIds[sourceId] == true then
+				return nil
+			end
+			seenIds[sourceId] = true
+			local row = self:NormalizePersistedCombatant(combatant, registrationId, slotIndex)
+			row.sourceCharacterId = sourceId
+			row.ability = math.max(0, math.floor(tonumber(combatant.ability or nil) or 0))
+			row.equipmentMaxLevel = math.max(0, math.floor(tonumber(combatant.equipmentMaxLevel or nil) or 0))
+			row.hasTopSkill = combatant.hasTopSkill == true
+			table.insert(roster, row)
 			fairPower += row.power
 		end
-		return { teamId = teamId, teamSlot = teamIndex,
-			combatants = compact, formationVersion = source.formationVersion or 1,
-			sourceSquadId = source.sourceSquadId or "", power = fairPower }
+		return { roster = roster, power = fairPower }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildRegistration(string ownerToken, string league, table sourceSquads, integer nowUtcMs)
-		-- Builds a validated registration from the configured league and exact squad cardinality.
+	method table BuildRegistration(string ownerToken, string league, table combatants, integer nowUtcMs)
+		-- Builds a one-track nine-member roster freeze for the current championship event.
 		if not _ChampionsLeaguePolicyLogic:EnsureReady() then
 			return nil
 		end
@@ -115,28 +118,15 @@ script ChampionsRegistrationDomainLogic extends Logic
 		if not _ChampionsLeaguePolicyLogic:IsLeague(league) then
 			return nil
 		end
-		local squadCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_SQUADS_PER_USER")
-		if sourceSquads == nil or #sourceSquads ~= squadCount then
+		local registrationId = _ChampionsLeaguePolicyLogic:CompactId("R", ownerToken .. ":" .. league)
+		local frozen = self:BuildFrozenRoster(combatants, registrationId)
+		if frozen == nil then
 			return nil
 		end
-		local registrationId = _ChampionsLeaguePolicyLogic:CompactId("R", ownerToken .. ":" .. league)
-		local squads = {}
-		for index = 1, squadCount do
-			local squad = self:BuildLeagueSquadSnapshot(sourceSquads[index], registrationId, index)
-			if squad == nil then
-				return nil
-			end
-			table.insert(squads, squad)
-		end
-		local sourceIds = {}
-		for _, squad in ipairs(squads) do
-			if squad.sourceSquadId == "" or sourceIds[squad.sourceSquadId] then
-				return nil
-			end
-			sourceIds[squad.sourceSquadId] = true
-		end
-		return { schemaVersion = 4, registrationId = registrationId, ownerToken = ownerToken, league = league,
-			squads = squads, squadCount = squadCount, registeredAtUtcMs = nowUtcMs }
+		return { schemaVersion = 5, registrationId = registrationId, ownerToken = ownerToken, league = league,
+			roster = frozen.roster, rosterSize = #frozen.roster, power = frozen.power,
+			registeredAtUtcMs = nowUtcMs, prelimMatchesPlayed = 0, prelimBestRank = 99,
+			qualified = false, finalsPlayed = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -153,13 +143,13 @@ script ChampionsRegistrationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetLeagueEntrants(table season, string league)
-		-- Flattens registered squads into deterministic team-id order.
+		-- Projects one registration as one matchmaking entrant in deterministic id order.
 		local entrants = {}
 		for id, registration in pairs(season.registrations or {}) do
 			if id ~= "schemaVersion" and registration.league == league then
-				for _, squad in ipairs(registration.squads or {}) do
-					table.insert(entrants, squad)
-				end
+				table.insert(entrants, { teamId = registration.registrationId,
+					ownerToken = registration.ownerToken, combatants = registration.roster or {},
+					power = registration.power or 0, formationVersion = 1 })
 			end
 		end
 		table.sort(entrants, function(a, b) return a.teamId < b.teamId end)

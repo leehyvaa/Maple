@@ -272,6 +272,11 @@ script ManualExplorationUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		self.CloseButton.Entity.Enable = true
 		log("DE-AUTO REPLAY_FINISHED job=" .. tostring(self.AutoReplayJob ~= nil and self.AutoReplayJob.jobId or ""))
+		if self.AutoReplayJob ~= nil and self.AutoReplayJob.championshipRound == true then
+			log("DE-CHAMPIONS REPLAY_RETURN_TAB")
+			_UIScreenStateLogic:Navigate("OPEN_CHAMPIONS", "")
+			return
+		end
 		_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.AutoReplayJob }))
 	end
 	@ExecSpace("ClientOnly")

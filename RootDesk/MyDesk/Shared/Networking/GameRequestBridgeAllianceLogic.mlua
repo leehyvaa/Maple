@@ -125,8 +125,9 @@ script GameRequestBridgeAllianceLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestDispatchAllianceWar(GameRequestBridgeComponent s, string allianceId, string clientActionId)
-		-- Dispatches to the server-selected active war; clients cannot choose a seed namespace.
+		-- Dispatches the current three-person squad chosen at expedition time. Clients cannot choose a seed namespace.
 		local userId = senderUserId
+		log("DE-ALLIANCE WAR_DISPATCH_RPC alliance=" .. tostring(allianceId))
 		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceWarDispatch", userId, clientActionId, function()
 			return _EndgameApplicationLogic:DispatchAllianceWar(s.Entity, allianceId, clientActionId)
 		end)

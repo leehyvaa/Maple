@@ -110,44 +110,125 @@ script EndgameApplicationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportBuildSeasonRegistration(Entity owner, string league, integer nowUtcMs)
-		-- Freezes CHAMPIONS_A/B: two distinct selected regular squads, each expanded to four with one reserve.
-		if league ~= "MAJOR" and league ~= "MINOR" then
+	method boolean SupportHasTopSkill(table combatant)
+		local uniqueId = combatant ~= nil and (combatant.uniqueSkillId or "") or ""
+		if uniqueId ~= "" then
+			local unique = _SkillDefinitionCatalogLogic:GetSkill(uniqueId)
+			if unique ~= nil and (unique.grade == "TOP" or unique.generation_grade == "TOP") then
+				return true
+			end
+		end
+		for _, skillId in ipairs(combatant ~= nil and (combatant.generalSkillIds or {}) or {}) do
+			local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId or "")
+			if skill ~= nil and skill.grade == "TOP" then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SupportEquipmentMaxLevel(table combatant)
+		local maximum = 0
+		local bonuses = combatant ~= nil and combatant.equipmentBonuses or nil
+		for _, entry in ipairs(bonuses ~= nil and (bonuses.scoutEntries or {}) or {}) do
+			local level = math.floor(tonumber(entry.level or nil) or 0)
+			if level > maximum then
+				maximum = level
+			end
+		end
+		return maximum
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportDecodeRosterIds(string rosterJson)
+		local decoded = _HttpService:JSONDecode(rosterJson or "")
+		local rosterSize = _ChampionsLeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+		if type(decoded) ~= "table" or rosterSize < 1 then
+			return nil
+		end
+		local ids = {}
+		for index = 1, rosterSize do
+			local characterId = decoded[index]
+			if type(characterId) ~= "string" or characterId == "" then
+				return nil
+			end
+			table.insert(ids, characterId)
+		end
+		return ids
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportListAvailableCharacters(Entity owner)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if characters == nil then
+			return {}
+		end
+		local data = characters:GetData()
+		local list = {}
+		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
+			if character.retired ~= true then
+				table.insert(list, { characterId = character.characterId,
+					displayName = character.displayName or character.templateId or character.characterId,
+					ability = character.ability or 0 })
+			end
+		end
+		return list
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildSeasonRegistration(Entity owner, string league, string rosterJson, integer nowUtcMs)
+		-- Freezes exactly nine submitted characters onto one championship track.
+		if league ~= "TRACK_A" and league ~= "TRACK_B" then
 			return { ok = false, code = "CHAMPIONS_LEAGUE_INVALID" }
 		end
-		local squads = owner:GetComponent("script.SquadDataComponent")
+		local ids = self:SupportDecodeRosterIds(rosterJson)
+		if ids == nil then
+			return { ok = false, code = "CHAMPIONS_ROSTER_INVALID" }
+		end
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
-		if squads == nil or characters == nil or inventory == nil or pendingJobs == nil or core == nil then
+		if characters == nil or inventory == nil or pendingJobs == nil or core == nil then
 			return { ok = false, code = "CHAMPIONS_DOMAIN_MISSING" }
 		end
-		local squadData = squads:GetData()
-		if squadData == nil then
-			return { ok = false, code = "LOAD_NOT_READY" }
-		end
-		local migrated = _SpecialFormationRulesLogic:EnsureSchema(squadData)
-		if not migrated.ok then
-			return { ok = false, code = migrated.code or "CHAMPIONS_FORMATION_INVALID" }
-		end
-		local selected = {}
-		local usedCharacters = {}
-		local usedSources = {}
-		local collected = self:SupportCollectChampionsFormationSnapshots(squadData, {
-				characters = characters,
-				inventory = inventory,
-				pendingJobs = pendingJobs
-			}, usedCharacters, usedSources)
-		if not collected.ok then
-			return collected
-		end
-		selected = collected.selected
-		if #selected ~= 2 then
-			return { ok = false, code = "CHAMPIONS_TWO_SQUADS_REQUIRED" }
+		local combatants = {}
+		local seen = {}
+		local abilityMax = _ChampionsLeagueCatalogLogic:GetRuleInteger("TRACK_B_ABILITY_MAX")
+		local equipMax = _ChampionsLeagueCatalogLogic:GetRuleInteger("TRACK_B_EQUIP_LEVEL_MAX")
+		for _, characterId in ipairs(ids) do
+			if seen[characterId] == true then
+				return { ok = false, code = "CHAMPIONS_CHARACTER_DUPLICATED" }
+			end
+			seen[characterId] = true
+			local status = characters:GetEligibility(characterId, pendingJobs)
+			if not status.ok then
+				return { ok = false, code = status.code or "CHAMPIONS_CHARACTER_INELIGIBLE" }
+			end
+			local combatant = characters:BuildCombatantSnapshot(characterId, inventory)
+			if combatant == nil then
+				return { ok = false, code = "CHAMPIONS_SNAPSHOT_INVALID" }
+			end
+			local character = characters:FindCharacter(characterId)
+			combatant.ability = character ~= nil and (character.ability or 0) or 0
+			combatant.equipmentMaxLevel = self:SupportEquipmentMaxLevel(combatant)
+			combatant.hasTopSkill = self:SupportHasTopSkill(combatant)
+			if league == "TRACK_B" then
+				if combatant.ability > abilityMax then
+					return { ok = false, code = "CHAMPIONS_TRACK_B_ABILITY" }
+				end
+				if combatant.hasTopSkill == true then
+					return { ok = false, code = "CHAMPIONS_TRACK_B_TOP_SKILL" }
+				end
+				if combatant.equipmentMaxLevel > equipMax then
+					return { ok = false, code = "CHAMPIONS_TRACK_B_EQUIP" }
+				end
+			end
+			table.insert(combatants, combatant)
 		end
 		local ownerToken = core:GetOrCreatePublicOwnerId()
-		local registration = _ChampionsLeagueLogic:BuildRegistration(ownerToken, league, selected, nowUtcMs)
+		local registration = _ChampionsLeagueLogic:BuildRegistration(ownerToken, league, combatants, nowUtcMs)
 		if registration == nil then
 			return { ok = false, code = "CHAMPIONS_REGISTRATION_INVALID" }
 		end
@@ -242,16 +323,12 @@ script EndgameApplicationSupportLogic extends Logic
 			return { ok = true, code = "NOT_REGISTERED", mutated = false }
 		end
 		local leagueState = season.leagueStates ~= nil and season.leagueStates[registration.league] or nil
-		if leagueState == nil or leagueState.completedStages == nil or leagueState.completedStages.GRAND_FINAL ~= true then
+		if leagueState == nil or (leagueState.state ~= "COMPLETE" and leagueState.state ~= "RESULTS_READY"
+			and leagueState.completedStages.FINALS ~= true) then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
 		end
-		local best = nil
-		for _, squad in ipairs(registration.squads or {}) do
-			local row = season.rankings[registration.league][squad.teamId]
-			if row ~= nil and (row.rank or 0) > 0 and (best == nil or row.rank < best.rank) then
-				best = row
-			end
-		end
+		local best = season.rankings ~= nil and season.rankings[registration.league] ~= nil
+			and season.rankings[registration.league][registration.registrationId] or nil
 		if best == nil or best.rewardTier == nil or best.rewardTier == "PENDING" then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
 		end

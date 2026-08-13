@@ -322,7 +322,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	method table BuildPlayerRegularCombatDefeatPlan(table run, table party, string battleKey,
 			string defeatKind, string injuryCause, table plunderSummary)
 		-- Validates the complete v1/v2 transition without mutating persisted run or party state.
-		if type(run) ~= "table" or type(party) ~= "table" or party.partyId ~= run.playerPartyId then
+		if type(run) ~= "table" or type(party) ~= "table"
+			or not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			return { ok = false, code = "COMBAT_DEFEAT_PLAYER_ONLY" }
 		end
 		if defeatKind ~= "RIVAL" and defeatKind ~= "MONSTER" then

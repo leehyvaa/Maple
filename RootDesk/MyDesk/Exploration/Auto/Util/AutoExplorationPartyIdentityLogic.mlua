@@ -2,6 +2,24 @@
 script AutoExplorationPartyIdentityLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method boolean IsChampionshipSharedRound(table run)
+		-- Championship shared rounds treat every slot as a first-class human expedition.
+		return run ~= nil and run.championshipSharedRound == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TreatAsPlayerParty(table run, table party)
+		-- Regular auto/manual keep P01 as the sole player; shared championship equalizes every slot.
+		if run == nil or party == nil then
+			return false
+		end
+		if self:IsChampionshipSharedRound(run) then
+			return (party.sourceKind or "") ~= "GENERATED"
+		end
+		return party.partyId == run.playerPartyId
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer ParsePartyNumber(string partyId, integer fallback)
 		-- Owns the PNN party identifier shape used by deterministic selection.
 		local partyIdPrefix = "P"
@@ -19,6 +37,19 @@ script AutoExplorationPartyIdentityLogic extends Logic
 		end
 		local partyNumber = self:ParsePartyNumber(partyId, 2)
 		return ((partyNumber - 2) % directiveCount) + 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetStableDirectiveIndex(string key, integer directiveCount)
+		-- Picks one catalog directive from a stable snapshot or owner key instead of the local party slot.
+		if directiveCount <= 0 then
+			return 0
+		end
+		local hashed = _DungeonExplorationRulesLogic:HashDeterministic(0, key or "")
+		if hashed < 0 then
+			hashed = -hashed
+		end
+		return (hashed % directiveCount) + 1
 	end
 
 end

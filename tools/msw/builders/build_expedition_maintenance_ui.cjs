@@ -52,7 +52,7 @@ button("ScreenRoot/Window/TabBar/CharacterTabButton", "캐릭터", { pos: [-480,
 button("ScreenRoot/Window/TabBar/EquipmentTabButton", "장비", { pos: [-240, 0], rect_size: [230, 88], font_size: 26 });
 button("ScreenRoot/Window/TabBar/GrowthTabButton", "성장방침", { pos: [0, 0], rect_size: [230, 88], font_size: 26 });
 button("ScreenRoot/Window/TabBar/GrowthItemsTabButton", "성장 소모품", { pos: [240, 0], rect_size: [230, 88], font_size: 24 });
-button("ScreenRoot/Window/TabBar/SpecialTabButton", "특수 편성", { pos: [480, 0], rect_size: [230, 88], font_size: 26 });
+button("ScreenRoot/Window/TabBar/SpecialTabButton", "편성", { pos: [480, 0], rect_size: [230, 88], font_size: 26 });
 
 b.empty("ScreenRoot/Window/CharacterTab", { pos: [0, -90], rect_size: [1460, 560] });
 b.sprite("ScreenRoot/Window/CharacterTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
@@ -209,12 +209,10 @@ if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemTooltip")) {
   });
 }
 
-// RAID and the two championship teams keep independent four-character records. Each slot cycles
-// through the complete owned roster at runtime, so this layout supports roster
-// expansion without minting one button per character.
+// Three 3-member exploration presets. Widget ids stay RAID/A/B so bindings remain stable.
 b.empty("ScreenRoot/Window/SpecialTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/SpecialTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
-text("ScreenRoot/Window/SpecialTab/Guide", "레이드는 1개, 챔피언십은 A/B 두 팀을 저장합니다. A와 B는 서로 다른 일반 소대에서 4명씩 선택하세요.", {
+text("ScreenRoot/Window/SpecialTab/Guide", "탐험하기에서 빠르게 고를 3인 편성 프리셋입니다. 레이드와 챔피언십 사전 편성이 아닙니다.", {
   anchor: "top-center", pos: [0, -24], rect_size: [1320, 46], size: 25,
   color: "#5B432D", bestfit: true, min_size: 22, max_size: 25, overflow: 1,
 });
@@ -226,17 +224,17 @@ function specialFormationPanel(key, titleValue, description, x) {
   text(`${root}/FormationText`, description, { anchor: "top-center", pos: [0, -82], rect_size: [380, 42], size: 24, color: "#FFF1C8", bestfit: true, min_size: 24, max_size: 24, overflow: 1 });
   text(`${root}/Slot1Label`, "1번", { pos: [-102, 117], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
   text(`${root}/Slot2Label`, "2번", { pos: [102, 117], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
-  text(`${root}/Slot3Label`, "3번", { pos: [-102, 4], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
-  text(`${root}/Slot4Label`, "4번", { pos: [102, 4], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
+  text(`${root}/Slot3Label`, "3번", { pos: [0, 4], rect_size: [185, 32], size: 24, color: "#FFF1C8", bestfit: true, min_size: 20, max_size: 24 });
   button(`${root}/Slot1Button`, "대원 선택", { pos: [-102, 55], rect_size: [185, 96], font_size: 24 });
   button(`${root}/Slot2Button`, "대원 선택", { pos: [102, 55], rect_size: [185, 96], font_size: 24 });
-  button(`${root}/Slot3Button`, "대원 선택", { pos: [-102, -58], rect_size: [185, 96], font_size: 24 });
-  button(`${root}/Slot4Button`, "대원 선택", { pos: [102, -58], rect_size: [185, 96], font_size: 24 });
-  button(`${root}/SaveButton`, "4인 편성 저장", { anchor: "bottom-center", pos: [0, 18], rect_size: [260, 92], font_size: 25, image_ruid: R.ok });
+  button(`${root}/Slot3Button`, "대원 선택", { pos: [0, -58], rect_size: [185, 96], font_size: 24 });
+  if (b.find(`${root}/Slot4Label`)) b.patch(`${root}/Slot4Label`, { enable: false });
+  if (b.find(`${root}/Slot4Button`)) b.patch(`${root}/Slot4Button`, { enable: false });
+  button(`${root}/SaveButton`, "3인 편성 저장", { anchor: "bottom-center", pos: [0, 18], rect_size: [260, 92], font_size: 25, image_ruid: R.ok });
 }
-specialFormationPanel("Raid", "레이드", "연맹전 전용 · 4인", -470);
-specialFormationPanel("ChampionsA", "챔피언십 A", "첫 번째 출전팀 · 4인", 0);
-specialFormationPanel("ChampionsB", "챔피언십 B", "두 번째 출전팀 · 4인", 470);
+specialFormationPanel("Raid", "편성 프리셋 1", "탐험 빠른 선택 · 3인", -470);
+specialFormationPanel("ChampionsA", "편성 프리셋 2", "탐험 빠른 선택 · 3인", 0);
+specialFormationPanel("ChampionsB", "편성 프리셋 3", "탐험 빠른 선택 · 3인", 470);
 
 // Persistent character rail shared by all three tabs.
 b.sprite("ScreenRoot/Window/CharacterRail", { pos: [-610, -50], rect_size: [420, 440], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });

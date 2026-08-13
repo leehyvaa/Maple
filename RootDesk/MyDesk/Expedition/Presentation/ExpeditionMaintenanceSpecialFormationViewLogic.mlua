@@ -1,26 +1,32 @@
 @Logic
 script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 
-	-- Special formation (RAID / CHAMPIONS_A / CHAMPIONS_B) client view model.
-	--
-	-- Extracted from ExpeditionMaintenanceRosterPolicyLogic so that class fits the PRESENTATION
-	-- budget (450 lines / 35 methods) and can carry the role its ExecSpace already implies.
-	-- Everything here builds or steps client-side selection state and labels; nothing writes to a
-	-- .ui entity - that is ExpeditionMaintenancePresenterLogic's job (ApplySpecialView /
-	-- ApplySpecialSlotLabels). Server authority over the saved formation stays in
-	-- SquadDataComponent + ExpeditionMaintenanceActionControllerLogic.
+	-- Exploration preset (squad-01 / squad-02 / squad-03) client view model.
+	-- The SpecialTab still uses RAID / CHAMPIONS_A / CHAMPIONS_B widget ids as preset 1/2/3.
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Confirms the special formation view model is registered for the maintenance screen.
-		log("DE-UI MAINTENANCE_SPECIAL_FORMATION_VIEW_READY")
+		log("DE-UI MAINTENANCE_FORMATION_PRESET_VIEW_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetPresetSquadId(string formationKind)
+		if formationKind == "RAID" then
+			return "squad-01"
+		end
+		if formationKind == "CHAMPIONS_A" then
+			return "squad-02"
+		end
+		if formationKind == "CHAMPIONS_B" then
+			return "squad-03"
+		end
+		return ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer GetSpecialMemberRequired(table snapshot)
-		-- Returns special member required for the current caller.
 		local rules = snapshot ~= nil and snapshot.squadRules or nil
-		local required = rules ~= nil and rules.specialMemberRequired or nil
+		local required = rules ~= nil and rules.regularMemberRequired or nil
 		if type(required) ~= "number" or required < 1 or math.floor(required) ~= required then
 			return 0
 		end
@@ -29,15 +35,18 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table GetSpecialFormation(table snapshot, string formationKind)
-		-- Returns special formation for the current caller.
-		local special = snapshot ~= nil and snapshot.specialFormations or nil
-		local record = special ~= nil and special[formationKind] or nil
-		return record or { formationKind = formationKind, version = 1 }
+		local squadId = self:GetPresetSquadId(formationKind)
+		for _, squad in ipairs(snapshot ~= nil and snapshot.squads or {}) do
+			if squad.squadId == squadId then
+				return { formationKind = formationKind, version = squad.version or 1,
+					memberIds = squad.memberIds, squadId = squadId }
+			end
+		end
+		return { formationKind = formationKind, version = 1, squadId = squadId }
 	end
 
 	@ExecSpace("ClientOnly")
 	method table InitializeSpecialSelections(table snapshot)
-		-- Evaluates initialize special selections without presentation side effects.
 		if snapshot == nil then
 			return nil
 		end
@@ -78,7 +87,6 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table CycleSpecialSlot(table snapshot, table selections, string formationKind, integer slotIndex)
-		-- Evaluates cycle special slot without presentation side effects.
 		if snapshot == nil or selections == nil or selections[formationKind] == nil then
 			return { changed = false, code = "NOT_READY" }
 		end
@@ -123,7 +131,6 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ValidateSpecialFormation(table snapshot, table selections, string formationKind)
-		-- Validates special formation before dependent work continues.
 		local memberRequired = self:GetSpecialMemberRequired(snapshot)
 		local selected = selections ~= nil and selections[formationKind] or nil
 		if memberRequired <= 0 or selected == nil or #selected ~= memberRequired then
@@ -140,18 +147,17 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 			unique[selected[index]] = true
 		end
 		local record = self:GetSpecialFormation(snapshot, formationKind)
-		return { ok = true, memberIds = selected, version = record.version or 1 }
+		return { ok = true, memberIds = selected, version = record.version or 1,
+			squadId = record.squadId or self:GetPresetSquadId(formationKind) }
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildSpecialSlotLabels(table snapshot, table selections, string formationKind)
-		-- Builds special slot labels from validated input without changing authority.
 		local labels = {}
 		local selected = selections ~= nil and selections[formationKind] or {}
 		local memberRequired = self:GetSpecialMemberRequired(snapshot)
 		for index = 1, memberRequired do
 			local characterId = selected[index] or ""
-			-- Slot numbers stay on the labels above each button.
 			labels[index] = characterId == ""
 				and _PresentationCopyCatalogLogic:Text("ui.maintenance.008")
 				or _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, characterId)
@@ -161,7 +167,6 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildSpecialView(table snapshot, table selections)
-		-- Builds special view from validated input without changing authority.
 		local raid = self:GetSpecialFormation(snapshot, "RAID")
 		local championsA = self:GetSpecialFormation(snapshot, "CHAMPIONS_A")
 		local championsB = self:GetSpecialFormation(snapshot, "CHAMPIONS_B")
@@ -171,9 +176,9 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 			championsBLabels = self:BuildSpecialSlotLabels(snapshot, selections, "CHAMPIONS_B"),
 			raidVersionText = _PresentationCopyCatalogLogic:Text("ui.maintenance.011") .. tostring(raid.version or 1),
 			championsAVersionText = _PresentationCopyCatalogLogic:Text("ui.maintenance.012")
-				.. tostring(championsA.version
-				or 1),
-			championsBVersionText = _PresentationCopyCatalogLogic:Text("ui.maintenance.013") .. tostring(championsB.version or 1)
+				.. tostring(championsA.version or 1),
+			championsBVersionText = _PresentationCopyCatalogLogic:Text("ui.maintenance.013")
+				.. tostring(championsB.version or 1)
 		}
 	end
 

@@ -12,7 +12,14 @@ script AutoExplorationEncounterLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetPartyDirective(string partyId, string playerPartyId, string playerDirective)
+		-- Compatibility facade for callers that only have party ids.
 		return _RivalEncounterPolicyLogic:GetPartyDirective(partyId, playerPartyId, playerDirective)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveActingDirective(table run, table party, string playerDirective)
+		-- Returns the strategy stamped on that party for auto and manual rival AI.
+		return _RivalEncounterPolicyLogic:ResolveActingDirective(run, party, playerDirective)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -148,7 +155,7 @@ script AutoExplorationEncounterLogic extends Logic
 			return { ok = false, code = keyResult.code }
 		end
 		local playerWon = battle.winner == "PARTY"
-		local prior = not playerWon and party.partyId == run.playerPartyId
+		local prior = not playerWon and _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
 			and _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, keyResult.battleKey) or nil
 		if prior ~= nil then
 			return { ok = true, code = "OK", duplicate = true, battleKey = keyResult.battleKey,
@@ -193,14 +200,28 @@ script AutoExplorationEncounterLogic extends Logic
 	method table SupportApplyAutoRivalBattleOutcome(table run, table party, table rivalParty,
 			boolean playerWon, string battleKey, table plunderSummary)
 		if playerWon then
-			if rivalParty ~= nil then rivalParty.state = "DEFEATED" end
+			if rivalParty ~= nil then
+				if _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run) then
+					local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
+						run, rivalParty, battleKey, "RIVAL", "RIVAL_DEFEAT", plunderSummary)
+					if not defeat.ok then
+						log_error("DE-AUTO RIVAL_DEFENDER_DEFEAT_FAILED code=" .. tostring(defeat.code))
+						return defeat
+					end
+				else
+					rivalParty.state = "DEFEATED"
+				end
+			end
 			party.knowledge = math.min(_AutoExplorationPolicyCatalogLogic:GetInteger("KNOWLEDGE_MAX"),
 				party.knowledge + _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_KNOWLEDGE_REWARD"))
 			party.resourceScore = (party.resourceScore or 0)
 				+ _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_RESOURCE_REWARD")
+			log("DE-AUTO RIVAL_OUTCOME actor=" .. tostring(party ~= nil and party.partyId or "")
+				.. " rival=" .. tostring(rivalParty ~= nil and rivalParty.partyId or "")
+				.. " winner=ACTOR shared=" .. tostring(_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)))
 			return { ok = true, code = "OK", stopReason = "NONE" }
 		end
-		if party.partyId == run.playerPartyId then
+		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
 				run, party, battleKey, "RIVAL", "RIVAL_DEFEAT", plunderSummary)
 			if not defeat.ok then

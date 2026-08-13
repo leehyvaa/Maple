@@ -119,35 +119,71 @@ script DungeonResultReportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsPartyTraceRow(table row, string partyId)
+		-- Counts a trace row for one championship slot, including encounters aimed at that slot.
+		if row == nil or partyId == nil or partyId == "" then
+			return false
+		end
+		if row.partyId == partyId then
+			return true
+		end
+		local command = string.upper(row.command or "")
+		if command == "AUTO_ENCOUNTER" and row.otherPartyId == partyId then
+			return true
+		end
+		return (command == "AUTO_PENDING_ENCOUNTER" or command == "AUTO_RIVAL_BATTLE")
+			and row.argument == partyId
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AccumulateTraceStats(table result, table row)
+		-- Applies one decision-trace row to the shared report counters.
+		local command = string.upper(row.command or "")
+		local stop = string.upper(row.stop or "")
+		local argument = string.upper(row.argument or "")
+		if command == "AUTO_MONSTER_BATTLE" or (command ~= "AUTO_MONSTER_BATTLE"
+			and (stop == "REPLAY" or stop == "RIVAL_REPLAY")) then
+			result.combatCount += 1
+		end
+		if stop == "SQUAD_ENCOUNTER" then
+			result.rivalEncounterCount += 1
+		end
+		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE"
+			and stop ~= "COOPERATION_DECLINED" then
+			result.cooperationCount += 1
+		end
+		if command == "AUTO_MINIGAME" or command == "MINIGAME_COMPLETE" then
+			result.miniGameCount += 1
+		end
+		if command == "EVENT_CHOICE" or command == "AUTO_EVENT" then
+			result.eventCount += 1
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildTraceStats(table run)
 		-- Manual runs do not own AutoSummary, so derive the same report counters from the
 		-- authoritative decision trace instead of silently reporting zero.
 		local result = { schemaVersion = 1, combatCount = 0, rivalEncounterCount = 0,
 			cooperationCount = 0, miniGameCount = 0, eventCount = 0 }
 		for _, row in ipairs(run.decisionTrace or {}) do
-			local command = string.upper(row.command or "")
-			local stop = string.upper(row.stop or "")
-			local argument = string.upper(row.argument or "")
-			if command == "AUTO_MONSTER_BATTLE" or (command ~= "AUTO_MONSTER_BATTLE"
-				and (stop == "REPLAY" or stop == "RIVAL_REPLAY")) then
-				result.combatCount += 1
-			end
-			if stop == "SQUAD_ENCOUNTER" then
-				result.rivalEncounterCount += 1
-			end
-			if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE"
-				and stop ~= "COOPERATION_DECLINED" then
-				result.cooperationCount += 1
-			end
-			if command == "AUTO_MINIGAME" or command == "MINIGAME_COMPLETE" then
-				result.miniGameCount += 1
-			end
-			if command == "EVENT_CHOICE" or command == "AUTO_EVENT" then
-				result.eventCount += 1
-			end
+			self:AccumulateTraceStats(result, row)
 		end
 		if run.eventHistory ~= nil then
 			result.eventCount = math.max(result.eventCount, #(run.eventHistory.rows or {}))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildTraceStatsForParty(table run, string partyId)
+		-- Scores one championship slot from its own trace instead of the six-team autoSummary.
+		local result = { schemaVersion = 1, combatCount = 0, rivalEncounterCount = 0,
+			cooperationCount = 0, miniGameCount = 0, eventCount = 0 }
+		for _, row in ipairs(run ~= nil and (run.decisionTrace or {}) or {}) do
+			if self:IsPartyTraceRow(row, partyId) then
+				self:AccumulateTraceStats(result, row)
+			end
 		end
 		return result
 	end

@@ -25,7 +25,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 |---|---|
 | PlayerCore | 최초 생성 상태와 계정 공통 식별·진행 정보 |
 | Characters | 보유 대원, 성장, 부상, 성격, 관계와 외형 식별자 |
-| Squads | 일반 3인 소대 3개와 별도 4인 특수 편성 |
+| Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
 | Resources | 재화, 차원 결정 상점·원정 보급 편의권, 시즌·월정액·장식 상태와 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
@@ -100,7 +100,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - 일반 소대 슬롯 수·정원·완성 인원은 `SquadRuleData`가 소유하며 현재 값은 각각 3이다. 각 출전 편성의 대원은 서로 달라야 한다.
 - 소대마다 독립 version을 가진다.
 - 자동 탐험 상태는 소대 ID로 연결한다.
-- 레이드와 챔피언십의 현재 4인 편성은 일반 소대 배열과 분리하며 정확 인원은 같은 소대 정책 표에서 읽는다.
+- 레이드와 챔피언십은 이 프리셋을 출전 편성으로 쓰지 않는다. 레이드는 출전 시 3인을 즉석 편성하고, 챔피언십 명단은 운영실 챔피언십 탭의 9인 스냅샷으로 저장한다.
 
 ### 5.3 ActiveRun
 
@@ -161,7 +161,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 영역 | 단일 원본 | 소비 경계 |
 |---|---|---|
 | 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
-| 일반 소대·특수 편성 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap |
+| 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
 | 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` |
 | 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
 | 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
@@ -173,7 +173,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량 | `UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character UI facade |
 | 장비 분해 보상·인벤토리 작업 보존 정책 | `EquipmentDismantleRewardData`, `InventoryOperationRuleData` | `InventoryOperationCatalogLogic` → `PlayerInventoryComponent` |
 | 전투 런타임·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격·역할 분류 | `CombatRuntimeRuleData`, `CombatRoleAliasData` | `CombatRuntimeCatalogLogic` → headless/world combat, equipment, dungeon catalogs |
-| 챔피언십 일정·리그·변이·대진·점수 | `Champions*Data` | `ChampionsLeagueCatalogLogic` → Policy/Domain |
+| 챔피언십 일정·트랙·변이·점수·보상 | `Champions*Data` | `ChampionsLeagueCatalogLogic` → Policy/Domain |
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 에셋·표현 | `PresentationAssetData`, `*VisualData`, `AvatarPart*Data` | 전용 presentation/visual catalog |
 | UI 문구·번역 | `LocaleData`, `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |

@@ -67,7 +67,7 @@ script AutoExplorationCombatLogic extends Logic
 		-- Keeps player staggered defeat policy separate from NPC and boss terminal behavior.
 		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
 		if encounterKind == "HIDDEN_BOSS" or battle.winner == "PARTY" then return "NONE" end
-		if party.partyId == run.playerPartyId then
+		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
 				run, party, monsterBattleKey, "MONSTER", "MONSTER_DEFEAT",
 				{ schemaVersion = 1, applied = false })
@@ -157,7 +157,7 @@ script AutoExplorationCombatLogic extends Logic
 			return themeResult.code
 		end
 		-- Publish the already-resolved cue stream only after the full HP/theme transition succeeds.
-		if party.partyId == run.playerPartyId then
+		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			run.autoBattleReplays = run.autoBattleReplays or {}
 			table.insert(run.autoBattleReplays, { turn = run.turn, partyId = party.partyId,
 				nodeId = party.nodeId, encounterKind = encounterKind, replay = battle })

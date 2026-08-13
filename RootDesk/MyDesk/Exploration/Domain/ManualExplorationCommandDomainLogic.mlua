@@ -314,7 +314,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		_ManualExplorationEnvironmentDomainLogic:UpdateEnvironment(run)
 		-- FINISHED is a persisted-state protocol prefix; derive its width from the protocol token.
 		local finishedStatePrefix = "FINISHED"
-		local isPlayerParty = party.partyId == run.playerPartyId
+		local isPlayerParty = _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
 		if isPlayerParty
 			and string.sub(party.state or "", 1, string.len(finishedStatePrefix)) == finishedStatePrefix then
 			stop = "SETTLEMENT"
@@ -385,9 +385,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.deferredNodeFunction = true
 			party.deferredNodeId = party.nodeId
 			party.deferredNodeReason = "SQUAD_ENCOUNTER"
-			if party.partyId == run.playerPartyId then
+			if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 				return _ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NODE_DEFERRED")
-			elseif other.partyId == run.playerPartyId then
+			elseif _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, other) then
 				other.deferredNodeFunction = true
 				other.deferredNodeId = other.nodeId
 				other.deferredNodeReason = "SQUAD_ENCOUNTER"
@@ -395,7 +395,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 			return "NPC_SQUAD_COLLISION"
 		end
-		if party.partyId == run.playerPartyId then
+		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			-- Hold the destination function until every already-queued rival action has resolved.
 			-- A rival entering during that window upgrades this provisional defer to SQUAD_ENCOUNTER.
 			party.deferredNodeFunction = true

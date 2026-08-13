@@ -234,7 +234,7 @@ const copy = {
   ],
   CHAMPIONS: [
     "시즌 챔피언십",
-    "시즌 등록 · 순위 · 보상을 확인합니다. 정식 시즌 전에는 준비 상태로 안내됩니다.",
+    "A 또는 B 중 하나만 9명 명단을 제출합니다. 예선 3판, 본선 1판이며 라운드마다 3명을 고릅니다.",
   ],
   REPORT: [
     "최근 원정 기록",
@@ -280,6 +280,7 @@ for (const [index, id] of screens.entries()) {
 }
 
 b.patch("ScreenRoot/Window/ContentRoot/ALLIANCE/Body", { pos: [0, -116], rect_size: [1460, 76] });
+b.patch("ScreenRoot/Window/ContentRoot/CHAMPIONS/Body", { pos: [0, -90], rect_size: [1460, 64], size: 22 });
 
 // HOME: a readable headquarters hub instead of a modal-looking button grid.
 panel("ScreenRoot/Window/ContentRoot/HOME/PlazaPanel", {
@@ -596,15 +597,39 @@ text("ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/IdentityPanel/IdentityText",
 });
 
 [
-  ["MajorLeagueButton", "✓ 메이저 리그", -280, 30, R.ok],
-  ["MinorLeagueButton", "마이너 리그", 0, 30, R.button],
-  ["RegisterSeasonButton", "선택 리그 등록", 280, 30, R.ok],
-  ["ChampionsRefreshButton", "대회 현황", -160, -100, R.button],
-  ["SeasonCosmeticButton", "시즌 외형", 160, -100, R.button],
+  ["MajorLeagueButton", "✓ 챔피언십 A", -280, 78, R.ok],
+  ["MinorLeagueButton", "챔피언십 B", 0, 78, R.button],
+  ["RegisterSeasonButton", "9명 명단 제출", 280, 78, R.ok],
+  ["ChampionsRefreshButton", "대회 현황", -160, 0, R.button],
+  ["SeasonCosmeticButton", "시즌 외형", 160, 0, R.button],
 ].forEach(([id, label, x, y, image]) => {
   button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/${id}`, label, {
     pos: [x, y],
-    rect_size: [260, 88],
+    rect_size: [260, 72],
+    image_ruid: image,
+  });
+});
+for (let index = 1; index <= 9; index += 1) {
+  const col = (index - 1) % 3;
+  const row = Math.floor((index - 1) / 3);
+  button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster${index}Button`, `명단 ${index}`, {
+    pos: [-280 + col * 280, -86 - row * 64],
+    rect_size: [250, 56],
+    font_size: 22,
+  });
+}
+[
+  ["JoinChampionsQueueButton", "매칭 시작", -420, -290, R.ok],
+  ["StrategyBossButton", "보스 우선", -140, -290, R.button],
+  ["StrategyFastButton", "몬스터", 140, -290, R.button],
+  ["StrategyTreasureButton", "자원", 420, -290, R.button],
+  ["StrategySafeButton", "밸런스", -140, -352, R.button],
+  ["SubmitChampionsRoundButton", "라운드 제출", 140, -352, R.ok],
+].forEach(([id, label, x, y, image]) => {
+  button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/${id}`, label, {
+    pos: [x, y],
+    rect_size: [240, 56],
+    font_size: 22,
     image_ruid: image,
   });
 });
@@ -676,6 +701,21 @@ b.write("ui/HeadquartersUI.ui", {
       MajorLeagueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/MajorLeagueButton",
       MinorLeagueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/MinorLeagueButton",
       SeasonCosmeticButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/SeasonCosmeticButton",
+      ChampionsRoster1Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster1Button",
+      ChampionsRoster2Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster2Button",
+      ChampionsRoster3Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster3Button",
+      ChampionsRoster4Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster4Button",
+      ChampionsRoster5Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster5Button",
+      ChampionsRoster6Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster6Button",
+      ChampionsRoster7Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster7Button",
+      ChampionsRoster8Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster8Button",
+      ChampionsRoster9Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster9Button",
+      JoinChampionsQueueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/JoinChampionsQueueButton",
+      StrategyBossButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyBossButton",
+      StrategyFastButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyFastButton",
+      StrategyTreasureButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyTreasureButton",
+      StrategySafeButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategySafeButton",
+      SubmitChampionsRoundButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/SubmitChampionsRoundButton",
     },
   },
 });

@@ -96,7 +96,45 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent SeasonCosmeticButton = "7620484b-55ba-43b1-aa37-3530e7be4210"
 
-	property string SelectedLeague = "MAJOR"
+	property string SelectedLeague = "TRACK_A"
+
+	property any ChampionsRosterIds = nil
+
+	property any ChampionsCandidates = nil
+
+	property string SelectedStrategy = "SAFE"
+
+	property string LastOpenedChampionshipJobId = ""
+
+	property ButtonComponent ChampionsRoster1Button = "86288c6d-a895-4ac6-a513-0d2a5c222f64"
+
+	property ButtonComponent ChampionsRoster2Button = "926bc0f2-7d77-49f8-b449-5c1d662d9f3a"
+
+	property ButtonComponent ChampionsRoster3Button = "3ca4eedc-3a93-47f3-b137-6066f568a558"
+
+	property ButtonComponent ChampionsRoster4Button = "237e9541-c12e-4023-aaf1-e0e1448a12ec"
+
+	property ButtonComponent ChampionsRoster5Button = "57bfe099-0913-4b3a-80e5-d84a40caf713"
+
+	property ButtonComponent ChampionsRoster6Button = "48e43c7f-c3b4-4405-acff-704d96fef36f"
+
+	property ButtonComponent ChampionsRoster7Button = "be104c20-7aae-4024-b985-a5073c040641"
+
+	property ButtonComponent ChampionsRoster8Button = "af07d5c4-ec03-4ff6-bf93-16ee7df38648"
+
+	property ButtonComponent ChampionsRoster9Button = "9c075623-671d-4528-8270-3e3fec58c47b"
+
+	property ButtonComponent JoinChampionsQueueButton = "54d92718-7dcf-4fb1-8668-f0b0ed3026d3"
+
+	property ButtonComponent StrategyBossButton = "e26f1ebb-2e71-44f8-868b-e568421a916c"
+
+	property ButtonComponent StrategyFastButton = "094dc279-b731-490b-9e92-2455734f1df5"
+
+	property ButtonComponent StrategyTreasureButton = "d39734fe-826f-47d2-930f-2376355896f1"
+
+	property ButtonComponent StrategySafeButton = "efb0f825-a72f-4e98-b84c-01601167625f"
+
+	property ButtonComponent SubmitChampionsRoundButton = "26df9d90-7ca5-45b8-bb61-34913713e1cf"
 
 	property ButtonComponent ReportPreviousButton = "6ccccd48-7915-4c35-88ef-05ef05be9478"
 
@@ -190,6 +228,12 @@ script HeadquartersUILogic extends Logic
 				_GameRequestBridgePriority2Logic:RequestGetPriority2Features(bridge, "p2-features:" .. _UtilLogic:NewGuid())
 			end
 			self:RefreshResourceHud()
+		end
+		if screenId == "CHAMPIONS" then
+			local bridge = self:GetBridge()
+			if bridge ~= nil then
+				_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, "season-get-" .. _UtilLogic:NewGuid())
+			end
 		end
 		self:Navigate(screenId, "CONTENT", false)
 	end
@@ -553,7 +597,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectLeague(string league)
 		-- Updates client presentation state for select league.
-		if league ~= "MAJOR" and league ~= "MINOR" then
+		if league ~= "TRACK_A" and league ~= "TRACK_B" then
 			return
 		end
 		self.SelectedLeague = league
@@ -565,17 +609,17 @@ script HeadquartersUILogic extends Logic
 	method void UpdateLeagueButtons()
 		-- Updates client presentation state for update league buttons.
 		if isvalid(self.MajorLeagueButton) then
-			self.MajorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MAJOR"
+			self.MajorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "TRACK_A"
 				and _PresentationCopyCatalogLogic:Text("ui.headquarters.067")
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.068")
 		end
 		if isvalid(self.MinorLeagueButton) then
-			self.MinorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MINOR"
+			self.MinorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "TRACK_B"
 				and _PresentationCopyCatalogLogic:Text("ui.headquarters.069")
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.070")
 		end
 		if isvalid(self.RegisterSeasonButton) then
-			self.RegisterSeasonButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MAJOR"
+			self.RegisterSeasonButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "TRACK_A"
 				and _PresentationCopyCatalogLogic:Text("ui.headquarters.071")
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.072")
 		end
@@ -593,16 +637,27 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSeason()
-		-- Updates client presentation state for register season.
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			self:SetState("SUBMITTING",
-				(self.SelectedLeague == "MAJOR"
-					and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
-					or _PresentationCopyCatalogLogic:Text("ui.headquarters.075"))
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.076"))
-			_GameRequestBridgeSeasonLogic:RequestRegisterSeason(bridge,self.SelectedLeague, "season-register-" .. _UtilLogic:NewGuid())
-		end
+		_HeadquartersChampionsPresenterLogic:RegisterSeason(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void JoinChampionsQueue()
+		_HeadquartersChampionsPresenterLogic:JoinQueue(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SubmitChampionsRound()
+		_HeadquartersChampionsPresenterLogic:SubmitRound(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleChampionsRoster(integer slotIndex)
+		_HeadquartersChampionsPresenterLogic:CycleRosterSlot(self, slotIndex)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectChampionsStrategy(string strategyId)
+		_HeadquartersChampionsPresenterLogic:SelectStrategy(self, strategyId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -644,6 +699,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersSeasonResult(string operation, table result)
+		_HeadquartersChampionsPresenterLogic:CaptureSeasonPayload(self, result)
 		local season = result.season or {}
 		local registration = season.playerRegistration or {}
 		if operation == "RegisterSeason" and registration.registered == true then
@@ -655,6 +711,20 @@ script HeadquartersUILogic extends Logic
 		if operation == "SeasonCosmetic" then
 			self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109")
 		end
+		if (operation == "SubmitChampionsRound" or operation == "GetSeason")
+			and result.championshipJob ~= nil
+			and result.championshipJob.result ~= nil and result.championshipJob.result.replay ~= nil then
+			local jobId = tostring(result.championshipJob.jobId or "")
+			if jobId ~= "" and jobId ~= self.LastOpenedChampionshipJobId then
+				self.LastOpenedChampionshipJobId = jobId
+				log("DE-CHAMPIONS CLIENT_OPEN_AUTO_REPLAY job=" .. jobId
+					.. " playerPartyId=" .. tostring(result.championshipJob.result.replay.playerPartyId or "")
+					.. " op=" .. operation)
+				self.ScreenRoot.Enable = false
+				_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY",
+					_HttpService:JSONEncode({ job = result.championshipJob }))
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -662,12 +732,13 @@ script HeadquartersUILogic extends Logic
 		local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
 		local ranking = league.ranking or {}
 		local conditions = season.conditions or {}
-		local leagueName = self.SelectedLeague == "MAJOR"
+		local leagueName = self.SelectedLeague == "TRACK_A"
 			and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
 			or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
 		local stateNames = { REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
 			PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"),
-			BRACKET = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
+			FINALS = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
+			RESULTS_READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.085"),
 			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082") }
 		local bracketNames = { NOT_READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.083"),
 			READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.084"),
@@ -692,14 +763,8 @@ script HeadquartersUILogic extends Logic
 				.. tostring(league.entrantCount
 				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.095")
-				.. tostring(league.preliminaryRoundsCompleted
-				or 0)
-				.. "/"
-				.. tostring(league.preliminaryRoundCount
-				or 0)
-				.. " · "
-				.. (bracketNames[league.bracketState]
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.083")),
+				.. tostring((season.playerMatch ~= nil and season.playerMatch.prelimMatchesPlayed) or 0)
+				.. "/3",
 			_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
 				.. (mutationNames[conditions.mutationId]
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.097"))
@@ -710,7 +775,7 @@ script HeadquartersUILogic extends Logic
 				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100")
 				.. tostring(registration.league)
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.101")
-				.. tostring(registration.squadCount
+				.. tostring(registration.rosterSize
 				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.102"))
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.103"),
@@ -763,6 +828,7 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "GetAllianceSocial" and operation ~= "AllianceChatSend" and operation ~= "AllianceNoticeSet"
 			and operation ~= "AllianceIdentity"
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
+			and operation ~= "JoinChampionsQueue" and operation ~= "SubmitChampionsRound"
 			and operation ~= "SeasonCosmetic" and operation ~= "GetConvenience"
 			and operation ~= "SetHomeCosmetic" and operation ~= "Load" and operation ~= "GetPriority2Features" then
 			return
@@ -801,7 +867,8 @@ script HeadquartersUILogic extends Logic
 			or operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
 			or operation == "AllianceIdentity" then
 			self:HandleHeadquartersAllianceResult(operation, result)
-		elseif operation == "RegisterSeason" or operation == "GetSeason" or operation == "SeasonCosmetic" then
+		elseif operation == "RegisterSeason" or operation == "GetSeason" or operation == "SeasonCosmetic"
+			or operation == "JoinChampionsQueue" or operation == "SubmitChampionsRound" then
 			self:HandleHeadquartersSeasonResult(operation, result)
 		end
 		self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))

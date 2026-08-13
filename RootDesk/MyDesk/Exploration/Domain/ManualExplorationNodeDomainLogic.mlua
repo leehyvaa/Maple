@@ -538,7 +538,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 				run.environment.centralGateOpen = true
 			end
 			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
-		elseif party.partyId ~= run.playerPartyId then
+		elseif not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			local forcedRetainedBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
 			party.retainedRewardBp = party.retainedRewardBp or forcedRetainedBp
 			party.injuryCause = party.injuryCause or "RIVAL_DEFEAT"
