@@ -132,8 +132,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			return { kind = "NONE" }
 		end
 		local tier = intel.tier
-		local result = { kind = "TRACE", tier = tier,
-			noticeKey = tier .. ":" .. tostring(intel.age or 0) .. ":" .. tostring(intel.toNodeId or "") }
+		local result = { kind = "TRACE", tier = tier }
 		if tier == "APPROXIMATE_AGE" or tier == "EXACT_AGE_AND_DIRECTION"
 			or tier == "DIRECTION_AGE_AND_INJURY" then
 			result.age = intel.age or 0
@@ -141,6 +140,9 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		if tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY" then
 			result.fromNodeId = intel.fromNodeId or ""
 			result.toNodeId = intel.toNodeId or ""
+			result.noticeKey = tier .. ":" .. tostring(result.age or 0) .. ":" .. tostring(result.toNodeId or "")
+		else
+			result.noticeKey = tier .. ":" .. tostring(result.age or 0)
 		end
 		result.injuryVisible = tier == "DIRECTION_AGE_AND_INJURY"
 		return result
@@ -215,21 +217,15 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CanProjectRivalMarker(table manual, table playerParty, table rivalParty)
-		-- Same-node contact is always known. Adjacent markers require the party's directional tier.
-		if playerParty == nil or rivalParty == nil or rivalParty.state ~= "ACTIVE"
-			or playerParty.nodeId == nil or rivalParty.nodeId == nil then
+		-- Server authority: player only receives rival markers when player has an active known position (contact, proximity, or directional trace).
+		if playerParty == nil or rivalParty == nil or rivalParty.state ~= "ACTIVE" then
 			return false
 		end
 		if playerParty.nodeId == rivalParty.nodeId then
 			return true
 		end
-		if not self:IsManualNodeAdjacent(manual, playerParty.nodeId, rivalParty.nodeId) then
-			return false
-		end
-		local difference = _ExplorationRunQueryLogic:GetBestSense(playerParty)
-			- _ExplorationRunQueryLogic:GetBestSense(rivalParty)
-		local tier = _ExplorationRuleCatalogLogic:GetTraceTierForDifference(difference)
-		return tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
+		local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, rivalParty)
+		return knownNodeId ~= ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -312,9 +308,13 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			parties[playerPartyId] = projector:ProjectClientPlayerParty(manual, playerParty)
 		end
 		for partyId, party in pairs(sourceParties) do
-			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table"
-				and self:CanProjectRivalMarker(manual, playerParty, party) then
-				parties[partyId] = projector:ProjectClientRivalParty(party)
+			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table" and party.state == "ACTIVE" then
+				local isContact = playerParty ~= nil and playerParty.nodeId == party.nodeId
+				local knownNodeId = playerParty ~= nil and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, party) or ""
+				if isContact or knownNodeId ~= "" then
+					local displayNodeId = isContact and party.nodeId or knownNodeId
+					parties[partyId] = projector:ProjectClientRivalParty(party, displayNodeId)
+				end
 			end
 		end
 		return parties

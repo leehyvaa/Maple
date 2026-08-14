@@ -254,9 +254,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				.. _PresentationCopyCatalogLogic:Text("ui.manual.040")
 				.. tostring(party.mobility)
 				.. _PresentationCopyCatalogLogic:Text("ui.manual.041")
-				.. tostring(math.floor(party.actionGauge
-				or 0))
-			.. _PresentationCopyCatalogLogic:Text("ui.manual.042") .. tostring(party.knowledge)
+				.. tostring(math.floor(party.actionGauge or 0))
 				.. _PresentationCopyCatalogLogic:Text("ui.manual.043")
 				.. tostring(party.exhaustionCount
 				or 0)
@@ -447,7 +445,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			ARMOR = _PresentationCopyCatalogLogic:Text("ui.manual.064"),
 			HELMET = _PresentationCopyCatalogLogic:Text("ui.manual.065"),
 			SHOES = _PresentationCopyCatalogLogic:Text("ui.manual.066") }
-		for _, entry in ipairs(encounter.scoutEntries or {}) do
+		local entries = encounter.equipmentEntries or encounter.scoutEntries or {}
+		for _, entry in ipairs(entries) do
 			table.insert(equipmentLabels,
 				"Lv."
 					.. tostring(entry.level
@@ -612,12 +611,12 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				return { command = "EVENT_CHOICE", argument = "INVESTIGATE" }
 			end
 			if nodeType == "EVENT" then
-				return { command = "SCOUT_NODE", argument = "" }
+				return { command = "USE_NODE", argument = "" }
 			end
 			if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
 				return { command = manual.environment.centralGateOpen == true and "USE_CENTRAL_GATE" or "USE_NODE", argument = "" }
 			end
-			return { command = "SCOUT_NODE", argument = "" }
+			return { command = "WAIT", argument = "" }
 		end
 		if canCancel then
 			return { command = "CANCEL_RUN", argument = "" }

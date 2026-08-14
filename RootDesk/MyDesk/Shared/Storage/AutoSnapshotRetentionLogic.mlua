@@ -93,19 +93,74 @@ script AutoSnapshotRetentionLogic extends Logic
 		end
 		log("DE-AUTO REPLAY_GRAPH_LAYOUT nodes=" .. tostring(layoutCount)
 			.. " graphId=" .. tostring(projectedGraph.graphId or ""))
+		local playerPartyId = simulationRun.playerPartyId or ""
+		local scrubbedParties = self:BuildScrubbedReplayParties(simulationRun.parties or {}, playerPartyId)
+		local scrubbedTrace = self:BuildScrubbedReplayDecisionTrace(simulationRun.decisionTrace or {}, playerPartyId)
 		return { schemaVersion = 2, explorationId = job.jobId,
 			storageKey = job.snapshotStorageKey or ("auto-snapshot:" .. tostring(job.jobId)),
 			completedAtUtcMs = completedAtUtcMs, purgeAtUtcMs = completedAtUtcMs + self.DetailRetentionMs,
 			detail = detailedInput, replay = { schemaVersion = 1,
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName,
 				memberIds = job.snapshot.memberIds,
-				decisionTrace = _AsyncSnapshotLogic:CopyValue(simulationRun.decisionTrace or {}),
-				parties = _AsyncSnapshotLogic:CopyValue(simulationRun.parties or {}),
-				playerPartyId = simulationRun.playerPartyId or "",
+				decisionTrace = scrubbedTrace,
+				parties = scrubbedParties,
+				playerPartyId = playerPartyId,
 				graph = projectedGraph, environment = _AsyncSnapshotLogic:CopyValue(simulationRun.environment or {}),
 				nodeStates = _AsyncSnapshotLogic:CopyValue(simulationRun.nodeStates or {}),
 				battleReplays = _AsyncSnapshotLogic:CopyValue(simulationRun.autoBattleReplays or {}) },
 			resultSummary = report.summary or {}, report = report }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScrubbedReplayParties(table parties, string playerPartyId)
+		local scrubbed = {}
+		for pid, party in pairs(parties or {}) do
+			if pid == playerPartyId then
+				scrubbed[pid] = _AsyncSnapshotLogic:CopyValue(party)
+			elseif type(party) == "table" then
+				scrubbed[pid] = {
+					partyId = party.partyId or pid,
+					displayName = party.displayName or "",
+					sourceKind = party.sourceKind or "NPC",
+					state = party.state or "ACTIVE",
+					startNodeId = "",
+					nodeId = "",
+					visited = {},
+					discoveredNodeTypes = {},
+					hpPercent = party.hpPercent or 100,
+					supply = 0,
+					maxSupply = 0,
+					mobility = 0,
+					actionGauge = 0,
+					exhaustionCount = 0
+				}
+			end
+		end
+		return scrubbed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScrubbedReplayDecisionTrace(table trace, string playerPartyId)
+		local scrubbed = {}
+		for _, row in ipairs(trace or {}) do
+			if type(row) == "table" then
+				if row.partyId == playerPartyId then
+					table.insert(scrubbed, _AsyncSnapshotLogic:CopyValue(row))
+				elseif row.traceKind ~= "MOVE_PARTY" and row.traceKind ~= "AUTO_DECISION" then
+					local safeRow = _AsyncSnapshotLogic:CopyValue(row)
+					safeRow.targetNodeId = ""
+					safeRow.fromNodeId = ""
+					safeRow.toNodeId = ""
+					if safeRow.command == "AUTO_EVENT" or safeRow.command == "AUTO_RIVAL_BATTLE" or safeRow.command == "AUTO_PENDING_ENCOUNTER" then
+						if safeRow.argument ~= playerPartyId then
+							safeRow.argument = ""
+						end
+					end
+					table.insert(scrubbed, safeRow)
+				end
+			end
+		end
+		return scrubbed
 	end
 
 	@ExecSpace("ServerOnly")

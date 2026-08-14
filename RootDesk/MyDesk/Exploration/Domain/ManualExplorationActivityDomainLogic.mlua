@@ -243,13 +243,11 @@ script ManualExplorationActivityDomainLogic extends Logic
 		-- Applies deterministic farming rewards after trap resolution completes.
 		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, "E_FARM")
 		if encounter == nil then
-			encounter = { supplyDelta = 0, knowledgeDelta = 0, traceDelta = 0 }
+			encounter = { supplyDelta = 0, traceDelta = 0 }
 		end
 		party.supply = math.max(0,
 			math.min(party.maxSupply or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
 			party.supply + encounter.supplyDelta))
-		party.knowledge = math.max(0, math.min(percentCap, party.knowledge + encounter.knowledgeDelta
-			+ math.floor(score / _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FARM_SCORE_KNOWLEDGE_DIVISOR"))))
 		party.trace = math.max(0, math.min(percentCap, party.trace + encounter.traceDelta))
 		local rewardCalc = self:SupportComputeFarmingStagedReward(run, party, activity, score, envelope, minReward, bpFull)
 		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
@@ -561,9 +559,6 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO"
 		local explicitActivation = activity.triggerAvailable == true
 			and (choice == "ACTIVATE_TRIGGER" or choice == "INVESTIGATE")
-		party.knowledge = math.min(percentCap, party.knowledge + (investigate
-			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_KNOWLEDGE_GAIN")
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_DEFAULT_KNOWLEDGE_GAIN")))
 		party.trace = math.min(percentCap, party.trace + (investigate
 			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_TRACE_GAIN") or 0))
 		local resourceBeforeEvent = party.resourceScore or 0

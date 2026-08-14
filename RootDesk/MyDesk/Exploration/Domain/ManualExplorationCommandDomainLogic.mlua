@@ -3,8 +3,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetCommandAllowList()
-		-- Returns the complete Phase 7 command vocabulary.
-		return { MOVE_PARTY = true, SCOUT_NODE = true, USE_NODE = true, SKIP_NODE = true, REST = true, WATCH_REST = true,
+		-- Returns the complete Phase 7 command vocabulary without obsolete SCOUT_NODE.
+		return { MOVE_PARTY = true, USE_NODE = true, SKIP_NODE = true, REST = true, WATCH_REST = true,
 			FULL_REST = true, AMBUSH_DEFEND = true, WAIT = true,
 			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
 			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, ROUT = true,
@@ -144,10 +144,6 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local stop = "NONE"
 		if command == "MOVE_PARTY" then
 			stop = self:ApplyMovePartyCommand(run, party, argument, percentCap, bossNodeId)
-		elseif command == "SCOUT_NODE" then
-			party.knowledge = math.min(percentCap, party.knowledge
-				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SCOUT_KNOWLEDGE_GAIN"))
-			_ManualExplorationPartyDomainLogic:ScoutNearby(run, party)
 		elseif command == "USE_NODE" then
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
@@ -389,13 +385,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 		party.trace = math.min(percentCap, party.trace
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MOVE_TRACE_GAIN"))
 		party.lastNodeId = party.nodeId
-		party.nodeId = destinationNodeId
 		party.lastMoveRequestedNodeId = requestedNodeId
 		party.lastMoveActualNodeId = destinationNodeId
-		party.visited[destinationNodeId] = true
 		local arrivedNode = _ExplorationRunQueryLogic:GetNodeForRun(run, destinationNodeId)
 		party.discoveredNodeTypes[destinationNodeId] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
-		_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "MOVE")
+		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destinationNodeId, party.lastNodeId, true)
 		if run.environment.collapseActive == true then
 			_ManualExplorationEnvironmentDomainLogic:RecordCollapseMove(run, party, requestedNodeId, destinationNodeId)
 		end

@@ -344,11 +344,22 @@ script ChampionsMatchDomainLogic extends Logic
 				.. " owner=" .. tostring(ownerToken))
 			return (season ~= nil and season.pendingChampionshipJobs or {})[ownerToken]
 		end
-		_ChampionsSimulationDomainLogic:StampReplayViewerLabels(replay, viewer.partyId or "P01")
+		local viewerPartyId = viewer.partyId or "P01"
+		local ownerReplay = _MasterDataValueLogic:CopyValue(replay)
+		_ChampionsSimulationDomainLogic:StampReplayViewerLabels(ownerReplay, viewerPartyId)
+		if ownerReplay.parties ~= nil then
+			ownerReplay.parties = _AutoSnapshotRetentionLogic:BuildScrubbedReplayParties(ownerReplay.parties, viewerPartyId, ownerReplay.events or {})
+		end
+		if ownerReplay.decisionTrace ~= nil then
+			ownerReplay.decisionTrace = _AutoSnapshotRetentionLogic:BuildScrubbedReplayDecisionTrace(ownerReplay.decisionTrace, viewerPartyId)
+		end
 		return { jobId = viewer.jobId, state = "SETTLEMENT", dungeonId = bundle.dungeonId,
 			dungeonName = bundle.dungeonName, directive = viewer.directive,
 			championshipRound = viewer.championshipRound == true, rewardMode = viewer.rewardMode,
-			snapshot = viewer.snapshot, result = { status = "COMPLETE", replay = replay } }
+			startedAt = viewer.startedAt, completedAt = viewer.completedAt, report = viewer.report,
+			snapshot = viewer.snapshot,
+			result = { status = "COMPLETE", replay = ownerReplay },
+			replay = ownerReplay }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -466,6 +477,64 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ReconcileLeagueSettlement(table season, string league)
+		if season == nil or season.rankings == nil or season.registrations == nil then
+			return
+		end
+		local rankings = season.rankings[league]
+		if rankings == nil then
+			rankings = { schemaVersion = 5 }
+			season.rankings[league] = rankings
+		end
+		local candidates = {}
+		for id, registration in pairs(season.registrations) do
+			if id ~= "schemaVersion" and registration.league == league then
+				table.insert(candidates, registration)
+			end
+		end
+		table.sort(candidates, function(a, b)
+			local aFinalsPlayed = a.finalsPlayed == true
+			local bFinalsPlayed = b.finalsPlayed == true
+			if aFinalsPlayed ~= bFinalsPlayed then
+				return aFinalsPlayed
+			end
+			local aScore = a.finalsScore or a.prelimScore or 0
+			local bScore = b.finalsScore or b.prelimScore or 0
+			if aScore ~= bScore then
+				return aScore > bScore
+			end
+			local aQualified = a.qualified == true
+			local bQualified = b.qualified == true
+			if aQualified ~= bQualified then
+				return aQualified
+			end
+			local aPrelimRank = a.prelimBestRank or 99
+			local bPrelimRank = b.prelimBestRank or 99
+			if aPrelimRank ~= bPrelimRank then
+				return aPrelimRank < bPrelimRank
+			end
+			local aPower = a.power or 0
+			local bPower = b.power or 0
+			if aPower ~= bPower then
+				return aPower > bPower
+			end
+			return (a.registrationId or "") < (b.registrationId or "")
+		end)
+		for rank, registration in ipairs(candidates) do
+			local score = registration.finalsScore or registration.prelimScore or 0
+			local rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(league, rank)
+			rankings[registration.registrationId] = {
+				teamId = registration.registrationId,
+				league = league,
+				score = score,
+				rank = rank,
+				rewardTier = rewardTier
+			}
+		end
+		log("DE-CHAMPIONS RECONCILE_SETTLEMENT league=" .. league .. " entrants=" .. tostring(#candidates))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void FinishMatch(table season, table match)
 		table.sort(match.players, function(a, b)
 			if (a.totalScore or 0) ~= (b.totalScore or 0) then
@@ -474,7 +543,6 @@ script ChampionsMatchDomainLogic extends Logic
 			return (a.ownerToken or "") < (b.ownerToken or "")
 		end)
 		local qualifyRank = _ChampionsLeaguePolicyLogic:GetRuleInteger("QUALIFY_RANK_MAX")
-		local rankings = season.rankings[match.league]
 		for rank, player in ipairs(match.players) do
 			player.rank = rank
 			local registration = season.registrations[player.registrationId]
@@ -487,40 +555,39 @@ script ChampionsMatchDomainLogic extends Logic
 					if rank <= qualifyRank then
 						registration.qualified = true
 					end
+					registration.prelimScore = math.max(registration.prelimScore or 0, player.totalScore or 0)
 				else
 					registration.finalsPlayed = true
 					registration.finalsMatchesPlayed = 1
-					local row = { teamId = registration.registrationId, league = match.league,
-						score = player.totalScore or 0, rank = rank,
-						rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(match.league, rank) }
-					rankings[registration.registrationId] = row
+					registration.finalsScore = player.totalScore or 0
 				end
 			end
 		end
-		if match.phase == "FINALS" then
-			for id, registration in pairs(season.registrations or {}) do
-				if id ~= "schemaVersion" and registration.league == match.league
-					and rankings[registration.registrationId] == nil then
-					rankings[registration.registrationId] = { teamId = registration.registrationId,
-						league = match.league, score = 0, rank = 7,
-						rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(match.league, 7) }
-				end
-			end
-		end
+		self:ReconcileLeagueSettlement(season, match.league)
 		match.status = "RESOLVED"
 		log("DE-CHAMPIONS MATCH_FINISH id=" .. match.matchId .. " winner=" .. tostring(match.players[1].ownerToken)
 			.. " score=" .. tostring(match.players[1].totalScore))
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SubmitRound(table season, string ownerToken, table plan, integer nowUtcMs)
+	method table SubmitRound(table season, string ownerToken, table plan, string clientActionId, integer nowUtcMs)
 		-- New championship rounds require a client-provided canonical schema-v1 strategyPlan.
 		local match = self:FindActiveMatch(season, ownerToken)
 		if match == nil then
 			return { ok = false, code = "CHAMPIONS_MATCH_NOT_FOUND" }
 		end
+		local operationKey = ""
+		if clientActionId ~= nil and clientActionId ~= "" then
+			operationKey = _ChampionsLeaguePolicyLogic:CompactId("SR", ownerToken .. ":" .. clientActionId)
+			if season.appliedOps ~= nil and season.appliedOps[operationKey] ~= nil then
+				return { ok = true, code = "OK", duplicate = true, match = match }
+			end
+		end
 		if match.status == "RESOLVED" then
 			return { ok = false, code = "CHAMPIONS_MATCH_RESOLVED" }
+		end
+		if plan ~= nil and plan.roundIndex ~= nil and tonumber(plan.roundIndex) ~= match.roundIndex then
+			return { ok = true, code = "OK", duplicate = true, match = match }
 		end
 		if not self:IsSubmitStrategy(plan ~= nil and plan.strategyId or "") then
 			return { ok = false, code = "CHAMPIONS_STRATEGY_REQUIRED" }
@@ -546,6 +613,9 @@ script ChampionsMatchDomainLogic extends Logic
 			huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
 			strategyPlan = frozenPlan,
 			submittedAtUtcMs = nowUtcMs }
+		if operationKey ~= "" and season.appliedOps ~= nil then
+			season.appliedOps[operationKey] = true
+		end
 		log("DE-CHAMPIONS STRATEGY_PLAN_FROZEN owner=" .. tostring(ownerToken)
 			.. " strategy=" .. tostring(frozenPlan.strategyId))
 		local needed = 0
@@ -568,15 +638,19 @@ script ChampionsMatchDomainLogic extends Logic
 	method table BuildOwnerMatchView(table season, string ownerToken)
 		local match = self:FindActiveMatch(season, ownerToken)
 		local registration = self:FindOwnerRegistration(season, ownerToken)
+		local prelimLimit = _ChampionsLeaguePolicyLogic:GetRuleInteger("PRELIM_MATCH_LIMIT")
 		if match == nil then
 			return { active = false, registered = registration ~= nil,
 				qualified = registration ~= nil and registration.qualified == true,
+				prelimMatchLimit = prelimLimit,
 				prelimMatchesPlayed = registration ~= nil and (registration.prelimMatchesPlayed or 0) or 0,
 				championshipJob = self:ResolveOwnerChampionshipJob(season, ownerToken) }
 		end
 		return { active = true, matchId = match.matchId, phase = match.phase, roundIndex = match.roundIndex,
 			status = match.status, playerCount = #(match.players or {}),
 			rivalTokens = self:BuildRivalTokens(match, ownerToken),
+			prelimMatchLimit = prelimLimit,
+			prelimMatchesPlayed = registration ~= nil and (registration.prelimMatchesPlayed or 0) or 0,
 			qualified = registration ~= nil and registration.qualified == true,
 			championshipJob = self:ResolveOwnerChampionshipJob(season, ownerToken) }
 	end

@@ -413,7 +413,6 @@ script ManualExplorationNodeDomainLogic extends Logic
 		end
 		party.supply = math.max(0, math.min(party.maxSupply
 			or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply + encounter.supplyDelta))
-		party.knowledge = math.max(0, math.min(percentCap, party.knowledge + encounter.knowledgeDelta))
 		party.trace = math.max(0, math.min(percentCap, party.trace + encounter.traceDelta))
 		if encounter.handlerKind == "MONSTER" then
 			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "MONSTER",
@@ -434,7 +433,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 				return "USER_CHOICE"
 			end
 			if not _ManualExplorationBossDomainLogic:RegisterBossParticipant(run, party) then
-				party.nodeId = party.lastNodeId or party.nodeId
+				local prevNode = party.nodeId
+				_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, party.lastNodeId or party.nodeId, prevNode, false)
 				party.supply = math.max(0, party.supply
 					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS"))
 				return "BOSS_NODE_CONGESTED"

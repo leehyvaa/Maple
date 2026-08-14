@@ -694,7 +694,8 @@ snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 - RunWorldState
 - RunPartyState 규모별 bounded list(총 4·6·8개)
 - DungeonNodeState
-- PartyKnowledge
+- rivalIntelByPartyId (viewer별 감지/흔적 상태)
+- intelEvents (결정론적 인텔 이벤트 로그)
 - TraceState
 - RunAllianceState
 - PendingChoice
@@ -733,8 +734,7 @@ SETTLING → SETTLEMENT_BLOCKED | COMPLETED
 
 | command key | 사전 조건 | 결과 |
 |---|---|---|
-| MOVE_PARTY | 연결 edge, 행동권, 보급 | 위치·보급·흔적 |
-| SCOUT_NODE | 행동권, 탐지 가능 | knowledge |
+| MOVE_PARTY | 연결 edge, 행동권, 보급 | 위치·보급·흔적·인텔 |
 | USE_NODE | 현재 node 기능 | node behavior |
 | REST | rest node, 이용 가능 | 회복·보급·port |
 | WAIT | 행동권 | gauge·환경 |
@@ -780,7 +780,7 @@ return delta + version
 공통 진입 순서:
 
 1. node와 party 상태 확인
-2. knowledge, trace, detection 반영
+2. 이동 완료 시 arrival trace interpretation 및 proximity sensing 반영
 3. 행동 비용 예약
 4. behavior handler 실행
 5. compact event
@@ -791,16 +791,17 @@ return delta + version
 - 같은 node/edge 조건에서 encounter를 연다.
 - 각 팀은 ATTACK, COOPERATE, RETREAT 중 하나를 선택한다.
 - choice matrix는 DataSet rule로 처리한다.
-- retreat는 speed, knowledge, injury, terrain, tracking을 integer 수식으로 계산한다.
+- retreat는 speed, injury, terrain, tracking을 integer 수식으로 계산한다.
 - alliance는 party IDs, 시작·종료 tick, 공유 정보 범위만 가진다.
 - alliance expiry, betrayal, boss end를 event로 남긴다.
 
-### 12.8 trace·knowledge·scout
+### 12.8 trace·arrival intel·proximity sensing
 
-- PartyKnowledge는 발견 node type, 위험, port, trace만 저장한다.
-- 미발견 node type을 Client에 보내지 않는다.
-- TraceState는 owner, node, strength, expiresAtTick을 가진다.
-- scout 결과는 의미 기반 RNG draw ID와 함께 기록한다.
+- 파티의 정보 상태는 `rivalIntelByPartyId`에 viewer-scoped로 저장되며, 타 파티의 실제 미감지 위치를 클라이언트에 공개하지 않는다.
+- 미발견 node type 및 미감지 rival 위치는 Client projection/replay에서 엄격히 차단한다.
+- TraceState는 owner, node, fromNodeId, toNodeId, strength, expiresAtTick을 가진다.
+- 노드 도착 시 자동 흔적 해석 결과는 tier 및 upgrade 규칙에 따라 기록된다.
+- 동일/인접 노드 접근 시 viewer→target 독립 Sense 비교로 위치 감지(proximity)를 갱신하며 거리 2 이상 이탈 시 즉시 제거된다.
 - trace 제거 결과와 정보 공개 범위를 event에 남긴다.
 
 ### 12.9 환경
@@ -1400,11 +1401,11 @@ payload에는 scalar ID와 작은 값만 넣는다. 매 tick position 전체, En
 
 ### 27.1 ActiveRun
 
-ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.ProfileCode와 일치하는지 검사한다. 아래 shape는 규모별 13·18·21노드 그래프와 현재 발견 단계의 knowledge를 저장하는 예시다.
+ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.ProfileCode와 일치하는지 검사한다. 아래 shape는 규모별 13·18·21노드 그래프와 현재 발견 단계의 정보를 저장하는 예시다.
 
 ~~~json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "version": 12,
   "runId": "4db0...",
   "mode": "MANUAL",
@@ -1416,7 +1417,19 @@ ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.
   "party": {
     "nodeId": "N-12",
     "supply": 76,
-    "knowledge": ["N-01", "N-04", "N-12"]
+    "visited": ["N-01", "N-04", "N-12"],
+    "discoveredNodeTypes": {"N-01": "REST", "N-04": "FARMING", "N-12": "MONSTER"},
+    "rivalIntelByPartyId": {
+      "schemaVersion": 1,
+      "R-02": {
+        "proximity": {"schemaVersion": 1, "tier": "FOUND_TRACE_ROUGH_AGE", "nodeId": "N-13", "observedTurn": 3, "observedTick": 42}
+      }
+    }
+  },
+  "intelEvents": {
+    "schemaVersion": 1,
+    "nextSequence": 2,
+    "rows": []
   },
   "pendingChoice": null,
   "updatedAtUtcMs": 1783651200000
@@ -1502,7 +1515,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 25 | §12.5 budgeted AdvanceUntilStop |
 | 26 | §12.6 node handler |
 | 27 | §12.7 encounter/retreat/alliance |
-| 28 | §12.8 knowledge/trace/scout |
+| 28 | §12.8 trace/arrival intel/proximity sensing |
 | 29 | §12.9 environment pipeline |
 | 30 | §13 Run AI |
 | 31 | §14.1 live/headless combat boundary |

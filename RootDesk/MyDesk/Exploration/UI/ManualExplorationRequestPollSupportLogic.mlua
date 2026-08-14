@@ -47,13 +47,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildPlayerAutoReplayTrace(table trace, string playerPartyId, boolean includeRivalMoves)
+	method table BuildPlayerAutoReplayTrace(table trace, string playerPartyId)
 		local visibleTrace = {}
 		for _, row in ipairs(trace or {}) do
 			if self:IsPlayerAutoReplayRow(row, playerPartyId) then
-				table.insert(visibleTrace, row)
-			elseif includeRivalMoves == true and (row.command or "") == "MOVE_PARTY"
-				and row.partyId ~= nil and row.partyId ~= "" and row.partyId ~= playerPartyId then
 				table.insert(visibleTrace, row)
 			end
 		end
@@ -101,18 +98,16 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			end
 		end
 		local rawTrace = replay.decisionTrace or {}
-		view.AutoReplayTrace = self:BuildPlayerAutoReplayTrace(rawTrace, partyId, championship)
+		view.AutoReplayTrace = self:BuildPlayerAutoReplayTrace(rawTrace, partyId)
 		view.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = view.SelectedDungeonId,
 			dungeonName = view.SelectedDungeonName }
 		local parties = {}
 		for rivalId, rival in pairs(replay.parties or {}) do
 			if rivalId ~= partyId and type(rival) == "table" then
-				local rivalNumber = self:ParseReplayPartyNumber(rivalId)
-				local rivalStart = startOrder[rivalNumber] or rival.startNodeId or rival.nodeId or startNodeId
-				parties[rivalId] = { partyId = rivalId, state = "ACTIVE", nodeId = rivalStart,
+				parties[rivalId] = { partyId = rivalId, state = "ACTIVE", nodeId = nil,
 					displayName = rival.displayName, sourceKind = rival.sourceKind,
-					visited = { [rivalStart] = true }, discoveredNodeTypes = {}, hpPercent = 100,
-					supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0, knowledge = 0,
+					visited = {}, discoveredNodeTypes = {}, hpPercent = 100,
+					supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0,
 					exhaustionCount = 0 }
 			end
 		end
@@ -122,7 +117,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			parties = parties }
 		view.Manual.parties[partyId] = { partyId = partyId, state = "ACTIVE", nodeId = startNodeId,
 			visited = { [startNodeId] = true }, discoveredNodeTypes = {}, hpPercent = 100,
-			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0, knowledge = 0,
+			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0,
 			exhaustionCount = 0 }
 		view.SessionActive = true
 		view.ScreenRoot.Enable = true

@@ -132,6 +132,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			nodeStates = { schemaVersion = 3 },
 			traces = { schemaVersion = 1 },
 			alliances = { schemaVersion = 1 },
+			intelEvents = { schemaVersion = 1, nextSequence = 1, rows = {} },
 			eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } },
 			nodeFunctionCooldownRuleVersion = _ExplorationRunVersionLogic.NodeFunctionCooldownRuleVersion,
 			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
@@ -195,7 +196,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			revealAdjacentLinkRisk = initialPartyRequest.revealAdjacentLinkRisk,
 			hpPercent = initialPartyRequest.percentCap, averageMemberHpPercent = initialPartyRequest.percentCap, memberHpBp = fullHp.memberHpBp, exhaustionCount = 0,
 			exhaustionPenalty = { powerBp = initialPartyRequest.bpFull, healingBp = initialPartyRequest.bpFull },
-			knowledge = 0, trace = 0, detection = 0, allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
+			trace = 0, rivalIntelByPartyId = { schemaVersion = 1 }, allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
 			pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0, recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),
 			monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0, pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
 			deferredNodeId = "", deferredNodeReason = "", eventNodeCooldowns = { schemaVersion = 2 }, restSupplyClaimed = { schemaVersion = 1 },
@@ -303,6 +304,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.nodeId = startNodeId party.lastNodeId = startNodeId
 			party.visited = { schemaVersion = 1, [startNodeId] = true }
 			party.discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" }
+			_ManualExplorationPartyDomainLogic:RefreshProximityIntelAfterRelocation(run, party)
 		end
 		run.environment.gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclarationForLayout(
 			dungeon, run.graph, run.frozenNodeLayout)
@@ -876,6 +878,25 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		table.sort(eventKeys)
 		value = value .. "|" .. table.concat(eventKeys, ",")
+		-- Intel events signature.
+		local intelEventCount = run.intelEvents ~= nil and run.intelEvents.rows ~= nil and #run.intelEvents.rows or 0
+		value = value .. "|intel=" .. tostring(intelEventCount)
+		-- Party rival intel signatures.
+		local intelKeys = {}
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.rivalIntelByPartyId ~= nil then
+				for targetId, intel in pairs(party.rivalIntelByPartyId) do
+					if targetId ~= "schemaVersion" and type(intel) == "table" then
+						local prox = intel.proximity ~= nil and (intel.proximity.nodeId or "") or ""
+						local tr = intel.trace ~= nil and (intel.trace.tier or "") or ""
+						table.insert(intelKeys, partyId .. "->" .. targetId .. ":" .. prox .. "/" .. tr)
+					end
+				end
+			end
+		end
+		table.sort(intelKeys)
+		value = value .. "|" .. table.concat(intelKeys, ",")
 		return value
 	end
 

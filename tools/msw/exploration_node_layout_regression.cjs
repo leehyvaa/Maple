@@ -18,7 +18,7 @@ function assertThat(condition, id) { if (!condition) failures.push(id); }
 function marker(text, value, id) { assertThat(text.includes(value), id); }
 
 marker(versions, "GraphSchemaVersion = 7", "GRAPH_SCHEMA_VERSION");
-marker(versions, "RunRulesVersion = \"RUNTIME_CONTRACT_2.0.0\"", "RUN_RULES_VERSION");
+marker(versions, "RunRulesVersion = \"RUNTIME_CONTRACT_2.0.1\"", "RUN_RULES_VERSION");
 marker(versions, "RunRuleVersion = \"manual-dungeon-v10-session-node-layout\"", "RUN_RULE_VERSION");
 marker(versions, "NodeLayoutVersion = 2", "NODE_LAYOUT_VERSION");
 marker(versions, "NodeLayoutAlgorithmVersion = \"session-role-shuffle-v2\"", "NODE_LAYOUT_ALGORITHM");

@@ -63,6 +63,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 노드 이동 가능 여부는 현재 node, edge 상태, 보급과 version으로 검증한다.
 - Client marker 애니메이션 완료는 권위 이동 조건이 아니다.
 - 도착 상태를 먼저 확정하고 Client가 간선 이동과 도착 연출을 재생한다.
+- 클라이언트는 상대 파티의 실제 미감지 `otherParty.nodeId`를 직접 수신하지 않으며, 서버 권위 상태(`rivalIntelByPartyId`)에서 viewer에게 승인된 known node 위치만 수신할 수 있다.
 
 ## 5. 자동 탐험
 

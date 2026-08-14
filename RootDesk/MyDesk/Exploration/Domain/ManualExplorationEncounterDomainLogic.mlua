@@ -56,7 +56,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			local equipmentDefaultLevel = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL")
 			for _, snapshot in ipairs(other.snapshots or {}) do
 				local equipment = snapshot.equipmentBonuses or {}
-				for _, entry in ipairs(equipment.scoutEntries or {}) do
+				local entries = equipment.equipmentEntries or equipment.scoutEntries or {}
+				for _, entry in ipairs(entries) do
 					table.insert(candidates, { slot = entry.slot or "UNKNOWN",
 						level = entry.level or equipmentDefaultLevel })
 				end
@@ -66,14 +67,14 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				ACCESSORY = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ACCESSORY"),
 				ARMOR = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR") }
 			local unknownPriority = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN")
-			local scoutEntryLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT")
+			local equipmentEntryLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_ENTRY_LIMIT")
 			table.sort(candidates, function(a, b)
 				if a.level ~= b.level then
 					return a.level > b.level
 				end
 				return (priority[a.slot] or unknownPriority) < (priority[b.slot] or unknownPriority)
 			end)
-			for index = 1, math.min(scoutEntryLimit, #candidates) do
+			for index = 1, math.min(equipmentEntryLimit, #candidates) do
 				scoutEntries = scoutEntries or {}
 				table.insert(scoutEntries, candidates[index])
 			end
@@ -82,7 +83,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			otherPower = otherPower, otherPowerBand = powerBand, powerBandKey = powerBandKey,
 			exactPowerVisible = exactPowerVisible,
 			equipmentSummaryVisible = exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0,
-				scoutEntries = scoutEntries }
+			equipmentEntries = scoutEntries,
+			scoutEntries = scoutEntries }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -90,12 +92,17 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local party = partyIn
 		-- Freezes sensing and the rival policy before the client presents the encounter.
 		local intel = self:BuildSquadEncounterIntel(party, other)
-		local detectionThreshold = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN")
-		local detectionState = "MUTUAL"
-		if intel.senseDifference >= detectionThreshold then
+		local playerKnowsRival = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other) ~= ""
+			or _RivalEncounterPolicyLogic:CanSenseAdjacentRival(party, other)
+		local rivalKnowsPlayer = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, other, party) ~= ""
+			or _RivalEncounterPolicyLogic:CanSenseAdjacentRival(other, party)
+		local detectionState = "NONE"
+		if playerKnowsRival and not rivalKnowsPlayer then
 			detectionState = "PLAYER_ONLY"
-		elseif intel.senseDifference <= -detectionThreshold then
+		elseif not playerKnowsRival and rivalKnowsPlayer then
 			detectionState = "RIVAL_ONLY"
+		elseif playerKnowsRival and rivalKnowsPlayer then
+			detectionState = "MUTUAL"
 		end
 		local rivalDirective = _RivalEncounterPolicyLogic:ResolveActingDirective(run, other,
 			run.autoDirective or _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective())
@@ -116,6 +123,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			otherPower = intel.otherPower, otherPowerBand = intel.otherPowerBand, intelTier = intel.intelTier,
 			senseDifference = intel.senseDifference, powerRatio = intel.powerRatio,
 			exactPowerVisible = intel.exactPowerVisible, equipmentSummaryVisible = intel.equipmentSummaryVisible,
+			equipmentEntries = intel.equipmentEntries or intel.scoutEntries,
 			scoutEntries = intel.scoutEntries,
 			memberAppearances = memberAppearances,
 			detectionState = detectionState, rivalChoice = rivalChoice,
@@ -286,7 +294,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local party = partyIn
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local destination = self:ChooseEncounterRetreatNode(run, party)
-		party.nodeId = destination
+		local prevNode = party.nodeId
+		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destination, prevNode, true)
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
 		-- The retreat moved this party off the encounter node. Leaving the reason set makes the next
@@ -386,8 +395,6 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN"))
 		other.supply = math.min(other.maxSupply or supplyDefault, other.supply
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN"))
-		party.knowledge = math.min(percentCap, party.knowledge
-			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_KNOWLEDGE_GAIN"))
 		self:ShareAllianceIntel(run, party, other)
 	end
 
@@ -477,7 +484,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				collapseActive = run.environment.collapseActive == true, accepted = true })
 		elseif roll < cooperationChanceBp + math.floor((bpFull - cooperationChanceBp)
 			/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR")) then
-			entrant.nodeId = entrant.lastNodeId
+			local prevNode = entrant.nodeId
+			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, entrant, entrant.lastNodeId, prevNode, false)
 			entrant.deferredNodeFunction = false
 		else
 			local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")

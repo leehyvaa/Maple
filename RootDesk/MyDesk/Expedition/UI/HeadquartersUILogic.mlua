@@ -764,12 +764,25 @@ script HeadquartersUILogic extends Logic
 			READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.084"),
 			RUNNING = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
 			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.085") }
-		local mutationNames = { FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"),
+		local mutationNames = {
+			TRAP_DENSITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.111"),
+			ELITE_MONSTERS = _PresentationCopyCatalogLogic:Text("ui.headquarters.088"),
+			FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"),
 			SUPPLY_SCARCITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.087"),
-			ELITE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.088") }
-		local terrainNames = { FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"),
-			VOLCANIC_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"),
-			SNOWFIELD = _PresentationCopyCatalogLogic:Text("ui.headquarters.091") }
+			RAPID_PURSUIT = _PresentationCopyCatalogLogic:Text("ui.headquarters.112"),
+			ARCANE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.113"),
+			ARMORED_HOSTS = _PresentationCopyCatalogLogic:Text("ui.headquarters.114"),
+			LASTING_WOUNDS = _PresentationCopyCatalogLogic:Text("ui.headquarters.115")
+		}
+		local terrainNames = {
+			FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"),
+			FLOODED_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.116"),
+			VOLCANIC_RIFT = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"),
+			FROZEN_KEEP = _PresentationCopyCatalogLogic:Text("ui.headquarters.091"),
+			ANCIENT_MINE = _PresentationCopyCatalogLogic:Text("ui.headquarters.117"),
+			SKY_FORTRESS = _PresentationCopyCatalogLogic:Text("ui.headquarters.118")
+		}
+		local prelimLimit = (season.playerMatch ~= nil and season.playerMatch.prelimMatchLimit) or 3
 		local lines = {
 			_PresentationCopyCatalogLogic:Text("ui.headquarters.092")
 				.. tostring(season.seasonId
@@ -784,13 +797,13 @@ script HeadquartersUILogic extends Logic
 				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.095")
 				.. tostring((season.playerMatch ~= nil and season.playerMatch.prelimMatchesPlayed) or 0)
-				.. "/3",
+				.. "/" .. tostring(prelimLimit),
 			_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
 				.. (mutationNames[conditions.mutationId]
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.097"))
+				or tostring(conditions.mutationId or _PresentationCopyCatalogLogic:Text("ui.headquarters.097")))
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.098")
 				.. (terrainNames[conditions.terrainId]
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.099")),
+				or tostring(conditions.terrainId or _PresentationCopyCatalogLogic:Text("ui.headquarters.099"))),
 			registration.registered == true
 				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100")
 				.. tostring(registration.league)

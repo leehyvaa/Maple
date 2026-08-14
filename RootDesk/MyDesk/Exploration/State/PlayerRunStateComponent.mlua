@@ -274,7 +274,9 @@ script PlayerRunStateComponent extends Component
 			result.otherPower = encounter.otherPower or 0
 		end
 		if result.equipmentSummaryVisible then
-			result.scoutEntries = self:CopyClientSafe(encounter.scoutEntries or {})
+			local entries = encounter.equipmentEntries or encounter.scoutEntries or {}
+			result.equipmentEntries = self:CopyClientSafe(entries)
+			result.scoutEntries = self:CopyClientSafe(entries)
 		end
 		return result
 	end
@@ -351,7 +353,7 @@ script PlayerRunStateComponent extends Component
 			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true,
 			hpPercent = hpSummary.averageMemberHpPercent, averageMemberHpPercent = hpSummary.averageMemberHpPercent,
 			memberHpSummary = hpSummary.members, memberHud = memberHud,
-			exhaustionCount = party.exhaustionCount or 0, knowledge = party.knowledge or 0,
+			exhaustionCount = party.exhaustionCount or 0,
 			allianceId = party.allianceId or "", visionRadius = party.visionRadius
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity),
@@ -377,15 +379,16 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientRivalParty(table party)
+	method table ProjectClientRivalParty(table party, string knownNodeId)
 		-- Exposes only the rival marker identity and movement state required by the dungeon map.
 		if party == nil then
 			return nil
 		end
+		local projectedNodeId = (knownNodeId ~= nil and knownNodeId ~= "") and knownNodeId or (party.nodeId or "")
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "GENERATED",
 			sourceKind = party.sourceKind or "GENERATED",
-			nodeId = party.nodeId or "", state = party.state or "ACTIVE", allianceId = party.allianceId or ""
+			nodeId = projectedNodeId, state = party.state or "ACTIVE", allianceId = party.allianceId or ""
 		}
 	end
 
@@ -808,7 +811,7 @@ script PlayerRunStateComponent extends Component
 			nodeId = party.nodeId, state = party.state, supply = party.supply,
 			hpPercent = party.hpPercent or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
 			actionGauge = party.actionGauge or 0,
-			knowledge = party.knowledge or 0, resourceScore = party.resourceScore or 0 }
+			resourceScore = party.resourceScore or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -827,7 +830,7 @@ script PlayerRunStateComponent extends Component
 		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" then
 			return { "EVENT_CHOICE" }
 		end
-		local options = { "SCOUT_NODE", "WAIT" }
+		local options = { "WAIT" }
 		for _, nodeId in ipairs(_ManualExplorationLogic:GetRunNeighbors(manual, party.nodeId)) do
 			table.insert(options, "MOVE:" .. nodeId)
 		end

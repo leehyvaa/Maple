@@ -36,7 +36,7 @@ script SettlementLogic extends Logic
 			end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
 		local retainedBp = party ~= nil and (party.retainedRewardBp or reward.retainedBp) or reward.retainedBp
-		local explorationScore = party ~= nil and ((party.resourceScore or 0) + (party.knowledge or 0)) or 0
+		local explorationScore = party ~= nil and (party.resourceScore or 0) or 0
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local quantity = math.floor((reward.quantityBase + (run.seed % reward.quantityModulo)) * retainedBp / basisPoints)
 		local items = {}
@@ -100,7 +100,7 @@ script SettlementLogic extends Logic
 				recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
 		end
 		result.expedition_token = math.floor(math.max(0,
-			recovered.expedition_token or party.knowledge or 0) * retainedBp / basisPoints)
+			recovered.expedition_token or 0) * retainedBp / basisPoints)
 		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
 			and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
 		local contributionBp = party.bossContributionBp or 0

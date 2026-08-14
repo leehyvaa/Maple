@@ -263,7 +263,7 @@ script PlayerRunStateSupportLogic extends Logic
 		data.run.settlementOutcome = successfulExit and "SUCCESS" or (settledParty.injuryCause or "FAILED")
 		data.run.injuryCause = settledParty.injuryCause or "NONE"
 		data.run.winner = successfulExit and "PARTY" or "MONSTER"
-		local grossReward = math.max(0, (settledParty.knowledge or 0) + (settledParty.resourceScore or 0))
+		local grossReward = math.max(0, settledParty.resourceScore or 0)
 		data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or bpFull) / bpFull)
 		-- requireTerminal=true: finalized settlement must never emit exit=IN_PROGRESS.
 		data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL", true)
@@ -778,7 +778,7 @@ script PlayerRunStateSupportLogic extends Logic
 			planned = { ok = true, code = "OK", plan = retry.plan or planned.plan, reused = retry.duplicate == true, summary = retry.summary }
 		end
 		if not planned.ok then return planned end
-		local rewardAfter = { recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(), supply = rewardBefore.supply, knowledge = rewardBefore.knowledge, resourceScore = rewardBefore.resourceScore }
+		local rewardAfter = { recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(), supply = rewardBefore.supply, resourceScore = rewardBefore.resourceScore }
 		local transferSign = playerWon and 1 or -1
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
 			rewardAfter.recoveredResources[resourceId] = rewardBefore.recoveredResources[resourceId] + transferSign * planned.plan.resources[resourceId]
@@ -791,8 +791,6 @@ script PlayerRunStateSupportLogic extends Logic
 		if not transferred.ok then return transferred end
 		if playerWon then
 			rivalParty.state = "DEFEATED"
-			playerParty.knowledge = math.min(percentCap, playerParty.knowledge
-				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN"))
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
 		else

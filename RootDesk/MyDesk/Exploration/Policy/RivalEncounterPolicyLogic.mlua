@@ -212,48 +212,36 @@ script RivalEncounterPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean TraceIntelHasDirection(string tier)
 		-- Directional trace tiers are the only ones that identify where a marked rival went.
-		return tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
+		return tier == "FOUND_TRACE_DIRECTION" or tier == "FOUND_TRACE_DETAILED"
+			or tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean CanSenseAdjacentRival(table run, table party, table other)
-		-- Adjacent rivals are known only at the same directional sense tier used for rival markers.
+	method boolean CanSenseAdjacentRival(table party, table other)
+		-- Proximity sensing succeeds when viewer sense difference is >= -5 against the target.
 		if party == nil or other == nil or other.state ~= "ACTIVE" then
 			return false
 		end
-		if party.nodeId == nil or party.nodeId == "" or other.nodeId == nil or other.nodeId == ""
-			or party.nodeId == other.nodeId then
-			return false
-		end
-		local adjacent = false
-		for _, neighborId in ipairs(run ~= nil and run.graph ~= nil and run.graph.adjacency ~= nil
-			and (run.graph.adjacency[party.nodeId] or {}) or {}) do
-			if neighborId == other.nodeId then
-				adjacent = true
-				break
-			end
-		end
-		if not adjacent then
-			return false
-		end
-		local tier = _ExplorationRuleCatalogLogic:GetTraceTierForDifference(
-			_ExplorationRunQueryLogic:GetBestSense(party) - _ExplorationRunQueryLogic:GetBestSense(other))
-		return self:TraceIntelHasDirection(tier)
+		local viewerSense = _ExplorationRunQueryLogic:GetBestSense(party)
+		local targetSense = _ExplorationRunQueryLogic:GetBestSense(other)
+		return (viewerSense - targetSense) >= -5
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetKnownRivalNodeId(table run, table party, table other)
-		-- Returns the node this party currently knows for a rival, or empty when meeting or uninformed.
-		if self:IsMeetingParty(party, other) then
+		-- Returns the node this party currently knows for a rival from authoritative viewer intel.
+		if party == nil or other == nil or party.partyId == other.partyId then
 			return ""
 		end
-		local intel = party ~= nil and party.lastTraceIntel or nil
-		if intel ~= nil and other ~= nil and intel.partyId == other.partyId
-			and self:TraceIntelHasDirection(intel.tier or "") then
-			return intel.toNodeId or ""
-		end
-		if self:CanSenseAdjacentRival(run, party, other) then
-			return other.nodeId or ""
+		local intel = party.rivalIntelByPartyId ~= nil and party.rivalIntelByPartyId[other.partyId] or nil
+		if intel ~= nil then
+			if intel.proximity ~= nil and (intel.proximity.nodeId or "") ~= "" then
+				return intel.proximity.nodeId
+			end
+			if intel.trace ~= nil and (intel.trace.toNodeId or "") ~= ""
+				and self:TraceIntelHasDirection(intel.trace.tier or "") then
+				return intel.trace.toNodeId
+			end
 		end
 		return ""
 	end

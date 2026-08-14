@@ -310,6 +310,13 @@ script ChampionsSeasonDomainLogic extends Logic
 			state.state = "COMPLETE"
 			state.completedStages.FINALS = true
 		end
+		if state.state == "RESULTS_READY" or state.state == "COMPLETE" then
+			if state.completedStages.SETTLED ~= true then
+				_ChampionsMatchDomainLogic:ReconcileLeagueSettlement(season, league)
+				state.completedStages.SETTLED = true
+				before = "PENDING_SETTLEMENT"
+			end
+		end
 		if makerMode == true and state.state == "REGISTRATION" and (state.entrantCount or 0) > 0 then
 			state.state = "PRELIMINARY"
 			log("DE-CHAMPIONS MAKER_PRELIM_UNLOCK league=" .. league

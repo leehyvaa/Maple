@@ -131,7 +131,7 @@ script EndgameApplicationSupportLogic extends Logic
 	method integer SupportEquipmentMaxLevel(table combatant)
 		local maximum = 0
 		local bonuses = combatant ~= nil and combatant.equipmentBonuses or nil
-		for _, entry in ipairs(bonuses ~= nil and (bonuses.scoutEntries or {}) or {}) do
+		for _, entry in ipairs(bonuses ~= nil and (bonuses.equipmentEntries or bonuses.scoutEntries or {}) or {}) do
 			local level = math.floor(tonumber(entry.level or nil) or 0)
 			if level > maximum then
 				maximum = level
@@ -329,6 +329,11 @@ script EndgameApplicationSupportLogic extends Logic
 		end
 		local best = season.rankings ~= nil and season.rankings[registration.league] ~= nil
 			and season.rankings[registration.league][registration.registrationId] or nil
+		if best == nil or best.rewardTier == nil or best.rewardTier == "PENDING" then
+			_ChampionsMatchDomainLogic:ReconcileLeagueSettlement(season, registration.league)
+			best = season.rankings ~= nil and season.rankings[registration.league] ~= nil
+				and season.rankings[registration.league][registration.registrationId] or nil
+		end
 		if best == nil or best.rewardTier == nil or best.rewardTier == "PENDING" then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
 		end

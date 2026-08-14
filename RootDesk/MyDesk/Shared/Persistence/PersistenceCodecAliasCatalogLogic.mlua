@@ -3,9 +3,11 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	property string CharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
 
-	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
+	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
 
-	-- Alias rows now describe only the current text-key codecs.
+	property string LegacyActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
+
+	-- Alias rows describe current text-key codecs and frozen legacy decodable codecs.
 
 	property boolean CatalogReady = false
 
@@ -19,9 +21,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	property table FingerprintsByCodec = nil
 
 	-- Single-pass codec lookup maps. The codec used to run one full-string gsub per alias
-	-- (103 for Characters, 197 for ActiveRun), making encode cost O(payload x alias). These two
-	-- maps let it do one left-to-right pass instead, so they are built once at load time rather
-	-- than reconstructed per save.
+	-- (103 for Characters, 197 for ActiveRun v2, 213 for ActiveRun v3), making encode cost O(payload x alias).
 	property table AliasKeyByPropertyByCodec = nil
 
 	property table PropertyByAliasKeyByCodec = nil
@@ -33,8 +33,10 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 			log("DE-DATA PERSISTENCE_CODEC_ALIASES_READY characters="
 				.. tostring(#self.OrderedByCodec[self.CharactersCodecId])
 				.. " activeRun=" .. tostring(#self.OrderedByCodec[self.ActiveRunCodecId])
+				.. " legacyActiveRun=" .. tostring(#self.OrderedByCodec[self.LegacyActiveRunCodecId])
 				.. " fingerprints=" .. tostring(self.FingerprintsByCodec[self.CharactersCodecId])
 				.. "," .. tostring(self.FingerprintsByCodec[self.ActiveRunCodecId])
+				.. "," .. tostring(self.FingerprintsByCodec[self.LegacyActiveRunCodecId])
 				.. " source=PersistenceCodecAliasData")
 		else
 			log_error("DE-DATA PERSISTENCE_CODEC_ALIASES_INVALID code=" .. tostring(self.LastErrorCode))
@@ -89,22 +91,34 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		end
 		local allowed = {
 			[self.CharactersCodecId] = true,
-			[self.ActiveRunCodecId] = true
+			[self.ActiveRunCodecId] = true,
+			[self.LegacyActiveRunCodecId] = true
 		}
 		local ordered = {
 			[self.CharactersCodecId] = {},
-			[self.ActiveRunCodecId] = {}
+			[self.ActiveRunCodecId] = {},
+			[self.LegacyActiveRunCodecId] = {}
 		}
 		local seenPropertyByCodec = {
 			[self.CharactersCodecId] = {},
-			[self.ActiveRunCodecId] = {}
+			[self.ActiveRunCodecId] = {},
+			[self.LegacyActiveRunCodecId] = {}
 		}
 		local seenOrderByCodec = {
 			[self.CharactersCodecId] = {},
-			[self.ActiveRunCodecId] = {}
+			[self.ActiveRunCodecId] = {},
+			[self.LegacyActiveRunCodecId] = {}
 		}
-		local rowCounts = { [self.CharactersCodecId] = 0, [self.ActiveRunCodecId] = 0 }
-		local maximumOrders = { [self.CharactersCodecId] = 0, [self.ActiveRunCodecId] = 0 }
+		local rowCounts = {
+			[self.CharactersCodecId] = 0,
+			[self.ActiveRunCodecId] = 0,
+			[self.LegacyActiveRunCodecId] = 0
+		}
+		local maximumOrders = {
+			[self.CharactersCodecId] = 0,
+			[self.ActiveRunCodecId] = 0,
+			[self.LegacyActiveRunCodecId] = 0
+		}
 		for row = 1, data:GetRowCount() do
 			local codecId = data:GetCell(row, "codecId") or ""
 			local aliasOrder = tonumber(data:GetCell(row, "aliasOrder"))
@@ -158,6 +172,18 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsCurrentCodec(string codecId)
 		-- Returns whether the current state satisfies the current codec condition.
+		return codecId == self.CharactersCodecId or codecId == self.ActiveRunCodecId
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDecodable(string codecId)
+		-- Returns true for all supported decodable codecs including frozen legacy versions.
+		return codecId ~= nil and self.OrderedByCodec ~= nil and self.OrderedByCodec[codecId] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsWritable(string codecId)
+		-- Returns true only for current writable codecs.
 		return codecId == self.CharactersCodecId or codecId == self.ActiveRunCodecId
 	end
 

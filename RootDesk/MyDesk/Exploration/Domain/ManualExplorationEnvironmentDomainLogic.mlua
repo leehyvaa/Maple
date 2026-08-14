@@ -221,14 +221,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void UpdateEnvironment(table runIn)
 		local run = runIn
-		-- Updates detection, warning, and collapse from authoritative gauges.
+		-- Updates warning and collapse from authoritative environment state.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
-		local detectionKnowledgeDivisor = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DETECTION_KNOWLEDGE_DIVISOR")
-		for _, partyId in ipairs(run.partyOrder) do
-			local party = run.parties[partyId]
-			party.detection = math.max(0, math.min(percentCap, party.trace
-				- math.floor(party.knowledge / detectionKnowledgeDivisor)))
-		end
+		_ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
 		local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureClosurePacingSchema(run)
 		local warningTurns = run.environment.closureWarningTurns

@@ -554,7 +554,7 @@ script AutoExplorationDecisionLogic extends Logic
 		if config == nil then
 			return scoreFloor
 		end
-		local score = (blackboard.knowledge or 0) - (blackboard.trace or 0)
+		local score = -(blackboard.trace or 0)
 		if node.nodeType == config.target or config.target == "BOSS" and node.nodeType == "BOSS_GATE" then
 			score += config.nodeScore
 		end
@@ -798,7 +798,7 @@ script AutoExplorationDecisionLogic extends Logic
 					lastRebuildReason = "", observedReadyTickByNode = { schemaVersion = 1 } },
 				partyHunt = { mode = "EXPLORE", targetToken = "", lastKnownNodeId = "",
 					lastObservedTick = 0, recheckAfterTick = 0, lastLegalIntel = nil },
-				lastScoutTick = 0, lastCommand = "", lastReason = "", btVisits = 0 }
+				lastCommand = "", lastReason = "", btVisits = 0 }
 		end
 		if party.autoStrategyState.circuit == nil then
 			party.autoStrategyState.circuit = { kind = "", nodeIds = {}, cursor = 0, builtAtTick = 0,
@@ -906,10 +906,6 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local mainDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
-			choice = self:BtVisit(party, maxVisits) and self:BtScoutIntel(run, party, plan) or nil
-		end
-		local scoutDoneAt = _UtilLogic.ElapsedSeconds
-		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtExploreFrontier(run, party, plan) or nil
 		end
 		local frontierDoneAt = _UtilLogic.ElapsedSeconds
@@ -929,8 +925,7 @@ script AutoExplorationDecisionLogic extends Logic
 			.. " overlays=" .. tostring(overlaysDoneAt - forcedDoneAt)
 			.. " incidental=" .. tostring(incidentalDoneAt - overlaysDoneAt)
 			.. " main=" .. tostring(mainDoneAt - incidentalDoneAt)
-			.. " scout=" .. tostring(scoutDoneAt - mainDoneAt)
-			.. " frontier=" .. tostring(frontierDoneAt - scoutDoneAt)
+			.. " frontier=" .. tostring(frontierDoneAt - mainDoneAt)
 			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - tickStartedAt))
 		return self:FinishBtTick(run, party, plan, choice)
 	end
@@ -1579,8 +1574,7 @@ script AutoExplorationDecisionLogic extends Logic
 			return self:BtMoveToward(run, party, hunt.lastKnownNodeId, "PARTY_HUNT_REAPPROACH")
 		end
 		hunt.mode = "EXPLORE"
-		return { status = "RUNNING", command = "SCOUT_NODE", argument = "", nodeId = "",
-			reason = "PARTY_HUNT_SCOUT" }
+		return self:BtExploreFrontier(run, party, plan)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1602,32 +1596,6 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 		end
 		return self:BtMoveToward(run, party, bossNodeId, "PARTY_HUNT_BOSS_CAMP_APPROACH")
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BtScoutIntel(table run, table party, table plan)
-		-- SCOUT_NODE refreshes traces; it never reveals unvisited node types.
-		local lastScout = party.autoStrategyState.lastScoutTick or 0
-		if (run.elapsedTicks or 0) - lastScout < 4 then
-			return nil
-		end
-		local needsScout = party.lastTraceIntel == nil
-		if needsScout ~= true then
-			for _, otherId in ipairs(run.partyOrder or {}) do
-				local other = run.parties[otherId]
-				if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE"
-					and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other) == "" then
-					needsScout = true
-					break
-				end
-			end
-		end
-		if needsScout ~= true then
-			return nil
-		end
-		party.autoStrategyState.lastScoutTick = run.elapsedTicks or 0
-		return { status = "RUNNING", command = "SCOUT_NODE", argument = "", nodeId = "",
-			reason = "SCOUT_INTEL" }
 	end
 
 	@ExecSpace("ServerOnly")

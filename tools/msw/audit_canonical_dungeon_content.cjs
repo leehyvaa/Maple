@@ -69,9 +69,9 @@ const expectedCounts = {
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
   DungeonMonsterPoolData: 128,
-  EventData: 18,
-  EventChoiceData: 22,
-  EventPoolData: 50,
+  EventData: 19,
+  EventChoiceData: 23,
+  EventPoolData: 55,
   TrapData: 4,
   TrapPoolData: 20,
   DungeonNodeData: 21,
@@ -198,7 +198,7 @@ for (const row of data.EventPoolData) {
 }
 for (const theme of validThemes) {
   const coverage = eventPoolCoverage.get(theme) || {};
-  check(coverage.COMMON === 8 && coverage.THEME === 2, `${theme} event pool must be 8 common + 2 theme`);
+  check(coverage.COMMON === 9 && coverage.THEME === 2, `${theme} event pool must be 9 common + 2 theme`);
   check(coverage.commonWeight === 60 && coverage.themeWeight === 40, `${theme} event pool weights must be 60:40`);
 }
 
@@ -243,7 +243,7 @@ const encounters = data.DungeonEncounterData;
 const encounterIds = unique(encounters, "encounterId", "encounter");
 const encounterById = new Map(encounters.map((row) => [row.encounterId, row]));
 for (const encounter of encounters) {
-  for (const field of ["supplyDelta", "knowledgeDelta", "traceDelta"]) strictNumber(encounter[field], `${encounter.encounterId}.${field}`, { integer: true });
+  for (const field of ["supplyDelta", "traceDelta"]) strictNumber(encounter[field], `${encounter.encounterId}.${field}`, { integer: true });
   strictBoolean(encounter.requiresChoice, `${encounter.encounterId}.requiresChoice`);
 }
 const handlerByNodeType = { MONSTER: ["MONSTER", "NORMAL"], ELITE: ["MONSTER", "ELITE"], BOSS: ["BOSS", "BOSS"], FARMING: ["FARMING"], EVENT: ["EVENT"], PORT: ["PORT"] };

@@ -15,7 +15,7 @@ script ManualRewardSummaryDomainLogic extends Logic
 
 	method table GetOrderedAuxiliaryKinds()
 		-- Returns non-resource rows after every item row in deterministic presentation order.
-		return { "KNOWLEDGE", "SUPPLY" }
+		return { "SUPPLY" }
 	end
 
 	method boolean IsSourceKindAllowed(string sourceKind)
@@ -444,7 +444,6 @@ script ManualRewardSummaryDomainLogic extends Logic
 			capturedResources[resourceId] = math.max(0, math.floor(recovered[resourceId] or 0))
 		end
 		return { recoveredResources = capturedResources,
-			knowledge = math.max(0, math.floor(source.knowledge or 0)),
 			supply = math.max(0, math.floor(source.supply or 0)) }
 	end
 
@@ -461,7 +460,6 @@ script ManualRewardSummaryDomainLogic extends Logic
 			table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId,
 				quantity = math.max(0, after.recoveredResources[resourceId] - before.recoveredResources[resourceId]) })
 		end
-		table.insert(rows, { kind = "KNOWLEDGE", quantity = math.max(0, after.knowledge - before.knowledge) })
 		table.insert(rows, { kind = "SUPPLY", quantity = math.max(0, after.supply - before.supply) })
 		local normalized = self:NormalizeRows(rows)
 		if not normalized.ok then return normalized end

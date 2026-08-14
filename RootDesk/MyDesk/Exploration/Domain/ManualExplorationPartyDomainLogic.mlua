@@ -52,42 +52,273 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ScoutNearby(table run, table partyIn)
-		local party = partyIn
-		-- Implements the ScoutNearby responsibility behind the manual exploration facade.
-		local radius = self:GetPartyVisionRadius(run, party)
-		party.visionRadius = radius
-		-- Manual exploration never identifies an unvisited node type, regardless of vision radius.
-		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
+	method void EnsureRivalIntelSchema(table party)
+		if party == nil then return end
+		if party.rivalIntelByPartyId == nil or type(party.rivalIntelByPartyId) ~= "table" then
+			party.rivalIntelByPartyId = { schemaVersion = 1 }
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendIntelEvent(table run, string eventType, table eventDetails)
+		if run == nil then return end
+		if run.intelEvents == nil or type(run.intelEvents) ~= "table" then
+			run.intelEvents = { schemaVersion = 1, nextSequence = 1, rows = {} }
+		end
+		if run.intelEvents.rows == nil then
+			run.intelEvents.rows = {}
+		end
+		local maxRows = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_INTEL_EVENT_MAX_ROWS")
+		if maxRows == nil or maxRows < 1 then
+			maxRows = 256
+		end
+		local seq = run.intelEvents.nextSequence or 1
+		run.intelEvents.nextSequence = seq + 1
+		local details = eventDetails or {}
+		local row = {
+			sequence = seq,
+			eventType = eventType or "",
+			observedTurn = run.turn or 0,
+			observedTick = run.elapsedTicks or 0,
+			targetPartyId = details.targetPartyId or "",
+			eventDetails = details
+		}
+		table.insert(run.intelEvents.rows, row)
+		while #run.intelEvents.rows > maxRows do
+			table.remove(run.intelEvents.rows, 1)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveArrivalTraceIntel(table run, table moverParty, string targetNodeId, string previousNodeId)
+		if run == nil or moverParty == nil or targetNodeId == nil or targetNodeId == "" then return end
+		self:EnsureRivalIntelSchema(moverParty)
+		local radius = self:GetPartyVisionRadius(run, moverParty)
+		moverParty.visionRadius = radius
+		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, targetNodeId)
 		if currentNode ~= nil then
-			party.discoveredNodeTypes[party.nodeId] = currentNode.nodeType or "UNKNOWN"
+			if moverParty.discoveredNodeTypes == nil then
+				moverParty.discoveredNodeTypes = { schemaVersion = 1 }
+			end
+			moverParty.discoveredNodeTypes[targetNodeId] = currentNode.nodeType or "UNKNOWN"
 			if currentNode.nodeType == "PORT" then
-				party.knownPortNodes[party.nodeId] = true
+				if moverParty.knownPortNodes == nil then
+					moverParty.knownPortNodes = { schemaVersion = 1 }
+				end
+				moverParty.knownPortNodes[targetNodeId] = true
 			end
 		end
-		party.lastTraceIntel = nil
-		local traces = run.traces ~= nil and run.traces[party.nodeId] or nil
+
+		moverParty.lastTraceIntel = nil
+		local traces = run.traces ~= nil and run.traces[targetNodeId] or nil
+		if traces == nil then return end
+
 		local tracePersonalityRollTurnWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_PERSONALITY_ROLL_TURN_WEIGHT")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local traceIntelUpgradeSteps = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_INTEL_UPGRADE_STEPS")
-		if traces ~= nil then
-			for _, trace in ipairs(traces) do
-				if trace.partyId ~= party.partyId and (trace.expiresTurn or 0) > run.turn then
-					local tier = _DungeonExplorationRulesLogic:GetTraceIntelTierForParty(party.snapshots or {},
-						_ExplorationRunQueryLogic:GetBestSense(party), trace.hiderSense or 0)
-					local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
-						party.snapshots or {}).traceCheckBonusBp or 0
-					local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn
-						* tracePersonalityRollTurnWeight,
-						"CAUTIOUS_TRACE:" .. tostring(party.partyId) .. ":" .. tostring(trace.partyId))
-						% bpFull
-					local personalityBoosted = roll < personalityBonusBp
-					if personalityBoosted then
-						tier = _DungeonExplorationRulesLogic:UpgradeTraceIntelTier(tier, traceIntelUpgradeSteps)
+
+		for _, trace in ipairs(traces) do
+			if trace.partyId ~= moverParty.partyId and (trace.expiresTurn or 0) > (run.turn or 0) then
+				local tier = _DungeonExplorationRulesLogic:GetTraceIntelTierForParty(moverParty.snapshots or {},
+					_ExplorationRunQueryLogic:GetBestSense(moverParty), trace.hiderSense or 0)
+				local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
+					moverParty.snapshots or {}).traceCheckBonusBp or 0
+				local roll = _DungeonExplorationRulesLogic:HashDeterministic((run.seed or 0) + (run.turn or 0)
+					* tracePersonalityRollTurnWeight,
+					"CAUTIOUS_TRACE:" .. tostring(moverParty.partyId) .. ":" .. tostring(trace.partyId))
+					% bpFull
+				local personalityBoosted = roll < personalityBonusBp
+				if personalityBoosted then
+					tier = _DungeonExplorationRulesLogic:UpgradeTraceIntelTier(tier, traceIntelUpgradeSteps)
+				end
+
+				if tier ~= "NOT_FOUND" then
+					local targetPartyId = trace.partyId
+					local existingIntel = moverParty.rivalIntelByPartyId[targetPartyId]
+					if existingIntel == nil then
+						existingIntel = { schemaVersion = 1 }
+						moverParty.rivalIntelByPartyId[targetPartyId] = existingIntel
 					end
-					party.lastTraceIntel = { partyId = trace.partyId, tier = tier, fromNodeId = trace.fromNodeId,
-						toNodeId = trace.toNodeId, age = run.turn - (trace.createdTurn or run.turn),
-						personalityBonusBp = personalityBonusBp, personalityBoosted = personalityBoosted }
+
+					local existingTrace = existingIntel.trace
+					local isNew = existingTrace == nil
+					local isUpgrade = false
+					if not isNew then
+						local oldRank = _DungeonExplorationRulesLogic:GetTraceTierOrder(existingTrace.tier)
+						local newRank = _DungeonExplorationRulesLogic:GetTraceTierOrder(tier)
+						if newRank > oldRank then
+							isUpgrade = true
+						end
+					end
+
+					local hasDirection = (tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY")
+					local exposedFrom = hasDirection and (trace.fromNodeId or "") or ""
+					local exposedTo = hasDirection and (trace.toNodeId or "") or ""
+					existingIntel.trace = {
+						schemaVersion = 1,
+						tier = tier,
+						nodeId = targetNodeId,
+						fromNodeId = exposedFrom,
+						toNodeId = exposedTo,
+						traceCreatedTurn = trace.createdTurn or (run.turn or 0),
+						expiresTurn = trace.expiresTurn or (run.turn or 0),
+						observedTurn = run.turn or 0,
+						observedTick = run.elapsedTicks or 0
+					}
+
+					moverParty.lastTraceIntel = {
+						partyId = trace.partyId,
+						tier = tier,
+						fromNodeId = exposedFrom,
+						toNodeId = exposedTo,
+						age = (run.turn or 0) - (trace.createdTurn or (run.turn or 0)),
+						personalityBonusBp = personalityBonusBp,
+						personalityBoosted = personalityBoosted
+					}
+
+					if isNew then
+						self:AppendIntelEvent(run, "TRACE_INTEL_NEW", {
+							viewerPartyId = moverParty.partyId,
+							targetPartyId = targetPartyId,
+							nodeId = targetNodeId,
+							tier = tier,
+							fromNodeId = exposedFrom,
+							toNodeId = exposedTo
+						})
+					elseif isUpgrade then
+						self:AppendIntelEvent(run, "TRACE_INTEL_UPGRADE", {
+							viewerPartyId = moverParty.partyId,
+							targetPartyId = targetPartyId,
+							nodeId = targetNodeId,
+							tier = tier,
+							fromNodeId = exposedFrom,
+							toNodeId = exposedTo
+						})
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RefreshProximityIntelAfterRelocation(table run, table relocatedParty)
+		if run == nil or run.parties == nil or run.partyOrder == nil then return end
+		local graph = run.graph
+		if graph == nil then return end
+
+		for _, viewerId in ipairs(run.partyOrder) do
+			local viewer = run.parties[viewerId]
+			if viewer ~= nil and viewer.state == "ACTIVE" then
+				self:EnsureRivalIntelSchema(viewer)
+				for _, targetId in ipairs(run.partyOrder) do
+					if viewerId ~= targetId then
+						local target = run.parties[targetId]
+						if target ~= nil and target.state == "ACTIVE" then
+							local distance = nil
+							if viewer.nodeId == target.nodeId then
+								distance = 0
+							elseif viewer.nodeId ~= nil and target.nodeId ~= nil and viewer.nodeId ~= "" and target.nodeId ~= "" then
+								local adjacency = graph.adjacency or {}
+								distance = _DungeonCatalogLogic:ShortestDistance(adjacency, viewer.nodeId, target.nodeId)
+							end
+							local existingIntel = viewer.rivalIntelByPartyId[targetId]
+							if existingIntel == nil then
+								existingIntel = { schemaVersion = 1 }
+								viewer.rivalIntelByPartyId[targetId] = existingIntel
+							end
+
+							if distance ~= nil and distance <= 1 then
+								local canSense = _RivalEncounterPolicyLogic:CanSenseAdjacentRival(viewer, target)
+								if canSense then
+									local existingProximity = existingIntel.proximity
+									local isGained = existingProximity == nil
+									local isUpdated = existingProximity ~= nil and existingProximity.nodeId ~= target.nodeId
+
+									existingIntel.proximity = {
+										schemaVersion = 1,
+										tier = "PROXIMITY_SENSED",
+										nodeId = target.nodeId,
+										observedTurn = run.turn or 0,
+										observedTick = run.elapsedTicks or 0
+									}
+
+									if isGained then
+										self:AppendIntelEvent(run, "RIVAL_POSITION_GAINED", {
+											viewerPartyId = viewerId,
+											targetPartyId = targetId,
+											nodeId = target.nodeId
+										})
+									elseif isUpdated then
+										self:AppendIntelEvent(run, "RIVAL_POSITION_UPDATED", {
+											viewerPartyId = viewerId,
+											targetPartyId = targetId,
+											nodeId = target.nodeId
+										})
+									end
+								else
+									if existingIntel.proximity ~= nil then
+										existingIntel.proximity = nil
+										self:AppendIntelEvent(run, "RIVAL_POSITION_LOST", {
+											viewerPartyId = viewerId,
+											targetPartyId = targetId
+										})
+									end
+								end
+							else
+								if existingIntel.proximity ~= nil then
+									existingIntel.proximity = nil
+									self:AppendIntelEvent(run, "RIVAL_POSITION_LOST", {
+										viewerPartyId = viewerId,
+										targetPartyId = targetId
+									})
+								end
+							end
+						else
+							if existingIntel ~= nil and existingIntel.proximity ~= nil then
+								existingIntel.proximity = nil
+								self:AppendIntelEvent(run, "RIVAL_POSITION_LOST", {
+									viewerPartyId = viewerId,
+									targetPartyId = targetId
+								})
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterPartyRelocated(table run, table moverParty, string targetNodeId, string previousNodeId, boolean recordTrace)
+		if run == nil or moverParty == nil or targetNodeId == nil or targetNodeId == "" then return end
+		moverParty.nodeId = targetNodeId
+		if moverParty.visited == nil then
+			moverParty.visited = { schemaVersion = 1 }
+		end
+		moverParty.visited[targetNodeId] = true
+		if recordTrace and previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
+			self:RecordPartyTrace(run, moverParty, targetNodeId, previousNodeId)
+		end
+		self:ResolveArrivalTraceIntel(run, moverParty, targetNodeId, previousNodeId)
+		self:RefreshProximityIntelAfterRelocation(run, moverParty)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExpireRivalIntel(table run)
+		if run == nil or run.parties == nil or run.partyOrder == nil then return end
+		local currentTurn = run.turn or 0
+		for _, partyId in ipairs(run.partyOrder) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.rivalIntelByPartyId ~= nil then
+				for targetId, intel in pairs(party.rivalIntelByPartyId) do
+					if targetId ~= "schemaVersion" and type(intel) == "table" then
+						if intel.trace ~= nil then
+							local expiresTurn = intel.trace.expiresTurn or 0
+							if expiresTurn <= currentTurn then
+								intel.trace = nil
+							end
+						end
+					end
 				end
 			end
 		end

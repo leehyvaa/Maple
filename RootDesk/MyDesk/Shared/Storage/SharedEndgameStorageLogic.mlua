@@ -524,7 +524,17 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		local encoded = _HttpService:JSONEncode(safeValue)
 		local payloadBytes = #encoded
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
+		if maxBytes < 1 then
+			maxBytes = 32768
+		end
 		log("DE-CHAMPIONS REPLAY_STORE_BYTES key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes))
+		if payloadBytes > maxBytes then
+			log_error("DE-CHAMPIONS REPLAY_PAYLOAD_TOO_LARGE key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes)
+				.. " max=" .. tostring(maxBytes))
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_PAYLOAD_TOO_LARGE", durable = self:IsDurableRelease(),
+				payloadBytes = payloadBytes }
+		end
 		local key = self:ChampionshipReplayStorageKey(cacheKey)
 		if not self:IsDurableRelease() then
 			self.MakerChampionshipReplays[key] = self:CloneJsonTable(safeValue)
