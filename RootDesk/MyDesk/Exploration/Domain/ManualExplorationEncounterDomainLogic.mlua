@@ -13,6 +13,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local senseDifference = _ExplorationRunQueryLogic:GetBestSense(party) - _ExplorationRunQueryLogic:GetBestSense(other)
 		local powerRatio = math.floor(otherPower * percentFull / math.max(1, playerPower))
 		local intelTier = "NOT_FOUND"
+		local powerBandKey = "UNKNOWN"
 		local powerBand = _SystemTextCatalogLogic:Get("encounter.power.unknown")
 		local exactPowerVisible = false
 		local scoutEntries = nil
@@ -22,22 +23,29 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN") then
 			intelTier = "BROAD_POWER"
 			if powerRatio <= weakMax then
+				powerBandKey = "WEAK"
 				powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak_looks")
 			elseif powerRatio <= similarMax then
+				powerBandKey = "SIMILAR"
 				powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar_looks")
 			else
+				powerBandKey = "STRONG"
 				powerBand = _SystemTextCatalogLogic:Get("encounter.power.strong_looks")
 			end
 		end
 		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_DETAILED_MIN") then
 			intelTier = "DETAILED_POWER"
 			if powerRatio <= weakMax then
+				powerBandKey = "WEAK"
 				powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak")
 			elseif powerRatio <= similarMax then
+				powerBandKey = "SIMILAR"
 				powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar")
 			elseif powerRatio <= advantageMax then
+				powerBandKey = "ADVANTAGE"
 				powerBand = _SystemTextCatalogLogic:Get("encounter.power.advantage")
 			else
+				powerBandKey = "DANGEROUS"
 				powerBand = _SystemTextCatalogLogic:Get("encounter.power.dangerous")
 			end
 		end
@@ -71,7 +79,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			end
 		end
 		return { intelTier = intelTier, senseDifference = senseDifference, powerRatio = powerRatio,
-			otherPower = otherPower, otherPowerBand = powerBand, exactPowerVisible = exactPowerVisible,
+			otherPower = otherPower, otherPowerBand = powerBand, powerBandKey = powerBandKey,
+			exactPowerVisible = exactPowerVisible,
 			equipmentSummaryVisible = exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0,
 				scoutEntries = scoutEntries }
 	end

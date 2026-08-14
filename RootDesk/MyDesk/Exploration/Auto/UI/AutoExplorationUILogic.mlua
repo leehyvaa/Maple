@@ -157,6 +157,7 @@ script AutoExplorationUILogic extends Logic
 		self.Handlers = {}
 		_StrategyPlanSelectionLogic:EnsureSelection(self)
 		_StrategyPlanSelectionLogic:SelectStrategy(self, "BOSS")
+		self:ApplyStrategyButtonCaptions()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.monsterHunt = self.MonsterHuntButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
@@ -416,13 +417,66 @@ script AutoExplorationUILogic extends Logic
 		end
 		self.ScreenRoot.Enable = true
 		self:ClearTimer()
+		self:ApplyStrategyButtonCaptions()
 		self:RefreshStrategySummary()
 		self:Refresh()
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetButtonText(ButtonComponent buttonIn, string value)
+		-- Writes localized copy onto the button's TextGUIRenderer child, not ButtonComponent.
+		local button = buttonIn
+		if not isvalid(button) or button.Entity == nil then
+			return
+		end
+		local renderer = button.Entity.TextGUIRendererComponent
+		if renderer ~= nil then
+			renderer.Text = value
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStrategyButtonCaptions()
+		-- Applies locale keys so button labels match the selected strategy meaning.
+		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		if isvalid(self.MonsterHuntButton) then
+			self:SetButtonText(self.MonsterHuntButton, _PresentationCopyCatalogLogic:Text("ui.auto.076"))
+		end
+		if isvalid(self.BalanceButton) then
+			self:SetButtonText(self.BalanceButton, _PresentationCopyCatalogLogic:Text("ui.auto.077"))
+		end
+		if isvalid(self.TreasureButton) then
+			self:SetButtonText(self.TreasureButton, _PresentationCopyCatalogLogic:Text("ui.auto.003"))
+		end
+		if isvalid(self.BossButton) then
+			self:SetButtonText(self.BossButton, _PresentationCopyCatalogLogic:Text("ui.auto.004"))
+		end
+		if isvalid(self.PartyHuntButton) then
+			self:SetButtonText(self.PartyHuntButton, _PresentationCopyCatalogLogic:Text("ui.auto.078"))
+		end
+		if isvalid(self.FarmToggleButton) then
+			self:SetButtonText(self.FarmToggleButton, selection.aggressiveFarming == true
+				and _PresentationCopyCatalogLogic:Text("ui.auto.079")
+				or _PresentationCopyCatalogLogic:Text("ui.auto.080"))
+		end
+		if isvalid(self.HuntTokenButton) then
+			self:SetButtonText(self.HuntTokenButton, _PresentationCopyCatalogLogic:Text("ui.auto.081")
+				.. _StrategyPlanSelectionLogic:FormatTokenList(selection.huntTokens))
+		end
+		if isvalid(self.AvoidTokenButton) then
+			self:SetButtonText(self.AvoidTokenButton, _PresentationCopyCatalogLogic:Text("ui.auto.082")
+				.. _StrategyPlanSelectionLogic:FormatTokenList(selection.avoidTokens))
+		end
+		if isvalid(self.CooperateTokenButton) then
+			self:SetButtonText(self.CooperateTokenButton, _PresentationCopyCatalogLogic:Text("ui.auto.083")
+				.. _StrategyPlanSelectionLogic:FormatTokenList(selection.cooperateTokens))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshStrategySummary()
 		-- Keeps the dispatch summary synchronized with the shared strategy draft.
+		self:ApplyStrategyButtonCaptions()
 		self.DirectiveText.Text = self.SelectedDungeonName
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.047")
 			.. _StrategyPlanSelectionLogic:FormatSummary(self)
@@ -796,6 +850,10 @@ script AutoExplorationUILogic extends Logic
 			return
 		end
 		self.Job = payload.job
+		if payload.rivalTokens ~= nil then
+			_StrategyPlanSelectionLogic:SetRivalTokens(self, payload.rivalTokens)
+			self:RefreshStrategySummary()
+		end
 		if operation == "StartAuto" and self.Job ~= nil then
 			-- Immediate auto: start already simulated; watch the map replay before settlement.
 			if self.Job.state == "SETTLEMENT" and self.Job.result ~= nil and self.Job.result.replay ~= nil then
@@ -844,6 +902,7 @@ script AutoExplorationUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
 				and self.ScreenRoot.Enable then
+			self:ApplyStrategyButtonCaptions()
 			self:Render()
 		end
 	end

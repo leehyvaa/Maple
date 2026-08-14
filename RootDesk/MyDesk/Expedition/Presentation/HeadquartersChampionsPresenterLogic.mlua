@@ -92,6 +92,7 @@ script HeadquartersChampionsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CaptureSeasonPayload(any facade, table result)
+		-- Captures roster candidates and public rival tokens for the shared strategy selector.
 		local facadeView = facade
 		if result ~= nil and result.availableCharacters ~= nil then
 			facadeView.ChampionsCandidates = result.availableCharacters
@@ -115,11 +116,13 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		local match = result ~= nil and result.season ~= nil and result.season.playerMatch or nil
 		if match ~= nil and match.rivalTokens ~= nil then
 			_StrategyPlanSelectionLogic:SetRivalTokens(facade, match.rivalTokens)
+			self:RefreshStrategySummary(facade)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectStrategy(any facade, string strategyId)
+		-- Updates the shared championship strategy draft and summary text.
 		local facadeView = facade
 		_StrategyPlanSelectionLogic:SelectStrategy(facade, strategyId)
 		local selection = _StrategyPlanSelectionLogic:EnsureSelection(facade)
@@ -128,14 +131,49 @@ script HeadquartersChampionsPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetButtonText(any buttonIn, string value)
+		-- Writes localized copy onto the button's TextGUIRenderer child, not ButtonComponent.
+		local button = buttonIn
+		if not isvalid(button) or button.Entity == nil then
+			return
+		end
+		local renderer = button.Entity.TextGUIRendererComponent
+		if renderer ~= nil then
+			renderer.Text = value
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStrategyButtonCaptions(any facade)
+		-- Applies locale keys so championship strategy controls match ordinary auto meaning.
+		local facadeView = facade
+		local selection = _StrategyPlanSelectionLogic:EnsureSelection(facade)
+		self:SetButtonText(facadeView.StrategyMonsterHuntButton, _PresentationCopyCatalogLogic:Text("ui.auto.076"))
+		self:SetButtonText(facadeView.StrategyBalanceButton, _PresentationCopyCatalogLogic:Text("ui.auto.077"))
+		self:SetButtonText(facadeView.StrategyTreasureButton, _PresentationCopyCatalogLogic:Text("ui.auto.003"))
+		self:SetButtonText(facadeView.StrategyBossButton, _PresentationCopyCatalogLogic:Text("ui.auto.004"))
+		self:SetButtonText(facadeView.StrategyPartyHuntButton, _PresentationCopyCatalogLogic:Text("ui.auto.078"))
+		self:SetButtonText(facadeView.StrategyFarmToggleButton, selection.aggressiveFarming == true
+			and _PresentationCopyCatalogLogic:Text("ui.auto.079")
+			or _PresentationCopyCatalogLogic:Text("ui.auto.080"))
+		self:SetButtonText(facadeView.StrategyHuntTokenButton, _PresentationCopyCatalogLogic:Text("ui.auto.081")
+			.. _StrategyPlanSelectionLogic:FormatTokenList(selection.huntTokens))
+		self:SetButtonText(facadeView.StrategyAvoidTokenButton, _PresentationCopyCatalogLogic:Text("ui.auto.082")
+			.. _StrategyPlanSelectionLogic:FormatTokenList(selection.avoidTokens))
+		self:SetButtonText(facadeView.StrategyCooperateTokenButton, _PresentationCopyCatalogLogic:Text("ui.auto.083")
+			.. _StrategyPlanSelectionLogic:FormatTokenList(selection.cooperateTokens))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshStrategySummary(any facade)
 		-- Mirrors auto-exploration summary text onto the champions body when available.
 		local facadeView = facade
+		self:ApplyStrategyButtonCaptions(facade)
 		if not isvalid(facadeView.ChampionsBody) then
 			return
 		end
 		local base = facadeView.ChampionsBody.Text or ""
-		local marker = "\n[전략] "
+		local marker = "\n" .. _PresentationCopyCatalogLogic:Text("ui.auto.085") .. " "
 		local cut = nil
 		local searchFrom = 1
 		while true do

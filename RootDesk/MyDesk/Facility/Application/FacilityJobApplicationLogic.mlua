@@ -183,9 +183,24 @@ script FacilityJobApplicationLogic extends Logic
 		if result.saveOk == false then
 			result.job = nil
 		end
-			local clientJob = result.job ~= nil
-				and pending:ProjectAutoJobForClient(result.job, { includeReplay = false }) or nil
-		local payload = clientJob ~= nil and _MasterDataValueLogic:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs }) or nil
+		local clientJob = result.job ~= nil
+			and pending:ProjectAutoJobForClient(result.job, { includeReplay = false })
+			or { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
+		local rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
+			_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"), 0)
+		local rivalTokens = { schemaVersion = 1 }
+		local seen = { schemaVersion = 1 }
+		for _, snap in ipairs(rivalQuery.ok and (rivalQuery.snapshots or {}) or {}) do
+			local token = snap ~= nil and (snap.publicOwnerId or "") or ""
+			if token ~= "" and token ~= publicOwnerId and seen[token] ~= true then
+				seen[token] = true
+				table.insert(rivalTokens, token)
+			end
+		end
+		local payload = _MasterDataValueLogic:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs,
+			rivalTokens = rivalTokens })
 		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
 		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 	end

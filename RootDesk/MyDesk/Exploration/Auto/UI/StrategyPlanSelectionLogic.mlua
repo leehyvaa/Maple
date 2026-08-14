@@ -3,14 +3,16 @@ script StrategyPlanSelectionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Marks the shared strategy draft logic ready for auto and championship UIs.
 		log("DE-UI STRATEGY_PLAN_SELECTION_READY")
 	end
 
 	@ExecSpace("ClientOnly")
 	method table CreateDefaultSelection()
 		-- Shared client draft used by ordinary auto and championship submit.
-		return { schemaVersion = 1, strategyId = "BOSS", huntToken = "", avoidToken = "",
-			cooperateToken = "", aggressiveFarming = false, rivalTokens = {} }
+		return { schemaVersion = 1, strategyId = "BOSS", huntTokens = { schemaVersion = 1 },
+			avoidTokens = { schemaVersion = 1 }, cooperateTokens = { schemaVersion = 1 },
+			aggressiveFarming = false, rivalTokens = { schemaVersion = 1 }, rivalCursor = 0 }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -27,23 +29,39 @@ script StrategyPlanSelectionLogic extends Logic
 		if facadeView.StrategySelection == nil then
 			facadeView.StrategySelection = self:CreateDefaultSelection()
 		end
-		if facadeView.StrategySelection.rivalTokens == nil then
-			facadeView.StrategySelection.rivalTokens = {}
+		local selection = facadeView.StrategySelection
+		if selection.rivalTokens == nil then
+			selection.rivalTokens = {}
 		end
-		return facadeView.StrategySelection
+		if selection.huntTokens == nil then
+			selection.huntTokens = {}
+		end
+		if selection.avoidTokens == nil then
+			selection.avoidTokens = {}
+		end
+		if selection.cooperateTokens == nil then
+			selection.cooperateTokens = {}
+		end
+		if selection.rivalCursor == nil then
+			selection.rivalCursor = 0
+		end
+		return selection
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetRivalTokens(any facade, table rivalTokens)
-		-- Replaces the cycle list used for hunt/avoid/cooperate target buttons.
+		-- Replaces the public rival-token cycle list used by hunt/avoid/cooperate toggles.
 		local selection = self:EnsureSelection(facade)
-		local tokens = {}
+		local tokens = { schemaVersion = 1 }
+		local seen = { schemaVersion = 1 }
 		for _, token in ipairs(rivalTokens or {}) do
-			if token ~= nil and token ~= "" then
+			if token ~= nil and token ~= "" and seen[token] ~= true then
+				seen[token] = true
 				table.insert(tokens, token)
 			end
 		end
 		selection.rivalTokens = tokens
+		selection.rivalCursor = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -64,43 +82,73 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string CycleTokenField(any facade, string fieldName)
-		-- Cycles through "" then each rival token for hunt/avoid/cooperate.
-		local selection = self:EnsureSelection(facade)
-		local rivals = selection.rivalTokens or {}
-		local current = selection[fieldName] or ""
-		if #rivals < 1 then
-			selection[fieldName] = ""
-			return ""
-		end
-		local index = 0
-		for i, token in ipairs(rivals) do
-			if token == current then
-				index = i
-				break
+	method boolean TokenListContains(table tokens, string token)
+		-- Reports whether a token is already present in a relation list.
+		for _, value in ipairs(tokens or {}) do
+			if value == token then
+				return true
 			end
 		end
-		if index >= #rivals then
-			selection[fieldName] = ""
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ToggleTokenInList(table tokensIn, string token)
+		-- Adds a missing token or removes an existing one, then stable-sorts.
+		local tokens = tokensIn or {}
+		local nextList = { schemaVersion = 1 }
+		local found = false
+		for _, value in ipairs(tokens) do
+			if value == token then
+				found = true
+			elseif value ~= nil and value ~= "" then
+				table.insert(nextList, value)
+			end
+		end
+		if found ~= true and token ~= nil and token ~= "" then
+			table.insert(nextList, token)
+		end
+		table.sort(nextList)
+		return nextList
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CycleTokenList(any facade, string listField)
+		-- Cycles rival tokens and toggles membership in the selected relation array.
+		local selection = self:EnsureSelection(facade)
+		local rivals = selection.rivalTokens or {}
+		if #rivals < 1 then
+			selection[listField] = { schemaVersion = 1 }
 			return ""
 		end
-		selection[fieldName] = rivals[index + 1]
-		return selection[fieldName]
+		local cursor = (selection.rivalCursor or 0) + 1
+		if cursor > #rivals then
+			selection.rivalCursor = 0
+			selection[listField] = { schemaVersion = 1 }
+			return ""
+		end
+		selection.rivalCursor = cursor
+		local token = rivals[cursor]
+		selection[listField] = self:ToggleTokenInList(selection[listField], token)
+		return token
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleHuntToken(any facade)
-		self:CycleTokenField(facade, "huntToken")
+		-- Toggles the next public rival into or out of huntTokens.
+		self:CycleTokenList(facade, "huntTokens")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleAvoidToken(any facade)
-		self:CycleTokenField(facade, "avoidToken")
+		-- Toggles the next public rival into or out of avoidTokens.
+		self:CycleTokenList(facade, "avoidTokens")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleCooperateToken(any facade)
-		self:CycleTokenField(facade, "cooperateToken")
+		-- Toggles the next public rival into or out of cooperateTokens.
+		self:CycleTokenList(facade, "cooperateTokens")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -125,12 +173,18 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string TokenLabel(string token)
-		-- Short display for a selected rival token or none.
-		if token == nil or token == "" then
+	method string FormatTokenList(table tokens)
+		-- Short display for zero or more selected rival tokens.
+		local values = {}
+		for _, token in ipairs(tokens or {}) do
+			if token ~= nil and token ~= "" then
+				table.insert(values, token)
+			end
+		end
+		if #values < 1 then
 			return _PresentationCopyCatalogLogic:Text("ui.auto.084")
 		end
-		return token
+		return table.concat(values, ",")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -143,33 +197,33 @@ script StrategyPlanSelectionLogic extends Logic
 		return self:StrategyLabel(selection.strategyId)
 			.. " · " .. farm
 			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.auto.081")
-			.. self:TokenLabel(selection.huntToken)
+			.. self:FormatTokenList(selection.huntTokens)
 			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.auto.082")
-			.. self:TokenLabel(selection.avoidToken)
+			.. self:FormatTokenList(selection.avoidTokens)
 			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.auto.083")
-			.. self:TokenLabel(selection.cooperateToken)
+			.. self:FormatTokenList(selection.cooperateTokens)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildPlanTable(any facade)
 		-- Builds the schemaVersion 1 payload both RPCs encode to JSON.
 		local selection = self:EnsureSelection(facade)
-		local huntTokens = {}
-		local avoidTokens = {}
-		local cooperateTokens = {}
-		if selection.huntToken ~= nil and selection.huntToken ~= "" then
-			table.insert(huntTokens, selection.huntToken)
+		local huntTokens = selection.huntTokens or { schemaVersion = 1 }
+		local avoidTokens = selection.avoidTokens or { schemaVersion = 1 }
+		local cooperateTokens = selection.cooperateTokens or { schemaVersion = 1 }
+		if huntTokens.schemaVersion == nil then
+			huntTokens.schemaVersion = 1
 		end
-		if selection.avoidToken ~= nil and selection.avoidToken ~= "" then
-			table.insert(avoidTokens, selection.avoidToken)
+		if avoidTokens.schemaVersion == nil then
+			avoidTokens.schemaVersion = 1
 		end
-		if selection.cooperateToken ~= nil and selection.cooperateToken ~= "" then
-			table.insert(cooperateTokens, selection.cooperateToken)
+		if cooperateTokens.schemaVersion == nil then
+			cooperateTokens.schemaVersion = 1
 		end
 		return { schemaVersion = 1, strategyId = selection.strategyId,
 			huntTokens = huntTokens, avoidTokens = avoidTokens, cooperateTokens = cooperateTokens,
 			aggressiveFarming = selection.aggressiveFarming == true,
-			huntToken = selection.huntToken or "", avoidToken = selection.avoidToken or "" }
+			huntToken = huntTokens[1] or "", avoidToken = avoidTokens[1] or "" }
 	end
 
 	@ExecSpace("ClientOnly")

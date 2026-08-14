@@ -129,8 +129,15 @@ script PendingJobSupportLogic extends Logic
 		end
 		local active = squadValidation.active
 		local snapshots = squadValidation.snapshots
+		-- Discriminator: only an explicit schema-v1 plan enables Family D. Raw catalog
+		-- BOSS/TREASURE (GetDirective ~= nil) must stay plan-less legacy scorers.
+		local normalizedPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(strategyPlan)
+		if normalizedPlan == nil and _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
+			normalizedPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(directive,
+				{ schemaVersion = 1, strategyId = directive })
+		end
 		local rivalBuild = self:SupportBuildAutoExplorationRivals(ownerEntity, active, snapshots, dungeon, data,
-			nowUtcMs, rivalSnapshotCandidates, directive)
+			nowUtcMs, rivalSnapshotCandidates, directive, normalizedPlan)
 		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resourcesHandle:GetData(), nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.dungeonConvenience = dungeonConvenience
@@ -159,11 +166,6 @@ script PendingJobSupportLogic extends Logic
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
 			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTurn, dungeonConvenience,
 			rivalBuild.publicOwnerId)
-		local normalizedPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(strategyPlan)
-		if normalizedPlan == nil then
-			normalizedPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(directive,
-				{ schemaVersion = 1, strategyId = directive })
-		end
 		frozenSnapshot.strategyPlan = normalizedPlan
 		if frozenSnapshot.strategyPlan ~= nil then
 			log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(frozenSnapshot.strategyPlan.strategyId)
@@ -217,7 +219,7 @@ script PendingJobSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildAutoExplorationRivals(Entity ownerEntity, table active, table snapshots, table dungeon,
-			table data, integer nowUtcMs, table rivalSnapshotCandidates, string directive)
+			table data, integer nowUtcMs, table rivalSnapshotCandidates, string directive, table normalizedPlan)
 		-- Freezes the acting squad's published strategy so later matches treat this account as its own AI.
 		local jobSeed = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_OFFSET")
 			+ (nowUtcMs % _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_MODULUS"))
@@ -227,12 +229,12 @@ script PendingJobSupportLogic extends Logic
 		end
 		local core = ownerEntity:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
+		-- Public snapshot must carry the same immutable plan DTO as the frozen job (or nil for legacy).
+		local publishedPlan = normalizedPlan ~= nil and _AsyncSnapshotLogic:CopyValue(normalizedPlan) or nil
 		local publicSnapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
 			combatants = snapshots, power = selectedPower, directive = directive or "",
 			strategyId = directive or "",
-			strategyPlan = _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil
-				and _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(directive,
-					{ schemaVersion = 1, strategyId = directive }) or nil }, nowUtcMs,
+			strategyPlan = publishedPlan }, nowUtcMs,
 			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), data.dataVersion + 1)
 		local eligibleRivals = {}
 		for _, candidate in ipairs(rivalSnapshotCandidates or {}) do

@@ -103,22 +103,25 @@ script RivalEncounterPolicyLogic extends Logic
 			otherPower = intel.otherPower or 0
 			visibility = "EXACT"
 		elseif intel ~= nil and (intel.intelTier == "BROAD_POWER" or intel.intelTier == "DETAILED_POWER") then
+			-- Use only the stable visible band key. Never read hidden raw powerRatio here.
 			local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
 			local weakMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT")
 			local similarMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT")
 			local advantageMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT")
-			local ratio = intel.powerRatio or percentFull
-			local bandMax = weakMax
-			if ratio > similarMax then
-				bandMax = advantageMax
-				if ratio > advantageMax then
-					bandMax = math.max(advantageMax + 1, ratio)
-				end
-			elseif ratio > weakMax then
+			local bandKey = intel.powerBandKey or "UNKNOWN"
+			local bandMax = nil
+			if bandKey == "WEAK" then
+				bandMax = weakMax
+			elseif bandKey == "SIMILAR" then
 				bandMax = similarMax
+			elseif bandKey == "ADVANTAGE" then
+				bandMax = advantageMax
 			end
-			otherPower = math.max(1, math.floor(ownPower * bandMax / math.max(1, percentFull)))
-			visibility = "BAND"
+			-- Unbounded STRONG/DANGEROUS bands stay UNKNOWN so hunt/override cannot leak exact ratio.
+			if bandMax ~= nil then
+				otherPower = math.max(1, math.floor(ownPower * bandMax / math.max(1, percentFull)))
+				visibility = "BAND"
+			end
 		elseif meeting ~= true then
 			local trace = party.lastTraceIntel
 			if trace ~= nil and trace.partyId == other.partyId and string.find(trace.tier or "", "POWER") ~= nil then
@@ -346,8 +349,12 @@ script RivalEncounterPolicyLogic extends Logic
 		local scores = self:GetEncounterDirectiveScores(directive)
 		local ownPower = math.max(1, _ExplorationRunQueryLogic:PartyPower(party))
 		local percentScale = _AutoExplorationPolicyCatalogLogic:GetInteger("PERCENT_SCALE")
-		local powerRatio = math.floor(_ExplorationRunQueryLogic:PartyPower(other) * percentScale / ownPower)
-		self:AddScores(scores, _AutoExplorationPolicyCatalogLogic:GetEncounterPowerAdjustment(powerRatio))
+		local estimate = self:EstimateLegalWin(run, party, other)
+		local powerRatio = percentScale
+		if estimate.known == true and (estimate.otherPower or 0) > 0 then
+			powerRatio = math.floor((estimate.otherPower or 0) * percentScale / ownPower)
+			self:AddScores(scores, _AutoExplorationPolicyCatalogLogic:GetEncounterPowerAdjustment(powerRatio))
+		end
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
 		if (party.averageMemberHpPercent or party.hpPercent or defaultHp)
 			<= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_MAX") then

@@ -28,6 +28,26 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsLegalTraversal(table run, table party, string fromId, string toId)
+		-- Family D may only walk currently visible edges and remembered visited corridors.
+		local observer = run ~= nil and run.legalPathParty or nil
+		if observer == nil then
+			return true
+		end
+		if fromId == nil or fromId == "" or toId == nil or toId == "" then
+			return false
+		end
+		if fromId == observer.nodeId then
+			return true
+		end
+		local visited = observer.visited or {}
+		if visited[fromId] ~= true then
+			return false
+		end
+		return visited[toId] == true or toId == observer.nodeId
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetIndexedNeighbors(table run, string nodeId, table edgeIndex)
 		-- Same filter as GetAvailableNeighbors, but reuses one prebuilt edge index across a whole search.
 		-- Without the index each neighbor test rescanned every edge, so a single search paid O(E^2).
@@ -36,7 +56,8 @@ script AutoExplorationPathfindingLogic extends Logic
 		-- dereferenced defensively, which is exactly the self-injection shape the release gate forbids.
 		local result = {}
 		for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
-			if self:IsIndexedEdgeOpen(edgeIndex, nodeId, neighbor) then
+			if self:IsIndexedEdgeOpen(edgeIndex, nodeId, neighbor)
+				and self:IsLegalTraversal(run, nil, nodeId, neighbor) then
 				table.insert(result, neighbor)
 			end
 		end
@@ -199,6 +220,20 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string GetDiscoveredBossNodeId(table party)
+		-- Returns a boss node ID only when the party has already discovered the BOSS type.
+		if party == nil or party.discoveredNodeTypes == nil then
+			return ""
+		end
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes) do
+			if nodeId ~= "schemaVersion" and nodeType == "BOSS" then
+				return nodeId
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetBossRecommendedPower(string grade)
 		-- Reads the operator-maintained recommended power for one canonical dungeon grade.
 		return _AutoExplorationPolicyCatalogLogic:GetGradeRecommendedPower(grade)
@@ -253,8 +288,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			end
 		end
 		if run.environment.centralGateOpen == true then
-			local bossNodeId = self:GetBossNodeId(run)
-			if self:GetKnownNodeType(party, bossNodeId) ~= "UNKNOWN" then
+			local bossNodeId = self:GetDiscoveredBossNodeId(party)
+			if bossNodeId ~= nil and bossNodeId ~= "" then
 				table.insert(result, { nodeId = bossNodeId, exitKind = "CENTRAL_GATE", usable = true, restOnly = false })
 			end
 		end
@@ -448,7 +483,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			end
 			visited[current] = true
 			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
+					and self:IsLegalTraversal(run, party, current, neighbor) then
 				local stepIndex = (edges[current] or 0) + 1
 				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
 				local entryRisk = entryRiskByNode[neighbor]
@@ -517,7 +553,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			end
 			visited[current] = true
 			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
+					and self:IsLegalTraversal(run, party, current, neighbor) then
 				local stepIndex = (edges[current] or 0) + 1
 				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
 				local entryRisk = entryRiskByNode[neighbor]
@@ -761,8 +798,8 @@ script AutoExplorationPathfindingLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetBossProximity(table run, table party)
 		-- Evaluates boss_very_close and boss_at_door with the documented seven safety gates.
-		local bossNodeId = self:GetBossNodeId(run)
-		local discovered = self:GetKnownNodeType(party, bossNodeId) ~= "UNKNOWN"
+		local bossNodeId = self:GetDiscoveredBossNodeId(party)
+		local discovered = bossNodeId ~= nil and bossNodeId ~= ""
 		if discovered ~= true then
 			local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
 			return { veryClose = false, atDoor = false, discovered = false,
@@ -853,7 +890,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			visited[current] = true
 			if indexed then
 				for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-					if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+					if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
+						and self:IsLegalTraversal(run, nil, current, neighbor) then
 						local candidate = best + 1
 						if distance[neighbor] == nil or candidate < distance[neighbor] then
 							distance[neighbor] = candidate

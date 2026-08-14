@@ -8,10 +8,17 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsStrategy(string strategyId)
+		-- Legacy reader accepts SAFE/FAST for stored seasons; new submits use IsSubmitStrategy.
 		if _AutoExplorationPolicyCatalogLogic:IsCanonicalStrategyId(strategyId) then
 			return true
 		end
 		return strategyId == "FAST" or strategyId == "SAFE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSubmitStrategy(string strategyId)
+		-- New championship rounds accept only the five canonical Family D strategy IDs.
+		return _AutoExplorationPolicyCatalogLogic:IsCanonicalStrategyId(strategyId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -40,6 +47,7 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildPartyFromPlan(table registration, table plan)
+		-- Frozen championship combatants keep the submitted schema-v1 plan when present.
 		local memberCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
 		if plan == nil or plan.memberIds == nil or #plan.memberIds ~= memberCount then
 			return nil
@@ -506,6 +514,7 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SubmitRound(table season, string ownerToken, table plan, integer nowUtcMs)
+		-- New championship rounds require a client-provided canonical schema-v1 strategyPlan.
 		local match = self:FindActiveMatch(season, ownerToken)
 		if match == nil then
 			return { ok = false, code = "CHAMPIONS_MATCH_NOT_FOUND" }
@@ -513,7 +522,7 @@ script ChampionsMatchDomainLogic extends Logic
 		if match.status == "RESOLVED" then
 			return { ok = false, code = "CHAMPIONS_MATCH_RESOLVED" }
 		end
-		if not self:IsStrategy(plan ~= nil and plan.strategyId or "") then
+		if not self:IsSubmitStrategy(plan ~= nil and plan.strategyId or "") then
 			return { ok = false, code = "CHAMPIONS_STRATEGY_REQUIRED" }
 		end
 		local player = nil
@@ -525,19 +534,20 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		local registration = season.registrations[player.registrationId]
 		plan.heavyInjuredIds = player.heavyInjuredIds
+		local frozenPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(plan.strategyPlan)
+		if frozenPlan == nil or frozenPlan.strategyId ~= (plan.strategyId or "") then
+			return { ok = false, code = "CHAMPIONS_STRATEGY_PLAN_REQUIRED" }
+		end
+		plan.strategyPlan = frozenPlan
 		if self:BuildPartyFromPlan(registration, plan) == nil then
 			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
 		end
 		match.plans[ownerToken] = { memberIds = plan.memberIds, strategyId = plan.strategyId,
 			huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
-			strategyPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(plan.strategyPlan)
-				or _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(plan.strategyId, plan),
+			strategyPlan = frozenPlan,
 			submittedAtUtcMs = nowUtcMs }
-		local frozenPlan = match.plans[ownerToken].strategyPlan
-		if frozenPlan ~= nil then
-			log("DE-CHAMPIONS STRATEGY_PLAN_FROZEN owner=" .. tostring(ownerToken)
-				.. " strategy=" .. tostring(frozenPlan.strategyId))
-		end
+		log("DE-CHAMPIONS STRATEGY_PLAN_FROZEN owner=" .. tostring(ownerToken)
+			.. " strategy=" .. tostring(frozenPlan.strategyId))
 		local needed = 0
 		local submitted = 0
 		for _, row in ipairs(match.players) do

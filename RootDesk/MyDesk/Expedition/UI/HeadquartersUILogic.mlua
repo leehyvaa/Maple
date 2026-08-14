@@ -389,8 +389,12 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshLocalizedView()
+		-- Reapplies locale copy, including championship strategy captions when that tab is open.
 		self:RefreshSettingsChrome()
 		self:Navigate(self.CurrentScreen, self.CurrentState, false)
+		if self.CurrentScreen == "CHAMPIONS" then
+			_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -659,16 +663,19 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SubmitChampionsRound()
+		-- Submits the championship round plan through the shared strategy draft encoder.
 		_HeadquartersChampionsPresenterLogic:SubmitRound(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleChampionsRoster(integer slotIndex)
+		-- Cycles one championship roster slot through eligible characters.
 		_HeadquartersChampionsPresenterLogic:CycleRosterSlot(self, slotIndex)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectChampionsStrategy(string strategyId)
+		-- Selects one canonical Family D strategy for the next championship round.
 		_HeadquartersChampionsPresenterLogic:SelectStrategy(self, strategyId)
 	end
 

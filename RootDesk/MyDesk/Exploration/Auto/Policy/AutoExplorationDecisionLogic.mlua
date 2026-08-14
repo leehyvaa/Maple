@@ -828,7 +828,8 @@ script AutoExplorationDecisionLogic extends Logic
 				visitedCount += 1
 			end
 		end
-		for _, nodeId in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)) do
+		local visibleNeighbors = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)
+		for _, nodeId in ipairs(visibleNeighbors) do
 			visibleCount += 1
 		end
 		local knownRivals = 0
@@ -839,12 +840,12 @@ script AutoExplorationDecisionLogic extends Logic
 				knownRivals += 1
 			end
 		end
-		local bossNodeId = _AutoExplorationPathfindingLogic:GetBossNodeId(run)
-		local bossKnown = _AutoExplorationPathfindingLogic:GetKnownNodeType(party, bossNodeId) ~= "UNKNOWN"
+		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
+		local bossKnown = bossNodeId ~= nil and bossNodeId ~= ""
 		if bossKnown == true and party.autoStrategyState.bossDiscoveryLogged ~= true then
 			party.autoStrategyState.bossDiscoveryLogged = true
 			log("DE-AUTO BOSS_DISCOVERED party=" .. tostring(party.partyId)
-				.. " node=" .. tostring(_AutoExplorationPathfindingLogic:GetBossNodeId(run)))
+				.. " node=" .. tostring(bossNodeId))
 		end
 		log("DE-AUTO LEGAL_INTEL party=" .. tostring(party.partyId)
 			.. " visited=" .. tostring(visitedCount)
@@ -853,6 +854,7 @@ script AutoExplorationDecisionLogic extends Logic
 			.. " bossKnown=" .. tostring(bossKnown))
 		return { schemaVersion = 1, nodeId = party.nodeId, visitedCount = visitedCount,
 			visibleCount = visibleCount, knownRivals = knownRivals, bossKnown = bossKnown,
+			visibleNeighbors = visibleNeighbors,
 			coarseBossBearing = run.coarseBossBearing or "CENTERWARD",
 			coarseCenterNodeId = run.coarseCenterNodeId or "" }
 	end
@@ -868,7 +870,17 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		party.strategyPlan = plan
 		party.autoStrategyState.btVisits = 0
-		self:BuildLegalIntelView(run, party)
+		run.cachedEdgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		_AutoExplorationPathfindingLogic:EnsureSearchCounts(run)
+		run.searchCounts.ownRouteTables = 0
+		run.searchCounts.legalRivalRouteTables = 0
+		run.searchCounts.escapeIndexes = 0
+		run.searchCounts.perCandidateFullSearch = 0
+		run.searchCounts.bossHiddenReverseSearch = 0
+		run.legalPathParty = party
+		run.cachedOwnRoutes = _AutoExplorationRouteTableSupportLogic:BuildPartyRouteTable(run, party, party.nodeId)
+		_AutoExplorationPathfindingLogic:AddSearchCount(run, "ownRouteTables", 1)
+		party.autoStrategyState.legalIntel = self:BuildLegalIntelView(run, party)
 		local maxVisits = _AutoExplorationPolicyCatalogLogic:GetInteger("BT_MAX_NODE_VISITS_PER_TICK")
 		if maxVisits < 1 then
 			maxVisits = 32
@@ -933,6 +945,14 @@ script AutoExplorationDecisionLogic extends Logic
 			.. " command=" .. tostring(command)
 			.. " visits=" .. tostring(party.autoStrategyState.btVisits or 0)
 			.. " reason=" .. tostring(choice.reason or ""))
+		local counts = run.searchCounts or {}
+		log("DE-AUTO SEARCH_COUNTS party=" .. tostring(party.partyId)
+			.. " ownRouteTables=" .. tostring(counts.ownRouteTables or 0)
+			.. " legalRivalRouteTables=" .. tostring(counts.legalRivalRouteTables or 0)
+			.. " escapeIndexes=" .. tostring(counts.escapeIndexes or 0)
+			.. " perCandidateFullSearch=" .. tostring(counts.perCandidateFullSearch or 0)
+			.. " bossHiddenReverseSearch=" .. tostring(counts.bossHiddenReverseSearch or 0))
+		run.legalPathParty = nil
 		return choice
 	end
 
@@ -1010,24 +1030,7 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BtOverlayPursuit(table run, table party, table plan, string kind)
 		-- Moves toward or away from the nearest legally known listed rival.
-		local best = nil
-		for _, otherId in ipairs(run.partyOrder or {}) do
-			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE"
-				and _RivalEncounterPolicyLogic:ClassifyPartyListKind(run, party, other) == kind then
-				if kind == "HUNT" and not _RivalEncounterPolicyLogic:PassesHuntWinGate(run, party, other) then
-					other = nil
-				end
-				if other ~= nil then
-					local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
-					if knownNodeId ~= nil and knownNodeId ~= "" then
-						if best == nil or knownNodeId < best.nodeId then
-							best = { other = other, nodeId = knownNodeId }
-						end
-					end
-				end
-			end
-		end
+		local best = self:BtSelectListedRival(run, party, kind)
 		if best == nil then
 			return nil
 		end
@@ -1038,6 +1041,55 @@ script AutoExplorationDecisionLogic extends Logic
 			return nil
 		end
 		return self:BtMoveToward(run, party, best.nodeId, "OVERLAY_" .. kind .. "_MOVE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BtSelectListedRival(table run, table party, string kind)
+		-- Distance, then fresher observation, then stable party id.
+		local best = nil
+		local bestDistance = 1000000
+		local bestAge = 1000000
+		local bestId = "~"
+		for _, otherId in ipairs(run.partyOrder or {}) do
+			local other = run.parties[otherId]
+			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE"
+				and _RivalEncounterPolicyLogic:ClassifyPartyListKind(run, party, other) == kind then
+				if kind == "HUNT" and not _RivalEncounterPolicyLogic:PassesHuntWinGate(run, party, other) then
+					other = nil
+				end
+				if other ~= nil then
+					local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
+					if knownNodeId ~= nil and knownNodeId ~= "" then
+						local distance = 0
+						if knownNodeId ~= party.nodeId then
+							local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
+								and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(
+									run.cachedOwnRoutes, party.nodeId, knownNodeId) or nil
+							if path ~= nil and path.ok == true then
+								distance = path.cost or 0
+							else
+								distance = 1000000
+							end
+						end
+						local age = 1000000
+						local trace = party.lastTraceIntel
+						if trace ~= nil and trace.partyId == other.partyId then
+							age = trace.age or 0
+						end
+						local stableId = other.partyId or otherId
+						if best == nil or distance < bestDistance
+							or (distance == bestDistance and age < bestAge)
+							or (distance == bestDistance and age == bestAge and stableId < bestId) then
+							best = { other = other, nodeId = knownNodeId }
+							bestDistance = distance
+							bestAge = age
+							bestId = stableId
+						end
+					end
+				end
+			end
+		end
+		return best
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1098,9 +1150,8 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BtBoss(table run, table party, table plan)
 		-- Boss seek uses coarse bearing until the boss type is discovered, then exact known routing.
-		local bossNodeId = _AutoExplorationPathfindingLogic:GetBossNodeId(run)
-		local known = _AutoExplorationPathfindingLogic:GetKnownNodeType(party, bossNodeId) ~= "UNKNOWN"
-		if known == true then
+		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
+		if bossNodeId ~= nil and bossNodeId ~= "" then
 			local proximity = _AutoExplorationPathfindingLogic:GetBossProximity(run, party)
 			if proximity.veryClose == true or proximity.discovered == true then
 				if party.nodeId == bossNodeId then
@@ -1135,6 +1186,18 @@ script AutoExplorationDecisionLogic extends Logic
 		if circuit == nil or circuit.nodeIds == nil or #circuit.nodeIds < 1 then
 			return nil
 		end
+		if circuit.standingOnTarget == true and (circuit.standNodeId or "") ~= ""
+			and party.nodeId ~= circuit.standNodeId then
+			if (circuit.pendingUseNodeId or "") == circuit.standNodeId then
+				circuit.cursor = (circuit.cursor or 0) + 1
+				circuit.pendingUseNodeId = ""
+				circuit.standingOnTarget = false
+				circuit.standNodeId = ""
+			else
+				self:BtInvalidateCircuit(party, "PUSHED_OUT")
+				return nil
+			end
+		end
 		local cursor = math.max(0, circuit.cursor or 0)
 		if cursor >= #circuit.nodeIds then
 			cursor = 0
@@ -1146,9 +1209,22 @@ script AutoExplorationDecisionLogic extends Logic
 			.. " cursor=" .. tostring(cursor)
 			.. " party=" .. tostring(party.partyId))
 		if targetId == party.nodeId then
+			circuit.standingOnTarget = true
+			circuit.standNodeId = targetId
 			local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, targetId)
 			self:RememberObservedNodeFunction(party, targetId, status)
+			if (circuit.pendingUseNodeId or "") == targetId and status.available ~= true
+				and status.permanentlyUnavailable ~= true then
+				circuit.cursor = cursor + 1
+				circuit.pendingUseNodeId = ""
+				circuit.standingOnTarget = false
+				circuit.standNodeId = ""
+				self:ClearCircuitWait(circuit, targetId)
+				return nil
+			end
 			if status.available == true then
+				circuit.pendingUseNodeId = targetId
+				self:ClearCircuitWait(circuit, targetId)
 				return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
 					reason = "CIRCUIT_USE_" .. kind }
 			end
@@ -1156,21 +1232,39 @@ script AutoExplorationDecisionLogic extends Logic
 				self:BtInvalidateCircuit(party, "DEPLETED")
 				return nil
 			end
-			local waited = (run.elapsedTicks or 0) - (circuit.builtAtTick or 0)
 			if status.busy == true or status.statusCode == "NODE_FUNCTION_COOLDOWN" then
+				local waits = circuit.waitStartedByNode
+				if waits == nil then
+					waits = { schemaVersion = 1 }
+					circuit.waitStartedByNode = waits
+				end
+				if waits[targetId] == nil then
+					waits[targetId] = run.elapsedTicks or 0
+				end
+				local waited = (run.elapsedTicks or 0) - (waits[targetId] or 0)
 				if waited >= _AutoExplorationPolicyCatalogLogic:GetInteger("CIRCUIT_MAX_WAIT_TICKS") then
-					circuit.cursor = cursor + 1
-					log("DE-AUTO CIRCUIT_REBUILD reason=BUSY party=" .. tostring(party.partyId)
-						.. " kind=" .. tostring(kind))
+					self:BtRequestCircuitRebuild(run, party, "BUSY")
 					return nil
 				end
 				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
 					reason = "CIRCUIT_WAIT_" .. kind }
 			end
 			circuit.cursor = cursor + 1
+			circuit.pendingUseNodeId = ""
+			circuit.standingOnTarget = false
+			circuit.standNodeId = ""
+			self:ClearCircuitWait(circuit, targetId)
 			return nil
 		end
-		return self:BtMoveToward(run, party, targetId, "CIRCUIT_MOVE_" .. kind)
+		circuit.standingOnTarget = false
+		circuit.standNodeId = ""
+		circuit.pendingUseNodeId = ""
+		local step = self:BtMoveToward(run, party, targetId, "CIRCUIT_MOVE_" .. kind)
+		if step == nil then
+			self:BtInvalidateCircuit(party, "BROKEN")
+			return nil
+		end
+		return step
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1218,25 +1312,37 @@ script AutoExplorationDecisionLogic extends Logic
 	method void BtBuildCircuit(table run, table party, string kind, string reason)
 		-- Stores a stable visited-node loop. Soft rebuilds honor CIRCUIT_MIN_REBUILD_TICKS.
 		local nodes = self:CollectKnownCircuitNodes(run, party, kind)
+		local previousObserved = party.autoStrategyState.circuit ~= nil
+			and party.autoStrategyState.circuit.observedReadyTickByNode
+			or { schemaVersion = 1 }
+		local pendingReason = party.autoStrategyState.circuit ~= nil
+			and (party.autoStrategyState.circuit.pendingRebuildReason or "") or ""
+		local rebuildReason = reason or "BUILD"
+		if rebuildReason == "NEED_BUILD" and pendingReason ~= "" then
+			rebuildReason = pendingReason
+		elseif rebuildReason == "REBUILD" then
+			rebuildReason = "BETTER_FOUND"
+		end
 		party.autoStrategyState.circuit = { kind = kind, nodeIds = nodes, cursor = 0,
 			builtAtTick = run.elapsedTicks or 0, lastRebuildTick = run.elapsedTicks or 0,
-			lastRebuildReason = reason or "BUILD",
-			observedReadyTickByNode = party.autoStrategyState.circuit ~= nil
-				and party.autoStrategyState.circuit.observedReadyTickByNode
-				or { schemaVersion = 1 } }
+			lastRebuildReason = rebuildReason, pendingRebuildReason = "",
+			pendingUseNodeId = "", waitStartedByNode = { schemaVersion = 1 },
+			standingOnTarget = false, standNodeId = "",
+			observedReadyTickByNode = previousObserved }
 		local joined = table.concat(nodes, ",")
-		if reason == "REBUILD" then
-			log("DE-AUTO CIRCUIT_REBUILD reason=BETTER_FOUND kind=" .. tostring(kind)
+		if pendingReason == "" and (reason == "NEED_BUILD" or rebuildReason == "BUILD") then
+			log("DE-AUTO CIRCUIT_BUILD kind=" .. tostring(kind)
 				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId))
 		else
-			log("DE-AUTO CIRCUIT_BUILD kind=" .. tostring(kind)
+			log("DE-AUTO CIRCUIT_REBUILD reason=" .. tostring(rebuildReason)
+				.. " kind=" .. tostring(kind)
 				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId))
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void BtInvalidateCircuit(table party, string reason)
-		-- Drops the current loop so the next tick may rebuild or explore.
+		-- Marks the loop invalid; CIRCUIT_REBUILD is logged only when a new loop is built.
 		if party.autoStrategyState.circuit == nil then
 			return
 		end
@@ -1244,9 +1350,40 @@ script AutoExplorationDecisionLogic extends Logic
 		party.autoStrategyState.circuit.kind = ""
 		party.autoStrategyState.circuit.nodeIds = {}
 		party.autoStrategyState.circuit.cursor = 0
+		party.autoStrategyState.circuit.pendingUseNodeId = ""
+		party.autoStrategyState.circuit.waitStartedByNode = { schemaVersion = 1 }
+		party.autoStrategyState.circuit.standingOnTarget = false
+		party.autoStrategyState.circuit.standNodeId = ""
 		party.autoStrategyState.circuit.lastRebuildReason = rebuildReason
-		log("DE-AUTO CIRCUIT_REBUILD reason=" .. tostring(rebuildReason)
-			.. " party=" .. tostring(party.partyId))
+		party.autoStrategyState.circuit.pendingRebuildReason = rebuildReason
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BtRequestCircuitRebuild(table run, table party, string reason)
+		-- Soft reasons honor CIRCUIT_MIN_REBUILD_TICKS by advancing the cursor instead of thrashing.
+		local circuit = party.autoStrategyState.circuit
+		local soft = reason == "BUSY" or reason == "BETTER_FOUND"
+		if soft == true and circuit ~= nil then
+			local minRebuild = _AutoExplorationPolicyCatalogLogic:GetInteger("CIRCUIT_MIN_REBUILD_TICKS")
+			local elapsed = (run.elapsedTicks or 0) - (circuit.lastRebuildTick or 0)
+			if elapsed < minRebuild then
+				circuit.cursor = (circuit.cursor or 0) + 1
+				circuit.pendingUseNodeId = ""
+				circuit.standingOnTarget = false
+				circuit.standNodeId = ""
+				return
+			end
+		end
+		self:BtInvalidateCircuit(party, reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearCircuitWait(table circuit, string nodeId)
+		-- Drops the per-target wait clock when the party leaves or uses that node.
+		if circuit == nil or circuit.waitStartedByNode == nil or nodeId == nil or nodeId == "" then
+			return
+		end
+		circuit.waitStartedByNode[nodeId] = nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1343,15 +1480,46 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtFindListedRival(table run, table party, table tokens)
-		-- First active rival matching the hunt token list.
+		-- Nearest then freshest then stable-id rival from the hunt/avoid/cooperate lists.
+		local bestOther = nil
+		local bestDistance = 1000000
+		local bestAge = 1000000
+		local bestId = "~"
 		for _, otherId in ipairs(run.partyOrder or {}) do
 			local other = run.parties[otherId]
 			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE"
 				and _RivalEncounterPolicyLogic:MatchesAnyPartyToken(other, tokens) then
-				return other
+				local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
+				local distance = 1000000
+				if knownNodeId ~= nil and knownNodeId ~= "" then
+					if knownNodeId == party.nodeId then
+						distance = 0
+					else
+						local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
+							and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(
+								run.cachedOwnRoutes, party.nodeId, knownNodeId) or nil
+						if path ~= nil and path.ok == true then
+							distance = path.cost or 0
+						end
+					end
+				end
+				local age = 1000000
+				local trace = party.lastTraceIntel
+				if trace ~= nil and trace.partyId == other.partyId then
+					age = trace.age or 0
+				end
+				local stableId = other.partyId or otherId
+				if bestOther == nil or distance < bestDistance
+					or (distance == bestDistance and age < bestAge)
+					or (distance == bestDistance and age == bestAge and stableId < bestId) then
+					bestOther = other
+					bestDistance = distance
+					bestAge = age
+					bestId = stableId
+				end
 			end
 		end
-		return nil
+		return bestOther
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1392,8 +1560,8 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BtBossVicinityCamp(table run, table party, table hunt)
 		-- Camps a known boss neighborhood only after the boss type is discovered.
-		local bossNodeId = _AutoExplorationPathfindingLogic:GetBossNodeId(run)
-		if _AutoExplorationPathfindingLogic:GetKnownNodeType(party, bossNodeId) == "UNKNOWN" then
+		local bossNodeId = _AutoExplorationPathfindingLogic:GetDiscoveredBossNodeId(party)
+		if bossNodeId == nil or bossNodeId == "" then
 			return nil
 		end
 		self:LogPartyHuntMode(party, hunt, "BOSS_CAMP")
@@ -1438,23 +1606,20 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BtExploreFrontier(table run, table party, table plan)
-		-- MOVE_PARTY onto an unvisited neighbor, tie-broken by coarse boss bearing.
+		-- MOVE_PARTY onto an unvisited visible neighbor. Hidden topology never ranks the step.
 		local current = party.nodeId or ""
+		local intel = party.autoStrategyState ~= nil and party.autoStrategyState.legalIntel or nil
+		local visible = intel ~= nil and intel.visibleNeighbors
+			or _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, current)
+		local centerId = intel ~= nil and (intel.coarseCenterNodeId or "")
+			or (run.coarseCenterNodeId or "")
 		local best = ""
 		local bestRank = 1000000
-		local bearing = run.coarseBossBearing or "CENTERWARD"
-		local centerId = run.coarseCenterNodeId or _AutoExplorationPathfindingLogic:EnsureCoarseCenterNodeId(run)
-		for _, neighborId in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, current)) do
+		for _, neighborId in ipairs(visible) do
 			local visited = party.visited ~= nil and party.visited[neighborId] == true
 			local rank = visited and 1000 or 0
-			if centerId ~= "" then
-				local hops = _AutoExplorationPathfindingLogic:DijkstraFirstStepForRun(run, neighborId, centerId)
-				if hops.ok then
-					rank += hops.cost
-				end
-			end
-			if bearing == "CENTERWARD" then
-				rank += 0
+			if neighborId == centerId then
+				rank -= 100
 			end
 			if best == "" or rank < bestRank or (rank == bestRank and neighborId < best) then
 				best = neighborId
@@ -1465,7 +1630,7 @@ script AutoExplorationDecisionLogic extends Logic
 			return nil
 		end
 		if party.visited ~= nil and party.visited[best] == true then
-			for _, neighborId in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, current)) do
+			for _, neighborId in ipairs(visible) do
 				if party.visited == nil or party.visited[neighborId] ~= true then
 					best = neighborId
 					break
@@ -1510,10 +1675,15 @@ script AutoExplorationDecisionLogic extends Logic
 		if targetId == nil or targetId == "" or targetId == party.nodeId then
 			return nil
 		end
-		local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
-			and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+		local path = nil
+		if run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil then
+			path = _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 				party.nodeId, targetId)
-			or _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, targetId)
+		end
+		if path == nil then
+			_AutoExplorationPathfindingLogic:AddSearchCount(run, "perCandidateFullSearch", 1)
+			path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, targetId)
+		end
 		if path.ok ~= true or path.nextNodeId == nil or path.nextNodeId == "" then
 			return nil
 		end
