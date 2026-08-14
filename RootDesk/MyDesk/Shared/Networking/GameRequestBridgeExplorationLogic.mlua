@@ -97,20 +97,40 @@ script GameRequestBridgeExplorationLogic extends Logic
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directive, string clientActionId)
+	method void RequestStartAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directiveOrPlanJson, string clientActionId)
+		-- Starts ordinary auto exploration. Pass strategy plan JSON in directiveOrPlanJson when schemaVersion 1 is used.
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
+			local directive = directiveOrPlanJson
+			local strategyPlanJson = ""
+			if directiveOrPlanJson ~= nil and string.sub(directiveOrPlanJson, 1, 1) == "{" then
+				strategyPlanJson = directiveOrPlanJson
+				local decoded = _HttpService:JSONDecode(directiveOrPlanJson)
+				if decoded ~= nil and (decoded.strategyId or "") ~= "" then
+					directive = decoded.strategyId
+				end
+			end
 			return _FacilityJobApplicationLogic:StartAutoExploration(
-				bridge.Entity, squadId, dungeonId, directive, clientActionId)
+				bridge.Entity, squadId, dungeonId, directive, clientActionId, strategyPlanJson)
 		end)
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartPracticeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directive, string clientActionId)
+	method void RequestStartPracticeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directiveOrPlanJson, string clientActionId)
+		-- Practice-mode auto start. Same JSON-or-legacy directive contract as the standard request.
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
+			local directive = directiveOrPlanJson
+			local strategyPlanJson = ""
+			if directiveOrPlanJson ~= nil and string.sub(directiveOrPlanJson, 1, 1) == "{" then
+				strategyPlanJson = directiveOrPlanJson
+				local decoded = _HttpService:JSONDecode(directiveOrPlanJson)
+				if decoded ~= nil and (decoded.strategyId or "") ~= "" then
+					directive = decoded.strategyId
+				end
+			end
 			return _FacilityJobApplicationLogic:StartAutoExplorationMode(
-				bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE")
+				bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE", strategyPlanJson)
 		end)
 	end
 

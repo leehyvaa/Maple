@@ -566,8 +566,22 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		return { active = true, matchId = match.matchId, phase = match.phase, roundIndex = match.roundIndex,
 			status = match.status, playerCount = #(match.players or {}),
+			rivalTokens = self:BuildRivalTokens(match, ownerToken),
 			qualified = registration ~= nil and registration.qualified == true,
 			championshipJob = self:ResolveOwnerChampionshipJob(season, ownerToken) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRivalTokens(table match, string ownerToken)
+		-- Other entrant ownerTokens for hunt/avoid/cooperate UI cycling.
+		local tokens = {}
+		for _, player in ipairs(match ~= nil and (match.players or {}) or {}) do
+			if player.ownerToken ~= nil and player.ownerToken ~= "" and player.ownerToken ~= ownerToken then
+				table.insert(tokens, player.ownerToken)
+			end
+		end
+		table.sort(tokens)
+		return tokens
 	end
 
 end

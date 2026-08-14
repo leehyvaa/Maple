@@ -88,7 +88,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartAutoExploration(table data, Entity ownerEntity, PendingJobComponent pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+	method table SupportStartAutoExploration(table data, Entity ownerEntity, PendingJobComponent pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table strategyPlan)
 		local squadComponentHandle = squadComponent
 		local characterDataHandle = characterData
 		local resourcesHandle = resources
@@ -159,10 +159,12 @@ script PendingJobSupportLogic extends Logic
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
 			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTurn, dungeonConvenience,
 			rivalBuild.publicOwnerId)
-		if _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
-			frozenSnapshot.strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(
-				directive, { schemaVersion = 1, strategyId = directive })
+		local normalizedPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(strategyPlan)
+		if normalizedPlan == nil then
+			normalizedPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(directive,
+				{ schemaVersion = 1, strategyId = directive })
 		end
+		frozenSnapshot.strategyPlan = normalizedPlan
 		if frozenSnapshot.strategyPlan ~= nil then
 			log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(frozenSnapshot.strategyPlan.strategyId)
 				.. " hunt=" .. tostring(#(frozenSnapshot.strategyPlan.huntTokens or {}))

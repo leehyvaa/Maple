@@ -53,13 +53,14 @@ script FacilityJobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExploration(Entity owner, string squadId, string dungeonId, string directive, string clientActionId)
+	method table StartAutoExploration(Entity owner, string squadId, string dungeonId, string directive, string clientActionId, string strategyPlanJson)
 		-- Starts a standard-reward auto exploration through the shared application transaction.
-		return self:StartAutoExplorationMode(owner, squadId, dungeonId, directive, clientActionId, "STANDARD")
+		return self:StartAutoExplorationMode(owner, squadId, dungeonId, directive, clientActionId, "STANDARD",
+			strategyPlanJson)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExplorationMode(Entity owner, string squadId, string dungeonId, string directive, string clientActionId, string rewardMode)
+	method table StartAutoExplorationMode(Entity owner, string squadId, string dungeonId, string directive, string clientActionId, string rewardMode, string strategyPlanJson)
 		-- Executes auto exploration: spend energy, freeze snapshot as claimable, then simulate immediately.
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
@@ -74,10 +75,14 @@ script FacilityJobApplicationLogic extends Logic
 			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
 		end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local strategyPlan = nil
+		if strategyPlanJson ~= nil and strategyPlanJson ~= "" then
+			strategyPlan = _HttpService:JSONDecode(strategyPlanJson)
+		end
 		local autoStartRequest = { squadId = squadId, dungeonId = dungeonId,
 			directive = directive, clientActionId = clientActionId,
 			squadComponent = squads, characterData = characters, inventory = inventory, resources = resources,
-			requestedRewardMode = rewardMode, rivalSnapshotCandidates = {} }
+			requestedRewardMode = rewardMode, rivalSnapshotCandidates = {}, strategyPlan = strategyPlan }
 		local preflight = pending:PreflightAutoExploration(autoStartRequest)
 		if not preflight.ok then
 			return self:Result({ ok = false, code = preflight.code, mutated = false }, "", 0)

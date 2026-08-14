@@ -112,15 +112,44 @@ script HeadquartersChampionsPresenterLogic extends Logic
 			end
 			self:RefreshRosterButtons(facade)
 		end
+		local match = result ~= nil and result.season ~= nil and result.season.playerMatch or nil
+		if match ~= nil and match.rivalTokens ~= nil then
+			_StrategyPlanSelectionLogic:SetRivalTokens(facade, match.rivalTokens)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectStrategy(any facade, string strategyId)
 		local facadeView = facade
-		if strategyId ~= "BOSS" and strategyId ~= "FAST" and strategyId ~= "TREASURE" and strategyId ~= "SAFE" then
+		_StrategyPlanSelectionLogic:SelectStrategy(facade, strategyId)
+		local selection = _StrategyPlanSelectionLogic:EnsureSelection(facade)
+		facadeView.SelectedStrategy = selection.strategyId
+		self:RefreshStrategySummary(facade)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshStrategySummary(any facade)
+		-- Mirrors auto-exploration summary text onto the champions body when available.
+		local facadeView = facade
+		if not isvalid(facadeView.ChampionsBody) then
 			return
 		end
-		facadeView.SelectedStrategy = strategyId
+		local base = facadeView.ChampionsBody.Text or ""
+		local marker = "\n[전략] "
+		local cut = nil
+		local searchFrom = 1
+		while true do
+			local found, _endPos = string.find(base, marker, searchFrom, true)
+			if found == nil then
+				break
+			end
+			cut = found
+			searchFrom = found + 1
+		end
+		if cut ~= nil then
+			base = string.sub(base, 1, cut - 1)
+		end
+		facadeView.ChampionsBody.Text = base .. marker .. _StrategyPlanSelectionLogic:FormatSummary(facade)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -158,9 +187,8 @@ script HeadquartersChampionsPresenterLogic extends Logic
 			return
 		end
 		local ids = self:EnsureRosterIds(facade)
-		local plan = "{\"strategyId\":\"" .. (facadeView.SelectedStrategy or "SAFE")
-			.. "\",\"memberIds\":[\"" .. tostring(ids[1] or "") .. "\",\"" .. tostring(ids[2] or "")
-			.. "\",\"" .. tostring(ids[3] or "") .. "\"],\"huntToken\":\"\",\"avoidToken\":\"\"}"
+		local memberIds = { tostring(ids[1] or ""), tostring(ids[2] or ""), tostring(ids[3] or "") }
+		local plan = _StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(facade, memberIds)
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.081"))
 		_GameRequestBridgeSeasonLogic:RequestSubmitChampionsRound(bridge, plan,
 			"season-round-" .. _UtilLogic:NewGuid())

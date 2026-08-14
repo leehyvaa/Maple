@@ -165,12 +165,34 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			view.SubmitChampionsRound)
 		view.Handlers.strategyBoss = view.StrategyBossButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view:SelectChampionsStrategy("BOSS") end)
-		view.Handlers.strategyFast = view.StrategyFastButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectChampionsStrategy("FAST") end)
+		view.Handlers.strategyMonsterHunt = view.StrategyMonsterHuntButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() view:SelectChampionsStrategy("MONSTER_HUNT") end)
 		view.Handlers.strategyTreasure = view.StrategyTreasureButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view:SelectChampionsStrategy("TREASURE") end)
-		view.Handlers.strategySafe = view.StrategySafeButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SelectChampionsStrategy("SAFE") end)
+		view.Handlers.strategyBalance = view.StrategyBalanceButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() view:SelectChampionsStrategy("BALANCE") end)
+		view.Handlers.strategyPartyHunt = view.StrategyPartyHuntButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() view:SelectChampionsStrategy("PARTY_HUNT") end)
+		view.Handlers.strategyFarmToggle = view.StrategyFarmToggleButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				_StrategyPlanSelectionLogic:ToggleAggressiveFarming(view)
+				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
+			end)
+		view.Handlers.strategyHuntToken = view.StrategyHuntTokenButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				_StrategyPlanSelectionLogic:CycleHuntToken(view)
+				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
+			end)
+		view.Handlers.strategyAvoidToken = view.StrategyAvoidTokenButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				_StrategyPlanSelectionLogic:CycleAvoidToken(view)
+				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
+			end)
+		view.Handlers.strategyCooperateToken = view.StrategyCooperateTokenButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				_StrategyPlanSelectionLogic:CycleCooperateToken(view)
+				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
+			end)
 		view.Handlers.roster1 = view.ChampionsRoster1Button.Entity:ConnectEvent(ButtonClickEvent,
 			function() view:CycleChampionsRoster(1) end)
 		view.Handlers.roster2 = view.ChampionsRoster2Button.Entity:ConnectEvent(ButtonClickEvent,
@@ -319,9 +341,14 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			view.JoinChampionsQueueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.joinChampionsQueue)
 			view.SubmitChampionsRoundButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.submitChampionsRound)
 			view.StrategyBossButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyBoss)
-			view.StrategyFastButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyFast)
+			view.StrategyMonsterHuntButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyMonsterHunt)
 			view.StrategyTreasureButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyTreasure)
-			view.StrategySafeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategySafe)
+			view.StrategyBalanceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyBalance)
+			view.StrategyPartyHuntButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyPartyHunt)
+			view.StrategyFarmToggleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyFarmToggle)
+			view.StrategyHuntTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyHuntToken)
+			view.StrategyAvoidTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyAvoidToken)
+			view.StrategyCooperateTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyCooperateToken)
 			view.ChampionsRoster1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster1)
 			view.ChampionsRoster2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster2)
 			view.ChampionsRoster3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster3)

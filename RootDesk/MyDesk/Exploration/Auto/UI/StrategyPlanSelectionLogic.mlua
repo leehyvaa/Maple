@@ -1,0 +1,190 @@
+@Logic
+script StrategyPlanSelectionLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		log("DE-UI STRATEGY_PLAN_SELECTION_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CreateDefaultSelection()
+		-- Shared client draft used by ordinary auto and championship submit.
+		return { schemaVersion = 1, strategyId = "BOSS", huntToken = "", avoidToken = "",
+			cooperateToken = "", aggressiveFarming = false, rivalTokens = {} }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCanonicalStrategyId(string strategyId)
+		-- Mirrors the server closed set so UI never offers SAFE/FAST as new dispatch choices.
+		return strategyId == "BOSS" or strategyId == "MONSTER_HUNT" or strategyId == "TREASURE"
+			or strategyId == "BALANCE" or strategyId == "PARTY_HUNT"
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EnsureSelection(any facade)
+		-- Allocates selection state on the hosting UI facade when missing.
+		local facadeView = facade
+		if facadeView.StrategySelection == nil then
+			facadeView.StrategySelection = self:CreateDefaultSelection()
+		end
+		if facadeView.StrategySelection.rivalTokens == nil then
+			facadeView.StrategySelection.rivalTokens = {}
+		end
+		return facadeView.StrategySelection
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetRivalTokens(any facade, table rivalTokens)
+		-- Replaces the cycle list used for hunt/avoid/cooperate target buttons.
+		local selection = self:EnsureSelection(facade)
+		local tokens = {}
+		for _, token in ipairs(rivalTokens or {}) do
+			if token ~= nil and token ~= "" then
+				table.insert(tokens, token)
+			end
+		end
+		selection.rivalTokens = tokens
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectStrategy(any facade, string strategyId)
+		-- Accepts only the five canonical strategy IDs.
+		if not self:IsCanonicalStrategyId(strategyId) then
+			return
+		end
+		local selection = self:EnsureSelection(facade)
+		selection.strategyId = strategyId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleAggressiveFarming(any facade)
+		-- Flips incidental farming use vs skip for FARMING/RESOURCE arrivals.
+		local selection = self:EnsureSelection(facade)
+		selection.aggressiveFarming = selection.aggressiveFarming ~= true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CycleTokenField(any facade, string fieldName)
+		-- Cycles through "" then each rival token for hunt/avoid/cooperate.
+		local selection = self:EnsureSelection(facade)
+		local rivals = selection.rivalTokens or {}
+		local current = selection[fieldName] or ""
+		if #rivals < 1 then
+			selection[fieldName] = ""
+			return ""
+		end
+		local index = 0
+		for i, token in ipairs(rivals) do
+			if token == current then
+				index = i
+				break
+			end
+		end
+		if index >= #rivals then
+			selection[fieldName] = ""
+			return ""
+		end
+		selection[fieldName] = rivals[index + 1]
+		return selection[fieldName]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleHuntToken(any facade)
+		self:CycleTokenField(facade, "huntToken")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleAvoidToken(any facade)
+		self:CycleTokenField(facade, "avoidToken")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleCooperateToken(any facade)
+		self:CycleTokenField(facade, "cooperateToken")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StrategyLabel(string strategyId)
+		-- Localized canonical strategy labels for both auto and championship UIs.
+		if strategyId == "MONSTER_HUNT" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.076")
+		end
+		if strategyId == "BALANCE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.077")
+		end
+		if strategyId == "PARTY_HUNT" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.078")
+		end
+		if strategyId == "TREASURE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.003")
+		end
+		if strategyId == "BOSS" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.004")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.auto.005")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TokenLabel(string token)
+		-- Short display for a selected rival token or none.
+		if token == nil or token == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.084")
+		end
+		return token
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatSummary(any facade)
+		-- One-line summary shown above dispatch / submit.
+		local selection = self:EnsureSelection(facade)
+		local farm = selection.aggressiveFarming == true
+			and _PresentationCopyCatalogLogic:Text("ui.auto.079")
+			or _PresentationCopyCatalogLogic:Text("ui.auto.080")
+		return self:StrategyLabel(selection.strategyId)
+			.. " · " .. farm
+			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.auto.081")
+			.. self:TokenLabel(selection.huntToken)
+			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.auto.082")
+			.. self:TokenLabel(selection.avoidToken)
+			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.auto.083")
+			.. self:TokenLabel(selection.cooperateToken)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildPlanTable(any facade)
+		-- Builds the schemaVersion 1 payload both RPCs encode to JSON.
+		local selection = self:EnsureSelection(facade)
+		local huntTokens = {}
+		local avoidTokens = {}
+		local cooperateTokens = {}
+		if selection.huntToken ~= nil and selection.huntToken ~= "" then
+			table.insert(huntTokens, selection.huntToken)
+		end
+		if selection.avoidToken ~= nil and selection.avoidToken ~= "" then
+			table.insert(avoidTokens, selection.avoidToken)
+		end
+		if selection.cooperateToken ~= nil and selection.cooperateToken ~= "" then
+			table.insert(cooperateTokens, selection.cooperateToken)
+		end
+		return { schemaVersion = 1, strategyId = selection.strategyId,
+			huntTokens = huntTokens, avoidTokens = avoidTokens, cooperateTokens = cooperateTokens,
+			aggressiveFarming = selection.aggressiveFarming == true,
+			huntToken = selection.huntToken or "", avoidToken = selection.avoidToken or "" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EncodePlanJson(any facade)
+		-- JSON for RequestStartAutoExploration / RequestSubmitChampionsRound.
+		return _HttpService:JSONEncode(self:BuildPlanTable(facade))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EncodeChampionsSubmitJson(any facade, table memberIds)
+		-- Championship round plan including roster member IDs and full strategyPlan.
+		local plan = self:BuildPlanTable(facade)
+		return _HttpService:JSONEncode({ strategyId = plan.strategyId, memberIds = memberIds or {},
+			huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
+			strategyPlan = plan })
+	end
+
+end
