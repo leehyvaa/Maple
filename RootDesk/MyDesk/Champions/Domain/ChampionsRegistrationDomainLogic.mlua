@@ -14,8 +14,9 @@ script ChampionsRegistrationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CompactCombatant(table source, integer slotIndex)
-		-- Projects the minimum fair-play combatant state using catalog-owned cardinality limits.
-		local stats = source ~= nil and source.stats or {}
+		-- Projects the public-auto combatant contract plus championship-only fair-play fields.
+		local row = _AsyncSnapshotLogic:ProjectPublicCombatant(source, slotIndex)
+		local stats = row.stats or {}
 		local power = tonumber(source ~= nil and source.power or nil)
 		if power == nil then
 			local rawPower = tonumber(source ~= nil and source.uninjuredPower or nil)
@@ -25,25 +26,17 @@ script ChampionsRegistrationDomainLogic extends Logic
 			power = math.floor(rawPower * math.max(0, math.min(denominator,
 				tonumber(source ~= nil and source.injuryPowerBp or denominator) or denominator)) / denominator)
 		end
-		local row = { combatantVersion = 1, power = math.max(0, math.floor(power or 0)),
-			stats = { str = tonumber(stats.str) or 0, agi = tonumber(stats.agi) or 0, int = tonumber(stats.int) or 0,
-				vit = tonumber(stats.vit) or 0, sense = tonumber(stats.sense) or 0, luck = tonumber(stats.luck) or 0 },
-			level = math.max(_ChampionsLeaguePolicyLogic:GetRuleInteger("COMBATANT_LEVEL_MIN"),
-				math.floor(tonumber(source ~= nil and source.level or nil) or 1)),
-			templateId = source ~= nil and (source.templateId or "") or "",
-			roleTag = source ~= nil and (source.roleTag or "") or "", rangeTag = source ~= nil and (source.rangeTag or "") or "",
-			personalityTag = source ~= nil and (source.personalityTag or "") or "",
-			rangeMilli = math.max(0, math.floor(tonumber(source ~= nil and source.rangeMilli or nil) or 0)),
-			uniqueSkillId = source ~= nil and (source.uniqueSkillId or "") or "" }
-		for _, field in ipairs({ "maxHp", "attack", "magic" }) do
-			local value = tonumber(source ~= nil and source[field] or nil)
-			if value ~= nil and value > 0 then
-				row[field] = math.floor(value)
-			end
-		end
+		row.combatantVersion = 1
+		row.power = math.max(0, math.floor(power or 0))
+		row.stats = { str = tonumber(stats.str) or 0, agi = tonumber(stats.agi) or 0, int = tonumber(stats.int) or 0,
+			vit = tonumber(stats.vit) or 0, sense = tonumber(stats.sense) or 0, luck = tonumber(stats.luck) or 0 }
+		row.level = math.max(_ChampionsLeaguePolicyLogic:GetRuleInteger("COMBATANT_LEVEL_MIN"),
+			math.floor(tonumber(row.level or nil) or 1))
+		row.personalityTag = source ~= nil and (source.personalityTag or "") or ""
+		row.rangeMilli = math.max(0, math.floor(tonumber(source ~= nil and source.rangeMilli or nil) or 0))
 		local skills = {}
 		local skillLimit = _ChampionsLeaguePolicyLogic:GetRuleInteger("GENERAL_SKILL_LIMIT")
-		for _, skillId in ipairs(source ~= nil and (source.generalSkillIds or {}) or {}) do
+		for _, skillId in ipairs(row.generalSkillIds or {}) do
 			if skillId ~= nil and skillId ~= "" and #skills < skillLimit then
 				table.insert(skills, skillId)
 			end
@@ -58,7 +51,10 @@ script ChampionsRegistrationDomainLogic extends Logic
 		end
 		if #skills > 0 then
 			row.generalSkillIds = skills
+		else
+			row.generalSkillIds = nil
 		end
+		row.appearance = nil
 		return row
 	end
 

@@ -8,7 +8,10 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsStrategy(string strategyId)
-		return strategyId == "BOSS" or strategyId == "FAST" or strategyId == "TREASURE" or strategyId == "SAFE"
+		if _AutoExplorationPolicyCatalogLogic:IsCanonicalStrategyId(strategyId) then
+			return true
+		end
+		return strategyId == "FAST" or strategyId == "SAFE"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -65,7 +68,9 @@ script ChampionsMatchDomainLogic extends Logic
 			table.insert(combatants, found)
 		end
 		return { teamId = registration.registrationId, combatants = combatants, memberIds = plan.memberIds,
-			strategyId = plan.strategyId, huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "" }
+			strategyId = plan.strategyId, huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(plan.strategyPlan)
+				or _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(plan.strategyId, plan) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -225,10 +230,10 @@ script ChampionsMatchDomainLogic extends Logic
 				table.insert(others, row.ownerToken)
 			end
 		end
-		local directives = _AutoExplorationPolicyCatalogLogic:GetRivalDirectiveOrder()
-		local strategyId = "SAFE"
-		if #directives > 0 then
-			strategyId = directives[((slot - 1) % #directives) + 1]
+		local canonical = { "BOSS", "MONSTER_HUNT", "TREASURE", "BALANCE", "PARTY_HUNT" }
+		local strategyId = "BALANCE"
+		if #canonical > 0 then
+			strategyId = canonical[((slot - 1) % #canonical) + 1]
 		end
 		local huntToken = ""
 		local avoidToken = ""
@@ -242,8 +247,20 @@ script ChampionsMatchDomainLogic extends Logic
 				end
 			end
 		end
+		local cooperateToken = ""
+		if #others > 2 then
+			cooperateToken = others[((slot + 1) % #others) + 1]
+			if cooperateToken == huntToken or cooperateToken == avoidToken then
+				cooperateToken = ""
+			end
+		end
+		local strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(strategyId, {
+			schemaVersion = 1, strategyId = strategyId, huntToken = huntToken, avoidToken = avoidToken,
+			cooperateTokens = cooperateToken ~= "" and { cooperateToken } or {},
+			aggressiveFarming = strategyId == "TREASURE" or strategyId == "BALANCE"
+		})
 		return { memberIds = memberIds, strategyId = strategyId, huntToken = huntToken, avoidToken = avoidToken,
-			heavyInjuredIds = player.heavyInjuredIds }
+			strategyPlan = strategyPlan, heavyInjuredIds = player.heavyInjuredIds }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -353,6 +370,7 @@ script ChampionsMatchDomainLogic extends Logic
 				strategyId = plan ~= nil and plan.strategyId or "SAFE",
 				huntToken = plan ~= nil and plan.huntToken or "",
 				avoidToken = plan ~= nil and plan.avoidToken or "",
+				strategyPlan = plan ~= nil and plan.strategyPlan or nil,
 				heavyInjuredIds = player.heavyInjuredIds
 			})
 			if party == nil then
@@ -366,7 +384,8 @@ script ChampionsMatchDomainLogic extends Logic
 			table.insert(entrants, { teamId = player.ownerToken, teamSlot = index,
 				combatants = party.combatants, formationVersion = 1,
 				strategyId = party.strategyId, huntToken = party.huntToken or "",
-				avoidToken = party.avoidToken or "", bossAttackBp = party.bossAttackBp or 0,
+				avoidToken = party.avoidToken or "", strategyPlan = party.strategyPlan,
+				bossAttackBp = party.bossAttackBp or 0,
 				memberIds = party.memberIds, isFill = party.isFill == true })
 		end
 		local replays = {}
@@ -510,7 +529,15 @@ script ChampionsMatchDomainLogic extends Logic
 			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
 		end
 		match.plans[ownerToken] = { memberIds = plan.memberIds, strategyId = plan.strategyId,
-			huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "", submittedAtUtcMs = nowUtcMs }
+			huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(plan.strategyPlan)
+				or _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(plan.strategyId, plan),
+			submittedAtUtcMs = nowUtcMs }
+		local frozenPlan = match.plans[ownerToken].strategyPlan
+		if frozenPlan ~= nil then
+			log("DE-CHAMPIONS STRATEGY_PLAN_FROZEN owner=" .. tostring(ownerToken)
+				.. " strategy=" .. tostring(frozenPlan.strategyId))
+		end
 		local needed = 0
 		local submitted = 0
 		for _, row in ipairs(match.players) do

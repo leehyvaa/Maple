@@ -115,6 +115,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		for _, scalarId in ipairs(_AutoExplorationPolicyScalarSchemaSupportLogic:GetRequiredScalarIdsAutoJob()) do
 			table.insert(ids, scalarId)
 		end
+		for _, scalarId in ipairs(_AutoExplorationPolicyScalarSchemaSupportLogic:GetRequiredScalarIdsStrategyBt()) do
+			table.insert(ids, scalarId)
+		end
 		return ids
 	end
 
@@ -723,6 +726,101 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		end
 		return { scalars = self:CopyValue(self.Scalars), bands = self:CopyValue(self.Bands),
 			scores = self:CopyValue(self.Scores), directives = self:CopyValue(self.Directives) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCanonicalStrategyIds()
+		-- Closed set for strategyPlan schemaVersion 1. SAFE/FAST stay legacy-only.
+		return { "BOSS", "MONSTER_HUNT", "TREASURE", "BALANCE", "PARTY_HUNT" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCanonicalStrategyId(string strategyId)
+		-- True only for the five new plan IDs. Legacy SAFE/FAST never qualify.
+		if strategyId == nil or strategyId == "" then
+			return false
+		end
+		for _, canonicalId in ipairs(self:GetCanonicalStrategyIds()) do
+			if canonicalId == strategyId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLegacyDirectiveId(string directiveId)
+		-- True for persisted AutoDirectiveData compatibility IDs.
+		if directiveId == nil or directiveId == "" then
+			return false
+		end
+		for _, legacyId in ipairs(self:GetRequiredDirectiveIds()) do
+			if legacyId == directiveId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAcceptedSimulationDirective(string directiveId)
+		-- Frozen jobs may carry a catalog directive or a canonical strategy id.
+		return self:GetDirective(directiveId) ~= nil or self:IsCanonicalStrategyId(directiveId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeTokenList(table tokens)
+		-- Drops empty values, removes duplicates, and stable-sorts identifiers.
+		local seen = { schemaVersion = 1 }
+		local result = {}
+		for _, token in ipairs(tokens or {}) do
+			if token ~= nil and token ~= "" and seen[token] ~= true then
+				seen[token] = true
+				table.insert(result, token)
+			end
+		end
+		table.sort(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeStrategyPlan(table raw)
+		-- Returns a JSON-safe schemaVersion 1 plan or nil when the payload is not a new strategy.
+		if raw == nil or raw.schemaVersion ~= 1 or not self:IsCanonicalStrategyId(raw.strategyId or "") then
+			return nil
+		end
+		local huntTokens = raw.huntTokens
+		if huntTokens == nil and (raw.huntToken or "") ~= "" then
+			huntTokens = { raw.huntToken }
+		end
+		local avoidTokens = raw.avoidTokens
+		if avoidTokens == nil and (raw.avoidToken or "") ~= "" then
+			avoidTokens = { raw.avoidToken }
+		end
+		return { schemaVersion = 1, strategyId = raw.strategyId,
+			huntTokens = self:NormalizeTokenList(huntTokens),
+			avoidTokens = self:NormalizeTokenList(avoidTokens),
+			cooperateTokens = self:NormalizeTokenList(raw.cooperateTokens),
+			aggressiveFarming = raw.aggressiveFarming == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryBuildStrategyPlanFromDirective(string strategyId, table raw)
+		-- Builds a plan only for canonical IDs. Legacy SAFE/FAST/raw catalog rows stay plan-less.
+		if not self:IsCanonicalStrategyId(strategyId) then
+			return nil
+		end
+		local source = raw or { schemaVersion = 1, strategyId = strategyId }
+		source.schemaVersion = 1
+		source.strategyId = strategyId
+		return self:NormalizeStrategyPlan(source)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasStrategyPlan(table party)
+		-- Discriminator: schemaVersion 1 plan present means the new BT kernel.
+		return party ~= nil and party.strategyPlan ~= nil and party.strategyPlan.schemaVersion == 1
+			and self:IsCanonicalStrategyId(party.strategyPlan.strategyId or "")
 	end
 
 end

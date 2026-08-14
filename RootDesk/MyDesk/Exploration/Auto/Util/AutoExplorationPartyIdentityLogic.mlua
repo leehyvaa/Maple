@@ -3,20 +3,29 @@ script AutoExplorationPartyIdentityLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsChampionshipSharedRound(table run)
-		-- Championship shared rounds treat every slot as a first-class human expedition.
+		-- Legacy player-semantics flag. Shared rounds no longer set this on the run.
 		return run ~= nil and run.championshipSharedRound == true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean TreatAsPlayerParty(table run, table party)
-		-- Regular auto/manual keep P01 as the sole player; shared championship equalizes every slot.
+		-- Ordinary auto/manual keep P01 as the sole player party.
 		if run == nil or party == nil then
 			return false
 		end
-		if self:IsChampionshipSharedRound(run) then
-			return (party.sourceKind or "") ~= "GENERATED"
-		end
 		return party.partyId == run.playerPartyId
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ShouldCaptureAutoBattleReplay(table run, table party)
+		-- Shared championship records every human party's battle cues for later POV replay.
+		if run == nil or party == nil then
+			return false
+		end
+		if self:TreatAsPlayerParty(run, party) then
+			return true
+		end
+		return run.captureSharedBattleReplays == true and (party.sourceKind or "") ~= "GENERATED"
 	end
 
 	@ExecSpace("ServerOnly")

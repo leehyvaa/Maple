@@ -1,7 +1,10 @@
 @Logic
 script AutoExplorationPathfindingLogic extends Logic
 
-	property boolean EnablePriorityQueueShadow = true
+	-- PQ search is kept for optional verification. On GRAPH_21 6-party Maker runs the
+	-- metatable heap was slower than the 21-node linear scan, so production uses legacy.
+	property boolean EnablePriorityQueueShadow = false
+	property boolean EnablePriorityQueueSearch = false
 
 	@ExecSpace("ServerOnly")
 	method table GetNeighbors(string nodeId)
@@ -33,8 +36,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		-- dereferenced defensively, which is exactly the self-injection shape the release gate forbids.
 		local result = {}
 		for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
-			-- A missing key means no such edge, which IsEdgeClosed also reports as closed.
-			if edgeIndex.open[nodeId .. "|" .. neighbor] == true then
+			if self:IsIndexedEdgeOpen(edgeIndex, nodeId, neighbor) then
 				table.insert(result, neighbor)
 			end
 		end
@@ -53,14 +55,115 @@ script AutoExplorationPathfindingLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetNodeIds(table run)
 		-- Returns active graph node identifiers in stable order without consulting removed graph variants.
-		local result = {}
-		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
-			table.insert(result, nodeId)
+		if run ~= nil and run.graph ~= nil and run.graph.nodeOrder ~= nil then
+			return run.graph.nodeOrder
 		end
-		if #result == 0 and run == nil then
-			result = _DungeonCatalogLogic:GetNodeIds() table.sort(result)
-		end
+		local result = _DungeonCatalogLogic:GetNodeIds()
+		table.sort(result)
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureSearchCounts(table run)
+		-- Allocates the Phase 0 search-count envelope once per decision without changing routing.
+		if run == nil then
+			return
+		end
+		if run.searchCounts == nil then
+			run.searchCounts = { schemaVersion = 1, ownRouteTables = 0, legalRivalRouteTables = 0,
+				escapeIndexes = 0, perCandidateFullSearch = 0, bossHiddenReverseSearch = 0 }
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddSearchCount(table run, string key, integer amount)
+		-- Increments one SEARCH_COUNTS bucket used by the decision timing log.
+		self:EnsureSearchCounts(run)
+		if run == nil or key == nil or key == "" then
+			return
+		end
+		run.searchCounts[key] = (run.searchCounts[key] or 0) + math.max(0, amount)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EnsureCoarseCenterNodeId(table run)
+		-- Freezes one public graph centroid for outer-zone hops and coarse boss bearing.
+		if run == nil then
+			return ""
+		end
+		if run.coarseCenterNodeId ~= nil and run.coarseCenterNodeId ~= "" then
+			return run.coarseCenterNodeId
+		end
+		local sumX = 0
+		local sumY = 0
+		local count = 0
+		for _, nodeId in ipairs(self:GetNodeIds(run)) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			if node ~= nil then
+				sumX += node.x or 0
+				sumY += node.y or 0
+				count += 1
+			end
+		end
+		local centerX = count > 0 and (sumX / count) or 0
+		local centerY = count > 0 and (sumY / count) or 0
+		local bestId = ""
+		local bestDist = -1
+		for _, nodeId in ipairs(self:GetNodeIds(run)) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			if node ~= nil then
+				local dx = (node.x or 0) - centerX
+				local dy = (node.y or 0) - centerY
+				local dist = dx * dx + dy * dy
+				if bestId == "" or dist < bestDist or (dist == bestDist and nodeId < bestId) then
+					bestId = nodeId
+					bestDist = dist
+				end
+			end
+		end
+		run.coarseCenterNodeId = bestId
+		if run.coarseBossBearing == nil or run.coarseBossBearing == "" then
+			run.coarseBossBearing = self:QuantizeCoarseBossBearing(run, bestId)
+		end
+		return bestId
+	end
+
+	@ExecSpace("ServerOnly")
+	method string QuantizeCoarseBossBearing(table run, string centerNodeId)
+		-- Public 8-way bearing from the first start toward the frozen centroid, never the hidden boss.
+		local startId = run ~= nil and run.graph ~= nil and run.graph.startOrder ~= nil
+			and (run.graph.startOrder[1] or "") or ""
+		if startId == "" or centerNodeId == nil or centerNodeId == "" then
+			return "CENTERWARD"
+		end
+		local startNode = _ExplorationRunQueryLogic:GetNodeForRun(run, startId)
+		local centerNode = _ExplorationRunQueryLogic:GetNodeForRun(run, centerNodeId)
+		if startNode == nil or centerNode == nil then
+			return "CENTERWARD"
+		end
+		local dx = (centerNode.x or 0) - (startNode.x or 0)
+		local dy = (centerNode.y or 0) - (startNode.y or 0)
+		local absX = dx < 0 and -dx or dx
+		local absY = dy < 0 and -dy or dy
+		if absX < 0.01 and absY < 0.01 then
+			return "CENTERWARD"
+		end
+		if absX * 2 < absY then
+			return dy >= 0 and "N" or "S"
+		end
+		if absY * 2 < absX then
+			return dx >= 0 and "E" or "W"
+		end
+		if dx >= 0 and dy >= 0 then
+			return "NE"
+		end
+		if dx < 0 and dy >= 0 then
+			return "NW"
+		end
+		if dx < 0 and dy < 0 then
+			return "SW"
+		end
+		return "SE"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -151,7 +254,9 @@ script AutoExplorationPathfindingLogic extends Logic
 		end
 		if run.environment.centralGateOpen == true then
 			local bossNodeId = self:GetBossNodeId(run)
-			table.insert(result, { nodeId = bossNodeId, exitKind = "CENTRAL_GATE", usable = true, restOnly = false })
+			if self:GetKnownNodeType(party, bossNodeId) ~= "UNKNOWN" then
+				table.insert(result, { nodeId = bossNodeId, exitKind = "CENTRAL_GATE", usable = true, restOnly = false })
+			end
 		end
 		table.sort(result, function(a, b)
 			if a.usable ~= b.usable then
@@ -198,10 +303,15 @@ script AutoExplorationPathfindingLogic extends Logic
 		local percentScale = _AutoExplorationPolicyCatalogLogic:GetInteger("PERCENT_SCALE")
 		for _, otherId in ipairs(run.partyOrder or {}) do
 			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == nodeId then
-				local ratio = math.floor(_ExplorationRunQueryLogic:PartyPower(other)
-					* percentScale / ownPower)
-				return _AutoExplorationPolicyCatalogLogic:ResolveBand("RIVAL_ENTRY_RISK_PERCENT", ratio)
+			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
+				local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
+				if knownNodeId ~= "" and knownNodeId == nodeId then
+					local legalPower = _RivalEncounterPolicyLogic:GetLegalRivalPower(run, party, other)
+					if legalPower > 0 then
+						local ratio = math.floor(legalPower * percentScale / ownPower)
+						return _AutoExplorationPolicyCatalogLogic:ResolveBand("RIVAL_ENTRY_RISK_PERCENT", ratio)
+					end
+				end
 			end
 		end
 		if knownType == "MONSTER" or knownType == "ELITE" then
@@ -231,7 +341,33 @@ script AutoExplorationPathfindingLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method number GetIndexedEdgeCost(table edgeIndex, string fromNodeId, string toNodeId)
 		-- Missing authored edges retain the legacy default cost of 1.
+		if edgeIndex.costByNode ~= nil then
+			local row = edgeIndex.costByNode[fromNodeId]
+			if row ~= nil and row[toNodeId] ~= nil then
+				return row[toNodeId]
+			end
+			return 1
+		end
 		return edgeIndex.cost[fromNodeId .. "|" .. toNodeId] or 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsIndexedEdgeOpen(table edgeIndex, string fromNodeId, string toNodeId)
+		-- Reads the prebuilt open map without allocating a neighbor array or concatenating edge keys.
+		if edgeIndex.openByNode ~= nil then
+			local row = edgeIndex.openByNode[fromNodeId]
+			return row ~= nil and row[toNodeId] == true
+		end
+		return edgeIndex.open[fromNodeId .. "|" .. toNodeId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSearchEdgeIndex(table run)
+		-- Reuses the decision-scoped index when CollectTargetCandidates already built one.
+		if run ~= nil and run.cachedEdgeIndex ~= nil then
+			return run.cachedEdgeIndex
+		end
+		return _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -261,13 +397,16 @@ script AutoExplorationPathfindingLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportRunDijkstraSearch(table run, table party, string startId, string targetId)
-		local result = self:SupportRunDijkstraSearchPriorityQueue(run, party, startId, targetId)
 		if self.EnablePriorityQueueShadow then
+			local result = self:SupportRunDijkstraSearchPriorityQueue(run, party, startId, targetId)
 			local legacy = self:SupportRunDijkstraSearchLegacy(run, party, startId, targetId)
 			return _AutoExplorationPriorityQueueShadowLogic:SelectSearchResult(
 				result, legacy, startId, targetId, #self:GetNodeIds(run))
 		end
-		return result
+		if self.EnablePriorityQueueSearch then
+			return self:SupportRunDijkstraSearchPriorityQueue(run, party, startId, targetId)
+		end
+		return self:SupportRunDijkstraSearchLegacy(run, party, startId, targetId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -288,7 +427,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		local riskWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_RISK_WEIGHT_10")
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		local nodeIds = self:GetNodeIds(run)
-		local edgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		local edgeIndex = self:ResolveSearchEdgeIndex(run)
 		local moveTicksFirst = self:GetMoveTicks(party, 1)
 		local moveTicksLater = self:GetMoveTicks(party, 2)
 		local entryRiskByNode = { schemaVersion = 1 }
@@ -308,7 +447,8 @@ script AutoExplorationPathfindingLogic extends Logic
 				break
 			end
 			visited[current] = true
-			for _, neighbor in ipairs(self:GetIndexedNeighbors(run, current, edgeIndex)) do
+			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
+				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
 				local stepIndex = (edges[current] or 0) + 1
 				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
 				local entryRisk = entryRiskByNode[neighbor]
@@ -331,6 +471,7 @@ script AutoExplorationPathfindingLogic extends Logic
 					first[neighbor] = candidateFirst
 					previous[neighbor] = current
 					frontier:Enqueue({ nodeId = neighbor, distance = candidate, tieKey = neighbor }, candidate)
+				end
 				end
 			end
 		end
@@ -356,7 +497,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		local distanceInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_DISTANCE_INFINITY")
 		local nodeIds = self:GetNodeIds(run)
-		local edgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		local edgeIndex = self:ResolveSearchEdgeIndex(run)
 		local moveTicksFirst = self:GetMoveTicks(party, 1)
 		local moveTicksLater = self:GetMoveTicks(party, 2)
 		-- Entry risk is stable per destination during one search.
@@ -375,7 +516,8 @@ script AutoExplorationPathfindingLogic extends Logic
 				break
 			end
 			visited[current] = true
-			for _, neighbor in ipairs(self:GetIndexedNeighbors(run, current, edgeIndex)) do
+			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
+				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
 				local stepIndex = (edges[current] or 0) + 1
 				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
 				local entryRisk = entryRiskByNode[neighbor]
@@ -398,11 +540,141 @@ script AutoExplorationPathfindingLogic extends Logic
 					first[neighbor] = candidateFirst
 					previous[neighbor] = current
 				end
+				end
 			end
 		end
 		return { distance = distance, eta = eta, supply = supply, edges = edges, first = first, previous = previous }
 	end
 
+	@ExecSpace("ServerOnly")
+	method table BuildOuterZoneHopTable(table run)
+		-- One unweighted BFS from the frozen public centroid. Hidden boss ID is never the origin.
+		local originNodeId = self:EnsureCoarseCenterNodeId(run)
+		local hops = { schemaVersion = 1 }
+		if originNodeId == nil or originNodeId == "" then
+			return hops
+		end
+		hops[originNodeId] = 0
+		local queue = { originNodeId }
+		local head = 1
+		local edgeIndex = self:ResolveSearchEdgeIndex(run)
+		while head <= #queue do
+			local current = queue[head]
+			head += 1
+			local best = hops[current]
+			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
+				if hops[neighbor] == nil and self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+					hops[neighbor] = best + 1
+					table.insert(queue, neighbor)
+				end
+			end
+		end
+		return hops
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClosureEscapeIndex(table run, table party)
+		-- Reverse multi-source weighted search from currently known usable exits.
+		-- GetClosurePenalty uses actionGauge=0, so first and later move ticks are identical and
+		-- reverse distances match forward FindNearestEscapeRoute(..., includeRestPorts=false).
+		local fallbackTicks = _AutoExplorationPolicyCatalogLogic:GetEscapeFallbackTicks(run.dungeonGrade)
+		if fallbackTicks <= 0 then
+			fallbackTicks = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_ESCAPE_FALLBACK_DEFAULT_TICKS")
+		end
+		local proxy = { partyId = party.partyId,
+			nodeId = party.nodeId,
+			supply = party.supply or 0,
+			mobility = party.mobility,
+			actionGauge = 0,
+			snapshots = party.snapshots,
+			discoveredNodeTypes = party.discoveredNodeTypes,
+			knownPortNodes = party.knownPortNodes,
+			hpPercent = party.averageMemberHpPercent or party.hpPercent,
+			averageMemberHpPercent = party.averageMemberHpPercent or party.hpPercent,
+			lastNodeId = party.lastNodeId }
+		self:AddSearchCount(run, "escapeIndexes", 1)
+		local exits = self:GetKnownEscapeNodes(run, proxy, false)
+		local eta = { schemaVersion = 1 }
+		local distance = { schemaVersion = 1 }
+		local bestExit = { schemaVersion = 1 }
+		local bestUsable = { schemaVersion = 1 }
+		if #exits == 0 then
+			return { eta = eta, fallbackTicks = fallbackTicks }
+		end
+		local supply = { schemaVersion = 1 }
+		local edges = { schemaVersion = 1 }
+		local first = { schemaVersion = 1 }
+		local visited = { schemaVersion = 1 }
+		local remainingTurns = self:GetRemainingTurns(run)
+		local timeFactor10 = self:GetClosureTimeFactor10(remainingTurns)
+		local moveSupply = _DungeonExplorationRulesLogic:GetMoveSupplyCost(
+			proxy.snapshots or {}, run.dungeonTheme or "", remainingTurns)
+		local supplyWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_SUPPLY_WEIGHT_10")
+		local timeWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_TIME_WEIGHT_10")
+		local riskWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_RISK_WEIGHT_10")
+		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
+		local distanceInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_DISTANCE_INFINITY")
+		local nodeIds = self:GetNodeIds(run)
+		local edgeIndex = self:ResolveSearchEdgeIndex(run)
+		local moveTicks = self:GetMoveTicks(proxy, 1)
+		local entryRiskByNode = { schemaVersion = 1 }
+		for _, exit in ipairs(exits) do
+			distance[exit.nodeId] = 0
+			eta[exit.nodeId] = 0
+			supply[exit.nodeId] = 0
+			edges[exit.nodeId] = 0
+			first[exit.nodeId] = exit.nodeId
+			bestExit[exit.nodeId] = exit.nodeId
+			bestUsable[exit.nodeId] = exit.usable == true
+		end
+		for iteration = 1, #nodeIds + 1 do
+			local current = ""
+			local best = distanceInfinity
+			for nodeId, value in pairs(distance) do
+				if nodeId ~= "schemaVersion" and visited[nodeId] ~= true
+					and (value < best or (value == best and (current == "" or nodeId < current))) then
+					current = nodeId
+					best = value
+				end
+			end
+			if current == "" then
+				break
+			end
+			visited[current] = true
+			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
+				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+					local stepIndex = (edges[current] or 0) + 1
+					local entryRisk = entryRiskByNode[neighbor]
+					if entryRisk == nil then
+						entryRisk = self:GetEntryRiskCost(run, proxy, neighbor)
+						entryRiskByNode[neighbor] = entryRisk
+					end
+					local authoredCost = self:GetIndexedEdgeCost(edgeIndex, current, neighbor)
+					local edgeCost10 = math.floor((moveSupply * supplyWeight10
+						+ math.floor(moveTicks * timeWeight10 * timeFactor10 / routeScale10)) * authoredCost)
+						+ entryRisk * riskWeight10
+					local candidate = best + edgeCost10
+					local candidateExit = bestExit[current]
+					local candidateUsable = bestUsable[current] == true
+					local existing = distance[neighbor]
+					local existingUsable = bestUsable[neighbor] == true
+					local existingExit = bestExit[neighbor] or "~"
+					if existing == nil or candidate < existing
+						or (candidate == existing and candidateUsable ~= existingUsable and candidateUsable == true)
+						or (candidate == existing and candidateUsable == existingUsable and candidateExit < existingExit) then
+						distance[neighbor] = candidate
+						eta[neighbor] = (eta[current] or 0) + moveTicks
+						supply[neighbor] = (supply[current] or 0) + moveSupply
+						edges[neighbor] = stepIndex
+						first[neighbor] = current == candidateExit and neighbor or first[current]
+						bestExit[neighbor] = candidateExit
+						bestUsable[neighbor] = candidateUsable
+					end
+				end
+			end
+		end
+		return { eta = eta, fallbackTicks = fallbackTicks }
+	end
 
 	@ExecSpace("ServerOnly")
 	method table FindNearestEscapeRoute(table run, table party, string startId, boolean includeRestPorts)
@@ -456,13 +728,15 @@ script AutoExplorationPathfindingLogic extends Logic
 				local traceIntel = party.lastTraceIntel ~= nil and party.lastTraceIntel.partyId == other.partyId
 					and string.find(party.lastTraceIntel.tier or "", "POWER") ~= nil
 				if intel or traceIntel then
-					local distance = self:DijkstraFirstStepForRun(run, party.nodeId, other.nodeId)
-					if distance.ok and distance.cost <= rivalDistanceMax
-						and _ExplorationRunQueryLogic:PartyPower(other)
-							* percentScale
-							> ownPower * rivalPowerMinimum then
-						score += riskRivalScore
-						break
+					local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
+					local legalPower = _RivalEncounterPolicyLogic:GetLegalRivalPower(run, party, other)
+					if knownNodeId ~= "" and legalPower > 0 then
+						local distance = self:DijkstraFirstStepForRun(run, party.nodeId, knownNodeId)
+						if distance.ok and distance.cost <= rivalDistanceMax
+							and legalPower * percentScale > ownPower * rivalPowerMinimum then
+							score += riskRivalScore
+							break
+						end
 					end
 				end
 			end
@@ -489,7 +763,18 @@ script AutoExplorationPathfindingLogic extends Logic
 		-- Evaluates boss_very_close and boss_at_door with the documented seven safety gates.
 		local bossNodeId = self:GetBossNodeId(run)
 		local discovered = self:GetKnownNodeType(party, bossNodeId) ~= "UNKNOWN"
-		local path = self:DijkstraWeightedForParty(run, party, party.nodeId, bossNodeId)
+		if discovered ~= true then
+			local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
+			return { veryClose = false, atDoor = false, discovered = false,
+				path = { ok = false, nextNodeId = "", cost = pathInfinity, cost10 = pathInfinity,
+					etaTicks = pathInfinity, supplyCost = pathInfinity, edgeCount = pathInfinity },
+				slotAvailable = false, safeWindow = false, projectedSupply = party.supply or 0,
+				powerRatioBp = 0, bossHpBp = 0, helpfulParticipant = false, bossRemainingTicks = 0 }
+		end
+		local path = run ~= nil and run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
+			and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+				party.nodeId, bossNodeId)
+			or self:DijkstraWeightedForParty(run, party, party.nodeId, bossNodeId)
 		local slotAvailable = self:IsBossSlotAvailable(run, party)
 		local session = run.environment.bossSession or {}
 		local bossTicks = session.status == "ENGAGED"
@@ -500,10 +785,8 @@ script AutoExplorationPathfindingLogic extends Logic
 		local basisPointScale = _AutoExplorationPolicyCatalogLogic:GetInteger("BASIS_POINT_SCALE")
 		local powerRatioBp = math.floor(_ExplorationRunQueryLogic:PartyPower(party) * basisPointScale
 			/ math.max(1, self:GetBossRecommendedPower(run.dungeonGrade)))
-		local initialBossHp = math.max(1,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
-		local bossHpBp = math.floor((run.environment.bossHp or initialBossHp)
-			* basisPointScale / initialBossHp)
+		-- Player-visible boss HP bands do not exist yet; never read environment.bossHp.
+		local bossHpBp = _AutoExplorationPolicyCatalogLogic:GetInteger("BASIS_POINT_SCALE")
 		local helpfulParticipant = false
 		for _, participantId in ipairs(session.participantOrder or {}) do
 			if participantId ~= party.partyId then
@@ -549,7 +832,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		-- Graph-only probes pass run == nil and keep the unindexed neighbor path. Building an empty
 		-- index for that case keeps the parameter table-typed at every call site.
 		local indexed = run ~= nil
-		local edgeIndex = indexed and _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		local edgeIndex = indexed and self:ResolveSearchEdgeIndex(run)
 			or { cost = { schemaVersion = 1 }, open = { schemaVersion = 1 } }
 		for iteration = 1, #self:GetNodeIds(run) do
 			local current = ""
@@ -568,13 +851,23 @@ script AutoExplorationPathfindingLogic extends Logic
 				return { ok = true, nextNodeId = first[current], cost = best }
 			end
 			visited[current] = true
-			local neighbors = indexed and self:GetIndexedNeighbors(run, current, edgeIndex)
-				or self:GetNeighbors(current)
-			for _, neighbor in ipairs(neighbors) do
-				local candidate = best + 1
-				if distance[neighbor] == nil or candidate < distance[neighbor] then
-					distance[neighbor] = candidate
-					first[neighbor] = current == startId and neighbor or first[current]
+			if indexed then
+				for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
+					if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+						local candidate = best + 1
+						if distance[neighbor] == nil or candidate < distance[neighbor] then
+							distance[neighbor] = candidate
+							first[neighbor] = current == startId and neighbor or first[current]
+						end
+					end
+				end
+			else
+				for _, neighbor in ipairs(self:GetNeighbors(current)) do
+					local candidate = best + 1
+					if distance[neighbor] == nil or candidate < distance[neighbor] then
+						distance[neighbor] = candidate
+						first[neighbor] = current == startId and neighbor or first[current]
+					end
 				end
 			end
 		end

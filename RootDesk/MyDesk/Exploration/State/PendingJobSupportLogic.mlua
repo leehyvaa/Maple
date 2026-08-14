@@ -65,7 +65,8 @@ script PendingJobSupportLogic extends Logic
 		local job = { schemaVersion = 1, jobId = jobId, jobType = "AUTO_EXPLORATION", state = "CLAIMABLE",
 			dungeonId = dungeon.dungeonId, dungeonName = dungeon.displayName, dungeonGrade = dungeon.grade,
 			dungeonTheme = dungeon.themeId, nodeMapId = dungeon.nodeMapId,
-			directive = directive, rewardMode = rewardMode, seed = jobSeed,
+			directive = directive, strategyPlan = frozenSnapshot.strategyPlan,
+			rewardMode = rewardMode, seed = jobSeed,
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs, version = 1,
 			entryEnergyOperationId = energyOperationId,
 			snapshotStorageKey = "auto-snapshot:" .. jobId, dispatchStorageKey = dispatchStorageKey,
@@ -97,7 +98,7 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		_AutoSnapshotRetentionLogic:Cleanup(ownerEntity, data, DateTime.UtcNow.Elapsed)
-		if _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
+		if not _AutoExplorationPolicyCatalogLogic:IsAcceptedSimulationDirective(directive) then
 			return { ok = false, code = "DIRECTIVE_INVALID", mutated = false }
 		end
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
@@ -158,6 +159,17 @@ script PendingJobSupportLogic extends Logic
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
 			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTurn, dungeonConvenience,
 			rivalBuild.publicOwnerId)
+		if _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
+			frozenSnapshot.strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(
+				directive, { schemaVersion = 1, strategyId = directive })
+		end
+		if frozenSnapshot.strategyPlan ~= nil then
+			log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(frozenSnapshot.strategyPlan.strategyId)
+				.. " hunt=" .. tostring(#(frozenSnapshot.strategyPlan.huntTokens or {}))
+				.. " avoid=" .. tostring(#(frozenSnapshot.strategyPlan.avoidTokens or {}))
+				.. " cooperate=" .. tostring(#(frozenSnapshot.strategyPlan.cooperateTokens or {}))
+				.. " farm=" .. tostring(frozenSnapshot.strategyPlan.aggressiveFarming == true))
+		end
 		local persisted = self:SupportPersistAutoJob(ownerEntity, pendingJobs, data, frozenSnapshot, jobId,
 			dispatchStorageKey, clientActionId, energyOperationId, nowUtcMs, squadId, active, dungeon, directive,
 			rewardMode, rivalBuild.jobSeed, rivalBuild.matchedRivals, rivalBuild.eligibleRivalCount, resourcesHandle)
@@ -215,7 +227,10 @@ script PendingJobSupportLogic extends Logic
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local publicSnapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
 			combatants = snapshots, power = selectedPower, directive = directive or "",
-			strategyId = directive or "" }, nowUtcMs,
+			strategyId = directive or "",
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil
+				and _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(directive,
+					{ schemaVersion = 1, strategyId = directive }) or nil }, nowUtcMs,
 			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), data.dataVersion + 1)
 		local eligibleRivals = {}
 		for _, candidate in ipairs(rivalSnapshotCandidates or {}) do
@@ -538,7 +553,7 @@ script PendingJobSupportLogic extends Logic
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY" }
 		end
-		if _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
+		if not _AutoExplorationPolicyCatalogLogic:IsAcceptedSimulationDirective(directive) then
 			return { ok = false, code = "DIRECTIVE_INVALID" }
 		end
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)

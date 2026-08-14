@@ -12,13 +12,12 @@ script AutoExplorationRouteTableSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReadRouteFromTable(table routes, string startId, string targetId, integer nodeCount)
-		-- Reads one target out of a shared expansion. This repeats the arithmetic DijkstraWeightedForParty
-		-- runs after its own search, so results are identical rather than merely close: verified over
-		-- 4 parties x 38 targets with zero distance/first/eta/route/supply/edge differences.
+	method table ReadRouteMetricsFromTable(table routes, string startId, string targetId)
+		-- Same numbers as ReadRouteFromTable without reconstructing the node list. Candidate scoring,
+		-- competition, and arrival-lead only need cost/eta/next.
 		if startId == targetId then
 			return { ok = true, nextNodeId = startId, cost = 0, cost10 = 0, etaTicks = 0,
-				supplyCost = 0, edgeCount = 0, route = { startId } }
+				supplyCost = 0, edgeCount = 0, route = {} }
 		end
 		if routes.distance[targetId] == nil then
 			local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
@@ -27,42 +26,72 @@ script AutoExplorationRouteTableSupportLogic extends Logic
 				etaTicks = pathInfinity, supplyCost = pathInfinity,
 				edgeCount = pathInfinity, route = {} }
 		end
-		local route = _AutoExplorationPriorityQueueShadowLogic:BuildRoute(routes.previous,
-			startId, targetId, nodeCount)
 		local rounding10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_ROUNDING_10")
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		return { ok = true, nextNodeId = routes.first[targetId],
 			cost = math.floor((routes.distance[targetId] + rounding10) / routeScale10),
 			cost10 = routes.distance[targetId], etaTicks = routes.eta[targetId] or 0,
 			supplyCost = routes.supply[targetId] or 0,
-			edgeCount = routes.edges[targetId] or 0, route = route }
+			edgeCount = routes.edges[targetId] or 0, route = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadRouteFromTable(table routes, string startId, string targetId, integer nodeCount)
+		-- Reads one target out of a shared expansion. This repeats the arithmetic DijkstraWeightedForParty
+		-- runs after its own search, so results are identical rather than merely close: verified over
+		-- 4 parties x 38 targets with zero distance/first/eta/route/supply/edge differences.
+		local metrics = self:ReadRouteMetricsFromTable(routes, startId, targetId)
+		if metrics.ok ~= true or startId == targetId then
+			if startId == targetId then
+				metrics.route = { startId }
+			end
+			return metrics
+		end
+		metrics.route = _AutoExplorationPriorityQueueShadowLogic:BuildRoute(routes.previous,
+			startId, targetId, nodeCount)
+		return metrics
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildRivalRouteTables(table run, table party)
-		-- Expands one search per active rival, keyed by party id. Rival start nodes do not move while a
-		-- single decision is being scored, so the same rival expansion answers every candidate node --
-		-- previously each candidate re-expanded every rival, giving rivals x nodes searches per decision.
-		local tables = { schemaVersion = 1 }
+		-- Expands one search per legally located rival. Unseen actual starts are never used.
+		local tables = { schemaVersion = 1, observerPartyId = party ~= nil and (party.partyId or "") or "" }
+		local built = 0
 		for _, otherId in ipairs(run.partyOrder or {}) do
 			local other = run.parties[otherId]
 			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
-				tables[other.partyId] = self:BuildPartyRouteTable(run, other, other.nodeId)
+				local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
+				if knownNodeId ~= nil and knownNodeId ~= "" then
+					tables[other.partyId] = self:BuildPartyRouteTable(run, other, knownNodeId)
+					built += 1
+				end
 			end
 		end
+		_AutoExplorationPathfindingLogic:AddSearchCount(run, "legalRivalRouteTables", built)
 		return tables
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ReadRivalRoute(table run, table rivalRoutes, table other, string nodeId)
-		-- Resolves one rival's path to nodeId, expanding on demand when no table was supplied so that
-		-- the single-target public entry points keep their exact former behaviour.
-		local routes = rivalRoutes[other.partyId]
-		if routes == nil then
-			return _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, other, other.nodeId, nodeId)
+		-- Resolves one rival's path to nodeId from the last legal observation, never an unseen live start.
+		local observer = nil
+		if run ~= nil and run.parties ~= nil and rivalRoutes ~= nil then
+			observer = run.parties[rivalRoutes.observerPartyId or ""]
 		end
-		return self:ReadRouteFromTable(routes, other.nodeId, nodeId,
-			#_AutoExplorationPathfindingLogic:GetNodeIds(run))
+		local knownNodeId = observer ~= nil
+			and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, observer, other) or ""
+		if knownNodeId == nil or knownNodeId == "" then
+			local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
+			return { ok = false, nextNodeId = "", cost = pathInfinity,
+				cost10 = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_10_INFINITY"),
+				etaTicks = pathInfinity, supplyCost = pathInfinity, edgeCount = pathInfinity, route = {} }
+		end
+		local routes = rivalRoutes ~= nil and rivalRoutes[other.partyId] or nil
+		if routes == nil then
+			_AutoExplorationPathfindingLogic:AddSearchCount(run, "perCandidateFullSearch", 1)
+			return _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, other, knownNodeId, nodeId)
+		end
+		return self:ReadRouteMetricsFromTable(routes, knownNodeId, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")

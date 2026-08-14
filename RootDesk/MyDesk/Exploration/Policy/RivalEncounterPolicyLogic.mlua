@@ -19,7 +19,8 @@ script RivalEncounterPolicyLogic extends Logic
 	method string ResolveSnapshotDirective(table snapshot, string partyId)
 		-- Prefers the squad's own published or submitted strategy, then a stable per-squad catalog pick.
 		local stamped = snapshot ~= nil and (snapshot.directive or snapshot.strategyId or "") or ""
-		if stamped ~= "" and _AutoExplorationPolicyCatalogLogic:GetDirective(stamped) ~= nil then
+		if stamped ~= "" and (_AutoExplorationPolicyCatalogLogic:GetDirective(stamped) ~= nil
+			or _AutoExplorationPolicyCatalogLogic:IsCanonicalStrategyId(stamped)) then
 			return stamped
 		end
 		local directives = _AutoExplorationPolicyCatalogLogic:GetRivalDirectiveOrder()
@@ -38,7 +39,12 @@ script RivalEncounterPolicyLogic extends Logic
 		-- Uses the directive stamped on that party so every rival keeps its own strategy.
 		if party ~= nil then
 			local stamped = party.directive or ""
-			if stamped ~= "" and _AutoExplorationPolicyCatalogLogic:GetDirective(stamped) ~= nil then
+			if stamped ~= "" and (_AutoExplorationPolicyCatalogLogic:GetDirective(stamped) ~= nil
+				or _AutoExplorationPolicyCatalogLogic:IsCanonicalStrategyId(stamped)
+				or _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party)) then
+				if _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
+					return party.strategyPlan.strategyId
+				end
 				return stamped
 			end
 			return self:GetPartyDirective(party.partyId,
@@ -55,6 +61,136 @@ script RivalEncounterPolicyLogic extends Logic
 		end
 		return party.partyId == token or party.snapshotId == token or party.publicOwnerId == token
 			or party.ownerToken == token or party.teamId == token
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesAnyPartyToken(table party, table tokens)
+		-- True when any normalized hunt/avoid/cooperate token identifies this party.
+		for _, token in ipairs(tokens or {}) do
+			if self:MatchesPartyToken(party, token) then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetLegalRivalPower(table run, table party, table other)
+		-- Returns a projected power only from legal intel. Zero means UNKNOWN / unusable.
+		local estimate = self:EstimateLegalWin(run, party, other)
+		if estimate.known ~= true then
+			return 0
+		end
+		return estimate.otherPower or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EstimateLegalWin(table run, table party, table other)
+		-- Conservative legal win estimate. UNKNOWN forbids hunt and avoid-override.
+		if party == nil or other == nil then
+			return { known = false, visibility = "UNKNOWN", winBp = 0, otherPower = 0 }
+		end
+		local ownPower = math.max(1, _ExplorationRunQueryLogic:PartyPower(party))
+		local pending = party.pendingEncounter
+		local meeting = self:IsMeetingParty(party, other)
+		local intel = nil
+		if meeting == true then
+			intel = _ManualExplorationEncounterDomainLogic:BuildSquadEncounterIntel(party, other)
+		end
+		local otherPower = 0
+		local visibility = "UNKNOWN"
+		if intel ~= nil and intel.exactPowerVisible == true then
+			otherPower = intel.otherPower or 0
+			visibility = "EXACT"
+		elseif intel ~= nil and (intel.intelTier == "BROAD_POWER" or intel.intelTier == "DETAILED_POWER") then
+			local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
+			local weakMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT")
+			local similarMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT")
+			local advantageMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT")
+			local ratio = intel.powerRatio or percentFull
+			local bandMax = weakMax
+			if ratio > similarMax then
+				bandMax = advantageMax
+				if ratio > advantageMax then
+					bandMax = math.max(advantageMax + 1, ratio)
+				end
+			elseif ratio > weakMax then
+				bandMax = similarMax
+			end
+			otherPower = math.max(1, math.floor(ownPower * bandMax / math.max(1, percentFull)))
+			visibility = "BAND"
+		elseif meeting ~= true then
+			local trace = party.lastTraceIntel
+			if trace ~= nil and trace.partyId == other.partyId and string.find(trace.tier or "", "POWER") ~= nil then
+				if trace.exactPowerVisible == true and (trace.otherPower or 0) > 0 then
+					otherPower = trace.otherPower
+					visibility = "EXACT"
+				end
+			end
+		end
+		if visibility == "UNKNOWN" or otherPower <= 0 then
+			return { known = false, visibility = "UNKNOWN", winBp = 0, otherPower = 0 }
+		end
+		local scale = _AutoExplorationPolicyCatalogLogic:GetInteger("BASIS_POINT_SCALE")
+		local winBp = math.floor(ownPower * scale / math.max(1, ownPower + otherPower))
+		return { known = true, visibility = visibility, winBp = winBp, otherPower = otherPower }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean PassesHuntWinGate(table run, table party, table other)
+		-- Hunt requires a known estimate strictly above the catalog minimum.
+		local estimate = self:EstimateLegalWin(run, party, other)
+		if estimate.known ~= true then
+			return false
+		end
+		return estimate.winBp > _AutoExplorationPolicyCatalogLogic:GetInteger("STRATEGY_HUNT_WIN_MIN_BP")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean PassesAvoidOverride(table run, table party, table other)
+		-- Avoid overlay drops only when the known estimate meets the strong-win floor.
+		local estimate = self:EstimateLegalWin(run, party, other)
+		if estimate.known ~= true then
+			return false
+		end
+		return estimate.winBp >= _AutoExplorationPolicyCatalogLogic:GetInteger("STRATEGY_AVOID_OVERRIDE_MIN_BP")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ClassifyPartyListKind(table run, table party, table other)
+		-- AVOID > COOPERATE > HUNT, with avoid strong-win override falling through.
+		if party == nil or other == nil then
+			return ""
+		end
+		local plan = party.strategyPlan
+		local avoidTokens = plan ~= nil and plan.avoidTokens or nil
+		local cooperateTokens = plan ~= nil and plan.cooperateTokens or nil
+		local huntTokens = plan ~= nil and plan.huntTokens or nil
+		if avoidTokens == nil and (party.avoidToken or "") ~= "" then
+			avoidTokens = { party.avoidToken }
+		end
+		if huntTokens == nil and (party.huntToken or "") ~= "" then
+			huntTokens = { party.huntToken }
+		end
+		if self:MatchesAnyPartyToken(other, avoidTokens) then
+			if self:PassesAvoidOverride(run, party, other) then
+				if self:MatchesAnyPartyToken(other, cooperateTokens) then
+					return "COOPERATE"
+				end
+				if self:MatchesAnyPartyToken(other, huntTokens) and self:PassesHuntWinGate(run, party, other) then
+					return "HUNT"
+				end
+				return ""
+			end
+			return "AVOID"
+		end
+		if self:MatchesAnyPartyToken(other, cooperateTokens) then
+			return "COOPERATE"
+		end
+		if self:MatchesAnyPartyToken(other, huntTokens) then
+			return "HUNT"
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -127,7 +263,15 @@ script RivalEncounterPolicyLogic extends Logic
 		end
 		local hunt = party.huntToken or ""
 		local avoid = party.avoidToken or ""
-		if hunt == "" and avoid == "" then
+		local huntTokens = party.strategyPlan ~= nil and party.strategyPlan.huntTokens or nil
+		local avoidTokens = party.strategyPlan ~= nil and party.strategyPlan.avoidTokens or nil
+		if huntTokens == nil and hunt ~= "" then
+			huntTokens = { hunt }
+		end
+		if avoidTokens == nil and avoid ~= "" then
+			avoidTokens = { avoid }
+		end
+		if (huntTokens == nil or #huntTokens == 0) and (avoidTokens == nil or #avoidTokens == 0) then
 			return 0
 		end
 		local occupied = _AutoExplorationPolicyCatalogLogic:GetInteger("COMPETITION_OCCUPIED_PENALTY")
@@ -136,13 +280,13 @@ script RivalEncounterPolicyLogic extends Logic
 			local other = run.parties[otherId]
 			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
 				local knownNodeId = ""
-				if hunt ~= "" and self:MatchesPartyToken(other, hunt) then
+				if huntTokens ~= nil and #huntTokens > 0 and self:MatchesAnyPartyToken(other, huntTokens) then
 					knownNodeId = self:GetKnownRivalNodeId(run, party, other)
 					if knownNodeId ~= "" and knownNodeId == nodeId then
 						value += occupied
 					end
 				end
-				if avoid ~= "" and self:MatchesPartyToken(other, avoid) then
+				if avoidTokens ~= nil and #avoidTokens > 0 and self:MatchesAnyPartyToken(other, avoidTokens) then
 					if knownNodeId == "" then
 						knownNodeId = self:GetKnownRivalNodeId(run, party, other)
 					end

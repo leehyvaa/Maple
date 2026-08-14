@@ -36,13 +36,6 @@ script DungeonCatalogLoaderLogic extends Logic
 		if graphCatalog.ok ~= true then
 			return graphCatalog
 		end
-		local expandResult = self:ExpandRuntimeGraphVariants(graphCatalog.GraphOrder, graphCatalog.GraphsById,
-			graphCatalog.NodesById, dungeonsById)
-		if expandResult.Adjacency ~= nil then
-			graphCatalog.Adjacency = expandResult.Adjacency
-			graphCatalog.EdgeOrder = expandResult.EdgeOrder
-			graphCatalog.PresentationEdges = expandResult.PresentationEdges
-		end
 		local environmentCatalog = self:SupportParseEnvironmentCatalog(datasets.environmentData)
 		if environmentCatalog.ok ~= true then
 			return environmentCatalog
@@ -315,6 +308,10 @@ script DungeonCatalogLoaderLogic extends Logic
 			if graphError ~= "" then
 				return _ValidationResultLogic:Fail("DE-DATA " .. graphError .. ":" .. graphId, "", 0, "")
 			end
+			log("DE-GRAPH_LAYOUT graph=" .. tostring(graphId)
+				.. " nodes=" .. tostring(graph.nodeCount)
+				.. " starts=" .. tostring(#(graph.startOrder or {}))
+				.. " source=AUTHORED")
 		end
 		for _, dungeonId in ipairs(dungeonOrder) do
 			local dungeon = dungeonsById[dungeonId]

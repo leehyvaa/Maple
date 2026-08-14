@@ -164,13 +164,17 @@ script ExplorationRunQueryLogic extends Logic
 		-- methods return when no edge matches, so callers need no fallback branch to stay identical.
 		local cost = { schemaVersion = 1 }
 		local open = { schemaVersion = 1 }
+		local costByNode = { schemaVersion = 1 }
+		local openByNode = { schemaVersion = 1 }
 		local environment = run ~= nil and run.environment or nil
 		local overrides = environment ~= nil and environment.earthquakeState ~= nil
 			and environment.earthquakeState.overrides or nil
 		local closedEdges = environment ~= nil and environment.closedEdges or nil
 		for _, edge in ipairs(run ~= nil and run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
-			local forwardKey = tostring(edge.fromNodeId) .. "|" .. tostring(edge.toNodeId)
-			local reverseKey = tostring(edge.toNodeId) .. "|" .. tostring(edge.fromNodeId)
+			local fromId = tostring(edge.fromNodeId)
+			local toId = tostring(edge.toNodeId)
+			local forwardKey = fromId .. "|" .. toId
+			local reverseKey = toId .. "|" .. fromId
 			-- First match wins per unordered pair, mirroring the linear scans this index replaces.
 			-- Both orientations are always written together, so a nil forward key implies a nil reverse key.
 			if cost[forwardKey] == nil then
@@ -178,13 +182,27 @@ script ExplorationRunQueryLogic extends Logic
 				if overrides ~= nil and overrides[edge.edgeId] ~= nil then
 					closed = overrides[edge.edgeId] == true
 				end
-				cost[forwardKey] = edge.cost or 1
-				cost[reverseKey] = edge.cost or 1
-				open[forwardKey] = not closed
-				open[reverseKey] = not closed
+				local authoredCost = edge.cost or 1
+				local isOpen = not closed
+				cost[forwardKey] = authoredCost
+				cost[reverseKey] = authoredCost
+				open[forwardKey] = isOpen
+				open[reverseKey] = isOpen
+				if costByNode[fromId] == nil then
+					costByNode[fromId] = { schemaVersion = 1 }
+					openByNode[fromId] = { schemaVersion = 1 }
+				end
+				if costByNode[toId] == nil then
+					costByNode[toId] = { schemaVersion = 1 }
+					openByNode[toId] = { schemaVersion = 1 }
+				end
+				costByNode[fromId][toId] = authoredCost
+				costByNode[toId][fromId] = authoredCost
+				openByNode[fromId][toId] = isOpen
+				openByNode[toId][fromId] = isOpen
 			end
 		end
-		return { cost = cost, open = open }
+		return { cost = cost, open = open, costByNode = costByNode, openByNode = openByNode }
 	end
 
 	@ExecSpace("ServerOnly")

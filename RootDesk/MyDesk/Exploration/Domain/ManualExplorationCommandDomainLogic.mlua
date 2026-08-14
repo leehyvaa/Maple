@@ -279,6 +279,27 @@ script ManualExplorationCommandDomainLogic extends Logic
 	method table ApplyCommand(table runIn, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		local run = _AsyncSnapshotLogic:CopyValue(runIn)
 		-- Validates and applies one command on a copy so any failure leaves the source aggregate untouched.
+		local result = self:SupportApplyCommandCore(run, partyId, command, argument,
+			graphSchemaVersion, runRuleVersion, runRulesVersion)
+		if result.ok == true then
+			self:ReplaceTableContents(runIn, run)
+			result.run = runIn
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyCommandForAutoSimulation(table runIn, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+		-- Auto simulation discards the whole run on failure, so commands mutate the local aggregate in place.
+		if runIn == nil or runIn.autoMode ~= true then
+			return self:Failure("COMMAND_NOT_ALLOWED", runIn)
+		end
+		return self:SupportApplyCommandCore(runIn, partyId, command, argument,
+			graphSchemaVersion, runRuleVersion, runRulesVersion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportApplyCommandCore(table run, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		local validated = self:ValidateApplyCommandPreconditions(run, partyId, command, argument,
 			graphSchemaVersion, runRuleVersion, runRulesVersion)
 		if not validated.ok then
@@ -306,7 +327,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if command ~= "REST" and command ~= "WATCH_REST" and command ~= "FULL_REST" then
 				local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
 					party, run.dungeonTheme or "", command)
-				if not themeResult.ok then return self:Failure(themeResult.code, runIn) end
+				if not themeResult.ok then return self:Failure(themeResult.code, run) end
 			end
 			_ManualExplorationPartyDomainLogic:ApplyExhaustionIfNeeded(run, party)
 			_ManualExplorationEncounterDomainLogic:UpdateAlliances(run, party.partyId)
@@ -327,8 +348,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
-		self:ReplaceTableContents(runIn, run)
-		return { ok = true, code = "OK", run = runIn, stopReason = stop,
+		return { ok = true, code = "OK", run = run, stopReason = stop,
 			rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
 	end
 
@@ -395,7 +415,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 			return "NPC_SQUAD_COLLISION"
 		end
-		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+		if run.autoMode == true or _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			-- Hold the destination function until every already-queued rival action has resolved.
 			-- A rival entering during that window upgrades this provisional defer to SQUAD_ENCOUNTER.
 			party.deferredNodeFunction = true

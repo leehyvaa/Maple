@@ -255,10 +255,14 @@ script ManualExplorationRunDomainLogic extends Logic
 				party.snapshotId = rival ~= nil and (rival.snapshotId or "") or ""
 				party.publicOwnerId = rival ~= nil and (rival.publicOwnerId or "") or ""
 				party.ownerToken = rival ~= nil and (rival.ownerToken or rival.teamId or "") or ""
+				party.teamId = rival ~= nil and (rival.teamId or "") or ""
 				party.directive = _RivalEncounterPolicyLogic:ResolveSnapshotDirective(rival, partyId)
 				party.huntToken = rival ~= nil and (rival.huntToken or "") or ""
 				party.avoidToken = rival ~= nil and (rival.avoidToken or "") or ""
+				party.strategyPlan = rival ~= nil
+					and _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(rival.strategyPlan) or nil
 			end
+			_AutoExplorationDecisionLogic:EnsureAutoStrategyState(party)
 			parties[partyId] = party
 			table.insert(partyOrder, partyId)
 		end

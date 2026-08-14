@@ -157,10 +157,14 @@ script AutoExplorationCombatLogic extends Logic
 			return themeResult.code
 		end
 		-- Publish the already-resolved cue stream only after the full HP/theme transition succeeds.
-		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+		if _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party) then
 			run.autoBattleReplays = run.autoBattleReplays or {}
 			table.insert(run.autoBattleReplays, { turn = run.turn, partyId = party.partyId,
 				nodeId = party.nodeId, encounterKind = encounterKind, replay = battle })
+			if run.captureSharedBattleReplays == true then
+				log("DE-AUTO BATTLE_REPLAY_CAPTURE party=" .. tostring(party.partyId)
+					.. " turn=" .. tostring(run.turn))
+			end
 		end
 		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party,
 			battle.winner == "PARTY")

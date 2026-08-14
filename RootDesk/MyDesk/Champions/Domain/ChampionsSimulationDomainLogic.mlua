@@ -123,7 +123,8 @@ script ChampionsSimulationDomainLogic extends Logic
 					sourceKind = "USER_SNAPSHOT", ownerToken = rival.teamId, teamId = rival.teamId,
 					directive = rival.strategyId or rival.directive or "",
 					strategyId = rival.strategyId or rival.directive or "",
-					huntToken = rival.huntToken or "", avoidToken = rival.avoidToken or "" })
+					huntToken = rival.huntToken or "", avoidToken = rival.avoidToken or "",
+					strategyPlan = rival.strategyPlan } )
 			end
 		end
 		local rivalCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("RIVAL_COUNT")
@@ -238,7 +239,8 @@ script ChampionsSimulationDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ResolvePartyDirective(table squad, integer seed)
 		local strategyId = squad ~= nil and (squad.strategyId or "") or ""
-		if strategyId == "BOSS" or strategyId == "FAST" or strategyId == "TREASURE" or strategyId == "SAFE" then
+		if _AutoExplorationPolicyCatalogLogic:IsCanonicalStrategyId(strategyId)
+			or strategyId == "FAST" or strategyId == "SAFE" then
 			return strategyId
 		end
 		return _ChampionsLeaguePolicyLogic:GetDirective(seed)
@@ -423,6 +425,7 @@ script ChampionsSimulationDomainLogic extends Logic
 				combatants = self:ApplyRoundAttackBuff(squad.combatants or {}, squad.bossAttackBp or 0),
 				formationVersion = squad.formationVersion or 1, strategyId = squad.strategyId,
 				huntToken = squad.huntToken or "", avoidToken = squad.avoidToken or "",
+				strategyPlan = squad.strategyPlan,
 				memberIds = squad.memberIds, isFill = squad.isFill == true, bossAttackBp = 0 })
 		end
 		local seed = _ChampionsLeaguePolicyLogic:StableHash(seedText)
@@ -440,11 +443,22 @@ script ChampionsSimulationDomainLogic extends Logic
 		rivals.roster.playerHuntToken = anchor.huntToken or ""
 		rivals.roster.playerAvoidToken = anchor.avoidToken or ""
 		rivals.roster.playerOwnerToken = anchor.teamId or ""
+		rivals.roster.playerStrategyPlan = anchor.strategyPlan
+		context.frozenInput.strategyPlan = anchor.strategyPlan
 		local directive = self:ResolvePartyDirective(anchor, seed)
+		-- Exact six-human roster + ordinary auto rules. Keep simulating until every
+		-- human party escapes/eliminates or the dungeon closes. Replay capture is
+		-- presentation-only and must not change combat/arrival/defeat semantics.
 		context.frozenInput.simulateUntilAllPartiesStop = true
 		context.frozenInput.championshipSharedRound = true
+		context.frozenInput.captureSharedBattleReplays = true
+		local simStartedAt = _UtilLogic.ElapsedSeconds
 		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, anchor.combatants or {},
 			directive, rivals.roster, context.dungeonId, context.frozenInput)
+		log("DE-CHAMPIONS ROUND_SIM_TIMING elapsed=" .. tostring(_UtilLogic.ElapsedSeconds - simStartedAt)
+			.. " ok=" .. tostring(simulation ~= nil and simulation.ok == true)
+			.. " parties=" .. tostring(#squads)
+			.. " code=" .. tostring(simulation ~= nil and (simulation.code or "OK") or "SIMULATION_FAILED"))
 		if simulation == nil or simulation.ok ~= true or simulation.run == nil then
 			log("DE-CHAMPIONS ROUND_SIM shared=true ok=false code="
 				.. tostring(simulation ~= nil and simulation.code or "SIMULATION_FAILED"))
@@ -517,6 +531,8 @@ script ChampionsSimulationDomainLogic extends Logic
 		end
 		rivals.roster.playerHuntToken = squad.huntToken or ""
 		rivals.roster.playerAvoidToken = squad.avoidToken or ""
+		rivals.roster.playerStrategyPlan = squad.strategyPlan
+		context.frozenInput.strategyPlan = squad.strategyPlan
 		local directive = self:ResolvePartyDirective(squad, seed)
 		local combatants = self:ApplyRoundAttackBuff(squad.combatants or {}, squad.bossAttackBp or 0)
 		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, combatants,
@@ -574,6 +590,8 @@ script ChampionsSimulationDomainLogic extends Logic
 		end
 		rivals.roster.playerHuntToken = squad.huntToken or ""
 		rivals.roster.playerAvoidToken = squad.avoidToken or ""
+		rivals.roster.playerStrategyPlan = squad.strategyPlan
+		context.frozenInput.strategyPlan = squad.strategyPlan
 		local directive = self:ResolvePartyDirective(squad, seed)
 		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, squad.combatants or {},
 			directive, rivals.roster, context.dungeonId, context.frozenInput)
