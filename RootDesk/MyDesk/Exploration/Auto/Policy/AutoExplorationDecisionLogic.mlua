@@ -870,6 +870,9 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		party.strategyPlan = plan
 		party.autoStrategyState.btVisits = 0
+		-- Phase timings are diagnostics only. SEARCH_COUNTS reports how many searches ran, not what
+		-- they cost, so per-phase wall clock is the only way to attribute tick cost. Never read by logic.
+		local tickStartedAt = _UtilLogic.ElapsedSeconds
 		run.cachedEdgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
 		_AutoExplorationPathfindingLogic:EnsureSearchCounts(run)
 		run.searchCounts.ownRouteTables = 0
@@ -877,30 +880,39 @@ script AutoExplorationDecisionLogic extends Logic
 		run.searchCounts.escapeIndexes = 0
 		run.searchCounts.perCandidateFullSearch = 0
 		run.searchCounts.bossHiddenReverseSearch = 0
+		local edgeIndexDoneAt = _UtilLogic.ElapsedSeconds
 		run.legalPathParty = party
 		run.cachedOwnRoutes = _AutoExplorationRouteTableSupportLogic:BuildPartyRouteTable(run, party, party.nodeId)
 		_AutoExplorationPathfindingLogic:AddSearchCount(run, "ownRouteTables", 1)
+		local ownRoutesDoneAt = _UtilLogic.ElapsedSeconds
 		party.autoStrategyState.legalIntel = self:BuildLegalIntelView(run, party)
+		local intelDoneAt = _UtilLogic.ElapsedSeconds
 		local maxVisits = _AutoExplorationPolicyCatalogLogic:GetInteger("BT_MAX_NODE_VISITS_PER_TICK")
 		if maxVisits < 1 then
 			maxVisits = 32
 		end
 		local choice = self:BtVisit(party, maxVisits) and self:BtForcedSurvival(run, party, plan) or nil
+		local forcedDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtPartyListOverlays(run, party, plan) or nil
 		end
+		local overlaysDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtIncidentalFarming(run, party, plan) or nil
 		end
+		local incidentalDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtMainStrategy(run, party, plan) or nil
 		end
+		local mainDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtScoutIntel(run, party, plan) or nil
 		end
+		local scoutDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			choice = self:BtVisit(party, maxVisits) and self:BtExploreFrontier(run, party, plan) or nil
 		end
+		local frontierDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			if party.autoStrategyState.btVisits > maxVisits then
 				log("DE-AUTO BT_LOOP_GUARD party=" .. tostring(party.partyId)
@@ -909,6 +921,17 @@ script AutoExplorationDecisionLogic extends Logic
 			choice = { status = "SUCCESS", command = "WAIT", argument = "", nodeId = party.nodeId or "",
 				reason = "BT_WAIT_FALLBACK" }
 		end
+		log("DE-AUTO BT_TIMING party=" .. tostring(party.partyId)
+			.. " edgeIndex=" .. tostring(edgeIndexDoneAt - tickStartedAt)
+			.. " ownRoutes=" .. tostring(ownRoutesDoneAt - edgeIndexDoneAt)
+			.. " intel=" .. tostring(intelDoneAt - ownRoutesDoneAt)
+			.. " forced=" .. tostring(forcedDoneAt - intelDoneAt)
+			.. " overlays=" .. tostring(overlaysDoneAt - forcedDoneAt)
+			.. " incidental=" .. tostring(incidentalDoneAt - overlaysDoneAt)
+			.. " main=" .. tostring(mainDoneAt - incidentalDoneAt)
+			.. " scout=" .. tostring(scoutDoneAt - mainDoneAt)
+			.. " frontier=" .. tostring(frontierDoneAt - scoutDoneAt)
+			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - tickStartedAt))
 		return self:FinishBtTick(run, party, plan, choice)
 	end
 
@@ -1119,11 +1142,14 @@ script AutoExplorationDecisionLogic extends Logic
 				return { status = "SUCCESS", command = "USE_NODE", argument = "", nodeId = "",
 					reason = "INCIDENTAL_FARM_USE" }
 			end
-			return { status = "SUCCESS", command = "SKIP_NODE", argument = "", nodeId = "",
-				reason = "INCIDENTAL_FARM_SKIP" }
 		end
-		return { status = "SUCCESS", command = "SKIP_NODE", argument = "", nodeId = "",
-			reason = "INCIDENTAL_MONSTER_SKIP" }
+		-- Declining an incidental node function is a selector rejection, not a game action. Emitting
+		-- SKIP_NODE here terminalized the tick with a zero-cost command, so the scheduler kept
+		-- re-selecting the same party forever. Falling through keeps the decision inside this tick.
+		log("DE-AUTO INCIDENTAL_FALLTHROUGH party=" .. tostring(party.partyId)
+			.. " node=" .. tostring(nodeId)
+			.. " kind=" .. tostring(knownType))
+		return nil
 	end
 
 	@ExecSpace("ServerOnly")

@@ -371,6 +371,7 @@ script AutoExplorationSimulationLogic extends Logic
 			return { ok = true, shouldContinue = false }
 		end
 		local partyId = party.partyId
+		local beforeSignature = self:BuildSchedulerProgressSignature(run, party)
 		local partyDirective = _AutoExplorationEncounterLogic:ResolveActingDirective(
 			run, party, directive)
 		local pendingEncounter = party.pendingEncounter
@@ -385,7 +386,8 @@ script AutoExplorationSimulationLogic extends Logic
 			if resolvedEncounter == "SQUAD_ENCOUNTER" then
 				return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run, shouldContinue = false }
 			end
-			return { ok = true, shouldContinue = true }
+			return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
+				"AUTO_PENDING_ENCOUNTER", tostring(resolvedEncounter))
 		end
 		if party.deferredNodeFunction == true and party.deferredNodeReason == "ARRIVAL_WINDOW"
 			and (party.deferredNodeId == "" or party.deferredNodeId == party.nodeId)
@@ -402,7 +404,8 @@ script AutoExplorationSimulationLogic extends Logic
 			if self:IsAutoSimulationHardFailure(resolvedArrival) then
 				return { ok = false, code = resolvedArrival, run = run, shouldContinue = false }
 			end
-			return { ok = true, shouldContinue = true }
+			return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
+				"ARRIVAL_WINDOW", tostring(arrivalStop or "NONE"))
 		end
 		if party.deferredNodeFunction == true and party.deferredNodeReason == "ARRIVAL_WINDOW"
 			and useStrategyPlan == true then
@@ -505,7 +508,51 @@ script AutoExplorationSimulationLogic extends Logic
 			.. " choose=" .. tostring(chooseDoneAt - selectDoneAt)
 			.. " apply=" .. tostring(_UtilLogic.ElapsedSeconds - chooseDoneAt)
 			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - stepStartedAt))
-		return { ok = true, shouldContinue = true }
+		return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
+			command, choice.reason or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildSchedulerProgressSignature(table run, table party)
+		-- Serializes only the scheduler authority the acting party must advance. Comparing an explicit
+		-- closed field list keeps the watchdog deterministic; it never reads wall clock or table order.
+		if run == nil or party == nil then
+			return ""
+		end
+		local encounter = party.pendingEncounter or {}
+		local activity = party.pendingActivity or {}
+		local nodeBattle = party.pendingNodeBattle or {}
+		return tostring(run.turn or 0)
+			.. "|" .. tostring(run.elapsedTicks or 0)
+			.. "|" .. tostring(run.state or "")
+			.. "|" .. tostring(party.nodeId or "")
+			.. "|" .. tostring(party.state or "")
+			.. "|" .. tostring(party.actionGauge or 0)
+			.. "|" .. tostring(party.commandIndex or 0)
+			.. "|" .. tostring(party.deferredNodeFunction == true)
+			.. "|" .. tostring(party.deferredNodeId or "")
+			.. "|" .. tostring(party.deferredNodeReason or "")
+			.. "|" .. tostring(encounter.kind or "")
+			.. "|" .. tostring(encounter.otherPartyId or "")
+			.. "|" .. tostring(activity.kind or "")
+			.. "|" .. tostring(activity.activityToken or "")
+			.. "|" .. tostring(nodeBattle.encounterKind or "")
+			.. "|" .. tostring(nodeBattle.battleKey or "")
+			.. "|" .. tostring(party.bossEngaged == true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAutoStepProgressResult(table run, string partyId, string beforeSignature, string command,
+			string reason)
+		-- Transient step diagnostics only. Nothing here is persisted into the run or the replay payload.
+		local party = run.parties[partyId]
+		local afterSignature = self:BuildSchedulerProgressSignature(run, party)
+		return { ok = true, shouldContinue = true,
+			progressChanged = afterSignature ~= beforeSignature,
+			partyId = partyId,
+			nodeId = party ~= nil and (party.nodeId or "") or "",
+			command = command or "",
+			reason = reason or "" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -721,22 +768,49 @@ script AutoExplorationSimulationLogic extends Logic
 			maxSteps = maxSteps * math.max(1, partyCount)
 			log("DE-AUTO SHARED_ROUND_STEPS max=" .. tostring(maxSteps) .. " parties=" .. tostring(partyCount))
 		end
+		-- Zero-cost command loops advance neither the gauge scheduler nor the dungeon clock, so neither
+		-- TIMEOUT, ALL_INACTIVE, nor NO_ACTING_PARTY can end them. This watchdog is the only bound.
+		local noProgressLimit = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_NO_PROGRESS_REPEAT_LIMIT")
+		local noProgressRepeat = 0
+		local stoppedEarly = false
 		for actionIndex = 1, maxSteps do
 			if run.state == "TIMEOUT" then
 				if untilAllStop == true then
 					log("DE-AUTO SHARED_ROUND_STOP reason=DUNGEON_CLOSED i=" .. tostring(actionIndex))
 				end
+				stoppedEarly = true
 				break
 			end
 			if untilAllStop ~= true then
 				local player = run.parties[run.playerPartyId]
 				if player == nil or player.state ~= "ACTIVE" then
+					stoppedEarly = true
 					break
 				end
 			end
 			local step = self:SimulateFrozenSnapshotStep(run, summary, directive, run.dungeonId)
 			if not step.ok then
 				return step
+			end
+			if step.shouldContinue == true then
+				if step.progressChanged == true then
+					noProgressRepeat = 0
+				else
+					noProgressRepeat += 1
+					if noProgressRepeat >= noProgressLimit then
+						local guardParty = run.parties[step.partyId or ""]
+						log_error("DE-AUTO NO_PROGRESS_GUARD party=" .. tostring(step.partyId or "")
+							.. " node=" .. tostring(step.nodeId or "")
+							.. " cmd=" .. tostring(step.command or "")
+							.. " reason=" .. tostring(step.reason or "")
+							.. " repeat=" .. tostring(noProgressRepeat)
+							.. " turn=" .. tostring(run.turn or 0)
+							.. " tick=" .. tostring(run.elapsedTicks or 0)
+							.. " gauge=" .. tostring(guardParty ~= nil and (guardParty.actionGauge or 0) or 0)
+							.. " commandIndex=" .. tostring(guardParty ~= nil and (guardParty.commandIndex or 0) or 0))
+						return { ok = false, code = "AUTO_NO_PROGRESS_GUARD" }
+					end
+				end
 			end
 			if untilAllStop == true then
 				local activeCount = self:CountActiveParties(run)
@@ -748,6 +822,7 @@ script AutoExplorationSimulationLogic extends Logic
 				end
 				if activeCount <= 0 then
 					log("DE-AUTO SHARED_ROUND_STOP reason=ALL_INACTIVE i=" .. tostring(actionIndex))
+					stoppedEarly = true
 					break
 				end
 			end
@@ -756,7 +831,19 @@ script AutoExplorationSimulationLogic extends Logic
 					log("DE-AUTO SHARED_ROUND_STOP reason=NO_ACTING_PARTY i=" .. tostring(actionIndex)
 						.. " runState=" .. tostring(run.state or ""))
 				end
+				stoppedEarly = true
 				break
+			end
+		end
+		if untilAllStop == true and stoppedEarly ~= true then
+			local remainingActive = self:CountActiveParties(run)
+			if remainingActive > 0 then
+				-- Burning the whole shared budget with parties still active is never a valid round.
+				log_error("DE-AUTO SHARED_ROUND_BUDGET_EXHAUSTED active=" .. tostring(remainingActive)
+					.. " max=" .. tostring(maxSteps)
+					.. " turn=" .. tostring(run.turn or 0)
+					.. " tick=" .. tostring(run.elapsedTicks or 0))
+				return { ok = false, code = "AUTO_SHARED_STEP_BUDGET_EXHAUSTED" }
 			end
 		end
 		return self:BuildFrozenSimulationResult(run, summary, directive, normalized)
