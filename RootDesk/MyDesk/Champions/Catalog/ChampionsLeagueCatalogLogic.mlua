@@ -85,8 +85,10 @@ script ChampionsLeagueCatalogLogic extends Logic
 			MATCH_PLAYER_COUNT = { unit = "COUNT", minimum = 6, maximum = 6 },
 			ROUND_COUNT = { unit = "COUNT", minimum = 3, maximum = 3 },
 			PRELIM_MATCH_LIMIT = { unit = "COUNT", minimum = 1, maximum = 10 },
+			PRELIM_QUALIFY_RANK_MAX = { unit = "COUNT", minimum = 1, maximum = 6 },
+			MAIN_MATCH_LIMIT = { unit = "COUNT", minimum = 1, maximum = 10 },
+			MAIN_QUALIFY_RANK_MAX = { unit = "COUNT", minimum = 1, maximum = 6 },
 			FINALS_MATCH_LIMIT = { unit = "COUNT", minimum = 1, maximum = 10 },
-			QUALIFY_RANK_MAX = { unit = "COUNT", minimum = 1, maximum = 6 },
 			ROUND_PREP_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 600000 },
 			TRACK_B_ABILITY_MAX = { unit = "STAT", minimum = 1, maximum = 999 },
 			TRACK_B_EQUIP_LEVEL_MAX = { unit = "LEVEL", minimum = 1, maximum = 20 },
@@ -96,18 +98,20 @@ script ChampionsLeagueCatalogLogic extends Logic
 			SIMULATION_CACHE_MAX = { unit = "COUNT", minimum = 1, maximum = 10000 },
 			DIFFICULTY_MIN_BP = { unit = "BASIS_POINTS", minimum = 1, maximum = 100000 },
 			BASIS_POINTS_DENOMINATOR = { unit = "BASIS_POINTS", minimum = 100, maximum = 1000000 },
-			RANKING_LIMIT_MAX = { unit = "COUNT", minimum = 1, maximum = 10000 },
 			SCORE_MIN = { unit = "SCORE", minimum = 1, maximum = 1000000000 },
 			POWER_MIN = { unit = "SCORE", minimum = 1, maximum = 1000000000 },
 			BOSS_HP_MIN = { unit = "HP", minimum = 1, maximum = 1000000000 },
-			MAX_REWARD_RANK = { unit = "COUNT", minimum = 1, maximum = 10000 },
 			TERRAIN_SEED_DIVISOR = { unit = "DIVISOR", minimum = 1, maximum = 2147483647 },
 			COMBATANT_LEVEL_MIN = { unit = "LEVEL", minimum = 1, maximum = 1000 },
 			PUBLIC_SNAPSHOT_QUERY_LIMIT = { unit = "COUNT", minimum = 1, maximum = 1000 },
 			EVENT_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
-			ROSTER_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
+			REGISTRATION_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
 			PRELIM_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
-			FINALS_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 }
+			MAIN_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
+			FINALS_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
+			SETTLEMENT_DURATION_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 2147483647 },
+			CHAMPIONS_BUSINESS_DATE_SHIFT_MS = { unit = "MILLISECONDS", minimum = 0, maximum = 86399999 },
+			MATCH_QUEUE_TIMEOUT_MS = { unit = "MILLISECONDS", minimum = 1000, maximum = 600000 }
 		}
 	end
 
@@ -145,9 +149,10 @@ script ChampionsLeagueCatalogLogic extends Logic
 		if rules.ROSTER_SIZE.value ~= 9
 			or rules.MATCH_PLAYER_COUNT.value ~= 6
 			or rules.ROUND_COUNT.value ~= 3
-			or rules.ROSTER_DURATION_MS.value + rules.PRELIM_DURATION_MS.value + rules.FINALS_DURATION_MS.value
+			or rules.REGISTRATION_DURATION_MS.value + rules.PRELIM_DURATION_MS.value + rules.MAIN_DURATION_MS.value + rules.FINALS_DURATION_MS.value + rules.SETTLEMENT_DURATION_MS.value
 				~= rules.EVENT_DURATION_MS.value
-			or rules.QUALIFY_RANK_MAX.value > rules.MATCH_PLAYER_COUNT.value
+			or rules.PRELIM_QUALIFY_RANK_MAX.value > rules.MATCH_PLAYER_COUNT.value
+			or rules.MAIN_QUALIFY_RANK_MAX.value > rules.MATCH_PLAYER_COUNT.value
 			or rules.DIFFICULTY_MIN_BP.value > rules.BASIS_POINTS_DENOMINATOR.value then
 				return nil
 			end
@@ -168,11 +173,14 @@ script ChampionsLeagueCatalogLogic extends Logic
 		for row = 1, data:GetRowCount() do
 			local item = { phaseId = data:GetCell(row, "phaseId") or "",
 				fieldName = data:GetCell(row, "fieldName") or "",
+				offsetMs = tonumber(data:GetCell(row, "offsetMs")),
 				offsetBp = tonumber(data:GetCell(row, "offsetBp")),
 				sortOrder = tonumber(data:GetCell(row, "sortOrder")),
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if item.phaseId == "" or item.fieldName == "" or item.operatorNote == ""
 				or byId[item.phaseId] ~= nil or seenField[item.fieldName]
+				or not _MasterDataValueLogic:IsInteger(item.offsetMs) or item.offsetMs < 0
+				or item.offsetMs > rules.EVENT_DURATION_MS.value
 				or not _MasterDataValueLogic:IsInteger(item.offsetBp) or item.offsetBp < 0
 				or item.offsetBp > rules.BASIS_POINTS_DENOMINATOR.value
 				or not _MasterDataValueLogic:IsInteger(item.sortOrder)
@@ -186,16 +194,16 @@ script ChampionsLeagueCatalogLogic extends Logic
 			table.insert(phases, item)
 		end
 		table.sort(phases, function(a, b) return a.sortOrder < b.sortOrder end)
-		local previousOffset = -1
+		local previousOffsetMs = -1
 		for index, item in ipairs(phases) do
-			if item.sortOrder ~= index or item.offsetBp <= previousOffset then
+			if item.sortOrder ~= index or item.offsetMs <= previousOffsetMs then
 				return nil
 			end
-			previousOffset = item.offsetBp
+			previousOffsetMs = item.offsetMs
 		end
 		local requiredFields = { START = "startsAtUtcMs", REGISTRATION_END = "registrationEndsAtUtcMs",
-			PRELIM_END = "preliminaryEndsAtUtcMs", FINALS_END = "finalsEndsAtUtcMs",
-			SETTLEMENT = "settlementAtUtcMs", END = "endsAtUtcMs" }
+			PRELIM_END = "preliminaryEndsAtUtcMs", MAIN_END = "mainEndsAtUtcMs",
+			FINALS_END = "finalsEndsAtUtcMs", END = "endsAtUtcMs" }
 		local requiredCount = 0
 		for phaseId, fieldName in pairs(requiredFields) do
 			requiredCount += 1
@@ -203,7 +211,11 @@ script ChampionsLeagueCatalogLogic extends Logic
 				return nil
 			end
 		end
-		if byId.START.offsetBp ~= 0 or byId.END.offsetBp ~= rules.BASIS_POINTS_DENOMINATOR.value then
+		if byId.START.offsetMs ~= 0 or byId.END.offsetMs ~= rules.EVENT_DURATION_MS.value
+			or byId.REGISTRATION_END.offsetMs ~= rules.REGISTRATION_DURATION_MS.value
+			or byId.PRELIM_END.offsetMs ~= rules.REGISTRATION_DURATION_MS.value + rules.PRELIM_DURATION_MS.value
+			or byId.MAIN_END.offsetMs ~= rules.REGISTRATION_DURATION_MS.value + rules.PRELIM_DURATION_MS.value + rules.MAIN_DURATION_MS.value
+			or byId.FINALS_END.offsetMs ~= rules.REGISTRATION_DURATION_MS.value + rules.PRELIM_DURATION_MS.value + rules.MAIN_DURATION_MS.value + rules.FINALS_DURATION_MS.value then
 			return nil
 		end
 		if #phases ~= requiredCount then
@@ -368,45 +380,57 @@ script ChampionsLeagueCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadRewardTiers(table leagues, table rules)
-		-- Loads contiguous rank-to-reward-tier ranges for every configured league.
+		-- Loads stage and group placement ranges for every configured league.
 		local data = _DataService:GetTable("ChampionsRewardTierData")
 		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsRewardTierData") then
 			return nil
 		end
+		local allowedStages = { PRELIMINARY = true, MAIN_TOURNAMENT = true, FINALS = true }
 		local byLeague = {}
 		local seenOrder = {}
 		for row = 1, data:GetRowCount() do
 			local item = { leagueId = data:GetCell(row, "leagueId") or "",
-				minRank = tonumber(data:GetCell(row, "minRank")), maxRank = tonumber(data:GetCell(row, "maxRank")),
+				stageId = data:GetCell(row, "stageId") or "",
+				minPlacement = tonumber(data:GetCell(row, "minPlacement")),
+				maxPlacement = tonumber(data:GetCell(row, "maxPlacement")),
 				rewardTier = data:GetCell(row, "rewardTier") or "",
 				sortOrder = tonumber(data:GetCell(row, "sortOrder")),
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
-			if leagues.byId[item.leagueId] == nil or item.rewardTier == "" or item.operatorNote == ""
-				or not _MasterDataValueLogic:IsInteger(item.minRank) or not _MasterDataValueLogic:IsInteger(item.maxRank)
-				or item.minRank < 1 or item.maxRank < item.minRank or item.maxRank > rules.MAX_REWARD_RANK.value
+			if leagues.byId[item.leagueId] == nil or not allowedStages[item.stageId]
+				or item.rewardTier == "" or item.operatorNote == ""
+				or _SeasonRewardDomainLogic:GetChampionsReward(item.rewardTier) == nil
+				or not _MasterDataValueLogic:IsInteger(item.minPlacement) or not _MasterDataValueLogic:IsInteger(item.maxPlacement)
+				or item.minPlacement < 1 or item.maxPlacement < item.minPlacement or item.maxPlacement > rules.MATCH_PLAYER_COUNT.value
 				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
 			seenOrder[item.sortOrder] = true
 			byLeague[item.leagueId] = byLeague[item.leagueId] or {}
-			table.insert(byLeague[item.leagueId], item)
+			byLeague[item.leagueId][item.stageId] = byLeague[item.leagueId][item.stageId] or {}
+			table.insert(byLeague[item.leagueId][item.stageId], item)
 		end
 		for _, league in ipairs(leagues.ordered) do
-			local rows = byLeague[league.leagueId]
-			if rows == nil then
+			local stageMap = byLeague[league.leagueId]
+			if stageMap == nil then
 				return nil
 			end
-			table.sort(rows, function(a, b) return a.minRank < b.minRank end)
-			local expectedRank = 1
-			for _, item in ipairs(rows) do
-				if item.minRank ~= expectedRank then
+			for stageId, _ in pairs(allowedStages) do
+				local rows = stageMap[stageId]
+				if rows == nil then
 					return nil
 				end
-				expectedRank = item.maxRank + 1
-			end
-			if expectedRank ~= rules.MAX_REWARD_RANK.value + 1 then
-				return nil
+				table.sort(rows, function(a, b) return a.minPlacement < b.minPlacement end)
+				local expected = 1
+				for _, item in ipairs(rows) do
+					if item.minPlacement ~= expected then
+						return nil
+					end
+					expected = item.maxPlacement + 1
+				end
+				if expected ~= rules.MATCH_PLAYER_COUNT.value + 1 then
+					return nil
+				end
 			end
 		end
 		return byLeague
@@ -677,17 +701,25 @@ script ChampionsLeagueCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string GetRewardTier(string leagueId, integer rank)
-		-- Resolves one configured contiguous rank range to its reward tier.
+	method string GetRewardTier(string leagueId, string stageId, integer placement)
+		-- Resolves one configured stage and group placement to its reward tier.
 		if not self:EnsureLoaded() then
 			return ""
 		end
-		for _, item in ipairs(self.RewardTiersByLeague[leagueId or ""] or {}) do
-			if rank >= item.minRank and rank <= item.maxRank then
+		local stageMap = self.RewardTiersByLeague[leagueId or ""] or nil
+		local stageRows = stageMap ~= nil and stageMap[stageId or ""] or nil
+		local safePlacement = _MasterDataValueLogic:IsInteger(placement) and placement or 6
+		for _, item in ipairs(stageRows or {}) do
+			if safePlacement >= item.minPlacement and safePlacement <= item.maxPlacement then
 				return item.rewardTier
 			end
 		end
-		return "PARTICIPATION"
+		if stageId == "FINALS" then
+			return "TIER_FINAL_TOP6"
+		elseif stageId == "MAIN_TOURNAMENT" then
+			return "TIER_MAIN_PARTICIPATION"
+		end
+		return "TIER_PRELIM_PARTICIPATION"
 	end
 
 	@ExecSpace("ServerOnly")

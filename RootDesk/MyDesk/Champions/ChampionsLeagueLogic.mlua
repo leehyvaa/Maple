@@ -183,63 +183,9 @@ script ChampionsLeagueLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnsureRankingRow(table season, string league, table squad)
-		-- Delegates ranking-row aggregate creation to the domain service.
-		return _ChampionsBracketDomainLogic:EnsureRankingRow(season, league, squad)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table FindEntrant(table entrants, string teamId)
-		-- Delegates entrant lookup to the domain service.
-		return _ChampionsBracketDomainLogic:FindEntrant(entrants, teamId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void RunPreliminaryRound(table season, string league, integer roundIndex)
-		-- Delegates one configured preliminary round to the domain service.
-		_ChampionsBracketDomainLogic:RunPreliminaryRound(season, league, roundIndex)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetLeagueRanking(table season, string league, integer limit)
-		-- Delegates deterministic league ranking projection to the domain service.
-		return _ChampionsBracketDomainLogic:GetLeagueRanking(season, league, limit)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SeedBracket(table season, string league)
-		-- Delegates configured bracket seeding to the domain service.
-		_ChampionsBracketDomainLogic:SeedBracket(season, league)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table RunMatch(table season, string league, string stageId, string firstTeamId, string secondTeamId, integer matchIndex)
-		-- Delegates one fair bracket match to the domain service.
-		return _ChampionsBracketDomainLogic:RunMatch(season, league, stageId, firstTeamId, secondTeamId, matchIndex)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ResolveBracketStage(table season, string league)
-		-- Delegates the data-authored opening bracket phase to the domain service.
-		_ChampionsBracketDomainLogic:ResolveBracketStage(season, league)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ResolveLowerFinal(table season, string league)
-		-- Delegates the data-authored lower-final phase to the domain service.
-		_ChampionsBracketDomainLogic:ResolveLowerFinal(season, league)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string GetRewardTier(string league, integer rank)
+	method string GetRewardTier(string league, string stageId, integer placement)
 		-- Delegates rank-to-reward-tier resolution to the domain service.
-		return _ChampionsLeaguePolicyLogic:GetRewardTier(league, rank)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ResolveGrandFinal(table season, string league)
-		-- Delegates the data-authored final phase and placement scoring to the domain service.
-		_ChampionsBracketDomainLogic:ResolveGrandFinal(season, league)
+		return _ChampionsLeaguePolicyLogic:GetRewardTier(league, stageId, placement)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -255,21 +201,15 @@ script ChampionsLeagueLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetRanking(table season, integer limit)
-		-- Delegates cross-league ranking projection to the domain service.
-		return _ChampionsBracketDomainLogic:GetRanking(season, limit)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table PurchaseCosmetic(table season, string profileId, string cosmeticId, string operationId)
 		-- Delegates the explicit personal-entitlement rejection contract to the domain service.
 		return _ChampionsSeasonDomainLogic:PurchaseCosmetic(season, profileId, cosmeticId, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientRanking(table season, string league)
-		-- Delegates privacy-safe client ranking projection to the domain service.
-		return _ChampionsBracketDomainLogic:BuildClientRanking(season, league)
+	method table LeaveQueue(table season, string league, string phase, string ownerToken)
+		-- Delegates queue cancellation to the domain service.
+		return _ChampionsMatchDomainLogic:LeaveQueue(season, league, phase, ownerToken)
 	end
 
 	@ExecSpace("ServerOnly")

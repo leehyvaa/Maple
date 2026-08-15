@@ -46,25 +46,34 @@ script ChampionsLeaguePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSchedule(string seasonId)
-		-- Projects the ordered BP schedule table into the persisted season timestamp contract.
+		-- Projects the ordered schedule table into the persisted season timestamp contract.
 		if not self:EnsureReady() then
 			return nil
 		end
 		local eventMs = math.max(1, self:GetRuleInteger("EVENT_DURATION_MS"))
-		local weekIndex = tonumber(string.sub(seasonId or "", 2)) or 0
-		local weekMs = math.max(1, _CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"))
-		local startsAt = weekIndex * weekMs
-		local denominator = self:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
-		local result = { schemaVersion = 5 }
+		local shiftMs = self:GetRuleInteger("CHAMPIONS_BUSINESS_DATE_SHIFT_MS")
+		local startsAt = 0
+		local rawSeason = seasonId or ""
+		if string.sub(rawSeason, 1, 2) == "C_" and string.len(rawSeason) >= 9 then
+			local year = tonumber(string.sub(rawSeason, 3, 6))
+			local month = tonumber(string.sub(rawSeason, 8, 9))
+			if year ~= nil and month ~= nil and month >= 1 and month <= 12 then
+				startsAt = DateTime(year, month, 1, 0, 0, 0).Elapsed - shiftMs
+			end
+		else
+			local eventIndex = tonumber(string.sub(rawSeason, 2)) or 0
+			startsAt = eventIndex * eventMs
+		end
+		local result = { schemaVersion = 6, durationMs = eventMs }
 		local schedulePhases = _ChampionsLeagueCatalogLogic:GetSchedulePhases()
 		for _, phase in ipairs(schedulePhases) do
-			result[phase.fieldName] = startsAt + math.floor(eventMs * phase.offsetBp / denominator)
+			result[phase.fieldName] = startsAt + (phase.offsetMs or 0)
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetWeeklyConditions(string seasonId)
+	method table GetEventConditions(string seasonId)
 		-- Deterministically selects one authored mutation and terrain without embedding content arrays in code.
 		if not self:EnsureReady() then
 			return nil
@@ -88,20 +97,78 @@ script ChampionsLeaguePolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildWeek(integer nowUtcMs)
-		-- Builds the current week identity, exact operator schedule bounds, and selected conditions.
+	method table GetWeeklyConditions(string seasonId)
+		return self:GetEventConditions(seasonId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEvent(integer nowUtcMs)
+		-- Builds monthly event identity (KST 05:00 reset), active 12-day window, and condition payload.
 		if not self:EnsureReady() then
 			return nil
 		end
-		local index = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
-		local weekId = "W" .. tostring(index)
-		local schedule = self:BuildSchedule(weekId)
-		local conditions = self:GetWeeklyConditions(weekId)
-		if schedule == nil or conditions == nil then
+		local eventMs = math.max(1, self:GetRuleInteger("EVENT_DURATION_MS"))
+		local shiftMs = self:GetRuleInteger("CHAMPIONS_BUSINESS_DATE_SHIFT_MS")
+		local businessDate = DateTime(nowUtcMs + shiftMs)
+		local year = businessDate.Year
+		local month = businessDate.Month
+		local monthText = month < 10 and ("0" .. tostring(month)) or tostring(month)
+		local eventId = "C_" .. tostring(year) .. "_" .. monthText
+
+		local startsAtUtcMs = DateTime(year, month, 1, 0, 0, 0).Elapsed - shiftMs
+		local endsAtUtcMs = startsAtUtcMs + eventMs
+		local active = (nowUtcMs >= startsAtUtcMs) and (nowUtcMs < endsAtUtcMs)
+
+		local prevYear = (month == 1) and (year - 1) or year
+		local prevMonth = (month == 1) and 12 or (month - 1)
+		local prevMonthText = prevMonth < 10 and ("0" .. tostring(prevMonth)) or tostring(prevMonth)
+		local previousEventId = "C_" .. tostring(prevYear) .. "_" .. prevMonthText
+
+		local nextYear = (month == 12) and (year + 1) or year
+		local nextMonth = (month == 12) and 1 or (month + 1)
+		local nextMonthText = nextMonth < 10 and ("0" .. tostring(nextMonth)) or tostring(nextMonth)
+		local nextEventId = "C_" .. tostring(nextYear) .. "_" .. nextMonthText
+		local nextStartsAtUtcMs = DateTime(nextYear, nextMonth, 1, 0, 0, 0).Elapsed - shiftMs
+
+		local conditions = self:GetEventConditions(eventId)
+		if conditions == nil then
 			return nil
 		end
-		return { weekId = weekId, startsAtUtcMs = schedule.startsAtUtcMs, endsAtUtcMs = schedule.endsAtUtcMs,
-			mutationId = conditions.mutationId, terrainId = conditions.terrainId }
+		return {
+			eventId = eventId,
+			state = active and "ACTIVE" or "OFF_SEASON",
+			active = active,
+			startsAtUtcMs = startsAtUtcMs,
+			endsAtUtcMs = endsAtUtcMs,
+			durationMs = eventMs,
+			previousEventId = previousEventId,
+			nextEventId = nextEventId,
+			nextStartsAtUtcMs = nextStartsAtUtcMs,
+			mutationId = conditions.mutationId,
+			terrainId = conditions.terrainId
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildWeek(integer nowUtcMs)
+		local current = self:BuildEvent(nowUtcMs)
+		if current == nil then
+			return nil
+		end
+		return {
+			weekId = current.eventId,
+			eventId = current.eventId,
+			state = current.state,
+			active = current.active,
+			startsAtUtcMs = current.startsAtUtcMs,
+			endsAtUtcMs = current.endsAtUtcMs,
+			durationMs = current.durationMs,
+			previousEventId = current.previousEventId,
+			nextEventId = current.nextEventId,
+			nextStartsAtUtcMs = current.nextStartsAtUtcMs,
+			mutationId = current.mutationId,
+			terrainId = current.terrainId
+		}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -187,9 +254,9 @@ script ChampionsLeaguePolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string GetRewardTier(string league, integer rank)
-		-- Resolves the authored league rank range to its entitlement reward tier.
-		return _ChampionsLeagueCatalogLogic:GetRewardTier(league, rank)
+	method string GetRewardTier(string league, string stageId, integer placement)
+		-- Resolves the authored league stage and placement to its entitlement reward tier.
+		return _ChampionsLeagueCatalogLogic:GetRewardTier(league, stageId, placement)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -255,6 +322,11 @@ script ChampionsLeaguePolicyLogic extends Logic
 			rosterSize = self:GetRuleInteger("ROSTER_SIZE"),
 			matchPlayerCount = self:GetRuleInteger("MATCH_PLAYER_COUNT"),
 			roundCount = self:GetRuleInteger("ROUND_COUNT"),
+			prelimMatchLimit = self:GetRuleInteger("PRELIM_MATCH_LIMIT"),
+			prelimQualifyRankMax = self:GetRuleInteger("PRELIM_QUALIFY_RANK_MAX"),
+			mainMatchLimit = self:GetRuleInteger("MAIN_MATCH_LIMIT"),
+			mainQualifyRankMax = self:GetRuleInteger("MAIN_QUALIFY_RANK_MAX"),
+			finalsMatchLimit = self:GetRuleInteger("FINALS_MATCH_LIMIT"),
 			realUserTeamsOnly = true, npcFallback = false, idempotentRegistration = true }
 	end
 

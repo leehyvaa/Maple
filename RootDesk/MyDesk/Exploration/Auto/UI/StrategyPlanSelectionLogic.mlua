@@ -233,12 +233,18 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string EncodeChampionsSubmitJson(any facade, table memberIds)
+	method string EncodeChampionsSubmitJson(any facade, table memberIds, string matchId, integer roundIndex)
 		-- Championship round plan including roster member IDs and full strategyPlan.
 		local plan = self:BuildPlanTable(facade)
-		return _HttpService:JSONEncode({ strategyId = plan.strategyId, memberIds = memberIds or {},
-			huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
-			strategyPlan = plan })
+		return _HttpService:JSONEncode({
+			matchId = matchId or "",
+			roundIndex = roundIndex or 0,
+			strategyId = plan.strategyId,
+			memberIds = memberIds or {},
+			huntToken = plan.huntToken or "",
+			avoidToken = plan.avoidToken or "",
+			strategyPlan = plan
+		})
 	end
 
 end

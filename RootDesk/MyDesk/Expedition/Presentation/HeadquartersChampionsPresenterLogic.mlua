@@ -226,7 +226,11 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		end
 		local ids = self:EnsureRosterIds(facade)
 		local memberIds = { tostring(ids[1] or ""), tostring(ids[2] or ""), tostring(ids[3] or "") }
-		local plan = _StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(facade, memberIds)
+		local seasonView = facadeView:GetSeason()
+		local playerMatch = seasonView ~= nil and seasonView.playerMatch or nil
+		local matchId = playerMatch ~= nil and playerMatch.matchId or ""
+		local roundIndex = playerMatch ~= nil and playerMatch.roundIndex or 1
+		local plan = _StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(facade, memberIds, matchId, roundIndex)
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.081"))
 		_GameRequestBridgeSeasonLogic:RequestSubmitChampionsRound(bridge, plan,
 			"season-round-" .. _UtilLogic:NewGuid())

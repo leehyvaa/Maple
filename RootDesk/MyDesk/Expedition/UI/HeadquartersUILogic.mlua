@@ -721,11 +721,46 @@ script HeadquartersUILogic extends Logic
 		_HeadquartersChampionsPresenterLogic:CaptureSeasonPayload(self, result)
 		local season = result.season or {}
 		local registration = season.playerRegistration or {}
+		local offSeason = (result.calendar ~= nil and result.calendar.state == "OFF_SEASON")
+			or (season.calendar ~= nil and season.calendar.state == "OFF_SEASON")
+		local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
+		local leagueState = league.state or "REGISTRATION"
+		local isRegistered = registration.registered == true
+		local hasActiveMatch = season.playerMatch ~= nil and season.playerMatch.active == true
+
+		local canRegister = (not offSeason) and (leagueState == "REGISTRATION") and (not isRegistered)
+		local canJoinQueue = false
+		if (not offSeason) and isRegistered and (not hasActiveMatch) then
+			if leagueState == "PRELIMINARY" then
+				local prelimPlayed = registration.prelimMatchesPlayed or 0
+				local prelimLimit = registration.prelimMatchLimit or 3
+				canJoinQueue = prelimPlayed < prelimLimit
+			elseif leagueState == "MAIN_TOURNAMENT" then
+				local mainPlayed = registration.mainMatchesPlayed or 0
+				local mainLimit = registration.mainMatchLimit or 3
+				canJoinQueue = registration.qualifiedMain == true and mainPlayed < mainLimit
+			elseif leagueState == "FINALS" then
+				local finalsPlayed = registration.finalsMatchesPlayed or 0
+				local finalsLimit = registration.finalsMatchLimit or 1
+				canJoinQueue = registration.qualifiedFinals == true and finalsPlayed < finalsLimit
+			end
+		end
+		local canSubmitRound = (not offSeason) and hasActiveMatch
+
+		if isvalid(self.RegisterSeasonButton) then
+			self.RegisterSeasonButton.Enable = canRegister
+		end
+		if isvalid(self.JoinChampionsQueueButton) then
+			self.JoinChampionsQueueButton.Enable = canJoinQueue
+		end
+		if isvalid(self.SubmitChampionsRoundButton) then
+			self.SubmitChampionsRoundButton.Enable = canSubmitRound
+		end
 		if operation == "RegisterSeason" and registration.registered == true then
 			self.SelectedLeague = registration.league or self.SelectedLeague
 		end
 		self:UpdateLeagueButtons()
-		local lines = self:BuildHeadquartersSeasonLines(season, registration)
+		local lines = self:BuildHeadquartersSeasonLines(season, registration, offSeason, result.calendar or season.calendar)
 		self.ChampionsBody.Text = table.concat(lines, "\n")
 		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
 		if operation == "SeasonCosmetic" then
@@ -748,22 +783,20 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildHeadquartersSeasonLines(table season, table registration)
+	method table BuildHeadquartersSeasonLines(table season, table registration, boolean offSeason, table calendar)
 		local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
-		local ranking = league.ranking or {}
 		local conditions = season.conditions or {}
 		local leagueName = self.SelectedLeague == "TRACK_A"
 			and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
 			or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
-		local stateNames = { REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
+		local stateNames = {
+			REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
 			PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"),
-			FINALS = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
-			RESULTS_READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.085"),
-			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082") }
-		local bracketNames = { NOT_READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.083"),
-			READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.084"),
-			RUNNING = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
-			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.085") }
+			MAIN_TOURNAMENT = _PresentationCopyCatalogLogic:Text("champions.stage.main_tournament"),
+			FINALS = _PresentationCopyCatalogLogic:Text("champions.stage.finals"),
+			RESULTS_READY = _PresentationCopyCatalogLogic:Text("champions.stage.results_ready"),
+			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082")
+		}
 		local mutationNames = {
 			TRAP_DENSITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.111"),
 			ELITE_MONSTERS = _PresentationCopyCatalogLogic:Text("ui.headquarters.088"),
@@ -782,22 +815,28 @@ script HeadquartersUILogic extends Logic
 			ANCIENT_MINE = _PresentationCopyCatalogLogic:Text("ui.headquarters.117"),
 			SKY_FORTRESS = _PresentationCopyCatalogLogic:Text("ui.headquarters.118")
 		}
-		local prelimLimit = (season.playerMatch ~= nil and season.playerMatch.prelimMatchLimit) or 3
+		local prelimMatches = registration.prelimMatchesPlayed or 0
+		local prelimLimit = registration.prelimMatchLimit or 3
+		local mainMatches = registration.mainMatchesPlayed or 0
+		local mainLimit = registration.mainMatchLimit or 3
+		local finalsMatches = registration.finalsMatchesPlayed or 0
+		local finalsLimit = registration.finalsMatchLimit or 1
+		local stateLabel = stateNames[league.state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")
+		if offSeason then
+			stateLabel = _PresentationCopyCatalogLogic:Text("ui.headquarters.110")
+		end
 		local lines = {
 			_PresentationCopyCatalogLogic:Text("ui.headquarters.092")
-				.. tostring(season.seasonId
-				or "-")
+				.. tostring(season.seasonId or "-")
 				.. " · "
 				.. leagueName
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.093")
-				.. (stateNames[league.state]
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")),
+				.. stateLabel,
 			_PresentationCopyCatalogLogic:Text("ui.headquarters.094")
-				.. tostring(league.entrantCount
-				or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.095")
-				.. tostring((season.playerMatch ~= nil and season.playerMatch.prelimMatchesPlayed) or 0)
-				.. "/" .. tostring(prelimLimit),
+				.. tostring(league.entrantCount or 0)
+				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.prelim_matches") .. ": " .. tostring(prelimMatches) .. "/" .. tostring(prelimLimit)
+				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.main_matches") .. ": " .. tostring(mainMatches) .. "/" .. tostring(mainLimit)
+				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.stage.finals") .. ": " .. tostring(finalsMatches) .. "/" .. tostring(finalsLimit),
 			_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
 				.. (mutationNames[conditions.mutationId]
 				or tostring(conditions.mutationId or _PresentationCopyCatalogLogic:Text("ui.headquarters.097")))
@@ -808,27 +847,31 @@ script HeadquartersUILogic extends Logic
 				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100")
 				.. tostring(registration.league)
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.101")
-				.. tostring(registration.rosterSize
-				or 0)
+				.. tostring(registration.rosterSize or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.102"))
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.103"),
 		}
+		if registration.registered == true then
+			local statusParts = {}
+			if registration.qualifiedMain == true then
+				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_main") .. "]")
+			end
+			if registration.qualifiedFinals == true then
+				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_finals") .. "]")
+			end
+			if registration.finalPlacement ~= nil and registration.finalPlacement > 0 then
+				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.final_placement") .. " " .. tostring(registration.finalPlacement) .. "]")
+			end
+			if #statusParts > 0 then
+				table.insert(lines, table.concat(statusParts, " "))
+			end
+			local tier = registration.settledRewardTier ~= "" and registration.settledRewardTier or registration.previewRewardTier
+			if tier ~= nil and tier ~= "" then
+				table.insert(lines, _PresentationCopyCatalogLogic:Text("champions.status.guaranteed_reward") .. ": " .. tostring(tier))
+			end
+		end
 		if league.devFallback ~= nil and league.devFallback ~= "" then
 			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.104"))
-		end
-		local rankingRows = _UIPresentationRuleCatalogLogic:GetInteger("HEADQUARTERS_RANKING_ROWS")
-		for index = 1, math.min(rankingRows, #ranking) do
-			local row = ranking[index]
-			table.insert(lines,
-				tostring(row.rank
-					or index)
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.105")
-					.. tostring(row.displayName
-					or _PresentationCopyCatalogLogic:Text("ui.headquarters.106"))
-					.. " · "
-					.. tostring(row.score
-					or 0)
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.107"))
 		end
 		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.108"))
 		return lines

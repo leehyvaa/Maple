@@ -327,20 +327,17 @@ script EndgameApplicationSupportLogic extends Logic
 			and leagueState.completedStages.FINALS ~= true) then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
 		end
-		local best = season.rankings ~= nil and season.rankings[registration.league] ~= nil
-			and season.rankings[registration.league][registration.registrationId] or nil
-		if best == nil or best.rewardTier == nil or best.rewardTier == "PENDING" then
+		if registration.settledRewardTier == nil or registration.settledRewardTier == "" then
 			_ChampionsMatchDomainLogic:ReconcileLeagueSettlement(season, registration.league)
-			best = season.rankings ~= nil and season.rankings[registration.league] ~= nil
-				and season.rankings[registration.league][registration.registrationId] or nil
 		end
-		if best == nil or best.rewardTier == nil or best.rewardTier == "PENDING" then
+		if registration.settledRewardTier == nil or registration.settledRewardTier == "" then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
 		end
 		local resourceData = resources:GetData()
 		local operationId = _ChampionsLeagueLogic:OperationKey(ownerToken, "REWARD", season.seasonId)
 		local grant = _SeasonPassEntitlementLogic:GrantChampionsRewardState(resourceData, season.seasonId,
-			registration.league, best.rank, best.rewardTier, operationId, nowUtcMs)
+			registration.league, registration.settledStageId or "", registration.settledPlacement or 0,
+			registration.settledRewardTier, operationId, nowUtcMs)
 		if not grant.ok then
 			return grant
 		end
@@ -357,7 +354,8 @@ script EndgameApplicationSupportLogic extends Logic
 			end
 		end
 		log("DE-CHAMPIONS REWARD season=" .. tostring(season.seasonId) .. " league=" .. registration.league
-			.. " rank=" .. tostring(best.rank) .. " tier=" .. tostring(best.rewardTier)
+			.. " stage=" .. tostring(registration.settledStageId) .. " placement=" .. tostring(registration.settledPlacement)
+			.. " tier=" .. tostring(registration.settledRewardTier)
 			.. " duplicate=" .. tostring(grant.duplicate == true) .. " saveOk=" .. tostring(grant.saveOk == true))
 		return grant
 	end

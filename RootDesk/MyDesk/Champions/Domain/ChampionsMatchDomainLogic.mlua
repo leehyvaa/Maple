@@ -33,16 +33,69 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table FindActiveMatch(table season, string ownerToken)
-		for id, match in pairs(season.matches or {}) do
-			if id ~= "schemaVersion" and match.status ~= "RESOLVED" then
-				for _, player in ipairs(match.players or {}) do
-					if player.ownerToken == ownerToken then
-						return match
+		for id, match in pairs(season ~= nil and season.matches or {}) do
+			if id ~= "schemaVersion" and (match.status == "OPEN" or match.status == "IN_PROGRESS" or match.status == "PREP") then
+				local currentPhase = (season.leagueStates ~= nil and season.leagueStates[match.league] ~= nil) and season.leagueStates[match.league].state or ""
+				if currentPhase == "" or currentPhase == match.phase then
+					for _, player in ipairs(match.players or {}) do
+						if player.ownerToken == ownerToken then
+							return match
+						end
 					end
 				end
 			end
 		end
 		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExpireStalePhaseMatches(table season)
+		if season == nil or season.matches == nil or season.leagueStates == nil then
+			return { changed = false }
+		end
+		local changed = false
+		for id, match in pairs(season.matches) do
+			if id ~= "schemaVersion" and (match.status == "OPEN" or match.status == "IN_PROGRESS" or match.status == "PREP") then
+				local currentPhase = season.leagueStates[match.league] ~= nil and season.leagueStates[match.league].state or ""
+				if currentPhase ~= "" and currentPhase ~= match.phase then
+					match.status = "EXPIRED"
+					changed = true
+					log("DE-CHAMPIONS MATCH_EXPIRED_ON_PHASE_ADVANCE id=" .. tostring(id)
+						.. " matchPhase=" .. tostring(match.phase) .. " currentPhase=" .. tostring(currentPhase))
+				end
+			end
+		end
+		return { changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PruneCompletedMatches(table season, integer keepCount)
+		if season == nil or season.matches == nil then
+			return { changed = false }
+		end
+		local maxKeep = keepCount or 20
+		local completed = {}
+		for id, match in pairs(season.matches) do
+			if id ~= "schemaVersion" and (match.status == "RESOLVED" or match.status == "EXPIRED") then
+				table.insert(completed, match)
+			end
+		end
+		if #completed <= maxKeep then
+			return { changed = false }
+		end
+		table.sort(completed, function(a, b)
+			return (a.createdAtUtcMs or 0) < (b.createdAtUtcMs or 0)
+		end)
+		local removeCount = #completed - maxKeep
+		local changed = false
+		for i = 1, removeCount do
+			local m = completed[i]
+			if m ~= nil and m.matchId ~= nil then
+				season.matches[m.matchId] = nil
+				changed = true
+			end
+		end
+		return { changed = changed }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -112,41 +165,426 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsRegistrationEligibleForPhase(table registration, string league, string phase)
+		if registration == nil or registration.league ~= league then
+			return false
+		end
+		if phase == "PRELIMINARY" then
+			return true
+		elseif phase == "MAIN_TOURNAMENT" then
+			return registration.qualifiedMain == true
+		elseif phase == "FINALS" then
+			return registration.qualifiedFinals == true
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SampleEligibleGhostRegistrations(table season, string league, string phase, table excludeTokens, integer count, integer seed)
+		local candidates = {}
+		local seenOwners = {}
+		for id, registration in pairs(season ~= nil and season.registrations or {}) do
+			if id ~= "schemaVersion" and self:IsRegistrationEligibleForPhase(registration, league, phase) then
+				local owner = registration.ownerToken or ""
+				if owner ~= "" and excludeTokens[owner] ~= true and seenOwners[owner] ~= true and #(registration.roster or {}) == 9 then
+					seenOwners[owner] = true
+					table.insert(candidates, registration)
+				end
+			end
+		end
+		table.sort(candidates, function(a, b)
+			return (a.registrationId or "") < (b.registrationId or "")
+		end)
+		local selected = {}
+		local total = #candidates
+		if total > 0 then
+			local offset = (seed or 0) % total
+			for i = 1, math.min(count, total) do
+				local idx = ((offset + i - 1) % total) + 1
+				local donor = candidates[idx]
+				table.insert(selected, donor)
+				excludeTokens[donor.ownerToken] = true
+			end
+		end
+		return selected
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ComputeProceduralAverages(table season, string league, string phase, table humanPlayers)
+		local sumHp = 0
+		local sumAtk = 0
+		local sumMag = 0
+		local sumPwr = 0
+		local count = 0
+		local eligibleRegs = {}
+
+		local function AccumulateRegistration(reg)
+			if reg == nil or reg.roster == nil then return end
+			for _, c in ipairs(reg.roster) do
+				sumHp += (tonumber(c.maxHp) or 100)
+				sumAtk += (tonumber(c.attack) or 10)
+				sumMag += (tonumber(c.magic) or 10)
+				sumPwr += (tonumber(c.power) or 50)
+				count += 1
+			end
+		end
+
+		for id, reg in pairs(season ~= nil and season.registrations or {}) do
+			if id ~= "schemaVersion" and self:IsRegistrationEligibleForPhase(reg, league, phase) then
+				table.insert(eligibleRegs, reg)
+				AccumulateRegistration(reg)
+			end
+		end
+
+		table.sort(eligibleRegs, function(a, b)
+			return (a.registrationId or "") < (b.registrationId or "")
+		end)
+		local templateRegId = (#eligibleRegs > 0) and eligibleRegs[1].registrationId or ""
+
+		if count == 0 then
+			for _, p in ipairs(humanPlayers or {}) do
+				local reg = season.registrations ~= nil and season.registrations[p.registrationId] or nil
+				AccumulateRegistration(reg)
+			end
+		end
+
+		if count == 0 then
+			return {
+				avgMaxHp = 1000,
+				avgAttack = 100,
+				avgMagic = 100,
+				avgPower = 500,
+				templateRegistrationId = ""
+			}
+		end
+
+		return {
+			avgMaxHp = math.max(1, math.floor((sumHp / count) + 0.5)),
+			avgAttack = math.max(1, math.floor((sumAtk / count) + 0.5)),
+			avgMagic = math.max(1, math.floor((sumMag / count) + 0.5)),
+			avgPower = math.max(1, math.floor((sumPwr / count) + 0.5)),
+			templateRegistrationId = templateRegId
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GenerateProceduralRoster(table season, string league, string phase, table aiPlayer)
+		local prof = aiPlayer.proceduralProfile or {}
+		local templateReg = (prof.templateRegistrationId ~= nil and prof.templateRegistrationId ~= "")
+			and (season.registrations ~= nil and season.registrations[prof.templateRegistrationId] or nil) or nil
+		local templateRoster = templateReg ~= nil and templateReg.roster or nil
+		local roles = { "WARRIOR", "MAGE", "ROGUE", "ARCHER", "PRIEST" }
+		local elements = { "PHYSICAL", "FIRE", "ICE", "LIGHTNING", "HOLY" }
+		local ranges = { "MELEE", "RANGED", "MELEE", "RANGED", "RANGED" }
+		local roster = {}
+		local avgPower = prof.avgPower or 500
+		local derivedDef = math.max(1, math.floor(avgPower * 0.08))
+		local baseStat = math.max(5, math.floor(avgPower / 10))
+		for slot = 1, 9 do
+			local templateCombatant = templateRoster ~= nil and templateRoster[((slot - 1) % #templateRoster) + 1] or nil
+			local charId = aiPlayer.ownerToken .. ":C" .. tostring(slot)
+			local roleIdx = ((slot - 1) % #roles) + 1
+			local skills = templateCombatant ~= nil and (templateCombatant.generalSkillIds or templateCombatant.skillIds) or {}
+			local c = {
+				schemaVersion = 1,
+				characterId = charId,
+				sourceCharacterId = charId,
+				name = "AI_MEMBER_" .. tostring(slot),
+				role = roles[roleIdx],
+				combatElement = elements[roleIdx],
+				attackRange = ranges[roleIdx],
+				level = templateCombatant ~= nil and templateCombatant.level or 1,
+				maxHp = prof.avgMaxHp or 1000,
+				attack = prof.avgAttack or 100,
+				magic = prof.avgMagic or 100,
+				defense = templateCombatant ~= nil and templateCombatant.defense or derivedDef,
+				magicDefense = templateCombatant ~= nil and templateCombatant.magicDefense or derivedDef,
+				power = avgPower,
+				stats = {
+					str = math.max(5, math.floor(baseStat * (roleIdx == 1 and 1.5 or 0.8))),
+					agi = math.max(5, math.floor(baseStat * ((roleIdx == 3 or roleIdx == 4) and 1.5 or 0.8))),
+					int = math.max(5, math.floor(baseStat * ((roleIdx == 2 or roleIdx == 5) and 1.5 or 0.8))),
+					vit = math.max(5, math.floor(baseStat * (roleIdx == 1 and 1.3 or 1.0))),
+					sense = baseStat,
+					luck = baseStat
+				},
+				injurySeverity = "NONE",
+				skillIds = skills,
+				generalSkillIds = skills,
+				visual = templateCombatant ~= nil and templateCombatant.visual or nil
+			}
+			table.insert(roster, c)
+		end
+		return roster
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMatchPlayerRegistration(table season, table player)
+		if player == nil then return nil end
+		if player.aiSourceKind == "PROCEDURAL" then
+			local roster = self:GenerateProceduralRoster(season, player.league or "", "", player)
+			return {
+				schemaVersion = 6,
+				league = player.league or "",
+				ownerToken = player.ownerToken,
+				registrationId = player.ownerToken,
+				roster = roster
+			}
+		end
+		return season.registrations ~= nil and season.registrations[player.registrationId] or nil
+	end
+
+	@ExecSpace("ServerOnly")
 	method table CreateMatch(table season, string league, string phase, table players, integer nowUtcMs)
-		local matchId = _ChampionsLeaguePolicyLogic:CompactId("M", league .. ":" .. phase .. ":" .. tostring(nowUtcMs)
-			.. ":" .. tostring(#players))
-		local match = { schemaVersion = 5, matchId = matchId, league = league, phase = phase,
-			status = "PREP", roundIndex = 1, createdAtUtcMs = nowUtcMs, players = players, plans = { schemaVersion = 5 } }
+		local humanTokens = {}
+		for _, p in ipairs(players or {}) do
+			if p.isAi ~= true and p.ownerToken ~= nil and p.ownerToken ~= "" then
+				table.insert(humanTokens, p.ownerToken)
+			end
+		end
+		table.sort(humanTokens)
+		local oldestQueuedAt = (players ~= nil and players[1] ~= nil and players[1].queuedAtUtcMs) or nowUtcMs
+		season.matchSequence = (season.matchSequence or 0) + 1
+		local seedText = league .. ":" .. phase .. ":" .. tostring(oldestQueuedAt) .. ":" .. table.concat(humanTokens, ",")
+			.. ":" .. tostring(nowUtcMs) .. ":" .. tostring(season.matchSequence)
+		local matchId = _ChampionsLeaguePolicyLogic:CompactId("M", seedText)
+
+		-- Assign canonical matchId-derived AI tokens
+		for slotIndex, p in ipairs(players or {}) do
+			if p.isAi == true then
+				local kind = p.aiSourceKind == "GHOST" and "G" or "P"
+				p.ownerToken = "AI:" .. kind .. ":" .. matchId .. ":S" .. tostring(slotIndex)
+			end
+		end
+
+		local match = { schemaVersion = 6, matchId = matchId, league = league, phase = phase,
+			status = "OPEN", roundIndex = 1, createdAtUtcMs = nowUtcMs, players = players, plans = { schemaVersion = 6 } }
 		season.matches[matchId] = match
 		return match
 	end
 
 	@ExecSpace("ServerOnly")
-	method table FillMakerPlayers(table season, string league, table players, integer needed)
-		local used = {}
-		for _, player in ipairs(players) do
-			used[player.ownerToken] = true
-		end
-		for id, registration in pairs(season.registrations or {}) do
-			if #players >= needed then
-				break
+	method table NormalizeQueueEntries(table season, string league, string phase, integer nowUtcMs)
+		season.queues = season.queues or { schemaVersion = 6 }
+		local queueKey = league .. ":" .. phase
+		local rawQueue = season.queues[queueKey] or {}
+		local normalized = {}
+		local seenTokens = {}
+		local changed = false
+
+		for _, item in ipairs(rawQueue) do
+			local token = (type(item) == "table") and (item.ownerToken or "") or (type(item) == "string" and item or "")
+			local queuedAt = (type(item) == "table") and (item.queuedAtUtcMs or nowUtcMs) or nowUtcMs
+			if type(item) == "string" then
+				changed = true
 			end
-			if id ~= "schemaVersion" and registration.league == league and used[registration.ownerToken] ~= true then
-				used[registration.ownerToken] = true
-				table.insert(players, { ownerToken = "MAKER:" .. registration.registrationId,
-					registrationId = registration.registrationId, isFill = true, totalScore = 0,
-					roundScores = {}, heavyInjuredIds = {}, bossAttackBp = 0 })
+			if token ~= "" and seenTokens[token] ~= true then
+				local reg = self:FindOwnerRegistration(season, token)
+				if reg ~= nil and self:IsRegistrationEligibleForPhase(reg, league, phase) then
+					seenTokens[token] = true
+					table.insert(normalized, { ownerToken = token, queuedAtUtcMs = queuedAt })
+				else
+					changed = true
+				end
+			elseif token ~= "" and seenTokens[token] == true then
+				changed = true
 			end
 		end
-		local index = 1
-		while #players < needed do
-			local donor = players[1]
-			table.insert(players, { ownerToken = "MAKER:BOT:" .. tostring(index),
-				registrationId = donor.registrationId, isFill = true, totalScore = 0,
-				roundScores = {}, heavyInjuredIds = {}, bossAttackBp = 0 })
-			index += 1
+
+		if #rawQueue ~= #normalized then
+			changed = true
 		end
-		return players
+
+		season.queues[queueKey] = normalized
+		return { queue = normalized, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LeaveQueue(table season, string league, string phase, string ownerToken)
+		if season == nil or season.queues == nil or ownerToken == nil or ownerToken == "" then
+			return { ok = true, removed = false }
+		end
+		local queueKey = (league or "") .. ":" .. (phase or "")
+		local rawQueue = season.queues[queueKey]
+		if rawQueue == nil then
+			return { ok = true, removed = false }
+		end
+		local nextQueue = {}
+		local removed = false
+		for _, item in ipairs(rawQueue) do
+			local token = (type(item) == "table") and item.ownerToken or item
+			if token == ownerToken then
+				removed = true
+			else
+				table.insert(nextQueue, item)
+			end
+		end
+		if removed then
+			season.queues[queueKey] = nextQueue
+		end
+		return { ok = true, removed = removed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PruneInvalidQueueEntries(table season)
+		if season == nil or season.queues == nil or season.leagueStates == nil then
+			return { changed = false }
+		end
+		local changed = false
+		local validKeys = {}
+		for leagueId, stateRow in pairs(season.leagueStates) do
+			if leagueId ~= "schemaVersion" and stateRow ~= nil and stateRow.state ~= nil then
+				validKeys[leagueId .. ":" .. stateRow.state] = true
+			end
+		end
+		for queueKey, _ in pairs(season.queues) do
+			if queueKey ~= "schemaVersion" and validKeys[queueKey] ~= true then
+				season.queues[queueKey] = nil
+				changed = true
+			end
+		end
+		return { changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryResolveQueue(table season, string league, string phase, integer nowUtcMs, boolean makerMode)
+		local normRes = self:NormalizeQueueEntries(season, league, phase, nowUtcMs)
+		local queue = normRes.queue
+		local queueChanged = normRes.changed
+		local queueKey = league .. ":" .. phase
+
+		local needed = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
+		local timeoutMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_TIMEOUT_MS")
+
+		local oldestQueuedAt = (#queue > 0) and (queue[1].queuedAtUtcMs or nowUtcMs) or nowUtcMs
+		local timedOut = (#queue > 0) and ((nowUtcMs - oldestQueuedAt) >= timeoutMs)
+		local ready = (#queue >= needed) or timedOut
+
+		if not ready or #queue == 0 then
+			return { created = false, match = nil, changed = queueChanged }
+		end
+
+		local humanCount = math.min(#queue, needed)
+		local players = {}
+		local excludeTokens = {}
+
+		for i = 1, humanCount do
+			local entry = table.remove(queue, 1)
+			local row = self:FindOwnerRegistration(season, entry.ownerToken)
+			if row ~= nil then
+				excludeTokens[entry.ownerToken] = true
+				table.insert(players, {
+					ownerToken = entry.ownerToken,
+					registrationId = row.registrationId,
+					queuedAtUtcMs = entry.queuedAtUtcMs,
+					isFill = false,
+					isAi = false,
+					totalScore = 0,
+					roundScores = {},
+					heavyInjuredIds = {},
+					bossAttackBp = 0
+				})
+			end
+		end
+
+		season.queues[queueKey] = queue
+
+		if #players == 0 then
+			return { created = false, match = nil, changed = true }
+		end
+
+		local aiNeeded = needed - #players
+		if aiNeeded > 0 then
+			local seed = nowUtcMs + #players
+			local ghostDonors = self:SampleEligibleGhostRegistrations(season, league, phase, excludeTokens, aiNeeded, seed)
+			local slotIndex = #players + 1
+
+			for _, donor in ipairs(ghostDonors) do
+				local cleanPlan = donor.lastStrategyPlan ~= nil and _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(donor.lastStrategyPlan) or nil
+				if cleanPlan ~= nil then
+					cleanPlan.huntTokens = {}
+					cleanPlan.avoidTokens = {}
+					cleanPlan.cooperateTokens = {}
+				end
+				table.insert(players, {
+					ownerToken = "AI:G:PENDING:S" .. tostring(slotIndex),
+					sourceOwnerToken = donor.ownerToken,
+					registrationId = donor.registrationId,
+					league = league,
+					isFill = true,
+					isAi = true,
+					aiSourceKind = "GHOST",
+					frozenStrategyId = donor.lastStrategyId or "",
+					frozenStrategyPlan = cleanPlan,
+					totalScore = 0,
+					roundScores = {},
+					heavyInjuredIds = {},
+					bossAttackBp = 0
+				})
+				slotIndex += 1
+			end
+
+			local remainingAi = needed - #players
+			if remainingAi > 0 then
+				local averages = self:ComputeProceduralAverages(season, league, phase, players)
+				for pIndex = 1, remainingAi do
+					table.insert(players, {
+						ownerToken = "AI:P:PENDING:S" .. tostring(slotIndex),
+						sourceOwnerToken = "",
+						registrationId = "",
+						league = league,
+						isFill = true,
+						isAi = true,
+						aiSourceKind = "PROCEDURAL",
+						proceduralProfile = {
+							schemaVersion = 1,
+							avgMaxHp = averages.avgMaxHp,
+							avgAttack = averages.avgAttack,
+							avgMagic = averages.avgMagic,
+							avgPower = averages.avgPower,
+							templateRegistrationId = averages.templateRegistrationId
+						},
+						frozenStrategyId = "",
+						frozenStrategyPlan = nil,
+						totalScore = 0,
+						roundScores = {},
+						heavyInjuredIds = {},
+						bossAttackBp = 0
+					})
+					slotIndex += 1
+				end
+			end
+		end
+
+		local match = self:CreateMatch(season, league, phase, players, nowUtcMs)
+		log("DE-CHAMPIONS MATCH_START id=" .. match.matchId .. " league=" .. match.league
+			.. " phase=" .. match.phase .. " players=" .. tostring(#match.players)
+			.. " humans=" .. tostring(humanCount))
+		return { created = true, match = match, changed = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProcessExpiredQueues(table season, integer nowUtcMs)
+		if season == nil or season.leagueStates == nil then
+			return { changed = false }
+		end
+		local changed = false
+		local pruneRes = self:PruneInvalidQueueEntries(season)
+		if pruneRes.changed == true then
+			changed = true
+		end
+		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
+		for _, league in ipairs(leagueOrder) do
+			local leagueId = league.leagueId
+			local state = season.leagueStates[leagueId]
+			if state ~= nil and (state.state == "PRELIMINARY" or state.state == "MAIN_TOURNAMENT" or state.state == "FINALS") then
+				local res = self:TryResolveQueue(season, leagueId, state.state, nowUtcMs, false)
+				if res.changed == true or res.created == true then
+					changed = true
+				end
+			end
+		end
+		return { changed = changed }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -156,65 +594,65 @@ script ChampionsMatchDomainLogic extends Logic
 			return { ok = false, code = "CHAMPIONS_NOT_REGISTERED" }
 		end
 		local state = season.leagueStates[registration.league]
-		if state == nil or (state.state ~= "PRELIMINARY" and state.state ~= "FINALS") then
+		if state == nil or (state.state ~= "PRELIMINARY" and state.state ~= "MAIN_TOURNAMENT" and state.state ~= "FINALS") then
 			return { ok = false, code = "CHAMPIONS_MATCH_PHASE_CLOSED" }
 		end
-		if self:FindActiveMatch(season, ownerToken) ~= nil then
-			return { ok = true, code = "OK", duplicate = true, match = self:FindActiveMatch(season, ownerToken) }
+		local active = self:FindActiveMatch(season, ownerToken)
+		if active ~= nil then
+			return { ok = true, code = "OK", duplicate = true, match = active }
 		end
 		if state.state == "PRELIMINARY" then
 			if (registration.prelimMatchesPlayed or 0) >= _ChampionsLeaguePolicyLogic:GetRuleInteger("PRELIM_MATCH_LIMIT") then
 				return { ok = false, code = "CHAMPIONS_PRELIM_LIMIT" }
 			end
-		elseif registration.qualified ~= true then
-			return { ok = false, code = "CHAMPIONS_NOT_QUALIFIED" }
-		elseif registration.finalsPlayed == true
-			or (registration.finalsMatchesPlayed or 0) >= _ChampionsLeaguePolicyLogic:GetRuleInteger("FINALS_MATCH_LIMIT") then
-			return { ok = false, code = "CHAMPIONS_FINALS_LIMIT" }
+		elseif state.state == "MAIN_TOURNAMENT" then
+			if registration.qualifiedMain ~= true then
+				return { ok = false, code = "CHAMPIONS_NOT_QUALIFIED" }
+			end
+			if (registration.mainMatchesPlayed or 0) >= _ChampionsLeaguePolicyLogic:GetRuleInteger("MAIN_MATCH_LIMIT") then
+				return { ok = false, code = "CHAMPIONS_MAIN_LIMIT" }
+			end
+		elseif state.state == "FINALS" then
+			if registration.qualifiedFinals ~= true then
+				return { ok = false, code = "CHAMPIONS_NOT_QUALIFIED" }
+			end
+			if (registration.finalsMatchesPlayed or 0) >= _ChampionsLeaguePolicyLogic:GetRuleInteger("FINALS_MATCH_LIMIT") then
+				return { ok = false, code = "CHAMPIONS_FINALS_LIMIT" }
+			end
 		end
-		season.queues = season.queues or { schemaVersion = 5 }
+		season.queues = season.queues or { schemaVersion = 6 }
 		local queueKey = registration.league .. ":" .. state.state
-		local queue = season.queues[queueKey] or {}
-		for _, waiting in ipairs(queue) do
-			if waiting == ownerToken then
-				return { ok = true, code = "OK", queued = true }
+		local normRes = self:NormalizeQueueEntries(season, registration.league, state.state, nowUtcMs)
+		local queue = normRes.queue
+		local alreadyQueued = false
+		for _, item in ipairs(queue) do
+			if item.ownerToken == ownerToken then
+				alreadyQueued = true
+				break
 			end
 		end
-		table.insert(queue, ownerToken)
-		season.queues[queueKey] = queue
-		local needed = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
-		local ready = #queue >= needed or (makerMode and _ChampionsLeaguePolicyLogic:GetRuleInteger("MAKER_FILL_ENABLED") == 1)
-		if not ready then
-			return { ok = true, code = "OK", queued = true, waiting = #queue }
-		end
-		local players = {}
-		local take = math.min(#queue, needed)
-		for index = 1, take do
-			local token = table.remove(queue, 1)
-			local row = self:FindOwnerRegistration(season, token)
-			if row ~= nil then
-				table.insert(players, { ownerToken = token, registrationId = row.registrationId, isFill = false,
-					totalScore = 0, roundScores = {}, heavyInjuredIds = {}, bossAttackBp = 0 })
-			end
+
+		if not alreadyQueued then
+			table.insert(queue, { ownerToken = ownerToken, queuedAtUtcMs = nowUtcMs })
 		end
 		season.queues[queueKey] = queue
-		if #players < needed and makerMode then
-			self:FillMakerPlayers(season, registration.league, players, needed)
+
+		local resolution = self:TryResolveQueue(season, registration.league, state.state, nowUtcMs, makerMode)
+		if resolution.created == true and resolution.match ~= nil then
+			return { ok = true, code = "OK", match = resolution.match }
 		end
-		if #players < needed then
-			return { ok = true, code = "OK", queued = true, waiting = #players }
-		end
-		local match = self:CreateMatch(season, registration.league, state.state, players, nowUtcMs)
-		log("DE-CHAMPIONS MATCH_START id=" .. match.matchId .. " league=" .. match.league
-			.. " phase=" .. match.phase .. " players=" .. tostring(#match.players))
-		return { ok = true, code = "OK", match = match }
+
+		local timeoutMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_TIMEOUT_MS")
+		local oldestQueuedAt = (#queue > 0) and (queue[1].queuedAtUtcMs or nowUtcMs) or nowUtcMs
+		local remainingMs = math.max(0, timeoutMs - (nowUtcMs - oldestQueuedAt))
+
+		return { ok = true, code = "OK", queued = true, waiting = #queue, queuePhase = state.state, queueWaitRemainingMs = remainingMs }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AutoPlanForFill(table registration, table player, table match)
-		-- Picks a unique catalog strategy and simple hunt/avoid targets for maker fill bots.
 		local memberIds = {}
-		for _, row in ipairs(registration.roster or {}) do
+		for _, row in ipairs(registration ~= nil and (registration.roster or {}) or {}) do
 			local locked = false
 			for _, injured in ipairs(player.heavyInjuredIds or {}) do
 				if injured == row.sourceCharacterId then
@@ -229,46 +667,56 @@ script ChampionsMatchDomainLogic extends Logic
 				break
 			end
 		end
-		local slot = 1
-		local others = {}
-		for index, row in ipairs(match ~= nil and (match.players or {}) or {}) do
-			if row.ownerToken == player.ownerToken then
-				slot = index
-			elseif row.ownerToken ~= nil and row.ownerToken ~= "" then
-				table.insert(others, row.ownerToken)
-			end
-		end
-		local canonical = { "BOSS", "MONSTER_HUNT", "TREASURE", "BALANCE", "PARTY_HUNT" }
+
+		local isAi = player.aiSourceKind ~= nil and player.aiSourceKind ~= ""
 		local strategyId = "BALANCE"
-		if #canonical > 0 then
-			strategyId = canonical[((slot - 1) % #canonical) + 1]
-		end
-		local huntToken = ""
-		local avoidToken = ""
-		if #others > 0 then
-			huntToken = others[((slot - 1) % #others) + 1]
-			avoidToken = others[(slot % #others) + 1]
-			if avoidToken == huntToken and #others > 1 then
-				avoidToken = others[1]
-				if avoidToken == huntToken then
-					avoidToken = others[2]
+		local strategyPlan = nil
+		if player.frozenStrategyPlan ~= nil and player.frozenStrategyPlan.strategyId ~= nil and player.frozenStrategyPlan.strategyId ~= "" then
+			strategyId = player.frozenStrategyPlan.strategyId
+			strategyPlan = player.frozenStrategyPlan
+		elseif isAi and player.frozenStrategyId ~= nil and player.frozenStrategyId ~= "" then
+			strategyId = player.frozenStrategyId
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(strategyId, {
+				schemaVersion = 1, strategyId = strategyId, huntToken = "", avoidToken = "",
+				cooperateTokens = {}, aggressiveFarming = strategyId == "TREASURE" or strategyId == "BALANCE"
+			})
+		elseif not isAi and registration ~= nil and registration.lastStrategyPlan ~= nil and registration.lastStrategyPlan.strategyId ~= nil and registration.lastStrategyPlan.strategyId ~= "" then
+			strategyId = registration.lastStrategyPlan.strategyId
+			strategyPlan = registration.lastStrategyPlan
+		else
+			local slot = 1
+			for index, row in ipairs(match ~= nil and (match.players or {}) or {}) do
+				if row.ownerToken == player.ownerToken then
+					slot = index
+					break
 				end
 			end
+			local canonical = { "BOSS", "MONSTER_HUNT", "TREASURE", "BALANCE", "PARTY_HUNT" }
+			strategyId = canonical[((slot - 1) % #canonical) + 1]
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(strategyId, {
+				schemaVersion = 1, strategyId = strategyId, huntToken = "", avoidToken = "",
+				cooperateTokens = {}, aggressiveFarming = strategyId == "TREASURE" or strategyId == "BALANCE"
+			})
 		end
-		local cooperateToken = ""
-		if #others > 2 then
-			cooperateToken = others[((slot + 1) % #others) + 1]
-			if cooperateToken == huntToken or cooperateToken == avoidToken then
-				cooperateToken = ""
+
+		if strategyPlan ~= nil then
+			local sanitized = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(strategyPlan)
+			if sanitized ~= nil then
+				sanitized.huntTokens = {}
+				sanitized.avoidTokens = {}
+				sanitized.cooperateTokens = {}
+				strategyPlan = sanitized
 			end
 		end
-		local strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(strategyId, {
-			schemaVersion = 1, strategyId = strategyId, huntToken = huntToken, avoidToken = avoidToken,
-			cooperateTokens = cooperateToken ~= "" and { cooperateToken } or {},
-			aggressiveFarming = strategyId == "TREASURE" or strategyId == "BALANCE"
-		})
-		return { memberIds = memberIds, strategyId = strategyId, huntToken = huntToken, avoidToken = avoidToken,
-			strategyPlan = strategyPlan, heavyInjuredIds = player.heavyInjuredIds }
+
+		return {
+			memberIds = memberIds,
+			strategyId = strategyId,
+			huntToken = "",
+			avoidToken = "",
+			strategyPlan = strategyPlan,
+			heavyInjuredIds = player.heavyInjuredIds
+		}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -303,8 +751,7 @@ script ChampionsMatchDomainLogic extends Logic
 		if saved == nil or saved.ok ~= true then
 			log("DE-CHAMPIONS REPLAY_STORE_FAILED key=" .. cacheKey
 				.. " code=" .. tostring(saved ~= nil and saved.code or "CHAMPIONS_REPLAY_STORE_FAILED"))
-			return { ok = false, code = saved ~= nil and (saved.code or "CHAMPIONS_REPLAY_STORE_FAILED")
-				or "CHAMPIONS_REPLAY_STORE_FAILED" }
+			-- Non-fatal: keep in-memory replay and proceed with round finalization
 		end
 		local bundle = { schemaVersion = 1, cacheKey = cacheKey,
 			dungeonId = shared.dungeonId or "", dungeonName = shared.dungeonName or "",
@@ -312,7 +759,7 @@ script ChampionsMatchDomainLogic extends Logic
 		for ownerToken, job in pairs(shared.jobs or {}) do
 			if ownerToken ~= "schemaVersion" and job ~= nil then
 				bundle.viewers[ownerToken] = { jobId = job.jobId, partyId = job.partyId or "",
-					directive = job.directive or "", snapshot = job.snapshot,
+					directive = job.directive or "",
 					championshipRound = job.championshipRound == true,
 					rewardMode = job.rewardMode or "PRACTICE" }
 				if bundle.dungeonId == "" then
@@ -325,9 +772,9 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		season.championshipReplayBundle = bundle
 		log("DE-CHAMPIONS REPLAY_STORE_OK key=" .. cacheKey
-			.. " durable=" .. tostring(saved.durable == true)
-			.. " bytes=" .. tostring(saved.payloadBytes or 0))
-		return { ok = true, code = "OK", cacheKey = cacheKey, durable = saved.durable == true }
+			.. " durable=" .. tostring(saved ~= nil and saved.durable == true)
+			.. " bytes=" .. tostring(saved ~= nil and saved.payloadBytes or 0))
+		return { ok = true, code = "OK", cacheKey = cacheKey, durable = (saved ~= nil and saved.durable == true) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -347,11 +794,11 @@ script ChampionsMatchDomainLogic extends Logic
 		local viewerPartyId = viewer.partyId or "P01"
 		local ownerReplay = _MasterDataValueLogic:CopyValue(replay)
 		_ChampionsSimulationDomainLogic:StampReplayViewerLabels(ownerReplay, viewerPartyId)
-		if ownerReplay.parties ~= nil then
-			ownerReplay.parties = _AutoSnapshotRetentionLogic:BuildScrubbedReplayParties(ownerReplay.parties, viewerPartyId, ownerReplay.events or {})
-		end
 		if ownerReplay.decisionTrace ~= nil then
-			ownerReplay.decisionTrace = _AutoSnapshotRetentionLogic:BuildScrubbedReplayDecisionTrace(ownerReplay.decisionTrace, viewerPartyId)
+			ownerReplay.decisionTrace = _ChampionsSimulationDomainLogic:BuildScrubbedReplayDecisionTrace(ownerReplay.decisionTrace, viewerPartyId)
+		end
+		if ownerReplay.battleReplays ~= nil then
+			ownerReplay.battleReplays = _ChampionsSimulationDomainLogic:BuildScrubbedBattleReplays(ownerReplay.battleReplays, viewerPartyId)
 		end
 		return { jobId = viewer.jobId, state = "SETTLEMENT", dungeonId = bundle.dungeonId,
 			dungeonName = bundle.dungeonName, directive = viewer.directive,
@@ -379,7 +826,7 @@ script ChampionsMatchDomainLogic extends Logic
 		local parties = {}
 		local entrants = {}
 		for index, player in ipairs(match.players) do
-			local registration = season.registrations[player.registrationId]
+			local registration = self:ResolveMatchPlayerRegistration(season, player)
 			local plan = match.plans[player.ownerToken]
 			if plan == nil and player.isFill == true then
 				plan = self:AutoPlanForFill(registration, player, match)
@@ -425,7 +872,7 @@ script ChampionsMatchDomainLogic extends Logic
 					.. " code=CHAMPIONS_OWNER_RESULT_MISSING owner=" .. tostring(player.ownerToken))
 				return { ok = false, code = "CHAMPIONS_OWNER_RESULT_MISSING" }
 			end
-			if player.isFill ~= true then
+			if player.isFill ~= true and player.isAi ~= true then
 				humanCount += 1
 				local job = shared.jobs ~= nil and shared.jobs[player.ownerToken] or nil
 				if job == nil then
@@ -478,60 +925,15 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ReconcileLeagueSettlement(table season, string league)
-		if season == nil or season.rankings == nil or season.registrations == nil then
-			return
-		end
-		local rankings = season.rankings[league]
-		if rankings == nil then
-			rankings = { schemaVersion = 5 }
-			season.rankings[league] = rankings
-		end
-		local candidates = {}
-		for id, registration in pairs(season.registrations) do
+		-- Resolves and permanently writes placement and reward entitlement for all registered participants.
+		local count = 0
+		for id, registration in pairs(season.registrations or {}) do
 			if id ~= "schemaVersion" and registration.league == league then
-				table.insert(candidates, registration)
+				_ChampionsBracketDomainLogic:ResolveSettledReward(registration, league)
+				count += 1
 			end
 		end
-		table.sort(candidates, function(a, b)
-			local aFinalsPlayed = a.finalsPlayed == true
-			local bFinalsPlayed = b.finalsPlayed == true
-			if aFinalsPlayed ~= bFinalsPlayed then
-				return aFinalsPlayed
-			end
-			local aScore = a.finalsScore or a.prelimScore or 0
-			local bScore = b.finalsScore or b.prelimScore or 0
-			if aScore ~= bScore then
-				return aScore > bScore
-			end
-			local aQualified = a.qualified == true
-			local bQualified = b.qualified == true
-			if aQualified ~= bQualified then
-				return aQualified
-			end
-			local aPrelimRank = a.prelimBestRank or 99
-			local bPrelimRank = b.prelimBestRank or 99
-			if aPrelimRank ~= bPrelimRank then
-				return aPrelimRank < bPrelimRank
-			end
-			local aPower = a.power or 0
-			local bPower = b.power or 0
-			if aPower ~= bPower then
-				return aPower > bPower
-			end
-			return (a.registrationId or "") < (b.registrationId or "")
-		end)
-		for rank, registration in ipairs(candidates) do
-			local score = registration.finalsScore or registration.prelimScore or 0
-			local rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(league, rank)
-			rankings[registration.registrationId] = {
-				teamId = registration.registrationId,
-				league = league,
-				score = score,
-				rank = rank,
-				rewardTier = rewardTier
-			}
-		end
-		log("DE-CHAMPIONS RECONCILE_SETTLEMENT league=" .. league .. " entrants=" .. tostring(#candidates))
+		log("DE-CHAMPIONS RECONCILE_SETTLEMENT league=" .. league .. " settledEntrants=" .. tostring(count))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -542,28 +944,14 @@ script ChampionsMatchDomainLogic extends Logic
 			end
 			return (a.ownerToken or "") < (b.ownerToken or "")
 		end)
-		local qualifyRank = _ChampionsLeaguePolicyLogic:GetRuleInteger("QUALIFY_RANK_MAX")
-		for rank, player in ipairs(match.players) do
-			player.rank = rank
-			local registration = season.registrations[player.registrationId]
-			if registration ~= nil and player.isFill ~= true then
-				if match.phase == "PRELIMINARY" then
-					registration.prelimMatchesPlayed = (registration.prelimMatchesPlayed or 0) + 1
-					if rank < (registration.prelimBestRank or 99) then
-						registration.prelimBestRank = rank
-					end
-					if rank <= qualifyRank then
-						registration.qualified = true
-					end
-					registration.prelimScore = math.max(registration.prelimScore or 0, player.totalScore or 0)
-				else
-					registration.finalsPlayed = true
-					registration.finalsMatchesPlayed = 1
-					registration.finalsScore = player.totalScore or 0
-				end
+		for placement, player in ipairs(match.players) do
+			player.rank = placement
+			player.placement = placement
+			local registration = season.registrations ~= nil and season.registrations[player.registrationId] or nil
+			if registration ~= nil and player.isFill ~= true and player.isAi ~= true and registration.ownerToken == player.ownerToken then
+				_ChampionsBracketDomainLogic:RecordStagePlacement(registration, match.phase, placement)
 			end
 		end
-		self:ReconcileLeagueSettlement(season, match.league)
 		match.status = "RESOLVED"
 		log("DE-CHAMPIONS MATCH_FINISH id=" .. match.matchId .. " winner=" .. tostring(match.players[1].ownerToken)
 			.. " score=" .. tostring(match.players[1].totalScore))
@@ -576,6 +964,11 @@ script ChampionsMatchDomainLogic extends Logic
 		if match == nil then
 			return { ok = false, code = "CHAMPIONS_MATCH_NOT_FOUND" }
 		end
+		local leagueState = season.leagueStates ~= nil and season.leagueStates[match.league] or nil
+		if leagueState ~= nil and leagueState.state ~= match.phase then
+			match.status = "EXPIRED"
+			return { ok = false, code = "CHAMPIONS_PHASE_EXPIRED" }
+		end
 		local operationKey = ""
 		if clientActionId ~= nil and clientActionId ~= "" then
 			operationKey = _ChampionsLeaguePolicyLogic:CompactId("SR", ownerToken .. ":" .. clientActionId)
@@ -585,6 +978,9 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		if match.status == "RESOLVED" then
 			return { ok = false, code = "CHAMPIONS_MATCH_RESOLVED" }
+		end
+		if plan ~= nil and plan.matchId ~= nil and plan.matchId ~= "" and plan.matchId ~= match.matchId then
+			return { ok = false, code = "CHAMPIONS_MATCH_MISMATCH" }
 		end
 		if plan ~= nil and plan.roundIndex ~= nil and tonumber(plan.roundIndex) ~= match.roundIndex then
 			return { ok = true, code = "OK", duplicate = true, match = match }
@@ -599,20 +995,55 @@ script ChampionsMatchDomainLogic extends Logic
 				break
 			end
 		end
-		local registration = season.registrations[player.registrationId]
-		plan.heavyInjuredIds = player.heavyInjuredIds
+		local registration = season.registrations ~= nil and season.registrations[player.registrationId] or nil
+		plan.heavyInjuredIds = player ~= nil and player.heavyInjuredIds or {}
 		local frozenPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(plan.strategyPlan)
 		if frozenPlan == nil or frozenPlan.strategyId ~= (plan.strategyId or "") then
 			return { ok = false, code = "CHAMPIONS_STRATEGY_PLAN_REQUIRED" }
 		end
+		local validRivals = {}
+		for _, rivalToken in ipairs(self:BuildRivalTokens(match, ownerToken)) do
+			validRivals[rivalToken] = true
+		end
+		local cleanHunt = (plan.huntToken ~= nil and validRivals[plan.huntToken] == true) and plan.huntToken or ""
+		local cleanAvoid = (plan.avoidToken ~= nil and validRivals[plan.avoidToken] == true) and plan.avoidToken or ""
+		local cleanHuntTokens = {}
+		for _, t in ipairs(frozenPlan.huntTokens or {}) do
+			if validRivals[t] == true and #cleanHuntTokens < 5 then table.insert(cleanHuntTokens, t) end
+		end
+		local cleanAvoidTokens = {}
+		for _, t in ipairs(frozenPlan.avoidTokens or {}) do
+			if validRivals[t] == true and #cleanAvoidTokens < 5 then table.insert(cleanAvoidTokens, t) end
+		end
+		local cleanCooperateTokens = {}
+		for _, t in ipairs(frozenPlan.cooperateTokens or {}) do
+			if validRivals[t] == true and #cleanCooperateTokens < 5 then table.insert(cleanCooperateTokens, t) end
+		end
+		frozenPlan.huntTokens = cleanHuntTokens
+		frozenPlan.avoidTokens = cleanAvoidTokens
+		frozenPlan.cooperateTokens = cleanCooperateTokens
+		plan.huntToken = cleanHunt
+		plan.avoidToken = cleanAvoid
 		plan.strategyPlan = frozenPlan
 		if self:BuildPartyFromPlan(registration, plan) == nil then
 			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
 		end
 		match.plans[ownerToken] = { memberIds = plan.memberIds, strategyId = plan.strategyId,
-			huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
+			huntToken = cleanHunt, avoidToken = cleanAvoid,
 			strategyPlan = frozenPlan,
 			submittedAtUtcMs = nowUtcMs }
+		if registration ~= nil and frozenPlan ~= nil and frozenPlan.strategyId ~= nil and frozenPlan.strategyId ~= "" then
+			local sanitizedPlan = {
+				schemaVersion = 1,
+				strategyId = frozenPlan.strategyId,
+				huntTokens = {},
+				avoidTokens = {},
+				cooperateTokens = {},
+				aggressiveFarming = frozenPlan.aggressiveFarming == true
+			}
+			registration.lastStrategyId = frozenPlan.strategyId
+			registration.lastStrategyPlan = sanitizedPlan
+		end
 		if operationKey ~= "" and season.appliedOps ~= nil then
 			season.appliedOps[operationKey] = true
 		end
@@ -639,19 +1070,70 @@ script ChampionsMatchDomainLogic extends Logic
 		local match = self:FindActiveMatch(season, ownerToken)
 		local registration = self:FindOwnerRegistration(season, ownerToken)
 		local prelimLimit = _ChampionsLeaguePolicyLogic:GetRuleInteger("PRELIM_MATCH_LIMIT")
+		local mainLimit = _ChampionsLeaguePolicyLogic:GetRuleInteger("MAIN_MATCH_LIMIT")
+		local finalsLimit = _ChampionsLeaguePolicyLogic:GetRuleInteger("FINALS_MATCH_LIMIT")
+		local qualifiedMain = registration ~= nil and registration.qualifiedMain == true
+		local qualifiedFinals = registration ~= nil and registration.qualifiedFinals == true
+		local isQualified = qualifiedMain or qualifiedFinals
+
+		local isQueued = false
+		local queuePhase = ""
+		local queueWaiting = 0
+		local queueRemainingMs = 0
+		if match == nil and registration ~= nil and season ~= nil and season.queues ~= nil then
+			local timeoutMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_TIMEOUT_MS")
+			local nowUtcMs = DateTime.UtcNow.Elapsed
+			for queueKey, q in pairs(season.queues) do
+				if queueKey ~= "schemaVersion" and type(q) == "table" then
+					local oldestQueuedAt = (#q > 0 and type(q[1]) == "table" and q[1].queuedAtUtcMs) or nowUtcMs
+					for _, item in ipairs(q) do
+						local token = (type(item) == "table") and item.ownerToken or item
+						if token == ownerToken then
+							isQueued = true
+							queuePhase = string.match(queueKey, ":(.+)$") or ""
+							queueWaiting = #q
+							queueRemainingMs = math.max(0, timeoutMs - (nowUtcMs - oldestQueuedAt))
+							break
+						end
+					end
+					if isQueued then break end
+				end
+			end
+		end
+
 		if match == nil then
 			return { active = false, registered = registration ~= nil,
-				qualified = registration ~= nil and registration.qualified == true,
+				queued = isQueued,
+				queuePhase = queuePhase,
+				queueWaitingCount = queueWaiting,
+				queueWaitRemainingMs = queueRemainingMs,
+				qualified = isQualified,
+				qualifiedMain = qualifiedMain,
+				qualifiedFinals = qualifiedFinals,
 				prelimMatchLimit = prelimLimit,
 				prelimMatchesPlayed = registration ~= nil and (registration.prelimMatchesPlayed or 0) or 0,
+				mainMatchLimit = mainLimit,
+				mainMatchesPlayed = registration ~= nil and (registration.mainMatchesPlayed or 0) or 0,
+				finalsMatchLimit = finalsLimit,
+				finalsMatchesPlayed = registration ~= nil and (registration.finalsMatchesPlayed or 0) or 0,
 				championshipJob = self:ResolveOwnerChampionshipJob(season, ownerToken) }
 		end
 		return { active = true, matchId = match.matchId, phase = match.phase, roundIndex = match.roundIndex,
 			status = match.status, playerCount = #(match.players or {}),
 			rivalTokens = self:BuildRivalTokens(match, ownerToken),
+			queued = false,
+			queuePhase = "",
+			queueWaitingCount = 0,
+			queueWaitRemainingMs = 0,
+			qualified = isQualified,
+			qualifiedMain = qualifiedMain,
+			qualifiedFinals = qualifiedFinals,
 			prelimMatchLimit = prelimLimit,
 			prelimMatchesPlayed = registration ~= nil and (registration.prelimMatchesPlayed or 0) or 0,
-			qualified = registration ~= nil and registration.qualified == true,
+			mainMatchLimit = mainLimit,
+			mainMatchesPlayed = registration ~= nil and (registration.mainMatchesPlayed or 0) or 0,
+			finalsMatchLimit = finalsLimit,
+			finalsMatchesPlayed = registration ~= nil and (registration.finalsMatchesPlayed or 0) or 0,
 			championshipJob = self:ResolveOwnerChampionshipJob(season, ownerToken) }
 	end
 

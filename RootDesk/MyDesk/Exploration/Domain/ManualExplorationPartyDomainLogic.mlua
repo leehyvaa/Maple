@@ -144,8 +144,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 					local isNew = existingTrace == nil
 					local isUpgrade = false
 					if not isNew then
-						local oldRank = _DungeonExplorationRulesLogic:GetTraceTierOrder(existingTrace.tier)
-						local newRank = _DungeonExplorationRulesLogic:GetTraceTierOrder(tier)
+						local oldRank = _DungeonExplorationRulesLogic:GetTraceTierIndex(existingTrace.tier)
+						local newRank = _DungeonExplorationRulesLogic:GetTraceTierIndex(tier)
 						if newRank > oldRank then
 							isUpgrade = true
 						end
@@ -297,7 +297,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		moverParty.visited[targetNodeId] = true
 		if recordTrace and previousNodeId ~= nil and previousNodeId ~= "" and previousNodeId ~= targetNodeId then
-			self:RecordPartyTrace(run, moverParty, targetNodeId, previousNodeId)
+			self:RecordPartyTrace(run, moverParty, "MOVE")
 		end
 		self:ResolveArrivalTraceIntel(run, moverParty, targetNodeId, previousNodeId)
 		self:RefreshProximityIntelAfterRelocation(run, moverParty)

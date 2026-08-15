@@ -117,4 +117,12 @@ script GameRequestBridgeSeasonLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestLeaveChampionsQueue(GameRequestBridgeComponent s, string league, string phase, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "LeaveChampionsQueue", userId, clientActionId, function()
+			return _EndgameApplicationLogic:LeaveChampionsQueue(s.Entity, league, phase)
+		end)
+	end
+
 end

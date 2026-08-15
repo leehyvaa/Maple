@@ -286,6 +286,17 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetTraceTierIndex(string tier)
+		local order = _ExplorationRuleCatalogLogic:GetTraceTierOrder()
+		for candidateIndex, candidate in ipairs(order) do
+			if candidate == tier then
+				return candidateIndex
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method string GetTraceIntelTierForParty(table snapshots, integer trackerSense, integer hiderSense)
 		-- Returns trace intel tier for party for the current caller.
 		local baseTier = self:GetTraceIntelTier(trackerSense, hiderSense)

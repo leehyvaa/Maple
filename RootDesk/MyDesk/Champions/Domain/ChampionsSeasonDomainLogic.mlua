@@ -4,54 +4,52 @@ script ChampionsSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NewLeagueState()
 		-- Creates the compact state machine payload shared by every configured league.
-		return { schemaVersion = 5, state = "REGISTRATION", entrantCount = 0, completedStages = { schemaVersion = 5 },
+		return { schemaVersion = 6, state = "REGISTRATION", entrantCount = 0, completedStages = { schemaVersion = 6 },
 			preliminaryRoundsCompleted = 0, devFallback = "" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateSeasonState(string seasonId)
 		-- Creates a season aggregate whose league branches come from the catalog rather than fixed code keys.
-		local rankings = { schemaVersion = 5 }
-		local leagueStates = { schemaVersion = 5 }
+		local leagueStates = { schemaVersion = 6 }
 		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
 		for _, league in ipairs(leagueOrder) do
-			rankings[league.leagueId] = { schemaVersion = 5 }
 			leagueStates[league.leagueId] = self:NewLeagueState()
 		end
-		return { schemaVersion = 5, seasonId = seasonId, schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(seasonId),
-			conditions = _ChampionsLeaguePolicyLogic:GetWeeklyConditions(seasonId), registrations = { schemaVersion = 5 },
-			rankings = rankings, brackets = { schemaVersion = 5 }, matches = { schemaVersion = 5 },
-			queues = { schemaVersion = 5 }, leagueStates = leagueStates,
-			appliedOps = { schemaVersion = 5 }, state = "REGISTRATION", migrationDroppedCount = 0 }
+		return { schemaVersion = 6, seasonId = seasonId, schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(seasonId),
+			conditions = _ChampionsLeaguePolicyLogic:GetEventConditions(seasonId), registrations = { schemaVersion = 6 },
+			matches = { schemaVersion = 6 }, queues = { schemaVersion = 6 }, leagueStates = leagueStates,
+			appliedOps = { schemaVersion = 6 }, state = "REGISTRATION", migrationDroppedCount = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table MigrateSeasonSchemaToV5(table season, string seasonId)
-		if season.schemaVersion == 5 then
+	method table MigrateSeasonSchemaToV6(table season, string seasonId)
+		if season.schemaVersion == 6 then
 			return { migrated = false }
 		end
-		local droppedCount = 0
-		for id, _ in pairs(season.registrations or {}) do
-			if id ~= "schemaVersion" then
-				droppedCount += 1
-			end
-		end
-		local replacement = self:CreateSeasonState(seasonId ~= "" and seasonId or (season.seasonId or ""))
-		replacement.migrationDroppedCount = droppedCount
-		for key, _ in pairs(season) do
-			season[key] = nil
-		end
-		for key, value in pairs(replacement) do
-			season[key] = value
-		end
-		log("DE-CHAMPIONS MIGRATE_COMPACT_V5 droppedLegacyRegistrations=" .. tostring(droppedCount))
+		season.schemaVersion = 6
+		season.seasonId = seasonId ~= "" and seasonId or (season.seasonId or "")
+		season.schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(season.seasonId)
+		season.conditions = _ChampionsLeaguePolicyLogic:GetWeeklyConditions(season.seasonId)
+		season.registrations = season.registrations or { schemaVersion = 6 }
+		season.registrations.schemaVersion = 6
+		season.matches = season.matches or { schemaVersion = 6 }
+		season.matches.schemaVersion = 6
+		season.queues = season.queues or { schemaVersion = 6 }
+		season.queues.schemaVersion = 6
+		season.leagueStates = season.leagueStates or { schemaVersion = 6 }
+		season.leagueStates.schemaVersion = 6
+		season.appliedOps = season.appliedOps or { schemaVersion = 6 }
+		season.appliedOps.schemaVersion = 6
+		season.state = season.state or "REGISTRATION"
+		log("DE-CHAMPIONS MIGRATE_TO_V6 seasonId=" .. tostring(season.seasonId))
 		return { migrated = true, ok = true, code = "OK", changed = true, season = season }
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean RepairSeasonScheduleAndConditions(table season)
 		local changed = false
-		if season.schedule == nil or season.schedule.schemaVersion ~= 5 then
+		if season.schedule == nil or season.schedule.schemaVersion ~= 6 then
 			season.schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(season.seasonId)
 			changed = true
 		end
@@ -69,17 +67,18 @@ script ChampionsSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean RepairSeasonRegistrations(table season, integer rosterSize)
 		local changed = false
-		if season.registrations == nil or season.registrations.schemaVersion ~= 5 then
-			season.registrations = { schemaVersion = 5 }
+		if season.registrations == nil or season.registrations.schemaVersion ~= 6 then
+			season.registrations = { schemaVersion = 6 }
 			changed = true
 		end
 		for id, registration in pairs(season.registrations) do
 			if id ~= "schemaVersion" then
-				local valid = type(registration) == "table" and registration.schemaVersion == 5
+				local valid = type(registration) == "table" and (registration.schemaVersion == 6 or registration.schemaVersion == 5)
 					and registration.registrationId == id and registration.ownerToken ~= nil and registration.ownerToken ~= ""
 					and _ChampionsLeaguePolicyLogic:IsLeague(registration.league)
 					and registration.roster ~= nil and #registration.roster == rosterSize
 				if valid then
+					registration.schemaVersion = 6
 					for slotIndex, combatant in ipairs(registration.roster) do
 						if combatant == nil or combatant.sourceCharacterId == nil or combatant.sourceCharacterId == ""
 							or combatant.maxHp == nil or combatant.attack == nil or combatant.magic == nil then
@@ -88,11 +87,42 @@ script ChampionsSeasonDomainLogic extends Logic
 							changed = true
 						end
 					end
-					registration.rosterSize = rosterSize
-					registration.prelimMatchesPlayed = registration.prelimMatchesPlayed or 0
-					registration.prelimBestRank = registration.prelimBestRank or 99
-					registration.qualified = registration.qualified == true
-					registration.finalsPlayed = registration.finalsPlayed == true
+					if registration.rosterSize ~= rosterSize then
+						registration.rosterSize = rosterSize
+						changed = true
+					end
+					if registration.prelimMatchesPlayed == nil then registration.prelimMatchesPlayed = 0 changed = true end
+					if registration.prelimBestPlacement == nil then registration.prelimBestPlacement = 0 changed = true end
+					if registration.qualifiedMain == nil then registration.qualifiedMain = false changed = true end
+					if registration.mainMatchesPlayed == nil then registration.mainMatchesPlayed = 0 changed = true end
+					if registration.mainBestPlacement == nil then registration.mainBestPlacement = 0 changed = true end
+					if registration.qualifiedFinals == nil then registration.qualifiedFinals = false changed = true end
+					if registration.finalsMatchesPlayed == nil then registration.finalsMatchesPlayed = 0 changed = true end
+					if registration.finalPlacement == nil then registration.finalPlacement = 0 changed = true end
+					if registration.settledStageId == nil then registration.settledStageId = "" changed = true end
+					if registration.settledPlacement == nil then registration.settledPlacement = 0 changed = true end
+					if registration.lastStrategyId == nil then registration.lastStrategyId = "" changed = true end
+					if registration.lastStrategyPlan ~= nil then
+						local normPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(registration.lastStrategyPlan)
+						if normPlan ~= nil and normPlan.strategyId ~= nil and normPlan.strategyId ~= "" then
+							local hadTargets = #(normPlan.huntTokens or {}) > 0 or #(normPlan.avoidTokens or {}) > 0 or #(normPlan.cooperateTokens or {}) > 0
+							normPlan.huntTokens = {}
+							normPlan.avoidTokens = {}
+							normPlan.cooperateTokens = {}
+							registration.lastStrategyPlan = normPlan
+							if hadTargets then
+								changed = true
+							end
+						else
+							registration.lastStrategyPlan = nil
+							changed = true
+						end
+					else
+						if registration.lastStrategyPlan ~= nil then
+							registration.lastStrategyPlan = nil
+							changed = true
+						end
+					end
 				end
 				if not valid then
 					season.registrations[id] = nil
@@ -105,45 +135,22 @@ script ChampionsSeasonDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RepairSeasonRankings(table season)
-		local changed = false
-		if season.rankings == nil or season.rankings.schemaVersion ~= 5 then
-			season.rankings = { schemaVersion = 5 }
-			changed = true
-		end
-		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
-		for _, league in ipairs(leagueOrder) do
-			local leagueId = league.leagueId
-			if season.rankings[leagueId] == nil then
-				season.rankings[leagueId] = { schemaVersion = 5 }
-				changed = true
-			end
-			for id, row in pairs(season.rankings[leagueId]) do
-				if id ~= "schemaVersion" and row.league ~= leagueId then
-					row.league = leagueId
-					changed = true
-				end
-			end
-		end
-		return changed
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean RepairSeasonBracketsAndLeagueStates(table season)
 		local changed = false
-		if season.brackets == nil or season.brackets.schemaVersion ~= 5 then
-			season.brackets = { schemaVersion = 5 }
+		if season.matches == nil or season.matches.schemaVersion ~= 6 then
+			season.matches = { schemaVersion = 6 }
 			changed = true
 		end
-		if season.matches == nil or season.matches.schemaVersion ~= 5 then
-			season.matches = { schemaVersion = 5 }
+		if season.queues == nil or season.queues.schemaVersion ~= 6 then
+			season.queues = { schemaVersion = 6 }
 			changed = true
 		end
-		if season.queues == nil or season.queues.schemaVersion ~= 5 then
-			season.queues = { schemaVersion = 5 }
-			changed = true
-		end
-		if season.leagueStates == nil or season.leagueStates.schemaVersion ~= 5 then
-			season.leagueStates = { schemaVersion = 5 }
+		if season.leagueStates == nil or season.leagueStates.schemaVersion ~= 6 then
+			season.leagueStates = { schemaVersion = 6 }
 			changed = true
 		end
 		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
@@ -154,8 +161,8 @@ script ChampionsSeasonDomainLogic extends Logic
 				changed = true
 			end
 			local state = season.leagueStates[leagueId]
-			if state.schemaVersion ~= 5 then
-				state.schemaVersion = 5
+			if state.schemaVersion ~= 6 then
+				state.schemaVersion = 6
 				changed = true
 			end
 			if state.state == nil or state.state == "" then
@@ -163,10 +170,9 @@ script ChampionsSeasonDomainLogic extends Logic
 				changed = true
 			end
 			if state.completedStages == nil then
-				state.completedStages = { schemaVersion = 5 }
+				state.completedStages = { schemaVersion = 6 }
 				changed = true
 			end
-			state.preliminaryRoundsCompleted = state.preliminaryRoundsCompleted or 0
 			state.entrantCount = state.entrantCount or 0
 			state.devFallback = state.devFallback or ""
 		end
@@ -175,14 +181,8 @@ script ChampionsSeasonDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CleanupSeasonLegacyPayload(table season)
+		-- Strips deprecated pre-v6 keys so the tournament record stays within the bounded payload limit.
 		local changed = false
-		if season.appliedOps == nil or season.appliedOps.schemaVersion ~= 4 then
-			season.appliedOps = { schemaVersion = 4 }
-			changed = true
-		end
-		season.state = season.state or "REGISTRATION"
-		season.migrationDroppedCount = season.migrationDroppedCount or 0
-		-- Never retain bulky v1-v3 snapshots in the active 32 KB record.
 		if season.legacyRegistrations ~= nil then
 			season.legacyRegistrations = nil
 			changed = true
@@ -212,11 +212,8 @@ script ChampionsSeasonDomainLogic extends Logic
 		if season == nil then
 			return { ok = false, code = "SEASON_INVALID", changed = false }
 		end
-		local migration = self:MigrateSeasonSchemaToV5(season, seasonId)
-		if migration.migrated then
-			return migration
-		end
-		local changed = false
+		local migration = self:MigrateSeasonSchemaToV6(season, seasonId)
+		local changed = migration.changed or false
 		local rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE")
 		season.seasonId = season.seasonId or seasonId
 		changed = self:RepairSeasonScheduleAndConditions(season) or changed
@@ -238,7 +235,7 @@ script ChampionsSeasonDomainLogic extends Logic
 			return { ok = false, code = "OPERATION_ID_INVALID" }
 		end
 		local rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE")
-		if registration == nil or registration.schemaVersion ~= 5
+		if registration == nil or registration.schemaVersion ~= 6
 			or registration.rosterSize ~= rosterSize or registration.roster == nil or #registration.roster ~= rosterSize
 			or not _ChampionsLeaguePolicyLogic:IsLeague(registration.league) then
 			return { ok = false, code = "CHAMPIONS_ROSTER_INVALID" }
@@ -252,11 +249,15 @@ script ChampionsSeasonDomainLogic extends Logic
 		end
 		local seenIds = {}
 		for _, combatant in ipairs(registration.roster) do
-			local sourceId = combatant ~= nil and (combatant.sourceCharacterId or "") or ""
-			if sourceId == "" or seenIds[sourceId] == true then
-				return { ok = false, code = "CHAMPIONS_ROSTER_INVALID" }
+			local charId = combatant.sourceCharacterId or ""
+			if charId == "" or seenIds[charId] == true then
+				return { ok = false, code = "CHAMPIONS_DUPLICATE_COMBATANT" }
 			end
-			seenIds[sourceId] = true
+			seenIds[charId] = true
+		end
+		local state = season.leagueStates[registration.league]
+		if state == nil or state.state ~= "REGISTRATION" then
+			return { ok = false, code = "CHAMPIONS_REGISTRATION_CLOSED" }
 		end
 		for id, existing in pairs(season.registrations) do
 			if id ~= "schemaVersion" and existing.ownerToken == registration.ownerToken then
@@ -266,32 +267,27 @@ script ChampionsSeasonDomainLogic extends Logic
 				return { ok = false, code = "CHAMPIONS_ALREADY_REGISTERED" }
 			end
 		end
-		if _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, registration.league)
-			>= _ChampionsLeaguePolicyLogic:GetRuleInteger("REGISTRATION_CAP") then
+		local maxEntrants = _ChampionsLeaguePolicyLogic:GetRuleInteger("REGISTRATION_CAP")
+		local currentCount = _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, registration.league)
+		if currentCount >= maxEntrants then
 			return { ok = false, code = "CHAMPIONS_LEAGUE_FULL" }
 		end
-		local state = season.leagueStates[registration.league]
-		if state.state ~= "REGISTRATION" then
-			return { ok = false, code = "CHAMPIONS_REGISTRATION_CLOSED" }
-		end
-		if season.registrations[registration.registrationId] ~= nil
-			and season.registrations[registration.registrationId].ownerToken ~= registration.ownerToken then
-			return { ok = false, code = "CHAMPIONS_ID_COLLISION" }
-		end
-		season.registrations[registration.registrationId] = _AsyncSnapshotLogic:CopyValue(registration)
+		season.registrations[registration.registrationId] = registration
 		season.appliedOps[operationKey] = true
 		local entrants = _ChampionsRegistrationDomainLogic:GetLeagueEntrants(season, registration.league)
 		state.entrantCount = #entrants
-		log("DE-CHAMPIONS REGISTER league=" .. registration.league .. " roster=" .. tostring(rosterSize)
-			.. " entrants=" .. tostring(state.entrantCount)
-			.. " paidPower=0 allianceBuff=0")
-		return { ok = true, code = "OK", duplicate = false, registrationId = registration.registrationId }
+		log("DE-CHAMPIONS REGISTER id=" .. registration.registrationId .. " owner=" .. registration.ownerToken
+			.. " league=" .. registration.league .. " power=" .. tostring(registration.power))
+		return { ok = true, code = "OK", registration = registration, changed = true }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AdvanceLeague(table season, string league, integer nowUtcMs, boolean makerMode)
-		-- Advances one league through roster, preliminary, and finals windows owned by the schedule catalog.
+		-- Advances tournament stage transitions according to catalog schedule.
 		local state = season.leagueStates[league]
+		if state == nil then
+			return { changed = false, waiting = false }
+		end
 		local before = state.state
 		local entrants = _ChampionsRegistrationDomainLogic:GetLeagueEntrants(season, league)
 		state.entrantCount = #entrants
@@ -301,9 +297,13 @@ script ChampionsSeasonDomainLogic extends Logic
 			state.state = "REGISTRATION"
 		elseif nowUtcMs < (schedule.preliminaryEndsAtUtcMs or 0) then
 			state.state = "PRELIMINARY"
+		elseif nowUtcMs < (schedule.mainEndsAtUtcMs or 0) then
+			state.state = "MAIN_TOURNAMENT"
+			state.completedStages.PRELIMINARY = true
 		elseif nowUtcMs < (schedule.finalsEndsAtUtcMs or 0) then
 			state.state = "FINALS"
-		elseif nowUtcMs < (schedule.settlementAtUtcMs or 0) then
+			state.completedStages.MAIN_TOURNAMENT = true
+		elseif nowUtcMs < (schedule.endsAtUtcMs or 0) then
 			state.state = "RESULTS_READY"
 			state.completedStages.FINALS = true
 		else
@@ -359,6 +359,18 @@ script ChampionsSeasonDomainLogic extends Logic
 		else
 			season.state = "IN_PROGRESS"
 		end
+		local queueResult = _ChampionsMatchDomainLogic:ProcessExpiredQueues(season, nowUtcMs)
+		if queueResult ~= nil and queueResult.changed == true then
+			changed = true
+		end
+		local expireResult = _ChampionsMatchDomainLogic:ExpireStalePhaseMatches(season)
+		if expireResult ~= nil and expireResult.changed == true then
+			changed = true
+		end
+		local pruneMatchesResult = _ChampionsMatchDomainLogic:PruneCompletedMatches(season, 20)
+		if pruneMatchesResult ~= nil and pruneMatchesResult.changed == true then
+			changed = true
+		end
 		changed = changed or previous ~= season.state
 		if changed then
 			log("DE-CHAMPIONS SCHEDULE_ADVANCE season=" .. tostring(season.seasonId)
@@ -376,10 +388,12 @@ script ChampionsSeasonDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildClientView(table season, string ownerToken)
 		-- Projects the complete privacy-safe client view for all configured leagues.
-		local view = { schemaVersion = 5, seasonId = season.seasonId, state = season.state,
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local view = { schemaVersion = 6, seasonId = season.seasonId, state = season.state,
+			calendar = _ChampionsLeaguePolicyLogic:BuildEvent(nowUtcMs),
 			schedule = _AsyncSnapshotLogic:CopyValue(season.schedule),
-				conditions = _AsyncSnapshotLogic:CopyValue(season.conditions),
-			leagues = { schemaVersion = 5 }, playerRegistration = { registered = false, league = "", rosterSize = 0 } }
+			conditions = _AsyncSnapshotLogic:CopyValue(season.conditions),
+			leagues = { schemaVersion = 6 }, playerRegistration = { registered = false, league = "", rosterSize = 0 } }
 		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
 		local roundCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_COUNT")
 		for _, league in ipairs(leagueOrder) do
@@ -388,18 +402,30 @@ script ChampionsSeasonDomainLogic extends Logic
 			view.leagues[leagueId] = { state = state.state,
 				registrationCount = _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, leagueId),
 				entrantCount = state.entrantCount, roundCount = roundCount,
-				devFallback = state.devFallback, ranking = _ChampionsBracketDomainLogic:BuildClientRanking(season, leagueId) }
+				devFallback = state.devFallback }
 		end
 		for id, registration in pairs(season.registrations or {}) do
 			if id ~= "schemaVersion" and registration.ownerToken == ownerToken then
-				view.playerRegistration = { registered = true,
+				local stageSummary = _ChampionsBracketDomainLogic:BuildClientStageSummary(registration)
+				view.playerRegistration = {
+					registered = true,
 					league = registration.league,
 					rosterSize = #(registration.roster or {}),
-					prelimMatchesPlayed = registration.prelimMatchesPlayed or 0,
-					prelimBestRank = registration.prelimBestRank or 99,
-					qualified = registration.qualified == true,
-					finalsPlayed = registration.finalsPlayed == true,
-					registeredAtUtcMs = registration.registeredAtUtcMs }
+					registeredAtUtcMs = registration.registeredAtUtcMs,
+					prelimMatchesPlayed = stageSummary.prelimMatchesPlayed,
+					prelimMatchLimit = stageSummary.prelimMatchLimit,
+					prelimBestPlacement = stageSummary.prelimBestPlacement,
+					qualifiedMain = stageSummary.qualifiedMain,
+					mainMatchesPlayed = stageSummary.mainMatchesPlayed,
+					mainMatchLimit = stageSummary.mainMatchLimit,
+					mainBestPlacement = stageSummary.mainBestPlacement,
+					qualifiedFinals = stageSummary.qualifiedFinals,
+					finalsMatchesPlayed = stageSummary.finalsMatchesPlayed,
+					finalsMatchLimit = stageSummary.finalsMatchLimit,
+					finalPlacement = stageSummary.finalPlacement,
+					previewRewardTier = stageSummary.previewRewardTier,
+					settledRewardTier = stageSummary.settledRewardTier
+				}
 			end
 		end
 		return view
