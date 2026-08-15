@@ -59,7 +59,14 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			or weapon.rangeMilli
 			or 0
 		if rangeMilli <= 0 and snapshot.attackRange ~= nil then
-			rangeMilli = math.floor(snapshot.attackRange * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
+			if type(snapshot.attackRange) == "number" then
+				rangeMilli = math.floor(snapshot.attackRange * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
+			elseif type(snapshot.attackRange) == "string" then
+				local num = tonumber(snapshot.attackRange)
+				if num ~= nil then
+					rangeMilli = math.floor(num * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
+				end
+			end
 		end
 		local weaponType = snapshot.weaponType
 			or profile.weaponType
@@ -67,12 +74,13 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			or weapon.weaponType
 			or weapon.type
 			or ""
+		local attackRangeStr = string.upper(tostring(snapshot.attackRange or ""))
 		local normalizedWeaponType = string.upper(weaponType or "")
 		local hasWeapon = normalizedWeaponType ~= "" or rangeMilli > 0 or (weapon.rangeMilli or 0) > 0
-			or (equipment.rangeMilli or 0) > 0
+			or (equipment.rangeMilli or 0) > 0 or attackRangeStr ~= ""
 		local ranged = false
 		if hasWeapon then
-			if _CombatRuntimeCatalogLogic:IsRangedWeaponType(weaponType) or normalizedWeaponType == "RANGED" then
+			if _CombatRuntimeCatalogLogic:IsRangedWeaponType(weaponType) or normalizedWeaponType == "RANGED" or attackRangeStr == "RANGED" then
 				ranged = true
 			elseif rangeMilli > _CombatRuntimeCatalogLogic:GetInteger("RANGED_THRESHOLD_MILLI") then
 				ranged = true

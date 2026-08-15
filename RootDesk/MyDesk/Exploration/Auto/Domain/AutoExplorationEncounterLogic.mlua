@@ -85,6 +85,33 @@ script AutoExplorationEncounterLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveAutoRivalReplaySides(table run, table pendingBattle)
+		-- Resolves the PARTY side as the opponent of the persisted RIVAL snapshot side, independent of the scheduler actor.
+		if type(run) ~= "table" or type(run.parties) ~= "table" or type(pendingBattle) ~= "table" then
+			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
+		end
+		local rivalPartyId = pendingBattle.rivalPartyId or pendingBattle.defenderPartyId or ""
+		local partyId = ""
+		if pendingBattle.attackerPartyId == rivalPartyId then
+			partyId = pendingBattle.defenderPartyId or ""
+		elseif pendingBattle.defenderPartyId == rivalPartyId then
+			partyId = pendingBattle.attackerPartyId or ""
+		else
+			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
+		end
+		local partySide = run.parties[partyId]
+		local rivalSide = run.parties[rivalPartyId]
+		if partySide == nil or rivalSide == nil then
+			return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" }
+		end
+		if partySide == rivalSide or partySide.partyId == rivalSide.partyId then
+			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
+		end
+		return { ok = true, code = "OK", partyId = partyId, rivalPartyId = rivalPartyId,
+			party = partySide, rivalParty = rivalSide }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportResolveAutoRivalReplay(table run, table party, table other)
 		-- Executes the entire rival transition on a copy and publishes it only after every stage succeeds.
 		local pendingBattle = run.pendingRivalBattle
@@ -94,15 +121,18 @@ script AutoExplorationEncounterLogic extends Logic
 		if duplicate ~= nil then
 			return { ok = true, code = "OK", stopReason = duplicate.stopReason or "NONE" }
 		end
+		local sides = self:ResolveAutoRivalReplaySides(run, pendingBattle)
+		if not sides.ok then return sides end
+		local replayParty = sides.party
 		local battle = pendingBattle.resolution ~= nil and pendingBattle.resolution.battle or nil
 		local prepared = nil
 		if battle == nil then
-			prepared = _AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(party)
+			prepared = _AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(replayParty)
 			if not prepared.ok then return prepared end
 			local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(
 				pendingBattle.defenderSnapshots)
 			encounter.themeId = run.dungeonTheme or ""
-			local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(party.partyId, 1)
+			local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(replayParty.partyId, 1)
 			local battleSeed = run.seed
 				+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_TURN_SEED_WEIGHT")
 				+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_PARTY_SEED_WEIGHT")
@@ -115,10 +145,16 @@ script AutoExplorationEncounterLogic extends Logic
 		end
 		local transaction = _AsyncSnapshotLogic:CopyValue(run)
 		local txPending = transaction.pendingRivalBattle
-		local txParty = transaction.parties[party.partyId]
-		local rivalPartyId = txPending.rivalPartyId or txPending.defenderPartyId
-		local txRival = transaction.parties[rivalPartyId]
-		if txRival == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
+		local txParty = transaction.parties[sides.partyId]
+		local txRival = transaction.parties[sides.rivalPartyId]
+		if txParty == nil or txRival == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
+		if txParty == txRival or txParty.partyId == txRival.partyId then
+			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
+		end
+		log("DE-AUTO RIVAL_REPLAY_SIDES party=" .. tostring(txParty.partyId)
+			.. " rival=" .. tostring(txRival.partyId)
+			.. " attacker=" .. tostring(txPending.attackerPartyId or "")
+			.. " defender=" .. tostring(txPending.defenderPartyId or ""))
 		local txPrepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(txParty, nil)
 		if not txPrepared.ok then return txPrepared end
 		local hpResult = _AutoExplorationCombatLogic:ApplyContinuousBattleResult(txParty, battle, txPrepared)

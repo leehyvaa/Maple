@@ -130,6 +130,34 @@ script ChampionsRegistrationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildRegistrationIndexRow(table registration)
+		-- Builds the compact season-wide registration row; full frozen roster lives in registration.roster or separate shard.
+		return {
+			schemaVersion = 7,
+			registrationId = registration.registrationId or "",
+			ownerToken = registration.ownerToken or "",
+			league = registration.league or "",
+			power = registration.power or 0,
+			rosterSize = registration.rosterSize or (#(registration.roster or {})),
+			registeredAtUtcMs = registration.registeredAtUtcMs or 0,
+			prelimMatchesPlayed = registration.prelimMatchesPlayed or 0,
+			prelimBestPlacement = registration.prelimBestPlacement or 0,
+			qualifiedMain = registration.qualifiedMain == true,
+			mainMatchesPlayed = registration.mainMatchesPlayed or 0,
+			mainBestPlacement = registration.mainBestPlacement or 0,
+			qualifiedFinals = registration.qualifiedFinals == true,
+			finalsMatchesPlayed = registration.finalsMatchesPlayed or 0,
+			finalPlacement = registration.finalPlacement or 0,
+			settledStageId = registration.settledStageId or "",
+			settledPlacement = registration.settledPlacement or 0,
+			settledRewardTier = registration.settledRewardTier or "",
+			roster = registration.roster,
+			lastStrategyId = registration.lastStrategyId or "",
+			lastStrategyPlan = registration.lastStrategyPlan
+		}
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer CountLeagueRegistrations(table season, string league)
 		-- Counts account registrations for one configured league.
 		local count = 0

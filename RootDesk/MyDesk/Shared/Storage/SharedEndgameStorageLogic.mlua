@@ -424,7 +424,16 @@ script SharedEndgameStorageLogic extends Logic
 		if season == nil then
 			return { ok = false, code = "SEASON_PAYLOAD_INVALID" }
 		end
-		local encoded = _HttpService:JSONEncode(season)
+		local encodeOk, safeSeason, encoded = pcall(function()
+			local safe = _MasterDataValueLogic:CopyJsonSafe(season)
+			if safe == nil then
+				return nil, nil
+			end
+			return safe, _HttpService:JSONEncode(safe)
+		end)
+		if not encodeOk or safeSeason == nil or encoded == nil then
+			return { ok = false, code = "SEASON_PAYLOAD_INVALID", raw = "" }
+		end
 		local payloadBytes = #encoded
 		if payloadBytes > self.MaxPayloadBytes then
 			log("DE-CHAMPIONS PAYLOAD_REJECTED bytes=" .. tostring(payloadBytes) .. " limit=" .. tostring(self.MaxPayloadBytes))
@@ -433,7 +442,7 @@ script SharedEndgameStorageLogic extends Logic
 		if payloadBytes >= math.floor(self.MaxPayloadBytes * self.PayloadWarningPercent / self.PercentDenominator) then
 			log("DE-CHAMPIONS PAYLOAD_WARNING bytes=" .. tostring(payloadBytes) .. " limit=" .. tostring(self.MaxPayloadBytes))
 		end
-		return { ok = true, code = "OK", raw = encoded, payloadBytes = payloadBytes }
+		return { ok = true, code = "OK", raw = encoded, safeValue = safeSeason, payloadBytes = payloadBytes }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -463,8 +472,10 @@ script SharedEndgameStorageLogic extends Logic
 		if raw == nil or raw == "" then
 			return { ok = false, code = "SEASON_PAYLOAD_EMPTY", durable = true }
 		end
-		local season = _HttpService:JSONDecode(raw)
-		if type(season) ~= "table" then
+		local decodeOk, season = pcall(function()
+			return _HttpService:JSONDecode(raw)
+		end)
+		if not decodeOk or type(season) ~= "table" then
 			return { ok = false, code = "SEASON_PAYLOAD_INVALID", durable = true }
 		end
 		return { ok = true, code = "OK", season = season, token = raw, durable = true }
@@ -486,15 +497,14 @@ script SharedEndgameStorageLogic extends Logic
 			if (expectedToken == "" and exists) or (expectedToken ~= "" and expectedToken ~= tostring(revision)) then
 				return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = false }
 			end
-			self.MakerSeasons[key] = self:CloneJsonTable(nextSeason)
+			self.MakerSeasons[key] = self:CloneJsonTable(payload.safeValue or nextSeason)
 			self.MakerSeasonRevisions[key] = revision + 1
 			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
-		local saveCode = expectedToken == "" and storage:SetAndWait(key, payload.raw)
-			or storage:UpdateAndWait(key, expectedToken, payload.raw)
+		local saveCode, updateToken = storage:UpdateAndWait(key, expectedToken or "", payload.raw)
 		if saveCode == 0 then
-			return { ok = true, code = "OK", durable = true }
+			return { ok = true, code = "OK", token = updateToken or "", durable = true }
 		end
 		if saveCode == 2000000 then
 			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
@@ -518,11 +528,16 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
 		end
 		self:EnsureMakerCaches()
-		local safeValue = _MasterDataValueLogic:CopyJsonSafe(replay)
-		if safeValue == nil then
+		local encodeOk, safeValue, encoded = pcall(function()
+			local safe = _MasterDataValueLogic:CopyJsonSafe(replay)
+			if safe == nil then
+				return nil, nil
+			end
+			return safe, _HttpService:JSONEncode(safe)
+		end)
+		if not encodeOk or safeValue == nil or encoded == nil then
 			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
 		end
-		local encoded = _HttpService:JSONEncode(safeValue)
 		local payloadBytes = #encoded
 		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
 		if maxBytes < 1 then
@@ -530,7 +545,7 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		log("DE-CHAMPIONS REPLAY_STORE_BYTES key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes))
 		if payloadBytes > maxBytes then
-			log_error("DE-CHAMPIONS REPLAY_PAYLOAD_TOO_LARGE key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes)
+			log("DE-CHAMPIONS REPLAY_PAYLOAD_TOO_LARGE key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes)
 				.. " max=" .. tostring(maxBytes))
 			return { ok = false, code = "CHAMPIONSHIP_REPLAY_PAYLOAD_TOO_LARGE", durable = self:IsDurableRelease(),
 				payloadBytes = payloadBytes }
@@ -578,11 +593,38 @@ script SharedEndgameStorageLogic extends Logic
 		if raw == nil or raw == "" then
 			return { ok = false, code = "CHAMPIONSHIP_REPLAY_EMPTY", durable = true }
 		end
-		local replay = _HttpService:JSONDecode(raw)
-		if type(replay) ~= "table" then
+		local decodeOk, replay = pcall(function()
+			return _HttpService:JSONDecode(raw)
+		end)
+		if not decodeOk or type(replay) ~= "table" then
 			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INVALID", durable = true }
 		end
 		return { ok = true, code = "OK", replay = replay, durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteChampionshipReplay(string cacheKey)
+		-- Deletes one stored championship replay by cache key.
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
+		if cacheKey == nil or cacheKey == "" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
+		end
+		self:EnsureMakerCaches()
+		local key = self:ChampionshipReplayStorageKey(cacheKey)
+		if not self:IsDurableRelease() then
+			if self.MakerChampionshipReplays ~= nil then
+				self.MakerChampionshipReplays[key] = nil
+			end
+			return { ok = true, code = "OK", durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		local code = storage:DeleteAndWait(key)
+		if code == 0 or code == 1000002 then
+			return { ok = true, code = "OK", durable = true }
+		end
+		return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_" .. tostring(code), durable = true }
 	end
 
 end

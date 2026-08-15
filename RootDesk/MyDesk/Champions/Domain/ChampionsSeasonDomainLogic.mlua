@@ -307,10 +307,10 @@ script ChampionsSeasonDomainLogic extends Logic
 			state.state = "RESULTS_READY"
 			state.completedStages.FINALS = true
 		else
-			state.state = "COMPLETE"
+			state.state = "SETTLED"
 			state.completedStages.FINALS = true
 		end
-		if state.state == "RESULTS_READY" or state.state == "COMPLETE" then
+		if state.state == "RESULTS_READY" or state.state == "SETTLED" or state.state == "COMPLETE" then
 			if state.completedStages.SETTLED ~= true then
 				_ChampionsMatchDomainLogic:ReconcileLeagueSettlement(season, league)
 				state.completedStages.SETTLED = true
@@ -335,7 +335,7 @@ script ChampionsSeasonDomainLogic extends Logic
 		end
 		local previous = season.state
 		local changed = migration.changed
-		local allComplete = true
+		local allSettled = true
 		local allRegistration = true
 		local anyWaiting = false
 		local stateParts = {}
@@ -345,13 +345,13 @@ script ChampionsSeasonDomainLogic extends Logic
 			local advanced = self:AdvanceLeague(season, leagueId, nowUtcMs, makerMode)
 			changed = changed or advanced.changed
 			local leagueState = season.leagueStates[leagueId].state
-			allComplete = allComplete and leagueState == "COMPLETE"
+			allSettled = allSettled and (leagueState == "SETTLED" or leagueState == "COMPLETE")
 			allRegistration = allRegistration and leagueState == "REGISTRATION"
 			anyWaiting = anyWaiting or leagueState == "WAITING_FOR_PLAYERS"
 			table.insert(stateParts, leagueId .. "=" .. leagueState)
 		end
-		if allComplete then
-			season.state = "COMPLETE"
+		if allSettled then
+			season.state = "SETTLED"
 		elseif allRegistration then
 			season.state = "REGISTRATION"
 		elseif anyWaiting then
@@ -359,12 +359,19 @@ script ChampionsSeasonDomainLogic extends Logic
 		else
 			season.state = "IN_PROGRESS"
 		end
+		local expireResult = _ChampionsMatchDomainLogic:ExpireStalePhaseMatches(season)
+		if expireResult ~= nil and expireResult.changed == true then
+			changed = true
+		end
 		local queueResult = _ChampionsMatchDomainLogic:ProcessExpiredQueues(season, nowUtcMs)
 		if queueResult ~= nil and queueResult.changed == true then
 			changed = true
 		end
-		local expireResult = _ChampionsMatchDomainLogic:ExpireStalePhaseMatches(season)
-		if expireResult ~= nil and expireResult.changed == true then
+		local prepResult = _ChampionsMatchDomainLogic:ProcessExpiredRoundPreps(season, nowUtcMs)
+		if prepResult ~= nil and prepResult.ok == false then
+			return prepResult
+		end
+		if prepResult ~= nil and prepResult.changed == true then
 			changed = true
 		end
 		local pruneMatchesResult = _ChampionsMatchDomainLogic:PruneCompletedMatches(season, 20)
@@ -380,8 +387,11 @@ script ChampionsSeasonDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PurchaseCosmetic(table season, string profileId, string cosmeticId, string operationId)
-		-- Cosmetics are personal entitlements and must never consume the shared tournament payload.
+	method table BuildCosmeticEligibility(table core)
+		-- Guard: PlayerCoreDataComponent cosmetic profile for personal cosmetics only.
+		if core ~= nil and core.EnableCosmeticEquip == true then
+			return { ok = true, code = "OK", competitivePower = 0 }
+		end
 		return { ok = false, code = "SEASON_COSMETIC_PERSONAL_ONLY", competitivePower = 0 }
 	end
 
@@ -393,7 +403,7 @@ script ChampionsSeasonDomainLogic extends Logic
 			calendar = _ChampionsLeaguePolicyLogic:BuildEvent(nowUtcMs),
 			schedule = _AsyncSnapshotLogic:CopyValue(season.schedule),
 			conditions = _AsyncSnapshotLogic:CopyValue(season.conditions),
-			leagues = { schemaVersion = 6 }, playerRegistration = { registered = false, league = "", rosterSize = 0 } }
+			leagues = { schemaVersion = 6 }, playerRegistration = { registered = false, league = "", rosterSize = 0, rosterMemberIds = {} } }
 		local leagueOrder = _ChampionsLeaguePolicyLogic:GetLeagueOrder()
 		local roundCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_COUNT")
 		for _, league in ipairs(leagueOrder) do
@@ -407,10 +417,18 @@ script ChampionsSeasonDomainLogic extends Logic
 		for id, registration in pairs(season.registrations or {}) do
 			if id ~= "schemaVersion" and registration.ownerToken == ownerToken then
 				local stageSummary = _ChampionsBracketDomainLogic:BuildClientStageSummary(registration)
+				local memberIds = {}
+				for _, combatant in ipairs(registration.roster or {}) do
+					local sourceId = (combatant.sourceCharacterId ~= nil and combatant.sourceCharacterId ~= "") and combatant.sourceCharacterId or (combatant.characterId or "")
+					if sourceId ~= "" then
+						table.insert(memberIds, sourceId)
+					end
+				end
 				view.playerRegistration = {
 					registered = true,
 					league = registration.league,
 					rosterSize = #(registration.roster or {}),
+					rosterMemberIds = memberIds,
 					registeredAtUtcMs = registration.registeredAtUtcMs,
 					prelimMatchesPlayed = stageSummary.prelimMatchesPlayed,
 					prelimMatchLimit = stageSummary.prelimMatchLimit,

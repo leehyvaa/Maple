@@ -1016,6 +1016,7 @@ script TestingFixtureRunnerLogic extends Logic
 				isFill = false
 			})
 		end
+		-- 6-player shared round simulation benchmark
 		local simStartMs = DateTime.UtcNow.Elapsed
 		local simResult = _ChampionsSimulationDomainLogic:SimulateSharedChampionshipRound(squads, "TRACK_A", 1, conditions)
 		local simDurationMs = DateTime.UtcNow.Elapsed - simStartMs
@@ -1385,17 +1386,18 @@ script TestingFixtureRunnerLogic extends Logic
 
 		-- 10. LeaveQueue Verification
 		local leaveTestSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_LEAVE_TEST")
+		leaveTestSeason.leagueStates.TRACK_A.state = "PRELIMINARY"
 		local regLeave = _ChampionsRegistrationDomainLogic:BuildRegistration("USER_LEAVE", "TRACK_A", combatantsUser, 1000000)
 		leaveTestSeason.registrations[regLeave.registrationId] = regLeave
 		_ChampionsMatchDomainLogic:JoinQueue(leaveTestSeason, "USER_LEAVE", 1000000, false)
-		local leaveViewBefore = _ChampionsMatchDomainLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE")
+		local leaveViewBefore = _ChampionsMatchDomainLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
 		cases += 1
 		if leaveViewBefore.queued ~= true or leaveViewBefore.queueWaitingCount ~= 1 or leaveViewBefore.queueWaitRemainingMs <= 0 then
 			log_error("DE-TEST CHAMPIONS_BUILD_OWNER_VIEW_QUEUED_FAILED")
 			failed += 1
 		end
 		local leaveRes = _ChampionsMatchDomainLogic:LeaveQueue(leaveTestSeason, "TRACK_A", "PRELIMINARY", "USER_LEAVE")
-		local leaveViewAfter = _ChampionsMatchDomainLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE")
+		local leaveViewAfter = _ChampionsMatchDomainLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
 		cases += 1
 		if not leaveRes.ok or leaveRes.removed ~= true or leaveViewAfter.queued == true then
 			log_error("DE-TEST CHAMPIONS_LEAVE_QUEUE_FAILED")
@@ -1517,6 +1519,114 @@ script TestingFixtureRunnerLogic extends Logic
 		cases += 1
 		if ghostPlan.strategyId ~= "BOSS" or ghostPlan.strategyPlan.strategyId ~= "BOSS" then
 			log_error("DE-TEST CHAMPIONS_GHOST_AI_FROZEN_STRATEGY_FAILED")
+			failed += 1
+		end
+
+		-- 17. Replay Privacy Projection on ResolveOwnerChampionshipJob (C3)
+		local rawSimulation = {
+			run = {
+				playerPartyId = "P01",
+				parties = {
+					P01 = { partyId = "P01", nodeId = "N01", visited = { N01 = true }, discoveredNodeTypes = { ORE = true }, hpPercent = 100 },
+					P02 = { partyId = "P02", nodeId = "N15", visited = { N01 = true, N15 = true }, discoveredNodeTypes = { BOSS = true }, hpPercent = 80 }
+				},
+				decisionTrace = {
+					{ partyId = "P01", traceKind = "AUTO_DECISION", command = "MOVE", targetNodeId = "N02" },
+					{ partyId = "P02", traceKind = "MOVE_PARTY", command = "MOVE", targetNodeId = "N15" }
+				},
+				autoBattleReplays = {
+					{ turn = 1, partyId = "P01", log = "P01_BATTLE" },
+					{ turn = 1, partyId = "P02", log = "P02_BATTLE" }
+				}
+			}
+		}
+		local rawSharedReplay = _ChampionsSimulationDomainLogic:BuildChampionshipRawReplay({ memberIds = { "U1_CHAR_1" } }, { dungeonId = "DUN_TOP_SNOW" }, rawSimulation, "DEFAULT", 1)
+		local privacySeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_PRIVACY_TEST")
+		_ChampionsMatchDomainLogic:StoreChampionshipReplayBundle(privacySeason, {
+			replay = rawSharedReplay,
+			dungeonId = "DUN_TOP_SNOW",
+			jobs = {
+				USER_MAIN = { jobId = "JOB_P01", partyId = "P01", directive = "DEFAULT", championshipRound = true, rewardMode = "PRACTICE" },
+				USER_RIVAL = { jobId = "JOB_P02", partyId = "P02", directive = "DEFAULT", championshipRound = true, rewardMode = "PRACTICE" }
+			}
+		}, "M_PRIVACY_01", 1, "V_PRIVACY")
+		local p01Job = _ChampionsMatchDomainLogic:ResolveOwnerChampionshipJob(privacySeason, "USER_MAIN")
+		cases += 1
+		local p01Replay = p01Job ~= nil and p01Job.replay or nil
+		if p01Replay == nil or p01Replay.parties == nil or p01Replay.parties.P01 == nil or p01Replay.parties.P02 == nil
+			or p01Replay.parties.P01.nodeId ~= "N01"
+			or p01Replay.parties.P02.nodeId ~= ""
+			or p01Replay.parties.P02.discoveredNodeTypes.BOSS ~= nil
+			or #p01Replay.battleReplays ~= 1 or p01Replay.battleReplays[1].partyId ~= "P01" then
+			log_error("DE-TEST CHAMPIONS_REPLAY_PRIVACY_SCRUB_FAILED")
+			failed += 1
+		end
+
+		-- 18. Plan freeze on duplicate submit & future round rejection (C5 / M8)
+		local round2Plan = {
+			roundIndex = 2,
+			memberIds = { "U1_CHAR_1", "U1_CHAR_2", "U1_CHAR_3" },
+			strategyId = "TREASURE",
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective("TREASURE", {
+				schemaVersion = 1, strategyId = "TREASURE", huntTokens = {}, avoidTokens = {}, cooperateTokens = {}
+			})
+		}
+		local firstSubmitRes = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", round2Plan, "ACTION_LOG_R2_1", 1060000)
+		local duplicateSubmitRes = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", round2Plan, "ACTION_LOG_R2_2", 1060000)
+		cases += 1
+		if not duplicateSubmitRes.ok or duplicateSubmitRes.duplicate ~= true then
+			log_error("DE-TEST CHAMPIONS_PLAN_FREEZE_ON_SUBMIT_FAILED")
+			failed += 1
+		end
+		local futurePlan = { roundIndex = 99, memberIds = userPlan.memberIds, strategyId = userPlan.strategyId, strategyPlan = userPlan.strategyPlan }
+		local futureSubmitRes = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", futurePlan, "ACTION_LOG_FUTURE", 1060000)
+		cases += 1
+		if futureSubmitRes.ok or futureSubmitRes.code ~= "CHAMPIONS_ROUND_MISMATCH" then
+			log_error("DE-TEST CHAMPIONS_FUTURE_ROUND_REJECT_FAILED")
+			failed += 1
+		end
+
+		-- 19. Round prep expiration & auto-fill progression (M1)
+		local prepTestSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_PREP_TEST")
+		prepTestSeason.leagueStates.TRACK_A.state = "PRELIMINARY"
+		prepTestSeason.registrations[regUser1.registrationId] = regUser1
+		_ChampionsMatchDomainLogic:JoinQueue(prepTestSeason, "USER_MAIN", 1000000, false)
+		_ChampionsMatchDomainLogic:ProcessExpiredQueues(prepTestSeason, 1060000)
+		local prepMatch = _ChampionsMatchDomainLogic:FindActiveMatch(prepTestSeason, "USER_MAIN")
+		cases += 1
+		if prepMatch == nil or prepMatch.roundDeadlineUtcMs == nil or prepMatch.roundDeadlineUtcMs <= 1060000 then
+			log_error("DE-TEST CHAMPIONS_ROUND_DEADLINE_STAMP_FAILED")
+			failed += 1
+		end
+		-- Before deadline: should not auto-resolve
+		local preDeadlineRes = _ChampionsMatchDomainLogic:ProcessExpiredRoundPreps(prepTestSeason, 1060000)
+		cases += 1
+		if preDeadlineRes.changed ~= false or prepMatch == nil or prepMatch.roundIndex ~= 1 then
+			log_error("DE-TEST CHAMPIONS_PRE_DEADLINE_AUTO_RESOLVE_FAILED")
+			failed += 1
+		end
+		-- At deadline: should auto-fill and advance to round 2
+		local postDeadlineRes = _ChampionsMatchDomainLogic:ProcessExpiredRoundPreps(prepTestSeason, prepMatch ~= nil and (prepMatch.roundDeadlineUtcMs + 100) or 0)
+		cases += 1
+		log("DE-TEST DEBUG_T19 ok=" .. tostring(postDeadlineRes.ok) .. " changed=" .. tostring(postDeadlineRes.changed)
+			.. " code=" .. tostring(postDeadlineRes.code) .. " round=" .. tostring(prepMatch ~= nil and prepMatch.roundIndex or -1)
+			.. " status=" .. tostring(prepMatch ~= nil and prepMatch.status or "nil"))
+		if postDeadlineRes.ok ~= true or postDeadlineRes.changed ~= true or prepMatch == nil or prepMatch.roundIndex ~= 2 then
+			log_error("DE-TEST CHAMPIONS_POST_DEADLINE_AUTO_RESOLVE_FAILED")
+			failed += 1
+		end
+
+		-- 20. ClientView roster sourceCharacterId projection & DeleteChampionshipReplay safety (Defects 6, 8)
+		local clientView = _ChampionsSeasonDomainLogic:BuildClientView(matchSeason, "USER_MAIN")
+		cases += 1
+		if clientView.playerRegistration == nil or #clientView.playerRegistration.rosterMemberIds ~= 9 then
+			log_error("DE-TEST CHAMPIONS_CLIENT_VIEW_ROSTER_PROJECTION_FAILED")
+			failed += 1
+		end
+		local deleteRes = _SharedEndgameStorageLogic:DeleteChampionshipReplay("TEST_CACHE_KEY")
+		cases += 1
+		if not deleteRes.ok then
+			log_error("DE-TEST CHAMPIONS_DELETE_REPLAY_FAILED")
 			failed += 1
 		end
 

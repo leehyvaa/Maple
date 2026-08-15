@@ -59,18 +59,35 @@ script HeadquartersChampionsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CycleRosterSlot(any facade, integer slotIndex)
+		-- Swaps frozen roster members after registration so healthy reserves can replace injured active members.
 		local facadeView = facade
 		local candidates = facadeView.ChampionsCandidates or {}
 		if #candidates < 1 or slotIndex < 1 or slotIndex > 9 then
 			return
 		end
+
 		local ids = self:EnsureRosterIds(facade)
-		local used = {}
-		for index = 1, 9 do
-			if index ~= slotIndex and ids[index] ~= nil and ids[index] ~= "" then
-				used[ids[index]] = true
+		local seasonView = facadeView:GetSeason()
+		local registration = seasonView ~= nil and seasonView.playerRegistration or nil
+		local registered = registration ~= nil and registration.registered == true
+
+		local frozenRoster = {}
+		if registered then
+			for _, characterId in ipairs(registration.rosterMemberIds or {}) do
+				if characterId ~= nil and characterId ~= "" then
+					frozenRoster[characterId] = true
+				end
 			end
 		end
+
+		local heavy = {}
+		local playerMatch = seasonView ~= nil and seasonView.playerMatch or nil
+		for _, characterId in ipairs(playerMatch ~= nil and (playerMatch.heavyInjuredIds or {}) or {}) do
+			if characterId ~= nil and characterId ~= "" then
+				heavy[characterId] = true
+			end
+		end
+
 		local current = ids[slotIndex] or ""
 		local start = 0
 		for index, candidate in ipairs(candidates) do
@@ -79,13 +96,36 @@ script HeadquartersChampionsPresenterLogic extends Logic
 				break
 			end
 		end
+
 		for offset = 1, #candidates do
 			local nextIndex = ((start + offset - 1) % #candidates) + 1
 			local characterId = candidates[nextIndex].characterId
-			if used[characterId] ~= true then
-				ids[slotIndex] = characterId
-				self:RefreshRosterButtons(facade)
-				return
+
+			if characterId ~= nil and characterId ~= "" and characterId ~= current
+				and (not registered or frozenRoster[characterId] == true) then
+				local otherIndex = nil
+				for index = 1, 9 do
+					if index ~= slotIndex and ids[index] == characterId then
+						otherIndex = index
+						break
+					end
+				end
+
+				local targetActiveOk = not (slotIndex <= 3 and heavy[characterId] == true)
+				local sourceActiveOk = otherIndex == nil or otherIndex > 3 or heavy[current] ~= true
+
+				if targetActiveOk and sourceActiveOk then
+					if registered and otherIndex ~= nil then
+						ids[otherIndex] = current
+						ids[slotIndex] = characterId
+						self:RefreshRosterButtons(facade)
+						return
+					elseif not registered and otherIndex == nil then
+						ids[slotIndex] = characterId
+						self:RefreshRosterButtons(facade)
+						return
+					end
+				end
 			end
 		end
 	end
@@ -103,7 +143,13 @@ script HeadquartersChampionsPresenterLogic extends Logic
 					filled += 1
 				end
 			end
-			if filled == 0 then
+			local registration = result ~= nil and result.season ~= nil and result.season.playerRegistration or nil
+			local restoredIds = registration ~= nil and registration.rosterMemberIds or nil
+			if registration ~= nil and registration.registered == true and type(restoredIds) == "table" and #restoredIds == 9 then
+				for index = 1, 9 do
+					ids[index] = tostring(restoredIds[index] or "")
+				end
+			elseif filled == 0 then
 				for index, candidate in ipairs(result.availableCharacters) do
 					if index > 9 then
 						break
@@ -116,8 +162,10 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		local match = result ~= nil and result.season ~= nil and result.season.playerMatch or nil
 		if match ~= nil and match.rivalTokens ~= nil then
 			_StrategyPlanSelectionLogic:SetRivalTokens(facade, match.rivalTokens)
-			self:RefreshStrategySummary(facade)
+		else
+			_StrategyPlanSelectionLogic:SetRivalTokens(facade, {})
 		end
+		self:RefreshStrategySummary(facade)
 	end
 
 	@ExecSpace("ClientOnly")

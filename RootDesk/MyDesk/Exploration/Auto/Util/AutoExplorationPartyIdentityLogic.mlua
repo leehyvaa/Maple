@@ -9,20 +9,22 @@ script AutoExplorationPartyIdentityLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean TreatAsPlayerParty(table run, table party)
-		-- Ordinary auto/manual keep P01 as the sole player party.
 		if run == nil or party == nil then
 			return false
+		end
+		if self:IsChampionshipSharedRound(run) then
+			-- In championship shared round, all competitor slots follow player rules
+			return true
 		end
 		return party.partyId == run.playerPartyId
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ShouldCaptureAutoBattleReplay(table run, table party)
-		-- Shared championship records every human party's battle cues for later POV replay.
 		if run == nil or party == nil then
 			return false
 		end
-		if self:TreatAsPlayerParty(run, party) then
+		if party.partyId == run.playerPartyId then
 			return true
 		end
 		return run.captureSharedBattleReplays == true and (party.sourceKind or "") ~= "GENERATED"

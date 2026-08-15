@@ -142,9 +142,11 @@ script EndgameApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportDecodeRosterIds(string rosterJson)
-		local decoded = _HttpService:JSONDecode(rosterJson or "")
+		local decodeOk, decoded = pcall(function()
+			return _HttpService:JSONDecode(rosterJson or "")
+		end)
 		local rosterSize = _ChampionsLeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
-		if type(decoded) ~= "table" or rosterSize < 1 then
+		if not decodeOk or type(decoded) ~= "table" or rosterSize < 1 or #decoded ~= rosterSize then
 			return nil
 		end
 		local ids = {}

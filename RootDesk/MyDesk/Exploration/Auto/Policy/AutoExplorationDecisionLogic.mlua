@@ -344,7 +344,7 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetTargetProcessingTicks(table run, table evaluation, integer arrivalEtaTicks)
+	method integer GetTargetProcessingTicks(table run, table evaluation, integer arrivalEtaTicks, table partyIn)
 		-- Returns validated processing estimates while preserving live shared-boss remaining time.
 		-- arrivalEtaTicks is the expected dungeon-global ticks to reach the target; the cooldown
 		-- already decays while travelling, so only the post-arrival remainder is counted (never
@@ -365,7 +365,7 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local baseTicks = _AutoExplorationPolicyCatalogLogic:GetInteger("PROCESSING_DEFAULT_TICKS")
 		if evaluation.nodeId ~= nil and evaluation.nodeId ~= "" then
-			local observer = run.parties[run.playerPartyId]
+			local observer = partyIn or (run ~= nil and run.parties ~= nil and run.parties[run.playerPartyId] or nil)
 			if observer ~= nil and (observer.nodeId == evaluation.nodeId or (observer.visited ~= nil
 				and observer.visited[evaluation.nodeId] == true)) then
 				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, observer, evaluation.nodeId)
@@ -413,7 +413,7 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local safetyBuffer = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_SAFETY_BUFFER_TICKS")
 		local excess = (targetPath.etaTicks or 0)
-			+ self:GetTargetProcessingTicks(run, evaluation, targetPath.etaTicks or 0)
+			+ self:GetTargetProcessingTicks(run, evaluation, targetPath.etaTicks or 0, party)
 			+ escapeTicks + safetyBuffer - _AutoExplorationPathfindingLogic:GetRemainingTurns(run)
 		return math.max(0, excess) * _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_PENALTY_PER_TICK")
 	end

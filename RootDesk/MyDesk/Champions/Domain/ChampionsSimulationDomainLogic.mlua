@@ -371,6 +371,7 @@ script ChampionsSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildScrubbedReplayParties(table parties, string playerPartyId)
+		-- Keeps the viewer's party intact while replacing rival runtime state with presentation-only placeholders.
 		local scrubbed = {}
 		for pid, party in pairs(parties or {}) do
 			if pid == playerPartyId then
@@ -380,12 +381,12 @@ script ChampionsSimulationDomainLogic extends Logic
 					partyId = party.partyId or pid,
 					displayName = party.displayName or "",
 					sourceKind = party.sourceKind or "NPC",
-					state = party.state or "ACTIVE",
+					state = "ACTIVE",
 					startNodeId = "",
 					nodeId = "",
 					visited = {},
 					discoveredNodeTypes = {},
-					hpPercent = party.hpPercent or 100,
+					hpPercent = 100,
 					supply = 0,
 					maxSupply = 0,
 					mobility = 0,
@@ -399,21 +400,56 @@ script ChampionsSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildScrubbedReplayDecisionTrace(table trace, string playerPartyId)
+		-- Preserves full viewer rows but emits only replay-essential fields for every non-viewer row.
 		local scrubbed = {}
 		for _, row in ipairs(trace or {}) do
 			if type(row) == "table" then
 				if row.partyId == playerPartyId then
 					table.insert(scrubbed, _MasterDataValueLogic:CopyValue(row))
 				elseif row.traceKind ~= "MOVE_PARTY" and row.traceKind ~= "AUTO_DECISION" then
-					local safeRow = _MasterDataValueLogic:CopyValue(row)
-					safeRow.targetNodeId = ""
-					safeRow.fromNodeId = ""
-					safeRow.toNodeId = ""
-					safeRow.argument = ""
-					table.insert(scrubbed, safeRow)
+					local safeOtherPartyId = row.otherPartyId == playerPartyId and playerPartyId or ""
+					table.insert(scrubbed, {
+						schemaVersion = row.schemaVersion,
+						traceKind = row.traceKind,
+						turn = row.turn,
+						partyId = row.partyId or "",
+						otherPartyId = safeOtherPartyId,
+						command = row.command or "",
+						argument = "",
+						stop = row.stop or ""
+					})
 				end
 			end
 		end
+		return scrubbed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScrubbedReplayEnvironment(table environment, string playerPartyId)
+		-- Retains shared world state while removing rival-owned boss identity and contribution telemetry.
+		local scrubbed = _MasterDataValueLogic:CopyValue(environment or {})
+		local hidden = scrubbed.hiddenBoss
+		if hidden ~= nil and hidden.defeatedByPartyId ~= playerPartyId then
+			hidden.defeatedByPartyId = ""
+		end
+
+		local sourceSession = environment ~= nil and environment.bossSession or nil
+		if sourceSession ~= nil then
+			local safeSession = _MasterDataValueLogic:CopyValue(sourceSession)
+			local ownParticipant = sourceSession.participants ~= nil
+				and sourceSession.participants[playerPartyId] or nil
+
+			safeSession.participants = { schemaVersion = 1 }
+			safeSession.participantOrder = {}
+
+			if ownParticipant ~= nil then
+				safeSession.participants[playerPartyId] = _MasterDataValueLogic:CopyValue(ownParticipant)
+				table.insert(safeSession.participantOrder, playerPartyId)
+			end
+
+			scrubbed.bossSession = safeSession
+		end
+
 		return scrubbed
 	end
 
@@ -485,7 +521,7 @@ script ChampionsSimulationDomainLogic extends Logic
 			.. " events=" .. tostring(partyStats.eventCount)
 			.. " encounters=" .. tostring(partyStats.rivalEncounterCount))
 		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
-		local bossWin = party ~= nil and party.bossRewardEligible == true
+		local bossWin = partyHidden == true or overlaySummary.bossSessionStatus == "VICTORY"
 		log("DE-CHAMPIONS SCORE_BOSS party=" .. tostring(partyId)
 			.. " hidden=" .. tostring(partyHidden == true)
 			.. " session=" .. tostring(overlaySummary.bossSessionStatus)
@@ -506,11 +542,14 @@ script ChampionsSimulationDomainLogic extends Logic
 		if squads == nil or #squads < 1 then
 			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
 		end
-		local seedText = league .. ":SHARED_ROUND:" .. tostring(roundIndex)
+		local matchIdIn = conditions ~= nil and conditions.matchId or ""
+		local seasonIdIn = conditions ~= nil and conditions.seasonId or ""
+		local rngSeedBaseIn = conditions ~= nil and conditions.rngSeedBase or nil
+		local seedText = tostring(rngSeedBaseIn or league) .. ":SHARED_ROUND:" .. tostring(roundIndex)
 			.. ":" .. tostring(conditions ~= nil and (conditions.periodSeed or 0) or 0)
 			.. ":" .. (conditions ~= nil and (conditions.mutationId or "") or "")
 			.. ":" .. (conditions ~= nil and (conditions.terrainId or "") or "")
-			.. ":" .. self:BuildChampionsEntrantSignature(squads)
+			.. ":" .. tostring(matchIdIn or "")
 		local prepared = {}
 		for _, squad in ipairs(squads) do
 			table.insert(prepared, { teamId = squad.teamId, teamSlot = squad.teamSlot,
@@ -573,7 +612,8 @@ script ChampionsSimulationDomainLogic extends Logic
 						viewerDirective, roundIndex)
 				end
 				local memberIds = squad.memberIds or {}
-				jobs[squad.teamId] = { jobId = "champions:" .. tostring(squad.teamId) .. ":R" .. tostring(roundIndex),
+				local fullJobId = "champions:" .. tostring(seasonIdIn or "") .. ":" .. tostring(matchIdIn or "") .. ":" .. tostring(squad.teamId) .. ":R" .. tostring(roundIndex)
+				jobs[squad.teamId] = { jobId = fullJobId,
 					state = "SETTLEMENT", dungeonId = context.dungeonId, dungeonName = dungeonName,
 					directive = viewerDirective, championshipRound = true, rewardMode = "PRACTICE",
 					partyId = partyId, snapshot = { squadId = squad.teamId, memberIds = memberIds,
