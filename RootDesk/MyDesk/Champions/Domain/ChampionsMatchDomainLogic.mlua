@@ -706,25 +706,10 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AutoPlanForFill(table registration, table player, table match)
-		local memberIds = {}
 		local required = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
-		for _, row in ipairs(registration ~= nil and (registration.roster or {}) or {}) do
-			local locked = false
-			for _, injured in ipairs(player.heavyInjuredIds or {}) do
-				if injured == row.sourceCharacterId then
-					locked = true
-					break
-				end
-			end
-			if not locked then
-				table.insert(memberIds, row.sourceCharacterId)
-			end
-			if #memberIds >= required then
-				break
-			end
-		end
+		local memberIds = _ChampionsRegistrationDomainLogic:PickStrongestAvailableMembers(registration, player, required)
 
-		if #memberIds ~= required then
+		if memberIds == nil or #memberIds ~= required then
 			return nil
 		end
 

@@ -30,7 +30,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 
 	property table PlacementsByKey = nil
 
-	property table BracketMatchesByPhase = nil
 
 	property table DirectiveOrder = nil
 
@@ -475,12 +474,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table LoadBracketMatches(table rules)
-		-- Delegates LoadBracketMatches while this class preserves its public compatibility boundary.
-		return { BRACKET = {}, LOWER_FINAL = {}, GRAND_FINAL = {} }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table LoadDirectiveOrder()
 		-- Imports the validated read-only rotation owned by the automatic-exploration policy catalog.
 		local directiveOrder = _AutoExplorationPolicyCatalogLogic:GetRivalDirectiveOrder()
@@ -563,10 +556,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 		if placements == nil then
 			return self:FailLoad("CHAMPIONS_PLACEMENT_DATA_INVALID")
 		end
-		local bracketMatches = self:LoadBracketMatches(rules)
-		if bracketMatches == nil then
-			return self:FailLoad("CHAMPIONS_BRACKET_DATA_INVALID")
-		end
 		local directiveOrder = self:LoadDirectiveOrder()
 		if directiveOrder == nil then
 			return self:FailLoad("AUTO_DIRECTIVE_ORDER_INVALID")
@@ -586,7 +575,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 		self.ScoresByKey = scores
 		self.RewardTiersByLeague = rewardTiers
 		self.PlacementsByKey = placements
-		self.BracketMatchesByPhase = bracketMatches
 		self.DirectiveOrder = directiveOrder
 		self.SquadSlotsByIndex = slots
 		self.CatalogReady = true
@@ -729,15 +717,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 			return nil
 		end
 		return self:CopyValue(self.PlacementsByKey[placementKey or ""])
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetBracketMatches(string phaseId)
-		-- Returns an ordered detached match graph for one tournament phase.
-		if not self:EnsureLoaded() then
-			return {}
-		end
-		return self:CopyValue(self.BracketMatchesByPhase[phaseId or ""] or {})
 	end
 
 	@ExecSpace("ServerOnly")

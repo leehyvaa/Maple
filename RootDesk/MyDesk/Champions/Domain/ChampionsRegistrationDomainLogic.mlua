@@ -76,6 +76,44 @@ script ChampionsRegistrationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PickStrongestAvailableMembers(table registration, table player, integer required)
+		-- Round-prep auto-fill selection used when a participant misses the ROUND_PREP_MS deadline.
+		-- Heavy-injured members stay locked out for the rest of the match, the remainder is ordered
+		-- by frozen submission power (descending), and ties fall back to registered roster order so
+		-- repeated resolutions of the same match stay deterministic.
+		local candidates = {}
+		for rosterOrder, row in ipairs(registration ~= nil and (registration.roster or {}) or {}) do
+			local locked = false
+			for _, injured in ipairs(player ~= nil and (player.heavyInjuredIds or {}) or {}) do
+				if injured == row.sourceCharacterId then
+					locked = true
+					break
+				end
+			end
+			if not locked and row.sourceCharacterId ~= nil and row.sourceCharacterId ~= "" then
+				table.insert(candidates, { sourceCharacterId = row.sourceCharacterId,
+					power = math.floor(tonumber(row.power or nil) or 0), rosterOrder = rosterOrder })
+			end
+		end
+
+		table.sort(candidates, function(a, b)
+			if a.power ~= b.power then
+				return a.power > b.power
+			end
+			return a.rosterOrder < b.rosterOrder
+		end)
+
+		local memberIds = {}
+		for _, candidate in ipairs(candidates) do
+			if #memberIds >= required then
+				break
+			end
+			table.insert(memberIds, candidate.sourceCharacterId)
+		end
+		return memberIds
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildFrozenRoster(table combatants, string registrationId)
 		-- Freezes nine submitted combatants into the tournament-local roster contract.
 		local rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE")
