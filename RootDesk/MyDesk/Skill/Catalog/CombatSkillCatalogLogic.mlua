@@ -29,7 +29,7 @@ script CombatSkillCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		self.SupportedOps = {
-			DAMAGE = true, HEAL = true, SHIELD = true, CHAIN_DAMAGE = true, MULTI_HIT_DAMAGE = true,
+			DAMAGE = true, PIERCE_DAMAGE = true, HEAL = true, SHIELD = true, CHAIN_DAMAGE = true, MULTI_HIT_DAMAGE = true,
 			TAUNT = true, REPOSITION = true,
 			APPLY_STATUS = true, DISPEL_ONE_STATUS = true,
 			MODIFY_DAMAGE_REDUCTION = true, MODIFY_EVASION_PP = true, MODIFY_WATCH_REST_AMBUSH_PP = true,
@@ -145,6 +145,27 @@ script CombatSkillCatalogLogic extends Logic
 		end
 		if effect.op == "SHIELD" and effect.max_hp_rate == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+		end
+		if effect.op == "PIERCE_DAMAGE" then
+			local basisPoints = self:RuntimeInteger("BASIS_POINTS")
+			if effect.basis ~= nil and type(effect.basis) ~= "string" then
+				return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			end
+			if effect.multiplier ~= nil and type(effect.multiplier) ~= "number" then
+				return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			end
+			if effect.box_width ~= nil and (type(effect.box_width) ~= "number" or effect.box_width <= 0) then
+				return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			end
+			if effect.max_targets ~= nil and (type(effect.max_targets) ~= "number" or effect.max_targets ~= math.floor(effect.max_targets) or effect.max_targets < 1) then
+				return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			end
+			if effect.falloff_bp ~= nil and (type(effect.falloff_bp) ~= "number" or effect.falloff_bp ~= math.floor(effect.falloff_bp) or effect.falloff_bp < 0 or effect.falloff_bp > basisPoints) then
+				return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			end
+			if effect.min_damage_bp ~= nil and (type(effect.min_damage_bp) ~= "number" or effect.min_damage_bp ~= math.floor(effect.min_damage_bp) or effect.min_damage_bp < 0 or effect.min_damage_bp > basisPoints) then
+				return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			end
 		end
 		return true
 	end
@@ -391,12 +412,44 @@ script CombatSkillCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildPierceTargetParams(table currentParams, table sourceEffect)
+		local params = self:CopyValue(currentParams or {})
+		local milliPerWorldUnit = _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
+		if milliPerWorldUnit <= 0 then milliPerWorldUnit = 100 end
+
+		params.hitType = "PIERCE"
+
+		if sourceEffect.box_width ~= nil then
+			params.boxWidthMilli = math.max(1, math.floor(sourceEffect.box_width * milliPerWorldUnit))
+		elseif params.boxWidthMilli == nil and params.boxWidth ~= nil then
+			params.boxWidthMilli = math.max(1, math.floor(params.boxWidth * milliPerWorldUnit))
+		end
+
+		if sourceEffect.max_targets ~= nil then
+			params.maxTargets = math.max(1, math.floor(sourceEffect.max_targets))
+		end
+
+		return params
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildHeadlessDamageEffects(table sourceEffect)
 		if sourceEffect.op == "DAMAGE" then
 			return self:ApplyEffectTargetRule(self:HeadlessDamageEffect(sourceEffect.basis,
 				sourceEffect.multiplier,
 				sourceEffect),
 				sourceEffect)
+		end
+		if sourceEffect.op == "PIERCE_DAMAGE" then
+			local basis = sourceEffect.basis or "PHYSICAL_ATTACK"
+			local damage = self:HeadlessDamageEffect(basis, sourceEffect.multiplier or 1, sourceEffect)
+			local pierceEffect = {
+				kind = "PIERCE_DAMAGE",
+				damageEffect = damage,
+				falloffBp = math.floor(sourceEffect.falloff_bp or _CombatSpatialCatalogLogic:GetInteger("PIERCE_FALLOFF_BP")),
+				floorBp = math.floor(sourceEffect.min_damage_bp or _CombatSpatialCatalogLogic:GetInteger("PIERCE_MIN_DAMAGE_BP"))
+			}
+			return self:ApplyEffectTargetRule(pierceEffect, sourceEffect)
 		end
 		if sourceEffect.op == "MULTI_HIT_DAMAGE" then
 			local hits = math.max(1, sourceEffect.hits or 1)
@@ -537,6 +590,12 @@ script CombatSkillCatalogLogic extends Logic
 		end
 		local runtime = self:BuildRuntimeSkill(definition.id, self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS"))
 		runtime.targetRule = self:HeadlessTargetRule(definition.target_selector)
+		for _, sourceEffect in ipairs(definition.effects or {}) do
+			if sourceEffect.op == "PIERCE_DAMAGE" then
+				runtime.targetParams = self:BuildPierceTargetParams(runtime.targetParams, sourceEffect)
+				break
+			end
+		end
 		local reposition = (runtime.targetParams or {}).reposition
 		if reposition ~= nil then
 			table.insert(children, 1, {

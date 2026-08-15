@@ -62,6 +62,8 @@ script HeadlessCombatEffectLogic extends Logic
 		
 		if effect.kind == "DAMAGE" then
 			self:ApplyDamageKindEffect(source, target, effect, units, projectiles, cues, tick, rng, basisPoints)
+		elseif effect.kind == "PIERCE_DAMAGE" then
+			self:ApplyPierceKindEffect(source, target, effect, units, projectiles, cues, tick, rng, basisPoints)
 		else
 			self:ApplySecondaryKindEffects(source, target, effect, units, projectiles, cues, tick, rng, coverage, depth, basisPoints)
 		end
@@ -420,6 +422,11 @@ script HeadlessCombatEffectLogic extends Logic
 				* (basisPoints + damageEffect.conditionalFinalRateBp) / basisPoints)
 			end
 		end
+		if damageEffect.pierceScaleBp ~= nil then
+			local scaleBp = math.max(0, math.min(basisPoints, damageEffect.pierceScaleBp))
+			damageEffect.coefficientBp = _CombatFormulaLogic:MulBp(damageEffect.coefficientBp or basisPoints, scaleBp)
+			damageEffect.flatDamage = _CombatFormulaLogic:MulBp(damageEffect.flatDamage or 0, scaleBp)
+		end
 		local weaken = source.statuses["WEAKEN"]
 		if weaken ~= nil then
 			damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
@@ -462,7 +469,10 @@ script HeadlessCombatEffectLogic extends Logic
 			amount = remaining,
 			absorbed = result.absorbed,
 			critical = result.critical,
-				remainingHp = target.hp })
+			remainingHp = target.hp,
+			pierceIndex = effect.pierceIndex,
+			pierceCount = effect.pierceCount,
+			pierceScaleBp = effect.pierceScaleBp })
 		if target.alive and target.hp > 0 and target.team == "MONSTER" and remaining > 0
 			and (target.knockbackMilli or 0) > 0 then
 			local direction = target.positionMilli >= source.positionMilli and 1 or -1
@@ -480,6 +490,55 @@ script HeadlessCombatEffectLogic extends Logic
 				_HeadlessCombatResultLogic:PushCue(cues, { type = "HEAL", tick = tick, sourceId = source.id,
 				targetId = source.id, amount = source.hp - beforeHeal, remainingHp = source.hp })
 			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolvePierceScaleBp(integer pierceIndex, integer falloffBp, integer floorBp)
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local scaleBp = basisPoints
+		for index = 2, math.max(1, pierceIndex) do
+			scaleBp = math.max(floorBp, _CombatFormulaLogic:MulBp(scaleBp, falloffBp))
+		end
+		return scaleBp
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPierceKindEffect(table sourceIn, table targetIn, table effect, table units, table projectiles, table cues, integer tick, table rng, integer basisPoints)
+		local source = sourceIn
+		local primaryTarget = targetIn
+		local skill = source.resolvingSkill
+		local targets = _CombatColliderLogic:CollectPierceHitTargets(units, source, primaryTarget, skill)
+		if #targets == 0 then
+			return
+		end
+		local falloffBp = math.max(0, math.min(basisPoints,
+			effect.falloffBp or _CombatSpatialCatalogLogic:GetInteger("PIERCE_FALLOFF_BP")))
+		local floorBp = math.max(0, math.min(basisPoints,
+			effect.floorBp or _CombatSpatialCatalogLogic:GetInteger("PIERCE_MIN_DAMAGE_BP")))
+		local targetIds = {}
+		for _, hitTarget in ipairs(targets) do
+			table.insert(targetIds, hitTarget.id)
+		end
+		_HeadlessCombatResultLogic:PushCue(cues, {
+			type = "PIERCE",
+			tick = tick,
+			sourceId = source.id,
+			skillId = skill ~= nil and skill.id or "",
+			targetIds = targetIds,
+			hitCount = #targetIds,
+			damageType = effect.damageEffect ~= nil and effect.damageEffect.damageType or "PHYSICAL"
+		})
+		for index, hitTarget in ipairs(targets) do
+			local damageEffect = {}
+			for key, value in pairs(effect.damageEffect or {}) do
+				damageEffect[key] = value
+			end
+			damageEffect.kind = "DAMAGE"
+			damageEffect.pierceIndex = index
+			damageEffect.pierceCount = #targets
+			damageEffect.pierceScaleBp = self:ResolvePierceScaleBp(index, falloffBp, floorBp)
+			self:ApplyDamageKindEffect(source, hitTarget, damageEffect, units, projectiles, cues, tick, rng, basisPoints)
 		end
 	end
 

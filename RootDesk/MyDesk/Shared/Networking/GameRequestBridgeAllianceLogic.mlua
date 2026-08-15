@@ -92,6 +92,16 @@ script GameRequestBridgeAllianceLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestTransferAllianceOwnership(GameRequestBridgeComponent s, string allianceId, string targetMemberPublicId, string clientActionId)
+		-- Authenticates and forwards one alliance ownership transfer mutation to the application layer.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "TransferAllianceOwnership", userId, clientActionId, function()
+			return _EndgameApplicationLogic:TransferAllianceOwnership(
+				s.Entity, allianceId, targetMemberPublicId, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestAttendAlliance(GameRequestBridgeComponent s, string allianceId, string dayId, string clientActionId)
 		-- Authenticates and forwards one alliance attendance mutation to the application layer.
 		local userId = senderUserId

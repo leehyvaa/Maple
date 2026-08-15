@@ -55,6 +55,9 @@ script CombatColliderLogic extends Logic
 	method string ResolveHitType(table skill)
 		-- Normalizes authored area selectors and ally-wide rules to the shared AREA hit contract.
 		local params = skill ~= nil and (skill.targetParams or {}) or {}
+		if params.hitType == "PIERCE" then
+			return "PIERCE"
+		end
 		if params.hitType == "AREA" or params.area_selector ~= nil
 			or (skill ~= nil and (skill.targetRule == "ALL_IN_BOX_ENEMIES" or skill.targetRule == "ALL_ALLIES")) then
 			return "AREA"
@@ -69,6 +72,12 @@ script CombatColliderLogic extends Logic
 		return math.max(1, math.floor(params.maxTargets
 			or params.max_targets
 			or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolvePierceMaxTargets(table skill)
+		return math.min(self:ResolveMaxTargets(skill),
+			_CombatSpatialCatalogLogic:GetInteger("PIERCE_MAX_TARGETS"))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -113,7 +122,8 @@ script CombatColliderLogic extends Logic
 		end
 		local attackBox = self:AttackInterval(source, primaryTarget, skill)
 		local candidates = self:CollectCandidatesInInterval(units, source, attackBox, desiredTeam)
-		local limit = self:ResolveHitType(skill) == "SINGLE" and 1 or self:ResolveMaxTargets(skill)
+		local hitType = self:ResolveHitType(skill)
+		local limit = hitType == "AREA" and self:ResolveMaxTargets(skill) or 1
 		return _HeadlessCombatUnitTargetLogic:PickByRule(candidates, source,
 			skill ~= nil and (skill.targetRule or "NEAREST") or "NEAREST", rng, limit, tick)
 	end
@@ -124,12 +134,41 @@ script CombatColliderLogic extends Logic
 		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
 		local interval = self:ProjectileInterval(source, projectile)
 		local candidates = self:CollectCandidatesInInterval(units, source, interval, desiredTeam)
-		local limit = self:ResolveHitType(skill) == "SINGLE" and 1 or self:ResolveMaxTargets(skill)
+		local hitType = self:ResolveHitType(skill)
+		local limit = hitType == "AREA" and self:ResolveMaxTargets(skill) or 1
 		return {
 			interval = interval,
 			targets = _HeadlessCombatUnitTargetLogic:PickByRule(candidates, source,
 				skill ~= nil and (skill.targetRule or "NEAREST") or "NEAREST", rng, limit, tick)
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectPierceHitTargets(table units, table source, table primaryTarget, table skill)
+		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
+		local interval = self:AttackInterval(source, primaryTarget, skill)
+		local candidates = self:CollectCandidatesInInterval(units, source, interval, desiredTeam)
+		table.sort(candidates, function(a, b)
+			local distanceA = math.abs(a.positionMilli - source.positionMilli)
+			local distanceB = math.abs(b.positionMilli - source.positionMilli)
+			if distanceA ~= distanceB then
+				return distanceA < distanceB
+			end
+			return a.id < b.id
+		end)
+		local result = {}
+		local seen = {}
+		local limit = self:ResolvePierceMaxTargets(skill)
+		for _, candidate in ipairs(candidates) do
+			if seen[candidate.id] ~= true then
+				seen[candidate.id] = true
+				table.insert(result, candidate)
+				if #result >= limit then
+					break
+				end
+			end
+		end
+		return result
 	end
 
 end

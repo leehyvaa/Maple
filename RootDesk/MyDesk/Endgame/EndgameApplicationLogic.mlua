@@ -3,21 +3,54 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreateAlliance(Entity owner, string allianceId)
-		-- Creates an alliance without exposing shared-storage infrastructure to the RPC adapter.
+		-- Creates or re-creates an alliance using CAS loop without exposing shared-storage infrastructure to the RPC adapter.
 		local profileCode = owner.PlayerComponent.ProfileCode
 		if allianceId == nil or allianceId == "" or string.len(allianceId)
 			> _AllianceCatalogLogic:GetRuleInteger("ALLIANCE_ID_MAX_CHARACTERS") then
 			return { ok = false, code = "ALLIANCE_ID_INVALID" }
 		end
-		local alliance = _AllianceLogic:Create(allianceId, profileCode)
-		return _EndgameAllianceCommandLogic:ToAllianceClientResult(_SharedEndgameStorageLogic:InsertAllianceRecord(allianceId, alliance), profileCode)
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local maxAttempts = _SharedEndgameStorageLogic:GetMaxCasRetries()
+
+		for attempt = 1, maxAttempts do
+			local loaded = _SharedEndgameStorageLogic:GetAlliance(allianceId)
+			local expectedToken = ""
+			local alliance = nil
+
+			if loaded.ok then
+				_AllianceLogic:EnsureSchema(loaded.alliance)
+				if loaded.alliance.status ~= "DISSOLVED" then
+					return { ok = false, code = "ALLIANCE_EXISTS", durable = loaded.durable == true }
+				end
+				expectedToken = loaded.token
+				alliance = _AllianceLogic:Recreate(allianceId, profileCode, nowUtcMs, loaded.alliance)
+			elseif loaded.code == "ALLIANCE_NOT_FOUND" then
+				alliance = _AllianceLogic:Create(allianceId, profileCode, nowUtcMs)
+			else
+				return loaded
+			end
+
+			local saved = _SharedEndgameStorageLogic:CompareAndSwapAlliance(allianceId, expectedToken, alliance)
+			if saved.ok then
+				saved.alliance = alliance
+				return _EndgameAllianceCommandLogic:ToAllianceClientResult(saved, profileCode)
+			end
+
+			if not saved.conflict then
+				return saved
+			end
+			if attempt < maxAttempts then
+				_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+			end
+		end
+		return { ok = false, code = "ALLIANCE_CAS_EXHAUSTED", retryable = true }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAlliance(Entity owner, string allianceId)
 		-- Queries an alliance through the endgame boundary and returns only the viewer-safe DTO.
 		local profileCode = owner.PlayerComponent.ProfileCode
-		return _EndgameAllianceCommandLogic:ToAllianceClientResult(_EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId), profileCode)
+		return _EndgameAllianceCommandLogic:ToAllianceClientResult(_EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode), profileCode)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -26,6 +59,15 @@ script EndgameApplicationLogic extends Logic
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local result = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
 			action, argument, amount, clientActionId)
+		return _EndgameAllianceCommandLogic:ToAllianceClientResult(result, profileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TransferAllianceOwnership(Entity owner, string allianceId, string targetMemberPublicId, string clientActionId)
+		-- Transfers alliance ownership to another member identified by public member id.
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local result = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
+			"TRANSFER_OWNER", targetMemberPublicId, 0, clientActionId)
 		return _EndgameAllianceCommandLogic:ToAllianceClientResult(result, profileCode)
 	end
 
@@ -39,8 +81,7 @@ script EndgameApplicationLogic extends Logic
 	method table AttendAlliance(Entity owner, string allianceId, string clientActionId)
 		-- Server storage recomputes the UTC day; this value is only logged and never sourced from the client.
 		local profileCode = owner.PlayerComponent.ProfileCode
-		local serverDayId = "D" .. tostring(math.floor(DateTime.UtcNow.Elapsed
-			/ _AllianceCatalogLogic:GetRuleInteger("UTC_DAY_MILLISECONDS")))
+		local serverDayId = "D" .. tostring(_CalendarRuleCatalogLogic:GetUtcDayIndex(DateTime.UtcNow.Elapsed))
 		local result = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode, "ATTEND", "", 0, clientActionId)
 		log("DE-ALLIANCE ATTEND day=" .. serverDayId .. " ok=" .. tostring(result.ok == true)
 			.. " duplicate=" .. tostring(result.duplicate == true))
@@ -71,11 +112,11 @@ script EndgameApplicationLogic extends Logic
 	method table GetAllianceSocial(Entity owner, string allianceId)
 		-- Returns the bounded chat, notice, identity, and war DTO only to an authenticated alliance member.
 		local profileCode = owner.PlayerComponent.ProfileCode
-		local result = _EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId)
+		local result = _EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode)
 		if not result.ok then
 			return _EndgameAllianceCommandLogic:ToAllianceClientResult(result, profileCode)
 		end
-		if result.alliance.members[profileCode] == nil then
+		if result.alliance == nil or result.alliance.members == nil or result.alliance.members[profileCode] == nil then
 			return { ok = false, code = "MEMBER_NOT_FOUND" }
 		end
 		return _EndgameAllianceCommandLogic:ToAllianceClientResult(result, profileCode)

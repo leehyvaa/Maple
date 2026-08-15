@@ -77,10 +77,21 @@ script AllianceProjectionDomainLogic extends Logic
 		local owner = alliance.members[alliance.ownerId]
 		local notice = viewer ~= nil and _AsyncSnapshotLogic:CopyValue(alliance.chat.notice)
 			or { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 }
+		local ownershipDto = nil
+		if alliance.ownership ~= nil then
+			local history = alliance.ownership.history or {}
+			local lastChange = #history > 0 and history[#history] or nil
+			ownershipDto = {
+				revision = alliance.ownership.revision or 0,
+				lastChange = lastChange ~= nil and _AsyncSnapshotLogic:CopyValue(lastChange) or nil
+			}
+		end
 		return {
-			schemaVersion = 3, allianceId = alliance.allianceId, level = alliance.level, treasury = alliance.treasury,
+			schemaVersion = 4, allianceId = alliance.allianceId, level = alliance.level, treasury = alliance.treasury,
+			status = alliance.status or "ACTIVE",
 			ownerPublicId = owner ~= nil and owner.publicId or "", viewerRole = viewer ~= nil and viewer.role or "",
 			members = memberRows,
+			ownership = ownershipDto,
 			competitiveBuffAllowed = _AllianceCatalogLogic:GetRuleBoolean("COMPETITIVE_BUFF_ALLOWED"),
 			social = { chat = chatRows, notice = notice },
 			identity = {

@@ -2,9 +2,15 @@
 script AllianceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table Create(string allianceId, string ownerId)
+	method table Create(string allianceId, string ownerId, integer nowUtcMs)
 		-- Builds create from validated input without changing authority.
-		return _AllianceMemberIdentityDomainLogic:Create(allianceId, ownerId)
+		return _AllianceMemberIdentityDomainLogic:Create(allianceId, ownerId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Recreate(string allianceId, string ownerId, integer nowUtcMs, table previousAlliance)
+		-- Re-creates an alliance after dissolution while preserving audit lineage.
+		return _AllianceMemberIdentityDomainLogic:Recreate(allianceId, ownerId, nowUtcMs, previousAlliance)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -62,21 +68,51 @@ script AllianceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Join(table alliance, string memberId, string role)
+	method table Join(table alliance, string memberId, string role, integer nowUtcMs)
 		-- Performs join within the script's declared authority.
-		return _AllianceMemberIdentityDomainLogic:Join(alliance, memberId, role)
+		return _AllianceMemberIdentityDomainLogic:Join(alliance, memberId, role, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Leave(table alliance, string memberId)
+	method table Leave(table alliance, string memberId, integer nowUtcMs, string operationId)
 		-- Performs leave within the script's declared authority.
-		return _AllianceMemberIdentityDomainLogic:Leave(alliance, memberId)
+		return _AllianceMemberIdentityDomainLogic:Leave(alliance, memberId, nowUtcMs, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Attend(table alliance, string memberId, string dayId)
+	method table Attend(table alliance, string memberId, string dayId, integer nowUtcMs)
 		-- Performs attend within the script's declared authority.
-		return _AllianceSocialDomainLogic:Attend(alliance, memberId, dayId)
+		return _AllianceSocialDomainLogic:Attend(alliance, memberId, dayId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureSuccessionState(table alliance, integer nowUtcMs)
+		-- Ensures succession tracking state is initialized.
+		return _AllianceOwnershipDomainLogic:EnsureSuccessionState(alliance, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TouchMemberActivity(table alliance, string memberId, integer nowUtcMs)
+		-- Updates member activity timestamp with daily coalescing.
+		return _AllianceOwnershipDomainLogic:TouchMemberActivity(alliance, memberId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveMemberIdByPublicId(table alliance, string memberPublicId)
+		-- Resolves member ID by public ID.
+		return _AllianceOwnershipDomainLogic:ResolveMemberIdByPublicId(alliance, memberPublicId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TransferOwnership(table alliance, string currentOwnerId, string targetMemberId, integer nowUtcMs, string operationId)
+		-- Explicitly transfers ownership to a designated member.
+		return _AllianceOwnershipDomainLogic:TransferOwnership(alliance, currentOwnerId, targetMemberId, nowUtcMs, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EvaluateAutoSuccession(table alliance, integer nowUtcMs)
+		-- Evaluates and executes inactive owner auto-succession.
+		return _AllianceOwnershipDomainLogic:EvaluateAutoSuccession(alliance, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")

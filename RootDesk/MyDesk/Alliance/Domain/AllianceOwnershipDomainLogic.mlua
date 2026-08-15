@@ -1,0 +1,324 @@
+@Logic
+script AllianceOwnershipDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that alliance ownership domain logic is registered before operations begin.
+		log("DE-ARCH ALLIANCE_OWNERSHIP_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordOwnershipEvent(table alliance, string reason, string previousOwnerPublicId, string newOwnerPublicId, integer nowUtcMs)
+		-- Records a bounded ownership audit event into the aggregate without exposing private ProfileCodes.
+		if alliance == nil or alliance.ownership == nil then
+			return
+		end
+		local retained = _AllianceCatalogLogic:GetRuleInteger("OWNERSHIP_HISTORY_RETAINED")
+		if retained <= 0 then
+			retained = 24
+		end
+		alliance.ownership.history = alliance.ownership.history or {}
+		table.insert(alliance.ownership.history, {
+			revision = alliance.ownership.revision or 0,
+			reason = reason or "UNKNOWN",
+			previousOwnerPublicId = previousOwnerPublicId or "",
+			newOwnerPublicId = newOwnerPublicId or "",
+			atUtcMs = nowUtcMs or 0
+		})
+		while #alliance.ownership.history > retained do
+			table.remove(alliance.ownership.history, 1)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureSuccessionState(table alliance, integer nowUtcMs)
+		-- Initializes or migrates succession tracking timestamps for legacy aggregates before evaluation.
+		if alliance == nil then
+			return nil
+		end
+		local mutated = false
+		if alliance.ownership == nil then
+			alliance.ownership = {
+				schemaVersion = 1,
+				revision = 0,
+				trackingStartedUtcMs = nowUtcMs,
+				history = {}
+			}
+			mutated = true
+		elseif alliance.ownership.trackingStartedUtcMs == nil or alliance.ownership.trackingStartedUtcMs <= 0 then
+			alliance.ownership.trackingStartedUtcMs = nowUtcMs
+			mutated = true
+		end
+		if alliance.ownership.history == nil then
+			alliance.ownership.history = {}
+			mutated = true
+		end
+		if alliance.status == nil then
+			alliance.status = "ACTIVE"
+			mutated = true
+		end
+		if alliance.dissolvedAtUtcMs == nil then
+			alliance.dissolvedAtUtcMs = 0
+			mutated = true
+		end
+
+		for memberId, memberRecord in pairs(alliance.members or {}) do
+			if memberId ~= "schemaVersion" and type(memberRecord) == "table" then
+				if memberRecord.joinedAtUtcMs == nil or memberRecord.joinedAtUtcMs <= 0 then
+					memberRecord.joinedAtUtcMs = nowUtcMs
+					mutated = true
+				end
+				if memberRecord.lastActiveUtcMs == nil or memberRecord.lastActiveUtcMs <= 0 then
+					memberRecord.lastActiveUtcMs = nowUtcMs
+					mutated = true
+				end
+				if memberRecord.attendanceCount == nil then
+					memberRecord.attendanceCount = 0
+					mutated = true
+				end
+			end
+		end
+		return { ok = true, mutated = mutated }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TouchMemberActivity(table alliance, string memberId, integer nowUtcMs)
+		-- Coalesces member activity updates to at most once per UTC day to save CAS write overhead.
+		if alliance == nil or alliance.members == nil or memberId == nil or memberId == "" then
+			return false
+		end
+		local member = alliance.members[memberId]
+		if member == nil or alliance.status == "DISSOLVED" then
+			return false
+		end
+		local dayMs = _CalendarRuleCatalogLogic:GetInteger("UTC_DAY_MILLISECONDS")
+		if dayMs <= 0 then
+			dayMs = 86400000
+		end
+		local previousDay = math.floor((member.lastActiveUtcMs or 0) / dayMs)
+		local currentDay = math.floor(nowUtcMs / dayMs)
+		if previousDay < currentDay then
+			member.lastActiveUtcMs = nowUtcMs
+			return true
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveMemberIdByPublicId(table alliance, string memberPublicId)
+		-- Resolves a public member identifier to the server-internal private profile code.
+		if alliance == nil or alliance.members == nil or memberPublicId == nil or memberPublicId == "" then
+			return ""
+		end
+		for memberId, memberRecord in pairs(alliance.members) do
+			if memberId ~= "schemaVersion" and type(memberRecord) == "table" then
+				if memberRecord.publicId == memberPublicId then
+					return memberId
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TransferOwnership(table alliance, string currentOwnerId, string targetMemberId, integer nowUtcMs, string operationId)
+		-- Explicitly transfers alliance leadership from current owner to a designated alliance member.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		self:EnsureSuccessionState(alliance, nowUtcMs)
+		if alliance.status == "DISSOLVED" then
+			return { ok = false, code = "ALLIANCE_DISSOLVED" }
+		end
+		local targetMember = alliance.members[targetMemberId]
+		local targetPublicId = targetMember ~= nil and targetMember.publicId or ""
+		local fingerprint = "TRANSFER_OWNER|" .. tostring(alliance.allianceId) .. "|" .. tostring(currentOwnerId) .. "|" .. tostring(targetPublicId)
+		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then
+			return { ok = true, duplicate = true, ownershipChanged = false, previousOwnerPublicId = "", newOwnerPublicId = "" }
+		end
+		if operationState == "CONFLICT" then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+		end
+		if operationState == "INVALID" then
+			return { ok = false, code = "OPERATION_INVALID" }
+		end
+
+		local currentOwner = alliance.members[currentOwnerId]
+		if currentOwner == nil or alliance.ownerId ~= currentOwnerId or currentOwner.role ~= "OWNER" then
+			return { ok = false, code = "NOT_ALLIANCE_OWNER" }
+		end
+		if targetMember == nil then
+			return { ok = false, code = "TRANSFER_TARGET_NOT_MEMBER" }
+		end
+		if targetMemberId == currentOwnerId then
+			return { ok = false, code = "TRANSFER_TARGET_CANNOT_BE_SELF" }
+		end
+
+		local prevOwnerPublicId = currentOwner.publicId or ""
+		local newOwnerPublicId = targetMember.publicId or ""
+
+		currentOwner.role = "OFFICER"
+		targetMember.role = "OWNER"
+		alliance.ownerId = targetMemberId
+		alliance.ownership.revision = (alliance.ownership.revision or 0) + 1
+
+		self:RecordOwnershipEvent(alliance, "MANUAL_TRANSFER", prevOwnerPublicId, newOwnerPublicId, nowUtcMs)
+		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+
+		log("DE-ALLIANCE TRANSFER_OWNER alliance=" .. tostring(alliance.allianceId)
+			.. " from=" .. tostring(prevOwnerPublicId)
+			.. " to=" .. tostring(newOwnerPublicId)
+			.. " revision=" .. tostring(alliance.ownership.revision))
+
+		return {
+			ok = true,
+			duplicate = false,
+			ownershipChanged = true,
+			previousOwnerPublicId = prevOwnerPublicId,
+			newOwnerPublicId = newOwnerPublicId
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectAutoSuccessor(table alliance, integer nowUtcMs)
+		-- Deterministically selects the highest priority successor candidate among active members.
+		if alliance == nil or alliance.members == nil then
+			return nil
+		end
+		local currentOwnerId = alliance.ownerId or ""
+		local inactivityDays = _AllianceCatalogLogic:GetRuleInteger("OWNER_INACTIVITY_DAYS")
+		if inactivityDays <= 0 then
+			inactivityDays = 100
+		end
+		local dayMs = _CalendarRuleCatalogLogic:GetInteger("UTC_DAY_MILLISECONDS")
+		if dayMs <= 0 then
+			dayMs = 86400000
+		end
+		local maxInactivityMs = inactivityDays * dayMs
+
+		local officers = {}
+		local members = {}
+
+		for memberId, memberRecord in pairs(alliance.members) do
+			if memberId ~= "schemaVersion" and type(memberRecord) == "table" and memberId ~= currentOwnerId then
+				local lastActive = memberRecord.lastActiveUtcMs or 0
+				local isEligible = lastActive > 0 and (nowUtcMs - lastActive) < maxInactivityMs
+				if isEligible then
+					local publicSerial = tonumber(string.match(memberRecord.publicId or "", "^M(%d+)$")) or 2147483647
+					local candidate = {
+						memberId = memberId,
+						role = memberRecord.role or "MEMBER",
+						joinedAtUtcMs = memberRecord.joinedAtUtcMs or 0,
+						legacyJoinSerial = publicSerial,
+						attendanceCount = memberRecord.attendanceCount or 0,
+						contribution = memberRecord.contribution or 0,
+						lastActiveUtcMs = lastActive,
+						publicId = memberRecord.publicId or ""
+					}
+					if candidate.role == "OFFICER" then
+						table.insert(officers, candidate)
+					else
+						table.insert(members, candidate)
+					end
+				end
+			end
+		end
+
+		local pool = #officers > 0 and officers or members
+		if #pool == 0 then
+			return nil
+		end
+
+		table.sort(pool, function(a, b)
+			if a.joinedAtUtcMs ~= b.joinedAtUtcMs then
+				return a.joinedAtUtcMs < b.joinedAtUtcMs
+			end
+			if a.legacyJoinSerial ~= b.legacyJoinSerial then
+				return a.legacyJoinSerial < b.legacyJoinSerial
+			end
+			if a.attendanceCount ~= b.attendanceCount then
+				return a.attendanceCount > b.attendanceCount
+			end
+			if a.contribution ~= b.contribution then
+				return a.contribution > b.contribution
+			end
+			if a.lastActiveUtcMs ~= b.lastActiveUtcMs then
+				return a.lastActiveUtcMs > b.lastActiveUtcMs
+			end
+			return a.publicId < b.publicId
+		end)
+
+		return pool[1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EvaluateAutoSuccession(table alliance, integer nowUtcMs)
+		-- Evaluates owner inactivity and automatically transfers leadership if inactivity exceeds threshold.
+		if alliance == nil or alliance.status == "DISSOLVED" then
+			return { ok = true, mutated = false }
+		end
+		local ownerId = alliance.ownerId or ""
+		if ownerId == "" then
+			return { ok = true, mutated = false }
+		end
+		local owner = alliance.members[ownerId]
+		if owner == nil or owner.role ~= "OWNER" then
+			return { ok = true, mutated = false }
+		end
+
+		local inactivityDays = _AllianceCatalogLogic:GetRuleInteger("OWNER_INACTIVITY_DAYS")
+		if inactivityDays <= 0 then
+			inactivityDays = 100
+		end
+		local dayMs = _CalendarRuleCatalogLogic:GetInteger("UTC_DAY_MILLISECONDS")
+		if dayMs <= 0 then
+			dayMs = 86400000
+		end
+		local maxInactivityMs = inactivityDays * dayMs
+
+		local trackingStartedUtcMs = (alliance.ownership ~= nil and alliance.ownership.trackingStartedUtcMs) or 0
+		local ownerLastActive = math.max(owner.lastActiveUtcMs or 0, trackingStartedUtcMs)
+		if ownerLastActive <= 0 or (nowUtcMs - ownerLastActive) < maxInactivityMs then
+			return { ok = true, mutated = false }
+		end
+
+		local successor = self:SelectAutoSuccessor(alliance, nowUtcMs)
+		if successor == nil then
+			log("DE-ALLIANCE AUTO_SUCCESSION_NO_ELIGIBLE_CANDIDATE alliance=" .. tostring(alliance.allianceId)
+				.. " owner=" .. tostring(owner.publicId or "") .. " inactiveMs=" .. tostring(nowUtcMs - ownerLastActive))
+			return { ok = true, mutated = false }
+		end
+
+		local successorId = successor.memberId
+		local successorRecord = alliance.members[successorId]
+		if successorRecord == nil then
+			return { ok = true, mutated = false }
+		end
+
+		local prevOwnerPublicId = owner.publicId or ""
+		local newOwnerPublicId = successorRecord.publicId or ""
+
+		owner.role = "MEMBER"
+		successorRecord.role = "OWNER"
+		alliance.ownerId = successorId
+		alliance.ownership.revision = (alliance.ownership.revision or 0) + 1
+
+		self:RecordOwnershipEvent(alliance, "AUTO_SUCCESSION", prevOwnerPublicId, newOwnerPublicId, nowUtcMs)
+
+		local inactiveDaysElapsed = math.floor((nowUtcMs - ownerLastActive) / dayMs)
+		log("DE-ALLIANCE AUTO_SUCCESSION alliance=" .. tostring(alliance.allianceId)
+			.. " from=" .. tostring(prevOwnerPublicId)
+			.. " to=" .. tostring(newOwnerPublicId)
+			.. " inactiveDays=" .. tostring(inactiveDaysElapsed)
+			.. " revision=" .. tostring(alliance.ownership.revision))
+
+		return {
+			ok = true,
+			mutated = true,
+			ownershipChanged = true,
+			ownershipReason = "AUTO_SUCCESSION",
+			previousOwnerPublicId = prevOwnerPublicId,
+			newOwnerPublicId = newOwnerPublicId
+		}
+	end
+
+end

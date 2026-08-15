@@ -120,6 +120,9 @@ script AllianceAggregatePolicyLogic extends Logic
 			memberRecord.lastAttendanceDayId = memberRecord.lastAttendanceDayId or ""
 			memberRecord.chatWindowStartUtcMs = memberRecord.chatWindowStartUtcMs or 0
 			memberRecord.chatWindowCount = memberRecord.chatWindowCount or 0
+			memberRecord.joinedAtUtcMs = memberRecord.joinedAtUtcMs or 0
+			memberRecord.lastActiveUtcMs = memberRecord.lastActiveUtcMs or 0
+			memberRecord.attendanceCount = memberRecord.attendanceCount or 0
 		end
 		alliance.nextMemberSerial = nextSerial
 	end
@@ -136,7 +139,16 @@ script AllianceAggregatePolicyLogic extends Logic
 		local identityHistoryRetained = _AllianceCatalogLogic:GetRuleInteger("IDENTITY_HISTORY_RETAINED")
 		local socialOperationRetained = _AllianceCatalogLogic:GetRuleInteger("SOCIAL_OPERATION_RETAINED")
 		local missionWeekRetained = _AllianceCatalogLogic:GetRuleInteger("MISSION_WEEK_RETAINED")
-		alliance.schemaVersion = 4
+		alliance.schemaVersion = 5
+		alliance.status = alliance.status or "ACTIVE"
+		alliance.dissolvedAtUtcMs = alliance.dissolvedAtUtcMs or 0
+		alliance.ownership = alliance.ownership or {
+			schemaVersion = 1,
+			revision = 0,
+			trackingStartedUtcMs = 0,
+			history = {}
+		}
+		alliance.ownership.history = alliance.ownership.history or {}
 		alliance.members = alliance.members or {}
 		alliance.appliedOps = alliance.appliedOps or { schemaVersion = 1 }
 		alliance.operationFingerprints = alliance.operationFingerprints or { schemaVersion = 1 }

@@ -108,6 +108,10 @@ script HeadquartersUILogic extends Logic
 
 	property string LastOpenedChampionshipJobId = ""
 
+	property any LatestAlliance = nil
+
+	property string SelectedSuccessorPublicId = ""
+
 	property ButtonComponent ChampionsRoster1Button = "86288c6d-a895-4ac6-a513-0d2a5c222f64"
 
 	property ButtonComponent ChampionsRoster2Button = "926bc0f2-7d77-49f8-b449-5c1d662d9f3a"
@@ -444,6 +448,7 @@ script HeadquartersUILogic extends Logic
 			ALLIANCE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.headquarters.014"),
 			ALLIANCE_ALREADY_JOINED = _PresentationCopyCatalogLogic:Text("ui.headquarters.015"),
 			ALLIANCE_FULL = _PresentationCopyCatalogLogic:Text("ui.headquarters.016"),
+			OWNER_CANNOT_LEAVE_MULTI_MEMBER = "연맹장은 탈퇴할 수 없습니다. 탈퇴하려면 연맹장 자리를 위임해야 합니다.",
 			SEASON_REGISTRATION_CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.017"),
 			SEASON_SQUAD_REQUIRED = _PresentationCopyCatalogLogic:Text("ui.headquarters.018")
 		}
@@ -528,6 +533,54 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void LeaveAlliance()
 		_HeadquartersAlliancePresenterLogic:LeaveAlliance(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AlliancePrimaryAction()
+		local alliance = self.LatestAlliance
+		local isOwnerMulti = false
+		if alliance ~= nil and alliance.members ~= nil and #alliance.members >= 2 then
+			for _, m in ipairs(alliance.members) do
+				if m.isSelf == true and m.role == "OWNER" then
+					isOwnerMulti = true
+					break
+				end
+			end
+		end
+		if isOwnerMulti then
+			_HeadquartersAlliancePresenterLogic:CycleSuccessorCandidate(self)
+		else
+			self:CreateAlliance()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AllianceSecondaryAction()
+		local alliance = self.LatestAlliance
+		local isOwnerMulti = false
+		if alliance ~= nil and alliance.members ~= nil and #alliance.members >= 2 then
+			for _, m in ipairs(alliance.members) do
+				if m.isSelf == true and m.role == "OWNER" then
+					isOwnerMulti = true
+					break
+				end
+			end
+		end
+		if isOwnerMulti then
+			_HeadquartersAlliancePresenterLogic:TransferOwnership(self, "")
+		else
+			self:JoinAlliance()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TransferAllianceOwnership(string targetMemberPublicId)
+		_HeadquartersAlliancePresenterLogic:TransferOwnership(self, targetMemberPublicId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectSuccessorCandidate(string targetMemberPublicId)
+		_HeadquartersAlliancePresenterLogic:SelectSuccessorCandidate(self, targetMemberPublicId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -705,6 +758,11 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersAllianceResult(string operation, table result)
+		if result ~= nil and result.ok == false and result.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
+			_NoticePopupLogic:Show("연맹장은 탈퇴할 수 없습니다. 탈퇴하려면 연맹장 자리를 위임해야 합니다.", "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
+			self:SetState("CONTENT", "")
+			return
+		end
 		local alliance = result.alliance
 		self:RenderAllianceDto(alliance, result)
 		if operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
@@ -896,6 +954,7 @@ script HeadquartersUILogic extends Logic
 				and operation ~= "GetAlliance"
 				and operation ~= "JoinAlliance"
 				and operation ~= "LeaveAlliance"
+				and operation ~= "TransferAllianceOwnership"
 				and operation ~= "AttendAlliance"
 				and operation ~= "AllianceMission"
 				and operation ~= "AllianceShop"
@@ -910,6 +969,11 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		if envelope.ok ~= true then
+			if envelope.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
+				_NoticePopupLogic:Show("연맹장은 탈퇴할 수 없습니다. 탈퇴하려면 연맹장 자리를 위임해야 합니다.", "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
+				self:SetState("CONTENT", "")
+				return
+			end
 			self:SetState("ERROR", self:FormatErrorMessage(envelope.code or ""))
 			return
 		end
@@ -938,6 +1002,7 @@ script HeadquartersUILogic extends Logic
 			or operation == "GetAlliance"
 			or operation == "JoinAlliance"
 			or operation == "LeaveAlliance"
+			or operation == "TransferAllianceOwnership"
 			or operation == "AttendAlliance" or operation == "AllianceMission" or operation == "AllianceShop"
 			or operation == "AllianceWarDispatch" or operation == "AllianceWarClaim" or operation == "DonateAlliance"
 			or operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"

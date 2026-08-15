@@ -307,7 +307,9 @@ script HeadlessCombatActionLogic extends Logic
 				local targetRule = pendingSkill.targetRule or "NEAREST"
 				local attackBox = _CombatColliderLogic:AttackInterval(unit, target, pendingSkill)
 				local hitType = _CombatColliderLogic:ResolveHitType(pendingSkill)
-				local maxTargets = _CombatColliderLogic:ResolveMaxTargets(pendingSkill)
+				local maxTargets = hitType == "PIERCE"
+					and _CombatColliderLogic:ResolvePierceMaxTargets(pendingSkill)
+					or _CombatColliderLogic:ResolveMaxTargets(pendingSkill)
 				ctx.pushCue({ type = "ATTACK_BOX", tick = ctx.tick, unitId = unit.id, skillId = pendingSkill.id,
 					minX = attackBox.minX, maxX = attackBox.maxX, hitType = hitType, maxTargets = maxTargets })
 				if targetRule == "SELF" or targetRule == "ALLY_LOWEST_HP" then
@@ -463,9 +465,10 @@ script HeadlessCombatActionLogic extends Logic
 		unit.decisionTargetId = ""
 		unit.lastMovementTick = nil
 		unit.moveGoalMilli = nil
+		local hitType = _CombatColliderLogic:ResolveHitType(actionSkill)
 		ctx.setState(unit, "WINDUP", ctx.tick + actionSkill.windupTicks)
 		ctx.pushCue({ type = "WINDUP", tick = ctx.tick, sourceId = unit.id, targetId = target.id, skillId = actionSkill.id,
-			windupTicks = actionSkill.windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs })
+			hitType = hitType, windupTicks = actionSkill.windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs })
 	end
 
 

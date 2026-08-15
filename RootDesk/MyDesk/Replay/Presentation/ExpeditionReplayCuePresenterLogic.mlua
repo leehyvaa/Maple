@@ -181,6 +181,153 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyPierceCue(table context, table cue)
+		-- Presents one ordered source -> target1 -> ... -> targetN pierce trajectory.
+		local targetIds = cue.targetIds or {}
+		if #targetIds == 0 or context.replayComplete then
+			return
+		end
+
+		local projectileKind = cue.damageType == "MAGICAL" and "MAGIC" or "ARROW"
+		local projectile = context.projectileEntities[projectileKind]
+		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId)
+		if not isvalid(projectile) or not isvalid(source) then
+			return
+		end
+
+		local targetNodes = {}
+		for _, targetId in ipairs(targetIds) do
+			local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, targetId)
+			if isvalid(target) then
+				local p = target.UITransformComponent.anchoredPosition
+				table.insert(targetNodes, {
+					unitId = targetId,
+					entity = target,
+					fallback = Vector2(
+						p.x,
+						p.y + _ExpeditionReplayCueSupportLogic:Rule("PROJECTILE_TARGET_Y_OFFSET")
+					)
+				})
+			end
+		end
+		if #targetNodes == 0 then
+			return
+		end
+
+		self:ClearProjectileTimer(context, projectileKind)
+
+		local projectileRuid = _PresentationAssetCatalogLogic:FindRuid(
+			"PROJECTILE",
+			projectileKind,
+			"PROJECTILE"
+		)
+		if projectileRuid == "" then
+			projectileRuid = context.projectileRuids[projectileKind] or ""
+		end
+
+		projectile.SpriteGUIRendererComponent.ImageRUID = projectileRuid
+		projectile.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Loop
+
+		local sourcePosition = source.UITransformComponent.anchoredPosition
+		local sourceFallback = Vector2(
+			sourcePosition.x,
+			sourcePosition.y + _ExpeditionReplayCueSupportLogic:Rule("PROJECTILE_SOURCE_Y_OFFSET")
+		)
+		local sourceWorldX = context.unitWorldX[cue.sourceId]
+
+		projectile.UITransformComponent.anchoredPosition = sourceFallback
+		projectile.Enable = true
+
+		local replayGeneration = context.replayGeneration or 0
+		local startTime = _UtilLogic.ElapsedSeconds
+		local duration = math.max(
+			_ExpeditionReplayCueSupportLogic:Rule("PROJECTILE_MIN_SECONDS"),
+			(4 * _ExpeditionReplayCueSupportLogic:Rule("REPLAY_TICK_SECONDS"))
+				/ math.max(
+					_ExpeditionReplayCueSupportLogic:Rule("MIN_TIMING_SPEED"),
+					context.replaySpeed
+				)
+		)
+
+		local timerId = 0
+
+		local function ResolveSourcePoint()
+			local cameraX = context.cameraState ~= nil and context.cameraState.x or 0
+			if sourceWorldX ~= nil then
+				return Vector2(sourceWorldX - cameraX, sourceFallback.y)
+			end
+			return sourceFallback
+		end
+
+		local function ResolveTargetPoint(node)
+			if isvalid(node.entity) then
+				local p = node.entity.UITransformComponent.anchoredPosition
+				local worldX = context.unitWorldX[node.unitId]
+				local cameraX = context.cameraState ~= nil and context.cameraState.x or 0
+				local x = worldX ~= nil and (worldX - cameraX) or p.x
+				return Vector2(
+					x,
+					p.y + _ExpeditionReplayCueSupportLogic:Rule("PROJECTILE_TARGET_Y_OFFSET")
+				)
+			end
+			return node.fallback
+		end
+
+		local function StopOwnedTimer()
+			if timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+
+			if context.projectileTimerIds[projectileKind] == timerId then
+				context.projectileTimerIds[projectileKind] = 0
+				if isvalid(projectile) then
+					projectile.Enable = false
+				end
+			end
+		end
+
+		timerId = _TimerService:SetTimerRepeat(function()
+			if not self:IsReplayGenerationCurrent(context, replayGeneration)
+				or context.projectileTimerIds[projectileKind] ~= timerId
+				or not isvalid(projectile) then
+				StopOwnedTimer()
+				return
+			end
+
+			local ratio = math.min(1, (_UtilLogic.ElapsedSeconds - startTime) / duration)
+			local scaled = ratio * #targetNodes
+			local segmentIndex = math.min(#targetNodes, math.floor(scaled) + 1)
+			local segmentRatio = scaled - math.floor(scaled)
+
+			if ratio >= 1 then
+				segmentIndex = #targetNodes
+				segmentRatio = 1
+			end
+
+			local fromPoint = segmentIndex == 1
+				and ResolveSourcePoint()
+				or ResolveTargetPoint(targetNodes[segmentIndex - 1])
+			local toPoint = ResolveTargetPoint(targetNodes[segmentIndex])
+
+			projectile.SpriteGUIRendererComponent.FlipX = toPoint.x < fromPoint.x
+			projectile.UITransformComponent.anchoredPosition = Vector2(
+				fromPoint.x + (toPoint.x - fromPoint.x) * segmentRatio,
+				fromPoint.y + (toPoint.y - fromPoint.y) * segmentRatio
+			)
+
+			if ratio >= 1 then
+				StopOwnedTimer()
+			end
+		end, _ExpeditionReplayCueSupportLogic:Rule("MOTION_TICK_SECONDS"), 0)
+
+		context.projectileTimerIds[projectileKind] = timerId
+
+		if timerId == 0 then
+			projectile.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearProjectileTimer(table context, string projectileKind)
 		-- Cancels and clears one local projectile timer.
 		local timerId = context.projectileTimerIds[projectileKind]

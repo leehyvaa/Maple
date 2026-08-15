@@ -15,9 +15,12 @@ script EndgameAllianceCommandLogic extends Logic
 			retryable = result.retryable == true, durable = result.durable == true,
 			reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
 			itemId = result.itemId, newlyUnlocked = result.newlyUnlocked == true,
-			deliveryStatus = result.deliveryStatus, personalSaveOk = result.personalSaveOk
+			deliveryStatus = result.deliveryStatus, personalSaveOk = result.personalSaveOk,
+			dissolved = result.dissolved == true, ownershipChanged = result.ownershipChanged == true,
+			ownershipReason = result.ownershipReason, previousOwnerPublicId = result.previousOwnerPublicId,
+			newOwnerPublicId = result.newOwnerPublicId
 		}
-		if result.alliance ~= nil then
+		if result.alliance ~= nil and result.alliance.status ~= "DISSOLVED" then
 			safe.alliance = _AllianceLogic:BuildClientDto(result.alliance, viewerProfileCode)
 		end
 		if result.dispatch ~= nil then
@@ -27,14 +30,62 @@ script EndgameAllianceCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReadAllianceAggregate(string allianceId)
-		-- Executes read alliance aggregate and returns a stable operation result.
+	method table LoadAllianceAggregateRaw(string allianceId)
+		-- Loads the raw alliance aggregate directly from shared storage without evaluation.
 		local loaded = _SharedEndgameStorageLogic:GetAlliance(allianceId)
 		if not loaded.ok then
 			return loaded
 		end
 		_AllianceLogic:EnsureSchema(loaded.alliance)
 		return loaded
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareAllianceAggregate(string allianceId, string actorProfileCode, integer nowUtcMs)
+		-- Evaluates succession and touches activity before returning a validated CAS aggregate.
+		local maxAttempts = _SharedEndgameStorageLogic:GetMaxCasRetries()
+		for attempt = 1, maxAttempts do
+			local loaded = self:LoadAllianceAggregateRaw(allianceId)
+			if not loaded.ok then
+				return loaded
+			end
+			local migration = _AllianceLogic:EnsureSuccessionState(loaded.alliance, nowUtcMs)
+			local autoSuccession = _AllianceLogic:EvaluateAutoSuccession(loaded.alliance, nowUtcMs)
+			local activityTouched = false
+			if actorProfileCode ~= nil and actorProfileCode ~= "" then
+				activityTouched = _AllianceLogic:TouchMemberActivity(loaded.alliance, actorProfileCode, nowUtcMs)
+			end
+			local needsSave = (migration ~= nil and migration.mutated == true)
+				or (autoSuccession ~= nil and autoSuccession.mutated == true)
+				or activityTouched
+			if not needsSave then
+				return loaded
+			end
+			local saved = _SharedEndgameStorageLogic:CompareAndSwapAlliance(allianceId, loaded.token, loaded.alliance)
+			if saved.ok then
+				loaded.token = saved.token or loaded.token
+				return loaded
+			end
+			if not saved.conflict then
+				return saved
+			end
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true, durable = _SharedEndgameStorageLogic:IsDurableRelease() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadAllianceAggregate(string allianceId, string viewerProfileCode)
+		-- Executes prepared read of alliance aggregate and suppresses dissolved tombstones for viewers.
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local prepared = self:PrepareAllianceAggregate(allianceId, viewerProfileCode, nowUtcMs)
+		if not prepared.ok then
+			return prepared
+		end
+		if prepared.alliance ~= nil and prepared.alliance.status == "DISSOLVED" then
+			return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = prepared.durable == true }
+		end
+		return prepared
 	end
 
 	@ExecSpace("ServerOnly")
@@ -46,46 +97,66 @@ script EndgameAllianceCommandLogic extends Logic
 			itemId = command.itemId, grant = command.grant, shopFingerprint = command.shopFingerprint,
 			deliveryStatus = command.deliveryStatus, notice = command.notice, identity = command.identity,
 			newlyUnlocked = command.newlyUnlocked, social = command.social,
+			dissolved = command.dissolved == true, ownershipChanged = command.ownershipChanged == true,
+			ownershipReason = command.ownershipReason, previousOwnerPublicId = command.previousOwnerPublicId,
+			newOwnerPublicId = command.newOwnerPublicId,
 			durable = durable, attempts = attempts }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyAllianceCommand(table allianceIn, string memberProfileCode, string action, any argument, integer amount, string operationId)
+	method table ApplyAllianceCommand(table allianceIn, string memberProfileCode, string action, any argument, integer amount, string operationId, integer nowUtcMsIn)
 		local alliance = allianceIn
 		local argumentValue = argument
+		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
 		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
 		_AllianceLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
 		if action == "DONATE_COMMIT" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
 		end
 		if action == "JOIN" then
-			return _AllianceLogic:Join(alliance, memberProfileCode, tostring(argument))
+			return _AllianceLogic:Join(alliance, memberProfileCode, tostring(argument), nowUtcMs)
 		end
 		if action == "LEAVE" then
-			return _AllianceLogic:Leave(alliance, memberProfileCode)
+			return _AllianceLogic:Leave(alliance, memberProfileCode, nowUtcMs, operationId)
+		end
+		if action == "TRANSFER_OWNER" then
+			local targetMemberPublicId = tostring(argument)
+			local targetMemberId = _AllianceLogic:ResolveMemberIdByPublicId(alliance, targetMemberPublicId)
+			if targetMemberId == "" then
+				return { ok = false, code = "TRANSFER_TARGET_INVALID" }
+			end
+			return _AllianceLogic:TransferOwnership(alliance, memberProfileCode, targetMemberId, nowUtcMs, operationId)
 		end
 		if action == "ATTEND" then
-			return _AllianceLogic:Attend(alliance, memberProfileCode, argumentValue.dayId)
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
+			return _AllianceLogic:Attend(alliance, memberProfileCode, argumentValue.dayId, nowUtcMs)
 		end
 		if action == "MISSION" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:CompleteMission(alliance, memberProfileCode, argumentValue.canonicalId, argumentValue.score)
 		end
 		if action == "SHOP" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:PurchaseShop(alliance, memberProfileCode, argumentValue.itemId,
 				argumentValue.contributionCost, operationId)
 		end
 		if action == "SHOP_ACK" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:AcknowledgeShopDelivery(alliance, memberProfileCode, tostring(argument), operationId)
 		end
 		if action == "SHOP_CANCEL" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:CancelShopReservation(alliance, memberProfileCode, tostring(argument), operationId)
 		end
 		if action == "WAR_DISPATCH" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:DispatchWarParty(alliance, memberProfileCode, argumentValue.snapshot,
 				argumentValue.warId, argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "WAR_CLAIM" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			local dispatch = alliance.warDispatches[argumentValue.warId]
 			if dispatch == nil then
 				return { ok = false, code = "WAR_NOT_FOUND" }
@@ -93,14 +164,17 @@ script EndgameAllianceCommandLogic extends Logic
 			return _AllianceLogic:ClaimWarResult(dispatch, memberProfileCode, 0, operationId, false)
 		end
 		if action == "CHAT_SEND" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:SendChat(alliance, memberProfileCode, argumentValue.message or "",
 				argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "NOTICE_SET" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:SetNotice(alliance, memberProfileCode, argumentValue.message or "",
 				argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "IDENTITY_UNLOCK_SELECT" then
+			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
 			return _AllianceLogic:UnlockAndSelectIdentity(alliance, memberProfileCode, argumentValue.itemId or "",
 				argumentValue.nowUtcMs or 0, operationId)
 		end
@@ -111,8 +185,8 @@ script EndgameAllianceCommandLogic extends Logic
 	method table ResolveAllianceCommandArgument(string action, any argument)
 		-- Executes resolve alliance command argument and returns a stable operation result.
 		if action == "ATTEND" then
-			return { ok = true, value = { dayId = "D" .. tostring(math.floor(DateTime.UtcNow.Elapsed
-				/ _AllianceCatalogLogic:GetRuleInteger("UTC_DAY_MILLISECONDS"))) } }
+			local dayIndex = _CalendarRuleCatalogLogic:GetUtcDayIndex(DateTime.UtcNow.Elapsed)
+			return { ok = true, value = { dayId = "D" .. tostring(dayIndex) } }
 		end
 		if action == "MISSION" then
 			local definition = _AllianceLogic:ResolveMissionDefinition(tostring(argument), DateTime.UtcNow.Elapsed)
@@ -135,6 +209,7 @@ script EndgameAllianceCommandLogic extends Logic
 	method table ExecuteAllianceCommand(string allianceId, string memberProfileCode, string action, any argument, integer amount, string operationId)
 		-- Re-applies the same idempotent command after every CAS conflict. This keeps
 		-- retry policy above storage while preserving the original aggregate semantics.
+		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local trusted = self:ResolveAllianceCommandArgument(action, argument)
 		if not trusted.ok then
 			trusted.durable = _SharedEndgameStorageLogic:IsDurableRelease()
@@ -142,12 +217,12 @@ script EndgameAllianceCommandLogic extends Logic
 		end
 		local maxAttempts = _SharedEndgameStorageLogic:GetMaxCasRetries()
 		for attempt = 1, maxAttempts do
-			local loaded = self:ReadAllianceAggregate(allianceId)
+			local loaded = self:PrepareAllianceAggregate(allianceId, memberProfileCode, nowUtcMs)
 			if not loaded.ok then
 				return loaded
 			end
 			local command = self:ApplyAllianceCommand(loaded.alliance, memberProfileCode,
-				action, trusted.value, amount, operationId)
+				action, trusted.value, amount, operationId, nowUtcMs)
 			if not command.ok then
 				return { ok = false, code = command.code, retryable = command.retryable,
 					durable = loaded.durable == true }

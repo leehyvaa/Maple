@@ -2,9 +2,14 @@
 script AllianceSocialDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table Attend(table alliance, string memberId, string dayId)
+	method table Attend(table alliance, string memberId, string dayId, integer nowUtcMsIn)
+		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
 		-- Grants once for the server-computed UTC day; client day identifiers never reach this method.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		_AllianceOwnershipDomainLogic:EnsureSuccessionState(alliance, nowUtcMs)
+		if alliance.status == "DISSOLVED" then
+			return { ok = false, code = "ALLIANCE_DISSOLVED" }
+		end
 		if alliance.members[memberId] == nil then
 			return { ok = false, code = "MEMBER_NOT_FOUND" }
 		end
@@ -25,6 +30,8 @@ script AllianceSocialDomainLogic extends Logic
 		end
 		alliance.members[memberId].contribution += _AllianceCatalogLogic:GetRuleInteger("ATTEND_CONTRIBUTION")
 		alliance.members[memberId].lastAttendanceDayId = dayId
+		alliance.members[memberId].attendanceCount = (alliance.members[memberId].attendanceCount or 0) + 1
+		alliance.members[memberId].lastActiveUtcMs = math.max(alliance.members[memberId].lastActiveUtcMs or 0, nowUtcMs)
 		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
 		return { ok = true, duplicate = false, dayId = dayId }
 	end
@@ -44,24 +51,15 @@ script AllianceSocialDomainLogic extends Logic
 			return { ok = false, code = "MISSION_INVALID" }
 		end
 		local weekId = "W" .. tostring(_CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed))
-		local operationId = "mission:" .. memberId .. ":" .. missionId
-		local fingerprint = "MISSION|" .. memberId .. "|" .. weekId .. "|" .. missionId
-		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
-		if operationState == "DUPLICATE" then
-			return { ok = true, duplicate = true, score = score }
-		end
-		if operationState == "CONFLICT" then
-			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
-		end
-		if operationState == "INVALID" then
-			return { ok = false, code = "OPERATION_INVALID" }
-		end
 		local weekClaims = alliance.weeklyMissionClaims[weekId]
 		if weekClaims == nil then
 			weekClaims = {}
 			alliance.weeklyMissionClaims[weekId] = weekClaims
 			table.insert(alliance.missionWeekOrder, weekId)
 			local retained = _AllianceCatalogLogic:GetRuleInteger("MISSION_WEEK_RETAINED")
+			if retained <= 0 then
+				retained = 4
+			end
 			while #alliance.missionWeekOrder > retained do
 				local expiredWeekId = table.remove(alliance.missionWeekOrder, 1)
 				alliance.weeklyMissionClaims[expiredWeekId] = nil
@@ -74,7 +72,6 @@ script AllianceSocialDomainLogic extends Logic
 		weekClaims[memberId][missionId] = true
 		alliance.members[memberId].contribution += score
 		alliance.treasury += math.floor(score / _AllianceCatalogLogic:GetRuleInteger("MISSION_TREASURY_DIVISOR"))
-		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
 		return { ok = true, duplicate = false, score = score }
 	end
 

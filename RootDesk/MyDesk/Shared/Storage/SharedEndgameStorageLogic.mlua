@@ -388,16 +388,18 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CompareAndSwapAlliance(string allianceId, string expectedToken, table nextAlliance)
-		-- Commits an application-mutated aggregate only when the loaded token is still current.
+		-- Empty expectedToken means create-if-absent; all non-empty tokens perform CAS replacement.
 		self:EnsureMakerCaches()
 		local payload = self:ValidateAlliancePayload(nextAlliance)
 		if not payload.ok then
 			payload.durable = self:IsDurableRelease()
 			return payload
 		end
+		local token = expectedToken or ""
 		if not self:IsDurableRelease() then
+			local exists = self.MakerAlliances[allianceId] ~= nil
 			local revision = self.MakerAllianceRevisions[allianceId] or 0
-			if expectedToken ~= tostring(revision) then
+			if (token == "" and exists) or (token ~= "" and token ~= tostring(revision)) then
 				return { ok = false, code = "ALLIANCE_STORAGE_CONFLICT", conflict = true, retryable = true, durable = false }
 			end
 			self.MakerAlliances[allianceId] = self:CloneJsonTable(nextAlliance)
@@ -405,9 +407,9 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
-		local updateCode, updateToken = storage:UpdateAndWait("alliance:" .. allianceId, expectedToken, payload.raw)
+		local updateCode, updateToken = storage:UpdateAndWait("alliance:" .. allianceId, token, payload.raw)
 		if updateCode == 0 then
-			return { ok = true, code = "OK", durable = true }
+			return { ok = true, code = "OK", token = updateToken or payload.raw, durable = true }
 		end
 		if updateCode == 2000000 then
 			return { ok = false, code = "ALLIANCE_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }

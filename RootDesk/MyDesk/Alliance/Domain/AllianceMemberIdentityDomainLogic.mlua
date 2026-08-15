@@ -2,11 +2,14 @@
 script AllianceMemberIdentityDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table Create(string allianceId, string ownerId)
+	method table Create(string allianceId, string ownerId, integer nowUtcMsIn)
+		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
 		-- Creates the durable alliance aggregate with bounded social, identity, and war subdomains.
 		local identity = _AllianceCatalogLogic:BuildDefaultIdentity()
 		local alliance = {
-			schemaVersion = 4, allianceId = allianceId, ownerId = ownerId, members = {}, nextMemberSerial = 2,
+			schemaVersion = 5, allianceId = allianceId, ownerId = ownerId, status = "ACTIVE", dissolvedAtUtcMs = 0,
+			ownership = { schemaVersion = 1, revision = 0, trackingStartedUtcMs = nowUtcMs, history = {} },
+			members = {}, nextMemberSerial = 2,
 			level = 1, treasury = 0, appliedOps = { schemaVersion = 1 },
 			operationFingerprints = { schemaVersion = 1 }, socialOps = { schemaVersion = 1 }, socialOpOrder = {},
 			shopClaims = { schemaVersion = 2 }, weeklyMissionClaims = { schemaVersion = 1 }, missionWeekOrder = {},
@@ -24,9 +27,30 @@ script AllianceMemberIdentityDomainLogic extends Logic
 		alliance.members[ownerId] = {
 			role = "OWNER", contribution = 0, publicId = "M001",
 			displayName = _SystemTextCatalogLogic:Format("alliance.member_name", { serial = 1 }),
-			chatWindowStartUtcMs = 0, chatWindowCount = 0
+			chatWindowStartUtcMs = 0, chatWindowCount = 0,
+			joinedAtUtcMs = nowUtcMs, lastActiveUtcMs = nowUtcMs, attendanceCount = 0
 		}
 		return alliance
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Recreate(string allianceId, string ownerId, integer nowUtcMsIn, table previousAlliance)
+		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
+		local newAlliance = self:Create(allianceId, ownerId, nowUtcMs)
+		if previousAlliance ~= nil and previousAlliance.ownership ~= nil then
+			local prevOwnership = previousAlliance.ownership
+			newAlliance.ownership.revision = (prevOwnership.revision or 0) + 1
+			local retainedHistory = {}
+			local limit = _AllianceCatalogLogic:GetRuleInteger("OWNERSHIP_HISTORY_RETAINED")
+			for _, evt in ipairs(prevOwnership.history or {}) do
+				table.insert(retainedHistory, _MasterDataValueLogic:CopyJsonSafe(evt))
+				if #retainedHistory >= limit then
+					break
+				end
+			end
+			newAlliance.ownership.history = retainedHistory
+		end
+		return newAlliance
 	end
 
 	@ExecSpace("ServerOnly")
@@ -39,9 +63,16 @@ script AllianceMemberIdentityDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Join(table alliance, string memberId, string role)
+	method table Join(table alliance, string memberId, string role, integer nowUtcMsIn)
+		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
 		-- Adds a caller only as MEMBER; elevated roles are never accepted from a join RPC.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		_AllianceOwnershipDomainLogic:EnsureSuccessionState(alliance, nowUtcMs)
+
+		if alliance.status == "DISSOLVED" then
+			return { ok = false, code = "ALLIANCE_DISSOLVED" }
+		end
+
 		if alliance.members[memberId] ~= nil then
 			return { ok = true, duplicate = true }
 		end
@@ -61,23 +92,72 @@ script AllianceMemberIdentityDomainLogic extends Logic
 		alliance.members[memberId] = {
 			role = "MEMBER", contribution = 0, publicId = publicId,
 			displayName = _SystemTextCatalogLogic:Format("alliance.member_name", { serial = alliance.nextMemberSerial - 1 }),
-			chatWindowStartUtcMs = 0, chatWindowCount = 0
+			chatWindowStartUtcMs = 0, chatWindowCount = 0,
+			joinedAtUtcMs = nowUtcMs, lastActiveUtcMs = nowUtcMs, attendanceCount = 0
 		}
 		return { ok = true, duplicate = false }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Leave(table alliance, string memberId)
-		-- Removes a non-owner member while retaining already finalized anonymous war records.
+	method table Leave(table alliance, string memberId, integer nowUtcMsIn, string operationId)
+		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
+		-- Removes a non-owner member or dissolves a solo-owner alliance while retaining audit integrity.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
-		if memberId == alliance.ownerId then
-			return { ok = false, code = "OWNER_CANNOT_LEAVE" }
+		_AllianceOwnershipDomainLogic:EnsureSuccessionState(alliance, nowUtcMs)
+
+		local fingerprint = "LEAVE|" .. tostring(alliance.allianceId) .. "|" .. tostring(memberId)
+		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then
+			local wasDissolved = alliance.status == "DISSOLVED"
+			return { ok = true, duplicate = true, dissolved = wasDissolved }
 		end
+		if operationState == "CONFLICT" then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+		end
+		if operationState == "INVALID" then
+			return { ok = false, code = "OPERATION_INVALID" }
+		end
+
+		if alliance.status == "DISSOLVED" then
+			return { ok = false, code = "ALLIANCE_DISSOLVED" }
+		end
+
 		if alliance.members[memberId] == nil then
-			return { ok = true, duplicate = true }
+			_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+			return { ok = true, duplicate = false, noOp = true, dissolved = false }
 		end
+
+		local memberCount = 0
+		for id, _ in pairs(alliance.members) do
+			if id ~= "schemaVersion" then
+				memberCount += 1
+			end
+		end
+
+		if memberId == alliance.ownerId then
+			if memberCount > 1 then
+				return { ok = false, code = "OWNER_CANNOT_LEAVE_MULTI_MEMBER" }
+			end
+			-- Solo owner leaving dissolves the alliance aggregate as a tombstone
+			local ownerRecord = alliance.members[memberId]
+			local prevOwnerPublicId = ownerRecord ~= nil and ownerRecord.publicId or ""
+			alliance.status = "DISSOLVED"
+			alliance.dissolvedAtUtcMs = nowUtcMs
+			alliance.ownership.revision = (alliance.ownership.revision or 0) + 1
+
+			_AllianceOwnershipDomainLogic:RecordOwnershipEvent(alliance, "DISSOLVED", prevOwnerPublicId, "", nowUtcMs)
+			_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+
+			log("DE-ALLIANCE DISSOLVED alliance=" .. tostring(alliance.allianceId)
+				.. " owner=" .. tostring(prevOwnerPublicId)
+				.. " revision=" .. tostring(alliance.ownership.revision))
+
+			return { ok = true, duplicate = false, dissolved = true }
+		end
+
 		alliance.members[memberId] = nil
-		return { ok = true, duplicate = false }
+		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false, dissolved = false }
 	end
 
 	@ExecSpace("ServerOnly")

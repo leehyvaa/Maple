@@ -100,6 +100,12 @@ script TestingFixtureRunnerLogic extends Logic
 		local championsRevampFixture = self:RunChampionsRevampFixture()
 		cases += championsRevampFixture.cases
 		failed += championsRevampFixture.failed
+		local allianceOwnershipFixture = self:RunAllianceOwnershipFixture()
+		cases += allianceOwnershipFixture.cases
+		failed += allianceOwnershipFixture.failed
+		local pierceSkillFixture = self:RunPierceSkillFixture()
+		cases += pierceSkillFixture.cases
+		failed += pierceSkillFixture.failed
 		if failed == 0 then
 			log("DE-TEST DOMAIN_FIXTURE_OK cases=" .. tostring(cases) .. " failed=0")
 		else
@@ -108,6 +114,361 @@ script TestingFixtureRunnerLogic extends Logic
 		self:RunAutoExplorationPerformanceBaseline()
 		self:RunChampions6PlayerBenchmark()
 		return { ok = failed == 0, cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunAllianceOwnershipFixture()
+		local cases = 0
+		local failed = 0
+		local nowUtcMs = 1700000000000
+		local dayMs = 86400000
+
+		-- Case 1: Solo owner leave dissolves alliance
+		cases += 1
+		local a1 = _AllianceLogic:Create("TestAlliance1", "USER_OWNER_1", nowUtcMs)
+		local leaveRes1 = _AllianceLogic:Leave(a1, "USER_OWNER_1", nowUtcMs, "op-leave-1")
+		if leaveRes1.ok == true and leaveRes1.dissolved == true and a1.status == "DISSOLVED" then
+			log("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=1_SOLO_LEAVE_DISSOLVE pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=1_SOLO_LEAVE_DISSOLVE pass=false")
+		end
+
+		-- Case 2: Multi-member owner leave blocked
+		cases += 1
+		local a2 = _AllianceLogic:Create("TestAlliance2", "USER_OWNER_2", nowUtcMs)
+		_AllianceLogic:Join(a2, "USER_MEMBER_2A", "MEMBER", nowUtcMs)
+		local leaveRes2 = _AllianceLogic:Leave(a2, "USER_OWNER_2", nowUtcMs, "op-leave-2")
+		if leaveRes2.ok == false and leaveRes2.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
+			log("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=2_MULTI_LEAVE_BLOCKED pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=2_MULTI_LEAVE_BLOCKED pass=false")
+		end
+
+		-- Case 3: Explicit owner transfer
+		cases += 1
+		local a3 = _AllianceLogic:Create("TestAlliance3", "USER_OWNER_3", nowUtcMs)
+		_AllianceLogic:Join(a3, "USER_MEMBER_3A", "MEMBER", nowUtcMs)
+		local xferRes = _AllianceLogic:TransferOwnership(a3, "USER_OWNER_3", "USER_MEMBER_3A", nowUtcMs, "op-xfer-1")
+		if xferRes.ok == true and xferRes.ownershipChanged == true and a3.ownerId == "USER_MEMBER_3A"
+			and a3.members["USER_OWNER_3"].role == "OFFICER" and a3.members["USER_MEMBER_3A"].role == "OWNER"
+			and #a3.ownership.history == 1 and a3.ownership.history[1].reason == "MANUAL_TRANSFER" then
+			log("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=3_MANUAL_TRANSFER pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=3_MANUAL_TRANSFER pass=false")
+		end
+
+		-- Case 4: 100-day inactive auto-succession prefers OFFICER
+		cases += 1
+		local a4 = _AllianceLogic:Create("TestAlliance4", "USER_OWNER_4", nowUtcMs)
+		_AllianceLogic:Join(a4, "USER_MEMBER_4A", "MEMBER", nowUtcMs + 1000)
+		_AllianceLogic:Join(a4, "USER_MEMBER_4B", "MEMBER", nowUtcMs + 2000)
+		a4.members["USER_MEMBER_4B"].role = "OFFICER"
+		a4.members["USER_OWNER_4"].lastActiveUtcMs = nowUtcMs
+		a4.members["USER_MEMBER_4A"].lastActiveUtcMs = nowUtcMs + 101 * dayMs
+		a4.members["USER_MEMBER_4B"].lastActiveUtcMs = nowUtcMs + 101 * dayMs
+		local futureMs = nowUtcMs + 101 * dayMs
+		local autoRes4 = _AllianceLogic:EvaluateAutoSuccession(a4, futureMs)
+		if autoRes4.ok == true and autoRes4.mutated == true and a4.ownerId == "USER_MEMBER_4B"
+			and a4.members["USER_OWNER_4"].role == "MEMBER" and a4.members["USER_MEMBER_4B"].role == "OWNER" then
+			log("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=4_AUTO_SUCCESSION_OFFICER pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=4_AUTO_SUCCESSION_OFFICER pass=false")
+		end
+
+		-- Case 5: 100-day inactive auto-succession among members selects by tenure and attendance
+		cases += 1
+		local a5 = _AllianceLogic:Create("TestAlliance5", "USER_OWNER_5", nowUtcMs)
+		_AllianceLogic:Join(a5, "USER_MEMBER_5A", "MEMBER", nowUtcMs + 1000)
+		_AllianceLogic:Join(a5, "USER_MEMBER_5B", "MEMBER", nowUtcMs + 2000)
+		_AllianceLogic:Join(a5, "USER_MEMBER_5C", "MEMBER", nowUtcMs + 1000)
+		a5.members["USER_MEMBER_5A"].attendanceCount = 10
+		a5.members["USER_MEMBER_5C"].attendanceCount = 20
+		a5.members["USER_OWNER_5"].lastActiveUtcMs = nowUtcMs
+		a5.members["USER_MEMBER_5A"].lastActiveUtcMs = futureMs
+		a5.members["USER_MEMBER_5B"].lastActiveUtcMs = futureMs
+		a5.members["USER_MEMBER_5C"].lastActiveUtcMs = futureMs
+		local autoRes5 = _AllianceLogic:EvaluateAutoSuccession(a5, futureMs)
+		if autoRes5.ok == true and autoRes5.mutated == true and a5.ownerId == "USER_MEMBER_5C" then
+			log("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=5_AUTO_SUCCESSION_MEMBER_RANKING pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=5_AUTO_SUCCESSION_MEMBER_RANKING pass=false")
+		end
+
+		-- Case 6: Daily activity touch coalescing
+		cases += 1
+		local a6 = _AllianceLogic:Create("TestAlliance6", "USER_OWNER_6", nowUtcMs)
+		local touch1 = _AllianceLogic:TouchMemberActivity(a6, "USER_OWNER_6", nowUtcMs + 1000)
+		local touch2 = _AllianceLogic:TouchMemberActivity(a6, "USER_OWNER_6", nowUtcMs + dayMs + 1000)
+		if touch1 == false and touch2 == true and a6.members["USER_OWNER_6"].lastActiveUtcMs == nowUtcMs + dayMs + 1000 then
+			log("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=6_ACTIVITY_TOUCH_COALESCING pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=6_ACTIVITY_TOUCH_COALESCING pass=false")
+		end
+
+		-- Case 7: Recreate after dissolution preserves history & increments revision
+		cases += 1
+		local a7 = _AllianceLogic:Create("TestAlliance7", "USER_OWNER_7", nowUtcMs)
+		_AllianceLogic:Leave(a7, "USER_OWNER_7", nowUtcMs, "op-leave-7")
+		local a7_re = _AllianceLogic:Recreate("TestAlliance7", "USER_NEW_OWNER", nowUtcMs + 1000, a7)
+		if a7.status == "DISSOLVED" and a7_re.status == "ACTIVE" and a7_re.ownerId == "USER_NEW_OWNER"
+			and a7_re.ownership.revision == 2 and #a7_re.ownership.history == 1 then
+			log("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=7_RECREATE_AFTER_DISSOLUTION pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST ALLIANCE_OWNERSHIP_FIXTURE case=7_RECREATE_AFTER_DISSOLUTION pass=false")
+		end
+
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunPierceSkillFixture()
+		local cases = 0
+		local failed = 0
+
+		-- Case 1: 100-Milli Distance Ordering & Max Cap (5)
+		cases += 1
+		local source = { id = "C01", team = "PARTY", positionMilli = 0, bodyWidthMilli = 700, alive = true }
+		local units = {
+			source,
+			{ id = "M06", team = "MONSTER", positionMilli = 6000, bodyWidthMilli = 700, alive = true },
+			{ id = "M01", team = "MONSTER", positionMilli = 1000, bodyWidthMilli = 700, alive = true },
+			{ id = "M04", team = "MONSTER", positionMilli = 4000, bodyWidthMilli = 700, alive = true },
+			{ id = "M02", team = "MONSTER", positionMilli = 2000, bodyWidthMilli = 700, alive = true },
+			{ id = "M05", team = "MONSTER", positionMilli = 5000, bodyWidthMilli = 700, alive = true },
+			{ id = "M03", team = "MONSTER", positionMilli = 3000, bodyWidthMilli = 700, alive = true }
+		}
+		local skill = {
+			id = "SKILL_PIERCE_TEST",
+			targetParams = { hitType = "PIERCE", boxWidthMilli = 8000, maxTargets = 32 }
+		}
+		local targets = _CombatColliderLogic:CollectPierceHitTargets(units, source, units[2], skill)
+		local orderPass = #targets == 5 and targets[1].id == "M01" and targets[2].id == "M02"
+			and targets[3].id == "M03" and targets[4].id == "M04" and targets[5].id == "M05"
+		if orderPass then
+			log("DE-TEST PIERCE_FIXTURE case=1_ORDER_AND_CAP pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST PIERCE_FIXTURE case=1_ORDER_AND_CAP pass=false")
+		end
+
+		-- Case 2: Deterministic Tie-Breaking by id on same distance
+		cases += 1
+		local tieUnits = {
+			source,
+			{ id = "M02", team = "MONSTER", positionMilli = 2000, bodyWidthMilli = 700, alive = true },
+			{ id = "M01", team = "MONSTER", positionMilli = 2000, bodyWidthMilli = 700, alive = true }
+		}
+		local tieTargets = _CombatColliderLogic:CollectPierceHitTargets(tieUnits, source, tieUnits[2], skill)
+		if #tieTargets == 2 and tieTargets[1].id == "M01" and tieTargets[2].id == "M02" then
+			log("DE-TEST PIERCE_FIXTURE case=2_TIE_BREAK pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST PIERCE_FIXTURE case=2_TIE_BREAK pass=false")
+		end
+
+		-- Case 3: Outer Selection returns 1 (no N x N fanout)
+		cases += 1
+		local outer = _CombatColliderLogic:CollectSkillHitTargets(units, source, units[2], skill, { state = 1, drawIndex = 0 }, 0)
+		if #outer == 1 then
+			log("DE-TEST PIERCE_FIXTURE case=3_OUTER_SINGLE pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST PIERCE_FIXTURE case=3_OUTER_SINGLE pass=false")
+		end
+
+		-- Case 4: Basis Points Scale Sequence & Floor
+		cases += 1
+		local s1 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(1, 8500, 3000)
+		local s2 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(2, 8500, 3000)
+		local s3 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(3, 8500, 3000)
+		local s4 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(4, 8500, 3000)
+		local s5 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(5, 8500, 3000)
+		local s9 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(9, 8500, 3000)
+		local scalePass = s1 == 10000 and s2 == 8500 and s3 == 7225 and s4 == 6141 and s5 == 5220 and s9 == 3000
+		if scalePass then
+			log("DE-TEST PIERCE_FIXTURE case=4_SCALE_AND_FLOOR pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST PIERCE_FIXTURE case=4_SCALE_AND_FLOOR pass=false")
+		end
+
+		-- Case 5: end-to-end effect execution, iframe continuation, dedupe, and cue parity
+		cases += 1
+		_HeadlessCombatResultLogic:ResetCueBudget()
+
+		local cues = {}
+		local sourceUnit = {
+			id = "C01",
+			team = "PARTY",
+			positionMilli = 0,
+			bodyWidthMilli = 700,
+			alive = true,
+			attack = 100,
+			magic = 100,
+			criticalBp = 0,
+			damageDealt = 0,
+			stats = { physical_attack = 100, sense = 20 },
+			statuses = {},
+			shieldStacks = {},
+			cooldownUntil = {},
+			resolvingSkill = skill
+		}
+
+		local m1 = {
+			id = "M01",
+			team = "MONSTER",
+			positionMilli = 1000,
+			bodyWidthMilli = 700,
+			alive = true,
+			hp = 1000,
+			maxHp = 1000,
+			threat = 0,
+			dodgeBp = 0,
+			physicalReductionBp = 0,
+			magicReductionBp = 0,
+			vulnerableBp = 10000,
+			statuses = {},
+			shieldStacks = {},
+			hitIFrameTicks = 2,
+			lastHitTick = -1000000,
+			damageTaken = 0,
+			prevented = 0
+		}
+
+		local m2 = {
+			id = "M02",
+			team = "MONSTER",
+			positionMilli = 2000,
+			bodyWidthMilli = 700,
+			alive = true,
+			hp = 1000,
+			maxHp = 1000,
+			threat = 0,
+			dodgeBp = 0,
+			physicalReductionBp = 0,
+			magicReductionBp = 0,
+			vulnerableBp = 10000,
+			statuses = {},
+			shieldStacks = {},
+			hitIFrameTicks = 2,
+			lastHitTick = 1,
+			damageTaken = 0,
+			prevented = 0
+		}
+
+		local m3 = {
+			id = "M03",
+			team = "MONSTER",
+			positionMilli = 3000,
+			bodyWidthMilli = 700,
+			alive = true,
+			hp = 1000,
+			maxHp = 1000,
+			threat = 0,
+			dodgeBp = 0,
+			physicalReductionBp = 0,
+			magicReductionBp = 0,
+			vulnerableBp = 10000,
+			statuses = {},
+			shieldStacks = {},
+			hitIFrameTicks = 2,
+			lastHitTick = -1000000,
+			damageTaken = 0,
+			prevented = 0
+		}
+
+		local duplicateM3 = {
+			id = "M03",
+			team = "MONSTER",
+			positionMilli = 3500,
+			bodyWidthMilli = 700,
+			alive = true,
+			hp = 1000,
+			maxHp = 1000,
+			threat = 0,
+			dodgeBp = 0,
+			physicalReductionBp = 0,
+			magicReductionBp = 0,
+			vulnerableBp = 10000,
+			statuses = {},
+			shieldStacks = {},
+			hitIFrameTicks = 2,
+			lastHitTick = -1000000,
+			damageTaken = 0,
+			prevented = 0
+		}
+
+		local combatUnits = { sourceUnit, m1, m2, m3, duplicateM3 }
+		local effect = {
+			kind = "PIERCE_DAMAGE",
+			damageEffect = {
+				kind = "DAMAGE",
+				damageType = "PHYSICAL",
+				basis = "PHYSICAL_ATTACK",
+				coefficientBp = 10000,
+				bonusStats = { sense = 1 }
+			},
+			falloffBp = 8500,
+			floorBp = 3000
+		}
+
+		_HeadlessCombatEffectLogic:ApplyPierceKindEffect(
+			sourceUnit,
+			m1,
+			effect,
+			combatUnits,
+			{},
+			cues,
+			1,
+			{ state = 1, drawIndex = 0 },
+			10000
+		)
+
+		local pierceCues = 0
+		local damageCues = 0
+		local iframeCues = 0
+		local pierceCue = nil
+
+		for _, cue in ipairs(cues) do
+			if cue.type == "PIERCE" then
+				pierceCues += 1
+				pierceCue = cue
+			elseif cue.type == "DAMAGE" then
+				damageCues += 1
+			elseif cue.type == "IFRAME_BLOCK" then
+				iframeCues += 1
+			end
+		end
+
+		local pass = pierceCues == 1
+			and damageCues == 2
+			and iframeCues == 1
+			and _HeadlessCombatResultLogic:GetDamageEventCount() == damageCues
+			and pierceCue ~= nil
+			and pierceCue.hitCount == 3
+			and #pierceCue.targetIds == 3
+			and m1.hp < 1000
+			and m2.hp == 1000
+			and m3.hp < 1000
+			and duplicateM3.hp == 1000
+
+		if pass then
+			log("DE-TEST PIERCE_FIXTURE case=5_END_TO_END_EXECUTION pass=true")
+		else
+			failed += 1
+			log_error("DE-TEST PIERCE_FIXTURE case=5_END_TO_END_EXECUTION pass=false")
+		end
+
+		_HeadlessCombatResultLogic:ResetCueBudget()
+
+		return { cases = cases, failed = failed }
 	end
 
 	@ExecSpace("ServerOnly")
