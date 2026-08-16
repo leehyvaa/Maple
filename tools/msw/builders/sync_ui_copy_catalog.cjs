@@ -11,10 +11,11 @@ const {
   parseGenerationArgs,
   finalizeOutputs,
 } = require("./dataset_generation_support.cjs");
+const { loadLocaleCatalog } = require("../lib/locale_catalog.cjs");
+const { CONTRACT, evaluateLocaleRoutes } = require("../lib/locale_partition_contract.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const DATA_DIR = path.join(ROOT, "RootDesk", "MyDesk", "Data", "Catalogs");
-const LOCALE_PATH = path.join(DATA_DIR, "LocaleData.csv");
 const KEY_PATH = path.join(DATA_DIR, "ContentLocaleKeys.csv");
 const TARGETS = {
   ManualExplorationUILogic: "manual",
@@ -79,9 +80,11 @@ function buildOutputs() {
   invariant(quoteCsv(" leading") === "\" leading\"", "CSV cells with leading whitespace must be quoted");
   invariant(quoteCsv("trailing ") === "\"trailing \"", "CSV cells with trailing whitespace must be quoted");
 
-  const localeRows = parseCsv(fs.readFileSync(LOCALE_PATH, "utf8"), LOCALE_PATH);
-  const localeHeader = localeRows[0];
-  const localeEntries = localeRows.slice(1).filter((row) => row.some((cell) => cell !== ""));
+  const localeCatalog = loadLocaleCatalog(DATA_DIR, { rootDir: ROOT });
+  const blockingDiagnostics = localeCatalog.diagnostics.filter((item) => !item.startsWith("LOCALE_KEY_UNSORTED:"));
+  invariant(blockingDiagnostics.length === 0, `Locale catalog validation failed: ${blockingDiagnostics.join(" | ")}`);
+  const localeHeader = ["Key", "Source", "Note", ...localeCatalog.localeColumns];
+  const localeEntries = localeCatalog.rows.map((row) => localeHeader.map((header) => row[header] || ""));
   const keyIndex = localeHeader.indexOf("Key");
   const sourceIndex = localeHeader.indexOf("Source");
   const noteIndex = localeHeader.indexOf("Note");
@@ -154,13 +157,40 @@ function buildOutputs() {
 
   localeEntries.sort((left, right) => String(left[keyIndex]).localeCompare(String(right[keyIndex]), "en"));
   const plannedLocaleRows = [localeHeader, ...localeEntries];
-  const localeOutput = serializeCsv(plannedLocaleRows, existingTextFormat(LOCALE_PATH, {
-    bom: true,
-    newline: "\r\n",
-    finalNewline: true,
+  const routeEntries = localeEntries.map((row, index) => ({
+    key: row[keyIndex],
+    row: Object.fromEntries(localeHeader.map((header, column) => [header, row[column] || ""])),
+    datasetName: localeCatalog.provenanceByKey.get(row[keyIndex])?.datasetName || "",
+    csvLabel: localeCatalog.provenanceByKey.get(row[keyIndex])?.csvLabel || "generated",
+    rowNumber: index + 2,
   }));
-  assertCsvSemantics(localeOutput, plannedLocaleRows, "LocaleData.csv");
-  outputs.set(relativeToRoot(LOCALE_PATH), localeOutput);
+  const localeRoutes = evaluateLocaleRoutes(routeEntries, CONTRACT, { enforceLayout: false });
+  invariant(localeRoutes.diagnostics.length === 0, `Locale routing failed: ${localeRoutes.diagnostics.join(" | ")}`);
+  if (CONTRACT.layout === "single") {
+    const localeDataset = localeCatalog.datasets.find((dataset) => dataset.datasetName === CONTRACT.singleDataset);
+    invariant(localeDataset, `Missing ${CONTRACT.singleDataset}.localedataset`);
+    const localeOutput = serializeCsv(plannedLocaleRows, existingTextFormat(localeDataset.csvPath, {
+      bom: true,
+      newline: "\r\n",
+      finalNewline: true,
+    }));
+    assertCsvSemantics(localeOutput, plannedLocaleRows, `${CONTRACT.singleDataset}.csv`);
+    outputs.set(relativeToRoot(localeDataset.csvPath), localeOutput);
+  } else {
+    for (const target of CONTRACT.targets) {
+      const dataset = localeCatalog.datasets.find((candidate) => candidate.datasetName === target);
+      invariant(dataset, `Missing ${target}.localedataset`);
+      const targetRows = localeEntries.filter((row) => localeRoutes.assignments.get(row[keyIndex])?.target === target);
+      const plannedTargetRows = [localeHeader, ...targetRows];
+      const localeOutput = serializeCsv(plannedTargetRows, existingTextFormat(dataset.csvPath, {
+        bom: true,
+        newline: "\r\n",
+        finalNewline: true,
+      }));
+      assertCsvSemantics(localeOutput, plannedTargetRows, `${target}.csv`);
+      outputs.set(relativeToRoot(dataset.csvPath), localeOutput);
+    }
+  }
 
   const keyRows = parseCsv(fs.readFileSync(KEY_PATH, "utf8"), KEY_PATH);
   const keyHeader = keyRows[0];
@@ -177,7 +207,7 @@ function buildOutputs() {
   assertCsvSemantics(keyOutput, plannedKeyRows, "ContentLocaleKeys.csv");
   outputs.set(relativeToRoot(KEY_PATH), keyOutput);
 
-  return { outputs, changedFiles, appendedRows: appended.length, totalLocaleRows: localeEntries.length };
+  return { outputs, changedFiles, appendedRows: appended.length, totalLocaleRows: localeEntries.length, localeRoutes };
 }
 
 const mode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: ROOT });
@@ -194,4 +224,9 @@ console.log(JSON.stringify({
   changedFiles: plan.changedFiles,
   appendedRows: plan.appendedRows,
   totalLocaleRows: plan.totalLocaleRows,
+  localeRouting: {
+    layout: plan.localeRoutes.layout,
+    assigned: plan.localeRoutes.assigned,
+    plannedTargets: plan.localeRoutes.plannedTargets,
+  },
 }, null, 2));

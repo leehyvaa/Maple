@@ -1,6 +1,5 @@
 "use strict";
 
-const fs = require("node:fs");
 const path = require("node:path");
 const {
   invariant,
@@ -14,6 +13,7 @@ const {
   parseGenerationArgs,
   finalizeOutputs,
 } = require("./dataset_generation_support.cjs");
+const { loadLocaleCatalog } = require("../lib/locale_catalog.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
@@ -41,7 +41,6 @@ const HEADERS = Object.freeze({
 });
 
 const OUTPUT_NAMES = [
-  "LocaleData",
   "ContentLocaleKeys",
   "SkillVisualData",
   "MonsterVisualData",
@@ -148,7 +147,11 @@ function serializeForLive(name, rows) {
 
 function buildCanonicalPhase10Plan() {
   const manifest = readManifest(DATA_DIR);
-  const tables = Object.fromEntries(Object.keys(HEADERS).map((name) => [name, loadTable(name)]));
+  const tables = Object.fromEntries(Object.keys(HEADERS)
+    .filter((name) => name !== "LocaleData")
+    .map((name) => [name, loadTable(name)]));
+  const localeCatalog = loadLocaleCatalog(DATA_DIR, { rootDir: ROOT, strict: true });
+  tables.LocaleData = { rows: localeCatalog.rows, source: "LocaleCatalog" };
   for (const [name, table] of Object.entries(tables)) {
     if (manifest.has(name)) requireMinimum(manifest, name, table.rows);
   }
@@ -266,7 +269,9 @@ function buildCanonicalPhase10Plan() {
 
   const outputRows = {
     LocaleData: localeRows,
-    ContentLocaleKeys: localeRows.map((row) => ({ localeKey: row.Key })),
+    ContentLocaleKeys: [...localeRows]
+      .sort((left, right) => left.Key.localeCompare(right.Key, "en"))
+      .map((row) => ({ localeKey: row.Key })),
     SkillVisualData: skillVisualRows,
     MonsterVisualData: monsterVisualRows,
     AvatarVisualData: tables.AvatarVisualData.rows,
@@ -274,9 +279,7 @@ function buildCanonicalPhase10Plan() {
   };
   const outputs = new Map(OUTPUT_NAMES.map((name) => [
     `${name}.csv`,
-    name === "LocaleData"
-      ? fs.readFileSync(path.join(DATA_DIR, "LocaleData.csv"))
-      : serializeForLive(name, outputRows[name]),
+    serializeForLive(name, outputRows[name]),
   ]));
   return {
     outputs,

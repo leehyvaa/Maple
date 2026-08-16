@@ -12,6 +12,7 @@ const {
   parseGenerationArgs,
   finalizeOutputs,
 } = require("./dataset_generation_support.cjs");
+const { loadLocaleCatalog, readExpectedCoreVersion } = require("../lib/locale_catalog.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const OUT = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
@@ -20,6 +21,7 @@ const EVENT_SOURCE = path.join(ROOT, "master/events.json");
 const generationMode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: OUT });
 const outputs = new Map();
 const manifest = readManifest(OUT);
+const expectedCoreVersion = readExpectedCoreVersion(ROOT);
 
 function fail(message) {
   throw new Error(`[content-dataset] ${message}`);
@@ -51,7 +53,7 @@ function queueMeta(name) {
     Usage: 0,
     UsePublish: 1,
     UseService: 1,
-    CoreVersion: "26.5.0.0",
+    CoreVersion: expectedCoreVersion,
     StudioVersion: "0.1.0.0",
     DynamicLoading: 0,
     ContentProto: {
@@ -432,9 +434,8 @@ const autoDirectives = [
   { directiveId: "BOSS", scoreProfile: "BOSS_DAMAGE", target: "BOSS", nodeScore: 180 },
 ];
 
-const localeTable = readCsv(path.join(OUT, "LocaleData.csv"));
-expectHeaders(localeTable, ["Key", "Source", "Note", "ko", "en"], "LocaleData");
-const localeRowsByKey = indexBy(localeTable.rows, "Key", "LocaleData");
+const localeCatalog = loadLocaleCatalog(OUT, { rootDir: ROOT, strict: true });
+const localeRowsByKey = localeCatalog.byKey;
 const localeContract = readCsv(path.join(OUT, "ContentLocaleKeys.csv"));
 expectHeaders(localeContract, ["localeKey"], "ContentLocaleKeys");
 const contractRowsByKey = indexBy(localeContract.rows, "localeKey", "ContentLocaleKeys");

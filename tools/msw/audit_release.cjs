@@ -5,7 +5,10 @@ const {loadClassRoles,loadRoleDependencies,roleOf:roleOfRegistry}=require("./lib
 const {runPhase0Audit}=require("./lib/audit_phase0.cjs");
 const {runMasterDataAudit}=require("./lib/audit_master_data.cjs");
 const {runPollingAudit}=require("./lib/audit_polling.cjs");
+const {loadLocaleCatalog,readExpectedCoreVersion}=require("./lib/locale_catalog.cjs");
+const {evaluateLocaleRoutes}=require("./lib/locale_partition_contract.cjs");
 const root=process.cwd();
+const expectedCoreVersion=readExpectedCoreVersion(root);
 const walk=(dir,exts)=>{
   let entries=[];
   try{entries=fs.readdirSync(dir,{withFileTypes:true});}
@@ -256,55 +259,27 @@ for(const file of datasets){
   const id=meta.ContentProto?.Json?.id||"";
   const name=meta.ContentProto?.Json?.name||"";
   if(!meta.EntryKey?.startsWith("userdataset://")||id!==meta.EntryKey.slice(14)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))failures.push(`DATASET_META:${label}`);
-  if(meta.ContentType!=="x-mod/userdataset"||meta.CoreVersion!=="26.5.0.0"||typeof meta.ContentProto?.Json?.serveronly!=="boolean")failures.push(`DATASET_CONTRACT:${label}`);
+  if(meta.ContentType!=="x-mod/userdataset"||meta.CoreVersion!==expectedCoreVersion||typeof meta.ContentProto?.Json?.serveronly!=="boolean")failures.push(`DATASET_CONTRACT:${label}`);
   if(name!==path.basename(base))failures.push(`DATASET_NAME:${label}:declared=${name}`);
   if(dataSetIds.has(id))failures.push(`DATASET_UUID_DUPLICATE:${label}<->${path.relative(root,dataSetIds.get(id))}`);
   else dataSetIds.set(id,file);
   if(dataSetNames.has(name))failures.push(`DATASET_DECLARED_NAME_DUPLICATE:${name}`);
   dataSetNames.add(name);
 }
-const localeDataSetNames=new Set();
-for(const file of localeDatasets){
-  const base=file.slice(0,-".localedataset".length);
-  const label=path.relative(root,file);
-  const dataFile=base+".csv";
-  if(!fs.existsSync(dataFile)){failures.push(`LOCALE_DATASET_PAIR:${label}`);continue;}
-  let meta;
-  try{meta=JSON.parse(fs.readFileSync(file,"utf8"));}
-  catch{failures.push(`LOCALE_DATASET_JSON:${label}`);continue;}
-  const id=meta.ContentProto?.Json?.id||"";
-  const name=meta.ContentProto?.Json?.name||"";
-  const prefix="localedataset://";
-  if(!meta.EntryKey?.startsWith(prefix)||id!==meta.EntryKey.slice(prefix.length)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))failures.push(`LOCALE_DATASET_META:${label}`);
-  if(meta.ContentType!=="x-mod/localedataset"||meta.CoreVersion!=="26.5.0.0"||typeof meta.ContentProto?.Json?.serveronly!=="boolean")failures.push(`LOCALE_DATASET_CONTRACT:${label}`);
-  if(name!==path.basename(base))failures.push(`LOCALE_DATASET_NAME:${label}:declared=${name}`);
-  if(dataSetIds.has(id))failures.push(`DATASET_UUID_DUPLICATE:${label}<->${path.relative(root,dataSetIds.get(id))}`);
-  else dataSetIds.set(id,file);
-  if(localeDataSetNames.has(name))failures.push(`LOCALE_DATASET_DECLARED_NAME_DUPLICATE:${name}`);
-  localeDataSetNames.add(name);
-  const rows=csvRows.get(dataFile)||[];
-  const header=rows[0]||[];
-  if(header[0]!=="Key"||header[1]!=="Source"||header[2]!=="Note"||header.length<4)failures.push(`LOCALE_DATASET_COLUMNS:${label}`);
-  const keys=new Set();
-  for(let index=1;index<rows.length;index+=1){
-    const key=rows[index][0]||"";
-    if(key==="")failures.push(`LOCALE_KEY_EMPTY:${label}:row=${index+1}`);
-    if((rows[index][1]||"")===""||(rows[index][2]||"")==="")failures.push(`LOCALE_METADATA_EMPTY:${label}:row=${index+1}:key=${key}`);
-    if(rows[index].slice(3).some(value=>value===""))failures.push(`LOCALE_VALUE_EMPTY:${label}:row=${index+1}:key=${key}`);
-    if(keys.has(key))failures.push(`LOCALE_KEY_DUPLICATE:${label}:row=${index+1}:key=${key}`);
-    keys.add(key);
-  }
+const localeCatalog=loadLocaleCatalog(path.join(root,"RootDesk","MyDesk","Data","Catalogs"),{rootDir:root,expectedCoreVersion});
+failures.push(...localeCatalog.diagnostics);
+for(const dataset of localeCatalog.datasets){
+  const id=dataset.metadata.ContentProto?.Json?.id||"";
+  if(dataSetIds.has(id))failures.push(`DATASET_UUID_DUPLICATE:${dataset.wrapperLabel}<->${path.relative(root,dataSetIds.get(id))}`);
+  else if(id!=="")dataSetIds.set(id,dataset.wrapperPath);
 }
-const localeCsv=csv.find(file=>path.basename(file)==="LocaleData.csv");
+const localeRoutes=evaluateLocaleRoutes(localeCatalog.entries,undefined,{datasetNames:localeCatalog.datasets.map(dataset=>dataset.datasetName)});
+failures.push(...localeRoutes.diagnostics);
+const localeCsvPaths=new Set(localeCatalog.datasets.map(dataset=>path.resolve(dataset.csvPath)));
 const localeContractCsv=csv.find(file=>path.basename(file)==="ContentLocaleKeys.csv");
-const localizedKeys=new Set();
-const generatedUiKeys=new Set();
-if(localeCsv&&localeContractCsv){
-  for(const row of (csvRows.get(localeCsv)||[]).slice(1)){
-    const key=row[0]||"";
-    if(key!=="")localizedKeys.add(key);
-    if((row[1]||"").startsWith("UI_"))generatedUiKeys.add(key);
-  }
+const localizedKeys=new Set(localeCatalog.entries.map(entry=>entry.key).filter(Boolean));
+const generatedUiKeys=new Set(localeCatalog.entries.filter(entry=>(entry.row.Source||"").startsWith("UI_")).map(entry=>entry.key));
+if(localeContractCsv){
   const contractRows=csvRows.get(localeContractCsv)||[];
   const contractHeader=contractRows[0]||[];
   const keyIndex=contractHeader.indexOf("localeKey");
@@ -330,13 +305,19 @@ for(const file of mlua){
     presentationCopyReferences.add(match[1]);
     if(!localizedKeys.has(match[1]))failures.push(`PRESENTATION_COPY_KEY_MISSING:${path.relative(root,file)}:${match[1]}`);
   }
+  // Presentation keys can be selected in a controller and passed to Text()
+  // later. Count exact localized ui.* literals so those dynamic dispatch paths
+  // are not reported as orphaned merely because the call site uses a variable.
+  for(const match of text.matchAll(/["'](ui\.[a-z0-9_.-]+)["']/gi)){
+    if(localizedKeys.has(match[1]))presentationCopyReferences.add(match[1]);
+  }
   for(const match of text.matchAll(/_SystemTextCatalogLogic:(?:Get|Format)\("([^"]+)"/g))systemTextReferences.add(match[1]);
 }
 // Explicit UI locale-key columns are runtime references too. This keeps authored
 // presentation rows extensible without adding a code branch for every new key.
 for(const file of csv){
   const name=path.basename(file);
-  if(name==="LocaleData.csv"||name==="ContentLocaleKeys.csv")continue;
+  if(localeCsvPaths.has(path.resolve(file))||name==="ContentLocaleKeys.csv")continue;
   const rows=csvRows.get(file)||[];
   const header=rows[0]||[];
   const keyColumns=[];
@@ -830,6 +811,7 @@ const {execFileSync}=require("node:child_process");
 // so every audit_*/*_regression entry point in tools/msw root now runs here. Adding a new one
 // without wiring it is what makes a red script invisible.
 const regressionScripts=[
+  ["locale_catalog_regression.cjs","LOCALE_CATALOG_REGRESSION_FAILED"],
   ["combat_regression.cjs","COMBAT_REGRESSION_FAILED"],
   ["combat_defeat_regression.cjs","COMBAT_DEFEAT_REGRESSION_FAILED"],
   ["character_generation_fingerprint.cjs","CHARACTER_GENERATION_FINGERPRINT_FAILED"],
@@ -877,6 +859,7 @@ for(const [script,failureCode] of regressionScripts){
 }
 
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
+  localization:{keys:localeCatalog.entries.length,datasets:localeCatalog.datasets.length,routing:{layout:localeRoutes.layout,assigned:localeRoutes.assigned,plannedTargets:localeRoutes.plannedTargets}},
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length,
     augmentedEdges:[...augmentedAdjacency.values()].reduce((sum,deps)=>sum+deps.size,0),augmentedMutual:augmentedMutual.length,augmentedScc:augmentedScc.length},
   roleDependency:{tableLoaded:roleDependencyRegistry.loaded,violations:roleDependencyViolations.length,topicRoleCrossings:topicRoleCrossings.length},

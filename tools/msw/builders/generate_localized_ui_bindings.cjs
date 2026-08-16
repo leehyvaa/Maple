@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { parseGenerationArgs, finalizeOutputs } = require("./dataset_generation_support.cjs");
+const { loadLocaleCatalog } = require("../lib/locale_catalog.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const CATALOG = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
@@ -31,7 +32,8 @@ function objects(file) {
   return rows.slice(1).filter((r) => r.some(Boolean)).map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] || ""])));
 }
 
-const locales = objects(path.join(CATALOG, "LocaleData.csv"));
+const localeCatalog = loadLocaleCatalog(CATALOG, { rootDir: ROOT, strict: true });
+const locales = localeCatalog.rows;
 const localeByKey = new Map(locales.map((r) => [r.Key, r]));
 const keysByText = new Map();
 for (const locale of locales) for (const value of [locale.Source, locale.ko, locale.en]) {
@@ -41,14 +43,7 @@ for (const locale of locales) for (const value of [locale.Source, locale.ko, loc
 }
 const oldRows = objects(TARGET);
 const oldByPath = new Map(oldRows.map((r) => [r.uiPath, r.localeKey]));
-const oldByUiAndName = new Map();
-for (const row of oldRows) {
-  const parts = row.uiPath.split("/"); const name = parts.at(-1); const ui = parts[2]; const key = `${ui}:${name}`;
-  if (!oldByUiAndName.has(key)) oldByUiAndName.set(key, []);
-  oldByUiAndName.get(key).push(row.localeKey);
-}
-
-const bindings = []; const unresolved = [];
+const nodes = [];
 for (const fileName of fs.readdirSync(path.join(ROOT, "ui")).filter((n) => n.endsWith(".ui")).sort()) {
   const builder = UIBuilder.load(path.join(ROOT, "ui", fileName));
   const uiName = fileName.replace(/\.ui$/, "");
@@ -56,20 +51,49 @@ for (const fileName of fs.readdirSync(path.join(ROOT, "ui")).filter((n) => n.end
     const renderer = builder.getComponent(entity.path, "MOD.Core.TextGUIRendererComponent")
       || builder.getComponent(entity.path, "MOD.Core.TextComponent");
     const value = renderer?.Text || ""; if (!value) continue;
-    let localeKey = oldByPath.get(entity.path);
-    if (!localeByKey.has(localeKey) && localeByKey.has(value)) localeKey = value;
-    if (!localeByKey.has(localeKey)) {
-      const exact = [...new Set(keysByText.get(value) || [])];
-      if (exact.length === 1) localeKey = exact[0];
-    }
-    if (!localeByKey.has(localeKey)) {
-      const candidates = [...new Set(oldByUiAndName.get(`${uiName}:${entity.name}`) || [])].filter((k) => localeByKey.has(k));
-      if (candidates.length === 1) localeKey = candidates[0];
-    }
-    if (!localeByKey.has(localeKey) && renderer.IsLocalizationKey === true) unresolved.push({ path: entity.path, text: value });
-    else if (localeByKey.has(localeKey)) bindings.push({ uiPath: entity.path, localeKey });
+    nodes.push({ path: entity.path, uiName, entityName: entity.name, value, isLocalizationKey: renderer.IsLocalizationKey === true });
   }
 }
+
+const resolvedByPath = new Map();
+for (const node of nodes) {
+  let localeKey = oldByPath.get(node.path);
+  if (!localeByKey.has(localeKey) && localeByKey.has(node.value)) localeKey = node.value;
+  if (!localeByKey.has(localeKey)) {
+    const exact = [...new Set(keysByText.get(node.value) || [])];
+    if (exact.length === 1) localeKey = exact[0];
+  }
+  if (localeByKey.has(localeKey)) resolvedByPath.set(node.path, localeKey);
+}
+
+// Resolve same-named nodes to a fixed point in one run. The previous implementation
+// used only the prior output for this propagation, so every publish unlocked another
+// layer and the generator never became immediately idempotent.
+let changed = true;
+while (changed) {
+  changed = false;
+  const keysByUiAndName = new Map();
+  for (const node of nodes) {
+    const localeKey = resolvedByPath.get(node.path);
+    if (!localeKey) continue;
+    const nameKey = `${node.uiName}:${node.entityName}`;
+    if (!keysByUiAndName.has(nameKey)) keysByUiAndName.set(nameKey, new Set());
+    keysByUiAndName.get(nameKey).add(localeKey);
+  }
+  for (const node of nodes) {
+    if (resolvedByPath.has(node.path)) continue;
+    const candidates = [...(keysByUiAndName.get(`${node.uiName}:${node.entityName}`) || [])];
+    if (candidates.length === 1) {
+      resolvedByPath.set(node.path, candidates[0]);
+      changed = true;
+    }
+  }
+}
+
+const bindings = nodes.filter((node) => resolvedByPath.has(node.path))
+  .map((node) => ({ uiPath: node.path, localeKey: resolvedByPath.get(node.path) }));
+const unresolved = nodes.filter((node) => node.isLocalizationKey && !resolvedByPath.has(node.path))
+  .map((node) => ({ path: node.path, text: node.value }));
 if (unresolved.length) {
   console.error(JSON.stringify({ ok: false, unresolvedCount: unresolved.length, unresolved: unresolved.slice(0, 100) }, null, 2));
   process.exit(1);

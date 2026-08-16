@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { loadLocaleCatalog } = require("./lib/locale_catalog.cjs");
+const { evaluateLocaleRoutes } = require("./lib/locale_partition_contract.cjs");
 
 const root = path.resolve(__dirname, "..", "..");
 const catalogRoot = path.join(root, "RootDesk", "MyDesk", "Data", "Catalogs");
@@ -54,7 +56,13 @@ function objects(rows) {
     .map((row) => Object.fromEntries(header.map((column, index) => [column, row[index] || ""])));
 }
 
-const localeRows = objects(readCsv("LocaleData.csv"));
+const localeCatalog = loadLocaleCatalog(catalogRoot, { rootDir: root });
+failures.push(...localeCatalog.diagnostics);
+const localeRoutes = evaluateLocaleRoutes(localeCatalog.entries, undefined, {
+  datasetNames: localeCatalog.datasets.map((dataset) => dataset.datasetName),
+});
+failures.push(...localeRoutes.diagnostics);
+const localeRows = localeCatalog.rows;
 const languageRows = objects(readCsv("LanguageOptionData.csv"))
   .filter((row) => row.enabled.toLowerCase() === "true");
 const bindingRows = objects(readCsv("LocalizedUIBindingData.csv"));
@@ -70,11 +78,7 @@ const deterministicContentCatalogs = [
 ];
 const contentKeys = readCsv("ContentLocaleKeys.csv").slice(1)
   .map((row) => row[0]).filter(Boolean);
-const localeByKey = new Map();
-for (const row of localeRows) {
-  if (localeByKey.has(row.Key)) failures.push(`LOCALE_KEY_DUPLICATE:${row.Key}`);
-  localeByKey.set(row.Key, row);
-}
+const localeByKey = localeCatalog.byKey;
 const registeredKeys = new Set(contentKeys);
 for (const key of localeByKey.keys()) {
   if (!registeredKeys.has(key)) failures.push(`LOCALE_KEY_UNREGISTERED:${key}`);
@@ -203,8 +207,12 @@ function walk(directory) {
   return result;
 }
 let dynamicUiSurfaces = 0;
+const generatedUiRuntimeReferences = new Set();
 for (const file of walk(mluaRoot)) {
   const text = fs.readFileSync(file, "utf8");
+  for (const match of text.matchAll(/_PresentationCopyCatalogLogic:Text\("(ui\.asset\.[^"]+)"\)/g)) {
+    generatedUiRuntimeReferences.add(match[1]);
+  }
   if (text.includes("_LocalizationService") && !directLocalizationAllowlist.has(path.basename(file))) {
     failures.push(`LOCALE_SERVICE_BYPASS:${path.relative(root, file)}`);
   }
@@ -222,10 +230,24 @@ for (const file of walk(mluaRoot)) {
   }
 }
 
+const generatedUiBoundKeys = new Set(bindingRows.map((row) => row.localeKey));
+for (const row of localeRows) {
+  if (!row.Key.startsWith("ui.asset.")) continue;
+  if (!generatedUiBoundKeys.has(row.Key) && !generatedUiRuntimeReferences.has(row.Key)) {
+    failures.push(`LOCALE_GENERATED_UI_ORPHAN:${row.Key}`);
+  }
+}
+
 console.log(JSON.stringify({
   ok: failures.length === 0,
   supportedLocales: languageRows.map((row) => row.localeId),
+  localeDataSets: localeCatalog.datasets.length,
   localeKeys: localeRows.length,
+  routing: {
+    layout: localeRoutes.layout,
+    assigned: localeRoutes.assigned,
+    plannedTargets: localeRoutes.plannedTargets,
+  },
   uiBindings: bindingRows.length,
   uiTextNodes,
   shopProducts: shopRows.length,
