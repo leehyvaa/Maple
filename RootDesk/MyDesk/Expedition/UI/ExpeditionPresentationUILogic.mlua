@@ -146,6 +146,10 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property any DeathHideTimerIds = nil
 
+property any HitTimingWindUpMsByKey = nil
+
+property any HitPresentationTimerIds = nil
+
 	property integer TransientTimerId = 0
 
 	property integer EffectTimerId = 0
@@ -431,6 +435,8 @@ script ExpeditionPresentationUILogic extends Logic
 		context.unitAppearanceReady = self.UnitAppearanceReady or {}
 		context.projectileTimerIds = self.ProjectileTimerIds or {}
 		context.deathHideTimerIds = self.DeathHideTimerIds or {}
+		context.hitTimingWindUpMsByKey = self.HitTimingWindUpMsByKey or {}
+		context.hitPresentationTimerIds = self.HitPresentationTimerIds or {}
 		context.transientTimerId = self.TransientTimerId
 		context.effectTimerId = self.EffectTimerId
 		context.replayComplete = self.ReplayComplete
@@ -476,6 +482,8 @@ script ExpeditionPresentationUILogic extends Logic
 		self.UnitAppearanceReady = context.unitAppearanceReady
 		self.ProjectileTimerIds = context.projectileTimerIds
 		self.DeathHideTimerIds = context.deathHideTimerIds
+		self.HitTimingWindUpMsByKey = context.hitTimingWindUpMsByKey
+		self.HitPresentationTimerIds = context.hitPresentationTimerIds
 		self.TransientTimerId = context.transientTimerId or 0
 		self.EffectTimerId = context.effectTimerId or 0
 		self.ReplayComplete = context.replayComplete == true
@@ -681,6 +689,22 @@ script ExpeditionPresentationUILogic extends Logic
 		-- Delegates all death-hide timer cleanup to the cue presenter.
 		local context = self:BuildReplayContext()
 		_ExpeditionReplayCuePresenterLogic:ClearAllDeathHideTimers(context)
+		self:SyncReplayContext(context)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearHitPresentationTimer(string targetId)
+		-- Delegates one hit-presentation timer cleanup to the cue presenter.
+		local context = self:BuildReplayContext()
+		_ExpeditionReplayCuePresenterLogic:ClearHitPresentationTimer(context, targetId)
+		self:SyncReplayContext(context)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAllHitPresentationTimers()
+		-- Delegates all hit-presentation timer cleanup to the cue presenter.
+		local context = self:BuildReplayContext()
+		_ExpeditionReplayCuePresenterLogic:ClearAllHitPresentationTimers(context)
 		self:SyncReplayContext(context)
 	end
 

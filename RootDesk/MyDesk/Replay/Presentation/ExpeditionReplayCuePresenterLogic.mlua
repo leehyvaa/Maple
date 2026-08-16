@@ -379,6 +379,40 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildHitTimingKey(string sourceId, integer impactTick)
+		-- Builds the deterministic delivery-hit key used to clamp one unit's presentation offset.
+		return string.upper(sourceId or "") .. "..." .. tostring(impactTick or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearHitPresentationTimer(table context, string targetId)
+		-- Cancels every pending delayed damage-presentation timer for one target, so an
+		-- overlapping impact can never be silently dropped by a single-slot replacement.
+		local pendingList = context.hitPresentationTimerIds[targetId]
+		if pendingList ~= nil then
+			for timerId, _ in pairs(pendingList) do
+				if timerId ~= nil and timerId > 0 then
+					_TimerService:ClearTimer(timerId)
+				end
+			end
+		end
+		context.hitPresentationTimerIds[targetId] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAllHitPresentationTimers(table context)
+		-- Cancels every scheduled delayed damage-presentation timer for this replay.
+		local timerIds = context.hitPresentationTimerIds
+		if timerIds == nil then
+			context.hitPresentationTimerIds = {}
+			return
+		end
+		for targetId, _ in pairs(timerIds) do
+			self:ClearHitPresentationTimer(context, targetId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void HideDeadUnit(table context, string unitId)
 		-- Removes every visual and HUD variant owned by one dead combat slot.
 		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
@@ -413,14 +447,40 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyDamageCue(table contextIn, table cue)
-		local context = contextIn
-		-- Updates HP, shows transient damage copy, and starts a non-staggering hit reaction.
-		if context.replayComplete or context.deadUnits[cue.targetId] == true then
-			return
+	method number ResolveHitPresentationTiming(table context, table cue)
+		-- Returns the effective presentation delay (seconds) for one damage cue. Zero or negative
+		-- means commit immediately. Applies the unit's windup clamp and the current replay speed.
+		if string.upper(cue.type or "") == "STATUS_TICK" then
+			-- Status damage has no attack-timing key; deferring it would attach an attack's
+			-- windup-window timing to unrelated damage. Keep the legacy immediate path.
+			return 0
 		end
-		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, cue.targetId, cue.remainingHp)
-		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId)
+		local requested = _ExpeditionPresentationRuleCatalogLogic:GetUnitHitFrameOffsetMs(cue.sourceId or "")
+		if requested <= 0 or (cue.remainingHp or 0) <= 0 then
+			-- Zero offset keeps the legacy immediate path; a lethal hit must not be deferred
+			-- because the same-tick DEATH cue would otherwise cancel and hide the final number.
+			return 0
+		end
+		local key = self:BuildHitTimingKey(cue.sourceId or "", cue.tick or 0)
+		local windupMs = context.hitTimingWindUpMsByKey ~= nil and context.hitTimingWindUpMsByKey[key] or 0
+		local clampedMs = requested
+		if windupMs <= 0 then
+			-- A missing/zero windup fails closed: no authored timing window means no deferral.
+			clampedMs = 0
+		elseif requested > windupMs then
+			clampedMs = windupMs
+		end
+		if clampedMs ~= requested then
+			log_warning("DE-PRESENTATION HIT_OFFSET_CLAMPED unit=" .. tostring(cue.sourceId)
+				.. " requested=" .. tostring(requested) .. " clamped=" .. tostring(clampedMs))
+		end
+		return (clampedMs / 1000) / math.max(context.replaySpeed or 1, 0.01)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentDamageImpact(table context, table cue)
+		-- Commits the authoritative damage number and hit-reaction motion at the presentation moment.
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId or "")
 		if isvalid(target) then
 			local p = target.UITransformComponent.anchoredPosition
 			context.damageText.Entity.UITransformComponent.anchoredPosition = Vector2(p.x,
@@ -438,7 +498,61 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			end
 		end,
 			self:Rule("DAMAGE_TEXT_SECONDS"))
-		self:ApplyHitReaction(context, cue.targetId, cue.sourceId)
+		self:ApplyHitReaction(context, cue.targetId or "", cue.sourceId or "")
+		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			log("DE-PRESENTATION HIT_PRESENTED source=" .. tostring(cue.sourceId)
+				.. " target=" .. tostring(cue.targetId)
+				.. " generation=" .. tostring(replayGeneration))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDamageCue(table contextIn, table cue)
+		local context = contextIn
+		-- Updates HP immediately, then delays only the damage number and hit-reaction motion
+		-- by the source unit's hitFrameOffsetMs; the HP bar never defers (monotonic rule).
+		if context.replayComplete or context.deadUnits[cue.targetId or ""] == true then
+			return
+		end
+		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, cue.targetId, cue.remainingHp)
+		local effectiveSeconds = self:ResolveHitPresentationTiming(context, cue)
+		if effectiveSeconds <= 0 then
+			self:PresentDamageImpact(context, cue)
+			return
+		end
+		local targetId = cue.targetId or ""
+		local replayGeneration = context.replayGeneration or 0
+		-- Keep overlapping delayed impacts for the same target instead of replacing the
+		-- previous one-shot: each pending timer clears only its own id when it fires.
+		local pendingList = context.hitPresentationTimerIds[targetId]
+		if pendingList == nil then
+			pendingList = {}
+			context.hitPresentationTimerIds[targetId] = pendingList
+		end
+		local timerId = 0
+		timerId = _TimerService:SetTimerOnce(function()
+			-- Delayed presentation belongs only to the replay, unit, and generation that scheduled it.
+			pendingList[timerId] = nil
+			if next(pendingList) == nil then
+				context.hitPresentationTimerIds[targetId] = nil
+			end
+			if self:IsReplayGenerationCurrent(context, replayGeneration)
+				and context.deadUnits[targetId] ~= true then
+				self:PresentDamageImpact(context, cue)
+			end
+		end, effectiveSeconds)
+		if timerId == 0 then
+			-- A failed timer must never silently drop a hit; present immediately instead.
+			pendingList[timerId] = nil
+			if next(pendingList) == nil then
+				context.hitPresentationTimerIds[targetId] = nil
+			end
+			log_warning("DE-PRESENTATION HIT_TIMER_FAILED unit=" .. tostring(cue.sourceId or "")
+				.. " target=" .. tostring(targetId))
+			self:PresentDamageImpact(context, cue)
+			return
+		end
+		pendingList[timerId] = true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -506,6 +620,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ApplyDeathCue(table context, table cue)
 		-- Plays a single death state and hides the unit after its authored delay.
 		context.deadUnits[cue.unitId] = true
+		self:ClearHitPresentationTimer(context, cue.unitId)
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.unitId)
 		self:ClearDeathHideTimer(context, cue.unitId)
 		context.unitMotionStates[cue.unitId] = "DEAD"
@@ -563,6 +678,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			_TimerService:ClearTimer(context.transientTimerId)
 		end
 		context.transientTimerId = 0
+		self:ClearAllHitPresentationTimers(context)
 		context.damageText.Text = ""
 		context.skillText.Text = ""
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do

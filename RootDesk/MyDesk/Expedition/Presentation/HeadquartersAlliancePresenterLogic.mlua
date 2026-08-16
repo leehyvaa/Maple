@@ -44,7 +44,7 @@ script HeadquartersAlliancePresenterLogic extends Logic
 				end
 			end
 			if isOwner and memberCount >= 2 then
-				_NoticePopupLogic:Show("연맹장은 탈퇴할 수 없습니다. 탈퇴하려면 연맹장 자리를 위임해야 합니다.", "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
+				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.119"), "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
 				facadeView:SetState("CONTENT", "")
 				return
 			end
@@ -74,12 +74,12 @@ script HeadquartersAlliancePresenterLogic extends Logic
 			end
 		end
 		if #eligible == 0 then
-			_NoticePopupLogic:Show("위임할 다른 연맹원이 없습니다.", "NO_ELIGIBLE_SUCCESSOR")
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.120"), "NO_ELIGIBLE_SUCCESSOR")
 			return
 		end
 
 		if targetId == "" then
-			_NoticePopupLogic:Show("위임할 연맹원을 먼저 선택해주세요.", "SUCCESSOR_SELECTION_REQUIRED")
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.121"), "SUCCESSOR_SELECTION_REQUIRED")
 			return
 		end
 
@@ -93,7 +93,7 @@ script HeadquartersAlliancePresenterLogic extends Logic
 
 		if not validTarget then
 			facadeView.SelectedSuccessorPublicId = ""
-			_NoticePopupLogic:Show("선택된 연맹원이 유효하지 않습니다.", "SUCCESSOR_SELECTION_STALE")
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.122"), "SUCCESSOR_SELECTION_STALE")
 			return
 		end
 
@@ -116,7 +116,7 @@ script HeadquartersAlliancePresenterLogic extends Logic
 			end
 		end
 		if #eligible == 0 then
-			_NoticePopupLogic:Show("위임할 다른 연맹원이 없습니다.", "NO_ELIGIBLE_SUCCESSOR")
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.120"), "NO_ELIGIBLE_SUCCESSOR")
 			return
 		end
 		local currentIndex = 0
@@ -342,12 +342,12 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		local members = alliance.members or {}
 		local memberLines = {}
 		for _, m in ipairs(members) do
-			local roleTag = m.role == "OWNER" and "[연맹장] " or (m.role == "OFFICER" and "[부연맹장] " or "[연맹원] ")
-			local selfTag = m.isSelf == true and " (나)" or ""
-			local selectedTag = (facadeView.SelectedSuccessorPublicId == m.memberPublicId) and " ★위임선택" or ""
-			table.insert(memberLines, " • " .. roleTag .. tostring(m.displayName or m.memberPublicId) .. selfTag .. selectedTag .. " (기여도: " .. tostring(m.contribution or 0) .. ")")
+			local roleTag = m.role == "OWNER" and _PresentationCopyCatalogLogic:Text("ui.headquarters.123") or (m.role == "OFFICER" and _PresentationCopyCatalogLogic:Text("ui.headquarters.124") or _PresentationCopyCatalogLogic:Text("ui.headquarters.125"))
+			local selfTag = m.isSelf == true and _PresentationCopyCatalogLogic:Text("ui.headquarters.126") or ""
+			local selectedTag = (facadeView.SelectedSuccessorPublicId == m.memberPublicId) and _PresentationCopyCatalogLogic:Text("ui.headquarters.127") or ""
+			table.insert(memberLines, " • " .. roleTag .. tostring(m.displayName or m.memberPublicId) .. selfTag .. selectedTag .. _PresentationCopyCatalogLogic:Text("ui.headquarters.128") .. tostring(m.contribution or 0) .. ")")
 		end
-		local memberSection = #memberLines > 0 and ("\n\n[연맹원 목록 (" .. tostring(#members) .. "명)]\n" .. table.concat(memberLines, "\n")) or ""
+		local memberSection = #memberLines > 0 and ("\n\n" .. _PresentationCopyCatalogLogic:Text("ui.headquarters.129") .. tostring(#members) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.130") .. "\n" .. table.concat(memberLines, "\n")) or ""
 
 		facadeView.AllianceBody.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.052")
 			.. tostring(alliance.allianceId)
@@ -407,4 +407,3 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	end
 
 end
-

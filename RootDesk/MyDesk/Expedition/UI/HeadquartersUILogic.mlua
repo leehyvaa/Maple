@@ -357,7 +357,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void LayoutSettingsChrome(string screenId)
-		-- Settings lives only on HOME. Other headquarters tabs keep 돌아가기 without dragging 설정 along.
+		-- Settings lives only on HOME. Other headquarters tabs keep the back action without carrying settings along.
 		if not isvalid(self.SettingsButton) then
 			return
 		end
@@ -448,7 +448,7 @@ script HeadquartersUILogic extends Logic
 			ALLIANCE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.headquarters.014"),
 			ALLIANCE_ALREADY_JOINED = _PresentationCopyCatalogLogic:Text("ui.headquarters.015"),
 			ALLIANCE_FULL = _PresentationCopyCatalogLogic:Text("ui.headquarters.016"),
-			OWNER_CANNOT_LEAVE_MULTI_MEMBER = "연맹장은 탈퇴할 수 없습니다. 탈퇴하려면 연맹장 자리를 위임해야 합니다.",
+			OWNER_CANNOT_LEAVE_MULTI_MEMBER = _PresentationCopyCatalogLogic:Text("ui.headquarters.119"),
 			SEASON_REGISTRATION_CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.017"),
 			SEASON_SQUAD_REQUIRED = _PresentationCopyCatalogLogic:Text("ui.headquarters.018")
 		}
@@ -759,7 +759,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersAllianceResult(string operation, table result)
 		if result ~= nil and result.ok == false and result.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
-			_NoticePopupLogic:Show("연맹장은 탈퇴할 수 없습니다. 탈퇴하려면 연맹장 자리를 위임해야 합니다.", "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.119"), "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
 			self:SetState("CONTENT", "")
 			return
 		end
@@ -970,7 +970,7 @@ script HeadquartersUILogic extends Logic
 		end
 		if envelope.ok ~= true then
 			if envelope.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
-				_NoticePopupLogic:Show("연맹장은 탈퇴할 수 없습니다. 탈퇴하려면 연맹장 자리를 위임해야 합니다.", "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
+				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.headquarters.119"), "OWNER_CANNOT_LEAVE_MULTI_MEMBER")
 				self:SetState("CONTENT", "")
 				return
 			end

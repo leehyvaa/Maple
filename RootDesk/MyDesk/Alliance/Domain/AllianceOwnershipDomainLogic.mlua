@@ -87,18 +87,18 @@ script AllianceOwnershipDomainLogic extends Logic
 		if alliance == nil or alliance.members == nil or memberId == nil or memberId == "" then
 			return false
 		end
-		local member = alliance.members[memberId]
-		if member == nil or alliance.status == "DISSOLVED" then
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil or alliance.status == "DISSOLVED" then
 			return false
 		end
 		local dayMs = _CalendarRuleCatalogLogic:GetInteger("UTC_DAY_MILLISECONDS")
 		if dayMs <= 0 then
 			dayMs = 86400000
 		end
-		local previousDay = math.floor((member.lastActiveUtcMs or 0) / dayMs)
+		local previousDay = math.floor((memberRecord.lastActiveUtcMs or 0) / dayMs)
 		local currentDay = math.floor(nowUtcMs / dayMs)
 		if previousDay < currentDay then
-			member.lastActiveUtcMs = nowUtcMs
+			memberRecord.lastActiveUtcMs = nowUtcMs
 			return true
 		end
 		return false
@@ -232,9 +232,6 @@ script AllianceOwnershipDomainLogic extends Logic
 			if a.joinedAtUtcMs ~= b.joinedAtUtcMs then
 				return a.joinedAtUtcMs < b.joinedAtUtcMs
 			end
-			if a.legacyJoinSerial ~= b.legacyJoinSerial then
-				return a.legacyJoinSerial < b.legacyJoinSerial
-			end
 			if a.attendanceCount ~= b.attendanceCount then
 				return a.attendanceCount > b.attendanceCount
 			end
@@ -243,6 +240,9 @@ script AllianceOwnershipDomainLogic extends Logic
 			end
 			if a.lastActiveUtcMs ~= b.lastActiveUtcMs then
 				return a.lastActiveUtcMs > b.lastActiveUtcMs
+			end
+			if a.legacyJoinSerial ~= b.legacyJoinSerial then
+				return a.legacyJoinSerial < b.legacyJoinSerial
 			end
 			return a.publicId < b.publicId
 		end)

@@ -23,6 +23,13 @@ script ExpeditionReplayCueSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildHitTimingKey(string sourceId, integer impactTick)
+		-- Builds the deterministic source/impact key used to store and look up one unit's
+		-- attack-windup window, so a later DAMAGE cue can clamp its presentation offset.
+		return string.upper(sourceId or "") .. "..." .. tostring(impactTick or 0)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearProjectileTimer(table context, string projectileKind)
 		local timerId = context.projectileTimerIds[projectileKind]
 		if timerId ~= nil and timerId > 0 then
@@ -57,6 +64,33 @@ script ExpeditionReplayCueSupportLogic extends Logic
 				_TimerService:ClearTimer(timerId)
 			end
 			context.deathHideTimerIds[unitId] = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearHitPresentationTimer(table context, string targetId)
+		-- Cancels every pending delayed damage presentation timer for one target.
+		local pendingList = context.hitPresentationTimerIds[targetId]
+		if pendingList ~= nil then
+			for timerId, _ in pairs(pendingList) do
+				if timerId ~= nil and timerId > 0 then
+					_TimerService:ClearTimer(timerId)
+				end
+			end
+		end
+		context.hitPresentationTimerIds[targetId] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAllHitPresentationTimers(table context)
+		-- Cancels every scheduled delayed damage-presentation timer for this replay.
+		local timerIds = context.hitPresentationTimerIds
+		if timerIds == nil then
+			context.hitPresentationTimerIds = {}
+			return
+		end
+		for targetId, _ in pairs(timerIds) do
+			self:ClearHitPresentationTimer(context, targetId)
 		end
 	end
 
@@ -97,6 +131,12 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		local windupSeconds = windupTicks * stepMs / 1000
 		local recoverySeconds = recoveryTicks * stepMs / 1000
 		local attackReturnSeconds = windupSeconds + recoverySeconds
+		local windupMs = windupTicks * stepMs
+		if windupMs > 0 then
+			-- Record the attack's windup window so a later DAMAGE cue may clamp its presentation offset.
+			context.hitTimingWindUpMsByKey[self:BuildHitTimingKey(cue.sourceId, (cue.tick or 0) + windupTicks)]
+				= windupMs
+		end
 		local replayGeneration = context.replayGeneration or 0
 		local avatarPlayRate = self:Rule("AVATAR_ATTACK_PLAY_RATE")
 		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId)
@@ -278,6 +318,9 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		context.monsterMoveSpeedMultipliers = {}
 		context.unitVisualMode = {}
 		context.unitAppearanceReady = {}
+		context.hitTimingWindUpMsByKey = {}
+		self:ClearAllHitPresentationTimers(context)
+		context.hitPresentationTimerIds = {}
 		_ExpeditionCombatIntroPresenterLogic:ResetCamera(context)
 		local presentationUnits = _ExpeditionPresentationRuleCatalogLogic:GetUnits()
 		local unitsById = {}
@@ -325,6 +368,13 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId)
 		if not isvalid(projectile) or not isvalid(source) or not isvalid(target) then
 			return
+		end
+		local flightTicks = cue.flightTicks or 1
+		if flightTicks > 0 then
+			-- Record the projectile's flight window so a later landing DAMAGE cue may clamp its
+			-- presentation offset at the deterministic landing key (launch tick + flight ticks).
+			context.hitTimingWindUpMsByKey[self:BuildHitTimingKey(cue.sourceId, (cue.tick or 0) + flightTicks)]
+				= flightTicks * self:Rule("REPLAY_TICK_SECONDS") * 1000
 		end
 		self:ClearProjectileTimer(context, cue.projectileKind)
 		local projectileRuid = _PresentationAssetCatalogLogic:FindRuid("PROJECTILE", cue.projectileKind, "PROJECTILE")

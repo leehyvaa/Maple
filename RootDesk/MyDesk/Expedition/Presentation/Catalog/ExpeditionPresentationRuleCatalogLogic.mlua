@@ -127,6 +127,12 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 		local laneX = tonumber(unitDataRows:GetCell(row, "laneX"))
 		local initialMaxHp = tonumber(unitDataRows:GetCell(row, "initialMaxHp"))
 		local skillCadence = tonumber(unitDataRows:GetCell(row, "skillCadence"))
+		local rawHitFrameOffsetMs = unitDataRows:GetCell(row, "hitFrameOffsetMs")
+		if rawHitFrameOffsetMs == nil or rawHitFrameOffsetMs == "" then
+			-- Missing per-row value fails closed: authored data must carry an explicit 0.
+			return false
+		end
+		local hitFrameOffsetMs = tonumber(rawHitFrameOffsetMs)
 		local fallbackMonsterId = unitDataRows:GetCell(row, "fallbackMonsterId") or ""
 		if unitId == "" or unitDefinitions[unitId] ~= nil or sortOrder == nil
 			or sortOrder ~= math.floor(sortOrder) or unitOrders[sortOrder]
@@ -135,6 +141,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			or laneX == nil or laneX ~= math.floor(laneX)
 			or initialMaxHp == nil or initialMaxHp < 1 or initialMaxHp ~= math.floor(initialMaxHp)
 			or skillCadence == nil or skillCadence < 0 or skillCadence ~= math.floor(skillCadence)
+			or hitFrameOffsetMs == nil or hitFrameOffsetMs < 0 or hitFrameOffsetMs ~= math.floor(hitFrameOffsetMs)
 			or (formationX ~= nil and formationX ~= math.floor(formationX))
 			or (replayX ~= nil and replayX ~= math.floor(replayX)) then
 			return false
@@ -158,7 +165,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			entitySlot = entitySlot, hpSlot = hpSlot, nameSlot = nameSlot, cardName = cardName,
 			formationX = formationX, replayX = replayX, laneX = laneX,
 			initialMaxHp = initialMaxHp, skillCadence = skillCadence,
-			fallbackMonsterId = fallbackMonsterId }
+			hitFrameOffsetMs = hitFrameOffsetMs, fallbackMonsterId = fallbackMonsterId }
 		unitDefinitions[unitId] = entry
 		table.insert(orderedUnits, entry)
 		return true
@@ -341,6 +348,19 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			return nil
 		end
 		return self:Copy(self.UnitDefinitions[string.upper(unitId or "")])
+	end
+
+	method integer GetUnitHitFrameOffsetMs(string unitId)
+		-- Returns one unit's authored hit-presentation offset without copying the whole
+		-- definition (hot damage path). Zero is the authored default and the fail value.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local definition = self.UnitDefinitions[string.upper(unitId or "")]
+		if definition == nil then
+			return 0
+		end
+		return definition.hitFrameOffsetMs or 0
 	end
 
 	method table GetUnits()

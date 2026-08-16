@@ -1,6 +1,6 @@
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
 const b = UIBuilder.read("ui/ShopUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", { DefaultShow: true, GroupOrder: 15, GroupType: 1 });
@@ -102,7 +102,18 @@ text("ScreenRoot/Window/HeaderBar/BalanceText", "보유 원정 토큰 0  ·  차
 b.patchComponent("ScreenRoot/Window/HeaderBar/BalanceText", "MOD.Core.TextGUIRendererComponent", {
   HorizontalAlignment: 1, VerticalAlignment: 512,
 });
-applyCloseChrome(b, "ScreenRoot/Window/CloseButton");
+button("ScreenRoot/Window/CloseButton", "", {
+  anchor: "top-right", pos: [-64, -52], rect_size: [88, 88], image_ruid: R.close, color: C.white,
+});
+b.patchComponent("ScreenRoot/Window/CloseButton", "MOD.Core.ButtonComponent", { Transition: 0 });
+b.patchComponent("ScreenRoot/Window/CloseButton", "MOD.Core.SpriteGUIRendererComponent", {
+  Color: { r: 1, g: 1, b: 1, a: 0 },
+});
+b.patch("ScreenRoot/Window/CloseButton", { display_order: 1000 });
+b.sprite("ScreenRoot/Window/CloseButton/Icon", {
+  pos: [0, 0], rect_size: [46, 46], image_ruid: R.close, color: C.white, alpha: 1, raycast: false,
+});
+b.patch("ScreenRoot/Window/CloseButton/Icon", { display_order: 1001 });
 
 panel("ScreenRoot/Window/TopBar", { anchor: "top-center", pos: [0, -160], rect_size: [1580, 96], image_ruid: R.menu, pivot: [0.5, 1] });
 b.patch("ScreenRoot/Window/TopBar", { display_order: 50 });
@@ -257,10 +268,10 @@ text("ScreenRoot/ConfirmPopup/Panel/Price", "가격 0", {
   color: C.ink,
 });
 b.empty("ScreenRoot/ConfirmPopup/Panel/QuantityRow", {
-  anchor: "top-center", pos: [0, -520], rect_size: [340, 72],
+  anchor: "top-center", pos: [0, -520], rect_size: [380, 88],
 });
 button("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Minus", "", {
-  pos: [-114, 0], rect_size: [72, 72], image_ruid: R.arrowLeft, color: C.ink,
+  pos: [-126, 0], rect_size: [88, 88], image_ruid: R.arrowLeft, color: C.ink,
 });
 b.patchComponent("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Minus", "MOD.Core.TextGUIRendererComponent", {
   Text: "", FontColor: { r: 1, g: 1, b: 1, a: 0 },
@@ -269,7 +280,7 @@ text("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Count", "1", {
   pos: [0, 0], rect_size: [140, 56], size: 36, bold: true, color: C.ink,
 });
 button("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Plus", "", {
-  pos: [114, 0], rect_size: [72, 72], image_ruid: R.arrowRight, color: C.ink,
+  pos: [126, 0], rect_size: [88, 88], image_ruid: R.arrowRight, color: C.ink,
 });
 b.patchComponent("ScreenRoot/ConfirmPopup/Panel/QuantityRow/Plus", "MOD.Core.TextGUIRendererComponent", {
   Text: "", FontColor: { r: 1, g: 1, b: 1, a: 0 },
