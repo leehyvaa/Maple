@@ -176,7 +176,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 챔피언십 일정·트랙·변이·점수·보상 | `Champions*Data` | `ChampionsLeagueCatalogLogic` → Policy/Domain |
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 에셋·표현 | `PresentationAssetData`, `*VisualData`, `AvatarPart*Data` | 전용 presentation/visual catalog |
-| UI 문구·번역 | `LocaleData`, `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
+| UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
 | 서버 생성 문구 | `SystemTextData` | `SystemTextCatalogLogic` |
 | 공유·이적시장 GlobalDataStorage 이름, 상태 key·안전 한도 | `SharedStoragePolicyData` | `SharedStoragePolicyCatalogLogic` → `SharedEndgameStorageLogic`, `TransferMarketStorageLogic` |
 | 자동 저장·로드 retry/polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData` | `PersistenceRuntimePolicyCatalogLogic` → server persistence와 client-safe retry DTO |

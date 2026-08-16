@@ -91,10 +91,10 @@ function buildOutputs() {
   const koIndex = localeHeader.indexOf("ko");
   const enIndex = localeHeader.indexOf("en");
   invariant(![keyIndex, sourceIndex, noteIndex, koIndex, enIndex].some((index) => index < 0),
-    "LocaleData.csv must contain Key, Source, Note, ko, and en columns");
+    "Locale*Data.csv must contain Key, Source, Note, ko, and en columns");
 
   const existingKeys = new Set(localeEntries.map((row) => row[keyIndex]));
-  invariant(existingKeys.size === localeEntries.length, "LocaleData.csv contains duplicate keys");
+  invariant(existingKeys.size === localeEntries.length, "Locale*Data.csv contains duplicate keys across the partitioned catalog");
   const files = walk(path.join(ROOT, "RootDesk", "MyDesk"));
   const outputs = new Map();
   const changedFiles = [];

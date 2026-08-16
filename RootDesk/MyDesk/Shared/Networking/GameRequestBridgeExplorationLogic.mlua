@@ -25,9 +25,6 @@ script GameRequestBridgeExplorationLogic extends Logic
 		end
 		local result = _ManualExplorationApplicationLogic:StartRun(bridge.Entity, expectedVersion,
 			clientActionId, requestContext, dungeonId, squadId)
-		if result.updateActiveVersion ~= false then
-			bridge.ActiveRunVersion = result.version
-		end
 		bridge:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
 			result.payloadJson or "", result.version, clientActionId, userId)
 	end
@@ -43,9 +40,6 @@ script GameRequestBridgeExplorationLogic extends Logic
 		end
 		local result = _ManualExplorationApplicationLogic:ChooseNode(bridge.Entity, runId,
 			targetNodeId, expectedVersion, clientActionId)
-		if result.updateActiveVersion ~= false then
-			bridge.ActiveRunVersion = result.version
-		end
 		bridge:SendApplicationResult("ChooseNode", result, userId)
 	end
 
@@ -67,9 +61,6 @@ script GameRequestBridgeExplorationLogic extends Logic
 		end
 		local result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
 			command, argument, expectedVersion, clientActionId)
-		if result.updateActiveVersion ~= false then
-			bridge.ActiveRunVersion = result.version
-		end
 		bridge:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
 			result.payloadJson or "", result.version, clientActionId, userId)
 	end
@@ -87,7 +78,6 @@ script GameRequestBridgeExplorationLogic extends Logic
 		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
 		local result = _ExplorationSettlementApplicationLogic:ClaimManual(
 			bridge.Entity, player.ProfileCode, runId, expectedVersion, clientActionId)
-		bridge.ActiveRunVersion = result.version
 		if result.ok then
 			result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
 		end

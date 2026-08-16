@@ -1,0 +1,99 @@
+# 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
+
+> **이 문서는 `AGENTS.md`의 "PROJECT RULE — 런타임 UI 검증은 Navigate 경로로만" 절에서
+> 분리된 원리·근거 부분이다.**
+> `AGENTS.md`에는 **결론·액션명 목록·검증 규칙(R1~R5)·표준 스니펫이 그대로 남아 있다.**
+> 그것만으로 일상 작업은 충분하다. 이 문서는 다음 경우에만 읽으면 된다:
+>
+> - `Navigate`를 썼는데도 화면이 기대대로 안 바뀔 때
+> - `OpenExclusive` / `Route()` 내부 동작을 알아야 할 때
+> - 화면 가림 현상의 범인을 지목해야 할 때
+>
+> 분리 사유: `AGENTS.md`가 Claude Code의 메모리 파일 40,000자 제한을 초과했다(44,519자).
+
+---
+
+## 0. 등록된 액션명 전체 (`UIScreenCoordinatorLogic.mlua`)
+
+이 목록은 **스냅샷이다.** 권위는 코드에 있으므로, 불일치가 의심되면
+`SupportRegisterScreenActionHandlers` / `SupportRegisterReplayActionHandlers`를 직접 읽는다.
+
+`OPEN_PRODUCT_HOME` · `OPEN_MANAGEMENT` · `OPEN_MANAGEMENT_FOR_DISPATCH` ·
+`OPEN_CHARACTER_META` · `OPEN_CONVENIENCE` · `OPEN_SHOP` · `OPEN_DUNGEON_EXPEDITION` ·
+`RETURN_DUNGEON_EXPEDITION` · `OPEN_SQUAD_FORMATION` · `OPEN_MANUAL` · `OPEN_AUTO` ·
+`OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` · `START_AUTO_BATTLE_REPLAY` ·
+`RESUME_AUTO_REPLAY` · `SHOW_AUTO_SETTLEMENT` · `OPEN_LIFECYCLE` · `OPEN_SCOUT` ·
+`OPEN_TRANSFER_MARKET` · `OPEN_MAILBOX` · `OPEN_SKILL_CHOICE` ·
+`OPEN_LEVEL_UP_SUMMARY` · `OPEN_FIRST_ESCAPE_REWARD` · `OPEN_RETIREMENT` ·
+`RETURN_SKILL_PARENT` · `SHOW_BASE` · `START_MANUAL_REPLAY` ·
+`SHOW_MANUAL_SETTLEMENT` · `RESUME_MANUAL`
+
+미등록 액션은 `DE-UI ROUTE_UNKNOWN` 경고만 남기고 조용히 무시된다.
+
+## 1. 왜 `Open()` 직접 호출이 화면을 안 바꾸나
+
+실제 버튼 핸들러는 `Open()`을 부르지 않는다. `Navigate`를 부른다
+(`HeadquartersLifecycleSupportLogic.mlua:69`):
+
+```lua
+view.ScreenRoot.Enable = false
+_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
+```
+
+이게 이벤트 버스 → `UIScreenCoordinatorLogic:Route()`를 타고 **두 줄**을 실행한다
+(`UIScreenCoordinatorLogic.mlua:30`):
+
+```lua
+_UIScreenStateLogic:OpenExclusive("MANAGEMENT")   -- 화면 소유권 이전
+_ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
+```
+
+`Open()`만 부르면 아랫줄만 실행된다. `OpenExclusive`가 하는 일이 빠진다:
+
+- **`HideModalRoots()`** — 다른 모달 루트 전부 끄기 ← **이게 결정적**
+- `HideLegacyControls()`
+- `HomeScreen` / `SquadScreen` / `NodeScreen` / `ResultScreen` 끄기
+- `Backdrop` 끄기
+- `CurrentLayer = "MODAL"` / `CurrentScreen` 갱신 + `PublishStateChanged()`
+
+즉 `Open()`은 `ScreenRoot.Enable = true`를 실제로 실행해 **대상 UI를 켜기는 하지만**,
+직전 화면의 모달 루트가 그대로 켜진 채 위를 덮는다. 로그만 보고 "열렸다"고
+판정하면 반드시 이 함정에 빠진다.
+
+## 2. 실측 데이터 (2026-08-02, 동일 세션 통제 비교)
+
+상태: 메인(`HeadquartersUI`) 표시 중 → 정비 UI 진입 시도.
+
+| 측정값 | `Open()` 직접 | `Navigate` |
+|---|---|---|
+| `CurrentScreen` | `PRODUCT_HOME` (안 바뀜) | **`MANAGEMENT`** |
+| `HeadquartersUI/ScreenRoot` | **`true` — 안 꺼짐** | `false` |
+| `ExpeditionMaintenanceUI/ScreenRoot` | `true` | `true` |
+| `Backdrop` | `false` | `false` |
+| 실제 화면 | 메인만 보임 | **정비 UI 보임** |
+| `DE-MAINT SUPPORT_RENDER` 등 렌더 로그 | **정상 출력** | 정상 출력 |
+
+두 시험의 차이는 `OpenExclusive()` 호출 여부 하나뿐이다.
+
+**주의 — 범인은 `Backdrop`이 아니다.** 두 경우 모두 `backdrop=false`였다.
+실제로 가린 것은 `HideModalRoots()`가 끄는 **직전 모달 루트**다. 코드만 읽고
+`Backdrop` 주석("draws above independent modal UI groups")을 범인으로 단정했다가
+실측에서 틀린 사례가 있다. 렌더 로그는 두 경우 모두 정상이므로 **렌더 로그는
+화면 가시성의 증거가 될 수 없다.**
+
+또한 `Route()`는 `ResetConflictingUiSession()`으로 이전 화면 세션을 정리한다.
+`Open()` 직접 호출은 이것도 건너뛰므로 **이전 화면 세션이 살아남아** 뒤이은 검증이
+오염된다.
+
+## 3. 배경 — 이 규칙이 생긴 사건
+
+2026-08-02 세션. 에이전트가 `Open()`을 직접 호출해 "정비 UI를 열고 장비탭을
+확인했다"고 보고했으나, 사용자 모니터와 에이전트 스크린샷 **양쪽 모두 메인 화면만**
+보였다. 로그는 진짜였고 화면 묘사는 창작이었다.
+
+이 사건이 `AGENTS.md`에 남아 있는 검증 규칙 R1~R5의 근거다. 특히:
+
+- **R1** (`execute_script`의 ok는 성공이 아니다) — 로그를 봐야 안다
+- **R2** (화면 소유권을 로그로 증명) — `CurrentLayer` / `CurrentScreen` 확인
+- **R3** (스크린샷으로 화면 내용을 판정하지 않는다) — 축소되어 판독 불가
+- **R5** (서술 무결성) — 확인 못 한 것은 "확인하지 못했다"고 쓴다

@@ -247,7 +247,7 @@ Catalog 로더는 다음을 모두 검사한 뒤에만 cache를 교체합니다.
 
 > 이 규칙이 없던 동안 `master/monsters.json`은 flat-combat 이관 한 세대만큼 뒤처졌고(32/32행의 `basic_attack`·`patterns` 불일치) 아무 검사도 그것을 알리지 않았습니다. `reference` 파일에는 이 보장이 없으므로 `master/skills.json`은 같은 이관 이전 상태이며, `MASTER_POSITIONAL_SELECTOR` 경고로 노출됩니다.
 
-문구는 실행 공간에 따라 두 저장소로 나눕니다. 클라이언트 화면 문구는 `LocaleData.csv`를 `PresentationCopyCatalogLogic`으로 읽고, 서버가 DTO·우편에 넣어야 하는 문구는 server-only `SystemTextData.csv`를 `SystemTextCatalogLogic`으로 읽습니다. 이름 금칙어는 `CharacterReservedNameData.csv`가 소유합니다. `.mlua`의 한국어 문자열 리터럴은 허용하지 않으며, release audit가 문구 key 누락과 사용되지 않는 고아 key도 막습니다.
+문구는 실행 공간에 따라 두 저장소로 나눕니다. 클라이언트 화면 문구는 도메인별로 분할된 8개 `Locale*Data.csv`를 `PresentationCopyCatalogLogic`으로 읽고, 서버가 DTO·우편에 넣어야 하는 문구는 server-only `SystemTextData.csv`를 `SystemTextCatalogLogic`으로 읽습니다. 분할 대상과 key prefix 소유 규칙은 `tools/msw/lib/locale_partition_contract.cjs`가 단일 소유하며, key가 어느 파일에 들어갈지는 그 계약이 결정합니다(미매칭 key는 `LOCALE_ROUTE_UNOWNED`로 차단). 이름 금칙어는 `CharacterReservedNameData.csv`가 소유합니다. `.mlua`의 한국어 문자열 리터럴은 허용하지 않으며, release audit가 문구 key 누락과 사용되지 않는 고아 key도 막습니다.
 
 ## 7. 기능 추가 위치를 고르는 법
 

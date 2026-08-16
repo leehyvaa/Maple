@@ -190,7 +190,7 @@ Match의 `BASIS_POINTS_DENOMINATOR`를 비교합니다. canonical이 유효하�
 | 공유 저장 정책 | `SharedStoragePolicyData` |
 | entitlement·상점·시장 | `Entitlement*Data`, `ShopProductData`, `Market*Data` |
 | 클라이언트 화면 튜닝 | `UIPresentationRuleData`, `FacilityPresentationRuleData`, `ManualPresentation*Data`, `ExpeditionPresentation*Data` |
-| UI·서버 문구 | `LocaleData`, `SystemTextData`, `ContentLocaleKeys` |
+| UI·서버 문구 | `Locale*Data` 8개(도메인별 분할), `SystemTextData`, `ContentLocaleKeys` |
 | RUID | `*VisualData` 또는 `PresentationAssetData` |
 
 코드에 있던 정찰/전투/탐험/시설/시즌/연맹/시장/정산/캐릭터 수치와 프레젠테이션 좌표·색상은

@@ -42,7 +42,7 @@
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
 | RPC rate limit | `RequestRateLimitData.csv` |
-| UI 문구와 번역 | `LocaleData.csv`의 `ui.*`, `report.*`, `runhistory.*` 행과 `ContentLocaleKeys.csv` |
+| UI 문구와 번역 | 도메인별 `Locale*Data.csv` 8개(key prefix로 파일 결정)와 `ContentLocaleKeys.csv` |
 | 서버가 생성하는 우편·소대명·판정 문구 | `SystemTextData.csv` |
 | RUID와 렌더러 계약 | `ASSET_EDIT_HERE.md` |
 
@@ -82,7 +82,7 @@
 ## 안전하게 수정하는 규칙
 
 1. `*Id`, `*Key`, `alias`는 저장 데이터와 다른 CSV가 참조하는 영구 식별자입니다. 출시 후 이름을 바꾸거나 다른 의미로 재사용하지 않습니다.
-2. 화면에 보이는 이름은 `displayName`/LocaleData를 고치고 ID는 유지합니다.
+2. 화면에 보이는 이름은 `displayName`이나 해당 도메인의 `Locale*Data`를 고치고 ID는 유지합니다.
 3. `sortOrder`가 있는 표는 같은 범위 안에서 중복 없이 1부터 이어지게 유지합니다.
 4. `enabled`는 소문자 `true` 또는 `false`만 사용합니다.
 5. `*Json` 열은 JSON 한 덩어리입니다. CSV 안의 큰따옴표는 `""`처럼 두 번 적습니다.
@@ -90,7 +90,8 @@
 7. RUID는 규칙 표가 아니라 `*VisualData.csv` 또는 `PresentationAssetData.csv`에 둡니다.
 8. 기존 호환 ID는 삭제하지 않고 `*AliasData.csv`에서 canonical ID로 연결합니다.
 9. `.mlua`에는 한국어 문구를 직접 쓰지 않습니다. 클라이언트 화면 문구는 LocaleDataSet, 서버 DTO·우편 문구는 `SystemTextData.csv`에서 안정 key로 가져옵니다.
-10. `LocaleData.csv`의 자동 생성된 `en` 값은 현재 한국어 fallback으로 시작합니다. 영어 서비스를 열 때 같은 행의 `en`만 번역하고 key나 Source는 바꾸지 않습니다.
+10. `Locale*Data.csv`의 자동 생성된 `en` 값은 현재 한국어 fallback으로 시작합니다. 영어 서비스를 열 때 같은 행의 `en`만 번역하고 key나 Source는 바꾸지 않습니다.
+11. 번역 행은 도메인별 8개 파일로 나뉘어 있고, 어느 파일에 들어갈지는 key prefix가 결정합니다(`ui.manual.` → `LocaleAdventureData`, `ui.shop.` → `LocaleEconomyData` 등). 직접 고르지 말고 `tools/msw/lib/locale_partition_contract.cjs`의 prefix 표를 먼저 확인합니다. 어느 규칙에도 안 맞는 key는 `LOCALE_ROUTE_UNOWNED`로, 잘못된 파일에 넣은 key는 `LOCALE_ROUTE_WRONG_FILE`로 차단됩니다.
 
 ## 새 데이터셋을 추가할 때
 
