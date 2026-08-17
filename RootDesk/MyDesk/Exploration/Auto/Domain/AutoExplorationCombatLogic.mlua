@@ -39,12 +39,17 @@ script AutoExplorationCombatLogic extends Logic
 		local miniGameMaxPhases = _AutoExplorationPolicyCatalogLogic:GetInteger("MINIGAME_MAX_PHASES")
 		for phase = 1, miniGameMaxPhases do
 			local activity = party.pendingActivity
-			if activity == nil or activity.kind ~= "FARMING" then
+			-- TREASURE_CHEST unlocks resolve through the same MINIGAME_COMPLETE envelope as farming, so
+			-- the auto loop must accept both kinds or an AUTO squad would stall on an opened chest.
+			if activity == nil or (activity.kind ~= "FARMING" and activity.kind ~= "TREASURE_CHEST") then
 				break
 			end
 			local kind = activity.miniGameKind or "MINING_TIMING"
 			local score = self:BuildMiniGameScore(run, party, kind)
-			_ManualExplorationActivityDomainLogic:EnsureActivityToken(activity)
+			if activity.kind == "FARMING" then
+				-- Chest activities mint their token at creation; only farming phases need this backfill.
+				_ManualExplorationActivityDomainLogic:EnsureActivityToken(activity)
+			end
 			local result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party,
 				tostring(activity.activityToken) .. ":" .. kind .. ":" .. tostring(score))
 			if not result.ok then

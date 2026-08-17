@@ -39,6 +39,7 @@ const OPS = {
   IGNORE_POST_COMBAT_SUPPLY_COST: { params: { theme: "string", count: "integer" }, required: ["theme", "count"], note: "전투 후 보급 소모 면제 횟수" },
   GRANT_FARM_PROFILE_RATE: { params: { value: "number" }, required: ["value"], note: "파밍 배율(배수). JSON은 stage와 value" },
   TRIGGER_EARTHQUAKE: { params: {}, required: [], note: "던전 지진 발생" },
+  GRANT_TREASURE_KEY: { params: {}, required: [], note: "보물상자 열쇠 1개 지급. 런 1회용이며 상자 개방 시 소모" },
   WEIGHTED_REWARD: { params: {}, required: [], note: "가중 추첨. 하위 효과는 EventEffectData의 parentSeq로 연결" },
 };
 

@@ -340,6 +340,13 @@ script DungeonEventLogic extends Logic
 			end
 		elseif op == "NEXT_ELITE_DROP_RATE" then
 			party.eliteDropBonusBp = bpFull + math.floor((operation.value or 0) * bpFull)
+		elseif op == "GRANT_TREASURE_KEY" then
+			-- One key per Run: the chest opens once, so a second grant is a no-op rather than a
+			-- stockpile. The key is spent by TreasureChestDomainLogic when the chest is unlocked.
+			local granted = _TreasureChestDomainLogic:GrantKey(run, party, activity ~= nil
+				and (activity.eventId or "") or "")
+			result.treasureKeyGranted = granted.granted == true
+			result.treasureKeyDuplicate = granted.duplicate == true
 		else
 			return false
 		end

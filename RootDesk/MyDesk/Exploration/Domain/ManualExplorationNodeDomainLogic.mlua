@@ -92,11 +92,21 @@ script ManualExplorationNodeDomainLogic extends Logic
 				.. tostring(functionStatus.remainingTicks) .. " reason=" .. tostring(functionStatus.statusCode))
 			return functionStatus.statusCode
 		end
+		return self:SupportDispatchNodeHandler(run, party, node, encounter, nodeState)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportDispatchNodeHandler(table run, table party, table node, table encounter, table nodeState)
+		-- Routes one validated node to exactly one handler kind. Combat is the documented default so
+		-- BOSS/REST/PORT/BOSS_GATE keep their existing behaviour.
 		if encounter.handlerKind == "FARMING" then
 			return self:SupportHandleFarmingNode(run, party, node, nodeState)
 		end
 		if encounter.handlerKind == "EVENT" then
 			return self:SupportHandleEventNode(run, party, node, nodeState)
+		end
+		if encounter.handlerKind == "TREASURE" then
+			return self:SupportHandleTreasureNode(run, party, node)
 		end
 		return self:SupportHandleCombatNode(run, party, node, encounter, nodeState)
 	end
@@ -164,41 +174,23 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if encounterId == "" then return status end
 		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, encounterId)
 		if encounter == nil then return status end
-		local kind = ""
-		local scope = "NONE"
-		if encounter.handlerKind == "MONSTER" then
-			kind = "MONSTER"
-			scope = "GLOBAL"
-		elseif encounter.handlerKind == "FARMING" then
-			kind = "FARMING"
-			scope = "GLOBAL"
-		elseif encounter.handlerKind == "EVENT" then
-			kind = "EVENT"
-			scope = "PARTY"
-		else
+		local classified = _ManualExplorationNodeStatusSupportLogic:ClassifyNodeFunctionKind(
+			encounter.handlerKind or "")
+		if classified.kind == "NONE" then
 			-- BOSS / REST / PORT / BOSS_GATE and anything else are not gated by node cooldowns.
 			return status
 		end
+		local kind = classified.kind
 		status.applicable = true
 		status.kind = kind
-		status.scope = scope
+		status.scope = classified.scope
 		-- Pure read view: never create/mutate node state from a query (it is called from AUTO
 		-- scoring and the client DTO projection). Missing state behaves as a fresh node.
 		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
-		if kind == "FARMING" then
-			if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and state.consumed == true then
-				status.statusCode = "NODE_CONSUMED"
-				status.available = false
-				status.permanentlyUnavailable = true
-				return status
-			end
-			if (run.resourceStages[nodeId] or 0)
-				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE") then
-				status.statusCode = "RESOURCE_DEPLETED"
-				status.available = false
-				status.permanentlyUnavailable = true
-				return status
-			end
+		if kind == "FARMING" or kind == "TREASURE_CHEST" then
+			local exhausted = _ManualExplorationNodeStatusSupportLogic:ResolveExhaustionStatus(
+				run, party, node, nodeId, kind, state, status)
+			if exhausted ~= nil then return exhausted end
 		end
 		if kind == "EVENT" then
 			if state.consumed == true then
@@ -239,6 +231,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		return status
 	end
 
+
 	@ExecSpace("ServerOnly")
 	method integer GetNodeFunctionCooldownTicks(string kind)
 		-- Returns the node-function cooldown in dungeon-global elapsed ticks, per function kind.
@@ -252,6 +245,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if kind == "FARMING" then
 			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_NODE_COOLDOWN_TICKS"))
 		end
+		-- TREASURE_CHEST is consumed on the first successful open, so it never re-enters a cooldown
+		-- window; it falls through to the default only for an aborted claim release.
 		return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_COOLDOWN_TICKS"))
 	end
 
@@ -405,6 +400,35 @@ script ManualExplorationNodeDomainLogic extends Logic
 			.. " pool=" .. tostring(party.pendingActivity.poolKind)
 			.. " goodRateBp=" .. tostring(party.pendingActivity.goodEventWeightRateBp))
 		return "EVENT_PRESENTATION"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportHandleTreasureNode(table run, table party, table node)
+		-- The chest is a one-shot Run node gated by the event-granted key. Without a key the arrival
+		-- is informative only: the node stays available so the party can return once a key drops.
+		-- Node state is read through GetNodeFunctionStatus rather than the caller's nodeState copy,
+		-- so the consumed and key gates stay in exactly one place.
+		local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
+		if not status.available then
+			-- NODE_CONSUMED and TREASURE_KEY_REQUIRED both come back through the shared status gate.
+			log("DE-TREASURE CHEST_BLOCKED party=" .. tostring(party.partyId)
+				.. " node=" .. tostring(node.nodeId) .. " reason=" .. tostring(status.statusCode))
+			return status.statusCode
+		end
+		party.pendingActivity = _TreasureChestDomainLogic:CreateUnlockActivity(run, party, node)
+		if party.pendingActivity == nil then
+			party.pendingActivity = { kind = "NONE" }
+			return "TREASURE_CHEST_UNAVAILABLE"
+		end
+		local claimed = self:SupportClaimGlobalNodeFunction(run, party, node, "TREASURE_CHEST",
+			party.pendingActivity.claimToken or party.pendingActivity.activityToken)
+		if not claimed.ok then
+			party.pendingActivity = { kind = "NONE" }
+			return claimed.code
+		end
+		log("DE-TREASURE CHEST_UNLOCK_STARTED party=" .. tostring(party.partyId)
+			.. " node=" .. tostring(node.nodeId))
+		return "MINIGAME"
 	end
 
 	@ExecSpace("ServerOnly")

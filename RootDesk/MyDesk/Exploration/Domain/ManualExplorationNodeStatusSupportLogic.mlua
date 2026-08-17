@@ -1,0 +1,67 @@
+@Logic
+script ManualExplorationNodeStatusSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ClassifyNodeFunctionKind(string handlerKind)
+		-- Maps one encounter handler to its node-function kind and claim scope. GLOBAL means one
+		-- first-come claim shared by every squad; PARTY means a per-party cooldown. TREASURE is
+		-- GLOBAL because a Run has exactly one chest.
+		if handlerKind == "MONSTER" then
+			return { kind = "MONSTER", scope = "GLOBAL" }
+		end
+		if handlerKind == "FARMING" then
+			return { kind = "FARMING", scope = "GLOBAL" }
+		end
+		if handlerKind == "EVENT" then
+			return { kind = "EVENT", scope = "PARTY" }
+		end
+		if handlerKind == "TREASURE" then
+			return { kind = "TREASURE_CHEST", scope = "GLOBAL" }
+		end
+		return { kind = "NONE", scope = "NONE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveExhaustionStatus(table run, table party, table node, string nodeId, string kind,
+			table state, table status)
+		-- Returns a terminal status for a one-shot or depleted resource node, or nil to continue into
+		-- the shared GLOBAL claim/cooldown path. Pure read: never mutates run or party state.
+		if kind == "TREASURE_CHEST" then
+			return self:ResolveTreasureChestStatus(party, state, status)
+		end
+		if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and state.consumed == true then
+			status.statusCode = "NODE_CONSUMED"
+			status.available = false
+			status.permanentlyUnavailable = true
+			return status
+		end
+		if (run.resourceStages[nodeId] or 0)
+			>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE") then
+			status.statusCode = "RESOURCE_DEPLETED"
+			status.available = false
+			status.permanentlyUnavailable = true
+			return status
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveTreasureChestStatus(table party, table state, table status)
+		-- A spent chest is permanently gone; a chest without a key is only temporarily blocked, and
+		-- the hunter tree relies on that distinction to keep it as a live objective.
+		if state.consumed == true then
+			status.statusCode = "NODE_CONSUMED"
+			status.available = false
+			status.permanentlyUnavailable = true
+			return status
+		end
+		if not _TreasureChestDomainLogic:HasKey(party) then
+			status.statusCode = "TREASURE_KEY_REQUIRED"
+			status.available = false
+			status.keyRequired = true
+			return status
+		end
+		return nil
+	end
+
+end

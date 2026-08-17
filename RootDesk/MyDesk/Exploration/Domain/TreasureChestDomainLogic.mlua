@@ -1,0 +1,204 @@
+@Logic
+script TreasureChestDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table EnsureKeyState(table party)
+		-- Allocates the per-party treasure key ledger. One key per Run: the chest opens once, so
+		-- holding a second key would be dead state rather than a stockpile.
+		if party.treasureKey == nil or party.treasureKey.schemaVersion ~= 1 then
+			party.treasureKey = { schemaVersion = 1, held = false, spent = false,
+				grantedTurn = 0, grantedEventId = "", spentNodeId = "" }
+		end
+		return party.treasureKey
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasKey(table party)
+		-- Pure read used by the node handler, the client DTO, and the TREASURE_HUNTER tree.
+		local state = party ~= nil and party.treasureKey or nil
+		return state ~= nil and state.held == true and state.spent ~= true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantKey(table run, table party, string eventId)
+		-- Grants the run-scoped chest key from an event effect. A repeat grant is reported as a
+		-- duplicate so the event still resolves successfully without stacking keys.
+		local state = self:EnsureKeyState(party)
+		if state.held == true or state.spent == true then
+			log("DE-TREASURE KEY_GRANT_DUPLICATE party=" .. tostring(party.partyId)
+				.. " event=" .. tostring(eventId) .. " spent=" .. tostring(state.spent == true))
+			return { ok = true, code = "OK", granted = false, duplicate = true }
+		end
+		state.held = true
+		state.spent = false
+		state.grantedTurn = run ~= nil and (run.turn or 0) or 0
+		state.grantedEventId = eventId or ""
+		log("DE-TREASURE KEY_GRANTED party=" .. tostring(party.partyId)
+			.. " event=" .. tostring(eventId) .. " turn=" .. tostring(state.grantedTurn))
+		return { ok = true, code = "OK", granted = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SpendKey(table party, string nodeId)
+		-- Consumes the key at the moment the chest is unlocked. Refuses to spend twice so a
+		-- replayed MINIGAME_COMPLETE cannot open a second chest.
+		local state = self:EnsureKeyState(party)
+		if state.held ~= true or state.spent == true then
+			return { ok = false, code = "TREASURE_KEY_REQUIRED" }
+		end
+		state.held = false
+		state.spent = true
+		state.spentNodeId = nodeId or ""
+		log("DE-TREASURE KEY_SPENT party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TransferKey(table run, table from, table to)
+		-- Moves the run-scoped key between squads when a rival battle is lost. The key is a single
+		-- session token, so it moves whole: the loser is left with no key and no `spent` mark, which
+		-- keeps it eligible to win another key later in the same Run.
+		local source = self:EnsureKeyState(from)
+		if source.held ~= true or source.spent == true then
+			return { ok = false, code = "TREASURE_KEY_REQUIRED" }
+		end
+		local target = self:EnsureKeyState(to)
+		if target.held == true or target.spent == true then
+			-- Never destroy the key by moving it onto a squad that cannot use a second one.
+			return { ok = false, code = "TREASURE_KEY_ALREADY_HELD" }
+		end
+		source.held = false
+		source.spent = false
+		target.held = true
+		target.spent = false
+		target.grantedTurn = run ~= nil and (run.turn or 0) or 0
+		target.grantedEventId = source.grantedEventId or ""
+		log("DE-TREASURE KEY_PLUNDERED from=" .. tostring(from.partyId)
+			.. " to=" .. tostring(to.partyId) .. " turn=" .. tostring(target.grantedTurn))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsChestOpened(table run, string nodeId)
+		-- The chest is a one-shot node for the whole Run: the first party to open it consumes it.
+		-- Read-only on run.nodeStates so this domain never owns the node-function lifecycle (claim,
+		-- release and consume stay with the node/activity layer that already owns them).
+		local state = run ~= nil and run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
+		return state ~= nil and state.consumed == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkChestConsumed(table run, string nodeId)
+		-- Marks the shared chest as spent for the whole Run. The caller owns claim release and gauge
+		-- pacing; this only records the one-shot fact on the existing node state.
+		if run == nil or run.nodeStates == nil or nodeId == nil or nodeId == "" then
+			return
+		end
+		if run.nodeStates[nodeId] == nil then
+			run.nodeStates[nodeId] = { uses = 0, consumed = false }
+		end
+		local state = run.nodeStates[nodeId]
+		state.uses = (state.uses or 0) + 1
+		state.consumed = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateUnlockActivity(table run, table party, table node)
+		-- Creates the lockpick presentation for a chest the party already holds the key for. The
+		-- key is not spent here: it is consumed only when the minigame submission resolves, so an
+		-- aborted run never burns the key.
+		local requiredStat = _DungeonExplorationRulesLogic:GetExplorationRequiredStat(
+			run.dungeonGrade or "LOWER", "NORMAL", run.dungeonTheme or "FOREST")
+		local senseValue = _DungeonExplorationRulesLogic:GetMiniGameSenseValue(party.snapshots or {})
+		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		if percentFull < 1 or bpFull < 1 then
+			return nil
+		end
+		return { kind = "TREASURE_CHEST",
+			activityToken = _UtilLogic:NewGuid(),
+			claimToken = _UtilLogic:NewGuid(),
+			nodeId = node.nodeId,
+			phase = "UNLOCK",
+			miniGameKind = "LOCKPICK",
+			siteKind = "TREASURE_CHEST",
+			requiredStat = requiredStat,
+			senseValue = senseValue,
+			-- LOCKPICK is authored as a PARTY_SENSE game, so the generic sense modifier is not
+			-- applied on top of it (same rule the sealed-chest farming path uses).
+			senseModifierBp = 0,
+			displayUnits = { basisPointsPerPercent = math.floor(bpFull / percentFull),
+				minigameScoreMax = _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX") } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveUnlock(table run, table party, table activity, integer verifiedScore)
+		-- Spends the key, consumes the chest for the whole Run, and applies the graded payout scaled
+		-- by the verified lockpick score. Every failure path leaves the key and the chest untouched.
+		if self:IsChestOpened(run, activity.nodeId) then
+			return { ok = false, code = "NODE_CONSUMED" }
+		end
+		local grade = _ExplorationRuleCatalogLogic:NormalizeGrade(run.dungeonGrade or "LOWER")
+		local reward = _TreasureChestRewardCatalogLogic:GetReward(grade)
+		if reward == nil then
+			return { ok = false, code = "TREASURE_CHEST_REWARD_GRADE_MISSING" }
+		end
+		local spent = self:SpendKey(party, activity.nodeId)
+		if spent.ok ~= true then
+			return spent
+		end
+		local payout = self:SupportApplyPayout(run, party, activity, reward, verifiedScore)
+		self:MarkChestConsumed(run, activity.nodeId)
+		log("DE-TREASURE CHEST_OPENED party=" .. tostring(party.partyId)
+			.. " node=" .. tostring(activity.nodeId) .. " grade=" .. tostring(grade)
+			.. " score=" .. tostring(verifiedScore) .. " resourceScore=" .. tostring(payout.resourceScore)
+			.. " units=" .. tostring(payout.itemUnits) .. " rare=" .. tostring(payout.rareUnits))
+		return { ok = true, code = "OK", grade = grade, resourceScore = payout.resourceScore,
+			itemUnits = payout.itemUnits, rareUnits = payout.rareUnits,
+			supplyReward = payout.supplyReward, skillStoneAwarded = payout.skillStoneAwarded,
+			equipmentRolls = payout.equipmentRolls }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportApplyPayout(table run, table party, table activity, table reward, integer verifiedScore)
+		-- Applies the graded chest bundle. The score scales only the bonus band, so a poor lockpick
+		-- still pays the authored base: the key, not the reflexes, is the gate.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local scoreMax = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX"))
+		local clampedScore = math.max(0, math.min(scoreMax, verifiedScore or 0))
+		local bonusBp = math.floor(reward.scoreBonusMaxBp * clampedScore / scoreMax)
+		local resourceScore = math.floor(reward.baseResourceScore * (bpFull + bonusBp) / bpFull)
+		party.resourceScore = (party.resourceScore or 0) + resourceScore
+		party.supply = math.max(0, math.min(party.maxSupply
+			or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
+			(party.supply or 0) + reward.supplyReward))
+		local primaryUnits = math.floor(reward.resourcePrimaryUnits * (bpFull + bonusBp) / bpFull)
+		local secondaryUnits = math.floor(reward.resourceSecondaryUnits * (bpFull + bonusBp) / bpFull)
+		local bundle = { schemaVersion = 2 }
+		bundle[reward.resourceIdPrimary] = primaryUnits
+		bundle[reward.resourceIdSecondary] = (bundle[reward.resourceIdSecondary] or 0) + secondaryUnits
+		bundle.rare_resource = (bundle.rare_resource or 0) + reward.rareResourceCount
+		_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, bundle)
+		party.rareResourceCount = (party.rareResourceCount or 0) + reward.rareResourceCount
+		local skillStoneRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+			"TREASURE_SKILL_STONE:" .. tostring(activity.nodeId) .. ":" .. tostring(party.partyId)) % bpFull
+		local skillStoneAwarded = skillStoneRoll < reward.skillStoneChanceBp
+		if skillStoneAwarded then
+			party.pendingSkillStoneRewards = (party.pendingSkillStoneRewards or 0) + 1
+		end
+		if reward.equipmentRollCount > 0 then
+			party.pendingEquipmentRewardRolls = (party.pendingEquipmentRewardRolls or 0) + reward.equipmentRollCount
+		end
+		party.treasureChestClears = (party.treasureChestClears or 0) + 1
+		party.lastTreasureChestReward = { nodeId = activity.nodeId, grade = reward.grade,
+			miniGameScore = clampedScore, bonusBp = bonusBp, resourceScore = resourceScore,
+			primaryUnits = primaryUnits, secondaryUnits = secondaryUnits,
+			rareUnits = reward.rareResourceCount, supplyReward = reward.supplyReward,
+			skillStoneAwarded = skillStoneAwarded, skillStoneRoll = skillStoneRoll,
+			equipmentRolls = reward.equipmentRollCount }
+		return { resourceScore = resourceScore, itemUnits = primaryUnits + secondaryUnits,
+			rareUnits = reward.rareResourceCount, supplyReward = reward.supplyReward,
+			skillStoneAwarded = skillStoneAwarded, equipmentRolls = reward.equipmentRollCount }
+	end
+
+end

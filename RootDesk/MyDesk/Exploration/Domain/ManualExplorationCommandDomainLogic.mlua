@@ -39,11 +39,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" and command ~= "ENCOUNTER_CHOICE" then
 			return { ok = false, failure = self:Failure("ENCOUNTER_CHOICE_REQUIRED", run) }
 		end
-		if party.pendingActivity ~= nil and party.pendingActivity.kind == "FARMING" and command ~= "MINIGAME_COMPLETE" then
-			return { ok = false, failure = self:Failure("MINIGAME_REQUIRED", run) }
-		end
-		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" and command ~= "EVENT_CHOICE" then
-			return { ok = false, failure = self:Failure("EVENT_CHOICE_REQUIRED", run) }
+		local activityGate = self:ResolvePendingActivityGateCode(party.pendingActivity, command)
+		if activityGate ~= "" then
+			return { ok = false, failure = self:Failure(activityGate, run) }
 		end
 		if command == "REST"
 			and (currentNode == nil
@@ -136,6 +134,21 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		return { ok = true, party = party, currentNode = currentNode, bossNodeId = bossNodeId,
 			percentCap = percentCap, gaugeReady = gaugeReady }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolvePendingActivityGateCode(table pendingActivity, string command)
+		-- A pending activity owns the command channel until its own completion command arrives.
+		-- TREASURE_CHEST unlocks share the FARMING one-shot minigame envelope, so both require
+		-- MINIGAME_COMPLETE. Returns "" when no activity blocks this command.
+		local kind = pendingActivity ~= nil and (pendingActivity.kind or "") or ""
+		if kind == "FARMING" or kind == "TREASURE_CHEST" then
+			return command == "MINIGAME_COMPLETE" and "" or "MINIGAME_REQUIRED"
+		end
+		if kind == "EVENT" then
+			return command == "EVENT_CHOICE" and "" or "EVENT_CHOICE_REQUIRED"
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")

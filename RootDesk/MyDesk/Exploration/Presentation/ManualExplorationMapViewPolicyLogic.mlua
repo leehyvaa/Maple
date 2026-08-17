@@ -156,6 +156,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				ELITE = _PresentationCopyCatalogLogic:Text("ui.manual.079"),
 			BOSS_GATE = _PresentationCopyCatalogLogic:Text("ui.manual.080"),
 				BOSS = _PresentationCopyCatalogLogic:Text("ui.manual.081"),
+				TREASURE = _PresentationCopyCatalogLogic:Text("ui.manual.treasure_chest_node"),
 				UNKNOWN = _PresentationCopyCatalogLogic:Text("ui.manual.082") }
 		return labels[nodeType] or _PresentationCopyCatalogLogic:Text("ui.manual.082")
 	end
@@ -517,6 +518,31 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table ResolveTreasureChestCommand(table playerParty)
+		-- Only offers the unlock when the server says the chest is actually usable; a locked or
+		-- already-opened chest must not spend an action on a USE_NODE the server will reject.
+		local chestStatus = playerParty ~= nil and playerParty.currentNodeFunction or nil
+		if chestStatus ~= nil and chestStatus.available == true then
+			return { command = "USE_NODE", argument = "" }
+		end
+		return { enabled = false, command = "WAIT", argument = "" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildTreasureChestActionLabel(table playerParty)
+		-- Chest button copy driven purely by the server-projected node-function status: the key gate and
+		-- the one-shot consume flag are both authoritative, so the client never re-decides them.
+		local functionStatus = playerParty ~= nil and playerParty.currentNodeFunction or nil
+		if functionStatus ~= nil and functionStatus.permanentlyUnavailable == true then
+			return _PresentationCopyCatalogLogic:Text("ui.manual.treasure_chest_opened")
+		end
+		if functionStatus ~= nil and functionStatus.keyRequired == true then
+			return _PresentationCopyCatalogLogic:Text("ui.manual.treasure_chest_locked")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.manual.treasure_chest_open")
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildNodeFunctionChoice(table playerParty)
 		-- Builds the yes/no node-function choice popup DTO from the server-projected party state.
 		local dto = { visible = false, titleVisible = false, title = "", body = "", kind = "" }
@@ -586,6 +612,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		elseif nodeType == "EVENT" and not self:IsCurrentNodeConsumed(manual) then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.095")
+		elseif nodeType == "TREASURE" then
+			first = self:BuildTreasureChestActionLabel(party)
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
 		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then
 			first = manual.environment.centralGateOpen == true
 				and _PresentationCopyCatalogLogic:Text("ui.manual.096")
@@ -650,6 +679,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			end
 			if nodeType == "EVENT" then
 				return { command = "USE_NODE", argument = "" }
+			end
+			if nodeType == "TREASURE" then
+				return self:ResolveTreasureChestCommand(party)
 			end
 			if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
 				return { command = manual.environment.centralGateOpen == true and "USE_CENTRAL_GATE" or "USE_NODE", argument = "" }

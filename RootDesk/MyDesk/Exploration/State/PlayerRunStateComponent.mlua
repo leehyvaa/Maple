@@ -313,6 +313,11 @@ script PlayerRunStateComponent extends Component
 				totalItems += quantity
 			end
 		end
+		-- Run-scoped session state, not a recovered resource: a presentation row only, so it never
+		-- reaches settlement (it must not leave the dungeon) yet still lists as a carried item.
+		if _TreasureChestDomainLogic:HasKey(party) then
+			table.insert(rows, { resourceId = "treasure_key", quantity = 1, runScoped = true }); totalItems += 1
+		end
 		local cargo = { schemaVersion = 1, totalItems = totalItems }
 		if #rows > 0 then
 			cargo.rows = rows
@@ -382,8 +387,13 @@ script PlayerRunStateComponent extends Component
 				remainingTicks = nodeFunction.remainingTicks or 0,
 				readyTick = nodeFunction.readyTick or 0,
 				readyTurn = nodeFunction.readyTurn or 0,
-				busy = nodeFunction.busy == true, permanentlyUnavailable = nodeFunction.permanentlyUnavailable == true
+				busy = nodeFunction.busy == true, permanentlyUnavailable = nodeFunction.permanentlyUnavailable == true,
+				-- Treasure chest only: the node is blocked solely because this squad holds no key yet.
+				keyRequired = nodeFunction.keyRequired == true
 			} or nil,
+			-- Own-party cargo state, so the chest button can read "key required" without a extra request.
+			treasureKeyHeld = _TreasureChestDomainLogic:HasKey(party),
+			treasureChestClears = party.treasureChestClears or 0,
 			visited = party.visited or { schemaVersion = 1 },
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel)

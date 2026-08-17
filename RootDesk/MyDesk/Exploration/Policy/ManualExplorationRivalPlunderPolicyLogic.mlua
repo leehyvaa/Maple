@@ -95,7 +95,8 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 		run.rivalPlunderAppliedKeys.schemaVersion = 2
 		run.rivalPlunderAppliedKeys[battleKey] = { schemaVersion = 2, battleKey = battleKey,
 			plan = _AsyncSnapshotLogic:CopyValue(plan), summary = { schemaVersion = 1, applied = true,
-				supplyAmount = plan.supplyAmount or 0, itemUnits = plan.itemUnits or 0 } }
+				supplyAmount = plan.supplyAmount or 0, itemUnits = plan.itemUnits or 0,
+				treasureKey = plan.treasureKey == true } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -108,7 +109,8 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 		end
 		local priorPlan = prior.plan or {}
 		if priorPlan.winnerPartyId ~= plan.winnerPartyId or priorPlan.loserPartyId ~= plan.loserPartyId
-			or priorPlan.supplyAmount ~= plan.supplyAmount or priorPlan.itemUnits ~= plan.itemUnits then
+			or priorPlan.supplyAmount ~= plan.supplyAmount or priorPlan.itemUnits ~= plan.itemUnits
+			or (priorPlan.treasureKey == true) ~= (plan.treasureKey == true) then
 			return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
 		end
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
@@ -159,10 +161,16 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			remaining[resourceId] -= 1
 			resources[resourceId] += 1
 		end
+		-- The run-scoped treasure key transfers whole: it is a single session token, so there is nothing
+		-- to draw or split. The winner only takes it when it does not already hold one, otherwise the key
+		-- would be destroyed rather than plundered (a Run has one chest, so a second key is dead state).
+		local treasureKey = _TreasureChestDomainLogic:HasKey(loser)
+			and not _TreasureChestDomainLogic:HasKey(winner)
 		return { ok = true, code = "OK", plan = { schemaVersion = 1,
 			algorithm = policy.algorithm, battleKey = battleKey,
 			winnerPartyId = winner.partyId, loserPartyId = loser.partyId,
-			supplyAmount = supplyAmount, itemUnits = itemUnits, resources = resources } }
+			supplyAmount = supplyAmount, itemUnits = itemUnits, resources = resources,
+			treasureKey = treasureKey } }
 	end
 
 end

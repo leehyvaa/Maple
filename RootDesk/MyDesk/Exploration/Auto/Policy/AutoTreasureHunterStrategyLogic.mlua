@@ -1,0 +1,205 @@
+@Logic
+script AutoTreasureHunterStrategyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table EnsureState(table party)
+		-- Allocates the serializable hunter memory. Phase is a diagnostic label: every tick still
+		-- re-derives the objective from legal intel, so a stale phase can never strand the squad.
+		if party.autoStrategyState.treasureHunter == nil
+			or party.autoStrategyState.treasureHunter.schemaVersion ~= 1 then
+			party.autoStrategyState.treasureHunter = { schemaVersion = 1, phase = "SEEK_CHEST",
+				chestNodeId = "", loggedPhase = "", eventCursor = 0, lastEventNodeId = "" }
+		end
+		return party.autoStrategyState.treasureHunter
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LogPhase(table party, table state, string phase)
+		-- Emits one operator line per phase transition, never per tick.
+		state.phase = phase
+		if state.loggedPhase == phase then
+			return
+		end
+		state.loggedPhase = phase
+		log("DE-AUTO TREASURE_HUNTER phase=" .. phase .. " party=" .. tostring(party.partyId)
+			.. " chest=" .. tostring(state.chestNodeId or ""))
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindDiscoveredChestNodeId(table party)
+		-- Only the party's own discovered types may name the chest; hidden topology never leaks in.
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
+			if nodeId ~= "schemaVersion" and nodeType == "TREASURE" then
+				return nodeId
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectKnownEventNodes(table run, table party)
+		-- Discovered EVENT nodes whose per-party cooldown has expired, in stable node order.
+		local result = {}
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
+			if nodeId ~= "schemaVersion" and nodeType == "EVENT" then
+				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, nodeId)
+				if status.applicable == true and status.permanentlyUnavailable ~= true then
+					table.insert(result, nodeId)
+				end
+			end
+		end
+		table.sort(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MoveToward(table run, table party, string targetId, string reason)
+		-- Emits one adjacent MOVE_PARTY hop toward a known target. Kept local instead of calling the
+		-- decision logic back so this tree stays a leaf of the policy layer (no mutual dependency).
+		if targetId == nil or targetId == "" or targetId == party.nodeId then
+			return nil
+		end
+		local path = nil
+		if run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil then
+			path = _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+				party.nodeId, targetId)
+		end
+		if path == nil then
+			_AutoExplorationPathfindingLogic:AddSearchCount(run, "perCandidateFullSearch", 1)
+			path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, targetId)
+		end
+		if path.ok ~= true or path.nextNodeId == nil or path.nextNodeId == "" then
+			return nil
+		end
+		return { status = "RUNNING", command = "MOVE_PARTY", argument = path.nextNodeId,
+			nodeId = path.nextNodeId, targetNodeId = targetId, reason = reason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Tick(table run, table party, table plan)
+		-- Sequence: light up the fog to locate the chest, farm event nodes until a key drops, open the
+		-- chest, then leave. Forced survival and the party-relation overlays already ran upstream, so
+		-- this tree only owns the treasure objective.
+		local state = self:EnsureState(party)
+		local chestNodeId = self:FindDiscoveredChestNodeId(party)
+		state.chestNodeId = chestNodeId
+		local keyHeld = _TreasureChestDomainLogic:HasKey(party)
+		local chestOpened = chestNodeId ~= ""
+			and _TreasureChestDomainLogic:IsChestOpened(run, chestNodeId)
+		if chestOpened or (party.treasureChestClears or 0) > 0 then
+			return self:StepEscape(run, party, state)
+		end
+		if keyHeld and chestNodeId ~= "" then
+			return self:StepOpenChest(run, party, state, chestNodeId)
+		end
+		if keyHeld then
+			-- Key in hand but the chest is still unmapped: keep lighting up the fog, nothing else.
+			self:LogPhase(party, state, "SEEK_CHEST_WITH_KEY")
+			return nil
+		end
+		if chestNodeId == "" then
+			-- Chest not found yet. Frontier exploration is the fallback the caller applies when this
+			-- tree yields, and it is exactly the "reveal the unlit map" behaviour this phase wants.
+			self:LogPhase(party, state, "SEEK_CHEST")
+			return nil
+		end
+		return self:StepSeekKey(run, party, state)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StepOpenChest(table run, table party, table state, string chestNodeId)
+		-- Standing on the chest with a key: open it. Otherwise walk to it.
+		self:LogPhase(party, state, "OPEN_CHEST")
+		if party.nodeId == chestNodeId then
+			local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, chestNodeId)
+			if status.available == true then
+				return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
+					reason = "TREASURE_HUNTER_OPEN_CHEST" }
+			end
+			if status.permanentlyUnavailable == true then
+				return self:StepEscape(run, party, state)
+			end
+			-- Another squad holds the claim: wait it out rather than wandering off the prize.
+			return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
+				reason = "TREASURE_HUNTER_CHEST_BUSY" }
+		end
+		return self:MoveToward(run, party, chestNodeId, "TREASURE_HUNTER_CHEST_MOVE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StepSeekKey(table run, table party, table state)
+		-- Chest located, no key yet: tour discovered EVENT nodes to roll the key event. Event nodes
+		-- carry a per-party cooldown, so the tour naturally rotates instead of farming one node.
+		self:LogPhase(party, state, "SEEK_KEY")
+		local currentStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, party.nodeId)
+		if currentStatus.kind == "EVENT" and currentStatus.available == true then
+			state.lastEventNodeId = party.nodeId
+			return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
+				reason = "TREASURE_HUNTER_KEY_EVENT" }
+		end
+		local candidates = self:CollectKnownEventNodes(run, party)
+		local best = self:SelectNextEventNode(run, party, candidates)
+		if best == "" then
+			-- No usable event node is known: fall through so the caller explores for more of them.
+			return nil
+		end
+		return self:MoveToward(run, party, best, "TREASURE_HUNTER_EVENT_MOVE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SelectNextEventNode(table run, table party, table candidates)
+		-- Nearest ready event node first, then the shortest remaining cooldown, then stable node id.
+		local best = ""
+		local bestRemaining = 0
+		local bestCost = 0
+		for _, nodeId in ipairs(candidates) do
+			if nodeId ~= party.nodeId then
+				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, nodeId)
+				local remaining = status.available == true and 0 or (status.remainingTicks or 0)
+				local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
+					and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+						party.nodeId, nodeId) or nil
+				-- An unreachable node is skipped outright rather than ranked behind a sentinel cost, so
+				-- no magic "impossible distance" constant is needed here.
+				if path ~= nil and path.ok == true then
+					local cost = path.cost or 0
+					if best == "" or remaining < bestRemaining
+						or (remaining == bestRemaining and cost < bestCost)
+						or (remaining == bestRemaining and cost == bestCost and nodeId < best) then
+						best = nodeId
+						bestRemaining = remaining
+						bestCost = cost
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StepEscape(table run, table party, table state)
+		-- Objective complete: leave with the loot. Uses the same validated escape routing as the
+		-- forced-survival gates so the exit choice stays authoritative.
+		self:LogPhase(party, state, "ESCAPE")
+		local exit = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, false)
+		if exit.ok ~= true then
+			return nil
+		end
+		if exit.nodeId == party.nodeId then
+			if exit.usable ~= true then
+				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId,
+					reason = "TREASURE_HUNTER_EXIT_WAIT" }
+			end
+			local command = "OPEN_REST_PORTS"
+			if exit.exitKind == "CENTRAL_GATE" then
+				command = "USE_CENTRAL_GATE"
+			elseif exit.exitKind == "EMERGENCY_ESCAPE" then
+				command = "EMERGENCY_ESCAPE"
+			end
+			return { status = "SUCCESS", command = command, argument = "", nodeId = "",
+				reason = "TREASURE_HUNTER_EXIT" }
+		end
+		return self:MoveToward(run, party, exit.nodeId, "TREASURE_HUNTER_EXIT_MOVE")
+	end
+
+end

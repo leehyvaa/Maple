@@ -109,7 +109,10 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildGatheringSite(table activity)
 		-- Builds gathering site from validated input without changing authority.
-		local isChest = activity ~= nil and activity.siteKind == "SEALED_CHEST"
+		-- SEALED_CHEST is the farming-site variant; TREASURE_CHEST is the key-gated one-shot chest.
+		-- Both present the same chest visuals and lockpick copy.
+		local isChest = activity ~= nil
+			and (activity.siteKind == "SEALED_CHEST" or activity.siteKind == "TREASURE_CHEST")
 		return { isChest = isChest,
 			title = isChest
 				and _PresentationCopyCatalogLogic:Text("ui.manual.110")
@@ -203,7 +206,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	method table BuildGatheringPositions(table activity, number progress)
 		-- Builds gathering positions from validated input without changing authority.
 		local starts = _ManualExplorationPresentationCatalogLogic:GetLayout("GATHER_START")
-		local targetLayout = activity ~= nil and activity.siteKind == "SEALED_CHEST"
+		local targetLayout = activity ~= nil
+			and (activity.siteKind == "SEALED_CHEST" or activity.siteKind == "TREASURE_CHEST")
 			and "GATHER_CHEST_TARGET" or "GATHER_ORE_TARGET"
 		local targets = _ManualExplorationPresentationCatalogLogic:GetLayout(targetLayout)
 		local result = {}

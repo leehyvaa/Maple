@@ -501,8 +501,11 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			if node == nil then return { ok = false, code = "NODE_LAYOUT_NODE_MISSING" } end
 			nodeLayout[nodeId] = _AsyncSnapshotLogic:CopyValue(node)
 			roleCounts[node.nodeType] = (roleCounts[node.nodeType] or 0) + 1
+			-- TREASURE joins the movable role pool so the single authored chest lands on a different
+			-- random node every run, exactly like the MONSTER/FARMING/EVENT roles already do.
 			local movable = (node.nodeType == "MONSTER" or node.nodeType == "ELITE"
-				or node.nodeType == "FARMING" or node.nodeType == "EVENT" or node.nodeType == "PORT")
+				or node.nodeType == "FARMING" or node.nodeType == "EVENT" or node.nodeType == "PORT"
+				or node.nodeType == "TREASURE")
 				and node.hiddenBossAnchor ~= true and nodeId ~= "N59"
 			if movable then
 				table.insert(movableIds, nodeId)

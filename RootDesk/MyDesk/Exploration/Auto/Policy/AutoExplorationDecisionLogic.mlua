@@ -38,6 +38,13 @@ script AutoExplorationDecisionLogic extends Logic
 		if knownType == "REST" or handlerKind == "REST" then
 			return { kind = "REST", stage = stage, consumed = false }
 		end
+		if handlerKind == "TREASURE" or knownType == "TREASURE" then
+			-- stage doubles as the key-state selector for this kind: 1 = key held, so the score matrix
+			-- picks the UNLOCKED variant and the chest outranks every farming target.
+			return { kind = "TREASURE_CHEST",
+				stage = _TreasureChestDomainLogic:HasKey(party) and 1 or 0,
+				consumed = false, keyHeld = _TreasureChestDomainLogic:HasKey(party) }
+		end
 		if handlerKind == "FARMING" or knownType == "RESOURCE" or knownType == "FARMING" or knownType == "TRAP" then
 			return { kind = "FARMING", stage = stage, consumed = false }
 		end
@@ -1114,6 +1121,11 @@ script AutoExplorationDecisionLogic extends Logic
 	method table BtIncidentalFarming(table run, table party, table plan)
 		-- Optional MONSTER/FARMING at the current node, unless it is the main circuit objective.
 		local nodeId = party.nodeId or ""
+		if plan.strategyId == "TREASURE_HUNTER" then
+			-- The hunter's whole point is chest priority: an incidental mine or mob would spend the
+			-- action gauge and closure clock the treasure objective needs.
+			return nil
+		end
 		local knownType = _AutoExplorationPathfindingLogic:GetKnownNodeType(party, nodeId)
 		if knownType ~= "MONSTER" and knownType ~= "ELITE" and knownType ~= "FARMING"
 			and knownType ~= "RESOURCE" then
@@ -1158,6 +1170,9 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		if plan.strategyId == "TREASURE" then
 			return self:BtCircuitStrategy(run, party, plan, "FARMING")
+		end
+		if plan.strategyId == "TREASURE_HUNTER" then
+			return _AutoTreasureHunterStrategyLogic:Tick(run, party, plan)
 		end
 		if plan.strategyId == "BALANCE" then
 			return self:BtBalance(run, party, plan)

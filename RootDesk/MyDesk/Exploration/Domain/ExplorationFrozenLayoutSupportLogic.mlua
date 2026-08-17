@@ -44,7 +44,7 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 		local nodeSet = {}
 		local nodeById = {}
 		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
-			EVENT = true, PORT = true, BOSS = true }
+			EVENT = true, PORT = true, BOSS = true, TREASURE = true }
 		for _, node in ipairs(layout.nodes) do
 			if type(node) ~= "table" or type(node.nodeId) ~= "string" or node.nodeId == ""
 				or nodeSet[node.nodeId] == true or not validTypes[node.nodeType]
@@ -195,9 +195,10 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 		local nodeSet = {}
 		local nodeTypes = {}
 		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
-			EVENT = true, PORT = true, BOSS = true }
+			EVENT = true, PORT = true, BOSS = true, TREASURE = true }
 		local bossCount = 0
 		local hiddenCount = 0
+		local treasureCount = 0
 		for _, nodeId in ipairs(graph.nodeOrder) do
 			if type(nodeId) ~= "string" or nodeId == "" or nodeSet[nodeId] == true then
 				return { ok = false, code = "NODE_LAYOUT_NODE_ORDER_INVALID" }
@@ -215,7 +216,12 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 			nodeSet[nodeId] = true
 			nodeTypes[nodeId] = node.nodeType
 			if node.nodeType == "BOSS" then bossCount += 1 end
+			if node.nodeType == "TREASURE" then treasureCount += 1 end
 			if node.hiddenBossAnchor == true then hiddenCount += 1 end
+		end
+		-- The chest role travels with the session shuffle, so its count must survive intact.
+		if treasureCount ~= 1 then
+			return { ok = false, code = "NODE_LAYOUT_TREASURE_INVALID" }
 		end
 		if type(graph.nodeCount) == "number" and graph.nodeCount ~= #graph.nodeOrder then
 			return { ok = false, code = "NODE_LAYOUT_NODE_COUNT_INVALID" }

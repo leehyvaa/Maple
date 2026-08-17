@@ -254,13 +254,14 @@ script DungeonCatalogLoaderLogic extends Logic
 		local bossCount = 0
 		local farmingCount = 0
 		local eventCount = 0
+		local treasureCount = 0
 		local hiddenBossAnchorCount = 0
 		local presentationNodeRows = {}
 		local presentationNodeKeys = {}
 		local deterministicSalts = {}
 		local validResourceSiteKinds = { NONE = true, ORE = true, SEALED_CHEST = true }
 		local validNodeTypes = { START = true, MONSTER = true, FARMING = true, PORT = true,
-			EVENT = true, ELITE = true, BOSS = true }
+			EVENT = true, ELITE = true, BOSS = true, TREASURE = true }
 		for row = 1, nodesHandle:GetRowCount() do
 			local rowResult = self:SupportIngestNodeDataRow(nodesHandle, row, nodesById, adjacency, startSlots,
 				presentationNodeRows, presentationNodeKeys, deterministicSalts, validNodeTypes, validResourceSiteKinds)
@@ -271,10 +272,16 @@ script DungeonCatalogLoaderLogic extends Logic
 			bossCount += rowResult.bossDelta or 0
 			farmingCount += rowResult.farmingDelta or 0
 			eventCount += rowResult.eventDelta or 0
+			treasureCount += rowResult.treasureDelta or 0
 			hiddenBossAnchorCount += rowResult.hiddenBossDelta or 0
 		end
 		if startCount < 1 or bossCount ~= 1 or farmingCount < 1 or eventCount < 1 or hiddenBossAnchorCount ~= 1 then
 			return _ValidationResultLogic:Fail("DE-DATA NODE_COVERAGE_INVALID", "", 0, "")
+		end
+		-- Exactly one treasure chest per authored graph: every enabled graph shares the same node
+		-- table, so a single authored TREASURE row is what places one chest in every dungeon.
+		if treasureCount ~= 1 then
+			return _ValidationResultLogic:Fail("DE-DATA TREASURE_NODE_COVERAGE_INVALID", "", 0, "")
 		end
 		for slot = 1, startCount do
 			if startSlots[slot] == nil then
@@ -350,6 +357,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		adjacency[id] = {}
 		return { ok = true, startDelta = startDelta, bossDelta = nodeType == "BOSS" and 1 or 0,
 			farmingDelta = nodeType == "FARMING" and 1 or 0, eventDelta = nodeType == "EVENT" and 1 or 0,
+			treasureDelta = nodeType == "TREASURE" and 1 or 0,
 			hiddenBossDelta = hiddenBossAnchor and 1 or 0 }
 	end
 

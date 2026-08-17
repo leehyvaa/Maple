@@ -39,6 +39,8 @@ marker(versions, "NodeFunctionCooldownRuleVersion = \"node-function-cooldown-v3\
 marker(support, "node.hiddenBossAnchor ~= true", "FIXED_HIDDEN_BOSS_ANCHOR");
 marker(support, "nodeId ~= \"N59\"", "FIXED_CENTER_APPROACH");
 marker(support, "node.nodeType == \"MONSTER\" or node.nodeType == \"ELITE\"", "MOVABLE_ROLE_ALLOWLIST");
+// The single authored chest role must travel with the session shuffle so its node differs per run.
+marker(support, "or node.nodeType == \"TREASURE\")", "MOVABLE_TREASURE_ROLE");
 marker(rules, "DUNGEON_RUNTIME_REST_MIN_GRAPH_DISTANCE,3,", "PORT_DISTANCE_RULE");
 marker(manual, "BuildSessionNodeLayout", "MANUAL_SHARED_GENERATOR");
 marker(manual, "BuildEnvironmentDeclarationForLayout", "FROZEN_ENVIRONMENT");
@@ -217,7 +219,7 @@ function buildLayout(graph, identity, seed) {
   const starts = shuffle(graph.startOrder, layoutSeed, "START_ORDER");
   const movable = graph.nodeOrder.filter(id => {
     const role = graph.nodes[id].nodeType;
-    return ["MONSTER", "ELITE", "FARMING", "EVENT", "PORT"].includes(role)
+    return ["MONSTER", "ELITE", "FARMING", "EVENT", "PORT", "TREASURE"].includes(role)
       && graph.nodes[id].hiddenBossAnchor !== true && id !== "N59";
   });
   const portBundles = movable.filter(id => graph.nodes[id].nodeType === "PORT")

@@ -130,16 +130,16 @@ const expectedCounts = {
   DungeonMonsterPoolData: 110,
   DungeonHiddenBossPoolData: 20,
   MonsterDropData: 76,
-  EventData: 59,
-  EventChoiceData: 63,
-  EventPoolData: 260,
+  EventData: 60,
+  EventChoiceData: 64,
+  EventPoolData: 280,
   TrapData: 4,
   TrapPoolData: 20,
   DungeonNodeData: 59,
   DungeonEdgeData: 83,
   DungeonGraphData: 3,
   DungeonGraphNodeData: 147,
-  DungeonEncounterData: 9,
+  DungeonEncounterData: 10,
 };
 const data = {};
 for (const [name, count] of Object.entries(expectedCounts)) {
@@ -366,7 +366,7 @@ for (const encounter of encounters) {
   for (const field of ["supplyDelta", "traceDelta"]) strictNumber(encounter[field], `${encounter.encounterId}.${field}`, { integer: true });
   strictBoolean(encounter.requiresChoice, `${encounter.encounterId}.requiresChoice`);
 }
-const handlerByNodeType = { MONSTER: ["MONSTER", "NORMAL"], ELITE: ["MONSTER", "ELITE"], BOSS: ["BOSS", "BOSS"], FARMING: ["FARMING"], EVENT: ["EVENT"], PORT: ["PORT"] };
+const handlerByNodeType = { MONSTER: ["MONSTER", "NORMAL"], ELITE: ["MONSTER", "ELITE"], BOSS: ["BOSS", "BOSS"], FARMING: ["FARMING"], EVENT: ["EVENT"], PORT: ["PORT"], TREASURE: ["TREASURE"] };
 for (const node of nodes) {
   if (node.nodeType === "START") check(node.encounterId === "", `${node.nodeId} START must not have encounter`);
   else {
@@ -402,10 +402,12 @@ const expectedGraphSpecs = new Map([
   ["GRAPH_49_INTERMEDIATE", { nodeCount: 49, partyCount: 6 }],
   ["GRAPH_59_UPPER", { nodeCount: 59, partyCount: 8 }],
 ]);
+// One authored TREASURE row (converted from an ORE farming node) is shared by every graph, so
+// each dungeon gets exactly one treasure chest and FARMING drops by one across the board.
 const expectedRoleCounts = {
-  39: { START: 4, MONSTER: 10, FARMING: 8, EVENT: 7, PORT: 5, ELITE: 4, BOSS: 1 },
-  49: { START: 6, MONSTER: 13, FARMING: 9, EVENT: 8, PORT: 7, ELITE: 5, BOSS: 1 },
-  59: { START: 8, MONSTER: 16, FARMING: 10, EVENT: 9, PORT: 8, ELITE: 7, BOSS: 1 }
+  39: { START: 4, MONSTER: 10, FARMING: 7, EVENT: 7, PORT: 5, ELITE: 4, BOSS: 1, TREASURE: 1 },
+  49: { START: 6, MONSTER: 13, FARMING: 8, EVENT: 8, PORT: 7, ELITE: 5, BOSS: 1, TREASURE: 1 },
+  59: { START: 8, MONSTER: 16, FARMING: 9, EVENT: 9, PORT: 8, ELITE: 7, BOSS: 1, TREASURE: 1 }
 };
 
 const graphIds = unique(graphRows, "graphId", "graph");
@@ -506,6 +508,40 @@ for (const [graphId, variant] of Object.entries(variants)) {
     while (queue.length) for (const next of resilientAdjacency[queue.shift()] || []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
     check(seen.has("N21"), `${graphId} ${start} cannot reach N21 after earthquake tail closures`);
   }
+}
+
+// Treasure chest payout contract. TreasureChestRewardCatalogLogic duplicates the schema-v2
+// recovered-resource vocabulary locally, because a CATALOG must not call a DOMAIN class. Pin the
+// two lists together so they can never drift apart silently.
+{
+  const readMlua = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
+  const summary = readMlua("RootDesk/MyDesk/Exploration/Domain/ManualRewardSummaryDomainLogic.mlua");
+  const chest = readMlua("RootDesk/MyDesk/Exploration/Catalog/TreasureChestRewardCatalogLogic.mlua");
+  const domainIds = [...summary.matchAll(/"([a-z_]+(?:_stone|_ore|_resource))"/g)].map((m) => m[1]);
+  const catalogIds = [...chest.matchAll(/([a-z_]+(?:_stone|_ore|_resource))\s*=\s*true/g)].map((m) => m[1]);
+  const domainSet = new Set(domainIds);
+  check(catalogIds.length > 0, "treasure chest catalog declares no resource vocabulary");
+  for (const id of catalogIds) {
+    check(domainSet.has(id), `treasure chest resource ${id} is not in the schema-v2 vocabulary`);
+  }
+  const rewards = readCsv("TreasureChestRewardData");
+  check(rewards.length === 4, `TreasureChestRewardData expected 4 graded rows, got ${rewards.length}`);
+  const catalogSet = new Set(catalogIds);
+  const grades = new Set();
+  for (const row of rewards) {
+    check(["LOWER", "MIDDLE", "UPPER", "HIGHEST"].includes(row.grade), `chest reward invalid grade ${row.grade}`);
+    check(!grades.has(row.grade), `chest reward duplicate grade ${row.grade}`);
+    grades.add(row.grade);
+    strictNumber(row.gradeOrder, `${row.grade}.gradeOrder`, { integer: true, min: 1, max: 4 });
+    strictNumber(row.baseResourceScore, `${row.grade}.baseResourceScore`, { integer: true, min: 1 });
+    strictNumber(row.scoreBonusMaxBp, `${row.grade}.scoreBonusMaxBp`, { integer: true, min: 0, max: 10000 });
+    strictNumber(row.skillStoneChanceBp, `${row.grade}.skillStoneChanceBp`, { integer: true, min: 0, max: 10000 });
+    strictBoolean(row.enabled, `${row.grade}.enabled`);
+    for (const column of ["resourceIdPrimary", "resourceIdSecondary"]) {
+      check(catalogSet.has(row[column]), `${row.grade}.${column} names a non-allowed resource ${row[column]}`);
+    }
+  }
+  check(grades.size === 4, "TreasureChestRewardData must cover all four canonical grades");
 }
 
 const output = {

@@ -45,7 +45,7 @@ script ManualExplorationActivitySupportLogic extends Logic
 		if progress >= 1 then
 			if activity.phase == "TRAP" then
 				completeText = _PresentationCopyCatalogLogic:Text("ui.manual.107")
-			elseif activity.siteKind == "SEALED_CHEST" then
+			elseif activity.siteKind == "SEALED_CHEST" or activity.siteKind == "TREASURE_CHEST" then
 				completeText = _PresentationCopyCatalogLogic:Text("ui.manual.108")
 			else
 				completeText = _PresentationCopyCatalogLogic:Text("ui.manual.109")
@@ -141,6 +141,46 @@ script ManualExplorationActivitySupportLogic extends Logic
 			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.141")
 		end
 		return dto
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRivalPlunderTransfer(table winner, table loser, table plan)
+		-- Pure validation for a rival cargo transfer: proves every resource row and the run-scoped key
+		-- are legal BEFORE the caller mutates either party, so a bad plan can never half-apply.
+		local orderedIds = _ManualRewardSummaryDomainLogic:GetOrderedResourceIds()
+		local allowedResourceKeys = { schemaVersion = true }
+		for _, resourceId in ipairs(orderedIds) do allowedResourceKeys[resourceId] = true end
+		for resourceId, _ in pairs(plan.resources) do
+			if allowedResourceKeys[resourceId] ~= true then
+				return { ok = false, code = "RIVAL_PLUNDER_RESOURCE_INVALID" }
+			end
+		end
+		local transferTotal = 0
+		for _, resourceId in ipairs(orderedIds) do
+			local quantity = plan.resources[resourceId]
+			local winnerQuantity = winner.recoveredResources[resourceId]
+			local loserQuantity = loser.recoveredResources[resourceId]
+			if type(winnerQuantity) ~= "number" or winnerQuantity < 0
+				or winnerQuantity ~= math.floor(winnerQuantity)
+				or type(loserQuantity) ~= "number" or loserQuantity < 0
+				or loserQuantity ~= math.floor(loserQuantity)
+				or type(quantity) ~= "number" or quantity < 0 or quantity ~= math.floor(quantity)
+				or quantity > loserQuantity then
+				return { ok = false, code = "RIVAL_PLUNDER_RESOURCE_INVALID" }
+			end
+			transferTotal += quantity
+		end
+		if transferTotal ~= plan.itemUnits then
+			return { ok = false, code = "RIVAL_PLUNDER_TOTAL_INVALID" }
+		end
+		-- The key is a single session token: the loser must still hold it and the winner must be
+		-- empty-handed, otherwise moving it would destroy it instead of transferring it.
+		local treasureKey = plan.treasureKey == true
+		if treasureKey and (not _TreasureChestDomainLogic:HasKey(loser)
+			or _TreasureChestDomainLogic:HasKey(winner)) then
+			return { ok = false, code = "RIVAL_PLUNDER_TREASURE_KEY_INVALID" }
+		end
+		return { ok = true, code = "OK", orderedIds = orderedIds, treasureKey = treasureKey }
 	end
 
 end

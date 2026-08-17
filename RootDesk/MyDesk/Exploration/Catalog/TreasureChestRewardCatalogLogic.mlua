@@ -1,0 +1,121 @@
+@Logic
+script TreasureChestRewardCatalogLogic extends Logic
+
+	property table RewardsByGrade = nil
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Loads the graded chest payout table once. Callers must treat false as a hard data fault:
+		-- a chest must never silently pay a default bundle.
+		if self.IsReady == true then
+			return true
+		end
+		local data = _GameDataRepositoryLogic:GetTable("TreasureChestRewardData")
+		if data == nil or data:GetRowCount() < 1 then
+			return self:FailLoad("TREASURE_CHEST_REWARD_DATASET_MISSING")
+		end
+		local rewards = {}
+		local seenOrders = {}
+		for row = 1, data:GetRowCount() do
+			local parsed = self:ReadRewardRow(data, row)
+			if parsed.ok ~= true then
+				return self:FailLoad(parsed.code)
+			end
+			if parsed.reward ~= nil then
+				if rewards[parsed.reward.grade] ~= nil or seenOrders[parsed.reward.gradeOrder] == true then
+					return self:FailLoad("TREASURE_CHEST_REWARD_ROW_DUPLICATE")
+				end
+				rewards[parsed.reward.grade] = parsed.reward
+				seenOrders[parsed.reward.gradeOrder] = true
+			end
+		end
+		for _, grade in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
+			if rewards[grade] == nil then
+				return self:FailLoad("TREASURE_CHEST_REWARD_GRADE_MISSING:" .. grade)
+			end
+		end
+		self.RewardsByGrade = rewards
+		self.IsReady = true
+		self.LastErrorCode = ""
+		log("DE-DATA TREASURE_CHEST_REWARD_OK grades=4 source=UserDataSet")
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Clears partial state so a malformed payout table can never be observed by a chest opening.
+		self.RewardsByGrade = nil
+		self.IsReady = false
+		self.LastErrorCode = code or "TREASURE_CHEST_REWARD_INVALID"
+		log_error("DE-DATA TREASURE_CHEST_REWARD_INVALID code=" .. tostring(self.LastErrorCode))
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadRewardRow(any data, integer row)
+		-- Validates one graded payout row; a disabled row is skipped rather than defaulted.
+		local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(data, row, "enabled")
+		if enabled == nil then
+			return { ok = false, code = "TREASURE_CHEST_REWARD_ENABLED_INVALID" }
+		end
+		if not enabled then
+			return { ok = true, reward = nil }
+		end
+		local maxUnits = _ExplorationRuleCatalogLogic:GetInteger("TREASURE_CHEST_MAX_AUTHORED_UNITS")
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local reward = { grade = _DungeonContentRepositoryLogic:ReadRequiredString(data, row, "grade"),
+			gradeOrder = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row, "gradeOrder", 1, 4),
+			baseResourceScore = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"baseResourceScore", 1, maxUnits),
+			supplyReward = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"supplyReward", 0, maxUnits),
+			rareResourceCount = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"rareResourceCount", 0, maxUnits),
+			skillStoneChanceBp = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"skillStoneChanceBp", 0, bpFull),
+			equipmentRollCount = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"equipmentRollCount", 0, maxUnits),
+			scoreBonusMaxBp = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"scoreBonusMaxBp", 0, bpFull),
+			resourceIdPrimary = _DungeonContentRepositoryLogic:ReadRequiredString(data, row, "resourceIdPrimary"),
+			resourcePrimaryUnits = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"resourcePrimaryUnits", 0, maxUnits),
+			resourceIdSecondary = _DungeonContentRepositoryLogic:ReadRequiredString(data, row, "resourceIdSecondary"),
+			resourceSecondaryUnits = _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row,
+				"resourceSecondaryUnits", 0, maxUnits) }
+		if reward.grade == "" or reward.gradeOrder == nil or reward.baseResourceScore == nil
+			or reward.supplyReward == nil or reward.rareResourceCount == nil
+			or reward.skillStoneChanceBp == nil or reward.equipmentRollCount == nil
+			or reward.scoreBonusMaxBp == nil or reward.resourcePrimaryUnits == nil
+			or reward.resourceSecondaryUnits == nil
+			or not self:IsAllowedResourceId(reward.resourceIdPrimary)
+			or not self:IsAllowedResourceId(reward.resourceIdSecondary) then
+			return { ok = false, code = "TREASURE_CHEST_REWARD_ROW_INVALID" }
+		end
+		return { ok = true, reward = reward }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAllowedResourceId(string resourceId)
+		-- Mirrors the schema-v2 recovered-resource vocabulary. Kept here rather than calling the reward
+		-- summary domain, because a CATALOG must not depend on a DOMAIN class; the two lists are pinned
+		-- together by TREASURE_CHEST_RESOURCE_VOCABULARY in audit_canonical_dungeon_content.cjs.
+		local allowed = { low_mana_stone = true, mid_mana_stone = true, high_mana_stone = true,
+			low_ore = true, high_ore = true, rare_resource = true }
+		return allowed[resourceId or ""] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetReward(string canonicalGrade)
+		-- Returns a defensive copy so a payout can never mutate the shared catalog row.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.RewardsByGrade[canonicalGrade or ""])
+	end
+
+end

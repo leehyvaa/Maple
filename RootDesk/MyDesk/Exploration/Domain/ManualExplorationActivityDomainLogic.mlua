@@ -375,6 +375,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local minReward = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MIN_REWARD_UNITS")
 		local activity = party.pendingActivity
+		if activity ~= nil and activity.kind == "TREASURE_CHEST" then
+			return _TreasureChestUnlockSupportLogic:ResolveMiniGame(run, party, activity, argument, scoreMax)
+		end
 		if activity == nil or activity.kind ~= "FARMING" then
 			return { ok = false, code = "MINIGAME_NOT_PENDING" }
 		end
@@ -513,30 +516,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if supplyAmount > loserSupply or winnerSupply + supplyAmount > winnerMaxSupply then
 			return { ok = false, code = "RIVAL_PLUNDER_SUPPLY_INVALID" }
 		end
-		local orderedIds = _ManualRewardSummaryDomainLogic:GetOrderedResourceIds()
-		local allowedResourceKeys = { schemaVersion = true }
-		for _, resourceId in ipairs(orderedIds) do allowedResourceKeys[resourceId] = true end
-		for resourceId, _ in pairs(plan.resources) do
-			if allowedResourceKeys[resourceId] ~= true then
-				return { ok = false, code = "RIVAL_PLUNDER_RESOURCE_INVALID" }
-			end
-		end
-		local transferTotal = 0
-		for _, resourceId in ipairs(orderedIds) do
-			local quantity = plan.resources[resourceId]
-			local winnerQuantity = winner.recoveredResources[resourceId]
-			local loserQuantity = loser.recoveredResources[resourceId]
-			if type(winnerQuantity) ~= "number" or winnerQuantity < 0
-				or winnerQuantity ~= math.floor(winnerQuantity)
-				or type(loserQuantity) ~= "number" or loserQuantity < 0
-				or loserQuantity ~= math.floor(loserQuantity)
-				or type(quantity) ~= "number" or quantity < 0 or quantity ~= math.floor(quantity)
-				or quantity > loserQuantity then
-				return { ok = false, code = "RIVAL_PLUNDER_RESOURCE_INVALID" }
-			end
-			transferTotal += quantity
-		end
-		if transferTotal ~= itemUnits then return { ok = false, code = "RIVAL_PLUNDER_TOTAL_INVALID" } end
+		local validated = _ManualExplorationActivitySupportLogic:ValidateRivalPlunderTransfer(winner, loser, plan)
+		if not validated.ok then return validated end
+		local orderedIds, treasureKey = validated.orderedIds, validated.treasureKey == true
 		winner.supply = winnerSupply + supplyAmount
 		loser.supply = loserSupply - supplyAmount
 		for _, resourceId in ipairs(orderedIds) do
@@ -544,10 +526,12 @@ script ManualExplorationActivityDomainLogic extends Logic
 			winner.recoveredResources[resourceId] += quantity
 			loser.recoveredResources[resourceId] -= quantity
 		end
+		if treasureKey then _TreasureChestDomainLogic:TransferKey(run, loser, winner) end
 		_ManualExplorationRivalPlunderPolicyLogic:MarkRivalPlunderApplied(run, plan.battleKey, plan)
 		return { ok = true, code = "OK", duplicate = false, plan = plan,
 			summary = { schemaVersion = 1, applied = true,
-				supplyAmount = plan.supplyAmount, itemUnits = plan.itemUnits } }
+				supplyAmount = plan.supplyAmount, itemUnits = plan.itemUnits,
+				treasureKey = treasureKey } }
 	end
 
 	@ExecSpace("ServerOnly")

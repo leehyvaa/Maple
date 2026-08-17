@@ -151,73 +151,67 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		local count = 0
 		for _, grade in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
 			for _, scoreKind in ipairs({ "GRADE_RECOMMENDED_POWER", "ESCAPE_FALLBACK_TICKS" }) do
-				local key = self:BuildScoreKey(scoreKind, "ANY", grade, "DEFAULT")
-				expected[key] = true
+				expected[self:BuildScoreKey(scoreKind, "ANY", grade, "DEFAULT")] = true
 				count += 1
 			end
 		end
 		local baseVariants = {
 			DEPLETED = { "DEFAULT" }, CENTRAL_GATE = { "DEFAULT" }, PORT = { "CLOSED", "OPEN" },
 			REST = { "DEFAULT" }, BOSS = { "DEFAULT" }, FARMING = { "STAGE0", "STAGE1", "STAGE2_PLUS" },
-			EVENT = { "DEFAULT" }, ELITE = { "DEFAULT" }, MONSTER = { "DEFAULT" }, UNKNOWN = { "DEFAULT" }
+			EVENT = { "DEFAULT" }, ELITE = { "DEFAULT" }, MONSTER = { "DEFAULT" }, UNKNOWN = { "DEFAULT" },
+			-- LOCKED covers a discovered chest the party has no key for yet; UNLOCKED is the same node
+			-- once a key is held, which is what makes the chest jump to the top of the target list.
+			TREASURE_CHEST = { "LOCKED", "UNLOCKED" }
 		}
 		for nodeKind, variants in pairs(baseVariants) do
 			for _, variant in ipairs(variants) do
-				local key = self:BuildScoreKey("BASE_NODE", "ANY", nodeKind, variant)
-				expected[key] = true
+				expected[self:BuildScoreKey("BASE_NODE", "ANY", nodeKind, variant)] = true
 				count += 1
 			end
 		end
 		local directives = self:GetRequiredDirectiveIds()
 		local nodeKinds = { "DEPLETED", "CENTRAL_GATE", "PORT", "REST", "BOSS", "FARMING",
-			"EVENT", "ELITE", "MONSTER", "UNKNOWN" }
+			"EVENT", "ELITE", "MONSTER", "UNKNOWN", "TREASURE_CHEST" }
 		for _, directive in ipairs(directives) do
 			for _, nodeKind in ipairs(nodeKinds) do
-				local variants = nodeKind == "FARMING" and { "STAGE0", "STAGE1_PLUS" } or { "DEFAULT" }
+				local variants = nodeKind == "FARMING" and { "STAGE0", "STAGE1_PLUS" }
+					or nodeKind == "TREASURE_CHEST" and { "LOCKED", "UNLOCKED" } or { "DEFAULT" }
 				for _, variant in ipairs(variants) do
-					local key = self:BuildScoreKey("DIRECTIVE_NODE", directive, nodeKind, variant)
-					expected[key] = true
+					expected[self:BuildScoreKey("DIRECTIVE_NODE", directive, nodeKind, variant)] = true
 					count += 1
 				end
 			end
 			for _, zoneKind in ipairs({ "OUTER", "INNER" }) do
-				local zoneKey = self:BuildScoreKey("DIRECTIVE_ZONE", directive, zoneKind, "DEFAULT")
-				expected[zoneKey] = true
+				expected[self:BuildScoreKey("DIRECTIVE_ZONE", directive, zoneKind, "DEFAULT")] = true
 				count += 1
 			end
 		end
 		for _, nodeKind in ipairs(nodeKinds) do
 			for _, scoreKind in ipairs({ "EXPECTED_EXP", "EXPECTED_GROWTH", "EXPECTED_ITEM_EXP" }) do
-				local key = self:BuildScoreKey(scoreKind, "ANY", nodeKind, "DEFAULT")
-				expected[key] = true
+				expected[self:BuildScoreKey(scoreKind, "ANY", nodeKind, "DEFAULT")] = true
 				count += 1
 			end
 		end
-		local encounterActions = { "ATTACK", "COOPERATE", "RETREAT" }
+		local encounterActions = self:GetEncounterActions()
 		for _, directive in ipairs(directives) do
-			local orderKey = self:BuildScoreKey("RIVAL_DIRECTIVE_ORDER", directive, "ANY", "DEFAULT")
-			expected[orderKey] = true
+			expected[self:BuildScoreKey("RIVAL_DIRECTIVE_ORDER", directive, "ANY", "DEFAULT")] = true
 			count += 1
 			for _, action in ipairs(encounterActions) do
-				local baseKey = self:BuildScoreKey("ENCOUNTER_BASE", directive, action, "DEFAULT")
-				expected[baseKey] = true
+				expected[self:BuildScoreKey("ENCOUNTER_BASE", directive, action, "DEFAULT")] = true
 				count += 1
 			end
 		end
-		local powerBandCount = self:GetExpectedBandCounts().ENCOUNTER_POWER_BAND
-		for bandIndex = 1, powerBandCount do
+		for bandIndex = 1, self:GetExpectedBandCounts().ENCOUNTER_POWER_BAND do
 			for _, action in ipairs(encounterActions) do
-				local powerKey = self:BuildScoreKey("ENCOUNTER_POWER", "ANY", action,
-					"BAND_" .. tostring(bandIndex))
-				expected[powerKey] = true
+				expected[self:BuildScoreKey("ENCOUNTER_POWER", "ANY", action,
+					"BAND_" .. tostring(bandIndex))] = true
 				count += 1
 			end
 		end
 		for _, contextKey in ipairs({ "LOW_HP", "LOW_SUPPLY", "UNILATERAL_DETECTION",
 			"BOSS_VERY_CLOSE", "COLLAPSE", "TREASURE_FARMING_STAGE0" }) do
 			for _, action in ipairs(encounterActions) do
-				local contextScoreKey = self:BuildScoreKey("ENCOUNTER_CONTEXT", "ANY", action, contextKey)
-				expected[contextScoreKey] = true
+				expected[self:BuildScoreKey("ENCOUNTER_CONTEXT", "ANY", action, contextKey)] = true
 				count += 1
 			end
 		end
@@ -587,6 +581,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 			else
 				variant = "STAGE2_PLUS"
 			end
+		elseif nodeKind == "TREASURE_CHEST" then
+			-- stage carries the key state for this kind: 1 means the party already holds the key.
+			variant = stage >= 1 and "UNLOCKED" or "LOCKED"
 		end
 		return self:GetScore("BASE_NODE", "ANY", nodeKind, variant)
 	end
@@ -594,7 +591,12 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetDirectiveAdjustment(string directive, string nodeKind, integer stage, boolean outerZone)
 		-- Resolves the complete directive-node matrix plus its mandatory inner/outer zone adjustment.
-		local variant = nodeKind == "FARMING" and (stage <= 0 and "STAGE0" or "STAGE1_PLUS") or "DEFAULT"
+		local variant = "DEFAULT"
+		if nodeKind == "FARMING" then
+			variant = stage <= 0 and "STAGE0" or "STAGE1_PLUS"
+		elseif nodeKind == "TREASURE_CHEST" then
+			variant = stage >= 1 and "UNLOCKED" or "LOCKED"
+		end
 		local value = self:GetScore("DIRECTIVE_NODE", directive, nodeKind, variant)
 		local zoneKind = outerZone and "OUTER" or "INNER"
 		value += self:GetScore("DIRECTIVE_ZONE", directive, zoneKind, "DEFAULT")
@@ -734,7 +736,8 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetCanonicalStrategyIds()
 		-- Closed set for strategyPlan schemaVersion 1. SAFE/FAST stay legacy-only.
-		return { "BOSS", "MONSTER_HUNT", "TREASURE", "BALANCE", "PARTY_HUNT" }
+		-- TREASURE_HUNTER is chest-first: it is a distinct tree from TREASURE (ore/resource circuit).
+		return { "BOSS", "MONSTER_HUNT", "TREASURE", "TREASURE_HUNTER", "BALANCE", "PARTY_HUNT" }
 	end
 
 	@ExecSpace("ServerOnly")

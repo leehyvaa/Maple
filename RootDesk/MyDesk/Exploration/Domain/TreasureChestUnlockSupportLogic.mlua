@@ -1,0 +1,69 @@
+@Logic
+script TreasureChestUnlockSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMiniGame(table run, table party, table activity, string argument, integer scoreMax)
+		-- Verifies the lockpick submission server-side, then hands the payout to the chest domain.
+		-- The activity token is minted at creation, so a replayed envelope fails the token check and
+		-- can never open the chest twice.
+		local parsed = self:ParseUnlockArgument(activity, argument, scoreMax)
+		if not parsed.ok then
+			return parsed
+		end
+		local envelope = _DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(run.seed, run.turn,
+			activity.nodeId or party.nodeId, parsed.miniGameKind, party.snapshots or {},
+			run.dungeonGrade or "LOWER", run.dungeonTheme or "FOREST", parsed.reportedScore)
+		activity.lastServerEnvelope = envelope
+		party.lastMiniGameEnvelope = envelope
+		log("DE-TREASURE MINIGAME_CHECK kind=" .. tostring(parsed.miniGameKind)
+			.. " sense=" .. tostring(envelope.senseValue) .. " required=" .. tostring(envelope.requiredStat)
+			.. " chanceBp=" .. tostring(envelope.successChanceBp) .. " roll=" .. tostring(envelope.roll)
+			.. " client=" .. tostring(parsed.reportedScore) .. " verified=" .. tostring(envelope.verifiedScore))
+		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
+		local unlocked = _TreasureChestDomainLogic:ResolveUnlock(run, party, activity, envelope.verifiedScore)
+		if unlocked.ok ~= true then
+			-- Abort the claim so a failed payout cannot lock the chest node for the rest of the Run.
+			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party, activity.nodeId,
+				tostring(unlocked.code))
+			party.pendingActivity = { kind = "NONE" }
+			return unlocked
+		end
+		-- The chest domain owns the payout and the one-shot consume flag; the node-function lifecycle
+		-- (claim release + pacing) is finished here, the same way farming completion does it.
+		_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(run, party, activity.nodeId,
+			activity.claimToken or activity.activityToken or "", "TREASURE_CHEST_OPENED")
+		_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, party, "FARMING", "TREASURE_CHEST_OPENED")
+		party.pendingActivity = { kind = "NONE" }
+		local candidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("MINING",
+			rewardBefore, party)
+		if not candidate.ok then
+			log_error("DE-REWARD TREASURE_CANDIDATE_INVALID code=" .. tostring(candidate.code))
+			return { ok = false, code = candidate.code }
+		end
+		-- A nil candidate means the rewards were applied with no popup-worthy delta.
+		return { ok = true, code = "OK", rewardSummaryCandidate = candidate.candidate }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseUnlockArgument(table activity, string argument, integer scoreMax)
+		-- Parses the `token:kind:score` envelope for a chest unlock. Kept local rather than calling the
+		-- activity domain back, so this support class stays a one-way dependency of it.
+		local firstSeparator = string.find(argument or "", ":", 1, true)
+		local secondSeparator = firstSeparator ~= nil
+			and string.find(argument or "", ":", firstSeparator + 1, true) or nil
+		if firstSeparator == nil or secondSeparator == nil then
+			return { ok = false, code = "MINIGAME_RESULT_INVALID" }
+		end
+		local activityToken = string.sub(argument, 1, firstSeparator - 1)
+		if activityToken == "" or activityToken ~= activity.activityToken then
+			return { ok = false, code = "MINIGAME_ACTIVITY_TOKEN_INVALID" }
+		end
+		local miniGameKind = string.sub(argument, firstSeparator + 1, secondSeparator - 1)
+		local reportedScore = math.floor(tonumber(string.sub(argument, secondSeparator + 1)) or -1)
+		if miniGameKind ~= activity.miniGameKind or reportedScore < 0 or reportedScore > scoreMax then
+			return { ok = false, code = "MINIGAME_RESULT_INVALID" }
+		end
+		return { ok = true, miniGameKind = miniGameKind, reportedScore = reportedScore }
+	end
+
+end
