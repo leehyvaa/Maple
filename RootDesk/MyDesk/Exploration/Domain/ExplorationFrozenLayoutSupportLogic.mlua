@@ -155,6 +155,8 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 		return { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
 			collapseTurn = snapshot.collapseTurn or input.collapseTurn or 0,
 			bossHp = snapshot.bossHp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
+			bossMaxHp = math.max(1, snapshot.bossMaxHp or snapshot.bossHp
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
 			bossDefeated = false, centralGateOpen = false,
 			portOpenTurn = snapshot.portOpenTurn or input.portOpenTurn or 0,
 			portsUsed = { schemaVersion = 1 }, weeklyMutation = weeklyMutation,
@@ -162,6 +164,10 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 				restoreTicks = { schemaVersion = 1 } },
 			fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
 			hiddenBoss = { active = false, defeated = false, encounterState = "SEALED", nodeId = "",
+				hp = math.max(1, snapshot.hiddenBossHp
+					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
+				maxHp = math.max(1, snapshot.hiddenBossMaxHp or snapshot.hiddenBossHp
+					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
 				triggerIds = { schemaVersion = 1 }, triggerEvents = { schemaVersion = 1 },
 				triggerNodes = { schemaVersion = 1 } }, collapseActive = false,
 			bossSession = { schemaVersion = 1, status = "IDLE",
@@ -322,6 +328,9 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 			run.environment.collapseTurn - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
 	end
 	run.environment.bossHp = environmentSnapshot.bossHp or run.environment.bossHp
+	-- Percent display needs the frozen max, not the live catalog value.
+	run.environment.bossMaxHp = math.max(1, environmentSnapshot.bossMaxHp
+		or run.environment.bossMaxHp or run.environment.bossHp)
 	run.environment.portOpenTurn = environmentSnapshot.portOpenTurn or run.environment.portOpenTurn
 	return { ok = true, code = "OK" }
 	end

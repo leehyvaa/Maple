@@ -83,7 +83,28 @@
 - `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
 - `EventData.csv`: 봉인 이벤트에는 `hiddenBossTriggerId=A|B`와 `notificationLocaleKey`를 함께 적습니다. 알림 문구는 `LocaleAdventureData.csv`에서 수정합니다.
 
+- `EventEffectData.csv`: **선택지 효과의 작성 권위.** 한 행이 효과 하나입니다.
+- `EventChoiceData.csv`의 `costJson`·`successJson`·`failureJson`·`majorFailureJson` 4열은 **생성 산출물이므로 직접 수정하지 않습니다.** 수정해도 다음 번 빌드에서 덮어쓰여집니다.
+
+### 이벤트 효과 수정 절차
+
+보급품 ±, 아이템 지급, 탐험대 생명력 감소, 버프 지급은 모두 `EventEffectData.csv` 한 곳에서 조정합니다.
+
+1. `EventEffectData.csv`에서 해당 `choiceId` 행을 찾습니다. 값 수정은 셀 하나, 효과 추가는 행 하나입니다.
+   - `phase`: `COST`(지불) · `SUCCESS` · `FAILURE` · `MAJOR_FAILURE`
+   - `seq`: 같은 `choiceId`+`phase` 안의 적용 순서. 파일 전역에서 중복되지 않아야 합니다.
+   - 예: 보급품 +25 → `op=SUPPLY_FLAT`, `value=25` / 초록석 4~6개 → `op=RESOURCE_RANGE`, `resourceId=low_ore`, `value=4`, `valueMax=6`
+2. `node tools/msw/builders/build_event_effect_data.cjs --publish`로 JSON 열을 재생성합니다(인수 없이 실행하면 dry run).
+3. `node tools/msw/audit_canonical_dungeon_content.cjs`로 op 이름·필수 파라미터·FK를 검사합니다.
+4. Maker에서 `refresh` 후 밑드 로그를 확인합니다.
+
+확률·배율(`rate`)은 `0.12 = 12%`처럼 소수로 적습니다 — 이 표는 basis point가 아니니 유의하세요.
+허용 op 29종과 각각의 필수 열은 부록 14 §2.4에 정본이 있습니다. 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
+`WEIGHTED_REWARD`는 하위 효과 행이 `parentSeq`로 부모 `seq`를 가리키고 `weight`로 추첨 가중치를 가집니다.
+
 위 파생 표와 알림을 재구성할 때는 `node tools/msw/builders/build_dungeon_hidden_boss_data.cjs`를 실행한 뒤 `node tools/msw/audit_canonical_dungeon_content.cjs`로 FK·커버리지·A/B 구성을 검사합니다.
+
+봉인 이벤트(`evt_hidden_seal_*`) 80행은 그 및더가 생성합니다. 던전을 추가할 때는 CSV를 직접 늘리지 말고 및더의 `messages` 사전에 ko/en 문구 2줄을 추가한 뒤 재생성합니다.
 
 수동 탐험의 화면 전용 값은 `Manual*Presentation*`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData`에서 바꿉니다. 이동 애니메이션 공통 tick·walk/idle 재생률·복귀 시간은 중복 행을 만들지 않고 `ExpeditionPresentationRuleData.csv`를 재사용합니다. 포트 개방 턴·붕괴 경고처럼 판정에 영향을 주는 값은 서버 `ExplorationNumericRuleData.csv`가 단독 소유하며, 클라이언트는 서버가 투영한 상태만 표시합니다.
 

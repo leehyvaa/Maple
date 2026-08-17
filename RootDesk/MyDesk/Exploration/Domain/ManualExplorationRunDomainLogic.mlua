@@ -94,7 +94,9 @@ script ManualExplorationRunDomainLogic extends Logic
 			collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn("LOWER"),
 			closureWarningTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS"),
 			closureUnstableTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS"),
-			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"), bossDefeated = false,
+			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
+			bossMaxHp = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
+			bossDefeated = false,
 			centralGateOpen = false,
 			portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
 			portsUsed = { schemaVersion = 1 },
@@ -104,6 +106,8 @@ script ManualExplorationRunDomainLogic extends Logic
 				restoreTicks = { schemaVersion = 1 } },
 			fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
 			hiddenBoss = { active = false, defeated = false, encounterState = "SEALED",
+				hp = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
+				maxHp = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
 				nodeId = "", triggerIds = { schemaVersion = 1 },
 				triggerEvents = { schemaVersion = 1 }, triggerNodes = { schemaVersion = 1 } },
 			collapseActive = false,
@@ -204,6 +208,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			portArrivalRested = { schemaVersion = 1 }, knownPortNodes = { schemaVersion = 1 },
 			trapChecks = { schemaVersion = 1 },
 			bossEngaged = false, bossContributionBp = 0, bossRewardEligible = false,
+			bossContributionForfeited = false, bossContributionForfeitReason = "",
 			visited = { schemaVersion = 1, [startNodeId] = true },
 			discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } } }
 	end
@@ -446,12 +451,17 @@ script ManualExplorationRunDomainLogic extends Logic
 			actingParty.actionGauge = gaugeReady
 		end
 		local guard = 0
-		while actingParty.actionGauge < gaugeReady and guard < guardMax do
+		-- A frozen acting party cannot charge, so the plain "until gauge is ready" loop would only burn
+		-- guardMax ticks and return unready. Keep ticking while it is frozen OR still short of READY; the
+		-- per-party skip below is what actually holds it back while rivals keep charging.
+		while (actingParty.actionGauge < gaugeReady
+			or _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, actingParty)) and guard < guardMax do
 			guard += 1
 			run.elapsedTicks += 1
 			for _, gaugePartyId in ipairs(run.partyOrder or {}) do
 				local gaugeParty = run.parties[gaugePartyId]
-				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE" then
+				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE"
+					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, gaugeParty) then
 					gaugeParty.actionGauge = math.min(gaugeMax,
 						(gaugeParty.actionGauge or 0) + (gaugeParty.mobility or mobilityDefault))
 				end
@@ -718,6 +728,10 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.lastNodeId = party.lastNodeId or party.nodeId
 			party.mobility = _ManualExplorationPartyDomainLogic:GetPartySchemaMobility(party, run.dungeonTheme)
 			party.actionGauge = party.actionGauge or gaugeReadyDefault
+			-- Node-function action delay: dungeon-global elapsed tick until this party may charge again.
+			-- Saved runs from before the delay existed backfill to 0 (not frozen), which is correct.
+			party.gaugeFrozenUntilTick = math.max(0, math.floor(party.gaugeFrozenUntilTick or 0))
+			party.gaugeFrozenReason = party.gaugeFrozenReason or ""
 			party.hpPercent = party.hpPercent or percentCapDefault
 			if defeatPolicy.policy.algorithm == "player-combat-defeat-v1" and party.combatDefeatCount == nil then party.combatDefeatCount = 0 end
 			party.exhaustionCount = party.exhaustionCount or 0
@@ -752,6 +766,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			if party.bossEngaged == nil then party.bossEngaged = false end
 			party.bossContributionBp = party.bossContributionBp or 0
 			if party.bossRewardEligible == nil then party.bossRewardEligible = false end
+			if party.bossContributionForfeited == nil then party.bossContributionForfeited = false end
+			party.bossContributionForfeitReason = party.bossContributionForfeitReason or ""
 			party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party)
 			_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
 			for nodeId, wasVisited in pairs(party.visited or {}) do

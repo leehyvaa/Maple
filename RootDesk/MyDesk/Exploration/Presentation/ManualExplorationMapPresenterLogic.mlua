@@ -270,7 +270,66 @@ script ManualExplorationMapPresenterLogic extends Logic
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
 				end
+				self:ApplyBossNodeMarker(node, dto)
 			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBossNodeMarker(Entity nodeIn, table dto)
+		-- Draws the boss portrait above the boss node the same way the party marker draws the lead
+		-- member above the party's node, plus a percent-only HP bar above the portrait.
+		-- The authored prefab supplies BossMarker/Portrait/HpBar/HpFill/HpText; a prefab without them
+		-- simply renders no boss marker instead of erroring.
+		local node = nodeIn
+		if not isvalid(node) or dto == nil then
+			return
+		end
+		local bossMarker = node:GetChildByName("BossMarker")
+		if not isvalid(bossMarker) then
+			return
+		end
+		bossMarker.Enable = dto.bossVisible == true
+		if dto.bossVisible ~= true then
+			return
+		end
+		local portrait = bossMarker:GetChildByName("Portrait")
+		if isvalid(portrait) and isvalid(portrait.SpriteGUIRendererComponent) then
+			-- Asset keys resolve through the shared presentation asset catalog, same as reward icons.
+			local assetKey = (dto.bossTier or "MAIN") == "HIDDEN"
+				and "MAP.NODE.HIDDEN_BOSS_PORTRAIT" or "MAP.NODE.BOSS_PORTRAIT"
+			local portraitRuid = _PresentationAssetCatalogLogic:GetRuid(assetKey)
+			portrait.Enable = portraitRuid ~= nil and portraitRuid ~= ""
+			if portrait.Enable then
+				portrait.SpriteGUIRendererComponent.ImageRUID = DataRef(portraitRuid)
+				portrait.SpriteGUIRendererComponent.Color = Color.white
+			else
+				log_warning("DE-MANUAL BOSS_PORTRAIT_MISSING assetKey=" .. assetKey)
+			end
+		end
+		local hpBar = bossMarker:GetChildByName("HpBar")
+		if not isvalid(hpBar) then
+			return
+		end
+		-- A defeated boss keeps the marker visible (the node is now the central escape gate) but
+		-- hides the bar, so an empty bar is never confused with a full one.
+		hpBar.Enable = dto.bossDefeated ~= true
+		local percent = math.max(0, math.min(100, dto.bossHpPercent or 0))
+		local hpFill = hpBar:GetChildByName("HpFill")
+		if isvalid(hpFill) and isvalid(hpFill.UITransformComponent) then
+			local trackWidth = hpBar.UITransformComponent.RectSize.x
+			local fillTransform = hpFill.UITransformComponent
+			fillTransform.RectSize = Vector2(trackWidth * percent / 100, fillTransform.RectSize.y)
+			local fillRgba = _ManualExplorationPresentationCatalogLogic:GetColor(
+				percent <= _ManualExplorationPresentationCatalogLogic:GetInteger("BOSS_HP_LOW_PERCENT")
+					and "BOSS_HP_LOW" or "BOSS_HP_FILL")
+			if fillRgba ~= nil and isvalid(hpFill.SpriteGUIRendererComponent) then
+				hpFill.SpriteGUIRendererComponent.Color = Color(fillRgba.r, fillRgba.g, fillRgba.b, fillRgba.a)
+			end
+		end
+		local hpText = hpBar:GetChildByName("HpText")
+		if isvalid(hpText) and isvalid(hpText.TextGUIRendererComponent) then
+			hpText.TextGUIRendererComponent.Text = tostring(dto.bossHpText or "")
 		end
 	end
 

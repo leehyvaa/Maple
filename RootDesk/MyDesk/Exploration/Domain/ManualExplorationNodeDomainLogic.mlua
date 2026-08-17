@@ -558,6 +558,13 @@ script ManualExplorationNodeDomainLogic extends Logic
 			self:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
 				pending.battleKey or "", "MONSTER_LOSS")
 		end
+		if pending.encounterKind == "MONSTER" then
+			-- The fight itself resolved instantly; charge its pacing cost as frozen gauge ticks so the
+			-- squad visibly "spends time fighting" while rival squads keep acting. Applied on win and
+			-- loss alike: either way that time was spent.
+			_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, party, "MONSTER",
+				won and "MONSTER_CLEAR" or "MONSTER_LOSS")
+		end
 		party.lastBattleMonsterDefeated = 0
 		party.pendingNodeBattle = nil
 		return { ok = true, code = "OK", resolved = true }

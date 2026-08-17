@@ -528,6 +528,10 @@ script AutoExplorationSimulationLogic extends Logic
 			.. "|" .. tostring(party.nodeId or "")
 			.. "|" .. tostring(party.state or "")
 			.. "|" .. tostring(party.actionGauge or 0)
+			-- Node-function action delay: a frozen party legitimately makes no gauge progress, and
+			-- elapsedTicks above already moves. Including the freeze keeps the watchdog from reading
+			-- "gauge unchanged" as a stall.
+			.. "|" .. tostring(party.gaugeFrozenUntilTick or 0)
 			.. "|" .. tostring(party.commandIndex or 0)
 			.. "|" .. tostring(party.deferredNodeFunction == true)
 			.. "|" .. tostring(party.deferredNodeId or "")

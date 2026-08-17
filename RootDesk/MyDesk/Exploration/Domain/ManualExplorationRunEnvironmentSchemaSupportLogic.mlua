@@ -34,6 +34,12 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 		if run.environment.bossHp == nil then
 			run.environment.bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
 		end
+		-- Boss HP never regenerates inside a dungeon instance, so the max is frozen alongside the
+		-- current value. Without a stored max, a live catalog edit to MANUAL_BOSS_INITIAL_HP would
+		-- retroactively change the percent shown for an in-flight run.
+		if run.environment.bossMaxHp == nil then
+			run.environment.bossMaxHp = math.max(1, run.environment.bossHp)
+		end
 		if run.environment.closureWarning == nil then
 			run.environment.closureWarning = false
 		end
@@ -151,6 +157,16 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 				or "SEALED"))
 		if run.environment.hiddenBoss.nodeId == nil then
 			run.environment.hiddenBoss.nodeId = ""
+		end
+		-- The hidden boss follows the same no-regeneration rule as the main boss: HP carries over
+		-- between separate expeditions' attempts for the lifetime of this dungeon instance.
+		if run.environment.hiddenBoss.maxHp == nil then
+			run.environment.hiddenBoss.maxHp = math.max(1,
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
+		end
+		if run.environment.hiddenBoss.hp == nil then
+			run.environment.hiddenBoss.hp = run.environment.hiddenBoss.defeated == true and 0
+				or run.environment.hiddenBoss.maxHp
 		end
 	end
 

@@ -822,8 +822,12 @@ script AutoExplorationPathfindingLogic extends Logic
 		local basisPointScale = _AutoExplorationPolicyCatalogLogic:GetInteger("BASIS_POINT_SCALE")
 		local powerRatioBp = math.floor(_ExplorationRunQueryLogic:PartyPower(party) * basisPointScale
 			/ math.max(1, self:GetBossRecommendedPower(run.dungeonGrade)))
-		-- Player-visible boss HP bands do not exist yet; never read environment.bossHp.
-		local bossHpBp = _AutoExplorationPolicyCatalogLogic:GetInteger("BASIS_POINT_SCALE")
+		-- Boss HP is now persistent and player-visible from an adjacent node, so a wounded boss is
+		-- legitimate information for the auto AI: a boss left at low HP is worth pushing into.
+		local bossMaxHp = math.max(1, run.environment.bossMaxHp or run.environment.bossHp or 1)
+		local bossHpBp = run.environment.bossDefeated == true and 0
+			or math.floor(math.max(0, math.min(bossMaxHp, run.environment.bossHp or bossMaxHp))
+				* basisPointScale / bossMaxHp)
 		local helpfulParticipant = false
 		for _, participantId in ipairs(session.participantOrder or {}) do
 			if participantId ~= party.partyId then

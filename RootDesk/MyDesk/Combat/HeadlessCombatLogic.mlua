@@ -307,9 +307,22 @@ script HeadlessCombatLogic extends Logic
 			.. " winner=" .. tostring(winner)
 			.. " endTick=" .. tostring(endTick) .. " decisions=" .. tostring(aiDecisionCount))
 		local defeatedMonsterIds = {}
+		-- Persistent boss HP needs the damage actually dealt to boss units, not a power proxy.
+		-- A dungeon boss never regenerates, so the caller carries these totals back into
+		-- run.environment and the next engagement spawns from the reduced HP.
+		local bossDamageDealt = 0
+		local bossHpRemaining = 0
+		local bossMaxHpTotal = 0
+		local bossUnitCount = 0
 		for _, unit in ipairs(units) do
 			if unit.team == "MONSTER" and (unit.hp or 0) <= 0 and (unit.monsterId or "") ~= "" then
 				table.insert(defeatedMonsterIds, unit.monsterId)
+			end
+			if unit.team == "MONSTER" and unit.boss == true then
+				bossUnitCount += 1
+				bossDamageDealt += math.max(0, (unit.maxHp or 0) - math.max(0, unit.hp or 0))
+				bossHpRemaining += math.max(0, unit.hp or 0)
+				bossMaxHpTotal += math.max(0, unit.maxHp or 0)
 			end
 		end
 		return {
@@ -332,6 +345,8 @@ script HeadlessCombatLogic extends Logic
 			monsterDefeated = math.max(0,
 				#(encounter.monsters or {}) - _HeadlessCombatUnitTargetLogic:CountAlive(units, "MONSTER")),
 			defeatedMonsterIds = defeatedMonsterIds,
+			bossUnitCount = bossUnitCount, bossDamageDealt = bossDamageDealt,
+			bossHpRemaining = bossHpRemaining, bossMaxHpTotal = bossMaxHpTotal,
 			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
 			partyPrevented = partyPrevented, partyHealing = partyHealing,
 			cues = cues,

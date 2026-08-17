@@ -2,6 +2,124 @@
 script ManualExplorationBossDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table GetPersistentBossHpState(table run, string encounterKind)
+		-- Single read point for the no-regeneration boss pool. BOSS uses environment.bossHp/bossMaxHp;
+		-- HIDDEN_BOSS uses environment.hiddenBoss.hp/maxHp. Both persist for the dungeon instance.
+		local environment = run ~= nil and run.environment or nil
+		if environment == nil then
+			return { ok = false, code = "ENVIRONMENT_MISSING", hp = 0, maxHp = 1, defeated = true }
+		end
+		if encounterKind == "HIDDEN_BOSS" then
+			local hidden = environment.hiddenBoss
+			if hidden == nil then
+				return { ok = false, code = "HIDDEN_BOSS_MISSING", hp = 0, maxHp = 1, defeated = true }
+			end
+			local hiddenMax = math.max(1, hidden.maxHp
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
+			local isDefeated = hidden.defeated == true or environment.hiddenBossDefeated == true
+				or (hidden.hp ~= nil and hidden.hp <= 0)
+			local currentHp = isDefeated and 0 or math.max(0, math.min(hiddenMax, hidden.hp or hiddenMax))
+			return { ok = true, code = "OK", tier = "HIDDEN",
+				hp = currentHp, maxHp = hiddenMax,
+				defeated = isDefeated }
+		end
+		local bossMax = math.max(1, environment.bossMaxHp or environment.bossHp
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
+		local isDefeated = environment.bossDefeated == true
+			or (environment.bossHp ~= nil and environment.bossHp <= 0)
+		local currentHp = isDefeated and 0 or math.max(0, math.min(bossMax, environment.bossHp or bossMax))
+		return { ok = true, code = "OK", tier = "MAIN",
+			hp = currentHp, maxHp = bossMax,
+			defeated = isDefeated }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPersistentBossHpToEncounter(table runIn, table encounter, string encounterKind)
+		-- Rewrites the boss unit spec so the battle starts from the HP the previous attempt left.
+		-- The catalog-built maxHp stays as the denominator; only the entry hp is reduced.
+		local run = runIn
+		if encounter == nil or type(encounter.monsters) ~= "table" then
+			return
+		end
+		local state = self:GetPersistentBossHpState(run, encounterKind)
+		if state.ok ~= true then
+			log_error("DE-BOSS PERSISTENT_HP_STATE_MISSING code=" .. tostring(state.code)
+				.. " kind=" .. tostring(encounterKind))
+			return
+		end
+		if state.defeated == true or state.hp <= 0 then
+			for _, spec in ipairs(encounter.monsters) do
+				if spec.boss == true then
+					spec.hp = 0
+				end
+			end
+			return
+		end
+		local bossSpecMaxHp = 0
+		for _, spec in ipairs(encounter.monsters) do
+			if spec.boss == true then
+				bossSpecMaxHp += math.max(0, spec.maxHp or 0)
+			end
+		end
+		if bossSpecMaxHp <= 0 then
+			return
+		end
+		-- The persisted pool is tracked in its own units, so convert the remaining ratio onto the
+		-- freshly built spec instead of assuming the two scales match.
+		local remainingBp = math.floor(state.hp * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+			/ math.max(1, state.maxHp))
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		if remainingBp >= bpFull then
+			return
+		end
+		local entryMinHp = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_SHARED_HP"))
+		for _, spec in ipairs(encounter.monsters) do
+			if spec.boss == true then
+				local specMax = math.max(1, spec.maxHp or 1)
+				spec.maxHp = specMax
+				spec.hp = math.max(entryMinHp, math.min(specMax, math.floor(specMax * remainingBp / bpFull)))
+			end
+		end
+		log("DE-BOSS PERSISTENT_HP_APPLIED kind=" .. tostring(encounterKind)
+			.. " remainingBp=" .. tostring(remainingBp)
+			.. " hp=" .. tostring(state.hp) .. "/" .. tostring(state.maxHp))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBossDamageFromBattle(table runIn, table replay, string encounterKind)
+		-- Persists real battle damage into the dungeon-wide boss pool. Boss HP only ever decreases;
+		-- there is no path in this method that raises it.
+		local run = runIn
+		local state = self:GetPersistentBossHpState(run, encounterKind)
+		if state.ok ~= true then
+			return { ok = false, code = state.code, hp = 0, maxHp = 1 }
+		end
+		local bossMaxHpTotal = replay ~= nil and math.max(0, replay.bossMaxHpTotal or 0) or 0
+		if bossMaxHpTotal <= 0 then
+			return { ok = true, code = "NO_BOSS_UNIT", hp = state.hp, maxHp = state.maxHp }
+		end
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		-- Convert the engine-side remaining ratio back into the persisted pool's units. Using the
+		-- remaining ratio (not the damage delta) keeps a mid-run catalog change from double-counting.
+		local remainingBp = math.floor(math.max(0, replay.bossHpRemaining or 0) * bpFull / bossMaxHpTotal)
+		local nextHp = math.floor(state.maxHp * remainingBp / bpFull)
+		-- Monotonic clamp: a replay that somehow reports more HP than the stored pool must not heal it.
+		nextHp = math.max(0, math.min(state.hp, nextHp))
+		if encounterKind == "HIDDEN_BOSS" then
+			run.environment.hiddenBoss.hp = nextHp
+			run.environment.hiddenBoss.maxHp = state.maxHp
+		else
+			run.environment.bossHp = nextHp
+			run.environment.bossMaxHp = state.maxHp
+		end
+		log("DE-BOSS PERSISTENT_HP_REDUCED kind=" .. tostring(encounterKind)
+			.. " from=" .. tostring(state.hp) .. " to=" .. tostring(nextHp)
+			.. " max=" .. tostring(state.maxHp))
+		return { ok = true, code = "OK", hp = nextHp, maxHp = state.maxHp,
+			damage = math.max(0, state.hp - nextHp) }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResolveHiddenBossBattle(table runIn, table partyIn, boolean won)
 		local run = runIn
 		local party = partyIn
@@ -17,9 +135,20 @@ script ManualExplorationBossDomainLogic extends Logic
 				.. tostring(party ~= nil and party.partyId or ""))
 			return { ok = false, code = "HIDDEN_BOSS_MISSING", settled = false }
 		end
+		-- The hidden boss keeps its HP between attempts exactly like the main boss. Persist the real
+		-- damage first so a party that retreats still leaves a wounded boss for the next challenger.
+		local replay = party ~= nil and (party.lastCombatReplay or (party.pendingNodeBattle ~= nil and party.pendingNodeBattle.replay)) or nil
+		if replay ~= nil and (replay.bossMaxHpTotal or 0) > 0 then
+			local appliedHp = self:ApplyBossDamageFromBattle(run, replay, "HIDDEN_BOSS")
+			if appliedHp.ok ~= true then
+				log_error("DE-GDD10 HIDDEN_BOSS_HP_PERSIST_FAILED code=" .. tostring(appliedHp.code)
+					.. " party=" .. tostring(party.partyId))
+			end
+		end
 		if won then
 			hidden.active = false
 			hidden.defeated = true
+			hidden.hp = 0
 			hidden.encounterState = "DEFEATED"
 			hidden.defeatedTurn = run.turn
 			hidden.defeatedByPartyId = party.partyId
@@ -101,6 +230,78 @@ script ManualExplorationBossDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ForfeitBossContributionOnExit(table runIn, table partyIn, string reason)
+		-- Boss contribution rewards are paid ONLY to expeditions that escape AFTER the boss dies.
+		-- A party that leaves the dungeon first — by choice, by rout, or by force — surrenders its
+		-- share even if it did most of the damage. This is the single enforcement point.
+		local run = runIn
+		local party = partyIn
+		if run == nil or party == nil then
+			return { ok = false, code = "ARGUMENT_MISSING", forfeited = false }
+		end
+		local environment = run.environment
+		local session = environment ~= nil and environment.bossSession or nil
+		-- Once the boss of that tier is dead the session has already settled; a later escape keeps what it earned.
+		local isHiddenBossContribution = party.lastBossTier == "HIDDEN"
+		if isHiddenBossContribution then
+			if environment ~= nil and (environment.hiddenBossDefeated == true
+				or (environment.hiddenBoss ~= nil and environment.hiddenBoss.defeated == true)) then
+				return { ok = true, code = "HIDDEN_BOSS_ALREADY_DEFEATED", forfeited = false }
+			end
+		else
+			if environment ~= nil and environment.bossDefeated == true then
+				return { ok = true, code = "BOSS_ALREADY_DEFEATED", forfeited = false }
+			end
+		end
+		local forfeitedBp = party.bossContributionBp or 0
+		local wasParticipant = session ~= nil and session.participants ~= nil
+			and session.participants[party.partyId] ~= nil
+		if not wasParticipant and forfeitedBp <= 0 and party.bossEngaged ~= true then
+			return { ok = true, code = "NOT_A_PARTICIPANT", forfeited = false }
+		end
+		party.bossContributionBp = 0
+		party.bossRewardEligible = false
+		party.bossExitReady = false
+		party.bossEngaged = false
+		party.bossContributionForfeited = true
+		party.bossContributionForfeitReason = reason or "EXIT_BEFORE_BOSS_DEFEAT"
+		if wasParticipant then
+			local entry = session.participants[party.partyId]
+			entry.state = "WITHDRAWN"
+			entry.withdrawnTurn = run.turn
+			entry.withdrawReason = reason or "EXIT_BEFORE_BOSS_DEFEAT"
+			entry.rewardEligible = false
+			entry.contributionBp = 0
+			entry.preliminaryContributionBp = 0
+			-- Keep the row for auditing, but drop it from participantOrder so aggregation and the
+			-- largest-remainder item split renormalize across the remaining participants only.
+			local remainingOrder = {}
+			for _, participantId in ipairs(session.participantOrder or {}) do
+				if participantId ~= party.partyId then
+					table.insert(remainingOrder, participantId)
+				end
+			end
+			session.participantOrder = remainingOrder
+			session.withdrawnOrder = session.withdrawnOrder or {}
+			table.insert(session.withdrawnOrder, party.partyId)
+			-- An emptied session must not stay ENGAGED, or AdvanceBossSession would finalize a
+			-- victory with zero eligible participants.
+			if #remainingOrder == 0 and session.status == "ENGAGED" then
+				session.status = "IDLE"
+				session.battleResolvedCount = 0
+				session.battleSuccessCount = 0
+				log("DE-BOSS SESSION_EMPTIED_BY_WITHDRAW turn=" .. tostring(run.turn))
+			end
+		end
+		log("DE-BOSS CONTRIBUTION_FORFEITED party=" .. tostring(party.partyId)
+			.. " reason=" .. tostring(reason or "EXIT_BEFORE_BOSS_DEFEAT")
+			.. " forfeitedBp=" .. tostring(forfeitedBp)
+			.. " tier=" .. tostring(party.lastBossTier or "MAIN")
+			.. " remaining=" .. tostring(#(session ~= nil and session.participantOrder or {})))
+		return { ok = true, code = "OK", forfeited = true, forfeitedBp = forfeitedBp }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetBossContributionMetrics(table party)
 		-- Implements the GetBossContributionMetrics responsibility behind the manual exploration facade.
 		local metrics = party.lastCombatMetrics or {}
@@ -143,18 +344,36 @@ script ManualExplorationBossDomainLogic extends Logic
 			and resolvingParty.pendingNodeBattle.battleKey or entry.battleKey or ""
 		entry.metrics = self:GetBossContributionMetrics(resolvingParty)
 		entry.resolvedTurn = run.turn
+		local replay = resolvingParty ~= nil and (resolvingParty.lastCombatReplay or (resolvingParty.pendingNodeBattle ~= nil and resolvingParty.pendingNodeBattle.replay)) or nil
+		if replay ~= nil and (replay.bossMaxHpTotal or 0) > 0 then
+			local applied = self:ApplyBossDamageFromBattle(run, replay, "BOSS")
+			if applied.ok == true then
+				entry.bossDamageApplied = true
+				entry.bossDamageDealt = applied.damage or 0
+			else
+				log_error("DE-BOSS PERSISTENT_HP_APPLY_FAILED code=" .. tostring(applied.code)
+					.. " party=" .. tostring(resolvingParty.partyId))
+			end
+		end
 		resolvingParty.bossEngaged = true
 		resolvingParty.bossBattleWon = won
 		session.battleResolvedCount = (session.battleResolvedCount or 0) + 1
 		if won then
 			session.battleSuccessCount = (session.battleSuccessCount or 0) + 1
 		end
-		local damageProxy = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_DAMAGE"),
-			math.floor((entry.metrics.damage or entry.power or 0)
-				/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_DAMAGE_PROXY_DIVISOR")))
-		session.sharedBossHp = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_SHARED_HP"),
-			(session.sharedBossHp or run.environment.bossHp) - damageProxy)
-		run.environment.bossHp = session.sharedBossHp
+		-- Player-rendered battles report real boss damage; the persisted pool is already reduced by
+		-- SupportApplyPersistentBossDamage before this point, so mirror it instead of re-deducting.
+		-- Off-screen parties without a replay still fall back to the deterministic power proxy.
+		if entry.bossDamageApplied == true then
+			session.sharedBossHp = math.max(0, run.environment.bossHp or 0)
+		else
+			local damageProxy = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_DAMAGE"),
+				math.floor((entry.metrics.damage or entry.power or 0)
+					/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_DAMAGE_PROXY_DIVISOR")))
+			session.sharedBossHp = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_SHARED_HP"),
+				(session.sharedBossHp or run.environment.bossHp) - damageProxy)
+			run.environment.bossHp = session.sharedBossHp
+		end
 		log("DE-GDD10 BOSS_BATTLE_RECORDED party=" .. resolvingParty.partyId .. " won=" .. tostring(won)
 			.. " elapsed=" .. tostring(math.max(0, run.turn - (session.startTurn or run.turn)))
 			.. " remaining=" .. tostring(math.max(0, (session.endTurn or run.turn) - run.turn)))
@@ -187,8 +406,9 @@ script ManualExplorationBossDomainLogic extends Logic
 		end
 		local metrics = self:SupportAggregateBossSessionMetrics(run, session)
 		session.status = won and "VICTORY" or "FAILED"
-		session.sharedBossHp = won and 0 or math.max(
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_SHARED_HP"), run.environment.bossHp)
+		-- Mirror the persisted pool exactly on failure. Applying MANUAL_BOSS_MIN_SHARED_HP as a floor
+		-- here would report MORE HP than the boss actually has, which reads as regeneration.
+		session.sharedBossHp = won and 0 or math.max(0, run.environment.bossHp or 0)
 		self:SupportDistributeBossSessionRewards(run, session, won, bpFull, metrics.preliminaryTotal)
 		if won then
 			run.environment.bossHp = 0

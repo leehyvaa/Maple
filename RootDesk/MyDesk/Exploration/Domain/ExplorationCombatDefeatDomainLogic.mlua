@@ -316,6 +316,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				cause = injuryCause, severity = "LIGHT", applied = false }
 		end
 		if plan.routed then
+			-- Forced out before the boss died: the contribution share is forfeited, same as a
+			-- voluntary escape. Reward requires escaping AFTER the boss is dead.
+			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "FORCED_ROUT")
 			party.state = "FORCED_ROUTED"
 			party.retainedRewardBp = policy.retainedRewardBp
 			run.stopReason = "SETTLEMENT"
@@ -460,6 +463,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				stopReason = stopReason, plunder = _AsyncSnapshotLogic:CopyValue(plan.plunder) }
 		end
 		if plan.routed then
+			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "FORCED_ROUT")
 			party.state = "FORCED_ROUTED"
 			party.retainedRewardBp = built.policy.retainedRewardBp
 			run.stopReason = "SETTLEMENT"
@@ -521,6 +525,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				playerParty, replay, playerParty.pendingNodeBattle)
 		else playerParty.lastBattleMonsterDefeated = 0 end
 		local battleKey = replay.winner ~= "PARTY" and self:BuildMonsterBattleKey(data.run.manual, playerParty) or ""
+		-- Store the replay on party so boss/hidden-boss resolution can persist the real damage dealt to the
+		-- boss instead of a power proxy. Boss HP never regenerates between attempts.
+		playerParty.lastCombatReplay = replay
 		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(data.run.manual, playerParty,
 			replay.winner == "PARTY")
 		if battleResolved == nil or battleResolved.ok ~= true then

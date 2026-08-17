@@ -251,8 +251,12 @@ script SettlementRewardPolicyLogic extends Logic
 		local party = self:GetExplorationParty(run)
 		local environment = run ~= nil and run.manual ~= nil and run.manual.environment or (run ~= nil
 			and run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
+		-- Final guard for the boss-contribution rule: a party that left the dungeon before the boss
+		-- died has bossContributionForfeited set and must not receive boss material rewards, even if
+		-- the boss was killed afterwards by someone else.
 		local eligible = run ~= nil and run.rewardMode == "STANDARD" and run.winner == "PARTY"
 			and party ~= nil and environment ~= nil
+			and party.bossContributionForfeited ~= true
 			and (environment.bossDefeated == true or environment.hiddenBossDefeated == true)
 			and (party.bossContributionBp or 0) >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP")
 		local rawGrade = run ~= nil and (run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade

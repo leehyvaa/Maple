@@ -728,6 +728,12 @@ script PlayerRunStateSupportLogic extends Logic
 		if encounterKind == "HIDDEN_BOSS" then
 			combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter)
 		end
+		-- A dungeon boss never heals. Whatever HP the previous challenger left it at is the HP the
+		-- next expedition faces, so the persisted value overrides the freshly built spec.
+		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" then
+			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(
+				data.run.manual, combatEncounter, encounterKind)
+		end
 		local mutation = data.run.manual.environment.weeklyMutation
 		if mutation ~= nil and mutation.monsterAttackIncreased == true then
 			local weeklyMonsterPowerPercent = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT")

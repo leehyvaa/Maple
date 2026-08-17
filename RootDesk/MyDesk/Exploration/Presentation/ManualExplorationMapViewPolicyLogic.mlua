@@ -302,6 +302,35 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildBossNodeHealth(table manual, table party, string nodeId, string discoveredType)
+		-- Boss/hidden-boss nodes show the boss portrait plus a percent-only HP bar. It is readable
+		-- from an ADJACENT node (moveSet) or from the node itself — not from across the whole map —
+		-- so scouting the boss stays a real decision.
+		local invisible = { visible = false, hpPercent = 0, defeated = false, tier = "" }
+		if manual == nil or party == nil or nodeId == nil or nodeId == "" then return invisible end
+		local graph = manual.graph or {}
+		local environment = manual.environment or {}
+		local isBossNode = graph.bossNodeId ~= nil and graph.bossNodeId ~= "" and graph.bossNodeId == nodeId
+		local isHiddenNode = graph.hiddenBossNodeId ~= nil and graph.hiddenBossNodeId ~= ""
+			and graph.hiddenBossNodeId == nodeId
+		-- A node whose discovered type is BOSS counts even if the projected bossNodeId is still
+		-- fogged, which is what happens right after the party first sees the node.
+		if not isBossNode and not isHiddenNode then
+			if discoveredType == "BOSS" then
+				isBossNode = true
+			else
+				return invisible
+			end
+		end
+		local health = isHiddenNode and environment.hiddenBossHealth or environment.bossHealth
+		if type(health) ~= "table" then return invisible end
+		-- The hidden boss only exists on the map once it has been awakened.
+		if isHiddenNode and health.awakened ~= true and health.defeated ~= true then return invisible end
+		return { visible = true, hpPercent = math.max(0, math.min(100, health.hpPercent or 0)),
+			defeated = health.defeated == true, tier = isHiddenNode and "HIDDEN" or "MAIN" }
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildNodeDTOs(table manual, table party, table moveSet)
 		-- Builds node dt os from validated input without changing authority.
 		local result = {}
@@ -315,10 +344,16 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			if wasVisited or isCurrent then
 				discoveredType = self:GetCanonicalNodeType(manual, nodeId)
 			end
+			local bossHealth = self:BuildBossNodeHealth(manual, party, nodeId, discoveredType)
+			-- Adjacent (canMove) or standing on it: close enough to read the boss's condition.
+			local bossVisible = bossHealth.visible == true and (canMove or isCurrent)
 			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
 				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
 				wasVisited = wasVisited, discoveredType = discoveredType,
-				typeLabel = self:NodeTypeLabel(discoveredType or "UNKNOWN") })
+				typeLabel = self:NodeTypeLabel(discoveredType or "UNKNOWN"),
+				bossVisible = bossVisible, bossTier = bossHealth.tier,
+				bossHpPercent = bossHealth.hpPercent, bossDefeated = bossHealth.defeated,
+				bossHpText = bossVisible and (tostring(bossHealth.hpPercent) .. "%") or "" })
 		end
 		return result
 	end

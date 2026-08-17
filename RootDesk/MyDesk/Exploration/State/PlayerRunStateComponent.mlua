@@ -354,6 +354,13 @@ script PlayerRunStateComponent extends Component
 			maxSupply = party.maxSupply or supplyDefault,
 			mobility = party.mobility or 0,
 			actionGauge = party.actionGauge or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY"),
+			-- Node-function action delay: while frozen the gauge does not charge at all, so the HUD must
+			-- show "busy" instead of a stalled bar. remainingTicks is server-computed elapsed ticks.
+			gaugeFrozen = manual ~= nil
+				and _ManualExplorationPartyDomainLogic:IsGaugeFrozen(manual, party) or false,
+			gaugeFrozenRemainingTicks = manual ~= nil
+				and _ManualExplorationPartyDomainLogic:GetGaugeFreezeRemainingTicks(manual, party) or 0,
+			gaugeFrozenReason = party.gaugeFrozenReason or "",
 			commandIndex = party.commandIndex or 0,
 			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true,
 			hpPercent = hpSummary.averageMemberHpPercent, averageMemberHpPercent = hpSummary.averageMemberHpPercent,
@@ -458,6 +465,17 @@ script PlayerRunStateComponent extends Component
 		local weekly = source.weeklyMutation or {}
 		local earthquake = source.earthquakeState or {}
 		local fog = source.fogState or {}
+		-- Boss HP is disclosed as PERCENT ONLY. Absolute HP stays server-side so the client cannot
+		-- derive exact boss stats, matching the rival HUD's PERCENT_ONLY disclosure policy.
+		local hidden = source.hiddenBoss or {}
+		local bossMaxHp = math.max(1, source.bossMaxHp or source.bossHp
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
+		local bossHpPercent = source.bossDefeated == true and 0
+			or math.floor(math.max(0, math.min(bossMaxHp, source.bossHp or bossMaxHp)) * 100 / bossMaxHp)
+		local hiddenMaxHp = math.max(1, hidden.maxHp
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
+		local hiddenHpPercent = hidden.defeated == true and 0
+			or math.floor(math.max(0, math.min(hiddenMaxHp, hidden.hp or hiddenMaxHp)) * 100 / hiddenMaxHp)
 		return {
 			closureWarning = source.closureWarning == true, unstable = source.unstable == true,
 			collapseTurn = source.collapseTurn or 0, collapseActive = source.collapseActive == true,
@@ -474,7 +492,12 @@ script PlayerRunStateComponent extends Component
 				lastActivationTurn = earthquake.lastActivationTurn or 0,
 				overrides = earthquake.overrides or { schemaVersion = 1 },
 				restoreTicks = earthquake.restoreTicks or { schemaVersion = 1 } },
-			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true }
+			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true },
+			bossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
+				hpPercent = bossHpPercent, defeated = source.bossDefeated == true },
+			hiddenBossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
+				hpPercent = hiddenHpPercent, defeated = hidden.defeated == true,
+				awakened = hidden.active == true }
 		}
 	end
 

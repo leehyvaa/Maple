@@ -180,6 +180,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT"))
 				% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")))
 				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD")
+			-- Off-screen NPC squads have no rendered replay, so boss resolution falls back to the
+			-- deterministic power proxy for their share of the shared boss HP.
 			local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, npc, survived)
 			if battleResolved == nil or battleResolved.ok ~= true then
 				log_error("DE-NPC NODE_BATTLE_RESOLVE_FAILED party=" .. tostring(npc.partyId)
@@ -227,7 +229,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			local best = nil
 			for _, partyId in ipairs(run.partyOrder or {}) do
 				local candidate = run.parties[partyId]
+				-- A frozen party is mid node-function downtime: it is not eligible to act even if its
+				-- gauge was already at/over READY when the freeze started.
 				if candidate ~= nil and candidate.state == "ACTIVE"
+					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, candidate)
 					and (candidate.actionGauge or 0) >= gaugeReady then
 					if best == nil or candidate.actionGauge > best.actionGauge
 						or (candidate.actionGauge == best.actionGauge and candidate.mobility > best.mobility)
@@ -245,7 +250,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			run.elapsedTicks = (run.elapsedTicks or 0) + 1
 			for _, gaugePartyId in ipairs(run.partyOrder or {}) do
 				local gaugeParty = run.parties[gaugePartyId]
-				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE" then
+				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE"
+					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, gaugeParty) then
 					gaugeParty.actionGauge = math.min(gaugeMax,
 						(gaugeParty.actionGauge or 0) + (gaugeParty.mobility or mobilityDefault))
 				end
@@ -269,6 +275,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			for index = 2, #run.partyOrder do
 				local candidate = run.parties[run.partyOrder[index]]
 				if candidate ~= nil and candidate.state == "ACTIVE"
+					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, candidate)
 					and (candidate.actionGauge or 0) >= gaugeReady then
 					if best == nil or candidate.actionGauge > best.actionGauge
 						or (candidate.actionGauge == best.actionGauge and candidate.mobility > best.mobility)
@@ -286,7 +293,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			run.elapsedTicks = (run.elapsedTicks or 0) + 1
 			for _, gaugePartyId in ipairs(run.partyOrder or {}) do
 				local gaugeParty = run.parties[gaugePartyId]
-				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE" then
+				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE"
+					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, gaugeParty) then
 					gaugeParty.actionGauge = math.min(gaugeMax,
 						(gaugeParty.actionGauge or 0) + (gaugeParty.mobility or mobilityDefault))
 				end

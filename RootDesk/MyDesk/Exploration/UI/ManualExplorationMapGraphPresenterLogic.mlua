@@ -79,9 +79,18 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	method string BuildGraphRenderSignature(table manual, table playerParty, table moveSet)
 		-- Folds raw graph state before allocating presentation DTOs.
 		local graph = manual ~= nil and manual.graph or nil
+		local environment = manual ~= nil and manual.environment or nil
+		local bossHealth = environment ~= nil and environment.bossHealth or nil
+		local hiddenHealth = environment ~= nil and environment.hiddenBossHealth or nil
 		local parts = { tostring(graph ~= nil and (graph.graphId or "") or ""),
 			tostring(playerParty ~= nil and (playerParty.nodeId or "") or ""),
-			tostring(playerParty ~= nil and playerParty.revealAdjacentLinkRisk == true) }
+			tostring(playerParty ~= nil and playerParty.revealAdjacentLinkRisk == true),
+			-- Boss HP is drawn on the node marker, so a HP change must dirty the graph render.
+			tostring(bossHealth ~= nil and (bossHealth.hpPercent or 0) or -1),
+			tostring(bossHealth ~= nil and bossHealth.defeated == true),
+			tostring(hiddenHealth ~= nil and (hiddenHealth.hpPercent or 0) or -1),
+			tostring(hiddenHealth ~= nil and hiddenHealth.defeated == true),
+			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true) }
 		for _, node in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
 			local nodeId = node.nodeId or ""
 			table.insert(parts, tostring(nodeId)

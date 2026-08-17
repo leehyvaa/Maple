@@ -424,6 +424,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 			party.exhaustionInjuryPending = true
 		end
 		if party.exhaustionCount >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_FORCE_ROUT_THRESHOLD") then
+			-- Supply exhaustion is an involuntary exit, and the rule is exit-based, not intent-based.
+			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "SUPPLY_EXHAUSTION")
 			party.state = "FORCED_ROUTED"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_RETAINED_REWARD_BP")
 			party.injuryCause = "SUPPLY_EXHAUSTION"
@@ -454,6 +456,63 @@ script ManualExplorationPartyDomainLogic extends Logic
 				party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
 			end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetNodeFunctionActionDelayTicks(string kind)
+		-- Post-use action delay in dungeon-global elapsed ticks, per node-function kind. This is the
+		-- acting party's own downtime ("it spent that time fighting / mining"), which is a different
+		-- axis from the node's shared reuse lock in GetNodeFunctionCooldownTicks.
+		if kind == "MONSTER" then
+			return math.max(0, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_ACTION_DELAY_TICKS"))
+		end
+		if kind == "FARMING" then
+			return math.max(0, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_ACTION_DELAY_TICKS"))
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsGaugeFrozen(table run, table party)
+		-- Single authoritative predicate shared by every gauge charging loop and the client DTO.
+		if run == nil or party == nil then return false end
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		return nowTick < math.max(0, math.floor(party.gaugeFrozenUntilTick or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FreezeActionGauge(table run, table partyIn, string kind, string reason)
+		-- Freezes ONE party's gauge for N ticks after it finished using a node function. The dungeon
+		-- clock (run.elapsedTicks) keeps advancing and every other ACTIVE party keeps charging, so the
+		-- presentation reads as "this squad is busy fighting while the others move on".
+		-- Internally the fight/gathering already resolved instantly; this is purely the pacing tail.
+		local party = partyIn
+		if run == nil or party == nil then return end
+		local delayTicks = self:GetNodeFunctionActionDelayTicks(kind)
+		if delayTicks <= 0 then return end
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local untilTick = nowTick + delayTicks
+		-- Never shorten an existing freeze (a later overlapping source must not grant a free action).
+		if untilTick <= math.max(0, math.floor(party.gaugeFrozenUntilTick or 0)) then return end
+		party.gaugeFrozenUntilTick = untilTick
+		party.gaugeFrozenReason = reason or kind or ""
+		-- Drain any banked overflow. MANUAL_ACTION_GAUGE_MAX allows up to ~2 stored extra actions, so
+		-- without this the party would burst-act the moment the freeze lifts and the delay would be
+		-- invisible. Clamping to READY-1 guarantees it must charge again after waiting.
+		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
+		party.actionGauge = math.max(0, math.min(party.actionGauge or 0, gaugeReady - 1))
+		log("DE-GAUGE FREEZE party=" .. tostring(party.partyId) .. " kind=" .. tostring(kind)
+			.. " reason=" .. tostring(party.gaugeFrozenReason) .. " tick=" .. tostring(nowTick)
+			.. " untilTick=" .. tostring(untilTick) .. " delayTicks=" .. tostring(delayTicks)
+			.. " gauge=" .. tostring(party.actionGauge))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetGaugeFreezeRemainingTicks(table run, table party)
+		-- Remaining frozen ticks for HUD/DTO projection; 0 when the party may charge normally.
+		if run == nil or party == nil then return 0 end
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		return math.max(0, math.max(0, math.floor(party.gaugeFrozenUntilTick or 0)) - nowTick)
 	end
 
 	@ExecSpace("ServerOnly")

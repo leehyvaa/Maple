@@ -64,6 +64,65 @@ function parseJson(value, label) {
   }
 }
 
+// Effect-operation contract: op names and required parameters must match the
+// canonical schema in tools/msw/builders/lib/event_effect_ops.cjs, which mirrors
+// ValidateCanonicalOperations (DungeonContentRepositoryParseLogic.mlua).
+const { OPS, isKnownOp } = require("./builders/lib/event_effect_ops.cjs");
+
+const OP_JSON_KEYS = {
+  ROLL_EQUIPMENT_DROP_KEEP_HIGHEST: { count: "rolls" },
+  REVEAL_NODES: { count: "radius" },
+  ENVIRONMENT_DAMAGE_IMMUNITY: { count: "action_count" },
+  IGNORE_THEME_MOBILITY_PENALTY: { count: "move_count" },
+  MOVE_ALONG_SELECTED_PATH: { count: "edge_count" },
+  REVEAL_NEXT_NODE_TYPE: { nodeType: "node_type" },
+  START_MONSTER_ENCOUNTER: { poolId: "pool_id" },
+  RESOURCE_FLAT: { resourceId: "resource_id" },
+  RESOURCE_RANGE: { resourceId: "resource_id" },
+  RESOURCE_FLAT_CHANCE: { resourceId: "resource_id" },
+  RESOURCE_RATE_LOSS: { resourceId: "resource_id", value: "min", valueMax: "max" },
+  RUN_MODIFIER: { value: "damage_done_rate" },
+};
+
+function checkOperations(operations, label) {
+  for (const [index, operation] of operations.entries()) {
+    const at = `${label}[${index}]`;
+    if (operation === null || typeof operation !== "object" || Array.isArray(operation)) {
+      failures.push(`${at} must be an object`);
+      continue;
+    }
+    const op = operation.op;
+    if (!isKnownOp(op)) {
+      failures.push(`${at} unknown op ${JSON.stringify(op)}`);
+      continue;
+    }
+    const renames = OP_JSON_KEYS[op] || {};
+    if (op === "RESOURCE_RANGE") {
+      // Authored as two CSV columns (value/valueMax) but serialized as one [min,max] tuple.
+      check(operation.resource_id !== undefined, `${at} RESOURCE_RANGE missing required resource_id`);
+      check(Array.isArray(operation.value) && operation.value.length === 2
+        && operation.value.every((entry) => typeof entry === "number"),
+        `${at} RESOURCE_RANGE value must be a [min,max] number pair`);
+      check(!Array.isArray(operation.value) || operation.value[0] <= operation.value[1],
+        `${at} RESOURCE_RANGE min exceeds max`);
+    } else {
+      for (const column of OPS[op].required) {
+        const key = renames[column] || column;
+        check(operation[key] !== undefined, `${at} ${op} missing required ${key}`);
+      }
+    }
+    if (op === "WEIGHTED_REWARD") {
+      check(Array.isArray(operation.entries) && operation.entries.length > 0, `${at} WEIGHTED_REWARD needs entries`);
+      for (const [entryIndex, entry] of (operation.entries || []).entries()) {
+        const entryAt = `${at}.entries[${entryIndex}]`;
+        check(typeof entry?.weight === "number" && entry.weight > 0, `${entryAt} weight must be a positive number`);
+        check(Array.isArray(entry?.effects) && entry.effects.length > 0, `${entryAt} needs effects`);
+        if (Array.isArray(entry?.effects)) checkOperations(entry.effects, `${entryAt}.effects`);
+      }
+    }
+  }
+}
+
 const expectedCounts = {
   MonsterFullData: 56,
   MonsterEncounterPoolData: 14,
@@ -219,10 +278,20 @@ for (const choice of data.EventChoiceData) {
   for (const field of ["costJson", "successJson", "failureJson", "majorFailureJson"]) {
     const decoded = parseJson(choice[field], `${choice.choiceId}.${field}`);
     check(decoded === null || Array.isArray(decoded), `${choice.choiceId}.${field} must be an array`);
+    if (Array.isArray(decoded)) checkOperations(decoded, `${choice.choiceId}.${field}`);
   }
   choiceCount.set(choice.eventId, (choiceCount.get(choice.eventId) || 0) + 1);
 }
 for (const event of events) check((choiceCount.get(event.eventId) || 0) >= 1, `${event.eventId} has no choices`);
+
+// Validate EventEffectData.csv authoring source table
+try {
+  const { validateEffectTable } = require("./builders/build_event_effect_data.cjs");
+  const effectRows = readCsv("EventEffectData");
+  validateEffectTable({ rows: effectRows }, { rows: data.EventChoiceData });
+} catch (error) {
+  failures.push(`EventEffectData validation error: ${error.message}`);
+}
 
 const eventPoolKeys = new Set();
 const eventPoolCoverage = new Map();

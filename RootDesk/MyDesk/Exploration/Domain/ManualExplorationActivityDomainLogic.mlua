@@ -292,6 +292,11 @@ script ManualExplorationActivityDomainLogic extends Logic
 			_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(
 				run, party, activity.nodeId, activity.claimToken or activity.activityToken or "", "FARMING_DEPLETED")
 		end
+		-- Gathering session ends here (TRAP phase returns earlier with continueMiniGame, so this runs
+		-- exactly once per session). Charge the pacing tail as frozen gauge ticks: the stage resolved
+		-- instantly, but the squad reads as busy mining while other squads keep acting. Depleted sites
+		-- freeze too — the time was still spent swinging the pick.
+		_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, party, "FARMING", "FARMING_COMPLETE")
 		party.pendingActivity = { kind = "NONE" }
 		return { stagedReward = stagedReward, rareAwarded = rewardCalc.rareAwarded,
 			extraBundleAwarded = rewardCalc.extraBundleAwarded,

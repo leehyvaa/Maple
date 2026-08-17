@@ -151,6 +151,52 @@
 - `EventData.hiddenBossTriggerId`는 `A`, `B`, 빈 값만 허용합니다. A/B 행은 `notificationLocaleKey`가 필수이며, 알림 원문은 `LocaleAdventureData.csv`에서 던전별로 편집합니다.
 - A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`에서 보스를 고르고 일반 몬스터 노드 하나를 히든 보스 노드로 전환합니다.
 
+### 2.4 이벤트 효과 연산 계약 (canonical operations)
+
+선택지의 효과는 `EventEffectData.csv`가 **작성 권위**이고, `EventChoiceData.csv`의
+`costJson`·`successJson`·`failureJson`·`majorFailureJson` 4열은
+`build_event_effect_data.cjs`가 만드는 **생성 산출물**입니다. JSON 열을 직접 손으로 고치지 마세요.
+
+- 한 행이 효과 하나입니다. `phase`는 `COST`·`SUCCESS`·`FAILURE`·`MAJOR_FAILURE`.
+- 같은 `choiceId`+`phase` 안에서는 `seq` 오름차순으로 적용되며, 첫 실패에서 중단됩니다.
+- `WEIGHTED_REWARD`의 하위 효과는 `parentSeq`로 부모를 가리키고 `weight`로 추첨 가중치를 적습니다. 같은 `weight` 값끼리 한 묶음(entry)이 됩니다.
+- 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
+- 허용 연산은 아래 29종뿐입니다. 런타임 권위는 `DungeonContentRepositoryParseLogic.ValidateCanonicalOperations`이며, 실제 동작은 `DungeonEventLogic.SupportApplyCanonical*Op`입니다. `audit_canonical_dungeon_content.cjs`가 op 이름과 필수 열을 검사합니다.
+
+비율(`rate` 타입)은 `0.12 = 12%`처럼 소수로 적습니다(basis point 아님). 런타임이 `MANUAL_BP_FULL`로 환산합니다.
+
+| op | 필수 열 | 의미 |
+| --- | --- | --- |
+| `SUPPLY_FLAT` | `value` | 보급품 증감(음수 허용). 0~`maxSupply`로 클램프 |
+| `RESOURCE_FLAT` | `resourceId`, `value` | 자원 정액 지급(음수=회수) |
+| `RESOURCE_RANGE` | `resourceId`, `value`, `valueMax` | `value`~`valueMax` 범위 결정론적 난수 지급 |
+| `RESOURCE_FLAT_CHANCE` | `resourceId`, `value`, `rate` | `rate` 확률로 정액 지급 |
+| `RESOURCE_RATE_LOSS` | `resourceId`, `rate` | 보유량의 `rate` 비율 손실. `value`=하한, `valueMax`=상한 |
+| `PARTY_HEAL_MAX_HP_RATE` | `value` | 최대 HP 대비 비율 회복 |
+| `PARTY_MAX_HP_DAMAGE_RATE` | `value` | 최대 HP 대비 비율 피해(탐험대 전체) |
+| `TARGET_MAX_HP_DAMAGE_RATE` | `value` | 위와 동일 처리 |
+| `DROP_SKILL_STONE` | `grade`, `rate` | `rate` 확률로 스킬석 보류 보상 +1. `grade`=`LOW`\|`MID`\|`HIGH` |
+| `ROLL_EQUIPMENT_DROP` | `count` | 장비 굴림 횟수 추가(최소 1) |
+| `ROLL_EQUIPMENT_DROP_KEEP_HIGHEST` | `count` | `count`회 굴려 최상위 1개만 유지 |
+| `ROLL_INJURY` | `cause` | 부상 판정 예약. 최초 원인만 기록 |
+| `CONSUME_ACTION` | `value` | 행동 게이지 소모(단위=`MANUAL_EVENT_ACTION_GAUGE_UNIT`) |
+| `RUN_MODIFIER` | `value` | 탐험 피해·회복 증가율(두 키에 동일 적용) |
+| `NEXT_COMBAT_START_STATUS` | `status` | 다음 전투 시작 상태. `MANA_SEAL`·`WEAKEN`은 전용 플래그 |
+| `NEXT_ELITE_DROP_RATE` | `value` | 다음 정예 드롭률 가산 |
+| `REVEAL_NODES` | `count` | 현재 노드 기준 반경 `count` 공개 |
+| `REVEAL_MAP_FIELDS` | — | 맵 전체 및 간선 공개 |
+| `REVEAL_NEXT_NODE_TYPE` | `nodeType` | 노드 타입 공개. 현재 `ELITE`만 반응 |
+| `REMOVE_ALL_TRACES` | — | 해당 소대의 모든 흔적 제거 |
+| `START_MONSTER_ENCOUNTER` | `poolId` | 일반 전투 발생. `MonsterEncounterPoolData` FK |
+| `START_ELITE_ENCOUNTER` | — | 정예 전투 발생 |
+| `ENVIRONMENT_DAMAGE_IMMUNITY` | `theme`, `count` | 환경 피해 면역 행동 수 |
+| `IGNORE_THEME_MOBILITY_PENALTY` | `theme`, `count` | 이동 패널티 무시 이동 수 |
+| `MOVE_ALONG_SELECTED_PATH` | `count` | 무료 이동 크레딧 `count` |
+| `IGNORE_POST_COMBAT_SUPPLY_COST` | `theme`, `count` | 전투 후 보급 소모 면제 횟수 |
+| `GRANT_FARM_PROFILE_RATE` | `value` | 파밍 수율 배율 |
+| `TRIGGER_EARTHQUAKE` | — | 던전 지진 발생 |
+| `WEIGHTED_REWARD` | — | 가중 추첨. 하위 효과는 `parentSeq`+`weight`로 연결 |
+
 ## 3. 하급 숲 샘플 맵 외부 풀
 
 부록 15의 하급 숲 샘플 맵이 자원 채집 활동에서 참조하는 함정 풀과 이벤트 풀은 아래 값을 사용합니다. 맵 로딩 시 같은 마스터 데이터 버전에서 모든 ID가 해석되어야 합니다.

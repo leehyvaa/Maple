@@ -131,6 +131,10 @@ script AutoExplorationCombatLogic extends Logic
 			end
 		end
 		encounter.themeId = run.dungeonTheme or ""
+		-- Same no-regeneration rule as manual exploration: enter at whatever HP the boss was left at.
+		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" then
+			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(run, encounter, encounterKind)
+		end
 		local snapshotResult = self:BuildContinuousCombatSnapshots(party)
 		if not snapshotResult.ok then
 			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party,
@@ -169,8 +173,9 @@ script AutoExplorationCombatLogic extends Logic
 					.. " turn=" .. tostring(run.turn))
 			end
 		end
+		-- Auto exploration runs the same authoritative engine, so its boss damage persists identically.
 		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party,
-			battle.winner == "PARTY")
+			battle.winner == "PARTY", battle)
 		if battleResolved == nil or battleResolved.ok ~= true then
 			return battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
 		end

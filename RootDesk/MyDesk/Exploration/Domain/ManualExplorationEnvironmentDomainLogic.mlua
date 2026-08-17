@@ -318,6 +318,10 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			for _, timeoutPartyId in ipairs(run.partyOrder or {}) do
 				local timeoutParty = run.parties[timeoutPartyId]
 				if timeoutParty ~= nil and timeoutParty.state == "ACTIVE" then
+					-- Dungeon closure pushes everyone out; nobody who leaves with the boss still
+					-- alive keeps a contribution share.
+					_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, timeoutParty,
+						"DUNGEON_TIMEOUT")
 					timeoutParty.state = "FORCED_ROUTED"
 					timeoutParty.retainedRewardBp = forcedRoutRetainedRewardBp
 					timeoutParty.injuryCause = "DUNGEON_TIMEOUT"
