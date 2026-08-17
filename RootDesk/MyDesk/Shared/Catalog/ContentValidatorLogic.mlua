@@ -34,12 +34,16 @@ script ContentValidatorLogic extends Logic
 			for _, keyColumn in ipairs(columns) do
 				local value = dataSet:GetCell(row, keyColumn)
 				if value == nil or value == "" then
+					log_error("DE-DATA PRIMARY_KEY_CELL_INVALID dataSet=" .. dataSetName
+						.. " row=" .. tostring(row) .. " column=" .. tostring(keyColumn))
 					return nil
 				end
 				table.insert(parts, tostring(value))
 			end
 			local id = table.concat(parts, "\30")
 			if ids[id] then
+				log_error("DE-DATA PRIMARY_KEY_DUPLICATE dataSet=" .. dataSetName
+					.. " row=" .. tostring(row) .. " key=" .. tostring(id))
 				return nil
 			end
 			ids[id] = true
