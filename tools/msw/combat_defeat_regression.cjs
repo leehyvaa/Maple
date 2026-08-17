@@ -10,6 +10,7 @@ const marker = (text, value, id) => assertThat(text.includes(value), id);
 
 const hpDomain = read("RootDesk/MyDesk/Exploration/Domain/ExplorationPartyHpDomainLogic.mlua");
 const defeat = read("RootDesk/MyDesk/Exploration/Domain/ExplorationCombatDefeatDomainLogic.mlua");
+const bossDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationBossDomainLogic.mlua");
 const runDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationRunDomainLogic.mlua");
 const partyDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationPartyDomainLogic.mlua");
 const commandDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationCommandDomainLogic.mlua");
@@ -45,6 +46,11 @@ marker(defeat, "policy.algorithm .. \":\" .. battleKey", "V2_REVIEWED_RNG_NAMESP
 marker(defeat, "GetProcessedCombatDefeat", "DEFEAT_IDEMPOTENCY");
 marker(defeat, "ChooseEncounterRetreatNode", "SHARED_PUSHBACK_SELECTOR");
 marker(defeat, "BOSS_SESSION_WAITING", "BOSS_SESSION_EXCEPTION");
+marker(defeat, "BOSS_FAILURE = boss.injuryRiskBp or 5000", "BOSS_FAILURE_POLICY");
+marker(defeat, "HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000", "HIDDEN_BOSS_FAILURE_POLICY");
+marker(defeat, "BOSS = \"BOSS_FAILURE\", HIDDEN_BOSS = \"HIDDEN_BOSS_FAILURE\"", "BOSS_KINDS_IN_DEFEAT_PLAN");
+marker(bossDomain, "ApplyPlayerRegularCombatDefeat", "BOSS_DOMAIN_DELEGATES_DEFEAT");
+marker(bossDomain, "settled = false", "HIDDEN_BOSS_DEFEAT_NOT_SETTLED");
 marker(partyDomain, "ApplyWaitRecovery", "WAIT_RECOVERY_BOUNDARY");
 marker(partyDomain, "MANUAL_REST_NODE_WAIT_HEAL_BP", "WAIT_REST_NODE_VARIANT");
 marker(partyDomain, "ApplyRecoveryAttenuation", "WAIT_SHARED_ATTENUATION");
@@ -60,6 +66,7 @@ marker(plunder, "RIVAL_PLUNDER_RETRY_MISMATCH", "PLUNDER_PAYLOAD_MISMATCH");
 marker(activity, "MarkRivalPlunderApplied(run, plan.battleKey, plan)", "PLUNDER_ATOMIC_PLAN_MARK");
 marker(manual, "\"RIVAL\", \"RIVAL_DEFEAT\"", "MANUAL_RIVAL_COMMON_DEFEAT");
 marker(defeat, "battleKey, \"MONSTER\", \"MONSTER_DEFEAT\"", "MANUAL_MONSTER_COMMON_DEFEAT");
+marker(defeat, "battleKey, \"HIDDEN_BOSS\", \"HIDDEN_BOSS_FAILURE\"", "MANUAL_HIDDEN_BOSS_COMMON_DEFEAT");
 marker(autoRival, "ApplyPlayerRegularCombatDefeat", "AUTO_RIVAL_COMMON_DEFEAT");
 marker(autoCombat, "ApplyPlayerRegularCombatDefeat", "AUTO_MONSTER_COMMON_DEFEAT");
 marker(settlement, "SupportApplyResolvedCombatInjuries", "SETTLEMENT_RESOLVED_V2");
@@ -68,6 +75,8 @@ marker(settlement, "cause ~= \"RIVAL_DEFEAT\" and cause ~= \"MONSTER_DEFEAT\"",
 marker(settlement, "run.rewardMode == \"PRACTICE\"", "PRACTICE_ISOLATION");
 marker(injuryRules, "RIVAL_DEFEAT,2500,2500,true", "RIVAL_BASE_RISK_PRESERVED");
 marker(injuryRules, "MONSTER_DEFEAT,2500,2500,true", "MONSTER_BASE_RISK_PRESERVED");
+marker(injuryRules, "BOSS_FAILURE,5000,5500,true", "BOSS_BASE_RISK_PRESERVED");
+marker(injuryRules, "HIDDEN_BOSS_FAILURE,5000,5500,true", "HIDDEN_BOSS_BASE_RISK_PRESERVED");
 marker(autoRules, "RIVAL_LOSS_SUPPLY_DAMAGE,12,", "LEGACY_AUTO_SUPPLY_RULE_PRESERVED");
 
 function distribute(ids, total) {
@@ -104,6 +113,9 @@ function risk(base, vit, luck, skill) {
 assertThat(risk(2500, 10, 10, 0) === 2500, "RISK_BASE");
 assertThat(risk(2500, 30, 30, 5000) === 1000, "RISK_TOTAL_CAP");
 assertThat(risk(2500, 15, 15, 0) === 2125, "RISK_MULTIPLICATIVE_REDUCTION");
+assertThat(risk(5000, 10, 10, 0) === 5000, "BOSS_RISK_BASE");
+assertThat(risk(5000, 30, 30, 5000) === 2000, "BOSS_RISK_TOTAL_CAP");
+assertThat(risk(5000, 15, 15, 0) === 4250, "BOSS_RISK_MULTIPLICATIVE_REDUCTION");
 
 function v2Loss(state, key, rolledLight) {
   if (state.processed.has(key)) return state.processed.get(key);

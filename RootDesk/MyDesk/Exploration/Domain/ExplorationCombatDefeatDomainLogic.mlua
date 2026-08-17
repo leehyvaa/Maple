@@ -14,7 +14,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local lifecycle = _CharacterLifecycleCatalogLogic:GetLifecycleRule() or {}
 		local rival = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("RIVAL_DEFEAT") or {}
 		local monster = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("MONSTER_DEFEAT") or {}
-		return { schemaVersion = 2, algorithm = "player-combat-injury-v2",
+		local boss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("BOSS_FAILURE") or {}
+		local hiddenBoss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("HIDDEN_BOSS_FAILURE") or {}
+		return { schemaVersion = 2, algorithm = "player-combat-injury-v2", causeSchemaVersion = 2,
 			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
 			hpFloorBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_LOSS_HP_FLOOR_BP"),
 			retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP"),
@@ -26,7 +28,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			luckResistCapBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_INJURY_LUCK_RESIST_CAP_BP"),
 			totalResistCapBp = lifecycle.totalResistanceCapBp or 6000,
 			baseRiskBp = { RIVAL_DEFEAT = rival.injuryRiskBp or 2500,
-				MONSTER_DEFEAT = monster.injuryRiskBp or 2500 } }
+				MONSTER_DEFEAT = monster.injuryRiskBp or 2500,
+				BOSS_FAILURE = boss.injuryRiskBp or 5000,
+				HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000 } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -59,6 +63,18 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			policy.luckBaseline, policy.luckPointResistBp, policy.luckResistCapBp, policy.totalResistCapBp,
 			policy.baseRiskBp.RIVAL_DEFEAT, policy.baseRiskBp.MONSTER_DEFEAT }) do
 			if type(value) ~= "number" or value < 0 or value ~= math.floor(value) then
+				return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+			end
+		end
+		if policy.baseRiskBp.BOSS_FAILURE ~= nil then
+			local bossRisk = policy.baseRiskBp.BOSS_FAILURE
+			if type(bossRisk) ~= "number" or bossRisk < 0 or bossRisk ~= math.floor(bossRisk) or bossRisk > policy.bpFull then
+				return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+			end
+		end
+		if policy.baseRiskBp.HIDDEN_BOSS_FAILURE ~= nil then
+			local hiddenRisk = policy.baseRiskBp.HIDDEN_BOSS_FAILURE
+			if type(hiddenRisk) ~= "number" or hiddenRisk < 0 or hiddenRisk ~= math.floor(hiddenRisk) or hiddenRisk > policy.bpFull then
 				return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
 			end
 		end
@@ -129,9 +145,25 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			playerParty.combatDefeatCount = 0
 			changed = true
 		end
-		if validated.version == 2 and run.resolvedCombatInjuries == nil then
-			run.resolvedCombatInjuries = { schemaVersion = 1 }
-			changed = true
+		if validated.version == 2 then
+			if run.combatDefeatPolicy ~= nil and type(run.combatDefeatPolicy.baseRiskBp) == "table" then
+				if run.combatDefeatPolicy.baseRiskBp.BOSS_FAILURE == nil then
+					run.combatDefeatPolicy.baseRiskBp.BOSS_FAILURE = 5000
+					changed = true
+				end
+				if run.combatDefeatPolicy.baseRiskBp.HIDDEN_BOSS_FAILURE == nil then
+					run.combatDefeatPolicy.baseRiskBp.HIDDEN_BOSS_FAILURE = 5000
+					changed = true
+				end
+				if run.combatDefeatPolicy.causeSchemaVersion == nil or run.combatDefeatPolicy.causeSchemaVersion < 2 then
+					run.combatDefeatPolicy.causeSchemaVersion = 2
+					changed = true
+				end
+			end
+			if run.resolvedCombatInjuries == nil then
+				run.resolvedCombatInjuries = { schemaVersion = 1 }
+				changed = true
+			end
 		end
 		return { ok = true, changed = changed, code = "OK", policy = run.combatDefeatPolicy }
 	end
@@ -326,8 +358,14 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			or not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			return { ok = false, code = "COMBAT_DEFEAT_PLAYER_ONLY" }
 		end
-		if defeatKind ~= "RIVAL" and defeatKind ~= "MONSTER" then
+		local validKinds = { RIVAL = "RIVAL_DEFEAT", MONSTER = "MONSTER_DEFEAT",
+			BOSS = "BOSS_FAILURE", HIDDEN_BOSS = "HIDDEN_BOSS_FAILURE" }
+		local expectedCause = validKinds[defeatKind]
+		if expectedCause == nil then
 			return { ok = false, code = "COMBAT_DEFEAT_KIND_INVALID" }
+		end
+		if injuryCause ~= expectedCause then
+			return { ok = false, code = "COMBAT_INJURY_CAUSE_INVALID" }
 		end
 		if type(battleKey) ~= "string" or battleKey == "" then
 			return { ok = false, code = "COMBAT_DEFEAT_BATTLE_KEY_INVALID" }
@@ -499,13 +537,13 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		if pendingKind == "BOSS" then
 			applied.stopReason = "BOSS_SESSION_WAITING"; data.run.manual.stopReason = "BOSS_SESSION_WAITING"
 		elseif pendingKind == "HIDDEN_BOSS" and replay.winner ~= "PARTY" then
-			-- Only settle after ResolveNodeBattle actually forced the player party out.
-			if playerParty.state == "FORCED_ROUTED" and playerParty.injuryCause == "HIDDEN_BOSS_FAILURE" then
-				applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
-			else
-				log_error("DE-COMBAT HIDDEN_BOSS_SETTLEMENT_REJECTED state="
-					.. tostring(playerParty.state) .. " injury=" .. tostring(playerParty.injuryCause))
+			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
+				battleKey, "HIDDEN_BOSS", "HIDDEN_BOSS_FAILURE", { schemaVersion = 1, applied = false })
+			if not defeat.ok then
+				log_error("DE-COMBAT HIDDEN_BOSS_DEFEAT_FAILED code=" .. tostring(defeat.code))
+				return { ok = false, code = defeat.code or "HIDDEN_BOSS_DEFEAT_FAILED", applied = applied }
 			end
+			applied.stopReason = defeat.stopReason
 		elseif replay.winner ~= "PARTY" then
 			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
 				battleKey, "MONSTER", "MONSTER_DEFEAT", { schemaVersion = 1, applied = false })

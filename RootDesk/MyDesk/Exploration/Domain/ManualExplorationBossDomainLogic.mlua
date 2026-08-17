@@ -43,11 +43,9 @@ script ManualExplorationBossDomainLogic extends Logic
 		end
 		hidden.encounterState = "FAILED"
 		hidden.failedTurn = run.turn
-		party.state = "FORCED_ROUTED"
-		party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
-		party.injuryCause = "HIDDEN_BOSS_FAILURE"
+		hidden.failedByPartyId = party.partyId
 		log("DE-GDD10 HIDDEN_BOSS_FAILED party=" .. tostring(party.partyId))
-		return { ok = true, code = "OK", settled = true }
+		return { ok = true, code = "OK", settled = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -58,9 +56,17 @@ script ManualExplorationBossDomainLogic extends Logic
 		local maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
 		local durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
 		local session = run.environment.bossSession
-		if session == nil then
-			session = { schemaVersion = 1, status = "IDLE", maxParties = maxParties, durationTicks = durationTicks,
+		if session ~= nil and session.status == "FAILED" and run.environment.bossDefeated ~= true then
+			local newAttempt = (session.attempt or 1) + 1
+			session = { schemaVersion = 1, attempt = newAttempt, status = "IDLE",
+				maxParties = session.maxParties or maxParties,
+				durationTicks = session.durationTicks or durationTicks,
 				participants = { schemaVersion = 1 } }
+			run.environment.bossSession = session
+		end
+		if session == nil then
+			session = { schemaVersion = 1, attempt = 1, status = "IDLE", maxParties = maxParties,
+				durationTicks = durationTicks, participants = { schemaVersion = 1 } }
 			run.environment.bossSession = session
 		end
 		if session.status ~= "IDLE" and session.status ~= "ENGAGED" then
@@ -133,6 +139,8 @@ script ManualExplorationBossDomainLogic extends Logic
 		end
 		entry.battleResolved = true
 		entry.battleWon = won
+		entry.battleKey = resolvingParty.pendingNodeBattle ~= nil
+			and resolvingParty.pendingNodeBattle.battleKey or entry.battleKey or ""
 		entry.metrics = self:GetBossContributionMetrics(resolvingParty)
 		entry.resolvedTurn = run.turn
 		resolvingParty.bossEngaged = true
@@ -273,9 +281,23 @@ script ManualExplorationBossDomainLogic extends Logic
 					participant.state = "FINISHED_BOSS"
 					participant.retainedRewardBp = successRetainedRewardBp
 				else
-					participant.state = "FORCED_ROUTED"
-					participant.retainedRewardBp = forcedRoutRetainedRewardBp
-					participant.injuryCause = "BOSS_FAILURE"
+					if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, participant) then
+						local bKey = (entry.battleKey ~= nil and entry.battleKey ~= "") and entry.battleKey
+							or _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, participant,
+								{ nodeId = participant.nodeId or "N21", encounterKind = "BOSS" })
+						local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
+							run, participant, bKey, "BOSS", "BOSS_FAILURE", { schemaVersion = 1, applied = false })
+						if not defeat.ok then
+							log_error("DE-BOSS BOSS_DEFEAT_FAILED code=" .. tostring(defeat.code))
+							participant.state = "FORCED_ROUTED"
+							participant.retainedRewardBp = forcedRoutRetainedRewardBp
+							participant.injuryCause = "BOSS_FAILURE"
+						end
+					else
+						participant.state = "DEFEATED"
+						participant.retainedRewardBp = forcedRoutRetainedRewardBp
+						participant.injuryCause = "BOSS_FAILURE"
+					end
 				end
 			end
 		end

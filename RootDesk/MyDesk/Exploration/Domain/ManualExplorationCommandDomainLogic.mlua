@@ -344,6 +344,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif isPlayerParty
 			and (party.state == "FORCED_ROUTED" or party.state == "FORCED_RETIRED") then
 			stop = "SETTLEMENT"
+		elseif isPlayerParty and party.state == "ACTIVE" and party.lastCombatDefeat ~= nil
+			and party.lastCombatDefeat.defeatKind == "BOSS" and stop == "BOSS_SESSION_WAITING" then
+			stop = "COMBAT_DEFEAT_PUSHBACK"
 		end
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop

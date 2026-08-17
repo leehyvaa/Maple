@@ -66,14 +66,16 @@ script AutoExplorationCombatLogic extends Logic
 			string encounterKind, string monsterBattleKey)
 		-- Keeps player staggered defeat policy separate from NPC and boss terminal behavior.
 		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
-		if encounterKind == "HIDDEN_BOSS" or battle.winner == "PARTY" then return "NONE" end
+		if battle.winner == "PARTY" then return "NONE" end
 		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+			local defeatKind = encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS" or "MONSTER"
+			local injuryCause = encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS_FAILURE" or "MONSTER_DEFEAT"
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
-				run, party, monsterBattleKey, "MONSTER", "MONSTER_DEFEAT",
+				run, party, monsterBattleKey, defeatKind, injuryCause,
 				{ schemaVersion = 1, applied = false })
 			if not defeat.ok then
-				log_error("DE-AUTO MONSTER_DEFEAT_FAILED code=" .. tostring(defeat.code))
-				return "MONSTER_DEFEAT_FAILED"
+				log_error("DE-AUTO COMBAT_DEFEAT_FAILED code=" .. tostring(defeat.code) .. " kind=" .. defeatKind)
+				return defeatKind .. "_DEFEAT_FAILED"
 			end
 			return defeat.stopReason
 		end
