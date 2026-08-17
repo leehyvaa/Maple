@@ -24,14 +24,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		log("DE-ARCH MANUAL_EXPLORATION_REQUEST_POLL_SUPPORT_READY")
 	end
 
-	@ExecSpace("ClientOnly")
 	method integer ParseReplayPartyNumber(string partyId)
-		-- Client-side PNN slot parser; AutoExplorationPartyIdentityLogic is ServerOnly.
+		-- Parses the deterministic PNN replay slot without depending on presentation state.
 		return tonumber(string.sub(partyId or "", 2, 3)) or 1
 	end
 
-	@ExecSpace("ClientOnly")
 	method boolean IsPlayerAutoReplayRow(table row, string playerPartyId)
+		-- Identifies owner-visible replay rows without depending on client-only presentation state.
 		if row == nil or playerPartyId == nil or playerPartyId == "" then
 			return false
 		end
@@ -46,15 +45,101 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			and row.argument == playerPartyId
 	end
 
-	@ExecSpace("ClientOnly")
-	method table BuildPlayerAutoReplayTrace(table trace, string playerPartyId)
+	method table BuildAutoReplayTrace(table trace, string playerPartyId)
+		-- Replays every server-scrubbed party action in omniscient auto viewing while omitting system-only rows.
 		local visibleTrace = {}
 		for _, row in ipairs(trace or {}) do
-			if self:IsPlayerAutoReplayRow(row, playerPartyId) then
+			if self:IsPlayerAutoReplayRow(row, playerPartyId)
+				or (row ~= nil and row.partyId ~= nil and row.partyId ~= "" and row.partyId ~= "SYSTEM") then
 				table.insert(visibleTrace, row)
 			end
 		end
 		return visibleTrace
+	end
+
+	method table BuildAutoReplayRivalParties(table replayParties, table startOrder, string playerPartyId)
+		-- Reconstructs rival observer state at each deterministic outer start node instead of the archived final node.
+		local parties = {}
+		for rivalId, rival in pairs(replayParties or {}) do
+			if rivalId ~= playerPartyId and type(rival) == "table" then
+				local rivalStartNodeId = rival.startNodeId or ""
+				if rivalStartNodeId == "" then
+					local rivalPartyNumber = self:ParseReplayPartyNumber(rivalId)
+					rivalStartNodeId = (startOrder or {})[rivalPartyNumber] or ""
+				end
+				parties[rivalId] = { partyId = rivalId, state = "ACTIVE", nodeId = rivalStartNodeId,
+					displayName = rival.displayName, sourceKind = rival.sourceKind,
+					visited = {}, discoveredNodeTypes = {}, hpPercent = 100,
+					supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0,
+					exhaustionCount = 0 }
+			end
+		end
+		return parties
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildAutoReplayMemberHud(table replayPlayerParty)
+		-- Reconstructs only the local player's portrait DTOs from the already-retained replay snapshots.
+		local rows = {}
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		local percentFull = bpFull / _FixedPointMathLogic:BasisPointsPerPercent()
+		for index, snapshot in ipairs(type(replayPlayerParty) == "table" and (replayPlayerParty.snapshots or {}) or {}) do
+			if index > 3 then break end
+			if type(snapshot) == "table" then
+				table.insert(rows, {
+					memberIndex = index,
+					hpBp = bpFull,
+					hpPercent = percentFull,
+					injurySeverity = "NONE",
+					appearance = _AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot),
+					statusRefs = { schemaVersion = 1 }
+				})
+			end
+		end
+		return { schemaVersion = 1, rows = rows }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyAutoReplayMemberHp(table party, table memberHpSummary)
+		-- Keeps the replay-only memberHud projection synchronized without exposing character identifiers.
+		if type(party) ~= "table" or type(party.memberHud) ~= "table" or type(memberHpSummary) ~= "table" then
+			return false
+		end
+		local hpByIndex = {}
+		for _, hpRow in ipairs(memberHpSummary) do
+			if type(hpRow) == "table" then
+				local memberIndex = math.floor(hpRow.memberIndex or 0)
+				if memberIndex > 0 then
+					hpByIndex[memberIndex] = hpRow
+				end
+			end
+		end
+		local totalHpPercent = 0
+		local memberCount = 0
+		local changed = false
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		local bpPerPercent = _FixedPointMathLogic:BasisPointsPerPercent()
+		for _, row in ipairs(party.memberHud.rows or {}) do
+			if type(row) == "table" then
+				local hpRow = hpByIndex[math.floor(row.memberIndex or 0)]
+				if hpRow ~= nil then
+					local hpBp = math.max(0, math.min(bpFull, math.floor(hpRow.hpBp or 0)))
+					local hpPercent = hpRow.hpPercent or (hpBp / bpPerPercent)
+					if row.hpBp ~= hpBp or row.hpPercent ~= hpPercent then
+						changed = true
+					end
+					row.hpBp = hpBp
+					row.hpPercent = hpPercent
+					totalHpPercent += hpPercent
+					memberCount += 1
+				end
+			end
+		end
+		if memberCount > 0 then
+			party.hpPercent = totalHpPercent / memberCount
+			party.averageMemberHpPercent = party.hpPercent
+		end
+		return changed
 	end
 
 	@ExecSpace("ClientOnly")
@@ -62,7 +147,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Opens the completed automatic run on the manual map with every control disabled.
+		-- Opens the completed automatic run on the manual map with gameplay locked to observer controls.
 		local payload = _HttpService:JSONDecode(payloadJson)
 		local job = payload ~= nil and payload.job or nil
 		local replay = job ~= nil and job.result ~= nil and job.result.replay or nil
@@ -78,6 +163,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.AutoReplayJob = job
 		view.AutoReplayBattles = replay.battleReplays or {}
 		view.AutoReplayIndex = 0
+		view.AutoReplaySpeed = 1
 		view.SelectedDungeonId = replay.dungeonId or job.dungeonId or view.SelectedDungeonId
 		view.SelectedDungeonName = replay.dungeonName or job.dungeonName or view.SelectedDungeonName
 		view.SelectedSquadId = job.snapshot ~= nil and (job.snapshot.squadId or view.SelectedSquadId)
@@ -98,25 +184,19 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			end
 		end
 		local rawTrace = replay.decisionTrace or {}
-		view.AutoReplayTrace = self:BuildPlayerAutoReplayTrace(rawTrace, partyId)
+		view.AutoReplayTrace = self:BuildAutoReplayTrace(rawTrace, partyId)
 		view.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = view.SelectedDungeonId,
 			dungeonName = view.SelectedDungeonName }
-		local parties = {}
-		for rivalId, rival in pairs(replay.parties or {}) do
-			if rivalId ~= partyId and type(rival) == "table" then
-				parties[rivalId] = { partyId = rivalId, state = "ACTIVE", nodeId = nil,
-					displayName = rival.displayName, sourceKind = rival.sourceKind,
-					visited = {}, discoveredNodeTypes = {}, hpPercent = 100,
-					supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0,
-					exhaustionCount = 0 }
-			end
-		end
+		local parties = self:BuildAutoReplayRivalParties(replay.parties or {}, startOrder, partyId)
 		view.Manual = { graph = replay.graph, nodeStates = replay.nodeStates or {},
 			environment = replay.environment or { collapseTurn = 0, portOpenTurn = 0, closedEdges = {},
 				portsUsed = {}, weeklyMutation = {} }, playerPartyId = partyId, turn = 0,
 			parties = parties }
+		local replayPlayerParty = replay.parties ~= nil and replay.parties[partyId] or nil
 		view.Manual.parties[partyId] = { partyId = partyId, state = "ACTIVE", nodeId = startNodeId,
 			visited = { [startNodeId] = true }, discoveredNodeTypes = {}, hpPercent = 100,
+			averageMemberHpPercent = 100,
+			memberHud = self:BuildAutoReplayMemberHud(replayPlayerParty),
 			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0,
 			exhaustionCount = 0 }
 		view.SessionActive = true
@@ -132,11 +212,9 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			view.EncounterRoot.Enable = false
 		end
 		view:Render()
-		view:SetRunInteractionEnabled(false)
-		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
-			.. _PresentationCopyCatalogLogic:Text("ui.auto.069")
-		view:StartAutoReplayTimer()
+		view:BeginAutoReplayViewing(tostring(job.jobId or ""), partyId, #rawTrace)
 		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " playerPartyId=" .. tostring(partyId)
+			.. " hudRows=" .. tostring(#(view.Manual.parties[partyId].memberHud.rows or {}))
 			.. " startNode=" .. tostring(startNodeId)
 			.. " championship=" .. tostring(championship)
 			.. " trace=" .. tostring(#view.AutoReplayTrace)
@@ -161,6 +239,11 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			log_error("DE-MANUAL UI_BINDING_MISSING ScreenRoot")
 			return
 		end
+		if isvalid(view.PartyMarker) and view.PartyMarker.SpriteGUIRendererComponent ~= nil then
+			-- PartyMarker is a movement container; the authored yellow node plate must not travel with the avatar.
+			view.PartyMarker.SpriteGUIRendererComponent.Enable = false
+			log("DE-MANUAL PARTY_MARKER_PLATE visible=false")
+		end
 		_ManualExplorationMapPresenterLogic:RegisterPoolTemplates(view.NodePrefab, view.EdgePrefab, view.RivalPrefab)
 		view.Handlers = {}
 		view.MoveTargets = {}
@@ -176,9 +259,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
 		view.Handlers.nodes = {}
-		view.Handlers.escape = view.EscapeButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:SendCommand("EMERGENCY_ESCAPE",
-			"") end)
+		view.Handlers.escape = view.EscapeButton.Entity:ConnectEvent(ButtonClickEvent, view.HandleEscapeAction)
 		view.Handlers.action1 = view.Action1Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction1)
 		view.Handlers.action2 = view.Action2Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction2)
 		view.Handlers.inventory = view.InventoryButton.Entity:ConnectEvent(ButtonClickEvent, function()
@@ -233,7 +314,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Replays the owning squad only; rival choices remain visible as narrated encounter events.
+		-- Replays the server-scrubbed omniscient timeline, including rival map movement.
 		if not view.AutoReplayActive or view.AutoReplayWaitingForBattle then
 			return
 		end
@@ -249,6 +330,16 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		view.Manual.turn = row.turn or view.Manual.turn
+		local hpChanged = false
+		if row.partyId == party.partyId and row.memberHpSummary ~= nil then
+			hpChanged = self:ApplyAutoReplayMemberHp(party, row.memberHpSummary)
+			if hpChanged then
+				_PartyStatusHudUILogic:PresentManual(party)
+				log("DE-AUTO REPLAY_MEMBER_HP_SYNC index=" .. tostring(view.AutoReplayIndex)
+					.. " rows=" .. tostring(#row.memberHpSummary)
+					.. " average=" .. tostring(party.averageMemberHpPercent or 0))
+			end
+		end
 		if row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
 			if row.partyId == party.partyId then
 				local fromNodeId = party.nodeId
@@ -267,8 +358,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				end
 			end
 		end
-		view:SetRunInteractionEnabled(false)
-		view.StatusText.Text = view:AutoReplayLabel(row)
+		view:SetAutoReplayControlsEnabled(true)
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
+			.. tostring(view.AutoReplayIndex) .. " / " .. tostring(#view.AutoReplayTrace)
+			.. " · " .. view:AutoReplayLabel(row)
 		if row.partyId == party.partyId and row.command == "AUTO_MONSTER_BATTLE" then
 			local battle = view:FindAutoBattle(row)
 			if battle ~= nil and battle.replay ~= nil and battle.replay.cues ~= nil then
@@ -283,6 +376,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			end
 		end
 		log("DE-AUTO REPLAY_STEP index=" .. tostring(view.AutoReplayIndex)
+			.. " total=" .. tostring(#view.AutoReplayTrace)
+			.. " speed=" .. tostring(view.AutoReplaySpeed)
 			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn))
 	end
 
@@ -302,7 +397,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		for partyId, fromNodeId in pairs(origins) do
 			local rival = view.Manual.parties[partyId]
 			local marker = view:GetRivalMarker(partyId)
-			if rival ~= nil and rival.state == "ACTIVE" and fromNodeId ~= rival.nodeId and isvalid(marker) then
+			if rival ~= nil and rival.state == "ACTIVE" and fromNodeId ~= nil and fromNodeId ~= ""
+				and fromNodeId ~= rival.nodeId and isvalid(marker) then
 				table.insert(moves, { marker = marker, partyId = partyId,
 					from = view:GetRivalMarkerPosition(partyId, fromNodeId), to = view:GetRivalMarkerPosition(partyId, rival.nodeId) })
 				marker.UITransformComponent.anchoredPosition = view:GetRivalMarkerPosition(partyId, fromNodeId)
@@ -431,6 +527,14 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_PartyStatusHudUILogic:Release("RESET_SESSION")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
+		view:SetAutoReplayControlsEnabled(false)
+		view.AutoReplayActive = false
+		view.AutoReplayWaitingForBattle = false
+		view.AutoReplayJob = nil
+		view.AutoReplayTrace = nil
+		view.AutoReplayBattles = nil
+		view.AutoReplayIndex = 0
+		view.AutoReplaySpeed = 1
 		view.SessionActive = false
 		view.RequestPhase = "IDLE"
 		view.PendingRequestId = ""
@@ -448,6 +552,14 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_PartyStatusHudUILogic:Release("END_PLAY")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
+		view:SetAutoReplayControlsEnabled(false)
+		view.AutoReplayActive = false
+		view.AutoReplayWaitingForBattle = false
+		view.AutoReplayJob = nil
+		view.AutoReplayTrace = nil
+		view.AutoReplayBattles = nil
+		view.AutoReplayIndex = 0
+		view.AutoReplaySpeed = 1
 		view.SessionActive = false
 		view.RequestPhase = "IDLE"
 		view.PendingRequestId = ""

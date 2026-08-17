@@ -402,7 +402,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		for index = partyCountMin, partyCountMax do
 			local partyId = "P" .. string.format("%02d", index)
 			local rival = manual.parties[partyId]
-			local visible = rival ~= nil and rival.state == "ACTIVE"
+			local nodeLayout = manual.graph ~= nil and manual.graph.nodeLayout or nil
+			local hasReplayNode = rival ~= nil and rival.nodeId ~= nil and rival.nodeId ~= ""
+				and nodeLayout ~= nil and nodeLayout[rival.nodeId] ~= nil
+			local visible = rival ~= nil and rival.state == "ACTIVE" and hasReplayNode
 			local isUser = visible and rival.sourceKind == "USER_SNAPSHOT"
 			local presentation = visible and self:BuildLocalRivalPresentation(runId, partyId, rival.sourceKind) or nil
 			table.insert(result.markers,

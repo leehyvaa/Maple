@@ -2,6 +2,25 @@
 script AutoExplorationTraceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table BuildPlayerMemberHpSummary(table run, string partyId)
+		-- Captures ordered non-identifying player HP rows so retained map replay can keep all three HUD bars synchronized.
+		if run == nil or partyId == nil or partyId == "" or partyId ~= (run.playerPartyId or "") then
+			return nil
+		end
+		local party = run.parties ~= nil and run.parties[partyId] or nil
+		if party == nil then
+			return nil
+		end
+		local summary = _ExplorationPartyHpDomainLogic:BuildOrderedMemberHpSummary(party)
+		if not summary.ok then
+			log_warning("DE-AUTO REPLAY_MEMBER_HP_CAPTURE_SKIPPED party=" .. tostring(partyId)
+				.. " code=" .. tostring(summary.code))
+			return nil
+		end
+		return _AsyncSnapshotLogic:CopyValue(summary.members or {})
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AppendAutoTrace(table run, string partyId, string command, string argument, string stop, string reason)
 		-- Adds a bounded deterministic auto-only trace row without storing large combat cues.
 		local maxTrace = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_MAX_TRACE")
@@ -9,7 +28,8 @@ script AutoExplorationTraceLogic extends Logic
 			return
 		end
 		table.insert(run.decisionTrace, { turn = run.turn, partyId = partyId,
-			command = command, argument = argument, stop = stop, reason = reason or "" })
+			command = command, argument = argument, stop = stop, reason = reason or "",
+			memberHpSummary = self:BuildPlayerMemberHpSummary(run, partyId) })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -41,6 +61,7 @@ script AutoExplorationTraceLogic extends Logic
 		table.insert(run.decisionTrace, { schemaVersion = 2, traceKind = "AUTO_DECISION", turn = run.turn,
 			partyId = party.partyId, directive = directive, command = command, argument = argument, stop = stop,
 			reason = choice.reason or "", forcedPriority = choice.forcedPriority or "",
+			memberHpSummary = self:BuildPlayerMemberHpSummary(run, party.partyId),
 			targetNodeId = choice.targetNodeId or "", score = choice.score or scoreFloor,
 			currentRisk = choice.decisionRisk or _AutoExplorationPathfindingLogic:GetCurrentRisk(run, party),
 			supply = choice.decisionSupply or party.supply or 0,
@@ -66,6 +87,7 @@ script AutoExplorationTraceLogic extends Logic
 		table.insert(run.decisionTrace, { schemaVersion = 2, traceKind = "AUTO_ENCOUNTER", turn = run.turn,
 			partyId = party.partyId, otherPartyId = other.partyId, command = "AUTO_ENCOUNTER",
 			argument = detail.action, stop = stop, reason = detail.reason,
+			memberHpSummary = self:BuildPlayerMemberHpSummary(run, party.partyId),
 			actionScores = _AsyncSnapshotLogic:CopyValue(detail.scores or {}),
 			eligibleActions = _AsyncSnapshotLogic:CopyValue(detail.eligibleActions or {}),
 			deterministicRoll = detail.roll or 0, totalWeight = detail.totalWeight or 0,

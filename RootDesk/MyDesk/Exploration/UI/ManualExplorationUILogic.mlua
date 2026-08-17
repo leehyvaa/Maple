@@ -151,6 +151,7 @@ script ManualExplorationUILogic extends Logic
 	property any AutoReplayBattles = nil
 	property integer AutoReplayIndex = 0
 	property integer AutoReplayTimerId = 0
+	property integer AutoReplaySpeed = 1
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_ManualExplorationUIViewBindingLogic:Bind(self)
@@ -213,13 +214,65 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationRequestPollSupportLogic:SupportOpenAutoReplay("default", payloadJson)
 	end
 	@ExecSpace("ClientOnly")
-	method void StartAutoReplayTimer()
-		-- Advances one persisted player-visible trace row at a fixed viewing cadence.
-		if self.AutoReplayTimerId > 0 then
-			_TimerService:ClearTimer(self.AutoReplayTimerId)
+	method void HandleEscapeAction()
+		if not self.AutoReplayActive then
+			self:SendCommand("EMERGENCY_ESCAPE", "")
+			return
 		end
-		self.AutoReplayTimerId = _TimerService:SetTimerRepeat(self.AdvanceAutoReplay,
-			_ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds(), 0)
+		log("DE-AUTO REPLAY_SKIPPED index=" .. tostring(self.AutoReplayIndex)
+			.. " total=" .. tostring(self.AutoReplayTrace ~= nil and #self.AutoReplayTrace or 0))
+		self:FinishAutoReplay()
+	end
+	@ExecSpace("ClientOnly")
+	method void BeginAutoReplayViewing(string jobId, string playerPartyId, integer rawTraceCount)
+		self:SetAutoReplayControlsEnabled(true)
+		if self.AutoReplayTrace == nil or #self.AutoReplayTrace == 0 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063") .. "0 / 0"
+			log_error("DE-AUTO REPLAY_TRACE_EMPTY job=" .. tostring(jobId)
+				.. " playerPartyId=" .. tostring(playerPartyId) .. " rawTrace=" .. tostring(rawTraceCount))
+			return
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
+			.. "0 / " .. tostring(#self.AutoReplayTrace)
+		self:StartAutoReplayTimer()
+	end
+	@ExecSpace("ClientOnly")
+	method void SetAutoReplayControlsEnabled(boolean enabled)
+		-- Keeps map interaction locked while exposing only Next, Speed, and Settlement controls during replay.
+		self:SetRunInteractionEnabled(false)
+		local controlsEnabled = enabled and self.AutoReplayActive and not self.AutoReplayWaitingForBattle
+		local hasTrace = self.AutoReplayTrace ~= nil and #self.AutoReplayTrace > 0
+		self.Action1Button.Enable = controlsEnabled and hasTrace
+		self.Action2Button.Enable = controlsEnabled and hasTrace
+		self.EscapeButton.Enable = controlsEnabled
+		if self.InventoryButton ~= nil then self.InventoryButton.Enable = false end
+		local action1Text = self.Action1Button.Entity.TextGUIRendererComponent
+		local action2Text = self.Action2Button.Entity.TextGUIRendererComponent
+		local escapeText = self.EscapeButton.Entity.TextGUIRendererComponent
+		if action1Text ~= nil then action1Text.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002") end
+		if action2Text ~= nil then action2Text.Text = _PresentationCopyCatalogLogic:Text("ui.auto.064")
+			.. " " .. tostring(self.AutoReplaySpeed) .. "x" end
+		if escapeText ~= nil then escapeText.Text = _PresentationCopyCatalogLogic:Text(
+			enabled and "ui.expedition.003" or "ui.manual.091") end
+	end
+	@ExecSpace("ClientOnly")
+	method void StartAutoReplayTimer()
+		-- Advances persisted player-visible trace rows at the selected viewing speed without auto-finishing an empty replay.
+		self:StopAutoReplayTimer()
+		if not self.AutoReplayActive or self.AutoReplayWaitingForBattle
+			or self.AutoReplayTrace == nil or #self.AutoReplayTrace == 0 then
+			return
+		end
+		local baseSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
+		if baseSeconds <= 0 then
+			log_error("DE-AUTO REPLAY_TIMER_BLOCKED interval=" .. tostring(baseSeconds))
+			return
+		end
+		local intervalSeconds = baseSeconds / math.max(1, self.AutoReplaySpeed)
+		self.AutoReplayTimerId = _TimerService:SetTimerRepeat(self.AdvanceAutoReplay, intervalSeconds, intervalSeconds)
+		if self.AutoReplayTimerId == 0 then
+			log_error("DE-AUTO REPLAY_TIMER_FAILED interval=" .. tostring(intervalSeconds))
+		end
 	end
 	@ExecSpace("ClientOnly")
 	method void StopAutoReplayTimer()
@@ -250,6 +303,16 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationRequestPollSupportLogic:SupportAdvanceAutoReplay("default")
 	end
 	@ExecSpace("ClientOnly")
+	method void CycleAutoReplaySpeed()
+		-- Cycles the compact map replay control through the same 1x, 2x, and 4x rates as the legacy replay panel.
+		if self.AutoReplaySpeed == 1 then self.AutoReplaySpeed = 2
+		elseif self.AutoReplaySpeed == 2 then self.AutoReplaySpeed = 4
+		else self.AutoReplaySpeed = 1 end
+		self:SetAutoReplayControlsEnabled(true)
+		if self.AutoReplayActive and not self.AutoReplayWaitingForBattle then self:StartAutoReplayTimer() end
+		log("DE-AUTO REPLAY_SPEED value=" .. tostring(self.AutoReplaySpeed))
+	end
+	@ExecSpace("ClientOnly")
 	method void ResumeAutoReplayAfterBattle()
 		-- Restores the map after the battle cue director has reached its terminal event.
 		if not self.AutoReplayActive then
@@ -258,14 +321,16 @@ script ManualExplorationUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.AutoReplayWaitingForBattle = false
 		self:Render()
-		self:SetRunInteractionEnabled(false)
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.008")
+		self:SetAutoReplayControlsEnabled(true)
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
+			.. tostring(self.AutoReplayIndex) .. " / " .. tostring(self.AutoReplayTrace ~= nil and #self.AutoReplayTrace or 0)
 		self:StartAutoReplayTimer()
 	end
 	@ExecSpace("ClientOnly")
 	method void FinishAutoReplay()
 		-- Hands the completed viewed run to the existing settlement presentation.
 		self:StopAutoReplayTimer()
+		self:SetAutoReplayControlsEnabled(false)
 		self.AutoReplayActive = false
 		self.AutoReplayWaitingForBattle = false
 		self.SessionActive = false
@@ -526,7 +591,14 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ContextAction1()
-		-- Updates client presentation state for context action1.
+		-- Advances replay on demand, or executes the ordinary first context action.
+		if self.AutoReplayActive then
+			if self.AutoReplayWaitingForBattle or self.AutoReplayTrace == nil or #self.AutoReplayTrace == 0 then return end
+			self:StopAutoReplayTimer()
+			self:AdvanceAutoReplay()
+			if self.AutoReplayActive and not self.AutoReplayWaitingForBattle then self:StartAutoReplayTimer() end
+			return
+		end
 		if not self.Action1ContextEnabled then return end
 		local route = _ManualExplorationMapViewPolicyLogic:ResolveContextCommand(self.Manual, 1)
 		if route.enabled == false then return end
@@ -534,7 +606,11 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ContextAction2()
-		-- Updates client presentation state for context action2.
+		-- Cycles replay speed, or executes the ordinary second context action.
+		if self.AutoReplayActive then
+			self:CycleAutoReplaySpeed()
+			return
+		end
 		if not self.Action2ContextEnabled then return end
 		local route = _ManualExplorationMapViewPolicyLogic:ResolveContextCommand(self.Manual, 2)
 		if route.enabled == false then return end

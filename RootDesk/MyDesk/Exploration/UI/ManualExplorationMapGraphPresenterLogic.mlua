@@ -440,8 +440,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		view:PlayAvatarBodyState(view:GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Walk, true,
 			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
 		local startedAt = _UtilLogic.ElapsedSeconds
-		local moveSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
+		local baseMoveSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
 		view.MarkerTimerId = _TimerService:SetTimerRepeat(function()
+			local replaySpeed = view.AutoReplayActive and math.max(1, view.AutoReplaySpeed) or 1
+			local moveSeconds = baseMoveSeconds / replaySpeed
 			local progress = math.min(1, (_UtilLogic.ElapsedSeconds - startedAt) / moveSeconds)
 			local eased = progress * progress * (3 - 2 * progress)
 			local focusPosition = Vector2(
@@ -460,7 +462,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				end
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
-		log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId)
+		log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId
+			.. " replaySpeed=" .. tostring(view.AutoReplayActive and view.AutoReplaySpeed or 1))
 	end
 
 	@ExecSpace("ClientOnly")

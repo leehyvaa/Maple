@@ -94,6 +94,9 @@ script TestingFixtureRunnerLogic extends Logic
 		local writeBudgetFixture = _PersistenceBootstrapWriteBatchLogic:RunLoginWriteBudgetFixture()
 		cases += writeBudgetFixture.cases
 		failed += writeBudgetFixture.failed
+		local autoReplayRivalFixture = self:RunAutoExplorationReplayRivalMovementFixture()
+		cases += autoReplayRivalFixture.cases
+		failed += autoReplayRivalFixture.failed
 		local championsReplayFixture = self:RunChampionsReplayFixture()
 		cases += championsReplayFixture.cases
 		failed += championsReplayFixture.failed
@@ -1257,6 +1260,57 @@ script TestingFixtureRunnerLogic extends Logic
 		end
 		log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
 		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunAutoExplorationReplayRivalMovementFixture()
+		-- Verifies omniscient auto replay retains rival spawn nodes and compact movement without leaking AUTO_DECISION telemetry.
+		local parties = {
+			P01 = { partyId = "P01", nodeId = "N03", startNodeId = "N01", sourceKind = "PLAYER",
+				visited = { N01 = true, N03 = true } },
+			P02 = { partyId = "P02", nodeId = "N08", sourceKind = "GENERATED",
+				visited = { N05 = true, N08 = true }, discoveredNodeTypes = { N08 = "BOSS_GATE" } }
+		}
+		local scrubbedParties = _AutoSnapshotRetentionLogic:BuildScrubbedReplayParties(parties, "P01",
+			{ "P01", "P02" }, { "N01", "N05" })
+		local replayRivals = _ManualExplorationRequestPollSupportLogic:BuildAutoReplayRivalParties(
+			scrubbedParties, { "N01", "N05" }, "P01")
+		if scrubbedParties.P02 == nil or scrubbedParties.P02.startNodeId ~= "N05"
+			or scrubbedParties.P02.nodeId ~= "N08" or next(scrubbedParties.P02.visited or {}) ~= nil
+			or next(scrubbedParties.P02.discoveredNodeTypes or {}) ~= nil
+			or replayRivals.P02 == nil or replayRivals.P02.nodeId ~= "N05" then
+			log_error("DE-TEST AUTO_REPLAY_RIVAL_PARTY_PROJECTION_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		local trace = {
+			{ turn = 1, partyId = "P01", command = "MOVE_PARTY", argument = "N02" },
+			{ turn = 1, partyId = "P02", command = "MOVE_PARTY", argument = "N06" },
+			{ turn = 1, partyId = "P02", traceKind = "AUTO_DECISION", command = "MOVE_PARTY",
+				argument = "N06", targetNodeId = "N06", topCandidates = { { nodeId = "N06", score = 99 } } },
+			{ turn = 2, partyId = "P02", traceKind = "MOVE_PARTY", fromNodeId = "N06", toNodeId = "N07" }
+		}
+		local scrubbedTrace = _AutoSnapshotRetentionLogic:BuildScrubbedReplayDecisionTrace(trace, "P01")
+		local replayTrace = _ManualExplorationRequestPollSupportLogic:BuildAutoReplayTrace(scrubbedTrace, "P01")
+		local rivalMoves = 0
+		local rivalDecisionLeaked = false
+		local sawNormalizedMove = false
+		for _, row in ipairs(replayTrace or {}) do
+			if row.partyId == "P02" and row.command == "MOVE_PARTY" then
+				rivalMoves += 1
+				if row.argument == "N07" then sawNormalizedMove = true end
+			end
+			if row.partyId == "P02" and row.traceKind == "AUTO_DECISION" then
+				rivalDecisionLeaked = true
+			end
+		end
+		if rivalMoves ~= 2 or not sawNormalizedMove or rivalDecisionLeaked then
+			log_error("DE-TEST AUTO_REPLAY_RIVAL_TRACE_FAILED moves=" .. tostring(rivalMoves)
+				.. " normalized=" .. tostring(sawNormalizedMove) .. " leaked=" .. tostring(rivalDecisionLeaked))
+			return { cases = 1, failed = 1 }
+		end
+		log("DE-TEST AUTO_REPLAY_RIVAL_MOVEMENT_OK moves=" .. tostring(rivalMoves)
+			.. " start=" .. tostring(scrubbedParties.P02.startNodeId))
+		return { cases = 1, failed = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
