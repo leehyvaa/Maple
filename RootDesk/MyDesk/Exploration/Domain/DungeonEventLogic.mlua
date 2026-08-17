@@ -33,7 +33,8 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SelectEvent(table runIn, table party, string nodeId)
 		local run = runIn
-		-- Selects an event from the data-authored common/theme pool weights. Events are reusable:
+		-- Selects an event from the dungeon-authored common/theme pool weights. Ordinary events are reusable;
+		-- hidden-boss A/B seal events are removed globally after their trigger fires once.
 		-- every use re-selects from the full pool (per-party cooldowns gate repeat visits, not a
 		-- global consumed set), so the old consumed filter is gone.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
@@ -43,20 +44,26 @@ script DungeonEventLogic extends Logic
 		if run.eventHistory.consumed == nil then
 			run.eventHistory.consumed = { schemaVersion = 1 }
 		end
-		local theme = _DungeonExplorationRulesLogic:NormalizeTheme(run.dungeonTheme or "FOREST")
-		local weights = _DungeonContentRepositoryLogic:GetEventPoolWeights(theme)
+		local dungeonId = run.dungeonId or ""
+		local weights = _DungeonContentRepositoryLogic:GetEventPoolWeights(dungeonId)
 		local poolRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn
 			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_POOL_TURN_SALT"),
 			"EVENT_POOL:" .. tostring(nodeId)) % bpFull
 		local poolKind = poolRoll < weights.themeWeight
 			* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP") and "THEME" or "COMMON"
-		local source = _DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)
+		local source = _DungeonContentRepositoryLogic:GetEventPool(dungeonId, poolKind)
 		local candidates = {}
 		local goodRateBp = self:GetGoodEventWeightRateBp(party.snapshots or {})
 		local earthquakeEventId = "evt_dungeon_earthquake"
 		local earthquakeActive = _ManualExplorationEnvironmentDomainLogic:IsEarthquakeActive(run)
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		for _, candidate in ipairs(source) do
-			if candidate.data ~= nil and candidate.data.id == earthquakeEventId then
+			local triggerId = candidate.data ~= nil and (candidate.data.hiddenBossTriggerId or "") or ""
+			local triggerConsumed = triggerId ~= "" and hidden ~= nil and hidden.triggerIds ~= nil
+				and hidden.triggerIds[triggerId] == true
+			if triggerConsumed then
+				-- Each seal trigger can fire only once in the shared dungeon Run.
+			elseif candidate.data ~= nil and candidate.data.id == earthquakeEventId then
 				if earthquakeActive then
 					-- Active quake suppresses this event from the probability table entirely.
 				elseif #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) < 1 then
@@ -76,8 +83,13 @@ script DungeonEventLogic extends Logic
 		end
 		if #candidates == 0 then
 			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
-			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)) do
-				if candidate.data ~= nil and candidate.data.id == earthquakeEventId then
+			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(dungeonId, poolKind)) do
+				local triggerId = candidate.data ~= nil and (candidate.data.hiddenBossTriggerId or "") or ""
+				local triggerConsumed = triggerId ~= "" and hidden ~= nil and hidden.triggerIds ~= nil
+					and hidden.triggerIds[triggerId] == true
+				if triggerConsumed then
+					-- The other pool may also reference the same one-shot trigger; suppress it here too.
+				elseif candidate.data ~= nil and candidate.data.id == earthquakeEventId then
 					if not earthquakeActive
 						and #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) > 0 then
 						table.insert(candidates, { data = candidate.data, choice = candidate.data.choices[1],
@@ -140,12 +152,11 @@ script DungeonEventLogic extends Logic
 			local authored = _DungeonCatalogLogic:GetNode(nodeId)
 			nodeSalt = authored ~= nil and authored.deterministicSalt or nil
 		end
-		local triggerRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + (nodeSalt or 0)
-			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_TRIGGER_NODE_SALT"),
-			"HIDDEN_TRIGGER:" .. tostring(nodeId)) % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local eventIdPrefix = "EVT_"
 		local activity = { kind = "EVENT", nodeId = nodeId, eventId = event.id, displayName = event.name,
 			localeKey = event.localeKey,
+			notificationLocaleKey = event.notificationLocaleKey or "",
+			hiddenBossTriggerId = event.hiddenBossTriggerId or "",
 			description = _SystemTextCatalogLogic:Format("dungeon.event.description", { eventName = event.name }),
 			choiceLabel = choice.displayName, choiceLocaleKey = choice.localeKey,
 			choiceId = choice.choiceId, choice = choice,
@@ -155,9 +166,28 @@ script DungeonEventLogic extends Logic
 			poolKind = selected.poolKind, poolRoll = selected.poolRoll,
 			eventRoll = selected.eventRoll, selectedWeight = selected.selectedWeight,
 			totalWeight = selected.totalWeight, goodEventWeightRateBp = selected.goodEventWeightRateBp,
-			triggerAvailable = triggerRoll
-				< _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_TRIGGER_THRESHOLD_BP"),
-			triggerRoll = triggerRoll }
+			triggerAvailable = false, triggerActivated = false, hiddenBossActive = false }
+		if activity.hiddenBossTriggerId ~= "" then
+			local triggerResult = _DungeonExplorationRulesLogic:RegisterHiddenBossSealTrigger(run,
+				activity.hiddenBossTriggerId, activity.eventId, nodeId, activity.notificationLocaleKey)
+			if not triggerResult.ok then
+				log_error("DE-EVENT HIDDEN_BOSS_TRIGGER_FAILED event=" .. tostring(activity.eventId)
+					.. " code=" .. tostring(triggerResult.code))
+				return nil
+			end
+			activity.triggerActivated = triggerResult.duplicate ~= true
+			activity.hiddenBossActive = triggerResult.activated == true
+			activity.hiddenBossNodeId = triggerResult.nodeId or ""
+			if activity.triggerActivated then
+				for _, partyId in ipairs(run.partyOrder or {}) do
+					local target = run.parties[partyId]
+					if target ~= nil then
+						target.pendingWorldNotificationLocaleKey = activity.notificationLocaleKey
+						target.pendingWorldNotificationTurn = run.turn or 0
+					end
+				end
+			end
+		end
 		-- Earthquake fires on event-node entry selection, not after the player confirms a choice.
 		if event.id == "evt_dungeon_earthquake" then
 			_ManualExplorationEnvironmentDomainLogic:TriggerEarthquake(run)

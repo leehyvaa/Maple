@@ -97,6 +97,7 @@ function titleFromId(value) {
 }
 
 const choiceLabelKo = {
+  brace: "흔들림 견디기",
   recover: "보급품 회수",
   search: "수색",
   force_mine: "강제 채굴",
@@ -129,7 +130,7 @@ assert(Array.isArray(monstersSource), "master/monsters.json monsters must be an 
 assert(Array.isArray(eventsSource), "master/events.json events must be an array");
 assert(Array.isArray(trapsSource), "master/events.json traps must be an array");
 requireMinimum(manifest, "MonsterFullData", monstersSource);
-requireMinimum(manifest, "EventData", eventsSource);
+// EventData also includes two generated one-shot hidden-boss seal events per dungeon.
 requireMinimum(manifest, "TrapData", trapsSource);
 
 const monsterIds = uniqueBy(monstersSource, "id", "monster");
@@ -318,6 +319,7 @@ const supportedEventOperations = new Set([
   "REVEAL_MAP_FIELDS", "REVEAL_NEXT_NODE_TYPE", "REVEAL_NODES", "ROLL_EQUIPMENT_DROP",
   "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST", "ROLL_INJURY", "RUN_MODIFIER", "START_ELITE_ENCOUNTER",
   "START_MONSTER_ENCOUNTER", "SUPPLY_FLAT", "TARGET_MAX_HP_DAMAGE_RATE", "WEIGHTED_REWARD",
+  "TRIGGER_EARTHQUAKE",
 ]);
 function validateEventOperations(operations, label) {
   for (const operation of operations) {
@@ -344,6 +346,8 @@ for (const event of eventsSource) {
     themeId: event.pool === "COMMON" ? "COMMON" : runtimeThemeBySource[String(event.pool).toLowerCase()],
     weight: event.weight,
     localeKey: `event.${event.id}`,
+    hiddenBossTriggerId: "",
+    notificationLocaleKey: "",
   });
   event.choices.forEach((choice, index) => {
     assert(typeof choice.id === "string" && choice.id.length > 0, `${event.id} has an empty choice id`);
@@ -378,6 +382,19 @@ for (const event of eventsSource) {
     });
   });
 }
+for (const dungeon of dungeons) {
+  for (const triggerId of ["A", "B"]) {
+    const eventId = `evt_hidden_seal_${dungeon.dungeonId.toLowerCase()}_${triggerId.toLowerCase()}`;
+    eventIds.add(eventId);
+    events.push({ eventId, displayName: "봉인의 전조", poolKind: "THEME", themeId: dungeon.themeId,
+      weight: 3, localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId,
+      notificationLocaleKey: `event.hidden_seal.${dungeon.dungeonId.toLowerCase()}.${triggerId.toLowerCase()}` });
+    choices.push({ choiceId: `${eventId}__observe`, eventId, actionId: "observe", displayName: "징조를 살핀다",
+      sortOrder: 1, nature: "NEUTRAL", stat: "", basis: "", aggregation: "NONE", difficulty: "NONE",
+      majorFailEnabled: false, costJson: "[]", successJson: "[]", failureJson: "[]", majorFailureJson: "[]",
+      localeKey: "event.choice.hidden_seal.observe" });
+  }
+}
 requireMinimum(manifest, "EventChoiceData", choices);
 uniqueBy(choices, "choiceId", "event choice");
 for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.choiceId} references missing event ${choice.eventId}`);
@@ -385,12 +402,13 @@ for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.cho
 const commonEventIds = events.filter((event) => event.poolKind === "COMMON").map((event) => event.eventId);
 assert(commonEventIds.length > 0, "canonical event catalog must contain at least one common event");
 const eventPoolRows = [];
-for (const theme of dungeonThemes) {
-  const themeEventIds = events.filter((event) => event.themeId === theme.id).map((event) => event.eventId);
-  assert(themeEventIds.length > 0, `${theme.id} must contain at least one themed event`);
-  const poolId = `event_pool_${theme.id.toLowerCase()}`;
-  commonEventIds.forEach((eventId) => eventPoolRows.push({ poolId, themeId: theme.id, scope: "COMMON", scopeWeight: 60, eventId }));
-  themeEventIds.forEach((eventId) => eventPoolRows.push({ poolId, themeId: theme.id, scope: "THEME", scopeWeight: 40, eventId }));
+for (const dungeon of dungeons) {
+  const themeEventIds = events.filter((event) => event.themeId === dungeon.themeId
+    && (event.hiddenBossTriggerId === "" || event.eventId.includes(dungeon.dungeonId.toLowerCase()))).map((event) => event.eventId);
+  assert(themeEventIds.length > 0, `${dungeon.dungeonId} must contain themed events`);
+  const poolId = `event_pool_${dungeon.dungeonId.toLowerCase()}`;
+  commonEventIds.forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId }));
+  themeEventIds.forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "THEME", scopeWeight: 40, eventId }));
 }
 requireMinimum(manifest, "EventPoolData", eventPoolRows);
 for (const row of eventPoolRows) assert(eventIds.has(row.eventId), `${row.poolId} references missing event ${row.eventId}`);
@@ -463,9 +481,9 @@ queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sou
 queueCsv("MonsterEncounterPoolData.csv", ["poolId", "encounterId", "encounterWeight", "slotOrder", "monsterId", "minCount", "maxCount"], monsterEncounterRows);
 queueCsv("DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled"], dungeons);
 queueCsv("DungeonMonsterPoolData.csv", ["dungeonId", "monsterId", "monsterRole", "weight"], dungeonMonsterPoolRows);
-queueCsv("EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey"], events);
+queueCsv("EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey"], events);
 queueCsv("EventChoiceData.csv", ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"], choices);
-queueCsv("EventPoolData.csv", ["poolId", "themeId", "scope", "scopeWeight", "eventId"], eventPoolRows);
+queueCsv("EventPoolData.csv", ["poolId", "dungeonId", "themeId", "scope", "scopeWeight", "eventId"], eventPoolRows);
 queueCsv("TrapData.csv", ["trapId", "displayName", "weight", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "failureJson", "majorFailureJson"], traps);
 queueCsv("TrapPoolData.csv", ["poolId", "themeId", "trapId", "weight"], trapPoolRows);
 queueCsv("AutoDirectiveData.csv", ["directiveId", "scoreProfile", "target", "nodeScore"], autoDirectives);

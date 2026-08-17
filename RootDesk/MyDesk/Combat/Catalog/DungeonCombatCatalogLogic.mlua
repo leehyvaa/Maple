@@ -276,8 +276,8 @@ script DungeonCombatCatalogLogic extends Logic
 	method table SelectDungeonEncounterMonsters(string dungeonId, string encounterKind, integer seed, string role,
 		table primaryPool, table normalPool)
 		local selections = {}
-		if role == "BOSS" then
-			table.insert(selections, self:PickWeightedMonster(primaryPool, seed, "BOSS"))
+		if role == "BOSS" or role == "HIDDEN_BOSS" then
+			table.insert(selections, self:PickWeightedMonster(primaryPool, seed, role))
 		elseif role == "ELITE" then
 			table.insert(selections, self:PickWeightedMonster(primaryPool, seed, "ELITE"))
 			local minimumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_MINION_COUNT_MIN")
@@ -362,7 +362,8 @@ script DungeonCombatCatalogLogic extends Logic
 			return { kind = encounterKind, monsters = {} }
 		end
 		if gradeOrder == nil or gradeOrder < 1 or themeId == nil or themeId == "" then
-			return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL")
+			return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(
+				(encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS") and "BOSS" or "NORMAL")
 		end
 		themeId = _DungeonContentRepositoryLogic:NormalizeContentTheme(themeId)
 		local themeRule = _DungeonContentRepositoryLogic:GetContentTheme(themeId)
@@ -370,12 +371,16 @@ script DungeonCombatCatalogLogic extends Logic
 			log_error("DE-DATA COMBAT_THEME_MISSING theme=" .. tostring(themeId))
 			return { kind = encounterKind, monsters = {} }
 		end
-		local role = encounterKind == "BOSS" and "BOSS" or (encounterKind == "ELITE" and "ELITE" or "NORMAL")
-		local primaryPool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, role)
+		local role = encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS"
+			or (encounterKind == "BOSS" and "BOSS" or (encounterKind == "ELITE" and "ELITE" or "NORMAL"))
+		local primaryPool = role == "HIDDEN_BOSS"
+			and _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(dungeonId)
+			or _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, role)
 		local normalPool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "NORMAL")
 		if #primaryPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_PRIMARY_POOL_MIN_ROWS")
 			or #normalPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_POOL_MIN_ROWS") then
-			return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL")
+			return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(
+				(encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS") and "BOSS" or "NORMAL")
 		end
 		local selections = self:SelectDungeonEncounterMonsters(dungeonId, encounterKind, seed, role, primaryPool, normalPool)
 		local monsters = {}
@@ -384,7 +389,8 @@ script DungeonCombatCatalogLogic extends Logic
 		for index, selection in ipairs(selections) do
 			local definition = self:MonsterDefinition(selection.monsterId)
 			if definition == nil then
-				return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL")
+				return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(
+					(encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS") and "BOSS" or "NORMAL")
 			end
 			table.insert(monsters, self:BuildDungeonMonsterFromDefinition(definition, selection, index, gradeOrder, themeElement))
 			table.insert(selected, selection.monsterId)

@@ -91,15 +91,23 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local themeId = _DungeonContentRepositoryParseLogic:NormalizeContentTheme(_DungeonContentRepositoryParseLogic:ReadRequiredString(eventData, row, "themeId"), state.ContentThemeAliases)
 			local weight = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(eventData, row, "weight", 1, 1000000)
 			local localeKey = _DungeonContentRepositoryParseLogic:ReadRequiredString(eventData, row, "localeKey")
+			local hiddenBossTriggerId = eventDataRows:GetCell(row, "hiddenBossTriggerId") or ""
+			local notificationLocaleKey = eventDataRows:GetCell(row, "notificationLocaleKey") or ""
 			if eventId == "" or displayName == "" or (poolKind ~= "COMMON" and poolKind ~= "THEME")
 				or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, state.ContentThemes, true) or weight == nil or localeKey == "" or state.Events[eventId] ~= nil then
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+			if (hiddenBossTriggerId ~= "" and hiddenBossTriggerId ~= "A" and hiddenBossTriggerId ~= "B")
+				or (hiddenBossTriggerId == "" and notificationLocaleKey ~= "")
+				or (hiddenBossTriggerId ~= "" and notificationLocaleKey == "") then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			if (poolKind == "COMMON" and themeId ~= "COMMON") or (poolKind == "THEME" and themeId == "COMMON") then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			state.Events[eventId] = { eventId = eventId, id = eventId, displayName = displayName, name = displayName,
-				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey, choices = {} }
+				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey,
+				hiddenBossTriggerId = hiddenBossTriggerId, notificationLocaleKey = notificationLocaleKey, choices = {} }
 			table.insert(state.EventOrder, state.Events[eventId])
 			state.EventChoicesByEvent[eventId] = state.Events[eventId].choices
 		end
@@ -160,20 +168,22 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		local eventPoolThemes = {}
 		for row = 1, eventPoolDataRows:GetRowCount() do
 			local poolId = _DungeonContentRepositoryParseLogic:ReadRequiredString(eventPoolData, row, "poolId")
+			local dungeonId = _DungeonContentRepositoryParseLogic:ReadRequiredString(eventPoolData, row, "dungeonId")
 			local themeId = _DungeonContentRepositoryParseLogic:NormalizeContentTheme(_DungeonContentRepositoryParseLogic:ReadRequiredString(eventPoolData, row, "themeId"), state.ContentThemeAliases)
 			local scope = _DungeonContentRepositoryParseLogic:ReadRequiredString(eventPoolData, row, "scope")
 			local scopeWeight = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(eventPoolData, row, "scopeWeight", 1, 100)
 			local eventId = _DungeonContentRepositoryParseLogic:ReadRequiredString(eventPoolData, row, "eventId")
 			local event = state.Events[eventId]
-			local duplicateKey = themeId .. ":" .. scope .. ":" .. eventId
-			if poolId == "" or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, state.ContentThemes, false) or (scope ~= "COMMON" and scope ~= "THEME") or scopeWeight == nil
+			local duplicateKey = dungeonId .. ":" .. scope .. ":" .. eventId
+			if poolId == "" or dungeonId == "" or state.DungeonThemes[dungeonId] ~= themeId
+				or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, state.ContentThemes, false) or (scope ~= "COMMON" and scope ~= "THEME") or scopeWeight == nil
 				or event == nil or eventPoolSeen[duplicateKey] then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
-			if eventPoolThemes[poolId] ~= nil and eventPoolThemes[poolId] ~= themeId then
+			if eventPoolThemes[poolId] ~= nil and eventPoolThemes[poolId] ~= dungeonId then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
-			eventPoolThemes[poolId] = themeId
+			eventPoolThemes[poolId] = dungeonId
 			if (scope == "COMMON" and event.poolKind ~= "COMMON")
 				or (scope == "THEME" and (event.poolKind ~= "THEME" or event.themeId ~= themeId)) then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
@@ -184,10 +194,11 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			eventPoolSeen[duplicateKey] = true
-			local pool = state.EventPools[themeId]
+			local pool = state.EventPools[dungeonId]
 			if pool == nil then
-				pool = { poolId = poolId, COMMON = {}, THEME = {}, commonWeight = 0, themeWeight = 0 }
-				state.EventPools[themeId] = pool
+				pool = { poolId = poolId, dungeonId = dungeonId, themeId = themeId,
+					COMMON = {}, THEME = {}, commonWeight = 0, themeWeight = 0 }
+				state.EventPools[dungeonId] = pool
 			end
 			if pool.poolId ~= poolId then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
@@ -205,13 +216,13 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			end
 			table.insert(pool[scope], { eventId = eventId, weight = event.weight, data = event })
 		end
-		for themeId, pool in pairs(state.EventPools) do
+		for dungeonId, pool in pairs(state.EventPools) do
 			if #pool.COMMON < 1 or #pool.THEME < 1 or pool.commonWeight < 1 or pool.themeWeight < 1 then
-				log_error("DE-DATA EVENT_POOL_COVERAGE_INVALID theme=" .. tostring(themeId))
+				log_error("DE-DATA EVENT_POOL_COVERAGE_INVALID dungeon=" .. tostring(dungeonId))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 		end
-		if _MasterDataValueLogic:Count(state.EventPools) ~= #state.ContentThemeOrder then
+		if _MasterDataValueLogic:Count(state.EventPools) ~= _MasterDataValueLogic:Count(state.DungeonThemes) then
 			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		return { ok = true }
@@ -368,15 +379,120 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildDungeonContentCatalogs(table state, any monsterData, any dungeonPoolData, any encounterPoolData, any eventData, any choiceData, any eventPoolData, any trapData, any trapPoolData, any choiceDataForTraps)
+	method table BuildDungeonThemeIndex(table stateIn, any dungeonData)
+		local state = stateIn
+		state.DungeonThemes = {}
+		for row = 1, dungeonData:GetRowCount() do
+			local dungeonId = _DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonData, row, "dungeonId")
+			local themeId = _DungeonContentRepositoryParseLogic:NormalizeContentTheme(
+				_DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonData, row, "themeId"), state.ContentThemeAliases)
+			if dungeonId == "" or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(
+				themeId, state.ContentThemes, false) or state.DungeonThemes[dungeonId] ~= nil then
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+			state.DungeonThemes[dungeonId] = themeId
+		end
+		return { ok = _MasterDataValueLogic:Count(state.DungeonThemes) > 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonHiddenBossPools(table stateIn, any hiddenBossPoolData)
+		local state = stateIn
+		state.DungeonHiddenBossPools = {}
+		local seen = {}
+		for row = 1, hiddenBossPoolData:GetRowCount() do
+			local dungeonId = _DungeonContentRepositoryParseLogic:ReadRequiredString(hiddenBossPoolData, row, "dungeonId")
+			local monsterId = _DungeonContentRepositoryParseLogic:ReadRequiredString(hiddenBossPoolData, row, "monsterId")
+			local weight = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(
+				hiddenBossPoolData, row, "weight", 1, 1000000)
+			local monster = state.Monsters[monsterId]
+			local key = dungeonId .. ":" .. monsterId
+			if state.DungeonThemes[dungeonId] == nil or monster == nil or monster.monsterKind ~= "BOSS"
+				or monster.themeId ~= state.DungeonThemes[dungeonId] or weight == nil or seen[key] then
+				log_error("DE-DATA HIDDEN_BOSS_POOL_INVALID row=" .. tostring(row))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+			seen[key] = true
+			state.DungeonHiddenBossPools[dungeonId] = state.DungeonHiddenBossPools[dungeonId] or {}
+			table.insert(state.DungeonHiddenBossPools[dungeonId], { monsterId = monsterId, weight = weight })
+		end
+		for dungeonId, _ in pairs(state.DungeonThemes) do
+			if state.DungeonHiddenBossPools[dungeonId] == nil
+				or #state.DungeonHiddenBossPools[dungeonId] < 1 then
+				log_error("DE-DATA HIDDEN_BOSS_POOL_COVERAGE_INVALID dungeon=" .. tostring(dungeonId))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMonsterDropEntries(table stateIn, any monsterDropData)
+		local state = stateIn
+		state.MonsterDropEntries = {}
+		local seen = {}
+		for row = 1, monsterDropData:GetRowCount() do
+			local monsterId = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterDropData, row, "monsterId")
+			local dropContext = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterDropData, row, "dropContext")
+			local entryId = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterDropData, row, "entryId")
+			local itemTemplateId = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterDropData, row, "itemTemplateId")
+			local itemKind = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterDropData, row, "itemKind")
+			local chanceBp = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "chanceBp", 0, 10000)
+			local minQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "minQuantity", 1, 1000)
+			local maxQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "maxQuantity", 1, 1000)
+			local key = monsterId .. ":" .. dropContext .. ":" .. entryId
+			if state.Monsters[monsterId] == nil or (dropContext ~= "BASE" and dropContext ~= "HIDDEN")
+				or entryId == "" or itemTemplateId == "" or itemKind == "" or chanceBp == nil
+				or minQuantity == nil or maxQuantity == nil or maxQuantity < minQuantity or seen[key] then
+				log_error("DE-DATA MONSTER_DROP_INVALID row=" .. tostring(row))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+			seen[key] = true
+			local byMonster = state.MonsterDropEntries[monsterId]
+			if byMonster == nil then
+				byMonster = { BASE = {}, HIDDEN = {} }
+				state.MonsterDropEntries[monsterId] = byMonster
+			end
+			table.insert(byMonster[dropContext], { entryId = entryId, itemTemplateId = itemTemplateId,
+				itemKind = itemKind, chanceBp = chanceBp, minQuantity = minQuantity, maxQuantity = maxQuantity })
+		end
+		for monsterId, _ in pairs(state.Monsters) do
+			local entries = state.MonsterDropEntries[monsterId]
+			if entries == nil or #entries.BASE < 1 then
+				log_error("DE-DATA MONSTER_DROP_BASE_MISSING monster=" .. tostring(monsterId))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+		end
+		for _, pool in pairs(state.DungeonHiddenBossPools) do
+			for _, entry in ipairs(pool) do
+				local drops = state.MonsterDropEntries[entry.monsterId]
+				if drops == nil or #drops.HIDDEN < 1 then
+					log_error("DE-DATA MONSTER_DROP_HIDDEN_MISSING monster=" .. tostring(entry.monsterId))
+					return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				end
+			end
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonContentCatalogs(table state, any monsterData, any dungeonData, any dungeonPoolData,
+		any hiddenBossPoolData, any monsterDropData, any encounterPoolData, any eventData, any choiceData,
+		any eventPoolData, any trapData, any trapPoolData, any choiceDataForTraps)
 		local monsterResult = self:BuildMonsterCatalog(state, monsterData)
 		if monsterResult.ok ~= true then
 			return monsterResult
 		end
+		local dungeonResult = self:BuildDungeonThemeIndex(state, dungeonData)
+		if dungeonResult.ok ~= true then return dungeonResult end
 		local dungeonPoolResult = self:BuildDungeonMonsterPools(state, dungeonPoolData)
 		if dungeonPoolResult.ok ~= true then
 			return dungeonPoolResult
 		end
+		local hiddenBossPoolResult = self:BuildDungeonHiddenBossPools(state, hiddenBossPoolData)
+		if hiddenBossPoolResult.ok ~= true then return hiddenBossPoolResult end
+		local dropResult = self:BuildMonsterDropEntries(state, monsterDropData)
+		if dropResult.ok ~= true then return dropResult end
 		local encounterResult = self:BuildMonsterEncounterPools(state, encounterPoolData)
 		if encounterResult.ok ~= true then
 			return encounterResult
@@ -393,12 +509,16 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		-- Loads the canonical monster, encounter, event, and trap authority once per session.
 		local state = {
 			Monsters = {}, DungeonMonsterPools = {}, MonsterEncounterPools = {},
+			DungeonThemes = {}, DungeonHiddenBossPools = {}, MonsterDropEntries = {},
 			Events = {}, EventOrder = {}, EventChoicesByEvent = {}, EventPools = {},
 			Traps = {}, TrapPools = {},
 			ContentThemes = nil, ContentThemeAliases = nil, ContentThemeOrder = nil
 		}
 		local monsterData = _GameDataRepositoryLogic:GetTable("MonsterFullData")
+		local dungeonData = _GameDataRepositoryLogic:GetTable("DungeonCatalogData")
 		local dungeonPoolData = _GameDataRepositoryLogic:GetTable("DungeonMonsterPoolData")
+		local hiddenBossPoolData = _GameDataRepositoryLogic:GetTable("DungeonHiddenBossPoolData")
+		local monsterDropData = _GameDataRepositoryLogic:GetTable("MonsterDropData")
 		local encounterPoolData = _GameDataRepositoryLogic:GetTable("MonsterEncounterPoolData")
 		local eventData = _GameDataRepositoryLogic:GetTable("EventData")
 		local choiceData = _GameDataRepositoryLogic:GetTable("EventChoiceData")
@@ -406,12 +526,14 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		local trapData = _GameDataRepositoryLogic:GetTable("TrapData")
 		local trapPoolData = _GameDataRepositoryLogic:GetTable("TrapPoolData")
 		local themeData = _GameDataRepositoryLogic:GetTable("ContentThemeData")
-		if monsterData == nil or dungeonPoolData == nil or encounterPoolData == nil or eventData == nil
+		if monsterData == nil or dungeonData == nil or dungeonPoolData == nil or hiddenBossPoolData == nil
+			or monsterDropData == nil or encounterPoolData == nil or eventData == nil
 			or choiceData == nil or eventPoolData == nil or trapData == nil or trapPoolData == nil or themeData == nil then
 			log_error("DE-DATA DUNGEON_CONTENT_TABLE_MISSING")
 			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
-		if monsterData:GetRowCount() < 1 or dungeonPoolData:GetRowCount() < 1
+		if monsterData:GetRowCount() < 1 or dungeonData:GetRowCount() < 1 or dungeonPoolData:GetRowCount() < 1
+			or hiddenBossPoolData:GetRowCount() < 1 or monsterDropData:GetRowCount() < 1
 			or encounterPoolData:GetRowCount() < 1 or eventData:GetRowCount() < 1
 			or choiceData:GetRowCount() < 1 or eventPoolData:GetRowCount() < 1
 			or trapData:GetRowCount() < 1 or trapPoolData:GetRowCount() < 1
@@ -427,19 +549,24 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		state.ContentThemes = themeResult.contentThemes
 		state.ContentThemeAliases = themeResult.contentThemeAliases
 		state.ContentThemeOrder = themeResult.contentThemeOrder
-		local catalogResult = self:BuildDungeonContentCatalogs(state, monsterData, dungeonPoolData, encounterPoolData,
-			eventData, choiceData, eventPoolData, trapData, trapPoolData, choiceData)
+		local catalogResult = self:BuildDungeonContentCatalogs(state, monsterData, dungeonData, dungeonPoolData,
+			hiddenBossPoolData, monsterDropData, encounterPoolData, eventData, choiceData, eventPoolData,
+			trapData, trapPoolData, choiceData)
 		if catalogResult.ok ~= true then
 			return catalogResult
 		end
 		log("DE-DATA DUNGEON_CONTENT_READY monsters=" .. tostring(_MasterDataValueLogic:Count(state.Monsters))
 			.. " dungeonPools=" .. tostring(_MasterDataValueLogic:Count(state.DungeonMonsterPools))
+			.. " hiddenBossPools=" .. tostring(_MasterDataValueLogic:Count(state.DungeonHiddenBossPools))
+			.. " monsterDropOwners=" .. tostring(_MasterDataValueLogic:Count(state.MonsterDropEntries))
 			.. " events=" .. tostring(#state.EventOrder) .. " choices=" .. tostring(choiceData:GetRowCount())
 			.. " traps=" .. tostring(_MasterDataValueLogic:Count(state.Traps)) .. " themes=" .. tostring(#state.ContentThemeOrder))
 		return {
 			ok = true,
 			monsters = state.Monsters,
 			dungeonMonsterPools = state.DungeonMonsterPools,
+			dungeonHiddenBossPools = state.DungeonHiddenBossPools,
+			monsterDropEntries = state.MonsterDropEntries,
 			monsterEncounterPools = state.MonsterEncounterPools,
 			events = state.Events,
 			eventOrder = state.EventOrder,

@@ -557,8 +557,6 @@ script ManualExplorationActivityDomainLogic extends Logic
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO"
-		local explicitActivation = activity.triggerAvailable == true
-			and (choice == "ACTIVATE_TRIGGER" or choice == "INVESTIGATE")
 		party.trace = math.min(percentCap, party.trace + (investigate
 			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_TRACE_GAIN") or 0))
 		local resourceBeforeEvent = party.resourceScore or 0
@@ -578,29 +576,16 @@ script ManualExplorationActivityDomainLogic extends Logic
 		-- cooldown so other parties can still use the node immediately.
 		_ManualExplorationNodeDomainLogic:SupportStartEventCooldown(
 			run, party, activity.nodeId, activity.eventId)
-		local activated = _DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(run, activity.nodeId,
-			explicitActivation, "EVENT")
 		local stopReason = "NONE"
-		if activated then
-			local hidden = run.environment.hiddenBoss
-			hidden.nodeId = activity.nodeId
-			hidden.encounterState = "ENGAGED"
-			hidden.engagedPartyId = party.partyId
-			hidden.engagedTurn = run.turn
-			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "HIDDEN_BOSS",
-				bossTier = "HIDDEN",
-					repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
-			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
-				run, party, party.pendingNodeBattle)
-			stopReason = "REPLAY"
-			log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId)
-				.. " node=" .. tostring(activity.nodeId) .. " source=THIRD_TRIGGER")
-		elseif party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == "ELITE" then
+		if party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == "ELITE" then
 			stopReason = "REPLAY"
 		end
 		party.lastEventResult = { eventId = activity.eventId, nodeId = activity.nodeId, choice = choice,
-			triggerAvailable = activity.triggerAvailable == true, triggerActivated = explicitActivation,
-			hiddenBossActive = activated or _DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run),
+			triggerAvailable = false, triggerActivated = activity.triggerActivated == true,
+			hiddenBossTriggerId = activity.hiddenBossTriggerId or "",
+			notificationLocaleKey = activity.notificationLocaleKey or "",
+			hiddenBossActive = activity.hiddenBossActive == true or _DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run),
+			hiddenBossNodeId = activity.hiddenBossNodeId or "",
 			resolution = resolved }
 		local rewardCandidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("EVENT", rewardBefore, party)
 		local rewardSummaryCandidate = nil
@@ -614,8 +599,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			log_error("DE-REWARD EVENT_CANDIDATE_INVALID code=" .. tostring(rewardCandidate.code))
 		end
 		log("DE-EVENT PRESENTED eventId=" .. tostring(activity.eventId) .. " choice=" .. tostring(choice)
-			.. " triggerAvailable=" .. tostring(activity.triggerAvailable == true)
-			.. " triggerActivated=" .. tostring(explicitActivation)
+			.. " triggerId=" .. tostring(activity.hiddenBossTriggerId or "")
+			.. " triggerActivated=" .. tostring(activity.triggerActivated == true)
 			.. " rewardRows=" .. tostring(rewardSummaryCandidate ~= nil and #(rewardSummaryCandidate.rows or {}) or 0))
 		return { ok = true, code = "OK", stopReason = stopReason, resolution = resolved,
 			rewardSummaryCandidate = rewardSummaryCandidate }

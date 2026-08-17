@@ -344,7 +344,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string SupportHandleHiddenBossNode(table run, table party, table node)
 		local hidden = run.environment.hiddenBoss
-		if hidden == nil or hidden.active ~= true or hidden.defeated == true
+		if hidden ~= nil and hidden.nodeId == node.nodeId and hidden.defeated == true then
+			return "NODE_CONSUMED"
+		end
+		if hidden == nil or hidden.active ~= true
 			or hidden.nodeId ~= node.nodeId or hidden.encounterState == "ENGAGED" then
 			return ""
 		end

@@ -65,13 +65,15 @@ function parseJson(value, label) {
 }
 
 const expectedCounts = {
-  MonsterFullData: 32,
+  MonsterFullData: 56,
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
-  DungeonMonsterPoolData: 128,
-  EventData: 19,
-  EventChoiceData: 23,
-  EventPoolData: 55,
+  DungeonMonsterPoolData: 110,
+  DungeonHiddenBossPoolData: 20,
+  MonsterDropData: 76,
+  EventData: 59,
+  EventChoiceData: 63,
+  EventPoolData: 260,
   TrapData: 4,
   TrapPoolData: 20,
   DungeonNodeData: 59,
@@ -117,11 +119,48 @@ for (const dungeon of dungeons) {
   gradeCoverage.set(dungeon.grade, (gradeCoverage.get(dungeon.grade) || 0) + 1);
   themeCoverage.set(dungeon.themeId, (themeCoverage.get(dungeon.themeId) || 0) + 1);
 }
-for (const grade of ["LOWER", "INTERMEDIATE", "UPPER", "HIGHEST"]) check(gradeCoverage.get(grade) === 5, `${grade} coverage must be 5`);
-for (const theme of validThemes) check(themeCoverage.get(theme) === 4, `${theme} coverage must be 4`);
 
 const monsterById = new Map(monsters.map((row) => [row.monsterId, row]));
 const dungeonById = new Map(dungeons.map((row) => [row.dungeonId, row]));
+
+const hiddenBossPoolCoverage = new Map();
+const hiddenBossMonsterIds = new Set();
+for (const row of data.DungeonHiddenBossPoolData) {
+  check(dungeonIds.has(row.dungeonId), `hidden boss pool missing dungeon ${row.dungeonId}`);
+  check(monsterIds.has(row.monsterId), `hidden boss pool missing monster ${row.monsterId}`);
+  strictNumber(row.weight, `${row.dungeonId}:${row.monsterId}.hiddenWeight`, { integer: true, min: 1 });
+  const dungeon = dungeonById.get(row.dungeonId);
+  const monster = monsterById.get(row.monsterId);
+  if (dungeon && monster) {
+    check(monster.themeId === dungeon.themeId, `${row.dungeonId}:${row.monsterId} hidden theme mismatch`);
+    check(monster.monsterKind === "BOSS", `${row.dungeonId}:${row.monsterId} hidden candidate must be BOSS`);
+  }
+  hiddenBossPoolCoverage.set(row.dungeonId, (hiddenBossPoolCoverage.get(row.dungeonId) || 0) + 1);
+  hiddenBossMonsterIds.add(row.monsterId);
+}
+for (const dungeon of dungeons) check((hiddenBossPoolCoverage.get(dungeon.dungeonId) || 0) >= 1, `${dungeon.dungeonId} hidden boss pool empty`);
+
+const dropKeys = new Set();
+const baseDropCoverage = new Set();
+const hiddenDropCoverage = new Set();
+for (const row of data.MonsterDropData) {
+  check(monsterIds.has(row.monsterId), `monster drop missing monster ${row.monsterId}`);
+  check(row.dropContext === "BASE" || row.dropContext === "HIDDEN", `${row.monsterId} invalid drop context ${row.dropContext}`);
+  check(row.entryId !== "" && row.itemTemplateId !== "" && row.itemKind !== "", `${row.monsterId} incomplete drop entry`);
+  strictNumber(row.chanceBp, `${row.monsterId}:${row.entryId}.chanceBp`, { integer: true, min: 0, max: 10000 });
+  const minimum = strictNumber(row.minQuantity, `${row.monsterId}:${row.entryId}.minQuantity`, { integer: true, min: 1 });
+  const maximum = strictNumber(row.maxQuantity, `${row.monsterId}:${row.entryId}.maxQuantity`, { integer: true, min: 1 });
+  check(maximum >= minimum, `${row.monsterId}:${row.entryId} maxQuantity below minQuantity`);
+  const key = `${row.monsterId}:${row.dropContext}:${row.entryId}`;
+  check(!dropKeys.has(key), `duplicate monster drop ${key}`);
+  dropKeys.add(key);
+  if (row.dropContext === "BASE") baseDropCoverage.add(row.monsterId); else hiddenDropCoverage.add(row.monsterId);
+}
+for (const monsterId of monsterIds) check(baseDropCoverage.has(monsterId), `${monsterId} missing BASE drop table`);
+for (const monsterId of hiddenBossMonsterIds) check(hiddenDropCoverage.has(monsterId), `${monsterId} missing HIDDEN drop table`);
+for (const grade of ["LOWER", "INTERMEDIATE", "UPPER", "HIGHEST"]) check(gradeCoverage.get(grade) === 5, `${grade} coverage must be 5`);
+for (const theme of validThemes) check(themeCoverage.get(theme) === 4, `${theme} coverage must be 4`);
+
 const dungeonPools = new Map();
 const dungeonPoolKeys = new Set();
 for (const row of data.DungeonMonsterPoolData) {
@@ -166,6 +205,10 @@ for (const event of events) {
   check(event.poolKind === "COMMON" || event.poolKind === "THEME", `${event.eventId} invalid pool kind`);
   check(event.themeId === "COMMON" || validThemes.has(event.themeId), `${event.eventId} invalid theme`);
   strictNumber(event.weight, `${event.eventId}.weight`, { integer: true, min: 1 });
+  check(event.hiddenBossTriggerId === "" || event.hiddenBossTriggerId === "A" || event.hiddenBossTriggerId === "B",
+    `${event.eventId} invalid hidden trigger ${event.hiddenBossTriggerId}`);
+  check((event.hiddenBossTriggerId === "") === (event.notificationLocaleKey === ""),
+    `${event.eventId} trigger notification pair invalid`);
 }
 unique(data.EventChoiceData, "choiceId", "event choice");
 const choiceCount = new Map();
@@ -188,20 +231,26 @@ for (const row of data.EventPoolData) {
   check(row.scope === "COMMON" || row.scope === "THEME", `${row.poolId} invalid scope ${row.scope}`);
   strictNumber(row.scopeWeight, `${row.poolId}.scopeWeight`, { integer: true, min: 1, max: 100 });
   check(eventIds.has(row.eventId), `${row.poolId} missing event ${row.eventId}`);
-  const key = `${row.themeId}:${row.scope}:${row.eventId}`;
+  check(dungeonIds.has(row.dungeonId), `${row.poolId} invalid dungeon ${row.dungeonId}`);
+  const dungeon = dungeonById.get(row.dungeonId);
+  if (dungeon) check(dungeon.themeId === row.themeId, `${row.poolId} dungeon/theme mismatch`);
+  const key = `${row.dungeonId}:${row.scope}:${row.eventId}`;
   check(!eventPoolKeys.has(key), `duplicate event pool row ${key}`);
   eventPoolKeys.add(key);
   const event = eventById.get(row.eventId);
   if (event) check(row.scope === event.poolKind && (row.scope === "COMMON" || row.themeId === event.themeId), `${key} event scope mismatch`);
-  const coverage = eventPoolCoverage.get(row.themeId) || { COMMON: 0, THEME: 0, commonWeight: 0, themeWeight: 0 };
+  const coverage = eventPoolCoverage.get(row.dungeonId) || { COMMON: 0, THEME: 0, commonWeight: 0, themeWeight: 0, triggers: new Set() };
   coverage[row.scope] += 1;
   if (row.scope === "COMMON") coverage.commonWeight = Number(row.scopeWeight); else coverage.themeWeight = Number(row.scopeWeight);
-  eventPoolCoverage.set(row.themeId, coverage);
+  if (event?.hiddenBossTriggerId) coverage.triggers.add(event.hiddenBossTriggerId);
+  eventPoolCoverage.set(row.dungeonId, coverage);
 }
-for (const theme of validThemes) {
-  const coverage = eventPoolCoverage.get(theme) || {};
-  check(coverage.COMMON === 9 && coverage.THEME === 2, `${theme} event pool must be 9 common + 2 theme`);
-  check(coverage.commonWeight === 60 && coverage.themeWeight === 40, `${theme} event pool weights must be 60:40`);
+for (const dungeon of dungeons) {
+  const coverage = eventPoolCoverage.get(dungeon.dungeonId) || {};
+  check(coverage.COMMON >= 9 && coverage.THEME >= 4, `${dungeon.dungeonId} event pool coverage invalid`);
+  check(coverage.commonWeight === 60 && coverage.themeWeight === 40, `${dungeon.dungeonId} event pool weights must be 60:40`);
+  check(coverage.triggers?.has("A") && coverage.triggers?.has("B") && coverage.triggers.size === 2,
+    `${dungeon.dungeonId} must contain one-shot A/B trigger events`);
 }
 
 const trapIds = unique(data.TrapData, "trapId", "trap");

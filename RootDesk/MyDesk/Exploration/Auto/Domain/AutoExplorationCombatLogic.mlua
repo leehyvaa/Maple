@@ -110,7 +110,7 @@ script AutoExplorationCombatLogic extends Logic
 		local battleSeed = run.seed
 			+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_TURN_SEED_WEIGHT")
 			+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_PARTY_SEED_WEIGHT")
-		local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
+		local repositoryKind = encounterKind
 		local frozenDungeon = run.frozenDungeonDefinition or {}
 		local resolvedDungeonId = frozenDungeon.dungeonId or run.dungeonId or dungeonId or ""
 		local resolvedGradeOrder = frozenDungeon.gradeOrder or run.dungeonGradeOrder or 0
@@ -148,6 +148,7 @@ script AutoExplorationCombatLogic extends Logic
 			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
 				and (battle.monsterDefeated or 0) or 0
 			party.monsterKills = (party.monsterKills or 0) + (battle.monsterDefeated or 0)
+			_SettlementRewardSupportLogic:RecordDefeatedMonsterDrops(party, battle, pendingBattle)
 		else
 			party.lastBattleMonsterDefeated = 0
 		end

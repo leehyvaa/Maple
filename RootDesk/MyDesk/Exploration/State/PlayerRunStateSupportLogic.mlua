@@ -313,9 +313,12 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 		end
 		local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(manualSeed, partyCount - 1)
-		local matched = _AsyncSnapshotLogic:BuildPowerMatchedMatch(eligibleRivals, generatedRivals,
+		-- Dungeon rivals anchor to the dungeon's recommended power, not the visiting player's power,
+		-- so a low-grade map stays clearable while a strong player still finds it easy.
+		local matched = _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
 			nowUtcMs, partyCount - 1,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower)
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower,
+			dungeon ~= nil and dungeon.recommendedPower or 0)
 		for _, matchedParty in ipairs(matched.parties or {}) do
 			matchedParty.squadName = nil
 			matchedParty.displayName = nil
@@ -715,7 +718,7 @@ script PlayerRunStateSupportLogic extends Logic
 			local defenderSnapshots = data.run.manual.pendingRivalBattle.defenderSnapshots
 			return _ManualExplorationLogic:BuildRivalCombatEncounter(defenderSnapshots)
 		end
-		local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
+		local repositoryKind = encounterKind
 		local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
 		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(

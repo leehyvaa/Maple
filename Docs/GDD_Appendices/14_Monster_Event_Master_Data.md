@@ -3,7 +3,7 @@
 > 관련 본문: 몬스터 노드, 보스전, 이벤트 노드, 드롭
 > 밸런스 버전: BALANCE_0.2.0
 
-이 문서는 초기 구현에 사용하는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 보상 수치는 부록 12를 함께 참조합니다.
+이 문서는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 현재 런타임 권위는 `MonsterFullData` 56종, 던전 20종의 개별 풀, 이벤트 59종입니다. 보상 수치는 부록 12를 함께 참조합니다.
 
 ---
 ## 1. 일반 몬스터·엘리트·보스 마스터 데이터
@@ -21,7 +21,9 @@
 - 보스의 광역 공격은 각 캐릭터에게 표기 계수의 피해를 개별 적용합니다.
 - 보스는 내부 전투에서 120초가 지나도 승패가 나지 않으면 실패로 처리합니다. 일반/엘리트 전투 제한은 90초입니다.
 
-### 1.2 초기 몬스터 32종
+### 1.2 핵심 몬스터 표와 런타임 카탈로그
+
+아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터를 포함한 전체 56종의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스 후보는 `DungeonHiddenBossPoolData.csv`에서 독립적으로 편집합니다.
 
 | ID | 이름 | 던전 | 테마 | 등급 | HP | 공격 | 타입/간격 | 물감 | 마감 | 회피 | 속성 방어 | 패턴 | 드롭 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,6 +75,13 @@
 - 확률은 100%를 넘지 않으며, 확정 장비는 추가 장비 독립 판정으로 바뀝니다.
 - 경험치는 [부록 12의 보스 처치 경험치](12_Progression_Economy_Master_Data.md#14-보스-처치-경험치) 티어별 표를 사용합니다.
 
+### 1.3.1 몬스터별 드롭 데이터 계약
+
+- `MonsterDropData.csv`의 복합키는 `(monsterId, dropContext, entryId)`입니다. `BASE`는 일반·정예·보스 전투, `HIDDEN`은 히든 보스 전투에서 사용합니다.
+- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`를 소유합니다. 히든 보스 풀에 들어간 몬스터는 `HIDDEN` 행이 하나 이상 있어야 합니다.
+- 전투 승리 시 실제 쓰러진 `monsterId`를 Run에 기록하고, 정산에서 battle key 기반 결정론적 확률로 드롭을 생성합니다. 같은 전투 재처리는 드롭 원본을 중복 기록하지 않습니다.
+- 몬스터별 경험치 값은 저장하지 않습니다. 회수된 자원/아이템과 보스 티어 성과만 탐험 종료 시 경험치로 환산합니다.
+
 ### 1.4 몬스터 노드 편성 규칙
 
 - 하급 일반 노드: 일반 몬스터 2~4마리, 동일 개체 최대 2마리.
@@ -99,13 +108,13 @@
 
 1. 현재 테마 전용 이벤트 가중치 합을 40%, 공용 이벤트 가중치 합을 60%로 정규화합니다.
 2. 좋은 이벤트/희귀 보상에만 기존 행운 보너스율을 한 번 적용합니다.
-3. 같은 던전 인스턴스에서 같은 이벤트는 최대 1회만 발생합니다.
+3. 일반 이벤트는 이벤트 노드의 파티별 재사용 잠금이 끝나면 다시 추첨될 수 있습니다. 히든 보스 봉인 A/B 이벤트만 던전 인스턴스 전역에서 종류별 1회로 제한합니다.
 4. 표에서 같은 이벤트 ID가 여러 선택지로 반복되어도 기본 가중치는 이벤트 ID당 한 번만 계산합니다.
 5. 선택지의 스탯 판정은 기존 공통 탐험 판정식을 사용합니다. 표의 난이도는 `쉬움/보통/어려움/특수` 보정입니다.
 6. HP 피해는 별도 표기가 없으면 각 파티원의 최대 HP 기준이며 부상을 직접 발생시키지 않습니다. `큰 실패`가 명시된 경우에만 기존 15% 부상 원인 판정을 수행합니다.
 7. 표에 `큰 실패`가 명시된 선택지는 마스터 데이터에 `major_fail_enabled=true`를 저장합니다.
 
-### 2.2 초기 이벤트 18종
+### 2.2 일반 이벤트 19종 + 던전별 봉인 이벤트 40종
 
 | 이벤트 ID | 이름 | 풀 | 성격 | 기본 가중치 | 선택지 | 확률·결과 | 판정 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -134,6 +143,12 @@
 
 > 선택형 차원문·무작위 이동 이벤트는 사용하지 않습니다. 무작위 노드 이동은 저확률 이상 현상인 던전 붕괴 상태에서만 발생합니다.
 
+### 2.3 던전별 봉인 A/B 이벤트
+
+- `EventPoolData.csv`는 테마 공용 풀이 아니라 `dungeonId`별 풀입니다. 각 던전은 공용/테마 이벤트와 자기 던전의 A/B 봉인 이벤트만 참조합니다.
+- `EventData.hiddenBossTriggerId`는 `A`, `B`, 빈 값만 허용합니다. A/B 행은 `notificationLocaleKey`가 필수이며, 알림 원문은 `LocaleAdventureData.csv`에서 던전별로 편집합니다.
+- A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`에서 보스를 고르고 일반 몬스터 노드 하나를 히든 보스 노드로 전환합니다.
+
 ## 3. 하급 숲 샘플 맵 외부 풀
 
 부록 15의 하급 숲 샘플 맵이 자원 채집 활동에서 참조하는 함정 풀과 이벤트 풀은 아래 값을 사용합니다. 맵 로딩 시 같은 마스터 데이터 버전에서 모든 ID가 해석되어야 합니다.
@@ -156,10 +171,10 @@
 | 풀 ID | 구성 |
 |-------|------|
 | `trap_forest_low` | `trap_thorn_snare:35`, `trap_spore_cloud:30`, `trap_falling_log:20`, `trap_hidden_pit:15` |
-| `event_pool_forest_low` 공용 60% | `evt_abandoned_cart`, `evt_collapsed_mine`, `evt_sealed_chest`, `evt_wounded_scout`, `evt_echo_merchant`, `evt_forgotten_camp`, `evt_ancient_shrine`, `evt_lucky_fountain` |
-| `event_pool_forest_low` 숲 전용 40% | `evt_fairy_ring`, `evt_predator_tracks` |
+| `event_pool_dun_low_forest` 공용 60% | 공용 이벤트 9종(`evt_dungeon_earthquake` 포함) |
+| `event_pool_dun_low_forest` 숲 전용 40% | `evt_fairy_ring`, `evt_predator_tracks`, `evt_hidden_seal_dun_low_forest_a`, `evt_hidden_seal_dun_low_forest_b` |
 
-이벤트 풀 안에서는 2.1의 이벤트 기본 가중치와 운 보정을 사용해 다시 정규화합니다. 같은 던전 인스턴스에서 이미 소비된 이벤트 ID는 후보에서 제외합니다.
+이벤트 풀 안에서는 2.1의 이벤트 기본 가중치와 운 보정을 사용해 다시 정규화합니다. 일반 이벤트는 재사용 가능하고, 이미 발동한 봉인 트리거 ID만 후보에서 제외합니다.
 
 ### 3.3 하급 숲 몬스터 편성 풀
 
@@ -175,7 +190,7 @@
 | `pool_forest_low_inner` | `enc_alpha_pack` | 40 | `mon_moss_wolf` 3 + `mon_thorn_archer` 1 |
 | `pool_forest_low_inner` | `enc_spore_coven` | 35 | `mon_spore_shaman` 2 + `mon_root_mite` 1~2 |
 
-코드용 단일 원본은 `master/monsters.json`과 `master/events.json`입니다. 생성기는 여기서 몬스터 32종, 던전 20개·5테마, 던전 몬스터 풀 참조 128개, 조우 편성 14개, 이벤트 18종·선택지 22개·이벤트 풀 참조 50개, 함정 4종·테마별 함정 풀 참조 20개를 CSV/UserDataSet 쌍으로 만듭니다. 런타임은 중앙 MasterDataRepository가 한 번 읽고 타입·중복 ID·참조·풀 최소 편성 수를 검증하며, 맵과 Run snapshot에는 안정 풀 ID와 시작 당시 버전만 저장합니다.
+일반 이벤트 원본은 `master/events.json`이며 생성기가 일반 이벤트 19종에 던전별 A/B 40종을 합쳐 이벤트 59종·선택지 63개·던전 이벤트 풀 참조 260개를 만듭니다. 몬스터 확장, 던전별 후보, 히든 보스 후보, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
 
 
 ---

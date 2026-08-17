@@ -30,9 +30,9 @@
 | 비동기 상대 매칭 한도·파워 밴드·슬롯 순서·기본 NPC 편성 | `SnapshotMatchRuleData.csv`, `SnapshotBandScaleData.csv`, `SnapshotBandSlotData.csv`, `SnapshotNpcMemberData.csv` |
 | 탐험 리플레이 좌표·속도·타이밍·공통 popup/toast·HP 슬롯·몬스터 fallback 에셋·편성/선택 색상 | `ExpeditionPresentationRuleData.csv`, `ExpeditionUnitLayoutData.csv`, `ExpeditionPresentationColorData.csv` |
 | 수동 탐험 화면 테마·선 굵기·색·캐릭터 좌표·미니게임 경로와 연출 수치 | `ManualPresentationRuleData.csv`, `ManualThemeColorData.csv`, `ManualActorLayoutData.csv`, `ManualMiniGamePatternData.csv`, `ManualStyleColorData.csv` |
-| 몬스터·조우·이벤트·함정 | `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `MonsterEncounterPoolData.csv`, `EventData.csv`, `EventChoiceData.csv`, `TrapData.csv` |
+| 몬스터·조우·던전별 이벤트·히든 보스·함정 | `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `MonsterEncounterPoolData.csv`, `MonsterDropData.csv`, `DungeonHiddenBossPoolData.csv`, `EventData.csv`, `EventChoiceData.csv`, `EventPoolData.csv`, `TrapData.csv` |
 | 전투 시뮬레이션 한계·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격 기본값·단위 변환·역할 별칭 | `CombatRuntimeRuleData.csv`, `CombatRoleAliasData.csv` |
-| 정산·드롭·경험치 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
+| 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
 | 재화·상점·entitlement 검증·시즌·월정액·보상 | `WalletCurrencyData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
 | 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
@@ -74,6 +74,16 @@
 연맹 ID 길이·1회 기부 상한은 `AllianceRuleData.csv`, 모든 도메인이 공유하는 UTC 일/주 단위는 `CalendarRuleData.csv`, 챔피언 원본 소대원 수·상대 스냅샷 조회 수·랭킹 최대 행 수는 `ChampionsRuleData.csv`에서 조정합니다. trusted entitlement·cosmetic ID 길이와 상속 부스터 확률 분모는 `EntitlementPolicyData.csv`가 소유합니다. 애플리케이션 코드에 같은 숫자를 다시 적지 마세요.
 
 수동 탐험 숫자는 `ExplorationNumericRuleData.csv`에서 `MANUAL_`로 검색합니다. `MANUAL_ENCOUNTER_*`는 조우·협력·경쟁 소대 전투, `MANUAL_BOSS_*`와 `MANUAL_HIDDEN_BOSS_*`는 보스, `MANUAL_EVENT_*`는 이벤트, `MANUAL_NPC_*`는 생성·자동 행동, 나머지 `MANUAL_*`는 이동·보급·게이지·정산 기본값입니다. `REPORT_*`는 자동/수동 공통 결과 보고서 timeline·hint 상한과 임계값입니다. `ruleId`는 코드 계약이므로 바꾸지 말고 `value`만 `minValue`~`maxValue` 안에서 수정합니다. 필수 행 누락과 임계값 역전은 `ExplorationRuleCatalogLogic`이 시작 시 거부합니다.
+
+몬스터·이벤트 유지보수는 다음 소유권을 지킵니다.
+
+- `DungeonMonsterPoolData.csv`: 던전별 일반/정예/일반 보스 후보와 가중치.
+- `DungeonHiddenBossPoolData.csv`: 던전별 히든 보스 후보와 가중치. 후보 몬스터는 같은 테마의 `BOSS`여야 합니다.
+- `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 확률은 basis point(`10000=100%`)이고, 히든 보스 후보는 `HIDDEN` 행이 필수입니다. 몬스터별 경험치 열은 만들지 않습니다.
+- `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
+- `EventData.csv`: 봉인 이벤트에는 `hiddenBossTriggerId=A|B`와 `notificationLocaleKey`를 함께 적습니다. 알림 문구는 `LocaleAdventureData.csv`에서 수정합니다.
+
+위 파생 표와 알림을 재구성할 때는 `node tools/msw/builders/build_dungeon_hidden_boss_data.cjs`를 실행한 뒤 `node tools/msw/audit_canonical_dungeon_content.cjs`로 FK·커버리지·A/B 구성을 검사합니다.
 
 수동 탐험의 화면 전용 값은 `Manual*Presentation*`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData`에서 바꿉니다. 이동 애니메이션 공통 tick·walk/idle 재생률·복귀 시간은 중복 행을 만들지 않고 `ExpeditionPresentationRuleData.csv`를 재사용합니다. 포트 개방 턴·붕괴 경고처럼 판정에 영향을 주는 값은 서버 `ExplorationNumericRuleData.csv`가 단독 소유하며, 클라이언트는 서버가 투영한 상태만 표시합니다.
 

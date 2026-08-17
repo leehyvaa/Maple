@@ -5,6 +5,10 @@ script DungeonContentRepositoryLogic extends Logic
 
 	property table DungeonMonsterPools = nil
 
+	property table DungeonHiddenBossPools = nil
+
+	property table MonsterDropEntries = nil
+
 	property table MonsterEncounterPools = nil
 
 	property table Events = nil
@@ -100,6 +104,8 @@ script DungeonContentRepositoryLogic extends Logic
 		end
 		self.Monsters = result.monsters
 		self.DungeonMonsterPools = result.dungeonMonsterPools
+		self.DungeonHiddenBossPools = result.dungeonHiddenBossPools
+		self.MonsterDropEntries = result.monsterDropEntries
 		self.MonsterEncounterPools = result.monsterEncounterPools
 		self.Events = result.events
 		self.EventOrder = result.eventOrder
@@ -138,6 +144,21 @@ script DungeonContentRepositoryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetDungeonHiddenBossPool(string dungeonId)
+		if not self:EnsureLoaded() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.DungeonHiddenBossPools[dungeonId] or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMonsterDropEntries(string monsterId, string dropContext)
+		if not self:EnsureLoaded() then return {} end
+		local owner = self.MonsterDropEntries[monsterId]
+		if owner == nil then return {} end
+		local context = dropContext == "HIDDEN" and "HIDDEN" or "BASE"
+		return _MasterDataValueLogic:CopyValue(owner[context] or {})
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetMonsterEncounterPool(string poolId)
 		-- Returns an authored multi-monster encounter pool.
 		if not self:EnsureLoaded() then
@@ -165,12 +186,12 @@ script DungeonContentRepositoryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetEventPool(string themeId, string scope)
-		-- Returns the weighted canonical event candidates for a theme and scope.
+	method table GetEventPool(string dungeonId, string scope)
+		-- Returns the weighted canonical event candidates for one dungeon and scope.
 		if not self:EnsureLoaded() then
 			return {}
 		end
-		local pool = self.EventPools[self:NormalizeContentTheme(themeId)]
+		local pool = self.EventPools[dungeonId]
 		if pool == nil then
 			return {}
 		end
@@ -178,15 +199,14 @@ script DungeonContentRepositoryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetEventPoolWeights(string themeId)
+	method table GetEventPoolWeights(string dungeonId)
 		-- Returns the canonical common-versus-theme event split.
 		if not self:EnsureLoaded() then
 			return { commonWeight = 0, themeWeight = 0 }
 		end
-		local normalized = self:NormalizeContentTheme(themeId)
-		local pool = self.EventPools[normalized]
+		local pool = self.EventPools[dungeonId]
 		if pool == nil then
-			log_error("DE-DATA EVENT_POOL_MISSING theme=" .. tostring(normalized))
+			log_error("DE-DATA EVENT_POOL_MISSING dungeon=" .. tostring(dungeonId))
 			return { commonWeight = 0, themeWeight = 0 }
 		end
 		return { commonWeight = pool.commonWeight, themeWeight = pool.themeWeight }

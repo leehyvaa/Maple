@@ -126,6 +126,30 @@ script AsyncSnapshotLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ComputeCombatantMatchingPower(table combatant)
+		-- Mirrors ApplyCombatantPowerAndAppearance so a generated rival's power is expressed in the
+		-- SAME unit as a real player's matching power: stat points x STAT_POINT score, plus equipment
+		-- power score and unique-skill score. Never read the authored `power` column here - that is a
+		-- different unit and mixing the two is what produced the historical ~17x stat inflation.
+		if combatant == nil then
+			return 0
+		end
+		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local stats = combatant.stats or {}
+		local statSum = 0
+		for _, statName in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+			statSum += math.max(0, tonumber(stats[statName]) or 0)
+		end
+		local equipment = combatant.equipmentBonuses or {}
+		local uniqueLevel = math.max(1, tonumber(combatant.uniqueSkillLevel) or 1)
+		local uniqueScore = (combatant.uniqueSkillId or "") ~= ""
+			and _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(uniqueLevel)) or 0
+		return math.max(0, statSum * statPointScore
+			+ math.max(0, tonumber(equipment.powerScore) or 0)
+			+ uniqueScore)
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsAnonymousPublicSnapshot(table snapshot)
 		-- Rejects legacy/private projections before they can enter another account's frozen run state.
 		local publicPrefix = "snapshot:"
@@ -228,6 +252,13 @@ script AsyncSnapshotLogic extends Logic
 		end
 		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
 		local minimumStat = _SnapshotMatchCatalogLogic:GetRuleInteger("STAT_VALUE_MIN")
+		-- UNIT CONTRACT: targetPower is matching power (stat points x STAT_POINT score + equipment +
+		-- skills). A generated template's authored `power` column is a separate, much smaller design
+		-- number, so scaling stats by (targetPower / template.power) inflated rival stats ~17x.
+		-- Rebase every combatant onto its own matching-power value first so `scale` stays near 1.0.
+		for _, combatant in ipairs(combatants) do
+			combatant.power = math.max(minimumPower, self:ComputeCombatantMatchingPower(combatant))
+		end
 		local originalTotal = 0
 		for _, combatant in ipairs(combatants) do
 			originalTotal += math.max(minimumPower, tonumber(combatant.power) or minimumPower)
@@ -328,7 +359,30 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildPowerMatchedMatch(table snapshots, table npcSnapshots, integer nowUtcMs, integer rivalCount, integer userLimit, integer playerPower)
+		-- Champions-style matching: rival bands are anchored to the PLAYER's own power.
+		-- Dungeon runs must call BuildDungeonAnchoredMatch instead so their rivals are
+		-- anchored to the dungeon's recommended power and stay independent of player growth.
+		return self:BuildAnchoredMatch(snapshots, npcSnapshots, nowUtcMs, rivalCount, userLimit,
+			playerPower, playerPower)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonAnchoredMatch(table snapshots, table npcSnapshots, integer nowUtcMs,
+		integer rivalCount, integer userLimit, integer playerPower, integer recommendedPower)
+		-- Dungeon rivals are built around the dungeon's recommended power so a low-grade map keeps
+		-- beatable rivals no matter how strong or weak the visiting player is. The player's own power
+		-- is still passed through for reporting ratios only.
+		local anchor = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN"),
+			recommendedPower or 0)
+		return self:BuildAnchoredMatch(snapshots, npcSnapshots, nowUtcMs, rivalCount, userLimit,
+			playerPower, anchor)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAnchoredMatch(table snapshots, table npcSnapshots, integer nowUtcMs, integer rivalCount,
+		integer userLimit, integer playerPower, integer anchorPower)
 		-- Freezes user slots first, then derives generated growth profiles from those selected public squads.
+		-- anchorPower owns every band target; playerPower is only used for reported ratios.
 		local target = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MIN"),
 			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MAX"), rivalCount))
 		-- Every scaled dungeon keeps at least one generated squad when rivals exist. This preserves
@@ -338,13 +392,19 @@ script AsyncSnapshotLogic extends Logic
 			math.min(math.max(minimumUsers, target - _SnapshotMatchCatalogLogic:GetRuleInteger("GENERATED_SLOT_RESERVE")),
 				math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), userLimit)))
 		local safePlayerPower = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN"), playerPower)
+		local safeAnchorPower = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN"),
+			anchorPower or 0)
 		local minimumVersion = _SnapshotMatchCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_MIN_VERSION")
 		local plan = self:BuildPowerBandSlots(target)
 		local selection = self:SupportSelectPowerMatchedSnapshots(snapshots, npcSnapshots, nowUtcMs,
-			safePlayerPower, minimumVersion, plan, maximumUsers)
-		local parties = self:SupportBuildPowerMatchedParties(plan, selection, safePlayerPower, npcSnapshots)
+			safeAnchorPower, minimumVersion, plan, maximumUsers)
+		local parties = self:SupportBuildPowerMatchedParties(plan, selection, safeAnchorPower, npcSnapshots)
+		log("DE-MATCH ANCHOR anchor=" .. tostring(safeAnchorPower)
+			.. " player=" .. tostring(safePlayerPower)
+			.. " rivals=" .. tostring(#parties))
 		return { parties = parties, userCount = selection.userCount, npcCount = selection.generatedCount,
-			targetCount = target, playerPower = safePlayerPower, bandCounts = plan.counts,
+			targetCount = target, playerPower = safePlayerPower, anchorPower = safeAnchorPower,
+			bandCounts = plan.counts,
 			matchingRule = "POWER_BANDS_USER_REFERENCE_V2",
 			npcReferenceMode = #selection.selectedUserSamples > 0 and "SELECTED_USER_GROWTH_PROFILE"
 				or "DUNGEON_DEFAULT_PROFILE" }

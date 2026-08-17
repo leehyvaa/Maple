@@ -331,9 +331,12 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local choiceLabel = activity.choiceLocaleKey ~= nil and activity.choiceLocaleKey ~= ""
 			and _PresentationCopyCatalogLogic:Text(activity.choiceLocaleKey)
 			or tostring(activity.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.094"))
+		local notification = activity.notificationLocaleKey ~= nil and activity.notificationLocaleKey ~= ""
+			and _PresentationCopyCatalogLogic:Text(activity.notificationLocaleKey) or ""
 		return {
 			title = title,
-			body = _PresentationCopyCatalogLogic:Text("ui.manual.144")
+			body = (notification ~= "" and (notification .. "\n\n") or "")
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.144")
 					.. _PresentationCopyCatalogLogic:Text("ui.manual.145")
 					.. choiceLabel
 					.. _PresentationCopyCatalogLogic:Text("ui.manual.146")
@@ -342,7 +345,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 					.. " / "
 					.. tostring(activity.difficulty
 					or "NORMAL")
-				.. (activity.triggerAvailable == true and _PresentationCopyCatalogLogic:Text("ui.manual.147") or "") }
+				.. (activity.triggerActivated == true and _PresentationCopyCatalogLogic:Text("ui.manual.147") or "") }
 	end
 
 	@ExecSpace("ClientOnly")

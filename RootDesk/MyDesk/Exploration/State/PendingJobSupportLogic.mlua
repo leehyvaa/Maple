@@ -247,9 +247,12 @@ script PendingJobSupportLogic extends Logic
 		local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
 		local rivalCount = partyCount - 1
 		local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(jobSeed, rivalCount)
-		local matchedRivals = _AsyncSnapshotLogic:BuildPowerMatchedMatch(eligibleRivals, generatedRivals,
+		-- Dungeon rivals anchor to the dungeon's recommended power (see BuildDungeonAnchoredMatch);
+		-- player-anchored matching stays reserved for Champions League content.
+		local matchedRivals = _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
 			nowUtcMs, rivalCount,
-			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), rivalCount), selectedPower)
+			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), rivalCount), selectedPower,
+			dungeon ~= nil and dungeon.recommendedPower or 0)
 		return { jobSeed = jobSeed, publicOwnerId = publicOwnerId, publicSnapshot = publicSnapshot,
 			matchedRivals = matchedRivals, eligibleRivalCount = #eligibleRivals }
 	end

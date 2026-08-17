@@ -306,6 +306,12 @@ script HeadlessCombatLogic extends Logic
 			.. " firstWindup=" .. tostring(firstWindupTick)
 			.. " winner=" .. tostring(winner)
 			.. " endTick=" .. tostring(endTick) .. " decisions=" .. tostring(aiDecisionCount))
+		local defeatedMonsterIds = {}
+		for _, unit in ipairs(units) do
+			if unit.team == "MONSTER" and (unit.hp or 0) <= 0 and (unit.monsterId or "") ~= "" then
+				table.insert(defeatedMonsterIds, unit.monsterId)
+			end
+		end
 		return {
 			schemaVersion = 2,
 			simRuleVersion = self.SimRuleVersion,
@@ -325,6 +331,7 @@ script HeadlessCombatLogic extends Logic
 			monsterAlive = _HeadlessCombatUnitTargetLogic:CountAlive(units, "MONSTER"),
 			monsterDefeated = math.max(0,
 				#(encounter.monsters or {}) - _HeadlessCombatUnitTargetLogic:CountAlive(units, "MONSTER")),
+			defeatedMonsterIds = defeatedMonsterIds,
 			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
 			partyPrevented = partyPrevented, partyHealing = partyHealing,
 			cues = cues,

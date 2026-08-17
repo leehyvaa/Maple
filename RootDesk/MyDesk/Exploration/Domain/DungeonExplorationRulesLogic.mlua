@@ -404,7 +404,7 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ShouldActivateHiddenBoss(table run)
-		-- Performs should activate hidden boss within the script's declared authority.
+		-- The seal opens only after the globally shared A and B event triggers have each fired once.
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden ~= nil and hidden.defeated == true then
 			return false
@@ -412,8 +412,8 @@ script DungeonExplorationRulesLogic extends Logic
 		if hidden ~= nil and hidden.active == true then
 			return true
 		end
-		return self:CountHiddenBossTriggerNodes(run)
-			>= _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_TRIGGER_COUNT")
+		return hidden ~= nil and hidden.triggerIds ~= nil
+			and hidden.triggerIds.A == true and hidden.triggerIds.B == true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -425,29 +425,81 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RegisterExplicitHiddenBossTrigger(table runIn, string nodeId, boolean explicitlyActivated, string nodeType)
-		local run = runIn
-		-- Hidden-boss progress is accepted only from an explicit activation on an event node.
-		-- Callers must not reuse farming clears or passive event visits as trigger progress.
-		if explicitlyActivated ~= true or string.upper(nodeType or "") ~= "EVENT" or nodeId == nil or nodeId == "" then
-			return false
-		end
-		if run.environment == nil then
-			run.environment = {}
-		end
-		if run.environment.hiddenBoss == nil then
-			run.environment.hiddenBoss = { active = false, defeated = false, triggerNodes = { schemaVersion = 1 } }
-		end
-		local hidden = run.environment.hiddenBoss
-		if hidden.triggerNodes == nil then
-			hidden.triggerNodes = { schemaVersion = 1 }
-		end
-		hidden.triggerNodes[nodeId] = true
-		if self:ShouldActivateHiddenBoss(run) then
-			hidden.active = true
-			log("DE-GDD10 HIDDEN_BOSS_ACTIVE triggers=" .. tostring(self:CountHiddenBossTriggerNodes(run)))
-			return true
-		end
+		-- Compatibility boundary: random per-node activation is retired. Only authored A/B events
+		-- may call RegisterHiddenBossSealTrigger.
 		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EnsureHiddenBossSpawnNode(table run)
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+		if hidden == nil then return "" end
+		if hidden.nodeId ~= nil and hidden.nodeId ~= "" then return hidden.nodeId end
+		local candidates = {}
+		for _, nodeId in ipairs(run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			if node ~= nil and node.nodeType == "MONSTER" and node.hiddenBossAnchor ~= true then
+				table.insert(candidates, nodeId)
+			end
+		end
+		if #candidates < 1 then
+			log_error("DE-MANUAL HIDDEN_BOSS_MONSTER_NODE_MISSING graph="
+				.. tostring(run.graph ~= nil and run.graph.graphId or ""))
+			return ""
+		end
+		local roll = self:HashDeterministic((run.seed or 1) + (run.turn or 0),
+			"HIDDEN_BOSS_NODE:A+B:" .. tostring(run.dungeonId or "")) % #candidates
+		local nodeId = candidates[roll + 1]
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		hidden.nodeId = nodeId
+		hidden.nodeRoll = roll
+		hidden.originalNodeType = node.nodeType
+		node.originalNodeType = node.nodeType
+		node.nodeType = "HIDDEN_BOSS"
+		node.hiddenBossConverted = true
+		if run.graph ~= nil then
+			run.graph.authoredHiddenBossNodeId = run.graph.authoredHiddenBossNodeId or run.graph.hiddenBossNodeId or ""
+			run.graph.hiddenBossNodeId = nodeId
+		end
+		return nodeId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RegisterHiddenBossSealTrigger(table runIn, string triggerId, string eventId, string eventNodeId,
+		string notificationLocaleKey)
+		local run = runIn
+		if triggerId ~= "A" and triggerId ~= "B" then
+			return { ok = false, code = "HIDDEN_BOSS_TRIGGER_ID_INVALID", activated = false, duplicate = false }
+		end
+		run.environment = run.environment or {}
+		run.environment.hiddenBoss = run.environment.hiddenBoss or { active = false, defeated = false }
+		local hidden = run.environment.hiddenBoss
+		hidden.triggerIds = hidden.triggerIds or { schemaVersion = 1 }
+		hidden.triggerEvents = hidden.triggerEvents or { schemaVersion = 1 }
+		if hidden.triggerIds[triggerId] == true then
+			return { ok = true, code = "OK", activated = hidden.active == true, duplicate = true,
+				nodeId = hidden.nodeId or "" }
+		end
+		hidden.triggerIds[triggerId] = true
+		hidden.triggerEvents[triggerId] = { eventId = eventId or "", nodeId = eventNodeId or "",
+			turn = run.turn or 0, notificationLocaleKey = notificationLocaleKey or "" }
+		local activated = false
+		if hidden.triggerIds.A == true and hidden.triggerIds.B == true and hidden.defeated ~= true then
+			local nodeId = self:EnsureHiddenBossSpawnNode(run)
+			if nodeId == "" then
+				return { ok = false, code = "HIDDEN_BOSS_MONSTER_NODE_MISSING", activated = false, duplicate = false }
+			end
+			hidden.active = true
+			hidden.encounterState = "SEALED"
+			hidden.activatedTurn = run.turn or 0
+			activated = true
+			log("DE-GDD10 HIDDEN_BOSS_ACTIVE triggers=A+B node=" .. tostring(nodeId))
+		else
+			log("DE-GDD10 HIDDEN_BOSS_TRIGGER id=" .. tostring(triggerId)
+				.. " count=" .. tostring(self:CountHiddenBossTriggerNodes(run)))
+		end
+		return { ok = true, code = "OK", activated = activated, duplicate = false,
+			nodeId = hidden.nodeId or "" }
 	end
 
 	@ExecSpace("ServerOnly")

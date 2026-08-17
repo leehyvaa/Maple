@@ -273,19 +273,16 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		if run.environment.hiddenBoss == nil or not _DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run) then
 			return
 		end
-		local usesDataAuthoredSemantics = (run.nodeSemanticVersion or 0) >= 1
 		local hiddenBossNodeId = run.environment.hiddenBoss.nodeId or ""
-		if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
-			hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run)
+		if hiddenBossNodeId == "" then
+			hiddenBossNodeId = _DungeonExplorationRulesLogic:EnsureHiddenBossSpawnNode(run)
 		end
-		if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
-			log_error("DE-MANUAL HIDDEN_BOSS_ANCHOR_MISSING graph=" .. tostring(run.graph ~= nil and run.graph.graphId or ""))
+		if hiddenBossNodeId == "" then
+			log_error("DE-MANUAL HIDDEN_BOSS_MONSTER_NODE_MISSING graph=" .. tostring(run.graph ~= nil and run.graph.graphId or ""))
 			return
 		end
 		run.environment.hiddenBoss.active = true
-		if usesDataAuthoredSemantics
-			and (run.environment.hiddenBoss.nodeId == nil
-			or run.environment.hiddenBoss.nodeId == "") then
+		if run.environment.hiddenBoss.nodeId == nil or run.environment.hiddenBoss.nodeId == "" then
 			run.environment.hiddenBoss.nodeId = hiddenBossNodeId
 		end
 		if run.environment.hiddenBoss.fieldEffectApplied == true then

@@ -469,6 +469,34 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "DUNGEON_MONSTER_POOL_REF_INVALID" }
 			end
 		end
+		local hiddenBossPools = _DataService:GetTable("DungeonHiddenBossPoolData")
+		local hiddenBossDungeonCoverage = {}
+		for row = 1, hiddenBossPools:GetRowCount() do
+			local dungeonId = hiddenBossPools:GetCell(row, "dungeonId")
+			if dungeonIds[dungeonId] ~= true or monsterIds[hiddenBossPools:GetCell(row, "monsterId")] ~= true then
+				return { ok = false, code = "HIDDEN_BOSS_POOL_REF_INVALID" }
+			end
+			hiddenBossDungeonCoverage[dungeonId] = true
+		end
+		for dungeonId, _ in pairs(dungeonIds) do
+			if hiddenBossDungeonCoverage[dungeonId] ~= true then
+				return { ok = false, code = "HIDDEN_BOSS_POOL_COVERAGE_INVALID" }
+			end
+		end
+		local monsterDrops = _DataService:GetTable("MonsterDropData")
+		local monsterDropCoverage = {}
+		for row = 1, monsterDrops:GetRowCount() do
+			local monsterId = monsterDrops:GetCell(row, "monsterId")
+			if monsterIds[monsterId] ~= true then
+				return { ok = false, code = "MONSTER_DROP_REF_INVALID" }
+			end
+			if monsterDrops:GetCell(row, "dropContext") == "BASE" then monsterDropCoverage[monsterId] = true end
+		end
+		for monsterId, _ in pairs(monsterIds) do
+			if monsterDropCoverage[monsterId] ~= true then
+				return { ok = false, code = "MONSTER_DROP_COVERAGE_INVALID" }
+			end
+		end
 		local encounterPools = _DataService:GetTable("MonsterEncounterPoolData")
 		for row = 1, encounterPools:GetRowCount() do
 			if monsterIds[encounterPools:GetCell(row, "monsterId")] ~= true then
@@ -483,7 +511,8 @@ script ContentValidatorLogic extends Logic
 		end
 		local eventPools = _DataService:GetTable("EventPoolData")
 		for row = 1, eventPools:GetRowCount() do
-			if eventIds[eventPools:GetCell(row, "eventId")] ~= true then
+			if eventIds[eventPools:GetCell(row, "eventId")] ~= true
+				or dungeonIds[eventPools:GetCell(row, "dungeonId")] ~= true then
 				return { ok = false, code = "EVENT_POOL_REF_INVALID" }
 			end
 		end

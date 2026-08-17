@@ -534,8 +534,15 @@ script DungeonExplorationRulesSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer BuildHiddenBossTriggerNodeCount(table run)
-		-- Returns hidden boss trigger nodes for the current caller.
+		-- Counts the two data-authored seal trigger IDs. Legacy node sets remain readable for
+		-- diagnostics but can no longer open the seal by themselves.
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+		if hidden ~= nil and hidden.triggerIds ~= nil then
+			local count = 0
+			if hidden.triggerIds.A == true then count += 1 end
+			if hidden.triggerIds.B == true then count += 1 end
+			return count
+		end
 		local candidates = nil
 		if hidden ~= nil then
 			candidates = hidden.triggerNodes or hidden.triggeredEventNodes

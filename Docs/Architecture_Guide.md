@@ -131,6 +131,8 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 `MasterDataRepositoryLogic`은 기존 공개 API와 프로젝트 전체 준비도 검사를 위한 호환·조합 경계입니다. 새 기능 코드는 이 넓은 파사드를 참조하지 않고, 캐릭터 성장·시설은 `CharacterProgressionRepositoryLogic`/`SkillGrowthRuleCatalogLogic`, 캐릭터 부상·실전 상한은 `CharacterLifecycleCatalogLogic`, 자동탐험은 `AutoExplorationPolicyCatalogLogic`, 공용 UTC 단위는 `CalendarRuleCatalogLogic`, 전투 정의는 `CombatDefinitionRepositoryLogic`, 던전 콘텐츠는 `DungeonContentRepositoryLogic`, 던전 전투 조합은 `DungeonCombatCatalogLogic`, 값 복사·파싱은 `MasterDataValueLogic`에 직접 의존합니다. 이 원칙은 기능 코드가 필요하지 않은 데이터 영역까지 로드하게 만들거나 중앙 저장소의 fan-in이 다시 커지는 일을 막습니다.
 
+`DungeonContentRepositoryLogic`은 `MonsterFullData`와 던전별 일반/정예/보스 풀뿐 아니라 `DungeonHiddenBossPoolData`, `MonsterDropData`, `dungeonId` 기반 `EventPoolData`를 한 번에 검증·캐시합니다. 전투 조합은 `HIDDEN_BOSS`일 때 일반 `BOSS` 풀을 재사용하지 않고 해당 던전의 히든 풀을 조회합니다. 전투 결과는 쓰러진 `monsterId` 목록만 Run에 사실로 남기고, `SettlementRewardSupportLogic`이 battle key와 몬스터별 드롭 행으로 정산 아이템을 결정론적으로 생성합니다. 몬스터 경험치는 이 경계에 존재하지 않으며 정산 경험치는 회수 성과와 보스 티어에서만 계산합니다.
+
 예전 `OperationalRuleRepositoryLogic`/`RuntimeRuleData`처럼 서로 다른 도메인의 숫자와 자동탐험 지시문을 한 표에서 제공하는 범용 저장소는 제거했습니다. 자동탐험 trace·step·지시문은 자동탐험 카탈로그가, 수동탐험 boss·closure 값은 탐험 카탈로그가, 성장 가중치·상한은 성장 카탈로그가, 최대 레벨은 레벨 성장표가 각각 소유합니다. 소비자는 범용 문자열 조회 API가 아니라 해당 소유자의 명시적 query만 호출합니다.
 
 `DungeonCombatCatalogLogic`은 selector/op 매핑과 결정론적 seed stride 같은 알고리즘 계약만 소유합니다. 운영자가 조정하는 몬스터 수, 패턴 시간·회복·쿨다운, 등급 스케일, 방어·속도·사거리, 편성 위치, 상태·속성 저항은 `CombatRuntimeRuleData.csv`가 소유하고 `CombatRuntimeCatalogLogic`이 원자적으로 검증합니다. 공통 basis point·반복 상한·기본 windup/recovery·근접 속도·기본 스탯은 기존 CombatDefinition/Runtime 규칙을 재사용하며, Dungeon catalog는 `_DataService`나 CSV를 직접 참조하지 않습니다.
