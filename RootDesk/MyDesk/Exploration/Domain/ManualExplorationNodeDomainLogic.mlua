@@ -240,10 +240,18 @@ script ManualExplorationNodeDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetNodeFunctionCooldownTicks()
-		-- Returns the node-function cooldown in dungeon-global elapsed ticks. The gauge loop
-		-- charges each party's action gauge by its mobility every tick, so a faster party acts
-		-- more often inside the same tick window (mobility 14 ≈ 5 actions per 40 ticks).
+	method integer GetNodeFunctionCooldownTicks(string kind)
+		-- Returns the node-function cooldown in dungeon-global elapsed ticks, per function kind.
+		-- The gauge loop charges each party's action gauge by its mobility every tick, so a
+		-- faster party acts more often inside the same tick window (mobility 14 ≈ 5 actions
+		-- per 40 ticks). MONSTER/FARMING get their own longer locks; everything else (event
+		-- nodes included) uses the default constant.
+		if kind == "MONSTER" then
+			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_NODE_COOLDOWN_TICKS"))
+		end
+		if kind == "FARMING" then
+			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_NODE_COOLDOWN_TICKS"))
+		end
 		return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_COOLDOWN_TICKS"))
 	end
 
@@ -291,7 +299,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		local state = self:SupportEnsureNodeState(run, node or { nodeId = nodeId })
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		local durationTicks = self:GetNodeFunctionCooldownTicks()
+		local durationTicks = self:GetNodeFunctionCooldownTicks(kind)
 		state.cooldownKind = kind
 		state.cooldownReadyTick = nowTick + durationTicks
 		state.cooldownLastStartedTurn = run.turn
@@ -325,7 +333,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		-- blocked while the same ticks elapse for everyone.
 		party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 2 }
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		local durationTicks = self:GetNodeFunctionCooldownTicks()
+		local durationTicks = self:GetNodeFunctionCooldownTicks("EVENT")
 		party.eventNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
 			lastUsedTurn = run.turn, lastEventId = eventId or "" }
 		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
@@ -399,7 +407,6 @@ script ManualExplorationNodeDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string SupportHandleCombatNode(table run, table party, table node, table encounter, table nodeState)
 		local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
-		local respawnTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_RESPAWN_TURNS")
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if encounter.handlerKind == "MONSTER" then

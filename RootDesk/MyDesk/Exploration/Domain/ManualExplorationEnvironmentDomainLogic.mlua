@@ -60,13 +60,15 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsEarthquakeActive(table run)
 		-- True while any temporary earthquake edge override is still pending restore.
+		-- The closure clock is the dungeon-global elapsed tick, shared by node cooldowns.
 		local state = run ~= nil and run.environment ~= nil and run.environment.earthquakeState or nil
 		if state == nil then
 			return false
 		end
-		local restoreTurns = state.restoreTurns or {}
-		for edgeId, restoreTurn in pairs(restoreTurns) do
-			if edgeId ~= "schemaVersion" and type(restoreTurn) == "number" and run.turn < restoreTurn then
+		local nowTick = math.max(0, math.floor(run ~= nil and run.elapsedTicks or 0))
+		local restoreTicks = state.restoreTicks or {}
+		for edgeId, restoreTick in pairs(restoreTicks) do
+			if edgeId ~= "schemaVersion" and type(restoreTick) == "number" and nowTick < restoreTick then
 				return true
 			end
 		end
@@ -108,21 +110,24 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	method boolean TriggerEarthquake(table runIn)
 		local run = runIn
 		-- Event-driven temporary close-only quake. While active, SelectEvent excludes this event.
+		-- Closure duration runs on the dungeon-global elapsed-tick clock (same clock as node
+		-- cooldowns), so rival parties consuming turns cannot shorten the window unpredictably.
 		if run == nil or run.environment == nil then
 			return false
 		end
 		if self:IsEarthquakeActive(run) then
-			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=ALREADY_ACTIVE turn=" .. tostring(run.turn))
+			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=ALREADY_ACTIVE turn=" .. tostring(run.turn)
+				.. " tick=" .. tostring(run.elapsedTicks))
 			return false
 		end
 		local state = run.environment.earthquakeState
 		if state == nil then
-			state = { schemaVersion = 2, cycle = 0, overrides = { schemaVersion = 1 },
-				restoreTurns = { schemaVersion = 1 } }
+			state = { schemaVersion = 3, cycle = 0, overrides = { schemaVersion = 1 },
+				restoreTicks = { schemaVersion = 1 } }
 			run.environment.earthquakeState = state
 		end
 		state.overrides = state.overrides or { schemaVersion = 1 }
-		state.restoreTurns = state.restoreTurns or { schemaVersion = 1 }
+		state.restoreTicks = state.restoreTicks or { schemaVersion = 1 }
 		local candidates = self:SupportCollectEarthquakeEdgeCandidates(run)
 		if #candidates == 0 then
 			log("DE-GDD10 EARTHQUAKE_SKIPPED reason=NO_CLOSEABLE_EDGES turn=" .. tostring(run.turn))
@@ -131,13 +136,15 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		table.sort(candidates)
 		local closeCount = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_CLOSE_COUNT"))
 		closeCount = math.min(closeCount, #candidates)
-		local durationTurns = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_DURATION_TURNS"))
+		local durationTicks = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_DURATION_TICKS"))
 		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.earthquake or nil
-		if declaration ~= nil and declaration.durationTurns ~= nil then
-			durationTurns = math.max(1, math.floor(declaration.durationTurns))
+		if declaration ~= nil and declaration.durationTicks ~= nil then
+			durationTicks = math.max(1, math.floor(declaration.durationTicks))
 		end
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		state.cycle = (state.cycle or 0) + 1
 		state.lastActivationTurn = run.turn
+		state.lastActivationTick = nowTick
 		local closedIds = {}
 		local remaining = {}
 		for _, edgeId in ipairs(candidates) do
@@ -152,47 +159,50 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			local pick = remaining[pickSlot]
 			table.remove(remaining, pickSlot)
 			state.overrides[pick] = true
-			state.restoreTurns[pick] = run.turn + durationTurns
+			state.restoreTicks[pick] = nowTick + durationTicks
 			table.insert(closedIds, pick)
 		end
 		if #closedIds == 0 then
 			return false
 		end
 		state.activeEdgeId = closedIds[1]
-		state.restoreTurn = state.restoreTurns[closedIds[1]] or (run.turn + durationTurns)
+		state.restoreTick = state.restoreTicks[closedIds[1]] or (nowTick + durationTicks)
 		log("DE-GDD10 EARTHQUAKE_TRIGGERED turn=" .. tostring(run.turn)
+			.. " tick=" .. tostring(nowTick)
 			.. " cycle=" .. tostring(state.cycle)
 			.. " edges=" .. table.concat(closedIds, ",")
-			.. " restoreTurn=" .. tostring(run.turn + durationTurns))
+			.. " durationTicks=" .. tostring(durationTicks)
+			.. " restoreTick=" .. tostring(nowTick + durationTicks))
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method void UpdateEarthquake(table runIn)
 		local run = runIn
-		-- Expires temporary earthquake edge overrides after their dungeon-turn duration.
+		-- Expires temporary earthquake edge overrides after their dungeon-tick duration.
 		local state = run.environment ~= nil and run.environment.earthquakeState or nil
 		if state == nil then
 			return
 		end
 		state.overrides = state.overrides or { schemaVersion = 1 }
-		state.restoreTurns = state.restoreTurns or { schemaVersion = 1 }
+		state.restoreTicks = state.restoreTicks or { schemaVersion = 1 }
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		local restored = {}
-		for edgeId, restoreTurn in pairs(state.restoreTurns) do
-			if edgeId ~= "schemaVersion" and type(restoreTurn) == "number" and run.turn >= restoreTurn then
+		for edgeId, restoreTick in pairs(state.restoreTicks) do
+			if edgeId ~= "schemaVersion" and type(restoreTick) == "number" and nowTick >= restoreTick then
 				state.overrides[edgeId] = nil
-				state.restoreTurns[edgeId] = nil
+				state.restoreTicks[edgeId] = nil
 				table.insert(restored, tostring(edgeId))
 			end
 		end
 		if #restored > 0 then
 			table.sort(restored)
 			log("DE-GDD10 EARTHQUAKE_RESTORED edges=" .. table.concat(restored, ",")
-				.. " turn=" .. tostring(run.turn))
+				.. " tick=" .. tostring(nowTick))
 		end
 		if not self:IsEarthquakeActive(run) then
 			state.activeEdgeId = ""
-			state.restoreTurn = 0
+			state.restoreTick = 0
 		end
 	end
 

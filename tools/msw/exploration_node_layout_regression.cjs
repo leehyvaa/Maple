@@ -13,6 +13,13 @@ const combat = read("RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationComb
 const jobs = read("RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua");
 const rules = read("RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv");
 
+const parser = read("RootDesk/MyDesk/Exploration/Catalog/DungeonCatalogParseLogic.mlua");
+const loader = read("RootDesk/MyDesk/Exploration/Catalog/DungeonCatalogLoaderLogic.mlua");
+const nodeCsv = read("RootDesk/MyDesk/Data/Catalogs/DungeonNodeData.csv");
+const edgeCsv = read("RootDesk/MyDesk/Data/Catalogs/DungeonEdgeData.csv");
+const graphCsv = read("RootDesk/MyDesk/Data/Catalogs/DungeonGraphData.csv");
+const graphNodeCsv = read("RootDesk/MyDesk/Data/Catalogs/DungeonGraphNodeData.csv");
+
 const failures = [];
 function assertThat(condition, id) { if (!condition) failures.push(id); }
 function marker(text, value, id) { assertThat(text.includes(value), id); }
@@ -39,90 +46,116 @@ marker(auto, "schemaVersion = 3", "AUTO_LAYOUT_V3");
 marker(auto, "RECOVERY_REQUIRED", "AUTO_RECOVERY_REQUIRED");
 marker(combat, "frozenDungeonDefinition", "FROZEN_COMBAT_DEFINITION");
 marker(jobs, "local jobId = \"auto:\" .. _UtilLogic:NewGuid()", "AUTO_JOB_ID_FIRST");
+marker(loader, "AUTHORED_NODE_COORDINATE_MUTATED", "AUTHORED_NODE_COORDINATE_INVARIANT");
 
-function hash(seed, text) {
-  let state = (seed >>> 0) ^ 2166136261;
-  for (const char of String(text)) {
-    state ^= char.charCodeAt(0);
-    state = Math.imul(state, 16777619) >>> 0;
+// Negative markers for removed procedural generators
+assertThat(!parser.includes("AddRuntimeExplorationNodes"), "NO_PARSER_ADD_RUNTIME_NODES");
+assertThat(!parser.includes("AppendRuntimeGraphEdge"), "NO_PARSER_APPEND_RUNTIME_EDGE");
+assertThat(!parser.includes("AppendRuntimeRingEdges"), "NO_PARSER_APPEND_RING_EDGES");
+assertThat(!parser.includes("AppendRuntimeRadialEdges"), "NO_PARSER_APPEND_RADIAL_EDGES");
+assertThat(!parser.includes("GetRuntimeStartIds"), "NO_PARSER_GET_RUNTIME_STARTS");
+assertThat(!loader.includes("RebuildRuntimeGraph"), "NO_LOADER_REBUILD_RUNTIME_GRAPH");
+assertThat(!loader.includes("ExpandRuntimeGraphVariants"), "NO_LOADER_EXPAND_RUNTIME_GRAPH");
+assertThat(!loader.includes("SupportBuildRuntimeRingLayout"), "NO_LOADER_BUILD_RING_LAYOUT");
+assertThat(!loader.includes("SupportWireRuntimeGraphEdges"), "NO_LOADER_WIRE_RUNTIME_EDGES");
+
+// Authored topology assertions
+assertThat(nodeCsv.includes("N01,START,0,500"), "AUTHORED_N01_COORDINATES");
+assertThat(nodeCsv.includes("N20,EVENT,0,-160"), "AUTHORED_N20_COORDINATES");
+assertThat(nodeCsv.includes("N21,BOSS,0,0"), "AUTHORED_N21_COORDINATES");
+assertThat(nodeCsv.includes("N59,FARMING,0,160"), "AUTHORED_N59_COORDINATES");
+assertThat(edgeCsv.includes("E83,N59,N21,1,true,83,Edge83"), "AUTHORED_E83_EDGE");
+
+const RNG_MOD = 2147483647;
+
+function hashV1(seed, text) {
+  let result = Math.abs(seed % RNG_MOD);
+  for (const char of String(text || "")) {
+    result = (result * 131 + char.charCodeAt(0)) % RNG_MOD;
   }
-  return state >>> 0;
+  return result;
+}
+
+function nextV1(state, salt) {
+  return (state * 48271 + salt * 97 + 17) % RNG_MOD;
 }
 
 function shuffle(values, seed, domain) {
   const result = values.slice();
-  let state = hash(seed, domain);
+  let state = hashV1(seed, domain);
   for (let index = result.length; index >= 2; index -= 1) {
-    state = hash(state, `${domain}:${index}`);
+    state = nextV1(state, index);
     const swap = state % index;
     [result[index - 1], result[swap]] = [result[swap], result[index - 1]];
   }
   return result;
 }
 
-function nodeId(index) { return `N${String(index).padStart(2, "0")}`; }
+function parseCsv(text) {
+  const lines = text.trim().replace(/^\uFEFF/, "").split(/\r?\n/);
+  const headers = lines.shift().split(",");
+  return lines.map(line => {
+    const values = line.split(",");
+    return Object.fromEntries(headers.map((h, i) => [h, values[i]]));
+  });
+}
 
-function makeGraph(count, partyCount, roleCounts) {
+const rawNodes = parseCsv(nodeCsv);
+const rawEdges = parseCsv(edgeCsv);
+const rawGraphs = parseCsv(graphCsv);
+const rawGraphNodes = parseCsv(graphNodeCsv);
+
+function loadAuthoredGraph(graphId) {
+  const graphRow = rawGraphs.find(g => g.graphId === graphId);
+  const memberships = rawGraphNodes.filter(gn => gn.graphId === graphId && gn.enabled === "true");
+  const memberSet = new Set(memberships.map(m => m.nodeId));
+
   const nodes = {};
-  const startOrder = [];
-  const remaining = { ...roleCounts };
-  for (let index = 1; index <= count; index += 1) {
-    const id = nodeId(index);
-    let nodeType = "MONSTER";
-    if (index <= partyCount) {
-      nodeType = "START";
-      startOrder.push(id);
-    } else if (id === "N20") {
-      nodeType = "EVENT";
-    } else if (id === "N21") {
-      nodeType = "BOSS";
-    } else if (id === "N59") {
-      nodeType = "FARMING";
-    } else {
-      const candidates = ["MONSTER", "ELITE", "FARMING", "EVENT", "PORT"];
-      nodeType = candidates.find(role => (remaining[role] || 0) > 0) || "MONSTER";
-    }
-    if (remaining[nodeType] !== undefined) remaining[nodeType] -= 1;
-    nodes[id] = {
-      nodeId: id,
-      nodeType,
-      encounterId: nodeType === "START" ? "" : `E_${nodeType}`,
-      resourceSiteKind: nodeType === "FARMING" ? "ORE" : "NONE",
-      restDistance: nodeType === "PORT" ? 1 : 0,
-      deterministicSalt: index,
-      hiddenBossAnchor: id === "N20"
+  memberships.forEach(m => {
+    const raw = rawNodes.find(n => n.nodeId === m.nodeId);
+    nodes[m.nodeId] = {
+      nodeId: raw.nodeId,
+      nodeType: raw.nodeType,
+      x: Number(raw.x),
+      y: Number(raw.y),
+      restDistance: Number(raw.restDistance),
+      startSlot: Number(raw.startSlot),
+      encounterId: raw.encounterId,
+      presentationOrder: Number(raw.presentationOrder),
+      presentationKey: raw.presentationKey,
+      resourceSiteKind: raw.resourceSiteKind,
+      hiddenBossAnchor: raw.hiddenBossAnchor === "true",
+      deterministicSalt: Number(raw.deterministicSalt)
     };
-  }
-  // Rebuild non-fixed roles from the expected multiset so the fixture itself is an executable count oracle.
-  const movable = Object.values(nodes).filter(node => node.nodeType !== "START"
-    && node.nodeId !== "N20" && node.nodeId !== "N21" && node.nodeId !== "N59");
-  const desired = [];
-  ["MONSTER", "ELITE", "FARMING", "EVENT", "PORT"].forEach(role => {
-    const fixed = (role === "FARMING" && count >= 59 ? 1 : 0)
-      + (role === "EVENT" ? 1 : 0);
-    for (let index = 0; index < roleCounts[role] - fixed; index += 1) desired.push(role);
   });
-  movable.forEach((node, index) => {
-    const role = desired[index];
-    node.nodeType = role;
-    node.encounterId = `E_${role}`;
-    node.resourceSiteKind = role === "FARMING" ? "ORE" : "NONE";
-    node.restDistance = role === "PORT" ? 1 : 0;
+
+  const nodeOrder = memberships.map(m => m.nodeId)
+    .sort((a, b) => nodes[a].presentationOrder - nodes[b].presentationOrder);
+  const startMemberships = memberships.filter(m => m.isStart === "true")
+    .sort((a, b) => Number(a.startOrder) - Number(b.startOrder));
+  const startOrder = startMemberships.map(m => m.nodeId);
+
+  const adjacency = Object.fromEntries(nodeOrder.map(id => [id, []]));
+  rawEdges.forEach(e => {
+    if (memberSet.has(e.fromNodeId) && memberSet.has(e.toNodeId)) {
+      adjacency[e.fromNodeId].push(e.toNodeId);
+      adjacency[e.toNodeId].push(e.fromNodeId);
+    }
   });
-  const nodeOrder = Object.keys(nodes);
-  const adjacency = {};
-  nodeOrder.forEach((id, index) => {
-    adjacency[id] = [nodeOrder[(index + count - 1) % count], nodeOrder[(index + 1) % count]];
+  nodeOrder.forEach(id => {
+    adjacency[id].sort();
   });
+
   return {
+    graphId,
     nodeOrder,
     startOrder,
     nodes,
     adjacency,
-    bossNodeId: "N21",
+    bossNodeId: graphRow.bossNodeId,
     hiddenBossNodeId: "N20",
-    nodeCount: count,
-    partyCount
+    nodeCount: nodeOrder.length,
+    partyCount: Number(graphRow.partyCount)
   };
 }
 
@@ -155,20 +188,32 @@ function validateGraph(graph) {
   return graph.startOrder.every(id => ids.has(id)) && ids.has(graph.bossNodeId);
 }
 
-function choosePorts(graph, eligible, required, seed) {
+function choosePorts(graph, eligible, required, layoutSeed) {
   if (required === 0) return [];
-  const index = Object.fromEntries(eligible.map(id => [id, distances(graph, id)]));
-  const ordered = shuffle(eligible, seed, "PORT_GREEDY:3:1");
-  const chosen = [];
-  for (const candidate of ordered) {
-    if (chosen.every(previous => (index[candidate][previous] ?? -1) >= 3)) chosen.push(candidate);
-    if (chosen.length === required) return chosen;
+  const distanceIndex = Object.fromEntries(eligible.map(id => [id, distances(graph, id)]));
+  for (let minimumDistance = 3; minimumDistance >= 2; minimumDistance -= 1) {
+    for (let restart = 1; restart <= 8; restart += 1) {
+      const ordered = eligible.slice();
+      let state = hashV1(layoutSeed, `PORT_GREEDY:${minimumDistance}:${restart}`);
+      for (let index = ordered.length; index >= 2; index -= 1) {
+        state = nextV1(state, index);
+        const swap = state % index;
+        [ordered[index - 1], ordered[swap]] = [ordered[swap], ordered[index - 1]];
+      }
+      const chosen = [];
+      for (const candidate of ordered) {
+        if (chosen.every(prior => (distanceIndex[candidate][prior] ?? -1) >= minimumDistance)) {
+          chosen.push(candidate);
+        }
+        if (chosen.length === required) return chosen;
+      }
+    }
   }
   return null;
 }
 
 function buildLayout(graph, identity, seed) {
-  const layoutSeed = hash(seed, `${identity}:DUNGEON:2:session-role-shuffle-v2`);
+  const layoutSeed = hashV1(seed, `${identity}:DUNGEON:2:session-role-shuffle-v2`);
   const starts = shuffle(graph.startOrder, layoutSeed, "START_ORDER");
   const movable = graph.nodeOrder.filter(id => {
     const role = graph.nodes[id].nodeType;
@@ -190,9 +235,15 @@ function buildLayout(graph, identity, seed) {
   return { starts, nodeLayout };
 }
 
+const graphIdMap = {
+  39: "GRAPH_39_LOWER",
+  49: "GRAPH_49_INTERMEDIATE",
+  59: "GRAPH_59_UPPER"
+};
+
 for (const [count, roleCounts] of Object.entries(expected.counts)) {
   const numericCount = Number(count);
-  const graph = makeGraph(numericCount, roleCounts.START, roleCounts);
+  const graph = loadAuthoredGraph(graphIdMap[numericCount]);
   assertThat(validateGraph(graph), `GRAPH_VALID_${count}`);
   const layoutA = buildLayout(graph, "run-A", 12345);
   const layoutB = buildLayout(graph, "run-A", 12345);
@@ -217,12 +268,12 @@ for (const [count, roleCounts] of Object.entries(expected.counts)) {
   }
 }
 
-const base = makeGraph(39, 4, expected.counts["39"]);
+const base = loadAuthoredGraph("GRAPH_39_LOWER");
 const foreign = JSON.parse(JSON.stringify(base));
 foreign.adjacency.N01.push("FOREIGN");
 assertThat(!validateGraph(foreign), "MALFORMED_FOREIGN_NEIGHBOR");
 const asymmetric = JSON.parse(JSON.stringify(base));
-asymmetric.adjacency.N02 = asymmetric.adjacency.N02.filter(id => id !== "N01");
+asymmetric.adjacency.N02 = asymmetric.adjacency.N02.slice(1);
 assertThat(!validateGraph(asymmetric), "MALFORMED_ASYMMETRIC_EDGE");
 const missing = JSON.parse(JSON.stringify(base));
 delete missing.adjacency.N01;

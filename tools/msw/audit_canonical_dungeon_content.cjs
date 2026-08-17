@@ -74,8 +74,10 @@ const expectedCounts = {
   EventPoolData: 55,
   TrapData: 4,
   TrapPoolData: 20,
-  DungeonNodeData: 21,
-  DungeonEdgeData: 44,
+  DungeonNodeData: 59,
+  DungeonEdgeData: 83,
+  DungeonGraphData: 3,
+  DungeonGraphNodeData: 147,
   DungeonEncounterData: 9,
 };
 const data = {};
@@ -108,7 +110,7 @@ const themeCoverage = new Map();
 for (const dungeon of dungeons) {
   strictNumber(dungeon.gradeOrder, `${dungeon.dungeonId}.gradeOrder`, { integer: true, min: 1, max: 4 });
   strictNumber(dungeon.recommendedPower, `${dungeon.dungeonId}.recommendedPower`, { integer: true, min: 1 });
-  strictNumber(dungeon.nodeCount, `${dungeon.dungeonId}.nodeCount`, { integer: true, min: 13, max: 21 });
+  strictNumber(dungeon.nodeCount, `${dungeon.dungeonId}.nodeCount`, { integer: true, min: 39, max: 59 });
   strictNumber(dungeon.durationMs, `${dungeon.dungeonId}.durationMs`, { integer: true, min: 1000 });
   strictBoolean(dungeon.enabled, `${dungeon.dungeonId}.enabled`);
   check(validThemes.has(dungeon.themeId), `${dungeon.dungeonId} invalid theme ${dungeon.themeId}`);
@@ -267,27 +269,124 @@ for (const edge of edges) {
   const pair = [edge.fromNodeId, edge.toNodeId].sort().join(":");
   check(!edgePairs.has(pair), `${edge.edgeId} duplicate endpoint pair ${pair}`);
   edgePairs.add(pair);
-}
-check(edgeIds.size === 44, "edge IDs must be unique");
 
-const variants = {
-  GRAPH_13_COMPACT: { nodes: ["N01", "N03", "N05", "N07", "N09", "N11", "N13", "N15", "N17", "N18", "N19", "N20", "N21"], starts: ["N01", "N03", "N05", "N07"] },
-  GRAPH_18_STANDARD: { nodes: ["N01", "N02", "N03", "N05", "N06", "N07", "N09", "N10", "N11", "N12", "N13", "N14", "N16", "N17", "N18", "N19", "N20", "N21"], starts: ["N01", "N02", "N03", "N05", "N06", "N07"] },
-  GRAPH_21_STANDARD: { nodes: nodes.map((node) => node.nodeId), starts: ["N01", "N02", "N03", "N04", "N05", "N06", "N07", "N08"] },
+  const fromNode = nodeById.get(edge.fromNodeId);
+  const toNode = nodeById.get(edge.toNodeId);
+  const dist = Math.hypot(Number(fromNode.x) - Number(toNode.x), Number(fromNode.y) - Number(toNode.y));
+  check(dist >= 120 && dist <= 250, `${edge.edgeId} distance out of range [120, 250]: ${dist.toFixed(1)}`);
+}
+check(edgeIds.size === 83, "edge IDs must be unique (83 edges)");
+
+const graphRows = data.DungeonGraphData;
+const graphNodeRows = data.DungeonGraphNodeData;
+const expectedGraphSpecs = new Map([
+  ["GRAPH_39_LOWER", { nodeCount: 39, partyCount: 4 }],
+  ["GRAPH_49_INTERMEDIATE", { nodeCount: 49, partyCount: 6 }],
+  ["GRAPH_59_UPPER", { nodeCount: 59, partyCount: 8 }],
+]);
+const expectedRoleCounts = {
+  39: { START: 4, MONSTER: 10, FARMING: 8, EVENT: 7, PORT: 5, ELITE: 4, BOSS: 1 },
+  49: { START: 6, MONSTER: 13, FARMING: 9, EVENT: 8, PORT: 7, ELITE: 5, BOSS: 1 },
+  59: { START: 8, MONSTER: 16, FARMING: 10, EVENT: 9, PORT: 8, ELITE: 7, BOSS: 1 }
 };
+
+const graphIds = unique(graphRows, "graphId", "graph");
+const membershipSortOrders = new Set();
+
+for (const row of graphNodeRows) {
+  check(graphIds.has(row.graphId), `${row.graphId}:${row.nodeId} missing graph`);
+  check(nodeIds.has(row.nodeId), `${row.graphId}:${row.nodeId} missing node`);
+  strictBoolean(row.enabled, `${row.graphId}:${row.nodeId}.enabled`);
+  strictBoolean(row.isStart, `${row.graphId}:${row.nodeId}.isStart`);
+
+  const sortOrder = strictNumber(
+    row.sortOrder,
+    `${row.graphId}:${row.nodeId}.sortOrder`,
+    { integer: true, min: 1, max: graphNodeRows.length }
+  );
+  check(!membershipSortOrders.has(sortOrder), `duplicate graph-node sortOrder ${sortOrder}`);
+  membershipSortOrders.add(sortOrder);
+
+  const startOrder = strictNumber(
+    row.startOrder,
+    `${row.graphId}:${row.nodeId}.startOrder`,
+    { integer: true, min: 0, max: 8 }
+  );
+  check(row.isStart === "true" ? startOrder > 0 : startOrder === 0,
+    `${row.graphId}:${row.nodeId} invalid startOrder`);
+}
+
+for (const dungeon of dungeons) {
+  const spec = expectedGraphSpecs.get(dungeon.nodeMapId);
+  check(spec !== undefined, `${dungeon.dungeonId} missing graph ${dungeon.nodeMapId}`);
+  if (spec) {
+    check(Number(dungeon.nodeCount) === spec.nodeCount,
+      `${dungeon.dungeonId} nodeCount mismatch`);
+  }
+}
+
+const variants = {};
+for (const graph of graphRows) {
+  const members = graphNodeRows.filter((row) => row.graphId === graph.graphId && row.enabled === "true");
+  const memberNodeIds = members.map((row) => row.nodeId);
+  const starts = members.filter((row) => row.isStart === "true").map((row) => row.nodeId);
+  variants[graph.graphId] = { nodes: memberNodeIds, starts, partyCount: Number(graph.partyCount) };
+}
+
 for (const [graphId, variant] of Object.entries(variants)) {
+  const spec = expectedGraphSpecs.get(graphId);
+  check(spec !== undefined, `${graphId} unexpected graph`);
+  if (spec) {
+    check(variant.nodes.length === spec.nodeCount,
+      `${graphId} expected ${spec.nodeCount} members, got ${variant.nodes.length}`);
+    check(variant.starts.length === spec.partyCount,
+      `${graphId} expected ${spec.partyCount} starts, got ${variant.starts.length}`);
+  }
+
   const active = new Set(variant.nodes);
   const adjacency = Object.fromEntries(variant.nodes.map((id) => [id, []]));
+  const graphEdges = [];
   for (const edge of edges) if (active.has(edge.fromNodeId) && active.has(edge.toNodeId)) {
     adjacency[edge.fromNodeId].push(edge.toNodeId);
     adjacency[edge.toNodeId].push(edge.fromNodeId);
+    graphEdges.push(edge);
   }
   check(variant.nodes.filter((id) => nodeById.get(id)?.nodeType === "BOSS").length === 1, `${graphId} must have one BOSS`);
+
+  // Role counts check
+  const roleCounts = {};
+  for (const id of variant.nodes) {
+    const type = nodeById.get(id)?.nodeType;
+    roleCounts[type] = (roleCounts[type] || 0) + 1;
+  }
+  const expected = expectedRoleCounts[variant.nodes.length];
+  if (expected) {
+    for (const [role, count] of Object.entries(expected)) {
+      check(roleCounts[role] === count, `${graphId} role ${role} expected ${count}, got ${roleCounts[role]}`);
+    }
+  }
+
+  // Reachability
   for (const start of variant.starts) {
     const queue = [start];
     const seen = new Set(queue);
     while (queue.length) for (const next of adjacency[queue.shift()] || []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
     check(seen.has("N21"), `${graphId} ${start} cannot reach N21`);
+  }
+
+  // Earthquake resilience: removing last 3 closeable edges preserves reachability
+  const closeableEdges = graphEdges.filter((e) => e.closeable === "true");
+  const tailRemoved = new Set(closeableEdges.slice(-3).map((e) => e.edgeId));
+  const resilientAdjacency = Object.fromEntries(variant.nodes.map((id) => [id, []]));
+  for (const edge of graphEdges) if (!tailRemoved.has(edge.edgeId)) {
+    resilientAdjacency[edge.fromNodeId].push(edge.toNodeId);
+    resilientAdjacency[edge.toNodeId].push(edge.fromNodeId);
+  }
+  for (const start of variant.starts) {
+    const queue = [start];
+    const seen = new Set(queue);
+    while (queue.length) for (const next of resilientAdjacency[queue.shift()] || []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    check(seen.has("N21"), `${graphId} ${start} cannot reach N21 after earthquake tail closures`);
   }
 }
 

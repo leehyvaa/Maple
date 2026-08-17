@@ -229,10 +229,10 @@ const monsters = monstersSource.map((monster) => ({
 }));
 
 const dungeonGrades = [
-  { prefix: "LOW", grade: "LOWER", order: 1, nodeMapId: "GRAPH_13_COMPACT", nodeCount: 13, durationMs: 14400000 },
-  { prefix: "MID", grade: "INTERMEDIATE", order: 2, nodeMapId: "GRAPH_18_STANDARD", nodeCount: 18, durationMs: 21600000 },
-  { prefix: "UP", grade: "UPPER", order: 3, nodeMapId: "GRAPH_21_STANDARD", nodeCount: 21, durationMs: 28800000 },
-  { prefix: "TOP", grade: "HIGHEST", order: 4, nodeMapId: "GRAPH_21_STANDARD", nodeCount: 21, durationMs: 43200000 },
+  { prefix: "LOW", grade: "LOWER", order: 1, nodeMapId: "GRAPH_39_LOWER", nodeCount: 39, durationMs: 14400000 },
+  { prefix: "MID", grade: "INTERMEDIATE", order: 2, nodeMapId: "GRAPH_49_INTERMEDIATE", nodeCount: 49, durationMs: 21600000 },
+  { prefix: "UP", grade: "UPPER", order: 3, nodeMapId: "GRAPH_59_UPPER", nodeCount: 59, durationMs: 28800000 },
+  { prefix: "TOP", grade: "HIGHEST", order: 4, nodeMapId: "GRAPH_59_UPPER", nodeCount: 59, durationMs: 43200000 },
 ];
 const dungeonThemes = [
   {
@@ -272,7 +272,7 @@ const dungeonMonsterPoolRows = [];
 for (const grade of dungeonGrades) {
   for (const theme of dungeonThemes) {
     const dungeonId = `DUN_${grade.prefix}_${theme.id}`;
-    const sizeSummary = grade.nodeCount === 13 ? "소형 외곽 4개 출발점" : grade.nodeCount === 18 ? "중형 외곽 6개 출발점" : "대형 외곽 8개 출발점";
+    const sizeSummary = grade.nodeCount === 39 ? "39노드·외곽 4개 출발점" : grade.nodeCount === 49 ? "49노드·외곽 6개 출발점" : "59노드·외곽 8개 출발점";
     dungeons.push({
       dungeonId,
       grade: grade.grade,

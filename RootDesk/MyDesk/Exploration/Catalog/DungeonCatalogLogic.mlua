@@ -90,119 +90,6 @@ script DungeonCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AddRuntimeExplorationNodes(table nodesById, table adjacency, table presentationNodes)
-		-- Expands the canonical 21-node authoring seed into the production 59-node exploration pool.
-		local templates = {
-			{ nodeType = "MONSTER", encounterId = "E_MONSTER", resourceSiteKind = "NONE", restDistance = 0 },
-			{ nodeType = "FARMING", encounterId = "E_FARM", resourceSiteKind = "ORE", restDistance = 0 },
-			{ nodeType = "EVENT", encounterId = "E_EVENT", resourceSiteKind = "NONE", restDistance = 0 },
-			{ nodeType = "MONSTER", encounterId = "E_MONSTER", resourceSiteKind = "NONE", restDistance = 0 },
-			{ nodeType = "PORT", encounterId = "E_PORT", resourceSiteKind = "NONE", restDistance = 1 },
-			{ nodeType = "ELITE", encounterId = "E_ELITE", resourceSiteKind = "NONE", restDistance = 0 }
-		}
-		local expansionStart = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_START")
-		local expansionEnd = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_END")
-		local saltBase = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_SALT_BASE")
-		for nodeNumber = expansionStart, expansionEnd do
-			local nodeId = "N" .. string.format("%02d", nodeNumber)
-			local template = templates[((nodeNumber - expansionStart) % #templates) + 1]
-			nodesById[nodeId] = { nodeId = nodeId, nodeType = template.nodeType, x = 0, y = 0,
-				restDistance = template.restDistance, startSlot = 0, encounterId = template.encounterId,
-				presentationOrder = nodeNumber, presentationKey = nodeId,
-				resourceSiteKind = template.resourceSiteKind, hiddenBossAnchor = false,
-				deterministicSalt = saltBase + nodeNumber }
-			adjacency[nodeId] = {}
-			table.insert(presentationNodes, { nodeId = nodeId, presentationOrder = nodeNumber, presentationKey = nodeId })
-		end
-		
-		local startRadius = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_START_RADIUS")
-		local startRingCount = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_START_RING_NODE_COUNT")
-		for nodeNumber = 1, startRingCount do
-			local nodeId = "N" .. string.format("%02d", nodeNumber)
-			local angle = -math.pi / 2 + (nodeNumber - 1) * math.pi / 4
-			nodesById[nodeId].x = math.floor(math.cos(angle) * startRadius + 0.5)
-			nodesById[nodeId].y = math.floor(math.sin(angle) * startRadius + 0.5)
-		end
-		
-		local interiorIds = {}
-		local coreInteriorStart = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_START")
-		local coreInteriorEnd = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_END")
-		for nodeNumber = coreInteriorStart, coreInteriorEnd do
-			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
-		end
-		for nodeNumber = expansionStart, expansionEnd do
-			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
-		end
-		local outerSegmentMax = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_OUTER_RING_SEGMENT_MAX")
-		local midSegmentMax = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_MID_RING_SEGMENT_MAX")
-		local innerSplitIndex = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_INNER_RING_SPLIT_INDEX")
-		local outerRingSlots = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_OUTER_RING_SLOT_COUNT")
-		local midRingSlots = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_MID_RING_SLOT_COUNT")
-		local ringOuterRadius = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_OUTER_RADIUS")
-		local ringMidRadius = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_MID_RADIUS")
-		local ringInnerOuter = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_OUTER")
-		local ringInnerInner = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_INNER")
-		local bossAnchorY = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_BOSS_ANCHOR_Y")
-		for index, nodeId in ipairs(interiorIds) do
-			if index <= outerSegmentMax then
-				local ringIndex = ((index - 1) % outerRingSlots) + 1
-				local radius = index <= (outerRingSlots / 2)
-					and ringOuterRadius
-					or ringMidRadius
-				local angle = -math.pi / 2 + (ringIndex - 1) * math.pi / 8
-				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
-				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
-			elseif index <= midSegmentMax then
-				local ringIndex = ((index - (outerSegmentMax + 1)) % midRingSlots) + 1
-				local radius = index <= innerSplitIndex
-					and ringInnerOuter
-					or ringInnerInner
-				local angle = -math.pi / 2 + math.pi / 8 + (ringIndex - 1) * math.pi / 4
-				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
-				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
-			else
-				nodesById[nodeId].x = 0
-				nodesById[nodeId].y = bossAnchorY
-			end
-		end
-		nodesById["N20"].x = 0
-		nodesById["N20"].y = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_PORT_EXIT_Y")
-		nodesById["N21"].x = 0
-		nodesById["N21"].y = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_PORT_ENTRY_Y")
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer AppendRuntimeGraphEdge(table graph, string fromNodeId, string toNodeId, integer edgeIndex)
-		return _DungeonCatalogParseLogic:AppendRuntimeGraphEdge(graph, fromNodeId, toNodeId, edgeIndex)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer AppendRuntimeRingEdges(table graph, table ringIds, integer edgeIndex)
-		return _DungeonCatalogParseLogic:AppendRuntimeRingEdges(graph, ringIds, edgeIndex)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer AppendRuntimeRadialEdges(table graph, table outerRing, table innerRing, integer edgeIndex)
-		return _DungeonCatalogParseLogic:AppendRuntimeRadialEdges(graph, outerRing, innerRing, edgeIndex)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetRuntimeStartIds(integer partyCount)
-		return _DungeonCatalogParseLogic:GetRuntimeStartIds(partyCount)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void RebuildRuntimeGraph(table graph, integer targetNodeCount)
-		-- Delegates RebuildRuntimeGraph while this class preserves its public compatibility boundary.
-		_DungeonCatalogLoaderLogic:RebuildRuntimeGraph(self.NodesById, graph, targetNodeCount)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ExpandRuntimeGraphVariants(table dungeonsById)
-		-- Compatibility no-op. Catalog load keeps authored CSV sizes (13/18/21).
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ParseDungeons(any dungeons)
 		return _DungeonCatalogParseLogic:ParseDungeons(dungeons)
 	end
@@ -419,8 +306,7 @@ script DungeonCatalogLogic extends Logic
 			end
 		end
 		return { schemaVersion = 1,
-			earthquake = { enabled = rule.earthquakeEnabled, activationTurn = rule.earthquakeActivationTurn,
-				periodTurns = rule.earthquakePeriodTurns, durationTurns = rule.earthquakeDurationTurns, edgeIds = earthquakeIds },
+			earthquake = { enabled = rule.earthquakeEnabled, durationTicks = rule.earthquakeDurationTicks, edgeIds = earthquakeIds },
 			fog = { enabled = rule.fogEnabled, activationTurn = rule.fogActivationTurn,
 				baseVisionRadius = rule.fogBaseVisionRadius, penaltyRadius = rule.fogPenaltyRadius, senseStep = rule.fogSenseStep },
 			obstacles = obstacleNodes }
@@ -456,8 +342,7 @@ script DungeonCatalogLogic extends Logic
 			end
 		end
 		return { schemaVersion = 1,
-			earthquake = { enabled = rule.earthquakeEnabled, activationTurn = rule.earthquakeActivationTurn,
-				periodTurns = rule.earthquakePeriodTurns, durationTurns = rule.earthquakeDurationTurns,
+			earthquake = { enabled = rule.earthquakeEnabled, durationTicks = rule.earthquakeDurationTicks,
 				edgeIds = earthquakeIds },
 			fog = { enabled = rule.fogEnabled, activationTurn = rule.fogActivationTurn,
 				baseVisionRadius = rule.fogBaseVisionRadius, penaltyRadius = rule.fogPenaltyRadius,

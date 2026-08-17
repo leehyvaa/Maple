@@ -10,66 +10,6 @@ script DungeonCatalogParseLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
-	method integer AppendRuntimeGraphEdge(table graph, string fromNodeId, string toNodeId, integer edgeIndex)
-		-- Adds one undirected presentation edge to the runtime graph.
-		local edgeId = "RUNTIME_EDGE_" .. string.format("%02d", edgeIndex)
-		local presentationKey = "Edge" .. string.format("%02d", edgeIndex)
-		local edge = { edgeId = edgeId, fromNodeId = fromNodeId, toNodeId = toNodeId,
-			cost = 1, closeable = true, presentationOrder = edgeIndex, presentationKey = presentationKey }
-		table.insert(graph.edgeOrder, edge)
-		table.insert(graph.presentationEdges, { edgeId = edgeId, fromNodeId = fromNodeId,
-			toNodeId = toNodeId, presentationOrder = edgeIndex, presentationKey = presentationKey })
-		table.insert(graph.adjacency[fromNodeId], toNodeId)
-		table.insert(graph.adjacency[toNodeId], fromNodeId)
-		return edgeIndex + 1
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer AppendRuntimeRingEdges(table graph, table ringIds, integer edgeIndex)
-		-- Connects a concentric ring only to its immediate clockwise neighbors.
-		if #ringIds < 2 then
-			return edgeIndex
-		end
-		for index = 1, #ringIds do
-			local nextIndex = index + 1
-			if nextIndex > #ringIds then
-				nextIndex = 1
-			end
-			edgeIndex = self:AppendRuntimeGraphEdge(graph, ringIds[index], ringIds[nextIndex], edgeIndex)
-		end
-		return edgeIndex
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer AppendRuntimeRadialEdges(table graph, table outerRing, table innerRing, integer edgeIndex)
-		-- Connects each inner-ring node to the angularly nearest node on the next outer ring.
-		if #outerRing == 0 or #innerRing == 0 then
-			return edgeIndex
-		end
-		for innerIndex = 1, #innerRing do
-			local outerIndex = math.floor((innerIndex - 1) * #outerRing / #innerRing) + 1
-			edgeIndex = self:AppendRuntimeGraphEdge(graph, outerRing[outerIndex], innerRing[innerIndex], edgeIndex)
-		end
-		return edgeIndex
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetRuntimeStartIds(integer partyCount)
-		-- Selects rotationally balanced start nodes for each supported party count.
-		if partyCount == 4 then
-			return { "N01", "N03", "N05", "N07" }
-		end
-		if partyCount == 6 then
-			return { "N01", "N02", "N03", "N05", "N06", "N07" }
-		end
-		local result = {}
-		for index = 1, math.min(8, partyCount) do
-			table.insert(result, "N" .. string.format("%02d", index))
-		end
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean ValidateNodeHandler(table node, table encounter)
 		-- Ensures each authored node type points to a compatible runtime handler.
 		if node.nodeType == "START" then
@@ -97,68 +37,6 @@ script DungeonCatalogParseLogic extends Logic
 			return encounter.handlerKind == "PORT"
 		end
 		return _ValidationResultLogic:FailFalse("DE-DATA DUNGEON_CATALOG_PARSE_INVALID", "", 0, "")
-	end
-
-	@ExecSpace("ServerOnly")
-	method void AddRuntimeExplorationNodes(table nodesById, table adjacency, table presentationNodes)
-		-- Expands the canonical 21-node authoring seed into the production 59-node exploration pool.
-		local templates = {
-			{ nodeType = "MONSTER", encounterId = "E_MONSTER", resourceSiteKind = "NONE", restDistance = 0 },
-			{ nodeType = "FARMING", encounterId = "E_FARM", resourceSiteKind = "ORE", restDistance = 0 },
-			{ nodeType = "EVENT", encounterId = "E_EVENT", resourceSiteKind = "NONE", restDistance = 0 },
-			{ nodeType = "MONSTER", encounterId = "E_MONSTER", resourceSiteKind = "NONE", restDistance = 0 },
-			{ nodeType = "PORT", encounterId = "E_PORT", resourceSiteKind = "NONE", restDistance = 1 },
-			{ nodeType = "ELITE", encounterId = "E_ELITE", resourceSiteKind = "NONE", restDistance = 0 }
-		}
-		for nodeNumber = 22, 59 do
-			local nodeId = "N" .. string.format("%02d", nodeNumber)
-			local template = templates[((nodeNumber - 22) % #templates) + 1]
-			nodesById[nodeId] = { nodeId = nodeId, nodeType = template.nodeType, x = 0, y = 0,
-				restDistance = template.restDistance, startSlot = 0, encounterId = template.encounterId,
-				presentationOrder = nodeNumber, presentationKey = nodeId,
-				resourceSiteKind = template.resourceSiteKind, hiddenBossAnchor = false,
-				deterministicSalt = 100000 + nodeNumber }
-			adjacency[nodeId] = {}
-			table.insert(presentationNodes, { nodeId = nodeId, presentationOrder = nodeNumber, presentationKey = nodeId })
-		end
-		
-		local startRadius = 760
-		for nodeNumber = 1, 8 do
-			local nodeId = "N" .. string.format("%02d", nodeNumber)
-			local angle = -math.pi / 2 + (nodeNumber - 1) * math.pi / 4
-			nodesById[nodeId].x = math.floor(math.cos(angle) * startRadius + 0.5)
-			nodesById[nodeId].y = math.floor(math.sin(angle) * startRadius + 0.5)
-		end
-		
-		local interiorIds = {}
-		for nodeNumber = 9, 19 do
-			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
-		end
-		for nodeNumber = 22, 59 do
-			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
-		end
-		for index, nodeId in ipairs(interiorIds) do
-			if index <= 32 then
-				local ringIndex = ((index - 1) % 16) + 1
-				local radius = index <= 16 and 600 or 450
-				local angle = -math.pi / 2 + (ringIndex - 1) * math.pi / 8
-				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
-				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
-			elseif index <= 48 then
-				local ringIndex = ((index - 33) % 8) + 1
-				local radius = index <= 40 and 300 or 190
-				local angle = -math.pi / 2 + math.pi / 8 + (ringIndex - 1) * math.pi / 4
-				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
-				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
-			else
-				nodesById[nodeId].x = 0
-				nodesById[nodeId].y = -280
-			end
-		end
-		nodesById["N20"].x = 0
-		nodesById["N20"].y = -100
-		nodesById["N21"].x = 0
-		nodesById["N21"].y = 80
 	end
 
 	@ExecSpace("ServerOnly")
@@ -280,7 +158,6 @@ script DungeonCatalogParseLogic extends Logic
 			encountersById[id] = { encounterId = id, handlerKind = handlerKind, supplyDelta = supplyDelta,
 				traceDelta = traceDelta, mobTier = mobTier, requiresChoice = requiresChoice }
 		end
-		self:AddRuntimeExplorationNodes(nodesById, adjacency, presentationNodes)
 		for _, node in pairs(nodesById) do
 			local encounter = node.encounterId ~= "" and encountersById[node.encounterId] or nil
 			if not self:ValidateNodeHandler(node, encounter) then

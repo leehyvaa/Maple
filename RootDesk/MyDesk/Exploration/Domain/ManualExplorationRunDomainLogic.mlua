@@ -100,8 +100,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			portsUsed = { schemaVersion = 1 },
 			weeklyMutation = { id = "NONE", displayName = _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
 			gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(_DungeonCatalogLogic:GetDungeon(defaultDungeonId)),
-			earthquakeState = { schemaVersion = 2, cycle = 0, overrides = { schemaVersion = 1 },
-				restoreTurns = { schemaVersion = 1 } },
+			earthquakeState = { schemaVersion = 3, cycle = 0, overrides = { schemaVersion = 1 },
+				restoreTicks = { schemaVersion = 1 } },
 			fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
 			hiddenBoss = { active = false, defeated = false, encounterState = "SEALED",
 				nodeId = "", triggerNodes = { schemaVersion = 1 } },
@@ -345,8 +345,8 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		local applied = self:SupportApplyGeneratedNodeLayout(run, dungeon, generated)
 		if applied.ok ~= true then return applied end
-		run.environment.earthquakeState = { schemaVersion = 2, cycle = 0, overrides = { schemaVersion = 1 },
-			restoreTurns = { schemaVersion = 1 } }
+		run.environment.earthquakeState = { schemaVersion = 3, cycle = 0, overrides = { schemaVersion = 1 },
+			restoreTicks = { schemaVersion = 1 } }
 		run.environment.fogState = { schemaVersion = 1, active = false }
 		run.environment.obstacleStates = { schemaVersion = 1 }
 		run.weeklySeed = run.weeklySeed or _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
@@ -484,7 +484,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		if v3 then
 			return true
 		end
-		local cooldownTicks = _ManualExplorationNodeDomainLogic:GetNodeFunctionCooldownTicks()
+		local cooldownTicks = _ManualExplorationNodeDomainLogic:GetNodeFunctionCooldownTicks("")
 		if not v3 and storedVersion ~= "" and storedVersion ~= "node-function-cooldown-v1"
 			and storedVersion ~= "node-function-cooldown-v2" then
 			-- Unknown future version: refuse to rewrite it as legacy.

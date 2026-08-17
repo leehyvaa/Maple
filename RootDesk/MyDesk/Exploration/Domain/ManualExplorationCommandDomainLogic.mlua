@@ -314,6 +314,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.commandIndex += 1
 			run.turn += 1
 		end
+		-- elapsedTicks may have advanced while filling the action gauge. Expire
+		-- tick-based edge overrides before movement/event/path queries run.
+		_ManualExplorationEnvironmentDomainLogic:UpdateEarthquake(run)
 		local actionResult = self:ExecuteApplyCommandAction(run, party, command, argument, percentCap, bossNodeId)
 		if not actionResult.ok then
 			return self:Failure(actionResult.code, run)
