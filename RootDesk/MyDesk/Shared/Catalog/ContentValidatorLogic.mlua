@@ -239,6 +239,16 @@ script ContentValidatorLogic extends Logic
 				or monsters:GetCell(row, "rendererContract") ~= "ANIMATIONCLIP_DIRECT" then
 				return { ok = false, code = "MONSTER_RENDERER_CONTRACT_INVALID", id = id }
 			end
+			local modelId = monsters:GetCell(row, "modelId") or ""
+			if modelId == "" or string.match(modelId, "^mob/%d+%.img$") == nil then
+				return { ok = false, code = "MONSTER_MODEL_ID_INVALID", id = id }
+			end
+			for _, column in ipairs({ "attackSfxRuid", "damageSfxRuid", "dieSfxRuid" }) do
+				local sfxRuid = monsters:GetCell(row, column) or ""
+				if sfxRuid ~= "" and not self:IsPlainRuid(sfxRuid) then
+					return { ok = false, code = "MONSTER_SFX_RUID_INVALID", id = id }
+				end
+			end
 			if monsterContracts[id] == nil or monsters:GetCell(row, "localeKey") ~= monsterContracts[id] then
 				return { ok = false, code = "MONSTER_VISUAL_LOCALE_DRIFT", id = id }
 			end

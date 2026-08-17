@@ -191,7 +191,12 @@ script CombatReplayDirectorLogic extends Logic
 				elseif cueType == "END" then
 					endCueCount += 1
 				end
-				self:PublishCue(cues[index])
+				local skippedCue = {}
+				for key, value in pairs(cues[index]) do
+					skippedCue[key] = value
+				end
+				skippedCue.suppressAudio = true
+				self:PublishCue(skippedCue)
 			end
 		end
 		log(

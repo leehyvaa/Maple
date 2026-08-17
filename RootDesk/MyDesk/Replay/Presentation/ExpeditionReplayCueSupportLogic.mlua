@@ -30,6 +30,41 @@ script ExpeditionReplayCueSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveMonsterContentId(table context, string unitId)
+		-- Resolves the monster content id for the given unit, falling back to layout definition if needed.
+		if context == nil or unitId == nil or unitId == "" then
+			return ""
+		end
+		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(unitId)
+		return (context.monsterContentIds ~= nil and context.monsterContentIds[unitId])
+			or (definition ~= nil and definition.fallbackMonsterId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayMonsterSfx(string monsterId, string sfxType)
+		-- Plays the monster sound effect for the given type (attack, damage, die).
+		local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monsterId)
+		if visual == nil then
+			return
+		end
+		local ruid = ""
+		if sfxType == "attack" then
+			ruid = visual.attackSfx or ""
+		elseif sfxType == "damage" then
+			ruid = visual.damageSfx or ""
+		elseif sfxType == "die" then
+			ruid = visual.dieSfx or ""
+		end
+		if ruid == "" then
+			return
+		end
+		local volume = _ClientDisplaySettingsLogic:GetSoundVolume(self:Rule("MONSTER_SFX_VOLUME"))
+		if volume > 0 then
+			_SoundService:PlaySound(ruid, volume)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearProjectileTimer(table context, string projectileKind)
 		local timerId = context.projectileTimerIds[projectileKind]
 		if timerId ~= nil and timerId > 0 then
@@ -215,6 +250,10 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			local monsterAttackSeconds = math.max(attackReturnSeconds,
 				self:Rule("MONSTER_ATTACK_RETURN_SECONDS"))
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.sourceId, "move")
+			local attackMonsterId = self:ResolveMonsterContentId(context, cue.sourceId)
+			if cue.suppressAudio ~= true then
+				self:PlayMonsterSfx(attackMonsterId, "attack")
+			end
 			if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 				log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
 					.. " target=" .. tostring(cue.targetId) .. " skill=" .. tostring(cue.skillId or ""))

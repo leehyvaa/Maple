@@ -244,12 +244,24 @@ script PresentationAssetCatalogLogic extends Logic
 			local entry = { stand = monsterVisualsHandle:GetCell(row, "standRuid"), move = monsterVisualsHandle:GetCell(row, "moveRuid"),
 				hit = monsterVisualsHandle:GetCell(row, "hitRuid"), die = monsterVisualsHandle:GetCell(row, "dieRuid"),
 				authoredFacing = string.upper(monsterVisualsHandle:GetCell(row, "authoredFacing") or ""),
-				rendererContract = monsterVisualsHandle:GetCell(row, "rendererContract") or "" }
+				rendererContract = monsterVisualsHandle:GetCell(row, "rendererContract") or "",
+				modelId = monsterVisualsHandle:GetCell(row, "modelId") or "",
+				attackSfx = monsterVisualsHandle:GetCell(row, "attackSfxRuid") or "",
+				damageSfx = monsterVisualsHandle:GetCell(row, "damageSfxRuid") or "",
+				dieSfx = monsterVisualsHandle:GetCell(row, "dieSfxRuid") or "" }
 			if monsterId == nil or monsterId == "" or monsterEntries[monsterId] ~= nil
 				or not self:IsPlainRuid(entry.stand) or not self:IsPlainRuid(entry.move)
 				or not self:IsPlainRuid(entry.hit) or not self:IsPlainRuid(entry.die)
 				or (entry.authoredFacing ~= "LEFT" and entry.authoredFacing ~= "RIGHT")
 				or entry.rendererContract ~= "ANIMATIONCLIP_DIRECT" then
+				return { ok = false }
+			end
+			if entry.modelId == "" or string.match(entry.modelId, "^mob/%d+%.img$") == nil then
+				return { ok = false }
+			end
+			if (entry.attackSfx ~= "" and not self:IsPlainRuid(entry.attackSfx))
+				or (entry.damageSfx ~= "" and not self:IsPlainRuid(entry.damageSfx))
+				or (entry.dieSfx ~= "" and not self:IsPlainRuid(entry.dieSfx)) then
 				return { ok = false }
 			end
 			monsterEntries[monsterId] = entry

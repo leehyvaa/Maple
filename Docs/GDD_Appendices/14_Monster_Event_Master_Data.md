@@ -25,40 +25,42 @@
 
 아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터를 포함한 전체 56종의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스 후보는 `DungeonHiddenBossPoolData.csv`에서 독립적으로 편집합니다.
 
+각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 리소스 팩에서 stand/move/hit/die 애니메이션과 attack/damage/die 사운드 RUID를 추출해 해당 행에 기록합니다.
+
 | ID | 이름 | 던전 | 테마 | 등급 | HP | 공격 | 타입/간격 | 물감 | 마감 | 회피 | 속성 방어 | 패턴 | 드롭 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| mon_root_mite | 뿌리 진드기 | 하급 | 숲 | 일반 | 120 | 16 | 물리 / 1.00초 | 3% | 0% | 3% | 모두 중립 | 물기 1.00(전열) | dt_normal_low |
-| mon_moss_wolf | 이끼늑대 | 하급 | 숲 | 일반 | 190 | 22 | 물리 / 1.15초 | 6% | 3% | 7% | 모두 중립 | 물기 1.00; 도약 1.30, CD 7초(후열 우선) | dt_normal_low |
-| mon_spore_shaman | 포자 주술사 | 하급 | 숲 | 일반 | 150 | 24 | 마법 / 1.40초 | 2% | 10% | 2% | 독 반감, 화염 약점 | 포자탄 1.00; 약화 구름 0.65 광역+약화 4초, CD 10초 | dt_normal_low |
-| mon_thorn_archer | 가시 궁수 | 하급 | 숲 | 일반 | 160 | 21 | 물리 / 1.25초 | 4% | 4% | 6% | 모두 중립 | 가시 화살 1.00; 조준 사격 1.15 명중+15%p, CD 6초 | dt_normal_low |
-| mon_briar_stalker | 가시덤불 추적자 | 하급 | 숲 | 엘리트 | 680 | 31 | 물리 / 1.15초 | 12% | 10% | 12% | 독 반감, 화염 약점 | 암습 1.45+취약10% 4초, CD8; 가시 난무 0.75 광역, CD10 | dt_elite_low |
-| boss_ancient_treant | 고목 수문장 | 하급 | 숲 | 보스 | 3200 | 34 | 물리 / 1.70초 | 18% | 22% | 2% | 독 반감, 화염 약점 | 뿌리 강타 1.20 광역 CD7; 덩굴 구속 0.80+기절1초 후열 CD10; 나무껍질 물/마감+15%p 5초 CD14 | dt_boss_low |
-| mon_cinder_imp | 불씨 임프 | 중급 | 화산 | 일반 | 300 | 31 | 마법 / 1.10초 | 8% | 12% | 8% | 화염 반감, 냉기 약점 | 불씨탄 1.00 화염50%; 점화 0.80+취약8% 4초 CD8 | dt_normal_mid |
-| mon_basalt_hound | 현무암 사냥개 | 중급 | 화산 | 일반 | 420 | 38 | 물리 / 1.25초 | 16% | 8% | 5% | 화염 반감, 냉기 약점 | 물기 1.00; 돌진 1.35 전열 CD7 | dt_normal_mid |
-| mon_magma_caster | 마그마 술사 | 중급 | 화산 | 일반 | 290 | 42 | 마법 / 1.45초 | 6% | 18% | 3% | 화염 반감, 냉기 약점 | 용암탄 1.15 화염50%; 열파 0.60 광역+약화4초 CD10 | dt_normal_mid |
-| mon_lava_golem | 용암 골렘 | 중급 | 화산 | 엘리트 | 1500 | 55 | 물리 / 1.60초 | 26% | 14% | 0% | 화염 무효, 냉기 약점 | 용암 주먹 1.15 화염50%; 지면 강타 1.20 광역 CD8; 과열 자신 피해+15% 5초 CD12 | dt_elite_mid |
-| boss_ash_wyrm | 잿불 비룡 | 중급 | 화산 | 보스 | 7600 | 60 | 물리 / 1.45초 | 22% | 24% | 5% | 화염 반감, 냉기 약점 | 화염 숨결 1.25 광역 화염50% CD8; 꼬리치기 1.05+기절0.8초 CD7; 분화 0.80 광역 3회 CD14 | dt_boss_mid |
-| mon_rune_sentry | 룬 파수병 | 중급 | 고대 유적 | 일반 | 340 | 34 | 물리 / 1.20초 | 18% | 10% | 4% | 전기 반감, 독 약점 | 룬검 1.00; 방어 룬 물리감소+10%p 5초 CD10 | dt_normal_mid |
-| mon_clockwork_wisp | 태엽 위습 | 중급 | 고대 유적 | 일반 | 260 | 40 | 마법 / 1.35초 | 5% | 20% | 12% | 전기 반감, 독 약점 | 전광 1.00 전기50%; 마나 교란 0.70+마나봉인2초 CD9 | dt_normal_mid |
-| mon_stone_guardian | 석상 수호자 | 중급 | 고대 유적 | 일반 | 480 | 41 | 물리 / 1.50초 | 24% | 12% | 0% | 냉기 반감, 전기 약점 | 석권 1.00; 파쇄 1.35 전열 CD8 | dt_normal_mid |
-| mon_sealed_custodian | 봉인된 관리인 | 중급 | 고대 유적 | 엘리트 | 1650 | 58 | 마법 / 1.35초 | 22% | 22% | 5% | 전기 반감, 독 약점 | 봉인광 1.10; 마나봉인 0.80+2.5초 CD9; 룬 폭발 1.00 광역 CD12 | dt_elite_mid |
-| boss_archive_colossus | 기록고 거신 | 중급 | 고대 유적 | 보스 | 8200 | 63 | 물리 / 1.70초 | 28% | 25% | 1% | 전기 반감, 독 약점 | 거신권 1.10; 기록 삭제 0.90 광역+약화5초 CD9; 봉인 장벽 마감+20%p 5초 CD14 | dt_boss_mid |
-| mon_icefang_wolf | 빙아 늑대 | 상급 | 빙하 | 일반 | 680 | 58 | 물리 / 1.10초 | 16% | 14% | 12% | 냉기 반감, 화염 약점 | 빙아 1.00 냉기30%; 급습 1.25+둔화3초 CD7 | dt_normal_high |
-| mon_shardwing | 빙정 날개 | 상급 | 빙하 | 일반 | 520 | 64 | 물리 / 0.95초 | 8% | 18% | 22% | 냉기 반감, 화염 약점 | 빙정탄 0.90 냉기50%; 급강하 1.20 명중+10%p CD6 | dt_normal_high |
-| mon_frost_seer | 서리 예언자 | 상급 | 빙하 | 일반 | 620 | 70 | 마법 / 1.45초 | 10% | 28% | 4% | 냉기 반감, 화염 약점 | 서리창 1.10 냉기50%; 동결 예고 0.75 광역+둔화5초 CD9 | dt_normal_high |
-| mon_glacier_ogre | 빙하 오우거 | 상급 | 빙하 | 엘리트 | 3300 | 86 | 물리 / 1.65초 | 30% | 18% | 2% | 냉기 반감, 화염 약점 | 몽둥이 1.10; 빙벽 강타 1.30 광역 냉기50% CD9; 포효 약화5초 CD12 | dt_elite_high |
-| boss_whitehorn_drake | 백각 빙룡 | 상급 | 빙하 | 보스 | 15800 | 96 | 마법 / 1.50초 | 28% | 30% | 8% | 냉기 반감, 화염 약점 | 빙결 숨결 1.20 광역 냉기50% CD8; 꼬리 폭풍 1.00 광역+둔화4초 CD7; 절대빙벽 피해감소+20%p 6초 CD15 | dt_boss_high |
-| mon_reef_crawler | 산호 포복자 | 상급 | 수중 | 일반 | 760 | 60 | 물리 / 1.20초 | 26% | 16% | 5% | 독 반감, 전기 약점 | 집게 1.00; 갑각 방어 물감+12%p 5초 CD10 | dt_normal_high |
-| mon_current_eel | 해류 장어 | 상급 | 수중 | 일반 | 560 | 68 | 마법 / 1.05초 | 8% | 22% | 18% | 전기 반감, 냉기 약점 | 감전 1.00 전기50%; 전류 도약 0.75 최대3명 CD8 | dt_normal_high |
-| mon_abyss_mage | 심해 마도사 | 상급 | 수중 | 일반 | 650 | 75 | 마법 / 1.45초 | 12% | 30% | 5% | 독 반감, 전기 약점 | 심해탄 1.10 독50%; 침묵 파동 0.70 광역+마나봉인2초 CD10 | dt_normal_high |
-| mon_coral_knight | 산호 기사 | 상급 | 수중 | 엘리트 | 3500 | 90 | 물리 / 1.45초 | 32% | 25% | 4% | 독 반감, 전기 약점 | 산호검 1.05; 방패돌진 1.25+기절0.8초 CD8; 보호 자세 피해감소+15%p 5초 CD12 | dt_elite_high |
-| boss_tide_leviathan | 조류 레비아탄 | 상급 | 수중 | 보스 | 16800 | 100 | 물리 / 1.55초 | 30% | 32% | 6% | 독 반감, 전기 약점 | 해일 1.15 광역 냉기50% CD8; 심해 압박 0.85 광역+약화5초 CD9; 포식 1.45 최저HP 대상 CD12 | dt_boss_high |
-| mon_magma_phoenix | 마그마 불사조 | 최상급 | 화산 | 일반 | 1100 | 90 | 마법 / 1.20초 | 18% | 35% | 18% | 화염 무효, 냉기 약점 | 화염깃 1.00 화염50%; 재점화 HP20% 1회 회복 | dt_normal_top |
-| mon_rune_executioner | 룬 처형자 | 최상급 | 고대 유적 | 일반 | 1400 | 98 | 물리 / 1.35초 | 36% | 26% | 6% | 전기 반감, 독 약점 | 처형검 1.10; 봉인참 1.00+마나봉인2.5초 CD8 | dt_normal_top |
-| mon_absolute_wraith | 절대영도 망령 | 최상급 | 빙하 | 일반 | 980 | 108 | 마법 / 1.40초 | 12% | 38% | 24% | 냉기 무효, 화염 약점 | 영도탄 1.05 냉기50%; 빙결 파동 0.80 광역+둔화5초 CD9 | dt_normal_top |
-| mon_abyss_reaver | 심연 약탈자 | 최상급 | 수중 | 일반 | 1500 | 102 | 물리 / 1.15초 | 34% | 28% | 14% | 독 무효, 전기 약점 | 심연도 1.00 독50%; 배후참 1.35 후열 CD7 | dt_normal_top |
-| mon_ancient_leshen | 태고의 레셴 | 최상급 | 숲 | 엘리트 | 6800 | 135 | 마법 / 1.40초 | 38% | 36% | 10% | 독 반감, 화염 약점 | 가시폭풍 1.10 광역 CD8; 뿌리감옥 0.80+기절1.2초 CD10; 생명흡수 0.90 피해의50% 회복 CD12 | dt_elite_top |
-| boss_gate_devourer | 문을 삼키는 자 | 최상급 | 고대 유적 | 보스 | 30000 | 150 | 마법 / 1.45초 | 40% | 40% | 10% | 독 반감, 전기 약점 | 차원파 1.15 광역 CD7; 중력 우물 0.80 광역+둔화5초 CD9; 공허 봉인 0.90+마나봉인3초 CD11; 붕괴 1.40 광역 HP30% 이하 CD12 | dt_boss_top |
+| mon_slime | 슬라임 | 하급 | 숲 | 일반 | 120 | 16 | 물리 / 1.00초 | 3% | 0% | 3% | 모두 중립 | 물기 1.00(전열) | dt_normal_low |
+| mon_orange_mushroom | 주황버섯 | 하급 | 숲 | 일반 | 190 | 22 | 물리 / 1.15초 | 6% | 3% | 7% | 모두 중립 | 물기 1.00; 도약 1.30, CD 7초(후열 우선) | dt_normal_low |
+| mon_green_mushroom | 초록버섯 | 하급 | 숲 | 일반 | 150 | 24 | 마법 / 1.40초 | 2% | 10% | 2% | 독 반감, 화염 약점 | 포자탄 1.00; 약화 구름 0.65 광역+약화 4초, CD 10초 | dt_normal_low |
+| mon_horned_mushroom | 뿔버섯 | 하급 | 숲 | 일반 | 160 | 21 | 물리 / 1.25초 | 4% | 4% | 6% | 모두 중립 | 가시 화살 1.00; 조준 사격 1.15 명중+15%p, CD 6초 | dt_normal_low |
+| mon_stump | 스텀프 | 하급 | 숲 | 엘리트 | 680 | 31 | 물리 / 1.15초 | 12% | 10% | 12% | 독 반감, 화염 약점 | 암습 1.45+취약10% 4초, CD8; 가시 난무 0.75 광역, CD10 | dt_elite_low |
+| boss_mix_golem | 믹스골렘 | 하급 | 숲 | 보스 | 3200 | 34 | 물리 / 1.70초 | 18% | 22% | 2% | 모두 중립 | 골렘 강타 1.20 광역 CD7; 대지 구속 0.80+기절1초 후열 CD10; 돌가죽 물/마감+15%p 5초 CD14 | dt_boss_low |
+| mon_red_drake | 레드드레이크 | 중급 | 화산 | 일반 | 300 | 31 | 마법 / 1.10초 | 8% | 12% | 8% | 화염 반감, 냉기 약점 | 불씨탄 1.00 화염50%; 점화 0.80+취약8% 4초 CD8 | dt_normal_mid |
+| mon_dark_drake | 다크드레이크 | 중급 | 화산 | 일반 | 420 | 38 | 물리 / 1.25초 | 16% | 8% | 5% | 화염 반감, 냉기 약점 | 물기 1.00; 돌진 1.35 전열 CD7 | dt_normal_mid |
+| mon_red_centaur | 붉은켄타우로스 | 중급 | 화산 | 일반 | 290 | 42 | 마법 / 1.45초 | 6% | 18% | 3% | 화염 반감, 냉기 약점 | 용암탄 1.15 화염50%; 열파 0.60 광역+약화4초 CD10 | dt_normal_mid |
+| mon_manon | 마뇽 | 중급 | 화산 | 엘리트 | 1500 | 55 | 물리 / 1.60초 | 26% | 14% | 0% | 화염 무효, 냉기 약점 | 용암 주먹 1.15 화염50%; 지면 강타 1.20 광역 CD8; 과열 자신 피해+15% 5초 CD12 | dt_elite_mid |
+| boss_crimson_balrog | 크림슨발록 | 중급 | 화산 | 보스 | 7600 | 60 | 물리 / 1.45초 | 22% | 24% | 5% | 화염 반감, 냉기 약점 | 화염 숨결 1.25 광역 화염50% CD8; 꼬리치기 1.05+기절0.8초 CD7; 분화 0.80 광역 3회 CD14 | dt_boss_mid |
+| mon_stige | 스티지 | 중급 | 고대 유적 | 일반 | 340 | 34 | 물리 / 1.20초 | 18% | 10% | 4% | 전기 반감, 독 약점 | 룬검 1.00; 방어 룬 물리감소+10%p 5초 CD10 | dt_normal_mid |
+| mon_dark_stone_golem | 다크스톤골렘 | 중급 | 고대 유적 | 일반 | 260 | 40 | 마법 / 1.35초 | 5% | 20% | 12% | 전기 반감, 독 약점 | 전광 1.00 전기50%; 마나 교란 0.70+마나봉인2초 CD9 | dt_normal_mid |
+| mon_evil_eye | 이블아이 | 중급 | 고대 유적 | 일반 | 480 | 41 | 물리 / 1.50초 | 24% | 12% | 0% | 냉기 반감, 전기 약점 | 석권 1.00; 파쇄 1.35 전열 CD8 | dt_normal_mid |
+| mon_jr_wraith | 주니어레이스 | 중급 | 고대 유적 | 엘리트 | 1650 | 58 | 마법 / 1.35초 | 22% | 22% | 5% | 전기 반감, 독 약점 | 봉인광 1.10; 마나봉인 0.80+2.5초 CD9; 룬 폭발 1.00 광역 CD12 | dt_elite_mid |
+| boss_skelegon | 스켈레곤 | 중급 | 고대 유적 | 보스 | 8200 | 63 | 물리 / 1.70초 | 28% | 25% | 1% | 전기 반감, 독 약점 | 거신권 1.10; 기록 삭제 0.90 광역+약화5초 CD9; 봉인 장벽 마감+20%p 5초 CD14 | dt_boss_mid |
+| mon_dark_pepe | 다크페페 | 상급 | 빙하 | 일반 | 680 | 58 | 물리 / 1.10초 | 16% | 14% | 12% | 냉기 반감, 화염 약점 | 빙아 1.00 냉기30%; 급습 1.25+둔화3초 CD7 | dt_normal_high |
+| mon_yeti_pepe | 예티와페페 | 상급 | 빙하 | 일반 | 520 | 64 | 물리 / 0.95초 | 8% | 18% | 22% | 냉기 반감, 화염 약점 | 빙정탄 0.90 냉기50%; 급강하 1.20 명중+10%p CD6 | dt_normal_high |
+| mon_hector | 헥터 | 상급 | 빙하 | 일반 | 620 | 70 | 마법 / 1.45초 | 10% | 28% | 4% | 냉기 반감, 화염 약점 | 서리창 1.10 냉기50%; 동결 예고 0.75 광역+둔화5초 CD9 | dt_normal_high |
+| mon_dark_yeti | 다크예티 | 상급 | 빙하 | 엘리트 | 3300 | 86 | 물리 / 1.65초 | 30% | 18% | 2% | 냉기 반감, 화염 약점 | 몽둥이 1.10; 빙벽 강타 1.30 광역 냉기50% CD9; 포효 약화5초 CD12 | dt_elite_high |
+| boss_zakum | 자쿰 | 상급 | 빙하 | 보스 | 15800 | 96 | 마법 / 1.50초 | 28% | 30% | 8% | 냉기 반감, 화염 약점 | 빙결 숨결 1.20 광역 냉기50% CD8; 꼬리 폭풍 1.00 광역+둔화4초 CD7; 절대빙벽 피해감소+20%p 6초 CD15 | dt_boss_high |
+| mon_bonefish | 본피쉬 | 상급 | 수중 | 일반 | 760 | 60 | 물리 / 1.20초 | 26% | 16% | 5% | 독 반감, 전기 약점 | 집게 1.00; 갑각 방어 물감+12%p 5초 CD10 | dt_normal_high |
+| mon_shark | 샤크 | 상급 | 수중 | 일반 | 560 | 68 | 마법 / 1.05초 | 8% | 22% | 18% | 전기 반감, 냉기 약점 | 감전 1.00 전기50%; 전류 도약 0.75 최대3명 CD8 | dt_normal_high |
+| mon_blood_harp | 블러드하프 | 상급 | 수중 | 일반 | 650 | 75 | 마법 / 1.45초 | 12% | 30% | 5% | 독 반감, 전기 약점 | 심해탄 1.10 독50%; 침묵 파동 0.70 광역+마나봉인2초 CD10 | dt_normal_high |
+| mon_krilla | 크릴라 | 상급 | 수중 | 엘리트 | 3500 | 90 | 물리 / 1.45초 | 32% | 25% | 4% | 독 반감, 전기 약점 | 산호검 1.05; 방패돌진 1.25+기절0.8초 CD8; 보호 자세 피해감소+15%p 5초 CD12 | dt_elite_high |
+| boss_leviathan | 레비아탄 | 상급 | 수중 | 보스 | 16800 | 100 | 물리 / 1.55초 | 30% | 32% | 6% | 독 반감, 전기 약점 | 해일 1.15 광역 냉기50% CD8; 심해 압박 0.85 광역+약화5초 CD9; 포식 1.45 최저HP 대상 CD12 | dt_boss_high |
+| mon_fire_pyrope | 파이어파이로프 | 최상급 | 화산 | 일반 | 1100 | 90 | 마법 / 1.20초 | 18% | 35% | 18% | 화염 무효, 냉기 약점 | 화염깃 1.00 화염50%; 재점화 HP20% 1회 회복 | dt_normal_top |
+| mon_thanatos | 타나토스 | 최상급 | 고대 유적 | 일반 | 1400 | 98 | 물리 / 1.35초 | 36% | 26% | 6% | 전기 반감, 독 약점 | 처형검 1.10; 봉인참 1.00+마나봉인2.5초 CD8 | dt_normal_top |
+| mon_blue_centaur | 푸른켄타우로스 | 최상급 | 빙하 | 일반 | 980 | 108 | 마법 / 1.40초 | 12% | 38% | 24% | 냉기 무효, 화염 약점 | 영도탄 1.05 냉기50%; 빙결 파동 0.80 광역+둔화5초 CD9 | dt_normal_top |
+| mon_cyti | 사이티 | 최상급 | 수중 | 일반 | 1500 | 102 | 물리 / 1.15초 | 34% | 28% | 14% | 독 무효, 전기 약점 | 심연도 1.00 독50%; 배후참 1.35 후열 CD7 | dt_normal_top |
+| boss_papulatus | 파풀라투스 | 최상급 | 고대 유적 | 보스 | 30000 | 150 | 마법 / 1.45초 | 40% | 40% | 10% | 독 반감, 전기 약점 | 차원파 1.15 광역 CD7; 중력 우물 0.80 광역+둔화5초 CD9; 공허 봉인 0.90+마나봉인3초 CD11; 붕괴 1.40 광역 HP30% 이하 CD12 | dt_boss_top |
+| boss_horntail | 혼테일 | 최상급 | 심해(어비스) | 보스 | 32000 | 160 | 마법 / 1.45초 | 40% | 40% | 10% | 독 반감, 전기 약점 | 용의 포효 1.25 광역 CD7; 메테오 1.40 광역 CD10; 생명 흡수 0.90 CD12; 드래곤 노바 1.50 광역 CD15 | dt_boss_top |
 
 
 ### 1.3 보스 세부 티어 보정
@@ -180,15 +182,15 @@
 
 | 풀 ID | encounter ID | 가중치 | 구성 |
 |-------|--------------|-------:|------|
-| `pool_forest_low_normal_a` | `enc_root_swarm` | 40 | `mon_root_mite` 3~4 |
-| `pool_forest_low_normal_a` | `enc_moss_pack` | 35 | `mon_moss_wolf` 2~3 |
-| `pool_forest_low_normal_a` | `enc_thorn_patrol` | 25 | `mon_thorn_archer` 1~2 + `mon_root_mite` 1~2 |
-| `pool_forest_low_normal_b` | `enc_spore_pack` | 35 | `mon_spore_shaman` 1 + `mon_root_mite` 2~3 |
-| `pool_forest_low_normal_b` | `enc_wolf_archer` | 35 | `mon_moss_wolf` 1~2 + `mon_thorn_archer` 1 |
-| `pool_forest_low_normal_b` | `enc_dense_swarm` | 30 | `mon_root_mite` 4 |
-| `pool_forest_low_inner` | `enc_briar_elite` | 25 | `mon_briar_stalker` 1 |
-| `pool_forest_low_inner` | `enc_alpha_pack` | 40 | `mon_moss_wolf` 3 + `mon_thorn_archer` 1 |
-| `pool_forest_low_inner` | `enc_spore_coven` | 35 | `mon_spore_shaman` 2 + `mon_root_mite` 1~2 |
+| `pool_forest_low_normal_a` | `enc_slime_swarm` | 40 | `mon_slime` 3~4 |
+| `pool_forest_low_normal_a` | `enc_orange_pack` | 35 | `mon_orange_mushroom` 2~3 |
+| `pool_forest_low_normal_a` | `enc_horned_patrol` | 25 | `mon_horned_mushroom` 1~2 + `mon_slime` 1~2 |
+| `pool_forest_low_normal_b` | `enc_green_pack` | 35 | `mon_green_mushroom` 1 + `mon_slime` 2~3 |
+| `pool_forest_low_normal_b` | `enc_orange_horned` | 35 | `mon_orange_mushroom` 1~2 + `mon_horned_mushroom` 1 |
+| `pool_forest_low_normal_b` | `enc_slime_dense` | 30 | `mon_slime` 4 |
+| `pool_forest_low_inner` | `enc_stump_elite` | 25 | `mon_stump` 1 |
+| `pool_forest_low_inner` | `enc_orange_alpha` | 40 | `mon_orange_mushroom` 3 + `mon_horned_mushroom` 1 |
+| `pool_forest_low_inner` | `enc_green_coven` | 35 | `mon_green_mushroom` 2 + `mon_slime` 1~2 |
 
 일반 이벤트 원본은 `master/events.json`이며 생성기가 일반 이벤트 19종에 던전별 A/B 40종을 합쳐 이벤트 59종·선택지 63개·던전 이벤트 풀 참조 260개를 만듭니다. 몬스터 확장, 던전별 후보, 히든 보스 후보, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
 

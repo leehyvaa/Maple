@@ -111,12 +111,20 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
 
 ### 몬스터
 
-`MonsterVisualData.csv`에서 `monsterId` 행의 `standRuid`, `moveRuid`, `hitRuid`, `dieRuid`를 교체합니다.
+`MonsterVisualData.csv`에서 `monsterId` 행의 에셋을 관리합니다. 각 몬스터는 **modelId(리소스 팩 ID)** 중심으로 관리하며, 스프라이트·애니메이션·사운드가 하나의 팩에서 파생됩니다.
 
-- 네 값 모두 순수 animationclip RUID입니다.
-- `rendererContract`는 `ANIMATIONCLIP_DIRECT`입니다.
-- `authoredFacing`은 원본 리소스가 바라보는 방향인 `LEFT` 또는 `RIGHT`입니다.
-- `localeKey`는 같은 `monsterId`의 `MonsterFullData.csv` 값과 같아야 합니다.
+| 컬럼 | 설명 |
+|---|---|
+| `modelId` | 공식 MapleStory 리소스 팩 ID (예: `mob/0210100.img`). 해당 몬스터의 모든 에셋이 이 팩에 포함됩니다. **필수** |
+| `standRuid`, `moveRuid`, `hitRuid`, `dieRuid` | 애니메이션 클립 RUID. modelId 팩에서 추출한 값입니다. |
+| `attackSfxRuid` | 공격 사운드 RUID (`_audio/Attack1`). 팩에 없으면 비워둡니다. |
+| `damageSfxRuid` | 피격 사운드 RUID (`_audio/Damage`). 팩에 없으면 비워둡니다. |
+| `dieSfxRuid` | 사망 사운드 RUID (`_audio/Die`). 팩에 없으면 비워둡니다. |
+| `authoredFacing` | 원본 리소스가 바라보는 방향: `LEFT` 또는 `RIGHT` |
+| `rendererContract` | `ANIMATIONCLIP_DIRECT` 고정 |
+| `localeKey` | 같은 `monsterId`의 `MonsterFullData.csv` 값과 같아야 합니다 |
+
+**에셋 교체 절차**: 새 몬스터로 교체할 때 `modelId`를 먼저 정하고, 해당 팩의 `getResource` 결과에서 각 상태별 RUID와 사운드 RUID를 추출해 채웁니다.
 
 몬스터 수치, 속성, AI 효과는 `MonsterFullData.csv`가 소유합니다. 비주얼을 바꾸면서 이 수치를 복사하거나 새로 만들지 않습니다.
 
@@ -269,7 +277,7 @@ node tools/msw/audit_release.cjs
 
 - `DE-ASSET CATALOG_INVALID`: RUID 형식, renderer 계약, 중복 키, 누락된 비주얼 행 확인
 - `SKILL_*_MISSING`/`SKILL_*_DRIFT`: 세 스킬 파일의 `skillId`, 표시명, 별칭 확인
-- `MONSTER_VISUAL_*`: 몬스터 1:1 매핑, 네 animationclip RUID, `localeKey` 확인
+- `MONSTER_VISUAL_*`: 몬스터 1:1 매핑, 네 animationclip RUID, `modelId`, 사운드 RUID, `localeKey` 확인
 - `EQUIPMENT_VISUAL_*`: `templateId`, `avatarSlot`, `thumbnail://` 아이콘 확인
 - `DUNGEON_GRAPH_*`: 그래프 멤버십, 시작점 수, 보스 도달성, `nodeCount` 확인
 - `DATASET_MANIFEST_CARDINALITY_INVALID`: manifest의 `cardinalityMode`가 누락됐거나 `MINIMUM`/`EXACT`가 아님
@@ -296,7 +304,7 @@ node tools/msw/audit_release.cjs
 | 랜덤 생성 외형 후보 | `AvatarPartPoolData.csv` |
 | 랜덤 생성 부위 정책 | `AvatarPartCategoryData.csv` |
 | 몬스터 수치·행동 효과 | `MonsterFullData.csv` |
-| 몬스터 네 동작 애니메이션 | `MonsterVisualData.csv` |
+| 몬스터 modelId·애니메이션·사운드 | `MonsterVisualData.csv` |
 | 던전 목록·테마·권장 전투력 | `DungeonCatalogData.csv` |
 | 노드 위치·종류 | `DungeonNodeData.csv` |
 | 노드 연결 | `DungeonEdgeData.csv` |

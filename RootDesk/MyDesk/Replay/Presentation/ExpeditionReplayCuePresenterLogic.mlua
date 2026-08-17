@@ -496,9 +496,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			if self:IsReplayGenerationCurrent(context, replayGeneration) then
 				context.damageText.Text = ""
 			end
-		end,
-			self:Rule("DAMAGE_TEXT_SECONDS"))
-		self:ApplyHitReaction(context, cue.targetId or "", cue.sourceId or "")
+		end, self:Rule("DAMAGE_TEXT_SECONDS"))
+		local playDamageSfx = (cue.suppressAudio ~= true) and ((cue.remainingHp or 0) > 0)
+		self:ApplyHitReaction(context, cue.targetId or "", cue.sourceId or "", playDamageSfx)
 		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION HIT_PRESENTED source=" .. tostring(cue.sourceId)
 				.. " target=" .. tostring(cue.targetId)
@@ -572,7 +572,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyHitReaction(table context, string targetId, string sourceId)
+	method void ApplyHitReaction(table context, string targetId, string sourceId, boolean playDamageSfx)
 		-- Plays a local reaction while preserving attack and death state.
 		local replayGeneration = context.replayGeneration or 0
 		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, targetId)
@@ -593,6 +593,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				true, self:Rule("HIT_PLAY_RATE"))
 		elseif _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(targetId) then
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, targetId, "hit")
+			local monsterId = _ExpeditionReplayCueSupportLogic:ResolveMonsterContentId(context, targetId)
+			if playDamageSfx ~= false then
+				_ExpeditionReplayCueSupportLogic:PlayMonsterSfx(monsterId, "damage")
+			end
 		else
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarBodyState(target, MapleAvatarBodyActionState.Hit,
 				true, self:Rule("HIT_PLAY_RATE"))
@@ -646,6 +650,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				target.SpriteGUIRendererComponent.PlayRate = self:Rule("DEATH_PLAY_RATE")
 			end
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.unitId, "die")
+			local deathMonsterId = _ExpeditionReplayCueSupportLogic:ResolveMonsterContentId(context, cue.unitId)
+			if cue.suppressAudio ~= true then
+				_ExpeditionReplayCueSupportLogic:PlayMonsterSfx(deathMonsterId, "die")
+			end
 		elseif isvalid(target) then
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarBodyState(target, MapleAvatarBodyActionState.Dead,
 				true, self:Rule("DEATH_PLAY_RATE"))

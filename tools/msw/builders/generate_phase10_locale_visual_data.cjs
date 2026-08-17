@@ -33,7 +33,7 @@ const HEADERS = Object.freeze({
   ContentLocaleKeys: ["localeKey"],
   LocaleData: ["Key", "Source", "Note", "ko", "en"],
   SkillVisualData: ["skillId", "legacyAlias", "stateKey", "bodyActionStateName", "coreActionCandidate", "effectRuid", "projectileRuid", "rendererContract"],
-  MonsterVisualData: ["monsterId", "standRuid", "moveRuid", "hitRuid", "dieRuid", "authoredFacing", "rendererContract", "localeKey"],
+  MonsterVisualData: ["monsterId", "standRuid", "moveRuid", "hitRuid", "dieRuid", "authoredFacing", "rendererContract", "localeKey", "modelId", "attackSfxRuid", "damageSfxRuid", "dieSfxRuid"],
   AvatarVisualData: ["templateId", "bodyRuid", "hairRuid", "faceRuid", "coatRuid", "pantsRuid", "longcoatRuid", "shoesRuid"],
   EquipmentVisualData: ["templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract"],
   StarterRosterData: ["sortOrder", "characterId", "templateId", "scoutTemplateId", "uniqueSkillId", "roleTag", "attackType", "scoutPolicyTagsCsv", "squadId", "isActive"],
@@ -230,6 +230,13 @@ function buildCanonicalPhase10Plan() {
     invariant(row.rendererContract === "ANIMATIONCLIP_DIRECT",
       `MonsterVisualData ${monster.monsterId}: rendererContract must be ANIMATIONCLIP_DIRECT`);
     invariant(row.localeKey === monster.localeKey, `MonsterVisualData ${monster.monsterId}: localeKey drift`);
+    invariant(/^mob\/\d+\.img$/.test(row.modelId),
+      `MonsterVisualData ${monster.monsterId}: invalid modelId ${row.modelId}`);
+    for (const column of ["attackSfxRuid", "damageSfxRuid", "dieSfxRuid"]) {
+      if (row[column] !== "") {
+        assertPlainRuid(row[column], `MonsterVisualData ${monster.monsterId}.${column}`);
+      }
+    }
     return row;
   });
   assertExactCoverage(monsterRows, "monsterId", tables.MonsterVisualData.rows, "monsterId", "MonsterVisualData");
