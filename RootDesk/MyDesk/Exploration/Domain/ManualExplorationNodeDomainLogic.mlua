@@ -195,15 +195,15 @@ script ManualExplorationNodeDomainLogic extends Logic
 				run, party, node, nodeId, kind, state, status)
 			if exhausted ~= nil then return exhausted end
 		end
-		if kind == "EVENT" then
-			if state.consumed == true then
+		if kind == "EVENT" or kind == "REST" then
+			if kind == "EVENT" and state.consumed == true then
 				status.statusCode = "NODE_CONSUMED"
 				status.available = false
 				status.permanentlyUnavailable = true
 				return status
 			end
-			local cooldown = party ~= nil and party.eventNodeCooldowns ~= nil
-				and party.eventNodeCooldowns[nodeId] or nil
+			local cooldownMap = kind == "EVENT" and (party ~= nil and party.eventNodeCooldowns) or (party ~= nil and party.restNodeCooldowns)
+			local cooldown = cooldownMap ~= nil and cooldownMap[nodeId] or nil
 			if cooldown ~= nil then
 				status.readyTick = cooldown.readyTick or cooldown.readyActionCount
 					or cooldown.readyMoveCount or cooldown.readyTurn or 0
@@ -337,6 +337,19 @@ script ManualExplorationNodeDomainLogic extends Logic
 		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
 			.. " kind=EVENT scope=PARTY tick=" .. tostring(nowTick)
 			.. " readyTick=" .. tostring(party.eventNodeCooldowns[nodeId].readyTick))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportStartRestCooldown(table run, table party, string nodeId)
+		-- Starts a per-party REST cooldown; other parties are unaffected.
+		party.restNodeCooldowns = party.restNodeCooldowns or { schemaVersion = 1 }
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local durationTicks = self:GetNodeFunctionCooldownTicks("REST")
+		party.restNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
+			lastUsedTurn = run.turn }
+		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " kind=REST scope=PARTY tick=" .. tostring(nowTick)
+			.. " readyTick=" .. tostring(party.restNodeCooldowns[nodeId].readyTick))
 	end
 
 	@ExecSpace("ServerOnly")

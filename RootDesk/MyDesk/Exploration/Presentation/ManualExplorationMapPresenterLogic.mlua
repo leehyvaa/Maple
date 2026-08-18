@@ -430,44 +430,73 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyContextActions(table dto, ButtonComponent firstButtonIn, ButtonComponent secondButtonIn)
+	method void ApplyContextActions(table dto, ButtonComponent firstButtonIn, ButtonComponent secondButtonIn,
+			ButtonComponent escapeButtonIn, TextGUIRendererComponent firstCooldownTextIn, TextGUIRendererComponent secondCooldownTextIn)
 		local firstButton = firstButtonIn
 		local secondButton = secondButtonIn
+		local escapeButton = escapeButtonIn
+		local firstCooldownText = firstCooldownTextIn
+		local secondCooldownText = secondCooldownTextIn
 		-- Updates client presentation state for apply context actions.
 		if dto == nil then
 			return
 		end
-		firstButton.Entity.TextGUIRendererComponent.Text = dto.first
-		secondButton.Entity.TextGUIRendererComponent.Text = dto.second
-		if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true end
-		if dto.secondEnabled ~= nil then secondButton.Enable = dto.secondEnabled == true end
+		if isvalid(firstButton) and isvalid(firstButton.Entity) then
+			firstButton.Entity.TextGUIRendererComponent.Text = dto.first
+			if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true end
+		end
 		if isvalid(secondButton) and isvalid(secondButton.Entity) then
+			secondButton.Entity.TextGUIRendererComponent.Text = dto.second
+			if dto.secondEnabled ~= nil then secondButton.Enable = dto.secondEnabled == true end
 			local sprite = secondButton.Entity.SpriteGUIRendererComponent
 			local textRenderer = secondButton.Entity.TextGUIRendererComponent
-			local style = dto.secondStyle or "DEFAULT"
+			if isvalid(sprite) then
+				sprite.Color = Color(1.0, 1.0, 1.0, 1.0)
+			end
+			if isvalid(textRenderer) then
+				textRenderer.FontColor = Color(1.0, 0.97, 0.91, 1.0)
+			end
+		end
+		if isvalid(firstCooldownText) and isvalid(firstCooldownText.Entity) then
+			firstCooldownText.Text = dto.firstCooldownText or ""
+		end
+		if isvalid(secondCooldownText) and isvalid(secondCooldownText.Entity) then
+			secondCooldownText.Text = dto.secondCooldownText or ""
+		end
+		if isvalid(escapeButton) and isvalid(escapeButton.Entity) then
+			escapeButton.Entity.Enable = dto.portEscapeVisible == true
+			if dto.portEscapeEnabled ~= nil then
+				escapeButton.Enable = dto.portEscapeEnabled == true and dto.portEscapeVisible == true
+			end
+			local escapeText = escapeButton.Entity.TextGUIRendererComponent
+			if isvalid(escapeText) then
+				escapeText.Text = dto.portEscapeText or ""
+			end
+			local sprite = escapeButton.Entity.SpriteGUIRendererComponent
+			local style = dto.portEscapeStyle or "DEFAULT"
 			if style == "PORT_ESCAPE" then
 				-- 파란색 계열 (포트 탈출)
 				if isvalid(sprite) then
 					sprite.Color = Color(0.20, 0.45, 0.88, 1.0)
 				end
-				if isvalid(textRenderer) then
-					textRenderer.FontColor = Color(0.92, 0.96, 1.0, 1.0)
+				if isvalid(escapeText) then
+					escapeText.FontColor = Color(0.92, 0.96, 1.0, 1.0)
 				end
 			elseif style == "EMERGENCY_ESCAPE" then
 				-- 빨간색 계열 (비상 탈출)
 				if isvalid(sprite) then
 					sprite.Color = Color(0.85, 0.20, 0.20, 1.0)
 				end
-				if isvalid(textRenderer) then
-					textRenderer.FontColor = Color(1.0, 0.92, 0.90, 1.0)
+				if isvalid(escapeText) then
+					escapeText.FontColor = Color(1.0, 0.92, 0.90, 1.0)
 				end
 			else
-				-- 기본 색상 (Default Theme)
+				-- 기본 색상
 				if isvalid(sprite) then
-					sprite.Color = Color(1.0, 1.0, 1.0, 1.0)
+					sprite.Color = Color(0.65, 0.65, 0.65, 1.0)
 				end
-				if isvalid(textRenderer) then
-					textRenderer.FontColor = Color(1.0, 0.97, 0.91, 1.0)
+				if isvalid(escapeText) then
+					escapeText.FontColor = Color(0.85, 0.85, 0.85, 1.0)
 				end
 			end
 		end

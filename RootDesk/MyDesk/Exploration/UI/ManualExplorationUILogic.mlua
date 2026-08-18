@@ -12,9 +12,13 @@ script ManualExplorationUILogic extends Logic
 	property Entity ScreenRoot = "264fe3c4-029b-4a17-af80-c9de0a454480"
 	property ButtonComponent CloseButton = "e06814e1-0619-4932-98da-dd2c3489fa39"
 	property ButtonComponent EscapeButton = "bbb274dc-8bce-4208-aa87-4d19c8ec5557"
+	property boolean EscapeContextVisible = false
+	property boolean EscapeContextEnabled = false
 	property ButtonComponent Action1Button = "96dd5557-9a5f-416d-85a5-9097c9a114d3"
+	property TextGUIRendererComponent Action1CooldownText = "bda33573-1c37-4ec0-b3e0-2cdfd8d6c345"
 	property boolean Action1ContextEnabled = true
 	property ButtonComponent Action2Button = "dbe1172e-d871-4bab-811d-513c8b58031c"
+	property TextGUIRendererComponent Action2CooldownText = "d2be82b4-b699-47a8-b441-42b2f0418fbb"
 	property boolean Action2ContextEnabled = true
 	property Entity NodeFunctionChoiceRoot = "567694fb-4db3-492d-a9eb-8ac1ad0526b1"
 	property TextGUIRendererComponent NodeFunctionChoiceTitle = "a1102364-d389-46e8-8586-5c67a5ce70a2"
@@ -227,7 +231,17 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleEscapeAction()
 		if not self.AutoReplayActive then
-			self:SendCommand("EMERGENCY_ESCAPE", "")
+			local manual = self.Manual
+			local party = _ManualExplorationMapViewPolicyLogic:GetPlayerParty(manual)
+			if manual ~= nil and party ~= nil and (manual.currentNodeType or "") == "PORT" then
+				local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
+				local opened = manual.turn >= (manual.environment.portOpenTurn or 0)
+				if used then
+					self:SendCommand("EMERGENCY_ESCAPE", "")
+				elseif opened then
+					self:SendCommand("OPEN_REST_PORTS", "")
+				end
+			end
 			return
 		end
 		log("DE-AUTO REPLAY_SKIPPED index=" .. tostring(self.AutoReplayIndex)
@@ -613,7 +627,9 @@ script ManualExplorationUILogic extends Logic
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildContextActions(self.Manual, nodeType)
 		self.Action1ContextEnabled = dto.firstEnabled ~= false
 		self.Action2ContextEnabled = dto.secondEnabled ~= false
-		_ManualExplorationMapPresenterLogic:ApplyContextActions(dto, self.Action1Button, self.Action2Button)
+		self.EscapeContextVisible = dto.portEscapeVisible == true
+		self.EscapeContextEnabled = dto.portEscapeEnabled ~= false
+		_ManualExplorationMapPresenterLogic:ApplyContextActions(dto, self.Action1Button, self.Action2Button, self.EscapeButton, self.Action1CooldownText, self.Action2CooldownText)
 	end
 	@ExecSpace("ClientOnly")
 	method void ContextAction1()
@@ -830,8 +846,8 @@ script ManualExplorationUILogic extends Logic
 				self.EscapeButton.Entity.Enable = interactionEnabled
 				self.EscapeButton.Enable = interactionEnabled
 			else
-				self.EscapeButton.Entity.Enable = false
-				self.EscapeButton.Enable = false
+				self.EscapeButton.Entity.Enable = self.EscapeContextVisible
+				self.EscapeButton.Enable = interactionEnabled and self.EscapeContextVisible and self.EscapeContextEnabled
 			end
 		end
 		if self.InventoryButton ~= nil then self.InventoryButton.Enable = enabled end

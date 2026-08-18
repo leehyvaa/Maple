@@ -92,7 +92,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			and command ~= "NODE_FUNCTION_CHOICE" and command ~= "ABANDON_RUN" then
 			return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_REQUIRED", run) }
 		end
-		if command == "USE_NODE" then
+		if command == "USE_NODE" or command == "REST" then
 			local functionStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
 				run, party, party.nodeId)
 			if functionStatus.applicable and not functionStatus.available then
@@ -193,6 +193,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
 			if not restResult.ok then return restResult end
+			_ManualExplorationNodeDomainLogic:SupportStartRestCooldown(run, party, party.nodeId)
 			stop = "USER_CHOICE"
 		elseif command == "WATCH_REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "WATCH")

@@ -747,6 +747,11 @@ script AutoExplorationDecisionLogic extends Logic
 					command = "EMERGENCY_ESCAPE"
 				elseif target.usable == true then
 					command = "OPEN_REST_PORTS"
+				else
+					local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, target.nodeId)
+					if status.applicable == true and not status.available then
+						command = "WAIT"
+					end
 				end
 				return { nodeId = "", targetNodeId = target.nodeId, command = command,
 					reason = forced.reason, score = scoreCeiling,
@@ -1013,6 +1018,11 @@ script AutoExplorationDecisionLogic extends Logic
 				command = "EMERGENCY_ESCAPE"
 			elseif target.usable == true then
 				command = "OPEN_REST_PORTS"
+			else
+				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, target.nodeId)
+				if status.applicable == true and not status.available then
+					command = "WAIT"
+				end
 			end
 			return { status = "SUCCESS", command = command, argument = "", nodeId = "",
 				reason = forced.reason }
@@ -1671,7 +1681,9 @@ script AutoExplorationDecisionLogic extends Logic
 		for nodeId, nodeType in pairs(discovered) do
 			if nodeId ~= "schemaVersion" and (nodeType == "REST" or nodeType == "PORT" or nodeType == "START") then
 				if nodeId == party.nodeId then
-					return { status = "RUNNING", command = "REST", argument = "", nodeId = "",
+					local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, nodeId)
+					local command = (status.applicable == true and not status.available) and "WAIT" or "REST"
+					return { status = "RUNNING", command = command, argument = "", nodeId = "",
 						reason = "RECOVERY_REST" }
 				end
 				local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil

@@ -109,11 +109,12 @@ avatar("ScreenRoot/Window/MapPanel/PartyMarker/Avatar",LOOK.scout,{pos:[0,-14],p
 
 text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-48],rect_size:[370,72],size:26,bold:true,color:"#55351B",bestfit:true,min_font_size:20,overflow:1});
 text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-138],rect_size:[360,58],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
-text("ScreenRoot/Window/CommandPanel/LegendText","노랑  내 소대\n하늘  다른 유저 소대\n빨강  생성 소대\n초록 간선  이동 가능 경로\n주황 간선  감지한 위험 경로\n파랑  확인한 노드",{anchor:"top-center",pos:[0,-210],rect_size:[350,158],size:24,bold:true,color:"#5B432D",alignment:3,bestfit:true,min_font_size:19,overflow:1});
-button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{pos:[-100,-155],rect_size:[186,92],image_ruid:R.ok,font_size:26});
-button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{pos:[100,-155],rect_size:[186,92],font_size:26});
-button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,22],rect_size:[220,76],font_size:26});
-button("ScreenRoot/Window/CommandPanel/EscapeButton","비상 탈출",{anchor:"bottom-center",pos:[0,22],rect_size:[220,76],image_ruid:R.ok,enable:false});
+button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{pos:[0,-85],rect_size:[386,64],image_ruid:R.ok,font_size:24,enable:false});
+button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{pos:[-100,-165],rect_size:[186,76],image_ruid:R.ok,font_size:26});
+text("ScreenRoot/Window/CommandPanel/Action1CooldownText","",{pos:[-100,-215],rect_size:[186,28],size:18,bold:true,color:"#D93829",outline:true,outline_color:"#FFFFFF",outline_width:1,alignment:4,bestfit:true,min_font_size:13,overflow:1});
+button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{pos:[100,-165],rect_size:[186,76],font_size:26});
+text("ScreenRoot/Window/CommandPanel/Action2CooldownText","",{pos:[100,-215],rect_size:[186,28],size:18,bold:true,color:"#D93829",outline:true,outline_color:"#FFFFFF",outline_width:1,alignment:4,bestfit:true,min_font_size:13,overflow:1});
+button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,32],rect_size:[386,76],font_size:26});
 
 // Local-only exploration cargo overlay. Runtime owns GridView recycling and never mutates the Run snapshot.
 b.panel("ScreenRoot/Window/InventoryRoot",{rect_size:[980,620],color:"#FFF3D6",alpha:1,raycast:true,enable:false,display_order:2200});
@@ -219,8 +220,8 @@ button("ScreenRoot/EncounterRoot/Window/AttackButton","경쟁한다",{anchor:"bo
 button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28});
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 
-// Abandon expedition button (Always visible at bottom-left)
-button("ScreenRoot/Window/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[140,50],rect_size:[180,64],font_size:24,display_order:1000});
+// Abandon expedition button (Always visible at bottom-left, aligned to MapPanel left edge)
+button("ScreenRoot/Window/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[105,45],rect_size:[180,64],font_size:24,display_order:1000});
 
 // Abandon expedition confirmation popup
 b.empty("ScreenRoot/AbandonConfirmRoot",{anchor:"stretch",enable:false,display_order:4000});
@@ -260,7 +261,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
-  EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
+  EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action1CooldownText:"ScreenRoot/Window/CommandPanel/Action1CooldownText",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",Action2CooldownText:"ScreenRoot/Window/CommandPanel/Action2CooldownText",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
   AbandonButton:"ScreenRoot/Window/AbandonButton",
   AbandonConfirmRoot:"ScreenRoot/AbandonConfirmRoot",AbandonConfirmTitle:"ScreenRoot/AbandonConfirmRoot/Window/Title",AbandonConfirmBody:"ScreenRoot/AbandonConfirmRoot/Window/Body",
   AbandonConfirmYesButton:"ScreenRoot/AbandonConfirmRoot/Window/YesButton",AbandonConfirmNoButton:"ScreenRoot/AbandonConfirmRoot/Window/NoButton",

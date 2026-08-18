@@ -562,7 +562,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildNodeFunctionActionLabel(table functionStatus)
-		-- Returns node-specific action label (사냥하기 for MONSTER, 채광하기 for FARMING, etc.)
+		-- Returns node-specific action label (사냥하기 for MONSTER, 채광하기 for FARMING, 정비하기 for REST, etc.)
 		if functionStatus == nil then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.088")
 		end
@@ -570,6 +570,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			return _PresentationCopyCatalogLogic:Text("ui.manual.action_monster")
 		elseif functionStatus.kind == "FARMING" then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.action_farming")
+		elseif functionStatus.kind == "REST" then
+			return _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
 		end
 		return _PresentationCopyCatalogLogic:Text("ui.manual.088")
 	end
@@ -579,42 +581,28 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		-- Builds context actions from validated input without changing authority.
 		local party = self:GetPlayerParty(manual)
 		local first = _PresentationCopyCatalogLogic:Text("ui.manual.083")
-		local second = _PresentationCopyCatalogLogic:Text("ui.manual.084")
+		local second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
 		local firstEnabled = true
 		local secondEnabled = true
-		local firstCooldownRemainingTicks = 0
+		local firstCooldownText = ""
+		local secondCooldownText = ""
+		local portEscapeVisible = false
+		local portEscapeText = ""
+		local portEscapeEnabled = false
+		local portEscapeStyle = "DEFAULT"
+
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_blocked")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_discard_confirm")
 		elseif party ~= nil and party.bossEngaged == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.086")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.087")
-		elseif party ~= nil and (party.deferredNodeFunction == true or self:IsManualNodeFunctionKind(party.currentNodeFunction)) then
-			-- A MONSTER/FARMING node exposes the node-specific action (사냥하기 / 채광하기)
-			first = self:BuildNodeFunctionActionLabel(party.currentNodeFunction)
+		elseif nodeType == "PORT" or nodeType == "REST" then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
-		end
-		local secondStyle = "DEFAULT"
-		if nodeType == "PORT" then
-			first = _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
-			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
-			local opened = manual.turn >= (manual.environment.portOpenTurn or 0)
-			if used then
-				second = _PresentationCopyCatalogLogic:Text("ui.manual.091")
-				secondStyle = "EMERGENCY_ESCAPE"
-			elseif opened then
-				second = _PresentationCopyCatalogLogic:Text("ui.manual.092")
-				secondStyle = "PORT_ESCAPE"
-			else
-				second = _PresentationCopyCatalogLogic:Text("ui.manual.093")
-				secondStyle = "DEFAULT"
-			end
-		elseif nodeType == "REST" then
-			first = _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.090")
 		elseif nodeType == "EVENT" and not self:IsCurrentNodeConsumed(manual) then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.095")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
 		elseif nodeType == "TREASURE" then
 			first = self:BuildTreasureChestActionLabel(party)
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
@@ -623,39 +611,56 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				and _PresentationCopyCatalogLogic:Text("ui.manual.096")
 				or _PresentationCopyCatalogLogic:Text("ui.manual.097")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.098")
+		elseif party ~= nil and (party.deferredNodeFunction == true or self:IsManualNodeFunctionKind(party.currentNodeFunction)) then
+			first = self:BuildNodeFunctionActionLabel(party.currentNodeFunction)
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
 		end
-		-- Reflect the server-computed node-function cooldown on the action button.
+
+		-- Port escape button configuration (Only visible on PORT nodes, placed above Action buttons)
+		if nodeType == "PORT" and manual ~= nil and party ~= nil then
+			portEscapeVisible = true
+			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
+			local opened = manual.turn >= (manual.environment.portOpenTurn or 0)
+			if used then
+				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.091")
+				portEscapeStyle = "EMERGENCY_ESCAPE"
+				portEscapeEnabled = true
+			elseif opened then
+				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.092")
+				portEscapeStyle = "PORT_ESCAPE"
+				portEscapeEnabled = true
+			else
+				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.093")
+				portEscapeStyle = "DEFAULT"
+				portEscapeEnabled = false
+			end
+		end
+
+		-- Reflect server-computed node-function cooldown below the action button (clean label on button)
 		if party ~= nil and manual ~= nil then
 			local functionStatus = party.currentNodeFunction
 			if functionStatus ~= nil and functionStatus.applicable == true and functionStatus.available ~= true then
 				firstEnabled = false
 				local kind = functionStatus.kind or ""
 				if functionStatus.busy == true then
-					if kind == "MONSTER" then
-						first = _PresentationCopyCatalogLogic:Text("ui.manual.action_monster_busy")
-					elseif kind == "FARMING" then
-						first = _PresentationCopyCatalogLogic:Text("ui.manual.action_farming_busy")
-					else
-						first = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_busy")
-					end
+					firstCooldownText = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_busy")
 				elseif functionStatus.permanentlyUnavailable == true then
-					first = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_unavailable")
+					firstCooldownText = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_unavailable")
 				else
-					firstCooldownRemainingTicks = functionStatus.remainingTicks or 0
-					local prefixKey = "ui.manual.node_function_cooldown_prefix"
-					if kind == "MONSTER" then
-						prefixKey = "ui.manual.action_monster_cooldown_prefix"
-					elseif kind == "FARMING" then
-						prefixKey = "ui.manual.action_farming_cooldown_prefix"
-					end
-					first = _PresentationCopyCatalogLogic:Text(prefixKey)
-						.. tostring(firstCooldownRemainingTicks)
-						.. _PresentationCopyCatalogLogic:Text("ui.manual.node_function_cooldown_suffix")
+					local remaining = functionStatus.remainingTicks or 0
+					firstCooldownText = _PresentationCopyCatalogLogic:Text("ui.manual.cooldown_remaining_prefix")
+						.. tostring(remaining)
 				end
 			end
 		end
-		return { first = first, second = second, firstEnabled = firstEnabled, secondEnabled = secondEnabled,
-			firstCooldownRemainingTicks = firstCooldownRemainingTicks, secondStyle = secondStyle }
+
+		return {
+			first = first, second = second,
+			firstEnabled = firstEnabled, secondEnabled = secondEnabled,
+			firstCooldownText = firstCooldownText, secondCooldownText = secondCooldownText,
+			portEscapeVisible = portEscapeVisible, portEscapeText = portEscapeText,
+			portEscapeEnabled = portEscapeEnabled, portEscapeStyle = portEscapeStyle
+		}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -682,8 +687,6 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				return { command = "USE_NODE", argument = "" }
 			end
 			if party ~= nil and self:IsManualNodeFunctionKind(party.currentNodeFunction) then
-				-- MONSTER/FARMING node: the right-side button re-triggers the node function even
-				-- after the popup was skipped (no re-confirmation).
 				return { command = "USE_NODE", argument = "" }
 			end
 			if nodeType == "REST" or nodeType == "PORT" then
@@ -709,28 +712,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if party ~= nil and party.deferredNodeFunction == true then
 			return { command = "SKIP_NODE", argument = "" }
 		end
-		if nodeType == "REST" then
-			return { command = "REMOVE_TRACE", argument = "" }
-		end
-		if nodeType == "PORT" then
-			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
-			local opened = manual.turn >= (manual.environment.portOpenTurn or 0)
-			if used then
-				return { command = "EMERGENCY_ESCAPE", argument = "" }
-			end
-			if opened then
-				return { command = "OPEN_REST_PORTS", argument = "" }
-			end
-			return { command = "WAIT", argument = "" }
+		if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
+			return { command = "ROUT", argument = "" }
 		end
 		if nodeType == "EVENT" and self:IsCurrentEventPending(manual) then
 			return { command = "EVENT_CHOICE", argument = "PASS" }
-		end
-		if nodeType == "EVENT" then
-			return { command = "WAIT", argument = "" }
-		end
-		if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
-			return { command = "ROUT", argument = "" }
 		end
 		return { command = "WAIT", argument = "" }
 	end
