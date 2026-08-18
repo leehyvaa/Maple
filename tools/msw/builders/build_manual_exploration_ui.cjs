@@ -107,13 +107,13 @@ buildRivalPrefab("ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab");
 b.sprite("ScreenRoot/Window/MapPanel/PartyMarker",{pos:[0,310],rect_size:[100,82],image_ruid:R.ok,color:"#FFE46B",raycast:false,display_order:1000});
 avatar("ScreenRoot/Window/MapPanel/PartyMarker/Avatar",LOOK.scout,{pos:[0,-14],pivot:[0.5,0],rect_size:[72,98],display_order:1001});
 
-text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-48],rect_size:[370,72],size:26,bold:true,color:"#55351B",bestfit:true,min_font_size:20,overflow:1});
-text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-138],rect_size:[360,58],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
-button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{pos:[0,-85],rect_size:[386,64],image_ruid:R.ok,font_size:24,enable:false});
-button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{pos:[-100,-165],rect_size:[186,76],image_ruid:R.ok,font_size:26});
-text("ScreenRoot/Window/CommandPanel/Action1CooldownText","",{pos:[-100,-215],rect_size:[186,28],size:18,bold:true,color:"#D93829",outline:true,outline_color:"#FFFFFF",outline_width:1,alignment:4,bestfit:true,min_font_size:13,overflow:1});
-button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{pos:[100,-165],rect_size:[186,76],font_size:26});
-text("ScreenRoot/Window/CommandPanel/Action2CooldownText","",{pos:[100,-215],rect_size:[186,28],size:18,bold:true,color:"#D93829",outline:true,outline_color:"#FFFFFF",outline_width:1,alignment:4,bestfit:true,min_font_size:13,overflow:1});
+text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-45],rect_size:[370,64],size:26,bold:true,color:"#55351B",bestfit:true,min_font_size:20,overflow:1});
+text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-120],rect_size:[360,54],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
+button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{anchor:"bottom-center",pos:[0,255],rect_size:[386,68],image_ruid:R.ok,font_size:26,enable:false});
+button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{anchor:"bottom-center",pos:[-100,160],rect_size:[186,76],image_ruid:R.ok,font_size:26});
+text("ScreenRoot/Window/CommandPanel/Action1CooldownText","",{anchor:"bottom-center",pos:[-100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
+button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{anchor:"bottom-center",pos:[100,160],rect_size:[186,76],font_size:26});
+text("ScreenRoot/Window/CommandPanel/Action2CooldownText","",{anchor:"bottom-center",pos:[100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
 button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,32],rect_size:[386,76],font_size:26});
 
 // Local-only exploration cargo overlay. Runtime owns GridView recycling and never mutates the Run snapshot.
@@ -220,8 +220,9 @@ button("ScreenRoot/EncounterRoot/Window/AttackButton","경쟁한다",{anchor:"bo
 button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28});
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 
-// Abandon expedition button (Always visible at bottom-left, aligned to MapPanel left edge)
-button("ScreenRoot/Window/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[105,45],rect_size:[180,64],font_size:24,display_order:1000});
+// Abandon expedition button (Pinned to the bottom-left inside MapPanel)
+if (b.find("ScreenRoot/Window/AbandonButton")) b.remove("ScreenRoot/Window/AbandonButton");
+button("ScreenRoot/Window/MapPanel/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[16,16],rect_size:[170,60],font_size:24,display_order:1500});
 
 // Abandon expedition confirmation popup
 b.empty("ScreenRoot/AbandonConfirmRoot",{anchor:"stretch",enable:false,display_order:4000});
@@ -262,7 +263,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action1CooldownText:"ScreenRoot/Window/CommandPanel/Action1CooldownText",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",Action2CooldownText:"ScreenRoot/Window/CommandPanel/Action2CooldownText",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
-  AbandonButton:"ScreenRoot/Window/AbandonButton",
+  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",
   AbandonConfirmRoot:"ScreenRoot/AbandonConfirmRoot",AbandonConfirmTitle:"ScreenRoot/AbandonConfirmRoot/Window/Title",AbandonConfirmBody:"ScreenRoot/AbandonConfirmRoot/Window/Body",
   AbandonConfirmYesButton:"ScreenRoot/AbandonConfirmRoot/Window/YesButton",AbandonConfirmNoButton:"ScreenRoot/AbandonConfirmRoot/Window/NoButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",
