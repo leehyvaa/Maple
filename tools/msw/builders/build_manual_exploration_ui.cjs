@@ -216,7 +216,7 @@ b.panel("ScreenRoot/EncounterRoot/Dim",{anchor:"stretch",color:"#100B08",alpha:0
 b.panel("ScreenRoot/EncounterRoot/Window",{rect_size:[980,650],color:"#FFF3D6",alpha:1,raycast:true});
 text("ScreenRoot/EncounterRoot/Window/Title","다른 탐험 소대와 조우",{anchor:"top-center",pos:[0,-72],rect_size:[820,76],size:42,bold:true,color:"#55351B",outline:true,outline_color:"#FFFFFF",outline_width:2});
 text("ScreenRoot/EncounterRoot/Window/Body","같은 노드에 도착했습니다. 행동을 선택하세요.",{pos:[0,70],rect_size:[800,210],size:29,bold:true,color:"#5B432D",bestfit:true,min_font_size:22,overflow:1});
-button("ScreenRoot/EncounterRoot/Window/AttackButton","경쟁한다",{anchor:"bottom-center",pos:[-290,72],rect_size:[240,94],font_size:28});
+button("ScreenRoot/EncounterRoot/Window/AttackButton","전투개시",{anchor:"bottom-center",pos:[-290,72],rect_size:[240,94],font_size:28});
 button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28});
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 

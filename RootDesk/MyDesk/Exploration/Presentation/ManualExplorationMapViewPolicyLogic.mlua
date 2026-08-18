@@ -604,9 +604,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	method table BuildContextActions(table manual, string nodeType)
 		-- Builds context actions from validated input without changing authority.
 		local party = self:GetPlayerParty(manual)
-		local first = _PresentationCopyCatalogLogic:Text("ui.manual.083")
+		local first = ""
 		local second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
-		local firstEnabled = true
+		local firstVisible = false
+		local firstEnabled = false
 		local secondEnabled = true
 		local firstCooldownText = ""
 		local secondCooldownText = ""
@@ -618,26 +619,40 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_blocked")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_discard_confirm")
+			firstVisible = true
+			firstEnabled = true
 		elseif party ~= nil and party.bossEngaged == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.086")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.087")
+			firstVisible = true
+			firstEnabled = true
 		elseif nodeType == "PORT" or nodeType == "REST" then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
+			firstVisible = true
+			firstEnabled = true
 		elseif nodeType == "EVENT" and not self:IsCurrentNodeConsumed(manual) then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
+			firstVisible = true
+			firstEnabled = true
 		elseif nodeType == "TREASURE" then
 			first = self:BuildTreasureChestActionLabel(party)
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
+			firstVisible = true
+			firstEnabled = true
 		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then
 			first = manual.environment.centralGateOpen == true
 				and _PresentationCopyCatalogLogic:Text("ui.manual.096")
 				or _PresentationCopyCatalogLogic:Text("ui.manual.097")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.098")
+			firstVisible = true
+			firstEnabled = true
 		elseif party ~= nil and (party.deferredNodeFunction == true or self:IsManualNodeFunctionKind(party.currentNodeFunction)) then
 			first = self:BuildNodeFunctionActionLabel(party.currentNodeFunction)
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
+			firstVisible = true
+			firstEnabled = true
 		end
 
 		-- Port escape button configuration (Only visible on PORT nodes, placed above Action buttons)
@@ -661,7 +676,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		end
 
 		-- Reflect server-computed node-function cooldown below the action button (clean label on button)
-		if party ~= nil and manual ~= nil then
+		if party ~= nil and manual ~= nil and firstVisible == true then
 			local functionStatus = party.currentNodeFunction
 			if functionStatus ~= nil and functionStatus.applicable == true and functionStatus.available ~= true then
 				firstEnabled = false
@@ -680,6 +695,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 		return {
 			first = first, second = second,
+			firstVisible = firstVisible,
 			firstEnabled = firstEnabled, secondEnabled = secondEnabled,
 			firstCooldownText = firstCooldownText, secondCooldownText = secondCooldownText,
 			portEscapeVisible = portEscapeVisible, portEscapeText = portEscapeText,
