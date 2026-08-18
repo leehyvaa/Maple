@@ -27,16 +27,21 @@ function buildTarget(logicRelative, uiName, binderName, viewType) {
 
   const assignments = [];
   const propertyPattern = /^\s*property\s+([A-Za-z0-9_.]+)\s+([A-Za-z0-9_]+)\s*=\s*"([0-9a-f-]{36})"/gm;
+  let boundCount = 0;
   for (const match of source.matchAll(propertyPattern)) {
     const [, typeName, propertyName, entityId] = match;
     const entityPath = idToPath.get(entityId);
     if (!entityPath) continue;
-    const value = typeName === "Entity"
-      ? `_EntityService:GetEntity("${entityId}")`
-      : `_EntityService:GetEntity("${entityId}").${typeName}`;
-    assignments.push(`\t\tview.${propertyName} = ${value}`);
+    boundCount += 1;
+    if (typeName === "Entity") {
+      assignments.push(`\t\te = _EntityService:GetEntity("${entityId}")`);
+      assignments.push(`\t\tif isvalid(e) then view.${propertyName} = e else ok = false end`);
+    } else {
+      assignments.push(`\t\te = _EntityService:GetEntity("${entityId}")`);
+      assignments.push(`\t\tif isvalid(e) and e.${typeName} ~= nil then view.${propertyName} = e.${typeName} else ok = false end`);
+    }
   }
-  if (assignments.length === 0) throw new Error(`${logicRelative}: no UUID-backed bindings`);
+  if (boundCount === 0) throw new Error(`${logicRelative}: no UUID-backed bindings`);
 
   source = source.replace(
     /\tmethod void OnBeginPlay\(\)\r?\n/,
@@ -49,10 +54,18 @@ function buildTarget(logicRelative, uiName, binderName, viewType) {
     `script ${binderName} extends Logic`,
     "",
     '\t@ExecSpace("ClientOnly")',
-    `\tmethod void Bind(${viewType} view)`,
+    `\tmethod boolean Bind(${viewType} view)`,
     `\t\t-- Generated from canonical UI UUIDs; hierarchy/name changes cannot invalidate bindings.`,
+    `\t\tif view == nil then return false end`,
+    `\t\tlocal e = nil`,
+    `\t\tlocal ok = true`,
     ...assignments,
-    `\t\tlog("DE-UI BINDINGS view=${uiName} count=${assignments.length}")`,
+    `\t\tif ok then`,
+    `\t\t\tlog("DE-UI BINDINGS view=${uiName} count=${boundCount}")`,
+    `\t\telse`,
+    `\t\t\tlog_warning("DE-UI BINDINGS_INCOMPLETE view=${uiName}")`,
+    `\t\tend`,
+    `\t\treturn ok`,
     "\tend",
     "",
     "end",
@@ -60,7 +73,7 @@ function buildTarget(logicRelative, uiName, binderName, viewType) {
   ].join(newline);
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   fs.writeFileSync(path.join(OUTPUT_DIR, `${binderName}.mlua`), binder, "utf8");
-  return assignments.length;
+  return boundCount;
 }
 
 let total = 0;

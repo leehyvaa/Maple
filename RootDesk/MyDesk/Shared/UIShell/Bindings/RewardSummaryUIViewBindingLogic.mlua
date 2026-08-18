@@ -2,15 +2,29 @@
 script RewardSummaryUIViewBindingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void Bind(RewardSummaryUILogic view)
+	method boolean Bind(RewardSummaryUILogic view)
 		-- Generated from canonical UI UUIDs; hierarchy/name changes cannot invalidate bindings.
-		view.ScreenRoot = _EntityService:GetEntity("08ee3952-9bad-4e0f-b595-914651dc4d80")
-		view.TitleText = _EntityService:GetEntity("d0beba38-0597-4820-9f0d-d17f19a64058").TextGUIRendererComponent
-		view.SubtitleText = _EntityService:GetEntity("3844c00f-7760-464f-a4fb-208ffcbb4d2e").TextGUIRendererComponent
-		view.RewardRecyclerEntity = _EntityService:GetEntity("c44b1735-837b-44c0-a279-cb03b1b06b38")
-		view.EmptyText = _EntityService:GetEntity("f616554a-b820-44be-b581-45a119166d67").TextGUIRendererComponent
-		view.ConfirmButton = _EntityService:GetEntity("1573c51a-cd10-486a-bcb9-69242e4ed5ee").ButtonComponent
-		log("DE-UI BINDINGS view=RewardSummaryUI count=6")
+		if view == nil then return false end
+		local e = nil
+		local ok = true
+		e = _EntityService:GetEntity("08ee3952-9bad-4e0f-b595-914651dc4d80")
+		if isvalid(e) then view.ScreenRoot = e else ok = false end
+		e = _EntityService:GetEntity("d0beba38-0597-4820-9f0d-d17f19a64058")
+		if isvalid(e) and e.TextGUIRendererComponent ~= nil then view.TitleText = e.TextGUIRendererComponent else ok = false end
+		e = _EntityService:GetEntity("3844c00f-7760-464f-a4fb-208ffcbb4d2e")
+		if isvalid(e) and e.TextGUIRendererComponent ~= nil then view.SubtitleText = e.TextGUIRendererComponent else ok = false end
+		e = _EntityService:GetEntity("c44b1735-837b-44c0-a279-cb03b1b06b38")
+		if isvalid(e) then view.RewardRecyclerEntity = e else ok = false end
+		e = _EntityService:GetEntity("f616554a-b820-44be-b581-45a119166d67")
+		if isvalid(e) and e.TextGUIRendererComponent ~= nil then view.EmptyText = e.TextGUIRendererComponent else ok = false end
+		e = _EntityService:GetEntity("1573c51a-cd10-486a-bcb9-69242e4ed5ee")
+		if isvalid(e) and e.ButtonComponent ~= nil then view.ConfirmButton = e.ButtonComponent else ok = false end
+		if ok then
+			log("DE-UI BINDINGS view=RewardSummaryUI count=6")
+		else
+			log_warning("DE-UI BINDINGS_INCOMPLETE view=RewardSummaryUI")
+		end
+		return ok
 	end
 
 end

@@ -5,7 +5,10 @@ const R = {
   button:"9bb8e4d004fb46bb9c1b528b3c1ebf9f", ok:"e22dca176e7c48b39d5b40554b546e22",
   close:"221e0368e59b4a5981903eb78ac7513d", forest:"2d0a6f543b184cacbe0e127e1c2daed5",
   ore:"d5d290cfd3f6426bb9dfff5a09e59a94", eventFx:"b0ed201c87ae4babb0b09c424deace8e",
-  arrow:"81c583edfd514e0d9aa255b20c429097"
+  arrow:"81c583edfd514e0d9aa255b20c429097",
+  supply:"8f60ea094565421192284c7b364382d5",
+  mobility:"8d9f209bbfe14892ba1fa25e88fa446e",
+  closureClock:"d90898f3f65541f6ab9a24806eb166a5"
 };
 const BODY = "3cf4cb29ae344577b9eed37e531688a4";
 const LOOK = {
@@ -26,7 +29,7 @@ function button(path,value,o={}){
   b.patchComponent(path,"MOD.Core.TextGUIRendererComponent",{Font:"Maple",FontStyle:1,BestFit:true,MinSize:18,Overflow:1});
 }
 function closeButton(path,o={}){
-  button(path,"",{anchor:"top-right",pos:[-290,-62],rect_size:[88,88],image_ruid:R.close,alpha:0,color:"#FFFFFF",display_order:1000,...o});
+  button(path,"",{anchor:"top-right",pos:[-24,-24],rect_size:[88,88],image_ruid:R.close,alpha:0,color:"#FFFFFF",display_order:1000,...o});
   b.sprite(`${path}/Icon`,{rect_size:[48,48],image_ruid:R.close,color:"#FFFFFF",alpha:1,raycast:false,display_order:1001});
 }
 function avatar(path,look,o={}){
@@ -35,6 +38,8 @@ function avatar(path,look,o={}){
 }
 
 if (b.find("OpenButton")) b.remove("OpenButton");
+if (b.find("ScreenRoot/Window/CommandPanel/GaugeText")) b.remove("ScreenRoot/Window/CommandPanel/GaugeText");
+
 b.empty("ScreenRoot",{anchor:"stretch",enable:false});
 b.panel("ScreenRoot/Dim",{anchor:"stretch",color:"#000000",alpha:0.35,raycast:true});
 b.panel("ScreenRoot/Window",{rect_size:[1840,1000],color:"#4A2E18",alpha:1,raycast:true});
@@ -43,6 +48,29 @@ text("ScreenRoot/Window/Title","",{anchor:"top-center",pos:[0,-54],rect_size:[10
 closeButton("ScreenRoot/Window/CloseButton");
 b.panel("ScreenRoot/Window/ThemeBadge",{anchor:"top-center",pos:[0,-54],pivot:[0.5,1],rect_size:[420,58],color:"#274C24",alpha:0.94,raycast:false,display_order:900});
 text("ScreenRoot/Window/ThemeBadge/Text","초록 이끼 숲",{rect_size:[400,48],size:26,bold:true,color:"#FFF5D6",bestfit:true,min_font_size:18,overflow:1,display_order:901});
+
+// Top-Right Header HUD: Positioned right above CommandPanel (X = 650, center = 920 - 270)
+b.empty("ScreenRoot/Window/HeaderStatus",{anchor:"top-right",pos:[-270,-36],pivot:[0.5,0.5],rect_size:[420,50],display_order:950,enable:true});
+
+// Supply Chip
+b.panel("ScreenRoot/Window/HeaderStatus/SupplyChip",{anchor:"middle-center",pos:[-140,0],pivot:[0.5,0.5],rect_size:[132,46],color:"#21160F",alpha:0.88,raycast:false,display_order:951});
+b.sprite("ScreenRoot/Window/HeaderStatus/SupplyChip/Icon",{anchor:"middle-left",pos:[24,0],pivot:[0.5,0.5],rect_size:[34,34],image_ruid:R.supply,color:"#FFFFFF",raycast:false,display_order:952});
+text("ScreenRoot/Window/HeaderStatus/SupplyChip/Value","30/30",{anchor:"middle-right",pos:[-44,0],pivot:[0.5,0.5],rect_size:[80,38],size:22,bold:true,color:"#FFF1C8",alignment:5,bestfit:true,min_font_size:16,overflow:1,display_order:952});
+
+// Mobility Chip
+b.panel("ScreenRoot/Window/HeaderStatus/MobilityChip",{anchor:"middle-center",pos:[0,0],pivot:[0.5,0.5],rect_size:[132,46],color:"#21160F",alpha:0.88,raycast:false,display_order:951});
+b.sprite("ScreenRoot/Window/HeaderStatus/MobilityChip/Icon",{anchor:"middle-left",pos:[24,0],pivot:[0.5,0.5],rect_size:[34,34],image_ruid:R.mobility,color:"#FFFFFF",raycast:false,display_order:952});
+text("ScreenRoot/Window/HeaderStatus/MobilityChip/Value","12",{anchor:"middle-right",pos:[-44,0],pivot:[0.5,0.5],rect_size:[80,38],size:22,bold:true,color:"#FFF1C8",alignment:5,bestfit:true,min_font_size:16,overflow:1,display_order:952});
+
+// Closure Chip
+b.panel("ScreenRoot/Window/HeaderStatus/ClosureChip",{anchor:"middle-center",pos:[140,0],pivot:[0.5,0.5],rect_size:[132,46],color:"#21160F",alpha:0.88,raycast:false,display_order:951});
+b.sprite("ScreenRoot/Window/HeaderStatus/ClosureChip/Icon",{anchor:"middle-left",pos:[24,0],pivot:[0.5,0.5],rect_size:[34,34],image_ruid:R.closureClock,color:"#FFFFFF",raycast:false,display_order:952});
+text("ScreenRoot/Window/HeaderStatus/ClosureChip/Value","45틱",{anchor:"middle-right",pos:[-44,0],pivot:[0.5,0.5],rect_size:[80,38],size:22,bold:true,color:"#FFD43B",alignment:5,bestfit:true,min_font_size:16,overflow:1,display_order:952});
+
+// Escape Port Status (Cleanly separated below the chips / above CommandPanel)
+b.sprite("ScreenRoot/Window/HeaderStatus/PortStatusBadge",{anchor:"middle-center",pos:[0,-60],pivot:[0.5,0.5],rect_size:[416,34],image_ruid:R.panel,color:"#21160F",alpha:0.88,raycast:false,display_order:951});
+text("ScreenRoot/Window/HeaderStatus/PortStatusBadge","탈출포트 개방까지 45틱",{anchor:"middle-center",pos:[0,0],pivot:[0.5,0.5],rect_size:[406,30],size:18,bold:true,color:"#57D96B",outline:true,outline_color:"#170F0D",outline_width:2,alignment:4,bestfit:true,min_font_size:15,overflow:1,display_order:952});
+
 b.panel("ScreenRoot/Window/MapPanel",{pos:[-245,-45],rect_size:[1320,790],color:"#F5E7C0",alpha:1,raycast:true,display_order:10});
 b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",color:"#DDEFC9",alpha:1,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/MapPanel/ThemeWash",{anchor:"stretch",color:"#FFFFFF",alpha:0.12,raycast:false,display_order:0});
@@ -79,10 +107,9 @@ buildRivalPrefab("ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab");
 b.sprite("ScreenRoot/Window/MapPanel/PartyMarker",{pos:[0,310],rect_size:[100,82],image_ruid:R.ok,color:"#FFE46B",raycast:false,display_order:1000});
 avatar("ScreenRoot/Window/MapPanel/PartyMarker/Avatar",LOOK.scout,{pos:[0,-14],pivot:[0.5,0],rect_size:[72,98],display_order:1001});
 
-text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-58],rect_size:[370,98],size:30,bold:true,color:"#55351B",bestfit:true,min_font_size:22,overflow:1});
-text("ScreenRoot/Window/CommandPanel/GaugeText","보급 · 기동 · 지식 · 흔적",{anchor:"top-center",pos:[0,-166],rect_size:[370,88],size:24,color:"#5B432D",bestfit:true,min_font_size:19,overflow:1});
-text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-252],rect_size:[360,58],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
-text("ScreenRoot/Window/CommandPanel/LegendText","노랑  내 소대\n하늘  다른 유저 소대\n빨강  생성 소대\n초록 간선  이동 가능 경로\n주황 간선  감지한 위험 경로\n파랑  확인한 노드",{anchor:"top-center",pos:[0,-316],rect_size:[350,158],size:24,bold:true,color:"#5B432D",alignment:3,bestfit:true,min_font_size:19,overflow:1});
+text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-48],rect_size:[370,72],size:26,bold:true,color:"#55351B",bestfit:true,min_font_size:20,overflow:1});
+text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-138],rect_size:[360,58],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
+text("ScreenRoot/Window/CommandPanel/LegendText","노랑  내 소대\n하늘  다른 유저 소대\n빨강  생성 소대\n초록 간선  이동 가능 경로\n주황 간선  감지한 위험 경로\n파랑  확인한 노드",{anchor:"top-center",pos:[0,-210],rect_size:[350,158],size:24,bold:true,color:"#5B432D",alignment:3,bestfit:true,min_font_size:19,overflow:1});
 button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{pos:[-100,-155],rect_size:[186,92],image_ruid:R.ok,font_size:26});
 button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{pos:[100,-155],rect_size:[186,92],font_size:26});
 button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[-170,22],rect_size:[88,88],font_size:24});
@@ -223,7 +250,13 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",
-  StatusText:"ScreenRoot/Window/CommandPanel/StatusText",GaugeText:"ScreenRoot/Window/CommandPanel/GaugeText",RivalSummaryText:"ScreenRoot/Window/CommandPanel/RivalSummaryText",PartyMarker:"ScreenRoot/Window/MapPanel/PartyMarker",
+  HeaderStatusRoot:"ScreenRoot/Window/HeaderStatus",
+  HeaderSupplyText:"ScreenRoot/Window/HeaderStatus/SupplyChip/Value",
+  HeaderMobilityText:"ScreenRoot/Window/HeaderStatus/MobilityChip/Value",
+  HeaderClosureText:"ScreenRoot/Window/HeaderStatus/ClosureChip/Value",
+  HeaderPortText:"ScreenRoot/Window/HeaderStatus/PortStatusBadge",
+  StatusText:"ScreenRoot/Window/CommandPanel/StatusText",
+  RivalSummaryText:"ScreenRoot/Window/CommandPanel/RivalSummaryText",PartyMarker:"ScreenRoot/Window/MapPanel/PartyMarker",
   ActivityRoot:"ScreenRoot/ActivityRoot",ActivityTitle:"ScreenRoot/ActivityRoot/Title",ActivityLog:"ScreenRoot/ActivityRoot/ActivityLog",TrapNotice:"ScreenRoot/ActivityRoot/TrapNotice",
   GatherGuardian:"ScreenRoot/ActivityRoot/Guardian",GatherScout:"ScreenRoot/ActivityRoot/Scout",GatherMage:"ScreenRoot/ActivityRoot/Mage",
   Ore1:"ScreenRoot/ActivityRoot/Ore1",Ore2:"ScreenRoot/ActivityRoot/Ore2",Ore3:"ScreenRoot/ActivityRoot/Ore3",SealedChest:"ScreenRoot/ActivityRoot/SealedChest",
@@ -242,3 +275,6 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   NodePrefab:"ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab",EdgePrefab:"ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab",RivalPrefab:"ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab"
 }}});
 console.log(JSON.stringify({output:"ui/ManualExplorationUI.ui",entities:b.listEntities().length,prefabs:["NodePrefab","EdgePrefab","RivalPrefab"]}));
+
+const { execSync } = require("child_process");
+execSync("node tools/msw/generate_priority1_view_bindings.cjs", { stdio: "inherit" });

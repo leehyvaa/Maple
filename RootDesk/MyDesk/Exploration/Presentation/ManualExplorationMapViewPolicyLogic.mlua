@@ -242,70 +242,41 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local portRemaining = isTickPort
 			and math.max(0, (env.portOpenTick or 0) - (manual.elapsedTicks or 0))
 			or math.max(0, (env.portOpenTurn or 0) - (manual.turn or 0))
-		local closureLabel = env.unstable == true and _PresentationCopyCatalogLogic:Text("ui.manual.033")
-			or (env.closureWarning == true and _PresentationCopyCatalogLogic:Text("ui.manual.034")
-				or _PresentationCopyCatalogLogic:Text("ui.manual.035"))
-		local status = tostring(dungeonName)
-			.. _PresentationCopyCatalogLogic:Text("ui.manual.036")
-			.. party.nodeId
-			.. _PresentationCopyCatalogLogic:Text("ui.manual.037")
-			.. tostring(manual.turn)
-			.. "  ·  " .. closureLabel .. " " .. tostring(remainingClosure) .. _PresentationCopyCatalogLogic:Text("ui.manual.038")
-			.. "  ·  " .. tostring(manual.graph ~= nil and (manual.graph.graphId or "") or "")
-		-- ProjectClientPlayerParty supplies canonical domain defaults; this view owns no duplicate balance fallback.
-		local gauge = "HP "
-			.. tostring(math.floor(party.averageMemberHpPercent or party.hpPercent or 0))
-			.. _PresentationCopyCatalogLogic:Text("ui.manual.039")
-			.. tostring(party.supply)
-			.. "/" .. tostring(party.maxSupply or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.040")
-				.. tostring(party.mobility)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.041")
-				.. tostring(math.floor(party.actionGauge or 0))
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.043")
-				.. tostring(party.exhaustionCount
-				or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.044")
-				.. (portRemaining == 0
-				and _PresentationCopyCatalogLogic:Text("ui.manual.045")
-				or tostring(portRemaining)
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.046"))
-			.. (party.revealAdjacentLinkRisk == true and _PresentationCopyCatalogLogic:Text("ui.manual.047") or "")
-			.. (manual.environment.fogState ~= nil and manual.environment.fogState.active == true
-					and (_PresentationCopyCatalogLogic:Text("ui.manual.048")
-					.. tostring(party.visionRadius
-					or 0)
-					.. _PresentationCopyCatalogLogic:Text("ui.manual.049"))
-					or "")
-		if defeat.policyKind == "LEGACY_COUNTER" then
-			gauge = gauge .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.manual.155") .. " "
-				.. tostring(defeat.count or party.combatDefeatCount or 0) .. "/"
-				.. tostring(defeat.limit or party.combatDefeatLimit or 0)
-		end
-		if (lastDefeat.kind or "") ~= "" then
-			local kindLabel = lastDefeat.kind == "RIVAL"
-				and _PresentationCopyCatalogLogic:Text("ui.manual.157")
-				or _PresentationCopyCatalogLogic:Text("ui.manual.158")
-			gauge = gauge .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.manual.156") .. " " .. kindLabel
-				.. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.159")
-				.. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.160") .. " "
-				.. tostring(math.floor((defeat.recoveryHpBp or 0)
-					/ _FixedPointMathLogic:BasisPointsPerPercent())) .. "%"
-			if defeat.policyKind == "INJURY_GATED" then gauge = gauge .. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.164") .. " " .. tostring(lastDefeat.newLightCount or 0)
-				.. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.165") .. " "
-				.. tostring(lastDefeat.preExistingInjuryCount or 0) end
-			if #(defeat.injuryCauses or {}) > 0 then gauge = gauge .. " / "
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.161") end
-			local plunder = lastDefeat.plunder or {}
-			if plunder.applied == true then
-				gauge = gauge .. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.162") .. " "
-					.. tostring(plunder.supplyAmount or 0) .. " / "
-					.. _PresentationCopyCatalogLogic:Text("ui.manual.163") .. " " .. tostring(plunder.itemUnits or 0)
-			end
-		end
-		return { party = party, currentNodeType = currentNodeType, dungeonName = dungeonName,
-			title = tostring(dungeonName) .. _PresentationCopyCatalogLogic:Text("ui.manual.032"), status = status,
-			gauge = gauge, moves = self:GetMoves(manual, party.nodeId) }
+		local closureUnit = isTickClock and _PresentationCopyCatalogLogic:Text("ui.manual.038") or _PresentationCopyCatalogLogic:Text("ui.manual.172")
+		local portUnit = isTickPort and _PresentationCopyCatalogLogic:Text("ui.manual.038") or _PresentationCopyCatalogLogic:Text("ui.manual.172")
+		local headerSupplyText = tostring(party.supply or 0) .. "/" .. tostring(party.maxSupply or 0)
+		local headerMobilityText = tostring(party.mobility or 0)
+		local headerClosureText = tostring(remainingClosure) .. closureUnit
+		local headerPortText = portRemaining == 0
+			and _PresentationCopyCatalogLogic:Text("ui.manual.171")
+			or (_PresentationCopyCatalogLogic:Text("ui.manual.170") .. tostring(portRemaining) .. portUnit)
+		local headerStatusVisible = not (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
+
+		local status = tostring(party.nodeId) .. _PresentationCopyCatalogLogic:Text("ui.manual.173") .. tostring(manual.turn) .. _PresentationCopyCatalogLogic:Text("ui.manual.174")
+		local gauge = ""
+
+		return {
+			party = party,
+			currentNodeType = currentNodeType,
+			dungeonName = dungeonName,
+			title = tostring(dungeonName) .. _PresentationCopyCatalogLogic:Text("ui.manual.032"),
+			status = status,
+			gauge = gauge,
+			supply = party.supply,
+			maxSupply = party.maxSupply,
+			mobility = party.mobility,
+			remainingClosure = remainingClosure,
+			closureClockUnit = isTickClock and "TICK" or "ACTION",
+			portRemaining = portRemaining,
+			portClockUnit = isTickPort and "TICK" or "ACTION",
+			portOpen = portRemaining == 0,
+			headerStatusVisible = headerStatusVisible,
+			headerSupplyText = headerSupplyText,
+			headerMobilityText = headerMobilityText,
+			headerClosureText = headerClosureText,
+			headerPortText = headerPortText,
+			moves = self:GetMoves(manual, party.nodeId)
+		}
 	end
 
 	@ExecSpace("ClientOnly")
