@@ -170,25 +170,25 @@
 
 | ID | 이름 | Lv | 타입 | 속성/비중 | 기본 공격력 | 공격 간격 | 사거리 | 치명타 | 고정 옵션 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| wp_rust_sword | 녹슨 철검 | 1 | physical | none / 0% | 13 | 1.05초 | 1.4 | 3% | 힘 +1 |
+| wp_rust_sword | 녹슨 철검 | 1 | physical | none / 0% | 13 | 1.05초 | 0.7 | 3% | 힘 +1 |
 | wp_hunter_shortbow | 사냥꾼 단궁 | 1 | physical | none / 0% | 11 | 0.95초 | 6.0 | 4% | 감각 +1 |
 | wp_ash_wand | 잿빛 완드 | 1 | magic | none / 0% | 12 | 1.20초 | 5.5 | 2% | 지능 +1 |
-| wp_scout_dagger | 길잡이 단검 | 2 | physical | none / 0% | 15 | 0.72초 | 1.0 | 6% | 민첩 +1 |
-| wp_guard_mace | 보초 철퇴 | 2 | physical | none / 0% | 18 | 1.30초 | 1.3 | 2% | 체력 +1, 보호막 효과 +3% |
+| wp_scout_dagger | 길잡이 단검 | 2 | physical | none / 0% | 15 | 0.72초 | 0.5 | 6% | 민첩 +1 |
+| wp_guard_mace | 보초 철퇴 | 2 | physical | none / 0% | 18 | 1.30초 | 0.65 | 2% | 체력 +1, 보호막 효과 +3% |
 | wp_spark_rod | 전광 막대 | 3 | magic | electric / 30% | 22 | 1.15초 | 5.2 | 3% | 전기 스킬 피해 +4% |
-| wp_frost_spear | 서리창 | 3 | physical | ice / 30% | 23 | 1.20초 | 2.4 | 3% | 정밀형 명중 +3%p |
-| wp_mercenary_greatsword | 용병 대검 | 4 | physical | none / 0% | 30 | 1.55초 | 1.8 | 4% | 액티브 공격 스킬 피해 +4% |
+| wp_frost_spear | 서리창 | 3 | physical | ice / 30% | 23 | 1.20초 | 1.2 | 3% | 정밀형 명중 +3%p |
+| wp_mercenary_greatsword | 용병 대검 | 4 | physical | none / 0% | 30 | 1.55초 | 0.9 | 4% | 액티브 공격 스킬 피해 +4% |
 | wp_runic_wand | 룬 완드 | 4 | magic | none / 0% | 28 | 1.10초 | 5.5 | 3% | 액티브 쿨타임 -3% |
 | wp_eagle_longbow | 매눈 장궁 | 5 | physical | none / 0% | 34 | 1.00초 | 7.0 | 7% | 정밀형 명중 +6%p |
-| wp_flame_blade | 화염 장검 | 5 | physical | fire / 30% | 36 | 1.08초 | 1.5 | 4% | 화염 스킬 피해 +5% |
+| wp_flame_blade | 화염 장검 | 5 | physical | fire / 30% | 36 | 1.08초 | 0.75 | 4% | 화염 스킬 피해 +5% |
 | wp_plague_staff | 역병 지팡이 | 6 | magic | poison / 30% | 43 | 1.30초 | 5.7 | 3% | 약화 지속시간 +15% |
-| wp_thunder_hammer | 뇌광 망치 | 6 | physical | electric / 50% | 45 | 1.55초 | 1.4 | 3% | 기절 지속시간 +0.2초 |
-| wp_shadow_twinblade | 그림자 쌍검 | 7 | physical | none / 0% | 50 | 0.62초 | 1.0 | 9% | 기습 피해 +7% |
-| wp_guardian_blade | 수호자의 검 | 7 | physical | none / 0% | 54 | 1.08초 | 1.5 | 4% | 체력 +2, 보호막 효과 +6% |
+| wp_thunder_hammer | 뇌광 망치 | 6 | physical | electric / 50% | 45 | 1.55초 | 0.7 | 3% | 기절 지속시간 +0.2초 |
+| wp_shadow_twinblade | 그림자 쌍검 | 7 | physical | none / 0% | 50 | 0.62초 | 0.5 | 9% | 기습 피해 +7% |
+| wp_guardian_blade | 수호자의 검 | 7 | physical | none / 0% | 54 | 1.08초 | 0.75 | 4% | 체력 +2, 보호막 효과 +6% |
 | wp_frost_archon_staff | 서리군주 지팡이 | 8 | magic | ice / 50% | 65 | 1.35초 | 5.8 | 4% | 둔화 효과 +5%p |
-| wp_volcanic_greatsword | 화산심장 대검 | 8 | physical | fire / 50% | 66 | 1.50초 | 1.9 | 5% | 화염 피해 +8% |
+| wp_volcanic_greatsword | 화산심장 대검 | 8 | physical | fire / 50% | 66 | 1.50초 | 0.95 | 5% | 화염 피해 +8% |
 | wp_tempest_longbow | 폭풍 장궁 | 9 | physical | electric / 30% | 72 | 0.90초 | 7.2 | 9% | 감각 +2, 정밀 명중 +10%p |
-| wp_worldroot_blade | 세계수 검 | 10 | physical | poison / 50% | 86 | 1.00초 | 1.6 | 6% | 힘 +4, 체력 +2, 부상 저항 +8%p |
+| wp_worldroot_blade | 세계수 검 | 10 | physical | poison / 50% | 86 | 1.00초 | 0.8 | 6% | 힘 +4, 체력 +2, 부상 저항 +8%p |
 | wp_starfall_focus | 성락 핵 | 10 | magic | electric / 50% | 88 | 1.15초 | 6.0 | 6% | 지능 +4, 감각 +2, 액티브 쿨타임 -5% |
 
 
