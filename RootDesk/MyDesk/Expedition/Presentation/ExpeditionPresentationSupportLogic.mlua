@@ -149,11 +149,56 @@ script ExpeditionPresentationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean SupportEnsureFourthMonsterPresentationSlot(string sessionKey)
+		-- Clones the authored third-monster widgets into a fourth normal-monster slot for the registered view.
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or not isvalid(view.Monster3Entity) or not isvalid(view.Rival3Avatar)
+			or not isvalid(view.Monster3HP) or view.Monster3Name == nil then
+			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M04 reason=SOURCE_BINDING_MISSING")
+			return false
+		end
+
+		local slotDeltaX = 150
+		if not isvalid(view.Monster4Entity) then view.Monster4Entity = view.Monster3Entity:Clone("Monster4") end
+		if not isvalid(view.Rival4Avatar) then view.Rival4Avatar = view.Rival3Avatar:Clone("Rival4Avatar") end
+		if not isvalid(view.Monster4HP) then view.Monster4HP = view.Monster3HP:Clone("Monster4HP") end
+		if view.Monster4Name == nil then
+			local nameEntity = view.Monster3Name.Entity:Clone("Monster4Name")
+			if isvalid(nameEntity) then view.Monster4Name = nameEntity.TextGUIRendererComponent end
+		end
+		if not isvalid(view.Monster4Entity) or not isvalid(view.Rival4Avatar)
+			or not isvalid(view.Monster4HP) or view.Monster4Name == nil then
+			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M04 reason=CLONE_FAILED")
+			return false
+		end
+
+		local monster3Pos = view.Monster3Entity.UITransformComponent.anchoredPosition
+		local rival3Pos = view.Rival3Avatar.UITransformComponent.anchoredPosition
+		local hp3Pos = view.Monster3HP.UITransformComponent.anchoredPosition
+		local name3Pos = view.Monster3Name.Entity.UITransformComponent.anchoredPosition
+		view.Monster4Entity.UITransformComponent.anchoredPosition = Vector2(monster3Pos.x + slotDeltaX, monster3Pos.y)
+		view.Rival4Avatar.UITransformComponent.anchoredPosition = Vector2(rival3Pos.x + slotDeltaX, rival3Pos.y)
+		view.Monster4HP.UITransformComponent.anchoredPosition = Vector2(hp3Pos.x + slotDeltaX, hp3Pos.y)
+		view.Monster4Name.Entity.UITransformComponent.anchoredPosition = Vector2(name3Pos.x + slotDeltaX, name3Pos.y)
+		view.Monster4HPFill = view.Monster4HP:GetChildByName("Fill", false)
+		if not isvalid(view.Monster4HPFill) then
+			log_warning("DE-PRESENTATION SLOT_REJECTED unit=M04 reason=HP_FILL_MISSING")
+			return false
+		end
+		view.Monster4Entity.Enable = false
+		view.Rival4Avatar.Enable = false
+		view.Monster4HP.Enable = false
+		view.Monster4Name.Entity.Enable = false
+		log("DE-PRESENTATION SLOT_READY unit=M04 slot=MONSTER4")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
+		-- Initializes the expedition presenter after its declarative replay event binding is registered.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Initializes the expedition presenter after its declarative replay event binding is registered.
 		view.Handlers = {}
 		view.UnitPositions = {}
 		view.DeadUnits = {}
@@ -201,34 +246,40 @@ script ExpeditionPresentationSupportLogic extends Logic
 			_ExpeditionPresentationPortraitLogic:PlayPortraitEmotions(view)
 		end,
 			_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS"))
-		log("DE-PRESENTATION UI_READY screens=4 avatarPool=3 portraits=3")
+		log("DE-PRESENTATION UI_READY screens=4 avatarPool=3 portraits=3 monsterSlots=4")
 	end
 
 	@ExecSpace("ClientOnly")
 	method table SupportBuildReplayContext(string sessionKey)
+		-- Builds a facade-owned binding context consumed by lower presentation modules.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Builds a facade-owned binding context consumed by lower presentation modules.
 		return {
 			unitEntities = {
 				GUARDIAN = view.GuardianAvatar, SCOUT = view.ScoutAvatar, MAGE = view.MageAvatar,
-				MONSTER1 = view.SlimeEntity, MONSTER2 = view.Monster2Entity, MONSTER3 = view.Monster3Entity
+				MONSTER1 = view.SlimeEntity, MONSTER2 = view.Monster2Entity, MONSTER3 = view.Monster3Entity,
+				MONSTER4 = view.Monster4Entity
 			},
 			spriteEntities = {
-				MONSTER1 = view.SlimeEntity, MONSTER2 = view.Monster2Entity, MONSTER3 = view.Monster3Entity
+				MONSTER1 = view.SlimeEntity, MONSTER2 = view.Monster2Entity, MONSTER3 = view.Monster3Entity,
+				MONSTER4 = view.Monster4Entity
 			},
 			rivalAvatarEntities = {
-				MONSTER1 = view.Rival1Avatar, MONSTER2 = view.Rival2Avatar, MONSTER3 = view.Rival3Avatar
+				MONSTER1 = view.Rival1Avatar, MONSTER2 = view.Rival2Avatar, MONSTER3 = view.Rival3Avatar,
+				MONSTER4 = view.Rival4Avatar
 			},
 			hpBars = {
-				MONSTER1 = view.SlimeHP, MONSTER2 = view.Monster2HP, MONSTER3 = view.Monster3HP
+				MONSTER1 = view.SlimeHP, MONSTER2 = view.Monster2HP, MONSTER3 = view.Monster3HP,
+				MONSTER4 = view.Monster4HP
 			},
 			hpFills = {
-				MONSTER1 = view.SlimeHPFill, MONSTER2 = view.Monster2HPFill, MONSTER3 = view.Monster3HPFill
+				MONSTER1 = view.SlimeHPFill, MONSTER2 = view.Monster2HPFill, MONSTER3 = view.Monster3HPFill,
+				MONSTER4 = view.Monster4HPFill
 			},
 			monsterNameTexts = {
-				MONSTER1 = view.Monster1Name, MONSTER2 = view.Monster2Name, MONSTER3 = view.Monster3Name
+				MONSTER1 = view.Monster1Name, MONSTER2 = view.Monster2Name, MONSTER3 = view.Monster3Name,
+				MONSTER4 = view.Monster4Name
 			},
 			projectileEntities = { ARROW = view.ArrowProjectileEntity, MAGIC = view.MagicProjectileEntity },
 			projectileRuids = { ARROW = view.ArrowProjectileRUID, MAGIC = view.MagicProjectileRUID },

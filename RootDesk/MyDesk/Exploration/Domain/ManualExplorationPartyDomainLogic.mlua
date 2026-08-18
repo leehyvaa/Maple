@@ -218,8 +218,11 @@ script ManualExplorationPartyDomainLogic extends Logic
 							if viewer.nodeId == target.nodeId then
 								distance = 0
 							elseif viewer.nodeId ~= nil and target.nodeId ~= nil and viewer.nodeId ~= "" and target.nodeId ~= "" then
-								local adjacency = graph.adjacency or {}
-								distance = _DungeonCatalogLogic:ShortestDistance(adjacency, viewer.nodeId, target.nodeId)
+								-- Proximity sensing only distinguishes adjacent vs non-adjacent; avoid a full BFS for every party pair.
+								distance = -1
+								for _, adjacentNodeId in ipairs((graph.adjacency or {})[viewer.nodeId] or {}) do
+									if adjacentNodeId == target.nodeId then distance = 1; break end
+								end
 							end
 							local existingIntel = viewer.rivalIntelByPartyId[targetId]
 							if existingIntel == nil then
@@ -227,7 +230,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 								viewer.rivalIntelByPartyId[targetId] = existingIntel
 							end
 
-							if distance ~= nil and distance <= 1 then
+							if distance ~= nil and distance >= 0 and distance <= 1 then
 								local canSense = _RivalEncounterPolicyLogic:CanSenseAdjacentRival(viewer, target)
 								if canSense then
 									local existingProximity = existingIntel.proximity

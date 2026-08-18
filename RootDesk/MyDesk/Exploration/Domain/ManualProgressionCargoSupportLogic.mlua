@@ -63,23 +63,48 @@ script ManualProgressionCargoSupportLogic extends Logic
 		return { ok = true, code = "OK", duplicate = false, itemKey = itemKey, quantity = quantity }
 	end
 
+	method table ValidateRecoveredItemTransfer(table winner, table loser, table transfers)
+		-- Validates a carried-item transfer without mutating either party so callers can preserve atomicity.
+		if type(winner) ~= "table" or type(loser) ~= "table" or winner == loser
+			or type(winner.recoveredItems) ~= "table" or winner.recoveredItems.schemaVersion ~= 1
+			or type(loser.recoveredItems) ~= "table" or loser.recoveredItems.schemaVersion ~= 1 then
+			return { ok = false, code = "RECOVERED_ITEM_TRANSFER_INVALID" }
+		end
+		local loserByKey = {}
+		for _, row in ipairs(loser.recoveredItems.rows or {}) do
+			local itemKey = self:BuildRecoveredItemKey(row)
+			local quantity = row.quantity
+			if itemKey == "" or row.itemKey ~= itemKey or type(quantity) ~= "number"
+				or quantity < 0 or quantity ~= math.floor(quantity) or loserByKey[itemKey] ~= nil then
+				return { ok = false, code = "RECOVERED_ITEM_TRANSFER_INVALID" }
+			end
+			loserByKey[itemKey] = row
+		end
+		local requestedByKey = {}
+		for _, transfer in ipairs(transfers or {}) do
+			local itemKey = transfer.itemKey or ""
+			local source = loserByKey[itemKey]
+			local quantity = transfer.quantity
+			requestedByKey[itemKey] = (requestedByKey[itemKey] or 0) + (type(quantity) == "number" and quantity or 0)
+			if source == nil or self:BuildRecoveredItemKey(transfer) ~= itemKey
+				or type(quantity) ~= "number" or quantity < 1 or quantity ~= math.floor(quantity)
+				or requestedByKey[itemKey] > source.quantity then
+				return { ok = false, code = "RECOVERED_ITEM_TRANSFER_INVALID" }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
 	@ExecSpace("ServerOnly")
 	method table ApplyRecoveredItemTransfer(table winner, table loser, table transfers)
 		-- Applies a fully validated carried-item transfer while preserving persistence-safe empty ledgers.
 		local winnerBag = self:EnsureRecoveredItems(winner)
 		local loserBag = self:EnsureRecoveredItems(loser)
 		if not winnerBag.ok or not loserBag.ok then return { ok = false, code = "RECOVERED_ITEM_TRANSFER_INVALID" } end
+		local validated = self:ValidateRecoveredItemTransfer(winner, loser, transfers)
+		if not validated.ok then return validated end
 		local loserByKey = {}
 		for _, row in ipairs(loserBag.recoveredItems.rows or {}) do loserByKey[row.itemKey or ""] = row end
-		local requestedByKey = {}
-		for _, transfer in ipairs(transfers or {}) do
-			local itemKey = transfer.itemKey or ""
-			local source = loserByKey[itemKey]
-			local quantity = math.floor(transfer.quantity or 0)
-			requestedByKey[itemKey] = (requestedByKey[itemKey] or 0) + quantity
-			if source == nil or quantity < 1 or requestedByKey[itemKey] > math.floor(source.quantity or 0)
-				or self:BuildRecoveredItemKey(transfer) == "" then return { ok = false, code = "RECOVERED_ITEM_TRANSFER_INVALID" } end
-		end
 		for _, transfer in ipairs(transfers or {}) do
 			local source = loserByKey[transfer.itemKey or ""]
 			source.quantity -= transfer.quantity

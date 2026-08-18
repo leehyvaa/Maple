@@ -252,12 +252,24 @@ script ManualRewardSummaryFixtureLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildPlunderFixtureParty(string partyId, table input)
+		-- Builds deterministic resource and progression cargo without materializing an empty recovered-item row array.
 		local recovered = _ManualRewardSummaryDomainLogic:CreateRecoveredResources()
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
 			recovered[resourceId] = math.max(0, math.floor((input.resources or {})[resourceId] or 0))
 		end
+		local recoveredItems = _ManualProgressionCargoSupportLogic:CreateRecoveredItems()
+		local rows = {}
+		for _, source in ipairs(input.items or {}) do
+			local row = _AsyncSnapshotLogic:CopyValue(source)
+			row.quantity = math.max(0, math.floor(row.quantity or 0))
+			row.itemKey = _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(row)
+			if row.quantity > 0 and row.itemKey ~= "" then table.insert(rows, row) end
+		end
+		table.sort(rows, function(a, b) return tostring(a.itemKey or "") < tostring(b.itemKey or "") end)
+		if #rows > 0 then recoveredItems.rows = rows end
 		return { partyId = partyId, supply = math.max(0, math.floor(input.supply or 0)),
-			maxSupply = math.max(0, math.floor(input.maxSupply or 100)), recoveredResources = recovered }
+			maxSupply = math.max(0, math.floor(input.maxSupply or 100)), recoveredResources = recovered,
+			recoveredItems = recoveredItems }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -272,6 +284,10 @@ script ManualRewardSummaryFixtureLogic extends Logic
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
 			beforeItems += winner.recoveredResources[resourceId] + loser.recoveredResources[resourceId]
 		end
+		local beforeProgressionItems = 0
+		for _, party in ipairs({ winner, loser }) do
+			for _, row in ipairs(party.recoveredItems.rows or {}) do beforeProgressionItems += row.quantity or 0 end
+		end
 		local built = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
 			run, winner, loser, input.battleKey or "fixture-battle")
 		if expected.ok ~= nil and (built.ok == true) ~= (expected.ok == true) then return false end
@@ -280,6 +296,7 @@ script ManualRewardSummaryFixtureLogic extends Logic
 		local plan = built.plan
 		if expected.supplyAmount ~= nil and plan.supplyAmount ~= expected.supplyAmount then return false end
 		if expected.itemUnits ~= nil and plan.itemUnits ~= expected.itemUnits then return false end
+		if expected.progressionItemUnits ~= nil and (plan.progressionItemUnits or 0) ~= expected.progressionItemUnits then return false end
 		if expected.resources ~= nil then
 			for resourceId, quantity in pairs(expected.resources) do
 				if plan.resources[resourceId] ~= quantity then return false end
@@ -296,10 +313,72 @@ script ManualRewardSummaryFixtureLogic extends Logic
 				afterItems += winner.recoveredResources[resourceId] + loser.recoveredResources[resourceId]
 				if winner.recoveredResources[resourceId] < 0 or loser.recoveredResources[resourceId] < 0 then return false end
 			end
+			local afterProgressionItems = 0
+			for _, party in ipairs({ winner, loser }) do
+				for _, row in ipairs(party.recoveredItems.rows or {}) do
+					if (row.quantity or 0) < 0 then return false end
+					afterProgressionItems += row.quantity or 0
+				end
+			end
 			if winner.supply + loser.supply ~= beforeSupply or afterItems ~= beforeItems
-				or winner.supply > winner.maxSupply then return false end
+				or afterProgressionItems ~= beforeProgressionItems or winner.supply > winner.maxSupply then return false end
 		end
 		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunSessionItemPlunderFixture()
+		-- Covers v2 equipment/skill-stone floor-50% plunder, deterministic retry, conservation, and empty-row JSON safety.
+		local cases = 0
+		local failed = 0
+		local policy = { schemaVersion = 2, algorithm = "manual-rival-plunder-v2",
+			bpFull = 10000, supplyBp = 5000, itemBp = 5000 }
+		local richInput = { seed = 917, battleKey = "session-item-plunder",
+			policy = policy, winner = { supply = 0, maxSupply = 100 },
+			loser = { supply = 0, items = {
+				{ kind = "EQUIPMENT", templateId = "fixture_sword", quantity = 3, itemLevel = 7, displayName = "Fixture Sword" },
+				{ kind = "SKILL_STONE", templateId = "skill_stone.fixture_bolt", skillId = "fixture_bolt",
+					grade = "RARE", quantity = 2, displayName = "Fixture Bolt Stone" } } } }
+		cases += 1
+		if not self:AuditPlunderPlan("SESSION_ITEM_PLUNDER_HALF", richInput,
+			{ ok = true, itemUnits = 0, progressionItemUnits = 2 }, true) then
+			failed += 1
+			log_error("DE-TEST SESSION_ITEM_PLUNDER_HALF_FAILED")
+		end
+		cases += 1
+		if not self:AuditPlunderPlan("SESSION_EQUIPMENT_PLUNDER", {
+			seed = 919, battleKey = "session-equipment-plunder", policy = policy,
+			winner = { supply = 0, maxSupply = 100 }, loser = { supply = 0, items = {
+				{ kind = "EQUIPMENT", templateId = "fixture_armor", quantity = 3, itemLevel = 4 } } } },
+			{ ok = true, progressionItemUnits = 1 }, true) then
+			failed += 1
+			log_error("DE-TEST SESSION_EQUIPMENT_PLUNDER_FAILED")
+		end
+		cases += 1
+		if not self:AuditPlunderPlan("SESSION_SKILL_STONE_PLUNDER", {
+			seed = 920, battleKey = "session-skill-stone-plunder", policy = policy,
+			winner = { supply = 0, maxSupply = 100 }, loser = { supply = 0, items = {
+				{ kind = "SKILL_STONE", templateId = "skill_stone.fixture_wave", skillId = "fixture_wave",
+					grade = "EPIC", quantity = 3 } } } }, { ok = true, progressionItemUnits = 1 }, true) then
+			failed += 1
+			log_error("DE-TEST SESSION_SKILL_STONE_PLUNDER_FAILED")
+		end
+		local emptyInput = { seed = 918, battleKey = "session-item-plunder-empty", policy = policy,
+			winner = { supply = 0, maxSupply = 100 }, loser = { supply = 0 } }
+		local emptyWinner = self:BuildPlunderFixtureParty("P01", emptyInput.winner)
+		local emptyLoser = self:BuildPlunderFixtureParty("P02", emptyInput.loser)
+		local emptyRun = { seed = emptyInput.seed, rivalPlunderPolicy = policy }
+		local emptyPlan = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
+			emptyRun, emptyWinner, emptyLoser, emptyInput.battleKey)
+		cases += 1
+		local encoded = emptyPlan.ok and _HttpService:JSONEncode(emptyPlan.plan) or ""
+		if not emptyPlan.ok or (emptyPlan.plan.progressionItemUnits or 0) ~= 0
+			or emptyPlan.plan.progressionItems ~= nil or encoded == "" then
+			failed += 1
+			log_error("DE-TEST SESSION_ITEM_PLUNDER_EMPTY_FAILED")
+		end
+		if failed == 0 then log("DE-TEST SESSION_ITEM_PLUNDER_OK cases=" .. tostring(cases)) end
+		return { ok = failed == 0, cases = cases, failed = failed }
 	end
 
 	@ExecSpace("ServerOnly")

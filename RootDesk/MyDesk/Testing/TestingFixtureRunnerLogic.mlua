@@ -94,6 +94,12 @@ script TestingFixtureRunnerLogic extends Logic
 		local writeBudgetFixture = _PersistenceBootstrapWriteBatchLogic:RunLoginWriteBudgetFixture()
 		cases += writeBudgetFixture.cases
 		failed += writeBudgetFixture.failed
+		local sessionItemPlunderFixture = _ManualRewardSummaryFixtureLogic:RunSessionItemPlunderFixture()
+		cases += sessionItemPlunderFixture.cases
+		failed += sessionItemPlunderFixture.failed
+		local graphTraversalFixture = self:RunGraphTraversalGuardFixture()
+		cases += graphTraversalFixture.cases
+		failed += graphTraversalFixture.failed
 		local autoReplayRivalFixture = self:RunAutoExplorationReplayRivalMovementFixture()
 		cases += autoReplayRivalFixture.cases
 		failed += autoReplayRivalFixture.failed
@@ -116,6 +122,24 @@ script TestingFixtureRunnerLogic extends Logic
 		end
 		self:RunAutoExplorationPerformanceBaseline()
 		self:RunChampions6PlayerBenchmark()
+		return { ok = failed == 0, cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunGraphTraversalGuardFixture()
+		-- Proves cyclic BFS terminates with the shortest path and disconnected nodes remain unreachable.
+		local cases = 2
+		local failed = 0
+		local adjacency = { A = { "B" }, B = { "A", "C" }, C = { "B" }, D = { "D" } }
+		if _DungeonCatalogLogic:ShortestDistance(adjacency, "A", "C") ~= 2 then
+			failed += 1
+			log_error("DE-TEST GRAPH_TRAVERSAL_CYCLE_FAILED")
+		end
+		if _DungeonCatalogLogic:ShortestDistance(adjacency, "A", "D") ~= -1 then
+			failed += 1
+			log_error("DE-TEST GRAPH_TRAVERSAL_UNREACHABLE_FAILED")
+		end
+		if failed == 0 then log("DE-TEST GRAPH_TRAVERSAL_GUARD_OK cases=2") end
 		return { ok = failed == 0, cases = cases, failed = failed }
 	end
 

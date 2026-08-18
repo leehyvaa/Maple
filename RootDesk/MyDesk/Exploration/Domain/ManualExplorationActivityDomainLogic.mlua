@@ -482,8 +482,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyRivalPlunderPlan(table run, table winner, table loser, table plan)
 		-- Validates every balance and capacity invariant before atomically mutating both party cargo objects.
-		if type(run) ~= "table" or type(winner) ~= "table" or type(loser) ~= "table" or winner == loser or type(plan) ~= "table"
-			or plan.schemaVersion ~= 1 or plan.algorithm ~= "manual-rival-plunder-v1"
+		local supportedPlan = type(plan) == "table"
+			and ((plan.schemaVersion == 1 and plan.algorithm == "manual-rival-plunder-v1")
+				or (plan.schemaVersion == 2 and plan.algorithm == "manual-rival-plunder-v2"))
+		if type(run) ~= "table" or type(winner) ~= "table" or type(loser) ~= "table" or winner == loser or not supportedPlan
 			or type(plan.battleKey) ~= "string" or plan.battleKey == ""
 			or type(winner.partyId) ~= "string" or winner.partyId == ""
 			or type(loser.partyId) ~= "string" or loser.partyId == ""
@@ -518,6 +520,26 @@ script ManualExplorationActivityDomainLogic extends Logic
 		end
 		local validated = _ManualExplorationActivitySupportLogic:ValidateRivalPlunderTransfer(winner, loser, plan)
 		if not validated.ok then return validated end
+		if plan.schemaVersion == 2 then
+			local progressionUnits = plan.progressionItemUnits or 0
+			if type(progressionUnits) ~= "number" or progressionUnits < 0 or progressionUnits ~= math.floor(progressionUnits)
+				or (progressionUnits > 0 and type(plan.progressionItems) ~= "table") then
+				return { ok = false, code = "RIVAL_PLUNDER_PLAN_INVALID" }
+			end
+			local transferUnits = 0
+			for _, transfer in ipairs(plan.progressionItems or {}) do
+				if type(transfer) ~= "table" or type(transfer.quantity) ~= "number" then
+					return { ok = false, code = "RIVAL_PLUNDER_PLAN_INVALID" }
+				end
+				transferUnits += transfer.quantity
+			end
+			if transferUnits ~= progressionUnits then return { ok = false, code = "RIVAL_PLUNDER_PLAN_INVALID" } end
+			if progressionUnits > 0 then
+				local itemValidation = _ManualProgressionCargoSupportLogic:ValidateRecoveredItemTransfer(
+					winner, loser, plan.progressionItems)
+				if not itemValidation.ok then return itemValidation end
+			end
+		end
 		local orderedIds, treasureKey = validated.orderedIds, validated.treasureKey == true
 		winner.supply = winnerSupply + supplyAmount
 		loser.supply = loserSupply - supplyAmount

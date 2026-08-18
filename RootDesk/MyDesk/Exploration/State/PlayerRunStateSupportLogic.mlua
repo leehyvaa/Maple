@@ -818,24 +818,26 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local winner, loser = playerWon and playerParty or rivalParty, playerWon and rivalParty or playerParty
 		local priorPlunder = _ManualExplorationRivalPlunderPolicyLogic:GetRivalPlunderOutcome(manual, keyResult.battleKey)
-		local planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(manual, winner, loser, keyResult.battleKey)
-		if planned.ok and priorPlunder ~= nil and priorPlunder.plan ~= nil then
-			local retry = _ManualExplorationRivalPlunderPolicyLogic:ValidateRivalPlunderRetry(manual, planned.plan)
+		local planned = nil
+		if priorPlunder ~= nil and priorPlunder.plan ~= nil then
+			local retry = _ManualExplorationRivalPlunderPolicyLogic:ValidateRivalPlunderRetry(manual, priorPlunder.plan)
 			if not retry.ok then return retry end
-			planned = { ok = true, code = "OK", plan = retry.plan or planned.plan, reused = retry.duplicate == true, summary = retry.summary }
+			planned = { ok = true, code = "OK", plan = retry.plan or priorPlunder.plan,
+				reused = retry.duplicate == true, summary = retry.summary or priorPlunder.summary }
+		else
+			planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
+				manual, winner, loser, keyResult.battleKey)
 		end
 		if not planned.ok then return planned end
-		local rewardAfter = { recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(), supply = rewardBefore.supply, resourceScore = rewardBefore.resourceScore }
-		local transferSign = playerWon and 1 or -1
-		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
-			rewardAfter.recoveredResources[resourceId] = rewardBefore.recoveredResources[resourceId] + transferSign * planned.plan.resources[resourceId]
-		end
-		rewardAfter.supply += transferSign * planned.plan.supplyAmount
-		local candidate = planned.reused == true and { ok = true, candidate = nil }
-			or _ManualRewardSummaryDomainLogic:TryBuildPlunderCandidate(playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
-		if not candidate.ok then return candidate end
 		local transferred = planned.reused == true and { ok = true, duplicate = true, plan = planned.plan, summary = planned.summary or priorPlunder.summary } or _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(manual, winner, loser, planned.plan)
 		if not transferred.ok then return transferred end
+		local candidate = { ok = true, candidate = nil }
+		if planned.reused ~= true then
+			local rewardAfter = _ManualRewardSummaryDomainLogic:CaptureParty(playerParty)
+			candidate = _ManualRewardSummaryDomainLogic:TryBuildPlunderCandidate(
+				playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
+			if not candidate.ok then return candidate end
+		end
 		if playerWon then
 			rivalParty.state = "DEFEATED"
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
@@ -843,8 +845,9 @@ script PlayerRunStateSupportLogic extends Logic
 		else
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyManualPlayerRegularCombatDefeat(
 				transactionRun, manual, playerParty, keyResult.battleKey, "RIVAL", "RIVAL_DEFEAT",
-				{ schemaVersion = 1, applied = true, supplyAmount = planned.plan.supplyAmount,
-					itemUnits = planned.plan.itemUnits })
+				{ schemaVersion = planned.plan.schemaVersion or 1, applied = true,
+					supplyAmount = planned.plan.supplyAmount, itemUnits = planned.plan.itemUnits,
+					progressionItemUnits = planned.plan.progressionItemUnits or 0 })
 			if not defeat.ok then return defeat end
 			applied.stopReason = defeat.stopReason
 		end
@@ -865,7 +868,8 @@ script PlayerRunStateSupportLogic extends Logic
 		log("DE-MANUAL RIVAL_PLUNDER_APPLIED battleKey=" .. tostring(keyResult.battleKey)
 			.. " outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
 			.. " supply=" .. tostring(planned.plan.supplyAmount)
-			.. " items=" .. tostring(planned.plan.itemUnits))
+			.. " items=" .. tostring(planned.plan.itemUnits)
+			.. " progressionItems=" .. tostring(planned.plan.progressionItemUnits or 0))
 		return { ok = true, code = "OK", applied = applied }
 	end
 

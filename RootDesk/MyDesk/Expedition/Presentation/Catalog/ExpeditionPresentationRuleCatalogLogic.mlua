@@ -62,10 +62,12 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 	end
 
 	method table LoadExpeditionUnitLayouts(any unitData)
+		-- Loads the complete expedition replay roster, including the fourth normal-monster slot.
 		local unitDataRows = unitData
 		local allowedKinds = { PARTY = true, MONSTER = true }
 		local allowedEntitySlots = { GUARDIAN = true, SCOUT = true, MAGE = true,
-			MONSTER1 = true, MONSTER2 = true, MONSTER3 = true }
+			MONSTER1 = true, MONSTER2 = true, MONSTER3 = true, MONSTER4 = true }
+		local requiredUnitIds = { "C01", "C02", "C03", "M01", "M02", "M03", "M04" }
 		local unitDefinitions = {}
 		local orderedUnits = {}
 		local unitOrders = {}
@@ -80,7 +82,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			end
 		end
 		table.sort(orderedUnits, function(a, b) return a.sortOrder < b.sortOrder end)
-		if #orderedUnits ~= 6 then
+		if #orderedUnits ~= #requiredUnitIds then
 			return { ok = false }
 		end
 		for index, entry in ipairs(orderedUnits) do
@@ -88,7 +90,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 				return { ok = false }
 			end
 		end
-		for _, unitId in ipairs({ "C01", "C02", "C03", "M01", "M02", "M03" }) do
+		for _, unitId in ipairs(requiredUnitIds) do
 			if unitDefinitions[unitId] == nil then
 				return { ok = false }
 			end
@@ -365,7 +367,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 	end
 
 	method table GetUnits()
-		-- Returns the six replay units in authored display order.
+		-- Returns the complete replay roster in authored display order.
 		if not self:EnsureLoaded() then
 			return {}
 		end

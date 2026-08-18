@@ -110,13 +110,20 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateRivalPlunderRetry(table run, table plan)
 		-- Reuses an immutable applied plan and rejects the same key with a different transfer payload.
+		local supportedPlan = type(plan) == "table"
+			and ((plan.schemaVersion == 1 and plan.algorithm == "manual-rival-plunder-v1")
+				or (plan.schemaVersion == 2 and plan.algorithm == "manual-rival-plunder-v2"))
+		if not supportedPlan or type(plan.battleKey) ~= "string" or plan.battleKey == "" then
+			return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
+		end
 		local prior = self:GetRivalPlunderOutcome(run, plan.battleKey)
 		if prior == nil then return { ok = true, code = "OK", duplicate = false } end
 		if prior.legacyApplied == true then
 			return { ok = true, code = "OK", duplicate = true, plan = plan }
 		end
 		local priorPlan = prior.plan or {}
-		if priorPlan.winnerPartyId ~= plan.winnerPartyId or priorPlan.loserPartyId ~= plan.loserPartyId
+		if priorPlan.schemaVersion ~= plan.schemaVersion or priorPlan.algorithm ~= plan.algorithm
+			or priorPlan.winnerPartyId ~= plan.winnerPartyId or priorPlan.loserPartyId ~= plan.loserPartyId
 			or priorPlan.supplyAmount ~= plan.supplyAmount or priorPlan.itemUnits ~= plan.itemUnits
 			or (priorPlan.progressionItemUnits or 0) ~= (plan.progressionItemUnits or 0)
 			or (priorPlan.treasureKey == true) ~= (plan.treasureKey == true) then
@@ -182,11 +189,21 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 		local progressionItems = {}
 		local progressionItemUnits = 0
 		if policy.schemaVersion == 2 and type(loser.recoveredItems) == "table" and loser.recoveredItems.schemaVersion == 1 then
-			local sourceRows = loser.recoveredItems.rows or {}
+			local sourceRows = {}
+			for _, sourceRow in ipairs(loser.recoveredItems.rows or {}) do
+				local itemKey = _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(sourceRow)
+				local quantity = sourceRow.quantity
+				if itemKey == "" or sourceRow.itemKey ~= itemKey or type(quantity) ~= "number"
+					or quantity < 0 or quantity ~= math.floor(quantity) then
+					return { ok = false, code = "RIVAL_PLUNDER_PROGRESSION_CARGO_INVALID" }
+				end
+				if quantity > 0 then table.insert(sourceRows, _AsyncSnapshotLogic:CopyValue(sourceRow)) end
+			end
+			table.sort(sourceRows, function(a, b) return tostring(a.itemKey or "") < tostring(b.itemKey or "") end)
 			local remainingProgression = {}
 			local progressionTotal = 0
 			for index, row in ipairs(sourceRows) do
-				remainingProgression[index] = math.max(0, math.floor(row.quantity or 0))
+				remainingProgression[index] = row.quantity
 				progressionTotal += remainingProgression[index]
 			end
 			progressionItemUnits = math.floor(progressionTotal * policy.itemBp / policy.bpFull)

@@ -279,13 +279,14 @@ script DungeonCatalogParseLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ShortestDistance(table adjacency, string startId, string targetId)
-		-- Runs bounded unweighted BFS for graph validation.
+		-- Runs unweighted BFS with an explicit visited guard so cyclic or malformed graphs cannot re-enqueue nodes.
 		if adjacency == nil or adjacency[startId] == nil or adjacency[targetId] == nil then
 			return -1
 		end
 		local queue = { startId }
 		local head = 1
 		local distances = { [startId] = 0 }
+		local visited = { [startId] = true }
 		while head <= #queue do
 			local current = queue[head]
 			head += 1
@@ -293,8 +294,10 @@ script DungeonCatalogParseLogic extends Logic
 				return distances[current]
 			end
 			for _, nextId in ipairs(adjacency[current] or {}) do
-				if distances[nextId] == nil then
-					distances[nextId] = distances[current] + 1 table.insert(queue, nextId)
+				if type(nextId) == "string" and nextId ~= "" and visited[nextId] ~= true then
+					visited[nextId] = true
+					distances[nextId] = distances[current] + 1
+					table.insert(queue, nextId)
 				end
 			end
 		end
