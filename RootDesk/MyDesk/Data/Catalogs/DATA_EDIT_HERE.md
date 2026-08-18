@@ -79,7 +79,7 @@
 
 - `DungeonMonsterPoolData.csv`: 던전별 일반/정예/일반 보스 후보와 가중치.
 - `DungeonHiddenBossPoolData.csv`: 던전별 히든 보스 후보와 가중치. 후보 몬스터는 같은 테마의 `BOSS`여야 합니다.
-- `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 확률은 basis point(`10000=100%`)이고, 히든 보스 후보는 `HIDDEN` 행이 필수입니다. 몬스터별 경험치 열은 만들지 않습니다.
+- `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 모든 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 몬스터별 경험치 열은 만들지 않습니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
 - `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
 - `EventData.csv`: 봉인 이벤트에는 `hiddenBossTriggerId=A|B`와 `notificationLocaleKey`를 함께 적습니다. 알림 문구는 `LocaleAdventureData.csv`에서 수정합니다.
 

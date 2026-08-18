@@ -1,0 +1,297 @@
+@Logic
+script ManualProgressionCargoSupportLogic extends Logic
+
+	method table CreateRecoveredItems()
+		-- Creates a persistence-safe carried-item ledger; empty row arrays are omitted for MSW JSON encoding.
+		return { schemaVersion = 1, appliedDropKeys = { schemaVersion = 1 } }
+	end
+
+	method string BuildRecoveredItemKey(table item)
+		-- Builds the stable aggregation key for progression items that can leave the dungeon.
+		if type(item) ~= "table" then return "" end
+		local templateId = item.templateId or ""
+		if item.kind == "EQUIPMENT" and templateId ~= "" then return "EQUIPMENT:" .. templateId end
+		if item.kind == "SKILL_STONE" and templateId ~= "" then
+			return "SKILL_STONE:" .. templateId .. ":" .. tostring(item.grade or "")
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureRecoveredItems(table party)
+		-- Normalizes the carried-item ledger without materializing an empty persisted row array.
+		if type(party) ~= "table" then return { ok = false, code = "PARTY_INVALID" } end
+		if type(party.recoveredItems) ~= "table" or party.recoveredItems.schemaVersion ~= 1 then
+			party.recoveredItems = self:CreateRecoveredItems()
+		end
+		if party.recoveredItems.rows ~= nil and type(party.recoveredItems.rows) ~= "table" then party.recoveredItems.rows = nil end
+		if type(party.recoveredItems.appliedDropKeys) ~= "table" then party.recoveredItems.appliedDropKeys = { schemaVersion = 1 } end
+		party.recoveredItems.appliedDropKeys.schemaVersion = 1
+		return { ok = true, code = "OK", recoveredItems = party.recoveredItems }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AddRecoveredItem(table party, table item, string dropKey)
+		-- Adds one validated progression item idempotently and allocates rows only when a real item exists.
+		local ensured = self:EnsureRecoveredItems(party)
+		if not ensured.ok then return ensured end
+		local quantity = type(item) == "table" and tonumber(item.quantity) or nil
+		local itemKey = self:BuildRecoveredItemKey(item)
+		if itemKey == "" or quantity == nil or quantity < 1 or quantity ~= math.floor(quantity) then
+			return { ok = false, code = "RECOVERED_ITEM_INVALID" }
+		end
+		local bag = ensured.recoveredItems
+		if dropKey ~= "" and bag.appliedDropKeys[dropKey] == true then
+			return { ok = true, code = "OK", duplicate = true, itemKey = itemKey }
+		end
+		local target = nil
+		for _, row in ipairs(bag.rows or {}) do if row.itemKey == itemKey then target = row; break end end
+		if target == nil then
+			if bag.rows == nil then bag.rows = {} end
+			target = { itemKey = itemKey, kind = item.kind, templateId = item.templateId,
+				quantity = 0, displayName = item.displayName or "" }
+			if item.kind == "EQUIPMENT" then
+				target.itemLevel = math.max(1, math.floor(item.itemLevel or 1))
+			else
+				target.skillId = item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", "")
+				target.grade = item.grade or ""
+			end
+			table.insert(bag.rows, target)
+		end
+		target.quantity += quantity
+		if dropKey ~= "" then bag.appliedDropKeys[dropKey] = true end
+		return { ok = true, code = "OK", duplicate = false, itemKey = itemKey, quantity = quantity }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRecoveredItemTransfer(table winner, table loser, table transfers)
+		-- Applies a fully validated carried-item transfer while preserving persistence-safe empty ledgers.
+		local winnerBag = self:EnsureRecoveredItems(winner)
+		local loserBag = self:EnsureRecoveredItems(loser)
+		if not winnerBag.ok or not loserBag.ok then return { ok = false, code = "RECOVERED_ITEM_TRANSFER_INVALID" } end
+		local loserByKey = {}
+		for _, row in ipairs(loserBag.recoveredItems.rows or {}) do loserByKey[row.itemKey or ""] = row end
+		local requestedByKey = {}
+		for _, transfer in ipairs(transfers or {}) do
+			local itemKey = transfer.itemKey or ""
+			local source = loserByKey[itemKey]
+			local quantity = math.floor(transfer.quantity or 0)
+			requestedByKey[itemKey] = (requestedByKey[itemKey] or 0) + quantity
+			if source == nil or quantity < 1 or requestedByKey[itemKey] > math.floor(source.quantity or 0)
+				or self:BuildRecoveredItemKey(transfer) == "" then return { ok = false, code = "RECOVERED_ITEM_TRANSFER_INVALID" } end
+		end
+		for _, transfer in ipairs(transfers or {}) do
+			local source = loserByKey[transfer.itemKey or ""]
+			source.quantity -= transfer.quantity
+			local added = self:AddRecoveredItem(winner, transfer, "")
+			if not added.ok then return added end
+		end
+		local compact = {}
+		for _, row in ipairs(loserBag.recoveredItems.rows or {}) do if (row.quantity or 0) > 0 then table.insert(compact, row) end end
+		loserBag.recoveredItems.rows = #compact > 0 and compact or nil
+		return { ok = true, code = "OK" }
+	end
+
+	method table BuildRecoveredItemDeltaRows(table beforeItems, table afterItems, boolean signed)
+		-- Builds deterministic carried-item deltas for immediate reward presentation.
+		local beforeByKey = {}; local afterByKey = {}; local order = {}; local seen = {}
+		for _, row in ipairs(type(afterItems) == "table" and (afterItems.rows or {}) or {}) do
+			local key = row.itemKey or self:BuildRecoveredItemKey(row)
+			if key ~= "" then afterByKey[key] = row; if not seen[key] then table.insert(order, key); seen[key] = true end end
+		end
+		for _, row in ipairs(type(beforeItems) == "table" and (beforeItems.rows or {}) or {}) do
+			local key = row.itemKey or self:BuildRecoveredItemKey(row)
+			if key ~= "" then beforeByKey[key] = row; if not seen[key] then table.insert(order, key); seen[key] = true end end
+		end
+		local rows = {}
+		for _, key in ipairs(order) do
+			local before = beforeByKey[key]; local after = afterByKey[key]
+			local delta = (after ~= nil and (after.quantity or 0) or 0) - (before ~= nil and (before.quantity or 0) or 0)
+			if (signed and delta ~= 0) or (not signed and delta > 0) then
+				local source = after or before
+				table.insert(rows, { kind = source.kind, itemKey = key, templateId = source.templateId,
+					skillId = source.skillId, grade = source.grade, itemLevel = source.itemLevel,
+					displayName = source.displayName or "", quantity = delta })
+			end
+		end
+		return rows
+	end
+
+	method table ValidateSummaryV4Contract(table summary)
+		-- Validates mixed resource/progression-item summaries without trusting client-supplied item keys.
+		if type(summary) ~= "table" or summary.schemaVersion ~= 4 then return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" } end
+		local allowedSources = { MONSTER = true, RIVAL = true, MINING = true, EVENT = true }
+		if type(summary.sourceKind) ~= "string" or allowedSources[summary.sourceKind] ~= true then return { ok = false, code = "REWARD_SUMMARY_SOURCE_INVALID" } end
+		if type(summary.sourceActionId) ~= "string" or summary.sourceActionId == "" or type(summary.runId) ~= "string"
+			or summary.runId == "" or type(summary.version) ~= "number" or summary.version < 1
+			or summary.version ~= math.floor(summary.version) or type(summary.rows) ~= "table" or #summary.rows > 64 then
+			return { ok = false, code = "REWARD_SUMMARY_IDENTITY_INVALID" }
+		end
+		local signed = summary.sourceKind == "RIVAL"
+		if signed and summary.outcome ~= "GAIN" and summary.outcome ~= "LOSS" then return { ok = false, code = "REWARD_SUMMARY_OUTCOME_INVALID" } end
+		local seen = {}
+		for _, row in ipairs(summary.rows) do
+			if type(row) ~= "table" or type(row.quantity) ~= "number" or row.quantity == 0 or row.quantity ~= math.floor(row.quantity) then return { ok = false, code = "REWARD_SUMMARY_QUANTITY_INVALID" } end
+			if not signed and row.quantity < 1 then return { ok = false, code = "REWARD_SUMMARY_QUANTITY_INVALID" } end
+			if signed and ((summary.outcome == "GAIN" and row.quantity < 0) or (summary.outcome == "LOSS" and row.quantity > 0)) then return { ok = false, code = "REWARD_SUMMARY_SIGN_INVALID" } end
+			local key = ""
+			if row.kind == "RESOURCE_ITEM" then
+				local allowedResources = { low_mana_stone = true, mid_mana_stone = true, high_mana_stone = true, low_ore = true, high_ore = true, rare_resource = true }
+				key = "R:" .. tostring(row.resourceId or "")
+				if allowedResources[row.resourceId or ""] ~= true then return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INVALID" } end
+			elseif row.kind == "SUPPLY" then key = "SUPPLY"
+			elseif row.kind == "EQUIPMENT" or row.kind == "SKILL_STONE" then
+				local canonicalItemKey = self:BuildRecoveredItemKey(row)
+				if canonicalItemKey == "" or row.itemKey ~= canonicalItemKey then return { ok = false, code = "REWARD_SUMMARY_ITEM_INVALID" } end
+				key = "I:" .. canonicalItemKey
+			else return { ok = false, code = "REWARD_SUMMARY_ROW_KIND_INVALID" } end
+			if seen[key] then return { ok = false, code = "REWARD_SUMMARY_ROW_DUPLICATE" } end
+			seen[key] = true
+		end
+		return { ok = true, code = "OK", summary = summary }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StoreCarriedProgressionItems(table party, table items, string keyPrefix)
+		local added = 0
+		for index, item in ipairs(items or {}) do
+			if item.kind == "EQUIPMENT" then
+				local entry = _EquipmentCatalogLogic:Get(item.templateId or "")
+				item.displayName = entry ~= nil and (entry.name or item.templateId) or item.templateId
+			elseif item.kind == "SKILL_STONE" then
+				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
+				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
+			end
+			local stored = self:AddRecoveredItem(party, item, item.dropKey or (keyPrefix .. ":" .. tostring(index)))
+			if not stored.ok then return { ok = false, code = stored.code, added = added } end
+			if stored.duplicate ~= true then added += item.quantity or 1 end
+		end
+		return { ok = true, code = "OK", added = added }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializePendingRewards(table run, table party, string sourceKey)
+		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
+		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS"); local items = {}
+		for index = 1, math.max(0, party.pendingSkillStoneRewards or 0) do
+			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":skill:" .. tostring(index), isBossDrop = false })
+		end
+		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do _SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, sourceKey .. ":equipment:" .. tostring(index)) end
+		local stored = self:StoreCarriedProgressionItems(party, items, sourceKey)
+		if not stored.ok then return stored end
+		party.pendingSkillStoneRewards = 0; party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
+		return stored
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveAuthoredMonsterDropChanceBp(table party, table source, table entry,
+		integer basisPoints, table snapshots, boolean sourceIsBoss)
+		local sourceRewardBp = math.max(0, math.min(basisPoints, source.rewardBp or basisPoints))
+		if entry.itemKind ~= "SKILL_STONE" then return math.floor((entry.chanceBp or 0) * sourceRewardBp / basisPoints) end
+		if source.encounterKind == "MONSTER" and sourceRewardBp < basisPoints then return 0 end
+		if sourceIsBoss then
+			local contributionBp = party.bossContributionBp or 0
+			local minimum = _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP")
+			if party.bossContributionForfeited == true or contributionBp < minimum then return 0 end
+			local chanceRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_DROP_RATE_BANDS", contributionBp)
+			local effectiveChanceBp = math.floor((entry.chanceBp or 0) * chanceRateBp / basisPoints)
+			return math.floor(effectiveChanceBp * sourceRewardBp / basisPoints)
+		end
+		local rareChanceBp = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,
+			math.min(basisPoints, (entry.chanceBp or 0) + (party.skillStoneBonusBp or 0)))
+		return math.floor(rareChanceBp * sourceRewardBp / basisPoints)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendAuthoredMonsterDrops(table items, table run, table party, integer retainedBp, integer basisPoints)
+		-- Resolves authored monster item drops; callers decide which item kinds they can carry immediately.
+		local snapshots = party.snapshots or {}
+		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
+			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
+			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
+			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
+				or (sourceMonster ~= nil and sourceMonster.monsterKind == "BOSS")
+			for entryIndex, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)) do
+				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
+				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
+				if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
+					and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":retain") then
+					local minimum = math.max(1, entry.minQuantity or 1); local maximum = math.max(minimum, entry.maxQuantity or minimum)
+					local quantity = minimum + _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. ":quantity", math.max(1, maximum - minimum + 1))
+					local item = { templateId = entry.itemTemplateId, kind = entry.itemKind, quantity = quantity,
+						monsterId = source.monsterId, dropContext = context, dropKey = salt }
+					if entry.itemKind == "SKILL_STONE" then item.skillId = string.gsub(entry.itemTemplateId or "", "^skill_stone%.", "") end
+					table.insert(items, item)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeCombatRewards(table run, table party)
+		-- Materializes only equipment/skill-stones in-run; materials stay on the legacy settlement path.
+		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
+		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
+		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
+		if gradeRule == nil then return { ok = false, code = "SETTLEMENT_GRADE_MISSING" } end
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local authored = {}
+		self:AppendAuthoredMonsterDrops(authored, run, party, basisPoints, basisPoints)
+		local items = {}
+		for _, item in ipairs(authored) do
+			if item.kind == "EQUIPMENT" or item.kind == "SKILL_STONE" then table.insert(items, item) end
+		end
+		local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
+		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
+		for index = 1, math.min(killCap, math.max(0, party.rewardEligibleMonsterKills or 0)) do
+			local salt = "normal-equipment:" .. tostring(index)
+			if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < equipmentChance then
+				local before = #items; _SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, salt)
+				if #items > before then items[#items].dropKey = salt end
+			end
+		end
+		return self:StoreCarriedProgressionItems(party, items, "combat")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeBossRewards(table run)
+		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
+		local environment = run.manual.environment or {}
+		if environment.bossDefeated ~= true and environment.hiddenBossDefeated ~= true then return { ok = true, code = "OK", added = 0 } end
+		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local minimum = _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP"); local added = 0
+		for _, partyId in ipairs(run.manual.partyOrder or {}) do
+			local party = run.manual.parties[partyId]
+			if party ~= nil and party.bossContributionForfeited ~= true and (party.bossContributionBp or 0) >= minimum then
+				local items = {}; local salt = "boss-equipment:" .. tostring(partyId)
+				_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, salt)
+				if #items > 0 then items[1].dropKey = salt end
+				local stored = self:StoreCarriedProgressionItems(party, items, "boss:" .. tostring(partyId))
+				if not stored.ok then return stored end; added += stored.added or 0
+			end
+		end
+		return { ok = true, code = "OK", added = added }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSettlementItems(table run, table party, integer retainedBp)
+		-- Applies the run's final retention rate to carried progression items at the single grant boundary.
+		local items = {}
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local safeRetainedBp = math.max(0, math.min(basisPoints, math.floor(retainedBp or 0)))
+		for _, row in ipairs(type(party.recoveredItems) == "table" and (party.recoveredItems.rows or {}) or {}) do
+			local carriedQuantity = math.max(0, math.floor(row.quantity or 0))
+			local quantity = math.floor(carriedQuantity * safeRetainedBp / basisPoints)
+			if quantity > 0 then
+				local item = _AsyncSnapshotLogic:CopyValue(row)
+				item.quantity = quantity
+				table.insert(items, item)
+			end
+		end
+		return items
+	end
+
+end

@@ -427,10 +427,25 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildMonsterDropEntries(table stateIn, any monsterDropData)
+	method table BuildMonsterDropEntries(table stateIn, any monsterDropData, any skillData)
+		-- Loads per-monster drops and validates skill-stone rows against enabled canonical slot skills.
 		local state = stateIn
 		state.MonsterDropEntries = {}
 		local seen = {}
+		local baseSkillStoneCoverage = {}
+		local hiddenSkillStoneCoverage = {}
+		local skillStoneIds = {}
+		for skillRow = 1, skillData:GetRowCount() do
+			if skillData:GetCell(skillRow, "enabled") == "true"
+				and skillData:GetCell(skillRow, "skillClass") == "SLOT" then
+				local skillId = skillData:GetCell(skillRow, "skillId") or ""
+				if skillId ~= "" then skillStoneIds[skillId] = true end
+			end
+		end
+		if _MasterDataValueLogic:Count(skillStoneIds) < 1 then
+			log_error("DE-DATA MONSTER_DROP_SKILL_CATALOG_EMPTY")
+			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+		end
 		for row = 1, monsterDropData:GetRowCount() do
 			local monsterId = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterDropData, row, "monsterId")
 			local dropContext = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterDropData, row, "dropContext")
@@ -440,10 +455,15 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local chanceBp = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "chanceBp", 0, 10000)
 			local minQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "minQuantity", 1, 1000)
 			local maxQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "maxQuantity", 1, 1000)
+			local skillStoneId = ""
+			if itemKind == "SKILL_STONE" and string.sub(itemTemplateId, 1, 12) == "skill_stone." then
+				skillStoneId = string.sub(itemTemplateId, 13)
+			end
 			local key = monsterId .. ":" .. dropContext .. ":" .. entryId
 			if state.Monsters[monsterId] == nil or (dropContext ~= "BASE" and dropContext ~= "HIDDEN")
 				or entryId == "" or itemTemplateId == "" or itemKind == "" or chanceBp == nil
-				or minQuantity == nil or maxQuantity == nil or maxQuantity < minQuantity or seen[key] then
+				or minQuantity == nil or maxQuantity == nil or maxQuantity < minQuantity or seen[key]
+				or (itemKind == "SKILL_STONE" and skillStoneIds[skillStoneId] ~= true) then
 				log_error("DE-DATA MONSTER_DROP_INVALID row=" .. tostring(row))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
@@ -455,11 +475,19 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			end
 			table.insert(byMonster[dropContext], { entryId = entryId, itemTemplateId = itemTemplateId,
 				itemKind = itemKind, chanceBp = chanceBp, minQuantity = minQuantity, maxQuantity = maxQuantity })
+			if itemKind == "SKILL_STONE" then
+				if dropContext == "BASE" then baseSkillStoneCoverage[monsterId] = true
+				else hiddenSkillStoneCoverage[monsterId] = true end
+			end
 		end
 		for monsterId, _ in pairs(state.Monsters) do
 			local entries = state.MonsterDropEntries[monsterId]
 			if entries == nil or #entries.BASE < 1 then
 				log_error("DE-DATA MONSTER_DROP_BASE_MISSING monster=" .. tostring(monsterId))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+			if baseSkillStoneCoverage[monsterId] ~= true then
+				log_error("DE-DATA MONSTER_DROP_SKILL_STONE_BASE_MISSING monster=" .. tostring(monsterId))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 		end
@@ -470,6 +498,10 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 					log_error("DE-DATA MONSTER_DROP_HIDDEN_MISSING monster=" .. tostring(entry.monsterId))
 					return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 				end
+				if hiddenSkillStoneCoverage[entry.monsterId] ~= true then
+					log_error("DE-DATA MONSTER_DROP_SKILL_STONE_HIDDEN_MISSING monster=" .. tostring(entry.monsterId))
+					return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				end
 			end
 		end
 		return { ok = true }
@@ -477,8 +509,9 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonContentCatalogs(table state, any monsterData, any dungeonData, any dungeonPoolData,
-		any hiddenBossPoolData, any monsterDropData, any encounterPoolData, any eventData, any choiceData,
+		any hiddenBossPoolData, any monsterDropData, any skillData, any encounterPoolData, any eventData, any choiceData,
 		any eventPoolData, any trapData, any trapPoolData, any choiceDataForTraps)
+		-- Builds the validated dungeon-content aggregate in dependency order.
 		local monsterResult = self:BuildMonsterCatalog(state, monsterData)
 		if monsterResult.ok ~= true then
 			return monsterResult
@@ -491,7 +524,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		end
 		local hiddenBossPoolResult = self:BuildDungeonHiddenBossPools(state, hiddenBossPoolData)
 		if hiddenBossPoolResult.ok ~= true then return hiddenBossPoolResult end
-		local dropResult = self:BuildMonsterDropEntries(state, monsterDropData)
+		local dropResult = self:BuildMonsterDropEntries(state, monsterDropData, skillData)
 		if dropResult.ok ~= true then return dropResult end
 		local encounterResult = self:BuildMonsterEncounterPools(state, encounterPoolData)
 		if encounterResult.ok ~= true then
@@ -519,6 +552,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		local dungeonPoolData = _GameDataRepositoryLogic:GetTable("DungeonMonsterPoolData")
 		local hiddenBossPoolData = _GameDataRepositoryLogic:GetTable("DungeonHiddenBossPoolData")
 		local monsterDropData = _GameDataRepositoryLogic:GetTable("MonsterDropData")
+		local skillData = _GameDataRepositoryLogic:GetTable("SkillCatalogData")
 		local encounterPoolData = _GameDataRepositoryLogic:GetTable("MonsterEncounterPoolData")
 		local eventData = _GameDataRepositoryLogic:GetTable("EventData")
 		local choiceData = _GameDataRepositoryLogic:GetTable("EventChoiceData")
@@ -527,13 +561,13 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		local trapPoolData = _GameDataRepositoryLogic:GetTable("TrapPoolData")
 		local themeData = _GameDataRepositoryLogic:GetTable("ContentThemeData")
 		if monsterData == nil or dungeonData == nil or dungeonPoolData == nil or hiddenBossPoolData == nil
-			or monsterDropData == nil or encounterPoolData == nil or eventData == nil
+			or monsterDropData == nil or skillData == nil or encounterPoolData == nil or eventData == nil
 			or choiceData == nil or eventPoolData == nil or trapData == nil or trapPoolData == nil or themeData == nil then
 			log_error("DE-DATA DUNGEON_CONTENT_TABLE_MISSING")
 			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		if monsterData:GetRowCount() < 1 or dungeonData:GetRowCount() < 1 or dungeonPoolData:GetRowCount() < 1
-			or hiddenBossPoolData:GetRowCount() < 1 or monsterDropData:GetRowCount() < 1
+			or hiddenBossPoolData:GetRowCount() < 1 or monsterDropData:GetRowCount() < 1 or skillData:GetRowCount() < 1
 			or encounterPoolData:GetRowCount() < 1 or eventData:GetRowCount() < 1
 			or choiceData:GetRowCount() < 1 or eventPoolData:GetRowCount() < 1
 			or trapData:GetRowCount() < 1 or trapPoolData:GetRowCount() < 1
@@ -550,7 +584,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		state.ContentThemeAliases = themeResult.contentThemeAliases
 		state.ContentThemeOrder = themeResult.contentThemeOrder
 		local catalogResult = self:BuildDungeonContentCatalogs(state, monsterData, dungeonData, dungeonPoolData,
-			hiddenBossPoolData, monsterDropData, encounterPoolData, eventData, choiceData, eventPoolData,
+			hiddenBossPoolData, monsterDropData, skillData, encounterPoolData, eventData, choiceData, eventPoolData,
 			trapData, trapPoolData, choiceData)
 		if catalogResult.ok ~= true then
 			return catalogResult

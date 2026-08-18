@@ -4,7 +4,7 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateRivalPlunderPolicy()
 		-- Freezes the catalog values that define manual rival cargo transfer for one persisted run.
-		return { schemaVersion = 1, algorithm = "manual-rival-plunder-v1",
+		return { schemaVersion = 2, algorithm = "manual-rival-plunder-v2",
 			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
 			supplyBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PLUNDER_SUPPLY_BP"),
 			itemBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PLUNDER_ITEM_BP") }
@@ -13,8 +13,14 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateRivalPlunderPolicy(table policy)
 		-- Rejects malformed persisted policies instead of silently changing a run's frozen economy.
-		if type(policy) ~= "table" or policy.schemaVersion ~= 1
-			or policy.algorithm ~= "manual-rival-plunder-v1" then
+		if type(policy) ~= "table" then
+			return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
+		end
+		if policy.schemaVersion == 1 then
+			if policy.algorithm ~= "manual-rival-plunder-v1" then return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" } end
+		elseif policy.schemaVersion == 2 then
+			if policy.algorithm ~= "manual-rival-plunder-v2" then return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" } end
+		else
 			return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
 		end
 		local bpFull = policy.bpFull
@@ -93,10 +99,12 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			run.rivalPlunderAppliedKeys = { schemaVersion = 2 }
 		end
 		run.rivalPlunderAppliedKeys.schemaVersion = 2
+		local summary = { schemaVersion = 2, applied = true,
+			supplyAmount = plan.supplyAmount or 0, itemUnits = plan.itemUnits or 0,
+			progressionItemUnits = plan.progressionItemUnits or 0,
+			treasureKey = plan.treasureKey == true }
 		run.rivalPlunderAppliedKeys[battleKey] = { schemaVersion = 2, battleKey = battleKey,
-			plan = _AsyncSnapshotLogic:CopyValue(plan), summary = { schemaVersion = 1, applied = true,
-				supplyAmount = plan.supplyAmount or 0, itemUnits = plan.itemUnits or 0,
-				treasureKey = plan.treasureKey == true } }
+			plan = _AsyncSnapshotLogic:CopyValue(plan), summary = summary }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -110,12 +118,22 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 		local priorPlan = prior.plan or {}
 		if priorPlan.winnerPartyId ~= plan.winnerPartyId or priorPlan.loserPartyId ~= plan.loserPartyId
 			or priorPlan.supplyAmount ~= plan.supplyAmount or priorPlan.itemUnits ~= plan.itemUnits
+			or (priorPlan.progressionItemUnits or 0) ~= (plan.progressionItemUnits or 0)
 			or (priorPlan.treasureKey == true) ~= (plan.treasureKey == true) then
 			return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
 		end
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
 			if type(priorPlan.resources) ~= "table" or type(plan.resources) ~= "table"
 				or priorPlan.resources[resourceId] ~= plan.resources[resourceId] then
+				return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
+			end
+		end
+		local priorItems = priorPlan.progressionItems or {}
+		local currentItems = plan.progressionItems or {}
+		if #priorItems ~= #currentItems then return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" } end
+		for index, row in ipairs(priorItems) do
+			local current = currentItems[index]
+			if current == nil or row.itemKey ~= current.itemKey or row.quantity ~= current.quantity then
 				return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
 			end
 		end
@@ -161,16 +179,48 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 			remaining[resourceId] -= 1
 			resources[resourceId] += 1
 		end
-		-- The run-scoped treasure key transfers whole: it is a single session token, so there is nothing
-		-- to draw or split. The winner only takes it when it does not already hold one, otherwise the key
-		-- would be destroyed rather than plundered (a Run has one chest, so a second key is dead state).
-		local treasureKey = _TreasureChestDomainLogic:HasKey(loser)
-			and not _TreasureChestDomainLogic:HasKey(winner)
-		return { ok = true, code = "OK", plan = { schemaVersion = 1,
+		local progressionItems = {}
+		local progressionItemUnits = 0
+		if policy.schemaVersion == 2 and type(loser.recoveredItems) == "table" and loser.recoveredItems.schemaVersion == 1 then
+			local sourceRows = loser.recoveredItems.rows or {}
+			local remainingProgression = {}
+			local progressionTotal = 0
+			for index, row in ipairs(sourceRows) do
+				remainingProgression[index] = math.max(0, math.floor(row.quantity or 0))
+				progressionTotal += remainingProgression[index]
+			end
+			progressionItemUnits = math.floor(progressionTotal * policy.itemBp / policy.bpFull)
+			local selected = {}
+			for drawIndex = 1, progressionItemUnits do
+				local pickedIndex = _DeterministicRandomLogic:WeightedIndexV1(math.floor(run.seed or 0),
+					battleKey .. ":progression:" .. tostring(drawIndex), remainingProgression)
+				if pickedIndex < 1 or remainingProgression[pickedIndex] == nil or remainingProgression[pickedIndex] <= 0 then
+					return { ok = false, code = "RIVAL_PLUNDER_PROGRESSION_DRAW_INVALID" }
+				end
+				remainingProgression[pickedIndex] -= 1
+				selected[pickedIndex] = (selected[pickedIndex] or 0) + 1
+			end
+			for index, quantity in pairs(selected) do
+				local row = _AsyncSnapshotLogic:CopyValue(sourceRows[index])
+				row.quantity = quantity
+				table.insert(progressionItems, row)
+			end
+			table.sort(progressionItems, function(a, b) return tostring(a.itemKey or "") < tostring(b.itemKey or "") end)
+		end
+		-- The run-scoped treasure key transfers whole: it is a single session token, so there is nothing to split.
+		local treasureKey = _TreasureChestDomainLogic:HasKey(loser) and _TreasureChestDomainLogic:CanReceiveKey(winner)
+		local plan = { schemaVersion = policy.schemaVersion,
 			algorithm = policy.algorithm, battleKey = battleKey,
 			winnerPartyId = winner.partyId, loserPartyId = loser.partyId,
 			supplyAmount = supplyAmount, itemUnits = itemUnits, resources = resources,
-			treasureKey = treasureKey } }
+			treasureKey = treasureKey }
+		if policy.schemaVersion == 2 then
+			plan.progressionItemUnits = progressionItemUnits
+			if #progressionItems > 0 then
+				plan.progressionItems = progressionItems
+			end
+		end
+		return { ok = true, code = "OK", plan = plan }
 	end
 
 end

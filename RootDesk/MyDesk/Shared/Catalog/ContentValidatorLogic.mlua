@@ -463,6 +463,51 @@ script ContentValidatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ValidateMonsterDropSkillStoneCoverage(table monsterIds, table hiddenBossMonsterIds)
+		-- Validates canonical per-monster skill-stone references and required BASE/HIDDEN coverage.
+		local skillData = _DataService:GetTable("SkillCatalogData")
+		local canonicalSkillStoneIds = {}
+		for row = 1, skillData:GetRowCount() do
+			if skillData:GetCell(row, "enabled") == "true" and skillData:GetCell(row, "skillClass") == "SLOT" then
+				canonicalSkillStoneIds[skillData:GetCell(row, "skillId") or ""] = true
+			end
+		end
+		local monsterDrops = _DataService:GetTable("MonsterDropData")
+		local monsterDropCoverage = {}
+		local baseSkillStoneCoverage = {}
+		local hiddenSkillStoneCoverage = {}
+		for row = 1, monsterDrops:GetRowCount() do
+			local monsterId = monsterDrops:GetCell(row, "monsterId")
+			local dropContext = monsterDrops:GetCell(row, "dropContext")
+			local itemKind = monsterDrops:GetCell(row, "itemKind")
+			local itemTemplateId = monsterDrops:GetCell(row, "itemTemplateId") or ""
+			if monsterIds[monsterId] ~= true then return { ok = false, code = "MONSTER_DROP_REF_INVALID" } end
+			if dropContext == "BASE" then monsterDropCoverage[monsterId] = true end
+			if itemKind == "SKILL_STONE" then
+				local skillId = string.sub(itemTemplateId, 1, 12) == "skill_stone."
+					and string.sub(itemTemplateId, 13) or ""
+				if canonicalSkillStoneIds[skillId] ~= true then
+					return { ok = false, code = "MONSTER_DROP_SKILL_STONE_REF_INVALID" }
+				end
+				if dropContext == "BASE" then baseSkillStoneCoverage[monsterId] = true
+				elseif dropContext == "HIDDEN" then hiddenSkillStoneCoverage[monsterId] = true end
+			end
+		end
+		for monsterId, _ in pairs(monsterIds) do
+			if monsterDropCoverage[monsterId] ~= true then return { ok = false, code = "MONSTER_DROP_COVERAGE_INVALID" } end
+			if baseSkillStoneCoverage[monsterId] ~= true then
+				return { ok = false, code = "MONSTER_DROP_SKILL_STONE_COVERAGE_INVALID" }
+			end
+		end
+		for monsterId, _ in pairs(hiddenBossMonsterIds) do
+			if hiddenSkillStoneCoverage[monsterId] ~= true then
+				return { ok = false, code = "HIDDEN_MONSTER_DROP_SKILL_STONE_COVERAGE_INVALID" }
+			end
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ValidateCanonicalDungeonContent()
 		-- Confirms canonical references, central repository caches, and every graph variant.
 		if not _DungeonContentRepositoryLogic:IsDungeonContentCatalogReady() then
@@ -485,32 +530,22 @@ script ContentValidatorLogic extends Logic
 		end
 		local hiddenBossPools = _DataService:GetTable("DungeonHiddenBossPoolData")
 		local hiddenBossDungeonCoverage = {}
+		local hiddenBossMonsterIds = {}
 		for row = 1, hiddenBossPools:GetRowCount() do
 			local dungeonId = hiddenBossPools:GetCell(row, "dungeonId")
 			if dungeonIds[dungeonId] ~= true or monsterIds[hiddenBossPools:GetCell(row, "monsterId")] ~= true then
 				return { ok = false, code = "HIDDEN_BOSS_POOL_REF_INVALID" }
 			end
 			hiddenBossDungeonCoverage[dungeonId] = true
+			hiddenBossMonsterIds[hiddenBossPools:GetCell(row, "monsterId")] = true
 		end
 		for dungeonId, _ in pairs(dungeonIds) do
 			if hiddenBossDungeonCoverage[dungeonId] ~= true then
 				return { ok = false, code = "HIDDEN_BOSS_POOL_COVERAGE_INVALID" }
 			end
 		end
-		local monsterDrops = _DataService:GetTable("MonsterDropData")
-		local monsterDropCoverage = {}
-		for row = 1, monsterDrops:GetRowCount() do
-			local monsterId = monsterDrops:GetCell(row, "monsterId")
-			if monsterIds[monsterId] ~= true then
-				return { ok = false, code = "MONSTER_DROP_REF_INVALID" }
-			end
-			if monsterDrops:GetCell(row, "dropContext") == "BASE" then monsterDropCoverage[monsterId] = true end
-		end
-		for monsterId, _ in pairs(monsterIds) do
-			if monsterDropCoverage[monsterId] ~= true then
-				return { ok = false, code = "MONSTER_DROP_COVERAGE_INVALID" }
-			end
-		end
+		local monsterDropResult = self:ValidateMonsterDropSkillStoneCoverage(monsterIds, hiddenBossMonsterIds)
+		if not monsterDropResult.ok then return monsterDropResult end
 		local encounterPools = _DataService:GetTable("MonsterEncounterPoolData")
 		for row = 1, encounterPools:GetRowCount() do
 			if monsterIds[encounterPools:GetCell(row, "monsterId")] ~= true then

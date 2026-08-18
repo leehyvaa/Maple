@@ -536,12 +536,24 @@ script SettlementRewardSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildProgressionDropItems( table run, table party, integer retainedBp)
-		-- Materializes event promises plus normal/boss skill-stone and equipment rolls.
-		-- The resulting rows are real inventory contracts, not presentation-only counters.
+		-- Legacy runs roll here; carried-item runs retain progression cargo while authored materials settle once here.
 		local items = {}
-		if party == nil then
+		if party == nil then return items end
+		if run.manual ~= nil and run.manual.carriedItemRuleVersion == "manual-carried-items-v1" then
+			for _, carried in ipairs(_ManualProgressionCargoSupportLogic:BuildSettlementItems(run, party, retainedBp)) do
+				table.insert(items, carried)
+			end
+			local carriedBasisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+			local authored = {}
+			_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(authored, run, party, retainedBp, carriedBasisPoints)
+			for _, authoredItem in ipairs(authored) do
+				if authoredItem.kind ~= "EQUIPMENT" and authoredItem.kind ~= "SKILL_STONE" then
+					table.insert(items, authoredItem)
+				end
+			end
 			return items
 		end
+		-- Monster skill-stone identity/chance is owned by MonsterDropData; equipment remains grade-shared.
 		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
 			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOW")))
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
@@ -550,25 +562,9 @@ script SettlementRewardSupportLogic extends Logic
 			return items
 		end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
-		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
-			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
-			for entryIndex, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(
-				source.monsterId or "", context)) do
-				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":"
-					.. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
-				local sourceRewardBp = math.max(0, math.min(basisPoints, source.rewardBp or basisPoints))
-				local effectiveChanceBp = math.floor((entry.chanceBp or 0) * sourceRewardBp / basisPoints)
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < effectiveChanceBp
-					and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":retain") then
-					local minimum = math.max(1, entry.minQuantity or 1)
-					local maximum = math.max(minimum, entry.maxQuantity or minimum)
-					local quantity = minimum + (_SettlementRewardPolicyLogic:StableRewardRoll(
-						run, salt .. ":quantity", math.max(1, maximum - minimum + 1)))
-					table.insert(items, { templateId = entry.itemTemplateId, kind = entry.itemKind,
-						quantity = quantity, monsterId = source.monsterId, dropContext = context })
-				end
-			end
-		end
+		_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items, run, party, retainedBp, basisPoints)
+		local snapshots = party.snapshots or {}
+		local bossMinContributionBp = _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP")
 		for index = 1, math.max(0, party.pendingSkillStoneRewards or 0) do
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = retainedBp, salt = "event-stone:" .. tostring(index), isBossDrop = false })
@@ -576,9 +572,6 @@ script SettlementRewardSupportLogic extends Logic
 		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
 			_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, retainedBp, "event-equipment:" .. tostring(index))
 		end
-		local snapshots = party.snapshots or {}
-		local stoneChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,
-			math.min(basisPoints, gradeRule.normalSkillStoneChanceBp + (party.skillStoneBonusBp or 0)))
 		local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,
 			math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
 		-- New runs separate first-clear monster kills from repeat clears. Repeat clears keep their
@@ -589,10 +582,6 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
 		for index = 1, math.min(killCap, math.max(0, dropEligibleKills)) do
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "normal-stone:" .. tostring(index), basisPoints) < stoneChance then
-				_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
-					retainedBp = retainedBp, salt = "normal-stone:" .. tostring(index), isBossDrop = false })
-			end
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "normal-equipment:" .. tostring(index), basisPoints) < equipmentChance then
 				_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, retainedBp, "normal-equipment:" .. tostring(index))
 			end
@@ -604,14 +593,9 @@ script SettlementRewardSupportLogic extends Logic
 			or environment.hiddenBossDefeated == true)
 		local contributionBp = party.bossContributionBp or 0
 		if bossDefeated
-			and contributionBp >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP") then
+			and contributionBp >= bossMinContributionBp then
 			local chanceRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_DROP_RATE_BANDS",
 				contributionBp)
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-stone", basisPoints)
-				< math.floor(gradeRule.bossSkillStoneChanceBp * chanceRateBp / basisPoints) then
-				_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
-					retainedBp = retainedBp, salt = "boss-stone", isBossDrop = true })
-			end
 			local bossEquipmentChance = math.max(gradeRule.bossEquipmentFloorBp,
 				math.floor(gradeRule.bossEquipmentChanceBp * chanceRateBp / basisPoints))
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-equipment", basisPoints) < bossEquipmentChance then
@@ -623,6 +607,7 @@ script SettlementRewardSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void RecordDefeatedMonsterDrops(table party, table battle, table pendingBattle)
+		-- Records defeated monster identities once so settlement can resolve their authored drop rows.
 		if party == nil or battle == nil or battle.winner ~= "PARTY" then return end
 		local defeatedMonsterIds = battle.defeatedMonsterIds or {}
 		if #defeatedMonsterIds < 1 then return end
@@ -635,8 +620,8 @@ script SettlementRewardSupportLogic extends Logic
 		local context = pending.encounterKind == "HIDDEN_BOSS" and "HIDDEN" or "BASE"
 		for index, monsterId in ipairs(defeatedMonsterIds) do
 			table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
-				battleKey = battleKey, sourceIndex = index, rewardBp = pending.repeatRewardBp
-					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL") })
+				encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
+				rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL") })
 		end
 		party.monsterDropBattleKeys[battleKey] = true
 		log("DE-DROP MONSTER_SOURCES_RECORDED battle=" .. tostring(battleKey)

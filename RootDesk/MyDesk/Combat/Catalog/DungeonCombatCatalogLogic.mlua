@@ -290,11 +290,12 @@ script DungeonCombatCatalogLogic extends Logic
 					"ELITE_MINION:" .. tostring(index)))
 			end
 		else
+			local picked = self:PickWeightedMonster(normalPool, seed, "NORMAL_TYPE")
 			local minimumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_MONSTER_COUNT_MIN")
 			local countRange = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_MONSTER_COUNT_MAX") - minimumCount + 1
 			local normalCount = minimumCount + (math.abs(seed) % countRange)
 			for index = 1, normalCount do
-				table.insert(selections, self:PickWeightedMonster(normalPool, seed + index * 31, "NORMAL:" .. tostring(index)))
+				table.insert(selections, { monsterId = picked.monsterId, monsterRole = "NORMAL", weight = picked.weight })
 			end
 		end
 		return selections

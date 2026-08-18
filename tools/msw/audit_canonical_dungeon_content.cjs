@@ -129,7 +129,7 @@ const expectedCounts = {
   DungeonCatalogData: 20,
   DungeonMonsterPoolData: 110,
   DungeonHiddenBossPoolData: 20,
-  MonsterDropData: 76,
+  MonsterDropData: 142,
   EventData: 60,
   EventChoiceData: 64,
   EventPoolData: 280,
@@ -199,9 +199,15 @@ for (const row of data.DungeonHiddenBossPoolData) {
 }
 for (const dungeon of dungeons) check((hiddenBossPoolCoverage.get(dungeon.dungeonId) || 0) >= 1, `${dungeon.dungeonId} hidden boss pool empty`);
 
+const skillCatalog = readCsv("SkillCatalogData");
+const canonicalSlotSkillIds = new Set(skillCatalog
+  .filter((row) => row.enabled === "true" && row.skillClass === "SLOT")
+  .map((row) => row.skillId));
 const dropKeys = new Set();
 const baseDropCoverage = new Set();
 const hiddenDropCoverage = new Set();
+const baseSkillStoneCoverage = new Set();
+const hiddenSkillStoneCoverage = new Set();
 for (const row of data.MonsterDropData) {
   check(monsterIds.has(row.monsterId), `monster drop missing monster ${row.monsterId}`);
   check(row.dropContext === "BASE" || row.dropContext === "HIDDEN", `${row.monsterId} invalid drop context ${row.dropContext}`);
@@ -214,9 +220,21 @@ for (const row of data.MonsterDropData) {
   check(!dropKeys.has(key), `duplicate monster drop ${key}`);
   dropKeys.add(key);
   if (row.dropContext === "BASE") baseDropCoverage.add(row.monsterId); else hiddenDropCoverage.add(row.monsterId);
+  if (row.itemKind === "SKILL_STONE") {
+    const skillId = row.itemTemplateId.startsWith("skill_stone.") ? row.itemTemplateId.slice(12) : "";
+    check(canonicalSlotSkillIds.has(skillId), `${row.monsterId} invalid skill stone ${row.itemTemplateId}`);
+    if (row.dropContext === "BASE") baseSkillStoneCoverage.add(row.monsterId);
+    else hiddenSkillStoneCoverage.add(row.monsterId);
+  }
 }
-for (const monsterId of monsterIds) check(baseDropCoverage.has(monsterId), `${monsterId} missing BASE drop table`);
-for (const monsterId of hiddenBossMonsterIds) check(hiddenDropCoverage.has(monsterId), `${monsterId} missing HIDDEN drop table`);
+for (const monsterId of monsterIds) {
+  check(baseDropCoverage.has(monsterId), `${monsterId} missing BASE drop table`);
+  check(baseSkillStoneCoverage.has(monsterId), `${monsterId} missing BASE skill stone`);
+}
+for (const monsterId of hiddenBossMonsterIds) {
+  check(hiddenDropCoverage.has(monsterId), `${monsterId} missing HIDDEN drop table`);
+  check(hiddenSkillStoneCoverage.has(monsterId), `${monsterId} missing HIDDEN skill stone`);
+}
 for (const grade of ["LOWER", "INTERMEDIATE", "UPPER", "HIGHEST"]) check(gradeCoverage.get(grade) === 5, `${grade} coverage must be 5`);
 for (const theme of validThemes) check(themeCoverage.get(theme) === 4, `${theme} coverage must be 4`);
 

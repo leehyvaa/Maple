@@ -174,10 +174,10 @@ script ManualExplorationActivitySupportLogic extends Logic
 			return { ok = false, code = "RIVAL_PLUNDER_TOTAL_INVALID" }
 		end
 		-- The key is a single session token: the loser must still hold it and the winner must be
-		-- empty-handed, otherwise moving it would destroy it instead of transferring it.
+		-- able to receive it (held=false and spent=false), otherwise moving it would destroy it instead of transferring it.
 		local treasureKey = plan.treasureKey == true
 		if treasureKey and (not _TreasureChestDomainLogic:HasKey(loser)
-			or _TreasureChestDomainLogic:HasKey(winner)) then
+			or not _TreasureChestDomainLogic:CanReceiveKey(winner)) then
 			return { ok = false, code = "RIVAL_PLUNDER_TREASURE_KEY_INVALID" }
 		end
 		return { ok = true, code = "OK", orderedIds = orderedIds, treasureKey = treasureKey }

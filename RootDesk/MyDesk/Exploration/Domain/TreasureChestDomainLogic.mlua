@@ -20,6 +20,14 @@ script TreasureChestDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean CanReceiveKey(table party)
+		-- Authoritative check for whether a squad can receive a transferred key.
+		local state = party ~= nil and party.treasureKey or nil
+		if state == nil then return true end
+		return state.held ~= true and state.spent ~= true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GrantKey(table run, table party, string eventId)
 		-- Grants the run-scoped chest key from an event effect. A repeat grant is reported as a
 		-- duplicate so the event still resolves successfully without stacking keys.

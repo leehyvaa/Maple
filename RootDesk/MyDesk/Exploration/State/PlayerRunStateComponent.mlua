@@ -318,7 +318,17 @@ script PlayerRunStateComponent extends Component
 		if _TreasureChestDomainLogic:HasKey(party) then
 			table.insert(rows, { resourceId = "treasure_key", quantity = 1, runScoped = true }); totalItems += 1
 		end
-		local cargo = { schemaVersion = 1, totalItems = totalItems }
+		for _, item in ipairs(type(party) == "table" and type(party.recoveredItems) == "table"
+			and (party.recoveredItems.rows or {}) or {}) do
+			local quantity = math.max(0, math.floor(item.quantity or 0))
+			if quantity > 0 then
+				table.insert(rows, { itemKey = item.itemKey or "", kind = item.kind or "", templateId = item.templateId or "",
+					skillId = item.skillId or "", grade = item.grade or "", itemLevel = item.itemLevel or 0,
+					displayName = item.displayName or "", quantity = quantity })
+				totalItems += quantity
+			end
+		end
+		local cargo = { schemaVersion = 2, totalItems = totalItems }
 		if #rows > 0 then
 			cargo.rows = rows
 		end

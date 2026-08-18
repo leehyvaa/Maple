@@ -114,6 +114,12 @@ script RewardSummaryUILogic extends Logic
 			return presentation ~= nil and presentation.label or ""
 		end
 		if row.kind == "SUPPLY" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.supply") end
+		if row.kind == "EQUIPMENT" then return row.displayName or row.templateId or "" end
+		if row.kind == "SKILL_STONE" then
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			local prefix = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") or ""
+			return prefix ~= "" and (prefix .. " - " .. tostring(row.displayName or "")) or tostring(row.displayName or row.templateId or "")
+		end
 		return ""
 	end
 
@@ -123,19 +129,31 @@ script RewardSummaryUILogic extends Logic
 		if not isvalid(icon) then return end
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef("")
 		icon.Enable = false
-		if data.kind ~= "RESOURCE_ITEM" then return end
+		local ruid = ""
 		local resourceId = tostring(data.resourceId or "")
-		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
-		local assetKey = presentation ~= nil and presentation.assetKey or ""
-		local ruid = assetKey ~= "" and _PresentationAssetCatalogLogic:GetRuid(assetKey) or ""
+		if data.kind == "RESOURCE_ITEM" then
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
+			local assetKey = presentation ~= nil and presentation.assetKey or ""
+			ruid = assetKey ~= "" and _PresentationAssetCatalogLogic:GetRuid(assetKey) or ""
+		elseif data.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(data.templateId or "")
+			ruid = visual ~= nil and (visual.iconImageRuid or "") or ""
+		elseif data.kind == "SKILL_STONE" then
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			ruid = catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, data.templateId or "") or ""
+		else
+			return
+		end
 		if ruid == nil or ruid == "" then
-			log_warning("DE-REWARD ICON_MISSING resourceId=" .. resourceId .. " assetKey=" .. assetKey)
+			log_warning("DE-REWARD ICON_MISSING kind=" .. tostring(data.kind) .. " id="
+				.. tostring(data.resourceId or data.templateId or ""))
 			return
 		end
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
 		icon.SpriteGUIRendererComponent.Color = Color.white
 		icon.Enable = true
-		log("DE-REWARD ICON_BOUND resourceId=" .. resourceId .. " assetKey=" .. assetKey .. " ruid=" .. ruid)
+		log("DE-REWARD ICON_BOUND kind=" .. tostring(data.kind) .. " id="
+			.. tostring(data.resourceId or data.templateId or "") .. " ruid=" .. ruid)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -157,7 +175,7 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		if self.CurrentSummary == nil then return end
-		local plunder = self.CurrentSummary.schemaVersion == 3
+		local plunder = self.CurrentSummary.sourceKind == "RIVAL"
 		self.TitleText.Text = plunder and _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.title")
 			or _PresentationCopyCatalogLogic:Text("ui.reward_summary.title")
 		if plunder then

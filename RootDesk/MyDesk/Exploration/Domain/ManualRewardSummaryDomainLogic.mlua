@@ -242,6 +242,7 @@ script ManualRewardSummaryDomainLogic extends Logic
 		if type(summary) ~= "table" then return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" } end
 		if summary.schemaVersion == 2 then return self:ValidateSummaryV2Contract(summary) end
 		if summary.schemaVersion == 3 then return self:ValidateSummaryV3Contract(summary) end
+		if summary.schemaVersion == 4 then return _ManualProgressionCargoSupportLogic:ValidateSummaryV4Contract(summary) end
 		return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" }
 	end
 
@@ -436,36 +437,50 @@ script ManualRewardSummaryDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CaptureParty(table party)
-		-- Copies only recovered items and auxiliary values that may become immediate schema-v2 rows.
+		-- Copies carried resources, progression items, and supply for immediate reward delta construction.
 		local source = party or {}
 		local recovered = source.recoveredResources or {}
 		local capturedResources = self:CreateRecoveredResources()
 		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
 			capturedResources[resourceId] = math.max(0, math.floor(recovered[resourceId] or 0))
 		end
-		return { recoveredResources = capturedResources,
+		local capturedItems = _ManualProgressionCargoSupportLogic:CreateRecoveredItems()
+		local capturedRows = {}
+		for _, row in ipairs(type(source.recoveredItems) == "table" and (source.recoveredItems.rows or {}) or {}) do
+			local quantity = math.max(0, math.floor(row.quantity or 0))
+			if quantity > 0 and _ManualProgressionCargoSupportLogic:BuildRecoveredItemKey(row) ~= "" then
+				local copy = _AsyncSnapshotLogic:CopyValue(row)
+				copy.quantity = quantity
+				table.insert(capturedRows, copy)
+			end
+		end
+		if #capturedRows > 0 then capturedItems.rows = capturedRows end
+		return { recoveredResources = capturedResources, recoveredItems = capturedItems,
 			supply = math.max(0, math.floor(source.supply or 0)) }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCandidate(string sourceKind, table beforeParty, table afterParty)
 		-- Builds a trusted positive-delta candidate from detached before and after party snapshots.
-		if not self:IsSourceKindAllowed(sourceKind) then
-			return { ok = false, code = "REWARD_SUMMARY_SOURCE_INVALID" }
-		end
+		if not self:IsSourceKindAllowed(sourceKind) then return { ok = false, code = "REWARD_SUMMARY_SOURCE_INVALID" } end
 		local before = self:CaptureParty(beforeParty)
 		local after = self:CaptureParty(afterParty)
-		local rows = {}
+		local resourceRows = {}
 		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
-			table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId,
+			table.insert(resourceRows, { kind = "RESOURCE_ITEM", resourceId = resourceId,
 				quantity = math.max(0, after.recoveredResources[resourceId] - before.recoveredResources[resourceId]) })
 		end
-		table.insert(rows, { kind = "SUPPLY", quantity = math.max(0, after.supply - before.supply) })
-		local normalized = self:NormalizeRows(rows)
+		table.insert(resourceRows, { kind = "SUPPLY", quantity = math.max(0, after.supply - before.supply) })
+		local normalized = self:NormalizeRows(resourceRows)
 		if not normalized.ok then return normalized end
-		return { ok = true, code = "OK", candidate = {
-			schemaVersion = 2, sourceKind = sourceKind, rows = normalized.rows
-		} }
+		local itemRows = _ManualProgressionCargoSupportLogic:BuildRecoveredItemDeltaRows(before.recoveredItems, after.recoveredItems, false)
+		if #itemRows == 0 then
+			return { ok = true, code = "OK", candidate = { schemaVersion = 2, sourceKind = sourceKind, rows = normalized.rows } }
+		end
+		local rows = {}
+		for _, row in ipairs(normalized.rows) do table.insert(rows, row) end
+		for _, row in ipairs(itemRows) do table.insert(rows, row) end
+		return { ok = true, code = "OK", candidate = { schemaVersion = 4, sourceKind = sourceKind, rows = rows } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -485,9 +500,15 @@ script ManualRewardSummaryDomainLogic extends Logic
 		end
 		local supplyDelta = after.supply - before.supply
 		if supplyDelta ~= 0 then table.insert(rows, { kind = "SUPPLY", quantity = supplyDelta }) end
-		local validated = self:ValidatePlunderRows(rows, outcome)
-		if not validated.ok then return validated end
-		return { ok = true, code = "OK", candidate = { schemaVersion = 3,
+		local itemRows = _ManualProgressionCargoSupportLogic:BuildRecoveredItemDeltaRows(before.recoveredItems, after.recoveredItems, true)
+		if #itemRows == 0 then
+			local validated = self:ValidatePlunderRows(rows, outcome)
+			if not validated.ok then return validated end
+			return { ok = true, code = "OK", candidate = { schemaVersion = 3,
+				sourceKind = "RIVAL", outcome = outcome, rows = rows } }
+		end
+		for _, row in ipairs(itemRows) do table.insert(rows, row) end
+		return { ok = true, code = "OK", candidate = { schemaVersion = 4,
 			sourceKind = "RIVAL", outcome = outcome, rows = rows } }
 	end
 
@@ -514,6 +535,9 @@ script ManualRewardSummaryDomainLogic extends Logic
 			if not rowsResult.ok then return rowsResult end
 			summary = { schemaVersion = 3, sourceActionId = sourceActionId, runId = runId,
 				version = version, sourceKind = "RIVAL", outcome = candidate.outcome, rows = candidate.rows }
+		elseif candidate.schemaVersion == 4 then
+			summary = { schemaVersion = 4, sourceActionId = sourceActionId, runId = runId, version = version,
+				sourceKind = candidate.sourceKind, outcome = candidate.outcome, rows = candidate.rows or {} }
 		else
 			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_INVALID" }
 		end

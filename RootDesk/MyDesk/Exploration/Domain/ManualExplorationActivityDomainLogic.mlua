@@ -526,11 +526,24 @@ script ManualExplorationActivityDomainLogic extends Logic
 			winner.recoveredResources[resourceId] += quantity
 			loser.recoveredResources[resourceId] -= quantity
 		end
-		if treasureKey then _TreasureChestDomainLogic:TransferKey(run, loser, winner) end
+		if plan.schemaVersion == 2 and (plan.progressionItemUnits or 0) > 0 then
+			local itemTransfer = _ManualProgressionCargoSupportLogic:ApplyRecoveredItemTransfer(
+				winner, loser, plan.progressionItems or {})
+			if not itemTransfer.ok then return itemTransfer end
+		end
+		if treasureKey then
+			local transferred = _TreasureChestDomainLogic:TransferKey(run, loser, winner)
+			if transferred.ok ~= true then
+				log_error("DE-TREASURE KEY_TRANSFER_FAILED code=" .. tostring(transferred.code))
+				treasureKey = false
+				plan.treasureKey = false
+			end
+		end
 		_ManualExplorationRivalPlunderPolicyLogic:MarkRivalPlunderApplied(run, plan.battleKey, plan)
 		return { ok = true, code = "OK", duplicate = false, plan = plan,
-			summary = { schemaVersion = 1, applied = true,
+			summary = { schemaVersion = plan.schemaVersion or 1, applied = true,
 				supplyAmount = plan.supplyAmount, itemUnits = plan.itemUnits,
+				progressionItemUnits = plan.progressionItemUnits or 0,
 				treasureKey = treasureKey } }
 	end
 
