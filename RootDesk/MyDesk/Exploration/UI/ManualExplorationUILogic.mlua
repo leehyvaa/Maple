@@ -809,7 +809,15 @@ script ManualExplorationUILogic extends Logic
 		self:SetNodeButtonsEnabled(interactionEnabled)
 		self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled
 		self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
-		self.EscapeButton.Enable = interactionEnabled
+		if isvalid(self.EscapeButton) and isvalid(self.EscapeButton.Entity) then
+			if self.AutoReplayActive then
+				self.EscapeButton.Entity.Enable = interactionEnabled
+				self.EscapeButton.Enable = interactionEnabled
+			else
+				self.EscapeButton.Entity.Enable = false
+				self.EscapeButton.Enable = false
+			end
+		end
 		if self.InventoryButton ~= nil then self.InventoryButton.Enable = enabled end
 		-- Own the open node-function choice popup YES/NO here too. Render() runs before the request
 		-- phase is released to IDLE (the presenter only enables YES/NO on an IDLE-phase render), so a

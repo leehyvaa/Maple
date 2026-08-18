@@ -68,8 +68,8 @@ b.sprite("ScreenRoot/Window/HeaderStatus/ClosureChip/Icon",{anchor:"middle-left"
 text("ScreenRoot/Window/HeaderStatus/ClosureChip/Value","45틱",{anchor:"middle-right",pos:[-44,0],pivot:[0.5,0.5],rect_size:[80,38],size:22,bold:true,color:"#FFD43B",alignment:5,bestfit:true,min_font_size:16,overflow:1,display_order:952});
 
 // Escape Port Status (Cleanly separated below the chips / above CommandPanel)
-b.sprite("ScreenRoot/Window/HeaderStatus/PortStatusBadge",{anchor:"middle-center",pos:[0,-60],pivot:[0.5,0.5],rect_size:[416,34],image_ruid:R.panel,color:"#21160F",alpha:0.88,raycast:false,display_order:951});
-text("ScreenRoot/Window/HeaderStatus/PortStatusBadge","탈출포트 개방까지 45틱",{anchor:"middle-center",pos:[0,0],pivot:[0.5,0.5],rect_size:[406,30],size:18,bold:true,color:"#57D96B",outline:true,outline_color:"#170F0D",outline_width:2,alignment:4,bestfit:true,min_font_size:15,overflow:1,display_order:952});
+b.sprite("ScreenRoot/Window/HeaderStatus/PortStatusBadge",{anchor:"middle-center",pos:[0,-58],pivot:[0.5,0.5],rect_size:[416,34],image_ruid:R.panel,color:"#21160F",alpha:0.88,raycast:false,display_order:951});
+text("ScreenRoot/Window/HeaderStatus/PortStatusBadge","탈출포트 개방까지 45틱",{anchor:"middle-center",pos:[0,-58],pivot:[0.5,0.5],rect_size:[416,34],size:18,bold:true,color:"#57D96B",outline:true,outline_color:"#170F0D",outline_width:2,alignment:4,bestfit:true,min_font_size:15,overflow:1,display_order:952});
 
 b.panel("ScreenRoot/Window/MapPanel",{pos:[-245,-45],rect_size:[1320,790],color:"#F5E7C0",alpha:1,raycast:true,display_order:10});
 b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",color:"#DDEFC9",alpha:1,raycast:false,display_order:0});
@@ -112,8 +112,8 @@ text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중
 text("ScreenRoot/Window/CommandPanel/LegendText","노랑  내 소대\n하늘  다른 유저 소대\n빨강  생성 소대\n초록 간선  이동 가능 경로\n주황 간선  감지한 위험 경로\n파랑  확인한 노드",{anchor:"top-center",pos:[0,-210],rect_size:[350,158],size:24,bold:true,color:"#5B432D",alignment:3,bestfit:true,min_font_size:19,overflow:1});
 button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{pos:[-100,-155],rect_size:[186,92],image_ruid:R.ok,font_size:26});
 button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{pos:[100,-155],rect_size:[186,92],font_size:26});
-button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[-170,22],rect_size:[88,88],font_size:24});
-button("ScreenRoot/Window/CommandPanel/EscapeButton","비상 탈출",{anchor:"bottom-center",pos:[0,22],rect_size:[250,94],image_ruid:R.ok});
+button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,22],rect_size:[220,76],font_size:26});
+button("ScreenRoot/Window/CommandPanel/EscapeButton","비상 탈출",{anchor:"bottom-center",pos:[0,22],rect_size:[220,76],image_ruid:R.ok,enable:false});
 
 // Local-only exploration cargo overlay. Runtime owns GridView recycling and never mutates the Run snapshot.
 b.panel("ScreenRoot/Window/InventoryRoot",{rect_size:[980,620],color:"#FFF3D6",alpha:1,raycast:true,enable:false,display_order:2200});
