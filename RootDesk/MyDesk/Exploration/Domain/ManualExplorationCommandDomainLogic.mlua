@@ -8,7 +8,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			FULL_REST = true, AMBUSH_DEFEND = true, WAIT = true,
 			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
 			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, ROUT = true,
-			MINIGAME_COMPLETE = true, NODE_FUNCTION_CHOICE = true }
+			MINIGAME_COMPLETE = true, NODE_FUNCTION_CHOICE = true, ABANDON_RUN = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -30,17 +30,17 @@ script ManualExplorationCommandDomainLogic extends Logic
 		if party.state ~= "ACTIVE" then
 			return { ok = false, failure = self:Failure("PARTY_STATE_INVALID", run) }
 		end
-		if party.bossEngaged == true and command ~= "RESOLVE_BOSS_TICK" then
+		if party.bossEngaged == true and command ~= "RESOLVE_BOSS_TICK" and command ~= "ABANDON_RUN" then
 			return { ok = false, failure = self:Failure("BOSS_SESSION_ACTIVE", run) }
 		end
 		_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
 		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
-		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" and command ~= "ENCOUNTER_CHOICE" then
+		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" and command ~= "ENCOUNTER_CHOICE" and command ~= "ABANDON_RUN" then
 			return { ok = false, failure = self:Failure("ENCOUNTER_CHOICE_REQUIRED", run) }
 		end
 		local activityGate = self:ResolvePendingActivityGateCode(party.pendingActivity, command)
-		if activityGate ~= "" then
+		if activityGate ~= "" and command ~= "ABANDON_RUN" then
 			return { ok = false, failure = self:Failure(activityGate, run) }
 		end
 		if command == "REST"
@@ -89,7 +89,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		-- a manipulated client cannot bypass the popup with USE_NODE, MOVE_PARTY, or WAIT. This
 		-- check precedes the USE_NODE availability check so an open popup always wins.
 		if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
-			and command ~= "NODE_FUNCTION_CHOICE" then
+			and command ~= "NODE_FUNCTION_CHOICE" and command ~= "ABANDON_RUN" then
 			return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_REQUIRED", run) }
 		end
 		if command == "USE_NODE" then
@@ -141,6 +141,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		-- A pending activity owns the command channel until its own completion command arrives.
 		-- TREASURE_CHEST unlocks share the FARMING one-shot minigame envelope, so both require
 		-- MINIGAME_COMPLETE. Returns "" when no activity blocks this command.
+		if command == "ABANDON_RUN" then return "" end
 		local kind = pendingActivity ~= nil and (pendingActivity.kind or "") or ""
 		if kind == "FARMING" or kind == "TREASURE_CHEST" then
 			return command == "MINIGAME_COMPLETE" and "" or "MINIGAME_REQUIRED"
@@ -222,6 +223,12 @@ script ManualExplorationCommandDomainLogic extends Logic
 			return { ok = true, stop = stop, rewardSummaryCandidate = eventResult.rewardSummaryCandidate }
 		elseif command == "MINIGAME_COMPLETE" then
 			return self:ExecuteMiniGameCommand(run, party, argument)
+		elseif command == "ABANDON_RUN" then
+			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "ABANDON_RUN")
+			party.state = "FINISHED_ESCAPE"
+			party.retainedRewardBp = 0
+			party.injuryCause = "ABANDON_RUN"
+			stop = "SETTLEMENT"
 		elseif command == "EMERGENCY_ESCAPE" then
 			-- Leaving before the boss dies forfeits any boss contribution already earned.
 			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "EMERGENCY_ESCAPE")

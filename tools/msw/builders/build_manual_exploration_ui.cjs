@@ -219,6 +219,18 @@ button("ScreenRoot/EncounterRoot/Window/AttackButton","경쟁한다",{anchor:"bo
 button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28});
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 
+// Abandon expedition button (Always visible at bottom-left)
+button("ScreenRoot/Window/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[140,50],rect_size:[180,64],font_size:24,display_order:1000});
+
+// Abandon expedition confirmation popup
+b.empty("ScreenRoot/AbandonConfirmRoot",{anchor:"stretch",enable:false,display_order:4000});
+b.panel("ScreenRoot/AbandonConfirmRoot/Dim",{anchor:"stretch",color:"#100B08",alpha:0.75,raycast:true});
+b.panel("ScreenRoot/AbandonConfirmRoot/Window",{rect_size:[880,480],color:"#1C130E",alpha:1,raycast:true,image_ruid:"360816ef52c648b788f50821e360e732"});
+text("ScreenRoot/AbandonConfirmRoot/Window/Title","원정 포기",{anchor:"top-center",pos:[0,-42],rect_size:[760,60],size:38,bold:true,color:"#FFA8A8",outline:true,outline_color:"#2A0808",outline_width:3});
+text("ScreenRoot/AbandonConfirmRoot/Window/Body","원정을 포기하시겠습니까?\n원정에서 얻은 자원과 경험치를 모두 잃고,\n원정에 소모된 에너지는 돌려받을 수 없습니다.",{anchor:"middle-center",pos:[0,15],rect_size:[780,180],size:25,bold:true,color:"#FFF0E6",alignment:4,bestfit:true,min_font_size:20,overflow:1});
+button("ScreenRoot/AbandonConfirmRoot/Window/YesButton","예",{anchor:"bottom-center",pos:[-140,55],rect_size:[220,80],font_size:28,image_ruid:R.button});
+button("ScreenRoot/AbandonConfirmRoot/Window/NoButton","아니오",{anchor:"bottom-center",pos:[140,55],rect_size:[220,80],font_size:28,image_ruid:R.ok});
+
 // Rival avatars and slash effect for encounter approach scene.
 // Placed in ActivityRoot alongside ally avatars (GatherGuardian/Scout/Mage) so both parties render together.
 avatar("ScreenRoot/ActivityRoot/Rival1",LOOK.guardian,{pos:[330,-120],rect_size:[180,250],enable:false,display_order:10});
@@ -249,6 +261,9 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
+  AbandonButton:"ScreenRoot/Window/AbandonButton",
+  AbandonConfirmRoot:"ScreenRoot/AbandonConfirmRoot",AbandonConfirmTitle:"ScreenRoot/AbandonConfirmRoot/Window/Title",AbandonConfirmBody:"ScreenRoot/AbandonConfirmRoot/Window/Body",
+  AbandonConfirmYesButton:"ScreenRoot/AbandonConfirmRoot/Window/YesButton",AbandonConfirmNoButton:"ScreenRoot/AbandonConfirmRoot/Window/NoButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",
   HeaderStatusRoot:"ScreenRoot/Window/HeaderStatus",
   HeaderSupplyText:"ScreenRoot/Window/HeaderStatus/SupplyChip/Value",

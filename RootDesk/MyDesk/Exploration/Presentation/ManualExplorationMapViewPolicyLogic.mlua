@@ -583,12 +583,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local firstEnabled = true
 		local secondEnabled = true
 		local firstCooldownRemainingTicks = 0
-		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_blocked")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_discard_confirm")
-		elseif canCancel then
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.085")
 		elseif party ~= nil and party.bossEngaged == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.086")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.087")
@@ -596,6 +593,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			-- A MONSTER/FARMING node exposes the node-specific action (사냥하기 / 채광하기)
 			first = self:BuildNodeFunctionActionLabel(party.currentNodeFunction)
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
+		end
 		local secondStyle = "DEFAULT"
 		if nodeType == "PORT" then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
@@ -665,7 +663,6 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		-- Evaluates resolve context command without presentation side effects.
 		local party = self:GetPlayerParty(manual)
 		local nodeType = manual ~= nil and manual.currentNodeType or "START"
-		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
 		if actionIndex == 1 and party ~= nil and party.deferredNodeFunction == true then
 			local functionStatus = party.currentNodeFunction
 			if functionStatus ~= nil and functionStatus.applicable == true and functionStatus.available ~= true then
@@ -705,9 +702,6 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				return { command = manual.environment.centralGateOpen == true and "USE_CENTRAL_GATE" or "USE_NODE", argument = "" }
 			end
 			return { command = "WAIT", argument = "" }
-		end
-		if canCancel then
-			return { command = "CANCEL_RUN", argument = "" }
 		end
 		if party ~= nil and party.bossEngaged == true then
 			return { command = "RESOLVE_BOSS_TICK", argument = "" }

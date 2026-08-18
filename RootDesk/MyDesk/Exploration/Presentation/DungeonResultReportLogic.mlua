@@ -10,6 +10,9 @@ script DungeonResultReportLogic extends Logic
 			return "FORMAL_PORT"
 		end
 		if state == "FINISHED_ESCAPE" then
+			if party ~= nil and party.injuryCause == "ABANDON_RUN" then
+				return "ABANDON"
+			end
 			return "EMERGENCY_ESCAPE"
 		end
 		if state == "FINISHED_CENTRAL_GATE" then
@@ -308,7 +311,7 @@ script DungeonResultReportLogic extends Logic
 		local summary = { schemaVersion = 1,
 			outcomeCode = party ~= nil and string.sub(party.state or "",
 			1,
-			string.len("FINISHED")) == "FINISHED" and "SUCCESS" or "FAILED",
+			string.len("FINISHED")) == "FINISHED" and party.injuryCause ~= "ABANDON_RUN" and "SUCCESS" or "FAILED",
 			exitCode = exitCode, directive = directive or "MANUAL",
 			turns = run.turn or 0, supply = party ~= nil and (party.supply or 0) or 0,
 			hpPercent = party ~= nil and (party.averageMemberHpPercent or party.hpPercent or 0) or 0,

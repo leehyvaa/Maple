@@ -22,6 +22,13 @@ script ManualExplorationUILogic extends Logic
 	property ButtonComponent NodeFunctionChoiceYesButton = "2f905919-8c19-4558-918a-bf022ed41909"
 	property ButtonComponent NodeFunctionChoiceNoButton = "e9e56ea3-e94b-41c6-b59c-83fecc5d0203"
 	property boolean NodeFunctionChoiceOpen = false
+	property ButtonComponent AbandonButton = "600f8ed8-662b-47ed-814e-22d20ecf9cd8"
+	property Entity AbandonConfirmRoot = "064defa7-7534-44e2-80ac-639b79da8e1d"
+	property TextGUIRendererComponent AbandonConfirmTitle = "4d047409-c3fa-4456-919b-3af0c30bedc9"
+	property TextGUIRendererComponent AbandonConfirmBody = "24d09158-25ce-41d2-ae70-5d6edaf44e3b"
+	property ButtonComponent AbandonConfirmYesButton = "b68a0c3a-f8ee-4af2-a3ff-728626c10649"
+	property ButtonComponent AbandonConfirmNoButton = "fcf7400b-934b-4f23-a43c-bca41f12ebbd"
+	property boolean AbandonConfirmOpen = false
 	property boolean ClosureWarningPopupShown = false
 	property string ClosureWarningPopupRunId = ""
 	property boolean CollapseActivePopupShown = false
@@ -805,10 +812,19 @@ script ManualExplorationUILogic extends Logic
 		-- closed, and no node-function choice popup is open. Context actions additionally AND their
 		-- per-action availability mask so a node-function cooldown keeps the button disabled even
 		-- while the run is interactive.
-		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen
+		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen and not self.AbandonConfirmOpen
 		self:SetNodeButtonsEnabled(interactionEnabled)
 		self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled
 		self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
+		if isvalid(self.AbandonButton) and isvalid(self.AbandonButton.Entity) then
+			self.AbandonButton.Enable = interactionEnabled and not self.AutoReplayActive
+		end
+		if isvalid(self.AbandonConfirmYesButton) and isvalid(self.AbandonConfirmYesButton.Entity) then
+			self.AbandonConfirmYesButton.Enable = enabled
+		end
+		if isvalid(self.AbandonConfirmNoButton) and isvalid(self.AbandonConfirmNoButton.Entity) then
+			self.AbandonConfirmNoButton.Enable = enabled
+		end
 		if isvalid(self.EscapeButton) and isvalid(self.EscapeButton.Entity) then
 			if self.AutoReplayActive then
 				self.EscapeButton.Entity.Enable = interactionEnabled
