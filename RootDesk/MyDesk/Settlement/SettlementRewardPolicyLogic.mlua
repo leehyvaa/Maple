@@ -320,7 +320,8 @@ script SettlementRewardPolicyLogic extends Logic
 		for _, cause in ipairs(_CharacterLifecycleCatalogLogic:GetOrderedInjuryCauses()) do
 			if selected[cause] == true then table.insert(result, cause) end
 		end
-		if #result == 0 and run ~= nil and run.winner ~= "PARTY" then table.insert(result, "RIVAL_DEFEAT") end
+		local isAbandoned = party ~= nil and (party.exitCause == "ABANDON_RUN" or party.injuryCause == "ABANDON_RUN")
+		if #result == 0 and run ~= nil and run.winner ~= "PARTY" and not isAbandoned then table.insert(result, "RIVAL_DEFEAT") end
 		if #result == 0 then table.insert(result, "NONE") end
 		return result
 	end

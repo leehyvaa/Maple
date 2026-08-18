@@ -116,8 +116,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsManualChoiceNodeFunctionKind(string kind)
-		-- Only MONSTER and FARMING nodes present the manual arrival choice; EVENT stays automatic.
-		return kind == "MONSTER" or kind == "FARMING"
+		-- MONSTER, FARMING, and REST nodes present the manual arrival choice; EVENT stays automatic.
+		return kind == "MONSTER" or kind == "FARMING" or kind == "REST"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -169,10 +169,11 @@ script ManualExplorationNodeDomainLogic extends Logic
 		-- cooldown), and NONE for REST/PORT/BOSS and non-applicable nodes.
 		local status = { schemaVersion = 2, applicable = false, kind = "NONE", scope = "NONE",
 			available = true, statusCode = "AVAILABLE", readyTick = 0, readyTurn = 0, remainingTicks = 0,
-			busy = false, permanentlyUnavailable = false }
+			busy = false, permanentlyUnavailable = false, siteKind = "NONE" }
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		if node == nil then return status end
+		status.siteKind = _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) or "NONE"
 		local encounterId = node.encounterId or ""
 		if encounterId == "" then return status end
 		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, encounterId)
@@ -375,7 +376,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportHandleFarmingNode(table run, table party, table node, table nodeState)
-		if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and nodeState.consumed == true then
+		local siteKind = _ExplorationRunQueryLogic:GetResourceSiteKind(run, node)
+		if siteKind == "SEALED_CHEST" and nodeState.consumed == true then
 			return "NODE_CONSUMED"
 		end
 		if (run.resourceStages[node.nodeId] or 0)
@@ -385,6 +387,29 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
 		if not status.available then
 			return status.statusCode
+		end
+		if siteKind == "SEALED_CHEST" then
+			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
+				"RUINS_ENCOUNTER:" .. node.nodeId .. ":" .. party.partyId .. ":" .. tostring(run.turn) .. ":" .. tostring(party.commandIndex or 0)) % 100
+			if roll < 30 then
+				local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+				party.pendingNodeBattle = {
+					nodeId = node.nodeId,
+					encounterKind = "MONSTER",
+					isRuins = true,
+					repeatRewardBp = bpFull
+				}
+				party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+					run, party, party.pendingNodeBattle)
+				local claimed = self:SupportClaimGlobalNodeFunction(run, party, node, "MONSTER",
+					party.pendingNodeBattle.battleKey)
+				if not claimed.ok then
+					party.pendingNodeBattle = nil
+					return claimed.code
+				end
+				log("DE-GDD10 RUINS_MONSTER_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+				return "REPLAY"
+			end
 		end
 		party.pendingActivity = _ManualExplorationActivityDomainLogic:CreateFarmingActivity(run, party, node)
 		if party.pendingActivity == nil then
@@ -498,17 +523,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 				run, party, party.pendingNodeBattle)
 			return "REPLAY"
 		end
-		if encounter.handlerKind == "REST" then
-			return "USER_CHOICE"
-		end
-		if encounter.handlerKind == "PORT" then
-			if party.portArrivalRested[party.nodeId] ~= true then
-				local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
-				if not restResult.ok then return "FAILURE:" .. tostring(restResult.code) end
-				party.portArrivalRested[party.nodeId] = true
-				log("DE-GDD10 PORT_ARRIVAL_REST party=" .. party.partyId .. " node=" .. party.nodeId
-					.. " supply=" .. tostring(party.supply))
-			end
+		if encounter.handlerKind == "REST" or encounter.handlerKind == "PORT" then
+			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
+			if not restResult.ok then return "FAILURE:" .. tostring(restResult.code) end
+			self:SupportStartRestCooldown(run, party, party.nodeId)
 			return "USER_CHOICE"
 		end
 		if encounter.handlerKind == "BOSS_GATE" then
@@ -575,6 +593,14 @@ script ManualExplorationNodeDomainLogic extends Logic
 				self:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
 					pending.battleKey or "", "MONSTER_CLEAR")
 				self:SupportStartGlobalCooldown(run, party, pending.nodeId, "MONSTER")
+			end
+			if pending.isRuins == true then
+				nodeState.consumed = true
+				if run.resourceStages == nil then
+					run.resourceStages = { schemaVersion = 1 }
+				end
+				run.resourceStages[pending.nodeId] = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
+				log("DE-GDD10 RUINS_MONSTER_CLEARED_CONSUMED node=" .. tostring(pending.nodeId))
 			end
 			if pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
 				or pending.encounterKind == "ELITE" then

@@ -228,13 +228,15 @@ script ManualExplorationCommandDomainLogic extends Logic
 			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "ABANDON_RUN")
 			party.state = "FINISHED_ESCAPE"
 			party.retainedRewardBp = 0
-			party.injuryCause = "ABANDON_RUN"
+			party.exitCause = "ABANDON_RUN"
+			party.injuryCause = "NONE"
 			stop = "SETTLEMENT"
 		elseif command == "EMERGENCY_ESCAPE" then
 			-- Leaving before the boss dies forfeits any boss contribution already earned.
 			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "EMERGENCY_ESCAPE")
 			party.state = "FINISHED_ESCAPE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ESCAPE_RETAINED_REWARD_BP")
+			party.exitCause = "EMERGENCY_ESCAPE"
 			party.injuryCause = "EMERGENCY_ESCAPE"
 			stop = "SETTLEMENT"
 		elseif command == "OPEN_REST_PORTS" then
@@ -339,6 +341,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local consumesTurn = command ~= "MINIGAME_COMPLETE" and command ~= "EVENT_CHOICE"
 			and command ~= "ENCOUNTER_CHOICE" and command ~= "OPEN_REST_PORTS" and command ~= "USE_CENTRAL_GATE"
 			and command ~= "SKIP_NODE" and command ~= "NODE_FUNCTION_CHOICE"
+			and command ~= "ABANDON_RUN" and command ~= "EMERGENCY_ESCAPE"
 			and (not (isV2Boss and command == "RESOLVE_BOSS_TICK"))
 		if consumesTurn then
 			local prepared = _ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)

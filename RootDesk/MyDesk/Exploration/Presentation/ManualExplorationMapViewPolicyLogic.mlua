@@ -162,6 +162,18 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildNodeDisplayTypeLabel(table manual, string nodeId, string discoveredType)
+		local nodeType = discoveredType or "UNKNOWN"
+		if nodeType == "FARMING" and manual ~= nil and manual.graph ~= nil and manual.graph.nodeLayout ~= nil then
+			local node = manual.graph.nodeLayout[nodeId]
+			if node ~= nil and node.resourceSiteKind == "SEALED_CHEST" then
+				return _PresentationCopyCatalogLogic:Text("ui.manual.ruins_node")
+			end
+		end
+		return self:NodeTypeLabel(nodeType)
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean IsCurrentNodeConsumed(table manual)
 		-- Returns whether the current state satisfies the current node consumed condition.
 		local party = self:GetPlayerParty(manual)
@@ -328,7 +340,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
 				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
 				wasVisited = wasVisited, discoveredType = discoveredType,
-				typeLabel = self:NodeTypeLabel(discoveredType or "UNKNOWN"),
+				typeLabel = self:BuildNodeDisplayTypeLabel(manual, nodeId, discoveredType),
 				bossVisible = bossVisible, bossTier = bossHealth.tier,
 				bossHpPercent = bossHealth.hpPercent, bossDefeated = bossHealth.defeated,
 				bossHpText = bossVisible and (tostring(bossHealth.hpPercent) .. "%") or "" })
@@ -503,9 +515,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsManualNodeFunctionKind(table functionStatus)
-		-- Returns whether the current node-function DTO applies to the manual choice (MONSTER/FARMING).
+		-- Returns whether the current node-function DTO applies to the manual choice (MONSTER/FARMING/REST).
 		return functionStatus ~= nil and functionStatus.applicable == true
-			and (functionStatus.kind == "MONSTER" or functionStatus.kind == "FARMING")
+			and (functionStatus.kind == "MONSTER" or functionStatus.kind == "FARMING" or functionStatus.kind == "REST")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -553,7 +565,13 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if dto.kind == "MONSTER" then
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_monster")
 		elseif dto.kind == "FARMING" then
-			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_farming")
+			if functionStatus ~= nil and functionStatus.siteKind == "SEALED_CHEST" then
+				dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_ruins")
+			else
+				dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_farming")
+			end
+		elseif dto.kind == "REST" then
+			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_rest")
 		else
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_fallback")
 		end
@@ -569,6 +587,12 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if functionStatus.kind == "MONSTER" then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.action_monster")
 		elseif functionStatus.kind == "FARMING" then
+			if functionStatus.siteKind == "SEALED_CHEST" then
+				if functionStatus.permanentlyUnavailable == true then
+					return _PresentationCopyCatalogLogic:Text("ui.manual.action_ruins_completed")
+				end
+				return _PresentationCopyCatalogLogic:Text("ui.manual.action_investigate_ruins")
+			end
 			return _PresentationCopyCatalogLogic:Text("ui.manual.action_farming")
 		elseif functionStatus.kind == "REST" then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
@@ -620,7 +644,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if nodeType == "PORT" and manual ~= nil and party ~= nil then
 			portEscapeVisible = true
 			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
-			local opened = manual.turn >= (manual.environment.portOpenTurn or 0)
+			local opened = self:IsPortOpened(manual)
 			if used then
 				portEscapeText = _PresentationCopyCatalogLogic:Text("ui.manual.091")
 				portEscapeStyle = "EMERGENCY_ESCAPE"
@@ -739,6 +763,17 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		return { accepted = false,
 			status = _PresentationCopyCatalogLogic:Text("ui.manual.101"),
 			reason = "TARGET_NOT_AVAILABLE" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPortOpened(table manual)
+		if manual == nil or manual.environment == nil then return false end
+		local env = manual.environment
+		local isTickPort = env.portClockVersion == 2 or (env.portOpenTick ~= nil and env.portOpenTick > 0)
+		if isTickPort then
+			return (manual.elapsedTicks or 0) >= (env.portOpenTick or 0)
+		end
+		return (manual.turn or 0) >= (env.portOpenTurn or 0)
 	end
 
 end

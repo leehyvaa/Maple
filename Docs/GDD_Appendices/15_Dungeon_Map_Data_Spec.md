@@ -58,9 +58,10 @@ DungeonCatalogData의 필수 열:
 | START | 외곽 소대 시작점 |
 | MONSTER | 일반 몬스터 전투 |
 | ELITE | 강화 몬스터 전투 |
-| FARMING | 자원 지대 탐색과 채집 |
-| PORT | 회복·보급·정비 선택 |
+| FARMING | 자원 지대 탐색과 채집 (광맥은 '광맥', 1회성 유적지는 '유적지'로 표시) |
+| PORT | 회복·보급·정비 선택 (휴식 및 탈출 포트) |
 | EVENT | 사건 연출과 선택 |
+| TREASURE | 열쇠 필요 보물 상자 |
 | BOSS | 중앙 결전 |
 
 `TRAP`은 노드 종류가 아니다. 함정은 FARMING 활동에서 대원이 자원 위치로 이동하는 동안 발생하는 하위 사건이다.
@@ -74,6 +75,7 @@ DungeonNodeData의 필수 열:
 | x / y | number | 1920×1080 중앙 원점 UI 좌표 |
 | startSlot | integer | 외곽 시작점 순서, 일반 노드는 0 |
 | encounterId | string | 처리 규칙 참조 |
+| resourceSiteKind | enum | ORE(광맥, 재사용 가능) / SEALED_CHEST(유적지, 1회성 소모) / NONE |
 
 DungeonEdgeData의 필수 열:
 
