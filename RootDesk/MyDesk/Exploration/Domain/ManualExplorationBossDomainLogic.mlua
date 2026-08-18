@@ -375,7 +375,7 @@ script ManualExplorationBossDomainLogic extends Logic
 					.. " party=" .. tostring(resolvingParty.partyId))
 			end
 		end
-		resolvingParty.bossEngaged = true
+		resolvingParty.bossEngaged = false
 		resolvingParty.bossBattleWon = won
 		session.battleResolvedCount = (session.battleResolvedCount or 0) + 1
 		if won then
@@ -402,7 +402,11 @@ script ManualExplorationBossDomainLogic extends Logic
 		log("DE-GDD10 BOSS_BATTLE_RECORDED party=" .. resolvingParty.partyId .. " won=" .. tostring(won)
 			.. " elapsed=" .. tostring(elapsed)
 			.. " remaining=" .. tostring(remaining))
-		self:AdvanceBossSession(run)
+		if won or (run.environment.bossHp or 0) <= 0 then
+			self:FinalizeSharedBossSession(run, true)
+		else
+			self:AdvanceBossSession(run)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -441,11 +445,14 @@ script ManualExplorationBossDomainLogic extends Logic
 		-- Mirror the persisted pool exactly on failure. Applying MANUAL_BOSS_MIN_SHARED_HP as a floor
 		-- here would report MORE HP than the boss actually has, which reads as regeneration.
 		session.sharedBossHp = won and 0 or math.max(0, run.environment.bossHp or 0)
-		self:SupportDistributeBossSessionRewards(run, session, won, bpFull, metrics.preliminaryTotal)
 		if won then
 			run.environment.bossHp = 0
 			run.environment.bossDefeated = true
 			run.environment.centralGateOpen = true
+		end
+		self:SupportDistributeBossSessionRewards(run, session, won, bpFull, metrics.preliminaryTotal)
+		if won and _ManualProgressionCargoSupportLogic ~= nil then
+			_ManualProgressionCargoSupportLogic:MaterializeBossRewards(run)
 		end
 		local durationDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
 		log("DE-GDD10 BOSS_SESSION_RESULT winner=" .. tostring(won) .. " parties="
@@ -534,12 +541,13 @@ script ManualExplorationBossDomainLogic extends Logic
 				participant.bossRewardEligible = entry.rewardEligible
 				participant.bossExitReady = won
 				if won then
-					participant.resourceScore = (participant.resourceScore or 0)
-						+ (entry.rewardEligible and math.max(rewardEligibleMinScore,
-							math.floor(rewardFullScore * contributionBp / bpFull))
-							or rewardIneligibleScore)
-					participant.state = "FINISHED_BOSS"
-					participant.retainedRewardBp = successRetainedRewardBp
+					if entry.rewardEligible then
+						participant.resourceScore = (participant.resourceScore or 0)
+							+ math.max(rewardEligibleMinScore,
+								math.floor(rewardFullScore * contributionBp / bpFull))
+					else
+						participant.resourceScore = (participant.resourceScore or 0) + rewardIneligibleScore
+					end
 				else
 					if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, participant) then
 						local bKey = (entry.battleKey ~= nil and entry.battleKey ~= "") and entry.battleKey

@@ -84,6 +84,8 @@ script PlayerRunStateSupportLogic extends Logic
 		-- AdvanceUntilStop replaces the whole applied table and does not carry reward candidates.
 		-- Preserve mining/event immediate summaries across NPC simulation before combat handoff.
 		local preservedRewardSummaryCandidate = applied.rewardSummaryCandidate
+		local playerPartyBeforeAdvance = data.run.manual.parties[data.run.manual.playerPartyId]
+		local rewardBeforeAdvance = playerPartyBeforeAdvance ~= nil and _ManualRewardSummaryDomainLogic:CaptureParty(playerPartyBeforeAdvance) or nil
 		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
 			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
@@ -99,6 +101,14 @@ script PlayerRunStateSupportLogic extends Logic
 				log("DE-REWARD SUMMARY_PRESERVED_AFTER_ADVANCE command=" .. tostring(command)
 					.. " source=" .. tostring(preservedRewardSummaryCandidate.sourceKind or "")
 					.. " rows=" .. tostring(#(preservedRewardSummaryCandidate.rows or {})))
+			elseif applied.rewardSummaryCandidate == nil and rewardBeforeAdvance ~= nil then
+				local playerPartyAfterAdvance = data.run.manual.parties[data.run.manual.playerPartyId]
+				if playerPartyAfterAdvance ~= nil and data.run.manual.environment ~= nil and data.run.manual.environment.bossDefeated == true then
+					local bossCandidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("BOSS", rewardBeforeAdvance, playerPartyAfterAdvance)
+					if bossCandidate.ok and bossCandidate.candidate ~= nil then
+						applied.rewardSummaryCandidate = bossCandidate.candidate
+					end
+				end
 			end
 		end
 		local playerParty = data.run.manual.parties[data.run.manual.playerPartyId]
@@ -709,7 +719,9 @@ script PlayerRunStateSupportLogic extends Logic
 					return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_COLLISION", version = data.version }
 				end
 			elseif replay.winner == "PARTY" then
-				local candidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("MONSTER", rewardBefore, playerParty)
+				local isBossBattle = (currentNode ~= nil and (currentNode.nodeType == "BOSS" or currentNode.nodeType == "HIDDEN_BOSS"))
+				local candidateSource = isBossBattle and "BOSS" or "MONSTER"
+				local candidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate(candidateSource, rewardBefore, playerParty)
 				if candidate.ok and applied.rewardSummaryCandidate == nil then
 					applied.rewardSummaryCandidate = candidate.candidate
 				elseif not candidate.ok then

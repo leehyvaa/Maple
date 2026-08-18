@@ -176,12 +176,16 @@ script RewardSummaryUILogic extends Logic
 	method void Render()
 		if self.CurrentSummary == nil then return end
 		local plunder = self.CurrentSummary.sourceKind == "RIVAL"
+		local isBoss = self.CurrentSummary.sourceKind == "BOSS"
 		self.TitleText.Text = plunder and _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.title")
-			or _PresentationCopyCatalogLogic:Text("ui.reward_summary.title")
+			or (isBoss and _PresentationCopyCatalogLogic:Text("ui.reward_summary.boss.title")
+			or _PresentationCopyCatalogLogic:Text("ui.reward_summary.title"))
 		if plunder then
 			self.SubtitleText.Text = self.CurrentSummary.outcome == "LOSS"
 				and _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.loss")
 				or _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.gain")
+		elseif isBoss then
+			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.boss.subtitle")
 		else
 			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.subtitle")
 		end
