@@ -37,7 +37,14 @@ script ManualExplorationNodeDomainLogic extends Logic
 		end
 		-- Dispatches a node to one explicit handler kind.
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
-		if node == nil or node.encounterId == nil or node.encounterId == "" then
+		if node == nil then
+			return "NONE"
+		end
+		local hiddenStop = self:SupportHandleHiddenBossNode(run, party, node)
+		if hiddenStop ~= "" then
+			return hiddenStop
+		end
+		if node.encounterId == nil or node.encounterId == "" then
 			return "NONE"
 		end
 		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId)
@@ -49,10 +56,6 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if not obstacleResult.ok then return "FAILURE:" .. tostring(obstacleResult.code) end
 		if obstacleResult.stop ~= "" then
 			return obstacleResult.stop
-		end
-		local hiddenStop = self:SupportHandleHiddenBossNode(run, party, node)
-		if hiddenStop ~= "" then
-			return hiddenStop
 		end
 		local functionStatus = self:GetNodeFunctionStatus(run, party, node.nodeId)
 		local isArrivalChoice = mode == "PLAYER_ARRIVAL"

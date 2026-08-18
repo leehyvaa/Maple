@@ -53,8 +53,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if currentNode == nil or currentNode.nodeType ~= "PORT" then
 				return { ok = false, failure = self:Failure("PORT_REQUIRED", run) }
 			end
-			if run.turn < (run.environment.portOpenTurn
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN")) then
+			local portState = _ManualExplorationEnvironmentDomainLogic:GetPortClockState(run)
+			if portState.opened ~= true then
 				return { ok = false, failure = self:Failure("PORT_NOT_OPEN_YET", run) }
 			end
 			if run.environment.portsUsed[party.nodeId] == true then
@@ -247,6 +247,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			run.environment.closureWarning = true
 			log("DE-GDD10 CLOSE_DUNGEON_NOOP reason=EDGE_CLOSE_RETIRED turn=" .. tostring(run.turn))
 		elseif command == "RESOLVE_BOSS_TICK" then
+			_ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
 			stop = "BOSS_SESSION_WAITING"
 		elseif command == "ROUT" then
 			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "ROUT")
@@ -325,11 +326,18 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local percentCap = validated.percentCap
 		local gaugeReady = validated.gaugeReady
 		local bossNodeId = validated.bossNodeId
+		local isV2Boss = run.environment ~= nil and run.environment.bossSession ~= nil
+			and (run.environment.bossSession.schemaVersion == 2 or run.environment.bossSession.endTick ~= nil)
 		local consumesTurn = command ~= "MINIGAME_COMPLETE" and command ~= "EVENT_CHOICE"
 			and command ~= "ENCOUNTER_CHOICE" and command ~= "OPEN_REST_PORTS" and command ~= "USE_CENTRAL_GATE"
 			and command ~= "SKIP_NODE" and command ~= "NODE_FUNCTION_CHOICE"
+			and (not (isV2Boss and command == "RESOLVE_BOSS_TICK"))
 		if consumesTurn then
-			_ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
+			local prepared = _ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
+			if (prepared ~= nil and prepared.ok ~= true and run.state == "TIMEOUT") or run.state == "TIMEOUT" then
+				run.stopReason = "SETTLEMENT"
+				return { ok = true, code = "OK", run = run, stopReason = "SETTLEMENT" }
+			end
 			party.actionGauge = math.max(0, (party.actionGauge or gaugeReady) - gaugeReady)
 			party.commandIndex += 1
 			run.turn += 1
@@ -403,10 +411,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 				.. " capacity=" .. tostring(nodeCapacity))
 			return stop
 		end
-		local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
 		local moveCost = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {},
 			run.dungeonTheme or "",
-			remainingTurns)
+			run.environment.unstable == true)
 		party.supply = math.max(0, party.supply - moveCost)
 		party.trace = math.min(percentCap, party.trace
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MOVE_TRACE_GAIN"))

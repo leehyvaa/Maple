@@ -233,18 +233,24 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local currentNodeType = self:GetCanonicalNodeType(manual, party.nodeId)
 		local defeat = manual.combatDefeat or {}
 		local lastDefeat = defeat.latest or {}
-		local remainingTurns = math.max(0, (manual.environment.collapseTurn or 0) - manual.turn)
-		-- ProjectClientEnvironment always supplies portOpenTurn and the canonical closure state flags.
-		local portRemaining = math.max(0, (manual.environment.portOpenTurn or 0) - manual.turn)
-		local closureLabel = manual.environment.unstable == true and _PresentationCopyCatalogLogic:Text("ui.manual.033")
-			or (manual.environment.closureWarning == true and _PresentationCopyCatalogLogic:Text("ui.manual.034")
+		local env = manual.environment or {}
+		local isTickClock = env.closureClockVersion == 2 or (env.collapseTick ~= nil and env.collapseTick > 0)
+		local remainingClosure = isTickClock
+			and math.max(0, (env.collapseTick or 0) - (manual.elapsedTicks or 0))
+			or math.max(0, (env.collapseTurn or 0) - (manual.turn or 0))
+		local isTickPort = env.portClockVersion == 2 or (env.portOpenTick ~= nil and env.portOpenTick > 0)
+		local portRemaining = isTickPort
+			and math.max(0, (env.portOpenTick or 0) - (manual.elapsedTicks or 0))
+			or math.max(0, (env.portOpenTurn or 0) - (manual.turn or 0))
+		local closureLabel = env.unstable == true and _PresentationCopyCatalogLogic:Text("ui.manual.033")
+			or (env.closureWarning == true and _PresentationCopyCatalogLogic:Text("ui.manual.034")
 				or _PresentationCopyCatalogLogic:Text("ui.manual.035"))
 		local status = tostring(dungeonName)
 			.. _PresentationCopyCatalogLogic:Text("ui.manual.036")
 			.. party.nodeId
 			.. _PresentationCopyCatalogLogic:Text("ui.manual.037")
 			.. tostring(manual.turn)
-			.. "  ·  " .. closureLabel .. " " .. tostring(remainingTurns) .. _PresentationCopyCatalogLogic:Text("ui.manual.038")
+			.. "  ·  " .. closureLabel .. " " .. tostring(remainingClosure) .. _PresentationCopyCatalogLogic:Text("ui.manual.038")
 			.. "  ·  " .. tostring(manual.graph ~= nil and (manual.graph.graphId or "") or "")
 		-- ProjectClientPlayerParty supplies canonical domain defaults; this view owns no duplicate balance fallback.
 		local gauge = "HP "
@@ -471,13 +477,19 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			return { visible = false }
 		end
 		local presentation = self:BuildLocalRivalPresentation(runId, encounter.otherPartyId, encounter.otherSourceKind)
-		local sourceLabel = encounter.otherSourceKind == "USER_SNAPSHOT"
-			and _PresentationCopyCatalogLogic:Text("ui.manual.056")
-			or _PresentationCopyCatalogLogic:Text("ui.manual.057")
-		local powerText = encounter.exactPowerVisible == true and tostring(encounter.otherPower or 0)
-				or (_PresentationCopyCatalogLogic:Text("ui.manual.060")
-				.. tostring(encounter.otherPowerBand
-				or _PresentationCopyCatalogLogic:Text("ui.manual.061")))
+		local titleText = _PresentationCopyCatalogLogic:Text("ui.manual.153")
+		local discoverText = _PresentationCopyCatalogLogic:Text("ui.manual.056")
+
+		local detectionState = encounter.detectionState or "MUTUAL"
+		local detectionText = ""
+		if detectionState == "PLAYER_ONLY" then
+			detectionText = _PresentationCopyCatalogLogic:Text("ui.manual.069")
+		elseif detectionState == "RIVAL_ONLY" then
+			detectionText = _PresentationCopyCatalogLogic:Text("ui.manual.059")
+		else
+			detectionText = _PresentationCopyCatalogLogic:Text("ui.manual.070")
+		end
+
 		local equipmentLabels = {}
 		local slotNames = { WEAPON = _PresentationCopyCatalogLogic:Text("ui.manual.062"),
 			ACCESSORY = _PresentationCopyCatalogLogic:Text("ui.manual.063"),
@@ -495,18 +507,26 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 					or tostring(entry.slot
 					or _PresentationCopyCatalogLogic:Text("ui.manual.067"))))
 		end
-		local equipmentText = encounter.equipmentSummaryVisible == true
-			and (_PresentationCopyCatalogLogic:Text("ui.manual.068") .. table.concat(equipmentLabels, ", ")) or ""
+
+		local powerText = ""
+		if encounter.equipmentSummaryVisible == true and #equipmentLabels > 0 then
+			powerText = _PresentationCopyCatalogLogic:Text("ui.manual.061")
+				.. (_PresentationCopyCatalogLogic:Text("ui.manual.068") .. table.concat(equipmentLabels, ", "))
+		elseif encounter.exactPowerVisible == true then
+			powerText = _PresentationCopyCatalogLogic:Text("ui.manual.060") .. tostring(encounter.otherPower or 0)
+		elseif (encounter.intelTier == "BROAD" or encounter.intelTier == "DETAILED") and encounter.otherPowerBand ~= nil and encounter.otherPowerBand ~= "" then
+			powerText = _PresentationCopyCatalogLogic:Text("ui.manual.060") .. tostring(encounter.otherPowerBand)
+		else
+			powerText = _PresentationCopyCatalogLogic:Text("ui.manual.057")
+		end
+
+		local callToAction = _PresentationCopyCatalogLogic:Text("ui.manual.071")
+		local bodyText = discoverText .. "\n" .. detectionText .. "\n" .. powerText .. callToAction
+
 		return { visible = true,
-			title = tostring(presentation.displayName
-				or _PresentationCopyCatalogLogic:Text("ui.manual.058"))
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.059"),
-			body = sourceLabel .. _PresentationCopyCatalogLogic:Text("ui.manual.069") .. powerText
-					.. _PresentationCopyCatalogLogic:Text("ui.manual.070")
-					.. tostring(encounter.intelTier
-					or "PRESENCE_ONLY")
-					.. equipmentText
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.071"), encounter = encounter,
+			title = titleText,
+			body = bodyText,
+			encounter = encounter,
 			appearance = presentation.appearance }
 	end
 

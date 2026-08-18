@@ -405,16 +405,18 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local monsterId = _DungeonContentRepositoryParseLogic:ReadRequiredString(hiddenBossPoolData, row, "monsterId")
 			local weight = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(
 				hiddenBossPoolData, row, "weight", 1, 1000000)
+			local mobility = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(
+				hiddenBossPoolData, row, "mobility", 1, 25)
 			local monster = state.Monsters[monsterId]
 			local key = dungeonId .. ":" .. monsterId
 			if state.DungeonThemes[dungeonId] == nil or monster == nil or monster.monsterKind ~= "BOSS"
-				or monster.themeId ~= state.DungeonThemes[dungeonId] or weight == nil or seen[key] then
+				or monster.themeId ~= state.DungeonThemes[dungeonId] or weight == nil or mobility == nil or seen[key] then
 				log_error("DE-DATA HIDDEN_BOSS_POOL_INVALID row=" .. tostring(row))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			seen[key] = true
 			state.DungeonHiddenBossPools[dungeonId] = state.DungeonHiddenBossPools[dungeonId] or {}
-			table.insert(state.DungeonHiddenBossPools[dungeonId], { monsterId = monsterId, weight = weight })
+			table.insert(state.DungeonHiddenBossPools[dungeonId], { monsterId = monsterId, weight = weight, mobility = mobility })
 		end
 		for dungeonId, _ in pairs(state.DungeonThemes) do
 			if state.DungeonHiddenBossPools[dungeonId] == nil

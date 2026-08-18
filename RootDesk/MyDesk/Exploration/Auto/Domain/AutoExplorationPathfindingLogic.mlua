@@ -65,12 +65,21 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetRemainingTurns(table run)
-		-- Returns the authoritative number of actions remaining before forced dungeon closure.
+	method integer GetRemainingClosureTicks(table run)
+		-- Returns the authoritative number of ticks remaining before forced dungeon closure.
 		if run == nil or run.environment == nil then
 			return 0
 		end
-		return math.max(0, (run.environment.collapseTurn or 0) - (run.turn or 0))
+		if run.environment.closureClockVersion == 1 or (run.environment.collapseTick == nil and run.environment.collapseTurn ~= nil) then
+			return math.max(0, (run.environment.collapseTurn or 0) - (run.turn or 0))
+		end
+		return math.max(0, (run.environment.collapseTick or 0) - (run.elapsedTicks or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRemainingTurns(table run)
+		-- Compatibility alias redirecting to GetRemainingClosureTicks.
+		return self:GetRemainingClosureTicks(run)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -274,12 +283,22 @@ script AutoExplorationPathfindingLogic extends Logic
 		if current ~= nil and current.nodeType == "PORT" then
 			seen[party.nodeId] = true
 		end
-		local defaultPortOpenTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
+		local env = run ~= nil and run.environment or nil
+		local clockVersion = env ~= nil and env.portClockVersion or nil
+		local portOpened = false
+		if clockVersion == 2 or (clockVersion == nil and env ~= nil and env.portOpenTick ~= nil) then
+			local defaultPortOpenTick = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TICK")
+			local portOpenTick = env ~= nil and (env.portOpenTick or defaultPortOpenTick) or defaultPortOpenTick
+			portOpened = (run.elapsedTicks or 0) >= portOpenTick
+		else
+			local defaultPortOpenTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
+			local portOpenTurn = env ~= nil and (env.portOpenTurn or defaultPortOpenTurn) or defaultPortOpenTurn
+			portOpened = (run.turn or 0) >= portOpenTurn
+		end
 		for nodeId, value in pairs(seen) do
 			if nodeId ~= "schemaVersion" and value == true then
 				local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
-				local opened = (run.turn or 0) >= (run.environment.portOpenTurn
-					or defaultPortOpenTurn)
+				local opened = portOpened
 				local usable = opened or used
 				if usable or includeRestPorts then
 					table.insert(result, { nodeId = nodeId, exitKind = used and "EMERGENCY_ESCAPE" or "FORMAL_PORT",
@@ -314,9 +333,9 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetClosureTimeFactor10(integer remainingTurns)
+	method integer GetClosureTimeFactor10(integer remainingClosureTicks)
 		-- Returns the closure time multiplier in tenths for integer-safe path arithmetic.
-		return _AutoExplorationPolicyCatalogLogic:ResolveBand("CLOSURE_TIME_FACTOR_10", remainingTurns)
+		return _AutoExplorationPolicyCatalogLogic:ResolveBand("CLOSURE_TIME_FACTOR_10", remainingClosureTicks)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -453,10 +472,10 @@ script AutoExplorationPathfindingLogic extends Logic
 		local first = { schemaVersion = 1, [startId] = startId }
 		local previous = { schemaVersion = 1 }
 		local visited = { schemaVersion = 1 }
-		local remainingTurns = self:GetRemainingTurns(run)
-		local timeFactor10 = self:GetClosureTimeFactor10(remainingTurns)
+		local remainingClosureTicks = self:GetRemainingClosureTicks(run)
+		local timeFactor10 = self:GetClosureTimeFactor10(remainingClosureTicks)
 		local moveSupply = _DungeonExplorationRulesLogic:GetMoveSupplyCost(
-			party.snapshots or {}, run.dungeonTheme or "", remainingTurns)
+			party.snapshots or {}, run.dungeonTheme or "", remainingClosureTicks)
 		local supplyWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_SUPPLY_WEIGHT_10")
 		local timeWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_TIME_WEIGHT_10")
 		local riskWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_RISK_WEIGHT_10")
@@ -523,10 +542,10 @@ script AutoExplorationPathfindingLogic extends Logic
 		local first = { schemaVersion = 1, [startId] = startId }
 		local previous = { schemaVersion = 1 }
 		local visited = { schemaVersion = 1 }
-		local remainingTurns = self:GetRemainingTurns(run)
-		local timeFactor10 = self:GetClosureTimeFactor10(remainingTurns)
+		local remainingClosureTicks = self:GetRemainingClosureTicks(run)
+		local timeFactor10 = self:GetClosureTimeFactor10(remainingClosureTicks)
 		local moveSupply = _DungeonExplorationRulesLogic:GetMoveSupplyCost(
-			party.snapshots or {}, run.dungeonTheme or "", remainingTurns)
+			party.snapshots or {}, run.dungeonTheme or "", remainingClosureTicks)
 		local supplyWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_SUPPLY_WEIGHT_10")
 		local timeWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_TIME_WEIGHT_10")
 		local riskWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_RISK_WEIGHT_10")
@@ -642,10 +661,10 @@ script AutoExplorationPathfindingLogic extends Logic
 		local edges = { schemaVersion = 1 }
 		local first = { schemaVersion = 1 }
 		local visited = { schemaVersion = 1 }
-		local remainingTurns = self:GetRemainingTurns(run)
-		local timeFactor10 = self:GetClosureTimeFactor10(remainingTurns)
+		local remainingClosureTicks = self:GetRemainingClosureTicks(run)
+		local timeFactor10 = self:GetClosureTimeFactor10(remainingClosureTicks)
 		local moveSupply = _DungeonExplorationRulesLogic:GetMoveSupplyCost(
-			proxy.snapshots or {}, run.dungeonTheme or "", remainingTurns)
+			proxy.snapshots or {}, run.dungeonTheme or "", remainingClosureTicks)
 		local supplyWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_SUPPLY_WEIGHT_10")
 		local timeWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_TIME_WEIGHT_10")
 		local riskWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_RISK_WEIGHT_10")
@@ -750,7 +769,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		if self:HasHeavyInjury(party) then
 			score += _AutoExplorationPolicyCatalogLogic:GetInteger("RISK_HEAVY_INJURY_SCORE")
 		end
-		if self:GetRemainingTurns(run) <= _AutoExplorationPolicyCatalogLogic:GetInteger("RISK_CLOSURE_REMAINING_MAX") then
+		if self:GetRemainingClosureTicks(run) <= _AutoExplorationPolicyCatalogLogic:GetInteger("RISK_CLOSURE_REMAINING_TICKS_MAX") then
 			score += _AutoExplorationPolicyCatalogLogic:GetInteger("RISK_CLOSURE_SCORE")
 		end
 		local ownPower = math.max(1, _ExplorationRunQueryLogic:PartyPower(party))
@@ -814,8 +833,10 @@ script AutoExplorationPathfindingLogic extends Logic
 			or self:DijkstraWeightedForParty(run, party, party.nodeId, bossNodeId)
 		local slotAvailable = self:IsBossSlotAvailable(run, party)
 		local session = run.environment.bossSession or {}
+		local isV1Session = session.schemaVersion == 1 or (session.endTurn ~= nil and session.endTick == nil)
 		local bossTicks = session.status == "ENGAGED"
-			and math.max(0, (session.endTurn or run.turn) - run.turn)
+			and (isV1Session and math.max(0, (session.endTurn or run.turn) - run.turn)
+				or math.max(0, (session.endTick or run.elapsedTicks or 0) - (run.elapsedTicks or 0)))
 			or (session.durationTicks or _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_SESSION_DEFAULT_TICKS"))
 		local projectedSupply = (party.supply or 0)
 			- (path.supplyCost or _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY"))
@@ -835,7 +856,7 @@ script AutoExplorationPathfindingLogic extends Logic
 				break
 			end
 		end
-		local safeWindow = path.ok and self:GetRemainingTurns(run) >= (path.etaTicks or 0) + bossTicks
+		local safeWindow = path.ok and self:GetRemainingClosureTicks(run) >= (path.etaTicks or 0) + bossTicks
 			+ _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_SAFETY_BUFFER_TICKS")
 		local close = discovered and path.ok
 			and path.edgeCount <= _AutoExplorationPolicyCatalogLogic:GetInteger("BOSS_CLOSE_MAX_EDGES")

@@ -23,7 +23,7 @@
 
 ### 1.2 핵심 몬스터 표와 런타임 카탈로그
 
-아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터를 포함한 전체 56종의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스 후보는 `DungeonHiddenBossPoolData.csv`에서 독립적으로 편집합니다.
+아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터를 포함한 전체 56종의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스 후보 및 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`에서 독립적으로 편집합니다.
 
 각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 리소스 팩에서 stand/move/hit/die 애니메이션과 attack/damage/die 사운드 RUID를 추출해 해당 행에 기록합니다.
 
@@ -148,7 +148,7 @@
 
 - `EventPoolData.csv`는 테마 공용 풀이 아니라 `dungeonId`별 풀입니다. 각 던전은 공용/테마 이벤트와 자기 던전의 A/B 봉인 이벤트만 참조합니다.
 - `EventData.hiddenBossTriggerId`는 `A`, `B`, 빈 값만 허용합니다. A/B 행은 `notificationLocaleKey`가 필수이며, 알림 원문은 `LocaleAdventureData.csv`에서 던전별로 편집합니다.
-- A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`에서 보스를 고르고 일반 몬스터 노드 하나를 히든 보스 노드로 전환합니다.
+- A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`에서 보스 및 기동력을 결정론적으로 추첨하여 Run에 동결하고, 스폰 노드에 오버레이 배치 후 탐험대 추격/노드 순찰 이동을 개시합니다.
 
 ### 2.4 이벤트 효과 연산 계약 (canonical operations)
 

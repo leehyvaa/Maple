@@ -155,10 +155,17 @@ for (const dungeon of dungeons) {
 }
 write("EventPoolData", ["poolId", "dungeonId", "themeId", "scope", "scopeWeight", "eventId"], eventPools);
 
+const existingHiddenPools = table("DungeonHiddenBossPoolData").rows;
+const existingMobility = new Map(existingHiddenPools.map((row) => [`${row.dungeonId}:${row.monsterId}`, row.mobility]));
 const monsterPools = table("DungeonMonsterPoolData").rows;
 const hiddenPools = monsterPools.filter((row) => row.monsterRole === "BOSS")
-  .map((row) => ({ dungeonId: row.dungeonId, monsterId: row.monsterId, weight: row.weight }));
-write("DungeonHiddenBossPoolData", ["dungeonId", "monsterId", "weight"], hiddenPools);
+  .map((row) => ({
+    dungeonId: row.dungeonId,
+    monsterId: row.monsterId,
+    weight: row.weight,
+    mobility: existingMobility.get(`${row.dungeonId}:${row.monsterId}`) || "5",
+  }));
+write("DungeonHiddenBossPoolData", ["dungeonId", "monsterId", "weight", "mobility"], hiddenPools);
 
 const monsters = table("MonsterFullData").rows;
 const roleChance = { NORMAL: 3500, ELITE: 6500, BOSS: 10000 };

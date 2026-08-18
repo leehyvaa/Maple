@@ -13,6 +13,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			facadeView.EncounterRoot.Enable = false
 			facadeView.EncounterSceneKey = ""
 			facadeView.EncounterSceneReady = false
+			facadeView:SetEncounterChoiceButtonsVisible(false, false)
 			return
 		end
 		local mode = dto.encounter.presentationMode or "APPROACH_CHOICE"
@@ -26,7 +27,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		end
 		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, facadeView.EncounterRoot, facadeView.EncounterTitle,
 			facadeView.EncounterBody)
-		facadeView.EncounterRetreatButton.Enable = dto.encounter.retreatAvailable == true
+		facadeView:SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
 		facadeView:SetNodeButtonsEnabled(false)
 		log("DE-MANUAL ENCOUNTER_PRESENTED other=" .. tostring(dto.encounter.otherPartyId)
 			.. " source=" .. tostring(dto.encounter.otherSourceKind) .. " mode=" .. mode)
@@ -39,6 +40,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		facadeView.EncounterSceneReady = false
 		facadeView.EncounterSceneElapsed = 0
 		facadeView.EncounterRoot.Enable = false
+		facadeView:SetEncounterChoiceButtonsVisible(false, false)
 		local mapWindow = facadeView:GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = false
@@ -62,16 +64,11 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table SupportComputeSquadApproachLayout(table dto)
-		local spacingMilli = dto.encounter.standoffSpacingMilli or 900
 		local partyCenterMilli = dto.encounter.standoffPartyXMilli
 			or -math.floor((dto.encounter.standoffGapMilli or 4000) / 2)
 		local rivalCenterMilli = dto.encounter.standoffRivalXMilli
 			or math.floor((dto.encounter.standoffGapMilli or 4000) / 2)
 		local allySlots = { "GUARDIAN", "SCOUT", "MAGE" }
-		local partyUnitIds = { "C01", "C02", "C03" }
-		local rivalUnitIds = { "M01", "M02", "M03" }
-		local partyCount = #partyUnitIds
-		local rivalCount = #rivalUnitIds
 		local allyStart = {}
 		local allyTarget = {}
 		local rivalStart = {}
@@ -81,21 +78,27 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_ALLY_START", "GUARDIAN"),
 			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_ALLY_START", "SCOUT"),
 			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_ALLY_START", "MAGE") }
+		local allyTargetLayouts = {
+			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_ALLY_TARGET", "GUARDIAN"),
+			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_ALLY_TARGET", "SCOUT"),
+			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_ALLY_TARGET", "MAGE") }
 		local rivalStartLayouts = {
 			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_RIVAL_START", "GUARDIAN"),
 			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_RIVAL_START", "SCOUT"),
 			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_RIVAL_START", "MAGE") }
+		local rivalTargetLayouts = {
+			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_RIVAL_TARGET", "GUARDIAN"),
+			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_RIVAL_TARGET", "SCOUT"),
+			presentationCatalog:GetLayoutItem("SQUAD_APPROACH_RIVAL_TARGET", "MAGE") }
 		for index, slotId in ipairs(allySlots) do
 			local startLayout = allyStartLayouts[index]
 			allyStart[index] = startLayout ~= nil and startLayout.x or 0
-			local positionMilli = _ExpeditionReplayMotionPresenterLogic:ComputeStandoffSlotMilli(
-				partyCenterMilli, index, partyCount, spacingMilli)
-			allyTarget[index] = _ExpeditionReplayMotionPresenterLogic:ComputeArenaScreenX(partyUnitIds[index], positionMilli)
+			local targetLayout = allyTargetLayouts[index]
+			allyTarget[index] = targetLayout ~= nil and targetLayout.x or 0
 			local rivalStartLayout = rivalStartLayouts[index]
 			rivalStart[index] = rivalStartLayout ~= nil and rivalStartLayout.x or 0
-			local rivalPositionMilli = _ExpeditionReplayMotionPresenterLogic:ComputeStandoffSlotMilli(
-				rivalCenterMilli, index, rivalCount, spacingMilli)
-			rivalTarget[index] = _ExpeditionReplayMotionPresenterLogic:ComputeArenaScreenX(rivalUnitIds[index], rivalPositionMilli)
+			local rivalTargetLayout = rivalTargetLayouts[index]
+			rivalTarget[index] = rivalTargetLayout ~= nil and rivalTargetLayout.x or 0
 		end
 		return { partyCenterMilli = partyCenterMilli, rivalCenterMilli = rivalCenterMilli,
 			allyStart = allyStart, allyTarget = allyTarget, rivalStart = rivalStart, rivalTarget = rivalTarget,
@@ -113,8 +116,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		for index, actor in ipairs(allies) do
 			if isvalid(actor) then
 				actor.Enable = true
-				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyStart[index],
-					layout.actorYBase + (index - 2) * layout.actorYStep)
+				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyStart[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = false
 				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
 			end
@@ -123,8 +125,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		for index, actor in ipairs(rivals) do
 			if isvalid(actor) then
 				actor.Enable = true
-				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalStart[index],
-					layout.actorYBase + (index - 2) * layout.actorYStep)
+				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalStart[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = true
 				appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
 				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
@@ -177,14 +178,16 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					layout.allyStart[index] + (layout.allyTarget[index] - layout.allyStart[index]) * progress,
-					layout.actorYBase + (index - 2) * layout.actorYStep)
+					layout.actorYBase)
+				actor.AvatarGUIRendererComponent.FlipX = false
 			end
 		end
 		for index, actor in ipairs(rivals) do
 			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					layout.rivalStart[index] + (layout.rivalTarget[index] - layout.rivalStart[index]) * progress,
-					layout.actorYBase + (index - 2) * layout.actorYStep)
+					layout.actorYBase)
+				actor.AvatarGUIRendererComponent.FlipX = true
 			end
 		end
 		if progress >= 1 then
@@ -198,20 +201,24 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			table allies, table rivals)
 		_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
 		facadeView.EncounterSceneTimerId = 0
-		for _, actor in ipairs(allies) do
+		for index, actor in ipairs(allies) do
 			if isvalid(actor) then
+				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyTarget[index], layout.actorYBase)
+				actor.AvatarGUIRendererComponent.FlipX = false
 				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
-		for _, actor in ipairs(rivals) do
+		for index, actor in ipairs(rivals) do
 			if isvalid(actor) then
+				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalTarget[index], layout.actorYBase)
+				actor.AvatarGUIRendererComponent.FlipX = true
 				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
 		facadeView.EncounterSceneReady = true
 		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, facadeView.EncounterRoot,
 			facadeView.EncounterTitle, facadeView.EncounterBody)
-		facadeView.EncounterRetreatButton.Enable = dto.encounter.retreatAvailable == true
+		facadeView:SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
 		log("DE-GDD10 APPROACH_SCENE_COMPLETE other=" .. tostring(dto.encounter.otherPartyId)
 			.. " partyCenterMilli=" .. tostring(layout.partyCenterMilli)
 			.. " rivalCenterMilli=" .. tostring(layout.rivalCenterMilli))

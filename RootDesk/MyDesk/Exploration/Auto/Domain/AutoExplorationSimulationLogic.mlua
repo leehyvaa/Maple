@@ -93,8 +93,19 @@ script AutoExplorationSimulationLogic extends Logic
 			return ""
 		end
 		local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[party.nodeId] == true
-		local opened = (run.turn or 0) >= (run.environment.portOpenTurn
-			or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN"))
+		local env = run ~= nil and run.environment or nil
+		local clockVersion = env ~= nil and env.portClockVersion or nil
+		local portOpened = false
+		if clockVersion == 2 or (clockVersion == nil and env ~= nil and env.portOpenTick ~= nil) then
+			local defaultPortOpenTick = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TICK")
+			local portOpenTick = env ~= nil and (env.portOpenTick or defaultPortOpenTick) or defaultPortOpenTick
+			portOpened = (run.elapsedTicks or 0) >= portOpenTick
+		else
+			local defaultPortOpenTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
+			local portOpenTurn = env ~= nil and (env.portOpenTurn or defaultPortOpenTurn) or defaultPortOpenTurn
+			portOpened = (run.turn or 0) >= portOpenTurn
+		end
+		local opened = portOpened
 		if not opened and not used then
 			return ""
 		end
@@ -353,10 +364,13 @@ script AutoExplorationSimulationLogic extends Logic
 		local frozen = { schemaVersion = 1, dungeonLayout = layout,
 			dungeonTheme = dungeon ~= nil and dungeon.themeId or "",
 			dungeonGrade = dungeon ~= nil and dungeon.grade or "", weeklySeed = weeklySeed,
-			weeklyMutation = weeklyMutation, environmentSnapshot = { schemaVersion = 1,
+			weeklyMutation = weeklyMutation, environmentSnapshot = { schemaVersion = 2,
+				closureClockVersion = 2,
 				gimmicks = layout.environmentGimmicks, weeklySeed = weeklySeed, weeklyMutation = weeklyMutation,
-				collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(
-					dungeon ~= nil and dungeon.grade or "LOWER") } }
+				collapseTick = _DungeonExplorationRulesLogic:GetCollapseTick(
+					dungeon ~= nil and dungeon.grade or "LOWER"),
+				closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS"),
+				closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS") } }
 		return self:SimulateWithFrozenSnapshot(seed, snapshots, directive, rivalRoster, dungeonId, frozen)
 	end
 

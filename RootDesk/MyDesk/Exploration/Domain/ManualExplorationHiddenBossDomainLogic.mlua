@@ -1,0 +1,127 @@
+@Logic
+script ManualExplorationHiddenBossDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string ChooseNextNode(table run, table hidden, string currentNodeId, table availableMoves)
+		if availableMoves == nil or #availableMoves == 0 then
+			hidden.targetPartyId = ""
+			log("DE-HIDDEN-BOSS WAIT node=" .. tostring(currentNodeId) .. " tick=" .. tostring(run.elapsedTicks))
+			return currentNodeId
+		end
+
+		-- 1. Perception & Pursuit: Check for active party on adjacent connected nodes
+		local candidateParties = {}
+		for _, moveNodeId in ipairs(availableMoves) do
+			for _, partyId in ipairs(run.partyOrder or {}) do
+				local party = run.parties[partyId]
+				if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
+					and party.nodeId == moveNodeId then
+					table.insert(candidateParties, party)
+				end
+			end
+		end
+		if #candidateParties > 0 then
+			table.sort(candidateParties, function(a, b)
+				return a.partyId < b.partyId
+			end)
+			local targetParty = candidateParties[1]
+			hidden.targetPartyId = targetParty.partyId
+			log("DE-HIDDEN-BOSS PURSUIT target=" .. tostring(targetParty.partyId)
+				.. " from=" .. tostring(currentNodeId) .. " to=" .. tostring(targetParty.nodeId)
+				.. " tick=" .. tostring(run.elapsedTicks))
+			return targetParty.nodeId
+		end
+
+		-- 2. Random Patrol: Deterministic hash roll among connected available moves
+		local sortedMoves = {}
+		for _, moveNodeId in ipairs(availableMoves) do
+			table.insert(sortedMoves, moveNodeId)
+		end
+		table.sort(sortedMoves)
+		local hashSalt = "HIDDEN_BOSS_PATROL:" .. tostring(run.dungeonId or "")
+			.. ":" .. tostring(currentNodeId) .. ":" .. tostring(hidden.actionIndex or 0)
+		local roll = _DungeonExplorationRulesLogic:HashDeterministic(
+			(run.seed or 1) + (hidden.actionIndex or 1) * 37, hashSalt) % #sortedMoves
+		local targetNodeId = sortedMoves[roll + 1]
+		hidden.targetPartyId = ""
+		log("DE-HIDDEN-BOSS PATROL from=" .. tostring(currentNodeId)
+			.. " to=" .. tostring(targetNodeId) .. " tick=" .. tostring(run.elapsedTicks))
+		return targetNodeId
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ApplyMoveAndResolveCollision(table run, table hidden, string currentNodeId, string targetNodeId)
+		hidden.lastNodeId = currentNodeId
+		hidden.nodeId = targetNodeId
+		if run.graph ~= nil then
+			run.graph.hiddenBossNodeId = targetNodeId
+		end
+
+		local stopReason = "NONE"
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
+				and party.nodeId == targetNodeId then
+				if party.partyId == run.playerPartyId then
+					hidden.encounterState = "ENGAGED"
+					hidden.engagedPartyId = party.partyId
+					hidden.engagedTurn = run.turn
+					party.pendingNodeBattle = {
+						nodeId = targetNodeId,
+						encounterKind = "HIDDEN_BOSS",
+						bossTier = "HIDDEN",
+						repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP")
+					}
+					party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+						run, party, party.pendingNodeBattle)
+					stopReason = "REPLAY"
+					run.stopReason = "REPLAY"
+					log("DE-HIDDEN-BOSS COLLISION_PLAYER party=" .. tostring(party.partyId)
+						.. " node=" .. tostring(targetNodeId))
+					break
+				else
+					local survived = (_ExplorationRunQueryLogic:PartyPower(party) + ((run.seed + run.turn
+						* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT"))
+						% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")))
+						>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD")
+					local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party, survived)
+					if battleResolved == nil or battleResolved.ok ~= true then
+						log_error("DE-NPC HIDDEN_BOSS_NODE_BATTLE_FAILED party=" .. tostring(party.partyId))
+					end
+					if not survived and party.bossEngaged ~= true then
+						party.state = "DEFEATED"
+					end
+					log("DE-HIDDEN-BOSS COLLISION_NPC party=" .. tostring(party.partyId)
+						.. " survived=" .. tostring(survived))
+				end
+			end
+		end
+		return stopReason
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StepHiddenBoss(table run)
+		-- Steps the dynamic hidden boss actor along connected nodes with adjacent expedition perception & pursuit.
+		local hidden = run ~= nil and run.environment ~= nil and run.environment.hiddenBoss or nil
+		if hidden == nil or hidden.active ~= true or hidden.defeated == true
+			or hidden.encounterState == "ENGAGED" then
+			return { ok = true, stopReason = "NONE" }
+		end
+
+		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
+		hidden.actionGauge = math.max(0, (hidden.actionGauge or 0) - gaugeReady)
+		hidden.actionIndex = (hidden.actionIndex or 0) + 1
+
+		local currentNodeId = hidden.nodeId or ""
+		if currentNodeId == "" then
+			return { ok = true, stopReason = "NONE" }
+		end
+
+		local availableMoves = _ExplorationRunQueryLogic:BuildAvailableMoves(run, currentNodeId)
+		local targetNodeId = self:ChooseNextNode(run, hidden, currentNodeId, availableMoves)
+		local stopReason = self:ApplyMoveAndResolveCollision(run, hidden, currentNodeId, targetNodeId)
+
+		return { ok = true, stopReason = stopReason }
+	end
+
+end

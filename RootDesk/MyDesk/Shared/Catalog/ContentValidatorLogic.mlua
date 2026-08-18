@@ -533,7 +533,9 @@ script ContentValidatorLogic extends Logic
 		local hiddenBossMonsterIds = {}
 		for row = 1, hiddenBossPools:GetRowCount() do
 			local dungeonId = hiddenBossPools:GetCell(row, "dungeonId")
-			if dungeonIds[dungeonId] ~= true or monsterIds[hiddenBossPools:GetCell(row, "monsterId")] ~= true then
+			local mobility = tonumber(hiddenBossPools:GetCell(row, "mobility"))
+			if dungeonIds[dungeonId] ~= true or monsterIds[hiddenBossPools:GetCell(row, "monsterId")] ~= true
+				or mobility == nil or mobility < 1 or mobility > 25 then
 				return { ok = false, code = "HIDDEN_BOSS_POOL_REF_INVALID" }
 			end
 			hiddenBossDungeonCoverage[dungeonId] = true

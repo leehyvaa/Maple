@@ -8,16 +8,20 @@ script PendingJobSupportLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method table SupportBuildAutoFrozenSnapshot(table active, table snapshots, table matchedRivals, table dungeon,
-			integer jobSeed, integer weeklySeed, table weeklyMutation, table dungeonLayout, integer frozenCollapseTurn,
+			integer jobSeed, integer weeklySeed, table weeklyMutation, table dungeonLayout, integer frozenCollapseTick,
 			table dungeonConvenience, string publicOwnerId)
 		-- Freezes dispatch-time exploration state for immediate claimable auto jobs.
-		local environmentSnapshot = { schemaVersion = 1,
+		local environmentSnapshot = { schemaVersion = 2,
+			closureClockVersion = 2,
+			portClockVersion = 2,
 			gimmicks = _AsyncSnapshotLogic:CopyValue(dungeonLayout.environmentGimmicks),
-			collapseTurn = frozenCollapseTurn,
+			collapseTick = frozenCollapseTick,
+			closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS"),
+			closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS"),
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
-			portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(dungeon.grade),
+			portOpenTick = _DungeonExplorationRulesLogic:GetPortOpenTick(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
-		return { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v3",
+		return { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v4",
 			userId = publicOwnerId, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots,
 			partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon),
 			rivalRoster = matchedRivals.parties,
@@ -150,10 +154,10 @@ script PendingJobSupportLogic extends Logic
 			code = dungeonLayout.code or "NODE_LAYOUT_INVALID", mutated = false } end
 		dungeonLayout.weeklySeed = weeklySeed
 		dungeonLayout.weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation)
-		local frozenCollapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(dungeon.grade)
+		local frozenCollapseTick = _DungeonExplorationRulesLogic:GetCollapseTick(dungeon.grade)
 		if weeklyMutation.closureAccelerated == true then
-			frozenCollapseTurn = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TURN"),
-				frozenCollapseTurn - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
+			frozenCollapseTick = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TICK"),
+				frozenCollapseTick - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TICKS"))
 		end
 		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
 		local energyOperationId = ""
@@ -164,7 +168,7 @@ script PendingJobSupportLogic extends Logic
 		end
 		local dispatchStorageKey = "auto-dispatch:" .. jobId
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
-			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTurn, dungeonConvenience,
+			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTick, dungeonConvenience,
 			rivalBuild.publicOwnerId)
 		frozenSnapshot.strategyPlan = normalizedPlan
 		if frozenSnapshot.strategyPlan ~= nil then

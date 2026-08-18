@@ -229,24 +229,139 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetRemainingClosureTicks(table run)
+		if run == nil or run.environment == nil then return 0 end
+		local collapseTick = math.floor(run.environment.collapseTick or 0)
+		local elapsedTicks = math.floor(run.elapsedTicks or 0)
+		return math.max(0, collapseTick - elapsedTicks)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportApplyDungeonClosureTimeout(table run)
+		if run == nil or run.state == "TIMEOUT" then return end
+		run.state = "TIMEOUT"
+		log("DE-MANUAL DUNGEON_CLOSED tick=" .. tostring(run.elapsedTicks or 0)
+			.. " deadline=" .. tostring(run.environment.collapseTick or run.environment.collapseTurn or 0)
+			.. " turn=" .. tostring(run.turn or 0))
+		local forcedRoutRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
+		for _, timeoutPartyId in ipairs(run.partyOrder or {}) do
+			local timeoutParty = run.parties[timeoutPartyId]
+			if timeoutParty ~= nil and timeoutParty.state == "ACTIVE" then
+				-- Dungeon closure pushes everyone out; nobody who leaves with the boss still
+				-- alive keeps a contribution share.
+				_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, timeoutParty,
+					"DUNGEON_TIMEOUT")
+				timeoutParty.state = "FORCED_ROUTED"
+				timeoutParty.retainedRewardBp = forcedRoutRetainedRewardBp
+				timeoutParty.injuryCause = "DUNGEON_TIMEOUT"
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateClosureClock(table run)
+		if run == nil or run.environment == nil then return end
+		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureClosurePacingSchema(run)
+		if run.environment.closureClockVersion == 1 or (run.environment.collapseTick == nil and run.environment.collapseTurn ~= nil) then
+			local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - (run.turn or 0))
+			local warningTurns = run.environment.closureWarningTurns
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS")
+			local unstableTurns = run.environment.closureUnstableTurns
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
+			if remainingTurns <= warningTurns then
+				run.environment.closureWarning = true
+			end
+			run.environment.unstable = remainingTurns <= unstableTurns
+			if (run.turn or 0) >= (run.environment.collapseTurn or 0) then
+				self:SupportApplyDungeonClosureTimeout(run)
+			end
+			return
+		end
+
+		local remainingTicks = self:GetRemainingClosureTicks(run)
+		local warningTicks = run.environment.closureWarningTicks
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS")
+		local unstableTicks = run.environment.closureUnstableTicks
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS")
+		local wasWarning = run.environment.closureWarning == true
+		local wasUnstable = run.environment.unstable == true
+
+		if remainingTicks <= warningTicks then
+			run.environment.closureWarning = true
+			if not wasWarning then
+				log("DE-MANUAL CLOSURE_WARNING tick=" .. tostring(run.elapsedTicks or 0)
+					.. " remaining=" .. tostring(remainingTicks)
+					.. " deadline=" .. tostring(run.environment.collapseTick or 0))
+			end
+		end
+		run.environment.unstable = remainingTicks <= unstableTicks
+		if run.environment.unstable and not wasUnstable then
+			log("DE-MANUAL CLOSURE_UNSTABLE tick=" .. tostring(run.elapsedTicks or 0)
+				.. " remaining=" .. tostring(remainingTicks)
+				.. " deadline=" .. tostring(run.environment.collapseTick or 0))
+		end
+
+		if (run.elapsedTicks or 0) >= (run.environment.collapseTick or 0) then
+			self:SupportApplyDungeonClosureTimeout(run)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPortClockState(table run)
+		if run == nil or run.environment == nil then
+			return { clockVersion = 2, opened = false, remainingTicks = 0, remainingTurns = 0 }
+		end
+		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsurePortClockSchema(run)
+		local env = run.environment
+		local clockVersion = env.portClockVersion or 2
+		if clockVersion == 2 then
+			local portOpenTick = env.portOpenTick
+				or _DungeonExplorationRulesLogic:GetPortOpenTick(run.dungeonGrade or "LOWER")
+			local elapsed = run.elapsedTicks or 0
+			local remainingTicks = math.max(0, portOpenTick - elapsed)
+			return {
+				clockVersion = 2,
+				opened = elapsed >= portOpenTick,
+				remainingTicks = remainingTicks,
+				remainingTurns = 0
+			}
+		else
+			local portOpenTurn = env.portOpenTurn
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN")
+			local turn = run.turn or 0
+			local remainingTurns = math.max(0, portOpenTurn - turn)
+			return {
+				clockVersion = 1,
+				opened = turn >= portOpenTurn,
+				remainingTicks = 0,
+				remainingTurns = remainingTurns
+			}
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpdateDungeonGlobalClocks(table run)
+		-- Updates dungeon global clocks in strict priority order: closure -> boss session.
+		if run == nil or run.environment == nil then
+			return { ok = false, timeout = false }
+		end
+		self:UpdateClosureClock(run)
+		if run.state == "TIMEOUT" then
+			return { ok = true, timeout = true }
+		end
+		_ManualExplorationBossDomainLogic:AdvanceBossSession(run)
+		return { ok = true, timeout = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void UpdateEnvironment(table runIn)
 		local run = runIn
 		-- Updates warning and collapse from authoritative environment state.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		_ManualExplorationPartyDomainLogic:ExpireRivalIntel(run)
-		local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
-		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureClosurePacingSchema(run)
-		local warningTurns = run.environment.closureWarningTurns
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS")
-		local unstableTurns = run.environment.closureUnstableTurns
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
-		if remainingTurns <= warningTurns then
-			run.environment.closureWarning = true
-		end
-		run.environment.unstable = remainingTurns <= unstableTurns
+		self:UpdateDungeonGlobalClocks(run)
 		self:UpdateEarthquake(run)
 		self:UpdateFog(run)
-		_ManualExplorationBossDomainLogic:AdvanceBossSession(run)
 		self:SupportExpireEnvironmentTraces(run)
 		self:SupportUpdateHiddenBossEnvironment(run, percentCap)
 		self:SupportApplyEnvironmentCollapse(run)
@@ -311,22 +426,6 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			run.environment.collapseActive = true
 			run.environment.suddenCollapseTurn = run.turn
 			log("DE-MANUAL SUDDEN_COLLAPSE turn=" .. tostring(run.turn) .. " persistent=true")
-		end
-		if run.turn >= run.environment.collapseTurn then
-			run.state = "TIMEOUT"
-			local forcedRoutRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
-			for _, timeoutPartyId in ipairs(run.partyOrder or {}) do
-				local timeoutParty = run.parties[timeoutPartyId]
-				if timeoutParty ~= nil and timeoutParty.state == "ACTIVE" then
-					-- Dungeon closure pushes everyone out; nobody who leaves with the boss still
-					-- alive keeps a contribution share.
-					_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, timeoutParty,
-						"DUNGEON_TIMEOUT")
-					timeoutParty.state = "FORCED_ROUTED"
-					timeoutParty.retainedRewardBp = forcedRoutRetainedRewardBp
-					timeoutParty.injuryCause = "DUNGEON_TIMEOUT"
-				end
-			end
 		end
 	end
 

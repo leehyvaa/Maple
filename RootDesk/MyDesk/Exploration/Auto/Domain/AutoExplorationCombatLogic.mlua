@@ -120,9 +120,11 @@ script AutoExplorationCombatLogic extends Logic
 		local resolvedDungeonId = frozenDungeon.dungeonId or run.dungeonId or dungeonId or ""
 		local resolvedGradeOrder = frozenDungeon.gradeOrder or run.dungeonGradeOrder or 0
 		local resolvedTheme = frozenDungeon.themeId or run.dungeonTheme or ""
+		local hiddenMonsterId = encounterKind == "HIDDEN_BOSS" and run.environment ~= nil
+			and run.environment.hiddenBoss ~= nil and run.environment.hiddenBoss.monsterId or ""
 		local encounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			resolvedDungeonId, repositoryKind, battleSeed,
-			resolvedGradeOrder, resolvedTheme)
+			resolvedGradeOrder, resolvedTheme, hiddenMonsterId)
 		if encounterKind == "HIDDEN_BOSS" then
 			encounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(encounter)
 		end

@@ -193,13 +193,11 @@ button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 
 // Rival avatars and slash effect for encounter approach scene.
-// Rivals must use avatar() (AvatarGUIRenderer + CostumeManager) because
-// SupportStartSquadApproachAnimation calls FlipX and PlayAvatarAction on them.
-// EncounterSlash only needs Enable toggle, so sprite() is sufficient.
-avatar("ScreenRoot/EncounterRoot/Window/Rival1",LOOK.guardian,{pos:[-200,100],rect_size:[180,250],enable:false,display_order:5});
-avatar("ScreenRoot/EncounterRoot/Window/Rival2",LOOK.scout,{pos:[0,100],rect_size:[180,250],enable:false,display_order:6});
-avatar("ScreenRoot/EncounterRoot/Window/Rival3",LOOK.mage,{pos:[200,100],rect_size:[180,250],enable:false,display_order:7});
-b.sprite("ScreenRoot/EncounterRoot/Window/Slash",{pos:[0,100],rect_size:[400,200],image_ruid:R.eventFx,color:"#FFFFFF",raycast:false,enable:false,display_order:8});
+// Placed in ActivityRoot alongside ally avatars (GatherGuardian/Scout/Mage) so both parties render together.
+avatar("ScreenRoot/ActivityRoot/Rival1",LOOK.guardian,{pos:[330,-120],rect_size:[180,250],enable:false,display_order:10});
+avatar("ScreenRoot/ActivityRoot/Rival2",LOOK.scout,{pos:[470,-120],rect_size:[180,250],enable:false,display_order:11});
+avatar("ScreenRoot/ActivityRoot/Rival3",LOOK.mage,{pos:[610,-120],rect_size:[180,250],enable:false,display_order:12});
+b.sprite("ScreenRoot/ActivityRoot/Slash",{pos:[0,-120],rect_size:[400,200],image_ruid:R.eventFx,color:"#FFFFFF",raycast:false,enable:false,display_order:15});
 
 b.patch("ScreenRoot/Window/Title",{display_order:900,enable:false});
 b.patch("ScreenRoot/Window/ThemeBadge",{display_order:900});
@@ -214,6 +212,10 @@ b.patch("ScreenRoot/Window/InventoryRoot/DetailText",{display_order:2203});
 b.patch("ScreenRoot/Window/InventoryRoot/Title",{display_order:2205});
 
 if (b.find("OpenButton")) b.remove("OpenButton");
+if (b.find("ScreenRoot/EncounterRoot/Window/Rival1")) b.remove("ScreenRoot/EncounterRoot/Window/Rival1");
+if (b.find("ScreenRoot/EncounterRoot/Window/Rival2")) b.remove("ScreenRoot/EncounterRoot/Window/Rival2");
+if (b.find("ScreenRoot/EncounterRoot/Window/Rival3")) b.remove("ScreenRoot/EncounterRoot/Window/Rival3");
+if (b.find("ScreenRoot/EncounterRoot/Window/Slash")) b.remove("ScreenRoot/EncounterRoot/Window/Slash");
 
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
@@ -235,7 +237,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   NodeFunctionChoiceYesButton:"ScreenRoot/NodeFunctionChoiceRoot/Window/YesButton",NodeFunctionChoiceNoButton:"ScreenRoot/NodeFunctionChoiceRoot/Window/NoButton",
   EncounterRoot:"ScreenRoot/EncounterRoot",EncounterTitle:"ScreenRoot/EncounterRoot/Window/Title",EncounterBody:"ScreenRoot/EncounterRoot/Window/Body",
   EncounterAttackButton:"ScreenRoot/EncounterRoot/Window/AttackButton",EncounterCooperateButton:"ScreenRoot/EncounterRoot/Window/CooperateButton",EncounterRetreatButton:"ScreenRoot/EncounterRoot/Window/RetreatButton",
-  EncounterRival1:"ScreenRoot/EncounterRoot/Window/Rival1",EncounterRival2:"ScreenRoot/EncounterRoot/Window/Rival2",EncounterRival3:"ScreenRoot/EncounterRoot/Window/Rival3",EncounterSlash:"ScreenRoot/EncounterRoot/Window/Slash",
+  EncounterRival1:"ScreenRoot/ActivityRoot/Rival1",EncounterRival2:"ScreenRoot/ActivityRoot/Rival2",EncounterRival3:"ScreenRoot/ActivityRoot/Rival3",EncounterSlash:"ScreenRoot/ActivityRoot/Slash",
   EventEffectEntity:"ScreenRoot/EventRoot/Window/EventFx",
   NodePrefab:"ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab",EdgePrefab:"ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab",RivalPrefab:"ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab"
 }}});

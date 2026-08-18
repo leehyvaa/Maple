@@ -61,10 +61,10 @@ script ManualExplorationUILogic extends Logic
 	property Entity GatherGuardian = "a67ff4b6-5f2d-4dc4-bf7b-17a6688406c7"
 	property Entity GatherScout = "5bf063b5-fe41-4195-a3c2-a1b5124cc575"
 	property Entity GatherMage = "19e8564e-65fa-4210-baeb-453dec99c53c"
-	property Entity EncounterRival1 = "a1dc5d67-22cb-41ad-a287-caf98e9cdb0a"
-	property Entity EncounterRival2 = "7a7de803-e00c-4ab4-b2ce-45329fcc7d4a"
-	property Entity EncounterRival3 = "45ebb40a-2c5b-4728-af37-06ed6b550c95"
-	property Entity EncounterSlash = "e3fdd231-ea96-4268-90c3-f0b99bc6e4cf"
+	property Entity EncounterRival1 = "7c3f1bf4-bade-452d-afea-0b848207844a"
+	property Entity EncounterRival2 = "368dc6cd-a514-47b5-9358-69b6793c3dfb"
+	property Entity EncounterRival3 = "6897226d-6999-4211-abd2-8f314f4f27ae"
+	property Entity EncounterSlash = "5727673d-895c-48b3-97c6-9011ebf94c9d"
 	property Entity Ore1 = "06bbf23c-38ca-46f8-aef0-2c53079c7bf6"
 	property Entity Ore2 = "3a05eaf0-67a8-4137-a672-14a4314a6451"
 	property Entity Ore3 = "e147681d-73aa-4d3c-b1cc-5ca26e612ac9"
@@ -514,6 +514,21 @@ script ManualExplorationUILogic extends Logic
 	method void AnimateRivalMarkers(table origins)
 		-- Delegates AnimateRivalMarkers while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportAnimateRivalMarkers("default", origins)
+	end
+	@ExecSpace("ClientOnly")
+	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable)
+		if self.EncounterAttackButton ~= nil and isvalid(self.EncounterAttackButton.Entity) then
+			self.EncounterAttackButton.Entity.Enable = visible == true
+			self.EncounterAttackButton.Enable = visible == true
+		end
+		if self.EncounterCooperateButton ~= nil and isvalid(self.EncounterCooperateButton.Entity) then
+			self.EncounterCooperateButton.Entity.Enable = visible == true
+			self.EncounterCooperateButton.Enable = visible == true
+		end
+		if self.EncounterRetreatButton ~= nil and isvalid(self.EncounterRetreatButton.Entity) then
+			self.EncounterRetreatButton.Entity.Enable = visible == true
+			self.EncounterRetreatButton.Enable = visible == true and (retreatAvailable == true)
+		end
 	end
 	@ExecSpace("ClientOnly")
 	method void RenderSquadEncounter(table playerParty)

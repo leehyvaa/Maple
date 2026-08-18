@@ -188,6 +188,7 @@ for (const row of data.DungeonHiddenBossPoolData) {
   check(dungeonIds.has(row.dungeonId), `hidden boss pool missing dungeon ${row.dungeonId}`);
   check(monsterIds.has(row.monsterId), `hidden boss pool missing monster ${row.monsterId}`);
   strictNumber(row.weight, `${row.dungeonId}:${row.monsterId}.hiddenWeight`, { integer: true, min: 1 });
+  strictNumber(row.mobility, `${row.dungeonId}:${row.monsterId}.hiddenMobility`, { integer: true, min: 1, max: 25 });
   const dungeon = dungeonById.get(row.dungeonId);
   const monster = monsterById.get(row.monsterId);
   if (dungeon && monster) {

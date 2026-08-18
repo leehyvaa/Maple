@@ -90,15 +90,16 @@ script ManualExplorationRunDomainLogic extends Logic
 	method table BuildInitialEnvironmentState()
 		-- Environment DTO contract: closure, boss, port, weekly/gimmick, hazard, hidden-boss, and boss-session fields.
 		local defaultDungeonId = "DUN_LOW_FOREST"
-		return { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
-			collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn("LOWER"),
-			closureWarningTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS"),
-			closureUnstableTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS"),
+		return { closureClockVersion = 2, closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
+			collapseTick = _DungeonExplorationRulesLogic:GetCollapseTick("LOWER"),
+			closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS"),
+			closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS"),
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
 			bossMaxHp = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
 			bossDefeated = false,
 			centralGateOpen = false,
-			portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
+			portClockVersion = 2,
+			portOpenTick = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TICK"),
 			portsUsed = { schemaVersion = 1 },
 			weeklyMutation = { id = "NONE", displayName = _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
 			gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(_DungeonCatalogLogic:GetDungeon(defaultDungeonId)),
@@ -111,7 +112,7 @@ script ManualExplorationRunDomainLogic extends Logic
 				nodeId = "", triggerIds = { schemaVersion = 1 },
 				triggerEvents = { schemaVersion = 1 }, triggerNodes = { schemaVersion = 1 } },
 			collapseActive = false,
-			bossSession = { schemaVersion = 1, status = "IDLE",
+			bossSession = { schemaVersion = 2, status = "IDLE",
 				maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES"),
 				durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS"),
 				participants = { schemaVersion = 1 } } }
@@ -359,17 +360,19 @@ script ManualExplorationRunDomainLogic extends Logic
 		run.environment.fogState = { schemaVersion = 1, active = false }
 		run.environment.obstacleStates = { schemaVersion = 1 }
 		run.weeklySeed = run.weeklySeed or _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
-		run.environment.portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(run.dungeonGrade)
-		run.environment.collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade)
+		run.environment.portClockVersion = 2
+		run.environment.portOpenTick = _DungeonExplorationRulesLogic:GetPortOpenTick(run.dungeonGrade)
+		run.environment.closureClockVersion = 2
+		run.environment.collapseTick = _DungeonExplorationRulesLogic:GetCollapseTick(run.dungeonGrade)
+		run.environment.closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS")
+		run.environment.closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS")
 		run.environment.weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed, run.dungeonId)
 		if run.environment.weeklyMutation.closureAccelerated == true then
-			run.environment.collapseTurn = math.max(
-				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_MIN_TURN"),
-				run.environment.collapseTurn
-					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_TURN_REDUCTION"))
+			run.environment.collapseTick = math.max(
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_MIN_TICK"),
+				run.environment.collapseTick
+					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_TICK_REDUCTION"))
 		end
-		run.environment.closureWarningTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS")
-		run.environment.closureUnstableTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
 		local weeklyDefaultStartingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
@@ -389,8 +392,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party)
 		end
 		log("DE-MANUAL DUNGEON_CONFIG id=" .. tostring(run.dungeonId) .. " theme=" .. tostring(run.dungeonTheme)
-			.. " grade=" .. tostring(run.dungeonGrade) .. " portTurn=" .. tostring(run.environment.portOpenTurn)
-			.. " collapseTurn=" .. tostring(run.environment.collapseTurn)
+			.. " grade=" .. tostring(run.dungeonGrade) .. " portTick=" .. tostring(run.environment.portOpenTick)
+			.. " collapseTick=" .. tostring(run.environment.collapseTick)
 			.. " mutation=" .. tostring(run.environment.weeklyMutation.id)
 			.. " graph=" .. tostring(run.graph.graphId) .. " parties=" .. tostring(run.matchSummary.partyCount)
 			.. " layout=" .. tostring(run.layoutFingerprint))
@@ -439,14 +442,48 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void PrepareActionGauge(table runIn, table actingPartyIn)
+	method table AdvanceDungeonTick(table run)
+		-- Advances dungeon-global elapsed ticks by 1, updating closure and boss session clocks,
+		-- and charging action gauges for active non-frozen non-boss-engaged parties.
+		if run == nil or run.environment == nil then
+			return { ok = false, timeout = false }
+		end
+		if run.elapsedTicks == nil then
+			run.elapsedTicks = 0
+		end
+		run.elapsedTicks += 1
+		local clockResult = _ManualExplorationEnvironmentDomainLogic:UpdateDungeonGlobalClocks(run)
+		if run.state == "TIMEOUT" or (clockResult ~= nil and clockResult.timeout == true) then
+			return { ok = true, timeout = true }
+		end
+
+		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
+		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
+		for _, gaugePartyId in ipairs(run.partyOrder or {}) do
+			local gaugeParty = run.parties[gaugePartyId]
+			if gaugeParty ~= nil and gaugeParty.state == "ACTIVE"
+				and gaugeParty.bossEngaged ~= true
+				and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, gaugeParty) then
+				gaugeParty.actionGauge = math.min(gaugeMax,
+					(gaugeParty.actionGauge or 0) + (gaugeParty.mobility or mobilityDefault))
+			end
+		end
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
+			and hidden.encounterState ~= "ENGAGED" then
+			local bossMobility = hidden.mobility or 5
+			hidden.actionGauge = math.min(gaugeMax, (hidden.actionGauge or 0) + bossMobility)
+		end
+		return { ok = true, timeout = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareActionGauge(table runIn, table actingPartyIn)
 		-- Fast-forwards deterministic dungeon ticks until the chosen party owns one action.
 		local run = runIn
 		local actingParty = actingPartyIn
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
-		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
 		local guardMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_GUARD")
-		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
 		if run.elapsedTicks == nil then
 			run.elapsedTicks = 0
 		end
@@ -460,16 +497,15 @@ script ManualExplorationRunDomainLogic extends Logic
 		while (actingParty.actionGauge < gaugeReady
 			or _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, actingParty)) and guard < guardMax do
 			guard += 1
-			run.elapsedTicks += 1
-			for _, gaugePartyId in ipairs(run.partyOrder or {}) do
-				local gaugeParty = run.parties[gaugePartyId]
-				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE"
-					and not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, gaugeParty) then
-					gaugeParty.actionGauge = math.min(gaugeMax,
-						(gaugeParty.actionGauge or 0) + (gaugeParty.mobility or mobilityDefault))
-				end
+			local advanceResult = self:AdvanceDungeonTick(run)
+			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
+				log("DE-MANUAL CLOSURE_GAUGE_CUTOFF party=" .. tostring(actingParty.partyId)
+					.. " tick=" .. tostring(run.elapsedTicks))
+				return { ok = false, code = "DUNGEON_TIMEOUT", ready = false }
 			end
 		end
+		local isReady = (actingParty.actionGauge or 0) >= gaugeReady
+		return { ok = isReady, code = "OK", ready = isReady }
 	end
 
 	@ExecSpace("ServerOnly")

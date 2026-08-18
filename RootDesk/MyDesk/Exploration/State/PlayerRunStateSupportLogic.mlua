@@ -385,9 +385,10 @@ script PlayerRunStateSupportLogic extends Logic
 		data.lastActionKind = "START_RUN"
 		data.run = run
 		local payloadJson = runState:EncodeData(data, "START_RUN")
+		local closureDeadline = run.manual.environment.collapseTick or run.manual.environment.collapseTurn or 0
 		log("DE-MANUAL RUN_SNAPSHOT run=" .. tostring(runId) .. " rules=" .. tostring(run.runRulesVersion)
 			.. " balance=" .. tostring(run.balanceVersion) .. " content=" .. tostring(run.contentVersion)
-			.. " collapseTurn=" .. tostring(run.manual.environment.collapseTurn))
+			.. " closureDeadline=" .. tostring(closureDeadline))
 		local result = runState:Success(data.run, nextVersion, true)
 		result.payloadJson = payloadJson
 		return { run = run, result = result, payloadJson = payloadJson }
@@ -759,10 +760,14 @@ script PlayerRunStateSupportLogic extends Logic
 		local repositoryKind = encounterKind
 		local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		local hiddenMonsterId = encounterKind == "HIDDEN_BOSS" and data.run.manual ~= nil
+			and data.run.manual.environment ~= nil and data.run.manual.environment.hiddenBoss ~= nil
+			and data.run.manual.environment.hiddenBoss.monsterId or ""
 		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			dungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
 			dungeon ~= nil and dungeon.gradeOrder or 0,
-			dungeon ~= nil and dungeon.themeId or "")
+			dungeon ~= nil and dungeon.themeId or "",
+			hiddenMonsterId)
 		if encounterKind == "HIDDEN_BOSS" then
 			combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter)
 		end

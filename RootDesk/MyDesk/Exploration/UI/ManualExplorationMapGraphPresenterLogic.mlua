@@ -90,7 +90,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			tostring(bossHealth ~= nil and bossHealth.defeated == true),
 			tostring(hiddenHealth ~= nil and (hiddenHealth.hpPercent or 0) or -1),
 			tostring(hiddenHealth ~= nil and hiddenHealth.defeated == true),
-			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true) }
+			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true),
+			tostring(graph ~= nil and (graph.hiddenBossNodeId or "") or "") }
 		for _, node in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
 			local nodeId = node.nodeId or ""
 			table.insert(parts, tostring(nodeId)
@@ -268,7 +269,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
 			return
 		end
-		local remainingTurns = math.max(0, (view.Manual.environment.collapseTurn or 0) - (view.Manual.turn or 0))
+		local isTickClock = view.Manual.environment.closureClockVersion == 2
+			or (view.Manual.environment.collapseTick ~= nil and view.Manual.environment.collapseTick > 0)
+		local remainingClosure = isTickClock
+			and math.max(0, (view.Manual.environment.collapseTick or 0) - (view.Manual.elapsedTicks or 0))
+			or math.max(0, (view.Manual.environment.collapseTurn or 0) - (view.Manual.turn or 0))
 		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.167"),
 			"MANUAL_DUNGEON_CLOSURE_WARNING") then
 			return
@@ -277,8 +282,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if runId ~= "" then
 			view.ClosureWarningPopupRunId = runId
 		end
-		log("DE-MANUAL CLOSURE_WARNING_POPUP remaining=" .. tostring(remainingTurns)
-			.. " collapseTurn=" .. tostring(view.Manual.environment.collapseTurn or 0)
+		log("DE-MANUAL CLOSURE_WARNING_POPUP remaining=" .. tostring(remainingClosure)
+			.. (isTickClock and (" collapseTick=" .. tostring(view.Manual.environment.collapseTick or 0))
+				or (" collapseTurn=" .. tostring(view.Manual.environment.collapseTurn or 0)))
 			.. " runId=" .. runId)
 	end
 

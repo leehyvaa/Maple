@@ -208,7 +208,7 @@ script ExplorationRuleCatalogParseLogic extends Logic
 		local grades = {}
 		local gradeAliases = {}
 		local gradeSortOrders = {}
-		local gradeIntegerFields = { "portOpenTurn", "collapseTurn", "stage1RewardBp", "stage2RewardBp",
+		local gradeIntegerFields = { "portOpenTick", "collapseTick", "stage1RewardBp", "stage2RewardBp",
 			"stage3RewardBp", "farmingBaseReward", "requiredStat", "rareBaseChanceBp" }
 		for row = 1, gradeDataRows:GetRowCount() do
 			local enabled = self:ParseBoolean(gradeDataRows:GetCell(row, "enabled"))
@@ -249,9 +249,12 @@ script ExplorationRuleCatalogParseLogic extends Logic
 		local previousGrade = nil
 		for _, gradeId in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
 			local current = grades[gradeId]
+			if current.portOpenTick >= current.collapseTick then
+				return nil
+			end
 			if previousGrade ~= nil and (current.sortOrder <= previousGrade.sortOrder
-				or current.portOpenTurn <= previousGrade.portOpenTurn
-				or current.collapseTurn <= previousGrade.collapseTurn
+				or current.portOpenTick <= previousGrade.portOpenTick
+				or current.collapseTick <= previousGrade.collapseTick
 				or current.farmingBaseReward <= previousGrade.farmingBaseReward
 				or current.requiredStat <= previousGrade.requiredStat
 				or current.rareBaseChanceBp <= previousGrade.rareBaseChanceBp) then

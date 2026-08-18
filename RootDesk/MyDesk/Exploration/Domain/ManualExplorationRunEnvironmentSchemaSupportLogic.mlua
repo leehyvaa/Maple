@@ -27,8 +27,17 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 		if run.environment.portsUsed == nil then
 			run.environment.portsUsed = { schemaVersion = 1 }
 		end
-		if run.environment.collapseTurn == nil then
-			run.environment.collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade)
+		if run.environment.closureClockVersion == nil then
+			run.environment.closureClockVersion = (run.environment.collapseTick ~= nil or run.environment.collapseTurn == nil) and 2 or 1
+		end
+		if run.environment.closureClockVersion == 2 then
+			if run.environment.collapseTick == nil then
+				run.environment.collapseTick = _DungeonExplorationRulesLogic:GetCollapseTick(run.dungeonGrade)
+			end
+		else
+			if run.environment.collapseTurn == nil then
+				run.environment.collapseTurn = 180
+			end
 		end
 		self:SupportEnsureClosurePacingSchema(run)
 		if run.environment.bossHp == nil then
@@ -46,9 +55,7 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 		if run.environment.unstable == nil then
 			run.environment.unstable = false
 		end
-		if run.environment.portOpenTurn == nil then
-			run.environment.portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(run.dungeonGrade)
-		end
+		self:SupportEnsurePortClockSchema(run)
 		if run.environment.bossDefeated == nil then
 			run.environment.bossDefeated = false
 		end
@@ -117,18 +124,55 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void SupportEnsureClosurePacingSchema(table run)
-		-- Freeze warning/unstable windows with collapseTurn so live catalog edits cannot
-		-- mix generations inside one persisted run. Legacy short collapseTurn keeps 10/5.
+		if run == nil or run.environment == nil then return end
+		if run.environment.closureClockVersion == 2 or run.environment.collapseTick ~= nil then
+			run.environment.closureClockVersion = 2
+			if run.environment.collapseTick == nil then
+				run.environment.collapseTick = _DungeonExplorationRulesLogic:GetCollapseTick(run.dungeonGrade or "LOWER")
+			end
+			if run.environment.closureWarningTicks == nil then
+				run.environment.closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS")
+			end
+			if run.environment.closureUnstableTicks == nil then
+				run.environment.closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS")
+			end
+			return
+		end
+
+		-- Legacy turn-based schema (v1)
+		run.environment.closureClockVersion = 1
 		local collapseTurn = run.environment.collapseTurn or 0
 		local legacyPacing = collapseTurn > 0 and collapseTurn < 100
 		if run.environment.closureWarningTurns == nil then
-			run.environment.closureWarningTurns = legacyPacing and 10
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS")
+			run.environment.closureWarningTurns = legacyPacing and 10 or 30
 		end
 		if run.environment.closureUnstableTurns == nil then
-			run.environment.closureUnstableTurns = legacyPacing and 5
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
+			run.environment.closureUnstableTurns = legacyPacing and 5 or 15
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportEnsurePortClockSchema(table run)
+		if run == nil or run.environment == nil then return end
+		if run.environment.portClockVersion == 2 or (run.environment.portClockVersion == nil and run.environment.portOpenTick ~= nil) then
+			run.environment.portClockVersion = 2
+			if run.environment.portOpenTick == nil then
+				run.environment.portOpenTick = _DungeonExplorationRulesLogic:GetPortOpenTick(run.dungeonGrade or "LOWER")
+			end
+			return
+		end
+
+		if run.environment.portClockVersion == 1 or run.environment.portOpenTurn ~= nil then
+			run.environment.portClockVersion = 1
+			if run.environment.portOpenTurn == nil then
+				run.environment.portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN")
+			end
+			return
+		end
+
+		-- Default for new runs without existing port clock fields
+		run.environment.portClockVersion = 2
+		run.environment.portOpenTick = _DungeonExplorationRulesLogic:GetPortOpenTick(run.dungeonGrade or "LOWER")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -167,6 +211,45 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 		if run.environment.hiddenBoss.hp == nil then
 			run.environment.hiddenBoss.hp = run.environment.hiddenBoss.defeated == true and 0
 				or run.environment.hiddenBoss.maxHp
+		end
+		local hidden = run.environment.hiddenBoss
+		if hidden.movementSchemaVersion == nil then
+			hidden.movementSchemaVersion = 1
+		end
+		if hidden.monsterId == nil or hidden.monsterId == "" then
+			local pool = _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(run.dungeonId or "")
+			if #pool > 0 then
+				hidden.monsterId = pool[1].monsterId
+				hidden.mobility = hidden.mobility or pool[1].mobility or 5
+			else
+				hidden.monsterId = "boss_mix_golem"
+				hidden.mobility = hidden.mobility or 5
+			end
+		end
+		if hidden.mobility == nil or hidden.mobility < 1 then
+			hidden.mobility = 5
+		end
+		if hidden.actionGauge == nil then
+			hidden.actionGauge = 0
+		end
+		if hidden.actionIndex == nil then
+			hidden.actionIndex = 0
+		end
+		if hidden.lastNodeId == nil then
+			hidden.lastNodeId = hidden.nodeId or ""
+		end
+		if hidden.targetPartyId == nil then
+			hidden.targetPartyId = ""
+		end
+		if hidden.activatedTick == nil then
+			hidden.activatedTick = run.elapsedTicks or 0
+		end
+		if run.frozenNodeLayout ~= nil then
+			for _, node in pairs(run.frozenNodeLayout) do
+				if type(node) == "table" and node.hiddenBossConverted == true and node.originalNodeType ~= nil and node.originalNodeType ~= "" then
+					node.nodeType = node.originalNodeType
+				end
+			end
 		end
 	end
 

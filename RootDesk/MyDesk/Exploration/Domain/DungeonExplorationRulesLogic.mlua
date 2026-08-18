@@ -201,13 +201,19 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetMoveSupplyCost(table snapshots, string themeId, integer remainingTurns)
+	method integer GetMoveSupplyCost(table snapshots, string themeId, any unstableOrRemaining)
 		-- Uses the universal unstable-route base of 15 before applying the party VIT reduction.
 		local averageVit = self:GetPartyAverageStat(snapshots, "vit")
 		local vitBp = _ExplorationRuleCatalogLogic:ResolveStatBand("VIT_SUPPLY_BP", averageVit)
 		local terrainBase = self:GetTerrainSupplyBase(themeId)
-		if remainingTurns >= 0
-			and remainingTurns <= _ExplorationRuleCatalogLogic:GetInteger("UNSTABLE_REMAINING_TURNS_MAX") then
+		local isUnstable = false
+		if type(unstableOrRemaining) == "boolean" then
+			isUnstable = unstableOrRemaining == true
+		elseif type(unstableOrRemaining) == "number" then
+			local maxTicks = _ExplorationRuleCatalogLogic:GetInteger("UNSTABLE_REMAINING_TICKS_MAX")
+			isUnstable = unstableOrRemaining >= 0 and unstableOrRemaining <= maxTicks
+		end
+		if isUnstable then
 			terrainBase = _ExplorationRuleCatalogLogic:GetInteger("UNSTABLE_MOVE_SUPPLY_BASE")
 		end
 		local numerator = terrainBase * vitBp
@@ -218,15 +224,25 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetPortOpenTurn(string grade)
-		-- Returns port open turn for the current caller.
-		return _ExplorationRuleCatalogLogic:GetGrade(grade).portOpenTurn
+	method integer GetPortOpenTick(string grade)
+		-- Freezes the authored grade port open tick into each run (180/210/240/270).
+		local gradeEntry = _ExplorationRuleCatalogLogic:GetGrade(grade)
+		return gradeEntry ~= nil and gradeEntry.portOpenTick
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TICK")
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetCollapseTurn(string grade)
-		-- Freezes the authored grade collapse turn into each run (3x prior pace: 180/195/210/225).
-		return _ExplorationRuleCatalogLogic:GetGrade(grade).collapseTurn
+	method integer GetPortOpenTurn(string grade)
+		-- Legacy fallback for pre-v11 runs.
+		local gradeEntry = _ExplorationRuleCatalogLogic:GetGrade(grade)
+		return gradeEntry ~= nil and gradeEntry.portOpenTurn
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetCollapseTick(string grade)
+		-- Freezes the authored grade collapse tick into each run (300/330/360/390).
+		return _ExplorationRuleCatalogLogic:GetGrade(grade).collapseTick
 	end
 
 	@ExecSpace("ServerOnly")
@@ -451,11 +467,45 @@ script DungeonExplorationRulesLogic extends Logic
 			"HIDDEN_BOSS_NODE:A+B:" .. tostring(run.dungeonId or "")) % #candidates
 		local nodeId = candidates[roll + 1]
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		local pool = _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(run.dungeonId or "")
+		local monsterId = ""
+		local mobility = 5
+		if #pool > 0 then
+			local totalWeight = 0
+			for _, entry in ipairs(pool) do
+				totalWeight += (entry.weight or 1)
+			end
+			local pickRoll = self:HashDeterministic((run.seed or 1) + (run.turn or 0),
+				"HIDDEN_BOSS_MONSTER:A+B:" .. tostring(run.dungeonId or "")) % math.max(1, totalWeight)
+			local cursor = 0
+			for _, entry in ipairs(pool) do
+				cursor += (entry.weight or 1)
+				if pickRoll < cursor then
+					monsterId = entry.monsterId
+					mobility = entry.mobility or 5
+					break
+				end
+			end
+			if monsterId == "" then
+				monsterId = pool[1].monsterId
+				mobility = pool[1].mobility or 5
+			end
+		else
+			monsterId = "boss_mix_golem"
+			mobility = 4
+		end
+		hidden.movementSchemaVersion = 1
+		hidden.monsterId = monsterId
+		hidden.mobility = mobility
+		hidden.actionGauge = 0
+		hidden.actionIndex = 0
 		hidden.nodeId = nodeId
+		hidden.lastNodeId = nodeId
+		hidden.targetPartyId = ""
+		hidden.activatedTick = run.elapsedTicks or 0
 		hidden.nodeRoll = roll
 		hidden.originalNodeType = node.nodeType
 		node.originalNodeType = node.nodeType
-		node.nodeType = "HIDDEN_BOSS"
 		node.hiddenBossConverted = true
 		if run.graph ~= nil then
 			run.graph.authoredHiddenBossNodeId = run.graph.authoredHiddenBossNodeId or run.graph.hiddenBossNodeId or ""
@@ -490,10 +540,11 @@ script DungeonExplorationRulesLogic extends Logic
 				return { ok = false, code = "HIDDEN_BOSS_MONSTER_NODE_MISSING", activated = false, duplicate = false }
 			end
 			hidden.active = true
-			hidden.encounterState = "SEALED"
+			hidden.encounterState = "AWAKENED"
 			hidden.activatedTurn = run.turn or 0
 			activated = true
-			log("DE-GDD10 HIDDEN_BOSS_ACTIVE triggers=A+B node=" .. tostring(nodeId))
+			log("DE-GDD10 HIDDEN_BOSS_ACTIVE triggers=A+B node=" .. tostring(nodeId)
+				.. " monster=" .. tostring(hidden.monsterId) .. " mobility=" .. tostring(hidden.mobility))
 		else
 			log("DE-GDD10 HIDDEN_BOSS_TRIGGER id=" .. tostring(triggerId)
 				.. " count=" .. tostring(self:CountHiddenBossTriggerNodes(run)))

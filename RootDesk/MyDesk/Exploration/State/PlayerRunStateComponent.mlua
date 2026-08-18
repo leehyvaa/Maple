@@ -495,14 +495,31 @@ script PlayerRunStateComponent extends Component
 		local hiddenMaxHp = math.max(1, hidden.maxHp
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
 		local hiddenHpPercent = hidden.defeated == true and 0
-			or math.floor(math.max(0, math.min(hiddenMaxHp, hidden.hp or hiddenMaxHp)) * 100 / hiddenMaxHp)
+		local session = source.bossSession or {}
+		local isV1Session = session.schemaVersion == 1 or (session.endTurn ~= nil and session.endTick == nil)
+		local bossSessionDto = {
+			status = session.status or "IDLE",
+			schemaVersion = session.schemaVersion or 2,
+			durationTicks = session.durationTicks or 10,
+			remainingTicks = session.status == "ENGAGED" and (isV1Session and math.max(0, (session.endTurn or 0) - (source.turn or 0))
+				or math.max(0, (session.endTick or 0) - (source.elapsedTicks or 0))) or 0,
+			participantCount = #(session.participantOrder or {})
+		}
 		return {
+			closureClockVersion = source.closureClockVersion or 1,
+			portClockVersion = source.portClockVersion or (source.portOpenTick ~= nil and 2 or 1),
+			portOpenTick = source.portOpenTick or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TICK"),
+			portOpenTurn = source.portOpenTurn or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
 			closureWarning = source.closureWarning == true, unstable = source.unstable == true,
-			collapseTurn = source.collapseTurn or 0, collapseActive = source.collapseActive == true,
-			centralGateOpen = source.centralGateOpen == true, portOpenTurn = source.portOpenTurn
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
+			collapseTick = source.collapseTick or 0,
+			collapseTurn = source.collapseTurn or 0,
+			closureWarningTicks = source.closureWarningTicks or 0,
+			closureUnstableTicks = source.closureUnstableTicks or 0,
+			collapseActive = source.collapseActive == true,
+			centralGateOpen = source.centralGateOpen == true,
 			portsUsed = source.portsUsed or { schemaVersion = 1 },
 			closedEdges = source.closedEdges or { schemaVersion = 1 },
+			bossSession = bossSessionDto,
 			weeklyMutation = { id = weekly.id or "NONE",
 				displayName = weekly.displayName or _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
 			earthquakeState = { schemaVersion = earthquake.schemaVersion or 3,

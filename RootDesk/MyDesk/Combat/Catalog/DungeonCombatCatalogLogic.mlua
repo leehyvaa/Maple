@@ -356,7 +356,7 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed, integer gradeOrder, string themeId)
+	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed, integer gradeOrder, string themeId, string explicitMonsterId)
 		-- Builds dungeon combat encounter from validated input without changing authority.
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() or not _CombatDefinitionRepositoryLogic:EnsureLoaded()
 			or not _DungeonContentRepositoryLogic:EnsureLoaded() then
@@ -383,7 +383,12 @@ script DungeonCombatCatalogLogic extends Logic
 			return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(
 				(encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS") and "BOSS" or "NORMAL")
 		end
-		local selections = self:SelectDungeonEncounterMonsters(dungeonId, encounterKind, seed, role, primaryPool, normalPool)
+		local selections = {}
+		if (role == "BOSS" or role == "HIDDEN_BOSS") and explicitMonsterId ~= nil and explicitMonsterId ~= "" then
+			selections = { { monsterId = explicitMonsterId, monsterRole = role, weight = 1 } }
+		else
+			selections = self:SelectDungeonEncounterMonsters(dungeonId, encounterKind, seed, role, primaryPool, normalPool)
+		end
 		local monsters = {}
 		local selected = {}
 		local themeElement = themeRule.combatElement or ""

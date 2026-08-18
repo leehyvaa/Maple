@@ -59,10 +59,24 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsPortOpened(table run)
+		local env = run ~= nil and run.environment or nil
+		local clockVersion = env ~= nil and env.portClockVersion or nil
+		if clockVersion == 2 or (clockVersion == nil and env ~= nil and env.portOpenTick ~= nil) then
+			local defaultPortOpenTick = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TICK")
+			local portOpenTick = env ~= nil and (env.portOpenTick or defaultPortOpenTick) or defaultPortOpenTick
+			return (run.elapsedTicks or 0) >= portOpenTick
+		else
+			local defaultPortOpenTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
+			local portOpenTurn = env ~= nil and (env.portOpenTurn or defaultPortOpenTurn) or defaultPortOpenTurn
+			return (run.turn or 0) >= portOpenTurn
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetBaseNodeValue(table run, table party, string nodeId, table evaluation)
 		-- Resolves the appendix base value from the validated policy matrix.
-		local defaultPortTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
-		local portOpen = (run.turn or 0) >= (run.environment.portOpenTurn or defaultPortTurn)
+		local portOpen = self:IsPortOpened(run)
 		return _AutoExplorationPolicyCatalogLogic:GetBaseNodeValue(evaluation.kind, evaluation.stage or 0, portOpen)
 	end
 
@@ -83,8 +97,7 @@ script AutoExplorationDecisionLogic extends Logic
 	method integer GetDirectiveAdjustment(table run, string directive, string nodeId, table evaluation)
 		-- Maps persisted directive identifiers through the complete validated node and zone matrix.
 		local kind = evaluation.kind
-		local defaultPortTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
-		if kind == "PORT" and (run.turn or 0) < (run.environment.portOpenTurn or defaultPortTurn)
+		if kind == "PORT" and not self:IsPortOpened(run)
 			and (run.environment.portsUsed == nil or run.environment.portsUsed[nodeId] ~= true) then
 			kind = "REST"
 		end
@@ -144,8 +157,7 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Applies validated HP, supply, and current-risk survival modifiers exactly once per target.
 		local kind = evaluation.kind
 		local restOrExit = kind == "REST" or kind == "PORT" or kind == "CENTRAL_GATE"
-		local defaultPortTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
-		local portUsable = kind == "PORT" and ((run.turn or 0) >= (run.environment.portOpenTurn or defaultPortTurn)
+		local portUsable = kind == "PORT" and (self:IsPortOpened(run)
 			or run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true)
 		local value = 0
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
@@ -366,7 +378,9 @@ script AutoExplorationDecisionLogic extends Logic
 		if evaluation.kind == "BOSS" then
 			local session = run.environment.bossSession or {}
 			if session.status == "ENGAGED" then
-				return math.max(0, (session.endTurn or run.turn) - run.turn)
+				local isV1Session = session.schemaVersion == 1 or (session.endTurn ~= nil and session.endTick == nil)
+				return isV1Session and math.max(0, (session.endTurn or run.turn) - run.turn)
+					or math.max(0, (session.endTick or run.elapsedTicks or 0) - (run.elapsedTicks or 0))
 			end
 			return session.durationTicks or _AutoExplorationPolicyCatalogLogic:GetInteger("PROCESSING_BOSS_DEFAULT_TICKS")
 		end
@@ -391,8 +405,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local fallbackTicks = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_ESCAPE_FALLBACK_DEFAULT_TICKS")
 		local escapeTicks = fallbackTicks
 		local authored = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-		local defaultPortTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
-		local portOpened = (run.turn or 0) >= (run.environment.portOpenTurn or defaultPortTurn)
+		local portOpened = self:IsPortOpened(run)
 		local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
 		if authored ~= nil and evaluation.kind == "PORT" and (portOpened or used) then
 			escapeTicks = 0
@@ -421,7 +434,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local safetyBuffer = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_SAFETY_BUFFER_TICKS")
 		local excess = (targetPath.etaTicks or 0)
 			+ self:GetTargetProcessingTicks(run, evaluation, targetPath.etaTicks or 0, party)
-			+ escapeTicks + safetyBuffer - _AutoExplorationPathfindingLogic:GetRemainingTurns(run)
+			+ escapeTicks + safetyBuffer - _AutoExplorationPathfindingLogic:GetRemainingClosureTicks(run)
 		return math.max(0, excess) * _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_PENALTY_PER_TICK")
 	end
 
@@ -482,11 +495,10 @@ script AutoExplorationDecisionLogic extends Logic
 			and run.environment.closureWarning ~= true then
 			return { valid = false, targetNodeId = nodeId, reason = "EMERGENCY_ESCAPE_NOT_NEEDED" }
 		end
-		local defaultPortTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
 		-- A central gate is always a usable exit; a port only opens once its open turn has passed.
 		local isCentralGate = evaluation.kind == "CENTRAL_GATE"
 		local isPort = evaluation.kind == "PORT"
-		local portOpened = (run.turn or 0) >= (run.environment.portOpenTurn or defaultPortTurn)
+		local portOpened = self:IsPortOpened(run)
 		local usableExit = isCentralGate or (isPort and portOpened)
 		if directive == "SAFE" and usableExit
 			and not self:ShouldVoluntarilyEscape(run, party, risk, { forced = forced }) then
@@ -525,7 +537,7 @@ script AutoExplorationDecisionLogic extends Logic
 			return { forced = true, reason = "HEAVY_INJURY_ESCAPE", target = nearestExit }
 		end
 		if nearestExit.ok and nearestExit.usable
-			and _AutoExplorationPathfindingLogic:GetRemainingTurns(run) <= (nearestExit.path.etaTicks or 0)
+			and _AutoExplorationPathfindingLogic:GetRemainingClosureTicks(run) <= (nearestExit.path.etaTicks or 0)
 				+ _AutoExplorationPolicyCatalogLogic:GetInteger("FORCED_ESCAPE_BUFFER_TICKS") then
 			return { forced = true, reason = "CLOSURE_ESCAPE_WINDOW", target = nearestExit }
 		end

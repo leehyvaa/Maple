@@ -152,8 +152,25 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 			or { schemaVersion = 1, earthquake = { enabled = false, edgeIds = {} }, fog = { enabled = false }, obstacles = {} })
 		local weeklyMutation = _AsyncSnapshotLogic:CopyValue(snapshot.weeklyMutation or input.weeklyMutation
 			or layout.weeklyMutation or { id = "NONE" })
-		return { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
-			collapseTurn = snapshot.collapseTurn or input.collapseTurn or 0,
+		local closureClockVersion = snapshot.closureClockVersion
+		if closureClockVersion == nil then
+			closureClockVersion = (snapshot.collapseTick ~= nil or input.collapseTick ~= nil) and 2 or 1
+		end
+		local collapseTick = snapshot.collapseTick or input.collapseTick
+		local collapseTurn = snapshot.collapseTurn or input.collapseTurn
+		local closureWarningTicks = snapshot.closureWarningTicks or input.closureWarningTicks
+			or (closureClockVersion == 2 and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS") or nil)
+		local closureUnstableTicks = snapshot.closureUnstableTicks or input.closureUnstableTicks
+			or (closureClockVersion == 2 and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS") or nil)
+		local closureWarningTurns = snapshot.closureWarningTurns or input.closureWarningTurns
+		local closureUnstableTurns = snapshot.closureUnstableTurns or input.closureUnstableTurns
+		return { closureClockVersion = closureClockVersion, closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
+			collapseTick = collapseTick,
+			collapseTurn = collapseTurn,
+			closureWarningTicks = closureWarningTicks,
+			closureUnstableTicks = closureUnstableTicks,
+			closureWarningTurns = closureWarningTurns,
+			closureUnstableTurns = closureUnstableTurns,
 			bossHp = snapshot.bossHp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
 			bossMaxHp = math.max(1, snapshot.bossMaxHp or snapshot.bossHp
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
@@ -325,19 +342,41 @@ script ExplorationFrozenLayoutSupportLogic extends Logic
 	run.environment.gimmicks = _AsyncSnapshotLogic:CopyValue(
 		environmentSnapshot.gimmicks or layout.environmentGimmicks or run.environment.gimmicks)
 	local mutation = environmentSnapshot.weeklyMutation or frozenInput.weeklyMutation or layout.weeklyMutation
-	if mutation ~= nil then run.environment.weeklyMutation = _AsyncSnapshotLogic:CopyValue(mutation) end
-	run.environment.collapseTurn = environmentSnapshot.collapseTurn
-		or _ExplorationRuleCatalogLogic:GetGrade(run.dungeonGrade or "LOWER").collapseTurn
-	if environmentSnapshot.collapseTurn == nil and run.environment.weeklyMutation ~= nil
-		and run.environment.weeklyMutation.closureAccelerated == true then
-		run.environment.collapseTurn = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TURN"),
-			run.environment.collapseTurn - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
+	run.environment.closureClockVersion = environmentSnapshot.closureClockVersion
+		or (environmentSnapshot.collapseTick ~= nil and 2 or (environmentSnapshot.collapseTurn ~= nil and 1 or 2))
+	if run.environment.closureClockVersion == 2 then
+		run.environment.collapseTick = environmentSnapshot.collapseTick
+			or _DungeonExplorationRulesLogic:GetCollapseTick(run.dungeonGrade or "LOWER")
+		if environmentSnapshot.collapseTick == nil and run.environment.weeklyMutation ~= nil
+			and run.environment.weeklyMutation.closureAccelerated == true then
+			run.environment.collapseTick = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TICK"),
+				run.environment.collapseTick - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TICKS"))
+		end
+		run.environment.closureWarningTicks = environmentSnapshot.closureWarningTicks
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS")
+		run.environment.closureUnstableTicks = environmentSnapshot.closureUnstableTicks
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS")
+	else
+		run.environment.collapseTurn = environmentSnapshot.collapseTurn or 180
+		if environmentSnapshot.collapseTurn == nil and run.environment.weeklyMutation ~= nil
+			and run.environment.weeklyMutation.closureAccelerated == true then
+			run.environment.collapseTurn = math.max(30,
+				run.environment.collapseTurn - 15)
+		end
 	end
 	run.environment.bossHp = environmentSnapshot.bossHp or run.environment.bossHp
 	-- Percent display needs the frozen max, not the live catalog value.
 	run.environment.bossMaxHp = math.max(1, environmentSnapshot.bossMaxHp
 		or run.environment.bossMaxHp or run.environment.bossHp)
-	run.environment.portOpenTurn = environmentSnapshot.portOpenTurn or run.environment.portOpenTurn
+	run.environment.portClockVersion = environmentSnapshot.portClockVersion
+		or (environmentSnapshot.portOpenTick ~= nil and 2 or (environmentSnapshot.portOpenTurn ~= nil and 1 or 2))
+	if run.environment.portClockVersion == 2 then
+		run.environment.portOpenTick = environmentSnapshot.portOpenTick
+			or _DungeonExplorationRulesLogic:GetPortOpenTick(run.dungeonGrade or "LOWER")
+	else
+		run.environment.portOpenTurn = environmentSnapshot.portOpenTurn
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN")
+	end
 	return { ok = true, code = "OK" }
 	end
 
