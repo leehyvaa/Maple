@@ -543,7 +543,15 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_RESOURCE_BONUS")
 		end
-		if pendingKind == "BOSS" then
+		if pendingKind == "BOSS" and replay.winner ~= "PARTY" then
+			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
+				battleKey, "BOSS", "BOSS_FAILURE", { schemaVersion = 1, applied = false })
+			if not defeat.ok then
+				log_error("DE-COMBAT BOSS_DEFEAT_FAILED code=" .. tostring(defeat.code))
+				return { ok = false, code = defeat.code or "BOSS_DEFEAT_FAILED", applied = applied }
+			end
+			applied.stopReason = defeat.stopReason
+		elseif pendingKind == "BOSS" then
 			applied.stopReason = "BOSS_SESSION_WAITING"; data.run.manual.stopReason = "BOSS_SESSION_WAITING"
 		elseif pendingKind == "HIDDEN_BOSS" and replay.winner ~= "PARTY" then
 			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
