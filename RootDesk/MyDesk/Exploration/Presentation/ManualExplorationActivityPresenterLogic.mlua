@@ -335,11 +335,18 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local choiceLabel = activity.choiceLocaleKey ~= nil and activity.choiceLocaleKey ~= ""
 			and _PresentationCopyCatalogLogic:Text(activity.choiceLocaleKey)
 			or tostring(activity.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.094"))
+		local choice2Label = activity.choice2LocaleKey ~= nil and activity.choice2LocaleKey ~= ""
+			and _PresentationCopyCatalogLogic:Text(activity.choice2LocaleKey)
+			or tostring(activity.choice2Label or _PresentationCopyCatalogLogic:Text("ui.manual.event.pass"))
 		local notification = activity.notificationLocaleKey ~= nil and activity.notificationLocaleKey ~= ""
 			and _PresentationCopyCatalogLogic:Text(activity.notificationLocaleKey) or ""
 		local promptText = activity.promptLocaleKey ~= nil and activity.promptLocaleKey ~= ""
 			and _PresentationCopyCatalogLogic:Text(activity.promptLocaleKey) or ""
 		local isBinaryPrompt = (promptText ~= "") or (activity.requiresBinaryDecision == true)
+		local hasMultipleChoices = (activity.hasMultipleChoices == true) or isBinaryPrompt
+		if activity.isForcedSingleAction == true then
+			hasMultipleChoices = false
+		end
 		local body = ""
 		if isBinaryPrompt then
 			body = promptText ~= "" and promptText or _PresentationCopyCatalogLogic:Text("event.empowered_boss.prompt")
@@ -360,8 +367,10 @@ script ManualExplorationActivityPresenterLogic extends Logic
 			title = title,
 			body = body,
 			isBinaryPrompt = isBinaryPrompt,
+			hasMultipleChoices = hasMultipleChoices,
 			promptText = promptText,
-			choiceLabel = choiceLabel }
+			choiceLabel = choiceLabel,
+			choice2Label = choice2Label }
 	end
 
 	@ExecSpace("ClientOnly")

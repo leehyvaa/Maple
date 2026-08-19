@@ -57,15 +57,36 @@ script DungeonContentRepositoryParseLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any DecodeRequiredJson(any data, integer row, string column)
+		-- Decodes required catalog JSON containers and safely handles redundant quotes on empty containers.
 		local dataHandle = data
 		local raw = dataHandle:GetCell(row, column)
 		if raw == nil or raw == "" then
 			return nil
 		end
 		local normalized = string.match(raw, "^%s*(.-)%s*$") or raw
+
+		if string.sub(normalized, 1, 1) == "\"" and string.sub(normalized, -1) == "\"" then
+			local inner = string.match(string.sub(normalized, 2, -2), "^%s*(.-)%s*$") or ""
+			if inner == "[]" or inner == "{}" then
+				normalized = inner
+			end
+		end
+
 		if normalized == "[]" or normalized == "{}" then
 			return {}
 		end
+
+		local firstChar = string.sub(normalized, 1, 1)
+		local lastChar = string.sub(normalized, -1)
+		local isObject = firstChar == "{" and lastChar == "}"
+		local isArray = firstChar == "[" and lastChar == "]"
+		if not isObject and not isArray then
+			log_error("DE-DATA JSON_DECODE_FAILED row=" .. tostring(row)
+				.. " column=" .. tostring(column)
+				.. " error=JSON_CONTAINER_REQUIRED")
+			return nil
+		end
+
 		local decodeOk, decoded = pcall(function()
 			return _HttpService:JSONDecode(normalized)
 		end)

@@ -863,6 +863,7 @@ script PlayerRunStateSupportLogic extends Logic
 			if not rivalDefeat.ok then return rivalDefeat end
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
+			_ManualExplorationPartyDomainLogic:FreezeActionGauge(manual, playerParty, "RIVAL", "RIVAL_WIN")
 		else
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyManualPlayerRegularCombatDefeat(
 				transactionRun, manual, playerParty, keyResult.battleKey, "RIVAL", "RIVAL_DEFEAT",
@@ -871,6 +872,7 @@ script PlayerRunStateSupportLogic extends Logic
 					progressionItemUnits = planned.plan.progressionItemUnits or 0 })
 			if not defeat.ok then return defeat end
 			applied.stopReason = defeat.stopReason
+			_ManualExplorationPartyDomainLogic:FreezeActionGauge(manual, rivalParty, "RIVAL", "RIVAL_WIN")
 		end
 		applied.rewardSummaryCandidate = candidate.candidate
 		manual.pendingRivalBattle = nil

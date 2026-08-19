@@ -134,7 +134,10 @@ script DungeonEventLogic extends Logic
 			return nil
 		end
 		local event = selected.data
-		local choice = selected.choice or event.choices[1]
+		local choices = event.choices or {}
+		local choice1 = choices[1]
+		local choice2 = choices[2]
+		local choice = selected.choice or choice1
 		if choice == nil then
 			return nil
 		end
@@ -153,6 +156,33 @@ script DungeonEventLogic extends Logic
 		local promptLocaleKey = event.promptLocaleKey or ""
 		local containsEmpowerBossOp = (event.containsEmpowerBossOp == true)
 		local requiresBinaryDecision = (promptLocaleKey ~= "")
+		local isForcedSingleAction = (event.id == "evt_dungeon_earthquake" or (event.hiddenBossTriggerId or "") ~= "")
+		local hasMultipleChoices = false
+		local choice2Label = ""
+		local choice2LocaleKey = ""
+		local choice2Id = ""
+		local choice2ActionId = ""
+
+		if requiresBinaryDecision then
+			hasMultipleChoices = true
+			choice2Label = _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
+			choice2LocaleKey = "ui.manual.event.no"
+			choice2Id = "NO"
+			choice2ActionId = "NO"
+		elseif choice2 ~= nil then
+			hasMultipleChoices = true
+			choice2Label = choice2.displayName
+			choice2LocaleKey = choice2.localeKey
+			choice2Id = choice2.choiceId
+			choice2ActionId = choice2.actionId
+		elseif not isForcedSingleAction then
+			hasMultipleChoices = true
+			choice2Label = _PresentationCopyCatalogLogic:Text("ui.manual.event.pass")
+			choice2LocaleKey = "ui.manual.event.pass"
+			choice2Id = "PASS"
+			choice2ActionId = "PASS"
+		end
+
 		local activity = { kind = "EVENT", nodeId = nodeId, eventId = event.id, displayName = event.name,
 			localeKey = event.localeKey,
 			notificationLocaleKey = event.notificationLocaleKey or "",
@@ -160,11 +190,16 @@ script DungeonEventLogic extends Logic
 			promptLocaleKey = promptLocaleKey,
 			containsEmpowerBossOp = containsEmpowerBossOp,
 			requiresBinaryDecision = requiresBinaryDecision,
+			isForcedSingleAction = isForcedSingleAction,
+			hasMultipleChoices = hasMultipleChoices,
 			description = _SystemTextCatalogLogic:Format("dungeon.event.description", { eventName = event.name }),
-			choiceLabel = choice.displayName, choiceLocaleKey = choice.localeKey,
-			choiceId = choice.choiceId, choice = choice,
-			nature = choice.nature, theme = event.theme, difficulty = choice.difficulty,
-			stat = choice.stat, aggregation = choice.aggregation,
+			choiceLabel = choice1.displayName, choiceLocaleKey = choice1.localeKey,
+			choiceId = choice1.choiceId, choiceActionId = choice1.actionId, choice = choice1,
+			choices = choices,
+			choice2Label = choice2Label, choice2LocaleKey = choice2LocaleKey,
+			choice2Id = choice2Id, choice2ActionId = choice2ActionId, choice2 = choice2,
+			nature = choice1.nature, theme = event.theme, difficulty = choice1.difficulty,
+			stat = choice1.stat, aggregation = choice1.aggregation,
 			resultKind = string.upper(string.sub(event.id, string.len(eventIdPrefix) + 1)),
 			poolKind = selected.poolKind, poolRoll = selected.poolRoll,
 			eventRoll = selected.eventRoll, selectedWeight = selected.selectedWeight,
@@ -472,7 +507,7 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveActivity(table runIn, table party, table activity, boolean investigate)
+	method table ResolveActivity(table runIn, table party, table activity, boolean investigate, table overrideChoice)
 		local run = runIn
 		-- Resolves an event exclusively from its canonical choice and operation lists.
 		if run.eventHistory == nil then
@@ -491,7 +526,7 @@ script DungeonEventLogic extends Logic
 			table.insert(run.eventHistory.rows, passed)
 			return passed
 		end
-		local choice = activity.choice
+		local choice = overrideChoice or activity.choice
 		if choice == nil then
 			local definition = _DungeonContentRepositoryLogic:GetEventDefinition(activity.eventId)
 			if definition ~= nil then

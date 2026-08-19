@@ -597,14 +597,45 @@ script ManualExplorationActivityDomainLogic extends Logic
 			return { ok = false, code = "EVENT_NOT_PENDING" }
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
-		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO" or choice == "YES" or choice == "GATHER"
-		if choice == "NO" or choice == "PASS" or choice == "SKIP" then
-			investigate = false
+		local investigate = true
+		local overrideChoice = nil
+		local choices = activity.choices or (activity.choice ~= nil and { activity.choice } or {})
+		if #choices == 0 then
+			local def = _DungeonContentRepositoryLogic:GetEventDefinition(activity.eventId)
+			if def ~= nil then
+				choices = def.choices or {}
+			end
 		end
+
+		if choice == "CHOICE_2" then
+			if #choices >= 2 then
+				local choice2 = choices[2]
+				local hasOps = (choice2.cost ~= nil and #choice2.cost > 0)
+					or (choice2.success ~= nil and #choice2.success > 0)
+					or (choice2.failure ~= nil and #choice2.failure > 0)
+					or (choice2.majorFailure ~= nil and #choice2.majorFailure > 0)
+				if choice2.actionId == "detour" or choice2.actionId == "pass" or not hasOps then
+					investigate = false
+				else
+					investigate = true
+					overrideChoice = choice2
+				end
+			else
+				investigate = false
+			end
+		elseif choice == "NO" or choice == "PASS" or choice == "SKIP" or choice == "DETOUR" then
+			investigate = false
+		else
+			if #choices >= 1 then
+				overrideChoice = choices[1]
+			end
+			investigate = true
+		end
+
 		party.trace = math.min(percentCap, party.trace + (investigate
 			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_TRACE_GAIN") or 0))
 		local resourceBeforeEvent = party.resourceScore or 0
-		local resolved = _DungeonEventLogic:ResolveActivity(run, party, activity, investigate)
+		local resolved = _DungeonEventLogic:ResolveActivity(run, party, activity, investigate, overrideChoice)
 		if resolved.ok == false then return resolved end
 		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
 		local eventResourceDelta = math.max(0, (party.resourceScore or 0) - resourceBeforeEvent)

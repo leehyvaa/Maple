@@ -805,18 +805,18 @@ script ManualExplorationUILogic extends Logic
 		_PresentationEffectPlayerLogic:RestartStaticEffect(self.EventEffectEntity, "MANUAL.EVENT")
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventView(activity)
 		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, self.EventTitle, self.EventLog)
-		if dto.isBinaryPrompt == true then
+		if dto.hasMultipleChoices == true then
 			self.EventContinueButton.Entity.Enable = true
 			self.EventContinueButton.Enable = true
 			self.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(-140, 62)
 			self.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
-			self.EventContinueButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.event.yes")
+			self.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.yes")
 			if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
 				self.EventPassButton.Entity.Enable = true
 				self.EventPassButton.Enable = true
 				self.EventPassButton.Entity.UITransformComponent.anchoredPosition = Vector2(140, 62)
 				self.EventPassButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
-				self.EventPassButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
+				self.EventPassButton.Entity.TextGUIRendererComponent.Text = dto.choice2Label or _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
 			end
 		else
 			self.EventContinueButton.Entity.Enable = true
@@ -828,11 +828,11 @@ script ManualExplorationUILogic extends Logic
 				self.EventPassButton.Entity.Enable = false
 			end
 		end
-		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " binary=" .. tostring(dto.isBinaryPrompt))
+		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " multi=" .. tostring(dto.hasMultipleChoices))
 	end
 	@ExecSpace("ClientOnly")
 	method void CompleteEventPresentation()
-		-- Updates client presentation state for complete event presentation.
+		-- Updates client presentation state for complete event presentation (Choice 1).
 		if self.EventRoot.Enable == false then
 			return
 		end
@@ -840,10 +840,11 @@ script ManualExplorationUILogic extends Logic
 		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
 			self.EventPassButton.Entity.Enable = false
 		end
-		self:SendCommand("EVENT_CHOICE", "INVESTIGATE")
+		self:SendCommand("EVENT_CHOICE", "CHOICE_1")
 	end
 	@ExecSpace("ClientOnly")
 	method void PassEventPresentation()
+		-- Updates client presentation state for pass/secondary choice event presentation (Choice 2).
 		if self.EventRoot.Enable == false then
 			return
 		end
@@ -851,7 +852,7 @@ script ManualExplorationUILogic extends Logic
 		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
 			self.EventPassButton.Entity.Enable = false
 		end
-		self:SendCommand("EVENT_CHOICE", "PASS")
+		self:SendCommand("EVENT_CHOICE", "CHOICE_2")
 	end
 	@ExecSpace("ClientOnly")
 	method void ClearPresentationTimers()

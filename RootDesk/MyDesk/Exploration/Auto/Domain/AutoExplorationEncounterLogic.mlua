@@ -310,10 +310,14 @@ script AutoExplorationEncounterLogic extends Logic
 			end
 			party.resourceScore = (party.resourceScore or 0)
 				+ _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_RESOURCE_REWARD")
+			_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, party, "RIVAL", "RIVAL_WIN")
 			log("DE-AUTO RIVAL_OUTCOME actor=" .. tostring(party ~= nil and party.partyId or "")
 				.. " rival=" .. tostring(rivalParty ~= nil and rivalParty.partyId or "")
 				.. " winner=ACTOR shared=" .. tostring(_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)))
 			return { ok = true, code = "OK", stopReason = "NONE" }
+		end
+		if rivalParty ~= nil then
+			_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, rivalParty, "RIVAL", "RIVAL_WIN")
 		end
 		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
