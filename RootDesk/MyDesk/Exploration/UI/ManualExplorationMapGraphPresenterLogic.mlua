@@ -223,9 +223,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- The node-function choice popup renders on every pass (not only detail changes) so it
 		-- follows server state transitions and localization changes immediately.
 		view:RenderNodeFunctionChoice(party)
-		-- Exploration notices are enqueued in FIFO admission order (closure -> collapse -> earthquake -> world-notification).
+		-- Exploration notices are enqueued in FIFO admission order (closure -> collapse -> supply-exhausted -> earthquake -> world-notification).
 		self:SupportPresentClosureWarningPopup(view)
 		self:SupportPresentCollapseActivePopup(view)
+		self:SupportPresentSupplyExhaustedPopup(view)
 		self:SupportPresentEarthquakePopup(view)
 		self:SupportPresentWorldNotificationPopup(view)
 		-- Re-apply both the request-phase and inventory-overlay locks after every render.
@@ -332,6 +333,52 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view.CollapseActivePopupRunId = runId
 		end
 		log("DE-MANUAL COLLAPSE_ACTIVE_POPUP turn=" .. tostring(view.Manual.turn or 0)
+			.. " runId=" .. runId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentSupplyExhaustedPopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		if view == nil or view.Manual == nil then
+			return
+		end
+		local party = view:GetPlayerParty()
+		if party == nil then
+			return
+		end
+		local supply = party.supply or 0
+		if supply > 0 then
+			view.SupplyExhaustedPopupShown = false
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.SupplyExhaustedPopupRunId ~= runId then
+			view.SupplyExhaustedPopupRunId = runId
+			view.SupplyExhaustedPopupShown = false
+		end
+		if view.SupplyExhaustedPopupShown == true then
+			return
+		end
+		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+			return
+		end
+		if not _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.manual.175"),
+			reason = "MANUAL_DUNGEON_SUPPLY_EXHAUSTED",
+			dedupKey = "MANUAL_DUNGEON_SUPPLY_EXHAUSTED:" .. runId,
+			priority = 0,
+			resetPolicy = "DROP"
+		}) then
+			return
+		end
+		view.SupplyExhaustedPopupShown = true
+		if runId ~= "" then
+			view.SupplyExhaustedPopupRunId = runId
+		end
+		log("DE-MANUAL SUPPLY_EXHAUSTED_POPUP turn=" .. tostring(view.Manual.turn or 0)
 			.. " runId=" .. runId)
 	end
 
