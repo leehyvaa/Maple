@@ -249,7 +249,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildPlayerRegularCombatInjuryPlan(table run, table party, string battleKey,
+	method table BuildRegularCombatInjuryPlan(table run, table party, string battleKey,
 			string defeatKind, string injuryCause, table plunderSummary, table policy)
 		-- Builds the complete v2 loss transition without mutating HP, injury, location, or ledgers.
 		local hpFloorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.hpFloorBp)
@@ -294,6 +294,12 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			newLightCharacterIds = newLight, riskRows = riskRows, routed = preExistingCount > 0,
 			hpFloorBp = policy.hpFloorBp, hpFloorPlan = hpFloorPlan,
 			plunder = plunderSummary or { schemaVersion = 1, applied = false } } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPlayerRegularCombatInjuryPlan(table run, table party, string battleKey,
+			string defeatKind, string injuryCause, table plunderSummary, table policy)
+		return self:BuildRegularCombatInjuryPlan(run, party, battleKey, defeatKind, injuryCause, plunderSummary, policy)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -356,12 +362,11 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildPlayerRegularCombatDefeatPlan(table run, table party, string battleKey,
+	method table BuildRegularCombatDefeatPlan(table run, table party, string battleKey,
 			string defeatKind, string injuryCause, table plunderSummary)
 		-- Validates the complete v1/v2 transition without mutating persisted run or party state.
-		if type(run) ~= "table" or type(party) ~= "table"
-			or not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
-			return { ok = false, code = "COMBAT_DEFEAT_PLAYER_ONLY" }
+		if type(run) ~= "table" or type(party) ~= "table" then
+			return { ok = false, code = "COMBAT_DEFEAT_PARTY_INVALID" }
 		end
 		local validKinds = { RIVAL = "RIVAL_DEFEAT", MONSTER = "MONSTER_DEFEAT",
 			BOSS = "BOSS_FAILURE", HIDDEN_BOSS = "HIDDEN_BOSS_FAILURE", DIMENSIONAL_BOSS = "DIMENSIONAL_BOSS_FAILURE" }
@@ -386,7 +391,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local validated = self:ValidateCombatDefeatPolicy(policy)
 		if not validated.ok then return validated end
 		if validated.version == 2 then
-			local injury = self:BuildPlayerRegularCombatInjuryPlan(run, party, battleKey,
+			local injury = self:BuildRegularCombatInjuryPlan(run, party, battleKey,
 				defeatKind, injuryCause, plunderSummary, policy)
 			if not injury.ok then return injury end
 			return { ok = true, code = "OK", duplicate = false, version = 2,
@@ -408,7 +413,17 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CommitPlayerRegularCombatDefeatPlan(table run, table party, table built)
+	method table BuildPlayerRegularCombatDefeatPlan(table run, table party, string battleKey,
+			string defeatKind, string injuryCause, table plunderSummary)
+		if type(run) ~= "table" or type(party) ~= "table"
+			or not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+			return { ok = false, code = "COMBAT_DEFEAT_PLAYER_ONLY" }
+		end
+		return self:BuildRegularCombatDefeatPlan(run, party, battleKey, defeatKind, injuryCause, plunderSummary)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitRegularCombatDefeatPlan(table run, table party, table built)
 		-- Commits a validated transition and writes the immutable processed outcome last.
 		if type(built) ~= "table" or built.ok ~= true then return { ok = false, code = "COMBAT_DEFEAT_PLAN_INVALID" } end
 		if built.duplicate == true then return built end
@@ -422,6 +437,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		run.processedCombatDefeatKeys = run.processedCombatDefeatKeys or { schemaVersion = 1 }
 		run.pendingInjuryCauses = run.pendingInjuryCauses or { schemaVersion = 1 }
 		run.decisionTrace = run.decisionTrace or {}
+		local isPlayer = _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party)
 		local stopReason = plan.routed and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
 		local outcome = nil
 		if built.version == 2 then
@@ -433,11 +449,13 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			for _, snapshot in ipairs(party.snapshots or {}) do
 				if newLightSet[snapshot.characterId] == true then snapshot.injurySeverity = "LIGHT" end
 			end
-			run.resolvedCombatInjuries = run.resolvedCombatInjuries or { schemaVersion = 1 }
-			for _, characterId in ipairs(plan.newLightCharacterIds) do
-				run.resolvedCombatInjuries[plan.battleKey .. ":" .. characterId] = {
-					schemaVersion = 1, battleKey = plan.battleKey, characterId = characterId,
-					cause = plan.injuryCause, severity = "LIGHT", applied = false }
+			if isPlayer then
+				run.resolvedCombatInjuries = run.resolvedCombatInjuries or { schemaVersion = 1 }
+				for _, characterId in ipairs(plan.newLightCharacterIds) do
+					run.resolvedCombatInjuries[plan.battleKey .. ":" .. characterId] = {
+						schemaVersion = 1, battleKey = plan.battleKey, characterId = characterId,
+						cause = plan.injuryCause, severity = "LIGHT", applied = false }
+				end
 			end
 			outcome = { schemaVersion = 2, algorithm = built.policy.algorithm,
 				battleKey = plan.battleKey, defeatKind = plan.defeatKind, injuryCause = plan.injuryCause,
@@ -455,7 +473,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				if not floor.ok then return floor end
 			end
 			party.combatDefeatCount = plan.count
-			self:AddPendingInjuryCause(run, plan.injuryCause)
+			if isPlayer then
+				self:AddPendingInjuryCause(run, plan.injuryCause)
+			end
 			outcome = { schemaVersion = 1, algorithm = built.policy.algorithm,
 				battleKey = plan.battleKey, defeatKind = plan.defeatKind, injuryCause = plan.injuryCause,
 				defeatCount = plan.count, defeatLimit = built.policy.defeatLimit,
@@ -468,7 +488,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "FORCED_ROUT")
 			party.state = "FORCED_ROUTED"
 			party.retainedRewardBp = built.policy.retainedRewardBp
-			run.stopReason = "SETTLEMENT"
+			if isPlayer then
+				run.stopReason = "SETTLEMENT"
+			end
 		else
 			party.lastNodeId = plan.defeatNodeId
 			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, plan.destinationNodeId, plan.defeatNodeId, true)
@@ -477,17 +499,45 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			party.state = "ACTIVE"
-			run.stopReason = "COMBAT_DEFEAT_PUSHBACK"
+			if isPlayer then
+				run.stopReason = "COMBAT_DEFEAT_PUSHBACK"
+			end
 		end
-		run.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
+		if isPlayer then
+			run.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
+		end
 		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
 		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
 			command = "COMBAT_DEFEAT", argument = plan.defeatKind, stop = stopReason,
-			reason = plan.routed and "PREEXISTING_OR_LIMIT" or "RECOVERY_PUSHBACK" })
+			reason = plan.routed and (built.version == 2 and "PREEXISTING_INJURY" or "PREEXISTING_OR_LIMIT") or "RECOVERY_PUSHBACK" })
 		-- Exactly-once publication is last so a partial visible transition is never reported complete.
 		run.processedCombatDefeatKeys[plan.battleKey] = _AsyncSnapshotLogic:CopyValue(outcome)
 		return { ok = true, code = "OK", duplicate = false, outcome = outcome,
 			stopReason = stopReason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitPlayerRegularCombatDefeatPlan(table run, table party, table built)
+		return self:CommitRegularCombatDefeatPlan(run, party, built)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRegularCombatDefeat(table run, table party, string battleKey,
+			string defeatKind, string injuryCause, table plunderSummary)
+		local builtPlan = self:BuildRegularCombatDefeatPlan(run, party, battleKey,
+			defeatKind, injuryCause, plunderSummary)
+		if not builtPlan.ok or builtPlan.duplicate == true then return builtPlan end
+		return self:CommitRegularCombatDefeatPlan(run, party, builtPlan)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPlayerRegularCombatDefeat(table run, table party, string battleKey,
+			string defeatKind, string injuryCause, table plunderSummary)
+		-- Applies the single authoritative player-only regular defeat transition with retry idempotency.
+		local builtPlan = self:BuildPlayerRegularCombatDefeatPlan(run, party, battleKey,
+			defeatKind, injuryCause, plunderSummary)
+		if not builtPlan.ok or builtPlan.duplicate == true then return builtPlan end
+		return self:CommitPlayerRegularCombatDefeatPlan(run, party, builtPlan)
 	end
 
 	@ExecSpace("ServerOnly")

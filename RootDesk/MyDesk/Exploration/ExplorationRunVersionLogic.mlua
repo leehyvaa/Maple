@@ -3,7 +3,7 @@ script ExplorationRunVersionLogic extends Logic
 
 	property integer GraphSchemaVersion = 8
 
-	property string RunRuleVersion = "manual-dungeon-v12-collapse-expansion"
+	property string RunRuleVersion = "manual-dungeon-v13-rival-symmetry-ai"
 
 	property string RunRulesVersion = "RUNTIME_CONTRACT_2.1.0"
 
@@ -11,9 +11,21 @@ script ExplorationRunVersionLogic extends Logic
 
 	property string NodeLayoutAlgorithmVersion = "session-role-shuffle-v2"
 
-	property string AutoSnapshotRuleVersion = "auto-node-simulation-v5"
+	property string AutoSnapshotRuleVersion = "auto-node-simulation-v6"
 
 	property string NodeFunctionCooldownRuleVersion = "node-function-cooldown-v3"
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRivalSymmetryEnabled(string runRuleVersion)
+		return runRuleVersion == "manual-dungeon-v13-rival-symmetry-ai"
+			or runRuleVersion == self.RunRuleVersion
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAutoRivalSymmetryEnabled(string autoSnapshotRuleVersion)
+		return autoSnapshotRuleVersion == "auto-node-simulation-v6"
+			or autoSnapshotRuleVersion == self.AutoSnapshotRuleVersion
+	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildMonsterBattleKeyV1(table run, table party, table pending)
@@ -41,3 +53,4 @@ script ExplorationRunVersionLogic extends Logic
 	end
 
 end
+

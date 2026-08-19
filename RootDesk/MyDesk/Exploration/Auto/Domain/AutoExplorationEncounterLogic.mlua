@@ -112,6 +112,32 @@ script AutoExplorationEncounterLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveNpcRivalProxy(table run, table partyA, table partyB, table pendingBattle, string battleKey)
+		local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")
+		local powerA = _ExplorationRunQueryLogic:PartyPower(partyA)
+		local powerB = _ExplorationRunQueryLogic:PartyPower(partyB)
+		local rollA = _DeterministicRandomLogic:HashV1(run.seed or 0, battleKey .. ":ROLL:" .. partyA.partyId) % scoreRange
+		local rollB = _DeterministicRandomLogic:HashV1(run.seed or 0, battleKey .. ":ROLL:" .. partyB.partyId) % scoreRange
+		local scoreA = powerA + rollA
+		local scoreB = powerB + rollB
+		local winnerParty = scoreA > scoreB and partyA
+			or (scoreB > scoreA and partyB
+				or (partyA.partyId < partyB.partyId and partyA or partyB))
+		local loserParty = winnerParty == partyA and partyB or partyA
+		local isWinnerPartySide = winnerParty.partyId == partyA.partyId
+		return {
+			schemaVersion = 1,
+			winner = isWinnerPartySide and "PARTY" or "RIVAL",
+			winnerPartyId = winnerParty.partyId,
+			loserPartyId = loserParty.partyId,
+			endTick = 100,
+			partyDamageDealt = 0,
+			partyDamageTaken = 0,
+			resolutionMode = "NPC_PROXY"
+		}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportResolveAutoRivalReplay(table run, table party, table other)
 		-- Executes the entire rival transition on a copy and publishes it only after every stage succeeds.
 		local pendingBattle = run.pendingRivalBattle
@@ -125,23 +151,35 @@ script AutoExplorationEncounterLogic extends Logic
 		if not sides.ok then return sides end
 		local replayParty = sides.party
 		local battle = pendingBattle.resolution ~= nil and pendingBattle.resolution.battle or nil
-		local prepared = nil
+		local isSymmetry = _ExplorationRunVersionLogic:IsAutoRivalSymmetryEnabled(run.autoSnapshotRuleVersion or "")
+			or _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
+		local isBothNonPlayer = not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, replayParty)
+			and not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, sides.rivalParty)
+			and not _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
 		if battle == nil then
-			prepared = _AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(replayParty)
-			if not prepared.ok then return prepared end
-			local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(
-				pendingBattle.defenderSnapshots)
-			encounter.themeId = run.dungeonTheme or ""
-			local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(replayParty.partyId, 1)
-			local battleSeed = run.seed
-				+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_TURN_SEED_WEIGHT")
-				+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_PARTY_SEED_WEIGHT")
-			battle = _HeadlessCombatLogic:RunBattle(prepared.snapshots, encounter, battleSeed)
-			pendingBattle.resolution = { schemaVersion = 1,
-				battle = _AsyncSnapshotLogic:CopyValue(battle),
-				publicSummary = { winner = battle.winner, endTick = battle.endTick,
-					partyDamageDealt = battle.partyDamageDealt or 0,
-					partyDamageTaken = battle.partyDamageTaken or 0 } }
+			if isSymmetry and isBothNonPlayer then
+				battle = self:ResolveNpcRivalProxy(run, replayParty, sides.rivalParty, pendingBattle, keyResult.battleKey)
+				pendingBattle.resolution = { schemaVersion = 1,
+					battle = _AsyncSnapshotLogic:CopyValue(battle),
+					publicSummary = { winner = battle.winner, endTick = battle.endTick,
+						partyDamageDealt = 0, partyDamageTaken = 0 } }
+			else
+				local prepared = _AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(replayParty)
+				if not prepared.ok then return prepared end
+				local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(
+					pendingBattle.defenderSnapshots)
+				encounter.themeId = run.dungeonTheme or ""
+				local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(replayParty.partyId, 1)
+				local battleSeed = run.seed
+					+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_TURN_SEED_WEIGHT")
+					+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_PARTY_SEED_WEIGHT")
+				battle = _HeadlessCombatLogic:RunBattle(prepared.snapshots, encounter, battleSeed)
+				pendingBattle.resolution = { schemaVersion = 1,
+					battle = _AsyncSnapshotLogic:CopyValue(battle),
+					publicSummary = { winner = battle.winner, endTick = battle.endTick,
+						partyDamageDealt = battle.partyDamageDealt or 0,
+						partyDamageTaken = battle.partyDamageTaken or 0 } }
+			end
 		end
 		local transaction = _AsyncSnapshotLogic:CopyValue(run)
 		local txPending = transaction.pendingRivalBattle
@@ -155,10 +193,15 @@ script AutoExplorationEncounterLogic extends Logic
 			.. " rival=" .. tostring(txRival.partyId)
 			.. " attacker=" .. tostring(txPending.attackerPartyId or "")
 			.. " defender=" .. tostring(txPending.defenderPartyId or ""))
-		local txPrepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(txParty, nil)
-		if not txPrepared.ok then return txPrepared end
-		local hpResult = _AutoExplorationCombatLogic:ApplyContinuousBattleResult(txParty, battle, txPrepared)
-		if not hpResult.ok then return hpResult end
+		if battle.resolutionMode == "NPC_PROXY" then
+			local txLoser = battle.winner == "PARTY" and txRival or txParty
+			_ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(txLoser, -10000)
+		else
+			local txPrepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(txParty, nil)
+			if not txPrepared.ok then return txPrepared end
+			local hpResult = _AutoExplorationCombatLogic:ApplyContinuousBattleResult(txParty, battle, txPrepared)
+			if not hpResult.ok then return hpResult end
+		end
 		local policy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(transaction)
 		if not policy.ok then return policy end
 		_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(txParty)
@@ -251,7 +294,18 @@ script AutoExplorationEncounterLogic extends Logic
 						return defeat
 					end
 				else
-					rivalParty.state = "DEFEATED"
+					local isSymmetry = _ExplorationRunVersionLogic:IsAutoRivalSymmetryEnabled(run.autoSnapshotRuleVersion or "")
+						or _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
+					if isSymmetry then
+						local defeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+							run, rivalParty, battleKey, "RIVAL", "RIVAL_DEFEAT", plunderSummary)
+						if not defeat.ok then
+							log_error("DE-AUTO RIVAL_DEFENDER_DEFEAT_FAILED code=" .. tostring(defeat.code))
+							return defeat
+						end
+					else
+						rivalParty.state = "DEFEATED"
+					end
 				end
 			end
 			party.resourceScore = (party.resourceScore or 0)
@@ -270,6 +324,17 @@ script AutoExplorationEncounterLogic extends Logic
 			end
 			return { ok = true, code = "OK", stopReason = defeat.stopReason }
 		end
+		local isSymmetry = _ExplorationRunVersionLogic:IsAutoRivalSymmetryEnabled(run.autoSnapshotRuleVersion or "")
+			or _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
+		if isSymmetry then
+			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+				run, party, battleKey, "RIVAL", "RIVAL_DEFEAT", plunderSummary)
+			if not defeat.ok then
+				log_error("DE-AUTO RIVAL_NONPLAYER_ACTOR_DEFEAT_FAILED code=" .. tostring(defeat.code))
+				return defeat
+			end
+			return { ok = true, code = "OK", stopReason = "NONE" }
+		end
 		party.supply = math.max(0, (party.supply or 0)
 			- _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_SUPPLY_DAMAGE"))
 		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
@@ -279,4 +344,5 @@ script AutoExplorationEncounterLogic extends Logic
 	end
 
 end
+
 

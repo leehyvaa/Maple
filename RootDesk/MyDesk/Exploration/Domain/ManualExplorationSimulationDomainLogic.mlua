@@ -144,36 +144,64 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				return { ok = true }
 			end
 		end
-		local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
-		local result = nil
-		if npc.bossEngaged == true then
-			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
-			npc.partyId,
-			"RESOLVE_BOSS_TICK",
-			"",
-			graphSchemaVersion,
-			runRuleVersion,
-			runRulesVersion)
-		elseif target == "" then
-			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
-			npc.partyId,
-			"WAIT",
-			"",
-			graphSchemaVersion,
-			runRuleVersion,
-			runRulesVersion)
+		local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(runRuleVersion or run.runRuleVersion or "")
+		local command = "WAIT"
+		local argument = ""
+		if isSymmetry then
+			if npc.bossEngaged == true then
+				command = "RESOLVE_BOSS_TICK"
+				argument = ""
+			else
+				local decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, npc)
+				if decision ~= nil and type(decision) == "table" then
+					command = decision.command or "WAIT"
+					argument = decision.argument or ""
+					if command == "USE_NODE" or command == "REST" then
+						command = "USE_NODE"
+						argument = ""
+					elseif command ~= "MOVE_PARTY" and command ~= "WAIT" and command ~= "RESOLVE_BOSS_TICK" then
+						if decision.nodeId ~= nil and decision.nodeId ~= "" and decision.nodeId ~= npc.nodeId then
+							command = "MOVE_PARTY"
+							argument = decision.nodeId
+						else
+							command = "WAIT"
+							argument = ""
+						end
+					end
+				else
+					local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
+					if target ~= "" then
+						command = "MOVE_PARTY"
+						argument = target
+					else
+						command = "WAIT"
+						argument = ""
+					end
+				end
+			end
 		else
-			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
+			if npc.bossEngaged == true then
+				command = "RESOLVE_BOSS_TICK"
+				argument = ""
+			elseif target == "" then
+				command = "WAIT"
+				argument = ""
+			else
+				command = "MOVE_PARTY"
+				argument = target
+			end
+		end
+		local result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 			npc.partyId,
-			"MOVE_PARTY",
-			target,
+			command,
+			argument,
 			graphSchemaVersion,
 			runRuleVersion,
 			runRulesVersion)
-		end
 		if not result.ok then
 			log_error("DE-NPC APPLY_FAILED party=" .. tostring(npc.partyId) .. " code=" .. tostring(result.code)
-				.. " node=" .. tostring(npc.nodeId))
+				.. " node=" .. tostring(npc.nodeId) .. " cmd=" .. tostring(command))
 			run.stopReason = "SIMULATION_ERROR"
 			return { ok = false, code = result.code, run = run, stopReason = run.stopReason }
 		end
@@ -225,7 +253,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				return
 			end
 			if not survived and npc.bossEngaged ~= true then
-				npc.state = "DEFEATED"
+				local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
+				if not isSymmetry then
+					npc.state = "DEFEATED"
+				end
 			end
 			run.stopReason = "NONE"
 		elseif result.stopReason == "NPC_SQUAD_COLLISION" then

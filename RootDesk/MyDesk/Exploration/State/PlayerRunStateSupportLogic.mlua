@@ -855,7 +855,12 @@ script PlayerRunStateSupportLogic extends Logic
 			if not candidate.ok then return candidate end
 		end
 		if playerWon then
-			rivalParty.state = "DEFEATED"
+			local plunderSummary = { schemaVersion = planned.plan.schemaVersion or 1, applied = true,
+				supplyAmount = planned.plan.supplyAmount, itemUnits = planned.plan.itemUnits,
+				progressionItemUnits = planned.plan.progressionItemUnits or 0 }
+			local rivalDefeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+				manual, rivalParty, keyResult.battleKey, "RIVAL", "RIVAL_DEFEAT", plunderSummary)
+			if not rivalDefeat.ok then return rivalDefeat end
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
 		else

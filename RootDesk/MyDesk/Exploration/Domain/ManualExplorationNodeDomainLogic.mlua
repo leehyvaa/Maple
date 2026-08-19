@@ -651,9 +651,18 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
 		elseif not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
-			local forcedRetainedBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
-			party.retainedRewardBp = party.retainedRewardBp or forcedRetainedBp
-			party.injuryCause = party.injuryCause or "RIVAL_DEFEAT"
+			local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
+			if isSymmetry and pending.encounterKind == "MONSTER" then
+				local battleKey = pending.battleKey ~= nil and pending.battleKey ~= "" and pending.battleKey
+					or _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, party, pending)
+				_ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(party, -10000)
+				_ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+					run, party, battleKey, "MONSTER", "MONSTER_DEFEAT", { schemaVersion = 1, applied = false })
+			else
+				local forcedRetainedBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
+				party.retainedRewardBp = party.retainedRewardBp or forcedRetainedBp
+				party.injuryCause = party.injuryCause or "RIVAL_DEFEAT"
+			end
 		end
 		if pending.encounterKind == "MONSTER" then
 			-- A loss releases the claim but does not start the cooldown (preserves existing balance).

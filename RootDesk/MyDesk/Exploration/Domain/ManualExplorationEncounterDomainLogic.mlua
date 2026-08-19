@@ -488,16 +488,44 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, entrant, entrant.lastNodeId, prevNode, false)
 			entrant.deferredNodeFunction = false
 		else
-			local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")
-			local entrantScore = _ExplorationRunQueryLogic:PartyPower(entrant) + ((run.seed + run.turn
-				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ENTRANT_TURN_WEIGHT")) % scoreRange)
-			local otherScore = _ExplorationRunQueryLogic:PartyPower(other) + ((run.seed + run.turn
-				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_OTHER_TURN_WEIGHT")) % scoreRange)
-			local loser = entrantScore >= otherScore and other or entrant
-			local winner = loser == entrant and other or entrant
-			loser.state = "DEFEATED"
-			winner.resourceScore = (winner.resourceScore or 0)
-				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COLLISION_WIN_RESOURCE")
+			local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
+			if isSymmetry then
+				local lowId = entrant.partyId < other.partyId and entrant.partyId or other.partyId
+				local highId = entrant.partyId < other.partyId and other.partyId or entrant.partyId
+				local battleKey = "npc-rival-proxy:v1:" .. tostring(math.floor(run.turn or 0))
+					.. ":" .. tostring(math.floor(run.elapsedTicks or 0))
+					.. ":" .. tostring(entrant.nodeId or "")
+					.. ":" .. lowId .. ":" .. highId
+					.. ":" .. tostring(math.floor(entrant.commandIndex or 0))
+					.. ":" .. tostring(math.floor(other.commandIndex or 0))
+				local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")
+				local powerEntrant = _ExplorationRunQueryLogic:PartyPower(entrant)
+				local powerOther = _ExplorationRunQueryLogic:PartyPower(other)
+				local rollEntrant = _DeterministicRandomLogic:HashV1(run.seed or 0, battleKey .. ":ROLL:" .. entrant.partyId) % scoreRange
+				local rollOther = _DeterministicRandomLogic:HashV1(run.seed or 0, battleKey .. ":ROLL:" .. other.partyId) % scoreRange
+				local scoreEntrant = powerEntrant + rollEntrant
+				local scoreOther = powerOther + rollOther
+				local winner = scoreEntrant > scoreOther and entrant
+					or (scoreOther > scoreEntrant and other
+						or (entrant.partyId < other.partyId and entrant or other))
+				local loser = winner == entrant and other or entrant
+				_ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(loser, -10000)
+				_ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+					run, loser, battleKey, "RIVAL", "RIVAL_DEFEAT", { schemaVersion = 1, applied = false })
+				winner.resourceScore = (winner.resourceScore or 0)
+					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COLLISION_WIN_RESOURCE")
+			else
+				local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")
+				local entrantScore = _ExplorationRunQueryLogic:PartyPower(entrant) + ((run.seed + run.turn
+					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ENTRANT_TURN_WEIGHT")) % scoreRange)
+				local otherScore = _ExplorationRunQueryLogic:PartyPower(other) + ((run.seed + run.turn
+					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_OTHER_TURN_WEIGHT")) % scoreRange)
+				local loser = entrantScore >= otherScore and other or entrant
+				local winner = loser == entrant and other or entrant
+				loser.state = "DEFEATED"
+				winner.resourceScore = (winner.resourceScore or 0)
+					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COLLISION_WIN_RESOURCE")
+			end
 		end
 	end
 
