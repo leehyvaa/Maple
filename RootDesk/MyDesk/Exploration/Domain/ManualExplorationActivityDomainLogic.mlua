@@ -335,6 +335,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local rareBaseChanceBp = _DungeonExplorationRulesLogic:GetFarmingRareBaseChanceBp(run.dungeonGrade or "LOWER",
 			activity.stage or 1)
 		local rareChanceBp = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, rareBaseChanceBp)
+		if activity.siteKind == "ORE" and run.environment ~= nil and run.environment.collapseActive == true then
+			local rareMult = _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_MINING_RARE_CHANCE_MULTIPLIER") or 3
+			rareChanceBp = math.min(bpFull, rareChanceBp * rareMult)
+		end
 		local rareRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"FARM_RARE:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage)) % bpFull
 		local rareAwarded = rareRoll < rareChanceBp

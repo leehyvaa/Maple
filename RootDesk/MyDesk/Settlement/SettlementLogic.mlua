@@ -155,23 +155,31 @@ script SettlementLogic extends Logic
 			and run.autoSimulation.run ~= nil
 			and run.autoSimulation.run.environment
 			or nil)
-		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true) then
+		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true
+			or environment.dimensionalBossDefeated == true) then
 			local grade = run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
 				or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOWER"))
-			local tier = environment.hiddenBossDefeated == true
+			local tier = environment.dimensionalBossDefeated == true
+				and "DIMENSIONAL"
+				or (environment.hiddenBossDefeated == true
 				and "HIDDEN"
 				or (environment.empoweredBossDefeated == true
 				and "EMPOWERED"
-				or "STANDARD")
+				or "STANDARD"))
 			local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
 			local contributionBp = party ~= nil and (party.bossContributionBp
 				or _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")) or 0
 			local contributionRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_EXP_RATE_BANDS",
 				contributionBp)
 			local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
-			local bossValue = gradeRule ~= nil and (tier == "HIDDEN" and gradeRule.bossExpHidden
-				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard)) or 0
+			local bossValue = gradeRule ~= nil and (tier == "DIMENSIONAL" and (gradeRule.bossExpDimensional or 0)
+				or (tier == "HIDDEN" and gradeRule.bossExpHidden
+				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard))) or 0
 			experience += math.floor((bossValue * contributionRateBp + math.floor(basisPoints / 2)) / basisPoints)
+		end
+		if party ~= nil and party.exitCause == "EMERGENCY_ESCAPE" and environment ~= nil and environment.collapseActive == true then
+			local escapeExpMultiplier = _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_ESCAPE_EXP_MULTIPLIER") or 2
+			experience = experience * escapeExpMultiplier
 		end
 		return math.max(0, experience)
 	end

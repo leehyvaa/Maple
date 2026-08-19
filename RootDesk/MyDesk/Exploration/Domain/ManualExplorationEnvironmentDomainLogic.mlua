@@ -9,7 +9,7 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		end
 		local nodeIds = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
 		if #nodeIds == 0 then return requestedNodeId end
-		local destination = _DungeonExplorationRulesLogic:GetCollapseDestination(run.seed, run.turn, party.partyId, nodeIds)
+		local destination = _DungeonExplorationRulesLogic:GetCollapseDestination(run.seed, run.turn, party.partyId, nodeIds, party.nodeId)
 		if destination == "" then
 			return requestedNodeId
 		end
@@ -425,8 +425,74 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			run.environment.suddenCollapseTriggered = true
 			run.environment.collapseActive = true
 			run.environment.suddenCollapseTurn = run.turn
+			for _, party in pairs(run.parties or {}) do
+				if type(party) == "table" and party.state == "ACTIVE" then
+					party.collapseLastRelocationTick = party.collapseLastRelocationTick or run.elapsedTicks or 0
+				end
+			end
+			if run.environment.dimensionalBoss == nil then
+				local dimBossPool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(run.dungeonId or "")
+				if #dimBossPool > 0 then
+					local picked = dimBossPool[1]
+					local spawnNodeId = _DungeonExplorationRulesLogic:EnsureHiddenBossSpawnNode(run)
+					run.environment.dimensionalBoss = {
+						schemaVersion = 1,
+						active = true,
+						defeated = false,
+						encounterState = "NONE",
+						monsterId = picked.monsterId,
+						mobility = picked.mobility or 6,
+						nodeId = spawnNodeId,
+						lastNodeId = "",
+						actionGauge = 0,
+						actionIndex = 0,
+						hp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP") or 100,
+						maxHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP") or 100
+					}
+					if run.graph ~= nil then
+						run.graph.dimensionalBossNodeId = spawnNodeId
+					end
+					log("DE-MANUAL DIMENSIONAL_BOSS_SPAWN monster=" .. tostring(picked.monsterId)
+						.. " node=" .. tostring(spawnNodeId) .. " turn=" .. tostring(run.turn))
+				end
+			end
 			log("DE-MANUAL SUDDEN_COLLAPSE turn=" .. tostring(run.turn) .. " persistent=true")
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CheckCollapseIdleForcedRelocation(table run)
+		if run == nil or run.environment == nil or run.environment.collapseActive ~= true then
+			return { forced = false }
+		end
+		local forceLimit = _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_IDLE_FORCE_MOVE_TICKS") or 30
+		local nodeIds = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
+		if #nodeIds < 2 then return { forced = false } end
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local forcedMoveHappened = false
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
+				and party.pendingNodeBattle == nil and party.pendingNodeActivity == nil then
+				local lastTick = party.collapseLastRelocationTick or nowTick
+				if (nowTick - lastTick) >= forceLimit then
+					local targetNodeId = _DungeonExplorationRulesLogic:GetCollapseDestination(
+						run.seed, nowTick, party.partyId, nodeIds, party.nodeId)
+					if targetNodeId ~= "" and targetNodeId ~= party.nodeId then
+						local previousNodeId = party.nodeId
+						party.lastNodeId = previousNodeId
+						party.lastMoveRequestedNodeId = previousNodeId
+						party.lastMoveActualNodeId = targetNodeId
+						_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, targetNodeId, previousNodeId, true)
+						party.collapseLastRelocationTick = nowTick
+						forcedMoveHappened = true
+						log("DE-MANUAL COLLAPSE_IDLE_FORCE_MOVE party=" .. tostring(party.partyId)
+							.. " from=" .. tostring(previousNodeId) .. " to=" .. tostring(targetNodeId) .. " tick=" .. tostring(nowTick))
+					end
+				end
+			end
+		end
+		return { forced = forcedMoveHappened }
 	end
 
 	@ExecSpace("ServerOnly")

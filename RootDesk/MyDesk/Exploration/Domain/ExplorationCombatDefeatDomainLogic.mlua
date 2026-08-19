@@ -16,6 +16,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local monster = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("MONSTER_DEFEAT") or {}
 		local boss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("BOSS_FAILURE") or {}
 		local hiddenBoss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("HIDDEN_BOSS_FAILURE") or {}
+		local dimensionalBoss = _CharacterLifecycleCatalogLogic:GetInjuryOutcome("DIMENSIONAL_BOSS_FAILURE") or {}
 		return { schemaVersion = 2, algorithm = "player-combat-injury-v2", causeSchemaVersion = 2,
 			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
 			hpFloorBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_LOSS_HP_FLOOR_BP"),
@@ -30,7 +31,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			baseRiskBp = { RIVAL_DEFEAT = rival.injuryRiskBp or 2500,
 				MONSTER_DEFEAT = monster.injuryRiskBp or 2500,
 				BOSS_FAILURE = boss.injuryRiskBp or 5000,
-				HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000 } }
+				HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000,
+				DIMENSIONAL_BOSS_FAILURE = dimensionalBoss.injuryRiskBp or 5000 } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -362,7 +364,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			return { ok = false, code = "COMBAT_DEFEAT_PLAYER_ONLY" }
 		end
 		local validKinds = { RIVAL = "RIVAL_DEFEAT", MONSTER = "MONSTER_DEFEAT",
-			BOSS = "BOSS_FAILURE", HIDDEN_BOSS = "HIDDEN_BOSS_FAILURE" }
+			BOSS = "BOSS_FAILURE", HIDDEN_BOSS = "HIDDEN_BOSS_FAILURE", DIMENSIONAL_BOSS = "DIMENSIONAL_BOSS_FAILURE" }
 		local expectedCause = validKinds[defeatKind]
 		if expectedCause == nil then
 			return { ok = false, code = "COMBAT_DEFEAT_KIND_INVALID" }
@@ -559,6 +561,14 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			if not defeat.ok then
 				log_error("DE-COMBAT HIDDEN_BOSS_DEFEAT_FAILED code=" .. tostring(defeat.code))
 				return { ok = false, code = defeat.code or "HIDDEN_BOSS_DEFEAT_FAILED", applied = applied }
+			end
+			applied.stopReason = defeat.stopReason
+		elseif pendingKind == "DIMENSIONAL_BOSS" and replay.winner ~= "PARTY" then
+			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
+				battleKey, "DIMENSIONAL_BOSS", "DIMENSIONAL_BOSS_FAILURE", { schemaVersion = 1, applied = false })
+			if not defeat.ok then
+				log_error("DE-COMBAT DIMENSIONAL_BOSS_DEFEAT_FAILED code=" .. tostring(defeat.code))
+				return { ok = false, code = defeat.code or "DIMENSIONAL_BOSS_DEFEAT_FAILED", applied = applied }
 			end
 			applied.stopReason = defeat.stopReason
 		elseif replay.winner ~= "PARTY" then

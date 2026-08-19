@@ -7,6 +7,8 @@ script DungeonContentRepositoryLogic extends Logic
 
 	property table DungeonHiddenBossPools = nil
 
+	property table DungeonDimensionalBossPools = nil
+
 	property table MonsterDropEntries = nil
 
 	property table MonsterEncounterPools = nil
@@ -105,6 +107,7 @@ script DungeonContentRepositoryLogic extends Logic
 		self.Monsters = result.monsters
 		self.DungeonMonsterPools = result.dungeonMonsterPools
 		self.DungeonHiddenBossPools = result.dungeonHiddenBossPools
+		self.DungeonDimensionalBossPools = result.dungeonDimensionalBossPools
 		self.MonsterDropEntries = result.monsterDropEntries
 		self.MonsterEncounterPools = result.monsterEncounterPools
 		self.Events = result.events
@@ -150,11 +153,17 @@ script DungeonContentRepositoryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetDungeonDimensionalBossPool(string dungeonId)
+		if not self:EnsureLoaded() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.DungeonDimensionalBossPools[dungeonId] or {})
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetMonsterDropEntries(string monsterId, string dropContext)
 		if not self:EnsureLoaded() then return {} end
 		local owner = self.MonsterDropEntries[monsterId]
 		if owner == nil then return {} end
-		local context = dropContext == "HIDDEN" and "HIDDEN" or "BASE"
+		local context = (dropContext == "DIMENSIONAL" and "DIMENSIONAL") or (dropContext == "HIDDEN" and "HIDDEN") or "BASE"
 		return _MasterDataValueLogic:CopyValue(owner[context] or {})
 	end
 

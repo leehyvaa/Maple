@@ -474,6 +474,13 @@ script ManualExplorationRunDomainLogic extends Logic
 			local bossMobility = hidden.mobility or 5
 			hidden.actionGauge = math.min(gaugeMax, (hidden.actionGauge or 0) + bossMobility)
 		end
+		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
+		if dimensional ~= nil and dimensional.active == true and dimensional.defeated ~= true
+			and dimensional.encounterState ~= "ENGAGED" then
+			local dimMobility = dimensional.mobility or 6
+			dimensional.actionGauge = math.min(gaugeMax, (dimensional.actionGauge or 0) + dimMobility)
+		end
+		_ManualExplorationEnvironmentDomainLogic:CheckCollapseIdleForcedRelocation(run)
 		return { ok = true, timeout = false }
 	end
 

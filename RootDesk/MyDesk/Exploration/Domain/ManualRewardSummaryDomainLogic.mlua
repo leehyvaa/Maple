@@ -407,6 +407,15 @@ script ManualRewardSummaryDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildDimensionalBossResourceBundle(integer rareAmount)
+		-- Builds the fixed dimensional-boss mana bundle plus its discrete rare quantity (~2x hidden+normal boss).
+		local totalUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_DIMENSIONAL_BOSS_UNITS") or 40
+		local resources = self:SplitBattleResourceUnits(totalUnits)
+		resources.rare_resource = math.max(0, math.floor(rareAmount or 0))
+		return { resources = resources, totalUnits = totalUnits }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildMiningResourceBundle(integer verifiedScore, integer scoreMax, integer stageRewardBp,
 			integer miningEfficiencyBp, boolean extraBundleAwarded, string siteKind, integer obstaclePenaltyBp,
 			integer rareAmount)

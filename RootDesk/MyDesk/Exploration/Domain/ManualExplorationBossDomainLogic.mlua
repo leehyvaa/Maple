@@ -9,6 +9,20 @@ script ManualExplorationBossDomainLogic extends Logic
 		if environment == nil then
 			return { ok = false, code = "ENVIRONMENT_MISSING", hp = 0, maxHp = 1, defeated = true }
 		end
+		if encounterKind == "DIMENSIONAL_BOSS" then
+			local dimensional = environment.dimensionalBoss
+			if dimensional == nil then
+				return { ok = false, code = "DIMENSIONAL_BOSS_MISSING", hp = 0, maxHp = 1, defeated = true }
+			end
+			local dimMax = math.max(1, dimensional.maxHp
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
+			local isDefeated = dimensional.defeated == true or environment.dimensionalBossDefeated == true
+				or (dimensional.hp ~= nil and dimensional.hp <= 0)
+			local currentHp = isDefeated and 0 or math.max(0, math.min(dimMax, dimensional.hp or dimMax))
+			return { ok = true, code = "OK", tier = "DIMENSIONAL",
+				hp = currentHp, maxHp = dimMax,
+				defeated = isDefeated }
+		end
 		if encounterKind == "HIDDEN_BOSS" then
 			local hidden = environment.hiddenBoss
 			if hidden == nil then
@@ -155,7 +169,10 @@ script ManualExplorationBossDomainLogic extends Logic
 		local nextHp = math.floor(state.maxHp * remainingBp / bpFull)
 		-- Monotonic clamp: a replay that somehow reports more HP than the stored pool must not heal it.
 		nextHp = math.max(0, math.min(state.hp, nextHp))
-		if encounterKind == "HIDDEN_BOSS" then
+		if encounterKind == "DIMENSIONAL_BOSS" then
+			run.environment.dimensionalBoss.hp = nextHp
+			run.environment.dimensionalBoss.maxHp = state.maxHp
+		elseif encounterKind == "HIDDEN_BOSS" then
 			run.environment.hiddenBoss.hp = nextHp
 			run.environment.hiddenBoss.maxHp = state.maxHp
 		else
@@ -224,6 +241,61 @@ script ManualExplorationBossDomainLogic extends Logic
 		hidden.failedTurn = run.turn
 		hidden.failedByPartyId = party.partyId
 		log("DE-GDD10 HIDDEN_BOSS_FAILED party=" .. tostring(party.partyId))
+		return { ok = true, code = "OK", settled = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDimensionalBossBattle(table runIn, table partyIn, boolean won)
+		local run = runIn
+		local party = partyIn
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local resourceScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_RESOURCE_SCORE") or 416
+		local rareResource = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_RARE_RESOURCE") or 4
+		local skillBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_SKILL_STONE_BONUS_BP") or 4000
+		local equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_EQUIPMENT_BONUS_BP") or 4000
+		local dimensional = run.environment.dimensionalBoss
+		if dimensional == nil then
+			log_error("DE-GDD10 DIMENSIONAL_BOSS_RESOLVE_FAILED code=DIMENSIONAL_BOSS_MISSING party="
+				.. tostring(party ~= nil and party.partyId or ""))
+			return { ok = false, code = "DIMENSIONAL_BOSS_MISSING", settled = false }
+		end
+		local replay = party ~= nil and (party.lastCombatReplay or (party.pendingNodeBattle ~= nil and party.pendingNodeBattle.replay)) or nil
+		if replay ~= nil and (replay.bossMaxHpTotal or 0) > 0 then
+			local appliedHp = self:ApplyBossDamageFromBattle(run, replay, "DIMENSIONAL_BOSS")
+			if appliedHp.ok ~= true then
+				log_error("DE-GDD10 DIMENSIONAL_BOSS_HP_PERSIST_FAILED code=" .. tostring(appliedHp.code)
+					.. " party=" .. tostring(party.partyId))
+			end
+		end
+		if won then
+			dimensional.active = false
+			dimensional.defeated = true
+			dimensional.hp = 0
+			dimensional.encounterState = "DEFEATED"
+			dimensional.defeatedTurn = run.turn
+			dimensional.defeatedByPartyId = party.partyId
+			run.environment.dimensionalBossDefeated = true
+			party.lastBossTier = "DIMENSIONAL"
+			party.bossContributionBp = bpFull
+			party.bossRewardEligible = true
+			party.resourceScore = (party.resourceScore or 0) + resourceScore
+			party.rareResourceCount = (party.rareResourceCount or 0) + rareResource
+			local itemBundle = _ManualRewardSummaryDomainLogic:BuildDimensionalBossResourceBundle(rareResource)
+			_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
+			party.dimensionalBossReward = { schemaVersion = 1,
+				resourceRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP") or 20000,
+				skillStoneBonusBp = skillBonusBp, equipmentBonusBp = equipmentBonusBp,
+				resourceScore = resourceScore, rareResource = rareResource }
+			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
+			log("DE-GDD10 DIMENSIONAL_BOSS_DEFEATED party=" .. tostring(party.partyId)
+				.. " resource=" .. tostring(resourceScore) .. " rare=" .. tostring(rareResource)
+				.. " skillBonusBp=" .. tostring(skillBonusBp) .. " equipmentBonusBp=" .. tostring(equipmentBonusBp))
+			return { ok = true, code = "OK", settled = false }
+		end
+		dimensional.encounterState = "FAILED"
+		dimensional.failedTurn = run.turn
+		dimensional.failedByPartyId = party.partyId
+		log("DE-GDD10 DIMENSIONAL_BOSS_FAILED party=" .. tostring(party.partyId))
 		return { ok = true, code = "OK", settled = false }
 	end
 

@@ -16,7 +16,24 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if actor == nil then
 				break
 			end
-			if actor.kind == "HIDDEN_BOSS" then
+			if actor.kind == "DIMENSIONAL_BOSS" then
+				local stepResult = self:SupportAdvanceDimensionalBossStep(run, partyId, graphSchemaVersion, runRuleVersion, runRulesVersion)
+				if stepResult.ok ~= true then
+					return stepResult
+				end
+				if run.stopReason == "REPLAY" or run.stopReason == "SQUAD_ENCOUNTER" or run.stopReason == "RIVAL_REPLAY" then
+					log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
+						.. " actor=DIMENSIONAL_BOSS turn=" .. tostring(run.turn))
+					break
+				end
+				if run.state == "TIMEOUT" then
+					run.stopReason = "SETTLEMENT"
+					break
+				end
+				if run.stopReason == "USER_CHOICE" or run.stopReason == "SETTLEMENT" then
+					break
+				end
+			elseif actor.kind == "HIDDEN_BOSS" then
 				local stepResult = self:SupportAdvanceHiddenBossStep(run, partyId, graphSchemaVersion, runRuleVersion, runRulesVersion)
 				if stepResult.ok ~= true then
 					return stepResult
@@ -236,6 +253,16 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportAdvanceDimensionalBossStep(table run, string partyId, integer graphSchemaVersion,
+			string runRuleVersion, string runRulesVersion)
+		local stepResult = _ManualExplorationDimensionalBossDomainLogic:StepDimensionalBoss(run)
+		if stepResult.stopReason == "REPLAY" then
+			run.stopReason = "REPLAY"
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportAdvanceHiddenBossStep(table run, string partyId, integer graphSchemaVersion,
 			string runRuleVersion, string runRulesVersion)
 		local stepResult = _ManualExplorationHiddenBossDomainLogic:StepHiddenBoss(run)
@@ -272,19 +299,55 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			local hiddenReady = hidden ~= nil and hidden.active == true and hidden.defeated ~= true
 				and hidden.encounterState ~= "ENGAGED" and (hidden.actionGauge or 0) >= gaugeReady
 
-			if bestParty ~= nil and not hiddenReady then
+			local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
+			local dimensionalReady = dimensional ~= nil and dimensional.active == true and dimensional.defeated ~= true
+				and dimensional.encounterState ~= "ENGAGED" and (dimensional.actionGauge or 0) >= gaugeReady
+
+			local bestBoss = nil
+			if hiddenReady and not dimensionalReady then
+				bestBoss = { kind = "HIDDEN_BOSS", actor = hidden, mobility = hidden.mobility or 5, gauge = hidden.actionGauge or 0 }
+			elseif dimensionalReady and not hiddenReady then
+				bestBoss = { kind = "DIMENSIONAL_BOSS", actor = dimensional, mobility = dimensional.mobility or 6, gauge = dimensional.actionGauge or 0 }
+			elseif hiddenReady and dimensionalReady then
+				local hidMobility = hidden.mobility or 5
+				local dimMobility = dimensional.mobility or 6
+				if hidden.actionGauge > dimensional.actionGauge then
+					bestBoss = { kind = "HIDDEN_BOSS", actor = hidden, mobility = hidMobility, gauge = hidden.actionGauge }
+				elseif dimensional.actionGauge > hidden.actionGauge then
+					bestBoss = { kind = "DIMENSIONAL_BOSS", actor = dimensional, mobility = dimMobility, gauge = dimensional.actionGauge }
+				else
+					if hidMobility >= dimMobility then
+						bestBoss = { kind = "HIDDEN_BOSS", actor = hidden, mobility = hidMobility, gauge = hidden.actionGauge }
+					else
+						bestBoss = { kind = "DIMENSIONAL_BOSS", actor = dimensional, mobility = dimMobility, gauge = dimensional.actionGauge }
+					end
+				end
+			end
+
+			if bestParty ~= nil and bestBoss == nil then
 				return { kind = "PARTY", party = bestParty }
-			elseif bestParty == nil and hiddenReady then
-				return { kind = "HIDDEN_BOSS", hiddenBoss = hidden }
-			elseif bestParty ~= nil and hiddenReady then
-				local bossMobility = hidden.mobility or 5
-				if hidden.actionGauge > bestParty.actionGauge then
-					return { kind = "HIDDEN_BOSS", hiddenBoss = hidden }
-				elseif hidden.actionGauge < bestParty.actionGauge then
+			elseif bestParty == nil and bestBoss ~= nil then
+				if bestBoss.kind == "DIMENSIONAL_BOSS" then
+					return { kind = "DIMENSIONAL_BOSS", dimensionalBoss = bestBoss.actor }
+				else
+					return { kind = "HIDDEN_BOSS", hiddenBoss = bestBoss.actor }
+				end
+			elseif bestParty ~= nil and bestBoss ~= nil then
+				if bestBoss.gauge > bestParty.actionGauge then
+					if bestBoss.kind == "DIMENSIONAL_BOSS" then
+						return { kind = "DIMENSIONAL_BOSS", dimensionalBoss = bestBoss.actor }
+					else
+						return { kind = "HIDDEN_BOSS", hiddenBoss = bestBoss.actor }
+					end
+				elseif bestBoss.gauge < bestParty.actionGauge then
 					return { kind = "PARTY", party = bestParty }
 				else
-					if bossMobility > bestParty.mobility then
-						return { kind = "HIDDEN_BOSS", hiddenBoss = hidden }
+					if bestBoss.mobility > bestParty.mobility then
+						if bestBoss.kind == "DIMENSIONAL_BOSS" then
+							return { kind = "DIMENSIONAL_BOSS", dimensionalBoss = bestBoss.actor }
+						else
+							return { kind = "HIDDEN_BOSS", hiddenBoss = bestBoss.actor }
+						end
 					else
 						return { kind = "PARTY", party = bestParty }
 					end

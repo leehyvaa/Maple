@@ -40,6 +40,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if node == nil then
 			return "NONE"
 		end
+		local dimStop = self:SupportHandleDimensionalBossNode(run, party, node)
+		if dimStop ~= "" then
+			return dimStop
+		end
 		local hiddenStop = self:SupportHandleHiddenBossNode(run, party, node)
 		if hiddenStop ~= "" then
 			return hiddenStop
@@ -354,6 +358,27 @@ script ManualExplorationNodeDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string SupportHandleDimensionalBossNode(table run, table party, table node)
+		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
+		if dimensional ~= nil and dimensional.nodeId == node.nodeId and dimensional.defeated == true then
+			return "NODE_CONSUMED"
+		end
+		if dimensional == nil or dimensional.active ~= true
+			or dimensional.nodeId ~= node.nodeId or dimensional.encounterState == "ENGAGED" then
+			return ""
+		end
+		dimensional.encounterState = "ENGAGED"
+		dimensional.engagedPartyId = party.partyId
+		dimensional.engagedTurn = run.turn
+		party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "DIMENSIONAL_BOSS", bossTier = "DIMENSIONAL",
+			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP") or 20000 }
+		party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+			run, party, party.pendingNodeBattle)
+		log("DE-GDD10 DIMENSIONAL_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+		return "REPLAY"
+	end
+
+	@ExecSpace("ServerOnly")
 	method string SupportHandleHiddenBossNode(table run, table party, table node)
 		local hidden = run.environment.hiddenBoss
 		if hidden ~= nil and hidden.nodeId == node.nodeId and hidden.defeated == true then
@@ -544,6 +569,17 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local pending = party.pendingNodeBattle
 		if pending == nil then
 			return { ok = true, code = "OK", resolved = false }
+		end
+		if pending.encounterKind == "DIMENSIONAL_BOSS" then
+			local resolved = _ManualExplorationBossDomainLogic:ResolveDimensionalBossBattle(run, party, won)
+			if resolved == nil or resolved.ok ~= true then
+				local failCode = resolved ~= nil and resolved.code or "DIMENSIONAL_BOSS_RESOLVE_FAILED"
+				log_error("DE-GDD10 DIMENSIONAL_BOSS_NODE_RESOLVE_FAILED code=" .. tostring(failCode)
+					.. " party=" .. tostring(party.partyId))
+				return { ok = false, code = failCode, resolved = false }
+			end
+			party.pendingNodeBattle = nil
+			return { ok = true, code = "OK", resolved = true, settled = resolved.settled == true }
 		end
 		if pending.encounterKind == "HIDDEN_BOSS" then
 			local resolved = _ManualExplorationBossDomainLogic:ResolveHiddenBossBattle(run, party, won)

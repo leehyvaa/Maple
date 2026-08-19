@@ -442,6 +442,39 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildDungeonDimensionalBossPools(table stateIn, any dimensionalBossPoolData)
+		local state = stateIn
+		state.DungeonDimensionalBossPools = {}
+		local seen = {}
+		for row = 1, dimensionalBossPoolData:GetRowCount() do
+			local dungeonId = _DungeonContentRepositoryParseLogic:ReadRequiredString(dimensionalBossPoolData, row, "dungeonId")
+			local monsterId = _DungeonContentRepositoryParseLogic:ReadRequiredString(dimensionalBossPoolData, row, "monsterId")
+			local weight = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(
+				dimensionalBossPoolData, row, "weight", 1, 1000000)
+			local mobility = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(
+				dimensionalBossPoolData, row, "mobility", 1, 25)
+			local monster = state.Monsters[monsterId]
+			local key = dungeonId .. ":" .. monsterId
+			if state.DungeonThemes[dungeonId] == nil or monster == nil or monster.monsterKind ~= "BOSS"
+				or monster.themeId ~= state.DungeonThemes[dungeonId] or weight == nil or mobility == nil or seen[key] then
+				log_error("DE-DATA DIMENSIONAL_BOSS_POOL_INVALID row=" .. tostring(row))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+			seen[key] = true
+			state.DungeonDimensionalBossPools[dungeonId] = state.DungeonDimensionalBossPools[dungeonId] or {}
+			table.insert(state.DungeonDimensionalBossPools[dungeonId], { monsterId = monsterId, weight = weight, mobility = mobility })
+		end
+		for dungeonId, _ in pairs(state.DungeonThemes) do
+			if state.DungeonDimensionalBossPools[dungeonId] == nil
+				or #state.DungeonDimensionalBossPools[dungeonId] < 1 then
+				log_error("DE-DATA DIMENSIONAL_BOSS_POOL_COVERAGE_INVALID dungeon=" .. tostring(dungeonId))
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			end
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildMonsterDropEntries(table stateIn, any monsterDropData, any skillData)
 		-- Loads per-monster drops and validates skill-stone rows against enabled canonical slot skills.
 		local state = stateIn
@@ -475,7 +508,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				skillStoneId = string.sub(itemTemplateId, 13)
 			end
 			local key = monsterId .. ":" .. dropContext .. ":" .. entryId
-			if state.Monsters[monsterId] == nil or (dropContext ~= "BASE" and dropContext ~= "HIDDEN")
+			if state.Monsters[monsterId] == nil or (dropContext ~= "BASE" and dropContext ~= "HIDDEN" and dropContext ~= "DIMENSIONAL")
 				or entryId == "" or itemTemplateId == "" or itemKind == "" or chanceBp == nil
 				or minQuantity == nil or maxQuantity == nil or maxQuantity < minQuantity or seen[key]
 				or (itemKind == "SKILL_STONE" and skillStoneIds[skillStoneId] ~= true) then
@@ -485,7 +518,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			seen[key] = true
 			local byMonster = state.MonsterDropEntries[monsterId]
 			if byMonster == nil then
-				byMonster = { BASE = {}, HIDDEN = {} }
+				byMonster = { BASE = {}, HIDDEN = {}, DIMENSIONAL = {} }
 				state.MonsterDropEntries[monsterId] = byMonster
 			end
 			table.insert(byMonster[dropContext], { entryId = entryId, itemTemplateId = itemTemplateId,
@@ -519,13 +552,22 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				end
 			end
 		end
+		for _, pool in pairs(state.DungeonDimensionalBossPools or {}) do
+			for _, entry in ipairs(pool) do
+				local drops = state.MonsterDropEntries[entry.monsterId]
+				if drops == nil or #drops.BASE < 1 then
+					log_error("DE-DATA MONSTER_DROP_DIMENSIONAL_BASE_MISSING monster=" .. tostring(entry.monsterId))
+					return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				end
+			end
+		end
 		return { ok = true }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonContentCatalogs(table state, any monsterData, any dungeonData, any dungeonPoolData,
-		any hiddenBossPoolData, any monsterDropData, any skillData, any encounterPoolData, any eventData, any choiceData,
-		any eventPoolData, any trapData, any trapPoolData, any choiceDataForTraps)
+		any hiddenBossPoolData, any dimensionalBossPoolData, any monsterDropData, any skillData, any encounterPoolData,
+		any eventData, any choiceData, any eventPoolData, any trapData, any trapPoolData, any choiceDataForTraps)
 		-- Builds the validated dungeon-content aggregate in dependency order.
 		local monsterResult = self:BuildMonsterCatalog(state, monsterData)
 		if monsterResult.ok ~= true then
@@ -539,6 +581,8 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		end
 		local hiddenBossPoolResult = self:BuildDungeonHiddenBossPools(state, hiddenBossPoolData)
 		if hiddenBossPoolResult.ok ~= true then return hiddenBossPoolResult end
+		local dimensionalBossPoolResult = self:BuildDungeonDimensionalBossPools(state, dimensionalBossPoolData)
+		if dimensionalBossPoolResult.ok ~= true then return dimensionalBossPoolResult end
 		local dropResult = self:BuildMonsterDropEntries(state, monsterDropData, skillData)
 		if dropResult.ok ~= true then return dropResult end
 		local encounterResult = self:BuildMonsterEncounterPools(state, encounterPoolData)
@@ -557,7 +601,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		-- Loads the canonical monster, encounter, event, and trap authority once per session.
 		local state = {
 			Monsters = {}, DungeonMonsterPools = {}, MonsterEncounterPools = {},
-			DungeonThemes = {}, DungeonHiddenBossPools = {}, MonsterDropEntries = {},
+			DungeonThemes = {}, DungeonHiddenBossPools = {}, DungeonDimensionalBossPools = {}, MonsterDropEntries = {},
 			Events = {}, EventOrder = {}, EventChoicesByEvent = {}, EventPools = {},
 			Traps = {}, TrapPools = {},
 			ContentThemes = nil, ContentThemeAliases = nil, ContentThemeOrder = nil
@@ -566,6 +610,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		local dungeonData = _GameDataRepositoryLogic:GetTable("DungeonCatalogData")
 		local dungeonPoolData = _GameDataRepositoryLogic:GetTable("DungeonMonsterPoolData")
 		local hiddenBossPoolData = _GameDataRepositoryLogic:GetTable("DungeonHiddenBossPoolData")
+		local dimensionalBossPoolData = _GameDataRepositoryLogic:GetTable("DungeonDimensionalBossPoolData")
 		local monsterDropData = _GameDataRepositoryLogic:GetTable("MonsterDropData")
 		local skillData = _GameDataRepositoryLogic:GetTable("SkillCatalogData")
 		local encounterPoolData = _GameDataRepositoryLogic:GetTable("MonsterEncounterPoolData")
@@ -576,13 +621,15 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		local trapPoolData = _GameDataRepositoryLogic:GetTable("TrapPoolData")
 		local themeData = _GameDataRepositoryLogic:GetTable("ContentThemeData")
 		if monsterData == nil or dungeonData == nil or dungeonPoolData == nil or hiddenBossPoolData == nil
-			or monsterDropData == nil or skillData == nil or encounterPoolData == nil or eventData == nil
-			or choiceData == nil or eventPoolData == nil or trapData == nil or trapPoolData == nil or themeData == nil then
+			or dimensionalBossPoolData == nil or monsterDropData == nil or skillData == nil or encounterPoolData == nil
+			or eventData == nil or choiceData == nil or eventPoolData == nil or trapData == nil or trapPoolData == nil
+			or themeData == nil then
 			log_error("DE-DATA DUNGEON_CONTENT_TABLE_MISSING")
 			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		if monsterData:GetRowCount() < 1 or dungeonData:GetRowCount() < 1 or dungeonPoolData:GetRowCount() < 1
-			or hiddenBossPoolData:GetRowCount() < 1 or monsterDropData:GetRowCount() < 1 or skillData:GetRowCount() < 1
+			or hiddenBossPoolData:GetRowCount() < 1 or dimensionalBossPoolData:GetRowCount() < 1
+			or monsterDropData:GetRowCount() < 1 or skillData:GetRowCount() < 1
 			or encounterPoolData:GetRowCount() < 1 or eventData:GetRowCount() < 1
 			or choiceData:GetRowCount() < 1 or eventPoolData:GetRowCount() < 1
 			or trapData:GetRowCount() < 1 or trapPoolData:GetRowCount() < 1
@@ -599,14 +646,15 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		state.ContentThemeAliases = themeResult.contentThemeAliases
 		state.ContentThemeOrder = themeResult.contentThemeOrder
 		local catalogResult = self:BuildDungeonContentCatalogs(state, monsterData, dungeonData, dungeonPoolData,
-			hiddenBossPoolData, monsterDropData, skillData, encounterPoolData, eventData, choiceData, eventPoolData,
-			trapData, trapPoolData, choiceData)
+			hiddenBossPoolData, dimensionalBossPoolData, monsterDropData, skillData, encounterPoolData, eventData,
+			choiceData, eventPoolData, trapData, trapPoolData, choiceData)
 		if catalogResult.ok ~= true then
 			return catalogResult
 		end
 		log("DE-DATA DUNGEON_CONTENT_READY monsters=" .. tostring(_MasterDataValueLogic:Count(state.Monsters))
 			.. " dungeonPools=" .. tostring(_MasterDataValueLogic:Count(state.DungeonMonsterPools))
 			.. " hiddenBossPools=" .. tostring(_MasterDataValueLogic:Count(state.DungeonHiddenBossPools))
+			.. " dimensionalBossPools=" .. tostring(_MasterDataValueLogic:Count(state.DungeonDimensionalBossPools))
 			.. " monsterDropOwners=" .. tostring(_MasterDataValueLogic:Count(state.MonsterDropEntries))
 			.. " events=" .. tostring(#state.EventOrder) .. " choices=" .. tostring(choiceData:GetRowCount())
 			.. " traps=" .. tostring(_MasterDataValueLogic:Count(state.Traps)) .. " themes=" .. tostring(#state.ContentThemeOrder))
@@ -615,6 +663,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			monsters = state.Monsters,
 			dungeonMonsterPools = state.DungeonMonsterPools,
 			dungeonHiddenBossPools = state.DungeonHiddenBossPools,
+			dungeonDimensionalBossPools = state.DungeonDimensionalBossPools,
 			monsterDropEntries = state.MonsterDropEntries,
 			monsterEncounterPools = state.MonsterEncounterPools,
 			events = state.Events,

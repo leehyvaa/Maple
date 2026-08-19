@@ -546,6 +546,24 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "HIDDEN_BOSS_POOL_COVERAGE_INVALID" }
 			end
 		end
+		local dimensionalBossPools = _DataService:GetTable("DungeonDimensionalBossPoolData")
+		local dimensionalBossDungeonCoverage = {}
+		local dimensionalBossMonsterIds = {}
+		for row = 1, dimensionalBossPools:GetRowCount() do
+			local dungeonId = dimensionalBossPools:GetCell(row, "dungeonId")
+			local mobility = tonumber(dimensionalBossPools:GetCell(row, "mobility"))
+			if dungeonIds[dungeonId] ~= true or monsterIds[dimensionalBossPools:GetCell(row, "monsterId")] ~= true
+				or mobility == nil or mobility < 1 or mobility > 25 then
+				return { ok = false, code = "DIMENSIONAL_BOSS_POOL_REF_INVALID" }
+			end
+			dimensionalBossDungeonCoverage[dungeonId] = true
+			dimensionalBossMonsterIds[dimensionalBossPools:GetCell(row, "monsterId")] = true
+		end
+		for dungeonId, _ in pairs(dungeonIds) do
+			if dimensionalBossDungeonCoverage[dungeonId] ~= true then
+				return { ok = false, code = "DIMENSIONAL_BOSS_POOL_COVERAGE_INVALID" }
+			end
+		end
 		local monsterDropResult = self:ValidateMonsterDropSkillStoneCoverage(monsterIds, hiddenBossMonsterIds)
 		if not monsterDropResult.ok then return monsterDropResult end
 		local encounterPools = _DataService:GetTable("MonsterEncounterPoolData")

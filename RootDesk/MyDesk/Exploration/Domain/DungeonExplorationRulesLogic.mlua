@@ -638,11 +638,60 @@ script DungeonExplorationRulesLogic extends Logic
 	method table ApplyRunBossTier(table encounterIn, table environment, string encounterKind)
 		local encounter = encounterIn
 		if encounter == nil then return nil end
+		if encounterKind == "DIMENSIONAL_BOSS" then
+			return self:ApplyDimensionalBossTier(encounter)
+		end
 		if encounterKind == "HIDDEN_BOSS" then
 			return self:ApplyHiddenBossTier(encounter)
 		end
 		if encounterKind == "BOSS" and environment ~= nil and environment.bossTier == "EMPOWERED" then
 			return self:ApplyEmpoweredBossTier(encounter)
+		end
+		return encounter
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyDimensionalBossTier(table encounterIn)
+		local encounter = encounterIn
+		encounter.kind = "DIMENSIONAL_BOSS"
+		encounter.bossTier = "DIMENSIONAL"
+		local dimBossHpBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_HP_BP")
+		local dimBossAttackBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_ATTACK_BP")
+		local dimBossMagicBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_MAGIC_BP")
+		local dimBossDefenseFlat = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DEFENSE_FLAT")
+		local dimBossResistFlat = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_RESIST_FLAT")
+		local dimBossPhysicalReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"DIMENSIONAL_BOSS_PHYSICAL_REDUCTION_BONUS_BP")
+		local dimBossMagicReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP")
+		local dimBossPhysicalPenetrationBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP")
+		local dimBossMagicPenetrationBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"DIMENSIONAL_BOSS_MAGIC_PENETRATION_BP")
+		local dimBossDodgeMaxBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DODGE_MAX_BP")
+		local dimBossDodgeBonusBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DODGE_BONUS_BP")
+		local dimBossPatternCooldownBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP")
+		local basisPoints = self:BasisPoints()
+		for _, monster in ipairs(encounter.monsters or {}) do
+			monster.maxHp = math.max(1, math.floor((monster.maxHp or 1)
+				* dimBossHpBp / basisPoints))
+			monster.hp = monster.maxHp
+			monster.attack = math.max(1, math.floor((monster.attack or 1)
+				* dimBossAttackBp / basisPoints))
+			monster.magic = math.max(1, math.floor((monster.magic or monster.attack or 1)
+				* dimBossMagicBp / basisPoints))
+			monster.defense = (monster.defense or 0)
+				+ dimBossDefenseFlat
+			monster.resist = (monster.resist or 0)
+				+ dimBossResistFlat
+			monster.physicalReductionBonusBp = dimBossPhysicalReductionBonusBp
+			monster.magicReductionBonusBp = dimBossMagicReductionBonusBp
+			monster.physicalPenetrationBp = dimBossPhysicalPenetrationBp
+			monster.magicPenetrationBp = dimBossMagicPenetrationBp
+			monster.dodgeBp = math.min(dimBossDodgeMaxBp,
+				(monster.dodgeBp or 0) + dimBossDodgeBonusBp)
+			monster.patternCooldownBp = dimBossPatternCooldownBp
+			monster.boss = true
 		end
 		return encounter
 	end
@@ -859,13 +908,23 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string GetCollapseDestination(integer seed, integer turn, string partyId, table nodeIds)
-		-- Returns collapse destination for the current caller.
+	method string GetCollapseDestination(integer seed, integer turn, string partyId, table nodeIds, string sourceNodeId)
+		-- Returns collapse destination for the current caller, filtering out source node if possible.
 		if nodeIds == nil or #nodeIds <= 0 then
 			return ""
 		end
+		local candidates = {}
+		for _, node in ipairs(nodeIds) do
+			local id = type(node) == "table" and (node.nodeId or "") or tostring(node)
+			if sourceNodeId == nil or sourceNodeId == "" or id ~= sourceNodeId then
+				table.insert(candidates, id)
+			end
+		end
+		if #candidates < 1 then
+			candidates = nodeIds
+		end
 		local state = self:HashDeterministic(seed, "COLLAPSE_MOVE:" .. tostring(turn) .. ":" .. tostring(partyId))
-		local selected = nodeIds[1 + (state % #nodeIds)]
+		local selected = candidates[1 + (state % #candidates)]
 		if type(selected) == "table" then
 			return selected.nodeId or ""
 		end

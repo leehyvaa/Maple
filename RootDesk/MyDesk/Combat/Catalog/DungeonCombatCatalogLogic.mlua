@@ -275,9 +275,9 @@ script DungeonCombatCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SelectDungeonEncounterMonsters(string dungeonId, string encounterKind, integer seed, string role,
 		table primaryPool, table normalPool)
-		-- Selects one species per encounter role and replicates homogeneous normal packs deterministically.
+		-- Selects monsters per encounter role and supports mixed multi-species packs.
 		local selections = {}
-		if role == "BOSS" or role == "HIDDEN_BOSS" then
+		if role == "BOSS" or role == "HIDDEN_BOSS" or role == "DIMENSIONAL_BOSS" then
 			local pickedBoss = self:PickWeightedMonster(primaryPool, seed, role)
 			if pickedBoss == nil then
 				return selections
@@ -285,8 +285,7 @@ script DungeonCombatCatalogLogic extends Logic
 			table.insert(selections, pickedBoss)
 		elseif role == "ELITE" then
 			local pickedElite = self:PickWeightedMonster(primaryPool, seed, "ELITE")
-			local pickedMinion = self:PickWeightedMonster(normalPool, seed + 31, "ELITE_MINION:1")
-			if pickedElite == nil or pickedMinion == nil then
+			if pickedElite == nil then
 				return selections
 			end
 			table.insert(selections, pickedElite)
@@ -294,19 +293,31 @@ script DungeonCombatCatalogLogic extends Logic
 			local countRange = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_MINION_COUNT_MAX") - minimumCount + 1
 			local normalCount = minimumCount + (math.abs(seed) % countRange)
 			for index = 1, normalCount do
-				table.insert(selections,
-					{ monsterId = pickedMinion.monsterId, monsterRole = "NORMAL", weight = pickedMinion.weight })
+				local minionSalt = "ELITE_MINION:" .. tostring(index)
+				local minionSeed = seed + 31 * index + index * 17
+				local pickedMinion = self:PickWeightedMonster(normalPool, minionSeed, minionSalt)
+				if pickedMinion == nil and #normalPool > 0 then
+					pickedMinion = normalPool[1 + ((index - 1) % #normalPool)]
+				end
+				if pickedMinion ~= nil then
+					table.insert(selections,
+						{ monsterId = pickedMinion.monsterId, monsterRole = "NORMAL", weight = pickedMinion.weight })
+				end
 			end
 		else
-			local picked = self:PickWeightedMonster(normalPool, seed, "NORMAL_TYPE")
-			if picked == nil then
-				return selections
-			end
 			local minimumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_MONSTER_COUNT_MIN")
 			local countRange = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_MONSTER_COUNT_MAX") - minimumCount + 1
 			local normalCount = minimumCount + (math.abs(seed) % countRange)
 			for index = 1, normalCount do
-				table.insert(selections, { monsterId = picked.monsterId, monsterRole = "NORMAL", weight = picked.weight })
+				local slotSalt = "NORMAL_SLOT:" .. tostring(index)
+				local slotSeed = seed + index * 41 + (index - 1) * 19
+				local picked = self:PickWeightedMonster(normalPool, slotSeed, slotSalt)
+				if picked == nil and #normalPool > 0 then
+					picked = normalPool[1 + ((index - 1) % #normalPool)]
+				end
+				if picked ~= nil then
+					table.insert(selections, { monsterId = picked.monsterId, monsterRole = "NORMAL", weight = picked.weight })
+				end
 			end
 		end
 		return selections
@@ -315,7 +326,7 @@ script DungeonCombatCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonFallbackEncounter(string encounterKind, integer seed, string reason)
 		-- Normalizes legacy fallback data so emergency paths preserve dungeon encounter composition rules.
-		local fallbackKind = (encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS") and "BOSS" or "NORMAL"
+		local fallbackKind = (encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS") and "BOSS" or "NORMAL"
 		local fallback = _CombatDefinitionRepositoryLogic:BuildCombatEncounter(fallbackKind)
 		log_warning("DE-COMBAT ENCOUNTER_FALLBACK tier=" .. tostring(encounterKind)
 			.. " seed=" .. tostring(seed) .. " reason=" .. tostring(reason))
@@ -424,18 +435,21 @@ script DungeonCombatCatalogLogic extends Logic
 			log_error("DE-DATA COMBAT_THEME_MISSING theme=" .. tostring(themeId))
 			return { kind = encounterKind, monsters = {} }
 		end
-		local role = encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS"
-			or (encounterKind == "BOSS" and "BOSS" or (encounterKind == "ELITE" and "ELITE" or "NORMAL"))
-		local primaryPool = role == "HIDDEN_BOSS"
+		local role = encounterKind == "DIMENSIONAL_BOSS" and "DIMENSIONAL_BOSS"
+			or (encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS"
+			or (encounterKind == "BOSS" and "BOSS" or (encounterKind == "ELITE" and "ELITE" or "NORMAL")))
+		local primaryPool = role == "DIMENSIONAL_BOSS"
+			and _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(dungeonId)
+			or (role == "HIDDEN_BOSS"
 			and _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(dungeonId)
-			or _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, role)
+			or _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, role))
 		local normalPool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "NORMAL")
 		if #primaryPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_PRIMARY_POOL_MIN_ROWS")
 			or #normalPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_POOL_MIN_ROWS") then
 			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "POOL_COVERAGE_INVALID")
 		end
 		local selections = {}
-		if (role == "BOSS" or role == "HIDDEN_BOSS") and explicitMonsterId ~= nil and explicitMonsterId ~= "" then
+		if (role == "BOSS" or role == "HIDDEN_BOSS" or role == "DIMENSIONAL_BOSS") and explicitMonsterId ~= nil and explicitMonsterId ~= "" then
 			selections = { { monsterId = explicitMonsterId, monsterRole = role, weight = 1 } }
 		else
 			selections = self:SelectDungeonEncounterMonsters(dungeonId, encounterKind, seed, role, primaryPool, normalPool)
