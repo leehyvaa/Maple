@@ -212,6 +212,15 @@
 | `MOBILITY_FINAL_MIN` | 1 |
 | `MOBILITY_FINAL_MAX` | 25 |
 
+### 행동 지연 (Action Delay)
+
+| 키 | 값 |
+|----|---:|
+| `MANUAL_MONSTER_ACTION_DELAY_TICKS` | 10틱 (사냥 후 획득/정비 지연) |
+| `MANUAL_RESOURCE_ACTION_DELAY_TICKS` | 10틱 (채집/채광 후 정비 지연) |
+| `MANUAL_RIVAL_COMBAT_ACTION_DELAY_TICKS` | 10틱 (승자 전열 정비/약탈 수습 지연) |
+| `MANUAL_EVENT_ACTION_DELAY_TICKS` | 0틱 (이벤트 노드는 지연 없음) |
+
 ### 운/보상
 
 | 키 | 값 |
@@ -349,10 +358,14 @@
 
 | 키 | 값 | 설명 |
 |----|---:|------|
-| `DUNGEON_NORMAL_MONSTER_COUNT_MIN` | 5 | 일반 몬스터 노드 최소 등장 개체 수 |
-| `DUNGEON_NORMAL_MONSTER_COUNT_MAX` | 5 | 일반 몬스터 노드 최대 등장 개체 수 (다품종 혼합 팩) |
-| `DUNGEON_ELITE_MINION_COUNT_MIN` | 4 | 엘리트 노드 최소 일반 미니언 수 |
-| `DUNGEON_ELITE_MINION_COUNT_MAX` | 4 | 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 4) |
+| `DUNGEON_NORMAL_MONSTER_COUNT_MIN` | 3 | 평상시 일반 몬스터 노드 최소 등장 개체 수 |
+| `DUNGEON_NORMAL_MONSTER_COUNT_MAX` | 4 | 평상시 일반 몬스터 노드 최대 등장 개체 수 (단일 종 팩) |
+| `DUNGEON_ELITE_MINION_COUNT_MIN` | 2 | 평상시 엘리트 노드 최소 일반 미니언 수 |
+| `DUNGEON_ELITE_MINION_COUNT_MAX` | 2 | 평상시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 2) |
+| `DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MIN` | 5 | 붕괴 시 일반 몬스터 노드 최소 등장 개체 수 |
+| `DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MAX` | 5 | 붕괴 시 일반 몬스터 노드 최대 등장 개체 수 (다품종 혼합 팩) |
+| `DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MIN` | 4 | 붕괴 시 엘리트 노드 최소 일반 미니언 수 |
+| `DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MAX` | 4 | 붕괴 시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 4) |
 | `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 보스 HP 배율 (250%) |
 | `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 보스 물리 공격력 배율 (160%) |
 | `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 보스 마법 공격력 배율 (160%) |

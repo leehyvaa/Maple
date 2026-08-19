@@ -777,12 +777,14 @@ script PlayerRunStateSupportLogic extends Logic
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
 		local hiddenMonsterId = encounterKind == "HIDDEN_BOSS" and data.run.manual ~= nil
 			and data.run.manual.environment ~= nil and data.run.manual.environment.hiddenBoss ~= nil
-			and data.run.manual.environment.hiddenBoss.monsterId or ""
+		local collapseActive = data.run.manual ~= nil and data.run.manual.environment ~= nil
+			and data.run.manual.environment.collapseActive == true
 		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			dungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
 			dungeon ~= nil and dungeon.gradeOrder or 0,
 			dungeon ~= nil and dungeon.themeId or "",
-			hiddenMonsterId)
+			hiddenMonsterId,
+			collapseActive)
 		combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTier(
 			combatEncounter, data.run.manual.environment, encounterKind)
 		-- A dungeon boss never heals. Whatever HP the previous challenger left it at is the HP the
