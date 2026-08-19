@@ -111,6 +111,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		-- NPCs auto-fire the deferred node function as soon as the cooldown expires; while it is
 		-- still on cooldown they wait (WAIT) rather than sending a rejected USE_NODE.
 		if self:TryResolveDeferredNodeFunctionIfReady(run, npc) then
+			self:SupportClearNpcStrategyObjective(npc)
 			local fired = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 				npc.partyId, "USE_NODE", "", graphSchemaVersion, runRuleVersion, runRulesVersion)
 			if not fired.ok then
@@ -131,6 +132,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			and npc.deferredNodeId == npc.nodeId then
 			local waitStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, npc, npc.nodeId)
 			if waitStatus.available ~= true then
+				self:SupportClearNpcStrategyObjective(npc)
 				local waitResult = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 					npc.partyId, "WAIT", "", graphSchemaVersion, runRuleVersion, runRulesVersion)
 				if not waitResult.ok then
@@ -149,33 +151,34 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		local argument = ""
 		if isSymmetry then
 			if npc.bossEngaged == true then
+				self:SupportClearNpcStrategyObjective(npc)
 				command = "RESOLVE_BOSS_TICK"
 				argument = ""
 			else
-				local decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, npc)
-				if decision ~= nil and type(decision) == "table" then
-					command = decision.command or "WAIT"
-					argument = decision.argument or ""
-					if command == "USE_NODE" or command == "REST" then
-						command = "USE_NODE"
-						argument = ""
-					elseif command ~= "MOVE_PARTY" and command ~= "WAIT" and command ~= "RESOLVE_BOSS_TICK" then
-						if decision.nodeId ~= nil and decision.nodeId ~= "" and decision.nodeId ~= npc.nodeId then
+				local cachedMove = self:SupportTryReuseNpcStrategyObjective(run, npc)
+				if cachedMove.ok == true then
+					command = "MOVE_PARTY"
+					argument = cachedMove.nextNodeId
+					log("DE-NPC OBJECTIVE_CACHE_HIT party=" .. tostring(npc.partyId)
+						.. " from=" .. tostring(npc.nodeId)
+						.. " next=" .. tostring(argument)
+						.. " target=" .. tostring(cachedMove.targetNodeId))
+				else
+					local decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, npc)
+					if decision ~= nil and type(decision) == "table" then
+						local normalized = self:SupportNormalizeNpcStrategyDecision(run, npc, decision)
+						command = normalized.command
+						argument = normalized.argument
+					else
+						self:SupportClearNpcStrategyObjective(npc)
+						local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
+						if target ~= "" then
 							command = "MOVE_PARTY"
-							argument = decision.nodeId
+							argument = target
 						else
 							command = "WAIT"
 							argument = ""
 						end
-					end
-				else
-					local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
-					if target ~= "" then
-						command = "MOVE_PARTY"
-						argument = target
-					else
-						command = "WAIT"
-						argument = ""
 					end
 				end
 			end
@@ -199,6 +202,23 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			graphSchemaVersion,
 			runRuleVersion,
 			runRulesVersion)
+		if not result.ok and command == "MOVE_PARTY"
+			and (result.code == "EDGE_NOT_ALLOWED" or result.code == "EDGE_CLOSED") then
+			self:SupportClearNpcStrategyObjective(npc)
+			log_warning("DE-NPC MOVE_RECOVER_WAIT party=" .. tostring(npc.partyId)
+				.. " code=" .. tostring(result.code)
+				.. " from=" .. tostring(npc.nodeId)
+				.. " requested=" .. tostring(argument))
+			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+				npc.partyId,
+				"WAIT",
+				"",
+				graphSchemaVersion,
+				runRuleVersion,
+				runRulesVersion)
+			command = "WAIT"
+			argument = ""
+		end
 		if not result.ok then
 			log_error("DE-NPC APPLY_FAILED party=" .. tostring(npc.partyId) .. " code=" .. tostring(result.code)
 				.. " node=" .. tostring(npc.nodeId) .. " cmd=" .. tostring(command))
@@ -206,8 +226,73 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			return { ok = false, code = result.code, run = run, stopReason = run.stopReason }
 		end
 		npc = run.parties[npc.partyId]
+		if command ~= "MOVE_PARTY" or result.stopReason ~= "NONE" then
+			self:SupportClearNpcStrategyObjective(npc)
+		end
 		self:SupportResolveNpcStopReason(run, npc, result)
 		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportClearNpcStrategyObjective(table npc)
+		if npc ~= nil and npc.autoStrategyState ~= nil then
+			npc.autoStrategyState.currentObjectiveNodeId = ""
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportResolveNpcMoveStep(table run, table npc, string requestedNodeId)
+		-- MOVE_PARTY accepts only one legal adjacent edge; translate goal-like ids to their first hop.
+		if requestedNodeId == nil or requestedNodeId == "" or requestedNodeId == npc.nodeId then return "" end
+		if _ExplorationRunQueryLogic:IsAvailableMove(run, npc.nodeId, requestedNodeId) then return requestedNodeId end
+		local path = _AutoExplorationPathfindingLogic:DijkstraFirstStepForRun(run, npc.nodeId, requestedNodeId)
+		local nextNodeId = path ~= nil and (path.nextNodeId or "") or ""
+		if path ~= nil and path.ok == true and nextNodeId ~= ""
+			and _ExplorationRunQueryLogic:IsAvailableMove(run, npc.nodeId, nextNodeId) then
+			return nextNodeId
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportTryReuseNpcStrategyObjective(table run, table npc)
+		-- A stable objective skips the full BT; only the current first hop is recomputed.
+		local state = npc ~= nil and npc.autoStrategyState or nil
+		local targetNodeId = state ~= nil and (state.currentObjectiveNodeId or "") or ""
+		local blocked = targetNodeId == "" or targetNodeId == npc.nodeId or npc.deferredNodeFunction == true
+			or npc.pendingEncounter ~= nil or npc.pendingActivity ~= nil or npc.pendingNodeBattle ~= nil
+			or npc.lastTraceIntel ~= nil
+		if blocked then self:SupportClearNpcStrategyObjective(npc); return { ok = false } end
+		local lastReason = state.lastReason or ""
+		local exhausted = (npc.supply or 0) <= 0
+			or (npc.exhaustionCount or 0) >= _AutoExplorationPolicyCatalogLogic:GetInteger("FORCED_EXHAUSTION_MIN_COUNT")
+		if exhausted and lastReason ~= "EXHAUSTION_SURVIVAL_ONLY"
+			or _AutoExplorationPathfindingLogic:HasHeavyInjury(npc) and lastReason ~= "HEAVY_INJURY_ESCAPE" then
+			self:SupportClearNpcStrategyObjective(npc); return { ok = false }
+		end
+		local nextNodeId = self:SupportResolveNpcMoveStep(run, npc, targetNodeId)
+		if nextNodeId ~= "" then return { ok = true, nextNodeId = nextNodeId, targetNodeId = targetNodeId } end
+		self:SupportClearNpcStrategyObjective(npc)
+		return { ok = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportNormalizeNpcStrategyDecision(table run, table npc, table decision)
+		-- Keep legacy manual-NPC command compatibility, but never pass a multi-hop node as MOVE_PARTY.
+		local command = decision ~= nil and (decision.command or "WAIT") or "WAIT"
+		local argument = decision ~= nil and (decision.argument or "") or ""
+		if command == "USE_NODE" or command == "REST" then
+			self:SupportClearNpcStrategyObjective(npc); return { command = "USE_NODE", argument = "" }
+		end
+		if command == "WAIT" or command == "RESOLVE_BOSS_TICK" then
+			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = "" }
+		end
+		local requestedNodeId = command == "MOVE_PARTY" and argument or (decision ~= nil and (decision.nodeId or "") or "")
+		if requestedNodeId == "" and decision ~= nil then requestedNodeId = decision.targetNodeId or "" end
+		local nextNodeId = self:SupportResolveNpcMoveStep(run, npc, requestedNodeId)
+		if nextNodeId ~= "" then return { command = "MOVE_PARTY", argument = nextNodeId } end
+		self:SupportClearNpcStrategyObjective(npc)
+		return { command = "WAIT", argument = "" }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -327,6 +327,179 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string GetEventPromptStory(table activity)
+		local eventId = tostring(activity.eventId or "")
+		if activity.promptLocaleKey ~= nil and activity.promptLocaleKey ~= "" then
+			local customPrompt = _PresentationCopyCatalogLogic:Text(activity.promptLocaleKey)
+			if customPrompt ~= "" then
+				return customPrompt
+			end
+		end
+		if eventId == "evt_abandoned_cart" then
+			return "누군가 버리고 간 낡은 보급 수레를 발견했습니다. 당분간 대원들의 배를 채울 수 있는 물자가 남아있는 것 같습니다. 어떻게 하시겠습니까?"
+		elseif eventId == "evt_collapsed_mine" then
+			return "단단한 암석으로 입구가 무너져 내린 갱도를 발견했습니다. 무너진 바위 틈새로 풍부한 광맥의 기운이 느껴집니다. 위험을 무릅쓰고 강제로 채굴해 볼까요?"
+		elseif eventId == "evt_sealed_chest" then
+			return "신비로운 마법의 룬으로 봉인된 보물상자를 발견했습니다. 손재주를 발휘해 잠금 해제를 시도해 볼까요?"
+		elseif eventId == "evt_wounded_scout" then
+			return "길가에 쓰러져 신음하는 다른 탐험대의 부상당한 정찰대원을 발견했습니다. 보급품을 나누어 도와줄까요?"
+		elseif eventId == "evt_echo_merchant" then
+			return "던전의 잔향 속에서 방랑하는 신비한 떠돌이 상인을 만났습니다. 특별한 물품 거래를 제안해옵니다."
+		elseif eventId == "evt_forgotten_camp" then
+			return "누군가 서둘러 떠난 듯한 버려진 야영지를 발견했습니다. 쓸만한 물자가 남아있는지 수색해 볼까요?"
+		elseif eventId == "evt_ancient_shrine" then
+			return "희미한 고대 주문이 새겨진 낡은 제단이 있습니다. 비문을 해석하면 신비로운 축복을 받을 수 있을 것 같습니다."
+		elseif eventId == "evt_lucky_fountain" then
+			return "반짝이는 샘물이 솟아나는 신비한 분수대를 발견했습니다. 광석을 공물로 바치면 정령의 행운이 찾아온다고 합니다."
+		elseif eventId == "evt_treasure_key_cache" then
+			return "벽면에 단단히 고정된 녹슨 비밀 보관함을 발견했습니다. 상자를 열 수 있는 열쇠가 들어있는 것 같습니다."
+		elseif eventId == "evt_fairy_ring" then
+			return "버섯들이 둥글게 자라난 신비한 요정의 고리를 발견했습니다. 요정들이 우리의 접근을 경계하고 있습니다."
+		elseif eventId == "evt_predator_tracks" then
+			return "바닥에 거대한 맹수의 발자국과 찢긴 나무껍질이 보입니다. 발자국을 추적해 볼까요?"
+		elseif eventId == "evt_cooling_vent" then
+			return "뜨거운 용암 지대 한가운데에서 시원한 지하수가 뿜어져 나오는 냉각 분출구를 발견했습니다. 잠시 쉬어갈까요?"
+		elseif eventId == "evt_magma_vein" then
+			return "끓어오르는 용암 틈새로 붉게 타오르는 고순도 상급 광맥이 드러나 있습니다. 채굴을 시도해 볼까요?"
+		elseif eventId == "evt_rune_console" then
+			return "유적의 방어 시스템과 연결된 고대 룬 제어반이 작동하고 있습니다. 시스템을 재가동해 볼까요?"
+		elseif eventId == "evt_clockwork_vault" then
+			return "수많은 톱니바퀴가 맞물려 돌아가는 거대한 태엽 금고를 발견했습니다. 톱니를 동기화해 볼까요?"
+		elseif eventId == "evt_frozen_survivor" then
+			return "얼음벽 아래에 눈보라에 갇혀 저체온증으로 쓰러진 조난자를 발견했습니다. 구조를 시도할까요?"
+		elseif eventId == "evt_cracking_ice" then
+			return "바닥의 빙판에 거대한 균열이 생기며 무너져 내리기 시작합니다! 전력 질주로 돌파해 볼까요?"
+		elseif eventId == "evt_air_pocket" then
+			return "해저 동굴 천장에 산소가 가득 찬 거대한 공기주머니를 발견했습니다. 장비를 정비해 볼까요?"
+		elseif eventId == "evt_sunken_altar" then
+			return "심해 깊은 곳에 가라앉은 고대 해신(海神)의 제단이 푸른빛을 내뿜고 있습니다. 공물을 바쳐 볼까요?"
+		elseif eventId == "evt_dungeon_earthquake" then
+			return "쿠구구궁! 던전 전체가 격렬하게 흔들리며 주변 통로가 붕괴되기 시작합니다!"
+		elseif string.find(eventId, "evt_hidden_seal") ~= nil then
+			return "고대 히든 보스를 결속하고 있는 봉인의 균열에서 강력한 마력이 흘러나오고 있습니다."
+		elseif string.find(eventId, "evt_luminous_bloom") ~= nil then
+			return "은은한 빛을 뿜어내는 신비한 꽃이 피어있습니다. 채집 시 수호 보스가 분노합니다. 채집하시겠습니까?"
+		end
+		return "던전 탐험 중 뜻밖의 사건을 마주했습니다. 어떻게 대응하시겠습니까?"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetEventResultStory(table eventResult)
+		if eventResult == nil then
+			return "사건을 해결하고 이동을 준비합니다."
+		end
+		local eventId = tostring(eventResult.eventId or "")
+		local choice = tostring(eventResult.choice or "")
+		local resolution = eventResult.resolution or {}
+		local isPass = (choice == "PASS" or choice == "CHOICE_2") and (resolution.passed == true or resolution.summaryCode == "EVENT_PASSED")
+		local isSuccess = resolution.success == true or resolution.summaryCode == "EVENT_SUCCESS" or resolution.passed == true
+		local isMajorFail = resolution.majorFail == true
+
+		if isPass then
+			if eventId == "evt_collapsed_mine" then
+				return "위험한 갱도를 뒤로하고 안전한 길로 우회하기로 했습니다."
+			elseif eventId == "evt_sealed_chest" then
+				return "함정의 위험을 무릅쓰지 않고 상자를 지나쳐 가기로 했습니다."
+			elseif eventId == "evt_wounded_scout" then
+				return "지금은 우리의 안전이 우선입니다. 조용히 지나쳤습니다."
+			elseif eventId == "evt_echo_merchant" then
+				return "상인의 제안을 정중히 거절하고 갈 길을 계속 갔습니다."
+			elseif string.find(eventId, "evt_luminous_bloom") ~= nil then
+				return "보스를 자극하지 않기 위해 꽃을 건드리지 않고 조용히 지나갔습니다."
+			end
+			return "지금은 갈 길이 바쁘니 무리하지 않고 조용히 지나쳐 가기로 했습니다."
+		end
+
+		if isSuccess then
+			if eventId == "evt_abandoned_cart" then
+				if string.find(choice, "search") ~= nil or tostring(resolution.choiceId) == "evt_abandoned_cart__search" then
+					return "수레 안쪽 깊숙한 비밀 수납공간까지 샅샅이 수색하여 귀중한 광석과 전리품을 찾아냈습니다!"
+				else
+					return "수레에 남아있던 보급품과 원정 토큰을 안전하게 확보했습니다. 당분간 든든하겠군요!"
+				end
+			elseif eventId == "evt_collapsed_mine" then
+				return "대원들이 힘을 합쳐 낙석을 부수고 숨겨진 광맥을 개척했습니다!\n(채굴 효율이 상승했습니다)"
+			elseif eventId == "evt_sealed_chest" then
+				return "상자의 봉인 룬을 완벽하게 해제하는 데 성공했습니다!\n상자 안에서 값진 전리품을 획득했습니다."
+			elseif eventId == "evt_wounded_scout" then
+				return "부상당한 정찰대원에게 비상식량을 나누어 주었습니다.\n대원이 감사를 표하며 인근 지형 지도를 건네주었습니다!"
+			elseif eventId == "evt_echo_merchant" then
+				if string.find(choice, "medical") ~= nil or tostring(resolution.choiceId) == "evt_echo_merchant__medical_supply" then
+					return "원정 토큰으로 의약품을 구매하여 대원들을 치료하고 보급품을 보충했습니다."
+				else
+					return "하급 광석을 넘겨주고 순도 높은 상급 광석을 성공적으로 교환했습니다."
+				end
+			elseif eventId == "evt_forgotten_camp" then
+				return "야영지 구석에 숨겨진 보급품 꾸러미와 스킬석을 온전하게 발견했습니다!"
+			elseif eventId == "evt_ancient_shrine" then
+				return "고대의 비문을 성공적으로 해독하여 제단의 신비로운 축복을 받았습니다!"
+			elseif eventId == "evt_lucky_fountain" then
+				return "샘물 속에 광석을 바치자 영롱한 빛과 함께 샘의 정령이 값진 보상을 선물해주었습니다!"
+			elseif eventId == "evt_treasure_key_cache" then
+				return "정밀하게 걸쇠를 풀어내어 비밀 보관함 속 [보물 열쇠]를 손에 넣었습니다!"
+			elseif eventId == "evt_fairy_ring" then
+				return "요정들에게 해를 끼치지 않고 고리를 정돈해주자, 요정들이 우리의 흔적을 지워주고 선물을 건네주었습니다!"
+			elseif eventId == "evt_predator_tracks" then
+				return "맹수의 발자국을 추적하여 엘리트 몬스터의 서식지 위치를 정확히 파악했습니다!"
+			elseif eventId == "evt_cooling_vent" then
+				return "시원한 수증기 속에서 휴식을 취하며 체력을 회복하고 화산 열기 면역을 얻었습니다."
+			elseif eventId == "evt_magma_vein" then
+				return "솟구치는 화염을 이겨내고 다량의 상급 광석과 희귀 자원을 채굴했습니다!"
+			elseif eventId == "evt_rune_console" then
+				return "룬 제어반을 성공적으로 재가동하여 던전 전체의 지도와 함정 위치를 스캔했습니다!"
+			elseif eventId == "evt_clockwork_vault" then
+				return "톱니바퀴의 회전 주기를 완벽하게 맞춰 금고를 열고 최고급 장비를 획득했습니다!"
+			elseif eventId == "evt_frozen_survivor" then
+				return "얼어붙은 조난자에게 온기를 나누어 무사히 구조했습니다!\n조난자가 감사를 표하며 보급품을 건네주었습니다."
+			elseif eventId == "evt_cracking_ice" then
+				return "빙판이 깨지기 전에 전속력으로 내달려 단숨에 먼 거리를 돌파했습니다!"
+			elseif eventId == "evt_air_pocket" then
+				return "신선한 공기를 마시며 잠수 장비를 정비하고 체력을 회복했습니다."
+			elseif eventId == "evt_sunken_altar" then
+				return "제단에 공물을 올리자 해신의 은총이 깃든 최고급 스킬석과 희귀 보물을 하사받았습니다!"
+			elseif eventId == "evt_dungeon_earthquake" then
+				return "몸을 낮추고 낙석을 피해 무사히 지진을 견뎌냈습니다."
+			elseif string.find(eventId, "evt_luminous_bloom") ~= nil then
+				return "빛나는 꽃을 성공적으로 채집했습니다!\n던전 깊은 곳에서 보스의 분노에 찬 포효가 울려 퍼집니다!"
+			elseif string.find(eventId, "evt_hidden_seal") ~= nil then
+				return "히든 보스 봉인의 징조를 면밀히 살폈습니다.\n봉인의 균열이 더욱 벌어지고 있습니다."
+			end
+			return "성공적으로 사건을 해결하고 전리품을 확보했습니다!"
+		else
+			if eventId == "evt_abandoned_cart" then
+				return "수레를 뒤지던 중 근처에 숨어있던 몬스터의 기습을 받았습니다!"
+			elseif eventId == "evt_collapsed_mine" then
+				return isMajorFail and "무리하게 바위를 부수려다 대규모 낙석이 무너져 내려 대원이 큰 부상을 입었습니다!"
+					or "바위를 부수려다 추가 낙석이 쏟아져 대원들이 피해를 입었습니다!"
+			elseif eventId == "evt_sealed_chest" then
+				return "봉인 해제에 실패하여 방어 마법이 폭발했습니다!\n대원들이 피해를 입었습니다."
+			elseif eventId == "evt_forgotten_camp" then
+				return "야영지의 물자가 대부분 손상되어 소량의 보급품만 건질 수 있었습니다."
+			elseif eventId == "evt_ancient_shrine" then
+				return "주문의 역풍을 맞아 마나의 흐름이 일시적으로 차단되었습니다.\n(다음 전투 마나 봉인)"
+			elseif eventId == "evt_treasure_key_cache" then
+				return "보관함의 가시 함정에 걸려 손을 다치고 보급품을 떨어뜨렸습니다!"
+			elseif eventId == "evt_predator_tracks" then
+				return "발자국을 쫓다가 역으로 포식자의 기습 공격을 받았습니다!"
+			elseif eventId == "evt_magma_vein" then
+				return isMajorFail and "용암 광맥이 폭발하며 거대한 화염에 휩싸여 대원이 큰 부상을 입었습니다!"
+					or "뿜어져 나온 열기에 대원들이 화상을 입었습니다!"
+			elseif eventId == "evt_rune_console" then
+				return "보안 시스템이 오작동하여 스파크가 튀며 토큰 데이터가 손상되었습니다!"
+			elseif eventId == "evt_clockwork_vault" then
+				return "태엽 스프링이 오작동하여 튕겨져 나와 대원들을 타격했습니다!"
+			elseif eventId == "evt_frozen_survivor" then
+				return "조난자를 치료하는 데 예상보다 많은 보급품을 소모했습니다."
+			elseif eventId == "evt_cracking_ice" then
+				return "빙판이 깨지며 차가운 얼음물에 빠져 큰 피해와 보급품 손실을 입었습니다!"
+			elseif eventId == "evt_sunken_altar" then
+				return "해신의 진노를 사 수압이 급상승하며 대원들이 약화되었습니다."
+			end
+			return "사건 해결에 실패하여 파티가 피해를 입었습니다."
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildEventView(table activity)
 		-- Builds event view from validated input without changing authority.
 		local title = activity.localeKey ~= nil and activity.localeKey ~= ""
@@ -347,22 +520,24 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if activity.isForcedSingleAction == true then
 			hasMultipleChoices = false
 		end
-		local body = ""
-		if isBinaryPrompt then
-			body = promptText ~= "" and promptText or _PresentationCopyCatalogLogic:Text("event.empowered_boss.prompt")
-		else
-			body = (notification ~= "" and (notification .. "\n\n") or "")
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.144")
-					.. _PresentationCopyCatalogLogic:Text("ui.manual.145")
-					.. choiceLabel
-					.. _PresentationCopyCatalogLogic:Text("ui.manual.146")
-					.. tostring(activity.stat
-					or "-")
-					.. " / "
-					.. tostring(activity.difficulty
-					or "NORMAL")
-				.. (activity.triggerActivated == true and _PresentationCopyCatalogLogic:Text("ui.manual.147") or "")
+
+		local promptStory = self:GetEventPromptStory(activity)
+		local statHint = ""
+		if activity.stat ~= nil and activity.stat ~= "" and activity.difficulty ~= "NONE" then
+			local statName = _PresentationCopyCatalogLogic:Text("stat." .. tostring(activity.stat))
+			if statName == "" or statName == nil then
+				statName = tostring(activity.stat)
+			end
+			statHint = "\n\n[" .. _PresentationCopyCatalogLogic:Text("ui.manual.146") .. ": " .. statName .. " / " .. tostring(activity.difficulty) .. "]"
 		end
+		if activity.triggerActivated == true then
+			statHint = statHint .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.manual.147")
+		end
+		if notification ~= "" then
+			promptStory = notification .. "\n\n" .. promptStory
+		end
+		local body = promptStory .. statHint
+
 		return {
 			title = title,
 			body = body,
@@ -371,6 +546,27 @@ script ManualExplorationActivityPresenterLogic extends Logic
 			promptText = promptText,
 			choiceLabel = choiceLabel,
 			choice2Label = choice2Label }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildEventResultView(table eventResult)
+		local title = _PresentationCopyCatalogLogic:Text("ui.manual.143")
+		if eventResult ~= nil and eventResult.localeKey ~= nil and eventResult.localeKey ~= "" then
+			title = _PresentationCopyCatalogLogic:Text(eventResult.localeKey)
+		elseif eventResult ~= nil and eventResult.displayName ~= nil and eventResult.displayName ~= "" then
+			title = tostring(eventResult.displayName)
+		end
+		local body = self:GetEventResultStory(eventResult)
+		local confirmLabel = _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")
+		if confirmLabel == "" or confirmLabel == nil then
+			confirmLabel = "확인"
+		end
+		return {
+			title = title,
+			body = body,
+			isResultView = true,
+			choiceLabel = confirmLabel,
+			hasMultipleChoices = false }
 	end
 
 	@ExecSpace("ClientOnly")

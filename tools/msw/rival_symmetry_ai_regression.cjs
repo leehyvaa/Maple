@@ -14,6 +14,7 @@ const manualState = read("RootDesk/MyDesk/Exploration/State/PlayerRunStateSuppor
 const autoEncounter = read("RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationEncounterLogic.mlua");
 const manualEncounter = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationEncounterDomainLogic.mlua");
 const manualSim = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationSimulationDomainLogic.mlua");
+const autoDecision = read("RootDesk/MyDesk/Exploration/Auto/Policy/AutoExplorationDecisionLogic.mlua");
 const manualNode = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationNodeDomainLogic.mlua");
 const gdd06 = read("Docs/GDD_Appendices/06_Auto_Exploration_AI.md");
 const gdd10 = read("Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md");
@@ -50,6 +51,12 @@ marker(autoEncounter, "resolutionMode = \"NPC_PROXY\"", "AUTO_NPC_PROXY_RESOLUTI
 // 5. Goal AI for manual simulation
 marker(manualSim, "TickStrategyPlan(run, npc)", "MANUAL_NPC_GOAL_AI_DISPATCH");
 marker(manualSim, "ChooseNpcNextNode(run, npc)", "MANUAL_NPC_LEGACY_FALLBACK");
+marker(manualSim, "SupportResolveNpcMoveStep", "MANUAL_NPC_MOVE_FIRST_STEP_GUARD");
+marker(manualSim, "DijkstraFirstStepForRun(run, npc.nodeId, requestedNodeId)", "MANUAL_NPC_MULTI_HOP_TRANSLATION");
+marker(manualSim, "MOVE_RECOVER_WAIT", "MANUAL_NPC_EDGE_FAILURE_RECOVERY");
+marker(manualSim, "SupportTryReuseNpcStrategyObjective", "MANUAL_NPC_OBJECTIVE_CACHE");
+marker(autoDecision, "currentObjectiveNodeId = choice.targetNodeId", "AUTO_BT_OBJECTIVE_PERSISTENCE");
+assertThat(!manualSim.includes("argument = decision.nodeId"), "MANUAL_NPC_UNSAFE_GOAL_AS_MOVE_REMOVED");
 marker(manualNode, "isRegularMonsterBattle", "MANUAL_NPC_REGULAR_MONSTER_BATTLE_GUARD");
 marker(manualNode, "ApplyRegularCombatDefeat(\n\t\t\t\t\trun, party, battleKey, \"MONSTER\", \"MONSTER_DEFEAT\"", "MANUAL_NPC_MONSTER_DEFEAT_SYMMETRY");
 

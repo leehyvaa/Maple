@@ -981,6 +981,14 @@ script AutoExplorationDecisionLogic extends Logic
 		choice.status = choice.status or "RUNNING"
 		party.autoStrategyState.lastCommand = command
 		party.autoStrategyState.lastReason = choice.reason or ""
+		if command == "MOVE_PARTY" and choice.targetNodeId ~= nil and choice.targetNodeId ~= ""
+			and choice.targetNodeId ~= party.nodeId then
+			-- Persist only the fog-legal strategic goal. Manual rival simulation can reuse it and
+			-- recompute one legal first hop instead of rerunning the full BT for every queued move.
+			party.autoStrategyState.currentObjectiveNodeId = choice.targetNodeId
+		else
+			party.autoStrategyState.currentObjectiveNodeId = ""
+		end
 		log("DE-AUTO BT_TICK party=" .. tostring(party.partyId)
 			.. " strategy=" .. tostring(plan.strategyId)
 			.. " status=" .. tostring(choice.status)

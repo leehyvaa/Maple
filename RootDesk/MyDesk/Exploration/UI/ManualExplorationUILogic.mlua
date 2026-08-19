@@ -52,6 +52,8 @@ script ManualExplorationUILogic extends Logic
 	property GridViewComponent InventoryGridView = "8106a0e9-2645-4f2d-8e8c-ca1e0f63f754"
 	property Entity InventoryItemTemplate = "e9766e1f-8319-462f-9407-0a316889c92f"
 	property TextGUIRendererComponent InventoryDetailText = "6001f3bd-72dc-4dcd-a083-f31c4a40816e"
+	property boolean IsShowingEventResult = false
+	property table PendingEventRewardSummary = nil
 	property TextGUIRendererComponent StatusText = "9953dec6-2d5e-40ff-bda1-be1eb1ae7456"
 	property Entity HeaderStatusRoot = "3e78d571-f291-4773-88a5-ef61bcdcce6c"
 	property TextGUIRendererComponent HeaderSupplyText = "1a7518fa-79d0-4b87-ad61-9057ebef310a"
@@ -795,6 +797,8 @@ script ManualExplorationUILogic extends Logic
 	method void StartEventPresentation(table activity)
 		-- Opens the event view and restarts its catalog-backed visual effect.
 		self:ClearPresentationTimers()
+		self.IsShowingEventResult = false
+		self.PendingEventRewardSummary = nil
 		self.ActiveActivity = activity
 		local mapWindow = self:GetMapWindow()
 		if isvalid(mapWindow) then
@@ -830,10 +834,49 @@ script ManualExplorationUILogic extends Logic
 		end
 		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " multi=" .. tostring(dto.hasMultipleChoices))
 	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowEventResultPresentation(table eventResult, table pendingRewardSummary)
+		-- Opens the event result view and presents the tailored story outcome.
+		self:ClearPresentationTimers()
+		self.IsShowingEventResult = true
+		self.PendingEventRewardSummary = pendingRewardSummary
+		self.ActiveActivity = nil
+		local mapWindow = self:GetMapWindow()
+		if isvalid(mapWindow) then
+			mapWindow.Enable = true
+		end
+		self.ActivityRoot.Enable = false
+		self.EventRoot.Enable = true
+		local dto = _ManualExplorationActivityPresenterLogic:BuildEventResultView(eventResult)
+		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, self.EventTitle, self.EventLog)
+		self.EventContinueButton.Entity.Enable = true
+		self.EventContinueButton.Enable = true
+		self.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
+		self.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
+		self.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")
+		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
+			self.EventPassButton.Entity.Enable = false
+		end
+		log("DE-EVENT RESULT_PRESENTATION eventId=" .. tostring(eventResult ~= nil and eventResult.eventId or ""))
+	end
+
 	@ExecSpace("ClientOnly")
 	method void CompleteEventPresentation()
-		-- Updates client presentation state for complete event presentation (Choice 1).
+		-- Handles event confirm (Choice 1 or Result dismissal).
 		if self.EventRoot.Enable == false then
+			return
+		end
+		if self.IsShowingEventResult == true then
+			self.IsShowingEventResult = false
+			self.EventRoot.Enable = false
+			if self.PendingEventRewardSummary ~= nil then
+				local pending = self.PendingEventRewardSummary
+				self.PendingEventRewardSummary = nil
+				self:ShowRewardSummary(pending)
+			else
+				self:Render()
+			end
 			return
 		end
 		self.EventContinueButton.Entity.Enable = false
@@ -842,10 +885,23 @@ script ManualExplorationUILogic extends Logic
 		end
 		self:SendCommand("EVENT_CHOICE", "CHOICE_1")
 	end
+
 	@ExecSpace("ClientOnly")
 	method void PassEventPresentation()
-		-- Updates client presentation state for pass/secondary choice event presentation (Choice 2).
+		-- Handles event pass (Choice 2 or Result dismissal).
 		if self.EventRoot.Enable == false then
+			return
+		end
+		if self.IsShowingEventResult == true then
+			self.IsShowingEventResult = false
+			self.EventRoot.Enable = false
+			if self.PendingEventRewardSummary ~= nil then
+				local pending = self.PendingEventRewardSummary
+				self.PendingEventRewardSummary = nil
+				self:ShowRewardSummary(pending)
+			else
+				self:Render()
+			end
 			return
 		end
 		self.EventContinueButton.Entity.Enable = false

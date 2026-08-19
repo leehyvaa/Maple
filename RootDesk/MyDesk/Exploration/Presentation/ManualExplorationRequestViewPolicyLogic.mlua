@@ -329,7 +329,15 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			plan.hideMiniGame = true
 			plan.showMap = true
 		elseif pendingCommand == "EVENT_CHOICE" then
-			plan.hideEvent = true
+			local eventResult = result.lastEventResult or (playerParty ~= nil and playerParty.lastEventResult or nil)
+			if eventResult ~= nil then
+				plan.action = "SHOW_EVENT_RESULT"
+				plan.eventResult = eventResult
+				plan.hideEvent = false
+				plan.showMap = false
+			else
+				plan.hideEvent = true
+			end
 		elseif pendingCommand == "ENCOUNTER_CHOICE" then
 			plan.hideActivity = true
 			plan.showMap = true
@@ -338,7 +346,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		-- Prefer authoritative finished state. stopReason=SETTLEMENT alone can leak from rejected
 		-- finalize / stale payloads and must not open settlement UI by itself.
 		local settlementReady = result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED"
-		if settlementReady and plan.action ~= "REWARD_SUMMARY" then
+		if settlementReady and plan.action ~= "REWARD_SUMMARY" and plan.action ~= "SHOW_EVENT_RESULT" then
 			plan.action = "SETTLEMENT"
 			-- A session-closure (turn-limit TIMEOUT) ends the dungeon without a player action and
 			-- must notify the user with a popup before the settlement screen takes over. Trust the
@@ -356,6 +364,11 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	method void AttachImmediateRewardSummary(table plan, table result)
 		-- Shared plan attachment: any finalized rewardSummary opens the item-list popup.
 		if plan == nil or result == nil or result.rewardSummary == nil then
+			return
+		end
+		if plan.action == "SHOW_EVENT_RESULT" then
+			plan.rewardSummary = result.rewardSummary
+			plan.ownedClientActionId = result.presentationOwnedClientActionId or ""
 			return
 		end
 		plan.action = "REWARD_SUMMARY"
