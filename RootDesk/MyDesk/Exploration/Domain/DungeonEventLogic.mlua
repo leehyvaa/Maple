@@ -217,10 +217,20 @@ script DungeonEventLogic extends Logic
 			activity.hiddenBossActive = triggerResult.activated == true
 			activity.hiddenBossNodeId = triggerResult.nodeId or ""
 			if activity.triggerActivated then
-				for _, partyId in ipairs(run.partyOrder or {}) do
-					local target = run.parties[partyId]
+				local theme = string.lower(tostring(event.theme or (run.environment ~= nil and run.environment.theme) or run.theme or ""))
+				local distantKey = "event.hidden_seal.distant_omen." .. theme
+				local distantText = _PresentationCopyCatalogLogic:Text(distantKey)
+				if distantText == nil or distantText == "" then
+					distantKey = "event.hidden_seal.distant_omen.default"
+				end
+				for _, targetPartyId in ipairs(run.partyOrder or {}) do
+					local target = run.parties[targetPartyId]
 					if target ~= nil then
-						target.pendingWorldNotificationLocaleKey = activity.notificationLocaleKey
+						if targetPartyId == partyId then
+							target.pendingWorldNotificationLocaleKey = activity.notificationLocaleKey
+						else
+							target.pendingWorldNotificationLocaleKey = distantKey
+						end
 						target.pendingWorldNotificationTurn = run.turn or 0
 					end
 				end

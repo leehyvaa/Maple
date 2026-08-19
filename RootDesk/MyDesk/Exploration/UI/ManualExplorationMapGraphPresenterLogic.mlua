@@ -705,9 +705,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		view.ScreenRoot.Enable = true
 		view:Render()
+		view:PresentPendingActivityIfNeeded()
+		local party = view:GetPlayerParty()
+		local pendingKind = party ~= nil and party.pendingActivity ~= nil
+			and (party.pendingActivity.kind or "") or ""
 		log("DE-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(view.Run.runId)
 			.. " turn=" .. tostring(view.Manual ~= nil and view.Manual.turn or 0)
-			.. " mapWindow=" .. tostring(isvalid(mapWindow) and mapWindow.Enable))
+			.. " mapWindow=" .. tostring(isvalid(mapWindow) and mapWindow.Enable)
+			.. " pendingActivity=" .. tostring(pendingKind))
 	end
 
 end

@@ -721,15 +721,16 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void PresentPendingActivityIfNeeded()
-		-- Updates client presentation state for present pending activity if needed.
+		-- Rehydrates server-owned activity presentation after navigation/replay transitions.
 		local party = self:GetPlayerParty()
 		if party == nil or party.pendingActivity == nil then
 			return
 		end
-		if party.pendingActivity.kind == "FARMING" then
-			self:StartGatheringPresentation(party.pendingActivity)
-		elseif party.pendingActivity.kind == "EVENT" then
-			self:StartEventPresentation(party.pendingActivity)
+		local activity = party.pendingActivity
+		if activity.kind == "FARMING" or activity.kind == "TREASURE_CHEST" then
+			self:StartGatheringPresentation(activity)
+		elseif activity.kind == "EVENT" then
+			self:StartEventPresentation(activity)
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -873,7 +874,12 @@ script ManualExplorationUILogic extends Logic
 			if self.PendingEventRewardSummary ~= nil then
 				local pending = self.PendingEventRewardSummary
 				self.PendingEventRewardSummary = nil
-				self:ShowRewardSummary(pending)
+				if not _ManualRewardSummaryHandoffLogic:DispatchImmediate(
+					pending, pending.sourceActionId or "") then
+					log_warning("DE-REWARD EVENT_RESULT_DISPATCH_FAILED action="
+						.. tostring(pending.sourceActionId or ""))
+					self:Render()
+				end
 			else
 				self:Render()
 			end
@@ -898,7 +904,12 @@ script ManualExplorationUILogic extends Logic
 			if self.PendingEventRewardSummary ~= nil then
 				local pending = self.PendingEventRewardSummary
 				self.PendingEventRewardSummary = nil
-				self:ShowRewardSummary(pending)
+				if not _ManualRewardSummaryHandoffLogic:DispatchImmediate(
+					pending, pending.sourceActionId or "") then
+					log_warning("DE-REWARD EVENT_RESULT_DISPATCH_FAILED action="
+						.. tostring(pending.sourceActionId or ""))
+					self:Render()
+				end
 			else
 				self:Render()
 			end

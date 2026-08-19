@@ -167,6 +167,8 @@
 
 - `EventPoolData.csv`는 테마 공용 풀이 아니라 `dungeonId`별 풀입니다. 각 던전은 공용/테마 이벤트와 자기 던전의 A/B 봉인 이벤트만 참조합니다.
 - `EventData.hiddenBossTriggerId`는 `A`, `B`, 빈 값만 허용합니다. A/B 행은 `notificationLocaleKey`가 필수이며, 알림 원문은 `LocaleAdventureData.csv`에서 던전별로 편집합니다.
+  - **발동 당사자 소대**: 이벤트에 명시된 상세 상호작용 스토리 문구(예: *"모닥불감으로 고른 속 빈 고목을 베는 순간, 뿌리 아래에서 거대한 무언가가 몸을 뒤척이며 땅을 울립니다."*)가 알림으로 출력됩니다.
+  - **던전 내 타 소대**: 관측자 시점의 테마별 원거리 징조/울음소리 문구(`event.hidden_seal.distant_omen.{theme}`, 예: *"숲 깊은 곳에서 거대한 짐승이 깨어나는 듯한 울음소리가 메아리칩니다."*)가 알림으로 출력됩니다.
 - A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`에서 보스 및 기동력을 결정론적으로 추첨하여 Run에 동결하고, 스폰 노드에 오버레이 배치 후 탐험대 추격/노드 순찰 이동을 개시합니다.
 
 ### 2.4 이벤트 효과 연산 계약 (canonical operations)
