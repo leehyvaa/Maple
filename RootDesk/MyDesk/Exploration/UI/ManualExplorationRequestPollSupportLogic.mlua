@@ -273,6 +273,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end)
 		view.Handlers.eventContinue = view.EventContinueButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.CompleteEventPresentation)
+		if isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then
+			view.Handlers.eventPass = view.EventPassButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.PassEventPresentation)
+		end
 		view.Handlers.encounterAttack = view.EncounterAttackButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes ChooseSquadEncounter with the value captured for this button.
@@ -607,11 +611,24 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.PendingRequestId = ""
 		view.RequestDeadline = 0
 		view.StartAttemptCount = 0
-		if view.Handlers == nil then
+		if view.Handlers ~= nil then
+			self:SupportDisconnectEventHandlers(view)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDisconnectEventHandlers(table view)
+		-- Disconnects persistent exploration handlers to prevent duplicate invocation across sessions.
+		if type(view.Handlers) ~= "table" then
 			return
 		end
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
-		self:SupportClearNodeHandlers(sessionKey)
+		for _, entity in ipairs(view.Handlers.nodes or {}) do
+			if isvalid(entity) then
+				entity:DisconnectEvent(ButtonClickEvent, view.OnNodeClicked)
+			end
+		end
+		view.Handlers.nodes = {}
 		view.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.escape)
 		view.Action1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action1)
 		view.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action2)
@@ -620,6 +637,9 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_ManualExplorationProjectionPolicyLogic:SupportClearInventoryGrid(view)
 		view.MiniGameActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.miniAction)
 		view.EventContinueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.eventContinue)
+		if view.Handlers.eventPass ~= nil and isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then
+			view.EventPassButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.eventPass)
+		end
 		view.EncounterAttackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterAttack)
 		view.EncounterCooperateButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterCooperate)
 		view.EncounterRetreatButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterRetreat)

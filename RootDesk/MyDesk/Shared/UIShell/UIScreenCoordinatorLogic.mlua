@@ -25,43 +25,19 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterHubScreenHandlers(table handlers)
-		handlers.OPEN_PRODUCT_HOME = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
-			_HeadquartersUILogic:Open("HOME")
-		end
-		handlers.OPEN_CHAMPIONS = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
-			_HeadquartersUILogic:Open("CHAMPIONS")
-		end
-		handlers.OPEN_MANAGEMENT = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
-			_ExpeditionMaintenanceUILogic:Open()
-		end
+		handlers.OPEN_PRODUCT_HOME = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("HOME") end
+		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
+		handlers.OPEN_MANAGEMENT = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic:Open() end
 		handlers.OPEN_MANAGEMENT_FOR_DISPATCH = function(payloadJson)
 			local payload = _HttpService:JSONDecode(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
 			_ExpeditionMaintenanceUILogic:OpenForDispatch(payload.characterId)
 		end
-		handlers.OPEN_CHARACTER_META = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("CHARACTER_META")
-			_CharacterDetailUILogic:Open()
-		end
-		handlers.OPEN_CONVENIENCE = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("CONVENIENCE")
-			_SeasonPassUILogic:Open()
-		end
-		handlers.OPEN_SHOP = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("SHOP")
-			_ShopUILogic:Open()
-		end
-		handlers.OPEN_DUNGEON_EXPEDITION = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
-			_ExpeditionDispatchUILogic:OpenWithPurpose(payloadJson or "")
-		end
-		handlers.RETURN_DUNGEON_EXPEDITION = function(payloadJson)
-			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
-			_ExpeditionDispatchUILogic:ResumeAfterEquipment()
-		end
+		handlers.OPEN_CHARACTER_META = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CHARACTER_META"); _CharacterDetailUILogic:Open() end
+		handlers.OPEN_CONVENIENCE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CONVENIENCE"); _SeasonPassUILogic:Open() end
+		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
+		handlers.OPEN_DUNGEON_EXPEDITION = function(payloadJson) _UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION"); _ExpeditionDispatchUILogic:OpenWithPurpose(payloadJson or "") end
+		handlers.RETURN_DUNGEON_EXPEDITION = function(payloadJson) _UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION"); _ExpeditionDispatchUILogic:ResumeAfterEquipment() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -208,12 +184,14 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ResetConflictingUiSession()
-		_UIScreenSessionResetLogic:ResetCurrent()
+	method void ResetConflictingUiSession(string nextAction)
+		-- Resets active conflicting screen sessions and filters queued notices upon route change.
+		_UIScreenSessionResetLogic:ResetCurrent(nextAction)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean PreservesExplorationSession(string action)
+		-- Identifies sub-navigation actions that preserve the active exploration session.
 		return action == "START_MANUAL_REPLAY"
 			or action == "OPEN_REWARD_SUMMARY"
 			or action == "RESUME_MANUAL"
@@ -225,6 +203,7 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Route(string action, string payloadJson)
+		-- Dispatches presentation navigation action, resetting conflicting sessions when unpreserved.
 		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
 		if routeFn == nil then
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
@@ -236,7 +215,7 @@ script UIScreenCoordinatorLogic extends Logic
 				log("DE-UI ROUTE_SESSION_PRESERVED action=" .. tostring(action))
 			end
 		else
-			self:ResetConflictingUiSession()
+			self:ResetConflictingUiSession(action)
 		end
 		routeFn(payloadJson)
 	end

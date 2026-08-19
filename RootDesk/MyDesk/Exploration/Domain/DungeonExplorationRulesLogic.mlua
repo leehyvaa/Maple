@@ -596,6 +596,58 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyEmpoweredBossTier(table encounterIn)
+		local encounter = encounterIn
+		encounter.bossTier = "EMPOWERED"
+		local empoweredBossHpBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_HP_BP")
+		local empoweredBossAttackBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_ATTACK_BP")
+		local empoweredBossMagicBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_MAGIC_BP")
+		local empoweredBossDefenseFlat = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_DEFENSE_FLAT")
+		local empoweredBossResistFlat = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_RESIST_FLAT")
+		local empoweredBossPhysicalReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"EMPOWERED_BOSS_PHYSICAL_REDUCTION_BONUS_BP")
+		local empoweredBossMagicReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"EMPOWERED_BOSS_MAGIC_REDUCTION_BONUS_BP")
+		local empoweredBossDodgeMaxBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_DODGE_MAX_BP")
+		local empoweredBossDodgeBonusBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_DODGE_BONUS_BP")
+		local empoweredBossPatternCooldownBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_PATTERN_COOLDOWN_BP")
+		local basisPoints = self:BasisPoints()
+		for _, monster in ipairs(encounter.monsters or {}) do
+			if monster.boss == true or monster.isBoss == true or monster.monsterKind == "BOSS" then
+				monster.maxHp = math.max(1, math.floor((monster.maxHp or 1)
+					* empoweredBossHpBp / basisPoints))
+				monster.hp = monster.maxHp
+				monster.attack = math.max(1, math.floor((monster.attack or 1)
+					* empoweredBossAttackBp / basisPoints))
+				monster.magic = math.max(1, math.floor((monster.magic or monster.attack or 1)
+					* empoweredBossMagicBp / basisPoints))
+				monster.defense = (monster.defense or 0) + empoweredBossDefenseFlat
+				monster.resist = (monster.resist or 0) + empoweredBossResistFlat
+				monster.physicalReductionBonusBp = empoweredBossPhysicalReductionBonusBp
+				monster.magicReductionBonusBp = empoweredBossMagicReductionBonusBp
+				monster.dodgeBp = math.min(empoweredBossDodgeMaxBp,
+					(monster.dodgeBp or 0) + empoweredBossDodgeBonusBp)
+				monster.patternCooldownBp = empoweredBossPatternCooldownBp
+				monster.boss = true
+			end
+		end
+		return encounter
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRunBossTier(table encounterIn, table environment, string encounterKind)
+		local encounter = encounterIn
+		if encounter == nil then return nil end
+		if encounterKind == "HIDDEN_BOSS" then
+			return self:ApplyHiddenBossTier(encounter)
+		end
+		if encounterKind == "BOSS" and environment ~= nil and environment.bossTier == "EMPOWERED" then
+			return self:ApplyEmpoweredBossTier(encounter)
+		end
+		return encounter
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetCollapseCooperationChanceBp(integer baseChanceBp, boolean collapseActive)
 		-- Returns collapse cooperation chance bp for the current caller.
 		local base = self:ClampInteger(baseChanceBp, 0, self:BasisPoints())

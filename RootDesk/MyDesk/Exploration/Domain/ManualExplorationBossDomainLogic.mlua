@@ -28,9 +28,59 @@ script ManualExplorationBossDomainLogic extends Logic
 		local isDefeated = environment.bossDefeated == true
 			or (environment.bossHp ~= nil and environment.bossHp <= 0)
 		local currentHp = isDefeated and 0 or math.max(0, math.min(bossMax, environment.bossHp or bossMax))
-		return { ok = true, code = "OK", tier = "MAIN",
+		local bossTier = environment.bossTier or "STANDARD"
+		return { ok = true, code = "OK", tier = bossTier,
 			hp = currentHp, maxHp = bossMax,
 			defeated = isDefeated }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CanEmpowerMainBoss(table run)
+		local environment = run ~= nil and run.environment or nil
+		if environment == nil then
+			return { ok = false, code = "ENVIRONMENT_MISSING" }
+		end
+		if environment.bossDefeated == true or (environment.bossHp ~= nil and environment.bossHp <= 0) then
+			return { ok = false, code = "BOSS_ALREADY_DEFEATED" }
+		end
+		if environment.bossTier == "EMPOWERED" then
+			return { ok = false, code = "ALREADY_EMPOWERED" }
+		end
+		if environment.bossSession ~= nil and environment.bossSession.status == "ENGAGED" then
+			return { ok = false, code = "BOSS_SESSION_ENGAGED" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EmpowerMainBoss(table run, string partyId, string eventId, string operationKey)
+		local can = self:CanEmpowerMainBoss(run)
+		if not can.ok then
+			if run ~= nil and run.environment ~= nil and run.environment.bossTier == "EMPOWERED"
+				and run.environment.bossEmpoweredOperationKey == operationKey then
+				return { ok = true, duplicate = true, code = "ALREADY_APPLIED" }
+			end
+			return can
+		end
+		local environment = run.environment
+		local oldMax = math.max(1, environment.bossMaxHp or environment.bossHp
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
+		local oldHp = math.max(1, math.min(oldMax, environment.bossHp or oldMax))
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local hpMultiplierBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_HP_BP")
+		local newMax = math.max(1, math.floor(oldMax * hpMultiplierBp / bpFull))
+		local newHp = math.max(1, math.min(newMax, math.floor(oldHp * newMax / oldMax)))
+		environment.bossTier = "EMPOWERED"
+		environment.bossMaxHp = newMax
+		environment.bossHp = newHp
+		environment.bossEmpoweredTurn = run.turn
+		environment.bossEmpoweredByPartyId = partyId
+		environment.bossEmpowermentEventId = eventId
+		environment.bossEmpoweredOperationKey = operationKey
+		log("DE-BOSS BOSS_EMPOWERED party=" .. tostring(partyId) .. " event=" .. tostring(eventId)
+			.. " hp=" .. tostring(oldHp) .. "/" .. tostring(oldMax) .. " -> " .. tostring(newHp) .. "/" .. tostring(newMax))
+		return { ok = true, duplicate = false, code = "OK",
+			oldHp = oldHp, oldMaxHp = oldMax, newHp = newHp, newMaxHp = newMax }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -449,6 +499,7 @@ script ManualExplorationBossDomainLogic extends Logic
 			run.environment.bossHp = 0
 			run.environment.bossDefeated = true
 			run.environment.centralGateOpen = true
+			run.environment.empoweredBossDefeated = (run.environment.bossTier == "EMPOWERED")
 		end
 		self:SupportDistributeBossSessionRewards(run, session, won, bpFull, metrics.preliminaryTotal)
 		if won and _ManualProgressionCargoSupportLogic ~= nil then
@@ -457,7 +508,8 @@ script ManualExplorationBossDomainLogic extends Logic
 		local durationDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
 		log("DE-GDD10 BOSS_SESSION_RESULT winner=" .. tostring(won) .. " parties="
 			.. tostring(#(session.participantOrder or {})) .. " duration=" .. tostring(session.durationTicks or durationDefault)
-			.. " elapsed=" .. tostring(session.elapsedTicks or 0))
+			.. " elapsed=" .. tostring(session.elapsedTicks or 0)
+			.. " bossTier=" .. tostring(run.environment.bossTier or "STANDARD"))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -526,6 +578,8 @@ script ManualExplorationBossDomainLogic extends Logic
 		local rewardIneligibleScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_INELIGIBLE_SCORE")
 		local successRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
 		local forcedRoutRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
+		local bossTierMultiplierBp = (run.environment ~= nil and run.environment.bossTier == "EMPOWERED")
+			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_RESOURCE_REWARD_BP") or bpFull
 		for _, partyId in ipairs(session.participantOrder or {}) do
 			local participant = run.parties[partyId]
 			local entry = session.participants[partyId]
@@ -540,13 +594,16 @@ script ManualExplorationBossDomainLogic extends Logic
 				participant.bossContributionBp = contributionBp
 				participant.bossRewardEligible = entry.rewardEligible
 				participant.bossExitReady = won
+				participant.lastBossTier = (run.environment ~= nil and run.environment.bossTier or "STANDARD")
 				if won then
 					if entry.rewardEligible then
-						participant.resourceScore = (participant.resourceScore or 0)
-							+ math.max(rewardEligibleMinScore,
-								math.floor(rewardFullScore * contributionBp / bpFull))
+						local rawScore = math.max(rewardEligibleMinScore,
+							math.floor(rewardFullScore * contributionBp / bpFull))
+						local awardedScore = math.floor(rawScore * bossTierMultiplierBp / bpFull)
+						participant.resourceScore = (participant.resourceScore or 0) + awardedScore
 					else
-						participant.resourceScore = (participant.resourceScore or 0) + rewardIneligibleScore
+						local awardedScore = math.floor(rewardIneligibleScore * bossTierMultiplierBp / bpFull)
+						participant.resourceScore = (participant.resourceScore or 0) + awardedScore
 					end
 				else
 					if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, participant) then
@@ -575,9 +632,14 @@ script ManualExplorationBossDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void SupportDistributeSharedBossItemPool(table run, table session)
 		-- Splits each global mana quantity among eligible participants by contribution and participant order.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local bossTierMultiplierBp = (run.environment ~= nil and run.environment.bossTier == "EMPOWERED")
+			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_RESOURCE_REWARD_BP") or bpFull
 		local bundle = _ManualRewardSummaryDomainLogic:BuildSharedBossResourceBundle()
 		local participantOrder = session.participantOrder or {}
 		for _, resourceId in ipairs({ "low_mana_stone", "mid_mana_stone", "high_mana_stone" }) do
+			local rawQty = bundle.resources[resourceId] or 0
+			local scaledQty = math.floor(rawQty * bossTierMultiplierBp / bpFull)
 			local targets = {}
 			for index, partyId in ipairs(participantOrder) do
 				local entry = session.participants[partyId]
@@ -586,7 +648,7 @@ script ManualExplorationBossDomainLogic extends Logic
 				end
 			end
 			local allocated = _ManualRewardSummaryDomainLogic:AllocateLargestRemainder(
-				bundle.resources[resourceId] or 0, targets)
+				scaledQty, targets)
 			if allocated.ok then
 				for _, allocation in ipairs(allocated.allocations) do
 					local participant = run.parties[allocation.key]

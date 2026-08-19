@@ -14,6 +14,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if item.kind == "SKILL_STONE" and templateId ~= "" then
 			return "SKILL_STONE:" .. templateId .. ":" .. tostring(item.grade or "")
 		end
+		if item.kind == "GATHERING_MATERIAL" and templateId ~= "" then
+			return "GATHERING_MATERIAL:" .. templateId
+		end
 		return ""
 	end
 
@@ -52,7 +55,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 				quantity = 0, displayName = item.displayName or "" }
 			if item.kind == "EQUIPMENT" then
 				target.itemLevel = math.max(1, math.floor(item.itemLevel or 1))
-			else
+			elseif item.kind == "SKILL_STONE" then
 				target.skillId = item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", "")
 				target.grade = item.grade or ""
 			end
@@ -165,7 +168,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 				key = "R:" .. tostring(row.resourceId or "")
 				if allowedResources[row.resourceId or ""] ~= true then return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INVALID" } end
 			elseif row.kind == "SUPPLY" then key = "SUPPLY"
-			elseif row.kind == "EQUIPMENT" or row.kind == "SKILL_STONE" then
+			elseif row.kind == "EQUIPMENT" or row.kind == "SKILL_STONE" or row.kind == "GATHERING_MATERIAL" then
 				local canonicalItemKey = self:BuildRecoveredItemKey(row)
 				if canonicalItemKey == "" or row.itemKey ~= canonicalItemKey then return { ok = false, code = "REWARD_SUMMARY_ITEM_INVALID" } end
 				key = "I:" .. canonicalItemKey
@@ -186,6 +189,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 			elseif item.kind == "SKILL_STONE" then
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
+			elseif item.kind == "GATHERING_MATERIAL" then
+				local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+				local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "") or ""
+				item.displayName = name ~= "" and name or (item.templateId or "")
 			end
 			local stored = self:AddRecoveredItem(party, item, item.dropKey or (keyPrefix .. ":" .. tostring(index)))
 			if not stored.ok then return { ok = false, code = stored.code, added = added } end
@@ -221,7 +228,12 @@ script ManualProgressionCargoSupportLogic extends Logic
 			local minimum = _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP")
 			if party.bossContributionForfeited == true or contributionBp < minimum then return 0 end
 			local chanceRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_DROP_RATE_BANDS", contributionBp)
-			local effectiveChanceBp = math.floor((entry.chanceBp or 0) * chanceRateBp / basisPoints)
+			local baseChance = entry.chanceBp or 0
+			if source.bossTier == "EMPOWERED" or party.lastBossTier == "EMPOWERED" then
+				local skillStoneBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_SKILL_STONE_BONUS_BP")
+				baseChance = math.min(basisPoints, baseChance + skillStoneBonusBp)
+			end
+			local effectiveChanceBp = math.floor(baseChance * chanceRateBp / basisPoints)
 			return math.floor(effectiveChanceBp * sourceRewardBp / basisPoints)
 		end
 		local rareChanceBp = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,

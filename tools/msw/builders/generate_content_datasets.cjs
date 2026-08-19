@@ -118,6 +118,8 @@ const choiceLabelKo = {
   rescue: "구조",
   sprint: "전력 질주",
   maintain: "공기주머니 정비",
+  gather: "채집한다",
+  pry: "보관함 개봉",
 };
 
 const monsterMaster = readJson(MONSTER_SOURCE);
@@ -319,7 +321,7 @@ const supportedEventOperations = new Set([
   "REVEAL_MAP_FIELDS", "REVEAL_NEXT_NODE_TYPE", "REVEAL_NODES", "ROLL_EQUIPMENT_DROP",
   "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST", "ROLL_INJURY", "RUN_MODIFIER", "START_ELITE_ENCOUNTER",
   "START_MONSTER_ENCOUNTER", "SUPPLY_FLAT", "TARGET_MAX_HP_DAMAGE_RATE", "WEIGHTED_REWARD",
-  "TRIGGER_EARTHQUAKE",
+  "TRIGGER_EARTHQUAKE", "GRANT_TREASURE_KEY", "EMPOWER_BOSS",
 ]);
 function validateEventOperations(operations, label) {
   for (const operation of operations) {

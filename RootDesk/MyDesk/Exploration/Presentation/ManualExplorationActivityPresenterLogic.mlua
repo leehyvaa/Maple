@@ -337,8 +337,13 @@ script ManualExplorationActivityPresenterLogic extends Logic
 			or tostring(activity.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.094"))
 		local notification = activity.notificationLocaleKey ~= nil and activity.notificationLocaleKey ~= ""
 			and _PresentationCopyCatalogLogic:Text(activity.notificationLocaleKey) or ""
-		return {
-			title = title,
+		local promptText = activity.promptLocaleKey ~= nil and activity.promptLocaleKey ~= ""
+			and _PresentationCopyCatalogLogic:Text(activity.promptLocaleKey) or ""
+		local isBinaryPrompt = (promptText ~= "") or (activity.requiresBinaryDecision == true)
+		local body = ""
+		if isBinaryPrompt then
+			body = promptText ~= "" and promptText or _PresentationCopyCatalogLogic:Text("event.empowered_boss.prompt")
+		else
 			body = (notification ~= "" and (notification .. "\n\n") or "")
 				.. _PresentationCopyCatalogLogic:Text("ui.manual.144")
 					.. _PresentationCopyCatalogLogic:Text("ui.manual.145")
@@ -349,7 +354,14 @@ script ManualExplorationActivityPresenterLogic extends Logic
 					.. " / "
 					.. tostring(activity.difficulty
 					or "NORMAL")
-				.. (activity.triggerActivated == true and _PresentationCopyCatalogLogic:Text("ui.manual.147") or "") }
+				.. (activity.triggerActivated == true and _PresentationCopyCatalogLogic:Text("ui.manual.147") or "")
+		end
+		return {
+			title = title,
+			body = body,
+			isBinaryPrompt = isBinaryPrompt,
+			promptText = promptText,
+			choiceLabel = choiceLabel }
 	end
 
 	@ExecSpace("ClientOnly")

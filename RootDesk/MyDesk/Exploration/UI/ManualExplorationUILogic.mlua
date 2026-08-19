@@ -40,6 +40,8 @@ script ManualExplorationUILogic extends Logic
 	property string CollapseActivePopupRunId = ""
 	property integer EarthquakePopupCycleShown = 0
 	property string EarthquakePopupRunId = ""
+	property table WorldNotificationConsumedKeys = nil
+	property string WorldNotificationConsumedRunId = ""
 	property string ClosedEdgesPopupSignature = ""
 	property string ClosedEdgesPopupRunId = ""
 	property boolean ClosedEdgesPopupShown = false
@@ -105,6 +107,7 @@ script ManualExplorationUILogic extends Logic
 	property TextGUIRendererComponent EventTitle = "ccaf9034-4014-44ed-aaba-cacba4847e6a"
 	property TextGUIRendererComponent EventLog = "dd67471e-29b9-44e2-979b-f0019a75c19e"
 	property ButtonComponent EventContinueButton = "2435e3e7-45eb-457b-891f-9542a887cb30"
+	property ButtonComponent EventPassButton = "4fc68c42-6f27-46ff-bf6c-f7d965e92f54"
 	property Entity NodePrefab = "0da7407a-6924-4990-936f-b6a01b13f7e7"
 	property Entity EdgePrefab = "143a13fb-9983-4cdd-b414-922a173475ba"
 	property Entity RivalPrefab = "05c3e26b-dd68-4310-8c62-8bca3bb9027b"
@@ -800,10 +803,32 @@ script ManualExplorationUILogic extends Logic
 		self.ActivityRoot.Enable = false
 		self.EventRoot.Enable = true
 		_PresentationEffectPlayerLogic:RestartStaticEffect(self.EventEffectEntity, "MANUAL.EVENT")
-		self.EventContinueButton.Entity.Enable = true
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventView(activity)
 		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, self.EventTitle, self.EventLog)
-		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId))
+		if dto.isBinaryPrompt == true then
+			self.EventContinueButton.Entity.Enable = true
+			self.EventContinueButton.Enable = true
+			self.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(-140, 62)
+			self.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
+			self.EventContinueButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.event.yes")
+			if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
+				self.EventPassButton.Entity.Enable = true
+				self.EventPassButton.Enable = true
+				self.EventPassButton.Entity.UITransformComponent.anchoredPosition = Vector2(140, 62)
+				self.EventPassButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
+				self.EventPassButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
+			end
+		else
+			self.EventContinueButton.Entity.Enable = true
+			self.EventContinueButton.Enable = true
+			self.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
+			self.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
+			self.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.143")
+			if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
+				self.EventPassButton.Entity.Enable = false
+			end
+		end
+		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " binary=" .. tostring(dto.isBinaryPrompt))
 	end
 	@ExecSpace("ClientOnly")
 	method void CompleteEventPresentation()
@@ -812,7 +837,21 @@ script ManualExplorationUILogic extends Logic
 			return
 		end
 		self.EventContinueButton.Entity.Enable = false
+		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
+			self.EventPassButton.Entity.Enable = false
+		end
 		self:SendCommand("EVENT_CHOICE", "INVESTIGATE")
+	end
+	@ExecSpace("ClientOnly")
+	method void PassEventPresentation()
+		if self.EventRoot.Enable == false then
+			return
+		end
+		self.EventContinueButton.Entity.Enable = false
+		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
+			self.EventPassButton.Entity.Enable = false
+		end
+		self:SendCommand("EVENT_CHOICE", "PASS")
 	end
 	@ExecSpace("ClientOnly")
 	method void ClearPresentationTimers()

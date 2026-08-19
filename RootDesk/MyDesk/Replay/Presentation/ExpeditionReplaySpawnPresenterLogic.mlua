@@ -41,26 +41,15 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		if not isvalid(avatar) or appearance == nil then
 			return
 		end
-		local replayGeneration = context.replayGeneration or 0
-		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(context, replayGeneration) then
-				log("DE-PRESENTATION PARTY_APPEARANCE_PRELOAD_DROPPED_STALE unit=" .. tostring(cue.unitId)
-					.. " generation=" .. tostring(replayGeneration))
-				return
-			end
-			if loaded ~= true then
-				log_error("DE-PRESENTATION PARTY_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
-			end
-			_AvatarAppearanceUILogic:Apply(avatar, appearance)
-			self:MarkUnitAppearanceReady(context, cue.unitId)
-			local hasWeapon = (appearance.oneHandRuid or "") ~= "" or (appearance.twoHandRuid or "") ~= ""
-			if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
-				log("DE-PRESENTATION PARTY_WEAPON unit=" .. tostring(cue.unitId)
-					.. " hasWeapon=" .. tostring(hasWeapon)
-					.. " oneHand=" .. tostring((appearance.oneHandRuid or "") ~= "")
-					.. " twoHand=" .. tostring((appearance.twoHandRuid or "") ~= ""))
-			end
-		end)
+		_AvatarAppearanceUILogic:Apply(avatar, appearance)
+		self:MarkUnitAppearanceReady(context, cue.unitId)
+		local hasWeapon = (appearance.oneHandRuid or "") ~= "" or (appearance.twoHandRuid or "") ~= ""
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			log("DE-PRESENTATION PARTY_WEAPON unit=" .. tostring(cue.unitId)
+				.. " hasWeapon=" .. tostring(hasWeapon)
+				.. " oneHand=" .. tostring((appearance.oneHandRuid or "") ~= "")
+				.. " twoHand=" .. tostring((appearance.twoHandRuid or "") ~= ""))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -99,39 +88,21 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 			memberIndex = 2
 		elseif unitId == "M03" then
 			memberIndex = 3
+		elseif unitId == "M04" then
+			memberIndex = 4
 		end
 		local currentHp = cue.currentHp or cue.maxHp or 1
 		local maxHp = cue.maxHp or currentHp
 		if memberIndex > 0 then
 			_PartyStatusHudUILogic:PresentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
 		end
-		local replayGeneration = context.replayGeneration or 0
-		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(context, replayGeneration) then
-				log("DE-PRESENTATION RIVAL_APPEARANCE_PRELOAD_DROPPED_STALE unit=" .. tostring(cue.unitId)
-					.. " generation=" .. tostring(replayGeneration))
-				return
-			end
-			if loaded ~= true then
-				log_error("DE-PRESENTATION RIVAL_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
-			end
-			_AvatarAppearanceUILogic:Apply(avatar, appearance)
-			self:MarkUnitAppearanceReady(context, cue.unitId)
-			avatar.Enable = context.hideOpponentsForIntro ~= true
-			if _ExpeditionReplayUnitViewLogic:ShouldShowWorldHp(context, cue.unitId) and isvalid(hp) then
-				hp.Enable = context.hideOpponentsForIntro ~= true
-			elseif isvalid(hp) then
-				hp.Enable = false
-			end
-			_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
-			_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
-			_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, cue.unitId)
-			log("DE-PRESENTATION RIVAL_AVATAR_VISIBLE unit=" .. tostring(cue.unitId)
-				.. " hair=" .. tostring(appearance.hairIndex or 0)
-				.. " face=" .. tostring(appearance.faceIndex or 0)
-				.. " outfit=" .. tostring(appearance.outfitIndex or 0)
-				.. " hp=" .. tostring(cue.maxHp or 0))
-		end)
+		_AvatarAppearanceUILogic:Apply(avatar, appearance)
+		self:MarkUnitAppearanceReady(context, cue.unitId)
+		_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
+		_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
+		_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, cue.unitId)
+		log("DE-PRESENTATION RIVAL_AVATAR_SPAWN_APPLIED unit=" .. tostring(cue.unitId)
+			.. " hp=" .. tostring(cue.maxHp or 0))
 	end
 
 	@ExecSpace("ClientOnly")

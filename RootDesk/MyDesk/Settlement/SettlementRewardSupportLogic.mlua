@@ -598,6 +598,10 @@ script SettlementRewardSupportLogic extends Logic
 				contributionBp)
 			local bossEquipmentChance = math.max(gradeRule.bossEquipmentFloorBp,
 				math.floor(gradeRule.bossEquipmentChanceBp * chanceRateBp / basisPoints))
+			if environment.empoweredBossDefeated == true then
+				local bonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EMPOWERED_BOSS_EQUIPMENT_BONUS_BP")
+				bossEquipmentChance = math.min(basisPoints, bossEquipmentChance + bonusBp)
+			end
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-equipment", basisPoints) < bossEquipmentChance then
 				_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, retainedBp, "boss-equipment")
 			end

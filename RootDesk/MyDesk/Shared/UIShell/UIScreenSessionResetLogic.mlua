@@ -2,8 +2,10 @@
 script UIScreenSessionResetLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void ResetCurrent()
+	method void ResetCurrent(string nextAction)
+		-- Cleans up active UI session state and filters queued notices upon navigation.
 		_AvatarAppearanceUILogic:ResetSession()
+		_NoticePopupLogic:ResetSession(nextAction or "")
 		local layer, screen = _UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen
 		if layer ~= "MODAL" then _ExpeditionPresentationUILogic:ResetSession()
 		elseif screen == "PRODUCT_HOME" then _HeadquartersUILogic:ResetSession()
@@ -24,7 +26,7 @@ script UIScreenSessionResetLogic extends Logic
 		elseif screen == "DIALOG" then _DungeonDialogUILogic:ResetSession()
 		elseif screen == "OPERATIONS_ADMIN" then _OperationsAdminUILogic:ResetSession()
 		elseif screen == "OPERATOR_COMMAND" then _OperatorCommandConsoleUILogic:ResetSession() end
-		if not Environment:IsPublishedPlay() then log("DE-U6 SESSION_RESET layer=" .. tostring(layer) .. " screen=" .. tostring(screen)) end
+		if not Environment:IsPublishedPlay() then log("DE-U6 SESSION_RESET layer=" .. tostring(layer) .. " screen=" .. tostring(screen) .. " nextAction=" .. tostring(nextAction or "")) end
 	end
 
 end

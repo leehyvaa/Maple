@@ -13,73 +13,280 @@ script NoticePopupLogic extends Logic
 
 	property any CancelHandler = nil
 
+	property table NoticeQueue = nil
+
+	property table CurrentNotice = nil
+
+	property boolean IsShowing = false
+
+	property boolean IsTransitioning = false
+
+	property integer MaxQueueSize = 10
+
+	property integer TransitionTimerId = 0
+
+	property integer SessionGeneration = 0
+
+	property number TransitionGapSeconds = 0.08
+
+	property number BurstDedupWindowSeconds = 0.25
+
+	property Vector2 OkAuthoredPosition = Vector2(0, 0)
+
+	property Vector2 CancelAuthoredPosition = Vector2(0, 0)
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Owns the hidden shared PopupGroup from an always-running shell Logic.
+		-- Owns the hidden shared PopupGroup and FIFO notice queue from an always-running shell Logic.
+		self.NoticeQueue = {}
+		self.CurrentNotice = nil
+		self.IsShowing = false
+		self.IsTransitioning = false
+		self.TransitionTimerId = 0
+		self.SessionGeneration = 1
 		self:Initialize()
 		log("DE-UI NOTICE_POPUP_READY")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Initialize()
+		-- Resolves popup entities, caches authored button positions, and connects click handlers.
 		if not isvalid(self.PopupRoot) then
 			self.PopupRoot = _EntityService:GetEntityByPath("/ui/PopupGroup")
-			self.MessageEntity = _EntityService:GetEntityByPath(
-				"/ui/PopupGroup/PopupBack/PopupPanel/PopupMessage")
-			self.OkEntity = _EntityService:GetEntityByPath(
-				"/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnOK")
-			self.CancelEntity = _EntityService:GetEntityByPath(
-				"/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnCancel")
+			self.MessageEntity = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel/PopupMessage")
+			self.OkEntity = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnOK")
+			self.CancelEntity = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnCancel")
+			if isvalid(self.OkEntity) then
+				self.OkAuthoredPosition = self.OkEntity.UITransformComponent.anchoredPosition
+			end
+			if isvalid(self.CancelEntity) then
+				self.CancelAuthoredPosition = self.CancelEntity.UITransformComponent.anchoredPosition
+			end
 		end
-		if isvalid(self.PopupRoot) then
+		if isvalid(self.PopupRoot) and not self.IsShowing then
 			self.PopupRoot.Enable = false
 		end
 		if isvalid(self.OkEntity) and self.OkHandler == nil then
-			self.OkHandler = self.OkEntity:ConnectEvent(ButtonClickEvent, self.Hide)
+			self.OkHandler = self.OkEntity:ConnectEvent(ButtonClickEvent, self.HandleConfirm)
 		end
 		if isvalid(self.CancelEntity) and self.CancelHandler == nil then
-			self.CancelHandler = self.CancelEntity:ConnectEvent(ButtonClickEvent, self.Hide)
+			self.CancelHandler = self.CancelEntity:ConnectEvent(ButtonClickEvent, self.HandleCancel)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean Show(string message, string reason)
-		-- Presents a single-action notice without replacing the underlying screen owner.
-		if not isvalid(self.PopupRoot) then
-			self:Initialize()
-		end
+		-- Compatibility wrapper that enqueues a standard single-action notice into the FIFO queue.
+		return self:ShowNotice({ message = message, reason = reason, priority = 0,
+			timestamp = _UtilLogic.ElapsedSeconds, resetPolicy = "DROP" })
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowNotice(table noticeIn)
+		-- Validates, deduplicates, and enqueues or immediately presents a structured notice record.
+		if not isvalid(self.PopupRoot) then self:Initialize() end
 		if not isvalid(self.PopupRoot) or not isvalid(self.MessageEntity) or not isvalid(self.OkEntity) then
-			log_warning("DE-UI NOTICE_POPUP_UNAVAILABLE reason=" .. tostring(reason))
+			log_warning("DE-UI NOTICE_POPUP_UNAVAILABLE reason=" .. tostring(noticeIn ~= nil and noticeIn.reason or "NIL"))
 			return false
 		end
-		local text = tostring(message or "")
+		local notice = _NoticeQueuePolicyLogic:Normalize(noticeIn)
+		if notice == nil then
+			log_warning("DE-UI NOTICE_POPUP_INVALID reason=" .. tostring(noticeIn ~= nil and noticeIn.reason or "NIL"))
+			return false
+		end
+		if _NoticeQueuePolicyLogic:IsDuplicate(self.NoticeQueue, self.CurrentNotice, notice,
+			self.BurstDedupWindowSeconds, _UtilLogic.ElapsedSeconds) then
+			log("DE-UI NOTICE_QUEUE_DEDUP reason=" .. tostring(notice.reason) .. " key=" .. tostring(notice.dedupKey or "BURST"))
+			return true
+		end
+		if not self.IsShowing and not self.IsTransitioning and #(self.NoticeQueue or {}) == 0 then
+			self:PresentNotice(notice)
+			return true
+		end
+		if self.NoticeQueue == nil then self.NoticeQueue = {} end
+		return _NoticeQueuePolicyLogic:Enqueue(self.NoticeQueue, notice, self.MaxQueueSize)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentNotice(table notice)
+		-- Renders the active notice record onto the shared PopupGroup UI elements.
+		self.CurrentNotice = notice
+		self.IsShowing = true
+		self.IsTransitioning = false
+		if not isvalid(self.PopupRoot) then self:Initialize() end
+		if not isvalid(self.PopupRoot) or not isvalid(self.MessageEntity) or not isvalid(self.OkEntity) then
+			log_warning("DE-UI NOTICE_POPUP_PRESENT_UNAVAILABLE reason=" .. tostring(notice.reason))
+			return
+		end
+
+		local text = tostring(notice.message or "")
 		if self.MessageEntity.TextComponent ~= nil then
 			self.MessageEntity.TextComponent.Text = text
 		elseif self.MessageEntity.TextGUIRendererComponent ~= nil then
 			self.MessageEntity.TextGUIRendererComponent.Text = text
-		else
-			log_warning("DE-UI NOTICE_POPUP_TEXT_MISSING reason=" .. tostring(reason))
-			return false
 		end
-		local buttonPosition = self.OkEntity.UITransformComponent.anchoredPosition
-		self.OkEntity.UITransformComponent.anchoredPosition = Vector2(0, buttonPosition.y)
+
+		local isTwoButton = notice ~= nil and notice.onCancel ~= nil
+		if isvalid(self.OkEntity) then
+			if self.OkEntity.ButtonComponent ~= nil then self.OkEntity.ButtonComponent.Enable = true end
+			self.OkEntity.UITransformComponent.anchoredPosition = isTwoButton and self.OkAuthoredPosition
+				or Vector2(0, self.OkAuthoredPosition.y)
+			self.OkEntity.Enable = true
+		end
 		if isvalid(self.CancelEntity) then
-			self.CancelEntity.Enable = false
+			if self.CancelEntity.ButtonComponent ~= nil then self.CancelEntity.ButtonComponent.Enable = true end
+			if isTwoButton then
+				self.CancelEntity.UITransformComponent.anchoredPosition = self.CancelAuthoredPosition
+				self.CancelEntity.Enable = true
+			else
+				self.CancelEntity.Enable = false
+			end
+		end
+
+		if self.PopupRoot.CanvasGroupComponent ~= nil then
+			self.PopupRoot.CanvasGroupComponent.GroupAlpha = 1
+			self.PopupRoot.CanvasGroupComponent.BlocksRaycasts = true
+			self.PopupRoot.CanvasGroupComponent.Interactable = true
 		end
 		self.PopupRoot.Enable = true
-		log("DE-UI NOTICE_POPUP_OPEN reason=" .. tostring(reason))
-		return true
+		log("DE-UI NOTICE_POPUP_OPEN reason=" .. tostring(notice.reason) .. " depth=" .. tostring(#(self.NoticeQueue or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleConfirm()
+		self:CompleteCurrent("CONFIRM")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleCancel()
+		self:CompleteCurrent("CANCEL")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteCurrent(string outcome)
+		-- Locks inputs, plays transition alpha gap, and schedules notice callback and queue advance.
+		if not self.IsShowing or self.IsTransitioning or self.CurrentNotice == nil then return end
+		self.IsTransitioning = true
+		if isvalid(self.OkEntity) and self.OkEntity.ButtonComponent ~= nil then self.OkEntity.ButtonComponent.Enable = false end
+		if isvalid(self.CancelEntity) and self.CancelEntity.ButtonComponent ~= nil then self.CancelEntity.ButtonComponent.Enable = false end
+		if isvalid(self.PopupRoot) and self.PopupRoot.CanvasGroupComponent ~= nil then
+			self.PopupRoot.CanvasGroupComponent.GroupAlpha = 0
+		end
+
+		local completedNotice = self.CurrentNotice
+		local capturedGeneration = self.SessionGeneration
+		if self.TransitionTimerId > 0 then _TimerService:ClearTimer(self.TransitionTimerId) end
+		self.TransitionTimerId = _TimerService:SetTimerOnce(function()
+			self.TransitionTimerId = 0
+			self:FinishCurrentAndAdvance(outcome, completedNotice, capturedGeneration)
+		end, self.TransitionGapSeconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishCurrentAndAdvance(string outcome, table completedNotice, integer capturedGeneration)
+		-- Executes completed notice callback safely under pcall and advances FIFO queue.
+		if capturedGeneration ~= self.SessionGeneration then return end
+		if completedNotice ~= nil then
+			local callback = (outcome == "CONFIRM") and completedNotice.onConfirm or completedNotice.onCancel
+			if callback ~= nil then
+				local ok, err = pcall(callback)
+				if not ok then
+					log_error("DE-UI NOTICE_CALLBACK_FAILED outcome=" .. tostring(outcome)
+						.. " reason=" .. tostring(completedNotice.reason) .. " err=" .. tostring(err))
+				end
+			end
+		end
+		if capturedGeneration ~= self.SessionGeneration then return end
+		self:AdvanceQueue(outcome)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceQueue(string outcome)
+		-- Dequeues next notice and presents it, or hides popup root if queue is exhausted.
+		if self.NoticeQueue ~= nil and #self.NoticeQueue > 0 then
+			local nextNotice = table.remove(self.NoticeQueue, 1)
+			log("DE-UI NOTICE_QUEUE_ADVANCE outcome=" .. tostring(outcome)
+				.. " next=" .. tostring(nextNotice.reason) .. " remaining=" .. tostring(#self.NoticeQueue))
+			self:PresentNotice(nextNotice)
+		else
+			self.CurrentNotice = nil
+			self.IsShowing = false
+			self.IsTransitioning = false
+			self:HideRoot()
+			log("DE-UI NOTICE_QUEUE_EMPTY")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Hide()
+		if self.IsShowing then self:HandleConfirm() else self:HideRoot() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideRoot()
 		if isvalid(self.PopupRoot) then
+			if self.PopupRoot.CanvasGroupComponent ~= nil then
+				self.PopupRoot.CanvasGroupComponent.GroupAlpha = 1
+			end
 			self.PopupRoot.Enable = false
 		end
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearQueue(string reason)
+		local count = self.NoticeQueue ~= nil and #self.NoticeQueue or 0
+		self.NoticeQueue = {}
+		log("DE-UI NOTICE_QUEUE_CLEARED reason=" .. tostring(reason) .. " dropped=" .. tostring(count))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession(string nextAction)
+		-- Filters queue and active notice upon session change according to DROP / KEEP_ONCE policies.
+		self.SessionGeneration = (self.SessionGeneration or 0) + 1
+		if self.TransitionTimerId > 0 then
+			_TimerService:ClearTimer(self.TransitionTimerId)
+			self.TransitionTimerId = 0
+		end
+		self.IsTransitioning = false
+
+		local filterResult = _NoticeQueuePolicyLogic:FilterOnSessionReset(self.NoticeQueue, nextAction)
+		self.NoticeQueue = filterResult.queue
+		local droppedCount = filterResult.dropped
+		local keptCount = filterResult.kept
+
+		if self.CurrentNotice ~= nil then
+			if self.CurrentNotice.resetPolicy == "KEEP_ONCE" then
+				self.CurrentNotice.resetPolicy = "DROP"
+				self:PresentNotice(self.CurrentNotice)
+			else
+				droppedCount += 1
+				self.CurrentNotice = nil
+				self.IsShowing = false
+				if #self.NoticeQueue > 0 then
+					self:PresentNotice(table.remove(self.NoticeQueue, 1))
+				else
+					self:HideRoot()
+				end
+			end
+		else
+			if #self.NoticeQueue > 0 then
+				self:PresentNotice(table.remove(self.NoticeQueue, 1))
+			else
+				self:HideRoot()
+			end
+		end
+
+		log("DE-UI NOTICE_QUEUE_RESET action=" .. tostring(nextAction or "UNSPECIFIED")
+			.. " dropped=" .. tostring(droppedCount) .. " kept=" .. tostring(keptCount)
+			.. " sessionGen=" .. tostring(self.SessionGeneration))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		if self.TransitionTimerId > 0 then
+			_TimerService:ClearTimer(self.TransitionTimerId)
+			self.TransitionTimerId = 0
+		end
 		if isvalid(self.OkEntity) and self.OkHandler ~= nil then
 			self.OkEntity:DisconnectEvent(ButtonClickEvent, self.OkHandler)
 		end
@@ -88,6 +295,10 @@ script NoticePopupLogic extends Logic
 		end
 		self.OkHandler = nil
 		self.CancelHandler = nil
+		self.NoticeQueue = {}
+		self.CurrentNotice = nil
+		self.IsShowing = false
+		self.IsTransitioning = false
 	end
 
 end

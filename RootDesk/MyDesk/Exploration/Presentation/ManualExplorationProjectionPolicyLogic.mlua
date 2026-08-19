@@ -44,8 +44,15 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
 				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") .. " - " .. itemLabel
 			end
+		elseif row.kind == "GATHERING_MATERIAL" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			if catalog ~= nil then
+				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
+				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")
+			end
 		end
-		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE" then entity.Enable = false; return end
+		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE" and row.kind ~= "GATHERING_MATERIAL" then entity.Enable = false; return end
 		if isvalid(label) then label.TextGUIRendererComponent.Text = presentation ~= nil and presentation.label or itemLabel end
 		if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(row.quantity or 0) end
 		if isvalid(icon) then
@@ -118,6 +125,13 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			view.InventoryGrowthCatalog = catalog
 			view.InventoryDetailText.Text = catalog ~= nil
 				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "") .. " - " .. (selectedRow.displayName or "")
+					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
+				or (selectedRow.displayName or "")
+		elseif selectedRow ~= nil and selectedRow.kind == "GATHERING_MATERIAL" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			view.InventoryDetailText.Text = catalog ~= nil
+				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "")
 					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
 				or (selectedRow.displayName or "")
 		elseif selectedRow ~= nil then

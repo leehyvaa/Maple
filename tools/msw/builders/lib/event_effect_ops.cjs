@@ -40,6 +40,7 @@ const OPS = {
   GRANT_FARM_PROFILE_RATE: { params: { value: "number" }, required: ["value"], note: "파밍 배율(배수). JSON은 stage와 value" },
   TRIGGER_EARTHQUAKE: { params: {}, required: [], note: "던전 지진 발생" },
   GRANT_TREASURE_KEY: { params: {}, required: [], note: "보물상자 열쇠 1개 지급. 런 1회용이며 상자 개방 시 소모" },
+  EMPOWER_BOSS: { params: { resourceId: "string", value: "number" }, required: ["resourceId", "value"], note: "일반 보스를 강화 보스로 전환하고 지정 재료 지급 및 알림 발행" },
   WEIGHTED_REWARD: { params: {}, required: [], note: "가중 추첨. 하위 효과는 EventEffectData의 parentSeq로 연결" },
 };
 

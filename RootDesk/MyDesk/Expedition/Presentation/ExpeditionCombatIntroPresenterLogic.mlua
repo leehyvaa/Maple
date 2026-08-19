@@ -258,9 +258,14 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginRivalEntries(table context)
-		for index = 1, 3 do
-			local unitId = "M0" .. tostring(index)
-			if context.unitVisualMode[unitId] == "AVATAR" and context.unitTargetX[unitId] ~= nil then
+		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
+			local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(unitId)
+			if definition ~= nil and definition.kind == "MONSTER"
+				and context.unitVisualMode[unitId] == "AVATAR" and context.unitTargetX[unitId] ~= nil then
+				local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
+				if isvalid(avatar) then
+					avatar.Enable = true
+				end
 				self:BeginUnitEntry(context, unitId, true)
 				_ExpeditionReplayMotionPresenterLogic:SetFacing(context, unitId, false)
 				_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, unitId)
@@ -297,6 +302,7 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		self:SnapCameraToFocus(context)
 		facadeView:SyncReplayContext(context)
 		facadeView.AmbushSlash.Enable = false
+		local replayGeneration = context.replayGeneration or 0
 		if intro.ambushAgainstPlayer == true then
 			local sprites = { facadeView.SlimeEntity, facadeView.Monster2Entity, facadeView.Monster3Entity,
 				facadeView.Monster4Entity }
@@ -317,6 +323,9 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 			end
 			facadeView.CombatIntroTimerId = _TimerService:SetTimerOnce(function()
 				facadeView.CombatIntroTimerId = 0
+				if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(facadeView:BuildReplayContext(), replayGeneration) then
+					return
+				end
 				facadeView.AmbushSlash.Enable = true
 				local revealContext = facadeView:BuildReplayContext()
 				for index = 1, #sprites do
@@ -341,7 +350,9 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 					.. damagePercent
 					.. _PresentationCopyCatalogLogic:Text("ui.expedition.034")
 				_TimerService:SetTimerOnce(function()
-					facadeView.AmbushSlash.Enable = false
+					if _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(facadeView:BuildReplayContext(), replayGeneration) then
+						facadeView.AmbushSlash.Enable = false
+					end
 				end, _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMBAT_INTRO_AMBUSH_SLASH_HIDE_SECONDS"))
 				log("DE-GDD10 AMBUSH_REVEAL preDamageBp=" .. tostring(intro.preBattleDamageBp or 0))
 			end, _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMBAT_INTRO_AMBUSH_REVEAL_SECONDS"))

@@ -70,7 +70,7 @@
 | 보스 티어 | HP | 공격 | 물리/마법 감소 | 회피 | 패턴 쿨타임 | 자원 보상 | 스킬석/장비 확률 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `standard` | ×1.00 | ×1.00 | 변화 없음 | 변화 없음 | ×1.00 | ×1.00 | 기본값 |
-| `empowered` | ×1.35 | ×1.15 | 각각 +5%p | +2%p | ×0.95 | ×1.25 | 각각 +15%p |
+| `empowered` | ×1.50 | ×1.50 | 각각 +5%p | +2%p | ×0.95 | ×1.25 | 각각 +15%p |
 | `hidden` | ×1.75 | ×1.30 | 각각 +8%p | +3%p | ×0.90 | ×1.60 | 각각 +25%p |
 
 - 피해 감소는 각 50%, 회피는 30%를 넘지 않습니다.
@@ -141,6 +141,17 @@
 | evt_cracking_ice | 갈라지는 빙판 | 빙하 | 위험 | 20 | 질주한다 | 민첩/어려움. 성공: 인접 노드 2칸을 즉시 이동. 실패: 전원 HP -12%, 보급 -15. | 평균 민첩 |
 | evt_air_pocket | 고립된 공기주머니 | 수중 | 좋음 | 20 | 정비한다 | 보급 +40, 전원 HP 15% 회복, 수중 전투 후 보급 소모 1회 면제. | - |
 | evt_sunken_altar | 침몰한 제단 | 수중 | 위험 | 20 | 봉헌한다 | 운/어려움. 성공: 희귀 자원 2~3, 12% 상급 스킬석. 실패: 보급 -20, 약화 상태로 다음 전투 시작. | 파티 운 환산 |
+| evt_luminous_bloom_forest | 정령 이슬꽃 채집 | 숲 | 특수 | 3 | 채집한다 | `luminous_bloom_forest` 1개 획득 + 일반 보스 1.5배 강화(`EMPOWER_BOSS`) + 전역 포효 알림. | 보스 생존·미강화 원샷 |
+| evt_luminous_bloom_forest | 정령 이슬꽃 채집 | 숲 | 중립 | 3 | 지나친다 | 아무 일 없이 종료. | - |
+| evt_luminous_bloom_lava | 잿불꽃 채집 | 화산 | 특수 | 3 | 채집한다 | `luminous_bloom_lava` 1개 획득 + 일반 보스 1.5배 강화(`EMPOWER_BOSS`) + 전역 포효 알림. | 보스 생존·미강화 원샷 |
+| evt_luminous_bloom_lava | 잿불꽃 채집 | 화산 | 중립 | 3 | 지나친다 | 아무 일 없이 종료. | - |
+| evt_luminous_bloom_snow | 빙정꽃 채집 | 빙하 | 특수 | 3 | 채집한다 | `luminous_bloom_snow` 1개 획득 + 일반 보스 1.5배 강화(`EMPOWER_BOSS`) + 전역 포효 알림. | 보스 생존·미강화 원샷 |
+| evt_luminous_bloom_snow | 빙정꽃 채집 | 빙하 | 중립 | 3 | 지나친다 | 아무 일 없이 종료. | - |
+| evt_luminous_bloom_ruins | 룬빛꽃 채집 | 고대 유적 | 특수 | 3 | 채집한다 | `luminous_bloom_ruins` 1개 획득 + 일반 보스 1.5배 강화(`EMPOWER_BOSS`) + 전역 포효 알림. | 보스 생존·미강화 원샷 |
+| evt_luminous_bloom_ruins | 룬빛꽃 채집 | 고대 유적 | 중립 | 3 | 지나친다 | 아무 일 없이 종료. | - |
+| evt_luminous_bloom_underwater | 심해 산호꽃 채집 | 수중 | 특수 | 3 | 채집한다 | `luminous_bloom_underwater` 1개 획득 + 일반 보스 1.5배 강화(`EMPOWER_BOSS`) + 전역 포효 알림. | 보스 생존·미강화 원샷 |
+| evt_luminous_bloom_underwater | 심해 산호꽃 채집 | 수중 | 중립 | 3 | 지나친다 | 아무 일 없이 종료. | - |
+| evt_treasure_key_cache | 비밀 열쇠 보관함 | 공용 | 좋음 | 10 | 회수 | 보물 상자 열쇠 획득. | - |
 
 > 선택형 차원문·무작위 이동 이벤트는 사용하지 않습니다. 무작위 노드 이동은 저확률 이상 현상인 던전 붕괴 상태에서만 발생합니다.
 
@@ -160,7 +171,7 @@
 - 같은 `choiceId`+`phase` 안에서는 `seq` 오름차순으로 적용되며, 첫 실패에서 중단됩니다.
 - `WEIGHTED_REWARD`의 하위 효과는 `parentSeq`로 부모를 가리키고 `weight`로 추첨 가중치를 적습니다. 같은 `weight` 값끼리 한 묶음(entry)이 됩니다.
 - 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
-- 허용 연산은 아래 29종뿐입니다. 런타임 권위는 `DungeonContentRepositoryParseLogic.ValidateCanonicalOperations`이며, 실제 동작은 `DungeonEventLogic.SupportApplyCanonical*Op`입니다. `audit_canonical_dungeon_content.cjs`가 op 이름과 필수 열을 검사합니다.
+- 허용 연산은 아래 31종뿐입니다. 런타임 권위는 `DungeonContentRepositoryParseLogic.ValidateCanonicalOperations`이며, 실제 동작은 `DungeonEventLogic.SupportApplyCanonical*Op`입니다. `audit_canonical_dungeon_content.cjs`가 op 이름과 필수 열을 검사합니다.
 
 비율(`rate` 타입)은 `0.12 = 12%`처럼 소수로 적습니다(basis point 아님). 런타임이 `MANUAL_BP_FULL`로 환산합니다.
 
@@ -195,6 +206,8 @@
 | `GRANT_FARM_PROFILE_RATE` | `value` | 파밍 수율 배율 |
 | `TRIGGER_EARTHQUAKE` | — | 던전 지진 발생 |
 | `WEIGHTED_REWARD` | — | 가중 추첨. 하위 효과는 `parentSeq`+`weight`로 연결 |
+| `EMPOWER_BOSS` | — | 던전 일반 보스를 1.5배 강화 보스로 전이 및 분노 포효 전역 알림 |
+| `GRANT_TREASURE_KEY` | — | 보물 상자 열쇠 획득 |
 
 ## 3. 하급 숲 샘플 맵 외부 풀
 

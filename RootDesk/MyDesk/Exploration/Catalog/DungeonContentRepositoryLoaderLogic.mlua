@@ -93,6 +93,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local localeKey = _DungeonContentRepositoryParseLogic:ReadRequiredString(eventData, row, "localeKey")
 			local hiddenBossTriggerId = eventDataRows:GetCell(row, "hiddenBossTriggerId") or ""
 			local notificationLocaleKey = eventDataRows:GetCell(row, "notificationLocaleKey") or ""
+			local promptLocaleKey = eventDataRows:GetCell(row, "promptLocaleKey") or ""
 			if eventId == "" or displayName == "" or (poolKind ~= "COMMON" and poolKind ~= "THEME")
 				or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, state.ContentThemes, true) or weight == nil or localeKey == "" or state.Events[eventId] ~= nil then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
@@ -107,7 +108,8 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			end
 			state.Events[eventId] = { eventId = eventId, id = eventId, displayName = displayName, name = displayName,
 				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey,
-				hiddenBossTriggerId = hiddenBossTriggerId, notificationLocaleKey = notificationLocaleKey, choices = {} }
+				hiddenBossTriggerId = hiddenBossTriggerId, notificationLocaleKey = notificationLocaleKey,
+				promptLocaleKey = promptLocaleKey, containsEmpowerBossOp = false, choices = {} }
 			table.insert(state.EventOrder, state.Events[eventId])
 			state.EventChoicesByEvent[eventId] = state.Events[eventId].choices
 		end
@@ -156,6 +158,17 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			table.sort(event.choices, function(a, b) return a.sortOrder < b.sortOrder end)
+			for _, choice in ipairs(event.choices) do
+				for _, opList in ipairs({ choice.cost, choice.success, choice.failure, choice.majorFailure }) do
+					if type(opList) == "table" then
+						for _, opItem in ipairs(opList) do
+							if type(opItem) == "table" and opItem.op == "EMPOWER_BOSS" then
+								event.containsEmpowerBossOp = true
+							end
+						end
+					end
+				end
+			end
 		end
 		return { ok = true }
 	end

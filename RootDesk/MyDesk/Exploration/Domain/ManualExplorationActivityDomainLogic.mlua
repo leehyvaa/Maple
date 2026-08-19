@@ -570,6 +570,19 @@ script ManualExplorationActivityDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void BroadcastWorldNotification(table run, string localeKey)
+		if run == nil or localeKey == nil or localeKey == "" then return end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local target = run.parties[partyId]
+			if target ~= nil then
+				target.pendingWorldNotificationLocaleKey = localeKey
+				target.pendingWorldNotificationTurn = run.turn or 0
+			end
+		end
+		log("DE-EVENT BROADCAST_NOTIFICATION key=" .. tostring(localeKey) .. " turn=" .. tostring(run.turn or 0))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResolveEventActivity(table run, table partyIn, string choice)
 		local party = partyIn
 		-- Resolves an event only after its client presentation has completed.
@@ -580,7 +593,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 			return { ok = false, code = "EVENT_NOT_PENDING" }
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
-		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO"
+		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO" or choice == "YES" or choice == "GATHER"
+		if choice == "NO" or choice == "PASS" or choice == "SKIP" then
+			investigate = false
+		end
 		party.trace = math.min(percentCap, party.trace + (investigate
 			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_TRACE_GAIN") or 0))
 		local resourceBeforeEvent = party.resourceScore or 0

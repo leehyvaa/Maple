@@ -215,6 +215,11 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			_TimerService:ClearTimer(facadeView.CombatIntroTimerId)
 		end
 		facadeView.CombatIntroTimerId = 0
+		if facadeView.AvatarPreloadTimeoutTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.AvatarPreloadTimeoutTimerId)
+		end
+		facadeView.AvatarPreloadTimeoutTimerId = 0
+		facadeView.AvatarGateResolved = false
 		facadeView.CombatPresentationKind = string.upper(replay.presentationKind or "MONSTER")
 		facadeView.CombatIntroHideOpponents = replay.ambushAgainstPlayer == true
 		facadeView.AmbushSlash.Enable = false
@@ -234,14 +239,62 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		for index = 1, 3 do
 			partyEntities[index].Enable = false
 		end
-		local usesMonsterFSM = false
-		self:StartMotionInterpolation(facade)
-		if not Environment:IsPublishedPlay() then
-			log("DE-PRESENTATION BATTLE_VIEW_VISIBLE mainWindow=" .. tostring(facadeView.MainWindow.Enable)
-				.. " battlePanel=" .. tostring(facadeView.BattlePanel.Enable)
-				.. " avatarStage=" .. tostring(facadeView.AvatarStage.Enable)
-				.. " monsterFSM=" .. tostring(usesMonsterFSM))
+		local rivalActors = { facadeView.Rival1Avatar, facadeView.Rival2Avatar, facadeView.Rival3Avatar, facadeView.Rival4Avatar }
+		for _, entity in ipairs(rivalActors) do
+			if isvalid(entity) then entity.Enable = false end
 		end
+		local appearances = {}
+		for _, cue in ipairs(replay.cues or {}) do
+			local cueType = string.lower(cue.type or "")
+			if cueType == "spawn" then
+				if cue.appearance ~= nil then
+					table.insert(appearances, cue.appearance)
+				end
+			else
+				break
+			end
+		end
+		local capturedSessionGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
+		local capturedReplayGeneration = context.replayGeneration or 0
+		local timeoutSeconds = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_AVATAR_PRELOAD_TIMEOUT_SECONDS")
+		if timeoutSeconds <= 0 then timeoutSeconds = 1.8 end
+		facadeView.AvatarPreloadTimeoutTimerId = _TimerService:SetTimerOnce(function()
+			facadeView.AvatarPreloadTimeoutTimerId = 0
+			self:ResolveAvatarPreloadGate(facade, capturedSessionGeneration, capturedReplayGeneration, "TIMEOUT")
+		end, timeoutSeconds)
+		log("DE-AVATAR PRELOAD_BATCH_BEGIN count=" .. tostring(#appearances)
+			.. " timeout=" .. tostring(timeoutSeconds) .. " replayGen=" .. tostring(capturedReplayGeneration))
+		_AvatarAppearanceUILogic:PreloadAppearancesDetailed(appearances, function(result)
+			self:ResolveAvatarPreloadGate(facade, capturedSessionGeneration, capturedReplayGeneration,
+				(result ~= nil and result.ok == true) and "SUCCESS" or "DEGRADED")
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResolveAvatarPreloadGate(any facade, integer capturedSessionGeneration, integer capturedReplayGeneration, string outcome)
+		local facadeView = facade
+		if facadeView.AvatarGateResolved == true then
+			return
+		end
+		if capturedSessionGeneration ~= _AvatarAppearanceUILogic:GetSessionGeneration() then
+			log("DE-AVATAR GATE_DROPPED_STALE_SESSION captured=" .. tostring(capturedSessionGeneration)
+				.. " current=" .. tostring(_AvatarAppearanceUILogic:GetSessionGeneration()))
+			return
+		end
+		local context = facadeView:BuildReplayContext()
+		if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(context, capturedReplayGeneration) then
+			log("DE-AVATAR GATE_DROPPED_STALE_REPLAY captured=" .. tostring(capturedReplayGeneration))
+			return
+		end
+		if facadeView.AvatarPreloadTimeoutTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.AvatarPreloadTimeoutTimerId)
+			facadeView.AvatarPreloadTimeoutTimerId = 0
+		end
+		facadeView.AvatarGateResolved = true
+		log("DE-AVATAR AVATAR_GATE_RELEASE outcome=" .. tostring(outcome)
+			.. " replayGen=" .. tostring(capturedReplayGeneration))
+		self:StartMotionInterpolation(facade)
+		_CombatReplayDirectorLogic:ContinueStartupAfterReady()
 	end
 
 	@ExecSpace("ClientOnly")

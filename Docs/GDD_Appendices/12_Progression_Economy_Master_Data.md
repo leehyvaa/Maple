@@ -279,6 +279,18 @@ PRACTICE = 에너지 미소비
 
 위 프로필의 코드용 단일 원본은 `master/drop_tables.json`이며 맵 JSON에는 ID만 저장합니다.
 
+### 2.3.1 던전 테마별 희귀 채집 재료 (성장 카탈로그)
+
+던전 이벤트 노드의 테마별 채집 이벤트에서 획득하는 고유 희귀 재료는 `GrowthItemCatalogData.csv`에 등록되어 관리됩니다.
+
+| 아이템 ID | 한글 이름 | 던전 테마 | 설명 |
+|---|---|---|---|
+| `luminous_bloom_forest` | 정령 이슬꽃 | 숲 (Forest) | 숲 테마 이벤트에서 채집 가능한 신비한 야광 꽃잎 |
+| `luminous_bloom_lava` | 잿불꽃 | 화산 (Lava) | 화산 테마 이벤트에서 채집 가능한 불꽃이 맺힌 광석 |
+| `luminous_bloom_snow` | 빙정꽃 | 빙하 (Snow) | 빙하 테마 이벤트에서 채집 가능한 얼지 않는 설화 |
+| `luminous_bloom_ruins` | 룬빛꽃 | 고대 유적 (Ruins) | 유적 테마 이벤트에서 채집 가능한 고대 영혼의 조각 |
+| `luminous_bloom_underwater` | 심해 산호꽃 | 수중 (Underwater) | 수중 테마 이벤트에서 채집 가능한 심해의 빛나는 산호 가지 |
+
 ### 2.4 공통 드롭 판정 모델
 
 ```text

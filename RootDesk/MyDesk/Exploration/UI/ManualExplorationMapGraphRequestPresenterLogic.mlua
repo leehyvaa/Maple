@@ -120,10 +120,16 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			-- Session-closure (turn-limit TIMEOUT) ends the dungeon silently server-side; surface
 			-- the forced-retreat reason to the user regardless of which settlement path fired
 			-- (live command result, or re-entry/resume onto an already-closed run).
+			local runId = tostring(view.Run ~= nil and view.Run.runId or view.Manual ~= nil and view.Manual.runId or plan.ownedClientActionId or "")
 			log("DE-MANUAL TIMEOUT_NOTICE reason=DUNGEON_TIMEOUT path="
-				.. tostring(plan.navigateAction or "SETTLEMENT"))
-			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.166"),
-				"MANUAL_DUNGEON_TIMEOUT")
+				.. tostring(plan.navigateAction or "SETTLEMENT") .. " runId=" .. runId)
+			_NoticePopupLogic:ShowNotice({
+				message = _PresentationCopyCatalogLogic:Text("ui.manual.166"),
+				reason = "MANUAL_DUNGEON_TIMEOUT",
+				dedupKey = "MANUAL_DUNGEON_TIMEOUT:" .. runId,
+				priority = 0,
+				resetPolicy = "KEEP_ONCE"
+			})
 		end
 		if plan.navigateAction ~= nil then
 			_UIScreenStateLogic:Navigate(plan.navigateAction, plan.navigatePayload or "")
@@ -248,9 +254,15 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			if plan.timeoutNotice == true then
 				-- Session-closure (turn-limit TIMEOUT) ends the dungeon silently on the server side;
 				-- show the user a notice popup so the forced retreat is not unexplained.
-				log("DE-MANUAL TIMEOUT_NOTICE reason=DUNGEON_TIMEOUT")
-				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.166"),
-					"MANUAL_DUNGEON_TIMEOUT")
+				local runId = tostring(view.Run ~= nil and view.Run.runId or view.Manual ~= nil and view.Manual.runId or plan.ownedClientActionId or "")
+				log("DE-MANUAL TIMEOUT_NOTICE reason=DUNGEON_TIMEOUT runId=" .. runId)
+				_NoticePopupLogic:ShowNotice({
+					message = _PresentationCopyCatalogLogic:Text("ui.manual.166"),
+					reason = "MANUAL_DUNGEON_TIMEOUT",
+					dedupKey = "MANUAL_DUNGEON_TIMEOUT:" .. runId,
+					priority = 0,
+					resetPolicy = "KEEP_ONCE"
+				})
 			end
 			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", plan.payloadJson)
 		end

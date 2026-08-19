@@ -54,6 +54,14 @@ script CombatReplayDirectorLogic extends Logic
 		self.Speed = normalSpeed
 		self.IsPaused = false
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ContinueStartupAfterReady()
+		local replay = self.ReplayData
+		if replay == nil or replay.cues == nil then
+			return
+		end
 		while self.CueIndex <= #replay.cues do
 			local cue = replay.cues[self.CueIndex]
 			if string.lower(cue.type or "") ~= "spawn" then
@@ -69,7 +77,7 @@ script CombatReplayDirectorLogic extends Logic
 			ambushByPlayer = replay.ambushByPlayer == true,
 			preBattleDamageBp = replay.preBattleDamageBp or 0
 		}))
-		log("DE-PRESENTATION REPLAY_READY cues=" .. tostring(#replay.cues) .. " winner=" .. replay.winner)
+		log("DE-PRESENTATION REPLAY_READY cues=" .. tostring(#replay.cues) .. " winner=" .. tostring(replay.winner))
 		local introSeconds = replay.ambushAgainstPlayer == true and 1.25 or 1.05
 		self.IntroTimerId = _TimerService:SetTimerOnce(self.BeginReplayAfterIntro, introSeconds)
 		log("DE-PRESENTATION INTRO_CLOCK seconds=" .. tostring(introSeconds))

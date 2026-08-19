@@ -32,3 +32,34 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
 
 A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 탐험대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 탐험대를 적극적으로 추격합니다.
+
+## Notice Popup Queue
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `IDLE (Closed)` | `Show(message)` / `ShowNotice(record)` | Popup available, not duplicate | `CurrentNotice = record`, `IsShowing = true`, render message/buttons, `GroupAlpha = 1`, `Enable = true` | `SHOWING` |
+| `SHOWING` | `ShowNotice(record)` | Duplicate (`dedupKey` or 0.25s burst key) | Drop duplicate, return `true` | `SHOWING` |
+| `SHOWING` | `ShowNotice(record)` | Not duplicate, queue depth < 10 | Enqueue record to `NoticeQueue`, return `true` | `SHOWING (Queued)` |
+| `SHOWING` | `ShowNotice(record)` | Not duplicate, queue depth >= 10 | Reject, log overflow warning, return `false` | `SHOWING` |
+| `SHOWING` | OK button (`HandleConfirm`) / Cancel (`HandleCancel`) | `IsShowing = true`, `IsTransitioning = false` | `IsTransitioning = true`, disable buttons, `GroupAlpha = 0`, start 0.08s timer | `TRANSITIONING` |
+| `TRANSITIONING` | 0.08s transition timer expires | `SessionGeneration` match | Execute notice callback via `pcall`, dequeue next item if available | `SHOWING` (next) or `IDLE` |
+| `ANY` | Screen route change (`ResetSession(action)`) | Always | Increment `SessionGeneration`, clear transition timer, keep `KEEP_ONCE` records (promoted to `DROP`), discard `DROP` records | `SHOWING` or `IDLE` |
+
+`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다.
+
+## Empowered Boss State
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `STANDARD` | 테마 채집 이벤트(`evt_luminous_bloom_*`)에서 [채집한다] 선택 | 보스 생존 (`bossDefeated == false`), 보스 미강화 (`bossTier == "STANDARD"`) | `bossTier = "EMPOWERED"`, 최대 HP ×1.5 및 잔여 HP 비례 스케일링, 공격력/마력 ×1.5, 전역 포효 알림 게시(클라이언트는 `runId`/`turn`/`localeKey` 소비 키로 1회 표시), 희귀 재료 지급 | `EMPOWERED` |
+| `EMPOWERED` | 보스전 승리 | `bossTier == "EMPOWERED"` | `empoweredBossDefeated = true` 기록, 정산 시 자원 배율 1.25배 및 부록 12 경험치 적용 | `DEFEATED` |
+| `STANDARD` / `DEFEATED` | 채집 이벤트 노드 진입 | 보스 사망 또는 이미 강화됨 | 이벤트 추첨 후보에서 원샷 제외 | `STANDARD` / `DEFEATED` |
+
+## Combat Replay Avatar Preload Gate
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `UNLOADED` | 조우 씬 진입 (`RenderSquadEncounter`) | 라이벌 아바타 외형 목록 존재 | `AvatarAppearanceUILogic:PreloadAppearances`로 1차 백그라운드 프리워밍 | `PREWARMED` |
+| `INIT_REPLAY` | `BeginCombatReplay(replay)` | 리플레이 데이터 유효 | 스폰 큐 내 모든 아바타 외형 추출, 배치 프리로드 시작, 1.8초 타임아웃 타이머 가동 | `PRELOADING` |
+| `PRELOADING` | 배치 프리로드 완료 또는 1.8초 타임아웃 만료 | `SessionGeneration` 및 `ReplayGeneration` 일치, 미해결 상태 | `AvatarGateResolved = true`, `ContinueStartupAfterReady()` 호출 (스폰 큐 발행, 인트로 시작) | `REPLAY_ACTIVE` |
+| `ANY` | 화면 이탈 (`ReleaseCombatPresentation`) | Always | 타임아웃 타이머 해제, `AvatarGateResolved = false`, 리플레이 세션 무효화 | `UNLOADED` |

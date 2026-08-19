@@ -31,6 +31,31 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsEventCandidateEligible(table run, table eventData)
+		if eventData == nil then return false end
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+		local triggerId = eventData.hiddenBossTriggerId or ""
+		if triggerId ~= "" and hidden ~= nil and hidden.triggerIds ~= nil and hidden.triggerIds[triggerId] == true then
+			return false
+		end
+		if eventData.id == "evt_dungeon_earthquake" then
+			local earthquakeActive = _ManualExplorationEnvironmentDomainLogic:IsEarthquakeActive(run)
+			if earthquakeActive or #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) < 1 then
+				return false
+			end
+		end
+		if eventData.containsEmpowerBossOp == true then
+			local env = run.environment
+			if env == nil or env.bossDefeated == true or (env.bossHp ~= nil and env.bossHp <= 0)
+				or env.bossTier == "EMPOWERED"
+				or (env.bossSession ~= nil and env.bossSession.status == "ENGAGED") then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SelectEvent(table runIn, table party, string nodeId)
 		local run = runIn
 		-- Selects an event from the dungeon-authored common/theme pool weights. Ordinary events are reusable;
@@ -54,25 +79,8 @@ script DungeonEventLogic extends Logic
 		local source = _DungeonContentRepositoryLogic:GetEventPool(dungeonId, poolKind)
 		local candidates = {}
 		local goodRateBp = self:GetGoodEventWeightRateBp(party.snapshots or {})
-		local earthquakeEventId = "evt_dungeon_earthquake"
-		local earthquakeActive = _ManualExplorationEnvironmentDomainLogic:IsEarthquakeActive(run)
-		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		for _, candidate in ipairs(source) do
-			local triggerId = candidate.data ~= nil and (candidate.data.hiddenBossTriggerId or "") or ""
-			local triggerConsumed = triggerId ~= "" and hidden ~= nil and hidden.triggerIds ~= nil
-				and hidden.triggerIds[triggerId] == true
-			if triggerConsumed then
-				-- Each seal trigger can fire only once in the shared dungeon Run.
-			elseif candidate.data ~= nil and candidate.data.id == earthquakeEventId then
-				if earthquakeActive then
-					-- Active quake suppresses this event from the probability table entirely.
-				elseif #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) < 1 then
-					-- No closeable edges exist on this graph.
-				else
-					table.insert(candidates, { data = candidate.data, choice = candidate.data.choices[1],
-						weight = candidate.weight })
-				end
-			else
+			if self:IsEventCandidateEligible(run, candidate.data) then
 				local choice = candidate.data.choices[1]
 				local weight = candidate.weight
 				if choice ~= nil and choice.nature == "GOOD" then
@@ -84,18 +92,7 @@ script DungeonEventLogic extends Logic
 		if #candidates == 0 then
 			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
 			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(dungeonId, poolKind)) do
-				local triggerId = candidate.data ~= nil and (candidate.data.hiddenBossTriggerId or "") or ""
-				local triggerConsumed = triggerId ~= "" and hidden ~= nil and hidden.triggerIds ~= nil
-					and hidden.triggerIds[triggerId] == true
-				if triggerConsumed then
-					-- The other pool may also reference the same one-shot trigger; suppress it here too.
-				elseif candidate.data ~= nil and candidate.data.id == earthquakeEventId then
-					if not earthquakeActive
-						and #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) > 0 then
-						table.insert(candidates, { data = candidate.data, choice = candidate.data.choices[1],
-							weight = candidate.weight })
-					end
-				else
+				if self:IsEventCandidateEligible(run, candidate.data) then
 					local choice = candidate.data.choices[1]
 					local weight = candidate.weight
 					if choice ~= nil and choice.nature == "GOOD" then
@@ -153,10 +150,16 @@ script DungeonEventLogic extends Logic
 			nodeSalt = authored ~= nil and authored.deterministicSalt or nil
 		end
 		local eventIdPrefix = "EVT_"
+		local promptLocaleKey = event.promptLocaleKey or ""
+		local containsEmpowerBossOp = (event.containsEmpowerBossOp == true)
+		local requiresBinaryDecision = (promptLocaleKey ~= "")
 		local activity = { kind = "EVENT", nodeId = nodeId, eventId = event.id, displayName = event.name,
 			localeKey = event.localeKey,
 			notificationLocaleKey = event.notificationLocaleKey or "",
 			hiddenBossTriggerId = event.hiddenBossTriggerId or "",
+			promptLocaleKey = promptLocaleKey,
+			containsEmpowerBossOp = containsEmpowerBossOp,
+			requiresBinaryDecision = requiresBinaryDecision,
 			description = _SystemTextCatalogLogic:Format("dungeon.event.description", { eventName = event.name }),
 			choiceLabel = choice.displayName, choiceLocaleKey = choice.localeKey,
 			choiceId = choice.choiceId, choice = choice,
@@ -406,6 +409,36 @@ script DungeonEventLogic extends Logic
 				math.floor((operation.value or 1) * bpFull))
 		elseif op == "TRIGGER_EARTHQUAKE" then
 			_ManualExplorationEnvironmentDomainLogic:TriggerEarthquake(run)
+		elseif op == "EMPOWER_BOSS" then
+			local itemId = operation.item_id or operation.resource_id or ""
+			local quantity = math.max(1, math.floor(tonumber(operation.quantity or operation.value or 1) or 1))
+			local notifKey = operation.notification_locale_key or "event.empowered_boss.roar"
+			local partyId = party ~= nil and party.partyId or ""
+			local actionToken = activity ~= nil and (activity.activityToken or activity.actionId) or salt
+			local opKey = "empower-boss:" .. tostring(partyId) .. ":" .. tostring(actionToken)
+			local empowerResult = _ManualExplorationBossDomainLogic:EmpowerMainBoss(run, partyId, activity.eventId or "", opKey)
+			if empowerResult.ok then
+				if not empowerResult.duplicate then
+					if itemId ~= "" and _ManualProgressionCargoSupportLogic ~= nil then
+						local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+						local itemData = { kind = "GATHERING_MATERIAL", templateId = itemId, quantity = quantity,
+							displayName = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, itemId) or "" }
+						local addResult = _ManualProgressionCargoSupportLogic:AddRecoveredItem(party, itemData, opKey .. ":item")
+						if not addResult.ok then
+							result.failureCode = addResult.code
+							return
+						end
+					end
+					self:BroadcastWorldNotification(run, notifKey)
+					result.bossEmpowered = true
+					result.grantedItemId = itemId
+					result.quantity = quantity
+				end
+			else
+				result.failureCode = empowerResult.code or "EMPOWER_BOSS_FAILED"
+				log_error("DE-EVENT EMPOWER_BOSS_FAILED code=" .. tostring(empowerResult.code) .. " party=" .. tostring(partyId))
+				return
+			end
 		elseif op == "WEIGHTED_REWARD" then
 			local totalWeight = 0
 			for _, entry in ipairs(operation.entries or {}) do
@@ -507,6 +540,24 @@ script DungeonEventLogic extends Logic
 			.. " success=" .. tostring(check.success) .. " stat=" .. tostring(effectiveStat)
 			.. " required=" .. tostring(check.requiredStat) .. " roll=" .. tostring(check.roll))
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BroadcastWorldNotification(table run, string localeKey)
+		if run == nil or localeKey == nil or localeKey == "" then return end
+		local parties = run.parties or (run.manual ~= nil and run.manual.parties or nil)
+		local partyOrder = run.partyOrder or (run.manual ~= nil and run.manual.partyOrder or nil)
+		local turn = run.turn or (run.manual ~= nil and run.manual.turn or 0)
+		if parties ~= nil and partyOrder ~= nil then
+			for _, partyId in ipairs(partyOrder) do
+				local target = parties[partyId]
+				if target ~= nil then
+					target.pendingWorldNotificationLocaleKey = localeKey
+					target.pendingWorldNotificationTurn = turn
+				end
+			end
+		end
+		log("DE-EVENT BROADCAST_NOTIFICATION key=" .. tostring(localeKey) .. " turn=" .. tostring(turn))
 	end
 
 end

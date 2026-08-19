@@ -1,0 +1,90 @@
+@Logic
+script NoticeQueuePolicyLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table Normalize(table noticeIn)
+		-- Normalizes incoming notice table fields and applies canonical defaults.
+		if noticeIn == nil or type(noticeIn) ~= "table" then return nil end
+		local message = tostring(noticeIn.message or "")
+		if message == "" then return nil end
+		return {
+			message = message,
+			reason = tostring(noticeIn.reason or "UNSPECIFIED"),
+			onConfirm = noticeIn.onConfirm,
+			onCancel = noticeIn.onCancel,
+			priority = tonumber(noticeIn.priority) or 0,
+			timestamp = tonumber(noticeIn.timestamp) or _UtilLogic.ElapsedSeconds,
+			dedupKey = noticeIn.dedupKey ~= nil and tostring(noticeIn.dedupKey) or nil,
+			resetPolicy = (noticeIn.resetPolicy == "KEEP_ONCE") and "KEEP_ONCE" or "DROP"
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildBurstKey(table notice)
+		-- Builds a burst dedup key for notices without an explicit semantic dedupKey.
+		return tostring(notice.reason or "") .. "::" .. tostring(notice.message or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsDuplicate(table queue, table currentNotice, table notice, number burstWindow, number now)
+		-- Checks whether an equivalent notice is already currently showing or waiting in queue.
+		local hasExplicitKey = notice.dedupKey ~= nil and notice.dedupKey ~= ""
+		local burstKey = self:BuildBurstKey(notice)
+
+		if currentNotice ~= nil then
+			if hasExplicitKey and currentNotice.dedupKey == notice.dedupKey then
+				return true
+			elseif not hasExplicitKey then
+				local currentBurstKey = self:BuildBurstKey(currentNotice)
+				if currentBurstKey == burstKey and (now - (currentNotice.timestamp or 0)) < burstWindow then
+					return true
+				end
+			end
+		end
+
+		for _, queued in ipairs(queue or {}) do
+			if hasExplicitKey and queued.dedupKey == notice.dedupKey then
+				return true
+			elseif not hasExplicitKey then
+				local queuedBurstKey = self:BuildBurstKey(queued)
+				if queuedBurstKey == burstKey and (now - (queued.timestamp or 0)) < burstWindow then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Enqueue(table queue, table notice, integer maxQueueSize)
+		-- Adds a validated notice to the waiting FIFO queue or rejects if queue is saturated.
+		if queue == nil then return false end
+		if #queue >= maxQueueSize then
+			log_warning("DE-UI NOTICE_QUEUE_OVERFLOW reason=" .. tostring(notice.reason)
+				.. " depth=" .. tostring(#queue) .. " max=" .. tostring(maxQueueSize))
+			return false
+		end
+		table.insert(queue, notice)
+		log("DE-UI NOTICE_QUEUE_ENQUEUED reason=" .. tostring(notice.reason) .. " depth=" .. tostring(#queue))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FilterOnSessionReset(table queue, string nextAction)
+		-- Retains KEEP_ONCE items (downgrading them to DROP) and discards DROP items upon screen reset.
+		local newQueue = {}
+		local dropped = 0
+		local kept = 0
+		for _, queued in ipairs(queue or {}) do
+			if queued.resetPolicy == "KEEP_ONCE" then
+				queued.resetPolicy = "DROP"
+				table.insert(newQueue, queued)
+				kept += 1
+			else
+				dropped += 1
+			end
+		end
+		return { queue = newQueue, dropped = dropped, kept = kept }
+	end
+
+end

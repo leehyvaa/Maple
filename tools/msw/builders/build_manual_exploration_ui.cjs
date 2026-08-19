@@ -200,6 +200,7 @@ b.sprite("ScreenRoot/EventRoot/Window/EventFx",{pos:[0,90],rect_size:[620,390],i
 text("ScreenRoot/EventRoot/Window/EventTitle","숲의 룬 제단",{anchor:"top-center",pos:[0,-66],rect_size:[900,80],size:46,bold:true,color:"#FFF1C8",outline:true,outline_color:"#17351D",outline_width:4});
 text("ScreenRoot/EventRoot/Window/EventLog","오래된 룬이 빛나며 숲의 기억을 보여 줍니다.",{anchor:"bottom-center",pos:[0,190],rect_size:[1040,150],size:30,bold:true,color:"#FFFFFF",outline:true,outline_color:"#102010",outline_width:3});
 button("ScreenRoot/EventRoot/Window/ContinueButton","기억을 확인하고 계속",{anchor:"bottom-center",pos:[0,62],rect_size:[380,96],image_ruid:R.ok,font_size:27});
+button("ScreenRoot/EventRoot/Window/PassButton","아니오",{anchor:"bottom-center",pos:[140,62],rect_size:[240,94],font_size:30,enable:false});
 
 // Node function yes/no choice (monster hunt / resource gather). Authored Enable=false until Presenter opens it.
 b.empty("ScreenRoot/NodeFunctionChoiceRoot",{anchor:"stretch",enable:false,display_order:3600});
@@ -282,7 +283,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   LockPanel:"ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel",LockNeedle:"ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Track/Needle",SpikePanel:"ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel",
   SpikeDragSurface:"ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragSurface",SpikeCursor:"ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragCursor",ArrowPanel:"ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel",
   ArrowDragSurface:"ScreenRoot/ActivityRoot/MiniGamePopup",ArrowPlayer:"ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Player",
-  EventRoot:"ScreenRoot/EventRoot",EventTitle:"ScreenRoot/EventRoot/Window/EventTitle",EventLog:"ScreenRoot/EventRoot/Window/EventLog",EventContinueButton:"ScreenRoot/EventRoot/Window/ContinueButton",
+  EventRoot:"ScreenRoot/EventRoot",EventTitle:"ScreenRoot/EventRoot/Window/EventTitle",EventLog:"ScreenRoot/EventRoot/Window/EventLog",EventContinueButton:"ScreenRoot/EventRoot/Window/ContinueButton",EventPassButton:"ScreenRoot/EventRoot/Window/PassButton",
   NodeFunctionChoiceRoot:"ScreenRoot/NodeFunctionChoiceRoot",NodeFunctionChoiceTitle:"ScreenRoot/NodeFunctionChoiceRoot/Window/Title",NodeFunctionChoiceBody:"ScreenRoot/NodeFunctionChoiceRoot/Window/Body",
   NodeFunctionChoiceYesButton:"ScreenRoot/NodeFunctionChoiceRoot/Window/YesButton",NodeFunctionChoiceNoButton:"ScreenRoot/NodeFunctionChoiceRoot/Window/NoButton",
   EncounterRoot:"ScreenRoot/EncounterRoot",EncounterTitle:"ScreenRoot/EncounterRoot/Window/Title",EncounterBody:"ScreenRoot/EncounterRoot/Window/Body",

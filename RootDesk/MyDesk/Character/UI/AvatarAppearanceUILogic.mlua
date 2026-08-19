@@ -41,8 +41,8 @@ script AvatarAppearanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PreloadAppearances(table appearances, any completeCallback)
-		-- Preloads a deduplicated appearance batch before any visible costume mutation occurs.
+	method void PreloadAppearancesDetailed(table appearances, any completeCallback)
+		-- Preloads a deduplicated appearance batch returning detailed batch outcome.
 		local capturedGeneration = self.SessionGeneration
 		if self.CachedRuids == nil then
 			self.CachedRuids = {}
@@ -54,7 +54,7 @@ script AvatarAppearanceUILogic extends Logic
 		end
 		if #ruids == 0 then
 			if completeCallback ~= nil and capturedGeneration == self.SessionGeneration then
-				completeCallback(true)
+				completeCallback({ ok = true, total = 0, failed = 0, success = 0, cached = true, failedRuids = {} })
 			elseif capturedGeneration ~= self.SessionGeneration then
 				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration="
 					.. tostring(capturedGeneration) .. " currentGeneration=" .. tostring(self.SessionGeneration))
@@ -63,23 +63,46 @@ script AvatarAppearanceUILogic extends Logic
 		end
 		_ResourceService:PreloadAsync(ruids, function(statuses)
 			local failed = 0
+			local success = 0
+			local failedRuids = {}
+			local statusByRuid = {}
 			for index, ruid in ipairs(ruids) do
 				local status = statuses ~= nil and statuses[index] or nil
+				statusByRuid[ruid] = status
 				if status == PreloadResultStatus.Success then
 					self.CachedRuids[ruid] = true
+					success += 1
 				else
 					failed += 1
+					table.insert(failedRuids, ruid)
 				end
 			end
-			log("DE-AVATAR PRELOAD_DONE count=" .. tostring(#ruids) .. " failed=" .. tostring(failed)
-				.. " generation=" .. tostring(capturedGeneration))
+			log("DE-AVATAR PRELOAD_DONE count=" .. tostring(#ruids) .. " success=" .. tostring(success)
+				.. " failed=" .. tostring(failed) .. " generation=" .. tostring(capturedGeneration))
 			if capturedGeneration ~= self.SessionGeneration then
 				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration="
 					.. tostring(capturedGeneration) .. " currentGeneration=" .. tostring(self.SessionGeneration))
 				return
 			end
 			if completeCallback ~= nil then
-				completeCallback(failed == 0)
+				completeCallback({
+					ok = (failed == 0),
+					total = #ruids,
+					success = success,
+					failed = failed,
+					failedRuids = failedRuids,
+					statusByRuid = statusByRuid
+				})
+			end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreloadAppearances(table appearances, any completeCallback)
+		-- Preloads a deduplicated appearance batch before any visible costume mutation occurs.
+		self:PreloadAppearancesDetailed(appearances, function(result)
+			if completeCallback ~= nil then
+				completeCallback(result ~= nil and result.ok == true)
 			end
 		end)
 	end

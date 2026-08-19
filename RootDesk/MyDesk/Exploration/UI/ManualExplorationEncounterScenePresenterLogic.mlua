@@ -16,6 +16,9 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			facadeView:SetEncounterChoiceButtonsVisible(false, false)
 			return
 		end
+		if dto.encounter ~= nil and dto.encounter.memberAppearances ~= nil and #dto.encounter.memberAppearances > 0 then
+			_AvatarAppearanceUILogic:PreloadAppearances(dto.encounter.memberAppearances, nil)
+		end
 		local mode = dto.encounter.presentationMode or "APPROACH_CHOICE"
 		local sceneKey = tostring(dto.encounter.otherPartyId) .. ":" .. mode
 		if mode == "APPROACH_CHOICE" and facadeView.EncounterSceneKey ~= sceneKey then
@@ -124,7 +127,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		local appearances = {}
 		for index, actor in ipairs(rivals) do
 			if isvalid(actor) then
-				actor.Enable = true
+				actor.Enable = false
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalStart[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = true
 				appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
@@ -157,6 +160,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			for index, actor in ipairs(rivals) do
 				if isvalid(actor) then
 					_AvatarAppearanceUILogic:Apply(actor, appearances[index])
+					actor.Enable = true
 				end
 			end
 		end)
@@ -174,6 +178,11 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		local now = _UtilLogic.ElapsedSeconds
 		facadeView.EncounterSceneElapsed += now - previousElapsed
 		local progress = math.min(1, facadeView.EncounterSceneElapsed / layout.approachDuration)
+		if progress >= 0.25 then
+			for _, actor in ipairs(rivals) do
+				if isvalid(actor) and not actor.Enable then actor.Enable = true end
+			end
+		end
 		for index, actor in ipairs(allies) do
 			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(
@@ -212,6 +221,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalTarget[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = true
+				actor.Enable = true
 				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
