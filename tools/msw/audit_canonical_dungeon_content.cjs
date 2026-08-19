@@ -124,12 +124,13 @@ function checkOperations(operations, label) {
 }
 
 const expectedCounts = {
-  MonsterFullData: 56,
+  MonsterFullData: 61,
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
   DungeonMonsterPoolData: 110,
   DungeonHiddenBossPoolData: 20,
-  MonsterDropData: 142,
+  DungeonDimensionalBossPoolData: 20,
+  MonsterDropData: 152,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -199,6 +200,24 @@ for (const row of data.DungeonHiddenBossPoolData) {
   hiddenBossMonsterIds.add(row.monsterId);
 }
 for (const dungeon of dungeons) check((hiddenBossPoolCoverage.get(dungeon.dungeonId) || 0) >= 1, `${dungeon.dungeonId} hidden boss pool empty`);
+
+const dimensionalBossPoolCoverage = new Map();
+const dimensionalBossMonsterIds = new Set();
+for (const row of data.DungeonDimensionalBossPoolData) {
+  check(dungeonIds.has(row.dungeonId), `dimensional boss pool missing dungeon ${row.dungeonId}`);
+  check(monsterIds.has(row.monsterId), `dimensional boss pool missing monster ${row.monsterId}`);
+  strictNumber(row.weight, `${row.dungeonId}:${row.monsterId}.dimensionalWeight`, { integer: true, min: 1 });
+  strictNumber(row.mobility, `${row.dungeonId}:${row.monsterId}.dimensionalMobility`, { integer: true, min: 1, max: 25 });
+  const dungeon = dungeonById.get(row.dungeonId);
+  const monster = monsterById.get(row.monsterId);
+  if (dungeon && monster) {
+    check(monster.themeId === dungeon.themeId, `${row.dungeonId}:${row.monsterId} dimensional theme mismatch`);
+    check(monster.monsterKind === "BOSS", `${row.dungeonId}:${row.monsterId} dimensional candidate must be BOSS`);
+  }
+  dimensionalBossPoolCoverage.set(row.dungeonId, (dimensionalBossPoolCoverage.get(row.dungeonId) || 0) + 1);
+  dimensionalBossMonsterIds.add(row.monsterId);
+}
+for (const dungeon of dungeons) check((dimensionalBossPoolCoverage.get(dungeon.dungeonId) || 0) >= 1, `${dungeon.dungeonId} dimensional boss pool empty`);
 
 const skillCatalog = readCsv("SkillCatalogData");
 const canonicalSlotSkillIds = new Set(skillCatalog

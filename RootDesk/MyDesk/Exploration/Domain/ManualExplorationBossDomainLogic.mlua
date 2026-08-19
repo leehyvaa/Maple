@@ -678,10 +678,11 @@ script ManualExplorationBossDomainLogic extends Logic
 						participant.resourceScore = (participant.resourceScore or 0) + awardedScore
 					end
 				else
+					local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
+					local bKey = (entry.battleKey ~= nil and entry.battleKey ~= "") and entry.battleKey
+						or _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, participant,
+							{ nodeId = participant.nodeId or "N21", encounterKind = "BOSS" })
 					if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, participant) then
-						local bKey = (entry.battleKey ~= nil and entry.battleKey ~= "") and entry.battleKey
-							or _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, participant,
-								{ nodeId = participant.nodeId or "N21", encounterKind = "BOSS" })
 						local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
 							run, participant, bKey, "BOSS", "BOSS_FAILURE", { schemaVersion = 1, applied = false })
 						if not defeat.ok then
@@ -691,9 +692,20 @@ script ManualExplorationBossDomainLogic extends Logic
 							participant.injuryCause = "BOSS_FAILURE"
 						end
 					else
-						participant.state = "DEFEATED"
-						participant.retainedRewardBp = forcedRoutRetainedRewardBp
-						participant.injuryCause = "BOSS_FAILURE"
+						if isSymmetry then
+							local defeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+								run, participant, bKey, "BOSS", "BOSS_FAILURE", { schemaVersion = 1, applied = false })
+							if not defeat.ok then
+								log_error("DE-BOSS BOSS_DEFEAT_FAILED code=" .. tostring(defeat.code))
+								participant.state = "FORCED_ROUTED"
+								participant.retainedRewardBp = forcedRoutRetainedRewardBp
+								participant.injuryCause = "BOSS_FAILURE"
+							end
+						else
+							participant.state = "DEFEATED"
+							participant.retainedRewardBp = forcedRoutRetainedRewardBp
+							participant.injuryCause = "BOSS_FAILURE"
+						end
 					end
 				end
 			end

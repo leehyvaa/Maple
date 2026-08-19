@@ -433,8 +433,13 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			if run.environment.dimensionalBoss == nil then
 				local dimBossPool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(run.dungeonId or "")
 				if #dimBossPool > 0 then
-					local picked = dimBossPool[1]
-					local spawnNodeId = _DungeonExplorationRulesLogic:EnsureHiddenBossSpawnNode(run)
+					local picked = _DungeonExplorationRulesLogic:PickHiddenBossCandidate(run.seed, run.turn, dimBossPool) or dimBossPool[1]
+					local allNodeIds = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
+					local spawnNodeId = _DungeonExplorationRulesLogic:GetCollapseDestination(
+						run.seed, run.turn, "DIMENSIONAL_BOSS_SPAWN", allNodeIds, "")
+					if spawnNodeId == "" or spawnNodeId == nil then
+						spawnNodeId = _DungeonExplorationRulesLogic:EnsureHiddenBossSpawnNode(run)
+					end
 					run.environment.dimensionalBoss = {
 						schemaVersion = 1,
 						active = true,

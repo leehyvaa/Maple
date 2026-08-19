@@ -652,12 +652,21 @@ script ManualExplorationNodeDomainLogic extends Logic
 			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
 		elseif not _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(run.runRuleVersion or "")
-			if isSymmetry and pending.encounterKind == "MONSTER" then
+			local isRegularMonsterBattle = pending.encounterKind == "MONSTER"
+				or pending.encounterKind == "NORMAL"
+				or pending.encounterKind == "ELITE"
+			if isSymmetry and isRegularMonsterBattle then
 				local battleKey = pending.battleKey ~= nil and pending.battleKey ~= "" and pending.battleKey
 					or _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, party, pending)
-				_ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(party, -10000)
-				_ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
+				local hpResult = _ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(party, -10000)
+				if hpResult == nil or hpResult.ok ~= true then
+					return { ok = false, code = hpResult ~= nil and hpResult.code or "NPC_HP_APPLY_FAILED" }
+				end
+				local defeat = _ExplorationCombatDefeatDomainLogic:ApplyRegularCombatDefeat(
 					run, party, battleKey, "MONSTER", "MONSTER_DEFEAT", { schemaVersion = 1, applied = false })
+				if defeat == nil or defeat.ok ~= true then
+					return { ok = false, code = defeat ~= nil and defeat.code or "NPC_MONSTER_DEFEAT_FAILED" }
+				end
 			else
 				local forcedRetainedBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
 				party.retainedRewardBp = party.retainedRewardBp or forcedRetainedBp

@@ -32,6 +32,8 @@ marker(defeatDomain, "BuildPlayerRegularCombatDefeatPlan", "PLAYER_DEFEAT_FACADE
 marker(defeatDomain, "CommitPlayerRegularCombatDefeatPlan", "PLAYER_DEFEAT_FACADE_COMMIT");
 marker(defeatDomain, "ApplyPlayerRegularCombatDefeat", "PLAYER_DEFEAT_FACADE_APPLY");
 marker(defeatDomain, "isPlayer then", "PLAYER_SCOPED_PUBLICATION_GUARD");
+const playerDefeatMethodMatches = (defeatDomain.match(/method\s+table\s+ApplyPlayerRegularCombatDefeat/g) || []).length;
+assertThat(playerDefeatMethodMatches === 1, "APPLY_PLAYER_DEFEAT_DECLARED_EXACTLY_ONCE");
 
 // 3. Player vs Rival defeat symmetry
 marker(manualState, "ApplyRegularCombatDefeat(\n\t\t\t\tmanual, rivalParty, keyResult.battleKey, \"RIVAL\", \"RIVAL_DEFEAT\", plunderSummary)", "MANUAL_PLAYER_WIN_RIVAL_DEFEAT_SYMMETRY");
@@ -48,9 +50,14 @@ marker(autoEncounter, "resolutionMode = \"NPC_PROXY\"", "AUTO_NPC_PROXY_RESOLUTI
 // 5. Goal AI for manual simulation
 marker(manualSim, "TickStrategyPlan(run, npc)", "MANUAL_NPC_GOAL_AI_DISPATCH");
 marker(manualSim, "ChooseNpcNextNode(run, npc)", "MANUAL_NPC_LEGACY_FALLBACK");
+marker(manualNode, "isRegularMonsterBattle", "MANUAL_NPC_REGULAR_MONSTER_BATTLE_GUARD");
 marker(manualNode, "ApplyRegularCombatDefeat(\n\t\t\t\t\trun, party, battleKey, \"MONSTER\", \"MONSTER_DEFEAT\"", "MANUAL_NPC_MONSTER_DEFEAT_SYMMETRY");
 
-// 6. GDD Documentation
+// 6. Boss defeat symmetry
+const bossDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationBossDomainLogic.mlua");
+marker(bossDomain, "ApplyRegularCombatDefeat(\n\t\t\t\t\t\t\t\trun, participant, bKey, \"BOSS\", \"BOSS_FAILURE\"", "MANUAL_BOSS_NPC_DEFEAT_SYMMETRY");
+
+// 7. GDD Documentation
 marker(gdd06, "PartyPower", "GDD06_PROXY_DOCUMENTED");
 marker(gdd10, "세션 내 모든 탐험 파티(플레이어 및 라이벌/NPC)에 공통으로 대칭 적용", "GDD10_SYMMETRY_DOCUMENTED");
 

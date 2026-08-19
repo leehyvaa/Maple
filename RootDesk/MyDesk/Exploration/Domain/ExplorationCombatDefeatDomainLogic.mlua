@@ -555,16 +555,6 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyPlayerRegularCombatDefeat(table run, table party, string battleKey,
-			string defeatKind, string injuryCause, table plunderSummary)
-		-- Applies the single authoritative player-only regular defeat transition with retry idempotency.
-		local builtPlan = self:BuildPlayerRegularCombatDefeatPlan(run, party, battleKey,
-			defeatKind, injuryCause, plunderSummary)
-		if not builtPlan.ok or builtPlan.duplicate == true then return builtPlan end
-		return self:CommitPlayerRegularCombatDefeatPlan(run, party, builtPlan)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ApplyManualMonsterReplayOutcome(table data, table applied, table playerParty, table replay,
 			integer percentFull, integer bpFull)
 		-- Owns monster replay defeat transitions while preserving boss and reward behavior.

@@ -62,8 +62,17 @@ script DungeonContentRepositoryParseLogic extends Logic
 		if raw == nil or raw == "" then
 			return nil
 		end
-		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then
+		local normalized = string.match(raw, "^%s*(.-)%s*$") or raw
+		if normalized == "[]" or normalized == "{}" then
+			return {}
+		end
+		local decodeOk, decoded = pcall(function()
+			return _HttpService:JSONDecode(normalized)
+		end)
+		if not decodeOk or type(decoded) ~= "table" then
+			log_error("DE-DATA JSON_DECODE_FAILED row=" .. tostring(row)
+				.. " column=" .. tostring(column)
+				.. " error=" .. tostring(decoded))
 			return nil
 		end
 		return decoded

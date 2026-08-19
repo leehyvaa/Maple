@@ -287,6 +287,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	method table SupportAdvanceDimensionalBossStep(table run, string partyId, integer graphSchemaVersion,
 			string runRuleVersion, string runRulesVersion)
 		local stepResult = _ManualExplorationDimensionalBossDomainLogic:StepDimensionalBoss(run)
+		if stepResult == nil or stepResult.ok ~= true then
+			return { ok = false, code = stepResult ~= nil and stepResult.code or "DIMENSIONAL_BOSS_STEP_FAILED" }
+		end
 		if stepResult.stopReason == "REPLAY" then
 			run.stopReason = "REPLAY"
 		end
@@ -297,6 +300,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	method table SupportAdvanceHiddenBossStep(table run, string partyId, integer graphSchemaVersion,
 			string runRuleVersion, string runRulesVersion)
 		local stepResult = _ManualExplorationHiddenBossDomainLogic:StepHiddenBoss(run)
+		if stepResult == nil or stepResult.ok ~= true then
+			return { ok = false, code = stepResult ~= nil and stepResult.code or "HIDDEN_BOSS_STEP_FAILED" }
+		end
 		if stepResult.stopReason == "REPLAY" then
 			run.stopReason = "REPLAY"
 		end
