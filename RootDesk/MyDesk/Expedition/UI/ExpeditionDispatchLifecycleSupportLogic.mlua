@@ -155,7 +155,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.Handlers.auto = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoButton.Entity, view.StartAuto)
 		if isvalid(view.ConfirmMembersEntity) then
 			view.Handlers.confirmMembers = _UIScreenStateLogic:BindClick(view.Handlers, view.ConfirmMembersEntity,
-				view.ConfirmMembers)
+				view.ConfirmCurrentStep)
 		end
 		if isvalid(view.EquipmentChangeEntity) then
 			view.Handlers.equipmentChange = _UIScreenStateLogic:BindClick(view.Handlers, view.EquipmentChangeEntity,
@@ -362,10 +362,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRenderSquadOverview(string sessionKey)
+		-- Renders squad status cards and keeps the separate formation action available only while idle.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
-
-		-- Updates client presentation state for render squad overview.
 		local manual = view:GetManualRun()
 		view.ManualOccupied = manual ~= nil
 		view.ManualSquadId = manual ~= nil and (manual.squadId or view.Snapshot.activeSquadId) or ""
@@ -380,6 +379,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				local status = _PresentationCopyCatalogLogic:Text("ui.dispatch.009")
 				local lockReason = view:GetSquadJobLockReason(squad)
 				local job = view:FindAutoJob(squad.squadId)
+				formation.Entity.Enable = view.ManualSquadId ~= squad.squadId
+					and job == nil and lockReason == ""
 				if view.ManualSquadId == squad.squadId then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.010")
 				elseif job ~= nil then

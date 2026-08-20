@@ -347,8 +347,9 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectGrade(string grade)
-		-- Delegates SelectGrade while this class preserves its public compatibility boundary.
+		-- Delegates SelectGrade and clears the explicit dungeon confirmation state.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("default", grade)
+		self:RefreshDungeonSelection()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -374,14 +375,73 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectDungeon(integer index)
-		-- Updates client presentation state for select dungeon.
+		-- Selects one dungeon for review without advancing until the shared confirmation button is pressed.
 		local dungeon = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
 		if dungeon == nil then
 			return
 		end
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
-		self:SetStep("MEMBERS")
+		self:RefreshDungeonSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshDungeonSelection()
+		-- Synchronizes dungeon markers, recommendation details, and the step confirmation gate.
+		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button }
+		for index, button in ipairs(buttons) do
+			local marker = button.Entity:GetChildByName("SelectionMark")
+			local row = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
+			if isvalid(marker) then
+				marker.Enable = self.SelectedDungeon ~= nil and row ~= nil
+					and row.dungeonId == self.SelectedDungeon.dungeonId
+			end
+		end
+		if isvalid(self.ConfirmMembersEntity) and self.CurrentStep == "DUNGEON" then
+			self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil
+		end
+		if self.SelectedDungeon == nil then
+			return
+		end
+		local dungeon = self.SelectedDungeon
+		local themes = { FOREST = _PresentationCopyCatalogLogic:Text("ui.dispatch.027"),
+			LAVA = _PresentationCopyCatalogLogic:Text("ui.dispatch.028"),
+			SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
+			RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.030"),
+			UNDERWATER = _PresentationCopyCatalogLogic:Text("ui.dispatch.031") }
+		local squadPower = 0
+		local squad = nil
+		for _, candidate in ipairs(self.Snapshot ~= nil and (self.Snapshot.squads or {}) or {}) do
+			if candidate.squadId == self.SelectedSquadId then
+				squad = candidate
+				break
+			end
+		end
+		for _, characterId in ipairs(squad ~= nil and (squad.memberIds or {}) or {}) do
+			local character = self:FindRosterCharacter(characterId)
+			if character ~= nil then
+				squadPower += character.power or 0
+			end
+		end
+		local durationMinutes = math.max(1,
+			_PresentationUnitConversionLogic:MillisecondsToCeilMinutes(dungeon.durationMs or 0))
+		local detail = dungeon.dungeonName
+			.. "\n"
+			.. tostring(themes[dungeon.themeId] or dungeon.themeId)
+			.. " · "
+			.. tostring(dungeon.nodeCount)
+			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.032")
+			.. tostring(dungeon.recommendedPower)
+			.. " · "
+			.. tostring(durationMinutes)
+			.. "m"
+		if squadPower > 0 then
+			detail = detail .. " · CP " .. tostring(squadPower)
+		end
+		if dungeon.environmentSummary ~= nil and dungeon.environmentSummary ~= "" then
+			detail = detail .. "\n" .. tostring(dungeon.environmentSummary)
+		end
+		self.DetailText.Text = detail
 	end
 
 	@ExecSpace("ClientOnly")
@@ -609,6 +669,40 @@ script ExpeditionDispatchUILogic extends Logic
 			confirmMembersEntity = self.ConfirmMembersEntity,
 			detailText = self.DetailText
 		})
+		self:RefreshSelectedMemberSlots()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSelectedMemberSlots()
+		-- Keeps the three persistent selection slots aligned with the current member draft.
+		local rootPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectionSlot"
+		for index = 1, 3 do
+			local slot = _EntityService:GetEntityByPath(rootPath .. tostring(index))
+			if isvalid(slot) then
+				local characterId = self.SelectedMemberIds ~= nil and self.SelectedMemberIds[index] or nil
+				local character = characterId ~= nil and self:FindRosterCharacter(characterId) or nil
+				slot.TextGUIRendererComponent.Text = character ~= nil
+					and self:CharacterName(character) or tostring(index)
+				local marker = slot:GetChildByName("Active")
+				if isvalid(marker) then
+					marker.Enable = character ~= nil
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmCurrentStep()
+		-- Routes the shared confirmation control to dungeon review or the authoritative member save.
+		if self.CurrentStep == "DUNGEON" then
+			if self.SelectedDungeon ~= nil then
+				self:SetStep("MEMBERS")
+			end
+			return
+		end
+		if self.CurrentStep == "MEMBERS" then
+			self:ConfirmMembers()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -758,6 +852,7 @@ script ExpeditionDispatchUILogic extends Logic
 	method void SetStep(string step)
 		-- Updates client presentation state for set step.
 		self.CurrentStep = step
+		self:RefreshStepRail(step)
 		self.SquadStep.Enable = step == "SQUADS"
 		self.DungeonStep.Enable = step == "DUNGEON"
 		if isvalid(self.MembersStep) then
@@ -766,7 +861,10 @@ script ExpeditionDispatchUILogic extends Logic
 		self.ModeStep.Enable = step == "MODE"
 		self.BackButton.Entity.Enable = step ~= "SQUADS"
 		if isvalid(self.ConfirmMembersEntity) then
-			self.ConfirmMembersEntity.Enable = step == "MEMBERS"
+			self.ConfirmMembersEntity.Enable = step == "DUNGEON" or step == "MEMBERS"
+			if step == "DUNGEON" then
+				self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil
+			end
 		end
 		self.DetailText.Entity.Enable = step ~= "MEMBERS"
 		self.StepText.Text = step == "SQUADS"
@@ -781,6 +879,7 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		if step == "DUNGEON" then
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.080")
+			self:RefreshDungeonSelection()
 		end
 		if step == "MEMBERS" then
 			self:RenderMemberSelection()
@@ -793,12 +892,40 @@ script ExpeditionDispatchUILogic extends Logic
 					and _PresentationCopyCatalogLogic:Text("ui.dispatch.081")
 					or _PresentationCopyCatalogLogic:Text("ui.dispatch.082"))
 			self.AutoButton.Entity.Enable = true
-			self.DetailText.Text = self.SelectedDungeon.dungeonName
+			self.DetailText.Text = self:BuildDispatchSelectionSummary()
 				.. "\n"
 				.. (blocked
 				and _PresentationCopyCatalogLogic:Text("ui.dispatch.083")
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.084"))
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshStepRail(string step)
+		-- Marks the current position on the four-step progress rail without changing navigation ownership.
+		local steps = { "SQUADS", "DUNGEON", "MEMBERS", "MODE" }
+		local rootPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/ProgressRail/Step"
+		for index, key in ipairs(steps) do
+			local entity = _EntityService:GetEntityByPath(rootPath .. tostring(index) .. "/Active")
+			if isvalid(entity) then
+				entity.Enable = key == step
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildDispatchSelectionSummary()
+		-- Builds the accumulated squad, dungeon, and member summary shown before choosing a mode.
+		local names = {}
+		for _, characterId in ipairs(self.SelectedMemberIds or {}) do
+			local character = self:FindRosterCharacter(characterId)
+			if character ~= nil then
+				table.insert(names, self:CharacterName(character))
+			end
+		end
+		local dungeonName = self.SelectedDungeon ~= nil and self.SelectedDungeon.dungeonName or "-"
+		return tostring(self.SelectedSquadId) .. " · " .. tostring(dungeonName)
+			.. (#names > 0 and (" · " .. table.concat(names, ", ")) or "")
 	end
 
 	@ExecSpace("ClientOnly")
