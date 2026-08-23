@@ -38,26 +38,44 @@ script UIScreenStateLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table GetModalRootMap()
+		-- Returns the canonical screen-to-root map shared by modal ownership operations.
+		return {
+			PRODUCT_HOME = "/ui/HeadquartersUI/ScreenRoot", MANAGEMENT = "/ui/ExpeditionMaintenanceUI/ScreenRoot",
+			DUNGEON_EXPEDITION = "/ui/ExpeditionDispatchUI/ScreenRoot", MANUAL_DUNGEON = "/ui/ManualExplorationUI/ScreenRoot", AUTO_REPLAY = "/ui/ManualExplorationUI/ScreenRoot",
+			AUTO_EXPLORATION = "/ui/AutoExplorationUI/ScreenRoot", REWARD_SUMMARY = "/ui/RewardSummaryUI/ScreenRoot", LIFECYCLE = "/ui/FacilityManagementUI/ScreenRoot", SCOUT = "/ui/FacilityManagementUI/ScreenRoot",
+			TRANSFER_MARKET = "/ui/TransferMarketUI/ScreenRoot", MAILBOX = "/ui/MailboxUI/ScreenRoot", CHARACTER_META = "/ui/CharacterDetailUI/ScreenRoot", CONVENIENCE = "/ui/SeasonPassUI/ScreenRoot", SHOP = "/ui/ShopUI/ScreenRoot",
+			SKILL_CHOICE = "/ui/SkillChoiceUI/ScreenRoot", FIRST_ESCAPE_REWARD = "/ui/SkillChoiceUI/ScreenRoot", RETIREMENT = "/ui/SkillChoiceUI/ScreenRoot", LIVEOPS = "/ui/LiveOpsEventBoardUI/ScreenRoot",
+			OBJECTIVES = "/ui/QuestAchievementUI/ScreenRoot", DIALOG = "/ui/DialogUI/ScreenRoot", OPERATIONS_ADMIN = "/ui/OperationsAdminUI/ScreenRoot", OPERATOR_COMMAND = "/ui/OperatorCommandConsoleUI/ScreenRoot"
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetModalRootPaths()
+		-- Returns each registered modal root once so bulk close cannot drift from route resolution.
+		local paths = {}
+		local seen = {}
+		for _, rootPath in pairs(self:GetModalRootMap()) do
+			if seen[rootPath] ~= true then
+				seen[rootPath] = true
+				table.insert(paths, rootPath)
+			end
+		end
+		return paths
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveModalRootPath(string screen)
+		-- Resolves a modal owner through the canonical screen-to-root map.
+		return self:GetModalRootMap()[screen] or ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void HideModalRoots()
 		-- Hides every mutually exclusive modal root.
-		self:SetEnabled("/ui/ExpeditionMaintenanceUI/ScreenRoot", false)
-		self:SetEnabled("/ui/ManualExplorationUI/ScreenRoot", false)
-		self:SetEnabled("/ui/RewardSummaryUI/ScreenRoot", false)
-		self:SetEnabled("/ui/AutoExplorationUI/ScreenRoot", false)
-		self:SetEnabled("/ui/ExpeditionDispatchUI/ScreenRoot", false)
-		self:SetEnabled("/ui/HeadquartersUI/ScreenRoot", false)
-		self:SetEnabled("/ui/FacilityManagementUI/ScreenRoot", false)
-		self:SetEnabled("/ui/SkillChoiceUI/ScreenRoot", false)
-		self:SetEnabled("/ui/TransferMarketUI/ScreenRoot", false)
-		self:SetEnabled("/ui/MailboxUI/ScreenRoot", false)
-		self:SetEnabled("/ui/CharacterDetailUI/ScreenRoot", false)
-		self:SetEnabled("/ui/SeasonPassUI/ScreenRoot", false)
-		self:SetEnabled("/ui/ShopUI/ScreenRoot", false)
-		self:SetEnabled("/ui/LiveOpsEventBoardUI/ScreenRoot", false)
-		self:SetEnabled("/ui/QuestAchievementUI/ScreenRoot", false)
-		self:SetEnabled("/ui/DialogUI/ScreenRoot", false)
-		self:SetEnabled("/ui/OperationsAdminUI/ScreenRoot", false)
-		self:SetEnabled("/ui/OperatorCommandConsoleUI/ScreenRoot", false)
+		for _, rootPath in ipairs(self:GetModalRootPaths()) do
+			self:SetEnabled(rootPath, false)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -104,7 +122,7 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
-		local rootPath = _UIScreenOverlayOwnerLogic:ResolveModalRootPath(screen)
+		local rootPath = self:ResolveModalRootPath(screen)
 		if rootPath ~= "" then self:SetEnabled(rootPath, true) end
 		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
 		self:PublishStateChanged()

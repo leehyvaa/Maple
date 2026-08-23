@@ -50,7 +50,7 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 
 `Open()`만 부르면 아랫줄만 실행된다. `OpenExclusive`가 하는 일이 빠진다:
 
-- **`HideModalRoots()`** — 다른 모달 루트 전부 끄기 ← **이게 결정적**
+- **`HideModalRoots()`** — `UIScreenStateLogic:GetModalRootMap()`에 등록된 다른 모달 루트를 전부 끄기 ← **이게 결정적**
 - `HideLegacyControls()`
 - `HomeScreen` / `SquadScreen` / `NodeScreen` / `ResultScreen` 끄기
 - `Backdrop` 끄기

@@ -75,6 +75,7 @@ script MaplestoryToast extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Show(string informSentence, table informArgs, Color informColor, number duration, table decorationRUIDs, boolean useFading)
+		-- Activates the toast subtree before starting its display timers and tweens.
 		if not isvalid(self.Toast) then
 			log_error("DE-TOAST SHOW_BEFORE_READY")
 			return
@@ -89,6 +90,7 @@ script MaplestoryToast extends Logic
 		self.Duration = duration
 		self.UseFading = useFading
 		self.Toast.CanvasGroupComponent.GroupAlpha = 1
+		self.Toast.Enable = true
 		
 		if self.UseFading then	
 			self.FadeInTweener:Restart()
@@ -103,14 +105,16 @@ script MaplestoryToast extends Logic
 			end, duration)
 		end
 		
-		self.Toast.Visible = true
+		log("DE-TOAST SHOW duration=" .. tostring(duration) .. " fading=" .. tostring(useFading))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ChangeArgs(table informArgs)
+		-- Refreshes an active toast and restarts its remaining display interval.
 		local mergedSentence = self:MergeSentenceWithArgs(informArgs)
 		self.InformText.Text = mergedSentence
 		self:ResizeUI()
+		self.Toast.Enable = true
 		
 		if self.UseFading then
 			self.FadeOutTweener:Restart()
@@ -123,14 +127,15 @@ script MaplestoryToast extends Logic
 		end
 		
 		self.Toast.CanvasGroupComponent.GroupAlpha = 1
-		self.Toast.Visible = true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Hide()
+		-- Deactivates the complete toast subtree so hidden renderers and input stop together.
 		self:ClearPreviousTimer()
 		if isvalid(self.Toast) then
-			self.Toast.Visible = false
+			self.Toast.Enable = false
+			log("DE-TOAST HIDE")
 		end
 	end
 
