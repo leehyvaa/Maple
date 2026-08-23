@@ -124,12 +124,21 @@ script CharacterMetaDomainSupportLogic extends Logic
 		local domain = _CharacterMetaDomainPolicyLogic
 		local changed = false
 		local characterId = character.characterId or ""
-		if character.personalityTag == nil or character.personalityTag == "" then
-			local personalitySeed = domain:StableHash((ownerProfileCode or "") .. ":personality:" .. (character.characterId or ""))
-			local selectedTag = _PersonalityPolicyLogic:SelectTag(personalitySeed)
-			if selectedTag ~= "" then
-				character.personalityTag = selectedTag
+		local curTag = string.upper(character.personalityTag or "")
+		if character.personalityTag == nil or character.personalityTag == "" or curTag == "CHARISMATIC" or curTag == "CUNNING" then
+			if curTag == "CHARISMATIC" then
+				character.personalityTag = "NOBLE"
 				changed = true
+			elseif curTag == "CUNNING" then
+				character.personalityTag = "KEEN"
+				changed = true
+			else
+				local personalitySeed = domain:StableHash((ownerProfileCode or "") .. ":personality:" .. (character.characterId or ""))
+				local selectedTag = _PersonalityPolicyLogic:SelectTag(personalitySeed)
+				if selectedTag ~= "" then
+					character.personalityTag = selectedTag
+					changed = true
+				end
 			end
 		end
 		local legacyGenerated = (character.nameSource == nil or character.nameSource == "GENERATED")

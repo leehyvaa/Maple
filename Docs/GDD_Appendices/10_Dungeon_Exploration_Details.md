@@ -1490,7 +1490,7 @@
 흔적 해석 차이 = 추적 감각 - 은폐 감각
 ```
 
-- `09_Character_Growth_Details.md`의 **신중한 성격: 함정/흔적 판정 +5%p** 보정이 유지됩니다.
+- `09_Character_Growth_Details.md`의 **신중한 성격: 함정/흔적 판정 +8%p** (호기심 성격: 흔적 판정 +10%p) 보정이 유지됩니다.
 - `13_Skill_Equipment_Master_Data.md`의 **`TRACE_INTERPRETATION_LEVEL_FLAT` +1단계** 장비 효과도 유지됩니다.
 - 위 두 보정은 **흔적 해석에만 적용**되며, 실시간 근접 감지(Proximity Sensing)에는 적용되지 않습니다.
 

@@ -103,7 +103,7 @@ b.addComponent("ScreenRoot/Window/Left/AvatarPreview", "MOD.Core.CostumeManagerC
 text("ScreenRoot/Window/Left/NameText", "대원", { anchor: "top-center", pos: [0, -46], rect_size: [400, 54], size: 31, bold: true, color: "#5B351B" });
 text("ScreenRoot/Window/Left/CharacterInfoText", "Lv.1 · 승급 0", { anchor: "top-center", pos: [0, -406], rect_size: [420, 34], size: 25, color: "#5B351B" });
 button("ScreenRoot/Window/Left/PersonalityBadge", "성격: 대담함", {
-  anchor: "top-center", pos: [0, -446], rect_size: [340, 88], font_size: 23, image_ruid: R.paper, color: "#4E321D",
+  anchor: "top-center", pos: [0, -446], rect_size: [340, 88], font_size: 23, image_ruid: R.button, color: "#FFF1C8",
 });
 b.addComponent("ScreenRoot/Window/Left/PersonalityBadge", "MOD.Core.UITouchReceiveComponent", {
   "@type": "MOD.Core.UITouchReceiveComponent", Enable: true,
@@ -168,21 +168,21 @@ button("ScreenRoot/AppearanceConfirm/Panel/NoButton", "아니요", {
 });
 
 b.sprite("ScreenRoot/PersonalityTooltip", {
-  pos: [-240, -180], rect_size: [520, 360], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true, enable: false,
+  pos: [-30, -120], rect_size: [520, 360], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: false, enable: false,
 });
 b.patch("ScreenRoot/PersonalityTooltip", { display_order: 3000 });
 text("ScreenRoot/PersonalityTooltip/Title", "성격 특성", {
   anchor: "top-center", pos: [0, -25], rect_size: [460, 42], size: 27, bold: true,
-  color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2,
+  color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2, raycast: false,
 });
 text("ScreenRoot/PersonalityTooltip/Description", "성격 설명을 불러오는 중입니다.", {
-  anchor: "top-center", pos: [0, -75], rect_size: [460, 80], size: 23, color: "#5B351B", overflow: 2, best_fit: false,
+  anchor: "top-center", pos: [0, -75], rect_size: [460, 80], size: 23, color: "#5B351B", overflow: 2, best_fit: false, raycast: false,
 });
 b.panel("ScreenRoot/PersonalityTooltip/Divider", {
   anchor: "top-center", pos: [0, -165], rect_size: [460, 3], color: "#B88E5E", alpha: 0.8, raycast: false,
 });
 text("ScreenRoot/PersonalityTooltip/Effects", "• 적용 효과", {
-  anchor: "top-center", pos: [0, -180], rect_size: [460, 160], size: 22, color: "#2E5C38", overflow: 2, best_fit: false, bold: true,
+  anchor: "top-center", pos: [0, -180], rect_size: [460, 160], size: 22, color: "#2E5C38", overflow: 2, best_fit: false, bold: true, raycast: false,
 });
 
 b.write(UI_PATH, {

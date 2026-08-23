@@ -318,12 +318,17 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			resist = snapshot.resist
 				or (monsterDefaultResist + (stats.sense or defaultUnitStat) + (equipment.resist or 0)),
 			dodgeBp = snapshot.dodgeBp or (math.min(partyDodgeCapBp,
-				(stats.agi or defaultUnitStat) * partyAgiDodgePerPointBp) + (equipment.dodgeBp or 0)),
-			criticalBp = snapshot.criticalBp or (equipment.criticalBp or 0),
+				(stats.agi or defaultUnitStat) * partyAgiDodgePerPointBp) + (equipment.dodgeBp or 0)
+				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.dodgeBp or 0) or 0)),
+			criticalBp = snapshot.criticalBp or ((equipment.criticalBp or 0)
+				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.criticalBp or 0) or 0)),
 			criticalDamageBp = snapshot.criticalDamageBp
-				or (defaultCriticalDamageBp + (equipment.criticalDamageBp or 0)),
-			physicalReductionBp = (snapshot.physicalReductionBp or 0) + (equipment.physicalReductionBp or 0),
-			magicReductionBp = (snapshot.magicReductionBp or 0) + (equipment.magicReductionBp or 0),
+				or (defaultCriticalDamageBp + (equipment.criticalDamageBp or 0)
+				+ (snapshot.modifiers ~= nil and (snapshot.modifiers.criticalDamageBp or 0) or 0)),
+			physicalReductionBp = (snapshot.physicalReductionBp or 0) + (equipment.physicalReductionBp or 0)
+				+ (snapshot.modifiers ~= nil and ((snapshot.modifiers.damageReductionBp or 0) + (snapshot.modifiers.physicalReductionBp or 0)) or 0),
+			magicReductionBp = (snapshot.magicReductionBp or 0) + (equipment.magicReductionBp or 0)
+				+ (snapshot.modifiers ~= nil and ((snapshot.modifiers.damageReductionBp or 0) + (snapshot.modifiers.magicReductionBp or 0)) or 0),
 			elementResistBp = self:BuildPartyElementResists(snapshot, equipment),
 			statusReductionBp = snapshot.statusReductionBp
 				or ((stats.sense or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"))

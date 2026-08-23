@@ -191,12 +191,44 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string CharacterDisplayName(table character)
-		-- Evaluates character display name without presentation side effects.
-		if character ~= nil and character.displayName ~= nil and character.displayName ~= "" then
-			return character.displayName
+		-- Evaluates character base display name without presentation side effects.
+		if character ~= nil then
+			local baseName = character.baseName or character.displayName or ""
+			if baseName ~= "" then
+				return baseName
+			end
+			if character.characterId ~= nil and character.characterId ~= "" then
+				return character.characterId
+			end
 		end
-		return character ~= nil and character.characterId ~= nil and character.characterId ~= ""
-			and character.characterId or _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+		return _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CharacterFullDisplayName(table character)
+		-- Evaluates character display name with localized personality prefix for the detail panel.
+		if character == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+		end
+		local baseName = character.baseName or character.displayName or ""
+		if baseName == "" then
+			baseName = character.characterId ~= nil and character.characterId ~= ""
+				and character.characterId or _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+		end
+		local tag = character.personalityTag or ""
+		local upper = string.upper(tag)
+		if upper == "CHARISMATIC" then
+			tag = "NOBLE"
+		elseif upper == "CUNNING" then
+			tag = "KEEN"
+		end
+		if tag ~= "" then
+			local prefix = _PresentationCopyCatalogLogic:Text("personality." .. string.lower(tag) .. ".prefix")
+			if prefix ~= "" and prefix ~= ("personality." .. string.lower(tag) .. ".prefix") then
+				return prefix .. " " .. baseName
+			end
+		end
+		return baseName
 	end
 
 	@ExecSpace("ClientOnly")
@@ -297,7 +329,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		end
 		local dto = { appearance = character.renderAppearance or character.appearance,
 			selectedItemId = selectedItemId or "" }
-		dto.characterName = self:CharacterDisplayName(character) .. "  Lv." .. tostring(character.level)
+		dto.characterName = self:CharacterFullDisplayName(character) .. "  Lv." .. tostring(character.level)
 		dto.characterStats = _ClientDisplaySettingsLogic:FormatCharacterStats(character.stats)
 		dto.characterPromotion = _PresentationCopyCatalogLogic:Text("ui.maintenance.151")
 			.. tostring(character.promotion)

@@ -54,14 +54,28 @@ script PersonalityCatalogLogic extends Logic
 			traceCheckBonusBp = { minimum = -10000, maximum = 10000 },
 			trapCheckBonusBp = { minimum = -10000, maximum = 10000 },
 			mobilityFlat = { minimum = -1000, maximum = 1000 },
-			charismaAuraFlat = { minimum = 0, maximum = 1000 }
+			nobleAuraFlat = { minimum = 0, maximum = 1000 },
+			charismaAuraFlat = { minimum = 0, maximum = 1000 },
+			precisionHitBp = { minimum = -10000, maximum = 10000 },
+			physicalDamageBp = { minimum = -10000, maximum = 10000 },
+			magicDamageBp = { minimum = -10000, maximum = 10000 },
+			damageReductionBp = { minimum = -10000, maximum = 10000 },
+			activeCooldownBp = { minimum = -10000, maximum = 10000 },
+			goldBonusBp = { minimum = -10000, maximum = 10000 },
+			criticalBp = { minimum = -10000, maximum = 10000 },
+			criticalDamageBp = { minimum = -10000, maximum = 10000 },
+			dodgeBp = { minimum = -10000, maximum = 10000 }
 		}
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildRequiredTags()
 		-- Lists the semantic personality contracts referenced by gameplay rules while still allowing additive authored tags.
-		return { "BOLD", "CAUTIOUS", "COMPASSIONATE", "CUNNING", "LUCKY", "CHARISMATIC" }
+		return {
+			"BOLD", "CAUTIOUS", "COMPASSIONATE", "KEEN", "LUCKY",
+			"NOBLE", "STOIC", "VALIANT", "BRILLIANT", "RESOLUTE",
+			"NIMBLE", "CHEERFUL", "DILIGENT", "CURIOUS", "THRIFTY"
+		}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -203,6 +217,11 @@ script PersonalityCatalogLogic extends Logic
 			return { tag = "" }
 		end
 		local tag = string.upper(personalityTag or "")
+		if tag == "CHARISMATIC" then
+			tag = "NOBLE"
+		elseif tag == "CUNNING" then
+			tag = "KEEN"
+		end
 		return self:CopyValue(self.DefinitionsByTag[tag] or { tag = "" })
 	end
 

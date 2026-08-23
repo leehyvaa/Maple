@@ -93,6 +93,8 @@ script CharacterDetailUILogic extends Logic
 
 	property integer SelectedIndex = 1
 
+	property string TargetCharacterId = ""
+
 	property integer HairIndex = 1
 
 	property integer FaceIndex = 1
@@ -257,8 +259,11 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Open()
+	method void Open(string characterId)
 		-- Opens the coordinator-owned modal and requests fresh authoritative character data through the bridge.
+		if characterId ~= nil and characterId ~= "" then
+			self.TargetCharacterId = characterId
+		end
 		self.ScreenRoot.Enable = true
 		self.AvatarPreview.Entity.Enable = false
 		self:CloseAppearanceConfirm()
@@ -278,6 +283,7 @@ script CharacterDetailUILogic extends Logic
 		-- Returns through the coordinator to expedition maintenance, where 대원 기록 now lives.
 		self.SnapshotLoadSerial += 1
 		self.AvatarApplySerial += 1
+		self.TargetCharacterId = ""
 		if self.AvatarSettleTimerId > 0 then
 			_TimerService:ClearTimer(self.AvatarSettleTimerId)
 			self.AvatarSettleTimerId = 0
@@ -823,10 +829,21 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string NormalizePersonalityTag(string personalityTag)
+		local upper = string.upper(personalityTag or "")
+		if upper == "CHARISMATIC" then
+			return "NOBLE"
+		elseif upper == "CUNNING" then
+			return "KEEN"
+		end
+		return upper
+	end
+
+	@ExecSpace("ClientOnly")
 	method string FormatDisplayName(string baseName, string personalityTag)
 		-- Composes the localized display name with the personality prefix in client language.
 		local base = baseName or ""
-		local tag = personalityTag or ""
+		local tag = self:NormalizePersonalityTag(personalityTag)
 		if base == "" then
 			return ""
 		end
@@ -850,7 +867,7 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string PersonalityName(string personalityTag)
 		-- Returns localized personality trait name.
-		local tag = personalityTag or ""
+		local tag = self:NormalizePersonalityTag(personalityTag)
 		if tag == "" then
 			return _PresentationCopyCatalogLogic:Text("ui.character.016")
 		end
@@ -866,7 +883,7 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string PersonalityDescription(string personalityTag)
 		-- Returns localized personality description.
-		local tag = personalityTag or ""
+		local tag = self:NormalizePersonalityTag(personalityTag)
 		if tag == "" then
 			return ""
 		end
@@ -882,7 +899,7 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatPersonalityModifiers(string personalityTag)
 		-- Formats localized modifier bullet points for personality tooltip.
-		local tag = personalityTag or ""
+		local tag = self:NormalizePersonalityTag(personalityTag)
 		if tag == "" then
 			return ""
 		end
@@ -909,7 +926,17 @@ script CharacterDetailUILogic extends Logic
 			{ key = "partyLuckCalcFlat", template = "personality.effect.party_luck_calc", format = "flat" },
 			{ key = "luckySkillEffectBp", template = "personality.effect.lucky_skill_effect", format = "percent" },
 			{ key = "damageDoneBp", template = "personality.effect.damage_done", format = "percent" },
-			{ key = "charismaAuraFlat", template = "personality.effect.charisma_aura", format = "flat_positive" }
+			{ key = "nobleAuraFlat", template = "personality.effect.noble_aura", format = "flat_positive" },
+			{ key = "charismaAuraFlat", template = "personality.effect.noble_aura", format = "flat_positive" },
+			{ key = "precisionHitBp", template = "personality.effect.precision_hit", format = "percent" },
+			{ key = "physicalDamageBp", template = "personality.effect.physical_damage", format = "percent" },
+			{ key = "magicDamageBp", template = "personality.effect.magic_damage", format = "percent" },
+			{ key = "damageReductionBp", template = "personality.effect.damage_reduction", format = "percent_reduction" },
+			{ key = "activeCooldownBp", template = "personality.effect.active_cooldown", format = "percent" },
+			{ key = "goldBonusBp", template = "personality.effect.gold_bonus", format = "percent" },
+			{ key = "criticalBp", template = "personality.effect.critical_rate", format = "percent" },
+			{ key = "criticalDamageBp", template = "personality.effect.critical_damage", format = "percent" },
+			{ key = "dodgeBp", template = "personality.effect.dodge_rate", format = "percent" }
 		}
 		for _, spec in ipairs(effectSpecs) do
 			local val = modifiers[spec.key]
@@ -919,6 +946,10 @@ script CharacterDetailUILogic extends Logic
 					local pct = val / 100
 					local formattedPct = (pct == math.floor(pct)) and tostring(math.floor(pct)) or string.format("%.1f", pct)
 					strVal = (pct > 0 and "+" or "") .. formattedPct
+				elseif spec.format == "percent_reduction" then
+					local pct = math.abs(val) / 100
+					local formattedPct = (pct == math.floor(pct)) and tostring(math.floor(pct)) or string.format("%.1f", pct)
+					strVal = formattedPct
 				elseif spec.format == "flat_positive" then
 					strVal = tostring(math.abs(val))
 				else
@@ -1058,7 +1089,15 @@ script CharacterDetailUILogic extends Logic
 				return
 			end
 			self.Snapshot = nextSnapshot
-			if self.SelectedIndex > #self.Snapshot.characters then
+			if self.TargetCharacterId ~= "" then
+				for index, character in ipairs(self.Snapshot.characters or {}) do
+					if character.characterId == self.TargetCharacterId then
+						self.SelectedIndex = index
+						break
+					end
+				end
+				self.TargetCharacterId = ""
+			elseif self.SelectedIndex > #self.Snapshot.characters then
 				self.SelectedIndex = math.max(1, #self.Snapshot.characters)
 			end
 			self.RenameInput.Text = ""
