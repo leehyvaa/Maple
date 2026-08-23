@@ -3,6 +3,78 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 
 	property table Rules = nil
 
+	property integer DamageNumberSequence = 0
+
+	property table DamageDigitRuids = nil
+
+	property table DamageDigitMetrics = nil
+
+	property boolean DamageDigitPreloadReady = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Preloads the original Soul Hero damage-skin digit sprites before the first combat impact.
+		if not self:EnsureDamageDigitCatalog() then
+			log_error("DE-PRESENTATION DAMAGE_DIGIT_CATALOG_INVALID")
+			return
+		end
+		local ruids = {}
+		for _, style in ipairs({ "NORMAL", "CRITICAL" }) do
+			for digit = 0, 9 do
+				table.insert(ruids, self.DamageDigitRuids[style][tostring(digit)])
+			end
+		end
+		_ResourceService:PreloadAsync(ruids, function()
+			self.DamageDigitPreloadReady = self:BuildDamageDigitMetrics()
+			if self.DamageDigitPreloadReady then
+				log("DE-PRESENTATION DAMAGE_DIGITS_PRELOADED count=" .. tostring(#ruids))
+			else
+				log_error("DE-PRESENTATION DAMAGE_DIGIT_METRICS_INVALID")
+			end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureDamageDigitCatalog()
+		-- Resolves the public Sprite RUIDs embedded by the original damage_skin resource.
+		if self.DamageDigitRuids ~= nil then
+			return true
+		end
+		local resolved = { NORMAL = {}, CRITICAL = {} }
+		for _, style in ipairs({ "NORMAL", "CRITICAL" }) do
+			for digit = 0, 9 do
+				local digitKey = tostring(digit)
+				local ruid = _PresentationAssetCatalogLogic:GetRuid(
+					"COMBAT.DAMAGE_DIGIT." .. style .. "." .. digitKey)
+				if ruid == "" then
+					return false
+				end
+				resolved[style][digitKey] = ruid
+			end
+		end
+		self.DamageDigitRuids = resolved
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BuildDamageDigitMetrics()
+		-- Caches source pixel dimensions once so the hot damage path never yields on resource loading.
+		local metrics = { NORMAL = {}, CRITICAL = {} }
+		for _, style in ipairs({ "NORMAL", "CRITICAL" }) do
+			for digit = 0, 9 do
+				local digitKey = tostring(digit)
+				local ruid = self.DamageDigitRuids[style][digitKey]
+				local sprite = _ResourceService:LoadSpriteAndWait(ruid)
+				if sprite == nil or sprite.IsLoadComplete ~= true then
+					return false
+				end
+				metrics[style][digitKey] = { width = sprite.Width, height = sprite.Height }
+			end
+		end
+		self.DamageDigitMetrics = metrics
+		return true
+	end
+
 	@ExecSpace("ClientOnly")
 	method number Rule(string ruleId)
 		-- Reads one cached timing or sizing rule for replay cue presentation.
@@ -478,31 +550,139 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PresentDamageImpact(table context, table cue)
-		-- Commits the authoritative damage number and hit-reaction motion at the presentation moment.
+	method void AnimateDamageDigit(Entity clone, Vector2 basePosition, Vector2 destination,
+		number startScale, number endScale, number duration)
+		-- Applies one synchronized Volcano movement, scale, fade, and cleanup to an original digit sprite.
+		local moveTween = _TweenLogic:PlayTween(basePosition, destination, duration,
+			EaseType.QuadEaseOut, function(position)
+				if isvalid(clone) then
+					clone.UITransformComponent.anchoredPosition = position
+				end
+			end)
+		local scaleTween = _TweenLogic:PlayTween(Vector3(startScale, startScale, 1),
+			Vector3(endScale, endScale, 1), duration, EaseType.QuadEaseIn, function(scale)
+				if isvalid(clone) then
+					clone.UITransformComponent.UIScale = scale
+				end
+			end)
+		local fadeTween = _TweenLogic:PlayTween(1, 0, duration, EaseType.QuadEaseIn, function(alpha)
+			if isvalid(clone) then
+				clone.SpriteGUIRendererComponent.Color = Color(1, 1, 1, alpha)
+			end
+		end)
+		moveTween.AutoDestroy = true
+		scaleTween.AutoDestroy = true
+		fadeTween.AutoDestroy = true
+		fadeTween:SetOnEndCallback(function()
+			if isvalid(clone) then
+				_EntityService:Destroy(clone)
+			end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayDamageNumberUI(table context, table cue)
+		-- Reassembles the original Soul Hero damage_skin digits inside the screen-space combat UI.
 		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId or "")
-		if isvalid(target) then
+		local amount = math.max(0, math.floor(cue.amount or 0))
+		local template = context.skillEffectEntity
+		if not isvalid(target) or not isvalid(template) or not isvalid(template.Parent)
+			or template.SpriteGUIRendererComponent == nil or amount <= 0
+			or not self:EnsureDamageDigitCatalog() or self.DamageDigitPreloadReady ~= true
+			or self.DamageDigitMetrics == nil then
+			return false
+		end
+		self.DamageNumberSequence += 1
+		local duration = math.max(0.01, self:Rule("DAMAGE_TEXT_SECONDS"))
+		local spreadStep = self:Rule("DAMAGE_TEXT_SPREAD_X")
+		local spreadIndex = ((self.DamageNumberSequence - 1) % 5) - 2
+		local spreadX = spreadIndex * spreadStep
+		local centerPosition = target.UITransformComponent.anchoredPosition
+			+ Vector2(spreadX, self:Rule("DAMAGE_TEXT_Y_OFFSET"))
+		local startScale = self:Rule("DAMAGE_TEXT_START_SCALE")
+		local endScale = self:Rule("DAMAGE_TEXT_END_SCALE")
+		local style = cue.critical == true and "CRITICAL" or "NORMAL"
+		local amountText = tostring(amount)
+		local digitGap = self:Rule("DAMAGE_DIGIT_GAP")
+		local digitResources = {}
+		local totalWidth = 0
+		for index = 1, string.len(amountText) do
+			local digit = string.sub(amountText, index, index)
+			local ruid = self.DamageDigitRuids[style][digit]
+			local metrics = self.DamageDigitMetrics[style][digit]
+			if ruid == nil or metrics == nil then
+				return false
+			end
+			digitResources[index] = { ruid = ruid, width = metrics.width, height = metrics.height }
+			totalWidth += metrics.width
+		end
+		totalWidth += math.max(0, string.len(amountText) - 1) * digitGap
+		local cursorX = centerPosition.x - totalWidth / 2
+		for index, resource in ipairs(digitResources) do
+			local clone = _SpawnService:SpawnByEntity(template,
+				"DamageNumber" .. tostring(self.DamageNumberSequence) .. "_" .. tostring(index),
+				Vector3(0, 0, 0), template.Parent, false)
+			if not isvalid(clone) or clone.UITransformComponent == nil
+				or clone.SpriteGUIRendererComponent == nil then
+				if isvalid(clone) then
+					_EntityService:Destroy(clone)
+				end
+				return false
+			end
+			local digitPosition = Vector2(cursorX + resource.width / 2, centerPosition.y)
+			local destination = digitPosition
+				+ Vector2(spreadX * 0.75, self:Rule("DAMAGE_TEXT_RISE"))
+			clone.Enable = true
+			clone.UITransformComponent.Enable = true
+			clone.SpriteGUIRendererComponent.Enable = true
+			clone.UITransformComponent.RectSize = Vector2(resource.width, resource.height)
+			clone.UITransformComponent.anchoredPosition = digitPosition
+			clone.UITransformComponent.UIScale = Vector3(startScale, startScale, 1)
+			clone.SpriteGUIRendererComponent.ImageRUID = DataRef(resource.ruid)
+			clone.SpriteGUIRendererComponent.Color = Color.white
+			_UILogic:SetSiblingIndex(clone.UITransformComponent, 999)
+			self:AnimateDamageDigit(clone, digitPosition, destination, startScale, endScale, duration)
+			cursorX += resource.width + digitGap
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentDamageImpact(table context, table cue)
+		-- Commits the authoritative screen-space damage number and hit-reaction motion.
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId or "")
+		local damageNumberPlayed = self:PlayDamageNumberUI(context, cue)
+		if damageNumberPlayed then
+			if context.transientTimerId > 0 then
+				_TimerService:ClearTimer(context.transientTimerId)
+				context.transientTimerId = 0
+			end
+			context.damageText.Text = ""
+		elseif isvalid(target) then
 			local p = target.UITransformComponent.anchoredPosition
 			context.damageText.Entity.UITransformComponent.anchoredPosition = Vector2(p.x,
 				p.y + self:Rule("DAMAGE_TEXT_Y_OFFSET"))
-		end
-		context.damageText.Text = "-" .. tostring(cue.amount)
-		if context.transientTimerId > 0 then
-			_TimerService:ClearTimer(context.transientTimerId)
+			context.damageText.Text = "-" .. tostring(cue.amount)
+			if context.transientTimerId > 0 then
+				_TimerService:ClearTimer(context.transientTimerId)
+			end
+			local replayGeneration = context.replayGeneration or 0
+			context.transientTimerId = _TimerService:SetTimerOnce(function()
+				-- Clears fallback copy only for the replay that displayed it.
+				if self:IsReplayGenerationCurrent(context, replayGeneration) then
+					context.damageText.Text = ""
+				end
+			end, self:Rule("DAMAGE_TEXT_SECONDS"))
 		end
 		local replayGeneration = context.replayGeneration or 0
-		context.transientTimerId = _TimerService:SetTimerOnce(function()
-			-- Clears transient copy only for the replay that displayed it.
-			if self:IsReplayGenerationCurrent(context, replayGeneration) then
-				context.damageText.Text = ""
-			end
-		end, self:Rule("DAMAGE_TEXT_SECONDS"))
 		local playDamageSfx = (cue.suppressAudio ~= true) and ((cue.remainingHp or 0) > 0)
 		self:ApplyHitReaction(context, cue.targetId or "", cue.sourceId or "", playDamageSfx)
 		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION HIT_PRESENTED source=" .. tostring(cue.sourceId)
 				.. " target=" .. tostring(cue.targetId)
-				.. " generation=" .. tostring(replayGeneration))
+				.. " generation=" .. tostring(replayGeneration)
+				.. " damageNumberUI=" .. tostring(damageNumberPlayed)
+				.. " critical=" .. tostring(cue.critical == true))
 		end
 	end
 

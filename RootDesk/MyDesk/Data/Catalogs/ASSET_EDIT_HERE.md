@@ -7,6 +7,9 @@
 | 작업 | 수정 파일 |
 |---|---|
 | 현재 전투 스킬 효과·투사체·몬스터 애니메이션·클릭음 교체 | `PresentationAssetData.csv` |
+| 전투 피해 숫자의 위치·상승·분산·자릿수 간격·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*`·`DAMAGE_DIGIT_GAP` 행 |
+| Soul Hero 원본 일반·치명타 숫자 이미지 교체 | `PresentationAssetData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9` |
+| 원본 월드 대미지 스킨 부모 RUID 확인 | `PresentationAssetData.csv`의 `COMBAT.DEFAULT_DAMAGE_SKIN` (`WORLD_COMBAT_REFERENCE`; Screen UI는 위 숫자 Sprite를 직접 조립) |
 | 성장·탐험 스킬 외형 계약 | `SkillVisualData.csv` |
 | 몬스터 외형 | `MonsterVisualData.csv` |
 | 캐릭터 본체·헤어·얼굴·옷 | `AvatarVisualData.csv` |

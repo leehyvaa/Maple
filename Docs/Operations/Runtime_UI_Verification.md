@@ -60,6 +60,10 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 직전 화면의 모달 루트가 그대로 켜진 채 위를 덮는다. 로그만 보고 "열렸다"고
 판정하면 반드시 이 함정에 빠진다.
 
+기본 화면으로 강제 복귀하는 `ForceBase(screen)`도 같은 소유권 정리 규칙을 따릅니다.
+현재 구현은 `ShowBase(screen)` 전에 `HideModalRoots()`와 `HideLegacyControls()`를 호출하므로,
+직전 모달이 전투·노드 등 기본 화면 위에 남아 가리는 상태를 허용하지 않습니다.
+
 ## 2. 실측 데이터 (2026-08-02, 동일 세션 통제 비교)
 
 상태: 메인(`HeadquartersUI`) 표시 중 → 정비 UI 진입 시도.
