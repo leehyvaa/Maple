@@ -33,14 +33,19 @@ const policyPath = resolveScript("PersonalityPolicyLogic.mlua");
 const catalogPath = resolveScript("PersonalityCatalogLogic.mlua");
 
 function parseRow(line) {
-  const match = line.match(/^(\d+),([^,]+),(\d+),"(.*)",(true|false)$/);
+  const match = line.match(/^(\d+),([^,]+),(\d+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),"(.*)",(true|false)$/);
   if (!match) throw new Error(`CSV_PARSE:${line}`);
   return {
     sortOrder: Number(match[1]),
     tag: match[2],
     weight: Number(match[3]),
-    modifiers: JSON.parse(match[4].replace(/""/g, '"')),
-    enabled: match[5] === "true",
+    traitNameSource: match[4],
+    namePrefixSource: match[5],
+    traitNameLocaleKey: match[6],
+    namePrefixLocaleKey: match[7],
+    descriptionLocaleKey: match[8],
+    modifiers: JSON.parse(match[9].replace(/""/g, '"')),
+    enabled: match[10] === "true",
   };
 }
 

@@ -73,6 +73,16 @@ script CharacterDetailUILogic extends Logic
 
 	property ButtonComponent PersonalityApplyButton = "186a1ea7-5e63-4ec5-986c-0b5a704a3f36"
 
+	property ButtonComponent PersonalityBadge = "cdb2f980-0db0-4e6c-854c-300f01a1a819"
+
+	property Entity PersonalityTooltip = "33e0bbd0-25c6-40ec-832e-f99697038437"
+
+	property TextGUIRendererComponent PersonalityTooltipTitle = "ed446463-5ccb-4d50-b719-b345aff23ce3"
+
+	property TextGUIRendererComponent PersonalityTooltipDescription = "e19c5f69-e012-4970-ad7b-f04658dd1b8c"
+
+	property TextGUIRendererComponent PersonalityTooltipEffects = "d7dcd3e2-8594-4ca8-bd91-96b1cb61d822"
+
 	property ButtonComponent InstructorCycleButton = "542befe8-6866-4c47-b36f-1ebee7c99c2f"
 
 	property ButtonComponent InstructorConfirmButton = "f6db9215-ac38-41ea-89c7-d0a056fbf17d"
@@ -197,8 +207,21 @@ script CharacterDetailUILogic extends Logic
 			self.CycleInstructorCandidate)
 		self.Handlers.instructorConfirm = self.InstructorConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 			self.ConfirmInstructor)
+		self.Handlers.personalityEnter = self.PersonalityBadge.Entity:ConnectEvent(UITouchEnterEvent,
+			function()
+				self:ShowPersonalityTooltip(nil)
+			end)
+		self.Handlers.personalityExit = self.PersonalityBadge.Entity:ConnectEvent(UITouchExitEvent,
+			function()
+				self:HidePersonalityTooltip()
+			end)
+		self.Handlers.personalityClick = self.PersonalityBadge.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				self:TogglePersonalityTooltip()
+			end)
 		self.AvatarPreview.Entity.Enable = false
 		self.AppearanceConfirmPopup.Enable = false
+		self.PersonalityTooltip.Enable = false
 		self.ScreenRoot.Enable = false
 		log("DE-CHAR OnBeginPlay")
 		self:SyncScreenState()
@@ -261,6 +284,7 @@ script CharacterDetailUILogic extends Logic
 		end
 		self.AvatarPreview.Entity.Enable = false
 		self:CloseAppearanceConfirm()
+		self:HidePersonalityTooltip()
 		self.AppearancePurchaseInFlight = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
@@ -272,6 +296,7 @@ script CharacterDetailUILogic extends Logic
 		if self.Snapshot == nil or #self.Snapshot.characters == 0 then
 			return
 		end
+		self:HidePersonalityTooltip()
 		self.SelectedIndex += direction
 		if self.SelectedIndex < 1 then
 			self.SelectedIndex = #self.Snapshot.characters
@@ -781,9 +806,10 @@ script CharacterDetailUILogic extends Logic
 		self.PersonalityApplyButton.Entity.Enable = pendingPersonality
 		if pendingPersonality then
 			local personalityApplyLabel = _PresentationCopyCatalogLogic:Text("ui.character.042")
-			self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = personalityApplyLabel
-				.. tostring(choice.candidateTag
-				or _PresentationCopyCatalogLogic:Text("ui.character.043"))
+			local candidateName = (choice.candidateTag ~= nil and choice.candidateTag ~= "")
+				and self:PersonalityName(choice.candidateTag)
+				or _PresentationCopyCatalogLogic:Text("ui.character.043")
+			self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = personalityApplyLabel .. candidateName
 		end
 		local instructor = self:CurrentInstructor()
 		self.InstructorCycleButton.Entity.Enable = instructor ~= nil
@@ -797,26 +823,174 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string FormatDisplayName(string baseName, string personalityTag)
+		-- Composes the localized display name with the personality prefix in client language.
+		local base = baseName or ""
+		local tag = personalityTag or ""
+		if base == "" then
+			return ""
+		end
+		if tag == "" then
+			return base
+		end
+		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		local prefix = ""
+		if def ~= nil and def.namePrefixLocaleKey ~= nil and def.namePrefixLocaleKey ~= "" then
+			prefix = _PresentationCopyCatalogLogic:Text(def.namePrefixLocaleKey)
+		else
+			prefix = _PresentationCopyCatalogLogic:Text("personality." .. string.lower(tag) .. ".prefix")
+		end
+		if prefix ~= "" and prefix ~= ("personality." .. string.lower(tag) .. ".prefix") then
+			return prefix .. " " .. base
+		end
+		return base
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersonalityName(string personalityTag)
+		-- Returns localized personality trait name.
+		local tag = personalityTag or ""
+		if tag == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.character.016")
+		end
+		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		if def ~= nil and def.traitNameLocaleKey ~= nil and def.traitNameLocaleKey ~= "" then
+			return _PresentationCopyCatalogLogic:Text(def.traitNameLocaleKey)
+		end
+		local lowerTag = string.lower(tag)
+		return _PresentationCopyCatalogLogic:Text("personality." .. lowerTag .. ".name")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersonalityDescription(string personalityTag)
+		-- Returns localized personality description.
+		local tag = personalityTag or ""
+		if tag == "" then
+			return ""
+		end
+		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		if def ~= nil and def.descriptionLocaleKey ~= nil and def.descriptionLocaleKey ~= "" then
+			return _PresentationCopyCatalogLogic:Text(def.descriptionLocaleKey)
+		end
+		local lowerTag = string.lower(tag)
+		return _PresentationCopyCatalogLogic:Text("personality." .. lowerTag .. ".description")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatPersonalityModifiers(string personalityTag)
+		-- Formats localized modifier bullet points for personality tooltip.
+		local tag = personalityTag or ""
+		if tag == "" then
+			return ""
+		end
+		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		local modifiers = def ~= nil and def.modifiers or nil
+		if modifiers == nil then
+			return ""
+		end
+		local lines = {}
+		local heading = _PresentationCopyCatalogLogic:Text("ui.character.087")
+		if heading ~= "" then
+			table.insert(lines, "[" .. heading .. "]")
+		end
+		local effectSpecs = {
+			{ key = "attackScoreFlat", template = "personality.effect.attack_score", format = "flat" },
+			{ key = "retreatScoreFlat", template = "personality.effect.retreat_score", format = "flat" },
+			{ key = "firstStrikeDamageBp", template = "personality.effect.first_strike_damage", format = "percent" },
+			{ key = "traceCheckBonusBp", template = "personality.effect.trace_check_bonus", format = "percent" },
+			{ key = "trapCheckBonusBp", template = "personality.effect.trap_check_bonus", format = "percent" },
+			{ key = "mobilityFlat", template = "personality.effect.mobility", format = "flat" },
+			{ key = "healingDoneBp", template = "personality.effect.healing_done", format = "percent" },
+			{ key = "ambushDamageBp", template = "personality.effect.ambush_damage", format = "percent" },
+			{ key = "partyLuckCalcFlat", template = "personality.effect.party_luck_calc", format = "flat" },
+			{ key = "luckySkillEffectBp", template = "personality.effect.lucky_skill_effect", format = "percent" },
+			{ key = "damageDoneBp", template = "personality.effect.damage_done", format = "percent" },
+			{ key = "charismaAuraFlat", template = "personality.effect.charisma_aura", format = "flat_positive" }
+		}
+		for _, spec in ipairs(effectSpecs) do
+			local val = modifiers[spec.key]
+			if val ~= nil and val ~= 0 then
+				local strVal = ""
+				if spec.format == "percent" then
+					local pct = val / 100
+					local formattedPct = (pct == math.floor(pct)) and tostring(math.floor(pct)) or string.format("%.1f", pct)
+					strVal = (pct > 0 and "+" or "") .. formattedPct
+				elseif spec.format == "flat_positive" then
+					strVal = tostring(math.abs(val))
+				else
+					strVal = (val > 0 and "+" or "") .. tostring(val)
+				end
+				local textTpl = _PresentationCopyCatalogLogic:Text(spec.template)
+				local line, _ = string.gsub(textTpl, "{value}", strVal)
+				table.insert(lines, "• " .. line)
+			end
+		end
+		if #lines <= 1 then
+			table.insert(lines, "• " .. _PresentationCopyCatalogLogic:Text("ui.character.003"))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPersonalityTooltip(table touchPoint)
+		-- Opens and populates the personality tooltip panel for the active character.
+		local character = self:CurrentCharacter()
+		if character == nil or (character.personalityTag or "") == "" then
+			self:HidePersonalityTooltip()
+			return
+		end
+		local localizedName = self:PersonalityName(character.personalityTag)
+		self.PersonalityTooltipTitle.Text = localizedName
+		self.PersonalityTooltipDescription.Text = self:PersonalityDescription(character.personalityTag)
+		self.PersonalityTooltipEffects.Text = self:FormatPersonalityModifiers(character.personalityTag)
+		self.PersonalityTooltip.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HidePersonalityTooltip()
+		-- Hides the personality tooltip panel.
+		if isvalid(self.PersonalityTooltip) then
+			self.PersonalityTooltip.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TogglePersonalityTooltip()
+		-- Toggles tooltip on mobile or click.
+		if isvalid(self.PersonalityTooltip) and self.PersonalityTooltip.Enable then
+			self:HidePersonalityTooltip()
+		else
+			self:ShowPersonalityTooltip(nil)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Refreshes the full character-meta modal from the latest server snapshot and local preview state.
 		local character = self:CurrentCharacter()
 		if character == nil then
 			self.NameText.Text = _PresentationCopyCatalogLogic:Text("ui.character.045")
 			self.CharacterInfoText.Text = _PresentationCopyCatalogLogic:Text("ui.character.046")
+			self.PersonalityBadge.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.086") .. ": -"
 			self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.047")
 				.. tostring(self.Snapshot ~= nil and self.Snapshot.rosterCapacity or "-")
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.018")
+			self:HidePersonalityTooltip()
 			return
 		end
-		self.NameText.Text = character.displayName
+		local baseName = character.baseName or character.displayName or ""
+		self.NameText.Text = self:FormatDisplayName(baseName, character.personalityTag or "")
 		self.CharacterInfoText.Text = "Lv."
 			.. tostring(character.level)
 			.. _PresentationCopyCatalogLogic:Text("ui.character.034")
 			.. tostring(character.promotion)
-				.. _PresentationCopyCatalogLogic:Text("ui.character.048")
-				.. (character.personalityTag ~= ""
-				and character.personalityTag
-				or _PresentationCopyCatalogLogic:Text("ui.character.016"))
+		self.PersonalityBadge.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.086")
+			.. ": "
+			.. self:PersonalityName(character.personalityTag or "")
 		self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.049")
 			.. tostring(self.Snapshot.rosterCurrent)
 			.. " / "
@@ -826,6 +1000,9 @@ script CharacterDetailUILogic extends Logic
 		self:RenderActionLabels()
 		if character.runLocked then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.050")
+		end
+		if self.PersonalityTooltip.Enable then
+			self:ShowPersonalityTooltip(nil)
 		end
 	end
 
@@ -946,6 +1123,15 @@ script CharacterDetailUILogic extends Logic
 		self.HallTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hall)
 		self.PersonalityKeepButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityKeep)
 		self.PersonalityApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityApply)
+		if self.Handlers.personalityEnter ~= nil and isvalid(self.PersonalityBadge) then
+			self.PersonalityBadge.Entity:DisconnectEvent(UITouchEnterEvent, self.Handlers.personalityEnter)
+		end
+		if self.Handlers.personalityExit ~= nil and isvalid(self.PersonalityBadge) then
+			self.PersonalityBadge.Entity:DisconnectEvent(UITouchExitEvent, self.Handlers.personalityExit)
+		end
+		if self.Handlers.personalityClick ~= nil and isvalid(self.PersonalityBadge) then
+			self.PersonalityBadge.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityClick)
+		end
 		self.InstructorCycleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorCycle)
 		self.InstructorConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorConfirm)
 	end

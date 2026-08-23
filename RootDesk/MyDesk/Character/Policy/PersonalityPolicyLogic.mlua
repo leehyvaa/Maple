@@ -225,4 +225,37 @@ script PersonalityPolicyLogic extends Logic
 		return total
 	end
 
+	@ExecSpace("ServerOnly")
+	method table GetClientProjectionMap()
+		-- Projects client-safe personality metadata and modifiers for UI presentation and tooltips.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		local weighted = _PersonalityCatalogLogic:GetWeightedDefinitionSnapshot()
+		local map = {}
+		for _, def in ipairs(weighted.definitions or {}) do
+			local tag = def.tag or ""
+			if tag ~= "" then
+				local modifiers = {}
+				for k, v in pairs(def) do
+					if k ~= "tag" and k ~= "weight" and k ~= "sortOrder" and k ~= "traitNameSource"
+						and k ~= "namePrefixSource" and k ~= "traitNameLocaleKey" and k ~= "namePrefixLocaleKey"
+						and k ~= "descriptionLocaleKey" then
+						modifiers[k] = v
+					end
+				end
+				map[tag] = {
+					tag = tag,
+					traitNameSource = def.traitNameSource or "",
+					namePrefixSource = def.namePrefixSource or "",
+					traitNameLocaleKey = def.traitNameLocaleKey or "",
+					namePrefixLocaleKey = def.namePrefixLocaleKey or "",
+					descriptionLocaleKey = def.descriptionLocaleKey or "",
+					modifiers = modifiers
+				}
+			end
+		end
+		return map
+	end
+
 end

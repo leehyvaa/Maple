@@ -113,11 +113,18 @@ script PersonalityCatalogLogic extends Logic
 			local tag = data:GetCell(row, "personalityTag") or ""
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local weight = tonumber(data:GetCell(row, "weight"))
+			local traitNameSource = data:GetCell(row, "traitNameSource") or ""
+			local namePrefixSource = data:GetCell(row, "namePrefixSource") or ""
+			local traitNameLocaleKey = data:GetCell(row, "traitNameLocaleKey") or ""
+			local namePrefixLocaleKey = data:GetCell(row, "namePrefixLocaleKey") or ""
+			local descriptionLocaleKey = data:GetCell(row, "descriptionLocaleKey") or ""
 			local modifiers = self:DecodeModifiers(data, row)
 			if (enabledRaw ~= "true" and enabledRaw ~= "false") or tag == ""
 				or tag ~= string.upper(tag) or string.match(tag, "^[A-Z][A-Z0-9_]*$") ~= tag
 				or seenTags[tag] or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1
 				or seenSortOrders[sortOrder] or not _MasterDataValueLogic:IsInteger(weight) or weight < 0
+				or traitNameSource == "" or namePrefixSource == ""
+				or traitNameLocaleKey == "" or namePrefixLocaleKey == "" or descriptionLocaleKey == ""
 				or modifiers == nil or not self:ValidateModifiers(modifiers, modifierSpecs) then
 				_ValidationResultLogic:Fail("DE-DATA PERSONALITY_CATALOG_ROW_INVALID", "PersonalityData", row, tag)
 				return nil
@@ -134,6 +141,11 @@ script PersonalityCatalogLogic extends Logic
 				definition.tag = tag
 				definition.weight = weight
 				definition.sortOrder = sortOrder
+				definition.traitNameSource = traitNameSource
+				definition.namePrefixSource = namePrefixSource
+				definition.traitNameLocaleKey = traitNameLocaleKey
+				definition.namePrefixLocaleKey = namePrefixLocaleKey
+				definition.descriptionLocaleKey = descriptionLocaleKey
 				definitionsByTag[tag] = definition
 				totalWeight += weight
 				table.insert(weightedDefinitions, definition)

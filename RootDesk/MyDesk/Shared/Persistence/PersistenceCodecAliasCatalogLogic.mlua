@@ -1,7 +1,9 @@
 @Logic
 script PersistenceCodecAliasCatalogLogic extends Logic
 
-	property string CharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
+	property string CharactersCodecId = "CHARACTERS_TEXT_KEYS_3"
+
+	property string LegacyCharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
 
 	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
 
@@ -32,9 +34,11 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		if self:EnsureLoaded() then
 			log("DE-DATA PERSISTENCE_CODEC_ALIASES_READY characters="
 				.. tostring(#self.OrderedByCodec[self.CharactersCodecId])
+				.. " legacyCharacters=" .. tostring(#self.OrderedByCodec[self.LegacyCharactersCodecId])
 				.. " activeRun=" .. tostring(#self.OrderedByCodec[self.ActiveRunCodecId])
 				.. " legacyActiveRun=" .. tostring(#self.OrderedByCodec[self.LegacyActiveRunCodecId])
 				.. " fingerprints=" .. tostring(self.FingerprintsByCodec[self.CharactersCodecId])
+				.. "," .. tostring(self.FingerprintsByCodec[self.LegacyCharactersCodecId])
 				.. "," .. tostring(self.FingerprintsByCodec[self.ActiveRunCodecId])
 				.. "," .. tostring(self.FingerprintsByCodec[self.LegacyActiveRunCodecId])
 				.. " source=PersistenceCodecAliasData")
@@ -91,31 +95,37 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		end
 		local allowed = {
 			[self.CharactersCodecId] = true,
+			[self.LegacyCharactersCodecId] = true,
 			[self.ActiveRunCodecId] = true,
 			[self.LegacyActiveRunCodecId] = true
 		}
 		local ordered = {
 			[self.CharactersCodecId] = {},
+			[self.LegacyCharactersCodecId] = {},
 			[self.ActiveRunCodecId] = {},
 			[self.LegacyActiveRunCodecId] = {}
 		}
 		local seenPropertyByCodec = {
 			[self.CharactersCodecId] = {},
+			[self.LegacyCharactersCodecId] = {},
 			[self.ActiveRunCodecId] = {},
 			[self.LegacyActiveRunCodecId] = {}
 		}
 		local seenOrderByCodec = {
 			[self.CharactersCodecId] = {},
+			[self.LegacyCharactersCodecId] = {},
 			[self.ActiveRunCodecId] = {},
 			[self.LegacyActiveRunCodecId] = {}
 		}
 		local rowCounts = {
 			[self.CharactersCodecId] = 0,
+			[self.LegacyCharactersCodecId] = 0,
 			[self.ActiveRunCodecId] = 0,
 			[self.LegacyActiveRunCodecId] = 0
 		}
 		local maximumOrders = {
 			[self.CharactersCodecId] = 0,
+			[self.LegacyCharactersCodecId] = 0,
 			[self.ActiveRunCodecId] = 0,
 			[self.LegacyActiveRunCodecId] = 0
 		}

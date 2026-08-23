@@ -176,12 +176,13 @@ script CharacterMetaDomainLogic extends Logic
 		local changed = false
 		local usedNames = {}
 		for _, character in ipairs(data.characters or {}) do
-			local name = character.displayName or ""
+			local name = character.baseName or character.displayName or ""
 			if character.retired ~= true and usedNames[name] == true and character.nameSource == "GENERATED" then
 				local seed = self:StableHash((ownerProfileCode or "") .. ":unique-name:" .. (character.characterId or ""))
 				for offset = 0, _CharacterGenerationCatalogLogic:NonLegacyNameCount() - 1 do
 					local candidate = _CharacterGenerationCatalogLogic:GetNonLegacyNameAt(seed + offset)
 					if usedNames[candidate] ~= true then
+						character.baseName = candidate
 						character.displayName = candidate
 						name = candidate
 						changed = true
@@ -485,6 +486,32 @@ script CharacterMetaDomainLogic extends Logic
 		end
 		for _, character in ipairs(data.characters or {}) do
 			if character.characterId ~= characterId and character.displayName == normalized then
+				return "NAME_DUPLICATE"
+			end
+		end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateBaseName(table data, string characterId, string baseName)
+		-- Validates base name length, reserved words, control symbols, and per-roster uniqueness.
+		local normalized, replaced = string.gsub(baseName or "", "^%s*(.-)%s*$", "%1")
+		local length = self:Utf8Length(normalized)
+		local minimumLength = _CharacterGenerationCatalogLogic:GetRuleInteger("BASE_NAME_MIN_LENGTH", 2)
+		local maximumLength = _CharacterGenerationCatalogLogic:GetRuleInteger("BASE_NAME_MAX_LENGTH", 12)
+		if minimumLength < 1 or maximumLength < minimumLength
+			or length < minimumLength or length > maximumLength then
+			return "NAME_LENGTH_INVALID"
+		end
+		if string.find(normalized, "[<>%c]") ~= nil then
+			return "NAME_CHARACTER_INVALID"
+		end
+		if _CharacterGenerationCatalogLogic:IsReservedDisplayName(normalized) then
+			return "NAME_RESERVED"
+		end
+		for _, character in ipairs(data.characters or {}) do
+			local existingBase = character.baseName or character.displayName or ""
+			if character.characterId ~= characterId and existingBase == normalized then
 				return "NAME_DUPLICATE"
 			end
 		end

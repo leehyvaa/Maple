@@ -222,10 +222,14 @@ script CharacterDataSupportLogic extends Logic
 			}
 			local generationSeed = _CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
 				.. ":starter:" .. (starter.characterId or tostring(starterIndex)))
+			local personalityTag = _PersonalityPolicyLogic:SelectTag(
+				_CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
+					.. ":starter-personality:" .. (starter.characterId or tostring(starterIndex))))
+			local baseName = _CharacterGenerationCatalogLogic:GetUniqueBaseName(characterMap, generationSeed)
 			local generatedCharacter = {
 				characterId = starter.characterId, templateId = template.templateId,
-				displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characterMap, generationSeed),
-				nameSource = "GENERATED", identityVersion = 2,
+				baseName = baseName, displayName = baseName,
+				nameSource = "GENERATED", identityVersion = 4,
 				appearance = _CharacterGenerationCatalogLogic:BuildAppearance(
 					generationSeed, nil, nil, nil),
 				level = 1, ability = template.ability,
@@ -236,9 +240,7 @@ script CharacterDataSupportLogic extends Logic
 				uniqueSkillLevel = 1,
 				stats = stats,
 				skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
-				personalityTag = _PersonalityPolicyLogic:SelectTag(
-					_CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
-						.. ":starter-personality:" .. (starter.characterId or tostring(starterIndex)))),
+				personalityTag = personalityTag,
 				roleTag = starter.roleTag, attackType = starter.attackType
 			}
 			table.insert(characters, generatedCharacter)

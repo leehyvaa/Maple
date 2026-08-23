@@ -124,21 +124,6 @@ script CharacterMetaDomainSupportLogic extends Logic
 		local domain = _CharacterMetaDomainPolicyLogic
 		local changed = false
 		local characterId = character.characterId or ""
-		local legacyGenerated = (character.nameSource == nil or character.nameSource == "GENERATED")
-			and _CharacterGenerationCatalogLogic:IsLegacyGeneratedName(character.displayName or "")
-			and (domain:IsStarterCharacterId(characterId) or string.find(characterId, "SCOUT_", 1, true) == 1)
-		if character.displayName == nil or character.displayName == "" or legacyGenerated then
-			character.displayName = domain:DefaultDisplayName(character, ownerProfileCode)
-			character.nameSource = "GENERATED"
-			changed = true
-		elseif character.nameSource == nil then
-			character.nameSource = "CUSTOM"
-			changed = true
-		end
-		if character.identityVersion ~= 2 then
-			character.identityVersion = 2
-			changed = true
-		end
 		if character.personalityTag == nil or character.personalityTag == "" then
 			local personalitySeed = domain:StableHash((ownerProfileCode or "") .. ":personality:" .. (character.characterId or ""))
 			local selectedTag = _PersonalityPolicyLogic:SelectTag(personalitySeed)
@@ -146,6 +131,30 @@ script CharacterMetaDomainSupportLogic extends Logic
 				character.personalityTag = selectedTag
 				changed = true
 			end
+		end
+		local legacyGenerated = (character.nameSource == nil or character.nameSource == "GENERATED")
+			and _CharacterGenerationCatalogLogic:IsLegacyGeneratedName(character.displayName or "")
+			and (domain:IsStarterCharacterId(characterId) or string.find(characterId, "SCOUT_", 1, true) == 1)
+		if character.baseName == nil or character.baseName == "" then
+			if character.displayName ~= nil and character.displayName ~= "" and not legacyGenerated then
+				character.baseName = character.displayName
+			else
+				character.baseName = domain:DefaultDisplayName(character, ownerProfileCode)
+			end
+			character.nameSource = legacyGenerated and "GENERATED" or (character.nameSource or "GENERATED")
+			character.displayName = character.baseName
+			changed = true
+		elseif character.displayName == nil or character.displayName == "" or legacyGenerated then
+			character.displayName = character.baseName
+			character.nameSource = "GENERATED"
+			changed = true
+		elseif character.nameSource == nil then
+			character.nameSource = "CUSTOM"
+			changed = true
+		end
+		if character.identityVersion ~= 4 then
+			character.identityVersion = 4
+			changed = true
 		end
 		if character.roleTag == nil or character.roleTag == "" then
 			character.roleTag = domain:ResolveRoleTag(character)

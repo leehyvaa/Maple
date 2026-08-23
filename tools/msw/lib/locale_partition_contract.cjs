@@ -54,7 +54,7 @@ const CONTRACT = Object.freeze({
       prefixes: Object.freeze([
         "ui.character.", "ui.skillchoice.", "ui.growthitem.",
         "skill.", "equipment.", "status.", "role.",
-        "character.", "inventory.", "growth.",
+        "character.", "inventory.", "growth.", "personality.",
       ]),
     }),
     Object.freeze({

@@ -307,19 +307,21 @@ script FacilityScoutPolicyLogic extends Logic
 		local grade = _CharacterGenerationCatalogLogic:RollScoutUniqueGrade(band, seed
 			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_UNIQUE_GRADE_SEED_OFFSET", 0))
 		local id = "SCOUT_" .. tostring(recruitKey ~= nil and recruitKey ~= "" and recruitKey or state.nextSequence)
+		local personalityTag = self:RollPersonalityTag(seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PERSONALITY_SEED_OFFSET", 0))
+		local baseName = _CharacterGenerationCatalogLogic:GetUniqueBaseName(characters, seed)
 		local uniqueSkillId = _CombatSkillCatalogLogic:SelectUniqueSkillId(grade, seed
 			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_UNIQUE_SKILL_SEED_OFFSET", 0))
 		return { characterId = id, templateId = template.scoutTemplateId,
-			displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characters, seed),
-			nameSource = "GENERATED", identityVersion = 2,
+			baseName = baseName, displayName = baseName,
+			nameSource = "GENERATED", identityVersion = 4,
 			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
 			level = 1, exp = 0, overflowExp = 0,
 			promotion = 0, ability = ability, potential = potential, stats = stats,
 			uniqueSkillId = uniqueSkillId, uniqueSkillGrade = grade, uniqueSkillLevel = 1,
 			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
 			growthPolicy = { kind = policy }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
-			personalityTag = self:RollPersonalityTag(seed
-				+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PERSONALITY_SEED_OFFSET", 0)), roleTag = template.roleTag,
+			personalityTag = personalityTag, roleTag = template.roleTag,
 			attackType = template.attackType,
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
 	end

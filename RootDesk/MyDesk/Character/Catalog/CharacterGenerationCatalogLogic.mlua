@@ -82,7 +82,7 @@ script CharacterGenerationCatalogLogic extends Logic
 			"STARTER_STANDARD_POTENTIAL", "STARTER_HIGH_POTENTIAL", "STARTER_BASE_ABILITY",
 			"LEGACY_DEFAULT_POTENTIAL",
 			"SCOUT_BASE_STAT", "SCOUT_STAT_CAP", "SCOUT_PRIMARY_WEIGHT", "SCOUT_SECONDARY_WEIGHT", "SCOUT_OTHER_WEIGHT",
-			"SCOUT_PREFERENCE_BASE_WEIGHT", "DISPLAY_NAME_MIN_LENGTH", "DISPLAY_NAME_MAX_LENGTH"
+			"SCOUT_PREFERENCE_BASE_WEIGHT", "BASE_NAME_MIN_LENGTH", "BASE_NAME_MAX_LENGTH", "DISPLAY_NAME_MIN_LENGTH", "DISPLAY_NAME_MAX_LENGTH"
 		}
 		for _, ruleId in ipairs(requiredRules) do
 			if rules[ruleId] == nil then
@@ -713,6 +713,41 @@ script CharacterGenerationCatalogLogic extends Logic
 			return self.NonLegacyNames[first]
 		end
 		return self.NonLegacyNames[first] .. " " .. tostring((math.abs(seed) % suffixModulus) + 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetUniqueBaseName(table characterMap, integer seed)
+		-- Probes eligible base names so a newly scouted member does not duplicate the current roster's base names.
+		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then
+			return ""
+		end
+		local used = {}
+		for key, character in pairs(characterMap or {}) do
+			if key ~= "schemaVersion" and character ~= nil and character.retired ~= true then
+				local name = character.baseName or character.displayName or ""
+				if name ~= "" then
+					used[name] = true
+				end
+			end
+		end
+		local first = self:Roll(seed, #self.NonLegacyNames) + 1
+		for offset = 0, #self.NonLegacyNames - 1 do
+			local candidate = self.NonLegacyNames[self:WrapIndex(first + offset, #self.NonLegacyNames)]
+			if used[candidate] ~= true then
+				return candidate
+			end
+		end
+		local suffixModulus = self:GetRuleInteger("DUPLICATE_NAME_SUFFIX_MODULUS", 0)
+		if suffixModulus < 1 then
+			return self.NonLegacyNames[first]
+		end
+		return self.NonLegacyNames[first] .. " " .. tostring((math.abs(seed) % suffixModulus) + 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ComposeDisplayName(string personalityTag, string baseName)
+		-- Returns the canonical display name (base name).
+		return baseName or ""
 	end
 
 	@ExecSpace("ServerOnly")
