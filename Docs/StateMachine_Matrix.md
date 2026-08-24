@@ -14,12 +14,25 @@
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `READY` | Snapshot contains incomplete `FLOW_MAIN` | Current required screen and bound target exist | Enable four-part dimmer, highlight target, show message | Active step |
-| `STEP_OPEN_EXPLORATION` | Manual button navigates to expedition screen | Expected action matches | Persist next step | `STEP_SELECT_DUNGEON` |
-| `STEP_SELECT_DUNGEON` | Bound dungeon button click | Target handler is current generation | Persist next step | `STEP_CONFIRM_DISPATCH` |
-| `STEP_CONFIRM_DISPATCH` | Bound confirm button click | Target handler is current generation | Persist completed state and hide overlay | `COMPLETED` |
+| `READY` | Snapshot contains incomplete `FLOW_MAIN` | `rewardGranted != true` | Grant 1 scout ticket and 1 instant-completion ticket once for the current `grantGeneration`, persist grant result | `STEP_OPEN_SCOUT` |
+| `STEP_OPEN_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match | Persist next step | `STEP_START_SCOUT_1` |
+| `STEP_START_SCOUT_1` | Scout request succeeds and emits `SCOUT_STARTED` | Current step expects the signal | Persist next step | `STEP_INSTANT_SCOUT_1` |
+| `STEP_INSTANT_SCOUT_1` | Instant completion succeeds and emits `SCOUT_RECRUITED` | Current step expects the signal | Persist next step | `STEP_DISMISS_SCOUT_1` |
+| `STEP_DISMISS_SCOUT_1` | Reveal/result close target is clicked | Current target handler generation matches | Persist next step | `STEP_RETURN_HOME` |
+| `STEP_RETURN_HOME` | Product-home navigation is observed | The single scout result cycle is complete | Persist next step | `STEP_ENTER_EXPEDITION` |
+| `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches | Persist next step | `STEP_SELECT_SQUAD` |
+| `STEP_SELECT_SQUAD` | Available squad selection emits `DISPATCH_SQUAD_SELECTED` | Selected squad is unlocked and idle | Persist next step | `STEP_SELECT_DUNGEON` |
+| `STEP_SELECT_DUNGEON` | Dungeon selection emits `DISPATCH_DUNGEON_SELECTED` | Selected dungeon is valid | Persist next step | `STEP_CONFIRM_DUNGEON` |
+| `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
+| `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
+| `STEP_CONFIRM_MEMBERS` | Squad save succeeds and emits `DISPATCH_MEMBERS_CONFIRMED` | Server accepts the formation | Persist next step | `STEP_START_MANUAL` |
+| `STEP_START_MANUAL` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds | Persist completed state and hide overlay | `COMPLETED` |
 | Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
-| Any active step | Target or screen not ready | Required target cannot be resolved yet | Hide overlay without mutating progress; retry on navigation | Same step |
+| Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
+| Any active step | Generic `Load` response arrives after a newer local tutorial advance | Same `grantGeneration` and incoming step order is lower than the current step, or a non-terminal snapshot would replace a terminal state | Log `DE-TUTORIAL LOAD_STALE_IGNORED` and keep current presentation/progress; the in-flight newer save remains authoritative | Same step |
+| Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState`, navigate home, grant the next 1+1 bundle | `STEP_OPEN_SCOUT` |
+
+The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals.
 
 ## Manual Immediate Reward Summary
 

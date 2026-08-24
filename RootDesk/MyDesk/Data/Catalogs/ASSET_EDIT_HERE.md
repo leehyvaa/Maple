@@ -8,10 +8,11 @@
 |---|---|
 | 현재 전투 스킬 효과·투사체·몬스터 애니메이션·클릭음 교체 | `PresentationAssetData.csv` |
 | PC와 다른 모바일 전용 이미지·효과 교체 | `PresentationAssetVariantData.csv`의 해당 `logicalAssetKey.mobileRuid`만 교체 |
-| 화면 상태별 BGM 후보 교체·추가 | `BGMTrackData.csv` (`stateKey`, `trackRuid`, `weight`, `volumeScale`) |
+| 메뉴 알림 빨간 점 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.NOTIFICATION_DOT` |
+| 화면 상태별 BGM 후보 교체·추가 | `BGMTrackData.csv` (`trackId`, `stateKey`, `ruid`, `weight`, `volume`) |
 | 전투 피해 숫자의 위치·상승·분산·자릿수 간격·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*`·`DAMAGE_DIGIT_GAP` 행 |
-| Soul Hero 원본 일반·치명타 숫자 이미지 교체 | `PresentationAssetData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9` |
-| 원본 월드 대미지 스킨 부모 RUID 확인 | `PresentationAssetData.csv`의 `COMBAT.DEFAULT_DAMAGE_SKIN` (`WORLD_COMBAT_REFERENCE`; Screen UI는 위 숫자 Sprite를 직접 조립) |
+| Soul Hero 원본 일반·치명타 숫자 이미지 교체 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9`; 공통 교체 시 `PresentationAssetData.csv` fallback도 동기화 |
+| 원본 월드 대미지 스킨 부모 RUID 확인 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DEFAULT_DAMAGE_SKIN`; `PresentationAssetData.csv`는 fallback (`WORLD_COMBAT_REFERENCE`; Screen UI는 위 숫자 Sprite를 직접 조립) |
 | 성장·탐험 스킬 외형 계약 | `SkillVisualData.csv` |
 | 몬스터 외형 | `MonsterVisualData.csv` |
 | 캐릭터 본체·헤어·얼굴·옷 | `AvatarVisualData.csv` |
@@ -39,7 +40,7 @@
 
 `node tools/msw/inventory/skill_inventory.cjs --summary`는 등급·종류별 개수와 무결성 문제만 짧게 출력합니다. `--id=skill_power_strike`처럼 안정 `skillId`를 넘기면 정의·표시명·등급·쿨다운·레거시 별칭·아바타 액션·효과/투사체 RUID·실시간 전투 타이밍과 효과 노드 수가 한 JSON에 나옵니다. 인자 없이 실행하면 모든 스킬을 출력합니다. `issues`가 비어 있지 않으면 Definition/Presentation/Visual 중 누락되거나 표시명이 어긋난 것이므로 새 스킬을 출시하지 않습니다.
 
-RUID만 교체할 때는 기존 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`를 유지하고 `ruid`만 바꿉니다. 장비 무기는 `EquipmentVisualData.csv`가 유일한 외형 원본입니다. `avatarItemRuid`는 검증된 avataritem이어야 하고, `avatarSlot`은 실제 MSW category(`weapon`→`ONE_HANDED_WEAPON`, `twohandweapon`→`TWO_HANDED_WEAPON`)와 일치해야 하며, `iconImageRuid`는 `thumbnail://` + 같은 RUID입니다. 무기 행에는 허용된 `attackMotionProfile`이 필수이고 비무기 행은 비워야 합니다. UI 아바타 기본 공격은 `AvatarAttackActionResolverLogic`이 이 프로필을 결정적 액션(`swingO*`, `shoot1` 등)으로 해석합니다. `MapleAvatarBodyActionState.Attack` 프리셋이나 역할 기반 fallback을 쓰지 않습니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET PRESENTATION_BOUND`, `DE-PH10 CONTENT_OK`, `DE-ARCH PROJECT_READY` 로그를 확인합니다.
+공통 프레젠테이션 RUID만 교체할 때는 기존 `assetKey`/`logicalAssetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`, `preloadGroup`을 유지합니다. PC/mobile 공통 교체는 `PresentationAssetVariantData.csv`의 두 RUID와 `PresentationAssetData.csv`의 fallback `ruid`를 함께 맞추고, 모바일만 다르게 쓸 때는 `mobileRuid`만 바꿉니다. 장비 무기는 `EquipmentVisualData.csv`가 유일한 외형 원본입니다. `avatarItemRuid`는 검증된 avataritem이어야 하고, `avatarSlot`은 실제 MSW category(`weapon`→`ONE_HANDED_WEAPON`, `twohandweapon`→`TWO_HANDED_WEAPON`)와 일치해야 하며, `iconImageRuid`는 `thumbnail://` + 같은 RUID입니다. 무기 행에는 허용된 `attackMotionProfile`이 필수이고 비무기 행은 비워야 합니다. UI 아바타 기본 공격은 `AvatarAttackActionResolverLogic`이 이 프로필을 결정적 액션(`swingO*`, `shoot1` 등)으로 해석합니다. `MapleAvatarBodyActionState.Attack` 프리셋이나 역할 기반 fallback을 쓰지 않습니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET VARIANT_READY`, `DE-ASSET PRESENTATION_BOUND`, `DE-PH10 CONTENT_OK`, `DE-ARCH PROJECT_READY` 로그를 확인합니다.
 
 ## 무기 attackMotionProfile 승인 표 (수리 계획 §11)
 

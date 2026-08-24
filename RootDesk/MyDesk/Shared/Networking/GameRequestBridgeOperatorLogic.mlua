@@ -49,7 +49,7 @@ script GameRequestBridgeOperatorLogic extends Logic
 	method void ExecuteCommand(GameRequestBridgeComponent bridge, string userId, string commandText, string clientActionId)
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ExecuteOperatorCommand", userId, clientActionId, function()
 			if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
-			local result = _OperatorCommandLogic:ExecuteServer(userId, commandText)
+			local result = _OperatorCommandLogic:ExecuteForUser(userId, commandText)
 			result.payloadJson = _HttpService:JSONEncode(result)
 			result.version = 2
 			return result

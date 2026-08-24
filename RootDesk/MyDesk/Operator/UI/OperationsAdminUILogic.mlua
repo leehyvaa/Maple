@@ -31,6 +31,7 @@ script OperationsAdminUILogic extends Logic
 	property string PendingCommand = ""
 	property table GridRows = {}
 	property table AdminSnapshot = {}
+	property table AuthorizedCommandCandidates = {}
 	property table CellBindings = {}
 	property table CellIndexes = {}
 	property integer SelectedIndex = 0
@@ -50,7 +51,8 @@ script OperationsAdminUILogic extends Logic
 		self.Handlers.flag = self.FlagTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("FLAG") end)
 		self.Handlers.mail = self.MailTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("MAIL") end)
 		self.Handlers.audit = self.AuditTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("AUDIT") end)
-		self.Handlers.command = self.OpenCommandButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenStateLogic:Navigate("OPEN_OPERATOR_COMMAND", "") end)
+		self.Handlers.command = self.OpenCommandButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:OpenCommandConsole("") end)
 		self.Handlers.apply = self.ApplyButton.Entity:ConnectEvent(ButtonClickEvent, self.PrepareApply)
 		self.Handlers.delete = self.DeleteButton.Entity:ConnectEvent(ButtonClickEvent, self.PrepareDelete)
 		self.Handlers.confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmApply)
@@ -166,8 +168,16 @@ script OperationsAdminUILogic extends Logic
 		local draft = self.PendingCommand
 		self.PendingCommand = ""
 		self.ConfirmPopup.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_OPERATOR_COMMAND", "")
-		_OperatorCommandConsoleUILogic:SetDraft(draft)
+		self:OpenCommandConsole(draft)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenCommandConsole(string draft)
+		-- Transfers the already-authorized command catalog into the console without a duplicate request.
+		local payloadJson = _HttpService:JSONEncode({ authorized = true,
+			candidates = self.AuthorizedCommandCandidates or {} })
+		_UIScreenStateLogic:Navigate("OPEN_OPERATOR_COMMAND", payloadJson)
+		if draft ~= "" then _OperatorCommandConsoleUILogic:SetDraft(draft) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -224,6 +234,7 @@ script OperationsAdminUILogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if payload == nil or payload.admin == nil then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
 		self.AdminSnapshot = payload.admin
+		self.AuthorizedCommandCandidates = payload.candidates or {}
 		self.ScreenRoot.Enable = true
 		self:SelectTab("EVENT")
 	end

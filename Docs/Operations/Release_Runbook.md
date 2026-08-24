@@ -90,6 +90,30 @@
 6. 서버 positive log(변경 모듈 READY 마커)와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
 
+### 공용 프레젠테이션 기반 positive log
+
+전환·배지·플랫폼 에셋·BGM·온보딩을 건드린 릴리스는 일반 `PROJECT_READY` 외에 다음
+초기화 로그가 모두 있어야 한다. 개수는 현재 데이터 스냅샷이며 CSV 변경 시 실측값을 갱신한다.
+
+```text
+DE-UI TRANSITION_READY routes=37
+DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS
+DE-UI BADGE_READY definitions=11
+DE-ASSET VARIANT_READY entries=55
+DE-AUDIO BGM_READY states=8
+DE-TUTORIAL READY flows=1
+```
+
+Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼쪽 위의 `운영` 버튼(이벤트·목표·가이드 다음 네 번째 바로가기)에서 `운영 관리 → 운영자 콘솔`로 들어가 입력칸에 `tutorialreset`을 쓰고 Enter 또는 `실행` 버튼을 누른다. 이 명령은 출시 환경에서 차단되며, 현재 플레이어의 다른 저장 도메인은 보존한 채 `Resources.tutorialState`의 진행·지급 세대만 초기화한다. 새 세대에는 스카우트권 1장과 즉시완료권 1장을 다시 지급한다. 성공 증거는 `DE-TUTORIAL RESET_OK`, `RESET_AUDIT_BYPASS`, `RESET_APPLIED`, `GRANT_OK`, `STEP ... step=OPEN_SCOUT` 순서다.
+
+스카우트 1회 결과를 닫고 본부로 복귀하는 회귀 검증에서는 다른 화면을 한 번 더 열지 않아도 `CurrentScreen=PRODUCT_HOME` 상태에서 `DE-TUTORIAL STEP ... step=ENTER_EXPEDITION target=HQ.MANUAL_BUTTON`이 이어져야 한다. navigation 완료 뒤 화면 root나 target 준비가 늦으면 `TutorialFlowLogic`이 0.2초 간격으로 같은 단계를 재확인하며, 이 재확인은 진행 상태를 추가로 advance하지 않는다. 같은 시점에 본부 HUD의 generic `Load`가 이전 `RETURN_HOME`을 반환하면 `DE-TUTORIAL LOAD_STALE_IGNORED reason=STEP incoming=RETURN_HOME current=ENTER_EXPEDITION`이 남고, 2초 뒤에도 active step과 overlay가 `ENTER_EXPEDITION`으로 유지되어야 한다.
+
+운영 관리에서 콘솔로 진입할 때는 이미 성공한 관리자 권한을 재사용하므로 콘솔 입력 화면이 즉시 보여야 한다. `OPEN_OPERATOR_COMMAND` 소유권인데 `OperatorCommandConsoleUILogic.ScreenRoot.Enable == false`인 빈 화면은 정상 상태가 아니다. 직접 진입의 추가 권한 확인이 실패하면 `CLOSE_OVERLAY`로 직전 운영 관리 화면을 복원한다.
+
+화면 진입 검증은 `Navigate()` 직후 값을 읽지 않는다. normal 로그의
+`DE-UI TRANSITION_DONE action=<ACTION> layer=<LAYER> screen=<SCREEN>`을 기다린 뒤 소유권을
+판정한다. 세부 절차는 `Docs/Operations/Runtime_UI_Verification.md` §0.1을 따른다.
+
 ## 저장 장애
 
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.

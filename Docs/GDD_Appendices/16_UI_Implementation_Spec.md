@@ -189,7 +189,17 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ## 11. 시각·입력 검증
 
-공통 `PopupGroup`은 일반 화면보다 높은 `GroupOrder 50`, `ToastGroup`은 그보다 높은 `GroupOrder 60`을 사용해 닫기 버튼·본문·알림이 다른 화면 뒤에 가려지지 않게 한다.
+공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,
+`PopupGroup` 50, `ToastGroup` 60이다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
+머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드와 입력 차단만,
+튜토리얼 계층은 dim/highlight/message만 소유하며 Popup/Toast보다 앞서지 않는다. 네 조각 dimmer의 alpha는 0.32로 두어 일반 화면을 약간만 어둡게 하고, 건너뛰기 버튼은 `MessagePanel`의 오른쪽 아래에 16px inset으로 고정한다. 버튼은 패널의 자식이므로 런타임에 메시지 위치가 바뀌어도 모서리를 함께 따라간다. 이 자식 버튼이 입력을 받도록 `MessagePanel.CanvasGroup`은 `Interactable=true`, `BlocksRaycasts=true`를 유지하되 패널 배경 Sprite는 `RaycastTarget=false`로 둔다.
+
+`FLOW_MAIN`은 스카우트 1회부터 수동 탐험 진입까지 12단계다. 화면 전환은 등록된 navigation action, 스카우트·출정의 비동기 처리는 도메인 성공 신호로만 완료한다. navigation 완료 직후에는 다음 단계의 화면 소유권과 semantic target을 0.2초마다 다시 확인한다. 따라서 스카우트 결과에서 본부로 복귀할 때처럼 화면 root나 스카우트 슬롯·출정 가능 소대가 늦게 준비되어도 현재 단계를 넘기지 않은 채 안내가 즉시 이어진다. 마지막 방식 선택은 자동 탐험이 아니라 `OPEN_MANUAL`만 안내한다.
+
+본부 HUD의 generic tutorial `Load`가 최신 단계 저장과 경쟁하면 같은 `grantGeneration`의 낮은 단계나 terminal 상태를 되돌리는 snapshot을 적용하지 않고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. Maker에서 전체 흐름만 다시 시험할 때는 운영 관리의 운영자 콘솔에서 `tutorialreset`을 실행한다. 이 명령은 출시 환경에서 차단되며 캐릭터·재화·다른 진행을 지우지 않고 `tutorialState`와 지급 세대만 초기화하므로, 반복 실행 시 영입 대원과 1+1 이용권은 누적된다.
+
+알림 표시는 숫자 카운트를 쓰지 않고 Chu Chu Burger의 28×28 `RedDot` 스프라이트만 사용한다.
+표시 대상은 관리·탐험·우편함·시즌·목표 5개이며, 시장 결과 우편은 우편함 점에 합산한다.
 
 1. UIBuilder validate와 write를 통과한다.
 2. Maker refresh 뒤 build error를 확인한다.

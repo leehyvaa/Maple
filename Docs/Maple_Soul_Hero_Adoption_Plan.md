@@ -1,10 +1,10 @@
 # Maple Soul Hero 도입 계획서
 
-- 작성일: 2026-08-24
+- 작성일: 2026-08-24 / 최근 개정일: 2026-08-25
 - 대상 레퍼런스: `C:\레퍼런스자료\추가월드 레퍼런스2\[Remake] Maple Soul Hero`
 - 대상 프로젝트: `C:\DungeonExplorers`
-- 문서 성격: 구현 전 세부 실행 계획
-- 현재 상태: 전체 미착수(⬜)
+- 문서 성격: 세부 실행 계획 및 부분 구현 현황
+- 현재 상태: 공용 Motion·전체 Navigate Transition과 Soul Hero 대미지 숫자 연출은 구현 완료, 나머지 채택 항목은 미착수
 - 선행 계획:
   - `Docs/ChuChu_Burger_Adoption_Plan.md`
   - `Docs/Maple_Auto_Battler_Adoption_Plan.md`
@@ -28,6 +28,7 @@
 | 6 | 대화 타자 출력과 화자 강조 | 적극 도입 | 현재 대화 시스템의 UTF-8 타자 출력과 즉시 완성 기능을 보존하면서 2인 초상화, 화자 전환 모션, 패널 클릭을 확장한다. |
 | 7 | 버튼·팝업·소형 UI 모션 | 선택적 도입 | 모든 UI에 일괄 적용하지 않고 의미와 빈도에 맞는 프리셋만 사용한다. |
 | 8 | 전경 UI 집중과 배경 어둡게 처리 | 적극 도입 | 현재 화면 소유권을 유지하고, 명시적으로 허용된 화면에서만 관련 UI를 남긴 채 나머지를 딤 처리한다. |
+| 9 | 전투 피해 숫자 스킨 | 구현 완료 | Soul Hero 기본 대미지 스킨의 일반·치명타 숫자 Sprite 20개를 Screen UI 전투 배우 위에 자릿수별로 조립하고, 좌우 분산·상승·축소·페이드한다. |
 
 ### 0.2 이번 계획에서 하지 않는 것
 
@@ -58,12 +59,14 @@
 
 ### 1.2 선행 계획 구현 상태를 다루는 규칙
 
-현재 두 도입 계획은 아직 구현 전이므로, 구현 시작 시 다음 순서로 다시 확인한다.
+선행 계획 중 Chu Chu 공용 Motion·Transition·BGM·Asset Variant·Tutorial 기반은 구현되었고, Auto Battler 고유 기능은 아직 계획 상태다. 남은 항목 구현 시작 시 다음 순서로 다시 확인한다.
 
 1. 선행 계획의 공용 기반이 이미 구현되었으면 그대로 확장한다.
 2. 일부만 구현되었으면 실제 코드와 데이터 이름을 정본으로 삼아 이 문서의 후보 이름을 조정한다.
 3. 아직 구현되지 않았으면 공용 기반을 한 번만 만들고 세 계획의 요구사항을 함께 만족시킨다.
 4. 동일 역할의 `Logic`, UI 그룹, 데이터셋이 둘 이상 생기려 하면 구현을 중단하고 소유권부터 통합한다.
+
+Soul Hero에서 별도로 요청된 전투 피해 숫자는 이미 이식했다. 월드 전용 `DamageSkinService`를 Screen UI에 억지로 연결하지 않고, `COMBAT.DAMAGE_DIGIT.{NORMAL|CRITICAL}.{0..9}` logical key를 `PresentationAssetData`와 `PresentationAssetVariantData`에 함께 등록했다. `ExpeditionReplayCuePresenterLogic`은 플랫폼 resolver가 반환한 원본 Sprite를 preload한 뒤 자릿수별로 복제하며, 조립 실패 시에만 기존 단일 `DamageText`를 사용한다.
 
 ---
 
@@ -588,7 +591,7 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ### 작업
 
-- [ ] ChuChu 계획의 Motion Presenter와 TransitionGroup을 구현하거나 현재 구현을 확장한다.
+- [x] ChuChu 계획의 Motion Presenter와 TransitionGroup 공용 기반을 구현했다.
 - [ ] `UIPresentationMotionData` 및 카탈로그 검증을 추가한다.
 - [ ] generation 취소, 원본 상태 복구, 입력 차단, 감소된 모션을 공통 계약으로 만든다.
 - [ ] `UIScreenFocusPolicyData`와 Focus Presenter를 추가한다.
@@ -606,7 +609,7 @@ Stretch Dimmer (어두운 색, raycast=true)
 - [ ] 버튼을 중요도와 입력 유형별로 분류해 `PRESS_SCALE` 적용 대상을 정한다.
 - [ ] 작은 배지·툴팁·보상 칩에만 `SMALL_GROW`를 opt-in 적용한다.
 - [ ] 주요 화면의 최초 열기에 `OVERSHOOT_SETTLE + alpha`를 적용한다.
-- [ ] 같은 맵의 주요 화면 전환을 Fade Out → Navigate → 소유권 확인 → Fade In 순서로 연결한다.
+- [x] 등록된 모든 Navigate 액션을 Fade Out → route/소유권 변경 → Fade In 순서로 연결했다.
 - [ ] 화면별 `HIDE_BACKGROUND/DIM_PREVIOUS_OWNER/DIM_CONTEXT` 정책을 등록한다.
 
 ### 종료 조건
@@ -751,7 +754,7 @@ Stretch Dimmer (어두운 색, raycast=true)
 3. build 로그를 확인한다.
 4. Play를 시작한다.
 5. 최상위 UI는 `_UIScreenStateLogic:Navigate(...)`로 진입한다.
-6. 즉시 `CurrentLayer/CurrentScreen` 또는 `DE-UI OWNER` 로그로 소유권을 확인한다.
+6. `DE-UI TRANSITION_DONE action=... layer=... screen=...`을 기다린 뒤 `CurrentLayer/CurrentScreen` 소유권을 확인한다.
 7. 실행 스크립트를 사용했다면 매번 normal 로그에서 내부 오류를 확인한다.
 8. 기능별 상태는 로그로 검증하고, 스크린샷은 화면 대분류 변화 확인에만 사용한다.
 9. normal 로그의 새 오류·경고를 확인한다.
@@ -822,8 +825,9 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ## 11. 전체 완료 체크리스트
 
-- [ ] Phase 0 소유권·병합 후 UI 감사 완료
-- [ ] 공용 Motion·Transition·Focus 기반 완료
+- [x] Phase 0 소유권·병합 후 UI 감사 완료
+- [ ] 공용 Motion·Transition은 완료, Focus 기반은 미구현
+- [x] Soul Hero 일반·치명타 대미지 숫자 Sprite 20개와 이동·축소·페이드 연출 이식 완료
 - [ ] 버튼·팝업·화면 페이드 적용 완료
 - [ ] 대화 2인 연출과 입력 확장 완료
 - [ ] 화면 흔들림과 감소된 모션 완료

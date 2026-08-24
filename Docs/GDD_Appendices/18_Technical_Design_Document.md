@@ -1142,10 +1142,10 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 ### 17.6 공용 화면 전환·배지·온보딩
 
 - 모든 등록 Navigate 액션은 `UITransitionRouteData`의 정책을 거쳐 `FADING_OUT → LOADING → FADING_IN`으로 전환된다. 전환 계층은 입력을 차단하고 timeout/예외 시 안전하게 해제한다.
-- 본부의 관리·탐험·시장·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 서버 권위 상태를 집계해 0건 숨김, 상한 표기, source overwrite 규칙으로 표시한다.
+- 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 서버 권위 상태를 집계해 0건 숨김, 빨간 점 표시, source overwrite 규칙으로 표시한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 본부 UI의 자식 노드를 늘리지 않고 독립 `NotificationBadgeGroup.ui`에서 UIBuilder 주입 target의 월드 모서리를 따라 배치한다.
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
-- 첫 온보딩은 본부의 탐험 버튼, 던전 선택, 확인 버튼을 UIBuilder 주입 target으로 강조한다. 진행 상태는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 완료·건너뛰기·현재 단계가 복원된다.
+- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 새 단계의 화면 소유권과 비동기 target을 0.2초 간격으로 재확인하여 목적 화면의 root가 늦게 활성화되어도 추가 화면 이동 없이 안내를 잇는다. 본부 HUD의 generic `Load`가 같은 지급 세대의 이전 단계를 늦게 반환하거나 terminal 상태를 되돌리려 하면 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 이를 거부하고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
 
 ## 18. Replay
 
@@ -1812,7 +1812,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 37.1 중앙 카탈로그
 
-- 런타임 교체 자산은 `PresentationAssetData` 계열 마스터의 안정 `assetKey`로 조회한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 `assetKey`는 바꾸지 않는다.
+- 런타임 교체 자산은 `PresentationAssetData`의 안정 `assetKey`로 논리/default 계약을 조회하고, `PresentationAssetVariantData`가 같은 logical key의 `pcRuid`/`mobileRuid`를 최종 해석한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 키는 바꾸지 않는다.
 - 캐릭터 조립 파츠, 장비 착용 RUID/아이콘, 몬스터 동작 세트는 각각 전용 시각 데이터셋에서 관리한다.
 - UI 아이콘의 `avataritem`·`skeleton`·`animationclip`은 `thumbnail://<RUID>`, Costume 장착과 월드 렌더러는 plain RUID를 사용한다.
 - 같은 몬스터의 stand/move/hit/die는 가능하면 같은 resource pack에서 선택하고, 스킬 효과와 projectile은 `skillId`·`projectileKind`로 연결한다.
@@ -1820,7 +1820,7 @@ SpawnByModelId parent는 nil이 아니다.
 ### 37.2 교체 절차
 
 1. 공식 리소스 검색에서 가능하면 resource pack을 먼저 찾고 실제 리소스 타입을 확인한다.
-2. 대상 데이터 행의 `ruid`와 필요할 때 `resourceType`만 교체한다.
+2. 대상 logical key의 실제 RUID는 `PresentationAssetVariantData`에서 교체한다. PC/mobile 공통 변경이면 base fallback인 `PresentationAssetData.ruid`도 동기화하고, 모바일 전용 변경이면 `mobileRuid`만 바꾼다.
 3. 정적 UI 자산은 UIBuilder, 모델은 ModelBuilder, 맵은 MapBuilder를 사용하며 구조 JSON을 직접 고치지 않는다.
 4. 빈 RUID·중복 키·끊긴 참조를 콘텐츠 검증기가 차단하도록 유지한다.
 5. Stop → Refresh → build log → Play → runtime log → 실제 화면 순서로 검증한다.
@@ -1838,7 +1838,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ## 39. 데이터 유지보수 계약
 
-- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 ProfileCode UserDataStorage의 `PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory` 8개 stable key에만 기록한다.
+- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 ProfileCode UserDataStorage의 `PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory` 8개 stable key에만 기록한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 새 top-level key가 아니라 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
 - 중앙 MasterDataRepository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
 - 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.

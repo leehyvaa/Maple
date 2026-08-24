@@ -2,8 +2,9 @@
 
 > **이 문서는 `AGENTS.md`의 "PROJECT RULE — 런타임 UI 검증은 Navigate 경로로만" 절에서
 > 분리된 원리·근거 부분이다.**
-> `AGENTS.md`에는 **결론·액션명 목록·검증 규칙(R1~R5)·표준 스니펫이 그대로 남아 있다.**
-> 그것만으로 일상 작업은 충분하다. 이 문서는 다음 경우에만 읽으면 된다:
+> `AGENTS.md`에는 **결론·액션명 목록·검증 규칙(R1~R5)·기본 스니펫이 그대로 남아 있다.**
+> 현재 `Navigate`는 `UITransitionLogic`의 비동기 페이드를 거치므로, 화면 소유권 판정 시에는
+> 아래 §0.1의 완료 대기 규칙까지 적용한다. 이 문서는 다음 경우에 읽는다:
 >
 > - `Navigate`를 썼는데도 화면이 기대대로 안 바뀔 때
 > - `OpenExclusive` / `Route()` 내부 동작을 알아야 할 때
@@ -18,17 +19,36 @@
 이 목록은 **스냅샷이다.** 권위는 코드에 있으므로, 불일치가 의심되면
 `SupportRegisterScreenActionHandlers` / `SupportRegisterReplayActionHandlers`를 직접 읽는다.
 
-`OPEN_PRODUCT_HOME` · `OPEN_MANAGEMENT` · `OPEN_MANAGEMENT_FOR_DISPATCH` ·
-`OPEN_CHARACTER_META` · `OPEN_CONVENIENCE` · `OPEN_SHOP` · `OPEN_DUNGEON_EXPEDITION` ·
-`RETURN_DUNGEON_EXPEDITION` · `OPEN_SQUAD_FORMATION` · `OPEN_MANUAL` · `OPEN_AUTO` ·
-`OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` · `START_AUTO_BATTLE_REPLAY` ·
-`RESUME_AUTO_REPLAY` · `SHOW_AUTO_SETTLEMENT` · `OPEN_LIFECYCLE` · `OPEN_SCOUT` ·
-`OPEN_TRANSFER_MARKET` · `OPEN_MAILBOX` · `OPEN_SKILL_CHOICE` ·
-`OPEN_LEVEL_UP_SUMMARY` · `OPEN_FIRST_ESCAPE_REWARD` · `OPEN_RETIREMENT` ·
-`RETURN_SKILL_PARENT` · `SHOW_BASE` · `START_MANUAL_REPLAY` ·
-`SHOW_MANUAL_SETTLEMENT` · `RESUME_MANUAL`
+`CLOSE_OVERLAY` · `OPEN_AUTO` · `OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` ·
+`OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_CONVENIENCE` · `OPEN_DIALOG` ·
+`OPEN_DUNGEON_EXPEDITION` · `OPEN_FIRST_ESCAPE_REWARD` · `OPEN_LEVEL_UP_SUMMARY` ·
+`OPEN_LIFECYCLE` · `OPEN_LIVEOPS` · `OPEN_MAILBOX` · `OPEN_MANAGEMENT` ·
+`OPEN_MANAGEMENT_FOR_DISPATCH` · `OPEN_MANUAL` · `OPEN_OBJECTIVES` ·
+`OPEN_OPERATIONS_ADMIN` · `OPEN_OPERATOR_COMMAND` · `OPEN_PRODUCT_HOME` ·
+`OPEN_RETIREMENT` · `OPEN_REWARD_SUMMARY` · `OPEN_SCOUT` · `OPEN_SHOP` ·
+`OPEN_SKILL_CHOICE` · `OPEN_SQUAD_FORMATION` · `OPEN_TRANSFER_MARKET` ·
+`RESUME_AUTO_REPLAY` · `RESUME_MANUAL` · `RETURN_DUNGEON_EXPEDITION` ·
+`RETURN_SKILL_PARENT` · `SHOW_AUTO_SETTLEMENT` · `SHOW_BASE` ·
+`SHOW_MANUAL_SETTLEMENT` · `START_AUTO_BATTLE_REPLAY` · `START_MANUAL_REPLAY`
 
 미등록 액션은 `DE-UI ROUTE_UNKNOWN` 경고만 남기고 조용히 무시된다.
+
+### 0.1 비동기 전환 완료 뒤 소유권을 판정한다
+
+현재 등록된 Navigate 액션은 `UITransitionRouteData` 정책에 따라
+`FADING_OUT → LOADING → FADING_IN → IDLE`을 비동기로 거친다. 따라서
+`Navigate()` 직후 같은 실행문에서 `CurrentLayer`/`CurrentScreen`을 찍으면 이전 화면을
+관찰할 수 있다. 이는 진입 실패의 증거가 아니다.
+
+표준 판정 순서는 다음과 같다.
+
+1. `_UIScreenStateLogic:Navigate("<ACTION>", "<payloadJson>")`을 호출한다.
+2. normal 로그에서 `DE-UI TRANSITION_DONE action=<ACTION> layer=<LAYER> screen=<SCREEN>`을 기다린다.
+3. 필요하면 별도 실행으로 `UITransitionLogic.State == "IDLE"`을 확인한 뒤 `CHK layer=... screen=...`을 남긴다.
+4. 같은 normal 로그에서 `TRANSITION_ROUTE_FAILED`, `TRANSITION_RECOVER`, runtime error가 없는지 함께 확인한다.
+
+`DE-UI TRANSITION_DONE`은 전환 종료와 화면 소유권을 한 로그에서 증명하므로 현재의 기본
+증거다. 타이머 시간을 임의로 가정해 즉시 판정하지 않는다.
 
 ## 1. 왜 `Open()` 직접 호출이 화면을 안 바꾸나
 

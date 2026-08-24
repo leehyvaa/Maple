@@ -129,9 +129,33 @@ script PlayerResourceSupportLogic extends Logic
 			changed = true
 		end
 		if data.tutorialState == nil then
-			data.tutorialState = { schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "WELCOME_MANUAL",
-				completed = false, skipped = false }
+			data.tutorialState = { schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "OPEN_SCOUT",
+				completed = false, skipped = false, grantGeneration = 1, rewardGranted = false }
 			changed = true
+		else
+			local tutorial = data.tutorialState
+			if tutorial.completed ~= true and tutorial.skipped ~= true
+				and (tutorial.stepId == "WELCOME_MANUAL" or tutorial.stepId == "SELECT_DUNGEON"
+					or tutorial.stepId == "CONFIRM_DISPATCH") then
+				tutorial.stepId = "OPEN_SCOUT"
+				changed = true
+			end
+			if tutorial.completed ~= true and tutorial.skipped ~= true
+				and (tutorial.stepId == "START_SCOUT_2" or tutorial.stepId == "INSTANT_SCOUT_2"
+					or tutorial.stepId == "DISMISS_SCOUT_2" or tutorial.stepId == "START_SCOUT_3"
+					or tutorial.stepId == "INSTANT_SCOUT_3" or tutorial.stepId == "DISMISS_SCOUT_3") then
+				tutorial.stepId = "RETURN_HOME"
+				changed = true
+			end
+			if not self:SupportIsNonNegativeInteger(tutorial.grantGeneration)
+				or tutorial.grantGeneration < 1 then
+				tutorial.grantGeneration = 1
+				changed = true
+			end
+			if type(tutorial.rewardGranted) ~= "boolean" then
+				tutorial.rewardGranted = tutorial.completed == true or tutorial.skipped == true
+				changed = true
+			end
 		end
 		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
 		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
@@ -481,7 +505,10 @@ script PlayerResourceSupportLogic extends Logic
 		if type(data.tutorialState.flowId) ~= "string" or data.tutorialState.flowId == ""
 			or type(data.tutorialState.stepId) ~= "string" or data.tutorialState.stepId == ""
 			or type(data.tutorialState.completed) ~= "boolean"
-			or type(data.tutorialState.skipped) ~= "boolean" then
+			or type(data.tutorialState.skipped) ~= "boolean"
+			or not self:SupportIsNonNegativeInteger(data.tutorialState.grantGeneration)
+			or data.tutorialState.grantGeneration < 1
+			or type(data.tutorialState.rewardGranted) ~= "boolean" then
 			return false
 		end
 		

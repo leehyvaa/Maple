@@ -22,8 +22,11 @@ script Priority2UIScreenRouteLogic extends Logic
 		end
 		handlers.OPEN_OPERATOR_COMMAND = function(payloadJson)
 			if not _Priority2FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then log("DE-P2 ROUTE_BLOCKED flag=OPERATOR_CONSOLE_ENABLED") return end
+			local payload = payloadJson ~= nil and payloadJson ~= ""
+				and _UIPresentationEventBusLogic:DecodeObject(payloadJson, "OPEN_OPERATOR_COMMAND") or nil
 			_UIScreenOverlayOwnerLogic:Open("OPERATOR_COMMAND")
-			_OperatorCommandConsoleUILogic:Open()
+			_OperatorCommandConsoleUILogic:OpenAuthorizedConsole(payload ~= nil and payload.authorized == true,
+				payload ~= nil and (payload.candidates or {}) or {})
 		end
 		handlers.CLOSE_OVERLAY = function(payloadJson) _UIScreenOverlayOwnerLogic:Restore() end
 	end

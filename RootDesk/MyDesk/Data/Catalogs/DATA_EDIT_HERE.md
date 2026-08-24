@@ -24,8 +24,8 @@
 | 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량 | `UIPresentationRuleData.csv` |
 | 최상위 화면 전환 preset과 활성 여부 | `UITransitionRouteData.csv` |
 | 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
-| 메뉴 배지 parent/source/display 상한 | `NotificationBadgeData.csv` |
-| 온보딩 단계·화면·강조 대상·완료 조건 | `TutorialStepData.csv` |
+| 메뉴 빨간 점 parent/source 연결 | `NotificationBadgeData.csv` (`DOT` 고정, 시장 결과는 `MENU_SOCIAL`) |
+| 온보딩 12단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령) |
 | 부상 결과·저항·승급 XP·은퇴 점수와 보상 | `InjuryOutcomeData.csv`, `CharacterLifecycleRuleData.csv`, `PromotionProgressionData.csv`, `RetirementGrowthRuleData.csv`, `RetirementRewardRuleData.csv` |
 | 여러 도메인이 공유하는 UTC 일·주 단위 | `CalendarRuleData.csv` |
 | 던전 목록·노드·연결·그래프 | `DungeonCatalogData.csv`, `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |

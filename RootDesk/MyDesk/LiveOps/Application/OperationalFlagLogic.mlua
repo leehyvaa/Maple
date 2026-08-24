@@ -53,6 +53,8 @@ script OperationalFlagLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsFeatureEnabled(string flagId)
+		-- Keeps the audited operator console available in Maker while published worlds still obey the flag.
+		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsPublishedPlay() then return true end
 		if not _Priority2LiveOpsCatalogLogic:EnsureLoaded() then return false end
 		if self.Values[flagId] == nil then self:RefreshCatalog() end
 		if flagId == "EVENT_BOARD_ENABLED" or flagId == "GM_MESSAGE_ENABLED" then

@@ -136,17 +136,17 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 
 ## 5. 단계별 통합 로드맵
 
-상태는 `⬜ 미착수`, `🟡 구현됨·미검증`, `✅ 검증 완료`만 사용한다. 이 문서 작성 시점에는 모두 미착수다.
+상태는 `⬜ 미착수`, `🟡 기반 구현됨·이 계획의 확장 미검증`, `✅ 현재 기반 검증 완료`만 사용한다. ChuChu 선행 기반은 2026-08-24 구현·Maker 검증 결과를 반영하되, Auto Battler 고유 확장은 계속 미착수로 둔다.
 
 ### Phase 0 — 기준선·계약·충돌 경계 고정
 
 - ⬜ Chu Chu 계획과 이번 계획의 중복 파일 후보를 단일 소유권 표와 대조
 - ⬜ `c0e42f86` 병합 후 UI와 현재 사용자 변경 재확인
-- ⬜ 현재 Navigate 액션, modal root, UIGroupOrder 재감사
+- ✅ 현재 Navigate 액션, modal root, UIGroupOrder 재감사
 - ⬜ 현재 전투 결과 DTO와 RunHistory/RewardSummary가 보존하는 필드 목록 확정
 - ⬜ 현재 직접 SoundService 호출부와 UI/리플레이 음향 cue 목록 확정
 - ⬜ 현재 로딩·spinner·비동기 준비 지점과 timeout 정책 목록 확정
-- ⬜ 현재 PresentationAssetData와 시각 데이터셋의 RUID 소유권 확정
+- ✅ `PresentationAssetData` logical/default와 `PresentationAssetVariantData` PC/mobile RUID 소유권 확정
 - ⬜ 신규 dataset 이름, primary key, manifest 등록 규칙 확정
 - ⬜ 제외 범위인 파티 상호작용 설명 UI와 오브젝트 풀이 체크리스트에 들어가지 않았는지 확인
 
@@ -158,12 +158,12 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 
 ### Phase 1 — Chu Chu 공용 기반과 확장 인터페이스
 
-- ⬜ Chu Chu Transition과 UI Motion 공용 기반 구현
+- ✅ Chu Chu Transition과 UI Motion 공용 기반 구현
 - ⬜ Transition에 generation 기반 Task Ledger 인터페이스 추가
-- ⬜ Chu Chu BGM State Manager와 공용 오디오 설정 경계 구현
+- ✅ Chu Chu BGM State Manager와 공용 오디오 설정 경계 구현
 - ⬜ Audio Cue 카탈로그·라우터의 최소 수직 슬라이스 구현
-- ⬜ Chu Chu Asset Variant Resolver에 metrics 조회 확장점 추가
-- ⬜ Chu Chu Tutorial Target Registry에 context advice 호출 확장점 추가
+- 🟡 Chu Chu Asset Variant Resolver 기반 구현 완료, metrics 조회 확장점은 미착수
+- 🟡 Chu Chu Tutorial Target Registry 기반 구현 완료, context advice 호출 확장점은 미착수
 - ⬜ 공용 시스템 간 순환 의존과 도메인 직접 호출 정적 감사
 
 완료 기준:
@@ -854,17 +854,17 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 - ⬜ Chu Chu 계획의 구현 상태와 파일 후보 재확인
 - ⬜ `c0e42f86` 병합 후 UI와 현재 사용자 변경 확인
-- ⬜ Navigate/UIGroup/modal root 기준선 저장
+- ✅ Navigate/UIGroup/modal root 기준선 저장
 - ⬜ 제외 범위 두 항목 확인
 - ⬜ 신규 dataset manifest·primary key 설계
 
 ### 공용 기반
 
-- ⬜ Transition + Motion 기반
+- ✅ Transition + Motion 기반
 - ⬜ Task Ledger 확장점
-- ⬜ BGM + Audio 설정 경계
-- ⬜ Asset Variant + Metrics 확장점
-- ⬜ Tutorial Target + Context Advice 확장점
+- 🟡 BGM + master volume 경계 완료, Audio Cue 확장 미착수
+- 🟡 Asset Variant 기반 완료, Metrics 확장 미착수
+- 🟡 Tutorial Target 기반 완료, Context Advice 확장 미착수
 
 ### 전투 리포트
 

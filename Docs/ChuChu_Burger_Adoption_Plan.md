@@ -1,7 +1,7 @@
 # Chu Chu Burger 레퍼런스 채택 세부 계획서
 
-> 상태: 2026-08-24 재검토 결정을 반영한 구현 계획 — 아래 기능은 아직 구현하지 않았다.
-> 최초 작성일: 2026-08-23 / 최근 개정일: 2026-08-24
+> 상태: 핵심 6개 시스템 구현 및 Maker 검증 완료 — 모바일 실기기·재접속 복원 등 별도 회귀 항목만 남음
+> 최초 작성일: 2026-08-23 / 최근 개정일: 2026-08-25
 > 검토 대상: `C:\레퍼런스자료\추가월드 레퍼런스2\[Remake] Chu Chu Burger the 1st Branch`
 > 적용 대상: `C:\DungeonExplorers`
 > 관련 기준 문서: `Docs/GameDesignDocument.md`, `Docs/Architecture_Guide.md`, `Docs/GDD_Appendices/16_UI_Implementation_Spec.md`, `Docs/Operations/Runtime_UI_Verification.md`
@@ -137,7 +137,7 @@ Chu Chu Burger 프로젝트의 구조를 그대로 이식하지 않고, DungeonE
 
 ## 5. 단계별 로드맵
 
-상태 표기는 `⬜ 미착수`, `🟡 구현됨·미검증`, `✅ 검증 완료`만 사용한다. 현재 구현을 작성했으며 Maker 검증 전 항목은 `🟡`로 표시한다.
+상태 표기는 `⬜ 미착수`, `🟡 구현됨·추가 사용자/기기 검증 필요`, `✅ Maker 검증 완료`만 사용한다. 2026-08-24 구현은 Maker build/play/normal log를 통과했으며, 재접속·실기기처럼 아직 수행하지 않은 검증만 `🟡` 또는 `⬜`로 남긴다.
 
 ### Phase 0 — 병합 후 기준선과 적용 목록 고정
 
@@ -185,14 +185,14 @@ Chu Chu Burger 프로젝트의 구조를 그대로 이식하지 않고, DungeonE
 - ✅ 튜토리얼 데이터 스키마와 상태 머신
 - ✅ 의미 기반 UI target registry
 - ✅ 첫 온보딩 플로우 작성
-- 🟡 완료/건너뛰기/재접속 복원
+- 🟡 완료·건너뛰기·저장/재개 구현 완료, 실제 재접속 복원 회귀 검증은 미실시
 
 완료 기준:
 
 - 모든 화면 전환은 Navigate 액션을 사용한다.
 - target UI가 늦게 만들어져도 재시도 후 표시되거나 안전하게 종료된다.
 - 완료한 단계가 재접속 후 다시 강제 실행되지 않는다.
-- 정확한 튜토리얼 문구와 단계 순서는 GDD 의도 확인 후 확정한다.
+- 현재 승인된 12단계 문구와 순서는 `TutorialStepData.csv`를 정본으로 유지한다.
 
 ## 6. 세부 시스템 계획
 
@@ -216,20 +216,19 @@ Chu Chu Burger 프로젝트의 구조를 그대로 이식하지 않고, DungeonE
 ```text
 IDLE
   -> FADING_OUT
-  -> BLOCKED
   -> LOADING
   -> FADING_IN
   -> IDLE
 
 어느 단계든 취소/timeout/route 변경
-  -> RECOVERING
+  -> Recover()에서 안전 route 시도와 입력 차단 해제
   -> IDLE
 ```
 
 #### 작업 순서
 
 1. 기존 화면별 `LoadingSpinner`와 `LoadingOverlay`의 역할을 분류한다.
-2. `UIScreenCoordinatorLogic`에 등록된 Navigate 액션 전부를 목록화하고 `fromScreen`, `toScreen`, `presetKey`, `loadingMode`, `allowSkip` 정책표를 만든다.
+2. `UIScreenCoordinatorLogic`에 등록된 Navigate 액션 전부를 목록화하고 `action`, `presetKey`, `loadingMode`, `allowSkip`, `enabled` 정책표를 만든다.
 3. 화면 내부 데이터 로딩 표시는 유지하고, 화면 소유권이 바뀌는 최상위 전환만 공용 계층이 소유하도록 경계를 정한다.
 4. UIBuilder로 전환 그룹, 입력 차단 패널, 배경, 진행 표시를 생성한다.
 5. 같은 generation의 완료만 현재 전환을 닫도록 한다.
@@ -275,7 +274,7 @@ Navigate 훅을 비활성화하면 기존 화면 진입으로 즉시 돌아가�
 | `MAIL_UNCLAIMED` | 미수령 우편 | `MENU_SOCIAL` 또는 `MENU_SYSTEM` |
 | `SEASON_REWARD` | 수령 가능한 시즌 보상 | `MENU_SEASON` |
 | `QUEST_REWARD` | 완료 후 미수령 퀘스트 | `MENU_QUEST` |
-| `MARKET_ACTIVITY` | 확인하지 않은 시장 결과 | `MENU_MANAGEMENT` |
+| `MARKET_ACTIVITY` | 우편함 MARKET 탭의 읽지 않은 시장 결과 | `MENU_SOCIAL` |
 | `FACILITY_READY` | 생산/시설 완료 | `MENU_MANAGEMENT` |
 | `AUTO_EXPLORATION_DONE` | 자동 탐험 정산 가능 | `MENU_EXPLORATION` |
 
@@ -284,9 +283,9 @@ Navigate 훅을 비활성화하면 기존 화면 진입으로 즉시 돌아가�
 #### 제안 구조
 
 - `NotificationBadgeData.csv`: `badgeKey`, `parentKey`, `displayMode`, `maxDisplayCount`, `priority`
-- `NotificationBadgeCatalogLogic`: 스키마 검증과 부모 그래프 구성
+- `UIPresentationFeatureCatalogLogic`: 배지 스키마 검증과 부모 그래프 구성
 - `NotificationBadgeLogic`: source별 count, dedupe, 상위 집계
-- UI badge binding: 의미 키를 받아 dot/count만 렌더링
+- UI badge binding: 의미 키를 받아 Chu Chu Burger 28×28 `RedDot`만 렌더링
 - 각 도메인 projector: 서버 권위 사실을 badge source 이벤트로 변환
 
 #### 규칙
@@ -295,13 +294,14 @@ Navigate 훅을 비활성화하면 기존 화면 진입으로 즉시 돌아가�
 - 부모 count는 자식의 합계 또는 활성 자식 수 중 하나로 카탈로그가 결정한다.
 - source가 해소되면 같은 sourceId로 명시적으로 clear한다.
 - UI가 닫혀 있어도 집계 상태는 유지한다.
-- UI 노드는 숫자와 가시성만 렌더링하고 보상 가능 여부를 계산하지 않는다.
+- UI 노드는 빨간 점의 가시성만 렌더링하고 숫자나 보상 가능 여부를 계산하지 않는다.
+- 시장 결과는 일반 우편과 저장소는 분리돼 있지만 같은 `MailboxUI`의 MARKET 탭에서 소비되므로 우편함 상위 점에 합산한다.
 
 #### 검증
 
 - leaf 1건 추가 시 모든 부모가 한 번만 갱신된다.
 - 같은 source 이벤트를 두 번 보내도 count가 증가하지 않는다.
-- count 0이면 dot와 text가 모두 숨는다.
+- 집계 count가 0이면 점을 숨기고 1 이상이면 같은 크기의 점 하나만 표시한다.
 - 화면을 닫고 다시 열어도 상태가 유지된다.
 - 한 source를 clear해도 다른 source의 알림은 유지된다.
 
@@ -334,9 +334,10 @@ Navigate 훅을 비활성화하면 기존 화면 진입으로 즉시 돌아가�
 - `PresentationAssetCatalogLogic` 또는 전용 resolver가 플랫폼과 logical key로 실제 RUID를 반환한다.
 - 화면은 RUID를 직접 고르지 않는다.
 - 신규 logical key 등록 시 PC/mobile 두 칸을 모두 필수로 검증한다. 초기 동일 값은 정상 상태이며 미구현으로 보지 않는다.
-- preload는 개별 Entity가 아니라 화면/기능 그룹 단위 batch로 실행한다.
-- 결과는 성공, 일부 성공, 실패를 구분하고 `PreloadResultStatus`를 기록한다.
-- 이전 generation의 완료 콜백은 현재 화면을 변경하지 못한다.
+- preload는 개별 Entity가 아니라 `preloadGroup` 단위로 요청한다. 현재 `GLOBAL_UI` 수직
+  슬라이스는 sound/effect를 `_SoundService:LoadSound`로 미리 읽고 요청 수를 로그에 남긴다.
+- 이미지 RUID는 renderer가 로드하며, 비동기 완료 callback이나 `PreloadResultStatus`는 현재
+  구현에 포함하지 않는다. 향후 실제 로딩 지연을 측정한 뒤 필요할 때만 확장한다.
 
 #### 도입 순서
 
@@ -348,10 +349,8 @@ Navigate 훅을 비활성화하면 기존 화면 진입으로 즉시 돌아가�
 
 #### 캐시 정책
 
-- 전역 캐시를 공격적으로 모두 비우지 않는다.
-- 어떤 preloadGroup이 어떤 리소스를 요청했는지 추적한다.
-- 화면 종료 시 명시적으로 소유한 그룹 캐시만 해제 후보로 둔다.
-- 맵 전환 시 엔진이 관리하는 unload 정책을 침범하지 않는다.
+- 전역 캐시를 공격적으로 비우거나 엔진 unload 정책을 침범하지 않는다.
+- 현재는 `GLOBAL_UI` sound/effect preload 요청 수만 추적하며 별도 캐시 해제 API를 호출하지 않는다.
 
 #### 검증
 
@@ -371,41 +370,29 @@ Navigate 훅을 비활성화하면 기존 화면 진입으로 즉시 돌아가�
 
 화면이나 게임 흐름의 의미 상태에 따라 BGM을 일관되게 선택하고, 같은 곡의 중복 재생과 화면 로직별 직접 재생을 없앤다. MSW가 제공하는 다수의 음원을 활용할 수 있도록 최소 상태나 상태별 단일 곡으로 제한하지 않고, 의미 상태마다 복수 트랙과 선택 정책을 데이터로 확장한다.
 
-#### 1차 의미 상태 후보
+#### 현재 의미 상태
 
-- `BASE`
-- `MANAGEMENT`
-- `EXPEDITION_PREP`
-- `MANUAL_EXPLORATION`
-- `AUTO_EXPLORATION`
-- `COMBAT_NORMAL`
-- `COMBAT_ELITE`
-- `COMBAT_BOSS`
-- `RESULT_SUCCESS`
-- `RESULT_FAILURE`
-- `SHOP`
-- `SOCIAL_ALLIANCE`
-- `SEASON_CHAMPIONS`
-- `DIALOGUE_EVENT`
-- `TITLE`은 실제 타이틀 흐름이 확정될 때 추가
+`HOME`, `MANAGEMENT`, `EXPLORATION`, `COMBAT`, `RESULT`, `SOCIAL`, `DIALOG`, `SHOP`의
+8개 상태를 사용한다. 화면 이름을 그대로 늘리지 않고 같은 분위기와 전환 규칙을 공유하는
+화면은 하나의 의미 상태로 묶는다.
 
 상태 수는 위 목록으로 고정하지 않는다. 새 콘텐츠가 기존 상태와 분위기·전환 규칙을 공유하지 않을 때 데이터 행을 추가하되, 단순히 화면 이름이 다르다는 이유만으로 상태를 늘리지는 않는다.
 
 #### 데이터와 구조
 
-- `BGMTrackData.csv`: `stateKey`, `trackKey`, `trackRuid`, `weight`, `volumeScale`, `fadeIn`, `fadeOut`, `loop`, `minReplayGap`, `fallbackState`, `enabled`
-- `BGMStateLogic`: 현재 상태, 현재 트랙, 이전 상태, 전환 generation 관리
+- `BGMTrackData.csv`: `trackId`, `stateKey`, `ruid`, `weight`, `volume`, `enabled`, `sourceReference`
+- `BGMStateLogic`: 현재 상태·RUID, 상태별 선택 cursor, 전환 generation과 master volume 관리
 - 기존 `ClientDisplaySettings`: master/BGM volume 및 mute의 정본
 - Navigate 또는 명시적 프레젠테이션 이벤트가 상태 변경을 요청
-- 한 상태에 여러 MSW 제공 음원을 등록하고 가중치·최근 재생 기록·재생 간격으로 반복감을 줄인다.
+- 한 상태에 여러 MSW 제공 음원을 등록하고 가중치 cursor와 직전 RUID 제외로 반복감을 줄인다.
 
 #### 규칙
 
-- 동일 trackRuid면 Stop/Play를 다시 하지 않는다.
+- 동일 RUID면 Stop/Play를 다시 하지 않는다.
 - 상태 전환은 crossfade하고 취소 시 원래 볼륨을 복원한다.
 - 팝업 하나를 열었다고 BGM 상태를 바꾸지 않는다. 화면 layer가 아니라 의미 상태가 결정한다.
 - 같은 의미 상태 안에서는 현재 곡을 불필요하게 다시 뽑지 않고, 트랙 종료·명시적 장면 변화·재선택 정책에 따라서만 다음 곡을 고른다.
-- 직전에 재생한 곡과 `minReplayGap` 안의 곡은 가능한 후보가 남아 있는 동안 다시 선택하지 않는다.
+- 후보가 둘 이상이면 직전 RUID와 다른 후보를 우선한다.
 - 선택 가능한 곡이 하나뿐이면 가중치·최근 재생 제한보다 안전한 재생을 우선한다.
 - RUID 누락이나 재생 실패는 무음으로 안전하게 실패하고 화면 진행을 막지 않는다.
 - 도메인 로직은 `PlayBGM(ruid)`가 아니라 `SetState("COMBAT")`처럼 의미 상태만 전달한다.
@@ -450,38 +437,37 @@ route generation 변경 시 현재 target 대기 취소
 |---|---|
 | `flowId` | 튜토리얼 묶음 |
 | `stepId` | 단계의 안정 키 |
-| `order` | 흐름 내 순서 |
-| `routeAction` | 등록된 Navigate 액션 |
+| `stepOrder` | 흐름 내 순서 |
+| `requiredScreen` | 강조 target이 존재해야 하는 현재 화면 |
 | `targetKey` | `SHOP.CONFIRM_BUTTON` 같은 의미 기반 UI 키 |
-| `presentationType` | mask, highlight, message, forced_click 등 |
-| `advanceCondition` | 클릭, 상태 변화, 자동 진행 등 |
-| `timeoutSec` | target 준비 제한 시간 |
-| `skippable` | 건너뛰기 허용 여부 |
-| `copyKey` | 지역화/프레젠테이션 문구 키 |
+| `completionMode` | `NAVIGATION`, `TARGET_CLICK`, `SIGNAL` |
+| `expectedAction` | NAVIGATION 단계가 기다리는 등록 Navigate 액션 또는 SIGNAL 단계가 기다리는 도메인 성공 신호 |
+| `title`, `body` | 현재 첫 플로우의 표시 문구 |
+| `enabled` | 적용 여부 |
 
 #### 제안 구성요소
 
 - `TutorialFlowLogic`: 흐름과 현재 단계 관리
-- `TutorialConditionEvaluator`: 도메인 상태 조건 평가
-- `TutorialTargetRegistry`: 의미 targetKey → 현재 화면 Entity 해석
-- `TutorialMaskPresenterLogic`: 마스크·강조·입력 유도만 담당
-- 저장 어댑터: 완료 flow/step을 기존 저장 구조에 기록
+- `TutorialFlowLogic`: 의미 target registry, alpha 0.32의 네 조각 dimmer, highlight, 메시지, 단계 진행을 함께 소유한다. 건너뛰기 버튼은 이동하는 메시지 패널의 오른쪽 아래 자식으로 고정하고, 패널 CanvasGroup은 자식 raycast를 허용한다.
+- 저장 경계: 완료/건너뛰기/현재 flow·step을 `Resources.tutorialState`에 기록
 
-#### 첫 플로우 후보
+#### 구현된 첫 플로우
 
 ```text
-본부 확인
- -> 관리 화면 진입
- -> 분대 편성
- -> 던전 선택
- -> 수동 또는 자동 탐험 시작
+스카우트 본부 진입 (`OPEN_SCOUT`)
+ -> 스카우트 시작·즉시완료·결과 확인 × 1
+ -> 본부 복귀와 탐험 준비 화면 진입
+ -> 출정 가능한 소대·첫 던전·던전 확인
+ -> 대원 3명 선택·확인
+ -> 수동 탐험 시작 (`OPEN_MANUAL`)
+ -> 완료 또는 건너뛰기 상태 저장
 ```
 
-이 순서는 기술 초안이다. 실제 강제 정도, 건너뛰기 정책, 보상, 문구는 게임 기획 의도를 바꾸므로 구현 전 사용자의 GDD 승인 항목으로 둔다.
+이 12단계 `FLOW_MAIN`이 현재 구현된 첫 온보딩이다. 최초 세대에 스카우트권 1장과 즉시완료권 1장을 지급해 스카우트를 한 번 안내하며, 성공 저장 전에는 단계가 진행되지 않는다. 개발 환경의 `tutorialreset`은 다른 진행을 보존한 채 단계와 지급 세대만 초기화하고 다음 세대 이용권을 다시 지급한다. Skip 버튼으로 전체 흐름을 종료할 수 있다.
 
 #### 병합 후 binding 주의
 
-- `ManualExplorationUI`, `AutoExplorationUI`, `ExpeditionDispatchUI`의 실제 targetKey는 `c0e42f86` 병합 후 현재 UI를 기준으로 지정한다.
+- 현재 target은 본부의 스카우트·탐험 버튼, `ScoutUI`의 첫 슬롯 행동·즉시완료·결과 닫기, `ExpeditionDispatchUI`의 출정 가능 소대·던전·확인·대원 목록·수동 탐험 버튼에 UIBuilder binding으로 지정되어 있다.
 - UUID를 튜토리얼 데이터에 직접 저장하지 않고 target registry와 UIBuilder binding이 해석한다.
 - 개별 화면의 `Open()`을 튜토리얼이 직접 부르지 않는다.
 
@@ -604,14 +590,18 @@ flow별 `enabled` 플래그로 전체 또는 특정 튜토리얼을 비활성화
 | PC/mobile 값을 처음부터 다르게 제작 | 불필요한 미술·QA 비용 증가 | 초기 두 슬롯은 같은 RUID, 실제 문제 키만 교체 |
 | 계획이 GDD 의도를 선행 | 게임 흐름이 임의 변경 | Tutorial은 승인 게이트 후 구현 |
 
-## 11. 구현 전 사용자 결정이 필요한 항목
+## 11. 확정 사항과 남은 사용자 결정
 
-다음은 기술 결정이 아니라 기획 또는 에셋 결정이므로 구현 직전에 확인한다.
+현재 구현으로 확정된 사항은 다음과 같다.
 
-1. 튜토리얼 첫 플로우의 정확한 단계, 강제 클릭 범위, 건너뛰기 허용 시점, 완료 보상
-2. BGM 상태별 실제 MSW 음원 RUID, 후보 곡, 가중치와 전환 분위기
-3. 모바일 전용 에셋을 교체할 기준: 비율·가독성·파일 크기·메모리·첫 프레임 지연 중 어떤 문제를 우선할지
-4. 알림 상위 메뉴 분류와 숫자 표시/단순 점 표시 정책
+1. 첫 튜토리얼은 스카우트 1회와 수동 탐험 진입까지의 12단계이며, 모든 단계에서 전체 흐름 건너뛰기를 허용한다. 별도 완료 보상은 없고 시작 세대마다 스카우트권 1장과 즉시완료권 1장만 지급한다.
+2. 알림은 숫자 없이 단순 빨간 점으로 표시하며, 시장 결과는 우편함 메뉴에 합산한다.
+
+향후 콘텐츠·실기기 검수 전에 남은 결정은 다음과 같다.
+
+1. BGM 상태별 후보 곡의 추가·교체, 가중치와 전환 분위기 튜닝
+2. 모바일 전용 에셋을 교체할 기준: 비율·가독성·파일 크기·메모리·첫 프레임 지연 중 어떤 문제를 우선할지
+3. 튜토리얼 완료 보상이나 단계별 건너뛰기 제한을 새로 둘지 여부. 변경 시 현재 12단계 데이터와 저장 계약을 함께 개정한다.
 
 ## 12. 문서 최신화 규칙
 
@@ -661,8 +651,8 @@ flow별 `enabled` 플래그로 전체 또는 특정 튜토리얼을 비활성화
 
 - ✅ 튜토리얼 기획 승인
 - ✅ Step 데이터, state machine, target registry 구현
-- 🟡 저장·재개·skip 구현
-- ⬜ 전체 Navigate 경로 및 사용자 플로우 검증
+- 🟡 저장·재개·skip 구현 및 skip 입력 검증 완료, 실제 재접속 복원 회귀 검증은 미실시
+- ✅ 스카우트 1회부터 수동 탐험 진입까지 12단계 사용자 플로우 검증
 
 ### 완료 게이트
 

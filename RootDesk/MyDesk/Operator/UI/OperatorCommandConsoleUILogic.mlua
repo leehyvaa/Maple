@@ -37,13 +37,20 @@ script OperatorCommandConsoleUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Open()
-		-- Opens the console and displays catalog-backed candidates.
-		self.ScreenRoot.Enable = false
+	method void OpenAuthorizedConsole(boolean authorizedFromAdmin, table authorizedCandidates)
+		-- Keeps the console visible while loading and reuses the authorization already proven by Operations Admin.
+		self.ScreenRoot.Enable = true
+		self.ResultText.Text = ""
+		if authorizedFromAdmin then
+			self.AuthorizationRequestId = ""
+			self.Candidates = authorizedCandidates or {}
+			self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Candidates, false)
+			return
+		end
 		self.AuthorizationRequestId = "commands:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
-		else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
+		else _UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -168,7 +175,7 @@ script OperatorCommandConsoleUILogic extends Logic
 		if event.Action == "GetOperatorCommands" and self.AuthorizationRequestId ~= "" then
 			if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
 			self.AuthorizationRequestId = ""
-			if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
+			if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "") return end
 			self.ScreenRoot.Enable = true
 			self:ScheduleCandidates("")
 			return

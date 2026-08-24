@@ -16,25 +16,32 @@
 | 콘텐츠 | 게임 규칙의 원본 | 비주얼·클라이언트 원본 | 키와 FK |
 |---|---|---|---|
 | 성장·탐험 스킬 | `SkillCatalogData.csv`, 호환 별칭은 `SkillAliasData.csv` | `SkillPresentationData.csv`, `SkillVisualData.csv` | 표현·비주얼·별칭의 `skillId` → 카탈로그 `skillId` |
-| 실시간 전투 스킬 | `CombatSkillData.csv`, `CombatEffectData.csv` | `PresentationAssetData.csv`의 `SKILL`/`PROJECTILE` 행 | 효과 트리 `skillId` → 전투 스킬 `skillId` |
+| 실시간 전투 스킬 | `CombatSkillData.csv`, `CombatEffectData.csv` | `PresentationAssetData.csv`의 logical/default 행 + `PresentationAssetVariantData.csv`의 PC/mobile RUID | 효과 트리 `skillId` → 전투 스킬 `skillId` |
 | 장비 | `EquipmentCatalogData.csv`, `EquipmentAliasData.csv` | `EquipmentVisualData.csv` | `templateId` 1:1, 호환 `alias` → `templateId` |
 | 몬스터 | `MonsterFullData.csv` | `MonsterVisualData.csv` | `monsterId` 1:1, `localeKey` 일치 |
 | 시작 캐릭터 외형 | `StarterRosterData.csv` | `AvatarVisualData.csv` | `scoutTemplateId` → `templateId` |
 | 랜덤 캐릭터 외형 | `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` | 각 풀 행의 `ruid` | `category` 1:N |
-| 공통 UI·전투 연출·캐시 외형 | - | `PresentationAssetData.csv` | `assetKey` PK, `(category, ownerId, slot)` 유일 |
+| 공통 UI·전투 연출·캐시 외형 | - | `PresentationAssetData.csv` + `PresentationAssetVariantData.csv` | `assetKey`/`logicalAssetKey` 1:1, `(category, ownerId, slot)` 유일 |
+| 화면 상태별 BGM | - | `BGMTrackData.csv` | `trackId` PK, `stateKey`별 복수 후보 |
 | 던전 | `DungeonCatalogData.csv` | 노드 지도는 아래 그래프 데이터셋과 `ui/ManualExplorationUI.ui` | `nodeMapId` → `graphId` |
 | 플레이어 영속성 도메인 | `PersistenceDomainData.csv` | - | `domainKey` PK, `componentType` → 플레이어 저장 컴포넌트 |
 | 연맹 규칙·임무·상점·아이덴티티·전쟁 | `AllianceRuleData.csv` 외 5개 연맹 데이터셋 | 아이덴티티 비주얼을 붙일 때는 `PresentationAssetData.csv` | 영구 `missionId`/`itemId`/`objectiveId`, 상점 grant key → `WalletCurrencyData` |
 
 `SkillData.csv`와 `EquipmentData.csv`는 이전 ID와 로케일 호환성을 확인하기 위한 레거시 기준표입니다. 새 게임 규칙의 원본으로 사용하지 않습니다. 현재 런타임 규칙은 `SkillCatalogData.csv`와 `EquipmentCatalogData.csv`가 소유합니다. 장비의 대표 저장 호환 ID는 카탈로그의 `legacyAlias`이며, 이미 배포된 다른 ID는 `EquipmentAliasData.csv`에서 보존합니다.
 
-연맹 콘텐츠도 같은 분리 원칙을 따릅니다. 인원 제한, 임무 점수, 상점 비용·지급, 아이덴티티 해금 조건, 전쟁 목표·점수는 `Alliance*.csv` 여섯 파일이 소유합니다. 엠블럼·회관 배경 같은 실제 RUID를 추가할 때는 규칙 행에 RUID를 섞지 말고 `PresentationAssetData.csv`에 안정 `assetKey`를 만들고 `ownerId`로 연맹 `itemId`를 연결합니다. 따라서 밸런스 변경은 연맹 데이터셋만, 그림 교체는 표현 에셋 데이터셋만 수정하면 됩니다.
+연맹 콘텐츠도 같은 분리 원칙을 따릅니다. 인원 제한, 임무 점수, 상점 비용·지급, 아이덴티티 해금 조건, 전쟁 목표·점수는 `Alliance*.csv` 여섯 파일이 소유합니다. 엠블럼·회관 배경 같은 실제 RUID를 추가할 때는 규칙 행에 RUID를 섞지 말고 `PresentationAssetData.csv`에 안정 `assetKey`를 만들고 `ownerId`로 연맹 `itemId`를 연결한 뒤, 같은 키의 PC/mobile RUID를 `PresentationAssetVariantData.csv`에 등록합니다. 따라서 밸런스 변경은 연맹 데이터셋만, 그림 교체는 표현 에셋 데이터셋만 수정하면 됩니다.
 
 ## 3. 가장 빠른 RUID 교체
 
 ### 공통 UI·전투 연출
 
-`PresentationAssetData.csv`에서 대상 `assetKey`를 찾고 `ruid`만 교체합니다. 단순 교체라면 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`, `replaceScope`는 유지합니다.
+`PresentationAssetData.csv`에서 대상 `assetKey`를 찾고, 실제 플랫폼 해석값은 같은 키의
+`PresentationAssetVariantData.csv`에서 교체합니다.
+
+- PC와 모바일을 함께 바꿀 때는 `pcRuid`와 `mobileRuid`를 함께 바꾸고, fallback 문서성을 위해 `PresentationAssetData.ruid`도 같은 기본값으로 동기화합니다.
+- 모바일만 바꿀 때는 `mobileRuid`만 교체합니다.
+- 단순 교체라면 `assetKey`/`logicalAssetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`, `replaceScope`, `preloadGroup`은 유지합니다.
+- 새 logical key는 두 CSV에 같은 키를 한 변경으로 추가합니다. Variant 행이 남아 있으면 base의 `ruid`만 바꿔도 런타임 결과가 바뀌지 않습니다.
 
 허용되는 렌더러 계약은 다음과 같습니다.
 
@@ -175,7 +182,7 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
    - `(skillId, nodeId)`가 유일해야 합니다.
    - `parentNodeId`는 같은 스킬의 기존 노드를 가리킵니다.
    - 투사체를 쓰면 `projectileKind`를 기록합니다.
-3. 새 연출 키가 필요하면 `PresentationAssetData.csv`에 `SKILL` 또는 `PROJECTILE` 행을 추가합니다.
+3. 새 연출 키가 필요하면 `PresentationAssetData.csv`에 `SKILL` 또는 `PROJECTILE` 행을 추가하고 `PresentationAssetVariantData.csv`에 같은 logical key의 PC/mobile 행을 추가합니다.
 4. 소비 코드가 새 `ownerId`/`slot`을 조회하는지 확인합니다. 기존 키의 RUID만 바꾸는 작업은 코드 수정이 필요 없습니다.
 
 ## 6. 던전 노드 지도 수정 순서
@@ -290,7 +297,8 @@ node tools/msw/audit_release.cjs
 
 | 원하는 변경 | 수정할 곳 |
 |---|---|
-| 버튼 클릭음·공통 선택 이미지 | `PresentationAssetData.csv` |
+| 버튼 클릭음·공통 선택 이미지 | 논리/default는 `PresentationAssetData.csv`, 실제 PC/mobile RUID는 `PresentationAssetVariantData.csv` |
+| 화면 상태별 BGM 후보·가중치·볼륨 | `BGMTrackData.csv` |
 | 성장 스킬 수치·조건·효과 | `SkillCatalogData.csv` |
 | 이전 저장용 스킬 ID 별칭 | `SkillAliasData.csv` |
 | 성장 스킬 이름 | `SkillCatalogData.csv` + `SkillPresentationData.csv` 동일하게 |

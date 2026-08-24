@@ -191,7 +191,7 @@ Match의 `BASIS_POINTS_DENOMINATOR`를 비교합니다. canonical이 유효하�
 | entitlement·상점·시장 | `Entitlement*Data`, `ShopProductData`, `Market*Data` |
 | 클라이언트 화면 튜닝 | `UIPresentationRuleData`, `FacilityPresentationRuleData`, `ManualPresentation*Data`, `ExpeditionPresentation*Data` |
 | UI·서버 문구 | `Locale*Data` 8개(도메인별 분할), `SystemTextData`, `ContentLocaleKeys` |
-| RUID | `*VisualData` 또는 `PresentationAssetData` |
+| RUID | 전용 `*VisualData`, 공용 logical/default `PresentationAssetData`, PC/mobile 최종값 `PresentationAssetVariantData`, BGM `BGMTrackData` |
 
 코드에 있던 정찰/전투/탐험/시설/시즌/연맹/시장/정산/캐릭터 수치와 프레젠테이션 좌표·색상은
 도메인별 typed rule로 이동했습니다. basis-point와 percent 단위처럼 persisted schema를 정의하는 행은

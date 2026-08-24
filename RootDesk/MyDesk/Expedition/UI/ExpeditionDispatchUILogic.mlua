@@ -316,6 +316,7 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		self.SelectedMemberIds = {}
 		self:SetStep("DUNGEON")
+		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_SQUAD_SELECTED")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -383,6 +384,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
 		self:RefreshDungeonSelection()
+		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -650,6 +652,11 @@ script ExpeditionDispatchUILogic extends Logic
 			return
 		end
 		self:RenderMemberSelection()
+		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
+		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
+		if memberRequired > 0 and #self.SelectedMemberIds == memberRequired then
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -697,6 +704,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if self.CurrentStep == "DUNGEON" then
 			if self.SelectedDungeon ~= nil then
 				self:SetStep("MEMBERS")
+				_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_CONFIRMED")
 			end
 			return
 		end
@@ -1051,6 +1059,7 @@ script ExpeditionDispatchUILogic extends Logic
 			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
 			self:SetStep("MODE")
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_CONFIRMED")
 			local squadRules = self.Snapshot.squadRules or {}
 			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. self.SelectedSquadId
 				.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
