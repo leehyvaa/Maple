@@ -58,10 +58,9 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		if ruid == "" then
 			return
 		end
-		local volume = _ClientDisplaySettingsLogic:GetSoundVolume(self:Rule("MONSTER_SFX_VOLUME"))
-		if volume > 0 then
-			_SoundService:PlaySound(ruid, volume)
-		end
+		local cueKey = sfxType == "attack" and "COMBAT_MONSTER_ATTACK"
+			or (sfxType == "damage" and "COMBAT_MONSTER_HIT" or "COMBAT_MONSTER_DEATH")
+		_AudioCueLogic:PlayDynamic(cueKey, ruid)
 	end
 
 	@ExecSpace("ClientOnly")

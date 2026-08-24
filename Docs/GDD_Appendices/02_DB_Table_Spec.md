@@ -27,7 +27,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Characters | 보유 대원, 성장, 부상, 성격, 관계와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
-| Resources | 재화, 차원 결정 상점·원정 보급 편의권, 시즌·월정액·장식 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 월드샵 영수증/중복 지급 방지 기록 |
+| Resources | 재화, 차원 결정 상점·원정 보급 편의권, 시즌·월정액·장식 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 시설 작업 |
 | RunHistory | 최근 원정 정산 기록 20건 |
@@ -195,7 +195,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 
 시설 presentation DB는 `serverOnly=false`이며 화면 전용 reveal settle과 countdown refresh 두 값만 소유한다. `FacilityPresentationRuleCatalogLogic`은 정확한 필수 행·엄격한 boolean·범위·정수 여부를 모두 검증한 뒤 cache를 원자 교체한다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 기존 server-only 시설/정찰 Catalog가 단독 소유하고 snapshot projector가 typed DTO로 내린다. 시간·basis-point 표시 단위도 DTO에 포함하므로 클라이언트 표나 UI에 도메인 숫자를 복제하지 않는다.
 
-공용 UI presentation DB도 `serverOnly=false`이지만 화면에만 의미가 있는 14개 값만 소유한다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
+공용 UI presentation DB도 `serverOnly=false`이지만 화면에만 의미가 있는 28개 값을 소유한다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
 정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 이 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다.
 

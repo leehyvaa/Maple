@@ -1,0 +1,53 @@
+@Logic
+script AutoBattlerPresentationFixtureLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table Run()
+		-- Exercises maintenance-critical catalog, advice, transition, and report projection contracts.
+		local topics = _AutoBattlerAdoptionCatalogLogic:GetHelpTopics()
+		local audio = _AutoBattlerAdoptionCatalogLogic:GetAudioCue("UI_CLICK_DYNAMIC")
+		local advice = _AutoBattlerAdoptionCatalogLogic:GetAdviceDefinitions()
+		local routes = _UIPresentationFeatureCatalogLogic:BuildTransitionRoutes()
+		if topics == nil or #topics.ordered < 1 or audio == nil or advice == nil or routes == nil then
+			return { ok = false, code = "CATALOG_MISSING" }
+		end
+		if _AutoBattlerAdoptionCatalogLogic:ResolveTopicKey("MISSING_FIXTURE_CONTEXT") ~= "" then
+			return { ok = false, code = "CONTEXT_FALLBACK_HIDES_ERROR" }
+		end
+		if routes.OPEN_PRODUCT_HOME == nil or routes.OPEN_PRODUCT_HOME.loadingMode ~= "DATA" then
+			return { ok = false, code = "TRANSITION_LOADING_MODE_MISSING" }
+		end
+		if not _ContextAdviceLogic:MatchesCondition("DAMAGE_TAKEN_HIGH",
+			{ partyDamageTaken = 70, partyDamageDealt = 100, thresholdValue = 7000 }) then
+			return { ok = false, code = "DAMAGE_ADVICE_THRESHOLD" }
+		end
+		if not _ContextAdviceLogic:MatchesCondition("SUPPLY_LOW", { supply = 20, thresholdValue = 20 })
+			or _ContextAdviceLogic:MatchesCondition("SUPPLY_LOW", { supply = 21, thresholdValue = 20 }) then
+			return { ok = false, code = "SUPPLY_ADVICE_THRESHOLD" }
+		end
+		local projected = _CombatReportProjectorLogic:Project({ schemaVersion = 2, winner = "PARTY",
+			partyStates = { { characterId = "C001", displayName = "Fixture Member", hp = 15, maxHp = 20,
+				hpBp = 12000, damageDealt = 150, damageTaken = 70, prevented = 10, healing = 5 } },
+			partyDamageDealt = 100, partyDamageTaken = 70, partyDamagePrevented = 10, partyHealing = 5,
+			bossContributionBp = 12000 })
+		if projected == nil or projected.rows[1].displayName ~= "Fixture Member"
+			or projected.rows[1].damageShareBp ~= 10000 or projected.rows[1].hpBp ~= 10000
+			or projected.bossContributionBp ~= 10000 then
+			return { ok = false, code = "REPORT_PROJECTION_BOUNDS" }
+		end
+		return { ok = true, code = "OK", topics = #topics.ordered, audioCue = audio.cueKey }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunAndLog()
+		-- Emits one concise PASS or FAIL marker for Maker runtime verification.
+		local result = self:Run()
+		if result.ok then
+			log("DE-AUTOBATTLER FIXTURE_OK topics=" .. tostring(result.topics)
+				.. " cue=" .. tostring(result.audioCue))
+		else
+			log_error("DE-AUTOBATTLER FIXTURE_FAILED code=" .. tostring(result.code))
+		end
+	end
+
+end

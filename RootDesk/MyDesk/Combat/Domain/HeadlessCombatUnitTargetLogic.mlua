@@ -349,6 +349,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		integer basicAttackDefaultIntervalMs, integer projectileSpeedMilliPerTick, integer defaultUnitStat,
 		integer monsterDefaultDefense, integer monsterDefaultResist, integer partyDodgeCapBp,
 		integer partyAgiDodgePerPointBp, integer defaultCriticalDamageBp, table starts, integer partyCount)
+		-- Converts one squad snapshot into a deterministic combat unit while retaining its display name.
 		local stats = snapshot.stats or {}
 		local equipment = snapshot.equipmentBonuses or {}
 		local basicMagical = (equipment.attackType or "") == "MAGICAL"
@@ -366,7 +367,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			basisPoints, defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp,
 			partyAgiDodgePerPointBp, defaultCriticalDamageBp)
 		return {
-			id = "C0" .. tostring(index), characterId = snapshot.characterId, team = "PARTY", stableIndex = index,
+			id = "C0" .. tostring(index), characterId = snapshot.characterId,
+			displayName = snapshot.displayName or snapshot.baseName or snapshot.name or snapshot.characterId,
+			team = "PARTY", stableIndex = index,
 			hp = math.max(entryMinHp, math.min(maxHp, startingHp)), maxHp = maxHp,
 			attack = combatStats.attack, magic = combatStats.magic, intStat = combatStats.intStat,
 			stats = stats, modifiers = snapshot.modifiers or {},

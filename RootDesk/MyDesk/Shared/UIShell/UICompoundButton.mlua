@@ -40,13 +40,18 @@ script UICompoundButton extends Component
 	@HideFromInspector
 	property boolean IsInitialized = false
 
+	@HideFromInspector
+	property table EventHandlers = {}
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Initializes component bindings and input handlers when the button enters play.
 		self:Init()
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean Init()
+		-- Performs idempotent component setup and returns whether the button is usable.
 		if self.IsInitialized then
 			return false
 		end
@@ -66,6 +71,7 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void SetupComponents()
+		-- Resolves renderer and click-area components from the owning UI entity.
 		local entity = self.Entity
 		if not isvalid(self.OnStateEntity) then self.OnStateEntity = entity:GetChildByName("OnState") end
 		if not isvalid(self.OffStateEntity) then self.OffStateEntity = entity:GetChildByName("OffState") end
@@ -80,12 +86,26 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void SetupEvents()
+		-- Wires owned click and optional state-change handlers for this component lifetime.
 		local entity = self.Entity
-		entity:ConnectEvent(ButtonClickEvent, self.OnClick)
+		self.EventHandlers.click = entity:ConnectEvent(ButtonClickEvent, self.OnClick)
 		
 		if self.UseButtonStateChangedEvent then
-			entity:ConnectEvent(ButtonStateChangeEvent, self.OnButtonStateChanged)
+			self.EventHandlers.state = entity:ConnectEvent(ButtonStateChangeEvent, self.OnButtonStateChanged)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases component-owned UI event handlers during script reload or UI teardown.
+		if self.EventHandlers.click ~= nil then
+			self.Entity:DisconnectEvent(ButtonClickEvent, self.EventHandlers.click)
+		end
+		if self.EventHandlers.state ~= nil then
+			self.Entity:DisconnectEvent(ButtonStateChangeEvent, self.EventHandlers.state)
+		end
+		self.EventHandlers = {}
+		self.IsInitialized = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -117,17 +137,20 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void SetIsOnWithoutNotify(boolean value)
+		-- Applies a toggle state without publishing selection callbacks.
 		self:SetIsOn(value, false)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Toggle()
+		-- Flips the current toggle state and publishes configured callbacks.
 		self:SetIsOn(not self.IsOn, true)
 		self:PlaySound()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnClick()
+		-- Handles one validated click through group, sound, visual, and callback policy.
 		if not self.Interactable then
 			return
 		end
@@ -149,6 +172,7 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void SetIsOnIgnoringGroupRule(boolean value, boolean sendCallback)
+		-- Applies state directly for compound-button groups that already resolved exclusivity.
 		local oldState = self.IsOn
 		if oldState == value then
 			return
@@ -169,6 +193,7 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void SetInteractable(boolean interactable)
+		-- Updates input eligibility and redraws the button's disabled presentation.
 		self.Interactable = interactable
 		
 		local buttonComp = self.Entity.ButtonComponent
@@ -209,6 +234,7 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void SendCallbacks()
+		-- Emits the configured local callback and button state events.
 		local entity = self.Entity
 		
 		local event = UICompoundButtonValueChangedEvent()
@@ -220,16 +246,18 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void PlaySound()
+		-- Routes every compound-button click through the shared SFX bus and cue policy.
 		local soundRUID = self.SoundRUID
 		if soundRUID == nil or soundRUID == "" then
 			return
 		end
 		
-		_SoundService:PlaySound(soundRUID, self.SoundVolume)
+		_AudioCueLogic:PlayDynamicScaled("UI_CLICK_DYNAMIC", soundRUID, self.SoundVolume)
 	end
 
 	@ExecSpace("ClientOnly")
 	method Color GetDisabledColor(Color color)
+		-- Derives a readable grayscale tint for disabled button graphics.
 		local v = color:Grayscale()
 		return Color(v, v, v, self.DisabledAlphaValue)
 	end

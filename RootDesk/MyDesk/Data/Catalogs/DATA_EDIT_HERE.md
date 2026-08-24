@@ -6,6 +6,8 @@
 
 `DataSetManifestData.csv`에서 `MINIMUM`은 실제 행 수가 `minRows` 이상이면 되는 확장형 콘텐츠 표, `EXACT`는 실제 행 수가 정확히 `minRows`여야 하는 고정 규칙 표입니다. `EXACT` 표의 행을 의도적으로 추가·삭제할 때는 manifest의 `minRows`도 같은 변경에서 갱신합니다.
 
+Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData` 다섯 표입니다. topic·context·cue·tip·advice key는 코드와 UI가 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가합니다. `ContextHelpBindingData`에는 실제 호출되는 context만 활성 행으로 둡니다. `AudioCueData`는 `cooldownMs`(재요청 제한)와 `occupancyMs`(동시 재생 점유)를 분리하며 빈 RUID는 `allowRuidOverride=true`인 동적 cue에서만 허용합니다. loop와 일회음도 같은 `concurrencyGroup` 한도를 공유하므로 RUID를 공유하는 행은 선점이 거부될 수 있습니다. `ContextAdviceData`의 `thresholdValue`, `sortOrder`, `returnAction`은 각각 조건 임계값·결정적 평가 순서·도감 닫기 복귀 action입니다. 본편 `TutorialStepData`와 별도이므로 조언 행을 바꿔도 튜토리얼 단계·지급 상태가 바뀌면 안 됩니다. `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 사용하며 실제 서버 진행률을 뜻하지 않습니다. locale key를 바꾸거나 추가하면 `ContentLocaleKeys.csv`를 갱신하고 locale 분할·UI binding 생성기를 다시 실행합니다.
+
 ## 무엇을 어디서 바꾸나
 
 | 바꾸려는 내용 | 주 원본 |
@@ -47,6 +49,7 @@
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
 | RPC rate limit | `RequestRateLimitData.csv` |
 | 튜토리얼 대상 재시도·타임아웃 | `UIPresentationRuleData.csv`의 `TUTORIAL_TARGET_RETRY_SECONDS`, `TUTORIAL_TARGET_TIMEOUT_SECONDS` |
+| DATA route의 최소 전환 유지 시간 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_DATA_HOLD_SECONDS` |
 | UI 문구와 번역 | 도메인별 `Locale*Data.csv` 8개(key prefix로 파일 결정)와 `ContentLocaleKeys.csv` |
 | 서버가 생성하는 우편·소대명·판정 문구 | `SystemTextData.csv` |
 | RUID와 렌더러 계약 | `ASSET_EDIT_HERE.md` |

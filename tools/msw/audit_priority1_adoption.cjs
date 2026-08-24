@@ -116,9 +116,9 @@ const headquarters = load("HeadquartersUI.ui");
 const settings = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/SETTINGS";
 for (const [name, component] of [
   ["LanguageDropdown", "script.UIDropdown"],
-  ["StatLabelSelector", "script.UIHorizontalSelector"],
   ["VolumeSlider", "script.UISlider"],
-  ["VerboseToggle", "script.UICompoundButton"],
+  ["BGMVolumeSlider", "script.UISlider"],
+  ["SFXVolumeSlider", "script.UISlider"],
 ]) requireComponent(headquarters, `${settings}/${name}`, component);
 requireComponent(headquarters, "/ui/HeadquartersUI/ScreenRoot/Window/LoadingSpinner", "script.UILoadingSpinner");
 forbidSource("RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua", /method void ToggleLanguageDropdown\(/, "headquarters-legacy-dropdown-toggle");

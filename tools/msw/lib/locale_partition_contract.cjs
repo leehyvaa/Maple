@@ -30,7 +30,7 @@ const CONTRACT = Object.freeze({
       owner: "Adventure",
       target: "LocaleAdventureData",
       prefixes: Object.freeze([
-        "ui.manual.", "ui.auto.", "ui.expedition.", "ui.dispatch.",
+        "ui.manual.", "ui.auto.", "ui.autobattler.", "ui.expedition.", "ui.dispatch.",
         "ui.coordinator.", "ui.report.", "ui.reward_summary.", "ui.runhistory.",
         "ui.partyhud.", "ui.combat.",
         "dungeon.", "monster.", "trap.", "modifier.", "event.", "report.",

@@ -225,13 +225,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 					view:SelectLanguageOption(view.LanguageDropdownEntity.UIDropdown.SelectedIndex)
 				end)
 		end
-		if isvalid(view.StatLabelSelectorEntity) then
-			view.Handlers.statLabelSelector = view.StatLabelSelectorEntity:ConnectEvent(
-				UIHorizontalSelectorIndexChangedEvent, function(event)
-					if view.IsRefreshingSettingsControls then return end
-					_ClientDisplaySettingsLogic:SetStatLabelMode(event.Index == 2 and "EN" or "KO")
-				end)
-		end
 		if isvalid(view.VolumeSliderEntity) then
 			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
 			if isvalid(sliderEntity) then
@@ -241,11 +234,23 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				end)
 			end
 		end
-		if isvalid(view.VerboseToggleEntity) then
-			view.Handlers.verboseToggle = view.VerboseToggleEntity:ConnectEvent(
-				UICompoundButtonValueChangedEvent, function(event)
-					_ClientDisplaySettingsLogic:SetVerboseHotPathLogs(event.Value == true)
+		if isvalid(view.BGMVolumeSliderEntity) then
+			local sliderEntity = view.BGMVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				view.Handlers.bgmVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if view.IsRefreshingSettingsControls then return end
+					_ClientDisplaySettingsLogic:SetBGMVolume(event.Value)
 				end)
+			end
+		end
+		if isvalid(view.SFXVolumeSliderEntity) then
+			local sliderEntity = view.SFXVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				view.Handlers.sfxVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if view.IsRefreshingSettingsControls then return end
+					_ClientDisplaySettingsLogic:SetSFXVolume(event.Value)
+				end)
+			end
 		end
 		if isvalid(view.SettingsBackButton) then
 			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
@@ -365,19 +370,23 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view.Handlers.languageDropdown ~= nil and isvalid(view.LanguageDropdownEntity) then
 			view.LanguageDropdownEntity:DisconnectEvent(UIDropdownValueChangedEvent, view.Handlers.languageDropdown)
 		end
-		if view.Handlers.statLabelSelector ~= nil and isvalid(view.StatLabelSelectorEntity) then
-			view.StatLabelSelectorEntity:DisconnectEvent(
-				UIHorizontalSelectorIndexChangedEvent, view.Handlers.statLabelSelector)
-		end
 		if view.Handlers.volumeSlider ~= nil and isvalid(view.VolumeSliderEntity) then
 			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
 			if isvalid(sliderEntity) then
 				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.volumeSlider)
 			end
 		end
-		if view.Handlers.verboseToggle ~= nil and isvalid(view.VerboseToggleEntity) then
-			view.VerboseToggleEntity:DisconnectEvent(
-				UICompoundButtonValueChangedEvent, view.Handlers.verboseToggle)
+		if view.Handlers.bgmVolumeSlider ~= nil and isvalid(view.BGMVolumeSliderEntity) then
+			local sliderEntity = view.BGMVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.bgmVolumeSlider)
+			end
+		end
+		if view.Handlers.sfxVolumeSlider ~= nil and isvalid(view.SFXVolumeSliderEntity) then
+			local sliderEntity = view.SFXVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.sfxVolumeSlider)
+			end
 		end
 		if view.Handlers.settingsBack ~= nil and isvalid(view.SettingsBackButton) then
 			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)

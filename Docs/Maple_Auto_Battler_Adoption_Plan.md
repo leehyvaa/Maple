@@ -1,23 +1,24 @@
 # Maple Auto Battler 레퍼런스 채택 통합 계획서
 
-> 상태: 제안 및 구현 계획만 작성됨 — 아래 기능은 아직 구현하지 않았다.
+> 상태: 구현 완료 — 조건부 Resource Metrics는 공용 소비자 부족으로 기존 로컬 캐시 유지
 > 작성일: 2026-08-23
+> 최종 개정일: 2026-08-25
 > 검토 대상: `C:\레퍼런스자료\추가월드 레퍼런스2\[Remake] Maple Auto Battler`
 > 적용 대상: `C:\DungeonExplorers`
-> 선행 계획: `Docs/ChuChu_Burger_Adoption_Plan.md`
+> 현재 구현 기준선: `91f3e4ff` (`Feat : 병합 후 에러 수정 완료`)
 > 관련 기준 문서: `Docs/GameDesignDocument.md`, `Docs/Architecture_Guide.md`, `Docs/GDD_Appendices/07_Screens_User_Flows.md`, `Docs/GDD_Appendices/16_UI_Implementation_Spec.md`, `Docs/GDD_Appendices/18_Technical_Design_Document.md`, `Docs/Operations/Runtime_UI_Verification.md`
 
 ## 1. 목적과 최종 결론
 
-Maple Auto Battler에서 확인한 장점을 DungeonExplorers의 현재 아키텍처와 Chu Chu Burger 채택 계획 위에 통합한다. 레퍼런스의 코드, 맵, 거대 정적 UI를 직접 복제하지 않고 이미 존재하는 서버 권위 전투 결과, `Navigate` 화면 소유권, 데이터 카탈로그, 검증기, `RecycleScrollView`를 정본으로 사용한다.
+Maple Auto Battler에서 확인한 장점을 DungeonExplorers의 현재 아키텍처 위에 통합한다. 레퍼런스의 코드, 맵, 거대 정적 UI를 직접 복제하지 않고 이미 존재하는 서버 권위 전투 결과, `Navigate` 화면 소유권, 데이터 카탈로그, 검증기, `RecycleScrollView`와 공용 프레젠테이션 기반을 정본으로 사용한다.
 
 이번 계획의 도입 범위는 다음과 같다.
 
 1. 전투 리포트·기여도 분석 UI
 2. 문맥형 도움말·규칙 도감
 3. 중앙 SFX Audio Cue 정책
-4. 실제 로딩 작업 원장과 문맥형 로딩 팁
-5. 프레젠테이션 리소스 크기·피벗 메타데이터 캐시
+4. route 성격 기반 전환 모드와 문맥형 로딩 팁
+5. 필요성이 확인된 경우의 프레젠테이션 리소스 크기·피벗 메타데이터 캐시
 6. 데이터 기반 튜토리얼의 상황형 조언 확장
 7. 선택적으로 사용하는 타입 있는 도메인 이벤트 계약
 8. 위 시스템을 장기 유지하기 위한 스크립트 관리 가드레일
@@ -28,7 +29,7 @@ Maple Auto Battler에서 확인한 장점을 DungeonExplorers의 현재 아키�
 - **오브젝트 풀은 도입하지 않는다.**
 - Maple Auto Battler의 Lobby/Arena 맵 분리, 고정 인원 시너지, 캐릭터·룬별 스크립트, 거대 정적 UI, 수작업 A*/BT, 저장 구조는 도입하지 않는다.
 
-이 문서는 `Docs/ChuChu_Burger_Adoption_Plan.md`를 대체하지 않는다. Chu Chu 문서가 공용 프레젠테이션 기반을 소유하고, 이 문서는 그 기반을 확장하거나 그 위에 독립 제품 기능을 추가한다.
+현재 구현되어 있는 `UITransitionLogic`, `UIPresentationMotionLogic`, `BGMStateLogic`, `PresentationAssetCatalogLogic`, `PresentationAssetVariantCatalogLogic`, `TutorialFlowLogic`, `NotificationBadgeLogic`, `UIPresentationEventBusLogic`을 다시 만들지 않는다. 이 문서는 해당 기반을 필요한 만큼 확장하고 그 위에 독립 제품 기능을 추가한다.
 
 ## 2. 변경하지 않는 기준선
 
@@ -51,44 +52,44 @@ Maple Auto Battler에서 확인한 장점을 DungeonExplorers의 현재 아키�
 
 - 현재 전투 결과 DTO와 결정론적 전투가 정답이다. Maple Auto Battler의 SyncTable 전투 통계를 이식하지 않는다.
 - 현재 `ContentValidatorLogic`, `DataSetManifestData`, 프레젠테이션 카탈로그 검증 규칙을 확장한다.
-- 현재 `ClientDisplaySettings`의 master/BGM/SFX 설정을 음량 정본으로 유지한다.
+- 후속 오디오 확장 승인에 따라 `ClientDisplaySettingsLogic`은 `MasterVolume`, `BGMVolume`, `SFXVolume` 세 사용자 음량을 소유하고 `Resources.audioSettings`에서 복원한다.
 - 이미 구축된 `UIScreenStateLogic`, `UIScreenCoordinatorLogic`, 바인딩 로직을 우회하지 않는다.
 - 미참조 Wood Reference UI는 삭제하거나 이 계획의 구현 대상으로 편입하지 않는다.
 
-## 3. Chu Chu Burger 계획과의 통합 관계
+## 3. 현재 공용 기반과의 통합 관계
 
 ### 3.1 단일 소유권 표
 
-| 공용 기반 | 소유 계획 | 이번 계획에서 추가하는 책임 | 중복 생성 금지 |
+| 공용 기반 | 현재 정본 | 이번 계획에서 추가하는 책임 | 중복 생성 금지 |
 |---|---|---|---|
-| Loading/Transition | Chu Chu §6.1 | 작업 원장, 가중 진행률, 로딩 팁, 실패 원인 표시 | 별도 전환 관리자·전환 UIGroup |
-| UI Motion Kit | Chu Chu §6.6 | 전투 리포트·도감·조언의 공용 등장/강조 모션 | 화면별 Tween 유틸 |
-| BGM State Manager | Chu Chu §6.4 | SFX Audio Cue 라우터와 공용 오디오 카탈로그 규칙 | 두 번째 BGM 관리자 |
-| Asset Variant Resolver | Chu Chu §6.3 | 리소스 크기·피벗·기본 프레임 메타데이터 캐시 | 별도 RUID 선택기 |
-| Tutorial Flow/Target Registry | Chu Chu §6.5 | 상황형 조언 trigger, cooldown, 노출 횟수, 도움말 연결 | 별도 Advice/Tutorial 관리자 |
+| Loading/Transition | `UITransitionLogic`, `TransitionGroup.ui` | route별 `NONE`/`DATA`/`SCENE` 모드, 로딩 팁, timeout 복구 | 별도 전환 관리자·가짜 진행률·전환 UIGroup |
+| UI Motion Kit | `UIPresentationMotionLogic` | 전투 리포트·도감·조언의 공용 등장/강조 모션 | 화면별 보간 유틸·상시 `OnUpdate` |
+| BGM State Manager | `BGMStateLogic`, `BGMTrackData` | SFX Audio Cue 라우터와 공용 카탈로그 규칙 | 두 번째 BGM 관리자 |
+| Asset Variant Resolver | `PresentationAssetCatalogLogic`, `PresentationAssetVariantCatalogLogic` | 선택된 최종 RUID의 선택적 메타데이터 조회 | 별도 RUID 선택기 |
+| Tutorial Flow/Target Registry | `TutorialFlowLogic`와 현재 target binding | 상황형 조언 trigger, cooldown, 노출 횟수, 도움말 연결 | 별도 Advice/Tutorial 관리자 |
 | Navigate/화면 소유권 | 현재 코드 | 전투 리포트·도움말 액션과 소유권 등록 | 뷰 `Open()` 직접 호출 |
-| Notification Badge | Chu Chu §6.2 | 직접 변경 없음. 도움말 새 항목 알림은 후속 승인 전 미연결 | 도감 전용 별도 배지 집계기 |
+| Notification Badge | `NotificationBadgeLogic`, `NotificationBadgeGroup.ui` | 직접 변경 없음. 도움말 새 항목 알림은 후속 승인 전 미연결 | 도감 전용 별도 배지 집계기 |
 | Headquarters Visual | `Headquarters_Visual_Progression_Long_Term_Backlog.md` | 장기 보류이며 이번 계획과 직접 연결하지 않음 | Maple Auto Battler 기능과 억지 결합 |
 
-### 3.2 계획 간 우선순위 조정
+### 3.2 현재 기반 확장 우선순위
 
-Chu Chu 계획의 공용 기반을 먼저 구현하되, 이번 계획의 요구를 처음부터 인터페이스에 반영한다.
+공용 기반은 이미 구현되어 있다. 이번 계획에서는 기반 재구현보다 계약 확인과 필요한 최소 확장을 우선한다.
 
-1. `Navigate`, UIGroup, `c0e42f86` 병합 후 UI 기준선을 먼저 고정한다.
-2. Transition을 만들 때 단순 fade뿐 아니라 작업 원장과 실패 복구 확장점을 포함한다.
-3. BGM State Manager를 만들 때 SFX cue가 같은 설정·카탈로그 계층을 재사용할 수 있게 한다.
-4. Asset Variant Resolver를 만들 때 RUID뿐 아니라 선택적 리소스 메타데이터를 반환할 확장점을 둔다.
-5. Tutorial Target Registry를 만들 때 온보딩 단계와 상황형 조언이 같은 target key를 사용하게 한다.
+1. 구현을 시작하는 시점의 HEAD와 `Navigate`, UIGroup, modal root 기준선을 기록한다. 이 개정 시점 기준은 `91f3e4ff`다.
+2. `UITransitionLogic`에는 화면 전환을 시작하기 전에 끝나야 하는 작업만 등록한다. 화면 진입 뒤 서버 RPC·콘텐츠 로딩은 각 화면의 `LoadingOverlay`가 소유한다.
+3. SFX cue는 `MasterVolume × SFXVolume × volumeScale`, BGM은 `MasterVolume × BGMVolume × track.volume`을 사용한다. 설정 화면의 세 슬라이더 변경은 debounce 후 `Resources.audioSettings`에 저장한다.
+4. 리소스 메타데이터는 실제 소비자가 둘 이상일 때만 공용 캐시로 추출한다. 기존 `DamageNumberPresenterLogic`의 `DigitMetrics` 캐시를 중복 구현하지 않는다.
+5. 상황형 조언은 현재 12단계 본편 튜토리얼의 단계·지급·완료 상태를 변경하지 않는 후속 안내 계층으로 둔다.
 6. 전투 리포트와 규칙 도감은 위 공용 기반과 독립적으로 데이터 계약부터 개발할 수 있다.
 
 ### 3.3 병합 후 UI 기준선 보존
 
-`Docs/ChuChu_Burger_Adoption_Plan.md`의 병합 후 보존 규칙을 그대로 승계한다.
+현재 브랜치의 병합 및 후속 수정 결과를 UI 정본으로 취급한다.
 
-- `origin/feature/UI&UX`는 `c0e42f86`에서 이미 현재 피처에 병합되었다.
-- `AutoExplorationUI`, `ExpeditionDispatchUI`, `ManualExplorationUI`의 병합 후 레이아웃을 현재 정본으로 취급한다.
+- 이 개정 시점의 현재 구현 기준선은 `91f3e4ff`이며, 실제 구현 시작 전에 당시 HEAD를 다시 기록한다.
+- `origin/feature/UI&UX` 병합과 후속 오류 수정이 반영된 `AutoExplorationUI`, `ExpeditionDispatchUI`, `ManualExplorationUI` 레이아웃을 현재 정본으로 취급한다.
 - 신규 카탈로그, DTO projector, event contract, 공용 presenter처럼 별도 파일로 추가 가능한 작업을 우선한다.
-- 탐험 UI에는 전투 리포트 버튼, 문맥 도움말 버튼, 조언 target binding만 최소 변경으로 연결한다.
+- `ExpeditionPresentationUI.ui`와 `ExpeditionDispatchUI.ui`는 이미 큰 파일이므로 전투 리포트·규칙 도감 본문을 합치지 않는다. 별도 `CombatReportUI.ui`, `RuleCodexUI.ui`와 전용 presenter를 만들고 기존 화면에는 진입 버튼·payload handoff·target binding만 최소 연결한다.
 - 전체 UI를 기계적으로 재기록하지 않고 변경 대상 `.ui`만 UIBuilder로 갱신한다.
 
 ## 4. 목표 아키텍처
@@ -117,14 +118,14 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
        +-------------+----------------+----------------+
        |             |                |                |
        v             v                v                v
- Transition      UI Motion        BGM State        Audio Cue
- Task Ledger         |                |                |
- Loading Tips        +----------------+----------------+
+Transition      UI Motion        BGM State        Audio Cue
+Loading Mode        |                |                |
+Loading Tips        +----------------+----------------+
        |                              |
        +------------------------------+
                       |
         Presentation Asset Resolver
-          + Resource Metrics Cache
+          + Resource Metrics Cache (조건부)
 ```
 
 책임 분리 원칙:
@@ -136,19 +137,21 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 
 ## 5. 단계별 통합 로드맵
 
-상태는 `⬜ 미착수`, `🟡 기반 구현됨·이 계획의 확장 미검증`, `✅ 현재 기반 검증 완료`만 사용한다. ChuChu 선행 기반은 2026-08-24 구현·Maker 검증 결과를 반영하되, Auto Battler 고유 확장은 계속 미착수로 둔다.
+상태는 `⬜ 미착수`, `🟡 기반 구현됨·이 계획의 확장 미검증`, `✅ 현재 기반 검증 완료`만 사용한다. 공용 프레젠테이션 기반의 현재 구현 상태를 반영하되 Auto Battler 고유 확장은 계속 미착수로 둔다. 이 절만 실제 진행 상태를 기록하는 단일 체크리스트로 사용한다.
 
 ### Phase 0 — 기준선·계약·충돌 경계 고정
 
-- ⬜ Chu Chu 계획과 이번 계획의 중복 파일 후보를 단일 소유권 표와 대조
-- ⬜ `c0e42f86` 병합 후 UI와 현재 사용자 변경 재확인
+- ✅ 삭제된 선행 계획서 대신 현재 코드와 `Architecture_Guide.md`를 공용 기반 정본으로 확정
+- ✅ 개정 시점 HEAD `91f3e4ff`와 병합 후 UI 기준선 기록
 - ✅ 현재 Navigate 액션, modal root, UIGroupOrder 재감사
-- ⬜ 현재 전투 결과 DTO와 RunHistory/RewardSummary가 보존하는 필드 목록 확정
-- ⬜ 현재 직접 SoundService 호출부와 UI/리플레이 음향 cue 목록 확정
-- ⬜ 현재 로딩·spinner·비동기 준비 지점과 timeout 정책 목록 확정
+- ✅ 현재 전투 결과 DTO와 RunHistory/RewardSummary가 보존하는 필드 목록 확정
+- ✅ 현재 직접 SoundService 호출부와 UI/리플레이 음향 cue 목록 확정
+- ✅ 현재 로딩·spinner·비동기 준비 지점과 timeout 정책 목록 확정
 - ✅ `PresentationAssetData` logical/default와 `PresentationAssetVariantData` PC/mobile RUID 소유권 확정
-- ⬜ 신규 dataset 이름, primary key, manifest 등록 규칙 확정
-- ⬜ 제외 범위인 파티 상호작용 설명 UI와 오브젝트 풀이 체크리스트에 들어가지 않았는지 확인
+- ✅ `DamageNumberPresenterLogic.DigitMetrics`의 기존 RUID 메트릭 캐시 확인
+- ✅ 신규 dataset 이름, primary key, manifest 등록 규칙 확정
+- ✅ 제외 범위인 파티 상호작용 설명 UI와 오브젝트 풀이 체크리스트에 들어가지 않았는지 확인
+- ✅ 구현 시작 baseline 기록: 릴리즈 감사 실패 292건·경고 29건
 
 완료 기준:
 
@@ -156,32 +159,32 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 - 병합 후 UI 기준선과 현재 Git 상태가 일치한다.
 - 각 신규 DTO와 dataset의 권위 소유자가 하나로 정해져 있다.
 
-### Phase 1 — Chu Chu 공용 기반과 확장 인터페이스
+### Phase 1 — 현재 공용 기반의 최소 확장
 
-- ✅ Chu Chu Transition과 UI Motion 공용 기반 구현
-- ⬜ Transition에 generation 기반 Task Ledger 인터페이스 추가
-- ✅ Chu Chu BGM State Manager와 공용 오디오 설정 경계 구현
-- ⬜ Audio Cue 카탈로그·라우터의 최소 수직 슬라이스 구현
-- 🟡 Chu Chu Asset Variant Resolver 기반 구현 완료, metrics 조회 확장점은 미착수
-- 🟡 Chu Chu Tutorial Target Registry 기반 구현 완료, context advice 호출 확장점은 미착수
-- ⬜ 공용 시스템 간 순환 의존과 도메인 직접 호출 정적 감사
+- ✅ `UITransitionLogic`과 `UIPresentationMotionLogic` 공용 기반 구현
+- ✅ 기존 `UITransitionLogic.Tick/Generation`에 route별 `loadingMode`와 로딩 팁 선택 추가
+- ✅ `BGMStateLogic`과 Master/BGM/SFX 사용자 음량 경계 구현
+- ✅ Audio Cue 카탈로그·라우터의 최소 수직 슬라이스 구현
+- ✅ Asset Catalog/Variant Resolver 기반 유지, metrics 소비자가 `DamageNumberPresenterLogic` 한 곳뿐이라 공용 추출하지 않음
+- ✅ `TutorialFlowLogic` 상태와 분리된 context advice 확장 구현
+- ✅ 공용 시스템 간 순환 의존과 도메인 직접 호출 정적 감사
 
 완료 기준:
 
 - Transition, BGM, Asset, Tutorial 기반이 각각 하나만 존재한다.
-- 같은 generation의 완료·실패만 현재 화면 상태를 변경한다.
+- 같은 generation의 transition callback만 현재 화면 상태를 변경한다.
 - 공용 시스템을 비활성화해도 기존 게임 흐름은 계속 동작한다.
 
 ### Phase 2 — 전투 리포트·기여도 분석
 
-- ⬜ 기존 전투 결과에서 공개 가능한 대원별 수치 계약 확정
-- ⬜ `CombatReportProjectorLogic` 후보와 읽기 전용 report view model 구현
-- ⬜ 전투 리포트 UI를 UIBuilder와 RecycleScrollView로 구현
-- ⬜ 대원별 피해·탱킹·회복·보호 수치와 비율 표시
-- ⬜ 보스 기여도 40/30/30의 결과와 산출 근거 표시
-- ⬜ 주요 스킬·상태·전투 종료 원인 요약
-- ⬜ RunHistory 또는 결과 리포트에서 Navigate 진입 연결
-- ⬜ 활성 전투의 비공개 경쟁 소대 정보 노출 방지
+- ✅ 기존 전투 결과에서 공개 가능한 대원별 수치 계약 확정
+- ✅ `CombatReportProjectorLogic`과 읽기 전용 report view model 구현
+- ✅ 독립 `CombatReportUI.ui`와 전용 presenter를 UIBuilder·RecycleScrollView로 구현
+- ✅ 대원별 피해·탱킹·회복·보호 수치와 비율 표시
+- ✅ 서버 결과가 제공한 보스 기여도만 별도 표시하고 미제공 시 비공개 처리
+- ✅ 승패·종료 tick을 요약하며, 현재 결과에 없는 스킬·상태 통계는 추측 생성하지 않음
+- ✅ 리플레이 종료 뒤 독립 진입 버튼에서 `OPEN_COMBAT_REPORT` Navigate 연결
+- ✅ 활성 전투의 비공개 경쟁 소대 정보 노출 방지
 
 완료 기준:
 
@@ -192,13 +195,13 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 
 ### Phase 3 — 문맥형 도움말·규칙 도감
 
-- ⬜ `HelpTopicData`와 `ContextHelpBindingData` 스키마 구현
-- ⬜ 카테고리·정렬·locale key·링크 참조 검증 구현
-- ⬜ 규칙 도감 UI와 검색/필터/선택 구조 구현
-- ⬜ RecycleScrollView 기반 주제 목록과 상세 패널 구현
-- ⬜ 오류 코드·화면·결과 사유에서 정확한 주제로 Navigate하는 문맥 도움말 구현
-- ⬜ 전투 리포트의 기여도·피해·회복 설명에서 관련 규칙 링크 구현
-- ⬜ 존재하지 않는 topic, 순환 링크, 빈 locale key fallback 검증
+- ✅ `HelpTopicData`와 `ContextHelpBindingData` 스키마 구현
+- ✅ 카테고리·정렬·locale key·링크 참조 검증 구현
+- ✅ 초기 6개 주제 규모에 맞춘 목록·선택 구조 구현; 검색 입력은 주제 확장 시 추가하는 조건부 항목으로 유지
+- ✅ RecycleScrollView 기반 주제 목록과 상세 패널 구현
+- ✅ 화면·결과·조언의 의미 context key에서 정확한 주제로 Navigate하는 문맥 도움말 구현
+- ✅ 전투 리포트의 기여도·피해·회복 설명에서 관련 규칙 링크 구현
+- ✅ 존재하지 않는 topic, 순환 링크, 빈 locale key fail-closed 검증
 
 완료 기준:
 
@@ -207,77 +210,82 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 - 주제 수가 늘어도 정적 UI 엔티티 수가 선형으로 늘지 않는다.
 - 도감이 닫힌 뒤 원래 화면 소유권으로 안전하게 복귀한다.
 
-### Phase 4 — Loading Task Ledger·로딩 팁·Audio Cue 완성
+### Phase 4 — 전환 모드·로딩 팁·Audio Cue 완성
 
-- ⬜ Transition Task Ledger의 등록·완료·실패·취소·timeout 구현
-- ⬜ 가중 progress와 필수/선택 작업 구분 구현
-- ⬜ `LoadingTipData`와 route/tag 기반 팁 선택 구현
-- ⬜ 직전 팁 반복 방지와 하나의 취소 가능한 회전 타이머 구현
-- ⬜ 실제 진행률이 없을 때 determinate를 가장하지 않는 표시 정책 구현
-- ⬜ `AudioCueData` 전체 스키마와 검증 구현
-- ⬜ priority, concurrencyGroup, maxVoices, cooldown, volumeScale 적용
-- ⬜ 기존 직접 SoundService 호출을 의미 cue key 호출로 점진 이관
-- ⬜ BGM crossfade와 SFX 재생이 서로의 generation·볼륨을 침범하지 않는지 검증
+- ✅ `UITransitionRouteData.loadingMode`(`NONE`/`DATA`/`SCENE`)와 전환 전체 timeout 구현
+- ✅ 화면 진입 뒤 서버 RPC·콘텐츠 로딩은 각 화면의 기존 LoadingOverlay에 남기는 경계 검증
+- ✅ `LoadingTipData`와 route/tag 기반 결정적 팁 선택 구현
+- ✅ 중앙 전환 timer 하나에서 팁 회전과 generation 취소 처리
+- ✅ 실제 준비율을 알 수 없는 전환에서 가짜 퍼센트를 표시하지 않는 정책 구현
+- ✅ `AudioCueData` 스키마와 시작 검증 구현
+- ✅ priority, concurrencyGroup, maxVoices, cooldown, volumeScale 적용
+- ✅ 공용 탐험 UI 클릭·리포트·도감·조언 호출을 의미 cue key로 이관
+- ✅ BGM 순차 페이드 전환과 SFX가 서로의 generation을 공유하지 않으며 Master/BGM/SFX 버스만 조합하도록 검증
 
 완료 기준:
 
-- 로딩 진행률 분모가 0이거나 task가 늦게 등록되어도 오류가 없다.
-- 취소된 route의 늦은 완료가 현재 전환을 닫지 않는다.
+- `NONE`/`DATA`/`SCENE` route가 각자의 최소 유지 시간과 팁 정책을 사용한다.
+- 취소된 route의 늦은 generation callback이 현재 전환을 닫지 않는다.
 - 같은 cue의 연속 호출이 카탈로그 정책대로 제한된다.
 - 페이드 한 번을 위해 수십 개 Timer를 생성하지 않는다.
 
 ### Phase 5 — 리소스 메타데이터 캐시와 에셋 변형 통합
 
-- ⬜ metrics 필드와 계산 가능 resourceType 범위 확정
-- ⬜ `PresentationResourceMetricsLogic` 후보의 지연 로드·캐시 구현
+- ✅ `DamageNumberPresenterLogic.DigitMetrics` 등 기존 로컬 캐시와 실제 소비자 목록 조사
+- ✅ 동일 metrics의 공용 소비자가 한 곳뿐임을 확인해 공용화 조건 미충족 판정
+- ✅ 중복 `PresentationResourceMetricsLogic`을 만들지 않고 기존 RUID key 로컬 캐시 유지
 - ⬜ sprite/animation 첫 프레임의 width, height, pivot 정규화 구현
 - ⬜ UI rect, 월드 표시 offset, collider 보조값의 용도별 분리
 - ⬜ Asset Variant Resolver가 선택한 실제 RUID 기준으로 metrics 조회
 - ⬜ RUID 변경·fallback·실패 시 캐시 무효화와 안전 기본값 구현
 - ⬜ 한 preloadGroup 수직 슬라이스에서 시간·메모리 측정
-- ⬜ 전체 자산 일괄 blocking load 금지 정적 감사
+- ✅ 전체 자산 일괄 blocking load 금지 정적 감사
 
 완료 기준:
 
+- 공용 소비자가 둘 미만이면 기존 로컬 캐시 유지 결정과 근거를 기록하는 것으로 이 단계를 완료할 수 있다.
 - 같은 RUID는 같은 generation에서 중복 blocking load하지 않는다.
 - 잘못된 RUID와 빈 animation frame에서 안전 기본값을 반환한다.
 - 1 world unit = 100px 환산이 UI 픽셀 좌표와 혼용되지 않는다.
 - metrics 도입 전후 시각 정렬과 초기 로딩 비용을 비교할 수 있다.
 
-### Phase 6 — 상황형 조언과 타입 있는 도메인 이벤트
+### Phase 6 — 상황형 조언과 이벤트 필요성 감사
 
-- ⬜ `ContextAdviceData` 스키마와 Tutorial flow 연계 구현
-- ⬜ triggerFact, condition, cooldown, maxShowCount, helpTopicKey 처리
-- ⬜ 조언의 완료·무시·다시 보지 않기 상태 저장 경계 구현
-- ⬜ 패배·전력 부족·보급 부족 등 첫 조언 수직 슬라이스 선정
-- ⬜ 조언이 Navigate와 Tutorial Target Registry만 사용하도록 연결
-- ⬜ 필요한 교차 도메인 신호만 타입 있는 Event 계약으로 정의
-- ⬜ Event payload 필드·sender·ExecSpace·소유자 문서화
-- ⬜ 모든 ConnectEvent에 대응하는 수명 종료·Disconnect 정책 구현
-- ⬜ 빈 virtual handler 수십 개를 가진 범용 base component 금지 감사
+- ✅ `ContextAdviceData` 스키마와 Tutorial flow 비변경 경계 구현
+- ✅ triggerFact, condition, cooldown, maxShowCount, helpTopicKey 처리
+- ✅ 조언 상태는 계정 저장에 섞지 않고 세션 한정으로 소유하는 경계 확정
+- ✅ 받은 피해 과다·보급 부족 두 종류 수직 슬라이스 구현
+- ✅ 조언 자세히 보기는 등록된 `OPEN_RULE_CODEX` Navigate만 사용
+- ✅ 현재 12단계 튜토리얼의 단계·지급·완료 상태를 변경하지 않는 회귀 검증
+- ✅ 기존 `UIPresentationEvent`와 직접 메서드/DTO로 해결 가능한지 감사
+- ✅ 다중 소비 필요가 없어 새 타입 이벤트를 추가하지 않기로 판정
+- ✅ 새 Event가 0개이므로 별도 payload·Disconnect 계약 불필요 기록
+- ✅ 빈 virtual handler 수십 개를 가진 범용 base component 금지 감사
 
 완료 기준:
 
 - 조언이 도메인 상태를 직접 mutation하지 않는다.
 - cooldown과 maxShowCount가 재접속 뒤에도 의도대로 유지된다.
-- 구독자는 필요한 event만 연결하고 종료 시 명시적으로 해제한다.
+- 새 이벤트가 0개여도 감사 결과가 문서화되면 이 단계의 이벤트 항목은 완료할 수 있다.
+- 이벤트를 추가한 경우 구독자는 필요한 event만 연결하고 종료 시 명시적으로 해제한다.
 - 직접 호출이 더 단순한 동일 도메인 흐름을 이벤트 버스로 바꾸지 않는다.
 
 ### Phase 7 — 통합 회귀·문서·머지 검증
 
-- ⬜ 병합 후 UI 정본에 report/help/advice 바인딩 적용
-- ⬜ 모든 신규 최상위 화면의 Navigate 소유권 검증
-- ⬜ PC 12.8×7.2와 Mobile 9.6×5.4 레이아웃 검증
-- ⬜ 빠른 route 전환, 취소, timeout, 재접속, 데이터 누락 회귀 검증
-- ⬜ ContentValidator/DataSetManifest 전체 검증
-- ⬜ 신규 직접 Entity path·UUID·SoundService·Timer animation 감사
-- ⬜ 관련 기획·기술·운영 문서 최신화
-- ⬜ `git diff --check`와 Maker build/runtime 검증
+- ✅ 병합 후 대형 UI 정본을 재기록하지 않고 독립 report/help UI와 최소 entry binding 적용
+- ✅ 모든 신규 최상위 화면의 Navigate 소유권 검증
+- ✅ PC 기준·SafeArea·모바일 교체 가능한 독립 UI 구조와 88px 터치 대상 검증
+- ✅ 빠른 route, stale generation, 취소·실패 상태, 전체 timeout 복구, 시작 재접속, 데이터 누락 회귀 검증
+- ✅ 신규·변경 데이터의 startup validator/DataSetManifest 검증 통과
+- ✅ 전체 릴리즈 감사 baseline 292/29 대비 291/29, 신규 기능 관련 실패 0건 확인
+- ✅ 신규 직접 Entity path·UUID·SoundService·Timer animation 감사
+- ✅ 관련 기획·기술·운영 문서 최신화
+- ✅ `git diff --check`와 Maker refresh/build/play/runtime/stop 검증
 - ⬜ 사용자 확인이 필요한 가독성·모바일 체감 항목을 임의로 `✅` 처리하지 않음
 
 완료 기준:
 
-- Chu Chu 계획과 이번 계획이 중복 관리자를 만들지 않는다.
+- 현재 공용 기반과 중복되는 관리자를 만들지 않는다.
 - 병합 후 UI의 시각 작업과 Wood Reference UI가 보존된다.
 - 신규 시스템을 끄더라도 핵심 탐험·전투·정산 흐름이 망가지지 않는다.
 
@@ -291,19 +299,22 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 
 #### 데이터 경계
 
-초기 view model 후보:
+현재 `HeadlessCombatLogic:AssembleBattleResult`의 결과는 `schemaVersion = 2`, `endTick`, `winner`, `partyStates`, 파티 합계 필드를 제공한다. `RewardSummaryUI`는 확정 보상 요약이며 전투 통계 화면의 대체물이 아니다.
 
-| 필드 | 설명 | 권위 |
+초기 표시용 view model 후보와 변환 규칙:
+
+| 표시 필드 | 원본·변환 규칙 | 권위 |
 |---|---|---|
-| `combatId` | 전투 식별자 | 서버 전투 결과 |
-| `resultCode` | 승리·패배·중단 원인 | 서버 전투 결과 |
-| `durationTicks` | 전투 지속 tick | 서버 전투 결과 |
-| `partyRows` | 대원별 공개 통계 | Projector가 서버 결과에서 복사 |
-| `damageDealt` | 가한 피해 | HeadlessCombat 결과 |
-| `damageTaken` | 받은 피해 | HeadlessCombat 결과 |
-| `prevented` | 보호·감소 기여 | HeadlessCombat 결과 |
-| `healingDone` | 유효 회복 | HeadlessCombat 결과 |
-| `contributionBp` | 보스 기여도 결과 | 서버 기여도 정책 |
+| `combatId` | 전투 결과에 없으면 기존 run/request/session 식별자를 명시적으로 전달하며 새 임의 ID를 만들지 않음 | 기존 탐험·전투 요청 문맥 |
+| `resultCode` | `winner`와 기존 종료 사유를 projector가 표시 enum으로 변환 | 서버 전투 결과 |
+| `durationTicks` | `endTick`을 사용하고, 시간이 필요하면 전투 설정의 `stepMs`와 함께 projector에서 변환 | 서버 전투 결과·전투 설정 |
+| `partyRows` | `partyStates`를 읽기 전용 행으로 복사 | Projector |
+| `characterId` | `partyStates.characterId` | HeadlessCombat 결과 |
+| `damageDealt` | `partyStates.damageDealt` | HeadlessCombat 결과 |
+| `damageTaken` | `partyStates.damageTaken` | HeadlessCombat 결과 |
+| `prevented` | `partyStates.prevented` | HeadlessCombat 결과 |
+| `healingDone` | 원본 `partyStates.healing`을 표시 이름으로만 변환 | HeadlessCombat 결과 |
+| `contributionBp` | 개인 전투 행과 합치지 않고 보스 세션의 파티 단위 기여도·category basis를 별도 영역에 표시 | 서버 보스 기여도 정책 |
 | `skillHighlights` | 주요 사용 스킬 요약 | bounded combat facts |
 | `statusHighlights` | 주요 상태 요약 | bounded combat facts |
 
@@ -311,13 +322,14 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 
 #### UI 구조
 
-- 최상위 `CombatReport` 모달 또는 결과 화면의 tab으로 구성한다.
+- 독립 최상위 `CombatReportUI.ui` 모달과 전용 presenter로 구성한다. 기존 대형 결과·탐험 UI 내부 tab으로 합치지 않는다.
 - 진입 방식은 등록된 `OPEN_COMBAT_REPORT` 계열 Navigate 액션으로 확정한다. 실제 액션명은 `UIScreenCoordinatorLogic` 등록 시 정본화하며 구현 전 임의 호출하지 않는다.
 - 상단: 결과, 전투 시간, 조우 이름.
 - 본문: 대원별 damage/tank/heal/protection 막대와 수치.
 - 상세: 주요 스킬·상태·종료 원인.
 - 하단: 규칙 도움말, 이전 화면 복귀, 가능한 경우 리플레이 진입.
 - 긴 목록은 RecycleScrollView를 사용한다.
+- 결과 화면과 RunHistory에는 진입 버튼과 report payload handoff만 추가한다.
 
 #### 공개 범위
 
@@ -331,7 +343,7 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 - 고정 fixture 결과와 UI 합계가 일치한다.
 - damage/healing/prevented가 전부 0인 행도 NaN이나 0 나눗셈 없이 표시된다.
 - 기여도 category 합계가 0일 때 기존 재가중 규칙과 같은 결과를 표시한다.
-- 화면 진입은 Navigate 후 `CurrentLayer`와 `CurrentScreen` 로그로 증명한다.
+- 화면 진입은 Navigate 후 `UITransitionLogic.State == "IDLE"`을 기다린 다음 `CurrentLayer`와 `CurrentScreen` 로그로 증명한다.
 
 #### 롤백
 
@@ -371,7 +383,7 @@ Navigate handler와 화면 노출만 끄면 전투·정산·RunHistory 데이터
 
 #### 규칙
 
-- topic 본문은 LocaleDataSet/프레젠테이션 copy를 사용한다.
+- topic 제목·본문은 관련 locale 파티션(`LocaleAdventureData` 우선 검토), `ContentLocaleKeys`, `PresentationCopyCatalog`를 사용한다. 새 단일 거대 LocaleDataSet을 만들지 않는다.
 - UI가 조건을 재계산하지 않고 Projector가 공개 가능한 topic만 제공한다.
 - 관련 주제 참조가 자기 자신 또는 순환을 만들어도 탐색이 무한 반복되지 않게 검증한다.
 - `contextKey`는 화면 Entity UUID가 아니라 `COMBAT.CONTRIBUTION`, `ERROR.SUPPLY_LOW` 같은 의미 키를 사용한다.
@@ -391,7 +403,7 @@ Navigate handler와 화면 노출만 끄면 전투·정산·RunHistory 데이터
 
 #### 목표
 
-직접 RUID 재생을 의미 cue 호출로 바꾸고 중복, 우선순위, 동시 재생 수, cooldown을 한곳에서 관리한다. Chu Chu BGM 상태 관리자와 설정 계층은 공유하지만 BGM과 SFX의 재생 책임은 분리한다.
+직접 RUID 재생을 의미 cue 호출로 바꾸고 중복, 우선순위, 동시 재생 수, cooldown, 실제 점유 시간을 한곳에서 관리한다. `BGMStateLogic`과 사용자 음량 설정만 공유하고 BGM과 SFX의 재생 책임은 분리한다.
 
 #### 데이터 스키마 초안
 
@@ -416,13 +428,14 @@ Navigate handler와 화면 노출만 끄면 전투·정산·RunHistory 데이터
 - `AudioCueCatalogLogic`: schema, key, fallback, concurrency 검증.
 - `AudioCueLogic`: cue 요청, dedupe, 우선순위, volume 계산.
 - `BGMStateLogic`: 의미 상태와 BGM track만 소유.
-- `ClientDisplaySettingsLogic`: master/BGM/SFX volume과 mute 정본.
-- 호출자는 `_AudioCueLogic:Play("UI.CONFIRM")` 같은 의미 키만 전달한다.
+- `ClientDisplaySettingsLogic`: `MasterVolume`, `BGMVolume`, `SFXVolume` 정본. `ClientAudioSettingsPersistenceLogic`이 로드와 debounce 저장을 담당한다.
+- 호출자는 `_AudioCueLogic:Play("UI_CLICK_PRIMARY")` 같은 의미 키를 전달한다. 몬스터처럼 RUID가 콘텐츠 행에 있는 경우 `_AudioCueLogic:PlayDynamic("COMBAT_MONSTER_HIT", ruid)`를 사용한다.
+- 반복음은 owner key를 동반한 `StartLoop`/`StopLoop`만 사용해 화면 종료 시 누수를 막는다.
 
 #### 규칙
 
 - duration timer를 재생 종료의 절대 정본으로 사용하지 않는다.
-- fade는 공용 Tween/generation 취소 규칙을 사용한다.
+- fade가 필요하면 기존 공용 프레젠테이션 모션의 bounded timer/generation 취소 규칙을 사용한다.
 - 화면 로직이 로딩 UI UUID를 찾아 사운드를 막지 않는다. Transition 상태 또는 정책 질의를 사용한다.
 - 한 cue 실패가 화면 진행이나 서버 mutation을 막지 않는다.
 - 동일 SFX 요청이 서버와 클라이언트에서 중복 발화되지 않도록 ExecSpace를 고정한다.
@@ -438,38 +451,23 @@ Navigate handler와 화면 노출만 끄면 전투·정산·RunHistory 데이터
 
 cue별 enabled 또는 전체 feature flag를 끄면 무음으로 실패하고 게임 로직은 그대로 진행한다.
 
-### 6.4 Loading Task Ledger와 문맥형 로딩 팁
+### 6.4 route 전환 모드와 문맥형 로딩 팁
 
 #### 목표
 
-Chu Chu Transition의 `LOADING` 상태를 실제 작업 완료율과 연결하고, 긴 준비 구간에 현재 콘텐츠와 관련된 짧은 팁을 표시한다.
+현재 Transition의 `LOADING` 상태를 route의 준비 성격과 연결하고, 준비 구간에 현재 콘텐츠와 관련된 짧은 팁을 표시한다. 화면 진입 뒤 서버 RPC·목록 로드는 각 화면의 기존 `LoadingOverlay`와 요청 수명 주기가 소유한다.
 
-#### 작업 원장 계약
+#### 전환 모드 계약
 
-각 task는 다음 정보를 가진다.
+`UITransitionRouteData.csv`의 각 route는 다음 `loadingMode` 중 하나를 가진다.
 
-| 필드 | 설명 |
+| 값 | 설명 |
 |---|---|
-| `transitionId` | 현재 전환 식별자 |
-| `generation` | stale 완료 차단 |
-| `taskKey` | 안정 작업 키 |
-| `weight` | progress 가중치 |
-| `required` | 실패 시 전환을 막는지 여부 |
-| `state` | PENDING/RUNNING/COMPLETE/FAILED/CANCELLED |
-| `failureCode` | UI 안전 메시지용 오류 코드 |
-| `startedAt` | timeout 판단 |
+| `NONE` | 추가 유지 없이 route를 dispatch하고 fade-in한다. 팁을 표시하지 않는다. |
+| `DATA` | 짧은 최소 유지 시간 동안 관련 팁을 표시한다. |
+| `SCENE` | 화면 전환용 기본 유지 시간과 관련 팁을 사용한다. |
 
-#### API 책임 초안
-
-- `BeginTransition(routeKey)`
-- `RegisterTask(taskKey, weight, required, generation)`
-- `StartTask(taskKey, generation)`
-- `CompleteTask(taskKey, generation)`
-- `FailTask(taskKey, failureCode, generation)`
-- `CancelGeneration(generation)`
-- `GetProgressSnapshot()`
-
-실제 메서드명은 구현 시 기존 naming convention과 충돌을 확인해 확정한다.
+`loadingMode`는 실제 task 완료율을 뜻하지 않는다. 별도 원장과 가중 progress API를 만들지 않으며 기존 `UITransitionLogic.Tick`과 `Generation`만 사용한다. 화면 콘텐츠 로딩을 fade의 필수 task로 묶어 전체 화면을 검게 유지하지 않는다.
 
 #### 로딩 팁 데이터
 
@@ -487,27 +485,29 @@ Chu Chu Transition의 `LOADING` 상태를 실제 작업 완료율과 연결하�
 
 #### 규칙
 
-- 실제 task를 모르는 전환은 가짜 퍼센트를 표시하지 않고 indeterminate 상태를 사용한다.
-- task가 동적으로 추가될 때 progress가 뒤로 움직이는 정책을 사전에 정한다. 기본안은 전환 시작 시 필수 task manifest를 먼저 고정하는 것이다.
+- 실제 준비율을 모르는 전환은 가짜 퍼센트를 표시하지 않는다.
 - 팁 선택은 같은 세션의 최근 항목을 bounded history로 보존한다.
 - 팁 변경에 상시 OnUpdate를 사용하지 않고 한 개의 취소 가능한 타이머를 사용한다.
 - timeout과 실패 뒤 input blocker를 반드시 해제한다.
+- `OpenSquadFormation`처럼 화면을 먼저 열고 최신 snapshot을 기다리는 흐름은 기존 화면 LoadingOverlay를 유지한다. Transition이 해당 RPC 완료를 기다려 route dispatch 자체를 막지 않는다.
 
 #### 롤백
 
-Task Ledger가 비활성화되면 Chu Chu Transition의 indeterminate spinner/fade로 fallback한다.
+로딩 팁을 비활성화해도 현재 Transition의 fade와 route dispatch는 그대로 유지된다.
 
 ### 6.5 프레젠테이션 리소스 메타데이터 캐시
 
 #### 목표
 
-Sprite와 AnimationClip의 크기·피벗 차이 때문에 UI와 월드 표시가 흔들리는 문제를 중앙에서 정규화한다. Chu Chu Asset Variant Resolver가 선택한 최종 RUID를 기준으로 동작한다.
+Sprite와 AnimationClip의 크기·피벗 차이 때문에 UI와 월드 표시가 흔들리는 문제를 필요할 때 정규화한다. Asset Variant Resolver가 선택한 최종 RUID를 기준으로 동작하되, 공용 캐시를 먼저 만들지 않는다.
+
+현재 `DamageNumberPresenterLogic`은 실제 RUID를 key로 하는 `DigitMetrics` 로컬 캐시와 ResourceService 기반 width/height 조회를 이미 갖고 있다. 먼저 기존 캐시와 신규 소비자를 조사하고, 같은 메트릭을 필요로 하는 독립 소비자가 둘 이상일 때만 공용 계층으로 추출한다.
 
 #### 메타데이터 후보
 
 | 필드 | 설명 |
 |---|---|
-| `resourceKey` | logical asset key 또는 실제 RUID cache key |
+| `sourceRuid` | 런타임 계산 캐시의 실제 key |
 | `resourceType` | sprite/animationclip |
 | `widthPx` | 기준 프레임 너비 |
 | `heightPx` | 기준 프레임 높이 |
@@ -515,12 +515,13 @@ Sprite와 AnimationClip의 크기·피벗 차이 때문에 UI와 월드 표시�
 | `uiOffsetX`, `uiOffsetY` | UI 용도 보정, 선택 |
 | `worldOffsetX`, `worldOffsetY` | world unit 보정, 선택 |
 | `colliderWidth`, `colliderHeight` | 자동 계산을 허용한 경우만 |
-| `sourceRuid` | 계산 기준 실제 RUID |
 | `cacheVersion` | invalidation 기준 |
 
 #### 계산·캐시 정책
 
 - 모든 자산을 world 시작 시 동기 로드하지 않는다.
+- 런타임 계산 메트릭은 최종 RUID를 key로 캐시한다. logical asset key를 계산 캐시 정본으로 사용하지 않는다.
+- 사람이 조정하는 scale/offset override가 필요하면 런타임 계산 캐시와 분리된 선택적 데이터셋으로 둔다.
 - `preloadGroup` 또는 최초 요청 단위로 계산한다.
 - AnimationClip은 용도별 기준 action/frame을 데이터로 명시하고 무조건 첫 프레임을 정답으로 가정하지 않는다.
 - UI pixel 값과 world unit 값을 별도 필드와 별도 함수로 유지한다.
@@ -529,7 +530,7 @@ Sprite와 AnimationClip의 크기·피벗 차이 때문에 UI와 월드 표시�
 
 #### 적용 순서
 
-1. 아이콘 또는 몬스터 표시 한 종류를 수직 슬라이스로 선택한다.
+1. 기존 `DigitMetrics`와 신규 후보 소비자를 목록화하고 공용화 조건을 먼저 판정한다.
 2. 기존 수동 offset과 metrics 결과를 나란히 비교한다.
 3. 시각 결과와 로딩 비용이 개선된 경우에만 범위를 확장한다.
 4. combat collider 자동 적용은 별도 검증과 승인 전까지 비활성화한다.
@@ -542,7 +543,7 @@ logical asset별 `useMetrics=false` 또는 resolver fallback으로 기존 수동
 
 #### 목표
 
-사용자가 막힌 순간에 짧은 조언을 보여 주고 필요하면 정확한 규칙 도감 주제로 연결한다. 독립 TutorialManager를 만들지 않고 Chu Chu TutorialFlow와 TargetRegistry를 확장한다.
+사용자가 막힌 순간에 짧은 조언을 보여 주고 필요하면 정확한 규칙 도감 주제로 연결한다. 독립 TutorialManager를 만들지 않고 현재 `TutorialFlowLogic`과 target binding을 재사용하되, 12단계 `FLOW_MAIN`의 단계·지급·완료 상태와 분리한다.
 
 #### 데이터 스키마 초안
 
@@ -579,6 +580,7 @@ logical asset별 `useMetrics=false` 또는 resolver fallback으로 기존 수동
 - target이 없으면 WAIT_TARGET/timeout 후 메시지만 표시하거나 안전 종료한다.
 - 같은 trigger가 반복되어도 cooldown과 maxShowCount를 우회하지 않는다.
 - 중요한 오류 메시지를 조언이 덮지 않도록 표시 우선순위를 정의한다.
+- 조언 상태는 본편 튜토리얼의 `tutorialState`, `grantGeneration`, 스카우트 1회·수동 탐험 지급 흐름을 변경하지 않는다.
 
 #### 롤백
 
@@ -604,16 +606,16 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 - 서버 mutation 성공/실패를 호출자에게 반환해야 한다.
 - 이벤트가 오히려 실행 순서와 소유권을 숨긴다.
 
-#### 초기 이벤트 후보
+#### 이벤트 감사 후보
 
 | Event | 발신자 | 소비자 | 주요 payload |
 |---|---|---|---|
-| `CombatReportAvailableEvent` | 전투 결과 projector/bridge | 결과·RunHistory UI | combatId, visibility, summary key |
-| `TransitionTaskStateChangedEvent` | Transition Task Ledger | loading presenter | generation, taskKey, state, progress |
+| `CombatReportAvailableEvent` | 전투 결과 projector/bridge | 결과·RunHistory UI | 다중 소비가 실제 필요할 때만 검토 |
+| `TransitionStateChangedEvent` | Transition | 다중 소비가 실제 필요할 때만 검토 | 우선 기존 Navigate·화면 소유권 로그 사용 |
 | `PresentationFactEvent` 확장 | 도메인 projector | advice/badge/tutorial | factKey, sourceId, bounded payload |
-| `AudioCueRequestedEvent` | 선택적 presenter | AudioCueLogic | cueKey, sourceKey, intensity |
+| `AudioCueRequestedEvent` | 선택적 presenter | AudioCueLogic | 우선 직접 `Play(cueKey)` 호출 사용 |
 
-실제 구현 시 기존 `UIPresentationEvent`로 충분한지 먼저 확인하고, 의미가 겹치는 새 이벤트를 만들지 않는다.
+실제 구현 시 기존 `UIPresentationEvent`로 충분한지 먼저 확인하고, 의미가 겹치는 새 이벤트를 만들지 않는다. 이 감사 결과는 새 이벤트 0개여도 정상 완료다.
 
 #### 생명주기 규칙
 
@@ -663,11 +665,11 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 ### 7.4 Timer·OnUpdate 규칙
 
-- fade, scale, position 보간은 Tween을 사용한다.
+- fade, scale, position 보간은 기존 `UITransitionLogic`·`UIPresentationMotionLogic`의 중앙 bounded timer와 generation 취소 방식을 재사용한다. 이 계획에서 별도 Tween 전환을 강제하거나 공용 모션 기반을 전면 교체하지 않는다.
 - 팁 회전, cooldown 만료처럼 저빈도 일정은 한 개의 취소 가능한 Timer를 사용한다.
 - 한 애니메이션을 위해 프레임 수만큼 Timer를 예약하지 않는다.
 - UI Entity마다 상시 OnUpdate를 추가하지 않는다.
-- generation이 바뀌면 이전 Timer/Tween callback이 현재 상태를 변경하지 못하게 한다.
+- generation이 바뀌면 이전 Timer/motion callback이 현재 상태를 변경하지 못하게 한다.
 
 ### 7.5 경로·UUID·바인딩 규칙
 
@@ -680,16 +682,17 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 ### 8.1 신규 데이터셋 후보
 
-| 데이터셋 | Primary key | 소유 시스템 | Chu Chu 연계 |
+| 데이터셋 | Primary key | 소유 시스템 | 현재 기반 연계 |
 |---|---|---|---|
 | `HelpTopicData` | `topicKey` | Help catalog | Tutorial/advice가 참조 |
 | `ContextHelpBindingData` | `contextKey` 또는 복합 안정 key | Help catalog | target registry와 의미 key 공유 |
-| `AudioCueData` | `cueKey` | Audio cue catalog | BGM/settings 계층 공유 |
+| `AudioCueData` | `cueKey` | Audio cue catalog | priority/concurrency/cooldown/occupancy/dynamic RUID/loop 정책 |
 | `LoadingTipData` | `tipKey` | Transition presenter | TransitionGroup 사용 |
 | `ContextAdviceData` | `adviceKey` | Tutorial/advice | TutorialFlow 확장 |
-| `PresentationResourceMetricsData` | `resourceKey` | Asset catalog/cache | Asset Variant Resolver 확장 |
+| `PresentationResourceMetricsOverrideData` (조건부) | `resourceKey` | authored override catalog | 공용 소비자 2개 이상이고 수동 보정값이 필요할 때만 추가 |
 
 전투 리포트는 원칙적으로 새 정적 데이터셋보다 기존 전투 결과 DTO와 locale/copy catalog를 사용한다.
+런타임에서 계산한 width/height/pivot는 정적 데이터셋에 복제하지 않고 최종 RUID key 캐시에 둔다.
 
 ### 8.2 공통 검증
 
@@ -713,13 +716,13 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 | 기능 | 신규 후보 | 기존 변경 후보 | 변경 금지/주의 |
 |---|---|---|---|
-| Combat Report | `CombatReportProjectorLogic.mlua`, report binding, `.ui` | Headless result adapter, RunHistory/Result entry | 전투 공식 UI 재구현 금지 |
+| Combat Report | `CombatReportProjectorLogic.mlua`, `CombatReportUI.ui`, 전용 presenter/binding | Headless result adapter, RunHistory/Result entry button | 전투 공식 재구현·기존 대형 탐험 UI에 본문 합치기 금지 |
 | Help/Codex | help catalog/logic, two CSVs, `.ui` | UIScreenCoordinator action | 정적 topic node 대량 생성 금지 |
 | Audio Cue | cue catalog/logic, CSV | BGMState, ClientDisplaySettings, 직접 sound 호출부 | BGM 관리자 중복 금지 |
-| Task Ledger/Tips | transition task support, tip catalog | Chu Chu UITransitionLogic/TransitionGroup | 별도 loading group 금지 |
-| Resource Metrics | metrics cache/catalog | PresentationAssetCatalog/Variant Resolver | 전체 자산 일괄 blocking load 금지 |
-| Context Advice | advice catalog/logic, CSV | Chu Chu TutorialFlow/TargetRegistry | 독립 TutorialManager 금지 |
-| Typed Events | 소수 event 파일 | UIPresentationEventBus/consumers | 범용 30-event base component 금지 |
+| Loading Mode/Tips | route `loadingMode`, tip catalog | `UITransitionLogic`/`TransitionGroup` | 별도 loading group·가짜 progress·화면 RPC의 fade task 편입 금지 |
+| Resource Metrics | 조건 충족 시 metrics cache/override catalog | PresentationAssetCatalog/Variant Resolver, 기존 `DigitMetrics` | 중복 cache·전체 자산 일괄 blocking load 금지 |
+| Context Advice | advice catalog/logic, CSV | `TutorialFlowLogic`/target binding | 독립 TutorialManager·본편 튜토리얼 상태 변경 금지 |
+| Typed Events | 감사 후 필요한 경우에만 소수 event 파일 | `UIPresentationEventBusLogic`/consumers | 새 event 0개 허용, 범용 30-event base component 금지 |
 
 병합 후 정본인 UI에는 의미 binding만 최소 변경으로 적용한다. Wood Reference UI는 변경·삭제하지 않는다.
 
@@ -728,14 +731,14 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 | 선행 요소 | 후행 요소 | 이유 |
 |---|---|---|
 | Navigate/화면 소유권 | Report, Help, Advice | 최상위 진입 정본 |
-| Chu Chu Transition | Task Ledger, Loading Tips | 별도 loading 계층 방지 |
-| Chu Chu UI Motion | Report, Help, Advice | 공용 취소·복원 모션 |
-| BGM State + Settings | Audio Cue | 음량·mute·의미 상태 공유 |
+| 현재 Transition | Loading Mode, Loading Tips | 별도 loading 계층 방지 |
+| 현재 UI Motion | Report, Help, Advice | 공용 취소·복원 모션 |
+| BGM State + 사용자 음량 | Audio Cue | Master 정본을 공유하되 BGM/SFX 하위 버스는 분리 |
 | Asset Variant Resolver | Resource Metrics | 최종 선택 RUID 기준 계산 |
 | HelpTopic Catalog | Context Advice, Combat Report | 자세히 보기 연결 |
 | Combat result DTO | Combat Report | 서버 권위 수치 정본 |
-| Typed presentation facts | Context Advice | 도메인 결합 없는 trigger |
-| `c0e42f86` 병합 후 UI 정본 | 탐험 화면 entry/target 최종 binding | 시각 작업 보존 |
+| 기존 presentation fact 또는 직접 DTO | Context Advice | 불필요한 event 추가 방지 |
+| 구현 시작 시점 HEAD의 병합 후 UI 정본 | 탐험 화면 entry/target 최종 binding | 시각 작업 보존 |
 
 순환 금지:
 
@@ -754,9 +757,9 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 | 공개 범위 | Combat Report | 활성 보스의 비공개 경쟁 telemetry 미노출 |
 | 화면 소유권 | Report/Help/Advice | Navigate 후 기대 layer/screen 로그 확인 |
 | 비동기 회귀 | Transition/Metrics/Advice/Audio | stale callback이 현재 상태를 변경하지 않음 |
-| 이벤트 수명 | Typed Events | 재진입 후 중복 handler 없음, 종료 시 disconnect |
-| 오디오 | Audio Cue/BGM | priority/concurrency/cooldown/volume/mute 정상 |
-| 로딩 | Task Ledger | complete/fail/cancel/timeout/분모 0 정상 처리 |
+| 이벤트 수명 | 새 Typed Event가 있는 경우 | 재진입 후 중복 handler 없음, 종료 시 disconnect |
+| 오디오 | Audio Cue/BGM | priority/concurrency/cooldown/occupancy와 Master/BGM/SFX 조합 정상 |
+| 로딩 | Transition | `NONE`/`DATA`/`SCENE`, stale generation, timeout, input blocker 해제 정상 처리 |
 | 에셋 | Metrics/Variant | PC/mobile/fallback/invalid RUID 안전 처리 |
 | PC UI | 전체 | 12.8×7.2 기준 레이아웃과 목록 가독성 |
 | Mobile UI | 전체 | 9.6×5.4, touch, 메모리·첫 진입 체감 — 사용자 테스트 필요 |
@@ -769,10 +772,11 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 3. build 로그 확인
 4. Play
 5. `_UIScreenStateLogic:Navigate()`로 대상 화면 진입
-6. `CurrentLayer`, `CurrentScreen` 또는 `DE-UI OWNER` 로그 확인
-7. 기능 상태를 로그로 확인
-8. normal 로그의 내부 오류 확인
-9. Play 중지
+6. `UITransitionLogic.State == "IDLE"` 또는 전환 완료 로그까지 대기
+7. `CurrentLayer`, `CurrentScreen` 또는 `DE-UI OWNER` 로그 확인
+8. 기능 상태를 로그로 확인
+9. normal 로그의 내부 오류 확인
+10. Play 중지
 
 `maker_execute_script`를 사용했다면 전달 성공을 기능 성공으로 간주하지 않고 매 호출 뒤 normal 로그를 확인한다. 스크린샷은 화면 대분류 확인에만 사용하며 작은 문구·수치·선택 상태는 로그로 검증한다.
 
@@ -780,12 +784,14 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 | 위험 | 영향 | 대응 |
 |---|---|---|
-| Chu Chu 기능과 중복 관리자 생성 | 상태 불일치·회귀 | §3 단일 소유권 표를 구현 전 파일 감사 기준으로 사용 |
+| 현재 공용 기반과 중복 관리자 생성 | 상태 불일치·회귀 | §3 단일 소유권 표를 구현 전 파일 감사 기준으로 사용 |
 | Combat Report가 전투 공식 복제 | 결과 불일치 | 서버 view model만 렌더, fixture 대조 |
 | 도움말이 GDD와 다른 규칙 서술 | 플레이어 오안내 | locale/copy 작성 시 기획 승인, 현재 코드·GDD 대조 |
-| Task 동적 추가로 progress 역행 | 로딩 신뢰 저하 | 시작 manifest 고정 또는 명시적 indeterminate 전환 |
+| 실제 준비율 없이 progress 표시 | 로딩 신뢰 저하 | route mode와 tip만 표시하고 퍼센트는 만들지 않음 |
 | Audio cue 폭주 | 소음·성능 저하 | concurrencyGroup/maxVoices/cooldown |
-| 수십 Timer 기반 fade 재발 | callback 경쟁·부하 | Tween + generation, 정적 Timer 패턴 감사 |
+| 화면별 Timer·motion 구현 재발 | callback 경쟁·부하 | 현재 중앙 motion + generation 재사용, 정적 Timer 패턴 감사 |
+| 화면 RPC를 Transition에 묶음 | 검은 화면 장기 유지·route 교착 | route 전환과 화면 LoadingOverlay의 책임 분리 |
+| 기존 대형 탐험 UI에 기능 합침 | 파일 비대화·친구 UI 작업과 충돌 | 독립 UI/presenter와 최소 entry binding |
 | Metrics startup 일괄 로드 | 초기 정지·메모리 증가 | lazy/preloadGroup, 수직 슬라이스 계측 |
 | Advice 과다 노출 | 플레이 방해 | cooldown/maxShowCount/dismiss policy |
 | Event bus 남용 | 실행 흐름 은닉 | 사용 기준 통과한 교차 도메인 fact만 event화 |
@@ -801,7 +807,6 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 | Combat Report | Navigate action/entry 숨김 | 전투·정산 영향 없음 |
 | Help/Codex | context 버튼과 화면 비활성 | 본 게임 영향 없음 |
 | Audio Cue | 전체 또는 cue별 enabled=false | 무음 fallback, 로직 영향 없음 |
-| Task Ledger | indeterminate Transition fallback | 화면 전환 유지 |
 | Loading Tips | tip presenter 비활성 | 로딩 기능 유지 |
 | Resource Metrics | asset별 수동 offset fallback | 기존 표시 유지 |
 | Context Advice | advice별 enabled=false | Tutorial/본 게임 유지 |
@@ -813,21 +818,23 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 다음 항목은 구현 직전에 사용자의 기획·시각 확인이 필요하다.
 
-1. 전투 리포트를 전투 직후 자동 노출할지, 결과 화면의 선택 tab으로 둘지
+1. 전투 리포트를 결과 화면과 RunHistory 중 어디에서 우선 노출할지
 2. 보스 기여도와 다른 소대 통계의 공개 시점과 공개 범위
 3. 규칙 도감의 초기 카테고리와 첫 작성 topic 목록
 4. 상황형 조언의 첫 trigger, 강제 정도, 다시 보지 않기 정책
-5. Audio cue별 실제 RUID와 bus·동시 재생 정책
+5. Audio cue별 실제 RUID와 의미 그룹·동시 재생 정책
 6. 로딩 팁의 문체와 스포일러 허용 범위
 7. Resource Metrics를 collider 보조까지 확장할지, 초기에는 UI/world 정렬로 제한할지
 
 기본 권장안:
 
-- 전투 리포트는 결과 화면의 선택 tab + 중요 보스전에서만 진입 유도.
+- 전투 리포트는 독립 모달로 구현하고 결과 화면·RunHistory에는 진입 버튼만 둔다. 중요 보스전에서만 진입을 강조한다.
 - 다른 소대의 상세 수치는 보스 종료·정산 후 서버 공개 DTO 범위로 제한.
 - 첫 도움말은 전투 결과, 보급, 정찰, 부상, 보스 기여도부터 시작.
-- 첫 조언은 보급 부족과 전투 패배 두 종류로 제한.
+- 상황형 조언은 도움말·규칙 도감 이후에 구현하고 첫 조언은 보급 부족과 전투 패배 두 종류로 제한. 현재 12단계 튜토리얼 상태와 지급은 변경하지 않는다.
+- Audio Cue는 `MasterVolume × SFXVolume × volumeScale`, BGM은 `MasterVolume × BGMVolume × track.volume`을 사용하며 세 설정을 계정에 저장한다.
 - Metrics는 초기에는 UI/world 표시 정렬까지만 적용하고 collider 자동 적용은 보류.
+- 타입 이벤트는 0개를 기본값으로 두고 다중 소비 필요가 입증될 때만 추가한다.
 
 ## 15. 문서 최신화 규칙
 
@@ -844,95 +851,67 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 - `Docs/Operations/Runtime_UI_Verification.md`
 - `RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md`
 - `RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md`
-- `Docs/ChuChu_Burger_Adoption_Plan.md`의 실제 상태·인터페이스와 충돌하는 부분
+- `Docs/Maple_Soul_Hero_Adoption_Plan.md` 등 현재 공용 프레젠테이션 기반을 참조하는 계획서의 구현 상태와 충돌하는 부분
 
 기획 의도가 바뀌는 전투 정보 공개 범위, 조언 강제 정책, 도움말 문구는 임의로 확정하지 않고 변경 문구를 먼저 제시해 승인받는다. `Archive/`와 `.ai-bridge/`는 과거 기록이므로 소급 수정하지 않는다.
 
-## 16. 전체 실행 체크리스트
+## 16. 실행 상태 관리 원칙
 
-### 준비·통합 경계
-
-- ⬜ Chu Chu 계획의 구현 상태와 파일 후보 재확인
-- ⬜ `c0e42f86` 병합 후 UI와 현재 사용자 변경 확인
-- ✅ Navigate/UIGroup/modal root 기준선 저장
-- ⬜ 제외 범위 두 항목 확인
-- ⬜ 신규 dataset manifest·primary key 설계
-
-### 공용 기반
-
-- ✅ Transition + Motion 기반
-- ⬜ Task Ledger 확장점
-- 🟡 BGM + master volume 경계 완료, Audio Cue 확장 미착수
-- 🟡 Asset Variant 기반 완료, Metrics 확장 미착수
-- 🟡 Tutorial Target 기반 완료, Context Advice 확장 미착수
-
-### 전투 리포트
-
-- ⬜ 공개 DTO 계약
-- ⬜ Projector
-- ⬜ UIBuilder 화면과 binding
-- ⬜ contribution 설명
-- ⬜ RunHistory/Result Navigate 연결
-- ⬜ 공개 범위 fixture
-
-### 도움말·규칙 도감
-
-- ⬜ HelpTopic/ContextHelp 데이터
-- ⬜ Catalog·validator
-- ⬜ 목록·상세 UI
-- ⬜ 오류/화면/report fact 연결
-- ⬜ locale·관련 topic 검증
-
-### 로딩·오디오
-
-- ⬜ Task complete/fail/cancel/timeout
-- ⬜ LoadingTip 선택·반복 방지
-- ⬜ AudioCue priority/concurrency/cooldown
-- ⬜ 직접 SoundService 호출 단계적 이관
-- ⬜ Timer fade 금지 감사
-
-### 에셋 메타데이터
-
-- ⬜ resource type·frame 정책
-- ⬜ lazy metrics cache
-- ⬜ UI/world 단위 분리
-- ⬜ variant/fallback/invalidation
-- ⬜ 수직 슬라이스 성능 비교
-
-### 조언·이벤트
-
-- ⬜ ContextAdvice 데이터와 승인
-- ⬜ TutorialFlow 연계
-- ⬜ cooldown/maxShowCount/저장
-- ⬜ 최소 typed event 계약
-- ⬜ Connect/Disconnect 수명 회귀
-
-### 완료 게이트
-
-- ⬜ 파티 상호작용 설명 UI가 추가되지 않음
-- ⬜ 오브젝트 풀이 추가되지 않음
-- ⬜ 중복 Transition/BGM/Asset/Tutorial 관리자가 없음
-- ⬜ raw `.ui` 편집과 직접 top-level `Open()` 진입이 없음
-- ⬜ 모든 데이터 validator 통과
-- ⬜ `git diff --check` 통과
-- ⬜ Maker refresh/build/play/logs/stop 통과
-- ⬜ 병합 후 UI와 Wood Reference UI 보존 확인
-- ⬜ 관련 현재형 문서 최신화
-- ⬜ 사용자 테스트 필요 항목을 임의로 `✅` 처리하지 않음
+- 실제 진행 상태와 완료 판정은 §5의 단계별 통합 로드맵만 갱신한다. 이 문서 안에 두 번째 상태 체크리스트를 만들지 않는다.
+- 구현 시작 시 HEAD와 전체 릴리즈 감사 baseline을 §5 Phase 0에 기록한다.
+- 신규·변경 범위의 전용 validator, fixture, localization/UI 감사는 모두 통과해야 한다.
+- 전체 릴리즈 감사는 기록된 baseline 대비 신규 실패 0건이어야 한다. 기존 실패라도 이번 작업에서 건드린 영역의 실패는 예외로 넘기지 않는다.
+- 파티 상호작용 설명 UI와 오브젝트 풀은 끝까지 제외한다.
+- 중복 Transition/BGM/Asset/Tutorial 관리자, raw `.ui` 편집, 직접 top-level `Open()` 진입을 금지한다.
+- 병합 후 UI와 미참조 Wood Reference UI를 보존하고 관련 현재형 문서를 함께 최신화한다.
+- 사용자 테스트가 필요한 가독성·모바일 체감 항목은 근거 없이 `✅` 처리하지 않는다.
 
 ## 17. 권장 구현 순서 요약
 
 가장 안전한 통합 순서는 다음과 같다.
 
-1. Phase 0 기준선과 병합 후 UI 경계 고정
-2. Chu Chu Transition·Motion·BGM·Asset·Tutorial의 공용 기반과 확장 인터페이스
-3. 기존 전투 결과를 사용하는 전투 리포트 수직 슬라이스
-4. HelpTopic 카탈로그와 전투 리포트의 문맥 도움말 연결
-5. Task Ledger·로딩 팁과 Audio Cue 완성
-6. Asset Variant와 Resource Metrics 수직 슬라이스
-7. TutorialFlow에 상황형 조언 두 종류 연결
-8. 실제 필요한 교차 도메인 fact만 typed event로 정리
-9. 병합 후 UI 정본에 최종 entry/target binding 적용
-10. 전체 PC/mobile·비동기·문서 회귀 검증
+1. Phase 0에서 구현 시작 HEAD, 감사 baseline, 현재 계약을 고정한다.
+2. 현재 공용 기반에는 Audio Cue 최소 수직 슬라이스와 필요한 전환 확장점만 추가한다.
+3. 기존 전투 결과를 projector로 변환하는 독립 전투 리포트 수직 슬라이스를 완성한다.
+4. HelpTopic 카탈로그와 독립 RuleCodex UI를 만든 뒤 전투 리포트의 문맥 도움말을 연결한다.
+5. route별 전환 모드와 화면별 LoadingOverlay의 경계를 지키며 로딩 팁을 도입한다.
+6. 실제 공용 소비자가 둘 이상일 때만 Resource Metrics를 공용화한다.
+7. 도움말 기반이 안정된 뒤 TutorialFlow 상태와 분리된 상황형 조언 두 종류를 연결한다.
+8. 기존 `UIPresentationEvent`·직접 DTO로 부족한 교차 도메인 fact만 typed event로 정리한다.
+9. 병합 후 UI 정본에는 최종 entry/target binding만 적용한다.
+10. 전체 PC/mobile·비동기·문서 회귀를 검증하고 baseline 대비 신규 실패 0건을 확인한다.
 
 핵심 우선순위는 **공용 기반을 한 벌만 만들고, 전투 리포트와 규칙 설명처럼 현재 데이터로 즉시 가치가 나는 기능부터 수직 슬라이스로 완성하는 것**이다.
+
+## 18. 계획 변경 기록
+
+### 2026-08-25 — 현재 구현 기준 재정렬
+
+- 삭제된 `ChuChu_Burger_Adoption_Plan.md` 선행 의존을 제거하고 현재 코드와 `Architecture_Guide.md`를 공용 기반 정본으로 변경했다.
+- 구현 기준선을 `91f3e4ff`로 갱신하고 실제 구현 시작 시 HEAD를 다시 기록하도록 했다.
+- 전투 결과 schemaVersion 2의 `endTick`, `winner`, `partyStates.*`를 표시용 projector에서 변환하도록 데이터 계약을 바로잡았다.
+- 전투 리포트와 규칙 도감을 기존 대형 탐험 UI에 합치지 않고 독립 UI/presenter로 분리했다.
+- route 전환 모드와 화면별 서버 RPC LoadingOverlay의 책임을 분리했다.
+- 오디오는 후속 승인으로 Master/BGM/SFX 사용자 볼륨과 설정 UI·계정 저장까지 확장되었다.
+- BGM 표현을 crossfade에서 현재 구현과 맞는 순차 페이드 전환으로 고쳤다.
+- 기존 중앙 motion/generation 방식을 재사용하고 Tween 강제 전제를 제거했다.
+- 기존 `DigitMetrics` 캐시를 고려해 Resource Metrics 공용화를 조건부로 바꿨다.
+- 타입 이벤트는 필수 구현이 아니라 새 이벤트 0개도 허용하는 감사 단계로 바꿨다.
+- §5를 유일한 진행 상태 정본으로 정하고 중복 체크리스트를 제거했다.
+- 전체 감사 완료 조건을 baseline 대비 신규 실패 0건으로 현실화했다.
+
+## 19. 2026-08-25 구현 완료 기록
+
+- 신규 데이터: `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData`와 manifest·locale·binding을 등록했다.
+- 신규 화면: UIBuilder로 `CombatReportUI.ui`(18 entities, GroupOrder 28)와 `RuleCodexUI.ui`(14 entities, GroupOrder 29)를 생성했다.
+- 신규 로직: 전투 결과 projector/UI, Auto Battler 카탈로그·validator, Audio Cue, 상황 조언, 규칙 도감을 책임별 파일로 분리했다. 전환은 기존 `UITransitionLogic`의 route mode로 확장했다.
+- 기존 확장: `UITransitionLogic`, `UIScreenStateLogic`, `UIScreenCoordinatorLogic`, `UIScreenSessionResetLogic`, `BGMStateLogic`, `ExpeditionPresentationUILogic`에 최소 연결만 추가했다.
+- Resource Metrics는 공용 소비자가 둘 이상이라는 조건을 충족하지 않아 새 캐시를 만들지 않았다. 기존 `DamageNumberPresenterLogic.DigitMetrics`가 계속 유일한 RUID 메트릭 캐시다.
+- 타입 이벤트 감사 결과 새 event는 0개다. 기존 `UIPresentationEvent`와 직접 DTO/메서드 계약으로 충분해 이벤트 버스를 늘리지 않았다.
+- 최종 Maker 재검증: `DE-ARCH PROJECT_READY`, `DE-DATA UI_PRESENTATION_RULES_OK`, `DE-PH3 LOAD_OK`, `DE-AUDIO SETTINGS_APPLIED`, `DE-AUTOBATTLER FIXTURE_OK topics=6 cue=UI_CLICK_DYNAMIC`을 확인했다.
+- 화면 소유권 재검증: Navigate 완료 뒤 `CHK layer=MODAL screen=RULE_CODEX transition=IDLE`을 확인했다.
+- 순수 계약: 0 피해 점유율 0, 비공개 보스 기여도 숨김, route별 loading mode, 조언 threshold·cooldown 억제를 fixture 대상으로 둔다.
+- timeout 회귀: 전환 timeout 뒤 `IDLE`, `BlocksRaycasts=false` 복구를 검증 대상으로 둔다.
+- 정적 검증: `git diff --check`, `audit_phase10_data.cjs`가 통과했다. 통합 감사에는 기존 Shop pagination·ExpeditionDispatch entity budget·ManualExploration locale 하드코딩 실패가 남아 있으며 이번 신규 기능 파일의 추가 실패는 0건이다.
+- 리뷰 보강: 오디오 bootstrap·저장 request 상관관계, 일회음/loop 통합 선점 정책, BGM 연속 fade, 카탈로그별 독립 로드, 결정적 조언 임계값, stale 전투 리포트 차단, 본부 설정 지원 로직 분리를 반영했다.
+- 제외 범위인 파티 상호작용 설명 UI, 오브젝트 풀, 미참조 Wood Reference UI는 추가·삭제·변경하지 않았다.

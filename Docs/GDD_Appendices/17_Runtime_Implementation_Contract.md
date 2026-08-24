@@ -250,3 +250,11 @@ maker_stop
   0이 되어 `FORCED_RETIRED`가 되는 기존 정책도 그대로 유지한다.
 - 전투 이전 편성·파견 경로에는 현재 HP를 근거로 캐릭터를 제외하는 게이트가 없다(검증 결과
   `SQUAD_INVALID`은 인원 수만 검사). 부상·치료·파견 쿨타임 정책은 변경하지 않았다.
+
+### Auto Battler 채택 프레젠테이션 계약
+
+- `CombatReportProjectorLogic`은 서버 전투 결과의 `partyStates`와 파티 합계만 복사·정규화한다. UI는 합계·기여도·종료 결과를 권위 값 밖에서 계산하지 않는다.
+- `OPEN_COMBAT_REPORT`와 `OPEN_RULE_CODEX`는 `UIScreenCoordinatorLogic` 등록 액션이며 각각 `MODAL/COMBAT_REPORT`, `MODAL/RULE_CODEX`를 소유한다.
+- `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 허용한다. `UITransitionLogic`은 이 값으로 팁과 최소 유지 시간만 결정하며 서버 RPC 완료율을 추측하지 않는다. 현재 generation과 다른 callback은 기존 generation guard가 무시하고, 화면 내부 로딩은 각 화면의 `LoadingOverlay`가 소유한다.
+- `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
+- `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.

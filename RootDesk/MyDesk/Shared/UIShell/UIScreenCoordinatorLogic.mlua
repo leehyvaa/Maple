@@ -25,6 +25,7 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterHubScreenHandlers(table handlers)
+		-- Registers product-hub and independent reference-screen routes.
 		handlers.OPEN_PRODUCT_HOME = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("HOME") end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
 		handlers.OPEN_MANAGEMENT = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic:Open() end
@@ -38,6 +39,11 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
 		handlers.OPEN_DUNGEON_EXPEDITION = function(payloadJson) _UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION"); _ExpeditionDispatchUILogic:OpenWithPurpose(payloadJson or "") end
 		handlers.RETURN_DUNGEON_EXPEDITION = function(payloadJson) _UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION"); _ExpeditionDispatchUILogic:ResumeAfterEquipment() end
+		handlers.OPEN_RULE_CODEX = function(payloadJson)
+			if not _AutoBattlerAdoptionCatalogLogic:EnsureHelpLoaded() then return end
+			_UIScreenStateLogic:OpenExclusive("RULE_CODEX")
+			_RuleCodexUILogic:Open(payloadJson or "")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -130,6 +136,7 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterReplayActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
+		-- Registers replay, result, and report routes that preserve active exploration state.
 		handlers.RETURN_SKILL_PARENT = function(payloadJson)
 			if payloadJson == "RETIREMENT" then
 				coordinator:Route("OPEN_LIFECYCLE", "")
@@ -169,6 +176,11 @@ script UIScreenCoordinatorLogic extends Logic
 				coordinator:RecoverRewardSummaryFailure("OPEN")
 			end
 		end
+		handlers.OPEN_COMBAT_REPORT = function(payloadJson)
+			if not _CombatReportProjectorLogic:HasReport() and (payloadJson == nil or payloadJson == "") then return end
+			_UIScreenStateLogic:OpenExclusive("COMBAT_REPORT")
+			if not _CombatReportUILogic:Open(payloadJson or "") then coordinator:Route("SHOW_BASE", "RESULT") end
+		end
 		handlers.RESUME_MANUAL = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
 			_ManualExplorationUILogic:ResumeAfterReplay()
@@ -195,6 +207,8 @@ script UIScreenCoordinatorLogic extends Logic
 		-- Identifies sub-navigation actions that preserve the active exploration session.
 		return action == "START_MANUAL_REPLAY"
 			or action == "OPEN_REWARD_SUMMARY"
+			or action == "OPEN_COMBAT_REPORT"
+			or action == "OPEN_RULE_CODEX"
 			or action == "RESUME_MANUAL"
 			or action == "START_AUTO_BATTLE_REPLAY"
 			or action == "RESUME_AUTO_REPLAY"

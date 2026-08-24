@@ -6,6 +6,9 @@ script ClientDisplaySettingsLogic extends Logic
 	property boolean VerboseHotPathLogs = false
 
 	property number MasterVolume = 1
+	property number BGMVolume = 1
+	property number SFXVolume = 1
+	property boolean AudioSettingsLoaded = false
 	property boolean ReducedMotion = false
 
 	@ExecSpace("ClientOnly")
@@ -13,7 +16,7 @@ script ClientDisplaySettingsLogic extends Logic
 		-- Confirms client display settings are available for UI label formatting.
 		local localeId = _PresentationCopyCatalogLogic:CurrentLocaleId()
 		self.StatLabelMode = localeId == "en" and "EN" or "KO"
-		_BGMStateLogic:OnMasterVolumeChanged(self.MasterVolume)
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, false)
 		_PresentationAssetVariantCatalogLogic:PreloadGroup("GLOBAL_UI")
 		log("DE-UI DISPLAY_SETTINGS_READY locale=" .. localeId)
 	end
@@ -34,48 +37,91 @@ script ClientDisplaySettingsLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetStatLabelMode(string mode)
-		-- Switches the player-facing stat abbreviation language and clears copy cache.
-		self:SetLocale(mode == "EN" and "en" or "ko")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ToggleStatLabelMode()
-		-- Cycles between Korean and English stat abbreviations.
-		self:SetStatLabelMode(self:UsesEnglishStatLabels() and "KO" or "EN")
-	end
-
-	@ExecSpace("ClientOnly")
 	method void SetVerboseHotPathLogs(boolean enabled)
+		-- Enables or disables opt-in high-frequency presentation diagnostics for this client session.
 		self.VerboseHotPathLogs = enabled
 		log("DE-SETTINGS verboseLogs=" .. tostring(enabled))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetMasterVolume(number value)
+		-- Applies a local master-volume edit and makes it authoritative over a late bootstrap response.
 		self.MasterVolume = math.max(0, math.min(1, value))
-		_BGMStateLogic:OnMasterVolumeChanged(self.MasterVolume)
+		self.AudioSettingsLoaded = true
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, true)
+		self:PublishAudioSettingsChanged("LOCAL_CHANGED")
 		log("DE-SETTINGS masterVolume=" .. tostring(self.MasterVolume))
 	end
 
 	@ExecSpace("ClientOnly")
-	method number GetSoundVolume(number baseVolume)
-		return math.max(0, math.min(1, baseVolume * self.MasterVolume))
+	method void SetBGMVolume(number value)
+		-- Applies a local BGM-volume edit and immediately updates the active fade or track.
+		self.BGMVolume = math.max(0, math.min(1, value))
+		self.AudioSettingsLoaded = true
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, true)
+		self:PublishAudioSettingsChanged("LOCAL_CHANGED")
+		log("DE-SETTINGS bgmVolume=" .. tostring(self.BGMVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSFXVolume(number value)
+		-- Applies a local SFX-volume edit through the shared audio-settings event contract.
+		self.SFXVolume = math.max(0, math.min(1, value))
+		self.AudioSettingsLoaded = true
+		self:PublishAudioSettingsChanged("LOCAL_CHANGED")
+		log("DE-SETTINGS sfxVolume=" .. tostring(self.SFXVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAudioSettings(table settings)
+		-- Applies the single accepted server bootstrap snapshot and unlocks audio playback.
+		if settings == nil then return end
+		if self.AudioSettingsLoaded then return end
+		self.MasterVolume = math.max(0, math.min(1, tonumber(settings.masterVolume) or 1))
+		self.BGMVolume = math.max(0, math.min(1, tonumber(settings.bgmVolume) or 1))
+		self.SFXVolume = math.max(0, math.min(1, tonumber(settings.sfxVolume) or 1))
+		self.AudioSettingsLoaded = true
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, true)
+		self:PublishAudioSettingsChanged("LOADED")
+		log("DE-AUDIO SETTINGS_APPLIED master=" .. tostring(self.MasterVolume)
+			.. " bgm=" .. tostring(self.BGMVolume) .. " sfx=" .. tostring(self.SFXVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishAudioSettingsChanged(string action)
+		-- Broadcasts one normalized audio snapshot to persistence and playback consumers.
+		_UIPresentationEventBusLogic:Publish("AUDIO_SETTINGS", action, _HttpService:JSONEncode({
+			masterVolume = self.MasterVolume, bgmVolume = self.BGMVolume, sfxVolume = self.SFXVolume,
+			loaded = self.AudioSettingsLoaded
+		}))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnServerAudioSettings(UIPresentationEvent event)
+		-- Accepts only the persistence owner's first validated bootstrap snapshot.
+		if event.Topic ~= "AUDIO_SETTINGS" or event.Action ~= "SERVER_LOADED" then return end
+		local settings = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "AUDIO_SETTINGS")
+		if settings ~= nil then self:ApplyAudioSettings(settings) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetReducedMotion(boolean enabled)
+		-- Stores the client-local reduced-motion preference used by presentation helpers.
 		self.ReducedMotion = enabled
 		log("DE-SETTINGS reducedMotion=" .. tostring(enabled))
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsReducedMotion()
+		-- Returns whether presentation motion should use its reduced variant.
 		return self.ReducedMotion == true
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean SetLocale(string localeId)
+		-- Applies one supported locale and refreshes localized UI bindings atomically.
 		local changed = _PresentationCopyCatalogLogic:SetLocale(localeId)
 		if not changed then
 			return false
@@ -89,6 +135,7 @@ script ClientDisplaySettingsLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string CurrentLocaleId()
+		-- Returns the locale identifier owned by the presentation copy catalog.
 		return _PresentationCopyCatalogLogic:CurrentLocaleId()
 	end
 

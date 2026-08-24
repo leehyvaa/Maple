@@ -16,6 +16,7 @@ script UITransitionLogic extends Logic
 	property string PendingPayloadJson = ""
 
 	property string PendingPreset = ""
+	property string PendingLoadingMode = "NONE"
 
 	property integer Generation = 0
 
@@ -30,9 +31,12 @@ script UITransitionLogic extends Logic
 	property boolean RouteDispatched = false
 
 	property boolean Ready = false
+	property string LoadingTipLocaleKey = ""
+	property number LoadingTipElapsed = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Initializes the shared transition presenter and its generation-scoped task ledger.
 		self.Ready = self:LoadRoutes()
 		if isvalid(self.TransitionRoot) and self.TransitionCanvas ~= nil then
 			self.TransitionCanvas.GroupAlpha = 0
@@ -72,6 +76,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Request(string action, string payloadJson)
+		-- Starts one cancel-replacing transition generation and clears stale task ownership.
 		local route = self.Routes ~= nil and self.Routes[action] or nil
 		if not self.Ready or route == nil or route.enabled ~= true then
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
@@ -82,16 +87,22 @@ script UITransitionLogic extends Logic
 		self.PendingAction = action
 		self.PendingPayloadJson = payloadJson or ""
 		self.PendingPreset = route.presetKey
+		self.PendingLoadingMode = route.loadingMode or "NONE"
 		self.State = "FADING_OUT"
 		self.StateElapsed = 0
 		self.TotalElapsed = 0
 		self.RouteDispatched = false
+		self.LoadingTipElapsed = 0
+		self.LoadingTipLocaleKey = self.PendingLoadingMode ~= "NONE"
+			and _AutoBattlerAdoptionCatalogLogic:SelectLoadingTipKey(action, self.Generation) or ""
 		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
 		self.TransitionRoot.Enable = true
 		self.TransitionCanvas.Interactable = true
 		self.TransitionCanvas.BlocksRaycasts = true
 		if self.TransitionStatusText ~= nil then
-			local loadingText = _PresentationCopyCatalogLogic:Text("ui.manual.031")
+			local loadingText = self.LoadingTipLocaleKey ~= ""
+				and _PresentationCopyCatalogLogic:Text(self.LoadingTipLocaleKey)
+				or _PresentationCopyCatalogLogic:Text("ui.manual.031")
 			if loadingText ~= nil and loadingText ~= "" then self.TransitionStatusText.Text = loadingText end
 		end
 		if self.TimerId <= 0 then
@@ -103,12 +114,14 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number Rule(string key, number fallback)
+		-- Resolves a positive shared transition tuning rule with a safe fallback.
 		local value = _UIPresentationRuleCatalogLogic:GetNumber(key)
 		return value > 0 and value or fallback
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Tick()
+		-- Advances fade, route dispatch, task waiting, tip rotation, and timeout recovery.
 		if self.State == "IDLE" then return end
 		local now = _UtilLogic.ElapsedSeconds
 		local delta = math.max(0, now - self.LastTickSeconds)
@@ -132,8 +145,16 @@ script UITransitionLogic extends Logic
 				self:DispatchPendingRoute()
 			end
 		elseif self.State == "LOADING" then
-			local hold = self.PendingPreset == "QUICK" and 0.02
-				or self:Rule("UI_TRANSITION_MIN_HOLD_SECONDS", 0.08)
+			self.LoadingTipElapsed += delta
+			if self.LoadingTipElapsed >= 1.5 then
+				self.LoadingTipElapsed = 0
+				self.LoadingTipLocaleKey = _AutoBattlerAdoptionCatalogLogic:SelectLoadingTipKey(
+					self.PendingAction, self.Generation + math.floor(self.TotalElapsed * 10))
+			end
+			self:RenderLoadingStatus()
+			local hold = self.PendingLoadingMode == "NONE" and 0
+				or (self.PendingLoadingMode == "DATA" and self:Rule("UI_TRANSITION_DATA_HOLD_SECONDS", 0.18)
+				or self:Rule("UI_TRANSITION_MIN_HOLD_SECONDS", 0.08))
 			if self.StateElapsed >= hold then
 				_UIPresentationMotionLogic:PresentCurrentScreen()
 				self.State = "FADING_IN"
@@ -150,6 +171,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void DispatchPendingRoute()
+		-- Dispatches one route exactly once while the transition owns input blocking.
 		if self.RouteDispatched then return end
 		self.RouteDispatched = true
 		local ok, errorText = pcall(function()
@@ -164,6 +186,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Finish()
+		-- Releases transition ownership and cancels every task from the completed generation.
 		local action = self.PendingAction
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
 		self.TimerId = 0
@@ -179,6 +202,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Recover(string reason)
+		-- Restores a usable route and clears blocked transition state after a bounded failure.
 		if not self.RouteDispatched and self.PendingAction ~= "" then
 			local ok = pcall(function()
 				_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
@@ -190,8 +214,18 @@ script UITransitionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderLoadingStatus()
+		-- Renders one localized route tip during the data-authored minimum hold.
+		if self.TransitionStatusText == nil then return end
+		local text = self.LoadingTipLocaleKey ~= "" and _PresentationCopyCatalogLogic:Text(self.LoadingTipLocaleKey)
+			or _PresentationCopyCatalogLogic:Text("ui.manual.031")
+		self.TransitionStatusText.Text = text
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
+		-- Routes navigation through the transition owner when a data-authored policy is enabled.
 		if event.Topic ~= "NAVIGATION" then return end
 		if self:CanHandle(event.Action) then
 			self:Request(event.Action, event.PayloadJson)
@@ -203,6 +237,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Releases the shared timer and task ledger at world-session shutdown.
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
 		self.TimerId = 0
 	end

@@ -225,6 +225,14 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ## 11. 시각·입력 검증
 
+### 11.1 전투 리포트와 규칙 도감
+
+- `CombatReportUI.ui`는 GroupOrder 28의 독립 모달이다. 리플레이 종료 뒤 표시되는 진입 버튼은 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", "")`만 호출한다.
+- 대원 행은 `RecycleScrollView`로 재사용하며 피해·받은 피해·보호·회복과 피해 점유율을 표시한다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
+- `RuleCodexUI.ui`는 GroupOrder 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 재활용 목록과 상세 패널로 표시한다. 닫을 때 payload의 `returnAction`으로 원래 화면 소유권에 복귀한다.
+- 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
+- 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
+
 공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,
 `PopupGroup` 50, `ToastGroup` 60이다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
 머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드와 입력 차단만,

@@ -97,3 +97,26 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `INIT_REPLAY` | `BeginCombatReplay(replay)` | 리플레이 데이터 유효 | 스폰 큐 내 모든 아바타 외형 추출, 배치 프리로드 시작, 1.8초 타임아웃 타이머 가동 | `PRELOADING` |
 | `PRELOADING` | 배치 프리로드 완료 또는 1.8초 타임아웃 만료 | `SessionGeneration` 및 `ReplayGeneration` 일치, 미해결 상태 | `AvatarGateResolved = true`, `ContinueStartupAfterReady()` 호출 (스폰 큐 발행, 인트로 시작) | `REPLAY_ACTIVE` |
 | `ANY` | 화면 이탈 (`ReleaseCombatPresentation`) | Always | 타임아웃 타이머 해제, `AvatarGateResolved = false`, 리플레이 세션 무효화 | `UNLOADED` |
+
+## UI Transition
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `IDLE` | 등록된 Navigate route 시작 | route와 preset 유효 | generation 증가, input 차단, route의 `loadingMode`·tip 확정 | `FADING_OUT` |
+| `FADING_OUT` | fade-out 완료 | 현재 generation | pending route dispatch | `LOADING` |
+| `LOADING` | mode별 최소 유지 완료 | `NONE`=0초, `DATA`=짧은 유지, `SCENE`=기본 유지 | 팁 정리, fade-in 시작 | `FADING_IN` |
+| `FADING_IN` | fade-in 완료 | 현재 generation | overlay 숨김, input 차단 해제 | `IDLE` |
+| `ANY` | route 실패·timeout | 현재 generation | 안전 route 복구, overlay와 input 차단 해제 | `IDLE` |
+
+서버 RPC와 화면 콘텐츠의 실제 준비 상태는 전환 상태 머신에 등록하지 않고 각 화면의 `LoadingOverlay`에서 표시한다.
+| `ANY` | 전환 전체 timeout | `UITransitionLogic.TotalElapsed >= timeout` | route 복구, input blocker 해제, ledger reset | `EMPTY` |
+| `ANY` | 과거 generation 완료 신호 | generation 불일치 또는 task 없음 | 변경 없음, `false` 반환 | 현재 상태 유지 |
+
+## Combat Report / Rule Codex Ownership
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `RESULT` | `OPEN_COMBAT_REPORT` | 캡처된 유효 report 존재 | 다른 modal root 숨김, 읽기 전용 행 렌더 | `MODAL/COMBAT_REPORT` |
+| `MODAL/COMBAT_REPORT` | `OPEN_RULE_CODEX` | 유효 topic 또는 context fallback | returnAction 보존, 도감 렌더 | `MODAL/RULE_CODEX` |
+| `MODAL/RULE_CODEX` | 닫기 | returnAction=`OPEN_COMBAT_REPORT` | canonical Navigate | `MODAL/COMBAT_REPORT` |
+| `MODAL/COMBAT_REPORT` | 닫기 | Always | 결과 base 복원 | `RESULT` |

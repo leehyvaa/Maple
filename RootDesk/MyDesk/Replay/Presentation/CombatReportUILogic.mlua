@@ -1,0 +1,192 @@
+@Logic
+script CombatReportUILogic extends Logic
+
+	property Entity EntryRoot = "4523f090-b453-480b-b3fe-a57521a20447"
+	property ButtonComponent EntryButton = "1d0f2f21-2209-4b85-a22d-207d85630523"
+	property Entity ScreenRoot = "a510ffa6-09de-45f3-8fc0-c17fed552db8"
+	property ButtonComponent CloseButton = "a5e980c4-88ac-4c60-a5fd-e277ec0f3fdf"
+	property ButtonComponent HelpButton = "a866191d-6f4d-413c-8bd3-66c1664fa155"
+	property ButtonComponent AdviceButton = "777bf393-cb0e-4eab-8d05-cd7bb75edc9e"
+	property TextGUIRendererComponent TitleText = "23ca6e57-7834-49c0-959b-e642432db574"
+	property TextGUIRendererComponent SummaryText = "e0b07f6c-75a1-4ada-b7c4-69984e94e8d8"
+	property TextGUIRendererComponent BossText = "fcf0e22b-4b61-44e9-aa80-7848b3931fda"
+	property Entity MemberRecyclerEntity = "faeba187-9502-4702-bad3-cd72eb668f4a"
+	property table Handlers = {}
+	property table ViewModel = nil
+	property table CurrentAdvice = nil
+	property integer ExpectedEndTick = -1
+	property string ExpectedWinner = ""
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires report entry, modal controls, and recycled member rows.
+		self.EntryRoot.Enable = false
+		self.ScreenRoot.Enable = false
+		self.Handlers.entry = self.EntryButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenCaptured)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.help = self.HelpButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenHelp)
+		self.Handlers.advice = self.AdviceButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenAdvice)
+		if self.MemberRecyclerEntity.RecycleScrollView ~= nil then
+			self.MemberRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateMemberCell(index, entity) end
+		end
+		log("DE-COMBAT-REPORT UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenCaptured()
+		-- Opens the captured report through canonical navigation.
+		if not _CombatReportProjectorLogic:HasReport() then return end
+		_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Open(string payloadJson)
+		-- Projects either an explicit result payload or the last captured replay result.
+		local result = nil
+		if payloadJson ~= nil and payloadJson ~= "" then
+			local ok, payload = pcall(function() return _HttpService:JSONDecode(payloadJson) end)
+			if ok and type(payload) == "table" then result = payload.result or payload.replay end
+		end
+		self.ViewModel = result ~= nil and _CombatReportProjectorLogic:Project(result)
+			or _CombatReportProjectorLogic:ProjectLast()
+		if self.ViewModel == nil then
+			log_warning("DE-COMBAT-REPORT OPEN_REJECTED reason=NO_RESULT")
+			return false
+		end
+		self.EntryRoot.Enable = false
+		self.ScreenRoot.Enable = true
+		self:Render()
+		_AudioCueLogic:Play("UI_REPORT_OPEN")
+		log("DE-COMBAT-REPORT OPEN rows=" .. tostring(#self.ViewModel.rows))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Renders totals, privacy-safe boss contribution, advice, and member rows.
+		local model = self.ViewModel
+		if model == nil then return end
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.title") .. " · "
+			.. _PresentationCopyCatalogLogic:Text(model.winner == "PARTY" and "ui.autobattler.report.victory"
+				or (model.winner == "MONSTER" and "ui.autobattler.report.defeat" or "ui.autobattler.report.unknown"))
+		self.SummaryText.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.damage") .. " " .. tostring(model.partyDamageDealt)
+			.. "   " .. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.taken") .. " " .. tostring(model.partyDamageTaken)
+			.. "   " .. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.prevented") .. " " .. tostring(model.partyDamagePrevented)
+			.. "   " .. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.healing") .. " " .. tostring(model.partyHealing)
+		self.BossText.Text = model.bossContributionVisible
+			and (_PresentationCopyCatalogLogic:Text("ui.autobattler.report.boss") .. " "
+				.. tostring(math.floor(model.bossContributionBp / 100)) .. "%")
+			or _PresentationCopyCatalogLogic:Text("ui.autobattler.report.boss_hidden")
+		self.CurrentAdvice = _ContextAdviceLogic:Evaluate("COMBAT_RESULT", model)
+		self.AdviceButton.Entity.Enable = self.CurrentAdvice ~= nil
+		if self.CurrentAdvice ~= nil and self.AdviceButton.Entity.TextGUIRendererComponent ~= nil then
+			self.AdviceButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text(self.CurrentAdvice.titleKey)
+		end
+		self.MemberRecyclerEntity.RecycleScrollView:SetTotalCount(#model.rows, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateMemberCell(integer index, Entity entity)
+		-- Renders one member's authoritative totals and zero-safe damage share.
+		if not isvalid(entity) then return end
+		local row = self.ViewModel ~= nil and self.ViewModel.rows[index] or nil
+		entity.Enable = row ~= nil
+		if row == nil then return end
+		local name = entity:GetChildByName("Name", false)
+		local hp = entity:GetChildByName("HP", false)
+		local stats = entity:GetChildByName("Stats", false)
+		if isvalid(name) then name.TextGUIRendererComponent.Text = row.displayName end
+		if isvalid(hp) then hp.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.hp")
+			.. " " .. tostring(row.hp) .. "/" .. tostring(row.maxHp) end
+		if isvalid(stats) then stats.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.damage")
+			.. " " .. tostring(row.damageDealt) .. " (" .. tostring(math.floor(row.damageShareBp / 100)) .. "%)  "
+			.. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.taken") .. " " .. tostring(row.damageTaken)
+			.. "  " .. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.prevented") .. " " .. tostring(row.prevented)
+			.. "  " .. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.healing") .. " " .. tostring(row.healing) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenHelp()
+		-- Opens the combat overview topic through the codex route.
+		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({ contextKey = "COMBAT_REPORT",
+			returnAction = "OPEN_COMBAT_REPORT" }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenAdvice()
+		-- Opens the currently eligible advice topic without mutating tutorial or combat state.
+		_ContextAdviceLogic:OpenHelp(self.CurrentAdvice)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns to the result base through canonical navigation; screen-state ownership restores the entry.
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("SHOW_BASE", "RESULT")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnReplayPresentationEvent(UIPresentationEvent event)
+		-- Captures replay BEGIN data and exposes the entry button only after the END cue.
+		if event.Topic ~= "REPLAY" then return end
+		if event.Action == "BEGIN" then
+			self.ExpectedEndTick = -1
+			self.ExpectedWinner = ""
+			local ok, replay = pcall(function() return _HttpService:JSONDecode(event.PayloadJson or "") end)
+			if not ok then replay = nil end
+			if replay ~= nil and _CombatReportProjectorLogic:Capture(replay) then
+				self.ExpectedEndTick = math.max(0, math.floor(replay.endTick or 0))
+				self.ExpectedWinner = tostring(replay.winner or "")
+			else
+				_CombatReportProjectorLogic:Clear()
+			end
+			self.EntryRoot.Enable = false
+		elseif event.Action == "CUE" then
+			local ok, cue = pcall(function() return _HttpService:JSONDecode(event.PayloadJson or "") end)
+			if not ok then cue = nil end
+			if cue ~= nil and string.upper(cue.type or "") == "END"
+				and math.floor(cue.tick or -1) == self.ExpectedEndTick
+				and tostring(cue.winner or "") == self.ExpectedWinner
+				and _CombatReportProjectorLogic:HasReport() then
+				self.EntryRoot.Enable = true
+				_AudioCueLogic:Play("COMBAT_REPORT_READY")
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnScreenStateChanged(UIPresentationEvent event)
+		-- Restricts the free-standing report entry control to the RESULT base screen only.
+		if event.Topic ~= "SCREEN_STATE" or event.Action ~= "CHANGED" then return end
+		local state = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "SCREEN_STATE")
+		if state == nil then return end
+		self.EntryRoot.Enable = state.layer == "BASE" and state.screen == "RESULT"
+			and _CombatReportProjectorLogic:HasReport()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Hides report-owned UI while preserving the last immutable result for result-screen return.
+		self.ScreenRoot.Enable = false
+		self.EntryRoot.Enable = false
+		self.ViewModel = nil
+		self.CurrentAdvice = nil
+		self.ExpectedEndTick = -1
+		self.ExpectedWinner = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases fixed button connections and recycler callbacks.
+		self.EntryButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.entry)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.HelpButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.help)
+		self.AdviceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.advice)
+		if self.MemberRecyclerEntity.RecycleScrollView ~= nil then self.MemberRecyclerEntity.RecycleScrollView.onUpdateCell = nil end
+	end
+
+end
