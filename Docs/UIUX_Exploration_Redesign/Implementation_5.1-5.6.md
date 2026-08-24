@@ -25,6 +25,20 @@
 - 정확히 3명일 때만 기존 서버 권위 `RequestSetSquad`를 호출한다. 제출 중에는 모든 입력을 잠그며 성공 시 소대 현황으로 돌아가 최신 snapshot을 표시한다. 버전 충돌은 오류 확인 후 최신 snapshot을 다시 불러온다.
 - `ExpeditionPresentationUI.ui`의 실제 panel/text/button/avatar 엔티티와 기존 forest sprite를 조합했으며 합성 UI 이미지는 사용하지 않았다. 하단 선택 소대는 페이지 이동과 관계없이 고정되고, 모바일 전용 접이식 상세 변형은 후속 범위다.
 
+#### 5.1.1 `관리` 진입 라우팅 보정 — 2026-08-24
+
+- 기존에는 `UIScreenCoordinatorLogic`이 `ForceBase("SQUAD")`만 수행하고, 별도 navigation event observer가 `OpenSquadFormation`을 호출했다. 두 subscriber의 실행 순서에 따라 편성 초기화가 이전 `DUNGEON_EXPEDITION` 모달 상태에서 차단될 수 있었다.
+- `OPEN_SQUAD_FORMATION` handler가 `ForceBase("SQUAD") → OpenSquadFormation(payload)`을 순서대로 한 번 수행하도록 소유권을 통합했다.
+- `ExpeditionCombatSessionOrchestratorLogic`의 중복 `OPEN_SQUAD_FORMATION` 분기를 제거해 `탐험하기 → 관리`가 항상 새 5×2 편성 UI와 하단 선택 소대로 이어지게 했다.
+
+#### 5.1.1 편성 화면 재배치와 액션 버튼 복구 — 2026-08-24
+
+- 기존 `SquadBackButton`과 `SquadConfirmButton`은 엔티티와 입력 바인딩이 있었지만 표시 순서가 각각 4·5로 배경 `Window`의 23보다 낮아 실화면에서 완전히 가려졌다.
+- 후보 영역을 5×2·10명 구조 안에서 압축하고, 우측 상세를 `제목 → avatar → 이름·CP → 상태 → 능력치` 순서로 다시 배치했다. 선택 소대 3칸과 상태 문구는 그 아래 독립 영역으로 분리했다.
+- 화면 하단에 UUID와 기존 입력 바인딩을 유지한 `뒤로` 330×88, `편성 완료` 460×88 버튼을 고정하고 표시 순서를 각각 24·25로 올렸다. 정확히 3명일 때만 `편성 완료`가 활성화되는 기존 서버 권위 규칙은 유지한다.
+- 보유 대원 0명 화면도 후보 영역과 같은 높이에 맞춰 빈 실루엣, 안내, `스카우트로 이동`이 선택 소대나 액션 버튼과 겹치지 않게 다시 배치했다.
+- `ui.expedition.065`, `ui.expedition.066`의 한국어/영문 문구를 각각 `편성 완료`/`Complete Formation`, `뒤로`/`Back`으로 정리했다.
+
 ### 5.2 던전 선택
 
 - 던전 카드를 누르는 즉시 다음 단계로 넘어가던 동작을 `선택 → 상세 확인 → 선택완료`로 변경했다.
@@ -76,6 +90,8 @@
 - `RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua`
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua`
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionFormationPresenterLogic.mlua`
+- `RootDesk/MyDesk/Expedition/Presentation/ExpeditionCombatSessionOrchestratorLogic.mlua`
+- `RootDesk/MyDesk/Shared/UIShell/UIScreenCoordinatorLogic.mlua`
 - `RootDesk/MyDesk/Expedition/UI/Policy/ExpeditionDispatchSelectionPolicyLogic.mlua`
 - `RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv`
 - `RootDesk/MyDesk/Data/Catalogs/LocalizedUIBindingData.csv`
@@ -102,7 +118,7 @@
 - Maker refresh 후 build error 0건, 변경 메서드 diagnostic 0건을 확인했다. 프로젝트 전체의 기존 warning 9건은 이번 변경 메서드와 겹치지 않는다.
 - `_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "{}")`로 소대 현황을 열어 실제 대원 avatar 3명, 이름, 상태, 편성 인원, CP, 고정 `관리` 버튼과 상·하단 문구의 대비를 스크린샷으로 확인했다.
 - 런타임 로그에서 `DE-DISPATCH SQUAD_OVERVIEW_READY previews=9`, `DE-DISPATCH ROSTER_AVATAR_READY count=3`을 확인했고 Error/Warning은 0건이었다.
-- 첫 소대 `관리`를 실제 입력해 `OPEN_SQUAD_FORMATION`으로 전환되는 것을 확인했으며, 마지막에는 Maker를 Edit mode로 종료했다.
+- 당시 첫 소대 `관리` 입력에서 `OPEN_SQUAD_FORMATION` 이벤트 전환까지만 확인했으며, 새 `SquadScreen` 소유권과 데이터 초기화의 순서는 분리 검증하지 못했다. 이후 실제 화면 불일치 제보를 기준으로 라우팅 경쟁 상태를 보정했다.
 
 ### 5.1.1 관리 편성 정적 검증
 
@@ -111,3 +127,13 @@
 - `audit_localization`에서 이번 변경의 미등록 키·누락 경로·고아 정적 문구를 모두 제거했다. 전체 감사에는 이번 범위 밖 기존 코드 하드코드 3건이 남아 있다.
 - `audit_release`의 편성 presenter, presentation support/UI 클래스 예산과 `LocalizedUIBindingData` 행 수 계약을 통과했다. 전체 감사 종료 코드는 기존 프로젝트 부채 때문에 1이다.
 - 이 세션에는 Maker runtime MCP가 연결되어 있지 않아 `Navigate("OPEN_SQUAD_FORMATION", payload)` 실화면·입력 재검증은 수행하지 못했다.
+- 라우팅 보정 후 정적 검색에서 `OpenSquadFormation`의 navigation 호출자는 `UIScreenCoordinatorLogic` 한 곳만 남았고, `git diff --check`를 통과했다.
+- 프로젝트 전체 `audit_release`는 실행했으나 기존 아키텍처·현지화·데이터 감사 부채 때문에 종료 코드 1이다. 라우팅 보정 자체는 화면 엔티티나 localization key를 늘리지 않았으며, 이후 편성 화면 재배치와 두 버튼 문구 변경은 아래 별도 검증에 기록했다.
+
+### 5.1.1 편성 화면 재배치 정적 검증
+
+- UIBuilder strict write를 199개 전체 엔티티 기준으로 통과했고 `ui_lint`는 대상 편성 화면에서 버튼·텍스트 겹침과 작은 입력 영역을 보고하지 않았다. 편성 `Window`의 PC 상단 예약영역 경고 2건은 전체 화면 배경에 대한 기존 경고다.
+- `audit_ui_qa`에서 `ExpeditionPresentationUI`의 작은 글자와 의심 alpha는 0건이며 대상 UI 실패도 0건이다. 전체 감사는 다른 화면의 기존 항목 때문에 종료 코드 1이다.
+- `뒤로`와 `편성 완료`의 기존 UUID 바인딩을 유지했고, 두 버튼 높이 88px·하단 anchor·`Window`보다 높은 표시 순서를 정적 assertion으로 확인했다.
+- `audit_localization`에서 변경한 두 키와 UI binding은 정상이며, 전체 감사에 남은 실패 3건은 이번 범위 밖 기존 `.mlua` 하드코드다.
+- 현재 세션에는 Maker runtime MCP가 연결되어 있지 않아 실제 `탐험하기 → 관리` 클릭 화면과 버튼 입력은 재검증하지 못했다.
