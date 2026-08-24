@@ -89,6 +89,23 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string SquadFormationLockLabel(table snapshot, string squadId)
+		-- Returns the target-squad exploration lock that blocks all formation input.
+		local activeRun = snapshot ~= nil and snapshot.activeRun or nil
+		if activeRun ~= nil and activeRun.run ~= nil and activeRun.run.squadId == squadId
+			and (activeRun.state == "ACTIVE_WAITING_INPUT" or activeRun.state == "FINISHED_UNCLAIMED") then
+			return _PresentationCopyCatalogLogic:Text("ui.expedition.063")
+		end
+		for key, job in pairs(snapshot ~= nil and snapshot.pendingJobs or {}) do
+			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.snapshot ~= nil
+				and job.snapshot.squadId == squadId and self:IsCharacterLockingJob(job) then
+				return _PresentationCopyCatalogLogic:Text("ui.expedition.063")
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method string GetSquadJobLockReason(table snapshot, table squad)
 		-- Returns squad job lock reason for the current caller.
 		if snapshot == nil or squad == nil then

@@ -1,7 +1,6 @@
 @Logic
 script ExpeditionPresentationUILogic extends Logic
 	-- Support entry contract: presentation support logic receives this facade as a typed view.
-
 	property Entity HomeScreen = "a37944b1-cf10-43b5-8efb-70d3ad7b4133"
 
 	property Entity SquadScreen = "aab43450-3505-4339-9e58-684a8cdaf596"
@@ -233,8 +232,17 @@ property any HitPresentationTimerIds = nil
 	property string MagicProjectileRUID = ""
 
 	property boolean InitialMenuOpened = false
-
 	property string FormationSquadId = ""
+	property table FormationSelectedIds = nil
+	property integer FormationPage = 1
+	property integer FormationPageSize = 10
+	property string FormationFocusCharacterId = ""
+	property string FormationStatusMessage = ""
+	property boolean FormationStatusIsError = false
+	property boolean FormationInitialized = false
+	property boolean FormationAppearanceReady = false
+	property boolean FormationReloadOnDismiss = false
+	property integer FormationRenderGeneration = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -314,6 +322,7 @@ property any HitPresentationTimerIds = nil
 		-- Opens the requested squad loadout and refreshes cross-squad exploration occupancy.
 		local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
 		self.FormationSquadId = payload.squadId or ""
+		_ExpeditionFormationPresenterLogic:ResetFormationState(self, true)
 		self:SetScreen("SQUAD")
 		self:SetUiState("LOADING", "")
 		local bridge = self:GetBridge()
@@ -325,8 +334,9 @@ property any HitPresentationTimerIds = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnSquadBack()
+		-- Returns to squad status and invalidates pending formation appearance callbacks.
 		self:PlayClick()
-		self.FormationSquadId = ""
+		_ExpeditionFormationPresenterLogic:ResetFormationState(self, false)
 		self.AvatarStage.Enable = false
 		self.SquadScreen.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
@@ -371,6 +381,17 @@ property any HitPresentationTimerIds = nil
 	method void OnErrorDismiss()
 		-- Handles the error dismiss lifecycle or interaction event.
 		self:PlayClick()
+		if self.FormationReloadOnDismiss and self.FormationSquadId ~= "" then
+			self.FormationReloadOnDismiss = false
+			self.FormationInitialized = false
+			self:SetUiState("LOADING", "")
+			local bridge = self:GetBridge()
+			if bridge ~= nil then
+				bridge:RequestLoadCached("formation-conflict-reload-" .. _UtilLogic:NewGuid(), false)
+			end
+			log("DE-DUNGEON FORMATION_CONFLICT_RELOAD squad=" .. tostring(self.FormationSquadId))
+			return
+		end
 		self:SetUiState("CONTENT", "")
 	end
 

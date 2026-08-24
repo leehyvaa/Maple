@@ -88,6 +88,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property any MemberAvatarEntities = nil
 
+	property table SquadPreviewAvatarEntities = nil
+
 	property any MemberRecycler = nil
 
 	property any MemberEntries = nil
@@ -498,6 +500,69 @@ script ExpeditionDispatchUILogic extends Logic
 		self:RebuildRosterCharacters()
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatars(
 			self.RosterCharacters, self.MemberAvatarEntities)
+		self:ApplySquadPreviewAvatars()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySquadPreviewAvatars()
+		-- Applies the three authored member previews in each squad row after appearance preloading.
+		local avatars = self.SquadPreviewAvatarEntities or {}
+		for squadIndex = 1, 3 do
+			local squad = self:GetSquad(squadIndex)
+			local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
+			for memberIndex = 1, 3 do
+				local avatarIndex = (squadIndex - 1) * 3 + memberIndex
+				local characterId = memberIds[memberIndex]
+				local character = characterId ~= nil and self:FindRosterCharacter(characterId) or nil
+				_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
+					avatars[avatarIndex], character, self.RosterAvatarsReady)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateSquadRowStatus(integer index, string status)
+		-- Updates only the live status label without rebuilding the whole squad overview.
+		local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
+			.. tostring(index) .. "Button/InfoPanel/StatusText"
+		local statusEntity = _EntityService:GetEntityByPath(path)
+		if isvalid(statusEntity) then
+			statusEntity.TextGUIRendererComponent.Text = status
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSquadRow(integer index, table squad, string status)
+		-- Renders one structured squad row with member names, assignment summary, and combat power.
+		local basePath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
+			.. tostring(index) .. "Button"
+		local titleEntity = _EntityService:GetEntityByPath(basePath .. "/SquadTitle")
+		local summaryEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/SummaryText")
+		local powerEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/PowerText")
+		if isvalid(titleEntity) then
+			titleEntity.TextGUIRendererComponent.Text = tostring(index) .. "소대"
+		end
+		self:UpdateSquadRowStatus(index, status)
+		if isvalid(summaryEntity) then
+			summaryEntity.TextGUIRendererComponent.Text = self:MemberSummary(squad)
+		end
+		local power = 0
+		local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
+		for memberIndex = 1, 3 do
+			local characterId = memberIds[memberIndex]
+			local character = characterId ~= nil and self:FindRosterCharacter(characterId) or nil
+			local namePath = basePath .. "/MemberGroup/Member" .. tostring(memberIndex) .. "/NameText"
+			local nameEntity = _EntityService:GetEntityByPath(namePath)
+			if isvalid(nameEntity) then
+				nameEntity.TextGUIRendererComponent.Text = character ~= nil and self:CharacterName(character) or "—"
+			end
+			if character ~= nil then
+				power += character.power or 0
+			end
+		end
+		if isvalid(powerEntity) then
+			powerEntity.TextGUIRendererComponent.Text = "CP " .. tostring(math.floor(power))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -510,6 +575,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self.AvatarWarmSerial += 1
 		local requestSerial = self.AvatarWarmSerial
 		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(self.MemberAvatarEntities)
+		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(self.SquadPreviewAvatarEntities)
 		_AvatarAppearanceUILogic:PreloadCharacters(self.Snapshot.characters, function(loaded)
 			if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then
 				return
@@ -529,6 +595,7 @@ script ExpeditionDispatchUILogic extends Logic
 				self.RosterAvatarsReady = true
 				_ExpeditionDispatchRosterPresenterLogic:RevealRosterAvatars(
 					self.RosterCharacters, self.MemberAvatarEntities)
+				self:ApplySquadPreviewAvatars()
 				log("DE-DISPATCH ROSTER_AVATAR_READY count="
 					.. tostring(self.RosterCharacters ~= nil and #self.RosterCharacters or 0))
 			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS"))

@@ -8,9 +8,22 @@
 
 ### 5.1 소대 현황
 
-- 세 소대의 주 행동 카드와 `캐릭터 편성` 보조 행동을 시각적으로 분리했다.
-- 소대 카드는 상태와 대원 요약을 왼쪽 정렬로 읽게 하고, 편성 버튼은 독립된 88px 이상 터치 영역을 유지한다.
-- 수동·자동 탐험이나 작업 잠금이 없는 대기 소대에서만 편성 버튼을 활성화한다.
+- 세 소대를 `소대 번호/대원 3명 → 상태·편성·CP → 관리`의 동일한 가로 행으로 다시 배치했다.
+- 각 대원은 별도 `AvatarGUIRendererComponent`와 `CostumeManagerComponent`를 가진 실제 UI 엔티티로 표시하며, 이름도 독립 텍스트로 렌더링한다. 화면용 합성 이미지는 사용하지 않았다.
+- 중앙 정보 패널은 상태, 편성 인원, 소대 합산 CP를 분리해 긴 단일 버튼 문구와 저대비 문제를 제거했다.
+- 행 전체는 기존 소대 선택/이어하기 입력을 유지하고, 우측 `관리`는 기존 편성 진입 동작을 유지한다.
+- 수동·자동 탐험이나 작업 잠금 중에도 `관리`의 배치 위치는 유지하되 `ButtonComponent.Enable`만 끈다.
+- 소대 avatar는 기존 roster appearance 프리로드가 완료된 뒤 9개 프리뷰에 적용하고, 준비 전에는 숨겨 기본 avatar가 번쩍이는 현상을 막는다.
+
+#### 5.1.1 `관리` 소대 편성 — 2026-08-24
+
+- `OPEN_SQUAD_FORMATION`의 대상 소대 ID로 저장된 편성을 불러와 하단 `선택 소대`의 1·2·3번 슬롯에 사전 선택한다.
+- 중앙은 흰 카드 3개 대신 전신 avatar가 두 줄의 무대 위에 서는 5×2·10명 단위 페이지로 바꿨다. 이전/다음 페이지와 우측 avatar·능력치 상세를 유지하고, 이름·레벨·CP·선택/잠금 상태는 이름판 아래 독립 텍스트로 표시한다.
+- 후보를 누르면 첫 빈 슬롯에 배치하고, 후보 또는 하단 선택 슬롯을 다시 누르면 해제한다. 3명 상태의 네 번째 선택은 자동 교체하지 않고 해제 안내를 표시한다.
+- 중상, 수동·자동 탐험, 시설 작업, 레벨업 대기 잠금은 기존 dispatch 선택 정책과 같은 문구를 사용한다. 대상 소대 자체가 탐험 중이면 전체 편성 입력과 저장을 잠근다.
+- 0명은 세 빈 자리와 `보유 대원이 없습니다`, `스카우트로 이동`을 표시한다. 1~2명은 부족 인원과 스카우트 경로를 표시하고 저장을 비활성화한다.
+- 정확히 3명일 때만 기존 서버 권위 `RequestSetSquad`를 호출한다. 제출 중에는 모든 입력을 잠그며 성공 시 소대 현황으로 돌아가 최신 snapshot을 표시한다. 버전 충돌은 오류 확인 후 최신 snapshot을 다시 불러온다.
+- `ExpeditionPresentationUI.ui`의 실제 panel/text/button/avatar 엔티티와 기존 forest sprite를 조합했으며 합성 UI 이미지는 사용하지 않았다. 하단 선택 소대는 페이지 이동과 관계없이 고정되고, 모바일 전용 접이식 상세 변형은 후속 범위다.
 
 ### 5.2 던전 선택
 
@@ -59,6 +72,13 @@
 - `ui/ManualExplorationUI.ui`
 - `RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchUILogic.mlua`
 - `RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchLifecycleSupportLogic.mlua`
+- `ui/ExpeditionPresentationUI.ui`
+- `RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua`
+- `RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua`
+- `RootDesk/MyDesk/Expedition/Presentation/ExpeditionFormationPresenterLogic.mlua`
+- `RootDesk/MyDesk/Expedition/UI/Policy/ExpeditionDispatchSelectionPolicyLogic.mlua`
+- `RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv`
+- `RootDesk/MyDesk/Data/Catalogs/LocalizedUIBindingData.csv`
 - `RootDesk/MyDesk/Exploration/Auto/UI/AutoExplorationUILogic.mlua`
 - `Docs/UIUX_Exploration_Redesign/Exploration_UIUX_Redesign_Plan.md`
 - `Docs/UIUX_Exploration_Redesign/Implementation_5.1-5.6.md`
@@ -74,3 +94,20 @@
 - Maker workspace refresh 및 build: 오류 0건. 기존 메서드의 경고 9건이 남았고 이번 변경 메서드와 겹치지 않는다.
 - Maker play: `_UIScreenStateLogic:Navigate`로 `OPEN_DUNGEON_EXPEDITION`, `OPEN_AUTO`, `OPEN_MANUAL`을 차례로 열어 실제 화면을 확인했다.
 - Runtime log: Error/Warning 없이 Info만 기록됐다. `DE-DISPATCH UI_READY ... steps=4`, `DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE`, `DE-MANUAL MAP_POOL_READY`, `DE-HUD OWNER=MANUAL_MAP`, `DE-MANUAL NODE_INPUT_READY`를 확인했다.
+
+### 5.1 소대 행 재배치 재검증
+
+- UIBuilder strict write와 `ui_lint`를 125개 엔티티 기준으로 통과했다.
+- `audit_ui_qa`에서 `ExpeditionDispatchUI`의 실패, 경고, 작은 글자, 의심 alpha가 모두 0건이다.
+- Maker refresh 후 build error 0건, 변경 메서드 diagnostic 0건을 확인했다. 프로젝트 전체의 기존 warning 9건은 이번 변경 메서드와 겹치지 않는다.
+- `_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "{}")`로 소대 현황을 열어 실제 대원 avatar 3명, 이름, 상태, 편성 인원, CP, 고정 `관리` 버튼과 상·하단 문구의 대비를 스크린샷으로 확인했다.
+- 런타임 로그에서 `DE-DISPATCH SQUAD_OVERVIEW_READY previews=9`, `DE-DISPATCH ROSTER_AVATAR_READY count=3`을 확인했고 Error/Warning은 0건이었다.
+- 첫 소대 `관리`를 실제 입력해 `OPEN_SQUAD_FORMATION`으로 전환되는 것을 확인했으며, 마지막에는 Maker를 Edit mode로 종료했다.
+
+### 5.1.1 관리 편성 정적 검증
+
+- UIBuilder strict write를 199개 전체 엔티티, 편성 화면 하위 123개 엔티티 기준으로 통과했다.
+- `ui_lint` 오류는 0건이다. 편성 화면에서 남은 경고 2건은 입력 요소가 아닌 전체 Window 배경의 PC 상단 예약영역 교차이며, 텍스트·카드·버튼 겹침과 24px 미만 텍스트는 0건이다.
+- `audit_localization`에서 이번 변경의 미등록 키·누락 경로·고아 정적 문구를 모두 제거했다. 전체 감사에는 이번 범위 밖 기존 코드 하드코드 3건이 남아 있다.
+- `audit_release`의 편성 presenter, presentation support/UI 클래스 예산과 `LocalizedUIBindingData` 행 수 계약을 통과했다. 전체 감사 종료 코드는 기존 프로젝트 부채 때문에 1이다.
+- 이 세션에는 Maker runtime MCP가 연결되어 있지 않아 `Navigate("OPEN_SQUAD_FORMATION", payload)` 실화면·입력 재검증은 수행하지 못했다.
