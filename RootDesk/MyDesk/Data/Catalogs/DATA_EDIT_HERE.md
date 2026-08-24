@@ -22,6 +22,10 @@
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
 | 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량 | `UIPresentationRuleData.csv` |
+| 최상위 화면 전환 preset과 활성 여부 | `UITransitionRouteData.csv` |
+| 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
+| 메뉴 배지 parent/source/display 상한 | `NotificationBadgeData.csv` |
+| 온보딩 단계·화면·강조 대상·완료 조건 | `TutorialStepData.csv` |
 | 부상 결과·저항·승급 XP·은퇴 점수와 보상 | `InjuryOutcomeData.csv`, `CharacterLifecycleRuleData.csv`, `PromotionProgressionData.csv`, `RetirementGrowthRuleData.csv`, `RetirementRewardRuleData.csv` |
 | 여러 도메인이 공유하는 UTC 일·주 단위 | `CalendarRuleData.csv` |
 | 던전 목록·노드·연결·그래프 | `DungeonCatalogData.csv`, `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
@@ -118,7 +122,7 @@
 4. `enabled`는 소문자 `true` 또는 `false`만 사용합니다.
 5. `*Json` 열은 JSON 한 덩어리입니다. CSV 안의 큰따옴표는 `""`처럼 두 번 적습니다.
 6. `min`/`max`, 확률 합, FK는 Catalog가 시작 시 검증합니다. 검증을 피하려고 manifest 최소 행 수를 낮추지 않습니다.
-7. RUID는 규칙 표가 아니라 `*VisualData.csv` 또는 `PresentationAssetData.csv`에 둡니다.
+7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
 8. 기존 호환 ID는 삭제하지 않고 `*AliasData.csv`에서 canonical ID로 연결합니다.
 9. `.mlua`에는 한국어 문구를 직접 쓰지 않습니다. 클라이언트 화면 문구는 LocaleDataSet, 서버 DTO·우편 문구는 `SystemTextData.csv`에서 안정 key로 가져옵니다.
 10. `Locale*Data.csv`의 자동 생성된 `en` 값은 현재 한국어 fallback으로 시작합니다. 영어 서비스를 열 때 같은 행의 `en`만 번역하고 key나 Source는 바꾸지 않습니다.

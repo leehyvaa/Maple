@@ -1,0 +1,210 @@
+@Logic
+script UITransitionLogic extends Logic
+
+	property Entity TransitionRoot = "fba4db08-ac19-4e93-8020-de5962d982f8"
+
+	property CanvasGroupComponent TransitionCanvas = "fba4db08-ac19-4e93-8020-de5962d982f8"
+
+	property TextGUIRendererComponent TransitionStatusText = "27c39460-79c5-4d85-894e-fa16383fb543"
+
+	property table Routes = nil
+
+	property string State = "IDLE"
+
+	property string PendingAction = ""
+
+	property string PendingPayloadJson = ""
+
+	property string PendingPreset = ""
+
+	property integer Generation = 0
+
+	property integer TimerId = 0
+
+	property number StateElapsed = 0
+
+	property number TotalElapsed = 0
+
+	property number LastTickSeconds = 0
+
+	property boolean RouteDispatched = false
+
+	property boolean Ready = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Ready = self:LoadRoutes()
+		if isvalid(self.TransitionRoot) and self.TransitionCanvas ~= nil then
+			self.TransitionCanvas.GroupAlpha = 0
+			self.TransitionRoot.Enable = false
+		else
+			self.Ready = false
+		end
+		if self.Ready then
+			log("DE-UI TRANSITION_READY routes=" .. tostring(self:RouteCount()))
+		else
+			log_error("DE-UI TRANSITION_INVALID")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean LoadRoutes()
+		self.Routes = _UIPresentationFeatureCatalogLogic:BuildTransitionRoutes()
+		return self.Routes ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RouteCount()
+		local count = 0
+		for _, _ in pairs(self.Routes or {}) do count += 1 end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanHandle(string action)
+		local route = self.Routes ~= nil and self.Routes[action] or nil
+		if route == nil then
+			log_error("DE-UI TRANSITION_ROUTE_MISSING action=" .. tostring(action))
+			return false
+		end
+		return self.Ready and route.enabled == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Request(string action, string payloadJson)
+		local route = self.Routes ~= nil and self.Routes[action] or nil
+		if not self.Ready or route == nil or route.enabled ~= true then
+			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			_UIPresentationMotionLogic:PresentCurrentScreen()
+			return
+		end
+		self.Generation += 1
+		self.PendingAction = action
+		self.PendingPayloadJson = payloadJson or ""
+		self.PendingPreset = route.presetKey
+		self.State = "FADING_OUT"
+		self.StateElapsed = 0
+		self.TotalElapsed = 0
+		self.RouteDispatched = false
+		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
+		self.TransitionRoot.Enable = true
+		self.TransitionCanvas.Interactable = true
+		self.TransitionCanvas.BlocksRaycasts = true
+		if self.TransitionStatusText ~= nil then
+			local loadingText = _PresentationCopyCatalogLogic:Text("ui.manual.031")
+			if loadingText ~= nil and loadingText ~= "" then self.TransitionStatusText.Text = loadingText end
+		end
+		if self.TimerId <= 0 then
+			self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end, 1 / 60)
+		end
+		log("DE-UI TRANSITION_BEGIN action=" .. action .. " preset=" .. route.presetKey
+			.. " generation=" .. tostring(self.Generation))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Rule(string key, number fallback)
+		local value = _UIPresentationRuleCatalogLogic:GetNumber(key)
+		return value > 0 and value or fallback
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Tick()
+		if self.State == "IDLE" then return end
+		local now = _UtilLogic.ElapsedSeconds
+		local delta = math.max(0, now - self.LastTickSeconds)
+		self.LastTickSeconds = now
+		self.StateElapsed += delta
+		self.TotalElapsed += delta
+		local timeout = self:Rule("UI_TRANSITION_TIMEOUT_SECONDS", 5)
+		if self.TotalElapsed >= timeout then
+			self:Recover("TIMEOUT")
+			return
+		end
+		if self.State == "FADING_OUT" then
+			local duration = self.PendingPreset == "QUICK"
+				and self:Rule("UI_TRANSITION_QUICK_FADE_SECONDS", 0.08)
+				or self:Rule("UI_TRANSITION_FADE_OUT_SECONDS", 0.16)
+			self.TransitionCanvas.GroupAlpha = math.min(1, self.StateElapsed / duration)
+			if self.StateElapsed >= duration then
+				self.TransitionCanvas.GroupAlpha = 1
+				self.State = "LOADING"
+				self.StateElapsed = 0
+				self:DispatchPendingRoute()
+			end
+		elseif self.State == "LOADING" then
+			local hold = self.PendingPreset == "QUICK" and 0.02
+				or self:Rule("UI_TRANSITION_MIN_HOLD_SECONDS", 0.08)
+			if self.StateElapsed >= hold then
+				_UIPresentationMotionLogic:PresentCurrentScreen()
+				self.State = "FADING_IN"
+				self.StateElapsed = 0
+			end
+		elseif self.State == "FADING_IN" then
+			local duration = self.PendingPreset == "QUICK"
+				and self:Rule("UI_TRANSITION_QUICK_FADE_SECONDS", 0.08)
+				or self:Rule("UI_TRANSITION_FADE_IN_SECONDS", 0.18)
+			self.TransitionCanvas.GroupAlpha = math.max(0, 1 - self.StateElapsed / duration)
+			if self.StateElapsed >= duration then self:Finish() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DispatchPendingRoute()
+		if self.RouteDispatched then return end
+		self.RouteDispatched = true
+		local ok, errorText = pcall(function()
+			_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
+		end)
+		if not ok then
+			log_error("DE-UI TRANSITION_ROUTE_FAILED action=" .. tostring(self.PendingAction)
+				.. " error=" .. tostring(errorText))
+			self:Recover("ROUTE_ERROR")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish()
+		local action = self.PendingAction
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
+		self.State = "IDLE"
+		self.TransitionCanvas.GroupAlpha = 0
+		self.TransitionCanvas.Interactable = false
+		self.TransitionCanvas.BlocksRaycasts = false
+		self.TransitionRoot.Enable = false
+		log("DE-UI TRANSITION_DONE action=" .. tostring(action)
+			.. " layer=" .. tostring(_UIScreenStateLogic.CurrentLayer)
+			.. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Recover(string reason)
+		if not self.RouteDispatched and self.PendingAction ~= "" then
+			local ok = pcall(function()
+				_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
+			end)
+			if not ok then log_error("DE-UI TRANSITION_RECOVERY_ROUTE_FAILED") end
+		end
+		log_warning("DE-UI TRANSITION_RECOVER reason=" .. reason)
+		self:Finish()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnNavigationPresentationEvent(UIPresentationEvent event)
+		if event.Topic ~= "NAVIGATION" then return end
+		if self:CanHandle(event.Action) then
+			self:Request(event.Action, event.PayloadJson)
+		else
+			_UIScreenCoordinatorLogic:RouteImmediate(event.Action, event.PayloadJson)
+			_UIPresentationMotionLogic:PresentCurrentScreen()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
+	end
+
+end

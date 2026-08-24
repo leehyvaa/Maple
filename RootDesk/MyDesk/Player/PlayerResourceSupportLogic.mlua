@@ -128,6 +128,11 @@ script PlayerResourceSupportLogic extends Logic
 			data.progressionPity = { schemaVersion = 1, midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
 			changed = true
 		end
+		if data.tutorialState == nil then
+			data.tutorialState = { schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "WELCOME_MANUAL",
+				completed = false, skipped = false }
+			changed = true
+		end
 		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
 		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
 		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
@@ -469,7 +474,14 @@ script PlayerResourceSupportLogic extends Logic
 			or not self:SupportValidateVersionedTable(data.energyRefunds)
 			or not self:SupportValidateVersionedTable(data.rewardClaims)
 			or not self:SupportValidateVersionedTable(data.pendingRewards)
-			or not self:SupportValidateVersionedTable(data.progressionPity) then
+			or not self:SupportValidateVersionedTable(data.progressionPity)
+			or not self:SupportValidateVersionedTable(data.tutorialState) then
+			return false
+		end
+		if type(data.tutorialState.flowId) ~= "string" or data.tutorialState.flowId == ""
+			or type(data.tutorialState.stepId) ~= "string" or data.tutorialState.stepId == ""
+			or type(data.tutorialState.completed) ~= "boolean"
+			or type(data.tutorialState.skipped) ~= "boolean" then
 			return false
 		end
 		

@@ -1,12 +1,14 @@
 # 에셋 편집 시작점
 
-자주 교체하는 실제 플레이 에셋은 `PresentationAssetData.csv`에서 수정합니다.
+자주 교체하는 실제 플레이 에셋의 logical key와 기본 RUID는 `PresentationAssetData.csv`에서 수정합니다. PC/모바일별 실제 해석 RUID는 `PresentationAssetVariantData.csv`에서 수정하며, 새 logical key를 추가할 때는 두 파일에 같은 key를 함께 추가합니다.
 
 ## 가장 자주 하는 작업
 
 | 작업 | 수정 파일 |
 |---|---|
 | 현재 전투 스킬 효과·투사체·몬스터 애니메이션·클릭음 교체 | `PresentationAssetData.csv` |
+| PC와 다른 모바일 전용 이미지·효과 교체 | `PresentationAssetVariantData.csv`의 해당 `logicalAssetKey.mobileRuid`만 교체 |
+| 화면 상태별 BGM 후보 교체·추가 | `BGMTrackData.csv` (`stateKey`, `trackRuid`, `weight`, `volumeScale`) |
 | 전투 피해 숫자의 위치·상승·분산·자릿수 간격·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*`·`DAMAGE_DIGIT_GAP` 행 |
 | Soul Hero 원본 일반·치명타 숫자 이미지 교체 | `PresentationAssetData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9` |
 | 원본 월드 대미지 스킨 부모 RUID 확인 | `PresentationAssetData.csv`의 `COMBAT.DEFAULT_DAMAGE_SKIN` (`WORLD_COMBAT_REFERENCE`; Screen UI는 위 숫자 Sprite를 직접 조립) |

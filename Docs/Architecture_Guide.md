@@ -55,6 +55,20 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 확장보다 `sessionKey` 또는 `view` 번들 계약을 우선한다. 단, 역할 허용표 안에서 실제 소유자를 직접
 호출할 수 있는 한 줄 pass-through는 이 패턴의 대상이 아니므로 만들지 않는다.
 
+### 공용 UI 프레젠테이션 계층
+
+최상위 화면 진입의 정본은 계속 `UIScreenStateLogic:Navigate()`이며, 실제 화면 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. `UITransitionLogic`은 `UITransitionRouteData`에 등록된 모든 Navigate 액션을 페이드 아웃·입력 차단·라우팅·페이드 인 순서로 감싸고, timeout 또는 라우팅 예외가 발생하면 입력 차단을 반드시 해제한다. 개별 화면의 `Open()`은 이 계층을 우회하므로 외부 화면 진입에 사용하지 않는다.
+
+공용 프레젠테이션 기능은 다음 경계를 따른다.
+
+- `UIPresentationMotionLogic`: 화면·팝업·버튼의 scale/alpha 모션 프리셋과 generation 취소를 소유한다.
+- `BGMStateLogic` + `BGMTrackData`: 화면 액션을 의미 상태로 변환하고 상태별 복수 MSW 음원, 가중치, 최근 곡 중복 방지와 페이드를 관리한다. 사용자 master volume은 `ClientDisplaySettingsLogic`에서 전달받는다.
+- `PresentationAssetVariantCatalogLogic` + `PresentationAssetVariantData`: 하나의 logical asset key에 PC/mobile RUID 슬롯을 분리한다. 초기 54개 키는 두 슬롯이 동일하고, 이후 모바일 문제가 있는 키만 데이터에서 교체한다.
+- `NotificationBadgeLogic` + `NotificationBadgeData`: 서버 권위 mail/market/season/objective/auto/facility 상태를 leaf source로 집계한 뒤 본부 상위 메뉴 배지에 투영한다. 같은 source 갱신은 overwrite하므로 중복 누적하지 않는다.
+- `TutorialFlowLogic` + `TutorialStepData`: 화면·대상 key·완료 조건을 데이터로 읽고, UIBuilder가 주입한 의미 target을 네 조각 dimmer와 highlight로 강조한다. 완료·건너뛰기·현재 step은 Resources aggregate의 `tutorialState`로 저장한다.
+
+`NotificationBadgeGroup.ui`, `TransitionGroup.ui`, `TutorialGroup.ui`는 각각 authored order 28, 40, 45의 독립 공용 오버레이다. 배지는 본부 버튼 자식으로 박지 않고 UIBuilder가 주입한 target의 world corner를 따라가므로 본부 UI 파일과의 병합 충돌을 줄인다. 세 그룹은 기존 content(최대 27), popup(50), toast(60) 계층 사이에서 동작한다. Wood Reference UI는 이 계층 도입 대상에서 제외하고 유지한다.
+
 ## 3. 적용된 디자인 패턴
 
 - **Application Service**: 한 사용자 행동의 순서와 실패 계약을 한곳에 둡니다.

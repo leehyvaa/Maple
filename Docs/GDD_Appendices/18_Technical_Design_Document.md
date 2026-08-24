@@ -1139,6 +1139,14 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 색만으로 상태를 전달하지 않는다.
 - 자동 보장할 수 없는 screen reader/focus order는 수동 검증 항목으로 둔다.
 
+### 17.6 공용 화면 전환·배지·온보딩
+
+- 모든 등록 Navigate 액션은 `UITransitionRouteData`의 정책을 거쳐 `FADING_OUT → LOADING → FADING_IN`으로 전환된다. 전환 계층은 입력을 차단하고 timeout/예외 시 안전하게 해제한다.
+- 본부의 관리·탐험·시장·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 서버 권위 상태를 집계해 0건 숨김, 상한 표기, source overwrite 규칙으로 표시한다.
+- 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
+- BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
+- 첫 온보딩은 본부의 탐험 버튼, 던전 선택, 확인 버튼을 UIBuilder 주입 target으로 강조한다. 진행 상태는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 완료·건너뛰기·현재 단계가 복원된다.
+
 ## 18. Replay
 
 ### 18.1 저장 수준

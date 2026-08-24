@@ -12,6 +12,8 @@ script ClientDisplaySettingsLogic extends Logic
 		-- Confirms client display settings are available for UI label formatting.
 		local localeId = _PresentationCopyCatalogLogic:CurrentLocaleId()
 		self.StatLabelMode = localeId == "en" and "EN" or "KO"
+		_BGMStateLogic:OnMasterVolumeChanged(self.MasterVolume)
+		_PresentationAssetVariantCatalogLogic:PreloadGroup("GLOBAL_UI")
 		log("DE-UI DISPLAY_SETTINGS_READY locale=" .. localeId)
 	end
 
@@ -51,6 +53,7 @@ script ClientDisplaySettingsLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetMasterVolume(number value)
 		self.MasterVolume = math.max(0, math.min(1, value))
+		_BGMStateLogic:OnMasterVolumeChanged(self.MasterVolume)
 		log("DE-SETTINGS masterVolume=" .. tostring(self.MasterVolume))
 	end
 

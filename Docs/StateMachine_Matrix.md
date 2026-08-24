@@ -1,5 +1,26 @@
 # State Machine Matrix
 
+## Global UI Transition
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `IDLE` | Registered `Navigate(action, payload)` | Route policy enabled and overlay bindings valid | Enable transition root, block input, start fade timer | `FADING_OUT` |
+| `FADING_OUT` | Fade reaches full alpha | Generation still current | Call `UIScreenCoordinatorLogic:RouteImmediate` exactly once | `LOADING` |
+| `LOADING` | Minimum hold expires | Route dispatch completed | Present current screen with `SCREEN_ENTER` motion | `FADING_IN` |
+| `FADING_IN` | Alpha reaches zero | Generation still current | Disable overlay and release raycasts/interactable | `IDLE` |
+| Any active state | Timeout or route exception | Always | Attempt one safe route dispatch if not dispatched, then release overlay/input | `IDLE` |
+
+## Main Tutorial Flow
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `READY` | Snapshot contains incomplete `FLOW_MAIN` | Current required screen and bound target exist | Enable four-part dimmer, highlight target, show message | Active step |
+| `STEP_OPEN_EXPLORATION` | Manual button navigates to expedition screen | Expected action matches | Persist next step | `STEP_SELECT_DUNGEON` |
+| `STEP_SELECT_DUNGEON` | Bound dungeon button click | Target handler is current generation | Persist next step | `STEP_CONFIRM_DISPATCH` |
+| `STEP_CONFIRM_DISPATCH` | Bound confirm button click | Target handler is current generation | Persist completed state and hide overlay | `COMPLETED` |
+| Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
+| Any active step | Target or screen not ready | Required target cannot be resolved yet | Hide overlay without mutating progress; retry on navigation | Same step |
+
 ## Manual Immediate Reward Summary
 
 | Current state | Trigger | Guard | Side effect | Next state |

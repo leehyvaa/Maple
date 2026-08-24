@@ -203,7 +203,14 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Route(string action, string payloadJson)
-		-- Dispatches presentation navigation action, resetting conflicting sessions when unpreserved.
+		-- Compatibility entry point. Navigation events are normally owned by UITransitionLogic.
+		self:RouteImmediate(action, payloadJson)
+		_UIPresentationMotionLogic:PresentCurrentScreen()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RouteImmediate(string action, string payloadJson)
+		-- Owns the synchronous route mutation. UITransitionLogic calls this only while input is blocked.
 		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
 		if routeFn == nil then
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
@@ -218,15 +225,9 @@ script UIScreenCoordinatorLogic extends Logic
 			self:ResetConflictingUiSession(action)
 		end
 		routeFn(payloadJson)
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnNavigationPresentationEvent(UIPresentationEvent event)
-		if event.Topic ~= "NAVIGATION" then
-			return
-		end
-		self:Route(event.Action, event.PayloadJson)
+		_BGMStateLogic:ApplyNavigation(action, _UIScreenStateLogic.CurrentScreen)
+		_NotificationBadgeLogic:ObserveNavigation(action)
+		_TutorialFlowLogic:ObserveNavigation(action, _UIScreenStateLogic.CurrentScreen)
 	end
 
 end

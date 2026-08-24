@@ -1,0 +1,315 @@
+@Logic
+script TutorialFlowLogic extends Logic
+
+	property Entity TutorialRoot = "4ff0508d-bdbb-460d-83d6-78d368f06fa7"
+	property Entity OverlayCoordinateRoot = "4ff0508d-bdbb-460d-83d6-78d368f06fa7"
+	property Entity DimmerTop = "e8e01f6a-ee19-41b7-8277-686dc5008cc3"
+	property Entity DimmerBottom = "843e4cf0-4741-473d-b67e-39e505573760"
+	property Entity DimmerLeft = "f1b84be0-deb2-480f-90fb-f78958ce460a"
+	property Entity DimmerRight = "69c0cba3-58e8-4611-8e2c-2a507a16396e"
+	property Entity HighlightTop = "5b36ebe6-4616-42c1-86c6-85cb328531f5"
+	property Entity HighlightBottom = "452feb87-7258-4254-80ea-bd022b0a26e2"
+	property Entity HighlightLeft = "e3166056-0d8c-48ed-a30b-779577a15141"
+	property Entity HighlightRight = "de7a47cf-87c4-49cc-961f-1a3430ed7cdd"
+	property Entity MessagePanel = "50e4f914-45dd-412d-9068-174b3a0a45af"
+	property TextGUIRendererComponent TitleText = "25d650e0-3be6-4f57-b588-c9b6181620b6"
+	property TextGUIRendererComponent BodyText = "1f4cc409-50cc-4933-b6a0-96addd9e6364"
+	property ButtonComponent SkipButton = "346056ff-d4ec-4c29-81e9-16f9b1b38bd5"
+
+	property Entity TargetHeadquartersManual = "d203b603-5f38-43c3-aba6-43012a5e4022"
+	property Entity TargetDispatchDungeon1 = "f5d5a95c-41a9-4ea5-8c28-a31ab2840c31"
+	property Entity TargetDispatchConfirm = "45121869-0c20-4531-9236-c329c0efc60f"
+
+	property table StepsByFlow = nil
+	property table StepIndexById = nil
+	property table Targets = nil
+	property table TargetHandlers = nil
+	property string ActiveFlowId = ""
+	property string ActiveStepId = ""
+	property boolean Completed = false
+	property boolean Skipped = false
+	property integer AdvanceTimerId = 0
+	property integer PersistGeneration = 0
+	property boolean Ready = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.StepsByFlow = {}
+		self.StepIndexById = {}
+		self.TargetHandlers = {}
+		self.Targets = {
+			["HQ.MANUAL_BUTTON"] = self.TargetHeadquartersManual,
+			["DISPATCH.DUNGEON_1"] = self.TargetDispatchDungeon1,
+			["DISPATCH.CONFIRM"] = self.TargetDispatchConfirm
+		}
+		self.Ready = self:LoadSteps()
+		if isvalid(self.TutorialRoot) then self.TutorialRoot.Enable = false else self.Ready = false end
+		self:BindTargetHandlers()
+		if self.SkipButton ~= nil and isvalid(self.SkipButton.Entity) then
+			self.TargetHandlers.__skip = self.SkipButton.Entity:ConnectEvent(ButtonClickEvent,
+				function() self:Skip() end)
+		end
+		if self.Ready then log("DE-TUTORIAL READY flows=" .. tostring(self:FlowCount()))
+		else log_error("DE-TUTORIAL CATALOG_INVALID") end
+	end
+
+	method boolean LoadSteps()
+		local catalog = _UIPresentationFeatureCatalogLogic:BuildTutorialCatalog()
+		if catalog == nil then return false end
+		self.StepsByFlow = catalog.stepsByFlow
+		self.StepIndexById = catalog.stepIndexById
+		return true
+	end
+
+	method integer FlowCount()
+		local count = 0
+		for _, _ in pairs(self.StepsByFlow or {}) do count += 1 end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindTargetHandlers()
+		for targetKey, entity in pairs(self.Targets or {}) do
+			if isvalid(entity) then
+				local capturedKey = targetKey
+				self.TargetHandlers[targetKey] = entity:ConnectEvent(ButtonClickEvent,
+					function() self:OnTargetClicked(capturedKey) end)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CurrentStep()
+		local steps = self.StepsByFlow ~= nil and self.StepsByFlow[self.ActiveFlowId] or nil
+		local index = self.StepIndexById ~= nil and self.StepIndexById[self.ActiveFlowId .. ":" .. self.ActiveStepId] or nil
+		return steps ~= nil and index ~= nil and steps[index] or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySnapshot(table tutorialState)
+		local state = tutorialState or {}
+		self.ActiveFlowId = state.flowId ~= nil and state.flowId ~= "" and state.flowId or "FLOW_MAIN"
+		local steps = self.StepsByFlow[self.ActiveFlowId]
+		self.ActiveStepId = state.stepId ~= nil and state.stepId ~= "" and state.stepId
+			or (steps ~= nil and steps[1].stepId or "")
+		self.Completed = state.completed == true
+		self.Skipped = state.skipped == true
+		if self.Completed or self.Skipped then
+			self:Hide()
+		else
+			self:ShowIfScreenMatches()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowIfScreenMatches()
+		local step = self:CurrentStep()
+		if step == nil or not step.enabled or step.requiredScreen ~= _UIScreenStateLogic.CurrentScreen then
+			self:Hide()
+			return
+		end
+		local target = self.Targets[step.targetKey]
+		if not isvalid(target) or not target.Enable then
+			log_warning("DE-TUTORIAL TARGET_UNAVAILABLE step=" .. tostring(step.stepId)
+				.. " target=" .. tostring(step.targetKey))
+			self:Hide()
+			return
+		end
+		self.TitleText.Text = step.title
+		self.BodyText.Text = step.body
+		self.TutorialRoot.Enable = true
+		self:PositionMask(target)
+		log("DE-TUTORIAL STEP flow=" .. step.flowId .. " step=" .. step.stepId
+			.. " target=" .. step.targetKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PositionMask(Entity target)
+		if not isvalid(target) or target.UITransformComponent == nil
+			or not isvalid(self.OverlayCoordinateRoot) then return end
+		local corners = target.UITransformComponent:GetWorldCorners()
+		if corners == nil or #corners < 4 then return end
+		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
+		local minimumX = 100000
+		local maximumX = -100000
+		local minimumY = 100000
+		local maximumY = -100000
+		for _, corner in ipairs(corners) do
+			local localPoint = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
+			minimumX = math.min(minimumX, localPoint.x)
+			maximumX = math.max(maximumX, localPoint.x)
+			minimumY = math.min(minimumY, localPoint.y)
+			maximumY = math.max(maximumY, localPoint.y)
+		end
+		local padding = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_HIGHLIGHT_PADDING")
+		if padding <= 0 then padding = 12 end
+		minimumX -= padding
+		maximumX += padding
+		minimumY -= padding
+		maximumY += padding
+		local screenWidth = 1920
+		local screenHeight = 1080
+		self:SetRect(self.DimmerTop, 0, (maximumY + screenHeight / 2) / 2,
+			screenWidth, math.max(0, screenHeight / 2 - maximumY))
+		self:SetRect(self.DimmerBottom, 0, (minimumY - screenHeight / 2) / 2,
+			screenWidth, math.max(0, minimumY + screenHeight / 2))
+		self:SetRect(self.DimmerLeft, (minimumX - screenWidth / 2) / 2, (minimumY + maximumY) / 2,
+			math.max(0, minimumX + screenWidth / 2), maximumY - minimumY)
+		self:SetRect(self.DimmerRight, (maximumX + screenWidth / 2) / 2, (minimumY + maximumY) / 2,
+			math.max(0, screenWidth / 2 - maximumX), maximumY - minimumY)
+		local border = 5
+		self:SetRect(self.HighlightTop, (minimumX + maximumX) / 2, maximumY,
+			maximumX - minimumX, border)
+		self:SetRect(self.HighlightBottom, (minimumX + maximumX) / 2, minimumY,
+			maximumX - minimumX, border)
+		self:SetRect(self.HighlightLeft, minimumX, (minimumY + maximumY) / 2,
+			border, maximumY - minimumY)
+		self:SetRect(self.HighlightRight, maximumX, (minimumY + maximumY) / 2,
+			border, maximumY - minimumY)
+		local messageY = minimumY - 120
+		if messageY < -390 then messageY = maximumY + 120 end
+		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(0, messageY)
+		_UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetRect(Entity entity, number x, number y, number width, number height)
+		if not isvalid(entity) or entity.UITransformComponent == nil then return end
+		entity.UITransformComponent.anchoredPosition = Vector2(x, y)
+		entity.UITransformComponent.RectSize = Vector2(math.max(0, width), math.max(0, height))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnTargetClicked(string targetKey)
+		local step = self:CurrentStep()
+		if step == nil or step.targetKey ~= targetKey or self.Completed or self.Skipped then return end
+		if step.completionMode == "TARGET_CLICK" then
+			if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
+			self.AdvanceTimerId = _TimerService:SetTimerOnce(function()
+				self.AdvanceTimerId = 0
+				self:Advance(false)
+			end, 0.08)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveNavigation(string action, string screen)
+		if not self.Ready or self.Completed or self.Skipped then return end
+		local step = self:CurrentStep()
+		if step ~= nil and step.completionMode == "NAVIGATION" and step.expectedAction == action then
+			self:Advance(false)
+			return
+		end
+		self:ShowIfScreenMatches()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Advance(boolean skipped)
+		local steps = self.StepsByFlow[self.ActiveFlowId]
+		local index = self.StepIndexById[self.ActiveFlowId .. ":" .. self.ActiveStepId]
+		if steps == nil or index == nil then self:Hide() return end
+		if skipped or index >= #steps then
+			self.Completed = true
+			self.Skipped = skipped
+			self:Persist()
+			self:Hide()
+			log("DE-TUTORIAL COMPLETE flow=" .. self.ActiveFlowId .. " skipped=" .. tostring(skipped))
+			return
+		end
+		self.ActiveStepId = steps[index + 1].stepId
+		self:Persist()
+		self:ShowIfScreenMatches()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Skip()
+		if not self.Completed then self:Advance(true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Persist()
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		self.PersistGeneration += 1
+		local requestId = "tutorial-save-" .. tostring(self.PersistGeneration) .. ":" .. _UtilLogic:NewGuid()
+		bridge:InvalidateSnapshotCache("TutorialProgress")
+		self:RequestPersist(bridge, self.ActiveFlowId, self.ActiveStepId,
+			self.Completed, self.Skipped, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPersist(GameRequestBridgeComponent bridgeIn, string flowId, string stepId,
+		boolean completed, boolean skipped, string requestId)
+		local bridge = bridgeIn
+		local userId = senderUserId
+		local authCode = bridge ~= nil and bridge:ValidateCaller(userId, requestId, true) or "AUTH_INVALID"
+		if authCode ~= "OK" then
+			self:ReceivePersistResult(false, authCode, requestId, userId)
+			return
+		end
+		if not self:EnsureServerStep(flowId, stepId) then
+			self:ReceivePersistResult(false, "TUTORIAL_STEP_INVALID", requestId, userId)
+			return
+		end
+		local resource = bridge.Entity:GetComponent("script.PlayerResourceComponent")
+		local save = bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if resource == nil or save == nil then
+			self:ReceivePersistResult(false, "DOMAIN_MISSING", requestId, userId)
+			return
+		end
+		local previousPayload = resource.PayloadJson
+		local data = resource:GetData()
+		data.tutorialState = { schemaVersion = 1, flowId = flowId, stepId = stepId,
+			completed = completed, skipped = skipped }
+		data.dataVersion = (data.dataVersion or 0) + 1
+		resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
+		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
+		local saved = save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_PROGRESS")
+		if not saved then resource.PayloadJson = previousPayload end
+		self:ReceivePersistResult(saved, saved and "OK" or "SAVE_FAILED", requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureServerStep(string flowId, string stepId)
+		return _UIPresentationFeatureCatalogLogic:HasTutorialStep(flowId, stepId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceivePersistResult(boolean ok, string code, string requestId)
+		if ok then log("DE-TUTORIAL SAVE_OK request=" .. tostring(requestId))
+		else log_warning("DE-TUTORIAL SAVE_FAILED code=" .. tostring(code)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		if isvalid(self.TutorialRoot) then self.TutorialRoot.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnTutorialRequestResult(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "Load" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.ok ~= true then return end
+		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "TUTORIAL_LOAD")
+		if snapshot ~= nil then self:ApplySnapshot(snapshot.tutorialState) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
+		for targetKey, connection in pairs(self.TargetHandlers or {}) do
+			if targetKey == "__skip" then
+				if self.SkipButton ~= nil and isvalid(self.SkipButton.Entity) then
+					self.SkipButton.Entity:DisconnectEvent(ButtonClickEvent, connection)
+				end
+			else
+				local entity = self.Targets[targetKey]
+				if isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
+			end
+		end
+	end
+
+end

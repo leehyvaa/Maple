@@ -1,0 +1,219 @@
+@Logic
+script NotificationBadgeLogic extends Logic
+
+	property Entity BadgeLayerRoot = "80690a61-3520-42cb-9f11-947757bd764d"
+	property Entity TargetManagement = "7233cd8c-8928-4d53-88ed-8b015f0253c1"
+	property Entity TargetExploration = "d203b603-5f38-43c3-aba6-43012a5e4022"
+	property Entity TargetMarket = "8a1ff41f-f3cc-4659-a7f1-299718af0e31"
+	property Entity TargetMail = "12ca1a09-fa3c-44ae-b448-2d1c31d35cb8"
+	property Entity TargetSeason = "185b9db8-4dfc-4c7b-8ec2-f1c64c3d2b8f"
+	property Entity TargetQuest = "cc7f5780-d521-44cd-b770-699e2be5604d"
+
+	property Entity ManagementBadgeRoot = "20058b17-2c73-4201-9cda-5a4322d1432f"
+	property TextGUIRendererComponent ManagementBadgeText = "20058b17-2c73-4201-9cda-5a4322d1432f"
+	property Entity ExplorationBadgeRoot = "0de34a2b-d279-4f8e-97ca-796d809de56d"
+	property TextGUIRendererComponent ExplorationBadgeText = "0de34a2b-d279-4f8e-97ca-796d809de56d"
+	property Entity MarketBadgeRoot = "54befdc0-deea-4ac6-a362-33da82ee1401"
+	property TextGUIRendererComponent MarketBadgeText = "54befdc0-deea-4ac6-a362-33da82ee1401"
+	property Entity MailBadgeRoot = "d7873c9f-91b9-4062-8fcc-29f20a29d829"
+	property TextGUIRendererComponent MailBadgeText = "d7873c9f-91b9-4062-8fcc-29f20a29d829"
+	property Entity SeasonBadgeRoot = "107556de-0449-4b74-8b5a-a2ea16afdc98"
+	property TextGUIRendererComponent SeasonBadgeText = "107556de-0449-4b74-8b5a-a2ea16afdc98"
+	property Entity QuestBadgeRoot = "c5e2fdb8-c50b-46a6-b6c6-1ea981d991b9"
+	property TextGUIRendererComponent QuestBadgeText = "c5e2fdb8-c50b-46a6-b6c6-1ea981d991b9"
+
+	property table Definitions = nil
+	property table SourceCounts = nil
+	property table ParentBindings = nil
+	property integer RequestGeneration = 0
+	property boolean Ready = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Definitions = {}
+		self.SourceCounts = {}
+		self.ParentBindings = {
+			MENU_MANAGEMENT = { root = self.ManagementBadgeRoot, text = self.ManagementBadgeText },
+			MENU_EXPLORATION = { root = self.ExplorationBadgeRoot, text = self.ExplorationBadgeText },
+			MENU_MARKET = { root = self.MarketBadgeRoot, text = self.MarketBadgeText },
+			MENU_SOCIAL = { root = self.MailBadgeRoot, text = self.MailBadgeText },
+			MENU_SEASON = { root = self.SeasonBadgeRoot, text = self.SeasonBadgeText },
+			MENU_QUEST = { root = self.QuestBadgeRoot, text = self.QuestBadgeText }
+		}
+		self.Ready = self:LoadDefinitions()
+		if isvalid(self.BadgeLayerRoot) then self.BadgeLayerRoot.Enable = false end
+		self:RenderAll()
+		if self.Ready then log("DE-UI BADGE_READY definitions=" .. tostring(self:DefinitionCount()))
+		else log_error("DE-UI BADGE_CATALOG_INVALID") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean LoadDefinitions()
+		self.Definitions = _UIPresentationFeatureCatalogLogic:BuildBadgeDefinitions()
+		if self.Definitions == nil then return false end
+		for badgeKey, _ in pairs(self.Definitions) do self.SourceCounts[badgeKey] = {} end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer DefinitionCount()
+		local count = 0
+		for _, _ in pairs(self.Definitions or {}) do count += 1 end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSourceCount(string sourceId, string badgeKey, integer count)
+		if not self.Ready or self.Definitions[badgeKey] == nil or sourceId == "" then return end
+		self.SourceCounts[badgeKey][sourceId] = math.max(0, count)
+		self:RenderAll()
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountFor(string badgeKey)
+		local total = 0
+		for _, count in pairs(self.SourceCounts[badgeKey] or {}) do total += math.max(0, count or 0) end
+		for childKey, definition in pairs(self.Definitions or {}) do
+			if definition.parentKey == badgeKey then total += self:CountFor(childKey) end
+		end
+		return total
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderAll()
+		for parentKey, binding in pairs(self.ParentBindings or {}) do
+			local count = self:CountFor(parentKey)
+			if isvalid(binding.root) then binding.root.Enable = count > 0 end
+			if binding.text ~= nil then
+				local maximum = self.Definitions[parentKey] ~= nil and self.Definitions[parentKey].maxDisplayCount or 99
+				binding.text.Text = count > maximum and (tostring(maximum) .. "+") or tostring(count)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestRefresh(string reason)
+		if not self.Ready then return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		self.RequestGeneration += 1
+		local requestId = "badge-summary-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
+		self:RequestSummary(bridge, requestId)
+		if not Environment:IsPublishedPlay() then log("DE-UI BADGE_REFRESH reason=" .. tostring(reason)) end
+	end
+
+	@ExecSpace("Server")
+	method void RequestSummary(GameRequestBridgeComponent bridgeIn, string requestId)
+		local bridge = bridgeIn
+		local userId = senderUserId
+		local authCode = bridge ~= nil and bridge:ValidateCaller(userId, requestId, true) or "AUTH_INVALID"
+		if authCode ~= "OK" then
+			self:ReceiveSummary(false, authCode, "", requestId, userId)
+			return
+		end
+		local owner = bridge.Entity
+		local counts = { MAIL_UNCLAIMED = 0, SEASON_REWARD = 0, QUEST_REWARD = 0,
+			MARKET_ACTIVITY = 0, FACILITY_READY = 0, AUTO_EXPLORATION_DONE = 0 }
+		for _, mail in ipairs(_GeneralMailLogic:BuildSnapshot(owner) or {}) do
+			if mail.state ~= "CLAIMED" and mail.state ~= "EXPIRED" and mail.state ~= "REVOKED" then
+				counts.MAIL_UNCLAIMED += 1
+			end
+		end
+		local marketResult = _TransferMarketApplicationLogic:QueryMailbox(owner)
+		if marketResult ~= nil and marketResult.ok and marketResult.payloadJson ~= "" then
+			local payload = _HttpService:JSONDecode(marketResult.payloadJson)
+			for _, mail in ipairs(payload ~= nil and payload.mailbox ~= nil and payload.mailbox.mails or {}) do
+				if mail.isRead ~= true then counts.MARKET_ACTIVITY += 1 end
+			end
+		end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		local pendingData = pending ~= nil and pending:GetData() or nil
+		if resourceData ~= nil then
+			local now = DateTime.UtcNow.Elapsed
+			if _SeasonRewardDomainLogic:NextClaimableTier(resourceData, "FREE", now) > 0 then counts.SEASON_REWARD += 1 end
+			if _SeasonRewardDomainLogic:NextClaimableTier(resourceData, "PREMIUM", now) > 0 then counts.SEASON_REWARD += 1 end
+		end
+		for _, row in ipairs(_ObjectiveProgressLogic:BuildSnapshot(owner) or {}) do
+			if row.state == "COMPLETABLE" then counts.QUEST_REWARD += 1 end
+		end
+		for key, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
+			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.state == "CLAIMABLE" then
+				counts.AUTO_EXPLORATION_DONE += 1
+			end
+		end
+		for key, job in pairs(pendingData ~= nil and pendingData.lifecycle ~= nil
+			and pendingData.lifecycle.jobs or {}) do
+			if key ~= "schemaVersion" and job.state == "READY" then counts.FACILITY_READY += 1 end
+		end
+		self:ReceiveSummary(true, "OK", _HttpService:JSONEncode(counts), requestId, userId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveSummary(boolean ok, string code, string countsJson, string requestId)
+		if not ok then
+			log_warning("DE-UI BADGE_SUMMARY_FAILED code=" .. tostring(code))
+			return
+		end
+		local counts = _HttpService:JSONDecode(countsJson)
+		if type(counts) ~= "table" then return end
+		for badgeKey, count in pairs(counts) do
+			self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0))
+		end
+		log("DE-UI BADGE_SUMMARY_OK request=" .. tostring(requestId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveNavigation(string action)
+		local visible = action == "OPEN_PRODUCT_HOME" or action == "SHOW_BASE"
+		if isvalid(self.BadgeLayerRoot) then self.BadgeLayerRoot.Enable = visible end
+		if visible then
+			self:PositionBadges()
+			self:RequestRefresh("NAVIGATION:" .. action)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PositionBadges()
+		self:PositionBadge(self.ManagementBadgeRoot, self.TargetManagement)
+		self:PositionBadge(self.ExplorationBadgeRoot, self.TargetExploration)
+		self:PositionBadge(self.MarketBadgeRoot, self.TargetMarket)
+		self:PositionBadge(self.MailBadgeRoot, self.TargetMail)
+		self:PositionBadge(self.SeasonBadgeRoot, self.TargetSeason)
+		self:PositionBadge(self.QuestBadgeRoot, self.TargetQuest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PositionBadge(Entity badge, Entity target)
+		if not isvalid(badge) or badge.UITransformComponent == nil
+			or not isvalid(target) or target.UITransformComponent == nil
+			or not isvalid(self.BadgeLayerRoot) or self.BadgeLayerRoot.UITransformComponent == nil then return end
+		local corners = target.UITransformComponent:GetWorldCorners()
+		if corners == nil or #corners < 3 then return end
+		local corner = corners[3]
+		local topRight = self.BadgeLayerRoot.UITransformComponent:ToLocalPoint(Vector3(corner.x, corner.y, 0))
+		badge.UITransformComponent.anchoredPosition = Vector2(topRight.x - 8, topRight.y - 8)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnBadgeRequestResult(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.ok ~= true then return end
+		if event.Action == "Load" then
+			self:RequestRefresh("LOAD")
+			return
+		end
+		local mutation = string.find(event.Action, "Claim", 1, true) ~= nil
+			or string.find(event.Action, "Start", 1, true) ~= nil
+			or string.find(event.Action, "Cancel", 1, true) ~= nil
+			or string.find(event.Action, "Bid", 1, true) ~= nil
+			or string.find(event.Action, "Read", 1, true) ~= nil
+		if mutation then self:RequestRefresh("RESULT:" .. event.Action) end
+	end
+
+end

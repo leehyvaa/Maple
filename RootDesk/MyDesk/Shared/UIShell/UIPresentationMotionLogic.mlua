@@ -1,0 +1,107 @@
+@Logic
+script UIPresentationMotionLogic extends Logic
+
+	property table MotionTokens = nil
+
+	property table MotionTimers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.MotionTokens = {}
+		self.MotionTimers = {}
+		log("DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindGroupRoot(Entity target)
+		local cursor = target
+		while isvalid(cursor) do
+			if cursor.UIGroupComponent ~= nil and cursor.CanvasGroupComponent ~= nil then
+				return cursor
+			end
+			cursor = cursor.Parent
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(Entity target)
+		if not isvalid(target) then return end
+		local key = tostring(target.Id)
+		self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
+		local timerId = self.MotionTimers[key]
+		if timerId ~= nil and timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
+		self.MotionTimers[key] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Play(Entity target, string presetKey)
+		if not isvalid(target) or target.UITransformComponent == nil then return end
+		self:Cancel(target)
+		local key = tostring(target.Id)
+		local token = self.MotionTokens[key]
+		local transform = target.UITransformComponent
+		local groupRoot = self:FindGroupRoot(target)
+		local canvas = isvalid(groupRoot) and groupRoot.CanvasGroupComponent or nil
+		local startScale = 1.06
+		local duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_SCREEN_ENTER_SECONDS")
+		if presetKey == "POP_IN" then
+			startScale = 0.92
+			duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_POP_IN_SECONDS")
+		elseif presetKey == "PRESS" then
+			startScale = 0.94
+			duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_PRESS_SECONDS")
+		end
+		if duration <= 0 then duration = 0.18 end
+		transform.UIScale = Vector3(startScale, startScale, 1)
+		if canvas ~= nil then canvas.GroupAlpha = 0 end
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.MotionTokens[key] ~= token or not isvalid(target) then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed += math.max(0, now - previous)
+			previous = now
+			local t = math.min(1, elapsed / duration)
+			local eased = 1 - (1 - t) * (1 - t) * (1 - t)
+			local scale = startScale + (1 - startScale) * eased
+			transform.UIScale = Vector3(scale, scale, 1)
+			if canvas ~= nil then canvas.GroupAlpha = eased end
+			if t >= 1 then
+				transform.UIScale = Vector3(1, 1, 1)
+				if canvas ~= nil then canvas.GroupAlpha = 1 end
+				self.MotionTimers[key] = nil
+				_TimerService:ClearTimer(timerId)
+			end
+		end, 1 / 60)
+		self.MotionTimers[key] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentCurrentScreen()
+		local target = nil
+		if _UIScreenStateLogic.CurrentLayer == "MODAL" then
+			local path = _UIScreenStateLogic:ResolveModalRootPath(_UIScreenStateLogic.CurrentScreen)
+			if path ~= "" then target = _EntityService:GetEntityByPath(path) end
+		else
+			target = _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/"
+				.. tostring(_UIScreenStateLogic.CurrentScreen) .. "Screen")
+		end
+		if isvalid(target) then self:Play(target, "SCREEN_ENTER") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _, timerId in pairs(self.MotionTimers or {}) do
+			if timerId ~= nil and timerId > 0 then _TimerService:ClearTimer(timerId) end
+		end
+		self.MotionTimers = {}
+	end
+
+end

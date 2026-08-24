@@ -62,34 +62,34 @@ Maple Auto Battler에서 확인한 장점을 DungeonExplorers의 현재 아키�
 | 공용 기반 | 소유 계획 | 이번 계획에서 추가하는 책임 | 중복 생성 금지 |
 |---|---|---|---|
 | Loading/Transition | Chu Chu §6.1 | 작업 원장, 가중 진행률, 로딩 팁, 실패 원인 표시 | 별도 전환 관리자·전환 UIGroup |
-| UI Motion Kit | Chu Chu §6.7 | 전투 리포트·도감·조언의 공용 등장/강조 모션 | 화면별 Tween 유틸 |
+| UI Motion Kit | Chu Chu §6.6 | 전투 리포트·도감·조언의 공용 등장/강조 모션 | 화면별 Tween 유틸 |
 | BGM State Manager | Chu Chu §6.4 | SFX Audio Cue 라우터와 공용 오디오 카탈로그 규칙 | 두 번째 BGM 관리자 |
 | Asset Variant Resolver | Chu Chu §6.3 | 리소스 크기·피벗·기본 프레임 메타데이터 캐시 | 별도 RUID 선택기 |
 | Tutorial Flow/Target Registry | Chu Chu §6.5 | 상황형 조언 trigger, cooldown, 노출 횟수, 도움말 연결 | 별도 Advice/Tutorial 관리자 |
 | Navigate/화면 소유권 | 현재 코드 | 전투 리포트·도움말 액션과 소유권 등록 | 뷰 `Open()` 직접 호출 |
 | Notification Badge | Chu Chu §6.2 | 직접 변경 없음. 도움말 새 항목 알림은 후속 승인 전 미연결 | 도감 전용 별도 배지 집계기 |
-| Headquarters Visual | Chu Chu §6.6 | 직접 변경 없음 | Maple Auto Battler 기능과 억지 결합 |
+| Headquarters Visual | `Headquarters_Visual_Progression_Long_Term_Backlog.md` | 장기 보류이며 이번 계획과 직접 연결하지 않음 | Maple Auto Battler 기능과 억지 결합 |
 
 ### 3.2 계획 간 우선순위 조정
 
 Chu Chu 계획의 공용 기반을 먼저 구현하되, 이번 계획의 요구를 처음부터 인터페이스에 반영한다.
 
-1. `Navigate`, UIGroup, 친구 UI 브랜치 경계를 먼저 고정한다.
+1. `Navigate`, UIGroup, `c0e42f86` 병합 후 UI 기준선을 먼저 고정한다.
 2. Transition을 만들 때 단순 fade뿐 아니라 작업 원장과 실패 복구 확장점을 포함한다.
 3. BGM State Manager를 만들 때 SFX cue가 같은 설정·카탈로그 계층을 재사용할 수 있게 한다.
 4. Asset Variant Resolver를 만들 때 RUID뿐 아니라 선택적 리소스 메타데이터를 반환할 확장점을 둔다.
 5. Tutorial Target Registry를 만들 때 온보딩 단계와 상황형 조언이 같은 target key를 사용하게 한다.
 6. 전투 리포트와 규칙 도감은 위 공용 기반과 독립적으로 데이터 계약부터 개발할 수 있다.
 
-### 3.3 친구 UI 브랜치 충돌 회피 승계
+### 3.3 병합 후 UI 기준선 보존
 
-`Docs/ChuChu_Burger_Adoption_Plan.md`의 브랜치 경계를 그대로 승계한다.
+`Docs/ChuChu_Burger_Adoption_Plan.md`의 병합 후 보존 규칙을 그대로 승계한다.
 
-- `AutoExplorationUI`, `ExpeditionDispatchUI`, `ManualExplorationUI`와 직접 연결된 레이아웃 대규모 변경은 친구 브랜치 머지 전 보류한다.
-- 머지 전에는 신규 카탈로그, DTO projector, event contract, 공용 presenter처럼 별도 파일로 추가 가능한 작업을 우선한다.
-- 탐험 UI에 들어갈 전투 리포트 버튼, 문맥 도움말 버튼, 조언 target binding은 머지 후 최종 연결한다.
+- `origin/feature/UI&UX`는 `c0e42f86`에서 이미 현재 피처에 병합되었다.
+- `AutoExplorationUI`, `ExpeditionDispatchUI`, `ManualExplorationUI`의 병합 후 레이아웃을 현재 정본으로 취급한다.
+- 신규 카탈로그, DTO projector, event contract, 공용 presenter처럼 별도 파일로 추가 가능한 작업을 우선한다.
+- 탐험 UI에는 전투 리포트 버튼, 문맥 도움말 버튼, 조언 target binding만 최소 변경으로 연결한다.
 - 전체 UI를 기계적으로 재기록하지 않고 변경 대상 `.ui`만 UIBuilder로 갱신한다.
-- 머지 후 친구의 시각 변경을 정본으로 삼아 의미 기반 target key와 바인딩을 다시 주입한다.
 
 ## 4. 목표 아키텍처
 
@@ -141,7 +141,7 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 ### Phase 0 — 기준선·계약·충돌 경계 고정
 
 - ⬜ Chu Chu 계획과 이번 계획의 중복 파일 후보를 단일 소유권 표와 대조
-- ⬜ 친구 UI 브랜치의 실제 변경 파일과 머지 상태 재확인
+- ⬜ `c0e42f86` 병합 후 UI와 현재 사용자 변경 재확인
 - ⬜ 현재 Navigate 액션, modal root, UIGroupOrder 재감사
 - ⬜ 현재 전투 결과 DTO와 RunHistory/RewardSummary가 보존하는 필드 목록 확정
 - ⬜ 현재 직접 SoundService 호출부와 UI/리플레이 음향 cue 목록 확정
@@ -153,7 +153,7 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 완료 기준:
 
 - 기존 시스템을 대체할 항목과 확장할 항목이 파일 단위로 구분되어 있다.
-- UI 머지 전후 작업 경계가 실제 Git 상태와 일치한다.
+- 병합 후 UI 기준선과 현재 Git 상태가 일치한다.
 - 각 신규 DTO와 dataset의 권위 소유자가 하나로 정해져 있다.
 
 ### Phase 1 — Chu Chu 공용 기반과 확장 인터페이스
@@ -265,7 +265,7 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 
 ### Phase 7 — 통합 회귀·문서·머지 검증
 
-- ⬜ 친구 UI 브랜치 최종 머지 결과에 report/help/advice 바인딩 재적용
+- ⬜ 병합 후 UI 정본에 report/help/advice 바인딩 적용
 - ⬜ 모든 신규 최상위 화면의 Navigate 소유권 검증
 - ⬜ PC 12.8×7.2와 Mobile 9.6×5.4 레이아웃 검증
 - ⬜ 빠른 route 전환, 취소, timeout, 재접속, 데이터 누락 회귀 검증
@@ -278,7 +278,7 @@ UIScreenStateLogic:Navigate — 모든 최상위 화면 소유권
 완료 기준:
 
 - Chu Chu 계획과 이번 계획이 중복 관리자를 만들지 않는다.
-- 친구 UI의 시각 작업과 Wood Reference UI가 보존된다.
+- 병합 후 UI의 시각 작업과 Wood Reference UI가 보존된다.
 - 신규 시스템을 끄더라도 핵심 탐험·전투·정산 흐름이 망가지지 않는다.
 
 ## 6. 세부 시스템 계획
@@ -674,7 +674,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 - UIBuilder가 주입한 binding 또는 의미 target registry를 사용한다.
 - 런타임 로직에 새 절대 UI path와 UUID를 직접 추가하지 않는다.
 - 불가피한 엔진 식별자는 전용 binding/catalog 한곳에서만 소유한다.
-- 친구 UI 머지 뒤 바인딩을 재생성해도 도메인 코드가 바뀌지 않아야 한다.
+- 병합 후 UI에서 바인딩을 재생성해도 도메인 코드가 바뀌지 않아야 한다.
 
 ## 8. 데이터와 검증 구조
 
@@ -721,7 +721,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 | Context Advice | advice catalog/logic, CSV | Chu Chu TutorialFlow/TargetRegistry | 독립 TutorialManager 금지 |
 | Typed Events | 소수 event 파일 | UIPresentationEventBus/consumers | 범용 30-event base component 금지 |
 
-친구 브랜치가 소유한 UI는 최종 binding 전까지 layout 변경을 보류한다. Wood Reference UI는 변경·삭제하지 않는다.
+병합 후 정본인 UI에는 의미 binding만 최소 변경으로 적용한다. Wood Reference UI는 변경·삭제하지 않는다.
 
 ## 10. 시스템 의존성
 
@@ -735,7 +735,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 | HelpTopic Catalog | Context Advice, Combat Report | 자세히 보기 연결 |
 | Combat result DTO | Combat Report | 서버 권위 수치 정본 |
 | Typed presentation facts | Context Advice | 도메인 결합 없는 trigger |
-| 친구 UI 머지 | 탐험 화면 entry/target 최종 binding | 시각 작업 보존 |
+| `c0e42f86` 병합 후 UI 정본 | 탐험 화면 entry/target 최종 binding | 시각 작업 보존 |
 
 순환 금지:
 
@@ -760,7 +760,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 | 에셋 | Metrics/Variant | PC/mobile/fallback/invalid RUID 안전 처리 |
 | PC UI | 전체 | 12.8×7.2 기준 레이아웃과 목록 가독성 |
 | Mobile UI | 전체 | 9.6×5.4, touch, 메모리·첫 진입 체감 — 사용자 테스트 필요 |
-| Git 머지 | 친구 UI 관련 | 친구 시각 변경과 Wood Reference 보존 |
+| Git/UI 회귀 | 병합 후 UI 관련 | 병합된 시각 변경과 Wood Reference 보존 |
 
 표준 Maker 검증 순서:
 
@@ -790,7 +790,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 | Advice 과다 노출 | 플레이 방해 | cooldown/maxShowCount/dismiss policy |
 | Event bus 남용 | 실행 흐름 은닉 | 사용 기준 통과한 교차 도메인 fact만 event화 |
 | ConnectEvent 해제 누락 | 재진입 중복 처리 | handler 보존·Disconnect fixture |
-| 친구 UI와 충돌 | 시각 작업 손실 | 데이터/로직 우선, 최종 binding은 머지 후 |
+| 병합 후 UI를 대량 재기록 | 시각 작업 손실 | 데이터/로직 우선, 최종 binding만 최소 변경 |
 
 ## 13. 롤백 전략
 
@@ -853,7 +853,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 ### 준비·통합 경계
 
 - ⬜ Chu Chu 계획의 구현 상태와 파일 후보 재확인
-- ⬜ 친구 UI 브랜치 머지 상태와 소유 파일 확인
+- ⬜ `c0e42f86` 병합 후 UI와 현재 사용자 변경 확인
 - ⬜ Navigate/UIGroup/modal root 기준선 저장
 - ⬜ 제외 범위 두 항목 확인
 - ⬜ 신규 dataset manifest·primary key 설계
@@ -916,7 +916,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 - ⬜ 모든 데이터 validator 통과
 - ⬜ `git diff --check` 통과
 - ⬜ Maker refresh/build/play/logs/stop 통과
-- ⬜ 친구 UI와 Wood Reference UI 보존 확인
+- ⬜ 병합 후 UI와 Wood Reference UI 보존 확인
 - ⬜ 관련 현재형 문서 최신화
 - ⬜ 사용자 테스트 필요 항목을 임의로 `✅` 처리하지 않음
 
@@ -924,7 +924,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 가장 안전한 통합 순서는 다음과 같다.
 
-1. Phase 0 기준선과 친구 UI 브랜치 경계 고정
+1. Phase 0 기준선과 병합 후 UI 경계 고정
 2. Chu Chu Transition·Motion·BGM·Asset·Tutorial의 공용 기반과 확장 인터페이스
 3. 기존 전투 결과를 사용하는 전투 리포트 수직 슬라이스
 4. HelpTopic 카탈로그와 전투 리포트의 문맥 도움말 연결
@@ -932,7 +932,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 6. Asset Variant와 Resource Metrics 수직 슬라이스
 7. TutorialFlow에 상황형 조언 두 종류 연결
 8. 실제 필요한 교차 도메인 fact만 typed event로 정리
-9. 친구 UI 머지 결과에 최종 entry/target binding 적용
+9. 병합 후 UI 정본에 최종 entry/target binding 적용
 10. 전체 PC/mobile·비동기·문서 회귀 검증
 
 핵심 우선순위는 **공용 기반을 한 벌만 만들고, 전투 리포트와 규칙 설명처럼 현재 데이터로 즉시 가치가 나는 기능부터 수직 슬라이스로 완성하는 것**이다.
