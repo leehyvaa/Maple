@@ -42,6 +42,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.ScreenRoot.Enable = false
 		view.Handlers = {}
 		view.MemberAvatarEntities = {}
+		view.SquadPreviewAvatarEntities = {}
 		view.MemberCellIndexes = {}
 		view.MemberCellBindings = {}
 		view.RosterCharacters = {}
@@ -69,6 +70,22 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if isvalid(view.DetailAvatarEntity) then
 			view.DetailAvatarEntity.Enable = false
 		end
+		local squadStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep"
+		local previewCount = 0
+		for squadIndex = 1, 3 do
+			for memberIndex = 1, 3 do
+				local avatarPath = squadStepPath .. "/Squad" .. tostring(squadIndex)
+					.. "Button/MemberGroup/Member" .. tostring(memberIndex) .. "/Avatar"
+				local avatar = _EntityService:GetEntityByPath(avatarPath)
+				local avatarIndex = (squadIndex - 1) * 3 + memberIndex
+				view.SquadPreviewAvatarEntities[avatarIndex] = avatar
+				if isvalid(avatar) then
+					avatar.Enable = false
+					previewCount += 1
+				end
+			end
+		end
+		log("DE-DISPATCH SQUAD_OVERVIEW_READY previews=" .. tostring(previewCount))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -329,10 +346,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		-- Patches only the per-second squad labels; a full render runs on state transitions.
 		-- The signature folds each squad's derived display state so a real transition
 		-- (DISPATCHED -> CLAIMABLE, job appearing/disappearing) still triggers one full render.
-		local squadButtons = { view.Squad1Button, view.Squad2Button, view.Squad3Button }
 		local signature = ""
-		local labels = {}
-		for index = 1, #squadButtons do
+		local statuses = {}
+		for index = 1, 3 do
 			local squad = view:GetSquad(index)
 			if squad == nil then
 				signature = signature .. index .. ":-|"
@@ -341,12 +357,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				local displayState = view:ResolveAutoDisplayState(job)
 				signature = signature .. index .. ":" .. displayState .. "|"
 				if job ~= nil and displayState == "DISPATCHED" then
-					labels[index] = tostring(index)
-						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.013")
-						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.011")
+					statuses[index] = _PresentationCopyCatalogLogic:Text("ui.dispatch.011")
 						.. view:FormatRemain(job.completeAtUtcMs)
-						.. "\n"
-						.. view:MemberSummary(squad)
 				end
 			end
 		end
@@ -355,8 +367,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view:RenderSquadOverview()
 			return
 		end
-		for index, text in pairs(labels) do
-			view:SetButtonText(squadButtons[index], text)
+		for index, status in pairs(statuses) do
+			view:UpdateSquadRowStatus(index, status)
 		end
 	end
 
@@ -374,12 +386,13 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			local squad = view:GetSquad(index)
 			local formation = formationButtons[index]
 			button.Entity.Enable = squad ~= nil
-			formation.Entity.Enable = false
+			formation.Entity.Enable = squad ~= nil
+			formation.Enable = false
 			if squad ~= nil then
 				local status = _PresentationCopyCatalogLogic:Text("ui.dispatch.009")
 				local lockReason = view:GetSquadJobLockReason(squad)
 				local job = view:FindAutoJob(squad.squadId)
-				formation.Entity.Enable = view.ManualSquadId ~= squad.squadId
+				formation.Enable = view.ManualSquadId ~= squad.squadId
 					and job == nil and lockReason == ""
 				if view.ManualSquadId == squad.squadId then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.010")
@@ -395,13 +408,13 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				elseif lockReason ~= "" then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
 				end
-				view:SetButtonText(button,
-					tostring(index)
-						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.013")
-						.. status
-						.. "\n"
-						.. view:MemberSummary(squad))
+				view:SetButtonText(button, "")
+				view:SetButtonText(formation, "관리")
+				view:RenderSquadRow(index, squad, status)
 			end
+		end
+		if view.RosterAvatarsReady then
+			view:ApplySquadPreviewAvatars()
 		end
 		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
 		view.StatusText.Text = view.ManualOccupied

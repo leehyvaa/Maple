@@ -8,9 +8,36 @@
 
 ### 5.1 소대 현황
 
-- 세 소대의 주 행동 카드와 `캐릭터 편성` 보조 행동을 시각적으로 분리했다.
-- 소대 카드는 상태와 대원 요약을 왼쪽 정렬로 읽게 하고, 편성 버튼은 독립된 88px 이상 터치 영역을 유지한다.
-- 수동·자동 탐험이나 작업 잠금이 없는 대기 소대에서만 편성 버튼을 활성화한다.
+- 세 소대를 `소대 번호/대원 3명 → 상태·편성·CP → 관리`의 동일한 가로 행으로 다시 배치했다.
+- 각 대원은 별도 `AvatarGUIRendererComponent`와 `CostumeManagerComponent`를 가진 실제 UI 엔티티로 표시하며, 이름도 독립 텍스트로 렌더링한다. 화면용 합성 이미지는 사용하지 않았다.
+- 중앙 정보 패널은 상태, 편성 인원, 소대 합산 CP를 분리해 긴 단일 버튼 문구와 저대비 문제를 제거했다.
+- 행 전체는 기존 소대 선택/이어하기 입력을 유지하고, 우측 `관리`는 기존 편성 진입 동작을 유지한다.
+- 수동·자동 탐험이나 작업 잠금 중에도 `관리`의 배치 위치는 유지하되 `ButtonComponent.Enable`만 끈다.
+- 소대 avatar는 기존 roster appearance 프리로드가 완료된 뒤 9개 프리뷰에 적용하고, 준비 전에는 숨겨 기본 avatar가 번쩍이는 현상을 막는다.
+
+#### 5.1.1 `관리` 소대 편성 — 2026-08-24
+
+- `OPEN_SQUAD_FORMATION`의 대상 소대 ID로 저장된 편성을 불러와 하단 `선택 소대`의 1·2·3번 슬롯에 사전 선택한다.
+- 중앙은 흰 카드 3개 대신 전신 avatar가 두 줄의 무대 위에 서는 5×2·10명 단위 페이지로 바꿨다. 이전/다음 페이지와 우측 avatar·능력치 상세를 유지하고, 이름·레벨·CP·선택/잠금 상태는 이름판 아래 독립 텍스트로 표시한다.
+- 후보를 누르면 첫 빈 슬롯에 배치하고, 후보 또는 하단 선택 슬롯을 다시 누르면 해제한다. 3명 상태의 네 번째 선택은 자동 교체하지 않고 해제 안내를 표시한다.
+- 중상, 수동·자동 탐험, 시설 작업, 레벨업 대기 잠금은 기존 dispatch 선택 정책과 같은 문구를 사용한다. 대상 소대 자체가 탐험 중이면 전체 편성 입력과 저장을 잠근다.
+- 0명은 세 빈 자리와 `보유 대원이 없습니다`, `스카우트로 이동`을 표시한다. 1~2명은 부족 인원과 스카우트 경로를 표시하고 저장을 비활성화한다.
+- 정확히 3명일 때만 기존 서버 권위 `RequestSetSquad`를 호출한다. 제출 중에는 모든 입력을 잠그며 성공 시 소대 현황으로 돌아가 최신 snapshot을 표시한다. 버전 충돌은 오류 확인 후 최신 snapshot을 다시 불러온다.
+- `ExpeditionPresentationUI.ui`의 실제 panel/text/button/avatar 엔티티와 기존 forest sprite를 조합했으며 합성 UI 이미지는 사용하지 않았다. 하단 선택 소대는 페이지 이동과 관계없이 고정되고, 모바일 전용 접이식 상세 변형은 후속 범위다.
+
+#### 5.1.1 `관리` 진입 라우팅 보정 — 2026-08-24
+
+- 기존에는 `UIScreenCoordinatorLogic`이 `ForceBase("SQUAD")`만 수행하고, 별도 navigation event observer가 `OpenSquadFormation`을 호출했다. 두 subscriber의 실행 순서에 따라 편성 초기화가 이전 `DUNGEON_EXPEDITION` 모달 상태에서 차단될 수 있었다.
+- `OPEN_SQUAD_FORMATION` handler가 `ForceBase("SQUAD") → OpenSquadFormation(payload)`을 순서대로 한 번 수행하도록 소유권을 통합했다.
+- `ExpeditionCombatSessionOrchestratorLogic`의 중복 `OPEN_SQUAD_FORMATION` 분기를 제거해 `탐험하기 → 관리`가 항상 새 5×2 편성 UI와 하단 선택 소대로 이어지게 했다.
+
+#### 5.1.1 편성 화면 재배치와 액션 버튼 복구 — 2026-08-24
+
+- 기존 `SquadBackButton`과 `SquadConfirmButton`은 엔티티와 입력 바인딩이 있었지만 표시 순서가 각각 4·5로 배경 `Window`의 23보다 낮아 실화면에서 완전히 가려졌다.
+- 후보 영역을 5×2·10명 구조 안에서 압축하고, 우측 상세를 `제목 → avatar → 이름·CP → 상태 → 능력치` 순서로 다시 배치했다. 선택 소대 3칸과 상태 문구는 그 아래 독립 영역으로 분리했다.
+- 화면 하단에 UUID와 기존 입력 바인딩을 유지한 `뒤로` 330×88, `편성 완료` 460×88 버튼을 고정하고 표시 순서를 각각 24·25로 올렸다. 정확히 3명일 때만 `편성 완료`가 활성화되는 기존 서버 권위 규칙은 유지한다.
+- 보유 대원 0명 화면도 후보 영역과 같은 높이에 맞춰 빈 실루엣, 안내, `스카우트로 이동`이 선택 소대나 액션 버튼과 겹치지 않게 다시 배치했다.
+- `ui.expedition.065`, `ui.expedition.066`의 한국어/영문 문구를 각각 `편성 완료`/`Complete Formation`, `뒤로`/`Back`으로 정리했다.
 
 ### 5.2 던전 선택
 
@@ -59,6 +86,15 @@
 - `ui/ManualExplorationUI.ui`
 - `RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchUILogic.mlua`
 - `RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchLifecycleSupportLogic.mlua`
+- `ui/ExpeditionPresentationUI.ui`
+- `RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua`
+- `RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua`
+- `RootDesk/MyDesk/Expedition/Presentation/ExpeditionFormationPresenterLogic.mlua`
+- `RootDesk/MyDesk/Expedition/Presentation/ExpeditionCombatSessionOrchestratorLogic.mlua`
+- `RootDesk/MyDesk/Shared/UIShell/UIScreenCoordinatorLogic.mlua`
+- `RootDesk/MyDesk/Expedition/UI/Policy/ExpeditionDispatchSelectionPolicyLogic.mlua`
+- `RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv`
+- `RootDesk/MyDesk/Data/Catalogs/LocalizedUIBindingData.csv`
 - `RootDesk/MyDesk/Exploration/Auto/UI/AutoExplorationUILogic.mlua`
 - `Docs/UIUX_Exploration_Redesign/Exploration_UIUX_Redesign_Plan.md`
 - `Docs/UIUX_Exploration_Redesign/Implementation_5.1-5.6.md`
@@ -74,3 +110,30 @@
 - Maker workspace refresh 및 build: 오류 0건. 기존 메서드의 경고 9건이 남았고 이번 변경 메서드와 겹치지 않는다.
 - Maker play: `_UIScreenStateLogic:Navigate`로 `OPEN_DUNGEON_EXPEDITION`, `OPEN_AUTO`, `OPEN_MANUAL`을 차례로 열어 실제 화면을 확인했다.
 - Runtime log: Error/Warning 없이 Info만 기록됐다. `DE-DISPATCH UI_READY ... steps=4`, `DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE`, `DE-MANUAL MAP_POOL_READY`, `DE-HUD OWNER=MANUAL_MAP`, `DE-MANUAL NODE_INPUT_READY`를 확인했다.
+
+### 5.1 소대 행 재배치 재검증
+
+- UIBuilder strict write와 `ui_lint`를 125개 엔티티 기준으로 통과했다.
+- `audit_ui_qa`에서 `ExpeditionDispatchUI`의 실패, 경고, 작은 글자, 의심 alpha가 모두 0건이다.
+- Maker refresh 후 build error 0건, 변경 메서드 diagnostic 0건을 확인했다. 프로젝트 전체의 기존 warning 9건은 이번 변경 메서드와 겹치지 않는다.
+- `_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "{}")`로 소대 현황을 열어 실제 대원 avatar 3명, 이름, 상태, 편성 인원, CP, 고정 `관리` 버튼과 상·하단 문구의 대비를 스크린샷으로 확인했다.
+- 런타임 로그에서 `DE-DISPATCH SQUAD_OVERVIEW_READY previews=9`, `DE-DISPATCH ROSTER_AVATAR_READY count=3`을 확인했고 Error/Warning은 0건이었다.
+- 당시 첫 소대 `관리` 입력에서 `OPEN_SQUAD_FORMATION` 이벤트 전환까지만 확인했으며, 새 `SquadScreen` 소유권과 데이터 초기화의 순서는 분리 검증하지 못했다. 이후 실제 화면 불일치 제보를 기준으로 라우팅 경쟁 상태를 보정했다.
+
+### 5.1.1 관리 편성 정적 검증
+
+- UIBuilder strict write를 199개 전체 엔티티, 편성 화면 하위 123개 엔티티 기준으로 통과했다.
+- `ui_lint` 오류는 0건이다. 편성 화면에서 남은 경고 2건은 입력 요소가 아닌 전체 Window 배경의 PC 상단 예약영역 교차이며, 텍스트·카드·버튼 겹침과 24px 미만 텍스트는 0건이다.
+- `audit_localization`에서 이번 변경의 미등록 키·누락 경로·고아 정적 문구를 모두 제거했다. 전체 감사에는 이번 범위 밖 기존 코드 하드코드 3건이 남아 있다.
+- `audit_release`의 편성 presenter, presentation support/UI 클래스 예산과 `LocalizedUIBindingData` 행 수 계약을 통과했다. 전체 감사 종료 코드는 기존 프로젝트 부채 때문에 1이다.
+- 이 세션에는 Maker runtime MCP가 연결되어 있지 않아 `Navigate("OPEN_SQUAD_FORMATION", payload)` 실화면·입력 재검증은 수행하지 못했다.
+- 라우팅 보정 후 정적 검색에서 `OpenSquadFormation`의 navigation 호출자는 `UIScreenCoordinatorLogic` 한 곳만 남았고, `git diff --check`를 통과했다.
+- 프로젝트 전체 `audit_release`는 실행했으나 기존 아키텍처·현지화·데이터 감사 부채 때문에 종료 코드 1이다. 라우팅 보정 자체는 화면 엔티티나 localization key를 늘리지 않았으며, 이후 편성 화면 재배치와 두 버튼 문구 변경은 아래 별도 검증에 기록했다.
+
+### 5.1.1 편성 화면 재배치 정적 검증
+
+- UIBuilder strict write를 199개 전체 엔티티 기준으로 통과했고 `ui_lint`는 대상 편성 화면에서 버튼·텍스트 겹침과 작은 입력 영역을 보고하지 않았다. 편성 `Window`의 PC 상단 예약영역 경고 2건은 전체 화면 배경에 대한 기존 경고다.
+- `audit_ui_qa`에서 `ExpeditionPresentationUI`의 작은 글자와 의심 alpha는 0건이며 대상 UI 실패도 0건이다. 전체 감사는 다른 화면의 기존 항목 때문에 종료 코드 1이다.
+- `뒤로`와 `편성 완료`의 기존 UUID 바인딩을 유지했고, 두 버튼 높이 88px·하단 anchor·`Window`보다 높은 표시 순서를 정적 assertion으로 확인했다.
+- `audit_localization`에서 변경한 두 키와 UI binding은 정상이며, 전체 감사에 남은 실패 3건은 이번 범위 밖 기존 `.mlua` 하드코드다.
+- 현재 세션에는 Maker runtime MCP가 연결되어 있지 않아 실제 `탐험하기 → 관리` 클릭 화면과 버튼 입력은 재검증하지 못했다.
