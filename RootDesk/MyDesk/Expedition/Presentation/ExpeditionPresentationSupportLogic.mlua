@@ -73,7 +73,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 			end
 			if view.FormationSquadId ~= "" then
 				view.FormationInitialized = false
-				view:SetScreen("SQUAD")
+				_ExpeditionFormationPresenterLogic:InitializeFormation(view)
 			elseif not view.InitialMenuOpened then
 				view.InitialMenuOpened = true
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -437,7 +437,10 @@ script ExpeditionPresentationSupportLogic extends Logic
 		end
 		if screen == "SQUAD" then
 			view.AvatarStage.Enable = false
-			if view.FormationInitialized then
+			local waitingForFreshSnapshot = isvalid(view.LoadingOverlay) and view.LoadingOverlay.Enable
+			if waitingForFreshSnapshot then
+				log("DE-DUNGEON FORMATION_INITIALIZE_DEFERRED reason=LOADING")
+			elseif view.FormationInitialized then
 				_ExpeditionFormationPresenterLogic:RenderFormation(view)
 			else
 				_ExpeditionFormationPresenterLogic:InitializeFormation(view)

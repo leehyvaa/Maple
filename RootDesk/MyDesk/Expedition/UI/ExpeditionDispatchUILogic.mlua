@@ -542,7 +542,9 @@ script ExpeditionDispatchUILogic extends Logic
 		local summaryEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/SummaryText")
 		local powerEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/PowerText")
 		if isvalid(titleEntity) then
-			titleEntity.TextGUIRendererComponent.Text = tostring(index) .. "소대"
+			local localizedTitle, replacementCount = string.gsub(
+				_PresentationCopyCatalogLogic:Text("ui.dispatch.092"), "{0}", tostring(index))
+			titleEntity.TextGUIRendererComponent.Text = localizedTitle
 		end
 		self:UpdateSquadRowStatus(index, status)
 		if isvalid(summaryEntity) then

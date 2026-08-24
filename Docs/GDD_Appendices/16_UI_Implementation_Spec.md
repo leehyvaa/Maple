@@ -104,6 +104,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - `탐험하기 → 1/4 소대 현황 → 관리`에서 대상 소대 ID를 전달해 편성 화면을 연다.
 - `관리`는 `_UIScreenStateLogic:Navigate("OPEN_SQUAD_FORMATION", payload)`만 요청한다. `UIScreenCoordinatorLogic`이 탐험 모달을 정리하고 `SQUAD` 기본 화면을 먼저 활성화한 뒤 `ExpeditionPresentationUILogic:OpenSquadFormation(payload)`을 한 번만 호출한다.
+- `OpenSquadFormation`은 `LOADING`을 먼저 표시하고 이전 `SnapshotJson`으로 편성을 초기화하지 않는다. 최신 roster snapshot을 받은 성공 처리에서 후보·선택 슬롯·avatar를 한 번만 초기화하고 렌더링한다.
 - 편성 presenter는 navigation event를 별도로 중복 처리하지 않는다. 따라서 event subscriber 순서와 관계없이 항상 `/ui/ExpeditionPresentationUI/SafeArea/SquadScreen`의 5열×2행 편성 UI가 열린다.
 - 제목과 선택 요약에는 대상 소대와 `선택 n/3`을 표시한다.
 - 중앙에는 전신 avatar가 이름판 무대 위에 서는 5열×2행, 10명 단위 보유 대원 페이지를 배치하고, 하단에는 항상 보이는 1·2·3번 선택 소대 슬롯, 우측에는 마지막으로 누른 대원의 상세를 배치한다. 현재 PC/가로 화면 구현을 기준으로 하며 모바일 전용 접이식 상세는 후속 범위다.
