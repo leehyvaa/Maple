@@ -4,11 +4,13 @@ script UIPresentationMotionLogic extends Logic
 	property table MotionTokens = nil
 
 	property table MotionTimers = nil
+	property table OriginalStates = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.MotionTokens = {}
 		self.MotionTimers = {}
+		self.OriginalStates = {}
 		log("DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS")
 	end
 
@@ -34,6 +36,12 @@ script UIPresentationMotionLogic extends Logic
 			_TimerService:ClearTimer(timerId)
 		end
 		self.MotionTimers[key] = nil
+		local original = self.OriginalStates[key]
+		if original ~= nil and target.UITransformComponent ~= nil then
+			target.UITransformComponent.UIScale = original.scale
+			if original.canvas ~= nil then original.canvas.GroupAlpha = original.alpha end
+			self.OriginalStates[key] = nil
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -45,6 +53,9 @@ script UIPresentationMotionLogic extends Logic
 		local transform = target.UITransformComponent
 		local groupRoot = self:FindGroupRoot(target)
 		local canvas = isvalid(groupRoot) and groupRoot.CanvasGroupComponent or nil
+		local originalScale = transform.UIScale
+		local originalAlpha = canvas ~= nil and canvas.GroupAlpha or 1
+		self.OriginalStates[key] = { scale = originalScale, alpha = originalAlpha, canvas = canvas }
 		local startScale = 1.06
 		local duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_SCREEN_ENTER_SECONDS")
 		if presetKey == "POP_IN" then
@@ -55,7 +66,14 @@ script UIPresentationMotionLogic extends Logic
 			duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_PRESS_SECONDS")
 		end
 		if duration <= 0 then duration = 0.18 end
-		transform.UIScale = Vector3(startScale, startScale, 1)
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then duration = 0 end
+		if duration <= 0 then
+			transform.UIScale = originalScale
+			if canvas ~= nil then canvas.GroupAlpha = originalAlpha end
+			self.OriginalStates[key] = nil
+			return
+		end
+		transform.UIScale = Vector3(originalScale.x * startScale, originalScale.y * startScale, originalScale.z)
 		if canvas ~= nil then canvas.GroupAlpha = 0 end
 		local elapsed = 0
 		local previous = _UtilLogic.ElapsedSeconds
@@ -71,12 +89,13 @@ script UIPresentationMotionLogic extends Logic
 			local t = math.min(1, elapsed / duration)
 			local eased = 1 - (1 - t) * (1 - t) * (1 - t)
 			local scale = startScale + (1 - startScale) * eased
-			transform.UIScale = Vector3(scale, scale, 1)
-			if canvas ~= nil then canvas.GroupAlpha = eased end
+			transform.UIScale = Vector3(originalScale.x * scale, originalScale.y * scale, originalScale.z)
+			if canvas ~= nil then canvas.GroupAlpha = originalAlpha * eased end
 			if t >= 1 then
-				transform.UIScale = Vector3(1, 1, 1)
-				if canvas ~= nil then canvas.GroupAlpha = 1 end
+				transform.UIScale = originalScale
+				if canvas ~= nil then canvas.GroupAlpha = originalAlpha end
 				self.MotionTimers[key] = nil
+				self.OriginalStates[key] = nil
 				_TimerService:ClearTimer(timerId)
 			end
 		end, 1 / 60)
@@ -90,8 +109,14 @@ script UIPresentationMotionLogic extends Logic
 			local path = _UIScreenStateLogic:ResolveModalRootPath(_UIScreenStateLogic.CurrentScreen)
 			if path ~= "" then target = _EntityService:GetEntityByPath(path) end
 		else
-			target = _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/"
-				.. tostring(_UIScreenStateLogic.CurrentScreen) .. "Screen")
+			local roots = {
+				HOME = "HomeScreen", COMBAT = "CombatScreen", RESULT = "ResultScreen",
+				DIALOG = "DialogScreen", EXPLORATION = "ExplorationScreen"
+			}
+			local rootName = roots[_UIScreenStateLogic.CurrentScreen]
+			if rootName ~= nil then
+				target = _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/" .. rootName)
+			end
 		end
 		if isvalid(target) then self:Play(target, "SCREEN_ENTER") end
 	end
@@ -102,6 +127,7 @@ script UIPresentationMotionLogic extends Logic
 			if timerId ~= nil and timerId > 0 then _TimerService:ClearTimer(timerId) end
 		end
 		self.MotionTimers = {}
+		self.OriginalStates = {}
 	end
 
 end

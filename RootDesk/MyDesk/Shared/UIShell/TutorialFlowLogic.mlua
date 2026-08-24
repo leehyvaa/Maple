@@ -32,9 +32,12 @@ script TutorialFlowLogic extends Logic
 	property boolean Skipped = false
 	property integer AdvanceTimerId = 0
 	property integer TargetRetryTimerId = 0
+	property integer TargetRetryAttempts = 0
 	property integer PersistGeneration = 0
 	property integer GrantGeneration = 1
 	property boolean GrantRequestInFlight = false
+	property string LatestGrantRequestId = ""
+	property string LatestPersistRequestId = ""
 	property string UnavailableStepId = ""
 	property boolean Ready = false
 
@@ -73,14 +76,6 @@ script TutorialFlowLogic extends Logic
 		local count = 0
 		for _, _ in pairs(self.StepsByFlow or {}) do count += 1 end
 		return count
-	end
-
-	@ExecSpace("ClientOnly")
-	method void BindTargetHandlers()
-		-- Binds static targets eagerly; dynamic targets are bound when their screen becomes ready.
-		for targetKey, entity in pairs(self.Targets or {}) do
-			self:BindTarget(targetKey, entity)
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -125,13 +120,15 @@ script TutorialFlowLogic extends Logic
 				end
 			end
 		elseif targetKey == "DISPATCH.DUNGEON_1" then
-			return _ExpeditionDispatchUILogic.Dungeon1Button.Entity
+			local button = _ExpeditionDispatchUILogic ~= nil and _ExpeditionDispatchUILogic.Dungeon1Button or nil
+			return button ~= nil and isvalid(button.Entity) and button.Entity or nil
 		elseif targetKey == "DISPATCH.CONFIRM" then
 			return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/ConfirmMembersButton")
 		elseif targetKey == "DISPATCH.MEMBER_LIST" then
 			return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll")
 		elseif targetKey == "DISPATCH.MANUAL" then
-			return _ExpeditionDispatchUILogic.ManualButton.Entity
+			local button = _ExpeditionDispatchUILogic ~= nil and _ExpeditionDispatchUILogic.ManualButton or nil
+			return button ~= nil and isvalid(button.Entity) and button.Entity or nil
 		end
 		return nil
 	end
@@ -194,7 +191,11 @@ script TutorialFlowLogic extends Logic
 		self.TitleText.Text = step.title
 		self.BodyText.Text = step.body
 		self.TutorialRoot.Enable = true
-		self:PositionMask(target)
+		if not self:PositionMask(target) then
+			self:Hide()
+			self:ScheduleTargetRetry()
+			return
+		end
 		log("DE-TUTORIAL STEP flow=" .. step.flowId .. " step=" .. step.stepId
 			.. " target=" .. step.targetKey)
 	end
@@ -203,10 +204,23 @@ script TutorialFlowLogic extends Logic
 	method void ScheduleTargetRetry()
 		-- Retries asynchronous UI targets without advancing or mutating tutorial progress.
 		if self.TargetRetryTimerId > 0 then return end
+		self.TargetRetryAttempts = 0
+		local retrySeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_TARGET_RETRY_SECONDS")
+		local timeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_TARGET_TIMEOUT_SECONDS")
+		if retrySeconds <= 0 then retrySeconds = 0.2 end
+		if timeoutSeconds <= 0 then timeoutSeconds = 10 end
+		local maximumAttempts = math.max(1, math.ceil(timeoutSeconds / retrySeconds))
 		self.TargetRetryTimerId = _TimerService:SetTimerRepeat(function()
 			if self.Completed or self.Skipped then self:ClearTargetRetry() return end
+			self.TargetRetryAttempts += 1
+			if self.TargetRetryAttempts >= maximumAttempts then
+				log_error("DE-TUTORIAL TARGET_TIMEOUT step=" .. tostring(self.ActiveStepId))
+				self:ClearTargetRetry()
+				self:Advance(true)
+				return
+			end
 			self:ShowIfScreenMatches()
-		end, 0.2)
+		end, retrySeconds)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -216,15 +230,58 @@ script TutorialFlowLogic extends Logic
 			_TimerService:ClearTimer(self.TargetRetryTimerId)
 			self.TargetRetryTimerId = 0
 		end
+		self.TargetRetryAttempts = 0
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PositionMask(Entity target)
+	method Vector2 ResolveOverlaySize(UITransformComponent rootTransform)
+		-- Stretch containers can report RectSize=(0,0). Derive their rendered extent from
+		-- world corners, then fall back to the parent UIGroup rectangle in the same space.
+		local candidates = { self.OverlayCoordinateRoot }
+		if isvalid(self.OverlayCoordinateRoot) and isvalid(self.OverlayCoordinateRoot.Parent) then
+			table.insert(candidates, self.OverlayCoordinateRoot.Parent)
+		end
+		for _, candidate in ipairs(candidates) do
+			if isvalid(candidate) and candidate.UITransformComponent ~= nil then
+				local corners = candidate.UITransformComponent:GetWorldCorners()
+				if corners ~= nil and #corners >= 4 then
+					local minimumX = 100000
+					local maximumX = -100000
+					local minimumY = 100000
+					local maximumY = -100000
+					for _, corner in ipairs(corners) do
+						local point = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
+						minimumX = math.min(minimumX, point.x)
+						maximumX = math.max(maximumX, point.x)
+						minimumY = math.min(minimumY, point.y)
+						maximumY = math.max(maximumY, point.y)
+					end
+					local size = Vector2(maximumX - minimumX, maximumY - minimumY)
+					if size.x > 0 and size.y > 0 then return size end
+				end
+			end
+		end
+		return Vector2.zero
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMaskElementsEnabled(boolean enabled)
+		for _, entity in ipairs({ self.DimmerTop, self.DimmerBottom, self.DimmerLeft,
+			self.DimmerRight, self.HighlightTop, self.HighlightBottom,
+			self.HighlightLeft, self.HighlightRight }) do
+			if isvalid(entity) then entity.Enable = enabled end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PositionMask(Entity target)
+		self:SetMaskElementsEnabled(false)
 		if not isvalid(target) or target.UITransformComponent == nil
-			or not isvalid(self.OverlayCoordinateRoot) then return end
+			or not isvalid(self.OverlayCoordinateRoot) then return false end
 		local corners = target.UITransformComponent:GetWorldCorners()
-		if corners == nil or #corners < 4 then return end
+		if corners == nil or #corners < 4 then return false end
 		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
+		if rootTransform == nil then return false end
 		local minimumX = 100000
 		local maximumX = -100000
 		local minimumY = 100000
@@ -242,8 +299,14 @@ script TutorialFlowLogic extends Logic
 		maximumX += padding
 		minimumY -= padding
 		maximumY += padding
-		local screenWidth = 1920
-		local screenHeight = 1080
+		local rootSize = self:ResolveOverlaySize(rootTransform)
+		local screenWidth = rootSize.x
+		local screenHeight = rootSize.y
+		if screenWidth <= 0 or screenHeight <= 0 then
+			log_error("DE-TUTORIAL OVERLAY_SIZE_INVALID")
+			return false
+		end
+		self:SetMaskElementsEnabled(true)
 		self:SetRect(self.DimmerTop, 0, (maximumY + screenHeight / 2) / 2,
 			screenWidth, math.max(0, screenHeight / 2 - maximumY))
 		self:SetRect(self.DimmerBottom, 0, (minimumY - screenHeight / 2) / 2,
@@ -265,6 +328,9 @@ script TutorialFlowLogic extends Logic
 		if messageY < -390 then messageY = maximumY + 120 end
 		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(0, messageY)
 		_UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN")
+		log("DE-TUTORIAL OVERLAY_READY width=" .. tostring(screenWidth)
+			.. " height=" .. tostring(screenHeight) .. " target=" .. tostring(self.ActiveStepId))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -278,6 +344,8 @@ script TutorialFlowLogic extends Logic
 	method void OnTargetClicked(string targetKey)
 		local step = self:CurrentStep()
 		if step == nil or step.targetKey ~= targetKey or self.Completed or self.Skipped then return end
+		local pressedTarget = self:ResolveTarget(targetKey)
+		if isvalid(pressedTarget) then _UIPresentationMotionLogic:Play(pressedTarget, "PRESS") end
 		if step.completionMode == "TARGET_CLICK" then
 			if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
 			self.AdvanceTimerId = _TimerService:SetTimerOnce(function()
@@ -356,69 +424,9 @@ script TutorialFlowLogic extends Logic
 		self.GrantRequestInFlight = true
 		self.PersistGeneration += 1
 		local requestId = "tutorial-grant-" .. tostring(self.PersistGeneration) .. ":" .. _UtilLogic:NewGuid()
+		self.LatestGrantRequestId = requestId
 		bridge:InvalidateSnapshotCache("TutorialGrant")
-		self:GrantStarterBundle(bridge, self.GrantGeneration, requestId)
-	end
-
-	@ExecSpace("Server")
-	method void GrantStarterBundle(GameRequestBridgeComponent bridgeIn, integer grantGeneration, string requestId)
-		-- Grants the onboarding wallet bundle and its state flag in one Resources save boundary.
-		local bridge = bridgeIn
-		local userId = senderUserId
-		local authCode = bridge ~= nil and bridge:ValidateCaller(userId, requestId, true) or "AUTH_INVALID"
-		if authCode ~= "OK" then self:ReceiveGrantResult(false, authCode, {}, requestId, userId) return end
-		local resource = bridge.Entity:GetComponent("script.PlayerResourceComponent")
-		local save = bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if resource == nil or save == nil then
-			self:ReceiveGrantResult(false, "DOMAIN_MISSING", {}, requestId, userId)
-			return
-		end
-		local previousPayload = resource.PayloadJson
-		local data = resource:GetData()
-		local state = data.tutorialState or {}
-		local currentGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
-		if grantGeneration ~= currentGeneration then
-			self:ReceiveGrantResult(false, "TUTORIAL_GRANT_STALE", state, requestId, userId)
-			return
-		end
-		if state.rewardGranted ~= true then
-			local grant = resource:AddWalletOnce("tutorial-starter-grant:" .. tostring(currentGeneration),
-				{ scout_ticket = 1, scout_instant_ticket = 1 })
-			if grant.ok ~= true then
-				resource.PayloadJson = previousPayload
-				self:ReceiveGrantResult(false, grant.code or "GRANT_FAILED", state, requestId, userId)
-				return
-			end
-			data = resource:GetData()
-			state = data.tutorialState or state
-			state.rewardGranted = true
-			state.grantGeneration = currentGeneration
-			data.tutorialState = state
-			data.dataVersion = (data.dataVersion or 0) + 1
-			resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
-			save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
-			local saved = save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_GRANT")
-			if not saved then resource.PayloadJson = previousPayload end
-			if not saved then
-				self:ReceiveGrantResult(false, "SAVE_FAILED", state, requestId, userId)
-				return
-			end
-		end
-		log("DE-TUTORIAL GRANT_OK generation=" .. tostring(currentGeneration)
-			.. " scout_ticket=1 scout_instant_ticket=1")
-		self:ReceiveGrantResult(true, "OK", state, requestId, userId)
-	end
-
-	@ExecSpace("Client")
-	method void ReceiveGrantResult(boolean ok, string code, table tutorialState, string requestId)
-		-- Resumes step presentation only after the server confirms the onboarding bundle save.
-		self.GrantRequestInFlight = false
-		if not ok then
-			log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(code))
-			return
-		end
-		log("DE-TUTORIAL GRANT_READY request=" .. tostring(requestId))
-		self:ApplySnapshot(tutorialState)
+		_GameRequestBridgeTutorialLogic:RequestGrantStarterBundle(bridge, self.GrantGeneration, requestId)
 	end
 
 	@ExecSpace("Client")
@@ -426,6 +434,7 @@ script TutorialFlowLogic extends Logic
 		-- Returns the tester to the product home and starts the freshly reset tutorial cycle.
 		self:ClearTargetRetry()
 		self.GrantRequestInFlight = false
+		self.LatestGrantRequestId = ""
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 		self:ApplySnapshot(tutorialState)
 		log("DE-TUTORIAL RESET_APPLIED generation=" .. tostring(self.GrantGeneration))
@@ -443,56 +452,10 @@ script TutorialFlowLogic extends Logic
 		if bridge == nil then return end
 		self.PersistGeneration += 1
 		local requestId = "tutorial-save-" .. tostring(self.PersistGeneration) .. ":" .. _UtilLogic:NewGuid()
+		self.LatestPersistRequestId = requestId
 		bridge:InvalidateSnapshotCache("TutorialProgress")
-		self:RequestPersist(bridge, self.ActiveFlowId, self.ActiveStepId,
-			self.Completed, self.Skipped, requestId)
-	end
-
-	@ExecSpace("Server")
-	method void RequestPersist(GameRequestBridgeComponent bridgeIn, string flowId, string stepId,
-		boolean completed, boolean skipped, string requestId)
-		-- Persists the current step while preserving the reset-generation reward contract.
-		local bridge = bridgeIn
-		local userId = senderUserId
-		local authCode = bridge ~= nil and bridge:ValidateCaller(userId, requestId, true) or "AUTH_INVALID"
-		if authCode ~= "OK" then
-			self:ReceivePersistResult(false, authCode, requestId, userId)
-			return
-		end
-		if not self:EnsureServerStep(flowId, stepId) then
-			self:ReceivePersistResult(false, "TUTORIAL_STEP_INVALID", requestId, userId)
-			return
-		end
-		local resource = bridge.Entity:GetComponent("script.PlayerResourceComponent")
-		local save = bridge.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if resource == nil or save == nil then
-			self:ReceivePersistResult(false, "DOMAIN_MISSING", requestId, userId)
-			return
-		end
-		local previousPayload = resource.PayloadJson
-		local data = resource:GetData()
-		local previousState = data.tutorialState or {}
-		data.tutorialState = { schemaVersion = 1, flowId = flowId, stepId = stepId,
-			completed = completed, skipped = skipped,
-			grantGeneration = math.max(1, math.floor(tonumber(previousState.grantGeneration) or 1)),
-			rewardGranted = previousState.rewardGranted == true }
-		data.dataVersion = (data.dataVersion or 0) + 1
-		resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
-		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
-		local saved = save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_PROGRESS")
-		if not saved then resource.PayloadJson = previousPayload end
-		self:ReceivePersistResult(saved, saved and "OK" or "SAVE_FAILED", requestId, userId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean EnsureServerStep(string flowId, string stepId)
-		return _UIPresentationFeatureCatalogLogic:HasTutorialStep(flowId, stepId)
-	end
-
-	@ExecSpace("Client")
-	method void ReceivePersistResult(boolean ok, string code, string requestId)
-		if ok then log("DE-TUTORIAL SAVE_OK request=" .. tostring(requestId))
-		else log_warning("DE-TUTORIAL SAVE_FAILED code=" .. tostring(code)) end
+		_GameRequestBridgeTutorialLogic:RequestPersist(bridge, self.ActiveFlowId, self.ActiveStepId,
+			self.Completed, self.Skipped, self.GrantGeneration, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -536,9 +499,26 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnTutorialRequestResult(UIPresentationEvent event)
-		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "Load" then return end
+		if event.Topic ~= "REQUEST_RESULT" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if event.Action == "TutorialGrant" then
+			if envelope == nil or envelope.clientActionId ~= self.LatestGrantRequestId then return end
+			self.LatestGrantRequestId = ""
+			self.GrantRequestInFlight = false
+			if not envelope.ok then log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(envelope.code)) return end
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			if payload ~= nil and payload.tutorialState ~= nil then self:ApplySnapshot(payload.tutorialState) end
+			return
+		end
+		if event.Action == "TutorialPersist" then
+			if envelope == nil or envelope.clientActionId ~= self.LatestPersistRequestId then return end
+			self.LatestPersistRequestId = ""
+			if envelope.ok then log("DE-TUTORIAL SAVE_OK request=" .. tostring(envelope.clientActionId))
+			else log_warning("DE-TUTORIAL SAVE_FAILED code=" .. tostring(envelope.code)) end
+			return
+		end
+		if event.Action ~= "Load" then return end
 		if envelope == nil or envelope.ok ~= true then return end
 		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "TUTORIAL_LOAD")
 		if snapshot ~= nil and self:ShouldApplyLoadedSnapshot(snapshot.tutorialState) then

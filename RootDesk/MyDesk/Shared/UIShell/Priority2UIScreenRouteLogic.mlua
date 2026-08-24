@@ -25,8 +25,10 @@ script Priority2UIScreenRouteLogic extends Logic
 			local payload = payloadJson ~= nil and payloadJson ~= ""
 				and _UIPresentationEventBusLogic:DecodeObject(payloadJson, "OPEN_OPERATOR_COMMAND") or nil
 			_UIScreenOverlayOwnerLogic:Open("OPERATOR_COMMAND")
-			_OperatorCommandConsoleUILogic:OpenAuthorizedConsole(payload ~= nil and payload.authorized == true,
-				payload ~= nil and (payload.candidates or {}) or {})
+			_OperatorCommandConsoleUILogic:OpenAuthorizedConsole(false, {})
+			if payload ~= nil and payload.draft ~= nil then
+				_OperatorCommandConsoleUILogic:SetDraft(tostring(payload.draft))
+			end
 		end
 		handlers.CLOSE_OVERLAY = function(payloadJson) _UIScreenOverlayOwnerLogic:Restore() end
 	end

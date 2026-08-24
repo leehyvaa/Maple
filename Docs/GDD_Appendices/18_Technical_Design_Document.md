@@ -1142,10 +1142,10 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 ### 17.6 공용 화면 전환·배지·온보딩
 
 - 모든 등록 Navigate 액션은 `UITransitionRouteData`의 정책을 거쳐 `FADING_OUT → LOADING → FADING_IN`으로 전환된다. 전환 계층은 입력을 차단하고 timeout/예외 시 안전하게 해제한다.
-- 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 서버 권위 상태를 집계해 0건 숨김, 빨간 점 표시, source overwrite 규칙으로 표시한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 본부 UI의 자식 노드를 늘리지 않고 독립 `NotificationBadgeGroup.ui`에서 UIBuilder 주입 target의 월드 모서리를 따라 배치한다.
+- 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 빨간 점 표시, source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 본부 UI의 자식 노드를 늘리지 않고 독립 `NotificationBadgeGroup.ui`에서 UIBuilder 주입 target의 월드 모서리를 따라 배치한다.
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
-- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 새 단계의 화면 소유권과 비동기 target을 0.2초 간격으로 재확인하여 목적 화면의 root가 늦게 활성화되어도 추가 화면 이동 없이 안내를 잇는다. 본부 HUD의 generic `Load`가 같은 지급 세대의 이전 단계를 늦게 반환하거나 terminal 상태를 되돌리려 하면 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 이를 거부하고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
+- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 무한 대기하지 않고 안전 종료한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
 
 ## 18. Replay
 

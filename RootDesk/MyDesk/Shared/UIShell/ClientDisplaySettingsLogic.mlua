@@ -6,6 +6,7 @@ script ClientDisplaySettingsLogic extends Logic
 	property boolean VerboseHotPathLogs = false
 
 	property number MasterVolume = 1
+	property boolean ReducedMotion = false
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -60,6 +61,17 @@ script ClientDisplaySettingsLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method number GetSoundVolume(number baseVolume)
 		return math.max(0, math.min(1, baseVolume * self.MasterVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetReducedMotion(boolean enabled)
+		self.ReducedMotion = enabled
+		log("DE-SETTINGS reducedMotion=" .. tostring(enabled))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsReducedMotion()
+		return self.ReducedMotion == true
 	end
 
 	@ExecSpace("ClientOnly")

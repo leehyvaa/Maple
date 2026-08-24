@@ -173,11 +173,9 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenCommandConsole(string draft)
-		-- Transfers the already-authorized command catalog into the console without a duplicate request.
-		local payloadJson = _HttpService:JSONEncode({ authorized = true,
-			candidates = self.AuthorizedCommandCandidates or {} })
+		-- Carries only the draft; the console performs its own tracked server authorization.
+		local payloadJson = _HttpService:JSONEncode({ draft = draft or "" })
 		_UIScreenStateLogic:Navigate("OPEN_OPERATOR_COMMAND", payloadJson)
-		if draft ~= "" then _OperatorCommandConsoleUILogic:SetDraft(draft) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -229,8 +227,9 @@ script OperationsAdminUILogic extends Logic
 	handler OnAuthorizationResult(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorCommands" or self.AuthorizationRequestId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
 		self.AuthorizationRequestId = ""
-		if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
+		if not envelope.ok then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if payload == nil or payload.admin == nil then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
 		self.AdminSnapshot = payload.admin

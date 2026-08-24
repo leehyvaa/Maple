@@ -58,7 +58,10 @@ script BGMStateLogic extends Logic
 		if screen == "MAILBOX" or screen == "TRANSFER_MARKET" or screen == "OBJECTIVES" or screen == "LIVEOPS" then return "SOCIAL" end
 		if screen == "DIALOG" then return "DIALOG" end
 		if screen == "SHOP" or screen == "CONVENIENCE" then return "SHOP" end
-		return "HOME"
+		if screen == "HOME" or screen == "PRODUCT_HOME" or screen == "OPERATIONS_ADMIN"
+			or screen == "OPERATOR_COMMAND" or action == "SHOW_BASE" then return "HOME" end
+		log_warning("DE-AUDIO BGM_ROUTE_UNKNOWN action=" .. tostring(action) .. " screen=" .. tostring(screen))
+		return ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -88,7 +91,7 @@ script BGMStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyState(string stateKey)
-		if not self.Ready or stateKey == self.CurrentState then return end
+		if not self.Ready or stateKey == "" or stateKey == self.CurrentState then return end
 		local selected = self:SelectTrack(stateKey)
 		if selected == nil then return end
 		self.Generation += 1

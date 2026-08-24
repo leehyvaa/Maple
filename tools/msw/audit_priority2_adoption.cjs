@@ -166,7 +166,9 @@ if (!objectiveProgress.includes("EnsureConditionValues") || !objectiveProgress.i
   || !objectiveProgress.includes("AddEquipmentOnce") || !objectiveProgress.includes("AddStackableOnce")) failures.push("OBJECTIVE_MULTI_CONDITION_OR_REWARD_MISSING");
 
 const operatorBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua");
-if (!operatorBridge.includes("GetAuthorizedCandidates") || !operatorBridge.includes("ExecuteServer")) failures.push("OPERATOR_CATALOG_AUTH_MISSING");
+if (!operatorBridge.includes("GetAuthorizedCandidates") || !operatorBridge.includes("ExecuteForUser")
+  || !operatorBridge.includes("AuthorizeMutation") || !operatorBridge.includes("AuthorizeRead")
+  || !operatorBridge.includes("ReceiveTrackedResult")) failures.push("OPERATOR_CATALOG_AUTH_MISSING");
 const operatorCommand = read("RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua");
 if (!operatorCommand.includes("BuildAuditTarget") || !operatorCommand.includes("requiredCapability")) failures.push("OPERATOR_CAPABILITY_OR_REDACTION_MISSING");
 if (!operatorCommand.includes("ServerHandlers") || operatorCommand.includes('keyword == "notice"')) failures.push("OPERATOR_HANDLER_REGISTRY_MISSING");

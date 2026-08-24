@@ -38,15 +38,9 @@ script OperatorCommandConsoleUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenAuthorizedConsole(boolean authorizedFromAdmin, table authorizedCandidates)
-		-- Keeps the console visible while loading and reuses the authorization already proven by Operations Admin.
+		-- Always revalidates this independently opened privileged surface on the server.
 		self.ScreenRoot.Enable = true
 		self.ResultText.Text = ""
-		if authorizedFromAdmin then
-			self.AuthorizationRequestId = ""
-			self.Candidates = authorizedCandidates or {}
-			self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Candidates, false)
-			return
-		end
 		self.AuthorizationRequestId = "commands:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)

@@ -1,0 +1,14 @@
+@Logic
+script GameRequestBridgeNotificationLogic extends Logic
+	@ExecSpace("Server")
+	method void RequestSummary(GameRequestBridgeComponent bridge, string requestId)
+		local userId = senderUserId
+		local authCode = bridge ~= nil and _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId) or "AUTH_INVALID"
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult("NotificationBadgeSummary", false, authCode, "", "", 0, requestId, userId)
+			return
+		end
+		local payloadJson = _NotificationBadgeProjectionLogic:BuildCountsJson(bridge.Entity)
+		bridge:ReceiveTrackedResult("NotificationBadgeSummary", true, "OK", "", payloadJson, 1, requestId, userId)
+	end
+end

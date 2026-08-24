@@ -18,6 +18,7 @@ script NotificationBadgeLogic extends Logic
 	property table SourceCounts = nil
 	property table ParentBindings = nil
 	property integer RequestGeneration = 0
+	property string LatestSummaryRequestId = ""
 	property boolean Ready = false
 
 	@ExecSpace("ClientOnly")
@@ -62,13 +63,24 @@ script NotificationBadgeLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method integer CountFor(string badgeKey)
+	method integer CountForInternal(string badgeKey, table visiting)
+		if visiting[badgeKey] then
+			log_error("DE-UI BADGE_CYCLE key=" .. tostring(badgeKey))
+			return 0
+		end
+		visiting[badgeKey] = true
 		local total = 0
 		for _, count in pairs(self.SourceCounts[badgeKey] or {}) do total += math.max(0, count or 0) end
 		for childKey, definition in pairs(self.Definitions or {}) do
-			if definition.parentKey == badgeKey then total += self:CountFor(childKey) end
+			if definition.parentKey == badgeKey then total += self:CountForInternal(childKey, visiting) end
 		end
+		visiting[badgeKey] = nil
 		return total
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountFor(string badgeKey)
+		return self:CountForInternal(badgeKey, {})
 	end
 
 	@ExecSpace("ClientOnly")
@@ -98,75 +110,15 @@ script NotificationBadgeLogic extends Logic
 		if bridge == nil then return end
 		self.RequestGeneration += 1
 		local requestId = "badge-summary-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
-		self:RequestSummary(bridge, requestId)
+		self.LatestSummaryRequestId = requestId
+		_GameRequestBridgeNotificationLogic:RequestSummary(bridge, requestId)
 		if not Environment:IsPublishedPlay() then log("DE-UI BADGE_REFRESH reason=" .. tostring(reason)) end
-	end
-
-	@ExecSpace("Server")
-	method void RequestSummary(GameRequestBridgeComponent bridgeIn, string requestId)
-		local bridge = bridgeIn
-		local userId = senderUserId
-		local authCode = bridge ~= nil and bridge:ValidateCaller(userId, requestId, true) or "AUTH_INVALID"
-		if authCode ~= "OK" then
-			self:ReceiveSummary(false, authCode, "", requestId, userId)
-			return
-		end
-		local owner = bridge.Entity
-		local counts = { MAIL_UNCLAIMED = 0, SEASON_REWARD = 0, QUEST_REWARD = 0,
-			MARKET_ACTIVITY = 0, FACILITY_READY = 0, AUTO_EXPLORATION_DONE = 0 }
-		for _, mail in ipairs(_GeneralMailLogic:BuildSnapshot(owner) or {}) do
-			if mail.state ~= "CLAIMED" and mail.state ~= "EXPIRED" and mail.state ~= "REVOKED" then
-				counts.MAIL_UNCLAIMED += 1
-			end
-		end
-		local marketResult = _TransferMarketApplicationLogic:QueryMailbox(owner)
-		if marketResult ~= nil and marketResult.ok and marketResult.payloadJson ~= "" then
-			local payload = _HttpService:JSONDecode(marketResult.payloadJson)
-			for _, mail in ipairs(payload ~= nil and payload.mailbox ~= nil and payload.mailbox.mails or {}) do
-				if mail.isRead ~= true then counts.MARKET_ACTIVITY += 1 end
-			end
-		end
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local resourceData = resources ~= nil and resources:GetData() or nil
-		local pendingData = pending ~= nil and pending:GetData() or nil
-		if resourceData ~= nil then
-			local now = DateTime.UtcNow.Elapsed
-			if _SeasonRewardDomainLogic:NextClaimableTier(resourceData, "FREE", now) > 0 then counts.SEASON_REWARD += 1 end
-			if _SeasonRewardDomainLogic:NextClaimableTier(resourceData, "PREMIUM", now) > 0 then counts.SEASON_REWARD += 1 end
-		end
-		for _, row in ipairs(_ObjectiveProgressLogic:BuildSnapshot(owner) or {}) do
-			if row.state == "COMPLETABLE" then counts.QUEST_REWARD += 1 end
-		end
-		for key, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
-			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.state == "CLAIMABLE" then
-				counts.AUTO_EXPLORATION_DONE += 1
-			end
-		end
-		for key, job in pairs(pendingData ~= nil and pendingData.lifecycle ~= nil
-			and pendingData.lifecycle.jobs or {}) do
-			if key ~= "schemaVersion" and job.state == "READY" then counts.FACILITY_READY += 1 end
-		end
-		self:ReceiveSummary(true, "OK", _HttpService:JSONEncode(counts), requestId, userId)
-	end
-
-	@ExecSpace("Client")
-	method void ReceiveSummary(boolean ok, string code, string countsJson, string requestId)
-		if not ok then
-			log_warning("DE-UI BADGE_SUMMARY_FAILED code=" .. tostring(code))
-			return
-		end
-		local counts = _HttpService:JSONDecode(countsJson)
-		if type(counts) ~= "table" then return end
-		for badgeKey, count in pairs(counts) do
-			self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0))
-		end
-		log("DE-UI BADGE_SUMMARY_OK request=" .. tostring(requestId))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ObserveNavigation(string action)
-		local visible = action == "OPEN_PRODUCT_HOME" or action == "SHOW_BASE"
+		local visible = _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
+			or _UIScreenStateLogic.CurrentScreen == "HOME"
 		if isvalid(self.BadgeLayerRoot) then self.BadgeLayerRoot.Enable = visible end
 		if visible then
 			self:PositionBadges()
@@ -201,6 +153,16 @@ script NotificationBadgeLogic extends Logic
 		if event.Topic ~= "REQUEST_RESULT" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if event.Action == "NotificationBadgeSummary" then
+			if envelope == nil or envelope.clientActionId ~= self.LatestSummaryRequestId then return end
+			self.LatestSummaryRequestId = ""
+			if not envelope.ok then log_warning("DE-UI BADGE_SUMMARY_FAILED code=" .. tostring(envelope.code)) return end
+			local counts = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			if counts == nil then return end
+			for badgeKey, count in pairs(counts) do self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0)) end
+			log("DE-UI BADGE_SUMMARY_OK request=" .. tostring(envelope.clientActionId))
+			return
+		end
 		if envelope == nil or envelope.ok ~= true then return end
 		if event.Action == "Load" then
 			self:RequestRefresh("LOAD")

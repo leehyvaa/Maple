@@ -66,7 +66,7 @@
 3. 아직 구현되지 않았으면 공용 기반을 한 번만 만들고 세 계획의 요구사항을 함께 만족시킨다.
 4. 동일 역할의 `Logic`, UI 그룹, 데이터셋이 둘 이상 생기려 하면 구현을 중단하고 소유권부터 통합한다.
 
-Soul Hero에서 별도로 요청된 전투 피해 숫자는 이미 이식했다. 월드 전용 `DamageSkinService`를 Screen UI에 억지로 연결하지 않고, `COMBAT.DAMAGE_DIGIT.{NORMAL|CRITICAL}.{0..9}` logical key를 `PresentationAssetData`와 `PresentationAssetVariantData`에 함께 등록했다. `ExpeditionReplayCuePresenterLogic`은 플랫폼 resolver가 반환한 원본 Sprite를 preload한 뒤 자릿수별로 복제하며, 조립 실패 시에만 기존 단일 `DamageText`를 사용한다.
+Soul Hero에서 별도로 요청된 전투 피해 숫자는 이미 이식했다. 월드 전용 `DamageSkinService`를 Screen UI에 억지로 연결하지 않고, `COMBAT.DAMAGE_DIGIT.{NORMAL|CRITICAL}.{0..9}` logical key를 `PresentationAssetData`와 `PresentationAssetVariantData`에 함께 등록했다. `DamageNumberPresenterLogic`은 플랫폼 resolver가 반환한 원본 Sprite를 preload한 뒤 자릿수별로 복제하며, 부분 생성 실패 시 해당 시도의 clone을 모두 정리한 뒤에만 기존 단일 `DamageText`를 사용한다. `ExpeditionReplayCuePresenterLogic`은 cue 전달과 폴백 선택만 소유한다.
 
 ---
 

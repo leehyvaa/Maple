@@ -61,12 +61,22 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			local maxDisplayCount = math.floor(tonumber(dataSet:GetCell(row, "maxDisplayCount")) or 0)
 			local priority = math.floor(tonumber(dataSet:GetCell(row, "priority")) or 0)
 			if badgeKey == "" or definitions[badgeKey] ~= nil
-				or (displayMode ~= "DOT" and displayMode ~= "COUNT") or maxDisplayCount < 1 then return nil end
+				or displayMode ~= "DOT" or maxDisplayCount ~= 1 then return nil end
 			definitions[badgeKey] = { badgeKey = badgeKey, parentKey = parentKey,
 				displayMode = displayMode, maxDisplayCount = maxDisplayCount, priority = priority }
 		end
 		for _, definition in pairs(definitions) do
 			if definition.parentKey ~= "" and definitions[definition.parentKey] == nil then return nil end
+		end
+		for badgeKey, _ in pairs(definitions) do
+			local visited = {}
+			local cursor = badgeKey
+			while cursor ~= "" do
+				if visited[cursor] then return nil end
+				visited[cursor] = true
+				local definition = definitions[cursor]
+				cursor = definition ~= nil and definition.parentKey or ""
+			end
 		end
 		return definitions
 	end
@@ -75,6 +85,13 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		-- Builds ordered tutorial flows with navigation, target-click, and domain-success completion modes.
 		local dataSet = _DataService:GetTable("TutorialStepData")
 		if dataSet == nil then return nil end
+		local allowedScreens = { PRODUCT_HOME = true, SCOUT = true, DUNGEON_EXPEDITION = true }
+		local allowedTargets = { ["HQ.SCOUT_BUTTON"] = true, ["SCOUT.SLOT_1_ACTION"] = true,
+			["SCOUT.SLOT_1_INSTANT"] = true, ["SCOUT.REVEAL_DISMISS"] = true,
+			["SCOUT.CLOSE"] = true, ["HQ.MANUAL_BUTTON"] = true,
+			["DISPATCH.AVAILABLE_SQUAD"] = true, ["DISPATCH.DUNGEON_1"] = true,
+			["DISPATCH.CONFIRM"] = true, ["DISPATCH.MEMBER_LIST"] = true,
+			["DISPATCH.MANUAL"] = true }
 		local stepsByFlow = {}
 		local stepIndexById = {}
 		local lastOrderByFlow = {}
@@ -90,8 +107,13 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			if flowId == "" or stepId == "" or stepOrder < 1 or requiredScreen == "" or targetKey == ""
 				or (completionMode ~= "NAVIGATION" and completionMode ~= "TARGET_CLICK"
 					and completionMode ~= "SIGNAL") then return nil end
+			if completionMode == "TARGET_CLICK" and expectedAction ~= "" then return nil end
+			if completionMode ~= "TARGET_CLICK" and expectedAction == "" then return nil end
+			if allowedScreens[requiredScreen] ~= true or allowedTargets[targetKey] ~= true then return nil end
+			if stepIndexById[flowId .. ":" .. stepId] ~= nil then return nil end
 			if lastOrderByFlow[flowId] ~= nil and stepOrder <= lastOrderByFlow[flowId] then return nil end
 			lastOrderByFlow[flowId] = stepOrder
+			if not enabled then continue end
 			stepsByFlow[flowId] = stepsByFlow[flowId] or {}
 			local step = { flowId = flowId, stepId = stepId, stepOrder = stepOrder,
 				requiredScreen = requiredScreen, targetKey = targetKey,
