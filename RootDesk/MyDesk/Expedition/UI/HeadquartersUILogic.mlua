@@ -222,12 +222,8 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshResourceHud()
-		-- Updates client presentation state for refresh resource hud.
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
-		bridge:RequestLoadCached("hq-resource-load-" .. _UtilLogic:NewGuid(), false)
+		-- Delegates the cached resource request to the headquarters navigation support owner.
+		_HeadquartersNavigationSupportLogic:RefreshResourceHud(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -261,41 +257,8 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Navigate(string screenId, string state, boolean pushHistory)
-		-- Updates client presentation state for navigate.
-		if self.ScreenEntities[screenId] == nil then
-			self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.002"))
-			return
-		end
-		if pushHistory and self.CurrentScreen ~= screenId then
-			table.insert(self.History, self.CurrentScreen)
-		end
-		for id, entity in pairs(self.ScreenEntities) do
-			entity.Enable = id == screenId
-		end
-		self.CurrentScreen = screenId
-		_UIScreenStateLogic:SetProductSection(screenId)
-		self.CurrentState = state
-		local names = { HOME = _PresentationCopyCatalogLogic:Text("ui.headquarters.003"),
-			SETTINGS = _PresentationCopyCatalogLogic:Text("ui.settings.001"),
-			ALLIANCE = _PresentationCopyCatalogLogic:Text("ui.headquarters.004"),
-			ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
-			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
-		self.HeaderText.Text = names[screenId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.003")
-		self.StateText.Text = state == "LOADING"
-			and _PresentationCopyCatalogLogic:Text("ui.headquarters.007")
-			or state == "ERROR"
-			and _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
-			or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
-		if isvalid(self.LoadingSpinnerEntity) then
-			self.LoadingSpinnerEntity.Enable = state == "LOADING"
-		end
-		self.CloseButton.Entity.Enable = screenId ~= "HOME"
-		self:LayoutSettingsChrome(screenId)
-		_HeadquartersLifecycleSupportLogic:ApplyPriority2FeatureVisibility(self)
-		if screenId == "SETTINGS" then
-			self:RefreshSettingsScreen()
-		end
-		log("DE-UI NAV screen=" .. screenId .. " close=" .. tostring(self.CloseButton.Entity.Enable))
+		-- Delegates internal screen ownership while preserving the public UI binding surface.
+		_HeadquartersNavigationSupportLogic:Navigate(self, screenId, state, pushHistory)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -342,51 +305,20 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetState(string state, string message)
-		-- Updates client presentation state for set state.
-		local allowed = state == "CLOSED"
-			or state == "LOADING"
-			or state == "CONTENT"
-			or state == "EMPTY"
-			or state == "ERROR"
-			or state == "SUBMITTING"
-		if not allowed then
-			state = "ERROR"
-		end
-		self.CurrentState = state
-		local labels = { CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.010"),
-			LOADING = _PresentationCopyCatalogLogic:Text("ui.headquarters.007"),
-			CONTENT = _PresentationCopyCatalogLogic:Text("ui.headquarters.011"),
-			EMPTY = _PresentationCopyCatalogLogic:Text("ui.headquarters.012"),
-			ERROR = _PresentationCopyCatalogLogic:Text("ui.headquarters.008"),
-			SUBMITTING = _PresentationCopyCatalogLogic:Text("ui.headquarters.013") }
-		local label = labels[state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
-		self.StateText.Text = state == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
+		-- Delegates validated state rendering to the headquarters navigation support owner.
+		_HeadquartersNavigationSupportLogic:SetState(self, state, message)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FormatErrorMessage(string code)
-		-- Updates client presentation state for format error message.
-		local messages = {
-			ALLIANCE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.headquarters.014"),
-			ALLIANCE_ALREADY_JOINED = _PresentationCopyCatalogLogic:Text("ui.headquarters.015"),
-			ALLIANCE_FULL = _PresentationCopyCatalogLogic:Text("ui.headquarters.016"),
-			OWNER_CANNOT_LEAVE_MULTI_MEMBER = _PresentationCopyCatalogLogic:Text("ui.headquarters.119"),
-			SEASON_REGISTRATION_CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.017"),
-			SEASON_SQUAD_REQUIRED = _PresentationCopyCatalogLogic:Text("ui.headquarters.018")
-		}
-		return messages[code] or _PresentationCopyCatalogLogic:Text("ui.headquarters.019")
+		-- Delegates localized error selection to the headquarters navigation support owner.
+		return _HeadquartersNavigationSupportLogic:FormatErrorMessage(code)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		-- Updates client presentation state for back.
-		if #self.History == 0 then
-			self:Navigate("HOME", "CONTENT", false)
-			return
-		end
-		local target = self.History[#self.History]
-		table.remove(self.History, #self.History)
-		self:Navigate(target, "CONTENT", false)
+		-- Delegates internal back-stack traversal while keeping the bound callback stable.
+		_HeadquartersNavigationSupportLogic:Back(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -406,35 +338,26 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenHistory()
-		-- Opens history in the owning client UI surface.
-		self:Navigate("REPORT", "LOADING", true)
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			self:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
-			return
-		end
-		_GameRequestBridgeExplorationLogic:RequestGetRunHistory(bridge,"history-" .. _UtilLogic:NewGuid())
+		-- Delegates run-history opening while keeping the bound callback stable.
+		_HeadquartersNavigationSupportLogic:OpenHistory(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderHistory()
-		-- Updates client presentation state for render history.
-		local result = _RunHistoryPresenterLogic:Render()
-		self:SetState(result.state, result.message)
+		-- Delegates current run-history page rendering.
+		_HeadquartersNavigationSupportLogic:RenderHistory(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReportPrevious()
-		-- Updates client presentation state for report previous.
-		local result = _RunHistoryPresenterLogic:Previous()
-		self:SetState(result.state, result.message)
+		-- Delegates previous-page history navigation.
+		_HeadquartersNavigationSupportLogic:ReportPrevious(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReportNext()
-		-- Updates client presentation state for report next.
-		local result = _RunHistoryPresenterLogic:Next()
-		self:SetState(result.state, result.message)
+		-- Delegates next-page history navigation.
+		_HeadquartersNavigationSupportLogic:ReportNext(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -764,97 +687,9 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildHeadquartersSeasonLines(table season, table registration, boolean offSeason, table calendar)
-		local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
-		local conditions = season.conditions or {}
-		local leagueName = self.SelectedLeague == "TRACK_A"
-			and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
-			or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
-		local stateNames = {
-			REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
-			PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"),
-			MAIN_TOURNAMENT = _PresentationCopyCatalogLogic:Text("champions.stage.main_tournament"),
-			FINALS = _PresentationCopyCatalogLogic:Text("champions.stage.finals"),
-			RESULTS_READY = _PresentationCopyCatalogLogic:Text("champions.stage.results_ready"),
-			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082")
-		}
-		local mutationNames = {
-			TRAP_DENSITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.111"),
-			ELITE_MONSTERS = _PresentationCopyCatalogLogic:Text("ui.headquarters.088"),
-			FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"),
-			SUPPLY_SCARCITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.087"),
-			RAPID_PURSUIT = _PresentationCopyCatalogLogic:Text("ui.headquarters.112"),
-			ARCANE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.113"),
-			ARMORED_HOSTS = _PresentationCopyCatalogLogic:Text("ui.headquarters.114"),
-			LASTING_WOUNDS = _PresentationCopyCatalogLogic:Text("ui.headquarters.115")
-		}
-		local terrainNames = {
-			FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"),
-			FLOODED_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.116"),
-			VOLCANIC_RIFT = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"),
-			FROZEN_KEEP = _PresentationCopyCatalogLogic:Text("ui.headquarters.091"),
-			ANCIENT_MINE = _PresentationCopyCatalogLogic:Text("ui.headquarters.117"),
-			SKY_FORTRESS = _PresentationCopyCatalogLogic:Text("ui.headquarters.118")
-		}
-		local prelimMatches = registration.prelimMatchesPlayed or 0
-		local prelimLimit = registration.prelimMatchLimit or 3
-		local mainMatches = registration.mainMatchesPlayed or 0
-		local mainLimit = registration.mainMatchLimit or 3
-		local finalsMatches = registration.finalsMatchesPlayed or 0
-		local finalsLimit = registration.finalsMatchLimit or 1
-		local stateLabel = stateNames[league.state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")
-		if offSeason then
-			stateLabel = _PresentationCopyCatalogLogic:Text("ui.headquarters.110")
-		end
-		local lines = {
-			_PresentationCopyCatalogLogic:Text("ui.headquarters.092")
-				.. tostring(season.seasonId or "-")
-				.. " · "
-				.. leagueName
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.093")
-				.. stateLabel,
-			_PresentationCopyCatalogLogic:Text("ui.headquarters.094")
-				.. tostring(league.entrantCount or 0)
-				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.prelim_matches") .. ": " .. tostring(prelimMatches) .. "/" .. tostring(prelimLimit)
-				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.main_matches") .. ": " .. tostring(mainMatches) .. "/" .. tostring(mainLimit)
-				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.stage.finals") .. ": " .. tostring(finalsMatches) .. "/" .. tostring(finalsLimit),
-			_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
-				.. (mutationNames[conditions.mutationId]
-				or tostring(conditions.mutationId or _PresentationCopyCatalogLogic:Text("ui.headquarters.097")))
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.098")
-				.. (terrainNames[conditions.terrainId]
-				or tostring(conditions.terrainId or _PresentationCopyCatalogLogic:Text("ui.headquarters.099"))),
-			registration.registered == true
-				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100")
-				.. tostring(registration.league)
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.101")
-				.. tostring(registration.rosterSize or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.102"))
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.103"),
-		}
-		if registration.registered == true then
-			local statusParts = {}
-			if registration.qualifiedMain == true then
-				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_main") .. "]")
-			end
-			if registration.qualifiedFinals == true then
-				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_finals") .. "]")
-			end
-			if registration.finalPlacement ~= nil and registration.finalPlacement > 0 then
-				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.final_placement") .. " " .. tostring(registration.finalPlacement) .. "]")
-			end
-			if #statusParts > 0 then
-				table.insert(lines, table.concat(statusParts, " "))
-			end
-			local tier = registration.settledRewardTier ~= "" and registration.settledRewardTier or registration.previewRewardTier
-			if tier ~= nil and tier ~= "" then
-				table.insert(lines, _PresentationCopyCatalogLogic:Text("champions.status.guaranteed_reward") .. ": " .. tostring(tier))
-			end
-		end
-		if league.devFallback ~= nil and league.devFallback ~= "" then
-			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.104"))
-		end
-		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.108"))
-		return lines
+		-- Delegates championship copy assembly to its dedicated presentation owner.
+		return _HeadquartersChampionsPresenterLogic:BuildSeasonLines(self.SelectedLeague,
+			season, registration, offSeason)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -44,6 +44,8 @@
 - `_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")` 후 `_UIScreenStateLogic:Navigate("OPEN_SQUAD_FORMATION", "{\"squadId\":\"squad-02\"}")` 경로로 검증했다. 최종 소유권은 `layer=BASE screen=SQUAD`, `FormationInitialized=true`, loading/error overlay는 모두 false였다.
 - 한 번의 진입에서 `FORMATION_INITIALIZE_DEFERRED` 1회 뒤 `FORMATION_INITIALIZED` 1회만 발생했다. 최신 snapshot의 roster 12명과 저장된 선택 3명을 사용했고 avatar appearance preload도 성공했으며 런타임 Error는 0건이었다.
 
+> 2026-08-25 정정: 당시 현지화 감사의 남은 실패였던 `ManualExplorationActivityPresenterLogic` 사건 문구는 `LocaleAdventureData`의 `ui.manual.*`로 이관했고, 이후 `audit_localization.cjs`는 통과한다. 키 수는 그 이후 카탈로그 추가로 늘어났다. 위 2,151개와 실패 1건은 2026-08-25 편성 작업 시점의 기록이다.
+
 #### 5.1.1 편성 화면 재배치와 액션 버튼 복구 — 2026-08-24
 
 - 기존 `SquadBackButton`과 `SquadConfirmButton`은 엔티티와 입력 바인딩이 있었지만 표시 순서가 각각 4·5로 배경 `Window`의 23보다 낮아 실화면에서 완전히 가려졌다.

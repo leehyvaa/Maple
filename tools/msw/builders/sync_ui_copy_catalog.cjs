@@ -19,6 +19,7 @@ const DATA_DIR = path.join(ROOT, "RootDesk", "MyDesk", "Data", "Catalogs");
 const KEY_PATH = path.join(DATA_DIR, "ContentLocaleKeys.csv");
 const TARGETS = {
   ManualExplorationUILogic: "manual",
+  ManualExplorationActivityPresenterLogic: "manual",
   ExpeditionMaintenanceUILogic: "maintenance",
   FacilityManagementUILogic: "facility",
   ExpeditionDispatchUILogic: "dispatch",

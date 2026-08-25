@@ -110,10 +110,16 @@ function normalizeProductionUiQuality() {
         patchFixedSize(builder, entity.path, 88, 88);
         builder.patch(entity.path, { display_order: 1000 });
         const iconPath = `${entity.path}/Icon`;
-        if (builder.find(iconPath)) {
-          patchFixedSize(builder, iconPath, 48, 48);
-          builder.patch(iconPath, { display_order: 1001 });
+        if (!builder.find(iconPath)) {
+          builder.sprite(iconPath, {
+            anchor: "center", pos: [0, 0], rect_size: [48, 48], image_ruid: R.close,
+            color: "#FFFFFF", alpha: 1, raycast: false, display_order: 1001,
+          });
         }
+        patchFixedSize(builder, iconPath, 48, 48);
+        builder.patch(iconPath, { display_order: 1001 });
+      } else if (entity.kind === "BTN" && (entity.size[0] < 88 || entity.size[1] < 88)) {
+        patchFixedSize(builder, entity.path, Math.max(88, entity.size[0]), Math.max(88, entity.size[1]));
       }
     }
 
@@ -138,6 +144,7 @@ function normalizeProductionUiQuality() {
       if (entity.name === "CloseButton") {
         sprite.Color.a = 0;
       } else if (entity.kind === "BTN"
+          || Math.abs((sprite.Color.a ?? 1) - 0.235294119) < 0.02
           || /\/(Star[1-5]|Img_Icon|Img_Outline|Item|Img_Rotation)$/.test(entity.path)) {
         sprite.Color.a = 1;
       }
@@ -165,17 +172,26 @@ function refactorMaintenance() {
   requireCanonicalTemplate(builder, `${viewport}/ItemTemplate`,
     Array.from({ length: 30 }, (_, index) => `${viewport}/RosterButton${String(index + 1).padStart(2, "0")}`));
   configureRecycler(builder, viewport, "ItemTemplate", 1);
-  // Remove inert legacy layout leaves retained by the pre-package builder. They have
-  // no bindings or children; two separators also carried visible empty RUID warnings.
+  // Keep the disabled compatibility containers used by the tab contract, while removing
+  // decorative inert leaves that have neither bindings nor children.
+  for (const tab of ["Character", "Equipment", "Growth", "GrowthItems", "Special"]) {
+    const contentPath = `/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/${tab}Tab/Content`;
+    if (!builder.find(contentPath)) {
+      builder.empty(`ScreenRoot/Window/${tab}Tab/Content`, { anchor: "stretch", enable: false });
+    } else {
+      builder.patch(contentPath, { enable: false });
+    }
+  }
+  const growthItemsTitle = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthItemsTab/Title";
+  if (!builder.find(growthItemsTitle)) {
+    builder.text("ScreenRoot/Window/GrowthItemsTab/Title", "성장 아이템", {
+      anchor: "top-center", pos: [0, -24], rect_size: [600, 52], font_size: 30,
+      color: "#FFF4D8", display_order: 10,
+    });
+  }
   for (const leaf of [
-    "CharacterTab/Content",
     "CharacterTab/DetailPanel/WoodSeparator",
-    "EquipmentTab/Content",
     "EquipmentTab/CurrentPanel/WoodSeparator",
-    "GrowthItemsTab/Content",
-    "GrowthItemsTab/Title",
-    "GrowthTab/Content",
-    "SpecialTab/Content",
   ]) {
     const target = `/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/${leaf}`;
     if (builder.find(target)) builder.remove(target);
@@ -251,30 +267,7 @@ function refactorHeadquartersControls() {
   if (btnTransform) btnTransform.RectSize = { x: 456, y: 88 };
 
   const selector = `${settings}/StatLabelSelector`;
-  if (!builder.find(selector)) {
-    builder.empty("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector", {
-      anchor: "center", pos: [0, -15], rect_size: [456, 88], display_order: 20,
-    });
-    builder.text("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Text", "KO", {
-      anchor: "center", rect_size: [250, 52], font_size: 26, color: "#26324A", display_order: 1,
-    });
-    builder.button("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Btn_Prev", "<", {
-      anchor: "left-center", pos: [44, 0], rect_size: [88, 88], image_ruid: R.back, display_order: 2,
-    });
-    builder.button("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Btn_Next", ">", {
-      anchor: "right-center", pos: [-44, 0], rect_size: [88, 88], image_ruid: R.arrowRight, display_order: 3,
-    });
-    builder.scrollLayout("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/ScrollLayout", {
-      anchor: "bottom-center", pos: [0, 0], rect_size: [100, 12], layout_type: 0,
-      spacing: 8, cell_size: [12, 12], use_scroll: false, enable: false, display_order: 4,
-    });
-    builder.sprite("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Item", {
-      anchor: "center", rect_size: [12, 12], image_ruid: R.select, enable: false, display_order: 5,
-    });
-  }
-  builder.upsertComponent(selector, "script.UIHorizontalSelector", {
-    IsLoop: true, UseIndicator: false, UseAnimation: false,
-  });
+  if (builder.find(selector)) builder.remove(selector);
 
   const volume = `${settings}/VolumeSlider`;
   if (!builder.find(volume)) {
@@ -295,18 +288,7 @@ function refactorHeadquartersControls() {
   });
 
   const toggle = `${settings}/VerboseToggle`;
-  if (!builder.find(toggle)) {
-    builder.button("ScreenRoot/Window/ContentRoot/SETTINGS/VerboseToggle", "", {
-      anchor: "center", pos: [0, -165], rect_size: [300, 64], image_ruid: R.secondary, display_order: 22,
-    });
-    builder.text("ScreenRoot/Window/ContentRoot/SETTINGS/VerboseToggle/OnState", "LOG ON", {
-      anchor: "stretch", rect_size: [300, 64], font_size: 22, color: "#66D39A", enable: false, display_order: 1,
-    });
-    builder.text("ScreenRoot/Window/ContentRoot/SETTINGS/VerboseToggle/OffState", "LOG OFF", {
-      anchor: "stretch", rect_size: [300, 64], font_size: 22, color: "#8E96A8", display_order: 2,
-    });
-  }
-  builder.upsertComponent(toggle, "script.UICompoundButton", { IsOn: false, UseAnimation: false });
+  if (builder.find(toggle)) builder.remove(toggle);
 
   const spinner = "/ui/HeadquartersUI/ScreenRoot/Window/LoadingSpinner";
   if (!builder.find(spinner)) {
@@ -339,9 +321,7 @@ function refactorHeadquartersControls() {
         SettingsBodyText: "ScreenRoot/Window/ContentRoot/SETTINGS/Body",
         SettingsBackButton: "ScreenRoot/Window/ContentRoot/SETTINGS/BackButton",
         LanguageDropdownEntity: "ScreenRoot/Window/ContentRoot/SETTINGS/LanguageDropdown",
-        StatLabelSelectorEntity: "ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector",
         VolumeSliderEntity: "ScreenRoot/Window/ContentRoot/SETTINGS/VolumeSlider",
-        VerboseToggleEntity: "ScreenRoot/Window/ContentRoot/SETTINGS/VerboseToggle",
         LoadingSpinnerEntity: "ScreenRoot/Window/LoadingSpinner",
       },
     },
@@ -492,12 +472,20 @@ function themeRemainingUi() {
   }
 }
 
-refactorDispatch();
-refactorMaintenance();
-refactorHeadquartersControls();
-refactorShopPagination();
-refactorMailboxList();
-refactorRewardSummaryList();
-refactorPartyHudProgressBars();
-themeRemainingUi();
-normalizeProductionUiQuality();
+if (process.argv.includes("--normalize-only")) {
+  normalizeProductionUiQuality();
+} else if (process.argv.includes("--maintenance-only")) {
+  refactorMaintenance();
+} else if (process.argv.includes("--headquarters-only")) {
+  refactorHeadquartersControls();
+} else {
+  refactorDispatch();
+  refactorMaintenance();
+  refactorHeadquartersControls();
+  refactorShopPagination();
+  refactorMailboxList();
+  refactorRewardSummaryList();
+  refactorPartyHudProgressBars();
+  themeRemainingUi();
+  normalizeProductionUiQuality();
+}

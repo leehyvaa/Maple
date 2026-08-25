@@ -106,11 +106,9 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `FADING_OUT` | fade-out 완료 | 현재 generation | pending route dispatch | `LOADING` |
 | `LOADING` | mode별 최소 유지 완료 | `NONE`=0초, `DATA`=짧은 유지, `SCENE`=기본 유지 | 팁 정리, fade-in 시작 | `FADING_IN` |
 | `FADING_IN` | fade-in 완료 | 현재 generation | overlay 숨김, input 차단 해제 | `IDLE` |
-| `ANY` | route 실패·timeout | 현재 generation | 안전 route 복구, overlay와 input 차단 해제 | `IDLE` |
+| `ANY` | route 실패·timeout | 현재 generation | 미dispatch면 안전 route 1회 후 overlay와 input 차단 해제 | `IDLE` |
 
-서버 RPC와 화면 콘텐츠의 실제 준비 상태는 전환 상태 머신에 등록하지 않고 각 화면의 `LoadingOverlay`에서 표시한다.
-| `ANY` | 전환 전체 timeout | `UITransitionLogic.TotalElapsed >= timeout` | route 복구, input blocker 해제, ledger reset | `EMPTY` |
-| `ANY` | 과거 generation 완료 신호 | generation 불일치 또는 task 없음 | 변경 없음, `false` 반환 | 현재 상태 유지 |
+서버 RPC와 화면 콘텐츠의 실제 준비 상태는 전환 상태 머신에 등록하지 않고 각 화면의 `LoadingOverlay`에서 표시한다. `loadingMode` 허용값은 `NONE`/`DATA`/`SCENE`이며, 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 전환 timeout은 `Recover` 뒤 `IDLE`로 돌아가며 별도 task 원장을 두지 않는다.
 
 ## Combat Report / Rule Codex Ownership
 

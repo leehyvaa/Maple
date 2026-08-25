@@ -3,7 +3,7 @@
 > 문서 상태: MSW 네이티브 기준 전면 개정본
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
-> 최종 갱신: 2026-07-24
+> 최종 갱신: 2026-08-25
 > 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 > mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
@@ -1129,8 +1129,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - node는 UIBuilder button, edge는 LineGUIRendererComponent로 표현한다.
 - 미발견 node type을 Client payload에 넣지 않는다.
 - 이동 불가 node interaction을 끈다.
-- 그래프를 GridView로 왜곡하지 않는다.
-- 큰 목록은 GridView 또는 공식 RecycleScrollView package를 검토한다.
+- 그래프를 GridView나 RecycleScrollView로 왜곡하지 않는다.
 
 ### 17.5 responsive/accessibility
 
@@ -1148,8 +1147,10 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
 - 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 무한 대기하지 않고 안전 종료한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
-- `UITransitionLogic`은 `UITransitionRouteData.loadingMode`의 `NONE`/`DATA`/`SCENE`에 따라 팁 표시와 최소 유지 시간만 선택한다. 서버 RPC와 화면 콘텐츠 준비는 각 화면의 `LoadingOverlay`가 계속 소유하고, 알 수 없는 준비율을 가짜 퍼센트로 표시하지 않는다.
+- `UITransitionLogic`은 `UITransitionRouteData.loadingMode`의 `NONE`/`DATA`/`SCENE`에 따라 팁 표시와 최소 유지 시간만 선택한다. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`, 실제 맵·씬 전환만 `SCENE`으로 분류한다. 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 서버 RPC와 화면 콘텐츠 준비는 각 화면의 `LoadingOverlay`가 계속 소유하고, 알 수 없는 준비율을 가짜 퍼센트로 표시하지 않는다.
 - `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 설정은 `Resources.audioSettings`에 원자적으로 저장한다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
+- 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
+- 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 UIShell `RecycleScrollView`를 사용한다. 상점 페이지 번호는 `UICenteredPagination`이며 페이지당 상품 슬롯은 6개다.
 - 전투 리포트는 `CombatReportProjectorLogic`이 `schemaVersion`, `winner`, `endTick`, `partyStates`와 파티 합계를 읽기 전용 모델로 변환한다. 보스 기여도는 서버 필드가 없으면 숨기고, 0 합계의 점유율은 0으로 처리한다.
 - `ContextAdviceLogic`은 받은 피해 과다와 보급 부족을 세션 한정 cooldown·노출 상한으로 제어하며 `TutorialFlowLogic`의 저장·지급·완료 상태를 읽거나 쓰지 않는다.
 
@@ -1490,7 +1491,7 @@ ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.
 | Resource | 조건부 비채택 | UTC 충전 필드만 참고. 기존 Resources key와 operation ID 정산 saga 유지 |
 | DropTableResolver | core 비채택 | DataSet 구조만 참고하고 ServerOnly integer PRNG resolver 사용 |
 | GameEvent | 전역 일정이 필요할 때 검토 | core scheduler 대체 아님 |
-| RecycleScrollView | 대형 목록에서 검토 | graph에는 사용하지 않음 |
+| RecycleScrollView | 공식 package는 추가 설치하지 않음. 기존 UIShell `RecycleScrollView`를 목록 UI에 사용 | 던전 노드 graph에는 사용하지 않음 |
 | Mail | overflow 요구가 확정될 때 검토 | MVP 기본 의존 아님 |
 
 package를 설치하기 전 README, component 충돌, 저장 key, authority를 검토한다.

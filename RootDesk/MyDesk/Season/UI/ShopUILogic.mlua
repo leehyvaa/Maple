@@ -11,13 +11,7 @@ script ShopUILogic extends Logic
 
 	property ButtonComponent ChargeTabButton = "2621814c-1975-4943-b521-ab17206e88b6"
 
-	property Entity PaginationEntity = "5f652a83-d720-4e84-9312-37b617818f97"
-
-	property ButtonComponent PreviousPageButton = "9b1aa675-5080-4ae1-b19f-055e74d0925d"
-
-	property ButtonComponent NextPageButton = "29e46cb5-8085-4b78-b556-40f21c341ef2"
-
-	property TextGUIRendererComponent PageText = "8e6990fa-5019-466c-b13f-ba6c8f647a61"
+	property Entity PaginationEntity = "acc09681-fb77-4fb9-beab-737ea3b3dd29"
 
 	property TextGUIRendererComponent BalanceText = "e6f1b8b7-4e6a-40bc-87f2-9de2b16d2169"
 
@@ -210,18 +204,6 @@ script ShopUILogic extends Logic
 					self.SelectedQuantity = 1
 					self:CloseConfirmPopup()
 					self:Render()
-				end)
-		end
-		if isvalid(self.PreviousPageButton) then
-			self.Handlers.previousPage = self.PreviousPageButton.Entity:ConnectEvent(ButtonClickEvent,
-				function()
-					self:ChangePage(-1)
-				end)
-		end
-		if isvalid(self.NextPageButton) then
-			self.Handlers.nextPage = self.NextPageButton.Entity:ConnectEvent(ButtonClickEvent,
-				function()
-					self:ChangePage(1)
 				end)
 		end
 		if isvalid(self.ConfirmQuantityMinus) then
@@ -883,15 +865,6 @@ script ShopUILogic extends Logic
 		if isvalid(self.PaginationEntity) and self.PaginationEntity.UICenteredPagination ~= nil then
 			self.PaginationEntity.UICenteredPagination:SetPageAndTotalPages(self.Page, self:MaxPage())
 		end
-		if isvalid(self.PageText) then
-			self.PageText.Text = tostring(self.Page) .. " / " .. tostring(self:MaxPage())
-		end
-		if isvalid(self.PreviousPageButton) then
-			self.PreviousPageButton.Enable = self.Page > 1 and not self.PurchaseInFlight
-		end
-		if isvalid(self.NextPageButton) then
-			self.NextPageButton.Enable = self.Page < self:MaxPage() and not self.PurchaseInFlight
-		end
 		self:BringChromeForward()
 	end
 
@@ -913,12 +886,6 @@ script ShopUILogic extends Logic
 		self.ChargeTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.charge)
 		if self.Handlers.pagination ~= nil and isvalid(self.PaginationEntity) then
 			self.PaginationEntity:DisconnectEvent(UIPaginationItemClickedEvent, self.Handlers.pagination)
-		end
-		if isvalid(self.PreviousPageButton) and self.Handlers.previousPage ~= nil then
-			self.PreviousPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previousPage)
-		end
-		if isvalid(self.NextPageButton) and self.Handlers.nextPage ~= nil then
-			self.NextPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.nextPage)
 		end
 		if isvalid(self.ConfirmQuantityMinus) and self.Handlers.quantityMinus ~= nil then
 			self.ConfirmQuantityMinus.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.quantityMinus)

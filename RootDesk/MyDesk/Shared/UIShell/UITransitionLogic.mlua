@@ -36,7 +36,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Initializes the shared transition presenter and its generation-scoped task ledger.
+		-- Initializes the shared transition presenter and its generation-scoped route state.
 		self.Ready = self:LoadRoutes()
 		if isvalid(self.TransitionRoot) and self.TransitionCanvas ~= nil then
 			self.TransitionCanvas.GroupAlpha = 0
@@ -76,7 +76,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Request(string action, string payloadJson)
-		-- Starts one cancel-replacing transition generation and clears stale task ownership.
+		-- Starts one cancel-replacing transition generation and replaces stale route ownership.
 		local route = self.Routes ~= nil and self.Routes[action] or nil
 		if not self.Ready or route == nil or route.enabled ~= true then
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
@@ -121,7 +121,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Tick()
-		-- Advances fade, route dispatch, task waiting, tip rotation, and timeout recovery.
+		-- Advances fade, route dispatch, minimum hold, tip rotation, and timeout recovery.
 		if self.State == "IDLE" then return end
 		local now = _UtilLogic.ElapsedSeconds
 		local delta = math.max(0, now - self.LastTickSeconds)
@@ -186,7 +186,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Finish()
-		-- Releases transition ownership and cancels every task from the completed generation.
+		-- Releases transition ownership after the current generation finishes.
 		local action = self.PendingAction
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
 		self.TimerId = 0
@@ -237,7 +237,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Releases the shared timer and task ledger at world-session shutdown.
+		-- Releases the shared transition timer at world-session shutdown.
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
 		self.TimerId = 0
 	end

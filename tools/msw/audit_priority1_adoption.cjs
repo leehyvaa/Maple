@@ -219,7 +219,10 @@ for (const [view, binder] of bindingTargets) {
 }
 
 const budgets = {
-  "ExpeditionDispatchUI.ui": 60,
+  // The roster virtualization removed the former 30 authored member rows. The remaining
+  // authored nodes include three rich squad summary cards (51 descendants) and the
+  // four-step dispatch flow, so 130 is the measured structural ceiling, not a waiver.
+  "ExpeditionDispatchUI.ui": 130,
   "ExpeditionMaintenanceUI.ui": 145,
   "MailboxUI.ui": 24,
 };

@@ -36,6 +36,8 @@
 
 `대원 / 성장·장비`처럼 기능 설명을 여러 줄로 나열하지 않는다. 개발용 저장 상태, 수동 snapshot 게시, 글로벌 시즌 초기화 같은 제어는 일반 사용자 메뉴에 노출하지 않는다.
 
+운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다.
+
 ## 3. 공통 화면 상태
 
 ```text
@@ -84,7 +86,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 4.3 출전 대원 선택
 
-- 후보 목록과 상세 패널을 유지하면서 상단에 1·2·3번 선택 슬롯을 항상 표시한다.
+- 보유 대원 후보는 정적 슬롯을 늘리지 않고 `RecycleScrollView`로 재사용한다. 상세 패널과 상단 1·2·3번 선택 슬롯은 유지한다.
 - 선택 슬롯은 대원 이름과 활성 marker를 즉시 갱신하고, 정확히 3명을 골랐을 때만 `선택완료`를 활성화한다.
 - 서버 저장이 성공한 뒤에만 탐험 방식 선택으로 이동한다.
 
@@ -209,8 +211,8 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 편성 탭은 탐험하기에서 빠르게 고르는 3인 프리셋 1·2·3만 저장한다. 레이드와 챔피언십 사전 편성은 두지 않는다.
 - 시설 화면은 스카우트, 치료, 승급, 은퇴와 방출의 차이를 확인 단계에서 설명한다.
 - 이적시장은 명단, 캐릭터 상세, 남은 시간, 최소 입찰가와 입찰 입력을 제공한다.
-- 우편함은 제목, 발신자, 본문과 읽음 상태를 제공한다.
-- 상점은 차원 결정 충전·차원 결정 상점·원정 보급 탭, 6개 단위 페이지, 상품 설명·가격·지급 내용, 현재 차원 결정·원정 토큰과 구매 결과를 제공한다. 가격·수량은 서버 응답만 표시하고 Client 입력으로 보내지 않는다.
+- 우편함은 GENERAL/MARKET 탭, 제목·발신자·본문·읽음 상태를 제공하고 목록은 `RecycleScrollView`로 재사용한다.
+- 상점은 차원 결정 충전·차원 결정 상점·원정 보급 탭, 페이지당 상품 슬롯 6개, `PaginationEntity`의 `UICenteredPagination` 페이지 번호 스트립, 상품 설명·가격·지급 내용, 현재 차원 결정·원정 토큰과 구매 결과를 제공한다. 이전/다음 단독 버튼은 쓰지 않는다. 가격·수량은 서버 응답만 표시하고 Client 입력으로 보내지 않는다.
 - 시즌패스는 무료·프리미엄 보상, 편의권, 거점 장식을 한 화면에서 구분한다.
 - `서버 권위 입찰`, `시스템 에스크로` 같은 개발 용어 대신 사용자가 이해할 수 있는 문장을 쓴다.
 
@@ -227,9 +229,9 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 11.1 전투 리포트와 규칙 도감
 
-- `CombatReportUI.ui`는 GroupOrder 28의 독립 모달이다. 리플레이 종료 뒤 표시되는 진입 버튼은 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", "")`만 호출한다.
+- `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 공용 오버레이 `NotificationBadgeGroup.ui`의 authored order 28과 파일을 공유하지 않는다. 리플레이 종료 뒤 표시되는 진입 버튼은 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", "")`만 호출한다.
 - 대원 행은 `RecycleScrollView`로 재사용하며 피해·받은 피해·보호·회복과 피해 점유율을 표시한다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
-- `RuleCodexUI.ui`는 GroupOrder 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 재활용 목록과 상세 패널로 표시한다. 닫을 때 payload의 `returnAction`으로 원래 화면 소유권에 복귀한다.
+- `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 닫을 때 payload의 `returnAction`으로 원래 화면 소유권에 복귀한다.
 - 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
 - 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
 

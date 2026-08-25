@@ -463,9 +463,9 @@ cue별 enabled 또는 전체 feature flag를 끄면 무음으로 실패하고 �
 
 | 값 | 설명 |
 |---|---|
-| `NONE` | 추가 유지 없이 route를 dispatch하고 fade-in한다. 팁을 표시하지 않는다. |
-| `DATA` | 짧은 최소 유지 시간 동안 관련 팁을 표시한다. |
-| `SCENE` | 화면 전환용 기본 유지 시간과 관련 팁을 사용한다. |
+| `NONE` | 추가 유지 없이 route를 dispatch하고 fade-in한다. 팁을 표시하지 않는다. 로컬 화면·리플레이·결과·대화 route가 사용한다. |
+| `DATA` | 짧은 최소 유지 시간 동안 관련 팁을 표시한다. 서버 데이터 진입 route가 사용한다. |
+| `SCENE` | 실제 맵·씬 전환이 생길 때만 쓰는 허용값이다. 기본 유지 시간과 관련 팁을 사용한다. 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. |
 
 `loadingMode`는 실제 task 완료율을 뜻하지 않는다. 별도 원장과 가중 progress API를 만들지 않으며 기존 `UITransitionLogic.Tick`과 `Generation`만 사용한다. 화면 콘텐츠 로딩을 fade의 필수 task로 묶어 전체 화면을 검게 유지하지 않는다.
 
@@ -900,6 +900,11 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 - §5를 유일한 진행 상태 정본으로 정하고 중복 체크리스트를 제거했다.
 - 전체 감사 완료 조건을 baseline 대비 신규 실패 0건으로 현실화했다.
 
+### 2026-08-25 — 채택 후 계약 정리
+
+- `loadingMode` 레거시 값 `SCREEN`/`REPLAY`/`RESULT`/`DIALOG`를 제거하고 허용값을 `NONE`/`DATA`/`SCENE`로 고정했다.
+- 본부 내부 전환과 챔피언십 문구를 support/presenter로 분리하고, 상점 페이지네이션 재생성과 수동 탐험 사건 locale 이관을 반영했다.
+
 ## 19. 2026-08-25 구현 완료 기록
 
 - 신규 데이터: `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData`와 manifest·locale·binding을 등록했다.
@@ -912,6 +917,9 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 - 화면 소유권 재검증: Navigate 완료 뒤 `CHK layer=MODAL screen=RULE_CODEX transition=IDLE`을 확인했다.
 - 순수 계약: 0 피해 점유율 0, 비공개 보스 기여도 숨김, route별 loading mode, 조언 threshold·cooldown 억제를 fixture 대상으로 둔다.
 - timeout 회귀: 전환 timeout 뒤 `IDLE`, `BlocksRaycasts=false` 복구를 검증 대상으로 둔다.
-- 정적 검증: `git diff --check`, `audit_phase10_data.cjs`가 통과했다. 통합 감사에는 기존 Shop pagination·ExpeditionDispatch entity budget·ManualExploration locale 하드코딩 실패가 남아 있으며 이번 신규 기능 파일의 추가 실패는 0건이다.
-- 리뷰 보강: 오디오 bootstrap·저장 request 상관관계, 일회음/loop 통합 선점 정책, BGM 연속 fade, 카탈로그별 독립 로드, 결정적 조언 임계값, stale 전투 리포트 차단, 본부 설정 지원 로직 분리를 반영했다.
+- 정적 검증: `git diff --check`, `audit_phase10_data.cjs`, `audit_priority1_adoption.cjs`, `audit_priority2_adoption.cjs`, `audit_localization.cjs`가 통과한다. 상점 페이지는 `Pagination`/`UICenteredPagination`을 유지하고, 출정 명단은 `RecycleScrollView`이며, 수동 탐험 사건 문구는 `LocaleAdventureData`의 `ui.manual.*` 키와 영문 번역으로 카탈로그화했다.
+- `UITransitionRouteData.loadingMode`는 코드·CSV·카탈로그가 `NONE`/`DATA`/`SCENE`만 허용한다. 현재 route 행은 `NONE` 또는 `DATA`이고 `SCENE` 행은 없다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
+- 본부 `.ui` UUID와 공개 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다.
+- 전체 릴리스 감사는 기존 저장소 부채를 계속 보고한다. 이번 채택 파일의 추가 실패는 0건이다. 맞닿은 잔여는 `ShopUILogic` UI 행 예산, `HeadquartersUI.ui` 엔티티 상한, 콘텐츠 생성기의 `monster.mon_root_mite` locale 누락이다.
+- 리뷰 보강: 오디오 bootstrap·저장 request 상관관계, 일회음/loop 통합 선점 정책, BGM 연속 fade, 카탈로그별 독립 로드, 결정적 조언 임계값, stale 전투 리포트 차단, 본부 설정·내비게이션 지원 로직 분리를 반영했다.
 - 제외 범위인 파티 상호작용 설명 UI, 오브젝트 풀, 미참조 Wood Reference UI는 추가·삭제·변경하지 않았다.

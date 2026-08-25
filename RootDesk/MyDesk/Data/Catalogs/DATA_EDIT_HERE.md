@@ -24,7 +24,13 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
 | 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량 | `UIPresentationRuleData.csv` |
-| 최상위 화면 전환 preset과 활성 여부 | `UITransitionRouteData.csv` |
+| 최상위 화면 전환 preset·`loadingMode`(`NONE`/`DATA`/`SCENE`)·활성 여부 | `UITransitionRouteData.csv`. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`. `SCENE`은 실제 맵·씬 전환용 허용값이며 현재 행은 없다 |
+| 규칙 도감 주제 | `HelpTopicData.csv` |
+| 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv` |
+| UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
+| 전환 로딩 팁 | `LoadingTipData.csv` |
+| 상황형 조언 trigger·cooldown·복귀 action | `ContextAdviceData.csv`. 본편 `TutorialStepData`와 섞지 않는다 |
+| 수동 탐험 사건·선택 결과 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`. `ManualExplorationActivityPresenterLogic`에 한국어를 직접 두지 않는다 |
 | 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
 | 메뉴 빨간 점 parent/source 연결 | `NotificationBadgeData.csv` (`DOT` 고정, 시장 결과는 `MENU_SOCIAL`) |
 | 온보딩 12단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령) |
@@ -129,7 +135,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
 8. 기존 호환 ID는 삭제하지 않고 `*AliasData.csv`에서 canonical ID로 연결합니다.
 9. `.mlua`에는 한국어 문구를 직접 쓰지 않습니다. 클라이언트 화면 문구는 LocaleDataSet, 서버 DTO·우편 문구는 `SystemTextData.csv`에서 안정 key로 가져옵니다.
-10. `Locale*Data.csv`의 자동 생성된 `en` 값은 현재 한국어 fallback으로 시작합니다. 영어 서비스를 열 때 같은 행의 `en`만 번역하고 key나 Source는 바꾸지 않습니다.
+10. `Locale*Data.csv`의 자동 생성된 `en` 값은 한국어 fallback으로 시작할 수 있습니다. 화면에 바로 노출되는 행은 같은 변경에서 실제 영문을 채우고, key와 Source는 바꾸지 않습니다. 수동 탐험 사건 `ui.manual.176` 이후는 영문이 채워진 상태입니다.
 11. 번역 행은 도메인별 8개 파일로 나뉘어 있고, 어느 파일에 들어갈지는 key prefix가 결정합니다(`ui.manual.` → `LocaleAdventureData`, `ui.shop.` → `LocaleEconomyData` 등). 직접 고르지 말고 `tools/msw/lib/locale_partition_contract.cjs`의 prefix 표를 먼저 확인합니다. 어느 규칙에도 안 맞는 key는 `LOCALE_ROUTE_UNOWNED`로, 잘못된 파일에 넣은 key는 `LOCALE_ROUTE_WRONG_FILE`로 차단됩니다.
 
 ## 새 데이터셋을 추가할 때

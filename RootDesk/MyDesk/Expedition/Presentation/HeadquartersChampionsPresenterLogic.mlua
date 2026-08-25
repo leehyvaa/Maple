@@ -284,4 +284,99 @@ script HeadquartersChampionsPresenterLogic extends Logic
 			"season-round-" .. _UtilLogic:NewGuid())
 	end
 
+	@ExecSpace("ClientOnly")
+	method table BuildSeasonDisplayMaps()
+		-- Builds localized championship state, mutation, and terrain labels for one render pass.
+		return {
+			stateNames = {
+				REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
+				PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"),
+				MAIN_TOURNAMENT = _PresentationCopyCatalogLogic:Text("champions.stage.main_tournament"),
+				FINALS = _PresentationCopyCatalogLogic:Text("champions.stage.finals"),
+				RESULTS_READY = _PresentationCopyCatalogLogic:Text("champions.stage.results_ready"),
+				COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082") },
+			mutationNames = {
+				TRAP_DENSITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.111"),
+				ELITE_MONSTERS = _PresentationCopyCatalogLogic:Text("ui.headquarters.088"),
+				FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"),
+				SUPPLY_SCARCITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.087"),
+				RAPID_PURSUIT = _PresentationCopyCatalogLogic:Text("ui.headquarters.112"),
+				ARCANE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.113"),
+				ARMORED_HOSTS = _PresentationCopyCatalogLogic:Text("ui.headquarters.114"),
+				LASTING_WOUNDS = _PresentationCopyCatalogLogic:Text("ui.headquarters.115") },
+			terrainNames = {
+				FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"),
+				FLOODED_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.116"),
+				VOLCANIC_RIFT = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"),
+				FROZEN_KEEP = _PresentationCopyCatalogLogic:Text("ui.headquarters.091"),
+				ANCIENT_MINE = _PresentationCopyCatalogLogic:Text("ui.headquarters.117"),
+				SKY_FORTRESS = _PresentationCopyCatalogLogic:Text("ui.headquarters.118") }
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AppendRegistrationStatus(table lines, table registration)
+		-- Appends qualified-stage, placement, and guaranteed-reward status for a registered roster.
+		if registration.registered ~= true then return end
+		local statusParts = {}
+		if registration.qualifiedMain == true then
+			table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_main") .. "]")
+		end
+		if registration.qualifiedFinals == true then
+			table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_finals") .. "]")
+		end
+		if registration.finalPlacement ~= nil and registration.finalPlacement > 0 then
+			table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.final_placement")
+				.. " " .. tostring(registration.finalPlacement) .. "]")
+		end
+		if #statusParts > 0 then table.insert(lines, table.concat(statusParts, " ")) end
+		local tier = registration.settledRewardTier ~= ""
+			and registration.settledRewardTier or registration.previewRewardTier
+		if tier ~= nil and tier ~= "" then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("champions.status.guaranteed_reward")
+				.. ": " .. tostring(tier))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildSeasonLines(string selectedLeague, table season, table registration, boolean offSeason)
+		-- Builds the localized championship overview without storing UI state in the presenter.
+		local league = season.leagues ~= nil and season.leagues[selectedLeague] or {}
+		local conditions = season.conditions or {}
+		local maps = self:BuildSeasonDisplayMaps()
+		local leagueName = selectedLeague == "TRACK_A"
+			and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
+			or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
+		local stateLabel = maps.stateNames[league.state]
+			or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")
+		if offSeason then stateLabel = _PresentationCopyCatalogLogic:Text("ui.headquarters.110") end
+		local lines = {
+			_PresentationCopyCatalogLogic:Text("ui.headquarters.092") .. tostring(season.seasonId or "-")
+				.. " · " .. leagueName .. _PresentationCopyCatalogLogic:Text("ui.headquarters.093") .. stateLabel,
+			_PresentationCopyCatalogLogic:Text("ui.headquarters.094") .. tostring(league.entrantCount or 0)
+				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.prelim_matches") .. ": "
+				.. tostring(registration.prelimMatchesPlayed or 0) .. "/" .. tostring(registration.prelimMatchLimit or 3)
+				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.main_matches") .. ": "
+				.. tostring(registration.mainMatchesPlayed or 0) .. "/" .. tostring(registration.mainMatchLimit or 3)
+				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.stage.finals") .. ": "
+				.. tostring(registration.finalsMatchesPlayed or 0) .. "/" .. tostring(registration.finalsMatchLimit or 1),
+			_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
+				.. (maps.mutationNames[conditions.mutationId]
+					or tostring(conditions.mutationId or _PresentationCopyCatalogLogic:Text("ui.headquarters.097")))
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.098")
+				.. (maps.terrainNames[conditions.terrainId]
+					or tostring(conditions.terrainId or _PresentationCopyCatalogLogic:Text("ui.headquarters.099"))),
+			registration.registered == true
+				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100") .. tostring(registration.league)
+					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.101") .. tostring(registration.rosterSize or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.102"))
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.103") }
+		self:AppendRegistrationStatus(lines, registration)
+		if league.devFallback ~= nil and league.devFallback ~= "" then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.104"))
+		end
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.108"))
+		return lines
+	end
+
 end

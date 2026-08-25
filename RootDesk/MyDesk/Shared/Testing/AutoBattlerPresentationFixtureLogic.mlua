@@ -17,6 +17,12 @@ script AutoBattlerPresentationFixtureLogic extends Logic
 		if routes.OPEN_PRODUCT_HOME == nil or routes.OPEN_PRODUCT_HOME.loadingMode ~= "DATA" then
 			return { ok = false, code = "TRANSITION_LOADING_MODE_MISSING" }
 		end
+		local allowedLoadingModes = { NONE = true, DATA = true, SCENE = true }
+		for action, route in pairs(routes) do
+			if allowedLoadingModes[route.loadingMode] ~= true then
+				return { ok = false, code = "TRANSITION_LOADING_MODE_INVALID", action = action }
+			end
+		end
 		if not _ContextAdviceLogic:MatchesCondition("DAMAGE_TAKEN_HIGH",
 			{ partyDamageTaken = 70, partyDamageDealt = 100, thresholdValue = 7000 }) then
 			return { ok = false, code = "DAMAGE_ADVICE_THRESHOLD" }

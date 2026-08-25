@@ -255,6 +255,9 @@ maker_stop
 
 - `CombatReportProjectorLogic`은 서버 전투 결과의 `partyStates`와 파티 합계만 복사·정규화한다. UI는 합계·기여도·종료 결과를 권위 값 밖에서 계산하지 않는다.
 - `OPEN_COMBAT_REPORT`와 `OPEN_RULE_CODEX`는 `UIScreenCoordinatorLogic` 등록 액션이며 각각 `MODAL/COMBAT_REPORT`, `MODAL/RULE_CODEX`를 소유한다.
-- `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 허용한다. `UITransitionLogic`은 이 값으로 팁과 최소 유지 시간만 결정하며 서버 RPC 완료율을 추측하지 않는다. 현재 generation과 다른 callback은 기존 generation guard가 무시하고, 화면 내부 로딩은 각 화면의 `LoadingOverlay`가 소유한다.
+- `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 허용한다. 로컬 화면·리플레이·결과·대화 route는 `NONE`, 서버 데이터 진입 route는 `DATA`, 실제 맵·씬 전환이 생길 때만 `SCENE`을 사용한다. 현재 CSV에는 `SCENE` 행이 없다. `UITransitionLogic`은 이 값으로 팁과 최소 유지 시간만 결정하며 서버 RPC 완료율을 추측하지 않는다. timeout·route 실패는 `Recover` 뒤 `IDLE`로 돌아가며 별도 task 원장을 두지 않는다. 화면 내부 로딩은 각 화면의 `LoadingOverlay`가 소유한다.
+- 본부 `.ui` UUID와 공개 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`이 소유한다.
+- 상점 페이지 번호는 `PaginationEntity`/`UICenteredPagination`이고 페이지당 상품 슬롯은 6개다. 출정 명단·우편·보상 요약·전투 리포트·규칙 도감 목록은 `RecycleScrollView`다.
+- 수동 탐험 사건 문구는 `LocaleAdventureData`의 `ui.manual.*`가 소유한다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
 - `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
 - `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.

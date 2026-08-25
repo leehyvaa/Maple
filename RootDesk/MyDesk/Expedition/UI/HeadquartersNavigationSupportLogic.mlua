@@ -1,0 +1,128 @@
+@Logic
+script HeadquartersNavigationSupportLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms that headquarters navigation support is available on the client.
+		log("DE-ARCH HEADQUARTERS_NAV_SUPPORT_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshResourceHud(HeadquartersUILogic view)
+		-- Requests the latest cached resource snapshot for the product-home HUD.
+		if view == nil then return end
+		local bridge = view:GetBridge()
+		if bridge == nil then return end
+		bridge:RequestLoadCached("hq-resource-load-" .. _UtilLogic:NewGuid(), false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Navigate(HeadquartersUILogic view, string screenId, string state, boolean pushHistory)
+		-- Applies one internal headquarters screen transition without changing top-level UI ownership.
+		if view == nil then return end
+		if view.ScreenEntities[screenId] == nil then
+			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.002"))
+			return
+		end
+		if pushHistory and view.CurrentScreen ~= screenId then table.insert(view.History, view.CurrentScreen) end
+		for id, entity in pairs(view.ScreenEntities) do entity.Enable = id == screenId end
+		view.CurrentScreen = screenId
+		_UIScreenStateLogic:SetProductSection(screenId)
+		view.CurrentState = state
+		local names = { HOME = _PresentationCopyCatalogLogic:Text("ui.headquarters.003"),
+			SETTINGS = _PresentationCopyCatalogLogic:Text("ui.settings.001"),
+			ALLIANCE = _PresentationCopyCatalogLogic:Text("ui.headquarters.004"),
+			ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
+			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
+		view.HeaderText.Text = names[screenId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.003")
+		view.StateText.Text = state == "LOADING" and _PresentationCopyCatalogLogic:Text("ui.headquarters.007")
+			or state == "ERROR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
+			or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
+		if isvalid(view.LoadingSpinnerEntity) then view.LoadingSpinnerEntity.Enable = state == "LOADING" end
+		view.CloseButton.Entity.Enable = screenId ~= "HOME"
+		view:LayoutSettingsChrome(screenId)
+		_HeadquartersLifecycleSupportLogic:ApplyPriority2FeatureVisibility(view)
+		if screenId == "SETTINGS" then view:RefreshSettingsScreen() end
+		log("DE-UI NAV screen=" .. screenId .. " close=" .. tostring(view.CloseButton.Entity.Enable))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetState(HeadquartersUILogic view, string state, string message)
+		-- Applies one validated headquarters loading or content state label.
+		if view == nil then return end
+		local allowed = state == "CLOSED" or state == "LOADING" or state == "CONTENT"
+			or state == "EMPTY" or state == "ERROR" or state == "SUBMITTING"
+		if not allowed then state = "ERROR" end
+		view.CurrentState = state
+		local labels = { CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.010"),
+			LOADING = _PresentationCopyCatalogLogic:Text("ui.headquarters.007"),
+			CONTENT = _PresentationCopyCatalogLogic:Text("ui.headquarters.011"),
+			EMPTY = _PresentationCopyCatalogLogic:Text("ui.headquarters.012"),
+			ERROR = _PresentationCopyCatalogLogic:Text("ui.headquarters.008"),
+			SUBMITTING = _PresentationCopyCatalogLogic:Text("ui.headquarters.013") }
+		local label = labels[state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
+		view.StateText.Text = state == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatErrorMessage(string code)
+		-- Resolves a localized headquarters request error with a stable generic fallback.
+		local messages = {
+			ALLIANCE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.headquarters.014"),
+			ALLIANCE_ALREADY_JOINED = _PresentationCopyCatalogLogic:Text("ui.headquarters.015"),
+			ALLIANCE_FULL = _PresentationCopyCatalogLogic:Text("ui.headquarters.016"),
+			OWNER_CANNOT_LEAVE_MULTI_MEMBER = _PresentationCopyCatalogLogic:Text("ui.headquarters.119"),
+			SEASON_REGISTRATION_CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.017"),
+			SEASON_SQUAD_REQUIRED = _PresentationCopyCatalogLogic:Text("ui.headquarters.018")
+		}
+		return messages[code] or _PresentationCopyCatalogLogic:Text("ui.headquarters.019")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Back(HeadquartersUILogic view)
+		-- Returns to the previous internal headquarters screen or HOME when history is empty.
+		if view == nil then return end
+		if #view.History == 0 then view:Navigate("HOME", "CONTENT", false) return end
+		local target = view.History[#view.History]
+		table.remove(view.History, #view.History)
+		view:Navigate(target, "CONTENT", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenHistory(HeadquartersUILogic view)
+		-- Opens the run-history section and requests its latest server projection.
+		if view == nil then return end
+		view:Navigate("REPORT", "LOADING", true)
+		local bridge = view:GetBridge()
+		if bridge == nil then
+			view:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
+			return
+		end
+		_GameRequestBridgeExplorationLogic:RequestGetRunHistory(bridge, "history-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderHistory(HeadquartersUILogic view)
+		-- Renders the current run-history page through the shared presenter.
+		if view == nil then return end
+		local result = _RunHistoryPresenterLogic:Render()
+		view:SetState(result.state, result.message)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReportPrevious(HeadquartersUILogic view)
+		-- Moves the shared run-history presenter to the previous page.
+		if view == nil then return end
+		local result = _RunHistoryPresenterLogic:Previous()
+		view:SetState(result.state, result.message)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReportNext(HeadquartersUILogic view)
+		-- Moves the shared run-history presenter to the next page.
+		if view == nil then return end
+		local result = _RunHistoryPresenterLogic:Next()
+		view:SetState(result.state, result.message)
+	end
+
+end

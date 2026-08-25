@@ -207,21 +207,49 @@ panel("ScreenRoot/Window/BottomBar", {
   anchor: "bottom-center", pos: [0, 16], rect_size: [1580, 150], image_ruid: R.menu, pivot: [0.5, 0],
 });
 b.patch("ScreenRoot/Window/BottomBar", { display_order: 20 });
-button("ScreenRoot/Window/BottomBar/PreviousPageButton", "이전", { pos: [-650, 24], rect_size: [180, 88], font_size: 24 });
-text("ScreenRoot/Window/BottomBar/PageText", "1 / 1", {
-  pos: [-500, 24], rect_size: [110, 48], size: 24, color: C.cream, bold: true,
-  outline: true, outline_color: C.ink, outline_width: 3,
+for (const legacyName of ["PreviousPageButton", "PageText", "NextPageButton"]) {
+  const legacyPath = `ScreenRoot/Window/BottomBar/${legacyName}`;
+  if (b.find(legacyPath)) b.remove(legacyPath);
+}
+const paginationRoot = "/ui/ShopUI/ScreenRoot/Window/BottomBar/Pagination";
+if (!b.find(paginationRoot)) {
+  b.empty("ScreenRoot/Window/BottomBar/Pagination", {
+    anchor: "center", pos: [-430, 24], rect_size: [680, 96], display_order: 10,
+  });
+  b.button("ScreenRoot/Window/BottomBar/Pagination/Prev", "‹", {
+    anchor: "left-center", pos: [44, 0], rect_size: [88, 88], image_ruid: R.back,
+    display_order: 1,
+  });
+  b.button("ScreenRoot/Window/BottomBar/Pagination/Next", "›", {
+    anchor: "right-center", pos: [-44, 0], rect_size: [88, 88], image_ruid: R.arrowRight,
+    display_order: 2,
+  });
+  b.scrollLayout("ScreenRoot/Window/BottomBar/Pagination/ScrollLayout", {
+    anchor: "center", pos: [0, 0], rect_size: [472, 88], layout_type: 0,
+    spacing: 8, cell_size: [88, 88], use_scroll: false, display_order: 3,
+  });
+  b.empty("ScreenRoot/Window/BottomBar/Pagination/Item", {
+    anchor: "center", rect_size: [88, 88], enable: false, display_order: 4,
+  });
+  b.button("ScreenRoot/Window/BottomBar/Pagination/Item/Default", "", {
+    anchor: "stretch", image_ruid: R.button, display_order: 1,
+  });
+  b.button("ScreenRoot/Window/BottomBar/Pagination/Item/Selected", "", {
+    anchor: "stretch", image_ruid: R.ok, enable: false, display_order: 2,
+  });
+}
+b.upsertComponent(paginationRoot, "script.UICenteredPagination", {
+  UseEllipsis: true,
+  TotalPagesToShow: 5,
+  OuterPagesToShow: 1,
 });
-button("ScreenRoot/Window/BottomBar/NextPageButton", "다음", { pos: [-350, 24], rect_size: [180, 88], font_size: 24 });
+b.upsertComponent(`${paginationRoot}/Item`, "script.UIPaginationItem", {});
 text("ScreenRoot/Window/BottomBar/SelectionText", "상품을 누르면 구매 확인이 열립니다.", {
   pos: [280, 26], rect_size: [900, 54], size: 24, color: C.cream,
   outline: true, outline_color: C.ink, outline_width: 3,
 });
 if (b.find("ScreenRoot/Window/BottomBar/PurchaseButton")) {
   b.remove("ScreenRoot/Window/BottomBar/PurchaseButton");
-}
-if (b.find("ScreenRoot/Window/BottomBar/Pagination")) {
-  b.remove("ScreenRoot/Window/BottomBar/Pagination");
 }
 text("ScreenRoot/Window/BottomBar/StatusText", "서버 상품 정보를 기다리고 있습니다.", {
   anchor: "bottom-center", pos: [0, 4], rect_size: [1450, 30], size: 24, color: C.cream,
@@ -303,9 +331,7 @@ const props = {
   CashTabButton: "ScreenRoot/Window/TopBar/CashTabButton",
   SupplyTabButton: "ScreenRoot/Window/TopBar/SupplyTabButton",
   ChargeTabButton: "ScreenRoot/Window/TopBar/ChargeTabButton",
-  PreviousPageButton: "ScreenRoot/Window/BottomBar/PreviousPageButton",
-  NextPageButton: "ScreenRoot/Window/BottomBar/NextPageButton",
-  PageText: "ScreenRoot/Window/BottomBar/PageText",
+  PaginationEntity: "ScreenRoot/Window/BottomBar/Pagination",
   BalanceText: "ScreenRoot/Window/HeaderBar/BalanceText",
   InventoryText: "ScreenRoot/Window/TopBar/InventoryText",
   SelectionText: "ScreenRoot/Window/BottomBar/SelectionText",
