@@ -180,10 +180,10 @@ Loading Tips        +----------------+----------------+
 - ✅ 기존 전투 결과에서 공개 가능한 대원별 수치 계약 확정
 - ✅ `CombatReportProjectorLogic`과 읽기 전용 report view model 구현
 - ✅ 독립 `CombatReportUI.ui`와 전용 presenter를 UIBuilder·RecycleScrollView로 구현
-- ✅ 대원별 피해·탱킹·회복·보호 수치와 비율 표시
+- ✅ 대원별 가한 피해·받은 피해·지원량 3개 통계를 수치와 파티 내 점유율로 표시하고, 지원 막대는 회복·보호막 제공량을 서로 다른 색의 누적 구간으로 분리해 각 제공량과 점유율도 함께 표시
 - ✅ 서버 결과가 제공한 보스 기여도만 별도 표시하고 미제공 시 비공개 처리
 - ✅ 승패·종료 tick을 요약하며, 현재 결과에 없는 스킬·상태 통계는 추측 생성하지 않음
-- ✅ 리플레이 종료 뒤 독립 진입 버튼에서 `OPEN_COMBAT_REPORT` Navigate 연결
+- ✅ 리플레이 종료 뒤 열리는 `RewardSummaryUI` 하단 진입 버튼에서 `OPEN_COMBAT_REPORT` Navigate 연결. 리포트 닫기 시 같은 확정 보상 payload의 결산창으로 복귀
 - ✅ 활성 전투의 비공개 경쟁 소대 정보 노출 방지
 
 완료 기준:
@@ -312,8 +312,9 @@ Loading Tips        +----------------+----------------+
 | `characterId` | `partyStates.characterId` | HeadlessCombat 결과 |
 | `damageDealt` | `partyStates.damageDealt` | HeadlessCombat 결과 |
 | `damageTaken` | `partyStates.damageTaken` | HeadlessCombat 결과 |
-| `prevented` | `partyStates.prevented` | HeadlessCombat 결과 |
-| `healingDone` | 원본 `partyStates.healing`을 표시 이름으로만 변환 | HeadlessCombat 결과 |
+| `protectionDone` | 해당 대원이 제공한 보호막이 자신·아군에게서 실제 흡수한 피해량 | `partyStates.protectionDone` |
+| `healing` | 해당 대원이 자신·아군에게 제공한 유효 회복량. 과잉 회복 제외. 전투 유닛 내부의 `healingDone` 누적값이 공개 결과에서는 이 필드로 변환됨 | `partyStates.healing` |
+| `support` | `healing + protectionDone`. 별도 서버 통계가 아니라 Projector가 두 권위 제공량을 합친 표시용 값 | CombatReport Projector |
 | `contributionBp` | 개인 전투 행과 합치지 않고 보스 세션의 파티 단위 기여도·category basis를 별도 영역에 표시 | 서버 보스 기여도 정책 |
 | `skillHighlights` | 주요 사용 스킬 요약 | bounded combat facts |
 | `statusHighlights` | 주요 상태 요약 | bounded combat facts |
@@ -323,13 +324,13 @@ Loading Tips        +----------------+----------------+
 #### UI 구조
 
 - 독립 최상위 `CombatReportUI.ui` 모달과 전용 presenter로 구성한다. 기존 대형 결과·탐험 UI 내부 tab으로 합치지 않는다.
-- 진입 방식은 등록된 `OPEN_COMBAT_REPORT` 계열 Navigate 액션으로 확정한다. 실제 액션명은 `UIScreenCoordinatorLogic` 등록 시 정본화하며 구현 전 임의 호출하지 않는다.
+- 진입 방식은 전투 직후 `RewardSummaryUI` 하단 버튼이 등록된 `OPEN_COMBAT_REPORT` Navigate 액션을 호출하는 것으로 확정한다. 리포트는 `returnAction=OPEN_REWARD_SUMMARY`와 검증된 결산 payload를 보존해 닫을 때 같은 결산창으로 돌아간다.
 - 상단: 결과, 전투 시간, 조우 이름.
-- 본문: 대원별 damage/tank/heal/protection 막대와 수치.
+- 본문: 대원별 가한 피해·받은 피해·지원량 3개 막대와 각 수치·파티 내 점유율. 지원 막대는 파티 전체 지원량을 공통 분모로 삼아 회복(초록)·보호막(파랑) 구간을 이어 붙이고, 지원 총량·총점유율뿐 아니라 회복과 보호막의 개별 수치·점유율도 함께 적는다.
 - 상세: 주요 스킬·상태·종료 원인.
 - 하단: 규칙 도움말, 이전 화면 복귀, 가능한 경우 리플레이 진입.
 - 긴 목록은 RecycleScrollView를 사용한다.
-- 결과 화면과 RunHistory에는 진입 버튼과 report payload handoff만 추가한다.
+- 진입점은 전투 리플레이 뒤 열리는 `RewardSummaryUI` 하단 [전투 분석] 버튼 하나로 제한한다. RunHistory에는 진입 버튼이나 report payload를 추가하지 않는다.
 
 #### 공개 범위
 
@@ -341,7 +342,7 @@ Loading Tips        +----------------+----------------+
 #### 검증
 
 - 고정 fixture 결과와 UI 합계가 일치한다.
-- damage/healing/prevented가 전부 0인 행도 NaN이나 0 나눗셈 없이 표시된다.
+- `damageDealt`·`damageTaken`·`healing`·`protectionDone`이 전부 0인 행도 NaN이나 0 나눗셈 없이 표시된다.
 - 기여도 category 합계가 0일 때 기존 재가중 규칙과 같은 결과를 표시한다.
 - 화면 진입은 Navigate 후 `UITransitionLogic.State == "IDLE"`을 기다린 다음 `CurrentLayer`와 `CurrentScreen` 로그로 증명한다.
 
@@ -567,7 +568,7 @@ logical asset별 `useMetrics=false` 또는 resolver fallback으로 기존 수동
 #### 첫 후보
 
 - 보급 부족으로 행동 불가 → 보급 규칙과 안전 복귀 경로.
-- 전투 패배 → 결과 리포트의 받은 피해·회복 부족 항목.
+- 전투 패배 → 결과 리포트의 받은 피해와 지원량(회복·보호막 제공분) 항목.
 - 보스 기여도 최소치 미달 → 기여도 계산 도움말.
 - 감지 실패 또는 상대 정보 부족 → 정찰 규칙 도움말.
 
@@ -610,7 +611,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 | Event | 발신자 | 소비자 | 주요 payload |
 |---|---|---|---|
-| `CombatReportAvailableEvent` | 전투 결과 projector/bridge | 결과·RunHistory UI | 다중 소비가 실제 필요할 때만 검토 |
+| `CombatReportAvailableEvent` | 전투 결과 projector/bridge | 결과 UI | 다중 소비가 실제 필요할 때만 검토했으나, 현재는 RewardSummary의 직접 readiness 조회와 Navigate handoff를 사용하므로 미도입 |
 | `TransitionStateChangedEvent` | Transition | 다중 소비가 실제 필요할 때만 검토 | 우선 기존 Navigate·화면 소유권 로그 사용 |
 | `PresentationFactEvent` 확장 | 도메인 projector | advice/badge/tutorial | factKey, sourceId, bounded payload |
 | `AudioCueRequestedEvent` | 선택적 presenter | AudioCueLogic | 우선 직접 `Play(cueKey)` 호출 사용 |
@@ -716,7 +717,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 | 기능 | 신규 후보 | 기존 변경 후보 | 변경 금지/주의 |
 |---|---|---|---|
-| Combat Report | `CombatReportProjectorLogic.mlua`, `CombatReportUI.ui`, 전용 presenter/binding | Headless result adapter, RunHistory/Result entry button | 전투 공식 재구현·기존 대형 탐험 UI에 본문 합치기 금지 |
+| Combat Report | `CombatReportProjectorLogic.mlua`, `CombatReportUI.ui`, 전용 presenter/binding | Headless result adapter, `RewardSummaryUI` entry button | 전투 공식 재구현·RunHistory 진입점 추가·기존 대형 탐험 UI에 본문 합치기 금지 |
 | Help/Codex | help catalog/logic, two CSVs, `.ui` | UIScreenCoordinator action | 정적 topic node 대량 생성 금지 |
 | Audio Cue | cue catalog/logic, CSV | BGMState, ClientDisplaySettings, 직접 sound 호출부 | BGM 관리자 중복 금지 |
 | Loading Mode/Tips | route `loadingMode`, tip catalog | `UITransitionLogic`/`TransitionGroup` | 별도 loading group·가짜 progress·화면 RPC의 fade task 편입 금지 |
@@ -818,7 +819,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 다음 항목은 구현 직전에 사용자의 기획·시각 확인이 필요하다.
 
-1. 전투 리포트를 결과 화면과 RunHistory 중 어디에서 우선 노출할지
+1. 전투 리포트 진입 위치 — 결정 완료: 전투 직후 `RewardSummaryUI` 하단만 사용하고 RunHistory에는 노출하지 않음
 2. 보스 기여도와 다른 소대 통계의 공개 시점과 공개 범위
 3. 규칙 도감의 초기 카테고리와 첫 작성 topic 목록
 4. 상황형 조언의 첫 trigger, 강제 정도, 다시 보지 않기 정책
@@ -828,7 +829,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 
 기본 권장안:
 
-- 전투 리포트는 독립 모달로 구현하고 결과 화면·RunHistory에는 진입 버튼만 둔다. 중요 보스전에서만 진입을 강조한다.
+- 전투 리포트는 독립 모달로 구현하고 전투 직후 `RewardSummaryUI` 하단에만 진입 버튼을 둔다. 현재 RunHistory 진입점과 중요 보스전 전용 강조는 도입하지 않는다.
 - 다른 소대의 상세 수치는 보스 종료·정산 후 서버 공개 DTO 범위로 제한.
 - 첫 도움말은 전투 결과, 보급, 정찰, 부상, 보스 기여도부터 시작.
 - 상황형 조언은 도움말·규칙 도감 이후에 구현하고 첫 조언은 보급 부족과 전투 패배 두 종류로 제한. 현재 12단계 튜토리얼 상태와 지급은 변경하지 않는다.
@@ -908,7 +909,7 @@ advice별 enabled를 끄면 기본 TutorialFlow와 본 게임 흐름은 그대�
 ## 19. 2026-08-25 구현 완료 기록
 
 - 신규 데이터: `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData`와 manifest·locale·binding을 등록했다.
-- 신규 화면: UIBuilder로 `CombatReportUI.ui`(18 entities, GroupOrder 28)와 `RuleCodexUI.ui`(14 entities, GroupOrder 29)를 생성했다.
+- 신규 화면: UIBuilder로 `CombatReportUI.ui`(현재 28 entities, GroupOrder 28)와 `RuleCodexUI.ui`(14 entities, GroupOrder 29)를 생성했다. 이전의 독립 진입 루트 2개는 제거하고 `RewardSummaryUI.ui`(15 entities) 하단에 전투 분석 버튼을 배치했다. 전투 리포트 대원 행은 가한 피해·받은 피해·지원량 3개 막대와 수치·점유율을 표시한다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 지원 막대는 회복(초록)·보호막(파랑) 구간으로 분리하고 두 하위 항목의 개별 수치·점유율도 함께 표시한다.
 - 신규 로직: 전투 결과 projector/UI, Auto Battler 카탈로그·validator, Audio Cue, 상황 조언, 규칙 도감을 책임별 파일로 분리했다. 전환은 기존 `UITransitionLogic`의 route mode로 확장했다.
 - 기존 확장: `UITransitionLogic`, `UIScreenStateLogic`, `UIScreenCoordinatorLogic`, `UIScreenSessionResetLogic`, `BGMStateLogic`, `ExpeditionPresentationUILogic`에 최소 연결만 추가했다.
 - Resource Metrics는 공용 소비자가 둘 이상이라는 조건을 충족하지 않아 새 캐시를 만들지 않았다. 기존 `DamageNumberPresenterLogic.DigitMetrics`가 계속 유일한 RUID 메트릭 캐시다.

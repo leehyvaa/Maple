@@ -37,21 +37,47 @@ function shell(builder, title) {
   const uiPath = "ui/CombatReportUI.ui";
   const b = fs.existsSync(uiPath) ? UIBuilder.read(uiPath) : new UIBuilder("CombatReportUI", 8, true);
   b.patchComponent("/", "MOD.Core.UIGroupComponent", { DefaultShow: true, GroupOrder: 28, GroupType: 1 });
-  b.empty("EntryRoot", { anchor: "stretch", enable: false });
-  button(b, "EntryRoot/OpenButton", "ui.autobattler.report.open", { anchor: "bottom-right", pivot: [1, 0], pos: [-72, 70], rect_size: [250, 88], image_ruid: R.ok, color: "#653122" });
+  if (b.find("EntryRoot")) b.remove("EntryRoot");
   shell(b, "ui.autobattler.report.title");
   text(b, "ScreenRoot/SafeArea/Window/SummaryText", "", { anchor: "top-center", pos: [0, -122], rect_size: [1240, 52], size: 27, bold: true, color: "#55351B" });
   text(b, "ScreenRoot/SafeArea/Window/BossText", "", { anchor: "top-center", pos: [0, -176], rect_size: [1240, 46], size: 23, color: "#8A5B22" });
-  b.panel("ScreenRoot/SafeArea/Window/MemberList", { pos: [0, -55], rect_size: [1160, 430], color: "#FFF3D6", alpha: 1, raycast: true });
-  b.panel("ScreenRoot/SafeArea/Window/MemberList/ItemTemplate", { rect_size: [1080, 102], color: "#F6E2B8", alpha: 0.94, raycast: false, enable: false });
-  text(b, "ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/Name", "", { pos: [-430, 0], rect_size: [180, 46], size: 25, bold: true, color: "#55351B" });
-  text(b, "ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/HP", "", { pos: [-235, 0], rect_size: [170, 46], size: 22, color: "#6A4325" });
-  text(b, "ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/Stats", "", { pos: [170, 0], rect_size: [620, 50], size: 21, color: "#4B3A28" });
+  b.panel("ScreenRoot/SafeArea/Window/MemberList", { pos: [0, -55], rect_size: [1160, 440], color: "#FFF3D6", alpha: 1, raycast: true });
+  b.panel("ScreenRoot/SafeArea/Window/MemberList/ItemTemplate", { rect_size: [1080, 166], color: "#F6E2B8", alpha: 0.94, raycast: false, enable: false });
+  text(b, "ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/Name", "", { pos: [-455, 18], rect_size: [150, 46], size: 25, bold: true, color: "#55351B" });
+  text(b, "ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/HP", "", { pos: [-455, -26], rect_size: [150, 40], size: 20, color: "#6A4325" });
+  if (b.find("ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/Stats")) {
+    b.remove("ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/Stats");
+  }
+  const metricRows = [
+    { name: "Damage", key: "ui.autobattler.report.damage", y: 50, color: "#D94B43" },
+    { name: "Taken", key: "ui.autobattler.report.taken", y: 0, color: "#7A6EA8" },
+    { name: "Support", key: "ui.autobattler.report.support", y: -50, color: "#59BE78" },
+  ];
+  for (const metric of metricRows) {
+    text(b, `ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/${metric.name}Label`, metric.key,
+      { pos: [-300, metric.y], rect_size: [150, 34], size: 19, bold: true, color: "#55351B" });
+    b.sprite(`ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/${metric.name}Bar`,
+      { pos: [5, metric.y], rect_size: [520, 18], image_ruid: R.inner, color: "#D5C19A", alpha: 0.72, raycast: false });
+    if (metric.name !== "Support") {
+      b.sprite(`ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/${metric.name}Bar/Fill`,
+        { pivot: [0, 0.5], pos: [-260, 0], rect_size: [0, 18], image_ruid: R.inner,
+          color: metric.color, alpha: 1, raycast: false });
+    }
+    text(b, `ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/${metric.name}Value`, "",
+      { pos: [405, metric.y], rect_size: [260, 34], size: metric.name === "Support" ? 17 : 20,
+        color: "#4B3A28", min_size: 14 });
+  }
+  b.sprite("ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/SupportBar/HealingFill",
+    { pivot: [0, 0.5], pos: [-260, 0], rect_size: [0, 18], image_ruid: R.inner,
+      color: "#59BE78", alpha: 1, raycast: false });
+  b.sprite("ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/SupportBar/ShieldFill",
+    { pivot: [0, 0.5], pos: [-260, 0], rect_size: [0, 18], image_ruid: R.inner,
+      color: "#55A9E8", alpha: 1, raycast: false });
   b.upsertComponent("/ui/CombatReportUI/ScreenRoot/SafeArea/Window/MemberList", "script.RecycleScrollView", { ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1 });
   button(b, "ScreenRoot/SafeArea/Window/HelpButton", "ui.autobattler.report.help", { anchor: "bottom-center", pos: [-170, 36], rect_size: [280, 88] });
   button(b, "ScreenRoot/SafeArea/Window/AdviceButton", "ui.autobattler.report.advice", { anchor: "bottom-center", pos: [170, 36], rect_size: [280, 88], image_ruid: R.ok, color: "#653122", enable: false });
   b.write(uiPath, { lint: true, strict: true, lint_verbose: true, bind: { mlua: "RootDesk/MyDesk/Replay/Presentation/CombatReportUILogic.mlua", props: {
-    EntryRoot: "EntryRoot", EntryButton: "EntryRoot/OpenButton", ScreenRoot: "ScreenRoot",
+    ScreenRoot: "ScreenRoot",
     CloseButton: "ScreenRoot/SafeArea/Window/CloseButton", HelpButton: "ScreenRoot/SafeArea/Window/HelpButton",
     AdviceButton: "ScreenRoot/SafeArea/Window/AdviceButton", TitleText: "ScreenRoot/SafeArea/Window/Title",
     SummaryText: "ScreenRoot/SafeArea/Window/SummaryText", BossText: "ScreenRoot/SafeArea/Window/BossText",

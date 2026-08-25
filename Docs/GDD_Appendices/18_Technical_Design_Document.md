@@ -1151,7 +1151,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 설정은 `Resources.audioSettings`에 원자적으로 저장한다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
 - 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
 - 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 UIShell `RecycleScrollView`를 사용한다. 상점 페이지 번호는 `UICenteredPagination`이며 페이지당 상품 슬롯은 6개다.
-- 전투 리포트는 `CombatReportProjectorLogic`이 `schemaVersion`, `winner`, `endTick`, `partyStates`와 파티 합계를 읽기 전용 모델로 변환한다. 보스 기여도는 서버 필드가 없으면 숨기고, 0 합계의 점유율은 0으로 처리한다.
+- 전투 리포트는 `CombatReportProjectorLogic`이 `schemaVersion`, `winner`, `endTick`, `partyStates`와 파티 합계를 읽기 전용 모델로 변환한다. 대원별 출력은 가한 피해·받은 피해·지원량 3개이며, 지원량은 시전자 유효 회복 `healing`과 보호막 제공자 실제 흡수량 `protectionDone`을 합산한다. 지원 막대의 회복·보호막 구간은 파티 전체 지원량을 같은 분모로 사용한다. 행에는 3개 통계의 수치·점유율뿐 아니라 회복·보호막 각각의 수치·점유율도 표시한다. 보스 기여도는 서버 필드가 없으면 숨기고, 0 합계의 점유율은 0으로 처리한다.
 - `ContextAdviceLogic`은 받은 피해 과다와 보급 부족을 세션 한정 cooldown·노출 상한으로 제어하며 `TutorialFlowLogic`의 저장·지급·완료 상태를 읽거나 쓰지 않는다.
 
 ## 18. Replay

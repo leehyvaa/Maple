@@ -114,7 +114,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `RESULT` | `OPEN_COMBAT_REPORT` | 캡처된 유효 report 존재 | 다른 modal root 숨김, 읽기 전용 행 렌더 | `MODAL/COMBAT_REPORT` |
+| `MODAL/REWARD_SUMMARY` | 하단 [전투 분석] → `OPEN_COMBAT_REPORT` | END cue까지 검증된 report와 전투 종류의 확정 보상 존재 | 결산 payload를 return payload로 보존, 읽기 전용 행 렌더 | `MODAL/COMBAT_REPORT` |
 | `MODAL/COMBAT_REPORT` | `OPEN_RULE_CODEX` | 유효 topic 또는 context fallback | returnAction 보존, 도감 렌더 | `MODAL/RULE_CODEX` |
 | `MODAL/RULE_CODEX` | 닫기 | returnAction=`OPEN_COMBAT_REPORT` | canonical Navigate | `MODAL/COMBAT_REPORT` |
-| `MODAL/COMBAT_REPORT` | 닫기 | Always | 결과 base 복원 | `RESULT` |
+| `MODAL/COMBAT_REPORT` | 닫기 | `returnAction=OPEN_REWARD_SUMMARY`와 유효 결산 payload | 원본 payload 재검증 후 결산 렌더 | `MODAL/REWARD_SUMMARY` |

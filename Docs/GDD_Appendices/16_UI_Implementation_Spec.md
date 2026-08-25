@@ -229,10 +229,10 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 11.1 전투 리포트와 규칙 도감
 
-- `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 공용 오버레이 `NotificationBadgeGroup.ui`의 authored order 28과 파일을 공유하지 않는다. 리플레이 종료 뒤 표시되는 진입 버튼은 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", "")`만 호출한다.
-- 대원 행은 `RecycleScrollView`로 재사용하며 피해·받은 피해·보호·회복과 피해 점유율을 표시한다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
+- `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 공용 오버레이 `NotificationBadgeGroup.ui`의 authored order 28과 파일을 공유하지 않는다. 전투 직후 `RewardSummaryUI.ui` 하단에 [전투 분석]과 [확인]을 나란히 배치하고, 전투 report가 없는 비전투 보상에서는 분석 버튼을 숨긴 채 [확인]을 중앙 정렬한다. 분석 버튼은 검증된 결산 payload를 return payload로 싣고 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", payload)`만 호출한다.
+- 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치·점유율을 함께 표시한다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
 - `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 닫을 때 payload의 `returnAction`으로 원래 화면 소유권에 복귀한다.
-- 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
+- 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
 - 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
 
 공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,

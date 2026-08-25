@@ -35,42 +35,41 @@ b.panel("ScreenRoot/Window/ScrollViewport", {
   anchor: "top-center", pos: [0, -190], pivot: [0.5, 1], rect_size: [650, 360],
   color: "#FFF9E9", alpha: 0.92, raycast: true,
 });
-b.addComponent("ScreenRoot/Window/ScrollViewport", "MOD.Core.MaskComponent", {
+b.upsertComponent("/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport", "MOD.Core.MaskComponent", {
   "@type": "MOD.Core.MaskComponent", ShowMaskGraphic: true, Enable: true,
 });
 b.empty("ScreenRoot/Window/ScrollViewport/Content", {
   anchor: "stretch", rect_size: [620, 340],
 });
-b.addComponent("ScreenRoot/Window/ScrollViewport/Content", "MOD.Core.ScrollLayoutGroupComponent", {
-  "@type": "MOD.Core.ScrollLayoutGroupComponent",
-  CellSize: { x: 590, y: 76 }, ChildAlignment: 0, Constraint: 0, ConstraintCount: 1,
-  GridChildAlignment: 0, GridSpacing: { x: 0, y: 0 }, HorizontalScrollBarDirection: 0,
-  IgnoreMapLayerCheck: false, OrderInLayer: 0, OverrideSorting: false,
-  Padding: { left: 12, right: 24, top: 12, bottom: 12 }, ReverseArrangement: false,
-  ScrollBarBackgroundColor: { r: 0.2, g: 0.12, b: 0.07, a: 0.45 },
-  ScrollBarBgImageRUID: { DataId: "" }, ScrollBarHandleColor: { r: 0.3, g: 0.55, b: 0.75, a: 1 },
-  ScrollBarHandleImageRUID: { DataId: "" }, ScrollBarThickness: 12, ScrollBarVisible: 1,
-  SortingLayer: "UI", Spacing: 10, StartAxis: 0, StartCorner: 0, Type: 1,
-  UseScroll: true, VerticalScrollBarDirection: 3, Enable: true,
+const rewardContent = "/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport/Content";
+if (b.getComponent(rewardContent, "MOD.Core.ScrollLayoutGroupComponent")) {
+  b.removeComponent(rewardContent, "MOD.Core.ScrollLayoutGroupComponent");
+}
+b.upsertComponent(rewardContent, "script.RecycleScrollView", {
+  ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1,
 });
-b.panel("ScreenRoot/Window/ScrollViewport/Content/RowTemplate", {
+b.panel("ScreenRoot/Window/ScrollViewport/Content/ItemTemplate", {
   rect_size: [590, 76], color: "#E8F3FA", alpha: 1, raycast: false, enable: false,
 });
-b.sprite("ScreenRoot/Window/ScrollViewport/Content/RowTemplate/Icon", {
+b.sprite("ScreenRoot/Window/ScrollViewport/Content/ItemTemplate/Icon", {
   anchor: "middle-left", pos: [22, 0], pivot: [0, 0.5], rect_size: [52, 52],
   image_ruid: "", sprite_type: 0, alpha: 0, raycast: false, enable: false,
 });
-text("ScreenRoot/Window/ScrollViewport/Content/RowTemplate/Label", "", {
+text("ScreenRoot/Window/ScrollViewport/Content/ItemTemplate/Label", "", {
   anchor: "middle-left", pos: [92, 0], pivot: [0, 0.5], rect_size: [286, 52], size: 27, bold: true, color: "#244F78",
 });
-text("ScreenRoot/Window/ScrollViewport/Content/RowTemplate/Quantity", "", {
+text("ScreenRoot/Window/ScrollViewport/Content/ItemTemplate/Quantity", "", {
   anchor: "middle-right", pos: [-28, 0], pivot: [1, 0.5], rect_size: [130, 52], size: 30, bold: true, color: "#3A7A42",
 });
 text("ScreenRoot/Window/EmptyText", "No immediate rewards", {
   pos: [0, -22], rect_size: [600, 80], size: 27, color: "#52738D", enable: false,
 });
+button("ScreenRoot/Window/CombatReportButton", "Combat Analysis", {
+  anchor: "bottom-center", pos: [-170, 52], rect_size: [300, 96], font_size: 27,
+  enable: false,
+});
 button("ScreenRoot/Window/ConfirmButton", "Confirm", {
-  anchor: "bottom-center", pos: [0, 52], rect_size: [320, 96], font_size: 29,
+  anchor: "bottom-center", pos: [170, 52], rect_size: [300, 96], font_size: 29,
 });
 
 b.write(OUTPUT, {
@@ -79,9 +78,9 @@ b.write(OUTPUT, {
     ScreenRoot: "ScreenRoot",
     TitleText: "ScreenRoot/Window/Title",
     SubtitleText: "ScreenRoot/Window/Subtitle",
-    ScrollLayout: "ScreenRoot/Window/ScrollViewport/Content",
-    RowTemplate: "ScreenRoot/Window/ScrollViewport/Content/RowTemplate",
+    RewardRecyclerEntity: "ScreenRoot/Window/ScrollViewport/Content",
     EmptyText: "ScreenRoot/Window/EmptyText",
+    CombatReportButton: "ScreenRoot/Window/CombatReportButton",
     ConfirmButton: "ScreenRoot/Window/ConfirmButton",
   }},
 });

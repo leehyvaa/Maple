@@ -253,8 +253,8 @@ maker_stop
 
 ### Auto Battler 채택 프레젠테이션 계약
 
-- `CombatReportProjectorLogic`은 서버 전투 결과의 `partyStates`와 파티 합계만 복사·정규화한다. UI는 합계·기여도·종료 결과를 권위 값 밖에서 계산하지 않는다.
-- `OPEN_COMBAT_REPORT`와 `OPEN_RULE_CODEX`는 `UIScreenCoordinatorLogic` 등록 액션이며 각각 `MODAL/COMBAT_REPORT`, `MODAL/RULE_CODEX`를 소유한다.
+- `CombatReportProjectorLogic`은 서버 전투 결과의 `partyStates`와 파티 합계만 복사·정규화한다. 공개 결과의 `healing`은 시전자가 자신·아군에게 제공한 유효 회복, `protectionDone`은 제공자의 보호막이 실제 흡수한 피해다. Projector는 대원별 `support = healing + protectionDone`을 만들고, 가한 피해·받은 피해는 각각의 파티 합계, 회복·보호막 구간은 공통 `partyHealing + partyProtectionDone` 지원 합계를 분모로 점유율을 계산한다. UI는 3개 통계의 수치·점유율과 지원 하위 두 항목의 수치·점유율만 렌더링하며 합계·기여도·종료 결과를 권위 값 밖에서 재계산하지 않는다.
+- `OPEN_COMBAT_REPORT`와 `OPEN_RULE_CODEX`는 `UIScreenCoordinatorLogic` 등록 액션이며 각각 `MODAL/COMBAT_REPORT`, `MODAL/RULE_CODEX`를 소유한다. 전투 직후 report readiness는 `CombatReportUILogic`이 END cue까지 검증하고, `RewardSummaryUILogic`은 전투 종류의 확정 보상에서만 진입 버튼을 노출한다. 리포트 payload의 허용된 `returnAction=OPEN_REWARD_SUMMARY`는 원본 확정 보상 JSON을 함께 보존해 닫을 때 다시 `Prepare` 검증을 거친다.
 - `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 허용한다. 로컬 화면·리플레이·결과·대화 route는 `NONE`, 서버 데이터 진입 route는 `DATA`, 실제 맵·씬 전환이 생길 때만 `SCENE`을 사용한다. 현재 CSV에는 `SCENE` 행이 없다. `UITransitionLogic`은 이 값으로 팁과 최소 유지 시간만 결정하며 서버 RPC 완료율을 추측하지 않는다. timeout·route 실패는 `Recover` 뒤 `IDLE`로 돌아가며 별도 task 원장을 두지 않는다. 화면 내부 로딩은 각 화면의 `LoadingOverlay`가 소유한다.
 - 본부 `.ui` UUID와 공개 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`이 소유한다.
 - 상점 페이지 번호는 `PaginationEntity`/`UICenteredPagination`이고 페이지당 상품 슬롯은 6개다. 출정 명단·우편·보상 요약·전투 리포트·규칙 도감 목록은 `RecycleScrollView`다.

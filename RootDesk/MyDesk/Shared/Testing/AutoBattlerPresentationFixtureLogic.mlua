@@ -32,12 +32,21 @@ script AutoBattlerPresentationFixtureLogic extends Logic
 			return { ok = false, code = "SUPPLY_ADVICE_THRESHOLD" }
 		end
 		local projected = _CombatReportProjectorLogic:Project({ schemaVersion = 2, winner = "PARTY",
-			partyStates = { { characterId = "C001", displayName = "Fixture Member", hp = 15, maxHp = 20,
-				hpBp = 12000, damageDealt = 150, damageTaken = 70, prevented = 10, healing = 5 } },
-			partyDamageDealt = 100, partyDamageTaken = 70, partyDamagePrevented = 10, partyHealing = 5,
+			partyStates = {
+				{ characterId = "C001", displayName = "Fixture Member", hp = 15, maxHp = 20,
+					hpBp = 12000, damageDealt = 150, damageTaken = 70, prevented = 10, healing = 20,
+					protectionDone = 10 },
+				{ characterId = "C002", displayName = "Fixture Ally", hp = 20, maxHp = 20,
+					hpBp = 10000, damageDealt = 50, damageTaken = 30, prevented = 20, healing = 50,
+					protectionDone = 20 } },
+			partyDamageDealt = 200, partyDamageTaken = 100, partyDamagePrevented = 30, partyHealing = 70,
+			partyProtectionDone = 30,
 			bossContributionBp = 12000 })
 		if projected == nil or projected.rows[1].displayName ~= "Fixture Member"
-			or projected.rows[1].damageShareBp ~= 10000 or projected.rows[1].hpBp ~= 10000
+			or projected.rows[1].damageShareBp ~= 7500 or projected.rows[1].takenShareBp ~= 7000
+			or projected.rows[1].healingShareBp ~= 2000 or projected.rows[1].protectionShareBp ~= 1000
+			or projected.rows[1].supportShareBp ~= 3000 or projected.rows[1].support ~= 30
+			or projected.rows[1].hpBp ~= 10000 or projected.partySupport ~= 100
 			or projected.bossContributionBp ~= 10000 then
 			return { ok = false, code = "REPORT_PROJECTION_BOUNDS" }
 		end

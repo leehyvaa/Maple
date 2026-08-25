@@ -17,13 +17,14 @@ script CombatReportProjectorLogic extends Logic
 			table.insert(partyStates, { characterId = tostring(state.characterId),
 				displayName = tostring(state.displayName or state.characterId), hp = state.hp, maxHp = state.maxHp,
 				hpBp = state.hpBp, damageDealt = state.damageDealt, damageTaken = state.damageTaken,
-				prevented = state.prevented, healing = state.healing })
+				prevented = state.prevented, healing = state.healing, protectionDone = state.protectionDone })
 		end
 		self.LastResult = { schemaVersion = result.schemaVersion, winner = result.winner,
 			endTick = result.endTick, partyStates = partyStates, cues = {},
 			partyDamageDealt = result.partyDamageDealt, partyDamageTaken = result.partyDamageTaken,
 			partyDamagePrevented = result.partyDamagePrevented or result.partyPrevented,
-			partyHealing = result.partyHealing, bossContributionBp = result.bossContributionBp }
+			partyHealing = result.partyHealing, partyProtectionDone = result.partyProtectionDone,
+			bossContributionBp = result.bossContributionBp }
 		log("DE-COMBAT-REPORT CAPTURED winner=" .. tostring(result.winner)
 			.. " members=" .. tostring(#result.partyStates))
 		return true
@@ -50,35 +51,49 @@ script CombatReportProjectorLogic extends Logic
 		local totalTaken = 0
 		local totalPrevented = 0
 		local totalHealing = 0
+		local totalProtection = 0
 		for _, state in ipairs(result.partyStates) do
 			local damage = math.max(0, math.floor(state.damageDealt or 0))
 			local taken = math.max(0, math.floor(state.damageTaken or 0))
 			local prevented = math.max(0, math.floor(state.prevented or 0))
 			local healing = math.max(0, math.floor(state.healing or 0))
+			local protection = math.max(0, math.floor(state.protectionDone or 0))
 			totalDamage += damage
 			totalTaken += taken
 			totalPrevented += prevented
 			totalHealing += healing
+			totalProtection += protection
 			table.insert(rows, { characterId = tostring(state.characterId or "-"),
 				displayName = tostring(state.displayName or state.characterId or "-"),
 				hp = math.max(0, math.floor(state.hp or 0)),
 				maxHp = math.max(0, math.floor(state.maxHp or 0)),
 				hpBp = math.max(0, math.min(10000, math.floor(state.hpBp or 0))),
-				damageDealt = damage, damageTaken = taken, prevented = prevented, healing = healing })
+				damageDealt = damage, damageTaken = taken, prevented = prevented, healing = healing,
+				protection = protection, support = healing + protection })
 		end
 		local authoritativeDamage = math.max(0, math.floor(result.partyDamageDealt or totalDamage))
 		local authoritativeTaken = math.max(0, math.floor(result.partyDamageTaken or totalTaken))
 		local authoritativePrevented = math.max(0, math.floor(result.partyDamagePrevented or totalPrevented))
 		local authoritativeHealing = math.max(0, math.floor(result.partyHealing or totalHealing))
+		local authoritativeProtection = math.max(0, math.floor(result.partyProtectionDone or totalProtection))
+		local authoritativeSupport = authoritativeHealing + authoritativeProtection
 		for _, row in ipairs(rows) do
 			row.damageShareBp = authoritativeDamage > 0
 				and math.max(0, math.min(10000, math.floor(row.damageDealt * 10000 / authoritativeDamage))) or 0
+			row.takenShareBp = authoritativeTaken > 0
+				and math.max(0, math.min(10000, math.floor(row.damageTaken * 10000 / authoritativeTaken))) or 0
+			row.healingShareBp = authoritativeSupport > 0
+				and math.max(0, math.min(10000, math.floor(row.healing * 10000 / authoritativeSupport))) or 0
+			row.protectionShareBp = authoritativeSupport > 0
+				and math.max(0, math.min(10000, math.floor(row.protection * 10000 / authoritativeSupport))) or 0
+			row.supportShareBp = math.min(10000, row.healingShareBp + row.protectionShareBp)
 		end
 		local contributionBp = result.bossContributionBp
 		return { schemaVersion = result.schemaVersion or 1, winner = tostring(result.winner or "UNKNOWN"),
 			endTick = math.max(0, math.floor(result.endTick or 0)), rows = rows,
 			partyDamageDealt = authoritativeDamage, partyDamageTaken = authoritativeTaken,
 			partyDamagePrevented = authoritativePrevented, partyHealing = authoritativeHealing,
+			partyProtectionDone = authoritativeProtection, partySupport = authoritativeSupport,
 			bossContributionBp = contributionBp ~= nil
 				and math.max(0, math.min(10000, math.floor(contributionBp))) or nil,
 			bossContributionVisible = contributionBp ~= nil }
