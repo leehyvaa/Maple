@@ -249,14 +249,14 @@
 
 | 던전 | dungeonId | background RUID |
 |---|---|---|
-| 초록 이끼 숲 | `DUN_LOW_FOREST` | `09aa5a2153ab4ac1928dc860fcb02300` |
-| 붉은 재 동굴 | `DUN_LOW_LAVA` | `00ead9d81740487e8098ba5b44b83107` |
-| 잊힌 석문 유적 | `DUN_LOW_RUINS` | `59e5fc7ad9bb4674a7d55f6b4437ddb4` |
+| 초록 이끼 숲 | `DUN_LOW_FOREST` | `d025b2a8ae064e9a83f73164028782fa` |
+| 붉은 재 동굴 | `DUN_LOW_LAVA` | `cb353b44520f4d10ad45062c3e7adfe5` |
+| 잊힌 석문 유적 | `DUN_LOW_RUINS` | `e0420936cb154b19a683c6092b063e93` |
 
-- 세 RUID는 `background` 리소스이므로 UI `ImageRUID`에 넣지 않고 현재 맵의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`로 적용한다.
+- 세 RUID는 검증된 `sprite` 리소스이며 `ExpeditionDispatchUI/ScreenRoot/Window/Content` 엔티티의 `SpriteGUIRendererComponent.ImageRUID`로 적용한다.
 - RUID 식별과 리소스 타입 확인은 MSW 공식 [리소스 찾기](https://maplestoryworlds-creators.nexon.com/ko/docs?postId=211) 가이드를 기준으로 한다.
-- 던전 버튼을 눌러 `SelectedDungeon`이 확정될 때 배경을 바꾸며, 단계 안에서는 선택한 던전 분위기를 유지한다.
-- 다른 등급·배경 미지정 던전을 선택하거나 탐험 선택 화면을 닫으면 화면 진입 전에 캡처한 원래 맵 배경으로 복원한다.
+- 던전 버튼을 눌러 `SelectedDungeon`이 확정될 때 UI Content 배경을 바꾸며, 단계 안에서는 선택한 던전 분위기를 유지한다.
+- 다른 등급·배경 미지정 던전을 선택하거나 탐험 선택 화면을 닫으면 원래 UI Content의 기본 배경 이미지로 복원한다.
 - 실제 RUID 매핑은 `PresentationAssetData.csv`의 `DUNGEON` 카테고리가 소유하고 화면 로직은 `dungeonId`로 조회한다.
 
 개선 포인트:

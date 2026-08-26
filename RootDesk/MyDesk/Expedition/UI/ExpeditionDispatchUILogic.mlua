@@ -1,8 +1,10 @@
-@Logic
+@Logic
 script ExpeditionDispatchUILogic extends Logic
 	-- Support entry contract: dispatch lifecycle support logic receives this facade as a typed view (R-2).
 
 	property Entity ScreenRoot = "edff6369-f27e-4b84-9ec9-e51d64022d99"
+
+	property Entity ContentEntity = "e44a2daa-2e3e-4b16-950a-f42173ac2707"
 
 	property Entity DungeonStep = "e0ab1e9f-83f4-4e67-b2d7-4529e7926f10"
 
@@ -132,9 +134,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property table RemainLabels = nil
 
-	property Entity DispatchBackgroundMap = nil
-
-	property string OriginalDispatchBackgroundRUID = ""
+	property string OriginalContentImageRuid = "c26a3cc43a2347979a54ad4d35292271"
 
 	property boolean DispatchBackgroundCaptured = false
 
@@ -402,60 +402,93 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity ResolveContentEntity()
+		-- Resolves the Content entity (/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content)
+		if isvalid(self.ContentEntity) then
+			return self.ContentEntity
+		end
+		local content = _EntityService:GetEntity("e44a2daa-2e3e-4b16-950a-f42173ac2707")
+		if isvalid(content) then
+			self.ContentEntity = content
+			return content
+		end
+		content = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content")
+		if isvalid(content) then
+			self.ContentEntity = content
+			return content
+		end
+		if isvalid(self.ScreenRoot) then
+			local window = self.ScreenRoot:GetChildByName("Window")
+			if isvalid(window) then
+				local child = window:GetChildByName("Content")
+				if isvalid(child) then
+					self.ContentEntity = child
+					return child
+				end
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CaptureDungeonSelectionBackground()
-		-- Captures the current template background once so the dispatch preview can restore it safely.
+		-- Captures default UI content background image RUID once before dungeon preview.
 		if self.DispatchBackgroundCaptured then
 			return
 		end
-		local player = _UserService.LocalPlayer
-		local map = isvalid(player) and player.CurrentMap or nil
-		local background = isvalid(map) and map.BackgroundComponent or nil
-		if background == nil or background.Type ~= BackgroundType.Template or background.TemplateRUID == "" then
-			log_warning("DE-DISPATCH BACKGROUND_CAPTURE_SKIPPED reason=NON_TEMPLATE")
-			return
+		local contentEntity = self:ResolveContentEntity()
+		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
+			local imageRuid = contentEntity.SpriteGUIRendererComponent.ImageRUID
+			local ruidStr = type(imageRuid) == "table" and (imageRuid.DataId or "") or tostring(imageRuid or "")
+			if ruidStr ~= "" then
+				self.OriginalContentImageRuid = ruidStr
+			end
 		end
-		self.DispatchBackgroundMap = map
-		self.OriginalDispatchBackgroundRUID = background.TemplateRUID
 		self.DispatchBackgroundCaptured = true
+		log("DE-DISPATCH UI_CONTENT_BACKGROUND_CAPTURED contentRuid=" .. tostring(self.OriginalContentImageRuid))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyDungeonSelectionBackground()
-		-- Applies the background template registered for the selected dungeon without hardcoded RUIDs.
+		-- Applies the sprite image registered for the selected dungeon to /ui/ExpeditionDispatchUI/ScreenRoot/Window/Content.
 		local dungeonId = self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or ""
 		local ruid = dungeonId ~= ""
 			and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND")
 			or ""
+		if ruid == "" and dungeonId ~= "" then
+			local fallbacks = {
+				DUN_LOW_FOREST = "d025b2a8ae064e9a83f73164028782fa",
+				DUN_LOW_LAVA = "cb353b44520f4d10ad45062c3e7adfe5",
+				DUN_LOW_RUINS = "e0420936cb154b19a683c6092b063e93"
+			}
+			ruid = fallbacks[dungeonId] or ""
+		end
 		if ruid == "" then
 			self:RestoreDungeonSelectionBackground()
 			return
 		end
 		self:CaptureDungeonSelectionBackground()
-		local map = self.DispatchBackgroundMap
-		local background = isvalid(map) and map.BackgroundComponent or nil
-		if not self.DispatchBackgroundCaptured or background == nil then
-			log_warning("DE-DISPATCH BACKGROUND_APPLY_SKIPPED dungeon=" .. tostring(dungeonId))
-			return
+		local contentEntity = self:ResolveContentEntity()
+		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
+			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			log("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLIED dungeon=" .. tostring(dungeonId) .. " ruid=" .. tostring(ruid))
+		else
+			log_warning("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLY_FAILED dungeon=" .. tostring(dungeonId))
 		end
-		background:ChangeBackgroundByTemplateRUID(ruid)
-		log("DE-DISPATCH BACKGROUND_APPLIED dungeon=" .. tostring(dungeonId) .. " ruid=" .. tostring(ruid))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RestoreDungeonSelectionBackground()
-		-- Restores the map background captured before the dungeon preview was applied.
+		-- Restores the original ImageRUID of /ui/ExpeditionDispatchUI/ScreenRoot/Window/Content.
 		if not self.DispatchBackgroundCaptured then
 			return
 		end
-		local map = self.DispatchBackgroundMap
-		local background = isvalid(map) and map.BackgroundComponent or nil
-		if background ~= nil and self.OriginalDispatchBackgroundRUID ~= "" then
-			background:ChangeBackgroundByTemplateRUID(self.OriginalDispatchBackgroundRUID)
-			log("DE-DISPATCH BACKGROUND_RESTORED ruid=" .. tostring(self.OriginalDispatchBackgroundRUID))
+		local contentEntity = self:ResolveContentEntity()
+		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil and self.OriginalContentImageRuid ~= "" then
+			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(self.OriginalContentImageRuid)
 		end
-		self.DispatchBackgroundMap = nil
-		self.OriginalDispatchBackgroundRUID = ""
 		self.DispatchBackgroundCaptured = false
+		log("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORED")
 	end
 
 	@ExecSpace("ClientOnly")

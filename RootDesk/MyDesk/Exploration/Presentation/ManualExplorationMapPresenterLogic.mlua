@@ -190,8 +190,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if theme == nil then
 			return
 		end
-		if isvalid(backdrop) then
-			backdrop.SpriteGUIRendererComponent.Color = theme.mapColor
+		if isvalid(backdrop) and backdrop.SpriteGUIRendererComponent ~= nil then
+			local backdropRuid = theme.backdropRuid or ""
+			if backdropRuid ~= "" then
+				backdrop.SpriteGUIRendererComponent.ImageRUID = DataRef(backdropRuid)
+				backdrop.SpriteGUIRendererComponent.Color = Color.white
+			else
+				backdrop.SpriteGUIRendererComponent.Color = theme.mapColor
+			end
 		end
 		if isvalid(badge) then
 			badge.SpriteGUIRendererComponent.Color = theme.badgeColor

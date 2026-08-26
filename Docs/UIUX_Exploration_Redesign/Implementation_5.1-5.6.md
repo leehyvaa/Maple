@@ -55,7 +55,7 @@
 - `.ui`에 저장되어 있던 하급·첫 번째 던전의 어두운 전용 배경 RUID와 정적 어두운 글자색을 제거하고, 7개 버튼의 기본 배경 RUID·배경색·글자색을 중립 상태로 통일한다.
 - 버튼의 엔진 포커스 선택 상태는 유지 강조에 사용하지 않으며, hover·pressed 피드백과 게임의 단일 선택 상태를 분리한다.
 - 하급의 초록 이끼 숲·붉은 재 동굴·잊힌 석문 유적은 `PresentationAssetData`의 `DUNGEON` 행에서 background RUID를 조회하고 현재 맵 `BackgroundComponent`의 template 배경으로 적용한다.
-- 탐험 선택 화면은 최초 적용 직전에 원래 template RUID를 한 번 캡처하며, 등급 변경·미지정 던전 선택·화면 종료에서 이를 복원한다.
+- 탐험 선택 화면은 맵 루트 또는 직계 `Background` 자식에서 컴포넌트를 찾고, 최초 적용 직전에 현재 배경 타입과 타입별 원본 값을 한 번 캡처한다. 현재 타입이 `Template`이 아니어도 선택 배경을 적용하며, 등급 변경·미지정 던전 선택·화면 종료에서 타입별 API로 원래 상태를 복원한다.
 
 ### 5.3 출전 대원 선택
 
@@ -163,8 +163,17 @@
 ### 5.2.1 하급 던전 선택 배경 정적 검증 — 2026-08-26
 
 - 계정 소유 리소스 메타데이터에서 세 RUID가 모두 `background` 타입임을 확인했으며, 각각 초록 이끼 숲·붉은 재 동굴·잊힌 석문 유적의 `SELECT_BACKGROUND` 행으로 한 번씩만 등록했다.
-- 정적 assertion으로 `PresentationAssetData → PresentationAssetCatalogLogic:FindRuid → BackgroundComponent:ChangeBackgroundByTemplateRUID` 호출과 원본 template 캡처·복구 경로를 확인했다. 실행 로직에는 세 RUID를 하드코딩하지 않았다.
+- 정적 assertion으로 `PresentationAssetData → PresentationAssetCatalogLogic:FindRuid → BackgroundComponent:ChangeBackgroundByTemplateRUID` 호출을 확인했다. 최초 구현의 원본 template 전용 캡처 조건은 실제 비템플릿 맵에서 적용까지 차단했으므로 제거하고, 타입별 원본 상태 캡처·복구로 교체한다. 실행 로직에는 세 RUID를 하드코딩하지 않는다.
 - 소대 단계 복귀, 등급 변경, 미지정 던전, 화면 닫기·세션 초기화·수동/자동 탐험 전환에서 원래 배경으로 복구하도록 확인했다.
 - `ui_lint` 오류는 `ExpeditionDispatchUI`와 `ExpeditionPresentationUI` 모두 0건이고 `git diff --check`를 통과했다. `any`/self-injection 지표는 변경 전후 모두 0건으로 동일하다.
 - 프로젝트 전체 `audit_ui_qa`, `audit_localization`, `audit_release`는 실행했으나 다른 화면의 기존 UI QA 항목, 기존 한글 하드코딩 3건, 기존 아키텍처·데이터 부채 때문에 종료 코드 1이다. 이번 대상 `ExpeditionDispatchUI`는 작은 글자·의심 alpha 0건이며 실패 목록에 포함되지 않았다.
 - 현재 세션에는 Maker runtime MCP가 연결되어 있지 않아 `탐험하기 → 캐릭터 → 하급 → 던전 선택` 실제 클릭 화면과 `DE-DISPATCH BACKGROUND_APPLIED`·`BACKGROUND_RESTORED` 로그는 재검증하지 못했다.
+
+### 5.2.2 배경 컴포넌트 해석 및 비템플릿 대응 — 2026-08-26
+
+- 기존 `BACKGROUND_CAPTURE_SKIPPED reason=NON_TEMPLATE`는 컴포넌트 없음·비템플릿·빈 RUID를 한 조건으로 묶어 실제 원인을 구분하지 못했다. `map01` 정적 구조에서 `BackgroundComponent`가 맵 루트가 아닌 `/maps/map01/Background` 자식에 있음을 확인했다.
+- 배경 탐색을 `현재 맵 루트 → 직계 Background 자식` 순서로 수행한다. 캡처 실패 조건은 두 위치 모두 컴포넌트가 없는 경우로만 제한하고, 현재 타입·Template RUID·SolidColor·Web URL·gradient 색상/비율을 상태 스냅샷으로 보존한다.
+- 선택 배경은 현재 타입과 무관하게 적용한다. 복구는 원본 타입이 `Template/SolidColor/Web/Gradient`이면 대응 `ChangeBackgroundBy*` API를 사용하고, 공개 복구 API가 없는 `Sprite/Unknown`은 보존된 원본 Template RUID 폴백과 진단 로그를 사용한다.
+- `map01` 정적 assertion에서 `/maps/map01/Background`, `Type=1`, 원본 Template RUID `60741c3333334297b9f211939e02a4fc`를 확인했고, mLua 메서드 추출·배경 해석/적용/복구 계약·`git diff --check`를 통과했다.
+- 전체 `audit_localization`과 `audit_release`의 종료 코드 1은 기존 한글 하드코딩 3건과 기존 아키텍처·데이터 부채 때문이다. 이번 수정은 새 현지화 키·UI 엔티티·RUID 리터럴을 추가하지 않았다.
+- 현재 세션에는 Maker runtime MCP가 연결되어 있지 않아 수정 후 실제 클릭 재검증은 수행하지 못했다. 성공 시 `BACKGROUND_CAPTURED`, `BACKGROUND_APPLIED`, 이탈 시 `BACKGROUND_RESTORED` 로그가 순서대로 기록되어야 한다.

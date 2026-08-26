@@ -223,7 +223,7 @@ GlobalDataStorage가 섞이면 로컬 UoW만으로 원자성이 생기지 않습
 - 에셋 RUID 및 renderer 계약
 - UI 문구·번역, 서버가 생성하는 우편·소대명·판정 문구, 이름 금칙어
 
-던전 선택 화면의 테마 배경도 이 원칙을 따른다. `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`가 `background` RUID를 소유하고, `ExpeditionDispatchUILogic`은 `PresentationAssetCatalogLogic`으로 조회한 뒤 현재 맵 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달한다. 화면 로직에 RUID를 직접 하드코딩하거나 `SpriteGUIRendererComponent.ImageRUID`에 background 타입을 넣지 않는다.
+던전 선택 화면의 테마 배경도 이 원칙을 따른다. `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`가 `background` RUID를 소유하고, `ExpeditionDispatchUILogic`은 `PresentationAssetCatalogLogic`으로 조회한 뒤 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달한다. 적용 전 현재 배경 타입과 타입별 값을 캡처하되 `Template` 타입 여부로 적용을 차단하지 않으며, 화면 이탈 시 타입별 `ChangeBackgroundBy*` API로 복구한다. 화면 로직에 RUID를 직접 하드코딩하거나 `SpriteGUIRendererComponent.ImageRUID`에 background 타입을 넣지 않는다.
 
 코드에 남겨도 되는 값은 구조적 불변식과 프로토콜 계약입니다. 예를 들어 `schemaVersion`, 안정 해시 알고리즘의 seed·modulus, 영속 ID 호환 길이, basis-point 계산 방식, DTO 필드명, 정확히 세 명을 요구하는 게임의 핵심 불변식은 코드 검증에 남길 수 있습니다. 다만 entitlement ID 허용 길이, 확률 분모처럼 운영 정책인 숫자는 이름 있는 dataset rule로 이동합니다.
 
