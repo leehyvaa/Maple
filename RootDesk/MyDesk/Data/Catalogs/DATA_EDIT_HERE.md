@@ -23,6 +23,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 장비 분해 레벨별 지갑 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `WalletCurrencyData.csv`, `InventoryOperationRuleData.csv` |
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
+| 맵 노드 파티 HUD 초상화·HP 슬롯 치수 | `PartyStatusHudPresentationRuleData.csv`. 마스크·아바타 값은 전투 리포트 대원 행 얼굴 크롭의 원본이기도 하다. 값을 바꾸면 `node tools/msw/builders/build_combat_report_member_row.cjs`를 다시 실행해 결산 행 프레이밍을 맞춘다 |
 | 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량·대화 초상화/타자 간격 | `UIPresentationRuleData.csv` |
 | 화면 포커스 딤 정책(현재 owner만) | `UIScreenFocusPolicyData.csv`. 미등록 화면은 `OpenExclusive()` 기본값 |
 | 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData.csv`. 같은 키는 `cooldownMs` 안이면 무시하고, 활성 흔들림보다 낮은 우선순위는 교체하지 않는다. `UI_ERROR_LIGHT`는 로컬 패널 API만 두고 전면 연결하지 않는다 |

@@ -4,6 +4,31 @@ script CombatReportProjectorLogic extends Logic
 	property table LastResult = nil
 
 	@ExecSpace("ClientOnly")
+	method table CopyAppearance(table appearance)
+		-- Copies one combatant's render appearance so later producer mutation cannot alter the report.
+		if type(appearance) ~= "table" then
+			return nil
+		end
+		return {
+			bodyRuid = tostring(appearance.bodyRuid or ""),
+			capRuid = tostring(appearance.capRuid or ""),
+			capeRuid = tostring(appearance.capeRuid or ""),
+			coatRuid = tostring(appearance.coatRuid or ""),
+			eyeAccessoryRuid = tostring(appearance.eyeAccessoryRuid or ""),
+			faceAccessoryRuid = tostring(appearance.faceAccessoryRuid or ""),
+			faceRuid = tostring(appearance.faceRuid or ""),
+			gloveRuid = tostring(appearance.gloveRuid or ""),
+			hairRuid = tostring(appearance.hairRuid or ""),
+			longcoatRuid = tostring(appearance.longcoatRuid or ""),
+			oneHandRuid = tostring(appearance.oneHandRuid or ""),
+			pantsRuid = tostring(appearance.pantsRuid or ""),
+			shoesRuid = tostring(appearance.shoesRuid or ""),
+			subWeaponRuid = tostring(appearance.subWeaponRuid or ""),
+			twoHandRuid = tostring(appearance.twoHandRuid or "")
+		}
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean Capture(table result)
 		-- Copies a validated client-safe combat result so later producer mutation cannot alter the report.
 		if result == nil or type(result.partyStates) ~= "table" or type(result.cues) ~= "table"
@@ -15,7 +40,9 @@ script CombatReportProjectorLogic extends Logic
 		for _, state in ipairs(result.partyStates) do
 			if state.characterId == nil or state.maxHp == nil then self.LastResult = nil return false end
 			table.insert(partyStates, { characterId = tostring(state.characterId),
-				displayName = tostring(state.displayName or state.characterId), hp = state.hp, maxHp = state.maxHp,
+				displayName = tostring(state.displayName or state.characterId),
+				appearance = self:CopyAppearance(state.appearance),
+				hp = state.hp, maxHp = state.maxHp,
 				hpBp = state.hpBp, damageDealt = state.damageDealt, damageTaken = state.damageTaken,
 				prevented = state.prevented, healing = state.healing, protectionDone = state.protectionDone })
 		end
@@ -65,6 +92,7 @@ script CombatReportProjectorLogic extends Logic
 			totalProtection += protection
 			table.insert(rows, { characterId = tostring(state.characterId or "-"),
 				displayName = tostring(state.displayName or state.characterId or "-"),
+				appearance = self:CopyAppearance(state.appearance),
 				hp = math.max(0, math.floor(state.hp or 0)),
 				maxHp = math.max(0, math.floor(state.maxHp or 0)),
 				hpBp = math.max(0, math.min(10000, math.floor(state.hpBp or 0))),

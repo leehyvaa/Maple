@@ -828,6 +828,39 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReconcileMemberIdentities(CharacterDataComponent characterData)
+		-- Backfills member display names into frozen combat snapshots so in-run presentation never
+		-- falls back to the raw characterId. A run frozen before the snapshot carried identity fields
+		-- would otherwise show code-like names in the combat report for its whole remaining lifetime.
+		local data = characterData ~= nil and self:GetData() or nil
+		local manual = data ~= nil and type(data.run) == "table" and type(data.run.manual) == "table"
+			and data.run.manual or nil
+		local party = manual ~= nil and type(manual.parties) == "table"
+			and manual.parties[manual.playerPartyId or ""] or nil
+		if type(party) ~= "table" or type(party.snapshots) ~= "table" then
+			return { ok = true, code = "OK", changed = false, count = 0 }
+		end
+		local count = 0
+		for _, snapshot in ipairs(party.snapshots) do
+			if type(snapshot) == "table" and (snapshot.displayName == nil or snapshot.displayName == "") then
+				local character = characterData:FindCharacter(snapshot.characterId or "")
+				local resolved = character ~= nil and (character.displayName or character.baseName or "") or ""
+				if resolved ~= "" then
+					snapshot.displayName = resolved
+					snapshot.baseName = character.baseName or resolved
+					count += 1
+				end
+			end
+		end
+		if count > 0 then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("DE-RUN_IDENTITY SNAPSHOT_NAMES_BACKFILLED count=" .. tostring(count)
+				.. " runId=" .. tostring(data.run.runId))
+		end
+		return { ok = true, code = "OK", changed = count > 0, count = count }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplyBattleResultToParty(table partyIn, table replay)
 		-- Validates and commits exact-ID HP before recording compact combat contribution metrics.
 		local applied = _ExplorationPartyHpDomainLogic:ApplyBattleResult(partyIn, replay, nil)

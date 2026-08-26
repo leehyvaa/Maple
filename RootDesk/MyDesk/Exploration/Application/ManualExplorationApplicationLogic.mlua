@@ -172,6 +172,9 @@ script ManualExplorationApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Failure(unitOfWork.code, "", expectedVersion)
 		end
+		-- Identity is owned by CharacterData, so repair frozen snapshot names inside the same
+		-- transaction the command runs in. Combat started by this command then reports real names.
+		local identityRepair = runState:ReconcileMemberIdentities(characters)
 		local result = nil
 		if command == "CANCEL_RUN" then
 			result = runState:CancelBeforeFirstAction(player.ProfileCode, runId, expectedVersion,
@@ -183,7 +186,7 @@ script ManualExplorationApplicationLogic extends Logic
 		local rewardSummaryCandidate = result.rewardSummaryCandidate
 		result.rewardSummaryCandidate = nil
 		local commitPerformed, commitSucceeded = false, false
-		if result.ok and (result.mutated or result.requiresSave == true) then
+		if result.ok and (result.mutated or result.requiresSave == true or identityRepair.changed) then
 			commitPerformed = true
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = result.recoveryDiscarded == true and "MANUAL_RECOVERY_DISCARD" or (command == "CANCEL_RUN"

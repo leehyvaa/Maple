@@ -58,7 +58,9 @@ script CombatReportUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self:Render()
 		_AudioCueLogic:Play("UI_REPORT_OPEN")
-		log("DE-COMBAT-REPORT OPEN rows=" .. tostring(#self.ViewModel.rows))
+		log("DE-COMBAT-REPORT OPEN rows=" .. tostring(#self.ViewModel.rows)
+			.. " name0=" .. tostring(self.ViewModel.rows[1] ~= nil and self.ViewModel.rows[1].displayName or "")
+			.. " portrait0=" .. tostring(self.ViewModel.rows[1] ~= nil and self.ViewModel.rows[1].appearance ~= nil))
 		return true
 	end
 
@@ -101,39 +103,65 @@ script CombatReportUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyMemberPortrait(Entity avatar, table appearance)
+		-- Applies one recycled report-row face crop and hides the slot when appearance is missing.
+		if not isvalid(avatar) then
+			return
+		end
+		avatar.Enable = false
+		if appearance == nil or avatar.CostumeManagerComponent == nil then
+			return
+		end
+		_AvatarAppearanceUILogic:Apply(avatar, appearance)
+		if avatar.AvatarGUIRendererComponent ~= nil then
+			avatar.AvatarGUIRendererComponent.PlayRate = 0
+			-- None keeps the authored oversized RectSize, so the parent PortraitMask crops to the
+			-- face exactly like the map-node party HUD. AspectOnly would shrink it back to a full body.
+			avatar.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.None
+		end
+		avatar.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void UpdateMemberCell(integer index, Entity entity)
-		-- Renders damage, received damage, and a healing/shield segmented support bar with values and shares.
+		-- Renders portrait, name, damage, received damage, and a healing/shield segmented support bar.
 		if not isvalid(entity) then return end
 		local row = self.ViewModel ~= nil and self.ViewModel.rows[index] or nil
 		entity.Enable = row ~= nil
 		if row == nil then return end
+		local portraitMask = entity:GetChildByName("PortraitMask", false)
+		local avatar = isvalid(portraitMask) and portraitMask:GetChildByName("Avatar", false) or nil
 		local name = entity:GetChildByName("Name", false)
-		local hp = entity:GetChildByName("HP", false)
 		local damageValue = entity:GetChildByName("DamageValue", false)
 		local takenValue = entity:GetChildByName("TakenValue", false)
 		local supportValue = entity:GetChildByName("SupportValue", false)
 		local damageBar = entity:GetChildByName("DamageBar", false)
 		local takenBar = entity:GetChildByName("TakenBar", false)
 		local supportBar = entity:GetChildByName("SupportBar", false)
+		self:ApplyMemberPortrait(avatar, row.appearance)
 		if isvalid(name) then name.TextGUIRendererComponent.Text = row.displayName end
-		if isvalid(hp) then hp.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.hp")
-			.. " " .. tostring(row.hp) .. "/" .. tostring(row.maxHp) end
 		if isvalid(damageValue) then damageValue.TextGUIRendererComponent.Text = tostring(row.damageDealt)
 			.. " (" .. tostring(math.floor(row.damageShareBp / 100)) .. "%)" end
 		if isvalid(takenValue) then takenValue.TextGUIRendererComponent.Text = tostring(row.damageTaken)
 			.. " (" .. tostring(math.floor(row.takenShareBp / 100)) .. "%)" end
-		if isvalid(supportValue) then supportValue.TextGUIRendererComponent.Text = tostring(row.support)
-			.. " (" .. tostring(math.floor(row.supportShareBp / 100)) .. "%)  "
-			.. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.healing") .. " " .. tostring(row.healing)
-			.. " (" .. tostring(math.floor(row.healingShareBp / 100)) .. "%) · "
-			.. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.shield") .. " " .. tostring(row.protection)
-			.. " (" .. tostring(math.floor(row.protectionShareBp / 100)) .. "%)" end
+		if isvalid(supportValue) then
+			supportValue.TextGUIRendererComponent.Text = tostring(row.support)
+				.. " (" .. tostring(math.floor(row.supportShareBp / 100)) .. "%) "
+				.. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.healing") .. " " .. tostring(row.healing)
+				.. ", "
+				.. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.shield") .. " " .. tostring(row.protection)
+		end
 		if isvalid(damageBar) then self:SetBarSegment(damageBar:GetChildByName("Fill", false), row.damageShareBp, 0) end
 		if isvalid(takenBar) then self:SetBarSegment(takenBar:GetChildByName("Fill", false), row.takenShareBp, 0) end
 		if isvalid(supportBar) then
 			self:SetBarSegment(supportBar:GetChildByName("HealingFill", false), row.healingShareBp, 0)
 			self:SetBarSegment(supportBar:GetChildByName("ShieldFill", false), row.protectionShareBp,
 				row.healingShareBp)
+		end
+		if index == 1 and isvalid(supportValue) then
+			log("DE-COMBAT-REPORT ROW name=" .. tostring(row.displayName)
+				.. " supportText=" .. tostring(supportValue.TextGUIRendererComponent.Text)
+				.. " portrait=" .. tostring(row.appearance ~= nil and isvalid(avatar) and avatar.Enable == true))
 		end
 	end
 

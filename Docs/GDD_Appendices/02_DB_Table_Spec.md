@@ -171,6 +171,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 탐험 리플레이 배치·속도·타이밍·공통 popup/toast·몬스터 fallback 에셋·선택 색상 | `ExpeditionPresentationRuleData`, `ExpeditionUnitLayoutData`, `ExpeditionPresentationColorData` | `ExpeditionPresentationRuleCatalogLogic` → Formation/Motion/Cue/공통 UI presenter |
 | 수동 탐험 화면 테마·배치·미니게임 패턴·연출 수치·색상 | `ManualPresentationRuleData`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData` | `ManualExplorationPresentationCatalogLogic` → MapView/Activity presenter → `ManualExplorationUILogic` facade |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData` | `FacilityPresentationRuleCatalogLogic` → `FacilityManagementUILogic` |
+| 맵 노드 파티 HUD 초상화·HP 슬롯 치수 | `PartyStatusHudPresentationRuleData` | `PartyStatusHudPresentationCatalogLogic` → `PartyStatusHudPresenterLogic`. 전투 리포트 얼굴 크롭은 같은 마스크·아바타 값을 `build_combat_report_member_row.cjs`가 행 폭에 맞춰 축소 저작한다 |
 | 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량·대화 초상화/타자 시간 | `UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character/Dialog UI facade |
 | 현재 owner 화면 내부 딤 정책 | `UIScreenFocusPolicyData` | `UIScreenFocusPolicyCatalogLogic` → `UIScreenFocusPresenterLogic`. 미등록 화면은 `OpenExclusive()` 기본값 |
 | 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData` | `ScreenShakeCatalogLogic` → `ScreenShakePresenterLogic`. 보스 충격 우선, 같은 키 쿨다운·낮은 우선순위 거부 |
@@ -199,6 +200,8 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 수동 탐험 presentation DB는 모두 `serverOnly=false`인 클라이언트 안전 데이터다. 각 PK는 `ruleId`, `themeId`, `(layoutId, slotId)`, `(patternId, itemOrder)`, `styleId`이며, Catalog는 필수 행·범위·RGBA·우선순위·연속 순서·경로 중복을 전부 검증한 뒤 다섯 cache를 한 번에 게시한다. 공통 avatar motion 값은 `ExpeditionPresentationRuleData`를 위임 조회하고, 포트·붕괴·보급 같은 도메인 기본값은 서버 projector가 채우므로 presentation 표에 복제하지 않는다.
 
 시설 presentation DB는 `serverOnly=false`이며 화면 전용 reveal settle과 countdown refresh 두 값만 소유한다. `FacilityPresentationRuleCatalogLogic`은 정확한 필수 행·엄격한 boolean·범위·정수 여부를 모두 검증한 뒤 cache를 원자 교체한다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 기존 server-only 시설/정찰 Catalog가 단독 소유하고 snapshot projector가 typed DTO로 내린다. 시간·basis-point 표시 단위도 DTO에 포함하므로 클라이언트 표나 UI에 도메인 숫자를 복제하지 않는다.
+
+파티 HUD presentation DB도 `serverOnly=false`이며 마스크·아바타·HP 슬롯 치수를 `ruleId`로 소유한다. `PartyStatusHudPresentationCatalogLogic`이 필수 행·범위·정수를 검증한 뒤 cache를 게시한다. 전투 리포트 대원 행은 이 표의 마스크·아바타 값만 행 폭에 맞춰 축소 저작하고, HP 슬롯 규칙은 맵 노드 HUD 전용이다.
 
 공용 UI presentation DB도 `serverOnly=false`이지만 화면에만 의미가 있는 29개 값을 소유한다. `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
