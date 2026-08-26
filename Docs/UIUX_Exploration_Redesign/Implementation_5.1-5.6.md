@@ -35,15 +35,27 @@
 
 - 기존 `SquadBackButton`과 `SquadConfirmButton`은 엔티티와 입력 바인딩이 있었지만 표시 순서가 각각 4·5로 배경 `Window`의 23보다 낮아 실화면에서 완전히 가려졌다.
 - 후보 영역을 5×2·10명 구조 안에서 압축하고, 우측 상세를 `제목 → avatar → 이름·CP → 상태 → 능력치` 순서로 다시 배치했다. 선택 소대 3칸과 상태 문구는 그 아래 독립 영역으로 분리했다.
-- 화면 하단에 UUID와 기존 입력 바인딩을 유지한 `뒤로` 330×88, `편성 완료` 460×88 버튼을 고정하고 표시 순서를 각각 24·25로 올렸다. 정확히 3명일 때만 `편성 완료`가 활성화되는 기존 서버 권위 규칙은 유지한다.
+- 1차 보정에서는 UUID와 기존 입력 바인딩을 유지한 `뒤로` 330×88, `편성 완료` 460×88 버튼을 화면 루트 하단에 고정하고 표시 순서를 각각 24·25로 올렸다. 이후 실화면 재현에서 이 방식이 충분하지 않아 아래 Window 내부 이동으로 대체했다.
 - 보유 대원 0명 화면도 후보 영역과 같은 높이에 맞춰 빈 실루엣, 안내, `스카우트로 이동`이 선택 소대나 액션 버튼과 겹치지 않게 다시 배치했다.
 - `ui.expedition.065`, `ui.expedition.066`의 한국어/영문 문구를 각각 `편성 완료`/`Complete Formation`, `뒤로`/`Back`으로 정리했다.
+
+#### 5.1.1 액션 버튼 Window 내부 이동 — 2026-08-24
+
+- 루트 형제 버튼의 표시 순서를 높이는 1차 보정 뒤에도 Maker 실화면에서 두 버튼이 보이지 않는 문제가 재현됐다.
+- `SquadScreen/SquadBackButton`, `SquadScreen/SquadConfirmButton`을 제거하고 `SquadScreen/Window/ActionBar/BackButton`, `SquadScreen/Window/ActionBar/ConfirmButton`으로 다시 생성한다.
+- 새 버튼 UUID를 `ExpeditionPresentationUILogic`과 `ExpeditionPresentationUIViewBindingLogic`에 주입하고, presenter의 텍스트·활성화 경로와 `LocalizedUIBindingData`를 새 경로로 함께 갱신한다.
+- `ConfirmButton`은 기존 `OnSquadConfirm → SupportOnSquadConfirm → RequestSetSquad` 저장 흐름을, `BackButton`은 기존 `OnSquadBack → OPEN_DUNGEON_EXPEDITION` 복귀 흐름을 그대로 사용한다.
 
 ### 5.2 던전 선택
 
 - 던전 카드를 누르는 즉시 다음 단계로 넘어가던 동작을 `선택 → 상세 확인 → 선택완료`로 변경했다.
 - 선택한 카드에 별도 marker를 표시하고, 테마·노드 수·권장 전투력·예상 시간·현재 소대 전투력·환경 요약을 하단에 보여 준다.
 - 기존 `ConfirmMembersButton`을 던전과 대원 단계가 함께 쓰는 확인 버튼으로 재사용해 버튼 경로와 UUID 계약을 유지했다.
+- 등급 버튼은 `SelectedGrade`, 던전 버튼은 `SelectedDungeon.dungeonId`를 기준으로 매번 선택 색상을 다시 계산한다. 따라서 각 그룹에서 실제 선택된 버튼 하나만 강조된다.
+- `.ui`에 저장되어 있던 하급·첫 번째 던전의 어두운 전용 배경 RUID와 정적 어두운 글자색을 제거하고, 7개 버튼의 기본 배경 RUID·배경색·글자색을 중립 상태로 통일한다.
+- 버튼의 엔진 포커스 선택 상태는 유지 강조에 사용하지 않으며, hover·pressed 피드백과 게임의 단일 선택 상태를 분리한다.
+- 하급의 초록 이끼 숲·붉은 재 동굴·잊힌 석문 유적은 `PresentationAssetData`의 `DUNGEON` 행에서 background RUID를 조회하고 현재 맵 `BackgroundComponent`의 template 배경으로 적용한다.
+- 탐험 선택 화면은 최초 적용 직전에 원래 template RUID를 한 번 캡처하며, 등급 변경·미지정 던전 선택·화면 종료에서 이를 복원한다.
 
 ### 5.3 출전 대원 선택
 
@@ -132,8 +144,27 @@
 
 ### 5.1.1 편성 화면 재배치 정적 검증
 
-- UIBuilder strict write를 199개 전체 엔티티 기준으로 통과했고 `ui_lint`는 대상 편성 화면에서 버튼·텍스트 겹침과 작은 입력 영역을 보고하지 않았다. 편성 `Window`의 PC 상단 예약영역 경고 2건은 전체 화면 배경에 대한 기존 경고다.
+- UIBuilder strict write를 200개 전체 엔티티 기준으로 통과했다. 루트 형제 버튼 2개를 제거하고 `Window/ActionBar`와 그 자식 버튼 2개를 추가했으며, 두 번째 후보 행과 페이지 표식을 조정해 액션 바 위 콘텐츠 겹침을 없앴다.
+- `ui_lint`는 대상 편성 화면에서 버튼·텍스트 겹침과 작은 입력 영역을 보고하지 않았다. 편성 `Window`의 PC 상단 예약영역 경고 2건은 전체 화면 배경에 대한 기존 경고다.
 - `audit_ui_qa`에서 `ExpeditionPresentationUI`의 작은 글자와 의심 alpha는 0건이며 대상 UI 실패도 0건이다. 전체 감사는 다른 화면의 기존 항목 때문에 종료 코드 1이다.
-- `뒤로`와 `편성 완료`의 기존 UUID 바인딩을 유지했고, 두 버튼 높이 88px·하단 anchor·`Window`보다 높은 표시 순서를 정적 assertion으로 확인했다.
+- 새 `뒤로` UUID `c7d5f377-b331-4bd8-8785-15e8ce8fb98d`와 `편성 완료` UUID `19e87742-9f05-43df-ba2b-2e80f6187e5f`가 UI facade·view binding과 일치하는지 확인했다. 두 버튼은 `Window/ActionBar`의 실제 자식이며 높이 88px이다.
+- 정적 assertion으로 이전 루트 경로가 제거됐고 presenter·현지화 바인딩이 새 경로만 참조함을 확인했다. 저장은 `OnSquadConfirm → SupportOnSquadConfirm → RequestSetSquad`, 뒤로 가기는 `OnSquadBack → OPEN_DUNGEON_EXPEDITION` 흐름을 사용한다.
 - `audit_localization`에서 변경한 두 키와 UI binding은 정상이며, 전체 감사에 남은 실패 3건은 이번 범위 밖 기존 `.mlua` 하드코드다.
 - 현재 세션에는 Maker runtime MCP가 연결되어 있지 않아 실제 `탐험하기 → 관리` 클릭 화면과 버튼 입력은 재검증하지 못했다.
+
+### 5.2 선택 강조 상태 정적 검증
+
+- `ExpeditionDispatchUI`를 UIBuilder로 다시 열어 등급 4개와 던전 3개 버튼의 기본 배경 RUID·배경색·글자색이 모두 같은 중립 상태이고 `Selectable=false`인지 assertion으로 확인했다.
+- UIBuilder strict write와 `ui_lint`를 125개 엔티티 기준으로 통과했다. 대상 UI는 `audit_ui_qa`에서 작은 글자와 의심 alpha가 0건이며 실패 목록에도 포함되지 않았다.
+- `ExpeditionDispatchUILogic` 정적 assertion으로 4개 등급 비교, `SelectedDungeon.dungeonId` 비교, 선택 marker와 버튼 색상의 동일 boolean 사용, 포커스 선택 분리를 확인했다.
+- `git diff --check`를 통과했다. 전체 `audit_ui_qa`와 `audit_localization`의 종료 코드 1은 다른 UI의 기존 항목과 기존 `.mlua` 하드코드 3건 때문이다.
+- 현재 세션에는 Maker runtime MCP가 연결되어 있지 않아 `탐험하기 → 소대 선택 → 상급 → 두 번째 던전` 실제 클릭 화면과 `DE-DISPATCH GRADE_VISUAL`·`DE-DISPATCH DUNGEON_VISUAL` 로그는 확인하지 못했다.
+
+### 5.2.1 하급 던전 선택 배경 정적 검증 — 2026-08-26
+
+- 계정 소유 리소스 메타데이터에서 세 RUID가 모두 `background` 타입임을 확인했으며, 각각 초록 이끼 숲·붉은 재 동굴·잊힌 석문 유적의 `SELECT_BACKGROUND` 행으로 한 번씩만 등록했다.
+- 정적 assertion으로 `PresentationAssetData → PresentationAssetCatalogLogic:FindRuid → BackgroundComponent:ChangeBackgroundByTemplateRUID` 호출과 원본 template 캡처·복구 경로를 확인했다. 실행 로직에는 세 RUID를 하드코딩하지 않았다.
+- 소대 단계 복귀, 등급 변경, 미지정 던전, 화면 닫기·세션 초기화·수동/자동 탐험 전환에서 원래 배경으로 복구하도록 확인했다.
+- `ui_lint` 오류는 `ExpeditionDispatchUI`와 `ExpeditionPresentationUI` 모두 0건이고 `git diff --check`를 통과했다. `any`/self-injection 지표는 변경 전후 모두 0건으로 동일하다.
+- 프로젝트 전체 `audit_ui_qa`, `audit_localization`, `audit_release`는 실행했으나 다른 화면의 기존 UI QA 항목, 기존 한글 하드코딩 3건, 기존 아키텍처·데이터 부채 때문에 종료 코드 1이다. 이번 대상 `ExpeditionDispatchUI`는 작은 글자·의심 alpha 0건이며 실패 목록에 포함되지 않았다.
+- 현재 세션에는 Maker runtime MCP가 연결되어 있지 않아 `탐험하기 → 캐릭터 → 하급 → 던전 선택` 실제 클릭 화면과 `DE-DISPATCH BACKGROUND_APPLIED`·`BACKGROUND_RESTORED` 로그는 재검증하지 못했다.

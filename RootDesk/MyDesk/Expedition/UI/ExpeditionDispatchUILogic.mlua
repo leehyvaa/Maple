@@ -132,6 +132,12 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property table RemainLabels = nil
 
+	property Entity DispatchBackgroundMap = nil
+
+	property string OriginalDispatchBackgroundRUID = ""
+
+	property boolean DispatchBackgroundCaptured = false
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_ExpeditionDispatchUIViewBindingLogic:Bind(self)
@@ -154,12 +160,15 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
+		self:RestoreDungeonSelectionBackground()
 		self.DispatchPurpose = ""
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenWithPurpose(string payloadJson)
+		-- Opens a fresh dispatch session after restoring any stale preview background.
+		self:RestoreDungeonSelectionBackground()
 		self.DispatchPurpose = ""
 		if string.find(payloadJson or "", "ALLIANCE_WAR", 1, true) ~= nil then
 			self.DispatchPurpose = "ALLIANCE_WAR"
@@ -338,6 +347,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if run == nil then
 			return
 		end
+		self:RestoreDungeonSelectionBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ squadId = self.SelectedSquadId,
@@ -351,7 +361,9 @@ script ExpeditionDispatchUILogic extends Logic
 	method void SelectGrade(string grade)
 		-- Delegates SelectGrade and clears the explicit dungeon confirmation state.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("default", grade)
+		self:RestoreDungeonSelectionBackground()
 		self:RefreshDungeonSelection()
+		log("DE-DISPATCH GRADE_VISUAL grade=" .. tostring(self.SelectedGrade))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -385,18 +397,119 @@ script ExpeditionDispatchUILogic extends Logic
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
 		self:RefreshDungeonSelection()
+		self:ApplyDungeonSelectionBackground()
+		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CaptureDungeonSelectionBackground()
+		-- Captures the current template background once so the dispatch preview can restore it safely.
+		if self.DispatchBackgroundCaptured then
+			return
+		end
+		local player = _UserService.LocalPlayer
+		local map = isvalid(player) and player.CurrentMap or nil
+		local background = isvalid(map) and map.BackgroundComponent or nil
+		if background == nil or background.Type ~= BackgroundType.Template or background.TemplateRUID == "" then
+			log_warning("DE-DISPATCH BACKGROUND_CAPTURE_SKIPPED reason=NON_TEMPLATE")
+			return
+		end
+		self.DispatchBackgroundMap = map
+		self.OriginalDispatchBackgroundRUID = background.TemplateRUID
+		self.DispatchBackgroundCaptured = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDungeonSelectionBackground()
+		-- Applies the background template registered for the selected dungeon without hardcoded RUIDs.
+		local dungeonId = self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or ""
+		local ruid = dungeonId ~= ""
+			and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND")
+			or ""
+		if ruid == "" then
+			self:RestoreDungeonSelectionBackground()
+			return
+		end
+		self:CaptureDungeonSelectionBackground()
+		local map = self.DispatchBackgroundMap
+		local background = isvalid(map) and map.BackgroundComponent or nil
+		if not self.DispatchBackgroundCaptured or background == nil then
+			log_warning("DE-DISPATCH BACKGROUND_APPLY_SKIPPED dungeon=" .. tostring(dungeonId))
+			return
+		end
+		background:ChangeBackgroundByTemplateRUID(ruid)
+		log("DE-DISPATCH BACKGROUND_APPLIED dungeon=" .. tostring(dungeonId) .. " ruid=" .. tostring(ruid))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreDungeonSelectionBackground()
+		-- Restores the map background captured before the dungeon preview was applied.
+		if not self.DispatchBackgroundCaptured then
+			return
+		end
+		local map = self.DispatchBackgroundMap
+		local background = isvalid(map) and map.BackgroundComponent or nil
+		if background ~= nil and self.OriginalDispatchBackgroundRUID ~= "" then
+			background:ChangeBackgroundByTemplateRUID(self.OriginalDispatchBackgroundRUID)
+			log("DE-DISPATCH BACKGROUND_RESTORED ruid=" .. tostring(self.OriginalDispatchBackgroundRUID))
+		end
+		self.DispatchBackgroundMap = nil
+		self.OriginalDispatchBackgroundRUID = ""
+		self.DispatchBackgroundCaptured = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetChoiceButtonVisual(ButtonComponent buttonIn, boolean selected)
+		-- Applies the persistent domain selection palette independently from transient button focus.
+		if buttonIn == nil or not isvalid(buttonIn.Entity) then
+			return
+		end
+		local colors = buttonIn.Colors
+		if selected then
+			colors.NormalColor = Color(1.0, 0.78, 0.36, 1.0)
+			colors.HighlightedColor = Color(1.0, 0.88, 0.58, 1.0)
+			colors.PressedColor = Color(0.88, 0.61, 0.20, 1.0)
+			colors.SelectedColor = Color(1.0, 0.78, 0.36, 1.0)
+		else
+			colors.NormalColor = Color(1.0, 1.0, 1.0, 1.0)
+			colors.HighlightedColor = Color(0.96, 0.96, 0.96, 1.0)
+			colors.PressedColor = Color(0.78, 0.78, 0.78, 1.0)
+			colors.SelectedColor = Color(1.0, 1.0, 1.0, 1.0)
+		end
+		buttonIn.Colors = colors
+		buttonIn.Selectable = false
+		if buttonIn.Entity.SpriteGUIRendererComponent ~= nil then
+			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
+		end
+		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
+			buttonIn.Entity.TextGUIRendererComponent.FontColor = selected
+				and Color(0.10, 0.18, 0.28, 1.0)
+				or Color(1.0, 0.968627453, 0.9098039, 1.0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshGradeSelection()
+		-- Synchronizes the four grade button visuals with the selected grade value.
+		self:SetChoiceButtonVisual(self.LowerButton, self.SelectedGrade == "LOWER")
+		self:SetChoiceButtonVisual(self.IntermediateButton, self.SelectedGrade == "INTERMEDIATE")
+		self:SetChoiceButtonVisual(self.UpperButton, self.SelectedGrade == "UPPER")
+		self:SetChoiceButtonVisual(self.HighestButton, self.SelectedGrade == "HIGHEST")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshDungeonSelection()
 		-- Synchronizes dungeon markers, recommendation details, and the step confirmation gate.
+		self:RefreshGradeSelection()
 		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button }
 		for index, button in ipairs(buttons) do
 			local marker = button.Entity:GetChildByName("SelectionMark")
 			local row = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
+			local selected = self.SelectedDungeon ~= nil and row ~= nil
+				and row.dungeonId == self.SelectedDungeon.dungeonId
+			self:SetChoiceButtonVisual(button, selected)
 			if isvalid(marker) then
-				marker.Enable = self.SelectedDungeon ~= nil and row ~= nil
-					and row.dungeonId == self.SelectedDungeon.dungeonId
+				marker.Enable = selected
 			end
 		end
 		if isvalid(self.ConfirmMembersEntity) and self.CurrentStep == "DUNGEON" then
@@ -873,6 +986,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=MANUAL")
 			return
 		end
+		self:RestoreDungeonSelectionBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -907,6 +1021,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=AUTO")
 			return
 		end
+		self:RestoreDungeonSelectionBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -918,6 +1033,9 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetStep(string step)
 		-- Updates client presentation state for set step.
+		if step == "SQUADS" then
+			self:RestoreDungeonSelectionBackground()
+		end
 		self.CurrentStep = step
 		self:RefreshStepRail(step)
 		self.SquadStep.Enable = step == "SQUADS"
@@ -1015,6 +1133,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Closes the dispatch flow and releases its countdown timer.
+		self:RestoreDungeonSelectionBackground()
 		self.SessionActive = false
 		self.RequestPhase = "IDLE"
 		self.RosterAvatarsReady = false
@@ -1038,6 +1157,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
+		self:RestoreDungeonSelectionBackground()
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnEndPlay("default")
 	end
 
@@ -1149,6 +1269,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		self:RestoreDungeonSelectionBackground()
 		_ExpeditionDispatchLifecycleSupportLogic:SupportResetSession("default")
 	end
 
