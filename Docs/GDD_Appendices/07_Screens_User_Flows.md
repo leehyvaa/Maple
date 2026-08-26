@@ -246,7 +246,7 @@
 | UI-19 | 우편함 | 원정대 운영실 → 우편함 | GENERAL/MARKET 탭, RecycleScrollView 목록, 받은 우편과 이적시장 결과 조회, 상세, 읽음 처리 |
 | UI-20 | 상점 | 원정대 운영실 → 상점 | 차원 결정 충전·차원 결정 상점·원정 보급 탭, 페이지당 상품 6개와 페이지 번호 스트립, 상품 선택·구매, 보유 편의 아이템 확인 |
 | UI-21 | 전투 리포트 | 전투 리플레이 종료 → 즉시 보상 결산창 하단 [전투 분석] → `OPEN_COMBAT_REPORT` | RecycleScrollView 대원 통계, 읽기 전용, 결과 기반 상황 조언, 닫기 시 같은 결산창 복귀, `OWNER_DIM` |
-| UI-22 | 규칙 도감 | 수동 탐험 맵 노드 패널 우측 상단 [규칙 도감] → `OPEN_RULE_CODEX` | `HelpTopicData` RecycleScrollView, 탐험 규칙 주제로 진입, 닫기 시 `RESUME_MANUAL`, `OWNER_DIM` |
+| UI-22 | 규칙 도감 | 수동 탐험 맵 헤더 던전명 배지 오른쪽 [도움말] → `OPEN_RULE_CODEX` | `HelpTopicData` RecycleScrollView, 탐험 규칙 주제로 진입, 닫기 시 `RESUME_MANUAL`, `OWNER_DIM` |
 | UI-23 | 공식 대화 | `OPEN_DIALOG` | 현재 단일 초상화, UTF-8 타자·즉시 완성, 패널 클릭=`Next()`, `OWNER_DIM`. 좌·우 참여자는 데이터 opt-in 모듈 |
 
 상점에서 캐시 가격·인게임 재화 가격·지급량은 서버 카탈로그만 결정합니다. Maker 테스트 계정의 충분한 캐시는 게시 월드에 이월되지 않는 테스트 전용 잔액으로 표시합니다.
@@ -283,6 +283,6 @@
   → 전투 리포트 닫기 → 같은 확정 보상 payload의 즉시 보상 결산창 복귀
 ```
 
-수동 탐험 맵 노드 화면에서는 우측 상단 [규칙 도감] → `OPEN_RULE_CODEX(topicKey=EXPLORATION_ADVICE, returnAction=RESUME_MANUAL)`로 진입한다. 닫을 때 새 탐험을 열지 않고 보존된 수동 탐험 세션을 다시 렌더한다.
+수동 탐험 맵 노드 화면에서는 던전명 배지 오른쪽 [도움말] → `OPEN_RULE_CODEX(topicKey=EXPLORATION_ADVICE, returnAction=RESUME_MANUAL)`로 진입한다. 닫을 때 새 탐험을 열지 않고 보존된 수동 탐험 세션을 다시 렌더한다. 노드 그래프는 `GRAPH_MAP_SCALE`로 초록 `MapPanel` 안에 맞춘다.
 
 보스 기여도는 서버 결과가 공개 필드를 제공한 경우만 나타난다. 리포트와 도감은 읽기 전용이며 닫거나 비활성화해도 전투·정산·본편 튜토리얼 진행에는 영향이 없다.

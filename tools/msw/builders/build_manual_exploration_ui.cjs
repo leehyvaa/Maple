@@ -48,6 +48,9 @@ text("ScreenRoot/Window/Title","",{anchor:"top-center",pos:[0,-54],rect_size:[10
 closeButton("ScreenRoot/Window/CloseButton");
 b.panel("ScreenRoot/Window/ThemeBadge",{anchor:"top-center",pos:[0,-54],pivot:[0.5,1],rect_size:[420,58],color:"#274C24",alpha:0.94,raycast:false,display_order:900});
 text("ScreenRoot/Window/ThemeBadge/Text","초록 이끼 숲",{rect_size:[400,48],size:26,bold:true,color:"#FFF5D6",bestfit:true,min_font_size:18,overflow:1,display_order:901});
+// ThemeBadge is 420px and centered, so its right edge is x=210. The help control sits
+// just past that edge in the brown header, not on the green map panel.
+button("ScreenRoot/Window/RuleCodexButton","ui.manual.help.button",{anchor:"top-center",pivot:[0.5,1],pos:[302,-54],rect_size:[160,88],font_size:24,display_order:910});
 
 // Top-Right Header HUD: Positioned right above CommandPanel (X = 650, center = 920 - 270)
 b.empty("ScreenRoot/Window/HeaderStatus",{anchor:"top-right",pos:[-270,-36],pivot:[0.5,0.5],rect_size:[420,50],display_order:950,enable:true});
@@ -74,13 +77,31 @@ text("ScreenRoot/Window/HeaderStatus/PortStatusBadge","탈출포트 개방까지
 b.panel("ScreenRoot/Window/MapPanel",{pos:[-245,-45],rect_size:[1320,790],color:"#F5E7C0",alpha:1,raycast:true,display_order:10});
 b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",color:"#DDEFC9",alpha:1,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/MapPanel/ThemeWash",{anchor:"stretch",color:"#FFFFFF",alpha:0.12,raycast:false,display_order:0});
-// Persistent help entry for the node-map phase. It stays above dynamically pooled nodes
-// and away from the window close button and the top-right expedition status chips.
-button("ScreenRoot/Window/MapPanel/RuleCodexButton","ui.autobattler.codex.title",{anchor:"top-right",pos:[-24,-24],rect_size:[190,88],font_size:24,display_order:1500});
 b.panel("ScreenRoot/Window/CommandPanel",{pos:[650,-45],rect_size:[430,790],color:"#FFF3D6",alpha:1,raycast:true,display_order:20});
-b.empty("ScreenRoot/Window/MapPanel/EdgeLayer",{anchor:"stretch",display_order:1});
-b.empty("ScreenRoot/Window/MapPanel/NodeLayer",{anchor:"stretch",display_order:100});
-b.empty("ScreenRoot/Window/MapPanel/RivalLayer",{anchor:"stretch",display_order:800});
+["ScreenRoot/Window/MapPanel/RuleCodexButton","ScreenRoot/Window/MapPanel/EdgeLayer","ScreenRoot/Window/MapPanel/NodeLayer","ScreenRoot/Window/MapPanel/RivalLayer","ScreenRoot/Window/MapPanel/PartyMarker"].forEach((p)=>{ if (b.find(p)) b.remove(p); });
+// Authored graph coords reach ±500 while MapPanel is 790 tall. Presentation
+// GRAPH_MAP_SCALE plus a fixed graph origin keep nodes inside the green panel.
+// Do not attach MaskComponent here: a leftover mask rect clips clones even when
+// they already sit inside MapPanel.
+const GRAPH="ScreenRoot/Window/MapPanel/GraphClip/GraphHost";
+b.panel("ScreenRoot/Window/MapPanel/GraphClip",{anchor:"stretch",color:"#DDEFC9",alpha:0,raycast:false,display_order:1});
+b.patch("ScreenRoot/Window/MapPanel/GraphClip",{offset_min:[0,0],offset_max:[0,0]});
+["MOD.Core.MaskComponent","MOD.Core.SoftMaskComponent"].forEach((t)=>{
+  if (b.hasComponent("ScreenRoot/Window/MapPanel/GraphClip", t)) {
+    b.removeComponent("ScreenRoot/Window/MapPanel/GraphClip", t);
+  }
+});
+if (b.hasComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent")) {
+  b.removeComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent");
+}
+function stretchHost(path, displayOrder){
+  b.panel(path,{anchor:"stretch",color:"#DDEFC9",alpha:0,raycast:false,display_order:displayOrder});
+  b.patch(path,{offset_min:[0,0],offset_max:[0,0]});
+}
+stretchHost(GRAPH, 1);
+stretchHost(`${GRAPH}/EdgeLayer`, 1);
+stretchHost(`${GRAPH}/NodeLayer`, 100);
+stretchHost(`${GRAPH}/RivalLayer`, 800);
 
 // Runtime pool templates — one authored copy per layer; ManualExplorationMapPresenterLogic clones on demand.
 function buildNodePrefab(path){
@@ -104,11 +125,11 @@ function buildRivalPrefab(path){
   b.panel(`${path}/TagBackground`,{pos:[0,-42],rect_size:[112,40],color:"#21160F",alpha:0.88,raycast:false,display_order:3});
   text(`${path}/Tag`,"AI",{pos:[0,-42],rect_size:[106,34],size:24,bold:true,color:"#FFFFFF",outline:true,outline_color:"#241308",outline_width:2,bestfit:true,min_font_size:20,overflow:1,display_order:4});
 }
-buildNodePrefab("ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab");
-buildEdgePrefab("ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab");
-buildRivalPrefab("ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab");
-b.sprite("ScreenRoot/Window/MapPanel/PartyMarker",{pos:[0,310],rect_size:[100,82],image_ruid:R.ok,color:"#FFE46B",raycast:false,display_order:1000});
-avatar("ScreenRoot/Window/MapPanel/PartyMarker/Avatar",LOOK.scout,{pos:[0,-14],pivot:[0.5,0],rect_size:[72,98],display_order:1001});
+buildNodePrefab(`${GRAPH}/NodeLayer/NodePrefab`);
+buildEdgePrefab(`${GRAPH}/EdgeLayer/EdgePrefab`);
+buildRivalPrefab(`${GRAPH}/RivalLayer/RivalPrefab`);
+b.sprite(`${GRAPH}/PartyMarker`,{pos:[0,310],rect_size:[100,82],image_ruid:R.ok,color:"#FFE46B",raycast:false,display_order:1000});
+avatar(`${GRAPH}/PartyMarker/Avatar`,LOOK.scout,{pos:[0,-14],pivot:[0.5,0],rect_size:[72,98],display_order:1001});
 
 text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-45],rect_size:[370,64],size:26,bold:true,color:"#55351B",bestfit:true,min_font_size:20,overflow:1});
 text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-120],rect_size:[360,54],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
@@ -246,6 +267,7 @@ b.sprite("ScreenRoot/ActivityRoot/Slash",{pos:[0,-120],rect_size:[400,200],image
 
 b.patch("ScreenRoot/Window/Title",{display_order:900,enable:false});
 b.patch("ScreenRoot/Window/ThemeBadge",{display_order:900});
+b.patch("ScreenRoot/Window/RuleCodexButton",{display_order:910});
 b.patch("ScreenRoot/Window/CloseButton",{display_order:1000});
 b.patch("ScreenRoot/Window/CloseButton/Icon",{display_order:1001});
 b.patch("ScreenRoot/Window/InventoryRoot/CloseButton",{display_order:2210});
@@ -267,7 +289,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action1CooldownText:"ScreenRoot/Window/CommandPanel/Action1CooldownText",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",Action2CooldownText:"ScreenRoot/Window/CommandPanel/Action2CooldownText",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
-  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",RuleCodexButton:"ScreenRoot/Window/MapPanel/RuleCodexButton",
+  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",RuleCodexButton:"ScreenRoot/Window/RuleCodexButton",
   AbandonConfirmRoot:"ScreenRoot/AbandonConfirmRoot",AbandonConfirmTitle:"ScreenRoot/AbandonConfirmRoot/Window/Title",AbandonConfirmBody:"ScreenRoot/AbandonConfirmRoot/Window/Body",
   AbandonConfirmYesButton:"ScreenRoot/AbandonConfirmRoot/Window/YesButton",AbandonConfirmNoButton:"ScreenRoot/AbandonConfirmRoot/Window/NoButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",
@@ -277,7 +299,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   HeaderClosureText:"ScreenRoot/Window/HeaderStatus/ClosureChip/Value",
   HeaderPortText:"ScreenRoot/Window/HeaderStatus/PortStatusBadge",
   StatusText:"ScreenRoot/Window/CommandPanel/StatusText",
-  RivalSummaryText:"ScreenRoot/Window/CommandPanel/RivalSummaryText",PartyMarker:"ScreenRoot/Window/MapPanel/PartyMarker",
+  RivalSummaryText:"ScreenRoot/Window/CommandPanel/RivalSummaryText",PartyMarker:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/PartyMarker",
   ActivityRoot:"ScreenRoot/ActivityRoot",ActivityTitle:"ScreenRoot/ActivityRoot/Title",ActivityLog:"ScreenRoot/ActivityRoot/ActivityLog",TrapNotice:"ScreenRoot/ActivityRoot/TrapNotice",
   GatherGuardian:"ScreenRoot/ActivityRoot/Guardian",GatherScout:"ScreenRoot/ActivityRoot/Scout",GatherMage:"ScreenRoot/ActivityRoot/Mage",
   Ore1:"ScreenRoot/ActivityRoot/Ore1",Ore2:"ScreenRoot/ActivityRoot/Ore2",Ore3:"ScreenRoot/ActivityRoot/Ore3",SealedChest:"ScreenRoot/ActivityRoot/SealedChest",
@@ -293,7 +315,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   EncounterAttackButton:"ScreenRoot/EncounterRoot/Window/AttackButton",EncounterCooperateButton:"ScreenRoot/EncounterRoot/Window/CooperateButton",EncounterRetreatButton:"ScreenRoot/EncounterRoot/Window/RetreatButton",
   EncounterRival1:"ScreenRoot/ActivityRoot/Rival1",EncounterRival2:"ScreenRoot/ActivityRoot/Rival2",EncounterRival3:"ScreenRoot/ActivityRoot/Rival3",EncounterSlash:"ScreenRoot/ActivityRoot/Slash",
   EventEffectEntity:"ScreenRoot/EventRoot/Window/EventFx",
-  NodePrefab:"ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab",EdgePrefab:"ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab",RivalPrefab:"ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab"
+  NodePrefab:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab",EdgePrefab:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/EdgeLayer/EdgePrefab",RivalPrefab:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/RivalLayer/RivalPrefab"
 }}});
 console.log(JSON.stringify({output:"ui/ManualExplorationUI.ui",entities:b.listEntities().length,prefabs:["NodePrefab","EdgePrefab","RivalPrefab"]}));
 

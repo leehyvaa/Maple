@@ -115,7 +115,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | `MODAL/REWARD_SUMMARY` | 하단 [전투 분석] → `OPEN_COMBAT_REPORT` | END cue까지 검증된 report와 전투 종류의 확정 보상 존재 | 결산 payload를 return payload로 보존, 읽기 전용 행 렌더 | `MODAL/COMBAT_REPORT` |
-| `MODAL/MANUAL_DUNGEON` | 맵 우측 상단 [규칙 도감] → `OPEN_RULE_CODEX` | 활성 수동 탐험 세션, `EXPLORATION_ADVICE` topic 존재 | 탐험 세션 보존, returnAction=`RESUME_MANUAL`, 도감 렌더 | `MODAL/RULE_CODEX` |
+| `MODAL/MANUAL_DUNGEON` | 던전명 배지 오른쪽 [도움말] → `OPEN_RULE_CODEX` | 활성 수동 탐험 세션, `EXPLORATION_ADVICE` topic 존재 | 탐험 세션 보존, returnAction=`RESUME_MANUAL`, 도감 렌더 | `MODAL/RULE_CODEX` |
 | `MODAL/COMBAT_REPORT` | 상황 조언 [자세히] → `OPEN_RULE_CODEX` | 유효 topic 또는 context fallback | returnAction 보존, 도감 렌더 | `MODAL/RULE_CODEX` |
 | `MODAL/RULE_CODEX` | 닫기 | returnAction=`OPEN_COMBAT_REPORT` | canonical Navigate | `MODAL/COMBAT_REPORT` |
 | `MODAL/RULE_CODEX` | 닫기 | returnAction=`RESUME_MANUAL` | canonical Navigate, 보존된 지도·Run 재렌더 | `MODAL/MANUAL_DUNGEON` |
