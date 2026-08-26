@@ -74,11 +74,13 @@ function shell(builder, title) {
     { pivot: [0, 0.5], pos: [-260, 0], rect_size: [0, 18], image_ruid: R.inner,
       color: "#55A9E8", alpha: 1, raycast: false });
   b.upsertComponent("/ui/CombatReportUI/ScreenRoot/SafeArea/Window/MemberList", "script.RecycleScrollView", { ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1 });
-  button(b, "ScreenRoot/SafeArea/Window/HelpButton", "ui.autobattler.report.help", { anchor: "bottom-center", pos: [-170, 36], rect_size: [280, 88] });
-  button(b, "ScreenRoot/SafeArea/Window/AdviceButton", "ui.autobattler.report.advice", { anchor: "bottom-center", pos: [170, 36], rect_size: [280, 88], image_ruid: R.ok, color: "#653122", enable: false });
+  // The persistent codex entry belongs to the exploration map. Combat report keeps only
+  // the context-sensitive advice action that is derived from the current battle result.
+  if (b.find("ScreenRoot/SafeArea/Window/HelpButton")) b.remove("ScreenRoot/SafeArea/Window/HelpButton");
+  button(b, "ScreenRoot/SafeArea/Window/AdviceButton", "ui.autobattler.report.advice", { anchor: "bottom-center", pos: [0, 36], rect_size: [280, 88], image_ruid: R.ok, color: "#653122", enable: false });
   b.write(uiPath, { lint: true, strict: true, lint_verbose: true, bind: { mlua: "RootDesk/MyDesk/Replay/Presentation/CombatReportUILogic.mlua", props: {
     ScreenRoot: "ScreenRoot",
-    CloseButton: "ScreenRoot/SafeArea/Window/CloseButton", HelpButton: "ScreenRoot/SafeArea/Window/HelpButton",
+    CloseButton: "ScreenRoot/SafeArea/Window/CloseButton",
     AdviceButton: "ScreenRoot/SafeArea/Window/AdviceButton", TitleText: "ScreenRoot/SafeArea/Window/Title",
     SummaryText: "ScreenRoot/SafeArea/Window/SummaryText", BossText: "ScreenRoot/SafeArea/Window/BossText",
     MemberRecyclerEntity: "ScreenRoot/SafeArea/Window/MemberList",

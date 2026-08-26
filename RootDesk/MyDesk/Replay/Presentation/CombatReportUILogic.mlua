@@ -3,7 +3,6 @@ script CombatReportUILogic extends Logic
 
 	property Entity ScreenRoot = "a510ffa6-09de-45f3-8fc0-c17fed552db8"
 	property ButtonComponent CloseButton = "a5e980c4-88ac-4c60-a5fd-e277ec0f3fdf"
-	property ButtonComponent HelpButton = "a866191d-6f4d-413c-8bd3-66c1664fa155"
 	property ButtonComponent AdviceButton = "777bf393-cb0e-4eab-8d05-cd7bb75edc9e"
 	property TextGUIRendererComponent TitleText = "23ca6e57-7834-49c0-959b-e642432db574"
 	property TextGUIRendererComponent SummaryText = "e0b07f6c-75a1-4ada-b7c4-69984e94e8d8"
@@ -23,7 +22,6 @@ script CombatReportUILogic extends Logic
 		-- Wires modal controls and recycled member rows.
 		self.ScreenRoot.Enable = false
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.help = self.HelpButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenHelp)
 		self.Handlers.advice = self.AdviceButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenAdvice)
 		if self.MemberRecyclerEntity.RecycleScrollView ~= nil then
 			self.MemberRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateMemberCell(index, entity) end
@@ -140,13 +138,6 @@ script CombatReportUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenHelp()
-		-- Opens the combat overview topic through the codex route.
-		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({ contextKey = "COMBAT_REPORT",
-			returnAction = "OPEN_COMBAT_REPORT" }))
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OpenAdvice()
 		-- Opens the currently eligible advice topic without mutating tutorial or combat state.
 		_ContextAdviceLogic:OpenHelp(self.CurrentAdvice)
@@ -208,7 +199,6 @@ script CombatReportUILogic extends Logic
 	method void OnEndPlay()
 		-- Releases fixed button connections and recycler callbacks.
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.HelpButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.help)
 		self.AdviceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.advice)
 		if self.MemberRecyclerEntity.RecycleScrollView ~= nil then self.MemberRecyclerEntity.RecycleScrollView.onUpdateCell = nil end
 	end

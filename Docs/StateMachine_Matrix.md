@@ -115,8 +115,10 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | `MODAL/REWARD_SUMMARY` | 하단 [전투 분석] → `OPEN_COMBAT_REPORT` | END cue까지 검증된 report와 전투 종류의 확정 보상 존재 | 결산 payload를 return payload로 보존, 읽기 전용 행 렌더 | `MODAL/COMBAT_REPORT` |
-| `MODAL/COMBAT_REPORT` | `OPEN_RULE_CODEX` | 유효 topic 또는 context fallback | returnAction 보존, 도감 렌더 | `MODAL/RULE_CODEX` |
+| `MODAL/MANUAL_DUNGEON` | 맵 우측 상단 [규칙 도감] → `OPEN_RULE_CODEX` | 활성 수동 탐험 세션, `EXPLORATION_ADVICE` topic 존재 | 탐험 세션 보존, returnAction=`RESUME_MANUAL`, 도감 렌더 | `MODAL/RULE_CODEX` |
+| `MODAL/COMBAT_REPORT` | 상황 조언 [자세히] → `OPEN_RULE_CODEX` | 유효 topic 또는 context fallback | returnAction 보존, 도감 렌더 | `MODAL/RULE_CODEX` |
 | `MODAL/RULE_CODEX` | 닫기 | returnAction=`OPEN_COMBAT_REPORT` | canonical Navigate | `MODAL/COMBAT_REPORT` |
+| `MODAL/RULE_CODEX` | 닫기 | returnAction=`RESUME_MANUAL` | canonical Navigate, 보존된 지도·Run 재렌더 | `MODAL/MANUAL_DUNGEON` |
 | `MODAL/COMBAT_REPORT` | 닫기 | `returnAction=OPEN_REWARD_SUMMARY`와 유효 결산 payload | 원본 payload 재검증 후 결산 렌더 | `MODAL/REWARD_SUMMARY` |
 
 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다.

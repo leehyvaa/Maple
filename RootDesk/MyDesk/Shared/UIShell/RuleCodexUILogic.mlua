@@ -41,7 +41,9 @@ script RuleCodexUILogic extends Logic
 			if ok and type(payload) == "table" then
 				requestedContext = payload.contextKey or ""
 				requested = payload.topicKey or _AutoBattlerAdoptionCatalogLogic:ResolveTopicKey(requestedContext)
-				self.ReturnAction = payload.returnAction == "OPEN_COMBAT_REPORT" and "OPEN_COMBAT_REPORT" or "OPEN_PRODUCT_HOME"
+				if payload.returnAction == "OPEN_COMBAT_REPORT" or payload.returnAction == "RESUME_MANUAL" then
+					self.ReturnAction = payload.returnAction
+				end
 			end
 		end
 		if requestedContext ~= "" and requested == "" then

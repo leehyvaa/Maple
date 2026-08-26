@@ -74,6 +74,9 @@ text("ScreenRoot/Window/HeaderStatus/PortStatusBadge","탈출포트 개방까지
 b.panel("ScreenRoot/Window/MapPanel",{pos:[-245,-45],rect_size:[1320,790],color:"#F5E7C0",alpha:1,raycast:true,display_order:10});
 b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",color:"#DDEFC9",alpha:1,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/MapPanel/ThemeWash",{anchor:"stretch",color:"#FFFFFF",alpha:0.12,raycast:false,display_order:0});
+// Persistent help entry for the node-map phase. It stays above dynamically pooled nodes
+// and away from the window close button and the top-right expedition status chips.
+button("ScreenRoot/Window/MapPanel/RuleCodexButton","ui.autobattler.codex.title",{anchor:"top-right",pos:[-24,-24],rect_size:[190,88],font_size:24,display_order:1500});
 b.panel("ScreenRoot/Window/CommandPanel",{pos:[650,-45],rect_size:[430,790],color:"#FFF3D6",alpha:1,raycast:true,display_order:20});
 b.empty("ScreenRoot/Window/MapPanel/EdgeLayer",{anchor:"stretch",display_order:1});
 b.empty("ScreenRoot/Window/MapPanel/NodeLayer",{anchor:"stretch",display_order:100});
@@ -264,7 +267,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action1CooldownText:"ScreenRoot/Window/CommandPanel/Action1CooldownText",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",Action2CooldownText:"ScreenRoot/Window/CommandPanel/Action2CooldownText",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
-  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",
+  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",RuleCodexButton:"ScreenRoot/Window/MapPanel/RuleCodexButton",
   AbandonConfirmRoot:"ScreenRoot/AbandonConfirmRoot",AbandonConfirmTitle:"ScreenRoot/AbandonConfirmRoot/Window/Title",AbandonConfirmBody:"ScreenRoot/AbandonConfirmRoot/Window/Body",
   AbandonConfirmYesButton:"ScreenRoot/AbandonConfirmRoot/Window/YesButton",AbandonConfirmNoButton:"ScreenRoot/AbandonConfirmRoot/Window/NoButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",

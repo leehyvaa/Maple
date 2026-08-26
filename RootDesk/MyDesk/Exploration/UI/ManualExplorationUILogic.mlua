@@ -11,6 +11,7 @@ script ManualExplorationUILogic extends Logic
 	-- those collaborators; do not bypass them without migrating every registered callback.
 	property Entity ScreenRoot = "264fe3c4-029b-4a17-af80-c9de0a454480"
 	property ButtonComponent CloseButton = "e06814e1-0619-4932-98da-dd2c3489fa39"
+	property ButtonComponent RuleCodexButton = "688aaa2b-ca60-434b-ab91-e65ba5e2c1fe"
 	property ButtonComponent EscapeButton = "bbb274dc-8bce-4208-aa87-4d19c8ec5557"
 	property boolean EscapeContextVisible = false
 	property boolean EscapeContextEnabled = false
@@ -410,6 +411,12 @@ script ManualExplorationUILogic extends Logic
 	method void ResumeAfterReplay()
 		-- Delegates ResumeAfterReplay while this class preserves its public compatibility boundary.
 		_ManualExplorationMapGraphPresenterLogic:SupportResumeAfterReplay("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void OpenRuleCodex()
+		-- Opens the exploration rules without replacing the active run or map-node session.
+		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({
+			topicKey = "EXPLORATION_ADVICE", returnAction = "RESUME_MANUAL" }))
 	end
 	@ExecSpace("ClientOnly")
 	method void ApplyDungeonTheme()

@@ -233,6 +233,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
 		view.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.manual.151")
 		view.InventoryButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.button")
+		view.RuleCodexButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.codex.title")
 		view.InventoryCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.close")
 		view.InventoryTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.title")
 		if not isvalid(view.ScreenRoot) then
@@ -258,6 +259,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			view.MiniGamePopup.Enable = false
 		end
 		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
+		view.Handlers.ruleCodex = view.RuleCodexButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRuleCodex)
 		view.Handlers.nodes = {}
 		view.Handlers.escape = view.EscapeButton.Entity:ConnectEvent(ButtonClickEvent, view.HandleEscapeAction)
 		view.Handlers.action1 = view.Action1Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction1)
@@ -625,6 +627,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
+		view.RuleCodexButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.ruleCodex)
 		for _, entity in ipairs(view.Handlers.nodes or {}) do
 			if isvalid(entity) then
 				entity:DisconnectEvent(ButtonClickEvent, view.OnNodeClicked)
