@@ -1,0 +1,307 @@
+@Logic
+script UIPresentationWidgetMotionLogic extends Logic
+
+	property table MotionTokens = nil
+	property table MotionTimers = nil
+	property table OriginalStates = nil
+	property table PortraitRestStates = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms portrait and local-panel motion helpers own their own timers.
+		self.MotionTokens = {}
+		self.MotionTimers = {}
+		self.OriginalStates = {}
+		self.PortraitRestStates = {}
+		log("DE-UI MOTION_WIDGET_READY")
+	end
+
+	method void AbortMotionKey(string key)
+		-- Drops in-flight widget motion when the target is already gone.
+		if self.MotionTokens == nil then
+			self.MotionTokens = {}
+		end
+		if self.MotionTimers == nil then
+			self.MotionTimers = {}
+		end
+		if self.OriginalStates == nil then
+			self.OriginalStates = {}
+		end
+		self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
+		local timerId = self.MotionTimers[key]
+		if timerId ~= nil and timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
+		self.MotionTimers[key] = nil
+		self.OriginalStates[key] = nil
+		if self.PortraitRestStates ~= nil then
+			self.PortraitRestStates[key] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreOriginal(Entity target, table original)
+		-- Restores captured scale, position, and tint for one widget target.
+		if original == nil or not isvalid(target) then
+			return
+		end
+		if target.UITransformComponent ~= nil then
+			if original.scale ~= nil then
+				target.UITransformComponent.UIScale = original.scale
+			end
+			if original.position ~= nil then
+				target.UITransformComponent.anchoredPosition = original.position
+			end
+		end
+		if original.colorTarget ~= nil and original.color ~= nil then
+			original.colorTarget.Color = original.color
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(Entity target)
+		-- Stops one widget motion and restores the captured pose.
+		if not isvalid(target) then
+			return
+		end
+		local key = tostring(target.Id)
+		local original = self.OriginalStates ~= nil and self.OriginalStates[key] or nil
+		if self.MotionTokens == nil then
+			self.MotionTokens = {}
+		end
+		self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
+		local timerId = self.MotionTimers ~= nil and self.MotionTimers[key] or nil
+		if timerId ~= nil and timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
+		if self.MotionTimers ~= nil then
+			self.MotionTimers[key] = nil
+		end
+		self:RestoreOriginal(target, original)
+		if self.OriginalStates ~= nil then
+			self.OriginalStates[key] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CapturePortraitRest(Entity target)
+		-- Remembers the authored rest pose so speaker/listener roles can always return to it.
+		if self.PortraitRestStates == nil then
+			self.PortraitRestStates = {}
+		end
+		local key = tostring(target.Id)
+		local rest = self.PortraitRestStates[key]
+		if rest ~= nil then
+			return rest
+		end
+		local transform = target.UITransformComponent
+		local sprite = target.SpriteGUIRendererComponent
+		local avatar = target.AvatarGUIRendererComponent
+		local colorTarget = sprite ~= nil and sprite or avatar
+		rest = {
+			scale = Vector3(transform.UIScale.x, transform.UIScale.y, transform.UIScale.z),
+			position = Vector2(transform.anchoredPosition.x, transform.anchoredPosition.y),
+			colorTarget = colorTarget,
+			color = colorTarget ~= nil and Color(colorTarget.Color.r, colorTarget.Color.g,
+				colorTarget.Color.b, colorTarget.Color.a) or nil
+		}
+		self.PortraitRestStates[key] = rest
+		return rest
+	end
+
+	method table ResolvePortraitDestination(string slot, string role, table rest)
+		-- Computes the speaker/listener pose relative to the captured rest pose.
+		local facingSign = slot == "RIGHT" and -1 or 1
+		local destX = rest.position.x
+		local destScaleMul = 1
+		local destColor = rest.color
+		if role == "SPEAKER" then
+			destX = rest.position.x + facingSign * 24
+			destScaleMul = 1.02
+			destColor = Color(1, 1, 1, 1)
+		elseif role == "LISTENER" then
+			destX = rest.position.x - facingSign * 16
+			destScaleMul = 0.95
+			destColor = Color(0.361, 0.361, 0.361, 0.80)
+		end
+		return {
+			scale = Vector3(rest.scale.x * destScaleMul, rest.scale.y * destScaleMul, rest.scale.z),
+			position = Vector2(destX, rest.position.y),
+			color = destColor
+		}
+	end
+
+	method string ResolvePortraitRole(string slot, string speakerSlot)
+		-- Pure dual-dialog policy: the speaking slot is emphasized and the other slot listens.
+		if slot == speakerSlot then
+			return "SPEAKER"
+		end
+		return "LISTENER"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyPortraitTick(table motion, number t)
+		-- Advances one portrait lerp frame. Returns true when the pose is finished.
+		local eased = 1 - (1 - t) * (1 - t) * (1 - t)
+		local transform = motion.transform
+		local startScale = motion.startScale
+		local dest = motion.dest
+		transform.UIScale = Vector3(
+			startScale.x + (dest.scale.x - startScale.x) * eased,
+			startScale.y + (dest.scale.y - startScale.y) * eased,
+			startScale.z)
+		transform.anchoredPosition = Vector2(
+			motion.startPos.x + (dest.position.x - motion.startPos.x) * eased,
+			motion.startPos.y)
+		if motion.colorTarget ~= nil and motion.startColor ~= nil and dest.color ~= nil then
+			motion.colorTarget.Color = Color(
+				motion.startColor.r + (dest.color.r - motion.startColor.r) * eased,
+				motion.startColor.g + (dest.color.g - motion.startColor.g) * eased,
+				motion.startColor.b + (dest.color.b - motion.startColor.b) * eased,
+				motion.startColor.a + (dest.color.a - motion.startColor.a) * eased)
+		end
+		if t < 1 then
+			return false
+		end
+		transform.UIScale = dest.scale
+		transform.anchoredPosition = dest.position
+		if motion.colorTarget ~= nil and dest.color ~= nil then
+			motion.colorTarget.Color = dest.color
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayPortraitRole(Entity target, string slot, string role)
+		-- Moves one dialog portrait between speaker, listener, and hidden without a parent alpha walk.
+		if not isvalid(target) or target.UITransformComponent == nil then
+			return
+		end
+		if role == "HIDDEN" then
+			self:Cancel(target)
+			target.Enable = false
+			return
+		end
+		target.Enable = true
+		local rest = self:CapturePortraitRest(target)
+		self:Cancel(target)
+		local key = tostring(target.Id)
+		local token = self.MotionTokens[key]
+		local transform = target.UITransformComponent
+		local dest = self:ResolvePortraitDestination(slot, role, rest)
+		self.OriginalStates[key] = {
+			scale = Vector3(rest.scale.x, rest.scale.y, rest.scale.z),
+			position = Vector2(rest.position.x, rest.position.y),
+			colorTarget = rest.colorTarget,
+			color = rest.color
+		}
+		local duration = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_PORTRAIT_SECONDS")
+		if duration <= 0 then
+			duration = 0.16
+		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			duration = 0
+		end
+		if duration <= 0 then
+			transform.UIScale = dest.scale
+			transform.anchoredPosition = dest.position
+			if rest.colorTarget ~= nil and dest.color ~= nil then
+				rest.colorTarget.Color = dest.color
+			end
+			self.OriginalStates[key] = nil
+			return
+		end
+		local motion = {
+			transform = transform,
+			startScale = Vector3(transform.UIScale.x, transform.UIScale.y, transform.UIScale.z),
+			startPos = Vector2(transform.anchoredPosition.x, transform.anchoredPosition.y),
+			startColor = rest.colorTarget ~= nil and Color(rest.colorTarget.Color.r, rest.colorTarget.Color.g,
+				rest.colorTarget.Color.b, rest.colorTarget.Color.a) or dest.color,
+			colorTarget = rest.colorTarget,
+			dest = dest
+		}
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.MotionTokens[key] ~= token then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			if not isvalid(target) then
+				self:AbortMotionKey(key)
+				return
+			end
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed += math.max(0, now - previous)
+			previous = now
+			if self:ApplyPortraitTick(motion, math.min(1, elapsed / duration)) then
+				self.MotionTimers[key] = nil
+				self.OriginalStates[key] = nil
+				_TimerService:ClearTimer(timerId)
+			end
+		end, 1 / 60)
+		self.MotionTimers[key] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayLocalShake(Entity target, number intensity, number duration)
+		-- Jitters one UI transform then restores its authored position. Camera shake is owned elsewhere.
+		if not isvalid(target) or target.UITransformComponent == nil or intensity <= 0 or duration <= 0 then
+			return
+		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			return
+		end
+		self:Cancel(target)
+		local key = tostring(target.Id)
+		local token = self.MotionTokens[key]
+		local transform = target.UITransformComponent
+		local rest = Vector2(transform.anchoredPosition.x, transform.anchoredPosition.y)
+		self.OriginalStates[key] = { position = rest, scale = Vector3(transform.UIScale.x,
+			transform.UIScale.y, transform.UIScale.z) }
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local amplitude = 8 * intensity
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.MotionTokens[key] ~= token then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			if not isvalid(target) then
+				self:AbortMotionKey(key)
+				return
+			end
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed += math.max(0, now - previous)
+			previous = now
+			local t = math.min(1, elapsed / duration)
+			local falloff = 1 - t
+			transform.anchoredPosition = Vector2(
+				rest.x + amplitude * falloff * math.sin(elapsed * 48),
+				rest.y + amplitude * 0.4 * falloff * math.cos(elapsed * 36))
+			if t >= 1 then
+				transform.anchoredPosition = rest
+				self.MotionTimers[key] = nil
+				self.OriginalStates[key] = nil
+				_TimerService:ClearTimer(timerId)
+			end
+		end, 1 / 60)
+		self.MotionTimers[key] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Clears widget motion timers so a later play session cannot inherit in-flight tokens.
+		for _, timerId in pairs(self.MotionTimers or {}) do
+			if timerId ~= nil and timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+		end
+		self.MotionTimers = {}
+		self.OriginalStates = {}
+		self.PortraitRestStates = {}
+	end
+
+end

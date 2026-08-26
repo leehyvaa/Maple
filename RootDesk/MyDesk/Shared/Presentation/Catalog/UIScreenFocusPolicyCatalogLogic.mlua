@@ -1,0 +1,75 @@
+@Logic
+script UIScreenFocusPolicyCatalogLogic extends Logic
+
+	property table Policies = nil
+	property boolean IsReady = false
+
+	method boolean ParseBoolean(string value)
+		-- Parses strict boolean cells so malformed operator edits fail closed.
+		return value == "true"
+	end
+
+	method boolean EnsureLoaded()
+		-- Stages every enabled screen focus policy before presenters consume it.
+		if self.IsReady and self.Policies ~= nil then
+			return true
+		end
+		local data = _DataService:GetTable("UIScreenFocusPolicyData")
+		if data == nil then
+			log_error("DE-FOCUS POLICY_CATALOG_INVALID reason=DATASET_MISSING")
+			return false
+		end
+		local allowedModes = { EXCLUSIVE_DEFAULT = true, OWNER_DIM = true }
+		local policies = {}
+		for row = 1, data:GetRowCount() do
+			local screenKey = data:GetCell(row, "screenKey") or ""
+			local mode = data:GetCell(row, "mode") or ""
+			local dimRootKey = data:GetCell(row, "dimRootKey") or ""
+			local foregroundRootKeys = data:GetCell(row, "foregroundRootKeys") or ""
+			local dimAlphaBp = math.floor(tonumber(data:GetCell(row, "dimAlphaBp")) or -1)
+			local blockDimInput = data:GetCell(row, "blockDimInput")
+			local enabledCell = data:GetCell(row, "enabled")
+			if screenKey == "" or policies[screenKey] ~= nil or allowedModes[mode] ~= true
+				or dimRootKey == "" or foregroundRootKeys == ""
+				or dimAlphaBp < 0 or dimAlphaBp > 10000
+				or (blockDimInput ~= "true" and blockDimInput ~= "false")
+				or (enabledCell ~= "true" and enabledCell ~= "false") then
+				log_error("DE-FOCUS POLICY_CATALOG_INVALID screen=" .. tostring(screenKey))
+				return false
+			end
+			if enabledCell == "true" then
+				policies[screenKey] = {
+					screenKey = screenKey,
+					mode = mode,
+					dimRootKey = dimRootKey,
+					foregroundRootKeys = foregroundRootKeys,
+					dimAlphaBp = dimAlphaBp,
+					blockDimInput = blockDimInput == "true"
+				}
+			end
+		end
+		self.Policies = policies
+		self.IsReady = true
+		return true
+	end
+
+	method table GetPolicy(string screenKey)
+		-- Returns one copied policy so callers cannot mutate catalog memory.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local policy = self.Policies[screenKey]
+		if policy == nil then
+			return nil
+		end
+		return {
+			screenKey = policy.screenKey,
+			mode = policy.mode,
+			dimRootKey = policy.dimRootKey,
+			foregroundRootKeys = policy.foregroundRootKeys,
+			dimAlphaBp = policy.dimAlphaBp,
+			blockDimInput = policy.blockDimInput
+		}
+	end
+
+end

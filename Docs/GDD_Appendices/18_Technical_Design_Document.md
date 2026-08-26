@@ -607,7 +607,7 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
@@ -1148,10 +1148,16 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
 - 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 무한 대기하지 않고 안전 종료한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
 - `UITransitionLogic`은 `UITransitionRouteData.loadingMode`의 `NONE`/`DATA`/`SCENE`에 따라 팁 표시와 최소 유지 시간만 선택한다. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`, 실제 맵·씬 전환만 `SCENE`으로 분류한다. 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 서버 RPC와 화면 콘텐츠 준비는 각 화면의 `LoadingOverlay`가 계속 소유하고, 알 수 없는 준비율을 가짜 퍼센트로 표시하지 않는다.
-- `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 설정은 `Resources.audioSettings`에 원자적으로 저장한다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
-- 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
+- `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
+- 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링(언어·오디오·감소 모션)은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
 - 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 UIShell `RecycleScrollView`를 사용한다. 상점 페이지 번호는 `UICenteredPagination`이며 페이지당 상품 슬롯은 6개다.
 - 전투 리포트는 `CombatReportProjectorLogic`이 `schemaVersion`, `winner`, `endTick`, `partyStates`와 파티 합계를 읽기 전용 모델로 변환한다. 대원별 출력은 가한 피해·받은 피해·지원량 3개이며, 지원량은 시전자 유효 회복 `healing`과 보호막 제공자 실제 흡수량 `protectionDone`을 합산한다. 지원 막대의 회복·보호막 구간은 파티 전체 지원량을 같은 분모로 사용한다. 행에는 3개 통계의 수치·점유율뿐 아니라 회복·보호막 각각의 수치·점유율도 표시한다. 보스 기여도는 서버 필드가 없으면 숨기고, 0 합계의 점유율은 0으로 처리한다.
+- `RequestSetAudioSettings`와 `RequestSetDisplaySettings`는 각각 `Resources.audioSettings`와 `Resources.displaySettings`만 원자 저장한다. UI는 최종 믹스나 접근성 확정 값을 보내지 않고, 실패 시 서버 snapshot으로 복구한다.
+- `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData` 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 등록은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 `OpenExclusive()` 기본값이다.
+- 공식 대화는 `Navigate("OPEN_DIALOG")`만 사용한다. 기본은 단일 초상화 fallback이다. `DialogParticipantData`의 LEFT·RIGHT 완전한 활성 쌍이 선택형 2인 모듈을 켜고 `DialogScriptData.speakerSlot`이 화자를 지정한다. 현재 `INTRO` 두 행은 비활성이며 한쪽만 활성인 설정은 거부한다. `speakerSlot` 열은 기존 `nextScriptId`/`choiceJson`/`enabled` 뒤에 둔다.
+- `PowerChangeFeedbackLogic`은 장비·스킬·편성·성장처럼 서버가 매칭 전투력을 바꾼 성공 mutation만 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 변경은 pending generation을 교체하고 마지막 성공만 표시하며, mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성(`FORMATION_CHANGED`)은 해당 소대 `memberIds`만 합산한다. 클라이언트가 전투력을 재계산하지 않는다. 소대 합산·원인 키 조립은 `PowerChangeFeedbackSupportLogic`이 담당한다.
+- `UIPresentationMotionLogic`은 `SCREEN_ENTER`/`POP_IN`/`PRESS`만 소유하고, 대화 초상화 역할과 로컬 패널 흔들림은 `UIPresentationWidgetMotionLogic`에 위임한다. 대상이 실행 중 사라지면 `AbortMotionKey`가 Restore 없이 타이머와 원본 상태를 버린다.
+- 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. `DAMAGE` cue의 `bossImpact`는 보스가 기본 공격이 아닌 스킬로 가한 피해에만 true인 선택용 메타데이터이며 피해 수식을 바꾸지 않는다. 보스 충격이 치명타보다 우선하고, 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 `MAX_OR_REPLACE`로 거부한다.
 - `ContextAdviceLogic`은 받은 피해 과다와 보급 부족을 세션 한정 cooldown·노출 상한으로 제어하며 `TutorialFlowLogic`의 저장·지급·완료 상태를 읽거나 쓰지 않는다.
 
 ## 18. Replay
@@ -1176,7 +1182,7 @@ ClientOnly ReplayDirectorLogic:
 - inactive Entity pool
 - pool 반환 시 Timer/Event/Status reset
 
-Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 다시 계산하지 않는다.
+Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 다시 계산하지 않는다. `DAMAGE` cue의 `bossImpact`는 보스가 기본 공격이 아닌 스킬로 가한 피해의 카메라 흔들림 선택용 메타데이터이며 피해 수식·HP를 바꾸지 않는다. 보스 충격이면 `HIT_BOSS`, 아니면 치명타만 `HIT_CRITICAL`을 재생하고 일반 hit에는 흔들림을 연결하지 않는다.
 
 ## 19. 보안
 

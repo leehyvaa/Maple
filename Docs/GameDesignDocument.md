@@ -106,7 +106,7 @@
 - 다른 소대를 공격할지, 협력할지, 후퇴할지
 - 획득 자원을 더 노릴지, 안전하게 탈출할지
 
-화면 단위 유저 플로우는 [부록 07](GDD_Appendices/07_Screens_User_Flows.md), 화면별 상태·모달·오류와 mLua RPC 연결은 [부록 16](GDD_Appendices/16_UI_Implementation_Spec.md)을 참고합니다. 최초 화면은 원정대 운영실이며 `정비하기`, `탐험하기`, `이적시장`, `우편함`, `시즌패스`를 핵심 하단 메뉴로 사용합니다.
+화면 단위 유저 플로우는 [부록 07](GDD_Appendices/07_Screens_User_Flows.md), 화면별 상태·모달·오류와 mLua RPC 연결은 [부록 16](GDD_Appendices/16_UI_Implementation_Spec.md), 저장·RPC 경계는 [부록 18](GDD_Appendices/18_Technical_Design_Document.md)을 참고합니다. 최초 화면은 원정대 운영실이며 `정비하기`, `탐험하기`, `이적시장`, `우편함`, `시즌패스`를 핵심 하단 메뉴로 사용합니다. 운영실 설정에서 언어·음량·감소 모션을 바꾸며, 현재 공식 대화는 단일 초상화와 타자 출력을 쓴다. 좌·우 화자 연출은 향후 콘텐츠가 필요할 때 데이터로 켜는 opt-in 모듈로 보존한다. 매칭 전투력 변화는 모달을 막지 않는 토스트로 알립니다.
 
 ---
 

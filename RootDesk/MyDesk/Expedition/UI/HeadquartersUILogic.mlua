@@ -170,6 +170,8 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent LanguageFieldLabel = "4995a8a8-367e-4d74-816b-18976c3c4e48"
 
+	property ButtonComponent ReducedMotionButton = "51d4d232-6cbc-46a0-bcde-0d8997272b0a"
+
 	property ButtonComponent SettingsBackButton = "b7380c69-9362-4d72-b800-8f6d581a02ab"
 
 	property any ScreenEntities = nil
@@ -293,6 +295,16 @@ script HeadquartersUILogic extends Logic
 	method void OpenSettings()
 		-- Opens the product-home settings screen for display preferences.
 		self:Navigate("SETTINGS", "CONTENT", true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleReducedMotion()
+		-- Toggles the account reduced-motion preference from the settings screen.
+		if isvalid(self.ReducedMotionButton) then
+			_UIPresentationMotionLogic:Play(self.ReducedMotionButton.Entity, "PRESS")
+		end
+		_ClientDisplaySettingsLogic:SetReducedMotion(not _ClientDisplaySettingsLogic:IsReducedMotion())
+		_HeadquartersSettingsSupportLogic:RefreshScreen(self)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -23,7 +23,11 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 장비 분해 레벨별 지갑 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `WalletCurrencyData.csv`, `InventoryOperationRuleData.csv` |
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
-| 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량 | `UIPresentationRuleData.csv` |
+| 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량·대화 초상화/타자 간격 | `UIPresentationRuleData.csv` |
+| 화면 포커스 딤 정책(현재 owner만) | `UIScreenFocusPolicyData.csv`. 미등록 화면은 `OpenExclusive()` 기본값 |
+| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData.csv`. 같은 키는 `cooldownMs` 안이면 무시하고, 활성 흔들림보다 낮은 우선순위는 교체하지 않는다. `UI_ERROR_LIGHT`는 로컬 패널 API만 두고 전면 연결하지 않는다 |
+| 선택형 대화 좌·우 참여자 | `DialogParticipantData.csv`. 같은 `dialogId`의 LEFT·RIGHT 행에 에셋을 채우고 둘 다 `enabled=true`로 켜야 2인 모듈이 활성화된다. 한쪽만 켜면 카탈로그가 거부한다. 현재 `INTRO` 두 행은 재사용 템플릿으로 남기되 둘 다 `false`다. 대사는 `DialogScriptData.speakerSlot`(기존 열 뒤에 추가. 중간에 끼우면 `nextScriptId`/`choiceJson`이 밀린다) |
+| 계정 접근성 `displaySettings` | 플레이어 `Resources` 안의 versioned object. `audioSettings`에 섞지 않는다 |
 | 최상위 화면 전환 preset·`loadingMode`(`NONE`/`DATA`/`SCENE`)·활성 여부 | `UITransitionRouteData.csv`. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`. `SCENE`은 실제 맵·씬 전환용 허용값이며 현재 행은 없다 |
 | 규칙 도감 주제 | `HelpTopicData.csv` |
 | 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv` |

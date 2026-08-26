@@ -1,0 +1,232 @@
+@Logic
+script SoulHeroAdoptionFixtureLogic extends Logic
+
+	method string RunShakeGates()
+		-- Proves same-key cooldown, lower-priority rejection, boss-over-crit, and bossImpact targeting.
+		_ScreenShakePresenterLogic:ResetGate()
+		if not _ScreenShakePresenterLogic:RememberPlay("HIT_CRITICAL", 10) then
+			return "SHAKE_REMEMBER"
+		end
+		if _ScreenShakePresenterLogic:WouldAccept("HIT_CRITICAL", 10) then
+			return "SHAKE_SAME_KEY"
+		end
+		if not _ScreenShakePresenterLogic:WouldAccept("HIT_CRITICAL", 10.081) then
+			return "SHAKE_SAME_KEY_AFTER_COOLDOWN"
+		end
+		if not _ScreenShakePresenterLogic:RememberPlay("HIT_BOSS", 20) then
+			return "SHAKE_REMEMBER_BOSS"
+		end
+		if _ScreenShakePresenterLogic:WouldAccept("HIT_CRITICAL", 20.1) then
+			return "SHAKE_LOW_PRIORITY"
+		end
+		if not _ScreenShakePresenterLogic:WouldAccept("HIT_CRITICAL", 20.281) then
+			return "SHAKE_AFTER_DURATION"
+		end
+		if _ScreenShakePresenterLogic:ResolveHitShakeKey(true, true) ~= "HIT_BOSS"
+			or _ScreenShakePresenterLogic:ResolveHitShakeKey(true, false) ~= "HIT_CRITICAL"
+			or _ScreenShakePresenterLogic:ResolveHitShakeKey(false, false) ~= "" then
+			return "SHAKE_HIT_KEY"
+		end
+		local bossBasic = { boss = true, resolvingSkill = { id = "basic" }, basicSkill = { id = "basic" } }
+		local bossPattern = { boss = true, resolvingSkill = { id = "slam" }, basicSkill = { id = "basic" } }
+		local partyHit = { boss = false, resolvingSkill = { id = "slam" }, basicSkill = { id = "basic" } }
+		if _HeadlessCombatResultLogic:IsBossPatternImpact(bossBasic)
+			or not _HeadlessCombatResultLogic:IsBossPatternImpact(bossPattern)
+			or _HeadlessCombatResultLogic:IsBossPatternImpact(partyHit) then
+			return "SHAKE_BOSS_IMPACT"
+		end
+		_ScreenShakePresenterLogic:ResetGate()
+		return ""
+	end
+
+	method table PowerCharacter(string characterId, integer power, integer equipmentScore)
+		-- Builds one snapshot character row with a matching-power breakdown the toast path can compare.
+		return {
+			characterId = characterId,
+			power = power,
+			matchingPowerBreakdown = {
+				equipmentScore = equipmentScore,
+				statScore = 20,
+				statSum = 2,
+				slotSkillScore = 0,
+				uniqueSkillScore = 0,
+				injuryBp = 10000
+			}
+		}
+	end
+
+	method table PowerSnapshot(integer firstPower)
+		-- Squad S1 has two members. C003 is on the bench and must not enter formation totals.
+		return {
+			activeSquadId = "S1",
+			squads = { { squadId = "S1", memberIds = { "C001", "C002" } } },
+			characters = {
+				self:PowerCharacter("C001", firstPower, 10),
+				self:PowerCharacter("C002", 400, 4),
+				self:PowerCharacter("C003", 200, 2)
+			}
+		}
+	end
+
+	method string RunPowerFailureGates()
+		-- Proves pending replacement and that every failed path returns false and clears Pending.
+		_PowerChangeFeedbackLogic:ResetPending()
+		local snapshot = self:PowerSnapshot(1000)
+		if _PowerChangeFeedbackLogic:ResolvePower(snapshot, "C001") ~= 1000
+			or _PowerChangeFeedbackLogic:ResolvePower(snapshot, "") ~= 1400
+			or _PowerChangeFeedbackLogic:ResolvePower(snapshot, "S1") ~= 1400 then
+			return "POWER_RESOLVE"
+		end
+		local firstId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", "C001", "fix-a-")
+		local secondId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", "C001", "fix-b-")
+		if _PowerChangeFeedbackLogic.Pending == nil or _PowerChangeFeedbackLogic.Pending.actionId ~= secondId
+			or _PowerChangeFeedbackLogic.Pending.generation ~= 2 then
+			return "POWER_PENDING_REPLACE"
+		end
+		if _PowerChangeFeedbackLogic:HandleMutationOutcome(firstId, true) ~= false then
+			return "POWER_STALE_SUCCESS"
+		end
+		if _PowerChangeFeedbackLogic:HandleMutationOutcome(secondId, false) ~= false
+			or _PowerChangeFeedbackLogic.Pending ~= nil then
+			return "POWER_FAILED_CLEAR"
+		end
+		local loadId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", "C001", "fix-load-")
+		if _PowerChangeFeedbackLogic:HandleFreshLoad(loadId, false, nil) ~= false
+			or _PowerChangeFeedbackLogic.Pending ~= nil then
+			return "POWER_LOAD_FAILED_CLEAR"
+		end
+		local decodeId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", "C001", "fix-dec-")
+		if _PowerChangeFeedbackLogic:HandleFreshLoad(decodeId, true, nil) ~= false
+			or _PowerChangeFeedbackLogic.Pending ~= nil then
+			return "POWER_DECODE_FAILED_CLEAR"
+		end
+		local bridgeId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", "C001", "fix-br-")
+		if _PowerChangeFeedbackLogic:BeginFreshSnapshot(bridgeId, false) ~= false
+			or _PowerChangeFeedbackLogic.Pending ~= nil then
+			return "POWER_NO_BRIDGE_CLEAR"
+		end
+		return ""
+	end
+
+	method string RunPowerToastGates()
+		-- Proves decrease, zero, and unchanged through ConsumePendingDelta, the same path PresentDelta uses.
+		_PowerChangeFeedbackLogic:ResetPending()
+		local before = self:PowerSnapshot(1000)
+		local downId = _PowerChangeFeedbackLogic:CaptureMutation(before, "EQUIPMENT_CHANGED", "C001", "fix-down-")
+		local downRow = self:PowerCharacter("C001", 700, 6)
+		local down = _PowerChangeFeedbackLogic:ConsumePendingDelta(downId, { characters = { downRow } })
+		if down == nil or down.delta ~= -300 or down.after ~= 700 or down.kind ~= "DOWN"
+			or _PowerChangeFeedbackLogic.Pending ~= nil then
+			return "POWER_DECREASE"
+		end
+		local zeroId = _PowerChangeFeedbackLogic:CaptureMutation(before, "EQUIPMENT_CHANGED", "C001", "fix-zero-")
+		local zeroRow = self:PowerCharacter("C001", 0, 0)
+		zeroRow.matchingPowerBreakdown.statScore = 0
+		zeroRow.matchingPowerBreakdown.statSum = 0
+		zeroRow.matchingPowerBreakdown.injuryBp = 0
+		local zero = _PowerChangeFeedbackLogic:ConsumePendingDelta(zeroId, { characters = { zeroRow } })
+		if zero == nil or zero.after ~= 0 or zero.delta ~= -1000 or zero.kind ~= "DOWN"
+			or _PowerChangeFeedbackLogic.Pending ~= nil then
+			return "POWER_ZERO"
+		end
+		local sameId = _PowerChangeFeedbackLogic:CaptureMutation(before, "EQUIPMENT_CHANGED", "C001", "fix-same-")
+		local same = _PowerChangeFeedbackLogic:ConsumePendingDelta(sameId, before)
+		if same == nil or same.delta ~= 0 or same.kind ~= "UNCHANGED"
+			or _PowerChangeFeedbackLogic.Pending ~= nil then
+			return "POWER_UNCHANGED"
+		end
+		local reasons = _PowerChangeFeedbackSupportLogic:CollectReasonKeys("EQUIPMENT_CHANGED",
+			{ equipmentScore = 10, slotSkillScore = 0, uniqueSkillScore = 0, statScore = 20, statSum = 2, injuryBp = 10000 },
+			{ equipmentScore = 30, slotSkillScore = 5, uniqueSkillScore = 0, statScore = 20, statSum = 2, injuryBp = 10000 })
+		if #reasons ~= 2 or reasons[1] ~= "EQUIPMENT_CHANGED" or reasons[2] ~= "SKILL_UPGRADED" then
+			return "POWER_REASON_MULTI"
+		end
+		_PowerChangeFeedbackLogic:ResetPending()
+		return ""
+	end
+
+	method string RunMotionAndPortraitGates()
+		-- Proves speaker turn strings and that an invalid motion target drops original state.
+		if _UIPresentationWidgetMotionLogic:ResolvePortraitRole("LEFT", "LEFT") ~= "SPEAKER"
+			or _UIPresentationWidgetMotionLogic:ResolvePortraitRole("LEFT", "RIGHT") ~= "LISTENER"
+			or _UIPresentationWidgetMotionLogic:ResolvePortraitRole("RIGHT", "RIGHT") ~= "SPEAKER" then
+			return "PORTRAIT_TURN"
+		end
+		_UIPresentationMotionLogic.MotionTokens = {}
+		_UIPresentationMotionLogic.MotionTimers = { gone = 0 }
+		_UIPresentationMotionLogic.OriginalStates = { gone = { scale = 1 } }
+		_UIPresentationMotionLogic.PortraitRestStates = { gone = { position = 1 } }
+		_UIPresentationMotionLogic:AbortMotionKey("gone")
+		if _UIPresentationMotionLogic.OriginalStates["gone"] ~= nil
+			or _UIPresentationMotionLogic.MotionTimers["gone"] ~= nil
+			or _UIPresentationMotionLogic.PortraitRestStates["gone"] ~= nil then
+			return "MOTION_ABORT"
+		end
+		_UIPresentationWidgetMotionLogic.MotionTokens = {}
+		_UIPresentationWidgetMotionLogic.MotionTimers = { gone = 0 }
+		_UIPresentationWidgetMotionLogic.OriginalStates = { gone = { scale = 1 } }
+		_UIPresentationWidgetMotionLogic.PortraitRestStates = { gone = { position = 1 } }
+		_UIPresentationWidgetMotionLogic:AbortMotionKey("gone")
+		if _UIPresentationWidgetMotionLogic.OriginalStates["gone"] ~= nil then
+			return "MOTION_WIDGET_ABORT"
+		end
+		return ""
+	end
+
+	method table Run()
+		-- Exercises Soul Hero adoption catalogs and pure motion/focus/power helpers without UI Open().
+		if not _UIScreenFocusPolicyCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "FOCUS_CATALOG" }
+		end
+		if not _ScreenShakeCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "SHAKE_CATALOG" }
+		end
+		local combat = _UIScreenFocusPolicyCatalogLogic:GetPolicy("COMBAT_REPORT")
+		if combat == nil or combat.mode ~= "OWNER_DIM" or combat.dimRootKey ~= "Dim"
+			or combat.dimAlphaBp ~= 5500 then
+			return { ok = false, code = "FOCUS_COMBAT_REPORT" }
+		end
+		local home = _UIScreenFocusPolicyCatalogLogic:GetPolicy("HOME")
+		if home ~= nil then
+			return { ok = false, code = "FOCUS_UNKNOWN_MUST_NOOP" }
+		end
+		local critical = _ScreenShakeCatalogLogic:GetDefinition("HIT_CRITICAL")
+		local boss = _ScreenShakeCatalogLogic:GetDefinition("HIT_BOSS")
+		if critical == nil or boss == nil or critical.stackPolicy ~= "MAX_OR_REPLACE"
+			or boss.priority <= critical.priority then
+			return { ok = false, code = "SHAKE_KEYS" }
+		end
+		local missing = _ScreenShakeCatalogLogic:GetDefinition("MISSING_SHAKE")
+		if missing ~= nil then
+			return { ok = false, code = "SHAKE_UNKNOWN_HIDES_ERROR" }
+		end
+		local shakeCode = self:RunShakeGates()
+		if shakeCode ~= "" then
+			log_error("DE-SOULHERO FIXTURE_FAILED code=" .. shakeCode)
+			return { ok = false, code = shakeCode }
+		end
+		local powerFailCode = self:RunPowerFailureGates()
+		if powerFailCode ~= "" then
+			log_error("DE-SOULHERO FIXTURE_FAILED code=" .. powerFailCode)
+			return { ok = false, code = powerFailCode }
+		end
+		local powerToastCode = self:RunPowerToastGates()
+		if powerToastCode ~= "" then
+			log_error("DE-SOULHERO FIXTURE_FAILED code=" .. powerToastCode)
+			return { ok = false, code = powerToastCode }
+		end
+		local motionCode = self:RunMotionAndPortraitGates()
+		if motionCode ~= "" then
+			log_error("DE-SOULHERO FIXTURE_FAILED code=" .. motionCode)
+			return { ok = false, code = motionCode }
+		end
+		log("DE-SOULHERO FIXTURE_OK")
+		return { ok = true, code = "OK" }
+	end
+
+	method void RunAndLog()
+		-- Emits one concise PASS or FAIL marker for Maker runtime verification.
+		self:Run()
+	end
+
+end

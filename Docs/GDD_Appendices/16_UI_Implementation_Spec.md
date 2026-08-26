@@ -36,7 +36,7 @@
 
 `대원 / 성장·장비`처럼 기능 설명을 여러 줄로 나열하지 않는다. 개발용 저장 상태, 수동 snapshot 게시, 글로벌 시즌 초기화 같은 제어는 일반 사용자 메뉴에 노출하지 않는다.
 
-운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다.
+운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 
 ## 3. 공통 화면 상태
 
@@ -233,7 +233,16 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치·점유율을 함께 표시한다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
 - `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 닫을 때 payload의 `returnAction`으로 원래 화면 소유권에 복귀한다.
 - 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
+- `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다.
 - 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
+
+### 11.2 대화·전투력 토스트·화면 흔들림
+
+- 공식 대화는 `_UIScreenStateLogic:Navigate("OPEN_DIALOG", dialogId)`만 사용한다. 기본은 기존 단일 초상화 경로다. 선택형 2인 모듈은 `DialogParticipantData`의 같은 `dialogId` LEFT·RIGHT 행을 모두 활성화할 때만 켜지고 `DialogScriptData.speakerSlot`이 현재 화자를 지정한다. 한쪽만 활성인 데이터는 거부한다. 현재 `INTRO` 두 행은 비활성이다. `speakerSlot` 열은 기존 `nextScriptId`/`choiceJson`/`enabled` 뒤에 둔다.
+- UTF-8 타자 출력·즉시 완성·스페이스·엔터·Next는 유지하고, 패널 hit area도 같은 `Next()`다. 선택지 표시 중에는 패널 클릭을 막는다.
+- 장비·스킬·편성·성장처럼 서버가 전투력을 바꾼 성공 mutation만 `PowerChangeFeedbackLogic`이 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 캡처는 pending generation을 교체하고 마지막 성공만 표시한다. mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성은 소대 `memberIds` 합산이다. 클라이언트가 전투력을 재계산하지 않으며 Notice FIFO를 막지 않는다.
+- 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. 보스 충격이 치명타보다 우선한다. 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 거부한다. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결하지 않는다. 감소 모션이 켜지면 흔들림과 overshoot 모션을 끈다.
+- `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
 
 공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,
 `PopupGroup` 50, `ToastGroup` 60이다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에

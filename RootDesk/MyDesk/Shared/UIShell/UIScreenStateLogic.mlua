@@ -69,6 +69,22 @@ script UIScreenStateLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolvePresentationRootPath(string layer, string screen)
+		-- Resolves the motion/focus root for the current owner. Base keys match ShowBase.
+		if layer == "MODAL" then
+			return self:ResolveModalRootPath(screen)
+		end
+		local roots = {
+			HOME = "HomeScreen", SQUAD = "SquadScreen", NODE = "NodeScreen", RESULT = "ResultScreen"
+		}
+		local rootName = roots[screen]
+		if rootName == nil then
+			return ""
+		end
+		return "/ui/ExpeditionPresentationUI/SafeArea/" .. rootName
+	end
+
+	@ExecSpace("ClientOnly")
 	method void HideModalRoots()
 		-- Hides every mutually exclusive modal root.
 		for _, rootPath in ipairs(self:GetModalRootPaths()) do
@@ -97,6 +113,7 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
 		log("DE-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
 		self:PublishStateChanged()
+		_UIScreenFocusPresenterLogic:ApplyOwner(screen, "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -126,6 +143,7 @@ script UIScreenStateLogic extends Logic
 		if rootPath ~= "" then self:SetEnabled(rootPath, true) end
 		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
 		self:PublishStateChanged()
+		_UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)
 	end
 
 

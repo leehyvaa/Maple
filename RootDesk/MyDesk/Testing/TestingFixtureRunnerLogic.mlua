@@ -118,6 +118,13 @@ script TestingFixtureRunnerLogic extends Logic
 		local supportAttributionFixture = self:RunSupportAttributionFixture()
 		cases += supportAttributionFixture.cases
 		failed += supportAttributionFixture.failed
+		local soulHeroFixture = _SoulHeroAdoptionFixtureLogic:Run()
+		cases += 1
+		if soulHeroFixture == nil or soulHeroFixture.ok ~= true then
+			failed += 1
+			log_error("DE-TEST SOULHERO_FIXTURE_FAILED code="
+				.. tostring(soulHeroFixture ~= nil and soulHeroFixture.code or "NIL"))
+		end
 		if failed == 0 then
 			log("DE-TEST DOMAIN_FIXTURE_OK cases=" .. tostring(cases) .. " failed=0")
 		else

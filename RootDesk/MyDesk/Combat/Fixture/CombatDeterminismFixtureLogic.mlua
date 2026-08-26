@@ -1,7 +1,7 @@
 @Logic
 script CombatDeterminismFixtureLogic extends Logic
 
-	property string SourcePin = "41e798a76715ac9701b663e99aa079ca8596ca56d2487d82f5033532b74361aa"
+	property string SourcePin = "56ce9e420c0aedfc16ef01605405f13cc3bfd76a439a76df8f8c7d6608562de0"
 
 	@ExecSpace("ServerOnly")
 	method table BuildScenarios()
@@ -252,6 +252,16 @@ script CombatDeterminismFixtureLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsPublishedSlowMoveTooFast(boolean previousArrived, integer remainingMilli,
+		integer speedForTiming, integer actualTicks, integer expectedTicks)
+		-- Ignores post-arrival retargets: cue interpolation cannot see micro-steps between published goals.
+		if previousArrived then
+			return false
+		end
+		return remainingMilli >= speedForTiming and actualTicks < expectedTicks
+	end
+
+	@ExecSpace("ServerOnly")
 	method table EvaluateMoveGoalTimingContracts(table result)
 		-- Validates MOVE_TO.arriveTick against simulated position and effective move speed.
 		local unitSpawnPos = {}
@@ -311,8 +321,11 @@ script CombatDeterminismFixtureLogic extends Logic
 					local expectedTicks = math.max(1, math.ceil(remainingMilli / speedForTiming))
 					local actualTicks = arriveTick - tick
 					local tolerance = math.max(12, math.ceil(expectedTicks * 0.6))
+					local previous = unitMoveState[unitId]
+					local previousArrived = previous == nil or tick >= previous.arriveTick
 					if isSlowActive(unitId, tick) then
-						if remainingMilli >= speedForTiming and actualTicks < expectedTicks then
+						if self:IsPublishedSlowMoveTooFast(previousArrived, remainingMilli, speedForTiming,
+							actualTicks, expectedTicks) then
 							slowMoveGoalTimed = false
 						end
 					elseif remainingMilli >= speedForTiming

@@ -1,0 +1,77 @@
+@Logic
+script ScreenShakeCatalogLogic extends Logic
+
+	property table Definitions = nil
+	property boolean IsReady = false
+
+	method boolean EnsureLoaded()
+		-- Stages every enabled camera-shake definition before presenters consume it.
+		if self.IsReady and self.Definitions ~= nil then
+			return true
+		end
+		local data = _DataService:GetTable("ScreenShakeData")
+		if data == nil then
+			log_error("DE-SHAKE CATALOG_INVALID reason=DATASET_MISSING")
+			return false
+		end
+		local allowedStack = { MAX_OR_REPLACE = true }
+		local definitions = {}
+		for row = 1, data:GetRowCount() do
+			local shakeKey = data:GetCell(row, "shakeKey") or ""
+			local intensity = tonumber(data:GetCell(row, "intensity")) or -1
+			local durationMs = math.floor(tonumber(data:GetCell(row, "durationMs")) or -1)
+			local cooldownMs = math.floor(tonumber(data:GetCell(row, "cooldownMs")) or -1)
+			local priority = math.floor(tonumber(data:GetCell(row, "priority")) or -1)
+			local stackPolicy = data:GetCell(row, "stackPolicy") or ""
+			local mobileIntensityBp = math.floor(tonumber(data:GetCell(row, "mobileIntensityBp")) or -1)
+			local reducedMotionBp = math.floor(tonumber(data:GetCell(row, "reducedMotionBp")) or -1)
+			local enabledCell = data:GetCell(row, "enabled")
+			if shakeKey == "" or definitions[shakeKey] ~= nil or intensity <= 0 or intensity > 2
+				or durationMs < 1 or cooldownMs < 0 or priority < 0
+				or allowedStack[stackPolicy] ~= true
+				or mobileIntensityBp < 0 or mobileIntensityBp > 10000
+				or reducedMotionBp < 0 or reducedMotionBp > 10000
+				or (enabledCell ~= "true" and enabledCell ~= "false") then
+				log_error("DE-SHAKE CATALOG_INVALID key=" .. tostring(shakeKey))
+				return false
+			end
+			if enabledCell == "true" then
+				definitions[shakeKey] = {
+					shakeKey = shakeKey,
+					intensity = intensity,
+					durationMs = durationMs,
+					cooldownMs = cooldownMs,
+					priority = priority,
+					stackPolicy = stackPolicy,
+					mobileIntensityBp = mobileIntensityBp,
+					reducedMotionBp = reducedMotionBp
+				}
+			end
+		end
+		self.Definitions = definitions
+		self.IsReady = true
+		return true
+	end
+
+	method table GetDefinition(string shakeKey)
+		-- Returns one copied shake definition so callers cannot mutate catalog memory.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local definition = self.Definitions[shakeKey]
+		if definition == nil then
+			return nil
+		end
+		return {
+			shakeKey = definition.shakeKey,
+			intensity = definition.intensity,
+			durationMs = definition.durationMs,
+			cooldownMs = definition.cooldownMs,
+			priority = definition.priority,
+			stackPolicy = definition.stackPolicy,
+			mobileIntensityBp = definition.mobileIntensityBp,
+			reducedMotionBp = definition.reducedMotionBp
+		}
+	end
+
+end

@@ -3,9 +3,16 @@ script DungeonDialogUILogic extends Logic
 
 	property Entity ScreenRoot = "a26bb3c5-f9b5-4e49-bd1c-4822c6623a12"
 	property ButtonComponent CloseButton = "b626c5f6-7222-46a9-afa4-607a050520c8"
-	property SpriteGUIRendererComponent Portrait = "32b60679-9e90-4288-8b53-d9d454bea48f"
-	property AvatarGUIRendererComponent AvatarPortrait = "edec7665-2ba0-4023-91f0-1ab44ab94b40"
+	property SpriteGUIRendererComponent Portrait = "ff98d844-c88d-4ceb-a2ab-8c83af2a9c9d"
+	property AvatarGUIRendererComponent AvatarPortrait = "7abe2b3e-4955-4c69-baf2-0e4a2dbe6933"
+	property Entity LeftParticipant = "29d0eaac-5af5-4623-b7ae-2341f5b90b87"
+	property Entity RightParticipant = "557ba39d-d049-4dad-8889-01e1d124b63b"
+	property SpriteGUIRendererComponent RightPortrait = "ceda7211-81df-4eb2-a6f0-6b262b47cada"
+	property AvatarGUIRendererComponent RightAvatarPortrait = "ff48650c-c214-46b2-affd-547a3205ce21"
+	property ButtonComponent DialogAdvanceHitArea = "f85eb37c-b7b9-4030-8e91-3bbb2ca687e1"
 	property any DefaultPortraitRuid = nil
+	property any DefaultRightPortraitRuid = nil
+	property any AdvanceHandler = nil
 	property TextGUIRendererComponent SpeakerText = "3d05f192-e4e8-4d2e-b8a2-55ecda36ba44"
 	property TextGUIRendererComponent BodyText = "8fcaba26-872a-47dd-84db-e2c56225f6c1"
 	property ButtonComponent SkipButton = "f0c0d7ed-44e9-4238-88e5-1c960041dec2"
@@ -37,10 +44,15 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.DefaultPortraitRuid = self.Portrait.ImageRUID
-		-- Wires official dialog next and choice interactions once.
+		if self.RightPortrait ~= nil then self.DefaultRightPortraitRuid = self.RightPortrait.ImageRUID end
+		-- Wires official dialog next, panel-advance, and choice interactions once.
 		self.NextHandler = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, self.Next)
 		self.SkipHandler = self.SkipButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.CloseHandler = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		if self.DialogAdvanceHitArea ~= nil and isvalid(self.DialogAdvanceHitArea.Entity) then
+			self.AdvanceHandler = self.DialogAdvanceHitArea.Entity:ConnectEvent(ButtonClickEvent, self.Next)
+		end
+		self:HideParticipantSlots()
 		self.SkipButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.dialog.skip")
 		self.ChoiceRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateChoiceCell(index, entity) end
 	end
@@ -48,6 +60,8 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string dialogId)
 		-- Opens a dialog through the server-authored script catalog.
+		-- Do not expose a previous dual-dialog pose while the next server node is pending.
+		self:HideParticipantSlots()
 		self.ScreenRoot.Enable = true
 		self.PendingDialogId = dialogId
 		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
@@ -58,6 +72,7 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Next()
 		-- Advances the current node or closes an ended dialog.
+		if isvalid(self.NextButton) then _UIPresentationMotionLogic:Play(self.NextButton.Entity, "PRESS") end
 		if self.IsTyping then self:CompleteTypewriter() return end
 		if self.CurrentScriptId == "" then self:Close() return end
 		local bridge = self:GetBridge()
@@ -128,8 +143,15 @@ script DungeonDialogUILogic extends Logic
 		self.TotalCharacters = self:CountUtf8Characters(self.FullBodyText)
 		self.BodyText.Text = ""
 		if self.TotalCharacters == 0 then return end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			self.BodyText.Text = self.FullBodyText
+			self.VisibleCharacters = self.TotalCharacters
+			return
+		end
 		self.IsTyping = true
-		self.TypewriterTimerId = _TimerService:SetTimerRepeat(self.AdvanceTypewriter, 0.03, 0)
+		local interval = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TYPEWRITER_SECONDS")
+		if interval <= 0 then interval = 0.03 end
+		self.TypewriterTimerId = _TimerService:SetTimerRepeat(self.AdvanceTypewriter, interval, 0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -145,8 +167,71 @@ script DungeonDialogUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void HideParticipantSlots()
+		-- Resets the optional dual-portrait module without changing the authored UI hierarchy.
+		if isvalid(self.LeftParticipant) then self.LeftParticipant.Enable = false end
+		if isvalid(self.RightParticipant) then self.RightParticipant.Enable = false end
+		if self.Portrait ~= nil then self.Portrait.Entity.Enable = false end
+		if self.AvatarPortrait ~= nil then self.AvatarPortrait.Entity.Enable = false end
+		if self.RightPortrait ~= nil then self.RightPortrait.Entity.Enable = false end
+		if self.RightAvatarPortrait ~= nil then self.RightAvatarPortrait.Entity.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DecodeDualParticipants(string participantsJson)
+		-- Fail closed unless the server supplied a complete LEFT+RIGHT pair.
+		-- This keeps ordinary dialog on the legacy single-portrait path and makes dual presentation data opt-in.
+		if participantsJson == nil or participantsJson == "" then
+			return nil
+		end
+		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(participantsJson) end)
+		if not decodedOk or type(decoded) ~= "table" or decoded.LEFT == nil or decoded.RIGHT == nil then
+			return nil
+		end
+		return decoded
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySlotPortrait(string slot, table participant, boolean isSpeaker)
+		-- Shows one copied participant as sprite or avatar and plays the matching portrait role.
+		local sprite = self.Portrait
+		local avatar = self.AvatarPortrait
+		local fallback = self.DefaultPortraitRuid
+		if slot == "RIGHT" then
+			sprite = self.RightPortrait
+			avatar = self.RightAvatarPortrait
+			fallback = self.DefaultRightPortraitRuid
+		end
+		if sprite == nil or avatar == nil then return end
+		local useAvatar = participant ~= nil and participant.portraitType == "AVATAR"
+			and (participant.avatarAppearanceJson or "") ~= ""
+		avatar.Entity.Enable = useAvatar
+		sprite.Entity.Enable = not useAvatar
+		if useAvatar then
+			local decodedOk, appearance = pcall(function() return _HttpService:JSONDecode(participant.avatarAppearanceJson) end)
+			if decodedOk and type(appearance) == "table" then
+				_AvatarAppearanceUILogic:Apply(avatar.Entity, appearance)
+			else
+				avatar.Entity.Enable = false
+				sprite.Entity.Enable = true
+			end
+		end
+		if sprite.Entity.Enable then
+			local ruid = participant ~= nil and (participant.portraitRuid or "") or ""
+			if ruid ~= "" then
+				sprite.ImageRUID = DataRef(ruid)
+			else
+				sprite.ImageRUID = fallback
+			end
+		end
+		local target = useAvatar and avatar.Entity or sprite.Entity
+		local role = _UIPresentationWidgetMotionLogic:ResolvePortraitRole(slot, isSpeaker and slot or "")
+		_UIPresentationMotionLogic:PlayPortraitRole(target, slot, role)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyNode(table node)
-		-- Applies speaker text portrait and choices from one validated dialog node.
+		-- Applies speaker text, dual portraits, and choices from one validated dialog node.
 		self.CurrentNode = node
 		self.CurrentScriptId = node.scriptId
 		self.SpeakerText.Text = self:ResolveLocalized(node.speakerKey, node.speaker)
@@ -158,23 +243,42 @@ script DungeonDialogUILogic extends Logic
 				.. string.sub(sourceText, tokenEnd + 1)
 		end
 		self:StartTypewriter(resolvedText)
-		local useAvatar = node.portraitType == "AVATAR" and (node.avatarAppearanceJson or "") ~= ""
-		self.AvatarPortrait.Entity.Enable = useAvatar
-		self.Portrait.Entity.Enable = not useAvatar
-		if useAvatar then
-			local decodedOk, appearance = pcall(function() return _HttpService:JSONDecode(node.avatarAppearanceJson) end)
-			if decodedOk and type(appearance) == "table" then _AvatarAppearanceUILogic:Apply(self.AvatarPortrait.Entity, appearance)
-			else self.AvatarPortrait.Entity.Enable = false self.Portrait.Entity.Enable = true end
+		local speakerSlot = node.speakerSlot or "LEFT"
+		if speakerSlot == "" then speakerSlot = "LEFT" end
+		local participants = self:DecodeDualParticipants(node.participantsJson or "")
+		if participants == nil then
+			participants = {
+				LEFT = {
+					portraitType = node.portraitType or "SPRITE",
+					portraitRuid = node.portraitRuid or "",
+					avatarAppearanceJson = node.avatarAppearanceJson or ""
+				}
+			}
 		end
-		if self.Portrait.Entity.Enable then
-			self.Portrait.ImageRUID = (node.portraitRuid or "") ~= "" and DataRef(node.portraitRuid) or self.DefaultPortraitRuid
-			if (node.portraitRuid or "") == "" then log_warning("DE-P2 DIALOG_PORTRAIT_FALLBACK script=" .. tostring(node.scriptId)) end
+		if participants.LEFT ~= nil then
+			self:ApplySlotPortrait("LEFT", participants.LEFT, speakerSlot == "LEFT")
+			if isvalid(self.LeftParticipant) then self.LeftParticipant.Enable = true end
+		else
+			self.Portrait.Entity.Enable = false
+			self.AvatarPortrait.Entity.Enable = false
+			if isvalid(self.LeftParticipant) then self.LeftParticipant.Enable = false end
+		end
+		if participants.RIGHT ~= nil and self.RightPortrait ~= nil and self.RightAvatarPortrait ~= nil then
+			self:ApplySlotPortrait("RIGHT", participants.RIGHT, speakerSlot == "RIGHT")
+			if isvalid(self.RightParticipant) then self.RightParticipant.Enable = true end
+		else
+			if self.RightPortrait ~= nil then self.RightPortrait.Entity.Enable = false end
+			if self.RightAvatarPortrait ~= nil then self.RightAvatarPortrait.Entity.Enable = false end
+			if isvalid(self.RightParticipant) then self.RightParticipant.Enable = false end
 		end
 		self.Choices = node.choiceJson ~= nil and node.choiceJson ~= "" and _HttpService:JSONDecode(node.choiceJson) or {}
 		for _, choice in ipairs(self.Choices) do choice.text = self:ResolveLocalized(choice.textKey, choice.text) end
 		self.ChoiceRecyclerEntity.Enable = #self.Choices > 0
 		self.ChoiceRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Choices, false)
 		self.NextButton.Entity.Enable = #self.Choices == 0
+		if self.DialogAdvanceHitArea ~= nil then
+			self.DialogAdvanceHitArea.Entity.Enable = #self.Choices == 0
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -214,6 +318,7 @@ script DungeonDialogUILogic extends Logic
 		self.PendingRequestId = ""
 		self:StopTypewriter()
 		self.Choices = {}
+		self:HideParticipantSlots()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -222,6 +327,9 @@ script DungeonDialogUILogic extends Logic
 		if self.NextHandler ~= nil then self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.NextHandler) end
 		if self.SkipHandler ~= nil then self.SkipButton.Entity:DisconnectEvent(ButtonClickEvent, self.SkipHandler) end
 		if self.CloseHandler ~= nil then self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.CloseHandler) end
+		if self.AdvanceHandler ~= nil and self.DialogAdvanceHitArea ~= nil and isvalid(self.DialogAdvanceHitArea.Entity) then
+			self.DialogAdvanceHitArea.Entity:DisconnectEvent(ButtonClickEvent, self.AdvanceHandler)
+		end
 		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
 	end
 

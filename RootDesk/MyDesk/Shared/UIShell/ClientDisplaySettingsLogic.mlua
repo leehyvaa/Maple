@@ -9,6 +9,7 @@ script ClientDisplaySettingsLogic extends Logic
 	property number BGMVolume = 1
 	property number SFXVolume = 1
 	property boolean AudioSettingsLoaded = false
+	property boolean DisplaySettingsLoaded = false
 	property boolean ReducedMotion = false
 
 	@ExecSpace("ClientOnly")
@@ -108,9 +109,50 @@ script ClientDisplaySettingsLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetReducedMotion(boolean enabled)
-		-- Stores the client-local reduced-motion preference used by presentation helpers.
+		-- Applies a local reduced-motion edit and makes it authoritative over a late bootstrap response.
 		self.ReducedMotion = enabled
+		self.DisplaySettingsLoaded = true
+		self:PublishDisplaySettingsChanged("LOCAL_CHANGED")
 		log("DE-SETTINGS reducedMotion=" .. tostring(enabled))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDisplaySettings(table settings)
+		-- Applies the single accepted server bootstrap snapshot for accessibility display settings.
+		if settings == nil then
+			return
+		end
+		if self.DisplaySettingsLoaded then
+			return
+		end
+		self.ReducedMotion = settings.reducedMotion == true
+		self.DisplaySettingsLoaded = true
+		self:PublishDisplaySettingsChanged("LOADED")
+		log("DE-DISPLAY SETTINGS_APPLIED reducedMotion=" .. tostring(self.ReducedMotion))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishDisplaySettingsChanged(string action)
+		-- Broadcasts one normalized display snapshot to persistence and motion consumers.
+		_UIPresentationEventBusLogic:Publish("DISPLAY_SETTINGS", action, _HttpService:JSONEncode({
+			schemaVersion = 1,
+			reducedMotion = self.ReducedMotion,
+			loaded = self.DisplaySettingsLoaded
+		}))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnServerDisplaySettings(UIPresentationEvent event)
+		-- Accepts only the persistence owner's first validated bootstrap snapshot.
+		if event.Topic ~= "DISPLAY_SETTINGS" or event.Action ~= "SERVER_LOADED" then
+			return
+		end
+		local settings = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "DISPLAY_SETTINGS")
+		if settings ~= nil then
+			self:ApplyDisplaySettings(settings)
+		end
 	end
 
 	@ExecSpace("ClientOnly")

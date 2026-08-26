@@ -4,7 +4,7 @@
 - 대상 레퍼런스: `C:\레퍼런스자료\추가월드 레퍼런스2\[Remake] Maple Soul Hero`
 - 대상 프로젝트: `C:\DungeonExplorers`
 - 문서 성격: 세부 실행 계획 및 부분 구현 현황
-- 현재 상태: Soul Hero 대미지 숫자, 전체 Navigate Transition, 공용 Motion의 1차 프리셋(`SCREEN_ENTER/POP_IN/PRESS`)과 런타임 감소 모션 게이트는 구현 완료. Focus·2인 대화·화면 흔들림·전투력 피드백·몬스터 후보 큐레이션은 미구현이며, 행동 분석은 승인 전 설계 게이트만 유지한다.
+- 현재 상태: Soul Hero 대미지 숫자, 전체 Navigate Transition, 공용 Motion의 1차 프리셋(`SCREEN_ENTER/POP_IN/PRESS`)과 런타임 감소 모션 게이트·설정 저장, Focus OWNER_DIM, 화면 흔들림, 전투력 피드백은 구현했다. 2인 대화 연출은 재사용 가능한 opt-in 모듈로 보존하되 현재 콘텐츠의 `INTRO` 연결은 꺼 두어 단일 초상화 호환 경로를 사용한다. 몬스터 시각은 61행 감사 후 추가 없음으로 완료했고, 행동 분석은 승인 전 설계 게이트만 유지한다. Maker 빌드·Play·Navigate 로그 검증은 통과했다. 사용자 체감 승인과 PC/모바일 실기 승인은 남아 있다.
 - 선행 계획:
   - `Archive/ChuChu_Burger_Adoption_Plan.md` — 구현 당시 기록이며 현재 코드를 우선한다.
   - `Docs/Maple_Auto_Battler_Adoption_Plan.md`
@@ -41,20 +41,24 @@
 - Maple Duel 레퍼런스는 도입 대상에서 제외한다.
 - 미참조 Wood Reference UI는 삭제하거나 새 시스템의 필수 의존성으로 만들지 않는다.
 
-### 0.3 2026-08-26 현재 구현 감사 결과
+### 0.3 2026-08-26 현재 구현 정본
 
-| 영역 | 현재 정본 | 이번 계획의 처리 |
+아래 표는 구현 전 감사 결과가 아니라 **현재 코드 정본**이다.
+
+| 영역 | 현재 정본 | 유지 규칙 |
 |---|---|---|
 | 화면 전환 | `UITransitionLogic`, `UITransitionRouteData.csv`, `TransitionGroup`; 현재 등록 route 39개 | 재구현 금지. 신규 액션이 생길 때 route 행·검증만 추가한다. |
-| 공용 모션 | `UIPresentationMotionLogic`; `SCREEN_ENTER/POP_IN/PRESS`; `UIPresentationRuleData.csv`의 시간 값 | 기존 키를 유지하고 위치·tint·입력 복원과 적용 범위만 확장한다. |
-| 모션 취소·원복 | 대상별 generation·timer·원본 scale/alpha 복원이 구현됨 | 중복 구현하지 않는다. transform target과 alpha target을 분리해 child 모션이 상위 UIGroup 전체 alpha를 바꾸는 문제를 막고, position·tint·interactable 원복을 보완한다. |
-| 감소 모션 | `ClientDisplaySettingsLogic.ReducedMotion` 런타임 게이트만 존재하고 UI·저장은 없음 | 새 설정 관리자를 만들지 않는다. 기존 설정 화면과 별도 `displaySettings` 저장에 연결하고 Shake/Dialog에서도 같은 값을 읽는다. |
-| 대화 | `DungeonDialogUILogic`의 UTF-8 타자 출력, 0.03초 간격, 즉시 완성, 단일 Sprite/Avatar 초상화 | 타자 출력은 회귀 보호하고, 좌·우 참여자와 패널 입력만 확장한다. |
-| 몬스터 표시 | `MonsterVisualData.csv` 61행, `PresentationAssetCatalogLogic`, replay spawn/motion presenter, validator | 새 표시 시스템을 만들지 않는다. 기존 61행의 중복·품질 공백을 먼저 감사한 뒤 필요한 행만 교체 또는 추가한다. |
-| 전투 피해 숫자 | `DamageNumberPresenterLogic`과 일반·치명타 숫자 logical key 20개 | 구현 완료 상태를 유지하고 흔들림 연결 시 순서 회귀만 확인한다. |
-| Auto Battler 기반 | 전투 리포트·규칙 도감·상황 조언·Loading Tip·`AudioCueLogic`까지 구현 완료 | 이미 존재하는 Presenter·Audio Cue·Transition 계약을 재사용한다. |
-| 전투력 mutation | `clientActionId`, `currentVersion`, 서버 작성 snapshot cache와 mutation 뒤 재조회 흐름 존재 | mutation 응답에 중복 snapshot을 싣기보다 같은 `clientActionId`로 성공 결과와 후속 fresh snapshot을 결합한다. |
-| Focus·Shake·Telemetry | 전용 런타임 구현 없음 | Focus/Shake만 신규 구현한다. Telemetry는 승인 전 문서 게이트로 종료한다. |
+| 공용 모션 | `UIPresentationMotionLogic`의 `SCREEN_ENTER/POP_IN/PRESS`; 초상화·로컬 흔들림은 `UIPresentationWidgetMotionLogic`; `UIPresentationRuleData.csv` 29개 값 | 기존 키를 유지한다. `FADE_SLIDE`/`CLOSE_SOFT`/`EMPHASIS_POP` 무소비자 키를 추가하지 않는다. |
+| 모션 취소·원복 | 대상별 generation·timer·원본 복원. 대상이 사라지면 `AbortMotionKey`가 Restore 없이 상태를 버린다 | 중복 구현하지 않는다. parent CanvasGroup alpha walk를 하지 않는다. |
+| 감소 모션 | 운영실 설정 토글, `Resources.displaySettings`, `ClientDisplaySettingsPersistenceLogic`(`load-` bootstrap만), 런타임 게이트 | 새 설정 관리자를 만들지 않는다. 접근성 값을 `audioSettings`에 섞지 않는다. |
+| 대화 | `DungeonDialogUILogic` UTF-8 타자, 즉시 완성, 선택형 좌·우 참여자, `DialogParticipantData`, `DialogScriptData.speakerSlot`, 패널 클릭=`Next()` | 타자 출력은 회귀 보호한다. 구 `Portrait`는 빈 슬롯의 LEFT fallback이다. 좌·우 행을 둘 다 `enabled=true`로 켤 때만 2인 모듈이 활성화된다. 현재 `INTRO` 두 행은 `false`다. `speakerSlot` 열은 기존 열 뒤에만 둔다. |
+| 몬스터 표시 | `MonsterVisualData.csv` 61행, 감사 후 추가 없음. replay는 `stand/move/hit/die`만 | `attackRuid` 열을 추가하지 않는다. |
+| 전투 피해 숫자 | `DamageNumberPresenterLogic`과 일반·치명타 숫자 logical key 20개 | 구현 완료 상태를 유지한다. |
+| Focus | `UIScreenFocusPolicyData` EXACT 4행(`COMBAT_REPORT`/`RULE_CODEX`/`DIALOG`/`REWARD_SUMMARY`) → `OWNER_DIM`. `ApplyOwner(screen, rootPath)` | 숨긴 이전 owner를 다시 켜는 범용 정책을 만들지 않는다. |
+| Shake | `ScreenShakeData` `HIT_CRITICAL`/`HIT_BOSS`/`UI_ERROR_LIGHT`. 전투는 보스 충격 우선, 그다음 치명타 | 일반 hit와 `UI_ERROR_LIGHT` 전면 연결을 하지 않는다. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부한다. |
+| 전투력 mutation | `PowerChangeFeedbackLogic`이 pending generation을 교체하고 같은 `clientActionId`의 서버 snapshot before/after로 비차단 토스트 | 클라이언트가 전투력을 재계산하지 않는다. 편성은 소대 멤버만 합산한다. mutation 실패·Load 실패·디코드 실패·Bridge 없음은 Pending을 지운다. Notice FIFO를 막지 않는다. |
+| Auto Battler 기반 | 전투 리포트·규칙 도감·상황 조언·Loading Tip·`AudioCueLogic` | 이미 존재하는 Presenter·Audio Cue·Transition 계약을 재사용한다. |
+| Telemetry | 문서 게이트만. 런타임 `GameplayTelemetry`/`ANALYTICS.` 없음 | 승인 전 카탈로그·호출 포트·no-op sink를 만들지 않는다. |
 
 ---
 
@@ -77,8 +81,8 @@
 ChuChu 기반은 구현 후 `Archive/`로 이동했고, Auto Battler 계획은 전투 리포트·규칙 도감·상황 조언·Loading Tip·중앙 Audio Cue까지 구현 완료됐다. 따라서 이 문서의 구현 시작점은 선행 계획서의 후보 이름이 아니라 현재 코드와 데이터다.
 
 1. 선행 계획의 공용 기반이 이미 구현되었으면 그대로 확장한다.
-2. 일부만 구현된 Motion·감소 모션은 현재 공개 메서드와 프리셋 키를 유지한 채 확장한다.
-3. 아직 구현되지 않은 Focus·Shake·2인 대화·Power Feedback만 새 책임으로 추가한다.
+2. Motion·감소 모션은 현재 공개 메서드와 프리셋 키를 유지한 채 확장한다.
+3. Focus·Shake·Power Feedback과 2인 대화 opt-in 모듈은 구현됐다. 현재 콘텐츠는 2인 참여자 데이터를 활성화하지 않는다. 같은 역할의 매니저·카탈로그를 하나 더 만들지 않는다.
 4. 동일 역할의 `Logic`, UI 그룹, 데이터셋이 둘 이상 생기려 하면 구현을 중단하고 소유권부터 통합한다.
 
 Soul Hero에서 별도로 요청된 전투 피해 숫자는 이미 이식했다. 월드 전용 `DamageSkinService`를 Screen UI에 억지로 연결하지 않고, `COMBAT.DAMAGE_DIGIT.{NORMAL|CRITICAL}.{0..9}` logical key를 `PresentationAssetData`와 `PresentationAssetVariantData`에 함께 등록했다. `DamageNumberPresenterLogic`은 플랫폼 resolver가 반환한 원본 Sprite를 preload한 뒤 자릿수별로 복제하며, 부분 생성 실패 시 해당 시도의 clone을 모두 정리한 뒤에만 기존 단일 `DamageText`를 사용한다. `ExpeditionReplayCuePresenterLogic`은 cue 전달과 폴백 선택만 소유한다.
@@ -93,9 +97,9 @@ Soul Hero에서 별도로 요청된 전투 피해 숫자는 이미 이식했다.
 - 최상위 화면 전환은 `_UIScreenStateLogic:Navigate(action, payloadJson)`가 담당한다.
 - `OpenExclusive()`는 모달 루트와 베이스 화면을 정리하고, `CurrentLayer`와 `CurrentScreen`으로 현재 소유자를 기록한다.
 - `UITransitionLogic`은 `UITransitionRouteData.csv`의 현재 39개 route를 Fade Out → route dispatch → hold/load → Fade In으로 처리하고 generation·입력 차단·timeout 복구·완료 로그까지 소유한다.
-- `UIPresentationMotionLogic`은 `SCREEN_ENTER`, `POP_IN`, `PRESS`를 제공하며 대상별 취소 token과 원본 scale/alpha 복원, `ClientDisplaySettingsLogic:IsReducedMotion()` 게이트를 이미 사용한다.
-- 대화는 이미 UTF-8 한글자 출력, 전체 문자열 보관, 출력 중 다음 입력 시 즉시 완성, 스페이스·엔터 라우팅을 지원한다.
-- 대화 데이터는 현재 `DialogScriptData.csv`의 단일 `portraitRuid/portraitType/avatarAppearanceJson` 계약이며 UI도 `Portrait/AvatarPortrait` 한 쌍이다.
+- `UIPresentationMotionLogic`은 `SCREEN_ENTER`, `POP_IN`, `PRESS`를 제공하며 transform/alpha target을 분리하고, child `PRESS`는 scale만 바꾸며 `ClientDisplaySettingsLogic:IsReducedMotion()` 게이트를 사용한다. 대화 초상화 역할 모션과 로컬 패널 흔들림은 `UIPresentationWidgetMotionLogic`이 실행한다.
+- 대화는 UTF-8 한글자 출력, 전체 문자열 보관, 출력 중 다음 입력 시 즉시 완성, 스페이스·엔터·패널 클릭 `Next()`를 지원한다.
+- 2인 대화 표시는 `DialogParticipantData`의 좌·우 참여자와 `DialogScriptData.speakerSlot`이 권위다. 한 대화의 LEFT·RIGHT 행이 모두 활성일 때만 모듈이 켜지며 한쪽만 활성인 설정은 카탈로그가 거부한다. 현재 `INTRO`는 두 행이 모두 비활성이라 구 `Portrait`/`AvatarPortrait` LEFT fallback을 쓴다.
 - 전투력 계산은 현재 프로젝트의 서버 권위 데이터와 `matchingPowerBreakdown`을 사용하고, 변경 요청은 `clientActionId/currentVersion` 및 서버 작성 snapshot cache 계약을 따른다.
 - 공용 토스트, 팝업, 표시 이벤트 버스가 이미 있으므로 새 독립 표시 시스템을 만들 이유가 없다.
 - `MonsterVisualData.csv`는 이미 61개 몬스터·보스 행과 `stand/move/hit/die`, 방향, renderer contract, 모델·SFX 열을 보유한다.
@@ -158,23 +162,23 @@ UIBuilder로 구성된 기존 UI 루트
 | 전투력 변화 표시 상관관계 | 신규 client-only `PowerChangeFeedbackLogic`; 계산은 하지 않고 before/after 서버 snapshot과 `clientActionId`만 결합한다. |
 | 분석 이벤트 전송 | 현재 소유자 없음. 정책·저장소 승인 후에만 단일 Telemetry Port를 추가한다. |
 
-### 3.3 데이터 후보
+### 3.3 데이터 정본
 
-현재 감사에서 중복을 제거한 후보만 남긴다. Motion은 이미 `UIPresentationRuleData.csv`가 시간 값을 소유하므로 별도 `UIPresentationMotionData.csv`를 만들지 않는다.
+현재 코드와 충돌하지 않는 표만 남긴다. Motion은 `UIPresentationRuleData.csv`가 시간 값을 소유하므로 별도 `UIPresentationMotionData.csv`를 만들지 않는다.
 
 | 데이터 | 핵심 필드 | 용도 |
 |---|---|---|
-| 기존 `UIPresentationRuleData.csv` 확장 | 기존 시간 키 + 필요한 startScale/offset/tint/화자 전환 값 | 기존 Motion Presenter의 조정값. 실제 소비자가 없는 범용 easing/origin 행은 만들지 않는다. |
+| 기존 `UIPresentationRuleData.csv` | 기존 시간 키 + `UI_MOTION_PORTRAIT_SECONDS`/`UI_MOTION_TYPEWRITER_SECONDS` (현재 29개 값) | 기존 Motion Presenter의 조정값. 실제 소비자가 없는 범용 easing/origin 행은 만들지 않는다. |
 | `UIScreenFocusPolicyData.csv` | `screenKey, mode, dimRootKey, foregroundRootKeys, dimAlphaBp, blockDimInput, enabled` | 현재 소유 화면 내부의 딤·관련 subtree 정책. runtime GroupOrder 변경 필드는 두지 않는다. |
 | `ScreenShakeData.csv` | `shakeKey, intensity, durationMs, cooldownMs, priority, stackPolicy, mobileIntensityBp, reducedMotionBp, enabled` | 카메라 흔들림 제한과 중첩 정책 |
 | `DialogParticipantData.csv` | `dialogId, slot, participantKey, displayNameKey, portraitType, portraitRuid, avatarAppearanceJson, enabled` | 대화별 좌·우 참여자 정의 |
 | `DialogScriptData.csv` 확장 | 기존 필드 + `speakerSlot` | 각 대사에서 현재 화자 지정 |
 | `GameplayTelemetryEventData.csv` | `eventId, schemaVersion, category, triggerPoint, sampleRateBp, retentionClass, allowedFieldsJson, enabled` | 승인 후에만 생성할 조건부 행동 분석 이벤트 허용 목록. 승인 전에는 이 문서의 명세표만 유지한다. |
-| `PowerChangeReasonData.csv` 또는 기존 Copy Catalog 확장 | `reasonKey, localeKey, iconAssetKey, priority, enabled` | 전투력 변화 원인 문구와 아이콘. 원인이 적으면 새 데이터셋을 만들지 않는다. |
+| locale `ui.combat.power.*` | `feedback`/`unchanged`/`reason.*` | 전투력 토스트 문구. 별도 `PowerChangeReasonData` CSV는 만들지 않았다 |
 
 모든 신규 런타임 CSV는 대응 `.userdataset`과 함께 추가하고 `DataSetManifestData`에 등록하며, 기본키·참조키·열거값·범위·중복을 `ContentValidatorLogic`에서 검증한다.
 
-감소 모션 저장은 CSV가 아니라 플레이어 저장 데이터의 별도 versioned `displaySettings={schemaVersion=1,reducedMotion=false}`로 추가한다. 현재 `audioSettings`에 접근성 값을 섞지 않고, `PlayerClientSnapshotProjectorLogic`과 기존 설정 화면을 통해 `ClientDisplaySettingsLogic`에 적용한다.
+감소 모션은 CSV가 아니라 플레이어 `Resources`의 별도 versioned `displaySettings={schemaVersion=1,reducedMotion=false}`에 저장한다. `audioSettings`에 접근성 값을 섞지 않고, `PlayerClientSnapshotProjectorLogic`과 운영실 설정 화면을 통해 `ClientDisplaySettingsLogic`에 적용한다.
 
 ---
 
@@ -291,7 +295,7 @@ UIBuilder로 구성된 기존 UI 루트
 - 실패·거부·버전 불일치 요청에서는 성공 토스트를 띄우지 않는다.
 - 변경 요청을 보낼 때 현재 서버 작성 snapshot의 `matchingPowerBreakdown`만 pending 상태에 복사하고, 성공한 `clientActionId`에 대해서만 `RequestLoadCached("power-feedback:" .. clientActionId, true)`로 후속 snapshot을 받는다.
 - 같은 변경의 `REQUEST_RESULT`와 후속 `Load`는 `clientActionId`/파생 load action ID로 연결한다. 별도의 transaction ID를 새로 발명하지 않는다.
-- 연속 변경은 pending generation을 교체하고 마지막 성공 결과만 표시한다. 서로 다른 사용자 행동을 임의로 하나의 delta로 합치지 않는다.
+- 연속 변경은 pending generation을 교체하고 마지막 성공 결과만 표시한다. mutation 실패·fresh Load 실패·snapshot 디코드 실패·Bridge 없음은 Pending을 지운다. 서로 다른 사용자 행동을 임의로 하나의 delta로 합치지 않는다.
 - 기본 채널은 비차단 토스트다. 오류·확인이 필요한 상황만 Notice Popup FIFO를 사용한다.
 - 현재 공개 API인 `_ToastPresenterLogic:ShowLocalized(messageKey, args, severity, dedupeKey)`를 사용한다. `semanticKey` 같은 존재하지 않는 인자를 추가하지 않고 `dedupeKey="POWER_DELTA:" .. clientActionId`로 연결한다.
 - 전투력 수식 자체는 변경하지 않고, 현재 `matchingPowerBreakdown`을 원인 설명에 활용한다.
@@ -402,7 +406,7 @@ UIBuilder로 구성된 기존 UI 루트
 - 강도와 지속 시간은 카탈로그 최대값으로 clamp한다.
 - 모바일은 강도를 감쇠하고 감소된 모션 설정에서는 0 또는 최소값으로 만든다.
 - 게임 규칙 코드가 임의의 숫자를 직접 넘기지 않고 의미 키만 발행한다.
-- 전투 연결은 서버 simulation이나 damage 계산부가 아니라 현재 클라이언트 replay의 `ExpeditionReplayHitPresenterLogic`과 `ExpeditionReplayCueSupportLogic`에서 한다. 자동 시뮬레이션 결과의 모든 hit를 흔들지 않고 critical·boss 의미 cue만 선별한다.
+- 전투 연결은 서버 simulation이나 damage 계산부가 아니라 현재 클라이언트 replay의 `ExpeditionReplayHitPresenterLogic`과 `ExpeditionReplayCueSupportLogic`에서 한다. 자동 시뮬레이션 결과의 모든 hit를 흔들지 않고, 보스의 비기본 스킬 `bossImpact`가 치명타보다 우선하는 의미 cue만 선별한다.
 - 흔들림은 damage number·hit visual과 같은 cue generation 안에서 실행하고, SFX는 기존 `AudioCueLogic`을 계속 사용한다. 새 Feedback Logic이 음량이나 Sound RUID를 소유하지 않는다.
 - 감소 모션은 새 설정 값을 만들지 않고 `ClientDisplaySettingsLogic:IsReducedMotion()`을 읽는다.
 
@@ -520,7 +524,8 @@ DialogPanel
 ### 데이터 변경
 
 - `DialogParticipantData`에서 `dialogId + LEFT/RIGHT` 참여자를 최대 두 명 정의한다. 현재 대화 노드들이 공유하는 `dialogId`를 사용하며, 매 `scriptId`마다 동일 참여자를 중복 저장하지 않는다.
-- `DialogScriptData`에는 `speakerSlot=LEFT/RIGHT/NONE`만 추가한다.
+- 2인 연출은 데이터 opt-in이다. 같은 `dialogId`의 LEFT와 RIGHT를 모두 `enabled=true`로 켜야 활성화되며, 한쪽만 켠 부분 설정은 `PARTICIPANT_PAIR_REQUIRED`로 거부한다. 둘 다 비활성이면 기존 단일 초상화 경로를 사용한다.
+- `DialogScriptData`에는 `speakerSlot=LEFT/RIGHT/NONE`만 추가한다. 이 열은 기존 `nextScriptId`/`choiceJson`/`enabled` **뒤에** 붙인다. 중간에 끼우면 Maker가 위치 기반으로 옛 열을 읽어 `choiceJson`이 깨지고 카탈로그가 `LOAD_EXCEPTION`으로 거절한다.
 - 서버 카탈로그는 중복 슬롯, 3명 이상, 존재하지 않는 화자 슬롯, 잘못된 portrait type을 거부한다.
 - 클라이언트 DTO에는 현재 `dialogId`의 두 참여자와 해당 노드의 `speakerSlot`만 포함한다.
 - `speakerSlot` 또는 참여자 행이 없는 기존 노드는 현재 `portraitRuid/portraitType/avatarAppearanceJson`을 LEFT 화자로 자동 해석한다. 모든 콘텐츠가 이관된 뒤에만 기존 열 제거를 별도 migration으로 검토한다.
@@ -637,13 +642,13 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 - [x] 현재 `UIPresentationMotionLogic`과 `UITransitionLogic`/TransitionGroup 공용 기반이 구현돼 있다.
 - [x] 대상별 generation 취소, timer 정리, 원본 scale/alpha 복원, 런타임 감소 모션 게이트가 구현돼 있다.
-- [ ] transform target과 optional alpha target을 분리하고, `PRESS`는 target-scale 전용, child `POP_IN`은 명시된 local CanvasGroup만 사용하게 한다.
-- [ ] 위치·tint·interactable을 실제로 변경하는 신규 모션에만 원본 상태 캡처·복원을 확장한다.
-- [ ] 시간과 수치 조정은 기존 `UIPresentationRuleData`를 확장하고 별도 범용 Motion 데이터셋은 만들지 않는다.
-- [ ] 현재 화면 root 해석을 `UIScreenStateLogic`의 단일 resolver로 모아 Motion Presenter의 중복 절대 경로표를 제거한다.
-- [ ] 기존 `ClientDisplaySettingsLogic`에 감소 모션 설정 UI를 연결하고, 플레이어 저장 데이터의 별도 `displaySettings` versioned object로 저장한다. `audioSettings`에 섞거나 새 Client Settings Logic을 만들지 않는다.
-- [ ] `UIScreenFocusPolicyData`와 Focus Presenter를 추가한다.
-- [ ] 기존 `OpenExclusive`의 `EXCLUSIVE_DEFAULT` 동작을 보존한 채 현재 owner 내부 `OWNER_DIM/OWNER_CONTEXT_DIM`만 opt-in 연결한다.
+- [x] transform target과 optional alpha target을 분리하고, `PRESS`는 target-scale 전용, child `POP_IN`은 명시된 local CanvasGroup만 사용하게 한다.
+- [x] 위치·tint·interactable을 실제로 변경하는 신규 모션에만 원본 상태 캡처·복원을 확장한다.
+- [x] 시간과 수치 조정은 기존 `UIPresentationRuleData`를 확장하고 별도 범용 Motion 데이터셋은 만들지 않는다.
+- [x] 현재 화면 root 해석을 `UIScreenStateLogic`의 단일 resolver로 모아 Motion Presenter의 중복 절대 경로표를 제거한다.
+- [x] 기존 `ClientDisplaySettingsLogic`에 감소 모션 설정 UI를 연결하고, 플레이어 저장 데이터의 별도 `displaySettings` versioned object로 저장한다. `audioSettings`에 섞거나 새 Client Settings Logic을 만들지 않는다.
+- [x] `UIScreenFocusPolicyData`와 Focus Presenter를 추가한다.
+- [x] 기존 `OpenExclusive`의 `EXCLUSIVE_DEFAULT` 동작을 보존한 채 현재 owner 내부 `OWNER_DIM/OWNER_CONTEXT_DIM`만 opt-in 연결한다.
 
 ### 종료 조건
 
@@ -654,11 +659,11 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ### 작업
 
-- [ ] 버튼을 중요도와 입력 유형별로 분류해 `PRESS` 적용 대상을 정한다.
-- [ ] 작은 배지·툴팁·보상 칩에만 `POP_IN`을 opt-in 적용한다.
+- [x] 버튼을 중요도와 입력 유형별로 분류해 `PRESS` 적용 대상을 정한다.
+- [x] 작은 배지·툴팁·보상 칩에만 `POP_IN`을 opt-in 적용한다.
 - [x] Navigate 완료 후 주요 화면에 `SCREEN_ENTER + alpha`가 적용된다.
 - [x] 등록된 모든 Navigate 액션을 Fade Out → route/소유권 변경 → Fade In 순서로 연결했다.
-- [ ] 선택 화면에만 `OWNER_DIM/OWNER_CONTEXT_DIM` 정책을 등록한다.
+- [x] 선택 화면에만 `OWNER_DIM/OWNER_CONTEXT_DIM` 정책을 등록한다.
 
 ### 종료 조건
 
@@ -669,27 +674,27 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ### 작업
 
-- [ ] `DialogParticipantData(dialogId+slot)`와 `speakerSlot` 마이그레이션 규칙을 추가한다.
-- [ ] UIBuilder로 좌·우 Sprite/Avatar 초상화 슬롯과 패널 hit area를 추가한다.
-- [ ] 기존 단일 초상화 데이터의 호환 변환을 구현한다.
-- [ ] 화자·청자 tint/scale/position 전환을 공용 Motion Presenter에 연결한다.
-- [ ] 패널 클릭을 기존 `Next()`에 연결하고 선택지 표시 중 충돌을 차단한다.
-- [ ] 타자 출력·즉시 완성·Skip·닫기 타이머 회귀 테스트를 추가한다.
+- [x] `DialogParticipantData(dialogId+slot)`와 `speakerSlot` 마이그레이션 규칙을 추가한다.
+- [x] UIBuilder로 좌·우 Sprite/Avatar 초상화 슬롯과 패널 hit area를 추가한다.
+- [x] 기존 단일 초상화 데이터의 호환 변환을 구현한다.
+- [x] 화자·청자 tint/scale/position 전환을 공용 Motion Presenter에 연결한다.
+- [x] 패널 클릭을 기존 `Next()`에 연결하고 선택지 표시 중 충돌을 차단한다.
+- [x] 타자 출력·즉시 완성·Skip·닫기 타이머 회귀 테스트를 추가한다.
 
 ### 종료 조건
 
-- 한글, 개행, 선택지, 빠른 연타, 화자 교대, 단일 초상화 호환 테스트가 통과한다.
+- 한글, 개행, 선택지, 빠른 연타, 단일 초상화 호환 테스트가 통과한다. 2인 모듈의 화자 교대는 fixture로 회귀 보호하고, 실제 콘텐츠 체감 승인은 해당 모듈을 opt-in하는 시점에 수행한다.
 
 ## Phase 4 — 화면 흔들림
 
 ### 작업
 
-- [ ] `ScreenShakeData`와 카탈로그 검증을 추가한다.
-- [ ] 클라이언트 전용 공용 Feedback Logic에서 현재 카메라를 조회한다.
-- [ ] 의미 키, 쿨다운, 우선순위, 중첩, clamp, 모바일 감쇠를 구현한다.
-- [ ] `ExpeditionReplayHitPresenterLogic`/`ExpeditionReplayCueSupportLogic`의 critical·boss cue에만 연결한다.
-- [ ] 기존 `ClientDisplaySettingsLogic:IsReducedMotion()`과 `AudioCueLogic` 계약을 재사용한다.
-- [ ] UI 오류는 먼저 로컬 패널 흔들림으로 구분한다.
+- [x] `ScreenShakeData`와 카탈로그 검증을 추가한다.
+- [x] 클라이언트 전용 공용 Feedback Logic에서 현재 카메라를 조회한다.
+- [x] 의미 키, 쿨다운, 우선순위, 중첩, clamp, 모바일 감쇠를 구현한다.
+- [x] `ExpeditionReplayHitPresenterLogic`/`ExpeditionReplayCueSupportLogic`의 critical·boss cue에만 연결한다.
+- [x] 기존 `ClientDisplaySettingsLogic:IsReducedMotion()`과 `AudioCueLogic` 계약을 재사용한다.
+- [x] UI 오류는 먼저 로컬 패널 흔들림으로 구분한다.
 
 ### 종료 조건
 
@@ -700,11 +705,11 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ### 작업
 
-- [ ] 현재 `MonsterVisualData` 61행의 중복·테마·상태 공백을 먼저 감사한다.
-- [ ] 실제 교체·추가 필요가 있을 때만 후보 감사표에서 15~30개를 큐레이션한다.
-- [ ] 공식 리소스 조회로 모든 선택 후보를 검증한다.
-- [ ] 필요한 0~5종만 `MonsterVisualData`에서 교체·추가한다.
-- [ ] 전투 로직을 바꾸지 않고 표시 RUID와 상태 매핑만 연결한다.
+- [x] 현재 `MonsterVisualData` 61행의 중복·테마·상태 공백을 먼저 감사한다.
+- [x] 실제 교체·추가 필요가 있을 때만 후보 감사표에서 15~30개를 큐레이션한다.
+- [x] 공식 리소스 조회로 모든 선택 후보를 검증한다.
+- [x] 필요한 0~5종만 `MonsterVisualData`에서 교체·추가한다.
+- [x] 전투 로직을 바꾸지 않고 표시 RUID와 상태 매핑만 연결한다.
 - [ ] 피격·사망·정렬·크기·보스 판독성을 플레이테스트한다.
 
 ### 종료 조건
@@ -715,11 +720,11 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ### 작업
 
-- [ ] 전투력 변경을 일으키는 서버 mutation 지점을 목록화한다.
-- [ ] mutation dispatch 직전 서버 작성 snapshot의 before breakdown을 `clientActionId`에 연결한다.
-- [ ] 성공 `REQUEST_RESULT` 뒤 `power-feedback:<clientActionId>` fresh Load를 요청하고 after breakdown을 얻는다.
-- [ ] pending generation과 `clientActionId` 기반으로 stale·중복 응답을 버린다.
-- [ ] `ToastPresenterLogic:ShowLocalized(..., dedupeKey)`에 전투력 delta 표시를 연결한다.
+- [x] 전투력 변경을 일으키는 서버 mutation 지점을 목록화한다.
+- [x] mutation dispatch 직전 서버 작성 snapshot의 before breakdown을 `clientActionId`에 연결한다.
+- [x] 성공 `REQUEST_RESULT` 뒤 `power-feedback:<clientActionId>` fresh Load를 요청하고 after breakdown을 얻는다.
+- [x] pending generation과 `clientActionId` 기반으로 stale·중복 응답을 버린다.
+- [x] `ToastPresenterLogic:ShowLocalized(..., dedupeKey)`에 전투력 delta 표시를 연결한다.
 - [ ] 실패·감소·0 변화·다중 원인·연속 변경을 검증한다.
 
 ### 종료 조건
@@ -730,8 +735,8 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ### 작업
 
-- [ ] 분석 목적·보존·허용 필드·샘플링 승인 여부를 확인한다.
-- [ ] 승인 전에는 이 문서의 이벤트 명세만 검토하고 런타임 카탈로그·포트·호출 지점을 만들지 않는다.
+- [x] 분석 목적·보존·허용 필드·샘플링 승인 여부를 확인한다.
+- [x] 승인 전에는 이 문서의 이벤트 명세만 검토하고 런타임 카탈로그·포트·호출 지점을 만들지 않는다.
 - [ ] 승인되면 그 시점의 별도 구현 계획에서 단일 Telemetry Port와 sink adapter를 설계한다.
 - [ ] 승인 후에만 1차 이벤트를 연결하고 fake sink로 schema·redaction을 검증한다.
 - [ ] `DungeonResultReportLogic` 활동 기록·운영 감사·일반 로그와 제품 분석의 경계를 다시 확인한다.
@@ -744,11 +749,11 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ### 작업
 
-- [ ] 구현 시작 시점의 작업 트리와 UIBuilder 결과를 새 baseline으로 기록하고 사용자·친구 변경을 보존한다.
+- [x] 구현 시작 시점의 작업 트리와 UIBuilder 결과를 새 baseline으로 기록하고 사용자·친구 변경을 보존한다.
 - [ ] PC 1920×1080과 모바일 9.6×5.4 기준에서 앵커·피벗·safe area를 검증한다.
 - [ ] 감소된 모션, 빠른 연타, 중첩 모달, 뒤로 가기, 재접속을 검증한다.
-- [ ] 구현된 식별자로 GDD·Architecture Guide·데이터 편집 안내의 낡은 서술을 검색해 최신화한다.
-- [ ] 사용하지 않는 Wood Reference UI가 그대로 보존되었는지 확인한다.
+- [x] 구현된 식별자로 GDD·Architecture Guide·데이터 편집 안내의 낡은 서술을 검색해 최신화한다.
+- [x] 사용하지 않는 Wood Reference UI가 그대로 보존되었는지 확인한다.
 
 ### 종료 조건
 
@@ -787,14 +792,14 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ## 8.1 정적 검증
 
-- [ ] 새 최상위 화면 진입이 모두 `Navigate()`를 사용한다.
-- [ ] `.ui` 파일이 UIBuilder를 통해 생성·수정되었다.
-- [ ] 새 UI 그룹·매니저가 기존 소유자와 중복되지 않는다.
-- [ ] UI 절대 경로표는 `UIScreenStateLogic`의 canonical resolver 한 곳만 소유하고 다른 Presenter가 중복하지 않는다. UUID는 builder-injected binding 외에 하드코딩하지 않는다.
-- [ ] 이벤트 구독과 해제가 생명주기별로 짝을 이룬다.
-- [ ] 개별 UI마다 상시 `OnUpdate` 트윈 컴포넌트를 추가하지 않았다.
-- [ ] 모든 신규 데이터 기본키, 참조키, 범위, 열거값 검증이 있다.
-- [ ] 전투력과 몬스터 표시 변경이 게임 규칙 데이터 권위를 침범하지 않는다.
+- [x] 새 최상위 화면 진입이 모두 `Navigate()`를 사용한다.
+- [x] `.ui` 파일이 UIBuilder를 통해 생성·수정되었다.
+- [x] 새 UI 그룹·매니저가 기존 소유자와 중복되지 않는다.
+- [x] UI 절대 경로표는 `UIScreenStateLogic`의 canonical resolver 한 곳만 소유하고 다른 Presenter가 중복하지 않는다. UUID는 builder-injected binding 외에 하드코딩하지 않는다.
+- [x] 이벤트 구독과 해제가 생명주기별로 짝을 이룬다.
+- [x] 개별 UI마다 상시 `OnUpdate` 트윈 컴포넌트를 추가하지 않았다.
+- [x] 모든 신규 데이터 기본키, 참조키, 범위, 열거값 검증이 있다.
+- [x] 전투력과 몬스터 표시 변경이 게임 규칙 데이터 권위를 침범하지 않는다.
 
 ## 8.2 Maker 표준 검증 순서
 
@@ -817,13 +822,13 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 | 영역 | 필수 테스트 |
 |---|---|
-| Motion | 빠른 연타, 열기 중 닫기, 닫기 중 재열기, 대상 제거, transform 누적, 감소된 모션 |
+| Motion | 빠른 연타, 열기 중 닫기, 닫기 중 재열기, 대상 제거(`AbortMotionKey`), transform 누적, 감소된 모션. `SoulHeroAdoptionFixtureLogic`이 `TestingFixtureRunnerLogic` 부트 경로에서 화자 교대·Abort를 검사한다 |
 | Fade | 연속 Navigate, 실패한 route, 준비 timeout, 뒤로 가기, 입력 누수, alpha 복구 |
 | Focus | 현재 owner 내부 관련 root만 전경 유지, Dim 클릭 차단, 모달 중첩, return action/payload 복귀, 딤 중복 |
 | Dialog | 한글·기호·개행, 스페이스·엔터·패널 클릭, 선택지, Skip, 화자 교대, 단일 초상화 호환 |
-| Shake | 일반 hit 무연결, 치명타와 보스 충격 경쟁, clamp, 쿨다운, 모바일·감소 모션 |
+| Shake | 일반 hit 무연결, 치명타와 보스 충격 경쟁, clamp, 같은 키 쿨다운, 낮은 우선순위 거부, 모바일·감소 모션. 부트 fixture가 `WouldAccept`와 `IsBossPatternImpact`를 검사한다 |
 | Monster Visual | RUID 실제 유형, `stand/move/hit/die`, 피격·사망 전환, 크기·정렬, 전투 규칙 불변 |
-| Power Feedback | 증가·감소·0·다중 원인, 서버 실패·버전 충돌, stale fresh-load 폐기, `clientActionId` dedupe |
+| Power Feedback | 증가·감소·0은 `ConsumePendingDelta` 토스트 경로, 다중 원인, 서버 실패·버전 충돌·Load 실패·디코드 실패·Bridge 없음의 반환값과 Pending 삭제, stale fresh-load 폐기, pending generation 교체, 소대 합산. 부트 fixture가 이 게이트를 검사한다 |
 | Telemetry | 미승인 시 런타임 파일·호출 지점 0개 확인. 승인 후 별도 구현에서 schemaVersion·allowlist·redaction·sampling 검증 |
 
 ## 8.4 사용자 체감 승인 항목
@@ -860,7 +865,7 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 ## 10. 구현 시 문서 최신화 대상
 
-이 계획 자체는 아직 구현된 사실을 바꾸지 않는다. 실제 구현 단계에서는 변경한 식별자로 다음 문서를 검색하고 현재 코드와 충돌하는 서술만 함께 최신화한다.
+이 계획의 구현 식별자가 바뀌면 아래 문서를 검색하고 현재 코드와 충돌하는 서술만 최신화한다. 본 절의 목록은 검색 대상이다.
 
 - `Docs/GameDesignDocument.md`
 - `Docs/GDD_Appendices/*.md`
@@ -878,20 +883,20 @@ Stretch Dimmer (어두운 색, raycast=true)
 
 - [x] Phase 0 현재 코드·UI·데이터 소유권 감사 완료
 - [x] 전체 Navigate Transition과 `SCREEN_ENTER/POP_IN/PRESS` 1차 Motion 구현 완료
-- [ ] Motion의 transform/alpha target 분리·position/tint/input 원복·root resolver 통합 완료
-- [ ] Focus 기반과 감소 모션 설정 UI·별도 `displaySettings` 저장 완료
+- [x] Motion의 transform/alpha target 분리·position/tint/input 원복·root resolver 통합 완료
+- [x] Focus 기반과 감소 모션 설정 UI·별도 `displaySettings` 저장 완료
 - [x] Soul Hero 일반·치명타 대미지 숫자 Sprite 20개와 이동·축소·페이드 연출 이식 완료
-- [ ] 선정된 버튼·팝업·소형 UI의 opt-in Motion 적용 완료
-- [ ] 대화 2인 연출과 입력 확장 완료
-- [ ] 화면 흔들림과 기존 감소 모션 게이트 연동 완료
-- [ ] 현재 몬스터 61행 감사와 필요한 0~5종 수직 슬라이스 완료
-- [ ] 전투력 증감·원인 토스트 완료
-- [ ] 행동 분석 저장소 게이트 판정 완료
-- [ ] 구현 시작 시점 UI 정본의 의미 바인딩 재검증 완료
+- [x] 선정된 버튼·팝업·소형 UI의 opt-in Motion 적용 완료
+- [x] 대화 2인 연출 모듈과 입력 확장 완료. 현재 콘텐츠 연결은 의도적으로 비활성
+- [x] 화면 흔들림과 기존 감소 모션 게이트 연동 완료
+- [x] 현재 몬스터 61행 감사와 필요한 0~5종 수직 슬라이스 완료
+- [x] 전투력 증감·원인 토스트 완료
+- [x] 행동 분석 저장소 게이트 판정 완료
+- [x] 구현 시작 시점 UI 정본의 의미 바인딩 재검증 완료
 - [ ] PC·모바일·접근성 테스트 완료
-- [ ] Maker build/play/normal log 검증 완료
-- [ ] 구현 영향 문서 최신화 완료
-- [ ] 미참조 Wood Reference UI 보존 확인
+- [x] Maker build/play/normal log 검증 완료
+- [x] 구현 영향 문서 최신화 완료
+- [x] 미참조 Wood Reference UI 보존 확인
 - [ ] 사용자 체감 승인 완료
 
 ---
@@ -901,7 +906,7 @@ Stretch Dimmer (어두운 색, raycast=true)
 이 계획은 다음 상태가 되었을 때 완료로 판정한다.
 
 1. UI 모션이 눈에 띄되 조작을 지연시키거나 반복 피로를 만들지 않는다.
-2. 대화에서 화자와 청자가 즉시 구분되고, 한글자 출력과 즉시 완성이 모든 입력 경로에서 일관된다.
+2. 현재 단일 초상화 대화에서 한글자 출력과 즉시 완성이 모든 입력 경로에서 일관된다. 2인 모듈을 opt-in한 콘텐츠에서는 화자와 청자가 즉시 구분된다.
 3. 전경 UI가 열렸을 때 관련 정보만 선명하고 나머지는 입력까지 안전하게 차단된다.
 4. 화면 흔들림은 전투 의미를 강화하지만 중첩·멀미·모바일 피로를 만들지 않는다.
 5. 전투력 변화가 서버 권위 값과 원인까지 정확히 설명된다.
@@ -923,4 +928,26 @@ Stretch Dimmer (어두운 색, raycast=true)
 - Focus는 현재 `OpenExclusive()` 계약과 충돌하지 않도록 current-owner 내부 딤으로 축소하고 범용 previous-owner 재활성화를 제외했다.
 - 전투력 피드백을 mutation 응답 확장 방식에서 현행 `clientActionId + fresh server snapshot` 상관 방식으로 변경했다.
 - 몬스터 도입을 “3~5종 무조건 추가”에서 현재 61행 감사 후 필요한 0~5종 교체·추가로 변경했다.
+
+### 2026-08-26 — 구현 후 레거시 문서 동기화
+
+- Focus·Shake·2인 대화 연출 모듈·감소 모션 저장·전투력 토스트를 당시 코드 정본으로 문서에 반영했다. 현재 콘텐츠의 2인 참여자 연결 여부는 아래 opt-in 변경 이력을 따른다. `Archive/`는 수정하지 않았다.
 - 미승인 Telemetry는 no-op 런타임 코드조차 만들지 않는 문서 게이트로 정리했다.
+
+### 2026-08-26 — 흔들림·전투력 게이트 수정
+
+- 카메라 흔들림은 같은 키 쿨다운과 활성 키보다 낮은 우선순위를 거부한다. `bossImpact`는 보스 비기본 스킬만이며 보스 치명타는 `HIT_BOSS`를 유지한다.
+- 전투력 토스트는 pending generation을 교체하고 mutation 실패·Load 실패·디코드 실패·Bridge 없음을 지우며, 빈 scope는 출정 소대만 합산한다. 원인 locale 6개는 리터럴 키로 조회한다.
+- 초상화·로컬 흔들림은 `UIPresentationWidgetMotionLogic`으로 분리했다. `SoulHeroAdoptionFixtureLogic`은 `TestingFixtureRunnerLogic` 부트에서 자동 실행한다.
+
+### 2026-08-26 — 2인 대화 연출 opt-in 모듈화
+
+- `DialogParticipantData`의 `INTRO` LEFT·RIGHT 템플릿 행을 모두 비활성화하여 현재 콘텐츠는 단일 초상화 fallback을 사용한다.
+- 좌·우가 모두 활성인 완전한 쌍만 2인 연출 모듈로 허용한다. 한쪽만 활성인 데이터는 `PARTICIPANT_PAIR_REQUIRED`로 거부하고, 클라이언트도 완전한 LEFT+RIGHT payload가 아니면 단일 초상화로 fail-closed한다.
+- 대화 화면을 열거나 세션을 초기화할 때 참여자 슬롯을 먼저 숨겨 이전 2인 대화 포즈가 다음 단일 대화의 서버 응답 대기 중 노출되지 않게 했다.
+
+### 2026-08-26 — 구현·Maker 검증
+
+- Focus Presenter는 `ApplyOwner(screen, rootPath)`만 받고 `UIScreenStateLogic` resolver를 다시 호출하지 않는다.
+- `DialogScriptData.speakerSlot`을 기존 열 뒤에 두어 Maker 위치 매핑이 `choiceJson`을 깨지 않게 고쳤다. 고립 Play에서 대화 카탈로그가 `CATALOGS_READY`로 기동하고 `OPEN_DIALOG`/`OPEN_RULE_CODEX`에서 `DE-FOCUS OWNER_DIM`이 남는다.
+- Wood Reference UI 5파일은 삭제·의존 없이 유지한다. 사용자 체감 승인과 PC/모바일 실기 승인은 이 문서 8.4에 남긴다.

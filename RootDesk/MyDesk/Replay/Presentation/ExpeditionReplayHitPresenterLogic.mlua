@@ -112,6 +112,11 @@ script ExpeditionReplayHitPresenterLogic extends Logic
 		local replayGeneration = context.replayGeneration or 0
 		local playDamageSfx = (cue.suppressAudio ~= true) and ((cue.remainingHp or 0) > 0)
 		self:ApplyHitReaction(context, cue.targetId or "", cue.sourceId or "", playDamageSfx)
+		local shakeKey = _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true,
+			cue.bossImpact == true)
+		if shakeKey ~= "" then
+			_ScreenShakePresenterLogic:Play(shakeKey)
+		end
 		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION HIT_PRESENTED source=" .. tostring(cue.sourceId)
 				.. " target=" .. tostring(cue.targetId)

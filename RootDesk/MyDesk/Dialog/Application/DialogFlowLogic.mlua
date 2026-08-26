@@ -4,6 +4,21 @@ script DialogFlowLogic extends Logic
 	property table SessionsByUserId = {}
 
 	@ExecSpace("ServerOnly")
+	method string EncodeParticipants(string dialogId)
+		-- Encodes a copied left/right participant snapshot so RPC JSON never nests catalog tables.
+		local participants = _Priority2DialogCatalogLogic:GetParticipants(dialogId)
+		if participants == nil then return "" end
+		local payload = {}
+		if participants.LEFT ~= nil then
+			payload.LEFT = _Priority2DialogCatalogLogic:CopyParticipant(participants.LEFT)
+		end
+		if participants.RIGHT ~= nil then
+			payload.RIGHT = _Priority2DialogCatalogLogic:CopyParticipant(participants.RIGHT)
+		end
+		return _HttpService:JSONEncode(payload)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildClientNode(table node)
 		-- Never expose catalog-owned tables through an RPC payload. JSONDecode-backed
 		-- nested values use an engine table type that JSONEncode cannot nest safely.
@@ -17,6 +32,10 @@ script DialogFlowLogic extends Logic
 			text = node.text or "",
 			textKey = node.textKey or "",
 			portraitRuid = node.portraitRuid or "",
+			portraitType = node.portraitType or "SPRITE",
+			avatarAppearanceJson = node.avatarAppearanceJson or "",
+			speakerSlot = node.speakerSlot or "LEFT",
+			participantsJson = self:EncodeParticipants(node.dialogId or ""),
 			nextScriptId = node.nextScriptId or "",
 			choiceJson = node.choiceJson or ""
 		}

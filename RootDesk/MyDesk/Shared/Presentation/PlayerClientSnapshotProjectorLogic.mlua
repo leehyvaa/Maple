@@ -91,6 +91,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			energy = resourceData.energy,
 			audioSettings = self:CopyValue(resourceData.audioSettings or {
 				schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }),
+			displaySettings = self:CopyValue(resourceData.displaySettings or {
+				schemaVersion = 1, reducedMotion = false }),
 			tutorialState = self:CopyValue(resourceData.tutorialState or {
 				schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "OPEN_SCOUT",
 				completed = false, skipped = false, grantGeneration = 1, rewardGranted = false }),
@@ -137,6 +139,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			table.insert(projectedCharacters, projected)
 			local snapshot = characterComponent:BuildCombatantSnapshot(character.characterId, inventoryComponent)
 			if snapshot ~= nil then
+				projected.power = snapshot.power or 0
+				if snapshot.matchingPowerBreakdown ~= nil then
+					projected.matchingPowerBreakdown = snapshot.matchingPowerBreakdown
+				end
 				local equipment = snapshot.equipmentBonuses or {}
 				local equipmentPhysical = equipment.physicalReductionBp or 0
 				local equipmentMagic = equipment.magicReductionBp or 0

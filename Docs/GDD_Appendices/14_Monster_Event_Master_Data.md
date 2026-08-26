@@ -25,7 +25,7 @@
 
 아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터를 포함한 전체 56종의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스 후보 및 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`에서 독립적으로 편집합니다.
 
-각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 리소스 팩에서 stand/move/hit/die 애니메이션과 attack/damage/die 사운드 RUID를 추출해 해당 행에 기록합니다.
+각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 전투 리플레이 모션은 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않습니다. attack/damage/die는 SFX 열(`attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`)입니다.
 
 | ID | 이름 | 던전 | 테마 | 등급 | HP | 공격 | 타입/간격 | 물감 | 마감 | 회피 | 속성 방어 | 패턴 | 드롭 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -16,7 +16,7 @@
 | Soul Hero 원본 일반·치명타 숫자 이미지 교체 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9`; 공통 교체 시 `PresentationAssetData.csv` fallback도 동기화 |
 | 원본 월드 대미지 스킨 부모 RUID 확인 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DEFAULT_DAMAGE_SKIN`; `PresentationAssetData.csv`는 fallback (`WORLD_COMBAT_REFERENCE`; Screen UI는 위 숫자 Sprite를 직접 조립) |
 | 성장·탐험 스킬 외형 계약 | `SkillVisualData.csv` |
-| 몬스터 외형 | `MonsterVisualData.csv` |
+| 몬스터 외형 | `MonsterVisualData.csv`. replay는 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않는다 |
 | 캐릭터 본체·헤어·얼굴·옷 | `AvatarVisualData.csv` |
 | 랜덤 생성 아바타 후보 | `AvatarPartPoolData.csv` |
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |

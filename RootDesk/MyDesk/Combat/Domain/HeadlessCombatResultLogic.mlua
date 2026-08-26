@@ -31,6 +31,21 @@ script HeadlessCombatResultLogic extends Logic
 		return self.DegradedCueCount
 	end
 
+	method boolean IsBossPatternImpact(table source)
+		-- Marks only a boss unit's non-basic skill. Party hits and boss basics are not bossImpact.
+		if source == nil or source.boss ~= true then
+			return false
+		end
+		local resolving = source.resolvingSkill
+		local basic = source.basicSkill
+		local resolvingId = resolving ~= nil and tostring(resolving.id or "") or ""
+		if resolvingId == "" then
+			return false
+		end
+		local basicId = basic ~= nil and tostring(basic.id or "") or ""
+		return resolvingId ~= basicId
+	end
+
 	@ExecSpace("ServerOnly")
 	method boolean IsEvidenceOnlyCue(string cueType)
 		-- No replay presenter branch consumes these; they exist purely as desync-debug evidence.

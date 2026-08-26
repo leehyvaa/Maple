@@ -252,6 +252,10 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				end)
 			end
 		end
+		if isvalid(view.ReducedMotionButton) then
+			view.Handlers.reducedMotion = view.ReducedMotionButton.Entity:ConnectEvent(
+				ButtonClickEvent, view.ToggleReducedMotion)
+		end
 		if isvalid(view.SettingsBackButton) then
 			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
 				view:Back()
@@ -387,6 +391,9 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			if isvalid(sliderEntity) then
 				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.sfxVolumeSlider)
 			end
+		end
+		if view.Handlers.reducedMotion ~= nil and isvalid(view.ReducedMotionButton) then
+			view.ReducedMotionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.reducedMotion)
 		end
 		if view.Handlers.settingsBack ~= nil and isvalid(view.SettingsBackButton) then
 			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)

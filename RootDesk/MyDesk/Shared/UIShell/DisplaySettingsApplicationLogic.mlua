@@ -1,0 +1,37 @@
+@Logic
+script DisplaySettingsApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table SetDisplaySettings(Entity owner, boolean reducedMotion)
+		-- Persists one versioned account display snapshot through the shared unit-of-work boundary.
+		if not isvalid(owner) then
+			return { ok = false, code = "OWNER_NOT_FOUND", payloadJson = "", version = 0 }
+		end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if manager == nil or resources == nil or manager.LoadComplete ~= true then
+			return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
+		end
+		local result = resources:SetDisplaySettings(reducedMotion)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "DISPLAY_SETTINGS", saveAll = false, forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = committed.code or "SAVE_FAILED"
+			end
+		end
+		result.payloadJson = result.ok and _HttpService:JSONEncode({ displaySettings = result.displaySettings }) or ""
+		result.version = 1
+		log("DE-DISPLAY SETTINGS_SAVE code=" .. tostring(result.code)
+			.. " mutated=" .. tostring(result.mutated == true))
+		return result
+	end
+
+end

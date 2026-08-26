@@ -180,6 +180,16 @@ script PlayerResourceSupportLogic extends Logic
 				end
 			end
 		end
+		if data.displaySettings == nil then
+			data.displaySettings = { schemaVersion = 1, reducedMotion = false }
+			changed = true
+		else
+			local display = data.displaySettings
+			if display.schemaVersion ~= 1 or type(display.reducedMotion) ~= "boolean" then
+				data.displaySettings = { schemaVersion = 1, reducedMotion = false }
+				changed = true
+			end
+		end
 		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
 		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
 		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
@@ -523,7 +533,8 @@ script PlayerResourceSupportLogic extends Logic
 			or not self:SupportValidateVersionedTable(data.pendingRewards)
 			or not self:SupportValidateVersionedTable(data.progressionPity)
 			or not self:SupportValidateVersionedTable(data.tutorialState)
-			or not self:SupportValidateVersionedTable(data.audioSettings) then
+			or not self:SupportValidateVersionedTable(data.audioSettings)
+			or not self:SupportValidateVersionedTable(data.displaySettings) then
 			return false
 		end
 		if type(data.tutorialState.flowId) ~= "string" or data.tutorialState.flowId == ""
@@ -539,6 +550,10 @@ script PlayerResourceSupportLogic extends Logic
 		if type(audio.masterVolume) ~= "number" or audio.masterVolume < 0 or audio.masterVolume > 1
 			or type(audio.bgmVolume) ~= "number" or audio.bgmVolume < 0 or audio.bgmVolume > 1
 			or type(audio.sfxVolume) ~= "number" or audio.sfxVolume < 0 or audio.sfxVolume > 1 then
+			return false
+		end
+		local display = data.displaySettings
+		if type(display.reducedMotion) ~= "boolean" then
 			return false
 		end
 
@@ -588,6 +603,21 @@ script PlayerResourceSupportLogic extends Logic
 		data.audioSettings = { schemaVersion = 1, masterVolume = master, bgmVolume = bgm, sfxVolume = sfx }
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, audioSettings = data.audioSettings,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSetDisplaySettings(table data, boolean reducedMotion)
+		if data == nil or data.displaySettings == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local current = data.displaySettings
+		if current.reducedMotion == reducedMotion then
+			return { ok = true, code = "OK", mutated = false, displaySettings = current }
+		end
+		data.displaySettings = { schemaVersion = 1, reducedMotion = reducedMotion == true }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, displaySettings = data.displaySettings,
 			payloadJson = self:SupportEncodePayload(data) }
 	end
 

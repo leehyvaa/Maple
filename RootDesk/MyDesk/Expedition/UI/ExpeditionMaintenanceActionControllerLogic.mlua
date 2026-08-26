@@ -19,8 +19,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local selected = plan.memberIds
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.017")
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.018")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "FORMATION_CHANGED", plan.squadId, "ui-formation-preset-")
 		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge, plan.squadId, selected[1], selected[2], selected[3],
-			plan.version, "ui-formation-preset-" .. _UtilLogic:NewGuid())
+			plan.version, actionId)
 		return { handled = true }
 	end
 
@@ -33,9 +34,10 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.065")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-skill-stone-")
 		_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, character.characterId, skillId,
 			_ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
-			snapshot.inventory.dataVersion, "ui-skill-stone-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -49,8 +51,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-fragment-")
 		_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, exchange.grade, exchange.skillId,
-			snapshot.inventory.dataVersion, "ui-fragment-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -64,8 +67,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-engraving-")
 		_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, engraving.itemId, engraving.tier, engraving.stat,
-			snapshot.inventory.dataVersion, "ui-engraving-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -79,8 +83,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.068")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "CHARACTER_GROWTH", character.characterId, "ui-awakening-")
 		_GameRequestBridgeCharacterLogic:RequestUseAwakeningStone(bridge, character.characterId, tier,
-			snapshot.inventory.dataVersion, "ui-awakening-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -119,9 +124,10 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.065")
+			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-skill-stone-")
 			_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, character.characterId, skillId,
 				payload.replaceSlot or _ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
-				snapshot.inventory.dataVersion, "ui-skill-stone-" .. _UtilLogic:NewGuid())
+				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "FRAGMENT" then
 			local payload = slot.actionPayload or {}
@@ -129,8 +135,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
+			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "SKILL_UPGRADED", character.characterId, "ui-fragment-")
 			_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, payload.grade, payload.skillId,
-				snapshot.inventory.dataVersion, "ui-fragment-" .. _UtilLogic:NewGuid())
+				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "ENGRAVING" then
 			local payload = slot.actionPayload or {}
@@ -144,8 +151,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
+			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-engraving-")
 			_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, targetItemId, payload.tier, payload.stat,
-				snapshot.inventory.dataVersion, "ui-engraving-" .. _UtilLogic:NewGuid())
+				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "AWAKENING" then
 			local payload = slot.actionPayload or {}
@@ -153,8 +161,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.068")
+			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "CHARACTER_GROWTH", character.characterId, "ui-awakening-")
 			_GameRequestBridgeCharacterLogic:RequestUseAwakeningStone(bridge, character.characterId, payload.grade,
-				snapshot.inventory.dataVersion, "ui-awakening-" .. _UtilLogic:NewGuid())
+				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "REMEDY" then
 			return self:UseInjuryRemedyExplicit(bridge, character, slot.itemId or "", statusText)
@@ -202,8 +211,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.126")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-equip-")
 		_GameRequestBridgeCharacterLogic:RequestEquipItem(bridge, selectedCharacterId, selectedItemId,
-			snapshot.inventory.dataVersion, "ui-equip-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -215,8 +225,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.143")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-swap-")
 		_GameRequestBridgeCharacterLogic:RequestSwapEquipment(bridge, selectedCharacterId, selectedItemId,
-			snapshot.inventory.dataVersion, "ui-swap-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -228,8 +239,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.127")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-unequip-")
 		_GameRequestBridgeCharacterLogic:RequestUnequipItem(bridge, selectedCharacterId, selectedSlot,
-			snapshot.inventory.dataVersion, "ui-unequip-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -241,8 +253,9 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.144")
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", "", "ui-dismantle-")
 		_GameRequestBridgeCharacterLogic:RequestDismantleEquipment(bridge, selectedItemId,
-			snapshot.inventory.dataVersion, "ui-dismantle-" .. _UtilLogic:NewGuid())
+			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
@@ -257,7 +270,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			snapshot, character, selectedCharacterId, useInheritanceBooster)
 		if plan.kind == "RESOLVE_LEVELUP" then
 			statusText.Text = plan.status
-			local actionId = "ui-levelup-" .. _UtilLogic:NewGuid()
+			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "CHARACTER_GROWTH", selectedCharacterId, "ui-levelup-")
 			if plan.useBooster then
 				_GameRequestBridgeCharacterLogic:RequestResolveLevelUpWithBooster(bridge,
 					selectedCharacterId, plan.offerId, plan.policyKind, actionId)

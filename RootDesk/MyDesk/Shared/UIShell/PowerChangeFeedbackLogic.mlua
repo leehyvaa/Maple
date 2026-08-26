@@ -1,0 +1,214 @@
+@Logic
+script PowerChangeFeedbackLogic extends Logic
+
+	property table Pending = nil
+	property integer CaptureGeneration = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms combat-power toast feedback is ready for maintenance mutations.
+		self:ResetPending()
+		log("DE-POWER FEEDBACK_READY")
+	end
+
+	method void ResetPending()
+		-- Drops unmatched captures so a later session cannot toast a stale delta.
+		self.Pending = nil
+		self.CaptureGeneration = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ReplaceToken(string source, string token, string replacement)
+		-- Replaces one numbered toast token without relying on native format interpolation.
+		local prefix, suffix = string.find(source, token, 1, true)
+		if prefix == nil then
+			return source
+		end
+		return string.sub(source, 1, prefix - 1) .. replacement .. string.sub(source, suffix + 1)
+	end
+
+	method integer ResolvePower(table snapshot, string characterId)
+		-- Reads matching combat power from the projected roster. Clients never recompute it.
+		return _PowerChangeFeedbackSupportLogic:ResolveScope(snapshot, characterId).power
+	end
+
+	method string CaptureMutation(table snapshot, string reason, string characterId, string prefix)
+		-- Replaces the single pending generation so only the latest successful mutation can toast.
+		local actionId = (prefix or "ui-power-") .. _UtilLogic:NewGuid()
+		local scope = _PowerChangeFeedbackSupportLogic:ResolveScope(snapshot, characterId or "")
+		self.CaptureGeneration = (self.CaptureGeneration or 0) + 1
+		self.Pending = {
+			generation = self.CaptureGeneration,
+			actionId = actionId,
+			reason = reason or "MULTIPLE_CHANGES",
+			characterId = characterId or "",
+			before = scope.power,
+			breakdown = scope.breakdown
+		}
+		log("DE-POWER CAPTURE generation=" .. tostring(self.CaptureGeneration) .. " action=" .. actionId)
+		return actionId
+	end
+
+	method boolean ClearCurrentPending(string actionId, string reason)
+		-- Drops the current generation on any failed load path so a later success cannot toast it.
+		if self.Pending == nil or self.Pending.actionId ~= actionId then
+			log("DE-POWER STALE_RESULT ignored=" .. actionId)
+			return false
+		end
+		self.Pending = nil
+		log("DE-POWER PENDING_CLEARED reason=" .. reason .. " action=" .. actionId)
+		return true
+	end
+
+	method boolean HandleMutationOutcome(string actionId, boolean ok)
+		-- Keeps only the current generation. Failed or stale results never request a fresh snapshot.
+		if self.Pending == nil or self.Pending.actionId ~= actionId then
+			log("DE-POWER STALE_RESULT ignored=" .. actionId)
+			return false
+		end
+		if ok ~= true then
+			self:ClearCurrentPending(actionId, "FAILED")
+			return false
+		end
+		return true
+	end
+
+	method boolean BeginFreshSnapshot(string actionId, boolean hasBridge)
+		-- Abandons the current pending when a fresh snapshot cannot even be requested.
+		if hasBridge ~= true then
+			self:ClearCurrentPending(actionId, "NO_BRIDGE")
+			return false
+		end
+		return self.Pending ~= nil and self.Pending.actionId == actionId
+	end
+
+	method boolean HandleFreshLoad(string originId, boolean ok, table snapshot)
+		-- Failed or undecodable fresh loads never leave a pending toast generation behind.
+		if originId == "" then
+			return false
+		end
+		if ok ~= true then
+			self:ClearCurrentPending(originId, "LOAD_FAILED")
+			return false
+		end
+		if snapshot == nil then
+			self:ClearCurrentPending(originId, "DECODE_FAILED")
+			return false
+		end
+		return self.Pending ~= nil and self.Pending.actionId == originId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestFreshSnapshot(string actionId)
+		-- Loads a fresh client snapshot after the mutation succeeds so the toast never uses stale cache.
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if not self:BeginFreshSnapshot(actionId, bridge ~= nil) then
+			return
+		end
+		bridge:RequestLoadCached("power-feedback:" .. actionId, true)
+	end
+
+	method table ConsumePendingDelta(string actionId, table snapshot)
+		-- Shared toast-path: clears pending and returns delta fields without touching UI.
+		local pending = self.Pending
+		if pending == nil or pending.actionId ~= actionId then
+			log("DE-POWER STALE_LOAD ignored=" .. actionId)
+			return nil
+		end
+		self.Pending = nil
+		local support = _PowerChangeFeedbackSupportLogic
+		local afterScope = support:ResolveScope(snapshot, pending.characterId)
+		local after = afterScope.power
+		local delta = after - pending.before
+		local kind = "UNCHANGED"
+		if delta > 0 then
+			kind = "UP"
+		elseif delta < 0 then
+			kind = "DOWN"
+		end
+		local reasonKeys = support:CollectReasonKeys(pending.reason, pending.breakdown, afterScope.breakdown)
+		local sign = delta > 0 and ("+" .. tostring(delta)) or tostring(delta)
+		log("DE-POWER DELTA action=" .. actionId .. " delta=" .. sign .. " after=" .. tostring(after)
+			.. " reason=" .. pending.reason)
+		return {
+			actionId = actionId,
+			before = pending.before,
+			after = after,
+			delta = delta,
+			kind = kind,
+			reason = pending.reason,
+			reasonKeys = reasonKeys
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentDelta(string actionId, table snapshot)
+		-- Shows one localized delta toast keyed by the originating client action id.
+		local presentation = self:ConsumePendingDelta(actionId, snapshot)
+		if presentation == nil then
+			return
+		end
+		if presentation.delta == 0 then
+			_ToastPresenterLogic:ShowLocalized("ui.combat.power.unchanged", {}, "INFO",
+				"POWER_DELTA:" .. actionId)
+			return
+		end
+		local support = _PowerChangeFeedbackSupportLogic
+		local reasonText = _PresentationCopyCatalogLogic:Text(support:ReasonLocaleKey(presentation.reasonKeys[1]))
+		if #presentation.reasonKeys > 1 then
+			reasonText = reasonText .. " · "
+				.. _PresentationCopyCatalogLogic:Text(support:ReasonLocaleKey(presentation.reasonKeys[2]))
+		end
+		local template = _PresentationCopyCatalogLogic:Text("ui.combat.power.feedback")
+		local sign = presentation.delta > 0 and ("+" .. tostring(presentation.delta))
+			or tostring(presentation.delta)
+		local message = self:ReplaceToken(self:ReplaceToken(self:ReplaceToken(template, "{0}",
+			tostring(presentation.after)), "{1}", sign), "{2}", reasonText)
+		local severity = presentation.delta > 0 and "SUCCESS" or "WARNING"
+		_ToastPresenterLogic:ShowText(message, {}, severity, "POWER_DELTA:" .. actionId, 2.4)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRequestResult(UIPresentationEvent event)
+		-- Correlates mutation success to a fresh snapshot load, then emits the power toast.
+		if event.Topic ~= "REQUEST_RESULT" then
+			return
+		end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then
+			return
+		end
+		local actionId = tostring(envelope.clientActionId or "")
+		if event.Action == "Load" then
+			if string.sub(actionId, 1, 16) ~= "power-feedback:" then
+				return
+			end
+			local originId = string.sub(actionId, 17)
+			local snapshot = nil
+			if envelope.ok == true then
+				snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			end
+			if not self:HandleFreshLoad(originId, envelope.ok == true, snapshot) then
+				return
+			end
+			self:PresentDelta(originId, snapshot)
+			return
+		end
+		if self.Pending == nil or actionId == "" then
+			return
+		end
+		if self:HandleMutationOutcome(actionId, envelope.ok == true) then
+			self:RequestFreshSnapshot(actionId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Drops unmatched captures so a later session cannot toast a stale delta.
+		self:ResetPending()
+	end
+
+end

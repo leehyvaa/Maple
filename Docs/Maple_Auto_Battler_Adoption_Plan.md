@@ -52,7 +52,7 @@ Maple Auto Battler에서 확인한 장점을 DungeonExplorers의 현재 아키�
 
 - 현재 전투 결과 DTO와 결정론적 전투가 정답이다. Maple Auto Battler의 SyncTable 전투 통계를 이식하지 않는다.
 - 현재 `ContentValidatorLogic`, `DataSetManifestData`, 프레젠테이션 카탈로그 검증 규칙을 확장한다.
-- 후속 오디오 확장 승인에 따라 `ClientDisplaySettingsLogic`은 `MasterVolume`, `BGMVolume`, `SFXVolume` 세 사용자 음량을 소유하고 `Resources.audioSettings`에서 복원한다.
+- 후속 오디오 확장 승인에 따라 `ClientDisplaySettingsLogic`은 런타임 음량(`MasterVolume`/`BGMVolume`/`SFXVolume`)과 `ReducedMotion`을 함께 든다. 저장은 `Resources.audioSettings`와 별도 `Resources.displaySettings`로 분리하며 접근성 값을 음량 객체에 섞지 않는다.
 - 이미 구축된 `UIScreenStateLogic`, `UIScreenCoordinatorLogic`, 바인딩 로직을 우회하지 않는다.
 - 미참조 Wood Reference UI는 삭제하거나 이 계획의 구현 대상으로 편입하지 않는다.
 
@@ -429,7 +429,7 @@ Navigate handler와 화면 노출만 끄면 전투·정산·RunHistory 데이터
 - `AudioCueCatalogLogic`: schema, key, fallback, concurrency 검증.
 - `AudioCueLogic`: cue 요청, dedupe, 우선순위, volume 계산.
 - `BGMStateLogic`: 의미 상태와 BGM track만 소유.
-- `ClientDisplaySettingsLogic`: `MasterVolume`, `BGMVolume`, `SFXVolume` 정본. `ClientAudioSettingsPersistenceLogic`이 로드와 debounce 저장을 담당한다.
+- `ClientDisplaySettingsLogic`: 런타임 음량과 `ReducedMotion` 정본. 음량 persist는 `ClientAudioSettingsPersistenceLogic`, 감소 모션 persist는 `ClientDisplaySettingsPersistenceLogic`이 담당하며 저장 객체는 `audioSettings`/`displaySettings`로 분리한다.
 - 호출자는 `_AudioCueLogic:Play("UI_CLICK_PRIMARY")` 같은 의미 키를 전달한다. 몬스터처럼 RUID가 콘텐츠 행에 있는 경우 `_AudioCueLogic:PlayDynamic("COMBAT_MONSTER_HIT", ruid)`를 사용한다.
 - 반복음은 owner key를 동반한 `StartLoop`/`StopLoop`만 사용해 화면 종료 시 누수를 막는다.
 
