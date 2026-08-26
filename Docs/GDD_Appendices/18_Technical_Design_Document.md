@@ -1828,6 +1828,7 @@ SpawnByModelId parent는 nil이 아니다.
 - 런타임 교체 자산은 `PresentationAssetData`의 안정 `assetKey`로 논리/default 계약을 조회하고, `PresentationAssetVariantData`가 같은 logical key의 `pcRuid`/`mobileRuid`를 최종 해석한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 키는 바꾸지 않는다.
 - 캐릭터 조립 파츠, 장비 착용 RUID/아이콘, 몬스터 동작 세트는 각각 전용 시각 데이터셋에서 관리한다.
 - UI 아이콘의 `avataritem`·`skeleton`·`animationclip`은 `thumbnail://<RUID>`, Costume 장착과 월드 렌더러는 plain RUID를 사용한다.
+- `background` 타입은 `SpriteGUIRendererComponent.ImageRUID`가 아니라 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달하며, 던전 선택 배경은 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` asset key로 조회한다. 현재 배경 타입은 적용 게이트가 아니며, 적용 전 타입별 원본 값을 캡처해 화면 이탈 시 대응 API로 복구한다.
 - 같은 몬스터의 stand/move/hit/die는 가능하면 같은 resource pack에서 선택하고, 스킬 효과와 projectile은 `skillId`·`projectileKind`로 연결한다.
 
 ### 37.2 교체 절차

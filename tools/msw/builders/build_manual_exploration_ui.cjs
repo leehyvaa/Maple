@@ -75,7 +75,7 @@ b.sprite("ScreenRoot/Window/HeaderStatus/PortStatusBadge",{anchor:"middle-center
 text("ScreenRoot/Window/HeaderStatus/PortStatusBadge","탈출포트 개방까지 45틱",{anchor:"middle-center",pos:[0,-58],pivot:[0.5,0.5],rect_size:[416,34],size:18,bold:true,color:"#57D96B",outline:true,outline_color:"#170F0D",outline_width:2,alignment:4,bestfit:true,min_font_size:15,overflow:1,display_order:952});
 
 b.panel("ScreenRoot/Window/MapPanel",{pos:[-245,-45],rect_size:[1320,790],color:"#F5E7C0",alpha:1,raycast:true,display_order:10});
-b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",color:"#DDEFC9",alpha:1,raycast:false,display_order:0});
+b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",image_ruid:"d025b2a8ae064e9a83f73164028782fa",color:"#FFFFFF",alpha:1,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/MapPanel/ThemeWash",{anchor:"stretch",color:"#FFFFFF",alpha:0.12,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/CommandPanel",{pos:[650,-45],rect_size:[430,790],color:"#FFF3D6",alpha:1,raycast:true,display_order:20});
 ["ScreenRoot/Window/MapPanel/RuleCodexButton","ScreenRoot/Window/MapPanel/EdgeLayer","ScreenRoot/Window/MapPanel/NodeLayer","ScreenRoot/Window/MapPanel/RivalLayer","ScreenRoot/Window/MapPanel/PartyMarker"].forEach((p)=>{ if (b.find(p)) b.remove(p); });

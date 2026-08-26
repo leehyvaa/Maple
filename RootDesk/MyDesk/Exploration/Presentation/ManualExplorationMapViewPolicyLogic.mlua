@@ -52,10 +52,23 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if theme == nil then
 			return nil
 		end
+		local backdropRuid = ""
+		local assetRuid = _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId or "", "MAP_BACKDROP")
+		if assetRuid ~= "" then
+			backdropRuid = assetRuid
+		else
+			local fallbacks = {
+				DUN_LOW_FOREST = "d025b2a8ae064e9a83f73164028782fa",
+				DUN_LOW_LAVA = "cb353b44520f4d10ad45062c3e7adfe5",
+				DUN_LOW_RUINS = "e0420936cb154b19a683c6092b063e93"
+			}
+			backdropRuid = fallbacks[dungeonId or ""] or ""
+		end
 		return { mapColor = Color(theme.map.r, theme.map.g, theme.map.b, theme.map.a),
 			badgeColor = Color(theme.badge.r, theme.badge.g, theme.badge.b, theme.badge.a),
 			sceneColor = Color(theme.scene.r, theme.scene.g, theme.scene.b, theme.scene.a),
-			label = _PresentationCopyCatalogLogic:Text(theme.labelKey) }
+			label = _PresentationCopyCatalogLogic:Text(theme.labelKey),
+			backdropRuid = backdropRuid }
 	end
 
 	@ExecSpace("ClientOnly")

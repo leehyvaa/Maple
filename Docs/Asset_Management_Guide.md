@@ -50,6 +50,7 @@
 | `effect` | `SOUND_SERVICE` | 클릭음 등 사운드 효과 |
 | `sprite` | `IMAGE_RUID` | 정적 UI 이미지 |
 | `animationclip` | `IMAGE_RUID` | UI에서 재생하는 애니메이션 |
+| `background` | `BACKGROUND_TEMPLATE` | 현재 맵 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 적용하는 배경 template |
 | `damage_skin` | `DATA_REF` | 데미지 스킨 데이터 참조 |
 | `avataritem` | `AVATAR_CAPE` | 캐시 날개·등 장식 |
 
@@ -299,6 +300,7 @@ node tools/msw/audit_release.cjs
 |---|---|
 | 버튼 클릭음·공통 선택 이미지 | 논리/default는 `PresentationAssetData.csv`, 실제 PC/mobile RUID는 `PresentationAssetVariantData.csv` |
 | 화면 상태별 BGM 후보·가중치·볼륨 | `BGMTrackData.csv` |
+| 던전 선택 화면의 던전별 배경 template | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` |
 | 성장 스킬 수치·조건·효과 | `SkillCatalogData.csv` |
 | 이전 저장용 스킬 ID 별칭 | `SkillAliasData.csv` |
 | 성장 스킬 이름 | `SkillCatalogData.csv` + `SkillPresentationData.csv` 동일하게 |
