@@ -60,8 +60,8 @@ script ChampionsMatchDomainLogic extends Logic
 				if currentPhase ~= "" and currentPhase ~= match.phase then
 					match.status = "EXPIRED"
 					changed = true
-					log("DE-CHAMPIONS MATCH_EXPIRED_ON_PHASE_ADVANCE id=" .. tostring(id)
-						.. " matchPhase=" .. tostring(match.phase) .. " currentPhase=" .. tostring(currentPhase))
+					if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS MATCH_EXPIRED_ON_PHASE_ADVANCE id=" .. tostring(id)
+						.. " matchPhase=" .. tostring(match.phase) .. " currentPhase=" .. tostring(currentPhase)) end
 				end
 			end
 		end
@@ -1060,16 +1060,16 @@ script ChampionsMatchDomainLogic extends Logic
 		for _, player in ipairs(match.players) do
 			local scored = shared.results ~= nil and shared.results[player.ownerToken] or nil
 			if scored == nil then
-				log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
-					.. " code=CHAMPIONS_OWNER_RESULT_MISSING owner=" .. tostring(player.ownerToken))
+				if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
+					.. " code=CHAMPIONS_OWNER_RESULT_MISSING owner=" .. tostring(player.ownerToken)) end
 				return { ok = false, code = "CHAMPIONS_OWNER_RESULT_MISSING" }
 			end
 			if player.isFill ~= true and player.isAi ~= true then
 				humanCount += 1
 				local job = shared.jobs ~= nil and shared.jobs[player.ownerToken] or nil
 				if job == nil then
-					log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
-						.. " code=CHAMPIONS_HUMAN_JOB_MISSING owner=" .. tostring(player.ownerToken))
+					if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
+						.. " code=CHAMPIONS_HUMAN_JOB_MISSING owner=" .. tostring(player.ownerToken)) end
 					return { ok = false, code = "CHAMPIONS_HUMAN_JOB_MISSING" }
 				end
 			end

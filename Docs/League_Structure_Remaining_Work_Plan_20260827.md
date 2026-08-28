@@ -865,6 +865,157 @@ git fetch --all --prune → [deleted] origin/feature/UI&UX   (원격에서 이�
 > `.ui` 작업이나 폴더 정리를 먼저 하고 싶으면 앞당겨도 된다. 단 **28의 `Priority2` 개명은
 > Priority3 기능 착수 전에** 끝내야 한다 — 그때는 대상이 10건에서 20건이 된다.
 
+#### 2026-08-27 순서 확정 (단계 25 절반 시점)
+
+**25 → 27을 붙이자는 제안은 기각한다. 전제가 실측과 다르다.**
+
+| 검증 | 결과 |
+|---|---|
+| 단계 25 잔여 | `CharacterDetailUILogic` · `ExpeditionDispatchUILogic` |
+| 단계 27 대상 | `ExpeditionPresentationUI.ui`(200) · `HeadquartersUI.ui`(180) · `ManualExplorationUI.ui`(160) |
+| `ExpeditionDispatchUI.ui` 엔티티 | **125 — 예산 173 이하. 단계 27 대상이 아니다** |
+| 두 클래스가 대상 3개 `.ui`를 참조하는가 | **0건** (grep 확인) |
+
+`ExpeditionDispatch`(파병 지시)와 `ExpeditionPresentation`(전투 연출)은 다른 화면이다.
+이름이 비슷한 것을 같은 화면으로 읽은 것이다. Play 검증 횟수는 줄지 않는다.
+
+**단, 실제 인접성은 다른 곳에 있다.** 단계 27의 `HeadquartersUI.ui` 감축은 `HeadquartersUILogic`(816줄),
+`ManualExplorationUI.ui` 감축은 `ManualExplorationUILogic`(1,033줄 · `CLASS_METHOD_BUDGET` 81/80)을
+건드린다. 둘 다 남은 `CLASS_LINE_BUDGET` 36건에 포함된다. **묶을 것은 27 ↔ 이 두 클래스**이고
+단계 25의 두 클래스가 아니다. 단계 27 착수 시 이 둘의 분해를 같은 Play 검증에 합치면 실제로 이득이 있다.
+
+#### 삽입: 단계 25 잔여 직후 `UNGUARDED_HOT_PATH_LOG` 45건
+
+단계 18이 만든 신설 게이트가 45건을 경고로 보고하고 있는데 **아직 처리되지 않았다**(warnings 33 → 67의
+주 원인). 이 중 4건이 `OnUpdate` 안에 있다 — `LiveOpsEventLogic:OnUpdate` ·
+`GMMessageScheduleLogic:OnUpdate` · `Priority2LiveOpsCatalogLogic:OnUpdate`. **프레임당 문자열 결합이고,
+P3-1 항목의 원래 목적이 정확히 이것이다.**
+
+우선순위 4묶음으로 처리한다.
+
+1. **`OnUpdate` 4건** — 프레임당. 최우선.
+2. **리플레이 HP 경로 4건** — `PartyStatusHudPresenterLogic:ApplyStatuses` ×2 ·
+   `PartyStatusHudUILogic:PresentManual` ×2. cue당 반복.
+3. **틱 시뮬레이션 6건** — `AutoExplorationSimulationLogic`(`StampActingDirectives` 2 ·
+   `SimulateWithFrozenSnapshot` 4).
+4. **나머지 31건** — 진단 티어 배정으로 충분한지 판정. `EnsureLoaded` / `RunStartupValidation` /
+   `BuildDungeonContent`처럼 로드 1회짜리는 **가드가 아니라 게이트의 핫패스 판정을 좁히는 쪽**이
+   맞을 수 있다. 그 경우 §2.6과 같은 규칙 — 게이트 수정 커밋과 코드 커밋을 분리하고 "수치 감소는
+   측정 정정"이라고 명시한다.
+
+#### 단계 26 선행 조건 재판정
+
+§4.5는 "탐험 도메인 14클래스 순환이 살아 있으면 픽스처를 쪼갤 수 없다"고 했다. **이 조건은 대체로
+해소됐다** — `mutual` 0, 14클래스 SCC는 3클래스 잔여
+(`ExplorationCombatDefeat → ManualExplorationBoss → ManualExplorationParty`)로 축소됐다. 착수 가능하다.
+
+단, 남은 5클래스 SCC(`AutoExplorationLogic → AutoExplorationSimulationLogic → ManualExplorationLogic
+→ ManualExplorationSimulationDomainLogic → PlayerRunStateSupportLogic`)는 **자동/수동 탐험 파사드를
+여전히 묶고 있다.** 즉 탐험 픽스처를 자동/수동으로 분리하려면 이 순환이 걸린다. 챔피언스·연합·관통
+픽스처는 영향 없으니 **그쪽부터 쪼개고 탐험 픽스처는 마지막에** 둔다.
+
+#### 함께 기록 — `methodLineBudgetMax` 598 → 605 (악화)
+
+단계 26의 대상이 커졌다. 어느 메서드가 605인지 착수 시 재측정한다.
+
+---
+
+### 6.5 단계 26 검증 판정 (2026-08-27)
+
+#### 판정: 커밋 진행. 전체 스위트 대조를 기다리지 않는다
+
+단계 26의 검증 질문은 **"파일을 쪼갠 것이 픽스처 동작을 바꿨는가"** 다. 이 질문에 4개 픽스처가
+케이스 수 일치로 정확히 답했다.
+
+| 픽스처 | 결과 | 분해 전 정의 |
+|---|---|---|
+| `RunAllianceOwnershipFixture` | cases=7 failed=0 | 7 ✅ |
+| `RunSupportAttributionFixture` | cases=1 failed=0 | 1 ✅ |
+| `RunPierceSkillFixture` | cases=5 failed=0 | 5 ✅ |
+| `RunChampionsReplayFixture` | cases=1 failed=0 | 1 ✅ |
+
+줄 수 회계도 손실이 없다 — 러너 −1,299 / +9, 신규 4개 합 1,411줄(163 + 341 + 174 + 733).
+차이 +112는 헤더·메서드 래퍼·헬퍼 중복이며 로직 유실 흔적이 아니다.
+
+#### 리뱀프는 "건너뛰기 임시 코드"가 아니라 개별 호출로 채운다
+
+시나리오 12만 제외하는 임시 호출(제안 2안)보다 **1~11 · 13~20을 개별 호출**하는 편이 낫다.
+임시 코드를 넣지 않으므로 커밋에 섞일 위험이 없다.
+
+단, **개별 호출 = 순차 실행과 동등하다고 주장하지 마라.** 시나리오가 가변 셋업 상태를 공유하면
+순서 의존이 생긴다. 공유 여부를 확인하지 못했으면 "개별 호출로 19/20 pass, 순차 실행 등가성은
+미검증"이라고 그대로 쓴다.
+
+#### 3안(선행 결함 먼저)은 기각 — 범위 침범이다
+
+검증된 리팩터링을 무관한 선재 문제 2건에 묶는 것은 잘못이다. 게다가 둘 중 하나는 결함인지도 불확실하다.
+
+- **챔피언스 공유 라운드**: 로그 접두가 `DE-AUTO`다. 즉 `SimulateSharedChampionshipRound`가
+  자동 탐험 시뮬레이션으로 들어가 **6파티 × 576스텝의 프로즌 스냅샷 던전 시뮬레이션**을 돌린다.
+  이건 설계된 비용일 수 있고, 결함 판정에는 "이 경로가 요청 예산 안에서 도는가"라는 제품 질문이
+  필요하다. 픽스처 관심사가 아니다.
+- **`PLUNDER_LARGE`**: `DomainFixtureData.csv` 86행. supply 9,999 / 6종 × 1,000 / maxSupply 100,000이고
+  기대값 itemUnits 3,000. **스트레스 값이므로 실제 게임플레이가 이 규모에 도달하는지 먼저 확인해야
+  심각도가 정해진다.**
+  - 조사 힌트: `AllocateLargestRemainder`(`ManualRewardSummaryDomainLogic:249`)는 **범인이 아니다.**
+    `while remaining > 0` 루프는 매 반복에서 `remainderAwarded = true`를 세우고 전부 소진되면
+    `best == nil`로 빠지므로 반복 횟수가 대상 수(≤6)로 상한된다. 최대잉여법의 정의상 그렇다.
+    병목은 다른 곳이다.
+
+두 건은 아래 신규 항목으로 분리한다.
+
+### 6.6 [R-5] 픽스처 비종료 2건 — 신규 항목
+
+- **문제**: `DomainFixtureData.csv` 86행 `PLUNDER_LARGE`가 85초 이상 반환하지 않는다(55~80행은 2초).
+  리뱀프 시나리오 12 `VerifyStrategyLoggingSanitization`이 90초에 `SHARED_ROUND_STEP i=1`까지만 진행한다.
+- **왜 유의미한가**: `DE-TEST DOMAIN_FIXTURE_OK cases=... failed=...`를 **지금 코드에서 관측할 수 없다.**
+  즉 전체 도메인 픽스처 스위트가 사실상 실행 불가 상태이고, 이건 단계 26과 무관하게 이미 그랬다.
+  회귀 안전망 하나가 죽어 있다는 뜻이다.
+- **기준선이 없다**: 문서의 최근 기록은 2026-08-04 `cases=73`이고 그 뒤 픽스처가 늘었다.
+  **따라서 "분해 전후 동일"을 전체 스위트로 증명하는 것은 애초에 불가능했다.** 이 사실을 기록한다.
+- **개선 방향**:
+  1. 두 지점을 **각각 프로파일링**한다. 벽시계 비용인지 무한 루프인지 먼저 구분한다
+     (`i=1`까지만 진행 = 진행은 하고 있음 → 무한 루프가 아니라 비용).
+  2. `PLUNDER_LARGE`의 실제 병목을 찾는다. 위 힌트대로 `AllocateLargestRemainder`는 제외하고 시작한다.
+  3. **제품 경로 여부를 판정한다.** 실제 라이벌 약탈 화물이 도달 가능한 규모라면 제품 결함이고
+     우선순위가 올라간다. 스트레스 전용 값이라면 픽스처의 상한을 낮추는 것이 답일 수 있다 —
+     단 그 경우 **왜 낮추는지 CSV `note`에 남긴다.**
+  4. 챔피언스 공유 라운드는 `AutoExplorationSimulationLogic`의 프로즌 스냅샷 경로 비용이다.
+     §2.6(A-11) 최적화 대상과 같은 파일이므로 함께 본다.
+- **완료 판정**: `RunDomainFixtures` 전체가 종료하고 `DOMAIN_FIXTURE_OK cases=/failed=`가 관측되며,
+  그 수치가 **새 기준선으로 문서에 기록**된다.
+
+### 6.7 진단 규칙 추가 (세션 6에서 얻음)
+
+**규칙 1 — 런타임 nil을 등록 타이밍으로 진단하기 전에 로그 건수를 대조한다.**
+
+신규 Logic이 런타임에 nil이면 `maker_logs(kind="build")`와 클라이언트 로그에서
+`LEA-3016`(InvalidFormat) · `LEA-2007`(nil 참조) 건수를 세고 **신규 파일 수와 일치하는지 본다.**
+일치하면 파일이 거부된 것이고 타이밍 문제가 아니다. 에러가 났다는 것 자체가 Maker가 파일을
+읽었다는 증거다. 등록조차 안 됐다면 침묵한다.
+
+> 실제 사례: 신규 픽스처 4개가 nil이라 "Maker가 세션 중 신규 엔트리를 등록하지 않는다"로 결론냈고
+> 재시작을 요청했다. 실제 원인은 4개 파일에 **`@Logic` 어노테이션이 없었던 것**이고
+> `[LEA-3016]` 4건이 정확히 그것을 말하고 있었다. `extends Logic` 파일 404개 중 400개가
+> `@Logic`을 갖고 있었다. 재시작은 필요 없었다.
+
+**규칙 2 — 신규 `.mlua`는 기존 동종 파일과 1행부터 대조한다.**
+
+`.codeblock`만 비교하면 이 결함이 통과한다. 위 사례에서 `.codeblock`은 UUID·이름 외 전 필드가
+동일했고 그래서 "형식 문제 아님"으로 잘못 판정됐다. **스크립트 타입은 `.codeblock`이 아니라
+`.mlua`의 어노테이션에서 온다.** `extends Logic`은 mLua 상속 구문이며 Maker의 타입 판별 입력이 아니다.
+
+**규칙 3 — `maker_logs`는 응답을 앞쪽에서 자른다.**
+
+관측상 15~43건에서 잘리고 뒤를 주지 않는다. 따라서 **"로그가 없다 = 멈췄다"로 읽지 않는다.**
+장시간 실행을 관측할 때는 (a) 로그 총량이 상한 미만인지 확인하고, (b) 진행 표시를 소량으로
+설계한다. 세션 6에서 "멈췄다"고 본 것 중 일부가 잘림이었다.
+
+**규칙 4 — 보고 수치도 재측정 대상이다.**
+
+세션 6이 `ChampionsRevampFixtureLogic`을 555줄로 보고했으나 실측 **733줄**이다
+(FIXTURE 예산 900 이하이므로 실패는 아니다). 자기 산출물의 줄 수도 보고 전에 다시 센다.
+
 **13~16까지가 저위험 구간**이다(검증·조사·방향 뒤집기 소규모). **17이 이 계획서의 최대 위험**이고,
 여기서 실패하면 18 이후로 넘어가지 말고 되돌린다. 21은 건수가 커서 눈에 띄는 진전을 준다(−39).
 22·29는 기능 이득 0이므로 후순위.
@@ -2620,3 +2771,344 @@ kind별 문구 조립(`prefixKey` 분기 + `..suffix`)을 **통합 3키**로 대
 | 무진단 `or 0` 규칙 폴백 | **0건** (스캔 재확인) |
 
 기획문서 영향: 없음(값·동작 무변경, 없는 키에 대한 로그만 추가).
+
+### 9.14 단계 25 — P4-3 클래스 예산: 4건 전부 착수 완료 ✅
+
+§4.4의 지시대로 **착수 시점에 4개 파일의 줄 수를 재측정**했다(단계 21~24가 3개를 이미 건드렸다).
+4건 모두 분해했고, **2건은 예산 이하, 2건은 develop 기준선 이하**다. 예산은 올리지 않았다.
+
+| 클래스 | develop | 착수 시점 | 현재 | 예산 | 판정 |
+|---|---:|---:|---:|---:|---|
+| `PlayerResourceSupportLogic` | 884 | 1,001 | **778** | 650 | 🟡 develop 이하 (예산 초과 잔존) |
+| `PlayerRunStateComponent` | 1,013 | 1,046 | **644** | 900 | ✅ **예산 이하** |
+| `CharacterDetailUILogic` | 1,043 | 1,268 | **862** | 900 | ✅ **예산 이하** |
+| `ExpeditionDispatchUILogic` | 962 | 1,328 | **957** | 900 | 🟡 develop 이하 (예산 −57 잔존) |
+
+#### 1) `PlayerResourceSupportLogic` — 저장 payload 마이그레이션 분리
+
+`SupportMigrateResourceSchemaVersions` · `SupportMigrateResourceEnergyWallet` ·
+`SupportMigrateToCurrent` 223줄을 `PlayerResourceMigrationSupportLogic`(신규, SUPPORT)로 옮겼다.
+**실질 책임**: "저장된 payload를 현재 스키마로 다시 쓴다". 외부 호출자는
+`PlayerResourceComponent:MigrateToCurrent` 한 곳뿐이었고, 남은 4개 헬퍼
+(`SupportEncodePayload` · `SupportIsNonNegativeInteger` · 원장 정규화 2종)는 클래스 경계를 넘는
+호출로 바뀌었다.
+
+**부수 효과 — `DEPENDENCY_SCC` 1건이 사라졌다.**
+`CommerceEntitlementDomainLogic → PlayerResourceSupportLogic → SeasonPassEntitlementLogic →
+SeasonRewardDomainLogic` 순환이 **마이그레이션 코드를 지나가고 있었다**(§9.6.1이 "기계적 절단
+불가, 설계 결정 필요"로 남긴 4건 중 하나). 예산 분해가 순환을 끊은 것이므로, 남은 3건도
+분해 과정에서 같은 방식으로 풀릴 수 있다.
+
+#### 2) `PlayerRunStateComponent` — 클라이언트 투영 분리 (self 주입 3개 제거)
+
+투영 블록 402줄(`IsPrivateClientField` · `CopyClientSafe` · `ProjectClient*` · 노드 가시성 판정)은
+**payload의 순수 함수**였다(실측: `self.<property>` 접근 0건). `PlayerRunStateClientProjectionSupportLogic`
+(신규, SUPPORT)로 옮겼고, 여기에 `ManualExplorationProjectionPolicyLogic`이 갖고 있던 투영 규칙
+8개(추적 정보·발견 노드·방문/가시 노드 집합·인접·라이벌 마커·파티 HUD 2종)를 **함께** 모았다.
+
+그 결과:
+
+- 정책의 **projector 파라미터 3개가 전부 사라졌다** — `any projector` 1개(**self 주입**),
+  `PlayerRunStateComponent projector` 2개. 정책은 이제 지원 클래스를 직접 부른다.
+- 지원 클래스에 있던 **정책으로 되돌아가는 6개 pass-through 껍데기를 삭제**했다(§3.2가 금지한 형태).
+- 방향이 **정책 → 지원 한 방향**이 됐다. 중간에 `MUTUAL_DEPENDENCY` 1건이 생겼다가(지원↔정책)
+  위 정리로 **mutual 0** 복귀. 정책은 487 → 331줄.
+
+##### ⚠ 이 영역에서 확인한 게이트 사실 2가지
+
+- **`selfInjectionParam` / `selfInjectionWrite`는 `any` 타입 파라미터만 센다**
+  (`audit_mlua_extract.cjs`의 `countSelfInjectionParam`은 `param.type !== "any"`면 continue).
+  따라서 **타입이 있는 `view`/`component` 파라미터로 넘기는 형태는 게이트가 penalize하지 않는다** —
+  UI 2건을 분해할 때 쓸 수 있는 형태다. (`Docs/Operations/Any_Parameter_Migration.md` §4와 일치)
+- 반대로 **컴포넌트 상태(`self.PayloadJson` 등)를 만지는 메서드**를 Logic으로 빼면 소유자를
+  인자로 넘겨야 하고, 그것이 `any`면 지표가 올라간다. 그래서 `MigrateToCurrent`(89줄,
+  `self.PayloadJson` 기록)는 컴포넌트에 남겼다 — 예산은 이미 충족했다.
+
+#### 실측 — 서버측 2건 직후
+
+| 검사 | 결과 |
+|---|---|
+| `failures` | 125 → **123** (`CLASS_LINE_BUDGET` 2건 소멸: PlayerResourceSupport / PlayerRunStateComponent) |
+| `mutual` / `scc` | 0 / **3** (SCC 4 → 3) |
+| `selfInjectionParam` | 21 유지 (제거한 `any projector`는 이미 허용목록/미계상분이었다 — 수치는 안 움직였다) |
+| `.mlua` / `.codeblock` | 446 → **448 / 448** (신규 2쌍) |
+| Play 실측 | `CopyClientSafe`가 `ownerProfileCode`·`settlementId`·`nodeSeed`·중첩 `traceLog`를 제거하고 공개 필드는 유지. `ProjectClientEnvironment`·`IsManualNodeAdjacent` 정상. 정책 경유 `ProjectClientManual`이 parties/nodeStates/environment를 반환(정책 → 지원 사슬 동작). 유일한 Error는 내 합성 픽스처가 HP 레코드를 안 넣어 나온 `MEMBER_HP_PARTY_EMPTY` |
+
+#### 3) `CharacterDetailUILogic` — 성격 표시 + 외형 선택 분리 (1,268 → 862)
+
+두 묶음을 **타입 있는 `CharacterDetailUILogic view` 파라미터**로 넘겨 각각 지원 클래스로 옮겼다.
+
+| 신규 클래스 | 줄 | 옮긴 책임 |
+|---|---:|---|
+| `CharacterPersonalityDisplaySupportLogic` | 183 | 성격 태그 정규화·표시명·설명·수정치 문구·툴팁 3종 |
+| `CharacterAppearanceSelectionSupportLogic` | 247 | 외형 선택/미리보기/적용 흐름 |
+
+`OnBeginPlay` 108줄의 `METHOD_LINE_BUDGET`은 **남겼다** — 바인딩 조회 나열이라 쪼개면
+"조회 절반 + 조회 절반"이 되어 경계가 생기지 않는다. 예산 목표(클래스 900)는 이미 충족했다.
+
+#### 4) `ExpeditionDispatchUILogic` — 배경/로스터 렌더 분리 (1,321 → 957)
+
+| 신규·수정 클래스 | 줄 | 옮긴 책임 |
+|---|---:|---|
+| `ExpeditionDispatchBackgroundSupportLogic` (신규) | 102 | 던전 선택 배경 capture/apply/restore + 콘텐츠 엔티티 해석 |
+| `ExpeditionDispatchRosterViewSupportLogic` (신규) | 208 | 로스터·분대 카드 렌더, 아바타 예열, 리사이클 셀 갱신 |
+| `ExpeditionDispatchLifecycleSupportLogic` (수정) | 513 | `OnDispatchRequestResult` 본문을 `ApplyDispatchRequestResult`로 인수 |
+
+`Rename`은 view에 남겼다 — `ConnectEvent(ButtonClickEvent, self.Rename)`이 콜백으로 참조한다.
+
+##### ⚠ Play에서 실제로 잡은 회귀 1건 (게이트는 못 잡는다)
+
+1차 Play에서 `[LEA-2011] AttemptToCall : 'RenderSquadRow'은 nil입니다`가 났다.
+`ExpeditionDispatchLifecycleSupportLogic:SupportRenderSquadOverview`가 **옮겨간 4개 메서드를 아직
+`view:` 로 부르고 있었다**(`UpdateMemberRecycleCell` · `UpdateSquadRowStatus` · `RenderSquadRow` ·
+`ApplySquadPreviewAvatars`). `_ExpeditionDispatchRosterViewSupportLogic:…(view, …)` 로 고쳤다.
+**교훈: 메서드를 옮길 때 view 자신의 호출부만 고치면 안 된다 — 같은 view를 받아 쓰는 다른 지원
+클래스의 `view:` 호출도 전부 따라가야 한다. 정적 게이트는 이걸 실패로 만들지 않는다.**
+
+##### 게이트 경로 갱신
+
+`audit_priority1_adoption.cjs`의 `dispatch-star-1..5`(작성자 명명 `Star1`~`Star5` 계약) 검사 대상을
+`ExpeditionDispatchRosterViewSupportLogic.mlua`로 옮기고, 새 파일에도
+`forbidSource(/PromotionStar/)`를 걸었다. **계약은 코드가 있는 곳을 따라간다.**
+
+#### 실측 — 단계 25 종료
+
+| 검사 | 결과 |
+|---|---|
+| `failures` | 125 → **122** (`CLASS_LINE_BUDGET` 3건 소멸: PlayerResourceSupport·PlayerRunStateComponent·CharacterDetailUILogic) |
+| `mutual` / `scc` | 0 / 3 |
+| `selfInjectionSupportEdges` | **0 유지** (새 메서드에 `Support` 접두어를 쓰지 않았다) |
+| `.mlua` / `.codeblock` | 446 → **452 / 452** (신규 6쌍) |
+| `audit_priority1_adoption` | `ok: true`, `failures: []` |
+| Play 실측 (Dispatch) | 재검증에서 `RenderSquadRow` 에러 소멸. `UI_CONTENT_BACKGROUND_CAPTURED/APPLIED/RESTORED` 정상, `SelectDungeon` → `DUN_LOW_FOREST` 정상 |
+| 로스터 아바타 타이밍 | 진입 직후 `rosterCharacters=0`이 관찰됐다. `WarmRosterAvatars`를 다시 부르면 `0 → 12` + `ROSTER_AVATAR_READY count=12`. **회귀가 아니라 스냅샷 도착 타이밍**으로 확정했다(추정으로 넘기지 않고 재호출로 확인) |
+
+#### 잔존 실패 (세탁하지 않고 적는다)
+
+| 실패 | 사실 |
+|---|---|
+| `CLASS_LINE_BUDGET:ExpeditionDispatchUILogic:957:limit=900` | develop 962 이하 달성. 예산까지 −57 남았다 |
+| `CLASS_LINE_BUDGET:PlayerResourceSupportLogic:778:limit=650` | develop 884 이하 달성. 예산까지 −128 남았다 |
+| `METHOD_LINE_BUDGET:ExpeditionDispatchLifecycleSupportLogic:ApplyDispatchRequestResult:85` | 해소가 아니라 **이동**이다 (원래 view의 `OnDispatchRequestResult` 95줄) |
+| `METHOD_LINE_BUDGET:CharacterDetailUILogic:OnBeginPlay:108` | 위 3)의 이유로 유지 |
+| `SupportMigrateToCurrent`의 `METHOD_LINE_BUDGET` | 마찬가지로 새 클래스로 **이동** |
+
+`CLASS_METHOD_BUDGET` 부산물은 아직 6건 그대로다(§3.4).
+
+### 9.15 단계 25 후속 — `UNGUARDED_HOT_PATH_LOG` 45건 가드 삽입 ✅
+
+단계 25와 26 사이에 끼운 작업이다. `log_tier_inventory`가 세는
+`unguardedConcatenatingHotPath`(문자열 연결이 들어간 핫패스 `log()` 호출)를 **45 → 0**으로 만들었다.
+커밋 `bc6ceea1`, `.mlua` 29개 + 픽스처 1개 = **30 파일 1커밋**.
+
+#### 관용구와 선택 이유
+
+```lua
+if not Environment:IsPublishedPlay() then log("DE-XX ..." .. tostring(v)) end
+```
+
+**한 줄 로그는 `end`를 같은 줄에 붙였다.** 블록으로 3줄로 펼치는 대안을 기각한 이유는 하나다 —
+45건이 흩어져 있는 클래스에는 `ShopUILogic`(990) · `ManualExplorationUILogic`(1,033) ·
+`ContentValidatorLogic`(796)처럼 **이미 `CLASS_LINE_BUDGET`을 초과한 파일이 섞여 있다.**
+블록 형태면 파일당 최대 +2n줄이 붙어 단계 25가 겨우 내린 예산을 되밀어 올린다.
+지금 방식은 **줄 수 증가 0**이고, 실제로 `failures`가 한 건도 움직이지 않았다.
+
+44건은 스크립트로 일괄 래핑하고, 조건이 이미 붙어 있던 1건만 손으로 합쳤다:
+
+```lua
+-- LiveOpsEventLogic.mlua
+if (isInit or previous ~= nextStatus) and not Environment:IsPublishedPlay() then log("DE-P2 EVENT_STATUS …") end
+```
+
+##### ⚠ 한 번 밟은 함정 — 단일 행에서 `end` 접미가 사라진다
+
+첫 시도에서 **단일 행 로그의 `end`가 소실**됐다. 접두(`if not … then`) 치환과 접미(` end`) 치환이
+같은 줄을 대상으로 돌면서 뒤쪽이 앞쪽 결과에 덮였다. `git checkout -- RootDesk`로 되돌리고
+"시작 줄 == 끝 줄이면 한 번에 감싼다" 분기를 넣어 재적용했다.
+**교훈: 줄 범위를 다루는 일괄 편집은 단일 행 케이스를 별도 분기로 두지 않으면 조용히 깨진다.**
+
+#### 구조 검증 — `end` 균형을 전후 비교로 확인했다
+
+전체 `.mlua`를 훑어 `if/then/end` 균형을 세는 스크래치 검사를 **편집 전(`git stash`) / 후** 각각
+돌려 불균형 집합을 비교했다. 두 집합이 **완전히 동일**했다(도구 자체의 오탐 36건, 신규 0건).
+"오탐이 36건 있으니 통과"가 아니라 **"편집이 새 불균형을 만들지 않았다"**가 판정 근거다.
+
+#### 실측
+
+| 검사 | 결과 |
+|---|---|
+| `unguardedConcatenatingHotPath` | 45 → **0** |
+| `warnings` | 67 → **22** |
+| `failures` | **122 유지** (예산 한 건도 안 움직였다 — 줄 수 증가 0의 확인) |
+| `mutual` / `scc` | 0 / 3 |
+| `.mlua` / `.codeblock` | 452 / 452 유지 (신규 파일 없음) |
+| Build 로그 | 신규 Error 0. 581건 전부 기존 nil-주석 계열 Info/Warning |
+| Play 실측 | `PROBE guard=false` — 에디터 Play에서 `IsPublishedPlay()`가 false라 가드된 로그가 **그대로 출력**된다(가드 식 자체가 정상 평가되고, 개발 중 관측성은 유지된다는 확인) |
+| Play 실측 (UI 4경로) | `Navigate`로 `OPEN_DUNGEON_EXPEDITION` → `OPEN_CHARACTER_META` → `OPEN_SHOP` → `OPEN_MANUAL` 순회. 4건 모두 `DE-UI TRANSITION_DONE` 도달, Error/Warning 0건 |
+| 가드 사이트 실제 발화 | `DE-UI BADGE_REFRESH`(NotificationBadge) · `DE-SHOP HEADER/HUD`(ShopUI) · `DE-HUD SESSION_RESET`(PartyStatusHudPresenter) · `DE-MANUAL TRANSIENT_RESET`(ManualExplorationUI) · `DE-PRESENTATION RESOURCE_HUD` · `DE-AUDIO BGM_STATE` — 래핑한 45건 중 6개 클래스의 출력을 로그로 직접 확인했다 |
+
+`OPEN_MANUAL`이 `SHOW_MANUAL_SETTLEMENT` / `layer=BASE screen=RESULT`로 끝난 것은 이전 런의
+미정산 결과가 남아 있어서다. 가드와 무관한 기존 동작이다.
+
+#### 픽스처
+
+`tools/msw/fixtures/log_tier_inventory.json`은 `log_tier_inventory.cjs --write`로 재생성했다(손편집
+아님). 수치가 이 30개 파일에서 파생되므로 **같은 커밋**에 넣었다 — 쪼개면 중간 커밋에서 게이트가
+깨진다.
+
+---
+
+### 9.16 단계 26 — 픽스처 러너 4클래스 분해 ✅
+
+커밋 `43cd2f96`(코드 10파일 1커밋). §6.5 판정(1안)에 따라 전체 스위트 대조를 기다리지 않고 커밋했다.
+
+#### 결과
+
+| 지표 | 전 | 후 |
+|---|---|---|
+| `TestingFixtureRunnerLogic` 줄 수 | 2,114 | 823 |
+| `failures` | 122 | **117** |
+| `methodMax` | 605 | **182** |
+| `CLASS_LINE_BUDGET:TestingFixtureRunnerLogic` | 실패 | 소멸 |
+
+새 최대 메서드는 `ManualExplorationUIViewBindingLogic:Bind:182`(생성 바인딩)이고 단계 26 완료 조건을
+충족한다. 신규 4클래스는 `class_roles.csv`에 `role=FIXTURE, owner=RootDesk/MyDesk/Testing`으로 등록했다.
+
+| 신규 클래스 | 줄 수 | 옮긴 것 |
+|---|---|---|
+| `AllianceFixtureLogic` | 163 | `RunAllianceOwnershipFixture`(7 Case), `RunSupportAttributionFixture` |
+| `CombatFixtureLogic` | 341 | `RunPierceSkillFixture`(5 Case), 효과·스텝·커맨드 픽스처 |
+| `ChampionsFixtureLogic` | 174 | `RunChampionsReplayFixture`, `RunChampions6PlayerBenchmark` |
+| `ChampionsRevampFixtureLogic` | 733 | 605줄 메서드 → 20 시나리오. 공유 상태는 `table ctx` 파라미터 |
+
+`any` 파라미터를 쓰지 않았다 — 게이트의 `countSelfInjectionParam`은 `any`만 계상하므로 타입 있는
+`ctx`는 안전하다(`selfInjParam` 21 무변동). 새 메서드에 `Support` 접두어를 쓰지 않아
+`selfInjSupport`도 0을 유지했다.
+
+#### 실측 (Play, `server_main`, `execute_script` → `maker_logs(kind="normal")`)
+
+`refresh_workspace` → Play. build 로그 538건 중 Error 0, 신규 4클래스의 `LIA-1113` 소멸,
+`DE-ARCH {ALLIANCE,COMBAT,CHAMPIONS,CHAMPIONS_REVAMP}_FIXTURE_READY` 확인.
+
+| 픽스처 | 실측 | 분해 전 정의 |
+|---|---|---|
+| `RunAllianceOwnershipFixture` | cases=7 failed=0 (7 Case 전부 `pass=true`) | 7 ✅ |
+| `RunSupportAttributionFixture` | cases=1 failed=0 | 1 ✅ |
+| `RunPierceSkillFixture` | cases=5 failed=0 (5 Case 전부 `pass=true`) | 5 ✅ |
+| `RunChampionsReplayFixture` | cases=1 failed=0 | 1 ✅ |
+
+#### 리뱀프 — 개별 호출로 17/20, 순차 실행 등가성은 미검증
+
+§6.5 지시대로 건너뛰기 임시 코드를 넣지 않고 시나리오를 개별 호출했다. `BuildQueueFixtureContext()`로
+`ctx`를 한 번 만들고 원래 순서대로 호출했다.
+
+- 시나리오 1~7 · 9~17 (16개): **cases=35 failed=0**
+- 시나리오 20 `VerifyClientViewAndReplayDeletion` 단독: **cases=2 failed=0**
+- 합계 **17/20 시나리오 cases=37 failed=0**
+
+**"19/20"이 아니다.** 계획서가 상정한 제외 대상은 1건이었지만 실측에서 `PrepareRound` →
+`SimulateSharedChampionshipRound` 경로로 들어가는 시나리오가 3건이었다.
+
+| 미측정 | 사유 |
+|---|---|
+| 8 `VerifyStrategyLoggingSanitization` | `SHARED_ROUND_STEPS max=576 parties=6`. `STEP_TIMING`이 파티당 ~4.8초 |
+| 18 `VerifyPlanFreezeAndFutureRound` | 위 8을 건너뛰면 `userPlan`이 nil이 되어 `[LEA-2007]`로 중단 — **순서 의존이 실제로 존재한다** |
+| 19 `VerifyRoundPrepExpiration` | 자체적으로 같은 공유 라운드 경로에 진입. 20초 내 미반환 |
+
+즉 **개별 호출은 순차 실행과 동등하지 않다.** 시나리오 18이 그 반례이고, 미측정 3건의 케이스 수도
+알 수 없으므로 리뱀프의 분해 전후 총 케이스 수 일치는 **증명되지 않았다.** 분해가 옮긴 것은 본문이고
+호출 순서·`ctx` 전달 순서는 원본과 동일하지만, 그 사실은 정적 대조로만 확인했다.
+
+#### 전체 스위트가 실행 불가라는 사실을 여기서 확정한다
+
+- 행 55~80은 2초에 완주하고 **행 85 `PLUNDER_LARGE`에서 85초 이상 무진행**이다.
+- 러너 diff에 `Plunder` 문자열 변경은 0줄 — 이번 분해와 무관한 선재 상태다.
+- 따라서 `DE-TEST DOMAIN_FIXTURE_OK cases=/failed=`는 관측 불가. §6.6 [R-5]로 분리했고
+  단계 26에서는 손대지 않았다.
+
+#### ⚠ `@Logic` 누락 — 이번 단계에서 실제로 밟은 함정
+
+신규 4파일에 `@Logic` 어노테이션이 없어 런타임에 전부 nil이었고, 나는 이것을 **등록 타이밍 문제로
+오진하고 Maker 재시작을 요청했다.** 실제 원인은 `[LEA-3016]` 4건이 정확히 지목하고 있었다.
+`extends Logic` 404개 중 400개만 `@Logic`을 갖고 있었다(사용자가 4파일에 1행씩 추가해 404/404).
+단계 25에서 신규 6개가 등록된 것도 재시작 때문이 아니라 그 파일들에 `@Logic`이 있었기 때문이다.
+`.codeblock`은 UUID·이름 외 전 필드가 동일했으므로 **`.codeblock` 대조만으로는 이 결함이 통과한다.**
+재발 방지 규칙은 §6.7 규칙 1·2에 있다.
+---
+
+### 9.17 단계 27 — UI 엔티티 예산 (27a·27b 완료, 27c 미착수) 🔶
+
+커밋 `b132fc3f`(HeadquartersUI) · `19653457`(ExpeditionPresentationUI) · `406c1292`(HQ 빌더 동기화).
+
+| 대상 | 전 | 후 | 판정 |
+|---|---:|---:|---|
+| `HeadquartersUI.ui` | 180 | **172** | `UI_ENTITY_MAX_BUDGET` 소멸 (limit 173) |
+| `ExpeditionPresentationUI.ui` | 200 | **146** | `UI_ENTITY_MAX_BUDGET` 소멸 |
+| `ManualExplorationUI.ui` | 160 | 160 | **미착수** — `UI_STATIC_SLOT_BUDGET` 잔존 (limit 127) |
+
+`failures` 117 → **115**. `methodMax` 182 유지, `selfInjParam` 21 유지.
+
+#### 관용구 — "1개만 저작하고 런타임 Clone"
+
+이 파일들이 이미 쓰던 패턴(`NodePrefab` / `EdgePrefab` / `RivalPrefab` / `ItemTemplate` / `SpikePanel/Cell1`,
+`ExpeditionPresentationSupportLogic`의 `Monster4/5` 지연 Clone)을 반복 슬롯에 확장한 것이다.
+
+- HQ: `Roster1Button` 1개만 남기고 `HeadquartersUILogic:GetChampionsRosterButtons()`가 8개를 Clone.
+  좌표는 원본 3×3(x −280/0/280, y −86/−150/−214) 그대로.
+- Expedition: `Candidate1`(자녀 5개) 1개만 남기고 `EnsureFormationCandidateSlots()`가 9개를 Clone.
+  5열 × 2행이고 **2행만 높이가 188**(1행 198)이라 `RectSize`도 행별로 복원해야 했다.
+
+참조 방식이 달라서 대응도 달랐다. HQ는 **바인딩 프로퍼티**(`ChampionsRoster2~9Button`)여서 프로퍼티·
+`ViewBindingLogic` 주입·연결/해제 루프를 함께 고쳤고, Expedition은 **경로 문자열**
+(`"Window/RosterArea/Candidate" .. index` → `_EntityService:GetEntityByPath`, 캐시 없음)이어서
+이름이 같은 클론이 그대로 해석돼 바인딩 변경이 0건이었다.
+
+#### 실측 (Play, client, `Navigate` → `maker_logs(kind="normal")`)
+
+- `Navigate("OPEN_PRODUCT_HOME")` → `CHK_HQ_ROSTER n=9`, 9슬롯 좌표가 제거 전 `.ui` 값과 동일.
+- `Navigate("OPEN_SQUAD_FORMATION")` → `DE-UI TRANSITION_DONE ... screen=SQUAD` 확인 후
+  `CHK_CAND 1~10` 전부 `found`, 좌표·`RectSize`·자녀 `Name` 노드 존재가 제거 전과 동일.
+
+#### ⚠ 예산이 1줄만 남은 클래스에 메서드를 넣으면 실패가 이동한다
+
+Clone 로직을 처음 `ExpeditionFormationPresenterLogic`(경로 소유자)에 뒀더니 449 → 469줄이 되어
+`CLASS_LINE_BUDGET:...:limit=450` **신규 실패**가 생겼다(`UI_ENTITY` 1건 소멸 + 1건 발생 = failures 무변동).
+되돌리고 `ExpeditionPresentationUILogic`(823/900, 여유 77)로 옮겨 해결했다.
+**착수 전에 대상 클래스의 남은 여유를 재보라** — 이 프로젝트에는 예산 경계에 1줄 붙은 클래스가 있다.
+
+#### ⚠ `.ui`와 `tools/msw/builders/*`는 이미 어긋나 있었다
+
+`canonical_ui_registry.json`의 `sourceOfTruth`는 `tracked-ui-plus-idempotent-builders`다.
+`.ui`만 고치면 캐노니컬 빌더 재실행이 제거한 엔티티를 되살린다.
+
+- `build_headquarters_ui.cjs`는 `for (index = 1..9)`로 명단 버튼을 저작하고 있었다 → **1개만 저작**으로 동기화(`406c1292`). 바인딩 맵 8행도 제거.
+- `build_expedition_presentation_ui.cjs`는 **`SquadScreen/Window/RosterArea/Candidate*`를 아예 저작하지 않는다.** 즉 그 서브트리는 빌더 밖에서 추가된 것이고 빌더와 tracked `.ui`가 이미 어긋나 있다. 27b는 빌더 변경이 불필요했다.
+- 부수 발견: HQ 빌더의 명단 버튼 `rect_size`는 `[250, 56]`인데 tracked `.ui`는 `[250, 88]`이다. 이 드리프트는 이번 범위에서 손대지 않았다(빌더 재실행이 곧 회귀가 되므로 **캐노니컬 스위트를 돌리지 않았다**).
+
+#### 27c 미착수 — 두 경로 모두 대규모다 (수치 실측)
+
+`ManualExplorationUI.ui`는 160 → **≤127이 필요(−33)**. 번호 형제 프리팹화만으로는 부족하다.
+
+| 후보 | 절감 |
+|---|---:|
+| `MiniGamePopup/ArrowPanel/Arrow2~6`(+`Head`) | −10 |
+| `ActivityRoot/Ore2~3`, `Rival2~3` | −4 |
+| `CommandPanel/Action2Button`, `Action2CooldownText` | −2 |
+| `HeaderStatus` 칩 3종(각 `Icon`/`Value`) 중 2종 | −6 |
+| `AbandonConfirmRoot` ↔ `NodeFunctionChoiceRoot`(구조 동일 7엔티티) 중 1개 | −7 |
+| 각 루트의 `Dim` 5개 중 4개 | −4 |
+| 합계 | **−33 → 127** |
+
+또는 **`MiniGamePopup` 서브트리(33엔티티)를 별도 `.ui`로 분리** → 160 − 33 = **127**.
+분리 시 추가 비용: 새 UIGroup + `canonical_ui_registry.json` `productionUi` 등록 +
+`build_manual_exploration_ui.cjs` 수정 + `MiniGamePopup` 이하 **바인딩 프로퍼티 16개** 재주입
+(`MiniGameTitle`/`MiningNeedle`/`LockNeedle`/`SpikeDragSurface`/`ArrowPlayer` 등) +
+하드코딩 경로 1건(`ManualExplorationMiniGameMotionLogic:59`의 `SpikePanel/Cell` 경로) 수정 +
+레이어 순서 재확인.
+
+두 경로 모두 **정확히 127(여유 0)** 에 도달하므로, 어느 쪽을 택하든 여유 확보용으로
+`Ore`/`Rival` 프리팹화(−4)를 함께 넣어 123으로 내리는 것을 권한다.
+
+같은 단계에 묶기로 한 `ManualExplorationUILogic` 분해(1,032/900 · 메서드 81/80)는 아직 남아 있다.
+반면 **`HeadquartersUILogic` 분해는 불필요하다** — §6.2의 "816줄, 남은 `CLASS_LINE_BUDGET` 36건에 포함"은
+낡은 서술이고 실측 815줄 / limit 900으로 현재 실패 목록에 없다.

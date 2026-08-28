@@ -696,14 +696,14 @@ script AutoExplorationSimulationLogic extends Logic
 					if (party.avoidToken or "") == "" and plan.avoidTokens ~= nil and #(plan.avoidTokens) > 0 then
 						party.avoidToken = plan.avoidTokens[1]
 					end
-					log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(plan.strategyId)
+					if not Environment:IsPublishedPlay() then log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(plan.strategyId)
 						.. " hunt=" .. tostring(#(plan.huntTokens or {}))
 						.. " avoid=" .. tostring(#(plan.avoidTokens or {}))
 						.. " cooperate=" .. tostring(#(plan.cooperateTokens or {}))
-						.. " farm=" .. tostring(plan.aggressiveFarming == true))
+						.. " farm=" .. tostring(plan.aggressiveFarming == true)) end
 				elseif party.directive ~= nil and party.directive ~= ""
 					and not Environment:IsPublishedPlay() then
-					log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive))
+					if not Environment:IsPublishedPlay() then log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive)) end
 				end
 				if not Environment:IsPublishedPlay() then
 					-- Runs once per party per plan freeze, and every auto run freezes a plan.
@@ -807,7 +807,7 @@ script AutoExplorationSimulationLogic extends Logic
 		for actionIndex = 1, maxSteps do
 			if run.state == "TIMEOUT" then
 				if untilAllStop == true then
-					log("DE-AUTO SHARED_ROUND_STOP reason=DUNGEON_CLOSED i=" .. tostring(actionIndex))
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STOP reason=DUNGEON_CLOSED i=" .. tostring(actionIndex)) end
 				end
 				stoppedEarly = true
 				break
@@ -847,21 +847,21 @@ script AutoExplorationSimulationLogic extends Logic
 				local activeCount = self:CountActiveParties(run)
 				if (actionIndex == 1 or actionIndex % 16 == 0)
 					and not Environment:IsPublishedPlay() then
-					log("DE-AUTO SHARED_ROUND_STEP i=" .. tostring(actionIndex)
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STEP i=" .. tostring(actionIndex)
 						.. " active=" .. tostring(activeCount)
 						.. " parties=" .. tostring(#(run.partyOrder or {}))
-						.. " stop=" .. tostring(run.stopReason or "NONE"))
+						.. " stop=" .. tostring(run.stopReason or "NONE")) end
 				end
 				if activeCount <= 0 then
-					log("DE-AUTO SHARED_ROUND_STOP reason=ALL_INACTIVE i=" .. tostring(actionIndex))
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STOP reason=ALL_INACTIVE i=" .. tostring(actionIndex)) end
 					stoppedEarly = true
 					break
 				end
 			end
 			if not step.shouldContinue then
 				if untilAllStop == true then
-					log("DE-AUTO SHARED_ROUND_STOP reason=NO_ACTING_PARTY i=" .. tostring(actionIndex)
-						.. " runState=" .. tostring(run.state or ""))
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STOP reason=NO_ACTING_PARTY i=" .. tostring(actionIndex)
+						.. " runState=" .. tostring(run.state or "")) end
 				end
 				stoppedEarly = true
 				break

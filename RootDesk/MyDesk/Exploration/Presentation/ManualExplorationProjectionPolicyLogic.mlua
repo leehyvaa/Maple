@@ -166,109 +166,6 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientTraceIntel(table intel)
-		-- Trace-only detection never discloses a rival marker, identity, or exact route below the authored tier.
-		if intel == nil or intel.tier == nil or intel.tier == "NOT_FOUND" then
-			return { kind = "NONE" }
-		end
-		local tier = intel.tier
-		local result = { kind = "TRACE", tier = tier }
-		if tier == "APPROXIMATE_AGE" or tier == "EXACT_AGE_AND_DIRECTION"
-			or tier == "DIRECTION_AGE_AND_INJURY" then
-			result.age = intel.age or 0
-		end
-		if tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY" then
-			result.fromNodeId = intel.fromNodeId or ""
-			result.toNodeId = intel.toNodeId or ""
-			result.noticeKey = tier .. ":" .. tostring(result.age or 0) .. ":" .. tostring(result.toNodeId or "")
-		else
-			result.noticeKey = tier .. ":" .. tostring(result.age or 0)
-		end
-		result.injuryVisible = tier == "DIRECTION_AGE_AND_INJURY"
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ProjectClientDiscoveredNodeTypes(table party)
-		-- Only visited nodes may carry a type across the server/client boundary.
-		local result = { schemaVersion = 1 }
-		if party == nil then
-			return result
-		end
-		for nodeId, visited in pairs(party.visited or {}) do
-			if nodeId ~= "schemaVersion" and visited == true then
-				result[nodeId] = party.discoveredNodeTypes ~= nil
-					and (party.discoveredNodeTypes[nodeId] or "UNKNOWN") or "UNKNOWN"
-			end
-		end
-		if party.nodeId ~= nil and party.nodeId ~= "" then
-			result[party.nodeId] = party.discoveredNodeTypes ~= nil
-				and (party.discoveredNodeTypes[party.nodeId] or "UNKNOWN") or "UNKNOWN"
-		end
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildClientVisitedNodeSet(table playerParty)
-		-- Builds the authoritative visited set used by every manual-map disclosure decision.
-		local result = {}
-		if playerParty == nil then
-			return result
-		end
-		for nodeId, visited in pairs(playerParty.visited or {}) do
-			if nodeId ~= "schemaVersion" and visited == true then
-				result[nodeId] = true
-			end
-		end
-		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
-			result[playerParty.nodeId] = true
-		end
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildClientVisibleNodeSet(table manual, table playerParty)
-		-- Manual fog-of-war reveals visited nodes plus their direct neighbors only.
-		local visited = self:BuildClientVisitedNodeSet(playerParty)
-		local visible = {}
-		for nodeId, _ in pairs(visited) do
-			visible[nodeId] = true
-			for _, neighborId in ipairs(manual ~= nil and manual.graph ~= nil
-				and manual.graph.adjacency ~= nil and (manual.graph.adjacency[nodeId] or {}) or {}) do
-				visible[neighborId] = true
-			end
-		end
-		return visible
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsManualNodeAdjacent(table manual, string fromNodeId, string toNodeId)
-		-- Checks adjacency without exposing the rest of the graph.
-		if manual == nil or manual.graph == nil or manual.graph.adjacency == nil then
-			return false
-		end
-		for _, neighborId in ipairs(manual.graph.adjacency[fromNodeId] or {}) do
-			if neighborId == toNodeId then
-				return true
-			end
-		end
-		return false
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean CanProjectRivalMarker(table manual, table playerParty, table rivalParty)
-		-- Server authority: player only receives rival markers when player has an active known position (contact, proximity, or directional trace).
-		if playerParty == nil or rivalParty == nil or rivalParty.state ~= "ACTIVE" then
-			return false
-		end
-		if playerParty.nodeId == rivalParty.nodeId then
-			return true
-		end
-		local knownNodeId = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, rivalParty)
-		return knownNodeId ~= ""
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ProjectClientCombatDefeat(table manual, table playerParty)
 		-- Whitelists the frozen defeat policy and latest public outcome without exposing keys or algorithms.
 		local policy = type(manual) == "table" and (manual.combatDefeatPolicy or {}) or {}
@@ -298,8 +195,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientManual(any projector, table manual)
-		local projectorHandle = projector
+	method table ProjectClientManual(table manual)
 		-- Produces the reconnect-safe fog-of-war view while the component retains persistence ownership.
 		if manual == nil then
 			return nil
@@ -307,8 +203,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		local playerPartyId = manual.playerPartyId or "P01"
 		local sourceParties = manual.parties or {}
 		local playerParty = sourceParties[playerPartyId]
-		local parties = self:BuildClientPartyProjection(projectorHandle, manual, sourceParties, playerPartyId, playerParty)
-		local graphProjection = self:BuildClientGraphProjection(projectorHandle, manual, playerParty)
+		local parties = self:BuildClientPartyProjection(manual, sourceParties, playerPartyId, playerParty)
+		local graphProjection = self:BuildClientGraphProjection(manual, playerParty)
 		local clientPartyOrder = {}
 		for _, partyId in ipairs(manual.partyOrder or {}) do
 			if parties[partyId] ~= nil then
@@ -330,10 +226,10 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			playerPartyId = playerPartyId, parties = parties, partyOrder = clientPartyOrder,
 			graph = graphProjection.graph,
 			matchSummary = manual.matchSummary or {},
-			nodeStates = projectorHandle:ProjectClientNodeStates(manual, playerParty),
+			nodeStates = _PlayerRunStateClientProjectionSupportLogic:ProjectClientNodeStates(manual, playerParty),
 			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
 			dungeonGrade = manual.dungeonGrade or "",
-			environment = projectorHandle:ProjectClientEnvironment(manual.environment),
+			environment = _PlayerRunStateClientProjectionSupportLogic:ProjectClientEnvironment(manual.environment),
 			combatDefeat = combatDefeat,
 			moveTargets = moveTargets,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
@@ -341,11 +237,11 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientPartyProjection(PlayerRunStateComponent projector, table manual, table sourceParties, string playerPartyId, table playerParty)
-		-- Projects player and rival parties through the typed client snapshot projector.
+	method table BuildClientPartyProjection(table manual, table sourceParties, string playerPartyId, table playerParty)
+		-- Projects player and rival parties through the run-state client projection support.
 		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
 		if playerParty ~= nil then
-			parties[playerPartyId] = projector:ProjectClientPlayerParty(manual, playerParty)
+			parties[playerPartyId] = _PlayerRunStateClientProjectionSupportLogic:ProjectClientPlayerParty(manual, playerParty)
 		end
 		for partyId, party in pairs(sourceParties) do
 			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table" and party.state == "ACTIVE" then
@@ -353,7 +249,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				local knownNodeId = playerParty ~= nil and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, party) or ""
 				if isContact or knownNodeId ~= "" then
 					local displayNodeId = isContact and party.nodeId or knownNodeId
-					parties[partyId] = projector:ProjectClientRivalParty(party, displayNodeId)
+					parties[partyId] = _PlayerRunStateClientProjectionSupportLogic:ProjectClientRivalParty(party, displayNodeId)
 				end
 			end
 		end
@@ -361,11 +257,11 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientGraphProjection(PlayerRunStateComponent projector, table manual, table playerParty)
-		-- Projects the visible graph through the typed client snapshot projector.
+	method table BuildClientGraphProjection(table manual, table playerParty)
+		-- Projects the visible graph through the run-state client projection support.
 		local graph = manual.graph or {}
-		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
-		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)
+		local visitedNodes = _PlayerRunStateClientProjectionSupportLogic:BuildClientVisitedNodeSet(playerParty)
+		local visibleNodes = _PlayerRunStateClientProjectionSupportLogic:BuildClientVisibleNodeSet(manual, playerParty)
 		local presentationNodes = graph.presentationNodes or {}
 		local presentationEdges = graph.presentationEdges or {}
 		local clientNodeOrder = {}
@@ -408,7 +304,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			local revealEdge = visibleNodes[edge.fromNodeId] == true and visibleNodes[edge.toNodeId] == true
 				and (visitedNodes[edge.fromNodeId] == true or visitedNodes[edge.toNodeId] == true)
 			if revealEdge then
-				table.insert(clientEdgeOrder, projector:CopyClientSafe(edge))
+				table.insert(clientEdgeOrder, _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(edge))
 				clientEdgeIds[edge.edgeId] = true
 			end
 		end
@@ -430,58 +326,5 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges } }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildPlayerMemberHud(table party, table hpMembers)
-		-- Builds the ordered player portrait HUD projection consumed by PartyStatusHudUI.
-		local rows = {}
-		local snapshots = type(party) == "table" and (party.snapshots or {}) or {}
-		for _, hpRow in ipairs(hpMembers or {}) do
-			if type(hpRow) == "table" then
-				local memberIndex = math.floor(hpRow.memberIndex or 0)
-				local snapshot = snapshots[memberIndex]
-				local injurySeverity = "NONE"
-				local appearance = nil
-				if type(snapshot) == "table" then
-					injurySeverity = string.upper(snapshot.injurySeverity or "NONE")
-					local equipment = snapshot.equipmentBonuses or {}
-					local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
-					appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
-						_AppearanceCodeLogic:Decode(appearanceCode),
-						snapshot.templateId or "",
-						equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
-				end
-				table.insert(rows, {
-					memberIndex = memberIndex,
-					hpBp = math.floor(hpRow.hpBp or 0),
-					hpPercent = hpRow.hpPercent or 0,
-					injurySeverity = injurySeverity,
-					appearance = appearance,
-					statusRefs = { schemaVersion = 1 }
-				})
-			end
-		end
-		return { schemaVersion = 1, rows = rows }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildRivalHudPercentOnly(table otherParty)
-		-- Builds a percent-only rival HUD without appearance or injury disclosure.
-		local hpSummary = _ExplorationPartyHpDomainLogic:BuildOrderedMemberHpSummary(otherParty)
-		local rows = {}
-		if hpSummary.ok then
-			for _, hpRow in ipairs(hpSummary.members or {}) do
-				if type(hpRow) == "table" then
-					table.insert(rows, {
-						memberIndex = math.floor(hpRow.memberIndex or 0),
-						hpBp = math.floor(hpRow.hpBp or 0),
-						hpPercent = hpRow.hpPercent or 0
-					})
-				end
-			end
-		else
-			log_error("DE-HUD RIVAL_HP_PROJECTION_FAILED code=" .. tostring(hpSummary.code))
-		end
-		return { schemaVersion = 1, healthVisibility = "PERCENT_ONLY", rows = rows }
-	end
 
 end

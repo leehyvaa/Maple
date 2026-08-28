@@ -384,9 +384,9 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			hpChanged = self:ApplyAutoReplayMemberHp(party, row.memberHpSummary)
 			if hpChanged then
 				_PartyStatusHudUILogic:PresentManual(party)
-				log("DE-AUTO REPLAY_MEMBER_HP_SYNC index=" .. tostring(view.AutoReplayIndex)
+				if not Environment:IsPublishedPlay() then log("DE-AUTO REPLAY_MEMBER_HP_SYNC index=" .. tostring(view.AutoReplayIndex)
 					.. " rows=" .. tostring(#row.memberHpSummary)
-					.. " average=" .. tostring(party.averageMemberHpPercent or 0))
+					.. " average=" .. tostring(party.averageMemberHpPercent or 0)) end
 			end
 		end
 		if row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
@@ -419,15 +419,15 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				-- The combat replay owns the screen until its terminal cue. Leaving the
 				-- observer map visible here covers the battle stage and looks frozen.
 				view.ScreenRoot.Enable = false
-				log("DE-AUTO REPLAY_MAP_SUSPENDED battleCues=" .. tostring(#battle.replay.cues))
+				if not Environment:IsPublishedPlay() then log("DE-AUTO REPLAY_MAP_SUSPENDED battleCues=" .. tostring(#battle.replay.cues)) end
 				_UIScreenStateLogic:Navigate("START_AUTO_BATTLE_REPLAY", _HttpService:JSONEncode({ replay = battle.replay }))
 				return
 			end
 		end
-		log("DE-AUTO REPLAY_STEP index=" .. tostring(view.AutoReplayIndex)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO REPLAY_STEP index=" .. tostring(view.AutoReplayIndex)
 			.. " total=" .. tostring(#view.AutoReplayTrace)
 			.. " speed=" .. tostring(view.AutoReplaySpeed)
-			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn))
+			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn)) end
 	end
 
 	@ExecSpace("ClientOnly")

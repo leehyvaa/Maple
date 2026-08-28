@@ -114,21 +114,7 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent ChampionsRoster1Button = "86288c6d-a895-4ac6-a513-0d2a5c222f64"
 
-	property ButtonComponent ChampionsRoster2Button = "926bc0f2-7d77-49f8-b449-5c1d662d9f3a"
-
-	property ButtonComponent ChampionsRoster3Button = "3ca4eedc-3a93-47f3-b137-6066f568a558"
-
-	property ButtonComponent ChampionsRoster4Button = "237e9541-c12e-4023-aaf1-e0e1448a12ec"
-
-	property ButtonComponent ChampionsRoster5Button = "57bfe099-0913-4b3a-80e5-d84a40caf713"
-
-	property ButtonComponent ChampionsRoster6Button = "48e43c7f-c3b4-4405-acff-704d96fef36f"
-
-	property ButtonComponent ChampionsRoster7Button = "be104c20-7aae-4024-b985-a5073c040641"
-
-	property ButtonComponent ChampionsRoster8Button = "af07d5c4-ec03-4ff6-bf93-16ee7df38648"
-
-	property ButtonComponent ChampionsRoster9Button = "9c075623-671d-4528-8270-3e3fec58c47b"
+	property table ChampionsRosterButtons = nil
 
 	property ButtonComponent JoinChampionsQueueButton = "54d92718-7dcf-4fb1-8668-f0b0ed3026d3"
 
@@ -581,6 +567,27 @@ script HeadquartersUILogic extends Logic
 	method void CycleChampionsRoster(integer slotIndex)
 		-- Cycles one championship roster slot through eligible characters.
 		_HeadquartersChampionsPresenterLogic:CycleRosterSlot(self, slotIndex)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetChampionsRosterButtons()
+		-- Builds the 3x3 roster grid by cloning slot 1 so the .ui keeps a single static slot.
+		if self.ChampionsRosterButtons ~= nil then
+			return self.ChampionsRosterButtons
+		end
+		local buttons = { self.ChampionsRoster1Button }
+		local template = self.ChampionsRoster1Button.Entity
+		local columns = { -280, 0, 280 }
+		local rows = { -86, -150, -214 }
+		for index = 2, 9 do
+			local clone = template:Clone("Roster" .. tostring(index) .. "Button")
+			clone.UITransformComponent.anchoredPosition = Vector2(columns[((index - 1) % 3) + 1],
+				rows[math.floor((index - 1) / 3) + 1])
+			table.insert(buttons, clone.ButtonComponent)
+		end
+		self.ChampionsRosterButtons = buttons
+		log("DE-UI HQ_ROSTER_SLOTS built=" .. tostring(#buttons))
+		return buttons
 	end
 
 	@ExecSpace("ClientOnly")

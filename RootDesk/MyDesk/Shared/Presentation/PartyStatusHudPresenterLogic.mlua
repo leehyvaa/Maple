@@ -240,7 +240,7 @@ script PartyStatusHudPresenterLogic extends Logic
 			end
 		end
 		if #statuses > slotCount then
-			log("DE-HUD STATUS_OVERFLOW count=" .. tostring(#statuses))
+			if not Environment:IsPublishedPlay() then log("DE-HUD STATUS_OVERFLOW count=" .. tostring(#statuses)) end
 		end
 		if view ~= nil then
 			if view.StatusHandlers == nil then
@@ -269,7 +269,7 @@ script PartyStatusHudPresenterLogic extends Logic
 						local touchPoint = event ~= nil and event.TouchPoint or nil
 						view.HoveredHandlerKey = capturedKey
 						self:ShowTooltip(view, title, body, touchPoint)
-						log("DE-HUD TOOLTIP status=" .. tostring(statusId))
+						if not Environment:IsPublishedPlay() then log("DE-HUD TOOLTIP status=" .. tostring(statusId)) end
 					end)
 					local exitHandler = slotEntity:ConnectEvent(UITouchExitEvent, function(event)
 						if view.HoveredHandlerKey == capturedKey then

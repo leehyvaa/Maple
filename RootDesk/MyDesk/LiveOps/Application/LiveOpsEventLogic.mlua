@@ -22,7 +22,7 @@ script LiveOpsEventLogic extends Logic
 		if _Priority2LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then
 			self.CatalogRevision = _Priority2LiveOpsCatalogLogic.Revision
 			self:RefreshStatuses(true)
-			log("DE-P2 EVENT_CATALOG_REVISION revision=" .. tostring(self.CatalogRevision))
+			if not Environment:IsPublishedPlay() then log("DE-P2 EVENT_CATALOG_REVISION revision=" .. tostring(self.CatalogRevision)) end
 			return
 		end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -41,7 +41,7 @@ script LiveOpsEventLogic extends Logic
 				local nextStatus = _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
 				local previous = self.StatusById[id] or 0
 				self.StatusById[id] = nextStatus
-				if isInit or previous ~= nextStatus then log("DE-P2 EVENT_STATUS id=" .. id .. " prev=" .. tostring(previous) .. " current=" .. tostring(nextStatus)) end
+				if (isInit or previous ~= nextStatus) and not Environment:IsPublishedPlay() then log("DE-P2 EVENT_STATUS id=" .. id .. " prev=" .. tostring(previous) .. " current=" .. tostring(nextStatus)) end
 				for _, boundary in ipairs({ item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs }) do
 					if boundary > now and (self.NextBoundaryAtUtcMs == 0 or boundary < self.NextBoundaryAtUtcMs) then self.NextBoundaryAtUtcMs = boundary end
 				end

@@ -609,7 +609,8 @@ text("ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/IdentityPanel/IdentityText",
     image_ruid: image,
   });
 });
-for (let index = 1; index <= 9; index += 1) {
+// Slot 1 only: HeadquartersUILogic:GetChampionsRosterButtons() clones it into the 3x3 grid at runtime.
+for (let index = 1; index <= 1; index += 1) {
   const col = (index - 1) % 3;
   const row = Math.floor((index - 1) / 3);
   button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster${index}Button`, `명단 ${index}`, {
@@ -702,14 +703,6 @@ b.write("ui/HeadquartersUI.ui", {
       MinorLeagueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/MinorLeagueButton",
       SeasonCosmeticButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/SeasonCosmeticButton",
       ChampionsRoster1Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster1Button",
-      ChampionsRoster2Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster2Button",
-      ChampionsRoster3Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster3Button",
-      ChampionsRoster4Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster4Button",
-      ChampionsRoster5Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster5Button",
-      ChampionsRoster6Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster6Button",
-      ChampionsRoster7Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster7Button",
-      ChampionsRoster8Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster8Button",
-      ChampionsRoster9Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster9Button",
       JoinChampionsQueueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/JoinChampionsQueueButton",
       StrategyBossButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyBossButton",
       StrategyFastButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyFastButton",

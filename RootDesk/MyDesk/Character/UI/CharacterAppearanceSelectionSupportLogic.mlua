@@ -1,0 +1,247 @@
+@Logic
+script CharacterAppearanceSelectionSupportLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Owns the appearance flow of the character detail modal: which appearance index is selected,
+		-- how the avatar preview is applied, and the token-purchase / save confirmation path. The modal
+		-- keeps its bindings and passes itself in, so this class holds no screen state of its own.
+		log("DE-ARCH CHARACTER_APPEARANCE_SELECTION_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetAppearanceSelection(CharacterDetailUILogic view)
+		-- Copies the selected character's stored indices into the local, unsaved preview state.
+		local character = view:CurrentCharacter()
+		if character == nil or character.appearance == nil then
+			return
+		end
+		view.HairIndex = character.appearance.hairIndex or 1
+		view.FaceIndex = character.appearance.faceIndex or 1
+		view.OutfitIndex = character.appearance.outfitIndex or 1
+		view.WingIndex = 1
+		local selectedWing = character.appearance.wingCosmeticId or ""
+		if selectedWing == "" then
+			selectedWing = "NONE"
+		end
+		for index, option in ipairs(self:WingCosmeticOptions(view)) do
+			if option.id == selectedWing then
+				view.WingIndex = index
+				break
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer AppearanceCount(CharacterDetailUILogic view, string category)
+		-- Reads server-projected catalog counts; the UI owns no asset-pool constants.
+		local options = view.Snapshot ~= nil and view.Snapshot.appearanceOptions or nil
+		local counts = options ~= nil and options.counts or nil
+		return math.max(1, counts ~= nil and (counts[category] or 1) or 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table WingCosmeticOptions(CharacterDetailUILogic view)
+		-- Updates client presentation state for wing cosmetic options.
+		local options = view.Snapshot ~= nil and view.Snapshot.appearanceOptions or nil
+		local wings = options ~= nil and options.wingCosmetics or nil
+		if wings == nil or #wings == 0 then
+			return { { id = "NONE", displayName = _PresentationCopyCatalogLogic:Text("ui.character.003") } }
+		end
+		return wings
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrentWingCosmeticId(CharacterDetailUILogic view)
+		-- Updates client presentation state for current wing cosmetic id.
+		local wings = self:WingCosmeticOptions(view)
+		view.WingIndex = math.max(1, math.min(#wings, view.WingIndex))
+		return wings[view.WingIndex].id or "NONE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string WingCosmeticLabel(CharacterDetailUILogic view, string cosmeticId)
+		-- Updates client presentation state for wing cosmetic label.
+		for _, option in ipairs(self:WingCosmeticOptions(view)) do
+			if option.id == cosmeticId then
+				if option.localeKey ~= nil and option.localeKey ~= "" then
+					return _PresentationCopyCatalogLogic:Text(option.localeKey)
+				end
+				return option.displayName or option.id
+			end
+		end
+		return cosmeticId or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ClientAppearance(CharacterDetailUILogic view)
+		-- Returns the selected character's authoritative 17-slot appearance from the server snapshot.
+		local character = view:CurrentCharacter()
+		if character == nil then
+			return nil
+		end
+		return character.renderAppearance or character.appearance
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAvatarPreview(CharacterDetailUILogic view)
+		-- Keeps the old preview covered until the selected appearance is fully cached and assembled.
+		local appearance = self:ClientAppearance(view)
+		if appearance == nil then
+			return
+		end
+		view.AvatarApplySerial += 1
+		local requestSerial = view.AvatarApplySerial
+		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			if requestSerial ~= view.AvatarApplySerial or not view.ScreenRoot.Enable then
+				return
+			end
+			view.AvatarPreview.Entity.Enable = false
+			if not loaded then
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.004")
+				return
+			end
+			_AvatarAppearanceUILogic:Apply(view.AvatarPreview.Entity, appearance)
+			if view.AvatarSettleTimerId > 0 then
+				_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			end
+			local settleSeconds = _UIPresentationRuleCatalogLogic:GetNumber("CHARACTER_AVATAR_SETTLE_SECONDS")
+			view.AvatarSettleTimerId = _TimerService:SetTimerOnce(function()
+				view.AvatarSettleTimerId = 0
+				if requestSerial == view.AvatarApplySerial and view.ScreenRoot.Enable then
+					view.AvatarPreview.Entity.Enable = true
+				end
+			end, math.max(0, settleSeconds))
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer WrapAppearanceIndex(integer index, integer count, integer direction)
+		-- Wraps a 1-based catalog index so left/right arrows stay inside the projected pool.
+		local safeCount = math.max(1, count)
+		return ((index - 1 + direction) % safeCount) + 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleAppearance(CharacterDetailUILogic view, string category, integer direction)
+		-- Cycles only within the server-projected catalog boundary.
+		local step = direction == 0 and 1 or direction
+		if category == "HAIR" then
+			view.HairIndex = self:WrapAppearanceIndex(view.HairIndex, self:AppearanceCount(view, "HAIR"), step)
+		elseif category == "FACE" then
+			view.FaceIndex = self:WrapAppearanceIndex(view.FaceIndex, self:AppearanceCount(view, "FACE"), step)
+		elseif category == "OUTFIT" then
+			view.OutfitIndex = self:WrapAppearanceIndex(view.OutfitIndex, self:AppearanceCount(view, "OUTFIT"), step)
+		else
+			local wings = self:WingCosmeticOptions(view)
+			view.WingIndex = self:WrapAppearanceIndex(view.WingIndex, math.max(1, #wings), step)
+		end
+		log("DE-CHAR APPEARANCE_CYCLE category=" .. category .. " dir=" .. tostring(step)
+			.. " hair=" .. tostring(view.HairIndex) .. " face=" .. tostring(view.FaceIndex)
+			.. " outfit=" .. tostring(view.OutfitIndex) .. " wing=" .. tostring(view.WingIndex))
+		view:RenderActionLabels()
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void RequestAppearanceChange(CharacterDetailUILogic view)
+		-- Opens a confirm popup: spend an owned token, or buy one with dimension crystals.
+		local character = view:CurrentCharacter()
+		if character == nil or character.runLocked == true then
+			return
+		end
+		if view.AppearancePurchaseInFlight then
+			return
+		end
+		local tokens = view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
+		if tokens > 0 then
+			self:OpenAppearanceConfirm(view, "APPLY")
+		else
+			self:OpenAppearanceConfirm(view, "BUY")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenAppearanceConfirm(CharacterDetailUILogic view, string mode)
+		-- Shows the appearance confirm popup with the owned-token count in the top-right.
+		view.AppearanceConfirmMode = mode
+		local tokens = view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
+		view.AppearanceConfirmOwnedText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.047") .. tostring(tokens)
+		view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.045")
+		view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.046")
+		if mode == "BUY" then
+			view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.081")
+		else
+			view.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
+		end
+		view.AppearanceConfirmPopup.Enable = true
+		log("DE-CHAR APPEARANCE_CONFIRM mode=" .. mode .. " tokens=" .. tostring(tokens))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseAppearanceConfirm(CharacterDetailUILogic view)
+		-- Hides the appearance confirm popup without changing catalog preview state.
+		view.AppearanceConfirmMode = ""
+		view.AppearanceConfirmPopup.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmAppearanceChange(CharacterDetailUILogic view)
+		-- Confirms either a dimension-crystal purchase or a token spend for the previewed look.
+		local mode = view.AppearanceConfirmMode
+		if mode == "BUY" then
+			self:PurchaseAppearanceToken(view)
+			return
+		end
+		if mode == "APPLY" then
+			self:CloseAppearanceConfirm(view)
+			self:SaveAppearance(view)
+			return
+		end
+		self:CloseAppearanceConfirm(view)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PurchaseAppearanceToken(CharacterDetailUILogic view)
+		-- Buys CASH_APPEARANCE_TOKEN with dimension crystals, then applies the previewed look.
+		if view.AppearancePurchaseInFlight then
+			return
+		end
+		local bridge = view:GetBridge()
+		if bridge == nil then
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
+			self:CloseAppearanceConfirm(view)
+			return
+		end
+		local productId = view.Snapshot ~= nil and view.Snapshot.appearanceTokenProductId or "CASH_APPEARANCE_TOKEN"
+		if productId == nil or productId == "" then
+			productId = "CASH_APPEARANCE_TOKEN"
+		end
+		view.AppearancePurchaseInFlight = true
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.083")
+		log("DE-CHAR APPEARANCE_BUY product=" .. productId)
+		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, productId, 1,
+			"meta-appearance-buy-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SaveAppearance(CharacterDetailUILogic view)
+		-- Requests an atomic appearance-token spend and saved appearance update.
+		local character = view:CurrentCharacter()
+		if character == nil then
+			return
+		end
+		local bridge = view:GetBridge()
+		if bridge == nil then
+			return
+		end
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.007")
+		log("DE-CHAR APPEARANCE_APPLY hair=" .. tostring(view.HairIndex)
+			.. " face=" .. tostring(view.FaceIndex) .. " outfit=" .. tostring(view.OutfitIndex)
+			.. " wing=" .. self:CurrentWingCosmeticId(view))
+		_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomize(bridge, character.characterId, view.HairIndex, view.FaceIndex, view.OutfitIndex,
+			self:CurrentWingCosmeticId(view),
+			"meta-appearance-" .. _UtilLogic:NewGuid())
+	end
+
+end

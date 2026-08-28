@@ -68,10 +68,14 @@ for (let index = 1; index <= 5; index += 1) requireEntity(dispatch, `${dispatchS
 forbidPattern(dispatch, /\/MemberButton(?:0[1-9]|[12][0-9]|30)$/, "dispatch");
 
 const dispatchView = "RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchUILogic.mlua";
+// The roster card painting (including the five authored promotion stars) moved into the dispatch
+// roster view support in step 25, so the star-name contract is checked where the code now lives.
+const dispatchRosterView = "RootDesk/MyDesk/Expedition/UI/ExpeditionDispatchRosterViewSupportLogic.mlua";
 for (let index = 1; index <= 5; index += 1) {
-  requireSource(dispatchView, new RegExp(`GetChildByName\\(\"Star${index}\"\\)`), `dispatch-star-${index}`);
+  requireSource(dispatchRosterView, new RegExp(`GetChildByName\\(\"Star${index}\"\\)`), `dispatch-star-${index}`);
 }
 forbidSource(dispatchView, /PromotionStar/, "dispatch-promotion-star-name");
+forbidSource(dispatchRosterView, /PromotionStar/, "dispatch-roster-promotion-star-name");
 forbidSource(dispatchView, /MemberButtons|MemberNameEntities|MemberStateEntities|MemberStarEntities|MemberCellHandlers/, "dispatch-recycle-legacy-state");
 const dispatchPresenter = "RootDesk/MyDesk/Expedition/Presentation/ExpeditionDispatchRosterPresenterLogic.mlua";
 requireSource(dispatchPresenter, /math\.min\(5,/, "dispatch-five-star-cap");

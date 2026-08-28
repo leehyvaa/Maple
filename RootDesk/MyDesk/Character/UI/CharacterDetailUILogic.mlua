@@ -136,49 +136,55 @@ script CharacterDetailUILogic extends Logic
 		self.Handlers.hairPrev = self.HairPrevButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the hair catalog backward.
-				self:CycleAppearance("HAIR", -1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "HAIR", -1)
 			end)
 		self.Handlers.hairNext = self.HairNextButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the hair catalog forward.
-				self:CycleAppearance("HAIR", 1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "HAIR", 1)
 			end)
 		self.Handlers.facePrev = self.FacePrevButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the face catalog backward.
-				self:CycleAppearance("FACE", -1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "FACE", -1)
 			end)
 		self.Handlers.faceNext = self.FaceNextButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the face catalog forward.
-				self:CycleAppearance("FACE", 1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "FACE", 1)
 			end)
 		self.Handlers.outfitPrev = self.OutfitPrevButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the outfit catalog backward.
-				self:CycleAppearance("OUTFIT", -1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "OUTFIT", -1)
 			end)
 		self.Handlers.outfitNext = self.OutfitNextButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the outfit catalog forward.
-				self:CycleAppearance("OUTFIT", 1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "OUTFIT", 1)
 			end)
 		self.Handlers.wingPrev = self.WingPrevButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the wing catalog backward.
-				self:CycleAppearance("WING", -1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "WING", -1)
 			end)
 		self.Handlers.wingNext = self.WingNextButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the wing catalog forward.
-				self:CycleAppearance("WING", 1)
+				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "WING", 1)
 			end)
 		self.Handlers.appearance = self.SaveAppearanceButton.Entity:ConnectEvent(ButtonClickEvent,
-			self.RequestAppearanceChange)
+			function()
+				_CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(self)
+			end)
 		self.Handlers.appearanceConfirmYes = self.AppearanceConfirmYesButton.Entity:ConnectEvent(ButtonClickEvent,
-			self.ConfirmAppearanceChange)
+			function()
+				_CharacterAppearanceSelectionSupportLogic:ConfirmAppearanceChange(self)
+			end)
 		self.Handlers.appearanceConfirmNo = self.AppearanceConfirmNoButton.Entity:ConnectEvent(ButtonClickEvent,
-			self.CloseAppearanceConfirm)
+			function()
+				_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
+			end)
 		self.Handlers.interact = self.InteractButton.Entity:ConnectEvent(ButtonClickEvent, self.Interact)
 		self.Handlers.career = self.CareerTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
@@ -211,15 +217,15 @@ script CharacterDetailUILogic extends Logic
 			self.ConfirmInstructor)
 		self.Handlers.personalityEnter = self.PersonalityBadge.Entity:ConnectEvent(UITouchEnterEvent,
 			function()
-				self:ShowPersonalityTooltip(nil)
+				_CharacterPersonalityDisplaySupportLogic:ShowPersonalityTooltip(self, nil)
 			end)
 		self.Handlers.personalityExit = self.PersonalityBadge.Entity:ConnectEvent(UITouchExitEvent,
 			function()
-				self:HidePersonalityTooltip()
+				_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
 			end)
 		self.Handlers.personalityClick = self.PersonalityBadge.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				self:TogglePersonalityTooltip()
+				_CharacterPersonalityDisplaySupportLogic:TogglePersonalityTooltip(self)
 			end)
 		self.AvatarPreview.Entity.Enable = false
 		self.AppearanceConfirmPopup.Enable = false
@@ -266,7 +272,7 @@ script CharacterDetailUILogic extends Logic
 		end
 		self.ScreenRoot.Enable = true
 		self.AvatarPreview.Entity.Enable = false
-		self:CloseAppearanceConfirm()
+		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
 		self.AppearancePurchaseInFlight = false
 		self.SnapshotLoadSerial += 1
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.001")
@@ -289,8 +295,8 @@ script CharacterDetailUILogic extends Logic
 			self.AvatarSettleTimerId = 0
 		end
 		self.AvatarPreview.Entity.Enable = false
-		self:CloseAppearanceConfirm()
-		self:HidePersonalityTooltip()
+		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
+		_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
 		self.AppearancePurchaseInFlight = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
@@ -302,7 +308,7 @@ script CharacterDetailUILogic extends Logic
 		if self.Snapshot == nil or #self.Snapshot.characters == 0 then
 			return
 		end
-		self:HidePersonalityTooltip()
+		_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
 		self.SelectedIndex += direction
 		if self.SelectedIndex < 1 then
 			self.SelectedIndex = #self.Snapshot.characters
@@ -310,141 +316,8 @@ script CharacterDetailUILogic extends Logic
 		if self.SelectedIndex > #self.Snapshot.characters then
 			self.SelectedIndex = 1
 		end
-		self:ResetAppearanceSelection()
+		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
 		self:Render()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ResetAppearanceSelection()
-		-- Copies the selected character's stored indices into the local, unsaved preview state.
-		local character = self:CurrentCharacter()
-		if character == nil or character.appearance == nil then
-			return
-		end
-		self.HairIndex = character.appearance.hairIndex or 1
-		self.FaceIndex = character.appearance.faceIndex or 1
-		self.OutfitIndex = character.appearance.outfitIndex or 1
-		self.WingIndex = 1
-		local selectedWing = character.appearance.wingCosmeticId or ""
-		if selectedWing == "" then
-			selectedWing = "NONE"
-		end
-		for index, option in ipairs(self:WingCosmeticOptions()) do
-			if option.id == selectedWing then
-				self.WingIndex = index
-				break
-			end
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method integer AppearanceCount(string category)
-		-- Reads server-projected catalog counts; the UI owns no asset-pool constants.
-		local options = self.Snapshot ~= nil and self.Snapshot.appearanceOptions or nil
-		local counts = options ~= nil and options.counts or nil
-		return math.max(1, counts ~= nil and (counts[category] or 1) or 1)
-	end
-
-	@ExecSpace("ClientOnly")
-	method table WingCosmeticOptions()
-		-- Updates client presentation state for wing cosmetic options.
-		local options = self.Snapshot ~= nil and self.Snapshot.appearanceOptions or nil
-		local wings = options ~= nil and options.wingCosmetics or nil
-		if wings == nil or #wings == 0 then
-			return { { id = "NONE", displayName = _PresentationCopyCatalogLogic:Text("ui.character.003") } }
-		end
-		return wings
-	end
-
-	@ExecSpace("ClientOnly")
-	method string CurrentWingCosmeticId()
-		-- Updates client presentation state for current wing cosmetic id.
-		local wings = self:WingCosmeticOptions()
-		self.WingIndex = math.max(1, math.min(#wings, self.WingIndex))
-		return wings[self.WingIndex].id or "NONE"
-	end
-
-	@ExecSpace("ClientOnly")
-	method string WingCosmeticLabel(string cosmeticId)
-		-- Updates client presentation state for wing cosmetic label.
-		for _, option in ipairs(self:WingCosmeticOptions()) do
-			if option.id == cosmeticId then
-				if option.localeKey ~= nil and option.localeKey ~= "" then
-					return _PresentationCopyCatalogLogic:Text(option.localeKey)
-				end
-				return option.displayName or option.id
-			end
-		end
-		return cosmeticId or ""
-	end
-
-	@ExecSpace("ClientOnly")
-	method table ClientAppearance()
-		-- Returns the selected character's authoritative 17-slot appearance from the server snapshot.
-		local character = self:CurrentCharacter()
-		if character == nil then
-			return nil
-		end
-		return character.renderAppearance or character.appearance
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyAvatarPreview()
-		-- Keeps the old preview covered until the selected appearance is fully cached and assembled.
-		local appearance = self:ClientAppearance()
-		if appearance == nil then
-			return
-		end
-		self.AvatarApplySerial += 1
-		local requestSerial = self.AvatarApplySerial
-		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if requestSerial ~= self.AvatarApplySerial or not self.ScreenRoot.Enable then
-				return
-			end
-			self.AvatarPreview.Entity.Enable = false
-			if not loaded then
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.004")
-				return
-			end
-			_AvatarAppearanceUILogic:Apply(self.AvatarPreview.Entity, appearance)
-			if self.AvatarSettleTimerId > 0 then
-				_TimerService:ClearTimer(self.AvatarSettleTimerId)
-			end
-			local settleSeconds = _UIPresentationRuleCatalogLogic:GetNumber("CHARACTER_AVATAR_SETTLE_SECONDS")
-			self.AvatarSettleTimerId = _TimerService:SetTimerOnce(function()
-				self.AvatarSettleTimerId = 0
-				if requestSerial == self.AvatarApplySerial and self.ScreenRoot.Enable then
-					self.AvatarPreview.Entity.Enable = true
-				end
-			end, math.max(0, settleSeconds))
-		end)
-	end
-
-	@ExecSpace("ClientOnly")
-	method integer WrapAppearanceIndex(integer index, integer count, integer direction)
-		-- Wraps a 1-based catalog index so left/right arrows stay inside the projected pool.
-		local safeCount = math.max(1, count)
-		return ((index - 1 + direction) % safeCount) + 1
-	end
-
-	@ExecSpace("ClientOnly")
-	method void CycleAppearance(string category, integer direction)
-		-- Cycles only within the server-projected catalog boundary.
-		local step = direction == 0 and 1 or direction
-		if category == "HAIR" then
-			self.HairIndex = self:WrapAppearanceIndex(self.HairIndex, self:AppearanceCount("HAIR"), step)
-		elseif category == "FACE" then
-			self.FaceIndex = self:WrapAppearanceIndex(self.FaceIndex, self:AppearanceCount("FACE"), step)
-		elseif category == "OUTFIT" then
-			self.OutfitIndex = self:WrapAppearanceIndex(self.OutfitIndex, self:AppearanceCount("OUTFIT"), step)
-		else
-			local wings = self:WingCosmeticOptions()
-			self.WingIndex = self:WrapAppearanceIndex(self.WingIndex, math.max(1, #wings), step)
-		end
-		log("DE-CHAR APPEARANCE_CYCLE category=" .. category .. " dir=" .. tostring(step)
-			.. " hair=" .. tostring(self.HairIndex) .. " face=" .. tostring(self.FaceIndex)
-			.. " outfit=" .. tostring(self.OutfitIndex) .. " wing=" .. tostring(self.WingIndex))
-		self:RenderActionLabels()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -466,107 +339,6 @@ script CharacterDetailUILogic extends Logic
 		_GameRequestBridgeCharacterLogic:RequestCharacterMetaRename(bridge, character.characterId,
 			self.RenameInput.Text,
 			"meta-rename-" .. _UtilLogic:NewGuid())
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RequestAppearanceChange()
-		-- Opens a confirm popup: spend an owned token, or buy one with dimension crystals.
-		local character = self:CurrentCharacter()
-		if character == nil or character.runLocked == true then
-			return
-		end
-		if self.AppearancePurchaseInFlight then
-			return
-		end
-		local tokens = self.Snapshot ~= nil and (self.Snapshot.appearanceTokens or 0) or 0
-		if tokens > 0 then
-			self:OpenAppearanceConfirm("APPLY")
-		else
-			self:OpenAppearanceConfirm("BUY")
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OpenAppearanceConfirm(string mode)
-		-- Shows the appearance confirm popup with the owned-token count in the top-right.
-		self.AppearanceConfirmMode = mode
-		local tokens = self.Snapshot ~= nil and (self.Snapshot.appearanceTokens or 0) or 0
-		self.AppearanceConfirmOwnedText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.047") .. tostring(tokens)
-		self.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.045")
-		self.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.046")
-		if mode == "BUY" then
-			self.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.081")
-		else
-			self.AppearanceConfirmMessage.Text = _PresentationCopyCatalogLogic:Text("ui.character.082")
-		end
-		self.AppearanceConfirmPopup.Enable = true
-		log("DE-CHAR APPEARANCE_CONFIRM mode=" .. mode .. " tokens=" .. tostring(tokens))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void CloseAppearanceConfirm()
-		-- Hides the appearance confirm popup without changing catalog preview state.
-		self.AppearanceConfirmMode = ""
-		self.AppearanceConfirmPopup.Enable = false
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ConfirmAppearanceChange()
-		-- Confirms either a dimension-crystal purchase or a token spend for the previewed look.
-		local mode = self.AppearanceConfirmMode
-		if mode == "BUY" then
-			self:PurchaseAppearanceToken()
-			return
-		end
-		if mode == "APPLY" then
-			self:CloseAppearanceConfirm()
-			self:SaveAppearance()
-			return
-		end
-		self:CloseAppearanceConfirm()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PurchaseAppearanceToken()
-		-- Buys CASH_APPEARANCE_TOKEN with dimension crystals, then applies the previewed look.
-		if self.AppearancePurchaseInFlight then
-			return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
-			self:CloseAppearanceConfirm()
-			return
-		end
-		local productId = self.Snapshot ~= nil and self.Snapshot.appearanceTokenProductId or "CASH_APPEARANCE_TOKEN"
-		if productId == nil or productId == "" then
-			productId = "CASH_APPEARANCE_TOKEN"
-		end
-		self.AppearancePurchaseInFlight = true
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.083")
-		log("DE-CHAR APPEARANCE_BUY product=" .. productId)
-		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, productId, 1,
-			"meta-appearance-buy-" .. _UtilLogic:NewGuid())
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SaveAppearance()
-		-- Requests an atomic appearance-token spend and saved appearance update.
-		local character = self:CurrentCharacter()
-		if character == nil then
-			return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.007")
-		log("DE-CHAR APPEARANCE_APPLY hair=" .. tostring(self.HairIndex)
-			.. " face=" .. tostring(self.FaceIndex) .. " outfit=" .. tostring(self.OutfitIndex)
-			.. " wing=" .. self:CurrentWingCosmeticId())
-		_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomize(bridge, character.characterId, self.HairIndex, self.FaceIndex, self.OutfitIndex,
-			self:CurrentWingCosmeticId(),
-			"meta-appearance-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -784,15 +556,15 @@ script CharacterDetailUILogic extends Logic
 		local busy = character ~= nil and character.runLocked == true
 		self.HairValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.037")
 			.. tostring(self.HairIndex)
-			.. " / " .. tostring(self:AppearanceCount("HAIR"))
+			.. " / " .. tostring(_CharacterAppearanceSelectionSupportLogic:AppearanceCount(self, "HAIR"))
 		self.FaceValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.038")
 			.. tostring(self.FaceIndex)
-			.. " / " .. tostring(self:AppearanceCount("FACE"))
+			.. " / " .. tostring(_CharacterAppearanceSelectionSupportLogic:AppearanceCount(self, "FACE"))
 		self.OutfitValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.039")
 			.. tostring(self.OutfitIndex)
-			.. " / " .. tostring(self:AppearanceCount("OUTFIT"))
+			.. " / " .. tostring(_CharacterAppearanceSelectionSupportLogic:AppearanceCount(self, "OUTFIT"))
 		self.WingValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.040")
-			.. self:WingCosmeticLabel(self:CurrentWingCosmeticId())
+			.. _CharacterAppearanceSelectionSupportLogic:WingCosmeticLabel(self, _CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(self))
 		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.084")
 		self.HairPrevButton.Entity.Enable = not busy
 		self.HairNextButton.Entity.Enable = not busy
@@ -813,7 +585,7 @@ script CharacterDetailUILogic extends Logic
 		if pendingPersonality then
 			local personalityApplyLabel = _PresentationCopyCatalogLogic:Text("ui.character.042")
 			local candidateName = (choice.candidateTag ~= nil and choice.candidateTag ~= "")
-				and self:PersonalityName(choice.candidateTag)
+				and _CharacterPersonalityDisplaySupportLogic:PersonalityName(self, choice.candidateTag)
 				or _PresentationCopyCatalogLogic:Text("ui.character.043")
 			self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = personalityApplyLabel .. candidateName
 		end
@@ -829,177 +601,6 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string NormalizePersonalityTag(string personalityTag)
-		local upper = string.upper(personalityTag or "")
-		if upper == "CHARISMATIC" then
-			return "NOBLE"
-		elseif upper == "CUNNING" then
-			return "KEEN"
-		end
-		return upper
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FormatDisplayName(string baseName, string personalityTag)
-		-- Composes the localized display name with the personality prefix in client language.
-		local base = baseName or ""
-		local tag = self:NormalizePersonalityTag(personalityTag)
-		if base == "" then
-			return ""
-		end
-		if tag == "" then
-			return base
-		end
-		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
-		local def = defs ~= nil and defs[tag] or nil
-		local prefix = ""
-		if def ~= nil and def.namePrefixLocaleKey ~= nil and def.namePrefixLocaleKey ~= "" then
-			prefix = _PresentationCopyCatalogLogic:Text(def.namePrefixLocaleKey)
-		else
-			prefix = _PresentationCopyCatalogLogic:Text("personality." .. string.lower(tag) .. ".prefix")
-		end
-		if prefix ~= "" and prefix ~= ("personality." .. string.lower(tag) .. ".prefix") then
-			return prefix .. " " .. base
-		end
-		return base
-	end
-
-	@ExecSpace("ClientOnly")
-	method string PersonalityName(string personalityTag)
-		-- Returns localized personality trait name.
-		local tag = self:NormalizePersonalityTag(personalityTag)
-		if tag == "" then
-			return _PresentationCopyCatalogLogic:Text("ui.character.016")
-		end
-		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
-		local def = defs ~= nil and defs[tag] or nil
-		if def ~= nil and def.traitNameLocaleKey ~= nil and def.traitNameLocaleKey ~= "" then
-			return _PresentationCopyCatalogLogic:Text(def.traitNameLocaleKey)
-		end
-		local lowerTag = string.lower(tag)
-		return _PresentationCopyCatalogLogic:Text("personality." .. lowerTag .. ".name")
-	end
-
-	@ExecSpace("ClientOnly")
-	method string PersonalityDescription(string personalityTag)
-		-- Returns localized personality description.
-		local tag = self:NormalizePersonalityTag(personalityTag)
-		if tag == "" then
-			return ""
-		end
-		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
-		local def = defs ~= nil and defs[tag] or nil
-		if def ~= nil and def.descriptionLocaleKey ~= nil and def.descriptionLocaleKey ~= "" then
-			return _PresentationCopyCatalogLogic:Text(def.descriptionLocaleKey)
-		end
-		local lowerTag = string.lower(tag)
-		return _PresentationCopyCatalogLogic:Text("personality." .. lowerTag .. ".description")
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FormatPersonalityModifiers(string personalityTag)
-		-- Formats localized modifier bullet points for personality tooltip.
-		local tag = self:NormalizePersonalityTag(personalityTag)
-		if tag == "" then
-			return ""
-		end
-		local defs = self.Snapshot ~= nil and self.Snapshot.personalityDefinitions or nil
-		local def = defs ~= nil and defs[tag] or nil
-		local modifiers = def ~= nil and def.modifiers or nil
-		if modifiers == nil then
-			return ""
-		end
-		local lines = {}
-		local heading = _PresentationCopyCatalogLogic:Text("ui.character.087")
-		if heading ~= "" then
-			table.insert(lines, "[" .. heading .. "]")
-		end
-		local effectSpecs = {
-			{ key = "attackScoreFlat", template = "personality.effect.attack_score", format = "flat" },
-			{ key = "retreatScoreFlat", template = "personality.effect.retreat_score", format = "flat" },
-			{ key = "firstStrikeDamageBp", template = "personality.effect.first_strike_damage", format = "percent" },
-			{ key = "traceCheckBonusBp", template = "personality.effect.trace_check_bonus", format = "percent" },
-			{ key = "trapCheckBonusBp", template = "personality.effect.trap_check_bonus", format = "percent" },
-			{ key = "mobilityFlat", template = "personality.effect.mobility", format = "flat" },
-			{ key = "healingDoneBp", template = "personality.effect.healing_done", format = "percent" },
-			{ key = "ambushDamageBp", template = "personality.effect.ambush_damage", format = "percent" },
-			{ key = "partyLuckCalcFlat", template = "personality.effect.party_luck_calc", format = "flat" },
-			{ key = "luckySkillEffectBp", template = "personality.effect.lucky_skill_effect", format = "percent" },
-			{ key = "damageDoneBp", template = "personality.effect.damage_done", format = "percent" },
-			{ key = "nobleAuraFlat", template = "personality.effect.noble_aura", format = "flat_positive" },
-			{ key = "charismaAuraFlat", template = "personality.effect.noble_aura", format = "flat_positive" },
-			{ key = "precisionHitBp", template = "personality.effect.precision_hit", format = "percent" },
-			{ key = "physicalDamageBp", template = "personality.effect.physical_damage", format = "percent" },
-			{ key = "magicDamageBp", template = "personality.effect.magic_damage", format = "percent" },
-			{ key = "damageReductionBp", template = "personality.effect.damage_reduction", format = "percent_reduction" },
-			{ key = "activeCooldownBp", template = "personality.effect.active_cooldown", format = "percent" },
-			{ key = "goldBonusBp", template = "personality.effect.gold_bonus", format = "percent" },
-			{ key = "criticalBp", template = "personality.effect.critical_rate", format = "percent" },
-			{ key = "criticalDamageBp", template = "personality.effect.critical_damage", format = "percent" },
-			{ key = "dodgeBp", template = "personality.effect.dodge_rate", format = "percent" }
-		}
-		for _, spec in ipairs(effectSpecs) do
-			local val = modifiers[spec.key]
-			if val ~= nil and val ~= 0 then
-				local strVal = ""
-				if spec.format == "percent" then
-					local pct = val / 100
-					local formattedPct = (pct == math.floor(pct)) and tostring(math.floor(pct)) or string.format("%.1f", pct)
-					strVal = (pct > 0 and "+" or "") .. formattedPct
-				elseif spec.format == "percent_reduction" then
-					local pct = math.abs(val) / 100
-					local formattedPct = (pct == math.floor(pct)) and tostring(math.floor(pct)) or string.format("%.1f", pct)
-					strVal = formattedPct
-				elseif spec.format == "flat_positive" then
-					strVal = tostring(math.abs(val))
-				else
-					strVal = (val > 0 and "+" or "") .. tostring(val)
-				end
-				local textTpl = _PresentationCopyCatalogLogic:Text(spec.template)
-				local line, _ = string.gsub(textTpl, "{value}", strVal)
-				table.insert(lines, "• " .. line)
-			end
-		end
-		if #lines <= 1 then
-			table.insert(lines, "• " .. _PresentationCopyCatalogLogic:Text("ui.character.003"))
-		end
-		return table.concat(lines, "\n")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ShowPersonalityTooltip(table touchPoint)
-		-- Opens and populates the personality tooltip panel for the active character.
-		local character = self:CurrentCharacter()
-		if character == nil or (character.personalityTag or "") == "" then
-			self:HidePersonalityTooltip()
-			return
-		end
-		local localizedName = self:PersonalityName(character.personalityTag)
-		self.PersonalityTooltipTitle.Text = localizedName
-		self.PersonalityTooltipDescription.Text = self:PersonalityDescription(character.personalityTag)
-		self.PersonalityTooltipEffects.Text = self:FormatPersonalityModifiers(character.personalityTag)
-		self.PersonalityTooltip.Enable = true
-	end
-
-	@ExecSpace("ClientOnly")
-	method void HidePersonalityTooltip()
-		-- Hides the personality tooltip panel.
-		if isvalid(self.PersonalityTooltip) then
-			self.PersonalityTooltip.Enable = false
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void TogglePersonalityTooltip()
-		-- Toggles tooltip on mobile or click.
-		if isvalid(self.PersonalityTooltip) and self.PersonalityTooltip.Enable then
-			self:HidePersonalityTooltip()
-		else
-			self:ShowPersonalityTooltip(nil)
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Refreshes the full character-meta modal from the latest server snapshot and local preview state.
 		local character = self:CurrentCharacter()
@@ -1010,30 +611,30 @@ script CharacterDetailUILogic extends Logic
 			self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.047")
 				.. tostring(self.Snapshot ~= nil and self.Snapshot.rosterCapacity or "-")
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.018")
-			self:HidePersonalityTooltip()
+			_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
 			return
 		end
 		local baseName = character.baseName or character.displayName or ""
-		self.NameText.Text = self:FormatDisplayName(baseName, character.personalityTag or "")
+		self.NameText.Text = _CharacterPersonalityDisplaySupportLogic:FormatDisplayName(self, baseName, character.personalityTag or "")
 		self.CharacterInfoText.Text = "Lv."
 			.. tostring(character.level)
 			.. _PresentationCopyCatalogLogic:Text("ui.character.034")
 			.. tostring(character.promotion)
 		self.PersonalityBadge.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.086")
 			.. ": "
-			.. self:PersonalityName(character.personalityTag or "")
+			.. _CharacterPersonalityDisplaySupportLogic:PersonalityName(self, character.personalityTag or "")
 		self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.049")
 			.. tostring(self.Snapshot.rosterCurrent)
 			.. " / "
 			.. tostring(self.Snapshot.rosterCapacity)
-		self:ApplyAvatarPreview()
+		_CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(self)
 		self:RenderDetail()
 		self:RenderActionLabels()
 		if character.runLocked then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.050")
 		end
 		if self.PersonalityTooltip.Enable then
-			self:ShowPersonalityTooltip(nil)
+			_CharacterPersonalityDisplaySupportLogic:ShowPersonalityTooltip(self, nil)
 		end
 	end
 
@@ -1101,7 +702,7 @@ script CharacterDetailUILogic extends Logic
 				self.SelectedIndex = math.max(1, #self.Snapshot.characters)
 			end
 			self.RenameInput.Text = ""
-			self:ResetAppearanceSelection()
+			_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
 			self:Render()
 			local names = { Snapshot = _PresentationCopyCatalogLogic:Text("ui.character.069"),
 				Rename = _PresentationCopyCatalogLogic:Text("ui.character.070"),
@@ -1227,7 +828,7 @@ script CharacterDetailUILogic extends Logic
 		if not self.ScreenRoot.Enable then
 			return
 		end
-		self:CloseAppearanceConfirm()
+		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
 		if envelope.ok ~= true then
 			self.StatusText.Text = self:CodeMessage(envelope.code or "")
 			log("DE-CHAR APPEARANCE_BUY_FAIL code=" .. tostring(envelope.code or ""))
@@ -1247,7 +848,7 @@ script CharacterDetailUILogic extends Logic
 		end
 		log("DE-CHAR APPEARANCE_BUY_OK tokens="
 			.. tostring(self.Snapshot ~= nil and self.Snapshot.appearanceTokens or 0))
-		self:SaveAppearance()
+		_CharacterAppearanceSelectionSupportLogic:SaveAppearance(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1260,7 +861,7 @@ script CharacterDetailUILogic extends Logic
 			_TimerService:ClearTimer(self.AvatarSettleTimerId)
 			self.AvatarSettleTimerId = 0
 		end
-		self:CloseAppearanceConfirm()
+		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
 		self.AppearancePurchaseInFlight = false
 	end
 

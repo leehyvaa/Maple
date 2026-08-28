@@ -221,6 +221,26 @@ script ExpeditionPresentationUILogic extends Logic
 	property string FormationStatusMessage = ""
 	property boolean FormationStatusIsError = false
 	property boolean FormationInitialized = false
+
+	property boolean FormationCandidateSlotsReady = false
+
+	@ExecSpace("ClientOnly")
+	method void EnsureFormationCandidateSlots()
+		-- Builds the roster card grid by cloning slot 1 so the .ui keeps a single authored card.
+		if self.FormationCandidateSlotsReady then return end
+		local template = _ExpeditionFormationPresenterLogic:GetFormationEntity("Window/RosterArea/Candidate1")
+		if not isvalid(template) then return end
+		local columns = { -420, -210, 0, 210, 420 }
+		for index = 2, self.FormationPageSize do
+			local clone = template:Clone("Candidate" .. tostring(index))
+			local transform = clone.UITransformComponent
+			local row = math.floor((index - 1) / 5)
+			transform.anchoredPosition = Vector2(columns[((index - 1) % 5) + 1], row == 0 and 78 or -120)
+			transform.RectSize = Vector2(190, row == 0 and 198 or 188)
+		end
+		self.FormationCandidateSlotsReady = true
+		log("DE-UI FORMATION_ROSTER_SLOTS built=" .. tostring(self.FormationPageSize))
+	end
 	property boolean FormationAppearanceReady = false
 	property boolean FormationReloadOnDismiss = false
 	property integer FormationRenderGeneration = 0
