@@ -231,7 +231,8 @@ Maker Play에서 시나리오별 cue 종류 히스토그램을 뽑은 결과(v7 
 | `ExpeditionReplayCuePresenterLogic` | `ApplyMoveGoalCue` 신설. `ApplyMoveCue`는 v4~v7 보관 리플레이 호환으로만 유지 |
 | `CombatDeterminismFixtureLogic` | `moveStepSane` → `moveGoalSane`(아레나 범위 + 유닛당 발행 간격), `patrolCueBudget`이 `MOVE_TO`를 집계 |
 
-클라이언트 보간은 원래부터 `unitTargetX`를 향해 매 프레임 접근하는 **목표 추종** 방식이었다.
+클라이언트 보간은 원래부터 유닛의 목표 x(현재 `context.units[unitId].targetX`, 당시 `unitTargetX` 맵)를
+향해 매 프레임 접근하는 **목표 추종** 방식이었다.
 `MOVE_TO`는 이 구조에 그대로 맞물리므로 프리젠터 변경은 cue 진입점 하나로 끝났다.
 
 ### 절감 결과

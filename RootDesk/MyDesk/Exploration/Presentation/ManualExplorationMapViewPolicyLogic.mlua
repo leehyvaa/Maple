@@ -125,11 +125,33 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method Vector2 GetNodePosition(table manual, string nodeId)
+	method Vector2 GetAuthoredNodePosition(table manual, string nodeId)
 		-- Preserves the authored graph spacing used by the develop baseline.
 		local layout = manual ~= nil and manual.graph ~= nil and manual.graph.nodeLayout or nil
 		local node = layout ~= nil and layout[nodeId] or nil
 		return node ~= nil and Vector2(node.x or 0, node.y or 0) or Vector2(0, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 GetMapCameraFocus(table manual)
+		-- The graph scrolls so the player's current node sits at the GraphClip centre.
+		local party = self:GetPlayerParty(manual)
+		local nodeId = party ~= nil and (party.nodeId or "") or ""
+		if nodeId == "" then
+			return Vector2(0, 0)
+		end
+		return self:GetAuthoredNodePosition(manual, nodeId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 GetNodePosition(table manual, string nodeId)
+		-- Camera-relative position. The scroll offset has to be baked into each entity's own
+		-- anchoredPosition because a parent layer's transform does not move its pooled children:
+		-- measured 2026-08-27, writing anchoredPosition, Position, or OffsetMin/OffsetMax on
+		-- GraphHost/NodeLayer left every child node's world corners byte-identical, while changing
+		-- the layer's RectSize did move them. ApplyMapCamera's layer writes are therefore inert and
+		-- only its PartyMarker centring still does anything.
+		return self:GetAuthoredNodePosition(manual, nodeId) - self:GetMapCameraFocus(manual)
 	end
 
 	@ExecSpace("ClientOnly")

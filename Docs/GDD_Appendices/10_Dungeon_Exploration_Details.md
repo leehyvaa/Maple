@@ -1619,7 +1619,7 @@ viewer 실전 감각 - target 실전 감각 = 감각 차이 (diff)
   - **그 외 다른 탐험대 (던전 내 타 소대)**: 자신이 직접 건드리지 않은 현상이므로 몰입감을 해치지 않도록 **테마별 원거리 징조/울음소리 텍스트**(예: *"숲 깊은 곳에서 거대한 짐승이 깨어나는 듯한 울음소리가 메아리칩니다."*, *"동굴 깊은 곳에서 거대한 박동과 함께 지맥이 요동치며 울음소리가 번집니다."*)가 알림 팝업으로 표출됩니다.
 - 트리거 상태는 소대가 아니라 던전 Run에 공유됩니다. 한 소대가 A와 B를 모두 찾거나, 서로 다른 소대가 하나씩 찾거나, NPC 탐험대들이 나누어 찾아도 결과는 같습니다.
 - A와 B가 모두 발동한 순간:
-  - `DungeonHiddenBossPoolData.csv`에서 던전별 가중치에 따라 히든 보스(`monsterId`) 및 기동력(`mobility`, 4~6 수준)을 결정론적으로 추첨하여 Run에 동결합니다.
+  - `DungeonHiddenBossPoolData.csv`의 해당 던전 행에서 히든 보스(`monsterId`) 및 기동력(`mobility`, 4~6 수준)을 읽어 Run에 동결합니다. 히든 보스는 **테마당 1종**이고 등급과 무관하므로 후보가 1개이며, 추첨하지 않습니다. 대신 던전 등급이 낮을수록 디버프가 누적되어 출현합니다([부록 14 §1.3.1](14_Monster_Event_Master_Data.md#131-히든-보스-던전-등급-디버프)).
   - 현재 Run의 일반 몬스터 노드 중 하나를 최초 스폰 위치로 선정하고, 노드의 원래 타입(`originalNodeType`)을 보존하는 **Overlay 모델**을 적용합니다.
   - 소환 즉시 **필드 전체 광역 혼란**을 1회 적용하고 `AWAKENED` 상태로 전환됩니다.
 - **노드 간 이동 및 탐험대 추격 AI (`ManualExplorationHiddenBossDomainLogic`)**:
@@ -1675,7 +1675,7 @@ viewer 실전 감각 - target 실전 감각 = 감각 차이 (diff)
 | 항목 | 상세 내용 |
 |------|-----------|
 | **스폰 조건** | `collapseActive == true` (던전 붕괴 발생 틱에 즉시 1마리 소환) |
-| **테마별 보스** | 숲(`boss_dimensional_forest`), 유적(`boss_dimensional_ruins`), 설원(`boss_dimensional_snow`), 용암(`boss_dimensional_lava`), 수중(`boss_dimensional_underwater`) 총 5종 |
+| **등급별 보스** | 던전 **등급**으로 갈리고 테마와 무관합니다. 하급 `boss_dimensional_forest`, 중급 `boss_dimensional_snow`, 상급 `boss_dimensional_lava`, 최상급 `boss_dimensional_ruins` 총 4종. `boss_dimensional_underwater`는 스탯 행만 남은 예비 개체입니다. `DungeonDimensionalBossPoolData.csv`가 던전당 1행으로 소유하므로 추첨하지 않습니다. |
 | **스폰 위치** | 붕괴 발생 틱에 맵 내 무작위 노드로 스폰 |
 | **이동 메커니즘** | 독자 기동력(Mobility) 게이지를 충전하여 100 도달 시 행동권을 얻고, 무작위 노드로 텔레포트 이동 (탐험대 붕괴 이동과 동일한 교란 방식) |
 | **시뮬레이션 조우** | 플레이어 파티와 동일 노드에 위치하게 되면 `DIMENSIONAL_BOSS` 교전 진입. AI 소대와 조우 시 자동 전투 판정 수행 |

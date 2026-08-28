@@ -554,7 +554,7 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyHiddenBossTier(table encounterIn)
+	method table ApplyHiddenBossTier(table encounterIn, integer dungeonGradeOrder)
 		local encounter = encounterIn
 		-- Appendix 14 hidden tier: HP x1.75, attack x1.30, both reductions +8%p,
 		-- dodge +3%p and pattern cooldown x0.90. The headless model stores reductions as
@@ -592,6 +592,51 @@ script DungeonExplorationRulesLogic extends Logic
 			monster.patternCooldownBp = hiddenBossPatternCooldownBp
 			monster.boss = true
 		end
+		return self:SupportApplyHiddenBossGradeDebuff(encounter, dungeonGradeOrder)
+	end
+
+	-- One hidden boss per theme is shared by all four dungeon grades, so the HIGHEST dungeon is the
+	-- only place it appears at full authored strength. Every grade below stacks one more fixed debuff,
+	-- which is what makes clearing the theme's hidden boss in a HIGHEST dungeon worth the trip.
+	@ExecSpace("ServerOnly")
+	method table SupportApplyHiddenBossGradeDebuff(table encounterIn, integer dungeonGradeOrder)
+		local encounter = encounterIn
+		-- An unresolvable grade (0 from a run without a frozen dungeon definition) must not read as
+		-- "lowest grade" or the boss would silently arrive fully debuffed. Unknown falls back to the
+		-- HIGHEST row, which is the zero-stack no-op this method had before grade scaling existed.
+		local gradeOrder = math.floor(dungeonGradeOrder or 4)
+		if gradeOrder < 1 or gradeOrder > 4 then
+			gradeOrder = 4
+		end
+		local stacks = _ExplorationRuleCatalogLogic:GetInteger(
+			"HIDDEN_BOSS_DEBUFF_STACKS_GRADE_" .. tostring(gradeOrder)) or 0
+		encounter.hiddenBossDebuffStacks = stacks
+		encounter.hiddenBossDungeonGradeOrder = gradeOrder
+		if stacks < 1 then
+			return encounter
+		end
+		local basisPoints = self:BasisPoints()
+		local hpBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEBUFF_STACK_1_HP_BP")
+		local attackBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEBUFF_STACK_2_ATTACK_BP")
+		local guardBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEBUFF_STACK_3_GUARD_BP")
+		for _, monster in ipairs(encounter.monsters or {}) do
+			if stacks >= 1 then
+				monster.maxHp = math.max(1, math.floor((monster.maxHp or 1) * hpBp / basisPoints))
+				monster.hp = math.min(monster.hp or monster.maxHp, monster.maxHp)
+			end
+			if stacks >= 2 then
+				monster.attack = math.max(1, math.floor((monster.attack or 1) * attackBp / basisPoints))
+				monster.magic = math.max(1, math.floor((monster.magic or monster.attack or 1)
+					* attackBp / basisPoints))
+			end
+			if stacks >= 3 then
+				monster.defense = math.max(0, math.floor((monster.defense or 0) * guardBp / basisPoints))
+				monster.resist = math.max(0, math.floor((monster.resist or 0) * guardBp / basisPoints))
+				monster.dodgeBp = math.max(0, math.floor((monster.dodgeBp or 0) * guardBp / basisPoints))
+			end
+		end
+		log("DE-MANUAL HIDDEN_BOSS_GRADE_DEBUFF grade=" .. tostring(gradeOrder)
+			.. " stacks=" .. tostring(stacks))
 		return encounter
 	end
 
@@ -635,14 +680,14 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyRunBossTier(table encounterIn, table environment, string encounterKind)
+	method table ApplyRunBossTier(table encounterIn, table environment, string encounterKind, integer dungeonGradeOrder)
 		local encounter = encounterIn
 		if encounter == nil then return nil end
 		if encounterKind == "DIMENSIONAL_BOSS" then
 			return self:ApplyDimensionalBossTier(encounter)
 		end
 		if encounterKind == "HIDDEN_BOSS" then
-			return self:ApplyHiddenBossTier(encounter)
+			return self:ApplyHiddenBossTier(encounter, dungeonGradeOrder)
 		end
 		if encounterKind == "BOSS" and environment ~= nil and environment.bossTier == "EMPOWERED" then
 			return self:ApplyEmpoweredBossTier(encounter)

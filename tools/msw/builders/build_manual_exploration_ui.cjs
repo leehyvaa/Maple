@@ -84,8 +84,14 @@ b.panel("ScreenRoot/Window/CommandPanel",{pos:[650,-45],rect_size:[430,790],colo
 // the current party centered so off-screen progression remains reachable.
 const GRAPH_CLIP="ScreenRoot/Window/MapPanel/GraphClip";
 const GRAPH="ScreenRoot/Window/MapPanel/GraphClip/GraphHost";
-b.mask(GRAPH_CLIP,{shape:0,anchor:"stretch",color:"#FFFFFF",alpha:0,raycast:false,display_order:1});
-b.patch(GRAPH_CLIP,{offset_min:[0,0],offset_max:[0,0]});
+// MapPanel's authored rect. anchor:"stretch" alone is NOT enough: the runtime resolves these
+// nodes from RectSize, not from the stretch anchors, so leaving RectSize at the UIEmpty default
+// (200x200 for the mask, 100x100 for the hosts) shrank the mask to a ~119x119 world-space square
+// and clipped away every graph node - including the party's current node. Measured 2026-08-27 via
+// UITransformComponent:GetWorldCorners(). Keep this in sync with the MapPanel panel() call above.
+const MAP_RECT=[1320,790];
+b.mask(GRAPH_CLIP,{shape:0,anchor:"stretch",rect_size:MAP_RECT,color:"#FFFFFF",alpha:0,raycast:false,display_order:1});
+b.patch(GRAPH_CLIP,{offset_min:[0,0],offset_max:[0,0],rect_size:MAP_RECT});
 if (b.hasComponent(GRAPH_CLIP,"MOD.Core.SoftMaskComponent")) {
   b.removeComponent(GRAPH_CLIP,"MOD.Core.SoftMaskComponent");
 }
@@ -95,14 +101,19 @@ if (!b.hasComponent(GRAPH_CLIP,"MOD.Core.MaskComponent")) {
 if (b.hasComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent")) {
   b.removeComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent");
 }
-function stretchHost(path, displayOrder){
-  b.panel(path,{anchor:"stretch",color:"#DDEFC9",alpha:0,raycast:false,display_order:displayOrder});
-  b.patch(path,{offset_min:[0,0],offset_max:[0,0]});
+// Keep these stretch-anchored with an explicit MAP_RECT. That is the configuration that shipped at
+// 95105202, where these layers were direct children of MapPanel with anchors 0,0->1,1 and
+// RectSize 1320x790, and ApplyMapCamera's anchoredPosition scroll worked. When GraphClip/GraphHost
+// were introduced the layers kept the stretch anchors but lost the explicit RectSize, so they fell
+// back to the UIEmpty default (100x100) - do not "fix" that by switching the anchor mode.
+function graphHost(path, displayOrder){
+  b.panel(path,{anchor:"stretch",rect_size:MAP_RECT,color:"#DDEFC9",alpha:0,raycast:false,display_order:displayOrder});
+  b.patch(path,{offset_min:[0,0],offset_max:[0,0],rect_size:MAP_RECT});
 }
-stretchHost(GRAPH, 1);
-stretchHost(`${GRAPH}/EdgeLayer`, 1);
-stretchHost(`${GRAPH}/NodeLayer`, 100);
-stretchHost(`${GRAPH}/RivalLayer`, 800);
+graphHost(GRAPH, 1);
+graphHost(`${GRAPH}/EdgeLayer`, 1);
+graphHost(`${GRAPH}/NodeLayer`, 100);
+graphHost(`${GRAPH}/RivalLayer`, 800);
 
 // Runtime pool templates — one authored copy per layer; ManualExplorationMapPresenterLogic clones on demand.
 function buildNodePrefab(path){
@@ -134,12 +145,15 @@ avatar(`${GRAPH}/PartyMarker/Avatar`,LOOK.scout,{pos:[0,-14],pivot:[0.5,0],rect_
 
 text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-45],rect_size:[370,64],size:26,bold:true,color:"#55351B",bestfit:true,min_font_size:20,overflow:1});
 text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-120],rect_size:[360,54],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
-button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{anchor:"bottom-center",pos:[0,255],rect_size:[386,68],image_ruid:R.ok,font_size:26,enable:false});
-button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{anchor:"bottom-center",pos:[-100,160],rect_size:[186,76],image_ruid:R.ok,font_size:26});
+// Command-panel buttons are held at >=92px tall so audit_ui_qa's TOUCH_TARGET gate stays green on
+// mobile; the vertical pos values are spaced to match. Editing ui/ManualExplorationUI.ui directly
+// does not survive a builder re-run - change the sizes here.
+button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{anchor:"bottom-center",pos:[0,290],rect_size:[386,92],image_ruid:R.ok,font_size:26,enable:false});
+button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{anchor:"bottom-center",pos:[-100,200],rect_size:[186,92],image_ruid:R.ok,font_size:26});
 text("ScreenRoot/Window/CommandPanel/Action1CooldownText","",{anchor:"bottom-center",pos:[-100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
-button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{anchor:"bottom-center",pos:[100,160],rect_size:[186,76],font_size:26});
+button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{anchor:"bottom-center",pos:[100,200],rect_size:[186,92],font_size:26});
 text("ScreenRoot/Window/CommandPanel/Action2CooldownText","",{anchor:"bottom-center",pos:[100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
-button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,32],rect_size:[386,76],font_size:26});
+button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,32],rect_size:[386,92],font_size:26});
 
 // Local-only exploration cargo overlay. Runtime owns GridView recycling and never mutates the Run snapshot.
 b.panel("ScreenRoot/Window/InventoryRoot",{rect_size:[980,620],color:"#FFF3D6",alpha:1,raycast:true,enable:false,display_order:2200});
@@ -248,7 +262,7 @@ button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"b
 
 // Abandon expedition button (Pinned to the bottom-left inside MapPanel)
 if (b.find("ScreenRoot/Window/AbandonButton")) b.remove("ScreenRoot/Window/AbandonButton");
-button("ScreenRoot/Window/MapPanel/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[16,16],rect_size:[170,60],font_size:24,display_order:1500});
+button("ScreenRoot/Window/MapPanel/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[16,16],rect_size:[170,92],font_size:24,display_order:1500});
 
 // Abandon expedition confirmation popup
 b.empty("ScreenRoot/AbandonConfirmRoot",{anchor:"stretch",enable:false,display_order:4000});
@@ -256,8 +270,8 @@ b.panel("ScreenRoot/AbandonConfirmRoot/Dim",{anchor:"stretch",color:"#100B08",al
 b.panel("ScreenRoot/AbandonConfirmRoot/Window",{rect_size:[880,480],color:"#1C130E",alpha:1,raycast:true,image_ruid:"360816ef52c648b788f50821e360e732"});
 text("ScreenRoot/AbandonConfirmRoot/Window/Title","원정 포기",{anchor:"top-center",pos:[0,-42],rect_size:[760,60],size:38,bold:true,color:"#FFA8A8",outline:true,outline_color:"#2A0808",outline_width:3});
 text("ScreenRoot/AbandonConfirmRoot/Window/Body","원정을 포기하시겠습니까?\n원정에서 얻은 자원과 경험치를 모두 잃고,\n원정에 소모된 에너지는 돌려받을 수 없습니다.",{anchor:"middle-center",pos:[0,15],rect_size:[780,180],size:25,bold:true,color:"#FFF0E6",alignment:4,bestfit:true,min_font_size:20,overflow:1});
-button("ScreenRoot/AbandonConfirmRoot/Window/YesButton","예",{anchor:"bottom-center",pos:[-140,55],rect_size:[220,80],font_size:28,image_ruid:R.button});
-button("ScreenRoot/AbandonConfirmRoot/Window/NoButton","아니오",{anchor:"bottom-center",pos:[140,55],rect_size:[220,80],font_size:28,image_ruid:R.ok});
+button("ScreenRoot/AbandonConfirmRoot/Window/YesButton","예",{anchor:"bottom-center",pos:[-140,55],rect_size:[220,92],font_size:28,image_ruid:R.button});
+button("ScreenRoot/AbandonConfirmRoot/Window/NoButton","아니오",{anchor:"bottom-center",pos:[140,55],rect_size:[220,92],font_size:28,image_ruid:R.ok});
 
 // Rival avatars and slash effect for encounter approach scene.
 // Placed in ActivityRoot alongside ally avatars (GatherGuardian/Scout/Mage) so both parties render together.

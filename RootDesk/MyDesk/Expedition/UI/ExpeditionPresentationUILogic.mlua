@@ -135,39 +135,20 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property any Handlers = nil
 
-	property any UnitPositions = nil
-
-	property any DeadUnits = nil
-
-	property any AttackCounts = nil
-
-	property any UnitMotionStates = nil
-
-	property any UnitMotionTimerIds = nil
-
-	property any UnitTargetX = nil
-
-	property any UnitWorldX = nil
-
 	property any CombatCameraState = nil
 
-	property any UnitMaxHp = nil
+	-- Every replay timer, in one ledger owned by ExpeditionReplayTimerLedgerLogic: motion, death hide,
+	-- projectile flight and delayed hit presentation. Four separate maps here meant four clear-alls
+	-- per teardown and three copies of the same clear helper across presenter classes.
+	property any TimerLedger = nil
 
-	property any MonsterContentIds = nil
+	-- One record per replay unit, owned by ExpeditionReplayUnitStateLogic. It replaced eleven
+	-- parallel per-unit maps (position / dead / attackCount / motionState / targetX / worldX /
+	-- maxHp / monsterContentId / moveSpeedMultiplier / visualMode / appearanceReady), which made
+	-- adding or retiring one unit an eleven-place edit.
+	property any UnitRecords = nil
 
-	property any MonsterMoveSpeedMultipliers = nil
-
-	property any UnitVisualMode = nil
-
-	property any UnitAppearanceReady = nil
-
-	property any ProjectileTimerIds = nil
-
-	property any DeathHideTimerIds = nil
-
-property any HitTimingWindUpMsByKey = nil
-
-property any HitPresentationTimerIds = nil
+	property any HitTimingWindUpMsByKey = nil
 
 	property integer TransientTimerId = 0
 
@@ -470,26 +451,14 @@ property any HitPresentationTimerIds = nil
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RefreshReplayContextScalars(table contextIn)
-		local context = contextIn
-		-- Refreshes mutable replay state without rebuilding static entity bindings.
-		context.unitPositions = self.UnitPositions or {}
-		context.deadUnits = self.DeadUnits or {}
-		context.attackCounts = self.AttackCounts or {}
-		context.unitMotionStates = self.UnitMotionStates or {}
-		context.unitMotionTimerIds = self.UnitMotionTimerIds or {}
-		context.unitTargetX = self.UnitTargetX or {}
-		context.unitWorldX = self.UnitWorldX or {}
+	method void RefreshReplayContextScalars(table context)
+		-- Refreshes mutable replay state without rebuilding static entity bindings. Every map is
+		-- handed over by reference, so the context and this class always share one table; the support
+		-- method guarantees they exist before the first context is built.
+		context.units = self.UnitRecords
+		context.timers = self.TimerLedger
 		context.cameraState = self.CombatCameraState
-		context.unitMaxHp = self.UnitMaxHp or {}
-		context.monsterContentIds = self.MonsterContentIds or {}
-		context.monsterMoveSpeedMultipliers = self.MonsterMoveSpeedMultipliers or {}
-		context.unitVisualMode = self.UnitVisualMode or {}
-		context.unitAppearanceReady = self.UnitAppearanceReady or {}
-		context.projectileTimerIds = self.ProjectileTimerIds or {}
-		context.deathHideTimerIds = self.DeathHideTimerIds or {}
-		context.hitTimingWindUpMsByKey = self.HitTimingWindUpMsByKey or {}
-		context.hitPresentationTimerIds = self.HitPresentationTimerIds or {}
+		context.hitTimingWindUpMsByKey = self.HitTimingWindUpMsByKey
 		context.transientTimerId = self.TransientTimerId
 		context.effectTimerId = self.EffectTimerId
 		context.replayComplete = self.ReplayComplete
@@ -508,6 +477,8 @@ property any HitPresentationTimerIds = nil
 	@ExecSpace("ClientOnly")
 	method table BuildReplayContext()
 		-- Delegates BuildReplayContext while this class preserves its public compatibility boundary.
+		-- A rebuild re-resolves the entity bindings and the support method finishes by calling
+		-- RefreshReplayContextScalars itself, so the mutable half is filled exactly once either way.
 		if self.ReplayContextDirty or self.CachedReplayContext == nil then
 			self.CachedReplayContext = _ExpeditionPresentationSupportLogic:SupportBuildReplayContext("default")
 			self.ReplayContextDirty = false
@@ -519,24 +490,11 @@ property any HitPresentationTimerIds = nil
 
 	@ExecSpace("ClientOnly")
 	method void SyncReplayContext(table context)
-		-- Synchronizes scalar and replaceable table state returned by leaf presenters.
-		self.UnitPositions = context.unitPositions
-		self.DeadUnits = context.deadUnits
-		self.AttackCounts = context.attackCounts
-		self.UnitMotionStates = context.unitMotionStates
-		self.UnitMotionTimerIds = context.unitMotionTimerIds
-		self.UnitTargetX = context.unitTargetX
-		self.UnitWorldX = context.unitWorldX
+		-- Synchronizes the scalars a leaf presenter can replace. The sixteen maps are NOT copied back:
+		-- SupportEnsureReplayStateTables creates them here and RefreshReplayContextScalars hands them
+		-- over by reference, so `self.X = context.X` was assigning a table to itself. Only values that
+		-- a leaf can rebind - timer ids, completion, speed, camera - actually need to travel back.
 		self.CombatCameraState = context.cameraState
-		self.UnitMaxHp = context.unitMaxHp
-		self.MonsterContentIds = context.monsterContentIds
-		self.MonsterMoveSpeedMultipliers = context.monsterMoveSpeedMultipliers
-		self.UnitVisualMode = context.unitVisualMode
-		self.UnitAppearanceReady = context.unitAppearanceReady
-		self.ProjectileTimerIds = context.projectileTimerIds
-		self.DeathHideTimerIds = context.deathHideTimerIds
-		self.HitTimingWindUpMsByKey = context.hitTimingWindUpMsByKey
-		self.HitPresentationTimerIds = context.hitPresentationTimerIds
 		self.TransientTimerId = context.transientTimerId or 0
 		self.EffectTimerId = context.effectTimerId or 0
 		self.ReplayComplete = context.replayComplete == true
@@ -692,17 +650,19 @@ property any HitPresentationTimerIds = nil
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearUnitMotionTimer(string unitId)
-		-- Delegates one per-unit timer cleanup to the motion presenter.
-		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(self:BuildReplayContext(), unitId)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearAllUnitMotionTimers()
-		-- Delegates all per-unit timer cleanup to the motion presenter.
+	method integer ClearAllReplayTimers()
+		-- One entry point for replay timer teardown. This replaced eight methods: four per-family
+		-- clear-alls that every teardown site had to call in sequence, and four single-target wrappers
+		-- that had no caller at all. Returns how many timers were live so the caller can log it.
 		local context = self:BuildReplayContext()
-		_ExpeditionReplayMotionPresenterLogic:ClearAllUnitMotionTimers(context)
+		local cleared = _ExpeditionReplayTimerLedgerLogic:ClearAll(context)
+		for _, projectile in pairs(context.projectileEntities) do
+			if isvalid(projectile) then
+				projectile.Enable = false
+			end
+		end
 		self:SyncReplayContext(context)
+		return cleared
 	end
 
 	@ExecSpace("ClientOnly")
@@ -715,50 +675,6 @@ property any HitPresentationTimerIds = nil
 	method void ApplyProjectileCue(table cue)
 		-- Delegates local projectile flight to the cue presenter.
 		_ExpeditionReplayCueSupportLogic:BuildApplyProjectileCue(self:BuildReplayContext(), cue)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearProjectileTimer(string projectileKind)
-		-- Delegates one projectile timer cleanup to the cue presenter.
-		_ExpeditionReplayCuePresenterLogic:ClearProjectileTimer(self:BuildReplayContext(), projectileKind)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearAllProjectileTimers()
-		-- Delegates configured projectile cleanup to the cue presenter.
-		local context = self:BuildReplayContext()
-		_ExpeditionReplayCuePresenterLogic:ClearAllProjectileTimers(context)
-		self:SyncReplayContext(context)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearDeathHideTimer(string unitId)
-		-- Delegates one death-hide timer cleanup to the cue presenter.
-		_ExpeditionReplayCuePresenterLogic:ClearDeathHideTimer(self:BuildReplayContext(), unitId)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearAllDeathHideTimers()
-		-- Delegates all death-hide timer cleanup to the cue presenter.
-		local context = self:BuildReplayContext()
-		_ExpeditionReplayCuePresenterLogic:ClearAllDeathHideTimers(context)
-		self:SyncReplayContext(context)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearHitPresentationTimer(string targetId)
-		-- Delegates one hit-presentation timer cleanup to the cue presenter.
-		local context = self:BuildReplayContext()
-		_ExpeditionReplayHitPresenterLogic:ClearHitPresentationTimer(context, targetId)
-		self:SyncReplayContext(context)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearAllHitPresentationTimers()
-		-- Delegates all hit-presentation timer cleanup to the cue presenter.
-		local context = self:BuildReplayContext()
-		_ExpeditionReplayHitPresenterLogic:ClearAllHitPresentationTimers(context)
-		self:SyncReplayContext(context)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -800,8 +716,9 @@ property any HitPresentationTimerIds = nil
 
 	@ExecSpace("ClientOnly")
 	method void ApplyHitReaction(string targetId, string sourceId)
-		-- Delegates non-staggering hit reaction to the cue presenter.
-		_ExpeditionReplayCuePresenterLogic:ApplyHitReaction(self:BuildReplayContext(), targetId, sourceId, false)
+		-- Delegates non-staggering hit reaction to the hit presenter that owns it. The cue presenter
+		-- never declared this method, so the previous route was a runtime nil call.
+		_ExpeditionReplayHitPresenterLogic:ApplyHitReaction(self:BuildReplayContext(), targetId, sourceId, false)
 	end
 
 	@ExecSpace("ClientOnly")

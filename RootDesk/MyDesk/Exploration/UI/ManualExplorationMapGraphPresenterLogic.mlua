@@ -236,15 +236,18 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if party ~= nil then
 			_PartyStatusHudUILogic:PresentManual(party)
 		end
-		log("DE-MANUAL NODE_INPUT_READY current="
-			.. party.nodeId
-			.. " type="
-			.. tostring(view.Manual.currentNodeType)
-			.. " targets="
-			.. table.concat(view.MoveTargets,
-			",")
-			.. " graphDirty=" .. tostring(graphDirty)
-			.. " detailDirty=" .. tostring(detailDirty))
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			-- Runs on every map render, and table.concat over the move targets is part of the argument.
+			log("DE-MANUAL NODE_INPUT_READY current="
+				.. party.nodeId
+				.. " type="
+				.. tostring(view.Manual.currentNodeType)
+				.. " targets="
+				.. table.concat(view.MoveTargets,
+				",")
+				.. " graphDirty=" .. tostring(graphDirty)
+				.. " detailDirty=" .. tostring(detailDirty))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -575,8 +578,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				end
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
-		log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId
-			.. " replaySpeed=" .. tostring(view.AutoReplayActive and view.AutoReplaySpeed or 1))
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			-- One per marker move, and a marker moves on every node transition of every run.
+			log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId
+				.. " replaySpeed=" .. tostring(view.AutoReplayActive and view.AutoReplaySpeed or 1))
+		end
 	end
 
 	@ExecSpace("ClientOnly")

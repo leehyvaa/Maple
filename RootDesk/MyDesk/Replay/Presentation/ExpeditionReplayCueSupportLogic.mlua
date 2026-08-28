@@ -35,9 +35,12 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		if context == nil or unitId == nil or unitId == "" then
 			return ""
 		end
+		local monsterId = _ExpeditionReplayUnitStateLogic:MonsterContentId(context, unitId)
+		if monsterId ~= "" then
+			return monsterId
+		end
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(unitId)
-		return (context.monsterContentIds ~= nil and context.monsterContentIds[unitId])
-			or (definition ~= nil and definition.fallbackMonsterId or "")
+		return definition ~= nil and definition.fallbackMonsterId or ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -65,21 +68,15 @@ script ExpeditionReplayCueSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearProjectileTimer(table context, string projectileKind)
-		local timerId = context.projectileTimerIds[projectileKind]
-		if timerId ~= nil and timerId > 0 then
-			_TimerService:ClearTimer(timerId)
-		end
-		context.projectileTimerIds[projectileKind] = 0
+		-- Cue-side name kept for its callers; ownership is the timer ledger's.
+		_ExpeditionReplayTimerLedgerLogic:ClearProjectile(context, projectileKind)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearAllProjectileTimers(table contextIn)
-		local context = contextIn
-		if context.projectileTimerIds == nil then
-			context.projectileTimerIds = {}
-		end
-		for projectileKind, projectile in pairs(context.projectileEntities) do
-			self:ClearProjectileTimer(context, projectileKind)
+	method void ClearAllProjectileTimers(table context)
+		-- Cancels every flight through the ledger, then hides the sprites those flights were driving.
+		_ExpeditionReplayTimerLedgerLogic:ClearAllProjectile(context)
+		for _, projectile in pairs(context.projectileEntities) do
 			if isvalid(projectile) then
 				projectile.Enable = false
 			end
@@ -87,45 +84,15 @@ script ExpeditionReplayCueSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearAllDeathHideTimers(table contextIn)
-		local context = contextIn
-		if context.deathHideTimerIds == nil then
-			context.deathHideTimerIds = {}
-			return
-		end
-		for unitId, timerId in pairs(context.deathHideTimerIds) do
-			if timerId ~= nil and timerId > 0 then
-				_TimerService:ClearTimer(timerId)
-			end
-			context.deathHideTimerIds[unitId] = 0
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void ClearHitPresentationTimer(table context, string targetId)
 		-- Cancels every pending delayed damage presentation timer for one target.
-		local pendingList = context.hitPresentationTimerIds[targetId]
-		if pendingList ~= nil then
-			for timerId, _ in pairs(pendingList) do
-				if timerId ~= nil and timerId > 0 then
-					_TimerService:ClearTimer(timerId)
-				end
-			end
-		end
-		context.hitPresentationTimerIds[targetId] = nil
+		_ExpeditionReplayTimerLedgerLogic:ClearHitPresentation(context, targetId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClearAllHitPresentationTimers(table context)
 		-- Cancels every scheduled delayed damage-presentation timer for this replay.
-		local timerIds = context.hitPresentationTimerIds
-		if timerIds == nil then
-			context.hitPresentationTimerIds = {}
-			return
-		end
-		for targetId, _ in pairs(timerIds) do
-			self:ClearHitPresentationTimer(context, targetId)
-		end
+		_ExpeditionReplayTimerLedgerLogic:ClearAllHitPresentation(context)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -152,7 +119,8 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			or cue.targetId == nil or cue.targetId == "" then
 			return
 		end
-		if context.deadUnits[cue.sourceId] == true or context.deadUnits[cue.targetId] == true then
+		if _ExpeditionReplayUnitStateLogic:IsDead(context, cue.sourceId)
+			or _ExpeditionReplayUnitStateLogic:IsDead(context, cue.targetId) then
 			if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 				log("DE-PRESENTATION ATTACK_DROPPED terminalOrDead source=" .. tostring(cue.sourceId)
 					.. " target=" .. tostring(cue.targetId))
@@ -176,7 +144,8 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId)
 		_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, cue.sourceId, cue.targetId)
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.sourceId)
-		context.unitMotionStates[cue.sourceId] = "ATTACK"
+		local sourceRecord = _ExpeditionReplayUnitStateLogic:Ensure(context, cue.sourceId)
+		sourceRecord.motionState = "ATTACK"
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.sourceId)
 		local allowsInstantLunge = string.upper(context.presentationKind or "") ~= "MONSTER"
 			or cue.allowInstantMovement == true
@@ -204,7 +173,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			if not self:IsReplayGenerationCurrent(context, replayGeneration) then
 				return
 			end
-			local ready = context.unitAppearanceReady ~= nil and context.unitAppearanceReady[unitId] == true
+			local ready = _ExpeditionReplayUnitStateLogic:IsAppearanceReady(context, unitId)
 			if ready or remaining <= 0 then
 				if not ready and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 					log("DE-AVATAR ATTACK_APPEARANCE_PENDING unit=" .. tostring(unitId))
@@ -215,18 +184,18 @@ script ExpeditionReplayCueSupportLogic extends Logic
 				else
 					_ExpeditionReplayMotionPresenterLogic:PlayAvatarBasicAttack(source, "", 0, avatarPlayRate)
 				end
-				context.unitMotionTimerIds[unitId] = _TimerService:SetTimerOnce(function()
+				_ExpeditionReplayTimerLedgerLogic:SetUnitMotion(context, unitId, _TimerService:SetTimerOnce(function()
 					if self:IsReplayGenerationCurrent(context, replayGeneration)
-						and context.deadUnits[unitId] ~= true
-						and context.unitMotionStates[unitId] == "ATTACK" then
+						and not _ExpeditionReplayUnitStateLogic:IsDead(context, unitId)
+						and _ExpeditionReplayUnitStateLogic:MotionState(context, unitId) == "ATTACK" then
 						_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
 					end
-				end, attackReturnSeconds)
+				end, attackReturnSeconds))
 				return
 			end
-			context.unitMotionTimerIds[unitId] = _TimerService:SetTimerOnce(function()
+			_ExpeditionReplayTimerLedgerLogic:SetUnitMotion(context, unitId, _TimerService:SetTimerOnce(function()
 				attempt(remaining - 1)
-			end, 0.05)
+			end, 0.05))
 		end
 		attempt(10)
 	end
@@ -240,7 +209,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			if allowsInstantLunge then
 				_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(context, cue.sourceId, cue.targetId)
 			end
-			context.attackCounts[cue.sourceId] = (context.attackCounts[cue.sourceId] or 0) + 1
+			_ExpeditionReplayUnitStateLogic:IncrementAttackCount(context, cue.sourceId)
 			self:SupportPlayUnitAttackAction(context, source, cue.sourceId,
 				"", avatarPlayRate, rivalAttackSeconds, replayGeneration)
 			return true
@@ -257,13 +226,13 @@ script ExpeditionReplayCueSupportLogic extends Logic
 				log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
 					.. " target=" .. tostring(cue.targetId) .. " skill=" .. tostring(cue.skillId or ""))
 			end
-			context.unitMotionTimerIds[cue.sourceId] = _TimerService:SetTimerOnce(function()
+			_ExpeditionReplayTimerLedgerLogic:SetUnitMotion(context, cue.sourceId, _TimerService:SetTimerOnce(function()
 				if self:IsReplayGenerationCurrent(context, replayGeneration)
-					and context.deadUnits[cue.sourceId] ~= true
-					and context.unitMotionStates[cue.sourceId] == "ATTACK" then
+					and not _ExpeditionReplayUnitStateLogic:IsDead(context, cue.sourceId)
+					and _ExpeditionReplayUnitStateLogic:MotionState(context, cue.sourceId) == "ATTACK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 				end
-			end, monsterAttackSeconds)
+			end, monsterAttackSeconds))
 			return true
 		end
 		return false
@@ -276,7 +245,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		end
 		local partyAttackSeconds = math.max(attackReturnSeconds,
 			self:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
-		context.attackCounts[cue.sourceId] = (context.attackCounts[cue.sourceId] or 0) + 1
+		local attackCount = _ExpeditionReplayUnitStateLogic:IncrementAttackCount(context, cue.sourceId)
 		local skillVisual = _PresentationAssetCatalogLogic:GetSkillVisual(cue.skillId or "")
 		local customAction = skillVisual ~= nil and skillVisual.coreActionCandidate or ""
 		self:SupportPlayUnitAttackAction(context, source, cue.sourceId,
@@ -284,7 +253,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			replayGeneration)
 		local isSkill = cue.skillId ~= nil and cue.skillId ~= ""
 		if definition.skillCadence > 0
-			and context.attackCounts[cue.sourceId] % definition.skillCadence == 0 then
+			and attackCount % definition.skillCadence == 0 then
 			isSkill = true
 		end
 		if isSkill then
@@ -332,8 +301,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void BuildPrepareReplay(table contextIn, table replay)
-		local context = contextIn
+	method void BuildPrepareReplay(table context, table replay)
 		-- Resets the battle stage and positions all authored party slots for a new replay.
 		context.replayGeneration = (context.replayGeneration or 0) + 1
 		context.replayComplete = false
@@ -345,39 +313,29 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		context.replayStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.020")
 		context.skillText.Text = ""
 		context.damageText.Text = ""
-		context.deadUnits = {}
-		context.attackCounts = {}
-		context.unitPositions = {}
-		context.unitMotionStates = {}
-		context.unitTargetX = {}
-		context.unitWorldX = {}
-		context.unitMaxHp = {}
-		context.monsterContentIds = {}
-		context.monsterMoveSpeedMultipliers = {}
-		context.unitVisualMode = {}
-		context.unitAppearanceReady = {}
+		_ExpeditionReplayUnitStateLogic:ResetAll(context)
 		context.hitTimingWindUpMsByKey = {}
-		self:ClearAllHitPresentationTimers(context)
-		context.hitPresentationTimerIds = {}
 		-- Camera reset is the caller's responsibility (ExpeditionReplayCuePresenterLogic:PrepareReplay).
 		-- Calling ExpeditionCombatIntroPresenterLogic from here was the one edge that closed the replay
 		-- presentation dependency cycle.
 		local presentationUnits = _ExpeditionPresentationRuleCatalogLogic:GetUnits()
 		local unitsById = {}
 		for _, definition in ipairs(presentationUnits) do
-			context.unitMaxHp[definition.unitId] = definition.initialMaxHp
+			local record = _ExpeditionReplayUnitStateLogic:Ensure(context, definition.unitId)
+			record.maxHp = definition.initialMaxHp
 			unitsById[definition.unitId] = definition
 		end
-		_ExpeditionReplayMotionPresenterLogic:ClearAllUnitMotionTimers(context)
-		self:ClearAllProjectileTimers(context)
-		self:ClearAllDeathHideTimers(context)
-		_PresentationEffectPlayerLogic:ClearSkillEffect(context)
-		self:SupportResetReplayUnitVisibility(context, unitsById)
+		-- A new replay owns nothing from the previous one: one ledger traversal cancels motion, death
+		-- hide, flights and delayed impacts, where four separate clear-all calls used to have to be
+		-- remembered in the right order.
+		local clearedTimers = _ExpeditionReplayTimerLedgerLogic:ClearAll(context)
 		for _, projectile in pairs(context.projectileEntities) do
 			if isvalid(projectile) then
 				projectile.Enable = false
 			end
 		end
+		_PresentationEffectPlayerLogic:ClearSkillEffect(context)
+		self:SupportResetReplayUnitVisibility(context, unitsById)
 		local size = Vector2(self:Rule("REPLAY_AVATAR_WIDTH"), self:Rule("REPLAY_AVATAR_HEIGHT"))
 		for _, definition in ipairs(presentationUnits) do
 			if definition.kind == "PARTY" then
@@ -393,14 +351,16 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		log("DE-PRESENTATION CLEAN_BATTLE_STAGE backdrop=" .. tostring(context.backdrop.Enable)
 			.. " window=" .. tostring(context.mainWindow.Enable)
 			.. " skillOverlay=" .. tostring(context.skillEffectEntity.Enable))
-		log("DE-PRESENTATION REPLAY_STAGE_READY cues=" .. tostring(#replay.cues))
+		log("DE-PRESENTATION REPLAY_STAGE_READY cues=" .. tostring(#replay.cues)
+			.. " clearedTimers=" .. tostring(clearedTimers))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BuildApplyProjectileCue(table context, table cue)
 		-- Animates one local projectile between the current source and target positions.
-		if context.replayComplete or context.deadUnits[cue.sourceId] == true
-			or context.deadUnits[cue.targetId] == true then
+		if context.replayComplete
+			or _ExpeditionReplayUnitStateLogic:IsDead(context, cue.sourceId)
+			or _ExpeditionReplayUnitStateLogic:IsDead(context, cue.targetId) then
 			return
 		end
 		local projectile = context.projectileEntities[cue.projectileKind]
@@ -425,7 +385,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		projectile.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Loop
 		local sourcePosition = source.UITransformComponent.anchoredPosition
 		local targetPosition = target.UITransformComponent.anchoredPosition
-		local sourceWorldX = context.unitWorldX[cue.sourceId]
+		local sourceWorldX = _ExpeditionReplayUnitStateLogic:WorldX(context, cue.sourceId)
 		local startPosition = Vector2(sourcePosition.x,
 			sourcePosition.y + self:Rule("PROJECTILE_SOURCE_Y_OFFSET"))
 		projectile.UITransformComponent.anchoredPosition = startPosition
@@ -455,10 +415,10 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			if ratio >= 1 then
 				projectile.Enable = false
 				_TimerService:ClearTimer(timerId)
-				context.projectileTimerIds[cue.projectileKind] = 0
+				_ExpeditionReplayTimerLedgerLogic:SetProjectile(context, cue.projectileKind, 0)
 			end
 		end, self:Rule("MOTION_TICK_SECONDS"), 0)
-		context.projectileTimerIds[cue.projectileKind] = timerId
+		_ExpeditionReplayTimerLedgerLogic:SetProjectile(context, cue.projectileKind, timerId)
 		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION PROJECTILE_LOCAL kind=" .. cue.projectileKind
 				.. " flightTicks=" .. tostring(cue.flightTicks))

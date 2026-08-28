@@ -1,0 +1,188 @@
+@Logic
+script ExpeditionReplayUnitStateLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms that the replay unit-state owner is available on the client.
+		log("DE-ARCH EXPEDITION_REPLAY_UNIT_STATE_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EnsureRecords(table context)
+		-- Guarantees the per-unit record map exists on the context and returns it. This class is the
+		-- only writer of `context.units`; every other module goes through Ensure/Find below.
+		if context.units == nil then
+			context.units = {}
+		end
+		return context.units
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Ensure(table context, string unitId)
+		-- Returns one unit's record, creating it from this class's schema when absent. Write path.
+		-- worldX / targetX / positionMilli / arriveTick / maxHp stay absent on purpose: callers
+		-- distinguish "never placed / not reported yet" from a real value, and defaulting them to 0
+		-- would park the unit at arena center or divide by a zero maximum.
+		local records = self:EnsureRecords(context)
+		local key = unitId or ""
+		local record = records[key]
+		if record == nil then
+			record = {
+				dead = false, attackCount = 0, motionState = "", visualMode = "",
+				appearanceReady = false, speedPxPerSec = 0, monsterContentId = "",
+				moveSpeedMultiplier = 1
+			}
+			records[key] = record
+		end
+		return record
+	end
+
+	@ExecSpace("ClientOnly")
+	method any Find(table context, string unitId)
+		-- Read path: returns nil rather than allocating a record for a unit id nobody spawned.
+		if context == nil or context.units == nil then
+			return nil
+		end
+		return context.units[unitId or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetAll(table context)
+		-- One statement replaces the eight-map wipe a new replay used to perform. Keys are removed in
+		-- place instead of rebinding a fresh table: the view hands this map over by reference, so an
+		-- assignment here would leave the view holding the previous replay's records and the next
+		-- RefreshReplayContextScalars would hand them straight back.
+		local records = self:EnsureRecords(context)
+		for unitId, _ in pairs(records) do
+			records[unitId] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearAppearanceReady(table context)
+		-- Revokes every avatar-appearance gate without touching the rest of a unit's state.
+		local records = self:EnsureRecords(context)
+		for _, record in pairs(records) do
+			record.appearanceReady = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsDead(table context, string unitId)
+		-- Nil-safe read: a unit with no record has not died.
+		local record = self:Find(context, unitId)
+		return record ~= nil and record.dead == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MotionState(table context, string unitId)
+		-- "" is the never-animated state; every caller compares against a named state string.
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return ""
+		end
+		return record.motionState or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string VisualMode(table context, string unitId)
+		-- "" means the spawn cue has not decided between SPRITE and AVATAR yet.
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return ""
+		end
+		return record.visualMode or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsAppearanceReady(table context, string unitId)
+		local record = self:Find(context, unitId)
+		return record ~= nil and record.appearanceReady == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer AttackCount(table context, string unitId)
+		-- Attack ordinal used for skill cadence; 0 until this unit has swung once.
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return 0
+		end
+		return record.attackCount or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer IncrementAttackCount(table context, string unitId)
+		-- Returns the post-increment count so a caller can test its skill cadence in one read.
+		local record = self:Ensure(context, unitId)
+		record.attackCount = (record.attackCount or 0) + 1
+		return record.attackCount
+	end
+
+	@ExecSpace("ClientOnly")
+	method number SpeedPxPerSec(table context, string unitId)
+		-- Legacy fallback speed for replays without MOVE_TO.arriveTick; 0 disables interpolation.
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return 0
+		end
+		return record.speedPxPerSec or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MonsterContentId(table context, string unitId)
+		-- "" means the caller must fall back to its layout definition's fallbackMonsterId.
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return ""
+		end
+		return record.monsterContentId or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method any WorldX(table context, string unitId)
+		-- nil means the unit has never been placed; callers treat that as "do not render".
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return nil
+		end
+		return record.worldX
+	end
+
+	@ExecSpace("ClientOnly")
+	method any TargetX(table context, string unitId)
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return nil
+		end
+		return record.targetX
+	end
+
+	@ExecSpace("ClientOnly")
+	method any PositionMilli(table context, string unitId)
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return nil
+		end
+		return record.positionMilli
+	end
+
+	@ExecSpace("ClientOnly")
+	method any ArriveTick(table context, string unitId)
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return nil
+		end
+		return record.arriveTick
+	end
+
+	@ExecSpace("ClientOnly")
+	method any MaxHp(table context, string unitId)
+		-- nil means no authoritative maximum arrived yet; the caller falls back to its definition.
+		local record = self:Find(context, unitId)
+		if record == nil then
+			return nil
+		end
+		return record.maxHp
+	end
+
+end

@@ -231,6 +231,11 @@ script ManualExplorationBossDomainLogic extends Logic
 				resourceRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP"),
 				skillStoneBonusBp = skillBonusBp, equipmentBonusBp = equipmentBonusBp,
 				resourceScore = resourceScore, rareResource = rareResource }
+			-- The reward record alone never reached the roll: the drop path reads the bonus off the
+			-- party, so it is published there too. Highest bonus wins instead of stacking, because a
+			-- party can defeat both bosses in one Run and the two bonuses describe the same roll.
+			party.equipmentBonusBp = math.max(party.equipmentBonusBp or 0, equipmentBonusBp)
+			party.skillStoneBonusBp = math.max(party.skillStoneBonusBp or 0, skillBonusBp)
 			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
 			log("DE-GDD10 HIDDEN_BOSS_DEFEATED party=" .. tostring(party.partyId)
 				.. " resource=" .. tostring(resourceScore) .. " rare=" .. tostring(rareResource)
@@ -286,6 +291,8 @@ script ManualExplorationBossDomainLogic extends Logic
 				resourceRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP") or 20000,
 				skillStoneBonusBp = skillBonusBp, equipmentBonusBp = equipmentBonusBp,
 				resourceScore = resourceScore, rareResource = rareResource }
+			party.equipmentBonusBp = math.max(party.equipmentBonusBp or 0, equipmentBonusBp)
+			party.skillStoneBonusBp = math.max(party.skillStoneBonusBp or 0, skillBonusBp)
 			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
 			log("DE-GDD10 DIMENSIONAL_BOSS_DEFEATED party=" .. tostring(party.partyId)
 				.. " resource=" .. tostring(resourceScore) .. " rare=" .. tostring(rareResource)

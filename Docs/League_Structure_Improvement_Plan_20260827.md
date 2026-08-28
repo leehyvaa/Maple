@@ -2320,3 +2320,325 @@ PRESENTATION). 실메서드 18개(349줄)가 남는다. 삭제 대상은 게이�
 | 14~17 | P4-1 벤더드 태깅·튜닝 이관 / P4-2 규칙 조회 진단 / P4-3 예산 4건 / P4-4 픽스처 분해 | |
 | 18 나머지 | P2-5 Tutorial 봉합 / P4-7 진단 | P4-7은 `silentValidationBail` Gap −69로 게이트 판정은 이미 통과 상태 |
 | 19~21 | `feature/UI&UX` 병합 / P4-6 / P2-2·P2-3·P2-4 | 19가 선행 조건 |
+
+## 10.14 진행 현황 (2026-08-27 세션 4 기록) — 보스 재설계
+
+계획서의 단계 8~21과는 별개로, 소유자가 지시한 **히든 보스/차원 보스 재설계**를 처리했다.
+게이트 총량은 착수 전과 동일하다: `failures` 190, `warnings` 33 (`audit_release.cjs` 실측).
+
+### (a) 보스 배정 축 분리 ✅
+
+- **차원 보스 = 등급별 1종, 테마 무관**: 하급 `boss_dimensional_forest`, 중급 `boss_dimensional_snow`,
+  상급 `boss_dimensional_lava`, 최상급 `boss_dimensional_ruins`.
+  `MonsterFullData.csv`에서 3종의 `sourceGrade`/`sourceGradeOrder`만 옮겼고 스탯·스킬은 손대지 않았다.
+- **히든 보스 = 테마별 1종, 등급 무관**: FOREST `boss_mix_golem` / RUINS `boss_papulatus` /
+  SNOW `boss_zakum` / LAVA `boss_crimson_balrog` / UNDERWATER `boss_horntail`.
+- 게이트 `audit_canonical_dungeon_content.cjs`와 런타임 `DungeonContentRepositoryLoaderLogic`의
+  차원 보스 검증을 **테마 일치 → 등급 일치**로 교체했다(소유자 선택 1안). 오프라인 게이트만 고치고
+  런타임 검사를 빠뜨려 `DIMENSIONAL_BOSS_POOL_INVALID row=2` 부팅 실패가 났던 것을 함께 잡았다.
+- 실측(Play, `server_main`): `catalogReady=true`, 4개 표본 던전이 각각 의도한 조합으로 해석됨
+  (`DUN_LOW_RUINS dim=boss_dimensional_forest hid=boss_papulatus`,
+  `DUN_MID_LAVA dim=boss_dimensional_snow hid=boss_crimson_balrog`,
+  `DUN_UP_SNOW dim=boss_dimensional_lava hid=boss_zakum`,
+  `DUN_TOP_FOREST dim=boss_dimensional_ruins hid=boss_mix_golem`), 각 풀 크기 1.
+
+### (b) 존재하지 않는 메서드 호출 제거 ✅
+
+`ManualExplorationEnvironmentDomainLogic`이 `_DungeonExplorationRulesLogic:PickHiddenBossCandidate`를
+불렀는데 그 메서드는 코드베이스에 없었다(`[LEA-2011]` → `REQUEST_TIMEOUT`). 풀이 키당 1행이 된
+지금은 추첨할 대상이 없으므로 `dimBossPool[1]`을 직접 쓴다. 난수 픽을 다시 도입하지 않았다.
+
+### (c) 히든 보스 던전 등급 디버프 ✅
+
+최상급에서만 권위 스탯대로 나오고, 등급이 내려갈수록 디버프가 하나씩 누적된다(스택 0/1/2/3).
+스택 1 HP ×0.70 → 스택 2 공격·마법 ×0.75 → 스택 3 방어·저항·회피 ×0.60.
+
+- 신규 규칙 7행: `HIDDEN_BOSS_DEBUFF_STACKS_GRADE_1..4`, `HIDDEN_BOSS_DEBUFF_STACK_1_HP_BP`,
+  `_2_ATTACK_BP`, `_3_GUARD_BP` (`ExplorationNumericRuleData.csv`, `MINIMUM 260`이라 행 추가 가능).
+- `ApplyRunBossTier` / `ApplyHiddenBossTier`에 `integer dungeonGradeOrder`를 추가했다(호출부 2곳:
+  `PlayerRunStateSupportLogic`, `AutoExplorationCombatLogic`). `any`를 늘리지 않았다.
+- 등급을 해석할 수 없으면(`0`) 최상급으로 떨어져 **디버프 없음** = 종전 동작을 유지한다.
+- 실측(Play, `server_main`, HP 10000/ATK 1000/DEF 100 더미):
+  `g4 stacks=0 hp=17500 atk=1300 def=108 dodge=300` / `g3 hp=12250` /
+  `g2 atk=975` / `g1 def=64 dodge=180`.
+
+> ⚠️ 첫 `maker_refresh_workspace` 직후 build 콘솔이 **낡은 3인자 시그니처**로 `LEA-1102`를 냈다.
+> 파일에는 4인자가 이미 들어가 있었고 refresh를 한 번 더 돌린 뒤 런타임 4인자 호출이 정상 동작했다.
+> 시그니처를 바꾼 직후의 build 로그 1회차는 그대로 믿지 말 것.
+
+### (d) 히든 드롭 노출·확률 + 일반 드롭 합산 ✅
+
+- `MonsterDropData.csv`에 `minGradeOrder` 컬럼을 추가(소유자 지시: 구조는 컬럼 추가)해 히든 4엔트리를
+  최상급 4 → 상급 3 → 중급 2 → 하급 1개로 노출한다. `BASE`는 전부 `1`이며 로더가 강제한다.
+- 4번째 엔트리는 기존 미사용 SLOT 스킬을 재활용한 **각성 스킬석** 5종이다(게이트가 `SkillCatalogData`와
+  교차 검증하므로 스킬을 새로 만들지 않았다).
+- `MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_1..4` = 2500/4500/7000/10000로 히든 엔트리 확률을 감쇠한다.
+- **히든 보스 처치가 그 몬스터의 `BASE` 테이블도 굴리도록** `SettlementRewardSupportLogic`에서
+  드롭 소스를 2개(HIDDEN + BASE) 기록한다. 종전에는 HIDDEN이 BASE를 *대체*해서 던전 등급에 맞는
+  일반 장비·재료가 아예 안 나왔다.
+- **죽은 읽기 2건 배선**: `party.equipmentBonusBp` / `party.skillStoneBonusBp`는 두 곳에서 읽히지만
+  아무도 쓰지 않아 항상 `nil`이었다. 히든/차원 보스 격파 시 기록만 하던 보너스를 party에 게시한다
+  (합산이 아니라 `math.max` — 한 Run에서 두 보스를 다 잡아도 같은 굴림에 대한 보너스이므로).
+- 드롭 행 총량 152 → 147 (`BASE` 재료 61 + `BASE` 스킬석 61 + `HIDDEN` 재료 10 +
+  `HIDDEN` 각성 스킬석 5 + `HIDDEN` 큐레이션 스킬석 10). `DIMENSIONAL` 컨텍스트 행은 현재 0이다.
+
+### (e) 전투 결정론 재핀 ✅
+
+`MonsterFullData.csv`가 `combat_regression.cjs`의 핀 집합에 있어 `sourcePin`이 이동했다
+(`e05e567c…` → `769b1d23…`). 6시나리오 픽스처를 Play로 완주(`SUMMARY ok=true scenarios=6`,
+전부 `match=true`)해 **지문 6개가 이전 실측과 바이트 동일**함을 확인한 뒤,
+`combat_determinism_runtime.log`를 그 실행의 로그로 다시 기록하고
+`combat_expected_fingerprints.json`의 메타데이터만 갱신했다(지문은 재핀하지 않음).
+`node tools/msw/combat_regression.cjs` → `ok=true`, `failures: []`.
+
+### (f) 빌더 드리프트 게이트 신설 ✅
+
+`build_dungeon_hidden_boss_data.cjs`가 셋업 CSV와 어긋나 있던 3건(트리거 이벤트 `weight`를 3으로
+덮어써 40개 이벤트의 밸런스를 바꿈 / 헤더에서 `promptLocaleKey`를 빠뜨려 65개 이벤트의 컬럼을 조용히
+삭제 / 큐레이션된 `SKILL_STONE` 51행 삭제)을 잡았다. 재발 방지로 스크래치 프로브를
+`tools/msw/audit_builder_header_drift.cjs`로 승격해 `audit_release.cjs`에 배선했다.
+
+### (g) 기획문서 최신화 ✅
+
+- `Docs/GDD_Appendices/14_Monster_Event_Master_Data.md`: §1.2.1 배정 규칙 신설, §1.3.1 등급 디버프 표
+  신설, 드롭 계약을 `minGradeOrder`·확률 감쇠·BASE 합산·현재 147행 구성으로 교체.
+- `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md`: 히든 보스 "추첨" 서술 제거,
+  차원 보스 "테마별 5종" → "등급별 4종".
+- `Docs/Architecture_Guide.md`, `Docs/StateMachine_Matrix.md`: 두 풀의 소유·후보 1개 규약,
+  히든 처치 시 HIDDEN+BASE 동시 굴림.
+- `tools/msw/audit_baseline.json`의 `observed`만 재기록(`edgeCountStripped` 1921→1923,
+  `augmentedEdges` 1981→1983, `tuningNumberCandidates` 798→802). `budgets`는 손대지 않았다.
+
+### (h) 아직 실측하지 못한 것
+
+- 실제 Run에서 A/B 봉인을 모두 발동시켜 **히든 보스를 격파하고 드롭을 눈으로 확인**하는 경로는
+  돌리지 않았다. (a)/(c)는 서버 컨텍스트 직접 호출로 검증했고, (d)의 드롭 합산은 정적 근거뿐이다.
+- 최상급 차원 보스(`boss_dimensional_ruins`)의 스탯은 소유자가 "적당한 거 아무거나"라고 해서
+  손대지 않았다. 현재 4종 모두 hp 3500~3650으로 등급 간 격차가 없다 — 설계 확정 시 재조정 대상.
+
+## 10.15 진행 현황 (2026-08-27 세션 5 기록) — 단계 8 본체 (P1-1 단계 2 완료)
+
+세션 4가 넘긴 두 가지 중 **(b) 유닛 레코드 역전**을 끝냈다. `failures` **190 → 190**, `warnings` 33 —
+계획서 §3.1이 "무변화가 정상"이라고 예고한 대로다. `scc` 4 / `classes` 439 → **440** /
+`class_roles.csv` 440행 / `.mlua`·`.codeblock` 440/440.
+
+### (a) 유닛 상태 map 11개 → 유닛당 레코드 1개 ✅
+
+계획서 §3.1 표가 8개로 적은 "유닛 런타임 상태"는 실측하니 **11개**였다. 표에 없던
+`unitArriveTick` · `unitSpeedPxPerSec` · `unitAppearanceReady` · `monsterContentIds` ·
+`monsterMoveSpeedMultipliers`도 같은 성격(유닛 id 키)이라 함께 넣었다. 타이머 원장
+(`unitMotionTimerIds` / `deathHideTimerIds` / `hitPresentationTimerIds` / `projectileTimerIds`)은
+단계 12 소관이므로 **그대로 뒀다**. `hitTimingWindUpMsByKey`는 source+tick 키라서 유닛 레코드가 아니다.
+
+- 신규 `RootDesk/MyDesk/Replay/ExpeditionReplayUnitStateLogic.mlua` (PRESENTATION, `class_roles.csv` 등록).
+  `context.units`의 **유일한 소유자**이고 `Ensure`/`Find` + nil-safe 접근자만 공개한다.
+  11파일 119개 호출 지점이 `context.X ~= nil and context.X[id]` 방어 사슬 없이 읽는다.
+- `worldX`/`targetX`/`positionMilli`/`arriveTick`/`maxHp`는 **기본값을 주지 않았다.** 호출자가
+  "아직 배치 안 됨"과 실제 좌표를 구분하고, 0을 넣으면 유닛이 아레나 중앙에 서거나 0으로 나눈다.
+- view의 `property any` 11개가 `UnitRecords` 1개로, `RefreshReplayContextScalars`의 11줄이 `context.units` 1줄로 줄었다.
+
+**부수적으로 드러난 잠재 버그 2건** (둘 다 이 재구성 없이는 안 보였다):
+
+1. `ResetAll`은 테이블을 새로 대입하지 않고 **키를 제자리에서 지운다.** 종전 `BuildPrepareReplay`는
+   `context.deadUnits = {}` 식으로 새 테이블을 대입했지만 view는 이전 테이블을 계속 들고 있었고, 다음
+   `RefreshReplayContextScalars`가 그 이전 테이블을 되돌려줬다 — 새 리플레이가 직전 리플레이의 사망
+   플래그를 물려받을 수 있는 구조였다.
+2. `unitArriveTick` · `unitSpeedPxPerSec`는 context에 지연 생성되고 `BuildPrepareReplay`가 비우지
+   않았다. 레코드 필드가 되면서 나머지와 같이 초기화된다.
+
+### (b) 단계 9가 남긴 실제 회귀 3건 ✅ — 런타임 완주가 아니면 안 잡혔다
+
+**단계 9(껍데기 8개 삭제)는 호출부를 3곳 놓쳤다.** 셋 다 컴파일 에러가 아니라 런타임 nil 호출이고,
+게이트는 조용했다(build 콘솔에 `LIA-1115` Info로만 남아 있었다).
+
+| 위치 | 증상 |
+|---|---|
+| `ExpeditionReplayCuePresenterLogic:ApplyDeathCue` → `self:ClearHitPresentationTimer` | **모든 사망 cue에서 `[LEA-2011] AttemptToCall`.** Play 실측으로 확인 |
+| 동 `CompleteCombatReplay` → `self:ClearAllHitPresentationTimers` | 결산 시 동일 |
+| `ExpeditionPresentationUILogic:ApplyHitReaction` → `_ExpeditionReplayCuePresenterLogic:ApplyHitReaction` | 그 클래스에 그 메서드는 **애초에 없었다**(소유자는 Hit 프리젠터) |
+
+전부 실소유자 호출로 교체했다. 재발 방지로 같은 형태(같은 파일 안 `self:` 호출 대상 부재)를 전수
+검사했고 남은 것은 `extends` 부모 메서드 호출뿐이다 — **이 검사를 게이트로 배선하는 것은 아직 안 했다.**
+
+### (c) `audit_avatar_motion_contract.cjs` 갱신 (표현 변경 동반)
+
+이 게이트는 **옛 필드 이름을 핀으로 박고 있었다**(`unitAppearanceReady`, `UnitAppearanceReady = {}` ×2).
+계약(코스튬 Apply 전 재생 금지 / release 시 readiness 해제)은 그대로 두고 판정 대상만
+`IsAppearanceReady` · `UnitRecords` · `context.units =` · `ClearAppearanceReady`로 옮겼다.
+facade와 캐시 context가 한 레코드 맵을 공유하므로 `= {}` 두 번이 `ClearAppearanceReady` 한 번이 된다.
+
+### (d) 전투 리플레이 완주 — 실측했으나 "실제 런"은 아니다
+
+계획서 완료 판정의 "Play에서 전투 리플레이 1회 완주(스폰 → 이동 → 피격/치명타 → 관통 → 사망 → 결산)"를
+**실제 프리젠터 체인으로 완주**했다. 단 던전 선택 → 편성 → 수동 탐험 → MONSTER 노드를 사람이 몰아
+도달한 것이 **아니라**, Play 중 client 컨텍스트에서 cue를 순서대로 주입했다. 실측 출력:
+
+```text
+PROBE-A   units=true shared=true                  (context.units == view.UnitRecords)
+PROBE-B   afterPrepare c01Max=140 m01Max=1        (BuildPrepareReplay가 레코드에 초기 maxHp 기록)
+PROBE-C   spawn c01 worldX=-360.0 pos=-3000 speed=380.0
+          m01 visual=SPRITE m01Content=mon_slime m01Max=90
+PROBE-D   move target=39.0 arriveTick=6 motion=WALK
+PROBE-E   interp worldX=-293.5
+PROBE-F   attack motion=ATTACK count=1
+          DE-SHAKE PLAYED key=HIT_CRITICAL intensity=0.35   (치명타 경로)
+PROBE-DEATH dead=true motion=DEAD hitTimers=true            (사망 + 히트 타이머 정리)
+DE-PRESENTATION REPLAY_VISUAL_COMPLETE winner=PARTY tick=12
+PROBE-COMPLETE complete=true status=승리! 리플레이 완료 · tick 12 c01Motion=IDLE m01Dead=true
+```
+
+경유한 실제 메서드: `BuildPrepareReplay` → `ApplySpawnCue`(파티/몬스터) → `ApplyMoveGoalCue` →
+`UpdateMotionInterpolation` → `BuildApplyAttackCue` → `BuildApplyProjectileCue` → `ApplyPierceCue` →
+`ApplyDamageCue`(critical) → `ApplyHitReaction` → `ApplyDeathCue` → `CompleteCombatReplay` →
+`SyncReplayContext` 왕복. 이 구간 runtime Error 0.
+
+**남은 사실**: 서버 권위 런에서 MONSTER 노드까지 몰아 같은 경로를 타는 검증은 여전히 안 했다.
+위 주입은 프리젠테이션 계층 전체를 실제로 통과하지만 서버 cue 스트림의 순서·필드까지 증명하지는 않는다.
+
+### (e) 게이트 baseline을 fresh worktree로 재라면 안 된다 (함정 기록)
+
+착수 전 값을 확인하려고 `git worktree add ../DE_head_check HEAD`로 HEAD를 별도 트리에 풀어 게이트를
+돌렸더니 **failures 195**가 나왔다. 차분해 보니 `MASTER_SCHEMA_HASH:schemas/openapi.yaml` ·
+`UI_QA_AUDIT_FAILED` · `LOCALIZATION_AUDIT_FAILED` · `PRIORITY1/2_ADOPTION_AUDIT_FAILED` 5건이
+worktree에서만 실패한다(작업 트리 환경 의존). **기준선 비교는 같은 트리에서 커밋을 옮겨 재실행한다.**
+
+### 10.16 세션 5가 수정한 파일
+
+| 파일 | 성격 |
+|---|---|
+| `RootDesk/MyDesk/Replay/ExpeditionReplayUnitStateLogic.mlua` (+`.codeblock`) | 신규 — `context.units` 레코드 소유자 |
+| `tools/msw/class_roles.csv` | 위 클래스 PRESENTATION 등록 (440행) |
+| `Replay/ExpeditionReplayUnitViewLogic.mlua` | visualMode/maxHp 조회를 레코드로 |
+| `Replay/Presentation/ExpeditionReplay{Cue,CueSupport,Hit,Motion,Pierce,Spawn}*.mlua` | 레코드 전환 + 사망/결산 타이머 호출 실소유자로 |
+| `Expedition/Presentation/ExpeditionCombat{Intro,SessionOrchestrator}*.mlua` | 카메라·entry·release 경로 레코드 전환 |
+| `Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua` | 상태 테이블 11개 → `UnitRecords` |
+| `Expedition/UI/ExpeditionPresentationUILogic.mlua` | 프로퍼티 11개 → `UnitRecords`, `ApplyHitReaction` 라우팅 수정 |
+| `tools/msw/audit_avatar_motion_contract.cjs` | readiness 판정 대상을 새 표현으로 |
+| `tools/msw/audit_self_call_resolution.cjs` (+`audit_release.cjs` 배선) | 신규 게이트 — §10.18 |
+| `Docs/Operations/Private_Release_Verification.md` | `unitTargetX` 서술을 `context.units[...].targetX`로 |
+
+### 10.17 남은 단계
+
+| 단계 | 항목 | 비고 |
+|---|---|---|
+| 8 잔여 | 서버 권위 런으로 MONSTER 노드 완주 | (d) 참조. 프리젠테이션 계층은 실측 완료 |
+| 10 | P3-1 로그 가드 | 미착수 |
+| 11 나머지 | P3-2 일괄 조회/스냅샷 인덱싱 | 호출 규약 변경 필요(세션 3 (f) 결론) |
+| 12 | P3-3 엔티티 캐시 · P3-4 타이머 원장 | **단계 8이 끝났으므로 이제 착수 가능.** 타이머 4종이 아직 context 직속 |
+| 13~18 | P2-1 UIShell 분리 / P4-1 · P4-2 · P4-3 · P4-4 / P2-5 · P4-7 | 미착수 |
+| 19~21 | `feature/UI&UX` 병합 → P4-6 → P2-2·P2-3·P2-4 | 미착수 |
+
+### 10.18 신설 게이트 — `audit_self_call_resolution.cjs` ✅ (계획서에 없던 항목)
+
+(b)의 회귀 3건이 **정적으로 잡히지 않았다는 사실 자체**가 이번 세션의 발견이다. mlua는 미해결
+`self:` 호출을 `LIA-1115` Info로만 남기고(현재 build 콘솔에 606건), 실제 증상은 그 분기를 타는
+순간의 `[LEA-2011]`이다. 그래서 사망 cue가 전부 깨진 채로 커밋이 두 번 지나갔다.
+
+신규 `tools/msw/audit_self_call_resolution.cjs`는 `self:Name(...)`을 그 스크립트와 **프로젝트 측 조상
+체인**에서 해결하고, `Component`/`Logic`/`EventType`의 엔진 표면만 허용목록으로 둔다. 조상 체인이
+모르는 base로 끝나는 스크립트는 건너뛴다(조치 불가능한 실패를 만들지 않기 위함). 실효성은
+**깨진 호출을 되돌려 넣어 실측 확인**했다 — `SELF_CALL_UNRESOLVED:클래스:멤버:파일:줄`.
+`audit_release.cjs`의 `regressionScripts`에 배선했으므로 두 번째 미배선 게이트가 되지 않는다.
+현재 440스크립트 전수 통과, 게이트 총량 무변화(190/33).
+
+## 10.19 진행 현황 (2026-08-27 세션 5 후반) — 단계 12 완료 + 단계 10 첫 슬라이스
+
+`failures` **190 / warnings 33 무변화**, `classes` 441, `class_roles.csv` 441행,
+`.mlua`·`.codeblock` 441/441, `TIMER_CLEANUP` 0 유지.
+
+### (a) 단계 12 / P3-4 — 리플레이 타이머 단일 원장 ✅
+
+계획서가 "각각 호출해야 하고 하나를 잊으면 조용히 남는다"고 쓴 상태는 실측하니 **중복 구현까지
+있었다**: `ClearProjectileTimer`가 **3개 클래스**(CuePresenter · CueSupport · Pierce)에,
+`ClearAllDeathHideTimers`가 2개, hit 계열이 2개에 각각 복제돼 있었다.
+
+신규 `ExpeditionReplayTimerLedgerLogic`(PRESENTATION, 등록)이 `context.timers`를 소유한다 —
+`motion` / `deathHide` / `projectile` / `hit` 슬롯 + `CreateLedger`(스키마 선언 1곳) +
+`ClearAll`(세션 정리 1회 순회) + 계열별 `ClearAll*` + `CountLive`(런타임 프로브용).
+중복 본문은 전부 위임 한 줄이 됐다.
+
+**계열별 clear를 `ClearAll`과 분리해 남긴 이유**: 리플레이 완료는 모션·투사체를 끊으면서
+**사망 은닉 타이머는 살려야** 한다(안 그러면 시체가 사라지지 않는다). 종전에는 이 비대칭이
+"각 호출부가 어떤 clear-all을 나열했는가"에 암묵적으로 들어 있었다.
+
+**공개 표면**: view의 타이머 메서드 8개 → `ClearAllReplayTimers()` 1개(정리한 개수 반환).
+8개 중 4개(`ClearUnitMotionTimer`/`ClearProjectileTimer`/`ClearDeathHideTimer`/
+`ClearHitPresentationTimer`)는 **호출자가 아예 없었다** — §3.2가 지목한 껍데기와 같은 부류다.
+`ReleaseCombatPresentation`은 1회 호출하고 `clearedTimers`·`liveTimers`를 로그에 남긴다.
+
+실측(Play, client, 리플레이 1회):
+
+```text
+PROBE-L0 timers=true shared=true live=0
+PROBE-L1 liveAfterCues=3 m01Dead=true
+PROBE-L2 liveAfterComplete=1 deathHideKept=true   ← 완료 후에도 시체 정리 타이머는 생존
+PROBE-L3 cleared=1 liveAfterTeardown=0 stillShared=true
+```
+
+계획서 §5.4 완료 판정의 "Play 왕복 후 잔존 타이머 0을 로그로 증명"을 이 4줄이 충족한다.
+
+### (b) 단계 12 / P3-3 — 엔티티 캐시 ✅ (실측으로 범위가 좁아졌다)
+
+68개 `GetEntityByPath`를 **호출 시점으로 분류**하니 계획서의 우려 대상 대부분이 이미 안전했다:
+
+| 파일 | 건수 | 판정 |
+|---|---:|---|
+| `FacilityManagementUILogic` | 14 | 전부 `BindScoutRuntimeUI` 1회 바인딩 → 그대로 |
+| `ExpeditionDispatchLifecycleSupportLogic` | 11 | 전부 `SupportInitializeDispatchView` 1회 → 그대로 |
+| `ManualExplorationUILogic` | 6 | `CacheMapLayers` + 접근자 캐시 이미 존재 → 그대로 |
+| `TutorialFlowLogic` | 6 | retry 정책(계획서 지시대로 손대지 않음) |
+| `PartyStatusHudPresenterLogic` | 1 (`GetEntity`) | **실제 반복 경로** — `ApplyHp`가 경로 3개를 해석하고, 그게 리플레이 HP cue마다 돈다 |
+
+그래서 캐시는 `PartyStatusHudPresenterLogic:GetEntity`에만 넣었다. 경로→핸들 캐시이고
+**캐시 히트 시 `isvalid` 재확인**(파괴된 카드를 돌려주지 않는다), `ResetSession`에서
+`ClearEntityCache`로 비운다(§9.3 구분: 일시 상태이지 구독이 아니다).
+
+실측: `PROBE-C0 cache=0` → `ApplyHp` 1회 후 `cache=3` → 2회 더 호출해도 `cache=3`,
+`sameHandle=true valid=true` → `ResetSession` 시 `ENTITY_CACHE_CLEARED entries=3`, 캐시 0.
+
+### (c) 단계 10 / P3-1 — 첫 슬라이스 (반복 경로만) 🟡
+
+가드를 붙인 것: `AutoExplorationSimulationLogic`의 `STEP_TIMING`(스텝마다 결합 6회) ·
+`PENDING_ENCOUNTER_RESOLVED` · `ARRIVAL_WINDOW_RESOLVED` · `PARTY_DIRECTIVE`(+legacy fallback) ·
+`SHARED_ROUND_STEP` → **서버측이라 `not Environment:IsPublishedPlay()`**
+(`ShouldLogHotPath`는 client 전용 로직이다). `ManualExplorationMapGraphPresenterLogic`의
+`NODE_INPUT_READY`(렌더마다, 인자 안에 `table.concat`) · `CAMERA_FOLLOW`(마커 이동마다) →
+client이므로 핫패스 티어.
+
+**계획서 §5.1 파일 목록 정정**: 표의 수치는 **로그 줄 수이고 반복 빈도가 아니다.**
+`ManualExplorationMapGraphPresenterLogic`의 결합 로그 13개 중 반복 경로는 2개뿐이고 나머지는
+팝업 승인·씬 시작처럼 이벤트당 1회다. `ManualExplorationNodeDomainLogic`의 20개는 **노드 도착당
+1회**라서 핫패스가 아니라 진단이다. 세션 3이 §5.2에서 한 것과 같은 종류의 정정이다.
+남은 진단 티어 일괄 부착은 다음 슬라이스로 넘긴다.
+
+실측: 두 클래스가 Play에서 정상 로드되고 가드가 평가된다
+(`server IsPublishedPlay=false` → 개발 중 진단 유지, `client ShouldLogHotPath=false` → 렌더 로그 기본 침묵).
+
+### 10.20 남은 단계 (세션 5 종료 시점)
+
+| 단계 | 항목 | 상태 |
+|---|---|---|
+| 8 잔여 | 서버 권위 런으로 MONSTER 노드 완주 | 미착수 (프리젠테이션 계층은 §10.15(d)로 실측 완료) |
+| 10 잔여 | 진단 티어 로그 가드 (노드/이벤트 경로 등) | 위 (c) 정정 반영해 재산정 필요 |
+| 11 잔여 | P3-2 일괄 조회/스냅샷 인덱싱 | 호출 규약 변경 필요 |
+| 13 | P2-1 `Shared/UIShell` 3커밋 분리 | 미착수 |
+| 14~17 | P4-1 · P4-2 · P4-3 · P4-4 | 미착수 |
+| 18 | **P2-5 Tutorial 봉합 ✅** / P4-7 진단 | P2-5 완료 — §10.21. P4-7은 게이트 Gap 판정 이미 통과 |
+| 19~21 | `feature/UI&UX` 병합 → P4-6 → P2-2·P2-3·P2-4 | 미착수 (19가 선행) |
+
+## 10.21 P2-5 Tutorial 도메인 봉합 ✅ (단계 18 부분)
+
+`TutorialFlowLogic.mlua` + `.codeblock`을 **쌍으로 `git mv`** 해 `Shared/UIShell/` →
+`RootDesk/MyDesk/Tutorial/`로 옮겼다(내용 무편집). `class_roles.csv`의 owner 경로도 따라 갱신했다.
+`Shared/UIShell/`에 튜토리얼 파일 0개 — §4.5 완료 판정의 배치 항목을 충족한다.
+
+의도적으로 남긴 것 2가지:
+
+- **역할은 여전히 UI**인데 폴더는 Tutorial이다. 역할 변경은 허용표 판정을 바꾸므로 §4.2의 별 커밋이다.
+- 이 클래스의 `GetEntityByPath` 6회는 retry 정책이라 계획서 지시대로 캐시하지 않았다.
+
+실측: Maker refresh 후 Play에서 `_TutorialFlowLogic`이 새 경로로 정상 해석(`PROBE-T1 flow=true`),
+runtime Error 0, 게이트 190/33 무변화, `.mlua`/`.codeblock` 쌍 유지.
+
+**계획서 §4.5의 나머지(12단계 중 3단계 진행 실측)는 안 했다** — 실제 튜토리얼 런이 필요하고,
+그건 §10.15(d)와 같은 성격의 미완 항목이다.

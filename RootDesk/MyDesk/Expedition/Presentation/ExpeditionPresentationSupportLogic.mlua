@@ -250,22 +250,10 @@ script ExpeditionPresentationSupportLogic extends Logic
 		if view == nil then return end
 
 		view.Handlers = {}
-		view.UnitPositions = {}
-		view.DeadUnits = {}
-		view.AttackCounts = {}
-		view.UnitMotionStates = {}
-		view.UnitMotionTimerIds = {}
-		view.UnitTargetX = {}
-		view.UnitWorldX = {}
+		view.UnitRecords = {}
+		view.TimerLedger = nil
 		view.CombatCameraState = nil
-		view.UnitMaxHp = {}
-		view.MonsterContentIds = {}
-		view.UnitVisualMode = {}
-		view.UnitAppearanceReady = {}
-		view.ProjectileTimerIds = {}
-		view.DeathHideTimerIds = {}
 		view.HitTimingWindUpMsByKey = {}
-		view.HitPresentationTimerIds = {}
 		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then
 			view:SetUiState("ERROR", "PRESENTATION_RULE_CATALOG_INVALID")
 			return
@@ -301,12 +289,27 @@ script ExpeditionPresentationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportEnsureReplayStateTables(ExpeditionPresentationUILogic view)
+		-- Guarantees every mutable replay map exists before the first context is built. The context
+		-- shares these by reference, so a nil here made the view hand over a table nothing owned and
+		-- a leaf's writes could vanish - the reason each leaf carried its own `or {}` guard.
+		view.UnitRecords = view.UnitRecords or {}
+		view.TimerLedger = view.TimerLedger or _ExpeditionReplayTimerLedgerLogic:CreateLedger()
+		view.HitTimingWindUpMsByKey = view.HitTimingWindUpMsByKey or {}
+	end
+
+	@ExecSpace("ClientOnly")
 	method table SupportBuildReplayContext(string sessionKey)
 		-- Builds a facade-owned binding context consumed by lower presentation modules.
+		-- This method owns only the static entity bindings. The mutable replay state used to be
+		-- written here as well as in RefreshReplayContextScalars, which gave the same 28 fields two
+		-- writers that had to be kept in step by hand; the view is now the single writer and this
+		-- method calls it once the bindings are in place.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
+		self:SupportEnsureReplayStateTables(view)
 
-		return {
+		local context = {
 			unitEntities = {
 				GUARDIAN = view.GuardianAvatar, SCOUT = view.ScoutAvatar, MAGE = view.MageAvatar,
 				MONSTER1 = view.SlimeEntity, MONSTER2 = view.Monster2Entity, MONSTER3 = view.Monster3Entity,
@@ -339,31 +342,14 @@ script ExpeditionPresentationSupportLogic extends Logic
 			skillEffectEntity = view.SkillEffectEntity, damageText = view.DamageText,
 			skillText = view.SkillText, replayStatusText = view.ReplayStatusText,
 			speedText = view.SpeedText, replayExitButton = view.ReplayExitButton,
-			unitPositions = view.UnitPositions or {}, deadUnits = view.DeadUnits or {},
-			attackCounts = view.AttackCounts or {}, unitMotionStates = view.UnitMotionStates or {},
-			unitMotionTimerIds = view.UnitMotionTimerIds or {}, unitTargetX = view.UnitTargetX or {},
-			unitWorldX = view.UnitWorldX or {}, cameraState = view.CombatCameraState,
-			unitMaxHp = view.UnitMaxHp or {}, monsterContentIds = view.MonsterContentIds or {},
-			monsterMoveSpeedMultipliers = view.MonsterMoveSpeedMultipliers or {},
-			unitVisualMode = view.UnitVisualMode or {},
-			unitAppearanceReady = view.UnitAppearanceReady or {},
-			projectileTimerIds = view.ProjectileTimerIds or {}, deathHideTimerIds = view.DeathHideTimerIds or {},
-			hitTimingWindUpMsByKey = view.HitTimingWindUpMsByKey or {},
-			hitPresentationTimerIds = view.HitPresentationTimerIds or {},
-			transientTimerId = view.TransientTimerId, effectTimerId = view.EffectTimerId,
+			-- These three are static for the lifetime of a cached context: the avatar preload gate is
+			-- resolved before any cue arrives, and the ground line comes from the bound scene.
 			avatarPreloadTimeoutTimerId = view.AvatarPreloadTimeoutTimerId,
 			avatarGateResolved = view.AvatarGateResolved == true,
-			replayComplete = view.ReplayComplete,
-			hideOpponentsForIntro = view.CombatIntroHideOpponents == true,
-			presentationKind = view.CombatPresentationKind,
-			replayOwner = view.ReplayOwner, replaySpeed = view.ReplaySpeed,
-			replayCursorTick = _CombatReplayDirectorLogic.CursorTick,
-			replayPaused = _CombatReplayDirectorLogic.IsPaused,
-			replayStepSeconds = _CombatReplayDirectorLogic.ReplayStepSeconds > 0
-				and _CombatReplayDirectorLogic.ReplayStepSeconds
-				or _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_TICK_SECONDS"),
-			battleGroundY = view.BattleGroundY, snapshotJson = view.SnapshotJson
+			battleGroundY = view.BattleGroundY
 		}
+		view:RefreshReplayContextScalars(context)
+		return context
 	end
 
 	@ExecSpace("ClientOnly")

@@ -13,9 +13,7 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table EnsureCameraState(table context)
-		if context.unitWorldX == nil then
-			context.unitWorldX = {}
-		end
+		_ExpeditionReplayUnitStateLogic:EnsureRecords(context)
 		if context.cameraState == nil then
 			context.cameraState = {
 				x = 0,
@@ -32,7 +30,8 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetCamera(table context)
-		context.unitWorldX = {}
+		-- Camera reset drops every placement so the next replay re-places its units from scratch.
+		_ExpeditionReplayUnitStateLogic:ResetAll(context)
 		context.cameraState = {
 			x = 0,
 			targetX = 0,
@@ -53,7 +52,7 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderCameraUnit(table context, string unitId)
-		local worldX = context.unitWorldX ~= nil and context.unitWorldX[unitId] or nil
+		local worldX = _ExpeditionReplayUnitStateLogic:WorldX(context, unitId)
 		local entity = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
 		if worldX == nil or not isvalid(entity) then
 			return
@@ -88,9 +87,9 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		local count = 0
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
 			local definition = _ExpeditionReplayMotionPresenterLogic:GetDefinition(unitId)
-			local worldX = context.unitWorldX ~= nil and context.unitWorldX[unitId] or nil
+			local worldX = _ExpeditionReplayUnitStateLogic:WorldX(context, unitId)
 			if definition ~= nil and definition.kind == kind and worldX ~= nil
-				and context.deadUnits[unitId] ~= true then
+				and not _ExpeditionReplayUnitStateLogic:IsDead(context, unitId) then
 				total += worldX
 				count += 1
 			end
@@ -103,8 +102,8 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		local minimum = nil
 		local maximum = nil
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
-			local worldX = context.unitWorldX ~= nil and context.unitWorldX[unitId] or nil
-			if worldX ~= nil and context.deadUnits[unitId] ~= true then
+			local worldX = _ExpeditionReplayUnitStateLogic:WorldX(context, unitId)
+			if worldX ~= nil and not _ExpeditionReplayUnitStateLogic:IsDead(context, unitId) then
 				minimum = minimum == nil and worldX or math.min(minimum, worldX)
 				maximum = maximum == nil and worldX or math.max(maximum, worldX)
 			end
@@ -168,20 +167,18 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginUnitEntry(table context, string unitId, boolean fromRight)
 		local state = self:EnsureCameraState(context)
-		local targetX = context.unitTargetX[unitId]
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
+		local targetX = record.targetX
 		if targetX == nil then
 			return
-		end
-		if context.unitSpeedPxPerSec == nil then
-			context.unitSpeedPxPerSec = {}
 		end
 		local distance = self:CameraRule("ARENA_TRAVEL_X") / 2
 		local travelSeconds = math.max(self:CameraRule("MOTION_TICK_SECONDS"),
 			self:CameraRule("COMBAT_INTRO_AMBUSH_REVEAL_SECONDS"))
 		state.entryUnitIds[unitId] = true
-		state.entryOriginalSpeed[unitId] = context.unitSpeedPxPerSec[unitId] or 0
-		context.unitWorldX[unitId] = targetX + (fromRight and distance or -distance)
-		context.unitSpeedPxPerSec[unitId] = distance / travelSeconds
+		state.entryOriginalSpeed[unitId] = record.speedPxPerSec or 0
+		record.worldX = targetX + (fromRight and distance or -distance)
+		record.speedPxPerSec = distance / travelSeconds
 		self:RenderCameraUnit(context, unitId)
 	end
 
@@ -190,10 +187,11 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		local state = self:EnsureCameraState(context)
 		local finished = {}
 		for unitId, _ in pairs(state.entryUnitIds or {}) do
-			local targetX = context.unitTargetX[unitId]
+			local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
+			local targetX = record.targetX
 			if targetX ~= nil then
-				context.unitWorldX[unitId] = targetX
-				context.unitSpeedPxPerSec[unitId] = state.entryOriginalSpeed[unitId] or 0
+				record.worldX = targetX
+				record.speedPxPerSec = state.entryOriginalSpeed[unitId] or 0
 				self:RenderCameraUnit(context, unitId)
 				table.insert(finished, unitId)
 			end
@@ -244,8 +242,8 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		local cameraDelta = self:UpdateCamera(context, delta)
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
 			local entity = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
-			if isvalid(entity) and context.unitWorldX[unitId] ~= nil then
-				if context.unitMotionStates[unitId] == "ATTACK" then
+			if isvalid(entity) and _ExpeditionReplayUnitStateLogic:WorldX(context, unitId) ~= nil then
+				if _ExpeditionReplayUnitStateLogic:MotionState(context, unitId) == "ATTACK" then
 					local p = entity.UITransformComponent.anchoredPosition
 					entity.UITransformComponent.anchoredPosition = Vector2(p.x - cameraDelta, p.y)
 					_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, unitId)
@@ -260,8 +258,10 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 	method void BeginRivalEntries(table context)
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
 			local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(unitId)
+			local targetX = _ExpeditionReplayUnitStateLogic:TargetX(context, unitId)
 			if definition ~= nil and definition.kind == "MONSTER"
-				and context.unitVisualMode[unitId] == "AVATAR" and context.unitTargetX[unitId] ~= nil then
+				and _ExpeditionReplayUnitStateLogic:VisualMode(context, unitId) == "AVATAR"
+				and targetX ~= nil then
 				local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
 				if isvalid(avatar) then
 					avatar.Enable = true
@@ -270,7 +270,7 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 				_ExpeditionReplayMotionPresenterLogic:SetFacing(context, unitId, false)
 				_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, unitId)
 				log("DE-PRESENTATION INTRO_WALK_IN unit=" .. unitId
-					.. " from=RIGHT targetX=" .. tostring(math.floor(context.unitTargetX[unitId])))
+					.. " from=RIGHT targetX=" .. tostring(math.floor(targetX)))
 			end
 		end
 	end
@@ -283,7 +283,7 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		local partyEntities = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
 		local context = facadeView:BuildReplayContext()
 		for index, unitId in ipairs(partyIds) do
-			local spawnX = context.unitTargetX[unitId]
+			local spawnX = _ExpeditionReplayUnitStateLogic:TargetX(context, unitId)
 			local entity = partyEntities[index]
 			if spawnX ~= nil and isvalid(entity) then
 				entity.Enable = true
@@ -330,7 +330,7 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 				local revealContext = facadeView:BuildReplayContext()
 				for index = 1, #sprites do
 					local unitId = "M0" .. tostring(index)
-					local useAvatar = facadeView.UnitVisualMode[unitId] == "AVATAR"
+					local useAvatar = _ExpeditionReplayUnitStateLogic:VisualMode(revealContext, unitId) == "AVATAR"
 					sprites[index].Enable = not useAvatar
 					avatars[index].Enable = useAvatar
 					local hp = facadeView:GetUnitHPBar(unitId)

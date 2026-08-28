@@ -250,14 +250,24 @@ script ManualProgressionCargoSupportLogic extends Logic
 	method void AppendAuthoredMonsterDrops(table items, table run, table party, integer retainedBp, integer basisPoints)
 		-- Resolves authored monster item drops; callers decide which item kinds they can carry immediately.
 		local snapshots = party.snapshots or {}
+		-- A hidden boss is the same monster in every grade of its theme, so the dungeon grade is what
+		-- decides how much of its four-entry hidden table is reachable. gradeOrder comes from the
+		-- authored dungeon catalog rather than a label-to-order map written into code.
+		local dungeonEntry = _DungeonCatalogLogic:GetDungeon(run ~= nil and (run.dungeonId or "") or "")
+		local dungeonGradeOrder = dungeonEntry ~= nil and (dungeonEntry.gradeOrder or 1) or 1
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
 				or (sourceMonster ~= nil and sourceMonster.monsterKind == "BOSS")
 			for entryIndex, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)) do
+				if (entry.minGradeOrder or 1) <= dungeonGradeOrder then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
 				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
+				if context == "HIDDEN" then
+					chanceBp = math.floor(chanceBp * _ExplorationRuleCatalogLogic:GetInteger(
+						"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder)) / basisPoints)
+				end
 				if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
 					and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":retain") then
 					local minimum = math.max(1, entry.minQuantity or 1); local maximum = math.max(minimum, entry.maxQuantity or minimum)
@@ -266,6 +276,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 						monsterId = source.monsterId, dropContext = context, dropKey = salt }
 					if entry.itemKind == "SKILL_STONE" then item.skillId = string.gsub(entry.itemTemplateId or "", "^skill_stone%.", "") end
 					table.insert(items, item)
+				end
 				end
 			end
 		end

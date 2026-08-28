@@ -116,12 +116,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearReplayAvatarState(any facade)
-		-- Clears facade and cached avatar appearance readiness through one replay-lifecycle boundary.
+		-- Revokes every avatar-appearance gate through one replay-lifecycle boundary. The facade and
+		-- the cached context share one record map, so this no longer has to clear two places.
 		local facadeView = facade
-		facadeView.UnitAppearanceReady = {}
-		if facadeView.CachedReplayContext ~= nil then
-			facadeView.CachedReplayContext.unitAppearanceReady = {}
-		end
+		_ExpeditionReplayUnitStateLogic:ClearAppearanceReady(facadeView:BuildReplayContext())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -134,10 +132,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView:InvalidateReplaySession()
 		_MonsterNodeCombatFSMLogic:Stop()
 		self:StopMotionInterpolation(facade)
-		facadeView:ClearAllUnitMotionTimers()
-		facadeView:ClearAllProjectileTimers()
-		facadeView:ClearAllDeathHideTimers()
-		facadeView:ClearAllHitPresentationTimers()
+		-- Session teardown is one ledger traversal. Four calls in a row was the shape that let a leak
+		-- in: forgetting one left that family running with nothing pointing at it.
+		local clearedTimers = facadeView:ClearAllReplayTimers()
 		self:ClearReplayAvatarState(facade)
 		if facadeView.TransientTimerId > 0 then
 			_TimerService:ClearTimer(facadeView.TransientTimerId)
@@ -199,6 +196,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		log("DE-PRESENTATION COMBAT_STAGE_RELEASED reason=" .. tostring(reason)
 			.. " owner=" .. tostring(owner)
+			.. " clearedTimers=" .. tostring(clearedTimers)
+			.. " liveTimers=" .. tostring(_ExpeditionReplayTimerLedgerLogic:CountLive(facadeView:BuildReplayContext()))
 			.. " stage=" .. tostring(isvalid(facadeView.AvatarStage) and facadeView.AvatarStage.Enable or false)
 			.. " battlePanel=" .. tostring(isvalid(facadeView.BattlePanel) and facadeView.BattlePanel.Enable or false)
 			.. " partyActors=" .. tostring(partyDisabled)
@@ -238,8 +237,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		-- DEPENDENCY_SCC (Intro -> CuePresenter -> CueSupport -> Hit/Pierce -> Intro). Camera reset is a
 		-- session concern, and this class already owns the session and already calls Intro
 		-- (UpdateCameraAndRender), so hoisting it here removes the cycle without adding an edge.
-		-- Order is preserved: ResetCamera only writes fresh cameraState/unitWorldX and repositions the
-		-- three parallax layers, and nothing BuildPrepareReplay did before the old call site read either.
+		-- Order is preserved: ResetCamera writes a fresh cameraState, drops the unit records, and
+		-- repositions the three parallax layers, and nothing BuildPrepareReplay did before the old
+		-- call site read either. BuildPrepareReplay drops the same records again - idempotent.
 		_ExpeditionCombatIntroPresenterLogic:ResetCamera(context)
 		_ExpeditionReplayCueSupportLogic:BuildPrepareReplay(context, replay)
 		facadeView:SyncReplayContext(context)

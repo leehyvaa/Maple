@@ -303,6 +303,9 @@ script PartyStatusHudUILogic extends Logic
 		-- routing is torn down here. Lifetime teardown stays in OnEndPlay.
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
+		-- Cached card handles are transient state, not a subscription: dropping them here is what makes
+		-- the open-cache / close-clear policy true instead of "cache and hope isvalid catches it".
+		_PartyStatusHudPresenterLogic:ClearEntityCache("RESET_" .. tostring(reason))
 		if isvalid(self.ScreenRoot) then
 			self.ScreenRoot.Enable = false
 		end

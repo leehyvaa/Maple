@@ -395,8 +395,10 @@ script AutoExplorationSimulationLogic extends Logic
 				run, party, partyDirective, summary)
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_PENDING_ENCOUNTER",
 				pendingEncounter.otherPartyId or "", resolvedEncounter, partyDirective)
-			log("DE-AUTO PENDING_ENCOUNTER_RESOLVED party=" .. tostring(partyId)
-				.. " result=" .. tostring(resolvedEncounter))
+			if not Environment:IsPublishedPlay() then
+				log("DE-AUTO PENDING_ENCOUNTER_RESOLVED party=" .. tostring(partyId)
+					.. " result=" .. tostring(resolvedEncounter))
+			end
 			if resolvedEncounter == "SQUAD_ENCOUNTER" then
 				return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run, shouldContinue = false }
 			end
@@ -410,8 +412,10 @@ script AutoExplorationSimulationLogic extends Logic
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			local arrivalStop = _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(run, party)
-			log("DE-AUTO ARRIVAL_WINDOW_RESOLVED party=" .. tostring(partyId)
-				.. " node=" .. tostring(party.nodeId) .. " stop=" .. tostring(arrivalStop))
+			if not Environment:IsPublishedPlay() then
+				log("DE-AUTO ARRIVAL_WINDOW_RESOLVED party=" .. tostring(partyId)
+					.. " node=" .. tostring(party.nodeId) .. " stop=" .. tostring(arrivalStop))
+			end
 			party = run.parties[partyId]
 			local resolvedArrival = self:ResolveAutoStop(run, party, arrivalStop or "NONE",
 				partyDirective, dungeonId, summary)
@@ -516,12 +520,16 @@ script AutoExplorationSimulationLogic extends Logic
 		if self:IsAutoSimulationHardFailure(resolvedStop) then
 			return { ok = false, code = resolvedStop, run = run, shouldContinue = false }
 		end
-		log("DE-AUTO STEP_TIMING party=" .. tostring(partyId)
-			.. " cmd=" .. command
-			.. " select=" .. tostring(selectDoneAt - stepStartedAt)
-			.. " choose=" .. tostring(chooseDoneAt - selectDoneAt)
-			.. " apply=" .. tostring(_UtilLogic.ElapsedSeconds - chooseDoneAt)
-			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - stepStartedAt))
+		if not Environment:IsPublishedPlay() then
+			-- Per-step timing trace: six concatenations and five tostring calls ran on every simulation
+			-- step in production too, because Lua evaluates the argument before log() can drop it.
+			log("DE-AUTO STEP_TIMING party=" .. tostring(partyId)
+				.. " cmd=" .. command
+				.. " select=" .. tostring(selectDoneAt - stepStartedAt)
+				.. " choose=" .. tostring(chooseDoneAt - selectDoneAt)
+				.. " apply=" .. tostring(_UtilLogic.ElapsedSeconds - chooseDoneAt)
+				.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - stepStartedAt))
+		end
 		return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
 			command, choice.reason or "")
 	end
@@ -693,13 +701,17 @@ script AutoExplorationSimulationLogic extends Logic
 						.. " avoid=" .. tostring(#(plan.avoidTokens or {}))
 						.. " cooperate=" .. tostring(#(plan.cooperateTokens or {}))
 						.. " farm=" .. tostring(plan.aggressiveFarming == true))
-				elseif party.directive ~= nil and party.directive ~= "" then
+				elseif party.directive ~= nil and party.directive ~= ""
+					and not Environment:IsPublishedPlay() then
 					log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive))
 				end
-				log("DE-AUTO PARTY_DIRECTIVE party=" .. tostring(partyId)
-					.. " directive=" .. tostring(party.directive or "")
-					.. " hunt=" .. tostring(party.huntToken or "")
-					.. " avoid=" .. tostring(party.avoidToken or ""))
+				if not Environment:IsPublishedPlay() then
+					-- Runs once per party per plan freeze, and every auto run freezes a plan.
+					log("DE-AUTO PARTY_DIRECTIVE party=" .. tostring(partyId)
+						.. " directive=" .. tostring(party.directive or "")
+						.. " hunt=" .. tostring(party.huntToken or "")
+						.. " avoid=" .. tostring(party.avoidToken or ""))
+				end
 			end
 		end
 	end
@@ -833,7 +845,8 @@ script AutoExplorationSimulationLogic extends Logic
 			end
 			if untilAllStop == true then
 				local activeCount = self:CountActiveParties(run)
-				if actionIndex == 1 or actionIndex % 16 == 0 then
+				if (actionIndex == 1 or actionIndex % 16 == 0)
+					and not Environment:IsPublishedPlay() then
 					log("DE-AUTO SHARED_ROUND_STEP i=" .. tostring(actionIndex)
 						.. " active=" .. tostring(activeCount)
 						.. " parties=" .. tostring(#(run.partyOrder or {}))

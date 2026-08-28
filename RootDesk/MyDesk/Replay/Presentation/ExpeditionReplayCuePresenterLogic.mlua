@@ -32,8 +32,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplySpawnCue(table contextIn, table cue)
-		local context = contextIn
+	method void ApplySpawnCue(table context, table cue)
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
 			if _ExpeditionReplaySpawnPresenterLogic:IsRivalCharacterCue(cue) then
 				_ExpeditionReplaySpawnPresenterLogic:ConfigureRivalAvatarSpawn(context, cue)
@@ -43,16 +42,14 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		else
 			_ExpeditionReplaySpawnPresenterLogic:ConfigurePartyAvatarSpawn(context, cue)
 		end
-		context.unitMaxHp[cue.unitId] = cue.maxHp or context.unitMaxHp[cue.unitId] or 1
-		context.unitPositions[cue.unitId] = cue.positionMilli
-		if context.unitSpeedPxPerSec == nil then
-			context.unitSpeedPxPerSec = {}
-		end
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, cue.unitId)
+		record.maxHp = cue.maxHp or record.maxHp or 1
+		record.positionMilli = cue.positionMilli
 		local speedMilliPerTick = cue.speedMilliPerTick or 0
 		local stepMs = self:Rule("REPLAY_TICK_SECONDS") * 1000
 		local arenaSpan = math.max(1, self:Rule("ARENA_MAX_MILLI") - self:Rule("ARENA_MIN_MILLI"))
 		-- Fallback speed for legacy replays without MOVE_TO.arriveTick; primary timing uses arriveTick.
-		context.unitSpeedPxPerSec[cue.unitId] = (speedMilliPerTick / math.max(1, stepMs) * 1000)
+		record.speedPxPerSec = (speedMilliPerTick / math.max(1, stepMs) * 1000)
 			* (self:Rule("ARENA_TRAVEL_X") / arenaSpan)
 		_ExpeditionReplayMotionPresenterLogic:PlaceUnitInstant(context, cue.unitId, cue.positionMilli)
 		local currentHp = cue.currentHp or cue.maxHp or 1
@@ -61,7 +58,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			log("DE-PRESENTATION SPAWN_PLACED unit=" .. tostring(cue.unitId)
 				.. " x=" .. tostring(_ExpeditionReplayMotionPresenterLogic:ComputeUnitX(context, cue.unitId, cue.positionMilli)))
 			log("DE-PRESENTATION HP_SPAWN unit=" .. tostring(cue.unitId)
-				.. " current=" .. tostring(currentHp) .. " max=" .. tostring(context.unitMaxHp[cue.unitId]))
+				.. " current=" .. tostring(currentHp) .. " max=" .. tostring(record.maxHp))
 		end
 	end
 
@@ -114,7 +111,8 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if cue.positionMilli == nil then
 			return
 		end
-		context.unitPositions[unitId] = cue.positionMilli
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
+		record.positionMilli = cue.positionMilli
 		if cue.type == "TELEPORT" then
 			_ExpeditionReplayMotionPresenterLogic:PlaceUnitInstant(context, unitId, cue.positionMilli)
 		else
@@ -131,8 +129,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyTauntCue(table contextIn, table cue)
-		local context = contextIn
+	method void ApplyTauntCue(table context, table cue)
 		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId or "")
 		if isvalid(source) then
 			local position = source.UITransformComponent.anchoredPosition
@@ -174,23 +171,15 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearProjectileTimer(table context, string projectileKind)
-		-- Cancels and clears one local projectile timer.
-		local timerId = context.projectileTimerIds[projectileKind]
-		if timerId ~= nil and timerId > 0 then
-			_TimerService:ClearTimer(timerId)
-		end
-		context.projectileTimerIds[projectileKind] = 0
+		-- Cancels one local projectile flight through the ledger that owns it.
+		_ExpeditionReplayTimerLedgerLogic:ClearProjectile(context, projectileKind)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearAllProjectileTimers(table contextIn)
-		local context = contextIn
+	method void ClearAllProjectileTimers(table context)
 		-- Cancels every configured projectile kind and hides its entity.
-		if context.projectileTimerIds == nil then
-			context.projectileTimerIds = {}
-		end
-		for projectileKind, projectile in pairs(context.projectileEntities) do
-			self:ClearProjectileTimer(context, projectileKind)
+		_ExpeditionReplayTimerLedgerLogic:ClearAllProjectile(context)
+		for _, projectile in pairs(context.projectileEntities) do
 			if isvalid(projectile) then
 				projectile.Enable = false
 			end
@@ -200,27 +189,13 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearDeathHideTimer(table context, string unitId)
 		-- Cancels the pending hide transition for one dead unit.
-		local timerId = context.deathHideTimerIds[unitId]
-		if timerId ~= nil and timerId > 0 then
-			_TimerService:ClearTimer(timerId)
-		end
-		context.deathHideTimerIds[unitId] = 0
+		_ExpeditionReplayTimerLedgerLogic:ClearDeathHide(context, unitId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearAllDeathHideTimers(table contextIn)
-		local context = contextIn
+	method void ClearAllDeathHideTimers(table context)
 		-- Cancels all pending death-hide transitions.
-		if context.deathHideTimerIds == nil then
-			context.deathHideTimerIds = {}
-			return
-		end
-		for unitId, timerId in pairs(context.deathHideTimerIds) do
-			if timerId ~= nil and timerId > 0 then
-				_TimerService:ClearTimer(timerId)
-			end
-			context.deathHideTimerIds[unitId] = 0
-		end
+		_ExpeditionReplayTimerLedgerLogic:ClearAllDeathHide(context)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -251,7 +226,8 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				rivalAvatar.Enable = false
 			end
 		end
-		context.deathHideTimerIds[unitId] = 0
+		-- The timer that scheduled this hide has fired; release its ledger slot.
+		_ExpeditionReplayTimerLedgerLogic:SetDeathHide(context, unitId, 0)
 		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION DEATH_UNIT_REMOVED unit=" .. unitId)
 		end
@@ -260,11 +236,12 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyDeathCue(table context, table cue)
 		-- Plays a single death state and hides the unit after its authored delay.
-		context.deadUnits[cue.unitId] = true
-		self:ClearHitPresentationTimer(context, cue.unitId)
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, cue.unitId)
+		record.dead = true
+		_ExpeditionReplayCueSupportLogic:ClearHitPresentationTimer(context, cue.unitId)
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.unitId)
 		self:ClearDeathHideTimer(context, cue.unitId)
-		context.unitMotionStates[cue.unitId] = "DEAD"
+		record.motionState = "DEAD"
 		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.unitId)
 		local hp = _ExpeditionReplayUnitViewLogic:GetUnitHPBar(context, cue.unitId)
 		if isvalid(hp) then
@@ -295,13 +272,14 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarBodyState(target, MapleAvatarBodyActionState.Dead,
 				true, self:Rule("DEATH_PLAY_RATE"))
 		end
-		context.deathHideTimerIds[cue.unitId] = _TimerService:SetTimerOnce(function()
+		_ExpeditionReplayTimerLedgerLogic:SetDeathHide(context, cue.unitId, _TimerService:SetTimerOnce(function()
 			-- Replay completion does not cancel corpse cleanup; a new replay clears this timer explicitly.
-			if context.deadUnits[cue.unitId] == true then
+			if record.dead == true then
 				self:HideDeadUnit(context, cue.unitId)
 			end
-		end, hideDelay / math.max(self:Rule("MIN_TIMING_SPEED"), context.replaySpeed))
-		if context.deathHideTimerIds[cue.unitId] == 0 then
+		end, hideDelay / math.max(self:Rule("MIN_TIMING_SPEED"), context.replaySpeed)))
+		if _ExpeditionReplayTimerLedgerLogic:GetDeathHide(context, cue.unitId) == 0 then
+			-- A failed timer must not leave a corpse on the stage forever.
 			self:HideDeadUnit(context, cue.unitId)
 		end
 		if not Environment:IsPublishedPlay() then
@@ -312,23 +290,23 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CompleteCombatReplay(table contextIn, string winner, integer tick)
-		local context = contextIn
+	method void CompleteCombatReplay(table context, string winner, integer tick)
 		-- Finalizes replay visuals and leaves the correct settlement guidance visible.
 		context.replayComplete = true
-		_ExpeditionReplayMotionPresenterLogic:ClearAllUnitMotionTimers(context)
+		-- Death-hide timers deliberately survive completion (corpse cleanup); everything else stops.
+		_ExpeditionReplayTimerLedgerLogic:ClearAllUnitMotion(context)
 		self:ClearAllProjectileTimers(context)
 		_PresentationEffectPlayerLogic:ClearSkillEffect(context)
 		if context.transientTimerId > 0 then
 			_TimerService:ClearTimer(context.transientTimerId)
 		end
 		context.transientTimerId = 0
-		self:ClearAllHitPresentationTimers(context)
+		_ExpeditionReplayCueSupportLogic:ClearAllHitPresentationTimers(context)
 		context.damageText.Text = ""
 		context.skillText.Text = ""
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
 			local unit = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
-			if isvalid(unit) and unit.Enable and context.deadUnits[unitId] ~= true then
+			if isvalid(unit) and unit.Enable and not _ExpeditionReplayUnitStateLogic:IsDead(context, unitId) then
 				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
 			end
 		end

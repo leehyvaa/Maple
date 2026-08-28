@@ -102,8 +102,11 @@ function auditCueSupport() {
     fail("replay basic attack must not carry manual weapon motion profiles");
   }
   const playAttack = methodBody(stripped, "SupportPlayUnitAttackAction");
+  // Appearance readiness used to be a bare `context.unitAppearanceReady` map; it is now one field on
+  // the per-unit record owned by ExpeditionReplayUnitStateLogic, read through IsAppearanceReady.
+  // The contract is unchanged: playback must not start before the costume Apply finished.
   if (!playAttack
-    || !/unitAppearanceReady/.test(playAttack)
+    || !/IsAppearanceReady/.test(playAttack)
     || !/PlayAvatarBasicAttack/.test(playAttack)
     || !/PlayAvatarCustomAction/.test(playAttack)
     || !/SetTimerOnce[\s\S]*PlayIdleMotion/.test(playAttack)) {
@@ -118,7 +121,17 @@ function auditReplayStateLifecycle() {
   const supportPath = path.join(ROOT, "RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua");
   const support = stripMluaForScan(fs.readFileSync(supportPath, "utf8"));
   const buildContext = methodBody(support, "SupportBuildReplayContext");
-  if (!buildContext || !/unitAppearanceReady/.test(buildContext) || /unitAttackMotionProfiles/.test(buildContext)) {
+  // The mutable half of the context moved to the view's RefreshReplayContextScalars so the schema has
+  // one writer instead of two; the per-unit record map is still created on the support side. Both
+  // halves are scanned because either one going missing breaks the same contract. Appearance readiness
+  // lives on that record (`UnitRecords` here, `context.units` on the context) instead of its own map.
+  const ensureTables = methodBody(support, "SupportEnsureReplayStateTables");
+  const viewPath = path.join(ROOT, "RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua");
+  const refreshScalars = methodBody(stripMluaForScan(fs.readFileSync(viewPath, "utf8")),
+    "RefreshReplayContextScalars");
+  if (!buildContext || /unitAttackMotionProfiles/.test(buildContext)
+    || !ensureTables || !/UnitRecords/.test(ensureTables)
+    || !refreshScalars || !/context\.units\s*=/.test(refreshScalars)) {
     fail("replay context must carry appearance readiness without attack profiles");
   }
 
@@ -126,9 +139,10 @@ function auditReplayStateLifecycle() {
   const releaseText = stripMluaForScan(fs.readFileSync(releasePath, "utf8"));
   const release = methodBody(releaseText, "ReleaseCombatPresentation");
   const clearAvatar = methodBody(releaseText, "ClearReplayAvatarState");
+  // The facade and the cached context now share one record map, so a single ClearAppearanceReady call
+  // covers what used to need two `= {}` assignments (one per copy of the readiness map).
   if (!release || !/ClearReplayAvatarState/.test(release)
-    || !clearAvatar || !/UnitAppearanceReady\s*=\s*\{\}/.test(clearAvatar)
-    || !/unitAppearanceReady\s*=\s*\{\}/.test(clearAvatar)) {
+    || !clearAvatar || !/ClearAppearanceReady/.test(clearAvatar)) {
     fail("replay release must clear facade and cached appearance readiness state");
   }
   if (clearAvatar && /AttackMotionProfile|attackMotionProfile/.test(clearAvatar)) {

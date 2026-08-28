@@ -433,7 +433,10 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			if run.environment.dimensionalBoss == nil then
 				local dimBossPool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(run.dungeonId or "")
 				if #dimBossPool > 0 then
-					local picked = _DungeonExplorationRulesLogic:PickHiddenBossCandidate(run.seed, run.turn, dimBossPool) or dimBossPool[1]
+					-- The dimensional boss pool holds exactly one row per dungeon (grade -> boss, theme
+					-- agnostic), so the entry is picked directly. No weighted roll: there is nothing
+					-- to roll between, and a roll would make the spawn look non-deterministic.
+					local picked = dimBossPool[1]
 					local allNodeIds = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
 					local spawnNodeId = _DungeonExplorationRulesLogic:GetCollapseDestination(
 						run.seed, run.turn, "DIMENSIONAL_BOSS_SPAWN", allNodeIds, "")

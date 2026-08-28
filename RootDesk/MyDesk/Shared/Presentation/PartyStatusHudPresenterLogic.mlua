@@ -1,6 +1,9 @@
 @Logic
 script PartyStatusHudPresenterLogic extends Logic
 
+	-- Path -> UI entity handle for the open HUD session. See GetEntity / ClearEntityCache.
+	property any EntityCache = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms the client-only entity mutator for party status HUD is available.
@@ -16,8 +19,42 @@ script PartyStatusHudPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetEntity(string path)
-		-- Resolves one UI entity by absolute path.
-		return _EntityService:GetEntityByPath(path)
+		-- Resolves one UI entity by absolute path, caching the handle for the open session. ApplyHp
+		-- alone resolves three paths and runs on every replay HP cue, so this was a hierarchy walk per
+		-- damage number per member. The cache follows the screen policy the guide already states for
+		-- manual exploration - fill on open, drop on close - and re-resolves whenever the cached handle
+		-- stops being valid, so a destroyed card cannot be handed back.
+		if self.EntityCache == nil then
+			self.EntityCache = {}
+		end
+		local cached = self.EntityCache[path or ""]
+		if cached ~= nil and isvalid(cached) then
+			return cached
+		end
+		local resolved = _EntityService:GetEntityByPath(path)
+		if isvalid(resolved) then
+			self.EntityCache[path or ""] = resolved
+		else
+			self.EntityCache[path or ""] = nil
+		end
+		return resolved
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearEntityCache(string reason)
+		-- Drops every cached card handle when the HUD session ends. Holding handles across a close is
+		-- what forces isvalid() checks to spread through the callers.
+		local cleared = 0
+		if self.EntityCache ~= nil then
+			for path, _ in pairs(self.EntityCache) do
+				self.EntityCache[path] = nil
+				cleared += 1
+			end
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-HUD ENTITY_CACHE_CLEARED reason=" .. tostring(reason)
+				.. " entries=" .. tostring(cleared))
+		end
 	end
 
 	@ExecSpace("ClientOnly")

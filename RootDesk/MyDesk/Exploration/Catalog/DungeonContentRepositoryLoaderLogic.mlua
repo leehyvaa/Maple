@@ -395,15 +395,21 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 	method table BuildDungeonThemeIndex(table stateIn, any dungeonData)
 		local state = stateIn
 		state.DungeonThemes = {}
+		-- gradeOrder is indexed alongside the theme because the dimensional boss pool is keyed by grade
+		-- rather than theme; without it that pool could only be validated against the theme it retired.
+		state.DungeonGradeOrders = {}
 		for row = 1, dungeonData:GetRowCount() do
 			local dungeonId = _DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonData, row, "dungeonId")
 			local themeId = _DungeonContentRepositoryParseLogic:NormalizeContentTheme(
 				_DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonData, row, "themeId"), state.ContentThemeAliases)
+			local gradeOrder = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(dungeonData, row, "gradeOrder", 1, 4)
 			if dungeonId == "" or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(
-				themeId, state.ContentThemes, false) or state.DungeonThemes[dungeonId] ~= nil then
+				themeId, state.ContentThemes, false) or state.DungeonThemes[dungeonId] ~= nil
+				or gradeOrder == nil then
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			state.DungeonThemes[dungeonId] = themeId
+			state.DungeonGradeOrders[dungeonId] = gradeOrder
 		end
 		return { ok = _MasterDataValueLogic:Count(state.DungeonThemes) > 0 }
 	end
@@ -455,8 +461,12 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				dimensionalBossPoolData, row, "mobility", 1, 25)
 			local monster = state.Monsters[monsterId]
 			local key = dungeonId .. ":" .. monsterId
+			-- Graded, not themed: one dimensional boss per dungeon grade shared by all five themes of
+			-- that grade, so a theme match is impossible here (a monster declares one themeId while
+			-- five dungeons point at it). The grade contract replaces it rather than dropping the guard.
 			if state.DungeonThemes[dungeonId] == nil or monster == nil or monster.monsterKind ~= "BOSS"
-				or monster.themeId ~= state.DungeonThemes[dungeonId] or weight == nil or mobility == nil or seen[key] then
+				or monster.sourceGradeOrder ~= state.DungeonGradeOrders[dungeonId]
+				or weight == nil or mobility == nil or seen[key] then
 				log_error("DE-DATA DIMENSIONAL_BOSS_POOL_INVALID row=" .. tostring(row))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
@@ -503,6 +513,9 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local chanceBp = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "chanceBp", 0, 10000)
 			local minQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "minQuantity", 1, 1000)
 			local maxQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "maxQuantity", 1, 1000)
+			-- Dungeon gradeOrder required before this entry can drop, so one hidden boss can expose a
+			-- wider table in higher dungeons. BASE rows are authored at 1 and never gate.
+			local minGradeOrder = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "minGradeOrder", 1, 4)
 			local skillStoneId = ""
 			if itemKind == "SKILL_STONE" and string.sub(itemTemplateId, 1, 12) == "skill_stone." then
 				skillStoneId = string.sub(itemTemplateId, 13)
@@ -511,6 +524,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			if state.Monsters[monsterId] == nil or (dropContext ~= "BASE" and dropContext ~= "HIDDEN" and dropContext ~= "DIMENSIONAL")
 				or entryId == "" or itemTemplateId == "" or itemKind == "" or chanceBp == nil
 				or minQuantity == nil or maxQuantity == nil or maxQuantity < minQuantity or seen[key]
+				or minGradeOrder == nil or (dropContext == "BASE" and minGradeOrder ~= 1)
 				or (itemKind == "SKILL_STONE" and skillStoneIds[skillStoneId] ~= true) then
 				log_error("DE-DATA MONSTER_DROP_INVALID row=" .. tostring(row))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
@@ -522,7 +536,8 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				state.MonsterDropEntries[monsterId] = byMonster
 			end
 			table.insert(byMonster[dropContext], { entryId = entryId, itemTemplateId = itemTemplateId,
-				itemKind = itemKind, chanceBp = chanceBp, minQuantity = minQuantity, maxQuantity = maxQuantity })
+				itemKind = itemKind, chanceBp = chanceBp, minQuantity = minQuantity, maxQuantity = maxQuantity,
+				minGradeOrder = minGradeOrder })
 			if itemKind == "SKILL_STONE" then
 				if dropContext == "BASE" then baseSkillStoneCoverage[monsterId] = true
 				else hiddenSkillStoneCoverage[monsterId] = true end
@@ -601,7 +616,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		-- Loads the canonical monster, encounter, event, and trap authority once per session.
 		local state = {
 			Monsters = {}, DungeonMonsterPools = {}, MonsterEncounterPools = {},
-			DungeonThemes = {}, DungeonHiddenBossPools = {}, DungeonDimensionalBossPools = {}, MonsterDropEntries = {},
+			DungeonThemes = {}, DungeonGradeOrders = {}, DungeonHiddenBossPools = {}, DungeonDimensionalBossPools = {}, MonsterDropEntries = {},
 			Events = {}, EventOrder = {}, EventChoicesByEvent = {}, EventPools = {},
 			Traps = {}, TrapPools = {},
 			ContentThemes = nil, ContentThemeAliases = nil, ContentThemeOrder = nil

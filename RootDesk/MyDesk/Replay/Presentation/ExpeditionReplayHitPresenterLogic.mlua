@@ -22,28 +22,13 @@ script ExpeditionReplayHitPresenterLogic extends Logic
 	method void ClearHitPresentationTimer(table context, string targetId)
 		-- Cancels every pending delayed damage-presentation timer for one target, so an
 		-- overlapping impact can never be silently dropped by a single-slot replacement.
-		local pendingList = context.hitPresentationTimerIds[targetId]
-		if pendingList ~= nil then
-			for timerId, _ in pairs(pendingList) do
-				if timerId ~= nil and timerId > 0 then
-					_TimerService:ClearTimer(timerId)
-				end
-			end
-		end
-		context.hitPresentationTimerIds[targetId] = nil
+		_ExpeditionReplayTimerLedgerLogic:ClearHitPresentation(context, targetId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClearAllHitPresentationTimers(table context)
 		-- Cancels every scheduled delayed damage-presentation timer for this replay.
-		local timerIds = context.hitPresentationTimerIds
-		if timerIds == nil then
-			context.hitPresentationTimerIds = {}
-			return
-		end
-		for targetId, _ in pairs(timerIds) do
-			self:ClearHitPresentationTimer(context, targetId)
-		end
+		_ExpeditionReplayTimerLedgerLogic:ClearAllHitPresentation(context)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -127,11 +112,10 @@ script ExpeditionReplayHitPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyDamageCue(table contextIn, table cue)
-		local context = contextIn
+	method void ApplyDamageCue(table context, table cue)
 		-- Updates HP immediately, then delays only the damage number and hit-reaction motion
 		-- by the source unit's hitFrameOffsetMs; the HP bar never defers (monotonic rule).
-		if context.replayComplete or context.deadUnits[cue.targetId or ""] == true then
+		if context.replayComplete or _ExpeditionReplayUnitStateLogic:IsDead(context, cue.targetId or "") then
 			return
 		end
 		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, cue.targetId, cue.remainingHp)
@@ -143,44 +127,34 @@ script ExpeditionReplayHitPresenterLogic extends Logic
 		local targetId = cue.targetId or ""
 		local replayGeneration = context.replayGeneration or 0
 		-- Keep overlapping delayed impacts for the same target instead of replacing the
-		-- previous one-shot: each pending timer clears only its own id when it fires.
-		local pendingList = context.hitPresentationTimerIds[targetId]
-		if pendingList == nil then
-			pendingList = {}
-			context.hitPresentationTimerIds[targetId] = pendingList
-		end
+		-- previous one-shot: each pending timer releases only its own id when it fires. The set of
+		-- pending ids per target lives in the replay timer ledger.
 		local timerId = 0
 		timerId = _TimerService:SetTimerOnce(function()
 			-- Delayed presentation belongs only to the replay, unit, and generation that scheduled it.
-			pendingList[timerId] = nil
-			if next(pendingList) == nil then
-				context.hitPresentationTimerIds[targetId] = nil
-			end
+			_ExpeditionReplayTimerLedgerLogic:RemoveHitPresentation(context, targetId, timerId)
 			if self:IsReplayGenerationCurrent(context, replayGeneration)
-				and context.deadUnits[targetId] ~= true then
+				and not _ExpeditionReplayUnitStateLogic:IsDead(context, targetId) then
 				self:PresentDamageImpact(context, cue)
 			end
 		end, effectiveSeconds)
 		if timerId == 0 then
-			-- A failed timer must never silently drop a hit; present immediately instead.
-			pendingList[timerId] = nil
-			if next(pendingList) == nil then
-				context.hitPresentationTimerIds[targetId] = nil
-			end
+			-- A failed timer must never silently drop a hit; present immediately instead. Nothing was
+			-- registered in the ledger, so there is nothing to release here.
 			log_warning("DE-PRESENTATION HIT_TIMER_FAILED unit=" .. tostring(cue.sourceId or "")
 				.. " target=" .. tostring(targetId))
 			self:PresentDamageImpact(context, cue)
 			return
 		end
-		pendingList[timerId] = true
+		_ExpeditionReplayTimerLedgerLogic:AddHitPresentation(context, targetId, timerId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyHealCue(table contextIn, table cue)
+	method void ApplyHealCue(table context, table cue)
 		-- Applies authoritative combat healing without playing a damage reaction.
-		local context = contextIn
 		local targetId = cue.targetId or cue.unitId or ""
-		if context.replayComplete or targetId == "" or context.deadUnits[targetId] == true then
+		if context.replayComplete or targetId == ""
+			or _ExpeditionReplayUnitStateLogic:IsDead(context, targetId) then
 			return
 		end
 		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, targetId, cue.remainingHp or 0)
@@ -200,7 +174,7 @@ script ExpeditionReplayHitPresenterLogic extends Logic
 			return
 		end
 		_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, targetId, sourceId)
-		local previousState = context.unitMotionStates[targetId]
+		local previousState = _ExpeditionReplayUnitStateLogic:MotionState(context, targetId)
 		if previousState == "ATTACK" or previousState == "DEAD" then
 			if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 				log("DE-PRESENTATION HIT_REACTION target=" .. targetId .. " source=" .. sourceId
@@ -225,8 +199,8 @@ script ExpeditionReplayHitPresenterLogic extends Logic
 			-- Restores motion only if the delayed hit reaction still belongs to this replay.
 			if self:IsReplayGenerationCurrent(context, replayGeneration)
 				and isvalid(target)
-				and context.deadUnits[targetId] ~= true
-				and context.unitMotionStates[targetId] == previousState then
+				and not _ExpeditionReplayUnitStateLogic:IsDead(context, targetId)
+				and _ExpeditionReplayUnitStateLogic:MotionState(context, targetId) == previousState then
 				if previousState == "WALK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, targetId)
 				else
