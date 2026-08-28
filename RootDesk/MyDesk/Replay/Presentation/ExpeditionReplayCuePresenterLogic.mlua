@@ -12,12 +12,16 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		return self.Rules[ruleId] or 0
 	end
 
-	@ExecSpace("ClientOnly")
-	method void PrepareReplay(table context, table replay)
-		-- Delegates PrepareReplay while this class preserves its public compatibility boundary.
-		_ExpeditionReplayCueSupportLogic:BuildPrepareReplay( context, replay)
-	end
-
+	-- No PrepareReplay / ApplyAttackCue / ApplyProjectileCue / ApplyPierceCue / ApplyDamageCue /
+	-- ApplyHealCue / ClearHitPresentationTimer / ClearAllHitPresentationTimers here.
+	--
+	-- Those eight were one-line pass-throughs to ExpeditionReplayCueSupportLogic /
+	-- ExpeditionReplayHitPresenterLogic / ExpeditionReplayPiercePresenterLogic, three of them carrying a
+	-- "preserves its public compatibility boundary" comment. Architecture_Guide.md's Support separation
+	-- rule names that shape explicitly as something not to create: a one-line pass-through is only
+	-- justified when the caller cannot reach the real owner, and every caller here can (UI and
+	-- PRESENTATION both allow SUPPORT and peer PRESENTATION). Callers now call the owner directly, so
+	-- there is one fewer hop to trace and no signature pair left to keep in sync forever.
 	@ExecSpace("ClientOnly")
 	method void ResetHP(table context)
 		local presentationUnits = _ExpeditionPresentationRuleCatalogLogic:GetUnits()
@@ -155,18 +159,6 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyAttackCue(table context, table cue)
-		-- Delegates ApplyAttackCue while this class preserves its public compatibility boundary.
-		_ExpeditionReplayCueSupportLogic:BuildApplyAttackCue( context, cue)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyProjectileCue(table context, table cue)
-		-- Delegates ApplyProjectileCue while this class preserves its public compatibility boundary.
-		_ExpeditionReplayCueSupportLogic:BuildApplyProjectileCue( context, cue)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void ApplyProjectileImpactCue(table context, table cue)
 		-- The authoritative landing cue wins over a local interpolation timer.
 		local projectileKind = cue.projectileKind or ""
@@ -178,11 +170,6 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if isvalid(projectile) then
 			projectile.Enable = false
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyPierceCue(table context, table cue)
-		_ExpeditionReplayPiercePresenterLogic:ApplyPierceCue(context, cue)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -237,16 +224,6 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearHitPresentationTimer(table context, string targetId)
-		_ExpeditionReplayHitPresenterLogic:ClearHitPresentationTimer(context, targetId)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearAllHitPresentationTimers(table context)
-		_ExpeditionReplayHitPresenterLogic:ClearAllHitPresentationTimers(context)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void HideDeadUnit(table context, string unitId)
 		-- Removes every visual and HUD variant owned by one dead combat slot.
 		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
@@ -278,16 +255,6 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION DEATH_UNIT_REMOVED unit=" .. unitId)
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyDamageCue(table context, table cue)
-		_ExpeditionReplayHitPresenterLogic:ApplyDamageCue(context, cue)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyHealCue(table context, table cue)
-		_ExpeditionReplayHitPresenterLogic:ApplyHealCue(context, cue)
 	end
 
 	@ExecSpace("ClientOnly")

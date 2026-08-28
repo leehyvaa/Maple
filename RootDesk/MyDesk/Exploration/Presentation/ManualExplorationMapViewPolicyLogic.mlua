@@ -52,17 +52,20 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if theme == nil then
 			return nil
 		end
-		local backdropRuid = ""
-		local assetRuid = _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId or "", "MAP_BACKDROP")
-		if assetRuid ~= "" then
-			backdropRuid = assetRuid
-		else
-			local fallbacks = {
-				DUN_LOW_FOREST = "d025b2a8ae064e9a83f73164028782fa",
-				DUN_LOW_LAVA = "cb353b44520f4d10ad45062c3e7adfe5",
-				DUN_LOW_RUINS = "e0420936cb154b19a683c6092b063e93"
-			}
-			backdropRuid = fallbacks[dungeonId or ""] or ""
+		-- PresentationAssetData owns DUNGEON.<dungeonId>.MAP_BACKDROP. There is no code-side fallback:
+		-- the three literals that used to live here duplicated rows the CSV already had, covered only
+		-- the same 3 of 20 dungeons, and split the backdrop across two owners so editing the CSV alone
+		-- silently did nothing.
+		--
+		-- Measured 2026-08-27: only DUN_LOW_FOREST / DUN_LOW_LAVA / DUN_LOW_RUINS have background rows,
+		-- so 17 dungeons legitimately resolve to "" and fall back to the authored .ui background. That
+		-- is a content gap, not a code fault, which is why this is a dev-only warning rather than
+		-- log_error - an error here would fire on 17 of 20 dungeon selections and train readers to
+		-- ignore it. Authoring the missing rows is what clears it.
+		local backdropRuid = _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId or "", "MAP_BACKDROP")
+		if backdropRuid == "" and not Environment:IsPublishedPlay() then
+			log_warning("DE-DATA PRESENTATION_ASSET_MISSING key=DUNGEON." .. tostring(dungeonId or "")
+				.. ".MAP_BACKDROP")
 		end
 		return { mapColor = Color(theme.map.r, theme.map.g, theme.map.b, theme.map.a),
 			badgeColor = Color(theme.badge.r, theme.badge.g, theme.badge.b, theme.badge.a),
@@ -123,11 +126,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 GetNodePosition(table manual, string nodeId)
-		-- Returns panel-local node position; authored ±500 coords are scaled into MapPanel.
+		-- Preserves the authored graph spacing used by the develop baseline.
 		local layout = manual ~= nil and manual.graph ~= nil and manual.graph.nodeLayout or nil
 		local node = layout ~= nil and layout[nodeId] or nil
-		local scale = _ManualExplorationPresentationCatalogLogic:GetNumber("GRAPH_MAP_SCALE")
-		return node ~= nil and Vector2((node.x or 0) * scale, (node.y or 0) * scale) or Vector2(0, 0)
+		return node ~= nil and Vector2(node.x or 0, node.y or 0) or Vector2(0, 0)
 	end
 
 	@ExecSpace("ClientOnly")

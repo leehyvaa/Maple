@@ -501,24 +501,24 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ApplyMapCamera(Vector2 focusPosition)
-		-- Keeps the node graph inside MapPanel; the party marker travels to the focused node.
-		local origin = Vector2(0, 0)
+		-- Slides the authored graph beneath the clipped MapPanel viewport while the party stays centered.
+		local offset = Vector2(-focusPosition.x, -focusPosition.y)
 		if not isvalid(self.CachedEdgeLayer)
 			or not isvalid(self.CachedNodeLayer)
 			or not isvalid(self.CachedRivalLayer) then
 			self:CacheMapLayers()
 		end
 		if isvalid(self.CachedEdgeLayer) then
-			self.CachedEdgeLayer.UITransformComponent.anchoredPosition = origin
+			self.CachedEdgeLayer.UITransformComponent.anchoredPosition = offset
 		end
 		if isvalid(self.CachedNodeLayer) then
-			self.CachedNodeLayer.UITransformComponent.anchoredPosition = origin
+			self.CachedNodeLayer.UITransformComponent.anchoredPosition = offset
 		end
 		if isvalid(self.CachedRivalLayer) then
-			self.CachedRivalLayer.UITransformComponent.anchoredPosition = origin
+			self.CachedRivalLayer.UITransformComponent.anchoredPosition = offset
 		end
 		if isvalid(self.PartyMarker) then
-			self.PartyMarker.UITransformComponent.anchoredPosition = focusPosition
+			self.PartyMarker.UITransformComponent.anchoredPosition = Vector2(0, 0)
 		end
 	end
 	@ExecSpace("ClientOnly")

@@ -16,6 +16,13 @@ const {
 const { loadClassRoles, roleOf } = require("./audit_roles.cjs");
 const { runDatasetParamAudit } = require("./audit_dataset_params.cjs");
 
+function readAuditBudgets(baselinePath) {
+  if (!fs.existsSync(baselinePath)) return {};
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(baselinePath, "utf8")); } catch { return {}; }
+  return { ...raw, ...(raw.budgets || {}) };
+}
+
 function parseTopicRegistry(root) {
   const file = path.join(root, "tools", "msw", "presentation_topics.csv");
   if (!fs.existsSync(file)) return new Set();
@@ -32,9 +39,10 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   const warnings = [];
   const registry = loadClassRoles();
   const baselinePath = path.join(root, "tools", "msw", "audit_baseline.json");
-  const baseline = fs.existsSync(baselinePath)
-    ? JSON.parse(fs.readFileSync(baselinePath, "utf8"))
-    : {};
+  // audit_baseline.json separates `budgets` (targets - never raised to pass the gate) from
+  // `observed` (a factual snapshot that IS re-recorded). Only budgets are enforced, so only budgets
+  // are flattened into the lookup. The flat spread keeps pre-split files readable.
+  const baseline = readAuditBudgets(baselinePath);
   const packageManifestPath = path.join(root, "tools", "msw", "package_adoption_manifest.json");
   const packageManifest = fs.existsSync(packageManifestPath)
     ? JSON.parse(fs.readFileSync(packageManifestPath, "utf8")) : {};

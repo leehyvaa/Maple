@@ -18,6 +18,7 @@ const ROOT = path.resolve(__dirname, "../../..");
 const OUT = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const MONSTER_SOURCE = path.join(ROOT, "master/monsters.json");
 const EVENT_SOURCE = path.join(ROOT, "master/events.json");
+const DUNGEON_MONSTER_POOL_SOURCE = path.join(ROOT, "master/dungeon_monster_pools.json");
 const generationMode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: OUT });
 const outputs = new Map();
 const manifest = readManifest(OUT);
@@ -237,38 +238,52 @@ const dungeonGrades = [
   { prefix: "UP", grade: "UPPER", order: 3, nodeMapId: "GRAPH_59_UPPER", nodeCount: 59, durationMs: 28800000 },
   { prefix: "TOP", grade: "HIGHEST", order: 4, nodeMapId: "GRAPH_59_UPPER", nodeCount: 59, durationMs: 43200000 },
 ];
+// Theme order is part of the emitted CSV contract: DungeonCatalogData / DungeonMonsterPoolData /
+// EventPoolData are all written in `for grade { for theme }` order, so this array's order is the row
+// order the gate compares byte for byte. It is FOREST -> RUINS -> SNOW -> LAVA -> UNDERWATER, which
+// is also the ascending `recommendedPower` order inside every grade.
+//
+// `powers` is the shipped recommended-power ladder (base 1500 / 3400 / 5700 / 9000 per grade, +300 /
+// +400 / +600 / +800 per theme step). The earlier 90..1100 values were the pre-flat-combat scale and
+// no longer match any shipped dataset.
 const dungeonThemes = [
   {
     id: "FOREST",
     names: ["초록 이끼 숲", "엘리니아 심층림", "고대 정령의 숲", "세계수의 심연"],
-    powers: [90, 220, 480, 980],
+    powers: [1500, 3400, 5700, 9000],
     environments: ["수풀과 오래된 유적", "거대 수목과 독성 포자", "고대 정령과 변이 식물", "세계수 뿌리 아래의 봉인지"],
-  },
-  {
-    id: "LAVA",
-    names: ["붉은 재 동굴", "용암 단층지대", "마그마 심장부", "발록의 용광로"],
-    powers: [105, 250, 540, 1100],
-    environments: ["고열 지대와 지진 간선", "용암 단층과 지진 간선", "화산의 심장과 고열 지대", "발록의 불꽃과 용암 폭풍"],
-  },
-  {
-    id: "SNOW",
-    names: ["서리바람 오솔길", "빙결 요새", "눈보라 협곡", "백룡 설봉"],
-    powers: [100, 235, 510, 1040],
-    environments: ["빙판과 감각 대응 안개", "빙결 요새와 감각 대응 안개", "시야를 삼키는 눈보라와 빙벽", "백룡의 둥지가 있는 영구동토"],
   },
   {
     id: "RUINS",
     names: ["잊힌 석문 유적", "룬 기계 회랑", "고대 기록 보관소", "차원의 문 심층부"],
-    powers: [100, 235, 510, 1060],
+    powers: [1800, 3800, 6300, 9800],
     environments: ["봉인 장치와 초급 함정", "룬 장치와 회전식 함정", "고대 장치와 고난도 퍼즐", "차원 왜곡과 최상급 봉인 장치"],
+  },
+  {
+    id: "SNOW",
+    names: ["서리바람 오솔길", "빙결 요새", "눈보라 협곡", "백룡 설봉"],
+    powers: [2100, 4200, 6900, 10600],
+    environments: ["빙판과 감각 대응 안개", "빙결 요새와 감각 대응 안개", "시야를 삼키는 눈보라와 빙벽", "백룡의 둥지가 있는 영구동토"],
+  },
+  {
+    id: "LAVA",
+    names: ["붉은 재 동굴", "용암 단층지대", "마그마 심장부", "발록의 용광로"],
+    powers: [2400, 4600, 7500, 11400],
+    environments: ["고열 지대와 지진 간선", "용암 단층과 지진 간선", "화산의 심장과 고열 지대", "발록의 불꽃과 용암 폭풍"],
   },
   {
     id: "UNDERWATER",
     names: ["산호빛 침수 통로", "가라앉은 신전", "심해 산호 성채", "레비아탄의 해구"],
-    powers: [100, 240, 520, 1060],
+    powers: [2700, 5000, 8100, 12200],
     environments: ["산호 지대와 이동 보급 소모", "침수 신전과 조류", "심해 수압과 전류", "레비아탄의 해구와 강한 수압"],
   },
 ];
+
+// Second shipped theme order. TrapPoolData, the hidden-seal EventData rows and the EventPoolData pool
+// sequence were all frozen before the catalog order above was settled, so they still ship as
+// FOREST -> LAVA -> SNOW -> RUINS -> UNDERWATER. Reusing `dungeonThemes` for those tables silently
+// rewrites their row order, which is why this list is explicit rather than derived.
+const legacyThemeOrder = ["FOREST", "LAVA", "SNOW", "RUINS", "UNDERWATER"];
 
 const dungeons = [];
 const dungeonMonsterPoolRows = [];
@@ -289,16 +304,42 @@ for (const grade of dungeonGrades) {
       environmentSummary: `${sizeSummary}·${theme.environments[grade.order - 1]}`,
       enabled: true,
     });
-    const themeMonsters = monsters.filter((monster) => monster.themeId === theme.id);
-    for (const monster of themeMonsters) {
-      dungeonMonsterPoolRows.push({
-        dungeonId,
-        monsterId: monster.monsterId,
-        monsterRole: monster.monsterKind,
-        weight: monster.monsterKind === "NORMAL" ? 100 : monster.monsterKind === "ELITE" ? 35 : 15,
-      });
-    }
   }
+}
+
+// The dungeon encounter roster is authored, not derived.
+//
+// It used to be derived as "every monster whose theme matches the dungeon's theme", which produced
+// 244 rows against the 110 shipped ones and put TOP-grade monsters into LOW dungeons. No derivation
+// can reproduce the shipped table, and the reason is a content gap rather than curation: several
+// tiers still reuse the tier below because the roster has no higher-grade monster for that theme yet
+// (forest has 8 monsters, all LOW; only 6 TOP-grade monsters exist across every theme). A generator
+// cannot invent monsters that do not exist, so the roster is authored in
+// master/dungeon_monster_pools.json and emitted 1:1 here.
+const dungeonMonsterPoolMaster = readJson(DUNGEON_MONSTER_POOL_SOURCE);
+assert(Array.isArray(dungeonMonsterPoolMaster.pools), "master/dungeon_monster_pools.json pools must be an array");
+const dungeonIdsInOrder = new Set(dungeons.map((dungeon) => dungeon.dungeonId));
+const seenPoolDungeonIds = new Set();
+for (const pool of dungeonMonsterPoolMaster.pools) {
+  const dungeonId = String(pool?.dungeon_id || "");
+  assert(dungeonIdsInOrder.has(dungeonId), `dungeon monster pool references unknown dungeon ${dungeonId || "<empty>"}`);
+  assert(!seenPoolDungeonIds.has(dungeonId), `duplicate dungeon monster pool for ${dungeonId}`);
+  seenPoolDungeonIds.add(dungeonId);
+  assert(Array.isArray(pool.entries) && pool.entries.length > 0, `${dungeonId} monster pool has no entries`);
+  for (const entry of pool.entries) {
+    assert(monsterIds.has(entry.monster_id), `${dungeonId} references missing monster ${entry.monster_id}`);
+    assert(validRanks.has(entry.role), `${dungeonId}:${entry.monster_id} has invalid role ${entry.role}`);
+    requiredNumber(entry.weight, `${dungeonId}:${entry.monster_id}.weight`, { integer: true, min: 1 });
+    dungeonMonsterPoolRows.push({
+      dungeonId,
+      monsterId: entry.monster_id,
+      monsterRole: entry.role,
+      weight: entry.weight,
+    });
+  }
+}
+for (const dungeonId of dungeonIdsInOrder) {
+  assert(seenPoolDungeonIds.has(dungeonId), `dungeon monster pool missing for ${dungeonId}`);
 }
 
 requireMinimum(manifest, "DungeonCatalogData", dungeons);
@@ -350,6 +391,10 @@ for (const event of eventsSource) {
     localeKey: `event.${event.id}`,
     hiddenBossTriggerId: "",
     notificationLocaleKey: "",
+    // Authored per event in master/events.json (only the empowered-boss events carry one today).
+    // The generator used to drop this column entirely, so the shipped CSV had a 9th column the
+    // regeneration could not reproduce - i.e. permanent MASTER_CSV_DRIFT on EventData.
+    promptLocaleKey: event.prompt_locale_key || "",
   });
   event.choices.forEach((choice, index) => {
     assert(typeof choice.id === "string" && choice.id.length > 0, `${event.id} has an empty choice id`);
@@ -384,13 +429,28 @@ for (const event of eventsSource) {
     });
   });
 }
-for (const dungeon of dungeons) {
+// The hidden-seal events and the event pools ship in the legacy theme order, the same one TrapPoolData
+// uses, while DungeonCatalogData / DungeonMonsterPoolData ship in the catalog order above. Two orders
+// coexist in the shipped data; iterate the matching one per table instead of quietly rewriting rows.
+const legacyOrderedDungeons = [];
+for (const grade of dungeonGrades) {
+  for (const themeId of legacyThemeOrder) {
+    const dungeon = dungeons.find((candidate) => candidate.dungeonId === `DUN_${grade.prefix}_${themeId}`);
+    assert(dungeon !== undefined, `legacy dungeon order references unknown dungeon DUN_${grade.prefix}_${themeId}`);
+    legacyOrderedDungeons.push(dungeon);
+  }
+}
+assert(legacyOrderedDungeons.length === dungeons.length, "legacy dungeon order must cover every dungeon");
+
+for (const dungeon of legacyOrderedDungeons) {
   for (const triggerId of ["A", "B"]) {
     const eventId = `evt_hidden_seal_${dungeon.dungeonId.toLowerCase()}_${triggerId.toLowerCase()}`;
     eventIds.add(eventId);
     events.push({ eventId, displayName: "봉인의 전조", poolKind: "THEME", themeId: dungeon.themeId,
-      weight: 3, localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId,
-      notificationLocaleKey: `event.hidden_seal.${dungeon.dungeonId.toLowerCase()}.${triggerId.toLowerCase()}` });
+      // Shipped weight is 1. The generator still carried the pre-tuning 3.
+      weight: 1, localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId,
+      notificationLocaleKey: `event.hidden_seal.${dungeon.dungeonId.toLowerCase()}.${triggerId.toLowerCase()}`,
+      promptLocaleKey: "" });
     choices.push({ choiceId: `${eventId}__observe`, eventId, actionId: "observe", displayName: "징조를 살핀다",
       sortOrder: 1, nature: "NEUTRAL", stat: "", basis: "", aggregation: "NONE", difficulty: "NONE",
       majorFailEnabled: false, costJson: "[]", successJson: "[]", failureJson: "[]", majorFailureJson: "[]",
@@ -404,9 +464,16 @@ for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.cho
 const commonEventIds = events.filter((event) => event.poolKind === "COMMON").map((event) => event.eventId);
 assert(commonEventIds.length > 0, "canonical event catalog must contain at least one common event");
 const eventPoolRows = [];
-for (const dungeon of dungeons) {
-  const themeEventIds = events.filter((event) => event.themeId === dungeon.themeId
-    && (event.hiddenBossTriggerId === "" || event.eventId.includes(dungeon.dungeonId.toLowerCase()))).map((event) => event.eventId);
+for (const dungeon of legacyOrderedDungeons) {
+  const themeEvents = events.filter((event) => event.themeId === dungeon.themeId
+    && (event.hiddenBossTriggerId === "" || event.eventId.includes(dungeon.dungeonId.toLowerCase())));
+  // Inside a pool the empowered-boss event leads the THEME block, then the ordinary themed events in
+  // master order, then the two hidden-seal triggers (which are appended to `events` last). The
+  // empowered-boss event is identified by its authored prompt key, not by a hardcoded id list.
+  const themeEventIds = [
+    ...themeEvents.filter((event) => event.promptLocaleKey !== ""),
+    ...themeEvents.filter((event) => event.promptLocaleKey === ""),
+  ].map((event) => event.eventId);
   assert(themeEventIds.length > 0, `${dungeon.dungeonId} must contain themed events`);
   const poolId = `event_pool_${dungeon.dungeonId.toLowerCase()}`;
   commonEventIds.forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId }));
@@ -434,9 +501,15 @@ const traps = trapsSource.map((trap) => {
     majorFailureJson: JSON.stringify(trap.major_failure),
   };
 });
+// TrapPoolData is one of the tables on the legacy theme order (see `legacyThemeOrder`).
+const trapPoolThemes = legacyThemeOrder.map((id) => {
+  const theme = dungeonThemes.find((candidate) => candidate.id === id);
+  assert(theme !== undefined, `trap pool theme order references unknown theme ${id}`);
+  return theme;
+});
 const trapPoolRows = [];
 for (const sourcePool of eventMaster.trap_pools || []) {
-  for (const theme of dungeonThemes) {
+  for (const theme of trapPoolThemes) {
     const poolId = `trap_pool_${theme.id.toLowerCase()}`;
     for (const entry of sourcePool.entries || []) {
       assert(trapIds.has(entry.trap_id), `${sourcePool.id} references missing trap ${entry.trap_id}`);
@@ -483,7 +556,7 @@ queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sou
 queueCsv("MonsterEncounterPoolData.csv", ["poolId", "encounterId", "encounterWeight", "slotOrder", "monsterId", "minCount", "maxCount"], monsterEncounterRows);
 queueCsv("DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled"], dungeons);
 queueCsv("DungeonMonsterPoolData.csv", ["dungeonId", "monsterId", "monsterRole", "weight"], dungeonMonsterPoolRows);
-queueCsv("EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey"], events);
+queueCsv("EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey", "promptLocaleKey"], events);
 queueCsv("EventChoiceData.csv", ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"], choices);
 queueCsv("EventPoolData.csv", ["poolId", "dungeonId", "themeId", "scope", "scopeWeight", "eventId"], eventPoolRows);
 queueCsv("TrapData.csv", ["trapId", "displayName", "weight", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "failureJson", "majorFailureJson"], traps);

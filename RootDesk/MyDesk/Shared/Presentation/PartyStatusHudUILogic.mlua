@@ -294,8 +294,13 @@ script PartyStatusHudUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Release(string reason)
+	method void ResetSession(string reason)
 		-- Releases ownership and hides every party-status root.
+		-- Session reset only (Architecture_Guide.md 9.3): this clears transient state - ownership,
+		-- status slots, appearance signatures, hover key, async epoch - and the per-slot tooltip
+		-- handlers, which are connected lazily by ApplyStatuses during a session rather than once in
+		-- OnBeginPlay. This class registers no OnBeginPlay handler, so nothing that must survive
+		-- routing is torn down here. Lifetime teardown stays in OnEndPlay.
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
 		if isvalid(self.ScreenRoot) then
@@ -314,7 +319,7 @@ script PartyStatusHudUILogic extends Logic
 		self.RequestedAppearanceSig = {}
 		self.HoveredHandlerKey = ""
 		self.SessionGeneration += 1
-		log("DE-HUD RELEASE reason=" .. tostring(reason or ""))
+		log("DE-HUD SESSION_RESET reason=" .. tostring(reason or ""))
 	end
 
 end

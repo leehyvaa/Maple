@@ -194,7 +194,8 @@ script PartyStatusHudPresenterLogic extends Logic
 		if slotCount < 1 then
 			slotCount = 4
 		end
-		local fallbackRuid = "be2df1ab4321430da2e24578b402f83a"
+		-- Data-owned fallback (PresentationAssetData STATUS.DEFAULT.ICON), not a code literal.
+		local fallbackRuid = _PartyStatusHudPresentationCatalogLogic:GetDefaultStatusIconRuid()
 		local statuses = {}
 		for _, dto in ipairs(statusDtos or {}) do
 			if type(dto) == "table" and type(dto.statusId) == "string" and dto.statusId ~= "" then
@@ -255,6 +256,10 @@ script PartyStatusHudPresenterLogic extends Logic
 							local ruid = _PartyStatusHudPresentationCatalogLogic:GetStatusIconRuid(dto.statusId)
 							if ruid == nil or ruid == "" then
 								ruid = fallbackRuid
+								if ruid == "" then
+									log_error("DE-DATA PRESENTATION_ASSET_MISSING key=STATUS.DEFAULT.ICON status="
+										.. tostring(dto.statusId))
+								end
 							end
 							icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
 							if string.upper(dto.polarity or "") == "DEBUFF" then

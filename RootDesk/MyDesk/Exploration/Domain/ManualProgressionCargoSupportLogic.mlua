@@ -182,6 +182,11 @@ script ManualProgressionCargoSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table StoreCarriedProgressionItems(table party, table items, string keyPrefix)
 		local added = 0
+		-- Loop-invariant: the growth-item snapshot is a whole-catalog recursive copy, so taking it inside
+		-- the loop paid one full copy per GATHERING_MATERIAL item. Taken once here instead. The remaining
+		-- catalog reads in this loop (Get / GetSkill) key off the item being processed and therefore
+		-- cannot be hoisted.
+		local growthItemCatalog = _GrowthItemCatalogLogic:GetSnapshot()
 		for index, item in ipairs(items or {}) do
 			if item.kind == "EQUIPMENT" then
 				local entry = _EquipmentCatalogLogic:Get(item.templateId or "")
@@ -190,7 +195,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
 			elseif item.kind == "GATHERING_MATERIAL" then
-				local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+				local catalog = growthItemCatalog
 				local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "") or ""
 				item.displayName = name ~= "" and name or (item.templateId or "")
 			end

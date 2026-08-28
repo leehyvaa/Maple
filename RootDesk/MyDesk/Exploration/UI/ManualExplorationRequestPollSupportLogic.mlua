@@ -235,7 +235,6 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.InventoryButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.button")
 		view.RuleCodexButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.help.button")
 		log("DE-MANUAL HELP_BUTTON label=" .. view.RuleCodexButton.Entity.TextGUIRendererComponent.Text)
-		log("DE-MANUAL GRAPH_MAP_SCALE v=" .. tostring(_ManualExplorationPresentationCatalogLogic:GetNumber("GRAPH_MAP_SCALE")))
 		view.InventoryCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.close")
 		view.InventoryTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.title")
 		if not isvalid(view.ScreenRoot) then
@@ -576,7 +575,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		self:SupportClearNodeHandlers(sessionKey)
 		_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
 		view:ResetTransientPresentation("RESET_SESSION")
-		_PartyStatusHudUILogic:Release("RESET_SESSION")
+		_PartyStatusHudUILogic:ResetSession("RESET_SESSION")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view:SetAutoReplayControlsEnabled(false)
@@ -601,7 +600,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 
 		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
 		view:ResetTransientPresentation("END_PLAY")
-		_PartyStatusHudUILogic:Release("END_PLAY")
+		_PartyStatusHudUILogic:ResetSession("END_PLAY")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view:SetAutoReplayControlsEnabled(false)
@@ -688,11 +687,12 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		local now = _UtilLogic.ElapsedSeconds
 		if view.RequestDeadline <= 0 or now < view.RequestDeadline then
-			-- Safety net: no request is in flight and no overlay is up, yet commands are still locked.
+			-- Safety net: no request is in flight and no blocking overlay is up, yet commands are still locked.
 			-- Any future ordering slip between phase release and the lock re-apply would strand the
 			-- player on a dead map screen, so recover it here instead of requiring a restart.
 			if view.RequestPhase == "IDLE" and not view.InventoryOpen
 				and not view.NodeFunctionChoiceOpen
+				and not view.AbandonConfirmOpen
 				and view.Run ~= nil and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable
 				and isvalid(view.InventoryButton) and not view.InventoryButton.Enable then
 				view:SetRunInteractionEnabled(true)
@@ -767,7 +767,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 
 		-- Closes the owning client UI surface.
 		view:ResetTransientPresentation("CLOSE")
-		_PartyStatusHudUILogic:Release("CLOSE")
+		_PartyStatusHudUILogic:ResetSession("CLOSE")
 		view:ClearPollTimer()
 		view.SessionActive = false
 		view.RequestPhase = "IDLE"

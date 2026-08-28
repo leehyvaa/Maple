@@ -28,6 +28,15 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 			run.graph.dimensionalBossNodeId = targetNodeId
 		end
 
+		-- Loop-invariant rule reads hoisted out of the party loop. Catalog getters return a recursive
+		-- copy to keep the caller from mutating catalog state, so a lookup inside the loop costs one
+		-- copy per party, every turn, for a value that cannot change during the loop. Order of catalog
+		-- reads is not part of any seed consumption, so hoisting cannot move determinism.
+		local repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP")
+		local survivalTurnWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT")
+		local survivalRollRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")
+		local survivalThreshold = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD")
+
 		local stopReason = "NONE"
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
@@ -41,7 +50,7 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 						nodeId = targetNodeId,
 						encounterKind = "DIMENSIONAL_BOSS",
 						bossTier = "DIMENSIONAL",
-						repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP")
+						repeatRewardBp = repeatRewardBp
 					}
 					party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 						run, party, party.pendingNodeBattle)
@@ -52,9 +61,9 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 					break
 				else
 					local survived = (_ExplorationRunQueryLogic:PartyPower(party) + ((run.seed + run.turn
-						* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT"))
-						% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")))
-						>= (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD") + 10)
+						* survivalTurnWeight)
+						% survivalRollRange))
+						>= (survivalThreshold + 10)
 					local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party, survived)
 					if battleResolved == nil or battleResolved.ok ~= true then
 						log_error("DE-NPC DIMENSIONAL_BOSS_NODE_BATTLE_FAILED party=" .. tostring(party.partyId))

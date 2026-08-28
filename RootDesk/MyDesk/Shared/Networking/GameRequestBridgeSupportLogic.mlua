@@ -52,6 +52,58 @@ script GameRequestBridgeSupportLogic extends Logic
 		return bridge:ValidateCaller(userId, requestId, false)
 	end
 
+	-- Tracked-channel dispatch (ReceiveTrackedResult), the counterpart of DispatchMutation/DispatchRead
+	-- which use the untracked ReceiveResult/SendApplicationResult path.
+	--
+	-- Why these exist: 74 of the 110 server RPCs already routed authorization through a Dispatch helper,
+	-- but the ones answering on the tracked channel still hand-copied the same four lines - read
+	-- senderUserId, Authorize*, build a failure envelope inline, ReceiveTrackedResult. Hand-copying an
+	-- authorization line 10 times is how one copy eventually loses it, and neither the compiler nor the
+	-- runtime would say anything. The gate's RPC_AUTH check exists precisely because that failure is
+	-- otherwise silent, so the durable fix is to make the line impossible to forget rather than to keep
+	-- checking that nobody forgot it.
+	--
+	-- The failure envelope is unified here on ""/0. Before this the copies disagreed - ""/0 in
+	-- Audio/Display, "{}"/1 in Tutorial - which was copy-paste drift, not intent: every consumer reads
+	-- payloadJson/version only when ok is true (TutorialFlowLogic:OnTutorialRequestResult logs the code
+	-- and returns on failure), so the two shapes were never distinguishable by a caller.
+	@ExecSpace("ServerOnly")
+	method void DispatchTrackedMutation(GameRequestBridgeComponent bridge, string operation, string userId, string requestId, any invoke)
+		-- Authorizes one tracked mutation, invokes its application closure, and adapts the result envelope.
+		if bridge == nil then
+			-- The replaced copies wrote `bridge ~= nil and Authorize(...) or "AUTH_INVALID"` and then
+			-- called bridge:ReceiveTrackedResult unconditionally, so a nil bridge crashed on the next
+			-- line anyway. Report it instead of pretending the guard did something.
+			log_error("DE-PH1 RPC_BRIDGE_NIL operation=" .. tostring(operation))
+			return
+		end
+		local authCode = self:AuthorizeMutation(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult(operation, false, authCode, "", "", 0, requestId, userId)
+			return
+		end
+		local result = invoke()
+		bridge:ReceiveTrackedResult(operation, result.ok == true, result.code or "UNKNOWN",
+			result.messageKey or "", result.payloadJson or "", result.version or 0, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DispatchTrackedRead(GameRequestBridgeComponent bridge, string operation, string userId, string requestId, any invoke)
+		-- Authorizes one tracked read, invokes its projection closure, and adapts the result envelope.
+		if bridge == nil then
+			log_error("DE-PH1 RPC_BRIDGE_NIL operation=" .. tostring(operation))
+			return
+		end
+		local authCode = self:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult(operation, false, authCode, "", "", 0, requestId, userId)
+			return
+		end
+		local result = invoke()
+		bridge:ReceiveTrackedResult(operation, result.ok == true, result.code or "UNKNOWN",
+			result.messageKey or "", result.payloadJson or "", result.version or 0, requestId, userId)
+	end
+
 	@ExecSpace("ServerOnly")
 	method void DispatchMutation(GameRequestBridgeComponent bridge, string operation, string userId, string clientActionId, any invoke)
 		-- Authorizes one mutation, invokes its application closure, and adapts the result envelope.

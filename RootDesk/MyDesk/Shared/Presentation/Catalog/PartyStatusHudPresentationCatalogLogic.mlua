@@ -168,6 +168,16 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 		return self:Copy(self.StatusById[string.upper(statusId or "")])
 	end
 
+	method string GetDefaultStatusIconRuid()
+		-- Resolves the shared fallback status icon. The default lives in PresentationAssetData as
+		-- STATUS.DEFAULT.ICON rather than as a code constant, so an operator can change it without a
+		-- code edit and the value cannot drift away from the rest of the STATUS.*.ICON rows.
+		if _PresentationAssetCatalogLogic == nil or _PresentationAssetCatalogLogic.GetRuid == nil then
+			return ""
+		end
+		return _PresentationAssetCatalogLogic:GetRuid("STATUS.DEFAULT.ICON")
+	end
+
 	method string GetStatusIconRuid(string statusId)
 		-- Resolves a status icon through PresentationAssetCatalogLogic when available.
 		local status = self:GetStatus(statusId)

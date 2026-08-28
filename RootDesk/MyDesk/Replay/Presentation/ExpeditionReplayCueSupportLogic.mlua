@@ -359,7 +359,9 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		context.hitTimingWindUpMsByKey = {}
 		self:ClearAllHitPresentationTimers(context)
 		context.hitPresentationTimerIds = {}
-		_ExpeditionCombatIntroPresenterLogic:ResetCamera(context)
+		-- Camera reset is the caller's responsibility (ExpeditionReplayCuePresenterLogic:PrepareReplay).
+		-- Calling ExpeditionCombatIntroPresenterLogic from here was the one edge that closed the replay
+		-- presentation dependency cycle.
 		local presentationUnits = _ExpeditionPresentationRuleCatalogLogic:GetUnits()
 		local unitsById = {}
 		for _, definition in ipairs(presentationUnits) do

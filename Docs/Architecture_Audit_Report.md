@@ -27,10 +27,73 @@
 
 ## 2. 최종 구조 판정
 
-### 2026-07-30 실측 (현행 정본)
+### 2026-08-27 실측 (현행 정본)
+
+**게이트는 현재 red다.** 아래는 `feature/League`(P0-1 오탐 수정 반영 후) 실측값이며, **이 절이
+지표의 정본**이다. 재현 명령은 §1 하단과 동일하다.
+
+```text
+node tools/msw/audit_release.cjs
+  ok=false  failures=214  warnings=33
+```
+
+> **2026-08-27 최신 이동 (세션 3 실측)**: `failures=190  warnings=33`.
+> 계획서 단계 4~7·9 완주 + 단계 11 부분 진행 결과다 — `ROLE_UNREGISTERED` 7→0,
+> `UI_SESSION_RESET_MISSING` 1→0, `RUID_LITERAL` 3→0, `TOPIC_UNREGISTERED` 2→0,
+> `DEPENDENCY_SCC` 5→**4**(리플레이 체인 소멸), `hotPathCatalogLookup` 76→**67**.
+> `oversizedClasses` 40 / `roleDependency.violations` 13 / `selfInjectionParam` 21 /
+> `tuningNumberCandidates` 798은 **무변화**이며 단계 10 이후의 작업 대상이다.
+> `hotPathCatalogLookup` 예산 36은 호이스팅만으로 도달 불가로 판정됐다 —
+> 근거는 [`League_Structure_Improvement_Plan_20260827.md` §10.11-(f)](League_Structure_Improvement_Plan_20260827.md).
+>
+> **2026-08-27 이전 이동 (같은 날 세션 2 실측)**: `failures=204  warnings=33`.
+> 계획서 **단계 1~3(P0 전부)이 종료**된 결과다 — 단계 2([P0-2] 상시 red 회귀 5종 +
+> `GATE_SCRIPT_UNWIRED` ×2) 전부 green, 단계 3([P0-3]) `MASTER_FILE_HASH` 4→0 ·
+> `MASTER_CSV_DRIFT` 5→0. `masterData`는 `declaredFiles 11 / declaredContracts 14 / driftedCsv 0`이며
+> 던전 편성 110행이 `master/dungeon_monster_pools.json` authoring 데이터로 승격됐다(내용 무변경).
+> 아래 표에서 함께 움직인 칸은 `master/` 행뿐이다 — 구조 지표(classes / scc / oversized /
+> `ROLE_DEPENDENCY` / self-injection / `hotPathCatalogLookup` / `tuningNumberCandidates` /
+> `uiEntityMax`)는 **전부 그대로**이며, 그것이 단계 4 이후의 작업 대상이다. 진행 기록은
+> [`League_Structure_Improvement_Plan_20260827.md` §10.7~10.10](League_Structure_Improvement_Plan_20260827.md).
+
+| 축 | 실측 | 계약 | 판정 |
+|---|---:|---|---|
+| classes / edges(stripped) | 439 / 1,921 | — | 밀도 4.38 |
+| `mutual` / `scc` | 9 / 5 | 0 / 0 | ❌ |
+| `applicationPeerEdges` / `layerViolations` / `facadeBackReferences` | 0 / 2 / 0 | 0 / 0 / 0 | ❌ |
+| `oversizedClasses` | 40 | 0 | ❌ |
+| `ROLE_DEPENDENCY` 위반 / `TOPIC_ROLE_CROSSING` | 13 / 1 | 0 / 0 | ❌ / 경고 |
+| `augmentedEdges` / `augmentedMutual` / `augmentedScc` | 1,981 / 19 / 5 | 경고 (선재 부채) | 경고 |
+| `selfInjectionParam` / `Write` / `AnyWrite` | 21 / 4 / 4 | 0 / 0 / 0 | ❌ (raw 75 / 1,324) |
+| `methodLineBudgetMax` / `over80` | 598 / 8 | 예산 80 | ❌ |
+| `hotPathCatalogLookup` | 76 | ≤36 | ❌ |
+| `uiEntityMax` / `manualExplorationUiEntities` | 200 / 160 | ≤173 / ≤127 | ❌ |
+| `facadeOrServiceRoleCount` (역할 폴백) | 0 | 0 | ✅ |
+| `tuningNumberCandidates` | 798 | ≤143 | ❌ |
+| `silentValidationBail` / `diagnostics` | 113 / 182 | 판정은 Gap(≤0) | Gap −69 ✅ |
+| `master/` 선언 파일·계약 / `driftedCsv` | 10 · 13 / 0 → **11 · 14 / 0** | 실패 규칙 | ✅ P0-3 종료 |
+| `.mlua` / `.codeblock` | 439 / 439 (쌍 일치) | 실패 규칙 | ✅ |
+| `.ui` / UserDataSet / LocaleDataSet / CSV / manifest 행 | 34 / 174 / 8 / 182 / 174 | 실패 규칙 | ✅ |
+| Server RPC | 109 | rate limit 등록 확인 대상 | ✅ |
+| `fillerComments` | 740 (기준선 796) | 신규 유입 차단 | ✅ |
+
+역할 분포 439클래스: DOMAIN 57 · CATALOG 56 · SUPPORT 51 · PRESENTATION 47 · UISHELL 46 ·
+COMPONENT 34 · POLICY 27 · UI 25 · BRIDGE 20 · APPLICATION 18 · STORAGE 11 · UTIL 11 ·
+FACADE 9 · LOADER 6 · REPOSITORY 5 · FIXTURE 5 · CODEC 4 · AGGREGATE 3 · VALIDATOR 3 · REGISTRY 1.
+
+#### 게이트가 red인 채로 기능 개발이 진행된 기간 (사실 기록)
+
+2026-07-30 시점의 아래 기록(`ok=true` / 273클래스 / `oversizedClasses` 0)은 그때의 사실이었지만,
+그 뒤 약 4주간 `develop`·`feature/UI&UX`·`feature/League` 작업이 게이트 red 상태로 계속 진행됐고
+이 문서는 갱신되지 않았다. 그 결과 감사 보고서·`audit_baseline.json`·실측의 삼중 표류가 발생했고,
+게이트는 "지키는 규칙"이 아니라 상시 red 소음이 됐다. 숨기지 않고 남긴다 —
+재발 방지 정책은 [`Operations/Release_Runbook.md`](Operations/Release_Runbook.md)의 red 병합 규칙이다.
+
+<details>
+<summary>이전 회차 기록 (2026-07-30) — 당시 사실, 현행 정본 아님</summary>
 
 5차 F1~F15 / 후속 W1~W15 / 6차 전 항목과 7차 A/P/T/D 전 항목이 종결됐다. 이전 계획서는
-[`Archive/`](../Archive/README.md)에 보관하며, **이 절이 지표의 정본**이다.
+[`Archive/`](../Archive/README.md)에 보관한다.
 표의 수치는 2026-07-30 7차 계획 전체 완료 후 재실측값이다. 이전 판의 269클래스 / 1,167엣지 /
 `tuningNumberCandidates` 139 서술은 낡은 값이었다.
 
@@ -73,6 +136,8 @@ REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATO
 | `AUGMENTED_MUTUAL_DEPENDENCY` 2 | `CharacterDetailUILogic`↔`UIScreenStateLogic`, `ExpeditionCombatSessionOrchestratorLogic`↔`UIPresentationEventBusLogic` |
 | `AUGMENTED_DEPENDENCY_SCC` 1 | UI/Presentation topic 경유 체인 |
 | `MASTER_POSITIONAL_SELECTOR` 2 | `master/skills.json`의 `BACKMOST_ENEMY`, `FRONTMOST_ENEMY` (role=`reference`라 재생성 보장 대상 아님) |
+
+</details>
 
 <details>
 <summary>이전 회차 기록 (2026-07-25 ~ 2026-07-26)</summary>

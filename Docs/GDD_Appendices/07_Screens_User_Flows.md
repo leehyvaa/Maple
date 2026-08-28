@@ -283,6 +283,6 @@
   → 전투 리포트 닫기 → 같은 확정 보상 payload의 즉시 보상 결산창 복귀
 ```
 
-수동 탐험 맵 노드 화면에서는 던전명 배지 오른쪽 [도움말] → `OPEN_RULE_CODEX(topicKey=EXPLORATION_ADVICE, returnAction=RESUME_MANUAL)`로 진입한다. 닫을 때 새 탐험을 열지 않고 보존된 수동 탐험 세션을 다시 렌더한다. 노드 그래프는 `GRAPH_MAP_SCALE`로 초록 `MapPanel` 안에 맞춘다.
+수동 탐험 맵 노드 화면에서는 던전명 배지 오른쪽 [도움말] → `OPEN_RULE_CODEX(topicKey=EXPLORATION_ADVICE, returnAction=RESUME_MANUAL)`로 진입한다. 닫을 때 새 탐험을 열지 않고 보존된 수동 탐험 세션을 다시 렌더한다. 노드 그래프는 authored `nodeLayout` 좌표를 축소하지 않아 develop 기준 노드 간격을 유지한다. 노드·간선·경쟁 소대·파티 마커는 `MapPanel/GraphClip` 프레임 밖에서 잘리며, 진행 중에는 현재 소대가 프레임 중앙에 오도록 그래프가 이동한다.
 
 보스 기여도는 서버 결과가 공개 필드를 제공한 경우만 나타난다. 리포트와 도감은 읽기 전용이며 닫거나 비활성화해도 전투·정산·본편 튜토리얼 진행에는 영향이 없다.

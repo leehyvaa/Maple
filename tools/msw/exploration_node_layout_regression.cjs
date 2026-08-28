@@ -24,13 +24,28 @@ const failures = [];
 function assertThat(condition, id) { if (!condition) failures.push(id); }
 function marker(text, value, id) { assertThat(text.includes(value), id); }
 
-marker(versions, "GraphSchemaVersion = 7", "GRAPH_SCHEMA_VERSION");
-marker(versions, "RunRulesVersion = \"RUNTIME_CONTRACT_2.0.1\"", "RUN_RULES_VERSION");
-marker(versions, "RunRuleVersion = \"manual-dungeon-v10-session-node-layout\"", "RUN_RULE_VERSION");
-marker(versions, "NodeLayoutVersion = 2", "NODE_LAYOUT_VERSION");
-marker(versions, "NodeLayoutAlgorithmVersion = \"session-role-shuffle-v2\"", "NODE_LAYOUT_ALGORITHM");
-marker(versions, "AutoSnapshotRuleVersion = \"auto-node-simulation-v4\"", "AUTO_SNAPSHOT_V4");
-marker(versions, "NodeFunctionCooldownRuleVersion = \"node-function-cooldown-v3\"", "NODE_FUNCTION_COOLDOWN_RULE_VERSION");
+// Every exploration version constant is owned by ExplorationRunVersionLogic, and the pin lives in
+// exploration_node_layout_expected.json. Reading the pin from the fixture keeps ONE place to update
+// when the owner advances; the previous form hardcoded the same values here as well, which is how
+// this gate drifted a whole generation behind the owner (schema 7 vs 8, v10 vs v13, auto v4 vs v6).
+const versionPins = [
+  ["GraphSchemaVersion", "graphSchemaVersion", "GRAPH_SCHEMA_VERSION", false],
+  ["RunRulesVersion", "runRulesVersion", "RUN_RULES_VERSION", true],
+  ["RunRuleVersion", "runRuleVersion", "RUN_RULE_VERSION", true],
+  ["NodeLayoutVersion", "nodeLayoutVersion", "NODE_LAYOUT_VERSION", false],
+  ["NodeLayoutAlgorithmVersion", "nodeLayoutAlgorithmVersion", "NODE_LAYOUT_ALGORITHM", true],
+  ["AutoSnapshotRuleVersion", "autoSnapshotRuleVersion", "AUTO_SNAPSHOT_RULE_VERSION", true],
+  ["NodeFunctionCooldownRuleVersion", "nodeFunctionCooldownRuleVersion",
+    "NODE_FUNCTION_COOLDOWN_RULE_VERSION", true],
+];
+for (const [property, pinKey, failureId, quoted] of versionPins) {
+  const pinned = (expected.versions || {})[pinKey];
+  if (pinned === undefined) {
+    failures.push(`VERSION_PIN_MISSING:${pinKey}`);
+    continue;
+  }
+  marker(versions, `${property} = ${quoted ? `"${pinned}"` : pinned}`, failureId);
+}
 [
   "HashV1", "NextV1", "START_ORDER", "ROLE_BUNDLES", "PORT_GREEDY",
   "SearchNodeLayoutPorts", "BuildNodeLayoutFingerprint", "ValidateSessionNodeLayoutGraph",

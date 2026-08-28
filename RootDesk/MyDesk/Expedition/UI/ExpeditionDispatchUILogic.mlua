@@ -1,4 +1,5 @@
-@Logic
+
+@Logic
 script ExpeditionDispatchUILogic extends Logic
 	-- Support entry contract: dispatch lifecycle support logic receives this facade as a typed view (R-2).
 
@@ -134,7 +135,11 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property table RemainLabels = nil
 
-	property string OriginalContentImageRuid = "c26a3cc43a2347979a54ad4d35292271"
+	-- Filled by CaptureDungeonSelectionBackground from the live entity; the authored default belongs to
+	-- ExpeditionDispatchUI.ui, not to a literal here. RestoreDungeonSelectionBackground is already
+	-- guarded on DispatchBackgroundCaptured and on this being non-empty, so an empty value makes
+	-- restore a no-op instead of stamping a literal that may no longer match the .ui.
+	property string OriginalContentImageRuid = ""
 
 	property boolean DispatchBackgroundCaptured = false
 
@@ -457,13 +462,13 @@ script ExpeditionDispatchUILogic extends Logic
 		local ruid = dungeonId ~= ""
 			and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND")
 			or ""
-		if ruid == "" and dungeonId ~= "" then
-			local fallbacks = {
-				DUN_LOW_FOREST = "d025b2a8ae064e9a83f73164028782fa",
-				DUN_LOW_LAVA = "cb353b44520f4d10ad45062c3e7adfe5",
-				DUN_LOW_RUINS = "e0420936cb154b19a683c6092b063e93"
-			}
-			ruid = fallbacks[dungeonId] or ""
+		-- PresentationAssetData owns DUNGEON.<dungeonId>.SELECT_BACKGROUND. Same reasoning and the same
+		-- measured content gap as the manual-exploration backdrop (17 of 20 dungeons have no row yet):
+		-- the removed literals duplicated existing CSV rows for the same 3 dungeons, so the same dungeon
+		-- could show a different background here and on the exploration screen. Dev-only warning.
+		if ruid == "" and dungeonId ~= "" and not Environment:IsPublishedPlay() then
+			log_warning("DE-DATA PRESENTATION_ASSET_MISSING key=DUNGEON." .. tostring(dungeonId)
+				.. ".SELECT_BACKGROUND")
 		end
 		if ruid == "" then
 			self:RestoreDungeonSelectionBackground()

@@ -79,18 +79,19 @@ b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",image_ruid:
 b.panel("ScreenRoot/Window/MapPanel/ThemeWash",{anchor:"stretch",color:"#FFFFFF",alpha:0.12,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/CommandPanel",{pos:[650,-45],rect_size:[430,790],color:"#FFF3D6",alpha:1,raycast:true,display_order:20});
 ["ScreenRoot/Window/MapPanel/RuleCodexButton","ScreenRoot/Window/MapPanel/EdgeLayer","ScreenRoot/Window/MapPanel/NodeLayer","ScreenRoot/Window/MapPanel/RivalLayer","ScreenRoot/Window/MapPanel/PartyMarker"].forEach((p)=>{ if (b.find(p)) b.remove(p); });
-// Authored graph coords reach ±500 while MapPanel is 790 tall. Presentation
-// GRAPH_MAP_SCALE plus a fixed graph origin keep nodes inside the green panel.
-// Do not attach MaskComponent here: a leftover mask rect clips clones even when
-// they already sit inside MapPanel.
+// Preserve authored node-coordinate spacing. GraphClip is the rectangular viewport:
+// pooled graph children are clipped at the MapPanel edge while ApplyMapCamera keeps
+// the current party centered so off-screen progression remains reachable.
+const GRAPH_CLIP="ScreenRoot/Window/MapPanel/GraphClip";
 const GRAPH="ScreenRoot/Window/MapPanel/GraphClip/GraphHost";
-b.panel("ScreenRoot/Window/MapPanel/GraphClip",{anchor:"stretch",color:"#DDEFC9",alpha:0,raycast:false,display_order:1});
-b.patch("ScreenRoot/Window/MapPanel/GraphClip",{offset_min:[0,0],offset_max:[0,0]});
-["MOD.Core.MaskComponent","MOD.Core.SoftMaskComponent"].forEach((t)=>{
-  if (b.hasComponent("ScreenRoot/Window/MapPanel/GraphClip", t)) {
-    b.removeComponent("ScreenRoot/Window/MapPanel/GraphClip", t);
-  }
-});
+b.mask(GRAPH_CLIP,{shape:0,anchor:"stretch",color:"#FFFFFF",alpha:0,raycast:false,display_order:1});
+b.patch(GRAPH_CLIP,{offset_min:[0,0],offset_max:[0,0]});
+if (b.hasComponent(GRAPH_CLIP,"MOD.Core.SoftMaskComponent")) {
+  b.removeComponent(GRAPH_CLIP,"MOD.Core.SoftMaskComponent");
+}
+if (!b.hasComponent(GRAPH_CLIP,"MOD.Core.MaskComponent")) {
+  throw new Error("GraphClip requires MOD.Core.MaskComponent");
+}
 if (b.hasComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent")) {
   b.removeComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent");
 }

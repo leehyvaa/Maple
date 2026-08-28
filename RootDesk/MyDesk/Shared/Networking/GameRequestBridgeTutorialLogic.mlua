@@ -2,22 +2,22 @@
 script GameRequestBridgeTutorialLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestGrantStarterBundle(GameRequestBridgeComponent bridge, integer grantGeneration, string requestId)
-		local userId = senderUserId
-		local authCode = bridge ~= nil and _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, requestId) or "AUTH_INVALID"
-		local result = authCode == "OK" and _TutorialProgressSupportLogic:GrantStarter(bridge.Entity, grantGeneration)
-			or { ok = false, code = authCode, payloadJson = "{}", version = 1 }
-		bridge:ReceiveTrackedResult("TutorialGrant", result.ok == true, result.code or "UNKNOWN", "",
-			result.payloadJson or "{}", result.version or 1, requestId, userId)
+		-- Authorizes one tracked starter-bundle grant. Authorization and the result envelope are owned by
+		-- DispatchTrackedMutation, which also unifies the failure envelope on ""/0 (this method used to
+		-- send "{}"/1 - copy-paste drift, never read by TutorialFlowLogic on a failed result).
+		_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "TutorialGrant", senderUserId,
+			requestId, function()
+				return _TutorialProgressSupportLogic:GrantStarter(bridge.Entity, grantGeneration)
+			end)
 	end
-
 	@ExecSpace("Server")
 	method void RequestPersist(GameRequestBridgeComponent bridge, string flowId, string stepId,
 		boolean completed, boolean skipped, integer grantGeneration, string requestId)
-		local userId = senderUserId
-		local authCode = bridge ~= nil and _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, requestId) or "AUTH_INVALID"
-		local result = authCode == "OK" and _TutorialProgressSupportLogic:Persist(bridge.Entity, flowId, stepId,
-			completed, skipped, grantGeneration) or { ok = false, code = authCode, payloadJson = "{}", version = 1 }
-		bridge:ReceiveTrackedResult("TutorialPersist", result.ok == true, result.code or "UNKNOWN", "",
-			result.payloadJson or "{}", result.version or 1, requestId, userId)
+		-- Authorizes one tracked tutorial-progress persist.
+		_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "TutorialPersist", senderUserId,
+			requestId, function()
+				return _TutorialProgressSupportLogic:Persist(bridge.Entity, flowId, stepId, completed,
+					skipped, grantGeneration)
+			end)
 	end
 end

@@ -1,12 +1,17 @@
 {
+  "versionOwner": "RootDesk/MyDesk/Exploration/ExplorationRunVersionLogic.mlua",
+  "versionOwnerNote": "ExplorationRunVersionLogic is the single owner of every exploration run/layout version constant. This block is the gate's pin of that owner, and exploration_node_layout_regression.cjs reads the markers from here instead of hardcoding them a second time. When the owner's properties move, update this block only.",
   "versions": {
-    "graphSchemaVersion": 7,
-    "runRulesVersion": "RUNTIME_CONTRACT_2.0.1",
-    "runRuleVersion": "manual-dungeon-v10-session-node-layout",
+    "graphSchemaVersion": 8,
+    "runRulesVersion": "RUNTIME_CONTRACT_2.1.0",
+    "runRuleVersion": "manual-dungeon-v13-rival-symmetry-ai",
     "nodeLayoutVersion": 2,
     "nodeLayoutAlgorithmVersion": "session-role-shuffle-v2",
-    "autoSnapshotRuleVersion": "auto-node-simulation-v4"
+    "autoSnapshotRuleVersion": "auto-node-simulation-v6",
+    "nodeFunctionCooldownRuleVersion": "node-function-cooldown-v3"
   },
+  "updatedAt": "2026-08-27",
+  "reason": "Pin refresh only. The owner had advanced to graphSchemaVersion 8 / RUNTIME_CONTRACT_2.1.0 / manual-dungeon-v13-rival-symmetry-ai / auto-node-simulation-v6 while this pin still read the v10-session-node-layout generation, so the gate failed on GRAPH_SCHEMA_VERSION / RUN_RULES_VERSION / RUN_RULE_VERSION / AUTO_SNAPSHOT_V4. No stored-layout migration is involved: every consumer reads the version through _ExplorationRunVersionLogic properties, and older runs are handled at read time by IsRivalSymmetryEnabled / IsAutoRivalSymmetryEnabled version gating rather than by a schema rewrite. The node-layout algorithm pin (session-role-shuffle-v2) and nodeLayoutVersion 2 are unchanged, so the role-count and determinism assertions below still hold.",
   "counts": {
     "39": { "START": 4, "MONSTER": 10, "FARMING": 7, "EVENT": 7, "PORT": 5, "ELITE": 4, "BOSS": 1, "TREASURE": 1 },
     "49": { "START": 6, "MONSTER": 13, "FARMING": 8, "EVENT": 8, "PORT": 7, "ELITE": 5, "BOSS": 1, "TREASURE": 1 },
