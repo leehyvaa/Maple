@@ -257,6 +257,24 @@ node tools/msw/inventory/asset_inventory.cjs map01 --summary
 
 새 도메인을 추가할 때는 저장 컴포넌트·migration·`ValidatePayload`, 플레이어 모델 부착, 레지스트리 행, manifest 행 수를 함께 반영하고 Maker Play에서 hydrate와 save를 모두 확인합니다. 상세 열 계약은 `Docs/GDD_Appendices/02_DB_Table_Spec.md`를 따릅니다.
 
+### 벤더드 UI 위젯 킷 (`Shared/UIShell/Widgets/`)
+
+`RootDesk/MyDesk/Shared/UIShell/Widgets/`의 클래스는 **외부 레퍼런스에서 가져온 위젯 킷**입니다.
+출처는 커밋 `0c8cb219`(레퍼런스 게임 기능 가져오기)와 `4668dfd9`(오토배틀러 레퍼런스 추가)이며,
+`package_adoption_manifest.json`이 패키지 아카이브 해시와 로컬 패치를 선언합니다.
+
+- **이 폴더의 클래스는 프로젝트 도메인 클래스를 참조하지 않습니다.** 게이트가
+  `ROLE_DEPENDENCY:COMPONENT->UISHELL` 등으로 잡습니다. 위젯이 프로젝트 기능을 필요로 하면
+  **직접 호출하지 말고 이벤트로 밖에 알리고 소비자가 처리**합니다.
+- 적용 예: 클릭음. `UICompoundButton`은 `_AudioCueLogic`을 부르지 않고
+  `UIWidgetSoundCueEvent`를 로컬 플레이어에 발행하며, SFX 버스 소유자(`AudioCueLogic`)가
+  `@EventSender("LocalPlayer")` 핸들러로 구독해 재생을 결정합니다.
+- 원본 갱신(레퍼런스에서 다시 가져오기) 시 로컬 패치는 위 이벤트 발행 1건과
+  `UICompoundButtonStyleLogic`의 RUID 리터럴 면제(`auditExemptions.ruidLiteralFiles`)뿐입니다.
+  새 로컬 패치를 넣으면 이 목록에 한 줄로 남깁니다.
+- 스타일 프리셋의 `SoundRUID`는 이 폴더에서 유일하게 허용된 RUID 리터럴 위치입니다.
+  다른 RUID는 데이터 표에서 읽습니다.
+
 ## 8. 변경 후 검증
 
 프로젝트 루트에서 정적 감사를 실행합니다.

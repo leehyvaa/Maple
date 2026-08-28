@@ -53,35 +53,35 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			status_tick = damageHandler,
 			heal = function(facade, cue) facade:ApplyHealCue(cue) end,
 			status_add = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					cue.statusId or "",
 					"ADD",
 					facade.CombatPresentationKind or "")
 			end,
 			status_expire = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					cue.statusId or "",
 					"EXPIRE",
 					facade.CombatPresentationKind or "")
 			end,
 			status_dispel = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					cue.statusId or "",
 					"DISPEL",
 					facade.CombatPresentationKind or "")
 			end,
 			shield_add = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					"SHIELD",
 					"ADD",
 					facade.CombatPresentationKind or "")
 			end,
 			shield_expire = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					"SHIELD",
 					"EXPIRE",
@@ -179,7 +179,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		-- MANUAL returns via RESUME_MANUAL → PresentManual; do not Release PartyStatusHud here.
 		-- Full exploration exit leaves Release to ManualExploration SupportClose.
 		if owner == "MANUAL" then
-			_PartyStatusHudUILogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
+			_PartyStatusHudSinkLogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
 		end
 		facadeView.ReplayComplete = false
 		facadeView.ReplayOwner = ""
@@ -229,7 +229,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView.ReplayExitButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
 		facadeView.SpeedButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
 		if facadeView.ReplayOwner == "MANUAL" then
-			_PartyStatusHudUILogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
+			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
 		end
 		local context = facadeView:BuildReplayContext()
 		-- Camera reset before stage build. This call used to sit inside

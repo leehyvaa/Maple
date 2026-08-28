@@ -500,8 +500,8 @@ script EndgameApplicationLogic extends Logic
 		local ownerToken = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local rawSeason = result.season
 		result.season = _ChampionsLeagueLogic:BuildClientView(rawSeason, ownerToken)
-		result.season.playerMatch = _ChampionsMatchDomainLogic:BuildOwnerMatchView(rawSeason, ownerToken, nowUtcMs)
-		result.championshipJob = _ChampionsMatchDomainLogic:ResolveOwnerChampionshipJob(rawSeason, ownerToken)
+		result.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(rawSeason, ownerToken, nowUtcMs)
+		result.championshipJob = _ChampionsLeagueLogic:ResolveOwnerChampionshipJob(rawSeason, ownerToken)
 		result.availableCharacters = _EndgameApplicationSupportLogic:SupportListAvailableCharacters(owner)
 		result.ranking = nil
 		result.calendar = week
@@ -590,7 +590,7 @@ script EndgameApplicationLogic extends Logic
 		result.personalReward = self:TryGrantChampionsReward(owner, result.season, nowUtcMs)
 		local rawSeason = result.season
 		result.season = _ChampionsLeagueLogic:BuildClientView(rawSeason, built.ownerToken)
-		result.season.playerMatch = _ChampionsMatchDomainLogic:BuildOwnerMatchView(rawSeason, built.ownerToken, nowUtcMs)
+		result.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(rawSeason, built.ownerToken, nowUtcMs)
 		result.availableCharacters = _EndgameApplicationSupportLogic:SupportListAvailableCharacters(owner)
 		result.ranking = nil
 		log("DE-CHAMPIONS REGISTER_CONFIRMED league=" .. league .. " roster=9 duplicate=" .. tostring(result.duplicate)
@@ -632,7 +632,7 @@ script EndgameApplicationLogic extends Logic
 				existed and loaded.token or "", season)
 			if saved.ok then
 				command.season = _ChampionsLeagueLogic:BuildClientView(season, ownerToken)
-				command.season.playerMatch = _ChampionsMatchDomainLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
+				command.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
 				command.availableCharacters = _EndgameApplicationSupportLogic:SupportListAvailableCharacters(owner)
 				command.durable = saved.durable == true
 				command.attempts = attempt
@@ -689,13 +689,13 @@ script EndgameApplicationLogic extends Logic
 					.. " round=" .. tostring(capturedRound) .. " attempt=" .. tostring(attempt))
 				local guarded = { ok = true, code = "OK",
 					season = _ChampionsLeagueLogic:BuildClientView(season, ownerToken),
-					championshipJob = _ChampionsMatchDomainLogic:ResolveOwnerChampionshipJob(season, ownerToken),
+					championshipJob = _ChampionsLeagueLogic:ResolveOwnerChampionshipJob(season, ownerToken),
 					availableCharacters = _EndgameApplicationSupportLogic:SupportListAvailableCharacters(owner),
 					durable = existed, attempts = attempt }
-				guarded.season.playerMatch = _ChampionsMatchDomainLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
+				guarded.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
 				return guarded
 			end
-			local command = _ChampionsMatchDomainLogic:SubmitRound(season, ownerToken, decoded, clientActionId, nowUtcMs)
+			local command = _ChampionsLeagueLogic:SubmitRound(season, ownerToken, decoded, clientActionId, nowUtcMs)
 			if not command.ok then
 				return command
 			end
@@ -703,9 +703,9 @@ script EndgameApplicationLogic extends Logic
 				existed and loaded.token or "", season)
 			if saved.ok then
 				command.season = _ChampionsLeagueLogic:BuildClientView(season, ownerToken)
-				command.season.playerMatch = _ChampionsMatchDomainLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
+				command.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
 				command.availableCharacters = _EndgameApplicationSupportLogic:SupportListAvailableCharacters(owner)
-				command.championshipJob = _ChampionsMatchDomainLogic:ResolveOwnerChampionshipJob(season, ownerToken)
+				command.championshipJob = _ChampionsLeagueLogic:ResolveOwnerChampionshipJob(season, ownerToken)
 				command.roundReplays = nil
 				command.durable = saved.durable == true
 				command.attempts = attempt
@@ -754,7 +754,7 @@ script EndgameApplicationLogic extends Logic
 			if command.removed ~= true and advanced.changed ~= true then
 				local view = { ok = true, code = "OK", removed = false,
 					season = _ChampionsLeagueLogic:BuildClientView(season, ownerToken) }
-				view.season.playerMatch = _ChampionsMatchDomainLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
+				view.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
 				return view
 			end
 			local saved = _SharedEndgameStorageLogic:CompareAndSwapSeason(week.weekId,
@@ -762,7 +762,7 @@ script EndgameApplicationLogic extends Logic
 			if saved.ok then
 				local res = { ok = true, code = "OK", removed = command.removed == true,
 					season = _ChampionsLeagueLogic:BuildClientView(season, ownerToken) }
-				res.season.playerMatch = _ChampionsMatchDomainLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
+				res.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
 				return res
 			end
 			if not saved.conflict then

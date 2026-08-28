@@ -240,6 +240,10 @@ script FacilityScoutPolicyLogic extends Logic
 		local primaryWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PRIMARY_WEIGHT", 0)
 		local secondaryWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_SECONDARY_WEIGHT", 0)
 		local otherWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_OTHER_WEIGHT", 0)
+		-- Step 19 (A-11): the roll offsets join the five rules already hoisted above. They were the
+		-- only per-point reads left in this allocation loop.
+		local statRollBaseOffset = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_BASE_OFFSET", 0)
+		local statRollStride = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_STRIDE", 0)
 		local stats = { str = baseStat, agi = baseStat, int = baseStat, vit = baseStat, sense = baseStat, luck = baseStat }
 		local remaining = ability - baseStat * #keys
 		local point = 0
@@ -259,9 +263,8 @@ script FacilityScoutPolicyLogic extends Logic
 			if totalWeight <= 0 then
 				break
 			end
-			local statRoll = _FacilityRandomPolicyLogic:Roll(seed
-				+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_BASE_OFFSET", 0)
-				+ point * _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_STRIDE", 0), totalWeight)
+			local statRoll = _FacilityRandomPolicyLogic:Roll(seed + statRollBaseOffset + point * statRollStride,
+				totalWeight)
 			local cumulativeWeight = 0
 			for _, key in ipairs(keys) do
 				cumulativeWeight += weights[key]

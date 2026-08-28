@@ -505,26 +505,19 @@ script ExpeditionDispatchUILogic extends Logic
 			return
 		end
 		local colors = buttonIn.Colors
-		if selected then
-			colors.NormalColor = Color(1.0, 0.78, 0.36, 1.0)
-			colors.HighlightedColor = Color(1.0, 0.88, 0.58, 1.0)
-			colors.PressedColor = Color(0.88, 0.61, 0.20, 1.0)
-			colors.SelectedColor = Color(1.0, 0.78, 0.36, 1.0)
-		else
-			colors.NormalColor = Color(1.0, 1.0, 1.0, 1.0)
-			colors.HighlightedColor = Color(0.96, 0.96, 0.96, 1.0)
-			colors.PressedColor = Color(0.78, 0.78, 0.78, 1.0)
-			colors.SelectedColor = Color(1.0, 1.0, 1.0, 1.0)
-		end
+		local state = selected and "SELECTED" or "IDLE"
+		colors.NormalColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_NORMAL")
+		colors.HighlightedColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_HIGHLIGHT")
+		colors.PressedColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_PRESSED")
+		colors.SelectedColor = colors.NormalColor
 		buttonIn.Colors = colors
 		buttonIn.Selectable = false
 		if buttonIn.Entity.SpriteGUIRendererComponent ~= nil then
 			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
 		end
 		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
-			buttonIn.Entity.TextGUIRendererComponent.FontColor = selected
-				and Color(0.10, 0.18, 0.28, 1.0)
-				or Color(1.0, 0.968627453, 0.9098039, 1.0)
+			buttonIn.Entity.TextGUIRendererComponent.FontColor =
+				_ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_LABEL")
 		end
 	end
 

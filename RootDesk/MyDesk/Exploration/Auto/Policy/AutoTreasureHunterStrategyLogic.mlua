@@ -42,7 +42,7 @@ script AutoTreasureHunterStrategyLogic extends Logic
 		local result = {}
 		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
 			if nodeId ~= "schemaVersion" and nodeType == "EVENT" then
-				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, nodeId)
+				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
 				if status.applicable == true and status.permanentlyUnavailable ~= true then
 					table.insert(result, nodeId)
 				end
@@ -61,7 +61,7 @@ script AutoTreasureHunterStrategyLogic extends Logic
 		end
 		local path = nil
 		if run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil then
-			path = _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+			path = _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 				party.nodeId, targetId)
 		end
 		if path == nil then
@@ -111,7 +111,7 @@ script AutoTreasureHunterStrategyLogic extends Logic
 		-- Standing on the chest with a key: open it. Otherwise walk to it.
 		self:LogPhase(party, state, "OPEN_CHEST")
 		if party.nodeId == chestNodeId then
-			local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, chestNodeId)
+			local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, chestNodeId)
 			if status.available == true then
 				return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
 					reason = "TREASURE_HUNTER_OPEN_CHEST" }
@@ -131,7 +131,7 @@ script AutoTreasureHunterStrategyLogic extends Logic
 		-- Chest located, no key yet: tour discovered EVENT nodes to roll the key event. Event nodes
 		-- carry a per-party cooldown, so the tour naturally rotates instead of farming one node.
 		self:LogPhase(party, state, "SEEK_KEY")
-		local currentStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, party.nodeId)
+		local currentStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId)
 		if currentStatus.kind == "EVENT" and currentStatus.available == true then
 			state.lastEventNodeId = party.nodeId
 			return { status = "RUNNING", command = "USE_NODE", argument = "", nodeId = "",
@@ -154,10 +154,10 @@ script AutoTreasureHunterStrategyLogic extends Logic
 		local bestCost = 0
 		for _, nodeId in ipairs(candidates) do
 			if nodeId ~= party.nodeId then
-				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, nodeId)
+				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
 				local remaining = status.available == true and 0 or (status.remainingTicks or 0)
 				local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
-					and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+					and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 						party.nodeId, nodeId) or nil
 				-- An unreachable node is skipped outright rather than ranked behind a sentinel cost, so
 				-- no magic "impossible distance" constant is needed here.

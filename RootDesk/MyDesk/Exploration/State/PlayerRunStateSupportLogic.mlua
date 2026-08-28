@@ -785,7 +785,7 @@ script PlayerRunStateSupportLogic extends Logic
 			dungeon ~= nil and dungeon.themeId or "",
 			hiddenMonsterId,
 			collapseActive)
-		combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTier(
+		combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 			combatEncounter, data.run.manual.environment, encounterKind,
 			dungeon ~= nil and dungeon.gradeOrder or 0)
 		-- A dungeon boss never heals. Whatever HP the previous challenger left it at is the HP the
@@ -904,8 +904,26 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportApplyMonsterReplayOutcome(table data, table applied, table playerParty, table replay, integer percentFull, integer bpFull)
-		return _ExplorationCombatDefeatDomainLogic:ApplyManualMonsterReplayOutcome(
-			data, applied, playerParty, replay, percentFull, bpFull)
+		-- Step 17 (R-1, mutual 2/9): this used to be a one-line delegation. The node-battle resolution
+		-- that sat in the middle of the defeat service now happens here, between the two halves, so
+		-- ExplorationCombatDefeatDomainLogic no longer depends on ManualExplorationNodeDomainLogic.
+		-- This class already owned the symmetric rival-replay flow and already depended on both.
+		local begun = _ExplorationCombatDefeatDomainLogic:BeginManualMonsterReplayOutcome(
+			data, applied, playerParty, replay)
+		if begun == nil or begun.ok ~= true then
+			return { ok = false, code = begun ~= nil and begun.code or "MONSTER_REPLAY_OUTCOME_FAILED",
+				applied = applied }
+		end
+		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(data.run.manual, playerParty,
+			begun.partyWon == true)
+		if battleResolved == nil or battleResolved.ok ~= true then
+			local failCode = battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
+			log_error("DE-COMBAT NODE_BATTLE_RESOLVE_FAILED code=" .. tostring(failCode)
+				.. " pending=" .. tostring(begun.pendingKind))
+			return { ok = false, code = failCode, applied = applied }
+		end
+		return _ExplorationCombatDefeatDomainLogic:FinishManualMonsterReplayOutcome(
+			data, applied, playerParty, replay, begun, percentFull, bpFull)
 	end
 
 end

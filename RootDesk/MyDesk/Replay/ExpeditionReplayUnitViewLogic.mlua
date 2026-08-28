@@ -20,8 +20,11 @@ script ExpeditionReplayUnitViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number Rule(string ruleId)
+		-- Reads one cached rule; a missing id is a data defect the catalog reports, never a silent 0.
 		self:EnsureCache()
-		return self.Rules[ruleId] or 0
+		local value = self.Rules[ruleId]
+		if value ~= nil then return value end
+		return _ExpeditionPresentationRuleCatalogLogic:MissingSnapshotRuleZero(ruleId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -123,7 +126,7 @@ script ExpeditionReplayUnitViewLogic extends Logic
 			maximum = definition.initialMaxHp
 		end
 		if self:UsesPortraitHudHp(context, unitId) then
-			_PartyStatusHudUILogic:ApplyReplayHpCue(unitId, current, maximum,
+			_PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, current, maximum,
 				context ~= nil and (context.presentationKind or "") or "")
 		end
 		if not self:ShouldShowWorldHp(context, unitId) then

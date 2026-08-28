@@ -308,7 +308,7 @@ UI 에디터에서 만든 커스텀 그룹은 `UIGroupType.UIType`을 사용하�
 
 최상위 화면 진입은 `_UIScreenStateLogic:Navigate(...)`만 사용합니다. 모달의 화면 ID와 루트 경로는 `UIScreenStateLogic:GetModalRootMap()`이 단독 소유하며, `ResolveModalRootPath()`와 `HideModalRoots()`가 같은 맵을 사용해야 합니다. 새 모달을 추가하면서 별도 닫기 목록을 만들지 않습니다. State는 OverlayOwner를 역참조하지 않고, OverlayOwner만 State의 공개 조회를 사용합니다.
 
-`origin/feature/UI&UX`와 병합하기 전에는 해당 브랜치가 소유한 `AutoExplorationUI.ui`, `ExpeditionDispatchUI.ui`, `ManualExplorationUI.ui`의 대량 Builder 재직렬화를 피합니다. 이 세 그룹의 `UIType` 전환은 기능 브랜치 병합 결과를 기준으로 UIBuilder를 다시 실행해 적용합니다.
+~~`origin/feature/UI&UX`와 병합하기 전에는 해당 브랜치가 소유한 `AutoExplorationUI.ui`, `ExpeditionDispatchUI.ui`, `ManualExplorationUI.ui`의 대량 Builder 재직렬화를 피합니다.~~ **(2026-08-27 해제)** `feature/UI&UX`는 PR #1(`95105202`)로 `develop`에 병합되고 `feature/League`가 `f82216ef`로 그 `develop`을 흡수했으며, 원격 브랜치도 삭제됐습니다(`git fetch --prune` 확인). **이 제약은 더 이상 유효하지 않으므로 `.ui` 대량 재직렬화를 미룰 이유가 없습니다.** 세 그룹의 `UIType` 전환은 현재 `feature/League` 상태를 기준으로 UIBuilder를 실행해 적용합니다.
 
 ### 새 공유 시스템
 
@@ -326,10 +326,10 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=SettlementLogic --all
 node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 ```
 
-첫 명령은 위반이 있으면 실패하는 release gate이며, 내부에서 회귀·감사 스크립트 **9종**을 실행합니다:
-`combat_regression` · `character_generation_fingerprint` · `personality_catalog_regression` ·
-`codec_sunset_status` · `codec_rewrite_completion` · `weapon_reach_alignment` ·
-`audit_phase10_data` · `audit_canonical_dungeon_content` · `audit_ui_qa`.
+첫 명령은 위반이 있으면 실패하는 release gate이며, 내부에서 회귀·감사 스크립트 **21종**을 실행합니다.
+목록의 정본은 `audit_release.cjs`의 `regressionScripts`이고, 실측 목록은
+`node tools/msw/audit_release.cjs`의 `gateScripts.wired`로 확인합니다 — 여기에 이름을 복제해 두면
+스크립트가 늘 때마다 낡습니다.
 `tools/msw` 루트의 게이트 진입점(`audit_*`, `*_regression`, `*_fingerprint`, `*_status`,
 `*_completion`, `*_alignment`)이 이 목록에도 `deferredGateScripts`에도 없으면
 `GATE_SCRIPT_UNWIRED`로 실패합니다 — 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막습니다.
@@ -353,12 +353,60 @@ node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 - `master/` 재생성 결과와 커밋된 CSV의 불일치, `master/manifest.json` 미등록 파일·해시 불일치·`role` 미선언 (`MASTER_*`)
 - 튜닝 후보 숫자가 `audit_baseline.json`의 `tuningNumberCandidatesExFixture` 기준선을 초과하는 회귀 (`TUNING_CANDIDATE_REGRESSION`)
 - 등록되지 않은 서버 요청 폴링 타이머 (`POLLING_UNREGISTERED`)와 허용목록에만 남은 고아 행 (`POLLING_ALLOWLIST_STALE`)
+- `Dispatch*` 헬퍼를 거치지 않고 `Authorize*`를 인라인 호출하는 서버 RPC가 `tools/msw/rpc_direct_auth_allowlist.csv`에
+  등록되어 있지 않은 경우 (`RPC_DIRECT_AUTH_UNREGISTERED`), 허용목록에만 남은 고아 행
+  (`RPC_DIRECT_AUTH_ALLOWLIST_STALE`), 사유가 빈 행 (`..._REASON_EMPTY`). 인라인 인증은 **금지가 아니라
+  등록 대상**이다 — 실패 envelope이 헬퍼와 다른 실제 분기(버전 echo, `messageKey`, 인증 후 2단계 실패,
+  애플리케이션 호출 없음)일 때만 허용하고, 그 사유를 행에 적는다. 헬퍼로 충분한 RPC가 복붙으로
+  인라인 형태를 쓰는 것을 막는 것이 목적이다.
 
 현재 역할 예산은 UI 900줄/80메서드, 일반 Bridge 925줄/90메서드, Application 750줄/45메서드,
 Domain 600줄/35메서드, Policy 750줄/65메서드, Catalog 850줄/45메서드입니다. 호환 API 표면 때문에
 메서드 수가 많은 `ManualExplorationLogic`, `AutoExplorationLogic`, `SkillCatalogLogic`만 이름이 명시된 좁은
 예외를 가지며 줄 수 예산은 더 낮게 유지합니다. 새 예외를 추가해 감사를 피하기보다 책임을 leaf
 Policy/Presenter/Domain으로 먼저 분리합니다.
+
+### 8.1 로그 티어 배정 규칙
+
+모든 `log` 호출 지점은 **셋 중 하나의 티어에 명시적으로 배정**됩니다. 배정하지 않은 채 들어온
+로그는 "가드가 없는 것"이 아니라 **티어가 없는 것**이며, 다음 사람이 비용을 다시 추정해야 합니다.
+
+| 티어 | 정의 | 가드 |
+|---|---|---|
+| `ALWAYS` | 릴리스 빌드에도 남아야 하는 것 — `log_error` / `log_warning`, 계약 위반 보고 | **가드하지 않습니다** |
+| `HOTPATH` | `OnUpdate` 또는 타이머 콜백에서 **도달 가능**하거나, 틱·cue·유닛·노드 단위 루프 **안** | 가드 필수 |
+| `DIAGNOSTIC` | 플레이어에게 보이는 이벤트당 1회 (노드 도착, 커맨드, 결산) | 가드를 붙여 티어를 소스에 드러냅니다 |
+
+가드 관용구는 실행 측에 따라 갈립니다. `ShouldLogHotPath`는 client 전용이므로 **서버 로직은
+`not Environment:IsPublishedPlay()`** 를 씁니다.
+
+```lua
+if not Environment:IsPublishedPlay() then log("DE-X " .. tostring(v)) end   -- 서버
+if _ClientDisplaySettingsLogic:ShouldLogHotPath() then log(...) end          -- 클라이언트
+```
+
+**형태 규칙 3개.**
+
+1. `if guard then log(...) end` 형태여야 합니다. `log(guard and (...) or "")`는 문자열 결합이 그대로
+   실행되므로 무의미합니다.
+2. 여러 줄에 걸친 로그는 **가드를 첫 줄에 열고 마지막 줄에서 닫습니다.** 줄 수가 늘지 않아
+   티어 주석이 `CLASS_LINE_BUDGET`을 새로 넘기는 일이 없습니다.
+3. **픽스처 로그는 대상이 아닙니다.** `*FixtureLogic` / `Fixture/` / `TestingFixtureRunnerLogic`의
+   로그는 결과 보고이므로 분류에서 제외합니다.
+
+티어는 손으로 판정하지 않고 실측합니다. 분류기가 `self:` / `_Class:` 엣지로 호출 그래프를 만들어
+`OnUpdate`·타이머 콜백에서의 **전이적 도달성**을 계산하므로, 메서드 이름으로 추정하지 않습니다
+(로그 **줄 수**를 호출 **빈도**로 오독한 과거 판정이 그 실패 사례입니다).
+
+```text
+node tools/msw/inventory/log_tier_inventory.cjs --summary
+node tools/msw/inventory/log_tier_inventory.cjs --tier=HOTPATH --unguarded
+node tools/msw/inventory/log_tier_inventory.cjs --write   # 산출물 갱신
+```
+
+산출물은 `tools/msw/fixtures/log_tier_inventory.json`이고, `audit_release.cjs`는 핫패스 티어의
+무가드 결합 로그를 **경고** `UNGUARDED_HOT_PATH_LOG:<파일>:<줄>:<메서드>`로 계상합니다. 실패
+승격은 커버리지 작업이 끝난 뒤입니다 — 지금 실패로 올리면 선재 부채가 신규 회귀를 가립니다.
 
 정적 감사 통과만으로 런타임 성공을 주장하지 않습니다. 최종 순서는 Maker Stop → Refresh Workspace → Build Error 0 확인 → Play → runtime Error 0 및 `ProjectReady` 확인입니다. 버튼이나 화면 동작을 검증했다면 실제 Maker 입력과 screenshot을 남깁니다. 완료 판정의 정본 절차는 [`Operations/Release_Runbook.md`](Operations/Release_Runbook.md)이고, 지표 실측값은 [`Architecture_Audit_Report.md`](Architecture_Audit_Report.md)가 소유합니다. 이 문서는 **규칙**만 규정하며 숫자를 이중으로 두지 않습니다.
 

@@ -85,6 +85,66 @@ script RivalEncounterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveSquadIntelVisibility(table party, table other)
+		-- Step 17 (R-1, mutual 4/9): what one squad may legally learn about another is a
+		-- visibility rule, and this class already owns every other one (CanSenseAdjacentRival,
+		-- GetKnownRivalNodeId, TraceIntelHasDirection). This rule used to sit inside the encounter
+		-- domain's display builder, which was the only reason this policy depended on that domain
+		-- and closed the Policy <-> Encounter cycle.
+		--
+		-- Structure only, never localized text: the band LABEL belongs to the presenting side, so
+		-- this reports bandLabelStyle instead of a string. BROAD and DETAILED use different label
+		-- sets for the same band key, which is why the style is reported rather than derived from
+		-- the final tier.
+		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
+		local weakMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT")
+		local similarMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT")
+		local advantageMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT")
+		local playerPower = _ExplorationRunQueryLogic:PartyPower(party)
+		local otherPower = _ExplorationRunQueryLogic:PartyPower(other)
+		local senseDifference = _ExplorationRunQueryLogic:GetBestSense(party) - _ExplorationRunQueryLogic:GetBestSense(other)
+		local powerRatio = math.floor(otherPower * percentFull / math.max(1, playerPower))
+		local intelTier = "NOT_FOUND"
+		local powerBandKey = "UNKNOWN"
+		local bandLabelStyle = "NONE"
+		local exactPowerVisible = false
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN") then
+			intelTier = "PRESENCE_ONLY"
+		end
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN") then
+			intelTier = "BROAD_POWER"
+			bandLabelStyle = "LOOKS"
+			if powerRatio <= weakMax then
+				powerBandKey = "WEAK"
+			elseif powerRatio <= similarMax then
+				powerBandKey = "SIMILAR"
+			else
+				powerBandKey = "STRONG"
+			end
+		end
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_DETAILED_MIN") then
+			intelTier = "DETAILED_POWER"
+			bandLabelStyle = "PLAIN"
+			if powerRatio <= weakMax then
+				powerBandKey = "WEAK"
+			elseif powerRatio <= similarMax then
+				powerBandKey = "SIMILAR"
+			elseif powerRatio <= advantageMax then
+				powerBandKey = "ADVANTAGE"
+			else
+				powerBandKey = "DANGEROUS"
+			end
+		end
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_EXACT_MIN") then
+			intelTier = "EXACT_POWER_EQUIPMENT"
+			exactPowerVisible = true
+		end
+		return { intelTier = intelTier, senseDifference = senseDifference, powerRatio = powerRatio,
+			otherPower = otherPower, powerBandKey = powerBandKey, bandLabelStyle = bandLabelStyle,
+			exactPowerVisible = exactPowerVisible }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table EstimateLegalWin(table run, table party, table other)
 		-- Conservative legal win estimate. UNKNOWN forbids hunt and avoid-override.
 		if party == nil or other == nil then
@@ -95,7 +155,9 @@ script RivalEncounterPolicyLogic extends Logic
 		local meeting = self:IsMeetingParty(party, other)
 		local intel = nil
 		if meeting == true then
-			intel = _ManualExplorationEncounterDomainLogic:BuildSquadEncounterIntel(party, other)
+			-- Step 17 (R-1, mutual 4/9): the visibility rule is this class's own now. It used to
+			-- reach into the encounter domain's display builder and read only the structural half.
+			intel = self:ResolveSquadIntelVisibility(party, other)
 		end
 		local otherPower = 0
 		local visibility = "UNKNOWN"
@@ -291,7 +353,8 @@ script RivalEncounterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildCooperationResponseContext(table run, table proposer, table responder, string playerDirective)
+	method table BuildCooperationResponseContext(table run, table proposer, table responder, string playerDirective,
+		table responderSituation)
 		-- Computes responder policy for manual and auto encounter flows without reversing dependency direction.
 		if run == nil or proposer == nil or responder == nil then
 			return nil
@@ -299,7 +362,8 @@ script RivalEncounterPolicyLogic extends Logic
 		local fallback = _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective()
 		local responderDirective = self:ResolveActingDirective(run, responder,
 			playerDirective or fallback)
-		local detail = self:ChooseEncounterActionDetail(run, responder, proposer, responderDirective)
+		local detail = self:ChooseEncounterActionDetail(run, responder, proposer, responderDirective,
+			responderSituation)
 		return { responderDirective = responderDirective,
 			scores = detail ~= nil and detail.scores or { ATTACK = 0, COOPERATE = 0, RETREAT = 0 } }
 	end
@@ -325,14 +389,14 @@ script RivalEncounterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ChooseEncounterActionDetail(table run, table party, table other, string directive)
+	method table ChooseEncounterActionDetail(table run, table party, table other, string directive, table situation)
 		-- Scores all feasible encounter actions and resolves the configured deterministic tie window.
-		local scores = self:SupportScoreEncounterActions(run, party, other, directive)
+		local scores = self:SupportScoreEncounterActions(run, party, other, directive, situation)
 		return self:SupportSelectEncounterActionFromScores(run, party, other, scores)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportScoreEncounterActions(table run, table party, table other, string directive)
+	method table SupportScoreEncounterActions(table run, table party, table other, string directive, table situation)
 		-- Scores encounter actions from the acting party's main directive only; hunt/avoid never apply on contact.
 		local scores = self:GetEncounterDirectiveScores(directive)
 		local ownPower = math.max(1, _ExplorationRunQueryLogic:PartyPower(party))
@@ -359,14 +423,15 @@ script RivalEncounterPolicyLogic extends Logic
 			self:AddScores(scores,
 				_AutoExplorationPolicyCatalogLogic:GetEncounterContextAdjustment("UNILATERAL_DETECTION"))
 		end
-		local boss = _AutoExplorationPathfindingLogic:GetBossProximity(run, party)
-		if boss.veryClose then
+		local facts = situation or { bossVeryClose = false, nodeEvaluationKind = "UNKNOWN",
+			nodeEvaluationStage = 0, retreatNeighborAvailable = false }
+		if facts.bossVeryClose == true then
 			self:AddScores(scores,
 				_AutoExplorationPolicyCatalogLogic:GetEncounterContextAdjustment("BOSS_VERY_CLOSE"))
 		end
-		local evaluation = _AutoExplorationDecisionLogic:GetNodeEvaluationKind(run, party, party.nodeId)
 		local treasureDirective = _AutoExplorationPolicyCatalogLogic:GetDirectiveForProfile("EVENT_VALUE")
-		if directive == treasureDirective and evaluation.kind == "FARMING" and evaluation.stage <= 0 then
+		if directive == treasureDirective and facts.nodeEvaluationKind == "FARMING"
+			and (facts.nodeEvaluationStage or 0) <= 0 then
 			self:AddScores(scores,
 				_AutoExplorationPolicyCatalogLogic:GetEncounterContextAdjustment("TREASURE_FARMING_STAGE0"))
 		end
@@ -376,14 +441,15 @@ script RivalEncounterPolicyLogic extends Logic
 		local personality = _PersonalityPolicyLogic:GetDungeonPartyModifiers(party.snapshots or {})
 		scores.ATTACK += personality.attackScoreFlat or 0
 		scores.RETREAT += personality.retreatScoreFlat or 0
-		return { scores = scores, powerRatio = powerRatio, boss = boss, unilateralDetection = unilateralDetection }
+		return { scores = scores, powerRatio = powerRatio, situation = facts,
+			unilateralDetection = unilateralDetection }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportSelectEncounterActionFromScores(table run, table party, table other, table scoreContext)
 		local scores = scoreContext.scores
-		local retreatAvailable = party.lastNodeId ~= nil and party.lastNodeId ~= ""
-			and #_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId) > 0
+		local retreatAvailable = scoreContext.situation ~= nil
+			and scoreContext.situation.retreatNeighborAvailable == true
 		local eligible = {}
 		local encounterActions = _AutoExplorationPolicyCatalogLogic:GetEncounterActions()
 		for _, action in ipairs(encounterActions) do
@@ -425,14 +491,15 @@ script RivalEncounterPolicyLogic extends Logic
 		end
 		return { action = selected, scores = scores, eligibleActions = eligible, weights = weights,
 			roll = roll, totalWeight = totalWeight, powerRatio = scoreContext.powerRatio,
-			bossVeryClose = scoreContext.boss.veryClose, unilateralDetection = scoreContext.unilateralDetection,
+			bossVeryClose = scoreContext.situation ~= nil and scoreContext.situation.bossVeryClose == true,
+			unilateralDetection = scoreContext.unilateralDetection,
 			reason = #near > 1 and "DETERMINISTIC_5_POINT_TIE" or "HIGHEST_SCORE" }
 	end
 
 	@ExecSpace("ServerOnly")
-	method string ChooseEncounterAction(table run, table party, table other, string directive)
+	method string ChooseEncounterAction(table run, table party, table other, string directive, table situation)
 		-- Preserves the string-returning API while using the full three-action score table.
-		return self:ChooseEncounterActionDetail(run, party, other, directive).action
+		return self:ChooseEncounterActionDetail(run, party, other, directive, situation).action
 	end
 
 end

@@ -148,7 +148,7 @@ if (!dialogUi.includes("PendingRequestId") || !dialogUi.includes("payload.reques
   || !dialogUi.includes("StartTypewriter") || !dialogUi.includes("RequestCancelDialog") || !dialogUi.includes("ResolveLocalized")
   || !dialogUi.includes("AvatarPortrait") || !dialogUi.includes("DefaultPortraitRuid")) failures.push("DIALOG_CLIENT_CORRELATION_MISSING");
 
-const overlayOwner = read("RootDesk/MyDesk/Shared/UIShell/UIScreenOverlayOwnerLogic.mlua");
+const overlayOwner = read("RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenOverlayOwnerLogic.mlua");
 if (!overlayOwner.includes("method void Open") || !overlayOwner.includes("method void Restore")
   || !overlayOwner.includes("AbandonIfInterrupted")) failures.push("OVERLAY_OWNER_RESTORE_MISSING");
 const mailboxUi = read("RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua");
@@ -181,8 +181,8 @@ if (!operatorConsole.includes("CandidateDebounceRemaining") || !operatorConsole.
 const liveOps = read("RootDesk/MyDesk/LiveOps/Application/LiveOpsEventLogic.mlua");
 if (!liveOps.includes("NextBoundaryAtUtcMs") || !liveOps.includes("CatalogRevision")) failures.push("LIVEOPS_BOUNDARY_SCHEDULER_MISSING");
 
-const coordinator = read("RootDesk/MyDesk/Shared/UIShell/UIScreenCoordinatorLogic.mlua");
-const priority2Routes = read("RootDesk/MyDesk/Shared/UIShell/Priority2UIScreenRouteLogic.mlua");
+const coordinator = read("RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenCoordinatorLogic.mlua");
+const priority2Routes = read("RootDesk/MyDesk/Shared/UIShell/Screen/Priority2UIScreenRouteLogic.mlua");
 for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OPERATIONS_ADMIN", "OPEN_OPERATOR_COMMAND"]) {
   if (!priority2Routes.includes(`handlers.${action}`)) failures.push(`NAVIGATION_ROUTE_MISSING:${action}`);
 }

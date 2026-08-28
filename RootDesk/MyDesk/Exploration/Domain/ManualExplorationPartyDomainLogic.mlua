@@ -116,13 +116,15 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local tracePersonalityRollTurnWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_PERSONALITY_ROLL_TURN_WEIGHT")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local traceIntelUpgradeSteps = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_INTEL_UPGRADE_STEPS")
+		-- Step 19 (A-11): the personality modifier depends on the mover's snapshots, not on the
+		-- trace being examined, so it is one read per relocation instead of one per trace.
+		local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
+			moverParty.snapshots or {}).traceCheckBonusBp or 0
 
 		for _, trace in ipairs(traces) do
 			if trace.partyId ~= moverParty.partyId and (trace.expiresTurn or 0) > (run.turn or 0) then
 				local tier = _DungeonExplorationRulesLogic:GetTraceIntelTierForParty(moverParty.snapshots or {},
 					_ExplorationRunQueryLogic:GetBestSense(moverParty), trace.hiderSense or 0)
-				local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
-					moverParty.snapshots or {}).traceCheckBonusBp or 0
 				local roll = _DungeonExplorationRulesLogic:HashDeterministic((run.seed or 0) + (run.turn or 0)
 					* tracePersonalityRollTurnWeight,
 					"CAUTIOUS_TRACE:" .. tostring(moverParty.partyId) .. ":" .. tostring(trace.partyId))
@@ -418,6 +420,40 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyForcedRoutExit(table runIn, table partyIn, string reason, integer retainedRewardBp,
+			string injuryCause)
+		-- Step 17 (R-1, mutual 3/9): the single involuntary "leave the dungeon now" transition.
+		--
+		-- Forced rout is the fifth exit reason alongside the four voluntary ones, and every exit
+		-- forfeits the boss contribution share because the reward rule is exit-based: only an
+		-- expedition that leaves AFTER the boss dies keeps what it earned. Three call sites used to
+		-- inline the identical forfeit -> state -> retainedRewardBp sequence (supply exhaustion,
+		-- dungeon closure, combat defeat limit), which is why the shared defeat service had to know
+		-- the boss aggregate at all and closed the Defeat <-> Boss cycle.
+		--
+		-- Party lifecycle is this class's aggregate, so the exit belongs here. The boss ledger stays
+		-- behind its own owner's single enforcement point; this method only calls it.
+		-- `run.stopReason` is deliberately NOT set here: whether one party's rout ends the whole
+		-- expedition differs per caller (player-only, championship shared round), so that decision
+		-- stays with the caller.
+		local run = runIn
+		local party = partyIn
+		if run == nil or party == nil then
+			return { ok = false, code = "ARGUMENT_MISSING", forfeited = false }
+		end
+		local forfeit = _ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, reason)
+		if forfeit ~= nil and forfeit.ok == false then
+			return { ok = false, code = forfeit.code or "BOSS_CONTRIBUTION_FORFEIT_FAILED", forfeited = false }
+		end
+		party.state = "FORCED_ROUTED"
+		party.retainedRewardBp = retainedRewardBp
+		if injuryCause ~= nil and injuryCause ~= "" then
+			party.injuryCause = injuryCause
+		end
+		return { ok = true, code = "OK", forfeited = forfeit ~= nil and forfeit.forfeited == true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ApplyExhaustionIfNeeded(table runIn, table partyIn)
 		local run = runIn
 		local party = partyIn
@@ -431,10 +467,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		if party.exhaustionCount >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_FORCE_ROUT_THRESHOLD") then
 			-- Supply exhaustion is an involuntary exit, and the rule is exit-based, not intent-based.
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "SUPPLY_EXHAUSTION")
-			party.state = "FORCED_ROUTED"
-			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_RETAINED_REWARD_BP")
-			party.injuryCause = "SUPPLY_EXHAUSTION"
+			self:ApplyForcedRoutExit(run, party, "SUPPLY_EXHAUSTION",
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_RETAINED_REWARD_BP"),
+				"SUPPLY_EXHAUSTION")
 			-- Only the player party's exhaustion ends the expedition. NPC force-rout is party-local.
 			if party.partyId == run.playerPartyId
 				and _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run) ~= true then

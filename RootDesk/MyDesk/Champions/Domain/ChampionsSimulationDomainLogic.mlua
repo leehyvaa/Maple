@@ -5,10 +5,6 @@ script ChampionsSimulationDomainLogic extends Logic
 
 	property any SimulationScoreCacheOrder = nil
 
-	property any ChampionshipReplayCache = nil
-
-	property any ChampionshipReplayCacheOrder = nil
-
 	@ExecSpace("ServerOnly")
 	method table SquadSlotForTeam(integer teamSlot)
 		return _ChampionsLeaguePolicyLogic:GetSquadSlot(teamSlot)
@@ -180,43 +176,10 @@ script ChampionsSimulationDomainLogic extends Logic
 		end
 	end
 
-	@ExecSpace("ServerOnly")
-	method void PutChampionshipReplay(string cacheKey, table replay)
-		-- Keeps the shared dungeon archive off the 32KB season payload.
-		if cacheKey == nil or cacheKey == "" or replay == nil then
-			return
-		end
-		self.ChampionshipReplayCache = self.ChampionshipReplayCache or {}
-		self.ChampionshipReplayCacheOrder = self.ChampionshipReplayCacheOrder or {}
-		if self.ChampionshipReplayCache[cacheKey] == nil then
-			table.insert(self.ChampionshipReplayCacheOrder, cacheKey)
-		end
-		self.ChampionshipReplayCache[cacheKey] = _AsyncSnapshotLogic:CopyValue(replay)
-		local simulationCacheMax = _ChampionsLeaguePolicyLogic:GetRuleInteger("SIMULATION_CACHE_MAX")
-		while #self.ChampionshipReplayCacheOrder > simulationCacheMax do
-			local expiredKey = table.remove(self.ChampionshipReplayCacheOrder, 1)
-			self.ChampionshipReplayCache[expiredKey] = nil
-		end
-		log("DE-CHAMPIONS REPLAY_CACHE_PUT key=" .. cacheKey)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetChampionshipReplay(string cacheKey)
-		-- Returns a detached copy so per-owner stamps cannot mutate the shared archive.
-		self.ChampionshipReplayCache = self.ChampionshipReplayCache or {}
-		local cached = self.ChampionshipReplayCache[cacheKey or ""]
-		if cached == nil then
-			local loaded = _SharedEndgameStorageLogic:LoadChampionshipReplay(cacheKey or "")
-			if loaded == nil or loaded.ok ~= true or loaded.replay == nil then
-				return nil
-			end
-			self:PutChampionshipReplay(cacheKey, loaded.replay)
-			log("DE-CHAMPIONS REPLAY_CACHE_LOAD_DURABLE key=" .. tostring(cacheKey)
-				.. " durable=" .. tostring(loaded.durable == true))
-			return _AsyncSnapshotLogic:CopyValue(loaded.replay)
-		end
-		return _AsyncSnapshotLogic:CopyValue(cached)
-	end
+	-- Step 16: the championship replay cache and its durable read-through moved to
+	-- ChampionsReplayArchiveStorageLogic. A replay warehouse with an eviction bound was never
+	-- simulation judgement, and holding it here was what forced this DOMAIN class to reach into
+	-- STORAGE (LAYER_DIRECTION / ROLE_DEPENDENCY). This class now only simulates.
 
 	@ExecSpace("ServerOnly")
 	method table ScoreChampionsDungeonResult(table simulation, table squad, table conditions)
@@ -351,13 +314,16 @@ script ChampionsSimulationDomainLogic extends Logic
 		end
 		replay.playerPartyId = partyId
 		local playerSlots = 0
+		-- Step 19 (A-11): two fixed labels, read once instead of once per party slot.
+		local mySquadLabel = _SystemTextCatalogLogic:Get("dungeon.my_squad")
+		local rivalSquadLabel = _SystemTextCatalogLogic:Get("dungeon.rival_squad")
 		for id, party in pairs(replay.parties or {}) do
 			if id ~= "schemaVersion" and type(party) == "table" then
 				if id == partyId then
-					party.displayName = _SystemTextCatalogLogic:Get("dungeon.my_squad")
+					party.displayName = mySquadLabel
 					party.sourceKind = "PLAYER"
 				else
-					party.displayName = _SystemTextCatalogLogic:Get("dungeon.rival_squad")
+					party.displayName = rivalSquadLabel
 					if party.sourceKind == "PLAYER" then
 						party.sourceKind = "USER_SNAPSHOT"
 					end
@@ -367,7 +333,7 @@ script ChampionsSimulationDomainLogic extends Logic
 				end
 			end
 		end
-		log("DE-CHAMPIONS REPLAY_STAMP party=" .. tostring(partyId) .. " playerSlots=" .. tostring(playerSlots))
+		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS REPLAY_STAMP party=" .. tostring(partyId) .. " playerSlots=" .. tostring(playerSlots)) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -517,17 +483,17 @@ script ChampionsSimulationDomainLogic extends Logic
 			overlaySummary.bossSessionStatus = "IDLE"
 		end
 		simulation.summary = overlaySummary
-		log("DE-CHAMPIONS SCORE_TRACE party=" .. tostring(partyId)
+		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS SCORE_TRACE party=" .. tostring(partyId)
 			.. " combat=" .. tostring(partyStats.combatCount)
 			.. " events=" .. tostring(partyStats.eventCount)
-			.. " encounters=" .. tostring(partyStats.rivalEncounterCount))
+			.. " encounters=" .. tostring(partyStats.rivalEncounterCount)) end
 		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
 		local bossWin = partyHidden == true or overlaySummary.bossSessionStatus == "VICTORY"
-		log("DE-CHAMPIONS SCORE_BOSS party=" .. tostring(partyId)
+		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS SCORE_BOSS party=" .. tostring(partyId)
 			.. " hidden=" .. tostring(partyHidden == true)
 			.. " session=" .. tostring(overlaySummary.bossSessionStatus)
 			.. " eligible=" .. tostring(party ~= nil and party.bossRewardEligible == true)
-			.. " bossWin=" .. tostring(bossWin == true))
+			.. " bossWin=" .. tostring(bossWin == true)) end
 		local heavyInjuredIds = self:CollectHeavyInjuredIds(squad, simulation, partyId)
 		run.playerPartyId = previousPartyId
 		simulation.report = previousReport
@@ -563,13 +529,13 @@ script ChampionsSimulationDomainLogic extends Logic
 		local seed = _ChampionsLeaguePolicyLogic:StableHash(seedText)
 		local context = self:BuildChampionsDungeonContext(seed, league, conditions)
 		if not context.ok then
-			log("DE-CHAMPIONS ROUND_SIM_FAILED shared=true code=" .. tostring(context.code))
+			if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM_FAILED shared=true code=" .. tostring(context.code)) end
 			return { ok = false, code = context.code or "CHAMPIONS_DUNGEON_INVALID" }
 		end
 		local anchor = prepared[1]
 		local rivals = self:BuildChampionsRivalRoster(prepared, anchor.teamId)
 		if not rivals.ok then
-			log("DE-CHAMPIONS ROUND_SIM_FAILED shared=true code=" .. tostring(rivals.code))
+			if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM_FAILED shared=true code=" .. tostring(rivals.code)) end
 			return { ok = false, code = rivals.code or "CHAMPIONS_RIVAL_ROSTER_INVALID" }
 		end
 		rivals.roster.playerHuntToken = anchor.huntToken or ""
@@ -587,13 +553,13 @@ script ChampionsSimulationDomainLogic extends Logic
 		local simStartedAt = _UtilLogic.ElapsedSeconds
 		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, anchor.combatants or {},
 			directive, rivals.roster, context.dungeonId, context.frozenInput)
-		log("DE-CHAMPIONS ROUND_SIM_TIMING elapsed=" .. tostring(_UtilLogic.ElapsedSeconds - simStartedAt)
+		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM_TIMING elapsed=" .. tostring(_UtilLogic.ElapsedSeconds - simStartedAt)
 			.. " ok=" .. tostring(simulation ~= nil and simulation.ok == true)
 			.. " parties=" .. tostring(#squads)
-			.. " code=" .. tostring(simulation ~= nil and (simulation.code or "OK") or "SIMULATION_FAILED"))
+			.. " code=" .. tostring(simulation ~= nil and (simulation.code or "OK") or "SIMULATION_FAILED")) end
 		if simulation == nil or simulation.ok ~= true or simulation.run == nil then
-			log("DE-CHAMPIONS ROUND_SIM shared=true ok=false code="
-				.. tostring(simulation ~= nil and simulation.code or "SIMULATION_FAILED"))
+			if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM shared=true ok=false code="
+				.. tostring(simulation ~= nil and simulation.code or "SIMULATION_FAILED")) end
 			return { ok = false, code = simulation ~= nil and (simulation.code or "SIMULATION_FAILED") or "SIMULATION_FAILED" }
 		end
 		local dungeon = _DungeonCatalogLogic:GetDungeon(context.dungeonId)
@@ -621,9 +587,9 @@ script ChampionsSimulationDomainLogic extends Logic
 						combatants = squad.combatants or {} } }
 			end
 		end
-		log("DE-CHAMPIONS ROUND_SIM shared=true parties=" .. tostring(#squads)
+		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM shared=true parties=" .. tostring(#squads)
 			.. " dungeon=" .. tostring(context.dungeonId)
-			.. " replayOwners=" .. tostring(self:CountSharedReplayOwners(jobs)))
+			.. " replayOwners=" .. tostring(self:CountSharedReplayOwners(jobs))) end
 		return { ok = true, code = "OK", results = results, jobs = jobs, replay = sharedReplay,
 			dungeonId = context.dungeonId, dungeonName = dungeonName }
 	end
@@ -651,13 +617,13 @@ script ChampionsSimulationDomainLogic extends Logic
 		local seed = _ChampionsLeaguePolicyLogic:StableHash(seedText)
 		local context = self:BuildChampionsDungeonContext(seed, league, conditions)
 		if not context.ok then
-			log("DE-CHAMPIONS ROUND_SIM_FAILED team=" .. tostring(squad.teamId) .. " code=" .. tostring(context.code))
+			if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM_FAILED team=" .. tostring(squad.teamId) .. " code=" .. tostring(context.code)) end
 			return { ok = false, code = context.code or "CHAMPIONS_DUNGEON_INVALID",
 				score = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN"), bossWin = false, heavyInjuredIds = {} }
 		end
 		local rivals = self:BuildChampionsRivalRoster(entrants, squad.teamId)
 		if not rivals.ok then
-			log("DE-CHAMPIONS ROUND_SIM_FAILED team=" .. tostring(squad.teamId) .. " code=" .. tostring(rivals.code))
+			if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM_FAILED team=" .. tostring(squad.teamId) .. " code=" .. tostring(rivals.code)) end
 			return { ok = false, code = rivals.code or "CHAMPIONS_RIVAL_ROSTER_INVALID",
 				score = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN"), bossWin = false, heavyInjuredIds = {} }
 		end
@@ -684,9 +650,9 @@ script ChampionsSimulationDomainLogic extends Logic
 				result = { status = "COMPLETE", replay = rawReplay },
 				replay = rawReplay }
 		end
-		log("DE-CHAMPIONS ROUND_SIM team=" .. tostring(squad.teamId) .. " dungeon=" .. tostring(context.dungeonId)
+		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_SIM team=" .. tostring(squad.teamId) .. " dungeon=" .. tostring(context.dungeonId)
 			.. " directive=" .. tostring(directive) .. " score=" .. tostring(scored.score)
-			.. " bossWin=" .. tostring(bossWin) .. " replay=" .. tostring(job ~= nil))
+			.. " bossWin=" .. tostring(bossWin) .. " replay=" .. tostring(job ~= nil)) end
 		return { ok = simulation ~= nil and simulation.ok == true, code = simulation ~= nil and (simulation.code or "OK") or "SIMULATION_FAILED",
 			score = scored.score, bossWin = bossWin == true,
 			heavyInjuredIds = self:CollectHeavyInjuredIds(squad, simulation,
@@ -714,7 +680,7 @@ script ChampionsSimulationDomainLogic extends Logic
 				mutationId = conditions.mutationId, terrainId = conditions.terrainId, simulationCode = context.code,
 				paidPower = 0, allianceBuff = 0, cacheHit = false }
 			self:PutChampionsSimulationCache(cacheKey, failed)
-			log("DE-CHAMPIONS SIM_FAILED stage=" .. stageId .. " team=" .. squad.teamId .. " code=" .. tostring(context.code))
+			if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS SIM_FAILED stage=" .. stageId .. " team=" .. squad.teamId .. " code=" .. tostring(context.code)) end
 			return failed
 		end
 		local rivals = self:BuildChampionsRivalRoster(entrants, squad.teamId)
@@ -744,10 +710,10 @@ script ChampionsSimulationDomainLogic extends Logic
 			signature = simulation ~= nil and (simulation.signature or "") or "",
 			paidPower = 0, allianceBuff = 0, cacheHit = false }
 		self:PutChampionsSimulationCache(cacheKey, result)
-		log("DE-CHAMPIONS REAL_SIM stage=" .. stageId .. " team=" .. squad.teamId
+		if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS REAL_SIM stage=" .. stageId .. " team=" .. squad.teamId
 			.. " dungeon=" .. context.dungeonId .. " score=" .. tostring(result.score)
 			.. " outcome=" .. tostring(result.outcomeCode) .. " rivals="
-			.. tostring(_ChampionsLeaguePolicyLogic:GetRuleInteger("RIVAL_COUNT")) .. " cache=MISS")
+			.. tostring(_ChampionsLeaguePolicyLogic:GetRuleInteger("RIVAL_COUNT")) .. " cache=MISS") end
 		return result
 	end
 

@@ -12,35 +12,11 @@ script AutoExplorationRouteTableSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReadRouteMetricsFromTable(table routes, string startId, string targetId)
-		-- Same numbers as ReadRouteFromTable without reconstructing the node list. Candidate scoring,
-		-- competition, and arrival-lead only need cost/eta/next.
-		if startId == targetId then
-			return { ok = true, nextNodeId = startId, cost = 0, cost10 = 0, etaTicks = 0,
-				supplyCost = 0, edgeCount = 0, route = {} }
-		end
-		if routes.distance[targetId] == nil then
-			local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
-			return { ok = false, nextNodeId = "", cost = pathInfinity,
-				cost10 = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_10_INFINITY"),
-				etaTicks = pathInfinity, supplyCost = pathInfinity,
-				edgeCount = pathInfinity, route = {} }
-		end
-		local rounding10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_ROUNDING_10")
-		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
-		return { ok = true, nextNodeId = routes.first[targetId],
-			cost = math.floor((routes.distance[targetId] + rounding10) / routeScale10),
-			cost10 = routes.distance[targetId], etaTicks = routes.eta[targetId] or 0,
-			supplyCost = routes.supply[targetId] or 0,
-			edgeCount = routes.edges[targetId] or 0, route = {} }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table ReadRouteFromTable(table routes, string startId, string targetId, integer nodeCount)
 		-- Reads one target out of a shared expansion. This repeats the arithmetic DijkstraWeightedForParty
 		-- runs after its own search, so results are identical rather than merely close: verified over
 		-- 4 parties x 38 targets with zero distance/first/eta/route/supply/edge differences.
-		local metrics = self:ReadRouteMetricsFromTable(routes, startId, targetId)
+		local metrics = _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(routes, startId, targetId)
 		if metrics.ok ~= true or startId == targetId then
 			if startId == targetId then
 				metrics.route = { startId }
@@ -91,7 +67,7 @@ script AutoExplorationRouteTableSupportLogic extends Logic
 			_AutoExplorationPathfindingLogic:AddSearchCount(run, "perCandidateFullSearch", 1)
 			return _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, other, knownNodeId, nodeId)
 		end
-		return self:ReadRouteMetricsFromTable(routes, knownNodeId, nodeId)
+		return _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(routes, knownNodeId, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")

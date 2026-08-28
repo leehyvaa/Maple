@@ -3,9 +3,10 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Color ResolveColor(string styleId)
-		-- Updates client presentation state for resolve color.
+		-- Resolves one authored palette row; a missing row is a data defect, not a white default.
 		local style = _ExpeditionPresentationRuleCatalogLogic:GetColor(styleId)
 		if style == nil then
+			log_error("DE-DUNGEON PRESENTATION_STYLE_COLOR_MISSING styleId=" .. tostring(styleId))
 			return Color.white
 		end
 		return Color(style.r, style.g, style.b, style.a)

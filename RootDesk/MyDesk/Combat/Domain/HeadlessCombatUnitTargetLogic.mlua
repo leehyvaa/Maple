@@ -200,6 +200,17 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		-- A party-only encounter (fixture smoke rows, escort setups) carries no monsters table,
 		-- so read it through an explicit empty default instead of indexing nil.
 		local monsterSpecs = encounter.monsters or {}
+		-- Step 19 (A-11): thirteen literal-keyed catalog rules, constant for the whole append. They were
+		-- read per monster (MONSTER_DEFAULT_RANGE_MILLI twice per monster) - the densest in-loop catalog
+		-- block in the project. Values are unchanged, so the determinism fingerprints stay byte-identical.
+		-- Paired per line to keep this method inside METHOD_LINE_BUDGET, which a one-per-line hoist crossed.
+		local monsterSpawnSpacing, monsterCenterX = _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING"), _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
+		local bodyWidthMilli, bodyHeightMilli = _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"), _CombatSpatialCatalogLogic:GetInteger("BODY_HEIGHT_MILLI")
+		local hitIFrameTicks, knockbackMilli = _CombatSpatialCatalogLogic:GetInteger("HIT_IFRAME_TICKS"), _CombatSpatialCatalogLogic:GetInteger("KNOCKBACK_MILLI")
+		local stableIndexOffset, defaultDefense = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STABLE_INDEX_OFFSET"), _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE")
+		local defaultResist, defaultCriticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"), _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP")
+		local defaultSpeed, defaultRangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"), _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI")
+		local defaultAttackIntervalMs = _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")
 		for index, spec in ipairs(monsterSpecs) do
 			local maxHp = spec.maxHp
 			local positionMilli = spec.positionMilli
@@ -210,9 +221,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			end
 			if positionMilli == nil then
 				local count = #monsterSpecs
-				local centeredOffset = math.floor((2 * index - count - 1)
-					* _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING") / 2)
-				positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X") + centeredOffset
+				local centeredOffset = math.floor((2 * index - count - 1) * monsterSpawnSpacing / 2)
+				positionMilli = monsterCenterX + centeredOffset
 			end
 			local monsterSkills = spec.skills or { spec.skill }
 			local monsterSkillSources = {}
@@ -224,15 +234,15 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				id = spec.id,
 					monsterId = spec.monsterId or spec.id,
 					team = "MONSTER",
-					stableIndex = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STABLE_INDEX_OFFSET") + index,
+					stableIndex = stableIndexOffset + index,
 				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
-				defense = spec.defense or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
-					resist = spec.resist or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
+				defense = spec.defense or defaultDefense,
+					resist = spec.resist or defaultResist,
 					dodgeBp = spec.dodgeBp or 0,
 				physicalReductionBp = spec.physicalReductionBp or 0, magicReductionBp = spec.magicReductionBp or 0,
 				elementResistBp = spec.elementResistBp or {},
 				criticalBp = spec.criticalBp or 0,
-					criticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP"),
+					criticalDamageBp = defaultCriticalDamageBp,
 					statusReductionBp = spec.statusReductionBp or 0,
 				vulnerableBp = basisPoints, element = spec.element or "",
 				attackElement = spec.attackElement or "",
@@ -241,24 +251,23 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				positionMilli = positionMilli,
 				encounterKind = encounterKind,
 				dungeonTheme = encounter.themeId or "",
-				speedPerTick = spec.speedPerTick or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
-					rangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
-					preferredRangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
+				speedPerTick = spec.speedPerTick or defaultSpeed,
+					rangeMilli = spec.rangeMilli or defaultRangeMilli,
+					preferredRangeMilli = spec.rangeMilli or defaultRangeMilli,
 				state = "IDLE", stateUntil = 0, nextActionTick = 1,
 				nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
 				lastChaseCueTargetId = "", lastChaseCueTick = -1000000,
 				alive = true, threat = 0,
-				bodyWidthMilli = spec.bodyWidthMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"),
-				bodyHeightMilli = spec.bodyHeightMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_HEIGHT_MILLI"),
+				bodyWidthMilli = spec.bodyWidthMilli or bodyWidthMilli,
+				bodyHeightMilli = spec.bodyHeightMilli or bodyHeightMilli,
 				detectionRangeMilli = spec.detectionRangeMilli or 0,
-				hitIFrameTicks = spec.hitIFrameTicks or _CombatSpatialCatalogLogic:GetInteger("HIT_IFRAME_TICKS"),
-				knockbackMilli = spec.knockbackMilli or _CombatSpatialCatalogLogic:GetInteger("KNOCKBACK_MILLI"),
+				hitIFrameTicks = spec.hitIFrameTicks or hitIFrameTicks,
+				knockbackMilli = spec.knockbackMilli or knockbackMilli,
 				lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "",
 				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, protectionDone = 0,
 				statuses = {}, shieldStacks = {},
 				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
-				attackIntervalMs = spec.attackIntervalMs
-					or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
+				attackIntervalMs = spec.attackIntervalMs or defaultAttackIntervalMs,
 				basicSkill = monsterBasicSkill, boss = spec.boss == true,
 				appearanceCode = spec.appearanceCode, appearance = spec.appearance
 			})

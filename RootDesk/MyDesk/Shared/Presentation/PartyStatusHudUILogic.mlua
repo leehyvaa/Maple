@@ -37,7 +37,33 @@ script PartyStatusHudUILogic extends Logic
 			self.RivalPartyRoot.Enable = false
 		end
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		self:BindPresentationSink()
 		log("DE-ARCH PARTY_STATUS_HUD_UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindPresentationSink()
+		-- A-4 bundle A: presenters publish into PartyStatusHudSinkLogic instead of calling this
+		-- screen, so the PRESENTATION -> UI edge is gone. Closures are registered rather than `self`
+		-- so no class token travels back to the port (that would recreate the edge and add a
+		-- selfInjection param). Bound once per world session and deliberately never released -
+		-- section 6.3 forbids unbinding OnBeginPlay registrations on session reset.
+		_PartyStatusHudSinkLogic:RegisterHandlers({
+			presentManual = function(party) self:PresentManual(party) end,
+			presentRivalReplaySpawn = function(memberIndex, appearance, currentHp, maxHp)
+				self:PresentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
+			end,
+			applyReplayHpCue = function(unitId, currentHp, maxHp, presentationKind)
+				self:ApplyReplayHpCue(unitId, currentHp, maxHp, presentationKind)
+			end,
+			applyReplayStatusCue = function(unitId, statusId, action, presentationKind)
+				self:ApplyReplayStatusCue(unitId, statusId, action, presentationKind)
+			end,
+			enterManualReplay = function(contextHint, presentationKind)
+				self:EnterManualReplay(contextHint, presentationKind)
+			end,
+			clearCombatStatuses = function(reason) self:ClearCombatStatuses(reason) end
+		})
 	end
 
 	@ExecSpace("ClientOnly")

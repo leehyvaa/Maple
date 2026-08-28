@@ -6,6 +6,7 @@ const {runPhase0Audit}=require("./lib/audit_phase0.cjs");
 const {runMasterDataAudit}=require("./lib/audit_master_data.cjs");
 const {runPollingAudit}=require("./lib/audit_polling.cjs");
 const {loadLocaleCatalog,readExpectedCoreVersion}=require("./lib/locale_catalog.cjs");
+const {runLogTierAudit}=require("./lib/audit_log_tier.cjs");
 const {evaluateLocaleRoutes}=require("./lib/locale_partition_contract.cjs");
 const root=process.cwd();
 const expectedCoreVersion=readExpectedCoreVersion(root);
@@ -205,6 +206,7 @@ const supportLogicText=(()=>{
   const f=bridgeLogicFiles.find(file=>path.basename(file)==="GameRequestBridgeSupportLogic.mlua");
   return f?fs.readFileSync(f,"utf8"):"";
 })();
+const directAuthRpcs=[];
 const authorizingDispatchHelpers=[...supportLogicText.matchAll(/method void (Dispatch[A-Za-z0-9_]+)\(/g)]
   .filter(([,name])=>{
     const start=supportLogicText.indexOf(`method void ${name}(`);
@@ -250,6 +252,38 @@ for(const file of bridgeLogicFiles){
     if(!hasDirectAuthorization&&!hasDispatchAuthorization&&!hasDelegatedAuthorization){
       failures.push(`RPC_AUTH:${path.basename(file)}:${name}`);
     }
+    // Step 20 (A-7). Session 3 kept a handful of RPCs on inline Authorize* because their envelopes are
+    // real branches, not boilerplate, and the plan accepted that judgement (2.5). But the reason lived
+    // only in comments while the gate accepted BOTH shapes, so a new RPC could copy the inline form for
+    // no reason at all and still pass. The exception is now a registered contract.
+    if(hasDirectAuthorization&&!hasDispatchAuthorization){
+      directAuthRpcs.push(`${path.basename(file)}:${name}`);
+    }
+  }
+}
+{
+  const allowlistPath=path.join(root,"tools","msw","rpc_direct_auth_allowlist.csv");
+  if(!fs.existsSync(allowlistPath))failures.push("RPC_DIRECT_AUTH_ALLOWLIST_MISSING");
+  else{
+    const rows=parseCsv(fs.readFileSync(allowlistPath,"utf8"),"rpc_direct_auth_allowlist.csv")
+      .filter(row=>row.some(cell=>cell.trim()!==""));
+    const header=rows[0]||[];
+    const expected=["bridgeFile","rpc","authorization","deviation","reason"];
+    if(JSON.stringify(header)!==JSON.stringify(expected)){
+      failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_SCHEMA:${header.join("|")}`);
+    }
+    const allowed=new Set();
+    for(const row of rows.slice(1)){
+      const key=`${(row[0]||"").trim()}:${(row[1]||"").trim()}`;
+      if(allowed.has(key))failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_DUPLICATE:${key}`);
+      allowed.add(key);
+      // A row without a reason is the same as no row: it re-hides the exception in a file instead of a
+      // comment. Deviation labels stay free-form on purpose, but they must be present.
+      if((row[3]||"").trim()===""||(row[4]||"").trim()==="")failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_REASON_EMPTY:${key}`);
+    }
+    for(const entry of directAuthRpcs)if(!allowed.has(entry))failures.push(`RPC_DIRECT_AUTH_UNREGISTERED:${entry}`);
+    const present=new Set(directAuthRpcs);
+    for(const key of allowed)if(!present.has(key))failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_STALE:${key}`);
   }
 }
 if(!bridgeFile)failures.push("RPC_BRIDGE_MISSING");
@@ -891,6 +925,12 @@ for(const [script,failureCode] of regressionScripts){
   }
 }
 
+// Log tier coverage (plan step 18 / A-10). Reported as warnings, not failures: the first slice
+// guarded calls inside already-guarded files and moved coverage by ~0 (§2.2), so the point of the
+// check is to stop the NEXT unguarded hot-path concatenation from landing invisibly. Promotion to
+// failure waits until the coverage work itself is finished, per the plan.
+const logTier=runLogTierAudit(root);
+
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
   localization:{keys:localeCatalog.entries.length,datasets:localeCatalog.datasets.length,routing:{layout:localeRoutes.layout,assigned:localeRoutes.assigned,plannedTargets:localeRoutes.plannedTargets}},
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length,
@@ -901,7 +941,8 @@ const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBl
   hardcode:{tuningNumberCandidates,tuningCandidateBaseline},
   conventions:{fillerComments:{total:Object.values(fillerCommentCounts).reduce((sum,count)=>sum+count,0),counts:fillerCommentCounts,baselines:fillerCommentBaselines}},
   gateScripts:{wired:regressionScripts.map(([script])=>script),deferred:[...deferredGateScripts.keys()]},
-  warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings],
+  logTier:{metrics:logTier.metrics,warningCount:logTier.warnings.length},
+  warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
   failures};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;

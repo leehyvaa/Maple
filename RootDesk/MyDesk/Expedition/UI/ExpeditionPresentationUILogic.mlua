@@ -229,6 +229,11 @@ script ExpeditionPresentationUILogic extends Logic
 	method void OnBeginPlay()
 		_ExpeditionPresentationUIViewBindingLogic:Bind(self)
 		-- Binds authored UI first, then delegates fourth-slot materialization to presentation support.
+		-- A-4 bundle A: bound before the slot-materialization early returns, so a presenter release
+		-- signal is still delivered on a screen that failed asset validation.
+		_ExpeditionPresentationSinkLogic:RegisterHandlers({
+			releaseCombatPresentation = function(reason) self:ReleaseCombatPresentation(reason) end
+		})
 		_ExpeditionPresentationSupportLogic:RegisterView("default", self)
 		if not _ExpeditionPresentationSupportLogic:SupportEnsureFourthMonsterPresentationSlot("default") then
 			self:SetUiState("ERROR", "MONSTER4_PRESENTATION_SLOT_MISSING")

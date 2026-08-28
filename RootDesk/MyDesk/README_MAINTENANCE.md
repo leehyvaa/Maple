@@ -23,7 +23,12 @@ RootDesk/MyDesk/
     Networking/        GameRequestBridge*
     Persistence/       코덱 UoW DBManager SaveCoordinator DomainRegistry
     Storage/           공유 저장 포트
-    UIShell/           UIScreenCoordinator UIScreenState UIPresentationEventBus
+    UIShell/
+      Screen/          UIScreenCoordinator UIScreenState UIPresentationEventBus 알림·토스트 Priority2 라우팅
+      Widgets/         벤더드 위젯 킷 (프로젝트 도메인 참조 금지 — Asset_Management_Guide.md §7)
+      Bindings/        생성된 뷰 바인딩
+  Settings/            클라이언트 표시·오디오 설정
+  Help/                규칙 도감 화면
   Data/                CSV + .userdataset + .localedataset
   Models/              .model
   Testing/             fixture 러너
@@ -60,7 +65,7 @@ RootDesk/MyDesk/
 | 저장 도메인 매핑 | `Shared/Persistence/PersistenceDomainRegistryLogic.mlua` + `Data/Catalogs/PersistenceDomainData.csv` |
 | 정적 데이터 | `Catalog/MasterDataRepositoryLogic.mlua`, `Data/Catalogs/*.csv` |
 | 에셋 교체 | `Data/Catalogs/PresentationAssetData.csv`, `Presentation/Catalog/PresentationAssetCatalogLogic.mlua` |
-| 화면 전환 | `Shared/UIShell/UIScreenCoordinatorLogic.mlua`, `UIScreenStateLogic.mlua` |
+| 화면 전환 | `Shared/UIShell/Screen/UIScreenCoordinatorLogic.mlua`, `Screen/UIScreenStateLogic.mlua` |
 | 전투 리플레이 View | `UI/ExpeditionPresentationUILogic.mlua` |
 | 리플레이 시간축 | `Replay/CombatReplayDirectorLogic.mlua` |
 | 서버 전투 | `Combat/HeadlessCombatLogic.mlua` |

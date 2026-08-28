@@ -100,7 +100,7 @@ function shell(builder, title) {
   text(b, "ScreenRoot/SafeArea/Window/Detail/TitleText", "", { anchor: "top-center", pos: [0, -92], rect_size: [730, 60], size: 34, bold: true, color: "#55351B" });
   text(b, "ScreenRoot/SafeArea/Window/Detail/BodyText", "", { anchor: "top-center", pos: [0, -185], rect_size: [700, 230], size: 26, color: "#4B3A28", alignment: 0, best_fit: true, min_size: 21 });
   button(b, "ScreenRoot/SafeArea/Window/Detail/RelatedButton", "ui.autobattler.codex.related", { anchor: "bottom-center", pos: [0, 38], rect_size: [300, 88] });
-  b.write(uiPath, { lint: true, strict: true, lint_verbose: true, bind: { mlua: "RootDesk/MyDesk/Shared/UIShell/RuleCodexUILogic.mlua", props: {
+  b.write(uiPath, { lint: true, strict: true, lint_verbose: true, bind: { mlua: "RootDesk/MyDesk/Help/RuleCodexUILogic.mlua", props: {
     ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/SafeArea/Window/CloseButton",
     RelatedButton: "ScreenRoot/SafeArea/Window/Detail/RelatedButton", TopicRecyclerEntity: "ScreenRoot/SafeArea/Window/TopicList",
     TitleText: "ScreenRoot/SafeArea/Window/Detail/TitleText", BodyText: "ScreenRoot/SafeArea/Window/Detail/BodyText",

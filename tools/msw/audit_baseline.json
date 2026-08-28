@@ -7,7 +7,7 @@
     "selfInjectionParamMax": 0,
     "selfInjectionWriteMax": 0,
     "selfInjectionAnyWriteMax": 0,
-    "hotPathCatalogLookupMax": 36,
+    "hotPathCatalogLookupMax": 0,
     "silentValidationBailGapMax": 0,
     "tuningNumberCandidatesExFixture": 143,
     "uiEntityMax": 173,
@@ -57,7 +57,7 @@
     "silentValidationBail": 113,
     "silentValidationDiagnostics": 182,
     "silentValidationBailGap": -69,
-    "hotPathCatalogLookup": 67,
+    "hotPathCatalogLookup": 0,
     "facadeOrServiceRoleCount": 0,
     "publishedTopicCount": 10,
     "subscribedTopicCount": 10,
@@ -65,6 +65,7 @@
     "manualExplorationUiEntitiesActual": 160,
     "tuningNumberCandidates": 802,
     "fillerCommentTotal": 740,
-    "hotPathCatalogLookupNote": "Budget 36 is not reachable by loop-invariant hoisting alone: the two highest-count files are already hoisted and their remaining lookups key off loop-derived values. See plan 10.11-(f)."
+    "hotPathCatalogLookupNote": "Step 19 (A-11) redefined this metric. It used to count EVERY catalog lookup inside a loop, which mixed two unlike things: lookups that can be hoisted (loop-invariant) and lookups whose arguments derive from the loop variable and therefore cannot. Scope tracking was also wrong in both directions - a nested if/end popped the loop frame early, and a single-line for..do..end never popped at all. The gated number is now hoistable-only, measured with block-accurate scope, multi-line argument reads, and loop-carried taint; the raw in-loop total is kept as hotPathCatalogLookupInLoopTotal. Re-measured 68 in-loop total, of which 0 remain hoistable after step 19 hoisted them, so the budget is 0 - a ratchet against new loop-invariant lookups, NOT a claim that no catalog is read inside a loop. The old budget 36 was chosen against the mixed number and was never reachable by hoisting (plan 2.6 branch 2, 10.11-(f)); that judgement was correct about the mixed metric and is now moot.",
+    "hotPathCatalogLookupInLoopTotal": 68
   }
 }

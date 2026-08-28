@@ -212,6 +212,10 @@ script CharacterDataSupportLogic extends Logic
 		local memberIds = {}
 		local squadId = ""
 		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		-- Step 19 (A-11): the two starter potential values are literal-keyed rules, identical for
+		-- every roster entry. Read once; the per-entry choice between them stays in the loop.
+		local highPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
+		local standardPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0)
 		for starterIndex, starter in ipairs(starterRoster) do
 			local template = _CharacterTemplateCatalogLogic:Get(starter.templateId)
 			if template == nil then
@@ -235,9 +239,7 @@ script CharacterDataSupportLogic extends Logic
 				appearance = _CharacterGenerationCatalogLogic:BuildAppearance(
 					generationSeed, nil, nil, nil),
 				level = 1, ability = template.ability,
-				potential = starterIndex == highPotentialIndex
-					and _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
-					or _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0),
+				potential = starterIndex == highPotentialIndex and highPotential or standardPotential,
 				uniqueSkillId = _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId),
 				uniqueSkillLevel = 1,
 				stats = stats,

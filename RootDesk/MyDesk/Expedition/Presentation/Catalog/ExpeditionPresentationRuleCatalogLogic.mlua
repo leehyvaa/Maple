@@ -339,6 +339,14 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 		return math.floor(self:GetNumber(ruleId))
 	end
 
+	method number MissingSnapshotRuleZero(string ruleId)
+		-- Owns the diagnostic for a hot-path snapshot miss. Snapshot readers index their cached table
+		-- directly (that is the point of the snapshot), so without this call a deleted or misspelled
+		-- rule id would read as 0 with no log at all - the silent failure GetNumber already refuses.
+		log_error("DE-DATA EXPEDITION_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId) .. " source=snapshot")
+		return 0
+	end
+
 	method table GetRuleSnapshot()
 		-- Returns a caller-owned scalar snapshot for hot presentation loops.
 		if not self:EnsureLoaded() then

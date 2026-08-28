@@ -232,6 +232,13 @@ script AudioCueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnUIWidgetSoundCue(UIWidgetSoundCueEvent event)
+		-- Owns playback for widget-published click cues so the vendored widget kit never calls this logic.
+		if event.SoundRUID ~= "" then self:PlayDynamicScaled(event.CueKey, event.SoundRUID, event.Volume) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases all owner-scoped loops without mutating the table during iteration.
 		local owners = {}

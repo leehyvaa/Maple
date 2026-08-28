@@ -604,6 +604,11 @@ script DungeonExplorationRulesLogic extends Logic
 		-- An unresolvable grade (0 from a run without a frozen dungeon definition) must not read as
 		-- "lowest grade" or the boss would silently arrive fully debuffed. Unknown falls back to the
 		-- HIGHEST row, which is the zero-stack no-op this method had before grade scaling existed.
+		-- The 4 below is a CSV schema bound, not a tunable dial: it is the count of authored
+		-- HIDDEN_BOSS_DEBUFF_STACKS_GRADE_1..4 rows and the index of HIGHEST. Moving it to data would
+		-- let the clamp disagree with the rows it is clamping to, so it stays in code (Hardcode
+		-- classification: validation contract). Same for the stack tiers below, which mirror the
+		-- authored HIDDEN_BOSS_DEBUFF_STACK_1..3_* keys.
 		local gradeOrder = math.floor(dungeonGradeOrder or 4)
 		if gradeOrder < 1 or gradeOrder > 4 then
 			gradeOrder = 4
@@ -680,7 +685,7 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyRunBossTier(table encounterIn, table environment, string encounterKind, integer dungeonGradeOrder)
+	method table ApplyRunBossTierForGrade(table encounterIn, table environment, string encounterKind, integer dungeonGradeOrder)
 		local encounter = encounterIn
 		if encounter == nil then return nil end
 		if encounterKind == "DIMENSIONAL_BOSS" then

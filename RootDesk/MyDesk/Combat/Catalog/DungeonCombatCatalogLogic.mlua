@@ -392,11 +392,15 @@ script DungeonCombatCatalogLogic extends Logic
 		local stableSeed = seed or 0
 		local normalCount = minimumCount + (math.abs(stableSeed) % math.max(1, countRange))
 		local monsters = {}
+		-- Step 19 (A-11): the two spawn-geometry rules are constant for the whole encounter. Session 3
+		-- reverted this hoist to avoid an isolated combat re-pin; it lands here instead, bundled with
+		-- the HeadlessCombatUnitTargetLogic hoist so one fixture re-run covers both.
+		local monsterCenterX = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
+		local monsterSpawnSpacing = _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING")
 		for index = 1, normalCount do
 			local monster = _MasterDataValueLogic:CopyValue(pickedNormal)
 			monster.id = "M0" .. tostring(index)
-			monster.positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
-				+ (index - 1) * _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING")
+			monster.positionMilli = monsterCenterX + (index - 1) * monsterSpawnSpacing
 			table.insert(monsters, monster)
 		end
 		return { kind = encounterKind, monsters = monsters }

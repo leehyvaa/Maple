@@ -386,9 +386,11 @@ script PartyStatusHudPresenterLogic extends Logic
 			local uiPos = _UILogic:ScreenToUIPosition(screenPos)
 			local halfW = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_WIDTH") / 2
 			local halfH = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_HEIGHT") / 2
-			local margin = 24
-			local x = math.max(-960 + halfW + margin, math.min(960 - halfW - margin, uiPos.x))
-			local y = math.max(-540 + halfH + margin, math.min(540 - halfH - margin, uiPos.y))
+			local margin = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_SCREEN_MARGIN")
+			local clampX = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_CLAMP_HALF_WIDTH")
+			local clampY = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_CLAMP_HALF_HEIGHT")
+			local x = math.max(-clampX + halfW + margin, math.min(clampX - halfW - margin, uiPos.x))
+			local y = math.max(-clampY + halfH + margin, math.min(clampY - halfH - margin, uiPos.y))
 			view.TooltipRoot.UITransformComponent.anchoredPosition = Vector2(x, y)
 		end
 	end

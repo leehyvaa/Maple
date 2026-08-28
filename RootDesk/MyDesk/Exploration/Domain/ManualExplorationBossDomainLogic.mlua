@@ -236,11 +236,14 @@ script ManualExplorationBossDomainLogic extends Logic
 			-- party can defeat both bosses in one Run and the two bonuses describe the same roll.
 			party.equipmentBonusBp = math.max(party.equipmentBonusBp or 0, equipmentBonusBp)
 			party.skillStoneBonusBp = math.max(party.skillStoneBonusBp or 0, skillBonusBp)
-			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
 			log("DE-GDD10 HIDDEN_BOSS_DEFEATED party=" .. tostring(party.partyId)
 				.. " resource=" .. tostring(resourceScore) .. " rare=" .. tostring(rareResource)
 				.. " skillBonusBp=" .. tostring(skillBonusBp) .. " equipmentBonusBp=" .. tostring(equipmentBonusBp))
-			return { ok = true, code = "OK", settled = false }
+			-- Step 17-d (R-1, mutual 7/9): `run.traces` is the Run's ledger, not this class's
+			-- aggregate, and four classes need to append to it. Per plan §3.1 instruction 3 the
+			-- boss resolver only reports that a combat trace is due; the caller records it. That
+			-- drops the Boss -> Party edge without inventing a bypass class.
+			return { ok = true, code = "OK", settled = false, traceAction = "COMBAT" }
 		end
 		hidden.encounterState = "FAILED"
 		hidden.failedTurn = run.turn
@@ -293,11 +296,12 @@ script ManualExplorationBossDomainLogic extends Logic
 				resourceScore = resourceScore, rareResource = rareResource }
 			party.equipmentBonusBp = math.max(party.equipmentBonusBp or 0, equipmentBonusBp)
 			party.skillStoneBonusBp = math.max(party.skillStoneBonusBp or 0, skillBonusBp)
-			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
 			log("DE-GDD10 DIMENSIONAL_BOSS_DEFEATED party=" .. tostring(party.partyId)
 				.. " resource=" .. tostring(resourceScore) .. " rare=" .. tostring(rareResource)
 				.. " skillBonusBp=" .. tostring(skillBonusBp) .. " equipmentBonusBp=" .. tostring(equipmentBonusBp))
-			return { ok = true, code = "OK", settled = false }
+			-- Step 17-d (R-1, mutual 7/9): see ResolveHiddenBossBattle -- the trace append is the
+			-- caller's job so this class keeps no Party dependency.
+			return { ok = true, code = "OK", settled = false, traceAction = "COMBAT" }
 		end
 		dimensional.encounterState = "FAILED"
 		dimensional.failedTurn = run.turn

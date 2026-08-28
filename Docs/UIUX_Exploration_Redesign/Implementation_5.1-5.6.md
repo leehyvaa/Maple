@@ -118,7 +118,7 @@
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua`
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionFormationPresenterLogic.mlua`
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionCombatSessionOrchestratorLogic.mlua`
-- `RootDesk/MyDesk/Shared/UIShell/UIScreenCoordinatorLogic.mlua`
+- `RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenCoordinatorLogic.mlua`
 - `RootDesk/MyDesk/Expedition/UI/Policy/ExpeditionDispatchSelectionPolicyLogic.mlua`
 - `RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv`
 - `RootDesk/MyDesk/Data/Catalogs/LocalizedUIBindingData.csv`

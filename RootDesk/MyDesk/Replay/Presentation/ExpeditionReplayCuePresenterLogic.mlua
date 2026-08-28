@@ -9,7 +9,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if self.Rules == nil then
 			self.Rules = _ExpeditionPresentationRuleCatalogLogic:GetRuleSnapshot()
 		end
-		return self.Rules[ruleId] or 0
+		local value = self.Rules[ruleId]
+		if value ~= nil then return value end
+		return _ExpeditionPresentationRuleCatalogLogic:MissingSnapshotRuleZero(ruleId)
 	end
 
 	-- No PrepareReplay / ApplyAttackCue / ApplyProjectileCue / ApplyPierceCue / ApplyDamageCue /

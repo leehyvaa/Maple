@@ -187,20 +187,183 @@ function scanMethodLineBudgets(text) {
     }));
 }
 
-function countHotPathCatalogLookups(strippedText) {
-  let count = 0;
+const CATALOG_LOOKUP_PATTERN =
+  /_[A-Za-z0-9_]*(?:Catalog|Repository|Policy|Rules)(?:Logic)?\s*:\s*(?:Get|Ensure)[A-Za-z0-9_]*\s*\(/;
+
+// Splits an in-loop catalog lookup into "hoistable" and "loop-variant".
+//
+// The metric's whole premise is "this lookup repeats per iteration although its result does not
+// change, so lift it out of the loop". A lookup whose ARGUMENTS derive from the loop variable
+// cannot be lifted at all, so counting it as debt reports work that does not exist. Plan step 19
+// (A-11 branch (2)) measured this: the top two files' lookups take arguments derived from the loop
+// variable, which is why "hoist until 36" was judged unreachable.
+//
+// Taint set per loop: the loop control variables, plus any local declared inside the loop body
+// whose initializer references an already-tainted name (transitive, so
+// `for _, id in ipairs(...) do local p = run.parties[id] ... :GetInteger(p.grade)` is recognised).
+// A lookup with a literal / constant argument stays hoistable and therefore stays debt - string
+// literals are erased by stripMluaForScan, so those calls simply carry no tainted reference.
+// Block tracking is token-based rather than "any line starting with end", because the previous
+// shape mis-scoped in both directions: a nested `if ... end` popped the loop frame early, and a
+// single-line `for ... do ... end` never popped at all, so every later line in the file counted as
+// in-loop. Correcting the count means correcting the scope first.
+function collectBlockEvents(line) {
+  const events = [];
+  const pattern = /(?<![A-Za-z0-9_])(function|elseif|if|for|while|do|end|repeat|until)(?![A-Za-z0-9_])/g;
+  let match;
+  while ((match = pattern.exec(line)) !== null) {
+    const token = match[1];
+    const index = match.index;
+    if (token === "elseif" || token === "until") continue;
+    if (token === "do") {
+      events.push({ kind: "do", index });
+      continue;
+    }
+    if (token === "for" || token === "while") {
+      events.push({ kind: "loopHead", index });
+      continue;
+    }
+    if (token === "if" || token === "function" || token === "repeat") {
+      events.push({ kind: "open", loop: false, index });
+      continue;
+    }
+    events.push({ kind: "close", index });
+  }
+  return events;
+}
+
+function loopVariablesOf(line) {
+  const names = new Set();
+  const generic = line.match(/\bfor\s+([A-Za-z0-9_,\s]+?)\s+in\b/);
+  const numeric = line.match(/\bfor\s+([A-Za-z0-9_]+)\s*=/);
+  const source = generic ? generic[1] : numeric ? numeric[1] : "";
+  for (const raw of source.split(",")) {
+    const name = raw.trim();
+    if (name !== "" && name !== "_") names.add(name);
+  }
+  return names;
+}
+
+// Taint is loop-CARRIED, so a single top-to-bottom pass under-reports: in
+// `while c ~= "" do local pool = :GetSkillIdsByGrade(c) ... c = :LowerGrade(c) end`
+// the lookup is read before the reassignment that makes `c` variant. Passes share a per-loop taint
+// set keyed by the loop's `do` position and only the last pass counts, so order inside the body
+// stops mattering. Three passes cover transitive chains (`a = b` written above `b = <variant>`).
+function countHotPathCatalogLookupsDetail(strippedText) {
   const lines = strippedText.split(/\r?\n/);
-  let loopDepth = 0;
-  for (const line of lines) {
-    if (/\bfor\b/.test(line) || /\bwhile\b/.test(line)) loopDepth += 1;
-    if (/^\s*end\b/.test(line) && loopDepth > 0) loopDepth -= 1;
-    // The suffix group must tolerate the trailing `Logic`: `_CombatRuntimeCatalogLogic:GetInteger`
-    // never matched while `_CombatRuntimeCatalog:GetInteger` did, so real hot paths were invisible.
-    if (loopDepth > 0 && /_[A-Za-z0-9_]*(?:Catalog|Repository|Policy|Rules)(?:Logic)?\s*:\s*(?:Get|Ensure)/.test(line)) {
-      count += 1;
+  const carried = new Map();
+  let result = { total: 0, hoistable: 0, loopVariant: 0 };
+  for (let pass = 0; pass < 3; pass += 1) {
+    result = scanHotPathCatalogLookups(lines, carried);
+  }
+  return result;
+}
+
+function scanHotPathCatalogLookups(lines, carried) {
+  let total = 0;
+  let hoistable = 0;
+  const stack = [];
+
+  const isTainted = (text) =>
+    stack.some(
+      (frame) =>
+        frame.loop &&
+        [...frame.vars].some((name) => new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(text))
+    );
+  const inLoop = () => stack.some((frame) => frame.loop);
+  // A for/while head stays pending until its `do`, so the loop body starts at `do` - possibly on a
+  // later line when the head wraps. That also puts the iterator expression of
+  // `for _, x in ipairs(_SomeCatalogLogic:GetRows()) do` OUTSIDE the body, which is correct: it is
+  // evaluated once, so it was never per-iteration debt.
+  let pendingLoopVars = null;
+
+  // Reads the argument list of a call, continuing onto following lines until the parentheses
+  // balance. A single-line read would miss `:GetPowerScore("SLOT_GRADE",\n definition.grade)` and
+  // report a loop-variant lookup as hoistable.
+  const argumentsFrom = (lineIndex, openIndex) => {
+    let depth = 0;
+    let text = "";
+    for (let cursor = lineIndex; cursor < lines.length; cursor += 1) {
+      const source = lines[cursor];
+      const from = cursor === lineIndex ? openIndex : 0;
+      for (let at = from; at < source.length; at += 1) {
+        const char = source[at];
+        if (char === "(") depth += 1;
+        else if (char === ")") {
+          depth -= 1;
+          if (depth === 0) return text;
+        }
+        if (!(cursor === lineIndex && at === openIndex)) text += char;
+      }
+      text += "\n";
+    }
+    return text;
+  };
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    const actions = collectBlockEvents(line).map((event) => ({ ...event, type: event.kind }));
+
+    // Every lookup on the line, positioned so an iterator expression in a `for ... in` head
+    // (evaluated once, not per iteration) is judged against the OUTER scope.
+    const lookupPattern = new RegExp(CATALOG_LOOKUP_PATTERN.source, "g");
+    let lookup;
+    while ((lookup = lookupPattern.exec(line)) !== null) {
+      actions.push({ type: "lookup", index: lookup.index, openIndex: line.indexOf("(", lookup.index), lineIndex });
+    }
+
+    // Any plain-identifier target assigned inside the loop body becomes loop-variant, whether it is
+    // a fresh `local` or a carried variable rewritten each iteration (`current = pool[index]`,
+    // `seed += 1`). Field targets (`party.displayName = ...`) do not taint their base.
+    const assignment = line.match(/^\s*(?:local\s+)?([A-Za-z0-9_][A-Za-z0-9_,\s]*?)\s*(?:\+|-|\*|\/|\.\.)?=(?!=)\s*(.*)$/);
+    if (assignment && !/[.\[\]:()]/.test(assignment[1])) {
+      actions.push({ type: "declare", index: 0, names: assignment[1], value: assignment[2] });
+    }
+
+    actions.sort((left, right) => left.index - right.index || (left.type === "declare" ? -1 : 0));
+
+    for (const action of actions) {
+      if (action.type === "loopHead") {
+        pendingLoopVars = loopVariablesOf(line);
+      } else if (action.type === "do") {
+        const key = `${lineIndex}:${action.index}`;
+        if (!carried.has(key)) carried.set(key, new Set());
+        const remembered = carried.get(key);
+        for (const name of pendingLoopVars || []) remembered.add(name);
+        stack.push({ loop: pendingLoopVars !== null, vars: remembered, key });
+        pendingLoopVars = null;
+      } else if (action.type === "open") {
+        stack.push({ loop: false, vars: new Set() });
+      } else if (action.type === "close") {
+        stack.pop();
+      } else if (action.type === "declare") {
+        if (inLoop()) {
+          const frame = [...stack].reverse().find((entry) => entry.loop);
+          for (const raw of action.names.split(",")) {
+            const name = raw.trim();
+            if (name !== "" && name !== "_") frame.vars.add(name);
+          }
+        }
+      } else if (action.type === "lookup") {
+        if (!inLoop()) continue;
+        total += 1;
+        // Arguments only: the receiver `_SomeCatalogLogic` can never be loop-variant.
+        if (!isTainted(argumentsFrom(action.lineIndex, action.openIndex))) hoistable += 1;
+      }
     }
   }
-  return count;
+
+  return { total, hoistable, loopVariant: total - hoistable };
+}
+
+// Gated metric = hoistable only. `countHotPathCatalogLookupsRaw` keeps the previous
+// "every in-loop lookup" number so the correction stays visible instead of looking like progress.
+function countHotPathCatalogLookups(strippedText) {
+  return countHotPathCatalogLookupsDetail(strippedText).hoistable;
+}
+
+function countHotPathCatalogLookupsRaw(strippedText) {
+  return countHotPathCatalogLookupsDetail(strippedText).total;
 }
 
 function countSilentValidationBails(text, role) {
@@ -260,6 +423,8 @@ module.exports = {
   countSelfInjectionWrites,
   scanMethodLineBudgets,
   countHotPathCatalogLookups,
+  countHotPathCatalogLookupsRaw,
+  countHotPathCatalogLookupsDetail,
   countSilentValidationBails,
   extractPublishedTopics,
   extractSubscribedTopics,

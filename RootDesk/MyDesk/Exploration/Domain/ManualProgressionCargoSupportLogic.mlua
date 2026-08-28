@@ -255,6 +255,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 		-- authored dungeon catalog rather than a label-to-order map written into code.
 		local dungeonEntry = _DungeonCatalogLogic:GetDungeon(run ~= nil and (run.dungeonId or "") or "")
 		local dungeonGradeOrder = dungeonEntry ~= nil and (dungeonEntry.gradeOrder or 1) or 1
+		-- Step 19 (A-11): the grade is fixed for the whole run, so the hidden-drop multiplier key is
+		-- constant. It was being rebuilt and re-read for every hidden drop entry.
+		local hiddenDropChanceBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder))
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
@@ -265,8 +269,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
 				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
 				if context == "HIDDEN" then
-					chanceBp = math.floor(chanceBp * _ExplorationRuleCatalogLogic:GetInteger(
-						"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder)) / basisPoints)
+					chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
 				end
 				if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
 					and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":retain") then

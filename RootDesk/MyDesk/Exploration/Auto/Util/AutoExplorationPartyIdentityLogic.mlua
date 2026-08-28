@@ -56,7 +56,12 @@ script AutoExplorationPartyIdentityLogic extends Logic
 		if directiveCount <= 0 then
 			return 0
 		end
-		local hashed = _DungeonExplorationRulesLogic:HashDeterministic(0, key or "")
+		-- A-4 bundle D (#13): this class really is UTIL - it parses a party id and picks an index.
+		-- The violation was the callee: `DungeonExplorationRulesLogic:HashDeterministic` is a POLICY
+		-- class holding a one-line compatibility facade over the low-level deterministic service.
+		-- UTIL may not reach POLICY, so call that service directly. Same algorithm, same result -
+		-- the facade body is `return _DeterministicRandomLogic:HashV1(seed, value)`.
+		local hashed = _DeterministicRandomLogic:HashV1(0, key or "")
 		if hashed < 0 then
 			hashed = -hashed
 		end

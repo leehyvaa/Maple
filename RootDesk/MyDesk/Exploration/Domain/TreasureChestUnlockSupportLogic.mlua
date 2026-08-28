@@ -23,14 +23,14 @@ script TreasureChestUnlockSupportLogic extends Logic
 		local unlocked = _TreasureChestDomainLogic:ResolveUnlock(run, party, activity, envelope.verifiedScore)
 		if unlocked.ok ~= true then
 			-- Abort the claim so a failed payout cannot lock the chest node for the rest of the Run.
-			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party, activity.nodeId,
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportAbortGlobalNodeFunction(run, party, activity.nodeId,
 				tostring(unlocked.code))
 			party.pendingActivity = { kind = "NONE" }
 			return unlocked
 		end
 		-- The chest domain owns the payout and the one-shot consume flag; the node-function lifecycle
 		-- (claim release + pacing) is finished here.
-		_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(run, party, activity.nodeId,
+		_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(run, party, activity.nodeId,
 			activity.claimToken or activity.activityToken or "", "TREASURE_CHEST_OPENED")
 		party.pendingActivity = { kind = "NONE" }
 		local candidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("MINING",

@@ -246,13 +246,23 @@ script UICompoundButton extends Component
 
 	@ExecSpace("ClientOnly")
 	method void PlaySound()
-		-- Routes every compound-button click through the shared SFX bus and cue policy.
+		-- Publishes a click cue request instead of playing it: the widget kit must stay free of
+		-- project classes, so the SFX bus owner subscribes to this event and decides playback.
 		local soundRUID = self.SoundRUID
 		if soundRUID == nil or soundRUID == "" then
 			return
 		end
 		
-		_AudioCueLogic:PlayDynamicScaled("UI_CLICK_DYNAMIC", soundRUID, self.SoundVolume)
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			return
+		end
+		
+		local cue = UIWidgetSoundCueEvent()
+		cue.CueKey = "UI_CLICK_DYNAMIC"
+		cue.SoundRUID = soundRUID
+		cue.Volume = self.SoundVolume
+		player:SendEvent(cue)
 	end
 
 	@ExecSpace("ClientOnly")

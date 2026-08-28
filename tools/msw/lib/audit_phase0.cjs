@@ -7,7 +7,7 @@ const {
   countSelfInjectionParam,
   countSelfInjectionWrites,
   scanMethodLineBudgets,
-  countHotPathCatalogLookups,
+  countHotPathCatalogLookupsDetail,
   countSilentValidationBails,
   extractPublishedTopics,
   extractSubscribedTopics,
@@ -58,6 +58,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   let selfInjectionWrite = 0;
   let selfInjectionAnyWrite = 0;
   let hotPathCatalogLookup = 0;
+  let hotPathCatalogLookupInLoopTotal = 0;
   let methodLineMax = 0;
   let methodLineOver80 = 0;
   let silentBail = 0;
@@ -90,7 +91,11 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
       className: name,
       excludedKeys: datasetParamAudit.excludedKeys,
     });
-    hotPathCatalogLookup += countHotPathCatalogLookups(stripped);
+    // Gated number = hoistable only; the raw in-loop total stays visible so the step 19 metric
+    // correction cannot be mistaken for the debt disappearing.
+    const catalogLookups = countHotPathCatalogLookupsDetail(stripped);
+    hotPathCatalogLookup += catalogLookups.hoistable;
+    hotPathCatalogLookupInLoopTotal += catalogLookups.total;
     for (const topic of extractPublishedTopics(entry.text)) {
       publishedTopics.add(topic);
       if (!topicPublishers.has(topic)) topicPublishers.set(topic, new Set());
@@ -233,6 +238,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
     silentValidationBail: silentBail,
     silentValidationDiagnostics: silentDiagnostics,
     hotPathCatalogLookup,
+    hotPathCatalogLookupInLoopTotal,
     roleCounts,
     facadeOrServiceRoleCount: roleCounts.FACADE_OR_SERVICE || 0,
     publishedTopicCount: publishedTopics.size,

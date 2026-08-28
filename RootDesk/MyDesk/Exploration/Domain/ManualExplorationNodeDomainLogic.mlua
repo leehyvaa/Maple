@@ -32,8 +32,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 			-- The encounter is already resolved, so this reason is stale. Re-deferring here would
 			-- silently swallow the destination node function and leave it behind a manual retry.
 			party.deferredNodeReason = ""
-			log("DE-GDD10 STALE_ENCOUNTER_DEFER_CLEARED party=" .. tostring(party.partyId)
-				.. " node=" .. tostring(party.nodeId))
+			if not Environment:IsPublishedPlay() then log("DE-GDD10 STALE_ENCOUNTER_DEFER_CLEARED party=" .. tostring(party.partyId)
+				.. " node=" .. tostring(party.nodeId)) end
 		end
 		-- Dispatches a node to one explicit handler kind.
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
@@ -55,35 +55,35 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if encounter == nil then
 			return "NONE"
 		end
-		local nodeState = self:SupportEnsureNodeState(run, node)
+		local nodeState = _ManualExplorationNodeFunctionLedgerSupportLogic:SupportEnsureNodeState(run, node)
 		local obstacleResult = _ManualExplorationActivityDomainLogic:ResolveObstacleGate(run, party, node.nodeId)
 		if not obstacleResult.ok then return "FAILURE:" .. tostring(obstacleResult.code) end
 		if obstacleResult.stop ~= "" then
 			return obstacleResult.stop
 		end
-		local functionStatus = self:GetNodeFunctionStatus(run, party, node.nodeId)
+		local functionStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, node.nodeId)
 		local isArrivalChoice = mode == "PLAYER_ARRIVAL"
 			and run.autoMode ~= true
 			and party.partyId == run.playerPartyId
-			and self:IsManualChoiceNodeFunctionKind(functionStatus.kind)
+			and _ManualExplorationNodeFunctionLedgerSupportLogic:IsManualChoiceNodeFunctionKind(functionStatus.kind)
 		if isArrivalChoice then
 			if functionStatus.available == true then
 				-- Present the yes/no choice popup; do NOT claim, start battle/activity, or begin a
 				-- cooldown yet. The explicit NODE_FUNCTION_CHOICE command (or a later USE_NODE)
 				-- fires the function.
-				self:SupportSetNodeFunctionChoice(party, party.nodeId)
-				log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
-					.. " node=" .. tostring(party.nodeId) .. " kind=" .. tostring(functionStatus.kind))
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportSetNodeFunctionChoice(party, party.nodeId)
+				if not Environment:IsPublishedPlay() then log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
+					.. " node=" .. tostring(party.nodeId) .. " kind=" .. tostring(functionStatus.kind)) end
 				return "USER_CHOICE"
 			end
 			-- Cooldown / busy / depleted arrival: no choice state, no defer; the right-side button
 			-- already reflects the exact status.
-			self:SupportClearDeferredNodeFunction(party)
-			log("DE-NODE-COOLDOWN BLOCKED party=" .. tostring(party.partyId) .. " node="
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+			if not Environment:IsPublishedPlay() then log("DE-NODE-COOLDOWN BLOCKED party=" .. tostring(party.partyId) .. " node="
 				.. tostring(node.nodeId) .. " kind=" .. tostring(functionStatus.kind)
 				.. " scope=" .. tostring(functionStatus.scope) .. " turn=" .. tostring(run.turn)
 				.. " readyTurn=" .. tostring(functionStatus.readyTurn) .. " remaining="
-				.. tostring(functionStatus.remainingTicks) .. " reason=" .. tostring(functionStatus.statusCode))
+				.. tostring(functionStatus.remainingTicks) .. " reason=" .. tostring(functionStatus.statusCode)) end
 			return functionStatus.statusCode
 		end
 		if functionStatus.applicable and not functionStatus.available then
@@ -92,11 +92,11 @@ script ManualExplorationNodeDomainLogic extends Logic
 				party.deferredNodeId = party.nodeId
 				party.deferredNodeReason = "NODE_FUNCTION_WAIT"
 			end
-			log("DE-NODE-COOLDOWN BLOCKED party=" .. tostring(party.partyId) .. " node="
+			if not Environment:IsPublishedPlay() then log("DE-NODE-COOLDOWN BLOCKED party=" .. tostring(party.partyId) .. " node="
 				.. tostring(node.nodeId) .. " kind=" .. tostring(functionStatus.kind)
 				.. " scope=" .. tostring(functionStatus.scope) .. " turn=" .. tostring(run.turn)
 				.. " readyTurn=" .. tostring(functionStatus.readyTurn) .. " remaining="
-				.. tostring(functionStatus.remainingTicks) .. " reason=" .. tostring(functionStatus.statusCode))
+				.. tostring(functionStatus.remainingTicks) .. " reason=" .. tostring(functionStatus.statusCode)) end
 			return functionStatus.statusCode
 		end
 		return self:SupportDispatchNodeHandler(run, party, node, encounter, nodeState)
@@ -119,245 +119,6 @@ script ManualExplorationNodeDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsManualChoiceNodeFunctionKind(string kind)
-		-- MONSTER, FARMING, and REST nodes present the manual arrival choice; EVENT stays automatic.
-		return kind == "MONSTER" or kind == "FARMING" or kind == "REST"
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SupportSetNodeFunctionChoice(table party, string nodeId)
-		-- Marks the party as awaiting an explicit node-function yes/no choice at its current node.
-		party.deferredNodeFunction = true
-		party.deferredNodeId = nodeId
-		party.deferredNodeReason = "NODE_FUNCTION_CHOICE"
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SupportClearDeferredNodeFunction(table party)
-		-- Clears any node-function defer (choice, wait, or stale) without side effects.
-		party.deferredNodeFunction = false
-		party.deferredNodeId = ""
-		party.deferredNodeReason = ""
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportEnsureNodeState(table run, table node)
-		if run.nodeStates == nil then
-			run.nodeStates = { schemaVersion = 3 }
-		end
-		if run.nodeStates[node.nodeId] == nil then
-			local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
-			run.nodeStates[node.nodeId] = { uses = 0, consumed = false,
-				lastMonsterClearTurn = sentinelTurn, lastClearPartyId = "",
-				cooldownKind = "", cooldownReadyTick = 0,
-				cooldownLastStartedTurn = 0, cooldownLastCompletedTurn = 0,
-				activeClaimPartyId = "", activeClaimKind = "", activeClaimToken = "", activeClaimTurn = 0 }
-		end
-		local state = run.nodeStates[node.nodeId]
-		state.cooldownKind = state.cooldownKind or ""
-		state.cooldownReadyTick = state.cooldownReadyTick or 0
-		state.cooldownLastStartedTurn = state.cooldownLastStartedTurn or 0
-		state.cooldownLastCompletedTurn = state.cooldownLastCompletedTurn or 0
-		state.activeClaimPartyId = state.activeClaimPartyId or ""
-		state.activeClaimKind = state.activeClaimKind or ""
-		state.activeClaimToken = state.activeClaimToken or ""
-		state.activeClaimTurn = state.activeClaimTurn or 0
-		return state
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetNodeFunctionStatus(table run, table party, string nodeId)
-		-- Single authoritative node-function availability check shared by HandleNode, command
-		-- validation, the scheduler, AUTO, and the client DTO. Returns scope GLOBAL for
-		-- MONSTER/FARMING (first-come claim + global cooldown), PARTY for EVENT (per-party
-		-- cooldown), and NONE for REST/PORT/BOSS and non-applicable nodes.
-		local status = { schemaVersion = 2, applicable = false, kind = "NONE", scope = "NONE",
-			available = true, statusCode = "AVAILABLE", readyTick = 0, readyTurn = 0, remainingTicks = 0,
-			busy = false, permanentlyUnavailable = false, siteKind = "NONE" }
-		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-		if node == nil then return status end
-		status.siteKind = _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) or "NONE"
-		local encounterId = node.encounterId or ""
-		if encounterId == "" then return status end
-		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, encounterId)
-		if encounter == nil then return status end
-		local classified = _ManualExplorationNodeStatusSupportLogic:ClassifyNodeFunctionKind(
-			encounter.handlerKind or "")
-		if classified.kind == "NONE" then
-			-- BOSS / REST / PORT / BOSS_GATE and anything else are not gated by node cooldowns.
-			return status
-		end
-		local kind = classified.kind
-		status.applicable = true
-		status.kind = kind
-		status.scope = classified.scope
-		-- Pure read view: never create/mutate node state from a query (it is called from AUTO
-		-- scoring and the client DTO projection). Missing state behaves as a fresh node.
-		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
-		if kind == "FARMING" or kind == "TREASURE_CHEST" then
-			local exhausted = _ManualExplorationNodeStatusSupportLogic:ResolveExhaustionStatus(
-				run, party, node, nodeId, kind, state, status)
-			if exhausted ~= nil then return exhausted end
-		end
-		if kind == "EVENT" or kind == "REST" then
-			if kind == "EVENT" and state.consumed == true then
-				status.statusCode = "NODE_CONSUMED"
-				status.available = false
-				status.permanentlyUnavailable = true
-				return status
-			end
-			local cooldownMap = kind == "EVENT" and (party ~= nil and party.eventNodeCooldowns) or (party ~= nil and party.restNodeCooldowns)
-			local cooldown = cooldownMap ~= nil and cooldownMap[nodeId] or nil
-			if cooldown ~= nil then
-				status.readyTick = cooldown.readyTick or cooldown.readyActionCount
-					or cooldown.readyMoveCount or cooldown.readyTurn or 0
-				status.readyTurn = status.readyTick
-				status.remainingTicks = math.max(0, status.readyTick - nowTick)
-				status.available = status.remainingTicks == 0
-				if not status.available then
-					status.statusCode = "NODE_FUNCTION_COOLDOWN"
-				end
-			end
-			return status
-		end
-		-- GLOBAL (MONSTER / FARMING): claim + cooldown.
-		if state.activeClaimPartyId ~= nil and state.activeClaimPartyId ~= "" then
-			status.statusCode = "NODE_FUNCTION_BUSY"
-			status.available = false
-			status.busy = true
-			return status
-		end
-		status.readyTick = state.cooldownReadyTick or state.cooldownReadyActionCount
-			or state.cooldownReadyMoveCount or state.cooldownReadyTurn or 0
-		status.readyTurn = status.readyTick
-		status.remainingTicks = math.max(0, status.readyTick - nowTick)
-		status.available = status.remainingTicks == 0
-		if not status.available then
-			status.statusCode = "NODE_FUNCTION_COOLDOWN"
-		end
-		return status
-	end
-
-
-	@ExecSpace("ServerOnly")
-	method integer GetNodeFunctionCooldownTicks(string kind)
-		-- Returns the node-function cooldown in dungeon-global elapsed ticks, per function kind.
-		-- The gauge loop charges each party's action gauge by its mobility every tick, so a
-		-- faster party acts more often inside the same tick window (mobility 14 ≈ 5 actions
-		-- per 40 ticks). MONSTER/FARMING get their own longer locks; everything else (event
-		-- nodes included) uses the default constant.
-		if kind == "MONSTER" then
-			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_NODE_COOLDOWN_TICKS"))
-		end
-		if kind == "FARMING" then
-			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_NODE_COOLDOWN_TICKS"))
-		end
-		-- TREASURE_CHEST is consumed on the first successful open, so it never re-enters a cooldown
-		-- window; it falls through to the default only for an aborted claim release.
-		return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_COOLDOWN_TICKS"))
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportClaimGlobalNodeFunction(table run, table party, table node, string kind, string token)
-		-- First-come global claim; only one party may hold the MONSTER/FARMING function at a node.
-		local state = self:SupportEnsureNodeState(run, node)
-		if state.activeClaimPartyId ~= nil and state.activeClaimPartyId ~= ""
-			and state.activeClaimPartyId ~= party.partyId then
-			return { ok = false, code = "NODE_FUNCTION_BUSY" }
-		end
-		local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
-		if not status.available then
-			return { ok = false, code = status.statusCode }
-		end
-		state.activeClaimPartyId = party.partyId
-		state.activeClaimKind = kind
-		state.activeClaimToken = token or ""
-		state.activeClaimTurn = run.turn
-		log("DE-NODE-COOLDOWN CLAIM party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId)
-			.. " kind=" .. tostring(kind) .. " turn=" .. tostring(run.turn))
-		return { ok = true, code = "OK", state = state }
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SupportReleaseGlobalNodeFunction(table run, table party, string nodeId, string token, string reason)
-		-- Releases the global claim; if the claimant left the node or the token mismatches, it is a stale release.
-		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
-		if state == nil then return end
-		if state.activeClaimPartyId ~= party.partyId then return end
-		if token ~= nil and token ~= "" and state.activeClaimToken ~= token then return end
-		state.activeClaimPartyId = ""
-		state.activeClaimKind = ""
-		state.activeClaimToken = ""
-		state.activeClaimTurn = 0
-		log("DE-NODE-COOLDOWN CLAIM_RELEASED party=" .. tostring(party.partyId)
-			.. " node=" .. tostring(nodeId) .. " reason=" .. tostring(reason))
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SupportStartGlobalCooldown(table run, table party, string nodeId, string kind)
-		-- Starts a global node-function cooldown after a completed MONSTER/FARMING use. The clock
-		-- is the dungeon-global elapsed tick; the gauge loop charges all parties by mobility every
-		-- tick, so faster parties act more often inside the same window.
-		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-		local state = self:SupportEnsureNodeState(run, node or { nodeId = nodeId })
-		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		local durationTicks = self:GetNodeFunctionCooldownTicks(kind)
-		state.cooldownKind = kind
-		state.cooldownReadyTick = nowTick + durationTicks
-		state.cooldownLastStartedTurn = run.turn
-		state.cooldownLastCompletedTurn = run.turn
-		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
-			.. " kind=" .. tostring(kind) .. " tick=" .. tostring(nowTick)
-			.. " readyTick=" .. tostring(state.cooldownReadyTick) .. " remainingTicks="
-			.. tostring(state.cooldownReadyTick - nowTick))
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SupportAbortGlobalNodeFunction(table run, table party, string nodeId, string reason)
-		-- Central finalizer for abnormal MONSTER/FARMING claim exits: aborted battles, combat
-		-- engine failures, forced rout, timeouts, and activity cancellation all funnel here
-		-- so an in-progress claim can never leak and permanently lock the node.
-		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
-		if state == nil then return end
-		if state.activeClaimPartyId ~= party.partyId then return end
-		state.activeClaimPartyId = ""
-		state.activeClaimKind = ""
-		state.activeClaimToken = ""
-		state.activeClaimTurn = 0
-		log("DE-NODE-COOLDOWN CLAIM_RELEASED party=" .. tostring(party.partyId)
-			.. " node=" .. tostring(nodeId) .. " reason=ABORT:" .. tostring(reason))
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SupportStartEventCooldown(table run, table party, string nodeId, string eventId)
-		-- Starts a per-party event cooldown; other parties are unaffected. The clock is still the
-		-- dungeon-global elapsed tick: each party keeps its own readyTick, so only that party is
-		-- blocked while the same ticks elapse for everyone.
-		party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 2 }
-		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		local durationTicks = self:GetNodeFunctionCooldownTicks("EVENT")
-		party.eventNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
-			lastUsedTurn = run.turn, lastEventId = eventId or "" }
-		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
-			.. " kind=EVENT scope=PARTY tick=" .. tostring(nowTick)
-			.. " readyTick=" .. tostring(party.eventNodeCooldowns[nodeId].readyTick))
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SupportStartRestCooldown(table run, table party, string nodeId)
-		-- Starts a per-party REST cooldown; other parties are unaffected.
-		party.restNodeCooldowns = party.restNodeCooldowns or { schemaVersion = 1 }
-		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
-		local durationTicks = self:GetNodeFunctionCooldownTicks("REST")
-		party.restNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
-			lastUsedTurn = run.turn }
-		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
-			.. " kind=REST scope=PARTY tick=" .. tostring(nowTick)
-			.. " readyTick=" .. tostring(party.restNodeCooldowns[nodeId].readyTick))
-	end
-
-	@ExecSpace("ServerOnly")
 	method string SupportHandleDimensionalBossNode(table run, table party, table node)
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional ~= nil and dimensional.nodeId == node.nodeId and dimensional.defeated == true then
@@ -374,7 +135,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP") or 20000 }
 		party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 			run, party, party.pendingNodeBattle)
-		log("DE-GDD10 DIMENSIONAL_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+		if not Environment:IsPublishedPlay() then log("DE-GDD10 DIMENSIONAL_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId)) end
 		return "REPLAY"
 	end
 
@@ -395,7 +156,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
 		party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 			run, party, party.pendingNodeBattle)
-		log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+		if not Environment:IsPublishedPlay() then log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId)) end
 		return "REPLAY"
 	end
 
@@ -409,7 +170,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE") then
 			return "RESOURCE_DEPLETED"
 		end
-		local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
+		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, node.nodeId)
 		if not status.available then
 			return status.statusCode
 		end
@@ -426,13 +187,13 @@ script ManualExplorationNodeDomainLogic extends Logic
 				}
 				party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 					run, party, party.pendingNodeBattle)
-				local claimed = self:SupportClaimGlobalNodeFunction(run, party, node, "MONSTER",
+				local claimed = _ManualExplorationNodeFunctionLedgerSupportLogic:SupportClaimGlobalNodeFunction(run, party, node, "MONSTER",
 					party.pendingNodeBattle.battleKey)
 				if not claimed.ok then
 					party.pendingNodeBattle = nil
 					return claimed.code
 				end
-				log("DE-GDD10 RUINS_MONSTER_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+				if not Environment:IsPublishedPlay() then log("DE-GDD10 RUINS_MONSTER_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId)) end
 				return "REPLAY"
 			end
 		end
@@ -440,7 +201,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if party.pendingActivity == nil then
 			return "RESOURCE_DEPLETED"
 		end
-		local claimed = self:SupportClaimGlobalNodeFunction(run, party, node, "FARMING",
+		local claimed = _ManualExplorationNodeFunctionLedgerSupportLogic:SupportClaimGlobalNodeFunction(run, party, node, "FARMING",
 			party.pendingActivity.claimToken or party.pendingActivity.activityToken)
 		if not claimed.ok then
 			party.pendingActivity = nil
@@ -454,7 +215,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if nodeState.consumed == true then
 			return "NODE_CONSUMED"
 		end
-		local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
+		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, node.nodeId)
 		if not status.available then
 			return status.statusCode
 		end
@@ -462,9 +223,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if party.pendingActivity == nil then
 			return "EVENT_POOL_EXHAUSTED"
 		end
-		log("DE-GDD10 EVENT_SELECTED id=" .. tostring(party.pendingActivity.eventId)
+		if not Environment:IsPublishedPlay() then log("DE-GDD10 EVENT_SELECTED id=" .. tostring(party.pendingActivity.eventId)
 			.. " pool=" .. tostring(party.pendingActivity.poolKind)
-			.. " goodRateBp=" .. tostring(party.pendingActivity.goodEventWeightRateBp))
+			.. " goodRateBp=" .. tostring(party.pendingActivity.goodEventWeightRateBp)) end
 		return "EVENT_PRESENTATION"
 	end
 
@@ -474,11 +235,11 @@ script ManualExplorationNodeDomainLogic extends Logic
 		-- is informative only: the node stays available so the party can return once a key drops.
 		-- Node state is read through GetNodeFunctionStatus rather than the caller's nodeState copy,
 		-- so the consumed and key gates stay in exactly one place.
-		local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
+		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, node.nodeId)
 		if not status.available then
 			-- NODE_CONSUMED and TREASURE_KEY_REQUIRED both come back through the shared status gate.
-			log("DE-TREASURE CHEST_BLOCKED party=" .. tostring(party.partyId)
-				.. " node=" .. tostring(node.nodeId) .. " reason=" .. tostring(status.statusCode))
+			if not Environment:IsPublishedPlay() then log("DE-TREASURE CHEST_BLOCKED party=" .. tostring(party.partyId)
+				.. " node=" .. tostring(node.nodeId) .. " reason=" .. tostring(status.statusCode)) end
 			return status.statusCode
 		end
 		party.pendingActivity = _TreasureChestDomainLogic:CreateUnlockActivity(run, party, node)
@@ -486,14 +247,14 @@ script ManualExplorationNodeDomainLogic extends Logic
 			party.pendingActivity = { kind = "NONE" }
 			return "TREASURE_CHEST_UNAVAILABLE"
 		end
-		local claimed = self:SupportClaimGlobalNodeFunction(run, party, node, "TREASURE_CHEST",
+		local claimed = _ManualExplorationNodeFunctionLedgerSupportLogic:SupportClaimGlobalNodeFunction(run, party, node, "TREASURE_CHEST",
 			party.pendingActivity.claimToken or party.pendingActivity.activityToken)
 		if not claimed.ok then
 			party.pendingActivity = { kind = "NONE" }
 			return claimed.code
 		end
-		log("DE-TREASURE CHEST_UNLOCK_STARTED party=" .. tostring(party.partyId)
-			.. " node=" .. tostring(node.nodeId))
+		if not Environment:IsPublishedPlay() then log("DE-TREASURE CHEST_UNLOCK_STARTED party=" .. tostring(party.partyId)
+			.. " node=" .. tostring(node.nodeId)) end
 		return "MINIGAME"
 	end
 
@@ -503,7 +264,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if encounter.handlerKind == "MONSTER" then
-			local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
+			local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, node.nodeId)
 			if not status.available then
 				return status.statusCode
 			end
@@ -520,7 +281,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 					and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_REPEAT_REWARD_BP") or bpFull }
 			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 				run, party, party.pendingNodeBattle)
-			local claimed = self:SupportClaimGlobalNodeFunction(run, party, node, "MONSTER",
+			local claimed = _ManualExplorationNodeFunctionLedgerSupportLogic:SupportClaimGlobalNodeFunction(run, party, node, "MONSTER",
 				party.pendingNodeBattle.battleKey)
 			if not claimed.ok then
 				party.pendingNodeBattle = nil
@@ -551,7 +312,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if encounter.handlerKind == "REST" or encounter.handlerKind == "PORT" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
 			if not restResult.ok then return "FAILURE:" .. tostring(restResult.code) end
-			self:SupportStartRestCooldown(run, party, party.nodeId)
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartRestCooldown(run, party, party.nodeId)
 			return "USER_CHOICE"
 		end
 		if encounter.handlerKind == "BOSS_GATE" then
@@ -578,6 +339,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 					.. " party=" .. tostring(party.partyId))
 				return { ok = false, code = failCode, resolved = false }
 			end
+			if resolved.traceAction ~= nil and resolved.traceAction ~= "" then
+				_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, resolved.traceAction)
+			end
 			party.pendingNodeBattle = nil
 			return { ok = true, code = "OK", resolved = true, settled = resolved.settled == true }
 		end
@@ -589,6 +353,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 					.. " party=" .. tostring(party.partyId))
 				-- Keep pendingNodeBattle so recovery/retry can re-enter; do not pretend success.
 				return { ok = false, code = failCode, resolved = false }
+			end
+			if resolved.traceAction ~= nil and resolved.traceAction ~= "" then
+				_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, resolved.traceAction)
 			end
 			party.pendingNodeBattle = nil
 			return { ok = true, code = "OK", resolved = true, settled = resolved.settled == true }
@@ -615,8 +382,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 				else
 					party.rewardEligibleMonsterKills = (party.rewardEligibleMonsterKills or 0) + defeatedCount
 				end
-				log("DE-GDD10 MONSTER_REWARD_LEDGER node=" .. tostring(pending.nodeId)
-					.. " eligible=" .. tostring(not repeatClear) .. " defeated=" .. tostring(defeatedCount))
+				if not Environment:IsPublishedPlay() then log("DE-GDD10 MONSTER_REWARD_LEDGER node=" .. tostring(pending.nodeId)
+					.. " eligible=" .. tostring(not repeatClear) .. " defeated=" .. tostring(defeatedCount)) end
 			end
 			nodeState.uses = (nodeState.uses or 0) + 1
 			nodeState.lastMonsterClearTurn = run.turn
@@ -626,9 +393,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 				+ math.floor(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_RESOURCE_SCORE")
 					* party.lastBattleRewardBp / bpFull)
 			if pending.encounterKind == "MONSTER" then
-				self:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
 					pending.battleKey or "", "MONSTER_CLEAR")
-				self:SupportStartGlobalCooldown(run, party, pending.nodeId, "MONSTER")
+				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartGlobalCooldown(run, party, pending.nodeId, "MONSTER")
 			end
 			if pending.isRuins == true then
 				nodeState.consumed = true
@@ -636,7 +403,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 					run.resourceStages = { schemaVersion = 1 }
 				end
 				run.resourceStages[pending.nodeId] = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
-				log("DE-GDD10 RUINS_MONSTER_CLEARED_CONSUMED node=" .. tostring(pending.nodeId))
+				if not Environment:IsPublishedPlay() then log("DE-GDD10 RUINS_MONSTER_CLEARED_CONSUMED node=" .. tostring(pending.nodeId)) end
 			end
 			if pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
 				or pending.encounterKind == "ELITE" then
@@ -675,7 +442,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		end
 		if pending.encounterKind == "MONSTER" then
 			-- A loss releases the claim but does not start the cooldown (preserves existing balance).
-			self:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
 				pending.battleKey or "", "MONSTER_LOSS")
 		end
 		if pending.encounterKind == "MONSTER" then

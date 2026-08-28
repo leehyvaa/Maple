@@ -133,9 +133,9 @@ for (const side of ["PlayerPartyRoot", "RivalPartyRoot"]) {
 const toast = load("ToastGroup.ui");
 requireEntity(toast, "/ui/ToastGroup/MaplestoryToast/Middle/InformText");
 for (const name of ["LeftDeco", "MiddleDeco", "RightDeco"]) {
-  requireSource("RootDesk/MyDesk/Shared/UIShell/MaplestoryToast.mlua", new RegExp(`self\\.${name}\\.Enable = true`), `toast-preserve-${name}`);
+  requireSource("RootDesk/MyDesk/Shared/UIShell/Screen/MaplestoryToast.mlua", new RegExp(`self\\.${name}\\.Enable = true`), `toast-preserve-${name}`);
 }
-forbidSource("RootDesk/MyDesk/Shared/UIShell/MaplestoryToast.mlua", /self\.(?:LeftDeco|MiddleDeco|RightDeco)\.Enable = false/, "toast-static-decoration-disable");
+forbidSource("RootDesk/MyDesk/Shared/UIShell/Screen/MaplestoryToast.mlua", /self\.(?:LeftDeco|MiddleDeco|RightDeco)\.Enable = false/, "toast-static-decoration-disable");
 
 const priorityQueueFiles = [
   "RootDesk/MyDesk/Shared/Common/PriorityQueue.mlua",
@@ -156,8 +156,8 @@ const uiDependencyFiles = [
   "UIStyleSwitch.mlua", "UIStyleToggle.mlua", "UICheckBoxStyleStruct.mlua",
   "UIRadioButtonStyleStruct.mlua", "UISwitchStyleStruct.mlua", "UIToggleStyleStruct.mlua",
 ];
-for (const file of uiDependencyFiles) requireFile(`RootDesk/MyDesk/Shared/UIShell/${file}`);
-forbidSource("RootDesk/MyDesk/Shared/UIShell/UICompoundButtonStyleLogic.mlua", /_Util:/, "ui-component-util-dependency");
+for (const file of uiDependencyFiles) requireFile(`RootDesk/MyDesk/Shared/UIShell/Widgets/${file}`);
+forbidSource("RootDesk/MyDesk/Shared/UIShell/Widgets/UICompoundButtonStyleLogic.mlua", /_Util:/, "ui-component-util-dependency");
 
 const registry = JSON.parse(read("tools/msw/builders/canonical_ui_registry.json"));
 const expectedReferences = [
@@ -242,10 +242,10 @@ for (const [name, entry] of packageEntries) {
 }
 
 for (const excluded of [
-  "RootDesk/MyDesk/Shared/UIShell/RecycleViewTest.mlua",
-  "RootDesk/MyDesk/Shared/UIShell/PressToNotify.mlua",
-  "RootDesk/MyDesk/Shared/UIShell/Util.mlua",
-  "RootDesk/MyDesk/Shared/UIShell/UINumberPadInput.mlua",
+  "RootDesk/MyDesk/Shared/UIShell/Widgets/RecycleViewTest.mlua",
+  "RootDesk/MyDesk/Shared/UIShell/Widgets/PressToNotify.mlua",
+  "RootDesk/MyDesk/Shared/UIShell/Widgets/Util.mlua",
+  "RootDesk/MyDesk/Shared/UIShell/Widgets/UINumberPadInput.mlua",
 ]) {
   if (fs.existsSync(projectPath(excluded))) failures.push(`EXCLUDED_FILE_PRESENT:${excluded}`);
 }

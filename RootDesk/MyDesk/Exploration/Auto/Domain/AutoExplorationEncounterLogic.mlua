@@ -24,8 +24,10 @@ script AutoExplorationEncounterLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildCooperationResponseContext(table run, table proposer, table responder, string playerDirective)
+		-- Supplies the responder's map-derived situation so the policy stays free of pathfinding lookups.
 		return _RivalEncounterPolicyLogic:BuildCooperationResponseContext(
-			run, proposer, responder, playerDirective)
+			run, proposer, responder, playerDirective,
+			_AutoExplorationDecisionLogic:BuildEncounterSituation(run, responder))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -35,12 +37,16 @@ script AutoExplorationEncounterLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ChooseEncounterActionDetail(table run, table party, table other, string directive)
-		return _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(run, party, other, directive)
+		-- Supplies the acting party's map-derived situation so the policy stays free of pathfinding lookups.
+		return _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(run, party, other, directive,
+			_AutoExplorationDecisionLogic:BuildEncounterSituation(run, party))
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ChooseEncounterAction(table run, table party, table other, string directive)
-		return _RivalEncounterPolicyLogic:ChooseEncounterAction(run, party, other, directive)
+		-- Supplies the acting party's map-derived situation so the policy stays free of pathfinding lookups.
+		return _RivalEncounterPolicyLogic:ChooseEncounterAction(run, party, other, directive,
+			_AutoExplorationDecisionLogic:BuildEncounterSituation(run, party))
 	end
 
 	@ExecSpace("ServerOnly")

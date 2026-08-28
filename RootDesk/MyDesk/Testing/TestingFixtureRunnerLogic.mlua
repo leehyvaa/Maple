@@ -1704,7 +1704,7 @@ script TestingFixtureRunnerLogic extends Logic
 			players = { { ownerToken = "USER_TEST_1", registrationId = "REG_01" } }
 		}
 		testSeason.matches["M_TEST_01"] = testMatch
-		local submitExpired = _ChampionsMatchDomainLogic:SubmitRound(testSeason, "USER_TEST_1", { roundIndex = 1, strategyId = "STRAT_STANDARD", strategyPlan = {} }, "OP_ACT_01", 1000)
+		local submitExpired = _ChampionsLeagueLogic:SubmitRound(testSeason, "USER_TEST_1", { roundIndex = 1, strategyId = "STRAT_STANDARD", strategyPlan = {} }, "OP_ACT_01", 1000)
 		cases += 1
 		if submitExpired.ok or submitExpired.code ~= "CHAMPIONS_PHASE_EXPIRED" or testMatch.status ~= "EXPIRED" then
 			log_error("DE-TEST CHAMPIONS_REVAMP_PHASE_EXPIRED_GUARD_FAILED")
@@ -1778,7 +1778,7 @@ script TestingFixtureRunnerLogic extends Logic
 				cooperateTokens = { "ALLY_01" }
 			})
 		}
-		local submitRes = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", userPlan, "ACTION_LOG_01", 1060000)
+		local submitRes = _ChampionsLeagueLogic:SubmitRound(matchSeason, "USER_MAIN", userPlan, "ACTION_LOG_01", 1060000)
 		cases += 1
 		if not submitRes.ok or regUser1.lastStrategyId ~= "BOSS" or regUser1.lastStrategyPlan == nil
 			or #(regUser1.lastStrategyPlan.huntTokens or {}) ~= 0
@@ -1860,14 +1860,14 @@ script TestingFixtureRunnerLogic extends Logic
 		local regLeave = _ChampionsRegistrationDomainLogic:BuildRegistration("USER_LEAVE", "TRACK_A", combatantsUser, 1000000)
 		leaveTestSeason.registrations[regLeave.registrationId] = regLeave
 		_ChampionsMatchDomainLogic:JoinQueue(leaveTestSeason, "USER_LEAVE", 1000000, false)
-		local leaveViewBefore = _ChampionsMatchDomainLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
+		local leaveViewBefore = _ChampionsLeagueLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
 		cases += 1
 		if leaveViewBefore.queued ~= true or leaveViewBefore.queueWaitingCount ~= 1 or leaveViewBefore.queueWaitRemainingMs <= 0 then
 			log_error("DE-TEST CHAMPIONS_BUILD_OWNER_VIEW_QUEUED_FAILED")
 			failed += 1
 		end
 		local leaveRes = _ChampionsMatchDomainLogic:LeaveQueue(leaveTestSeason, "TRACK_A", "PRELIMINARY", "USER_LEAVE")
-		local leaveViewAfter = _ChampionsMatchDomainLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
+		local leaveViewAfter = _ChampionsLeagueLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
 		cases += 1
 		if not leaveRes.ok or leaveRes.removed ~= true or leaveViewAfter.queued == true then
 			log_error("DE-TEST CHAMPIONS_LEAVE_QUEUE_FAILED")
@@ -1964,7 +1964,7 @@ script TestingFixtureRunnerLogic extends Logic
 
 		-- 15. SubmitRound Target Token Whitelist & MatchId Validation
 		local testMatch = activeMatch
-		local submitBadMatch = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", {
+		local submitBadMatch = _ChampionsLeagueLogic:SubmitRound(matchSeason, "USER_MAIN", {
 			matchId = "WRONG_MATCH_ID",
 			roundIndex = testMatch.roundIndex,
 			strategyId = "BALANCE",
@@ -2012,15 +2012,22 @@ script TestingFixtureRunnerLogic extends Logic
 		}
 		local rawSharedReplay = _ChampionsSimulationDomainLogic:BuildChampionshipRawReplay({ memberIds = { "U1_CHAR_1" } }, { dungeonId = "DUN_TOP_SNOW" }, rawSimulation, "DEFAULT", 1)
 		local privacySeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_PRIVACY_TEST")
-		_ChampionsMatchDomainLogic:StoreChampionshipReplayBundle(privacySeason, {
+		-- Step 16: archiving is now a separate step from recording bundle metadata, so the fixture
+		-- performs both explicitly instead of calling one fused domain method.
+		local privacyShared = {
 			replay = rawSharedReplay,
 			dungeonId = "DUN_TOP_SNOW",
 			jobs = {
 				USER_MAIN = { jobId = "JOB_P01", partyId = "P01", directive = "DEFAULT", championshipRound = true, rewardMode = "PRACTICE" },
 				USER_RIVAL = { jobId = "JOB_P02", partyId = "P02", directive = "DEFAULT", championshipRound = true, rewardMode = "PRACTICE" }
 			}
-		}, "M_PRIVACY_01", 1, "V_PRIVACY")
-		local p01Job = _ChampionsMatchDomainLogic:ResolveOwnerChampionshipJob(privacySeason, "USER_MAIN")
+		}
+		local privacyKey = _ChampionsReplayArchiveStorageLogic:BuildCacheKey("SEASON_PRIVACY_TEST",
+			"M_PRIVACY_01", 1, "V_PRIVACY")
+		local privacyArchived = _ChampionsReplayArchiveStorageLogic:SaveReplay(privacyKey, rawSharedReplay)
+		_ChampionsMatchDomainLogic:ApplyChampionshipReplayBundle(privacySeason, privacyShared,
+			"M_PRIVACY_01", 1, privacyKey, privacyArchived ~= nil and privacyArchived.durable == true)
+		local p01Job = _ChampionsLeagueLogic:ResolveOwnerChampionshipJob(privacySeason, "USER_MAIN")
 		cases += 1
 		local p01Replay = p01Job ~= nil and p01Job.replay or nil
 		if p01Replay == nil or p01Replay.parties == nil or p01Replay.parties.P01 == nil or p01Replay.parties.P02 == nil
@@ -2041,15 +2048,15 @@ script TestingFixtureRunnerLogic extends Logic
 				schemaVersion = 1, strategyId = "TREASURE", huntTokens = {}, avoidTokens = {}, cooperateTokens = {}
 			})
 		}
-		local firstSubmitRes = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", round2Plan, "ACTION_LOG_R2_1", 1060000)
-		local duplicateSubmitRes = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", round2Plan, "ACTION_LOG_R2_2", 1060000)
+		local firstSubmitRes = _ChampionsLeagueLogic:SubmitRound(matchSeason, "USER_MAIN", round2Plan, "ACTION_LOG_R2_1", 1060000)
+		local duplicateSubmitRes = _ChampionsLeagueLogic:SubmitRound(matchSeason, "USER_MAIN", round2Plan, "ACTION_LOG_R2_2", 1060000)
 		cases += 1
 		if not duplicateSubmitRes.ok or duplicateSubmitRes.duplicate ~= true then
 			log_error("DE-TEST CHAMPIONS_PLAN_FREEZE_ON_SUBMIT_FAILED")
 			failed += 1
 		end
 		local futurePlan = { roundIndex = 99, memberIds = userPlan.memberIds, strategyId = userPlan.strategyId, strategyPlan = userPlan.strategyPlan }
-		local futureSubmitRes = _ChampionsMatchDomainLogic:SubmitRound(matchSeason, "USER_MAIN", futurePlan, "ACTION_LOG_FUTURE", 1060000)
+		local futureSubmitRes = _ChampionsLeagueLogic:SubmitRound(matchSeason, "USER_MAIN", futurePlan, "ACTION_LOG_FUTURE", 1060000)
 		cases += 1
 		if futureSubmitRes.ok or futureSubmitRes.code ~= "CHAMPIONS_ROUND_MISMATCH" then
 			log_error("DE-TEST CHAMPIONS_FUTURE_ROUND_REJECT_FAILED")
@@ -2069,14 +2076,14 @@ script TestingFixtureRunnerLogic extends Logic
 			failed += 1
 		end
 		-- Before deadline: should not auto-resolve
-		local preDeadlineRes = _ChampionsMatchDomainLogic:ProcessExpiredRoundPreps(prepTestSeason, 1060000)
+		local preDeadlineRes = _ChampionsLeagueLogic:ProcessExpiredRoundPreps(prepTestSeason, 1060000)
 		cases += 1
 		if preDeadlineRes.changed ~= false or prepMatch == nil or prepMatch.roundIndex ~= 1 then
 			log_error("DE-TEST CHAMPIONS_PRE_DEADLINE_AUTO_RESOLVE_FAILED")
 			failed += 1
 		end
 		-- At deadline: should auto-fill and advance to round 2
-		local postDeadlineRes = _ChampionsMatchDomainLogic:ProcessExpiredRoundPreps(prepTestSeason, prepMatch ~= nil and (prepMatch.roundDeadlineUtcMs + 100) or 0)
+		local postDeadlineRes = _ChampionsLeagueLogic:ProcessExpiredRoundPreps(prepTestSeason, prepMatch ~= nil and (prepMatch.roundDeadlineUtcMs + 100) or 0)
 		cases += 1
 		log("DE-TEST DEBUG_T19 ok=" .. tostring(postDeadlineRes.ok) .. " changed=" .. tostring(postDeadlineRes.changed)
 			.. " code=" .. tostring(postDeadlineRes.code) .. " round=" .. tostring(prepMatch ~= nil and prepMatch.roundIndex or -1)

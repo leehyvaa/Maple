@@ -163,6 +163,18 @@ script GameRequestBridgeSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PublishGeneralMailChanged(string reason, integer revision)
+		-- A-4 bundle D (#11): the bridge component used to publish this topic itself, which is a
+		-- BRIDGE -> UISHELL edge, and it was also the root of the one remaining
+		-- TOPIC_ROLE_CROSSING:BRIDGE->UI warning (the subscriber is MailboxUILogic). This class
+		-- already owns every other bridge-originated publish, and SUPPORT is explicitly allowed to
+		-- refresh subscribed screens through the bus (role table note W11), so moving the call here
+		-- closes both findings without changing the wire contract or the topic payload.
+		_UIPresentationEventBusLogic:Publish("GENERAL_MAIL", "CHANGED",
+			_HttpService:JSONEncode({ reason = reason or "", revision = revision }))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyResult(GameRequestBridgeComponent bridgeIn, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
 		local bridge = bridgeIn

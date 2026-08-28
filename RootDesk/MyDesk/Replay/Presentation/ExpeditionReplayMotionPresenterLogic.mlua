@@ -23,8 +23,11 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number Rule(string ruleId)
+		-- Reads one cached motion rule; a missing id is a data defect the catalog reports, never a silent 0.
 		self:EnsureCache()
-		return self.Rules[ruleId] or 0
+		local value = self.Rules[ruleId]
+		if value ~= nil then return value end
+		return _ExpeditionPresentationRuleCatalogLogic:MissingSnapshotRuleZero(ruleId)
 	end
 
 	@ExecSpace("ClientOnly")
