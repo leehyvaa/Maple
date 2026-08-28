@@ -7,7 +7,7 @@ const {
   countSelfInjectionParam,
   countSelfInjectionWrites,
   scanMethodLineBudgets,
-  countHotPathCatalogLookups,
+  countHotPathCatalogLookupsDetail,
   countSilentValidationBails,
   extractPublishedTopics,
   extractSubscribedTopics,
@@ -15,6 +15,13 @@ const {
 } = require("./audit_mlua_extract.cjs");
 const { loadClassRoles, roleOf } = require("./audit_roles.cjs");
 const { runDatasetParamAudit } = require("./audit_dataset_params.cjs");
+
+function readAuditBudgets(baselinePath) {
+  if (!fs.existsSync(baselinePath)) return {};
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(baselinePath, "utf8")); } catch { return {}; }
+  return { ...raw, ...(raw.budgets || {}) };
+}
 
 function parseTopicRegistry(root) {
   const file = path.join(root, "tools", "msw", "presentation_topics.csv");
@@ -31,10 +38,51 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   const failures = [];
   const warnings = [];
   const registry = loadClassRoles();
+  // role_folders.csv is the executable copy of the role-to-folder rule in Architecture_Guide.md,
+  // same pattern as role_dependencies.csv: the guide points at the CSV so they cannot drift.
+  // "*" means the role has no canonical folder (SUPPORT sits next to its owner, FACADE at the
+  // domain root, COMPONENT is a script type, and single-member roles stay where they are).
+  // role_folder_exemptions.csv holds the per-class exceptions that the role->folder table cannot
+  // express: a domain made of a single client feature (Tutorial / Help), a domain with <=3 files
+  // that stays flat (Effects), and classes whose folder matches their NAME while only the declared
+  // role disagrees - those are naming or role problems, and moving the file to chase the metric
+  // would undo a deliberate earlier decision. Same shape as package_adoption_manifest exemptions.
+  // Shared/ is structurally outside this rule: its second-level folders are cross-domain areas
+  // (Persistence / Storage / Audio / Presentation), not role layers. Exclude the path class once
+  // here instead of growing one per-class exemption row for every new Shared implementation.
+  const sharedRoot = path.join(root, "RootDesk", "MyDesk", "Shared");
+  const roleFolderExemptions = new Set();
+  const exemptionsPath = path.join(root, "tools", "msw", "role_folder_exemptions.csv");
+  if (fs.existsSync(exemptionsPath)) {
+    const lines = fs.readFileSync(exemptionsPath, "utf8").replace(/^\ufeff/, "")
+      .split(/\r?\n/).filter((line) => line.trim() !== "");
+    for (let index = 1; index < lines.length; index += 1) {
+      const className = (lines[index].split(",")[0] || "").trim();
+      if (className) roleFolderExemptions.add(className);
+    }
+  }
+  const roleFolders = new Map();
+  const roleFoldersPath = path.join(root, "tools", "msw", "role_folders.csv");
+  if (fs.existsSync(roleFoldersPath)) {
+    const lines = fs.readFileSync(roleFoldersPath, "utf8").replace(/^\ufeff/, "")
+      .split(/\r?\n/).filter((line) => line.trim() !== "");
+    const header = lines[0].split(",");
+    const roleIndex = header.indexOf("role");
+    const foldersIndex = header.indexOf("allowedFolders");
+    for (let index = 1; index < lines.length; index += 1) {
+      const cells = lines[index].split(",");
+      const role = (cells[roleIndex] || "").trim();
+      if (!role) continue;
+      const folders = (cells[foldersIndex] || "").trim();
+      roleFolders.set(role, folders === "*" ? null
+        : new Set(folders.split("|").map((value) => value.trim()).filter(Boolean)));
+    }
+  }
   const baselinePath = path.join(root, "tools", "msw", "audit_baseline.json");
-  const baseline = fs.existsSync(baselinePath)
-    ? JSON.parse(fs.readFileSync(baselinePath, "utf8"))
-    : {};
+  // audit_baseline.json separates `budgets` (targets - never raised to pass the gate) from
+  // `observed` (a factual snapshot that IS re-recorded). Only budgets are enforced, so only budgets
+  // are flattened into the lookup. The flat spread keeps pre-split files readable.
+  const baseline = readAuditBudgets(baselinePath);
   const packageManifestPath = path.join(root, "tools", "msw", "package_adoption_manifest.json");
   const packageManifest = fs.existsSync(packageManifestPath)
     ? JSON.parse(fs.readFileSync(packageManifestPath, "utf8")) : {};
@@ -50,6 +98,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   let selfInjectionWrite = 0;
   let selfInjectionAnyWrite = 0;
   let hotPathCatalogLookup = 0;
+  let hotPathCatalogLookupInLoopTotal = 0;
   let methodLineMax = 0;
   let methodLineOver80 = 0;
   let silentBail = 0;
@@ -82,7 +131,11 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
       className: name,
       excludedKeys: datasetParamAudit.excludedKeys,
     });
-    hotPathCatalogLookup += countHotPathCatalogLookups(stripped);
+    // Gated number = hoistable only; the raw in-loop total stays visible so the step 19 metric
+    // correction cannot be mistaken for the debt disappearing.
+    const catalogLookups = countHotPathCatalogLookupsDetail(stripped);
+    hotPathCatalogLookup += catalogLookups.hoistable;
+    hotPathCatalogLookupInLoopTotal += catalogLookups.total;
     for (const topic of extractPublishedTopics(entry.text)) {
       publishedTopics.add(topic);
       if (!topicPublishers.has(topic)) topicPublishers.set(topic, new Set());
@@ -112,6 +165,25 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
       }
     }
     if (registry.loaded && !registry.map.has(name)) failures.push(`ROLE_UNREGISTERED:${name}`);
+    const relativeToShared = path.relative(sharedRoot, entry.file);
+    const isSharedImplementation = relativeToShared !== ""
+      && !relativeToShared.startsWith(`..${path.sep}`)
+      && relativeToShared !== ".."
+      && !path.isAbsolute(relativeToShared);
+    if (registry.loaded && roleFolders.size > 0 && registry.map.has(name)
+      && !isSharedImplementation && !roleFolderExemptions.has(name)) {
+      // Promoted to failure on 2026-08-28 only after the list reached 0 (28 P2-3 steps a-d).
+      // Same discipline as ROLE_DEPENDENCY: never promote while the list is non-empty, because the
+      // leftovers are the ones that cannot be fixed by moving a file, and they become dead debt.
+      const declaredRole = registry.map.get(name);
+      const allowedFolders = roleFolders.get(declaredRole);
+      if (allowedFolders != null) {
+        const actualLeaf = path.basename(path.dirname(entry.file));
+        if (!allowedFolders.has(actualLeaf)) {
+          failures.push(`ROLE_FOLDER_MISMATCH:${name}:role=${declaredRole}:folder=${actualLeaf}`);
+        }
+      }
+    }
     if (registry.loaded && registry.owners.has(name)) {
       const declaredOwner = registry.owners.get(name);
       const actualOwner = path.relative(root, path.dirname(entry.file)).replaceAll("\\", "/");
@@ -225,6 +297,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
     silentValidationBail: silentBail,
     silentValidationDiagnostics: silentDiagnostics,
     hotPathCatalogLookup,
+    hotPathCatalogLookupInLoopTotal,
     roleCounts,
     facadeOrServiceRoleCount: roleCounts.FACADE_OR_SERVICE || 0,
     publishedTopicCount: publishedTopics.size,

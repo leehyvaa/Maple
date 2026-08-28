@@ -1,0 +1,126 @@
+@Logic
+script GameRequestBridgeFeatureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms Priority-2 package routing is registered before RPC handling begins.
+		log("DE-P2 GAME_REQUEST_BRIDGE_READY")
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetLiveOps(GameRequestBridgeComponent s, string requestId)
+		-- Returns the visible event board projection.
+		local userId = senderUserId
+		_GameRequestBridgeLiveOpsLogic:GetLiveOps(s, userId, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetPriority2Features(GameRequestBridgeComponent s, string requestId)
+		local userId = senderUserId
+		_GameRequestBridgeLiveOpsLogic:GetPriority2Features(s, userId, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetObjectives(GameRequestBridgeComponent s, string requestId)
+		-- Returns quest and achievement progress for the authenticated owner.
+		local userId = senderUserId
+		_GameRequestBridgeObjectiveLogic:GetObjectives(s, userId, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimObjective(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
+		-- Claims one completed objective through the shared mutation dispatcher.
+		local userId = senderUserId
+		_GameRequestBridgeObjectiveLogic:ClaimObjective(s, userId, objectiveId, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimAllObjectives(GameRequestBridgeComponent s, string kind, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeObjectiveLogic:ClaimAllObjectives(s, userId, kind, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetGeneralMail(GameRequestBridgeComponent s, string requestId)
+		-- Returns the general mailbox independently from market mail.
+		local userId = senderUserId
+		_GameRequestBridgeGeneralMailLogic:GetGeneralMail(s, userId, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestReadGeneralMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
+		-- Marks one general mail read through the shared mutation dispatcher.
+		local userId = senderUserId
+		_GameRequestBridgeGeneralMailLogic:ReadGeneralMail(s, userId, mailId, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimGeneralMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
+		-- Claims one general mail attachment through the shared mutation dispatcher.
+		local userId = senderUserId
+		_GameRequestBridgeGeneralMailLogic:ClaimGeneralMail(s, userId, mailId, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimAllGeneralMail(GameRequestBridgeComponent s, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeGeneralMailLogic:ClaimAllGeneralMail(s, userId, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartDialog(GameRequestBridgeComponent s, string dialogId, string requestId)
+		-- Starts one authored dialog through an authenticated read request.
+		local userId = senderUserId
+		_GameRequestBridgeDialogLogic:StartDialog(s, userId, dialogId, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAdvanceDialog(GameRequestBridgeComponent s, string scriptId, string choiceId, string requestId)
+		-- Advances one authored dialog node through an authenticated read request.
+		local userId = senderUserId
+		_GameRequestBridgeDialogLogic:AdvanceDialog(s, userId, scriptId, choiceId, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCancelDialog(GameRequestBridgeComponent s, string requestId)
+		-- Releases the authenticated server conversation whenever the overlay loses ownership.
+		local userId = senderUserId
+		_GameRequestBridgeDialogLogic:CancelDialog(s, userId, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestExecuteOperatorCommand(GameRequestBridgeComponent s, string commandText, string clientActionId)
+		-- Executes one allowlisted operator command through the authenticated mutation path.
+		local userId = senderUserId
+		_GameRequestBridgeOperatorLogic:ExecuteCommand(s, userId, commandText, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorCommands(GameRequestBridgeComponent s, string prefix, string requestId)
+		-- Returns client-safe autocomplete metadata from the server catalog.
+		local userId = senderUserId
+		_GameRequestBridgeOperatorLogic:GetCommands(s, userId, prefix, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorCandidates(GameRequestBridgeComponent s, string prefix, string requestId)
+		local userId = senderUserId
+		_GameRequestBridgeOperatorLogic:GetCandidates(s, userId, prefix, requestId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAcceptQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
+		_GameRequestBridgeObjectiveLogic:MutateQuest(s, senderUserId, objectiveId, "Accept", clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAbandonQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
+		_GameRequestBridgeObjectiveLogic:MutateQuest(s, senderUserId, objectiveId, "Abandon", clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestTrackQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
+		_GameRequestBridgeObjectiveLogic:MutateQuest(s, senderUserId, objectiveId, "Track", clientActionId)
+	end
+
+end

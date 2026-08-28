@@ -20,8 +20,11 @@ script ExpeditionReplayUnitViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number Rule(string ruleId)
+		-- Reads one cached rule; a missing id is a data defect the catalog reports, never a silent 0.
 		self:EnsureCache()
-		return self.Rules[ruleId] or 0
+		local value = self.Rules[ruleId]
+		if value ~= nil then return value end
+		return _ExpeditionPresentationRuleCatalogLogic:MissingSnapshotRuleZero(ruleId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -36,8 +39,8 @@ script ExpeditionReplayUnitViewLogic extends Logic
 		if definition == nil then
 			return nil
 		end
-		if definition.kind == "MONSTER" and context ~= nil and context.unitVisualMode ~= nil
-			and context.unitVisualMode[unitId] == "AVATAR"
+		if definition.kind == "MONSTER" and context ~= nil
+			and _ExpeditionReplayUnitStateLogic:VisualMode(context, unitId) == "AVATAR"
 			and context.rivalAvatarEntities ~= nil then
 			return context.rivalAvatarEntities[definition.entitySlot]
 		end
@@ -74,10 +77,7 @@ script ExpeditionReplayUnitViewLogic extends Logic
 		if definition == nil or definition.kind ~= "MONSTER" then
 			return false
 		end
-		if context == nil or context.unitVisualMode == nil then
-			return false
-		end
-		return context.unitVisualMode[unitId] == "SPRITE"
+		return _ExpeditionReplayUnitStateLogic:VisualMode(context, unitId) == "SPRITE"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -99,8 +99,7 @@ script ExpeditionReplayUnitViewLogic extends Logic
 		if context ~= nil and string.upper(context.presentationKind or "") == "RIVAL" then
 			return true
 		end
-		return context ~= nil and context.unitVisualMode ~= nil
-			and context.unitVisualMode[unitId] == "AVATAR"
+		return _ExpeditionReplayUnitStateLogic:VisualMode(context, unitId) == "AVATAR"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -122,14 +121,12 @@ script ExpeditionReplayUnitViewLogic extends Logic
 		if definition == nil then
 			return
 		end
-		local maximum = 1
-		if context ~= nil and context.unitMaxHp ~= nil and context.unitMaxHp[unitId] ~= nil then
-			maximum = context.unitMaxHp[unitId]
-		else
+		local maximum = _ExpeditionReplayUnitStateLogic:MaxHp(context, unitId)
+		if maximum == nil then
 			maximum = definition.initialMaxHp
 		end
 		if self:UsesPortraitHudHp(context, unitId) then
-			_PartyStatusHudUILogic:ApplyReplayHpCue(unitId, current, maximum,
+			_PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, current, maximum,
 				context ~= nil and (context.presentationKind or "") or "")
 		end
 		if not self:ShouldShowWorldHp(context, unitId) then

@@ -54,6 +54,8 @@ script CharacterDataSupportLogic extends Logic
 		return {
 			schemaVersion = 1,
 			characterId = character.characterId,
+			displayName = character.displayName or character.baseName or character.characterId or "",
+			baseName = character.baseName or character.displayName or "",
 			templateId = character.templateId,
 			level = character.level,
 			promotion = character.promotion,
@@ -210,6 +212,10 @@ script CharacterDataSupportLogic extends Logic
 		local memberIds = {}
 		local squadId = ""
 		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		-- Step 19 (A-11): the two starter potential values are literal-keyed rules, identical for
+		-- every roster entry. Read once; the per-entry choice between them stays in the loop.
+		local highPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
+		local standardPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0)
 		for starterIndex, starter in ipairs(starterRoster) do
 			local template = _CharacterTemplateCatalogLogic:Get(starter.templateId)
 			if template == nil then
@@ -222,23 +228,23 @@ script CharacterDataSupportLogic extends Logic
 			}
 			local generationSeed = _CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
 				.. ":starter:" .. (starter.characterId or tostring(starterIndex)))
+			local personalityTag = _PersonalityPolicyLogic:SelectTag(
+				_CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
+					.. ":starter-personality:" .. (starter.characterId or tostring(starterIndex))))
+			local baseName = _CharacterGenerationCatalogLogic:GetUniqueBaseName(characterMap, generationSeed)
 			local generatedCharacter = {
 				characterId = starter.characterId, templateId = template.templateId,
-				displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characterMap, generationSeed),
-				nameSource = "GENERATED", identityVersion = 2,
+				baseName = baseName, displayName = baseName,
+				nameSource = "GENERATED", identityVersion = 4,
 				appearance = _CharacterGenerationCatalogLogic:BuildAppearance(
 					generationSeed, nil, nil, nil),
 				level = 1, ability = template.ability,
-				potential = starterIndex == highPotentialIndex
-					and _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
-					or _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0),
+				potential = starterIndex == highPotentialIndex and highPotential or standardPotential,
 				uniqueSkillId = _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId),
 				uniqueSkillLevel = 1,
 				stats = stats,
 				skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
-				personalityTag = _PersonalityPolicyLogic:SelectTag(
-					_CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
-						.. ":starter-personality:" .. (starter.characterId or tostring(starterIndex)))),
+				personalityTag = personalityTag,
 				roleTag = starter.roleTag, attackType = starter.attackType
 			}
 			table.insert(characters, generatedCharacter)

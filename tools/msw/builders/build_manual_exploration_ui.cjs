@@ -48,6 +48,9 @@ text("ScreenRoot/Window/Title","",{anchor:"top-center",pos:[0,-54],rect_size:[10
 closeButton("ScreenRoot/Window/CloseButton");
 b.panel("ScreenRoot/Window/ThemeBadge",{anchor:"top-center",pos:[0,-54],pivot:[0.5,1],rect_size:[420,58],color:"#274C24",alpha:0.94,raycast:false,display_order:900});
 text("ScreenRoot/Window/ThemeBadge/Text","초록 이끼 숲",{rect_size:[400,48],size:26,bold:true,color:"#FFF5D6",bestfit:true,min_font_size:18,overflow:1,display_order:901});
+// ThemeBadge is 420px and centered, so its right edge is x=210. The help control sits
+// just past that edge in the brown header, not on the green map panel.
+button("ScreenRoot/Window/RuleCodexButton","ui.manual.help.button",{anchor:"top-center",pivot:[0.5,1],pos:[302,-54],rect_size:[160,88],font_size:24,display_order:910});
 
 // Top-Right Header HUD: Positioned right above CommandPanel (X = 650, center = 920 - 270)
 b.empty("ScreenRoot/Window/HeaderStatus",{anchor:"top-right",pos:[-270,-36],pivot:[0.5,0.5],rect_size:[420,50],display_order:950,enable:true});
@@ -75,9 +78,42 @@ b.panel("ScreenRoot/Window/MapPanel",{pos:[-245,-45],rect_size:[1320,790],color:
 b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",image_ruid:"d025b2a8ae064e9a83f73164028782fa",color:"#FFFFFF",alpha:1,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/MapPanel/ThemeWash",{anchor:"stretch",color:"#FFFFFF",alpha:0.12,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/CommandPanel",{pos:[650,-45],rect_size:[430,790],color:"#FFF3D6",alpha:1,raycast:true,display_order:20});
-b.empty("ScreenRoot/Window/MapPanel/EdgeLayer",{anchor:"stretch",display_order:1});
-b.empty("ScreenRoot/Window/MapPanel/NodeLayer",{anchor:"stretch",display_order:100});
-b.empty("ScreenRoot/Window/MapPanel/RivalLayer",{anchor:"stretch",display_order:800});
+["ScreenRoot/Window/MapPanel/RuleCodexButton","ScreenRoot/Window/MapPanel/EdgeLayer","ScreenRoot/Window/MapPanel/NodeLayer","ScreenRoot/Window/MapPanel/RivalLayer","ScreenRoot/Window/MapPanel/PartyMarker"].forEach((p)=>{ if (b.find(p)) b.remove(p); });
+// Preserve authored node-coordinate spacing. GraphClip is the rectangular viewport:
+// pooled graph children are clipped at the MapPanel edge while ApplyMapCamera keeps
+// the current party centered so off-screen progression remains reachable.
+const GRAPH_CLIP="ScreenRoot/Window/MapPanel/GraphClip";
+const GRAPH="ScreenRoot/Window/MapPanel/GraphClip/GraphHost";
+// MapPanel's authored rect. anchor:"stretch" alone is NOT enough: the runtime resolves these
+// nodes from RectSize, not from the stretch anchors, so leaving RectSize at the UIEmpty default
+// (200x200 for the mask, 100x100 for the hosts) shrank the mask to a ~119x119 world-space square
+// and clipped away every graph node - including the party's current node. Measured 2026-08-27 via
+// UITransformComponent:GetWorldCorners(). Keep this in sync with the MapPanel panel() call above.
+const MAP_RECT=[1320,790];
+b.mask(GRAPH_CLIP,{shape:0,anchor:"stretch",rect_size:MAP_RECT,color:"#FFFFFF",alpha:0,raycast:false,display_order:1});
+b.patch(GRAPH_CLIP,{offset_min:[0,0],offset_max:[0,0],rect_size:MAP_RECT});
+if (b.hasComponent(GRAPH_CLIP,"MOD.Core.SoftMaskComponent")) {
+  b.removeComponent(GRAPH_CLIP,"MOD.Core.SoftMaskComponent");
+}
+if (!b.hasComponent(GRAPH_CLIP,"MOD.Core.MaskComponent")) {
+  throw new Error("GraphClip requires MOD.Core.MaskComponent");
+}
+if (b.hasComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent")) {
+  b.removeComponent("ScreenRoot/Window/MapPanel","MOD.Core.MaskComponent");
+}
+// Keep these stretch-anchored with an explicit MAP_RECT. That is the configuration that shipped at
+// 95105202, where these layers were direct children of MapPanel with anchors 0,0->1,1 and
+// RectSize 1320x790, and ApplyMapCamera's anchoredPosition scroll worked. When GraphClip/GraphHost
+// were introduced the layers kept the stretch anchors but lost the explicit RectSize, so they fell
+// back to the UIEmpty default (100x100) - do not "fix" that by switching the anchor mode.
+function graphHost(path, displayOrder){
+  b.panel(path,{anchor:"stretch",rect_size:MAP_RECT,color:"#DDEFC9",alpha:0,raycast:false,display_order:displayOrder});
+  b.patch(path,{offset_min:[0,0],offset_max:[0,0],rect_size:MAP_RECT});
+}
+graphHost(GRAPH, 1);
+graphHost(`${GRAPH}/EdgeLayer`, 1);
+graphHost(`${GRAPH}/NodeLayer`, 100);
+graphHost(`${GRAPH}/RivalLayer`, 800);
 
 // Runtime pool templates — one authored copy per layer; ManualExplorationMapPresenterLogic clones on demand.
 function buildNodePrefab(path){
@@ -101,20 +137,23 @@ function buildRivalPrefab(path){
   b.panel(`${path}/TagBackground`,{pos:[0,-42],rect_size:[112,40],color:"#21160F",alpha:0.88,raycast:false,display_order:3});
   text(`${path}/Tag`,"AI",{pos:[0,-42],rect_size:[106,34],size:24,bold:true,color:"#FFFFFF",outline:true,outline_color:"#241308",outline_width:2,bestfit:true,min_font_size:20,overflow:1,display_order:4});
 }
-buildNodePrefab("ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab");
-buildEdgePrefab("ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab");
-buildRivalPrefab("ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab");
-b.sprite("ScreenRoot/Window/MapPanel/PartyMarker",{pos:[0,310],rect_size:[100,82],image_ruid:R.ok,color:"#FFE46B",raycast:false,display_order:1000});
-avatar("ScreenRoot/Window/MapPanel/PartyMarker/Avatar",LOOK.scout,{pos:[0,-14],pivot:[0.5,0],rect_size:[72,98],display_order:1001});
+buildNodePrefab(`${GRAPH}/NodeLayer/NodePrefab`);
+buildEdgePrefab(`${GRAPH}/EdgeLayer/EdgePrefab`);
+buildRivalPrefab(`${GRAPH}/RivalLayer/RivalPrefab`);
+b.sprite(`${GRAPH}/PartyMarker`,{pos:[0,310],rect_size:[100,82],image_ruid:R.ok,color:"#FFE46B",raycast:false,display_order:1000});
+avatar(`${GRAPH}/PartyMarker/Avatar`,LOOK.scout,{pos:[0,-14],pivot:[0.5,0],rect_size:[72,98],display_order:1001});
 
 text("ScreenRoot/Window/CommandPanel/StatusText","탐험 상태",{anchor:"top-center",pos:[0,-45],rect_size:[370,64],size:26,bold:true,color:"#55351B",bestfit:true,min_font_size:20,overflow:1});
 text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중",{anchor:"top-center",pos:[0,-120],rect_size:[360,54],size:24,bold:true,color:"#8A3D35",bestfit:true,min_font_size:20,overflow:1});
-button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{anchor:"bottom-center",pos:[0,255],rect_size:[386,68],image_ruid:R.ok,font_size:26,enable:false});
-button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{anchor:"bottom-center",pos:[-100,160],rect_size:[186,76],image_ruid:R.ok,font_size:26});
+// Command-panel buttons are held at >=92px tall so audit_ui_qa's TOUCH_TARGET gate stays green on
+// mobile; the vertical pos values are spaced to match. Editing ui/ManualExplorationUI.ui directly
+// does not survive a builder re-run - change the sizes here.
+button("ScreenRoot/Window/CommandPanel/EscapeButton","탈출 포트 사용",{anchor:"bottom-center",pos:[0,290],rect_size:[386,92],image_ruid:R.ok,font_size:26,enable:false});
+button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{anchor:"bottom-center",pos:[-100,200],rect_size:[186,92],image_ruid:R.ok,font_size:26});
 text("ScreenRoot/Window/CommandPanel/Action1CooldownText","",{anchor:"bottom-center",pos:[-100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
-button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{anchor:"bottom-center",pos:[100,160],rect_size:[186,76],font_size:26});
+button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{anchor:"bottom-center",pos:[100,200],rect_size:[186,92],font_size:26});
 text("ScreenRoot/Window/CommandPanel/Action2CooldownText","",{anchor:"bottom-center",pos:[100,120],rect_size:[186,26],size:19,bold:true,color:"#111111",alignment:4,bestfit:true,min_font_size:14,overflow:1});
-button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,32],rect_size:[386,76],font_size:26});
+button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[0,32],rect_size:[386,92],font_size:26});
 
 // Local-only exploration cargo overlay. Runtime owns GridView recycling and never mutates the Run snapshot.
 b.panel("ScreenRoot/Window/InventoryRoot",{rect_size:[980,620],color:"#FFF3D6",alpha:1,raycast:true,enable:false,display_order:2200});
@@ -223,7 +262,7 @@ button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"b
 
 // Abandon expedition button (Pinned to the bottom-left inside MapPanel)
 if (b.find("ScreenRoot/Window/AbandonButton")) b.remove("ScreenRoot/Window/AbandonButton");
-button("ScreenRoot/Window/MapPanel/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[16,16],rect_size:[170,60],font_size:24,display_order:1500});
+button("ScreenRoot/Window/MapPanel/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[16,16],rect_size:[170,92],font_size:24,display_order:1500});
 
 // Abandon expedition confirmation popup
 b.empty("ScreenRoot/AbandonConfirmRoot",{anchor:"stretch",enable:false,display_order:4000});
@@ -231,8 +270,8 @@ b.panel("ScreenRoot/AbandonConfirmRoot/Dim",{anchor:"stretch",color:"#100B08",al
 b.panel("ScreenRoot/AbandonConfirmRoot/Window",{rect_size:[880,480],color:"#1C130E",alpha:1,raycast:true,image_ruid:"360816ef52c648b788f50821e360e732"});
 text("ScreenRoot/AbandonConfirmRoot/Window/Title","원정 포기",{anchor:"top-center",pos:[0,-42],rect_size:[760,60],size:38,bold:true,color:"#FFA8A8",outline:true,outline_color:"#2A0808",outline_width:3});
 text("ScreenRoot/AbandonConfirmRoot/Window/Body","원정을 포기하시겠습니까?\n원정에서 얻은 자원과 경험치를 모두 잃고,\n원정에 소모된 에너지는 돌려받을 수 없습니다.",{anchor:"middle-center",pos:[0,15],rect_size:[780,180],size:25,bold:true,color:"#FFF0E6",alignment:4,bestfit:true,min_font_size:20,overflow:1});
-button("ScreenRoot/AbandonConfirmRoot/Window/YesButton","예",{anchor:"bottom-center",pos:[-140,55],rect_size:[220,80],font_size:28,image_ruid:R.button});
-button("ScreenRoot/AbandonConfirmRoot/Window/NoButton","아니오",{anchor:"bottom-center",pos:[140,55],rect_size:[220,80],font_size:28,image_ruid:R.ok});
+button("ScreenRoot/AbandonConfirmRoot/Window/YesButton","예",{anchor:"bottom-center",pos:[-140,55],rect_size:[220,92],font_size:28,image_ruid:R.button});
+button("ScreenRoot/AbandonConfirmRoot/Window/NoButton","아니오",{anchor:"bottom-center",pos:[140,55],rect_size:[220,92],font_size:28,image_ruid:R.ok});
 
 // Rival avatars and slash effect for encounter approach scene.
 // Placed in ActivityRoot alongside ally avatars (GatherGuardian/Scout/Mage) so both parties render together.
@@ -243,6 +282,7 @@ b.sprite("ScreenRoot/ActivityRoot/Slash",{pos:[0,-120],rect_size:[400,200],image
 
 b.patch("ScreenRoot/Window/Title",{display_order:900,enable:false});
 b.patch("ScreenRoot/Window/ThemeBadge",{display_order:900});
+b.patch("ScreenRoot/Window/RuleCodexButton",{display_order:910});
 b.patch("ScreenRoot/Window/CloseButton",{display_order:1000});
 b.patch("ScreenRoot/Window/CloseButton/Icon",{display_order:1001});
 b.patch("ScreenRoot/Window/InventoryRoot/CloseButton",{display_order:2210});
@@ -264,7 +304,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action1CooldownText:"ScreenRoot/Window/CommandPanel/Action1CooldownText",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",Action2CooldownText:"ScreenRoot/Window/CommandPanel/Action2CooldownText",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
-  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",
+  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",RuleCodexButton:"ScreenRoot/Window/RuleCodexButton",
   AbandonConfirmRoot:"ScreenRoot/AbandonConfirmRoot",AbandonConfirmTitle:"ScreenRoot/AbandonConfirmRoot/Window/Title",AbandonConfirmBody:"ScreenRoot/AbandonConfirmRoot/Window/Body",
   AbandonConfirmYesButton:"ScreenRoot/AbandonConfirmRoot/Window/YesButton",AbandonConfirmNoButton:"ScreenRoot/AbandonConfirmRoot/Window/NoButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",
@@ -274,7 +314,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   HeaderClosureText:"ScreenRoot/Window/HeaderStatus/ClosureChip/Value",
   HeaderPortText:"ScreenRoot/Window/HeaderStatus/PortStatusBadge",
   StatusText:"ScreenRoot/Window/CommandPanel/StatusText",
-  RivalSummaryText:"ScreenRoot/Window/CommandPanel/RivalSummaryText",PartyMarker:"ScreenRoot/Window/MapPanel/PartyMarker",
+  RivalSummaryText:"ScreenRoot/Window/CommandPanel/RivalSummaryText",PartyMarker:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/PartyMarker",
   ActivityRoot:"ScreenRoot/ActivityRoot",ActivityTitle:"ScreenRoot/ActivityRoot/Title",ActivityLog:"ScreenRoot/ActivityRoot/ActivityLog",TrapNotice:"ScreenRoot/ActivityRoot/TrapNotice",
   GatherGuardian:"ScreenRoot/ActivityRoot/Guardian",GatherScout:"ScreenRoot/ActivityRoot/Scout",GatherMage:"ScreenRoot/ActivityRoot/Mage",
   Ore1:"ScreenRoot/ActivityRoot/Ore1",Ore2:"ScreenRoot/ActivityRoot/Ore2",Ore3:"ScreenRoot/ActivityRoot/Ore3",SealedChest:"ScreenRoot/ActivityRoot/SealedChest",
@@ -290,7 +330,7 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   EncounterAttackButton:"ScreenRoot/EncounterRoot/Window/AttackButton",EncounterCooperateButton:"ScreenRoot/EncounterRoot/Window/CooperateButton",EncounterRetreatButton:"ScreenRoot/EncounterRoot/Window/RetreatButton",
   EncounterRival1:"ScreenRoot/ActivityRoot/Rival1",EncounterRival2:"ScreenRoot/ActivityRoot/Rival2",EncounterRival3:"ScreenRoot/ActivityRoot/Rival3",EncounterSlash:"ScreenRoot/ActivityRoot/Slash",
   EventEffectEntity:"ScreenRoot/EventRoot/Window/EventFx",
-  NodePrefab:"ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab",EdgePrefab:"ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab",RivalPrefab:"ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab"
+  NodePrefab:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer/NodePrefab",EdgePrefab:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/EdgeLayer/EdgePrefab",RivalPrefab:"ScreenRoot/Window/MapPanel/GraphClip/GraphHost/RivalLayer/RivalPrefab"
 }}});
 console.log(JSON.stringify({output:"ui/ManualExplorationUI.ui",entities:b.listEntities().length,prefabs:["NodePrefab","EdgePrefab","RivalPrefab"]}));
 

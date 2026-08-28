@@ -95,7 +95,7 @@ function recycler(b, path, header, itemKey) {
 {
   const b = create("DialogUI");
   b.empty("ScreenRoot", { anchor: "stretch", enable: false });
-  b.upsertComponent("/ui/DialogUI/ScreenRoot", "script.Priority2KeyboardInputComponent", { Context: "DIALOG" });
+  b.upsertComponent("/ui/DialogUI/ScreenRoot", "script.UIScreenKeyboardInputComponent", { Context: "DIALOG" });
   b.sprite("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#17120D", alpha: 0.46, raycast: true });
   safeArea(b, "ScreenRoot/SafeArea");
   applyCloseChrome(b, "ScreenRoot/SafeArea/CloseButton");
@@ -138,7 +138,7 @@ function recycler(b, path, header, itemKey) {
 }
 {
   const b = create("OperatorCommandConsoleUI"); shell(b, "ui.p2.command.title", [1240, 660]);
-  b.upsertComponent("/ui/OperatorCommandConsoleUI/ScreenRoot", "script.Priority2KeyboardInputComponent", { Context: "OPERATOR_COMMAND" });
+  b.upsertComponent("/ui/OperatorCommandConsoleUI/ScreenRoot", "script.UIScreenKeyboardInputComponent", { Context: "OPERATOR_COMMAND" });
   b.textInput("ScreenRoot/SafeArea/Window/CommandInput", { pos: [-80, 90], rect_size: [850, 88], placeholder: "Command" });
   button(b, "ScreenRoot/SafeArea/Window/ExecuteButton", "ui.p2.command.execute", { pos: [480, 90], rect_size: [210, 88] });
   b.panel("ScreenRoot/SafeArea/Window/CandidateList", { pos: [-270, -100], rect_size: [520, 300], color: "#FFF3D6", alpha: 1, raycast: true });

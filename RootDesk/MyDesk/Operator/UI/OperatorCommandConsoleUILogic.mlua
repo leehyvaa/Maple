@@ -37,13 +37,14 @@ script OperatorCommandConsoleUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Open()
-		-- Opens the console and displays catalog-backed candidates.
-		self.ScreenRoot.Enable = false
+	method void OpenAuthorizedConsole(boolean authorizedFromAdmin, table authorizedCandidates)
+		-- Always revalidates this independently opened privileged surface on the server.
+		self.ScreenRoot.Enable = true
+		self.ResultText.Text = ""
 		self.AuthorizationRequestId = "commands:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
-		else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
+		else _UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -64,7 +65,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	method void RequestCandidates(string prefix)
 		local bridge = self:GetBridge()
 		self.CandidateRequestId = "candidates:" .. _UtilLogic:NewGuid()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetOperatorCandidates(bridge, prefix or "", self.CandidateRequestId) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCandidates(bridge, prefix or "", self.CandidateRequestId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -124,7 +125,7 @@ script OperatorCommandConsoleUILogic extends Logic
 			table.insert(self.History, commandText)
 			while #self.History > 32 do table.remove(self.History, 1) end
 			self.HistoryIndex = #self.History + 1
-			_GameRequestBridgePriority2Logic:RequestExecuteOperatorCommand(bridge, commandText, "command:" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeFeatureLogic:RequestExecuteOperatorCommand(bridge, commandText, "command:" .. _UtilLogic:NewGuid())
 		end
 	end
 
@@ -168,7 +169,7 @@ script OperatorCommandConsoleUILogic extends Logic
 		if event.Action == "GetOperatorCommands" and self.AuthorizationRequestId ~= "" then
 			if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
 			self.AuthorizationRequestId = ""
-			if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
+			if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "") return end
 			self.ScreenRoot.Enable = true
 			self:ScheduleCandidates("")
 			return

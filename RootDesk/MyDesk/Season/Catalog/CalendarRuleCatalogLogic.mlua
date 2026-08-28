@@ -58,11 +58,16 @@ script CalendarRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetInteger(string ruleId)
-		-- Returns integer for the current caller.
+		-- Returns one validated calendar rule. A missing id is a data contract violation, not a 0.
 		if not self:EnsureLoaded() then
 			return 0
 		end
-		return self.Rules[ruleId or ""] or 0
+		local value = self.Rules[ruleId or ""]
+		if value == nil then
+			log_error("DE-DATA CALENDAR_RULE_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
+		return value
 	end
 
 	@ExecSpace("ServerOnly")

@@ -263,11 +263,13 @@ script HeadlessCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table AssembleBattleResult(table units, table cues, table projectiles, table coverage, table rng,
 		table encounter, integer seed, string winner, integer endTick, integer basisPoints, integer maxTicks)
+		-- Builds the server-authoritative public battle summary consumed by replay and report projectors.
 		local partyStates = {}
 		local partyDamageDealt = 0
 		local partyDamageTaken = 0
 		local partyPrevented = 0
 		local partyHealing = 0
+		local partyProtectionDone = 0
 		local aiDecisionCount = 0
 		local damageCueCount = 0
 		local firstWindupTick = 0
@@ -282,13 +284,17 @@ script HeadlessCombatLogic extends Logic
 			aiDecisionCount += unit.aiDecisionCount or 0
 			if unit.team == "PARTY" then
 				local hpBp = math.floor(math.max(0, unit.hp) * basisPoints / math.max(1, unit.maxHp))
-				table.insert(partyStates, { characterId = unit.characterId, hp = unit.hp, maxHp = unit.maxHp, hpBp = hpBp,
+				table.insert(partyStates, { characterId = unit.characterId, displayName = unit.displayName,
+					appearance = unit.appearance,
+					hp = unit.hp, maxHp = unit.maxHp, hpBp = hpBp,
 					damageDealt = unit.damageDealt or 0, damageTaken = unit.damageTaken or 0,
-					prevented = unit.prevented or 0, healing = unit.healingDone or 0 })
+					prevented = unit.prevented or 0, healing = unit.healingDone or 0,
+					protectionDone = unit.protectionDone or 0 })
 				partyDamageDealt += unit.damageDealt or 0
 				partyDamageTaken += unit.damageTaken or 0
 				partyPrevented += unit.prevented or 0
 				partyHealing += unit.healingDone or 0
+				partyProtectionDone += unit.protectionDone or 0
 			end
 		end
 		local droppedCues = _HeadlessCombatResultLogic:GetDroppedCueCount()
@@ -325,6 +331,8 @@ script HeadlessCombatLogic extends Logic
 				bossMaxHpTotal += math.max(0, unit.maxHp or 0)
 			end
 		end
+		local bossContributionBp = bossMaxHpTotal > 0
+			and math.min(basisPoints, math.floor(bossDamageDealt * basisPoints / bossMaxHpTotal)) or nil
 		return {
 			schemaVersion = 2,
 			simRuleVersion = self.SimRuleVersion,
@@ -347,8 +355,10 @@ script HeadlessCombatLogic extends Logic
 			defeatedMonsterIds = defeatedMonsterIds,
 			bossUnitCount = bossUnitCount, bossDamageDealt = bossDamageDealt,
 			bossHpRemaining = bossHpRemaining, bossMaxHpTotal = bossMaxHpTotal,
+			bossContributionBp = bossContributionBp,
 			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
 			partyPrevented = partyPrevented, partyHealing = partyHealing,
+			partyProtectionDone = partyProtectionDone,
 			cues = cues,
 			droppedCues = droppedCues,
 			degradedCues = degradedCues,

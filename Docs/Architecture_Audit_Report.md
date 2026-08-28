@@ -27,10 +27,96 @@
 
 ## 2. 최종 구조 판정
 
-### 2026-07-30 실측 (현행 정본)
+### 2026-08-27 실측 (현행 정본)
+
+**게이트는 현재 red다.** 아래는 `feature/League`(P0-1 오탐 수정 반영 후) 실측값이며, **이 절이
+지표의 정본**이다. 재현 명령은 §1 하단과 동일하다.
+
+```text
+node tools/msw/audit_release.cjs
+  ok=false  failures=214  warnings=33
+```
+
+> **2026-08-28 최신 이동 (feature/League 종료 시점 실측)**: `failures=112  warnings=22`.
+> `classes 457` / `edges 1,983` / `mutual` **0** / `scc` **3** / `oversizedClasses` **34** /
+> `layerViolations` **0** / `roleDependency.violations` **1** / `masterData.driftedCsv` **0** /
+> 서버 RPC 109 / `.mlua`·`.codeblock` **457/457**.
+>
+> `failures=112`의 구성은 `METHOD_LINE_BUDGET` 66 · `CLASS_LINE_BUDGET` 33 ·
+> `CLASS_METHOD_BUDGET` 5 · `DEPENDENCY_SCC` 3 · `TUNING_CANDIDATE_REGRESSION` 1 ·
+> `ROLE_DEPENDENCY` 1 · `SELF_INJECTION_{PARAM,WRITE,ANY_WRITE}_BUDGET` 3이며 **전부 줄 수·메서드
+> 수·순환·예산 지표다. 런타임 동작에 영향을 주는 실패는 0건이다.** 게이트가 red인 것은 부팅·동작
+> 문제가 아니라 **명시적으로 이연한 구조 부채**다.
+>
+> **명시적 이연(기한 없는 부채가 아님)**: `METHOD_LINE_BUDGET` 66 + `CLASS_LINE_BUDGET` 33 = 99건은
+> [`League_Structure_Remaining_Work_Plan_20260827.md` §12.3 · §15.4](League_Structure_Remaining_Work_Plan_20260827.md)에서
+> 소유자 결정 대기로 이연했다. 이연 3건(`HeadlessCombatLogic` 이동+`sourcePin` 재핀 /
+> `AvatarAppearanceUILogic` 개명 / `ClientDisplaySettingsLogic` 역할 재판정)도 같은 절에 사유가 있다.
+>
+> **안전망 상태**: 결정론 회귀 2종 + 감사 6종 green에 더해 **도메인 픽스처 스위트가 완주한다 —
+> 새 기준선 `cases=166 / failed=0` (6.1초)**. 직전 기록은 2026-08-04 `cases=73`이었다. 측정은
+> 타이머 경계 뒤에서 했다([`Operations/Maker_Runtime_Performance.md` §12~13](Operations/Maker_Runtime_Performance.md)).
+> 같은 문서 §12는 **동기 `maker_execute_script` 스택에서 얻은 초 단위 수치를 제품 판정 근거로
+> 쓰지 말라는 규칙의 재발 사례**를 기록한다 — 2026-08-28에 그 함정으로 "챔피언스 라운드 43분,
+> 출하 불가"를 잘못 보고했고, 실제 값은 355 ms였다.
+>
+> **2026-08-27 이전 이동 (세션 3 실측)**: `failures=190  warnings=33`.
+> 계획서 단계 4~7·9 완주 + 단계 11 부분 진행 결과다 — `ROLE_UNREGISTERED` 7→0,
+> `UI_SESSION_RESET_MISSING` 1→0, `RUID_LITERAL` 3→0, `TOPIC_UNREGISTERED` 2→0,
+> `DEPENDENCY_SCC` 5→**4**(리플레이 체인 소멸), `hotPathCatalogLookup` 76→**67**.
+> `oversizedClasses` 40 / `roleDependency.violations` 13 / `selfInjectionParam` 21 /
+> `tuningNumberCandidates` 798은 **무변화**이며 단계 10 이후의 작업 대상이다.
+> `hotPathCatalogLookup` 예산 36은 호이스팅만으로 도달 불가로 판정됐다 —
+> 근거는 [`League_Structure_Improvement_Plan_20260827.md` §10.11-(f)](League_Structure_Improvement_Plan_20260827.md).
+>
+> **2026-08-27 이전 이동 (같은 날 세션 2 실측)**: `failures=204  warnings=33`.
+> 계획서 **단계 1~3(P0 전부)이 종료**된 결과다 — 단계 2([P0-2] 상시 red 회귀 5종 +
+> `GATE_SCRIPT_UNWIRED` ×2) 전부 green, 단계 3([P0-3]) `MASTER_FILE_HASH` 4→0 ·
+> `MASTER_CSV_DRIFT` 5→0. `masterData`는 `declaredFiles 11 / declaredContracts 14 / driftedCsv 0`이며
+> 던전 편성 110행이 `master/dungeon_monster_pools.json` authoring 데이터로 승격됐다(내용 무변경).
+> 아래 표에서 함께 움직인 칸은 `master/` 행뿐이다 — 구조 지표(classes / scc / oversized /
+> `ROLE_DEPENDENCY` / self-injection / `hotPathCatalogLookup` / `tuningNumberCandidates` /
+> `uiEntityMax`)는 **전부 그대로**이며, 그것이 단계 4 이후의 작업 대상이다. 진행 기록은
+> [`League_Structure_Improvement_Plan_20260827.md` §10.7~10.10](League_Structure_Improvement_Plan_20260827.md).
+
+| 축 | 실측 | 계약 | 판정 |
+|---|---:|---|---|
+| classes / edges(stripped) | 439 / 1,921 | — | 밀도 4.38 |
+| `mutual` / `scc` | 9 / 5 | 0 / 0 | ❌ |
+| `applicationPeerEdges` / `layerViolations` / `facadeBackReferences` | 0 / 2 / 0 | 0 / 0 / 0 | ❌ |
+| `oversizedClasses` | 40 | 0 | ❌ |
+| `ROLE_DEPENDENCY` 위반 / `TOPIC_ROLE_CROSSING` | 13 / 1 | 0 / 0 | ❌ / 경고 |
+| `augmentedEdges` / `augmentedMutual` / `augmentedScc` | 1,981 / 19 / 5 | 경고 (선재 부채) | 경고 |
+| `selfInjectionParam` / `Write` / `AnyWrite` | 21 / 4 / 4 | 0 / 0 / 0 | ❌ (raw 75 / 1,324) |
+| `methodLineBudgetMax` / `over80` | 598 / 8 | 예산 80 | ❌ |
+| `hotPathCatalogLookup` | 76 | ≤36 | ❌ |
+| `uiEntityMax` / `manualExplorationUiEntities` | 200 / 160 | ≤173 / ≤127 | ❌ |
+| `facadeOrServiceRoleCount` (역할 폴백) | 0 | 0 | ✅ |
+| `tuningNumberCandidates` | 798 | ≤143 | ❌ |
+| `silentValidationBail` / `diagnostics` | 113 / 182 | 판정은 Gap(≤0) | Gap −69 ✅ |
+| `master/` 선언 파일·계약 / `driftedCsv` | 10 · 13 / 0 → **11 · 14 / 0** | 실패 규칙 | ✅ P0-3 종료 |
+| `.mlua` / `.codeblock` | 439 / 439 (쌍 일치) | 실패 규칙 | ✅ |
+| `.ui` / UserDataSet / LocaleDataSet / CSV / manifest 행 | 34 / 174 / 8 / 182 / 174 | 실패 규칙 | ✅ |
+| Server RPC | 109 | rate limit 등록 확인 대상 | ✅ |
+| `fillerComments` | 740 (기준선 796) | 신규 유입 차단 | ✅ |
+
+역할 분포 439클래스: DOMAIN 57 · CATALOG 56 · SUPPORT 51 · PRESENTATION 47 · UISHELL 46 ·
+COMPONENT 34 · POLICY 27 · UI 25 · BRIDGE 20 · APPLICATION 18 · STORAGE 11 · UTIL 11 ·
+FACADE 9 · LOADER 6 · REPOSITORY 5 · FIXTURE 5 · CODEC 4 · AGGREGATE 3 · VALIDATOR 3 · REGISTRY 1.
+
+#### 게이트가 red인 채로 기능 개발이 진행된 기간 (사실 기록)
+
+2026-07-30 시점의 아래 기록(`ok=true` / 273클래스 / `oversizedClasses` 0)은 그때의 사실이었지만,
+그 뒤 약 4주간 `develop`·`feature/UI&UX`·`feature/League` 작업이 게이트 red 상태로 계속 진행됐고
+이 문서는 갱신되지 않았다. 그 결과 감사 보고서·`audit_baseline.json`·실측의 삼중 표류가 발생했고,
+게이트는 "지키는 규칙"이 아니라 상시 red 소음이 됐다. 숨기지 않고 남긴다 —
+재발 방지 정책은 [`Operations/Release_Runbook.md`](Operations/Release_Runbook.md)의 red 병합 규칙이다.
+
+<details>
+<summary>이전 회차 기록 (2026-07-30) — 당시 사실, 현행 정본 아님</summary>
 
 5차 F1~F15 / 후속 W1~W15 / 6차 전 항목과 7차 A/P/T/D 전 항목이 종결됐다. 이전 계획서는
-[`Archive/`](../Archive/README.md)에 보관하며, **이 절이 지표의 정본**이다.
+[`Archive/`](../Archive/README.md)에 보관한다.
 표의 수치는 2026-07-30 7차 계획 전체 완료 후 재실측값이다. 이전 판의 269클래스 / 1,167엣지 /
 `tuningNumberCandidates` 139 서술은 낡은 값이었다.
 
@@ -74,6 +160,8 @@ REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATO
 | `AUGMENTED_DEPENDENCY_SCC` 1 | UI/Presentation topic 경유 체인 |
 | `MASTER_POSITIONAL_SELECTOR` 2 | `master/skills.json`의 `BACKMOST_ENEMY`, `FRONTMOST_ENEMY` (role=`reference`라 재생성 보장 대상 아님) |
 
+</details>
+
 <details>
 <summary>이전 회차 기록 (2026-07-25 ~ 2026-07-26)</summary>
 
@@ -82,6 +170,35 @@ REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATO
 > **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [3~4차 계획서](../Archive/Architecture_Improvement_Plan_20260726.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료.
 
 </details>
+
+> **2026-08-28 — `UI_STATIC_SLOT_BUDGET` 래칫을 123 기준에서 160 기준으로 옮겼다.** 위 2026-07-26 기록의
+> 799 → 123 최적화 이후, `ManualExplorationUI.ui`는 **123 → 160**이 됐다. 원장은 **신규 39 − 삭제 2 = +37**이고
+> 8개 기능에 하나도 빠짐없이 귀속된다(헤더 상태칩 11 · 포기 확인창 7 · 노드기능 선택창 7 ·
+> `GraphClip`/`GraphHost` 재구성 6 · 커맨드 패널 그룹·쿨다운 5 · 라이벌 3 + Slash 4 · 규칙집·테마 배지 2 ·
+> 이벤트 PassButton 1 · 맵 AbandonButton 1 = 39, 삭제는 `OpenButton`·`CommandPanel/GaugeText` 2).
+> 추가로 17개는 새 `GraphHost` 하위로 **이전만** 됐다(순증 0). 전체 원장:
+> [`League_Structure_Remaining_Work_Plan_20260827.md` §9.20](League_Structure_Remaining_Work_Plan_20260827.md).
+>
+> 이 예산은 **`ManualExplorationUI.ui` 단 하나에만 걸린 회귀 방지 래칫**이고(다른 33개 `.ui`에는 파일 전용
+> 예산이 없다) 값 127은 달성값 123 + 여유 4였다. 즉 "799로 되돌아가지 마라"는 뜻이지 "128은 위험하다"가
+> 아니다. **모든 `.ui` 공통 상한 `uiEntityMax=173`은 여유 13으로 계속 지켜진다(160 < 173).**
+> 새 래칫은 실측값 **160**으로 잡았다 — 173으로 열면 다음 회귀를 못 잡는다.
+>
+> 160 → 127 강행은 기각했다(계획서 §10). 프리팹 변환 6군데가 필요하고 그중 **아이콘이 칩마다 다른
+> 헤더 칩과 텍스트가 창마다 다른 확인창은 클론 복원 충실도를 로그로 완전 검증할 수 없다.**
+> 서브트리 분리 경로는 `UIBuilder`에 이동/복사 API가 없어 33엔티티를 컴포넌트까지 재작성해야 한다.
+> 두 경로 모두 정확히 127(여유 0)에 착지한다 — 얻는 것은 게이트 한 줄, 잃는 것은 검증 가능성이다.
+
+> ⚠ **2026-08-28 — `uiEntityMax`는 172 / 상한 173, 여유 1이다.** 27a·27b가 `ExpeditionPresentationUI.ui`
+> 200 → 146, `HeadquartersUI.ui` 180 → 172로 내렸고, 이제 **최대값 파일은 `HeadquartersUI.ui` 172**다.
+> 즉 **그 화면에 엔티티 1개만 더 추가되면 게이트가 깨진다.**
+>
+> 조건: `HeadquartersUI.ui`(또는 `ExpeditionPresentationUI.ui`)에 기능을 추가할 때는
+> **프리팹화(정적 슬롯 N개 → 템플릿 1개 + 런타임 `Clone`)를 같은 작업에서 동반한다.**
+> 27a의 `HeadquartersUILogic:GetChampionsRosterButtons()`와 27b의
+> `ExpeditionPresentationUILogic:EnsureFormationCandidateSlots()`가 그 관용구의 참조 구현이다.
+> `countUiEntities`는 프리팹 템플릿도 1개로 계상하므로, N개 슬롯을 템플릿 1개로 바꾸면 순 −(N−1)이 남는다.
+> 예산을 올려 해결하지 않는다 — 173은 **모든 `.ui` 공통 상한**이고 파일 전용 래칫이 아니다.
 
 프로젝트 업무 클래스는 사용자 정의 상속 계층 없이 MSW 엔진의 `Logic`/`Component` 생명주기만
 상속합니다. 기능 재사용은 상속이 아니라 작은 Domain/Policy/Catalog와 DTO 조합을 사용합니다.
@@ -191,7 +308,7 @@ Match의 `BASIS_POINTS_DENOMINATOR`를 비교합니다. canonical이 유효하�
 | entitlement·상점·시장 | `Entitlement*Data`, `ShopProductData`, `Market*Data` |
 | 클라이언트 화면 튜닝 | `UIPresentationRuleData`, `FacilityPresentationRuleData`, `ManualPresentation*Data`, `ExpeditionPresentation*Data` |
 | UI·서버 문구 | `Locale*Data` 8개(도메인별 분할), `SystemTextData`, `ContentLocaleKeys` |
-| RUID | `*VisualData` 또는 `PresentationAssetData` |
+| RUID | 전용 `*VisualData`, 공용 logical/default `PresentationAssetData`, PC/mobile 최종값 `PresentationAssetVariantData`, BGM `BGMTrackData` |
 
 코드에 있던 정찰/전투/탐험/시설/시즌/연맹/시장/정산/캐릭터 수치와 프레젠테이션 좌표·색상은
 도메인별 typed rule로 이동했습니다. basis-point와 percent 단위처럼 persisted schema를 정의하는 행은

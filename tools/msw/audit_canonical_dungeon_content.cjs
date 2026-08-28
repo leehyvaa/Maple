@@ -130,7 +130,12 @@ const expectedCounts = {
   DungeonMonsterPoolData: 110,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
-  MonsterDropData: 152,
+  // 147 = 61 BASE theme_material + 61 BASE skill stone + 10 HIDDEN material (5 bosses x 2)
+  //     + 5 HIDDEN awakened skill stone + 10 curated HIDDEN skill stone.
+  // Was 152 while ten monsters served as hidden bosses (two HIDDEN material rows each). Hidden bosses
+  // are now one per theme, so five bosses carry HIDDEN material rows; the ten curated HIDDEN skill
+  // stones are preserved as-is rather than deleted when a monster stops being a hidden boss.
+  MonsterDropData: 147,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -211,7 +216,15 @@ for (const row of data.DungeonDimensionalBossPoolData) {
   const dungeon = dungeonById.get(row.dungeonId);
   const monster = monsterById.get(row.monsterId);
   if (dungeon && monster) {
-    check(monster.themeId === dungeon.themeId, `${row.dungeonId}:${row.monsterId} dimensional theme mismatch`);
+    // Dimensional bosses are graded, not themed: one boss per dungeon grade, shared by all five
+    // themes of that grade. The previous theme-match check encoded the retired per-theme design and
+    // could not hold once five dungeons of one grade point at a single monster, because a monster
+    // declares exactly one themeId. The grade contract replaces it so the guard is not just dropped.
+    // dungeon.gradeOrder (LOWER..HIGHEST = 1..4) and monster.sourceGradeOrder (LOW..TOP = 1..4)
+    // share the same numbering, so the orders are compared directly instead of mapping the labels.
+    check(Number(monster.sourceGradeOrder) === Number(dungeon.gradeOrder),
+      `${row.dungeonId}:${row.monsterId} dimensional grade mismatch`
+      + ` (monster ${monster.sourceGrade} vs dungeon ${dungeon.grade})`);
     check(monster.monsterKind === "BOSS", `${row.dungeonId}:${row.monsterId} dimensional candidate must be BOSS`);
   }
   dimensionalBossPoolCoverage.set(row.dungeonId, (dimensionalBossPoolCoverage.get(row.dungeonId) || 0) + 1);
@@ -236,6 +249,12 @@ for (const row of data.MonsterDropData) {
   const minimum = strictNumber(row.minQuantity, `${row.monsterId}:${row.entryId}.minQuantity`, { integer: true, min: 1 });
   const maximum = strictNumber(row.maxQuantity, `${row.monsterId}:${row.entryId}.maxQuantity`, { integer: true, min: 1 });
   check(maximum >= minimum, `${row.monsterId}:${row.entryId} maxQuantity below minQuantity`);
+  // minGradeOrder gates the entry behind the dungeon's gradeOrder, so it shares that 1..4 range.
+  // BASE entries must stay ungated: an ordinary drop that vanishes in low dungeons is a content bug.
+  const minGradeOrder = strictNumber(row.minGradeOrder, `${row.monsterId}:${row.entryId}.minGradeOrder`,
+    { integer: true, min: 1, max: 4 });
+  check(row.dropContext !== "BASE" || minGradeOrder === 1,
+    `${row.monsterId}:${row.entryId} BASE drop must not be grade-gated (minGradeOrder ${minGradeOrder})`);
   const key = `${row.monsterId}:${row.dropContext}:${row.entryId}`;
   check(!dropKeys.has(key), `duplicate monster drop ${key}`);
   dropKeys.add(key);

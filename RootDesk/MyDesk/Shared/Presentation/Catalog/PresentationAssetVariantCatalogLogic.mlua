@@ -1,0 +1,102 @@
+@Logic
+script PresentationAssetVariantCatalogLogic extends Logic
+
+	property table Entries = nil
+
+	property boolean Ready = false
+
+	method void OnBeginPlay()
+		self.Ready = self:EnsureLoaded()
+		if self.Ready then
+			log("DE-ASSET VARIANT_READY entries=" .. tostring(self:Count())
+				.. " platform=" .. (Environment:IsMobilePlatform() and "MOBILE" or "PC"))
+		else
+			log_error("DE-ASSET VARIANT_INVALID")
+		end
+	end
+
+	method boolean EnsureLoaded()
+		if self.Ready and self.Entries ~= nil then return true end
+		local dataSet = _DataService:GetTable("PresentationAssetVariantData")
+		if dataSet == nil then return false end
+		local entries = {}
+		for row = 1, dataSet:GetRowCount() do
+			local key = dataSet:GetCell(row, "logicalAssetKey") or ""
+			local assetType = dataSet:GetCell(row, "assetType") or ""
+			local pcRuid = dataSet:GetCell(row, "pcRuid") or ""
+			local mobileRuid = dataSet:GetCell(row, "mobileRuid") or ""
+			local preloadGroup = dataSet:GetCell(row, "preloadGroup") or ""
+			local fallbackKey = dataSet:GetCell(row, "fallbackKey") or ""
+			local enabled = dataSet:GetCell(row, "enabled") == "true"
+			if key == "" or entries[key] ~= nil or assetType == ""
+				or not self:IsPlainRuid(pcRuid) or not self:IsPlainRuid(mobileRuid)
+				or fallbackKey == key then return false end
+			entries[key] = { logicalAssetKey = key, assetType = assetType,
+				pcRuid = pcRuid, mobileRuid = mobileRuid, preloadGroup = preloadGroup,
+				fallbackKey = fallbackKey, enabled = enabled }
+		end
+		for key, _ in pairs(entries) do
+			local visited = {}
+			local cursor = key
+			while cursor ~= "" do
+				if visited[cursor] then return false end
+				visited[cursor] = true
+				local entry = entries[cursor]
+				if entry == nil then break end
+				cursor = entry.fallbackKey
+			end
+		end
+		self.Entries = entries
+		self.Ready = true
+		return true
+	end
+
+	method string Resolve(string logicalAssetKey, string fallbackRuid)
+		if not self:EnsureLoaded() then return fallbackRuid or "" end
+		local cursor = logicalAssetKey
+		local visited = {}
+		while cursor ~= "" and not visited[cursor] do
+			visited[cursor] = true
+			local entry = self.Entries[cursor]
+			if entry == nil then break end
+			if entry.enabled then
+				local ruid = Environment:IsMobilePlatform() and entry.mobileRuid or entry.pcRuid
+				if self:IsPlainRuid(ruid) then return ruid end
+			end
+			cursor = entry.fallbackKey
+		end
+		if not self:IsPlainRuid(fallbackRuid or "") then
+			log_error("DE-ASSET VARIANT_FALLBACK_MISSING key=" .. tostring(logicalAssetKey))
+			return ""
+		end
+		return fallbackRuid
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PreloadGroup(string preloadGroup)
+		if not self:EnsureLoaded() then return 0 end
+		local count = 0
+		for _, entry in pairs(self.Entries) do
+			if entry.enabled and entry.preloadGroup == preloadGroup then
+				local ruid = Environment:IsMobilePlatform() and entry.mobileRuid or entry.pcRuid
+				if entry.assetType == "effect" or entry.assetType == "bgm" then
+					_SoundService:LoadSound(ruid)
+				end
+				count += 1
+			end
+		end
+		log("DE-ASSET VARIANT_PRELOAD group=" .. preloadGroup .. " count=" .. tostring(count))
+		return count
+	end
+
+	method boolean IsPlainRuid(string value)
+		return value ~= nil and string.len(value) == 32 and string.match(value, "^[0-9a-f]+$") ~= nil
+	end
+
+	method integer Count()
+		local count = 0
+		for _, _ in pairs(self.Entries or {}) do count += 1 end
+		return count
+	end
+
+end

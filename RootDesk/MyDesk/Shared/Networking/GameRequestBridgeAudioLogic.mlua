@@ -1,0 +1,17 @@
+@Logic
+script GameRequestBridgeAudioLogic extends Logic
+
+	@ExecSpace("Server")
+	method void RequestSetAudioSettings(GameRequestBridgeComponent bridge, number masterVolume,
+		number bgmVolume, number sfxVolume, string requestId)
+		-- Authorizes one tracked audio-settings mutation and returns the application result to its caller.
+		-- Authorization and the result envelope are owned by DispatchTrackedMutation; this method only
+		-- names the use case it wants invoked.
+		_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "SetAudioSettings", senderUserId,
+			requestId, function()
+				return _AudioSettingsApplicationLogic:SetAudioSettings(bridge.Entity, masterVolume,
+					bgmVolume, sfxVolume)
+			end)
+	end
+
+end

@@ -1,0 +1,330 @@
+@Logic
+script ManualExplorationProjectionPolicyLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void SupportClearInventoryGrid(any viewIn)
+		-- Disconnects recycled cell handlers before GridView releases or reuses their entities.
+		local view = viewIn
+		if view == nil then return end
+		for entity, connection in pairs(view.InventoryCellHandlers or {}) do
+			if isvalid(entity) and connection ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, connection)
+			end
+		end
+		view.InventoryCellHandlers = {}
+		if view.InventoryGridView ~= nil then
+			view.InventoryGridView.OnRefresh = nil
+			view.InventoryGridView.OnClear = nil
+			view.InventoryGridView.TotalCount = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyInventoryCell(any viewIn, Entity entity, table row)
+		local view = viewIn
+		if not isvalid(entity) then return end
+		local icon = entity:GetChildByName("Icon", false)
+		local label = entity:GetChildByName("Label", false)
+		local quantity = entity:GetChildByName("Quantity", false)
+		if row == nil then
+			entity.Enable = false
+			return
+		end
+		local presentation = row.resourceId ~= nil
+			and _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId) or nil
+		local itemLabel = row.displayName or ""
+		local itemIconRuid = ""
+		if row.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(row.templateId or "")
+			itemIconRuid = visual ~= nil and (visual.iconImageRuid or "") or ""
+		elseif row.kind == "SKILL_STONE" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			if catalog ~= nil then
+				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
+				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") .. " - " .. itemLabel
+			end
+		elseif row.kind == "GATHERING_MATERIAL" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			if catalog ~= nil then
+				itemIconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, row.templateId or "")
+				itemLabel = _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "")
+			end
+		end
+		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE" and row.kind ~= "GATHERING_MATERIAL" then entity.Enable = false; return end
+		if isvalid(label) then label.TextGUIRendererComponent.Text = presentation ~= nil and presentation.label or itemLabel end
+		if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(row.quantity or 0) end
+		if isvalid(icon) then
+			local ruid = presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey) or itemIconRuid
+			icon.Enable = ruid ~= nil and ruid ~= ""
+			if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		end
+		entity.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireInventoryGrid(any viewIn)
+		-- Rebinds the recycled GridView callbacks once; closures lean on the view, not on retained state.
+		local view = viewIn
+		view.InventoryCellHandlers = {}
+		view.InventoryGridView.ItemEntity = view.InventoryItemTemplate
+		view.InventoryGridView.OnRefresh = function(index, entity)
+			local row = view.InventoryRows[index + 1]
+			self:SupportApplyInventoryCell(view, entity, row)
+			local previous = view.InventoryCellHandlers[entity]
+			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
+			if row ~= nil then
+				view.InventoryCellHandlers[entity] = entity:ConnectEvent(ButtonClickEvent,
+					function() self:SupportSelectInventoryResource(view, row.resourceId or row.itemKey or "") end)
+			end
+		end
+		view.InventoryGridView.OnClear = function(index, entity)
+			local connection = view.InventoryCellHandlers[entity]
+			if connection ~= nil and isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
+			view.InventoryCellHandlers[entity] = nil
+			self:SupportApplyInventoryCell(view, entity, nil)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRefreshInventory(any viewIn)
+		-- Rebuilds the local-only cargo grid from the latest projected player party.
+		local view = viewIn
+		if view == nil or view.InventoryGridView == nil or not isvalid(view.InventoryItemTemplate) then return end
+		self:SupportClearInventoryGrid(view)
+		local party = view:GetPlayerParty()
+		local cargo = party ~= nil and party.cargo or nil
+		view.InventoryRows = cargo ~= nil and (cargo.rows or {}) or {}
+		self:SupportWireInventoryGrid(view)
+		view.InventoryGridView.TotalCount = #view.InventoryRows
+		view.InventoryGridView:Refresh(true, true)
+		if view.SelectedInventoryResourceId == "" and #view.InventoryRows > 0 then
+			view.SelectedInventoryResourceId = view.InventoryRows[1].resourceId or view.InventoryRows[1].itemKey or ""
+		end
+		self:SupportSelectInventoryResource(view, view.SelectedInventoryResourceId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSelectInventoryResource(any viewIn, string resourceId)
+		local view = viewIn
+		if view == nil then return end
+		view.SelectedInventoryResourceId = resourceId or ""
+		if view.InventoryDetailText == nil or not isvalid(view.InventoryDetailText.Entity) then return end
+		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
+		local selectedRow = nil
+		for _, row in ipairs(view.InventoryRows or {}) do
+			if row.resourceId == resourceId or row.itemKey == resourceId then selectedRow = row; break end
+		end
+		if #(view.InventoryRows or {}) == 0 then
+			view.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.empty")
+		elseif presentation ~= nil then
+			view.InventoryDetailText.Text = presentation.label .. "\n\n" .. presentation.description
+		elseif selectedRow ~= nil and selectedRow.kind == "SKILL_STONE" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			view.InventoryDetailText.Text = catalog ~= nil
+				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "") .. " - " .. (selectedRow.displayName or "")
+					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
+				or (selectedRow.displayName or "")
+		elseif selectedRow ~= nil and selectedRow.kind == "GATHERING_MATERIAL" then
+			local catalog = view.InventoryGrowthCatalog or _GrowthItemCatalogLogic:GetSnapshot()
+			view.InventoryGrowthCatalog = catalog
+			view.InventoryDetailText.Text = catalog ~= nil
+				and (_GrowthItemCatalogLogic:ItemName(catalog, selectedRow.templateId or "")
+					.. "\n\n" .. _GrowthItemCatalogLogic:ItemDescription(catalog, selectedRow.templateId or ""))
+				or (selectedRow.displayName or "")
+		elseif selectedRow ~= nil then
+			view.InventoryDetailText.Text = (selectedRow.displayName or selectedRow.templateId or "")
+				.. "\nLv. " .. tostring(selectedRow.itemLevel or 1)
+		else
+			view.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.detail_prompt")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOpenInventory(any viewIn)
+		local view = viewIn
+		if view == nil or not view.SessionActive or view.Run == nil or not isvalid(view.InventoryRoot) then return end
+		view.InventoryOpen = true
+		view.InventoryRoot.Enable = true
+		view:SetRunInteractionEnabled(false)
+		self:SupportRefreshInventory(view)
+		log("DE-MANUAL INVENTORY_OPEN run=" .. tostring(view.Run.runId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportCloseInventory(any viewIn)
+		local view = viewIn
+		if view == nil then return end
+		self:SupportClearInventoryGrid(view)
+		view.InventoryOpen = false
+		view.SelectedInventoryResourceId = ""
+		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = false end
+		view:SetRunInteractionEnabled(view.SessionActive and view.RequestPhase == "IDLE")
+		log("DE-MANUAL INVENTORY_CLOSE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientCombatDefeat(table manual, table playerParty)
+		-- Whitelists the frozen defeat policy and latest public outcome without exposing keys or algorithms.
+		local policy = type(manual) == "table" and (manual.combatDefeatPolicy or {}) or {}
+		local latest = type(manual) == "table" and (manual.lastCombatDefeat or {}) or {}
+		local injuryCauses = {}
+		for _, cause in ipairs(_CharacterLifecycleCatalogLogic:GetOrderedInjuryCauses()) do
+			if manual ~= nil and manual.pendingInjuryCauses ~= nil and manual.pendingInjuryCauses[cause] == true then
+				table.insert(injuryCauses, cause)
+			end
+		end
+		local v2 = policy.algorithm == "player-combat-injury-v2"
+		return { schemaVersion = v2 and 2 or 1, policyKind = v2 and "INJURY_GATED" or "LEGACY_COUNTER",
+			count = v2 and 0 or (playerParty ~= nil and (playerParty.combatDefeatCount or 0) or 0),
+			limit = v2 and 0 or (policy.defeatLimit or 0),
+			recoveryHpBp = v2 and (policy.hpFloorBp or 0) or (policy.recoveryHpBp or 0),
+			latest = { schemaVersion = v2 and 2 or 1, kind = latest.defeatKind or "",
+				count = v2 and 0 or (latest.defeatCount or 0), destination = latest.destinationNodeId or "",
+				blocked = latest.pushbackBlocked == true, routed = latest.routed == true,
+				recoveryHpBp = v2 and (latest.hpFloorBp or 0) or (latest.recoveryHpBp or 0),
+				preExistingInjuryCount = latest.preExistingInjuryCount or 0,
+				newLightCount = latest.newLightCount or 0,
+				injuryCause = latest.injuryCause or "", plunder = { schemaVersion = 1,
+					applied = latest.plunder ~= nil and latest.plunder.applied == true,
+					supplyAmount = latest.plunder ~= nil and (latest.plunder.supplyAmount or 0) or 0,
+					itemUnits = latest.plunder ~= nil and (latest.plunder.itemUnits or 0) or 0 } },
+			injuryCauses = #injuryCauses > 0 and injuryCauses or { schemaVersion = 1 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientManual(table manual)
+		-- Produces the reconnect-safe fog-of-war view while the component retains persistence ownership.
+		if manual == nil then
+			return nil
+		end
+		local playerPartyId = manual.playerPartyId or "P01"
+		local sourceParties = manual.parties or {}
+		local playerParty = sourceParties[playerPartyId]
+		local parties = self:BuildClientPartyProjection(manual, sourceParties, playerPartyId, playerParty)
+		local graphProjection = self:BuildClientGraphProjection(manual, playerParty)
+		local clientPartyOrder = {}
+		for _, partyId in ipairs(manual.partyOrder or {}) do
+			if parties[partyId] ~= nil then
+				table.insert(clientPartyOrder, partyId)
+			end
+		end
+		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then
+			table.insert(clientPartyOrder, playerPartyId)
+		end
+		local combatDefeat = self:ProjectClientCombatDefeat(manual, playerParty)
+		local moveTargets = {}
+		if playerParty ~= nil then
+			moveTargets = _ExplorationRunQueryLogic:BuildAvailableMoves(manual, playerParty.nodeId or "")
+		end
+		return {
+			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
+			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "",
+			turn = manual.turn or 0, elapsedTicks = manual.elapsedTicks or 0, state = manual.state or "ACTIVE",
+			playerPartyId = playerPartyId, parties = parties, partyOrder = clientPartyOrder,
+			graph = graphProjection.graph,
+			matchSummary = manual.matchSummary or {},
+			nodeStates = _PlayerRunStateClientProjectionSupportLogic:ProjectClientNodeStates(manual, playerParty),
+			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
+			dungeonGrade = manual.dungeonGrade or "",
+			environment = _PlayerRunStateClientProjectionSupportLogic:ProjectClientEnvironment(manual.environment),
+			combatDefeat = combatDefeat,
+			moveTargets = moveTargets,
+			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientPartyProjection(table manual, table sourceParties, string playerPartyId, table playerParty)
+		-- Projects player and rival parties through the run-state client projection support.
+		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
+		if playerParty ~= nil then
+			parties[playerPartyId] = _PlayerRunStateClientProjectionSupportLogic:ProjectClientPlayerParty(manual, playerParty)
+		end
+		for partyId, party in pairs(sourceParties) do
+			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table" and party.state == "ACTIVE" then
+				local isContact = playerParty ~= nil and playerParty.nodeId == party.nodeId
+				local knownNodeId = playerParty ~= nil and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, party) or ""
+				if isContact or knownNodeId ~= "" then
+					local displayNodeId = isContact and party.nodeId or knownNodeId
+					parties[partyId] = _PlayerRunStateClientProjectionSupportLogic:ProjectClientRivalParty(party, displayNodeId)
+				end
+			end
+		end
+		return parties
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientGraphProjection(table manual, table playerParty)
+		-- Projects the visible graph through the run-state client projection support.
+		local graph = manual.graph or {}
+		local visitedNodes = _PlayerRunStateClientProjectionSupportLogic:BuildClientVisitedNodeSet(playerParty)
+		local visibleNodes = _PlayerRunStateClientProjectionSupportLogic:BuildClientVisibleNodeSet(manual, playerParty)
+		local presentationNodes = graph.presentationNodes or {}
+		local presentationEdges = graph.presentationEdges or {}
+		local clientNodeOrder = {}
+		local clientActiveNodes = { schemaVersion = 1 }
+		local clientAdjacency = { schemaVersion = 1 }
+		local clientPresentationNodes = {}
+		local nodeLayout = { schemaVersion = 1 }
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			if visibleNodes[nodeId] == true then
+				table.insert(clientNodeOrder, nodeId)
+				clientActiveNodes[nodeId] = true
+				if visitedNodes[nodeId] == true then
+					clientAdjacency[nodeId] = {}
+					for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[nodeId] or {}) or {}) do
+						if visibleNodes[neighborId] == true then
+							table.insert(clientAdjacency[nodeId], neighborId)
+						end
+					end
+				end
+				local source = manual.frozenNodeLayout ~= nil and manual.frozenNodeLayout[nodeId] or nil
+				if source ~= nil then
+					nodeLayout[nodeId] = { nodeId = nodeId,
+						nodeType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN",
+						resourceSiteKind = source.resourceSiteKind or "NONE",
+						x = source.x or 0, y = source.y or 0, presentationOrder = source.presentationOrder or 0,
+						presentationKey = source.presentationKey or nodeId }
+				end
+			end
+		end
+		for _, presentation in ipairs(presentationNodes or {}) do
+			if visibleNodes[presentation.nodeId] == true then
+				table.insert(clientPresentationNodes, { nodeId = presentation.nodeId,
+					presentationOrder = presentation.presentationOrder,
+					presentationKey = presentation.presentationKey or presentation.nodeId })
+			end
+		end
+		local clientEdgeOrder = {}
+		local clientEdgeIds = {}
+		for _, edge in ipairs(graph.edgeOrder or {}) do
+			local revealEdge = visibleNodes[edge.fromNodeId] == true and visibleNodes[edge.toNodeId] == true
+				and (visitedNodes[edge.fromNodeId] == true or visitedNodes[edge.toNodeId] == true)
+			if revealEdge then
+				table.insert(clientEdgeOrder, _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(edge))
+				clientEdgeIds[edge.edgeId] = true
+			end
+		end
+		local clientPresentationEdges = {}
+		for _, presentation in ipairs(presentationEdges or {}) do
+			if clientEdgeIds[presentation.edgeId] == true then
+				table.insert(clientPresentationEdges, { edgeId = presentation.edgeId,
+					fromNodeId = presentation.fromNodeId, toNodeId = presentation.toNodeId,
+					presentationOrder = presentation.presentationOrder,
+					presentationKey = presentation.presentationKey })
+			end
+		end
+		return { graph = { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
+			nodeCount = graph.nodeCount or 0,
+			bossNodeId = visibleNodes[graph.bossNodeId] == true and (graph.bossNodeId or "") or "",
+			hiddenBossNodeId = visibleNodes[graph.hiddenBossNodeId] == true and (graph.hiddenBossNodeId or "") or "",
+			nodeOrder = clientNodeOrder, nodeLayout = nodeLayout, activeNodes = clientActiveNodes,
+			adjacency = clientAdjacency, edgeOrder = clientEdgeOrder,
+			presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges } }
+	end
+
+
+end

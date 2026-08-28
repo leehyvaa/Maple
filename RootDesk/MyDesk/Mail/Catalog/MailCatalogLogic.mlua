@@ -1,0 +1,50 @@
+@Logic
+script MailCatalogLogic extends Logic
+	property table MailTemplates = nil
+	property boolean IsReady = false
+	property integer Revision = 0
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidate()
+		local data = _DataService:GetTable("GeneralMailTemplateData")
+		if data == nil then return { ok = false, code = "DATASET_MISSING" } end
+		local templates = {}
+		for row = 1, data:GetRowCount() do
+			local id = data:GetCell(row, "templateId") or ""
+			local attachmentJson = data:GetCell(row, "attachmentJson") or "{}"
+			local attachment = _HttpService:JSONDecode(attachmentJson)
+			local item = { templateId = id, title = data:GetCell(row, "title") or "", message = data:GetCell(row, "message") or "", sender = data:GetCell(row, "sender") or "",
+				retentionDays = math.floor(tonumber(data:GetCell(row, "retentionDays")) or 0), attachmentJson = attachmentJson,
+				enabled = data:GetCell(row, "enabled") == "true" }
+			if id == "" or templates[id] ~= nil or item.title == "" or item.sender == "" or item.retentionDays <= 0 or item.retentionDays > 365
+				or type(attachment) ~= "table" then return { ok = false, code = "MAIL_TEMPLATE_INVALID:" .. id } end
+			templates[id] = item
+		end
+		return { ok = true, templates = templates }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Load(boolean force)
+		if self.IsReady and not force then return true end
+		local executed, candidate = pcall(function() return self:BuildCandidate() end)
+		if not executed or candidate == nil or not candidate.ok then
+			self.LastErrorCode = executed and candidate ~= nil and candidate.code or "LOAD_EXCEPTION"
+			log_error("DE-P2 MAIL_CATALOG_REJECTED code=" .. tostring(self.LastErrorCode) .. " servingRevision=" .. tostring(self.Revision))
+			return false
+		end
+		self.MailTemplates, self.IsReady, self.LastErrorCode = candidate.templates, true, ""
+		self.Revision += 1
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		return self:Load(false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Reload()
+		return self:Load(true)
+	end
+end

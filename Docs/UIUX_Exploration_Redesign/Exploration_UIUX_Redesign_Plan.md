@@ -1,8 +1,8 @@
 # 탐험 진입 이후 UI/UX 개편 계획
 
-> 문서 상태: 구현 기준안 0.6 (`관리 → 소대 편성` PC/가로 화면 재배치 및 고정 액션 바 반영)
+> 문서 상태: 구현 기준안 0.7 (`관리 → 소대 편성` 최신 snapshot 단일 초기화 반영)
 > 최초 작성: 2026-08-20
-> 최근 수정: 2026-08-24
+> 최근 수정: 2026-08-25
 > 범위: 원정대 운영실의 `탐험하기` 선택 이후부터 탐험 정산·복귀까지  
 > 목적: 현재 기능과 서버 권위 규칙은 유지하면서 화면 정보 구조, 조작 흐름, 피드백과 시각 일관성을 단계적으로 개선한다.
 
@@ -360,7 +360,7 @@
 
 검증 시 `maker_execute_script`에서 각 뷰의 `Open()`을 직접 호출하지 않는다. 화면 소유권 전환, 이전 모달 정리, 세션 reset을 포함하는 Navigate 경로를 사용한다.
 
-`OPEN_SQUAD_FORMATION`의 완료 순서는 `탐험 모달 reset → ForceBase("SQUAD") → OpenSquadFormation(payload) → LOADING → roster snapshot 렌더링`으로 고정한다. 편성 화면 초기화와 화면 소유권 전환을 서로 다른 event subscriber에 나누지 않는다.
+`OPEN_SQUAD_FORMATION`의 완료 순서는 `탐험 모달 reset → ForceBase("SQUAD") → OpenSquadFormation(payload) → LOADING 활성화·이전 snapshot 초기화 보류 → 최신 roster snapshot 수신 → 단 1회 초기화·렌더링`으로 고정한다. 편성 화면 초기화와 화면 소유권 전환을 서로 다른 event subscriber에 나누지 않으며, 보관 중이던 이전 `SnapshotJson`으로 후보와 avatar를 먼저 그렸다가 다시 그리는 흐름을 허용하지 않는다.
 
 ## 7. 구현 순서
 

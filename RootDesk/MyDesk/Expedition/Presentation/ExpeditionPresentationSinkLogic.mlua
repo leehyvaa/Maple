@@ -1,0 +1,43 @@
+@Logic
+script ExpeditionPresentationSinkLogic extends Logic
+
+	-- Inbound port for the expedition presentation screen, same inversion as PartyStatusHudSinkLogic.
+	--
+	-- A-4 bundle A, remaining two: ManualExplorationMapGraphPresenterLogic and
+	-- ManualExplorationMapGraphRequestPresenterLogic called `_ExpeditionPresentationUILogic`
+	-- directly (PRESENTATION -> UI). Both only ever ask for one thing - release the combat-owned
+	-- visuals before another screen takes over - so the port carries exactly that one signal.
+	--
+	-- The screen registers a closure; no class token flows back here, so no edge is created in
+	-- either dependency graph. Note that the screen's own implementation forwards to
+	-- ExpeditionCombatSessionOrchestratorLogic, which takes an `any` facade parameter; this port
+	-- deliberately does not touch that call so the `any` migration contract stays untouched.
+	property table Handlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Deliberately does NOT reset `Handlers` - Logic OnBeginPlay ordering across classes is not
+		-- guaranteed and clearing here wipes a registration whose screen initialized first. The
+		-- property defaults to nil, so the port still starts detached and an early release is a no-op.
+		log("DE-ARCH EXPEDITION_PRESENTATION_SINK_READY pattern=InboundPort bound="
+			.. tostring(self.Handlers ~= nil))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterHandlers(table handlers)
+		-- Bound once per world session and never released (section 6.3).
+		self.Handlers = handlers
+		log("DE-ARCH EXPEDITION_PRESENTATION_SINK_BOUND handlers=" .. tostring(handlers ~= nil))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseCombatPresentation(string reason)
+		-- Screen handoff requested by a manual-exploration presenter.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.releaseCombatPresentation == nil then
+			return
+		end
+		handlers.releaseCombatPresentation(reason)
+	end
+
+end

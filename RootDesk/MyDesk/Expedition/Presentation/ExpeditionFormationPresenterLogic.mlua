@@ -229,15 +229,15 @@ script ExpeditionFormationPresenterLogic extends Logic
 					.. "  ·  CP " .. tostring(math.floor(character.power or 0)))
 				self:SetFormationText(prefix .. "/Action", lock ~= "" and lock
 					or _PresentationCopyCatalogLogic:Text("ui.expedition.049"))
-				self:SetFormationTextColor(prefix .. "/Action", lock ~= ""
-					and Color(1, 0.62, 0.42, 1) or Color(0.38, 0.91, 0.84, 1))
-				self:SetFormationCardColor(prefix, Color(0.09, 0.30, 0.35, 1))
+				self:SetFormationTextColor(prefix .. "/Action", _ExpeditionDispatchRosterPresenterLogic:ResolveColor(lock ~= ""
+					and "FORMATION_SLOT_ACTION_LOCKED" or "FORMATION_SLOT_ACTION_READY"))
+				self:SetFormationCardColor(prefix, _ExpeditionDispatchRosterPresenterLogic:ResolveColor("FORMATION_SLOT_CARD_OCCUPIED"))
 			else
 				self:SetFormationText(prefix .. "/Name", _PresentationCopyCatalogLogic:Text("ui.expedition.047"))
 				self:SetFormationText(prefix .. "/Meta", _PresentationCopyCatalogLogic:Text("ui.expedition.048"))
 				self:SetFormationText(prefix .. "/Action", _PresentationCopyCatalogLogic:Text("ui.expedition.055"))
-				self:SetFormationTextColor(prefix .. "/Action", Color(0.38, 0.60, 0.69, 1))
-				self:SetFormationCardColor(prefix, Color(0.09, 0.22, 0.30, 1))
+				self:SetFormationTextColor(prefix .. "/Action", _ExpeditionDispatchRosterPresenterLogic:ResolveColor("FORMATION_SLOT_ACTION_EMPTY"))
+				self:SetFormationCardColor(prefix, _ExpeditionDispatchRosterPresenterLogic:ResolveColor("FORMATION_SLOT_CARD_EMPTY"))
 			end
 		end
 	end
@@ -266,12 +266,11 @@ script ExpeditionFormationPresenterLogic extends Logic
 				self:SetFormationText(prefix .. "/State", selected
 					and _PresentationCopyCatalogLogic:Text("ui.expedition.050")
 					or (lock ~= "" and lock or _ExpeditionDispatchSelectionPolicyLogic:EligibleMemberLabel(character)))
-				self:SetFormationTextColor(prefix .. "/State", lock ~= ""
-					and Color(1, 0.60, 0.40, 1)
-					or (selected and Color(1, 0.82, 0.40, 1) or Color(0.38, 0.91, 0.84, 1)))
-				self:SetFormationCardColor(prefix, lock ~= ""
-					and Color(0.16, 0.20, 0.24, 0.34)
-					or (selected and Color(0.10, 0.34, 0.38, 0.58) or Color(0.09, 0.22, 0.30, 0.20)))
+				local rosterState = lock ~= "" and "LOCKED" or (selected and "SELECTED" or "AVAILABLE")
+				self:SetFormationTextColor(prefix .. "/State",
+					_ExpeditionDispatchRosterPresenterLogic:ResolveColor("FORMATION_ROSTER_STATE_" .. rosterState))
+				self:SetFormationCardColor(prefix,
+					_ExpeditionDispatchRosterPresenterLogic:ResolveColor("FORMATION_ROSTER_CARD_" .. rosterState))
 				self:ApplyAppearance(self:GetFormationEntity(prefix .. "/Avatar"), character,
 					view.FormationAppearanceReady)
 			end
@@ -355,8 +354,8 @@ script ExpeditionFormationPresenterLogic extends Logic
 			end
 		end
 		self:SetFormationText("Window/StatusText", view.FormationStatusMessage)
-		self:SetFormationTextColor("Window/StatusText", view.FormationStatusIsError
-			and Color(1, 0.62, 0.42, 1) or Color(0.75, 0.82, 0.86, 1))
+		self:SetFormationTextColor("Window/StatusText", _ExpeditionDispatchRosterPresenterLogic:ResolveColor(view.FormationStatusIsError
+			and "FORMATION_STATUS_ERROR" or "FORMATION_STATUS_INFO"))
 		self:SetFormationButtonEnabled("Window/ActionBar/BackButton", navigationEnabled)
 		self:SetFormationButtonEnabled("Window/ActionBar/ConfirmButton",
 			interactive and #view.FormationSelectedIds == required)

@@ -23,8 +23,11 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method number Rule(string ruleId)
+		-- Reads one cached motion rule; a missing id is a data defect the catalog reports, never a silent 0.
 		self:EnsureCache()
-		return self.Rules[ruleId] or 0
+		local value = self.Rules[ruleId]
+		if value ~= nil then return value end
+		return _ExpeditionPresentationRuleCatalogLogic:MissingSnapshotRuleZero(ruleId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -62,7 +65,7 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		if definition.kind == "PARTY" then
 			return true
 		end
-		return context ~= nil and context.unitVisualMode ~= nil and context.unitVisualMode[unitId] == "AVATAR"
+		return _ExpeditionReplayUnitStateLogic:VisualMode(context, unitId) == "AVATAR"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -160,12 +163,10 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PlaceUnitInstant(table context, string unitId, integer positionMilli)
 		local x = self:ComputeUnitX(context, unitId, positionMilli)
-		if context.unitWorldX == nil then
-			context.unitWorldX = {}
-		end
-		context.unitWorldX[unitId] = x
-		context.unitTargetX[unitId] = x
-		context.unitPositions[unitId] = positionMilli
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
+		record.worldX = x
+		record.targetX = x
+		record.positionMilli = positionMilli
 	end
 
 	@ExecSpace("ClientOnly")
@@ -176,24 +177,21 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void QueueUnitMove(table contextIn, string unitId, integer positionMilli, integer arriveTick)
-		local context = contextIn
+	method void QueueUnitMove(table context, string unitId, integer positionMilli, integer arriveTick)
 		if positionMilli == nil then
 			return
 		end
-		if context.unitArriveTick == nil then
-			context.unitArriveTick = {}
-		end
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
 		if arriveTick ~= nil and arriveTick > 0 then
-			context.unitArriveTick[unitId] = arriveTick
+			record.arriveTick = arriveTick
 		end
 		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-REPLAY MOVE_GOAL unit=" .. tostring(unitId)
 				.. " arriveTick=" .. tostring(arriveTick or 0)
 				.. " goalMilli=" .. tostring(positionMilli))
 		end
-		local previousPosition = context.unitPositions[unitId]
-		context.unitTargetX[unitId] = self:ComputeUnitX(context, unitId, positionMilli)
+		local previousPosition = record.positionMilli
+		record.targetX = self:ComputeUnitX(context, unitId, positionMilli)
 		if previousPosition ~= nil
 			and math.abs(positionMilli - previousPosition) > self:Rule("MOVE_THRESHOLD_MILLI") then
 			if self:ShouldFaceByMovement(unitId) then
@@ -201,21 +199,17 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 			end
 			self:PlayWalkMotion(context, unitId)
 		end
-		context.unitPositions[unitId] = positionMilli
+		record.positionMilli = positionMilli
 	end
 
 	@ExecSpace("ClientOnly")
-	method number UpdateMotionInterpolation(table contextIn, number previousTime)
-		local context = contextIn
+	method number UpdateMotionInterpolation(table context, number previousTime)
 		-- Advances units toward targets; SPAWN.speedMilliPerTick is arriveTick fallback only.
-		if context.unitTargetX == nil then
+		if context.units == nil then
 			return previousTime
 		end
 		if context.replayPaused == true then
 			return previousTime
-		end
-		if context.unitSpeedPxPerSec == nil then
-			context.unitSpeedPxPerSec = {}
 		end
 		local replayTick = context.replayCursorTick or 0
 		local replaySpeed = math.max(context.replaySpeed or 1, 0.01)
@@ -227,14 +221,15 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		end
 		self:EnsureCache()
 		for _, unitId in ipairs(self.OrderedUnitIds) do
-			local targetX = context.unitTargetX[unitId]
+			local record = _ExpeditionReplayUnitStateLogic:Find(context, unitId)
+			local targetX = record ~= nil and record.targetX or nil
 			local entity = self:GetUnitEntity(context, unitId)
-			local state = context.unitMotionStates[unitId]
+			local state = record ~= nil and record.motionState or ""
 			if targetX ~= nil and isvalid(entity) and state ~= "ATTACK" and state ~= "DEAD" then
-				local currentX = context.unitWorldX[unitId] or targetX
+				local currentX = record.worldX or targetX
 				local remainingX = targetX - currentX
-				local speed = context.unitSpeedPxPerSec[unitId] or 0
-				local arriveTick = context.unitArriveTick ~= nil and context.unitArriveTick[unitId] or nil
+				local speed = record.speedPxPerSec or 0
+				local arriveTick = record.arriveTick
 				if arriveTick ~= nil and arriveTick > replayTick then
 					local remainingTicks = arriveTick - replayTick
 					local remainingSeconds = remainingTicks * stepSeconds / replaySpeed
@@ -251,11 +246,11 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 				end
 				if math.abs(targetX - nextX) < self:Rule("MOTION_SNAP_X") then
 					nextX = targetX
-					if state == "WALK" and context.deadUnits[unitId] ~= true then
+					if state == "WALK" and record.dead ~= true then
 						self:PlayIdleMotion(context, unitId)
 					end
 				end
-				context.unitWorldX[unitId] = nextX
+				record.worldX = nextX
 			end
 		end
 		return now
@@ -292,8 +287,10 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 			return
 		end
 		local definition = self:GetDefinition(unitId)
-		local monsterId = context.monsterContentIds[unitId]
-			or (definition ~= nil and definition.fallbackMonsterId or "")
+		local monsterId = _ExpeditionReplayUnitStateLogic:MonsterContentId(context, unitId)
+		if monsterId == "" then
+			monsterId = definition ~= nil and definition.fallbackMonsterId or ""
+		end
 		if monsterId == "" then
 			return
 		end
@@ -308,62 +305,42 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearUnitMotionTimer(table contextIn, string unitId)
-		local context = contextIn
+	method void ClearUnitMotionTimer(table context, string unitId)
+		-- Kept as the motion-side name callers already use; the timer itself lives in the ledger.
 		if context == nil or unitId == nil or unitId == "" then
 			return
 		end
-		if context.unitMotionTimerIds == nil then
-			context.unitMotionTimerIds = {}
-		end
-		local timerId = context.unitMotionTimerIds[unitId]
-		if timerId ~= nil and timerId > 0 then
-			_TimerService:ClearTimer(timerId)
-		end
-		context.unitMotionTimerIds[unitId] = 0
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearAllUnitMotionTimers(table contextIn)
-		local context = contextIn
-		if context.unitMotionTimerIds == nil then
-			context.unitMotionTimerIds = {}
-			return
-		end
-		for unitId, timerId in pairs(context.unitMotionTimerIds) do
-			if timerId ~= nil and timerId > 0 then
-				_TimerService:ClearTimer(timerId)
-			end
-			context.unitMotionTimerIds[unitId] = 0
-		end
+		_ExpeditionReplayTimerLedgerLogic:ClearUnitMotion(context, unitId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlayWalkMotion(table context, string unitId)
-		if context.deadUnits[unitId] == true then
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
+		if record.dead == true then
 			return
 		end
 		self:ClearUnitMotionTimer(context, unitId)
-		context.unitMotionStates[unitId] = "WALK"
+		record.motionState = "WALK"
 		if self:IsAvatarCombatUnit(context, unitId) then
 			self:PlayAvatarBodyState(self:GetUnitEntity(context, unitId), MapleAvatarBodyActionState.Walk,
 				true, self:Rule("WALK_PLAY_RATE"))
 		else
 			self:SetMonsterVisualState(context, unitId, "move")
 		end
-		context.unitMotionTimerIds[unitId] = _TimerService:SetTimerOnce(function()
-			if context.unitMotionStates[unitId] == "WALK" and context.deadUnits[unitId] ~= true then
+		_ExpeditionReplayTimerLedgerLogic:SetUnitMotion(context, unitId, _TimerService:SetTimerOnce(function()
+			if record.motionState == "WALK" and record.dead ~= true then
 				self:PlayIdleMotion(context, unitId)
 			end
-		end, self:Rule("WALK_RETURN_SECONDS"))
+		end, self:Rule("WALK_RETURN_SECONDS")))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlayIdleMotion(table context, string unitId)
-		if context.deadUnits ~= nil and context.deadUnits[unitId] == true then
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
+		if record.dead == true then
 			return
 		end
-		context.unitMotionStates[unitId] = "IDLE"
+		record.motionState = "IDLE"
 		if self:IsAvatarCombatUnit(context, unitId) then
 			self:PlayAvatarBodyState(self:GetUnitEntity(context, unitId), MapleAvatarBodyActionState.Stand,
 				false, self:Rule("IDLE_PLAY_RATE"))
@@ -379,7 +356,7 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		if not isvalid(source) or not isvalid(target) then
 			return
 		end
-		local baseWorldX = context.unitWorldX[sourceId]
+		local baseWorldX = _ExpeditionReplayUnitStateLogic:WorldX(context, sourceId)
 		if baseWorldX == nil then
 			return
 		end

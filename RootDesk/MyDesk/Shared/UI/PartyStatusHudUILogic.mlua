@@ -1,0 +1,354 @@
+@Logic
+script PartyStatusHudUILogic extends Logic
+
+	property Entity ScreenRoot = "39ae7d83-dd1f-4852-be6f-6d8ee953a331"
+	property Entity PlayerPartyRoot = "d79e9542-6507-46cb-8a70-089b38b32a04"
+	property Entity RivalPartyRoot = "f17ea706-a6cb-4ec2-bb78-647114e39efc"
+	property Entity TooltipRoot = "22b0a4cb-76c8-4f9d-8cb6-9b92e0c87610"
+	property TextGUIRendererComponent TooltipTitle = "028a497c-0bdc-4d3b-9161-eb3b1b04826f"
+	property TextGUIRendererComponent TooltipBody = "66d32a45-3586-4378-a988-27e34e84bbee"
+	property string Owner = ""
+	property integer SessionGeneration = 0
+	property table LastAppearanceSig = nil
+	property table ActiveStatuses = nil
+	property table StatusHandlers = nil
+	property table SlotStatusIds = nil
+	property table RequestedAppearanceSig = nil
+	property string HoveredHandlerKey = ""
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes the shared party status HUD façade in a released state.
+		self.LastAppearanceSig = {}
+		self.RequestedAppearanceSig = {}
+		self.ActiveStatuses = {}
+		self.StatusHandlers = {}
+		self.SlotStatusIds = {}
+		self.HoveredHandlerKey = ""
+		self.Owner = ""
+		self.SessionGeneration = 0
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = false
+		end
+		if isvalid(self.PlayerPartyRoot) then
+			self.PlayerPartyRoot.Enable = false
+		end
+		if isvalid(self.RivalPartyRoot) then
+			self.RivalPartyRoot.Enable = false
+		end
+		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		self:BindPresentationSink()
+		log("DE-ARCH PARTY_STATUS_HUD_UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindPresentationSink()
+		-- A-4 bundle A: presenters publish into PartyStatusHudSinkLogic instead of calling this
+		-- screen, so the PRESENTATION -> UI edge is gone. Closures are registered rather than `self`
+		-- so no class token travels back to the port (that would recreate the edge and add a
+		-- selfInjection param). Bound once per world session and deliberately never released -
+		-- section 6.3 forbids unbinding OnBeginPlay registrations on session reset.
+		_PartyStatusHudSinkLogic:RegisterHandlers({
+			presentManual = function(party) self:PresentManual(party) end,
+			presentRivalReplaySpawn = function(memberIndex, appearance, currentHp, maxHp)
+				self:PresentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
+			end,
+			applyReplayHpCue = function(unitId, currentHp, maxHp, presentationKind)
+				self:ApplyReplayHpCue(unitId, currentHp, maxHp, presentationKind)
+			end,
+			applyReplayStatusCue = function(unitId, statusId, action, presentationKind)
+				self:ApplyReplayStatusCue(unitId, statusId, action, presentationKind)
+			end,
+			enterManualReplay = function(contextHint, presentationKind)
+				self:EnterManualReplay(contextHint, presentationKind)
+			end,
+			clearCombatStatuses = function(reason) self:ClearCombatStatuses(reason) end
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects status-slot handlers before the world session tears down.
+		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateAsyncEpoch(string reason)
+		-- Advances generation so in-flight avatar preload callbacks cannot mutate stale slots.
+		self.SessionGeneration += 1
+		self.RequestedAppearanceSig = {}
+		log("DE-HUD ASYNC_INVALIDATE reason=" .. tostring(reason or "")
+			.. " generation=" .. tostring(self.SessionGeneration))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentManual(table party)
+		-- Owns MANUAL_MAP presentation for the projected player party and optional rival HUD.
+		if party == nil then
+			return
+		end
+		-- Combat replay owns the strip; map SupportRender must not reclaim Owner mid-battle or HP cues stop.
+		if self.Owner == "MANUAL_REPLAY" then
+			return
+		end
+		self.Owner = "MANUAL_MAP"
+		local generation = self.SessionGeneration
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = true
+		end
+		if isvalid(self.PlayerPartyRoot) then
+			self.PlayerPartyRoot.Enable = true
+		end
+		local dto = _PartyStatusHudViewPolicyLogic:BuildManualPresentDto(party)
+		local playerRows = dto.playerRows or {}
+		for _, row in ipairs(playerRows) do
+			_PartyStatusHudPresenterLogic:ApplyMemberRow("player", row.memberIndex or 0, row, generation, self)
+		end
+		local rivalRows = dto.rivalRows or {}
+		local rivalVisible = dto.rivalVisible == true and #rivalRows > 0
+		if isvalid(self.RivalPartyRoot) then
+			self.RivalPartyRoot.Enable = rivalVisible
+		end
+		if rivalVisible then
+			for _, row in ipairs(rivalRows) do
+				_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", row.memberIndex or 0, row, generation, self)
+			end
+			if not Environment:IsPublishedPlay() then log("DE-HUD RIVAL visible=true rows=" .. tostring(#rivalRows) .. " scope=SQUAD") end
+		end
+		if not Environment:IsPublishedPlay() then log("DE-HUD OWNER=MANUAL_MAP playerRows=" .. tostring(#playerRows)
+			.. " rivalRows=" .. tostring(rivalVisible and #rivalRows or 0)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnterManualReplay(string contextHint, string presentationKind)
+		-- Keeps the player strip owned by MANUAL_REPLAY and clears combat status slots.
+		self.Owner = "MANUAL_REPLAY"
+		self:InvalidateAsyncEpoch("ENTER_REPLAY")
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = true
+		end
+		if isvalid(self.PlayerPartyRoot) then
+			self.PlayerPartyRoot.Enable = true
+		end
+		self.ActiveStatuses = {}
+		self.SlotStatusIds = {}
+		self.HoveredHandlerKey = ""
+		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		for index = 1, 3 do
+			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
+		end
+		local rivalReplay = string.upper(presentationKind or "") == "RIVAL"
+		if isvalid(self.RivalPartyRoot) then
+			self.RivalPartyRoot.Enable = rivalReplay
+		end
+		if rivalReplay then
+			log("DE-HUD RIVAL visible=true rows=3 scope=RIVAL_REPLAY")
+		end
+		log("DE-HUD OWNER=MANUAL_REPLAY hint=" .. tostring(contextHint or "")
+			.. " kind=" .. tostring(presentationKind or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentRivalReplaySpawn(integer memberIndex, table appearance, integer currentHp, integer maxHp)
+		-- Enables the rival strip and applies one rival spawn appearance/HP onto a portrait slot.
+		if self.Owner ~= "MANUAL_REPLAY" then
+			return
+		end
+		if memberIndex < 1 or memberIndex > 3 then
+			return
+		end
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = true
+		end
+		if isvalid(self.RivalPartyRoot) then
+			self.RivalPartyRoot.Enable = true
+		end
+		local hpRow = _PartyStatusHudViewPolicyLogic:BuildHpRowFromCue(currentHp, maxHp)
+		_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", memberIndex, {
+			memberIndex = memberIndex,
+			hpBp = hpRow.hpBp or 0,
+			hpPercent = hpRow.hpPercent or 0,
+			hpText = hpRow.text or "",
+			injurySeverity = "NONE",
+			appearance = appearance,
+			statusRefs = { schemaVersion = 1 }
+		}, self.SessionGeneration, self)
+		log("DE-HUD RIVAL_SPAWN index=" .. tostring(memberIndex)
+			.. " hpBp=" .. tostring(hpRow.hpBp or 0))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyReplayHpCue(string unitId, integer currentHp, integer maxHp, string presentationKind)
+		-- Applies one replay HP cue onto the matching party-status slot when owned.
+		if self.Owner ~= "MANUAL_REPLAY" then
+			if not Environment:IsPublishedPlay() then
+				log_warning("DE-HUD REPLAY_HP_DROPPED reason=OWNER owner=" .. tostring(self.Owner)
+					.. " unit=" .. tostring(unitId))
+			end
+			return
+		end
+		local rivalMode = string.upper(presentationKind or "") == "RIVAL"
+		local mapped = _PartyStatusHudViewPolicyLogic:MapUnitIdToSideAndIndex(unitId, rivalMode)
+		if mapped == nil then
+			if not Environment:IsPublishedPlay() then
+				log_warning("DE-HUD REPLAY_HP_DROPPED reason=UNIT_MAP unit=" .. tostring(unitId)
+					.. " kind=" .. tostring(presentationKind or ""))
+			end
+			return
+		end
+		local hpRow = _PartyStatusHudViewPolicyLogic:BuildHpRowFromCue(currentHp, maxHp)
+		_PartyStatusHudPresenterLogic:ApplyHp(mapped.side, mapped.index, hpRow.hpBp or 0)
+		log("DE-HUD REPLAY_HP unit=" .. tostring(unitId)
+			.. " side=" .. tostring(mapped.side)
+			.. " index=" .. tostring(mapped.index)
+			.. " kind=" .. tostring(presentationKind or "")
+			.. " hpBp=" .. tostring(hpRow.hpBp or 0))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatusSlotKey(string side, integer index)
+		-- Builds the ActiveStatuses dictionary key for one portrait card.
+		return tostring(side) .. ":" .. tostring(index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildStatusDtos(table statusIds)
+		-- Enriches ordered status ids with catalog polarity, locale keys, and sort metadata.
+		local refs = {}
+		for _, statusId in ipairs(statusIds or {}) do
+			if type(statusId) == "string" and statusId ~= "" then
+				table.insert(refs, { statusId = string.upper(statusId) })
+			end
+		end
+		_PartyStatusHudPresentationCatalogLogic:EnsureLoaded()
+		local sorted = _PartyStatusHudViewPolicyLogic:SortStatusRefs(refs,
+			_PartyStatusHudPresentationCatalogLogic.StatusById)
+		local dtos = {}
+		for _, ref in ipairs(sorted) do
+			local catalog = _PartyStatusHudPresentationCatalogLogic:GetStatus(ref.statusId)
+			if catalog ~= nil then
+				table.insert(dtos, catalog)
+			else
+				table.insert(dtos, {
+					statusId = ref.statusId,
+					polarity = "BUFF",
+					titleLocaleKey = "",
+					descriptionLocaleKey = "",
+					sortOrder = 0
+				})
+			end
+		end
+		return dtos
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind)
+		-- Maintains ActiveStatuses and rebuilds the status strip for one replay unit.
+		if self.Owner ~= "MANUAL_REPLAY" then
+			return
+		end
+		local normalizedId = string.upper(statusId or "")
+		if normalizedId == "" then
+			return
+		end
+		local rivalMode = string.upper(presentationKind or "") == "RIVAL"
+		local mapped = _PartyStatusHudViewPolicyLogic:MapUnitIdToSideAndIndex(unitId, rivalMode)
+		if mapped == nil then
+			return
+		end
+		if self.ActiveStatuses == nil then
+			self.ActiveStatuses = {}
+		end
+		local key = self:StatusSlotKey(mapped.side, mapped.index)
+		local active = self.ActiveStatuses[key]
+		if type(active) ~= "table" then
+			active = {}
+			self.ActiveStatuses[key] = active
+		end
+		local normalizedAction = string.upper(action or "")
+		if normalizedAction == "ADD" then
+			local found = false
+			for _, existingId in ipairs(active) do
+				if existingId == normalizedId then
+					found = true
+					break
+				end
+			end
+			if not found then
+				table.insert(active, normalizedId)
+			end
+		elseif normalizedAction == "EXPIRE" or normalizedAction == "DISPEL" then
+			local nextList = {}
+			for _, existingId in ipairs(active) do
+				if existingId ~= normalizedId then
+					table.insert(nextList, existingId)
+				end
+			end
+			active = nextList
+			self.ActiveStatuses[key] = active
+		else
+			return
+		end
+		local dtos = self:BuildStatusDtos(active)
+		_PartyStatusHudPresenterLogic:ApplyStatuses(mapped.side, mapped.index, dtos, self)
+		log("DE-HUD REPLAY_STATUS unit=" .. tostring(unitId)
+			.. " status=" .. normalizedId
+			.. " action=" .. normalizedAction
+			.. " side=" .. tostring(mapped.side)
+			.. " index=" .. tostring(mapped.index)
+			.. " kind=" .. tostring(presentationKind or "")
+			.. " count=" .. tostring(#active))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCombatStatuses(string reason)
+		-- Clears combat status icons and unlocks map PresentManual after combat release.
+		if self.Owner == "MANUAL_REPLAY" then
+			self:InvalidateAsyncEpoch("CLEAR_COMBAT_" .. tostring(reason or ""))
+			self.Owner = ""
+		end
+		self.ActiveStatuses = {}
+		if self.SlotStatusIds ~= nil then
+			self.SlotStatusIds = {}
+		end
+		for index = 1, 3 do
+			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
+			_PartyStatusHudPresenterLogic:ApplyStatuses("rival", index, { schemaVersion = 1 }, self)
+		end
+		log("DE-HUD CLEAR_COMBAT_STATUSES reason=" .. tostring(reason or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession(string reason)
+		-- Releases ownership and hides every party-status root.
+		-- Session reset only (Architecture_Guide.md 9.3): this clears transient state - ownership,
+		-- status slots, appearance signatures, hover key, async epoch - and the per-slot tooltip
+		-- handlers, which are connected lazily by ApplyStatuses during a session rather than once in
+		-- OnBeginPlay. This class registers no OnBeginPlay handler, so nothing that must survive
+		-- routing is torn down here. Lifetime teardown stays in OnEndPlay.
+		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
+		-- Cached card handles are transient state, not a subscription: dropping them here is what makes
+		-- the open-cache / close-clear policy true instead of "cache and hope isvalid catches it".
+		_PartyStatusHudPresenterLogic:ClearEntityCache("RESET_" .. tostring(reason))
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = false
+		end
+		if isvalid(self.PlayerPartyRoot) then
+			self.PlayerPartyRoot.Enable = false
+		end
+		if isvalid(self.RivalPartyRoot) then
+			self.RivalPartyRoot.Enable = false
+		end
+		self.Owner = ""
+		self.ActiveStatuses = {}
+		self.SlotStatusIds = {}
+		self.LastAppearanceSig = {}
+		self.RequestedAppearanceSig = {}
+		self.HoveredHandlerKey = ""
+		self.SessionGeneration += 1
+		log("DE-HUD SESSION_RESET reason=" .. tostring(reason or ""))
+	end
+
+end

@@ -139,7 +139,7 @@ script PlayerResourceComponent extends Component
 		-- that an active run or pending job still references for refund/retry safety.
 		local data = self:GetData()
 		local pinSet = self:CollectLedgerPinSet(data)
-		local result = _PlayerResourceSupportLogic:SupportMigrateToCurrent(data, pinSet)
+		local result = _PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(data, pinSet)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -284,6 +284,23 @@ script PlayerResourceComponent extends Component
 	method table SpendGoldOnce(string operationId, integer amount)
 		local data = self:GetData()
 		local result = _PlayerResourceSupportLogic:SupportSpendGoldOnce(data, operationId, amount)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetAudioSettings(number masterVolume, number bgmVolume, number sfxVolume)
+		local data = self:GetData()
+		local result = _PlayerResourceSupportLogic:SupportSetAudioSettings(data,
+			masterVolume, bgmVolume, sfxVolume)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetDisplaySettings(boolean reducedMotion)
+		local data = self:GetData()
+		local result = _PlayerResourceSupportLogic:SupportSetDisplaySettings(data, reducedMotion)
 		self:ApplySupportPayload(result)
 		return result
 	end

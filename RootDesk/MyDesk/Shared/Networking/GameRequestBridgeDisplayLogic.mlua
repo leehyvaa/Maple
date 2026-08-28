@@ -1,0 +1,15 @@
+@Logic
+script GameRequestBridgeDisplayLogic extends Logic
+
+	@ExecSpace("Server")
+	method void RequestSetDisplaySettings(GameRequestBridgeComponent bridge, boolean reducedMotion,
+		string requestId)
+		-- Authorizes one tracked display-settings mutation and returns the application result to its caller.
+		-- Authorization and the result envelope are owned by DispatchTrackedMutation.
+		_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "SetDisplaySettings", senderUserId,
+			requestId, function()
+				return _DisplaySettingsApplicationLogic:SetDisplaySettings(bridge.Entity, reducedMotion)
+			end)
+	end
+
+end

@@ -7,6 +7,10 @@ script GameRequestBridgeSessionLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_SESSION_READY")
 	end
 
+	-- Not routed through DispatchTrackedMutation/DispatchTrackedRead: this RPC uses AuthorizeBootstrap
+	-- (it must answer before PlayerDBManager reports LoadComplete) and has a second failure stage
+	-- (LOAD_NOT_READY with a retryPolicy payload) plus a static-bundle side effect. That is branching
+	-- logic, not the four-line boilerplate the tracked dispatch helpers replaced.
 	@ExecSpace("Server")
 	method void RequestLoad(GameRequestBridgeComponent bridgeIn, string requestId)
 		local bridge = bridgeIn

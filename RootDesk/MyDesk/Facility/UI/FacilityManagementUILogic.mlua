@@ -531,6 +531,7 @@ script FacilityManagementUILogic extends Logic
 			log("DE-SCOUT SLOT_RESET_LOCAL job=" .. tostring(completedJobId))
 			self:ShowScoutReveal(instantSnapshot.reveal)
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.043")
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "SCOUT_RECRUITED")
 		else
 			self.PendingInstantScoutJobId = ""
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.044") .. tostring(envelope.code)
@@ -691,6 +692,9 @@ script FacilityManagementUILogic extends Logic
 		self.Snapshot = payload
 		self:RebuildCharacterIds()
 		self:Render()
+		if operation == "StartLifecycleJob" and self.OpenMode == "SCOUT" then
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "SCOUT_STARTED")
+		end
 		if operation == "SetScoutPreference" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.052")
 			return

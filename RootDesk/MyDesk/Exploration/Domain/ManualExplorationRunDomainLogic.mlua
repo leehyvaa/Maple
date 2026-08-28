@@ -228,6 +228,10 @@ script ManualExplorationRunDomainLogic extends Logic
 		local partyOrder = {}
 		local userRivalCount = 0
 		local generatedRivalCount = 0
+		-- Step 19 (A-11): the two fixed squad labels join the four rules hoisted above. The
+		-- GENERATED label stays inside the loop because it formats the party index.
+		local mySquadLabel = _SystemTextCatalogLogic:Get("dungeon.my_squad")
+		local rivalSquadLabel = _SystemTextCatalogLogic:Get("dungeon.rival_squad")
 		for index = 1, partyCount do
 			local partyId = "P" .. string.format("%02d", index)
 			local rival = index > 1 and rivalSnapshots[index - 1] or nil
@@ -246,10 +250,10 @@ script ManualExplorationRunDomainLogic extends Logic
 			end
 			local startNodeId = startNodes[index]
 			local partyMobility = _DungeonExplorationRulesLogic:GetPartyMobility(snapshots, "")
-			local displayName = index == 1 and _SystemTextCatalogLogic:Get("dungeon.my_squad")
+			local displayName = index == 1 and mySquadLabel
 				or (sourceKind == "GENERATED"
 					and _SystemTextCatalogLogic:Format("dungeon.generated_squad_name", { index = index - 1 })
-					or _SystemTextCatalogLogic:Get("dungeon.rival_squad"))
+					or rivalSquadLabel)
 			local partyResult = self:BuildInitialPartyState({ partyId = partyId,
 				sourceKind = sourceKind, displayName = displayName, startNodeId = startNodeId,
 				startingSupply = startingSupply, partyMobility = partyMobility, gaugeReady = gaugeReady,
@@ -506,8 +510,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			guard += 1
 			local advanceResult = self:AdvanceDungeonTick(run)
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
-				log("DE-MANUAL CLOSURE_GAUGE_CUTOFF party=" .. tostring(actingParty.partyId)
-					.. " tick=" .. tostring(run.elapsedTicks))
+				if not Environment:IsPublishedPlay() then log("DE-MANUAL CLOSURE_GAUGE_CUTOFF party=" .. tostring(actingParty.partyId)
+					.. " tick=" .. tostring(run.elapsedTicks)) end
 				return { ok = false, code = "DUNGEON_TIMEOUT", ready = false }
 			end
 		end
@@ -541,7 +545,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		if v3 then
 			return true
 		end
-		local cooldownTicks = _ManualExplorationNodeDomainLogic:GetNodeFunctionCooldownTicks("")
+		local cooldownTicks = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionCooldownTicks("")
 		if not v3 and storedVersion ~= "" and storedVersion ~= "node-function-cooldown-v1"
 			and storedVersion ~= "node-function-cooldown-v2" then
 			-- Unknown future version: refuse to rewrite it as legacy.
@@ -835,8 +839,8 @@ script ManualExplorationRunDomainLogic extends Logic
 				and party.deferredNodeFunction == true
 				and party.deferredNodeReason == "NODE_FUNCTION_WAIT"
 				and party.deferredNodeId == party.nodeId then
-				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, party.nodeId)
-				if _ManualExplorationNodeDomainLogic:IsManualChoiceNodeFunctionKind(status.kind) then
+				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId)
+				if _ManualExplorationNodeFunctionLedgerSupportLogic:IsManualChoiceNodeFunctionKind(status.kind) then
 					if status.available == true then
 						party.deferredNodeReason = "NODE_FUNCTION_CHOICE"
 					else

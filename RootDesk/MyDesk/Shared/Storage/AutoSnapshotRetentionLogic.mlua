@@ -1,6 +1,12 @@
 @Logic
 script AutoSnapshotRetentionLogic extends Logic
 
+	-- A-4 bundle D (#12): this class used to deep-copy snapshot subtrees through
+	-- `AsyncSnapshotLogic:CopyValue`, which is a STORAGE -> DOMAIN edge. That method is a one-line
+	-- forward to `MasterDataValueLogic:CopyValue` (UTIL), so the dependency bought nothing but the
+	-- violation. Calling the UTIL helper directly keeps the behaviour identical - same function,
+	-- same structural copy - and STORAGE is allowed to reach UTIL.
+
 	property integer DetailRetentionMs = 0
 
 	property integer MaxSummaryHistory = 0
@@ -106,9 +112,9 @@ script AutoSnapshotRetentionLogic extends Logic
 				decisionTrace = scrubbedTrace,
 				parties = scrubbedParties,
 				playerPartyId = playerPartyId,
-				graph = projectedGraph, environment = _AsyncSnapshotLogic:CopyValue(simulationRun.environment or {}),
-				nodeStates = _AsyncSnapshotLogic:CopyValue(simulationRun.nodeStates or {}),
-				battleReplays = _AsyncSnapshotLogic:CopyValue(simulationRun.autoBattleReplays or {}) },
+				graph = projectedGraph, environment = _MasterDataValueLogic:CopyValue(simulationRun.environment or {}),
+				nodeStates = _MasterDataValueLogic:CopyValue(simulationRun.nodeStates or {}),
+				battleReplays = _MasterDataValueLogic:CopyValue(simulationRun.autoBattleReplays or {}) },
 			resultSummary = report.summary or {}, report = report }
 	end
 
@@ -125,7 +131,7 @@ script AutoSnapshotRetentionLogic extends Logic
 				local startNodeId = party.startNodeId or ""
 				if startNodeId == "" then startNodeId = startNodeByPartyId[pid] or "" end
 				if pid == playerPartyId then
-					local playerCopy = _AsyncSnapshotLogic:CopyValue(party)
+					local playerCopy = _MasterDataValueLogic:CopyValue(party)
 					playerCopy.startNodeId = startNodeId
 					scrubbed[pid] = playerCopy
 				else
@@ -158,9 +164,9 @@ script AutoSnapshotRetentionLogic extends Logic
 		for _, row in ipairs(trace or {}) do
 			if type(row) == "table" then
 				if row.partyId == playerPartyId then
-					table.insert(scrubbed, _AsyncSnapshotLogic:CopyValue(row))
+					table.insert(scrubbed, _MasterDataValueLogic:CopyValue(row))
 				elseif row.traceKind ~= "AUTO_DECISION" then
-					local safeRow = _AsyncSnapshotLogic:CopyValue(row)
+					local safeRow = _MasterDataValueLogic:CopyValue(row)
 					if safeRow.traceKind == "MOVE_PARTY" then
 						safeRow.command = "MOVE_PARTY"
 						if safeRow.argument == nil or safeRow.argument == "" then

@@ -1,0 +1,87 @@
+@Logic
+script ContextAdviceLogic extends Logic
+
+	property table ShowCounts = nil
+	property table LastShownAtMs = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes session-local advice throttling without touching tutorial state.
+		self.ShowCounts = {}
+		self.LastShownAtMs = {}
+		log("DE-ADVICE READY tutorialStateMutation=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean MatchesCondition(string conditionKey, table facts)
+		-- Evaluates only presentation facts already supplied by an authoritative result.
+		if conditionKey == "DAMAGE_TAKEN_HIGH" then
+			local taken = facts.partyDamageTaken or 0
+			local dealt = facts.partyDamageDealt or 0
+			local thresholdBp = facts.thresholdValue or 0
+			return taken > 0 and thresholdBp > 0 and taken * 10000 >= math.max(1, dealt) * thresholdBp
+		end
+		if conditionKey == "SUPPLY_LOW" then
+			return facts.supply ~= nil and (facts.supply or 0) <= (facts.thresholdValue or -1)
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Evaluate(string triggerFact, table facts)
+		-- Returns at most one eligible advice row and consumes its bounded session display allowance.
+		if self.ShowCounts == nil then self.ShowCounts = {} end
+		if self.LastShownAtMs == nil then self.LastShownAtMs = {} end
+		local definitions = _AutoBattlerAdoptionCatalogLogic:GetAdviceDefinitions()
+		if definitions == nil then return nil end
+		local nowMs = math.floor(_UtilLogic.ElapsedSeconds * 1000)
+		for _, definition in ipairs(definitions.ordered or {}) do
+			local key = definition.adviceKey
+			local shown = self.ShowCounts[key] or 0
+			local previous = self.LastShownAtMs[key] or -1000000000
+			if definition.enabled and definition.triggerFact == triggerFact
+				and shown < definition.maxShowCount and nowMs - previous >= definition.cooldownMs
+				and self:MatchesCondition(definition.conditionKey, {
+					partyDamageTaken = facts ~= nil and facts.partyDamageTaken or nil,
+					partyDamageDealt = facts ~= nil and facts.partyDamageDealt or nil,
+					supply = facts ~= nil and facts.supply or nil,
+					thresholdValue = definition.thresholdValue }) then
+				self.ShowCounts[key] = shown + 1
+				self.LastShownAtMs[key] = nowMs
+				_AudioCueLogic:Play("ADVICE_SHOW")
+				return definition
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenHelp(table advice)
+		-- Navigates to the advice's linked codex topic through the canonical screen route.
+		if advice == nil then return end
+		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({ topicKey = advice.helpTopicKey,
+			returnAction = advice.returnAction or "OPEN_PRODUCT_HOME" }))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnNavigationPresentationEvent(UIPresentationEvent event)
+		-- Evaluates low-supply advice exactly once when an authoritative settlement route is presented.
+		if event.Topic ~= "NAVIGATION"
+			or (event.Action ~= "SHOW_MANUAL_SETTLEMENT" and event.Action ~= "SHOW_AUTO_SETTLEMENT") then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson or "", event.Action)
+		local report = payload ~= nil and payload.report or nil
+		if report == nil and payload ~= nil and payload.job ~= nil and payload.job.result ~= nil then
+			report = payload.job.result.report
+		end
+		local summary = report ~= nil and report.summary or nil
+		if summary == nil or summary.supply == nil then return end
+		local advice = self:Evaluate("EXPLORATION_RESULT", { supply = summary.supply })
+		if advice ~= nil then
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text(advice.titleKey) .. " - "
+				.. _PresentationCopyCatalogLogic:Text(advice.bodyKey), {}, "INFO", "context-advice", 4)
+			log("DE-ADVICE EXPLORATION_SHOWN key=" .. tostring(advice.adviceKey))
+		end
+	end
+
+end

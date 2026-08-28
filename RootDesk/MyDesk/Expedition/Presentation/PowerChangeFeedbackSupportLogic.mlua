@@ -1,0 +1,121 @@
+@Logic
+script PowerChangeFeedbackSupportLogic extends Logic
+
+	method table CopyBreakdown(table source)
+		-- Copies server-authored matching-power fields so pending state cannot alias snapshot memory.
+		local row = source or {}
+		return {
+			statSum = math.floor(tonumber(row.statSum) or 0),
+			statScore = math.floor(tonumber(row.statScore) or 0),
+			slotSkillScore = math.floor(tonumber(row.slotSkillScore) or 0),
+			uniqueSkillScore = math.floor(tonumber(row.uniqueSkillScore) or 0),
+			equipmentScore = math.floor(tonumber(row.equipmentScore) or 0),
+			injuryBp = math.floor(tonumber(row.injuryBp) or 0)
+		}
+	end
+
+	method table ResolveScope(table snapshot, string scopeId)
+		-- Sums matching power for one character, one named squad, or the active squad. Never the whole roster.
+		if snapshot == nil then
+			return { power = 0, breakdown = self:CopyBreakdown(nil) }
+		end
+		local characters = snapshot.characters or {}
+		if scopeId ~= "" then
+			for _, character in ipairs(characters) do
+				if character.characterId == scopeId then
+					return { power = math.floor(tonumber(character.power) or 0),
+						breakdown = self:CopyBreakdown(character.matchingPowerBreakdown) }
+				end
+			end
+		end
+		local squadId = scopeId
+		if squadId == "" then
+			squadId = snapshot.activeSquadId or ""
+		end
+		local memberSet = {}
+		local hasMembers = false
+		for _, squad in ipairs(snapshot.squads or {}) do
+			if squad.squadId == squadId then
+				for _, memberId in ipairs(squad.memberIds or {}) do
+					memberSet[memberId] = true
+					hasMembers = true
+				end
+				break
+			end
+		end
+		if not hasMembers then
+			return { power = 0, breakdown = self:CopyBreakdown(nil) }
+		end
+		local total = 0
+		local summed = self:CopyBreakdown(nil)
+		for _, character in ipairs(characters) do
+			if memberSet[character.characterId] == true then
+				total += math.floor(tonumber(character.power) or 0)
+				local part = self:CopyBreakdown(character.matchingPowerBreakdown)
+				summed.statSum += part.statSum
+				summed.statScore += part.statScore
+				summed.slotSkillScore += part.slotSkillScore
+				summed.uniqueSkillScore += part.uniqueSkillScore
+				summed.equipmentScore += part.equipmentScore
+				summed.injuryBp += part.injuryBp
+			end
+		end
+		return { power = total, breakdown = summed }
+	end
+
+	method string ReasonLocaleKey(string reason)
+		-- Returns a literal locale key so static presentation-copy audit can see every reason.
+		if reason == "EQUIPMENT_CHANGED" then
+			return "ui.combat.power.reason.EQUIPMENT_CHANGED"
+		end
+		if reason == "SKILL_UPGRADED" then
+			return "ui.combat.power.reason.SKILL_UPGRADED"
+		end
+		if reason == "FORMATION_CHANGED" then
+			return "ui.combat.power.reason.FORMATION_CHANGED"
+		end
+		if reason == "CHARACTER_GROWTH" then
+			return "ui.combat.power.reason.CHARACTER_GROWTH"
+		end
+		if reason == "TEMPORARY_EFFECT" then
+			return "ui.combat.power.reason.TEMPORARY_EFFECT"
+		end
+		return "ui.combat.power.reason.MULTIPLE_CHANGES"
+	end
+
+	method table CollectReasonKeys(string declaredReason, table beforeBreakdown, table afterBreakdown)
+		-- Starts from the user action, then appends extra breakdown deltas. Three or more become MULTIPLE_CHANGES.
+		local primary = declaredReason or "MULTIPLE_CHANGES"
+		local keys = { primary }
+		local seen = {}
+		seen[primary] = true
+		if beforeBreakdown == nil or afterBreakdown == nil then
+			return keys
+		end
+		if afterBreakdown.equipmentScore ~= beforeBreakdown.equipmentScore and seen["EQUIPMENT_CHANGED"] ~= true then
+			seen["EQUIPMENT_CHANGED"] = true
+			table.insert(keys, "EQUIPMENT_CHANGED")
+		end
+		if (afterBreakdown.slotSkillScore ~= beforeBreakdown.slotSkillScore
+			or afterBreakdown.uniqueSkillScore ~= beforeBreakdown.uniqueSkillScore)
+			and seen["SKILL_UPGRADED"] ~= true then
+			seen["SKILL_UPGRADED"] = true
+			table.insert(keys, "SKILL_UPGRADED")
+		end
+		if (afterBreakdown.statScore ~= beforeBreakdown.statScore
+			or afterBreakdown.statSum ~= beforeBreakdown.statSum)
+			and seen["CHARACTER_GROWTH"] ~= true then
+			seen["CHARACTER_GROWTH"] = true
+			table.insert(keys, "CHARACTER_GROWTH")
+		end
+		if afterBreakdown.injuryBp ~= beforeBreakdown.injuryBp and seen["TEMPORARY_EFFECT"] ~= true then
+			seen["TEMPORARY_EFFECT"] = true
+			table.insert(keys, "TEMPORARY_EFFECT")
+		end
+		if #keys >= 3 then
+			return { "MULTIPLE_CHANGES" }
+		end
+		return keys
+	end
+
+end

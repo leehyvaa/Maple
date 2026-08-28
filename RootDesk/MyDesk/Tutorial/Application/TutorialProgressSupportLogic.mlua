@@ -1,0 +1,66 @@
+@Logic
+script TutorialProgressSupportLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table GrantStarter(Entity owner, integer grantGeneration)
+		local resource = owner:GetComponent("script.PlayerResourceComponent")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if resource == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "{}", version = 1 } end
+		local previousPayload = resource.PayloadJson
+		local data = resource:GetData()
+		local state = data.tutorialState or {}
+		local currentGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
+		if grantGeneration ~= currentGeneration then
+			return { ok = false, code = "TUTORIAL_GRANT_STALE", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
+		end
+		if state.rewardGranted ~= true then
+			local grant = resource:AddWalletOnce("tutorial-starter-grant:" .. tostring(currentGeneration),
+				{ scout_ticket = 1, scout_instant_ticket = 1 })
+			if grant.ok ~= true then resource.PayloadJson = previousPayload return { ok = false, code = grant.code or "GRANT_FAILED", payloadJson = "{}", version = 1 } end
+			data = resource:GetData()
+			state = data.tutorialState or state
+			state.rewardGranted = true
+			state.grantGeneration = currentGeneration
+			data.tutorialState = state
+			data.dataVersion = (data.dataVersion or 0) + 1
+			resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
+			save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
+			if not save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_GRANT") then
+				resource.PayloadJson = previousPayload
+				return { ok = false, code = "SAVE_FAILED", payloadJson = "{}", version = 1 }
+			end
+		end
+		log("DE-TUTORIAL GRANT_OK generation=" .. tostring(currentGeneration))
+		return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Persist(Entity owner, string flowId, string stepId, boolean completed, boolean skipped,
+		integer grantGeneration)
+		local catalog = _UIPresentationFeatureCatalogLogic:BuildTutorialCatalog()
+		local incomingIndex = catalog ~= nil and catalog.stepIndexById[flowId .. ":" .. stepId] or nil
+		if incomingIndex == nil then return { ok = false, code = "TUTORIAL_STEP_INVALID", payloadJson = "{}", version = 1 } end
+		local resource = owner:GetComponent("script.PlayerResourceComponent")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if resource == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "{}", version = 1 } end
+		local previousPayload = resource.PayloadJson
+		local data = resource:GetData()
+		local previous = data.tutorialState or {}
+		local serverGeneration = math.max(1, math.floor(tonumber(previous.grantGeneration) or 1))
+		if grantGeneration ~= serverGeneration then return { ok = false, code = "TUTORIAL_SAVE_STALE_GENERATION", payloadJson = "{}", version = 1 } end
+		local currentIndex = catalog.stepIndexById[(previous.flowId or flowId) .. ":" .. (previous.stepId or stepId)]
+		if previous.completed == true or previous.skipped == true or (currentIndex ~= nil and incomingIndex < currentIndex) then
+			return { ok = true, code = "STALE_IGNORED", payloadJson = _HttpService:JSONEncode({ tutorialState = previous }), version = 1 }
+		end
+		local state = { schemaVersion = 1, flowId = flowId, stepId = stepId, completed = completed,
+			skipped = skipped, grantGeneration = serverGeneration, rewardGranted = previous.rewardGranted == true }
+		data.tutorialState = state
+		data.dataVersion = (data.dataVersion or 0) + 1
+		resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
+		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
+		if not save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_PROGRESS") then
+			resource.PayloadJson = previousPayload
+			return { ok = false, code = "SAVE_FAILED", payloadJson = "{}", version = 1 }
+		end
+		return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
+	end
+end

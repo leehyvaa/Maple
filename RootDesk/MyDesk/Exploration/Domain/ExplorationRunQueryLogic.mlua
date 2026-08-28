@@ -156,6 +156,30 @@ script ExplorationRunQueryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean HasBlockingPartyAtNode(table run, table party, string nodeId)
+		-- Two squads may only share a node while they are allied; every other overlap has to be
+		-- resolved as an encounter. Retreat / pushback destinations therefore skip any node that
+		-- already holds a non-allied ACTIVE squad, otherwise the relocation would silently create
+		-- an overlap that no encounter check ever sees.
+		-- The central boss node is the documented exception: it is a shared PvE session with its own
+		-- capacity, and FindOtherPartyAtNode opens no encounter there either.
+		if run == nil or nodeId == nil or nodeId == "" or nodeId == self:GetBossNodeId(run) then
+			return false
+		end
+		local partyId = party ~= nil and (party.partyId or "") or ""
+		local allianceId = party ~= nil and (party.allianceId or "") or ""
+		for _, otherPartyId in ipairs(run.partyOrder or {}) do
+			local other = run.parties[otherPartyId]
+			if other ~= nil and other.partyId ~= partyId and other.state == "ACTIVE"
+				and other.nodeId == nodeId
+				and (allianceId == "" or allianceId ~= (other.allianceId or "")) then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildRunEdgeIndex(table run)
 		-- Flattens the frozen edgeOrder into O(1) cost/open lookups for one path search.
 		-- Both GetAuthoredEdgeCost and IsEdgeClosed scanned all edges per relaxation, making the

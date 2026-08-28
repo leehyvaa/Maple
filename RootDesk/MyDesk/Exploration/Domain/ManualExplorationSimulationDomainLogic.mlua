@@ -22,8 +22,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 					return stepResult
 				end
 				if run.stopReason == "REPLAY" or run.stopReason == "SQUAD_ENCOUNTER" or run.stopReason == "RIVAL_REPLAY" then
-					log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
-						.. " actor=DIMENSIONAL_BOSS turn=" .. tostring(run.turn))
+					if not Environment:IsPublishedPlay() then log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
+						.. " actor=DIMENSIONAL_BOSS turn=" .. tostring(run.turn)) end
 					break
 				end
 				if run.state == "TIMEOUT" then
@@ -39,8 +39,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 					return stepResult
 				end
 				if run.stopReason == "REPLAY" or run.stopReason == "SQUAD_ENCOUNTER" or run.stopReason == "RIVAL_REPLAY" then
-					log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
-						.. " actor=HIDDEN_BOSS turn=" .. tostring(run.turn))
+					if not Environment:IsPublishedPlay() then log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
+						.. " actor=HIDDEN_BOSS turn=" .. tostring(run.turn)) end
 					break
 				end
 				if run.state == "TIMEOUT" then
@@ -64,8 +64,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 							if run.stopReason == "NONE" then
 								run.stopReason = "USER_CHOICE"
 							end
-							log("DE-NODE-COOLDOWN AUTO_TRIGGER party=" .. localParty.partyId
-								.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
+							if not Environment:IsPublishedPlay() then log("DE-NODE-COOLDOWN AUTO_TRIGGER party=" .. localParty.partyId
+								.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason) end
 						elseif localParty.deferredNodeFunction == true
 							and localParty.deferredNodeReason == "ARRIVAL_WINDOW"
 							and localParty.deferredNodeId == localParty.nodeId then
@@ -76,8 +76,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 							if run.stopReason == "NONE" then
 								run.stopReason = "USER_CHOICE"
 							end
-							log("DE-MANUAL ARRIVAL_WINDOW_RESOLVED party=" .. localParty.partyId
-								.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
+							if not Environment:IsPublishedPlay() then log("DE-MANUAL ARRIVAL_WINDOW_RESOLVED party=" .. localParty.partyId
+								.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason) end
 						else
 							run.stopReason = "USER_CHOICE"
 						end
@@ -89,8 +89,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 					return stepResult
 				end
 				if run.stopReason == "SQUAD_ENCOUNTER" or run.stopReason == "RIVAL_REPLAY" or run.stopReason == "REPLAY" then
-					log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
-						.. " actor=" .. npc.partyId .. " turn=" .. tostring(run.turn))
+					if not Environment:IsPublishedPlay() then log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
+						.. " actor=" .. npc.partyId .. " turn=" .. tostring(run.turn)) end
 					break
 				end
 				if run.state == "TIMEOUT" then
@@ -130,7 +130,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		if npc.deferredNodeFunction == true
 			and npc.deferredNodeReason == "NODE_FUNCTION_WAIT"
 			and npc.deferredNodeId == npc.nodeId then
-			local waitStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, npc, npc.nodeId)
+			local waitStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, npc, npc.nodeId)
 			if waitStatus.available ~= true then
 				self:SupportClearNpcStrategyObjective(npc)
 				local waitResult = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
@@ -159,10 +159,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				if cachedMove.ok == true then
 					command = "MOVE_PARTY"
 					argument = cachedMove.nextNodeId
-					log("DE-NPC OBJECTIVE_CACHE_HIT party=" .. tostring(npc.partyId)
+					if not Environment:IsPublishedPlay() then log("DE-NPC OBJECTIVE_CACHE_HIT party=" .. tostring(npc.partyId)
 						.. " from=" .. tostring(npc.nodeId)
 						.. " next=" .. tostring(argument)
-						.. " target=" .. tostring(cachedMove.targetNodeId))
+						.. " target=" .. tostring(cachedMove.targetNodeId)) end
 				else
 					local decision = _AutoExplorationDecisionLogic:TickStrategyPlan(run, npc)
 					if decision ~= nil and type(decision) == "table" then
@@ -359,10 +359,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				or _PlayerRunStateSupportLogic:SupportIsPlayerTerminalForSettlement(playerParty, run) then
 				run.stopReason = "SETTLEMENT"
 			else
-				log("DE-MANUAL NPC_TERMINAL_SCOPED party=" .. tostring(npc.partyId)
+				if not Environment:IsPublishedPlay() then log("DE-MANUAL NPC_TERMINAL_SCOPED party=" .. tostring(npc.partyId)
 					.. " npcState=" .. tostring(npc.state)
 					.. " playerState=" .. tostring(playerParty ~= nil and playerParty.state or "nil")
-					.. " turn=" .. tostring(run.turn))
+					.. " turn=" .. tostring(run.turn)) end
 				run.stopReason = "NONE"
 			end
 		end
@@ -582,7 +582,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		if party.pendingNodeBattle ~= nil then
 			return false
 		end
-		local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, party.nodeId)
+		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, party.nodeId)
 		if status.available ~= true then
 			return false
 		end

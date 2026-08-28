@@ -6,6 +6,8 @@
 
 `DataSetManifestData.csv`에서 `MINIMUM`은 실제 행 수가 `minRows` 이상이면 되는 확장형 콘텐츠 표, `EXACT`는 실제 행 수가 정확히 `minRows`여야 하는 고정 규칙 표입니다. `EXACT` 표의 행을 의도적으로 추가·삭제할 때는 manifest의 `minRows`도 같은 변경에서 갱신합니다.
 
+Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData` 다섯 표입니다. topic·context·cue·tip·advice key는 코드와 UI가 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가합니다. `ContextHelpBindingData`에는 실제 호출되는 context만 활성 행으로 둡니다. `AudioCueData`는 `cooldownMs`(재요청 제한)와 `occupancyMs`(동시 재생 점유)를 분리하며 빈 RUID는 `allowRuidOverride=true`인 동적 cue에서만 허용합니다. loop와 일회음도 같은 `concurrencyGroup` 한도를 공유하므로 RUID를 공유하는 행은 선점이 거부될 수 있습니다. `ContextAdviceData`의 `thresholdValue`, `sortOrder`, `returnAction`은 각각 조건 임계값·결정적 평가 순서·도감 닫기 복귀 action입니다. 본편 `TutorialStepData`와 별도이므로 조언 행을 바꿔도 튜토리얼 단계·지급 상태가 바뀌면 안 됩니다. `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 사용하며 실제 서버 진행률을 뜻하지 않습니다. locale key를 바꾸거나 추가하면 `ContentLocaleKeys.csv`를 갱신하고 locale 분할·UI binding 생성기를 다시 실행합니다.
+
 ## 무엇을 어디서 바꾸나
 
 | 바꾸려는 내용 | 주 원본 |
@@ -21,7 +23,22 @@
 | 장비 분해 레벨별 지갑 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `WalletCurrencyData.csv`, `InventoryOperationRuleData.csv` |
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
-| 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량 | `UIPresentationRuleData.csv` |
+| 맵 노드 파티 HUD 초상화·HP 슬롯 치수 | `PartyStatusHudPresentationRuleData.csv`. 마스크·아바타 값은 전투 리포트 대원 행 얼굴 크롭의 원본이기도 하다. 값을 바꾸면 `node tools/msw/builders/build_combat_report_member_row.cjs`를 다시 실행해 결산 행 프레이밍을 맞춘다 |
+| 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량·대화 초상화/타자 간격 | `UIPresentationRuleData.csv` |
+| 화면 포커스 딤 정책(현재 owner만) | `UIScreenFocusPolicyData.csv`. 미등록 화면은 `OpenExclusive()` 기본값 |
+| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData.csv`. 같은 키는 `cooldownMs` 안이면 무시하고, 활성 흔들림보다 낮은 우선순위는 교체하지 않는다. `UI_ERROR_LIGHT`는 로컬 패널 API만 두고 전면 연결하지 않는다 |
+| 선택형 대화 좌·우 참여자 | `DialogParticipantData.csv`. 같은 `dialogId`의 LEFT·RIGHT 행에 에셋을 채우고 둘 다 `enabled=true`로 켜야 2인 모듈이 활성화된다. 한쪽만 켜면 카탈로그가 거부한다. 현재 `INTRO` 두 행은 재사용 템플릿으로 남기되 둘 다 `false`다. 대사는 `DialogScriptData.speakerSlot`(기존 열 뒤에 추가. 중간에 끼우면 `nextScriptId`/`choiceJson`이 밀린다) |
+| 계정 접근성 `displaySettings` | 플레이어 `Resources` 안의 versioned object. `audioSettings`에 섞지 않는다 |
+| 최상위 화면 전환 preset·`loadingMode`(`NONE`/`DATA`/`SCENE`)·활성 여부 | `UITransitionRouteData.csv`. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`. `SCENE`은 실제 맵·씬 전환용 허용값이며 현재 행은 없다 |
+| 규칙 도감 주제 | `HelpTopicData.csv` |
+| 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv` |
+| UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
+| 전환 로딩 팁 | `LoadingTipData.csv` |
+| 상황형 조언 trigger·cooldown·복귀 action | `ContextAdviceData.csv`. 본편 `TutorialStepData`와 섞지 않는다 |
+| 수동 탐험 사건·선택 결과 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`. `ManualExplorationActivityPresenterLogic`에 한국어를 직접 두지 않는다 |
+| 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
+| 메뉴 빨간 점 parent/source 연결 | `NotificationBadgeData.csv` (`DOT` 고정, 시장 결과는 `MENU_SOCIAL`) |
+| 온보딩 12단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령) |
 | 부상 결과·저항·승급 XP·은퇴 점수와 보상 | `InjuryOutcomeData.csv`, `CharacterLifecycleRuleData.csv`, `PromotionProgressionData.csv`, `RetirementGrowthRuleData.csv`, `RetirementRewardRuleData.csv` |
 | 여러 도메인이 공유하는 UTC 일·주 단위 | `CalendarRuleData.csv` |
 | 던전 목록·노드·연결·그래프 | `DungeonCatalogData.csv`, `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
@@ -43,6 +60,8 @@
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
 | RPC rate limit | `RequestRateLimitData.csv` |
+| 튜토리얼 대상 재시도·타임아웃 | `UIPresentationRuleData.csv`의 `TUTORIAL_TARGET_RETRY_SECONDS`, `TUTORIAL_TARGET_TIMEOUT_SECONDS` |
+| DATA route의 최소 전환 유지 시간 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_DATA_HOLD_SECONDS` |
 | UI 문구와 번역 | 도메인별 `Locale*Data.csv` 8개(key prefix로 파일 결정)와 `ContentLocaleKeys.csv` |
 | 서버가 생성하는 우편·소대명·판정 문구 | `SystemTextData.csv` |
 | RUID와 렌더러 계약 | `ASSET_EDIT_HERE.md` |
@@ -119,10 +138,10 @@
 4. `enabled`는 소문자 `true` 또는 `false`만 사용합니다.
 5. `*Json` 열은 JSON 한 덩어리입니다. CSV 안의 큰따옴표는 `""`처럼 두 번 적습니다.
 6. `min`/`max`, 확률 합, FK는 Catalog가 시작 시 검증합니다. 검증을 피하려고 manifest 최소 행 수를 낮추지 않습니다.
-7. RUID는 규칙 표가 아니라 `*VisualData.csv` 또는 `PresentationAssetData.csv`에 둡니다.
+7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
 8. 기존 호환 ID는 삭제하지 않고 `*AliasData.csv`에서 canonical ID로 연결합니다.
 9. `.mlua`에는 한국어 문구를 직접 쓰지 않습니다. 클라이언트 화면 문구는 LocaleDataSet, 서버 DTO·우편 문구는 `SystemTextData.csv`에서 안정 key로 가져옵니다.
-10. `Locale*Data.csv`의 자동 생성된 `en` 값은 현재 한국어 fallback으로 시작합니다. 영어 서비스를 열 때 같은 행의 `en`만 번역하고 key나 Source는 바꾸지 않습니다.
+10. `Locale*Data.csv`의 자동 생성된 `en` 값은 한국어 fallback으로 시작할 수 있습니다. 화면에 바로 노출되는 행은 같은 변경에서 실제 영문을 채우고, key와 Source는 바꾸지 않습니다. 수동 탐험 사건 `ui.manual.176` 이후는 영문이 채워진 상태입니다.
 11. 번역 행은 도메인별 8개 파일로 나뉘어 있고, 어느 파일에 들어갈지는 key prefix가 결정합니다(`ui.manual.` → `LocaleAdventureData`, `ui.shop.` → `LocaleEconomyData` 등). 직접 고르지 말고 `tools/msw/lib/locale_partition_contract.cjs`의 prefix 표를 먼저 확인합니다. 어느 규칙에도 안 맞는 key는 `LOCALE_ROUTE_UNOWNED`로, 잘못된 파일에 넣은 key는 `LOCALE_ROUTE_WRONG_FILE`로 차단됩니다.
 
 ## 새 데이터셋을 추가할 때

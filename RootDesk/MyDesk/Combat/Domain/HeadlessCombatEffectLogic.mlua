@@ -155,7 +155,8 @@ script HeadlessCombatEffectLogic extends Logic
 			end
 			shieldAmount = math.max(0, math.min(_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target), shieldAmount))
 			if shieldAmount > 0 then
-				table.insert(target.shieldStacks, { amount = shieldAmount, expireTick = tick + effect.durationTicks })
+				table.insert(target.shieldStacks, { amount = shieldAmount, expireTick = tick + effect.durationTicks,
+					sourceId = source.id })
 				_HeadlessCombatResultLogic:PushCue(cues,
 					{ type = "SHIELD_ADD",
 					tick = tick,
@@ -290,7 +291,8 @@ script HeadlessCombatEffectLogic extends Logic
 				if shieldAmount > 0 then
 					table.insert(target.shieldStacks,
 						{ amount = shieldAmount,
-						expireTick = tick + _CombatRuntimeCatalogLogic:GetInteger("OVERHEAL_SHIELD_DURATION_TICKS") })
+						expireTick = tick + _CombatRuntimeCatalogLogic:GetInteger("OVERHEAL_SHIELD_DURATION_TICKS"),
+						sourceId = source.id })
 					_HeadlessCombatResultLogic:PushCue(cues,
 						{ type = "SHIELD_ADD",
 						tick = tick,
@@ -444,8 +446,9 @@ script HeadlessCombatEffectLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyDamageKindHitResult(table source, table target, table effect, table cues, integer tick,
+	method void ApplyDamageKindHitResult(table source, table target, table effect, table units, table cues, integer tick,
 		table result)
+		-- Applies resolved damage and credits effective shield absorption to each shield provider.
 		target.lastHitTick = tick
 		local remaining = result.amount
 		for _, shield in ipairs(target.shieldStacks) do
@@ -454,6 +457,10 @@ script HeadlessCombatEffectLogic extends Logic
 				shield.amount -= absorbed
 				remaining -= absorbed
 				result.absorbed += absorbed
+				local provider = _HeadlessCombatUnitTargetLogic:GetUnitById(units, tostring(shield.sourceId or ""))
+				if provider ~= nil then
+					provider.protectionDone = (provider.protectionDone or 0) + absorbed
+				end
 			end
 		end
 		target.hp = math.max(0, target.hp - remaining)
@@ -469,6 +476,7 @@ script HeadlessCombatEffectLogic extends Logic
 			amount = remaining,
 			absorbed = result.absorbed,
 			critical = result.critical,
+			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpact(source),
 			remainingHp = target.hp,
 			pierceIndex = effect.pierceIndex,
 			pierceCount = effect.pierceCount,
@@ -487,6 +495,7 @@ script HeadlessCombatEffectLogic extends Logic
 			local beforeHeal = source.hp
 			source.hp = math.min(source.maxHp, source.hp + _CombatFormulaLogic:MulBp(remaining, effect.selfHealFromDamageBp))
 			if source.hp > beforeHeal then
+				source.healingDone = (source.healingDone or 0) + (source.hp - beforeHeal)
 				_HeadlessCombatResultLogic:PushCue(cues, { type = "HEAL", tick = tick, sourceId = source.id,
 				targetId = source.id, amount = source.hp - beforeHeal, remainingHp = source.hp })
 			end
@@ -556,7 +565,7 @@ script HeadlessCombatEffectLogic extends Logic
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
 			return
 		end
-		self:ApplyDamageKindHitResult(source, target, effect, cues, tick, result)
+		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
 	end
 
 	@ExecSpace("ServerOnly")

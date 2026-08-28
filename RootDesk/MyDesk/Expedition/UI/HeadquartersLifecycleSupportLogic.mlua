@@ -82,25 +82,25 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.Handlers.history = view.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenHistory)
 		view.Handlers.operations = view.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
-		local priority2Actions = {
+		local featureRouteActions = {
 			LiveOpsButton = { action = "OPEN_LIVEOPS", flagId = "EVENT_BOARD_ENABLED" },
 			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
 			GuideButton = { action = "OPEN_DIALOG", flagId = "DIALOG_ENABLED" },
 			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_CONSOLE_ENABLED" }
 		}
-		view.Handlers.priority2 = {}
-		for buttonName, route in pairs(priority2Actions) do
+		view.Handlers.featureRoutes = {}
+		for buttonName, route in pairs(featureRouteActions) do
 			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/" .. buttonName)
 			if isvalid(entity) then
 				entity.Enable = true
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
 					_UIScreenStateLogic:Navigate(route.action, route.action == "OPEN_DIALOG" and "INTRO" or "")
 				end)
-				table.insert(view.Handlers.priority2, { entity = entity, connection = connection, flagId = route.flagId })
+				table.insert(view.Handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId })
 			end
 		end
 		local bridge = view:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetPriority2Features(bridge, "p2-features:" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid()) end
 		local scoutPath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton"
 		local scoutEntity = _EntityService:GetEntityByPath(scoutPath)
 		if isvalid(scoutEntity) then
@@ -193,24 +193,11 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				_StrategyPlanSelectionLogic:CycleCooperateToken(view)
 				_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(view)
 			end)
-		view.Handlers.roster1 = view.ChampionsRoster1Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(1) end)
-		view.Handlers.roster2 = view.ChampionsRoster2Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(2) end)
-		view.Handlers.roster3 = view.ChampionsRoster3Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(3) end)
-		view.Handlers.roster4 = view.ChampionsRoster4Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(4) end)
-		view.Handlers.roster5 = view.ChampionsRoster5Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(5) end)
-		view.Handlers.roster6 = view.ChampionsRoster6Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(6) end)
-		view.Handlers.roster7 = view.ChampionsRoster7Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(7) end)
-		view.Handlers.roster8 = view.ChampionsRoster8Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(8) end)
-		view.Handlers.roster9 = view.ChampionsRoster9Button.Entity:ConnectEvent(ButtonClickEvent,
-			function() view:CycleChampionsRoster(9) end)
+		for index, rosterButton in ipairs(view:GetChampionsRosterButtons()) do
+			local slotIndex = index
+			view.Handlers["roster" .. tostring(slotIndex)] = rosterButton.Entity:ConnectEvent(ButtonClickEvent,
+				function() view:CycleChampionsRoster(slotIndex) end)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -225,13 +212,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 					view:SelectLanguageOption(view.LanguageDropdownEntity.UIDropdown.SelectedIndex)
 				end)
 		end
-		if isvalid(view.StatLabelSelectorEntity) then
-			view.Handlers.statLabelSelector = view.StatLabelSelectorEntity:ConnectEvent(
-				UIHorizontalSelectorIndexChangedEvent, function(event)
-					if view.IsRefreshingSettingsControls then return end
-					_ClientDisplaySettingsLogic:SetStatLabelMode(event.Index == 2 and "EN" or "KO")
-				end)
-		end
 		if isvalid(view.VolumeSliderEntity) then
 			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
 			if isvalid(sliderEntity) then
@@ -241,11 +221,27 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				end)
 			end
 		end
-		if isvalid(view.VerboseToggleEntity) then
-			view.Handlers.verboseToggle = view.VerboseToggleEntity:ConnectEvent(
-				UICompoundButtonValueChangedEvent, function(event)
-					_ClientDisplaySettingsLogic:SetVerboseHotPathLogs(event.Value == true)
+		if isvalid(view.BGMVolumeSliderEntity) then
+			local sliderEntity = view.BGMVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				view.Handlers.bgmVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if view.IsRefreshingSettingsControls then return end
+					_ClientDisplaySettingsLogic:SetBGMVolume(event.Value)
 				end)
+			end
+		end
+		if isvalid(view.SFXVolumeSliderEntity) then
+			local sliderEntity = view.SFXVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				view.Handlers.sfxVolumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if view.IsRefreshingSettingsControls then return end
+					_ClientDisplaySettingsLogic:SetSFXVolume(event.Value)
+				end)
+			end
+		end
+		if isvalid(view.ReducedMotionButton) then
+			view.Handlers.reducedMotion = view.ReducedMotionButton.Entity:ConnectEvent(
+				ButtonClickEvent, view.ToggleReducedMotion)
 		end
 		if isvalid(view.SettingsBackButton) then
 			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
@@ -255,12 +251,12 @@ script HeadquartersLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyPriority2FeatureVisibility(HeadquartersUILogic view)
+	method void ApplyFeatureVisibility(HeadquartersUILogic view)
 		-- Keeps the four product-home tiles visible at the HOME top-left.
 		-- Route guards still block a click when the matching feature flag is off.
 		local visible = view.CurrentScreen == "HOME"
 		local visibleCount = 0
-		for _, binding in ipairs(view.Handlers.priority2 or {}) do
+		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
 				binding.entity.Enable = visible
 				if visible then visibleCount += 1 end
@@ -304,7 +300,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.champions)
 		view.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.history)
 		view.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.operations)
-		for _, binding in ipairs(view.Handlers.priority2 or {}) do
+		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
 			if isvalid(binding.entity) and binding.connection ~= nil then
 				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
 			end
@@ -349,15 +345,12 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			view.StrategyHuntTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyHuntToken)
 			view.StrategyAvoidTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyAvoidToken)
 			view.StrategyCooperateTokenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strategyCooperateToken)
-			view.ChampionsRoster1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster1)
-			view.ChampionsRoster2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster2)
-			view.ChampionsRoster3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster3)
-			view.ChampionsRoster4Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster4)
-			view.ChampionsRoster5Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster5)
-			view.ChampionsRoster6Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster6)
-			view.ChampionsRoster7Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster7)
-			view.ChampionsRoster8Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster8)
-			view.ChampionsRoster9Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster9)
+			for index, rosterButton in ipairs(view:GetChampionsRosterButtons()) do
+				local rosterHandler = view.Handlers["roster" .. tostring(index)]
+				if rosterHandler ~= nil and isvalid(rosterButton) then
+					rosterButton.Entity:DisconnectEvent(ButtonClickEvent, rosterHandler)
+				end
+			end
 		end
 		if view.Handlers.settings ~= nil and isvalid(view.SettingsButton) then
 			view.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settings)
@@ -365,19 +358,26 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view.Handlers.languageDropdown ~= nil and isvalid(view.LanguageDropdownEntity) then
 			view.LanguageDropdownEntity:DisconnectEvent(UIDropdownValueChangedEvent, view.Handlers.languageDropdown)
 		end
-		if view.Handlers.statLabelSelector ~= nil and isvalid(view.StatLabelSelectorEntity) then
-			view.StatLabelSelectorEntity:DisconnectEvent(
-				UIHorizontalSelectorIndexChangedEvent, view.Handlers.statLabelSelector)
-		end
 		if view.Handlers.volumeSlider ~= nil and isvalid(view.VolumeSliderEntity) then
 			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
 			if isvalid(sliderEntity) then
 				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.volumeSlider)
 			end
 		end
-		if view.Handlers.verboseToggle ~= nil and isvalid(view.VerboseToggleEntity) then
-			view.VerboseToggleEntity:DisconnectEvent(
-				UICompoundButtonValueChangedEvent, view.Handlers.verboseToggle)
+		if view.Handlers.bgmVolumeSlider ~= nil and isvalid(view.BGMVolumeSliderEntity) then
+			local sliderEntity = view.BGMVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.bgmVolumeSlider)
+			end
+		end
+		if view.Handlers.sfxVolumeSlider ~= nil and isvalid(view.SFXVolumeSliderEntity) then
+			local sliderEntity = view.SFXVolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.sfxVolumeSlider)
+			end
+		end
+		if view.Handlers.reducedMotion ~= nil and isvalid(view.ReducedMotionButton) then
+			view.ReducedMotionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.reducedMotion)
 		end
 		if view.Handlers.settingsBack ~= nil and isvalid(view.SettingsBackButton) then
 			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)

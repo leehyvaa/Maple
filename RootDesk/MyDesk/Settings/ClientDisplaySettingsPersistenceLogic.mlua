@@ -1,0 +1,118 @@
+@Logic
+script ClientDisplaySettingsPersistenceLogic extends Logic
+
+	property integer SaveTimerId = 0
+	property boolean SettingsLoaded = false
+	property boolean PendingReducedMotion = false
+	property boolean BootstrapAccepted = false
+	property string PendingSaveRequestId = ""
+	property integer SaveRetryCount = 0
+	property integer MaxSaveRetries = 2
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleSave()
+		-- Debounces local edits and persists only the newest client-owned display snapshot.
+		if self.SettingsLoaded ~= true then
+			return
+		end
+		if self.SaveTimerId > 0 then
+			_TimerService:ClearTimer(self.SaveTimerId)
+		end
+		self.SaveTimerId = _TimerService:SetTimerOnce(function()
+			self.SaveTimerId = 0
+			local player = _UserService.LocalPlayer
+			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge ~= nil then
+				self.PendingSaveRequestId = "display-settings-" .. _UtilLogic:NewGuid()
+				_GameRequestBridgeDisplayLogic:RequestSetDisplaySettings(bridge,
+					self.PendingReducedMotion, self.PendingSaveRequestId)
+			end
+		end, 0.35)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryLatestSave()
+		-- Retries the latest normalized settings a bounded number of times after a correlated failure.
+		if self.SaveRetryCount >= self.MaxSaveRetries then
+			_UIPresentationEventBusLogic:Publish("DISPLAY_SETTINGS", "SAVE_FAILED", "{}")
+			log_error("DE-DISPLAY SETTINGS_SAVE_EXHAUSTED")
+			return
+		end
+		self.SaveRetryCount += 1
+		self:ScheduleSave()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnDisplaySettingsEvent(UIPresentationEvent event)
+		-- Owns bootstrap selection and correlates save responses to the latest request generation.
+		if event.Topic == "DISPLAY_SETTINGS" then
+			if event.Action ~= "SERVER_LOADED" and event.Action ~= "LOADED"
+				and event.Action ~= "LOCAL_CHANGED" then
+				return
+			end
+			if event.Action == "SERVER_LOADED" and self.SettingsLoaded then
+				return
+			end
+			local settings = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+				event.Action, event.PayloadJson, "DISPLAY_SETTINGS")
+			if settings == nil then
+				return
+			end
+			self.PendingReducedMotion = settings.reducedMotion == true
+			if event.Action == "LOADED" then
+				self.SettingsLoaded = true
+			end
+			if event.Action == "LOCAL_CHANGED" then
+				self.SettingsLoaded = true
+				self.SaveRetryCount = 0
+				self:ScheduleSave()
+			end
+			return
+		end
+		if event.Topic ~= "REQUEST_RESULT" then
+			return
+		end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if event.Action == "Load" then
+			if envelope == nil or envelope.ok ~= true or self.BootstrapAccepted then
+				return
+			end
+			local requestId = tostring(envelope.clientActionId or "")
+			if string.sub(requestId, 1, 5) ~= "load-" then
+				return
+			end
+			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			if result ~= nil and result.displaySettings ~= nil then
+				self.BootstrapAccepted = true
+				_UIPresentationEventBusLogic:Publish("DISPLAY_SETTINGS", "SERVER_LOADED",
+					_HttpService:JSONEncode(result.displaySettings))
+			end
+		elseif event.Action == "SetDisplaySettings" and envelope ~= nil
+			and tostring(envelope.clientActionId or "") == self.PendingSaveRequestId then
+			if envelope.ok == true then
+				self.SaveRetryCount = 0
+				self.PendingSaveRequestId = ""
+				log("DE-DISPLAY SETTINGS_SAVED")
+			else
+				log_warning("DE-DISPLAY SETTINGS_SAVE_FAILED code=" .. tostring(envelope.code))
+				self:RetryLatestSave()
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases pending persistence work and clears session request ownership.
+		if self.SaveTimerId > 0 then
+			_TimerService:ClearTimer(self.SaveTimerId)
+		end
+		self.SaveTimerId = 0
+		self.SettingsLoaded = false
+		self.BootstrapAccepted = false
+		self.PendingSaveRequestId = ""
+		self.SaveRetryCount = 0
+	end
+
+end

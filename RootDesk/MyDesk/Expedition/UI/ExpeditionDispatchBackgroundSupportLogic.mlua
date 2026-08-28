@@ -1,0 +1,102 @@
+@Logic
+script ExpeditionDispatchBackgroundSupportLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Owns the dungeon-selection backdrop of the dispatch screen: it resolves the authored content
+		-- entity, remembers the original image so leaving the screen restores it, and swaps in the
+		-- selected dungeon's art. The dispatch screen keeps only its selection state.
+		log("DE-ARCH EXPEDITION_DISPATCH_BACKGROUND_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ResolveContentEntity(ExpeditionDispatchUILogic view)
+		-- Resolves the Content entity (/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content)
+		if isvalid(view.ContentEntity) then
+			return view.ContentEntity
+		end
+		local content = _EntityService:GetEntity("e44a2daa-2e3e-4b16-950a-f42173ac2707")
+		if isvalid(content) then
+			view.ContentEntity = content
+			return content
+		end
+		content = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content")
+		if isvalid(content) then
+			view.ContentEntity = content
+			return content
+		end
+		if isvalid(view.ScreenRoot) then
+			local window = view.ScreenRoot:GetChildByName("Window")
+			if isvalid(window) then
+				local child = window:GetChildByName("Content")
+				if isvalid(child) then
+					view.ContentEntity = child
+					return child
+				end
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CaptureDungeonSelectionBackground(ExpeditionDispatchUILogic view)
+		-- Captures default UI content background image RUID once before dungeon preview.
+		if view.DispatchBackgroundCaptured then
+			return
+		end
+		local contentEntity = self:ResolveContentEntity(view)
+		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
+			local imageRuid = contentEntity.SpriteGUIRendererComponent.ImageRUID
+			local ruidStr = type(imageRuid) == "table" and (imageRuid.DataId or "") or tostring(imageRuid or "")
+			if ruidStr ~= "" then
+				view.OriginalContentImageRuid = ruidStr
+			end
+		end
+		view.DispatchBackgroundCaptured = true
+		log("DE-DISPATCH UI_CONTENT_BACKGROUND_CAPTURED contentRuid=" .. tostring(view.OriginalContentImageRuid))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDungeonSelectionBackground(ExpeditionDispatchUILogic view)
+		-- Applies the sprite image registered for the selected dungeon to /ui/ExpeditionDispatchUI/ScreenRoot/Window/Content.
+		local dungeonId = view.SelectedDungeon ~= nil and (view.SelectedDungeon.dungeonId or "") or ""
+		local ruid = dungeonId ~= ""
+			and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND")
+			or ""
+		-- PresentationAssetData owns DUNGEON.<dungeonId>.SELECT_BACKGROUND. Same reasoning and the same
+		-- measured content gap as the manual-exploration backdrop (17 of 20 dungeons have no row yet):
+		-- the removed literals duplicated existing CSV rows for the same 3 dungeons, so the same dungeon
+		-- could show a different background here and on the exploration screen. Dev-only warning.
+		if ruid == "" and dungeonId ~= "" and not Environment:IsPublishedPlay() then
+			log_warning("DE-DATA PRESENTATION_ASSET_MISSING key=DUNGEON." .. tostring(dungeonId)
+				.. ".SELECT_BACKGROUND")
+		end
+		if ruid == "" then
+			self:RestoreDungeonSelectionBackground(view)
+			return
+		end
+		self:CaptureDungeonSelectionBackground(view)
+		local contentEntity = self:ResolveContentEntity(view)
+		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
+			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			log("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLIED dungeon=" .. tostring(dungeonId) .. " ruid=" .. tostring(ruid))
+		else
+			log_warning("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLY_FAILED dungeon=" .. tostring(dungeonId))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreDungeonSelectionBackground(ExpeditionDispatchUILogic view)
+		-- Restores the original ImageRUID of /ui/ExpeditionDispatchUI/ScreenRoot/Window/Content.
+		if not view.DispatchBackgroundCaptured then
+			return
+		end
+		local contentEntity = self:ResolveContentEntity(view)
+		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil and view.OriginalContentImageRuid ~= "" then
+			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(view.OriginalContentImageRuid)
+		end
+		view.DispatchBackgroundCaptured = false
+		log("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORED")
+	end
+
+end

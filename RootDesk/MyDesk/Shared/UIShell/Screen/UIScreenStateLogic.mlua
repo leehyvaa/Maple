@@ -1,0 +1,267 @@
+@Logic
+script UIScreenStateLogic extends Logic
+
+	property string CurrentLayer = "BASE"
+	property string CurrentScreen = "HOME"
+	property string CurrentProductSection = "HOME"
+	@ExecSpace("ClientOnly")
+	method void SetProductSection(string section)
+		-- Stores product-home navigation state without exposing a concrete UI controller.
+		self.CurrentProductSection = section ~= nil and section ~= "" and section or "HOME"
+		self:PublishStateChanged()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishStateChanged()
+		-- Performs publish state changed within the script's declared authority.
+		_UIPresentationEventBusLogic:Publish("SCREEN_STATE", "CHANGED", _HttpService:JSONEncode({
+			layer = self.CurrentLayer, screen = self.CurrentScreen,
+			productSection = self.CurrentProductSection }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string path)
+		-- Resolves a UI entity without depending on a concrete screen controller.
+		return _EntityService:GetEntityByPath(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEnabled(string path, boolean enabled)
+		-- Applies visibility to a UI root through the presentation-state boundary.
+		local entity = self:Find(path)
+		if isvalid(entity) then
+			entity.Enable = enabled
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetModalRootMap()
+		-- Returns the canonical screen-to-root map shared by modal ownership operations.
+		return {
+			PRODUCT_HOME = "/ui/HeadquartersUI/ScreenRoot", MANAGEMENT = "/ui/ExpeditionMaintenanceUI/ScreenRoot",
+			DUNGEON_EXPEDITION = "/ui/ExpeditionDispatchUI/ScreenRoot", MANUAL_DUNGEON = "/ui/ManualExplorationUI/ScreenRoot", AUTO_REPLAY = "/ui/ManualExplorationUI/ScreenRoot",
+			AUTO_EXPLORATION = "/ui/AutoExplorationUI/ScreenRoot", REWARD_SUMMARY = "/ui/RewardSummaryUI/ScreenRoot", LIFECYCLE = "/ui/FacilityManagementUI/ScreenRoot", SCOUT = "/ui/FacilityManagementUI/ScreenRoot",
+			TRANSFER_MARKET = "/ui/TransferMarketUI/ScreenRoot", MAILBOX = "/ui/MailboxUI/ScreenRoot", CHARACTER_META = "/ui/CharacterDetailUI/ScreenRoot", CONVENIENCE = "/ui/SeasonPassUI/ScreenRoot", SHOP = "/ui/ShopUI/ScreenRoot",
+			SKILL_CHOICE = "/ui/SkillChoiceUI/ScreenRoot", FIRST_ESCAPE_REWARD = "/ui/SkillChoiceUI/ScreenRoot", RETIREMENT = "/ui/SkillChoiceUI/ScreenRoot", LIVEOPS = "/ui/LiveOpsEventBoardUI/ScreenRoot",
+			OBJECTIVES = "/ui/QuestAchievementUI/ScreenRoot", DIALOG = "/ui/DialogUI/ScreenRoot", OPERATIONS_ADMIN = "/ui/OperationsAdminUI/ScreenRoot", OPERATOR_COMMAND = "/ui/OperatorCommandConsoleUI/ScreenRoot",
+			COMBAT_REPORT = "/ui/CombatReportUI/ScreenRoot", RULE_CODEX = "/ui/RuleCodexUI/ScreenRoot"
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetModalRootPaths()
+		-- Returns each registered modal root once so bulk close cannot drift from route resolution.
+		local paths = {}
+		local seen = {}
+		for _, rootPath in pairs(self:GetModalRootMap()) do
+			if seen[rootPath] ~= true then
+				seen[rootPath] = true
+				table.insert(paths, rootPath)
+			end
+		end
+		return paths
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveModalRootPath(string screen)
+		-- Resolves a modal owner through the canonical screen-to-root map.
+		return self:GetModalRootMap()[screen] or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolvePresentationRootPath(string layer, string screen)
+		-- Resolves the motion/focus root for the current owner. Base keys match ShowBase.
+		if layer == "MODAL" then
+			return self:ResolveModalRootPath(screen)
+		end
+		local roots = {
+			HOME = "HomeScreen", SQUAD = "SquadScreen", NODE = "NodeScreen", RESULT = "ResultScreen"
+		}
+		local rootName = roots[screen]
+		if rootName == nil then
+			return ""
+		end
+		return "/ui/ExpeditionPresentationUI/SafeArea/" .. rootName
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideModalRoots()
+		-- Hides every mutually exclusive modal root.
+		for _, rootPath in ipairs(self:GetModalRootPaths()) do
+			self:SetEnabled(rootPath, false)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideLegacyControls()
+		-- Keeps the unused DefaultGroup HUD off. Screen launchers live on product home, not world HUD buttons.
+		self:SetEnabled("/ui/DefaultGroup", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowBase(string screen)
+		-- Records a base-screen transition unless a modal currently owns presentation.
+		if self.CurrentLayer == "MODAL" then
+			log("DE-UI BASE_TRANSITION_SUPPRESSED requested=" .. screen .. " owner=" .. self.CurrentScreen)
+			return
+		end
+		self.CurrentScreen = screen
+		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", true)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", screen == "HOME")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", screen == "SQUAD")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", screen == "NODE")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
+		log("DE-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
+		self:PublishStateChanged()
+		_UIScreenFocusPresenterLogic:ApplyOwner(screen, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ForceBase(string screen)
+		-- Releases modal ownership before applying a base screen.
+		self:HideModalRoots()
+		self:HideLegacyControls()
+		self.CurrentLayer = "BASE"
+		self:ShowBase(screen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenExclusive(string screen)
+		-- Grants presentation ownership to exactly one modal screen.
+		self:HideModalRoots()
+		self:HideLegacyControls()
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", false)
+		-- The legacy full-screen blue backdrop belongs only to the base layer. Leaving it
+		-- enabled draws above independent modal UI groups and tints every panel.
+		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
+		self.CurrentLayer = "MODAL"
+		self.CurrentScreen = screen
+		local rootPath = self:ResolveModalRootPath(screen)
+		if rootPath ~= "" then self:SetEnabled(rootPath, true) end
+		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
+		self:PublishStateChanged()
+		_UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void Publish(string topic, string action, string payloadJson)
+		-- Delegates event transport to the lower presentation port.
+		_UIPresentationEventBusLogic:Publish(topic, action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Navigate(string action, string payloadJson)
+		-- Publishes a navigation intent without referencing a parent coordinator.
+		_UIPresentationEventBusLogic:Navigate(action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Replay(string action, string payloadJson)
+		-- Publishes replay presentation data without referencing a concrete UI.
+		_UIPresentationEventBusLogic:Replay(action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BindClick(table owner, Entity entity, any callback)
+		-- Records each click connection beside its owning handler table for one-shot cleanup.
+		if owner == nil or not isvalid(entity) or callback == nil then
+			return nil
+		end
+		if owner.__clickBindings == nil then
+			owner.__clickBindings = {}
+		end
+		local connection = entity:ConnectEvent(ButtonClickEvent, callback)
+		table.insert(owner.__clickBindings, { entity = entity, connection = connection })
+		return connection
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer UnbindAll(table owner)
+		-- Disconnects every click connection registered through BindClick.
+		if owner == nil or owner.__clickBindings == nil then
+			return 0
+		end
+		local count = 0
+		for _, binding in ipairs(owner.__clickBindings) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+				count += 1
+			end
+		end
+		owner.__clickBindings = nil
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRemainMs(number remainMs, string style, table options)
+		-- Formats the four countdown styles shared by product UI without owning screen copy.
+		local safeRemainMs = math.max(0, remainMs or 0)
+		local labels = options or {}
+		if style == "DISPATCH_COUNTDOWN" then
+			local totalSeconds = _PresentationUnitConversionLogic:MillisecondsToCeilSeconds(safeRemainMs)
+			local minutes = math.floor(totalSeconds / 60)
+			local seconds = totalSeconds % 60
+			if totalSeconds == 0 then
+				return labels.done or ""
+			end
+			if seconds == 0 then
+				return (labels.prefix or "") .. tostring(minutes) .. (labels.minute or "")
+			end
+			return (labels.prefix or "") .. string.format("%02d:%02d", minutes, seconds)
+		end
+		if style == "AUTO_DURATION" then
+			local totalMinutes = _PresentationUnitConversionLogic:MillisecondsToCeilMinutes(safeRemainMs)
+			local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(totalMinutes)
+			local minutes = _PresentationUnitConversionLogic:RemainingMinutes(totalMinutes)
+			if hours > 0 then
+				return tostring(hours) .. (labels.hour or "")
+					.. tostring(minutes) .. (labels.minute or "")
+			end
+			if totalMinutes > 0 then
+				return tostring(totalMinutes) .. (labels.minute or "")
+			end
+			return tostring(_PresentationUnitConversionLogic:MillisecondsToCeilSeconds(safeRemainMs))
+				.. (labels.second or "")
+		end
+		if style == "MARKET_DURATION" then
+			local totalMinutes = _PresentationUnitConversionLogic:MillisecondsToFloorMinutes(safeRemainMs)
+			local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(totalMinutes)
+			if _PresentationUnitConversionLogic:ContainsCompleteDay(hours) then
+				return tostring(_PresentationUnitConversionLogic:HoursToFloorDays(hours))
+					.. (labels.day or "")
+					.. tostring(_PresentationUnitConversionLogic:RemainingHours(hours))
+					.. (labels.dayHour or "")
+			end
+			return tostring(hours) .. (labels.hour or "")
+				.. tostring(_PresentationUnitConversionLogic:RemainingMinutes(totalMinutes))
+				.. (labels.minute or "")
+		end
+		if style == "CLOCK_HHMMSS" then
+			if (labels.millisecondsPerSecond or 0) <= 0 or (labels.secondsPerMinute or 0) <= 0
+				or (labels.minutesPerHour or 0) <= 0 then
+				return "-"
+			end
+			local totalSeconds = math.floor(safeRemainMs / labels.millisecondsPerSecond)
+			local secondsPerHour = labels.secondsPerMinute * labels.minutesPerHour
+			local hours = math.floor(totalSeconds / secondsPerHour)
+			local minutes = math.floor((totalSeconds % secondsPerHour) / labels.secondsPerMinute)
+			local seconds = totalSeconds % labels.secondsPerMinute
+			return string.format("%02d:%02d:%02d", hours, minutes, seconds)
+		end
+		log_warning("DE-U7 REMAIN_STYLE_UNKNOWN style=" .. tostring(style))
+		return "-"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes the lower-level screen state before controllers begin routing.
+		self:HideLegacyControls()
+		self:HideModalRoots()
+		log("DE-UI STATE_READY dependencyDirection=controller-to-state helpers=remain,click")
+	end
+
+end

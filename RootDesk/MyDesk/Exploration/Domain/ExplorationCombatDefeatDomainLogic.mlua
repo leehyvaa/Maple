@@ -255,7 +255,12 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local hpFloorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.hpFloorBp)
 		if not hpFloorPlan.ok then return hpFloorPlan end
 		local defeatNodeId = party.nodeId or ""
-		local destination = _ManualExplorationEncounterDomainLogic:ChooseEncounterRetreatNode(run, party)
+		-- The winner keeps the battle node, so the loser is pushed back to the node it came from.
+		-- That destination must be free of non-allied squads: nothing re-runs the encounter check
+		-- after a pushback, so landing on an occupied node would leave two squads stacked silently.
+		local pushback = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", "")
+		local destination = pushback.nodeId
 		local preExistingCount = 0
 		local newLight = {}
 		local riskRows = {}
@@ -326,9 +331,13 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		if plan.routed then
 			-- Forced out before the boss died: the contribution share is forfeited, same as a
 			-- voluntary escape. Reward requires escaping AFTER the boss is dead.
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "FORCED_ROUT")
-			party.state = "FORCED_ROUTED"
-			party.retainedRewardBp = policy.retainedRewardBp
+			-- Step 17 (R-1, mutual 3/9): this service decides "this party cannot continue" and hands
+			-- the exit itself to the party-lifecycle owner, which already runs the identical
+			-- transition for supply exhaustion and dungeon closure. That removes the only reason a
+			-- shared defeat service knew the boss aggregate.
+			local exit = _ManualExplorationPartyDomainLogic:ApplyForcedRoutExit(run, party,
+				"FORCED_ROUT", policy.retainedRewardBp, "")
+			if not exit.ok then return { ok = false, code = exit.code or "FORCED_ROUT_EXIT_FAILED" } end
 			run.stopReason = "SETTLEMENT"
 		else
 			party.lastNodeId = plan.defeatNodeId
@@ -400,8 +409,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local count = math.max(0, math.floor(party.combatDefeatCount or 0)) + 1
 		local routed = count >= policy.defeatLimit
 		local defeatNodeId = party.nodeId or ""
-		local destination = routed and defeatNodeId
-			or _ManualExplorationEncounterDomainLogic:ChooseEncounterRetreatNode(run, party)
+		local legacyPushback = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", "")
+		local destination = routed and defeatNodeId or legacyPushback.nodeId
 		local floorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.recoveryHpBp)
 		if not floorPlan.ok then return floorPlan end
 		return { ok = true, code = "OK", duplicate = false, version = 1,
@@ -485,9 +495,10 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				stopReason = stopReason, plunder = _AsyncSnapshotLogic:CopyValue(plan.plunder) }
 		end
 		if plan.routed then
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "FORCED_ROUT")
-			party.state = "FORCED_ROUTED"
-			party.retainedRewardBp = built.policy.retainedRewardBp
+			-- Step 17 (R-1, mutual 3/9): same handoff as the v2 injury path above.
+			local exit = _ManualExplorationPartyDomainLogic:ApplyForcedRoutExit(run, party,
+				"FORCED_ROUT", built.policy.retainedRewardBp, "")
+			if not exit.ok then return { ok = false, code = exit.code or "FORCED_ROUT_EXIT_FAILED" } end
 			if isPlayer then
 				run.stopReason = "SETTLEMENT"
 			end
@@ -555,9 +566,15 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyManualMonsterReplayOutcome(table data, table applied, table playerParty, table replay,
-			integer percentFull, integer bpFull)
-		-- Owns monster replay defeat transitions while preserving boss and reward behavior.
+	method table BeginManualMonsterReplayOutcome(table data, table applied, table playerParty, table replay)
+		-- Records the win-side spoils and the loss-side battle key, then hands control back so the
+		-- caller can resolve the node battle.
+		--
+		-- Step 17 (R-1, mutual 2/9). The single old method ran
+		-- `spoils -> Node:ResolveNodeBattle -> reward mutation -> defeat dispatch`, and that middle
+		-- step is the only reason this defeat service depended on the node domain, closing the
+		-- Defeat <-> Node cycle. The node battle is not a defeat concern: it is the caller's step
+		-- between the two halves. Same split shape as step 16's PrepareRound/ApplyRound.
 		local pendingKind = playerParty.pendingNodeBattle ~= nil
 			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
 		if replay.winner == "PARTY" then
@@ -570,14 +587,19 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		-- Store the replay on party so boss/hidden-boss resolution can persist the real damage dealt to the
 		-- boss instead of a power proxy. Boss HP never regenerates between attempts.
 		playerParty.lastCombatReplay = replay
-		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(data.run.manual, playerParty,
-			replay.winner == "PARTY")
-		if battleResolved == nil or battleResolved.ok ~= true then
-			local failCode = battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
-			log_error("DE-COMBAT NODE_BATTLE_RESOLVE_FAILED code=" .. tostring(failCode)
-				.. " pending=" .. tostring(pendingKind))
-			return { ok = false, code = failCode, applied = applied }
+		return { ok = true, code = "OK", pendingKind = pendingKind, battleKey = battleKey,
+			partyWon = replay.winner == "PARTY", applied = applied }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FinishManualMonsterReplayOutcome(table data, table applied, table playerParty, table replay,
+			table begun, integer percentFull, integer bpFull)
+		-- Applies the weekly reward mutation and the defeat transition for an already-resolved battle.
+		if begun == nil or begun.ok ~= true then
+			return { ok = false, code = "MONSTER_REPLAY_OUTCOME_NOT_BEGUN", applied = applied }
 		end
+		local pendingKind = begun.pendingKind or ""
+		local battleKey = begun.battleKey or ""
 		local mutation = data.run.manual.environment.weeklyMutation
 		if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
 			playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or bpFull)

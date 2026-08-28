@@ -1,0 +1,233 @@
+@Logic
+script MaplestoryToast extends Logic
+
+	property string UIPath = "/ui/ToastGroup/MaplestoryToast"
+
+	property string ArgsPattern = "##"
+
+	property Entity Toast = nil
+
+	property SpriteGUIRendererComponent LeftDeco = nil
+
+	property SpriteGUIRendererComponent MiddleDeco = nil
+
+	property SpriteGUIRendererComponent RightDeco = nil
+
+	property any InformText = nil
+
+	property Entity Portrait = nil
+
+	property number FadeInDuration = 0.5
+
+	property number FadeOutDuration = 0.5
+
+	property number Duration = 0
+
+	property boolean UseFading = false
+
+	property table SplitedSentence = {}
+
+	property any FadeInTweener = nil
+
+	property any FadeOutTweener = nil
+
+	property integer SimpleHideTimer = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		local maplestoryToast = _EntityService:GetEntityByPath(self.UIPath)
+		if not isvalid(maplestoryToast) then
+			log_error("DE-TOAST HOST_MISSING path=" .. tostring(self.UIPath))
+			return
+		end
+		self.Toast = maplestoryToast
+		
+		self.LeftDeco = maplestoryToast:GetChildByName("Left").SpriteGUIRendererComponent
+		self.RightDeco = maplestoryToast:GetChildByName("Right").SpriteGUIRendererComponent
+		
+		local middlePart = maplestoryToast:GetChildByName("Middle")
+		self.MiddleDeco = middlePart.SpriteGUIRendererComponent
+		local informTextEntity = middlePart:GetChildByName("InformText")
+		self.InformText = informTextEntity.TextComponent or informTextEntity.TextGUIRendererComponent
+		if self.InformText == nil then
+			log_error("DE-TOAST TEXT_RENDERER_MISSING path=" .. tostring(self.UIPath) .. "/Middle/InformText")
+			return
+		end
+		
+		self.Portrait = self.RightDeco.Entity:GetChildByName("Portrait")
+		
+		self.FadeInTweener = _TweenLogic:MakeTween(0, 1, self.FadeInDuration, EaseType.Linear, function(value) 
+			self.Toast.CanvasGroupComponent.GroupAlpha = value 
+		end)
+		self.FadeInTweener.AutoDestroy = false
+		
+		self.FadeOutTweener = _TweenLogic:MakeTween(1, 0, self.FadeOutDuration, EaseType.Linear, function(value) 
+			self.Toast.CanvasGroupComponent.GroupAlpha = value 
+		end)
+		self.FadeOutTweener:SetOnEndCallback(function() 
+			self:Hide()
+		end)
+		self.FadeOutTweener.AutoDestroy = false
+		
+		self:Hide()
+		log("DE-TOAST READY path=" .. tostring(self.UIPath))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(string informSentence, table informArgs, Color informColor, number duration, table decorationRUIDs, boolean useFading)
+		-- Activates the toast subtree before starting its display timers and tweens.
+		if not isvalid(self.Toast) then
+			log_error("DE-TOAST SHOW_BEFORE_READY")
+			return
+		end
+		self:Hide()
+		
+		self.InformText.FontColor = informColor
+		self:SplitSentence(informSentence)
+		local mergedSentence = self:MergeSentenceWithArgs(informArgs)
+		self:SetInformTextAndRUIDs(mergedSentence, decorationRUIDs)
+		
+		self.Duration = duration
+		self.UseFading = useFading
+		self.Toast.CanvasGroupComponent.GroupAlpha = 1
+		self.Toast.Enable = true
+		
+		if self.UseFading then	
+			self.FadeInTweener:Restart()
+			
+			self.FadeOutTweener.Delay = self.FadeInDuration + duration
+			self.FadeOutTweener:Restart()
+		else
+			
+			self.SimpleHideTimer = _TimerService:SetTimerOnce(function()
+				self.SimpleHideTimer = 0
+				self:Hide()
+			end, duration)
+		end
+		
+		log("DE-TOAST SHOW duration=" .. tostring(duration) .. " fading=" .. tostring(useFading))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChangeArgs(table informArgs)
+		-- Refreshes an active toast and restarts its remaining display interval.
+		local mergedSentence = self:MergeSentenceWithArgs(informArgs)
+		self.InformText.Text = mergedSentence
+		self:ResizeUI()
+		self.Toast.Enable = true
+		
+		if self.UseFading then
+			self.FadeOutTweener:Restart()
+		else
+			self:ClearPreviousTimer()
+			self.SimpleHideTimer = _TimerService:SetTimerOnce(function()
+				self.SimpleHideTimer = 0
+				self:Hide()
+			end, self.Duration)
+		end
+		
+		self.Toast.CanvasGroupComponent.GroupAlpha = 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Deactivates the complete toast subtree so hidden renderers and input stop together.
+		self:ClearPreviousTimer()
+		if isvalid(self.Toast) then
+			self.Toast.Enable = false
+			log("DE-TOAST HIDE")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPreviousTimer()
+		if self.SimpleHideTimer ~= 0 then
+			_TimerService:ClearTimer(self.SimpleHideTimer)
+			self.SimpleHideTimer = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SplitSentence(string informSentence)
+		local splitedSentence = self.SplitedSentence
+		table.clear(splitedSentence)
+		
+		local s, e = string.find(informSentence, self.ArgsPattern, 1, true)
+		while s ~= nil do
+			table.insert(splitedSentence, string.sub(informSentence, 1, s - 1))
+			informSentence = string.sub(informSentence, s+2)
+			s, e = string.find(informSentence, self.ArgsPattern, 1, true)
+		end
+		table.insert(splitedSentence, informSentence)
+		
+		return splitedSentence
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MergeSentenceWithArgs(table informArgs)
+		local fullText = ""
+		for i, str in ipairs(informArgs) do
+			if not self.SplitedSentence[i] then
+				continue
+			end 
+			fullText ..= self.SplitedSentence[i]
+			fullText ..= informArgs[i]
+		end
+		fullText ..= self.SplitedSentence[#self.SplitedSentence] or ""
+		
+		return fullText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetInformTextAndRUIDs(string sentence, table decorationRUIDs)
+		self.InformText.Text = sentence
+		
+		if decorationRUIDs[1] ~= nil and decorationRUIDs[1] ~= "" then
+			local sprite = _ResourceService:LoadSpriteAndWait(decorationRUIDs[1])
+			self.LeftDeco.Entity.UITransformComponent.RectSize = Vector2(sprite.Width, sprite.Height)
+			self.LeftDeco.ImageRUID = decorationRUIDs[1]
+			self.LeftDeco.Enable = true
+		else
+			-- Empty RUID means that the static UI host owns the themed decoration.
+			self.LeftDeco.Enable = true
+		end
+		
+		if decorationRUIDs[2] ~= nil and decorationRUIDs[2] ~= "" then
+			local sprite = _ResourceService:LoadSpriteAndWait(decorationRUIDs[2])
+			self.MiddleDeco.Entity.UITransformComponent.RectSize = Vector2(sprite.Width, sprite.Height)
+			self.MiddleDeco.ImageRUID = decorationRUIDs[2]
+			self.MiddleDeco.Enable = true
+		else
+			-- Preserve the SimpleFantasy background installed by UIBuilder.
+			self.MiddleDeco.Enable = true
+		end
+		
+		if decorationRUIDs[3] ~= nil and decorationRUIDs[3] ~= "" then
+			local sprite = _ResourceService:LoadSpriteAndWait(decorationRUIDs[3])
+		    self.RightDeco.Entity.UITransformComponent.RectSize = Vector2(sprite.Width, sprite.Height)
+			self.RightDeco.ImageRUID = decorationRUIDs[3]
+			self.RightDeco.Enable = true
+		else
+			-- Empty RUID keeps the builder-provided frame decoration visible.
+			self.RightDeco.Enable = true
+		end
+		
+		if decorationRUIDs[4] ~= nil and decorationRUIDs[4] ~= "" then
+			self.Portrait.SpriteGUIRendererComponent.ImageRUID = decorationRUIDs[4]
+			self.Portrait.Enable = true
+		else
+			self.Portrait.Enable = false
+		end
+		
+		self:ResizeUI()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResizeUI()
+		local middleWidth = math.min(self.InformText:GetPreferredWidth(self.InformText.Text), 750)
+		self.LeftDeco.Entity.UITransformComponent.anchoredPosition.x = -middleWidth
+		self.MiddleDeco.Entity.UITransformComponent.RectSize.x = middleWidth * 2
+		self.RightDeco.Entity.UITransformComponent.anchoredPosition.x = middleWidth
+	end
+
+end

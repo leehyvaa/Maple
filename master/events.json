@@ -4,10 +4,10 @@
   "events": [
     { "id": "evt_abandoned_cart", "name": "버려진 보급 수레", "pool": "COMMON", "weight": 10, "choices": [
       { "id": "recover", "nature": "GOOD", "check": null, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 25 }, { "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 40 }], "failure": [] },
-      { "id": "search", "nature": "RISK", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 35 }, { "op": "RESOURCE_RANGE", "resource_id": "low_ore", "value": [4, 6] }, { "op": "DROP_SKILL_STONE", "grade": "LOW", "rate": 0.08 }], "failure": [{ "op": "START_MONSTER_ENCOUNTER", "pool_id": "pool_forest_low_normal_a", "ambush_side": "MONSTER" }] }
+      { "id": "search", "nature": "RISK", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 35 }, { "op": "RESOURCE_RANGE", "resource_id": "low_ore", "value": [4, 6] }, { "op": "DROP_SKILL_STONE", "rate": 0.08, "grade": "LOW" }], "failure": [{ "op": "START_MONSTER_ENCOUNTER", "pool_id": "pool_forest_low_normal_a", "ambush_side": "MONSTER" }] }
     ] },
     { "id": "evt_collapsed_mine", "name": "무너진 갱도", "pool": "COMMON", "weight": 9, "choices": [
-      { "id": "force_mine", "nature": "RISK", "check": { "stat": "str", "basis": "PARTY_MAX", "difficulty": "HARD", "major_fail_enabled": true }, "cost": [], "success": [{ "op": "GRANT_FARM_PROFILE_RATE", "stage": 1, "value": 1.2 }], "failure": [{ "op": "PARTY_MAX_HP_DAMAGE_RATE", "value": 0.12 }], "major_failure": [{ "op": "ROLL_INJURY", "cause": "TRAP_MAJOR_FAIL" }] },
+      { "id": "force_mine", "nature": "RISK", "check": { "stat": "str", "basis": "PARTY_MAX", "difficulty": "HARD", "major_fail_enabled": true }, "cost": [], "success": [{ "op": "GRANT_FARM_PROFILE_RATE", "value": 1.2, "stage": 1 }], "failure": [{ "op": "PARTY_MAX_HP_DAMAGE_RATE", "value": 0.12 }], "major_failure": [{ "op": "ROLL_INJURY", "cause": "TRAP_MAJOR_FAIL" }] },
       { "id": "detour", "nature": "NEUTRAL", "check": null, "cost": [], "success": [], "failure": [] }
     ] },
     { "id": "evt_sealed_chest", "name": "봉인된 상자", "pool": "COMMON", "weight": 9, "choices": [
@@ -22,13 +22,16 @@
       { "id": "medical_supply", "nature": "TRADE", "check": null, "cost": [{ "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 120 }], "success": [{ "op": "SUPPLY_FLAT", "value": 30 }, { "op": "PARTY_HEAL_MAX_HP_RATE", "value": 0.15 }], "failure": [] }
     ] },
     { "id": "evt_forgotten_camp", "name": "잊힌 야영지", "pool": "COMMON", "weight": 7, "choices": [
-      { "id": "search", "nature": "NEUTRAL", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 20 }, { "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 60 }, { "op": "DROP_SKILL_STONE", "grade": "LOW", "rate": 0.20 }], "failure": [{ "op": "SUPPLY_FLAT", "value": 10 }] }
+      { "id": "search", "nature": "NEUTRAL", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 20 }, { "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 60 }, { "op": "DROP_SKILL_STONE", "rate": 0.20, "grade": "LOW" }], "failure": [{ "op": "SUPPLY_FLAT", "value": 10 }] }
     ] },
     { "id": "evt_ancient_shrine", "name": "낡은 제단", "pool": "COMMON", "weight": 8, "choices": [
-      { "id": "interpret", "nature": "RISK", "check": { "stat": "int", "basis": "PARTY_MAX", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "RUN_MODIFIER", "id": "shrine_blessing", "damage_done_rate": 0.08, "healing_done_rate": 0.08 }], "failure": [{ "op": "NEXT_COMBAT_START_STATUS", "status": "MANA_SEAL", "targets": "ALL_ALLIES", "duration_mode": "ONE_COMBAT" }] }
+      { "id": "interpret", "nature": "RISK", "check": { "stat": "int", "basis": "PARTY_MAX", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "RUN_MODIFIER", "damage_done_rate": 0.08, "healing_done_rate": 0.08, "id": "shrine_blessing" }], "failure": [{ "op": "NEXT_COMBAT_START_STATUS", "status": "MANA_SEAL", "targets": "ALL_ALLIES", "duration_mode": "ONE_COMBAT" }] }
     ] },
     { "id": "evt_lucky_fountain", "name": "행운의 샘", "pool": "COMMON", "weight": 8, "choices": [
-      { "id": "offer", "nature": "GOOD", "check": null, "cost": [{ "op": "RESOURCE_FLAT", "resource_id": "low_ore", "value": 5 }], "success": [{ "op": "WEIGHTED_REWARD", "luck_applies_once": true, "entries": [{ "weight": 60, "effects": [{ "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 180 }] }, { "weight": 30, "effects": [{ "op": "RESOURCE_FLAT", "resource_id": "rare_resource", "value": 1 }] }, { "weight": 10, "effects": [{ "op": "DROP_SKILL_STONE", "grade": "MID", "rate": 1.0 }] }] }], "failure": [] }
+      { "id": "offer", "nature": "GOOD", "check": null, "cost": [{ "op": "RESOURCE_FLAT", "resource_id": "low_ore", "value": 5 }], "success": [{ "op": "WEIGHTED_REWARD", "luck_applies_once": true, "entries": [{ "weight": 60, "effects": [{ "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 180 }] }, { "weight": 30, "effects": [{ "op": "RESOURCE_FLAT", "resource_id": "rare_resource", "value": 1 }] }, { "weight": 10, "effects": [{ "op": "DROP_SKILL_STONE", "rate": 1.0, "grade": "MID" }] }] }], "failure": [] }
+    ] },
+    { "id": "evt_treasure_key_cache", "name": "녹슨 열쇠 보관함", "pool": "COMMON", "weight": 7, "choices": [
+      { "id": "pry", "nature": "RISK", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "GRANT_TREASURE_KEY" }, { "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 60 }], "failure": [{ "op": "PARTY_MAX_HP_DAMAGE_RATE", "value": 0.06 }, { "op": "SUPPLY_FLAT", "value": -10 }] }
     ] },
     { "id": "evt_fairy_ring", "name": "요정의 고리", "pool": "FOREST", "weight": 20, "choices": [
       { "id": "guard_ring", "nature": "GOOD", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "REMOVE_ALL_TRACES" }, { "op": "SUPPLY_FLAT", "value": 20 }, { "op": "RESOURCE_FLAT_CHANCE", "resource_id": "rare_resource", "value": 1, "rate": 0.30 }], "failure": [] }
@@ -37,49 +40,46 @@
       { "id": "track", "nature": "RISK", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "REVEAL_NEXT_NODE_TYPE", "node_type": "ELITE" }, { "op": "NEXT_ELITE_DROP_RATE", "value": 0.20 }], "failure": [{ "op": "START_ELITE_ENCOUNTER", "ambush_side": "MONSTER" }] }
     ] },
     { "id": "evt_cooling_vent", "name": "냉각 분출구", "pool": "VOLCANO", "weight": 20, "choices": [
-      { "id": "rest", "nature": "GOOD", "check": null, "cost": [], "success": [{ "op": "PARTY_HEAL_MAX_HP_RATE", "value": 0.20 }, { "op": "ENVIRONMENT_DAMAGE_IMMUNITY", "theme": "volcano", "action_count": 3 }], "failure": [] }
+      { "id": "rest", "nature": "GOOD", "check": null, "cost": [], "success": [{ "op": "PARTY_HEAL_MAX_HP_RATE", "value": 0.20 }, { "op": "ENVIRONMENT_DAMAGE_IMMUNITY", "action_count": 3, "theme": "volcano" }], "failure": [] }
     ] },
     { "id": "evt_magma_vein", "name": "마그마 광맥", "pool": "VOLCANO", "weight": 20, "choices": [
       { "id": "mine", "nature": "RISK", "check": { "stat": "str", "basis": "PARTY_MAX", "difficulty": "SPECIAL", "major_fail_enabled": true }, "cost": [], "success": [{ "op": "RESOURCE_RANGE", "resource_id": "high_ore", "value": [8, 12] }, { "op": "RESOURCE_FLAT", "resource_id": "rare_resource", "value": 1 }], "failure": [{ "op": "PARTY_MAX_HP_DAMAGE_RATE", "value": 0.15 }], "major_failure": [{ "op": "ROLL_INJURY", "cause": "TRAP_MAJOR_FAIL" }] }
     ] },
     { "id": "evt_rune_console", "name": "룬 제어반", "pool": "RUINS", "weight": 20, "choices": [
-      { "id": "restart", "nature": "GOOD", "check": { "stat": "int", "basis": "PARTY_MAX", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "REVEAL_MAP_FIELDS", "fields": ["edges", "events", "traps"] }], "failure": [{ "op": "RESOURCE_RATE_LOSS", "resource_id": "expedition_token", "rate": 0.10, "min": 30, "max": 150 }] }
+      { "id": "restart", "nature": "GOOD", "check": { "stat": "int", "basis": "PARTY_MAX", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "REVEAL_MAP_FIELDS", "fields": ["edges", "events", "traps"] }], "failure": [{ "op": "RESOURCE_RATE_LOSS", "resource_id": "expedition_token", "min": 30, "max": 150, "rate": 0.10 }] }
     ] },
     { "id": "evt_clockwork_vault", "name": "태엽 금고", "pool": "RUINS", "weight": 20, "choices": [
       { "id": "synchronize", "nature": "RISK", "check": { "stat": "sense", "basis": "PARTY_AVERAGE", "difficulty": "SPECIAL" }, "cost": [], "success": [{ "op": "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST", "rolls": 2, "keep": 1 }], "failure": [{ "op": "PARTY_MAX_HP_DAMAGE_RATE", "value": 0.10 }, { "op": "CONSUME_ACTION", "value": 1 }] }
     ] },
     { "id": "evt_frozen_survivor", "name": "얼어붙은 생존자", "pool": "GLACIER", "weight": 20, "choices": [
-      { "id": "rescue", "nature": "GOOD", "check": { "stat": "vit", "basis": "PARTY_AVERAGE", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 35 }, { "op": "IGNORE_THEME_MOBILITY_PENALTY", "theme": "glacier", "move_count": 2 }], "failure": [{ "op": "SUPPLY_FLAT", "value": -10 }] }
+      { "id": "rescue", "nature": "GOOD", "check": { "stat": "vit", "basis": "PARTY_AVERAGE", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 35 }, { "op": "IGNORE_THEME_MOBILITY_PENALTY", "move_count": 2, "theme": "glacier" }], "failure": [{ "op": "SUPPLY_FLAT", "value": -10 }] }
     ] },
     { "id": "evt_cracking_ice", "name": "갈라지는 빙판", "pool": "GLACIER", "weight": 20, "choices": [
       { "id": "sprint", "nature": "RISK", "check": { "stat": "agi", "basis": "PARTY_AVERAGE", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "MOVE_ALONG_SELECTED_PATH", "edge_count": 2, "extra_action_cost": 0 }], "failure": [{ "op": "PARTY_MAX_HP_DAMAGE_RATE", "value": 0.12 }, { "op": "SUPPLY_FLAT", "value": -15 }] }
     ] },
     { "id": "evt_air_pocket", "name": "고립된 공기주머니", "pool": "UNDERWATER", "weight": 20, "choices": [
-      { "id": "maintain", "nature": "GOOD", "check": null, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 40 }, { "op": "PARTY_HEAL_MAX_HP_RATE", "value": 0.15 }, { "op": "IGNORE_POST_COMBAT_SUPPLY_COST", "theme": "underwater", "count": 1 }], "failure": [] }
+      { "id": "maintain", "nature": "GOOD", "check": null, "cost": [], "success": [{ "op": "SUPPLY_FLAT", "value": 40 }, { "op": "PARTY_HEAL_MAX_HP_RATE", "value": 0.15 }, { "op": "IGNORE_POST_COMBAT_SUPPLY_COST", "count": 1, "theme": "underwater" }], "failure": [] }
     ] },
     { "id": "evt_sunken_altar", "name": "침몰한 제단", "pool": "UNDERWATER", "weight": 20, "choices": [
-      { "id": "offer", "nature": "RISK", "check": { "stat": "luck", "basis": "PARTY_LUCK_NORMALIZED", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "RESOURCE_RANGE", "resource_id": "rare_resource", "value": [2, 3] }, { "op": "DROP_SKILL_STONE", "grade": "HIGH", "rate": 0.12 }], "failure": [{ "op": "SUPPLY_FLAT", "value": -20 }, { "op": "NEXT_COMBAT_START_STATUS", "status": "WEAKEN", "targets": "ALL_ALLIES", "duration_mode": "ONE_COMBAT" }] }
+      { "id": "offer", "nature": "RISK", "check": { "stat": "luck", "basis": "PARTY_LUCK_NORMALIZED", "difficulty": "HARD" }, "cost": [], "success": [{ "op": "RESOURCE_RANGE", "resource_id": "rare_resource", "value": [2, 3] }, { "op": "DROP_SKILL_STONE", "rate": 0.12, "grade": "HIGH" }], "failure": [{ "op": "SUPPLY_FLAT", "value": -20 }, { "op": "NEXT_COMBAT_START_STATUS", "status": "WEAKEN", "targets": "ALL_ALLIES", "duration_mode": "ONE_COMBAT" }] }
     ] },
     { "id": "evt_dungeon_earthquake", "name": "던전 지진", "pool": "COMMON", "weight": 4, "choices": [
       { "id": "brace", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "TRIGGER_EARTHQUAKE" }], "failure": [] }
     ] },
-    { "id": "evt_treasure_key_cache", "name": "녹슨 열쇠 보관함", "pool": "COMMON", "weight": 7, "choices": [
-      { "id": "pry", "nature": "RISK", "check": { "stat": "sense", "basis": "PARTY_MAX", "difficulty": "NORMAL" }, "cost": [], "success": [{ "op": "GRANT_TREASURE_KEY" }, { "op": "RESOURCE_FLAT", "resource_id": "expedition_token", "value": 60 }], "failure": [{ "op": "PARTY_MAX_HP_DAMAGE_RATE", "value": 0.06 }, { "op": "SUPPLY_FLAT", "value": -10 }] }
-    ] },
     { "id": "evt_luminous_bloom_forest", "name": "빛나는 꽃", "pool": "FOREST", "weight": 3, "prompt_locale_key": "event.empowered_boss.prompt", "choices": [
-      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "item_id": "luminous_bloom_forest", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
+      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "resourceId": "luminous_bloom_forest", "value": 1, "item_id": "luminous_bloom_forest", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
     ] },
     { "id": "evt_luminous_bloom_lava", "name": "빛나는 꽃", "pool": "VOLCANO", "weight": 3, "prompt_locale_key": "event.empowered_boss.prompt", "choices": [
-      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "item_id": "luminous_bloom_lava", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
+      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "resourceId": "luminous_bloom_lava", "value": 1, "item_id": "luminous_bloom_lava", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
     ] },
     { "id": "evt_luminous_bloom_snow", "name": "빛나는 꽃", "pool": "GLACIER", "weight": 3, "prompt_locale_key": "event.empowered_boss.prompt", "choices": [
-      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "item_id": "luminous_bloom_snow", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
+      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "resourceId": "luminous_bloom_snow", "value": 1, "item_id": "luminous_bloom_snow", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
     ] },
     { "id": "evt_luminous_bloom_ruins", "name": "빛나는 꽃", "pool": "RUINS", "weight": 3, "prompt_locale_key": "event.empowered_boss.prompt", "choices": [
-      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "item_id": "luminous_bloom_ruins", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
+      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "resourceId": "luminous_bloom_ruins", "value": 1, "item_id": "luminous_bloom_ruins", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
     ] },
     { "id": "evt_luminous_bloom_underwater", "name": "빛나는 꽃", "pool": "UNDERWATER", "weight": 3, "prompt_locale_key": "event.empowered_boss.prompt", "choices": [
-      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "item_id": "luminous_bloom_underwater", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
+      { "id": "gather", "nature": "NEUTRAL", "check": null, "cost": [], "success": [{ "op": "EMPOWER_BOSS", "resourceId": "luminous_bloom_underwater", "value": 1, "item_id": "luminous_bloom_underwater", "quantity": 1, "notification_locale_key": "event.empowered_boss.roar" }], "failure": [] }
     ] }
   ],
   "traps": [

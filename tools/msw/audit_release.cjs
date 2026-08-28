@@ -6,6 +6,7 @@ const {runPhase0Audit}=require("./lib/audit_phase0.cjs");
 const {runMasterDataAudit}=require("./lib/audit_master_data.cjs");
 const {runPollingAudit}=require("./lib/audit_polling.cjs");
 const {loadLocaleCatalog,readExpectedCoreVersion}=require("./lib/locale_catalog.cjs");
+const {runLogTierAudit}=require("./lib/audit_log_tier.cjs");
 const {evaluateLocaleRoutes}=require("./lib/locale_partition_contract.cjs");
 const root=process.cwd();
 const expectedCoreVersion=readExpectedCoreVersion(root);
@@ -33,15 +34,39 @@ const failures=[];
 // Milestone labels are not part of the production naming contract. The only
 // allowed old value is the read-time squad alias required to migrate existing saves.
 const milestoneSources=[...mlua,...datasets,...localeDatasets,...csv,...mswTools];
+const milestoneTokenPattern=/(^|[^A-Za-z0-9_])m[12](?=[A-Z_]|[-_.][A-Za-z0-9_-]*|[^A-Za-z0-9_]|$)/i;
+const priorityTokenPattern=/(^|[^A-Za-z0-9_])priority\d+(?=[A-Z_]|[-_.][A-Za-z0-9_-]*|[^A-Za-z0-9_]|$)/i;
+// The milestone tokens are also ordinary local variable names (the monster fixtures use them
+// heavily), so in source files the check only inspects string literals and comments - the places a
+// milestone LABEL can actually live. Data files (CSV/JSON) are values end to end, so they are
+// inspected whole.
+const milestoneScanText=(file,text)=>{
+  const ext=path.extname(file).toLowerCase();
+  if(ext===".csv"||ext===".userdataset")return text;
+  const fragments=[];
+  for(const line of text.split(/\r?\n/)){
+    for(const literal of line.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g))fragments.push(literal[0]);
+    const luaComment=line.indexOf("--");
+    if(luaComment>=0)fragments.push(line.slice(luaComment));
+    const jsComment=line.indexOf("//");
+    if(jsComment>=0)fragments.push(line.slice(jsComment));
+  }
+  return fragments.join("\n");
+};
 for(const file of milestoneSources){
   const relative=path.relative(root,file).replaceAll("\\","/");
-  if(/^M[12](?=[A-Z_]|$)/i.test(path.basename(file)))failures.push(`MILESTONE_PREFIX_PATH:${relative}`);
+  const isToolSource=relative.startsWith("tools/msw/");
+  if(/^M[12](?=[A-Z_]|$)/i.test(path.basename(file))
+    || (!isToolSource && /^Priority\d+(?=[A-Z_]|$)/i.test(path.basename(file)))) {
+    failures.push(`MILESTONE_PREFIX_PATH:${relative}`);
+  }
   let text=fs.readFileSync(file,"utf8");
   if(path.basename(file)==="SquadRuleCatalogLogic.mlua"){
     const prototypeAlias="squad-"+"m"+"1-default";
     text=text.replaceAll(prototypeAlias,"squad-prototype-default");
   }
-  if(/(^|[^A-Za-z0-9_])m[12](?=[A-Z_]|[-_.][A-Za-z0-9_-]*|[^A-Za-z0-9_]|$)/i.test(text)){
+  const milestoneText=milestoneScanText(file,text);
+  if(milestoneTokenPattern.test(milestoneText) || (!isToolSource && priorityTokenPattern.test(milestoneText))){
     failures.push(`MILESTONE_PREFIX_REFERENCE:${relative}`);
   }
 }
@@ -187,6 +212,7 @@ const supportLogicText=(()=>{
   const f=bridgeLogicFiles.find(file=>path.basename(file)==="GameRequestBridgeSupportLogic.mlua");
   return f?fs.readFileSync(f,"utf8"):"";
 })();
+const directAuthRpcs=[];
 const authorizingDispatchHelpers=[...supportLogicText.matchAll(/method void (Dispatch[A-Za-z0-9_]+)\(/g)]
   .filter(([,name])=>{
     const start=supportLogicText.indexOf(`method void ${name}(`);
@@ -208,6 +234,9 @@ function hasAuthorizedLeafDelegation(body){
     const nextExec=leafText.indexOf("@ExecSpace",start+marker.length);
     const leafBody=leafText.slice(start,nextExec>0?nextExec:leafText.length);
     if(authorizingDispatchHelpers.some(call=>leafBody.includes(call)))return true;
+    // A leaf that calls Authorize* directly in its OWN body is authorized by the same standard the
+    // top-level RPC is held to. Judging the two paths differently was the bug, not the code.
+    if(/Authorize(Mutation|Read|Bootstrap)\(/.test(leafBody))return true;
   }
   return false;
 }
@@ -229,6 +258,38 @@ for(const file of bridgeLogicFiles){
     if(!hasDirectAuthorization&&!hasDispatchAuthorization&&!hasDelegatedAuthorization){
       failures.push(`RPC_AUTH:${path.basename(file)}:${name}`);
     }
+    // Step 20 (A-7). Session 3 kept a handful of RPCs on inline Authorize* because their envelopes are
+    // real branches, not boilerplate, and the plan accepted that judgement (2.5). But the reason lived
+    // only in comments while the gate accepted BOTH shapes, so a new RPC could copy the inline form for
+    // no reason at all and still pass. The exception is now a registered contract.
+    if(hasDirectAuthorization&&!hasDispatchAuthorization){
+      directAuthRpcs.push(`${path.basename(file)}:${name}`);
+    }
+  }
+}
+{
+  const allowlistPath=path.join(root,"tools","msw","rpc_direct_auth_allowlist.csv");
+  if(!fs.existsSync(allowlistPath))failures.push("RPC_DIRECT_AUTH_ALLOWLIST_MISSING");
+  else{
+    const rows=parseCsv(fs.readFileSync(allowlistPath,"utf8"),"rpc_direct_auth_allowlist.csv")
+      .filter(row=>row.some(cell=>cell.trim()!==""));
+    const header=rows[0]||[];
+    const expected=["bridgeFile","rpc","authorization","deviation","reason"];
+    if(JSON.stringify(header)!==JSON.stringify(expected)){
+      failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_SCHEMA:${header.join("|")}`);
+    }
+    const allowed=new Set();
+    for(const row of rows.slice(1)){
+      const key=`${(row[0]||"").trim()}:${(row[1]||"").trim()}`;
+      if(allowed.has(key))failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_DUPLICATE:${key}`);
+      allowed.add(key);
+      // A row without a reason is the same as no row: it re-hides the exception in a file instead of a
+      // comment. Deviation labels stay free-form on purpose, but they must be present.
+      if((row[3]||"").trim()===""||(row[4]||"").trim()==="")failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_REASON_EMPTY:${key}`);
+    }
+    for(const entry of directAuthRpcs)if(!allowed.has(entry))failures.push(`RPC_DIRECT_AUTH_UNREGISTERED:${entry}`);
+    const present=new Set(directAuthRpcs);
+    for(const key of allowed)if(!present.has(key))failures.push(`RPC_DIRECT_AUTH_ALLOWLIST_STALE:${key}`);
   }
 }
 if(!bridgeFile)failures.push("RPC_BRIDGE_MISSING");
@@ -242,7 +303,9 @@ const packageRuidLiteralFiles=new Set(packageAdoptionManifest.auditExemptions?.r
 for(const file of mlua){
   const t=fs.readFileSync(file,"utf8");
   const relativeFile=path.relative(root,file).replaceAll("\\","/");
-  if(/log(?:_error)?\([^\n]*(PayloadJson|profileCode|ProfileCode|token|seed\s*=)/.test(t))failures.push(`SENSITIVE_LOG:${path.relative(root,file)}`);
+  // `token` was matched as a bare substring, so gameplay currencies named `tokens` tripped the gate.
+  // Only real secret identifiers and secret-shaped literals count as sensitive.
+  if(/log(?:_error)?\([^\n]*(PayloadJson|profileCode|ProfileCode|(?:auth|session|access|refresh|bearer|csrf|Auth|Session|Access|Refresh|Bearer|Csrf)[Tt]oken|\bbearer\b|["'][0-9a-fA-F]{32,}["']|seed\s*=)/.test(t))failures.push(`SENSITIVE_LOG:${path.relative(root,file)}`);
   if(/SetTimerRepeat\(/.test(t)&&!/ClearTimer\(/.test(t))failures.push(`TIMER_CLEANUP:${path.relative(root,file)}`);
   if(/["'](?:thumbnail:\/\/)?[0-9a-f]{32}["']/i.test(t)&&!packageRuidLiteralFiles.has(relativeFile))failures.push(`RUID_LITERAL:${path.relative(root,file)}`);
   if(/["']char-(?:guardian|scout|mage)["']|리온|로빈|루미|EQ_STARTER_/i.test(t))failures.push(`LEGACY_CONTENT_LITERAL:${path.relative(root,file)}`);
@@ -752,7 +815,11 @@ let fillerCommentBaselines=null;
 if(!fs.existsSync(baselineFile))failures.push("AUDIT_BASELINE_MISSING:tools/msw/audit_baseline.json");
 else{
   let baseline=null;
-  try{baseline=JSON.parse(fs.readFileSync(baselineFile,"utf8"));}
+  // Only `budgets` is enforced; `observed` is a re-recorded factual snapshot. See the file's note.
+  try{
+    const raw=JSON.parse(fs.readFileSync(baselineFile,"utf8"));
+    baseline={...raw,...(raw.budgets||{})};
+  }
   catch{failures.push("AUDIT_BASELINE_JSON:tools/msw/audit_baseline.json");}
   if(baseline!==null){
     tuningCandidateBaseline=baseline.tuningNumberCandidatesExFixture;
@@ -823,7 +890,13 @@ const regressionScripts=[
   ["audit_avatar_motion_contract.cjs","AVATAR_MOTION_CONTRACT_AUDIT_FAILED"],
   ["audit_worldshop_entitlement_adapter.cjs","WORLDSHOP_ENTITLEMENT_ADAPTER_AUDIT_FAILED"],
   ["audit_canonical_dungeon_content.cjs","CANONICAL_DUNGEON_CONTENT_AUDIT_FAILED"],
+  ["audit_builder_header_drift.cjs","BUILDER_HEADER_DRIFT_AUDIT_FAILED"],
+  // Deleting a method while a self-call to it survives is not a build error in mlua - it is an
+  // LIA-1115 Info among hundreds and an LEA-2011 at runtime. It shipped that way twice.
+  ["audit_self_call_resolution.cjs","SELF_CALL_RESOLUTION_AUDIT_FAILED"],
   ["exploration_node_layout_regression.cjs","EXPLORATION_NODE_LAYOUT_REGRESSION_FAILED"],
+  ["monster_formation_collapse_regression.cjs","MONSTER_FORMATION_COLLAPSE_REGRESSION_FAILED"],
+  ["rival_symmetry_ai_regression.cjs","RIVAL_SYMMETRY_AI_REGRESSION_FAILED"],
   ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],
   ["audit_localization.cjs","LOCALIZATION_AUDIT_FAILED"],
   ["audit_priority1_adoption.cjs","PRIORITY1_ADOPTION_AUDIT_FAILED"],
@@ -858,6 +931,12 @@ for(const [script,failureCode] of regressionScripts){
   }
 }
 
+// Log tier coverage (plan step 18 / A-10). Reported as warnings, not failures: the first slice
+// guarded calls inside already-guarded files and moved coverage by ~0 (§2.2), so the point of the
+// check is to stop the NEXT unguarded hot-path concatenation from landing invisibly. Promotion to
+// failure waits until the coverage work itself is finished, per the plan.
+const logTier=runLogTierAudit(root);
+
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
   localization:{keys:localeCatalog.entries.length,datasets:localeCatalog.datasets.length,routing:{layout:localeRoutes.layout,assigned:localeRoutes.assigned,plannedTargets:localeRoutes.plannedTargets}},
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length,
@@ -868,7 +947,8 @@ const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBl
   hardcode:{tuningNumberCandidates,tuningCandidateBaseline},
   conventions:{fillerComments:{total:Object.values(fillerCommentCounts).reduce((sum,count)=>sum+count,0),counts:fillerCommentCounts,baselines:fillerCommentBaselines}},
   gateScripts:{wired:regressionScripts.map(([script])=>script),deferred:[...deferredGateScripts.keys()]},
-  warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings],
+  logTier:{metrics:logTier.metrics,warningCount:logTier.warnings.length},
+  warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
   failures};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;

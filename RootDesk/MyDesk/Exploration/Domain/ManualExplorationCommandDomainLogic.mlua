@@ -93,7 +93,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_REQUIRED", run) }
 		end
 		if command == "USE_NODE" or command == "REST" then
-			local functionStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
+			local functionStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
 				run, party, party.nodeId)
 			if functionStatus.applicable and not functionStatus.available then
 				-- Reject stale client clicks before any gauge/turn consumption.
@@ -123,9 +123,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run) }
 			end
 			if argument == "USE" then
-				local functionStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
+				local functionStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
 					run, party, party.nodeId)
-				if not _ManualExplorationNodeDomainLogic:IsManualChoiceNodeFunctionKind(functionStatus.kind)
+				if not _ManualExplorationNodeFunctionLedgerSupportLogic:IsManualChoiceNodeFunctionKind(functionStatus.kind)
 					or functionStatus.available ~= true then
 					return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run),
 						nodeFunctionStatus = functionStatus }
@@ -193,7 +193,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
 			if not restResult.ok then return restResult end
-			_ManualExplorationNodeDomainLogic:SupportStartRestCooldown(run, party, party.nodeId)
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartRestCooldown(run, party, party.nodeId)
 			stop = "USER_CHOICE"
 		elseif command == "WATCH_REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "WATCH")

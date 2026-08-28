@@ -1,0 +1,249 @@
+@Logic
+script AudioCueLogic extends Logic
+
+	property table LastPlayedAtMsByCue = nil
+	property table ActiveWindowsByGroup = nil
+	property table LoopByOwner = nil
+	property number MasterVolume = 0
+	property number SFXVolume = 0
+	property boolean SettingsReady = false
+	property integer VoiceSerial = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes bounded session-local cue policy state.
+		self.LastPlayedAtMsByCue = {}
+		self.ActiveWindowsByGroup = {}
+		self.LoopByOwner = {}
+		log("DE-AUDIO CUE_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Play(string cueKey)
+		-- Plays one catalog-owned cue at its authored scale.
+		return self:PlayDynamicScaled(cueKey, "", 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayDynamic(string cueKey, string ruidOverride)
+		-- Plays a cue with an allowed runtime RUID override at its authored scale.
+		return self:PlayDynamicScaled(cueKey, ruidOverride, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ActiveRuidCount(string ruid, integer nowMs)
+		-- Counts tracked one-shots and loops sharing a RUID before a destructive StopSound call.
+		local count = 0
+		for _, windows in pairs(self.ActiveWindowsByGroup or {}) do
+			for _, window in ipairs(windows) do
+				if window.untilMs > nowMs and window.ruid == ruid then count += 1 end
+			end
+		end
+		for _, loop in pairs(self.LoopByOwner or {}) do
+			if loop.playing == true and loop.ruid == ruid then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayDynamicScaled(string cueKey, string ruidOverride, number localScale)
+		-- Applies readiness, cooldown, bounded concurrency, priority, and SFX-bus policy before playback.
+		if not self.SettingsReady then return false end
+		if self.LastPlayedAtMsByCue == nil then self.LastPlayedAtMsByCue = {} end
+		if self.ActiveWindowsByGroup == nil then self.ActiveWindowsByGroup = {} end
+		local cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(cueKey)
+		if cue == nil or cue.enabled ~= true then return false end
+		local ruid = cue.ruid
+		if ruidOverride ~= "" then
+			if cue.allowRuidOverride ~= true or string.len(ruidOverride) ~= 32 then return false end
+			ruid = ruidOverride
+		end
+		if string.len(ruid) ~= 32 then return false end
+		local nowMs = math.floor(_UtilLogic.ElapsedSeconds * 1000)
+		for _, loop in pairs(self.LoopByOwner or {}) do
+			if loop.playing == true and loop.ruid == ruid then return false end
+		end
+		local previous = self.LastPlayedAtMsByCue[cueKey] or -1000000000
+		if nowMs - previous < cue.cooldownMs then return false end
+		local group = cue.concurrencyGroup
+		local windows = self.ActiveWindowsByGroup[group] or {}
+		local active = {}
+		for _, window in ipairs(windows) do
+			if window.untilMs > nowMs then table.insert(active, window) end
+		end
+		local candidates = {}
+		for _, window in ipairs(active) do
+			table.insert(candidates, { kind = "WINDOW", priority = window.priority,
+				untilMs = window.untilMs, token = window.token, ruid = window.ruid })
+		end
+		for loopOwner, loop in pairs(self.LoopByOwner or {}) do
+			if loop.concurrencyGroup == group then
+				table.insert(candidates, { kind = "LOOP", priority = loop.priority,
+					untilMs = 2000000000, token = 2000000000, ruid = loop.ruid, ownerKey = loopOwner })
+			end
+		end
+		if #candidates >= cue.maxVoices then
+			table.sort(candidates, function(left, right)
+				if left.priority ~= right.priority then return left.priority < right.priority end
+				if left.untilMs ~= right.untilMs then return left.untilMs < right.untilMs end
+				return left.token < right.token
+			end)
+			local victim = candidates[1]
+			if victim.priority >= cue.priority or self:ActiveRuidCount(victim.ruid, nowMs) > 1 then
+				self.ActiveWindowsByGroup[group] = active
+				return false
+			end
+			if victim.kind == "LOOP" then
+				self:StopLoop(victim.ownerKey)
+			else
+				_SoundService:StopSound(victim.ruid)
+				local kept = {}
+				for _, window in ipairs(active) do
+					if window.token ~= victim.token then table.insert(kept, window) end
+				end
+				active = kept
+			end
+		end
+		local volume = self:OutputVolume(cue.volumeScale * math.max(0, math.min(1, localScale or 1)))
+		if volume <= 0 then return false end
+		_SoundService:PlaySound(ruid, volume)
+		self.LastPlayedAtMsByCue[cueKey] = nowMs
+		self.VoiceSerial += 1
+		table.insert(active, { untilMs = nowMs + cue.occupancyMs, priority = cue.priority,
+			ruid = ruid, token = self.VoiceSerial })
+		self.ActiveWindowsByGroup[group] = active
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean StartLoop(string cueKey, string ownerKey, string ruidOverride)
+		-- Registers loop intent even while muted so a later bus change can resume it.
+		if ownerKey == "" then return false end
+		if self.LoopByOwner == nil then self.LoopByOwner = {} end
+		local cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(cueKey)
+		if cue == nil or cue.enabled ~= true or cue.loopAllowed ~= true then return false end
+		local ruid = cue.ruid
+		if ruidOverride ~= "" then
+			if cue.allowRuidOverride ~= true or string.len(ruidOverride) ~= 32 then return false end
+			ruid = ruidOverride
+		end
+		if string.len(ruid) ~= 32 then return false end
+		local nowMs = math.floor(_UtilLogic.ElapsedSeconds * 1000)
+		for loopOwner, loop in pairs(self.LoopByOwner) do
+			if loopOwner ~= ownerKey and loop.ruid == ruid then return false end
+		end
+		for _, windows in pairs(self.ActiveWindowsByGroup or {}) do
+			for _, window in ipairs(windows) do
+				if window.untilMs > nowMs and window.ruid == ruid then return false end
+			end
+		end
+		local previous = self.LastPlayedAtMsByCue[cueKey] or -1000000000
+		if nowMs - previous < cue.cooldownMs then return false end
+		local group = cue.concurrencyGroup
+		local active = {}
+		local candidates = {}
+		for _, window in ipairs(self.ActiveWindowsByGroup[group] or {}) do
+			if window.untilMs > nowMs then
+				table.insert(active, window)
+				table.insert(candidates, { kind = "WINDOW", priority = window.priority,
+					untilMs = window.untilMs, token = window.token, ruid = window.ruid })
+			end
+		end
+		self.ActiveWindowsByGroup[group] = active
+		for loopOwner, loop in pairs(self.LoopByOwner) do
+			if loopOwner ~= ownerKey and loop.concurrencyGroup == group then
+				table.insert(candidates, { kind = "LOOP", priority = loop.priority,
+					untilMs = 2000000000, token = 2000000000, ruid = loop.ruid, ownerKey = loopOwner })
+			end
+		end
+		if #candidates >= cue.maxVoices then
+			table.sort(candidates, function(left, right)
+				if left.priority ~= right.priority then return left.priority < right.priority end
+				if left.untilMs ~= right.untilMs then return left.untilMs < right.untilMs end
+				return left.token < right.token
+			end)
+			local victim = candidates[1]
+			if victim.priority >= cue.priority or self:ActiveRuidCount(victim.ruid, nowMs) > 1 then return false end
+			if victim.kind == "LOOP" then
+				self:StopLoop(victim.ownerKey)
+			else
+				_SoundService:StopSound(victim.ruid)
+				local kept = {}
+				for _, window in ipairs(active) do
+					if window.token ~= victim.token then table.insert(kept, window) end
+				end
+				self.ActiveWindowsByGroup[group] = kept
+			end
+		end
+		local volume = self:OutputVolume(cue.volumeScale)
+		if self.LoopByOwner[ownerKey] ~= nil then self:StopLoop(ownerKey) end
+		self.LoopByOwner[ownerKey] = { cueKey = cueKey, ruid = ruid, playing = false,
+			concurrencyGroup = group, priority = cue.priority }
+		if self.SettingsReady and volume > 0 then
+			_SoundService:PlayLoopSound(ruid, volume)
+			self.LoopByOwner[ownerKey].playing = true
+		end
+		self.LastPlayedAtMsByCue[cueKey] = nowMs
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopLoop(string ownerKey)
+		-- Stops and forgets one owner-scoped loop intent.
+		local loop = self.LoopByOwner ~= nil and self.LoopByOwner[ownerKey] or nil
+		if loop == nil then return end
+		if loop.playing == true then _SoundService:StopSound(loop.ruid) end
+		self.LoopByOwner[ownerKey] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnSFXVolumeChanged()
+		-- Reconciles active loop playback with the current master and SFX bus values.
+		for _, loop in pairs(self.LoopByOwner or {}) do
+			if loop.playing == true then _SoundService:StopSound(loop.ruid) end
+			loop.playing = false
+			local cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(loop.cueKey)
+			local volume = cue ~= nil and self:OutputVolume(cue.volumeScale) or 0
+			if self.SettingsReady and volume > 0 then
+				_SoundService:PlayLoopSound(loop.ruid, volume)
+				loop.playing = true
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number OutputVolume(number baseVolume)
+		-- Computes the clamped master-times-SFX bus output for one cue.
+		return math.max(0, math.min(1, baseVolume * self.MasterVolume * self.SFXVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAudioSettingsChanged(UIPresentationEvent event)
+		-- Applies only normalized audio snapshots published by the settings owner.
+		if event.Topic ~= "AUDIO_SETTINGS" then return end
+		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "AUDIO_SETTINGS")
+		if payload == nil then return end
+		self.MasterVolume = math.max(0, math.min(1, tonumber(payload.masterVolume) or 1))
+		self.SFXVolume = math.max(0, math.min(1, tonumber(payload.sfxVolume) or 1))
+		self.SettingsReady = payload.loaded == true
+		self:OnSFXVolumeChanged()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnUIWidgetSoundCue(UIWidgetSoundCueEvent event)
+		-- Owns playback for widget-published click cues so the vendored widget kit never calls this logic.
+		if event.SoundRUID ~= "" then self:PlayDynamicScaled(event.CueKey, event.SoundRUID, event.Volume) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases all owner-scoped loops without mutating the table during iteration.
+		local owners = {}
+		for ownerKey, _ in pairs(self.LoopByOwner or {}) do table.insert(owners, ownerKey) end
+		for _, ownerKey in ipairs(owners) do self:StopLoop(ownerKey) end
+	end
+
+end

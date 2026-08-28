@@ -23,9 +23,9 @@
 
 ### 1.2 핵심 몬스터 표와 런타임 카탈로그
 
-아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터를 포함한 전체 56종의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스 후보 및 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`에서 독립적으로 편집합니다.
+아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터를 포함한 전체 56종의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스와 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`, 차원 보스는 `DungeonDimensionalBossPoolData.csv`에서 독립적으로 편집합니다(§1.2.1 배정 규칙 참조).
 
-각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 리소스 팩에서 stand/move/hit/die 애니메이션과 attack/damage/die 사운드 RUID를 추출해 해당 행에 기록합니다.
+각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 전투 리플레이 모션은 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않습니다. attack/damage/die는 SFX 열(`attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`)입니다.
 
 | ID | 이름 | 던전 | 테마 | 등급 | HP | 공격 | 타입/간격 | 물감 | 마감 | 회피 | 속성 방어 | 패턴 | 드롭 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -68,6 +68,20 @@
 | boss_dimensional_underwater | 차원의 심해 심연체 | 최상급 | 심해(어비스) | 차원보스 | 35000 | 170 | 마법 / 1.25초 | 42% | 44% | 15% | 독 무효, 전기 약점 | 심연의 해일 1.35 광역 CD6; 차원 소용돌이 1.15 광역+마나봉인2.5초 CD9; 심해 공허 회피+10%p CD12 | dt_boss_top |
 
 
+#### 1.2.1 히든 보스·차원 보스 출현 규칙
+
+두 보스는 서로 다른 축으로 배정됩니다. 위 표는 몬스터 마스터 데이터이고, 어느 던전에 무엇이 나오는지는
+아래 계약과 두 풀 CSV가 권위입니다.
+
+- **히든 보스 = 테마별 1종, 등급 무관**: 숲 `boss_mix_golem`, 고대 유적 `boss_papulatus`,
+  빙하 `boss_zakum`, 화산 `boss_crimson_balrog`, 심해(어비스) `boss_horntail`.
+  `DungeonHiddenBossPoolData.csv`는 던전당 1행(테마 5종 × 등급 4단 = 20행)입니다.
+- **차원 보스 = 등급별 1종, 테마 무관**: 하급 `boss_dimensional_forest`,
+  중급 `boss_dimensional_snow`, 상급 `boss_dimensional_lava`, 최상급 `boss_dimensional_ruins`.
+  `DungeonDimensionalBossPoolData.csv`도 던전당 1행(20행)이며 `boss_dimensional_underwater`는
+  현재 어느 풀에도 편성되지 않은 예비 스탯 행입니다.
+- 두 풀 모두 키당 후보가 1개이므로 런타임은 추첨하지 않고 그 행을 그대로 사용합니다.
+
 ### 1.3 보스 세부 티어 보정
 
 표의 보스 스탯은 `standard` 기준입니다. 강화·히든·차원 보스는 같은 보스 템플릿에 아래 보정을 적용합니다.
@@ -79,14 +93,36 @@
 | `hidden` | ×1.75 | ×1.30 | 각각 +8%p | +3%p | ×0.90 | ×1.60 | 각각 +25%p |
 | `dimensional` | ×2.50 | ×1.60 | 각각 +12%p | +5%p | ×0.80 | ×2.00 | 각각 +40%p |
 
+#### 1.3.1 히든 보스 던전 등급 디버프
+
+히든 보스는 테마당 1종이라 네 등급의 던전이 같은 보스를 공유합니다. **최상급 던전에서만 위 `hidden`
+티어 수치 그대로 등장**하고, 등급이 한 단계씩 낮아질 때마다 아래 디버프가 하나씩 누적됩니다.
+최상위 던전에서 히든 보스를 잡을 이유를 만드는 장치입니다.
+
+| 던전 등급 | 누적 스택 | 적용되는 디버프 |
+|---|---:|---|
+| 최상급 (`gradeOrder=4`) | 0 | 없음 (권위 스탯 그대로) |
+| 상급 (`3`) | 1 | 최대 HP ×0.70 |
+| 중급 (`2`) | 2 | + 공격·마법 ×0.75 |
+| 하급 (`1`) | 3 | + 방어·저항·회피 ×0.60 |
+
+- 스택 수는 `HIDDEN_BOSS_DEBUFF_STACKS_GRADE_1..4`, 배율은 `HIDDEN_BOSS_DEBUFF_STACK_1_HP_BP` /
+  `_2_ATTACK_BP` / `_3_GUARD_BP`(`ExplorationNumericRuleData.csv`)가 권위입니다.
+- 던전 등급을 해석할 수 없으면 최상급 행으로 떨어져 디버프가 걸리지 않습니다.
+- 차원 보스는 등급별로 개체가 다르므로 이 디버프를 적용하지 않습니다.
+
 - 피해 감소는 각 50%, 회피는 30%를 넘지 않습니다.
 - 확률은 100%를 넘지 않으며, 확정 장비는 추가 장비 독립 판정으로 바뀝니다.
 - 경험치는 [부록 12의 보스 처치 경험치](12_Progression_Economy_Master_Data.md#14-보스-처치-경험치) 티어별 표를 사용합니다.
 
-### 1.3.1 몬스터별 드롭 데이터 계약
+### 1.3.2 몬스터별 드롭 데이터 계약
 
-- `MonsterDropData.csv`의 복합키는 `(monsterId, dropContext, entryId)`입니다. `BASE`는 일반·정예·보스 전투, `HIDDEN`은 히든 보스 전투, `DIMENSIONAL`은 차원 보스 전투에서 사용합니다.
-- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 모든 몬스터는 `BASE` 스킬석 행(56종)이 저작되어 있고, 히든 보스 풀에 들어간 몬스터는 `HIDDEN` 스킬석 행(10종), 차원 보스 5종은 `DIMENSIONAL` 스킬석 행(5종)도 소유합니다.
+- `MonsterDropData.csv`의 복합키는 `(monsterId, dropContext, entryId)`입니다. `BASE`는 일반·정예·보스 전투, `HIDDEN`은 히든 보스 전투에서 사용합니다. 런타임은 `DIMENSIONAL` 컨텍스트도 읽을 수 있지만 현재 저작된 행은 없습니다.
+- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`, `minGradeOrder`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 현재 147행 구성은 `BASE` 재료 61 + `BASE` 스킬석 61(몬스터 61종 전원) + `HIDDEN` 재료 10 + `HIDDEN` 각성 스킬석 5 + `HIDDEN` 큐레이션 스킬석 10입니다.
+- **`minGradeOrder`는 히든 테이블의 등급 노출 수를 결정합니다.** 히든 보스는 테마당 1종이라 드롭 테이블도 네 등급이 공유하므로, 등급이 낮아질수록 도달 가능한 엔트리 수를 줄입니다. 최상급 4개 → 상급 3개 → 중급 2개 → 하급 1개. `BASE` 행은 모두 `minGradeOrder=1`이며 로더가 이를 강제합니다.
+  - 히든 4엔트리 순서: `1` 각성 정수 → `2` 봉인 조각 → `3` 스킬석 → `4` 각성 스킬석.
+- **히든 드롭 확률은 등급별로 크게 감쇠합니다.** `MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_1..4` = 2500 / 4500 / 7000 / 10000 bp를 `HIDDEN` 엔트리 확률에 곱합니다(최상급만 감쇠 없음).
+- **히든 보스 처치는 히든 테이블과 함께 그 몬스터의 `BASE` 테이블도 굴립니다.** 즉 히든 전용 4종 외에 던전 난이도에 맞는 일반 장비·재료도 지급됩니다. 등급 적합성은 정산 등급(`normalEquipmentChanceBp`)과 `MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP` 가산으로 결정됩니다.
 - 전투 승리 시 실제 쓰러진 `monsterId`에 기반하여 전투 완료 즉시 실시간으로 드롭을 생성해 인-런 카고(`recoveredItems`)에 적재하고 보상 요약 팝업을 표시합니다. (첫 처치는 100% 기준 확률, 2회차 이후 재처치는 50% 배율 일괄 적용).
 - 몬스터별 경험치 값은 저장하지 않습니다. 회수된 자원/아이템과 보스 티어 성과만 탐험 종료 시 경험치로 환산합니다.
 
@@ -169,7 +205,7 @@
 - `EventData.hiddenBossTriggerId`는 `A`, `B`, 빈 값만 허용합니다. A/B 행은 `notificationLocaleKey`가 필수이며, 알림 원문은 `LocaleAdventureData.csv`에서 던전별로 편집합니다.
   - **발동 당사자 소대**: 이벤트에 명시된 상세 상호작용 스토리 문구(예: *"모닥불감으로 고른 속 빈 고목을 베는 순간, 뿌리 아래에서 거대한 무언가가 몸을 뒤척이며 땅을 울립니다."*)가 알림으로 출력됩니다.
   - **던전 내 타 소대**: 관측자 시점의 테마별 원거리 징조/울음소리 문구(`event.hidden_seal.distant_omen.{theme}`, 예: *"숲 깊은 곳에서 거대한 짐승이 깨어나는 듯한 울음소리가 메아리칩니다."*)가 알림으로 출력됩니다.
-- A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`에서 보스 및 기동력을 결정론적으로 추첨하여 Run에 동결하고, 스폰 노드에 오버레이 배치 후 탐험대 추격/노드 순찰 이동을 개시합니다.
+- A 또는 B가 발동되면 같은 종류의 이벤트는 전역 후보에서 제거됩니다. 둘이 모두 발동하면 `DungeonHiddenBossPoolData.csv`의 해당 던전 행(테마별 1종)에서 보스 및 기동력을 읽어 Run에 동결하고, 스폰 노드에 오버레이 배치 후 탐험대 추격/노드 순찰 이동을 개시합니다.
 
 ### 2.4 이벤트 효과 연산 계약 (canonical operations)
 
@@ -313,7 +349,7 @@
 | `pool_forest_low_inner` | `enc_orange_alpha` | 40 | `mon_orange_mushroom` 3 + `mon_horned_mushroom` 1 |
 | `pool_forest_low_inner` | `enc_green_coven` | 35 | `mon_green_mushroom` 2 + `mon_slime` 1~2 |
 
-일반 이벤트 원본은 `master/events.json`이며 생성기가 일반 이벤트 19종에 던전별 A/B 40종을 합쳐 이벤트 59종·선택지 63개·던전 이벤트 풀 참조 260개를 만듭니다. 몬스터 확장, 던전별 후보, 히든 보스 후보, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
+일반 이벤트 원본은 `master/events.json`이며 생성기가 일반 이벤트 19종에 던전별 A/B 40종을 합쳐 이벤트 59종·선택지 63개·던전 이벤트 풀 참조 260개를 만듭니다. 몬스터 확장, 던전별 후보, 히든 보스, 차원 보스, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `DungeonDimensionalBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
 
 
 ---

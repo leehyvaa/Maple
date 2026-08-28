@@ -1,0 +1,234 @@
+@Logic
+script PlayerResourceMigrationSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Owns every stored-resource payload migration step so the resource support class keeps only
+		-- live wallet, energy and ledger behaviour.
+		log("DE-ARCH PLAYER_RESOURCE_MIGRATION_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateResourceSchemaVersions(table data, integer energyMax, integer rechargeIntervalMs)
+		local changed = false
+		if data.schemaVersion == 1 then
+			data.energy = { current = energyMax, max = energyMax,
+				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+			data.schemaVersion = 2
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		if data.schemaVersion == 2 then
+			data.wallet = _ResourceEconomyCatalogLogic:BuildInitialWallet()
+			data.schemaVersion = 3
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		if data.schemaVersion == 3 then
+			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+			data.appliedOpOrder = { "__ORDER_SENTINEL__" }
+			data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
+			data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
+			data.financialOps = data.financialOps or { schemaVersion = 1 }
+			data.financialOpOrder = { "__ORDER_SENTINEL__" }
+			data.schemaVersion = 4
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		return { changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateResourceEnergyWallet(table data, integer energyMax, integer rechargeIntervalMs, integer energyCost)
+		local changed = false
+		local defaults = _ResourceEconomyCatalogLogic:BuildInitialWallet()
+		if defaults == nil then
+			return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" }
+		end
+		data.wallet = data.wallet or defaults
+		for key, amount in pairs(defaults) do
+			if data.wallet[key] == nil then
+				data.wallet[key] = amount
+				changed = true
+			end
+		end
+		if data.energy == nil then
+			if type(data.rewardCharge) == "table" then
+				local legacyCurrent = data.rewardCharge.current or 0
+				data.energy = {
+					current = math.min(energyMax, math.max(0, legacyCurrent * energyCost)),
+					max = energyMax, rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+				data.rewardCharge = nil
+			else
+				data.energy = { current = energyMax, max = energyMax,
+					rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			end
+			changed = true
+		else
+			if data.energy.max ~= energyMax then
+				data.energy.max = energyMax
+				data.energy.current = math.min(data.energy.current or 0, energyMax)
+				changed = true
+			end
+			if data.energy.rechargeIntervalMs ~= rechargeIntervalMs then
+				data.energy.rechargeIntervalMs = rechargeIntervalMs
+				changed = true
+			end
+			if data.rewardCharge ~= nil then
+				data.rewardCharge = nil
+				changed = true
+			end
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateToCurrent(table data, table ownerPinSet)
+		-- Performs schema migration for the player resource aggregate payload. ownerPinSet (when
+		-- provided) pins receipts still referenced by an active run or pending job so migration
+		-- never evicts a refundable energy spend before settlement.
+		if data == nil or data.schemaVersion == nil then
+			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
+		end
+		if data.schemaVersion > 4 then
+			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
+		end
+		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
+		end
+		local energyMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
+		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
+		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		local changed = self:SupportMigrateResourceSchemaVersions(data, energyMax, rechargeIntervalMs).changed
+		local walletMigration = self:SupportMigrateResourceEnergyWallet(data, energyMax, rechargeIntervalMs, energyCost)
+		if walletMigration.ok ~= true then
+			return { ok = false, code = walletMigration.code }
+		end
+		if walletMigration.changed then
+			changed = true
+		end
+		if data.financialOps == nil then
+			data.financialOps = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.rewardClaims == nil then
+			data.rewardClaims = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.pendingRewards == nil then
+			data.pendingRewards = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.progressionPity == nil then
+			data.progressionPity = { schemaVersion = 1, midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
+			changed = true
+		end
+		if data.tutorialState == nil then
+			data.tutorialState = { schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "OPEN_SCOUT",
+				completed = false, skipped = false, grantGeneration = 1, rewardGranted = false }
+			changed = true
+		else
+			local tutorial = data.tutorialState
+			if tutorial.completed ~= true and tutorial.skipped ~= true
+				and (tutorial.stepId == "WELCOME_MANUAL" or tutorial.stepId == "SELECT_DUNGEON"
+					or tutorial.stepId == "CONFIRM_DISPATCH") then
+				tutorial.stepId = "OPEN_SCOUT"
+				changed = true
+			end
+			if tutorial.completed ~= true and tutorial.skipped ~= true
+				and (tutorial.stepId == "START_SCOUT_2" or tutorial.stepId == "INSTANT_SCOUT_2"
+					or tutorial.stepId == "DISMISS_SCOUT_2" or tutorial.stepId == "START_SCOUT_3"
+					or tutorial.stepId == "INSTANT_SCOUT_3" or tutorial.stepId == "DISMISS_SCOUT_3") then
+				tutorial.stepId = "RETURN_HOME"
+				changed = true
+			end
+			if not _PlayerResourceSupportLogic:SupportIsNonNegativeInteger(tutorial.grantGeneration)
+				or tutorial.grantGeneration < 1 then
+				tutorial.grantGeneration = 1
+				changed = true
+			end
+			if type(tutorial.rewardGranted) ~= "boolean" then
+				tutorial.rewardGranted = tutorial.completed == true or tutorial.skipped == true
+				changed = true
+			end
+		end
+		if data.audioSettings == nil then
+			data.audioSettings = { schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }
+			changed = true
+		else
+			local audio = data.audioSettings
+			local master = tonumber(audio.masterVolume)
+			local bgm = tonumber(audio.bgmVolume)
+			local sfx = tonumber(audio.sfxVolume)
+			if audio.schemaVersion ~= 1 or master == nil or bgm == nil or sfx == nil then
+				data.audioSettings = { schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }
+				changed = true
+			else
+				local normalizedMaster = math.max(0, math.min(1, master))
+				local normalizedBgm = math.max(0, math.min(1, bgm))
+				local normalizedSfx = math.max(0, math.min(1, sfx))
+				if normalizedMaster ~= master or normalizedBgm ~= bgm or normalizedSfx ~= sfx then
+					audio.masterVolume = normalizedMaster
+					audio.bgmVolume = normalizedBgm
+					audio.sfxVolume = normalizedSfx
+					changed = true
+				end
+			end
+		end
+		if data.displaySettings == nil then
+			data.displaySettings = { schemaVersion = 1, reducedMotion = false }
+			changed = true
+		else
+			local display = data.displaySettings
+			if display.schemaVersion ~= 1 or type(display.reducedMotion) ~= "boolean" then
+				data.displaySettings = { schemaVersion = 1, reducedMotion = false }
+				changed = true
+			end
+		end
+		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
+		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
+		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
+		if not convenience.ok then
+			return { ok = false, changed = false }
+		end
+		if convenience.changed then
+			changed = true
+		end
+		if not Environment:IsPublishedPlay() then
+			local testMinimums = _ResourceEconomyCatalogLogic:ApplyMakerTestMinimums(data.wallet)
+			if not testMinimums.ok then
+				return { ok = false, code = "RESOURCE_TEST_WALLET_INVALID" }
+			end
+			if testMinimums.changed then
+				changed = true
+				log("DE-SHOP TEST_WALLET_READY currencies=" .. tostring(testMinimums.count)
+					.. " scope=maker-only")
+			end
+			if data.energy ~= nil and (data.energy.current or 0) < energyMax then
+				data.energy.current = energyMax
+				data.energy.max = energyMax
+				data.energy.nextRechargeAtUtcMs = 0
+				changed = true
+				log("DE-SHOP TEST_ENERGY_READY current=" .. tostring(energyMax)
+					.. " scope=maker-only")
+			end
+		end
+		if changed then
+			if data.schemaVersion ~= 4 then
+				data.schemaVersion = 4
+			end
+			if data.energySpendAmounts == nil then data.energySpendAmounts = { schemaVersion = 1 } end
+			if data.energyRefunds == nil then data.energyRefunds = { schemaVersion = 1 } end
+			local appliedLedger = _PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, ownerPinSet)
+			local financialTrims = _PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
+			if appliedLedger.changed or financialTrims > 0 then
+				changed = true
+			end
+			data.dataVersion = (data.dataVersion or 1) + 1
+			return { ok = true, changed = true, payloadJson = _PlayerResourceSupportLogic:SupportEncodePayload(data) }
+		end
+		return { ok = true, changed = false }
+	end
+
+end

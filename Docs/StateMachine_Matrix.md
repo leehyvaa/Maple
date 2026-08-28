@@ -1,5 +1,39 @@
 # State Machine Matrix
 
+## Global UI Transition
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `IDLE` | Registered `Navigate(action, payload)` | Route policy enabled and overlay bindings valid | Enable transition root, block input, start fade timer | `FADING_OUT` |
+| `FADING_OUT` | Fade reaches full alpha | Generation still current | Call `UIScreenCoordinatorLogic:RouteImmediate` exactly once | `LOADING` |
+| `LOADING` | Minimum hold expires | Route dispatch completed | Present current screen with `SCREEN_ENTER` motion | `FADING_IN` |
+| `FADING_IN` | Alpha reaches zero | Generation still current | Disable overlay and release raycasts/interactable | `IDLE` |
+| Any active state | Timeout or route exception | Always | Attempt one safe route dispatch if not dispatched, then release overlay/input | `IDLE` |
+
+## Main Tutorial Flow
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `READY` | Snapshot contains incomplete `FLOW_MAIN` | `rewardGranted != true` | Grant 1 scout ticket and 1 instant-completion ticket once for the current `grantGeneration`, persist grant result | `STEP_OPEN_SCOUT` |
+| `STEP_OPEN_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match | Persist next step | `STEP_START_SCOUT_1` |
+| `STEP_START_SCOUT_1` | Scout request succeeds and emits `SCOUT_STARTED` | Current step expects the signal | Persist next step | `STEP_INSTANT_SCOUT_1` |
+| `STEP_INSTANT_SCOUT_1` | Instant completion succeeds and emits `SCOUT_RECRUITED` | Current step expects the signal | Persist next step | `STEP_DISMISS_SCOUT_1` |
+| `STEP_DISMISS_SCOUT_1` | Reveal/result close target is clicked | Current target handler generation matches | Persist next step | `STEP_RETURN_HOME` |
+| `STEP_RETURN_HOME` | Product-home navigation is observed | The single scout result cycle is complete | Persist next step | `STEP_ENTER_EXPEDITION` |
+| `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches | Persist next step | `STEP_SELECT_SQUAD` |
+| `STEP_SELECT_SQUAD` | Available squad selection emits `DISPATCH_SQUAD_SELECTED` | Selected squad is unlocked and idle | Persist next step | `STEP_SELECT_DUNGEON` |
+| `STEP_SELECT_DUNGEON` | Dungeon selection emits `DISPATCH_DUNGEON_SELECTED` | Selected dungeon is valid | Persist next step | `STEP_CONFIRM_DUNGEON` |
+| `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
+| `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
+| `STEP_CONFIRM_MEMBERS` | Squad save succeeds and emits `DISPATCH_MEMBERS_CONFIRMED` | Server accepts the formation | Persist next step | `STEP_START_MANUAL` |
+| `STEP_START_MANUAL` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds | Persist completed state and hide overlay | `COMPLETED` |
+| Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
+| Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
+| Any active step | Generic `Load` response arrives after a newer local tutorial advance | Same `grantGeneration` and incoming step order is lower than the current step, or a non-terminal snapshot would replace a terminal state | Log `DE-TUTORIAL LOAD_STALE_IGNORED` and keep current presentation/progress; the in-flight newer save remains authoritative | Same step |
+| Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState`, navigate home, grant the next 1+1 bundle | `STEP_OPEN_SCOUT` |
+
+The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals.
+
 ## Manual Immediate Reward Summary
 
 | Current state | Trigger | Guard | Side effect | Next state |
@@ -17,7 +51,7 @@
 
 The v2 row vocabulary is ordered as item rows `low_mana_stone`, `mid_mana_stone`, `high_mana_stone`, `low_ore`, `high_ore`, `rare_resource`, followed by auxiliary `SUPPLY`. Finalized rows are unique, positive, strictly ordered, and limited to eight. Command-owned mining candidates survive the command-to-advance merge only when the advance result has no candidate; dual candidates fail with `REWARD_SUMMARY_CANDIDATE_COLLISION`.
 
-Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable, while new cargo uses `settlement-v5-itemized-recovered-resources` and applies retained basis points once.
+Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable, while new cargo uses `settlement-v6-personality-gold-bonus`, applies retained basis points once, and then applies the winning party's non-stacking personality gold bonus.
 
 ## Hidden Boss Seal
 
@@ -26,7 +60,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `SEALED (0/2)` | 던전 전용 A 또는 B 이벤트가 이벤트 노드에서 선정됨 | 해당 trigger ID가 아직 전역 미발동 | Run의 `triggerIds`/`triggerEvents`에 종류별 1회 기록, 모든 소대에 던전별 알림 key 게시 | `SEALED (1/2)` |
 | `SEALED (1/2)` | 남은 종류의 이벤트가 선정됨 | A와 B가 모두 참, 히든 보스 미처치 | `DungeonHiddenBossPoolData`에서 `{ monsterId, mobility }` 동결, 스폰 노드에 오버레이 배치, 광역 혼란 적용 및 이동 액터 활성화 | `AWAKENED` |
 | `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 탐험대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
-| `AWAKENED` | 보스가 탐험대 노드로 이동하거나, 탐험대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음 | `HIDDEN_BOSS` 전투 인카운터 및 전용 drop context 시작 | `ENGAGED` |
+| `AWAKENED` | 보스가 탐험대 노드로 이동하거나, 탐험대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음 | `HIDDEN_BOSS` 전투 인카운터 시작. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
 | `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 탐험대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
@@ -45,7 +79,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `TRANSITIONING` | 0.08s transition timer expires | `SessionGeneration` match | Execute notice callback via `pcall`, dequeue next item if available | `SHOWING` (next) or `IDLE` |
 | `ANY` | Screen route change (`ResetSession(action)`) | Always | Increment `SessionGeneration`, clear transition timer, keep `KEEP_ONCE` records (promoted to `DROP`), discard `DROP` records | `SHOWING` or `IDLE` |
 
-`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다.
+`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·붕괴·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
 
 ## Empowered Boss State
 
@@ -63,3 +97,38 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `INIT_REPLAY` | `BeginCombatReplay(replay)` | 리플레이 데이터 유효 | 스폰 큐 내 모든 아바타 외형 추출, 배치 프리로드 시작, 1.8초 타임아웃 타이머 가동 | `PRELOADING` |
 | `PRELOADING` | 배치 프리로드 완료 또는 1.8초 타임아웃 만료 | `SessionGeneration` 및 `ReplayGeneration` 일치, 미해결 상태 | `AvatarGateResolved = true`, `ContinueStartupAfterReady()` 호출 (스폰 큐 발행, 인트로 시작) | `REPLAY_ACTIVE` |
 | `ANY` | 화면 이탈 (`ReleaseCombatPresentation`) | Always | 타임아웃 타이머 해제, `AvatarGateResolved = false`, 리플레이 세션 무효화 | `UNLOADED` |
+
+## UI Transition
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `IDLE` | 등록된 Navigate route 시작 | route와 preset 유효 | generation 증가, input 차단, route의 `loadingMode`·tip 확정 | `FADING_OUT` |
+| `FADING_OUT` | fade-out 완료 | 현재 generation | pending route dispatch | `LOADING` |
+| `LOADING` | mode별 최소 유지 완료 | `NONE`=0초, `DATA`=짧은 유지, `SCENE`=기본 유지 | 팁 정리, fade-in 시작 | `FADING_IN` |
+| `FADING_IN` | fade-in 완료 | 현재 generation | overlay 숨김, input 차단 해제 | `IDLE` |
+| `ANY` | route 실패·timeout | 현재 generation | 미dispatch면 안전 route 1회 후 overlay와 input 차단 해제 | `IDLE` |
+
+서버 RPC와 화면 콘텐츠의 실제 준비 상태는 전환 상태 머신에 등록하지 않고 각 화면의 `LoadingOverlay`에서 표시한다. `loadingMode` 허용값은 `NONE`/`DATA`/`SCENE`이며, 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 전환 timeout은 `Recover` 뒤 `IDLE`로 돌아가며 별도 task 원장을 두지 않는다.
+
+## Combat Report / Rule Codex Ownership
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `MODAL/REWARD_SUMMARY` | 하단 [전투 분석] → `OPEN_COMBAT_REPORT` | END cue까지 검증된 report와 전투 종류의 확정 보상 존재 | 결산 payload를 return payload로 보존, 얼굴 초상화·기여 통계 렌더(현재 체력 없음) | `MODAL/COMBAT_REPORT` |
+| `MODAL/MANUAL_DUNGEON` | 던전명 배지 오른쪽 [도움말] → `OPEN_RULE_CODEX` | 활성 수동 탐험 세션, `EXPLORATION_ADVICE` topic 존재 | 탐험 세션 보존, returnAction=`RESUME_MANUAL`, 도감 렌더 | `MODAL/RULE_CODEX` |
+| `MODAL/COMBAT_REPORT` | 상황 조언 [자세히] → `OPEN_RULE_CODEX` | 유효 topic 또는 context fallback | returnAction 보존, 도감 렌더 | `MODAL/RULE_CODEX` |
+| `MODAL/RULE_CODEX` | 닫기 | returnAction=`OPEN_COMBAT_REPORT` | canonical Navigate | `MODAL/COMBAT_REPORT` |
+| `MODAL/RULE_CODEX` | 닫기 | returnAction=`RESUME_MANUAL` | canonical Navigate, 보존된 지도·Run 재렌더 | `MODAL/MANUAL_DUNGEON` |
+| `MODAL/COMBAT_REPORT` | 닫기 | `returnAction=OPEN_REWARD_SUMMARY`와 유효 결산 payload | 원본 payload 재검증 후 결산 렌더 | `MODAL/REWARD_SUMMARY` |
+
+`OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다.
+
+## Dialog / Screen Shake / Power Toast
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| 등록 화면 | `OPEN_DIALOG` | 유효 `dialogId` | 좌·우 참여자, UTF-8 타자, 패널 클릭=`Next()`, 선택지 중 hit area 비활성 | `MODAL/DIALOG` |
+| 리플레이 피격 | DAMAGE cue | `bossImpact` 또는 critical | `bossImpact`면 `HIT_BOSS`, 아니면 치명타만 `HIT_CRITICAL`. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결 없음 | 리플레이 유지 |
+| 서버 mutation 성공 | 장비·스킬·편성·성장 응답 | 현재 pending generation의 `clientActionId`와 일치하는 fresh snapshot | 비차단 전투력 토스트. mutation 실패·Load 실패·디코드 실패·Bridge 없음은 Pending 삭제. Notice FIFO에 넣지 않음 | 현재 화면 유지 |
+
+계정 `displaySettings` persist는 오디오와 같이 `load-` bootstrap만 허용한다. 로컬 변경 뒤 늦은 `SERVER_LOADED`는 덮어쓰지 않는다.

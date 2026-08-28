@@ -255,5 +255,9 @@ module.exports = {
   readManifest,
   requireMinimum,
   parseGenerationArgs,
+  // Exported so tools that write a single file outside the live dataset directory (for example the
+  // master/ generator-input recovery tools) still get write-then-rename semantics instead of a raw
+  // writeFileSync. finalizeOutputs only covers the live-dataset transaction case.
+  atomicReplace,
   finalizeOutputs,
 };

@@ -1,0 +1,139 @@
+@Logic
+script ScreenShakePresenterLogic extends Logic
+
+	property integer LastPriority = -1
+	property number LastPlayedAt = 0
+	property number LastDurationMs = 0
+	property number LastCooldownMs = 0
+	property number LastIntensity = 0
+	property string LastKey = ""
+	property table LocalShakeTimers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms the semantic shake presenter is ready for replay and local UI callers.
+		self.LocalShakeTimers = {}
+		self:ResetGate()
+		log("DE-SHAKE PRESENTER_READY")
+	end
+
+	method void ResetGate()
+		-- Clears MAX_OR_REPLACE ownership so a later request is not blocked by a previous session.
+		self.LastPriority = -1
+		self.LastPlayedAt = 0
+		self.LastDurationMs = 0
+		self.LastCooldownMs = 0
+		self.LastIntensity = 0
+		self.LastKey = ""
+	end
+
+	method string ResolveHitShakeKey(boolean critical, boolean bossImpact)
+		-- Boss impact outranks a critical so a boss crit keeps HIT_BOSS instead of the weaker cue.
+		if bossImpact then
+			return "HIT_BOSS"
+		end
+		if critical then
+			return "HIT_CRITICAL"
+		end
+		return ""
+	end
+
+	method boolean RememberPlay(string shakeKey, number now)
+		-- Records the accepted request so later WouldAccept checks can apply cooldown and priority.
+		local definition = _ScreenShakeCatalogLogic:GetDefinition(shakeKey)
+		if definition == nil then
+			return false
+		end
+		self.LastKey = shakeKey
+		self.LastPriority = definition.priority
+		self.LastIntensity = definition.intensity
+		self.LastDurationMs = definition.durationMs
+		self.LastCooldownMs = definition.cooldownMs
+		self.LastPlayedAt = now
+		return true
+	end
+
+	method boolean WouldAccept(string shakeKey, number now)
+		-- MAX_OR_REPLACE: same-key cooldown always blocks; a weaker key cannot replace an active shake.
+		local definition = _ScreenShakeCatalogLogic:GetDefinition(shakeKey)
+		if definition == nil then
+			return false
+		end
+		if self.LastPlayedAt <= 0 then
+			return true
+		end
+		local elapsedMs = (now - self.LastPlayedAt) * 1000
+		if shakeKey == self.LastKey and elapsedMs < self.LastCooldownMs then
+			return false
+		end
+		if shakeKey ~= self.LastKey and elapsedMs < self.LastDurationMs
+			and definition.priority <= self.LastPriority then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ResolveIntensity(table definition)
+		-- Scales catalog intensity for platform and the reduced-motion accessibility gate.
+		local intensity = definition.intensity
+		if Environment:IsMobilePlatform() then
+			intensity = intensity * definition.mobileIntensityBp / 10000
+		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			intensity = intensity * definition.reducedMotionBp / 10000
+		end
+		return intensity
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Play(string shakeKey)
+		-- Plays one named camera shake. Unknown keys fail closed. UI_ERROR_LIGHT stays unwired.
+		local definition = _ScreenShakeCatalogLogic:GetDefinition(shakeKey)
+		if definition == nil then
+			log_warning("DE-SHAKE UNKNOWN key=" .. tostring(shakeKey))
+			return false
+		end
+		local now = _UtilLogic.ElapsedSeconds
+		if not self:WouldAccept(shakeKey, now) then
+			log("DE-SHAKE REJECTED key=" .. shakeKey)
+			return false
+		end
+		local intensity = self:ResolveIntensity(definition)
+		if intensity <= 0 then
+			return false
+		end
+		local camera = _CameraService:GetCurrentCameraComponent()
+		if camera == nil then
+			return false
+		end
+		camera:ShakeCamera(intensity, definition.durationMs / 1000)
+		self:RememberPlay(shakeKey, now)
+		log("DE-SHAKE PLAYED key=" .. shakeKey .. " intensity=" .. tostring(intensity))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayLocal(Entity target, string shakeKey)
+		-- Jitters one UI transform in place. Callers must opt in; UI errors are not auto-wired.
+		if not isvalid(target) or target.UITransformComponent == nil then
+			return
+		end
+		local definition = _ScreenShakeCatalogLogic:GetDefinition(shakeKey)
+		if definition == nil then
+			return
+		end
+		local intensity = self:ResolveIntensity(definition)
+		if intensity <= 0 then
+			return
+		end
+		_UIPresentationMotionLogic:PlayLocalShake(target, intensity, definition.durationMs / 1000)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Clears session shake ownership so a later play session cannot inherit priority.
+		self:ResetGate()
+	end
+
+end

@@ -367,13 +367,19 @@ script ChampionsSeasonDomainLogic extends Logic
 		if queueResult ~= nil and queueResult.changed == true then
 			changed = true
 		end
-		local prepResult = _ChampionsMatchDomainLogic:ProcessExpiredRoundPreps(season, nowUtcMs)
+		-- Step 16: expired preps are only COLLECTED here. Resolving one needs a replay archive write,
+		-- which a DOMAIN class must not perform, so the ready matches travel up in `pendingRounds`
+		-- and ChampionsLeagueLogic resolves them. Pruning below intentionally still runs first-pass
+		-- only; a match resolved by the caller is pruned on the next advance, exactly as before when
+		-- resolution happened after this point in the same pass.
+		local prepResult = _ChampionsMatchDomainLogic:CollectExpiredRoundPreps(season, nowUtcMs)
 		if prepResult ~= nil and prepResult.ok == false then
 			return prepResult
 		end
 		if prepResult ~= nil and prepResult.changed == true then
 			changed = true
 		end
+		local pendingRounds = prepResult ~= nil and (prepResult.resolvable or {}) or {}
 		local pruneMatchesResult = _ChampionsMatchDomainLogic:PruneCompletedMatches(season, 20)
 		if pruneMatchesResult ~= nil and pruneMatchesResult.changed == true then
 			changed = true
@@ -383,7 +389,7 @@ script ChampionsSeasonDomainLogic extends Logic
 			log("DE-CHAMPIONS SCHEDULE_ADVANCE season=" .. tostring(season.seasonId)
 			.. " state=" .. season.state .. " leagues=" .. table.concat(stateParts, ","))
 		end
-		return { ok = true, code = "OK", changed = changed, season = season }
+		return { ok = true, code = "OK", changed = changed, season = season, pendingRounds = pendingRounds }
 	end
 
 	@ExecSpace("ServerOnly")

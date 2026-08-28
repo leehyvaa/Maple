@@ -153,7 +153,7 @@ script MailboxUILogic extends Logic
 			_GameRequestBridgeMarketLogic:RequestGetMarketMailbox(bridge,self.PendingRequestId)
 		else
 			self.PendingRequestId = "general-mail-query-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
-			_GameRequestBridgePriority2Logic:RequestGetGeneralMail(bridge,self.PendingRequestId)
+			_GameRequestBridgeFeatureLogic:RequestGetGeneralMail(bridge,self.PendingRequestId)
 		end
 	end
 
@@ -250,7 +250,7 @@ script MailboxUILogic extends Logic
 		if self.CurrentSource == "MARKET" then
 			_GameRequestBridgeMarketLogic:RequestReadMarketMail(bridge,mail.mailId, "mail-read-" .. _UtilLogic:NewGuid())
 		else
-			_GameRequestBridgePriority2Logic:RequestReadGeneralMail(bridge,mail.mailId, "general-mail-read-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeFeatureLogic:RequestReadGeneralMail(bridge,mail.mailId, "general-mail-read-" .. _UtilLogic:NewGuid())
 		end
 	end
 
@@ -260,7 +260,7 @@ script MailboxUILogic extends Logic
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local bridge = self:GetBridge()
 		if self.CurrentSource == "GENERAL" and mail ~= nil and bridge ~= nil and not mail.claimed then
-			_GameRequestBridgePriority2Logic:RequestClaimGeneralMail(bridge, mail.mailId, "general-mail-claim-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeFeatureLogic:RequestClaimGeneralMail(bridge, mail.mailId, "general-mail-claim-" .. _UtilLogic:NewGuid())
 		end
 	end
 
@@ -269,7 +269,7 @@ script MailboxUILogic extends Logic
 		local bridge = self:GetBridge()
 		if self.CurrentSource == "GENERAL" and bridge ~= nil then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
-			_GameRequestBridgePriority2Logic:RequestClaimAllGeneralMail(bridge,
+			_GameRequestBridgeFeatureLogic:RequestClaimAllGeneralMail(bridge,
 				"general-mail-claim-all-" .. _UtilLogic:NewGuid())
 		end
 	end

@@ -59,6 +59,29 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildEncounterSituation(table run, table party)
+		-- Collects the map-derived facts encounter scoring needs so the policy never queries pathfinding itself.
+		if run == nil or party == nil then
+			return { schemaVersion = 1, bossVeryClose = false, nodeEvaluationKind = "UNKNOWN",
+				nodeEvaluationStage = 0, retreatNeighborAvailable = false }
+		end
+		local boss = _AutoExplorationPathfindingLogic:GetBossProximity(run, party)
+		local evaluation = self:GetNodeEvaluationKind(run, party, party.nodeId)
+		-- An open but occupied neighbor is no escape, so availability has to run the same vacancy rule
+		-- the retreat itself uses. Scoring RETREAT as available while it is blocked makes the encounter
+		-- resolve fail, which aborts the whole auto run with AUTO_ENCOUNTER_RESOLVE_FAILED.
+		local retreatPlan = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", "")
+		local retreatNeighborAvailable = party.lastNodeId ~= nil and party.lastNodeId ~= ""
+			and retreatPlan.blocked ~= true
+		return { schemaVersion = 1,
+			bossVeryClose = boss.veryClose == true,
+			nodeEvaluationKind = evaluation.kind or "UNKNOWN",
+			nodeEvaluationStage = evaluation.stage or 0,
+			retreatNeighborAvailable = retreatNeighborAvailable }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsPortOpened(table run)
 		local env = run ~= nil and run.environment or nil
 		local clockVersion = env ~= nil and env.portClockVersion or nil
@@ -389,7 +412,7 @@ script AutoExplorationDecisionLogic extends Logic
 			local observer = partyIn or (run ~= nil and run.parties ~= nil and run.parties[run.playerPartyId] or nil)
 			if observer ~= nil and (observer.nodeId == evaluation.nodeId or (observer.visited ~= nil
 				and observer.visited[evaluation.nodeId] == true)) then
-				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, observer, evaluation.nodeId)
+				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, observer, evaluation.nodeId)
 				if status.scope == "GLOBAL" and not status.available then
 					local waitAtArrival = math.max(0, (status.remainingTicks or 0) - math.max(0, arrivalEtaTicks or 0))
 					baseTicks = baseTicks + waitAtArrival
@@ -477,7 +500,7 @@ script AutoExplorationDecisionLogic extends Logic
 			return { valid = false, targetNodeId = nodeId, reason = "START_NODE_NOT_TARGET" }
 		end
 		local path = ownRoutes.distance ~= nil
-			and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(ownRoutes, party.nodeId, nodeId)
+			and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(ownRoutes, party.nodeId, nodeId)
 			or self:CountPerCandidateSearch(run, party, nodeId)
 		if not path.ok or path.edgeCount <= 0 then
 			return { valid = false, targetNodeId = nodeId, reason = "UNREACHABLE" }
@@ -697,19 +720,19 @@ script AutoExplorationDecisionLogic extends Logic
 				end
 			end
 		end
-		log("DE-AUTO CHOOSE_TIMING party=" .. tostring(party.partyId)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO CHOOSE_TIMING party=" .. tostring(party.partyId)
 			.. " own=" .. tostring(ownDoneAt - startedAt)
 			.. " rivals=" .. tostring(rivalDoneAt - ownDoneAt)
 			.. " score=" .. tostring(_UtilLogic.ElapsedSeconds - rivalDoneAt)
 			.. " n=" .. tostring(#candidates)
-			.. " shadow=" .. tostring(_AutoExplorationPathfindingLogic.EnablePriorityQueueShadow == true))
+			.. " shadow=" .. tostring(_AutoExplorationPathfindingLogic.EnablePriorityQueueShadow == true)) end
 		local counts = run.searchCounts or {}
-		log("DE-AUTO SEARCH_COUNTS party=" .. tostring(party.partyId)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO SEARCH_COUNTS party=" .. tostring(party.partyId)
 			.. " ownRouteTables=" .. tostring(counts.ownRouteTables or 0)
 			.. " legalRivalRouteTables=" .. tostring(counts.legalRivalRouteTables or 0)
 			.. " escapeIndexes=" .. tostring(counts.escapeIndexes or 0)
 			.. " perCandidateFullSearch=" .. tostring(counts.perCandidateFullSearch or 0)
-			.. " bossHiddenReverseSearch=" .. tostring(counts.bossHiddenReverseSearch or 0))
+			.. " bossHiddenReverseSearch=" .. tostring(counts.bossHiddenReverseSearch or 0)) end
 		return candidates
 	end
 
@@ -748,7 +771,7 @@ script AutoExplorationDecisionLogic extends Logic
 				elseif target.usable == true then
 					command = "OPEN_REST_PORTS"
 				else
-					local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, target.nodeId)
+					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, target.nodeId)
 					if status.applicable == true and not status.available then
 						command = "WAIT"
 					end
@@ -868,14 +891,14 @@ script AutoExplorationDecisionLogic extends Logic
 		local bossKnown = bossNodeId ~= nil and bossNodeId ~= ""
 		if bossKnown == true and party.autoStrategyState.bossDiscoveryLogged ~= true then
 			party.autoStrategyState.bossDiscoveryLogged = true
-			log("DE-AUTO BOSS_DISCOVERED party=" .. tostring(party.partyId)
-				.. " node=" .. tostring(bossNodeId))
+			if not Environment:IsPublishedPlay() then log("DE-AUTO BOSS_DISCOVERED party=" .. tostring(party.partyId)
+				.. " node=" .. tostring(bossNodeId)) end
 		end
-		log("DE-AUTO LEGAL_INTEL party=" .. tostring(party.partyId)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO LEGAL_INTEL party=" .. tostring(party.partyId)
 			.. " visited=" .. tostring(visitedCount)
 			.. " visible=" .. tostring(visibleCount)
 			.. " rivals=" .. tostring(knownRivals)
-			.. " bossKnown=" .. tostring(bossKnown))
+			.. " bossKnown=" .. tostring(bossKnown)) end
 		return { schemaVersion = 1, nodeId = party.nodeId, visitedCount = visitedCount,
 			visibleCount = visibleCount, knownRivals = knownRivals, bossKnown = bossKnown,
 			visibleNeighbors = visibleNeighbors,
@@ -889,7 +912,7 @@ script AutoExplorationDecisionLogic extends Logic
 		self:EnsureAutoStrategyState(party)
 		local plan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(party.strategyPlan)
 		if plan == nil then
-			log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive or ""))
+			if not Environment:IsPublishedPlay() then log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive or "")) end
 			return self:ChooseNextNode(run, party, party.directive or "")
 		end
 		party.strategyPlan = plan
@@ -935,13 +958,13 @@ script AutoExplorationDecisionLogic extends Logic
 		local frontierDoneAt = _UtilLogic.ElapsedSeconds
 		if choice == nil then
 			if party.autoStrategyState.btVisits > maxVisits then
-				log("DE-AUTO BT_LOOP_GUARD party=" .. tostring(party.partyId)
-					.. " visits=" .. tostring(party.autoStrategyState.btVisits))
+				if not Environment:IsPublishedPlay() then log("DE-AUTO BT_LOOP_GUARD party=" .. tostring(party.partyId)
+					.. " visits=" .. tostring(party.autoStrategyState.btVisits)) end
 			end
 			choice = { status = "SUCCESS", command = "WAIT", argument = "", nodeId = party.nodeId or "",
 				reason = "BT_WAIT_FALLBACK" }
 		end
-		log("DE-AUTO BT_TIMING party=" .. tostring(party.partyId)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO BT_TIMING party=" .. tostring(party.partyId)
 			.. " edgeIndex=" .. tostring(edgeIndexDoneAt - tickStartedAt)
 			.. " ownRoutes=" .. tostring(ownRoutesDoneAt - edgeIndexDoneAt)
 			.. " intel=" .. tostring(intelDoneAt - ownRoutesDoneAt)
@@ -950,7 +973,7 @@ script AutoExplorationDecisionLogic extends Logic
 			.. " incidental=" .. tostring(incidentalDoneAt - overlaysDoneAt)
 			.. " main=" .. tostring(mainDoneAt - incidentalDoneAt)
 			.. " frontier=" .. tostring(frontierDoneAt - mainDoneAt)
-			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - tickStartedAt))
+			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - tickStartedAt)) end
 		return self:FinishBtTick(run, party, plan, choice)
 	end
 
@@ -989,19 +1012,19 @@ script AutoExplorationDecisionLogic extends Logic
 		else
 			party.autoStrategyState.currentObjectiveNodeId = ""
 		end
-		log("DE-AUTO BT_TICK party=" .. tostring(party.partyId)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO BT_TICK party=" .. tostring(party.partyId)
 			.. " strategy=" .. tostring(plan.strategyId)
 			.. " status=" .. tostring(choice.status)
 			.. " command=" .. tostring(command)
 			.. " visits=" .. tostring(party.autoStrategyState.btVisits or 0)
-			.. " reason=" .. tostring(choice.reason or ""))
+			.. " reason=" .. tostring(choice.reason or "")) end
 		local counts = run.searchCounts or {}
-		log("DE-AUTO SEARCH_COUNTS party=" .. tostring(party.partyId)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO SEARCH_COUNTS party=" .. tostring(party.partyId)
 			.. " ownRouteTables=" .. tostring(counts.ownRouteTables or 0)
 			.. " legalRivalRouteTables=" .. tostring(counts.legalRivalRouteTables or 0)
 			.. " escapeIndexes=" .. tostring(counts.escapeIndexes or 0)
 			.. " perCandidateFullSearch=" .. tostring(counts.perCandidateFullSearch or 0)
-			.. " bossHiddenReverseSearch=" .. tostring(counts.bossHiddenReverseSearch or 0))
+			.. " bossHiddenReverseSearch=" .. tostring(counts.bossHiddenReverseSearch or 0)) end
 		run.legalPathParty = nil
 		return choice
 	end
@@ -1027,7 +1050,7 @@ script AutoExplorationDecisionLogic extends Logic
 			elseif target.usable == true then
 				command = "OPEN_REST_PORTS"
 			else
-				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, target.nodeId)
+				local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, target.nodeId)
 				if status.applicable == true and not status.available then
 					command = "WAIT"
 				end
@@ -1046,19 +1069,19 @@ script AutoExplorationDecisionLogic extends Logic
 			local other = run.parties[pending.otherPartyId]
 			local kind = _RivalEncounterPolicyLogic:ClassifyPartyListKind(run, party, other)
 			if kind == "AVOID" then
-				log("DE-AUTO PARTY_OVERLAY relation=AVOID party=" .. tostring(party.partyId))
+				if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_OVERLAY relation=AVOID party=" .. tostring(party.partyId)) end
 				return { status = "SUCCESS", command = "ENCOUNTER_CHOICE", argument = "RETREAT",
 					encounterAction = "RETREAT", nodeId = "", reason = "OVERLAY_AVOID" }
 			end
 			if kind == "COOPERATE" then
-				log("DE-AUTO PARTY_OVERLAY relation=COOPERATE party=" .. tostring(party.partyId))
+				if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_OVERLAY relation=COOPERATE party=" .. tostring(party.partyId)) end
 				return { status = "SUCCESS", command = "ENCOUNTER_CHOICE", argument = "COOPERATE",
 					encounterAction = "COOPERATE", nodeId = "", reason = "OVERLAY_COOPERATE" }
 			end
 			if kind == "HUNT" and _RivalEncounterPolicyLogic:PassesHuntWinGate(run, party, other) then
 				local estimate = _RivalEncounterPolicyLogic:EstimateLegalWin(run, party, other)
-				log("DE-AUTO PARTY_OVERLAY relation=HUNT winBp=" .. tostring(estimate.winBp or 0)
-					.. " party=" .. tostring(party.partyId))
+				if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_OVERLAY relation=HUNT winBp=" .. tostring(estimate.winBp or 0)
+					.. " party=" .. tostring(party.partyId)) end
 				return { status = "SUCCESS", command = "ENCOUNTER_CHOICE", argument = "ATTACK",
 					encounterAction = "ATTACK", nodeId = "", reason = "OVERLAY_HUNT" }
 			end
@@ -1067,17 +1090,17 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local avoidChoice = self:BtOverlayPursuit(run, party, plan, "AVOID")
 		if avoidChoice ~= nil then
-			log("DE-AUTO PARTY_OVERLAY relation=AVOID party=" .. tostring(party.partyId))
+			if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_OVERLAY relation=AVOID party=" .. tostring(party.partyId)) end
 			return avoidChoice
 		end
 		local cooperateChoice = self:BtOverlayPursuit(run, party, plan, "COOPERATE")
 		if cooperateChoice ~= nil then
-			log("DE-AUTO PARTY_OVERLAY relation=COOPERATE party=" .. tostring(party.partyId))
+			if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_OVERLAY relation=COOPERATE party=" .. tostring(party.partyId)) end
 			return cooperateChoice
 		end
 		local huntChoice = self:BtOverlayPursuit(run, party, plan, "HUNT")
 		if huntChoice ~= nil then
-			log("DE-AUTO PARTY_OVERLAY relation=HUNT winBp=0 party=" .. tostring(party.partyId))
+			if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_OVERLAY relation=HUNT winBp=0 party=" .. tostring(party.partyId)) end
 		end
 		return huntChoice
 	end
@@ -1118,7 +1141,7 @@ script AutoExplorationDecisionLogic extends Logic
 						local distance = 0
 						if knownNodeId ~= party.nodeId then
 							local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
-								and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(
+								and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(
 									run.cachedOwnRoutes, party.nodeId, knownNodeId) or nil
 							if path ~= nil and path.ok == true then
 								distance = path.cost or 0
@@ -1161,7 +1184,7 @@ script AutoExplorationDecisionLogic extends Logic
 			and knownType ~= "RESOURCE" then
 			return nil
 		end
-		local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, nodeId)
+		local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
 		if status.applicable ~= true or status.available ~= true then
 			if status.busy == true or status.statusCode == "NODE_FUNCTION_COOLDOWN" then
 				self:RememberObservedNodeFunction(party, nodeId, status)
@@ -1183,9 +1206,9 @@ script AutoExplorationDecisionLogic extends Logic
 		-- Declining an incidental node function is a selector rejection, not a game action. Emitting
 		-- SKIP_NODE here terminalized the tick with a zero-cost command, so the scheduler kept
 		-- re-selecting the same party forever. Falling through keeps the decision inside this tick.
-		log("DE-AUTO INCIDENTAL_FALLTHROUGH party=" .. tostring(party.partyId)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO INCIDENTAL_FALLTHROUGH party=" .. tostring(party.partyId)
 			.. " node=" .. tostring(nodeId)
-			.. " kind=" .. tostring(knownType))
+			.. " kind=" .. tostring(knownType)) end
 		return nil
 	end
 
@@ -1270,14 +1293,14 @@ script AutoExplorationDecisionLogic extends Logic
 			circuit.cursor = 0
 		end
 		local targetId = circuit.nodeIds[cursor + 1]
-		log("DE-AUTO CIRCUIT_STEP kind=" .. tostring(kind)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_STEP kind=" .. tostring(kind)
 			.. " node=" .. tostring(targetId)
 			.. " cursor=" .. tostring(cursor)
-			.. " party=" .. tostring(party.partyId))
+			.. " party=" .. tostring(party.partyId)) end
 		if targetId == party.nodeId then
 			circuit.standingOnTarget = true
 			circuit.standNodeId = targetId
-			local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, targetId)
+			local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, targetId)
 			self:RememberObservedNodeFunction(party, targetId, status)
 			if (circuit.pendingUseNodeId or "") == targetId and status.available ~= true
 				and status.permanentlyUnavailable ~= true then
@@ -1397,12 +1420,12 @@ script AutoExplorationDecisionLogic extends Logic
 			observedReadyTickByNode = previousObserved }
 		local joined = table.concat(nodes, ",")
 		if pendingReason == "" and (reason == "NEED_BUILD" or rebuildReason == "BUILD") then
-			log("DE-AUTO CIRCUIT_BUILD kind=" .. tostring(kind)
-				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId))
+			if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_BUILD kind=" .. tostring(kind)
+				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId)) end
 		else
-			log("DE-AUTO CIRCUIT_REBUILD reason=" .. tostring(rebuildReason)
+			if not Environment:IsPublishedPlay() then log("DE-AUTO CIRCUIT_REBUILD reason=" .. tostring(rebuildReason)
 				.. " kind=" .. tostring(kind)
-				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId))
+				.. " nodes=" .. joined .. " party=" .. tostring(party.partyId)) end
 		end
 	end
 
@@ -1540,7 +1563,7 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		party.autoStrategyState.lastPartyHuntMode = mode
 		if mode == "HIDE" or mode == "REAPPROACH" or mode == "BOSS_CAMP" then
-			log("DE-AUTO PARTY_HUNT mode=" .. mode .. " party=" .. tostring(party.partyId))
+			if not Environment:IsPublishedPlay() then log("DE-AUTO PARTY_HUNT mode=" .. mode .. " party=" .. tostring(party.partyId)) end
 		end
 	end
 
@@ -1562,7 +1585,7 @@ script AutoExplorationDecisionLogic extends Logic
 						distance = 0
 					else
 						local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
-							and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(
+							and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(
 								run.cachedOwnRoutes, party.nodeId, knownNodeId) or nil
 						if path ~= nil and path.ok == true then
 							distance = path.cost or 0
@@ -1689,13 +1712,13 @@ script AutoExplorationDecisionLogic extends Logic
 		for nodeId, nodeType in pairs(discovered) do
 			if nodeId ~= "schemaVersion" and (nodeType == "REST" or nodeType == "PORT" or nodeType == "START") then
 				if nodeId == party.nodeId then
-					local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, nodeId)
+					local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, nodeId)
 					local command = (status.applicable == true and not status.available) and "WAIT" or "REST"
 					return { status = "RUNNING", command = command, argument = "", nodeId = "",
 						reason = "RECOVERY_REST" }
 				end
 				local path = run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
-					and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+					and _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 						party.nodeId, nodeId)
 					or _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, nodeId)
 				if path.ok and (path.cost < bestCost or (path.cost == bestCost and nodeId < bestId)) then
@@ -1718,7 +1741,7 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local path = nil
 		if run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil then
-			path = _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+			path = _AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 				party.nodeId, targetId)
 		end
 		if path == nil then

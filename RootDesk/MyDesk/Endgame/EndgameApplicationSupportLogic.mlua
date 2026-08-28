@@ -245,6 +245,8 @@ script EndgameApplicationSupportLogic extends Logic
 		local inventory = domains.inventory
 		local pendingJobs = domains.pendingJobs
 		local selected = {}
+		-- Step 19 (A-11): one literal-keyed rule, identical for both formation kinds.
+		local sourceSquadMemberCount = _ChampionsLeagueCatalogLogic:GetRuleInteger("SOURCE_SQUAD_MEMBER_COUNT")
 		for _, formationKind in ipairs({ "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local formation = squadData.specialFormations[formationKind]
 			local memberIds = formation ~= nil and formation.memberIds or nil
@@ -260,8 +262,7 @@ script EndgameApplicationSupportLogic extends Logic
 					break
 				end
 			end
-			if sourceSquad == nil or #(sourceSquad.memberIds or {})
-				~= _ChampionsLeagueCatalogLogic:GetRuleInteger("SOURCE_SQUAD_MEMBER_COUNT") then
+			if sourceSquad == nil or #(sourceSquad.memberIds or {}) ~= sourceSquadMemberCount then
 				return { ok = false, code = "CHAMPIONS_SOURCE_SQUAD_INVALID" }
 			end
 			local memberSet = {}

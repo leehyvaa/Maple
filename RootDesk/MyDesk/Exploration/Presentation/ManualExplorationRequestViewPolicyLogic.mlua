@@ -273,35 +273,65 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			log("DE-MANUAL CANCELLED_BEFORE_ACTION version=" .. tostring(result.version))
 			return plan
 		end
+		local previousManual = state.manual
 		state.pendingRivalOrigins = _ManualExplorationMapViewPolicyLogic:CaptureRivalNodes(state.manual)
 		state.run = result.run
 		state.manual = result.run.manual
-		if pendingCommand == "MOVE_PARTY" and state.pendingMoveFrom ~= "" and state.pendingMoveTo ~= "" then
-			local playerParty = state.manual ~= nil and state.manual.parties ~= nil
-				and state.manual.parties[state.manual.playerPartyId] or nil
-			local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
-			if encounter ~= nil and encounter.kind == "SQUAD"
-				and encounter.presentationMode == "PREENTRY_CHOICE" then
-				state.pendingMoveFrom = ""
-				state.pendingMoveTo = ""
-				plan.action = "PRESENT_COMMAND"
-				plan.result = result
-				plan.payloadJson = payloadJson
-				log("DE-GDD10 PREENTRY_CHOICE_PRESENTED beforeMarkerMove=true")
-				return plan
-			end
-			state.pendingCommandResult = result
-			plan.fromNodeId = state.pendingMoveFrom
-			plan.toNodeId = state.pendingMoveTo
-			state.pendingMoveFrom = ""
-			state.pendingMoveTo = ""
-			plan.action = "ANIMATE_MOVE"
+		if self:PlanCommandMarkerAnimation(state, plan, result, payloadJson, pendingCommand, previousManual) then
 			return plan
 		end
 		plan.action = "PRESENT_COMMAND"
 		plan.result = result
 		plan.payloadJson = payloadJson
 		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlanCommandMarkerAnimation(table stateIn, table plan, table result, string payloadJson,
+			string pendingCommand, table previousManual)
+		local state = stateIn
+		-- Chooses the marker presentation a completed command needs, before its result is presented.
+		-- MOVE_PARTY walks the marker into the destination it asked for, except when the arrival opened
+		-- a PREENTRY_CHOICE encounter: that popup is shown while the squad is still drawn on the node
+		-- it came from, so the marker must not move yet.
+		-- ENCOUNTER_CHOICE carries no pending endpoints, so a successful retreat is detected by
+		-- comparing the projected node before and after the command. Without this the retreat only
+		-- snapped the camera, and a PREENTRY_CHOICE retreat - which lands on exactly the node the
+		-- camera was already parked on - read as "the retreat button did nothing".
+		local playerParty = _ManualExplorationMapViewPolicyLogic:GetPlayerParty(state.manual)
+		if pendingCommand == "MOVE_PARTY" and state.pendingMoveFrom ~= "" and state.pendingMoveTo ~= "" then
+			local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
+			if encounter ~= nil and encounter.kind == "SQUAD"
+				and encounter.presentationMode == "PREENTRY_CHOICE" then
+				plan.action = "PRESENT_COMMAND"
+				plan.result = result
+				plan.payloadJson = payloadJson
+				log("DE-GDD10 PREENTRY_CHOICE_PRESENTED beforeMarkerMove=true")
+			else
+				state.pendingCommandResult = result
+				plan.fromNodeId = state.pendingMoveFrom
+				plan.toNodeId = state.pendingMoveTo
+				plan.action = "ANIMATE_MOVE"
+			end
+			state.pendingMoveFrom = ""
+			state.pendingMoveTo = ""
+			return true
+		end
+		if pendingCommand ~= "ENCOUNTER_CHOICE" then
+			return false
+		end
+		local previousParty = _ManualExplorationMapViewPolicyLogic:GetPlayerParty(previousManual)
+		local fromNodeId = previousParty ~= nil and (previousParty.nodeId or "") or ""
+		local toNodeId = playerParty ~= nil and (playerParty.nodeId or "") or ""
+		if fromNodeId == "" or toNodeId == "" or fromNodeId == toNodeId then
+			return false
+		end
+		state.pendingCommandResult = result
+		plan.fromNodeId = fromNodeId
+		plan.toNodeId = toNodeId
+		plan.action = "ANIMATE_MOVE"
+		log("DE-GDD10 RETREAT_MARKER_WALK from=" .. fromNodeId .. " to=" .. toNodeId)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")

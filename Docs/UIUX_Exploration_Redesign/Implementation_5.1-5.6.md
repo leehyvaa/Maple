@@ -31,6 +31,21 @@
 - `OPEN_SQUAD_FORMATION` handler가 `ForceBase("SQUAD") → OpenSquadFormation(payload)`을 순서대로 한 번 수행하도록 소유권을 통합했다.
 - `ExpeditionCombatSessionOrchestratorLogic`의 중복 `OPEN_SQUAD_FORMATION` 분기를 제거해 `탐험하기 → 관리`가 항상 새 5×2 편성 UI와 하단 선택 소대로 이어지게 했다.
 
+#### 5.1.1 최신 snapshot 단일 초기화 — 2026-08-25
+
+- `OpenSquadFormation`이 `LOADING`을 먼저 활성화한 뒤 `SQUAD` 화면을 적용하도록 순서를 고쳤다.
+- `SupportSetScreen`은 로딩 중에는 보관 중인 이전 `SnapshotJson`으로 편성 후보와 avatar를 초기화하지 않는다. 최신 `Load` 응답이 `SnapshotJson`을 교체하고 `CONTENT`로 전환한 뒤 편성 presenter를 직접 한 번만 초기화한다. 응답 처리에서 화면 라우팅을 다시 요청하지 않는다.
+- 소대 현황의 `관리`와 `{0}소대` 제목은 `ui.dispatch.091`, `ui.dispatch.092`로 현지화했으며, 참조가 사라진 `ui.dispatch.013`은 로케일 카탈로그와 키 목록에서 함께 제거했다.
+
+검증:
+
+- 로케일 카탈로그 회귀 검사와 Phase 10 데이터 감사는 각각 통과했으며, 로케일 키와 `ContentLocaleKeys`는 2,151개로 일치한다. 전체 현지화 감사에 남은 실패는 이번 범위 밖 `ManualExplorationActivityPresenterLogic` 한 파일이다.
+- Maker refresh 후 build Error는 0건이다. 기존 Warning 9건은 `AppendAuthoredMonsterDrops`, `ParseUnlockArgument`, `JsonString`에 남아 있으며 이번 변경 메서드와 겹치지 않는다.
+- `_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")` 후 `_UIScreenStateLogic:Navigate("OPEN_SQUAD_FORMATION", "{\"squadId\":\"squad-02\"}")` 경로로 검증했다. 최종 소유권은 `layer=BASE screen=SQUAD`, `FormationInitialized=true`, loading/error overlay는 모두 false였다.
+- 한 번의 진입에서 `FORMATION_INITIALIZE_DEFERRED` 1회 뒤 `FORMATION_INITIALIZED` 1회만 발생했다. 최신 snapshot의 roster 12명과 저장된 선택 3명을 사용했고 avatar appearance preload도 성공했으며 런타임 Error는 0건이었다.
+
+> 2026-08-25 정정: 당시 현지화 감사의 남은 실패였던 `ManualExplorationActivityPresenterLogic` 사건 문구는 `LocaleAdventureData`의 `ui.manual.*`로 이관했고, 이후 `audit_localization.cjs`는 통과한다. 키 수는 그 이후 카탈로그 추가로 늘어났다. 위 2,151개와 실패 1건은 2026-08-25 편성 작업 시점의 기록이다.
+
 #### 5.1.1 편성 화면 재배치와 액션 버튼 복구 — 2026-08-24
 
 - 기존 `SquadBackButton`과 `SquadConfirmButton`은 엔티티와 입력 바인딩이 있었지만 표시 순서가 각각 4·5로 배경 `Window`의 23보다 낮아 실화면에서 완전히 가려졌다.
@@ -103,7 +118,7 @@
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionPresentationSupportLogic.mlua`
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionFormationPresenterLogic.mlua`
 - `RootDesk/MyDesk/Expedition/Presentation/ExpeditionCombatSessionOrchestratorLogic.mlua`
-- `RootDesk/MyDesk/Shared/UIShell/UIScreenCoordinatorLogic.mlua`
+- `RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenCoordinatorLogic.mlua`
 - `RootDesk/MyDesk/Expedition/UI/Policy/ExpeditionDispatchSelectionPolicyLogic.mlua`
 - `RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv`
 - `RootDesk/MyDesk/Data/Catalogs/LocalizedUIBindingData.csv`

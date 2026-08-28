@@ -1,6 +1,9 @@
 @Logic
 script PartyStatusHudPresenterLogic extends Logic
 
+	-- Path -> UI entity handle for the open HUD session. See GetEntity / ClearEntityCache.
+	property any EntityCache = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms the client-only entity mutator for party status HUD is available.
@@ -16,8 +19,42 @@ script PartyStatusHudPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetEntity(string path)
-		-- Resolves one UI entity by absolute path.
-		return _EntityService:GetEntityByPath(path)
+		-- Resolves one UI entity by absolute path, caching the handle for the open session. ApplyHp
+		-- alone resolves three paths and runs on every replay HP cue, so this was a hierarchy walk per
+		-- damage number per member. The cache follows the screen policy the guide already states for
+		-- manual exploration - fill on open, drop on close - and re-resolves whenever the cached handle
+		-- stops being valid, so a destroyed card cannot be handed back.
+		if self.EntityCache == nil then
+			self.EntityCache = {}
+		end
+		local cached = self.EntityCache[path or ""]
+		if cached ~= nil and isvalid(cached) then
+			return cached
+		end
+		local resolved = _EntityService:GetEntityByPath(path)
+		if isvalid(resolved) then
+			self.EntityCache[path or ""] = resolved
+		else
+			self.EntityCache[path or ""] = nil
+		end
+		return resolved
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearEntityCache(string reason)
+		-- Drops every cached card handle when the HUD session ends. Holding handles across a close is
+		-- what forces isvalid() checks to spread through the callers.
+		local cleared = 0
+		if self.EntityCache ~= nil then
+			for path, _ in pairs(self.EntityCache) do
+				self.EntityCache[path] = nil
+				cleared += 1
+			end
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-HUD ENTITY_CACHE_CLEARED reason=" .. tostring(reason)
+				.. " entries=" .. tostring(cleared))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -194,7 +231,8 @@ script PartyStatusHudPresenterLogic extends Logic
 		if slotCount < 1 then
 			slotCount = 4
 		end
-		local fallbackRuid = "be2df1ab4321430da2e24578b402f83a"
+		-- Data-owned fallback (PresentationAssetData STATUS.DEFAULT.ICON), not a code literal.
+		local fallbackRuid = _PartyStatusHudPresentationCatalogLogic:GetDefaultStatusIconRuid()
 		local statuses = {}
 		for _, dto in ipairs(statusDtos or {}) do
 			if type(dto) == "table" and type(dto.statusId) == "string" and dto.statusId ~= "" then
@@ -202,7 +240,7 @@ script PartyStatusHudPresenterLogic extends Logic
 			end
 		end
 		if #statuses > slotCount then
-			log("DE-HUD STATUS_OVERFLOW count=" .. tostring(#statuses))
+			if not Environment:IsPublishedPlay() then log("DE-HUD STATUS_OVERFLOW count=" .. tostring(#statuses)) end
 		end
 		if view ~= nil then
 			if view.StatusHandlers == nil then
@@ -231,7 +269,7 @@ script PartyStatusHudPresenterLogic extends Logic
 						local touchPoint = event ~= nil and event.TouchPoint or nil
 						view.HoveredHandlerKey = capturedKey
 						self:ShowTooltip(view, title, body, touchPoint)
-						log("DE-HUD TOOLTIP status=" .. tostring(statusId))
+						if not Environment:IsPublishedPlay() then log("DE-HUD TOOLTIP status=" .. tostring(statusId)) end
 					end)
 					local exitHandler = slotEntity:ConnectEvent(UITouchExitEvent, function(event)
 						if view.HoveredHandlerKey == capturedKey then
@@ -255,6 +293,10 @@ script PartyStatusHudPresenterLogic extends Logic
 							local ruid = _PartyStatusHudPresentationCatalogLogic:GetStatusIconRuid(dto.statusId)
 							if ruid == nil or ruid == "" then
 								ruid = fallbackRuid
+								if ruid == "" then
+									log_error("DE-DATA PRESENTATION_ASSET_MISSING key=STATUS.DEFAULT.ICON status="
+										.. tostring(dto.statusId))
+								end
 							end
 							icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
 							if string.upper(dto.polarity or "") == "DEBUFF" then
@@ -344,9 +386,11 @@ script PartyStatusHudPresenterLogic extends Logic
 			local uiPos = _UILogic:ScreenToUIPosition(screenPos)
 			local halfW = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_WIDTH") / 2
 			local halfH = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_HEIGHT") / 2
-			local margin = 24
-			local x = math.max(-960 + halfW + margin, math.min(960 - halfW - margin, uiPos.x))
-			local y = math.max(-540 + halfH + margin, math.min(540 - halfH - margin, uiPos.y))
+			local margin = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_SCREEN_MARGIN")
+			local clampX = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_CLAMP_HALF_WIDTH")
+			local clampY = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_CLAMP_HALF_HEIGHT")
+			local x = math.max(-clampX + halfW + margin, math.min(clampX - halfW - margin, uiPos.x))
+			local y = math.max(-clampY + halfH + margin, math.min(clampY - halfH - margin, uiPos.y))
 			view.TooltipRoot.UITransformComponent.anchoredPosition = Vector2(x, y)
 		end
 	end

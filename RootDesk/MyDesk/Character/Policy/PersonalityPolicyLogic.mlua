@@ -108,13 +108,15 @@ script PersonalityPolicyLogic extends Logic
 		snapshot.modifiers = self:CopyFlatTable(snapshot.modifiers)
 		snapshot.personalityModifiers = self:CopyFlatTable(definition)
 		for _, key in ipairs({ "healingDoneBp", "ambushDamageBp", "partyLuckCalcFlat", "luckySkillEffectBp",
-			"damageDoneBp", "firstStrikeDamageBp", "attackScoreFlat", "retreatScoreFlat" }) do
+			"damageDoneBp", "firstStrikeDamageBp", "attackScoreFlat", "retreatScoreFlat",
+			"precisionHitBp", "physicalDamageBp", "magicDamageBp", "damageReductionBp",
+			"activeCooldownBp", "criticalBp", "criticalDamageBp", "dodgeBp" }) do
 			if definition[key] ~= nil then
 				snapshot.modifiers[key] = (snapshot.modifiers[key] or 0) + definition[key]
 			end
 		end
 		snapshot.explorationModifiers = snapshot.explorationModifiers or {}
-		for _, key in ipairs({ "traceCheckBonusBp", "trapCheckBonusBp", "mobilityFlat", "charismaAuraFlat" }) do
+		for _, key in ipairs({ "traceCheckBonusBp", "trapCheckBonusBp", "mobilityFlat", "nobleAuraFlat", "charismaAuraFlat", "goldBonusBp" }) do
 			if definition[key] ~= nil then
 				snapshot.explorationModifiers[key] = (snapshot.explorationModifiers[key] or 0) + definition[key]
 			end
@@ -124,41 +126,52 @@ script PersonalityPolicyLogic extends Logic
 
 	method boolean HasPersonality(table snapshot, string tag)
 		-- Tests a snapshot tag without assuming that every legacy snapshot has the field.
-		return string.upper(snapshot ~= nil and (snapshot.personalityTag or "") or "") == string.upper(tag or "")
+		local current = string.upper(snapshot ~= nil and (snapshot.personalityTag or "") or "")
+		local target = string.upper(tag or "")
+		if target == "NOBLE" and current == "CHARISMATIC" then return true end
+		if target == "CHARISMATIC" and current == "NOBLE" then return true end
+		if target == "KEEN" and current == "CUNNING" then return true end
+		if target == "CUNNING" and current == "KEEN" then return true end
+		return current == target
 	end
 
-	method boolean HasOtherCharisma(table snapshot, table snapshots)
-		-- Applies the non-stacking charisma aura only when its source is another party member.
+	method boolean HasOtherNoble(table snapshot, table snapshots)
+		-- Applies the non-stacking noble aura only when its source is another party member.
 		for _, candidate in ipairs(snapshots or {}) do
 			local sameCharacter = candidate == snapshot
 			if not sameCharacter and snapshot ~= nil and candidate.characterId ~= nil and snapshot.characterId ~= nil
 				and candidate.characterId ~= "" and candidate.characterId == snapshot.characterId then
 				sameCharacter = true
 			end
-			if not sameCharacter and self:HasPersonality(candidate, "CHARISMATIC") then
+			if not sameCharacter and (self:HasPersonality(candidate, "NOBLE") or self:HasPersonality(candidate, "CHARISMATIC")) then
 				return true
 			end
 		end
 		return false
 	end
 
+	method boolean HasOtherCharisma(table snapshot, table snapshots)
+		return self:HasOtherNoble(snapshot, snapshots)
+	end
+
 	method table BuildPartyAdjustedSnapshot(table snapshot, table snapshots)
-		-- Builds one detached snapshot with the highest charisma aura and the practical cap applied.
+		-- Builds one detached snapshot with the highest noble aura and the practical cap applied.
 		if snapshot == nil then
 			return nil
 		end
 		local adjusted = self:CopyFlatTable(snapshot)
 		local originalStats = self:ClampPracticalStats(snapshot.stats)
 		local stats = self:ClampPracticalStats(originalStats)
-		local existingAura = snapshot.charismaAuraApplied or 0
-		local aura = existingAura > 0 and 0 or (self:HasOtherCharisma(snapshot, snapshots) and 1 or 0)
+		local existingAura = snapshot.nobleAuraApplied or snapshot.charismaAuraApplied or 0
+		local aura = existingAura > 0 and 0 or (self:HasOtherNoble(snapshot, snapshots) and 1 or 0)
 		if aura > 0 then
 			for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 				stats[key] = self:ClampPracticalStat((stats[key] or 0) + aura)
 			end
 		end
 		adjusted.stats = stats
-		adjusted.charismaAuraApplied = math.max(existingAura, aura)
+		adjusted.nobleAuraApplied = math.max(existingAura, aura)
+		adjusted.charismaAuraApplied = adjusted.nobleAuraApplied
 		-- Do not materialize absent derived fields as zero. A zero maxHp is truthy in
 		-- Lua and prevents the combat builder from running its normal stat formula,
 		-- which made personality-neutral fixtures spawn dead on tick 1.
@@ -198,7 +211,7 @@ script PersonalityPolicyLogic extends Logic
 	method table GetDungeonPartyModifiers(table snapshots)
 		-- Aggregates personality-only dungeon modifiers while preventing unintended same-tag stacking.
 		local result = { attackScoreFlat = 0, retreatScoreFlat = 0, traceCheckBonusBp = 0,
-			trapCheckBonusBp = 0, mobilityFlat = 0, partyLuckCalcFlat = 0 }
+			trapCheckBonusBp = 0, mobilityFlat = 0, partyLuckCalcFlat = 0, goldBonusBp = 0 }
 		local seen = {}
 		for _, snapshot in ipairs(snapshots or {}) do
 			local definition = self:GetDefinition(snapshot.personalityTag or "")
@@ -209,6 +222,7 @@ script PersonalityPolicyLogic extends Logic
 				result.traceCheckBonusBp += definition.traceCheckBonusBp or 0
 				result.trapCheckBonusBp += definition.trapCheckBonusBp or 0
 				result.mobilityFlat += definition.mobilityFlat or 0
+				result.goldBonusBp += definition.goldBonusBp or 0
 			end
 			result.partyLuckCalcFlat += definition.partyLuckCalcFlat or 0
 		end
@@ -223,6 +237,39 @@ script PersonalityPolicyLogic extends Logic
 			total += snapshot.modifiers ~= nil and (snapshot.modifiers.partyLuckCalcFlat or 0) or 0
 		end
 		return total
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetClientProjectionMap()
+		-- Projects client-safe personality metadata and modifiers for UI presentation and tooltips.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		local weighted = _PersonalityCatalogLogic:GetWeightedDefinitionSnapshot()
+		local map = {}
+		for _, def in ipairs(weighted.definitions or {}) do
+			local tag = def.tag or ""
+			if tag ~= "" then
+				local modifiers = {}
+				for k, v in pairs(def) do
+					if k ~= "tag" and k ~= "weight" and k ~= "sortOrder" and k ~= "traitNameSource"
+						and k ~= "namePrefixSource" and k ~= "traitNameLocaleKey" and k ~= "namePrefixLocaleKey"
+						and k ~= "descriptionLocaleKey" then
+						modifiers[k] = v
+					end
+				end
+				map[tag] = {
+					tag = tag,
+					traitNameSource = def.traitNameSource or "",
+					namePrefixSource = def.namePrefixSource or "",
+					traitNameLocaleKey = def.traitNameLocaleKey or "",
+					namePrefixLocaleKey = def.namePrefixLocaleKey or "",
+					descriptionLocaleKey = def.descriptionLocaleKey or "",
+					modifiers = modifiers
+				}
+			end
+		end
+		return map
 	end
 
 end

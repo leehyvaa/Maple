@@ -88,7 +88,7 @@ b.panel("ScreenRoot/Window/Center", { pos: [0, -15], rect_size: [570, 780], colo
 b.panel("ScreenRoot/Window/Right", { pos: [555, -15], rect_size: [500, 780], color: "#FFF1CF", alpha: 1, raycast: true });
 
 b.avatar("ScreenRoot/Window/Left/AvatarPreview", {
-  anchor: "top-center", pos: [0, -95], pivot: [0.5, 1], rect_size: [330, 350], preserve_avatar: 1, raycast: false,
+  anchor: "top-center", pos: [0, -95], pivot: [0.5, 1], rect_size: [330, 305], preserve_avatar: 1, raycast: false,
 });
 b.addComponent("ScreenRoot/Window/Left/AvatarPreview", "MOD.Core.CostumeManagerComponent", {
   "@type": "MOD.Core.CostumeManagerComponent", DefaultEquipUserId: "", UseCustomEquipOnly: true,
@@ -101,19 +101,25 @@ b.addComponent("ScreenRoot/Window/Left/AvatarPreview", "MOD.Core.CostumeManagerC
   CustomOneHandedWeaponEquip: "a40025ecab024ecfbb61bdc3490ace7d", CustomTwoHandedWeaponEquip: "", Enable: true,
 });
 text("ScreenRoot/Window/Left/NameText", "대원", { anchor: "top-center", pos: [0, -46], rect_size: [400, 54], size: 31, bold: true, color: "#5B351B" });
-text("ScreenRoot/Window/Left/CharacterInfoText", "Lv.1 · 승급 0", { anchor: "top-center", pos: [0, -448], rect_size: [420, 82], size: 25, color: "#5B351B" });
-text("ScreenRoot/Window/Left/RosterText", "보유 0 / 15", { anchor: "middle-center", pos: [0, -165], pivot: [0.5, 0.5], rect_size: [420, 45], size: 23, color: "#6B4B2A" });
-button("ScreenRoot/Window/Left/PrevButton", "이전", { pos: [-115, -230], rect_size: [190, 88], font_size: 24 });
-button("ScreenRoot/Window/Left/NextButton", "다음", { pos: [115, -230], rect_size: [190, 88], font_size: 24 });
+text("ScreenRoot/Window/Left/CharacterInfoText", "Lv.1 · 승급 0", { anchor: "top-center", pos: [0, -406], rect_size: [420, 34], size: 25, color: "#5B351B" });
+button("ScreenRoot/Window/Left/PersonalityBadge", "성격: 대담함", {
+  anchor: "top-center", pos: [0, -446], rect_size: [340, 88], font_size: 23, image_ruid: R.button, color: "#FFF1C8",
+});
+b.addComponent("ScreenRoot/Window/Left/PersonalityBadge", "MOD.Core.UITouchReceiveComponent", {
+  "@type": "MOD.Core.UITouchReceiveComponent", Enable: true,
+});
+text("ScreenRoot/Window/Left/RosterText", "보유 0 / 15", { anchor: "top-center", pos: [0, -540], pivot: [0.5, 1], rect_size: [420, 36], size: 23, color: "#6B4B2A" });
+button("ScreenRoot/Window/Left/PrevButton", "이전", { anchor: "top-center", pos: [-115, -582], pivot: [0.5, 1], rect_size: [190, 88], font_size: 24 });
+button("ScreenRoot/Window/Left/NextButton", "다음", { anchor: "top-center", pos: [115, -582], pivot: [0.5, 1], rect_size: [190, 88], font_size: 24 });
 b.textInput("ScreenRoot/Window/Left/RenameInput", {
-  pos: [-75, -330], rect_size: [270, 88], text: "", placeholder: "새 이름 (2~12자)", char_limit: 24,
+  anchor: "top-center", pos: [-75, -676], pivot: [0.5, 1], rect_size: [270, 88], text: "", placeholder: "새 이름 (2~12자)", char_limit: 24,
   font_size: 24, color: "#4E321D", bg_color: "#FFFFFF", alpha: 1, line_type: 1,
 });
 b.patchComponent("ScreenRoot/Window/Left/RenameInput", "MOD.Core.TextGUIRendererComponent", {
   Font: "Maple", BestFit: true, MinSize: 20, MaxSize: 24, Overflow: 2,
   Padding: { left: 16, right: 16, top: 8, bottom: 8 },
 });
-button("ScreenRoot/Window/Left/RenameButton", "이름 변경", { pos: [150, -330], rect_size: [160, 88], font_size: 22, image_ruid: R.ok });
+button("ScreenRoot/Window/Left/RenameButton", "이름 변경", { anchor: "top-center", pos: [150, -676], pivot: [0.5, 1], rect_size: [160, 88], font_size: 22, image_ruid: R.ok });
 
 button("ScreenRoot/Window/Center/CareerTabButton", "성장 기록", { anchor: "top-center", pos: [-185, -55], rect_size: [170, 88], font_size: 23, image_ruid: R.ok });
 button("ScreenRoot/Window/Center/BondTabButton", "유대", { anchor: "top-center", pos: [0, -55], rect_size: [170, 88], font_size: 23 });
@@ -161,6 +167,24 @@ button("ScreenRoot/AppearanceConfirm/Panel/NoButton", "아니요", {
   anchor: "bottom-center", pos: [150, 28], rect_size: [240, 88], font_size: 28,
 });
 
+b.sprite("ScreenRoot/PersonalityTooltip", {
+  pos: [-30, -120], rect_size: [520, 360], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: false, enable: false,
+});
+b.patch("ScreenRoot/PersonalityTooltip", { display_order: 3000 });
+text("ScreenRoot/PersonalityTooltip/Title", "성격 특성", {
+  anchor: "top-center", pos: [0, -25], rect_size: [460, 42], size: 27, bold: true,
+  color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2, raycast: false,
+});
+text("ScreenRoot/PersonalityTooltip/Description", "성격 설명을 불러오는 중입니다.", {
+  anchor: "top-center", pos: [0, -75], rect_size: [460, 80], size: 23, color: "#5B351B", overflow: 2, best_fit: false, raycast: false,
+});
+b.panel("ScreenRoot/PersonalityTooltip/Divider", {
+  anchor: "top-center", pos: [0, -165], rect_size: [460, 3], color: "#B88E5E", alpha: 0.8, raycast: false,
+});
+text("ScreenRoot/PersonalityTooltip/Effects", "• 적용 효과", {
+  anchor: "top-center", pos: [0, -180], rect_size: [460, 160], size: 22, color: "#2E5C38", overflow: 2, best_fit: false, bold: true, raycast: false,
+});
+
 b.write(UI_PATH, {
   lint: true, strict: true, lint_verbose: true,
   bind: {
@@ -168,7 +192,9 @@ b.write(UI_PATH, {
     props: {
       ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/Window/CloseButton",
       AvatarPreview: "ScreenRoot/Window/Left/AvatarPreview", NameText: "ScreenRoot/Window/Left/NameText",
-      CharacterInfoText: "ScreenRoot/Window/Left/CharacterInfoText", RosterText: "ScreenRoot/Window/Left/RosterText",
+      CharacterInfoText: "ScreenRoot/Window/Left/CharacterInfoText",
+      PersonalityBadge: "ScreenRoot/Window/Left/PersonalityBadge",
+      RosterText: "ScreenRoot/Window/Left/RosterText",
       RenameInput: "ScreenRoot/Window/Left/RenameInput", RenameButton: "ScreenRoot/Window/Left/RenameButton",
       PrevButton: "ScreenRoot/Window/Left/PrevButton", NextButton: "ScreenRoot/Window/Left/NextButton",
       CareerTabButton: "ScreenRoot/Window/Center/CareerTabButton", BondTabButton: "ScreenRoot/Window/Center/BondTabButton",
@@ -194,6 +220,10 @@ b.write(UI_PATH, {
       AppearanceConfirmNoButton: "ScreenRoot/AppearanceConfirm/Panel/NoButton",
       PersonalityKeepButton: "ScreenRoot/Window/Right/PersonalityKeepButton",
       PersonalityApplyButton: "ScreenRoot/Window/Right/PersonalityApplyButton",
+      PersonalityTooltip: "ScreenRoot/PersonalityTooltip",
+      PersonalityTooltipTitle: "ScreenRoot/PersonalityTooltip/Title",
+      PersonalityTooltipDescription: "ScreenRoot/PersonalityTooltip/Description",
+      PersonalityTooltipEffects: "ScreenRoot/PersonalityTooltip/Effects",
       InstructorCycleButton: "ScreenRoot/Window/Right/InstructorCycleButton",
       InstructorConfirmButton: "ScreenRoot/Window/Right/InstructorConfirmButton",
     },

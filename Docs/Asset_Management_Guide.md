@@ -16,25 +16,32 @@
 | 콘텐츠 | 게임 규칙의 원본 | 비주얼·클라이언트 원본 | 키와 FK |
 |---|---|---|---|
 | 성장·탐험 스킬 | `SkillCatalogData.csv`, 호환 별칭은 `SkillAliasData.csv` | `SkillPresentationData.csv`, `SkillVisualData.csv` | 표현·비주얼·별칭의 `skillId` → 카탈로그 `skillId` |
-| 실시간 전투 스킬 | `CombatSkillData.csv`, `CombatEffectData.csv` | `PresentationAssetData.csv`의 `SKILL`/`PROJECTILE` 행 | 효과 트리 `skillId` → 전투 스킬 `skillId` |
+| 실시간 전투 스킬 | `CombatSkillData.csv`, `CombatEffectData.csv` | `PresentationAssetData.csv`의 logical/default 행 + `PresentationAssetVariantData.csv`의 PC/mobile RUID | 효과 트리 `skillId` → 전투 스킬 `skillId` |
 | 장비 | `EquipmentCatalogData.csv`, `EquipmentAliasData.csv` | `EquipmentVisualData.csv` | `templateId` 1:1, 호환 `alias` → `templateId` |
 | 몬스터 | `MonsterFullData.csv` | `MonsterVisualData.csv` | `monsterId` 1:1, `localeKey` 일치 |
 | 시작 캐릭터 외형 | `StarterRosterData.csv` | `AvatarVisualData.csv` | `scoutTemplateId` → `templateId` |
 | 랜덤 캐릭터 외형 | `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` | 각 풀 행의 `ruid` | `category` 1:N |
-| 공통 UI·전투 연출·캐시 외형 | - | `PresentationAssetData.csv` | `assetKey` PK, `(category, ownerId, slot)` 유일 |
+| 공통 UI·전투 연출·캐시 외형 | - | `PresentationAssetData.csv` + `PresentationAssetVariantData.csv` | `assetKey`/`logicalAssetKey` 1:1, `(category, ownerId, slot)` 유일 |
+| 화면 상태별 BGM | - | `BGMTrackData.csv` | `trackId` PK, `stateKey`별 복수 후보 |
 | 던전 | `DungeonCatalogData.csv` | 노드 지도는 아래 그래프 데이터셋과 `ui/ManualExplorationUI.ui` | `nodeMapId` → `graphId` |
 | 플레이어 영속성 도메인 | `PersistenceDomainData.csv` | - | `domainKey` PK, `componentType` → 플레이어 저장 컴포넌트 |
 | 연맹 규칙·임무·상점·아이덴티티·전쟁 | `AllianceRuleData.csv` 외 5개 연맹 데이터셋 | 아이덴티티 비주얼을 붙일 때는 `PresentationAssetData.csv` | 영구 `missionId`/`itemId`/`objectiveId`, 상점 grant key → `WalletCurrencyData` |
 
 `SkillData.csv`와 `EquipmentData.csv`는 이전 ID와 로케일 호환성을 확인하기 위한 레거시 기준표입니다. 새 게임 규칙의 원본으로 사용하지 않습니다. 현재 런타임 규칙은 `SkillCatalogData.csv`와 `EquipmentCatalogData.csv`가 소유합니다. 장비의 대표 저장 호환 ID는 카탈로그의 `legacyAlias`이며, 이미 배포된 다른 ID는 `EquipmentAliasData.csv`에서 보존합니다.
 
-연맹 콘텐츠도 같은 분리 원칙을 따릅니다. 인원 제한, 임무 점수, 상점 비용·지급, 아이덴티티 해금 조건, 전쟁 목표·점수는 `Alliance*.csv` 여섯 파일이 소유합니다. 엠블럼·회관 배경 같은 실제 RUID를 추가할 때는 규칙 행에 RUID를 섞지 말고 `PresentationAssetData.csv`에 안정 `assetKey`를 만들고 `ownerId`로 연맹 `itemId`를 연결합니다. 따라서 밸런스 변경은 연맹 데이터셋만, 그림 교체는 표현 에셋 데이터셋만 수정하면 됩니다.
+연맹 콘텐츠도 같은 분리 원칙을 따릅니다. 인원 제한, 임무 점수, 상점 비용·지급, 아이덴티티 해금 조건, 전쟁 목표·점수는 `Alliance*.csv` 여섯 파일이 소유합니다. 엠블럼·회관 배경 같은 실제 RUID를 추가할 때는 규칙 행에 RUID를 섞지 말고 `PresentationAssetData.csv`에 안정 `assetKey`를 만들고 `ownerId`로 연맹 `itemId`를 연결한 뒤, 같은 키의 PC/mobile RUID를 `PresentationAssetVariantData.csv`에 등록합니다. 따라서 밸런스 변경은 연맹 데이터셋만, 그림 교체는 표현 에셋 데이터셋만 수정하면 됩니다.
 
 ## 3. 가장 빠른 RUID 교체
 
 ### 공통 UI·전투 연출
 
-`PresentationAssetData.csv`에서 대상 `assetKey`를 찾고 `ruid`만 교체합니다. 단순 교체라면 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`, `replaceScope`는 유지합니다.
+`PresentationAssetData.csv`에서 대상 `assetKey`를 찾고, 실제 플랫폼 해석값은 같은 키의
+`PresentationAssetVariantData.csv`에서 교체합니다.
+
+- PC와 모바일을 함께 바꿀 때는 `pcRuid`와 `mobileRuid`를 함께 바꾸고, fallback 문서성을 위해 `PresentationAssetData.ruid`도 같은 기본값으로 동기화합니다.
+- 모바일만 바꿀 때는 `mobileRuid`만 교체합니다.
+- 단순 교체라면 `assetKey`/`logicalAssetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`, `replaceScope`, `preloadGroup`은 유지합니다.
+- 새 logical key는 두 CSV에 같은 키를 한 변경으로 추가합니다. Variant 행이 남아 있으면 base의 `ruid`만 바꿔도 런타임 결과가 바뀌지 않습니다.
 
 허용되는 렌더러 계약은 다음과 같습니다.
 
@@ -69,8 +76,9 @@
 
 - `avatarItemRuid`: 순수 32자리 avataritem RUID
 - `avatarSlot`: 실제 avataritem 카테고리에 대응하는 대문자 슬롯
-- `attackMotionProfile`: 무기 행만 필수. 허용값 `ONE_HAND_SLASH` / `ONE_HAND_STAB` / `ONE_HAND_BLUNT` / `TWO_HAND_SLASH` / `TWO_HAND_STAB` / `TWO_HAND_BLUNT` / `BOW` / `MAGIC_ONE_HAND` / `MAGIC_TWO_HAND`. 비무기 행은 빈 문자열
 - `iconImageRuid`: 반드시 `thumbnail://` + `avatarItemRuid`
+
+`EquipmentVisualData.csv`의 열은 `templateId,legacyAlias,avatarItemRuid,avatarSlot,iconImageRuid,rendererContract` 여섯 개뿐입니다. 과거에 있던 `attackMotionProfile` 열은 제거됐습니다 — 무기→기본공격 액션 매핑은 MSW가 소유하며 프로젝트 데이터가 중복해서 들지 않습니다.
 
 허용 슬롯은 `BODY`, `CAP`, `CAPE`, `COAT`, `EYE_ACCESSORY`, `FACE_ACCESSORY`, `FACE`, `GLOVE`, `HAIR`, `LONGCOAT`, `ONE_HANDED_WEAPON`, `PANTS`, `SHOES`, `SUB_WEAPON`, `TWO_HANDED_WEAPON`입니다.
 
@@ -81,7 +89,7 @@
 
 RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 수 있습니다. Maker의 아바타 아이템 정보에서 카테고리를 확인한 후 슬롯을 입력합니다. 한손·양손 무기, 상의+하의·한벌옷은 동시에 표시할 수 없습니다.
 
-무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `attackMotionProfile` → `AvatarAttackActionResolverLogic` → `ActionStateChangedEvent`(바디) 경로로 재생합니다. 무기를 해제하면 appearance/`context` profile은 `UNARMED`로 정규화되어 맨손 공격(`swingO*`)을 재생합니다. `MapleAvatarBodyActionState.Attack` 프리셋이나 역할 기반(`SCOUT→shoot1` 등) fallback을 쓰지 않습니다. `SkillVisualData.coreActionCandidate`는 전용 스킬 연출에만 사용합니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
+무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `AvatarMotionPresenterLogic:PlayBasicAttack` → `PlayBodyActionState` → `BodyActionStateChangeEvent`(아바타 루트) 경로로 `MapleAvatarBodyActionState.Attack`을 재생하고, **장착된 avataritem에 맞는 스윙·사격·시전 동작은 MSW가 결정합니다.** 프로젝트 데이터는 무기→액션 매핑을 다시 들지 않습니다 — `attackMotionProfile` 열과 `AvatarAttackActionResolverLogic`은 제거됐고 회귀 검사가 재도입을 막습니다. 스프라이트 액션 ID를 직접 지정하는 경로는 `PlayCustomAction` → `ActionStateChangedEvent`(바디)이며 전용 스킬 연출(`SkillVisualData.coreActionCandidate`)에만 씁니다. 역할 기반(`SCOUT→shoot1` 등) fallback도 쓰지 않습니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
 
 ### 시작 캐릭터 아바타
 
@@ -176,7 +184,7 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
    - `(skillId, nodeId)`가 유일해야 합니다.
    - `parentNodeId`는 같은 스킬의 기존 노드를 가리킵니다.
    - 투사체를 쓰면 `projectileKind`를 기록합니다.
-3. 새 연출 키가 필요하면 `PresentationAssetData.csv`에 `SKILL` 또는 `PROJECTILE` 행을 추가합니다.
+3. 새 연출 키가 필요하면 `PresentationAssetData.csv`에 `SKILL` 또는 `PROJECTILE` 행을 추가하고 `PresentationAssetVariantData.csv`에 같은 logical key의 PC/mobile 행을 추가합니다.
 4. 소비 코드가 새 `ownerId`/`slot`을 조회하는지 확인합니다. 기존 키의 RUID만 바꾸는 작업은 코드 수정이 필요 없습니다.
 
 ## 6. 던전 노드 지도 수정 순서
@@ -250,6 +258,24 @@ node tools/msw/inventory/asset_inventory.cjs map01 --summary
 
 새 도메인을 추가할 때는 저장 컴포넌트·migration·`ValidatePayload`, 플레이어 모델 부착, 레지스트리 행, manifest 행 수를 함께 반영하고 Maker Play에서 hydrate와 save를 모두 확인합니다. 상세 열 계약은 `Docs/GDD_Appendices/02_DB_Table_Spec.md`를 따릅니다.
 
+### 벤더드 UI 위젯 킷 (`Shared/UIShell/Widgets/`)
+
+`RootDesk/MyDesk/Shared/UIShell/Widgets/`의 클래스는 **외부 레퍼런스에서 가져온 위젯 킷**입니다.
+출처는 커밋 `0c8cb219`(레퍼런스 게임 기능 가져오기)와 `4668dfd9`(오토배틀러 레퍼런스 추가)이며,
+`package_adoption_manifest.json`이 패키지 아카이브 해시와 로컬 패치를 선언합니다.
+
+- **이 폴더의 클래스는 프로젝트 도메인 클래스를 참조하지 않습니다.** 게이트가
+  `ROLE_DEPENDENCY:COMPONENT->UISHELL` 등으로 잡습니다. 위젯이 프로젝트 기능을 필요로 하면
+  **직접 호출하지 말고 이벤트로 밖에 알리고 소비자가 처리**합니다.
+- 적용 예: 클릭음. `UICompoundButton`은 `_AudioCueLogic`을 부르지 않고
+  `UIWidgetSoundCueEvent`를 로컬 플레이어에 발행하며, SFX 버스 소유자(`AudioCueLogic`)가
+  `@EventSender("LocalPlayer")` 핸들러로 구독해 재생을 결정합니다.
+- 원본 갱신(레퍼런스에서 다시 가져오기) 시 로컬 패치는 위 이벤트 발행 1건과
+  `UICompoundButtonStyleLogic`의 RUID 리터럴 면제(`auditExemptions.ruidLiteralFiles`)뿐입니다.
+  새 로컬 패치를 넣으면 이 목록에 한 줄로 남깁니다.
+- 스타일 프리셋의 `SoundRUID`는 이 폴더에서 유일하게 허용된 RUID 리터럴 위치입니다.
+  다른 RUID는 데이터 표에서 읽습니다.
+
 ## 8. 변경 후 검증
 
 프로젝트 루트에서 정적 감사를 실행합니다.
@@ -291,7 +317,8 @@ node tools/msw/audit_release.cjs
 
 | 원하는 변경 | 수정할 곳 |
 |---|---|
-| 버튼 클릭음·공통 선택 이미지 | `PresentationAssetData.csv` |
+| 버튼 클릭음·공통 선택 이미지 | 논리/default는 `PresentationAssetData.csv`, 실제 PC/mobile RUID는 `PresentationAssetVariantData.csv` |
+| 화면 상태별 BGM 후보·가중치·볼륨 | `BGMTrackData.csv` |
 | 던전 선택 화면의 던전별 배경 template | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` |
 | 성장 스킬 수치·조건·효과 | `SkillCatalogData.csv` |
 | 이전 저장용 스킬 ID 별칭 | `SkillAliasData.csv` |

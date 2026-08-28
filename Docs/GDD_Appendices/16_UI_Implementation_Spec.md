@@ -36,6 +36,8 @@
 
 `대원 / 성장·장비`처럼 기능 설명을 여러 줄로 나열하지 않는다. 개발용 저장 상태, 수동 snapshot 게시, 글로벌 시즌 초기화 같은 제어는 일반 사용자 메뉴에 노출하지 않는다.
 
+운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
+
 ## 3. 공통 화면 상태
 
 ```text
@@ -90,7 +92,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 4.3 출전 대원 선택
 
-- 후보 목록과 상세 패널을 유지하면서 상단에 1·2·3번 선택 슬롯을 항상 표시한다.
+- 보유 대원 후보는 정적 슬롯을 늘리지 않고 `RecycleScrollView`로 재사용한다. 상세 패널과 상단 1·2·3번 선택 슬롯은 유지한다.
 - 선택 슬롯은 대원 이름과 활성 marker를 즉시 갱신하고, 정확히 3명을 골랐을 때만 `선택완료`를 활성화한다.
 - 서버 저장이 성공한 뒤에만 탐험 방식 선택으로 이동한다.
 
@@ -110,6 +112,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - `탐험하기 → 1/4 소대 현황 → 관리`에서 대상 소대 ID를 전달해 편성 화면을 연다.
 - `관리`는 `_UIScreenStateLogic:Navigate("OPEN_SQUAD_FORMATION", payload)`만 요청한다. `UIScreenCoordinatorLogic`이 탐험 모달을 정리하고 `SQUAD` 기본 화면을 먼저 활성화한 뒤 `ExpeditionPresentationUILogic:OpenSquadFormation(payload)`을 한 번만 호출한다.
+- `OpenSquadFormation`은 `LOADING`을 먼저 표시하고 이전 `SnapshotJson`으로 편성을 초기화하지 않는다. 최신 roster snapshot을 받은 성공 처리에서 후보·선택 슬롯·avatar를 한 번만 초기화하고 렌더링한다.
 - 편성 presenter는 navigation event를 별도로 중복 처리하지 않는다. 따라서 event subscriber 순서와 관계없이 항상 `/ui/ExpeditionPresentationUI/SafeArea/SquadScreen`의 5열×2행 편성 UI가 열린다.
 - 제목과 선택 요약에는 대상 소대와 `선택 n/3`을 표시한다.
 - 중앙에는 전신 avatar가 이름판 무대 위에 서는 5열×2행, 10명 단위 보유 대원 페이지를 배치하고, 하단에는 항상 보이는 1·2·3번 선택 소대 슬롯, 우측에는 마지막으로 누른 대원의 상세를 배치한다. 현재 PC/가로 화면 구현을 기준으로 하며 모바일 전용 접이식 상세는 후속 범위다.
@@ -182,6 +185,8 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **조우 연출 및 안내**: 다른 탐험대 조우 시 내 소대는 좌측에서, 상대 소대는 우측에서 일자로 걸어와 마주보고 정지한 뒤 선택지 팝업을 표시한다. 조우 팝업 노출 시 라이벌 소대원의 외형 RUID(`memberAppearances`)를 백그라운드 1차 프리워밍한다.
 - **던전 폐쇄 및 탈출 포트 시계**: 폐쇄 및 포트 개방은 턴이 아닌 던전 틱(`남은 틱`)으로 표시한다. 폐쇄 160틱 전에 1회 탈출 권장 경고 팝업을 출력하고, 80틱 전 불안정화 상태를 HUD에 표시한다.
 
+- **전투 피해 숫자**: 전투 리플레이의 모든 유효 피해 cue는 Soul Hero 기본 대미지 스킨에 포함된 원본 숫자 이미지를 피격 대상 위에 표시한다. 일반 피해는 주황·금색 그라데이션 원본 숫자, 치명타는 분홍·빨강 그라데이션 원본 숫자를 자릿수별로 조립한다. 현재 배우가 Screen UI이므로 월드 전용 `DamageSkinService`를 직접 호출하지 않고 Sprite GUI 복제본으로 동일 이미지를 표시하며, `Volcano` 방식의 좌우 분산·상승·축소·페이드를 적용한다. 원본 숫자 Sprite 20개와 자릿수 크기는 클라이언트 시작 시 preload·캐시한다. 연속 피해는 서로 덮어쓰지 않으며, 대상·Sprite GUI 템플릿·카탈로그 RUID·preload·크기 정보가 유효하지 않거나 자릿수 복제 생성에 실패하여 원본 Sprite 조립을 완료할 수 없을 때 기존 단일 `DamageText`를 폴백으로 사용한다.
+
 ## 7. 미니게임
 
 | 상황 | 미니게임 |
@@ -213,8 +218,8 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 편성 탭은 탐험하기에서 빠르게 고르는 3인 프리셋 1·2·3만 저장한다. 레이드와 챔피언십 사전 편성은 두지 않는다.
 - 시설 화면은 스카우트, 치료, 승급, 은퇴와 방출의 차이를 확인 단계에서 설명한다.
 - 이적시장은 명단, 캐릭터 상세, 남은 시간, 최소 입찰가와 입찰 입력을 제공한다.
-- 우편함은 제목, 발신자, 본문과 읽음 상태를 제공한다.
-- 상점은 차원 결정 충전·차원 결정 상점·원정 보급 탭, 6개 단위 페이지, 상품 설명·가격·지급 내용, 현재 차원 결정·원정 토큰과 구매 결과를 제공한다. 가격·수량은 서버 응답만 표시하고 Client 입력으로 보내지 않는다.
+- 우편함은 GENERAL/MARKET 탭, 제목·발신자·본문·읽음 상태를 제공하고 목록은 `RecycleScrollView`로 재사용한다.
+- 상점은 차원 결정 충전·차원 결정 상점·원정 보급 탭, 페이지당 상품 슬롯 6개, `PaginationEntity`의 `UICenteredPagination`, 상품 설명·가격·지급 내용, 현재 차원 결정·원정 토큰과 구매 결과를 제공한다. 페이지 표시는 현재 페이지 숫자 한 칸이며 좌우 이동은 그 양옆의 `‹`/`›`가 담당한다. 페이지 수만큼 번호 칸이 늘어나는 스트립은 쓰지 않는다(품목이 늘면 하단 바가 무너진다). 가격·수량은 서버 응답만 표시하고 Client 입력으로 보내지 않는다.
 - 시즌패스는 무료·프리미엄 보상, 편의권, 거점 장식을 한 화면에서 구분한다.
 - `서버 권위 입찰`, `시스템 에스크로` 같은 개발 용어 대신 사용자가 이해할 수 있는 문장을 쓴다.
 
@@ -229,7 +234,34 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ## 11. 시각·입력 검증
 
-공통 `PopupGroup`은 일반 화면보다 높은 `GroupOrder 50`, `ToastGroup`은 그보다 높은 `GroupOrder 60`을 사용해 닫기 버튼·본문·알림이 다른 화면 뒤에 가려지지 않게 한다.
+### 11.1 전투 리포트와 규칙 도감
+
+- `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 공용 오버레이 `NotificationBadgeGroup.ui`의 authored order 28과 파일을 공유하지 않는다. 전투 직후 `RewardSummaryUI.ui` 하단에 [전투 분석]과 [확인]을 나란히 배치하고, 전투 report가 없는 비전투 보상에서는 분석 버튼을 숨긴 채 [확인]을 중앙 정렬한다. 분석 버튼은 검증된 결산 payload를 return payload로 싣고 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", payload)`만 호출한다.
+- 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 행 왼쪽은 맵 노드 파티 HUD와 같은 얼굴 크롭이다. `ItemTemplate/PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 얼굴을 자르며, 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭(88px)에 맞춰 축소해 `tools/msw/builders/build_combat_report_member_row.cjs`가 저작한다. 런타임은 `CombatReportUILogic:ApplyMemberPortrait()`가 전투 결과 `appearance`를 입히고 `PlayRate=0`을 유지한다. 초상화 아래 작은 `displayName`만 두고 대원 현재 체력 노드는 두지 않는다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치만 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
+- `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
+- 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
+- `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다.
+- 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
+
+### 11.2 대화·전투력 토스트·화면 흔들림
+
+- 공식 대화는 `_UIScreenStateLogic:Navigate("OPEN_DIALOG", dialogId)`만 사용한다. 기본은 기존 단일 초상화 경로다. 선택형 2인 모듈은 `DialogParticipantData`의 같은 `dialogId` LEFT·RIGHT 행을 모두 활성화할 때만 켜지고 `DialogScriptData.speakerSlot`이 현재 화자를 지정한다. 한쪽만 활성인 데이터는 거부한다. 현재 `INTRO` 두 행은 비활성이다. `speakerSlot` 열은 기존 `nextScriptId`/`choiceJson`/`enabled` 뒤에 둔다.
+- UTF-8 타자 출력·즉시 완성·스페이스·엔터·Next는 유지하고, 패널 hit area도 같은 `Next()`다. 선택지 표시 중에는 패널 클릭을 막는다.
+- 장비·스킬·편성·성장처럼 서버가 전투력을 바꾼 성공 mutation만 `PowerChangeFeedbackLogic`이 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 캡처는 pending generation을 교체하고 마지막 성공만 표시한다. mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성은 소대 `memberIds` 합산이다. 클라이언트가 전투력을 재계산하지 않으며 Notice FIFO를 막지 않는다.
+- 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. 보스 충격이 치명타보다 우선한다. 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 거부한다. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결하지 않는다. 감소 모션이 켜지면 흔들림과 overshoot 모션을 끈다.
+- `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
+
+공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,
+`PopupGroup` 50, `ToastGroup` 60이다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
+머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드와 입력 차단만,
+튜토리얼 계층은 dim/highlight/message만 소유하며 Popup/Toast보다 앞서지 않는다. 네 조각 dimmer의 alpha는 0.32로 두어 일반 화면을 약간만 어둡게 하고, 건너뛰기 버튼은 `MessagePanel`의 오른쪽 아래에 16px inset으로 고정한다. 버튼은 패널의 자식이므로 런타임에 메시지 위치가 바뀌어도 모서리를 함께 따라간다. 이 자식 버튼이 입력을 받도록 `MessagePanel.CanvasGroup`은 `Interactable=true`, `BlocksRaycasts=true`를 유지하되 패널 배경 Sprite는 `RaycastTarget=false`로 둔다.
+
+`FLOW_MAIN`은 스카우트 1회부터 수동 탐험 진입까지 12단계다. 화면 전환은 등록된 navigation action, 스카우트·출정의 비동기 처리는 도메인 성공 신호로만 완료한다. navigation 완료 직후에는 다음 단계의 화면 소유권과 semantic target을 0.2초마다 다시 확인한다. 따라서 스카우트 결과에서 본부로 복귀할 때처럼 화면 root나 스카우트 슬롯·출정 가능 소대가 늦게 준비되어도 현재 단계를 넘기지 않은 채 안내가 즉시 이어진다. 마지막 방식 선택은 자동 탐험이 아니라 `OPEN_MANUAL`만 안내한다.
+
+본부 HUD의 generic tutorial `Load`가 최신 단계 저장과 경쟁하면 같은 `grantGeneration`의 낮은 단계나 terminal 상태를 되돌리는 snapshot을 적용하지 않고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. Maker에서 전체 흐름만 다시 시험할 때는 운영 관리의 운영자 콘솔에서 `tutorialreset`을 실행한다. 이 명령은 출시 환경에서 차단되며 캐릭터·재화·다른 진행을 지우지 않고 `tutorialState`와 지급 세대만 초기화하므로, 반복 실행 시 영입 대원과 1+1 이용권은 누적된다.
+
+알림 표시는 숫자 카운트를 쓰지 않고 Chu Chu Burger의 28×28 `RedDot` 스프라이트만 사용한다.
+표시 대상은 관리·탐험·우편함·시즌·목표 5개이며, 시장 결과 우편은 우편함 점에 합산한다.
 
 1. UIBuilder validate와 write를 통과한다.
 2. Maker refresh 뒤 build error를 확인한다.

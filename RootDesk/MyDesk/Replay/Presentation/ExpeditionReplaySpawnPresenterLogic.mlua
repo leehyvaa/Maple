@@ -13,24 +13,22 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PrepareUnitAppearanceState(table contextIn, table cue)
-		local context = contextIn
+	method void PrepareUnitAppearanceState(table context, table cue)
 		-- Blocks attack playback until the equipped avatar items have finished applying.
 		if context == nil or cue == nil or cue.unitId == nil or cue.unitId == "" then
 			return
 		end
-		context.unitAppearanceReady = context.unitAppearanceReady or {}
-		context.unitAppearanceReady[cue.unitId] = false
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, cue.unitId)
+		record.appearanceReady = false
 	end
 
 	@ExecSpace("ClientOnly")
-	method void MarkUnitAppearanceReady(table contextIn, string unitId)
-		local context = contextIn
+	method void MarkUnitAppearanceReady(table context, string unitId)
 		if context == nil or unitId == nil or unitId == "" then
 			return
 		end
-		context.unitAppearanceReady = context.unitAppearanceReady or {}
-		context.unitAppearanceReady[unitId] = true
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, unitId)
+		record.appearanceReady = true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -53,15 +51,14 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ConfigureRivalAvatarSpawn(table contextIn, table cue)
-		local context = contextIn
+	method void ConfigureRivalAvatarSpawn(table context, table cue)
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
 		if definition == nil then
 			return
 		end
 		self:PrepareUnitAppearanceState(context, cue)
-		context.unitVisualMode = context.unitVisualMode or {}
-		context.unitVisualMode[cue.unitId] = "AVATAR"
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, cue.unitId)
+		record.visualMode = "AVATAR"
 		local sprite = context.spriteEntities ~= nil and context.spriteEntities[definition.entitySlot] or nil
 		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
 		local hp = _ExpeditionReplayUnitViewLogic:GetUnitHPBar(context, cue.unitId)
@@ -94,7 +91,7 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		local currentHp = cue.currentHp or cue.maxHp or 1
 		local maxHp = cue.maxHp or currentHp
 		if memberIndex > 0 then
-			_PartyStatusHudUILogic:PresentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
+			_PartyStatusHudSinkLogic:PresentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
 		end
 		_AvatarAppearanceUILogic:Apply(avatar, appearance)
 		self:MarkUnitAppearanceReady(context, cue.unitId)
@@ -106,14 +103,13 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ConfigureMonsterSpawn(table contextIn, table cue)
-		local context = contextIn
+	method void ConfigureMonsterSpawn(table context, table cue)
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
 		if definition == nil then
 			return
 		end
-		context.unitVisualMode = context.unitVisualMode or {}
-		context.unitVisualMode[cue.unitId] = "SPRITE"
+		local record = _ExpeditionReplayUnitStateLogic:Ensure(context, cue.unitId)
+		record.visualMode = "SPRITE"
 		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
 		if isvalid(avatar) then
 			avatar.Enable = false
@@ -136,12 +132,13 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		if visual == nil then
 			return
 		end
-		context.monsterContentIds[cue.unitId] = monsterId
+		record.monsterContentId = monsterId
 		local moveSpeedMultiplier = cue.moveSpeedMultiplier or 1
 		if moveSpeedMultiplier <= 0 then
 			moveSpeedMultiplier = 1
 		end
-		context.monsterMoveSpeedMultipliers[cue.unitId] = moveSpeedMultiplier
+		-- Reported by the spawn cue and kept on the record; no presenter reads it yet.
+		record.moveSpeedMultiplier = moveSpeedMultiplier
 		entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
 		if visual ~= nil then
 			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.stand)

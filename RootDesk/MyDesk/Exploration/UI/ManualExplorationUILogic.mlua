@@ -11,6 +11,7 @@ script ManualExplorationUILogic extends Logic
 	-- those collaborators; do not bypass them without migrating every registered callback.
 	property Entity ScreenRoot = "264fe3c4-029b-4a17-af80-c9de0a454480"
 	property ButtonComponent CloseButton = "e06814e1-0619-4932-98da-dd2c3489fa39"
+	property ButtonComponent RuleCodexButton = "1b17b4d6-9912-4dc3-98c2-a3648f665f88"
 	property ButtonComponent EscapeButton = "bbb274dc-8bce-4208-aa87-4d19c8ec5557"
 	property boolean EscapeContextVisible = false
 	property boolean EscapeContextEnabled = false
@@ -69,7 +70,7 @@ script ManualExplorationUILogic extends Logic
 	property TextGUIRendererComponent ThemeBadgeText = "c9eae40c-8547-459b-85d4-d5d6a80f64da"
 	property Entity ActivityForest = "36835171-83f6-4bdb-bd66-7a1c3557c6d7"
 	property Entity EventForest = "7a47b384-3484-4142-bfc6-026ac4fbe93c"
-	property Entity PartyMarker = "1ff99192-c963-4e65-ba86-d56078c62d78"
+	property Entity PartyMarker = "46d84411-6ba9-4578-86be-aed72b4127d8"
 	property Entity EncounterRoot = "60c1b261-1dec-4506-a376-4028261c735c"
 	property TextGUIRendererComponent EncounterTitle = "abcc250f-b2ab-4fe7-8bfb-e91385970445"
 	property TextGUIRendererComponent EncounterBody = "12bb903c-4d01-4f05-bf12-d799f12b0430"
@@ -112,9 +113,9 @@ script ManualExplorationUILogic extends Logic
 	property TextGUIRendererComponent EventLog = "dd67471e-29b9-44e2-979b-f0019a75c19e"
 	property ButtonComponent EventContinueButton = "2435e3e7-45eb-457b-891f-9542a887cb30"
 	property ButtonComponent EventPassButton = "4fc68c42-6f27-46ff-bf6c-f7d965e92f54"
-	property Entity NodePrefab = "0da7407a-6924-4990-936f-b6a01b13f7e7"
-	property Entity EdgePrefab = "143a13fb-9983-4cdd-b414-922a173475ba"
-	property Entity RivalPrefab = "05c3e26b-dd68-4310-8c62-8bca3bb9027b"
+	property Entity NodePrefab = "b030b6bd-6ae3-4808-b72e-7fe7a9f0b805"
+	property Entity EdgePrefab = "e9420ecd-94c8-4bec-828d-df7a7c61720d"
+	property Entity RivalPrefab = "1fb42dbf-d67f-4b6f-ad86-ef9b3480215f"
 	property any Handlers = nil
 	property Entity CachedEdgeLayer = nil
 	property Entity CachedNodeLayer = nil
@@ -180,6 +181,7 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationUIViewBindingLogic:Bind(self)
 		_ManualExplorationRequestPollSupportLogic:RegisterView("default", self)
 		_ManualExplorationMapGraphPresenterLogic:RegisterView("default", self)
+		_ManualExplorationEventPresentationSupportLogic:RegisterView("default", self)
 		self:CacheMapLayers()
 		self.CachedArrowEntities = {}
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
@@ -271,49 +273,18 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SetAutoReplayControlsEnabled(boolean enabled)
-		-- Keeps map interaction locked while exposing only Next, Speed, and Settlement controls during replay.
-		self:SetRunInteractionEnabled(false)
-		local controlsEnabled = enabled and self.AutoReplayActive and not self.AutoReplayWaitingForBattle
-		local hasTrace = self.AutoReplayTrace ~= nil and #self.AutoReplayTrace > 0
-		self.Action1Button.Enable = controlsEnabled and hasTrace
-		self.Action2Button.Enable = controlsEnabled and hasTrace
-		self.EscapeButton.Enable = controlsEnabled
-		if self.InventoryButton ~= nil then self.InventoryButton.Enable = false end
-		local action1Text = self.Action1Button.Entity.TextGUIRendererComponent
-		local action2Text = self.Action2Button.Entity.TextGUIRendererComponent
-		local escapeText = self.EscapeButton.Entity.TextGUIRendererComponent
-		if action1Text ~= nil then action1Text.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002") end
-		if action2Text ~= nil then action2Text.Text = _PresentationCopyCatalogLogic:Text("ui.auto.064")
-			.. " " .. tostring(self.AutoReplaySpeed) .. "x" end
-		if escapeText ~= nil then escapeText.Text = _PresentationCopyCatalogLogic:Text(
-			enabled and "ui.expedition.003" or "ui.manual.091") end
+		-- Delegates SetAutoReplayControlsEnabled while this class preserves its public compatibility boundary.
+		_ManualExplorationEventPresentationSupportLogic:SupportSetAutoReplayControlsEnabled("default", enabled)
 	end
 	@ExecSpace("ClientOnly")
 	method void StartAutoReplayTimer()
-		-- Advances persisted player-visible trace rows at the selected viewing speed without auto-finishing an empty replay.
-		self:StopAutoReplayTimer()
-		if not self.AutoReplayActive or self.AutoReplayWaitingForBattle
-			or self.AutoReplayTrace == nil or #self.AutoReplayTrace == 0 then
-			return
-		end
-		local baseSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
-		if baseSeconds <= 0 then
-			log_error("DE-AUTO REPLAY_TIMER_BLOCKED interval=" .. tostring(baseSeconds))
-			return
-		end
-		local intervalSeconds = baseSeconds / math.max(1, self.AutoReplaySpeed)
-		self.AutoReplayTimerId = _TimerService:SetTimerRepeat(self.AdvanceAutoReplay, intervalSeconds, intervalSeconds)
-		if self.AutoReplayTimerId == 0 then
-			log_error("DE-AUTO REPLAY_TIMER_FAILED interval=" .. tostring(intervalSeconds))
-		end
+		-- Delegates StartAutoReplayTimer while this class preserves its public compatibility boundary.
+		_ManualExplorationEventPresentationSupportLogic:SupportStartAutoReplayTimer("default")
 	end
 	@ExecSpace("ClientOnly")
 	method void StopAutoReplayTimer()
-		-- Releases the automatic viewing clock before a battle or final settlement.
-		if self.AutoReplayTimerId > 0 then
-			_TimerService:ClearTimer(self.AutoReplayTimerId)
-		end
-		self.AutoReplayTimerId = 0
+		-- Delegates StopAutoReplayTimer while this class preserves its public compatibility boundary.
+		_ManualExplorationEventPresentationSupportLogic:SupportStopAutoReplayTimer("default")
 	end
 	@ExecSpace("ClientOnly")
 	method table FindAutoBattle(table row)
@@ -412,6 +383,12 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapGraphPresenterLogic:SupportResumeAfterReplay("default")
 	end
 	@ExecSpace("ClientOnly")
+	method void OpenRuleCodex()
+		-- Opens the exploration rules without replacing the active run or map-node session.
+		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({
+			topicKey = "EXPLORATION_ADVICE", returnAction = "RESUME_MANUAL" }))
+	end
+	@ExecSpace("ClientOnly")
 	method void ApplyDungeonTheme()
 		-- Updates client presentation state for apply dungeon theme.
 		local dungeonId = self.SelectedDungeonId
@@ -478,11 +455,11 @@ script ManualExplorationUILogic extends Logic
 	method void CacheMapLayers()
 		-- Resolves stable UI bindings once per open session instead of on every marker tick.
 		self.CachedEdgeLayer = _EntityService:GetEntityByPath(
-			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer")
+			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/EdgeLayer")
 		self.CachedNodeLayer = _EntityService:GetEntityByPath(
-			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer")
+			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/NodeLayer")
 		self.CachedRivalLayer = _EntityService:GetEntityByPath(
-			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/RivalLayer")
+			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/RivalLayer")
 	end
 	@ExecSpace("ClientOnly")
 	method void InvalidateEntityCaches()
@@ -494,7 +471,7 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ApplyMapCamera(Vector2 focusPosition)
-		-- The map layers move opposite the focused squad while the player marker remains centered.
+		-- Slides the authored graph beneath the clipped MapPanel viewport while the party stays centered.
 		local offset = Vector2(-focusPosition.x, -focusPosition.y)
 		if not isvalid(self.CachedEdgeLayer)
 			or not isvalid(self.CachedNodeLayer)
@@ -584,12 +561,6 @@ script ManualExplorationUILogic extends Logic
 		self.EncounterSceneKey = ""
 		self.EncounterSceneReady = false
 		self:SendCommand("ENCOUNTER_CHOICE", choice)
-	end
-	@ExecSpace("ClientOnly")
-	method void RenderConnectedEdges(string currentNodeId, table moveSet)
-		-- Updates client presentation state for render connected edges.
-		local dto = _ManualExplorationMapViewPolicyLogic:BuildEdgeDTOs(self.Manual, currentNodeId, moveSet)
-		_ManualExplorationMapPresenterLogic:RenderEdges(dto)
 	end
 	@ExecSpace("ClientOnly")
 	method string NodeTypeLabel(string nodeType)
@@ -711,7 +682,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Entity GetPartyMarkerAvatar()
 		-- Returns party marker avatar for the current caller.
-		return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/PartyMarker/Avatar")
+		return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/GraphClip/GraphHost/PartyMarker/Avatar")
 	end
 	@ExecSpace("ClientOnly")
 	method void PlayAvatarBodyState(Entity entity, MapleAvatarBodyActionState actionState, boolean needResetAction, number playRate)
@@ -753,15 +724,6 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapGraphPresenterLogic:SupportContinueGatheringAfterTrap("default", activity)
 	end
 	@ExecSpace("ClientOnly")
-	method void UpdateGatheringPositions(number progress)
-		-- Updates client presentation state for update gathering positions.
-		local positions = _ManualExplorationActivityPresenterLogic:BuildGatheringPositions(self.ActiveActivity, progress)
-		local entities = { self.GatherGuardian, self.GatherScout, self.GatherMage }
-		for index, entity in ipairs(entities) do
-			entity.UITransformComponent.anchoredPosition = positions[index]
-		end
-	end
-	@ExecSpace("ClientOnly")
 	method void SetActivityActorsEnabled(boolean enabled, string phase)
 		-- Applies one explicit visibility state to every manual activity actor.
 		local actors = { self.GatherGuardian, self.GatherScout, self.GatherMage }
@@ -798,130 +760,26 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void StartEventPresentation(table activity)
-		-- Opens the event view and restarts its catalog-backed visual effect.
-		self:ClearPresentationTimers()
-		self.IsShowingEventResult = false
-		self.PendingEventRewardSummary = nil
-		self.ActiveActivity = activity
-		local mapWindow = self:GetMapWindow()
-		if isvalid(mapWindow) then
-			mapWindow.Enable = true
-		end
-		self.ActivityRoot.Enable = false
-		self.EventRoot.Enable = true
-		_PresentationEffectPlayerLogic:RestartStaticEffect(self.EventEffectEntity, "MANUAL.EVENT")
-		local dto = _ManualExplorationActivityPresenterLogic:BuildEventView(activity)
-		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, self.EventTitle, self.EventLog)
-		if dto.hasMultipleChoices == true then
-			self.EventContinueButton.Entity.Enable = true
-			self.EventContinueButton.Enable = true
-			self.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(-140, 62)
-			self.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
-			self.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.yes")
-			if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
-				self.EventPassButton.Entity.Enable = true
-				self.EventPassButton.Enable = true
-				self.EventPassButton.Entity.UITransformComponent.anchoredPosition = Vector2(140, 62)
-				self.EventPassButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
-				self.EventPassButton.Entity.TextGUIRendererComponent.Text = dto.choice2Label or _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
-			end
-		else
-			self.EventContinueButton.Entity.Enable = true
-			self.EventContinueButton.Enable = true
-			self.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
-			self.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
-			self.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.143")
-			if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
-				self.EventPassButton.Entity.Enable = false
-			end
-		end
-		log("DE-EVENT PRESENTATION_START eventId=" .. tostring(activity.eventId) .. " node=" .. tostring(activity.nodeId) .. " multi=" .. tostring(dto.hasMultipleChoices))
+		-- Delegates StartEventPresentation while this class preserves its public compatibility boundary.
+		_ManualExplorationEventPresentationSupportLogic:SupportStartEventPresentation("default", activity)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowEventResultPresentation(table eventResult, table pendingRewardSummary)
-		-- Opens the event result view and presents the tailored story outcome.
-		self:ClearPresentationTimers()
-		self.IsShowingEventResult = true
-		self.PendingEventRewardSummary = pendingRewardSummary
-		self.ActiveActivity = nil
-		local mapWindow = self:GetMapWindow()
-		if isvalid(mapWindow) then
-			mapWindow.Enable = true
-		end
-		self.ActivityRoot.Enable = false
-		self.EventRoot.Enable = true
-		local dto = _ManualExplorationActivityPresenterLogic:BuildEventResultView(eventResult)
-		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, self.EventTitle, self.EventLog)
-		self.EventContinueButton.Entity.Enable = true
-		self.EventContinueButton.Enable = true
-		self.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
-		self.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
-		self.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")
-		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
-			self.EventPassButton.Entity.Enable = false
-		end
-		log("DE-EVENT RESULT_PRESENTATION eventId=" .. tostring(eventResult ~= nil and eventResult.eventId or ""))
+		-- Delegates ShowEventResultPresentation while this class preserves its public compatibility boundary.
+		_ManualExplorationEventPresentationSupportLogic:SupportShowEventResultPresentation("default", eventResult, pendingRewardSummary)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CompleteEventPresentation()
 		-- Handles event confirm (Choice 1 or Result dismissal).
-		if self.EventRoot.Enable == false then
-			return
-		end
-		if self.IsShowingEventResult == true then
-			self.IsShowingEventResult = false
-			self.EventRoot.Enable = false
-			if self.PendingEventRewardSummary ~= nil then
-				local pending = self.PendingEventRewardSummary
-				self.PendingEventRewardSummary = nil
-				if not _ManualRewardSummaryHandoffLogic:DispatchImmediate(
-					pending, pending.sourceActionId or "") then
-					log_warning("DE-REWARD EVENT_RESULT_DISPATCH_FAILED action="
-						.. tostring(pending.sourceActionId or ""))
-					self:Render()
-				end
-			else
-				self:Render()
-			end
-			return
-		end
-		self.EventContinueButton.Entity.Enable = false
-		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
-			self.EventPassButton.Entity.Enable = false
-		end
-		self:SendCommand("EVENT_CHOICE", "CHOICE_1")
+		_ManualExplorationEventPresentationSupportLogic:SupportResolveEventChoice("default", "CHOICE_1")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PassEventPresentation()
 		-- Handles event pass (Choice 2 or Result dismissal).
-		if self.EventRoot.Enable == false then
-			return
-		end
-		if self.IsShowingEventResult == true then
-			self.IsShowingEventResult = false
-			self.EventRoot.Enable = false
-			if self.PendingEventRewardSummary ~= nil then
-				local pending = self.PendingEventRewardSummary
-				self.PendingEventRewardSummary = nil
-				if not _ManualRewardSummaryHandoffLogic:DispatchImmediate(
-					pending, pending.sourceActionId or "") then
-					log_warning("DE-REWARD EVENT_RESULT_DISPATCH_FAILED action="
-						.. tostring(pending.sourceActionId or ""))
-					self:Render()
-				end
-			else
-				self:Render()
-			end
-			return
-		end
-		self.EventContinueButton.Entity.Enable = false
-		if isvalid(self.EventPassButton) and isvalid(self.EventPassButton.Entity) then
-			self.EventPassButton.Entity.Enable = false
-		end
-		self:SendCommand("EVENT_CHOICE", "CHOICE_2")
+		_ManualExplorationEventPresentationSupportLogic:SupportResolveEventChoice("default", "CHOICE_2")
 	end
 	@ExecSpace("ClientOnly")
 	method void ClearPresentationTimers()

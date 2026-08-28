@@ -395,8 +395,10 @@ script AutoExplorationSimulationLogic extends Logic
 				run, party, partyDirective, summary)
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_PENDING_ENCOUNTER",
 				pendingEncounter.otherPartyId or "", resolvedEncounter, partyDirective)
-			log("DE-AUTO PENDING_ENCOUNTER_RESOLVED party=" .. tostring(partyId)
-				.. " result=" .. tostring(resolvedEncounter))
+			if not Environment:IsPublishedPlay() then
+				log("DE-AUTO PENDING_ENCOUNTER_RESOLVED party=" .. tostring(partyId)
+					.. " result=" .. tostring(resolvedEncounter))
+			end
 			if resolvedEncounter == "SQUAD_ENCOUNTER" then
 				return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run, shouldContinue = false }
 			end
@@ -410,8 +412,10 @@ script AutoExplorationSimulationLogic extends Logic
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			local arrivalStop = _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(run, party)
-			log("DE-AUTO ARRIVAL_WINDOW_RESOLVED party=" .. tostring(partyId)
-				.. " node=" .. tostring(party.nodeId) .. " stop=" .. tostring(arrivalStop))
+			if not Environment:IsPublishedPlay() then
+				log("DE-AUTO ARRIVAL_WINDOW_RESOLVED party=" .. tostring(partyId)
+					.. " node=" .. tostring(party.nodeId) .. " stop=" .. tostring(arrivalStop))
+			end
 			party = run.parties[partyId]
 			local resolvedArrival = self:ResolveAutoStop(run, party, arrivalStop or "NONE",
 				partyDirective, dungeonId, summary)
@@ -433,7 +437,7 @@ script AutoExplorationSimulationLogic extends Logic
 				score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
 				topCandidates = {} }
 		elseif party.deferredNodeFunction == true and useStrategyPlan ~= true then
-			local deferredStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
+			local deferredStatus = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(
 				run, party, party.nodeId)
 			if party.deferredNodeReason == "NODE_FUNCTION_WAIT" and deferredStatus.available == true then
 				choice = { nodeId = "", command = "USE_NODE", reason = "DEFERRED_NODE_FUNCTION",
@@ -516,12 +520,16 @@ script AutoExplorationSimulationLogic extends Logic
 		if self:IsAutoSimulationHardFailure(resolvedStop) then
 			return { ok = false, code = resolvedStop, run = run, shouldContinue = false }
 		end
-		log("DE-AUTO STEP_TIMING party=" .. tostring(partyId)
-			.. " cmd=" .. command
-			.. " select=" .. tostring(selectDoneAt - stepStartedAt)
-			.. " choose=" .. tostring(chooseDoneAt - selectDoneAt)
-			.. " apply=" .. tostring(_UtilLogic.ElapsedSeconds - chooseDoneAt)
-			.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - stepStartedAt))
+		if not Environment:IsPublishedPlay() then
+			-- Per-step timing trace: six concatenations and five tostring calls ran on every simulation
+			-- step in production too, because Lua evaluates the argument before log() can drop it.
+			log("DE-AUTO STEP_TIMING party=" .. tostring(partyId)
+				.. " cmd=" .. command
+				.. " select=" .. tostring(selectDoneAt - stepStartedAt)
+				.. " choose=" .. tostring(chooseDoneAt - selectDoneAt)
+				.. " apply=" .. tostring(_UtilLogic.ElapsedSeconds - chooseDoneAt)
+				.. " total=" .. tostring(_UtilLogic.ElapsedSeconds - stepStartedAt))
+		end
 		return self:BuildAutoStepProgressResult(run, partyId, beforeSignature,
 			command, choice.reason or "")
 	end
@@ -688,18 +696,22 @@ script AutoExplorationSimulationLogic extends Logic
 					if (party.avoidToken or "") == "" and plan.avoidTokens ~= nil and #(plan.avoidTokens) > 0 then
 						party.avoidToken = plan.avoidTokens[1]
 					end
-					log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(plan.strategyId)
+					if not Environment:IsPublishedPlay() then log("DE-AUTO STRATEGY_PLAN_FROZEN version=1 strategy=" .. tostring(plan.strategyId)
 						.. " hunt=" .. tostring(#(plan.huntTokens or {}))
 						.. " avoid=" .. tostring(#(plan.avoidTokens or {}))
 						.. " cooperate=" .. tostring(#(plan.cooperateTokens or {}))
-						.. " farm=" .. tostring(plan.aggressiveFarming == true))
-				elseif party.directive ~= nil and party.directive ~= "" then
-					log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive))
+						.. " farm=" .. tostring(plan.aggressiveFarming == true)) end
+				elseif party.directive ~= nil and party.directive ~= ""
+					and not Environment:IsPublishedPlay() then
+					if not Environment:IsPublishedPlay() then log("DE-AUTO LEGACY_DIRECTIVE_FALLBACK directive=" .. tostring(party.directive)) end
 				end
-				log("DE-AUTO PARTY_DIRECTIVE party=" .. tostring(partyId)
-					.. " directive=" .. tostring(party.directive or "")
-					.. " hunt=" .. tostring(party.huntToken or "")
-					.. " avoid=" .. tostring(party.avoidToken or ""))
+				if not Environment:IsPublishedPlay() then
+					-- Runs once per party per plan freeze, and every auto run freezes a plan.
+					log("DE-AUTO PARTY_DIRECTIVE party=" .. tostring(partyId)
+						.. " directive=" .. tostring(party.directive or "")
+						.. " hunt=" .. tostring(party.huntToken or "")
+						.. " avoid=" .. tostring(party.avoidToken or ""))
+				end
 			end
 		end
 	end
@@ -795,7 +807,7 @@ script AutoExplorationSimulationLogic extends Logic
 		for actionIndex = 1, maxSteps do
 			if run.state == "TIMEOUT" then
 				if untilAllStop == true then
-					log("DE-AUTO SHARED_ROUND_STOP reason=DUNGEON_CLOSED i=" .. tostring(actionIndex))
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STOP reason=DUNGEON_CLOSED i=" .. tostring(actionIndex)) end
 				end
 				stoppedEarly = true
 				break
@@ -833,22 +845,23 @@ script AutoExplorationSimulationLogic extends Logic
 			end
 			if untilAllStop == true then
 				local activeCount = self:CountActiveParties(run)
-				if actionIndex == 1 or actionIndex % 16 == 0 then
-					log("DE-AUTO SHARED_ROUND_STEP i=" .. tostring(actionIndex)
+				if (actionIndex == 1 or actionIndex % 16 == 0)
+					and not Environment:IsPublishedPlay() then
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STEP i=" .. tostring(actionIndex)
 						.. " active=" .. tostring(activeCount)
 						.. " parties=" .. tostring(#(run.partyOrder or {}))
-						.. " stop=" .. tostring(run.stopReason or "NONE"))
+						.. " stop=" .. tostring(run.stopReason or "NONE")) end
 				end
 				if activeCount <= 0 then
-					log("DE-AUTO SHARED_ROUND_STOP reason=ALL_INACTIVE i=" .. tostring(actionIndex))
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STOP reason=ALL_INACTIVE i=" .. tostring(actionIndex)) end
 					stoppedEarly = true
 					break
 				end
 			end
 			if not step.shouldContinue then
 				if untilAllStop == true then
-					log("DE-AUTO SHARED_ROUND_STOP reason=NO_ACTING_PARTY i=" .. tostring(actionIndex)
-						.. " runState=" .. tostring(run.state or ""))
+					if not Environment:IsPublishedPlay() then log("DE-AUTO SHARED_ROUND_STOP reason=NO_ACTING_PARTY i=" .. tostring(actionIndex)
+						.. " runState=" .. tostring(run.state or "")) end
 				end
 				stoppedEarly = true
 				break

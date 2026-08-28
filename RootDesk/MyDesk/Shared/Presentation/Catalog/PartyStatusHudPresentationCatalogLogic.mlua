@@ -51,7 +51,8 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 			"AVATAR_WIDTH", "AVATAR_HEIGHT", "AVATAR_X_OFFSET", "AVATAR_Y_OFFSET", "AVATAR_UI_SCALE_BP",
 			"HP_BAR_WIDTH", "HP_BAR_HEIGHT", "HP_FILL_WIDTH", "HP_FILL_HEIGHT", "HP_DANGER_BP",
 			"STATUS_SLOT_COUNT", "STATUS_SLOT_SIZE", "STATUS_SLOT_GAP",
-			"TOOLTIP_WIDTH", "TOOLTIP_HEIGHT"
+			"TOOLTIP_WIDTH", "TOOLTIP_HEIGHT",
+			"TOOLTIP_SCREEN_MARGIN", "TOOLTIP_CLAMP_HALF_WIDTH", "TOOLTIP_CLAMP_HALF_HEIGHT"
 		}
 	end
 
@@ -166,6 +167,16 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 			return nil
 		end
 		return self:Copy(self.StatusById[string.upper(statusId or "")])
+	end
+
+	method string GetDefaultStatusIconRuid()
+		-- Resolves the shared fallback status icon. The default lives in PresentationAssetData as
+		-- STATUS.DEFAULT.ICON rather than as a code constant, so an operator can change it without a
+		-- code edit and the value cannot drift away from the rest of the STATUS.*.ICON rows.
+		if _PresentationAssetCatalogLogic == nil or _PresentationAssetCatalogLogic.GetRuid == nil then
+			return ""
+		end
+		return _PresentationAssetCatalogLogic:GetRuid("STATUS.DEFAULT.ICON")
 	end
 
 	method string GetStatusIconRuid(string statusId)

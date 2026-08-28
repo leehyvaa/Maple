@@ -100,6 +100,29 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildAutoReplayObserverResources(table replayPlayerParty, table trace, string partyId)
+		-- Resolves the observer HUD resources for the retained player squad. The archive copies the
+		-- player party verbatim, so maxSupply / mobility / exhaustion come straight from it. Supply is
+		-- a per-decision value and the archive only keeps the FINAL amount, so the replay starts from
+		-- the first retained player decision row and SupportAdvanceAutoReplay follows the trace after
+		-- that. These used to be hardcoded to 0, which made the map header read supply "0/0" and
+		-- mobility "0" for the whole replay and tripped the supply-exhausted notice on first render.
+		local party = type(replayPlayerParty) == "table" and replayPlayerParty or {}
+		local supply = math.max(0, math.floor(party.supply or 0))
+		local maxSupply = math.max(0, math.floor(party.maxSupply or 0))
+		for _, row in ipairs(trace or {}) do
+			if type(row) == "table" and row.partyId == partyId and type(row.supply) == "number" then
+				supply = math.max(0, math.floor(row.supply))
+				break
+			end
+		end
+		return { supply = supply, maxSupply = math.max(maxSupply, supply),
+			mobility = math.max(0, math.floor(party.mobility or 0)),
+			actionGauge = math.max(0, math.floor(party.actionGauge or 0)),
+			exhaustionCount = math.max(0, math.floor(party.exhaustionCount or 0)) }
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean ApplyAutoReplayMemberHp(table party, table memberHpSummary)
 		-- Keeps the replay-only memberHud projection synchronized without exposing character identifiers.
 		if type(party) ~= "table" or type(party.memberHud) ~= "table" or type(memberHpSummary) ~= "table" then
@@ -193,12 +216,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				portsUsed = {}, weeklyMutation = {} }, playerPartyId = partyId, turn = 0, elapsedTicks = 0,
 			parties = parties }
 		local replayPlayerParty = replay.parties ~= nil and replay.parties[partyId] or nil
+		local resources = self:BuildAutoReplayObserverResources(replayPlayerParty, view.AutoReplayTrace, partyId)
 		view.Manual.parties[partyId] = { partyId = partyId, state = "ACTIVE", nodeId = startNodeId,
 			visited = { [startNodeId] = true }, discoveredNodeTypes = {}, hpPercent = 100,
 			averageMemberHpPercent = 100,
 			memberHud = self:BuildAutoReplayMemberHud(replayPlayerParty),
-			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0,
-			exhaustionCount = 0 }
+			supply = resources.supply, maxSupply = resources.maxSupply, mobility = resources.mobility,
+			actionGauge = resources.actionGauge, exhaustionCount = resources.exhaustionCount }
 		view.SessionActive = true
 		view.ScreenRoot.Enable = true
 		view.CloseButton.Entity.Enable = false
@@ -233,6 +257,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
 		view.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.manual.151")
 		view.InventoryButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.button")
+		view.RuleCodexButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.help.button")
+		log("DE-MANUAL HELP_BUTTON label=" .. view.RuleCodexButton.Entity.TextGUIRendererComponent.Text)
 		view.InventoryCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.close")
 		view.InventoryTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.title")
 		if not isvalid(view.ScreenRoot) then
@@ -258,6 +284,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			view.MiniGamePopup.Enable = false
 		end
 		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
+		view.Handlers.ruleCodex = view.RuleCodexButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRuleCodex)
 		view.Handlers.nodes = {}
 		view.Handlers.escape = view.EscapeButton.Entity:ConnectEvent(ButtonClickEvent, view.HandleEscapeAction)
 		view.Handlers.action1 = view.Action1Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction1)
@@ -376,14 +403,22 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		view.Manual.turn = row.turn or view.Manual.turn
+		if row.partyId == party.partyId then
+			-- Retained AUTO_DECISION rows carry the pre-command supply / exhaustion, so the observer
+			-- header tracks the same numbers the simulator acted on instead of a frozen snapshot.
+			if type(row.supply) == "number" then party.supply = math.max(0, math.floor(row.supply)) end
+			if type(row.exhaustionCount) == "number" then
+				party.exhaustionCount = math.max(0, math.floor(row.exhaustionCount))
+			end
+		end
 		local hpChanged = false
 		if row.partyId == party.partyId and row.memberHpSummary ~= nil then
 			hpChanged = self:ApplyAutoReplayMemberHp(party, row.memberHpSummary)
 			if hpChanged then
 				_PartyStatusHudUILogic:PresentManual(party)
-				log("DE-AUTO REPLAY_MEMBER_HP_SYNC index=" .. tostring(view.AutoReplayIndex)
+				if not Environment:IsPublishedPlay() then log("DE-AUTO REPLAY_MEMBER_HP_SYNC index=" .. tostring(view.AutoReplayIndex)
 					.. " rows=" .. tostring(#row.memberHpSummary)
-					.. " average=" .. tostring(party.averageMemberHpPercent or 0))
+					.. " average=" .. tostring(party.averageMemberHpPercent or 0)) end
 			end
 		end
 		if row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
@@ -416,15 +451,15 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				-- The combat replay owns the screen until its terminal cue. Leaving the
 				-- observer map visible here covers the battle stage and looks frozen.
 				view.ScreenRoot.Enable = false
-				log("DE-AUTO REPLAY_MAP_SUSPENDED battleCues=" .. tostring(#battle.replay.cues))
+				if not Environment:IsPublishedPlay() then log("DE-AUTO REPLAY_MAP_SUSPENDED battleCues=" .. tostring(#battle.replay.cues)) end
 				_UIScreenStateLogic:Navigate("START_AUTO_BATTLE_REPLAY", _HttpService:JSONEncode({ replay = battle.replay }))
 				return
 			end
 		end
-		log("DE-AUTO REPLAY_STEP index=" .. tostring(view.AutoReplayIndex)
+		if not Environment:IsPublishedPlay() then log("DE-AUTO REPLAY_STEP index=" .. tostring(view.AutoReplayIndex)
 			.. " total=" .. tostring(#view.AutoReplayTrace)
 			.. " speed=" .. tostring(view.AutoReplaySpeed)
-			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn))
+			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn)) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -572,7 +607,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		self:SupportClearNodeHandlers(sessionKey)
 		_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
 		view:ResetTransientPresentation("RESET_SESSION")
-		_PartyStatusHudUILogic:Release("RESET_SESSION")
+		_PartyStatusHudUILogic:ResetSession("RESET_SESSION")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view:SetAutoReplayControlsEnabled(false)
@@ -597,7 +632,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 
 		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
 		view:ResetTransientPresentation("END_PLAY")
-		_PartyStatusHudUILogic:Release("END_PLAY")
+		_PartyStatusHudUILogic:ResetSession("END_PLAY")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view:SetAutoReplayControlsEnabled(false)
@@ -625,6 +660,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
+		view.RuleCodexButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.ruleCodex)
 		for _, entity in ipairs(view.Handlers.nodes or {}) do
 			if isvalid(entity) then
 				entity:DisconnectEvent(ButtonClickEvent, view.OnNodeClicked)
@@ -683,11 +719,12 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		local now = _UtilLogic.ElapsedSeconds
 		if view.RequestDeadline <= 0 or now < view.RequestDeadline then
-			-- Safety net: no request is in flight and no overlay is up, yet commands are still locked.
+			-- Safety net: no request is in flight and no blocking overlay is up, yet commands are still locked.
 			-- Any future ordering slip between phase release and the lock re-apply would strand the
 			-- player on a dead map screen, so recover it here instead of requiring a restart.
 			if view.RequestPhase == "IDLE" and not view.InventoryOpen
 				and not view.NodeFunctionChoiceOpen
+				and not view.AbandonConfirmOpen
 				and view.Run ~= nil and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable
 				and isvalid(view.InventoryButton) and not view.InventoryButton.Enable then
 				view:SetRunInteractionEnabled(true)
@@ -762,7 +799,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 
 		-- Closes the owning client UI surface.
 		view:ResetTransientPresentation("CLOSE")
-		_PartyStatusHudUILogic:Release("CLOSE")
+		_PartyStatusHudUILogic:ResetSession("CLOSE")
 		view:ClearPollTimer()
 		view.SessionActive = false
 		view.RequestPhase = "IDLE"

@@ -1,0 +1,134 @@
+@Logic
+script DamageNumberPresenterLogic extends Logic
+	property integer Sequence = 0
+	property table DigitRuids = nil
+	property table DigitMetrics = nil
+	property boolean PreloadReady = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		if not self:EnsureCatalog() then log_error("DE-PRESENTATION DAMAGE_DIGIT_CATALOG_INVALID") return end
+		local ruids = {}
+		for _, style in ipairs({ "NORMAL", "CRITICAL" }) do
+			for digit = 0, 9 do table.insert(ruids, self.DigitRuids[style][tostring(digit)]) end
+		end
+		_ResourceService:PreloadAsync(ruids, function()
+			self.PreloadReady = self:BuildMetrics()
+			if self.PreloadReady then log("DE-PRESENTATION DAMAGE_DIGITS_PRELOADED count=" .. tostring(#ruids))
+			else log_error("DE-PRESENTATION DAMAGE_DIGIT_METRICS_INVALID") end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureCatalog()
+		if self.DigitRuids ~= nil then return true end
+		local resolved = { NORMAL = {}, CRITICAL = {} }
+		for _, style in ipairs({ "NORMAL", "CRITICAL" }) do
+			for digit = 0, 9 do
+				local key = tostring(digit)
+				local ruid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.DAMAGE_DIGIT." .. style .. "." .. key)
+				if ruid == "" then return false end
+				resolved[style][key] = ruid
+			end
+		end
+		self.DigitRuids = resolved
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BuildMetrics()
+		local metrics = { NORMAL = {}, CRITICAL = {} }
+		for _, style in ipairs({ "NORMAL", "CRITICAL" }) do
+			for digit = 0, 9 do
+				local key = tostring(digit)
+				local sprite = _ResourceService:LoadSpriteAndWait(self.DigitRuids[style][key])
+				if sprite == nil or sprite.IsLoadComplete ~= true then return false end
+				metrics[style][key] = { width = sprite.Width, height = sprite.Height }
+			end
+		end
+		self.DigitMetrics = metrics
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Rule(string ruleId)
+		return _ExpeditionPresentationRuleCatalogLogic:GetNumber(ruleId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DestroyCreated(table created)
+		for _, entity in ipairs(created or {}) do
+			if isvalid(entity) then _EntityService:Destroy(entity) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Animate(Entity clone, Vector2 from, Vector2 destination,
+		number startScale, number endScale, number duration)
+		local move = _TweenLogic:PlayTween(from, destination, duration, EaseType.QuadEaseOut,
+			function(value) if isvalid(clone) then clone.UITransformComponent.anchoredPosition = value end end)
+		local scale = _TweenLogic:PlayTween(Vector3(startScale, startScale, 1), Vector3(endScale, endScale, 1),
+			duration, EaseType.QuadEaseIn,
+			function(value) if isvalid(clone) then clone.UITransformComponent.UIScale = value end end)
+		local fade = _TweenLogic:PlayTween(1, 0, duration, EaseType.QuadEaseIn,
+			function(value) if isvalid(clone) then clone.SpriteGUIRendererComponent.Color = Color(1, 1, 1, value) end end)
+		move.AutoDestroy = true
+		scale.AutoDestroy = true
+		fade.AutoDestroy = true
+		fade:SetOnEndCallback(function() if isvalid(clone) then _EntityService:Destroy(clone) end end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Play(table context, table cue)
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId or "")
+		local amount = math.max(0, math.floor(cue.amount or 0))
+		local template = context.skillEffectEntity
+		if not isvalid(target) or not isvalid(template) or not isvalid(template.Parent)
+			or template.SpriteGUIRendererComponent == nil or amount <= 0
+			or not self:EnsureCatalog() or not self.PreloadReady or self.DigitMetrics == nil then return false end
+		self.Sequence += 1
+		local style = cue.critical == true and "CRITICAL" or "NORMAL"
+		local text = tostring(amount)
+		local gap = self:Rule("DAMAGE_DIGIT_GAP")
+		local resources = {}
+		local totalWidth = 0
+		for index = 1, string.len(text) do
+			local digit = string.sub(text, index, index)
+			local ruid = self.DigitRuids[style][digit]
+			local metrics = self.DigitMetrics[style][digit]
+			if ruid == nil or metrics == nil then return false end
+			resources[index] = { ruid = ruid, width = metrics.width, height = metrics.height }
+			totalWidth += metrics.width
+		end
+		totalWidth += math.max(0, #resources - 1) * gap
+		local spreadX = (((self.Sequence - 1) % 5) - 2) * self:Rule("DAMAGE_TEXT_SPREAD_X")
+		local center = target.UITransformComponent.anchoredPosition + Vector2(spreadX, self:Rule("DAMAGE_TEXT_Y_OFFSET"))
+		local cursorX = center.x - totalWidth / 2
+		local created = {}
+		for index, resource in ipairs(resources) do
+			local clone = _SpawnService:SpawnByEntity(template, "DamageNumber" .. tostring(self.Sequence) .. "_" .. tostring(index),
+				Vector3(0, 0, 0), template.Parent, false)
+			if not isvalid(clone) or clone.UITransformComponent == nil or clone.SpriteGUIRendererComponent == nil then
+				if isvalid(clone) then _EntityService:Destroy(clone) end
+				self:DestroyCreated(created)
+				return false
+			end
+			table.insert(created, clone)
+			local position = Vector2(cursorX + resource.width / 2, center.y)
+			local startScale = self:Rule("DAMAGE_TEXT_START_SCALE")
+			clone.Enable = true
+			clone.UITransformComponent.Enable = true
+			clone.SpriteGUIRendererComponent.Enable = true
+			clone.UITransformComponent.RectSize = Vector2(resource.width, resource.height)
+			clone.UITransformComponent.anchoredPosition = position
+			clone.UITransformComponent.UIScale = Vector3(startScale, startScale, 1)
+			clone.SpriteGUIRendererComponent.ImageRUID = DataRef(resource.ruid)
+			clone.SpriteGUIRendererComponent.Color = Color.white
+			_UILogic:SetSiblingIndex(clone.UITransformComponent, 999)
+			self:Animate(clone, position, position + Vector2(spreadX * 0.75, self:Rule("DAMAGE_TEXT_RISE")),
+				startScale, self:Rule("DAMAGE_TEXT_END_SCALE"), math.max(0.01, self:Rule("DAMAGE_TEXT_SECONDS")))
+			cursorX += resource.width + gap
+		end
+		return true
+	end
+end

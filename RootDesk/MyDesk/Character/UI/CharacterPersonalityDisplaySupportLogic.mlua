@@ -1,0 +1,183 @@
+@Logic
+script CharacterPersonalityDisplaySupportLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Owns how a personality tag becomes player-facing text: the legacy tag aliases, the localized
+		-- name/description/prefix lookups, the modifier bullet list, and the tooltip panel it fills.
+		-- The character detail modal keeps only its own screen state and passes itself in.
+		log("DE-ARCH CHARACTER_PERSONALITY_DISPLAY_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NormalizePersonalityTag(string personalityTag)
+		local upper = string.upper(personalityTag or "")
+		if upper == "CHARISMATIC" then
+			return "NOBLE"
+		elseif upper == "CUNNING" then
+			return "KEEN"
+		end
+		return upper
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatDisplayName(CharacterDetailUILogic view, string baseName, string personalityTag)
+		-- Composes the localized display name with the personality prefix in client language.
+		local base = baseName or ""
+		local tag = self:NormalizePersonalityTag(personalityTag)
+		if base == "" then
+			return ""
+		end
+		if tag == "" then
+			return base
+		end
+		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		local prefix = ""
+		if def ~= nil and def.namePrefixLocaleKey ~= nil and def.namePrefixLocaleKey ~= "" then
+			prefix = _PresentationCopyCatalogLogic:Text(def.namePrefixLocaleKey)
+		else
+			prefix = _PresentationCopyCatalogLogic:Text("personality." .. string.lower(tag) .. ".prefix")
+		end
+		if prefix ~= "" and prefix ~= ("personality." .. string.lower(tag) .. ".prefix") then
+			return prefix .. " " .. base
+		end
+		return base
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersonalityName(CharacterDetailUILogic view, string personalityTag)
+		-- Returns localized personality trait name.
+		local tag = self:NormalizePersonalityTag(personalityTag)
+		if tag == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.character.016")
+		end
+		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		if def ~= nil and def.traitNameLocaleKey ~= nil and def.traitNameLocaleKey ~= "" then
+			return _PresentationCopyCatalogLogic:Text(def.traitNameLocaleKey)
+		end
+		local lowerTag = string.lower(tag)
+		return _PresentationCopyCatalogLogic:Text("personality." .. lowerTag .. ".name")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PersonalityDescription(CharacterDetailUILogic view, string personalityTag)
+		-- Returns localized personality description.
+		local tag = self:NormalizePersonalityTag(personalityTag)
+		if tag == "" then
+			return ""
+		end
+		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		if def ~= nil and def.descriptionLocaleKey ~= nil and def.descriptionLocaleKey ~= "" then
+			return _PresentationCopyCatalogLogic:Text(def.descriptionLocaleKey)
+		end
+		local lowerTag = string.lower(tag)
+		return _PresentationCopyCatalogLogic:Text("personality." .. lowerTag .. ".description")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatPersonalityModifiers(CharacterDetailUILogic view, string personalityTag)
+		-- Formats localized modifier bullet points for personality tooltip.
+		local tag = self:NormalizePersonalityTag(personalityTag)
+		if tag == "" then
+			return ""
+		end
+		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil
+		local def = defs ~= nil and defs[tag] or nil
+		local modifiers = def ~= nil and def.modifiers or nil
+		if modifiers == nil then
+			return ""
+		end
+		local lines = {}
+		local heading = _PresentationCopyCatalogLogic:Text("ui.character.087")
+		if heading ~= "" then
+			table.insert(lines, "[" .. heading .. "]")
+		end
+		local effectSpecs = {
+			{ key = "attackScoreFlat", template = "personality.effect.attack_score", format = "flat" },
+			{ key = "retreatScoreFlat", template = "personality.effect.retreat_score", format = "flat" },
+			{ key = "firstStrikeDamageBp", template = "personality.effect.first_strike_damage", format = "percent" },
+			{ key = "traceCheckBonusBp", template = "personality.effect.trace_check_bonus", format = "percent" },
+			{ key = "trapCheckBonusBp", template = "personality.effect.trap_check_bonus", format = "percent" },
+			{ key = "mobilityFlat", template = "personality.effect.mobility", format = "flat" },
+			{ key = "healingDoneBp", template = "personality.effect.healing_done", format = "percent" },
+			{ key = "ambushDamageBp", template = "personality.effect.ambush_damage", format = "percent" },
+			{ key = "partyLuckCalcFlat", template = "personality.effect.party_luck_calc", format = "flat" },
+			{ key = "luckySkillEffectBp", template = "personality.effect.lucky_skill_effect", format = "percent" },
+			{ key = "damageDoneBp", template = "personality.effect.damage_done", format = "percent" },
+			{ key = "nobleAuraFlat", template = "personality.effect.noble_aura", format = "flat_positive" },
+			{ key = "charismaAuraFlat", template = "personality.effect.noble_aura", format = "flat_positive" },
+			{ key = "precisionHitBp", template = "personality.effect.precision_hit", format = "percent" },
+			{ key = "physicalDamageBp", template = "personality.effect.physical_damage", format = "percent" },
+			{ key = "magicDamageBp", template = "personality.effect.magic_damage", format = "percent" },
+			{ key = "damageReductionBp", template = "personality.effect.damage_reduction", format = "percent_reduction" },
+			{ key = "activeCooldownBp", template = "personality.effect.active_cooldown", format = "percent" },
+			{ key = "goldBonusBp", template = "personality.effect.gold_bonus", format = "percent" },
+			{ key = "criticalBp", template = "personality.effect.critical_rate", format = "percent" },
+			{ key = "criticalDamageBp", template = "personality.effect.critical_damage", format = "percent" },
+			{ key = "dodgeBp", template = "personality.effect.dodge_rate", format = "percent" }
+		}
+		for _, spec in ipairs(effectSpecs) do
+			local val = modifiers[spec.key]
+			if val ~= nil and val ~= 0 then
+				local strVal = ""
+				if spec.format == "percent" then
+					local pct = val / 100
+					local formattedPct = (pct == math.floor(pct)) and tostring(math.floor(pct)) or string.format("%.1f", pct)
+					strVal = (pct > 0 and "+" or "") .. formattedPct
+				elseif spec.format == "percent_reduction" then
+					local pct = math.abs(val) / 100
+					local formattedPct = (pct == math.floor(pct)) and tostring(math.floor(pct)) or string.format("%.1f", pct)
+					strVal = formattedPct
+				elseif spec.format == "flat_positive" then
+					strVal = tostring(math.abs(val))
+				else
+					strVal = (val > 0 and "+" or "") .. tostring(val)
+				end
+				local textTpl = _PresentationCopyCatalogLogic:Text(spec.template)
+				local line, _ = string.gsub(textTpl, "{value}", strVal)
+				table.insert(lines, "• " .. line)
+			end
+		end
+		if #lines <= 1 then
+			table.insert(lines, "• " .. _PresentationCopyCatalogLogic:Text("ui.character.003"))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPersonalityTooltip(CharacterDetailUILogic view, table touchPoint)
+		-- Opens and populates the personality tooltip panel for the active character.
+		local character = view:CurrentCharacter()
+		if character == nil or (character.personalityTag or "") == "" then
+			self:HidePersonalityTooltip(view)
+			return
+		end
+		local localizedName = self:PersonalityName(view, character.personalityTag)
+		view.PersonalityTooltipTitle.Text = localizedName
+		view.PersonalityTooltipDescription.Text = self:PersonalityDescription(view, character.personalityTag)
+		view.PersonalityTooltipEffects.Text = self:FormatPersonalityModifiers(view, character.personalityTag)
+		view.PersonalityTooltip.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HidePersonalityTooltip(CharacterDetailUILogic view)
+		-- Hides the personality tooltip panel.
+		if isvalid(view.PersonalityTooltip) then
+			view.PersonalityTooltip.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TogglePersonalityTooltip(CharacterDetailUILogic view)
+		-- Toggles tooltip on mobile or click.
+		if isvalid(view.PersonalityTooltip) and view.PersonalityTooltip.Enable then
+			self:HidePersonalityTooltip(view)
+		else
+			self:ShowPersonalityTooltip(view, nil)
+		end
+	end
+
+end

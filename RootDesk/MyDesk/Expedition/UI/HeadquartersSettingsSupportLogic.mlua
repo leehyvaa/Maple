@@ -1,0 +1,102 @@
+@Logic
+script HeadquartersSettingsSupportLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void RefreshScreen(HeadquartersUILogic view)
+		-- Rebuilds settings copy, language options, and all audio slider values from their owners.
+		if view == nil then return end
+		if isvalid(view.SettingsBodyText) then view.SettingsBodyText.Text = _PresentationCopyCatalogLogic:Text("ui.settings.004") end
+		if isvalid(view.LanguageFieldLabel) then view.LanguageFieldLabel.Text = _PresentationCopyCatalogLogic:Text("ui.settings.006") end
+		local options = _LanguageOptionCatalogLogic:GetOptions()
+		local currentLocaleId = _ClientDisplaySettingsLogic:CurrentLocaleId()
+		local currentOption = _LanguageOptionCatalogLogic:GetOption(currentLocaleId)
+		local currentLabel = currentOption ~= nil
+			and _PresentationCopyCatalogLogic:TextForLocale(currentOption.localeId, currentOption.labelKey)
+			or _PresentationCopyCatalogLogic:Text("ui.settings.010")
+		view.LanguageOptionIds = {}
+		local dropdown = isvalid(view.LanguageDropdownEntity) and view.LanguageDropdownEntity.UIDropdown or nil
+		if dropdown ~= nil then
+			local dataList = {}
+			local selectedIndex = 0
+			for index, option in ipairs(options or {}) do
+				local label = _PresentationCopyCatalogLogic:TextForLocale(option.localeId, option.labelKey)
+				view.LanguageOptionIds[index] = option.localeId
+				dataList[index] = { option.localeId, label }
+				if option.localeId == currentLocaleId then selectedIndex = index end
+			end
+			dropdown.OnRefreshText = function(index, textComp)
+				local data = dataList[index]
+				textComp.Text = data ~= nil and data[2] or ""
+			end
+			dropdown.OnRefreshButtonText = function(index, textComp)
+				local data = dataList[index]
+				textComp.Text = _PresentationCopyCatalogLogic:Text("ui.settings.009")
+					.. " " .. (data ~= nil and data[2] or currentLabel)
+			end
+			dropdown:SetDataList(dataList)
+			dropdown:SetSelectedIndex(selectedIndex, false)
+		end
+		view.IsRefreshingSettingsControls = true
+		self:RefreshSlider(view.VolumeSliderEntity, _ClientDisplaySettingsLogic.MasterVolume)
+		self:RefreshSlider(view.BGMVolumeSliderEntity, _ClientDisplaySettingsLogic.BGMVolume)
+		self:RefreshSlider(view.SFXVolumeSliderEntity, _ClientDisplaySettingsLogic.SFXVolume)
+		if isvalid(view.ReducedMotionButton) then
+			local key = _ClientDisplaySettingsLogic:IsReducedMotion() and "ui.settings.015" or "ui.settings.014"
+			view.ReducedMotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(key)
+		end
+		view.IsRefreshingSettingsControls = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSlider(Entity sliderEntity, number value)
+		-- Applies one normalized settings value without emitting a user-originated write.
+		if isvalid(sliderEntity) and sliderEntity.UISlider ~= nil then
+			sliderEntity.UISlider:SetMinMaxValue(0, 1)
+			sliderEntity.UISlider:SetValue(value)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LayoutChrome(HeadquartersUILogic view, string screenId)
+		-- Keeps settings entry on HOME while preserving the shared back-action layout elsewhere.
+		if view == nil or not isvalid(view.SettingsButton) then return end
+		local onHome = screenId == "HOME"
+		view.SettingsButton.Entity.Enable = onHome
+		local transform = view.SettingsButton.Entity.UITransformComponent
+		local stateTransform = isvalid(view.StateText) and view.StateText.Entity.UITransformComponent or nil
+		if onHome then
+			transform.anchoredPosition = Vector2(-146, -52)
+			transform.RectSize = Vector2(260, 88)
+		end
+		if stateTransform ~= nil then stateTransform.anchoredPosition = Vector2(-492, -48) end
+		log("DE-UI SETTINGS_CHROME screen=" .. screenId
+			.. " enable=" .. tostring(view.SettingsButton.Entity.Enable)
+			.. " pos=" .. tostring(transform.anchoredPosition.x) .. "," .. tostring(transform.anchoredPosition.y)
+			.. " size=" .. tostring(transform.RectSize.x) .. "x" .. tostring(transform.RectSize.y)
+			.. " close=" .. tostring(view.CloseButton.Entity.Enable))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshChrome(HeadquartersUILogic view)
+		-- Refreshes localized labels owned by the headquarters settings chrome.
+		if view == nil then return end
+		if isvalid(view.SettingsButton) then
+			view.SettingsButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.settings.001")
+		end
+		if isvalid(view.SettingsBackButton) then
+			view.SettingsBackButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.settings.005")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SelectLanguage(HeadquartersUILogic view, integer index)
+		-- Applies one catalog-backed locale selection and reports whether it changed successfully.
+		if view == nil then return false end
+		local localeId = view.LanguageOptionIds ~= nil and view.LanguageOptionIds[index] or ""
+		if localeId == "" or not _ClientDisplaySettingsLogic:SetLocale(localeId) then return false end
+		self:RefreshChrome(view)
+		log("DE-UI SETTINGS_LANGUAGE_SELECTED locale=" .. localeId)
+		return true
+	end
+
+end

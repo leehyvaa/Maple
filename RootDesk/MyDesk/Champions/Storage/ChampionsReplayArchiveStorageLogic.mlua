@@ -1,0 +1,107 @@
+@Logic
+script ChampionsReplayArchiveStorageLogic extends Logic
+
+	-- Championship shared-round replay archive: durable payload + in-memory read-through cache.
+	--
+	-- Step 16 (R-2 / role bundle B). Before this class existed the archive was split across two
+	-- DOMAIN classes and both reached into STORAGE directly:
+	--
+	--   ChampionsMatchDomainLogic      -> _SharedEndgameStorageLogic:SaveChampionshipReplay
+	--   ChampionsSimulationDomainLogic -> _SharedEndgameStorageLogic:LoadChampionshipReplay
+	--                                     + an LRU cache held in its own properties
+	--
+	-- The second one was a misplaced responsibility, not just a wrong edge: a replay warehouse with
+	-- an eviction policy has nothing to do with simulating a round. Both halves now live here, so
+	-- the domain classes are back to pure judgement and the durable key namespace has exactly one
+	-- owner.
+	--
+	-- Role STORAGE. It may reach _SharedEndgameStorageLogic (STORAGE), the catalog for its cache
+	-- bound (CATALOG) and _MasterDataValueLogic (UTIL) - deliberately not _AsyncSnapshotLogic,
+	-- which is registered DOMAIN and would invert the layer again for a plain deep copy.
+	--
+	-- The cache is per-server-process and is not authoritative. A miss falls through to the durable
+	-- record; a durable miss returns nil and the caller degrades to the pending-job projection.
+
+	property table ReplayCache = nil
+
+	property table ReplayCacheOrder = nil
+
+	@ExecSpace("ServerOnly")
+	method string BuildCacheKey(string seasonId, string matchId, integer roundIndex, string variantKey)
+		-- Owns the durable key format so no domain class has to know how a replay is addressed.
+		local baseKey = tostring(seasonId or "") .. ":" .. tostring(matchId or "")
+			.. ":R" .. tostring(roundIndex or 0)
+		if variantKey ~= nil and variantKey ~= "" then
+			return baseKey .. ":V" .. variantKey
+		end
+		return baseKey
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PutReplay(string cacheKey, table replay)
+		-- Inserts a detached copy and evicts in insertion order once the configured bound is passed.
+		if cacheKey == nil or cacheKey == "" or replay == nil then
+			return
+		end
+		self.ReplayCache = self.ReplayCache or {}
+		self.ReplayCacheOrder = self.ReplayCacheOrder or {}
+		if self.ReplayCache[cacheKey] == nil then
+			table.insert(self.ReplayCacheOrder, cacheKey)
+		end
+		self.ReplayCache[cacheKey] = _MasterDataValueLogic:CopyValue(replay)
+		local cacheMax = _ChampionsLeagueCatalogLogic:GetRuleInteger("SIMULATION_CACHE_MAX")
+		if cacheMax < 1 then
+			cacheMax = 1
+		end
+		while #self.ReplayCacheOrder > cacheMax do
+			local expiredKey = table.remove(self.ReplayCacheOrder, 1)
+			self.ReplayCache[expiredKey] = nil
+		end
+		log("DE-CHAMPIONS REPLAY_CACHE_PUT key=" .. cacheKey)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveReplay(string cacheKey, table replay)
+		-- Persists the shared archive, then caches it so the round that just produced it reads locally.
+		--
+		-- Returns `retryable = true` only on a durable-release failure. In Maker the durable path is
+		-- a process-local map, so a failure there must not abort a round that is otherwise valid -
+		-- that was the pre-existing behaviour and it is preserved verbatim.
+		if cacheKey == nil or cacheKey == "" or replay == nil then
+			return { ok = false, code = "CHAMPIONS_REPLAY_MISSING", durable = false }
+		end
+		local saved = _SharedEndgameStorageLogic:SaveChampionshipReplay(cacheKey, replay)
+		if saved == nil or saved.ok ~= true then
+			local code = saved ~= nil and saved.code or "CHAMPIONS_REPLAY_STORE_FAILED"
+			log("DE-CHAMPIONS REPLAY_STORE_FAILED key=" .. cacheKey .. " code=" .. tostring(code))
+			if _SharedEndgameStorageLogic:IsDurableRelease() then
+				return { ok = false, code = code, retryable = true, durable = true }
+			end
+			self:PutReplay(cacheKey, replay)
+			return { ok = true, code = "OK", durable = false, degraded = true,
+				payloadBytes = saved ~= nil and saved.payloadBytes or 0 }
+		end
+		self:PutReplay(cacheKey, replay)
+		return { ok = true, code = "OK", durable = saved.durable == true,
+			payloadBytes = saved.payloadBytes or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadReplay(string cacheKey)
+		-- Read-through: cache first, then the durable record. Returns a detached copy or nil.
+		self.ReplayCache = self.ReplayCache or {}
+		local cached = self.ReplayCache[cacheKey or ""]
+		if cached ~= nil then
+			return _MasterDataValueLogic:CopyValue(cached)
+		end
+		local loaded = _SharedEndgameStorageLogic:LoadChampionshipReplay(cacheKey or "")
+		if loaded == nil or loaded.ok ~= true or loaded.replay == nil then
+			return nil
+		end
+		self:PutReplay(cacheKey, loaded.replay)
+		log("DE-CHAMPIONS REPLAY_CACHE_LOAD_DURABLE key=" .. tostring(cacheKey)
+			.. " durable=" .. tostring(loaded.durable == true))
+		return _MasterDataValueLogic:CopyValue(loaded.replay)
+	end
+
+end

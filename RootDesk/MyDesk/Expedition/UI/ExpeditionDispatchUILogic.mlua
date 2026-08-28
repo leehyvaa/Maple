@@ -1,4 +1,5 @@
-@Logic
+
+@Logic
 script ExpeditionDispatchUILogic extends Logic
 	-- Support entry contract: dispatch lifecycle support logic receives this facade as a typed view (R-2).
 
@@ -134,7 +135,11 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property table RemainLabels = nil
 
-	property string OriginalContentImageRuid = "c26a3cc43a2347979a54ad4d35292271"
+	-- Filled by CaptureDungeonSelectionBackground from the live entity; the authored default belongs to
+	-- ExpeditionDispatchUI.ui, not to a literal here. RestoreDungeonSelectionBackground is already
+	-- guarded on DispatchBackgroundCaptured and on this being non-empty, so an empty value makes
+	-- restore a no-op instead of stamping a literal that may no longer match the .ui.
+	property string OriginalContentImageRuid = ""
 
 	property boolean DispatchBackgroundCaptured = false
 
@@ -160,7 +165,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self.DispatchPurpose = ""
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
@@ -168,7 +173,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenWithPurpose(string payloadJson)
 		-- Opens a fresh dispatch session after restoring any stale preview background.
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self.DispatchPurpose = ""
 		if string.find(payloadJson or "", "ALLIANCE_WAR", 1, true) ~= nil then
 			self.DispatchPurpose = "ALLIANCE_WAR"
@@ -327,6 +332,7 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		self.SelectedMemberIds = {}
 		self:SetStep("DUNGEON")
+		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_SQUAD_SELECTED")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -347,7 +353,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if run == nil then
 			return
 		end
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ squadId = self.SelectedSquadId,
@@ -361,7 +367,7 @@ script ExpeditionDispatchUILogic extends Logic
 	method void SelectGrade(string grade)
 		-- Delegates SelectGrade and clears the explicit dungeon confirmation state.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("default", grade)
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self:RefreshDungeonSelection()
 		log("DE-DISPATCH GRADE_VISUAL grade=" .. tostring(self.SelectedGrade))
 	end
@@ -397,98 +403,9 @@ script ExpeditionDispatchUILogic extends Logic
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
 		self:RefreshDungeonSelection()
-		self:ApplyDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self)
 		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
-	end
-
-	@ExecSpace("ClientOnly")
-	method Entity ResolveContentEntity()
-		-- Resolves the Content entity (/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content)
-		if isvalid(self.ContentEntity) then
-			return self.ContentEntity
-		end
-		local content = _EntityService:GetEntity("e44a2daa-2e3e-4b16-950a-f42173ac2707")
-		if isvalid(content) then
-			self.ContentEntity = content
-			return content
-		end
-		content = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content")
-		if isvalid(content) then
-			self.ContentEntity = content
-			return content
-		end
-		if isvalid(self.ScreenRoot) then
-			local window = self.ScreenRoot:GetChildByName("Window")
-			if isvalid(window) then
-				local child = window:GetChildByName("Content")
-				if isvalid(child) then
-					self.ContentEntity = child
-					return child
-				end
-			end
-		end
-		return nil
-	end
-
-	@ExecSpace("ClientOnly")
-	method void CaptureDungeonSelectionBackground()
-		-- Captures default UI content background image RUID once before dungeon preview.
-		if self.DispatchBackgroundCaptured then
-			return
-		end
-		local contentEntity = self:ResolveContentEntity()
-		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
-			local imageRuid = contentEntity.SpriteGUIRendererComponent.ImageRUID
-			local ruidStr = type(imageRuid) == "table" and (imageRuid.DataId or "") or tostring(imageRuid or "")
-			if ruidStr ~= "" then
-				self.OriginalContentImageRuid = ruidStr
-			end
-		end
-		self.DispatchBackgroundCaptured = true
-		log("DE-DISPATCH UI_CONTENT_BACKGROUND_CAPTURED contentRuid=" .. tostring(self.OriginalContentImageRuid))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyDungeonSelectionBackground()
-		-- Applies the sprite image registered for the selected dungeon to /ui/ExpeditionDispatchUI/ScreenRoot/Window/Content.
-		local dungeonId = self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or ""
-		local ruid = dungeonId ~= ""
-			and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND")
-			or ""
-		if ruid == "" and dungeonId ~= "" then
-			local fallbacks = {
-				DUN_LOW_FOREST = "d025b2a8ae064e9a83f73164028782fa",
-				DUN_LOW_LAVA = "cb353b44520f4d10ad45062c3e7adfe5",
-				DUN_LOW_RUINS = "e0420936cb154b19a683c6092b063e93"
-			}
-			ruid = fallbacks[dungeonId] or ""
-		end
-		if ruid == "" then
-			self:RestoreDungeonSelectionBackground()
-			return
-		end
-		self:CaptureDungeonSelectionBackground()
-		local contentEntity = self:ResolveContentEntity()
-		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
-			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
-			log("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLIED dungeon=" .. tostring(dungeonId) .. " ruid=" .. tostring(ruid))
-		else
-			log_warning("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLY_FAILED dungeon=" .. tostring(dungeonId))
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RestoreDungeonSelectionBackground()
-		-- Restores the original ImageRUID of /ui/ExpeditionDispatchUI/ScreenRoot/Window/Content.
-		if not self.DispatchBackgroundCaptured then
-			return
-		end
-		local contentEntity = self:ResolveContentEntity()
-		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil and self.OriginalContentImageRuid ~= "" then
-			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(self.OriginalContentImageRuid)
-		end
-		self.DispatchBackgroundCaptured = false
-		log("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORED")
+		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -498,26 +415,19 @@ script ExpeditionDispatchUILogic extends Logic
 			return
 		end
 		local colors = buttonIn.Colors
-		if selected then
-			colors.NormalColor = Color(1.0, 0.78, 0.36, 1.0)
-			colors.HighlightedColor = Color(1.0, 0.88, 0.58, 1.0)
-			colors.PressedColor = Color(0.88, 0.61, 0.20, 1.0)
-			colors.SelectedColor = Color(1.0, 0.78, 0.36, 1.0)
-		else
-			colors.NormalColor = Color(1.0, 1.0, 1.0, 1.0)
-			colors.HighlightedColor = Color(0.96, 0.96, 0.96, 1.0)
-			colors.PressedColor = Color(0.78, 0.78, 0.78, 1.0)
-			colors.SelectedColor = Color(1.0, 1.0, 1.0, 1.0)
-		end
+		local state = selected and "SELECTED" or "IDLE"
+		colors.NormalColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_NORMAL")
+		colors.HighlightedColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_HIGHLIGHT")
+		colors.PressedColor = _ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_PRESSED")
+		colors.SelectedColor = colors.NormalColor
 		buttonIn.Colors = colors
 		buttonIn.Selectable = false
 		if buttonIn.Entity.SpriteGUIRendererComponent ~= nil then
 			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
 		end
 		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
-			buttonIn.Entity.TextGUIRendererComponent.FontColor = selected
-				and Color(0.10, 0.18, 0.28, 1.0)
-				or Color(1.0, 0.968627453, 0.9098039, 1.0)
+			buttonIn.Entity.TextGUIRendererComponent.FontColor =
+				_ExpeditionDispatchRosterPresenterLogic:ResolveColor("CHOICE_" .. state .. "_LABEL")
 		end
 	end
 
@@ -641,165 +551,6 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyRosterAvatars()
-		-- Updates client presentation state for apply roster avatars.
-		self:RebuildRosterCharacters()
-		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatars(
-			self.RosterCharacters, self.MemberAvatarEntities)
-		self:ApplySquadPreviewAvatars()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplySquadPreviewAvatars()
-		-- Applies the three authored member previews in each squad row after appearance preloading.
-		local avatars = self.SquadPreviewAvatarEntities or {}
-		for squadIndex = 1, 3 do
-			local squad = self:GetSquad(squadIndex)
-			local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
-			for memberIndex = 1, 3 do
-				local avatarIndex = (squadIndex - 1) * 3 + memberIndex
-				local characterId = memberIds[memberIndex]
-				local character = characterId ~= nil and self:FindRosterCharacter(characterId) or nil
-				_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
-					avatars[avatarIndex], character, self.RosterAvatarsReady)
-			end
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void UpdateSquadRowStatus(integer index, string status)
-		-- Updates only the live status label without rebuilding the whole squad overview.
-		local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
-			.. tostring(index) .. "Button/InfoPanel/StatusText"
-		local statusEntity = _EntityService:GetEntityByPath(path)
-		if isvalid(statusEntity) then
-			statusEntity.TextGUIRendererComponent.Text = status
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RenderSquadRow(integer index, table squad, string status)
-		-- Renders one structured squad row with member names, assignment summary, and combat power.
-		local basePath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
-			.. tostring(index) .. "Button"
-		local titleEntity = _EntityService:GetEntityByPath(basePath .. "/SquadTitle")
-		local summaryEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/SummaryText")
-		local powerEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/PowerText")
-		if isvalid(titleEntity) then
-			titleEntity.TextGUIRendererComponent.Text = tostring(index) .. "소대"
-		end
-		self:UpdateSquadRowStatus(index, status)
-		if isvalid(summaryEntity) then
-			summaryEntity.TextGUIRendererComponent.Text = self:MemberSummary(squad)
-		end
-		local power = 0
-		local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
-		for memberIndex = 1, 3 do
-			local characterId = memberIds[memberIndex]
-			local character = characterId ~= nil and self:FindRosterCharacter(characterId) or nil
-			local namePath = basePath .. "/MemberGroup/Member" .. tostring(memberIndex) .. "/NameText"
-			local nameEntity = _EntityService:GetEntityByPath(namePath)
-			if isvalid(nameEntity) then
-				nameEntity.TextGUIRendererComponent.Text = character ~= nil and self:CharacterName(character) or "—"
-			end
-			if character ~= nil then
-				power += character.power or 0
-			end
-		end
-		if isvalid(powerEntity) then
-			powerEntity.TextGUIRendererComponent.Text = "CP " .. tostring(math.floor(power))
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void WarmRosterAvatars()
-		-- Updates client presentation state for warm roster avatars.
-		if self.Snapshot == nil then
-			return
-		end
-		self.RosterAvatarsReady = false
-		self.AvatarWarmSerial += 1
-		local requestSerial = self.AvatarWarmSerial
-		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(self.MemberAvatarEntities)
-		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(self.SquadPreviewAvatarEntities)
-		_AvatarAppearanceUILogic:PreloadCharacters(self.Snapshot.characters, function(loaded)
-			if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then
-				return
-			end
-			self:ApplyRosterAvatars()
-			if not loaded then
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.044")
-			end
-			if self.AvatarRevealTimerId > 0 then
-				_TimerService:ClearTimer(self.AvatarRevealTimerId)
-			end
-			self.AvatarRevealTimerId = _TimerService:SetTimerOnce(function()
-				self.AvatarRevealTimerId = 0
-				if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then
-					return
-				end
-				self.RosterAvatarsReady = true
-				_ExpeditionDispatchRosterPresenterLogic:RevealRosterAvatars(
-					self.RosterCharacters, self.MemberAvatarEntities)
-				self:ApplySquadPreviewAvatars()
-				log("DE-DISPATCH ROSTER_AVATAR_READY count="
-					.. tostring(self.RosterCharacters ~= nil and #self.RosterCharacters or 0))
-			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS"))
-		end)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PrepareDetailAvatar(table character)
-		-- Updates client presentation state for prepare detail avatar.
-		if not isvalid(self.DetailAvatarEntity) then
-			return
-		end
-		self.DetailAvatarSerial += 1
-		local requestSerial = self.DetailAvatarSerial
-		self.DetailAvatarEntity.Enable = false
-		if character == nil or (character.renderAppearance == nil and character.appearance == nil) then
-			return
-		end
-		local appearance = character.renderAppearance or character.appearance
-		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if requestSerial ~= self.DetailAvatarSerial or not self.SessionActive then
-				return
-			end
-			if not loaded then
-				return
-			end
-			_ExpeditionDispatchRosterPresenterLogic:ApplyDetailAvatar(self.DetailAvatarEntity, appearance)
-			if self.DetailAvatarTimerId > 0 then
-				_TimerService:ClearTimer(self.DetailAvatarTimerId)
-			end
-			self.DetailAvatarTimerId = _TimerService:SetTimerOnce(function()
-				self.DetailAvatarTimerId = 0
-				if requestSerial == self.DetailAvatarSerial and self.SessionActive and self.CurrentStep == "MEMBERS" then
-					self.DetailAvatarEntity.Enable = true
-				end
-			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS"))
-		end)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RenderSelectedCharacterDetail(table character)
-		-- Updates client presentation state for render selected character detail.
-		local dto = _ExpeditionDispatchSelectionPolicyLogic:BuildCharacterDetail(self.Snapshot, character)
-		_ExpeditionDispatchRosterPresenterLogic:ApplyCharacterDetail(dto, {
-			detailAvatarEntity = self.DetailAvatarEntity,
-			detailNameEntity = self.DetailNameEntity,
-			detailStatusEntity = self.DetailStatusEntity,
-			detailStatsEntity = self.DetailStatsEntity,
-			detailEquipmentEntity = self.DetailEquipmentEntity,
-			equipmentChangeEntity = self.EquipmentChangeEntity
-		})
-		if character ~= nil then
-			self.SelectedDetailCharacterId = character.characterId
-			self:PrepareDetailAvatar(character)
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OpenEquipmentChange()
 		-- Opens equipment change in the owning client UI surface.
 		local character = self:FindRosterCharacter(self.SelectedDetailCharacterId)
@@ -847,7 +598,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if character == nil then
 			return
 		end
-		self:RenderSelectedCharacterDetail(character)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail(self, character)
 		local lock = self:CharacterLockLabel(character)
 		local transition = _ExpeditionDispatchSelectionPolicyLogic:ToggleMember(
 			self.Snapshot, self.SelectedMemberIds, character.characterId, lock)
@@ -863,6 +614,11 @@ script ExpeditionDispatchUILogic extends Logic
 			return
 		end
 		self:RenderMemberSelection()
+		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
+		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
+		if memberRequired > 0 and #self.SelectedMemberIds == memberRequired then
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -876,7 +632,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if self.MemberRecycler ~= nil then
 			self.MemberRecycler:SetTotalCount(#dto.entries, false)
 		end
-		self:RenderSelectedCharacterDetail(dto.detailCharacter)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail(self, dto.detailCharacter)
 		_ExpeditionDispatchRosterPresenterLogic:ApplySelectionSummary(dto, {
 			selectionTextEntity = self.SelectionTextEntity,
 			confirmMembersEntity = self.ConfirmMembersEntity,
@@ -910,6 +666,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if self.CurrentStep == "DUNGEON" then
 			if self.SelectedDungeon ~= nil then
 				self:SetStep("MEMBERS")
+				_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_CONFIRMED")
 			end
 			return
 		end
@@ -918,39 +675,6 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 	end
 
-	@ExecSpace("ClientOnly")
-	method void UpdateMemberRecycleCell(integer index, Entity entity)
-		if not isvalid(entity) then return end
-		local entityKey = tostring(entity.Id)
-		local previousIndex = self.MemberCellIndexes[entityKey]
-		if previousIndex ~= nil and previousIndex ~= index then
-			self.MemberAvatarEntities[previousIndex] = nil
-		end
-		self.MemberCellIndexes[entityKey] = index
-		self.MemberAvatarEntities[index] = entity:GetChildByName("Avatar")
-		local nameEntity = entity:GetChildByName("NameLevelText")
-		local stateEntity = entity:GetChildByName("StateBadge")
-		local starEntities = {
-			entity:GetChildByName("Star1"),
-			entity:GetChildByName("Star2"),
-			entity:GetChildByName("Star3"),
-			entity:GetChildByName("Star4"),
-			entity:GetChildByName("Star5")
-		}
-		if self.MemberCellBindings[entityKey] == nil then
-			local connection = entity:ConnectEvent(ButtonClickEvent, function()
-				local currentIndex = self.MemberCellIndexes[entityKey]
-				if currentIndex ~= nil then self:ToggleMember(currentIndex) end
-			end)
-			self.MemberCellBindings[entityKey] = { entity = entity, connection = connection }
-		end
-		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(
-			self.MemberEntries[index], entity, nameEntity, stateEntity, starEntities)
-		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
-			self.MemberAvatarEntities[index],
-			self.RosterCharacters ~= nil and self.RosterCharacters[index] or nil,
-			self.RosterAvatarsReady)
-	end
 
 	@ExecSpace("ClientOnly")
 	method void ConfirmMembers()
@@ -985,8 +709,10 @@ script ExpeditionDispatchUILogic extends Logic
 		if isvalid(self.ConfirmMembersEntity) then
 			self.ConfirmMembersEntity.ButtonComponent.Enable = false
 		end
+		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(self.Snapshot, "FORMATION_CHANGED",
+			self.SelectedSquadId, "dispatch-set-squad-")
 		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge,self.SelectedSquadId, self.SelectedMemberIds[1], self.SelectedMemberIds[2],
-			self.SelectedMemberIds[memberRequired], squad.version or 1, "dispatch-set-squad-" .. _UtilLogic:NewGuid())
+			self.SelectedMemberIds[memberRequired], squad.version or 1, actionId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1019,7 +745,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=MANUAL")
 			return
 		end
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -1054,7 +780,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=AUTO")
 			return
 		end
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -1067,7 +793,7 @@ script ExpeditionDispatchUILogic extends Logic
 	method void SetStep(string step)
 		-- Updates client presentation state for set step.
 		if step == "SQUADS" then
-			self:RestoreDungeonSelectionBackground()
+			_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		end
 		self.CurrentStep = step
 		self:RefreshStepRail(step)
@@ -1166,7 +892,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Closes the dispatch flow and releases its countdown timer.
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		self.SessionActive = false
 		self.RequestPhase = "IDLE"
 		self.RosterAvatarsReady = false
@@ -1190,14 +916,15 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnEndPlay("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnDispatchRequestResult(UIPresentationEvent event)
-		-- Handles the on dispatch request result event for the owning runtime object.
+		-- Decodes the envelope and lets the lifecycle support apply it: which request this screen owns,
+		-- and what the step/status/roster state becomes, is session behaviour, not event plumbing.
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action,
 			event.PayloadJson,
@@ -1205,86 +932,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if envelope == nil then
 			return
 		end
-		if not self.SessionActive then
-			return
-		end
-		local operation = event.Action
-		local ownsInitialLoad = operation == "Load" and self.RequestPhase == "LOADING:INITIAL"
-		local ownsRefreshLoad = operation == "Load" and self.RequestPhase == "LOADING:REFRESH"
-		local ownsSetSquad = operation == "SetSquad" and self.RequestPhase == "COMMAND:SET_SQUAD"
-		local ownsWarDispatch = operation == "AllianceWarDispatch" and self.DispatchPurpose == "ALLIANCE_WAR"
-		if ownsWarDispatch then
-			if envelope.ok ~= true then
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
-					.. tostring(envelope.code)
-				return
-			end
-			self.DispatchPurpose = ""
-			log("DE-DUNGEON-UI RAID_DISPATCH_CONFIRMED")
-			_UIScreenStateLogic:Navigate("SHOW_BASE", "")
-			return
-		end
-		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad then
-			return
-		end
-		if envelope.ok ~= true then
-			self.RequestPhase = "IDLE"
-			self.StatusText.Text = ownsSetSquad
-					and (_PresentationCopyCatalogLogic:Text("ui.dispatch.085")
-					.. tostring(envelope.code)
-					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.086"))
-				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
-			if ownsSetSquad and isvalid(self.ConfirmMembersEntity) then
-				local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
-				local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-				self.ConfirmMembersEntity.ButtonComponent.Enable = memberRequired > 0 and #self.SelectedMemberIds == memberRequired
-			end
-			return
-		end
-		self.Snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if self.Snapshot == nil then
-			self.RequestPhase = "IDLE"
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
-			return
-		end
-		if not self:LoadCatalog() then
-			self.RequestPhase = "IDLE"
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
-			return
-		end
-		if self.SelectedGrade == "" then
-			self:SelectGrade("LOWER")
-		end
-		if ownsSetSquad then
-			self.RequestPhase = "IDLE"
-			if self.DispatchPurpose == "ALLIANCE_WAR" then
-				local bridge = self:GetBridge()
-				if bridge == nil or #self.SelectedMemberIds < 3 then
-					self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
-					return
-				end
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
-				_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, "DungeonExplorers",
-					"alliance-war-dispatch-" .. _UtilLogic:NewGuid())
-				log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")
-				return
-			end
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
-			self:SetStep("MODE")
-			local squadRules = self.Snapshot.squadRules or {}
-			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. self.SelectedSquadId
-				.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
-		elseif ownsRefreshLoad then
-			self.RequestPhase = "IDLE"
-			self:WarmRosterAvatars()
-			self:SetStep("MEMBERS")
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.090")
-			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(self.SelectedDetailCharacterId))
-		else
-			self.RequestPhase = "IDLE"
-			self:WarmRosterAvatars()
-			self:SetStep("SQUADS")
-		end
+		_ExpeditionDispatchLifecycleSupportLogic:ApplyDispatchRequestResult(self, event, envelope)
 	end
 
 
@@ -1302,7 +950,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		self:RestoreDungeonSelectionBackground()
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		_ExpeditionDispatchLifecycleSupportLogic:SupportResetSession("default")
 	end
 

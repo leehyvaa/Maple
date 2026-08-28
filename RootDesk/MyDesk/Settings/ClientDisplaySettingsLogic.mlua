@@ -1,0 +1,233 @@
+@Logic
+script ClientDisplaySettingsLogic extends Logic
+
+	property string StatLabelMode = "KO"
+
+	property boolean VerboseHotPathLogs = false
+
+	property number MasterVolume = 1
+	property number BGMVolume = 1
+	property number SFXVolume = 1
+	property boolean AudioSettingsLoaded = false
+	property boolean DisplaySettingsLoaded = false
+	property boolean ReducedMotion = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms client display settings are available for UI label formatting.
+		local localeId = _PresentationCopyCatalogLogic:CurrentLocaleId()
+		self.StatLabelMode = localeId == "en" and "EN" or "KO"
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, false)
+		_PresentationAssetVariantCatalogLogic:PreloadGroup("GLOBAL_UI")
+		log("DE-UI DISPLAY_SETTINGS_READY locale=" .. localeId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean UsesEnglishStatLabels()
+		-- Returns whether English abbreviations should be shown for stats.
+		return _PresentationCopyCatalogLogic:CurrentLocaleId() == "en"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShouldLogHotPath()
+		-- Gates per-tick presentation and replay diagnostic logs behind operator policy.
+		if self.VerboseHotPathLogs == true then
+			return true
+		end
+		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("VERBOSE_HOT_PATH_LOGS") > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetVerboseHotPathLogs(boolean enabled)
+		-- Enables or disables opt-in high-frequency presentation diagnostics for this client session.
+		self.VerboseHotPathLogs = enabled
+		log("DE-SETTINGS verboseLogs=" .. tostring(enabled))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMasterVolume(number value)
+		-- Applies a local master-volume edit and makes it authoritative over a late bootstrap response.
+		self.MasterVolume = math.max(0, math.min(1, value))
+		self.AudioSettingsLoaded = true
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, true)
+		self:PublishAudioSettingsChanged("LOCAL_CHANGED")
+		log("DE-SETTINGS masterVolume=" .. tostring(self.MasterVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetBGMVolume(number value)
+		-- Applies a local BGM-volume edit and immediately updates the active fade or track.
+		self.BGMVolume = math.max(0, math.min(1, value))
+		self.AudioSettingsLoaded = true
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, true)
+		self:PublishAudioSettingsChanged("LOCAL_CHANGED")
+		log("DE-SETTINGS bgmVolume=" .. tostring(self.BGMVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSFXVolume(number value)
+		-- Applies a local SFX-volume edit through the shared audio-settings event contract.
+		self.SFXVolume = math.max(0, math.min(1, value))
+		self.AudioSettingsLoaded = true
+		self:PublishAudioSettingsChanged("LOCAL_CHANGED")
+		log("DE-SETTINGS sfxVolume=" .. tostring(self.SFXVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAudioSettings(table settings)
+		-- Applies the single accepted server bootstrap snapshot and unlocks audio playback.
+		if settings == nil then return end
+		if self.AudioSettingsLoaded then return end
+		self.MasterVolume = math.max(0, math.min(1, tonumber(settings.masterVolume) or 1))
+		self.BGMVolume = math.max(0, math.min(1, tonumber(settings.bgmVolume) or 1))
+		self.SFXVolume = math.max(0, math.min(1, tonumber(settings.sfxVolume) or 1))
+		self.AudioSettingsLoaded = true
+		_BGMStateLogic:OnVolumeSettingsChanged(self.MasterVolume, self.BGMVolume, true)
+		self:PublishAudioSettingsChanged("LOADED")
+		log("DE-AUDIO SETTINGS_APPLIED master=" .. tostring(self.MasterVolume)
+			.. " bgm=" .. tostring(self.BGMVolume) .. " sfx=" .. tostring(self.SFXVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishAudioSettingsChanged(string action)
+		-- Broadcasts one normalized audio snapshot to persistence and playback consumers.
+		_UIPresentationEventBusLogic:Publish("AUDIO_SETTINGS", action, _HttpService:JSONEncode({
+			masterVolume = self.MasterVolume, bgmVolume = self.BGMVolume, sfxVolume = self.SFXVolume,
+			loaded = self.AudioSettingsLoaded
+		}))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnServerAudioSettings(UIPresentationEvent event)
+		-- Accepts only the persistence owner's first validated bootstrap snapshot.
+		if event.Topic ~= "AUDIO_SETTINGS" or event.Action ~= "SERVER_LOADED" then return end
+		local settings = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "AUDIO_SETTINGS")
+		if settings ~= nil then self:ApplyAudioSettings(settings) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetReducedMotion(boolean enabled)
+		-- Applies a local reduced-motion edit and makes it authoritative over a late bootstrap response.
+		self.ReducedMotion = enabled
+		self.DisplaySettingsLoaded = true
+		self:PublishDisplaySettingsChanged("LOCAL_CHANGED")
+		log("DE-SETTINGS reducedMotion=" .. tostring(enabled))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDisplaySettings(table settings)
+		-- Applies the single accepted server bootstrap snapshot for accessibility display settings.
+		if settings == nil then
+			return
+		end
+		if self.DisplaySettingsLoaded then
+			return
+		end
+		self.ReducedMotion = settings.reducedMotion == true
+		self.DisplaySettingsLoaded = true
+		self:PublishDisplaySettingsChanged("LOADED")
+		log("DE-DISPLAY SETTINGS_APPLIED reducedMotion=" .. tostring(self.ReducedMotion))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishDisplaySettingsChanged(string action)
+		-- Broadcasts one normalized display snapshot to persistence and motion consumers.
+		_UIPresentationEventBusLogic:Publish("DISPLAY_SETTINGS", action, _HttpService:JSONEncode({
+			schemaVersion = 1,
+			reducedMotion = self.ReducedMotion,
+			loaded = self.DisplaySettingsLoaded
+		}))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnServerDisplaySettings(UIPresentationEvent event)
+		-- Accepts only the persistence owner's first validated bootstrap snapshot.
+		if event.Topic ~= "DISPLAY_SETTINGS" or event.Action ~= "SERVER_LOADED" then
+			return
+		end
+		local settings = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "DISPLAY_SETTINGS")
+		if settings ~= nil then
+			self:ApplyDisplaySettings(settings)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsReducedMotion()
+		-- Returns whether presentation motion should use its reduced variant.
+		return self.ReducedMotion == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SetLocale(string localeId)
+		-- Applies one supported locale and refreshes localized UI bindings atomically.
+		local changed = _PresentationCopyCatalogLogic:SetLocale(localeId)
+		if not changed then
+			return false
+		end
+		self.StatLabelMode = _PresentationCopyCatalogLogic:CurrentLocaleId() == "en" and "EN" or "KO"
+		_LocalizedUIBindingLogic:ApplyAll()
+		_UIPresentationEventBusLogic:Publish("LOCALIZATION", "LOCALE_CHANGED",
+			_PresentationCopyCatalogLogic:CurrentLocaleId())
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrentLocaleId()
+		-- Returns the locale identifier owned by the presentation copy catalog.
+		return _PresentationCopyCatalogLogic:CurrentLocaleId()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatLabelModeText()
+		-- Builds the settings toggle label for the current mode.
+		local option = _LanguageOptionCatalogLogic:GetOption(self:CurrentLocaleId())
+		return option ~= nil
+			and _PresentationCopyCatalogLogic:TextForLocale(option.localeId, option.labelKey)
+			or _PresentationCopyCatalogLogic:Text("ui.settings.010")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatLabel(string stat)
+		-- Returns the player-facing label for one combat stat key.
+		if self:UsesEnglishStatLabels() then
+			local english = {
+				str = "STR", agi = "AGI", int = "INT", vit = "VIT",
+				sense = "SENSE", luck = "LUCK"
+			}
+			return english[stat] or string.upper(tostring(stat or ""))
+		end
+		local names = {
+			str = _PresentationCopyCatalogLogic:Text("ui.maintenance.039"),
+			agi = _PresentationCopyCatalogLogic:Text("ui.maintenance.040"),
+			int = _PresentationCopyCatalogLogic:Text("ui.maintenance.041"),
+			vit = _PresentationCopyCatalogLogic:Text("ui.maintenance.042"),
+			sense = _PresentationCopyCatalogLogic:Text("ui.maintenance.043"),
+			luck = _PresentationCopyCatalogLogic:Text("ui.maintenance.044")
+		}
+		return names[stat] or tostring(stat or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatStatPair(string leftKey, any leftValue, string rightKey, any rightValue)
+		-- Formats two stats on one line using the active language mode.
+		return self:StatLabel(leftKey) .. " " .. tostring(leftValue or 0)
+			.. "   " .. self:StatLabel(rightKey) .. " " .. tostring(rightValue or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatCharacterStats(table stats)
+		-- Formats the six core stats for character detail panels.
+		stats = stats or {}
+		return self:StatLabel("str") .. " " .. tostring(stats.str or 0)
+			.. "   " .. self:StatLabel("agi") .. " " .. tostring(stats.agi or 0)
+			.. "   " .. self:StatLabel("int") .. " " .. tostring(stats.int or 0)
+			.. "\n" .. self:StatLabel("vit") .. " " .. tostring(stats.vit or 0)
+			.. "   " .. self:StatLabel("sense") .. " " .. tostring(stats.sense or 0)
+			.. "   " .. self:StatLabel("luck") .. " " .. tostring(stats.luck or 0)
+	end
+
+end

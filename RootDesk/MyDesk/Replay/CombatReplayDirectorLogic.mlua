@@ -94,7 +94,7 @@ script CombatReplayDirectorLogic extends Logic
 		if nextCue ~= nil then
 			self.CursorTick = math.max(0, (nextCue.tick or 1) - 1)
 		end
-		log("DE-PRESENTATION INTRO_COMPLETE resumeTick=" .. tostring(self.CursorTick))
+		if not Environment:IsPublishedPlay() then log("DE-PRESENTATION INTRO_COMPLETE resumeTick=" .. tostring(self.CursorTick)) end
 		self:ScheduleTick()
 	end
 
@@ -143,7 +143,7 @@ script CombatReplayDirectorLogic extends Logic
 		-- Sends one replay cue through the presentation event contract.
 		_UIPresentationEventBusLogic:Replay("CUE", _HttpService:JSONEncode(cue))
 		if cue.type == "end" or cue.type == "END" then
-			log("DE-PRESENTATION REPLAY_COMPLETE tick=" .. tostring(cue.tick) .. " winner=" .. cue.winner)
+			if not Environment:IsPublishedPlay() then log("DE-PRESENTATION REPLAY_COMPLETE tick=" .. tostring(cue.tick) .. " winner=" .. cue.winner) end
 		end
 	end
 

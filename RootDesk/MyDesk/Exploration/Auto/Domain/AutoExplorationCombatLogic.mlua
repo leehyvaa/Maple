@@ -125,7 +125,8 @@ script AutoExplorationCombatLogic extends Logic
 			resolvedDungeonId, repositoryKind, battleSeed,
 			resolvedGradeOrder, resolvedTheme, hiddenMonsterId,
 			collapseActive)
-		encounter = _DungeonExplorationRulesLogic:ApplyRunBossTier(encounter, run.environment, encounterKind)
+		encounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
+			encounter, run.environment, encounterKind, resolvedGradeOrder)
 		local mutation = run.environment.weeklyMutation
 		if mutation ~= nil and mutation.monsterAttackIncreased == true then
 			local mutationPercent = _AutoExplorationPolicyCatalogLogic:GetInteger("MUTATION_MONSTER_POWER_PERCENT")
@@ -142,14 +143,14 @@ script AutoExplorationCombatLogic extends Logic
 		end
 		local snapshotResult = self:BuildContinuousCombatSnapshots(party)
 		if not snapshotResult.ok then
-			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party,
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportAbortGlobalNodeFunction(run, party,
 				party.nodeId, "MEMBER_HP_INVALID")
 			return "MEMBER_HP_INVALID"
 		end
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
 		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)
 		if not hpResult.ok then
-			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party,
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportAbortGlobalNodeFunction(run, party,
 				party.nodeId, "MEMBER_HP_APPLY_FAILED")
 			return "MEMBER_HP_INVALID"
 		end
@@ -164,7 +165,7 @@ script AutoExplorationCombatLogic extends Logic
 		local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
 			party, run.dungeonTheme or "", "COMBAT_END")
 		if not themeResult.ok then
-			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party,
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportAbortGlobalNodeFunction(run, party,
 				party.nodeId, "THEME_APPLY_FAILED")
 			return themeResult.code
 		end

@@ -14,6 +14,9 @@ script CharacterMetaDomainSupportLogic extends Logic
 		local favorBase = _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_FAVOR_BASE_POINTS")
 			+ (facts.victory and _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_VICTORY_FAVOR_BONUS") or 0)
 			+ (facts.bossWin and _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_BOSS_FAVOR_BONUS") or 0)
+		-- Step 19 (A-11): literal-keyed threshold, constant for the whole call. Read once instead of
+		-- once per member, matching how favorBase above is already hoisted.
+		local veteranExpeditionCount = _CharacterRelationshipCatalogLogic:GetInteger("VETERAN_EXPEDITION_COUNT")
 		for _, character in ipairs(members) do
 			local career = character.career
 			career.expeditionCount += 1
@@ -37,8 +40,7 @@ script CharacterMetaDomainSupportLogic extends Logic
 			if facts.bossWin then
 				career.milestones.BOSS_SLAYER = true
 			end
-			if career.expeditionCount >= _CharacterRelationshipCatalogLogic:GetInteger("VETERAN_EXPEDITION_COUNT")
-				then
+			if career.expeditionCount >= veteranExpeditionCount then
 				career.milestones.VETERAN_10 = true
 			end
 			domain:ApplyRelationshipGain(character.favorability, favorBase, passiveBp)
@@ -51,6 +53,12 @@ script CharacterMetaDomainSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ProcessExpeditionBonds(table members, table facts, table meta, integer passiveBp)
 		local domain = _CharacterMetaDomainPolicyLogic
+		-- Step 19 (A-11): four literal-keyed rules, constant for the whole call. The pair loop is
+		-- O(members^2), so these were the densest per-iteration catalog reads in this class.
+		local pairBasePoints = _CharacterRelationshipCatalogLogic:GetInteger("PAIR_FAVOR_BASE_POINTS")
+		local pairVictoryBonus = _CharacterRelationshipCatalogLogic:GetInteger("PAIR_VICTORY_FAVOR_BONUS")
+		local specialDialogueBondLevel = _CharacterRelationshipCatalogLogic:GetInteger("SPECIAL_DIALOGUE_BOND_LEVEL")
+		local dialogueLimit = _CharacterRelationshipCatalogLogic:GetInteger("SPECIAL_DIALOGUE_HISTORY_LIMIT")
 		for first = 1, #members do
 			for second = first + 1, #members do
 				local key = domain:PairKey(members[first].characterId, members[second].characterId)
@@ -65,11 +73,10 @@ script CharacterMetaDomainSupportLogic extends Logic
 				if facts.victory then
 					bond.victoriesTogether += 1
 				end
-				local pairPoints = _CharacterRelationshipCatalogLogic:GetInteger("PAIR_FAVOR_BASE_POINTS")
-					+ (facts.victory and _CharacterRelationshipCatalogLogic:GetInteger("PAIR_VICTORY_FAVOR_BONUS") or 0)
+				local pairPoints = pairBasePoints + (facts.victory and pairVictoryBonus or 0)
 				domain:ApplyRelationshipGain(bond, pairPoints, passiveBp)
 				bond.lastRunId = facts.runId
-				if (bond.level or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("SPECIAL_DIALOGUE_BOND_LEVEL") then
+				if (bond.level or 0) >= specialDialogueBondLevel then
 					local context = facts.bossWin and "BOSS" or (facts.victory and "VICTORY" or "DEFEAT")
 					local firstName = members[first].displayName or members[first].characterId
 					local secondName = members[second].displayName or members[second].characterId
@@ -80,7 +87,6 @@ script CharacterMetaDomainSupportLogic extends Logic
 					meta.lastSpecialBondDialogues = meta.lastSpecialBondDialogues or {}
 					table.insert(meta.lastSpecialBondDialogues, { pairKey = key, runId = facts.runId,
 						context = context, dialogue = dialogue })
-					local dialogueLimit = _CharacterRelationshipCatalogLogic:GetInteger("SPECIAL_DIALOGUE_HISTORY_LIMIT")
 					while #meta.lastSpecialBondDialogues > dialogueLimit do
 						table.remove(meta.lastSpecialBondDialogues, 1)
 					end
@@ -124,28 +130,46 @@ script CharacterMetaDomainSupportLogic extends Logic
 		local domain = _CharacterMetaDomainPolicyLogic
 		local changed = false
 		local characterId = character.characterId or ""
+		local curTag = string.upper(character.personalityTag or "")
+		if character.personalityTag == nil or character.personalityTag == "" or curTag == "CHARISMATIC" or curTag == "CUNNING" then
+			if curTag == "CHARISMATIC" then
+				character.personalityTag = "NOBLE"
+				changed = true
+			elseif curTag == "CUNNING" then
+				character.personalityTag = "KEEN"
+				changed = true
+			else
+				local personalitySeed = domain:StableHash((ownerProfileCode or "") .. ":personality:" .. (character.characterId or ""))
+				local selectedTag = _PersonalityPolicyLogic:SelectTag(personalitySeed)
+				if selectedTag ~= "" then
+					character.personalityTag = selectedTag
+					changed = true
+				end
+			end
+		end
 		local legacyGenerated = (character.nameSource == nil or character.nameSource == "GENERATED")
 			and _CharacterGenerationCatalogLogic:IsLegacyGeneratedName(character.displayName or "")
 			and (domain:IsStarterCharacterId(characterId) or string.find(characterId, "SCOUT_", 1, true) == 1)
-		if character.displayName == nil or character.displayName == "" or legacyGenerated then
-			character.displayName = domain:DefaultDisplayName(character, ownerProfileCode)
+		if character.baseName == nil or character.baseName == "" then
+			if character.displayName ~= nil and character.displayName ~= "" and not legacyGenerated then
+				character.baseName = character.displayName
+			else
+				character.baseName = domain:DefaultDisplayName(character, ownerProfileCode)
+			end
+			character.nameSource = legacyGenerated and "GENERATED" or (character.nameSource or "GENERATED")
+			character.displayName = character.baseName
+			changed = true
+		elseif character.displayName == nil or character.displayName == "" or legacyGenerated then
+			character.displayName = character.baseName
 			character.nameSource = "GENERATED"
 			changed = true
 		elseif character.nameSource == nil then
 			character.nameSource = "CUSTOM"
 			changed = true
 		end
-		if character.identityVersion ~= 2 then
-			character.identityVersion = 2
+		if character.identityVersion ~= 4 then
+			character.identityVersion = 4
 			changed = true
-		end
-		if character.personalityTag == nil or character.personalityTag == "" then
-			local personalitySeed = domain:StableHash((ownerProfileCode or "") .. ":personality:" .. (character.characterId or ""))
-			local selectedTag = _PersonalityPolicyLogic:SelectTag(personalitySeed)
-			if selectedTag ~= "" then
-				character.personalityTag = selectedTag
-				changed = true
-			end
 		end
 		if character.roleTag == nil or character.roleTag == "" then
 			character.roleTag = domain:ResolveRoleTag(character)

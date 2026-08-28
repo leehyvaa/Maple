@@ -3,88 +3,73 @@ script ManualExplorationEncounterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSquadEncounterIntel(table party, table other)
-		-- Implements the BuildSquadEncounterIntel responsibility behind the manual exploration facade.
-		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
-		local weakMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT")
-		local similarMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT")
-		local advantageMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT")
-		local playerPower = _ExplorationRunQueryLogic:PartyPower(party)
-		local otherPower = _ExplorationRunQueryLogic:PartyPower(other)
-		local senseDifference = _ExplorationRunQueryLogic:GetBestSense(party) - _ExplorationRunQueryLogic:GetBestSense(other)
-		local powerRatio = math.floor(otherPower * percentFull / math.max(1, playerPower))
-		local intelTier = "NOT_FOUND"
-		local powerBandKey = "UNKNOWN"
-		local powerBand = _SystemTextCatalogLogic:Get("encounter.power.unknown")
-		local exactPowerVisible = false
+		-- Presents squad encounter intel. Step 17 (R-1, mutual 4/9): the visibility RULE moved to
+		-- RivalEncounterPolicyLogic (it owns every other visibility rule, and that removed the
+		-- Policy -> Encounter back edge). What stays here is presentation: power band label + scout rows.
+		local visibility = _RivalEncounterPolicyLogic:ResolveSquadIntelVisibility(party, other)
 		local scoutEntries = nil
-		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN") then
-			intelTier = "PRESENCE_ONLY"
+		if visibility.exactPowerVisible == true then
+			scoutEntries = self:SupportBuildEncounterScoutEntries(other)
 		end
-		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN") then
-			intelTier = "BROAD_POWER"
-			if powerRatio <= weakMax then
-				powerBandKey = "WEAK"
-				powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak_looks")
-			elseif powerRatio <= similarMax then
-				powerBandKey = "SIMILAR"
-				powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar_looks")
-			else
-				powerBandKey = "STRONG"
-				powerBand = _SystemTextCatalogLogic:Get("encounter.power.strong_looks")
-			end
-		end
-		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_DETAILED_MIN") then
-			intelTier = "DETAILED_POWER"
-			if powerRatio <= weakMax then
-				powerBandKey = "WEAK"
-				powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak")
-			elseif powerRatio <= similarMax then
-				powerBandKey = "SIMILAR"
-				powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar")
-			elseif powerRatio <= advantageMax then
-				powerBandKey = "ADVANTAGE"
-				powerBand = _SystemTextCatalogLogic:Get("encounter.power.advantage")
-			else
-				powerBandKey = "DANGEROUS"
-				powerBand = _SystemTextCatalogLogic:Get("encounter.power.dangerous")
-			end
-		end
-		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_EXACT_MIN") then
-			intelTier = "EXACT_POWER_EQUIPMENT"
-			exactPowerVisible = true
-			local candidates = {}
-			local equipmentDefaultLevel = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL")
-			for _, snapshot in ipairs(other.snapshots or {}) do
-				local equipment = snapshot.equipmentBonuses or {}
-				local entries = equipment.equipmentEntries or equipment.scoutEntries or {}
-				for _, entry in ipairs(entries) do
-					table.insert(candidates, { slot = entry.slot or "UNKNOWN",
-						level = entry.level or equipmentDefaultLevel })
-				end
-			end
-			local priority = {
-				WEAPON = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_WEAPON"),
-				ACCESSORY = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ACCESSORY"),
-				ARMOR = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR") }
-			local unknownPriority = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN")
-			local equipmentEntryLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_ENTRY_LIMIT")
-			table.sort(candidates, function(a, b)
-				if a.level ~= b.level then
-					return a.level > b.level
-				end
-				return (priority[a.slot] or unknownPriority) < (priority[b.slot] or unknownPriority)
-			end)
-			for index = 1, math.min(equipmentEntryLimit, #candidates) do
-				scoutEntries = scoutEntries or {}
-				table.insert(scoutEntries, candidates[index])
-			end
-		end
-		return { intelTier = intelTier, senseDifference = senseDifference, powerRatio = powerRatio,
-			otherPower = otherPower, otherPowerBand = powerBand, powerBandKey = powerBandKey,
-			exactPowerVisible = exactPowerVisible,
-			equipmentSummaryVisible = exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0,
+		return { intelTier = visibility.intelTier, senseDifference = visibility.senseDifference,
+			powerRatio = visibility.powerRatio, otherPower = visibility.otherPower,
+			otherPowerBand = self:SupportEncounterPowerBandText(visibility.bandLabelStyle,
+				visibility.powerBandKey),
+			powerBandKey = visibility.powerBandKey,
+			exactPowerVisible = visibility.exactPowerVisible,
+			equipmentSummaryVisible = visibility.exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0,
 			equipmentEntries = scoutEntries,
 			scoutEntries = scoutEntries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportEncounterPowerBandText(string bandLabelStyle, string powerBandKey)
+		-- BROAD intel reads as hedged ("looks ..."); DETAILED and EXACT read as stated.
+		if bandLabelStyle == "LOOKS" then
+			if powerBandKey == "WEAK" then return _SystemTextCatalogLogic:Get("encounter.power.weak_looks") end
+			if powerBandKey == "SIMILAR" then return _SystemTextCatalogLogic:Get("encounter.power.similar_looks") end
+			return _SystemTextCatalogLogic:Get("encounter.power.strong_looks")
+		end
+		if bandLabelStyle == "PLAIN" then
+			if powerBandKey == "WEAK" then return _SystemTextCatalogLogic:Get("encounter.power.weak") end
+			if powerBandKey == "SIMILAR" then return _SystemTextCatalogLogic:Get("encounter.power.similar") end
+			if powerBandKey == "ADVANTAGE" then return _SystemTextCatalogLogic:Get("encounter.power.advantage") end
+			return _SystemTextCatalogLogic:Get("encounter.power.dangerous")
+		end
+		return _SystemTextCatalogLogic:Get("encounter.power.unknown")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildEncounterScoutEntries(table other)
+		-- Highest level first, then the authored slot priority. Returns nil when nothing is visible.
+		local candidates = {}
+		local equipmentDefaultLevel = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL")
+		for _, snapshot in ipairs(other.snapshots or {}) do
+			local equipment = snapshot.equipmentBonuses or {}
+			local entries = equipment.equipmentEntries or equipment.scoutEntries or {}
+			for _, entry in ipairs(entries) do
+				table.insert(candidates, { slot = entry.slot or "UNKNOWN",
+					level = entry.level or equipmentDefaultLevel })
+			end
+		end
+		local priority = {
+			WEAPON = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_WEAPON"),
+			ACCESSORY = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ACCESSORY"),
+			ARMOR = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR") }
+		local unknownPriority = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN")
+		local equipmentEntryLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_ENTRY_LIMIT")
+		table.sort(candidates, function(a, b)
+			if a.level ~= b.level then
+				return a.level > b.level
+			end
+			return (priority[a.slot] or unknownPriority) < (priority[b.slot] or unknownPriority)
+		end)
+		local scoutEntries = nil
+		for index = 1, math.min(equipmentEntryLimit, #candidates) do
+			scoutEntries = scoutEntries or {}
+			table.insert(scoutEntries, candidates[index])
+		end
+		return scoutEntries
 	end
 
 	@ExecSpace("ServerOnly")
@@ -107,7 +92,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local rivalDirective = _RivalEncounterPolicyLogic:ResolveActingDirective(run, other,
 			run.autoDirective or _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective())
 		local rivalDecision = _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(
-			run, other, party, rivalDirective)
+			run, other, party, rivalDirective,
+			_AutoExplorationDecisionLogic:BuildEncounterSituation(run, other))
 		local rivalChoice = rivalDecision ~= nil and rivalDecision.action or "COOPERATE"
 		local memberAppearances = {}
 		for _, snapshot in ipairs(other.snapshots or {}) do
@@ -118,6 +104,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				snapshot.templateId or "",
 				equipment.weaponTemplateId or snapshot.weaponTemplateId or ""))
 		end
+		local retreatPlan = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", other.lastNodeId or "")
 		party.pendingEncounter = { kind = "SQUAD", otherPartyId = other.partyId,
 			otherSourceKind = other.sourceKind or other.ownerKind,
 			otherPower = intel.otherPower, otherPowerBand = intel.otherPowerBand, intelTier = intel.intelTier,
@@ -133,13 +121,17 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			standoffPartyXMilli = -math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2),
 			standoffRivalXMilli = math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2),
 			entrantPartyId = postStop == "NODE_DEFERRED" and party.partyId or other.partyId,
-			retreatAvailable = #_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId) > 0,
+			-- Same occupancy rule the retreat applies: an open-but-occupied neighbor is no escape.
+			retreatAvailable = retreatPlan.blocked ~= true,
 			presentationMode = detectionState == "PLAYER_ONLY" and "PREENTRY_CHOICE" or "APPROACH_CHOICE",
 			postStop = postStop or "NONE" }
 		log("DE-MANUAL SQUAD_ENCOUNTER player=" .. party.partyId .. " other=" .. other.partyId
 			.. " detect=" .. detectionState .. " choice=" .. rivalChoice)
-		if detectionState == "RIVAL_ONLY" and rivalChoice == "RETREAT" then
-			self:ApplyEncounterRetreat(run, other, other.partyId == party.pendingEncounter.entrantPartyId)
+		-- A hidden rival slips away only with somewhere legal to go; otherwise the fall-through
+		-- returns SQUAD_ENCOUNTER and the player still gets the choice popup.
+		if detectionState == "RIVAL_ONLY" and rivalChoice == "RETREAT"
+			and self:ApplyEncounterRetreat(run, other,
+				other.partyId == party.pendingEncounter.entrantPartyId, party.lastNodeId or "") then
 			party.pendingEncounter = { kind = "NONE" }
 			log("DE-GDD10 UNILATERAL_RETREAT hiddenFrom=" .. party.partyId .. " retreating=" .. other.partyId)
 			if postStop == "NODE_DEFERRED" then
@@ -204,15 +196,18 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
 		if choice == "RETREAT" then
-			self:ApplyEncounterRetreat(run, party, party.partyId == pending.entrantPartyId)
-			if rivalChoice == "RETREAT" then
-				self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
-			end
+			-- Both sides retreating means both walk back to their OWN previous node, so each prefers its
+			-- own lastNodeId instead of the entrant/waiter split; the vacancy rule intervenes only when
+			-- those two previous nodes are the same node.
+			local mutual = rivalChoice == "RETREAT"
+			if not self:ApplyEncounterRetreat(run, party, mutual or party.partyId == pending.entrantPartyId,
+				other.lastNodeId or "") then return "SQUAD_ENCOUNTER" end
+			if mutual then self:ApplyEncounterRetreat(run, other, true, party.lastNodeId or "") end
 			party.pendingEncounter = { kind = "NONE" }
 			return "RETREAT_SUCCESS"
 		end
-		if rivalChoice == "RETREAT" then
-			self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
+		if rivalChoice == "RETREAT" and self:ApplyEncounterRetreat(run, other,
+			other.partyId == pending.entrantPartyId, party.lastNodeId or "") then
 			party.pendingEncounter = { kind = "NONE" }
 			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
@@ -221,11 +216,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportResolvePostEncounterArrival(table run, table party, string postStop)
-		-- After a non-combat encounter end (cooperation / rival retreat / rival inactive) the
-		-- player may still be at the deferred destination node. Clear the SQUAD_ENCOUNTER defer
-		-- and run the arrival path so MONSTER/FARMING nodes open the yes/no choice popup and EVENT
-		-- nodes fire automatically. Returns the given postStop unchanged when the defer is absent
-		-- or the player already left the node (e.g. retreat).
+		-- After a non-combat encounter end (cooperation / rival retreat / rival inactive) the player
+		-- may still be at the deferred destination. Clear the SQUAD_ENCOUNTER defer and run the
+		-- arrival path so MONSTER/FARMING open the yes/no popup and EVENT fires automatically.
+		-- postStop is returned unchanged when the defer is absent or the player already left.
 		if postStop ~= "NODE_DEFERRED" then
 			return postStop
 		end
@@ -248,8 +242,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
 			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
 				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
-			if retreatMobility > pursuitMobility then
-				self:ApplyEncounterRetreat(run, party, party.partyId == pending.entrantPartyId)
+			-- A cornered squad with no legal destination cannot outrun the pursuit, so it fights.
+			if retreatMobility > pursuitMobility and self:ApplyEncounterRetreat(run, party,
+				party.partyId == pending.entrantPartyId, other.lastNodeId or "") then
 				party.pendingEncounter = { kind = "NONE" }
 				return "RETREAT_SUCCESS"
 			end
@@ -259,8 +254,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
 			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
 				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
-			if retreatMobility > pursuitMobility then
-				self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
+			if retreatMobility > pursuitMobility and self:ApplyEncounterRetreat(run, other,
+				other.partyId == pending.entrantPartyId, party.lastNodeId or "") then
 				party.pendingEncounter = { kind = "NONE" }
 				return self:SupportResolvePostEncounterArrival(run, party, postStop)
 			end
@@ -276,26 +271,25 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string ChooseEncounterRetreatNode(table run, table party)
-		local candidates = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)
-		if party.lastNodeId ~= nil and party.lastNodeId ~= "" then
-			for _, nodeId in ipairs(candidates) do
-				if nodeId == party.lastNodeId then
-					return nodeId
-				end
-			end
-		end
-		table.sort(candidates)
-		return candidates[1] or party.nodeId
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ApplyEncounterRetreat(table run, table partyIn, boolean wasEntrant)
+	method boolean ApplyEncounterRetreat(table run, table partyIn, boolean wasEntrant, string opponentEntryNodeId)
 		local party = partyIn
+		-- GDD10 retreat destinations. wasEntrant prefers the node this squad came from; a waiter takes
+		-- any other open neighbor before the one the opponent arrived from. The destination must hold
+		-- no non-allied squad, and lastNodeId follows. False = nothing legal left, so the caller keeps
+		-- the encounter open instead of reporting an escape that never happened.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
-		local destination = self:ChooseEncounterRetreatNode(run, party)
+		local chosen = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party, party.nodeId,
+			wasEntrant and (party.lastNodeId or "") or "", opponentEntryNodeId or "")
+		if chosen.blocked == true then
+			log("DE-GDD10 RETREAT_BLOCKED party=" .. party.partyId .. " node=" .. tostring(party.nodeId))
+			return false
+		end
+		local destination = chosen.nodeId
 		local prevNode = party.nodeId
+		party.lastNodeId = prevNode
 		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destination, prevNode, true)
+		-- Footprints stay on the abandoned node so whoever is still standing there can notice them.
+		_ManualExplorationPartyDomainLogic:ResolveDepartureTrace(run, party, prevNode)
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
 		-- The retreat moved this party off the encounter node. Leaving the reason set makes the next
@@ -306,8 +300,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		party.supply = math.max(0, (party.supply or 0) - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(
 			party.snapshots or {}, run.dungeonTheme or "",
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_BASE_SUPPLY_COST")))
-		log("DE-GDD10 RETREAT_SUCCESS party=" .. party.partyId .. " node=" .. destination
-			.. " entrant=" .. tostring(wasEntrant))
+		log("DE-GDD10 RETREAT_SUCCESS party=" .. party.partyId .. " from=" .. prevNode
+			.. " node=" .. destination .. " entrant=" .. tostring(wasEntrant))
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

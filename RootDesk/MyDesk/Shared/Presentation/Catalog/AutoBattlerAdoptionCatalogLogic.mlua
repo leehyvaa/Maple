@@ -1,0 +1,269 @@
+@Logic
+script AutoBattlerAdoptionCatalogLogic extends Logic
+
+	property table HelpTopics = nil
+	property table ContextBindings = nil
+	property table AudioCues = nil
+	property table LoadingTips = nil
+	property table AdviceDefinitions = nil
+	property table LoadAttempted = nil
+
+	@ExecSpace("ClientOnly")
+	method void EnsureAttemptState()
+		-- Initializes per-catalog attempt flags so one invalid table cannot spam or disable unrelated features.
+		if self.LoadAttempted == nil then self.LoadAttempted = {} end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureHelpLoaded()
+		-- Loads help topics and context bindings as one cohesive, fault-isolated catalog.
+		self:EnsureAttemptState()
+		if self.HelpTopics ~= nil and self.ContextBindings ~= nil then return true end
+		if self.LoadAttempted.help then return false end
+		self.LoadAttempted.help = true
+		local topics = self:BuildHelpTopics()
+		local bindings = topics ~= nil and self:BuildContextBindings(topics) or nil
+		if topics == nil or bindings == nil then log_error("DE-AUTOBATTLER HELP_CATALOG_INVALID") return false end
+		self.HelpTopics = topics
+		self.ContextBindings = bindings
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureAudioLoaded()
+		-- Loads audio cues independently from help, tips, and advice catalogs.
+		self:EnsureAttemptState()
+		if self.AudioCues ~= nil then return true end
+		if self.LoadAttempted.audio then return false end
+		self.LoadAttempted.audio = true
+		self.AudioCues = self:BuildAudioCues()
+		if self.AudioCues == nil then log_error("DE-AUTOBATTLER AUDIO_CATALOG_INVALID") return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureLoadingTipsLoaded()
+		-- Loads transition tips independently so unrelated catalog failures do not remove route copy.
+		self:EnsureAttemptState()
+		if self.LoadingTips ~= nil then return true end
+		if self.LoadAttempted.tips then return false end
+		self.LoadAttempted.tips = true
+		self.LoadingTips = self:BuildLoadingTips()
+		if self.LoadingTips == nil then log_error("DE-AUTOBATTLER TIP_CATALOG_INVALID") return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureAdviceLoaded()
+		-- Loads advice only after its referenced help topics are valid.
+		self:EnsureAttemptState()
+		if self.AdviceDefinitions ~= nil then return true end
+		if self.LoadAttempted.advice then return false end
+		if not self:EnsureHelpLoaded() then return false end
+		self.LoadAttempted.advice = true
+		self.AdviceDefinitions = self:BuildAdviceDefinitions(self.HelpTopics)
+		if self.AdviceDefinitions == nil then log_error("DE-AUTOBATTLER ADVICE_CATALOG_INVALID") return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureLoaded()
+		-- Provides a compatibility aggregate while each feature getter remains fault-isolated.
+		local helpOk = self:EnsureHelpLoaded()
+		local audioOk = self:EnsureAudioLoaded()
+		local tipsOk = self:EnsureLoadingTipsLoaded()
+		local adviceOk = self:EnsureAdviceLoaded()
+		return helpOk and audioOk and tipsOk and adviceOk
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildHelpTopics()
+		-- Builds ordered help topics and rejects duplicate keys or broken related-topic links.
+		local dataSet = _DataService:GetTable("HelpTopicData")
+		if dataSet == nil then return nil end
+		local byKey = {}
+		local ordered = {}
+		for row = 1, dataSet:GetRowCount() do
+			local key = dataSet:GetCell(row, "topicKey") or ""
+			local order = math.floor(tonumber(dataSet:GetCell(row, "sortOrder")) or 0)
+			local titleKey = dataSet:GetCell(row, "titleKey") or ""
+			local bodyKey = dataSet:GetCell(row, "bodyKey") or ""
+			if key == "" or order < 1 or titleKey == "" or bodyKey == "" or byKey[key] ~= nil then return nil end
+			local topic = { topicKey = key, category = dataSet:GetCell(row, "category") or "GENERAL",
+				sortOrder = order, titleKey = titleKey, bodyKey = bodyKey,
+				relatedTopicKey = dataSet:GetCell(row, "relatedTopicKey") or "",
+				enabled = dataSet:GetCell(row, "enabled") == "true" }
+			byKey[key] = topic
+			if topic.enabled then table.insert(ordered, topic) end
+		end
+		for _, topic in ipairs(ordered) do
+			if topic.relatedTopicKey ~= "" and (byKey[topic.relatedTopicKey] == nil
+				or byKey[topic.relatedTopicKey].enabled ~= true) then return nil end
+		end
+		table.sort(ordered, function(left, right)
+			if left.sortOrder ~= right.sortOrder then return left.sortOrder < right.sortOrder end
+			return left.topicKey < right.topicKey
+		end)
+		return { byKey = byKey, ordered = ordered }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildContextBindings(table topics)
+		-- Maps stable presentation contexts to existing topic keys.
+		local dataSet = _DataService:GetTable("ContextHelpBindingData")
+		if dataSet == nil then return nil end
+		local result = {}
+		for row = 1, dataSet:GetRowCount() do
+			local contextKey = dataSet:GetCell(row, "contextKey") or ""
+			local topicKey = dataSet:GetCell(row, "topicKey") or ""
+			if contextKey == "" or result[contextKey] ~= nil or topics.byKey[topicKey] == nil
+				or topics.byKey[topicKey].enabled ~= true then return nil end
+			result[contextKey] = topicKey
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildAudioCues()
+		-- Validates central SFX policy rows without loading or playing sounds.
+		local dataSet = _DataService:GetTable("AudioCueData")
+		if dataSet == nil then return nil end
+		local byKey = {}
+		local count = 0
+		for row = 1, dataSet:GetRowCount() do
+			local key = dataSet:GetCell(row, "cueKey") or ""
+			local ruid = dataSet:GetCell(row, "ruid") or ""
+			local priority = math.floor(tonumber(dataSet:GetCell(row, "priority")) or -1)
+			local maxVoices = math.floor(tonumber(dataSet:GetCell(row, "maxVoices")) or 0)
+			local cooldownMs = math.floor(tonumber(dataSet:GetCell(row, "cooldownMs")) or -1)
+			local occupancyMs = math.floor(tonumber(dataSet:GetCell(row, "occupancyMs")) or -1)
+			local volumeScale = tonumber(dataSet:GetCell(row, "volumeScale")) or 0
+			local allowRuidOverride = dataSet:GetCell(row, "allowRuidOverride") == "true"
+			local concurrencyGroup = dataSet:GetCell(row, "concurrencyGroup") or ""
+			if key == "" or byKey[key] ~= nil or (string.len(ruid) ~= 32 and not (ruid == "" and allowRuidOverride))
+				or priority < 0 or maxVoices < 1 or cooldownMs < 0 or occupancyMs < 1
+				or concurrencyGroup == "" or volumeScale <= 0 or volumeScale > 1 then return nil end
+			byKey[key] = { cueKey = key, ruid = ruid, priority = priority,
+				concurrencyGroup = concurrencyGroup,
+				maxVoices = maxVoices, cooldownMs = cooldownMs, occupancyMs = occupancyMs,
+				volumeScale = volumeScale, allowRuidOverride = allowRuidOverride,
+				loopAllowed = dataSet:GetCell(row, "loopAllowed") == "true",
+				enabled = dataSet:GetCell(row, "enabled") == "true" }
+			count += 1
+		end
+		return { byKey = byKey, count = count }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildLoadingTips()
+		-- Builds weighted route-tagged loading tips with stable locale keys.
+		local dataSet = _DataService:GetTable("LoadingTipData")
+		if dataSet == nil then return nil end
+		local result = {}
+		local seen = {}
+		for row = 1, dataSet:GetRowCount() do
+			local key = dataSet:GetCell(row, "tipKey") or ""
+			local localeKey = dataSet:GetCell(row, "localeKey") or ""
+			local weight = math.floor(tonumber(dataSet:GetCell(row, "weight")) or 0)
+			if key == "" or seen[key] or localeKey == "" or weight < 1 then return nil end
+			seen[key] = true
+			if dataSet:GetCell(row, "enabled") == "true" then
+				table.insert(result, { tipKey = key, routeTag = dataSet:GetCell(row, "routeTag") or "DEFAULT",
+					localeKey = localeKey, weight = weight })
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildAdviceDefinitions(table topics)
+		-- Builds bounded contextual advice policies and validates their help references.
+		local dataSet = _DataService:GetTable("ContextAdviceData")
+		if dataSet == nil then return nil end
+		local byKey = {}
+		local ordered = {}
+		local sortOrders = {}
+		for row = 1, dataSet:GetRowCount() do
+			local key = dataSet:GetCell(row, "adviceKey") or ""
+			local topicKey = dataSet:GetCell(row, "helpTopicKey") or ""
+			local cooldownMs = math.floor(tonumber(dataSet:GetCell(row, "cooldownMs")) or -1)
+			local maxShowCount = math.floor(tonumber(dataSet:GetCell(row, "maxShowCount")) or 0)
+			local thresholdValue = math.floor(tonumber(dataSet:GetCell(row, "thresholdValue")) or -1)
+			local sortOrder = math.floor(tonumber(dataSet:GetCell(row, "sortOrder")) or 0)
+			local conditionKey = dataSet:GetCell(row, "conditionKey") or ""
+			local triggerFact = dataSet:GetCell(row, "triggerFact") or ""
+			local returnAction = dataSet:GetCell(row, "returnAction") or ""
+			local allowedConditions = { DAMAGE_TAKEN_HIGH = true, SUPPLY_LOW = true }
+			local allowedReturnActions = { OPEN_PRODUCT_HOME = true, OPEN_COMBAT_REPORT = true }
+			if key == "" or byKey[key] ~= nil or topics.byKey[topicKey] == nil
+				or topics.byKey[topicKey].enabled ~= true or triggerFact == ""
+				or allowedConditions[conditionKey] ~= true or allowedReturnActions[returnAction] ~= true
+				or thresholdValue < 0 or sortOrder < 1
+				or sortOrders[sortOrder] == true or cooldownMs < 0 or maxShowCount < 1 then return nil end
+			byKey[key] = { adviceKey = key, triggerFact = dataSet:GetCell(row, "triggerFact") or "",
+				conditionKey = conditionKey, cooldownMs = cooldownMs,
+				thresholdValue = thresholdValue, sortOrder = sortOrder,
+				maxShowCount = maxShowCount, helpTopicKey = topicKey,
+				titleKey = dataSet:GetCell(row, "titleKey") or "", bodyKey = dataSet:GetCell(row, "bodyKey") or "",
+				returnAction = returnAction,
+				enabled = dataSet:GetCell(row, "enabled") == "true" }
+			sortOrders[sortOrder] = true
+			table.insert(ordered, byKey[key])
+		end
+		table.sort(ordered, function(left, right)
+			if left.sortOrder ~= right.sortOrder then return left.sortOrder < right.sortOrder end
+			return left.adviceKey < right.adviceKey
+		end)
+		return { byKey = byKey, ordered = ordered }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetHelpTopics()
+		-- Returns the immutable-in-practice topic snapshot owned by this catalog.
+		return self:EnsureHelpLoaded() and self.HelpTopics or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveTopicKey(string contextKey)
+		-- Resolves a stable presentation context without hiding authoring mistakes behind a fallback topic.
+		if not self:EnsureHelpLoaded() then return "" end
+		local topicKey = self.ContextBindings[contextKey]
+		if topicKey == nil then log_warning("DE-CODEX CONTEXT_UNKNOWN key=" .. tostring(contextKey)) return "" end
+		return topicKey
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetAudioCue(string cueKey)
+		-- Returns one validated SFX cue definition.
+		return self:EnsureAudioLoaded() and self.AudioCues.byKey[cueKey] or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SelectLoadingTipKey(string action, integer generation)
+		-- Selects one deterministic weighted tip for the route and generation without global randomness.
+		if not self:EnsureLoadingTipsLoaded() then return "" end
+		local candidates = {}
+		local totalWeight = 0
+		for _, tip in ipairs(self.LoadingTips) do
+			if tip.routeTag == action or tip.routeTag == "DEFAULT"
+				or (tip.routeTag == "EXPLORATION" and string.find(action or "", "EXPLOR") ~= nil) then
+				table.insert(candidates, tip)
+				totalWeight += tip.weight
+			end
+		end
+		if totalWeight <= 0 then return "" end
+		local cursor = (math.abs(generation or 0) % totalWeight) + 1
+		for _, tip in ipairs(candidates) do
+			cursor -= tip.weight
+			if cursor <= 0 then return tip.localeKey end
+		end
+		return candidates[1].localeKey
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetAdviceDefinitions()
+		-- Returns validated contextual advice definitions.
+		return self:EnsureAdviceLoaded() and self.AdviceDefinitions or nil
+	end
+
+end

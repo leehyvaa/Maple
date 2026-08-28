@@ -1,0 +1,280 @@
+@Component
+script UICompoundButton extends Component
+
+	@Description("Text component for button label")
+	property TextComponent Label = nil
+
+	@Description("Button group this button belongs to")
+	property any ButtonGroup = nil
+
+	@Description("Entity for on state")
+	property Entity OnStateEntity = nil
+
+	@Description("Entity for off state")
+	property Entity OffStateEntity = nil
+
+	@Description("Button state (true = on, false = off)")
+	property boolean IsOn = false
+
+	@Description("Whether button is interactable")
+	property boolean Interactable = true
+
+	@Description("Alpha value when not interactable (0.0 to 1.0)")
+	property number DisabledAlphaValue = 0.5
+
+	@Description("Use animation for state transitions")
+	property boolean UseAnimation = true
+
+	@Description("Animation duration in seconds")
+	property number AnimationDuration = 0.1
+
+	@Description("Sound RUID for button click")
+	property string SoundRUID = nil
+
+	@Description("Sound volume (0.0 to 1.0)")
+	property number SoundVolume = 1
+
+	@Description("Listen for button state events")
+	property boolean UseButtonStateChangedEvent = false
+
+	@HideFromInspector
+	property boolean IsInitialized = false
+
+	@HideFromInspector
+	property table EventHandlers = {}
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes component bindings and input handlers when the button enters play.
+		self:Init()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Init()
+		-- Performs idempotent component setup and returns whether the button is usable.
+		if self.IsInitialized then
+			return false
+		end
+		self.IsInitialized = true
+		
+		self:SetupComponents()
+		self:SetupEvents()
+		self:UpdateVisualState(false)
+		
+		local buttonGroup = self.ButtonGroup
+		if buttonGroup ~= nil then
+			buttonGroup:RegisterButton(self)
+		end
+
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetupComponents()
+		-- Resolves renderer and click-area components from the owning UI entity.
+		local entity = self.Entity
+		if not isvalid(self.OnStateEntity) then self.OnStateEntity = entity:GetChildByName("OnState") end
+		if not isvalid(self.OffStateEntity) then self.OffStateEntity = entity:GetChildByName("OffState") end
+		if self.Label == nil then
+			local labelEntity = entity:GetChildByName("Label")
+			if isvalid(labelEntity) then self.Label = labelEntity.TextComponent end
+		end
+		if entity.ButtonComponent == nil then
+			entity:AddComponent(ButtonComponent)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetupEvents()
+		-- Wires owned click and optional state-change handlers for this component lifetime.
+		local entity = self.Entity
+		self.EventHandlers.click = entity:ConnectEvent(ButtonClickEvent, self.OnClick)
+		
+		if self.UseButtonStateChangedEvent then
+			self.EventHandlers.state = entity:ConnectEvent(ButtonStateChangeEvent, self.OnButtonStateChanged)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases component-owned UI event handlers during script reload or UI teardown.
+		if self.EventHandlers.click ~= nil then
+			self.Entity:DisconnectEvent(ButtonClickEvent, self.EventHandlers.click)
+		end
+		if self.EventHandlers.state ~= nil then
+			self.Entity:DisconnectEvent(ButtonStateChangeEvent, self.EventHandlers.state)
+		end
+		self.EventHandlers = {}
+		self.IsInitialized = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetIsOn(boolean value, boolean sendCallback)
+		-- Don't change if value is the same
+		local oldState = self.IsOn
+		if oldState == value then
+			return
+		end
+		
+		local buttonGroup = self.ButtonGroup
+		if buttonGroup ~= nil then
+			if not buttonGroup:OnButtonChanged(self, oldState, value, sendCallback, false) then
+				return
+			end
+		end
+		
+		self.IsOn = value
+		self:UpdateVisualState(sendCallback)
+		
+		if sendCallback then
+			self:SendCallbacks()
+			
+			if buttonGroup ~= nil then
+				buttonGroup:SendGroupCallbacks()
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetIsOnWithoutNotify(boolean value)
+		-- Applies a toggle state without publishing selection callbacks.
+		self:SetIsOn(value, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Toggle()
+		-- Flips the current toggle state and publishes configured callbacks.
+		self:SetIsOn(not self.IsOn, true)
+		self:PlaySound()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnClick()
+		-- Handles one validated click through group, sound, visual, and callback policy.
+		if not self.Interactable then
+			return
+		end
+		
+		self:Toggle()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnButtonStateChanged(ButtonStateChangeEvent event)
+		-- Handle button state changes (hover, pressed, etc.)
+		local state = event.state
+		
+		if state == ButtonState.Hover then
+			self:OnHover()
+		elseif state == ButtonState.Normal then
+			self:OnUnhover()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetIsOnIgnoringGroupRule(boolean value, boolean sendCallback)
+		-- Applies state directly for compound-button groups that already resolved exclusivity.
+		local oldState = self.IsOn
+		if oldState == value then
+			return
+		end
+		self.IsOn = value
+		
+		local buttonGroup = self.ButtonGroup
+		if buttonGroup ~= nil then
+			buttonGroup:OnButtonChanged(self, oldState, value, sendCallback, true)
+		end
+		
+		self:UpdateVisualState(sendCallback)
+		
+		if sendCallback then
+			self:SendCallbacks()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetInteractable(boolean interactable)
+		-- Updates input eligibility and redraws the button's disabled presentation.
+		self.Interactable = interactable
+		
+		local buttonComp = self.Entity.ButtonComponent
+		if isvalid(buttonComp) then
+			buttonComp.Enable = interactable
+		end
+		
+		-- Update visual state to show disabled state
+		self:UpdateVisualState(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateVisualState(boolean animate)
+		-- Override this method
+		local onStateEntity = self.OnStateEntity
+		local offStateEntity = self.OffStateEntity
+		
+		local isOn = self.IsOn
+		
+		if isvalid(onStateEntity) then
+			onStateEntity.Enable = isOn
+		end
+		
+		if isvalid(offStateEntity) then
+			offStateEntity.Enable = not isOn
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnHover()
+		-- Override this method to add hover effects
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUnhover()
+		-- Override this method to remove hover effects
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendCallbacks()
+		-- Emits the configured local callback and button state events.
+		local entity = self.Entity
+		
+		local event = UICompoundButtonValueChangedEvent()
+		event.Entity = entity
+		event.Value = self.IsOn
+		
+		entity:SendEvent(event)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaySound()
+		-- Publishes a click cue request instead of playing it: the widget kit must stay free of
+		-- project classes, so the SFX bus owner subscribes to this event and decides playback.
+		local soundRUID = self.SoundRUID
+		if soundRUID == nil or soundRUID == "" then
+			return
+		end
+		
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			return
+		end
+		
+		local cue = UIWidgetSoundCueEvent()
+		cue.CueKey = "UI_CLICK_DYNAMIC"
+		cue.SoundRUID = soundRUID
+		cue.Volume = self.SoundVolume
+		player:SendEvent(cue)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color GetDisabledColor(Color color)
+		-- Derives a readable grayscale tint for disabled button graphics.
+		local v = color:Grayscale()
+		return Color(v, v, v, self.DisabledAlphaValue)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetStyle(string styleName)
+		-- override this function
+	end
+
+end

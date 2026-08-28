@@ -5,7 +5,9 @@ script PersistencePayloadCodecLogic extends Logic
 
 	property string PassThroughCodecId = "PASS_THROUGH"
 
-	property string CharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
+	property string CharactersCodecId = "CHARACTERS_TEXT_KEYS_3"
+
+	property string LegacyCharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
 
 	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_3"
 
@@ -32,7 +34,7 @@ script PersistencePayloadCodecLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes persistence payload codec logic and its owned runtime resources.
-		log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_2 activeRun=TEXT_KEYS_3")
+		log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_3 activeRun=TEXT_KEYS_3")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -40,6 +42,7 @@ script PersistencePayloadCodecLogic extends Logic
 		-- Returns whether the current state satisfies the supported condition.
 		return codecId == self.PassThroughCodecId
 			or codecId == self.CharactersCodecId
+			or codecId == self.LegacyCharactersCodecId
 			or codecId == self.ActiveRunCodecId
 			or codecId == self.LegacyActiveRunCodecId
 	end
@@ -112,6 +115,19 @@ script PersistencePayloadCodecLogic extends Logic
 				current.rewriteReason = self.RewriteReasonNone
 			end
 			return current
+		end
+		if storedCodecId == self.LegacyCharactersCodecId and descriptor.codecId == self.CharactersCodecId then
+			local legacyDesc = {
+				domainKey = descriptor.domainKey,
+				codecId = self.LegacyCharactersCodecId,
+				schemaVersion = descriptor.schemaVersion
+			}
+			local legacyDecoded = _PersistenceTextKeyCodecLogic:DecodePayload(raw, legacyDesc)
+			if legacyDecoded.ok == true then
+				legacyDecoded.needsRewrite = true
+				legacyDecoded.rewriteReason = self.RewriteReasonLegacyCodec
+			end
+			return legacyDecoded
 		end
 		if storedCodecId == self.LegacyActiveRunCodecId and descriptor.codecId == self.ActiveRunCodecId then
 			local legacyDesc = {

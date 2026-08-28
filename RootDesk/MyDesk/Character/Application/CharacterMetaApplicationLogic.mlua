@@ -236,11 +236,14 @@ script CharacterMetaApplicationLogic extends Logic
 		local characters = _HttpService:JSONDecode("[]")
 		for _, character in ipairs(data.characters or {}) do
 			table.insert(characters, { characterId = character.characterId, displayName = character.displayName,
+				baseName = character.baseName or character.displayName or "",
 				templateId = character.templateId or "", level = character.level or 1, promotion = character.promotion or 0,
 				ability = character.ability or 0, potential = character.potential or 0, stats = character.stats,
 				uniqueSkillId = character.uniqueSkillId or "", uniqueSkillGrade = character.uniqueSkillGrade or "",
 				uniqueSkillLevel = character.uniqueSkillLevel or 1, growthPolicy = character.growthPolicy,
-				injury = character.injury, personalityTag = character.personalityTag or "", roleTag = character.roleTag or "",
+				injury = character.injury,
+				personalityTag = (character.personalityTag == "CHARISMATIC" and "NOBLE" or (character.personalityTag == "CUNNING" and "KEEN" or (character.personalityTag or ""))),
+				roleTag = character.roleTag or "",
 				appearance = character.appearance,
 				renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
 					character.characterId, inventoryData, character.templateId),
@@ -380,7 +383,8 @@ script CharacterMetaApplicationLogic extends Logic
 				},
 				wingCosmetics = cosmetics.wingCosmeticOptions
 			},
-			scoutInstantTickets = refreshed.resourceData.wallet.scout_instant_ticket or 0 }
+			scoutInstantTickets = refreshed.resourceData.wallet.scout_instant_ticket or 0,
+			personalityDefinitions = _PersonalityPolicyLogic:GetClientProjectionMap() }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -452,16 +456,18 @@ script CharacterMetaApplicationLogic extends Logic
 				elseif data.characterMeta.appliedOps[operationId] == true then
 					code = "OK"
 				else
-					code = _CharacterMetaDomainLogic:ValidateDisplayName(data, characterId, displayName)
+					local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
+					code = _CharacterMetaDomainLogic:ValidateBaseName(data, characterId, trimmed)
 					if code == "OK" then
-						local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
+						character.baseName = trimmed
 						character.displayName = trimmed
 						character.nameSource = "CUSTOM"
+						character.identityVersion = 4
 						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 						data.dataVersion = (data.dataVersion or 1) + 1
 						characters.PayloadJson = _HttpService:JSONEncode(data)
-		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "CHARACTER_RENAME", saveAll = false })
+						local committed = self:CommitUnitOfWork(unitOfWork,
+							{ reason = "CHARACTER_RENAME", saveAll = false })
 						if not committed.ok then
 							code = committed.code
 						end

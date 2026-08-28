@@ -114,21 +114,7 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent ChampionsRoster1Button = "86288c6d-a895-4ac6-a513-0d2a5c222f64"
 
-	property ButtonComponent ChampionsRoster2Button = "926bc0f2-7d77-49f8-b449-5c1d662d9f3a"
-
-	property ButtonComponent ChampionsRoster3Button = "3ca4eedc-3a93-47f3-b137-6066f568a558"
-
-	property ButtonComponent ChampionsRoster4Button = "237e9541-c12e-4023-aaf1-e0e1448a12ec"
-
-	property ButtonComponent ChampionsRoster5Button = "57bfe099-0913-4b3a-80e5-d84a40caf713"
-
-	property ButtonComponent ChampionsRoster6Button = "48e43c7f-c3b4-4405-acff-704d96fef36f"
-
-	property ButtonComponent ChampionsRoster7Button = "be104c20-7aae-4024-b985-a5073c040641"
-
-	property ButtonComponent ChampionsRoster8Button = "af07d5c4-ec03-4ff6-bf93-16ee7df38648"
-
-	property ButtonComponent ChampionsRoster9Button = "9c075623-671d-4528-8270-3e3fec58c47b"
+	property table ChampionsRosterButtons = nil
 
 	property ButtonComponent JoinChampionsQueueButton = "54d92718-7dcf-4fb1-8668-f0b0ed3026d3"
 
@@ -160,17 +146,17 @@ script HeadquartersUILogic extends Logic
 
 	property Entity LanguageDropdownEntity = "066d58cb-1d50-4f1c-871c-add98ae271c3"
 
-	property Entity StatLabelSelectorEntity = "d9f0bec1-9448-4c48-a643-628f99ae2bfa"
-
 	property Entity VolumeSliderEntity = "cb9b0426-9bbe-4e32-a607-3d492a8f8ce0"
-
-	property Entity VerboseToggleEntity = "9aab5ccb-6d3b-4d33-9cfc-d925fe4b9f3d"
+	property Entity BGMVolumeSliderEntity = "8ad47100-b976-4f0f-9243-2b6f1fb7b918"
+	property Entity SFXVolumeSliderEntity = "7716a003-0393-4fec-badc-d4ee9b5c8ff0"
 
 	property Entity LoadingSpinnerEntity = "db4a9c7e-f26e-4a51-80a0-cb86cb7abf79"
 
 	property TextGUIRendererComponent SettingsBodyText = "1f9423ea-7bb9-4799-b691-f28337b21efc"
 
 	property TextGUIRendererComponent LanguageFieldLabel = "4995a8a8-367e-4d74-816b-18976c3c4e48"
+
+	property ButtonComponent ReducedMotionButton = "51d4d232-6cbc-46a0-bcde-0d8997272b0a"
 
 	property ButtonComponent SettingsBackButton = "b7380c69-9362-4d72-b800-8f6d581a02ab"
 
@@ -224,12 +210,8 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshResourceHud()
-		-- Updates client presentation state for refresh resource hud.
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
-		bridge:RequestLoadCached("hq-resource-load-" .. _UtilLogic:NewGuid(), false)
+		-- Delegates the cached resource request to the headquarters navigation support owner.
+		_HeadquartersNavigationSupportLogic:RefreshResourceHud(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -241,7 +223,7 @@ script HeadquartersUILogic extends Logic
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
 				_GameRequestBridgeSeasonLogic:RequestGetConvenience(bridge,"home-cosmetic-get-" .. _UtilLogic:NewGuid())
-				_GameRequestBridgePriority2Logic:RequestGetPriority2Features(bridge, "p2-features:" .. _UtilLogic:NewGuid())
+				_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid())
 			end
 			self:RefreshResourceHud()
 		end
@@ -263,132 +245,26 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Navigate(string screenId, string state, boolean pushHistory)
-		-- Updates client presentation state for navigate.
-		if self.ScreenEntities[screenId] == nil then
-			self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.002"))
-			return
-		end
-		if pushHistory and self.CurrentScreen ~= screenId then
-			table.insert(self.History, self.CurrentScreen)
-		end
-		for id, entity in pairs(self.ScreenEntities) do
-			entity.Enable = id == screenId
-		end
-		self.CurrentScreen = screenId
-		_UIScreenStateLogic:SetProductSection(screenId)
-		self.CurrentState = state
-		local names = { HOME = _PresentationCopyCatalogLogic:Text("ui.headquarters.003"),
-			SETTINGS = _PresentationCopyCatalogLogic:Text("ui.settings.001"),
-			ALLIANCE = _PresentationCopyCatalogLogic:Text("ui.headquarters.004"),
-			ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
-			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
-		self.HeaderText.Text = names[screenId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.003")
-		self.StateText.Text = state == "LOADING"
-			and _PresentationCopyCatalogLogic:Text("ui.headquarters.007")
-			or state == "ERROR"
-			and _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
-			or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
-		if isvalid(self.LoadingSpinnerEntity) then
-			self.LoadingSpinnerEntity.Enable = state == "LOADING"
-		end
-		self.CloseButton.Entity.Enable = screenId ~= "HOME"
-		self:LayoutSettingsChrome(screenId)
-		_HeadquartersLifecycleSupportLogic:ApplyPriority2FeatureVisibility(self)
-		if screenId == "SETTINGS" then
-			self:RefreshSettingsScreen()
-		end
-		log("DE-UI NAV screen=" .. screenId .. " close=" .. tostring(self.CloseButton.Entity.Enable))
+		-- Delegates internal screen ownership while preserving the public UI binding surface.
+		_HeadquartersNavigationSupportLogic:Navigate(self, screenId, state, pushHistory)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSettingsScreen()
 		-- Refreshes settings copy and the data-driven language dropdown.
-		if isvalid(self.SettingsBodyText) then
-			self.SettingsBodyText.Text = _PresentationCopyCatalogLogic:Text("ui.settings.004")
-		end
-		if isvalid(self.LanguageFieldLabel) then
-			self.LanguageFieldLabel.Text = _PresentationCopyCatalogLogic:Text("ui.settings.006")
-		end
-		local options = _LanguageOptionCatalogLogic:GetOptions()
-		local currentLocaleId = _ClientDisplaySettingsLogic:CurrentLocaleId()
-		local currentOption = _LanguageOptionCatalogLogic:GetOption(currentLocaleId)
-		local currentLabel = currentOption ~= nil
-			and _PresentationCopyCatalogLogic:TextForLocale(currentOption.localeId, currentOption.labelKey)
-			or _PresentationCopyCatalogLogic:Text("ui.settings.010")
-		self.LanguageOptionIds = {}
-		local dropdown = isvalid(self.LanguageDropdownEntity) and self.LanguageDropdownEntity.UIDropdown or nil
-		if dropdown ~= nil then
-			local dataList = {}
-			local selectedIndex = 0
-			for index, option in ipairs(options or {}) do
-				local label = _PresentationCopyCatalogLogic:TextForLocale(option.localeId, option.labelKey)
-				self.LanguageOptionIds[index] = option.localeId
-				dataList[index] = { option.localeId, label }
-				if option.localeId == currentLocaleId then selectedIndex = index end
-			end
-			dropdown.OnRefreshText = function(index, textComp)
-				local data = dataList[index]
-				textComp.Text = data ~= nil and data[2] or ""
-			end
-			dropdown.OnRefreshButtonText = function(index, textComp)
-				local data = dataList[index]
-				textComp.Text = _PresentationCopyCatalogLogic:Text("ui.settings.009")
-					.. " " .. (data ~= nil and data[2] or currentLabel)
-			end
-			dropdown:SetDataList(dataList)
-			dropdown:SetSelectedIndex(selectedIndex, false)
-		end
-		self.IsRefreshingSettingsControls = true
-		if isvalid(self.StatLabelSelectorEntity) and self.StatLabelSelectorEntity.UIHorizontalSelector ~= nil then
-			local selector = self.StatLabelSelectorEntity.UIHorizontalSelector
-			selector:SetStringList({ "KO", "EN" })
-			selector:SetSelectedIndex(_ClientDisplaySettingsLogic:UsesEnglishStatLabels() and 2 or 1, false)
-		end
-		if isvalid(self.VolumeSliderEntity) and self.VolumeSliderEntity.UISlider ~= nil then
-			self.VolumeSliderEntity.UISlider:SetMinMaxValue(0, 1)
-			self.VolumeSliderEntity.UISlider:SetValue(_ClientDisplaySettingsLogic.MasterVolume)
-		end
-		if isvalid(self.VerboseToggleEntity) and self.VerboseToggleEntity.UICompoundButton ~= nil then
-			self.VerboseToggleEntity.UICompoundButton:SetIsOnWithoutNotify(
-				_ClientDisplaySettingsLogic:ShouldLogHotPath())
-		end
-		self.IsRefreshingSettingsControls = false
+		_HeadquartersSettingsSupportLogic:RefreshScreen(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void LayoutSettingsChrome(string screenId)
 		-- Settings lives only on HOME. Other headquarters tabs keep the back action without carrying settings along.
-		if not isvalid(self.SettingsButton) then
-			return
-		end
-		local onHome = screenId == "HOME"
-		self.SettingsButton.Entity.Enable = onHome
-		local transform = self.SettingsButton.Entity.UITransformComponent
-		local stateTransform = isvalid(self.StateText) and self.StateText.Entity.UITransformComponent or nil
-		if onHome then
-			transform.anchoredPosition = Vector2(-146, -52)
-			transform.RectSize = Vector2(260, 88)
-		end
-		if stateTransform ~= nil then
-			stateTransform.anchoredPosition = Vector2(-492, -48)
-		end
-		log("DE-UI SETTINGS_CHROME screen=" .. screenId
-			.. " enable=" .. tostring(self.SettingsButton.Entity.Enable)
-			.. " pos=" .. tostring(transform.anchoredPosition.x) .. "," .. tostring(transform.anchoredPosition.y)
-			.. " size=" .. tostring(transform.RectSize.x) .. "x" .. tostring(transform.RectSize.y)
-			.. " close=" .. tostring(self.CloseButton.Entity.Enable))
+		_HeadquartersSettingsSupportLogic:LayoutChrome(self, screenId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSettingsChrome()
-		if isvalid(self.SettingsButton) then
-			self.SettingsButton.Entity.TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.settings.001")
-		end
-		if isvalid(self.SettingsBackButton) then
-			self.SettingsBackButton.Entity.TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.settings.005")
-		end
+		-- Delegates localized settings chrome rendering to its dedicated support owner.
+		_HeadquartersSettingsSupportLogic:RefreshChrome(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -408,63 +284,39 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SelectLanguageOption(integer index)
-		local localeId = self.LanguageOptionIds ~= nil and self.LanguageOptionIds[index] or ""
-		if localeId == "" or not _ClientDisplaySettingsLogic:SetLocale(localeId) then
-			return
+	method void ToggleReducedMotion()
+		-- Toggles the account reduced-motion preference from the settings screen.
+		if isvalid(self.ReducedMotionButton) then
+			_UIPresentationMotionLogic:Play(self.ReducedMotionButton.Entity, "PRESS")
 		end
-		self:RefreshSettingsChrome()
-		self:Navigate("SETTINGS", "CONTENT", false)
-		log("DE-UI SETTINGS_LANGUAGE_SELECTED locale=" .. localeId)
+		_ClientDisplaySettingsLogic:SetReducedMotion(not _ClientDisplaySettingsLogic:IsReducedMotion())
+		_HeadquartersSettingsSupportLogic:RefreshScreen(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectLanguageOption(integer index)
+		-- Applies a validated locale option and redraws the visible settings screen.
+		if _HeadquartersSettingsSupportLogic:SelectLanguage(self, index) then
+			self:Navigate("SETTINGS", "CONTENT", false)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetState(string state, string message)
-		-- Updates client presentation state for set state.
-		local allowed = state == "CLOSED"
-			or state == "LOADING"
-			or state == "CONTENT"
-			or state == "EMPTY"
-			or state == "ERROR"
-			or state == "SUBMITTING"
-		if not allowed then
-			state = "ERROR"
-		end
-		self.CurrentState = state
-		local labels = { CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.010"),
-			LOADING = _PresentationCopyCatalogLogic:Text("ui.headquarters.007"),
-			CONTENT = _PresentationCopyCatalogLogic:Text("ui.headquarters.011"),
-			EMPTY = _PresentationCopyCatalogLogic:Text("ui.headquarters.012"),
-			ERROR = _PresentationCopyCatalogLogic:Text("ui.headquarters.008"),
-			SUBMITTING = _PresentationCopyCatalogLogic:Text("ui.headquarters.013") }
-		local label = labels[state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
-		self.StateText.Text = state == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
+		-- Delegates validated state rendering to the headquarters navigation support owner.
+		_HeadquartersNavigationSupportLogic:SetState(self, state, message)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FormatErrorMessage(string code)
-		-- Updates client presentation state for format error message.
-		local messages = {
-			ALLIANCE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.headquarters.014"),
-			ALLIANCE_ALREADY_JOINED = _PresentationCopyCatalogLogic:Text("ui.headquarters.015"),
-			ALLIANCE_FULL = _PresentationCopyCatalogLogic:Text("ui.headquarters.016"),
-			OWNER_CANNOT_LEAVE_MULTI_MEMBER = _PresentationCopyCatalogLogic:Text("ui.headquarters.119"),
-			SEASON_REGISTRATION_CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.017"),
-			SEASON_SQUAD_REQUIRED = _PresentationCopyCatalogLogic:Text("ui.headquarters.018")
-		}
-		return messages[code] or _PresentationCopyCatalogLogic:Text("ui.headquarters.019")
+		-- Delegates localized error selection to the headquarters navigation support owner.
+		return _HeadquartersNavigationSupportLogic:FormatErrorMessage(code)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		-- Updates client presentation state for back.
-		if #self.History == 0 then
-			self:Navigate("HOME", "CONTENT", false)
-			return
-		end
-		local target = self.History[#self.History]
-		table.remove(self.History, #self.History)
-		self:Navigate(target, "CONTENT", false)
+		-- Delegates internal back-stack traversal while keeping the bound callback stable.
+		_HeadquartersNavigationSupportLogic:Back(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -484,35 +336,26 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenHistory()
-		-- Opens history in the owning client UI surface.
-		self:Navigate("REPORT", "LOADING", true)
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			self:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
-			return
-		end
-		_GameRequestBridgeExplorationLogic:RequestGetRunHistory(bridge,"history-" .. _UtilLogic:NewGuid())
+		-- Delegates run-history opening while keeping the bound callback stable.
+		_HeadquartersNavigationSupportLogic:OpenHistory(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderHistory()
-		-- Updates client presentation state for render history.
-		local result = _RunHistoryPresenterLogic:Render()
-		self:SetState(result.state, result.message)
+		-- Delegates current run-history page rendering.
+		_HeadquartersNavigationSupportLogic:RenderHistory(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReportPrevious()
-		-- Updates client presentation state for report previous.
-		local result = _RunHistoryPresenterLogic:Previous()
-		self:SetState(result.state, result.message)
+		-- Delegates previous-page history navigation.
+		_HeadquartersNavigationSupportLogic:ReportPrevious(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReportNext()
-		-- Updates client presentation state for report next.
-		local result = _RunHistoryPresenterLogic:Next()
-		self:SetState(result.state, result.message)
+		-- Delegates next-page history navigation.
+		_HeadquartersNavigationSupportLogic:ReportNext(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -727,6 +570,27 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table GetChampionsRosterButtons()
+		-- Builds the 3x3 roster grid by cloning slot 1 so the .ui keeps a single static slot.
+		if self.ChampionsRosterButtons ~= nil then
+			return self.ChampionsRosterButtons
+		end
+		local buttons = { self.ChampionsRoster1Button }
+		local template = self.ChampionsRoster1Button.Entity
+		local columns = { -280, 0, 280 }
+		local rows = { -86, -150, -214 }
+		for index = 2, 9 do
+			local clone = template:Clone("Roster" .. tostring(index) .. "Button")
+			clone.UITransformComponent.anchoredPosition = Vector2(columns[((index - 1) % 3) + 1],
+				rows[math.floor((index - 1) / 3) + 1])
+			table.insert(buttons, clone.ButtonComponent)
+		end
+		self.ChampionsRosterButtons = buttons
+		log("DE-UI HQ_ROSTER_SLOTS built=" .. tostring(#buttons))
+		return buttons
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SelectChampionsStrategy(string strategyId)
 		-- Selects one canonical Family D strategy for the next championship round.
 		_HeadquartersChampionsPresenterLogic:SelectStrategy(self, strategyId)
@@ -842,97 +706,9 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildHeadquartersSeasonLines(table season, table registration, boolean offSeason, table calendar)
-		local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
-		local conditions = season.conditions or {}
-		local leagueName = self.SelectedLeague == "TRACK_A"
-			and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
-			or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
-		local stateNames = {
-			REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
-			PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"),
-			MAIN_TOURNAMENT = _PresentationCopyCatalogLogic:Text("champions.stage.main_tournament"),
-			FINALS = _PresentationCopyCatalogLogic:Text("champions.stage.finals"),
-			RESULTS_READY = _PresentationCopyCatalogLogic:Text("champions.stage.results_ready"),
-			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082")
-		}
-		local mutationNames = {
-			TRAP_DENSITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.111"),
-			ELITE_MONSTERS = _PresentationCopyCatalogLogic:Text("ui.headquarters.088"),
-			FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"),
-			SUPPLY_SCARCITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.087"),
-			RAPID_PURSUIT = _PresentationCopyCatalogLogic:Text("ui.headquarters.112"),
-			ARCANE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.113"),
-			ARMORED_HOSTS = _PresentationCopyCatalogLogic:Text("ui.headquarters.114"),
-			LASTING_WOUNDS = _PresentationCopyCatalogLogic:Text("ui.headquarters.115")
-		}
-		local terrainNames = {
-			FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"),
-			FLOODED_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.116"),
-			VOLCANIC_RIFT = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"),
-			FROZEN_KEEP = _PresentationCopyCatalogLogic:Text("ui.headquarters.091"),
-			ANCIENT_MINE = _PresentationCopyCatalogLogic:Text("ui.headquarters.117"),
-			SKY_FORTRESS = _PresentationCopyCatalogLogic:Text("ui.headquarters.118")
-		}
-		local prelimMatches = registration.prelimMatchesPlayed or 0
-		local prelimLimit = registration.prelimMatchLimit or 3
-		local mainMatches = registration.mainMatchesPlayed or 0
-		local mainLimit = registration.mainMatchLimit or 3
-		local finalsMatches = registration.finalsMatchesPlayed or 0
-		local finalsLimit = registration.finalsMatchLimit or 1
-		local stateLabel = stateNames[league.state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")
-		if offSeason then
-			stateLabel = _PresentationCopyCatalogLogic:Text("ui.headquarters.110")
-		end
-		local lines = {
-			_PresentationCopyCatalogLogic:Text("ui.headquarters.092")
-				.. tostring(season.seasonId or "-")
-				.. " · "
-				.. leagueName
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.093")
-				.. stateLabel,
-			_PresentationCopyCatalogLogic:Text("ui.headquarters.094")
-				.. tostring(league.entrantCount or 0)
-				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.prelim_matches") .. ": " .. tostring(prelimMatches) .. "/" .. tostring(prelimLimit)
-				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.status.main_matches") .. ": " .. tostring(mainMatches) .. "/" .. tostring(mainLimit)
-				.. " | " .. _PresentationCopyCatalogLogic:Text("champions.stage.finals") .. ": " .. tostring(finalsMatches) .. "/" .. tostring(finalsLimit),
-			_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
-				.. (mutationNames[conditions.mutationId]
-				or tostring(conditions.mutationId or _PresentationCopyCatalogLogic:Text("ui.headquarters.097")))
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.098")
-				.. (terrainNames[conditions.terrainId]
-				or tostring(conditions.terrainId or _PresentationCopyCatalogLogic:Text("ui.headquarters.099"))),
-			registration.registered == true
-				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100")
-				.. tostring(registration.league)
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.101")
-				.. tostring(registration.rosterSize or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.102"))
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.103"),
-		}
-		if registration.registered == true then
-			local statusParts = {}
-			if registration.qualifiedMain == true then
-				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_main") .. "]")
-			end
-			if registration.qualifiedFinals == true then
-				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.qualified_finals") .. "]")
-			end
-			if registration.finalPlacement ~= nil and registration.finalPlacement > 0 then
-				table.insert(statusParts, "[" .. _PresentationCopyCatalogLogic:Text("champions.status.final_placement") .. " " .. tostring(registration.finalPlacement) .. "]")
-			end
-			if #statusParts > 0 then
-				table.insert(lines, table.concat(statusParts, " "))
-			end
-			local tier = registration.settledRewardTier ~= "" and registration.settledRewardTier or registration.previewRewardTier
-			if tier ~= nil and tier ~= "" then
-				table.insert(lines, _PresentationCopyCatalogLogic:Text("champions.status.guaranteed_reward") .. ": " .. tostring(tier))
-			end
-		end
-		if league.devFallback ~= nil and league.devFallback ~= "" then
-			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.104"))
-		end
-		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.108"))
-		return lines
+		-- Delegates championship copy assembly to its dedicated presentation owner.
+		return _HeadquartersChampionsPresenterLogic:BuildSeasonLines(self.SelectedLeague,
+			season, registration, offSeason)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -987,8 +763,8 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		if operation == "GetPriority2Features" then
-			_Priority2FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true)
-			_HeadquartersLifecycleSupportLogic:ApplyPriority2FeatureVisibility(self)
+			_FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true)
+			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility(self)
 			return
 		end
 		if operation == "GetConvenience" or operation == "SetHomeCosmetic" then
@@ -1018,10 +794,20 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refreshes localized headquarters chrome after the presentation locale changes.
 		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then
 			return
 		end
 		self:RefreshLocalizedView()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAudioSettingsChanged(UIPresentationEvent event)
+		-- Synchronizes visible sliders after the accepted server snapshot or a local audio edit.
+		if event.Topic ~= "AUDIO_SETTINGS"
+			or (event.Action ~= "LOADED" and event.Action ~= "LOCAL_CHANGED") then return end
+		if self.CurrentScreen == "SETTINGS" then self:RefreshSettingsScreen() end
 	end
 
 

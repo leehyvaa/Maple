@@ -33,14 +33,19 @@ const policyPath = resolveScript("PersonalityPolicyLogic.mlua");
 const catalogPath = resolveScript("PersonalityCatalogLogic.mlua");
 
 function parseRow(line) {
-  const match = line.match(/^(\d+),([^,]+),(\d+),"(.*)",(true|false)$/);
+  const match = line.match(/^(\d+),([^,]+),(\d+),([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),"(.*)",(true|false)$/);
   if (!match) throw new Error(`CSV_PARSE:${line}`);
   return {
     sortOrder: Number(match[1]),
     tag: match[2],
     weight: Number(match[3]),
-    modifiers: JSON.parse(match[4].replace(/""/g, '"')),
-    enabled: match[5] === "true",
+    traitNameSource: match[4],
+    namePrefixSource: match[5],
+    traitNameLocaleKey: match[6],
+    namePrefixLocaleKey: match[7],
+    descriptionLocaleKey: match[8],
+    modifiers: JSON.parse(match[9].replace(/""/g, '"')),
+    enabled: match[10] === "true",
   };
 }
 
@@ -61,12 +66,21 @@ function selectTag(seed, definitions, totalWeight) {
 const rows = fs.readFileSync(csvPath, "utf8").trim().split(/\r?\n/).slice(1).map(parseRow);
 const definitions = rows.filter((row) => row.enabled).sort((a, b) => a.sortOrder - b.sortOrder);
 const expected = {
-  BOLD: { attackScoreFlat: 10, retreatScoreFlat: -10, firstStrikeDamageBp: 300 },
-  CAUTIOUS: { traceCheckBonusBp: 500, trapCheckBonusBp: 500, mobilityFlat: -1 },
-  COMPASSIONATE: { healingDoneBp: 500 },
-  CUNNING: { ambushDamageBp: 500 },
-  LUCKY: { partyLuckCalcFlat: 2, luckySkillEffectBp: 500, damageDoneBp: -200 },
-  CHARISMATIC: { charismaAuraFlat: 1 },
+  BOLD: { firstStrikeDamageBp: 5000 },
+  CAUTIOUS: { traceCheckBonusBp: 800, trapCheckBonusBp: 800 },
+  COMPASSIONATE: { healingDoneBp: 600 },
+  KEEN: { ambushDamageBp: 1000, criticalBp: 300 },
+  LUCKY: { partyLuckCalcFlat: 2, criticalBp: 300 },
+  NOBLE: { nobleAuraFlat: 1 },
+  STOIC: { precisionHitBp: 600, criticalDamageBp: 600 },
+  VALIANT: { physicalDamageBp: 500 },
+  BRILLIANT: { magicDamageBp: 500 },
+  RESOLUTE: { damageReductionBp: 500 },
+  NIMBLE: { mobilityFlat: 1, dodgeBp: 300 },
+  CHEERFUL: { healingDoneBp: 400, damageReductionBp: 300 },
+  DILIGENT: { activeCooldownBp: -500 },
+  CURIOUS: { traceCheckBonusBp: 1000 },
+  THRIFTY: { goldBonusBp: 800 },
 };
 
 let mismatches = 0;

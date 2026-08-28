@@ -121,7 +121,11 @@ for (const dungeon of dungeons) {
     const eventId = `evt_hidden_seal_${dungeon.dungeonId.toLowerCase()}_${triggerId.toLowerCase()}`;
     const notificationLocaleKey = `event.hidden_seal.${dungeon.dungeonId.toLowerCase()}.${triggerId.toLowerCase()}`;
     triggerEvents.push({ eventId, displayName: "봉인의 전조", poolKind: "THEME", themeId: dungeon.themeId,
-      weight: "3", localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId, notificationLocaleKey });
+      // weight matches the shipped EventData.csv (1). The builder previously hardcoded 3, so running
+      // it retuned how often the hidden-seal omen appears in all 40 trigger events - a balance change
+      // nobody asked for. The shipped table is the contract; keep the builder faithful to it.
+      weight: "1", localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId, notificationLocaleKey,
+      promptLocaleKey: "" });
     triggerChoices.push({ choiceId: `${eventId}__observe`, eventId, actionId: "observe", displayName: "징조를 살핀다",
       sortOrder: "1", nature: "NEUTRAL", stat: "", basis: "", aggregation: "NONE", difficulty: "NONE",
       majorFailEnabled: "false", costJson: "[]", successJson: "[]", failureJson: "[]", majorFailureJson: "[]",
@@ -132,7 +136,11 @@ for (const dungeon of dungeons) {
   }
 }
 
-write("EventData", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey"],
+// promptLocaleKey is authored in EventData.csv and this builder does not own it, but the header list
+// below is what gets written - omitting the column silently deleted it from all 65 base events. The
+// base rows are spread from the shipped CSV so the value is already present; trigger events supply an
+// empty one.
+write("EventData", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey", "promptLocaleKey"],
   [...baseEvents.map((row) => ({ ...row, hiddenBossTriggerId: "", notificationLocaleKey: "" })), ...triggerEvents]);
 
 const choiceTable = table("EventChoiceData");
@@ -155,19 +163,41 @@ for (const dungeon of dungeons) {
 }
 write("EventPoolData", ["poolId", "dungeonId", "themeId", "scope", "scopeWeight", "eventId"], eventPools);
 
-const existingHiddenPools = table("DungeonHiddenBossPoolData").rows;
-const existingMobility = new Map(existingHiddenPools.map((row) => [`${row.dungeonId}:${row.monsterId}`, row.mobility]));
+// The hidden boss is chosen per THEME and is deliberately independent of dungeon grade: all four
+// dungeons of a theme summon the same hidden boss, and the grade only decides how hard it is and how
+// much of its drop table is exposed. Each theme's canonical pick is the highest-grade boss authored
+// for that theme, so the HIGHEST dungeon fights it at its raw MonsterFullData stats and lower grades
+// apply debuffs on top. This replaces the previous rule, which took whichever monster happened to
+// carry monsterRole=BOSS in that dungeon's DungeonMonsterPoolData row - that conflated "this
+// dungeon's ordinary boss encounter" with "this theme's hidden boss".
+const CANONICAL_HIDDEN_BOSS = {
+  FOREST: { monsterId: "boss_mix_golem", mobility: "4" },
+  RUINS: { monsterId: "boss_papulatus", mobility: "6" },
+  SNOW: { monsterId: "boss_zakum", mobility: "4" },
+  LAVA: { monsterId: "boss_crimson_balrog", mobility: "6" },
+  UNDERWATER: { monsterId: "boss_horntail", mobility: "4" },
+};
 const monsterPools = table("DungeonMonsterPoolData").rows;
-const hiddenPools = monsterPools.filter((row) => row.monsterRole === "BOSS")
-  .map((row) => ({
-    dungeonId: row.dungeonId,
-    monsterId: row.monsterId,
-    weight: row.weight,
-    mobility: existingMobility.get(`${row.dungeonId}:${row.monsterId}`) || "5",
-  }));
+const hiddenPools = dungeons.map((dungeon) => {
+  const canonical = CANONICAL_HIDDEN_BOSS[dungeon.themeId];
+  if (!canonical) throw new Error(`[hidden-boss] no canonical hidden boss for theme ${dungeon.themeId}`);
+  return { dungeonId: dungeon.dungeonId, monsterId: canonical.monsterId, weight: "15", mobility: canonical.mobility };
+});
 write("DungeonHiddenBossPoolData", ["dungeonId", "monsterId", "weight", "mobility"], hiddenPools);
 
 const monsters = table("MonsterFullData").rows;
+// Skill-stone drops are curated per monster (a specific skill per boss, different for BASE and
+// HIDDEN) and this builder never authored them, yet it rewrites the whole MonsterDropData file. Left
+// as-is it silently deleted every SKILL_STONE row - 51 of the 152 shipped rows - and broke the
+// audit's "every monster needs a BASE skill stone" contract. Carry them through untouched instead of
+// trying to re-derive an assignment that is not reproducible from a rule.
+// minGradeOrder gates an entry behind the dungeon's gradeOrder (LOWER..HIGHEST = 1..4): the row only
+// drops in dungeons of that grade or higher. A hidden boss is the same monster in all four grades, so
+// this is what makes the HIGHEST dungeon worth clearing - it exposes the whole four-entry hidden table
+// while LOWER exposes one. BASE rows stay at 1 because ordinary drops are never grade-gated.
+const preservedSkillStoneDrops = table("MonsterDropData").rows
+  .filter((row) => row.itemKind === "SKILL_STONE")
+  .map((row) => ({ ...row, minGradeOrder: row.dropContext === "HIDDEN" ? "3" : "1" }));
 const roleChance = { NORMAL: 3500, ELITE: 6500, BOSS: 10000 };
 const roleQuantity = { NORMAL: [1, 1], ELITE: [1, 2], BOSS: [2, 3] };
 const monsterDrops = monsters.map((monster) => ({
@@ -175,15 +205,35 @@ const monsterDrops = monsters.map((monster) => ({
   itemTemplateId: `MAT_${monster.themeId}_ESSENCE`, itemKind: "MATERIAL",
   chanceBp: roleChance[monster.monsterKind] || 3500,
   minQuantity: (roleQuantity[monster.monsterKind] || [1, 1])[0], maxQuantity: (roleQuantity[monster.monsterKind] || [1, 1])[1],
+  minGradeOrder: "1",
 }));
+// The awakened skill stone is the top prize of the hidden table and is exposed only in HIGHEST
+// dungeons (minGradeOrder 4). It references an already-canonical enabled SLOT skill, so no new skill
+// is invented here - only a new drop entry. entryId differs from the curated "skill_stone" row
+// because MonsterDropData is keyed by monsterId+dropContext+entryId.
+const AWAKENED_SKILL_STONE_BY_THEME = {
+  FOREST: "skill_master_explorer",
+  RUINS: "skill_pathfinder_insight",
+  SNOW: "skill_ice_lance",
+  LAVA: "skill_meteor_fragment",
+  UNDERWATER: "skill_guardian_challenge",
+};
 for (const monsterId of [...new Set(hiddenPools.map((row) => row.monsterId))]) {
   const monster = monsters.find((row) => row.monsterId === monsterId);
+  const awakenedSkillId = AWAKENED_SKILL_STONE_BY_THEME[monster.themeId];
+  if (!awakenedSkillId) throw new Error(`[hidden-boss] no awakened skill stone for theme ${monster.themeId}`);
   monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "awakened_essence",
-    itemTemplateId: `MAT_${monster.themeId}_ESSENCE`, itemKind: "MATERIAL", chanceBp: 10000, minQuantity: 3, maxQuantity: 5 });
+    itemTemplateId: `MAT_${monster.themeId}_ESSENCE`, itemKind: "MATERIAL", chanceBp: 10000, minQuantity: 3, maxQuantity: 5,
+    minGradeOrder: "1" });
   monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "seal_fragment",
-    itemTemplateId: "MAT_HIDDEN_SEAL_FRAGMENT", itemKind: "MATERIAL", chanceBp: 2500, minQuantity: 1, maxQuantity: 1 });
+    itemTemplateId: "MAT_HIDDEN_SEAL_FRAGMENT", itemKind: "MATERIAL", chanceBp: 2500, minQuantity: 1, maxQuantity: 1,
+    minGradeOrder: "2" });
+  monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "awakened_skill_stone",
+    itemTemplateId: `skill_stone.${awakenedSkillId}`, itemKind: "SKILL_STONE", chanceBp: 10000, minQuantity: 1, maxQuantity: 1,
+    minGradeOrder: "4" });
 }
-write("MonsterDropData", ["monsterId", "dropContext", "entryId", "itemTemplateId", "itemKind", "chanceBp", "minQuantity", "maxQuantity"], monsterDrops);
+monsterDrops.push(...preservedSkillStoneDrops);
+write("MonsterDropData", ["monsterId", "dropContext", "entryId", "itemTemplateId", "itemKind", "chanceBp", "minQuantity", "maxQuantity", "minGradeOrder"], monsterDrops);
 
 const localeTable = table("LocaleAdventureData");
 const keptLocale = localeTable.rows.filter((row) => row.Key !== "event.hidden_seal.trigger"

@@ -60,8 +60,8 @@ script ChampionsMatchDomainLogic extends Logic
 				if currentPhase ~= "" and currentPhase ~= match.phase then
 					match.status = "EXPIRED"
 					changed = true
-					log("DE-CHAMPIONS MATCH_EXPIRED_ON_PHASE_ADVANCE id=" .. tostring(id)
-						.. " matchPhase=" .. tostring(match.phase) .. " currentPhase=" .. tostring(currentPhase))
+					if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS MATCH_EXPIRED_ON_PHASE_ADVANCE id=" .. tostring(id)
+						.. " matchPhase=" .. tostring(match.phase) .. " currentPhase=" .. tostring(currentPhase)) end
 				end
 			end
 		end
@@ -829,23 +829,21 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StoreChampionshipReplayBundle(table season, table shared, string matchId, integer roundIndex, string variantKey)
-		-- Stores viewer metadata on the season and persists the full dungeon archive separately.
-		local baseKey = tostring(season ~= nil and (season.seasonId or "") or "") .. ":"
-			.. tostring(matchId or "") .. ":R" .. tostring(roundIndex or 0)
-		local cacheKey = (variantKey ~= nil and variantKey ~= "") and (baseKey .. ":V" .. variantKey) or baseKey
+	method table ApplyChampionshipReplayBundle(table season, table shared, string matchId, integer roundIndex, string cacheKey, boolean durable)
+		-- Records viewer metadata for an archive entry that the caller has ALREADY persisted.
+		--
+		-- Step 16: this used to build the cache key, call STORAGE, and then record metadata in one
+		-- method - which is what made a DOMAIN class depend on STORAGE. The persistence step moved
+		-- up to ChampionsLeagueLogic, which saves first and passes the resulting key and durability
+		-- flag in. The order matters: because the save now happens BEFORE this call, a save failure
+		-- simply means this is never reached, so the old "store, then roll the round back on
+		-- failure" dance is gone. Nothing here touches storage.
 		if shared == nil or shared.replay == nil then
 			return { ok = false, code = "CHAMPIONS_REPLAY_MISSING" }
 		end
-		local saved = _SharedEndgameStorageLogic:SaveChampionshipReplay(cacheKey, shared.replay)
-		if saved == nil or saved.ok ~= true then
-			local code = saved ~= nil and saved.code or "CHAMPIONS_REPLAY_STORE_FAILED"
-			log("DE-CHAMPIONS REPLAY_STORE_FAILED key=" .. cacheKey .. " code=" .. tostring(code))
-			if _SharedEndgameStorageLogic:IsDurableRelease() then
-				return { ok = false, code = code, retryable = true }
-			end
+		if cacheKey == nil or cacheKey == "" then
+			return { ok = false, code = "CHAMPIONS_REPLAY_KEY_MISSING" }
 		end
-		_ChampionsSimulationDomainLogic:PutChampionshipReplay(cacheKey, shared.replay)
 		local bundle = { schemaVersion = 1, cacheKey = cacheKey, matchId = matchId, roundIndex = roundIndex,
 			createdAtUtcMs = DateTime.UtcNow.Elapsed,
 			dungeonId = shared.dungeonId or "", dungeonName = shared.dungeonName or "",
@@ -892,10 +890,9 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 
 		season.championshipReplayBundle = bundle
-		log("DE-CHAMPIONS REPLAY_STORE_OK key=" .. cacheKey
-			.. " durable=" .. tostring(saved ~= nil and saved.durable == true)
-			.. " bytes=" .. tostring(saved ~= nil and saved.payloadBytes or 0))
-		return { ok = true, code = "OK", cacheKey = cacheKey, durable = (saved ~= nil and saved.durable == true) }
+		log("DE-CHAMPIONS REPLAY_BUNDLE_APPLIED key=" .. cacheKey
+			.. " durable=" .. tostring(durable == true))
+		return { ok = true, code = "OK", cacheKey = cacheKey, durable = durable == true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -930,8 +927,13 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveOwnerChampionshipJob(table season, string ownerToken)
-		-- Rebuilds this owner's first-person auto-exploration job from the shared round archive.
+	method table ResolveOwnerReplayRef(table season, string ownerToken)
+		-- Resolves WHICH archive entry this owner may view, without reading the archive itself.
+		--
+		-- Step 16: the bundle-selection fallback chain is domain judgement, but fetching the replay
+		-- payload is storage. They were fused in one method, which is what dragged this DOMAIN class
+		-- toward the archive. The caller (ChampionsLeagueLogic) now takes the ref returned here,
+		-- loads the payload, and hands both to BuildOwnerChampionshipJob.
 		local latestKey = season ~= nil and season.latestChampionshipReplayKeyByOwner ~= nil and season.latestChampionshipReplayKeyByOwner[ownerToken] or nil
 		local bundle = nil
 		if latestKey ~= nil and season.championshipReplayBundles ~= nil then
@@ -945,14 +947,30 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		local viewer = bundle ~= nil and bundle.viewers ~= nil and bundle.viewers[ownerToken] or nil
 		if viewer == nil then
-			return (season ~= nil and season.pendingChampionshipJobs or {})[ownerToken]
+			return nil
 		end
-		local replay = _ChampionsSimulationDomainLogic:GetChampionshipReplay(bundle.cacheKey or "")
+		return { cacheKey = bundle.cacheKey or "", bundle = bundle, viewer = viewer }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePendingChampionshipJob(table season, string ownerToken)
+		-- The projection used whenever no viewable archive entry is available for this owner.
+		return (season ~= nil and season.pendingChampionshipJobs or {})[ownerToken]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOwnerChampionshipJob(table season, string ownerToken, table ref, table replay)
+		-- Rebuilds this owner's first-person auto-exploration job from an already-loaded archive.
+		if ref == nil or ref.viewer == nil or ref.bundle == nil then
+			return self:ResolvePendingChampionshipJob(season, ownerToken)
+		end
 		if replay == nil then
-			log("DE-CHAMPIONS REPLAY_CACHE_MISS key=" .. tostring(bundle.cacheKey or "")
+			log("DE-CHAMPIONS REPLAY_CACHE_MISS key=" .. tostring(ref.cacheKey or "")
 				.. " owner=" .. tostring(ownerToken))
-			return (season ~= nil and season.pendingChampionshipJobs or {})[ownerToken]
+			return self:ResolvePendingChampionshipJob(season, ownerToken)
 		end
+		local bundle = ref.bundle
+		local viewer = ref.viewer
 		local viewerPartyId = viewer.partyId or "P01"
 		local ownerReplay = _MasterDataValueLogic:CopyValue(replay)
 		ownerReplay.memberIds = _AsyncSnapshotLogic:CopyValue(viewer.snapshot ~= nil and (viewer.snapshot.memberIds or {}) or {})
@@ -986,7 +1004,13 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveRound(table season, table match)
+	method table PrepareRound(table season, table match)
+		-- Simulates and validates one round WITHOUT persisting or mutating scores.
+		--
+		-- Step 16, first half of the former ResolveRound. It stops right before the archive write so
+		-- the caller can persist the replay and only then apply the outcome (ApplyRound). Nothing
+		-- here writes to `season`; `match.plans` auto-fill for AI seats is the one pre-existing
+		-- exception and it is idempotent.
 		local roundIndex = match.roundIndex or 1
 		local parties = {}
 		local entrants = {}
@@ -1019,7 +1043,6 @@ script ChampionsMatchDomainLogic extends Logic
 				bossAttackBp = party.bossAttackBp or 0,
 				memberIds = party.memberIds, isFill = party.isFill == true })
 		end
-		local replays = {}
 		local simConditions = _AsyncSnapshotLogic:CopyValue(season.conditions or {})
 		simConditions.matchId = match.matchId
 		simConditions.seasonId = season.seasonId
@@ -1037,32 +1060,51 @@ script ChampionsMatchDomainLogic extends Logic
 		for _, player in ipairs(match.players) do
 			local scored = shared.results ~= nil and shared.results[player.ownerToken] or nil
 			if scored == nil then
-				log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
-					.. " code=CHAMPIONS_OWNER_RESULT_MISSING owner=" .. tostring(player.ownerToken))
+				if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
+					.. " code=CHAMPIONS_OWNER_RESULT_MISSING owner=" .. tostring(player.ownerToken)) end
 				return { ok = false, code = "CHAMPIONS_OWNER_RESULT_MISSING" }
 			end
 			if player.isFill ~= true and player.isAi ~= true then
 				humanCount += 1
 				local job = shared.jobs ~= nil and shared.jobs[player.ownerToken] or nil
 				if job == nil then
-					log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
-						.. " code=CHAMPIONS_HUMAN_JOB_MISSING owner=" .. tostring(player.ownerToken))
+					if not Environment:IsPublishedPlay() then log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
+						.. " code=CHAMPIONS_HUMAN_JOB_MISSING owner=" .. tostring(player.ownerToken)) end
 					return { ok = false, code = "CHAMPIONS_HUMAN_JOB_MISSING" }
 				end
 			end
 		end
-		if humanCount > 0 and shared.replay == nil then
+		-- A round is never applied without an archivable replay. This was previously enforced twice:
+		-- once here for human seats, and once inside the old store method for every seat. The second
+		-- guard was the effective one, so the unconditional form below is the behaviour that shipped.
+		if shared.replay == nil then
 			log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
-				.. " code=CHAMPIONS_REPLAY_MISSING")
+				.. " code=CHAMPIONS_REPLAY_MISSING humanSeats=" .. tostring(humanCount))
 			return { ok = false, code = "CHAMPIONS_REPLAY_MISSING" }
 		end
-		local variantKey = self:BuildReplayPlanFingerprint(match)
-		local stored = self:StoreChampionshipReplayBundle(season, shared, match.matchId, roundIndex, variantKey)
-		if stored == nil or stored.ok ~= true then
+		return { ok = true, code = "OK", shared = shared, roundIndex = roundIndex,
+			variantKey = self:BuildReplayPlanFingerprint(match) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRound(table season, table match, table prepared, string cacheKey, boolean durable)
+		-- Applies a prepared round whose replay the caller has already archived.
+		--
+		-- Step 16, second half of the former ResolveRound. Pure season/match mutation: scores, boss
+		-- buff carry-over, round advance, match finish. No storage.
+		if prepared == nil or prepared.ok ~= true or prepared.shared == nil then
+			return { ok = false, code = "CHAMPIONS_ROUND_NOT_PREPARED" }
+		end
+		local shared = prepared.shared
+		local roundIndex = prepared.roundIndex or match.roundIndex or 1
+		local replays = {}
+		local bundled = self:ApplyChampionshipReplayBundle(season, shared, match.matchId, roundIndex,
+			cacheKey or "", durable == true)
+		if bundled == nil or bundled.ok ~= true then
 			log("DE-CHAMPIONS ROUND_ABORT id=" .. tostring(match.matchId) .. " round=" .. tostring(roundIndex)
-				.. " code=" .. tostring(stored ~= nil and (stored.code or "CHAMPIONS_REPLAY_STORE_FAILED")
+				.. " code=" .. tostring(bundled ~= nil and (bundled.code or "CHAMPIONS_REPLAY_STORE_FAILED")
 					or "CHAMPIONS_REPLAY_STORE_FAILED"))
-			return { ok = false, code = stored ~= nil and (stored.code or "CHAMPIONS_REPLAY_STORE_FAILED")
+			return { ok = false, code = bundled ~= nil and (bundled.code or "CHAMPIONS_REPLAY_STORE_FAILED")
 				or "CHAMPIONS_REPLAY_STORE_FAILED" }
 		end
 		for _, player in ipairs(match.players) do
@@ -1101,10 +1143,15 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProcessExpiredRoundPreps(table season, integer nowUtcMs)
+	method table CollectExpiredRoundPreps(table season, integer nowUtcMs)
 		-- Auto-fills expired prep rounds while isolating an unfillable roster to its match instead of poisoning season advancement.
+		--
+		-- Step 16: this used to resolve each expired match inline, which put an archive write inside a
+		-- DOMAIN loop and made the whole scheduler chain depend on STORAGE. It now only decides WHICH
+		-- matches are ready and returns them; the caller runs Prepare -> archive -> ApplyRound per
+		-- match. Auto-fill and phase-expiry are still decided here because both are pure judgement.
 		if season == nil or season.matches == nil then
-			return { ok = true, code = "OK", changed = false }
+			return { ok = true, code = "OK", changed = false, resolvable = {} }
 		end
 
 		local prepMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS")
@@ -1113,6 +1160,7 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 
 		local changed = false
+		local resolvable = {}
 
 		for matchId, match in pairs(season.matches) do
 			if matchId ~= "schemaVersion"
@@ -1162,23 +1210,29 @@ script ChampionsMatchDomainLogic extends Logic
 						end
 
 						if canResolve then
-							local resolved = self:ResolveRound(season, match)
-							if resolved == nil or resolved.ok ~= true then
-								match.status = "EXPIRED"
-								match.expireReason = resolved ~= nil and resolved.code or "CHAMPIONS_SIMULATION_FAILED"
-								changed = true
-								log("DE-CHAMPIONS MATCH_EXPIRED_SIM_FAILED id=" .. tostring(matchId)
-									.. " code=" .. tostring(match.expireReason))
-							else
-								changed = true
-							end
+							table.insert(resolvable, match)
 						end
 					end
 				end
 			end
 		end
 
-		return { ok = true, code = "OK", changed = changed }
+		return { ok = true, code = "OK", changed = changed, resolvable = resolvable }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExpireMatchForFailedRound(table season, table match, string reason)
+		-- Isolates a match whose round could not be prepared, archived or applied.
+		--
+		-- Step 16: the caller owns the resolve loop now, so it also owns this failure branch. Keeping
+		-- the mutation here means the caller never edits match fields itself.
+		if match == nil then
+			return
+		end
+		match.status = "EXPIRED"
+		match.expireReason = (reason ~= nil and reason ~= "") and reason or "CHAMPIONS_SIMULATION_FAILED"
+		log("DE-CHAMPIONS MATCH_EXPIRED_SIM_FAILED id=" .. tostring(match.matchId)
+			.. " code=" .. tostring(match.expireReason))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1349,11 +1403,17 @@ script ChampionsMatchDomainLogic extends Logic
 		if submitted < needed then
 			return { ok = true, code = "OK", waiting = true, match = match }
 		end
-		return self:ResolveRound(season, match)
+		-- Step 16: the last submission no longer resolves the round here. Resolution needs an archive
+		-- write, so it belongs to the caller (ChampionsLeagueLogic:SubmitRound), which runs
+		-- Prepare -> archive -> ApplyRound. This method stays pure plan validation and freezing.
+		return { ok = true, code = "OK", match = match, pendingRound = match }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildOwnerMatchView(table season, string ownerToken, integer nowUtcMsIn)
+	method table BuildOwnerMatchView(table season, string ownerToken, integer nowUtcMsIn, table championshipJob)
+		-- Step 16: `championshipJob` is supplied by the caller. The no-active-match branch below used
+		-- to fetch it itself, which meant reading the replay archive from inside a DOMAIN class.
+		-- ChampionsLeagueLogic:BuildOwnerMatchView loads it and passes it in.
 		local match = self:FindActiveMatch(season, ownerToken)
 		local registration = self:FindOwnerRegistration(season, ownerToken)
 		local prelimLimit = _ChampionsLeaguePolicyLogic:GetRuleInteger("PRELIM_MATCH_LIMIT")
@@ -1403,7 +1463,7 @@ script ChampionsMatchDomainLogic extends Logic
 				mainMatchesPlayed = registration ~= nil and (registration.mainMatchesPlayed or 0) or 0,
 				finalsMatchLimit = finalsLimit,
 				finalsMatchesPlayed = registration ~= nil and (registration.finalsMatchesPlayed or 0) or 0,
-				championshipJob = self:ResolveOwnerChampionshipJob(season, ownerToken) }
+				championshipJob = championshipJob }
 		end
 		local player = nil
 		for _, row in ipairs(match.players or {}) do
@@ -1438,7 +1498,7 @@ script ChampionsMatchDomainLogic extends Logic
 			mainMatchesPlayed = registration ~= nil and (registration.mainMatchesPlayed or 0) or 0,
 			finalsMatchLimit = finalsLimit,
 			finalsMatchesPlayed = registration ~= nil and (registration.finalsMatchesPlayed or 0) or 0,
-			championshipJob = self:ResolveOwnerChampionshipJob(season, ownerToken) }
+			championshipJob = championshipJob }
 	end
 
 	@ExecSpace("ServerOnly")

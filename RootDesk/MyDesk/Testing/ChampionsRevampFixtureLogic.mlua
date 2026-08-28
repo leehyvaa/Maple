@@ -1,0 +1,732 @@
+@Logic
+script ChampionsRevampFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH CHAMPIONS_REVAMP_FIXTURE_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunChampionsRevampFixture()
+		-- Verifies monthly 12-day schedule (KST 05:00 reset), 3 tournament stages, group placements, reward tiers, and unplayed guarantees.
+		-- Scenarios that share queue state receive the same context table, so ordering below is load-bearing.
+		local ctx = self:BuildQueueFixtureContext()
+		local parts = {}
+		table.insert(parts, self:VerifyMonthlyEventBoundaries())
+		table.insert(parts, self:VerifySchedulePhaseOrdering())
+		table.insert(parts, self:VerifyStageProgressionAndRewards())
+		table.insert(parts, self:VerifyTitleGrantOnFirstPlaceOnly())
+		table.insert(parts, self:VerifyPhaseExpirationGuard())
+		table.insert(parts, self:VerifyQueueTimeoutAndAiFill(ctx))
+		table.insert(parts, self:VerifyProceduralRosterStats(ctx))
+		table.insert(parts, self:VerifyStrategyLoggingSanitization(ctx))
+		table.insert(parts, self:VerifyGhostReplicationAndIsolation(ctx))
+		table.insert(parts, self:VerifyLeaveQueue(ctx))
+		table.insert(parts, self:VerifyProceduralRoleCycling(ctx))
+		table.insert(parts, self:VerifyCanonicalAiToken(ctx))
+		table.insert(parts, self:VerifyStaleMatchExpiryAndPruning())
+		table.insert(parts, self:VerifyRegistrationCap(ctx))
+		table.insert(parts, self:VerifySubmitMatchIdValidation(ctx))
+		table.insert(parts, self:VerifyGhostFrozenStrategy(ctx))
+		table.insert(parts, self:VerifyReplayPrivacyProjection())
+		table.insert(parts, self:VerifyPlanFreezeAndFutureRound(ctx))
+		table.insert(parts, self:VerifyRoundPrepExpiration(ctx))
+		table.insert(parts, self:VerifyClientViewAndReplayDeletion(ctx))
+		local cases = 0
+		local failed = 0
+		for _, part in ipairs(parts) do
+			cases += part.cases
+			failed += part.failed
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method number AugustEventStartsAtUtcMs()
+		-- August 2026 boundary is the reference month for every KST 05:00 reset assertion.
+		local shiftMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("CHAMPIONS_BUSINESS_DATE_SHIFT_MS")
+		return DateTime(2026, 8, 1, 0, 0, 0).Elapsed - shiftMs
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyMonthlyEventBoundaries()
+		local cases = 0
+		local failed = 0
+		local shiftMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("CHAMPIONS_BUSINESS_DATE_SHIFT_MS")
+		local aug2026StartsAt = self:AugustEventStartsAtUtcMs()
+		local eventAug = _ChampionsLeaguePolicyLogic:BuildEvent(aug2026StartsAt)
+		cases += 1
+		if eventAug == nil or eventAug.eventId ~= "C_2026_08" or eventAug.active ~= true or eventAug.state ~= "ACTIVE"
+			or eventAug.previousEventId ~= "C_2026_07" or eventAug.nextEventId ~= "C_2026_09"
+			or eventAug.durationMs ~= 1036800000 then
+			log_error("DE-TEST CHAMPIONS_REVAMP_MONTHLY_EVENT_FAILED")
+			failed += 1
+		end
+
+		-- Boundary test: 04:59:59.999 KST (July Off-Season) vs 05:00:00.000 KST (August Active)
+		local eventBeforeAug = _ChampionsLeaguePolicyLogic:BuildEvent(aug2026StartsAt - 1)
+		cases += 1
+		if eventBeforeAug == nil or eventBeforeAug.eventId ~= "C_2026_07" or eventBeforeAug.active ~= false or eventBeforeAug.state ~= "OFF_SEASON" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_KST5AM_BEFORE_FAILED")
+			failed += 1
+		end
+
+		-- Boundary test: Day 12 Active (Aug 13 04:59:59 KST) vs Day 13 Off-Season (Aug 13 05:00:00 KST)
+		local eventDay12 = _ChampionsLeaguePolicyLogic:BuildEvent(aug2026StartsAt + 1036800000 - 1)
+		cases += 1
+		if eventDay12 == nil or eventDay12.active ~= true or eventDay12.state ~= "ACTIVE" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_DAY12_ACTIVE_FAILED")
+			failed += 1
+		end
+
+		local eventDay13 = _ChampionsLeaguePolicyLogic:BuildEvent(aug2026StartsAt + 1036800000)
+		cases += 1
+		if eventDay13 == nil or eventDay13.eventId ~= "C_2026_08" or eventDay13.active ~= false or eventDay13.state ~= "OFF_SEASON" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_DAY13_OFFSEASON_FAILED")
+			failed += 1
+		end
+
+		-- Year transition test: Dec -> Jan
+		local dec2026StartsAt = DateTime(2026, 12, 1, 0, 0, 0).Elapsed - shiftMs
+		local eventDec = _ChampionsLeaguePolicyLogic:BuildEvent(dec2026StartsAt)
+		cases += 1
+		if eventDec == nil or eventDec.eventId ~= "C_2026_12" or eventDec.previousEventId ~= "C_2026_11" or eventDec.nextEventId ~= "C_2027_01" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_YEAR_ROLLOVER_FAILED")
+			failed += 1
+		end
+
+		-- Leap year test: 2028 Feb -> Mar
+		local feb2028StartsAt = DateTime(2028, 2, 1, 0, 0, 0).Elapsed - shiftMs
+		local eventFeb = _ChampionsLeaguePolicyLogic:BuildEvent(feb2028StartsAt)
+		cases += 1
+		if eventFeb == nil or eventFeb.eventId ~= "C_2028_02" or eventFeb.nextEventId ~= "C_2028_03" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_LEAP_YEAR_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifySchedulePhaseOrdering()
+		local schedule = _ChampionsLeaguePolicyLogic:BuildSchedule("C_2026_08")
+		if schedule == nil or schedule.durationMs ~= 1036800000
+			or schedule.registrationEndsAtUtcMs >= schedule.preliminaryEndsAtUtcMs
+			or schedule.preliminaryEndsAtUtcMs >= schedule.mainEndsAtUtcMs
+			or schedule.mainEndsAtUtcMs >= schedule.finalsEndsAtUtcMs
+			or schedule.finalsEndsAtUtcMs >= schedule.endsAtUtcMs then
+			log_error("DE-TEST CHAMPIONS_REVAMP_SCHEDULE_PHASES_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildStageRegistration(number prelimPlayed, number prelimBest, boolean qualifiedMain,
+		number mainPlayed, number mainBest, boolean qualifiedFinals, number finalsPlayed, number finalPlacement)
+		return {
+			schemaVersion = 6, league = "TRACK_A",
+			prelimMatchesPlayed = prelimPlayed, prelimBestPlacement = prelimBest, qualifiedMain = qualifiedMain,
+			mainMatchesPlayed = mainPlayed, mainBestPlacement = mainBest, qualifiedFinals = qualifiedFinals,
+			finalsMatchesPlayed = finalsPlayed, finalPlacement = finalPlacement
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyStageProgressionAndRewards()
+		-- Sticky qualification plus the four entitlement branches, including both unplayed guarantees.
+		local cases = 0
+		local failed = 0
+		local reg = self:BuildStageRegistration(0, 0, false, 0, 0, false, 0, 0)
+		_ChampionsBracketDomainLogic:RecordStagePlacement(reg, "PRELIMINARY", 3)
+		cases += 1
+		if reg.prelimMatchesPlayed ~= 1 or reg.prelimBestPlacement ~= 3 or reg.qualifiedMain ~= true then
+			log_error("DE-TEST CHAMPIONS_REVAMP_PRELIM_QUALIFY_FAILED")
+			failed += 1
+		end
+
+		_ChampionsBracketDomainLogic:RecordStagePlacement(reg, "MAIN_TOURNAMENT", 2)
+		cases += 1
+		if reg.mainMatchesPlayed ~= 1 or reg.mainBestPlacement ~= 2 or reg.qualifiedFinals ~= true then
+			log_error("DE-TEST CHAMPIONS_REVAMP_MAIN_QUALIFY_FAILED")
+			failed += 1
+		end
+
+		_ChampionsBracketDomainLogic:RecordStagePlacement(reg, "FINALS", 1)
+		cases += 1
+		if reg.finalsMatchesPlayed ~= 1 or reg.finalPlacement ~= 1 then
+			log_error("DE-TEST CHAMPIONS_REVAMP_FINALS_PLACEMENT_FAILED")
+			failed += 1
+		end
+
+		-- Case A: Finals 1st place -> TIER_FINAL_1ST
+		local rewardA = _ChampionsBracketDomainLogic:ResolvePreviewReward(reg, "TRACK_A")
+		cases += 1
+		if rewardA.stageId ~= "FINALS" or rewardA.placement ~= 1 or rewardA.rewardTier ~= "TIER_FINAL_1ST" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_REWARD_1ST_FAILED")
+			failed += 1
+		end
+
+		-- Case B: Unplayed Finals Guarantee -> TIER_FINAL_TOP6 (placement 6)
+		local rewardB = _ChampionsBracketDomainLogic:ResolvePreviewReward(
+			self:BuildStageRegistration(1, 1, true, 1, 1, true, 0, 0), "TRACK_A")
+		cases += 1
+		if rewardB.stageId ~= "FINALS" or rewardB.placement ~= 6 or rewardB.rewardTier ~= "TIER_FINAL_TOP6" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_UNPLAYED_FINALS_GUARANTEE_FAILED")
+			failed += 1
+		end
+
+		-- Case C: Unplayed Main Guarantee -> TIER_MAIN_PARTICIPATION (placement 6)
+		local rewardC = _ChampionsBracketDomainLogic:ResolvePreviewReward(
+			self:BuildStageRegistration(1, 2, true, 0, 0, false, 0, 0), "TRACK_A")
+		cases += 1
+		if rewardC.stageId ~= "MAIN_TOURNAMENT" or rewardC.placement ~= 6 or rewardC.rewardTier ~= "TIER_MAIN_PARTICIPATION" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_UNPLAYED_MAIN_GUARANTEE_FAILED")
+			failed += 1
+		end
+
+		-- Case D: Preliminary Dropped (Rank 4) -> TIER_PRELIM_PARTICIPATION
+		local rewardD = _ChampionsBracketDomainLogic:ResolvePreviewReward(
+			self:BuildStageRegistration(1, 4, false, 0, 0, false, 0, 0), "TRACK_A")
+		cases += 1
+		if rewardD.stageId ~= "PRELIMINARY" or rewardD.placement ~= 4 or rewardD.rewardTier ~= "TIER_PRELIM_PARTICIPATION" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_PRELIM_DROPPED_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildTitleGrantResourceData()
+		return {
+			schemaVersion = 5,
+			wallet = {},
+			convenience = {
+				champions = {
+					claims = {},
+					titles = {},
+					claimOrder = {},
+					lastAward = nil
+				}
+			}
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyTitleGrantOnFirstPlaceOnly()
+		-- 1st place earns CHAMPIONS_TRACK_A_CHAMPION; 2nd place must earn no title at all.
+		local cases = 0
+		local failed = 0
+		local testResourceData = self:BuildTitleGrantResourceData()
+		local grant1st = _SeasonRewardDomainLogic:GrantChampionsRewardState(testResourceData, "C1", "TRACK_A", "FINALS", 1, "TIER_FINAL_1ST", "OP_ACTION_001", 1000)
+		cases += 1
+		if not grant1st.ok or grant1st.titleId ~= "CHAMPIONS_TRACK_A_CHAMPION" or testResourceData.convenience.champions.titles["CHAMPIONS_TRACK_A_CHAMPION"] ~= true then
+			log_error("DE-TEST CHAMPIONS_REVAMP_1ST_TITLE_GRANT_FAILED")
+			failed += 1
+		end
+
+		local testResourceData2 = self:BuildTitleGrantResourceData()
+		local grant2nd = _SeasonRewardDomainLogic:GrantChampionsRewardState(testResourceData2, "C1", "TRACK_A", "FINALS", 2, "TIER_FINAL_2ND", "OP_ACTION_002", 1000)
+		cases += 1
+		if not grant2nd.ok or grant2nd.titleId ~= "" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_2ND_NO_TITLE_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyPhaseExpirationGuard()
+		-- A round submitted after its phase closed must be rejected and the match marked EXPIRED.
+		local testSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("C_2026_08")
+		testSeason.leagueStates.TRACK_A.state = "RESULTS_READY"
+		local testMatch = {
+			matchId = "M_TEST_01",
+			league = "TRACK_A",
+			phase = "PRELIMINARY",
+			roundIndex = 1,
+			status = "IN_PROGRESS",
+			players = { { ownerToken = "USER_TEST_1", registrationId = "REG_01" } }
+		}
+		testSeason.matches["M_TEST_01"] = testMatch
+		local submitExpired = _ChampionsLeagueLogic:SubmitRound(testSeason, "USER_TEST_1", { roundIndex = 1, strategyId = "STRAT_STANDARD", strategyPlan = {} }, "OP_ACT_01", 1000)
+		if submitExpired.ok or submitExpired.code ~= "CHAMPIONS_PHASE_EXPIRED" or testMatch.status ~= "EXPIRED" then
+			log_error("DE-TEST CHAMPIONS_REVAMP_PHASE_EXPIRED_GUARD_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildQueueFixtureContext()
+		-- One preliminary season plus one real registration; later scenarios extend this same context.
+		local matchSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("C_2026_08")
+		matchSeason.leagueStates.TRACK_A.state = "PRELIMINARY"
+		local combatantsUser = {}
+		for slot = 1, 9 do
+			table.insert(combatantsUser, {
+				characterId = "U1_CHAR_" .. tostring(slot),
+				sourceCharacterId = "U1_CHAR_" .. tostring(slot),
+				maxHp = 1200, attack = 150, magic = 80, power = 600,
+				role = "WARRIOR", combatElement = "PHYSICAL", attackRange = "MELEE", level = 10
+			})
+		end
+		local regUser1 = _ChampionsRegistrationDomainLogic:BuildRegistration("USER_MAIN", "TRACK_A", combatantsUser, 1000000)
+		matchSeason.registrations[regUser1.registrationId] = regUser1
+		return { season = matchSeason, combatantsUser = combatantsUser, regUser1 = regUser1,
+			activeMatch = nil, userPlan = nil, regSeason = nil, regPayload = nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyQueueTimeoutAndAiFill(table ctx)
+		-- 60-second queue timeout must fill the match to six players, and not one tick earlier.
+		local cases = 0
+		local failed = 0
+		local join1 = _ChampionsMatchDomainLogic:JoinQueue(ctx.season, "USER_MAIN", 1000000, false)
+		cases += 1
+		if not join1.ok or join1.queued ~= true or join1.waiting ~= 1 then
+			log_error("DE-TEST CHAMPIONS_QUEUE_INITIAL_WAIT_FAILED")
+			failed += 1
+		end
+
+		local poll59s = _ChampionsMatchDomainLogic:ProcessExpiredQueues(ctx.season, 1059000)
+		cases += 1
+		if poll59s.changed == true then
+			log_error("DE-TEST CHAMPIONS_QUEUE_59S_PREMATURE_FILL_FAILED")
+			failed += 1
+		end
+
+		local poll60s = _ChampionsMatchDomainLogic:ProcessExpiredQueues(ctx.season, 1060000)
+		cases += 1
+		ctx.activeMatch = _ChampionsMatchDomainLogic:FindActiveMatch(ctx.season, "USER_MAIN")
+		if poll60s.changed ~= true or ctx.activeMatch == nil or #ctx.activeMatch.players ~= 6 then
+			log_error("DE-TEST CHAMPIONS_QUEUE_60S_AI_FILL_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyProceduralRosterStats(table ctx)
+		-- With no other real donors the filler must be PROCEDURAL and mirror the seed roster averages.
+		local proceduralPlayer = ctx.activeMatch ~= nil and ctx.activeMatch.players[2] or nil
+		if proceduralPlayer == nil or proceduralPlayer.isAi ~= true or proceduralPlayer.aiSourceKind ~= "PROCEDURAL"
+			or proceduralPlayer.proceduralProfile == nil or proceduralPlayer.proceduralProfile.avgMaxHp ~= 1200
+			or proceduralPlayer.proceduralProfile.avgAttack ~= 150 then
+			log_error("DE-TEST CHAMPIONS_PROCEDURAL_ROSTER_STATS_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyStrategyLoggingSanitization(table ctx)
+		-- hunt/avoid/cooperate tokens must never survive into the logged plan.
+		ctx.userPlan = {
+			roundIndex = 1,
+			memberIds = { "U1_CHAR_1", "U1_CHAR_2", "U1_CHAR_3" },
+			strategyId = "BOSS",
+			huntToken = "ENEMY_01",
+			avoidToken = "ENEMY_02",
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective("BOSS", {
+				schemaVersion = 1,
+				strategyId = "BOSS",
+				huntTokens = { "ENEMY_01" },
+				avoidTokens = { "ENEMY_02" },
+				cooperateTokens = { "ALLY_01" }
+			})
+		}
+		local submitRes = _ChampionsLeagueLogic:SubmitRound(ctx.season, "USER_MAIN", ctx.userPlan, "ACTION_LOG_01", 1060000)
+		local regUser1 = ctx.regUser1
+		if not submitRes.ok or regUser1.lastStrategyId ~= "BOSS" or regUser1.lastStrategyPlan == nil
+			or #(regUser1.lastStrategyPlan.huntTokens or {}) ~= 0
+			or #(regUser1.lastStrategyPlan.avoidTokens or {}) ~= 0 then
+			log_error("DE-TEST CHAMPIONS_STRATEGY_LOGGING_SANITIZATION_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDonorRegistration(table ctx)
+		-- A second real registration whose frozen strategy the ghost filler is expected to copy.
+		local combatantsDonor = {}
+		for slot = 1, 9 do
+			table.insert(combatantsDonor, {
+				characterId = "D1_CHAR_" .. tostring(slot),
+				sourceCharacterId = "D1_CHAR_" .. tostring(slot),
+				maxHp = 1000, attack = 100, magic = 100, power = 500,
+				role = "MAGE", combatElement = "FIRE", attackRange = "RANGED", level = 5
+			})
+		end
+		local regDonor = _ChampionsRegistrationDomainLogic:BuildRegistration("USER_DONOR", "TRACK_A", combatantsDonor, 1000000)
+		regDonor.lastStrategyId = "TREASURE"
+		regDonor.lastStrategyPlan = {
+			schemaVersion = 1,
+			strategyId = "TREASURE",
+			huntTokens = {},
+			avoidTokens = {},
+			cooperateTokens = {},
+			aggressiveFarming = true
+		}
+		ctx.season.registrations[regDonor.registrationId] = regDonor
+		return regDonor
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyGhostReplicationAndIsolation(table ctx)
+		-- Ghost sampling, frozen plan inheritance, and the donor's placement staying untouched.
+		local cases = 0
+		local failed = 0
+		local regDonor = self:BuildDonorRegistration(ctx)
+		local excludeMap = { ["USER_MAIN"] = true }
+		local sampled = _ChampionsMatchDomainLogic:SampleEligibleGhostRegistrations(ctx.season, "TRACK_A", "PRELIMINARY", excludeMap, 1, 1000)
+		cases += 1
+		if #sampled ~= 1 or sampled[1].ownerToken ~= "USER_DONOR" or excludeMap["USER_DONOR"] ~= true then
+			log_error("DE-TEST CHAMPIONS_GHOST_SAMPLING_FAILED")
+			failed += 1
+		end
+
+		local ghostPlayer = {
+			ownerToken = "AI:G:R1:S2",
+			sourceOwnerToken = "USER_DONOR",
+			registrationId = regDonor.registrationId,
+			isFill = true,
+			isAi = true,
+			aiSourceKind = "GHOST",
+			frozenStrategyId = regDonor.lastStrategyId,
+			frozenStrategyPlan = regDonor.lastStrategyPlan,
+			heavyInjuredIds = {}
+		}
+		local ghostPlan = _ChampionsMatchDomainLogic:AutoPlanForFill(regDonor, ghostPlayer, { players = { { ownerToken = "USER_MAIN" }, ghostPlayer } })
+		cases += 1
+		if ghostPlan == nil or ghostPlan.strategyId ~= "TREASURE" or ghostPlan.huntToken ~= "" or ghostPlan.avoidToken ~= "" then
+			log_error("DE-TEST CHAMPIONS_GHOST_STRATEGY_REPLICATION_FAILED")
+			failed += 1
+		end
+
+		local mockMatch = {
+			matchId = "M_MOCK_01",
+			league = "TRACK_A",
+			phase = "PRELIMINARY",
+			status = "IN_PROGRESS",
+			players = {
+				{ ownerToken = "USER_MAIN", registrationId = ctx.regUser1.registrationId, isFill = false, isAi = false, totalScore = 5000 },
+				{ ownerToken = "AI:G:R1:S2", registrationId = regDonor.registrationId, isFill = true, isAi = true, totalScore = 10000 }
+			}
+		}
+		_ChampionsMatchDomainLogic:FinishMatch(ctx.season, mockMatch)
+		cases += 1
+		if regDonor.prelimMatchesPlayed ~= 0 or regDonor.prelimBestPlacement ~= 0 or ctx.regUser1.prelimMatchesPlayed ~= 1 then
+			log_error("DE-TEST CHAMPIONS_AI_PLACEMENT_ISOLATION_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyLeaveQueue(table ctx)
+		local cases = 0
+		local failed = 0
+		local leaveTestSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_LEAVE_TEST")
+		leaveTestSeason.leagueStates.TRACK_A.state = "PRELIMINARY"
+		local regLeave = _ChampionsRegistrationDomainLogic:BuildRegistration("USER_LEAVE", "TRACK_A", ctx.combatantsUser, 1000000)
+		leaveTestSeason.registrations[regLeave.registrationId] = regLeave
+		_ChampionsMatchDomainLogic:JoinQueue(leaveTestSeason, "USER_LEAVE", 1000000, false)
+		local leaveViewBefore = _ChampionsLeagueLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
+		cases += 1
+		if leaveViewBefore.queued ~= true or leaveViewBefore.queueWaitingCount ~= 1 or leaveViewBefore.queueWaitRemainingMs <= 0 then
+			log_error("DE-TEST CHAMPIONS_BUILD_OWNER_VIEW_QUEUED_FAILED")
+			failed += 1
+		end
+		local leaveRes = _ChampionsMatchDomainLogic:LeaveQueue(leaveTestSeason, "TRACK_A", "PRELIMINARY", "USER_LEAVE")
+		local leaveViewAfter = _ChampionsLeagueLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
+		cases += 1
+		if not leaveRes.ok or leaveRes.removed ~= true or leaveViewAfter.queued == true then
+			log_error("DE-TEST CHAMPIONS_LEAVE_QUEUE_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyProceduralRoleCycling(table ctx)
+		-- Nine generated members cycle five roles in order and derive both defense stats.
+		local sampleAiPlayer = {
+			ownerToken = "AI:P:M_SAMPLE:S2",
+			proceduralProfile = {
+				schemaVersion = 1,
+				avgMaxHp = 1500,
+				avgAttack = 200,
+				avgMagic = 180,
+				avgPower = 800,
+				templateRegistrationId = ""
+			}
+		}
+		local procRoster = _ChampionsMatchDomainLogic:GenerateProceduralRoster(ctx.season, "TRACK_A", "PRELIMINARY", sampleAiPlayer)
+		if #procRoster ~= 9 or procRoster[1].role ~= "WARRIOR" or procRoster[2].role ~= "MAGE"
+			or procRoster[3].role ~= "ROGUE" or procRoster[4].role ~= "ARCHER" or procRoster[5].role ~= "PRIEST"
+			or procRoster[6].role ~= "WARRIOR" or procRoster[1].defense <= 0 or procRoster[1].magicDefense <= 0 then
+			log_error("DE-TEST CHAMPIONS_PROCEDURAL_5ROLE_CYCLING_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyCanonicalAiToken(table ctx)
+		-- Procedural filler tokens must be derived from the match id, not from a global counter.
+		local activeMatch = ctx.activeMatch
+		if activeMatch == nil or activeMatch.players[2] == nil
+			or string.sub(activeMatch.players[2].ownerToken, 1, 5) ~= "AI:P:"
+			or string.find(activeMatch.players[2].ownerToken, activeMatch.matchId) == nil then
+			log_error("DE-TEST CHAMPIONS_CANONICAL_AI_TOKEN_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyStaleMatchExpiryAndPruning()
+		local cases = 0
+		local failed = 0
+		local staleSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_STALE_TEST")
+		staleSeason.leagueStates.TRACK_A.state = "MAIN_TOURNAMENT"
+		staleSeason.matches["M_STALE_PRELIM"] = {
+			schemaVersion = 6, matchId = "M_STALE_PRELIM", league = "TRACK_A", phase = "PRELIMINARY",
+			status = "OPEN", createdAtUtcMs = 1000, players = { { ownerToken = "USER_STALE" } }
+		}
+		local activeBefore = _ChampionsMatchDomainLogic:FindActiveMatch(staleSeason, "USER_STALE")
+		cases += 1
+		if activeBefore ~= nil then
+			log_error("DE-TEST CHAMPIONS_STALE_MATCH_ACTIVE_ISOLATION_FAILED")
+			failed += 1
+		end
+		local expireRes = _ChampionsMatchDomainLogic:ExpireStalePhaseMatches(staleSeason)
+		cases += 1
+		if not expireRes.changed or staleSeason.matches["M_STALE_PRELIM"].status ~= "EXPIRED" then
+			log_error("DE-TEST CHAMPIONS_EXPIRE_STALE_MATCHES_FAILED")
+			failed += 1
+		end
+
+		for i = 1, 25 do
+			local oldId = "M_OLD_" .. tostring(i)
+			staleSeason.matches[oldId] = {
+				schemaVersion = 6, matchId = oldId, league = "TRACK_A", phase = "PRELIMINARY",
+				status = "RESOLVED", createdAtUtcMs = 2000 + i, players = {}
+			}
+		end
+		local pruneRes = _ChampionsMatchDomainLogic:PruneCompletedMatches(staleSeason, 20)
+		cases += 1
+		local remainingMatches = 0
+		for id, m in pairs(staleSeason.matches) do
+			if id ~= "schemaVersion" then remainingMatches += 1 end
+		end
+		if not pruneRes.changed or remainingMatches > 20 then
+			log_error("DE-TEST CHAMPIONS_PRUNE_COMPLETED_MATCHES_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyRegistrationCap(table ctx)
+		-- Goes through the real Register path so the cap key and the stored registration key must agree.
+		local regSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_REG_CAP_TEST")
+		regSeason.leagueStates.TRACK_A.state = "REGISTRATION"
+		local testRoster = {}
+		for slot = 1, 9 do
+			table.insert(testRoster, {
+				characterId = "REG_C" .. tostring(slot),
+				sourceCharacterId = "REG_C" .. tostring(slot),
+				maxHp = 1000, attack = 100, magic = 100, power = 500,
+				role = "WARRIOR", combatElement = "PHYSICAL", attackRange = "MELEE", level = 1
+			})
+		end
+		local regPayload = _ChampionsRegistrationDomainLogic:BuildRegistration("REG_USER_1", "TRACK_A", testRoster, 1000)
+		local regRes = _ChampionsSeasonDomainLogic:Register(regSeason, regPayload, "op-reg-1", 1000)
+		ctx.regSeason = regSeason
+		ctx.regPayload = regPayload
+		if not regRes.ok or regRes.code ~= "OK" or regSeason.registrations[regPayload.registrationId] == nil then
+			log_error("DE-TEST CHAMPIONS_REGISTER_CAP_KEY_FAILED code=" .. tostring(regRes.code))
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifySubmitMatchIdValidation(table ctx)
+		-- A submit carrying the wrong matchId must be refused before the whitelist is even consulted.
+		local testMatch = ctx.activeMatch
+		local submitBadMatch = _ChampionsLeagueLogic:SubmitRound(ctx.season, "USER_MAIN", {
+			matchId = "WRONG_MATCH_ID",
+			roundIndex = testMatch.roundIndex,
+			strategyId = "BALANCE",
+			memberIds = { "U1_CHAR_1", "U1_CHAR_2", "U1_CHAR_3" },
+			strategyPlan = { schemaVersion = 1, strategyId = "BALANCE", huntTokens = { "UNKNOWN_RIVAL" } }
+		}, "act-submit-1", 1000)
+		if submitBadMatch.ok == true or submitBadMatch.code ~= "CHAMPIONS_MATCH_MISMATCH" then
+			log_error("DE-TEST CHAMPIONS_SUBMIT_MATCH_ID_MISMATCH_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyGhostFrozenStrategy(table ctx)
+		-- The frozen strategy must win over whatever the donor registration currently holds.
+		local ghostPlayer = {
+			ownerToken = "AI:G:FIXTURE:S2",
+			aiSourceKind = "GHOST",
+			registrationId = ctx.regPayload.registrationId,
+			frozenStrategyId = "BOSS",
+			heavyInjuredIds = {}
+		}
+		local ghostPlan = _ChampionsMatchDomainLogic:AutoPlanForFill(
+			ctx.regSeason.registrations[ctx.regPayload.registrationId], ghostPlayer, ctx.activeMatch)
+		if ghostPlan.strategyId ~= "BOSS" or ghostPlan.strategyPlan.strategyId ~= "BOSS" then
+			log_error("DE-TEST CHAMPIONS_GHOST_AI_FROZEN_STRATEGY_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPrivacyRawSimulation()
+		return {
+			run = {
+				playerPartyId = "P01",
+				parties = {
+					P01 = { partyId = "P01", nodeId = "N01", visited = { N01 = true }, discoveredNodeTypes = { ORE = true }, hpPercent = 100 },
+					P02 = { partyId = "P02", nodeId = "N15", visited = { N01 = true, N15 = true }, discoveredNodeTypes = { BOSS = true }, hpPercent = 80 }
+				},
+				decisionTrace = {
+					{ partyId = "P01", traceKind = "AUTO_DECISION", command = "MOVE", targetNodeId = "N02" },
+					{ partyId = "P02", traceKind = "MOVE_PARTY", command = "MOVE", targetNodeId = "N15" }
+				},
+				autoBattleReplays = {
+					{ turn = 1, partyId = "P01", log = "P01_BATTLE" },
+					{ turn = 1, partyId = "P02", log = "P02_BATTLE" }
+				}
+			}
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyReplayPrivacyProjection()
+		-- Archiving is a separate step from recording bundle metadata, so both run explicitly here
+		-- instead of through one fused domain method.
+		local rawSharedReplay = _ChampionsSimulationDomainLogic:BuildChampionshipRawReplay({ memberIds = { "U1_CHAR_1" } },
+			{ dungeonId = "DUN_TOP_SNOW" }, self:BuildPrivacyRawSimulation(), "DEFAULT", 1)
+		local privacySeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_PRIVACY_TEST")
+		local privacyShared = {
+			replay = rawSharedReplay,
+			dungeonId = "DUN_TOP_SNOW",
+			jobs = {
+				USER_MAIN = { jobId = "JOB_P01", partyId = "P01", directive = "DEFAULT", championshipRound = true, rewardMode = "PRACTICE" },
+				USER_RIVAL = { jobId = "JOB_P02", partyId = "P02", directive = "DEFAULT", championshipRound = true, rewardMode = "PRACTICE" }
+			}
+		}
+		local privacyKey = _ChampionsReplayArchiveStorageLogic:BuildCacheKey("SEASON_PRIVACY_TEST",
+			"M_PRIVACY_01", 1, "V_PRIVACY")
+		local privacyArchived = _ChampionsReplayArchiveStorageLogic:SaveReplay(privacyKey, rawSharedReplay)
+		_ChampionsMatchDomainLogic:ApplyChampionshipReplayBundle(privacySeason, privacyShared,
+			"M_PRIVACY_01", 1, privacyKey, privacyArchived ~= nil and privacyArchived.durable == true)
+		local p01Job = _ChampionsLeagueLogic:ResolveOwnerChampionshipJob(privacySeason, "USER_MAIN")
+		local p01Replay = p01Job ~= nil and p01Job.replay or nil
+		if p01Replay == nil or p01Replay.parties == nil or p01Replay.parties.P01 == nil or p01Replay.parties.P02 == nil
+			or p01Replay.parties.P01.nodeId ~= "N01"
+			or p01Replay.parties.P02.nodeId ~= ""
+			or p01Replay.parties.P02.discoveredNodeTypes.BOSS ~= nil
+			or #p01Replay.battleReplays ~= 1 or p01Replay.battleReplays[1].partyId ~= "P01" then
+			log_error("DE-TEST CHAMPIONS_REPLAY_PRIVACY_SCRUB_FAILED")
+			return { cases = 1, failed = 1 }
+		end
+		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyPlanFreezeAndFutureRound(table ctx)
+		-- A repeated submit is a no-op duplicate; a round far in the future is a hard mismatch.
+		local cases = 0
+		local failed = 0
+		local round2Plan = {
+			roundIndex = 2,
+			memberIds = { "U1_CHAR_1", "U1_CHAR_2", "U1_CHAR_3" },
+			strategyId = "TREASURE",
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective("TREASURE", {
+				schemaVersion = 1, strategyId = "TREASURE", huntTokens = {}, avoidTokens = {}, cooperateTokens = {}
+			})
+		}
+		local firstSubmitRes = _ChampionsLeagueLogic:SubmitRound(ctx.season, "USER_MAIN", round2Plan, "ACTION_LOG_R2_1", 1060000)
+		local duplicateSubmitRes = _ChampionsLeagueLogic:SubmitRound(ctx.season, "USER_MAIN", round2Plan, "ACTION_LOG_R2_2", 1060000)
+		cases += 1
+		if not duplicateSubmitRes.ok or duplicateSubmitRes.duplicate ~= true then
+			log_error("DE-TEST CHAMPIONS_PLAN_FREEZE_ON_SUBMIT_FAILED")
+			failed += 1
+		end
+		local userPlan = ctx.userPlan
+		local futurePlan = { roundIndex = 99, memberIds = userPlan.memberIds, strategyId = userPlan.strategyId, strategyPlan = userPlan.strategyPlan }
+		local futureSubmitRes = _ChampionsLeagueLogic:SubmitRound(ctx.season, "USER_MAIN", futurePlan, "ACTION_LOG_FUTURE", 1060000)
+		cases += 1
+		if futureSubmitRes.ok or futureSubmitRes.code ~= "CHAMPIONS_ROUND_MISMATCH" then
+			log_error("DE-TEST CHAMPIONS_FUTURE_ROUND_REJECT_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyRoundPrepExpiration(table ctx)
+		-- Round prep must stamp a deadline, hold before it, and auto-fill into round 2 after it.
+		local cases = 0
+		local failed = 0
+		local prepTestSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_PREP_TEST")
+		prepTestSeason.leagueStates.TRACK_A.state = "PRELIMINARY"
+		prepTestSeason.registrations[ctx.regUser1.registrationId] = ctx.regUser1
+		_ChampionsMatchDomainLogic:JoinQueue(prepTestSeason, "USER_MAIN", 1000000, false)
+		_ChampionsMatchDomainLogic:ProcessExpiredQueues(prepTestSeason, 1060000)
+		local prepMatch = _ChampionsMatchDomainLogic:FindActiveMatch(prepTestSeason, "USER_MAIN")
+		cases += 1
+		if prepMatch == nil or prepMatch.roundDeadlineUtcMs == nil or prepMatch.roundDeadlineUtcMs <= 1060000 then
+			log_error("DE-TEST CHAMPIONS_ROUND_DEADLINE_STAMP_FAILED")
+			failed += 1
+		end
+		local preDeadlineRes = _ChampionsLeagueLogic:ProcessExpiredRoundPreps(prepTestSeason, 1060000)
+		cases += 1
+		if preDeadlineRes.changed ~= false or prepMatch == nil or prepMatch.roundIndex ~= 1 then
+			log_error("DE-TEST CHAMPIONS_PRE_DEADLINE_AUTO_RESOLVE_FAILED")
+			failed += 1
+		end
+		local postDeadlineRes = _ChampionsLeagueLogic:ProcessExpiredRoundPreps(prepTestSeason, prepMatch ~= nil and (prepMatch.roundDeadlineUtcMs + 100) or 0)
+		cases += 1
+		log("DE-TEST DEBUG_T19 ok=" .. tostring(postDeadlineRes.ok) .. " changed=" .. tostring(postDeadlineRes.changed)
+			.. " code=" .. tostring(postDeadlineRes.code) .. " round=" .. tostring(prepMatch ~= nil and prepMatch.roundIndex or -1)
+			.. " status=" .. tostring(prepMatch ~= nil and prepMatch.status or "nil"))
+		if postDeadlineRes.ok ~= true or postDeadlineRes.changed ~= true or prepMatch == nil or prepMatch.roundIndex ~= 2 then
+			log_error("DE-TEST CHAMPIONS_POST_DEADLINE_AUTO_RESOLVE_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifyClientViewAndReplayDeletion(table ctx)
+		-- Roster projection keeps all nine sourceCharacterIds, and deleting a missing replay stays safe.
+		local cases = 0
+		local failed = 0
+		local clientView = _ChampionsSeasonDomainLogic:BuildClientView(ctx.season, "USER_MAIN")
+		cases += 1
+		if clientView.playerRegistration == nil or #clientView.playerRegistration.rosterMemberIds ~= 9 then
+			log_error("DE-TEST CHAMPIONS_CLIENT_VIEW_ROSTER_PROJECTION_FAILED")
+			failed += 1
+		end
+		local deleteRes = _SharedEndgameStorageLogic:DeleteChampionshipReplay("TEST_CACHE_KEY")
+		cases += 1
+		if not deleteRes.ok then
+			log_error("DE-TEST CHAMPIONS_DELETE_REPLAY_FAILED")
+			failed += 1
+		end
+		return { cases = cases, failed = failed }
+	end
+
+end

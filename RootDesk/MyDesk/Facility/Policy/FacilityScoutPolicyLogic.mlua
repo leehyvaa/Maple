@@ -240,6 +240,10 @@ script FacilityScoutPolicyLogic extends Logic
 		local primaryWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PRIMARY_WEIGHT", 0)
 		local secondaryWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_SECONDARY_WEIGHT", 0)
 		local otherWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_OTHER_WEIGHT", 0)
+		-- Step 19 (A-11): the roll offsets join the five rules already hoisted above. They were the
+		-- only per-point reads left in this allocation loop.
+		local statRollBaseOffset = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_BASE_OFFSET", 0)
+		local statRollStride = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_STRIDE", 0)
 		local stats = { str = baseStat, agi = baseStat, int = baseStat, vit = baseStat, sense = baseStat, luck = baseStat }
 		local remaining = ability - baseStat * #keys
 		local point = 0
@@ -259,9 +263,8 @@ script FacilityScoutPolicyLogic extends Logic
 			if totalWeight <= 0 then
 				break
 			end
-			local statRoll = _FacilityRandomPolicyLogic:Roll(seed
-				+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_BASE_OFFSET", 0)
-				+ point * _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_STRIDE", 0), totalWeight)
+			local statRoll = _FacilityRandomPolicyLogic:Roll(seed + statRollBaseOffset + point * statRollStride,
+				totalWeight)
 			local cumulativeWeight = 0
 			for _, key in ipairs(keys) do
 				cumulativeWeight += weights[key]
@@ -307,19 +310,21 @@ script FacilityScoutPolicyLogic extends Logic
 		local grade = _CharacterGenerationCatalogLogic:RollScoutUniqueGrade(band, seed
 			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_UNIQUE_GRADE_SEED_OFFSET", 0))
 		local id = "SCOUT_" .. tostring(recruitKey ~= nil and recruitKey ~= "" and recruitKey or state.nextSequence)
+		local personalityTag = self:RollPersonalityTag(seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PERSONALITY_SEED_OFFSET", 0))
+		local baseName = _CharacterGenerationCatalogLogic:GetUniqueBaseName(characters, seed)
 		local uniqueSkillId = _CombatSkillCatalogLogic:SelectUniqueSkillId(grade, seed
 			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_UNIQUE_SKILL_SEED_OFFSET", 0))
 		return { characterId = id, templateId = template.scoutTemplateId,
-			displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characters, seed),
-			nameSource = "GENERATED", identityVersion = 2,
+			baseName = baseName, displayName = baseName,
+			nameSource = "GENERATED", identityVersion = 4,
 			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
 			level = 1, exp = 0, overflowExp = 0,
 			promotion = 0, ability = ability, potential = potential, stats = stats,
 			uniqueSkillId = uniqueSkillId, uniqueSkillGrade = grade, uniqueSkillLevel = 1,
 			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
 			growthPolicy = { kind = policy }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
-			personalityTag = self:RollPersonalityTag(seed
-				+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PERSONALITY_SEED_OFFSET", 0)), roleTag = template.roleTag,
+			personalityTag = personalityTag, roleTag = template.roleTag,
 			attackType = template.attackType,
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
 	end

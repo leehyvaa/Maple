@@ -284,12 +284,12 @@ script ManualExplorationActivityDomainLogic extends Logic
 		-- arrival) so we skip the redundant cooldown at the final stage.
 		local finalStage = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
 		if (run.resourceStages[activity.nodeId] or 0) < finalStage then
-			_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(
 				run, party, activity.nodeId, activity.claimToken or activity.activityToken or "", "FARMING_COMPLETE")
-			_ManualExplorationNodeDomainLogic:SupportStartGlobalCooldown(
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartGlobalCooldown(
 				run, party, activity.nodeId, "FARMING")
 		else
-			_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(
 				run, party, activity.nodeId, activity.claimToken or activity.activityToken or "", "FARMING_DEPLETED")
 		end
 		-- Gathering session ends here (TRAP phase returns earlier with continueMiniGame, so this runs
@@ -649,7 +649,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 		run.nodeStates[activity.nodeId].uses = (run.nodeStates[activity.nodeId].uses or 0) + 1
 		-- Events are reusable: no global consumed flag. The using party enters a per-party
 		-- cooldown so other parties can still use the node immediately.
-		_ManualExplorationNodeDomainLogic:SupportStartEventCooldown(
+		_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartEventCooldown(
 			run, party, activity.nodeId, activity.eventId)
 		local stopReason = "NONE"
 		if party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == "ELITE" then

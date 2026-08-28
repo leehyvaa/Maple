@@ -3,7 +3,7 @@
 > 문서 상태: MSW 네이티브 기준 전면 개정본
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
-> 최종 갱신: 2026-07-24
+> 최종 갱신: 2026-08-25
 > 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 > mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
@@ -607,7 +607,7 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태는 현재 `Resources` stable key 안의 bounded 하위 구조다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
@@ -1117,6 +1117,8 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | 수동 노드맵 | 규모별 그래프, 대원 marker 이동, 발견 정보와 경쟁 소대 표시 |
 | 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |
 | 정산·자동 결과 | 결과 수령, 취소, 재접속 복구와 원정 지도 복귀 |
+| 전투 리포트 | 서버 확정 자기 소대 통계, 공개된 보스 기여도, 결과 기반 상황 조언 |
+| 규칙 도감 | 수동 탐험 맵 헤더 던전명 배지 오른쪽 [도움말] 진입, 데이터 기반 주제 목록·상세·관련 주제와 원래 화면 복귀 |
 
 캐릭터는 정적 단일 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Coat/Pants 또는 Longcoat, Shoes, 1H/2H Weapon avatar item RUID를 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. 편성에서는 전신을, 운영실에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. 전투 replay는 전신 avatar를 재사용하며 권위 판정을 월드 actor 물리에 의존하지 않는다.
 
@@ -1127,8 +1129,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - node는 UIBuilder button, edge는 LineGUIRendererComponent로 표현한다.
 - 미발견 node type을 Client payload에 넣지 않는다.
 - 이동 불가 node interaction을 끈다.
-- 그래프를 GridView로 왜곡하지 않는다.
-- 큰 목록은 GridView 또는 공식 RecycleScrollView package를 검토한다.
+- 그래프를 GridView나 RecycleScrollView로 왜곡하지 않는다.
 
 ### 17.5 responsive/accessibility
 
@@ -1138,6 +1139,26 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 긴 문장은 BestFit, Ellipsis, preferred height를 검증한다.
 - 색만으로 상태를 전달하지 않는다.
 - 자동 보장할 수 없는 screen reader/focus order는 수동 검증 항목으로 둔다.
+
+### 17.6 공용 화면 전환·배지·온보딩
+
+- 모든 등록 Navigate 액션은 `UITransitionRouteData`의 정책을 거쳐 `FADING_OUT → LOADING → FADING_IN`으로 전환된다. 전환 계층은 입력을 차단하고 timeout/예외 시 안전하게 해제한다.
+- 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 빨간 점 표시, source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 본부 UI의 자식 노드를 늘리지 않고 독립 `NotificationBadgeGroup.ui`에서 UIBuilder 주입 target의 월드 모서리를 따라 배치한다.
+- 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
+- BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
+- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 무한 대기하지 않고 안전 종료한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
+- `UITransitionLogic`은 `UITransitionRouteData.loadingMode`의 `NONE`/`DATA`/`SCENE`에 따라 팁 표시와 최소 유지 시간만 선택한다. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`, 실제 맵·씬 전환만 `SCENE`으로 분류한다. 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 서버 RPC와 화면 콘텐츠 준비는 각 화면의 `LoadingOverlay`가 계속 소유하고, 알 수 없는 준비율을 가짜 퍼센트로 표시하지 않는다.
+- `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
+- 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링(언어·오디오·감소 모션)은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
+- 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 UIShell `RecycleScrollView`를 사용한다. 상점 페이지 번호는 `UICenteredPagination`이며 페이지당 상품 슬롯은 6개다.
+- 전투 리포트는 `CombatReportProjectorLogic`이 `schemaVersion`, `winner`, `endTick`, `partyStates`와 파티 합계를 읽기 전용 모델로 변환한다. 전투 스냅샷은 `displayName`/`baseName`과 `appearance`를 보존하고, 공개 `partyStates`는 이 값을 대원 행 초상화·이름에 그대로 넘긴다. 이름 필드가 없던 시절에 동결된 진행 중 런은 `PlayerRunStateComponent:ReconcileMemberIdentities()`가 `ManualExplorationApplicationLogic:ManualCommand()` 트랜잭션 안에서 `CharacterDataComponent`의 권위 이름으로 채워 넣으므로, 리포트가 `characterId`로 되돌아가지 않는다. 대원 행 초상화는 `PortraitMask` 안의 oversized `Avatar`를 `PreserveAvatar=None`으로 잘라 맵 노드 파티 HUD와 같은 얼굴을 보이며, 행에 현재 체력은 두지 않는다. 크롭 원본은 `PartyStatusHudPresentationRuleData`이고 `build_combat_report_member_row.cjs`가 행 폭에 맞춰 축소 저작한다. 대원별 출력은 가한 피해·받은 피해·지원량 3개이며, 지원량은 시전자 유효 회복 `healing`과 보호막 제공자 실제 흡수량 `protectionDone`을 합산한다. 지원 막대의 회복·보호막 구간은 파티 전체 지원량을 같은 분모로 사용한다. 행에는 3개 통계의 수치·점유율과 회복·보호막 각각의 수치를 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 필드가 없으면 숨기고, 0 합계의 점유율은 0으로 처리한다.
+- `RequestSetAudioSettings`와 `RequestSetDisplaySettings`는 각각 `Resources.audioSettings`와 `Resources.displaySettings`만 원자 저장한다. UI는 최종 믹스나 접근성 확정 값을 보내지 않고, 실패 시 서버 snapshot으로 복구한다.
+- `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData` 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 등록은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 `OpenExclusive()` 기본값이다.
+- 공식 대화는 `Navigate("OPEN_DIALOG")`만 사용한다. 기본은 단일 초상화 fallback이다. `DialogParticipantData`의 LEFT·RIGHT 완전한 활성 쌍이 선택형 2인 모듈을 켜고 `DialogScriptData.speakerSlot`이 화자를 지정한다. 현재 `INTRO` 두 행은 비활성이며 한쪽만 활성인 설정은 거부한다. `speakerSlot` 열은 기존 `nextScriptId`/`choiceJson`/`enabled` 뒤에 둔다.
+- `PowerChangeFeedbackLogic`은 장비·스킬·편성·성장처럼 서버가 매칭 전투력을 바꾼 성공 mutation만 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 변경은 pending generation을 교체하고 마지막 성공만 표시하며, mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성(`FORMATION_CHANGED`)은 해당 소대 `memberIds`만 합산한다. 클라이언트가 전투력을 재계산하지 않는다. 소대 합산·원인 키 조립은 `PowerChangeFeedbackSupportLogic`이 담당한다.
+- `UIPresentationMotionLogic`은 `SCREEN_ENTER`/`POP_IN`/`PRESS`만 소유하고, 대화 초상화 역할과 로컬 패널 흔들림은 `UIPresentationWidgetMotionLogic`에 위임한다. 대상이 실행 중 사라지면 `AbortMotionKey`가 Restore 없이 타이머와 원본 상태를 버린다.
+- 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. `DAMAGE` cue의 `bossImpact`는 보스가 기본 공격이 아닌 스킬로 가한 피해에만 true인 선택용 메타데이터이며 피해 수식을 바꾸지 않는다. 보스 충격이 치명타보다 우선하고, 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 `MAX_OR_REPLACE`로 거부한다.
+- `ContextAdviceLogic`은 받은 피해 과다와 보급 부족을 세션 한정 cooldown·노출 상한으로 제어하며 `TutorialFlowLogic`의 저장·지급·완료 상태를 읽거나 쓰지 않는다.
 
 ## 18. Replay
 
@@ -1161,7 +1182,7 @@ ClientOnly ReplayDirectorLogic:
 - inactive Entity pool
 - pool 반환 시 Timer/Event/Status reset
 
-Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 다시 계산하지 않는다.
+Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 다시 계산하지 않는다. `DAMAGE` cue의 `bossImpact`는 보스가 기본 공격이 아닌 스킬로 가한 피해의 카메라 흔들림 선택용 메타데이터이며 피해 수식·HP를 바꾸지 않는다. 보스 충격이면 `HIT_BOSS`, 아니면 치명타만 `HIT_CRITICAL`을 재생하고 일반 hit에는 흔들림을 연결하지 않는다.
 
 ## 19. 보안
 
@@ -1476,7 +1497,7 @@ ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.
 | Resource | 조건부 비채택 | UTC 충전 필드만 참고. 기존 Resources key와 operation ID 정산 saga 유지 |
 | DropTableResolver | core 비채택 | DataSet 구조만 참고하고 ServerOnly integer PRNG resolver 사용 |
 | GameEvent | 전역 일정이 필요할 때 검토 | core scheduler 대체 아님 |
-| RecycleScrollView | 대형 목록에서 검토 | graph에는 사용하지 않음 |
+| RecycleScrollView | 공식 package는 추가 설치하지 않음. 기존 UIShell `RecycleScrollView`를 목록 UI에 사용 | 던전 노드 graph에는 사용하지 않음 |
 | Mail | overflow 요구가 확정될 때 검토 | MVP 기본 의존 아님 |
 
 package를 설치하기 전 README, component 충돌, 저장 key, authority를 검토한다.
@@ -1804,7 +1825,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 37.1 중앙 카탈로그
 
-- 런타임 교체 자산은 `PresentationAssetData` 계열 마스터의 안정 `assetKey`로 조회한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 `assetKey`는 바꾸지 않는다.
+- 런타임 교체 자산은 `PresentationAssetData`의 안정 `assetKey`로 논리/default 계약을 조회하고, `PresentationAssetVariantData`가 같은 logical key의 `pcRuid`/`mobileRuid`를 최종 해석한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 키는 바꾸지 않는다.
 - 캐릭터 조립 파츠, 장비 착용 RUID/아이콘, 몬스터 동작 세트는 각각 전용 시각 데이터셋에서 관리한다.
 - UI 아이콘의 `avataritem`·`skeleton`·`animationclip`은 `thumbnail://<RUID>`, Costume 장착과 월드 렌더러는 plain RUID를 사용한다.
 - `background` 타입은 `SpriteGUIRendererComponent.ImageRUID`가 아니라 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달하며, 던전 선택 배경은 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` asset key로 조회한다. 현재 배경 타입은 적용 게이트가 아니며, 적용 전 타입별 원본 값을 캡처해 화면 이탈 시 대응 API로 복구한다.
@@ -1813,7 +1834,7 @@ SpawnByModelId parent는 nil이 아니다.
 ### 37.2 교체 절차
 
 1. 공식 리소스 검색에서 가능하면 resource pack을 먼저 찾고 실제 리소스 타입을 확인한다.
-2. 대상 데이터 행의 `ruid`와 필요할 때 `resourceType`만 교체한다.
+2. 대상 logical key의 실제 RUID는 `PresentationAssetVariantData`에서 교체한다. PC/mobile 공통 변경이면 base fallback인 `PresentationAssetData.ruid`도 동기화하고, 모바일 전용 변경이면 `mobileRuid`만 바꾼다.
 3. 정적 UI 자산은 UIBuilder, 모델은 ModelBuilder, 맵은 MapBuilder를 사용하며 구조 JSON을 직접 고치지 않는다.
 4. 빈 RUID·중복 키·끊긴 참조를 콘텐츠 검증기가 차단하도록 유지한다.
 5. Stop → Refresh → build log → Play → runtime log → 실제 화면 순서로 검증한다.
@@ -1831,7 +1852,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ## 39. 데이터 유지보수 계약
 
-- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 ProfileCode UserDataStorage의 `PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory` 8개 stable key에만 기록한다.
+- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 ProfileCode UserDataStorage의 `PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory` 8개 stable key에만 기록한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 새 top-level key가 아니라 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
 - 중앙 MasterDataRepository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
 - 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.

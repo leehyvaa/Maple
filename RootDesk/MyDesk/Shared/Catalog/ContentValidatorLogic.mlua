@@ -639,6 +639,11 @@ script ContentValidatorLogic extends Logic
 		if not monetization.ok then
 			return monetization
 		end
+		local autoBattlerAdoption = _AutoBattlerAdoptionDataValidatorLogic:Validate()
+		if not autoBattlerAdoption.ok then
+			return { ok = false, code = "AUTOBATTLER_" .. tostring(autoBattlerAdoption.code),
+				row = autoBattlerAdoption.row or 0 }
+		end
 		if not _DungeonContentRepositoryLogic:EnsureLoaded() then
 			return { ok = false, code = "MASTER_REPOSITORY_INVALID" }
 		end
@@ -649,6 +654,7 @@ script ContentValidatorLogic extends Logic
 		return { ok = true, code = "OK", total = manifest.total, dataSetCount = manifest.dataSetCount,
 			localeKeys = locale.count, visual = visual, characterGeneration = characterGeneration,
 			balanceTargets = balance.count, balanceHardGates = balance.hardGateCount, monetization = monetization.count,
+			autoBattlerTopics = autoBattlerAdoption.topics, autoBattlerCues = autoBattlerAdoption.cues,
 			dungeons = dungeonContent.dungeons, graphs = dungeonContent.graphs }
 	end
 
@@ -747,8 +753,8 @@ script ContentValidatorLogic extends Logic
 				.. " data=" .. tostring(result.dataSetName or result.id or result.key))
 			return
 		end
-		log("DE-PH10 STARTUP_CONTENT_OK datasets=" .. tostring(result.dataSetCount)
-			.. " rows=" .. tostring(result.total) .. " batch=EXPLICIT_QA_ONLY")
+		if not Environment:IsPublishedPlay() then log("DE-PH10 STARTUP_CONTENT_OK datasets=" .. tostring(result.dataSetCount)
+			.. " rows=" .. tostring(result.total) .. " batch=EXPLICIT_QA_ONLY") end
 	end
 
 	@ExecSpace("ServerOnly")

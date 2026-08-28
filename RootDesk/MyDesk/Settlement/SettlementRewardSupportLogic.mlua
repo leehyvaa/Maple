@@ -229,10 +229,10 @@ script SettlementRewardSupportLogic extends Logic
 							{ characterId = character.characterId, severity = severity, cause = cause,
 								baseBp = baseBp, resistanceBp = resistanceBp, finalBp = finalBp, roll = roll })
 					end
-					log("DE-SETTLEMENT INJURY_ROLL character=" .. character.characterId .. " cause=" .. cause
+					if not Environment:IsPublishedPlay() then log("DE-SETTLEMENT INJURY_ROLL character=" .. character.characterId .. " cause=" .. cause
 						.. " baseBp=" .. tostring(baseBp) .. " resistanceBp=" .. tostring(resistanceBp)
 						.. " finalBp=" .. tostring(finalBp) .. " roll=" .. tostring(roll)
-						.. " injured=" .. tostring(injured))
+						.. " injured=" .. tostring(injured)) end
 				end
 			end
 		end
@@ -621,15 +621,26 @@ script SettlementRewardSupportLogic extends Logic
 		party.monsterDropBattleKeys = party.monsterDropBattleKeys or { schemaVersion = 1 }
 		if party.monsterDropBattleKeys[battleKey] == true then return end
 		party.monsterDropSources = party.monsterDropSources or {}
-		local context = pending.encounterKind == "HIDDEN_BOSS" and "HIDDEN" or "BASE"
+		local isHiddenBoss = pending.encounterKind == "HIDDEN_BOSS"
+		local context = isHiddenBoss and "HIDDEN" or "BASE"
+		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		for index, monsterId in ipairs(defeatedMonsterIds) do
 			table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
 				encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
-				rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL") })
+				rewardBp = rewardBp })
+			-- A hidden boss pays its four exclusive HIDDEN entries *and* the ordinary table, so the kill
+			-- still yields the dungeon's own materials and equipment. Without this second source the
+			-- HIDDEN context replaced the base table instead of adding to it.
+			if isHiddenBoss then
+				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+					encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
+					rewardBp = rewardBp })
+			end
 		end
 		party.monsterDropBattleKeys[battleKey] = true
 		log("DE-DROP MONSTER_SOURCES_RECORDED battle=" .. tostring(battleKey)
-			.. " context=" .. tostring(context) .. " count=" .. tostring(#defeatedMonsterIds))
+			.. " context=" .. tostring(context) .. " count=" .. tostring(#defeatedMonsterIds)
+			.. " baseAlso=" .. tostring(isHiddenBoss))
 	end
 
 end

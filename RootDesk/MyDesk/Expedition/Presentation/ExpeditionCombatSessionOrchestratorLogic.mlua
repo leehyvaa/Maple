@@ -47,41 +47,41 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 				_ExpeditionReplayCuePresenterLogic:ApplyProjectileImpactCue(facade:BuildReplayContext(), cue)
 			end,
 			pierce = function(facade, cue)
-				_ExpeditionReplayCuePresenterLogic:ApplyPierceCue(facade:BuildReplayContext(), cue)
+				_ExpeditionReplayPiercePresenterLogic:ApplyPierceCue(facade:BuildReplayContext(), cue)
 			end,
 			damage = damageHandler,
 			status_tick = damageHandler,
 			heal = function(facade, cue) facade:ApplyHealCue(cue) end,
 			status_add = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					cue.statusId or "",
 					"ADD",
 					facade.CombatPresentationKind or "")
 			end,
 			status_expire = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					cue.statusId or "",
 					"EXPIRE",
 					facade.CombatPresentationKind or "")
 			end,
 			status_dispel = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					cue.statusId or "",
 					"DISPEL",
 					facade.CombatPresentationKind or "")
 			end,
 			shield_add = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					"SHIELD",
 					"ADD",
 					facade.CombatPresentationKind or "")
 			end,
 			shield_expire = function(facade, cue)
-				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+				_PartyStatusHudSinkLogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
 					"SHIELD",
 					"EXPIRE",
@@ -116,12 +116,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearReplayAvatarState(any facade)
-		-- Clears facade and cached avatar appearance readiness through one replay-lifecycle boundary.
+		-- Revokes every avatar-appearance gate through one replay-lifecycle boundary. The facade and
+		-- the cached context share one record map, so this no longer has to clear two places.
 		local facadeView = facade
-		facadeView.UnitAppearanceReady = {}
-		if facadeView.CachedReplayContext ~= nil then
-			facadeView.CachedReplayContext.unitAppearanceReady = {}
-		end
+		_ExpeditionReplayUnitStateLogic:ClearAppearanceReady(facadeView:BuildReplayContext())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -134,10 +132,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView:InvalidateReplaySession()
 		_MonsterNodeCombatFSMLogic:Stop()
 		self:StopMotionInterpolation(facade)
-		facadeView:ClearAllUnitMotionTimers()
-		facadeView:ClearAllProjectileTimers()
-		facadeView:ClearAllDeathHideTimers()
-		facadeView:ClearAllHitPresentationTimers()
+		-- Session teardown is one ledger traversal. Four calls in a row was the shape that let a leak
+		-- in: forgetting one left that family running with nothing pointing at it.
+		local clearedTimers = facadeView:ClearAllReplayTimers()
 		self:ClearReplayAvatarState(facade)
 		if facadeView.TransientTimerId > 0 then
 			_TimerService:ClearTimer(facadeView.TransientTimerId)
@@ -182,7 +179,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		-- MANUAL returns via RESUME_MANUAL → PresentManual; do not Release PartyStatusHud here.
 		-- Full exploration exit leaves Release to ManualExploration SupportClose.
 		if owner == "MANUAL" then
-			_PartyStatusHudUILogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
+			_PartyStatusHudSinkLogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
 		end
 		facadeView.ReplayComplete = false
 		facadeView.ReplayOwner = ""
@@ -199,6 +196,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		log("DE-PRESENTATION COMBAT_STAGE_RELEASED reason=" .. tostring(reason)
 			.. " owner=" .. tostring(owner)
+			.. " clearedTimers=" .. tostring(clearedTimers)
+			.. " liveTimers=" .. tostring(_ExpeditionReplayTimerLedgerLogic:CountLive(facadeView:BuildReplayContext()))
 			.. " stage=" .. tostring(isvalid(facadeView.AvatarStage) and facadeView.AvatarStage.Enable or false)
 			.. " battlePanel=" .. tostring(isvalid(facadeView.BattlePanel) and facadeView.BattlePanel.Enable or false)
 			.. " partyActors=" .. tostring(partyDisabled)
@@ -230,10 +229,19 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView.ReplayExitButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
 		facadeView.SpeedButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
 		if facadeView.ReplayOwner == "MANUAL" then
-			_PartyStatusHudUILogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
+			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
 		end
 		local context = facadeView:BuildReplayContext()
-		_ExpeditionReplayCuePresenterLogic:PrepareReplay(context, replay)
+		-- Camera reset before stage build. This call used to sit inside
+		-- ExpeditionReplayCueSupportLogic:BuildPrepareReplay, where it closed a 5-class
+		-- DEPENDENCY_SCC (Intro -> CuePresenter -> CueSupport -> Hit/Pierce -> Intro). Camera reset is a
+		-- session concern, and this class already owns the session and already calls Intro
+		-- (UpdateCameraAndRender), so hoisting it here removes the cycle without adding an edge.
+		-- Order is preserved: ResetCamera writes a fresh cameraState, drops the unit records, and
+		-- repositions the three parallax layers, and nothing BuildPrepareReplay did before the old
+		-- call site read either. BuildPrepareReplay drops the same records again - idempotent.
+		_ExpeditionCombatIntroPresenterLogic:ResetCamera(context)
+		_ExpeditionReplayCueSupportLogic:BuildPrepareReplay(context, replay)
 		facadeView:SyncReplayContext(context)
 		local partyEntities = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
 		for index = 1, 3 do

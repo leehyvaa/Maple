@@ -195,9 +195,114 @@ script ChampionsLeagueLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolvePendingRound(table season, table match)
+		-- Owns the one sequence that needs both judgement and persistence: simulate, archive, apply.
+		--
+		-- Step 16 (R-2). The archive write used to sit in the middle of ChampionsMatchDomainLogic,
+		-- which is why DOMAIN depended on STORAGE. Rather than defer the write - which would have
+		-- broken the "a round is not applied unless its replay is stored" invariant - the write is
+		-- REORDERED to happen before the round is applied. A failed archive therefore means the round
+		-- was never applied, and there is nothing to roll back.
+		--
+		-- This lives on the Champions facade rather than in EndgameApplicationLogic because five
+		-- application call sites reach schedule advancement through here; putting it there would have
+		-- duplicated the sequence five times. The facade owns the ordering, the domain owns the
+		-- judgement, the archive owns the bytes.
+		local prepared = _ChampionsMatchDomainLogic:PrepareRound(season, match)
+		if prepared == nil or prepared.ok ~= true then
+			return { ok = false,
+				code = prepared ~= nil and (prepared.code or "CHAMPIONS_SIMULATION_FAILED")
+					or "CHAMPIONS_SIMULATION_FAILED" }
+		end
+		local cacheKey = _ChampionsReplayArchiveStorageLogic:BuildCacheKey(season.seasonId or "",
+			match.matchId or "", prepared.roundIndex or 0, prepared.variantKey or "")
+		local archived = _ChampionsReplayArchiveStorageLogic:SaveReplay(cacheKey, prepared.shared.replay)
+		if archived == nil or archived.ok ~= true then
+			return { ok = false,
+				code = archived ~= nil and (archived.code or "CHAMPIONS_REPLAY_STORE_FAILED")
+					or "CHAMPIONS_REPLAY_STORE_FAILED",
+				retryable = archived ~= nil and archived.retryable == true }
+		end
+		return _ChampionsMatchDomainLogic:ApplyRound(season, match, prepared, cacheKey,
+			archived.durable == true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCollectedRounds(table season, table pendingRounds)
+		-- Resolves each ready round, isolating a failure to its own match. Returns whether any ran.
+		local resolvedAny = false
+		for _, match in ipairs(pendingRounds or {}) do
+			local resolved = self:ResolvePendingRound(season, match)
+			if resolved == nil or resolved.ok ~= true then
+				_ChampionsMatchDomainLogic:ExpireMatchForFailedRound(season, match,
+					resolved ~= nil and resolved.code or "CHAMPIONS_SIMULATION_FAILED")
+			end
+			resolvedAny = true
+		end
+		return { ok = true, code = "OK", changed = resolvedAny }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProcessExpiredRoundPreps(table season, integer nowUtcMs)
+		-- Auto-fills expired prep rounds and resolves the ones that became ready.
+		local collected = _ChampionsMatchDomainLogic:CollectExpiredRoundPreps(season, nowUtcMs)
+		if collected == nil or collected.ok ~= true then
+			return collected or { ok = false, code = "CHAMPIONS_ROUND_PREP_COLLECT_FAILED" }
+		end
+		local resolved = self:ResolveCollectedRounds(season, collected.resolvable or {})
+		return { ok = true, code = "OK",
+			changed = collected.changed == true or resolved.changed == true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table AdvanceSchedule(table season, integer nowUtcMs, boolean makerMode)
-		-- Delegates aggregate schedule advancement to the domain service.
-		return _ChampionsSeasonDomainLogic:AdvanceSchedule(season, nowUtcMs, makerMode)
+		-- Advances the schedule, then resolves every round the domain reported as ready.
+		local advanced = _ChampionsSeasonDomainLogic:AdvanceSchedule(season, nowUtcMs, makerMode)
+		if advanced == nil or advanced.ok ~= true then
+			return advanced
+		end
+		local resolved = self:ResolveCollectedRounds(season, advanced.pendingRounds or {})
+		if resolved.changed == true then
+			advanced.changed = true
+		end
+		advanced.pendingRounds = nil
+		return advanced
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SubmitRound(table season, string ownerToken, table plan, string clientActionId, integer nowUtcMs)
+		-- Freezes this owner's plan and, once the last human seat has submitted, resolves the round.
+		local command = _ChampionsMatchDomainLogic:SubmitRound(season, ownerToken, plan, clientActionId, nowUtcMs)
+		if command == nil or command.ok ~= true or command.pendingRound == nil then
+			return command
+		end
+		local match = command.pendingRound
+		command.pendingRound = nil
+		local resolved = self:ResolvePendingRound(season, match)
+		if resolved == nil or resolved.ok ~= true then
+			_ChampionsMatchDomainLogic:ExpireMatchForFailedRound(season, match,
+				resolved ~= nil and resolved.code or "CHAMPIONS_SIMULATION_FAILED")
+			return resolved or { ok = false, code = "CHAMPIONS_SIMULATION_FAILED" }
+		end
+		return resolved
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOwnerMatchView(table season, string ownerToken, integer nowUtcMs)
+		-- Loads this owner's championship job, then lets the domain project the match view with it.
+		return _ChampionsMatchDomainLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs,
+			self:ResolveOwnerChampionshipJob(season, ownerToken))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveOwnerChampionshipJob(table season, string ownerToken)
+		-- Picks this owner's viewable archive entry, loads it, and rebuilds the first-person job.
+		local ref = _ChampionsMatchDomainLogic:ResolveOwnerReplayRef(season, ownerToken)
+		if ref == nil then
+			return _ChampionsMatchDomainLogic:ResolvePendingChampionshipJob(season, ownerToken)
+		end
+		local replay = _ChampionsReplayArchiveStorageLogic:LoadReplay(ref.cacheKey or "")
+		return _ChampionsMatchDomainLogic:BuildOwnerChampionshipJob(season, ownerToken, ref, replay)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -6,8 +6,9 @@ script RewardSummaryUILogic extends Logic
 	property TextGUIRendererComponent SubtitleText = "3844c00f-7760-464f-a4fb-208ffcbb4d2e"
 	property Entity RewardRecyclerEntity = "c44b1735-837b-44c0-a279-cb03b1b06b38"
 	property TextGUIRendererComponent EmptyText = "f616554a-b820-44be-b581-45a119166d67"
+	property ButtonComponent CombatReportButton = "3081e3e7-6f2d-4935-9c4e-61885f9af45f"
 	property ButtonComponent ConfirmButton = "1573c51a-cd10-486a-bcb9-69242e4ed5ee"
-	property any ConfirmHandler = nil
+	property table Handlers = {}
 	property any CurrentSummary = nil
 	property boolean Confirming = false
 
@@ -20,8 +21,13 @@ script RewardSummaryUILogic extends Logic
 			end
 		end
 		self:CloseView()
-		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) and self.ConfirmHandler == nil then
-			self.ConfirmHandler = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.Confirm)
+		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) and self.Handlers.confirm == nil then
+			self.Handlers.confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.Confirm)
+		end
+		if self.CombatReportButton ~= nil and isvalid(self.CombatReportButton.Entity)
+			and self.Handlers.combatReport == nil then
+			self.Handlers.combatReport = self.CombatReportButton.Entity:ConnectEvent(ButtonClickEvent,
+				self.OpenCombatReport)
 		end
 		log("DE-ARCH REWARD_SUMMARY_UI_READY")
 	end
@@ -57,6 +63,7 @@ script RewardSummaryUILogic extends Logic
 			and isvalid(self.RewardRecyclerEntity)
 			and self.RewardRecyclerEntity.RecycleScrollView ~= nil
 			and self.EmptyText ~= nil and isvalid(self.EmptyText.Entity)
+			and self.CombatReportButton ~= nil and isvalid(self.CombatReportButton.Entity)
 			and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity)
 	end
 
@@ -195,10 +202,29 @@ script RewardSummaryUILogic extends Logic
 			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.subtitle")
 		end
 		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.empty")
+		self.CombatReportButton.Entity.TextGUIRendererComponent.Text =
+			_PresentationCopyCatalogLogic:Text("ui.autobattler.report.open")
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
+		local combatKind = self.CurrentSummary.sourceKind == "MONSTER"
+			or self.CurrentSummary.sourceKind == "BOSS" or self.CurrentSummary.sourceKind == "RIVAL"
+		local reportAvailable = combatKind and _CombatReportUILogic:CanOpenCapturedReport()
+		self.CombatReportButton.Entity.Enable = reportAvailable
+		if self.ConfirmButton.Entity.UITransformComponent ~= nil then
+			self.ConfirmButton.Entity.UITransformComponent.anchoredPosition =
+				reportAvailable and Vector2(170, 52) or Vector2(0, 52)
+		end
 		local rows = self.CurrentSummary.rows or {}
 		self.EmptyText.Entity.Enable = #rows == 0
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#rows, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenCombatReport()
+		-- Opens the captured battle report and retains this exact committed reward payload for the return route.
+		if self.CurrentSummary == nil or not _CombatReportUILogic:CanOpenCapturedReport() then return end
+		local returnPayload = _HttpService:JSONEncode(self.CurrentSummary)
+		_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", _HttpService:JSONEncode({
+			returnAction = "OPEN_REWARD_SUMMARY", returnPayload = returnPayload }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -208,6 +234,9 @@ script RewardSummaryUILogic extends Logic
 			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
 		end
 		if self.EmptyText ~= nil and isvalid(self.EmptyText.Entity) then self.EmptyText.Entity.Enable = false end
+		if self.CombatReportButton ~= nil and isvalid(self.CombatReportButton.Entity) then
+			self.CombatReportButton.Entity.Enable = false
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -217,6 +246,9 @@ script RewardSummaryUILogic extends Logic
 			return
 		end
 		self.Confirming = true
+		if isvalid(self.ConfirmButton) then
+			_UIPresentationMotionLogic:Play(self.ConfirmButton.Entity, "PRESS")
+		end
 		if self.ConfirmButton ~= nil then self.ConfirmButton.Enable = false end
 		self:CloseView()
 		self.CurrentSummary = nil
@@ -244,10 +276,14 @@ script RewardSummaryUILogic extends Logic
 	method void OnEndPlay()
 		self:ResetSession()
 		_ManualRewardSummaryHandoffLogic:Reset("POPUP_END_PLAY")
-		if self.ConfirmHandler ~= nil and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then
-			self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.ConfirmHandler)
+		if self.Handlers.confirm ~= nil and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then
+			self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirm)
 		end
-		self.ConfirmHandler = nil
+		if self.Handlers.combatReport ~= nil and self.CombatReportButton ~= nil
+			and isvalid(self.CombatReportButton.Entity) then
+			self.CombatReportButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.combatReport)
+		end
+		self.Handlers = {}
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
 			self.RewardRecyclerEntity.RecycleScrollView.onUpdateCell = nil
 		end

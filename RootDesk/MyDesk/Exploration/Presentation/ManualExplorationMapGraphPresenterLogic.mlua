@@ -1,0 +1,787 @@
+@Logic
+script ManualExplorationMapGraphPresenterLogic extends Logic
+	property table RegisteredViews = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterView(string sessionKey, any view)
+		if self.RegisteredViews == nil then
+			self.RegisteredViews = {}
+		end
+		self.RegisteredViews[sessionKey or ""] = view
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetRegisteredView(string sessionKey)
+		if self.RegisteredViews == nil then
+			return nil
+		end
+		return self.RegisteredViews[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH MANUAL_EXPLORATION_MAP_GRAPH_PRESENTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOpen(string sessionKey, string payloadJson)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Opens the owning client UI surface.
+		local bridge = view:GetBridge()
+		if bridge == nil then
+			return
+		end
+		if view.SessionActive and view.ScreenRoot.Enable then
+			log("DE-MANUAL OPEN_DUPLICATE_IGNORED squad=" .. tostring(view.SelectedSquadId))
+			return
+		end
+		view:ResetTransientPresentation("OPEN")
+		_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_OPEN")
+		if payloadJson ~= nil and payloadJson ~= "" then
+			local selection = _HttpService:JSONDecode(payloadJson)
+			view.SelectedDungeonId = selection.dungeonId or view.SelectedDungeonId
+			view.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
+				"dungeon", selection.dungeonId or view.SelectedDungeonId,
+				selection.dungeonName or view.SelectedDungeonName)
+			view.SelectedSquadId = selection.squadId or view.SelectedSquadId
+		end
+		view:ApplyDungeonTheme()
+		view.SessionActive = true
+		view.Run = nil
+		view.Manual = nil
+		view.MoveTargets = {}
+		-- Transition order: blank the map pool before the data-less screen becomes visible.
+		_ManualExplorationMapPresenterLogic:ClearMapGraph()
+		view:EnsurePollTimer()
+		view.PendingMoveFrom = ""
+		view.PendingMoveTo = ""
+		view.PendingCommandResult = nil
+		view.RequestPhase = "LOADING:INITIAL"
+		view.PendingRequestId = ""
+		view.StartAttemptCount = 0
+		view.ScreenRoot.Enable = true
+		local mapWindow = view:GetMapWindow()
+		if isvalid(mapWindow) then
+			mapWindow.Enable = true
+		end
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.001")
+		view:SetRunInteractionEnabled(false)
+		view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
+		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
+		view.PendingRequestId = requestId
+		-- Node/combat entry requires a fresh snapshot; a cache hit can serve an older fog-of-war graph.
+		bridge:RequestLoadCached(requestId, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildGraphRenderSignature(table manual, table playerParty, table moveSet)
+		-- Folds raw graph state before allocating presentation DTOs.
+		local graph = manual ~= nil and manual.graph or nil
+		local environment = manual ~= nil and manual.environment or nil
+		local bossHealth = environment ~= nil and environment.bossHealth or nil
+		local hiddenHealth = environment ~= nil and environment.hiddenBossHealth or nil
+		local parts = { tostring(graph ~= nil and (graph.graphId or "") or ""),
+			tostring(playerParty ~= nil and (playerParty.nodeId or "") or ""),
+			tostring(playerParty ~= nil and playerParty.revealAdjacentLinkRisk == true),
+			-- Boss HP is drawn on the node marker, so a HP change must dirty the graph render.
+			tostring(bossHealth ~= nil and (bossHealth.hpPercent or 0) or -1),
+			tostring(bossHealth ~= nil and bossHealth.defeated == true),
+			tostring(hiddenHealth ~= nil and (hiddenHealth.hpPercent or 0) or -1),
+			tostring(hiddenHealth ~= nil and hiddenHealth.defeated == true),
+			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true),
+			tostring(graph ~= nil and (graph.hiddenBossNodeId or "") or "") }
+		for _, node in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
+			local nodeId = node.nodeId or ""
+			table.insert(parts, tostring(nodeId)
+				.. ":" .. tostring(graph.activeNodes ~= nil and graph.activeNodes[nodeId] == true)
+				.. ":" .. tostring(moveSet ~= nil and moveSet[nodeId] == true)
+				.. ":" .. tostring(playerParty ~= nil and playerParty.visited ~= nil
+					and playerParty.visited[nodeId] == true)
+				.. ":" .. tostring(playerParty ~= nil and playerParty.discoveredNodeTypes ~= nil
+					and (playerParty.discoveredNodeTypes[nodeId] or "") or ""))
+		end
+		table.insert(parts, "#")
+		for _, edge in ipairs(graph ~= nil and (graph.edgeOrder or {}) or {}) do
+			table.insert(parts, tostring(edge.edgeId or ""))
+		end
+		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildDetailRenderSignature(table manual, table playerParty, string runId)
+		-- Folds rival markers, trace intel, and encounter details without serializing the full run.
+		local parts = { runId or "" }
+		local mutation = manual ~= nil and manual.environment ~= nil
+			and manual.environment.weeklyMutation or nil
+		table.insert(parts, mutation ~= nil and (mutation.id or "") or "")
+		table.insert(parts, mutation ~= nil
+			and _PresentationCopyCatalogLogic:ContentText("modifier", mutation.id, mutation.displayName or "")
+			or "")
+		local partyCountMin = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN")
+		local partyCountMax = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
+		for index = partyCountMin, partyCountMax do
+			local partyId = "P" .. string.format("%02d", index)
+			local rival = manual ~= nil and manual.parties ~= nil and manual.parties[partyId] or nil
+			table.insert(parts, partyId
+				.. ":" .. tostring(rival ~= nil and (rival.state or "") or "")
+				.. ":" .. tostring(rival ~= nil and (rival.sourceKind or "") or "")
+				.. ":" .. tostring(rival ~= nil and (rival.nodeId or "") or ""))
+		end
+		local intel = playerParty ~= nil and playerParty.traceIntel or nil
+		table.insert(parts, intel ~= nil and _HttpService:JSONEncode(intel) or "")
+		local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
+		table.insert(parts, encounter ~= nil and _HttpService:JSONEncode(encounter) or "")
+		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportPrepareRenderData(string sessionKey)
+		-- Folds pool readiness, theme rerun, and the no-data loading placeholder into one render gate.
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return false end
+		if not _ManualExplorationMapPresenterLogic:EnsurePoolTemplates(
+			view.NodePrefab, view.EdgePrefab, view.RivalPrefab) then
+			log("DE-MANUAL MAP_POOL_BINDING_DEFERRED")
+			return false
+		end
+		local dungeonId = view.Run ~= nil and view.Run.dungeonId ~= nil
+			and view.Run.dungeonId ~= "" and tostring(view.Run.dungeonId) or view.SelectedDungeonId
+		if dungeonId ~= view.MapThemeRenderSignature then
+			view.MapThemeRenderSignature = dungeonId
+			view:ApplyDungeonTheme()
+		end
+		if view.Manual == nil then
+			-- No server data yet: blank the pool and show loading instead of the previous graph.
+			_ManualExplorationMapPresenterLogic:ClearMapGraph()
+			view.MapGraphRenderSignature = ""
+			view.MapDetailRenderSignature = ""
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.031")
+			log("DE-MANUAL RENDER_SKIPPED reason=NO_DATA")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRender(string sessionKey)
+		if not self:SupportPrepareRenderData(sessionKey) then return end
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		view:EnsureNodeHandlers()
+		local header = _ManualExplorationMapViewPolicyLogic:BuildHeader(view.Run, view.Manual, view.SelectedDungeonName)
+		if header == nil then
+			return
+		end
+		local party = header.party
+		view.Manual.currentNodeType = header.currentNodeType
+		view.MoveTargets = header.moves
+		_ManualExplorationMapPresenterLogic:ApplyHeader(header, view.TitleText, view.StatusText, view.HeaderStatusRoot, view.HeaderSupplyText, view.HeaderMobilityText, view.HeaderClosureText, view.HeaderPortText)
+		-- Large Window/Title stays authored Enable=false; ThemeBadge shows dungeon map name.
+		if isvalid(view.TitleText) and isvalid(view.TitleText.Entity) then
+			view.TitleText.Entity.Enable = false
+		end
+		if isvalid(view.ThemeBadgeText) then
+			view.ThemeBadgeText.Text = tostring(header.dungeonName or "")
+		end
+		view:RenderContextActions(header.currentNodeType)
+		if view.MarkerTimerId == 0 and isvalid(view.PartyMarker) then
+			local cameraNodeId = party.nodeId
+			if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD"
+				and party.pendingEncounter.presentationMode == "PREENTRY_CHOICE"
+				and party.lastNodeId ~= nil and party.lastNodeId ~= "" then
+				cameraNodeId = party.lastNodeId
+			end
+			view:ApplyMapCamera(view:GetNodePosition(cameraNodeId))
+		end
+		self:SupportApplyPartyMarkerAppearance(view, party)
+		local moveSet = {}
+		for _, nodeId in ipairs(view.MoveTargets) do
+			moveSet[nodeId] = true
+		end
+		local graphSignature = self:BuildGraphRenderSignature(view.Manual, party, moveSet)
+		local graphDirty = graphSignature ~= view.MapGraphRenderSignature
+		if graphDirty then
+			view.MapGraphRenderSignature = graphSignature
+			local nodeDTOs = _ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(
+				view.Manual, party, moveSet)
+			local edgeDTOs = _ManualExplorationMapViewPolicyLogic:BuildEdgeDTOs(
+				view.Manual, party.nodeId, moveSet)
+			_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
+			_ManualExplorationMapPresenterLogic:RenderEdges(edgeDTOs)
+		end
+		local detailSignature = self:BuildDetailRenderSignature(view.Manual, party,
+			view.Run ~= nil and (view.Run.runId or "") or "")
+		local detailDirty = detailSignature ~= view.MapDetailRenderSignature
+		if detailDirty then
+			view.MapDetailRenderSignature = detailSignature
+			view:RenderRivalParties()
+			view:RenderTraceIntel(party)
+			view:RenderSquadEncounter(party)
+		end
+		-- The node-function choice popup renders on every pass (not only detail changes) so it
+		-- follows server state transitions and localization changes immediately.
+		view:RenderNodeFunctionChoice(party)
+		-- Exploration notices are enqueued in FIFO admission order (closure -> collapse -> supply-exhausted -> earthquake -> world-notification).
+		self:SupportPresentClosureWarningPopup(view)
+		self:SupportPresentCollapseActivePopup(view)
+		self:SupportPresentSupplyExhaustedPopup(view)
+		self:SupportPresentEarthquakePopup(view)
+		self:SupportPresentWorldNotificationPopup(view)
+		-- Re-apply both the request-phase and inventory-overlay locks after every render.
+		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
+		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
+		if view.InventoryOpen then _ManualExplorationProjectionPolicyLogic:SupportRefreshInventory(view) end
+		if party ~= nil then
+			_PartyStatusHudSinkLogic:PresentManual(party)
+		end
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			-- Runs on every map render, and table.concat over the move targets is part of the argument.
+			log("DE-MANUAL NODE_INPUT_READY current="
+				.. party.nodeId
+				.. " type="
+				.. tostring(view.Manual.currentNodeType)
+				.. " targets="
+				.. table.concat(view.MoveTargets,
+				",")
+				.. " graphDirty=" .. tostring(graphDirty)
+				.. " detailDirty=" .. tostring(detailDirty))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsLiveRunNoticeAdmissible(ManualExplorationUILogic viewIn)
+		-- Live-run notices (closure warning / collapse / supply exhausted / earthquake / world
+		-- notification) describe a run the player is still steering. The automatic-exploration
+		-- observer replays a finished archive whose party projection is a reconstruction, so
+		-- admitting them there raises false alarms - most visibly a "supplies exhausted" popup on the
+		-- first replay frame, because the reconstructed observer party starts outside a live run.
+		local view = viewIn
+		return view ~= nil and view.SessionActive == true and view.AutoReplayActive ~= true
+			and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentClosureWarningPopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		-- Shows a one-shot escape warning for the current runId when closureWarning becomes true.
+		if view == nil or view.Manual == nil or view.Manual.environment == nil then
+			return
+		end
+		if view.Manual.environment.closureWarning ~= true then
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.ClosureWarningPopupRunId ~= runId then
+			view.ClosureWarningPopupRunId = runId
+			view.ClosureWarningPopupShown = false
+		end
+		if view.ClosureWarningPopupShown == true then
+			return
+		end
+		if not self:IsLiveRunNoticeAdmissible(view) then
+			return
+		end
+		local isTickClock = view.Manual.environment.closureClockVersion == 2
+			or (view.Manual.environment.collapseTick ~= nil and view.Manual.environment.collapseTick > 0)
+		local remainingClosure = isTickClock
+			and math.max(0, (view.Manual.environment.collapseTick or 0) - (view.Manual.elapsedTicks or 0))
+			or math.max(0, (view.Manual.environment.collapseTurn or 0) - (view.Manual.turn or 0))
+		if not _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.manual.167"),
+			reason = "MANUAL_DUNGEON_CLOSURE_WARNING",
+			dedupKey = "MANUAL_DUNGEON_CLOSURE_WARNING:" .. runId,
+			priority = 0,
+			resetPolicy = "DROP"
+		}) then
+			return
+		end
+		view.ClosureWarningPopupShown = true
+		if runId ~= "" then
+			view.ClosureWarningPopupRunId = runId
+		end
+		log("DE-MANUAL CLOSURE_WARNING_POPUP remaining=" .. tostring(remainingClosure)
+			.. (isTickClock and (" collapseTick=" .. tostring(view.Manual.environment.collapseTick or 0))
+				or (" collapseTurn=" .. tostring(view.Manual.environment.collapseTurn or 0)))
+			.. " runId=" .. runId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentCollapseActivePopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		-- One-shot notice when rare dungeon collapse (random move) becomes active for this run.
+		if view == nil or view.Manual == nil or view.Manual.environment == nil then
+			return
+		end
+		if view.Manual.environment.collapseActive ~= true then
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.CollapseActivePopupRunId ~= runId then
+			view.CollapseActivePopupRunId = runId
+			view.CollapseActivePopupShown = false
+		end
+		if view.CollapseActivePopupShown == true then
+			return
+		end
+		if not self:IsLiveRunNoticeAdmissible(view) then
+			return
+		end
+		if not _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.manual.168"),
+			reason = "MANUAL_DUNGEON_COLLAPSE_ACTIVE",
+			dedupKey = "MANUAL_DUNGEON_COLLAPSE_ACTIVE:" .. runId,
+			priority = 0,
+			resetPolicy = "DROP"
+		}) then
+			return
+		end
+		view.CollapseActivePopupShown = true
+		if runId ~= "" then
+			view.CollapseActivePopupRunId = runId
+		end
+		log("DE-MANUAL COLLAPSE_ACTIVE_POPUP turn=" .. tostring(view.Manual.turn or 0)
+			.. " runId=" .. runId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentSupplyExhaustedPopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		if view == nil or view.Manual == nil then
+			return
+		end
+		local party = view:GetPlayerParty()
+		if party == nil then
+			return
+		end
+		local supply = party.supply or 0
+		if supply > 0 then
+			view.SupplyExhaustedPopupShown = false
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.SupplyExhaustedPopupRunId ~= runId then
+			view.SupplyExhaustedPopupRunId = runId
+			view.SupplyExhaustedPopupShown = false
+		end
+		if view.SupplyExhaustedPopupShown == true then
+			return
+		end
+		if not self:IsLiveRunNoticeAdmissible(view) then
+			return
+		end
+		if not _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.manual.175"),
+			reason = "MANUAL_DUNGEON_SUPPLY_EXHAUSTED",
+			dedupKey = "MANUAL_DUNGEON_SUPPLY_EXHAUSTED:" .. runId,
+			priority = 0,
+			resetPolicy = "DROP"
+		}) then
+			return
+		end
+		view.SupplyExhaustedPopupShown = true
+		if runId ~= "" then
+			view.SupplyExhaustedPopupRunId = runId
+		end
+		log("DE-MANUAL SUPPLY_EXHAUSTED_POPUP turn=" .. tostring(view.Manual.turn or 0)
+			.. " runId=" .. runId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildClosedEdgesSignature(table closedEdges)
+		-- Builds a stable admission key from permanently closed edge ids.
+		local ids = {}
+		for edgeId, closed in pairs(closedEdges or {}) do
+			if edgeId ~= "schemaVersion" and closed == true then
+				table.insert(ids, tostring(edgeId))
+			end
+		end
+		table.sort(ids)
+		return table.concat(ids, ",")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentClosedEdgesPopup(ManualExplorationUILogic viewIn)
+		-- Retired ambient permanent-close notice. Temporary earthquake closures use
+		-- SupportPresentEarthquakePopup only.
+		return
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentEarthquakePopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		-- One notice per earthquake cycle when temporary paths close.
+		if view == nil or view.Manual == nil or view.Manual.environment == nil then
+			return
+		end
+		local quake = view.Manual.environment.earthquakeState
+		local cycle = quake ~= nil and (quake.cycle or 0) or 0
+		if cycle <= 0 then
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.EarthquakePopupRunId ~= runId then
+			view.EarthquakePopupRunId = runId
+			view.EarthquakePopupCycleShown = 0
+		end
+		if cycle <= view.EarthquakePopupCycleShown then
+			return
+		end
+		if not self:IsLiveRunNoticeAdmissible(view) then
+			return
+		end
+		local restoreTick = quake ~= nil and (quake.restoreTick or 0) or 0
+		if not _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.manual.169"),
+			reason = "MANUAL_DUNGEON_EARTHQUAKE",
+			dedupKey = "MANUAL_DUNGEON_EARTHQUAKE:" .. runId .. ":" .. tostring(cycle),
+			priority = 0,
+			resetPolicy = "DROP"
+		}) then
+			return
+		end
+		view.EarthquakePopupCycleShown = cycle
+		if runId ~= "" then
+			view.EarthquakePopupRunId = runId
+		end
+		log("DE-MANUAL EARTHQUAKE_POPUP cycle=" .. tostring(cycle)
+			.. " restoreTick=" .. tostring(restoreTick)
+			.. " edge=" .. tostring(quake ~= nil and quake.activeEdgeId or "")
+			.. " runId=" .. runId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentWorldNotificationPopup(ManualExplorationUILogic viewIn)
+		-- Admits each projected world notification once per run/turn/locale key across rerenders.
+		local view = viewIn
+		if view == nil or view.Manual == nil then return end
+		local playerParty = view:GetPlayerParty()
+		if playerParty == nil then return end
+		local localeKey = playerParty.pendingWorldNotificationLocaleKey or ""
+		local notifTurn = playerParty.pendingWorldNotificationTurn or 0
+		if localeKey == "" or notifTurn <= 0 then return end
+		if not self:IsLiveRunNoticeAdmissible(view) then return end
+		local runId = tostring((view.Run ~= nil and view.Run.runId) or view.Manual.runId or view.Manual.id or "")
+		if runId == "" then return end
+		if view.WorldNotificationConsumedRunId ~= runId then
+			view.WorldNotificationConsumedRunId = runId
+			view.WorldNotificationConsumedKeys = {}
+		elseif view.WorldNotificationConsumedKeys == nil then
+			view.WorldNotificationConsumedKeys = {}
+		end
+		local dedupKey = "WORLD_NOTIF:" .. runId .. ":" .. tostring(notifTurn) .. ":" .. localeKey
+		if view.WorldNotificationConsumedKeys[dedupKey] == true then return end
+		if not _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text(localeKey),
+			reason = "WORLD_NOTIFICATION",
+			dedupKey = dedupKey,
+			priority = 1,
+			resetPolicy = "DROP"
+		}) then
+			return
+		end
+		view.WorldNotificationConsumedKeys[dedupKey] = true
+		log("DE-MANUAL WORLD_NOTIFICATION_POPUP_ADMITTED runId=" .. runId
+			.. " turn=" .. tostring(notifTurn) .. " key=" .. localeKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyPartyMarkerAppearance(ManualExplorationUILogic viewIn, table party)
+		local view = viewIn
+		-- Replaces the authored prototype look on the map marker with the lead party member.
+		if view == nil then
+			return
+		end
+		local markerAvatar = view:GetPartyMarkerAvatar()
+		if not isvalid(markerAvatar) then
+			return
+		end
+		local appearances = _ManualExplorationActivityPresenterLogic:CollectOrderedMemberAppearances(party)
+		local lead = appearances[1]
+		if type(lead) ~= "table" then
+			return
+		end
+		local sig = _PartyStatusHudPresenterLogic:AppearanceSignature(lead)
+		if sig == "" or sig == view.PartyMarkerAppearanceSig then
+			return
+		end
+		local requestedSig = sig
+		_ManualExplorationActivityPresenterLogic:ApplyAppearancesToActors({ markerAvatar }, { lead }, function()
+			return view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true
+				or view.PartyMarkerAppearanceSig == requestedSig
+		end, "PARTY_MARKER", function()
+			view.PartyMarkerAppearanceSig = requestedSig
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyPartyActivityAppearances(ManualExplorationUILogic viewIn, string reason)
+		local view = viewIn
+		-- Replaces ActivityRoot Guardian/Scout/Mage prototype looks with the live expedition roster.
+		if view == nil then
+			return
+		end
+		local actors = { view.GatherGuardian, view.GatherScout, view.GatherMage }
+		local appearances = _ManualExplorationActivityPresenterLogic:CollectOrderedMemberAppearances(view:GetPlayerParty())
+		local sig = _ManualExplorationActivityPresenterLogic:BuildAppearanceListSignature(appearances)
+		if sig == "" or sig == ";;" then
+			log("DE-AVATAR PARTY_ACTORS_SKIP reason=" .. tostring(reason) .. " empty=true")
+			return
+		end
+		if sig == view.PartyActorAppearanceSig then
+			return
+		end
+		local requestedSig = sig
+		_ManualExplorationActivityPresenterLogic:ApplyAppearancesToActors(actors, appearances, function()
+			return view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true
+				or view.PartyActorAppearanceSig == requestedSig
+		end, reason, function()
+			view.PartyActorAppearanceSig = requestedSig
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportAnimatePartyMarker(string sessionKey, string fromNodeId, string toNodeId)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for animate party marker.
+		if view.MarkerTimerId > 0 then
+			_TimerService:ClearTimer(view.MarkerTimerId)
+		end
+		-- Both endpoints are absolute graph-space coordinates, which is what makes this correct even
+		-- though the caller has already advanced view.Manual to the destination: GetNodePosition must
+		-- not be camera-relative here or "from" resolves against the wrong focus and the pan starts on
+		-- empty space instead of the node the party is leaving.
+		local fromPosition = view:GetNodePosition(fromNodeId)
+		local toPosition = view:GetNodePosition(toNodeId)
+		view:ApplyMapCamera(fromPosition)
+		view:PlayAvatarBodyState(view:GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Walk, true,
+			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
+		local startedAt = _UtilLogic.ElapsedSeconds
+		local baseMoveSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
+		view.MarkerTimerId = _TimerService:SetTimerRepeat(function()
+			local replaySpeed = view.AutoReplayActive and math.max(1, view.AutoReplaySpeed) or 1
+			local moveSeconds = baseMoveSeconds / replaySpeed
+			local progress = math.min(1, (_UtilLogic.ElapsedSeconds - startedAt) / moveSeconds)
+			local eased = progress * progress * (3 - 2 * progress)
+			local focusPosition = Vector2(
+				fromPosition.x + (toPosition.x - fromPosition.x) * eased,
+				fromPosition.y + (toPosition.y - fromPosition.y) * eased)
+			view:ApplyMapCamera(focusPosition)
+			if progress >= 1 then
+				_TimerService:ClearTimer(view.MarkerTimerId)
+				view.MarkerTimerId = 0
+				view:PlayAvatarBodyState(view:GetPartyMarkerAvatar(), MapleAvatarBodyActionState.Stand, false,
+					_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
+				local result = view.PendingCommandResult
+				view.PendingCommandResult = nil
+				if result ~= nil then
+					view:PresentCommandResult(result, _HttpService:JSONEncode(result))
+				end
+			end
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			-- One per marker move, and a marker moves on every node transition of every run.
+			log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId
+				.. " replaySpeed=" .. tostring(view.AutoReplayActive and view.AutoReplaySpeed or 1))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportStartGatheringPresentation(string sessionKey, table activity)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Starts gathering presentation and records its owned runtime state.
+		view:ClearPresentationTimers()
+		view.ActiveActivity = activity
+		view:SetActivityActorsEnabled(true, "GATHER_START")
+		self:SupportApplyPartyActivityAppearances(view, "GATHER_START")
+		local gatheringView = { mapWindow = view:GetMapWindow(), activityRoot = view.ActivityRoot,
+			eventRoot = view.EventRoot, miniGamePopup = view.MiniGamePopup, trapNotice = view.TrapNotice,
+			titleText = view.ActivityTitle, logText = view.ActivityLog, ore1 = view.Ore1, ore2 = view.Ore2,
+			ore3 = view.Ore3, sealedChest = view.SealedChest, guardian = view.GatherGuardian,
+			scout = view.GatherScout, mage = view.GatherMage }
+		_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart(activity, gatheringView)
+		local startedAt = _UtilLogic.ElapsedSeconds
+		local trapShown = false
+		view.ActivityTimerId = _TimerService:SetTimerRepeat(function()
+			if not view.SessionActive or not view.ScreenRoot.Enable or view.ActiveActivity ~= activity then
+				_TimerService:ClearTimer(view.ActivityTimerId)
+				view.ActivityTimerId = 0
+				return
+			end
+			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
+			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, trapShown)
+			if frame.showTrap then
+				trapShown = true
+			end
+			_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, gatheringView)
+			if frame.complete then
+				_TimerService:ClearTimer(view.ActivityTimerId)
+				view.ActivityTimerId = 0
+				view.TrapNotice.Enable = false
+				view.ActivityLog.Text = frame.completeText
+				_ManualExplorationMiniGameControllerLogic:OpenMiniGame(view, activity.miniGameKind)
+			end
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		log("DE-GATHER SCENE_START node=" .. tostring(activity.nodeId) .. " minigame=" .. tostring(activity.miniGameKind)
+			.. " trap=" .. tostring(activity.trapTriggered) .. " detected=" .. tostring(activity.trapDetected))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRenderTraceIntel(string sessionKey, table party)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Trace intel is presented as text only; it never creates a rival marker.
+		local intel = party ~= nil and party.traceIntel or nil
+		if intel == nil or intel.kind ~= "TRACE" then
+			return
+		end
+		local traceLabel = _PresentationCopyCatalogLogic:Text("ui.manual.090")
+		local message = traceLabel .. " · " .. _PresentationCopyCatalogLogic:Text("ui.manual.058")
+		if intel.tier == "APPROXIMATE_AGE" then
+			message = traceLabel .. " · " .. tostring(intel.age or 0)
+				.. " · " .. _PresentationCopyCatalogLogic:Text("ui.manual.058")
+		elseif intel.tier == "EXACT_AGE_AND_DIRECTION" or intel.tier == "DIRECTION_AGE_AND_INJURY" then
+			message = traceLabel .. " · " .. tostring(intel.age or 0) .. " · "
+				.. tostring(intel.fromNodeId or "?") .. " → " .. tostring(intel.toNodeId or "?")
+			if intel.injuryVisible == true then
+				message = message .. _PresentationCopyCatalogLogic:Text("ui.maintenance.053")
+			end
+		end
+		if isvalid(view.RivalSummaryText) then
+			view.RivalSummaryText.Text = message
+		end
+		if view.LastTraceNoticeKey ~= tostring(intel.noticeKey or "") then
+			view.LastTraceNoticeKey = tostring(intel.noticeKey or "")
+			log("DE-MANUAL TRACE_NOTICE tier=" .. tostring(intel.tier)
+				.. " age=" .. tostring(intel.age or -1))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportEnsureAutoReplayNodeLayout(string sessionKey, table graph)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Older archives omit nodeLayout; without x/y every node stacks at (0,0).
+		-- Catalog node queries are server-only, so this path only accepts layout already on the graph.
+		if graph == nil then
+			return
+		end
+		local layout = graph.nodeLayout
+		local hasPosition = false
+		if layout ~= nil then
+			for key, node in pairs(layout) do
+				if key ~= "schemaVersion" and type(node) == "table"
+					and ((node.x or 0) ~= 0 or (node.y or 0) ~= 0) then
+					hasPosition = true
+					break
+				end
+			end
+		end
+		if hasPosition then
+			return
+		end
+		log_error("DE-AUTO REPLAY_LAYOUT_MISSING presentation="
+			.. tostring(#(graph.presentationNodes or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportContinueGatheringAfterTrap(string sessionKey, table activity)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for continue gathering after trap.
+		view:ClearPresentationTimers()
+		view.ActiveActivity = activity
+		view:SetActivityActorsEnabled(true, "GATHER_CONTINUE")
+		self:SupportApplyPartyActivityAppearances(view, "GATHER_CONTINUE")
+		local mapWindow = view:GetMapWindow()
+		if isvalid(mapWindow) then
+			mapWindow.Enable = false
+		end
+		view.ActivityRoot.Enable = true
+		view.MiniGamePopup.Enable = false
+		view.TrapNotice.Enable = false
+		view:ConfigureGatheringSite(activity)
+		view.ActivityLog.Text = (activity.siteKind == "SEALED_CHEST" or activity.siteKind == "TREASURE_CHEST")
+			and _PresentationCopyCatalogLogic:Text("ui.manual.114")
+			or _PresentationCopyCatalogLogic:Text("ui.manual.115")
+		view.ActivityTimerId = _TimerService:SetTimerOnce(function()
+			view.ActivityTimerId = 0
+			if not view.SessionActive or not view.ScreenRoot.Enable or view.ActiveActivity ~= activity then
+				return
+			end
+			_ManualExplorationMiniGameControllerLogic:OpenMiniGame(view, activity.miniGameKind)
+		end, _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_CONTINUE_DELAY_SECONDS"))
+		log("DE-GATHER TRAP_CONTINUE node=" .. tostring(activity.nodeId)
+			.. " next=" .. tostring(activity.miniGameKind))
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void SupportResumeAfterReplay(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then
+			log_warning("DE-REWARD RESUME_ABORT reason=VIEW_NIL key=" .. tostring(sessionKey))
+			return
+		end
+
+		-- Updates client presentation state for resume after replay.
+		if not view.SessionActive or view.Run == nil then
+			log_warning("DE-REWARD RESUME_ABORT reason=SESSION_INACTIVE active="
+				.. tostring(view.SessionActive) .. " hasRun=" .. tostring(view.Run ~= nil))
+			return
+		end
+		-- Authoritative finished state only. Do not open settlement from leaked stopReason=SETTLEMENT
+		-- while the outer run is still playable (stale / rejected finalize payloads).
+		if view.Run.state == "FINISHED_UNCLAIMED" then
+			view:ClearPollTimer()
+			view.SessionActive = false
+			view.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT",
+				_HttpService:JSONEncode({ runId = view.Run.runId, version = view.Run.version,
+					report = view.Run.resultReport or {} }))
+			log("DE-PH7 MANUAL_REPLAY_SETTLEMENT runId=" .. tostring(view.Run.runId))
+			return
+		end
+		if view.Manual ~= nil and view.Manual.stopReason == "SETTLEMENT" then
+			log_warning("DE-PH7 MANUAL_REPLAY_SETTLEMENT_IGNORED reason=STOP_WITHOUT_FINISHED runId="
+				.. tostring(view.Run.runId) .. " runState=" .. tostring(view.Run.state))
+		end
+		-- Gathering/mining presentation leaves MapWindow disabled; reward Confirm reuses this
+		-- resume path and must restore the node map panel (ScreenRoot alone is not enough).
+		local mapWindow = view:GetMapWindow()
+		if isvalid(mapWindow) then
+			mapWindow.Enable = true
+		end
+		view.ScreenRoot.Enable = true
+		view:Render()
+		view:PresentPendingActivityIfNeeded()
+		local party = view:GetPlayerParty()
+		local pendingKind = party ~= nil and party.pendingActivity ~= nil
+			and (party.pendingActivity.kind or "") or ""
+		log("DE-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(view.Run.runId)
+			.. " turn=" .. tostring(view.Manual ~= nil and view.Manual.turn or 0)
+			.. " mapWindow=" .. tostring(isvalid(mapWindow) and mapWindow.Enable)
+			.. " pendingActivity=" .. tostring(pendingKind))
+	end
+
+end

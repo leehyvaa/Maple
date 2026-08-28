@@ -1,0 +1,103 @@
+@Logic
+script PartyStatusHudSinkLogic extends Logic
+
+	-- Inbound port for the shared party-status HUD.
+	--
+	-- A-4 bundle A: four presenters used to call `_PartyStatusHudUILogic` directly, which is a
+	-- PRESENTATION -> UI edge - the wrong direction. A presenter projects values; deciding what a
+	-- screen does with them belongs to the screen. This class inverts the edge without inventing a
+	-- new mechanism and without adding runtime cost:
+	--
+	--   PartyStatusHudUILogic (UI)  --RegisterHandlers-->  PartyStatusHudSinkLogic (PRESENTATION)
+	--   presenter (PRESENTATION)    --PresentManual/...-->  PartyStatusHudSinkLogic (PRESENTATION)
+	--
+	-- The screen registers plain closures, so no class token flows from this port back to the UI
+	-- class and no dependency edge is created in either graph. `UIPresentationEventBusLogic` was the
+	-- first candidate, but it JSON-encodes every message and `ApplyReplayHpCue` runs once per replay
+	-- HP cue (section 10.19-(b)); routing that hot path through a JSON round trip would trade a
+	-- static-graph violation for a real per-frame cost, and section 2.2 is trying to remove such
+	-- costs, not add them. A closure call keeps the hot path at one indirection.
+	--
+	-- With no screen registered every method is a no-op, which is the correct behaviour: the HUD
+	-- screen is client-only and may not exist yet when a presenter fires.
+	property table Handlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Deliberately does NOT reset `Handlers`. Logic OnBeginPlay ordering across classes is not
+		-- guaranteed, so clearing here would wipe a registration made by a screen whose OnBeginPlay
+		-- ran first (observed: HUD_BOUND=false at runtime). The property already defaults to nil, so
+		-- the port still starts detached and a cue arriving before registration is dropped, not an error.
+		log("DE-ARCH PARTY_STATUS_HUD_SINK_READY pattern=InboundPort bound="
+			.. tostring(self.Handlers ~= nil))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterHandlers(table handlers)
+		-- Called once by the owning screen. Registration is never released on session reset - a
+		-- reset clears HUD state, not the port wiring (section 6.3).
+		self.Handlers = handlers
+		log("DE-ARCH PARTY_STATUS_HUD_SINK_BOUND handlers=" .. tostring(handlers ~= nil))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentManual(table party)
+		-- Projected player party arrived from the manual map presenter.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.presentManual == nil then
+			return
+		end
+		handlers.presentManual(party)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentRivalReplaySpawn(integer memberIndex, table appearance, integer currentHp, integer maxHp)
+		-- One rival spawn appearance/HP pair arrived from the replay spawn presenter.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.presentRivalReplaySpawn == nil then
+			return
+		end
+		handlers.presentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyReplayHpCue(string unitId, integer currentHp, integer maxHp, string presentationKind)
+		-- Hot path: one call per replay HP cue. Keep this free of encoding and allocation.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.applyReplayHpCue == nil then
+			return
+		end
+		handlers.applyReplayHpCue(unitId, currentHp, maxHp, presentationKind)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind)
+		-- Status add/expire/dispel and shield add/expire all funnel through one action string.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.applyReplayStatusCue == nil then
+			return
+		end
+		handlers.applyReplayStatusCue(unitId, statusId, action, presentationKind)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnterManualReplay(string contextHint, string presentationKind)
+		-- Combat replay ownership handover announced by the session orchestrator.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.enterManualReplay == nil then
+			return
+		end
+		handlers.enterManualReplay(contextHint, presentationKind)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCombatStatuses(string reason)
+		-- Combat replay released; the screen decides what "cleared" means for its slots.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.clearCombatStatuses == nil then
+			return
+		end
+		handlers.clearCombatStatuses(reason)
+	end
+
+end

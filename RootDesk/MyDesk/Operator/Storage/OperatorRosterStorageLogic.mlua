@@ -1,0 +1,20 @@
+@Logic
+script OperatorRosterStorageLogic extends Logic
+	property string StorageName = "DE_OPERATOR_ROSTER_V1"
+
+	@ExecSpace("ServerOnly")
+	method table Load(string userId)
+		if userId == nil or userId == "" then return nil end
+		local loaded = _SharedStorageLogic:Get(self.StorageName, "operator:" .. userId)
+		if not loaded.ok or loaded.value == "" then return nil end
+		local decodedOk, entry = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not decodedOk or entry == nil or entry.schemaVersion ~= 1 or entry.enabled ~= true or type(entry.capabilities) ~= "table" then return nil end
+		return entry
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Save(string userId, table capabilities)
+		local payload = { schemaVersion = 1, enabled = true, capabilities = capabilities, updatedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
+		return _SharedStorageLogic:Set(self.StorageName, "operator:" .. userId, _HttpService:JSONEncode(payload))
+	end
+end

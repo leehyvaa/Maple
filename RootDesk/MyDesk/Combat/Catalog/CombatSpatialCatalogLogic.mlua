@@ -154,10 +154,16 @@ script CombatSpatialCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetInteger(string ruleId)
+		-- Returns one validated spatial rule. A missing id is a data contract violation, not a 0.
 		if not self:EnsureLoaded() then
 			return 0
 		end
-		return self.Rules[ruleId] or 0
+		local value = self.Rules[ruleId]
+		if value == nil then
+			log_error("DE-DATA COMBAT_SPATIAL_RULE_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
+		return value
 	end
 
 	@ExecSpace("ServerOnly")

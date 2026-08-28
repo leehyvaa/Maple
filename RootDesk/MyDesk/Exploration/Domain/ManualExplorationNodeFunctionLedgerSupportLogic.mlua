@@ -1,0 +1,243 @@
+@Logic
+script ManualExplorationNodeFunctionLedgerSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsManualChoiceNodeFunctionKind(string kind)
+		-- MONSTER, FARMING, and REST nodes present the manual arrival choice; EVENT stays automatic.
+		return kind == "MONSTER" or kind == "FARMING" or kind == "REST"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportSetNodeFunctionChoice(table party, string nodeId)
+		-- Marks the party as awaiting an explicit node-function yes/no choice at its current node.
+		party.deferredNodeFunction = true
+		party.deferredNodeId = nodeId
+		party.deferredNodeReason = "NODE_FUNCTION_CHOICE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportClearDeferredNodeFunction(table party)
+		-- Clears any node-function defer (choice, wait, or stale) without side effects.
+		party.deferredNodeFunction = false
+		party.deferredNodeId = ""
+		party.deferredNodeReason = ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportEnsureNodeState(table run, table node)
+		if run.nodeStates == nil then
+			run.nodeStates = { schemaVersion = 3 }
+		end
+		if run.nodeStates[node.nodeId] == nil then
+			local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
+			run.nodeStates[node.nodeId] = { uses = 0, consumed = false,
+				lastMonsterClearTurn = sentinelTurn, lastClearPartyId = "",
+				cooldownKind = "", cooldownReadyTick = 0,
+				cooldownLastStartedTurn = 0, cooldownLastCompletedTurn = 0,
+				activeClaimPartyId = "", activeClaimKind = "", activeClaimToken = "", activeClaimTurn = 0 }
+		end
+		local state = run.nodeStates[node.nodeId]
+		state.cooldownKind = state.cooldownKind or ""
+		state.cooldownReadyTick = state.cooldownReadyTick or 0
+		state.cooldownLastStartedTurn = state.cooldownLastStartedTurn or 0
+		state.cooldownLastCompletedTurn = state.cooldownLastCompletedTurn or 0
+		state.activeClaimPartyId = state.activeClaimPartyId or ""
+		state.activeClaimKind = state.activeClaimKind or ""
+		state.activeClaimToken = state.activeClaimToken or ""
+		state.activeClaimTurn = state.activeClaimTurn or 0
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetNodeFunctionStatus(table run, table party, string nodeId)
+		-- Single authoritative node-function availability check shared by HandleNode, command
+		-- validation, the scheduler, AUTO, and the client DTO. Returns scope GLOBAL for
+		-- MONSTER/FARMING (first-come claim + global cooldown), PARTY for EVENT (per-party
+		-- cooldown), and NONE for REST/PORT/BOSS and non-applicable nodes.
+		local status = { schemaVersion = 2, applicable = false, kind = "NONE", scope = "NONE",
+			available = true, statusCode = "AVAILABLE", readyTick = 0, readyTurn = 0, remainingTicks = 0,
+			busy = false, permanentlyUnavailable = false, siteKind = "NONE" }
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		if node == nil then return status end
+		status.siteKind = _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) or "NONE"
+		local encounterId = node.encounterId or ""
+		if encounterId == "" then return status end
+		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, encounterId)
+		if encounter == nil then return status end
+		local classified = _ManualExplorationNodeStatusSupportLogic:ClassifyNodeFunctionKind(
+			encounter.handlerKind or "")
+		if classified.kind == "NONE" then
+			-- BOSS / REST / PORT / BOSS_GATE and anything else are not gated by node cooldowns.
+			return status
+		end
+		local kind = classified.kind
+		status.applicable = true
+		status.kind = kind
+		status.scope = classified.scope
+		-- Pure read view: never create/mutate node state from a query (it is called from AUTO
+		-- scoring and the client DTO projection). Missing state behaves as a fresh node.
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
+		if kind == "FARMING" or kind == "TREASURE_CHEST" then
+			local exhausted = _ManualExplorationNodeStatusSupportLogic:ResolveExhaustionStatus(
+				run, party, node, nodeId, kind, state, status)
+			if exhausted ~= nil then return exhausted end
+		end
+		if kind == "EVENT" or kind == "REST" then
+			if kind == "EVENT" and state.consumed == true then
+				status.statusCode = "NODE_CONSUMED"
+				status.available = false
+				status.permanentlyUnavailable = true
+				return status
+			end
+			local cooldownMap = kind == "EVENT" and (party ~= nil and party.eventNodeCooldowns) or (party ~= nil and party.restNodeCooldowns)
+			local cooldown = cooldownMap ~= nil and cooldownMap[nodeId] or nil
+			if cooldown ~= nil then
+				status.readyTick = cooldown.readyTick or cooldown.readyActionCount
+					or cooldown.readyMoveCount or cooldown.readyTurn or 0
+				status.readyTurn = status.readyTick
+				status.remainingTicks = math.max(0, status.readyTick - nowTick)
+				status.available = status.remainingTicks == 0
+				if not status.available then
+					status.statusCode = "NODE_FUNCTION_COOLDOWN"
+				end
+			end
+			return status
+		end
+		-- GLOBAL (MONSTER / FARMING): claim + cooldown.
+		if state.activeClaimPartyId ~= nil and state.activeClaimPartyId ~= "" then
+			status.statusCode = "NODE_FUNCTION_BUSY"
+			status.available = false
+			status.busy = true
+			return status
+		end
+		status.readyTick = state.cooldownReadyTick or state.cooldownReadyActionCount
+			or state.cooldownReadyMoveCount or state.cooldownReadyTurn or 0
+		status.readyTurn = status.readyTick
+		status.remainingTicks = math.max(0, status.readyTick - nowTick)
+		status.available = status.remainingTicks == 0
+		if not status.available then
+			status.statusCode = "NODE_FUNCTION_COOLDOWN"
+		end
+		return status
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer GetNodeFunctionCooldownTicks(string kind)
+		-- Returns the node-function cooldown in dungeon-global elapsed ticks, per function kind.
+		-- The gauge loop charges each party's action gauge by its mobility every tick, so a
+		-- faster party acts more often inside the same tick window (mobility 14 ≈ 5 actions
+		-- per 40 ticks). MONSTER/FARMING get their own longer locks; everything else (event
+		-- nodes included) uses the default constant.
+		if kind == "MONSTER" then
+			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_NODE_COOLDOWN_TICKS"))
+		end
+		if kind == "FARMING" then
+			return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_NODE_COOLDOWN_TICKS"))
+		end
+		-- TREASURE_CHEST is consumed on the first successful open, so it never re-enters a cooldown
+		-- window; it falls through to the default only for an aborted claim release.
+		return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_COOLDOWN_TICKS"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportClaimGlobalNodeFunction(table run, table party, table node, string kind, string token)
+		-- First-come global claim; only one party may hold the MONSTER/FARMING function at a node.
+		local state = self:SupportEnsureNodeState(run, node)
+		if state.activeClaimPartyId ~= nil and state.activeClaimPartyId ~= ""
+			and state.activeClaimPartyId ~= party.partyId then
+			return { ok = false, code = "NODE_FUNCTION_BUSY" }
+		end
+		local status = self:GetNodeFunctionStatus(run, party, node.nodeId)
+		if not status.available then
+			return { ok = false, code = status.statusCode }
+		end
+		state.activeClaimPartyId = party.partyId
+		state.activeClaimKind = kind
+		state.activeClaimToken = token or ""
+		state.activeClaimTurn = run.turn
+		log("DE-NODE-COOLDOWN CLAIM party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId)
+			.. " kind=" .. tostring(kind) .. " turn=" .. tostring(run.turn))
+		return { ok = true, code = "OK", state = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportReleaseGlobalNodeFunction(table run, table party, string nodeId, string token, string reason)
+		-- Releases the global claim; if the claimant left the node or the token mismatches, it is a stale release.
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
+		if state == nil then return end
+		if state.activeClaimPartyId ~= party.partyId then return end
+		if token ~= nil and token ~= "" and state.activeClaimToken ~= token then return end
+		state.activeClaimPartyId = ""
+		state.activeClaimKind = ""
+		state.activeClaimToken = ""
+		state.activeClaimTurn = 0
+		log("DE-NODE-COOLDOWN CLAIM_RELEASED party=" .. tostring(party.partyId)
+			.. " node=" .. tostring(nodeId) .. " reason=" .. tostring(reason))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportStartGlobalCooldown(table run, table party, string nodeId, string kind)
+		-- Starts a global node-function cooldown after a completed MONSTER/FARMING use. The clock
+		-- is the dungeon-global elapsed tick; the gauge loop charges all parties by mobility every
+		-- tick, so faster parties act more often inside the same window.
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		local state = self:SupportEnsureNodeState(run, node or { nodeId = nodeId })
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local durationTicks = self:GetNodeFunctionCooldownTicks(kind)
+		state.cooldownKind = kind
+		state.cooldownReadyTick = nowTick + durationTicks
+		state.cooldownLastStartedTurn = run.turn
+		state.cooldownLastCompletedTurn = run.turn
+		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " kind=" .. tostring(kind) .. " tick=" .. tostring(nowTick)
+			.. " readyTick=" .. tostring(state.cooldownReadyTick) .. " remainingTicks="
+			.. tostring(state.cooldownReadyTick - nowTick))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportAbortGlobalNodeFunction(table run, table party, string nodeId, string reason)
+		-- Central finalizer for abnormal MONSTER/FARMING claim exits: aborted battles, combat
+		-- engine failures, forced rout, timeouts, and activity cancellation all funnel here
+		-- so an in-progress claim can never leak and permanently lock the node.
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
+		if state == nil then return end
+		if state.activeClaimPartyId ~= party.partyId then return end
+		state.activeClaimPartyId = ""
+		state.activeClaimKind = ""
+		state.activeClaimToken = ""
+		state.activeClaimTurn = 0
+		log("DE-NODE-COOLDOWN CLAIM_RELEASED party=" .. tostring(party.partyId)
+			.. " node=" .. tostring(nodeId) .. " reason=ABORT:" .. tostring(reason))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportStartEventCooldown(table run, table party, string nodeId, string eventId)
+		-- Starts a per-party event cooldown; other parties are unaffected. The clock is still the
+		-- dungeon-global elapsed tick: each party keeps its own readyTick, so only that party is
+		-- blocked while the same ticks elapse for everyone.
+		party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 2 }
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local durationTicks = self:GetNodeFunctionCooldownTicks("EVENT")
+		party.eventNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
+			lastUsedTurn = run.turn, lastEventId = eventId or "" }
+		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " kind=EVENT scope=PARTY tick=" .. tostring(nowTick)
+			.. " readyTick=" .. tostring(party.eventNodeCooldowns[nodeId].readyTick))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportStartRestCooldown(table run, table party, string nodeId)
+		-- Starts a per-party REST cooldown; other parties are unaffected.
+		party.restNodeCooldowns = party.restNodeCooldowns or { schemaVersion = 1 }
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local durationTicks = self:GetNodeFunctionCooldownTicks("REST")
+		party.restNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
+			lastUsedTurn = run.turn }
+		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
+			.. " kind=REST scope=PARTY tick=" .. tostring(nowTick)
+			.. " readyTick=" .. tostring(party.restNodeCooldowns[nodeId].readyTick))
+	end
+
+end

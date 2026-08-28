@@ -1,0 +1,219 @@
+@Logic
+script BGMStateLogic extends Logic
+
+	property table TracksByState = nil
+
+	property table CursorByState = nil
+
+	property string CurrentState = ""
+
+	property string CurrentRuid = ""
+
+	property number CurrentBaseVolume = 0.55
+
+	property integer Generation = 0
+
+	property integer TimerId = 0
+
+	property boolean Ready = false
+
+	property number MasterVolume = 1
+	property number BGMVolume = 1
+	property boolean SettingsReady = false
+	property string PendingState = ""
+	property number FadeOutputVolume = 0
+	property table StateByScreen = nil
+	property table StateByAction = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Loads the bounded track catalog but defers playback until persisted audio settings are ready.
+		self.TracksByState = {}
+		self.CursorByState = {}
+		self:BuildRouteStateMaps()
+		self.Ready = self:LoadTracks()
+		if self.Ready then
+			log("DE-AUDIO BGM_READY states=" .. tostring(self:StateCount()))
+		else
+			log_error("DE-AUDIO BGM_CATALOG_INVALID")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BuildRouteStateMaps()
+		-- Centralizes stable navigation-to-music aliases so route maintenance does not grow a conditional chain.
+		self.StateByAction = {
+			START_MANUAL_REPLAY = "COMBAT", START_AUTO_BATTLE_REPLAY = "COMBAT",
+			SHOW_MANUAL_SETTLEMENT = "RESULT", SHOW_AUTO_SETTLEMENT = "RESULT",
+			OPEN_REWARD_SUMMARY = "RESULT", SHOW_BASE = "HOME" }
+		self.StateByScreen = {
+			NODE = "COMBAT", RESULT = "RESULT", COMBAT_REPORT = "RESULT",
+			MANAGEMENT = "MANAGEMENT", LIFECYCLE = "MANAGEMENT", SCOUT = "MANAGEMENT",
+			CHARACTER_META = "MANAGEMENT", DUNGEON_EXPEDITION = "EXPLORATION",
+			MANUAL_DUNGEON = "EXPLORATION", AUTO_EXPLORATION = "EXPLORATION",
+			AUTO_REPLAY = "EXPLORATION", SQUAD = "EXPLORATION",
+			MAILBOX = "SOCIAL", TRANSFER_MARKET = "SOCIAL", OBJECTIVES = "SOCIAL", LIVEOPS = "SOCIAL",
+			DIALOG = "DIALOG", SHOP = "SHOP", CONVENIENCE = "SHOP",
+			HOME = "HOME", PRODUCT_HOME = "HOME", OPERATIONS_ADMIN = "HOME", OPERATOR_COMMAND = "HOME" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean LoadTracks()
+		-- Loads the validated catalog and bounds eager preloading so catalog growth cannot stall startup.
+		self.TracksByState = _UIPresentationFeatureCatalogLogic:BuildBGMTracks()
+		if self.TracksByState == nil then return false end
+		local preloadCount = 0
+		local preloadLimit = 32
+		for _, tracks in pairs(self.TracksByState) do
+			for _, track in ipairs(tracks) do
+				if preloadCount < preloadLimit then _SoundService:LoadSound(track.ruid) preloadCount += 1 end
+			end
+		end
+		if preloadCount >= preloadLimit then log_warning("DE-AUDIO BGM_PRELOAD_CAPPED count=" .. tostring(preloadCount)) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer StateCount()
+		-- Counts configured BGM states for startup diagnostics.
+		local count = 0
+		for _, _ in pairs(self.TracksByState or {}) do count += 1 end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveState(string action, string screen)
+		-- Maps every canonical screen route to a stable music state while overlays preserve their owner state.
+		if screen == "RULE_CODEX" then return self.CurrentState end
+		local actionState = self.StateByAction ~= nil and self.StateByAction[action] or nil
+		if actionState ~= nil then return actionState end
+		local screenState = self.StateByScreen ~= nil and self.StateByScreen[screen] or nil
+		if screenState ~= nil then return screenState end
+		log_warning("DE-AUDIO BGM_ROUTE_UNKNOWN action=" .. tostring(action) .. " screen=" .. tostring(screen))
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SelectTrack(string stateKey)
+		-- Selects a deterministic weighted track while avoiding an immediate repeat when possible.
+		local rows = self.TracksByState ~= nil and self.TracksByState[stateKey] or nil
+		if rows == nil or #rows == 0 then return nil end
+		local totalWeight = 0
+		for _, row in ipairs(rows) do totalWeight += row.weight end
+		local cursor = ((self.CursorByState[stateKey] or 0) % totalWeight) + 1
+		self.CursorByState[stateKey] = cursor
+		local cumulative = 0
+		local selected = rows[1]
+		for _, row in ipairs(rows) do
+			cumulative += row.weight
+			if cursor <= cumulative then selected = row break end
+		end
+		if #rows > 1 and selected.ruid == self.CurrentRuid then
+			for _, row in ipairs(rows) do if row.ruid ~= self.CurrentRuid then selected = row break end end
+		end
+		return selected
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyNavigation(string action, string screen)
+		-- Queues navigation music until persisted settings have been accepted.
+		local stateKey = self:ResolveState(action, screen)
+		if not self.SettingsReady then
+			self.PendingState = stateKey
+			return
+		end
+		self:ApplyState(stateKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyState(string stateKey)
+		-- Cross-fades to one catalog track while preserving live bus-volume changes.
+		if not self.Ready or stateKey == "" or stateKey == self.CurrentState then return end
+		local selected = self:SelectTrack(stateKey)
+		if selected == nil then return end
+		self.Generation += 1
+		local generation = self.Generation
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+		local fadeSeconds = _UIPresentationRuleCatalogLogic:GetNumber("BGM_FADE_SECONDS")
+		if fadeSeconds <= 0 then fadeSeconds = 0.45 end
+		local previousRuid = self.CurrentRuid
+		local previousBaseVolume = self.CurrentBaseVolume
+		local previousOutputVolume = self.FadeOutputVolume > 0
+			and self.FadeOutputVolume or self:OutputVolume(previousBaseVolume)
+		self.CurrentState = stateKey
+		if previousRuid == "" then
+			self.CurrentRuid = selected.ruid
+			self.CurrentBaseVolume = selected.volume
+			self.FadeOutputVolume = self:OutputVolume(selected.volume)
+			_SoundService:PlayBGM(selected.ruid, self.FadeOutputVolume)
+			log("DE-AUDIO BGM_STATE state=" .. stateKey .. " track=" .. selected.trackId)
+			return
+		end
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local switched = false
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if generation ~= self.Generation then _TimerService:ClearTimer(timerId) return end
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed += math.max(0, now - previous)
+			previous = now
+			local half = fadeSeconds / 2
+			if not switched then
+				local ratio = math.min(1, elapsed / half)
+				self.FadeOutputVolume = previousOutputVolume * (1 - ratio)
+				_SoundService:SetBGMVolume(self.FadeOutputVolume)
+				if elapsed >= half then
+					switched = true
+					self.CurrentRuid = selected.ruid
+					self.CurrentBaseVolume = selected.volume
+					_SoundService:PlayBGM(selected.ruid, 0)
+				end
+			else
+				local ratio = math.min(1, (elapsed - half) / half)
+				self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume) * ratio
+				_SoundService:SetBGMVolume(self.FadeOutputVolume)
+				if elapsed >= fadeSeconds then
+					self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
+					_SoundService:SetBGMVolume(self.FadeOutputVolume)
+					self.TimerId = 0
+					_TimerService:ClearTimer(timerId)
+					log("DE-AUDIO BGM_STATE state=" .. stateKey .. " track=" .. selected.trackId)
+				end
+			end
+		end, 1 / 60)
+		self.TimerId = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnVolumeSettingsChanged(number masterVolume, number bgmVolume, boolean ready)
+		-- Updates the BGM bus and releases a queued route only after settings bootstrap is ready.
+		self.MasterVolume = math.max(0, math.min(1, masterVolume))
+		self.BGMVolume = math.max(0, math.min(1, bgmVolume))
+		self.SettingsReady = ready == true
+		if self.CurrentRuid ~= "" and self.TimerId <= 0 then
+			self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
+			_SoundService:SetBGMVolume(self.FadeOutputVolume)
+		end
+		if self.SettingsReady and self.PendingState ~= "" then
+			local pending = self.PendingState
+			self.PendingState = ""
+			self:ApplyState(pending)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number OutputVolume(number baseVolume)
+		-- Computes the clamped master-times-BGM bus output for one track.
+		return math.max(0, math.min(1, baseVolume * self.MasterVolume * self.BGMVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Stops the current BGM and releases its fade timer at session shutdown.
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
+		_SoundService:StopBGM(true)
+	end
+
+end

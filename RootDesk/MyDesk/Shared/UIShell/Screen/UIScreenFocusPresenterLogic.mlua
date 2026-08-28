@@ -1,0 +1,39 @@
+@Logic
+script UIScreenFocusPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void ApplyOwner(string screen, string rootPath)
+		-- Applies the registered focus policy for one owner. Unknown screens stay no-op.
+		if screen == "" or rootPath == "" then
+			return
+		end
+		local policy = _UIScreenFocusPolicyCatalogLogic:GetPolicy(screen)
+		if policy == nil or policy.mode ~= "OWNER_DIM" then
+			return
+		end
+		local dimPath = rootPath .. "/" .. policy.dimRootKey
+		local dimEntity = _EntityService:GetEntityByPath(dimPath)
+		if not isvalid(dimEntity) then
+			log_warning("DE-FOCUS DIM_MISSING screen=" .. tostring(screen) .. " path=" .. dimPath)
+			return
+		end
+		local canvas = dimEntity.CanvasGroupComponent
+		local sprite = dimEntity.SpriteGUIRendererComponent
+		local alpha = policy.dimAlphaBp / 10000
+		if canvas ~= nil then
+			canvas.GroupAlpha = alpha
+			canvas.BlocksRaycasts = policy.blockDimInput
+			canvas.Interactable = false
+		end
+		if sprite ~= nil then
+			local color = sprite.Color
+			sprite.Color = Color(color.r, color.g, color.b, alpha)
+			sprite.RaycastTarget = policy.blockDimInput
+		end
+		dimEntity.Enable = true
+		log("DE-FOCUS OWNER_DIM screen=" .. tostring(screen)
+			.. " alphaBp=" .. tostring(policy.dimAlphaBp)
+			.. " blockInput=" .. tostring(policy.blockDimInput))
+	end
+
+end

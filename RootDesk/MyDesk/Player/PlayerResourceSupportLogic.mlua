@@ -13,167 +13,6 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportMigrateResourceSchemaVersions(table data, integer energyMax, integer rechargeIntervalMs)
-		local changed = false
-		if data.schemaVersion == 1 then
-			data.energy = { current = energyMax, max = energyMax,
-				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
-			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-			data.schemaVersion = 2
-			data.dataVersion = (data.dataVersion or 1) + 1
-			changed = true
-		end
-		if data.schemaVersion == 2 then
-			data.wallet = _ResourceEconomyCatalogLogic:BuildInitialWallet()
-			data.schemaVersion = 3
-			data.dataVersion = (data.dataVersion or 1) + 1
-			changed = true
-		end
-		if data.schemaVersion == 3 then
-			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-			data.appliedOpOrder = { "__ORDER_SENTINEL__" }
-			data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
-			data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
-			data.financialOps = data.financialOps or { schemaVersion = 1 }
-			data.financialOpOrder = { "__ORDER_SENTINEL__" }
-			data.schemaVersion = 4
-			data.dataVersion = (data.dataVersion or 1) + 1
-			changed = true
-		end
-		return { changed = changed }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportMigrateResourceEnergyWallet(table data, integer energyMax, integer rechargeIntervalMs, integer energyCost)
-		local changed = false
-		local defaults = _ResourceEconomyCatalogLogic:BuildInitialWallet()
-		if defaults == nil then
-			return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" }
-		end
-		data.wallet = data.wallet or defaults
-		for key, amount in pairs(defaults) do
-			if data.wallet[key] == nil then
-				data.wallet[key] = amount
-				changed = true
-			end
-		end
-		if data.energy == nil then
-			if type(data.rewardCharge) == "table" then
-				local legacyCurrent = data.rewardCharge.current or 0
-				data.energy = {
-					current = math.min(energyMax, math.max(0, legacyCurrent * energyCost)),
-					max = energyMax, rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
-				data.rewardCharge = nil
-			else
-				data.energy = { current = energyMax, max = energyMax,
-					rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
-			end
-			changed = true
-		else
-			if data.energy.max ~= energyMax then
-				data.energy.max = energyMax
-				data.energy.current = math.min(data.energy.current or 0, energyMax)
-				changed = true
-			end
-			if data.energy.rechargeIntervalMs ~= rechargeIntervalMs then
-				data.energy.rechargeIntervalMs = rechargeIntervalMs
-				changed = true
-			end
-			if data.rewardCharge ~= nil then
-				data.rewardCharge = nil
-				changed = true
-			end
-		end
-		return { ok = true, changed = changed }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportMigrateToCurrent(table data, table ownerPinSet)
-		-- Performs schema migration for the player resource aggregate payload. ownerPinSet (when
-		-- provided) pins receipts still referenced by an active run or pending job so migration
-		-- never evicts a refundable energy spend before settlement.
-		if data == nil or data.schemaVersion == nil then
-			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
-		end
-		if data.schemaVersion > 4 then
-			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
-		end
-		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
-			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
-		end
-		local energyMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
-		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
-		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
-		local changed = self:SupportMigrateResourceSchemaVersions(data, energyMax, rechargeIntervalMs).changed
-		local walletMigration = self:SupportMigrateResourceEnergyWallet(data, energyMax, rechargeIntervalMs, energyCost)
-		if walletMigration.ok ~= true then
-			return { ok = false, code = walletMigration.code }
-		end
-		if walletMigration.changed then
-			changed = true
-		end
-		if data.financialOps == nil then
-			data.financialOps = { schemaVersion = 1 }
-			changed = true
-		end
-		if data.rewardClaims == nil then
-			data.rewardClaims = { schemaVersion = 1 }
-			changed = true
-		end
-		if data.pendingRewards == nil then
-			data.pendingRewards = { schemaVersion = 1 }
-			changed = true
-		end
-		if data.progressionPity == nil then
-			data.progressionPity = { schemaVersion = 1, midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
-			changed = true
-		end
-		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
-		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
-		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
-		if not convenience.ok then
-			return { ok = false, changed = false }
-		end
-		if convenience.changed then
-			changed = true
-		end
-		if not Environment:IsPublishedPlay() then
-			local testMinimums = _ResourceEconomyCatalogLogic:ApplyMakerTestMinimums(data.wallet)
-			if not testMinimums.ok then
-				return { ok = false, code = "RESOURCE_TEST_WALLET_INVALID" }
-			end
-			if testMinimums.changed then
-				changed = true
-				log("DE-SHOP TEST_WALLET_READY currencies=" .. tostring(testMinimums.count)
-					.. " scope=maker-only")
-			end
-			if data.energy ~= nil and (data.energy.current or 0) < energyMax then
-				data.energy.current = energyMax
-				data.energy.max = energyMax
-				data.energy.nextRechargeAtUtcMs = 0
-				changed = true
-				log("DE-SHOP TEST_ENERGY_READY current=" .. tostring(energyMax)
-					.. " scope=maker-only")
-			end
-		end
-		if changed then
-			if data.schemaVersion ~= 4 then
-				data.schemaVersion = 4
-			end
-			if data.energySpendAmounts == nil then data.energySpendAmounts = { schemaVersion = 1 } end
-			if data.energyRefunds == nil then data.energyRefunds = { schemaVersion = 1 } end
-			local appliedLedger = self:SupportNormalizeAppliedLedger(data, ownerPinSet)
-			local financialTrims = self:SupportNormalizeFinancialLedger(data)
-			if appliedLedger.changed or financialTrims > 0 then
-				changed = true
-			end
-			data.dataVersion = (data.dataVersion or 1) + 1
-			return { ok = true, changed = true, payloadJson = self:SupportEncodePayload(data) }
-		end
-		return { ok = true, changed = false }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table SupportEnforceByteWatermark(table data, integer warnBytes, table pinSet)
 		-- Second line of defense: removes the oldest evictable unpinned applied receipt until the
 		-- encoded payload drops under the stored-domain warning watermark. If no unpinned receipt
@@ -469,10 +308,32 @@ script PlayerResourceSupportLogic extends Logic
 			or not self:SupportValidateVersionedTable(data.energyRefunds)
 			or not self:SupportValidateVersionedTable(data.rewardClaims)
 			or not self:SupportValidateVersionedTable(data.pendingRewards)
-			or not self:SupportValidateVersionedTable(data.progressionPity) then
+			or not self:SupportValidateVersionedTable(data.progressionPity)
+			or not self:SupportValidateVersionedTable(data.tutorialState)
+			or not self:SupportValidateVersionedTable(data.audioSettings)
+			or not self:SupportValidateVersionedTable(data.displaySettings) then
 			return false
 		end
-		
+		if type(data.tutorialState.flowId) ~= "string" or data.tutorialState.flowId == ""
+			or type(data.tutorialState.stepId) ~= "string" or data.tutorialState.stepId == ""
+			or type(data.tutorialState.completed) ~= "boolean"
+			or type(data.tutorialState.skipped) ~= "boolean"
+			or not self:SupportIsNonNegativeInteger(data.tutorialState.grantGeneration)
+			or data.tutorialState.grantGeneration < 1
+			or type(data.tutorialState.rewardGranted) ~= "boolean" then
+			return false
+		end
+		local audio = data.audioSettings
+		if type(audio.masterVolume) ~= "number" or audio.masterVolume < 0 or audio.masterVolume > 1
+			or type(audio.bgmVolume) ~= "number" or audio.bgmVolume < 0 or audio.bgmVolume > 1
+			or type(audio.sfxVolume) ~= "number" or audio.sfxVolume < 0 or audio.sfxVolume > 1 then
+			return false
+		end
+		local display = data.displaySettings
+		if type(display.reducedMotion) ~= "boolean" then
+			return false
+		end
+
 		local energy = data.energy
 		if type(energy) ~= "table" or not self:SupportIsNonNegativeInteger(energy.current)
 			or not self:SupportIsNonNegativeInteger(energy.max) or energy.max < 1 or energy.current > energy.max
@@ -502,6 +363,39 @@ script PlayerResourceSupportLogic extends Logic
 			and self:SupportIsNonNegativeInteger(season.xp) and type(season.premiumUnlocked) == "boolean"
 			and self:SupportValidateVersionedTable(season.freeClaimed)
 			and self:SupportValidateVersionedTable(season.premiumClaimed)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSetAudioSettings(table data, number masterVolume, number bgmVolume, number sfxVolume)
+		if data == nil or data.audioSettings == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local master = math.max(0, math.min(1, masterVolume))
+		local bgm = math.max(0, math.min(1, bgmVolume))
+		local sfx = math.max(0, math.min(1, sfxVolume))
+		local current = data.audioSettings
+		if current.masterVolume == master and current.bgmVolume == bgm and current.sfxVolume == sfx then
+			return { ok = true, code = "OK", mutated = false, audioSettings = current }
+		end
+		data.audioSettings = { schemaVersion = 1, masterVolume = master, bgmVolume = bgm, sfxVolume = sfx }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, audioSettings = data.audioSettings,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSetDisplaySettings(table data, boolean reducedMotion)
+		if data == nil or data.displaySettings == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local current = data.displaySettings
+		if current.reducedMotion == reducedMotion then
+			return { ok = true, code = "OK", mutated = false, displaySettings = current }
+		end
+		data.displaySettings = { schemaVersion = 1, reducedMotion = reducedMotion == true }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, displaySettings = data.displaySettings,
+			payloadJson = self:SupportEncodePayload(data) }
 	end
 
 	@ExecSpace("ServerOnly")

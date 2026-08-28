@@ -1,0 +1,340 @@
+@Logic
+script CombatFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH COMBAT_FIXTURE_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunPierceSkillFixture()
+		-- Each scenario reports its own pass line so a failure names the pierce rule that broke.
+		local scenarios = { self:CasePierceOrderAndCap(), self:CasePierceTieBreak(),
+			self:CasePierceOuterSelectionSingle(), self:CasePierceScaleAndFloor(),
+			self:CasePierceEndToEndExecution() }
+		local failed = 0
+		for _, pass in ipairs(scenarios) do
+			if pass ~= true then failed += 1 end
+		end
+		return { cases = #scenarios, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReportPierceCase(string caseName, boolean pass)
+		-- One reporting shape for every scenario keeps the fixture log grep-able by case name.
+		if pass then
+			log("DE-TEST PIERCE_FIXTURE case=" .. caseName .. " pass=true")
+		else
+			log_error("DE-TEST PIERCE_FIXTURE case=" .. caseName .. " pass=false")
+		end
+		return pass
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPierceSkill()
+		return { id = "SKILL_PIERCE_TEST",
+			targetParams = { hitType = "PIERCE", boxWidthMilli = 8000, maxTargets = 32 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPierceProbeSource()
+		return { id = "C01", team = "PARTY", positionMilli = 0, bodyWidthMilli = 700, alive = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPierceProbeUnits(table source)
+		-- Deliberately unordered so the collector has to sort by distance rather than by index.
+		return {
+			source,
+			{ id = "M06", team = "MONSTER", positionMilli = 6000, bodyWidthMilli = 700, alive = true },
+			{ id = "M01", team = "MONSTER", positionMilli = 1000, bodyWidthMilli = 700, alive = true },
+			{ id = "M04", team = "MONSTER", positionMilli = 4000, bodyWidthMilli = 700, alive = true },
+			{ id = "M02", team = "MONSTER", positionMilli = 2000, bodyWidthMilli = 700, alive = true },
+			{ id = "M05", team = "MONSTER", positionMilli = 5000, bodyWidthMilli = 700, alive = true },
+			{ id = "M03", team = "MONSTER", positionMilli = 3000, bodyWidthMilli = 700, alive = true }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CasePierceOrderAndCap()
+		local source = self:BuildPierceProbeSource()
+		local units = self:BuildPierceProbeUnits(source)
+		local targets = _CombatColliderLogic:CollectPierceHitTargets(units, source, units[2], self:BuildPierceSkill())
+		return self:ReportPierceCase("1_ORDER_AND_CAP",
+			#targets == 5 and targets[1].id == "M01" and targets[2].id == "M02"
+			and targets[3].id == "M03" and targets[4].id == "M04" and targets[5].id == "M05")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CasePierceTieBreak()
+		-- Equal distance must resolve by id so replays stay identical across runs.
+		local source = self:BuildPierceProbeSource()
+		local tieUnits = {
+			source,
+			{ id = "M02", team = "MONSTER", positionMilli = 2000, bodyWidthMilli = 700, alive = true },
+			{ id = "M01", team = "MONSTER", positionMilli = 2000, bodyWidthMilli = 700, alive = true }
+		}
+		local tieTargets = _CombatColliderLogic:CollectPierceHitTargets(tieUnits, source, tieUnits[2],
+			self:BuildPierceSkill())
+		return self:ReportPierceCase("2_TIE_BREAK",
+			#tieTargets == 2 and tieTargets[1].id == "M01" and tieTargets[2].id == "M02")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CasePierceOuterSelectionSingle()
+		-- The outer selection must stay at one target; fanning out there would square the hit count.
+		local source = self:BuildPierceProbeSource()
+		local units = self:BuildPierceProbeUnits(source)
+		local outer = _CombatColliderLogic:CollectSkillHitTargets(units, source, units[2],
+			self:BuildPierceSkill(), { state = 1, drawIndex = 0 }, 0)
+		return self:ReportPierceCase("3_OUTER_SINGLE", #outer == 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CasePierceScaleAndFloor()
+		local s1 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(1, 8500, 3000)
+		local s2 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(2, 8500, 3000)
+		local s3 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(3, 8500, 3000)
+		local s4 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(4, 8500, 3000)
+		local s5 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(5, 8500, 3000)
+		local s9 = _HeadlessCombatEffectLogic:ResolvePierceScaleBp(9, 8500, 3000)
+		return self:ReportPierceCase("4_SCALE_AND_FLOOR",
+			s1 == 10000 and s2 == 8500 and s3 == 7225 and s4 == 6141 and s5 == 5220 and s9 == 3000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPierceSourceUnit(table skill)
+		return { id = "C01", team = "PARTY", positionMilli = 0, bodyWidthMilli = 700, alive = true,
+			attack = 100, magic = 100, criticalBp = 0, damageDealt = 0,
+			stats = { physical_attack = 100, sense = 20 },
+			statuses = {}, shieldStacks = {}, cooldownUntil = {}, resolvingSkill = skill }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPierceTargetMonster(string monsterId, number positionMilli, number lastHitTick)
+		-- lastHitTick is the only knob that matters here: it drives the i-frame continuation branch.
+		return { id = monsterId, team = "MONSTER", positionMilli = positionMilli, bodyWidthMilli = 700,
+			alive = true, hp = 1000, maxHp = 1000, threat = 0, dodgeBp = 0,
+			physicalReductionBp = 0, magicReductionBp = 0, vulnerableBp = 10000,
+			statuses = {}, shieldStacks = {}, hitIFrameTicks = 2, lastHitTick = lastHitTick,
+			damageTaken = 0, prevented = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPierceEffect()
+		return { kind = "PIERCE_DAMAGE",
+			damageEffect = { kind = "DAMAGE", damageType = "PHYSICAL", basis = "PHYSICAL_ATTACK",
+				coefficientBp = 10000, bonusStats = { sense = 1 } },
+			falloffBp = 8500, floorBp = 3000 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CasePierceEndToEndExecution()
+		-- Covers effect execution, i-frame continuation, duplicate-id dedupe, and cue parity at once.
+		_HeadlessCombatResultLogic:ResetCueBudget()
+		local skill = self:BuildPierceSkill()
+		local sourceUnit = self:BuildPierceSourceUnit(skill)
+		local m1 = self:BuildPierceTargetMonster("M01", 1000, -1000000)
+		local m2 = self:BuildPierceTargetMonster("M02", 2000, 1)
+		local m3 = self:BuildPierceTargetMonster("M03", 3000, -1000000)
+		local duplicateM3 = self:BuildPierceTargetMonster("M03", 3500, -1000000)
+		local combatUnits = { sourceUnit, m1, m2, m3, duplicateM3 }
+		local cues = {}
+		_HeadlessCombatEffectLogic:ApplyPierceKindEffect(sourceUnit, m1, self:BuildPierceEffect(),
+			combatUnits, {}, cues, 1, { state = 1, drawIndex = 0 }, 10000)
+		local pierceCues, damageCues = 0, 0
+		local pierceCue = nil
+		for _, cue in ipairs(cues) do
+			if cue.type == "PIERCE" then
+				pierceCues += 1
+				pierceCue = cue
+			elseif cue.type == "DAMAGE" then
+				damageCues += 1
+			end
+		end
+		local pass = pierceCues == 1 and damageCues == 2
+			and _HeadlessCombatResultLogic:GetDamageEventCount() == damageCues
+			and pierceCue ~= nil and pierceCue.hitCount == 3 and #pierceCue.targetIds == 3
+			and m1.hp < 1000 and m2.hp == 1000 and m3.hp < 1000 and duplicateM3.hp == 1000
+		self:ReportPierceCase("5_END_TO_END_EXECUTION", pass)
+		_HeadlessCombatResultLogic:ResetCueBudget()
+		return pass
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildFixtureUnits(table input)
+		-- Units come from the production builder so the fixture never invents the unit schema.
+		local encounter = { kind = input.encounterKind or "NORMAL",
+			themeId = input.themeId or "FOREST",
+			monsters = input.monsters or {} }
+		return _HeadlessCombatUnitTargetLogic:BuildUnits(input.party or {}, encounter)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DigestUnits(table units, table rng, table cues)
+		-- Pins observable FSM state plus the rng draw count, which is exactly what hoisting can break.
+		local digest = "rng=" .. tostring(rng.drawIndex) .. ";cues=" .. tostring(#cues)
+		for _, unit in ipairs(units) do
+			digest = digest .. ";" .. tostring(unit.id) .. "|" .. tostring(unit.state)
+				.. "|" .. tostring(unit.hp) .. "|" .. tostring(unit.positionMilli)
+				.. "|" .. tostring(unit.alive)
+		end
+		return digest
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunApplyEffectOnce(table input)
+		-- One isolated ApplyEffect invocation with a fresh unit set and a fresh rng stream.
+		local units = self:BuildFixtureUnits(input)
+		local source = units[1]
+		local target = units[#units]
+		if source == nil or target == nil or source == target then
+			return { digest = "NO_UNIT_PAIR", drawIndex = -1, hpDecreased = false, coverage = {} }
+		end
+		local effect = nil
+		if (input.effectKind or "") ~= "" then
+			effect = { kind = input.effectKind, damageType = input.damageType or "PHYSICAL" }
+		end
+		local rng = { state = math.max(1, input.seed or 1), drawIndex = 0 }
+		local cues = {}
+		local coverage = {}
+		local beforeHp = target.hp
+		_HeadlessCombatEffectLogic:ApplyEffect({ source = source, target = target, effect = effect,
+			units = units, projectiles = {}, cues = cues, tick = input.tick or 1, rng = rng,
+			coverage = coverage, depth = 0 })
+		return { digest = self:DigestUnits(units, rng, cues), drawIndex = rng.drawIndex,
+			hpDecreased = target.hp < beforeHp, coverage = coverage }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunCombatEffectFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "ApplyEffect" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local first = self:RunApplyEffectOnce(input)
+		local second = self:RunApplyEffectOnce(input)
+		if first.digest ~= second.digest then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=effect_not_deterministic")
+			return false
+		end
+		if expected.drawIndex ~= nil and first.drawIndex ~= expected.drawIndex then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=draw_index actual=" .. tostring(first.drawIndex))
+			return false
+		end
+		if expected.hpDecreased ~= nil and first.hpDecreased ~= (expected.hpDecreased == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=hp_delta")
+			return false
+		end
+		if expected.coverageKind ~= nil and first.coverage[expected.coverageKind] ~= true then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=coverage")
+			return false
+		end
+		if expected.coverageEmpty == true and next(first.coverage) ~= nil then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=coverage_not_empty")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunStepUnitsOnce(table input)
+		-- Advances the real per-unit FSM over a bounded tick window from a reset consts scratch.
+		local units = self:BuildFixtureUnits(input)
+		_HeadlessCombatActionLogic:SetCombatConstsScratch({})
+		local rng = { state = math.max(1, input.seed or 1), drawIndex = 0 }
+		local cues = {}
+		local projectiles = {}
+		local coverage = {}
+		for tick = 1, math.max(1, math.min(input.ticks or 1, 40)) do
+			_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
+		end
+		return { digest = self:DigestUnits(units, rng, cues), unitCount = #units, cueCount = #cues }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunCombatActionFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "StepUnits" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local first = self:RunStepUnitsOnce(input)
+		local second = self:RunStepUnitsOnce(input)
+		if first.digest ~= second.digest then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=step_not_deterministic")
+			return false
+		end
+		if expected.minUnits ~= nil and first.unitCount < expected.minUnits then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=unit_count actual=" .. tostring(first.unitCount))
+			return false
+		end
+		if expected.cuesNonZero == true and first.cueCount < 1 then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=no_cues")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunCommandSequenceOnce(table input)
+		-- A fresh seeded run plus a fixed command sequence: the manual replay determinism contract.
+		local run = _ManualExplorationLogic:CreateRun(input.seed or 1, input.party or {})
+		local partyId = input.partyId or "P01"
+		local commands = input.commands or { input.command or "WAIT" }
+		local result = { ok = false, code = "NO_COMMAND", stopReason = "" }
+		for _, command in ipairs(commands) do
+			result = _ManualExplorationLogic:ApplyCommand(run, partyId, command, input.argument or "")
+			run = result.run or run
+		end
+		local party = run.parties ~= nil and run.parties[partyId] or nil
+		local digest = "turn=" .. tostring(run.turn) .. ";stop=" .. tostring(run.stopReason)
+			.. ";trace=" .. tostring(#(run.decisionTrace or {}))
+		if party ~= nil then
+			digest = digest .. ";node=" .. tostring(party.nodeId) .. ";supply=" .. tostring(party.supply)
+				.. ";partyTrace=" .. tostring(party.trace)
+				.. ";gauge=" .. tostring(party.actionGauge) .. ";index=" .. tostring(party.commandIndex)
+		end
+		return { ok = result.ok == true, code = result.code or "", stopReason = result.stopReason or "",
+			turn = run.turn, digest = digest }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunManualCommandFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "ApplyCommand" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local first = self:RunCommandSequenceOnce(input)
+		if expected.repeatMatch == true then
+			local second = self:RunCommandSequenceOnce(input)
+			if first.digest ~= second.digest then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=command_not_deterministic")
+				return false
+			end
+		end
+		if expected.ok ~= nil and first.ok ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=ok code=" .. tostring(first.code))
+			return false
+		end
+		if expected.code ~= nil and first.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=code actual=" .. tostring(first.code))
+			return false
+		end
+		if expected.stopReason ~= nil and first.stopReason ~= expected.stopReason then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=stop actual=" .. tostring(first.stopReason))
+			return false
+		end
+		if expected.turn ~= nil and first.turn ~= expected.turn then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=turn actual=" .. tostring(first.turn))
+			return false
+		end
+		return true
+	end
+
+end

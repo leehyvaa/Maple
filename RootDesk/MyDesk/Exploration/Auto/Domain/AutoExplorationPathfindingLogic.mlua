@@ -28,6 +28,79 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ChooseRetreatNeighbor(table run, string nodeId, string preferredNodeId)
+		-- Picks where a party is pushed back to: the node it came from when that edge is still open,
+		-- otherwise the first open neighbor in stable order, otherwise the node it is standing on.
+		--
+		-- Step 17 (R-1, mutual 1/9). This used to be ManualExplorationEncounterDomainLogic's
+		-- `ChooseEncounterRetreatNode`, which forced ExplorationCombatDefeatDomainLogic to call up into
+		-- the encounter domain and closed the Defeat <-> Encounter cycle. The body never touched an
+		-- encounter: it is `GetAvailableNeighbors` plus a preference and a sort, i.e. pathfinding. The
+		-- cycle was a symptom of the function sitting in the wrong class, so it moved here rather than
+		-- being routed around.
+		local candidates = self:GetAvailableNeighbors(run, nodeId)
+		if preferredNodeId ~= nil and preferredNodeId ~= "" then
+			for _, candidate in ipairs(candidates) do
+				if candidate == preferredNodeId then
+					return candidate
+				end
+			end
+		end
+		table.sort(candidates)
+		return candidates[1] or nodeId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseVacantRetreatNeighbor(table run, table party, string nodeId, string preferredNodeId, string avoidNodeId)
+		-- Same job as ChooseRetreatNeighbor, plus the occupancy rule: a retreating or pushed-back
+		-- squad may not land on a node another non-allied squad already holds, because that overlap
+		-- would never be turned into an encounter (only MOVE_PARTY runs the collision check).
+		-- Preference order, applied over the open + vacant neighbors only:
+		--   preferredNodeId (the node the squad came from) > already visited > already discovered >
+		--   any other open neighbor, and within every tier avoidNodeId (where the opponent came from)
+		--   is demoted to a last resort.
+		-- `blocked` means no legal destination exists; callers must not report a successful retreat
+		-- then, otherwise the squad stays put while the UI claims it escaped.
+		local vacant = {}
+		for _, candidate in ipairs(self:GetAvailableNeighbors(run, nodeId)) do
+			if not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, candidate) then
+				table.insert(vacant, candidate)
+			end
+		end
+		table.sort(vacant)
+		local visited = party ~= nil and party.visited or {}
+		local discovered = party ~= nil and party.discoveredNodeTypes or {}
+		local preferredRank = 4
+		local best = ""
+		local bestRank = 0
+		for _, candidate in ipairs(vacant) do
+			local rank = 1
+			if candidate == preferredNodeId then
+				rank = preferredRank
+			elseif visited[candidate] == true then
+				rank = 3
+			elseif discovered[candidate] ~= nil then
+				rank = 2
+			end
+			-- The preferred node is where GDD10 says this squad belongs (the node it came from), so
+			-- avoidance never overrides it - both sides retreating to the same previous node is settled
+			-- by the vacancy filter above, which displaces whichever squad resolves second.
+			if rank < preferredRank and avoidNodeId ~= nil and avoidNodeId ~= ""
+				and candidate == avoidNodeId then
+				rank -= preferredRank
+			end
+			if best == "" or rank > bestRank then
+				best = candidate
+				bestRank = rank
+			end
+		end
+		if best == "" then
+			return { nodeId = nodeId, blocked = true }
+		end
+		return { nodeId = best, blocked = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsLegalTraversal(table run, table party, string fromId, string toId)
 		-- Family D may only walk currently visible edges and remembered visited corridors.
 		local observer = run ~= nil and run.legalPathParty or nil
@@ -828,7 +901,7 @@ script AutoExplorationPathfindingLogic extends Logic
 				powerRatioBp = 0, bossHpBp = 0, helpfulParticipant = false, bossRemainingTicks = 0 }
 		end
 		local path = run ~= nil and run.cachedOwnRoutes ~= nil and run.cachedOwnRoutes.distance ~= nil
-			and _AutoExplorationRouteTableSupportLogic:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
+			and self:ReadRouteMetricsFromTable(run.cachedOwnRoutes,
 				party.nodeId, bossNodeId)
 			or self:DijkstraWeightedForParty(run, party, party.nodeId, bossNodeId)
 		local slotAvailable = self:IsBossSlotAvailable(run, party)
@@ -952,4 +1025,28 @@ script AutoExplorationPathfindingLogic extends Logic
 		return ownPath.ok
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method table ReadRouteMetricsFromTable(table routes, string startId, string targetId)
+		-- Same numbers as ReadRouteFromTable without reconstructing the node list. Candidate scoring,
+		-- competition, and arrival-lead only need cost/eta/next.
+		if startId == targetId then
+			return { ok = true, nextNodeId = startId, cost = 0, cost10 = 0, etaTicks = 0,
+				supplyCost = 0, edgeCount = 0, route = {} }
+		end
+		if routes.distance[targetId] == nil then
+			local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
+			return { ok = false, nextNodeId = "", cost = pathInfinity,
+				cost10 = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_10_INFINITY"),
+				etaTicks = pathInfinity, supplyCost = pathInfinity,
+				edgeCount = pathInfinity, route = {} }
+		end
+		local rounding10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_ROUNDING_10")
+		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
+		return { ok = true, nextNodeId = routes.first[targetId],
+			cost = math.floor((routes.distance[targetId] + rounding10) / routeScale10),
+			cost10 = routes.distance[targetId], etaTicks = routes.eta[targetId] or 0,
+			supplyCost = routes.supply[targetId] or 0,
+			edgeCount = routes.edges[targetId] or 0, route = {} }
+	end
 end

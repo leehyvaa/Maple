@@ -99,7 +99,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		end
 		view.MemberRecycler = scrollEntity.RecycleScrollView
 		view.MemberRecycler.onUpdateCell = function(index, entity)
-			view:UpdateMemberRecycleCell(index, entity)
+			_ExpeditionDispatchRosterViewSupportLogic:UpdateMemberRecycleCell(view, index, entity)
 		end
 		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=4")
 	end
@@ -368,7 +368,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		for index, status in pairs(statuses) do
-			view:UpdateSquadRowStatus(index, status)
+			_ExpeditionDispatchRosterViewSupportLogic:UpdateSquadRowStatus(index, status)
 		end
 	end
 
@@ -409,17 +409,107 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
 				end
 				view:SetButtonText(button, "")
-				view:SetButtonText(formation, "관리")
-				view:RenderSquadRow(index, squad, status)
+				view:SetButtonText(formation, _PresentationCopyCatalogLogic:Text("ui.dispatch.091"))
+				_ExpeditionDispatchRosterViewSupportLogic:RenderSquadRow(view, index, squad, status)
 			end
 		end
 		if view.RosterAvatarsReady then
-			view:ApplySquadPreviewAvatars()
+			_ExpeditionDispatchRosterViewSupportLogic:ApplySquadPreviewAvatars(view)
 		end
 		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
 		view.StatusText.Text = view.ManualOccupied
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.015")
 			or _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDispatchRequestResult(ExpeditionDispatchUILogic view, UIPresentationEvent event, table envelope)
+		-- Applies one decoded dispatch response: ownership of the in-flight request, the failure status
+		-- text, and the step the screen lands on. Moved out of the view so the handler stays plumbing.
+		if not view.SessionActive then
+			return
+		end
+		local operation = event.Action
+		local ownsInitialLoad = operation == "Load" and view.RequestPhase == "LOADING:INITIAL"
+		local ownsRefreshLoad = operation == "Load" and view.RequestPhase == "LOADING:REFRESH"
+		local ownsSetSquad = operation == "SetSquad" and view.RequestPhase == "COMMAND:SET_SQUAD"
+		local ownsWarDispatch = operation == "AllianceWarDispatch" and view.DispatchPurpose == "ALLIANCE_WAR"
+		if ownsWarDispatch then
+			if envelope.ok ~= true then
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+					.. tostring(envelope.code)
+				return
+			end
+			view.DispatchPurpose = ""
+			log("DE-DUNGEON-UI RAID_DISPATCH_CONFIRMED")
+			_UIScreenStateLogic:Navigate("SHOW_BASE", "")
+			return
+		end
+		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad then
+			return
+		end
+		if envelope.ok ~= true then
+			view.RequestPhase = "IDLE"
+			view.StatusText.Text = ownsSetSquad
+					and (_PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+					.. tostring(envelope.code)
+					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.086"))
+				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
+			if ownsSetSquad and isvalid(view.ConfirmMembersEntity) then
+				local squadRules = view.Snapshot ~= nil and view.Snapshot.squadRules or nil
+				local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
+				view.ConfirmMembersEntity.ButtonComponent.Enable = memberRequired > 0 and #view.SelectedMemberIds == memberRequired
+			end
+			return
+		end
+		view.Snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if view.Snapshot == nil then
+			view.RequestPhase = "IDLE"
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
+			return
+		end
+		if not view:LoadCatalog() then
+			view.RequestPhase = "IDLE"
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
+			return
+		end
+		if view.SelectedGrade == "" then
+			view:SelectGrade("LOWER")
+		end
+		if ownsSetSquad then
+			view.RequestPhase = "IDLE"
+			if view.DispatchPurpose == "ALLIANCE_WAR" then
+				local bridge = view:GetBridge()
+				if bridge == nil or #view.SelectedMemberIds < 3 then
+					view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+					return
+				end
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
+				_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, "DungeonExplorers",
+					"alliance-war-dispatch-" .. _UtilLogic:NewGuid())
+				log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")
+				return
+			end
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
+			view:SetStep("MODE")
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_CONFIRMED")
+			local squadRules = view.Snapshot.squadRules or {}
+			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. view.SelectedSquadId
+				.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
+		elseif ownsRefreshLoad then
+			view.RequestPhase = "IDLE"
+			-- Pass the view, not this support logic: WarmRosterAvatars reads view.Snapshot and would
+			-- bail out silently on the wrong receiver, leaving every roster avatar hidden.
+			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
+			view:SetStep("MEMBERS")
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.090")
+			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(view.SelectedDetailCharacterId))
+		else
+			view.RequestPhase = "IDLE"
+			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
+			view:SetStep("SQUADS")
+		end
 	end
 
 end

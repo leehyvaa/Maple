@@ -47,30 +47,36 @@ script GameRequestBridgeOperatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ExecuteCommand(GameRequestBridgeComponent bridge, string userId, string commandText, string clientActionId)
-		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ExecuteOperatorCommand", userId, clientActionId, function()
-			if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
-			local result = _OperatorCommandLogic:ExecuteServer(userId, commandText)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:ReceiveTrackedResult("ExecuteOperatorCommand", false, authCode, "", "", 0, clientActionId, userId) return end
+		local result = nil
+		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then
+			result = { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 }
+		else
+			result = _OperatorCommandLogic:ExecuteForUser(userId, commandText)
 			result.payloadJson = _HttpService:JSONEncode(result)
 			result.version = 2
-			return result
-		end)
+		end
+		bridge:ReceiveTrackedResult("ExecuteOperatorCommand", result.ok == true, result.code or "UNKNOWN",
+			result.messageKey or "", result.payloadJson or "", result.version or 0, clientActionId, userId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void GetCommands(GameRequestBridgeComponent bridge, string userId, string prefix, string requestId)
-		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetOperatorCommands", userId, requestId, function()
-			local resolved = _OperatorCommandLogic:GetAuthorizedCandidates(userId, prefix)
-			return { ok = resolved.ok, code = resolved.code, payloadJson = self:EncodePayload(resolved), version = 2 }
-		end)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:ReceiveTrackedResult("GetOperatorCommands", false, authCode, "", "", 0, requestId, userId) return end
+		local resolved = _OperatorCommandLogic:GetAuthorizedCandidates(userId, prefix)
+		bridge:ReceiveTrackedResult("GetOperatorCommands", resolved.ok == true, resolved.code or "UNKNOWN", "",
+			self:EncodePayload(resolved), 2, requestId, userId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void GetCandidates(GameRequestBridgeComponent bridge, string userId, string prefix, string requestId)
-		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetOperatorCandidates", userId, requestId, function()
-			local resolved = _OperatorCommandLogic:GetAuthorizedCandidateRows(userId, prefix)
-			return { ok = resolved.ok, code = resolved.code,
-				payloadJson = "{\"candidates\":" .. self:EncodeCandidates(resolved.candidates) .. "}", version = 2 }
-		end)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:ReceiveTrackedResult("GetOperatorCandidates", false, authCode, "", "", 0, requestId, userId) return end
+		local resolved = _OperatorCommandLogic:GetAuthorizedCandidateRows(userId, prefix)
+		bridge:ReceiveTrackedResult("GetOperatorCandidates", resolved.ok == true, resolved.code or "UNKNOWN", "",
+			"{\"candidates\":" .. self:EncodeCandidates(resolved.candidates) .. "}", 2, requestId, userId)
 	end
 
 end

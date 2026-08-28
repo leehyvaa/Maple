@@ -7,12 +7,12 @@ script GlobalMailCampaignLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadCampaignState()
 		-- Loads the bounded global-mail campaign registry through the project storage adapter.
-		local loaded = _Priority2SharedStorageLogic:Get(self.StorageName, self.StorageKey)
+		local loaded = _SharedStorageLogic:Get(self.StorageName, self.StorageKey)
 		if not loaded.ok then return { ok = false, code = loaded.code, raw = "", data = nil } end
 		if loaded.value == "" then return { ok = true, code = "OK", raw = "", data = { schemaVersion = 1, revision = 0, campaigns = {} } } end
 		local ok, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
 		if not ok or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.campaigns) ~= "table" then
-			_Priority2SharedStorageLogic:RecordCorrupt(self.StorageName, self.StorageKey, loaded.value, "MAIL_CAMPAIGN_SCHEMA_INVALID")
+			_SharedStorageLogic:RecordCorrupt(self.StorageName, self.StorageKey, loaded.value, "MAIL_CAMPAIGN_SCHEMA_INVALID")
 			return { ok = false, code = "MAIL_CAMPAIGN_SCHEMA_INVALID", raw = loaded.value, data = nil }
 		end
 		decoded.revision = decoded.revision or 0
@@ -60,7 +60,7 @@ script GlobalMailCampaignLogic extends Logic
 	method table Register(string templateId, string campaignId)
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Registers one reconnect-safe global mail campaign idempotently.
-		if not _Priority2MailCatalogLogic:EnsureLoaded() or _Priority2MailCatalogLogic.MailTemplates[templateId] == nil
+		if not _MailCatalogLogic:EnsureLoaded() or _MailCatalogLogic.MailTemplates[templateId] == nil
 			or campaignId == "" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
 		for attempt = 1, 3 do
 			local state = self:LoadCampaignState()
@@ -70,7 +70,7 @@ script GlobalMailCampaignLogic extends Logic
 			if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
 			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
 			data.revision += 1
-			local committed = _Priority2SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
+			local committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
 			if committed.ok then
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					self:ReconcileCampaigns(owner, data)
@@ -100,7 +100,7 @@ script GlobalMailCampaignLogic extends Logic
 			if not found then return { ok = false, code = "MAIL_CAMPAIGN_NOT_FOUND" } end
 			if alreadyRevoked then return { ok = true, code = "ALREADY_REVOKED", revision = data.revision } end
 			data.revision += 1
-			local committed = _Priority2SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
+			local committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
 			if committed.ok then
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					self:ReconcileCampaigns(owner, data)

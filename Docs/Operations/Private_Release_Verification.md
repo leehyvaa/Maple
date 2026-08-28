@@ -50,6 +50,13 @@ Maker MCP 단일 Play Test는 실제 서로 다른 계정 두 개를 만들 수 
 | Maker Build | 합격 | Stop → Refresh 후 Build Error 0, Warning 0. |
 | Maker Runtime | 합격 | 서버 권위 5시나리오와 ClientOnly 일반 재생/Skip 완료 후 Error 0, Warning 0. |
 
+### 2026-08-24 Soul Hero 원본 대미지 스킨 후속 검증
+
+- 원본 부모 RUID `3271c3e79bf04ecba9a107d55495970d`에서 선별한 일반·치명타 숫자 Sprite 20개를 클라이언트 시작 시 preload했고, `DE-PRESENTATION DAMAGE_DIGITS_PRELOADED count=20`을 확인했다.
+- 등록 액션 `START_MANUAL_REPLAY`로 `layer=BASE screen=NODE` 소유권을 확보한 뒤 실제 리플레이 `damage` cue 12건을 재생했다. 일반 피해는 주황·금색, 치명타는 분홍·빨강 원본 숫자로 피격 대상 위에 함께 표시됐다.
+- 단일 치명타 숫자의 수명 계측은 `T0: scale=1.2468, alpha=0.9954`, `T+0.25s: y +66.5px, scale=1.0068, alpha=0.6525`, `T+0.7s: entity invalid`였다. 상승·축소·페이드와 종료 후 파괴가 모두 확인됐다.
+- 별도 재시작한 최종 세션에서 `DE-PRESENTATION REPLAY_READY cues=10`, `DE-PRESENTATION REPLAY_COMPLETE tick=70 winner=PARTY`, runtime Error 0을 확인했다. 해당 합성 리플레이 종료 뒤의 `DE-REWARD RESUME_ABORT reason=SESSION_INACTIVE`는 실제 탐험 세션 없이 재생한 검증 하네스의 정산 복귀 경고이며 대미지 스킨 실패가 아니다.
+
 ### 5차 재측정
 
 `simRuleVersion=headless-maple-flat-xbox-v5`, `sourcePin=ce3019785aa05fce10100110d9cc11e24947706d7aac3869947d13f2e69b6a2f`
@@ -224,7 +231,8 @@ Maker Play에서 시나리오별 cue 종류 히스토그램을 뽑은 결과(v7 
 | `ExpeditionReplayCuePresenterLogic` | `ApplyMoveGoalCue` 신설. `ApplyMoveCue`는 v4~v7 보관 리플레이 호환으로만 유지 |
 | `CombatDeterminismFixtureLogic` | `moveStepSane` → `moveGoalSane`(아레나 범위 + 유닛당 발행 간격), `patrolCueBudget`이 `MOVE_TO`를 집계 |
 
-클라이언트 보간은 원래부터 `unitTargetX`를 향해 매 프레임 접근하는 **목표 추종** 방식이었다.
+클라이언트 보간은 원래부터 유닛의 목표 x(현재 `context.units[unitId].targetX`, 당시 `unitTargetX` 맵)를
+향해 매 프레임 접근하는 **목표 추종** 방식이었다.
 `MOVE_TO`는 이 구조에 그대로 맞물리므로 프리젠터 변경은 cue 진입점 하나로 끝났다.
 
 ### 절감 결과

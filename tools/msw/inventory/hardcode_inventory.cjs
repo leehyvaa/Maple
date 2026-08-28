@@ -146,6 +146,16 @@ function protocolNumberReason(relative, line, methodName) {
   return "";
 }
 
+// Vendored layer: the widget kit under Shared/UIShell/Widgets was imported from an external
+// reference (see Asset_Management_Guide.md section 7) and is kept comparable with upstream. Its
+// numbers are not project balance values an operator would tune, and moving them into a CSV would
+// break the upstream comparison the package manifest exists to preserve. They are reported in
+// their own bucket so the tuning candidate count answers "how much project tuning debt is there".
+function vendorNumberReason(relative) {
+  if (/^RootDesk\/MyDesk\/Shared\/UIShell\/Widgets\//.test(relative)) return "vendored-widget-kit";
+  return "";
+}
+
 function validationNumberReason(relative, line, methodName) {
   if (/ReadRequired(?:Integer|Number)\s*\(/.test(line)) return "dataset-range-contract";
   if (!/(?:Catalog|Repository|Registry|Validator)Logic\.mlua$/.test(relative)) return "";
@@ -179,7 +189,9 @@ for (const file of files) {
   const fixtureNumbers = [];
   const algorithmNumbers = [];
   const protocolNumbers = [];
+  const vendorNumbers = [];
   const inlineTables = [];
+  const vendorReason = vendorNumberReason(relative);
   let currentMethod = "";
 
   lines.forEach((rawLine, index) => {
@@ -203,7 +215,8 @@ for (const file of files) {
       const algorithmReason = algorithmNumberReason(relative, currentMethod, line);
       const protocolReason = protocolNumberReason(relative, line, currentMethod);
       const validationReason = validationNumberReason(relative, line, currentMethod);
-      if (algorithmReason !== "") algorithmNumbers.push({ line: index + 1, value, reason: algorithmReason, source: line.trim() });
+      if (vendorReason !== "") vendorNumbers.push({ line: index + 1, value, reason: vendorReason, source: line.trim() });
+      else if (algorithmReason !== "") algorithmNumbers.push({ line: index + 1, value, reason: algorithmReason, source: line.trim() });
       else if (protocolReason !== "") protocolNumbers.push({ line: index + 1, value, reason: protocolReason, source: line.trim() });
       else if (structuralReason !== "") structuralNumbers.push({ line: index + 1, value, reason: structuralReason, source: line.trim() });
       else if (fixtureReason !== "" || classFixture) fixtureNumbers.push({ line: index + 1, value, reason: fixtureReason || fixtureClassReason(relative), source: line.trim() });
@@ -216,10 +229,11 @@ for (const file of files) {
   });
 
   if (presentationCopy.length || gameplayIds.length || tuningNumbers.length || inlineTables.length
-    || algorithmNumbers.length || protocolNumbers.length) {
+    || algorithmNumbers.length || protocolNumbers.length || vendorNumbers.length) {
     details.push({
       file: relative,
-      layer: isUi ? "PRESENTATION" : /CatalogLogic\.mlua$/.test(file) ? "CATALOG" : "CODE",
+      layer: vendorReason !== "" ? "VENDOR"
+        : isUi ? "PRESENTATION" : /CatalogLogic\.mlua$/.test(file) ? "CATALOG" : "CODE",
       presentationCopyCount: presentationCopy.length,
       gameplayIdCount: gameplayIds.length,
       tuningNumberCount: tuningNumbers.length,
@@ -228,6 +242,7 @@ for (const file of files) {
       fixtureNumberCount: fixtureNumbers.length,
       algorithmNumberCount: algorithmNumbers.length,
       protocolNumberCount: protocolNumbers.length,
+      vendorNumberCount: vendorNumbers.length,
       inlineTableCount: inlineTables.length,
       presentationCopy,
       gameplayIds,
@@ -237,6 +252,7 @@ for (const file of files) {
       fixtureNumbers,
       algorithmNumbers,
       protocolNumbers,
+      vendorNumbers,
       inlineTables,
     });
   }
@@ -270,6 +286,7 @@ const summary = {
   fixtureNumberReferences: selectedDetails.reduce((sum, row) => sum + row.fixtureNumberCount, 0),
   algorithmNumberReferences: selectedDetails.reduce((sum, row) => sum + row.algorithmNumberCount, 0),
   protocolNumberReferences: selectedDetails.reduce((sum, row) => sum + row.protocolNumberCount, 0),
+  vendorNumberReferences: selectedDetails.reduce((sum, row) => sum + row.vendorNumberCount, 0),
   inlineTableCandidates: selectedDetails.reduce((sum, row) => sum + row.inlineTableCount, 0),
   interpretation: {
     presentationCopy: "Move player-visible text to LocaleDataSet; logging and operator-only text may remain in code.",
@@ -280,6 +297,7 @@ const summary = {
     fixtureNumbers: "Readiness and validation samples are deterministic test fixtures, not live balance values.",
     algorithmNumbers: "Versioned deterministic coefficients are replay contracts; change them only behind a new version and migration.",
     protocolNumbers: "Platform result codes, persisted identifier shapes, RUID lengths and sentinels are compatibility contracts.",
+    vendorNumbers: "Vendored widget kit values kept comparable with the upstream reference; they are not project tuning values and stay in code.",
     inlineTables: "Transient DTOs are expected; authored lookup tables belong in a UserDataSet-backed catalog.",
   },
 };
