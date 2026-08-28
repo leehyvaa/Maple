@@ -519,6 +519,18 @@ script CharacterMetaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ApplyRename(table data, table character, string baseName, string operationId)
+		-- Commits an already validated player-chosen name. CUSTOM marks the name as bought with a
+		-- rename ticket so presentation drops the generated personality prefix.
+		character.baseName = baseName
+		character.displayName = baseName
+		character.nameSource = "CUSTOM"
+		character.identityVersion = 4
+		self:MarkMetaOperation(data.characterMeta, operationId)
+		data.dataVersion = (data.dataVersion or 1) + 1
+	end
+
+	@ExecSpace("ServerOnly")
 	method table FindCharacter(table data, string characterId)
 		-- Finds one active roster character by stable identifier.
 		for _, character in ipairs(data.characters or {}) do

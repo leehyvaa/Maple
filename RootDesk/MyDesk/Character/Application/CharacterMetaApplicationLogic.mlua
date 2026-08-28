@@ -237,7 +237,8 @@ script CharacterMetaApplicationLogic extends Logic
 		for _, character in ipairs(data.characters or {}) do
 			table.insert(characters, { characterId = character.characterId, displayName = character.displayName,
 				baseName = character.baseName or character.displayName or "",
-				templateId = character.templateId or "", level = character.level or 1, promotion = character.promotion or 0,
+				nameSource = character.nameSource or "GENERATED", templateId = character.templateId or "",
+				level = character.level or 1, promotion = character.promotion or 0,
 				ability = character.ability or 0, potential = character.potential or 0, stats = character.stats,
 				uniqueSkillId = character.uniqueSkillId or "", uniqueSkillGrade = character.uniqueSkillGrade or "",
 				uniqueSkillLevel = character.uniqueSkillLevel or 1, growthPolicy = character.growthPolicy,
@@ -373,6 +374,7 @@ script CharacterMetaApplicationLogic extends Logic
 			appearanceTokenProductId = (offer ~= nil and offer.productId) or "CASH_APPEARANCE_TOKEN",
 			appearanceTokenPrice = offer ~= nil and offer.price or 3,
 			appearanceTokenCurrencyKey = (offer ~= nil and offer.currencyKey) or "dimension_crystal",
+			renameTokens = refreshed.resourceData.wallet.rename_token or 0,
 			dimensionCrystals = refreshed.resourceData.wallet.dimension_crystal or 0,
 			wingCosmetics = cosmetics.wingCosmetics,
 			appearanceOptions = {
@@ -440,8 +442,10 @@ script CharacterMetaApplicationLogic extends Logic
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		if code == "OK" then
 			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 			})
 			if not unitOfWork.ok then
 				code = unitOfWork.code
@@ -459,15 +463,16 @@ script CharacterMetaApplicationLogic extends Logic
 					local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
 					code = _CharacterMetaDomainLogic:ValidateBaseName(data, characterId, trimmed)
 					if code == "OK" then
-						character.baseName = trimmed
-						character.displayName = trimmed
-						character.nameSource = "CUSTOM"
-						character.identityVersion = 4
-						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
-						data.dataVersion = (data.dataVersion or 1) + 1
+						-- One rename ticket per committed change. Retrying the same operationId
+						-- cannot double spend because the wallet receipt guards the deduction.
+						local spent = resources:SpendWalletOnce("rename:" .. operationId, { rename_token = 1 })
+						if not spent.ok then code = spent.code end
+					end
+					if code == "OK" then
+						_CharacterMetaDomainLogic:ApplyRename(data, character, trimmed, operationId)
 						characters.PayloadJson = _HttpService:JSONEncode(data)
 						local committed = self:CommitUnitOfWork(unitOfWork,
-							{ reason = "CHARACTER_RENAME", saveAll = false })
+							{ reason = "CHARACTER_RENAME", saveAll = true })
 						if not committed.ok then
 							code = committed.code
 						end

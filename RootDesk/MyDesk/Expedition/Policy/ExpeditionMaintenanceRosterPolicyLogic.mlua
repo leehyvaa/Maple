@@ -215,6 +215,11 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			baseName = character.characterId ~= nil and character.characterId ~= ""
 				and character.characterId or _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
 		end
+		-- A name bought with a rename ticket is shown verbatim; only the generated default
+		-- name carries the personality prefix.
+		if character.nameSource == "CUSTOM" then
+			return baseName
+		end
 		local tag = character.personalityTag or ""
 		local upper = string.upper(tag)
 		if upper == "CHARISMATIC" then

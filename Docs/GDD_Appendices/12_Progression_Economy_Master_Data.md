@@ -548,6 +548,7 @@ PRACTICE = 에너지 미소비
 | 탐험/승급 가속권 | 5 / 5 | `exploration_accelerator` / `promotion_speed_ticket` 1 |
 | 전승 보조제 | 4 | `inheritance_booster` 1 |
 | 외형 변경권 | 3 | `appearance_token` 1 |
+| 이름 변경권 | 3 | `rename_token` 1 |
 | 오로라 엔젤 날개 | 16 | 영구 꾸미기 소유권 |
 | 거점 장식 토큰 묶음 | 4 | `base_decor_token` 5 |
 | 월정액 패스 30일 | 24 | 일반 던전 시작·최대 보급 +10, 자동 슬롯 +1 |
@@ -562,9 +563,11 @@ PRACTICE = 에너지 미소비
 | 탐험/승급 가속권 | 700 / 750 | `exploration_accelerator` / `promotion_speed_ticket` 1 |
 | 전승 보조제 | 650 | `inheritance_booster` 1 |
 | 외형 변경권 | 800 | `appearance_token` 1 |
+| 이름 변경권 | 800 | `rename_token` 1 |
 | 거점 장식 토큰 | 120 | `base_decor_token` 1 |
 
 - 승급 가속권 1개는 진행 중인 승급 준비 완료 시각을 6시간 앞당기며 결과·성공률을 바꾸지 않습니다.
+- 이름 변경권 1개는 대원 기록에서 이름 변경 1회를 확정할 때 소비합니다. 서버가 이름 검증을 통과한 뒤에만 차감하며, 같은 `clientActionId` 재시도는 중복 차감하지 않습니다.
 - Maker 비게시 테스트에서만 `dimension_crystal` 테스트 잔액을 보장합니다. 게시 월드의 차원 결정은 MSW 월드샵 결제 영수증 검증 경계를 통과한 경우에만 지급합니다.
 
 ---

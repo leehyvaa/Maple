@@ -249,10 +249,11 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - UTF-8 타자 출력·즉시 완성·스페이스·엔터·Next는 유지하고, 패널 hit area도 같은 `Next()`다. 선택지 표시 중에는 패널 클릭을 막는다.
 - 장비·스킬·편성·성장처럼 서버가 전투력을 바꾼 성공 mutation만 `PowerChangeFeedbackLogic`이 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 캡처는 pending generation을 교체하고 마지막 성공만 표시한다. mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성은 소대 `memberIds` 합산이다. 클라이언트가 전투력을 재계산하지 않으며 Notice FIFO를 막지 않는다.
 - 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. 보스 충격이 치명타보다 우선한다. 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 거부한다. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결하지 않는다. 감소 모션이 켜지면 흔들림과 overshoot 모션을 끈다.
-- `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
+- `SCREEN_ENTER` 등록 화면 root와 `POP_IN` 대상은 자체 `CanvasGroup`을 가진다. 모달 화면은 root를 활성화하기 전에 alpha 0과 scale 1.06을 선적용하고, reveal 단계에서 정상 alpha·scale로 복원해 완성 UI가 먼저 보였다가 사라지는 프레임을 금지한다. `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
 
 공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,
-`PopupGroup` 50, `ToastGroup` 60이다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
+`PopupGroup` 50, `ToastGroup` 60이다. `TransitionGroup`은 `UIType`으로 저작하고 `TransitionRoot`와 `Backdrop`에 각각 1920×1080
+전체 화면 rect를 명시한다. 패널 중심을 채우는 불투명 `Sliced + FillCenter` Backdrop을 사용해 기존 모달 화면까지 검게 덮는다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
 머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드와 입력 차단만,
 튜토리얼 계층은 dim/highlight/message만 소유하며 Popup/Toast보다 앞서지 않는다. 네 조각 dimmer의 alpha는 0.32로 두어 일반 화면을 약간만 어둡게 하고, 건너뛰기 버튼은 `MessagePanel`의 오른쪽 아래에 16px inset으로 고정한다. 버튼은 패널의 자식이므로 런타임에 메시지 위치가 바뀌어도 모서리를 함께 따라간다. 이 자식 버튼이 입력을 받도록 `MessagePanel.CanvasGroup`은 `Interactable=true`, `BlocksRaycasts=true`를 유지하되 패널 배경 Sprite는 `RaycastTarget=false`로 둔다.
 

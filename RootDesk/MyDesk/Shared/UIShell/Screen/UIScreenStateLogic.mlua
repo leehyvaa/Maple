@@ -140,7 +140,13 @@ script UIScreenStateLogic extends Logic
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
 		local rootPath = self:ResolveModalRootPath(screen)
-		if rootPath ~= "" then self:SetEnabled(rootPath, true) end
+		if rootPath ~= "" then
+			local root = self:Find(rootPath)
+			if isvalid(root) then
+				_UIPresentationMotionLogic:PrepareScreenEnter(root)
+				root.Enable = true
+			end
+		end
 		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
 		self:PublishStateChanged()
 		_UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)

@@ -331,6 +331,14 @@ script CharacterDetailUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.005")
 			return
 		end
+		-- A rename ticket is the only way to change a member name. The server spends it
+		-- authoritatively; this check only avoids a round trip the player cannot win.
+		local renameTokens = self.Snapshot ~= nil and (self.Snapshot.renameTokens or 0) or 0
+		if renameTokens <= 0 then
+			self.StatusText.Text = self:CodeMessage("RESOURCE_LOW_rename_token")
+				.. _PresentationCopyCatalogLogic:Text("ui.character.089") .. tostring(renameTokens)
+			return
+		end
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			return
@@ -615,7 +623,8 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		local baseName = character.baseName or character.displayName or ""
-		self.NameText.Text = _CharacterPersonalityDisplaySupportLogic:FormatDisplayName(self, baseName, character.personalityTag or "")
+		self.NameText.Text = _CharacterPersonalityDisplaySupportLogic:FormatDisplayName(self, baseName,
+			character.personalityTag or "", character.nameSource or "GENERATED")
 		self.CharacterInfoText.Text = "Lv."
 			.. tostring(character.level)
 			.. _PresentationCopyCatalogLogic:Text("ui.character.034")
@@ -651,6 +660,7 @@ script CharacterDetailUILogic extends Logic
 			NAME_RESERVED = _PresentationCopyCatalogLogic:Text("ui.character.057"),
 				NAME_DUPLICATE = _PresentationCopyCatalogLogic:Text("ui.character.058"),
 			RESOURCE_LOW_appearance_token = _PresentationCopyCatalogLogic:Text("ui.character.059"),
+			RESOURCE_LOW_rename_token = _PresentationCopyCatalogLogic:Text("ui.character.088"),
 			RESOURCE_LOW_dimension_crystal = _PresentationCopyCatalogLogic:Text("ui.character.085"),
 				COSMETIC_NOT_OWNED = _PresentationCopyCatalogLogic:Text("ui.character.060"),
 			INTERACTION_COOLDOWN = _PresentationCopyCatalogLogic:Text("ui.character.061"),
@@ -711,6 +721,11 @@ script CharacterDetailUILogic extends Logic
 					Personality = _PresentationCopyCatalogLogic:Text("ui.character.073"),
 				InstructorTendency = _PresentationCopyCatalogLogic:Text("ui.character.074") }
 			self.StatusText.Text = names[operation] or _PresentationCopyCatalogLogic:Text("ui.character.075")
+			if operation == "Rename" then
+				self.StatusText.Text = self.StatusText.Text
+					.. _PresentationCopyCatalogLogic:Text("ui.character.089")
+					.. tostring(self.Snapshot.renameTokens or 0)
+			end
 			if not loaded then
 				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.076")
 			end

@@ -132,6 +132,8 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 탐험 중인 대원은 충돌하는 변경을 거절한다.
 
+이름 변경은 서버가 이름 검증을 통과한 뒤 `rename_token` 1개를 차감하고 Characters·Resources를 한 unit of work로 저장한다. 잔여 변경권이 없으면 `RESOURCE_LOW_rename_token`으로 거절한다. 외형 변경의 `appearance_token`과 동일한 멱등 규칙을 사용하므로 같은 `clientActionId` 재시도는 중복 차감하지 않는다.
+
 ### 5.5 이적시장·우편함
 
 - 시장 명단 조회
