@@ -984,6 +984,11 @@ P3-1 항목의 원래 목적이 정확히 이것이다.**
      §2.6(A-11) 최적화 대상과 같은 파일이므로 함께 본다.
 - **완료 판정**: `RunDomainFixtures` 전체가 종료하고 `DOMAIN_FIXTURE_OK cases=/failed=`가 관측되며,
   그 수치가 **새 기준선으로 문서에 기록**된다.
+  → ✅ **충족(§16.3)**: `ok=true cases=166 failed=0 durationMs=6139`. 기준선을
+  `Architecture_Audit_Report.md`에 기록했다. **비종료의 원인은 제품이 아니라 측정 경로였다.**
+- **진행**: 방향 1~3 실행 결과는 **§9.24**에 있다. 지점 1(`PLUNDER_LARGE`)은 해소했고,
+  지점 2(챔피언스 공유 라운드)는 실측만 끝났다. 위 "왜 유의미한가"와 "기준선이 없다"는
+  §9.24에서 실측으로 확정됐고, 관측 전제 하나(`i=1`까지만 진행 = 1스텝만 돌았다)는 §9.24에서 정정됐다.
 
 ### 6.7 진단 규칙 추가 (세션 6에서 얻음)
 
@@ -3025,6 +3030,9 @@ if (isInit or previous ~= nextStatus) and not Environment:IsPublishedPlay() then
 - 러너 diff에 `Plunder` 문자열 변경은 0줄 — 이번 분해와 무관한 선재 상태다.
 - 따라서 `DE-TEST DOMAIN_FIXTURE_OK cases=/failed=`는 관측 불가. §6.6 [R-5]로 분리했고
   단계 26에서는 손대지 않았다.
+- **후속(§9.24)**: 행 85는 무진행이 아니라 **약 306초가 걸리는 선형 비용**이었다(추첨 6,000회 ×
+  51 ms). 상한을 하향해 3.4초로 통과시켰다. 다만 스위트 완주는 여전히 불가하다 — 지점 2(챔피언스
+  공유 라운드)가 라운드당 ~43분이다.
 
 #### ⚠ `@Logic` 누락 — 이번 단계에서 실제로 밟은 함정
 
@@ -3112,3 +3120,1426 @@ Clone 로직을 처음 `ExpeditionFormationPresenterLogic`(경로 소유자)에 
 같은 단계에 묶기로 한 `ManualExplorationUILogic` 분해(1,032/900 · 메서드 81/80)는 아직 남아 있다.
 반면 **`HeadquartersUILogic` 분해는 불필요하다** — §6.2의 "816줄, 남은 `CLASS_LINE_BUDGET` 36건에 포함"은
 낡은 서술이고 실측 815줄 / limit 900으로 현재 실패 목록에 없다.
+---
+
+### 9.18 단계 28 — 역할↔폴더 규칙 고정 + 검사 배선 (28-1·28-2 완료, 이동 미착수) 🔶
+
+`Architecture_Guide.md`에 규칙 기록 + `tools/msw/role_folders.csv` 정본 추가, 게이트에
+`ROLE_FOLDER_MISMATCH` 경고 배선까지 완료했다. §5.3 순서의 1·2단계다.
+
+#### 규칙
+
+한 문장이다 — **"파일의 폴더는 그 클래스의 `class_roles.csv` 역할과 일치한다"**(후보 A).
+정본 표는 `role_folders.csv`이고 `role_dependencies.csv`와 같은 방식으로 게이트가 읽는다.
+예외 2개(`SUPPORT`는 소유자 옆 / 도메인 파일 ≤3이면 평면)는 CSV에서 `allowedFolders=*`로 표현했다.
+`FACADE`(도메인 루트)·`COMPONENT`(레이어가 아닌 스크립트 타입)·1건짜리 역할도 `*`다.
+
+#### 실측 — 위반 58건
+
+`failures` 115 유지, `warnings` 22 → **80**(+58). **이 증가는 회귀가 아니라 신규 측정이다** — 지금까지
+아무 검사도 이 규칙을 보지 않았다(§9.15의 warnings 67→22와 성격이 다르므로 같은 축으로 비교하지 말 것).
+
+| 위반 (role ← 실제 폴더) | 건수 |
+|---|---:|
+| `PRESENTATION` ← `UI` | 9 |
+| `PRESENTATION` ← `Policy` | 4 |
+| `UISHELL` ← `Presentation` | 3 |
+| `POLICY` ← `Presentation` | 3 |
+| `CATALOG` ← `Inventory` / `Persistence` | 2 / 2 |
+| `UI` ← `Presentation` | 2 |
+| 그 외 1건씩 (33종) | 33 |
+
+최다 군집인 `PRESENTATION ← UI` 9건이 1차 계획서 §4.2가 지적한
+**`Exploration/UI` vs `Exploration/Presentation` 분기**와 같은 사안이다.
+
+#### 이 검사의 한계 (다음 사람이 오판하지 않도록)
+
+**폴더 말단(leaf) 이름만 본다.** 따라서 §4.2의 직접 모순 7건 중
+**`Expedition/UI/Policy/` 4개는 잡히지 않는다**(leaf가 `Policy`라 통과). 중첩 경로 규칙
+("`Policy/`는 도메인 직속이어야 한다")은 아직 검사에 없다. 이동 단계에서 이 4건은 경고 목록이 아니라
+§4.2 목록을 근거로 처리한다.
+
+#### 남은 이동 (미착수)
+
+§5.3 순서 3~5단계다. 이동은 이 계획서에서 가장 위험한 종류의 작업이고(§9.11에서 폴더 이동이
+경로 계약 게이트를 3곳에서 깨뜨렸다), `ROLE_OWNER_STALE`이 **실패**이므로 이동 커밋마다
+`class_roles.csv`의 `owner` 열을 같은 커밋에서 갱신해야 한다.
+
+1. `Exploration/UI/`의 Presenter 4개 → `Exploration/Presentation/`
+2. `Exploration/Presentation/`의 Policy 3개 → `Exploration/Policy/`
+3. `Replay/Presentation/CombatReportUILogic`, `Shared/Presentation/PartyStatusHudUILogic` → 각 도메인 `UI/`
+4. `Operator/Infrastructure/`의 Storage 2개 → `Shared/Storage/` 명명 통일
+5. `Expedition/UI/Policy/` 4개 → `Expedition/Policy/` (경고에 안 잡히는 4건)
+6. `Shared/Time/`의 Policy 1개 → 정규 위치
+7. P2-4 `Priority2` 개명 — **1커밋 1클래스**, `GameRequestBridgePriority2Logic`은 RPC 이름 계약을 먼저 확인
+8. 이동이 끝난 뒤 `MILESTONE_PREFIX_*`에 `Priority\d` 추가, `ROLE_FOLDER_MISMATCH` 실패 승격
+---
+
+### 9.19 단계 28 P2-2 — 역할↔폴더 모순 16파일 이동 ✅
+
+§9.18의 이동 목록 1~6번을 실행했다. `ROLE_FOLDER_MISMATCH` **80 → 69**, `failures` 115 유지.
+
+| 이동 | 건수 |
+|---|---:|
+| `Exploration/UI` → `Exploration/Presentation` (Presenter·Controller) | 5 |
+| `Exploration/Presentation` → `Exploration/Policy` | 2 |
+| `Replay/Presentation` → `Replay/UI` (`CombatReportUILogic`) | 1 |
+| `Shared/Presentation` → `Shared/UI` (`PartyStatusHudUILogic`) | 1 |
+| `Expedition/UI/Policy` → `Expedition/Policy` | 4 |
+| `Operator/Infrastructure` → `Operator/Storage` | 2 |
+| `Shared/Time` → `Shared/Common` (`UtcSchedulePolicyLogic`) | 1 |
+
+`Operator`의 Storage 2개는 §4.2가 제안한 `Shared/Storage`로 옮기지 않고 **도메인 안에서 폴더명을
+역할로 맞췄다**(`Operator/Storage`). 규칙은 "폴더=역할"이지 "역할별 전역 폴더"가 아니고, 도메인 응집을
+깨지 않는 쪽이 이동량도 적다.
+
+#### 경로가 계약인 파일 2곳이 또 깨졌다 (§9.11과 동일 함정)
+
+- `tools/msw/audit_priority2_adoption.cjs`가 `OperatorAuditStorageLogic`의 **경로를 하드코딩**해
+  읽고 있어 `PRIORITY2_ADOPTION_AUDIT_FAILED`로 failures가 115 → 116이 됐다. 경로 갱신으로 해소.
+- `tools/msw/fixtures/log_tier_inventory.json`의 파일 경로 11건도 함께 갱신했다(게이트 실패는 아니지만
+  낡은 경로를 남기면 다음 티어 검사가 오판한다).
+
+**교훈: 폴더 이동 커밋 전에 `tools/` 전체를 옮길 경로 문자열로 grep하라.** `class_roles.csv` owner 열만
+챙기면 된다고 가정하면 이 두 곳을 놓친다.
+
+#### 실측 (Play)
+
+이동한 16클래스 전부 런타임 조회 성공(`CHK_MOVED_1/2` client 13건 + `CHK_MOVED_SRV` server 3건 모두 true).
+`Navigate("OPEN_MANUAL")`로 `ManualExplorationMapGraphPresenterLogic:SupportOpen` →
+`ManualExplorationProjectionPolicyLogic:SupportCloseInventory` → `PartyStatusHudUILogic:ResetSession`이
+스택에 찍히는 것을 확인했고 에러 0건이다.
+
+#### 남은 28 항목
+
+- **P2-3** 평면 배치 6개 도메인 레이어화(`Player` `Settlement` `Inventory` `Squad` `Endgame` `Market`) —
+  잔여 `ROLE_FOLDER_MISMATCH` 69건의 대부분이 여기다
+- **P2-4** `Priority2` 개명 10건 — **1커밋 1클래스**. `GameRequestBridgePriority2Logic`은 RPC 이름이
+  클라이언트 호출 계약이므로 개명 영향 확인이 선행 조건
+- 이동 완료 후 `MILESTONE_PREFIX_*`에 `Priority\d` 추가, `ROLE_FOLDER_MISMATCH` 실패 승격
+
+---
+
+## 10. 27c 판정 (2026-08-27) — 프리팹 변환 대신 래칫을 재설정한다
+
+### 10.1 결론
+
+**`ManualExplorationUI.ui` 160 → 127 강행은 기각한다.** 6군데 프리팹 변환도, 서브트리 분리도 하지 않는다.
+대신 **`manualExplorationUiEntities` 래칫을 160으로 재설정하고 근거를 남긴다.**
+
+`ManualExplorationUILogic` 1,032줄 분해는 **별개 항목이므로 그대로 진행한다.** `.ui` 래칫과 무관하다.
+
+### 10.2 근거 — 이 예산은 설계 제약이 아니라 회귀 방지 래칫이다
+
+게이트 구현을 확인했다(`audit_phase0.cjs:204-226`, `audit_mlua_extract.cjs:countUiEntities`).
+
+| 검사 | 대상 | 값 | 성격 |
+|---|---|---:|---|
+| `UI_ENTITY_MAX_BUDGET` | **모든** `.ui` | 173 | 파일 공통 상한 |
+| `UI_STATIC_SLOT_BUDGET` | **`ManualExplorationUI.ui` 단 하나** | 127 | 파일 전용 래칫 |
+
+`countUiEntities`는 `ContentProto.Entities` 길이를 그대로 센다. **프리팹 템플릿도 엔티티로 계상된다.**
+따라서 프리팹화는 정적 슬롯 N개를 템플릿 1개로 바꿔 순 −(N−1)만 얻는다. 워커의 −33 산식은 맞다.
+
+`127`이 래칫이라는 근거:
+
+1. **단 하나의 파일에만 걸린 예산이다.** 다른 33개 `.ui`에는 파일 전용 예산이 없다.
+2. **값이 123 바로 위다.** `Architecture_Audit_Report.md`가 기록한 799 → 123 최적화(2026-08-05)의
+   달성값에 여유 4를 준 수치다. 즉 **"799로 되돌아가지 마라"는 뜻이고 "128은 위험하다"는 뜻이 아니다.**
+3. **공통 상한 173은 여유 13으로 지켜지고 있다.** 160 < 173.
+
+### 10.3 성장분이 정당하다는 교차 검증
+
+워커의 "우발적 군살이 없다"는 주장을 게이트 이력으로 교차 확인했다. 추가된 기능이 **과거 게이트
+출력에 독립적으로 등장한다** — 워커의 서술만 믿은 것이 아니다.
+
+| 추가 기능 | 독립 증거 |
+|---|---|
+| 포기 확인창 | 단계 2 `audit_ui_qa` 터치타깃 실패에 `AbandonConfirmRoot/Window/{No,Yes}Button` 등장 |
+| 헤더 칩 3종 | 단계 2 `SMALL_TEXT` 경고에 `HeaderStatus/{Closure,Mobility,Supply}Chip/Value` 등장 |
+| 노드기능 선택창 | §3.3 locale 고아에 `node_function_cooldown_{prefix,suffix}` 등장 |
+| GraphHost + 프리팹 | 799 → 123 최적화 자체의 산물(`NodePrefab`/`EdgePrefab`/`RivalPrefab`) |
+
+셋 다 실제 기능이고, 셋 다 이 계획서의 앞선 단계에서 **다른 이유로 이미 관측됐다.**
+
+### 10.4 왜 강행이 더 나쁜가
+
+워커가 스스로 기록한 사실이 결정적이다 — **아이콘이 다른 칩과 텍스트가 다른 확인창은 클론 후
+복원 충실도를 로그로 완전 검증할 수 없다.** 그리고 두 경로 모두 여유 0에 착지한다.
+
+즉 강행은 **검증 불가능한 UI 수술 6건을 설계상 의미가 없는 숫자에 맞추려고 하는 것**이다.
+`.ui`는 `UIBuilder` 경유이므로 되돌리기도 비싸다. 트레이드오프가 명백히 나쁘다.
+
+서브트리 분리 경로는 더 나쁘다 — `UIBuilder`에 서브트리 이동/복사 API가 없어 33엔티티를 컴포넌트까지
+손으로 재작성해야 하고, 바인딩 16개 재주입 + 빌더 + 레지스트리 + 하드코딩 경로가 붙는다.
+**얻는 것은 게이트 한 줄이고 잃는 것은 검증 가능성이다.**
+
+### 10.5 이것은 "예산을 올려 게이트를 통과시키는 것"이 아니다 — 구분과 조건
+
+§7.3과 `Architecture_Guide.md` §9.1-5는 예산 상향을 금지한다. 그 금지는 유효하고, 이 건은 거기
+해당하지 않는다. 구분은 이렇다.
+
+| | 금지 대상 | 이 건 |
+|---|---|---|
+| 초과 원인 | 부주의·회귀 | 검증된 신규 기능 |
+| 예산 성격 | 목표치 | 파일 전용 회귀 방지 래칫 |
+| 공통 상한 | 함께 위반 | **173 여유 13으로 준수** |
+| 조치 후 탐지력 | 사라짐 | **유지**(아래 조건 3) |
+
+**재설정 전에 반드시 충족할 조건 4개:**
+
+1. **엔티티 원장을 정확히 작성한다.** 160 − 123 = **37개**를 기능별로 하나도 빠짐없이 귀속시킨다.
+   워커가 제시한 6묶음의 합이 37을 넘으므로 **현재 회계는 부정확하다.** 정확한 원장 없이 재설정하면
+   다음 사람이 "숫자를 맞춰 통과시켰다"로 읽는다.
+2. **173 여유를 명시한다.** 재설정 후에도 공통 상한 대비 여유가 얼마인지 적는다.
+3. **새 래칫은 현재 실측값 160으로 잡는다. 173으로 열지 마라.** 여유를 주면 다음 회귀를 못 잡는다.
+   래칫의 존재 이유가 그것이다.
+4. **결정과 원장을 두 곳에 남긴다** — `audit_baseline.json`의 `plan`/`note`, 그리고
+   `Architecture_Audit_Report.md`. 후자에는 799 → 123 최적화 기록이 있으므로 **"래칫을 123 기준에서
+   160 기준으로 옮긴 이유"** 를 그 옆에 붙인다.
+
+조건 1을 못 채우면 재설정하지 말고 보고하라. 원장이 안 맞으면 군살이 실제로 있다는 뜻이다.
+
+### 10.6 함께 진행 — `ManualExplorationUILogic` 분해
+
+`.ui` 판정과 무관하게 진행한다.
+
+- `CLASS_LINE_BUDGET` 1,032 / 900
+- `CLASS_METHOD_BUDGET` 81 / 80 — 분해의 부산물로 함께 해소될 것이다
+- 방법론은 `HeadquartersUILogic` 1,037 → 816 사례를 따른다(§4.4). 잘라낸 Support가 자기 판단이나
+  상태를 갖는지만 확인한다.
+
+### 10.7 이번 턴 보고에서 정정할 것
+
+- **`ROLE_FOLDER_MISMATCH`는 69가 아니라 47이다.** warnings **총계**가 69이고
+  (`ROLE_FOLDER_MISMATCH` 47 + `METHOD_LINE_BUDGET` 8 + `AUGMENTED_MUTUAL` 10 + `AUGMENTED_SCC` 4),
+  워커가 총계와 개별 검사 건수를 혼동했다. "80 → 69"는 양쪽 다 틀렸다.
+  **다섯 번째 수치 오보다**(§6.7 규칙 4).
+- **`CLASS_METHOD_BUDGET`가 5 → 6으로 늘었다.** `ChampionsMatchDomainLogic` 39/35가 신규 진입,
+  `AutoExplorationPathfindingLogic` 37 → 39로 악화. 앞선 분해 작업이 메서드를 늘린 부산물이다.
+  §4.4 착수 시 함께 본다.
+- `UI_ENTITY_MAX_BUDGET` 2건(`ExpeditionPresentationUI` 200 · `HeadquartersUI` 180)은 **해소됐다.**
+  27a·27b 완료가 지표로 확인된다.
+
+### 10.8 `Operator/Storage` 판단 — 승인
+
+§4.2가 제안한 `Shared/Storage` 대신 도메인 안에서 `Operator/Storage`로 맞춘 것은 옳다.
+규칙은 "폴더 = 역할"이고 도메인 응집을 깨지 않는 쪽이 이동량도 적다. §4.2의 예시가 과했다.
+
+### 10.9 §9.19 교훈 승격 — 단계 28 P2-3 착수 전 필수
+
+`audit_priority2_adoption.cjs`가 `OperatorAuditStorageLogic` 경로를 하드코딩해 읽어 failures가 튄 것은
+**§9.11과 같은 함정을 세 번째로 밟은 것**이다(단계 22 → 단계 28 P2-2 → 이번).
+
+남은 P2-3은 **6개 도메인 평면 배치 레이어화**로 이번보다 이동량이 많다. 따라서 이동 **전에**:
+
+1. `tools/` 전체를 이동 대상 클래스명·경로 문자열로 grep
+2. `class_roles.csv` owner 열, `log_tier_inventory.json`, `package_adoption_manifest.json`,
+   각 `audit_*.cjs`의 경로 리터럴을 목록화
+3. 이동과 경로 갱신을 **같은 커밋**에 넣는다(경로는 로직이 아니라 이동의 일부다)
+
+이걸 안 하면 네 번째로 밟는다.
+---
+
+### 9.20 단계 27c 대체 — `manualExplorationUiEntities` 래칫 127 → 160 재설정 ✅
+
+§10.1 판정에 따라 `.ui` 강행을 하지 않고 래칫을 재설정했다. §10.5의 조건 4개를 모두 충족했다.
+
+#### 조건 1 — 37개 엔티티 원장 (합이 정확히 맞는다)
+
+기준: `290aabae`(2026-08-05, 123엔티티) → 현재(160). `UIBuilder.listEntities()` 경로 집합 비교다.
+
+```
+추가 61 · 제거 24 · 그중 이전(relocation) 17 → 순신규 44 · 순삭제 7 → 44 − 7 = 37 ✓
+```
+
+이전 17건은 `MapPanel/{NodeLayer,EdgeLayer,RivalLayer,PartyMarker,ThemeBadge}` 서브트리가
+새 `MapPanel/GraphClip/GraphHost/` 아래로 내려간 것이다(순증 0). 옛 컨테이너 5개는 "삭제",
+새 위치의 컨테이너 5개는 "신규"로 각각 계상되므로 이를 상계하면 아래 회계가 된다.
+
+| 기능 | 순신규 | 엔티티 |
+|---|---:|---|
+| 헤더 상태칩 | 11 | `HeaderStatus` + `{Closure,Mobility,Supply}Chip`(각 `Icon`/`Value`) + `PortStatusBadge` |
+| 포기 확인창 | 7 | `AbandonConfirmRoot` + `Dim` + `Window`(`Title`/`Body`/`Yes`/`NoButton`) |
+| 노드기능 선택창 | 7 | `NodeFunctionChoiceRoot` + 동일 구조 |
+| 맵 그래프 클립·호스트 재구성 | 6 | `GraphClip`, `GraphHost` + 그 아래 4개 레이어 컨테이너 |
+| 커맨드 패널 그룹·쿨다운 | 5 | `Action1/2CooldownText`, `ActionGroup`, `EmergencyGroup`, `StatusGroup` |
+| 라이벌 연출 | 4 | `ActivityRoot/Rival1~3`, `Slash` |
+| 규칙집·테마 배지 | 2 | `Window/RuleCodexButton`, `Window/ThemeBadge` |
+| 이벤트 통과 | 1 | `EventRoot/Window/PassButton` |
+| 맵 포기 버튼 | 1 | `MapPanel/AbandonButton` |
+| **신규 합** | **39** | (위 표 합 44에서 상계한 옛 컨테이너 5 제외) |
+| 삭제 | −2 | `OpenButton`, `CommandPanel/GaugeText` |
+| **순증** | **+37** | 123 + 37 = **160** ✓ |
+
+원장이 맞으므로 §10.5의 "합이 안 맞으면 군살이 실제로 있다"에 해당하지 않는다.
+
+#### 조건 2 — 공통 상한 여유
+
+`uiEntityMax = 173`, 현재 160 → **여유 13**. 27a·27b로 최대값 파일이 200 → 146이 되어 이 상한의
+최다 위반 파일도 사라졌다.
+
+#### 조건 3 — 새 래칫은 실측값 160
+
+`173`으로 열지 않았다. 161이 되는 순간 다시 실패한다.
+
+#### 조건 4 — 두 곳에 기록
+
+- `tools/msw/audit_baseline.json`: `manualExplorationUiEntities: 160` +
+  `manualExplorationUiEntitiesRatchetNote`(재설정 사유·원장 요지·기각 근거) + `plan` 문자열 갱신
+- `Docs/Architecture_Audit_Report.md`: 799 → 123 기록(2026-07-26) 바로 아래에
+  "래칫을 123 기준에서 160 기준으로 옮긴 이유" 추가
+
+#### 지표
+
+`failures` 115 → **114**(`UI_STATIC_SLOT_BUDGET` 1건 소멸). `warnings` 69 유지.
+`budgets`의 다른 값은 손대지 않았다.
+---
+
+### 9.21 단계 28 P2-3 착수 전 경로 목록화 (§10.9 선행 조건) ✅
+
+`tools/` 전체에서 `RootDesk/MyDesk/...` 경로 리터럴을 스캔했다. **58개 파일**이 경로를 문자열로 들고 있다.
+상위 5개가 전체의 대부분이다.
+
+| 파일 | 경로 리터럴 수 | 성격 |
+|---|---:|---|
+| `tools/msw/class_roles.csv` | 457 | `owner` 열 — 이동마다 갱신 필수(`ROLE_OWNER_STALE`는 **실패**) |
+| `tools/msw/fixtures/log_tier_inventory.json` | 312 | 로그 티어 원장 — 낡으면 티어 검사가 오판 |
+| `tools/msw/audit_priority2_adoption.cjs` | 38 | **파일을 직접 read** — 경로가 틀리면 `ENOENT`로 게이트 실패 |
+| `tools/msw/audit_priority1_adoption.cjs` | 28 | 동일 |
+| `tools/msw/combat_defeat_regression.cjs` · `combat_regression.cjs` · `exploration_node_layout_regression.cjs` | 15 · 13 · 13 | 회귀 러너 — 동일 |
+
+나머지 52개는 1~9건이며 대부분 `builders/*`와 `migrations/*`다.
+
+#### P2-3 대상 6개 도메인 — 평면 클래스와 영향 파일
+
+| 도메인 | 평면 클래스 | 옮길 곳(역할) | 경로를 든 `tools/` 파일 |
+|---|---|---|---|
+| `Player` | 6 (`PlayerBootstrapLogic` APPLICATION · `PlayerCoreDataComponent` AGGREGATE · `PlayerIdentityComponent`·`PlayerResourceComponent` COMPONENT · Support 2) | `Application/`, 나머지는 규칙상 `*`(Support는 소유자 옆, Component·Aggregate는 레이어 아님) | `log_tier_inventory.json`(5), `migrations/migrate_player_resource.cjs`(2) |
+| `Settlement` | 5 (`ResourceEconomyCatalogLogic` CATALOG · `SettlementLogic` FACADE · `SettlementRewardPolicyLogic` POLICY · Support 2) | `Catalog/`, `Policy/`, FACADE는 루트 유지 | `combat_defeat_regression.cjs`(1), `log_tier_inventory.json`(5) |
+| `Inventory` | 4 (CATALOG 2 · COMPONENT 1 · SUPPORT 1) | `Catalog/` | `log_tier_inventory.json`(4) |
+| `Squad` | 4 (POLICY 1 · APPLICATION 1 · AGGREGATE 1 · CATALOG 1) | `Policy/`, `Application/`, `Catalog/` | `log_tier_inventory.json`(3) |
+| `Endgame` | 4 (APPLICATION 1 · STORAGE 1 · SUPPORT 2) | `Application/`, `Storage/` | `log_tier_inventory.json`(4) |
+| `Market` | 4 (CATALOG 1 · APPLICATION 1 · FACADE 1 · STORAGE 1) | `Catalog/`, `Application/`, `Storage/` | **8개 파일** — `audit_priority1/2_adoption.cjs`, `builders/build_mailbox_ui.cjs`, `builders/build_transfer_market_ui.cjs`, `builders/refactor_priority1_ui.cjs`, `class_roles.csv`, `log_tier_inventory.json`, `migrations/ui_redesign_phase34.cjs` |
+
+**`Market`가 가장 위험하다** — 두 adoption 감사가 직접 파일을 읽으므로 경로를 놓치면 즉시 게이트 실패다.
+`Player`·`Settlement`는 회귀 러너와 마이그레이션이 걸린다.
+
+#### 이동 절차 (도메인당 1커밋)
+
+1. `git mv`로 `.mlua` + `.codeblock` **쌍**을 옮긴다(한쪽만 옮기면 `mlua=N/M` 불일치)
+2. **같은 커밋에서** `class_roles.csv` `owner` 열 + 위 표의 해당 파일 경로 리터럴을 전부 갱신
+3. `node tools/msw/audit_release.cjs`로 `failures` 증가 0 확인 — 증가했으면 경로를 놓친 것이다
+4. `refresh` → Play로 이동 클래스 런타임 조회(`_ClassName ~= nil`) 확인
+
+`SUPPORT`는 규칙상 소유자 옆이므로 **옮기지 않는다**(`allowedFolders=*`). `COMPONENT`/`AGGREGATE`/`FACADE`도
+`*`이므로 이동 대상이 아니다. 즉 실제 이동 대상은 `APPLICATION`/`CATALOG`/`POLICY`/`STORAGE` 역할뿐이고
+6개 도메인 합계 **13개 클래스**다.
+
+---
+
+## 11. P2-3 착수 전 판정 (2026-08-27) — 47건을 4종으로 분류했다
+
+### 11.1 왜 그대로 진행하면 안 되는가
+
+워커의 다음 단계는 "P2-3 13개 이동 → 이동 완료 후 `ROLE_FOLDER_MISMATCH` 실패 승격"이다.
+**승격은 불가능하다.** 실측 결과 47건 중 P2-3 범위는 15건이고, 나머지 32건은 이동으로 해소되지 않는다.
+승격하면 즉시 실패 32건이 추가된다.
+
+그리고 **32건 중 일부는 단계 22·P2-5가 내린 판단과 정면 충돌한다.** 규칙을 그대로 적용하면
+그 작업들을 되돌리게 된다.
+
+### 11.2 근거 — 게이트 구조 확인
+
+`audit_phase0.cjs:153-157`은 `allowedFolders != null`일 때만 경고한다. `role_folders.csv`에서
+`*`인 역할(AGGREGATE · COMPONENT · FACADE · REGISTRY · SUPPORT)은 **구조상 미스매치를 낼 수 없다.**
+
+따라서 워커의 "SUPPORT·COMPONENT·AGGREGATE·FACADE는 `allowedFolders=*`라 이동 대상이 아니다"는
+**참이지만 공허하다** — 그 역할들은 애초에 47건에 들어 있지 않다. 범위를 줄이는 근거가 되지 못한다.
+
+### 11.3 실측 분류
+
+| 종류 | 건수 | 처리 |
+|---|---:|---|
+| **(a) P2-3 평면 도메인 이동 대상** | **15** | 이동. 워커 보고 13은 오보 |
+| **(b) 역할 선언이 의심 — 이동하면 안 됨** | 5 | 역할 재검토 |
+| **(c) 표 vs 관례 충돌** | 1 | 표를 넓히거나 이동, 판단 필요 |
+| **(d) 이동 가능하나 P2-3 범위 밖** | 26 | 별도 배정 필요 — 계획서 미배정 |
+
+#### (a) 15건 — P2-3 실제 범위
+
+`Effects` 2 · `Endgame` 2 · `Inventory` 2 · `Market` 3 · `Player` 1 · `Settlement` 2 · `Squad` 3.
+`PresentationEffectCatalogLogic` · `PresentationEffectPlayerLogic` · `EndgameApplicationLogic` ·
+`EndgameSnapshotStorageLogic` · `EquipmentCatalogLogic` · `InventoryOperationCatalogLogic` ·
+`MarketCatalogLogic` · `TransferMarketApplicationLogic` · `TransferMarketStorageLogic` ·
+`PlayerBootstrapLogic` · `ResourceEconomyCatalogLogic` · `SettlementRewardPolicyLogic` ·
+`SpecialFormationRulesLogic` · `SquadApplicationLogic` · `SquadRuleCatalogLogic`
+
+이 15건은 기계적 이동이고 §9.21 절차대로 진행한다.
+
+#### (b) 5건 — 이동 금지. 역할 선언을 먼저 재검토한다
+
+| 클래스 | 이름 접미사 | 선언 역할 | 현재 폴더 |
+|---|---|---|---|
+| `ExpeditionDispatchSelectionPolicyLogic` | Policy | PRESENTATION | Policy |
+| `ExpeditionMaintenanceGrowthItemPolicyLogic` | Policy | PRESENTATION | Policy |
+| `ExpeditionMaintenanceGrowthPolicyLogic` | Policy | PRESENTATION | Policy |
+| `ExpeditionMaintenanceRosterPolicyLogic` | Policy | PRESENTATION | Policy |
+| `AvatarAppearanceUILogic` | UI | PRESENTATION | UI |
+
+**폴더가 이름과는 맞고 선언 역할과만 어긋난다.** 규칙대로 `Presentation/`으로 옮기면
+폴더가 이름과 모순된다 — `Expedition/Presentation/ExpeditionMaintenanceGrowthPolicyLogic.mlua`.
+
+`Architecture_Guide.md` §2의 역할 판정 순서(권위 상태를 바꾸는가 → 실패 시 무엇을 되돌리는가 →
+운영자가 코드 없이 바꿀 값인가)로 **5건의 역할을 다시 판정한다.** `*PolicyLogic`이 실제로 판단
+전략이면 역할이 POLICY여야 하고, 그러면 폴더는 이미 맞다. 미스매치가 자동 해소된다.
+
+⛔ **파일을 옮겨 지표를 맞추지 마라.** 이 5건은 지표가 역할 오분류를 알려주는 것이다.
+
+#### (c) 1건 — `CombatDeterminismFixtureLogic:role=FIXTURE:folder=Fixture`
+
+역할과 폴더 이름이 같은데 미스매치다. `role_folders.csv`가 `FIXTURE,Testing`이라
+`Combat/Fixture/`를 허용하지 않기 때문이다. **코드 결함이 아니라 표와 관례의 충돌이다.**
+
+두 선택지 중 하나를 고르고 근거를 `role_folders.csv`의 `note`에 남긴다.
+
+- `FIXTURE,Testing|Fixture`로 넓힌다 — 도메인 소유 픽스처를 도메인 옆에 두는 관례를 인정
+- `Combat/Fixture/` → `Testing/`으로 옮긴다 — 픽스처를 한 곳에 모으는 쪽
+
+단계 26이 픽스처 4개를 `Testing/`에 만들었으므로 후자가 일관되지만, `Combat/Fixture/`는 결정론
+픽스처 전용이라 도메인 인접성에 이유가 있다. **소유자 판단 사항이다.**
+
+#### (d) 26건 — 여기에 진짜 문제가 있다
+
+P2-3 범위 밖이고 계획서 어느 단계에도 배정되지 않았다. 그런데 **단순 이동으로 처리하면 안 되는 것이
+섞여 있다.**
+
+**충돌 A — 단계 22(P2-1)가 UIShell에서 빼낸 것을 규칙이 되돌리라고 한다**
+
+```text
+AudioCueLogic            role=UISHELL  folder=Presentation
+ContextAdviceLogic       role=UISHELL  folder=Presentation
+PowerChangeFeedbackLogic role=UISHELL  folder=Presentation
+```
+
+`UISHELL`의 허용 폴더는 `Screen|Widgets|Bindings|Settings`다. 즉 규칙은 이 셋을
+`Shared/UIShell/Screen/`으로 **되돌리라고** 말한다. 그런데 단계 22는 §4.1-(d)에 따라
+`ContextAdviceLogic`·`PowerChangeFeedbackLogic`을 "타 도메인 기능"으로 판정해 빼냈다.
+
+**충돌 B — P2-5·단계 22의 도메인 봉합을 규칙이 되돌리라고 한다**
+
+```text
+TutorialFlowLogic  role=UI  folder=Tutorial
+RuleCodexUILogic   role=UI  folder=Help
+```
+
+`UI`의 허용 폴더는 `UI` 하나다. P2-5는 `TutorialFlowLogic`을 `Tutorial/` 도메인으로 봉합했고
+(§4.5), 단계 22는 `RuleCodexUILogic`을 `Help/`로 옮겼다. 규칙대로면 둘 다 잘못이 된다.
+
+**판정: 규칙에 예외를 명문화한다. 이동을 되돌리지 않는다.**
+
+§5.3이 정한 "폴더 = 역할"은 **레이어 폴더를 갖는 도메인 내부**에 적용되는 규칙이다.
+도메인 자체가 클라이언트 기능 하나로 구성된 경우(`Tutorial` · `Help` · `Settings` · `Effects`)
+도메인 루트 또는 도메인 직속 배치가 맞고, 그게 §4.3이 정한 "파일 ≤3이면 평면 유지"와도 일관된다.
+
+조치:
+1. `role_folders.csv`에 도메인 소유 클라이언트 기능 예외를 넣는다 — 예: `UI,UI|<도메인루트>` 형태가
+   표로 표현되지 않으면 **해당 클래스를 예외 목록으로 분리**한다(`package_adoption_manifest.json`의
+   면제 방식과 같은 형태). 표를 억지로 늘리지 말고 예외를 명시적으로 둔다.
+2. 예외 사유를 각 행에 적는다. "도메인이 클라이언트 기능 하나로 구성되어 레이어 분할이 과설계"
+3. `AudioCueLogic` 3건은 **역할 재검토 대상**이다. `Shared/Presentation/`에 있고 프레젠테이션
+   서비스로 동작한다면 역할이 UISHELL이 아니라 PRESENTATION일 수 있다. (b)와 같은 절차로 판정한다.
+
+**나머지 (d) 항목**(`AppearanceCodeLogic` · `HeadlessCombatLogic` · `AvatarEquipmentAppearanceLogic` ·
+`DungeonExplorationRulesLogic:role=POLICY:folder=Domain` · `AsyncSnapshotLogic:role=DOMAIN:folder=Storage` ·
+`PersistenceCodecAliasCatalogLogic` 등)은 기계적 이동 대상이다. P2-3 이후 별 단계로 처리한다.
+
+### 11.4 수정된 실행 순서
+
+| 순서 | 작업 | 건수 |
+|---|---|---:|
+| 1 | (a) 15건 이동 — §9.21 절차, 도메인당 1커밋 | 47 → 32 |
+| 2 | (b) 5건 + (d) `AudioCueLogic` 3건 **역할 재판정** (이동 아님) | 32 → 최대 24 |
+| 3 | (c) 1건 표/이동 판단 + `role_folders.csv` `note` 기록 | −1 |
+| 4 | (d) 충돌 A·B 예외 명문화 (`TutorialFlowLogic` · `RuleCodexUILogic` 등) | −2 이상 |
+| 5 | (d) 잔여 기계적 이동 | 0 목표 |
+| 6 | **0 도달 후에만** `ROLE_FOLDER_MISMATCH` 실패 승격 | — |
+| 7 | P2-4 `Priority2` 개명 10건 (1커밋 1클래스) | — |
+
+**6번을 5번 앞으로 당기지 마라.** 0이 아닌 상태에서 승격하면 실패가 32건 늘고, 그 대부분이
+"이동으로 해소되지 않는 것"이라 다음 사람이 손댈 수 없는 부채가 된다.
+
+### 11.5 이번 턴 확인 및 정정
+
+**정상 확인:**
+
+- `failures` 115 → **112**, `UI_STATIC_SLOT_BUDGET` 소멸, `CLASS_METHOD_BUDGET` 6 → 5,
+  `CLASS_LINE_BUDGET` 34 → 33, `.mlua`/`.codeblock` **457/457**
+- 래칫 재설정: `manualExplorationUiEntities` 160, 원장 37건 정합(추가 61 − 제거 24 = 순 37),
+  §10.5 조건 4개 충족
+- `ManualExplorationUILogic` 1,033 → 884, 메서드 81 → 78. 죽은 코드 2개(`RenderConnectedEdges` ·
+  `UpdateGatheringPositions`) 참조 0 확인 후 삭제 — 좋은 처리다
+- **`TIMER_CLEANUP` 함정 발견이 이번 턴 최고 성과다.** `SetTimerRepeat`을 옮기면 원 파일에
+  `ClearTimer`가 없어 신규 실패가 뜬다(`audit_release.cjs:303`). 정지 로직까지 함께 옮겨 규칙
+  의도대로 해소한 것이 정확하다 — 게이트를 회피하지 않고 의도를 충족시켰다
+
+**정정 (여섯 번째 수치 오보):**
+
+- **P2-3 이동 대상은 13이 아니라 15다.**
+- `uiEntityMax`가 **172 / 상한 173 — 여유 1이다.** 27a·27b가 여기까지 내렸다. 즉
+  `ExpeditionPresentationUI.ui` 또는 `HeadquartersUI.ui`에 엔티티 **1개만 더 추가되면 게이트가 깨진다.**
+  이 사실을 `Architecture_Audit_Report.md`에 기록하고, 두 화면에 기능을 추가할 때 프리팹화를
+  동반해야 한다는 조건을 남긴다.
+---
+
+### 9.22 단계 28 P2-3 — §11.4 순서 1~6 완료, `ROLE_FOLDER_MISMATCH` 0 도달 후 승격 ✅
+
+§11.4 순서를 그대로 따랐다. `failures` **112 유지**, `ROLE_FOLDER_MISMATCH` **47 → 0**,
+`warnings` 69 → **22**(검사 배선 이전 수준으로 복귀).
+
+| 순서 | 처리 | 결과 |
+|---|---|---:|
+| 1 | (a) 도메인 평면 이동 | 47 → 34 |
+| 2 | (b) 역할 재판정 3건 | 34 → 31 |
+| 3 | (c) `FIXTURE` 표 확장 | 31 → 30 |
+| 4 | (d) 충돌 A·B 예외 명문화 | 30 → 21 |
+| 5 | (d) 잔여 이동 12건 + 표 별칭 2건 + 예외 8건 | 21 → **0** |
+| 6 | 실패 승격 | 완료 |
+
+#### 1. (a) — 15건 중 **13건 이동, `Effects` 2건은 예외로 전환**
+
+`Endgame` 2 · `Inventory` 2 · `Market` 3 · `Player` 1 · `Settlement` 2 · `Squad` 3 = 13건을
+도메인당 1커밋으로 옮겼다. Play 실측 `CHK_P23_A/B` 13개 전부 조회 성공.
+
+**`Effects` 2건은 옮기지 않았다.** `RootDesk/MyDesk/Effects`의 `.mlua`는 실측 **정확히 2개**이고,
+§5.3의 "도메인 파일 ≤3이면 루트 평면 유지" 예외의 **예시로 명시된 도메인 자체**다.
+규칙대로 옮기면 규칙이 스스로 금지한 배치가 되므로 (d) 예외로 보냈다 — §11.3-(a)의 15건 목록과
+§5.3 규칙이 충돌하는 지점이고, 규칙을 우선했다.
+
+#### 2. (b) — 역할 재판정은 3건만 성립, 5건은 예외로 확정
+
+| 클래스 | 판정 | 근거(실측) |
+|---|---|---|
+| `AudioCueLogic` · `ContextAdviceLogic` · `PowerChangeFeedbackLogic` | UISHELL → **PRESENTATION** | UI 컴포넌트 접근 0, `_SoundService` 등 서비스 호출(AudioCue 7), 카탈로그만 읽음. 재판정 후 신규 실패 0 |
+| Expedition `*PolicyLogic` 4건 | **PRESENTATION 유지** | POLICY로 바꾸면 `ClientDisplaySettingsLogic`(UISHELL) 호출로 **`ROLE_DEPENDENCY` 4건 신규 발생**(실측). 순수 판단 전략이 아니다 |
+| `AvatarAppearanceUILogic` | **PRESENTATION 유지** | `class_roles.csv`에 선행 결정 기록됨(W12-F2-2: ".ui 미소유 leaf presenter, rename 보류"). UI로 바꾸면 PRESENTATION→UI 위반 **7건** 발생 |
+
+즉 §11.3-(b)의 "이동하지 말고 역할을 재판정하라"는 지시를 실행한 결과, **4건은 역할도 바꿀 수 없다**는
+반대 방향의 증거가 나왔다. 진짜 선행 조건은 `ClientDisplaySettingsLogic`(UISHELL 선언, `Settings/` 소속,
+UI 접근 0 · 카탈로그 17)의 역할 재판정이다. 그것 없이 4건을 POLICY로 만들면 의존 위반만 늘어난다.
+
+#### 3. (c) — `FIXTURE,Testing|Fixture`로 표를 넓혔다
+
+`Combat/Fixture/CombatDeterminismFixtureLogic`을 옮기지 않았다. 이동은 이 프로젝트에서 세 번 경로 계약을
+깨뜨린 작업이고(§10.9), 표 확장은 되돌리기가 싸다. 사유는 `role_folders.csv` `note`에 적었다.
+
+#### 4·5. 예외 17건과 표 별칭 — `role_folder_exemptions.csv` 신설
+
+표로 표현할 수 없는 예외는 `tools/msw/role_folder_exemptions.csv`에 **클래스 단위 + 사유**로 두고
+게이트가 읽는다(`package_adoption_manifest.json`의 면제와 같은 형태). 인정 사유는 셋뿐이다 —
+① 도메인이 클라이언트 기능 하나(`Tutorial`·`Help`·`Settings`), ② 도메인 파일 ≤3 평면 유지(`Effects`),
+③ **폴더가 이름과는 맞고 선언 역할과만 어긋남**(이때는 개명·역할 재판정으로 해소, 이동 금지).
+
+`Shared/` 6건은 별도 사유다 — **`Shared/`는 도메인이 아니고 2차 폴더가 레이어가 아니라 영역**
+(`Persistence`·`Storage`·`Audio`·`Presentation`)이므로 그 안에 역할이 섞이는 것이 설계다.
+
+표 별칭 2건: `CODEC,Persistence|Codec`, `UTIL,Common|Util` — 역할명과 같은 이름의 폴더는 정본 별칭이고
+프로젝트가 `Common`/`Util`을 둘 다 쓴다.
+
+#### ⛔ 이번 턴에 낸 사고 2건 — 둘 다 복구했다
+
+1. **`Combat/Domain`을 삭제했다.** `HeadlessCombatLogic` 이동을 되돌릴 때 `Combat/Domain`이 빈 폴더라고
+   **가정하고** `Remove-Item -Recurse`를 실행했다. 실제로는 기존 전투 도메인 클래스 8쌍이 들어 있었고
+   `.mlua` 수가 457 → 449로 떨어졌다. `git checkout -- RootDesk/MyDesk/Combat/Domain`으로 즉시 복원(457 확인).
+   **교훈: 이동 되돌리기에 재귀 삭제를 쓰지 마라. `git mv` 역방향 또는 `git checkout`만 쓴다.**
+2. **네 번째 경로 계약 종류를 발견했다 — 내용 해시에 경로가 들어간다.**
+   `combat_regression.cjs:111`의 `computeSourcePin()`은 payload를 `상대경로\n본문`으로 만든다. 따라서
+   `Combat/` 안에서 파일을 옮기면 `sourcePin`이 바뀌어 `COMBAT_REGRESSION_FAILED`가 뜬다(실측 112 → 113).
+   `HeadlessCombatLogic` 이동을 철회하고 예외에 사유를 남겼다 — **재핀은 폴더 정리 배치에 끼울 작업이 아니다.**
+
+§10.9 목록에 이 종류를 추가해야 한다: `class_roles.csv` owner · `log_tier_inventory.json` ·
+`audit_*.cjs`의 경로 리터럴 · **경로를 해시에 넣는 핀(`combat_regression.cjs`)**.
+실제로 이번 이동에서 `exploration_node_layout_expected.json`과 `rival_symmetry_ai_regression.cjs`도
+경로 갱신 대상이었다(자동 치환으로 처리됨).
+
+#### 6. 승격
+
+`ROLE_FOLDER_MISMATCH`를 **실패로 승격**했다(`audit_phase0.cjs`). 0인 상태에서만 올렸고,
+`Architecture_Guide.md`의 규칙 절에 "2026-08-28부터 실패"와 승격 조건을 명시했다.
+
+#### 부수 기록 — `uiEntityMax` 172 / 173, 여유 1
+
+27a·27b 이후 최대값 파일은 `HeadquartersUI.ui` **172**다. 즉 그 화면에 엔티티 1개만 더해도 게이트가 깨진다.
+`Architecture_Audit_Report.md`에 조건("기능 추가 시 프리팹화 동반, 예산 상향 금지")과 참조 구현
+(`GetChampionsRosterButtons` · `EnsureFormationCandidateSlots`)을 기록했다.
+
+---
+
+## 12. 진행 상황 총결산 (2026-08-27, P2-3 완료 시점)
+
+### 12.1 계획서는 아직 완료되지 않았다
+
+`failures=112`. 계획서에 배정된 항목은 **P2-4 하나와 R-5 하나만 남았지만**, 그 둘을 끝내도 0이 되지
+않는다. §6.2 마지막 문단이 예고한 지점에 도달했다 — **소유자 판단이 필요하다**(§12.3).
+
+### 12.2 항목별 상태
+
+| ID | 항목 | 상태 | 현재 실측 |
+|---|---|---|---|
+| R-0 | tuning 역행 출처 | ✅ | e8403abf 특정, 검증 계약으로 판정 |
+| A-4 | `ROLE_DEPENDENCY` 13건 | 🟡 | **1건 잔여** (`ChampionsLeagueCatalogLogic→SeasonRewardDomainLogic`) |
+| A-7 | Bridge 직접 인증 허용목록 | ✅ | |
+| A-8 | 서버 권위 런 완주 | ✅ | |
+| A-10 | 로그 가드 | ✅ | `UNGUARDED_HOT_PATH_LOG` 0 |
+| A-11 | 루프 조회 | ✅ | `hotPathCatalogLookup` **0**, 예산 36 → 0 조임 |
+| R-1 | `mutual` 9 + `scc` 4 | 🟡 | `mutual` **0** ✅ / **`scc` 3 잔여** |
+| R-2 | `LAYER_DIRECTION` 2 | ✅ | `layerViolations` 0 |
+| R-3 | locale 고아 39 | ✅ | |
+| R-4 | `CLASS_METHOD_BUDGET` | ❌ | **5건 잔여** |
+| R-5 | 픽스처 비종료 2건 | 🔶 | **지점 1 해소**(`PLUNDER_LARGE` 306초 → 3.4초, §9.24) / 지점 2(챔피언스 공유 라운드 ~43분) 실측 완료·미해소. `RunDomainFixtures` 완주는 아직 불가 |
+| P2-1 | `Shared/UIShell` 분리 | ✅ | |
+| P2-2 | 역할↔폴더 모순 | ✅ | |
+| P2-3 | 평면 도메인 레이어화 | ✅ | `ROLE_FOLDER_MISMATCH` 0 + **실패 승격 완료** |
+| P2-4 | `Priority2` 개명 10건 | ❌ | **다음 작업** |
+| P4-1 | 벤더드 태깅 + 튜닝 이관 | 🟡 | 576 (develop 581 이하 ✅ / 예산 143 ❌) |
+| P4-2 | 규칙 조회 진단화 | ✅ | |
+| P4-3 | 클래스 예산 4건 | 🟡 | Player 2건 + ManualExplorationUI ✅ / **CharacterDetailUILogic · ExpeditionDispatchUILogic 잔여** |
+| P4-4 | 픽스처 분해 | ✅ | `methodLineBudgetMax` 605 → **182** |
+| P4-6 | UI 엔티티 | ✅ | `uiEntityMax` **172/173 여유 1** · manualUi 래칫 160 |
+
+**미배정으로 남은 것** — 계획서가 끝까지 단계를 주지 않은 항목:
+
+- `SELF_INJECTION_PARAM_BUDGET` 21 / `WRITE` 4 / `ANY_WRITE` 4 — **§1 우선순위 표에 ID가 없다.**
+  `any` 파라미터 영역이므로 착수 전 `Docs/Operations/Any_Parameter_Migration.md` **필수 Read**
+- `METHOD_LINE_BUDGET` **66건** / `CLASS_LINE_BUDGET` **33건** = 112건 중 **99건**
+
+### 12.3 소유자 판단이 필요한 지점
+
+남은 112건의 **88%가 예산 초과 2종**이다. §6.2가 "0 도달은 §4.4·§4.5를 40건 전량으로 확장할 때만
+가능하며 그 확장은 이 계획서 범위 밖"이라고 적었고, 이제 그 결정을 해야 한다.
+
+세 선택지를 제시한다.
+
+**① 전량 확장** — `oversizedClasses` 34개와 `METHOD_LINE_BUDGET` 66건을 전부 분해한다.
+- 얻는 것: `failures` 0
+- 비용: `HeadquartersUILogic` 사례 기준으로 클래스당 1~2커밋 + Play 검증. 34클래스면 대규모 작업이고
+  §9.2-4가 경고한 대량 커밋 사고 위험이 가장 높은 구간이다
+- 조건: 잘라낸 Support가 전부 실질 책임을 가져야 한다. 껍데기를 만들면 §3.2 위반이고 지표만 좋아진다
+
+**② 상위 N건만** — 예산 대비 초과폭이 큰 것만 정리하고 나머지는 명시적 부채로 기록한다.
+- 초과폭 상위: `AutoExplorationDecisionLogic` 1,761/750(2.3배) · `ChampionsMatchDomainLogic` 1,458/600(2.4배) ·
+  `AutoExplorationPathfindingLogic` 956/600 · `ManualExplorationRunDomainLogic` 972/600
+- 이 4개만 해도 구조적 이득이 크다. `ChampionsMatchDomainLogic`은 §3.2 방향 수정 후 분해 예정이었다
+
+**③ 예산 자체를 재검토** — 역할별 예산이 이 프로젝트 규모(457클래스)에 맞는지 다시 정한다.
+- ⛔ **이건 마지막 선택지이고 조건이 엄격하다.** `budgets` 상향은 §9.1-5가 금지한다.
+  예외가 되려면 §10.5가 정한 4조건과 같은 수준의 근거가 필요하다 — 초과 원인이 부주의가 아니라
+  검증된 설계라는 것, 그리고 **초과 클래스별 원장**. 34건 전량에 원장을 쓰는 비용이 ①보다 싸지 않다
+- 권하지 않는다. 다만 `METHOD_LINE_BUDGET` 66건 중 `*ViewBindingLogic:Bind`류(자동 생성 성격)가
+  있다면 **그 부류만** 성격을 재판정할 여지는 있다
+
+**권고: ②.** ①은 지금 브랜치에서 감당할 범위를 넘고, ③은 원칙을 흔든다. ②로 상위 4건을 처리하고
+나머지 30건은 `Architecture_Audit_Report.md`에 **기한 없는 부채가 아니라 다음 마일스톤 항목으로**
+명시 기록하는 것이 정직하다.
+
+### 12.4 이번 턴 사고 2건 — 기록과 교훈
+
+**사고 1: `Combat/Domain` 재귀 삭제 (복구 완료)**
+
+되돌리기 중 빈 폴더로 가정해 `Remove-Item -Recurse`를 실행했고 기존 전투 도메인 8쌍이 삭제됐다
+(`.mlua` 457 → 449). `git checkout`으로 복원했다.
+
+복구 완전성을 독립 검증했다 — `Combat/Domain` 8쌍 16파일 존재, `.mlua`/`.codeblock` **457/457**,
+`git ls-files` 전량이 워킹트리에 존재(누락 0).
+
+**교훈에 한 줄을 더한다.** 워커가 적은 "재귀 삭제 금지, `git mv` 역방향만"은 맞다. 여기에:
+**복구가 가능했던 이유는 그 8쌍이 커밋되어 있었기 때문이다.** 같은 실수를 미커밋 신규 파일에
+저지르면 복구 수단이 없다. 따라서 **폴더 정리 작업은 이동 대상이 전부 커밋된 상태에서만 시작한다.**
+
+**사고 2: 네 번째 경로 계약 종류 — 내용 해시에 경로가 들어간다**
+
+`combat_regression.cjs:111`의 `computeSourcePin()`이 해시 payload를 `상대경로\n본문`으로 만든다.
+따라서 **`Combat/` 내부 이동만으로 `COMBAT_REGRESSION_FAILED`가 난다**(112 → 113).
+`HeadlessCombatLogic` 이동을 철회하고 면제에 사유를 남긴 판단이 옳다.
+
+이것으로 경로 계약이 4종으로 확인됐다. §9.21의 이동 전 점검 목록에 추가한다.
+
+| # | 종류 | 예 |
+|---|---|---|
+| 1 | 게이트 데이터의 경로 열 | `class_roles.csv` owner · `log_tier_inventory.json` |
+| 2 | 감사 스크립트의 경로 리터럴 | `audit_priority1/2_adoption.cjs` |
+| 3 | 면제 목록의 경로 | `package_adoption_manifest.json` `ruidLiteralFiles` |
+| 4 | **내용 해시 payload에 포함된 경로** | `combat_regression.cjs` `computeSourcePin` |
+
+4번은 grep으로 안 잡힌다 — 경로 문자열이 코드에 없고 **런타임에 조립**된다. 따라서
+**이동 후 `audit_release.cjs` 재실행으로만 검출된다.** §9.21 절차의 "failures 증가 0 확인"이
+이걸 잡는 유일한 단계이므로 생략 금지.
+
+### 12.5 면제 목록 검토 — 승인, 단 1건 구조 변경
+
+`role_folder_exemptions.csv` 17건을 읽었다. 각 행에 사유가 있고 대부분 실측을 인용한다.
+두 건은 조건이 명시된 보류다(`HeadlessCombatLogic` 재핀 / `AvatarAppearanceUILogic` 개명). 승인한다.
+
+**단 하나 고칠 것: `Shared/` 6건은 개별 면제가 아니라 표 규칙이어야 한다.**
+
+`AsyncSnapshotLogic` · `SharedStoragePolicyCatalogLogic` · `PersistenceCodecAliasCatalogLogic` ·
+`PersistenceRuntimePolicyCatalogLogic` · `PartyStatusHudViewPolicyLogic` ·
+`AudioSettingsApplicationLogic` 6건의 사유가 전부 같다 — "`Shared/`의 2차 폴더는 레이어가 아니라 영역".
+
+**이건 클래스 속성이 아니라 경로 속성이다.** 개별 행으로 두면 7번째 `Shared/` 클래스가 추가될 때
+누군가 아무 생각 없이 행을 하나 더 넣는다. 면제의 의미가 마모된다.
+
+조치: 게이트가 **`RootDesk/MyDesk/Shared/` 하위를 `ROLE_FOLDER_MISMATCH` 검사에서 구조적으로 제외**하게
+하고, 그 판단 근거를 `role_folders.csv`의 `note` 또는 검사 코드 주석에 한 번만 적는다.
+6개 행은 제거한다. 나머지 11건은 클래스별 판단이므로 목록에 남는다.
+
+### 12.6 정정 — 일곱 번째 수치 오보 (경미)
+
+`tuningNumberCandidates`가 571 → **576**으로 5 올랐다. P2-3 작업 중 유입됐고 보고에 없다.
+**개선 작업 중 이 지표가 오른 것이 세 번째다**(802 → 571 이후 576). 크기는 작지만 패턴이 반복된다.
+
+§4.2가 정한 4분류(라이브 튜닝 / 검증 계약 / 구조·프로토콜 / 결정론·픽스처)를 **신규 상수를 넣을
+때마다 적용**하도록 습관을 바꿔야 한다. 사후 정리로는 계속 새는 값이다.
+
+#### 출처 특정 — `b132fc3f` −2 + `19653457` +7 = 순증 +5
+
+동일 worktree에서 커밋별 `hardcode_inventory.cjs`를 실행했다. `5669d048`까지 **571**이었고,
+`b132fc3f`에서 **569**, 바로 다음 `19653457`에서 **576**이 됐다. P2-3 이동 커밋이 아니라 단계 27의
+UI 정적 슬롯→런타임 Clone 전환 두 커밋이 출처다.
+
+| 커밋 | 클래스 | 변화 | 후보 숫자 | 4분류 판정 |
+|---|---|---:|---|---|
+| `b132fc3f` | `HeadquartersLifecycleSupportLogic` | −7 | 기존 고정 슬롯 index `3..9` 제거 | 구조·프로토콜 계약 제거 |
+| `b132fc3f` | `HeadquartersUILogic` | +5 | clone 격자 `280`×2, `86`, `150`, `214` | **구조·프로토콜 계약** — 제거된 `.ui` 슬롯의 저작 좌표를 런타임에 복원 |
+| `19653457` | `ExpeditionPresentationUILogic` | +7 | clone 격자 `420`×2, `210`×2, `190`, `198`, `188` | **구조·프로토콜 계약** — 제거된 `.ui` 카드의 저작 좌표·크기를 런타임에 복원 |
+
+따라서 +5는 라이브 밸런스 유입이 아니며 CSV 이관 대상도 아니다. 다만 커밋 시점에 4분류를 기록하지
+않아 세 번째 오보가 생겼다. `Architecture_Guide.md`에 **신규 숫자는 같은 변경에서 4분류하고 ①만 typed
+CSV로 보내며 ②~④는 존치 근거를 남긴다**는 규칙을 추가했다.
+
+---
+
+## 13. P2-4 검증 (2026-08-28)
+
+### 13.1 판정 — 이름 변경 자체는 정확하다. 마무리 4건이 남았다
+
+게이트는 `failures=112` / `warnings=22`로 P2-3 종료 시점과 동일하다. 이름 변경은 지표를 바꾸지
+않아야 하므로 이것이 정상이다. `.mlua`/`.codeblock` **457/457** 유지, `class_roles.csv` 정합
+(`ROLE_UNREGISTERED` 0).
+
+**확인된 것:**
+
+- 12개 클래스 개명이 1커밋 1클래스로 분리됨(`291a45f8` ~ `0ff291bb`)
+- `.codeblock` 재등록을 Maker가 생성한 결과로 커밋(`1140e5cc`) — 손으로 편집하지 않음
+- `MILESTONE_PREFIX_PATH` / `MILESTONE_PREFIX_REFERENCE`에 `Priority\d` 판정 추가(`aea2cac7`),
+  `tools/msw/` 는 `isToolSource`로 제외
+- **§12.5 지시 정확히 이행** — `role_folder_exemptions.csv` 17행 → 9행. `Shared/` 6건을 개별 면제에서
+  빼고 `audit_phase0.cjs:50-53, 168-174`의 **구조적 제외**로 옮기고 사유를 주석으로 한 번만 적었다.
+  요청한 그대로다
+
+### 13.2 RPC 이름 보존 판단 — 옳다. 단 기록이 없다
+
+`GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`으로 클래스는 개명했으나
+**RPC 메서드 이름 `RequestGetPriority2Features`는 6개 파일에 그대로 남겼다.**
+
+```text
+RequestRateLimitData.csv:100                    RequestGetPriority2Features,3,0.5,95,...
+HeadquartersUILogic.mlua:226,744,765            호출 + operation 문자열 2곳
+HeadquartersLifecycleSupportLogic.mlua:103      호출
+GameRequestBridgeFeatureLogic.mlua:18,20        @ExecSpace("Server") 선언 + 위임
+GameRequestBridgeLiveOpsLogic.mlua:22,23        leaf 메서드 + DispatchRead 키
+PersistenceRuntimePolicyCatalogLogic.mlua:339   functionName 매핑
+```
+
+**이 보수적 판단은 옳다.** §5.3이 요구한 "RPC 이름 계약 확인 선행"의 결론이 "바꾸지 않는다"인 것이고,
+근거가 실재한다 — `RequestRateLimitData.csv`가 RPC 이름을 키로 쓰고
+`PersistenceRuntimePolicyCatalogLogic`이 `functionName`으로 매핑한다. 이름을 바꾸면 세 계약을
+동시에 옮겨야 하고 클라이언트 호출 표면도 바뀐다.
+
+**문제는 이것이 어디에도 기록되지 않았다는 것이다.** 그리고 게이트도 잡지 않는다 —
+`priorityTokenPattern`이 `(^|[^A-Za-z0-9_])priority\d+`라서 `RequestGet`**`Priority2`**`Features`처럼
+**식별자 중간에 있는 토큰은 매치되지 않는다**(앞 문자가 `t`). 즉 **의도적 보존과 실수로 남은 것이
+구분되지 않는 상태**다.
+
+조치: `role_folder_exemptions.csv`와 같은 방식으로 **RPC 이름 보존 사유를 명시 기록한다.**
+둘 중 하나면 된다.
+
+- `Docs/GDD_Appendices/03_API_List.md` 또는 `17_Runtime_Implementation_Contract.md`에
+  "`RequestGetPriority2Features`는 이름이 계약이므로 개명 대상에서 제외한다 — 근거:
+  `RequestRateLimitData` 키 · `PersistenceRuntimePolicyCatalogLogic` 매핑 · 클라이언트 호출 표면"
+- 또는 `GameRequestBridgeFeatureLogic.mlua:18` 선언 바로 위 주석 한 줄
+
+기록하지 않으면 다음 사람이 "개명 누락"으로 보고 고치려 들고, 그때 세 계약이 깨진다.
+
+### 13.3 남은 마무리 4건
+
+**① `RootDesk/MyDesk/Priority2/` 폴더가 남아 있다**
+
+```text
+RootDesk/MyDesk/Priority2.directory
+RootDesk/MyDesk/Priority2/Catalog.directory
+RootDesk/MyDesk/Priority2/Catalog/     (스크립트 0개)
+```
+
+`.mlua`는 전부 도메인으로 나갔지만 폴더와 Maker 폴더 메타데이터가 남았다. **게이트가 잡지 못한다** —
+`milestoneSources`는 `mlua` · `datasets` · `localeDatasets` · `csv` · `mswTools`이고 `.directory`는
+포함되지 않는다.
+
+`MILESTONE_PREFIX_PATH`의 의도가 "마일스톤 이름이 프로덕션 경로에 나타나지 않는다"이므로, 빈 폴더도
+그 의도에 어긋난다. 제거하고 Maker Refresh로 메타데이터 정합을 확인한다.
+
+⛔ **§12.4 사고 1을 반복하지 마라.** 재귀 삭제 금지. 이 폴더가 정말 스크립트 0개인지 먼저 확인하고
+(`git ls-files RootDesk/MyDesk/Priority2`), `.directory` 2개만 `git rm`한 뒤 빈 디렉터리를 정리한다.
+
+**② `class_roles.csv`의 `note` 29행이 "Priority2 official package integration"이다**
+
+`tools/msw/` 제외로 게이트를 통과한다. 이건 **이름이 아니라 출처 기록**이므로 남길 근거가 있다 —
+벤더드 위젯 킷의 출처를 남긴 것과 같은 성격이다(§4.1). 다만 판단을 명시해야 한다.
+
+- 남긴다면: `class_roles.csv` 헤더 주석이나 `Architecture_Guide.md`에 "`note`의 `Priority2`는
+  출처 기록이며 이름 규약 대상이 아니다"를 한 줄
+- 바꾼다면: "official package integration (2026-07 도입)" 같은 시점 표기로 대체
+
+**어느 쪽이든 결정을 적어라.** 지금은 제외 규칙 덕에 조용히 통과하는 상태다.
+
+**③ `tuningNumberCandidates` 576 — §12.6의 +5 출처 특정이 안 됐다**
+
+지표가 그대로다. 개선 작업 중 이 지표가 오른 것이 세 번째이므로 출처를 기록해야 한다.
+
+**④ §12.4 사고 1 교훈 한 줄과 P2-4 진행 기록이 계획서에 없다**
+
+`4c4b9182`(§9.22) 이후 `docs:` 커밋이 없다. 다음 두 개를 기록한다.
+
+- 사고 1 교훈 보강 — **복구가 됐던 이유는 그 8쌍이 커밋되어 있었기 때문이다. 미커밋 신규 파일이면
+  복구 수단이 없다. 폴더 정리는 이동 대상이 전부 커밋된 상태에서만 시작한다**
+- P2-4 완료 기록 — 12개 개명 목록, RPC 이름 보존 판단과 근거(§13.2), 게이트 확장 범위와
+  `tools/msw/` 제외 사유
+
+---
+
+### 9.23 단계 28 P2-4 — `Priority2` 개명 13건 + §13.3 마무리 4건 완료 ✅
+
+`failures` **112 유지**, `warnings` **22 유지**, `.mlua`/`.codeblock` **457/457**, `uiEntityMax` 172.
+개명과 기록 작업이므로 지표가 변하지 않는 것이 정상이고, 실제로 변하지 않았다.
+
+#### 개명 13건 (1커밋 1클래스)
+
+계획서 §12.2는 10건, §13.1은 12건으로 적었으나 **실측 13건**이다(`git log -M` 이름 변경 추적).
+`1c1d9beb`가 범위 앞단에 있어 §13.1의 `291a45f8~0ff291bb` 구간 표기에서 빠졌다 — **여덟 번째 수치
+오보이고, 이번에는 검증 측 오보다.**
+
+| 커밋 | 이전 이름 | 새 이름·위치 |
+|---|---|---|
+| `1c1d9beb` | `Priority2DialogCatalogLogic` | `Dialog/Catalog/DialogCatalogLogic` |
+| `291a45f8` | `Priority2LiveOpsCatalogLogic` | `LiveOps/Catalog/LiveOpsCatalogLogic` |
+| `deb79743` | `Priority2ObjectiveCatalogLogic` | `Objectives/Catalog/ObjectiveCatalogLogic` |
+| `fba9cd69` | `Priority2MailCatalogLogic` | `Mail/Catalog/MailCatalogLogic` |
+| `5aa3231e` | `Priority2OperatorCatalogLogic` | `Operator/Catalog/OperatorCatalogLogic` |
+| `8ac39b5a` | `Priority2CatalogLogic` | `Shared/Catalog/FeatureCatalogLogic` |
+| `68a8d5c5` | `Priority2KeyboardInputComponent` | `Shared/UIShell/Screen/UIScreenKeyboardInputComponent` |
+| `2fdc5adc` | `Priority2KeyboardRouterLogic` | `Shared/UIShell/Screen/UIScreenKeyboardRouterLogic` |
+| `bd701f28` | `Priority2UIScreenRouteLogic` | `Shared/UIShell/Screen/UIScreenRouteLogic` |
+| `c2a6edc1` | `GameRequestBridgePriority2Logic` | `Shared/Networking/GameRequestBridgeFeatureLogic` |
+| `6ca5f720` | `Priority2FeatureClientLogic` | `LiveOps/UI/FeatureClientLogic` |
+| `f3b06793` | `Priority2LiveOpsOverrideSupportLogic` | `LiveOps/Infrastructure/LiveOpsOverrideSupportLogic` |
+| `0ff291bb` | `Priority2SharedStorageLogic` | `Shared/Storage/SharedStorageLogic` |
+
+`.codeblock` 재등록은 Maker가 생성한 결과를 그대로 커밋했다(`1140e5cc`). 게이트 확장은 `aea2cac7` —
+`MILESTONE_PREFIX_PATH`/`MILESTONE_PREFIX_REFERENCE`에 `Priority\d` 판정을 넣고 `tools/msw/`는
+`isToolSource`로 제외했다(게이트 스크립트 자신이 마일스톤 이름을 **검사 대상 문자열로** 들고 있어야
+하므로 제외가 필수다).
+
+#### ① `Priority2/` 잔여 폴더 제거 — **다섯 번째 경로 계약 사고를 여기서 밟았다**
+
+절차는 지시대로 했다. `git ls-files RootDesk/MyDesk/Priority2`로 추적 파일이 `.directory` **2개뿐**,
+실디스크에도 스크립트 0개임을 먼저 확인한 뒤 그 2개만 `git rm`하고, 빈 디렉터리는
+`[System.IO.Directory]::Delete(path, $false)`(**비재귀** — 비어 있지 않으면 예외로 멈춘다)로 정리했다.
+재귀 삭제를 쓰지 않았고 `.directory`의 `EntryKey` 2개가 다른 파일에서 참조되지 않는 것도 확인했다.
+
+**그런데 삭제 직후 `failures`가 112 → 113으로 올랐다.** `PRIORITY2_ADOPTION_AUDIT_FAILED`이고 원인은
+위반이 아니라 **`ENOENT` 예외**다 — `audit_priority2_adoption.cjs:73`의 `priority2Roots`에 `"Priority2"`가
+있어 `readdirSync`로 걷다가 죽었다. §10.9가 "세 번째로 밟았다"고 적은 그 함정이고, §12.4가 4종으로
+정리한 그 목록의 2번(감사 스크립트의 경로 리터럴)이다.
+
+같은 커밋에서 고쳤다. 옛 `Priority2/Catalog` 6개 클래스는 5개가 이미 스캔 루트인 도메인
+(`Dialog`·`LiveOps`·`Mail`·`Objectives`·`Operator`)으로 갔고, `FeatureCatalogLogic`만 `Shared/Catalog`로
+나갔다. **`Shared`를 스캔 루트로 추가하지 않았다** — `Shared/Storage/SharedStorageLogic`이 유일하게
+인가된 `_DataStorageService` 소유자이므로 `DIRECT_STORAGE_LEAK`이 대량 오검출된다. 그래서 그 한 파일만
+명시 목록으로 추가하고 사유를 주석에 적었다(`_AdminLogic`/`_DataStorageService` 둘 다 0 확인).
+
+**교훈: 빈 폴더 삭제도 "이동"이다.** 경로를 든 게이트를 같은 커밋에서 갱신해야 하고, 검출 수단은
+`audit_release.cjs` 재실행 하나뿐이다. 삭제만 하고 넘어가면 다음 사람이 `ENOENT`를 받는다.
+
+#### ② `class_roles.csv`의 `note` `Priority2` 29행 — **존치 결정**
+
+`note`는 클래스의 **출처 기록**이고 이름 계약이 아니다. 벤더드 위젯 킷 출처를 남긴 것과 같은 성격이며
+(§4.1), 지우면 이 29개 클래스가 공식 패키지 도입분이라는 사실을 추적할 곳이 없어진다.
+
+통과 이유도 정확히 적어 둔다 — 이 파일은 `tools/msw` 아래의 `.csv`이고, 게이트의 `milestoneSources`는
+`RootDesk/MyDesk/Data`의 `.csv` + `tools/msw`의 `.cjs`/`.js`/`.mjs`이므로 **애초에 검사 대상이 아니다.**
+`isToolSource` 제외는 그 위에 겹쳐진 두 번째 층이다. 즉 **통과는 판정이 아니라 미검사**이므로 판정을
+`Architecture_Guide.md` §8.2에 한 번 적었다.
+
+#### ③ `tuningNumberCandidates` 576 — 출처 특정 재실측으로 확인
+
+§12.6의 출처 특정(`b132fc3f` −2 / `19653457` +7 = 순증 +5)을 이번 턴에 독립 검증했다.
+`hardcode_inventory.cjs` 실측으로 후보 숫자가 그 표와 정확히 일치한다.
+
+| 파일 | 실측 tuning 후보 | §12.6 표와 대조 |
+|---|---|---|
+| `HeadquartersUILogic:580-581` | `280`×2 · `86` · `150` · `214` | +5 일치 |
+| `ExpeditionPresentationUILogic:233,239` | `420`×2 · `210`×2 · `190` · `198` · `188` | +7 일치 |
+| `HeadquartersLifecycleSupportLogic` | **0** | 제거된 고정 슬롯 index −7 일치 |
+
+4분류 판정은 **③ 구조·프로토콜 계약**이다 — 둘 다 `.ui`에서 제거한 정적 슬롯·카드의 **저작 좌표·크기를
+런타임 Clone이 복원하는 값**이고, 운영자가 조정할 밸런스가 아니다. 따라서 typed CSV 이관 대상이 아니며
+`TUNING_CANDIDATE_REGRESSION:actual=576:baseline=143`은 이 5개를 지워도 해소되지 않는다(P4-1 잔여).
+
+#### ④ 기록 — 계획서 밖의 정본 문서에도 남겼다
+
+계획서만 고치면 다음 사람이 규칙 문서에서 못 본다. 그래서 규칙은 `Architecture_Guide.md`에 넣었다.
+
+| 기록 | 위치 |
+|---|---|
+| 사고 1 교훈(재귀 삭제 금지 + **커밋된 상태에서만 폴더 정리 착수**) | `Architecture_Guide.md` §9.2-7 |
+| 폴더 삭제 시 경로를 든 게이트를 같은 커밋에서 갱신 | `Architecture_Guide.md` §9.2-8 |
+| 마일스톤 이름 규약과 기록된 예외(② 존치 판정 포함) | `Architecture_Guide.md` §8.2 |
+| RPC 이름 보존 근거 3개(§13.2) | `GDD_Appendices/03_API_List.md` §2.1 |
+
+#### §13.2 RPC 이름 보존 — 기록 완료, 파생 식별자 2개도 함께 기록
+
+`RequestGetPriority2Features`를 의도적으로 보존한 사실과 근거 3개(rate limit 키 · `functionName` 매핑 ·
+클라이언트 호출 표면)를 `03_API_List.md` §2.1에 표로 적었고, **게이트가 이 패턴을 못 잡는 이유**
+(`priorityTokenPattern`의 토큰 경계 — 앞 문자가 `t`)와 "개명 누락으로 보고 고치지 말라"는 경고를 함께
+남겼다.
+
+선언부 주석 대신 문서를 고른 이유는 **문서가 계약 기록의 정본이기 때문**이다. 이 사실은 한 선언부가
+아니라 세 파일에 걸친 계약(CSV 행 키 · 정책 매핑 · 호출 표면)이라 한 곳의 주석으로는 담기지 않고,
+개명을 시도하는 사람이 먼저 읽는 곳도 API 목록이다. 여기서 "예산 초과 클래스에 줄을 더하지 않으려고"
+라고 적었던 근거는 **사실과 다르므로 철회한다** — `GameRequestBridgeFeatureLogic`은 126줄이고
+`CLASS_LINE_BUDGET` 초과 목록에 없다.
+
+기록하면서 **같은 흐름의 마일스톤 이름 식별자 2개를 추가로 발견했다** —
+`HeadquartersLifecycleSupportLogic`의 지역 변수 `priority2Actions`와 뷰 핸들러 키
+`view.Handlers.priority2`(같은 파일 6곳, 파일 밖 참조 0). 게이트는 `.mlua`에서 **문자열 리터럴과 주석만**
+검사하므로 식별자인 이 둘도 잡지 못한다.
+
+#### §13.2 후속 — 잔존 식별자 2개 개명 완료 ✅ (커밋 `b99a076e`)
+
+처음 "누락이 아니라 미착수"로 기록했으나, 소유자 지시로 이번에 정리했다. 1커밋 1파일:
+
+| 이전 | 이후 | 위치 수 |
+|---|---|---|
+| `local priority2Actions` | `local featureRouteActions` | 선언 1 + `pairs` 순회 1 |
+| `view.Handlers.priority2` | `view.Handlers.featureRoutes` | 선언 1 + `table.insert` 1 + `ipairs` 2 |
+
+**RPC와 갈린 지점은 "게이트가 잡는가"가 아니라 "파일 밖 소비자가 있는가"다.** 둘 다 게이트
+미검출이지만, RPC는 CSV·정책·호출 표면 세 곳이 이름에 의존하고 이 둘은 의존자가 0이다.
+`view.Handlers`는 테이블 키라 외부 참조가 있었으면 **에러 없이 조용히 `nil`이 되는** 형태였으므로,
+개명 전에 `RootDesk`·`ui`·`tools`의 `.mlua`/`.ui`/`.cjs`/`.json`/`.csv` 전수 grep으로 참조 0을 먼저
+확인했다. 새 이름도 기존 참조 0을 확인한 뒤 골랐다.
+
+런타임 검증은 Play에서 실제 버튼 경로로 했다(직접 `Open()` 호출 금지 규정 준수):
+
+| 확인 | 로그 근거 |
+|---|---|
+| 4개 라우트 배선이 새 테이블에 그대로 담겼다 | `DE-P2 HOME_TILES visible=true count=4` (`ApplyFeatureVisibility`가 `view.Handlers.featureRoutes`를 순회) |
+| 본부 진입 | `DE-UI TRANSITION_DONE action=OPEN_PRODUCT_HOME layer=MODAL screen=PRODUCT_HOME` |
+| 4개 버튼 유효·활성 | `CHK ObjectivesButton/GuideButton/AdminButton valid=true enable=true` + `CHK liveops valid=true enable=true` |
+| 클릭 → 라우팅(플래그 없는 경로) | `LiveOpsButton` → `TRANSITION_DONE action=OPEN_LIVEOPS ... screen=LIVEOPS` |
+| 클릭 → 라우팅(페이로드 분기 `INTRO`) | `GuideButton` → `StartDialog ok=true` → `TRANSITION_DONE action=OPEN_DIALOG ... screen=DIALOG` |
+
+클릭은 `entity:SendEvent(ButtonClickEvent(entity))`로 넣었다 — 엔진 UI 버튼은 `maker_mouse_input`으로
+누를 수 없고(§운영규칙 R4), 이 방식은 개명된 테이블이 보관 중인 **실제 connection**을 타므로 배선
+검증으로 유효하다. `logs(kind="normal")` 에러 0, `logs(kind="build")` 신규 항목 0.
+게이트 `failures=112` / `warnings=22` / `.mlua`·`.codeblock` `457/457` 유지 —
+지역 식별자 개명이므로 `.codeblock` 재생성도 발생하지 않았다(`git status` 변경 1파일).
+
+### 9.24 [R-5] 픽스처 비종료 2건 — 지점 1 해소 ✅ / 지점 2 실측 완료·미해소 🔶
+
+> ⛔ **§16이 이 절의 시간 수치 전부를 철회한다.** 여기 적힌 51 ms · 306초 · 4.5초/스텝 · 43분은
+> 모두 `maker_execute_script` 동기 스택에서 나온 함정 값이다. 타이머 경계 뒤 실측은 라운드 355 ms,
+> 스위트 166건/6.1초다. **"비종료"라는 관측 자체가 측정 경로의 산물이었다.**
+
+§6.6의 개선 방향 1~3을 실행했다. 두 지점 모두 **무한 루프가 아니라 선형 벽시계 비용**이다 —
+이건 추정이 아니라 아래 실측이다. 측정은 Maker Play Test의 `server_main` 컨텍스트에서
+`DateTime.UtcNow.Elapsed`(ms) 차이로 했다.
+
+#### 지점 1 — `PLUNDER_LARGE` (CSV 86행): 원인 특정 → 상한 하향 → 통과 ✅
+
+**원인은 `AllocateLargestRemainder`가 아니다**(§6.6의 배제 힌트가 옳았다 — 그 잔여 루프는 대상
+수만큼만 돌아 6칸이면 6회다). 실제 비용은 `ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan`의
+**단위 1개당 추첨 1회** 구조다:
+
+```lua
+for drawIndex = 1, itemUnits do        -- itemUnits = 3000
+    local weights = {}
+    for _, resourceId in ipairs(orderedIds) do table.insert(weights, remaining[resourceId]) end
+    local pickedIndex = _DeterministicRandomLogic:WeightedIndexV1(seed,
+        battleKey .. ":item:" .. tostring(drawIndex), weights)
+    ...
+end
+```
+
+측정값(선형성 확인):
+
+| 입력 (자원 6종 × N) | `itemUnits` | `BuildRivalPlunderPlan` 1회 | 추첨당 |
+|---|---|---|---|
+| 6 × 25 | 75 | 3,807 ms | 50.8 ms |
+| 6 × 50 | 150 | 7,641 ms | 50.9 ms |
+| 6 × 100 | 300 | 15,402 ms | 51.3 ms |
+
+완전 선형이다. 원래 행은 `itemUnits=3000`이고 픽스처(`AuditPlunderPlan`)가 결정성 확인을 위해
+`BuildRivalPlunderPlan`을 **두 번** 부르므로 6,000 추첨 ≈ **306초**. 그래서 이 한 행이 스위트 전체를
+`DOMAIN_FIXTURE_OK`에 도달하지 못하게 막고 있었다.
+
+**추첨 1회가 왜 51ms인지**도 분해했다. 교차 Logic 호출 오버헤드가 아니라 **컴파일된 `.mlua`의 루프
+반복 자체**가 비싸다:
+
+| 측정 | 값 | 해석 |
+|---|---|---|
+| MakerScript 빈 루프 50회 | 35 ms | 0.7 ms/반복 (외곽 루프 비용) |
+| `HashV1(seed, 1바이트)` 50회 | 246 ms | 4.9 ms/호출 → 호출 오버헤드 ≈ 4.2 ms |
+| `HashV1(seed, 100바이트)` 50회 | 8,000 ms | 160 ms/호출 → 추가 99바이트가 155 ms |
+
+즉 `HashV1`의 바이트 루프 **1반복 ≈ 1.57 ms**다. 추첨 1회는 weights 적립 6 + total 합산 6 + 해시 ~14
++ 선택 스캔 ≤6 ≈ 26~32 반복이고, ×1.57 ms ≈ 41~50 ms로 실측 51 ms와 맞는다. **판정: 수천 회 반복하는
+단위별 루프는 이 환경에서 성립하지 않는다.**
+
+**제품 경로 여부(§6.6 방향 3) — 스트레스 전용 값이다.** 근거:
+
+| 원래 행의 입력 | 제품 규칙상 도메인 |
+|---|---|
+| `winner.maxSupply = 100000` | `START_MAX_SUPPLY_BASE` 규칙의 선언 최대가 **1000** |
+| `loser.supply = 9999` | 같은 규칙 최대 1000 |
+| 자원 6종 × 1000 = 6,000 단위 | `MANUAL_ITEM_REWARD_UNITS_PER_ELIGIBLE_NODE` = **10**(노드당), 주간 보너스 +2. 6,000 단위는 노드 600개분 |
+| — | 같은 CSV의 다른 보상/약탈 행은 전부 3·5·7·10·24 규모 |
+
+따라서 §6.6이 허용한 "상한 하향 + CSV `note`에 이유 기록"을 적용했다. 새 값은 **6종 × 10 = 60 단위
+→ `itemUnits=30`**, `maxSupply=1000`, `loser.supply=999`(→ `supplyAmount=999`). 60 단위를 6종에
+10개씩 나누면 추첨 중 자원이 고갈되므로 `remaining <= 0` 가드·보존·비음수는 그대로 검증되고,
+승자 최대공급 클램프는 이미 `PLUNDER_SUPPLY_CAP`이 덮는다. 하향 사유는 CSV `note`에 적었다.
+
+**검증(Play, `server_main`)**: 데이터셋 재적재 후 그 행만 단독 실행 →
+`PROF plunderLargeRow pass=true ms=3423`. **306초 → 3.4초, 통과.**
+
+> ⚠ 운영 메모: `.csv` 데이터셋 편집은 `stop → refresh_workspace → play` **1회로는 반영되지 않았다.**
+> 첫 사이클 후 서버에서 읽은 `expectedJson`이 여전히 구값이었고, 같은 사이클을 한 번 더 돌린 뒤에야
+> 신값이 들어왔다. 데이터셋을 고친 뒤에는 값으로 반영을 **확인하고** 다음 단계로 가야 한다.
+
+#### 지점 2 — 챔피언스 공유 라운드: 실측 완료, 미해소 🔶
+
+`VerifyStrategyLoggingSanitization`(리뱀프 시나리오 12)의 `SubmitRound` → `ResolvePendingRound` →
+`ChampionsSimulationDomainLogic:SimulateSharedChampionshipRound` →
+`AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot`이 비용 지점이다.
+
+**먼저 §6.6의 관측 전제를 정정한다.** "90초에 `SHARED_ROUND_STEP i=1`까지만 진행"은 *1스텝만 돌았다*는
+뜻이 아니다. 그 로그는 `actionIndex == 1 or actionIndex % 16 == 0`에서만 찍힌다. 따라서 `i=1`만 보였다는
+것은 **16스텝 미만**이라는 뜻이다.
+
+실측(로그 타임스탬프):
+
+| 관측 | 값 |
+|---|---|
+| 루프 상한 | `DE-AUTO SHARED_ROUND_STEPS max=576 parties=6` (`AUTO_MAX_STEPS` 96 × 파티 6) |
+| 1 `actionIndex` = 1 파티 스텝 | `SimulateFrozenSnapshotStep`을 스텝당 1회 호출, 행동 파티 1개 선택 |
+| 파티 진행 | P02(i=1, 11:56:58) → P03(11:57:03) → P04(11:57:07) → P05(11:57:12) → P06(11:57:14) |
+| 스텝당 벽시계 | **약 4.5초** |
+| 라운드 1회 외삽 | 576 × 4.5초 ≈ **43분** |
+
+파티 순서가 정상 순환하고 상한이 576으로 유한하므로 **무한 루프가 아니다.** 90초 창에서는 ~20스텝만
+진행하고, 다음 로그(i=16)는 i=1로부터 약 68초 뒤라서 관측 창에 걸리지 않았다.
+
+내부 계측은 스텝당 비용이 한 곳에 몰려 있지 않다고 말한다:
+
+```text
+DE-AUTO STEP_TIMING party=P02 cmd=MOVE_PARTY select=0.07 choose=2.462 apply=2.72 total=5.252
+DE-AUTO BT_TIMING  party=P02 edgeIndex=0.734 ownRoutes=0.735 intel=0.576 forced=0.068
+                            overlays=0.209 incidental=0.0 main=0.018 frontier=0.017 total=2.357
+```
+
+`choose`(BT 틱 2.357 포함)와 `apply`가 반반이고, BT 내부도 `edgeIndex`·`ownRoutes`·`intel`로 분산돼
+있다. §2.6(A-11)이 다룬 프로즌 스냅샷 경로와 같은 파일이라는 §6.6의 지적은 맞다.
+
+**미해결로 남기는 모순 하나** — 내부 계측 `total=5.252`와 실측 벽시계 4.5초가 **약 570배** 어긋난다.
+둘 중 하나가 다른 것을 재고 있다는 뜻이고, 어느 쪽인지 확인하지 못했다. 후보는 (a) `STEP_TIMING`
+구간이 스텝 전체를 감싸지 않는다, (b) 스텝당 5~6회 찍히는 진단 로그(`LEGAL_INTEL`·`BT_TIMING`·
+`BT_TICK`·`SEARCH_COUNTS`·`STEP_TIMING`, Maker 로그는 항목마다 스택 트레이스를 동반한다)의 배출
+비용이 계측 구간 밖에서 서버 스레드를 붙잡는다. **(b)라면 이건 제품 결함이 아니라 진단 로그 밀도
+문제이고 해법이 완전히 달라진다**(`IsPublishedPlay()` 가드는 일부 로그에만 걸려 있다). 다음 착수자는
+이 570배를 먼저 확정해야 한다 — 확정 전에는 어떤 최적화도 대상을 잘못 고를 수 있다.
+
+이 지점은 값 하향으로 우회할 수 없다. 576은 `AUTO_MAX_STEPS`(96) × 파티 수(6)이고 96은 제품 규칙이며,
+파티 6명은 이 시나리오의 검증 대상 그 자체다. 그래서 지점 1과 달리 **손대지 않았다.**
+
+#### R-5 완료 판정 대비 현황
+
+§6.6의 완료 판정은 "`RunDomainFixtures` 전체가 종료하고 `DOMAIN_FIXTURE_OK cases=/failed=`가 관측되며
+그 수치가 새 기준선으로 기록"이다. 지점 2가 남아 있어 **아직 미달**이다 — 지점 1을 고쳐도 리뱀프
+시나리오 12가 라운드당 ~43분을 쓰므로 스위트는 여전히 완주하지 않는다. 지점 1은 **필요조건 하나를
+제거한 것**이고, 새 기준선 기록은 지점 2 해소 이후다.
+
+#### 다음
+
+R-5 지점 2 — 위 570배 모순 확정이 선행 과제다. §12.3의 예산 초과 99건은 **소유자 결정 대기**이며
+착수하지 않는다.
+
+---
+
+## 14. 최종 결산 (2026-08-28) — 계획서는 끝나지 않았다
+
+`failures=112` / `warnings=22` / `.mlua`·`.codeblock` **457/457** / 워킹트리 clean.
+`HeadquartersLifecycleSupportLogic`의 `priority2` 잔존은 **103행의 `RequestGetPriority2Features` 하나**뿐이고
+이는 §13.2가 보존을 판정한 RPC 이름이다. 개명은 완결됐다.
+
+### 14.1 배정 항목 최종 상태
+
+| ID | 항목 | 상태 |
+|---|---|---|
+| R-0 · A-7 · A-8 · A-10 · A-11 · R-2 · R-3 | | ✅ 완료 |
+| P2-1 · P2-2 · P2-3 · P2-4 · P4-2 · P4-4 · P4-6 | | ✅ 완료 |
+| **R-5** | 픽스처 비종료 2건 | 🟡 **지점 1 ✅ / 지점 2 미해결** |
+| A-4 | `ROLE_DEPENDENCY` | 🟡 1건 잔여 (`ChampionsLeagueCatalogLogic→SeasonRewardDomainLogic`) |
+| R-1 | `mutual`/`scc` | 🟡 `mutual` 0 ✅ / `scc` **3** |
+| R-4 | `CLASS_METHOD_BUDGET` | ❌ **5건** |
+| P4-1 | 튜닝값 이관 | 🟡 576 (develop 581 이하 ✅ / 예산 143 ❌) |
+| P4-3 | 클래스 예산 4건 | 🟡 **`CharacterDetailUILogic` · `ExpeditionDispatchUILogic` 잔여** |
+
+**미배정 잔여:**
+
+- `SELF_INJECTION_PARAM_BUDGET` **21** / `WRITE` **4** / `ANY_WRITE` **4** — §1에 ID가 없다.
+  착수 전 `Docs/Operations/Any_Parameter_Migration.md` **필수 Read**
+- `METHOD_LINE_BUDGET` **66** + `CLASS_LINE_BUDGET` **33** = 112건 중 **99건** — §12.3 소유자 결정 대기
+
+**이연 항목(사유 기록됨):**
+
+- `HeadlessCombatLogic` 이동 + `sourcePin` 재핀
+- `AvatarAppearanceUILogic` 개명(역할 변경 대신)
+- `ClientDisplaySettingsLogic` 역할 재판정 — Expedition 4개 `*PolicyLogic` 재판정의 선행 조건
+
+### 14.2 R-5 지점 1 — 승인. §6.6이 허용한 경로를 정확히 밟았다
+
+> ⚠️ **§16이 이 절을 대체한다.** 아래의 `추첨당 ~51 ms` · `306초` · 상한 하향 결정은 모두
+> `maker_execute_script` 동기 스택에서 나온 함정 수치에 근거했다. 상한은 §16.4에서 되돌렸다.
+
+`BuildRivalPlunderPlan`이 단위 1개당 추첨 1회를 도는 **선형 비용**임을 실측으로 확정하고
+(75/150/300단위 → 3,807/7,641/15,402 ms, 추첨당 ~51 ms 일정), 원래 행이 3,000단위 × 결정성 확인
+2회 = 6,000추첨 ≈ 306초임을 산출했다. 추첨 51 ms의 내부 분해(교차 Logic 호출 ~4.2 ms가 아니라
+컴파일된 `.mlua` 루프 1반복 ≈ 1.57 ms)까지 갔다.
+
+제품 경로 판정 근거가 실재한다 — `maxSupply=100000`이 `START_MAX_SUPPLY_BASE` 선언 최대 1000을 넘고,
+6,000단위는 노드당 10단위 기준 600노드분이며 같은 CSV의 다른 행은 3~24 규모다. **스트레스 전용이다.**
+§6.6이 "픽스처 상한 하향 + CSV `note`에 사유"를 허용했고 그대로 했다. 306초 → 3,423 ms, `pass=true`.
+
+#### 다만 상한 하향으로 잃은 것을 기록해야 한다
+
+`itemUnits` 3,000 → 30이면 **선형 비용 특성 자체가 더 이상 픽스처의 감시 대상이 아니다.**
+장래에 제품 변경으로 실제 화물이 커지면 이 행은 잡아주지 않는다. `note`에 한 줄 더한다 —
+"이 행은 결정성·보존·비음수를 검증하며 **비용 특성은 검증하지 않는다**".
+
+#### 그리고 실측값 자체가 별 항목이다
+
+추첨당 51 ms는 스트레스 값이 아니라 **상수**다. 실제 규모 3~24단위면 **약 150 ms ~ 1.2초**다.
+서버 권위 경로에서 라이벌 약탈 한 번에 1.2초는 요청 예산 관점에서 확인이 필요하다.
+결함으로 단정하지 않는다 — 이 경로가 동기 요청 안에서 도는지, 비동기 잡인지 확인해야 판정된다.
+**[R-6]으로 분리한다**(§14.4).
+
+### 14.3 R-5 지점 2 — 미해결. 그리고 이것이 남은 항목 중 가장 중요하다
+
+> ⛔ **철회. §16이 이 절을 대체한다.** 실측 결과 공유 라운드는 **355 ms**이고 스텝 수는 576이 아니라
+> **66**이다. 아래의 43분·570배·(a)/(b) 이분법은 전부 성립하지 않는다(§16.1 · §16.2).
+
+`SHARED_ROUND_STEPS max=576`(= `AUTO_MAX_STEPS` 96 × 파티 6), 스텝당 벽시계 ~4.5초 → **라운드당 ~43분.**
+파티가 P02→P06 정상 순환하므로 무한 루프가 아니다. 값 하향으로 우회할 수 없다 — 96은 제품 규칙이고
+파티 6명이 그 시나리오의 검증 대상이다. **지점 1과 성격이 완전히 다르다.**
+
+**미해결 모순을 그대로 남긴 판단이 옳다.** 내부 계측 `STEP_TIMING total=5.252`와 실측 벽시계 4.5초가
+**약 570배** 어긋난다. 후보는 두 개이고 **해법이 정반대다.**
+
+| 후보 | 성격 | 해법 |
+|---|---|---|
+| (a) 계측 구간이 스텝 전체를 감싸지 않음 | 계측 결함 | 계측을 고쳐 진짜 비용 위치를 찾는다 |
+| (b) 스텝당 5~6회 진단 로그 배출이 계측 밖에서 서버 스레드를 붙잡음 | **로그 밀도 문제** | 로그를 가드한다 — §2.2 A-10과 같은 부류 |
+
+**(b)일 가능성을 가볍게 보지 마라.** A-10이 `UNGUARDED_HOT_PATH_LOG` 45건을 처리했지만,
+그 게이트는 **문자열 결합이 있는 로그**를 대상으로 한다. 결합 없는 로그도 배출 비용은 있고,
+`AutoExplorationSimulationLogic`은 스텝당 5~6회 찍는다. 570배라는 격차는 계측 누락보다
+**배출 대기**로 설명하기 쉽다.
+
+⚠️ **(b)로 확인되면 이것은 픽스처 문제가 아니라 제품 결함이다.** 챔피언스 공유 라운드가 실제로
+43분 걸리면 그 기능은 출하할 수 없다. 반대로 로그를 가드해 해소되면 **로그가 서버 처리량을 지배하고
+있었다는 뜻**이므로, A-10의 범위를 "결합 있는 로그"에서 "반복 경로의 모든 로그"로 넓혀야 한다.
+
+**다음 착수자는 (a)/(b) 확정을 첫 작업으로 한다.** 확정 방법: 진단 로그를 전부 주석 처리한
+1회 실행으로 스텝 시간을 재측정한다. 시간이 그대로면 (a), 급감하면 (b)다. 이 한 번의 실험이
+해법을 가른다.
+
+### 14.4 [R-6] 신규 — `BuildRivalPlunderPlan` 추첨 51 ms의 요청 예산 적합성
+
+> ⛔ **철회(§16.6).** 51 ms는 상수가 아니라 동기 MakerScript 스택의 고정 비용이었다. 조사할 항목이 없다.
+
+- **문제**: 추첨당 ~51 ms가 상수이고 단위 수에 선형이다. 실제 규모 3~24단위 → 150 ms ~ 1.2초.
+- **판정 필요**: 이 경로가 동기 서버 요청 안에서 도는가, 비동기 잡인가. 동기면 1.2초는 과하다.
+- **조사 순서**: ① 호출 경로 추적(`ManualRewardSummaryDomainLogic` ← 어느 Application ← 어느 RPC)
+  ② 해당 RPC의 `RequestRateLimitData` 행과 타임아웃 확인 ③ 동기면 추첨 루프의 1.57 ms/반복을
+  줄일 수 있는지(결정론 계약 불변 유지) 또는 비동기화
+- ⛔ **결정론을 깨지 않는다.** 추첨 순서·시드 소비는 replay 계약이다(§5.0). 최적화가 지문을 바꾸면
+  `sourcePin` 재핀이 아니라 **되돌리기**가 정답이다.
+- **연결**: §14.3이 (b)로 판정되면 이 51 ms에도 로그 배출분이 섞여 있을 수 있다. **§14.3을 먼저 확정하라.**
+
+### 14.5 운영 메모 — `.csv` 데이터셋 반영은 사이클 2회
+
+`.csv` 편집이 `stop → refresh → play` **1회로 반영되지 않았고 같은 사이클을 두 번 돌린 뒤** 새 값이
+들어왔다. `.mlua`·`.ui`와 반영 시점이 다르다.
+
+**따라서 데이터 변경은 "refresh했으니 반영됐다"로 넘어가면 안 되고 값으로 확인해야 한다.**
+`workspace.md`의 반영 절차에 이 예외를 남긴다 — §6.7 규칙 3(`maker_logs` 잘림)과 같은 부류의
+도구 함정이고, 모르면 "데이터를 고쳤는데 안 먹는다"로 오진한다.
+
+### 14.6 §6.6 관측 전제 정정 승인
+
+`SHARED_ROUND_STEP`이 `i == 1 or i % 16 == 0`에서만 찍히므로 "90초에 `i=1`까지만 진행"은
+**1스텝이 아니라 16스텝 미만**이라는 뜻이다. §6.6이 "진행은 하고 있음 → 무한 루프가 아니라 비용"으로
+읽은 결론은 유지되지만, **근거가 된 숫자가 틀렸다.** 로그 샘플링 간격을 모른 채 로그 부재를 진행
+부재로 읽은 것이고, §6.7 규칙 3과 같은 실수다.
+
+---
+
+## 15. 리팩터링 종료 판정 (2026-08-28) — 중대 항목 1건
+
+이 계획서의 작업을 여기서 종료한다. 종료 시점에 **당장 처리해야 하는 것은 1건**이고 나머지는 부채다.
+
+### 15.1 프로젝트는 굴러간다
+
+| 확인 | 결과 |
+|---|---|
+| 회귀·감사 스크립트 8종 | **전부 통과** (`combat` · `exploration_node_layout` · `ui_qa` · `localization` · `priority1/2_adoption` · `monster_formation_collapse` · `rival_symmetry_ai`) |
+| `masterData.driftedCsv` | 0 |
+| `mutual` / `layerViolations` / `topicRoleCrossings` | 0 / 0 / 0 |
+| `.mlua`·`.codeblock` | 457 / 457 |
+| `RPC_AUTH` · `MASTER_*` · `ROLE_UNREGISTERED` · `UI_QA` | 0 |
+
+`failures=112` 중 **99건이 `METHOD_LINE_BUDGET`(66) + `CLASS_LINE_BUDGET`(33)** 이다.
+줄 수·메서드 수 예산이며 **런타임 영향이 0인 순수 부채**다. 게이트가 red인 것은 부팅·동작 문제가 아니다.
+
+### 15.2 ⚠️ 중대 1건 — 챔피언스 공유 라운드가 플레이어 경로에 있다
+
+> ⛔ **철회. 중대 항목은 0건이다(§16).** 호출 사슬 추적(UI 버튼 → 서버 RPC → 시뮬레이션)은 사실이지만
+> **비용 판정이 틀렸다.** 그 경로의 실제 비용은 355 ms이므로 출하 불가 판정을 철회한다.
+
+R-5 지점 2를 "픽스처 문제"로 남길 수 없다. 호출 사슬을 추적했다.
+
+```text
+HeadquartersUILogic:563           _HeadquartersChampionsPresenterLogic:SubmitRound(self)   ← UI 버튼
+  → (서버 RPC)
+EndgameApplicationLogic:698       _ChampionsLeagueLogic:SubmitRound(...)
+ChampionsLeagueLogic:275          _ChampionsMatchDomainLogic:SubmitRound(...)
+ChampionsMatchDomainLogic:1007    method table PrepareRound(table season, table match)
+ChampionsMatchDomainLogic:1050      _ChampionsSimulationDomainLogic:SimulateSharedChampionshipRound(...)
+                                    ← 576스텝(AUTO_MAX_STEPS 96 × 파티 6), 실측 라운드당 ~43분
+```
+
+**픽스처 전용 경로가 아니다. 플레이어가 본부 챔피언스 화면에서 버튼을 누르면 동기 서버 요청 안에서
+이 시뮬레이션이 돈다.** 43분이 실제 비용이라면 챔피언스 라운드 제출은 그 상태로 출하할 수 없다.
+
+#### 단, 43분이 실제 비용인지가 아직 확정되지 않았다
+
+§14.3의 **570배 모순**이 그대로다 — 내부 계측 `STEP_TIMING total=5.252` vs 실측 벽시계 ~4.5초.
+
+| | 판정 | 비용 | 성격 |
+|---|---|---|---|
+| (a) | 계측이 스텝 전체를 안 감쌈 | 43분이 실제 | **제품 결함.** 설계 변경 필요 |
+| (b) | 스텝당 5~6회 로그 배출이 스레드를 붙잡음 | 로그가 대부분 | **로그 밀도.** 가드로 해소 |
+
+**확정 방법은 실험 한 번이다** — `AutoExplorationSimulationLogic`의 스텝 진단 로그를 전부 주석
+처리하고 1회 실행해 스텝 시간을 재측정한다. 그대로면 (a), 급감하면 (b).
+
+이 실험은 코드 1파일 임시 편집 + Play 1회이며 **리팩터링 재개가 아니다.** 종료하더라도 이것만은
+하는 것을 강하게 권한다. (a)와 (b)는 대응이 정반대이고, 모르는 상태로 두면 챔피언스 기능을
+출하 판단할 수 없다.
+
+(b)로 확인되면 부수 결론이 하나 더 붙는다 — **로그 배출이 서버 처리량을 지배하고 있다는 뜻**이므로,
+A-10이 처리한 "결합 있는 로그 45건"의 범위를 "반복 경로의 모든 로그"로 넓혀야 한다.
+
+### 15.3 중대하지 않지만 다음 기능 착수 전에 알아야 할 것
+
+- **`uiEntityMax` 172 / 상한 173 — 여유 1.** 런타임 문제가 아니지만 **`ExpeditionPresentationUI.ui`나
+  `HeadquartersUI.ui`에 엔티티 1개만 추가되면 게이트가 깨진다.** 두 화면에 UI를 더할 때는
+  프리팹화를 동반해야 한다.
+- ~~**`RunDomainFixtures` 전체 스위트는 여전히 완주 불가**~~ → **철회.** 타이머 경계 뒤에서
+  `ok=true cases=166 failed=0 durationMs=6139`으로 완주한다(§16.3). 결정론 회귀 2종과 감사 6종에
+  더해 **도메인 픽스처 166건까지 안전망이 살아 있다.**
+- ~~**[R-6] 추첨 ~51 ms 상수**~~ → **철회**(§16.6). 함정 수치였다.
+
+### 15.4 부채로 남기는 것 — 런타임 영향 없음
+
+`METHOD_LINE_BUDGET` 66 · `CLASS_LINE_BUDGET` 33 · `CLASS_METHOD_BUDGET` 5 · `DEPENDENCY_SCC` 3 ·
+`ROLE_DEPENDENCY` 1 · `SELF_INJECTION_PARAM/WRITE/ANY` 21/4/4 · `TUNING_CANDIDATE_REGRESSION` 576.
+
+이연 3건(`HeadlessCombatLogic` 이동+재핀 / `AvatarAppearanceUILogic` 개명 /
+`ClientDisplaySettingsLogic` 역할 재판정)도 여기 포함한다.
+
+**§12.3의 예산 초과 99건 결정은 이 계획서를 종료해도 남는다.** 다음 마일스톤 항목으로 옮기고,
+`Architecture_Audit_Report.md`에 **기한 없는 부채가 아니라 명시적 이연**으로 기록한다.
+
+### 15.5 종료 시 마무리 3건 (전부 문서·기록)
+
+1. `Architecture_Audit_Report.md` 지표를 이 시점 실측으로 갱신 —
+   `failures=112` / `classes=457` / `mutual 0` / `scc 3` / `oversizedClasses 34` / `driftedCsv 0`
+2. ~~§15.2를 **미해결 제품 리스크**로 명시 기록~~ → **변경.** §16에서 철회했으므로 리스크가 아니라
+   **측정 방법 오류의 재발 사례**로 기록한다(`Maker_Runtime_Performance.md` §12).
+3. `.csv` 반영 · `maker_logs` 잘림 등 MCP 도구 함정을 기록. `workspace.md`는 플러그인 캐시에 있어
+   이 저장소에서 수정할 수 없으므로 **`Maker_Runtime_Performance.md` §13**에 남긴다.
+
+**완료 상태:** 3건 모두 반영했다. 종료 시 중대 항목은 **0건**이다.
+
+---
+
+## 16. §14~§15 정정 (2026-08-28) — 측정 경로가 결함이었다
+
+⚠️ **이 절이 §14.2 · §14.3 · §14.4 · §15.2 · §15.3의 성능 판정을 대체한다.**
+아래 수치들은 전부 `maker_execute_script`의 **동기 MakerScript 호출 스택**에서 얻은 것이고,
+그 경로는 [`Docs/Operations/Maker_Runtime_Performance.md`](Operations/Maker_Runtime_Performance.md)
+**§9.3 규칙 7이 성능 수치로 쓰는 것을 금지한 경로다.** 2026-08-27에 이미 확정·문서화된 함정을
+다음 세션이 그대로 다시 밟았다.
+
+### 16.1 실측 — 같은 세션, 같은 코드, 경계만 다름
+
+타이머 경계 뒤에서 `_ChampionsFixtureLogic:RunChampions6PlayerBenchmark()`를 실행했다.
+
+| 관측 | 동기 `execute_script` 경로 | 타이머 경계 뒤 |
+|---|---:|---:|
+| 챔피언스 공유 라운드 1회 | (미완주, 스텝당 4.9~6.8초로 추정 43분) | **355 ms** (`DE-BENCH CHAMPIONS_6P_ROUND_1 ok=true durationMs=355`) |
+| `ROUND_SIM_TIMING elapsed` | — | **0.332초** |
+| `STEP_TIMING total` | 4.905 / 5.318 / 6.768초 | **0.002 ~ 0.019초** |
+| `BT_TIMING total` | 1.975 / 2.027 / 2.35초 | **0.001 ~ 0.003초** |
+| 실제 스텝 수 | (`max=576`을 스텝 수로 오독) | **66** (`SHARED_ROUND_STOP reason=ALL_INACTIVE i=66`) |
+
+`576`은 **상한(cap)이지 스텝 수가 아니다.** "576 × 4.5초 = 43분"은 잘못된 승수에 잘못된 단가를
+곱한 값이다.
+
+### 16.2 §14.3의 (a)/(b) 이분법은 성립하지 않는다
+
+| 후보 | 판정 |
+|---|---|
+| (a) 계측 구간이 스텝 전체를 감싸지 않음 | **반증.** `SimulateFrozenSnapshotStep`의 `stepStartedAt`(380행)과 `total`(531행)은 메서드 거의 전체를 감싼다 |
+| (b) 로그 배출이 계측 밖에서 스레드를 붙잡음 | **반증.** `log()` 1회 실측 2.075 ms(동기 스택 기준)이고 스텝당 5~6회면 ~12 ms로 5,300 ms의 0.2%다 |
+
+**"570배 모순"은 애초에 존재하지 않았다.** `_UtilLogic.ElapsedSeconds`의 단위는 초다
+(네이티브 선언 "elapsed time in seconds" + 실측 Δ17.908 vs 벽시계 17초). 내부 계측 5.252초와
+벽시계 4.5초는 **서로 일치했고 둘 다 같은 이유로 함께 부풀려져 있었다.** 두 값이 어긋난다고 본
+전제 자체가 오독이었다.
+
+### 16.3 R-5 종결 — 스위트는 완주한다
+
+타이머 경계 뒤에서 `_TestingFixtureRunnerLogic:RunDomainFixtures()`를 실행했다.
+
+```text
+DEUNIT SUITE_ECHO ok=true cases=166 failed=0 durationMs=6139
+```
+
+§6.6의 R-5 완료 판정("`RunDomainFixtures` 전체가 종료하고 `cases=`/`failed=`가 관측되며 그 수치가
+새 기준선으로 기록된다")을 **충족했다. 새 기준선은 `cases=166 / failed=0`이다**(직전 기록은
+2026-08-04 `cases=73`).
+
+- 지점 1 · 지점 2 · [R-6] 모두 **제품 결함이 아니다.** 측정 경로 결함이었다.
+- §15.3의 "전체 스위트 완주 불가"와 §15.2의 "출하 불가"는 **철회한다.**
+
+### 16.4 되돌린 것 — `PLUNDER_LARGE` 상한
+
+`4e11dc32`가 `itemUnits` 3,000 → 30으로 낮춘 근거는 "추첨당 51 ms × 6,000회 ≈ 306초 정지"였고
+그 51 ms가 곧 함정 수치다. **원래 값으로 되돌렸고 사유를 CSV `note`에 적었다.**
+
+- 되돌린 뒤 실측: `ok=true cases=166 failed=0 durationMs=5515` — 30단위 실행(6,139 ms)과 차이가
+  노이즈 수준이다. 이 행의 비용은 무시할 수 있다.
+- 런타임 데이터셋이 새 값을 들고 있음을 확인했다: `DEUNIT CSV_LIVE rows=94 expected={"ok":true,"supplyAmount":9999,"itemUnits":3000}`
+- 게이트 무변화: `failures=112` / `codeBlockFiles=457`.
+- 잃었던 대형 화물 커버리지가 복구됐다. §14.2의 "상한 하향으로 잃은 것" 문단은 이제 무효다.
+
+> `maxSupply=100000`이 `START_MAX_SUPPLY_BASE` 선언 최대 1000을 넘는다는 지적 자체는 여전히
+> 사실이다. 다만 그것은 **행을 낮출 이유가 아니라 스트레스 행이라는 설명**이고, 비용이 없으므로
+> 낮출 필요가 없다.
+
+### 16.5 교훈 — 왜 두 번 밟았는가
+
+`Maker_Runtime_Performance.md`는 존재했고 §9.3 규칙 7에 금지가 명시돼 있었다. 그런데도 재발했다.
+원인은 규칙의 부재가 아니라 **참조 강제의 부재**다. 성능 수치를 만들어 계획서에 적는 시점에
+그 문서를 읽었는지 확인하는 절차가 없었다.
+
+- 규칙을 `Docs/Operations/Maker_Runtime_Performance.md` §12에 재발 사례로 기록했다.
+- ⛔ **`execute_script`에서 나온 경과 시간은 제품 판정의 근거로 쓰지 않는다.** 초 단위 수치가
+  나오면 그것은 제품 신호가 아니라 **경로를 잘못 잡았다는 신호**로 읽어야 한다.
+
+### 16.6 §14.1 배정 항목 최종 상태 — 갱신
+
+| ID | 이전 | 현재 |
+|---|---|---|
+| **R-5** | 🟡 지점 1 ✅ / 지점 2 미해결 | ✅ **완료** (§16.3, 새 기준선 `cases=166/failed=0`) |
+| **[R-6]** | 신규 조사 항목 | ❌ **철회** (51 ms는 함정 수치) |
+
+나머지 항목(A-4 · R-1 · R-4 · P4-1 · P4-3 및 §15.4 부채)은 이 정정의 영향을 받지 않는다.
+**`failures=112`는 전부 줄 수·메서드 수·SCC·튜닝 예산이며 런타임 영향이 없다.**
+
+---
+
+## 17. §15 종료 판정 이후 발견 (2026-08-28) — UI 회귀 2건
+
+⚠️ **§15.1의 "중대 항목 0건"은 정적 지표 기준이었다.** 감사 8종 통과 · build Error 0 ·
+`.mlua`/`.codeblock` 457/457을 모두 만족한 상태에서 **사용자 눈에 보이는 기능 회귀 1건이 살아 있었다.**
+아래 17.1은 이 계획서의 리팩터링이 유입시킨 것이고, 17.2는 계획서와 무관한 선재 결함이다.
+
+### 17.1 탐험 멤버 목록에서 대원 아바타가 사라졌다 — 계획서 유입
+
+| 항목 | 값 |
+|---|---|
+| 증상 | `탐험하기` → 3인 선택 단계에서 대원 아바타가 렌더되지 않음. 에러 로그 없음 |
+| 유입 커밋 | `7f7ffc09` — dispatch-request result handler 본문을 lifecycle support로 이관 |
+| 파일 | `Expedition/UI/ExpeditionDispatchLifecycleSupportLogic.mlua` 2곳 |
+| 증거 | `DBG MEMBERCELLS n=12 enabled=0 costumeComp=12 bodyApplied=12 rosterReady=false step=MEMBERS` |
+
+```lua
+-- 이전(버그): self는 지원 로직이므로 view.Snapshot == nil → 조용히 return
+_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(self)
+-- 수정 후
+_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
+```
+
+**§9(P2-3) 실행 기록에 이미 같은 교훈이 있다** — "메서드를 옮길 때 view 자신의 호출부만 고치면 안
+된다. 같은 view를 받아 쓰는 다른 지원 클래스의 `view:` 호출도 전부 따라가야 한다."
+1차 사례는 `[LEA-2011] AttemptToCall`로 **즉시 터져서** 잡혔다. 이번 건은 **런타임 에러 없이 조용히
+실패**했다 — `WarmRosterAvatars`가 첫 줄에서 `view.Snapshot`을 nil 검사하고 return하기 때문이다.
+
+- 동종 오배선 전수 검색 결과 이 2곳뿐이었다:
+  `Grep("Logic:[A-Za-z]+\(self[,\)]", glob "**/*SupportLogic.mlua")`.
+- 정적 게이트 후보: **support 로직이 다른 support 로직에 `self`를 넘기는 호출**을 검출하는 검사.
+  현재 어떤 게이트도 이 형태를 실패로 만들지 않는다.
+
+### 17.2 상점 하단 페이지네이션 검은 박스 — 계획서 무관, 구조도 바꿨다
+
+사용자는 이 계획서 진행 후 생긴 것으로 인지했으나 **유입은 `d1a374e8`(2026-08-25)이고 계획서
+커밋(08-27~28)보다 앞선다.** 그 커밋이 흰색 `이전`/`다음` 버튼을 `UICenteredPagination` 위젯으로
+교체했다.
+
+| 결함 | 사실 |
+|---|---|
+| 검은 박스 | `Prev`·`Next`·`Item/Default`·`Item/Selected` 네 스프라이트만 UIBuilder 기본 어두운 틴트 `RGBA(0.102, 0.102, 0.102, 1)`로 남았다. 같은 RUID를 쓰는 상점의 다른 버튼 8개는 흰색이다 |
+| 겹침 | `Prev` x=+44 / `Next` x=-44로 중앙에서 겹쳐 176×88 덩어리가 페이지 점 위에 깔렸다 |
+| 숫자 누락 | 2·3번 점의 숫자가 비어 있었다. `SpawnByEntity` 클론이 템플릿 컴포넌트의 이미 해결된 자식 참조를 물려받아 **템플릿의 자식**에 숫자를 쓰고 있었다 |
+
+조치 — `ui/ShopUI.ui`(UIBuilder)와 위젯 2파일:
+
+- 네 스프라이트를 상점 표준 스킨(흰 프레임 + 남색 라벨)으로 되돌렸다.
+- **구조를 사용자 결정에 따라 바꿨다**: `TotalPagesToShow=1` + `UseEllipsis=false`로 두면
+  `CalculatePagesToShow()`가 `{ 현재 페이지 }` 하나만 반환한다. 페이지 수만큼 칸이 늘어나지 않는다.
+  `Prev`/`Next`는 ±96으로 당겨 한 칸 좌우에 붙였다. 검증:
+  `items=1 scrollW=88`, 숫자 `1 → 2 → 3 → (3에서 정지) → 2`.
+- `UIPaginationItem:Init()`은 이제 **자식 참조가 자기 소유일 때만 신뢰**한다(`Parent ~= entity`면 재해석).
+  `UpdatePageNumberButtons()`의 선택 하이라이트는 보이는 항목 전체에 재적용한다.
+- 문서: `Docs/GDD_Appendices/16_UI_Implementation_Spec.md`의 "페이지 번호 스트립 / 이전·다음 단독
+  버튼은 쓰지 않는다" 서술을 현재 구조로 교체했다.
+
+### 17.3 교훈 — 정적 게이트가 통과한 것이 동작 확인은 아니다
+
+§15.1의 지표는 전부 사실이었고 지금도 사실이다. 그런데 **화면 하나가 조용히 비어 있었다.**
+`failures=112`가 순수 부채라는 판정은 유효하지만, 그것이 "굴러간다"의 증거로는 부족하다.
+리팩터링으로 메서드를 옮긴 화면은 **해당 화면을 실제로 열어 positive log를 확인**해야 한다.

@@ -10,7 +10,7 @@ script OperationalFlagLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Loads typed allowlisted defaults before any runtime override.
-		if not _Priority2LiveOpsCatalogLogic:EnsureLoaded() then return end
+		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
 		self:RefreshCatalog()
 	end
 
@@ -18,14 +18,14 @@ script OperationalFlagLogic extends Logic
 	method void RefreshCatalog()
 		-- Reconciles persisted overrides with a newly loaded allowlist revision.
 		local count = 0
-		for id, flag in pairs(_Priority2LiveOpsCatalogLogic.Flags) do
-			local stored = _Priority2SharedStorageLogic:Get(self.StorageName, id)
+		for id, flag in pairs(_LiveOpsCatalogLogic.Flags) do
+			local stored = _SharedStorageLogic:Get(self.StorageName, id)
 			local raw = stored.ok and stored.value ~= "" and stored.value or flag.defaultValue
 			self.Values[id] = self:ParseValue(flag, raw)
 			count += 1
 		end
-		for id, _ in pairs(self.Values) do if _Priority2LiveOpsCatalogLogic.Flags[id] == nil then self.Values[id] = nil end end
-		self.CatalogRevision = _Priority2LiveOpsCatalogLogic.Revision
+		for id, _ in pairs(self.Values) do if _LiveOpsCatalogLogic.Flags[id] == nil then self.Values[id] = nil end end
+		self.CatalogRevision = _LiveOpsCatalogLogic.Revision
 		if not Environment:IsPublishedPlay() then log("DE-P2 FLAGS_READY count=" .. tostring(count)) end
 	end
 
@@ -34,8 +34,8 @@ script OperationalFlagLogic extends Logic
 		self.AccDelta += delta
 		if self.AccDelta < 1 then return end
 		self.AccDelta = 0
-		_Priority2LiveOpsCatalogLogic:EnsureLoaded()
-		if _Priority2LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then self:RefreshCatalog() end
+		_LiveOpsCatalogLogic:EnsureLoaded()
+		if _LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then self:RefreshCatalog() end
 	end
 
 	method any ParseValue(table flag, string raw)
@@ -55,7 +55,7 @@ script OperationalFlagLogic extends Logic
 	method boolean IsFeatureEnabled(string flagId)
 		-- Keeps the audited operator console available in Maker while published worlds still obey the flag.
 		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsPublishedPlay() then return true end
-		if not _Priority2LiveOpsCatalogLogic:EnsureLoaded() then return false end
+		if not _LiveOpsCatalogLogic:EnsureLoaded() then return false end
 		if self.Values[flagId] == nil then self:RefreshCatalog() end
 		if flagId == "EVENT_BOARD_ENABLED" or flagId == "GM_MESSAGE_ENABLED" then
 			return self.Values.LIVEOPS_ENABLED == true and self.Values[flagId] == true
@@ -66,7 +66,7 @@ script OperationalFlagLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildClientSnapshot()
 		local result = {}
-		for id, flag in pairs(_Priority2LiveOpsCatalogLogic.Flags or {}) do
+		for id, flag in pairs(_LiveOpsCatalogLogic.Flags or {}) do
 			if flag.enabled and flag.clientSync then result[id] = self.Values[id] end
 		end
 		return result
@@ -75,10 +75,10 @@ script OperationalFlagLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SetValue(string flagId, string raw)
 		-- Applies a typed value only to a declared enabled flag.
-		local flag = _Priority2LiveOpsCatalogLogic.Flags ~= nil and _Priority2LiveOpsCatalogLogic.Flags[flagId] or nil
+		local flag = _LiveOpsCatalogLogic.Flags ~= nil and _LiveOpsCatalogLogic.Flags[flagId] or nil
 		if flag == nil or not flag.enabled then return false end
 		if flag.valueType == "boolean" and raw ~= "true" and raw ~= "false" then return false end
-		local saved = _Priority2SharedStorageLogic:Set(self.StorageName, flagId, raw)
+		local saved = _SharedStorageLogic:Set(self.StorageName, flagId, raw)
 		if not saved.ok then return false end
 		self.Values[flagId] = self:ParseValue(flag, raw)
 		log("DE-P2 FLAG_CHANGED id=" .. flagId .. " value=" .. tostring(self.Values[flagId]))

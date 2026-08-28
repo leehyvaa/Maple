@@ -87,6 +87,7 @@ script UICenteredPagination extends UIPagination
 			local item = paginationItems[index]
 			if item == nil then
 				item = _SpawnService:SpawnByEntity(originalItem, "Item", Vector3.zero, scrollLayout)
+				item.Enable = true
 				item.UIPaginationItem:SetParent(self, index)
 				paginationItems[index] = item
 			else
@@ -120,10 +121,13 @@ script UICenteredPagination extends UIPagination
 			item.UIPaginationItem:UpdateText()
 		end
 		
-		-- Set item selected
+		-- Set item selected. Applied across every visible item so exactly one highlight
+		-- survives the pass: turning only the current page on leaves a stale overlay
+		-- whenever an earlier pass could not reach an item.
 		local selectedItem = self:GetSelectedItem()
-		if selectedItem ~= nil then
-			selectedItem.UIPaginationItem:SetSelected(true)
+		for i = 1, enabledItemCount do
+			local item = paginationItems[i]
+			item.UIPaginationItem:SetSelected(item == selectedItem)
 		end
 		
 		-- Resize scroll layout if enabled item count is modified

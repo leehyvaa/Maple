@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, "../..");
 const read = relativePath => fs.readFileSync(path.join(root, relativePath), "utf8");
 const expected = JSON.parse(read("tools/msw/fixtures/exploration_node_layout_expected.json"));
 const support = read("RootDesk/MyDesk/Exploration/Domain/DungeonExplorationRulesSupportLogic.mlua");
-const versions = read("RootDesk/MyDesk/Exploration/ExplorationRunVersionLogic.mlua");
+const versions = read("RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua");
 const manual = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationRunDomainLogic.mlua");
 const auto = read("RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationSimulationLogic.mlua");
 const combat = read("RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationCombatLogic.mlua");

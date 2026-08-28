@@ -175,7 +175,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량·대화 초상화/타자 시간 | `UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character/Dialog UI facade |
 | 현재 owner 화면 내부 딤 정책 | `UIScreenFocusPolicyData` | `UIScreenFocusPolicyCatalogLogic` → `UIScreenFocusPresenterLogic`. 미등록 화면은 `OpenExclusive()` 기본값 |
 | 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData` | `ScreenShakeCatalogLogic` → `ScreenShakePresenterLogic`. 보스 충격 우선, 같은 키 쿨다운·낮은 우선순위 거부 |
-| 선택형 대화 좌·우 참여자 | `DialogParticipantData` | `Priority2DialogCatalogLogic`. 같은 `dialogId`의 LEFT·RIGHT를 모두 활성화해야 2인 모듈이 켜진다. 현재 `INTRO`는 둘 다 비활성이다. 대사의 화자 슬롯은 `DialogScriptData.speakerSlot` |
+| 선택형 대화 좌·우 참여자 | `DialogParticipantData` | `DialogCatalogLogic`. 같은 `dialogId`의 LEFT·RIGHT를 모두 활성화해야 2인 모듈이 켜진다. 현재 `INTRO`는 둘 다 비활성이다. 대사의 화자 슬롯은 `DialogScriptData.speakerSlot` |
 | 장비 분해 보상·인벤토리 작업 보존 정책 | `EquipmentDismantleRewardData`, `InventoryOperationRuleData` | `InventoryOperationCatalogLogic` → `PlayerInventoryComponent` |
 | 전투 런타임·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격·역할 분류 | `CombatRuntimeRuleData`, `CombatRoleAliasData` | `CombatRuntimeCatalogLogic` → headless/world combat, equipment, dungeon catalogs |
 | 챔피언십 일정·트랙·변이·점수·보상 | `Champions*Data` | `ChampionsLeagueCatalogLogic` → Policy/Domain |

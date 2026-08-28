@@ -76,8 +76,9 @@
 
 - `avatarItemRuid`: 순수 32자리 avataritem RUID
 - `avatarSlot`: 실제 avataritem 카테고리에 대응하는 대문자 슬롯
-- `attackMotionProfile`: 무기 행만 필수. 허용값 `ONE_HAND_SLASH` / `ONE_HAND_STAB` / `ONE_HAND_BLUNT` / `TWO_HAND_SLASH` / `TWO_HAND_STAB` / `TWO_HAND_BLUNT` / `BOW` / `MAGIC_ONE_HAND` / `MAGIC_TWO_HAND`. 비무기 행은 빈 문자열
 - `iconImageRuid`: 반드시 `thumbnail://` + `avatarItemRuid`
+
+`EquipmentVisualData.csv`의 열은 `templateId,legacyAlias,avatarItemRuid,avatarSlot,iconImageRuid,rendererContract` 여섯 개뿐입니다. 과거에 있던 `attackMotionProfile` 열은 제거됐습니다 — 무기→기본공격 액션 매핑은 MSW가 소유하며 프로젝트 데이터가 중복해서 들지 않습니다.
 
 허용 슬롯은 `BODY`, `CAP`, `CAPE`, `COAT`, `EYE_ACCESSORY`, `FACE_ACCESSORY`, `FACE`, `GLOVE`, `HAIR`, `LONGCOAT`, `ONE_HANDED_WEAPON`, `PANTS`, `SHOES`, `SUB_WEAPON`, `TWO_HANDED_WEAPON`입니다.
 
@@ -88,7 +89,7 @@
 
 RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 수 있습니다. Maker의 아바타 아이템 정보에서 카테고리를 확인한 후 슬롯을 입력합니다. 한손·양손 무기, 상의+하의·한벌옷은 동시에 표시할 수 없습니다.
 
-무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `attackMotionProfile` → `AvatarAttackActionResolverLogic` → `ActionStateChangedEvent`(바디) 경로로 재생합니다. 무기를 해제하면 appearance/`context` profile은 `UNARMED`로 정규화되어 맨손 공격(`swingO*`)을 재생합니다. `MapleAvatarBodyActionState.Attack` 프리셋이나 역할 기반(`SCOUT→shoot1` 등) fallback을 쓰지 않습니다. `SkillVisualData.coreActionCandidate`는 전용 스킬 연출에만 사용합니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
+무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `AvatarMotionPresenterLogic:PlayBasicAttack` → `PlayBodyActionState` → `BodyActionStateChangeEvent`(아바타 루트) 경로로 `MapleAvatarBodyActionState.Attack`을 재생하고, **장착된 avataritem에 맞는 스윙·사격·시전 동작은 MSW가 결정합니다.** 프로젝트 데이터는 무기→액션 매핑을 다시 들지 않습니다 — `attackMotionProfile` 열과 `AvatarAttackActionResolverLogic`은 제거됐고 회귀 검사가 재도입을 막습니다. 스프라이트 액션 ID를 직접 지정하는 경로는 `PlayCustomAction` → `ActionStateChangedEvent`(바디)이며 전용 스킬 연출(`SkillVisualData.coreActionCandidate`)에만 씁니다. 역할 기반(`SCOUT→shoot1` 등) fallback도 쓰지 않습니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
 
 ### 시작 캐릭터 아바타
 

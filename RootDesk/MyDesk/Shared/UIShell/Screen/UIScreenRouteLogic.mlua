@@ -1,0 +1,36 @@
+@Logic
+script UIScreenRouteLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Register(table handlers)
+		handlers.OPEN_LIVEOPS = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("LIVEOPS")
+			_LiveOpsEventBoardUILogic:Open()
+		end
+		handlers.OPEN_OBJECTIVES = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("OBJECTIVES")
+			_QuestAchievementUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_DIALOG = function(payloadJson)
+			_UIScreenOverlayOwnerLogic:Open("DIALOG")
+			_DungeonDialogUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_OPERATIONS_ADMIN = function(payloadJson)
+			if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then log("DE-P2 ROUTE_BLOCKED flag=OPERATOR_CONSOLE_ENABLED") return end
+			_UIScreenStateLogic:OpenExclusive("OPERATIONS_ADMIN")
+			_OperationsAdminUILogic:Open()
+		end
+		handlers.OPEN_OPERATOR_COMMAND = function(payloadJson)
+			if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then log("DE-P2 ROUTE_BLOCKED flag=OPERATOR_CONSOLE_ENABLED") return end
+			local payload = payloadJson ~= nil and payloadJson ~= ""
+				and _UIPresentationEventBusLogic:DecodeObject(payloadJson, "OPEN_OPERATOR_COMMAND") or nil
+			_UIScreenOverlayOwnerLogic:Open("OPERATOR_COMMAND")
+			_OperatorCommandConsoleUILogic:OpenAuthorizedConsole(false, {})
+			if payload ~= nil and payload.draft ~= nil then
+				_OperatorCommandConsoleUILogic:SetDraft(tostring(payload.draft))
+			end
+		end
+		handlers.CLOSE_OVERLAY = function(payloadJson) _UIScreenOverlayOwnerLogic:Restore() end
+	end
+
+end

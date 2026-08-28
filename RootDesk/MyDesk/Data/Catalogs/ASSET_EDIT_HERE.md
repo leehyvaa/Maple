@@ -43,11 +43,16 @@
 
 `node tools/msw/inventory/skill_inventory.cjs --summary`는 등급·종류별 개수와 무결성 문제만 짧게 출력합니다. `--id=skill_power_strike`처럼 안정 `skillId`를 넘기면 정의·표시명·등급·쿨다운·레거시 별칭·아바타 액션·효과/투사체 RUID·실시간 전투 타이밍과 효과 노드 수가 한 JSON에 나옵니다. 인자 없이 실행하면 모든 스킬을 출력합니다. `issues`가 비어 있지 않으면 Definition/Presentation/Visual 중 누락되거나 표시명이 어긋난 것이므로 새 스킬을 출시하지 않습니다.
 
-공통 프레젠테이션 RUID만 교체할 때는 기존 `assetKey`/`logicalAssetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`, `preloadGroup`을 유지합니다. PC/mobile 공통 교체는 `PresentationAssetVariantData.csv`의 두 RUID와 `PresentationAssetData.csv`의 fallback `ruid`를 함께 맞추고, 모바일만 다르게 쓸 때는 `mobileRuid`만 바꿉니다. 장비 무기는 `EquipmentVisualData.csv`가 유일한 외형 원본입니다. `avatarItemRuid`는 검증된 avataritem이어야 하고, `avatarSlot`은 실제 MSW category(`weapon`→`ONE_HANDED_WEAPON`, `twohandweapon`→`TWO_HANDED_WEAPON`)와 일치해야 하며, `iconImageRuid`는 `thumbnail://` + 같은 RUID입니다. 무기 행에는 허용된 `attackMotionProfile`이 필수이고 비무기 행은 비워야 합니다. UI 아바타 기본 공격은 `AvatarAttackActionResolverLogic`이 이 프로필을 결정적 액션(`swingO*`, `shoot1` 등)으로 해석합니다. `MapleAvatarBodyActionState.Attack` 프리셋이나 역할 기반 fallback을 쓰지 않습니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET VARIANT_READY`, `DE-ASSET PRESENTATION_BOUND`, `DE-PH10 CONTENT_OK`, `DE-ARCH PROJECT_READY` 로그를 확인합니다.
+공통 프레젠테이션 RUID만 교체할 때는 기존 `assetKey`/`logicalAssetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`, `preloadGroup`을 유지합니다. PC/mobile 공통 교체는 `PresentationAssetVariantData.csv`의 두 RUID와 `PresentationAssetData.csv`의 fallback `ruid`를 함께 맞추고, 모바일만 다르게 쓸 때는 `mobileRuid`만 바꿉니다. 장비 무기는 `EquipmentVisualData.csv`가 유일한 외형 원본입니다. `avatarItemRuid`는 검증된 avataritem이어야 하고, `avatarSlot`은 실제 MSW category(`weapon`→`ONE_HANDED_WEAPON`, `twohandweapon`→`TWO_HANDED_WEAPON`)와 일치해야 하며, `iconImageRuid`는 `thumbnail://` + 같은 RUID입니다. CSV 열은 `templateId,legacyAlias,avatarItemRuid,avatarSlot,iconImageRuid,rendererContract` 여섯 개뿐이고 무기 행에도 액션 매핑 열은 없습니다. UI 아바타 기본 공격은 `AvatarMotionPresenterLogic:PlayBasicAttack`이 `MapleAvatarBodyActionState.Attack`을 재생하고 **장착된 avataritem에 맞는 동작은 MSW가 결정합니다.** 역할 기반 fallback이나 프로젝트 쪽 무기→액션 표를 쓰지 않습니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET VARIANT_READY`, `DE-ASSET PRESENTATION_BOUND`, `DE-PH10 CONTENT_OK`, `DE-ARCH PROJECT_READY` 로그를 확인합니다.
 
-## 무기 attackMotionProfile 승인 표 (수리 계획 §11)
+## 무기 리소스 승인 표 (수리 계획 §11)
 
-| templateId | gameName | officialResourceName | RUID | category | slot | attackMotionProfile | metadataApproved | visualApproved | testedAction |
+> ⚠️ `attackMotionProfile`·`testedAction` 두 열은 **과거 기록**입니다. 그 시절에는 프로젝트가 무기→스프라이트
+> 액션 매핑을 직접 들고 있었지만 지금은 MSW가 소유하며, `EquipmentVisualData.csv`에 해당 열이 없고
+> `audit_avatar_motion_contract.cjs`가 재도입을 실패로 잡습니다. 새 무기를 추가할 때 이 두 열은 채우지
+> 않아도 되고, 어떤 코드도 읽지 않습니다. 살아 있는 열은 `templateId`·RUID·`category`·`slot`과 승인 상태입니다.
+
+| templateId | gameName | officialResourceName | RUID | category | slot | attackMotionProfile (과거) | metadataApproved | visualApproved | testedAction (과거) |
 |---|---|---|---|---|---|---|---|---|---|
 | wp_rust_sword | 녹슨 철검 | Broken Sword | 26f4b8cab38042fd9faeeed5ab390814 | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
 | wp_hunter_shortbow | 사냥꾼 단궁 | Beginner Bowman's Bow | 89836b97bcbc4cb4b7e7973c09933534 | twohandweapon | TWO_HANDED_WEAPON | BOW | ✅ | 🟡 | shoot1 |

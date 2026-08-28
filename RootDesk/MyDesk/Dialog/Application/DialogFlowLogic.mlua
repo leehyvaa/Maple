@@ -6,14 +6,14 @@ script DialogFlowLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string EncodeParticipants(string dialogId)
 		-- Encodes a copied left/right participant snapshot so RPC JSON never nests catalog tables.
-		local participants = _Priority2DialogCatalogLogic:GetParticipants(dialogId)
+		local participants = _DialogCatalogLogic:GetParticipants(dialogId)
 		if participants == nil then return "" end
 		local payload = {}
 		if participants.LEFT ~= nil then
-			payload.LEFT = _Priority2DialogCatalogLogic:CopyParticipant(participants.LEFT)
+			payload.LEFT = _DialogCatalogLogic:CopyParticipant(participants.LEFT)
 		end
 		if participants.RIGHT ~= nil then
-			payload.RIGHT = _Priority2DialogCatalogLogic:CopyParticipant(participants.RIGHT)
+			payload.RIGHT = _DialogCatalogLogic:CopyParticipant(participants.RIGHT)
 		end
 		return _HttpService:JSONEncode(payload)
 	end
@@ -46,8 +46,8 @@ script DialogFlowLogic extends Logic
 		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Starts a declared dialog at its lowest sequence node.
 		if userId == nil or userId == "" then return { ok = false, code = "DIALOG_USER_INVALID" } end
-		if not _Priority2DialogCatalogLogic:EnsureLoaded() then return { ok = false, code = "DIALOG_CATALOG_INVALID" } end
-		local node = _Priority2DialogCatalogLogic.DialogFirstById[dialogId]
+		if not _DialogCatalogLogic:EnsureLoaded() then return { ok = false, code = "DIALOG_CATALOG_INVALID" } end
+		local node = _DialogCatalogLogic.DialogFirstById[dialogId]
 		if node == nil or node.enabled == false then return { ok = false, code = "DIALOG_NOT_FOUND" } end
 		self.SessionsByUserId[userId] = { dialogId = dialogId, currentScriptId = node.scriptId }
 		return { ok = true, code = "OK", node = self:BuildClientNode(node) }
@@ -60,7 +60,7 @@ script DialogFlowLogic extends Logic
 		local session = self.SessionsByUserId[userId]
 		if session == nil then return { ok = false, code = "DIALOG_SESSION_NOT_FOUND" } end
 		if session.currentScriptId ~= scriptId then return { ok = false, code = "DIALOG_SESSION_MISMATCH" } end
-		local current = _Priority2DialogCatalogLogic.DialogScripts ~= nil and _Priority2DialogCatalogLogic.DialogScripts[scriptId] or nil
+		local current = _DialogCatalogLogic.DialogScripts ~= nil and _DialogCatalogLogic.DialogScripts[scriptId] or nil
 		if current == nil or current.enabled == false then return { ok = false, code = "DIALOG_NODE_NOT_FOUND" } end
 		local nextId = current.nextScriptId or ""
 		if choiceId ~= "" then
@@ -73,7 +73,7 @@ script DialogFlowLogic extends Logic
 			if not matched then return { ok = false, code = "DIALOG_CHOICE_INVALID" } end
 		end
 		if nextId == "" then self.SessionsByUserId[userId] = nil return { ok = true, code = "DIALOG_END", ended = true } end
-		local node = _Priority2DialogCatalogLogic.DialogScripts[nextId]
+		local node = _DialogCatalogLogic.DialogScripts[nextId]
 		if node == nil or node.enabled == false then return { ok = false, code = "DIALOG_NEXT_INVALID" } end
 		session.currentScriptId = node.scriptId
 		return { ok = true, code = "OK", node = self:BuildClientNode(node) }

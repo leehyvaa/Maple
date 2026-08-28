@@ -66,7 +66,7 @@ script DungeonDialogUILogic extends Logic
 		self.PendingDialogId = dialogId
 		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestStartDialog(bridge, dialogId, self.PendingRequestId) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestStartDialog(bridge, dialogId, self.PendingRequestId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -77,7 +77,7 @@ script DungeonDialogUILogic extends Logic
 		if self.CurrentScriptId == "" then self:Close() return end
 		local bridge = self:GetBridge()
 		self.PendingRequestId = "dialog-next:" .. _UtilLogic:NewGuid()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestAdvanceDialog(bridge, self.CurrentScriptId, "", self.PendingRequestId) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestAdvanceDialog(bridge, self.CurrentScriptId, "", self.PendingRequestId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -86,7 +86,7 @@ script DungeonDialogUILogic extends Logic
 		local choice = self.Choices[index]
 		local bridge = self:GetBridge()
 		self.PendingRequestId = "dialog-choice:" .. _UtilLogic:NewGuid()
-		if choice ~= nil and bridge ~= nil then _GameRequestBridgePriority2Logic:RequestAdvanceDialog(bridge, self.CurrentScriptId, choice.choiceId, self.PendingRequestId) end
+		if choice ~= nil and bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestAdvanceDialog(bridge, self.CurrentScriptId, choice.choiceId, self.PendingRequestId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -294,7 +294,7 @@ script DungeonDialogUILogic extends Logic
 	method void CancelServerSession()
 		if self.CurrentScriptId == "" and self.PendingDialogId == "" then return end
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestCancelDialog(bridge, "dialog-cancel:" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestCancelDialog(bridge, "dialog-cancel:" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")

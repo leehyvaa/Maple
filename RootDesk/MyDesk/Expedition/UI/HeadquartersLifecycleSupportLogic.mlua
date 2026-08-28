@@ -82,25 +82,25 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.Handlers.history = view.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenHistory)
 		view.Handlers.operations = view.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
-		local priority2Actions = {
+		local featureRouteActions = {
 			LiveOpsButton = { action = "OPEN_LIVEOPS", flagId = "EVENT_BOARD_ENABLED" },
 			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
 			GuideButton = { action = "OPEN_DIALOG", flagId = "DIALOG_ENABLED" },
 			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_CONSOLE_ENABLED" }
 		}
-		view.Handlers.priority2 = {}
-		for buttonName, route in pairs(priority2Actions) do
+		view.Handlers.featureRoutes = {}
+		for buttonName, route in pairs(featureRouteActions) do
 			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/" .. buttonName)
 			if isvalid(entity) then
 				entity.Enable = true
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
 					_UIScreenStateLogic:Navigate(route.action, route.action == "OPEN_DIALOG" and "INTRO" or "")
 				end)
-				table.insert(view.Handlers.priority2, { entity = entity, connection = connection, flagId = route.flagId })
+				table.insert(view.Handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId })
 			end
 		end
 		local bridge = view:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetPriority2Features(bridge, "p2-features:" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid()) end
 		local scoutPath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton"
 		local scoutEntity = _EntityService:GetEntityByPath(scoutPath)
 		if isvalid(scoutEntity) then
@@ -251,12 +251,12 @@ script HeadquartersLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyPriority2FeatureVisibility(HeadquartersUILogic view)
+	method void ApplyFeatureVisibility(HeadquartersUILogic view)
 		-- Keeps the four product-home tiles visible at the HOME top-left.
 		-- Route guards still block a click when the matching feature flag is off.
 		local visible = view.CurrentScreen == "HOME"
 		local visibleCount = 0
-		for _, binding in ipairs(view.Handlers.priority2 or {}) do
+		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
 				binding.entity.Enable = visible
 				if visible then visibleCount += 1 end
@@ -300,7 +300,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.champions)
 		view.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.history)
 		view.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.operations)
-		for _, binding in ipairs(view.Handlers.priority2 or {}) do
+		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
 			if isvalid(binding.entity) and binding.connection ~= nil then
 				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
 			end

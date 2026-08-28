@@ -37,7 +37,30 @@ node tools/msw/audit_release.cjs
   ok=false  failures=214  warnings=33
 ```
 
-> **2026-08-27 최신 이동 (세션 3 실측)**: `failures=190  warnings=33`.
+> **2026-08-28 최신 이동 (feature/League 종료 시점 실측)**: `failures=112  warnings=22`.
+> `classes 457` / `edges 1,983` / `mutual` **0** / `scc` **3** / `oversizedClasses` **34** /
+> `layerViolations` **0** / `roleDependency.violations` **1** / `masterData.driftedCsv` **0** /
+> 서버 RPC 109 / `.mlua`·`.codeblock` **457/457**.
+>
+> `failures=112`의 구성은 `METHOD_LINE_BUDGET` 66 · `CLASS_LINE_BUDGET` 33 ·
+> `CLASS_METHOD_BUDGET` 5 · `DEPENDENCY_SCC` 3 · `TUNING_CANDIDATE_REGRESSION` 1 ·
+> `ROLE_DEPENDENCY` 1 · `SELF_INJECTION_{PARAM,WRITE,ANY_WRITE}_BUDGET` 3이며 **전부 줄 수·메서드
+> 수·순환·예산 지표다. 런타임 동작에 영향을 주는 실패는 0건이다.** 게이트가 red인 것은 부팅·동작
+> 문제가 아니라 **명시적으로 이연한 구조 부채**다.
+>
+> **명시적 이연(기한 없는 부채가 아님)**: `METHOD_LINE_BUDGET` 66 + `CLASS_LINE_BUDGET` 33 = 99건은
+> [`League_Structure_Remaining_Work_Plan_20260827.md` §12.3 · §15.4](League_Structure_Remaining_Work_Plan_20260827.md)에서
+> 소유자 결정 대기로 이연했다. 이연 3건(`HeadlessCombatLogic` 이동+`sourcePin` 재핀 /
+> `AvatarAppearanceUILogic` 개명 / `ClientDisplaySettingsLogic` 역할 재판정)도 같은 절에 사유가 있다.
+>
+> **안전망 상태**: 결정론 회귀 2종 + 감사 6종 green에 더해 **도메인 픽스처 스위트가 완주한다 —
+> 새 기준선 `cases=166 / failed=0` (6.1초)**. 직전 기록은 2026-08-04 `cases=73`이었다. 측정은
+> 타이머 경계 뒤에서 했다([`Operations/Maker_Runtime_Performance.md` §12~13](Operations/Maker_Runtime_Performance.md)).
+> 같은 문서 §12는 **동기 `maker_execute_script` 스택에서 얻은 초 단위 수치를 제품 판정 근거로
+> 쓰지 말라는 규칙의 재발 사례**를 기록한다 — 2026-08-28에 그 함정으로 "챔피언스 라운드 43분,
+> 출하 불가"를 잘못 보고했고, 실제 값은 355 ms였다.
+>
+> **2026-08-27 이전 이동 (세션 3 실측)**: `failures=190  warnings=33`.
 > 계획서 단계 4~7·9 완주 + 단계 11 부분 진행 결과다 — `ROLE_UNREGISTERED` 7→0,
 > `UI_SESSION_RESET_MISSING` 1→0, `RUID_LITERAL` 3→0, `TOPIC_UNREGISTERED` 2→0,
 > `DEPENDENCY_SCC` 5→**4**(리플레이 체인 소멸), `hotPathCatalogLookup` 76→**67**.
@@ -147,6 +170,35 @@ REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATO
 > **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [3~4차 계획서](../Archive/Architecture_Improvement_Plan_20260726.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료.
 
 </details>
+
+> **2026-08-28 — `UI_STATIC_SLOT_BUDGET` 래칫을 123 기준에서 160 기준으로 옮겼다.** 위 2026-07-26 기록의
+> 799 → 123 최적화 이후, `ManualExplorationUI.ui`는 **123 → 160**이 됐다. 원장은 **신규 39 − 삭제 2 = +37**이고
+> 8개 기능에 하나도 빠짐없이 귀속된다(헤더 상태칩 11 · 포기 확인창 7 · 노드기능 선택창 7 ·
+> `GraphClip`/`GraphHost` 재구성 6 · 커맨드 패널 그룹·쿨다운 5 · 라이벌 3 + Slash 4 · 규칙집·테마 배지 2 ·
+> 이벤트 PassButton 1 · 맵 AbandonButton 1 = 39, 삭제는 `OpenButton`·`CommandPanel/GaugeText` 2).
+> 추가로 17개는 새 `GraphHost` 하위로 **이전만** 됐다(순증 0). 전체 원장:
+> [`League_Structure_Remaining_Work_Plan_20260827.md` §9.20](League_Structure_Remaining_Work_Plan_20260827.md).
+>
+> 이 예산은 **`ManualExplorationUI.ui` 단 하나에만 걸린 회귀 방지 래칫**이고(다른 33개 `.ui`에는 파일 전용
+> 예산이 없다) 값 127은 달성값 123 + 여유 4였다. 즉 "799로 되돌아가지 마라"는 뜻이지 "128은 위험하다"가
+> 아니다. **모든 `.ui` 공통 상한 `uiEntityMax=173`은 여유 13으로 계속 지켜진다(160 < 173).**
+> 새 래칫은 실측값 **160**으로 잡았다 — 173으로 열면 다음 회귀를 못 잡는다.
+>
+> 160 → 127 강행은 기각했다(계획서 §10). 프리팹 변환 6군데가 필요하고 그중 **아이콘이 칩마다 다른
+> 헤더 칩과 텍스트가 창마다 다른 확인창은 클론 복원 충실도를 로그로 완전 검증할 수 없다.**
+> 서브트리 분리 경로는 `UIBuilder`에 이동/복사 API가 없어 33엔티티를 컴포넌트까지 재작성해야 한다.
+> 두 경로 모두 정확히 127(여유 0)에 착지한다 — 얻는 것은 게이트 한 줄, 잃는 것은 검증 가능성이다.
+
+> ⚠ **2026-08-28 — `uiEntityMax`는 172 / 상한 173, 여유 1이다.** 27a·27b가 `ExpeditionPresentationUI.ui`
+> 200 → 146, `HeadquartersUI.ui` 180 → 172로 내렸고, 이제 **최대값 파일은 `HeadquartersUI.ui` 172**다.
+> 즉 **그 화면에 엔티티 1개만 더 추가되면 게이트가 깨진다.**
+>
+> 조건: `HeadquartersUI.ui`(또는 `ExpeditionPresentationUI.ui`)에 기능을 추가할 때는
+> **프리팹화(정적 슬롯 N개 → 템플릿 1개 + 런타임 `Clone`)를 같은 작업에서 동반한다.**
+> 27a의 `HeadquartersUILogic:GetChampionsRosterButtons()`와 27b의
+> `ExpeditionPresentationUILogic:EnsureFormationCandidateSlots()`가 그 관용구의 참조 구현이다.
+> `countUiEntities`는 프리팹 템플릿도 1개로 계상하므로, N개 슬롯을 템플릿 1개로 바꾸면 순 −(N−1)이 남는다.
+> 예산을 올려 해결하지 않는다 — 173은 **모든 `.ui` 공통 상한**이고 파일 전용 래칫이 아니다.
 
 프로젝트 업무 클래스는 사용자 정의 상속 계층 없이 MSW 엔진의 `Logic`/`Component` 생명주기만
 상속합니다. 기능 재사용은 상속이 아니라 작은 Domain/Policy/Catalog와 DTO 조합을 사용합니다.

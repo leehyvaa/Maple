@@ -1,0 +1,55 @@
+@Logic
+script FeatureCatalogLogic extends Logic
+	property boolean IsReady = false
+	property integer Revision = 0
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method boolean RefreshState(boolean reload)
+		-- Coordinates independent bounded-context catalogs without owning their data.
+		local operations = {
+			{ name = "LIVEOPS", target = _LiveOpsCatalogLogic },
+			{ name = "OBJECTIVE", target = _ObjectiveCatalogLogic },
+			{ name = "MAIL", target = _MailCatalogLogic },
+			{ name = "DIALOG", target = _DialogCatalogLogic },
+			{ name = "OPERATOR", target = _OperatorCatalogLogic }
+		}
+		local allReady = true
+		local revisions = 0
+		for _, operation in ipairs(operations) do
+			local ok = reload and operation.target:Reload() or operation.target:EnsureLoaded()
+			if ok then revisions += operation.target.Revision
+			else
+				allReady = false
+				self.LastErrorCode = operation.name .. ":" .. tostring(operation.target.LastErrorCode)
+				log_error("DE-P2 CATALOG_DOMAIN_INVALID domain=" .. operation.name .. " code=" .. tostring(operation.target.LastErrorCode))
+			end
+		end
+		self.IsReady = allReady
+		if allReady then
+			self.Revision = revisions
+			self.LastErrorCode = ""
+		end
+		return allReady
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		return self:RefreshState(false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Reload()
+		-- Each domain retains its own last-known-good revision when its reload fails.
+		return self:RefreshState(true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if self:EnsureLoaded() then
+			log("DE-P2 CATALOGS_READY sets=7 domains=5")
+		else
+			log_error("DE-P2 CATALOGS_PARTIAL code=" .. self.LastErrorCode)
+		end
+	end
+end

@@ -8,7 +8,7 @@ const failures = [];
 const assertThat = (condition, id) => { if (!condition) failures.push(id); };
 const marker = (text, value, id) => assertThat(text.includes(value.replace(/\r\n/g, "\n")), id);
 
-const versionLogic = read("RootDesk/MyDesk/Exploration/ExplorationRunVersionLogic.mlua");
+const versionLogic = read("RootDesk/MyDesk/Exploration/Util/ExplorationRunVersionLogic.mlua");
 const defeatDomain = read("RootDesk/MyDesk/Exploration/Domain/ExplorationCombatDefeatDomainLogic.mlua");
 const manualState = read("RootDesk/MyDesk/Exploration/State/PlayerRunStateSupportLogic.mlua");
 const autoEncounter = read("RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationEncounterLogic.mlua");

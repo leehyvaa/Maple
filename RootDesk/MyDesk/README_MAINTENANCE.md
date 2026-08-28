@@ -24,7 +24,7 @@ RootDesk/MyDesk/
     Persistence/       코덱 UoW DBManager SaveCoordinator DomainRegistry
     Storage/           공유 저장 포트
     UIShell/
-      Screen/          UIScreenCoordinator UIScreenState UIPresentationEventBus 알림·토스트 Priority2 라우팅
+      Screen/          UIScreenCoordinator UIScreenState UIPresentationEventBus 알림·토스트 기능 라우팅
       Widgets/         벤더드 위젯 킷 (프로젝트 도메인 참조 금지 — Asset_Management_Guide.md §7)
       Bindings/        생성된 뷰 바인딩
   Settings/            클라이언트 표시·오디오 설정

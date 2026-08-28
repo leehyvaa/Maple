@@ -16,7 +16,7 @@ script OperatorCommandLogic extends Logic
 	method table ExecuteEventUpsert(table tokens)
 		local parts = self:SplitSpec(tokens[3] or "", ",")
 		if #parts ~= 5 or (parts[5] ~= "true" and parts[5] ~= "false") then return { ok = false, code = "EVENT_SPEC_INVALID" } end
-		return _Priority2LiveOpsCatalogLogic:UpsertEventSchedule(tokens[2] or "",
+		return _LiveOpsCatalogLogic:UpsertEventSchedule(tokens[2] or "",
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[1]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[2]),
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[3]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[4]), parts[5] == "true")
 	end
@@ -24,7 +24,7 @@ script OperatorCommandLogic extends Logic
 	method table ExecuteAnnouncementUpsert(table tokens)
 		local parts = self:SplitSpec(tokens[3] or "", "|")
 		if #parts ~= 6 then return { ok = false, code = "ANNOUNCEMENT_SPEC_INVALID" } end
-		return _Priority2LiveOpsCatalogLogic:UpsertAnnouncement(tokens[2] or "",
+		return _LiveOpsCatalogLogic:UpsertAnnouncement(tokens[2] or "",
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[1]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[2]),
 			math.floor(tonumber(parts[3]) or 0), math.floor(tonumber(parts[4]) or 0),
 			math.floor(tonumber(parts[5]) or 0), parts[6])
@@ -68,11 +68,11 @@ script OperatorCommandLogic extends Logic
 		self.ServerHandlers.MAIL_GLOBAL = function(tokens) return _GlobalMailCampaignLogic:Register(tokens[2] or "", tokens[3] or "") end
 		self.ServerHandlers.MAIL_REVOKE = function(tokens) return _GlobalMailCampaignLogic:Revoke(tokens[2] or "") end
 		self.ServerHandlers.MAIL_USER = function(tokens) return _PersonalMailDeliveryLogic:Queue(tokens[2] or "", tokens[3] or "", tokens[4] or "", _UtcSchedulePolicyLogic:NowUtcMs()) end
-		self.ServerHandlers.RELOAD_P2 = function(tokens) local ok = _Priority2CatalogLogic:Reload() return { ok = ok, code = ok and "OK" or _Priority2CatalogLogic.LastErrorCode } end
+		self.ServerHandlers.RELOAD_FEATURE_CATALOG = function(tokens) local ok = _FeatureCatalogLogic:Reload() return { ok = ok, code = ok and "OK" or _FeatureCatalogLogic.LastErrorCode } end
 		self.ServerHandlers.EVENT_UPSERT = function(tokens) return self:ExecuteEventUpsert(tokens) end
-		self.ServerHandlers.EVENT_DELETE = function(tokens) return _Priority2LiveOpsCatalogLogic:DeleteEventSchedule(tokens[2] or "") end
+		self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteEventSchedule(tokens[2] or "") end
 		self.ServerHandlers.MESSAGE_UPSERT = function(tokens) return self:ExecuteAnnouncementUpsert(tokens) end
-		self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _Priority2LiveOpsCatalogLogic:DeleteAnnouncement(tokens[2] or "") end
+		self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteAnnouncement(tokens[2] or "") end
 		self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
 			return self:ExecuteTutorialReset(_CharacterMetaApplicationLogic:FindOwner(forUserId))
 		end
@@ -116,9 +116,9 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetCandidateRows(string userId, string prefix)
 		local rows = _HttpService:JSONDecode("[]")
-		if not _Priority2OperatorCatalogLogic:EnsureLoaded() then return rows end
+		if not _OperatorCatalogLogic:EnsureLoaded() then return rows end
 		local normalized = string.lower(prefix or "")
-		for keyword, command in pairs(_Priority2OperatorCatalogLogic.Commands) do
+		for keyword, command in pairs(_OperatorCatalogLogic.Commands) do
 			local prefixMatch = string.sub(keyword, 1, string.len(normalized)) == normalized
 			for _, alias in ipairs(command.aliases or {}) do if string.sub(alias, 1, string.len(normalized)) == normalized then prefixMatch = true end end
 			local publishedAllowed = not Environment:IsPublishedPlay() or command.isPublishedBuildAllowed
@@ -134,19 +134,19 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetAdminSnapshot(string userId)
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return nil end
-		_Priority2LiveOpsCatalogLogic:EnsureLoaded()
+		_LiveOpsCatalogLogic:EnsureLoaded()
 		local events = _HttpService:JSONDecode("[]")
 		local flags = _HttpService:JSONDecode("[]")
 		local messages = _HttpService:JSONDecode("[]")
-		for id, event in pairs(_Priority2LiveOpsCatalogLogic.Events or {}) do
+		for id, event in pairs(_LiveOpsCatalogLogic.Events or {}) do
 			table.insert(events, { eventId = id, status = _LiveOpsEventLogic.StatusById[id] or 0,
 				previewUtcMs = event.previewUtcMs, startUtcMs = event.startUtcMs, endUtcMs = event.endUtcMs,
 				closeUtcMs = event.closeUtcMs, enabled = event.enabled })
 		end
-		for id, flag in pairs(_Priority2LiveOpsCatalogLogic.Flags or {}) do
+		for id, flag in pairs(_LiveOpsCatalogLogic.Flags or {}) do
 			table.insert(flags, { flagId = id, value = tostring(_OperationalFlagLogic:GetValue(id)), clientSync = flag.clientSync })
 		end
-		for id, message in pairs(_Priority2LiveOpsCatalogLogic.Messages or {}) do
+		for id, message in pairs(_LiveOpsCatalogLogic.Messages or {}) do
 			table.insert(messages, { messageId = id, message = message.message, priority = message.priority,
 				startUtcMs = message.startUtcMs, endUtcMs = message.endUtcMs,
 				intervalSeconds = message.intervalSeconds, showSeconds = message.showSeconds, enabled = message.enabled })
@@ -156,8 +156,8 @@ script OperatorCommandLogic extends Logic
 		table.sort(messages, function(a, b) return a.messageId < b.messageId end)
 		local campaigns = _GlobalMailCampaignLogic:LoadCampaigns().campaigns or {}
 		return { events = events, flags = flags, messages = messages, campaigns = campaigns,
-			audit = _OperatorAuditStorageLogic:BuildSnapshot(), eventRevision = _Priority2LiveOpsCatalogLogic.EventStorageRevision,
-			announcementRevision = _Priority2LiveOpsCatalogLogic.AnnouncementStorageRevision }
+			audit = _OperatorAuditStorageLogic:BuildSnapshot(), eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
+			announcementRevision = _LiveOpsCatalogLogic.AnnouncementStorageRevision }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -194,8 +194,8 @@ script OperatorCommandLogic extends Logic
 		local tokens = self:Tokenize(commandText)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return self:Finish(userId, nil, tokens, { ok = false, code = "FEATURE_DISABLED" }) end
 		if not _OperatorAuthorizationLogic:IsAuthorized(userId) then return self:Finish(userId, nil, tokens, { ok = false, code = "FORBIDDEN" }) end
-		if not _Priority2OperatorCatalogLogic:EnsureLoaded() then return self:Finish(userId, nil, tokens, { ok = false, code = "COMMAND_CATALOG_INVALID" }) end
-		local command = _Priority2OperatorCatalogLogic:Resolve(tokens[1] or "")
+		if not _OperatorCatalogLogic:EnsureLoaded() then return self:Finish(userId, nil, tokens, { ok = false, code = "COMMAND_CATALOG_INVALID" }) end
+		local command = _OperatorCatalogLogic:Resolve(tokens[1] or "")
 		if command == nil or not command.enabled or command.execSpace ~= "SERVER" then return self:Finish(userId, command, tokens, { ok = false, code = "COMMAND_NOT_ALLOWED" }) end
 		if Environment:IsPublishedPlay() and not command.isPublishedBuildAllowed then return self:Finish(userId, command, tokens, { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" }) end
 		if not self:ValidateArguments(command, tokens) then return self:Finish(userId, command, tokens, { ok = false, code = "ARGUMENT_INVALID" }) end

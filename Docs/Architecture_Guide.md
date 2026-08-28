@@ -69,7 +69,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - `DisplaySettingsApplicationLogic`: 서버의 `Resources.displaySettings`(`schemaVersion`, `reducedMotion`) 읽기·쓰기만 소유한다. 접근성 값은 `audioSettings`에 섞지 않는다. 클라이언트 적용은 `ClientDisplaySettingsLogic`, debounce 저장은 `ClientDisplaySettingsPersistenceLogic`, 설정 토글 렌더링은 `HeadquartersSettingsSupportLogic`이 담당한다.
 - `UIScreenFocusPresenterLogic` + `UIScreenFocusPolicyData`: `ApplyOwner(screen, rootPath)`만 받는다. 현재 owner 화면 내부 Dim만 opt-in 제어하며, 숨긴 이전 owner를 다시 켜는 범용 정책은 없다. `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`만 `OWNER_DIM` 행이 있다.
 - `ScreenShakePresenterLogic` + `ScreenShakeData`: 의미 키 카메라 흔들림만 실행한다. 같은 키는 `cooldownMs` 안이면 거부하고, 활성 흔들림보다 우선순위가 낮으면 교체하지 않는다. 전투 연결은 replay hit presenter에서 보스 충격이 치명타보다 우선한다. `UI_ERROR_LIGHT`는 로컬 패널 API만 두고 전면 연결하지 않는다.
-- `Priority2DialogCatalogLogic` + `DialogParticipantData` + `DialogScriptData.speakerSlot`: 선택형 2인 대화 모듈의 좌·우 참여자와 현재 화자 슬롯을 소유한다. 같은 `dialogId`의 LEFT·RIGHT가 모두 활성일 때만 모듈이 켜지고, 한쪽만 활성인 데이터는 거부한다. 현재 `INTRO` 두 행은 비활성이며 `DungeonDialogUILogic`은 구 `Portrait`를 LEFT 단일 초상화 fallback으로 쓴다. 패널 hit area는 `Next()`와 같다.
+- `DialogCatalogLogic` + `DialogParticipantData` + `DialogScriptData.speakerSlot`: 선택형 2인 대화 모듈의 좌·우 참여자와 현재 화자 슬롯을 소유한다. 같은 `dialogId`의 LEFT·RIGHT가 모두 활성일 때만 모듈이 켜지고, 한쪽만 활성인 데이터는 거부한다. 현재 `INTRO` 두 행은 비활성이며 `DungeonDialogUILogic`은 구 `Portrait`를 LEFT 단일 초상화 fallback으로 쓴다. 패널 hit area는 `Next()`와 같다.
 - `PowerChangeFeedbackLogic`: 서버 작성 snapshot의 matching power만 before/after로 비교해 비차단 토스트를 띄운다. pending generation을 교체하고 마지막 성공만 표시한다. mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성은 소대 멤버만 합산한다. 클라이언트가 전투력을 재계산하지 않으며 Notice FIFO를 막지 않는다.
 - `HeadquartersUILogic`은 기존 UI UUID·공개 콜백을 보존하는 화면 facade다. 내부 화면 전환·상태 문구·뒤로가기·런 히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명과 연결 해제는 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`이 각각 소유한다.
 - `CombatReportProjectorLogic` + `CombatReportUILogic`: 서버 전투 결과를 읽기 전용 표시 모델로 변환하고 독립 `CombatReportUI.ui`에 렌더한다. `HeadlessCombatEffectLogic`은 유효 회복을 시전자 내부 `healingDone`, 실제 보호막 흡수를 보호막 제공자 `protectionDone`에 귀속하며, 공개 `partyStates`에서는 전자를 `healing`으로 내보낸다. 리포트는 가한 피해·받은 피해·지원량 3개 통계를 수치와 파티 내 점유율로 표시한다. 대원 행 왼쪽은 전투 결과 `appearance` 초상화와 그 아래 작은 `displayName`이다. 초상화는 맵 노드 파티 HUD와 같은 얼굴 크롭이며, `PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 잘라 낸다. 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭에 맞춰 축소해 `build_combat_report_member_row.cjs`가 저작하므로 두 화면의 프레이밍이 갈라지지 않는다. 행에 대원 현재 체력은 표시하지 않는다. 지원량은 `healing + protectionDone`이고, 지원 막대는 회복(초록)·보호막(파랑) 구간을 파티 전체 지원량이라는 같은 분모로 누적하며 행 텍스트에는 지원 총량·총점유율과 회복·보호막 수치만 표시한다. UI는 전투 원수치나 보스 기여도를 새로 계산하지 않는다. 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 `RecycleScrollView`를 쓰고, 상점 페이지 번호는 `UICenteredPagination`(페이지당 상품 6개)을 쓴다. 던전 노드 graph는 RecycleScrollView를 쓰지 않는다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
@@ -206,6 +206,37 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 > `ROLE_DEPENDENCY`는 2026-07-27부터 **실패**입니다. 규칙을 켰을 때 드러난 위반 20건은 기준선으로 덮지 않고 코드로 전부 해소했고(F1~F6 + 특수 편성 분리), 목록이 0이 된 시점에 승격했습니다. 경고로 두면 회귀를 막지 못합니다 — 실제로 `cf5d49c`가 역할 선언 85건을 조용히 되돌려 이 수치가 1 → 258이 되는 동안 게이트는 `ok=true`였습니다. 새 위반은 허용표에 행을 추가하거나 예산을 올려 통과시키지 말고, 실소유자로 직행시키거나 책임을 분리해 해소합니다.
 
+### 역할↔폴더 규칙
+
+**파일의 폴더는 그 클래스의 [`tools/msw/class_roles.csv`](../tools/msw/class_roles.csv) 역할과 일치합니다.**
+정본 표는 [`tools/msw/role_folders.csv`](../tools/msw/role_folders.csv)이고, 의존 허용표와 같은 방식으로
+게이트가 그 파일을 읽어 판정하므로 문서에 값을 이중으로 두지 않습니다. `allowedFolders`가 `*`인 역할은
+정해진 폴더가 없다는 뜻입니다.
+
+`RootDesk/MyDesk/Shared/` 하위는 이 검사의 **구조적 제외 범위**입니다. `Shared/`는 도메인이 아니며
+2차 폴더(`Persistence` · `Storage` · `Audio` · `Presentation` 등)는 역할 레이어가 아니라 여러 도메인이
+공유하는 영역입니다. 따라서 새 Shared 클래스가 추가될 때 클래스별 면제 행을 늘리지 않습니다.
+
+예외는 둘뿐이고, 명시하지 않으면 다음 사람이 되돌립니다.
+
+- **`SUPPORT`는 소유자 옆에 둡니다.** Support는 정의상 소유 클래스와 같은 자리이므로 여러 디렉터리에
+  흩어진 것이 정상입니다(`allowedFolders=*`).
+- **도메인 파일 수가 3개 이하면 루트 평면을 유지합니다.** 4개 이상일 때만 역할별 서브폴더로 나눕니다.
+  `FACADE`는 도메인 루트, `COMPONENT`는 레이어가 아닌 스크립트 타입이라 둘 다 `*`입니다.
+
+표로 표현할 수 없는 개별 예외는 [`tools/msw/role_folder_exemptions.csv`](../tools/msw/role_folder_exemptions.csv)에
+클래스 단위로 두고 **사유를 같은 행에 적습니다**(`package_adoption_manifest.json`의 면제와 같은 형태).
+예외로 인정되는 경우는 셋뿐입니다 — (1) 도메인이 클라이언트 기능 하나로 구성돼 레이어 분할이 과설계인 경우
+(`Tutorial` · `Help`), (2) 도메인 파일이 3개 이하라 위 평면 유지 예외가 적용되는 경우(`Effects` 2개),
+(3) **폴더가 이름과는 맞고 선언 역할과만 어긋나는 경우** — 이때는 배치가 아니라 이름이나 역할이 문제이므로
+파일을 옮겨 지표를 맞추지 않고 개명 또는 역할 재판정으로 해소합니다. 지표를 맞추려는 이동은 금지입니다.
+
+판정은 `ROLE_FOLDER_MISMATCH:<class>:role=<role>:folder=<leaf>`이고 **2026-08-28부터 실패**입니다.
+처음에는 경고로 켜서 위반 47건을 측정했고, 이동 15건 + 역할 재판정 3건 + 표 별칭 3건 + 클래스 예외 11건
+및 `Shared/` 구조적 제외로
+**목록이 0이 된 뒤에** `ROLE_DEPENDENCY`와 같은 방식으로 승격했습니다. 0이 아닌 상태에서 승격하면
+"이동으로 해소되지 않는 것"이 그대로 부채가 되므로 순서를 뒤집지 않습니다.
+
 ### 4.1 게이트가 쓰는 세 의존 그래프
 
 `audit_release.cjs`는 목적이 다른 세 그래프를 따로 만듭니다. 하나로 합치면 판정이 섞여 잘못된 수정을 유도합니다.
@@ -333,7 +364,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 `tools/msw` 루트의 게이트 진입점(`audit_*`, `*_regression`, `*_fingerprint`, `*_status`,
 `*_completion`, `*_alignment`)이 이 목록에도 `deferredGateScripts`에도 없으면
 `GATE_SCRIPT_UNWIRED`로 실패합니다 — 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막습니다.
-`deferredGateScripts`는 현재 **비어 있습니다**. 두 번째 명령은 모든 클래스의 역할, 파일, 줄·메서드 수, fan-in/fan-out, 직접 DataService/DataStorage 사용과 의존 대상 전체를 JSON으로 보여 줍니다. 세 번째 명령은 숫자를 라이브 튜닝, 구조, 검증, fixture, 결정론 알고리즘, 플랫폼·영속 프로토콜 계약으로 나눠 보여 주며, 운영 데이터로 옮겨야 하는 것은 `tuningNumberCandidates`입니다. 인라인 table은 DTO와 authored lookup table을 사람이 구분해 검토합니다. `largestClasses`와 `highestCoupling`을 먼저 보고 새 책임이 다시 파사드나 중앙 저장소에 쌓이지 않았는지 확인합니다.
+`deferredGateScripts`는 현재 **비어 있습니다**. 두 번째 명령은 모든 클래스의 역할, 파일, 줄·메서드 수, fan-in/fan-out, 직접 DataService/DataStorage 사용과 의존 대상 전체를 JSON으로 보여 줍니다. 세 번째 명령은 숫자를 라이브 튜닝, 구조, 검증, fixture, 결정론 알고리즘, 플랫폼·영속 프로토콜 계약으로 나눠 보여 주며, 운영 데이터로 옮겨야 하는 것은 `tuningNumberCandidates`입니다. **새 숫자 상수를 넣는 같은 변경에서** 반드시 ① 라이브 튜닝 ② 검증 계약 ③ 구조·프로토콜 계약 ④ 결정론·fixture 중 하나로 판정하고, ①은 typed CSV 소유자에 두며 ②~④는 코드 주석이나 계약 문서에 존치 이유를 남깁니다. 사후 일괄 정리를 기본 흐름으로 삼지 않습니다. 인라인 table은 DTO와 authored lookup table을 사람이 구분해 검토합니다. `largestClasses`와 `highestCoupling`을 먼저 보고 새 책임이 다시 파사드나 중앙 저장소에 쌓이지 않았는지 확인합니다.
 
 감사기는 다음 회귀를 실패로 처리합니다.
 
@@ -408,6 +439,24 @@ node tools/msw/inventory/log_tier_inventory.cjs --write   # 산출물 갱신
 무가드 결합 로그를 **경고** `UNGUARDED_HOT_PATH_LOG:<파일>:<줄>:<메서드>`로 계상합니다. 실패
 승격은 커버리지 작업이 끝난 뒤입니다 — 지금 실패로 올리면 선재 부채가 신규 회귀를 가립니다.
 
+### 8.2 마일스톤 이름 규약과 기록된 예외
+
+마일스톤 이름(`M1`·`M2`·`Priority1`·`Priority2`)은 **프로덕션 이름 계약이 아닙니다.**
+`audit_release.cjs`의 `MILESTONE_PREFIX_PATH`(파일명 접두어)와 `MILESTONE_PREFIX_REFERENCE`(문자열
+리터럴·주석)가 `.mlua`·`.userdataset`·`.localedataset`·`RootDesk/MyDesk/Data`의 `.csv`·`tools/msw`의
+스크립트를 검사하고, `tools/msw/` 경로는 `isToolSource`로 제외합니다. 게이트가 잡지 못하는 자리에
+남은 마일스톤 이름은 **의도적 보존이든 누락이든 구분되지 않으므로 아래처럼 결정을 문서에 남깁니다.**
+
+- **`class_roles.csv`의 `note` 열에 남은 `Priority2`(29행)는 존치합니다.** 이 열은 클래스의 **출처
+  기록**이고 이름 계약이 아닙니다 — 벤더드 위젯 킷의 출처를 남긴 것과 같은 성격입니다. 이 파일은
+  `tools/msw` 아래의 `.csv`이므로 게이트의 검사 대상 목록(`RootDesk/MyDesk/Data`의 `.csv` +
+  `tools/msw`의 `.cjs`/`.js`/`.mjs`)에 애초에 들어가지 않고, 들어간다 해도 `isToolSource`로
+  제외됩니다. **즉 통과는 "괜찮다는 판정"이 아니라 "검사하지 않는다"는 뜻이며, 판정은 이 줄입니다.**
+  프로덕션 식별자·경로·데이터 값에서 마일스톤 이름을 지우는 규약은 그대로 유지합니다.
+- **서버 RPC 이름은 개명 대상에서 제외합니다.** RPC 이름은 rate limit 키·정책 매핑·클라이언트 호출
+  표면이 함께 쓰는 계약이므로 클래스 개명과 같은 커밋에서 바꾸지 않습니다. 실제 보존 사례와 근거는
+  [`GDD_Appendices/03_API_List.md`](GDD_Appendices/03_API_List.md)가 소유합니다.
+
 정적 감사 통과만으로 런타임 성공을 주장하지 않습니다. 최종 순서는 Maker Stop → Refresh Workspace → Build Error 0 확인 → Play → runtime Error 0 및 `ProjectReady` 확인입니다. 버튼이나 화면 동작을 검증했다면 실제 Maker 입력과 screenshot을 남깁니다. 완료 판정의 정본 절차는 [`Operations/Release_Runbook.md`](Operations/Release_Runbook.md)이고, 지표 실측값은 [`Architecture_Audit_Report.md`](Architecture_Audit_Report.md)가 소유합니다. 이 문서는 **규칙**만 규정하며 숫자를 이중으로 두지 않습니다.
 
 ## 9. 리팩터링 체크리스트
@@ -470,6 +519,16 @@ node tools/msw/inventory/log_tier_inventory.cjs --write   # 산출물 갱신
    게이트가 red"라는 뜻입니다. 감소는 값을 내리는 커밋으로 증명합니다.
 6. **Play를 켜지 않은 커밋은 완료가 아닙니다.** 이 사고의 치명 결함 3건은 모두 Play 첫 화면에서 즉시
    드러났고, 게이트 통과 + 빌드 에러 0으로는 하나도 잡히지 않았습니다.
+7. **폴더 정리에 재귀 삭제를 쓰지 않습니다.** 이동을 되돌리며 `Combat/Domain`을 빈 폴더로 **가정하고**
+   `Remove-Item -Recurse`를 실행해 기존 전투 도메인 8쌍이 삭제됐습니다(`.mlua` 457 → 449).
+   되돌리기는 `git mv` 역방향 또는 `git checkout`만 씁니다. 폴더가 비었는지는 **가정하지 않고**
+   `git ls-files <경로>`와 실제 목록으로 확인하고, 파일은 `git rm`으로 하나씩 지운 뒤 빈 디렉터리만
+   비재귀 삭제로 정리합니다.
+   **복구가 됐던 이유는 그 8쌍이 커밋되어 있었기 때문입니다.** 미커밋 신규 파일에 같은 실수를 하면
+   복구 수단이 없습니다 — 그래서 **폴더 정리는 이동 대상이 전부 커밋된 상태에서만 시작합니다.**
+8. **폴더를 지우면 그 경로를 든 게이트 스크립트가 즉시 깨집니다.** 스크립트가 경로를 `readdirSync`로
+   직접 걷는 경우(`audit_priority2_adoption.cjs`) 결과는 위반이 아니라 `ENOENT` 예외입니다. 경로
+   갱신은 삭제와 **같은 커밋**에 넣고, 사라진 스캔 범위를 어디로 옮겼는지 주석에 적습니다.
 
 ### 9.3 생애 종료 teardown과 세션 리셋을 섞지 않습니다
 

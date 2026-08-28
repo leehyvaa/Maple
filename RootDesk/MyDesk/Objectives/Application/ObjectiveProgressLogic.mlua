@@ -16,7 +16,7 @@ script ObjectiveProgressLogic extends Logic
 		for _, cycle in ipairs({ "DAY", "WEEK" }) do
 			local cycleStart = self:CycleStartUtcMs(cycle, now)
 			if (questData.cycleReset[cycle] or 0) < cycleStart or (achievementData.cycleReset[cycle] or 0) < cycleStart then
-				for id, objective in pairs(_Priority2ObjectiveCatalogLogic.Objectives) do
+				for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 					if objective.cycle == cycle then
 					if objective.kind == "QUEST" then questData.quests[id] = nil else achievementData.achievements[id] = nil end
 					end
@@ -37,7 +37,7 @@ script ObjectiveProgressLogic extends Logic
 		if (objective.startUtcMs or 0) > 0 and nowUtcMs < objective.startUtcMs then return false end
 		if (objective.endUtcMs or 0) > 0 and nowUtcMs >= objective.endUtcMs then return false end
 		for _, prerequisiteId in ipairs(objective.prerequisiteIds or {}) do
-			local prerequisite = _Priority2ObjectiveCatalogLogic.Objectives[prerequisiteId]
+			local prerequisite = _ObjectiveCatalogLogic.Objectives[prerequisiteId]
 			local source = prerequisite ~= nil and (prerequisite.kind == "QUEST" and questData.quests or achievementData.achievements) or nil
 			if source == nil or source[prerequisiteId] == nil or source[prerequisiteId].state ~= "CLAIMED" then return false end
 		end
@@ -112,7 +112,7 @@ script ObjectiveProgressLogic extends Logic
 	method boolean ApplyFactRecord(Entity owner, table fact)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return false end
 		-- Projects one durable gameplay fact into quest and achievement aggregates.
-		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() or fact == nil or (fact.amount or 0) <= 0
+		if not _ObjectiveCatalogLogic:EnsureLoaded() or fact == nil or (fact.amount or 0) <= 0
 			or (fact.factType or "") == "" then return false end
 		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
@@ -121,7 +121,7 @@ script ObjectiveProgressLogic extends Logic
 		local achievementData = achievements:GetData()
 		self:ApplyCycleReset(questData, achievementData)
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
-		for id, objective in pairs(_Priority2ObjectiveCatalogLogic.Objectives) do
+		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 			if self:IsAvailable(objective, questData, achievementData, now) then
 				local targetData = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 				local row = targetData[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", updatedAtUtcMs = 0, claimCount = 0 }
@@ -151,8 +151,8 @@ script ObjectiveProgressLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table MutateQuestState(Entity owner, string objectiveId, string action)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
-		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
-		local objective = _Priority2ObjectiveCatalogLogic.Objectives[objectiveId]
+		if not _ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
+		local objective = _ObjectiveCatalogLogic.Objectives[objectiveId]
 		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
 		if objective == nil or objective.kind ~= "QUEST" or quests == nil or achievements == nil then return { ok = false, code = "QUEST_NOT_FOUND" } end
@@ -184,14 +184,14 @@ script ObjectiveProgressLogic extends Logic
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return _HttpService:JSONDecode("[]") end
 		-- Builds a client-safe ordered objective snapshot.
 		local rows = {}
-		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() then return rows end
+		if not _ObjectiveCatalogLogic:EnsureLoaded() then return rows end
 		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
 		if quests == nil or achievements == nil then return rows end
 		local questData, achievementData = quests:GetData(), achievements:GetData()
 		local reset = self:ApplyCycleReset(questData, achievementData)
 		if reset then quests:Store(questData) achievements:Store(achievementData) end
-		for id, objective in pairs(_Priority2ObjectiveCatalogLogic.Objectives) do
+		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 			if objective.enabled then
 				local source = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 				local available = self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs())
@@ -221,9 +221,9 @@ script ObjectiveProgressLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Claim(Entity owner, string objectiveId, string clientActionId)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
-		if not _Priority2ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
+		if not _ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
 		-- Claims one completed objective atomically with its wallet reward.
-		local objective = _Priority2ObjectiveCatalogLogic.Objectives ~= nil and _Priority2ObjectiveCatalogLogic.Objectives[objectiveId] or nil
+		local objective = _ObjectiveCatalogLogic.Objectives ~= nil and _ObjectiveCatalogLogic.Objectives[objectiveId] or nil
 		local questProgress = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievementProgress = owner:GetComponent("script.PlayerAchievementProgressComponent")
 		local progress = objective ~= nil and (objective.kind == "QUEST" and questProgress or achievementProgress) or nil

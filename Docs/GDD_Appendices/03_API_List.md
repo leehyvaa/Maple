@@ -32,6 +32,35 @@ ClientOnly UI
 
 같은 `clientActionId`와 같은 fingerprint의 요청은 기존 결과 의미를 반환한다. 같은 ID를 다른 operation에 재사용하면 거절한다.
 
+### 2.1 RPC 이름은 계약이다 — `RequestGetPriority2Features` 보존 기록
+
+**서버 RPC 이름은 클래스 이름과 함께 바꾸지 않는다.** 이름 자체가 세 곳의 계약 키다.
+
+P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`으로 클래스는 개명했으나
+**RPC 이름 `RequestGetPriority2Features`는 의도적으로 보존했다.** 근거는 셋이다.
+
+| 계약 | 위치 | 이름을 바꾸면 |
+|---|---|---|
+| rate limit 키 | `RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv:100` | 행 키가 어긋나 `RATE_LIMIT_MISSING` + `RATE_LIMIT_ORPHAN` |
+| 런타임 정책 매핑 | `Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua:339` (`functionName == "..."`) | 정책이 이 요청을 못 찾는다 |
+| 클라이언트 호출 표면 | `Shared/Networking/GameRequestBridgeFeatureLogic.mlua:18`(선언) → `GameRequestBridgeLiveOpsLogic.mlua:22,23`(leaf + `DispatchRead` 키) · `Expedition/UI/HeadquartersUILogic.mlua:226,744,765`(호출 + `operation` 문자열) · `Expedition/UI/HeadquartersLifecycleSupportLogic.mlua:103`(호출) | 세 계약을 한 커밋에서 동시에 옮겨야 한다 |
+
+**게이트는 이 패턴을 잡지 못한다.** `audit_release.cjs`의 `priorityTokenPattern`은
+`(^|[^A-Za-z0-9_])priority\d+`로 토큰 경계를 요구하므로 `RequestGet`**`Priority2`**`Features`처럼
+식별자 중간에 있는 토큰은 매치되지 않는다(앞 문자가 `t`). 따라서 **이 기록이 유일한 방어다** —
+게이트 통과는 "규약에 맞다"는 뜻이 아니다.
+
+⛔ **다음 사람에게**: 위 이름을 "P2-4 개명 누락"으로 보고 고치지 마라. 바꾸려면 CSV 키·정책 매핑·
+클라이언트 호출 표면을 **같은 커밋**에서 함께 옮기고, `RequestRateLimitData` 행 교체와
+`audit_priority2_adoption.cjs`의 rate-limit 대조를 함께 통과시켜야 한다. 이름만 바꾸면 세 계약이 깨진다.
+
+**대조 — 계약이 아닌 식별자는 개명했다.** 같은 흐름에 있던 마일스톤 이름 식별자 2개는 정리를
+마쳤다: `HeadquartersLifecycleSupportLogic`의 지역 변수 `priority2Actions` → `featureRouteActions`,
+뷰 핸들러 키 `view.Handlers.priority2` → `view.Handlers.featureRoutes`(같은 파일 6곳, 커밋
+`b99a076e`). 둘 다 그 파일 안에서만 쓰이고 파일 밖 참조가 0이라 계약이 아니다 — 그래서 위 RPC와
+달리 안전하게 바꿀 수 있었다. **판정 기준은 "게이트가 잡는가"가 아니라 "파일 밖에 이 이름에
+의존하는 소비자가 있는가"다.** 게이트는 두 경우 다 잡지 못한다.
+
 ## 3. 서버 검증 순서
 
 1. `senderUserId == PlayerComponent.UserId`

@@ -1,8 +1,11 @@
 # Maker Play mLua 실행 성능 조사
 
-> 조사일: 2026-08-27  
+> 조사일: 2026-08-27 / **재확인: 2026-08-28 (§12)**  
 > 대상: Maker Play, `maker_execute_script`, 컴파일된 `.mlua` 서버 실행 경로  
 > 상태: 원인 **계층** 특정 완료. Maker 내부의 정확한 구현 원인은 확인하지 못함.
+>
+> ⛔ **성능 수치를 만들거나 인용하기 전에 §9.3과 §12를 읽어라.** 2026-08-28에 같은 함정을 다시
+> 밟아 존재하지 않는 제품 결함(챔피언스 라운드 43분)을 보고하고 CSV까지 바꿨다. 실제는 355 ms다.
 
 ## 0. 결론
 
@@ -308,3 +311,99 @@ maker_logs: 완료 마커와 오류 확인
 - cleanup 후 runtime Error: **0**
 - Maker는 조사 종료 시 `map01`의 **Edit 모드**로 복구했다.
 
+
+## 12. 재발 사례 (2026-08-28) — §9.3 규칙 7을 그대로 다시 밟았다
+
+이 문서가 이미 존재하고 §9.3 규칙 7이 "동기 MakerScript에서 얻은 경과 시간을 출시 성능 추정이나
+회귀 임계값으로 쓰지 않는다"를 명시한 상태에서, 다음 세션이 같은 함정을 밟아 **존재하지 않는 제품
+결함을 계획서에 기록했다.**
+
+### 12.1 무엇이 잘못 보고됐는가
+
+| 주장 | 실제 |
+|---|---|
+| 챔피언스 공유 라운드 1회 ≈ **43분** → 출하 불가 | **355 ms** |
+| 자동탐험 1스텝 벽시계 ≈ **4.5~6.8초** | **0.002 ~ 0.019초** |
+| 스텝 수 **576** | **66** (`576`은 `AUTO_MAX_STEPS × 파티수` **상한**이지 실행 수가 아니다) |
+| `BuildRivalPlunderPlan` 추첨당 **51 ms 상수** | 동기 스택 고정 비용. 제품 경로에서 재현되지 않음 |
+| `PLUNDER_LARGE` 행이 **306초** 정지를 유발 | 정지 없음. 전체 스위트 **166건 / 6.1초** 완주 |
+| 내부 계측과 벽시계가 **570배** 어긋남 | 어긋나지 않았다. 단위는 초이고 두 값은 일치했다 |
+
+`itemUnits` 상한을 3,000 → 30으로 낮춘 데이터 변경이 이 잘못된 근거로 커밋됐고(`4e11dc32`),
+되돌렸다.
+
+### 12.2 이번 세션의 경계 대조 (§1 H1의 3차 확인)
+
+같은 Play 세션에서 같은 컴파일 메서드를 두 경로로 실행했다.
+
+```text
+동기 execute_script  : STEP_TIMING total = 4.905 / 5.318 / 6.768 s
+타이머 경계 뒤        : STEP_TIMING total = 0.002 ~ 0.019 s
+```
+
+부수 측정값(전부 **동기 스택 기준이므로 제품 성능이 아니다**):
+
+| 항목 | 값 |
+|---|---:|
+| `log()` 1회 (3회 결합 + `tostring`) | 2.075 ms (200회 415 ms) |
+| 순수 루프 1반복 (`acc = acc + i`) | 0.351 ms (1,000/5,000/20,000회에서 선형) |
+
+**로그는 범인이 아니다.** 스텝당 5~6줄이면 ~12 ms이고 5,300 ms의 0.2%다. 로그 밀도 가설로
+초 단위 지연을 설명하려는 시도는 이 수치에서 기각된다.
+
+### 12.3 `_UtilLogic.ElapsedSeconds` 단위 — 초
+
+네이티브 선언(`Environment/NativeScripts/Logic/UtilLogic.d.mlua:6`)이 "elapsed time in seconds"다.
+실측으로도 확인했다 — 벽시계 17초 간격에서 Δ = 356.622 − 338.714 = **17.908**.
+
+같은 코드베이스에 `DateTime.UtcNow.Elapsed`(ms)가 함께 쓰이므로 **두 시간원의 단위를 섞지 마라.**
+계측 로그를 읽을 때 단위를 확인하지 않으면 1,000배 오독이 생긴다.
+
+### 12.4 판정 규칙 (추가)
+
+- ⛔ **`execute_script`에서 나온 초 단위 경과 시간은 제품 신호가 아니다.** 그것은 **측정 경로를
+  잘못 잡았다는 신호**다. 제품 판정 전에 반드시 타이머·RPC·UI 경계 뒤에서 재측정한다.
+- 성능 수치를 문서에 적을 때는 **진입 경로를 함께 적는다**(§9.3 규칙 6). 경로가 적혀 있지 않은
+  과거 수치는 재측정 없이 인용하지 않는다.
+- 픽스처 상한·예산 같은 **데이터 값을 성능 근거로 바꾸기 전에** 그 근거가 어느 경로에서 나왔는지
+  확인한다. 이번 사고는 함정 수치가 곧바로 CSV 변경으로 이어졌다.
+
+## 13. MCP 도구 함정
+
+### 13.1 `maker_logs`는 `lines` 인자를 무시한다
+
+`lines=3`으로 호출해도 버퍼 전체가 반환된다(실측: `count=203`, `count=493`). 도메인 픽스처 스위트
+1회는 **약 8,700~10,300줄**을 남기므로, 그대로 조회하면 응답이 잘리거나 컨텍스트를 삼킨다.
+
+**권장 관용구** — 요약을 upvalue에 담고, 로그를 비운 뒤, 뒤늦은 타이머로 그 요약만 다시 찍는다.
+
+```lua
+local summary = "PENDING"
+_TimerService:SetTimerOnce(function()
+    local r = _TestingFixtureRunnerLogic:RunDomainFixtures()
+    summary = "ok=" .. tostring(r.ok) .. " cases=" .. tostring(r.cases)
+end, 1)
+_TimerService:SetTimerOnce(function() log("ECHO " .. summary) end, 70)
+```
+
+두 클로저가 같은 지역 변수를 공유한다. 스위트가 끝난 뒤 `maker_clear_logs`로 잡음을 버리고,
+echo 시점에 `maker_logs`를 부르면 필요한 한 줄만 남는다.
+
+### 13.2 `.csv` 반영 사이클
+
+2026-08-28 기록은 `stop → refresh → play`를 **2회** 돌린 뒤 새 값이 들어왔다고 했으나,
+같은 날 `DomainFixtureData.csv` 되돌리기에서는 **1회로 반영됐다.**
+
+따라서 "항상 2회"가 아니라 **"반영을 횟수로 가정하지 말고 값으로 확인한다"** 가 규칙이다.
+
+```lua
+local data = _GameDataRepositoryLogic:GetTable("DomainFixtureData")
+for row = 1, data:GetRowCount() do
+    if (data:GetCell(row, "fixtureId") or "") == "PLUNDER_LARGE" then
+        log("CSV_LIVE " .. tostring(data:GetCell(row, "expectedJson")))
+    end
+end
+```
+
+`GetTable`은 **userdata(DataSet)** 를 반환한다. `#rows`를 쓰면 `[LEA-2002] AttemptToGetLength`가
+나므로 `GetRowCount()` / `GetCell(row, column)`을 쓴다.

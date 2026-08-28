@@ -24,10 +24,15 @@ script UIPaginationItem extends Component
 
 	@ExecSpace("ClientOnly")
 	method void Init()
+		-- Resolves the Default/Selected children and wires their click events.
+		-- A ref is trusted only when it actually belongs to this entity: a clone made
+		-- with SpawnByEntity inherits the template component's already-resolved refs,
+		-- which still point at the template's children. Trusting those wires the clone
+		-- to the template, so its own page number and selection highlight never update.
 		local entity = self.Entity
 		
 		local defaultEntity = self.DefaultEntity
-		if defaultEntity == nil then
+		if defaultEntity == nil or defaultEntity.Parent ~= entity then
 			defaultEntity = entity:GetChildByName("Default")
 			self.DefaultEntity = defaultEntity
 		end
@@ -37,7 +42,7 @@ script UIPaginationItem extends Component
 		end
 		
 		local selectedEntity = self.SelectedEntity
-		if selectedEntity == nil then
+		if selectedEntity == nil or selectedEntity.Parent ~= entity then
 			selectedEntity = entity:GetChildByName("Selected")
 			self.SelectedEntity = selectedEntity
 		end

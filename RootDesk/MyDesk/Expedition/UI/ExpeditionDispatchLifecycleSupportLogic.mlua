@@ -499,13 +499,15 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
 		elseif ownsRefreshLoad then
 			view.RequestPhase = "IDLE"
-			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(self)
+			-- Pass the view, not this support logic: WarmRosterAvatars reads view.Snapshot and would
+			-- bail out silently on the wrong receiver, leaving every roster avatar hidden.
+			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
 			view:SetStep("MEMBERS")
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.090")
 			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(view.SelectedDetailCharacterId))
 		else
 			view.RequestPhase = "IDLE"
-			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(self)
+			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
 			view:SetStep("SQUADS")
 		end
 	end

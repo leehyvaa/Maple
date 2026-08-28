@@ -35,6 +35,7 @@ const failures=[];
 // allowed old value is the read-time squad alias required to migrate existing saves.
 const milestoneSources=[...mlua,...datasets,...localeDatasets,...csv,...mswTools];
 const milestoneTokenPattern=/(^|[^A-Za-z0-9_])m[12](?=[A-Z_]|[-_.][A-Za-z0-9_-]*|[^A-Za-z0-9_]|$)/i;
+const priorityTokenPattern=/(^|[^A-Za-z0-9_])priority\d+(?=[A-Z_]|[-_.][A-Za-z0-9_-]*|[^A-Za-z0-9_]|$)/i;
 // The milestone tokens are also ordinary local variable names (the monster fixtures use them
 // heavily), so in source files the check only inspects string literals and comments - the places a
 // milestone LABEL can actually live. Data files (CSV/JSON) are values end to end, so they are
@@ -54,13 +55,18 @@ const milestoneScanText=(file,text)=>{
 };
 for(const file of milestoneSources){
   const relative=path.relative(root,file).replaceAll("\\","/");
-  if(/^M[12](?=[A-Z_]|$)/i.test(path.basename(file)))failures.push(`MILESTONE_PREFIX_PATH:${relative}`);
+  const isToolSource=relative.startsWith("tools/msw/");
+  if(/^M[12](?=[A-Z_]|$)/i.test(path.basename(file))
+    || (!isToolSource && /^Priority\d+(?=[A-Z_]|$)/i.test(path.basename(file)))) {
+    failures.push(`MILESTONE_PREFIX_PATH:${relative}`);
+  }
   let text=fs.readFileSync(file,"utf8");
   if(path.basename(file)==="SquadRuleCatalogLogic.mlua"){
     const prototypeAlias="squad-"+"m"+"1-default";
     text=text.replaceAll(prototypeAlias,"squad-prototype-default");
   }
-  if(milestoneTokenPattern.test(milestoneScanText(file,text))){
+  const milestoneText=milestoneScanText(file,text);
+  if(milestoneTokenPattern.test(milestoneText) || (!isToolSource && priorityTokenPattern.test(milestoneText))){
     failures.push(`MILESTONE_PREFIX_REFERENCE:${relative}`);
   }
 }

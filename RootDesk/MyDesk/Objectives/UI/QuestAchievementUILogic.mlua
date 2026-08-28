@@ -90,7 +90,7 @@ script QuestAchievementUILogic extends Logic
 	method void Refresh()
 		-- Requests current objective progress from the authoritative player aggregate.
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetObjectives(bridge, "objectives:" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetObjectives(bridge, "objectives:" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -192,9 +192,9 @@ script QuestAchievementUILogic extends Logic
 		local bridge = self:GetBridge()
 		if row == nil or row.kind ~= "QUEST" or bridge == nil then return end
 		local requestId = "quest:" .. string.lower(action) .. ":" .. _UtilLogic:NewGuid()
-		if action == "ACCEPT" then _GameRequestBridgePriority2Logic:RequestAcceptQuest(bridge, row.objectiveId, requestId)
-		elseif action == "ABANDON" then _GameRequestBridgePriority2Logic:RequestAbandonQuest(bridge, row.objectiveId, requestId)
-		elseif action == "TRACK" then _GameRequestBridgePriority2Logic:RequestTrackQuest(bridge, row.objectiveId, requestId) end
+		if action == "ACCEPT" then _GameRequestBridgeFeatureLogic:RequestAcceptQuest(bridge, row.objectiveId, requestId)
+		elseif action == "ABANDON" then _GameRequestBridgeFeatureLogic:RequestAbandonQuest(bridge, row.objectiveId, requestId)
+		elseif action == "TRACK" then _GameRequestBridgeFeatureLogic:RequestTrackQuest(bridge, row.objectiveId, requestId) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -217,13 +217,13 @@ script QuestAchievementUILogic extends Logic
 		-- Claims the selected completable objective through the shared bridge.
 		local row = self.VisibleRows[self.SelectedIndex]
 		local bridge = self:GetBridge()
-		if row ~= nil and bridge ~= nil then _GameRequestBridgePriority2Logic:RequestClaimObjective(bridge, row.objectiveId, "objective:" .. _UtilLogic:NewGuid()) end
+		if row ~= nil and bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestClaimObjective(bridge, row.objectiveId, "objective:" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimAll()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestClaimAllObjectives(bridge, self.Kind, "objectives-all:" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestClaimAllObjectives(bridge, self.Kind, "objectives-all:" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")

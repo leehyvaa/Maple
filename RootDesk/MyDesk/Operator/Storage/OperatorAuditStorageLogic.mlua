@@ -1,0 +1,69 @@
+@Logic
+script OperatorAuditStorageLogic extends Logic
+
+	property integer MaxRecordsPerDay = 2048
+	property integer SnapshotDays = 7
+
+	@ExecSpace("ServerOnly")
+	method string StorageName()
+		return _SharedStoragePolicyCatalogLogic:GetString("OPERATOR_AUDIT_STORAGE_NAME")
+	end
+
+	method string DayKey(integer atUtcMs)
+		return "day:" .. tostring(_UtcSchedulePolicyLogic:GetCycleStartUtcMs("DAY", atUtcMs))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Record(string userId, string action, string target, boolean ok, string code)
+		-- Appends to an immutable daily partition. Old partitions are never rewritten or trimmed.
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local storageName, storageKey = self:StorageName(), self:DayKey(now)
+		if storageName == "" then return { ok = false, code = "AUDIT_STORAGE_POLICY_MISSING" } end
+		for attempt = 1, 3 do
+			local loaded = _SharedStorageLogic:Get(storageName, storageKey)
+			if not loaded.ok then log_error("DE-P2 OPERATOR_AUDIT_LOAD_FAILED code=" .. tostring(loaded.code)) return { ok = false, code = loaded.code } end
+			local ledger = { schemaVersion = 1, revision = 0, records = {} }
+			if loaded.value ~= "" then
+				local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+				if not decodedOk or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.records) ~= "table" then
+					_SharedStorageLogic:RecordCorrupt(storageName, storageKey, loaded.value, "OPERATOR_AUDIT_SCHEMA_INVALID")
+					log_error("DE-P2 OPERATOR_AUDIT_SCHEMA_INVALID")
+					return { ok = false, code = "OPERATOR_AUDIT_SCHEMA_INVALID" }
+				end
+				ledger = decoded
+			end
+			if #ledger.records >= self.MaxRecordsPerDay then return { ok = false, code = "OPERATOR_AUDIT_PARTITION_FULL" } end
+			local recordId = _UtilLogic:NewGuid()
+			table.insert(ledger.records, { recordId = recordId, userId = userId, action = action,
+				target = target, ok = ok, code = code, atUtcMs = now })
+			ledger.revision = (ledger.revision or 0) + 1
+			local committed = _SharedStorageLogic:CompareAndSwap(storageName, storageKey, loaded.value or "", _HttpService:JSONEncode(ledger))
+			if committed.ok then return { ok = true, code = "OK", recordId = recordId, partitionKey = storageKey } end
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		log_error("DE-P2 OPERATOR_AUDIT_SAVE_FAILED code=CONFLICT")
+		return { ok = false, code = "OPERATOR_AUDIT_CONFLICT" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSnapshot()
+		local rows = {}
+		local storageName, now = self:StorageName(), _UtcSchedulePolicyLogic:NowUtcMs()
+		for dayOffset = 0, self.SnapshotDays - 1 do
+			local loaded = _SharedStorageLogic:Get(storageName, self:DayKey(now - dayOffset * 86400000))
+			if loaded.ok and loaded.value ~= "" then
+				local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+				if decodedOk and decoded ~= nil and type(decoded.records) == "table" then
+					for index = #decoded.records, 1, -1 do
+						local record = decoded.records[index]
+						table.insert(rows, { recordId = record.recordId, action = record.action, target = record.target,
+							ok = record.ok, code = record.code, atUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(record.atUtcMs or 0)) })
+						if #rows >= 50 then return rows end
+					end
+				end
+			end
+		end
+		return rows
+	end
+
+end

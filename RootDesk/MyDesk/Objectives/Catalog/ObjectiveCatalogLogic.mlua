@@ -1,0 +1,116 @@
+@Logic
+script ObjectiveCatalogLogic extends Logic
+	property table Objectives = nil
+	property boolean IsReady = false
+	property integer Revision = 0
+	property string LastErrorCode = ""
+
+	method boolean ParseBoolean(string value)
+		return value == "true"
+	end
+
+	method boolean IsAllowedConditionOperator(string conditionOperator)
+		return conditionOperator == "EQUALS" or conditionOperator == "AT_LEAST" or conditionOperator == "IN_SET"
+			or conditionOperator == "HAS_DIMENSION" or conditionOperator == "SUM_AMOUNT" or conditionOperator == "DISTINCT_COUNT"
+	end
+
+	method table DecodeTable(string value, string fallback)
+		local decoded = _HttpService:JSONDecode(value ~= nil and value ~= "" and value or fallback)
+		if type(decoded) ~= "table" then error("JSON_TABLE_REQUIRED") end
+		return decoded
+	end
+
+	method boolean HasPrerequisiteCycle(table objectives)
+		local visiting, visited = {}, {}
+		local function visit(id)
+			if visiting[id] then return true end
+			if visited[id] then return false end
+			visiting[id] = true
+			for _, prerequisiteId in ipairs(objectives[id].prerequisiteIds or {}) do if visit(prerequisiteId) then return true end end
+			visiting[id], visited[id] = nil, true
+			return false
+		end
+		for id, _ in pairs(objectives) do if visit(id) then return true end end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidate()
+		local data = _DataService:GetTable("ObjectiveDefinitionData")
+		if data == nil then return { ok = false, code = "DATASET_MISSING" } end
+		local objectives = {}
+		for row = 1, data:GetRowCount() do
+			local id = data:GetCell(row, "objectiveId") or ""
+			if id == "" or objectives[id] ~= nil then return { ok = false, code = "OBJECTIVE_DUPLICATE:" .. id } end
+			local conditionsJson = data:GetCell(row, "conditionsJson") or ""
+			local conditions = conditionsJson ~= "" and self:DecodeTable(conditionsJson, "[]") or {
+				{ factType = data:GetCell(row, "factType") or "", targetValue = math.floor(tonumber(data:GetCell(row, "targetValue")) or 0) }
+			}
+			local prerequisites = self:DecodeTable(data:GetCell(row, "prerequisiteIdsJson") or "[]", "[]")
+			local rewardJson = data:GetCell(row, "rewardJson") or "{}"
+			self:DecodeTable(rewardJson, "{}")
+			local item = { objectiveId = id, kind = data:GetCell(row, "kind") or "", title = data:GetCell(row, "title") or "", description = data:GetCell(row, "description") or "",
+				conditions = conditions, cycle = data:GetCell(row, "cycle") or "NONE", rewardJson = rewardJson, prerequisiteIds = prerequisites,
+				parentObjectiveId = data:GetCell(row, "parentObjectiveId") or "", step = math.floor(tonumber(data:GetCell(row, "step")) or 0),
+				startUtcMs = math.floor(tonumber(data:GetCell(row, "startUtcMs")) or 0), endUtcMs = math.floor(tonumber(data:GetCell(row, "endUtcMs")) or 0),
+				repeatable = self:ParseBoolean(data:GetCell(row, "repeatable") or "false"), repeatLimit = math.floor(tonumber(data:GetCell(row, "repeatLimit")) or 1),
+				sortOrder = math.floor(tonumber(data:GetCell(row, "sortOrder")) or 0), enabled = self:ParseBoolean(data:GetCell(row, "enabled")) }
+			if (item.kind ~= "QUEST" and item.kind ~= "ACHIEVEMENT") or item.title == "" or #conditions == 0
+				or (item.cycle ~= "NONE" and item.cycle ~= "DAY" and item.cycle ~= "WEEK") or item.repeatLimit < 1
+				or (item.endUtcMs > 0 and item.startUtcMs >= item.endUtcMs) then return { ok = false, code = "OBJECTIVE_INVALID:" .. id } end
+			local factTypeCounts = {}
+			for _, condition in ipairs(conditions) do factTypeCounts[condition.factType or ""] = (factTypeCounts[condition.factType or ""] or 0) + 1 end
+			for index, condition in ipairs(conditions) do
+				if type(condition) ~= "table" then return { ok = false, code = "OBJECTIVE_CONDITION_INVALID:" .. id } end
+				condition.targetValue = math.floor(tonumber(condition.targetValue) or 0)
+				condition["operator"] = condition["operator"] or "AT_LEAST"
+				condition.dimensionKey = condition.dimensionKey or ""
+				condition.dimensionValue = condition.dimensionValue or ""
+				condition.allowedValues = condition.allowedValues or {}
+				condition.progressKey = (factTypeCounts[condition.factType or ""] or 0) > 1
+					and ((condition.factType or "") .. "#" .. tostring(index)) or (condition.factType or "")
+				if (condition.factType or "") == "" or condition.targetValue <= 0
+					or not self:IsAllowedConditionOperator(condition["operator"])
+					or ((condition["operator"] == "IN_SET" or condition["operator"] == "HAS_DIMENSION" or condition["operator"] == "DISTINCT_COUNT") and condition.dimensionKey == "")
+					or (condition["operator"] == "IN_SET" and type(condition.allowedValues) ~= "table") then
+					return { ok = false, code = "OBJECTIVE_CONDITION_INVALID:" .. id }
+				end
+			end
+			item.factType = conditions[1].factType
+			item.targetValue = conditions[1].targetValue
+			objectives[id] = item
+		end
+		for id, objective in pairs(objectives) do
+			for _, prerequisiteId in ipairs(objective.prerequisiteIds or {}) do
+				if objectives[prerequisiteId] == nil then return { ok = false, code = "OBJECTIVE_PREREQUISITE_MISSING:" .. id } end
+			end
+			if objective.parentObjectiveId == id then return { ok = false, code = "OBJECTIVE_PARENT_SELF:" .. id } end
+		end
+		if self:HasPrerequisiteCycle(objectives) then return { ok = false, code = "OBJECTIVE_PREREQUISITE_CYCLE" } end
+		return { ok = true, objectives = objectives }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Load(boolean force)
+		if self.IsReady and not force then return true end
+		local executed, candidate = pcall(function() return self:BuildCandidate() end)
+		if not executed or candidate == nil or not candidate.ok then
+			self.LastErrorCode = executed and candidate ~= nil and candidate.code or "LOAD_EXCEPTION"
+			log_error("DE-P2 OBJECTIVE_CATALOG_REJECTED code=" .. tostring(self.LastErrorCode) .. " servingRevision=" .. tostring(self.Revision))
+			return false
+		end
+		self.Objectives, self.IsReady, self.LastErrorCode = candidate.objectives, true, ""
+		self.Revision += 1
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		return self:Load(false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Reload()
+		return self:Load(true)
+	end
+end
