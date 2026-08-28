@@ -79,7 +79,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `TRANSITIONING` | 0.08s transition timer expires | `SessionGeneration` match | Execute notice callback via `pcall`, dequeue next item if available | `SHOWING` (next) or `IDLE` |
 | `ANY` | Screen route change (`ResetSession(action)`) | Always | Increment `SessionGeneration`, clear transition timer, keep `KEEP_ONCE` records (promoted to `DROP`), discard `DROP` records | `SHOWING` or `IDLE` |
 
-`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다.
+`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·붕괴·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
 
 ## Empowered Boss State
 

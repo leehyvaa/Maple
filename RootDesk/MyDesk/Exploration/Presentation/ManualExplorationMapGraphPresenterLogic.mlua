@@ -251,6 +251,18 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsLiveRunNoticeAdmissible(ManualExplorationUILogic viewIn)
+		-- Live-run notices (closure warning / collapse / supply exhausted / earthquake / world
+		-- notification) describe a run the player is still steering. The automatic-exploration
+		-- observer replays a finished archive whose party projection is a reconstruction, so
+		-- admitting them there raises false alarms - most visibly a "supplies exhausted" popup on the
+		-- first replay frame, because the reconstructed observer party starts outside a live run.
+		local view = viewIn
+		return view ~= nil and view.SessionActive == true and view.AutoReplayActive ~= true
+			and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable == true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportPresentClosureWarningPopup(ManualExplorationUILogic viewIn)
 		local view = viewIn
 		-- Shows a one-shot escape warning for the current runId when closureWarning becomes true.
@@ -271,7 +283,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.ClosureWarningPopupShown == true then
 			return
 		end
-		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+		if not self:IsLiveRunNoticeAdmissible(view) then
 			return
 		end
 		local isTickClock = view.Manual.environment.closureClockVersion == 2
@@ -319,7 +331,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.CollapseActivePopupShown == true then
 			return
 		end
-		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+		if not self:IsLiveRunNoticeAdmissible(view) then
 			return
 		end
 		if not _NoticePopupLogic:ShowNotice({
@@ -365,7 +377,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.SupplyExhaustedPopupShown == true then
 			return
 		end
-		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+		if not self:IsLiveRunNoticeAdmissible(view) then
 			return
 		end
 		if not _NoticePopupLogic:ShowNotice({
@@ -428,7 +440,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if cycle <= view.EarthquakePopupCycleShown then
 			return
 		end
-		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+		if not self:IsLiveRunNoticeAdmissible(view) then
 			return
 		end
 		local restoreTick = quake ~= nil and (quake.restoreTick or 0) or 0
@@ -461,7 +473,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local localeKey = playerParty.pendingWorldNotificationLocaleKey or ""
 		local notifTurn = playerParty.pendingWorldNotificationTurn or 0
 		if localeKey == "" or notifTurn <= 0 then return end
-		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then return end
+		if not self:IsLiveRunNoticeAdmissible(view) then return end
 		local runId = tostring((view.Run ~= nil and view.Run.runId) or view.Manual.runId or view.Manual.id or "")
 		if runId == "" then return end
 		if view.WorldNotificationConsumedRunId ~= runId then
@@ -550,6 +562,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.MarkerTimerId > 0 then
 			_TimerService:ClearTimer(view.MarkerTimerId)
 		end
+		-- Both endpoints are absolute graph-space coordinates, which is what makes this correct even
+		-- though the caller has already advanced view.Manual to the destination: GetNodePosition must
+		-- not be camera-relative here or "from" resolves against the wrong focus and the pan starts on
+		-- empty space instead of the node the party is leaving.
 		local fromPosition = view:GetNodePosition(fromNodeId)
 		local toPosition = view:GetNodePosition(toNodeId)
 		view:ApplyMapCamera(fromPosition)

@@ -67,8 +67,13 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local boss = _AutoExplorationPathfindingLogic:GetBossProximity(run, party)
 		local evaluation = self:GetNodeEvaluationKind(run, party, party.nodeId)
+		-- An open but occupied neighbor is no escape, so availability has to run the same vacancy rule
+		-- the retreat itself uses. Scoring RETREAT as available while it is blocked makes the encounter
+		-- resolve fail, which aborts the whole auto run with AUTO_ENCOUNTER_RESOLVE_FAILED.
+		local retreatPlan = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", "")
 		local retreatNeighborAvailable = party.lastNodeId ~= nil and party.lastNodeId ~= ""
-			and #_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId) > 0
+			and retreatPlan.blocked ~= true
 		return { schemaVersion = 1,
 			bossVeryClose = boss.veryClose == true,
 			nodeEvaluationKind = evaluation.kind or "UNKNOWN",

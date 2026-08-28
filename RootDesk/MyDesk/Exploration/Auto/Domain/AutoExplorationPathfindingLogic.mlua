@@ -51,6 +51,56 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ChooseVacantRetreatNeighbor(table run, table party, string nodeId, string preferredNodeId, string avoidNodeId)
+		-- Same job as ChooseRetreatNeighbor, plus the occupancy rule: a retreating or pushed-back
+		-- squad may not land on a node another non-allied squad already holds, because that overlap
+		-- would never be turned into an encounter (only MOVE_PARTY runs the collision check).
+		-- Preference order, applied over the open + vacant neighbors only:
+		--   preferredNodeId (the node the squad came from) > already visited > already discovered >
+		--   any other open neighbor, and within every tier avoidNodeId (where the opponent came from)
+		--   is demoted to a last resort.
+		-- `blocked` means no legal destination exists; callers must not report a successful retreat
+		-- then, otherwise the squad stays put while the UI claims it escaped.
+		local vacant = {}
+		for _, candidate in ipairs(self:GetAvailableNeighbors(run, nodeId)) do
+			if not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, candidate) then
+				table.insert(vacant, candidate)
+			end
+		end
+		table.sort(vacant)
+		local visited = party ~= nil and party.visited or {}
+		local discovered = party ~= nil and party.discoveredNodeTypes or {}
+		local preferredRank = 4
+		local best = ""
+		local bestRank = 0
+		for _, candidate in ipairs(vacant) do
+			local rank = 1
+			if candidate == preferredNodeId then
+				rank = preferredRank
+			elseif visited[candidate] == true then
+				rank = 3
+			elseif discovered[candidate] ~= nil then
+				rank = 2
+			end
+			-- The preferred node is where GDD10 says this squad belongs (the node it came from), so
+			-- avoidance never overrides it - both sides retreating to the same previous node is settled
+			-- by the vacancy filter above, which displaces whichever squad resolves second.
+			if rank < preferredRank and avoidNodeId ~= nil and avoidNodeId ~= ""
+				and candidate == avoidNodeId then
+				rank -= preferredRank
+			end
+			if best == "" or rank > bestRank then
+				best = candidate
+				bestRank = rank
+			end
+		end
+		if best == "" then
+			return { nodeId = nodeId, blocked = true }
+		end
+		return { nodeId = best, blocked = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsLegalTraversal(table run, table party, string fromId, string toId)
 		-- Family D may only walk currently visible edges and remembered visited corridors.
 		local observer = run ~= nil and run.legalPathParty or nil

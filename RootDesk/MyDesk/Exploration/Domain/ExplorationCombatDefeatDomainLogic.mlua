@@ -255,8 +255,12 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local hpFloorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.hpFloorBp)
 		if not hpFloorPlan.ok then return hpFloorPlan end
 		local defeatNodeId = party.nodeId or ""
-		local destination = _AutoExplorationPathfindingLogic:ChooseRetreatNeighbor(run, party.nodeId,
-			party.lastNodeId or "")
+		-- The winner keeps the battle node, so the loser is pushed back to the node it came from.
+		-- That destination must be free of non-allied squads: nothing re-runs the encounter check
+		-- after a pushback, so landing on an occupied node would leave two squads stacked silently.
+		local pushback = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", "")
+		local destination = pushback.nodeId
 		local preExistingCount = 0
 		local newLight = {}
 		local riskRows = {}
@@ -405,9 +409,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local count = math.max(0, math.floor(party.combatDefeatCount or 0)) + 1
 		local routed = count >= policy.defeatLimit
 		local defeatNodeId = party.nodeId or ""
-		local destination = routed and defeatNodeId
-			or _AutoExplorationPathfindingLogic:ChooseRetreatNeighbor(run, party.nodeId,
-				party.lastNodeId or "")
+		local legacyPushback = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", "")
+		local destination = routed and defeatNodeId or legacyPushback.nodeId
 		local floorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.recoveryHpBp)
 		if not floorPlan.ok then return floorPlan end
 		return { ok = true, code = "OK", duplicate = false, version = 1,

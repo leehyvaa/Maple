@@ -3,10 +3,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSquadEncounterIntel(table party, table other)
-		-- Presents squad encounter intel. Step 17 (R-1, mutual 4/9): the visibility RULE — what one
-		-- squad may legally learn about another — moved to RivalEncounterPolicyLogic, which already
-		-- owns every other visibility rule. What stays here is presentation: the localized power
-		-- band label and the equipment scout rows. That removed the Policy -> Encounter back edge.
+		-- Presents squad encounter intel. Step 17 (R-1, mutual 4/9): the visibility RULE moved to
+		-- RivalEncounterPolicyLogic (it owns every other visibility rule, and that removed the
+		-- Policy -> Encounter back edge). What stays here is presentation: power band label + scout rows.
 		local visibility = _RivalEncounterPolicyLogic:ResolveSquadIntelVisibility(party, other)
 		local scoutEntries = nil
 		if visibility.exactPowerVisible == true then
@@ -105,6 +104,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				snapshot.templateId or "",
 				equipment.weaponTemplateId or snapshot.weaponTemplateId or ""))
 		end
+		local retreatPlan = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", other.lastNodeId or "")
 		party.pendingEncounter = { kind = "SQUAD", otherPartyId = other.partyId,
 			otherSourceKind = other.sourceKind or other.ownerKind,
 			otherPower = intel.otherPower, otherPowerBand = intel.otherPowerBand, intelTier = intel.intelTier,
@@ -120,13 +121,17 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			standoffPartyXMilli = -math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2),
 			standoffRivalXMilli = math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2),
 			entrantPartyId = postStop == "NODE_DEFERRED" and party.partyId or other.partyId,
-			retreatAvailable = #_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId) > 0,
+			-- Same occupancy rule the retreat applies: an open-but-occupied neighbor is no escape.
+			retreatAvailable = retreatPlan.blocked ~= true,
 			presentationMode = detectionState == "PLAYER_ONLY" and "PREENTRY_CHOICE" or "APPROACH_CHOICE",
 			postStop = postStop or "NONE" }
 		log("DE-MANUAL SQUAD_ENCOUNTER player=" .. party.partyId .. " other=" .. other.partyId
 			.. " detect=" .. detectionState .. " choice=" .. rivalChoice)
-		if detectionState == "RIVAL_ONLY" and rivalChoice == "RETREAT" then
-			self:ApplyEncounterRetreat(run, other, other.partyId == party.pendingEncounter.entrantPartyId)
+		-- A hidden rival slips away only with somewhere legal to go; otherwise the fall-through
+		-- returns SQUAD_ENCOUNTER and the player still gets the choice popup.
+		if detectionState == "RIVAL_ONLY" and rivalChoice == "RETREAT"
+			and self:ApplyEncounterRetreat(run, other,
+				other.partyId == party.pendingEncounter.entrantPartyId, party.lastNodeId or "") then
 			party.pendingEncounter = { kind = "NONE" }
 			log("DE-GDD10 UNILATERAL_RETREAT hiddenFrom=" .. party.partyId .. " retreating=" .. other.partyId)
 			if postStop == "NODE_DEFERRED" then
@@ -191,15 +196,18 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
 		if choice == "RETREAT" then
-			self:ApplyEncounterRetreat(run, party, party.partyId == pending.entrantPartyId)
-			if rivalChoice == "RETREAT" then
-				self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
-			end
+			-- Both sides retreating means both walk back to their OWN previous node, so each prefers its
+			-- own lastNodeId instead of the entrant/waiter split; the vacancy rule intervenes only when
+			-- those two previous nodes are the same node.
+			local mutual = rivalChoice == "RETREAT"
+			if not self:ApplyEncounterRetreat(run, party, mutual or party.partyId == pending.entrantPartyId,
+				other.lastNodeId or "") then return "SQUAD_ENCOUNTER" end
+			if mutual then self:ApplyEncounterRetreat(run, other, true, party.lastNodeId or "") end
 			party.pendingEncounter = { kind = "NONE" }
 			return "RETREAT_SUCCESS"
 		end
-		if rivalChoice == "RETREAT" then
-			self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
+		if rivalChoice == "RETREAT" and self:ApplyEncounterRetreat(run, other,
+			other.partyId == pending.entrantPartyId, party.lastNodeId or "") then
 			party.pendingEncounter = { kind = "NONE" }
 			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
@@ -208,11 +216,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportResolvePostEncounterArrival(table run, table party, string postStop)
-		-- After a non-combat encounter end (cooperation / rival retreat / rival inactive) the
-		-- player may still be at the deferred destination node. Clear the SQUAD_ENCOUNTER defer
-		-- and run the arrival path so MONSTER/FARMING nodes open the yes/no choice popup and EVENT
-		-- nodes fire automatically. Returns the given postStop unchanged when the defer is absent
-		-- or the player already left the node (e.g. retreat).
+		-- After a non-combat encounter end (cooperation / rival retreat / rival inactive) the player
+		-- may still be at the deferred destination. Clear the SQUAD_ENCOUNTER defer and run the
+		-- arrival path so MONSTER/FARMING open the yes/no popup and EVENT fires automatically.
+		-- postStop is returned unchanged when the defer is absent or the player already left.
 		if postStop ~= "NODE_DEFERRED" then
 			return postStop
 		end
@@ -235,8 +242,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
 			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
 				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
-			if retreatMobility > pursuitMobility then
-				self:ApplyEncounterRetreat(run, party, party.partyId == pending.entrantPartyId)
+			-- A cornered squad with no legal destination cannot outrun the pursuit, so it fights.
+			if retreatMobility > pursuitMobility and self:ApplyEncounterRetreat(run, party,
+				party.partyId == pending.entrantPartyId, other.lastNodeId or "") then
 				party.pendingEncounter = { kind = "NONE" }
 				return "RETREAT_SUCCESS"
 			end
@@ -246,8 +254,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
 			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
 				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
-			if retreatMobility > pursuitMobility then
-				self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
+			if retreatMobility > pursuitMobility and self:ApplyEncounterRetreat(run, other,
+				other.partyId == pending.entrantPartyId, party.lastNodeId or "") then
 				party.pendingEncounter = { kind = "NONE" }
 				return self:SupportResolvePostEncounterArrival(run, party, postStop)
 			end
@@ -262,18 +270,26 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		return "RIVAL_REPLAY"
 	end
 
-	-- Step 17 (R-1, mutual 1/9): `ChooseEncounterRetreatNode` moved to
-	-- AutoExplorationPathfindingLogic:ChooseRetreatNeighbor. It contained no encounter logic, and
-	-- keeping it here is what made ExplorationCombatDefeatDomainLogic depend on this class.
-
 	@ExecSpace("ServerOnly")
-	method void ApplyEncounterRetreat(table run, table partyIn, boolean wasEntrant)
+	method boolean ApplyEncounterRetreat(table run, table partyIn, boolean wasEntrant, string opponentEntryNodeId)
 		local party = partyIn
+		-- GDD10 retreat destinations. wasEntrant prefers the node this squad came from; a waiter takes
+		-- any other open neighbor before the one the opponent arrived from. The destination must hold
+		-- no non-allied squad, and lastNodeId follows. False = nothing legal left, so the caller keeps
+		-- the encounter open instead of reporting an escape that never happened.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
-		local destination = _AutoExplorationPathfindingLogic:ChooseRetreatNeighbor(run, party.nodeId,
-			party.lastNodeId or "")
+		local chosen = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party, party.nodeId,
+			wasEntrant and (party.lastNodeId or "") or "", opponentEntryNodeId or "")
+		if chosen.blocked == true then
+			log("DE-GDD10 RETREAT_BLOCKED party=" .. party.partyId .. " node=" .. tostring(party.nodeId))
+			return false
+		end
+		local destination = chosen.nodeId
 		local prevNode = party.nodeId
+		party.lastNodeId = prevNode
 		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destination, prevNode, true)
+		-- Footprints stay on the abandoned node so whoever is still standing there can notice them.
+		_ManualExplorationPartyDomainLogic:ResolveDepartureTrace(run, party, prevNode)
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
 		-- The retreat moved this party off the encounter node. Leaving the reason set makes the next
@@ -284,8 +300,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		party.supply = math.max(0, (party.supply or 0) - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(
 			party.snapshots or {}, run.dungeonTheme or "",
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_BASE_SUPPLY_COST")))
-		log("DE-GDD10 RETREAT_SUCCESS party=" .. party.partyId .. " node=" .. destination
-			.. " entrant=" .. tostring(wasEntrant))
+		log("DE-GDD10 RETREAT_SUCCESS party=" .. party.partyId .. " from=" .. prevNode
+			.. " node=" .. destination .. " entrant=" .. tostring(wasEntrant))
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

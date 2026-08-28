@@ -133,25 +133,23 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method Vector2 GetMapCameraFocus(table manual)
-		-- The graph scrolls so the player's current node sits at the GraphClip centre.
-		local party = self:GetPlayerParty(manual)
-		local nodeId = party ~= nil and (party.nodeId or "") or ""
-		if nodeId == "" then
-			return Vector2(0, 0)
-		end
-		return self:GetAuthoredNodePosition(manual, nodeId)
-	end
-
-	@ExecSpace("ClientOnly")
 	method Vector2 GetNodePosition(table manual, string nodeId)
-		-- Camera-relative position. The scroll offset has to be baked into each entity's own
-		-- anchoredPosition because a parent layer's transform does not move its pooled children:
-		-- measured 2026-08-27, writing anchoredPosition, Position, or OffsetMin/OffsetMax on
-		-- GraphHost/NodeLayer left every child node's world corners byte-identical, while changing
-		-- the layer's RectSize did move them. ApplyMapCamera's layer writes are therefore inert and
-		-- only its PartyMarker centring still does anything.
-		return self:GetAuthoredNodePosition(manual, nodeId) - self:GetMapCameraFocus(manual)
+		-- Absolute graph-space position, and it must stay absolute: ApplyMapCamera is the single
+		-- owner of the scroll offset (it writes -focus onto EdgeLayer/NodeLayer/RivalLayer, whose
+		-- explicit 1320x790 RectSize makes that anchoredPosition write move their pooled children).
+		--
+		-- This used to subtract the camera focus here as well, on the belief that the layer writes
+		-- were inert. That measurement was taken while the layers had collapsed to the 100x100
+		-- UIEmpty default; once build_manual_exploration_ui.cjs restored their RectSize the layer
+		-- scroll started working again and the offset was applied twice. Two symptoms followed, both
+		-- because a node's position silently changed meaning whenever the party node changed:
+		--   * SupportAnimatePartyMarker resolves its endpoints after the projection has already
+		--     advanced to the destination, so "from" became authored(from) - authored(to) - a point
+		--     on no node at all - and "to" collapsed to (0, 0).
+		--   * every later RenderNodes re-baked the whole graph against the new party node, so the
+		--     map jumped again the moment the arrival popup was dismissed.
+		-- Keeping this absolute makes both call sites independent of when the projection advances.
+		return self:GetAuthoredNodePosition(manual, nodeId)
 	end
 
 	@ExecSpace("ClientOnly")

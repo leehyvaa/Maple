@@ -21,20 +21,43 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RecordPartyTrace(table runIn, table party, string action)
+	method void RecordPartyTraceAt(table runIn, table party, string nodeId, string fromNodeId, string toNodeId, string action)
 		local run = runIn
-		-- Implements the RecordPartyTrace responsibility behind the manual exploration facade.
-		if run.traces == nil then
-			run.traces = { schemaVersion = 1 }
-		end
+		-- Writes one footprint row on an explicit node. RecordPartyTrace stamps the node the squad
+		-- stands on; a departure trace stamps the node it just left and points at where it went.
+		if run == nil or party == nil or nodeId == nil or nodeId == "" then return end
+		if run.traces == nil then run.traces = { schemaVersion = 1 } end
+		if run.traces[nodeId] == nil then run.traces[nodeId] = {} end
 		local duration = _DungeonExplorationRulesLogic:GetTraceDurationForTheme(party.snapshots or {}, action,
-			party.supply <= 0, run.dungeonTheme or "")
-		if run.traces[party.nodeId] == nil then
-			run.traces[party.nodeId] = {}
-		end
-		table.insert(run.traces[party.nodeId], { partyId = party.partyId, fromNodeId = party.lastNodeId,
-			toNodeId = party.nodeId, createdTurn = run.turn, expiresTurn = run.turn + duration,
+			(party.supply or 0) <= 0, run.dungeonTheme or "")
+		table.insert(run.traces[nodeId], { partyId = party.partyId, fromNodeId = fromNodeId,
+			toNodeId = toNodeId, createdTurn = run.turn, expiresTurn = run.turn + duration,
 			hiderSense = _ExplorationRunQueryLogic:GetBestSense(party), action = action })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordPartyTrace(table runIn, table party, string action)
+		-- Implements the RecordPartyTrace responsibility behind the manual exploration facade.
+		self:RecordPartyTraceAt(runIn, party, party.nodeId, party.lastNodeId, party.nodeId, action)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveDepartureTrace(table runIn, table moverParty, string departedNodeId)
+		local run = runIn
+		-- A squad leaving a shared node leaves footprints on the node it left, pointing at where it
+		-- went. Squads still standing there never trigger an arrival scan of their own, so their
+		-- ordinary sense-vs-hider tier check is resolved here. For a one-sided rival retreat this
+		-- footprint is the only discoverable evidence: the undetected side gets no popup and no
+		-- notice by design (GDD10 one-sided detection).
+		if run == nil or moverParty == nil or departedNodeId == nil or departedNodeId == "" then return end
+		self:RecordPartyTraceAt(run, moverParty, departedNodeId, departedNodeId, moverParty.nodeId or "", "MOVE")
+		for _, observerPartyId in ipairs(run.partyOrder or {}) do
+			local observer = run.parties[observerPartyId]
+			if observer ~= nil and observer.partyId ~= moverParty.partyId and observer.state == "ACTIVE"
+				and (observer.nodeId or "") == departedNodeId then
+				self:ResolveArrivalTraceIntel(run, observer, departedNodeId, observer.lastNodeId or "")
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

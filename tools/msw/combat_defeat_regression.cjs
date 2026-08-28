@@ -46,10 +46,12 @@ marker(defeat, "policy.algorithm .. \":\" .. battleKey", "V2_REVIEWED_RNG_NAMESP
 marker(defeat, "GetProcessedCombatDefeat", "DEFEAT_IDEMPOTENCY");
 // Step 17 (R-1, mutual 1/9): the shared pushback selector moved from
 // ManualExplorationEncounterDomainLogic:ChooseEncounterRetreatNode to
-// AutoExplorationPathfindingLogic:ChooseRetreatNeighbor. The invariant is unchanged - the defeat
-// path must reuse the shared selector instead of rolling its own neighbor pick - so the owning
-// class is pinned too, which also catches a future inline duplication.
-marker(defeat, "_AutoExplorationPathfindingLogic:ChooseRetreatNeighbor", "SHARED_PUSHBACK_SELECTOR");
+// AutoExplorationPathfindingLogic. The invariant is unchanged - the defeat path must reuse the
+// shared selector instead of rolling its own neighbor pick - so the owning class is pinned too,
+// which also catches a future inline duplication. The pinned selector is now the occupancy-aware
+// variant: a pushback may not land on a node another non-allied squad already holds, because
+// nothing re-runs the encounter check after a pushback.
+marker(defeat, "_AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor", "SHARED_PUSHBACK_SELECTOR");
 marker(defeat, "BOSS_SESSION_WAITING", "BOSS_SESSION_EXCEPTION");
 marker(defeat, "BOSS_FAILURE = boss.injuryRiskBp or 5000", "BOSS_FAILURE_POLICY");
 marker(defeat, "HIDDEN_BOSS_FAILURE = hiddenBoss.injuryRiskBp or 5000", "HIDDEN_BOSS_FAILURE_POLICY");
