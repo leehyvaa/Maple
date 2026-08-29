@@ -51,7 +51,7 @@ b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -126], rec
 button("ScreenRoot/Window/TabBar/CharacterTabButton", "캐릭터", { pos: [-480, 0], rect_size: [230, 88], font_size: 26 });
 button("ScreenRoot/Window/TabBar/EquipmentTabButton", "장비", { pos: [-240, 0], rect_size: [230, 88], font_size: 26 });
 button("ScreenRoot/Window/TabBar/GrowthTabButton", "성장방침", { pos: [0, 0], rect_size: [230, 88], font_size: 26 });
-button("ScreenRoot/Window/TabBar/GrowthItemsTabButton", "성장 소모품", { pos: [240, 0], rect_size: [230, 88], font_size: 24 });
+button("ScreenRoot/Window/TabBar/GrowthItemsTabButton", "창고", { pos: [240, 0], rect_size: [230, 88], font_size: 24 });
 button("ScreenRoot/Window/TabBar/SpecialTabButton", "편성", { pos: [480, 0], rect_size: [230, 88], font_size: 26 });
 
 b.empty("ScreenRoot/Window/CharacterTab", { pos: [0, -90], rect_size: [1460, 560] });
@@ -118,6 +118,59 @@ button("ScreenRoot/Window/CharacterTab/DetailPanel/ReleaseButton", "방출하기
   pos: [115, -210], rect_size: [210, 88], font_size: 25,
 });
 
+b.sprite("ScreenRoot/Window/CharacterTab/ReleaseConfirm", {
+  anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [600, 360],
+  image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true, enable: false, display_order: 1100,
+});
+text("ScreenRoot/Window/CharacterTab/ReleaseConfirm/Title", "대원 방출", {
+  anchor: "top-center", pos: [0, -32], rect_size: [500, 48], size: 32, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2,
+});
+text("ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseQuoteText", "이 대원을 방출하시겠습니까?", {
+  anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 10], rect_size: [520, 120], size: 24, color: "#55351B", alignment: 4, bestfit: true, min_size: 20, max_size: 24, overflow: 2,
+});
+button("ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseConfirmButton", "방출하기", {
+  anchor: "bottom-center", pos: [-120, 20], rect_size: [200, 88], image_ruid: R.ok, font_size: 26,
+});
+button("ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseCancelButton", "취소", {
+  anchor: "bottom-center", pos: [120, 20], rect_size: [200, 88], font_size: 26,
+});
+
+b.sprite("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup", {
+  anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [700, 620],
+  image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true, enable: false, display_order: 1200,
+});
+text("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/Title", "대원 승급", {
+  anchor: "top-center", pos: [0, -32], rect_size: [560, 48], size: 32, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2,
+});
+text("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CharacterSummary", "1차 승급 → 2차 승급", {
+  anchor: "top-center", pos: [0, -82], rect_size: [600, 40], size: 24, bold: true, color: "#55351B", alignment: 4,
+});
+text("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/RequirementTitle", "승급 조건 및 필요 재료", {
+  anchor: "top-center", pos: [0, -128], rect_size: [600, 36], size: 22, bold: true, color: "#725335", alignment: 3,
+});
+
+const levelRowPath = "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/LevelRow";
+b.empty(levelRowPath, { anchor: "top-center", pos: [0, -168], rect_size: [600, 36], enable: false });
+text(`${levelRowPath}/NameText`, "요구 레벨", { anchor: "middle-left", pivot: [0, 0.5], pos: [20, 0], rect_size: [300, 32], size: 21, color: "#4B3A28", alignment: 3 });
+text(`${levelRowPath}/AmountText`, "0 / 0", { anchor: "middle-right", pivot: [1, 0.5], pos: [-20, 0], rect_size: [260, 32], size: 21, bold: true, color: "#4B3A28", alignment: 5 });
+
+for (let i = 1; i <= 6; i++) {
+  const rowY = -206 - (i - 1) * 38;
+  const rowPath = `ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow${i}`;
+  b.empty(rowPath, { anchor: "top-center", pos: [0, rowY], rect_size: [600, 36], enable: false });
+  text(`${rowPath}/NameText`, `항목 ${i}`, { anchor: "middle-left", pivot: [0, 0.5], pos: [20, 0], rect_size: [300, 32], size: 21, color: "#4B3A28", alignment: 3 });
+  text(`${rowPath}/AmountText`, `0 / 0`, { anchor: "middle-right", pivot: [1, 0.5], pos: [-20, 0], rect_size: [260, 32], size: 21, bold: true, color: "#4B3A28", alignment: 5 });
+}
+text("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/StatusText", "", {
+  anchor: "bottom-center", pos: [0, 112], rect_size: [600, 36], size: 20, color: "#C0392B", alignment: 4, enable: false,
+});
+button("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/ConfirmButton", "승급하기", {
+  anchor: "bottom-center", pos: [-130, 20], rect_size: [220, 88], image_ruid: R.ok, font_size: 26,
+});
+button("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CancelButton", "취소", {
+  anchor: "bottom-center", pos: [130, 20], rect_size: [220, 88], font_size: 26,
+});
+
 b.empty("ScreenRoot/Window/EquipmentTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/EquipmentTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
 b.panel("ScreenRoot/Window/EquipmentTab/CurrentPanel", { pos: [480, 20], rect_size: [470, 410], color: "#FFF7DD", alpha: 1 });
@@ -163,7 +216,42 @@ button("ScreenRoot/Window/GrowthTab/InheritanceBoosterButton", "전승 보조제
 
 b.empty("ScreenRoot/Window/GrowthItemsTab", { pos: [90, -50], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/GrowthItemsTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
-text("ScreenRoot/Window/GrowthItemsTab/Title", "성장 소모품", { anchor: "top-center", pos: [-35, -24], rect_size: [820, 52], size: 34, bold: true, color: "#55351B" });
+
+const storageTitle = "ScreenRoot/Window/GrowthItemsTab/Title";
+if (b.find(storageTitle)) b.remove(storageTitle);
+
+b.panel("ScreenRoot/Window/GrowthItemsTab/StorageGridPanel", {
+  pos: [-35, -40],
+  rect_size: [820, 420],
+  color: "#FFF7DD",
+  alpha: 1,
+  raycast: false,
+});
+b.patch("ScreenRoot/Window/GrowthItemsTab/StorageGridPanel", { display_order: 50 });
+
+// Ensure StorageGridPanel entity is positioned before GrowthItemScroll in b.entities array so it renders behind the grid
+const panelIdx = b.entities.findIndex(e => e.path === "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthItemsTab/StorageGridPanel");
+const scrollIdx = b.entities.findIndex(e => e.path === "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll");
+if (panelIdx > -1 && scrollIdx > -1 && panelIdx > scrollIdx) {
+  const [panelEntity] = b.entities.splice(panelIdx, 1);
+  b.entities.splice(scrollIdx, 0, panelEntity);
+}
+
+b.empty("ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar", {
+  pos: [-35, 215],
+  rect_size: [820, 80],
+});
+b.patch("ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar", { display_order: 600 });
+button("ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar/ConsumableButton", "소모품", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [-240, 0], rect_size: [220, 88], font_size: 24 });
+button("ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar/MaterialButton", "재료", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [220, 88], font_size: 24 });
+button("ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar/SkillStoneButton", "스킬석", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [240, 0], rect_size: [220, 88], font_size: 24 });
+for (const buttonName of ["ConsumableButton", "MaterialButton", "SkillStoneButton"]) {
+  b.patch(`ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar/${buttonName}`, { display_order: 610 });
+}
+text("ScreenRoot/Window/GrowthItemsTab/StorageEmptyText", "보유 중인 아이템이 없습니다.", {
+  anchor: "middle-center", pivot: [0.5, 0.5], pos: [-35, 0], rect_size: [700, 60],
+  size: 26, color: "#8E7356", alignment: 4, bestfit: true, min_size: 22, max_size: 26, overflow: 1, enable: false,
+});
 // Inventory/status copy used to paint over the item icons. Fragments belong in
 // the grid, and potential/injury already live on the roster and detail card.
 text("ScreenRoot/Window/GrowthItemsTab/GrowthItemsInventoryText", "보유 현황", {
@@ -180,7 +268,7 @@ if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll")) {
   // Window x of the grid left edge lands under the Equipment tab (~-355).
   // Five square cells + tight spacing fit the viewport so only vertical scroll remains.
   b.patch("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll", {
-    pos: [-35, 0], rect_size: [820, 440],
+    pos: [-35, -40], rect_size: [800, 400], display_order: 100,
   });
   b.patchComponent("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll", "MOD.Core.GridViewComponent", {
     CellSize: { x: 140, y: 140 },
@@ -195,12 +283,12 @@ if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll")) {
 }
 if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1")) {
   b.patch("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1", {
-    rect_size: [140, 140],
+    rect_size: [140, 140], display_order: 110,
   });
 }
 if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1/Icon")) {
   b.patch("ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1/Icon", {
-    pos: [0, 2], rect_size: [116, 116],
+    pos: [0, 2], rect_size: [116, 116], display_order: 120,
   });
 }
 if (b.find("ScreenRoot/Window/GrowthItemsTab/GrowthItemTooltip")) {
@@ -393,6 +481,43 @@ b.write(OUTPUT, {
     RaidFormationText: "ScreenRoot/Window/SpecialTab/RaidPanel/FormationText",
     ChampionsAFormationText: "ScreenRoot/Window/SpecialTab/ChampionsAPanel/FormationText",
     ChampionsBFormationText: "ScreenRoot/Window/SpecialTab/ChampionsBPanel/FormationText",
+    ReleaseConfirm: "ScreenRoot/Window/CharacterTab/ReleaseConfirm",
+    ReleaseTitleText: "ScreenRoot/Window/CharacterTab/ReleaseConfirm/Title",
+    ReleaseQuoteText: "ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseQuoteText",
+    ReleaseConfirmButton: "ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseConfirmButton",
+    ReleaseCancelButton: "ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseCancelButton",
+    StorageConsumableButton: "ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar/ConsumableButton",
+    StorageMaterialButton: "ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar/MaterialButton",
+    StorageSkillStoneButton: "ScreenRoot/Window/GrowthItemsTab/StorageCategoryBar/SkillStoneButton",
+    StorageEmptyText: "ScreenRoot/Window/GrowthItemsTab/StorageEmptyText",
+    PromotionConfirmPopup: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup",
+    PromotionPopupTitleText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/Title",
+    PromotionCharacterSummaryText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CharacterSummary",
+    PromotionRequirementTitleText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/RequirementTitle",
+    PromotionLevelRow: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/LevelRow",
+    PromotionLevelNameText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/LevelRow/NameText",
+    PromotionLevelAmountText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/LevelRow/AmountText",
+    PromotionCostRow1: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow1",
+    PromotionCostRow1NameText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow1/NameText",
+    PromotionCostRow1AmountText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow1/AmountText",
+    PromotionCostRow2: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow2",
+    PromotionCostRow2NameText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow2/NameText",
+    PromotionCostRow2AmountText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow2/AmountText",
+    PromotionCostRow3: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow3",
+    PromotionCostRow3NameText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow3/NameText",
+    PromotionCostRow3AmountText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow3/AmountText",
+    PromotionCostRow4: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow4",
+    PromotionCostRow4NameText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow4/NameText",
+    PromotionCostRow4AmountText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow4/AmountText",
+    PromotionCostRow5: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow5",
+    PromotionCostRow5NameText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow5/NameText",
+    PromotionCostRow5AmountText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow5/AmountText",
+    PromotionCostRow6: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow6",
+    PromotionCostRow6NameText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow6/NameText",
+    PromotionCostRow6AmountText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CostRow6/AmountText",
+    PromotionStatusText: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/StatusText",
+    PromotionConfirmButton: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/ConfirmButton",
+    PromotionCancelButton: "ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CancelButton",
     StatusText: "ScreenRoot/Window/StatusText",
   }},
 });

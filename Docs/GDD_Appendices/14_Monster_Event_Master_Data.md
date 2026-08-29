@@ -118,8 +118,8 @@
 ### 1.3.2 몬스터별 드롭 데이터 계약
 
 - `MonsterDropData.csv`의 복합키는 `(monsterId, dropContext, entryId)`입니다. `BASE`는 일반·정예·보스 전투, `HIDDEN`은 히든 보스 전투에서 사용합니다. 런타임은 `DIMENSIONAL` 컨텍스트도 읽을 수 있지만 현재 저작된 행은 없습니다.
-- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`, `minGradeOrder`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 현재 147행 구성은 `BASE` 재료 61 + `BASE` 스킬석 61(몬스터 61종 전원) + `HIDDEN` 재료 10 + `HIDDEN` 각성 스킬석 5 + `HIDDEN` 큐레이션 스킬석 10입니다.
-- **`minGradeOrder`는 히든 테이블의 등급 노출 수를 결정합니다.** 히든 보스는 테마당 1종이라 드롭 테이블도 네 등급이 공유하므로, 등급이 낮아질수록 도달 가능한 엔트리 수를 줄입니다. 최상급 4개 → 상급 3개 → 중급 2개 → 하급 1개. `BASE` 행은 모두 `minGradeOrder=1`이며 로더가 이를 강제합니다.
+- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`, `minGradeOrder`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 현재 269행 구성은 `BASE` 하급재료 61 + `BASE` 중급재료 61 + `BASE` 상급재료 61 + `BASE` 스킬석 61(몬스터 61종 전원) + `HIDDEN` 재료 10 + `HIDDEN` 각성 스킬석 5 + `HIDDEN` 큐레이션 스킬석 10입니다.
+- **`minGradeOrder`는 히든 테이블 및 BASE 승급재료의 등급 노출을 결정합니다.** `BASE` 승급재료는 하급(`theme_material`, `minGradeOrder=1`), 중급(`theme_material_mid`, `minGradeOrder=2`), 상급(`theme_material_up`, `minGradeOrder=3`)으로 던전 등급에 맞춰 필터링되며, 스킬석 등 기타 `BASE` 행은 `minGradeOrder=1`입니다. 히든 보스는 테마당 1종이라 드롭 테이블도 네 등급이 공유하므로, 등급이 낮아질수록 도달 가능한 엔트리 수를 줄입니다 (최상급 4개 → 상급 3개 → 중급 2개 → 하급 1개).
   - 히든 4엔트리 순서: `1` 각성 정수 → `2` 봉인 조각 → `3` 스킬석 → `4` 각성 스킬석.
 - **히든 드롭 확률은 등급별로 크게 감쇠합니다.** `MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_1..4` = 2500 / 4500 / 7000 / 10000 bp를 `HIDDEN` 엔트리 확률에 곱합니다(최상급만 감쇠 없음).
 - **히든 보스 처치는 히든 테이블과 함께 그 몬스터의 `BASE` 테이블도 굴립니다.** 즉 히든 전용 4종 외에 던전 난이도에 맞는 일반 장비·재료도 지급됩니다. 등급 적합성은 정산 등급(`normalEquipmentChanceBp`)과 `MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP` 가산으로 결정됩니다.

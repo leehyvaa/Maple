@@ -178,16 +178,30 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			end
 		end
 		if isvalid(view.useActionButton) then
-			view.useActionButton.Enable = slot.usable == true
+			if slot.kind == "MATERIAL" then
+				view.useActionButton.Entity.Enable = false
+			else
+				view.useActionButton.Entity.Enable = true
+				view.useActionButton.Enable = slot.usable == true
+			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyGrowthItems(table dto, table viewIn)
 		local view = viewIn
-		-- Renders the owned-only consumable grid and the hover detail card.
+		-- Renders the owned-only consumable/material/skill_stone grid and the hover detail card.
 		if dto == nil or view == nil then
 			return
+		end
+		if view.consumableButton ~= nil and isvalid(view.consumableButton) then
+			self:SetSelectionVisual(view.consumableButton, dto.storageCategory == "CONSUMABLE")
+		end
+		if view.materialButton ~= nil and isvalid(view.materialButton) then
+			self:SetSelectionVisual(view.materialButton, dto.storageCategory == "MATERIAL")
+		end
+		if view.skillStoneButton ~= nil and isvalid(view.skillStoneButton) then
+			self:SetSelectionVisual(view.skillStoneButton, dto.storageCategory == "SKILL_STONE")
 		end
 		if view.inventoryText ~= nil and isvalid(view.inventoryText) then
 			view.inventoryText.Text = ""
@@ -199,7 +213,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.detailText.Entity.Enable = false
 			log("DE-MAINT GROWTH_OVERLAY detailEnable=" .. tostring(view.detailText.Entity.Enable))
 		end
-		if dto.slots == nil then
+		local hasItems = dto.slots ~= nil and #dto.slots > 0
+		if view.storageEmptyText ~= nil and isvalid(view.storageEmptyText) then
+			view.storageEmptyText.Entity.Enable = not hasItems
+			if not hasItems then
+				view.storageEmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.156")
+			end
+		end
+		if not hasItems then
+			if isvalid(view.tooltipRoot) then
+				view.tooltipRoot.Enable = false
+			end
 			return
 		end
 		local selectedIndex = view.selectedSlotIndex or dto.selectedSlotIndex or 1
@@ -367,6 +391,96 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		view.boosterButton.Entity.TextGUIRendererComponent.Text = dto.boosterText
 		view.boosterButton.Entity.Enable = dto.boosterEnabled
 		view.probabilityText.Text = dto.probabilityText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPromotionPlan(table plan, table viewIn)
+		local view = viewIn
+		if view == nil or not isvalid(view.promotionConfirmPopup) then
+			return
+		end
+		if plan == nil or plan.mode == "INVALID" then
+			view.promotionConfirmPopup.Enable = false
+			return
+		end
+		view.promotionConfirmPopup.Enable = true
+		if isvalid(view.promotionPopupTitleText) then
+			view.promotionPopupTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.157")
+		end
+		if isvalid(view.promotionCharacterSummaryText) then
+			local summary = (plan.characterName or "")
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.171")
+				.. tostring(plan.fromPromotion or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.172")
+				.. tostring(plan.toPromotion or 1)
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.173")
+			view.promotionCharacterSummaryText.Text = summary
+		end
+		if isvalid(view.promotionRequirementTitleText) then
+			view.promotionRequirementTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.167")
+		end
+		local insufficientColor = Color(1, 0.2666667, 0.2666667, 1)
+		local normalColor = Color(0.294, 0.227, 0.157, 1)
+
+		if isvalid(view.levelRow) then
+			view.levelRow.Enable = true
+			if isvalid(view.levelNameText) then
+				view.levelNameText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.168")
+			end
+			if isvalid(view.levelAmountText) then
+				view.levelAmountText.Text = string.format("%d / %d", plan.currentLevel or 1, plan.requiredLevel or 10)
+				if plan.isLevelSufficient == false then
+					view.levelAmountText.FontColor = insufficientColor
+				else
+					view.levelAmountText.FontColor = normalColor
+				end
+			end
+		end
+
+		local costs = plan.costs or {}
+		for i = 1, 6 do
+			local rowEntity = view["costRow" .. i]
+			local nameText = view["costRow" .. i .. "NameText"]
+			local amountText = view["costRow" .. i .. "AmountText"]
+			local costEntry = costs[i]
+			if isvalid(rowEntity) then
+				if costEntry ~= nil then
+					rowEntity.Enable = true
+					if isvalid(nameText) then
+						nameText.Text = costEntry.name or ""
+					end
+					if isvalid(amountText) then
+						amountText.Text = tostring(costEntry.owned or 0) .. " / " .. tostring(costEntry.required or 0)
+						if costEntry.isSufficient == false then
+							amountText.FontColor = insufficientColor
+						else
+							amountText.FontColor = normalColor
+						end
+					end
+				else
+					rowEntity.Enable = false
+				end
+			end
+		end
+		if isvalid(view.promotionConfirmButton) then
+			view.promotionConfirmButton.Entity.Enable = true
+			view.promotionConfirmButton.Enable = (plan.canPromote == true)
+		end
+		if isvalid(view.promotionStatusText) then
+			if plan.canPromote then
+				view.promotionStatusText.Entity.Enable = false
+				view.promotionStatusText.Text = ""
+			else
+				view.promotionStatusText.Entity.Enable = true
+				if plan.isLevelSufficient == false and plan.canAfford == false then
+					view.promotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.169")
+				elseif plan.isLevelSufficient == false then
+					view.promotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.165")
+				else
+					view.promotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.164")
+				end
+			end
+		end
 	end
 
 end

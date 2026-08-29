@@ -13,7 +13,10 @@
 | `BASE_STAT_MAX` | 25 | 기본 스탯 최종 상한 |
 | `GENERATED_SINGLE_STAT_MAX` | 13 | 캐릭터 생성 시 단일 기본 스탯 상한 |
 | `LEVEL_MAX` | 10 | 캐릭터 최대 레벨 |
-| `PROMOTION_MAX` | 3 | 최대 승급 횟수 |
+| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차) |
+| `MAX_EQUIPPED_ACTIVE` | 2 | 최대 액티브 스킬 장착 가능 개수 (1번·3번 슬롯 한정) |
+| `ACTIVE_SLOT_1` | 1 | 기본 해금 액티브 스킬 슬롯 |
+| `ACTIVE_SLOT_2` | 3 | 2차 승급 해금 액티브 스킬 슬롯 |
 | `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
 | `UNIQUE_SKILL_MAX_LEVEL` | 4 | 고유 스킬 최대 레벨 |
 | `INHERITED_SKILL_MAX_LEVEL` | 3 | 전승 스킬 최대 레벨 |

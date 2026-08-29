@@ -17,7 +17,7 @@ script FacilityJobDomainLogic extends Logic
 		if kind == "SCOUT" then
 			local config = _FacilityScoutPolicyLogic:GetScoutConfig(state.facilities.scout)
 			local base = self:GetJobRule("SCOUT")
-			return { durationMs = config.durationMs, costs = base.costs, refundRate = base.refundRate }
+			return { durationMs = config.durationMs, costs = base.costs, goldCost = base.goldCost or 0, refundRate = base.refundRate }
 		end
 		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
 			local light = kind == "HEAL_LIGHT"
@@ -39,7 +39,7 @@ script FacilityJobDomainLogic extends Logic
 				* config.clinicRoundMs
 			local costs = { expedition_token = math.ceil(baseToken * config.clinicCostBp / basisPoints) }
 			costs[oreKey] = math.ceil(oreAmount * config.clinicCostBp / basisPoints)
-			return { durationMs = duration, costs = costs, refundRate = base.refundRate }
+			return { durationMs = duration, costs = costs, goldCost = base.goldCost or 0, refundRate = base.refundRate }
 		end
 		if kind == "PROMOTE" then
 			if character == nil then
@@ -181,7 +181,9 @@ script FacilityJobDomainLogic extends Logic
 		state.nextSequence += 1
 		local jobId = "JOB_" .. tostring(state.nextSequence)
 		state.jobs[jobId] = { jobId = jobId, kind = kind, characterId = kind == "SCOUT" and "" or characterId,
-			state = rule.durationMs == 0 and "READY" or "RUNNING", costSnapshot = rule.costs, refundRate = rule.refundRate,
+			state = rule.durationMs == 0 and "READY" or "RUNNING", costSnapshot = rule.costs,
+			goldCostSnapshot = rule.goldCost or 0,
+			refundRate = rule.refundRate,
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + rule.durationMs,
 			claimOperationId = "", cancelOperationId = "",
 			seed = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(nowUtcMs, state.nextSequence),
@@ -217,6 +219,7 @@ script FacilityJobDomainLogic extends Logic
 				code = "OK",
 				duplicate = true,
 				refund = job.refundSnapshot or { schemaVersion = 1 },
+				goldRefund = job.goldRefundSnapshot or 0,
 				job = job,
 				state = state }
 		end
@@ -229,10 +232,12 @@ script FacilityJobDomainLogic extends Logic
 				refund[key] = math.floor(amount * (job.refundRate or 0))
 			end
 		end
+		local goldRefund = math.floor((job.goldCostSnapshot or 0) * (job.refundRate or 0))
 		job.state = "CANCELLED"
 		job.cancelOperationId = operationId
 		job.refundSnapshot = refund
-		return { ok = true, code = "OK", duplicate = false, refund = refund, job = job, state = state }
+		job.goldRefundSnapshot = goldRefund
+		return { ok = true, code = "OK", duplicate = false, refund = refund, goldRefund = goldRefund, job = job, state = state }
 	end
 
 	@ExecSpace("ServerOnly")

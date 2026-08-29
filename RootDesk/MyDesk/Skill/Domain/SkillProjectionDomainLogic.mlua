@@ -114,7 +114,7 @@ script SkillProjectionDomainLogic extends Logic
 			local skill = self:LookupSlotSkill(skillId)
 			local economy = gradeEconomy[skill.grade]
 			table.insert(skillStoneOptions, { skillId = skillId, legacyAlias = skill.legacyAlias,
-				grade = skill.grade, retirementLegacyLevel = economy.retirementLegacyLevel,
+				grade = skill.grade, kind = skill.kind, retirementLegacyLevel = economy.retirementLegacyLevel,
 				itemId = "skill_stone." .. skillId })
 		end
 		for grade, rule in pairs(gradeEconomy) do
@@ -152,8 +152,10 @@ script SkillProjectionDomainLogic extends Logic
 		end
 		local defaultReplacementSlotIndex =
 			math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("DEFAULT_REPLACEMENT_SLOT_INDEX"))
-		return { schemaVersion = 1,
+		return { schemaVersion = 2,
 			maxSkillSlots = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount(),
+			maxEquippedActive = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE")),
+			maxEquippedTop = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_TOP")),
 			defaultReplacementSlotIndex = defaultReplacementSlotIndex,
 			retirementMinimumSkillLevel = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("RETIREMENT_MIN_SKILL_LEVEL")),
 			slotUnlocks = slotUnlocks, fragmentExchangeRules = fragmentExchangeRules,

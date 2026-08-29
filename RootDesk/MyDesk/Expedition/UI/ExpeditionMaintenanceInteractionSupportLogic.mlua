@@ -489,6 +489,30 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(self.EquipmentConfirmCancelButton) and view.Handlers.equipmentConfirmCancel ~= nil then
 			self.EquipmentConfirmCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirmCancel)
 		end
+		if isvalid(view.PromotionButton) and view.Handlers.promote ~= nil then
+			view.PromotionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.promote)
+		end
+		if isvalid(view.InstructorAssignButton) and view.Handlers.assignInstructor ~= nil then
+			view.InstructorAssignButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.assignInstructor)
+		end
+		if isvalid(view.RetireButton) and view.Handlers.retire ~= nil then
+			view.RetireButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.retire)
+		end
+		if isvalid(view.ReleaseButton) and view.Handlers.release ~= nil then
+			view.ReleaseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.release)
+		end
+		if isvalid(view.ReleaseConfirmButton) and view.Handlers.releaseConfirm ~= nil then
+			view.ReleaseConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.releaseConfirm)
+		end
+		if isvalid(view.ReleaseCancelButton) and view.Handlers.releaseCancel ~= nil then
+			view.ReleaseCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.releaseCancel)
+		end
+		if isvalid(view.PromotionConfirmButton) and view.Handlers.promotionConfirm ~= nil then
+			view.PromotionConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.promotionConfirm)
+		end
+		if isvalid(view.PromotionCancelButton) and view.Handlers.promotionCancel ~= nil then
+			view.PromotionCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.promotionCancel)
+		end
 		self:SupportResetVisibleCache(view, true)
 		self:SupportResetVisibleCache(view, false)
 		if view.Handlers.growthPolicy ~= nil then
@@ -516,6 +540,25 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(view.UseActionButton) and view.Handlers.useAction ~= nil then
 			view.UseActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.useAction)
 		end
+		if isvalid(view.StorageConsumableButton) and view.Handlers.storageConsumable ~= nil then
+			view.StorageConsumableButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.storageConsumable)
+		end
+		if isvalid(view.StorageMaterialButton) and view.Handlers.storageMaterial ~= nil then
+			view.StorageMaterialButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.storageMaterial)
+		end
+		if isvalid(view.StorageSkillStoneButton) and view.Handlers.storageSkillStone ~= nil then
+			view.StorageSkillStoneButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.storageSkillStone)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSelectStorageCategory(string sessionKey, string category)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		local target = category ~= "" and category or "CONSUMABLE"
+		view.StorageCategory = target
+		view.SelectedGrowthSlotIndex = 1
+		view:Render()
 	end
 
 	@ExecSpace("ClientOnly")

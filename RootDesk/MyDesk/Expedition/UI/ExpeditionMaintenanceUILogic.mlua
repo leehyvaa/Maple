@@ -29,6 +29,42 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property TextGUIRendererComponent ReleaseQuoteText = "b2ce26e0-35e9-48b0-996c-806b3d5e8ab3"
 	property ButtonComponent ReleaseConfirmButton = "fec6c392-42cc-4bf4-866a-ef9a2b9859b1"
 	property ButtonComponent ReleaseCancelButton = "3ed963d8-821a-4675-bb14-000f8fc0d4c7"
+
+	property ButtonComponent StorageConsumableButton = "9a784df2-e3cb-4dbc-a3ad-e72abfaaef26"
+	property ButtonComponent StorageMaterialButton = "54f506d6-c787-4c8a-8311-16fdfed32e97"
+	property ButtonComponent StorageSkillStoneButton = "ea522325-1220-4b7b-8db5-9bbb6705f36c"
+	property TextGUIRendererComponent StorageEmptyText = "895be1d9-ed05-4422-ace9-e50342fd0c55"
+	property string StorageCategory = "CONSUMABLE"
+
+	property Entity PromotionConfirmPopup = "f28d01e2-0787-4ccc-9c7f-7cc25cc398ea"
+	property TextGUIRendererComponent PromotionPopupTitleText = "8624a281-fe9f-4d2d-a817-15268374f96d"
+	property TextGUIRendererComponent PromotionCharacterSummaryText = "2952dbd2-6f3a-497a-830f-1ae828ae8e76"
+	property TextGUIRendererComponent PromotionRequirementTitleText = "a8916830-673e-4356-8ba7-49b2213401fa"
+	property Entity PromotionLevelRow = "5f408b8f-1a3a-4e1d-9aea-661c04880a04"
+	property TextGUIRendererComponent PromotionLevelNameText = "df43a965-85fc-4f34-9f26-2e1c681e62d7"
+	property TextGUIRendererComponent PromotionLevelAmountText = "36928299-d1f5-4ab6-90d4-ae976098c24b"
+	property Entity PromotionCostRow1 = "1f18738c-8ae4-48ee-addb-84684328d97e"
+	property TextGUIRendererComponent PromotionCostRow1NameText = "2e6b74ee-d5cb-4570-8d4b-6615075f0d55"
+	property TextGUIRendererComponent PromotionCostRow1AmountText = "580dc7dc-cbe2-47ce-ad12-f66f67816c88"
+	property Entity PromotionCostRow2 = "d222fff4-f61a-497c-bd1d-d72b84808c57"
+	property TextGUIRendererComponent PromotionCostRow2NameText = "7b00ee2f-2845-4db4-a5f3-296f9c6ff90d"
+	property TextGUIRendererComponent PromotionCostRow2AmountText = "64cf65fe-0bae-4021-badc-2303f5939bdc"
+	property Entity PromotionCostRow3 = "0b5643dc-d57b-4b5a-ad74-ac1ce194fd95"
+	property TextGUIRendererComponent PromotionCostRow3NameText = "2191b5e6-7d84-486d-b601-1b03bc93468c"
+	property TextGUIRendererComponent PromotionCostRow3AmountText = "cb3aa7a8-39c4-4a5f-a2a0-39794179687b"
+	property Entity PromotionCostRow4 = "1186b814-e393-4438-be03-608589005304"
+	property TextGUIRendererComponent PromotionCostRow4NameText = "c68e1214-bb4a-4d2d-a30f-75a894ee4be2"
+	property TextGUIRendererComponent PromotionCostRow4AmountText = "2b6bf5fe-a3ad-478b-a764-e8a75f3ff985"
+	property Entity PromotionCostRow5 = "78fbd62b-d050-42a8-991b-b48eaa8e2c99"
+	property TextGUIRendererComponent PromotionCostRow5NameText = "51f0a3dc-bb9d-443c-914b-5fd7322b312e"
+	property TextGUIRendererComponent PromotionCostRow5AmountText = "363b39a8-c310-40b9-ae6e-bfd6f5864693"
+	property Entity PromotionCostRow6 = "1c5250c1-bf9a-4d73-840b-9d117307d1a3"
+	property TextGUIRendererComponent PromotionCostRow6NameText = "be96191a-9e16-41d2-b35e-106b25ec957b"
+	property TextGUIRendererComponent PromotionCostRow6AmountText = "94bb7e16-c35a-4635-b3e8-31a6efb7d010"
+	property TextGUIRendererComponent PromotionStatusText = "a683dd93-09ee-46f7-bf3a-cc6b51b18c59"
+	property ButtonComponent PromotionConfirmButton = "991d1aff-b7cd-41ae-a8a5-31576a0b5509"
+	property ButtonComponent PromotionCancelButton = "b3db95d3-06e1-4aae-9227-97d4dcab352e"
+
 	property ButtonComponent CharacterTabButton = "ef84a306-4a1e-4ee1-a26d-2c663c8cbd2b"
 
 	property ButtonComponent EquipmentTabButton = "ff9d1dfd-304b-4517-9c6a-aa2c74c0855d"
@@ -498,8 +534,18 @@ script ExpeditionMaintenanceUILogic extends Logic
 			tooltipRoot = self.GrowthItemTooltip, tooltipNameText = self.TooltipNameText,
 			tooltipIcon = self.TooltipIcon,
 			useDetailText = self.UseDetailText, useActionButton = self.UseActionButton,
+			storageEmptyText = self.StorageEmptyText,
+			storageCategory = self.StorageCategory,
+			consumableButton = self.StorageConsumableButton,
+			materialButton = self.StorageMaterialButton,
+			skillStoneButton = self.StorageSkillStoneButton,
 			selectedSlotIndex = self.SelectedGrowthSlotIndex
 		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectStorageCategory(string category)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectStorageCategory("default", category)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -590,6 +636,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CancelRelease()
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportCancelRelease("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void ConfirmPromotion()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportConfirmPromotion("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void CancelPromotion()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportCancelPromotion("default")
 	end
 
 	@ExecSpace("ClientOnly")

@@ -29,6 +29,24 @@ script SkillChoiceUILogic extends Logic
 
 	property TextGUIRendererComponent StatusText = "6424cd19-3051-49d9-aed2-3732313ca695"
 
+	property Entity SkillConfirmPopup = "7dec837a-f3fd-4e9d-b42e-a02eb9e89916"
+
+	property TextGUIRendererComponent SkillConfirmTitle = "33d88e62-1804-4a5d-bc59-f7a89f0734da"
+
+	property TextGUIRendererComponent SkillConfirmMessage = "4a491e21-423c-42de-84b8-a9172a1fa565"
+
+	property ButtonComponent SkillConfirmButton = "ad8c37e2-b3c5-4915-ad07-e7396303a5c3"
+
+	property ButtonComponent SkillCancelButton = "4a6c2828-5f33-44a9-86bb-213b309c748a"
+
+	property string SkillPopupMode = ""
+
+	property string PendingReplaceSlot = ""
+
+	property string PendingReplaceOldSkillId = ""
+
+	property string PendingReplaceNewSkillId = ""
+
 	property any Handlers = nil
 
 	property table ModeHandlers = nil
@@ -104,7 +122,7 @@ script SkillChoiceUILogic extends Logic
 				inherited = function() self:HandleSkillInherited() end,
 				reject = function() self:HandleSkillReject() end,
 				render = function() self:RenderSkillMode() end,
-				submit = function(slot) self:SubmitSkillMode(slot) end
+				submit = function(slot) self:TrySubmitSkillMode(slot) end
 			},
 			FIRST_ESCAPE = {
 				general = function() self:SelectCandidate(self.GeneralSkillIds[1] or "") end,
@@ -157,6 +175,12 @@ script SkillChoiceUILogic extends Logic
 		self.Handlers.general = self.GeneralButton.Entity:ConnectEvent(ButtonClickEvent, self.OnGeneral)
 		self.Handlers.inherited = self.InheritedButton.Entity:ConnectEvent(ButtonClickEvent, self.OnInherited)
 		self.Handlers.reject = self.RejectButton.Entity:ConnectEvent(ButtonClickEvent, self.OnReject)
+		if isvalid(self.SkillConfirmButton) then
+			self.Handlers.confirmPopupOk = self.SkillConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmSkillPopup)
+		end
+		if isvalid(self.SkillCancelButton) then
+			self.Handlers.confirmPopupCancel = self.SkillCancelButton.Entity:ConnectEvent(ButtonClickEvent, self.CloseSkillConfirmPopup)
+		end
 		local buttons = self:GetSlotButtons()
 		for i, button in ipairs(buttons) do
 			self.Handlers["slot" .. tostring(i)] = button.Entity:ConnectEvent(ButtonClickEvent,
@@ -190,6 +214,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(table payload)
 		-- Opens the owning client UI surface.
+		self:CloseSkillConfirmPopup()
 		self.Mode = "SKILL"
 		self.ParentReturnMode = payload.returnMode or ""
 		self.CharacterId = payload.characterId or ""
@@ -226,6 +251,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenLevelUpSummary(table payload)
 		-- Shows post-settlement level-up stats before any skill choice step.
+		self:CloseSkillConfirmPopup()
 		self.Mode = "LEVEL_UP_SUMMARY"
 		self.ParentReturnMode = "LEVEL_UP_SUMMARY"
 		self.SkillStep = "ASK"
@@ -253,6 +279,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenFirstEscape(table payload)
 		-- Opens first escape in the owning client UI surface.
+		self:CloseSkillConfirmPopup()
 		self.Mode = "FIRST_ESCAPE"
 		self.SkillStep = "ASK"
 		self.CharacterId = ""
@@ -294,6 +321,136 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string GetSkillKind(string skillId)
+		-- Resolves ACTIVE / PASSIVE skill kind for client side validations.
+		if skillId == nil or skillId == "" then
+			return ""
+		end
+		local rule = self:FindProjectedSkillRule(skillId)
+		return rule ~= nil and (rule.kind or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountProjectedEquippedKind(string kind, string ignoredSlot)
+		-- Counts currently equipped skills matching kind, excluding target slot.
+		if kind == nil or kind == "" or self.CharacterSkillSlots == nil then
+			return 0
+		end
+		local count = 0
+		local slotCount = self.UnlockedSlotCount > 0 and self.UnlockedSlotCount or #self:GetSlotButtons()
+		for index = 1, slotCount do
+			local slotKey = "slot" .. tostring(index)
+			if slotKey ~= ignoredSlot then
+				local eqSkillId = self.CharacterSkillSlots[slotKey] or ""
+				if eqSkillId ~= "" then
+					local eqKind = self:GetSkillKind(eqSkillId)
+					if eqKind == kind then
+						count += 1
+					end
+				end
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenReplaceConfirm(string slot, string oldSkillId, string newSkillId)
+		-- Opens confirmation popup before replacing an equipped skill.
+		self.SkillPopupMode = "REPLACE"
+		self.PendingReplaceSlot = slot
+		self.PendingReplaceOldSkillId = oldSkillId
+		self.PendingReplaceNewSkillId = newSkillId
+		if isvalid(self.SkillConfirmPopup) then
+			self.SkillConfirmPopup.Enable = true
+		end
+		self:RenderSkillConfirmPopup()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenActiveLimitAlert()
+		-- Displays active skill limit alert modal.
+		self.SkillPopupMode = "ACTIVE_LIMIT"
+		self.PendingReplaceSlot = ""
+		self.PendingReplaceOldSkillId = ""
+		self.PendingReplaceNewSkillId = ""
+		if isvalid(self.SkillConfirmPopup) then
+			self.SkillConfirmPopup.Enable = true
+		end
+		self:RenderSkillConfirmPopup()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseSkillConfirmPopup()
+		-- Closes confirmation / alert popup and resets pending state.
+		if isvalid(self.SkillConfirmPopup) then
+			self.SkillConfirmPopup.Enable = false
+		end
+		self.SkillPopupMode = ""
+		self.PendingReplaceSlot = ""
+		self.PendingReplaceOldSkillId = ""
+		self.PendingReplaceNewSkillId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmSkillPopup()
+		-- Executes pending confirm action.
+		if self.SkillPopupMode == "REPLACE" then
+			local slot = self.PendingReplaceSlot
+			self:CloseSkillConfirmPopup()
+			if slot ~= "" then
+				self:SubmitSkillMode(slot)
+			end
+		else
+			self:CloseSkillConfirmPopup()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSkillConfirmPopup()
+		-- Renders content for the active popup mode.
+		if not isvalid(self.SkillConfirmPopup) or not self.SkillConfirmPopup.Enable then
+			return
+		end
+		if self.SkillPopupMode == "REPLACE" then
+			if isvalid(self.SkillConfirmTitle) then
+				self.SkillConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.066")
+			end
+			local oldName = self:DisplaySkillName(self.PendingReplaceOldSkillId)
+			local newName = self:DisplaySkillName(self.PendingReplaceNewSkillId)
+			local msg = oldName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.067") .. newName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.068")
+			if isvalid(self.SkillConfirmMessage) then
+				self.SkillConfirmMessage.Text = msg
+			end
+			if isvalid(self.SkillConfirmButton) then
+				self.SkillConfirmButton.Entity.Enable = true
+				self.SkillConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(-130, 25)
+				self.SkillConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.069")
+			end
+			if isvalid(self.SkillCancelButton) then
+				self.SkillCancelButton.Entity.Enable = true
+				self.SkillCancelButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.070")
+			end
+		elseif self.SkillPopupMode == "ACTIVE_LIMIT" then
+			if isvalid(self.SkillConfirmTitle) then
+				self.SkillConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.071")
+			end
+			local maxActive = self.SkillRules ~= nil and (self.SkillRules.maxEquippedActive or 2) or 2
+			local msg = _PresentationCopyCatalogLogic:Text("ui.skillchoice.072") .. tostring(maxActive) .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.073")
+			if isvalid(self.SkillConfirmMessage) then
+				self.SkillConfirmMessage.Text = msg
+			end
+			if isvalid(self.SkillConfirmButton) then
+				self.SkillConfirmButton.Entity.Enable = true
+				self.SkillConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 25)
+				self.SkillConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.074")
+			end
+			if isvalid(self.SkillCancelButton) then
+				self.SkillCancelButton.Entity.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method string DisplaySkillName(string skillId)
 		-- Resolves display text through the shared client-safe presentation catalog.
 		if skillId == nil or skillId == "" then
@@ -325,6 +482,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenRetirement(table payload)
 		-- Opens retirement in the owning client UI surface.
+		self:CloseSkillConfirmPopup()
 		local character = payload.character or payload
 		self.Mode = "RETIREMENT"
 		self.SkillStep = "ASK"
@@ -684,6 +842,34 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void TrySubmitSkillMode(string slot)
+		-- Prevalidates active limits and asks replacement confirmation before submitting.
+		if self.SkillStep ~= "SLOT" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.065")
+			return
+		end
+		if self.SelectedSkillId == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.045")
+			return
+		end
+		local newKind = self:GetSkillKind(self.SelectedSkillId)
+		local maxActive = self.SkillRules ~= nil and (self.SkillRules.maxEquippedActive or 2) or 2
+		if newKind == "ACTIVE" then
+			local activeCount = self:CountProjectedEquippedKind("ACTIVE", slot)
+			if activeCount >= maxActive then
+				self:OpenActiveLimitAlert()
+				return
+			end
+		end
+		local existingSkillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots[slot] or "") or ""
+		if existingSkillId ~= "" and existingSkillId ~= self.SelectedSkillId then
+			self:OpenReplaceConfirm(slot, existingSkillId, self.SelectedSkillId)
+			return
+		end
+		self:SubmitSkillMode(slot)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SubmitSkillMode(string slot)
 		-- Resolves one learned skill into the selected unlocked slot.
 		if self.SkillStep ~= "SLOT" then
@@ -755,6 +941,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Closes the owning client UI surface.
+		self:CloseSkillConfirmPopup()
 		self.ScreenRoot.Enable = false
 		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
 		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)
@@ -770,6 +957,12 @@ script SkillChoiceUILogic extends Logic
 		self.GeneralButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.general)
 		self.InheritedButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.inherited)
 		self.RejectButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.reject)
+		if self.Handlers.confirmPopupOk ~= nil and isvalid(self.SkillConfirmButton) then
+			self.SkillConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirmPopupOk)
+		end
+		if self.Handlers.confirmPopupCancel ~= nil and isvalid(self.SkillCancelButton) then
+			self.SkillCancelButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirmPopupCancel)
+		end
 		local buttons = self:GetSlotButtons()
 		for i, button in ipairs(buttons) do
 			button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers["slot" .. tostring(i)])
@@ -797,9 +990,14 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		if envelope.ok ~= true then
+			if envelope.code == "ACTIVE_SKILL_LIMIT" then
+				self:OpenActiveLimitAlert()
+				return
+			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.050") .. tostring(envelope.code)
 			return
 		end
+		self:CloseSkillConfirmPopup()
 		self.ScreenRoot.Enable = false
 		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
 		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)
@@ -812,15 +1010,16 @@ script SkillChoiceUILogic extends Logic
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
 				and self.ScreenRoot.Enable then
 			self:Render()
+			if isvalid(self.SkillConfirmPopup) and self.SkillConfirmPopup.Enable then
+				self:RenderSkillConfirmPopup()
+			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
-		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
-		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		-- This screen owns no session timer, so routing away releases nothing.
+		self:CloseSkillConfirmPopup()
 	end
 
 end

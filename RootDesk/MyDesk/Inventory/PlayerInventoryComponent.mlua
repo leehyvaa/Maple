@@ -749,4 +749,24 @@ script PlayerInventoryComponent extends Component
 		return result
 	end
 
+	@ExecSpace("ServerOnly")
+	method table SpendStackablesOnce(string operationId, table costs)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:SupportSpendStackablesOnce(data, operationId, costs)
+		if result.mutated and result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AddStackablesOnce(string operationId, table amounts)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:SupportAddStackablesOnce(data, operationId, amounts)
+		if result.mutated and result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
+	end
+
 end

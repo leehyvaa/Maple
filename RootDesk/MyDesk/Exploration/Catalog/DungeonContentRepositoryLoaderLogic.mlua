@@ -513,8 +513,8 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local chanceBp = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "chanceBp", 0, 10000)
 			local minQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "minQuantity", 1, 1000)
 			local maxQuantity = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "maxQuantity", 1, 1000)
-			-- Dungeon gradeOrder required before this entry can drop, so one hidden boss can expose a
-			-- wider table in higher dungeons. BASE rows are authored at 1 and never gate.
+			-- Dungeon gradeOrder required before this entry can drop, so one monster/boss can expose a
+			-- wider table in higher dungeons.
 			local minGradeOrder = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "minGradeOrder", 1, 4)
 			local skillStoneId = ""
 			if itemKind == "SKILL_STONE" and string.sub(itemTemplateId, 1, 12) == "skill_stone." then
@@ -524,7 +524,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			if state.Monsters[monsterId] == nil or (dropContext ~= "BASE" and dropContext ~= "HIDDEN" and dropContext ~= "DIMENSIONAL")
 				or entryId == "" or itemTemplateId == "" or itemKind == "" or chanceBp == nil
 				or minQuantity == nil or maxQuantity == nil or maxQuantity < minQuantity or seen[key]
-				or minGradeOrder == nil or (dropContext == "BASE" and minGradeOrder ~= 1)
+				or minGradeOrder == nil
 				or (itemKind == "SKILL_STONE" and skillStoneIds[skillStoneId] ~= true) then
 				log_error("DE-DATA MONSTER_DROP_INVALID row=" .. tostring(row))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")

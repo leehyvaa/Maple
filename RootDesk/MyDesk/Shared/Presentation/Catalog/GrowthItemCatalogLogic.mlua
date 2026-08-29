@@ -27,6 +27,8 @@ script GrowthItemCatalogLogic extends Logic
 			itemId = dataSetHandle:GetCell(row, "itemId") or "",
 			matchMode = string.upper(dataSetHandle:GetCell(row, "matchMode") or ""),
 			kind = string.upper(dataSetHandle:GetCell(row, "kind") or ""),
+			storageCategory = string.upper(dataSetHandle:GetCell(row, "storageCategory") or "NONE"),
+			quantitySource = string.upper(dataSetHandle:GetCell(row, "quantitySource") or "STACKABLE"),
 			sortOrder = tonumber(dataSetHandle:GetCell(row, "sortOrder")) or 0,
 			titleKey = dataSetHandle:GetCell(row, "titleKey") or "",
 			descriptionKey = dataSetHandle:GetCell(row, "descriptionKey") or "",
@@ -44,6 +46,13 @@ script GrowthItemCatalogLogic extends Logic
 			return false
 		end
 		if entry.matchMode ~= "EXACT" and entry.matchMode ~= "PREFIX" and entry.matchMode ~= "FALLBACK" then
+			return false
+		end
+		if entry.storageCategory ~= "CONSUMABLE" and entry.storageCategory ~= "MATERIAL"
+			and entry.storageCategory ~= "SKILL_STONE" and entry.storageCategory ~= "NONE" then
+			return false
+		end
+		if entry.quantitySource ~= "STACKABLE" and entry.quantitySource ~= "WALLET" then
 			return false
 		end
 		return self:IsPlainRuid(entry.iconRuid)
@@ -157,6 +166,22 @@ script GrowthItemCatalogLogic extends Logic
 			return 0
 		end
 		return entry.sortOrder
+	end
+
+	method string ItemStorageCategory(table snapshot, string itemId)
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return "NONE"
+		end
+		return entry.storageCategory or "NONE"
+	end
+
+	method string ItemQuantitySource(table snapshot, string itemId)
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return "STACKABLE"
+		end
+		return entry.quantitySource or "STACKABLE"
 	end
 
 	method boolean IsPlainRuid(string value)

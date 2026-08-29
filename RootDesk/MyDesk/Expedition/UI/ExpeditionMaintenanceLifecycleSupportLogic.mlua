@@ -45,6 +45,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.ScreenRoot.Enable = false
 		view.PromotionQuestionCopy = view.ReleaseTitleText.Text
 		view.PromotionLevelRequiredCopy = view.ReleaseQuoteText.Text
+		view.StorageCategory = "CONSUMABLE"
+		if isvalid(view.PromotionConfirmPopup) then
+			view.PromotionConfirmPopup.Enable = false
+		end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		view.Handlers = {}
 		view.RosterCellIndexes = {}
@@ -87,6 +91,14 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.ConfirmRelease)
 		view.Handlers.releaseCancel = view.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.CancelRelease)
+		if isvalid(view.PromotionConfirmButton) then
+			view.Handlers.promotionConfirm = view.PromotionConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.ConfirmPromotion)
+		end
+		if isvalid(view.PromotionCancelButton) then
+			view.Handlers.promotionCancel = view.PromotionCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.CancelPromotion)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -422,6 +434,21 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if isvalid(view.UseActionButton) then
 			view.Handlers.useAction = view.UseActionButton.Entity:ConnectEvent(ButtonClickEvent, view.UseSelectedGrowthItem)
 		end
+		if isvalid(view.StorageConsumableButton) then
+			view.Handlers.storageConsumable = view.StorageConsumableButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectStorageCategory("CONSUMABLE")
+			end)
+		end
+		if isvalid(view.StorageMaterialButton) then
+			view.Handlers.storageMaterial = view.StorageMaterialButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectStorageCategory("MATERIAL")
+			end)
+		end
+		if isvalid(view.StorageSkillStoneButton) then
+			view.Handlers.storageSkillStone = view.StorageSkillStoneButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectStorageCategory("SKILL_STONE")
+			end)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -500,7 +527,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			return
 		end
 		local dto = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView(
-			view.Snapshot, character, view.SelectedCharacterId, view.SelectedItemId)
+			view.Snapshot, character, view.SelectedCharacterId, view.SelectedItemId, view.StorageCategory)
 		if dto == nil then
 			return
 		end
@@ -649,6 +676,23 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.PolicyEditorMode = plan.policyEditorMode
 		view.StatusText.Text = plan.status
 		view:RenderGrowth()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportConfirmPromotion(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		_ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(view)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportCancelPromotion(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		if isvalid(view.PromotionConfirmPopup) then
+			view.PromotionConfirmPopup.Enable = false
+		end
+		view.PendingCharacterAction = ""
 	end
 
 end

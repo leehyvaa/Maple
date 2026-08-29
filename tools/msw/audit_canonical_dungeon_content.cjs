@@ -130,12 +130,10 @@ const expectedCounts = {
   DungeonMonsterPoolData: 110,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
-  // 147 = 61 BASE theme_material + 61 BASE skill stone + 10 HIDDEN material (5 bosses x 2)
+  // 269 = 61 BASE theme_material (Lower) + 61 BASE theme_material_mid (Mid) + 61 BASE theme_material_up (Up)
+  //     + 61 BASE skill stone + 10 HIDDEN material (5 bosses x 2)
   //     + 5 HIDDEN awakened skill stone + 10 curated HIDDEN skill stone.
-  // Was 152 while ten monsters served as hidden bosses (two HIDDEN material rows each). Hidden bosses
-  // are now one per theme, so five bosses carry HIDDEN material rows; the ten curated HIDDEN skill
-  // stones are preserved as-is rather than deleted when a monster stops being a hidden boss.
-  MonsterDropData: 147,
+  MonsterDropData: 269,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -253,8 +251,25 @@ for (const row of data.MonsterDropData) {
   // BASE entries must stay ungated: an ordinary drop that vanishes in low dungeons is a content bug.
   const minGradeOrder = strictNumber(row.minGradeOrder, `${row.monsterId}:${row.entryId}.minGradeOrder`,
     { integer: true, min: 1, max: 4 });
-  check(row.dropContext !== "BASE" || minGradeOrder === 1,
-    `${row.monsterId}:${row.entryId} BASE drop must not be grade-gated (minGradeOrder ${minGradeOrder})`);
+  const promotionTierGrade = {
+    theme_material: 1,
+    theme_material_mid: 2,
+    theme_material_up: 3,
+  };
+  if (row.dropContext === "BASE") {
+    const expected = promotionTierGrade[row.entryId];
+    if (expected != null && row.itemKind === "MATERIAL") {
+      check(
+        minGradeOrder === expected,
+        `${row.monsterId}:${row.entryId} expected minGradeOrder ${expected}, got ${minGradeOrder}`
+      );
+    } else {
+      check(
+        minGradeOrder === 1,
+        `${row.monsterId}:${row.entryId} non-tiered BASE drop must not be grade-gated (minGradeOrder ${minGradeOrder})`
+      );
+    }
+  }
   const key = `${row.monsterId}:${row.dropContext}:${row.entryId}`;
   check(!dropKeys.has(key), `duplicate monster drop ${key}`);
   dropKeys.add(key);
