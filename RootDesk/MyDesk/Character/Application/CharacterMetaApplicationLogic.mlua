@@ -381,7 +381,13 @@ script CharacterMetaApplicationLogic extends Logic
 				counts = {
 					HAIR = _CharacterGenerationCatalogLogic:PoolCount("hair"),
 					FACE = _CharacterGenerationCatalogLogic:PoolCount("face"),
-					OUTFIT = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
+					CAP = _CharacterGenerationCatalogLogic:PoolCount("cap"),
+					COAT = _CharacterGenerationCatalogLogic:PoolCount("coat"),
+					LONGCOAT = _CharacterGenerationCatalogLogic:PoolCount("longcoat"),
+					PANTS = _CharacterGenerationCatalogLogic:PoolCount("pants"),
+					GLOVE = _CharacterGenerationCatalogLogic:PoolCount("glove"),
+					SHOES = _CharacterGenerationCatalogLogic:PoolCount("shoes"),
+					CAPE = _CharacterGenerationCatalogLogic:PoolCount("cape")
 				},
 				wingCosmetics = cosmetics.wingCosmeticOptions
 			},
@@ -487,10 +493,81 @@ script CharacterMetaApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string operationId)
+	method table DecodeAppearanceSelection(string selectionCode)
+		-- Parses the compact fixed-order index contract without accepting client-supplied RUIDs.
+		local values = {}
+		for token in string.gmatch(selectionCode or "", "[^|]+") do
+			table.insert(values, token)
+		end
+		if #values ~= 11 then
+			return nil
+		end
+		local selection = { hairIndex = tonumber(values[1]), faceIndex = tonumber(values[2]),
+			outfitIndex = tonumber(values[3]), capIndex = tonumber(values[4]),
+			coatIndex = tonumber(values[5]), longcoatIndex = tonumber(values[6]),
+			pantsIndex = tonumber(values[7]), gloveIndex = tonumber(values[8]),
+			shoesIndex = tonumber(values[9]), capeIndex = tonumber(values[10]),
+			outfitMode = string.upper(values[11] or "") }
+		for _, key in ipairs({ "hairIndex", "faceIndex", "outfitIndex", "capIndex", "coatIndex",
+			"longcoatIndex", "pantsIndex", "gloveIndex", "shoesIndex", "capeIndex" }) do
+			local value = selection[key]
+			if value == nil or value ~= math.floor(value) then
+				return nil
+			end
+		end
+		return selection
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAppearanceSelectionValid(table selection)
+		if selection == nil or (selection.outfitMode ~= "COAT_PANTS" and selection.outfitMode ~= "LONGCOAT") then
+			return false
+		end
+		local limits = {
+			{ key = "hairIndex", category = "hair", minimum = 1 },
+			{ key = "faceIndex", category = "face", minimum = 1 },
+			{ key = "capIndex", category = "cap", minimum = 0 },
+			{ key = "coatIndex", category = "coat", minimum = 0 },
+			{ key = "longcoatIndex", category = "longcoat", minimum = 0 },
+			{ key = "pantsIndex", category = "pants", minimum = 0 },
+			{ key = "gloveIndex", category = "glove", minimum = 1 },
+			{ key = "shoesIndex", category = "shoes", minimum = 1 },
+			{ key = "capeIndex", category = "cape", minimum = 0 }
+		}
+		for _, limit in ipairs(limits) do
+			local value = selection[limit.key]
+			if value < limit.minimum or value > _CharacterGenerationCatalogLogic:PoolCount(limit.category) then
+				return false
+			end
+		end
+		local outfitCount = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
+		if selection.outfitIndex < 1 or selection.outfitIndex > outfitCount then
+			return false
+		end
+		if selection.outfitMode == "LONGCOAT" and selection.longcoatIndex < 1 then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex,
+		integer outfitIndex, string wingCosmeticId, string operationId)
+		-- Preserves the legacy aggregate-outfit command contract for older callers.
+		local selectionCode = table.concat({ tostring(hairIndex), tostring(faceIndex), tostring(outfitIndex),
+			"0", "1", "0", "1", "1", "1", "0", "COAT_PANTS" }, "|")
+		return self:HandleCustomizeParts(userId, characterId, selectionCode, wingCosmeticId, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleCustomizeParts(string userId, string characterId, string selectionCode, string wingCosmeticId, string operationId)
 		-- Validates owned appearance choices and commits the resulting character customization.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
+		local selection = code == "OK" and self:DecodeAppearanceSelection(selectionCode) or nil
+		if code == "OK" and not self:IsAppearanceSelectionValid(selection) then
+			code = "APPEARANCE_INVALID"
+		end
 		if code == "OK" then
 			local characters = owner:GetComponent("script.CharacterDataComponent")
 			local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -504,18 +581,12 @@ script CharacterMetaApplicationLogic extends Logic
 				local data = characters:GetData()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
-				local hairCount = _CharacterGenerationCatalogLogic:PoolCount("hair")
-				local faceCount = _CharacterGenerationCatalogLogic:PoolCount("face")
-				local outfitCount = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
 				if character == nil then
 					code = "CHARACTER_NOT_FOUND"
 				elseif character.runLockId ~= nil and character.runLockId ~= "" then
 					code = "CHARACTER_BUSY"
 				elseif data.characterMeta.appliedOps[operationId] == true then
 					code = "OK"
-				elseif hairIndex < 1 or hairIndex > hairCount or faceIndex < 1 or faceIndex > faceCount
-					or outfitIndex < 1 or outfitIndex > outfitCount then
-					code = "APPEARANCE_INVALID"
 				else
 					local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 					local wingRuid = normalizedWingId ~= ""
@@ -531,11 +602,13 @@ script CharacterMetaApplicationLogic extends Logic
 							code = spent.code
 						else
 							local previousAppearance = character.appearance or {}
-							character.appearance = _CharacterMetaDomainLogic:BuildAppearanceWithStyle(
-								owner.PlayerComponent.ProfileCode, characterId, hairIndex, faceIndex, outfitIndex,
-								previousAppearance.appearanceStyle or "", "")
+							character.appearance = _CharacterMetaDomainLogic:BuildAppearanceFromSelection(
+								owner.PlayerComponent.ProfileCode, characterId, selection,
+								previousAppearance.appearanceStyle or "")
 							character.appearance.wingCosmeticId = normalizedWingId
-							character.appearance.capeRuid = wingRuid
+							if normalizedWingId ~= "" then
+								character.appearance.capeRuid = wingRuid
+							end
 							_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 							data.dataVersion = (data.dataVersion or 1) + 1
 							characters.PayloadJson = _HttpService:JSONEncode(data)
@@ -556,25 +629,32 @@ script CharacterMetaApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table HandleAppearancePreview(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string operationId)
+	method table HandleAppearancePreview(string userId, string characterId, integer hairIndex, integer faceIndex,
+		integer outfitIndex, string wingCosmeticId, string operationId)
+		-- Preserves the legacy aggregate-outfit preview contract for older callers.
+		local selectionCode = table.concat({ tostring(hairIndex), tostring(faceIndex), tostring(outfitIndex),
+			"0", "1", "0", "1", "1", "1", "0", "COAT_PANTS" }, "|")
+		return self:HandleAppearancePartsPreview(userId, characterId, selectionCode, wingCosmeticId, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleAppearancePartsPreview(string userId, string characterId, string selectionCode, string wingCosmeticId, string operationId)
 		-- Builds a read-only preview from server-owned catalogs so clients never submit avatar RUIDs.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
+		local selection = code == "OK" and self:DecodeAppearanceSelection(selectionCode) or nil
+		if code == "OK" and not self:IsAppearanceSelectionValid(selection) then
+			code = "APPEARANCE_INVALID"
+		end
 		local appearance = nil
 		if code == "OK" then
 			local characters = owner:GetComponent("script.CharacterDataComponent")
 			local data = characters ~= nil and characters:GetData() or nil
 			local character = data ~= nil and _CharacterMetaDomainLogic:FindCharacter(data, characterId) or nil
-			local hairCount = _CharacterGenerationCatalogLogic:PoolCount("hair")
-			local faceCount = _CharacterGenerationCatalogLogic:PoolCount("face")
-			local outfitCount = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
 			if character == nil then
 				code = "CHARACTER_NOT_FOUND"
 			elseif character.runLockId ~= nil and character.runLockId ~= "" then
 				code = "CHARACTER_BUSY"
-			elseif hairIndex < 1 or hairIndex > hairCount or faceIndex < 1 or faceIndex > faceCount
-				or outfitIndex < 1 or outfitIndex > outfitCount then
-				code = "APPEARANCE_INVALID"
 			else
 				local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 				local wingRuid = normalizedWingId ~= ""
@@ -587,26 +667,26 @@ script CharacterMetaApplicationLogic extends Logic
 					code = "COSMETIC_NOT_OWNED"
 				else
 					local previousAppearance = character.appearance or {}
-					local baseAppearance = _CharacterMetaDomainLogic:BuildAppearanceWithStyle(
-						owner.PlayerComponent.ProfileCode, characterId, hairIndex, faceIndex, outfitIndex,
-						previousAppearance.appearanceStyle or "", "")
+					local baseAppearance = _CharacterMetaDomainLogic:BuildAppearanceFromSelection(
+						owner.PlayerComponent.ProfileCode, characterId, selection,
+						previousAppearance.appearanceStyle or "")
 					baseAppearance.wingCosmeticId = normalizedWingId
-					baseAppearance.capeRuid = wingRuid
-					local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-					local inventoryData = inventory ~= nil and inventory:GetData() or nil
-					appearance = _AvatarEquipmentAppearanceLogic:Build(baseAppearance, characterId,
-						inventoryData, character.templateId)
+					if normalizedWingId ~= "" then
+						baseAppearance.capeRuid = wingRuid
+					end
+					appearance = baseAppearance
 					appearance.wingCosmeticId = normalizedWingId
-					appearance.capeRuid = wingRuid
 					log("DE-CHAR APPEARANCE_PREVIEW_RESOLVED request=" .. operationId
-						.. " hair=" .. tostring(hairIndex) .. " face=" .. tostring(faceIndex)
-						.. " outfit=" .. tostring(outfitIndex))
+						.. " hair=" .. tostring(selection.hairIndex) .. " face=" .. tostring(selection.faceIndex)
+						.. " cap=" .. tostring(selection.capIndex) .. " coat=" .. tostring(selection.coatIndex)
+						.. " longcoat=" .. tostring(selection.longcoatIndex) .. " pants=" .. tostring(selection.pantsIndex)
+						.. " glove=" .. tostring(selection.gloveIndex) .. " shoes=" .. tostring(selection.shoesIndex)
+						.. " cape=" .. tostring(selection.capeIndex) .. " mode=" .. selection.outfitMode)
 				end
 			end
 		end
 		local payload = code == "OK" and _HttpService:JSONEncode({ requestId = operationId,
-			hairIndex = hairIndex, faceIndex = faceIndex, outfitIndex = outfitIndex,
-			appearance = appearance }) or ""
+			selection = selection, appearance = appearance }) or ""
 		return { operation = "PreviewAppearance", ok = code == "OK", code = code, payloadJson = payload }
 	end
 

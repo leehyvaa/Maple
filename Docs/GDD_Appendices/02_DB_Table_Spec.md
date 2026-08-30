@@ -90,7 +90,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 - `characterId`는 계정 내에서 고유하다.
 - 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 관계 상태를 가진다.
-- `appearance`는 생성 seed·부위 index/RUID와 함께 `appearanceStyle(MASCULINE|FEMININE)`, `outfitSetId`를 저장한다. 외형 성향은 착용 가능 여부가 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 character seed로 성향을 결정적으로 보강한다.
+- `appearance`는 생성 seed와 `hairIndex`·`faceIndex`뿐 아니라 `capIndex`·`coatIndex`·`longcoatIndex`·`pantsIndex`·`gloveIndex`·`shoesIndex`·`capeIndex`, `outfitMode(COAT_PANTS|LONGCOAT)`, 각 17슬롯 RUID를 저장한다. `appearanceStyle(MASCULINE|FEMININE)`은 착용 제한이 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 schema 5 마이그레이션에서 기존 seed와 외형을 기준으로 독립 부위 인덱스를 보강한다.
 - 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 - 탐험·치료·승급·은퇴·방출 작업에 잠긴 대원은 충돌하는 mutation에 사용할 수 없다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
@@ -211,7 +211,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 지갑 맵 writer(`SupportAddWalletOnce`/`SupportSpendWalletOnce`)는 원장이 다른 store로 판정한 ID를 `WALLET_KEY_INVALID`로 거부한다. 원장이 모르는 ID는 통과시킨다 — 원장보다 먼저 저작된 맵이 남아 있어 거부하면 동작 변경이 되기 때문이다.
 
-`CharacterGenerationRuleData`는 캐릭터 생성 확률·스탯·용량뿐 아니라 외형 성향의 남성적/여성적 선택 가중치, 동일 성향/중성 파츠 선택 가중치, 외형과 스카우트 생성 단계별 `*_SALT`, `*_SEED_OFFSET`, 확률 분모, 이름 suffix modulus, 명시 outfit index stride를 typed 정수 rule로 소유한다. 각 행은 `minValue`, `maxValue`, `ruleKind`를 가지며 잠긴 schema/호환 행은 min=value=max여야 한다. Catalog는 필수 행·정수 타입·범위·확률 상한·`DETERMINISTIC_GENERATION_VERSION`과 정렬된 `COMPATIBILITY_LOCKED` payload fingerprint를 원자 검증한 뒤 게시한다. `AvatarPartPoolData`의 각 행은 `presentationTag`와 선택적 `outfitSetId`를 가지며, Catalog는 태그 enum·세트 ID 형식·각 성향의 생성 가능 후보 존재를 게시 전에 검증한다. 현행 풀 버전은 `5`이며 기존 1~100 인덱스를 보존한 채 현재 MSW 아바타 카탈로그에서 카테고리가 재확인된 항목만 추가해 `hair` 7,232개, `face` 3,436개를 제공한다. 추가된 레퍼런스 파츠는 수동 분류 전까지 `NEUTRAL`, 빈 `outfitSetId`, `enabled=true`를 사용한다. seed mixer 자체의 계수와 modulus는 저장 replay를 위한 versioned 알고리즘 계약이므로 versioned deterministic strategy에만 있으며 운영 DB에서 조정하지 않는다.
+`CharacterGenerationRuleData`는 캐릭터 생성 확률·스탯·용량뿐 아니라 외형 성향의 남성적/여성적 선택 가중치, 동일 성향/중성 파츠 선택 가중치, 외형과 스카우트 생성 단계별 `*_SALT`, `*_SEED_OFFSET`, 확률 분모, 이름 suffix modulus, 명시 outfit index stride를 typed 정수 rule로 소유한다. 각 행은 `minValue`, `maxValue`, `ruleKind`를 가지며 잠긴 schema/호환 행은 min=value=max여야 한다. Catalog는 필수 행·정수 타입·범위·확률 상한·`DETERMINISTIC_GENERATION_VERSION`과 정렬된 `COMPATIBILITY_LOCKED` payload fingerprint를 원자 검증한 뒤 게시한다. `AvatarPartPoolData`의 각 행은 `presentationTag`와 선택적 `outfitSetId`를 가지며, Catalog는 태그 enum·세트 ID 형식·각 성향의 생성 가능 후보 존재를 게시 전에 검증한다. 현행 풀 버전은 `6`이며 기존 선두 100개 인덱스를 보존한 채 현재 MSW 아바타 카탈로그에서 재확인된 항목만 사용한다. 제공 수량은 `hair` 7,232, `face` 3,436, `cap` 3,125, `coat` 622, `longcoat` 2,411, `pants` 460, `glove` 476, `shoes` 959, `cape` 633개다. 추가 파츠는 수동 분류 전까지 `NEUTRAL`, 빈 `outfitSetId`, `enabled=true`를 사용한다. seed mixer 자체의 계수와 modulus는 저장 replay를 위한 versioned 알고리즘 계약이므로 versioned deterministic strategy에만 있으며 운영 DB에서 조정하지 않는다.
 
 이적시장의 `MARKET_MAX_CAS_RETRIES`는 운영 조정값이지만 `MARKET_STORAGE_NAME`과 `MARKET_STATE_KEY`는 영구 주소·스키마 계약이다. 후자 둘을 출시 후 변경하려면 기존 GlobalDataStorage 데이터를 새 주소로 이관한 뒤 같은 배포에서 정책 행을 교체한다. `SharedStoragePolicyCatalogLogic`은 필수 key, 정확한 행 수와 `sortOrder`, 문자열/정수 타입, 저장소 이름 중복, `namespace:version` 형태의 시장 상태 key를 원자적으로 검증한다. 점검용 DTO는 방어적 복사이며, `TransferMarketStorageLogic`과 `MarketCatalogLogic` 사이에는 참조가 없다.
 

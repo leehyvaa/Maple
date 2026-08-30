@@ -149,6 +149,13 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 			poolVersion = rules.APPEARANCE_POOL_VERSION or 1, seed = safeSeed,
 			appearanceStyle = appearanceStyle, outfitSetId = outfit.outfitSetId or "",
 			hairIndex = resolvedHairIndex, faceIndex = resolvedFaceIndex, outfitIndex = resolvedOutfitIndex,
+			capIndex = capEntry ~= nil and (capEntry.poolIndex or 0) or 0,
+			coatIndex = outfit.coat ~= nil and (outfit.coat.poolIndex or 0) or 0,
+			longcoatIndex = outfit.longcoat ~= nil and (outfit.longcoat.poolIndex or 0) or 0,
+			pantsIndex = outfit.pants ~= nil and (outfit.pants.poolIndex or 0) or 0,
+			gloveIndex = outfit.glove ~= nil and (outfit.glove.poolIndex or 1) or 1,
+			shoesIndex = outfit.shoes ~= nil and (outfit.shoes.poolIndex or 1) or 1,
+			capeIndex = 0, outfitMode = outfit.longcoat ~= nil and "LONGCOAT" or "COAT_PANTS",
 			bodyRuid = bodyEntry.ruid, capRuid = capEntry ~= nil and capEntry.ruid or "", capeRuid = "",
 			coatRuid = outfit.coat ~= nil and outfit.coat.ruid or "", earAccessoryRuid = "", earRuid = "",
 			eyeAccessoryRuid = eyeAccessoryEntry ~= nil and eyeAccessoryEntry.ruid or "",
@@ -196,6 +203,52 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 		return self:Assemble(rules, safeSeed, appearanceStyle, hairEntry.poolIndex, faceEntry.poolIndex,
 			resolvedOutfitIndex, bodyEntry, hairEntry, faceEntry, outfit, capEntry,
 			eyeAccessoryEntry, faceAccessoryEntry)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSelected(table partEntries, table outfitSets, table rules, integer seed,
+		table selection, string requestedStyle)
+		-- Rebuilds a full appearance from independently selected avatar-part indices.
+		local base = self:Build(partEntries, outfitSets, rules, seed, selection.hairIndex,
+			selection.faceIndex, selection.outfitIndex or 1, requestedStyle, "")
+		if base == nil then
+			return nil
+		end
+		local capIndex = math.max(0, selection.capIndex or 0)
+		local coatIndex = math.max(0, selection.coatIndex or 0)
+		local longcoatIndex = math.max(0, selection.longcoatIndex or 0)
+		local pantsIndex = math.max(0, selection.pantsIndex or 0)
+		local gloveIndex = math.max(1, selection.gloveIndex or 1)
+		local shoesIndex = math.max(1, selection.shoesIndex or 1)
+		local capeIndex = math.max(0, selection.capeIndex or 0)
+		local capEntry = capIndex > 0 and self:GetEntryAt(partEntries, "cap", capIndex) or nil
+		local coatEntry = coatIndex > 0 and self:GetEntryAt(partEntries, "coat", coatIndex) or nil
+		local longcoatEntry = longcoatIndex > 0 and self:GetEntryAt(partEntries, "longcoat", longcoatIndex) or nil
+		local pantsEntry = pantsIndex > 0 and self:GetEntryAt(partEntries, "pants", pantsIndex) or nil
+		local gloveEntry = self:GetEntryAt(partEntries, "glove", gloveIndex)
+		local shoesEntry = self:GetEntryAt(partEntries, "shoes", shoesIndex)
+		local capeEntry = capeIndex > 0 and self:GetEntryAt(partEntries, "cape", capeIndex) or nil
+		local outfitMode = string.upper(selection.outfitMode or "COAT_PANTS")
+		if outfitMode ~= "LONGCOAT" then
+			outfitMode = "COAT_PANTS"
+		end
+		base.outfitSetId = ""
+		base.outfitMode = outfitMode
+		base.capIndex = capIndex
+		base.coatIndex = coatIndex
+		base.longcoatIndex = longcoatIndex
+		base.pantsIndex = pantsIndex
+		base.gloveIndex = gloveIndex
+		base.shoesIndex = shoesIndex
+		base.capeIndex = capeIndex
+		base.capRuid = capEntry ~= nil and capEntry.ruid or ""
+		base.coatRuid = outfitMode == "COAT_PANTS" and coatEntry ~= nil and coatEntry.ruid or ""
+		base.longcoatRuid = outfitMode == "LONGCOAT" and longcoatEntry ~= nil and longcoatEntry.ruid or ""
+		base.pantsRuid = outfitMode == "COAT_PANTS" and pantsEntry ~= nil and pantsEntry.ruid or ""
+		base.gloveRuid = gloveEntry.ruid
+		base.shoesRuid = shoesEntry.ruid
+		base.capeRuid = capeEntry ~= nil and capeEntry.ruid or ""
+		return base
 	end
 
 end

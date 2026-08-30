@@ -749,4 +749,14 @@ script CharacterGenerationCatalogLogic extends Logic
 			seed, hairIndex, faceIndex, outfitIndex, requestedStyle, preferredOutfitSetId)
 	end
 
+	@ExecSpace("ServerOnly")
+	method table BuildAppearanceFromSelection(integer seed, table selection, string requestedStyle)
+		-- Resolves every user-selectable clothing slot against the authoritative avatar-part pools.
+		if not self:EnsureLoaded() or selection == nil then
+			return nil
+		end
+		return _CharacterAppearanceGenerationSupportLogic:BuildSelected(self.PartEntries, self.OutfitSets,
+			self.Rules, seed, selection, requestedStyle)
+	end
+
 end

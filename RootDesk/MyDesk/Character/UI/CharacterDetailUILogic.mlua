@@ -33,29 +33,65 @@ script CharacterDetailUILogic extends Logic
 
 	property TextGUIRendererComponent StatusText = "dd8888fc-949b-42af-9bd0-12a15c044cf5"
 
-	property ButtonComponent HairPrevButton = "2a1348b2-b0d1-4877-911c-0a57b497592e"
+	property ButtonComponent HairPrevButton = "d66e3c30-084f-4584-8b5c-885738f2abf5"
 
-	property ButtonComponent HairNextButton = "39f0e819-26ff-40d4-aa04-fe966703aba7"
+	property ButtonComponent HairNextButton = "0cb91203-3347-45b3-995d-cffc87c28880"
 
-	property TextGUIRendererComponent HairValueText = "515e4c7d-3dcf-4dd2-a593-a0604482e591"
+	property TextGUIRendererComponent HairValueText = "83f0d52c-aca9-47e5-be90-69e8eb6b13a5"
 
-	property ButtonComponent FacePrevButton = "fbe65a3d-7f36-413b-a9a8-db271dccf9bd"
+	property ButtonComponent FacePrevButton = "6f426b4e-9ae5-4069-a354-926d798f0dda"
 
-	property ButtonComponent FaceNextButton = "166eac8b-c25a-44f2-af0a-6622b689fe8b"
+	property ButtonComponent FaceNextButton = "d9649917-ac23-4b8a-a82d-4d975a924ebd"
 
-	property TextGUIRendererComponent FaceValueText = "07a98cfc-573e-4fe0-aa8c-057685c3013c"
+	property TextGUIRendererComponent FaceValueText = "75778bed-69e3-4184-977b-a608a2da31b9"
 
-	property ButtonComponent OutfitPrevButton = "114faac6-e8d1-43fe-a0cb-598336090858"
+	property ButtonComponent CapPrevButton = "8f522cda-145b-466a-aa84-0287798e011e"
 
-	property ButtonComponent OutfitNextButton = "50dc5fbf-14e5-4b31-961e-315554907e81"
+	property ButtonComponent CapNextButton = "fe62ff93-6a42-44f8-9731-9908e202b8fe"
 
-	property TextGUIRendererComponent OutfitValueText = "443d308c-368c-4e7b-81a9-67e7d4dadc60"
+	property TextGUIRendererComponent CapValueText = "6dd2d1f2-c71e-413f-8106-a8ce7decd76b"
 
-	property ButtonComponent WingPrevButton = "f9c6616a-20cd-4f08-9e64-713473317449"
+	property ButtonComponent CoatPrevButton = "06fb7693-4eab-43f9-a14e-65684e49ee2c"
 
-	property ButtonComponent WingNextButton = "adb3b61d-7dcb-4cca-8238-93ad4c3c6fb8"
+	property ButtonComponent CoatNextButton = "ddbd9eed-03ec-4529-ba9a-12e8ab0b153d"
 
-	property TextGUIRendererComponent WingValueText = "4ae9da18-e866-41c2-8fef-d1dfa1fb3cd3"
+	property TextGUIRendererComponent CoatValueText = "e1c7712f-4c31-4aef-9ba9-6023554a16e8"
+
+	property ButtonComponent LongcoatPrevButton = "c4828c38-12fd-4446-8649-72109900d71e"
+
+	property ButtonComponent LongcoatNextButton = "289d270b-f9bc-41dd-a02a-4f2f5cf3435e"
+
+	property TextGUIRendererComponent LongcoatValueText = "4a6e0978-1873-4edd-a5b1-6f2cb98aa26b"
+
+	property ButtonComponent PantsPrevButton = "9f8ed3ce-7b95-4028-bf44-15cbc264b024"
+
+	property ButtonComponent PantsNextButton = "ca1c00c3-14a1-4cbe-9e92-4cdfb08689ca"
+
+	property TextGUIRendererComponent PantsValueText = "74fca97d-813e-4272-a1ee-52f3455614c0"
+
+	property ButtonComponent GlovePrevButton = "371d1105-2913-4eb1-b365-bf44ca9f1d03"
+
+	property ButtonComponent GloveNextButton = "54a72f0f-c5d0-457c-ac1f-b9e9b4b3a688"
+
+	property TextGUIRendererComponent GloveValueText = "73028271-f865-4a02-ab8d-e9087a8473e3"
+
+	property ButtonComponent ShoesPrevButton = "3f6498f7-feb0-4490-b50c-c10b0f2f4017"
+
+	property ButtonComponent ShoesNextButton = "6c16a8f0-7143-471f-9a6a-f3af2f64da8b"
+
+	property TextGUIRendererComponent ShoesValueText = "36833b65-bd40-4342-8c98-2aad243b5088"
+
+	property ButtonComponent CapePrevButton = "3760a245-5b00-4624-8575-04a04dd02745"
+
+	property ButtonComponent CapeNextButton = "1089f1e0-0677-46cd-9f1e-7355fb781da9"
+
+	property TextGUIRendererComponent CapeValueText = "0e0914b3-a99f-44b9-a270-80e45b6bb349"
+
+	property ButtonComponent WingPrevButton = "9fc79572-d483-42c4-ab27-ab7f7b7a825e"
+
+	property ButtonComponent WingNextButton = "ead1872d-a494-4689-8c27-31fcdfc11d5f"
+
+	property TextGUIRendererComponent WingValueText = "b4a39dbf-a867-4e11-b757-4724b36e683e"
 
 	property ButtonComponent SaveAppearanceButton = "30ac6647-83ee-40c7-b320-aaf83da1c0ba"
 
@@ -99,7 +135,21 @@ script CharacterDetailUILogic extends Logic
 
 	property integer FaceIndex = 1
 
-	property integer OutfitIndex = 1
+	property integer CapIndex = 0
+
+	property integer CoatIndex = 0
+
+	property integer LongcoatIndex = 0
+
+	property integer PantsIndex = 0
+
+	property integer GloveIndex = 1
+
+	property integer ShoesIndex = 1
+
+	property integer CapeIndex = 0
+
+	property string OutfitMode = "COAT_PANTS"
 
 	property integer WingIndex = 1
 
@@ -155,16 +205,34 @@ script CharacterDetailUILogic extends Logic
 				-- Cycles the face catalog forward.
 				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "FACE", 1)
 			end)
-		self.Handlers.outfitPrev = self.OutfitPrevButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Cycles the outfit catalog backward.
-				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "OUTFIT", -1)
-			end)
-		self.Handlers.outfitNext = self.OutfitNextButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Cycles the outfit catalog forward.
-				_CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "OUTFIT", 1)
-			end)
+		self.Handlers.capPrev = self.CapPrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "CAP", -1) end)
+		self.Handlers.capNext = self.CapNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "CAP", 1) end)
+		self.Handlers.coatPrev = self.CoatPrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "COAT", -1) end)
+		self.Handlers.coatNext = self.CoatNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "COAT", 1) end)
+		self.Handlers.longcoatPrev = self.LongcoatPrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "LONGCOAT", -1) end)
+		self.Handlers.longcoatNext = self.LongcoatNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "LONGCOAT", 1) end)
+		self.Handlers.pantsPrev = self.PantsPrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "PANTS", -1) end)
+		self.Handlers.pantsNext = self.PantsNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "PANTS", 1) end)
+		self.Handlers.glovePrev = self.GlovePrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "GLOVE", -1) end)
+		self.Handlers.gloveNext = self.GloveNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "GLOVE", 1) end)
+		self.Handlers.shoesPrev = self.ShoesPrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "SHOES", -1) end)
+		self.Handlers.shoesNext = self.ShoesNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "SHOES", 1) end)
+		self.Handlers.capePrev = self.CapePrevButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "CAPE", -1) end)
+		self.Handlers.capeNext = self.CapeNextButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() _CharacterAppearanceSelectionSupportLogic:CycleAppearance(self, "CAPE", 1) end)
 		self.Handlers.wingPrev = self.WingPrevButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Cycles the wing catalog backward.
@@ -560,6 +628,13 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string AppearanceIndexLabel(string localeKey, string category, integer index)
+		local value = index > 0 and tostring(index) or _PresentationCopyCatalogLogic:Text("ui.character.003")
+		return _PresentationCopyCatalogLogic:Text(localeKey) .. value .. " / "
+			.. tostring(_CharacterAppearanceSelectionSupportLogic:AppearanceCount(self, category))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderActionLabels()
 		-- Updates appearance-token, personality, and instructor action affordances.
 		local character = self:CurrentCharacter()
@@ -570,9 +645,13 @@ script CharacterDetailUILogic extends Logic
 		self.FaceValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.038")
 			.. tostring(self.FaceIndex)
 			.. " / " .. tostring(_CharacterAppearanceSelectionSupportLogic:AppearanceCount(self, "FACE"))
-		self.OutfitValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.039")
-			.. tostring(self.OutfitIndex)
-			.. " / " .. tostring(_CharacterAppearanceSelectionSupportLogic:AppearanceCount(self, "OUTFIT"))
+		self.CapValueText.Text = self:AppearanceIndexLabel("ui.character.090", "CAP", self.CapIndex)
+		self.CoatValueText.Text = self:AppearanceIndexLabel("ui.character.091", "COAT", self.CoatIndex)
+		self.LongcoatValueText.Text = self:AppearanceIndexLabel("ui.character.092", "LONGCOAT", self.LongcoatIndex)
+		self.PantsValueText.Text = self:AppearanceIndexLabel("ui.character.093", "PANTS", self.PantsIndex)
+		self.GloveValueText.Text = self:AppearanceIndexLabel("ui.character.094", "GLOVE", self.GloveIndex)
+		self.ShoesValueText.Text = self:AppearanceIndexLabel("ui.character.095", "SHOES", self.ShoesIndex)
+		self.CapeValueText.Text = self:AppearanceIndexLabel("ui.character.096", "CAPE", self.CapeIndex)
 		self.WingValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.040")
 			.. _CharacterAppearanceSelectionSupportLogic:WingCosmeticLabel(self, _CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(self))
 		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.084")
@@ -580,8 +659,20 @@ script CharacterDetailUILogic extends Logic
 		self.HairNextButton.Entity.Enable = not busy
 		self.FacePrevButton.Entity.Enable = not busy
 		self.FaceNextButton.Entity.Enable = not busy
-		self.OutfitPrevButton.Entity.Enable = not busy
-		self.OutfitNextButton.Entity.Enable = not busy
+		self.CapPrevButton.Entity.Enable = not busy
+		self.CapNextButton.Entity.Enable = not busy
+		self.CoatPrevButton.Entity.Enable = not busy
+		self.CoatNextButton.Entity.Enable = not busy
+		self.LongcoatPrevButton.Entity.Enable = not busy
+		self.LongcoatNextButton.Entity.Enable = not busy
+		self.PantsPrevButton.Entity.Enable = not busy
+		self.PantsNextButton.Entity.Enable = not busy
+		self.GlovePrevButton.Entity.Enable = not busy
+		self.GloveNextButton.Entity.Enable = not busy
+		self.ShoesPrevButton.Entity.Enable = not busy
+		self.ShoesNextButton.Entity.Enable = not busy
+		self.CapePrevButton.Entity.Enable = not busy
+		self.CapeNextButton.Entity.Enable = not busy
 		self.WingPrevButton.Entity.Enable = not busy
 		self.WingNextButton.Entity.Enable = not busy
 		self.SaveAppearanceButton.Entity.Enable = not busy
@@ -767,8 +858,20 @@ script CharacterDetailUILogic extends Logic
 		self.HairNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hairNext)
 		self.FacePrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.facePrev)
 		self.FaceNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.faceNext)
-		self.OutfitPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.outfitPrev)
-		self.OutfitNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.outfitNext)
+		self.CapPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.capPrev)
+		self.CapNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.capNext)
+		self.CoatPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.coatPrev)
+		self.CoatNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.coatNext)
+		self.LongcoatPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.longcoatPrev)
+		self.LongcoatNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.longcoatNext)
+		self.PantsPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.pantsPrev)
+		self.PantsNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.pantsNext)
+		self.GlovePrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.glovePrev)
+		self.GloveNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.gloveNext)
+		self.ShoesPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.shoesPrev)
+		self.ShoesNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.shoesNext)
+		self.CapePrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.capePrev)
+		self.CapeNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.capeNext)
 		self.WingPrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.wingPrev)
 		self.WingNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.wingNext)
 		self.SaveAppearanceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearance)

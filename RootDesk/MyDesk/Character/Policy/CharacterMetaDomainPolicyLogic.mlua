@@ -26,6 +26,13 @@ script CharacterMetaDomainPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildAppearanceFromSelection(string ownerProfileCode, string characterId, table selection,
+		string appearanceStyle)
+		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
+		return _CharacterGenerationCatalogLogic:BuildAppearanceFromSelection(seed, selection, appearanceStyle)
+	end
+
+	@ExecSpace("ServerOnly")
 	method string DefaultDisplayName(table character, string ownerProfileCode)
 		local seed = self:StableHash((ownerProfileCode or "") .. ":default-name:"
 			.. (character.characterId or character.templateId or "unknown"))
