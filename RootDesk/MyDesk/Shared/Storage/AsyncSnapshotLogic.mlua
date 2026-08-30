@@ -20,6 +20,8 @@ script AsyncSnapshotLogic extends Logic
 			roleTag = source.roleTag or "", rangeTag = source.rangeTag or "",
 			generalSkillIds = self:CopyValue(source.generalSkillIds or {}),
 			skillSlots = self:CopyValue(source.skillSlots or {}),
+			-- Carried so a frozen rival fights with the mastery its owner actually trained.
+			skillMastery = self:CopyValue(source.skillMastery or {}),
 			activeSkillSlotCount = source.activeSkillSlotCount or 0,
 			uniqueSkillId = source.uniqueSkillId or "", uniqueSkillLevel = source.uniqueSkillLevel or 1,
 			injurySeverity = source.injurySeverity or "NONE",
@@ -340,6 +342,9 @@ script AsyncSnapshotLogic extends Logic
 			target.rangeTag = source.rangeTag or target.rangeTag or ""
 			target.generalSkillIds = self:CopyValue(source.generalSkillIds or target.generalSkillIds or {})
 			target.skillSlots = self:CopyValue(source.skillSlots or target.skillSlots or {})
+			-- Mirrors the profile's mastery too, otherwise the generated identity carries the same
+			-- skills at neutral scaling and lands weaker than the profile it was matched against.
+			target.skillMastery = self:CopyValue(source.skillMastery or target.skillMastery or {})
 			target.activeSkillSlotCount = source.activeSkillSlotCount or target.activeSkillSlotCount or 0
 			-- Never clone a user's unique skill combination verbatim onto a generated identity.
 			target.uniqueSkillId = ""

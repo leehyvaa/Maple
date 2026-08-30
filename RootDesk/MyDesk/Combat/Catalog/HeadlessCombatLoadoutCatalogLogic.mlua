@@ -36,7 +36,46 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveSkillCandidate(any candidate, table fallback, string source)
+	method integer MasteryLevelForSkill(table snapshot, string skillId)
+		-- Resolves mastery by the skill id that was actually selected, not by the candidate source,
+		-- so every resolution path (snapshot field, equipment, slot, general list) reads the same
+		-- per-slot record. An id that occupies no slot -- the unique skill and the master role
+		-- fallbacks -- resolves to the neutral level, which is what keeps them out of mastery.
+		if snapshot == nil or skillId == nil or skillId == "" then
+			return 1
+		end
+		local mastery = snapshot.skillMastery
+		local slots = snapshot.skillSlots
+		if type(mastery) ~= "table" or type(slots) ~= "table" then
+			return 1
+		end
+		local best = 1
+		for slot, slotSkillId in pairs(slots) do
+			if slotSkillId == skillId and type(mastery[slot]) == "number" then
+				best = math.max(best, math.floor(mastery[slot]))
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMasteryToResolution(table snapshot, table resolution)
+		-- Single mastery application point for every resolution path. Level 1 returns the input
+		-- untouched so an untrained loadout produces the exact same table the deterministic replay
+		-- fixtures were recorded against.
+		if resolution == nil or resolution.skill == nil then
+			return resolution
+		end
+		local level = self:MasteryLevelForSkill(snapshot, resolution.skill.id or "")
+		if level <= 1 then
+			return resolution
+		end
+		return { skill = _SkillMasteryScalingLogic:ScaleHeadlessSkill(resolution.skill, level),
+			source = resolution.source }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSkillCandidate(any candidate, table fallback, string source, table snapshot)
 		local candidateHandle = candidate
 		-- Performs resolve skill candidate within the script's declared authority.
 		if candidate == nil then
@@ -44,7 +83,8 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		end
 		if type(candidate) == "table" then
 			if candidateHandle.effect ~= nil and candidateHandle.targetRule ~= nil then
-				return { skill = { id = candidateHandle.id or candidateHandle.skillId or source,
+				return self:ApplyMasteryToResolution(snapshot, { skill = { id = candidateHandle.id
+					or candidateHandle.skillId or source,
 					targetRule = candidateHandle.targetRule,
 						windupTicks = candidateHandle.windupTicks
 							or (fallback ~= nil
@@ -58,7 +98,7 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 						or (fallback ~= nil
 						and fallback.cooldownTicks
 						or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_COOLDOWN_TICKS")),
-					tags = candidateHandle.tags or {}, effect = candidateHandle.effect }, source = source }
+					tags = candidateHandle.tags or {}, effect = candidateHandle.effect }, source = source })
 			end
 			candidate = candidateHandle.id or candidateHandle.skillId or ""
 		end
@@ -67,7 +107,7 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		end
 		local exact = self:FindPartySkillById(candidate)
 		if exact ~= nil then
-			return { skill = exact, source = source }
+			return self:ApplyMasteryToResolution(snapshot, { skill = exact, source = source })
 		end
 		return nil
 	end
@@ -101,17 +141,18 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		if not hasSkillMetadata then
 			return { skill = fallback, source = "MASTER_ROLE_FALLBACK" }
 		end
-		local direct = self:ResolveSkillCandidate(snapshot.combatSkill, fallback, "SNAPSHOT_COMBAT")
+		local direct = self:ResolveSkillCandidate(snapshot.combatSkill, fallback, "SNAPSHOT_COMBAT", snapshot)
 		if direct ~= nil then
 			return direct
 		end
 		direct = self:ResolveSkillCandidate(snapshot.equippedCombatSkill or snapshot.activeSkill,
 			fallback,
-			"SNAPSHOT_EQUIPPED")
+			"SNAPSHOT_EQUIPPED", snapshot)
 		if direct ~= nil then
 			return direct
 		end
-		direct = self:ResolveSkillCandidate(equipment.combatSkill or equipment.combatSkillId, fallback, "EQUIPMENT")
+		direct = self:ResolveSkillCandidate(equipment.combatSkill or equipment.combatSkillId,
+			fallback, "EQUIPMENT", snapshot)
 		if direct ~= nil then
 			return direct
 		end
@@ -120,24 +161,27 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		for slotIndex = 1, maximumLoadoutSkills do
 			direct = self:ResolveSkillCandidate(slots["slot" .. tostring(slotIndex)] or slots[slotIndex],
 				fallback,
-				"SKILL_SLOT_" .. tostring(slotIndex))
+				"SKILL_SLOT_" .. tostring(slotIndex), snapshot)
 			if direct ~= nil then
 				return direct
 			end
 		end
-		direct = self:ResolveSkillCandidate(snapshot.generalSkill or snapshot.generalSkillId, fallback, "GENERAL_SKILL")
+		direct = self:ResolveSkillCandidate(snapshot.generalSkill or snapshot.generalSkillId,
+			fallback, "GENERAL_SKILL", snapshot)
 		if direct ~= nil then
 			return direct
 		end
 		if generalIds ~= nil then
 			for generalIndex, skillId in ipairs(generalIds) do
-				direct = self:ResolveSkillCandidate(skillId, fallback, "GENERAL_SKILL_" .. tostring(generalIndex))
+				direct = self:ResolveSkillCandidate(skillId, fallback,
+					"GENERAL_SKILL_" .. tostring(generalIndex), snapshot)
 				if direct ~= nil then
 					return direct
 				end
 			end
 		end
-		direct = self:ResolveSkillCandidate(snapshot.uniqueSkill or snapshot.uniqueSkillId, fallback, "UNIQUE_SKILL")
+		direct = self:ResolveSkillCandidate(snapshot.uniqueSkill or snapshot.uniqueSkillId,
+			fallback, "UNIQUE_SKILL", snapshot)
 		if direct ~= nil then
 			return direct
 		end
@@ -172,7 +216,7 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		end
 		table.insert(candidates, { value = snapshot.uniqueSkill or snapshot.uniqueSkillId, source = "UNIQUE_SKILL" })
 		for _, candidate in ipairs(candidates) do
-			local resolved = self:ResolveSkillCandidate(candidate.value, fallback, candidate.source)
+			local resolved = self:ResolveSkillCandidate(candidate.value, fallback, candidate.source, snapshot)
 			if resolved ~= nil and resolved.skill ~= nil and seen[resolved.skill.id] ~= true then
 				seen[resolved.skill.id] = true
 				table.insert(skills, resolved.skill)

@@ -19,6 +19,8 @@ script SkillGrowthRuleCatalogLogic extends Logic
 
 	property table GradeRollsByPromotion = nil
 
+	property table MasteryLevels = nil
+
 	property boolean IsReady = false
 
 
@@ -384,8 +386,41 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method any ParseSkillMasteryRuleData(any masteryData, table systemRules)
+		-- Slot-skill mastery curve: one row per level carrying the cost to reach the next level and
+		-- the cumulative scaling applied to that skill's authored numbers. Two independent tracks
+		-- exist because raising a cooldown or a crowd-control duration by the same rate as a damage
+		-- coefficient compounds far harder, so those advance on the conservative track.
+		local maximum = math.floor(systemRules["MASTERY_MAX_LEVEL"] or 0)
+		if maximum < 1 or masteryData:GetRowCount() ~= maximum then
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", 0, "")
+		end
+		local levels = {}
+		for row = 1, masteryData:GetRowCount() do
+			if masteryData:GetCell(row, "enabled") ~= "true" then
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", row, "")
+			end
+			local level = math.floor(tonumber(masteryData:GetCell(row, "masteryLevel")) or 0)
+			local requiredExp = math.floor(tonumber(masteryData:GetCell(row, "requiredExp")) or -1)
+			local powerBp = math.floor(tonumber(masteryData:GetCell(row, "powerBp")) or 0)
+			local sensitiveBp = math.floor(tonumber(masteryData:GetCell(row, "sensitiveBp")) or 0)
+			if level ~= row or requiredExp < 0 or powerBp < 10000 or sensitiveBp < 10000 then
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", row, "")
+			end
+			-- Only the ceiling may stop charging, otherwise a mid-curve zero would let one stone
+			-- cascade through every remaining level in a single click.
+			if (requiredExp == 0) ~= (level == maximum) then
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_MASTERY_RULE_INVALID", "SkillMasteryRuleData", row, "")
+			end
+			levels[level] = { level = level, requiredExp = requiredExp,
+				powerBp = powerBp, sensitiveBp = sensitiveBp }
+		end
+		return { masteryLevels = levels }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		-- Atomically loads selection, slot, affinity, power-score, and grade-roll rules.
+		-- Atomically loads selection, slot, affinity, power-score, grade-roll, and mastery rules.
 		if self.IsReady then
 			return true
 		end
@@ -394,8 +429,9 @@ script SkillGrowthRuleCatalogLogic extends Logic
 		local tagData = _DataService:GetTable("GrowthStatTagData")
 		local powerData = _DataService:GetTable("SkillPowerScoreData")
 		local gradeRollData = _DataService:GetTable("SkillGradeRollData")
+		local masteryData = _DataService:GetTable("SkillMasteryRuleData")
 		if systemData == nil or unlockData == nil or tagData == nil
-			or powerData == nil or gradeRollData == nil then
+			or powerData == nil or gradeRollData == nil or masteryData == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
 		end
 
@@ -419,7 +455,12 @@ script SkillGrowthRuleCatalogLogic extends Logic
 		if not gradeRollResult then
 			return false
 		end
+		local masteryResult = self:ParseSkillMasteryRuleData(masteryData, systemResult.systemRules)
+		if not masteryResult then
+			return false
+		end
 
+		self.MasteryLevels = masteryResult.masteryLevels
 		self.SystemRules = systemResult.systemRules
 		self.SystemBooleans = systemResult.systemBooleans
 		self.Defaults = systemResult.defaults
@@ -445,6 +486,53 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			SlotUnlocks = self.SlotUnlocks, SlotPermissions = self.SlotPermissions,
 			PowerScores = self.PowerScores,
 			GradeRollsByPromotion = self.GradeRollsByPromotion })
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMasteryMaxLevel()
+		-- Ceiling for slot-skill mastery. The unique skill is deliberately excluded from mastery.
+		if not self:EnsureLoaded() then
+			return 1
+		end
+		return math.max(1, math.floor(self.SystemRules["MASTERY_MAX_LEVEL"] or 1))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMasteryLevel(integer level)
+		-- Clamps to the authored band so an out-of-range level still resolves to real scaling.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local clamped = math.max(1, math.min(self:GetMasteryMaxLevel(), math.floor(level or 1)))
+		return _SkillCatalogCodecLogic:CopyValue(self.MasteryLevels[clamped])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMasteryLevels()
+		-- Ordered curve for the client projection that drives the mastery popup preview.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		local ordered = {}
+		for level = 1, self:GetMasteryMaxLevel() do
+			table.insert(ordered, _SkillCatalogCodecLogic:CopyValue(self.MasteryLevels[level]))
+		end
+		return ordered
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMasteryInvestedExp(integer level, integer exp)
+		-- Total experience poured into a skill to reach `level` plus its in-progress `exp`. This is
+		-- the basis for the swap refund, so it must count every completed level, not just the last.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local invested = math.max(0, math.floor(exp or 0))
+		local reached = math.max(1, math.min(self:GetMasteryMaxLevel(), math.floor(level or 1)))
+		for step = 1, reached - 1 do
+			invested += math.max(0, (self.MasteryLevels[step] or {}).requiredExp or 0)
+		end
+		return invested
 	end
 
 	@ExecSpace("ServerOnly")

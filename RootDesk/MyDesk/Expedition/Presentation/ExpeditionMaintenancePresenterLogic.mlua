@@ -339,6 +339,28 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void FitBoxLabel(TextGUIRendererComponent label, string text)
+		-- BestFit wraps before it shrinks, so a 6-7 character skill name settles at MinSize on two
+		-- lines inside a 96px box. Measuring the name at the maximum size and scaling the font down
+		-- by the overflow ratio keeps every name on exactly one line without guessing glyph widths.
+		local maximum = label.MaxSize > 0 and label.MaxSize or label.FontSize
+		label.BestFit = false
+		label.FontSize = maximum
+		label.Text = text
+		local rect = label.Entity.UITransformComponent.RectSize
+		local available = rect.x - label.Padding.left - label.Padding.right
+		local preferred = label:GetPreferredWidth(text)
+		if available > 0 and preferred > available then
+			-- Glyph advance is not perfectly linear in font size, so the ratio only gets close;
+			-- step down from that estimate until the measured width actually fits on one line.
+			label.FontSize = math.max(10, math.floor(maximum * available / preferred))
+			while label.FontSize > 10 and label:GetPreferredWidth(text) > available do
+				label.FontSize = label.FontSize - 1
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyCharacterSkillBoxes(table entries, table buttons, string lockedSkillLabel)
 		-- Renders the six read-only skill boxes while preserving hover input for locked slots.
 		local lockedCount = 0
@@ -348,8 +370,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			if button ~= nil and isvalid(button.Entity) and entry ~= nil then
 				button.Entity.Enable = true
 				button.Enable = true
-				button.Entity.TextGUIRendererComponent.Text = entry.locked == true
-					and lockedSkillLabel or (entry.name or "")
+				self:FitBoxLabel(button.Entity.TextGUIRendererComponent, entry.locked == true
+					and lockedSkillLabel or (entry.name or ""))
 				local boxClass = self:ResolveSkillBoxClass(entry)
 				local sprite = button.Entity.SpriteGUIRendererComponent
 				sprite.Color = self:ResolveSkillBoxBackground(boxClass)

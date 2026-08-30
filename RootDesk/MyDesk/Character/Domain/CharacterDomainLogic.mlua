@@ -104,8 +104,46 @@ script CharacterDomainLogic extends Logic
 				changed = true
 			end
 		end
+		if self:BackfillSlotSkillMastery(character) then
+			changed = true
+		end
 		if self:ReconcileSkillSlotUnlocks(character) then
 			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BackfillSlotSkillMastery(table character)
+		-- Mastery is stored on the per-slot metadata record rather than keyed by skill id, so the
+		-- promotion-rank compaction below carries it along with the skill it was earned on. Both
+		-- skill-replacement paths rewrite that record wholesale, which is exactly what makes a swap
+		-- drop mastery; the skillId comparison re-seeds legacy records authored before this field.
+		local changed = false
+		local maximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			local skillId = character.skillSlots[slot] or ""
+			if skillId ~= "" then
+				character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
+				local metadata = character.skillSlotMetadata[slot]
+				if metadata == nil then
+					character.skillSlotMetadata[slot] = { skillId = skillId, masteryLevel = 1, masteryExp = 0 }
+					changed = true
+				elseif metadata.skillId ~= skillId or type(metadata.masteryLevel) ~= "number"
+					or type(metadata.masteryExp) ~= "number" then
+					metadata.skillId = skillId
+					metadata.masteryLevel = 1
+					metadata.masteryExp = 0
+					changed = true
+				elseif metadata.masteryLevel < 1 or metadata.masteryLevel > maximum
+					or metadata.masteryLevel ~= math.floor(metadata.masteryLevel)
+					or metadata.masteryExp < 0 or metadata.masteryExp ~= math.floor(metadata.masteryExp) then
+					metadata.masteryLevel = math.max(1, math.min(maximum, math.floor(metadata.masteryLevel)))
+					metadata.masteryExp = math.max(0, math.floor(metadata.masteryExp))
+					changed = true
+				end
+			end
 		end
 		return changed
 	end
