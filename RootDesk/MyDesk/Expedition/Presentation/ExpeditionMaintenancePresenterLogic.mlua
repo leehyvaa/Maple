@@ -319,6 +319,57 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyCharacterSkillBoxes(table entries, table buttons, string lockedSkillLabel)
+		-- Renders the six read-only skill boxes while preserving hover input for locked slots.
+		local lockedCount = 0
+		for index, button in ipairs(buttons or {}) do
+			local entry = entries ~= nil and entries[index] or nil
+			if button ~= nil and isvalid(button.Entity) and entry ~= nil then
+				button.Entity.Enable = true
+				button.Enable = true
+				button.Entity.TextGUIRendererComponent.Text = entry.locked == true
+					and lockedSkillLabel or (entry.name or "")
+				local background = entry.locked == true and Color(0.38, 0.38, 0.38, 1)
+					or (entry.isUnique == true and Color(0.85, 0.38, 0.05, 1)
+						or (entry.isElevated == true and Color(0.64, 0.34, 0.06, 1)
+							or Color(0.36, 0.22, 0.12, 1)))
+				button.Entity.SpriteGUIRendererComponent.Color = background
+				button.Entity.TextGUIRendererComponent.FontColor = entry.locked == true
+					and Color(0.78, 0.78, 0.78, 1) or Color(1, 0.95, 0.78, 1)
+				if entry.locked == true then
+					lockedCount += 1
+				end
+			end
+		end
+		local slot5 = entries ~= nil and entries[5] or nil
+		local unique = entries ~= nil and entries[6] or nil
+		log("DE-MAINT SKILL_PANEL count=" .. tostring(entries ~= nil and #entries or 0)
+			.. " locked=" .. tostring(lockedCount)
+			.. " slot5=" .. tostring(slot5 ~= nil and slot5.name or "")
+			.. " unique=" .. tostring(unique ~= nil and unique.name or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkillTooltip(table entry, Entity tooltip)
+		-- Displays one skill tooltip using the same fixed overlay pattern as personality traits.
+		if entry == nil or not isvalid(tooltip) then
+			return
+		end
+		tooltip.TextGUIRendererComponent.Text = tostring(entry.name or "") .. "\n" .. tostring(entry.detail or "")
+		tooltip.Enable = true
+		log("DE-MAINT SKILL_TOOLTIP_OPEN name=" .. tostring(entry.name or "")
+			.. " locked=" .. tostring(entry.locked == true))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideSkillTooltip(Entity tooltip)
+		-- Hides the skill tooltip without mutating the selected character or loadout.
+		if isvalid(tooltip) then
+			tooltip.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyMain(table dto, table viewIn)
 		local view = viewIn
 		-- Updates client presentation state for apply main.
@@ -327,6 +378,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		view.characterNameText.Text = dto.characterName
 		view.characterStatsText.Text = dto.characterStats
+		self:ApplyCharacterSkillBoxes(dto.skillEntries, view.skillButtons, view.lockedSkillLabel or "")
 		if view.characterPromotionText ~= nil and isvalid(view.characterPromotionText) then
 			view.characterPromotionText.Text = dto.characterPromotion or ""
 			log("DE-MAINT PROMOTION_LABEL text=" .. tostring(view.characterPromotionText.Text))
@@ -484,5 +536,3 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 end
-
-

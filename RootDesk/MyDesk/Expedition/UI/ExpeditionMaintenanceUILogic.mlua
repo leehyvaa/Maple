@@ -173,6 +173,20 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property TextGUIRendererComponent CharacterStatusText = "02ecb5df-5555-48f2-81a1-9bbd1b1e9e84"
 
+	property Entity SkillBoxContainer = "d5cbf555-62f6-4ffe-90bf-4c6b86ffab71"
+
+	property Entity SkillBoxTemplate = "4766c2d7-d16c-4ea3-840b-39b730a6dd67"
+
+	property Entity SkillTooltip = "c5c8e07f-ce9f-4932-bd7b-638754c31387"
+
+	property table SkillBoxButtons = nil
+
+	property table SkillEntries = nil
+
+	property integer ActiveSkillTooltipIndex = 0
+
+	property string LockedSkillLabel = ""
+
 	property TextGUIRendererComponent EquipmentText = "7df48a8b-f74f-4c63-955b-6222e09bbe93"
 
 	property TextGUIRendererComponent EquipmentTitleText = "2f333112-9614-4c77-b627-9264e1cb438b"
@@ -288,6 +302,31 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void SelectTab(string tab)
 		-- Delegates SelectTab while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectTab("default", tab)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetSkillBoxButtons()
+		-- Returns the six runtime skill boxes in display order: slots one through five, then unique.
+		return self.SkillBoxButtons or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkillTooltip(integer index)
+		-- Opens the detail popup for the hovered skill box without changing character state.
+		local entry = self.SkillEntries ~= nil and self.SkillEntries[index] or nil
+		if entry == nil then
+			self:HideSkillTooltip()
+			return
+		end
+		self.ActiveSkillTooltipIndex = index
+		_ExpeditionMaintenancePresenterLogic:ShowSkillTooltip(entry, self.SkillTooltip)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideSkillTooltip()
+		-- Closes the skill detail popup and clears its mobile toggle selection.
+		self.ActiveSkillTooltipIndex = 0
+		_ExpeditionMaintenancePresenterLogic:HideSkillTooltip(self.SkillTooltip)
 	end
 
 	@ExecSpace("ClientOnly")

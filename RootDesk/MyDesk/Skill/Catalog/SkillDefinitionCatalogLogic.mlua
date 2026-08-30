@@ -23,7 +23,32 @@ script SkillDefinitionCatalogLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded_StageUniqueSkillRow(table context, table staged, table uniqueEntries, integer uniqueLevelCount)
+		-- Unique skills grow by level, and CombatSkillCatalogLogic:ResolveUniqueEffects derives the
+		-- level ceiling from the authored array length. If the arrays are shorter than the authored
+		-- UNIQUE_LEVEL band count, the top level silently resolves to the level below it while the
+		-- power score still climbs. Pin the two together here so that drift fails the load instead.
+		local row = context.row
+		if context.grade ~= "COMMON" and context.grade ~= "RARE" then
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+		end
+		for _, effect in ipairs(context.effects) do
+			local levels = effect.values_by_level or effect.values_pp_by_level
+			if type(levels) ~= "table" or #levels ~= uniqueLevelCount then
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_UNIQUE_LEVEL_ARRAY_INVALID",
+					"SkillCatalogData", row, "")
+			end
+		end
+		local entry = { id = context.skillId, name = context.displayName, generation_grade = context.grade,
+			effects = context.effects, sortOrder = math.floor(context.sortOrder) }
+		staged.UniqueSkills[context.skillId] = entry
+		table.insert(uniqueEntries, entry)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method any EnsureLoaded_ParseSkillRows(any dataSet, table staged, table slotEntries, table uniqueEntries, table seenSortOrders)
+		local uniqueLevelCount = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
 		for row = 1, dataSet:GetRowCount() do
 			local enabled = dataSet:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then
@@ -85,13 +110,11 @@ script SkillDefinitionCatalogLogic extends Logic
 					staged.SkillIdToPrimaryAlias[skillId] = alias
 					table.insert(slotEntries, entry)
 				else
-					if grade ~= "RARE" and grade ~= "EPIC" and grade ~= "LEGENDARY" then
-						return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+					local uniqueContext = { row = row, skillId = skillId, displayName = displayName,
+						grade = grade, sortOrder = sortOrder, effects = effects }
+					if not self:EnsureLoaded_StageUniqueSkillRow(uniqueContext, staged, uniqueEntries, uniqueLevelCount) then
+						return false
 					end
-					local entry = { id = skillId, name = displayName, generation_grade = grade,
-						effects = effects, sortOrder = math.floor(sortOrder) }
-					staged.UniqueSkills[skillId] = entry
-					table.insert(uniqueEntries, entry)
 				end
 			end
 		end
@@ -196,9 +219,10 @@ script SkillDefinitionCatalogLogic extends Logic
 			or #state.SkillsByGrade.ULTIMATE < 1 then
 			return nil
 		end
-		-- Unique skills are rolled from the middle three tiers only: the common floor and the
-		-- ultimate ceiling are slot-skill territory.
-		local uniqueGrades = { RARE = 0, EPIC = 0, LEGENDARY = 0 }
+		-- Unique birth grade is cosmetic rarity only: COMMON and RARE share one power
+		-- budget, and level (not grade) drives growth. EPIC and above stay slot-skill
+		-- territory.
+		local uniqueGrades = { COMMON = 0, RARE = 0 }
 		for _, skillId in ipairs(state.UniqueSkillOrder) do
 			local skill = state.UniqueSkills[skillId]
 			if skill == nil or uniqueGrades[skill.generation_grade] == nil
@@ -212,7 +236,7 @@ script SkillDefinitionCatalogLogic extends Logic
 			end
 			uniqueGrades[skill.generation_grade] += 1
 		end
-		if uniqueGrades.RARE < 1 or uniqueGrades.EPIC < 1 or uniqueGrades.LEGENDARY < 1 then
+		if uniqueGrades.COMMON < 1 or uniqueGrades.RARE < 1 then
 			return nil
 		end
 		for _, skillId in ipairs(state.SkillOrder) do

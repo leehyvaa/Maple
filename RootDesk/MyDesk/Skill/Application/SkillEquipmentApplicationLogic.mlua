@@ -73,6 +73,19 @@ script SkillEquipmentApplicationLogic extends Logic
 			self:BuildSkillContext(character,
 			inventory))
 		if result.ok and result.mutated then
+			-- Whole-loadout assertion over the mutated character. Diagnostic, not a gate: a payload
+			-- migrated from the level-based unlock rule can still park a skill in a locked slot, and
+			-- refusing the operation here would leave that character permanently unable to equip.
+			-- CanPlaceSkill already gates the slot being written, so this only has to surface the
+			-- residual violations that no single-slot check can see.
+			local loadout = _SkillLoadoutPolicyLogic:ValidateLoadout(character,
+				self:BuildSkillContext(character, inventory))
+			if not loadout.ok then
+				log("DE-GDD09 SKILL_LOADOUT_INVARIANT character=" .. characterId
+					.. " code=" .. tostring(loadout.code)
+					.. " slot=" .. tostring(loadout.slot or "")
+					.. " skill=" .. tostring(loadout.skillId or ""))
+			end
 			characterData.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(characterData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,

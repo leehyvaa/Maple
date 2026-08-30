@@ -22,15 +22,16 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
+		-- Connects the complete maintenance view once for the current UI session.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Connects management controls once and keeps all UI interaction client-local.
 		self:SupportInitializeViewState(view)
 		self:SupportWireRosterRecycler(view)
 		self:SupportWireOpenCloseButtons(view)
 		self:SupportWireTabHandlers(view)
 		self:SupportWireCharacterActions(view)
+		self:SupportWireCharacterSkillTooltips(view)
 		self:SupportWireSpecialFormationSlots(view)
 		self:SupportWireSpecialFormationSaveButtons(view)
 		self:SupportWireEquipmentButtons(view)
@@ -42,13 +43,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportInitializeViewState(ExpeditionMaintenanceUILogic view)
+		-- Resets transient client presentation before any maintenance screen is shown.
 		view.ScreenRoot.Enable = false
 		view.PromotionQuestionCopy = view.ReleaseTitleText.Text
 		view.PromotionLevelRequiredCopy = view.ReleaseQuoteText.Text
 		view.StorageCategory = "CONSUMABLE"
+		view.LockedSkillLabel = view.SkillBoxTemplate.TextGUIRendererComponent.Text
+		view.SkillBoxButtons = {}
 		if isvalid(view.PromotionConfirmPopup) then
 			view.PromotionConfirmPopup.Enable = false
 		end
+		view:HideSkillTooltip()
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		view.Handlers = {}
 		view.RosterCellIndexes = {}
@@ -98,6 +103,42 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if isvalid(view.PromotionCancelButton) then
 			view.Handlers.promotionCancel = view.PromotionCancelButton.Entity:ConnectEvent(ButtonClickEvent,
 				view.CancelPromotion)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireCharacterSkillTooltips(ExpeditionMaintenanceUILogic view)
+		-- Builds six boxes from one UI template, then mirrors the character-record personality hover behavior.
+		local xPositions = { -165, -55, 55, 165, -58, 58 }
+		local yPositions = { -55, -55, -55, -55, 55, 55 }
+		for index = 1, 6 do
+			local entity = _SpawnService:SpawnByEntity(view.SkillBoxTemplate,
+				"SkillBox" .. tostring(index), Vector3.zero, view.SkillBoxContainer)
+			entity.UITransformComponent.anchoredPosition = Vector2(xPositions[index], yPositions[index])
+			local size = index >= 5 and 104 or 96
+			entity.UITransformComponent.RectSize = Vector2(size, size)
+			entity.Enable = true
+			entity.ButtonComponent.Enable = true
+			table.insert(view.SkillBoxButtons, entity.ButtonComponent)
+		end
+		view.SkillBoxTemplate.Enable = false
+		for index, button in ipairs(view:GetSkillBoxButtons()) do
+			if button ~= nil and isvalid(button.Entity) then
+				local boxIndex = index
+				local key = "skillBox" .. tostring(index)
+				view.Handlers[key .. "Enter"] = button.Entity:ConnectEvent(UITouchEnterEvent,
+					function() view:ShowSkillTooltip(boxIndex) end)
+				view.Handlers[key .. "Exit"] = button.Entity:ConnectEvent(UITouchExitEvent,
+					function() view:HideSkillTooltip() end)
+				view.Handlers[key .. "Click"] = button.Entity:ConnectEvent(ButtonClickEvent,
+					function()
+						if view.ActiveSkillTooltipIndex == boxIndex and view.SkillTooltip.Enable then
+							view:HideSkillTooltip()
+						else
+							view:ShowSkillTooltip(boxIndex)
+						end
+					end)
+			end
 		end
 	end
 

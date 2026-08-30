@@ -446,6 +446,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportDisconnectMaintenanceCoreHandlers(ExpeditionMaintenanceUILogic view)
+		-- Disconnects every core maintenance handler, including skill hover and touch toggles.
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
 		if view.Handlers.characterRecord ~= nil and isvalid(view.CharacterRecordButton) then
 			view.CharacterRecordButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.characterRecord)
@@ -513,6 +514,21 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(view.PromotionCancelButton) and view.Handlers.promotionCancel ~= nil then
 			view.PromotionCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.promotionCancel)
 		end
+		for index, button in ipairs(view:GetSkillBoxButtons()) do
+			if button ~= nil and isvalid(button.Entity) then
+				local key = "skillBox" .. tostring(index)
+				if view.Handlers[key .. "Enter"] ~= nil then
+					button.Entity:DisconnectEvent(UITouchEnterEvent, view.Handlers[key .. "Enter"])
+				end
+				if view.Handlers[key .. "Exit"] ~= nil then
+					button.Entity:DisconnectEvent(UITouchExitEvent, view.Handlers[key .. "Exit"])
+				end
+				if view.Handlers[key .. "Click"] ~= nil then
+					button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers[key .. "Click"])
+				end
+			end
+		end
+		view:HideSkillTooltip()
 		self:SupportResetVisibleCache(view, true)
 		self:SupportResetVisibleCache(view, false)
 		if view.Handlers.growthPolicy ~= nil then
@@ -583,6 +599,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
 				view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
 				view.CharacterIds, view.CharacterIndex)
+			view.SkillEntries = dto.skillEntries or {}
 			if tab == "EQUIPMENT" then
 				local equipmentCategory = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
 				dto.equipmentCategory = equipmentCategory ~= "" and equipmentCategory or "WEAPON"
@@ -602,6 +619,8 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			end
 			_ExpeditionMaintenancePresenterLogic:ApplyMain(dto, {
 				characterNameText = view.CharacterNameText, characterStatsText = view.CharacterStatsText,
+				skillButtons = view:GetSkillBoxButtons(),
+				lockedSkillLabel = view.LockedSkillLabel,
 				characterPromotionText = view.CharacterPromotionText,
 				characterStatusText = view.CharacterStatusText, equipmentText = view.EquipmentText,
 				equipmentTitleText = view.EquipmentTitleText, itemInfoText = view.ItemInfoText,
@@ -628,6 +647,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Switches one management content page and hides the character rail on the full-width special page.
+		view:HideSkillTooltip()
 		self:SupportCancelEquipmentConfirm(sessionKey)
 		view.CurrentTab = tab
 		if tab == "EQUIPMENT" then
@@ -783,6 +803,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Updates client presentation state for select character.
+		view:HideSkillTooltip()
 		self:SupportCancelEquipmentConfirm(sessionKey)
 		view.SelectedCharacterId = characterId
 		for index, id in ipairs(view.CharacterIds or {}) do

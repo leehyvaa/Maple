@@ -215,7 +215,7 @@ script CharacterGenerationCatalogLogic extends Logic
 				end
 				local totalGradeWeight = 0
 				for grade, weight in pairs(entry.uniqueGradeWeights) do
-					if (grade ~= "RARE" and grade ~= "EPIC" and grade ~= "LEGENDARY")
+					if (grade ~= "COMMON" and grade ~= "RARE")
 						or type(weight) ~= "number" or weight < 0 then
 						return { ok = false }
 					end
@@ -550,17 +550,17 @@ script CharacterGenerationCatalogLogic extends Logic
 	method string RollScoutUniqueGrade(table band, integer seed)
 		-- Draws a unique-skill grade from the selected band's authored weights.
 		if band == nil or type(band.uniqueGradeWeights) ~= "table" or (band.totalGradeWeight or 0) < 1 then
-			return "RARE"
+			return "COMMON"
 		end
 		local roll = self:Roll(seed, band.totalGradeWeight)
 		local cumulative = 0
-		for _, grade in ipairs({ "RARE", "EPIC", "LEGENDARY" }) do
+		for _, grade in ipairs({ "COMMON", "RARE" }) do
 			cumulative += band.uniqueGradeWeights[grade] or 0
 			if roll < cumulative then
 				return grade
 			end
 		end
-		return "RARE"
+		return "COMMON"
 	end
 
 	@ExecSpace("ServerOnly")

@@ -574,7 +574,7 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources)
+	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources, any inventory)
 		-- Keeps retirement validation and lifecycle mutation inside the same support boundary.
 		local data = self:GetData()
 		if data == nil then
@@ -582,7 +582,7 @@ script PendingJobComponent extends Component
 		end
 		local result = _PendingJobSupportLogic:SupportStartRetirementJob(
 			data, self, characterId, legacySkillId, retirementRewardKind,
-			clientActionId, characterData, resources)
+			clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self.PayloadJson = result.payloadJson
 		end

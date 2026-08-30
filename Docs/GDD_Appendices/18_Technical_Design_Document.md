@@ -622,7 +622,7 @@ login/query/claim
 - 레벨 1~10
 - 승급 최대 4회 (1차~4차 승급, 승급 조건 사전 확인 팝업 지원)
 - 스킬 슬롯 5개 (승급 차수에 따라 0차 1개, 1차 2개, 2차 3개, 3차 4개, 4차 5개 순차 해금). 해금 차수는 `SkillSlotUnlockData.minPromotion`이 소유하며 레벨과 무관하다
-- 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 최상급 등급 허용 여부다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 최상급은 5번 슬롯 1개다
+- 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극 등급 허용 여부다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다
 - 슬롯 성격 위반은 `SkillLoadoutPolicyLogic:EvaluateSlotKindRule`이 서버·클라이언트 공통으로 판정하고 `ACTIVE_SLOT_RESTRICTED` / `TOP_SLOT_RESTRICTED`를 반환한다. 궁극 스킬에 스탯 요구 조건은 없다
 - 스킬 장착/교체: 기장착 슬롯 선택 시 교체 확인 팝업 모달, 슬롯 성격 위반 시 장착 제한 알림 모달
 - 잠재력 cap과 성장 정책

@@ -48,22 +48,37 @@ script FacilityPromotionCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SplitPromotionCosts(table rule)
-		local walletCosts = {}
-		local stackableCosts = {}
-		local goldCost = rule ~= nil and (rule.goldCost or 0) or 0
-		for costId, amount in pairs(rule ~= nil and rule.costs or {}) do
-			if costId ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
-				if _InventoryOperationCatalogLogic:ContainsStackable(costId) or string.sub(costId, 1, 12) == "skill_stone." then
-					stackableCosts[costId] = amount
-				elseif _ResourceEconomyCatalogLogic:GetWalletDefinition(costId) ~= nil then
-					walletCosts[costId] = amount
+	method table SplitCostEntries(table entries, integer goldAmount)
+		-- Single source of truth for classifying a lifecycle cost or refund map into the gold,
+		-- wallet, and stackable stores. Job start, retirement start, and job cancel all route
+		-- through here so the three paths cannot drift on which id belongs to which store, and
+		-- so an unauthored id is rejected identically on the charge and the refund side.
+		local walletEntries = {}
+		local stackableEntries = {}
+		local hasWallet = false
+		local hasStackable = false
+		for entryId, amount in pairs(entries or {}) do
+			if entryId ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
+				if _InventoryOperationCatalogLogic:ContainsStackable(entryId) or string.sub(entryId, 1, 12) == "skill_stone." then
+					stackableEntries[entryId] = amount
+					hasStackable = true
+				elseif _ResourceEconomyCatalogLogic:GetWalletDefinition(entryId) ~= nil then
+					walletEntries[entryId] = amount
+					hasWallet = true
 				else
 					return { ok = false, code = "LIFECYCLE_COST_ID_INVALID" }
 				end
 			end
 		end
-		return { ok = true, goldCost = goldCost, walletCosts = walletCosts, stackableCosts = stackableCosts }
+		return { ok = true, goldAmount = goldAmount or 0, walletEntries = walletEntries,
+			stackableEntries = stackableEntries, hasWallet = hasWallet, hasStackable = hasStackable }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitPromotionCosts(table rule)
+		-- Rule-shaped convenience over SplitCostEntries for callers holding a promotion rule.
+		return self:SplitCostEntries(rule ~= nil and rule.costs or {},
+			rule ~= nil and (rule.goldCost or 0) or 0)
 	end
 
 end

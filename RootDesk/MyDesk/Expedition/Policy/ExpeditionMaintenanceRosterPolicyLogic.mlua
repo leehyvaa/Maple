@@ -326,6 +326,92 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table FindProjectedSkillRule(table skillRules, string skillId, boolean isUnique)
+		-- Finds one client-safe rule without reaching into server-only skill catalogs.
+		local options = isUnique and (skillRules ~= nil and skillRules.uniqueSkillOptions or {})
+			or (skillRules ~= nil and skillRules.skillStoneOptions or {})
+		for _, option in ipairs(options) do
+			if option.skillId == skillId or (option.legacyAlias or "") == skillId then return option end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SkillEffectSummary(table effects)
+		-- Summarizes authored effect operations into compact player-readable categories.
+		local labels = {}
+		local seen = {}
+		for _, effect in ipairs(effects or {}) do
+			local op = string.upper(effect.op or "")
+			local label = ""
+			if string.find(op, "REDUCTION") ~= nil or string.find(op, "RESIST") ~= nil then
+				label = "RESIST"
+			elseif string.find(op, "HEAL") ~= nil or string.find(op, "OVERHEAL") ~= nil then label = "HEAL"
+			elseif string.find(op, "SHIELD") ~= nil then label = "SHIELD"
+			elseif string.find(op, "DAMAGE") ~= nil then label = "DAMAGE"
+			elseif string.find(op, "EVASION") ~= nil then label = "EVASION"
+			elseif string.find(op, "COOLDOWN") ~= nil then label = "COOLDOWN"
+			elseif string.find(op, "STAT") ~= nil or string.find(op, "MAX_HP") ~= nil then label = "STAT BOOST"
+			elseif string.find(op, "LUCK") ~= nil or string.find(op, "AMBUSH") ~= nil then label = "SPECIAL"
+			end
+			if label ~= "" and seen[label] ~= true then seen[label] = true; table.insert(labels, label) end
+		end
+		return #labels > 0 and table.concat(labels, " / ") or "COMBAT BOOST"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildSkillDetail(table rule, string slotLabel, integer level)
+		-- Builds the shared hover detail for normal, ultimate-capable, and unique skill boxes.
+		if rule == nil then return slotLabel .. "\nDETAIL UNAVAILABLE" end
+		local lines = { slotLabel,
+			"GRADE: " .. _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(rule.grade or "")),
+			"TYPE: " .. (rule.kind or "SKILL"),
+			"TARGET: " .. (rule.targetSelector ~= nil and rule.targetSelector ~= "" and rule.targetSelector or "AUTO"),
+			"EFFECT: " .. self:SkillEffectSummary(rule.effects or {}) }
+		if (rule.cooldownSec or 0) > 0 then
+			table.insert(lines, 4, "COOLDOWN: " .. tostring(rule.cooldownSec) .. "s")
+		end
+		if level > 0 then
+			table.insert(lines, 2, "LEVEL: " .. tostring(level))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildCharacterSkillEntries(table snapshot, table character)
+		-- Projects five promotion-gated slots plus the always-distinct unique skill box.
+		local rules = snapshot ~= nil and snapshot.skillRules or nil
+		local unlocked = _SkillLoadoutPolicyLogic:ResolveProjectedUnlockedSlotCount(
+			rules, character.promotion or 0)
+		local entries = {}
+		local slots = character.skillSlots or {}
+		for index = 1, 5 do
+			local locked = index > unlocked
+			local skillId = slots["slot" .. tostring(index)] or ""
+			local name = locked and "" or (skillId ~= ""
+				and _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
+				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.051"))
+			local slotLabel = index == 5 and "SLOT 5 / ULTIMATE READY"
+				or ("SLOT " .. tostring(index))
+			local detail = locked and "UNLOCKS AFTER PROMOTION"
+				or (skillId == "" and _PresentationCopyCatalogLogic:Text("ui.skillchoice.051")
+					or self:BuildSkillDetail(self:FindProjectedSkillRule(rules, skillId, false), slotLabel, 0))
+			table.insert(entries, { name = name, detail = detail, locked = locked,
+				isUnique = false, isElevated = index == 5, skillId = skillId })
+		end
+		local uniqueSkillId = character.uniqueSkillId or ""
+		local uniqueName = uniqueSkillId ~= "" and _PresentationAssetCatalogLogic:GetSkillDisplayName(uniqueSkillId)
+			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.044")
+		local uniqueDetail = uniqueSkillId ~= ""
+			and self:BuildSkillDetail(self:FindProjectedSkillRule(rules, uniqueSkillId, true),
+				"UNIQUE SKILL", character.uniqueSkillLevel or 0)
+			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.044")
+		table.insert(entries, { name = uniqueName, detail = uniqueDetail, locked = false,
+			isUnique = true, isElevated = true, skillId = uniqueSkillId })
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildMainView(table snapshot, string selectedCharacterId, string selectedItemId, table characterIds, integer characterIndex)
 		-- Builds main view from validated input without changing authority.
 		local character = self:FindCharacter(snapshot, selectedCharacterId)
@@ -341,6 +427,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")
 			.. self:InjuryLabel(character.injury.severity)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.079") .. tostring(character.equipmentVersion)
+		dto.skillEntries = self:BuildCharacterSkillEntries(snapshot, character)
 		local inventory = snapshot.inventory
 		local slots = inventory.equippedByCharacter[selectedCharacterId] or { weapon = "", armor = "", accessory = "" }
 		dto.equipment = _PresentationCopyCatalogLogic:Text("ui.maintenance.080") .. self:DisplayItem(snapshot, slots.weapon)

@@ -1,6 +1,6 @@
 {
   "simRuleVersion": "headless-maple-flat-nopatrol-v9",
-  "sourcePin": "aae837e56942f43f3fc9976be64eb070466a488c708736abca83a2cc42b00b80",
+  "sourcePin": "65afe1f4e26691e73e7581b08d988e798ff840825da3d81f79a22866bc1ed41a",
   "scenarios": [
     {
       "id": "MIXED_ATTRIBUTES",
@@ -27,6 +27,6 @@
       "fingerprint": "PARTY:68:11:3:0:98:11:481:15:17:32:2:5:5:0:41"
     }
   ],
-  "updatedAt": "2026-08-29",
-  "reason": "sourcePin only. SkillCatalogData.csv is inside the pin set and the general-skill grade scale was renamed from the four-tier LOW/MID/HIGH/TOP to the five-tier COMMON/RARE/EPIC/LEGENDARY/ULTIMATE, with skill_power_strike, skill_arc_bolt, skill_guard and skill_quick_step demoted to the new COMMON tier. Only the grade column changed; skillId, kind, targetSelector, cooldownSec, targetConditionJson, targetParamsJson, triggerJson, tagsJson, requirementsJson and effectsJson are byte-identical. grade is read by SkillDefinitionCatalogLogic for ordering, economy lookup and power score, never by the headless simulator arithmetic, so no scenario resolution changes. The six-scenario fixture was re-run in Play after the change (SUMMARY ok=true scenarios=6, every scenario match=true, dropped=0) and every fingerprint came back byte-identical to the previous measurement, so the expectations were NOT re-pinned."
+  "updatedAt": "2026-08-30",
+  "reason": "sourcePin only. SkillCatalogData.csv is inside the pin set and the eighteen UNIQUE rows were reauthored twice in a row: the birth grade collapsed from RARE/EPIC/LEGENDARY to a two-tier COMMON (12) / RARE (6) rarity label with no power gap, and then effectsJson itself was rewritten so unique growth spans five levels instead of four (promotion 0..4 landing on the COMMON/RARE/EPIC/LEGENDARY/ULTIMATE band ladder), with several ops swapped to remove duplicate effects between uniques and pp-scaled ops moved onto values_pp_by_level. Both the grade column and effectsJson therefore differ from the previous pin, which is why this file records a new sourcePin rather than only a grade note. All thirty-nine SLOT rows are byte-identical, and on the UNIQUE rows skillId, kind, displayName, targetSelector, cooldownSec, targetConditionJson, targetParamsJson, triggerJson, tagsJson and requirementsJson are byte-identical too. The reauthored unique values still cannot move fixture arithmetic: every scenario builds its party from HeadlessCombatUnitTargetLogic:BuildReadinessSnapshots(), which emits only characterId, level, power and stats, so neither snapshot.uniqueSkill nor snapshot.uniqueSkillId is ever set and the UNIQUE_SKILL branch in HeadlessCombatLoadoutCatalogLogic never resolves a candidate. The fixture was re-run in Play after the change (SUMMARY ok=true scenarios=6, every scenario match=true, dropped=0, aggregate CONTRACT all true) and all six fingerprints came back byte-identical to the previous measurement, so the expectations were NOT re-pinned."
 }

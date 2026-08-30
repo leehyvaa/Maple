@@ -314,24 +314,17 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
-		local costs = result.job.costSnapshot or {}
-		local goldCost = result.job.goldCostSnapshot or 0
-		local walletCosts = {}
-		local stackableCosts = {}
-		for costId, amount in pairs(costs) do
-			if costId ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
-				if _InventoryOperationCatalogLogic:ContainsStackable(costId) or string.sub(costId, 1, 12) == "skill_stone." then
-					stackableCosts[costId] = amount
-				elseif _ResourceEconomyCatalogLogic:GetWalletDefinition(costId) ~= nil then
-					walletCosts[costId] = amount
-				else
-					lifecycle.jobs[result.job.jobId] = nil
-					lifecycle.appliedOps[clientActionId] = nil
-					lifecycle.nextSequence -= 1
-					return { ok = false, code = "LIFECYCLE_COST_ID_INVALID", mutated = false, lifecycle = lifecycle }
-				end
-			end
+		local split = _FacilityPromotionCatalogLogic:SplitCostEntries(result.job.costSnapshot or {},
+			result.job.goldCostSnapshot or 0)
+		if not split.ok then
+			lifecycle.jobs[result.job.jobId] = nil
+			lifecycle.appliedOps[clientActionId] = nil
+			lifecycle.nextSequence -= 1
+			return { ok = false, code = split.code, mutated = false, lifecycle = lifecycle }
 		end
+		local goldCost = split.goldAmount
+		local walletCosts = split.walletEntries
+		local stackableCosts = split.stackableEntries
 		if goldCost > 0 then
 			local spentGold = resourcesHandle:SpendGoldOnce("lifecycle-gold-cost:" .. clientActionId, goldCost)
 			if not spentGold.ok then
@@ -341,9 +334,7 @@ script PendingJobSupportLogic extends Logic
 				return { ok = false, code = spentGold.code, mutated = false, lifecycle = lifecycle }
 			end
 		end
-		local hasWalletCost = false
-		for _, _ in pairs(walletCosts) do hasWalletCost = true break end
-		if hasWalletCost then
+		if split.hasWallet then
 			local spentWallet = resourcesHandle:SpendWalletOnce("lifecycle-wallet-cost:" .. clientActionId, walletCosts)
 			if not spentWallet.ok then
 				lifecycle.jobs[result.job.jobId] = nil
@@ -352,9 +343,7 @@ script PendingJobSupportLogic extends Logic
 				return { ok = false, code = spentWallet.code, mutated = false, lifecycle = lifecycle }
 			end
 		end
-		local hasStackableCost = false
-		for _, _ in pairs(stackableCosts) do hasStackableCost = true break end
-		if hasStackableCost then
+		if split.hasStackable then
 			if inventoryHandle == nil then
 				lifecycle.jobs[result.job.jobId] = nil
 				lifecycle.appliedOps[clientActionId] = nil
@@ -378,7 +367,7 @@ script PendingJobSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportStartRetirementJob(table dataIn, PendingJobComponent pendingJobs,
 			string characterId, string legacySkillId, string retirementRewardKind,
-			string clientActionId, any characterData, any resources)
+			string clientActionId, any characterData, any resources, any inventory)
 		-- Validates retirement choices before starting and annotating the lifecycle job.
 		local data = dataIn
 		local characterDataHandle = characterData
@@ -397,7 +386,7 @@ script PendingJobSupportLogic extends Logic
 			end
 		end
 		local result = self:SupportStartLifecycleJob(
-			data, pendingJobs, "RETIRE", characterId, clientActionId, characterData, resources, nil)
+			data, pendingJobs, "RETIRE", characterId, clientActionId, characterData, resources, inventory)
 		if not result.ok or not result.mutated then
 			return result
 		end
@@ -447,23 +436,64 @@ script PendingJobSupportLogic extends Logic
 		end
 		local characters = self:SupportBuildCharacterMap(characterData)
 		local result = _FacilityLogic:ClaimJob(lifecycle, characters, jobId, DateTime.UtcNow.Elapsed, clientActionId)
-		if not result.ok or result.duplicate then
-			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		if not result.ok then
+			return { ok = false, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
+		-- Retirement cleanup deliberately re-runs on a duplicate claim. Every mutation inside it is
+		-- keyed by jobId through the Once helpers, so a replay is idempotent, and re-entering the
+		-- block is the only path that recovers a claim whose persistence failed after ClaimJob had
+		-- already marked the job complete in memory.
+		local retirementCleanup = result.job ~= nil and result.job.kind == "RETIRE"
 		local cleanupMutated = false
-		local retirementCleanup = result.job.kind == "RETIRE"
+		local retirementRewardMutated = false
 		if retirementCleanup then
-			cleanupMutated = self:SupportApplyRetirementCleanup(data, ownerEntity, pendingJobs, result.job, characterData, squadData, inventory, resources)
+			local cleanup = self:SupportApplyRetirementCleanup(result.job, squadData, inventory, resources)
+			if not cleanup.ok then
+				return { ok = false, code = cleanup.code, mutated = false, lifecycle = lifecycle, job = result.job }
+			end
+			cleanupMutated = cleanup.cleanupMutated
+			retirementRewardMutated = cleanup.rewardMutated
 		end
-		self:SupportCommitCharacterMap(characterData, characters)
+		if not result.duplicate then
+			self:SupportCommitCharacterMap(characterData, characters)
+		end
 		data.lifecycle = lifecycle
-		data.dataVersion += 1
+		if not result.duplicate then
+			data.dataVersion += 1
+		end
 		local payloadJson = _HttpService:JSONEncode(data)
 		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=CLAIM kind=" .. tostring(result.job.kind))
-		return { ok = true, code = "OK", mutated = true,
+		return { ok = true, code = "OK",
+			mutated = not result.duplicate or cleanupMutated or retirementRewardMutated,
+			duplicate = result.duplicate,
 			retirementCleanup = retirementCleanup, cleanupMutated = cleanupMutated,
-			retirementRewardMutated = result.retirementRewardMutated == true, lifecycle = lifecycle, job = result.job,
+			retirementRewardMutated = retirementRewardMutated, lifecycle = lifecycle, job = result.job,
 			payloadJson = payloadJson, data = data }
+	end
+	@ExecSpace("ServerOnly")
+	method table SupportApplyRetirementCleanup(table job, any squadData, any inventory, any resources)
+		-- Detaches a retired character from every squad and from market-facing inventory links, then
+		-- credits the retirement wallet reward. Every write is idempotency-keyed by jobId so the whole
+		-- method is safe to replay on a duplicate claim.
+		local squadDataHandle = squadData
+		local inventoryHandle = inventory
+		local resourcesHandle = resources
+		local cleanupActionId = "retirement-cleanup:" .. tostring(job.jobId)
+		local squadResult = squadDataHandle:RemoveCharacterFromAllSquads(job.characterId, cleanupActionId)
+		local inventoryResult = inventoryHandle:DetachCharacterForMarket(job.characterId, cleanupActionId)
+		if not squadResult.ok or not inventoryResult.ok then
+			return { ok = false, code = "RETIREMENT_CLEANUP_FAILED", cleanupMutated = false, rewardMutated = false }
+		end
+		local cleanupMutated = squadResult.mutated == true or inventoryResult.mutated == true
+		local walletReward = job.result ~= nil and job.result.walletReward or nil
+		if walletReward == nil then
+			return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = false }
+		end
+		local rewardResult = resourcesHandle:AddWalletOnce("retirement-reward:" .. tostring(job.jobId), walletReward)
+		if not rewardResult.ok then
+			return { ok = false, code = "RETIREMENT_REWARD_FAILED", cleanupMutated = cleanupMutated, rewardMutated = false }
+		end
+		return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = rewardResult.mutated == true }
 	end
 	@ExecSpace("ServerOnly")
 	method table SupportCancelLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
@@ -487,29 +517,26 @@ script PendingJobSupportLogic extends Logic
 				return { ok = false, code = refundedGold.code, mutated = false, lifecycle = lifecycle, job = result.job }
 			end
 		end
-		local walletRefunds = {}
-		local stackableRefunds = {}
-		for key, amount in pairs(result.refund or {}) do
-			if key ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
-				if _InventoryOperationCatalogLogic:ContainsStackable(key) or string.sub(key, 1, 12) == "skill_stone." then
-					stackableRefunds[key] = amount
-				else
-					walletRefunds[key] = amount
-				end
-			end
+		-- Same classifier as the charge path, so a refund cannot silently route an item id into the
+		-- wallet store. An id that no store claims fails the cancel instead of being paid out wrong.
+		local split = _FacilityPromotionCatalogLogic:SplitCostEntries(result.refund or {}, goldRefund)
+		if not split.ok then
+			return { ok = false, code = split.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
-		local hasWalletRefund = false
-		for _, _ in pairs(walletRefunds) do hasWalletRefund = true break end
-		if hasWalletRefund then
-			local refunded = resourcesHandle:AddWalletOnce("lifecycle-wallet-refund:" .. clientActionId, walletRefunds)
+		if split.hasWallet then
+			local refunded = resourcesHandle:AddWalletOnce("lifecycle-wallet-refund:" .. clientActionId, split.walletEntries)
 			if not refunded.ok then
 				return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job }
 			end
 		end
-		local hasStackableRefund = false
-		for _, _ in pairs(stackableRefunds) do hasStackableRefund = true break end
-		if hasStackableRefund and inventoryHandle ~= nil then
-			local refundedStackables = inventoryHandle:AddStackablesOnce("lifecycle-stackable-refund:" .. clientActionId, stackableRefunds)
+		if split.hasStackable then
+			-- Fail closed, mirroring the charge path. Returning ok with mutated=false leaves the
+			-- in-memory cancel unsaved, so the job stays cancellable instead of the player losing
+			-- the item refund while the job is recorded as cancelled.
+			if inventoryHandle == nil then
+				return { ok = false, code = "INVENTORY_NOT_READY", mutated = false, lifecycle = lifecycle, job = result.job }
+			end
+			local refundedStackables = inventoryHandle:AddStackablesOnce("lifecycle-stackable-refund:" .. clientActionId, split.stackableEntries)
 			if not refundedStackables.ok then
 				return { ok = false, code = refundedStackables.code, mutated = false, lifecycle = lifecycle, job = result.job }
 			end

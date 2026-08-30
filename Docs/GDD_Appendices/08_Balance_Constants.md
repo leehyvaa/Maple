@@ -18,8 +18,8 @@
 | `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
 | `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |
 | `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
-| `UNIQUE_SKILL_MAX_LEVEL` | 4 | 고유 스킬 최대 레벨 |
-| `INHERITED_SKILL_MAX_LEVEL` | 3 | 전승 스킬 최대 레벨 |
+| `UNIQUE_SKILL_MAX_LEVEL` | 5 | 고유 스킬 최대 레벨 = `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행 수 (4차 승급 완료 시 Lv5) |
+| `INHERITED_SKILL_MAX_LEVEL` | 4 | 전승 스킬 최대 레벨. `SkillPowerScoreData`의 `INHERITED_LEVEL` 행 수 = `SkillGradeEconomyData`의 `retirementLegacyLevel` 최댓값(전설 4) |
 | `INHERITED_SKILL_UNIQUE_LEVEL_DELTA` | -1 | 고유 스킬 전승 시 레벨 감소량 |
 | `INHERITED_SKILL_REINHERIT_LEVEL_DELTA` | -1 | 전승 스킬 재전승 시 레벨 감소량 |
 | `LEVELUP_STAT_GAIN` | 2 | 레벨업 시 기본 스탯 총 상승량 |
@@ -35,7 +35,7 @@
 | 1 | 2 | false | false | 패시브 전용 |
 | 2 | 3 | true | false | 액티브/패시브 겸용 |
 | 3 | 4 | false | false | 패시브 전용 |
-| 4 | 5 | true | true | 최상급 슬롯 (액티브/패시브 무관) |
+| 4 | 5 | true | true | 궁극 슬롯 (액티브/패시브 무관) |
 
 ## 두 번째 스탯 가중치
 
@@ -54,13 +54,13 @@
 | `COACH_BONUS_STAT_MASTER_RATE` | 30% |
 | `COACH_BONUS_STAT_LEGEND_RATE` | 40% |
 | `COACH_BONUS_STAT_GAIN` | +1 |
-| `INHERITED_SKILL_LV3_NORMAL_RATE` | 2.50% |
-| `INHERITED_SKILL_LV3_SKILLED_RATE` | 3.50% |
-| `INHERITED_SKILL_LV3_MASTER_RATE` | 5.00% |
-| `INHERITED_SKILL_LV3_LEGEND_RATE` | 6.67% |
-| `INHERITED_SKILL_RATE_MULTIPLIER_LV1` | 3.0 |
-| `INHERITED_SKILL_RATE_MULTIPLIER_LV2` | 2.0 |
-| `INHERITED_SKILL_RATE_MULTIPLIER_LV3` | 1.0 |
+| `inheritedBaseBp` 일반 교관 | 4.50% |
+| `inheritedBaseBp` 숙련 교관 | 6.30% |
+| `inheritedBaseBp` 명장 교관 | 9.00% |
+| `inheritedBaseBp` 전설 교관 | 12.01% |
+| `INHERITED_LEVEL2_FACTOR_BP` (Lv3 영웅 보정) | ×0.6667 |
+| `INHERITED_LEVEL3_PLUS_FACTOR_BP` (Lv4 전설 보정) | ×0.3333 |
+| `INHERITED_LEVEL2_THRESHOLD` / `INHERITED_LEVEL3_PLUS_THRESHOLD` | 3 / 4 |
 
 ## 스카우트 영입
 

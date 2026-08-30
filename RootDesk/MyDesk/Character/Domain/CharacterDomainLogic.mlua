@@ -104,6 +104,54 @@ script CharacterDomainLogic extends Logic
 				changed = true
 			end
 		end
+		if self:ReconcileSkillSlotUnlocks(character) then
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReconcileSkillSlotUnlocks(table character)
+		-- Slot unlocking moved from character level to promotion rank, so a payload authored under the
+		-- level rule can hold skills in slots this character has not unlocked yet. BuildCombatSkillSlotContext
+		-- masks anything past the unlocked count, which would silently drop those skills from combat.
+		-- Compact them down into unlocked slots that accept them instead. This never discards a skill:
+		-- whatever still cannot fit is left where it is, so it returns on the next promotion.
+		if character.skillSlots == nil then
+			return false
+		end
+		local unlocked = self:GetUnlockedSkillSlotCount(character.promotion or 0)
+		local maximum = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
+		if unlocked < 1 or maximum < 1 then
+			return false
+		end
+		local changed = false
+		for index = unlocked + 1, maximum do
+			local sourceSlot = "slot" .. tostring(index)
+			local skillId = character.skillSlots[sourceSlot] or ""
+			if skillId ~= "" then
+				-- Vacate the source before probing. CanPlaceSkill only excludes the candidate target
+				-- slot from its duplicate and limit counts, so leaving the skill in place would make
+				-- it collide with itself and every relocation would be refused.
+				character.skillSlots[sourceSlot] = ""
+				local targetSlot = _SkillLoadoutPolicyLogic:FindFirstEligibleEmptySlot(character, skillId, nil)
+				if targetSlot ~= "" then
+					character.skillSlots[targetSlot] = skillId
+					if character.skillSlotMetadata ~= nil then
+						character.skillSlotMetadata[targetSlot] = character.skillSlotMetadata[sourceSlot]
+						character.skillSlotMetadata[sourceSlot] = nil
+					end
+					changed = true
+					log("DE-SKILL SLOT_UNLOCK_MIGRATED character=" .. tostring(character.characterId or "")
+						.. " skill=" .. skillId .. " from=" .. sourceSlot .. " to=" .. targetSlot)
+				else
+					character.skillSlots[sourceSlot] = skillId
+					log("DE-SKILL SLOT_UNLOCK_PARKED character=" .. tostring(character.characterId or "")
+						.. " skill=" .. skillId .. " slot=" .. sourceSlot
+						.. " unlocked=" .. tostring(unlocked))
+				end
+			end
+		end
 		return changed
 	end
 
