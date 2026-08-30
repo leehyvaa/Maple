@@ -530,8 +530,10 @@ script CharacterMetaApplicationLogic extends Logic
 						if not spent.ok then
 							code = spent.code
 						else
-							character.appearance = _CharacterMetaDomainLogic:BuildAppearance(
-								owner.PlayerComponent.ProfileCode, characterId, hairIndex, faceIndex, outfitIndex)
+							local previousAppearance = character.appearance or {}
+							character.appearance = _CharacterMetaDomainLogic:BuildAppearanceWithStyle(
+								owner.PlayerComponent.ProfileCode, characterId, hairIndex, faceIndex, outfitIndex,
+								previousAppearance.appearanceStyle or "", "")
 							character.appearance.wingCosmeticId = normalizedWingId
 							character.appearance.capeRuid = wingRuid
 							_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)

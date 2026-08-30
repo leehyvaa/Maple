@@ -232,6 +232,52 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table UseMasteryStones(Entity owner, string characterId, table spends,
+		integer expectedInventoryVersion, string clientActionId)
+		-- Executes use mastery stones and returns a stable operation result.
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local data = characters:GetData()
+		local character = self:FindCharacterInData(data, characterId)
+		if character == nil then
+			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
+		end
+		if character.retired == true then
+			return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion })
+		end
+		if (character.runLockId or "") ~= "" then
+			return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
+		local result = inventory:UseMasteryStones(character, spends, expectedInventoryVersion, clientActionId)
+		if result.ok and result.mutated then
+			data.dataVersion += 1
+			characters.PayloadJson = _HttpService:JSONEncode(data)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "MASTERY_STONE_USE", saveAll = true, forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedInventoryVersion
+				log_error("DE-SKILL MASTERY_STONE_SAVE_FAILED character=" .. characterId)
+			else
+				log("DE-SKILL MASTERY_STONE_USED character=" .. characterId
+					.. " spent=" .. tostring(result.spent)
+					.. " levelsGained=" .. tostring(result.levelsGained)
+					.. " balance=" .. tostring(result.balance))
+			end
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table UseInjuryRemedy(Entity owner, string characterId, string remedyId, string clientActionId)
 		-- Executes use injury remedy and returns a stable operation result.
 		local characters = owner:GetComponent("script.CharacterDataComponent")

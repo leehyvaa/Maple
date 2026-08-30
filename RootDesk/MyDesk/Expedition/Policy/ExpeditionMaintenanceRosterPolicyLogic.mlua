@@ -355,8 +355,15 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			local detail = locked and _PresentationCopyCatalogLogic:Text("skill.desc.slot.locked")
 				or (skillId == "" and _PresentationCopyCatalogLogic:Text("skill.desc.slot.empty")
 					or _SkillDescriptionPresenterLogic:BuildDescription(rule, 0))
+			-- Mastery rides the same entry the skill boxes already consume, so the mastery popup
+			-- reads one DTO instead of re-deriving the slot list from the raw character.
+			local metadata = character.skillSlotMetadata ~= nil
+				and character.skillSlotMetadata["slot" .. tostring(index)] or nil
 			table.insert(entries, { name = name, detail = detail, locked = locked, isUnique = false,
 				grade = rule ~= nil and (rule.grade or "") or "", skillId = skillId,
+				slot = "slot" .. tostring(index),
+				masteryLevel = metadata ~= nil and math.max(1, math.floor(metadata.masteryLevel or 1)) or 1,
+				masteryExp = metadata ~= nil and math.max(0, math.floor(metadata.masteryExp or 0)) or 0,
 				activeAllowed = slot.activeAllowed == true, topAllowed = slot.topAllowed == true })
 		end
 		local uniqueSkillId = character.uniqueSkillId or ""

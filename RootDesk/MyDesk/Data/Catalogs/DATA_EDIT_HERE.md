@@ -19,6 +19,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 성장 방침·레벨·잠재력·스킬 선택 확률 | `GrowthPolicyData.csv`, `GrowthStatTagData.csv`, `LevelGrowthData.csv`, `PotentialGrowthData.csv`, `SkillGradeRollData.csv`, `SkillPowerScoreData.csv`, `SkillSystemRuleData.csv` |
 | 스킬 슬롯 승급 해금 차수·슬롯 성격 | `SkillSlotUnlockData.csv`. `minPromotion`이 해금 승급 차수, `slotCount`가 해금 후 슬롯 수(= 그 행이 여는 슬롯 번호), `activeAllowed`가 액티브 허용, `topAllowed`가 최상급 등급 허용입니다. `activeAllowed` 개수는 `SkillSystemRuleData.MAX_EQUIPPED_ACTIVE`와, `topAllowed` 개수는 `MAX_EQUIPPED_TOP`과 일치해야 하며 어긋나면 카탈로그가 `DE-DATA SKILL_GROWTH_RULE_INVALID`로 로드에 실패합니다 |
 | 스킬 정의·표시·연출·구버전 ID | `SkillCatalogData.csv`, `SkillPresentationData.csv`, `SkillVisualData.csv`, `SkillAliasData.csv` |
+| 슬롯 스킬 숙련도 곡선·배율 | `SkillMasteryRuleData.csv`. `requiredExp`는 **그 레벨에서 다음 레벨로** 가는 비용이고 최대 레벨 행은 `0`으로 상한을 표시합니다. `powerBp`는 피해·회복·보너스 스탯 같은 출력 필드를, `sensitiveBp`는 경감·저항·지속시간에 쓰이며 쿨타임에는 나눠서 적용합니다. 상한·돌 경험치·런 분배 비율·교체 환급 비율은 `SkillSystemRuleData.csv`의 `MASTERY_MAX_LEVEL`·`MASTERY_STONE_EXP`·`MASTERY_RUN_EXP_SHARE_BP`·`MASTERY_SWAP_REFUND_BP`입니다 |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
 | 인벤토리 stackable 정의·최초 수량 | `InventoryStackableData.csv` |
 | 장비 분해 레벨별 지갑 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `WalletCurrencyData.csv`, `InventoryOperationRuleData.csv` |
@@ -90,7 +91,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 캐릭터 생성의 선택 확률 분모, 이름 중복 suffix 범위, 각 부위와 스카우트 생성 단계의 salt·seed offset은 `CharacterGenerationRuleData.csv`의 이름 붙은 행이 단독 소유합니다. `numberValue`는 반드시 `minValue`~`maxValue` 안의 정수여야 하고 `ruleKind`는 `BALANCE`, `OPERATIONAL`, `SCHEMA_LOCKED`, `COMPATIBILITY_LOCKED` 중 하나입니다. 잠긴 행은 `numberValue=minValue=maxValue`여야 합니다. 기존 캐릭터의 seed 재생 결과와 스카우트 결과를 보존해야 하므로 `COMPATIBILITY_LOCKED` 행을 출시 후 임의로 바꾸지 않습니다. 순서를 바꿔야 한다면 먼저 새 `DETERMINISTIC_GENERATION_VERSION`에 대응하는 versioned Strategy·호환 fingerprint와 저장 데이터 migration을 구현합니다. `CharacterGenerationCatalogLogic`은 현재 Strategy 버전 또는 fingerprint와 일치하지 않는 표를 준비 실패로 거부합니다. 변경 검토 시 `node tools/msw/character_generation_fingerprint.cjs`를 실행해 잠금 행과 Strategy 상수가 일치하는지 확인합니다.
 
-`AvatarPartPoolData.csv`는 `category`, `sortOrder`, `ruid`, `enabled`만 소유합니다. 랜덤 생성 포함 여부와 캐시 전용 여부는 행별 메모가 아니라 `AvatarPartCategoryData.csv`의 `generationEligible`, `cashOnly` 정책에서 한 번만 관리합니다.
+`AvatarPartPoolData.csv`는 `category`, `sortOrder`, `ruid`, `presentationTag`, `outfitSetId`, `enabled`를 소유합니다. `presentationTag`는 `MASCULINE`·`FEMININE`·`NEUTRAL`만 허용하며 현재 기존 행은 모두 `NEUTRAL`입니다. 외형을 확인한 뒤 이 열을 직접 바꾸면 신규 캐릭터 자동 생성에 반영됩니다. `outfitSetId`는 세트로 확인된 `cap`·`coat`·`glove`·`longcoat`·`pants`·`shoes`에 같은 대문자 snake-case ID를 적고, 불확실하면 비워 둡니다. 상의/한벌옷이 세트 기준점입니다. 랜덤 생성 포함 여부와 캐시 전용 여부는 행별 메모가 아니라 `AvatarPartCategoryData.csv`의 `generationEligible`, `cashOnly` 정책에서 한 번만 관리합니다.
 
 연맹 ID 길이·1회 기부 상한은 `AllianceRuleData.csv`, 모든 도메인이 공유하는 UTC 일/주 단위는 `CalendarRuleData.csv`, 챔피언 원본 소대원 수·상대 스냅샷 조회 수·랭킹 최대 행 수는 `ChampionsRuleData.csv`에서 조정합니다. trusted entitlement·cosmetic ID 길이와 상속 부스터 확률 분모는 `EntitlementPolicyData.csv`가 소유합니다. 애플리케이션 코드에 같은 숫자를 다시 적지 마세요.
 
@@ -101,6 +102,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `DungeonMonsterPoolData.csv`: 던전별 일반/정예/일반 보스 후보와 가중치.
 - `DungeonHiddenBossPoolData.csv`: 던전별 히든 보스 후보와 가중치. 후보 몬스터는 같은 테마의 `BOSS`여야 합니다.
 - `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 모든 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 몬스터별 경험치 열은 만들지 않습니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
+  - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반 몬스터는 `BASE` 1200bp로 1개, 히든/차원 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
 - `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
 - `EventData.csv`: 봉인 이벤트에는 `hiddenBossTriggerId=A|B`와 `notificationLocaleKey`를 함께 적습니다. 알림 문구는 `LocaleAdventureData.csv`에서 수정합니다.
 

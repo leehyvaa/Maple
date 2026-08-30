@@ -1,0 +1,236 @@
+@Logic
+script SkillMasteryProgressPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string GetStoneItemId()
+		-- Single-tier by design, so there is no grade table to look this up from the way the
+		-- awakening stones do. Kept in one place so the drop table, shop, consume path and refund
+		-- cannot drift onto different ids. The row itself lives in GrowthItemCatalogData.
+		return "mastery_stone"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetStoneExp()
+		-- Experience one mastery stone is worth. Data-authored so the stone can be retuned
+		-- without touching the consume path.
+		return math.max(1, math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MASTERY_STONE_EXP")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRunExpShareBp()
+		-- Share of a character's run experience that also flows into slot mastery.
+		return math.max(0, math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MASTERY_RUN_EXP_SHARE_BP")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetSwapRefundBp()
+		-- Share of the experience invested in a slot that comes back as stones when the skill
+		-- occupying it is replaced.
+		return math.max(0, math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MASTERY_SWAP_REFUND_BP")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceMastery(integer level, integer exp, integer expAmount)
+		-- Pure advance: consumes the authored per-level cost repeatedly so one large grant can
+		-- cross several levels in a single call. Experience past the ceiling is reported as
+		-- `wasted` instead of being banked, because there is no level left to spend it on.
+		local maximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
+		local currentLevel = math.max(1, math.min(maximum, math.floor(level or 1)))
+		local currentExp = math.max(0, math.floor(exp or 0))
+		local remaining = math.max(0, math.floor(expAmount or 0))
+		local gained = 0
+		local wasted = 0
+		if currentLevel >= maximum then
+			return { level = maximum, exp = 0, levelsGained = 0, wasted = remaining + currentExp }
+		end
+		currentExp += remaining
+		while currentLevel < maximum do
+			local rule = _SkillGrowthRuleCatalogLogic:GetMasteryLevel(currentLevel)
+			local required = rule ~= nil and math.max(0, math.floor(rule.requiredExp or 0)) or 0
+			if required <= 0 or currentExp < required then
+				break
+			end
+			currentExp -= required
+			currentLevel += 1
+			gained += 1
+		end
+		if currentLevel >= maximum then
+			wasted = currentExp
+			currentExp = 0
+		end
+		return { level = currentLevel, exp = currentExp, levelsGained = gained, wasted = wasted }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplySlotMastery(table character, string slot, integer expAmount)
+		-- Writes an advance back onto the slot's metadata record. Returns ok=false rather than
+		-- seeding a record, because an occupied slot always has one after the character backfill
+		-- and an empty slot has nothing to train.
+		if character == nil or slot == nil or slot == "" then
+			return { ok = false, code = "MASTERY_SLOT_INVALID" }
+		end
+		local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+		local skillId = character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
+		if metadata == nil or skillId == "" or metadata.skillId ~= skillId then
+			return { ok = false, code = "MASTERY_SLOT_EMPTY" }
+		end
+		local advanced = self:AdvanceMastery(metadata.masteryLevel or 1, metadata.masteryExp or 0, expAmount)
+		local changed = metadata.masteryLevel ~= advanced.level or metadata.masteryExp ~= advanced.exp
+		metadata.masteryLevel = advanced.level
+		metadata.masteryExp = advanced.exp
+		return { ok = true, code = "OK", slot = slot, skillId = skillId, level = advanced.level,
+			exp = advanced.exp, levelsGained = advanced.levelsGained, wasted = advanced.wasted, mutated = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectTrainableSlots(table character)
+		-- Slots that hold a skill whose metadata still matches it. Locked slots are included on
+		-- purpose: mastery is trained by carrying the skill, and masking it out of combat is the
+		-- promotion rule's job, not the training rule's.
+		local slots = {}
+		if character == nil or character.skillSlots == nil then
+			return slots
+		end
+		local maximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount())
+		for index = 1, maximum do
+			local slot = "slot" .. tostring(index)
+			local skillId = character.skillSlots[slot] or ""
+			local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+			if skillId ~= "" and metadata ~= nil and metadata.skillId == skillId then
+				table.insert(slots, slot)
+			end
+		end
+		return slots
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantRunMasteryExp(table character, integer characterExpAmount)
+		-- Dungeon runs raise slot mastery alongside the character's own level. The pool is a
+		-- data-authored share of the same run experience, split evenly so a character carrying
+		-- five skills trains each of them more slowly than one carrying a single skill.
+		local shareBp = self:GetRunExpShareBp()
+		local basisPoints = _FixedPointMathLogic:BasisPointsFull()
+		local pool = math.floor(math.max(0, math.floor(characterExpAmount or 0)) * shareBp / basisPoints)
+		local slots = self:CollectTrainableSlots(character)
+		if pool <= 0 or #slots == 0 then
+			return { ok = true, code = "OK", pool = pool, perSlot = 0, slots = 0,
+				levelsGained = 0, mutated = false }
+		end
+		local perSlot = math.floor(pool / #slots)
+		if perSlot <= 0 then
+			return { ok = true, code = "OK", pool = pool, perSlot = 0, slots = #slots,
+				levelsGained = 0, mutated = false }
+		end
+		local levelsGained = 0
+		local mutated = false
+		for _, slot in ipairs(slots) do
+			local applied = self:ApplySlotMastery(character, slot, perSlot)
+			if applied.ok then
+				levelsGained += applied.levelsGained
+				mutated = mutated or applied.mutated
+			end
+		end
+		return { ok = true, code = "OK", pool = pool, perSlot = perSlot, slots = #slots,
+			levelsGained = levelsGained, mutated = mutated }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ComputeSwapRefundStones(integer level, integer exp)
+		-- Replacing a skill discards its mastery, so part of what was poured in comes back as
+		-- stones. Floored on purpose: the refund must never be able to exceed what was spent.
+		local invested = _SkillGrowthRuleCatalogLogic:GetMasteryInvestedExp(level, exp)
+		if invested <= 0 then
+			return 0
+		end
+		local refundExp = math.floor(invested * self:GetSwapRefundBp() / _FixedPointMathLogic:BasisPointsFull())
+		return math.max(0, math.floor(refundExp / self:GetStoneExp()))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PlanStoneSpend(table character, table spends)
+		-- Normalizes and validates a confirm-time spend list before anything is debited. Rejecting
+		-- the whole plan on a bad entry is deliberate: a partial apply would charge stones for
+		-- slots the player never saw succeed.
+		local entries = {}
+		local total = 0
+		local seen = {}
+		for _, spend in ipairs(spends or {}) do
+			local slot = type(spend) == "table" and tostring(spend.slot or "") or ""
+			local count = type(spend) == "table" and math.floor(spend.count or 0) or 0
+			if slot == "" or count < 1 then
+				return { ok = false, code = "MASTERY_SPEND_INVALID" }
+			end
+			if seen[slot] == true then
+				return { ok = false, code = "MASTERY_SPEND_DUPLICATE_SLOT" }
+			end
+			local metadata = character ~= nil and character.skillSlotMetadata ~= nil
+				and character.skillSlotMetadata[slot] or nil
+			local skillId = character ~= nil and character.skillSlots ~= nil
+				and (character.skillSlots[slot] or "") or ""
+			if metadata == nil or skillId == "" or metadata.skillId ~= skillId then
+				return { ok = false, code = "MASTERY_SLOT_EMPTY" }
+			end
+			if math.floor(metadata.masteryLevel or 1) >= self:GetMasteryCeiling() then
+				return { ok = false, code = "MASTERY_ALREADY_MAX" }
+			end
+			seen[slot] = true
+			total += count
+			table.insert(entries, { slot = slot, count = count })
+		end
+		if #entries == 0 then
+			return { ok = false, code = "MASTERY_SPEND_EMPTY" }
+		end
+		return { ok = true, code = "OK", entries = entries, total = total }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMasteryCeiling()
+		-- Local alias so the plan validation reads the ceiling without reaching past the catalog.
+		return math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyStoneSpendPlan(table character, table entries)
+		-- Applies an already-validated plan. Called only after the balance check, so every entry
+		-- here is expected to succeed; a failure means the plan and the character disagree.
+		local stoneExp = self:GetStoneExp()
+		local results = {}
+		local levelsGained = 0
+		for _, entry in ipairs(entries or {}) do
+			local applied = self:ApplySlotMastery(character, entry.slot, entry.count * stoneExp)
+			if not applied.ok then
+				return { ok = false, code = applied.code }
+			end
+			levelsGained += applied.levelsGained
+			table.insert(results, { slot = entry.slot, skillId = applied.skillId, level = applied.level,
+				exp = applied.exp, levelsGained = applied.levelsGained, spent = entry.count })
+		end
+		return { ok = true, code = "OK", results = results, levelsGained = levelsGained }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CreditSwapRefund(table stackables, table character, string slot)
+		-- Prices the outgoing skill's mastery and credits the stones in one step, so a replacement
+		-- path needs a single line before it overwrites the slot's metadata record.
+		local stones = self:ComputeSlotSwapRefundStones(character, slot)
+		if stones > 0 and stackables ~= nil then
+			local stoneId = self:GetStoneItemId()
+			stackables[stoneId] = (stackables[stoneId] or 0) + stones
+		end
+		return stones
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ComputeSlotSwapRefundStones(table character, string slot)
+		-- Convenience for the two replacement paths, which know the slot but not its record.
+		if character == nil or slot == nil or slot == "" then
+			return 0
+		end
+		local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+		if metadata == nil then
+			return 0
+		end
+		return self:ComputeSwapRefundStones(metadata.masteryLevel or 1, metadata.masteryExp or 0)
+	end
+
+end

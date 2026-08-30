@@ -1,0 +1,120 @@
+@Logic
+script CharacterAvatarPartCatalogSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsValidOutfitSet(string category, string outfitSetId)
+		if outfitSetId == "" then
+			return true
+		end
+		if string.match(outfitSetId, "^[A-Z0-9_%-]+$") ~= outfitSetId then
+			return false
+		end
+		return category == "cap" or category == "coat" or category == "glove"
+			or category == "longcoat" or category == "pants" or category == "shoes"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseRows(any partData, table categoryPolicies, table rules)
+		local partEntries = {}
+		local seenRuid = {}
+		local seenPartOrder = {}
+		for row = 1, partData:GetRowCount() do
+			local category = string.lower(partData:GetCell(row, "category") or "")
+			local sortOrder = tonumber(partData:GetCell(row, "sortOrder"))
+			local ruid = partData:GetCell(row, "ruid")
+			local presentationTag = partData:GetCell(row, "presentationTag") or ""
+			local outfitSetId = partData:GetCell(row, "outfitSetId") or ""
+			local enabledRaw = partData:GetCell(row, "enabled")
+			local orderKey = category .. ":" .. tostring(sortOrder)
+			if categoryPolicies[category] == nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+				or ruid == nil or #ruid ~= rules.AVATAR_PART_RUID_LENGTH
+				or string.match(ruid, "^[0-9a-f]+$") == nil or seenRuid[ruid] or seenPartOrder[orderKey]
+				or (presentationTag ~= "MASCULINE" and presentationTag ~= "FEMININE"
+					and presentationTag ~= "NEUTRAL")
+				or not self:IsValidOutfitSet(category, outfitSetId)
+				or (enabledRaw ~= "true" and enabledRaw ~= "false") then
+				log_error("DE-ASSET AVATAR_PART_ROW_INVALID row=" .. tostring(row))
+				return { ok = false }
+			end
+			seenRuid[ruid] = true
+			seenPartOrder[orderKey] = true
+			if enabledRaw == "true" then
+				partEntries[category] = partEntries[category] or {}
+				table.insert(partEntries[category], { sortOrder = math.floor(sortOrder), ruid = ruid,
+					presentationTag = presentationTag, outfitSetId = outfitSetId })
+			end
+		end
+		return { ok = true, partEntries = partEntries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildIndexes(table partEntries)
+		local pools = {}
+		local outfitSets = {}
+		local partCount = 0
+		for category, entries in pairs(partEntries) do
+			table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)
+			local values = {}
+			for index, entry in ipairs(entries) do
+				entry.poolIndex = index
+				table.insert(values, entry.ruid)
+				if entry.outfitSetId ~= "" then
+					outfitSets[entry.outfitSetId] = outfitSets[entry.outfitSetId] or {}
+					outfitSets[entry.outfitSetId][category] = outfitSets[entry.outfitSetId][category] or {}
+					table.insert(outfitSets[entry.outfitSetId][category], entry)
+				end
+			end
+			pools[category] = values
+			partCount += #values
+		end
+		return { pools = pools, outfitSets = outfitSets, partCount = partCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePools(table pools, table partEntries, table categoryPolicies,
+		table categoryOrder, table rules)
+		for _, category in ipairs(categoryOrder) do
+			local policy = categoryPolicies[category]
+			local minimum = policy.minimumEnabledCount
+			if policy.generationEligible and category ~= "body" then
+				minimum = math.max(minimum, rules.MIN_VARIANTS_PER_AVATAR_PART)
+			end
+			if minimum > 0 and (pools[category] == nil or #pools[category] < minimum) then
+				log_error("DE-ASSET AVATAR_PART_POOL_TOO_SMALL category=" .. category)
+				return false
+			end
+			if policy.generationEligible and pools[category] ~= nil then
+				local masculineCompatible = 0
+				local feminineCompatible = 0
+				for _, entry in ipairs(partEntries[category]) do
+					if entry.presentationTag == "MASCULINE" or entry.presentationTag == "NEUTRAL" then
+						masculineCompatible += 1
+					end
+					if entry.presentationTag == "FEMININE" or entry.presentationTag == "NEUTRAL" then
+						feminineCompatible += 1
+					end
+				end
+				if masculineCompatible < 1 or feminineCompatible < 1 then
+					log_error("DE-ASSET AVATAR_PART_STYLE_POOL_EMPTY category=" .. category)
+					return false
+				end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Load(any partData, table categoryPolicies, table categoryOrder, table rules)
+		local parsed = self:ParseRows(partData, categoryPolicies, rules)
+		if not parsed.ok then
+			return { ok = false }
+		end
+		local indexes = self:BuildIndexes(parsed.partEntries)
+		if not self:ValidatePools(indexes.pools, parsed.partEntries, categoryPolicies, categoryOrder, rules) then
+			return { ok = false }
+		end
+		return { ok = true, pools = indexes.pools, partEntries = parsed.partEntries,
+			outfitSets = indexes.outfitSets, partCount = indexes.partCount }
+	end
+
+end

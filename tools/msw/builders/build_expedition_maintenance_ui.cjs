@@ -117,6 +117,12 @@ button("ScreenRoot/Window/CharacterTab/DetailPanel/RetireButton", "은퇴하기"
 button("ScreenRoot/Window/CharacterTab/DetailPanel/ReleaseButton", "방출하기", {
   pos: [115, -210], rect_size: [210, 88], font_size: 25,
 });
+// Opens the skill mastery popup. It sits inside SkillBoxContainer so it travels with the skill
+// block, and its label is the literal "+" glyph rather than locale copy.
+button("ScreenRoot/Window/CharacterTab/DetailPanel/SkillBoxContainer/MasteryOpenButton", "+", {
+  anchor: "middle-center", pos: [242, 82], rect_size: [44, 44], font_size: 30,
+  bg_color: { r: 0.18, g: 0.42, b: 0.34, a: 1.0 },
+});
 
 b.sprite("ScreenRoot/Window/CharacterTab/ReleaseConfirm", {
   anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [600, 360],
@@ -316,7 +322,10 @@ function specialFormationPanel(key, titleValue, description, x) {
   button(`${root}/Slot1Button`, "대원 선택", { pos: [-102, 55], rect_size: [185, 96], font_size: 24 });
   button(`${root}/Slot2Button`, "대원 선택", { pos: [102, 55], rect_size: [185, 96], font_size: 24 });
   button(`${root}/Slot3Button`, "대원 선택", { pos: [0, -58], rect_size: [185, 96], font_size: 24 });
-  if (b.find(`${root}/Slot4Label`)) b.patch(`${root}/Slot4Label`, { enable: false });
+  // Slot 4 is legacy: these panels are 3-member presets. The label carried no binding and was
+  // only kept disabled, so it is dropped outright to stay inside the shared uiEntityMax cap.
+  // The button is still bound as a property on ExpeditionMaintenanceUILogic, so it stays disabled.
+  if (b.find(`${root}/Slot4Label`)) b.remove(`${root}/Slot4Label`);
   if (b.find(`${root}/Slot4Button`)) b.patch(`${root}/Slot4Button`, { enable: false });
   button(`${root}/SaveButton`, "3인 편성 저장", { anchor: "bottom-center", pos: [0, 18], rect_size: [260, 92], font_size: 25, image_ruid: R.ok });
 }
@@ -467,6 +476,7 @@ b.write(OUTPUT, {
     InstructorAssignButton: "ScreenRoot/Window/CharacterTab/DetailPanel/InstructorAssignButton",
     RetireButton: "ScreenRoot/Window/CharacterTab/DetailPanel/RetireButton",
     ReleaseButton: "ScreenRoot/Window/CharacterTab/DetailPanel/ReleaseButton",
+    MasteryOpenButton: "ScreenRoot/Window/CharacterTab/DetailPanel/SkillBoxContainer/MasteryOpenButton",
     CharacterNameText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText",
     CharacterPromotionText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText/PromotionText",
     CharacterStatsText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText",

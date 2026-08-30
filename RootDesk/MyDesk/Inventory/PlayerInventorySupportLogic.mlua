@@ -373,6 +373,9 @@ script PlayerInventorySupportLogic extends Logic
 			return { ok = false, code = placement.code, mutated = false, version = data.dataVersion }
 		end
 		local replacedSkillId = character.skillSlots[slot] or ""
+		-- The metadata rewrite below clears the outgoing skill's mastery, so refund it first.
+		local refundStones = replacedSkillId ~= ""
+			and _SkillMasteryProgressPolicyLogic:CreditSwapRefund(data.stackables, character, slot) or 0
 		character.skillSlots[slot] = canonical
 		character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
 		character.skillSlotMetadata[slot] = {
@@ -393,6 +396,7 @@ script PlayerInventorySupportLogic extends Logic
 			skillId = canonical,
 			slot = slot,
 			replacedSkillId = replacedSkillId,
+			masteryRefundStones = refundStones,
 			payloadJson = _HttpService:JSONEncode(data) }
 	end
 

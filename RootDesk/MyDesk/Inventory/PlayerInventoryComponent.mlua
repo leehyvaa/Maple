@@ -441,6 +441,49 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table UseMasteryStones(table characterIn, table spends, integer expectedVersion, string operationId)
+		local character = characterIn
+		-- Spends mastery stones across several slots as one atomic operation: the popup lets the
+		-- player distribute stones over every row and press confirm once, so splitting this into
+		-- per-slot requests would make each one race the previous one's version bump. The totals
+		-- are revalidated here rather than trusted, because the popup previews the spend locally.
+		local data = self:GetData()
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		if character == nil then
+			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		local planned = _SkillMasteryProgressPolicyLogic:PlanStoneSpend(character, spends)
+		if not planned.ok then
+			return { ok = false, code = planned.code, mutated = false, version = data.dataVersion }
+		end
+		local stoneId = _SkillMasteryProgressPolicyLogic:GetStoneItemId()
+		if (data.stackables[stoneId] or 0) < planned.total then
+			return { ok = false, code = "MASTERY_STONE_LOW", mutated = false, version = data.dataVersion,
+				balance = data.stackables[stoneId] or 0 }
+		end
+		local applied = _SkillMasteryProgressPolicyLogic:ApplyStoneSpendPlan(character, planned.entries)
+		if not applied.ok then
+			return { ok = false, code = applied.code, mutated = false, version = data.dataVersion }
+		end
+		data.stackables[stoneId] -= planned.total
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		data.lastActionId = operationId
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, version = data.dataVersion,
+			spent = planned.total, levelsGained = applied.levelsGained, results = applied.results,
+			balance = data.stackables[stoneId] or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsEngravingStat(string stat)
 		-- Preserves the aggregate API while engraving stat validation lives in the SUPPORT leaf.
 		return _PlayerInventorySupportLogic:IsEngravingStat(stat)

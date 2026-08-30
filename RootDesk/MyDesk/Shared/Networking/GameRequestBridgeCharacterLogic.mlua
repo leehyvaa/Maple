@@ -116,6 +116,15 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestUseMasteryStones(GameRequestBridgeComponent s, string characterId, table spends, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UseMasteryStones", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:UseMasteryStones(s.Entity, characterId,
+				spends, expectedInventoryVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestExchangeSkillFragments(GameRequestBridgeComponent s, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ExchangeSkillFragments", userId, clientActionId, function()

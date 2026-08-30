@@ -90,6 +90,12 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.AssignFirstInstructor)
 		view.Handlers.characterRecord = view.CharacterRecordButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.OpenCharacterRecord)
+		if isvalid(view.MasteryOpenButton) then
+			-- The mastery popup owns its own state; the tab only hands it the client data it holds.
+			view.Handlers.masteryOpen = view.MasteryOpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				_SkillMasteryUILogic:OpenForMaintenance(view.Snapshot, view.SelectedCharacterId, view.SkillEntries)
+			end)
+		end
 		view.Handlers.retire = view.RetireButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRetirement)
 		view.Handlers.release = view.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenReleaseQuote)
 		view.Handlers.releaseConfirm = view.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent,

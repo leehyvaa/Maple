@@ -11,10 +11,14 @@ script AppearanceCodeLogic extends Logic
 			or _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1)
 		local poolVersion = appearance.poolVersion
 			or _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_POOL_VERSION", 1)
+		local seed = math.max(1, math.abs(appearance.seed or 1))
 		return {
 			schemaVersion = schemaVersion,
 			poolVersion = poolVersion,
-			seed = math.max(1, math.abs(appearance.seed or 1)),
+			seed = seed,
+			appearanceStyle = _CharacterGenerationCatalogLogic:ResolveAppearanceStyle(
+				seed, appearance.appearanceStyle or ""),
+			outfitSetId = appearance.outfitSetId or "",
 			hairIndex = math.max(1, appearance.hairIndex or 1),
 			faceIndex = math.max(1, appearance.faceIndex or 1),
 			outfitIndex = math.max(1, appearance.outfitIndex or 1)
@@ -37,11 +41,13 @@ script AppearanceCodeLogic extends Logic
 			log_warning("DE-AVATAR APPEARANCE_CODE_POOL_MISMATCH code="
 				.. tostring(appearanceCode.poolVersion) .. " local=" .. tostring(expectedPool))
 		end
-		return _CharacterGenerationCatalogLogic:BuildAppearance(
+		return _CharacterGenerationCatalogLogic:BuildAppearanceWithStyle(
 			appearanceCode.seed or 1,
 			appearanceCode.hairIndex,
 			appearanceCode.faceIndex,
-			appearanceCode.outfitIndex)
+			appearanceCode.outfitIndex,
+			appearanceCode.appearanceStyle or "",
+			appearanceCode.outfitSetId or "")
 	end
 
 	@ExecSpace("ServerOnly")

@@ -103,7 +103,9 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
 
 ### 랜덤 생성 아바타 부위
 
-새 후보 RUID는 `AvatarPartPoolData.csv`에 추가합니다. 이 표는 `category`, `sortOrder`, `ruid`, `enabled`만 가지며, `category`는 `AvatarPartCategoryData.csv`에 선언된 값만 사용하고 같은 카테고리 안에서 `sortOrder`를 중복하지 않습니다. 랜덤 생성 포함 여부와 캐시 전용 여부는 후보마다 반복 입력하지 않고 카테고리 표의 `generationEligible`, `cashOnly`에서 관리합니다.
+새 후보 RUID는 `AvatarPartPoolData.csv`에 추가합니다. 열은 `category`, `sortOrder`, `ruid`, `presentationTag`, `outfitSetId`, `enabled`이며, `category`는 `AvatarPartCategoryData.csv`에 선언된 값만 사용하고 같은 카테고리 안에서 `sortOrder`를 중복하지 않습니다. `presentationTag`는 `MASCULINE`, `FEMININE`, `NEUTRAL` 중 하나를 적습니다. 기존 행은 모두 `NEUTRAL`이므로 실제 아이템을 보며 이 열만 바꾸면 됩니다. 랜덤 생성 포함 여부와 캐시 전용 여부는 후보마다 반복 입력하지 않고 카테고리 표의 `generationEligible`, `cashOnly`에서 관리합니다.
+
+세트로 확인한 `cap`, `coat`, `glove`, `longcoat`, `pants`, `shoes`에는 같은 대문자 snake-case `outfitSetId`를 적습니다. 상의 또는 한벌옷이 세트 기준점이며 같은 ID의 나머지 부위를 우선 조합합니다. 세트 근거가 불확실하면 빈 값으로 두십시오. 현재 원본 풀은 RUID만 있어 자동 판별하지 않았습니다.
 
 `AvatarPartCategoryData.csv`가 각 부위의 정책을 소유합니다.
 

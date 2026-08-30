@@ -171,8 +171,19 @@ script SkillProjectionDomainLogic extends Logic
 		end
 		local defaultReplacementSlotIndex =
 			math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("DEFAULT_REPLACEMENT_SLOT_INDEX"))
-		-- schemaVersion 4: client-safe skill detail fields and unique-skill options support read-only UI tooltips.
-		return { schemaVersion = 4,
+		-- The mastery curve is client-safe and the popup needs it to preview a spend locally; the
+		-- server still recomputes the advance on confirm, so this is display data only.
+		local masteryLevels = {}
+		for _, rule in ipairs(_SkillGrowthRuleCatalogLogic:GetMasteryLevels()) do
+			table.insert(masteryLevels, { level = rule.level, requiredExp = rule.requiredExp,
+				powerBp = rule.powerBp, sensitiveBp = rule.sensitiveBp })
+		end
+		-- schemaVersion 5: adds the slot-skill mastery curve and stone experience for the popup preview.
+		return { schemaVersion = 5,
+			masteryLevels = masteryLevels,
+			masteryStoneItemId = _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
+			masteryStoneExp = _SkillMasteryProgressPolicyLogic:GetStoneExp(),
+			masterySwapRefundBp = _SkillMasteryProgressPolicyLogic:GetSwapRefundBp(),
 			maxSkillSlots = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount(),
 			maxEquippedActive = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE")),
 			maxEquippedTop = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_TOP")),

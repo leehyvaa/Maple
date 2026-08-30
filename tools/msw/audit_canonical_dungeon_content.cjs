@@ -130,10 +130,11 @@ const expectedCounts = {
   DungeonMonsterPoolData: 110,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
-  // 269 = 61 BASE theme_material (Lower) + 61 BASE theme_material_mid (Mid) + 61 BASE theme_material_up (Up)
+  // 330 = 61 BASE theme_material (Lower) + 61 BASE theme_material_mid (Mid) + 61 BASE theme_material_up (Up)
   //     + 61 BASE skill stone + 10 HIDDEN material (5 bosses x 2)
-  //     + 5 HIDDEN awakened skill stone + 10 curated HIDDEN skill stone.
-  MonsterDropData: 269,
+  //     + 5 HIDDEN awakened skill stone + 10 curated HIDDEN skill stone
+  //     + 61 mastery stone (one per monster: BASE for ordinary, HIDDEN for bosses).
+  MonsterDropData: 330,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,

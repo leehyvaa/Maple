@@ -23,6 +23,14 @@ script CharacterMetaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildAppearanceWithStyle(string ownerProfileCode, string characterId, integer hairIndex,
+		integer faceIndex, integer outfitIndex, string appearanceStyle, string outfitSetId)
+		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
+		return _CharacterGenerationCatalogLogic:BuildAppearanceWithStyle(seed, hairIndex, faceIndex, outfitIndex,
+			appearanceStyle, outfitSetId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method string DefaultDisplayName(table character, string ownerProfileCode)
 		-- Provides a deterministic fallback from the 100-plus generated-name pool.
 		local seed = self:StableHash((ownerProfileCode or "") .. ":default-name:"

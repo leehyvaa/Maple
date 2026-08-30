@@ -116,6 +116,15 @@
 | `ELEMENT_RESIST_SINGLE_LV10` | +40~50% |
 | `ELEMENT_RESIST_VALUE_POLICY` | 물리/마법 피해 감소보다 높은 수치, 속성 피해 부분에만 적용 |
 | `ACCESSORY_ELEMENT_RESIST_ROLE` | 소량 저항/특화 |
+| `MASTERY_MAX_LEVEL` | 10 |
+| `MASTERY_STONE_EXP` | 100 |
+| `MASTERY_RUN_EXP_SHARE_BP` | 2500 (25%) |
+| `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
+| 숙련도 Lv1→Lv10 총비용 | 6,200 exp (= 숙련의 돌 62개) |
+| 숙련도 Lv10 `powerBp` / `sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
+
+숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
+`SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 
 ## 전투
 

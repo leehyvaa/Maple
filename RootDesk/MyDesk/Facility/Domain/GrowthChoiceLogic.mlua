@@ -98,6 +98,10 @@ script GrowthChoiceLogic extends Logic
 			end
 		end
 		local replacedSkillId = character.skillSlots[replaceSlot] or ""
+		-- Priced before the metadata rewrite below, which is what clears the old skill's mastery.
+		-- The count is returned rather than credited here because this layer has no inventory.
+		local masteryRefundStones = replacedSkillId ~= ""
+			and _SkillMasteryProgressPolicyLogic:ComputeSlotSwapRefundStones(character, replaceSlot) or 0
 		character.skillSlots[replaceSlot] = selectedSkillId
 		local metadata = self:EnsureSkillSlotMetadata(character)
 		local inherited = selectedSkillId == (offer.result.inheritedSkillId or "")
@@ -120,7 +124,8 @@ script GrowthChoiceLogic extends Logic
 		offer.result.fragmentedSkillId = ""
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
-		return { ok = true, code = "OK", duplicate = false, offer = offer, skillFragments = character.skillFragments }
+		return { ok = true, code = "OK", duplicate = false, offer = offer,
+			masteryRefundStones = masteryRefundStones, skillFragments = character.skillFragments }
 	end
 
 	@ExecSpace("ServerOnly")
