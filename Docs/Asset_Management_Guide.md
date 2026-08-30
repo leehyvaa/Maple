@@ -147,7 +147,7 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
    - `skillId`: 영구 canonical ID
    - `sortOrder`: 같은 `skillClass` 안에서 유일
    - `skillClass`: `SLOT` 또는 `UNIQUE`
-   - `grade`: 슬롯 스킬은 `LOW`/`MID`/`HIGH`/`TOP`, 고유 스킬은 `LOW`/`MID`/`HIGH`
+   - `grade`: 슬롯 스킬은 `COMMON`/`RARE`/`EPIC`/`LEGENDARY`/`ULTIMATE`, 고유 스킬은 `RARE`/`EPIC`/`LEGENDARY`
    - `tagsJson`: 빈 배열 금지. 성장 방침은 이 태그로 스킬 그룹을 찾습니다.
    - `requirementsJson`, `effectsJson`: 올바른 JSON. `effectsJson`에는 최소 한 개의 `op`가 필요합니다.
    - `legacyAlias`: `SLOT`은 유일한 호환 ID가 필수입니다. 기존 ID는 재사용하지 않습니다.

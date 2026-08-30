@@ -58,7 +58,7 @@ script SkillProjectionDomainLogic extends Logic
 			return false
 		end
 		local keyToFragmentId = {}
-		for _, grade in ipairs({ "LOW", "MID", "HIGH", "TOP" }) do
+		for _, grade in ipairs({ "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }) do
 			local rule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(grade)
 			if rule ~= nil and (rule.characterBalanceKey or "") ~= ""
 					and (rule.fragmentId or "") ~= ""
@@ -103,7 +103,8 @@ script SkillProjectionDomainLogic extends Logic
 		local slotUnlocks = {}
 		local slotUnlockRules = _SkillGrowthRuleCatalogLogic:GetSlotUnlocks()
 		for _, rule in ipairs(slotUnlockRules) do
-			table.insert(slotUnlocks, { minLevel = rule.minLevel, slotCount = rule.slotCount })
+			table.insert(slotUnlocks, { minPromotion = rule.minPromotion, slotCount = rule.slotCount,
+				activeAllowed = rule.activeAllowed, topAllowed = rule.topAllowed })
 		end
 		local gradeEconomy = _SkillEconomyCatalogLogic:GetAllGradeRules()
 		local fragmentExchangeRules = {}
@@ -152,7 +153,9 @@ script SkillProjectionDomainLogic extends Logic
 		end
 		local defaultReplacementSlotIndex =
 			math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("DEFAULT_REPLACEMENT_SLOT_INDEX"))
-		return { schemaVersion = 2,
+		-- schemaVersion 3: slotUnlocks moved from minLevel to minPromotion and gained the
+		-- per-slot activeAllowed / topAllowed permissions.
+		return { schemaVersion = 3,
 			maxSkillSlots = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount(),
 			maxEquippedActive = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE")),
 			maxEquippedTop = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_TOP")),

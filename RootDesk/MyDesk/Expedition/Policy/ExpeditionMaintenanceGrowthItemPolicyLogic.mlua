@@ -8,21 +8,20 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method integer ResolveUnlockedSkillSlotCount(table snapshot, integer level)
-		-- Evaluates resolve unlocked skill slot count without presentation side effects.
-		local rules = self:GetSkillRuleSnapshot(snapshot)
-		if rules == nil then
-			return 0
+	method integer ResolveUnlockedSkillSlotCount(table snapshot, integer promotion)
+		-- Slot unlocks are ranked by promotion; the loadout policy owns the resolution rule.
+		return _SkillLoadoutPolicyLogic:ResolveProjectedUnlockedSlotCount(
+			self:GetSkillRuleSnapshot(snapshot), promotion)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GradeLabel(string grade)
+		-- Grades are authored as upper-case enum keys; the player-facing tier name lives in locale.
+		local normalized = string.lower(grade or "")
+		if normalized == "" then
+			return ""
 		end
-		local unlocked = 0
-		for _, row in ipairs(rules.slotUnlocks or {}) do
-			if level >= (row.minLevel or math.huge) then
-				unlocked = row.slotCount or unlocked
-			else
-				break
-			end
-		end
-		return math.max(0, math.min(unlocked, rules.maxSkillSlots or unlocked))
+		return _PresentationCopyCatalogLogic:Text("skill.grade." .. normalized)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -51,7 +50,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	method string SkillStoneReplaceSlot(table snapshot, table character)
 		-- Evaluates skill stone replace slot without presentation side effects.
 		local rules = self:GetSkillRuleSnapshot(snapshot)
-		local unlocked = self:ResolveUnlockedSkillSlotCount(snapshot, character.level or 1)
+		local unlocked = self:ResolveUnlockedSkillSlotCount(snapshot, character.promotion or 0)
 		local slots = character.skillSlots or {}
 		for index = 1, unlocked do
 			if (slots["slot" .. tostring(index)] or "") == "" then
@@ -375,7 +374,8 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			skillStoneText = skillId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.055") .. skillId)
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.056"),
 			fragmentEnabled = exchange ~= nil,
-			fragmentText = exchange ~= nil and (exchange.grade .. _PresentationCopyCatalogLogic:Text("ui.maintenance.057")
+			fragmentText = exchange ~= nil and (self:GradeLabel(exchange.grade)
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.057")
 				.. tostring(exchange.count) .. "/" .. tostring(exchange.cost))
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.058"),
 			engravingEnabled = engraving ~= nil,
@@ -383,7 +383,8 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				.. engraving.tier .. " · " .. _ClientDisplaySettingsLogic:StatLabel(engraving.stat))
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.060"),
 			awakeningEnabled = awakening ~= "",
-			awakeningText = awakening ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061") .. awakening)
+			awakeningText = awakening ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061")
+				.. self:GradeLabel(awakening))
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.062"),
 			remedyEnabled = remedyId ~= "" and remedyCount > 0,
 			remedyText = remedyId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.063") .. tostring(remedyCount))

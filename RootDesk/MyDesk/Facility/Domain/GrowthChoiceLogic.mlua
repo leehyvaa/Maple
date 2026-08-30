@@ -35,7 +35,7 @@ script GrowthChoiceLogic extends Logic
 		-- Performs fragment bucket for skill within the script's declared authority.
 		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 		if skill ~= nil then
-			return string.lower(skill.grade == "TOP" and "HIGH" or skill.grade)
+			return string.lower(skill.grade == "ULTIMATE" and "LEGENDARY" or skill.grade)
 		end
 		if skillId == (offerResult.inheritedSkillId or "") then
 			local level = offerResult.inheritedSkillLevel or 1
@@ -136,7 +136,7 @@ script GrowthChoiceLogic extends Logic
 		if offer.state ~= "SKILL_CHOICE" or not self:IsOfferedCandidate(offer.result, rejectedSkillId) then
 			return { ok = false, code = "SKILL_CANDIDATE_INVALID" }
 		end
-		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.level or 1)
+		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.promotion or 0)
 		for index = 1, unlocked do
 			if (character.skillSlots["slot" .. tostring(index)] or "") == "" then
 				return { ok = false, code = "SKILL_SLOT_AVAILABLE" }

@@ -13,6 +13,8 @@ script SkillGrowthRuleCatalogLogic extends Logic
 
 	property table SlotUnlocks = nil
 
+	property table SlotPermissions = nil
+
 	property table PowerScores = nil
 
 	property table GradeRollsByPromotion = nil
@@ -151,41 +153,77 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method any ParseSkillSlotUnlockData(any unlockData, table systemRules)
+	method any ParseSkillSlotUnlockData_ParseRows(any unlockData)
+		-- Reads promotion-ranked slot rows. Each row unlocks exactly one slot and declares
+		-- whether that slot accepts ACTIVE-kind skills and whether it accepts ULTIMATE-grade skills.
 		local slotUnlocks = {}
-		local seenLevels = {}
+		local seenPromotions = {}
 		local seenCounts = {}
 		for row = 1, unlockData:GetRowCount() do
 			local enabled = unlockData:GetCell(row, "enabled")
-			local minLevel = tonumber(unlockData:GetCell(row, "minLevel"))
+			local minPromotion = tonumber(unlockData:GetCell(row, "minPromotion"))
 			local slotCount = tonumber(unlockData:GetCell(row, "slotCount"))
+			local activeAllowed = unlockData:GetCell(row, "activeAllowed")
+			local topAllowed = unlockData:GetCell(row, "topAllowed")
 			if enabled ~= "true" and enabled ~= "false" then
-				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSlotUnlockData", 0, "")
 			end
 			if enabled == "true" then
-				if minLevel == nil or minLevel < 1 or minLevel ~= math.floor(minLevel)
+				if minPromotion == nil or minPromotion < 0 or minPromotion ~= math.floor(minPromotion)
 					or slotCount == nil or slotCount < 1 or slotCount ~= math.floor(slotCount)
-					or seenLevels[minLevel] or seenCounts[slotCount] then
-					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+					or seenPromotions[minPromotion] or seenCounts[slotCount]
+					or (activeAllowed ~= "true" and activeAllowed ~= "false")
+					or (topAllowed ~= "true" and topAllowed ~= "false") then
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSlotUnlockData", 0, "")
 				end
-				seenLevels[minLevel] = true
+				seenPromotions[minPromotion] = true
 				seenCounts[slotCount] = true
-				table.insert(slotUnlocks, { minLevel = minLevel, slotCount = slotCount })
+				table.insert(slotUnlocks, { minPromotion = minPromotion, slotCount = slotCount,
+					activeAllowed = activeAllowed == "true", topAllowed = topAllowed == "true" })
 			end
 		end
-		table.sort(slotUnlocks, function(a, b) return a.minLevel < b.minLevel end)
-		if #slotUnlocks < 1 or slotUnlocks[1].minLevel ~= 1
-			or slotUnlocks[#slotUnlocks].slotCount ~= systemRules.MAX_SKILL_SLOTS then
-			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
-		end
-		local previousSlots = 0
-		for _, rule in ipairs(slotUnlocks) do
-			if rule.slotCount <= previousSlots or rule.slotCount > systemRules.MAX_SKILL_SLOTS then
-				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
-			end
-			previousSlots = rule.slotCount
-		end
+		table.sort(slotUnlocks, function(a, b) return a.minPromotion < b.minPromotion end)
 		return { slotUnlocks = slotUnlocks }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseSkillSlotUnlockData(any unlockData, table systemRules)
+		local parsed = self:ParseSkillSlotUnlockData_ParseRows(unlockData)
+		if parsed == nil or type(parsed) ~= "table" then
+			return parsed
+		end
+		local slotUnlocks = parsed.slotUnlocks
+		-- Promotion 0 must already own one slot, and the last authored rank must reach the
+		-- declared maximum, so every character has at least one slot and none is unreachable.
+		if #slotUnlocks < 1 or slotUnlocks[1].minPromotion ~= 0
+			or slotUnlocks[#slotUnlocks].slotCount ~= systemRules.MAX_SKILL_SLOTS then
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSlotUnlockData", 0, "")
+		end
+		local slotPermissions = {}
+		local activeSlotCount = 0
+		local topSlotCount = 0
+		for index, rule in ipairs(slotUnlocks) do
+			-- One promotion rank grants exactly one slot, so the row order is the slot index.
+			-- That identity is what lets the permission columns describe a specific slot.
+			if rule.slotCount ~= index or rule.slotCount > systemRules.MAX_SKILL_SLOTS then
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSlotUnlockData", 0, "")
+			end
+			slotPermissions[index] = { slotIndex = index,
+				activeAllowed = rule.activeAllowed, topAllowed = rule.topAllowed }
+			if rule.activeAllowed then
+				activeSlotCount += 1
+			end
+			if rule.topAllowed then
+				topSlotCount += 1
+			end
+		end
+		-- The loadout caps and the per-slot permissions are two authored views of the same
+		-- rule, so a mismatch means one of the two files drifted.
+		if activeSlotCount ~= systemRules.MAX_EQUIPPED_ACTIVE
+			or topSlotCount ~= systemRules.MAX_EQUIPPED_TOP then
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSlotUnlockData", 0, "")
+		end
+		return { slotUnlocks = slotUnlocks, slotPermissions = slotPermissions }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -263,7 +301,8 @@ script SkillGrowthRuleCatalogLogic extends Logic
 				end
 			end
 		end
-		for _, key in ipairs({ "STAT_POINT:ANY", "SLOT_GRADE:LOW", "SLOT_GRADE:MID", "SLOT_GRADE:HIGH", "SLOT_GRADE:TOP" }) do
+		for _, key in ipairs({ "STAT_POINT:ANY", "SLOT_GRADE:COMMON", "SLOT_GRADE:RARE",
+			"SLOT_GRADE:EPIC", "SLOT_GRADE:LEGENDARY", "SLOT_GRADE:ULTIMATE" }) do
 			if powerScores[key] == nil then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
 			end
@@ -294,7 +333,7 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	method any ParseSkillGradeRollData(any gradeRollData, table systemRules)
 		local gradeRollsByPromotion = {}
 		local gradeRollSortSeen = {}
-		local validGrades = { LOW = true, MID = true, HIGH = true, TOP = true }
+		local validGrades = { COMMON = true, RARE = true, EPIC = true, LEGENDARY = true, ULTIMATE = true }
 		for row = 1, gradeRollData:GetRowCount() do
 			local enabled = gradeRollData:GetCell(row, "enabled")
 			local promotion = tonumber(gradeRollData:GetCell(row, "promotion"))
@@ -385,6 +424,7 @@ script SkillGrowthRuleCatalogLogic extends Logic
 		self.SystemBooleans = systemResult.systemBooleans
 		self.Defaults = systemResult.defaults
 		self.SlotUnlocks = slotResult.slotUnlocks
+		self.SlotPermissions = slotResult.slotPermissions
 		self.GrowthStatTagMap = tagResult.growthStatTagMap
 		self.GrowthStatOrder = tagResult.growthStatOrder
 		self.PowerScores = powerResult.powerScores
@@ -402,7 +442,8 @@ script SkillGrowthRuleCatalogLogic extends Logic
 		return _SkillCatalogCodecLogic:CopyValue({ Defaults = self.Defaults,
 			GrowthStatTagMap = self.GrowthStatTagMap, GrowthStatOrder = self.GrowthStatOrder,
 			SystemRules = self.SystemRules, SystemBooleans = self.SystemBooleans,
-			SlotUnlocks = self.SlotUnlocks, PowerScores = self.PowerScores,
+			SlotUnlocks = self.SlotUnlocks, SlotPermissions = self.SlotPermissions,
+			PowerScores = self.PowerScores,
 			GradeRollsByPromotion = self.GradeRollsByPromotion })
 	end
 
@@ -425,20 +466,29 @@ script SkillGrowthRuleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetUnlockedSlotCount(integer level)
-		-- Resolves the highest authored slot threshold reached by a level.
+	method integer GetUnlockedSlotCount(integer promotion)
+		-- Resolves the highest authored slot threshold reached by a promotion rank.
 		if not self:EnsureLoaded() then
 			return 0
 		end
 		local unlocked = 0
 		for _, rule in ipairs(self.SlotUnlocks) do
-			if level >= rule.minLevel then
+			if promotion >= rule.minPromotion then
 				unlocked = rule.slotCount
 			else
 				break
 			end
 		end
 		return unlocked
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSlotPermission(integer slotIndex)
+		-- Returns the authored per-slot kind and grade permissions, or nil for an unknown slot.
+		if not self:EnsureLoaded() or self.SlotPermissions == nil then
+			return nil
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.SlotPermissions[slotIndex or 0])
 	end
 
 	@ExecSpace("ServerOnly")

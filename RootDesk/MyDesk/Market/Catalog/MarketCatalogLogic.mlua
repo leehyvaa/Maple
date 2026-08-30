@@ -174,7 +174,7 @@ script MarketCatalogLogic extends Logic
 		for key, grade in pairs(entry.uniqueGradeByPromotion) do
 			local promotion = tonumber(key)
 			if not _MasterDataValueLogic:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
-				or (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") then
+				or (grade ~= "RARE" and grade ~= "EPIC" and grade ~= "LEGENDARY") then
 				return nil
 			end
 			gradeCount += 1
@@ -201,7 +201,7 @@ script MarketCatalogLogic extends Logic
 			end
 		end
 		for grade, skillId in pairs(entry.uniqueSkillByGrade) do
-			if grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH" then
+			if grade ~= "RARE" and grade ~= "EPIC" and grade ~= "LEGENDARY" then
 				return nil
 			end
 			local uniqueSkill = _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId or "")
@@ -266,9 +266,9 @@ script MarketCatalogLogic extends Logic
 			and avatarVisualData:FindRow("templateId", entry.templateId) ~= nil
 			and growthPolicyData:FindRow("policyId", entry.growthPolicyId) ~= nil
 			and (entry.attackType == "physical" or entry.attackType == "magic")
-			and (entry.skillCandidateGrade == "LOW"
-				or entry.skillCandidateGrade == "MID"
-				or entry.skillCandidateGrade == "HIGH")
+			and (entry.skillCandidateGrade == "RARE"
+				or entry.skillCandidateGrade == "EPIC"
+				or entry.skillCandidateGrade == "LEGENDARY")
 			and entry.weaponRangeMilli >= 0 and entry.weight >= 1 and entry.levelMin >= 1 and entry.levelMax >= entry.levelMin
 			and entry.promotionMin >= 0 and entry.promotionMax >= entry.promotionMin
 			and entry.potentialMin >= 6 and entry.potentialMax >= entry.potentialMin

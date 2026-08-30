@@ -85,7 +85,7 @@ script SkillDefinitionCatalogLogic extends Logic
 					staged.SkillIdToPrimaryAlias[skillId] = alias
 					table.insert(slotEntries, entry)
 				else
-					if grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH" then
+					if grade ~= "RARE" and grade ~= "EPIC" and grade ~= "LEGENDARY" then
 						return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 					end
 					local entry = { id = skillId, name = displayName, generation_grade = grade,
@@ -144,7 +144,7 @@ script SkillDefinitionCatalogLogic extends Logic
 		local staged = {
 			Skills = {}, UniqueSkills = {}, SkillOrder = {}, UniqueSkillOrder = {},
 			SlotAliasToSkillId = {}, SkillIdToPrimaryAlias = {}, UniqueAliasToSkillId = {},
-			SkillsByGrade = { LOW = {}, MID = {}, HIGH = {}, TOP = {} }
+			SkillsByGrade = { COMMON = {}, RARE = {}, EPIC = {}, LEGENDARY = {}, ULTIMATE = {} }
 		}
 		local slotEntries = {}
 		local uniqueEntries = {}
@@ -191,11 +191,14 @@ script SkillDefinitionCatalogLogic extends Logic
 			return nil
 		end
 		if #state.SkillOrder < 1 or #state.UniqueSkillOrder < 1
-			or #state.SkillsByGrade.LOW < 1 or #state.SkillsByGrade.MID < 1
-			or #state.SkillsByGrade.HIGH < 1 or #state.SkillsByGrade.TOP < 1 then
+			or #state.SkillsByGrade.COMMON < 1 or #state.SkillsByGrade.RARE < 1
+			or #state.SkillsByGrade.EPIC < 1 or #state.SkillsByGrade.LEGENDARY < 1
+			or #state.SkillsByGrade.ULTIMATE < 1 then
 			return nil
 		end
-		local uniqueGrades = { LOW = 0, MID = 0, HIGH = 0 }
+		-- Unique skills are rolled from the middle three tiers only: the common floor and the
+		-- ultimate ceiling are slot-skill territory.
+		local uniqueGrades = { RARE = 0, EPIC = 0, LEGENDARY = 0 }
 		for _, skillId in ipairs(state.UniqueSkillOrder) do
 			local skill = state.UniqueSkills[skillId]
 			if skill == nil or uniqueGrades[skill.generation_grade] == nil
@@ -209,7 +212,7 @@ script SkillDefinitionCatalogLogic extends Logic
 			end
 			uniqueGrades[skill.generation_grade] += 1
 		end
-		if uniqueGrades.LOW < 1 or uniqueGrades.MID < 1 or uniqueGrades.HIGH < 1 then
+		if uniqueGrades.RARE < 1 or uniqueGrades.EPIC < 1 or uniqueGrades.LEGENDARY < 1 then
 			return nil
 		end
 		for _, skillId in ipairs(state.SkillOrder) do

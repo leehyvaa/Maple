@@ -41,6 +41,8 @@ script SkillChoiceUILogic extends Logic
 
 	property string SkillPopupMode = ""
 
+	property string NoticeCode = ""
+
 	property string PendingReplaceSlot = ""
 
 	property string PendingReplaceOldSkillId = ""
@@ -331,6 +333,36 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string GetSkillGrade(string skillId)
+		-- Resolves COMMON / RARE / EPIC / LEGENDARY / ULTIMATE so the ultimate slot rule is prechecked.
+		if skillId == nil or skillId == "" then
+			return ""
+		end
+		local rule = self:FindProjectedSkillRule(skillId)
+		return rule ~= nil and (rule.grade or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EligibleSlotText(string skillId)
+		-- Lists the unlocked slot numbers whose authored permissions accept this skill, so the
+		-- player sees where it can go instead of discovering the rule by rejection.
+		if skillId == nil or skillId == "" then
+			return ""
+		end
+		local kind = self:GetSkillKind(skillId)
+		local grade = self:GetSkillGrade(skillId)
+		local numbers = {}
+		for index = 1, self.UnlockedSlotCount do
+			local placement = _SkillLoadoutPolicyLogic:EvaluateProjectedSlotPlacement(self.SkillRules,
+				index, kind, grade)
+			if placement.ok then
+				table.insert(numbers, tostring(index))
+			end
+		end
+		return table.concat(numbers, ", ")
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer CountProjectedEquippedKind(string kind, string ignoredSlot)
 		-- Counts currently equipped skills matching kind, excluding target slot.
 		if kind == nil or kind == "" or self.CharacterSkillSlots == nil then
@@ -367,9 +399,11 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenActiveLimitAlert()
-		-- Displays active skill limit alert modal.
-		self.SkillPopupMode = "ACTIVE_LIMIT"
+	method void OpenNoticeAlert(string code)
+		-- One alert modal for every placement rejection; the code decides the copy at render
+		-- time so a locale change re-resolves it.
+		self.SkillPopupMode = "NOTICE"
+		self.NoticeCode = code or ""
 		self.PendingReplaceSlot = ""
 		self.PendingReplaceOldSkillId = ""
 		self.PendingReplaceNewSkillId = ""
@@ -386,9 +420,24 @@ script SkillChoiceUILogic extends Logic
 			self.SkillConfirmPopup.Enable = false
 		end
 		self.SkillPopupMode = ""
+		self.NoticeCode = ""
 		self.PendingReplaceSlot = ""
 		self.PendingReplaceOldSkillId = ""
 		self.PendingReplaceNewSkillId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NoticeMessage()
+		-- Maps one rejection code to its player-facing explanation.
+		if self.NoticeCode == "ACTIVE_SLOT_RESTRICTED" then
+			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.076")
+		end
+		if self.NoticeCode == "TOP_SLOT_RESTRICTED" then
+			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.077")
+		end
+		local maxActive = self.SkillRules ~= nil and (self.SkillRules.maxEquippedActive or 0) or 0
+		return _PresentationCopyCatalogLogic:Text("ui.skillchoice.072") .. tostring(maxActive)
+			.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.073")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -430,14 +479,12 @@ script SkillChoiceUILogic extends Logic
 				self.SkillCancelButton.Entity.Enable = true
 				self.SkillCancelButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.070")
 			end
-		elseif self.SkillPopupMode == "ACTIVE_LIMIT" then
+		elseif self.SkillPopupMode == "NOTICE" then
 			if isvalid(self.SkillConfirmTitle) then
 				self.SkillConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.071")
 			end
-			local maxActive = self.SkillRules ~= nil and (self.SkillRules.maxEquippedActive or 2) or 2
-			local msg = _PresentationCopyCatalogLogic:Text("ui.skillchoice.072") .. tostring(maxActive) .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.073")
 			if isvalid(self.SkillConfirmMessage) then
-				self.SkillConfirmMessage.Text = msg
+				self.SkillConfirmMessage.Text = self:NoticeMessage()
 			end
 			if isvalid(self.SkillConfirmButton) then
 				self.SkillConfirmButton.Entity.Enable = true
@@ -710,9 +757,12 @@ script SkillChoiceUILogic extends Logic
 				.. "/" .. tostring(queueCount)) or ""
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.016")
 		if self.SkillStep == "SLOT" then
+			local eligible = self:EligibleSlotText(self.SelectedSkillId)
 			self.GuideText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.057")
 				.. self:DisplaySkillName(self.SelectedSkillId)
 				.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.058")
+				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.075")
+				.. (eligible ~= "" and eligible or _PresentationCopyCatalogLogic:Text("ui.skillchoice.078"))
 				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.017")
 			self.GeneralButton.Entity.Enable = false
 			self.InheritedButton.Entity.Enable = true
@@ -853,11 +903,17 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		local newKind = self:GetSkillKind(self.SelectedSkillId)
-		local maxActive = self.SkillRules ~= nil and (self.SkillRules.maxEquippedActive or 2) or 2
+		local placement = _SkillLoadoutPolicyLogic:EvaluateProjectedSlotPlacement(self.SkillRules,
+			tonumber(string.sub(slot, 5)) or 0, newKind, self:GetSkillGrade(self.SelectedSkillId))
+		if not placement.ok then
+			self:OpenNoticeAlert(placement.code)
+			return
+		end
+		local maxActive = self.SkillRules ~= nil and (self.SkillRules.maxEquippedActive or 0) or 0
 		if newKind == "ACTIVE" then
 			local activeCount = self:CountProjectedEquippedKind("ACTIVE", slot)
 			if activeCount >= maxActive then
-				self:OpenActiveLimitAlert()
+				self:OpenNoticeAlert("ACTIVE_SKILL_LIMIT")
 				return
 			end
 		end
@@ -990,8 +1046,9 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		if envelope.ok ~= true then
-			if envelope.code == "ACTIVE_SKILL_LIMIT" then
-				self:OpenActiveLimitAlert()
+			if envelope.code == "ACTIVE_SKILL_LIMIT" or envelope.code == "ACTIVE_SLOT_RESTRICTED"
+				or envelope.code == "TOP_SLOT_RESTRICTED" then
+				self:OpenNoticeAlert(envelope.code)
 				return
 			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.050") .. tostring(envelope.code)

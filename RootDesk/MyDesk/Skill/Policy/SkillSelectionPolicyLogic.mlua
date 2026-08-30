@@ -76,7 +76,10 @@ script SkillSelectionPolicyLogic extends Logic
 			for _, skillId in ipairs(skillIdsForGrade) do
 				if not _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "") then
 					local eligibility = _SkillLoadoutPolicyLogic:MeetsRequirements(character, skillId, context)
-					if eligibility.ok then
+					-- A grade whose slot is still locked (top grade before the 4th promotion) has
+					-- no valid destination, so it drops through the authored grade fallback.
+					if eligibility.ok
+						and _SkillLoadoutPolicyLogic:HasSlotForSkill(character, eligibility.skill) then
 						table.insert(pool, { skillId = skillId,
 							alias = _SkillDefinitionCatalogLogic:LegacyAlias(skillId),
 							weight = self:CandidateWeight(eligibility.skill, context) })

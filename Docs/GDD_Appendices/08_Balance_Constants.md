@@ -13,10 +13,10 @@
 | `BASE_STAT_MAX` | 25 | 기본 스탯 최종 상한 |
 | `GENERATED_SINGLE_STAT_MAX` | 13 | 캐릭터 생성 시 단일 기본 스탯 상한 |
 | `LEVEL_MAX` | 10 | 캐릭터 최대 레벨 |
-| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차) |
-| `MAX_EQUIPPED_ACTIVE` | 2 | 최대 액티브 스킬 장착 가능 개수 (1번·3번 슬롯 한정) |
-| `ACTIVE_SLOT_1` | 1 | 기본 해금 액티브 스킬 슬롯 |
-| `ACTIVE_SLOT_2` | 3 | 2차 승급 해금 액티브 스킬 슬롯 |
+| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차). 승급 1회당 스킬 슬롯 +1 |
+| `MAX_SKILL_SLOTS` | 5 | 최대 스킬 슬롯 수 (0차 1칸 → 4차 5칸) |
+| `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
+| `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |
 | `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
 | `UNIQUE_SKILL_MAX_LEVEL` | 4 | 고유 스킬 최대 레벨 |
 | `INHERITED_SKILL_MAX_LEVEL` | 3 | 전승 스킬 최대 레벨 |
@@ -24,6 +24,18 @@
 | `INHERITED_SKILL_REINHERIT_LEVEL_DELTA` | -1 | 전승 스킬 재전승 시 레벨 감소량 |
 | `LEVELUP_STAT_GAIN` | 2 | 레벨업 시 기본 스탯 총 상승량 |
 | `SECOND_STAT_SINGLE_PROB_CAP` | 45% | 두 번째 스탯 최종 단일 확률 상한 |
+
+## 스킬 슬롯 해금과 슬롯 성격
+
+`SkillSlotUnlockData`가 단독 소유합니다. 위 `MAX_EQUIPPED_ACTIVE` / `MAX_EQUIPPED_TOP`는 이 표의 `activeAllowed` / `topAllowed` 개수와 일치해야 하며, 불일치하면 카탈로그 로드가 `DE-DATA SKILL_GROWTH_RULE_INVALID`로 실패합니다.
+
+| `minPromotion` | `slotCount` (= 슬롯 번호) | `activeAllowed` | `topAllowed` | 성격 |
+|---:|---:|:---:|:---:|------|
+| 0 | 1 | true | false | 액티브/패시브 겸용 |
+| 1 | 2 | false | false | 패시브 전용 |
+| 2 | 3 | true | false | 액티브/패시브 겸용 |
+| 3 | 4 | false | false | 패시브 전용 |
+| 4 | 5 | true | true | 최상급 슬롯 (액티브/패시브 무관) |
 
 ## 두 번째 스탯 가중치
 
@@ -444,7 +456,7 @@
 - 매칭 전투력을 실제 승률 공식으로 사용하지 않습니다.
 - 자동 탐험만 별도 간이 전투식을 만들지 않습니다.
 - 경제가 부족하다고 레벨업에 추가 재화 비용을 붙이지 않습니다.
-- 최상급 스킬 확률을 올리는 대신 상급 스킬과 장비·교관 조합이 충분히 경쟁력 있게 유지되어야 합니다.
+- 궁극 스킬 확률을 올리는 대신 전설 스킬과 장비·교관 조합이 충분히 경쟁력 있게 유지되어야 합니다.
 - 손실률이 높을 때 정상 탈출 보너스를 새로 추가하지 말고, AI 판단·맵 경로·보급·몬스터 난이도를 먼저 조정합니다.
 - 장비에 모든 속성 저항을 추가하지 않습니다.
 
