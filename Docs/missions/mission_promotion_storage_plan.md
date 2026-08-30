@@ -1,5 +1,7 @@
 # Mission: Expedition Maintenance Storage Sub-tabs, Material Inventory, and Character Promotion System
 
+> **부분 supersede (기록 보존)** — 이 문서가 지시하는 `InventoryStackableData.csv`는 삭제되었습니다. 계수 자원 등록처는 `ResourceLedgerData.csv` 하나이며(`store` = 물리 저장 위치, `category` = 의미 태그), 절차는 `RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md`가 정본입니다. 본문은 당시 판단의 기록이므로 소급 수정하지 않습니다.
+
 ## 1. User Request (Original Requirement)
 > "정비하기 탭에서 아이템쪽에 소모품 말고 재료 아이템도 인벤토리에 보여야해, 기존 소모품 탭을 창고 라는 탭으로 바꾸고 그 안에 지금 장비 탭이 무기,방어구,장신구 이렇게 세부탭으로 구분되는것처럼 소모품(스킬석을 제외한 사용가능한 모든 소모품),재료,스킬석 이렇게 세부탭으로 관리하게 해 지금 그리고 던전에서 얻는 재료 아이템은 캐릭터 승급할때 사용되게 해 승급하기 누르면 ui팝업이 뜨면서 필요 재료와 메소가 뜨고 그 아래에 필요량이 적히고 보유량이 적으면 빨간색으로 글씨가 표시되는등 일반적인 게임들의 ui연출 관례를 따라서 해. 1차 승급은 메소(골드)만 있으면 되고, 2차 승급은 하급던전에서 나오는 몬스터에게서 드랍되는 재료가 필요하고, 3차 승급은 중급던전, 4차 승급은 상급던전에서 나오는 몬스터에게서 드랍되는 재료들이 승급재료로 필요, 이 때 1차~4차 승급 전부 메소(골드)도 필요하고 4차로 갈수록 메소가 더 많이 필요해"
 

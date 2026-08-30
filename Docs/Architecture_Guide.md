@@ -143,6 +143,31 @@ PersistenceRuntimePolicyCatalogLogic`, `SettlementLogic → ResourceEconomyCatal
 모르고, 제거된 명칭으로 되돌아가는 alias나 흡수한 책임을 다시 분산하는 우회 호출을 두지 않습니다. 즉 상위 흐름은 하위
 소유자를 알지만 하위 소유자는 상위 흐름을 모릅니다.
 
+### 계수 자원 원장
+
+세는 자원의 분류와 지급·소모 진입점은 `RootDesk/MyDesk/Economy/`가 소유합니다.
+
+| 클래스 | 역할 | 책임 |
+|---|---|---|
+| `ResourceLedgerCatalogLogic` | CATALOG | `ResourceLedgerData` 로드·검증. `itemId → store`(물리 저장 위치) / `category`(의미 태그) 조회. 행이 없는 동적 계열(`skill_stone.<skillId>`) 접두사도 여기가 소유하며 `Contains`/`GetStore`가 그 계열까지 답한다 — 우편·상점 카탈로그의 FK 검증이 접두사 리터럴을 복제하지 않게 하려면 CATALOG에 있어야 한다(CATALOG는 DOMAIN을 호출할 수 없다) |
+| `ResourceLedgerDomainLogic` | DOMAIN | 지급·소모의 단일 진입점. 호출부는 `itemId → 수량` 평면 맵만 넘기고 store를 모른다. 미등록 id는 `LEDGER_UNKNOWN_ITEM`으로 거부 |
+
+기존 카탈로그(`ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic`)는 삭제하지 않고
+원장에 위임합니다 — 공개 surface를 유지하면 100여 개 호출 지점을 한 변경에서 손대지 않아도 됩니다.
+
+도메인은 두 가지 적용 방식을 제공하며 쓰임이 다릅니다.
+
+- `Grant` / `Spend` — 컴포넌트 핸들을 받아 store별 `*Once` writer로 **자체 영수증**을 남깁니다. 우편 수령, 시설 작업
+  비용·환불처럼 외부 멱등 가드가 없는 경로가 씁니다. `Spend`는 어떤 store도 쓰기 전에 전 store 지불 가능성을 먼저 증명해
+  부분 차감을 남기지 않습니다.
+- `ApplyToPayloads` — raw payload table에 직접 더합니다. 상점 주문처럼 **이미 외부 영수증**(`shop-purchase:<actionId>`)을
+  원자 트랜잭션 안에서 들고 있는 경로가 씁니다. 여기서 store별 영수증을 또 남기면 원장 normalizer가 나중에 정리해야 하는
+  잉여가 됩니다.
+
+`Resources`·`Inventory` 세 물리 저장소는 통합하지 않았습니다. 유료 재화는 2단계 결제(`BeginWalletDebit` + fingerprint)를
+쓰고, Inventory payload는 장비 인스턴스를 함께 담아 골드가 바뀔 때마다 다시 쓰면 안 되기 때문입니다. 통합한 것은 분류와
+API이며, 라우팅이 해법이고 이전이 아닙니다.
+
 ### ProjectReadiness의 basis-points convention gate
 
 여러 도메인에 같은 단위 계약이 있어도 하위 Catalog가 서로를 참조해 검증하지 않습니다. 상위 composition

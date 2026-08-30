@@ -119,7 +119,7 @@ script SeasonPassApplicationLogic extends Logic
 				price = tonumber(tostring(product.price or 0)) or 0,
 				quantity = tonumber(tostring(product.quantity or 0)) or 0,
 				grantLabel = tostring(product.grantLabel or ""), batchable = product.batchable == true,
-				grantKind = tostring(product.grantKind or ""), walletKey = tostring(product.walletKey or ""),
+				grantKind = tostring(product.grantKind or ""), grantItemId = tostring(product.grantItemId or ""),
 				cosmeticId = tostring(product.cosmeticId or ""),
 				firstPurchaseBonusAvailable = product.firstPurchaseBonusAvailable == true,
 				firstPurchaseQuantity = tonumber(tostring(product.firstPurchaseQuantity or product.quantity or 0)) or 0,
@@ -133,13 +133,16 @@ script SeasonPassApplicationLogic extends Logic
 			balances[walletKey] = amount
 			table.insert(balanceRows, { walletKey = walletKey, label = tostring(row.label or ""), amount = amount })
 		end
+		-- One owned-count map keyed by ledger item id. The server already resolved each product's
+		-- store when it built these rows, so the client never has to know that `minor_remedy` sits in
+		-- the wallet payload while `mastery_stone` sits in the warehouse.
 		local inventoryRows = {}
 		local clientWallet = { schemaVersion = 1 }
 		for _, row in ipairs(snapshot.inventoryRows or {}) do
-			local walletKey = tostring(row.walletKey or "")
+			local itemId = tostring(row.itemId or "")
 			local amount = tonumber(tostring(row.amount or 0)) or 0
-			clientWallet[walletKey] = amount
-			table.insert(inventoryRows, { walletKey = walletKey, label = tostring(row.label or ""), amount = amount })
+			clientWallet[itemId] = amount
+			table.insert(inventoryRows, { itemId = itemId, label = tostring(row.label or ""), amount = amount })
 		end
 		clientWallet["dimension_crystal"] = tonumber(tostring(
 			(snapshot.wallet or {}).dimension_crystal or (snapshot.balances or {}).dimension_crystal or 0)) or 0
@@ -186,8 +189,9 @@ script SeasonPassApplicationLogic extends Logic
 		-- Returns shop snapshot for the current caller.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local snapshot = _SeasonPassEntitlementLogic:BuildShopSnapshot(resources:GetData(),
-			characters:GetData(), DateTime.UtcNow.Elapsed)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
+			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed)
 		return { ok = snapshot.ok, code = snapshot.code,
 			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot) }),
 			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
@@ -198,21 +202,34 @@ script SeasonPassApplicationLogic extends Logic
 		-- Executes purchase shop product and returns a stable operation result.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		-- The inventory aggregate joins every shop order, because whether a product lands in the
+		-- warehouse is the ledger's answer and not something this method can read off the product row.
+		-- Commit persists only participants whose payload actually changed, so an order that touches
+		-- no warehouse item costs nothing for enlisting it.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local participants = {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-		})
+		}
+		if inventory ~= nil then
+			table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
 		end
 		local resourceData = resources:GetData()
 		local characterData = characters:GetData()
-		local result = _SeasonPassEntitlementLogic:PurchaseShopProductState(resourceData, characterData,
-			productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
+		local inventoryData = inventory ~= nil and inventory:GetData() or nil
+		local result = _CommerceEntitlementDomainLogic:PurchaseShopProductState(resourceData, characterData,
+			inventoryData, productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
 			if result.characterMutated then
 				characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			end
+			if result.inventoryMutated and inventory ~= nil then
+				inventory.PayloadJson = _HttpService:JSONEncode(inventoryData)
 			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "SHOP_PURCHASE", saveAll = true, forceSave = false })
@@ -226,8 +243,8 @@ script SeasonPassApplicationLogic extends Logic
 				.. " totalPrice=" .. tostring(result.totalPrice or 0) .. " code=" .. result.code
 				.. " saveOk=" .. tostring(result.saveOk == true))
 		end
-		local snapshot = _SeasonPassEntitlementLogic:BuildShopSnapshot(resources:GetData(),
-			characters:GetData(), DateTime.UtcNow.Elapsed)
+		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
+			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed)
 		return { ok = result.ok, code = result.code,
 			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
 				result = self:BuildClientResult(result) }),
@@ -425,8 +442,9 @@ script SeasonPassApplicationLogic extends Logic
 			end
 		end
 		if result.ok then
-			local snapshot = _SeasonPassEntitlementLogic:BuildShopSnapshot(resources:GetData(),
-				characters:GetData(), DateTime.UtcNow.Elapsed)
+			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+			local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
+				characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed)
 			result.payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
 				result = self:BuildClientResult(result) })
 			result.version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0

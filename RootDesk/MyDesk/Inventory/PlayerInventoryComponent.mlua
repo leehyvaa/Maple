@@ -200,6 +200,12 @@ script PlayerInventoryComponent extends Component
 		if amount <= 0 or stackableId == "" then
 			return { ok = false, code = "AMOUNT_INVALID", mutated = false, version = data.dataVersion }
 		end
+		-- The plural writer validated its ids; this single-item one did not, and it is the writer every
+		-- mail claim and quest reward reaches. A quest authored `{"stackables":{"minor_remedy":1}}` and
+		-- `minor_remedy` is a wallet currency, so the amount landed where no reader looks.
+		if not _ResourceLedgerCatalogLogic:AcceptsIntoStore("STACKABLE", stackableId) then
+			return { ok = false, code = "STACKABLE_KEY_INVALID", mutated = false, version = data.dataVersion }
+		end
 		if data.appliedOps[operationId] == true then
 			return { ok = true,
 				code = "OK",

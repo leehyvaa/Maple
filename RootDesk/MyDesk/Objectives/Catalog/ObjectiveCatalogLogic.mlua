@@ -48,7 +48,14 @@ script ObjectiveCatalogLogic extends Logic
 			}
 			local prerequisites = self:DecodeTable(data:GetCell(row, "prerequisiteIdsJson") or "[]", "[]")
 			local rewardJson = data:GetCell(row, "rewardJson") or "{}"
-			self:DecodeTable(rewardJson, "{}")
+			-- Reward ids and amounts are checked against the ledger at load, for the same reason mail
+			-- attachments are: an unroutable id produces an objective that reaches COMPLETABLE and
+			-- then refuses to be claimed, which reads to the player as a broken quest. This is also
+			-- what caught the rows that authored gold under `wallet` -- gold is a scalar on the
+			-- resource payload, so the grant used to land in a key nothing reads.
+			local reward = self:DecodeTable(rewardJson, "{}")
+			local badRewardEntry = _ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(reward)
+			if badRewardEntry ~= "" then return { ok = false, code = "OBJECTIVE_REWARD_ITEM_INVALID:" .. id .. ":" .. badRewardEntry } end
 			local item = { objectiveId = id, kind = data:GetCell(row, "kind") or "", title = data:GetCell(row, "title") or "", description = data:GetCell(row, "description") or "",
 				conditions = conditions, cycle = data:GetCell(row, "cycle") or "NONE", rewardJson = rewardJson, prerequisiteIds = prerequisites,
 				parentObjectiveId = data:GetCell(row, "parentObjectiveId") or "", step = math.floor(tonumber(data:GetCell(row, "step")) or 0),

@@ -25,7 +25,7 @@
 | 화면 상태별 BGM | - | `BGMTrackData.csv` | `trackId` PK, `stateKey`별 복수 후보 |
 | 던전 | `DungeonCatalogData.csv` | 노드 지도는 아래 그래프 데이터셋과 `ui/ManualExplorationUI.ui` | `nodeMapId` → `graphId` |
 | 플레이어 영속성 도메인 | `PersistenceDomainData.csv` | - | `domainKey` PK, `componentType` → 플레이어 저장 컴포넌트 |
-| 연맹 규칙·임무·상점·아이덴티티·전쟁 | `AllianceRuleData.csv` 외 5개 연맹 데이터셋 | 아이덴티티 비주얼을 붙일 때는 `PresentationAssetData.csv` | 영구 `missionId`/`itemId`/`objectiveId`, 상점 grant key → `WalletCurrencyData` |
+| 연맹 규칙·임무·상점·아이덴티티·전쟁 | `AllianceRuleData.csv` 외 5개 연맹 데이터셋 | 아이덴티티 비주얼을 붙일 때는 `PresentationAssetData.csv` | 영구 `missionId`/`itemId`/`objectiveId`, 상점 grant key → `ResourceLedgerData`(store=WALLET) |
 
 `SkillData.csv`와 `EquipmentData.csv`는 이전 ID와 로케일 호환성을 확인하기 위한 레거시 기준표입니다. 새 게임 규칙의 원본으로 사용하지 않습니다. 현재 런타임 규칙은 `SkillCatalogData.csv`와 `EquipmentCatalogData.csv`가 소유합니다. 장비의 대표 저장 호환 ID는 카탈로그의 `legacyAlias`이며, 이미 배포된 다른 ID는 `EquipmentAliasData.csv`에서 보존합니다.
 
@@ -349,7 +349,7 @@ node tools/msw/audit_release.cjs
 | 스킬 실패 보정·최초 보장·계승 계수 | `SkillSystemRuleData.csv` |
 | 치료소 시간·비용·시설 업그레이드 계수 | `LifecycleFacilityData.csv` |
 | 정찰·치료·승급 작업 시간·비용·즉시완료권 | `LifecycleJobData.csv` |
-| 소비 아이템의 실제 효과 | `WalletCurrencyData.csv`의 `effectKind`, `effectValue` |
+| 소비 아이템의 실제 효과 | `ResourceLedgerData.csv`의 `effectKind`, `effectValue` |
 | 캐릭터 관계·명예의 전당 수치 | `CharacterRelationshipRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 이적시장 시간·가격·입찰 규칙 | `MarketRuleData.csv` |

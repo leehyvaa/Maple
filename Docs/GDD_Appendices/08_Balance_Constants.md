@@ -122,9 +122,13 @@
 | `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
 | 숙련도 Lv1→Lv10 총비용 | 6,200 exp (= 숙련의 돌 62개) |
 | 숙련도 Lv10 `powerBp` / `sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
+| 숙련의 돌 보급 상점가 | 원정 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
+| 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
 
 숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
 `SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
+상점가는 `ShopProductData`가 소유합니다. 관측된 환산비(원정 토큰 60 = 차원 결정 1)에 캐시 묶음
+20% 할인을 적용한 값이고, 두 행 모두 `grantKind=ITEM`·`grantItemId=mastery_stone`입니다.
 
 ## 전투
 

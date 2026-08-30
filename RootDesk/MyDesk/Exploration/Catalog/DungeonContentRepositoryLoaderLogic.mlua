@@ -516,10 +516,10 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			-- Dungeon gradeOrder required before this entry can drop, so one monster/boss can expose a
 			-- wider table in higher dungeons.
 			local minGradeOrder = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterDropData, row, "minGradeOrder", 1, 4)
-			local skillStoneId = ""
-			if itemKind == "SKILL_STONE" and string.sub(itemTemplateId, 1, 12) == "skill_stone." then
-				skillStoneId = string.sub(itemTemplateId, 13)
-			end
+			-- The ledger owns the `skill_stone.` prefix and derives the slice offset from it, so this
+			-- loader no longer restates the literal or the magic 13 that went with it.
+			local skillStoneId = itemKind == "SKILL_STONE"
+				and _ResourceLedgerCatalogLogic:DynamicStackableSkillId(itemTemplateId) or ""
 			local key = monsterId .. ":" .. dropContext .. ":" .. entryId
 			if state.Monsters[monsterId] == nil or (dropContext ~= "BASE" and dropContext ~= "HIDDEN" and dropContext ~= "DIMENSIONAL")
 				or entryId == "" or itemTemplateId == "" or itemKind == "" or chanceBp == nil

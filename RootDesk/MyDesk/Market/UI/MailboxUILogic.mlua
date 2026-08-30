@@ -94,6 +94,19 @@ script MailboxUILogic extends Logic
 		if mail == nil or mail.attachmentJson == nil or mail.attachmentJson == "" then return rows end
 		local ok, attachment = pcall(function() return _HttpService:JSONDecode(mail.attachmentJson) end)
 		if not ok or attachment == nil then return rows end
+		-- `items` is the authored shape: one flat map, because which store an id belongs to is the
+		-- server ledger's answer and this screen cannot ask it. `wallet` and `stackables` are the two
+		-- legacy shapes and still render, since mails carrying them sit in live mailboxes.
+		--
+		-- It gets its own store-blind prefix rather than reusing the currency or item one. Those two
+		-- assert a store, and asserting the wrong one is how the welcome mail's gold would read back
+		-- as "Item: gold x1000" on a screen that has no way to know better.
+		for itemId, amount in pairs(attachment.items or {}) do
+			if itemId ~= "schemaVersion" then
+				table.insert(rows, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.020")
+					.. tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) })
+			end
+		end
 		if attachment.wallet ~= nil then
 			for currencyId, amount in pairs(attachment.wallet) do
 				table.insert(rows, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")

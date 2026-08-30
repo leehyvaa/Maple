@@ -161,22 +161,10 @@ script SeasonPassEntitlementLogic extends Logic
 		return _CommerceEntitlementDomainLogic:ShopGrantLabel(product, orderQuantity, totalGrantQuantity)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildShopSnapshot(table resourceData, table characterData, integer nowUtcMs)
-		-- Builds shop snapshot from validated input without changing authority.
-		return _CommerceEntitlementDomainLogic:BuildShopSnapshot(resourceData, characterData, nowUtcMs)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table PurchaseShopProductState(table resourceData, table characterData, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
-		-- Performs purchase shop product state within the script's declared authority.
-		return _CommerceEntitlementDomainLogic:PurchaseShopProductState(resourceData,
-			characterData,
-			productId,
-			orderQuantity,
-			operationId,
-			nowUtcMs)
-	end
+	-- `BuildShopSnapshot` and `PurchaseShopProductState` are no longer re-exported here. Both took an
+	-- inventory payload when shop products became ledger-routed, and both had exactly one caller --
+	-- `SeasonPassApplicationLogic` -- so the hop through this facade only widened the surface that had
+	-- to be kept in step with the domain signature. The application calls the domain directly.
 
 	@ExecSpace("ServerOnly")
 	method string GetWingCosmeticRuid(string cosmeticId)

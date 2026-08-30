@@ -93,8 +93,10 @@ try {
     }
   }
   for (const product of chargeProducts) {
-    if (product.currencyKey !== "world_coin" || product.grantKind !== "WALLET"
-      || product.walletKey !== "dimension_crystal" || product.maxOrderQuantity !== "1") {
+    // `grantKind=WALLET` + `walletKey` became `grantKind=ITEM` + `grantItemId` when the shop stopped
+    // naming a store: a product now names a ledger id and the ledger decides where it lands.
+    if (product.currencyKey !== "world_coin" || product.grantKind !== "ITEM"
+      || product.grantItemId !== "dimension_crystal" || product.maxOrderQuantity !== "1") {
       fail(`invalid Dimension Crystal charge package contract: ${product.productId}`);
     }
   }

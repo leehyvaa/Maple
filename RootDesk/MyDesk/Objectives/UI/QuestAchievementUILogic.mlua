@@ -146,10 +146,17 @@ script QuestAchievementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildRewardRows(any row)
+		-- Labels one objective's authored reward for the detail panel.
+		--
+		-- Reads all three authored shapes. `items` is what rewards are authored as now; the two
+		-- legacy keys stay because this runs on the client against the raw authored JSON and cannot
+		-- ask the ledger which shape a row used -- the ledger is server-only. Dropping them would
+		-- render a reward panel that is silently empty rather than wrong.
 		local rows = {}
 		if row == nil or row.rewardJson == nil then return rows end
 		local ok, reward = pcall(function() return _HttpService:JSONDecode(row.rewardJson) end)
 		if not ok or reward == nil then return rows end
+		for itemId, amount in pairs(reward.items or {}) do table.insert(rows, { label = tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) }) end
 		for currencyId, amount in pairs(reward.wallet or {}) do table.insert(rows, { label = tostring(currencyId) .. " x" .. tostring(math.floor(amount or 0)) }) end
 		for itemId, amount in pairs(reward.stackables or {}) do table.insert(rows, { label = tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) }) end
 		for _, equipment in ipairs(reward.equipment or {}) do table.insert(rows, { label = tostring(equipment.templateId or "") }) end

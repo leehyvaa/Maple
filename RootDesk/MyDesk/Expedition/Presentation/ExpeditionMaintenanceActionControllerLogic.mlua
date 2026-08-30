@@ -345,7 +345,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local wallet = snapshot.wallet or {}
 		local stackables = snapshot.inventory ~= nil and snapshot.inventory.stackables or {}
 		local goldCost = rule.goldCost or 0
-		local ownedGold = snapshot.gold or wallet.gold or 0
+		local ownedGold = snapshot.gold or 0
 		local canAfford = true
 		local costs = {}
 		if goldCost > 0 then
@@ -361,12 +361,12 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		end
 		for key, amount in pairs(rule.costs or {}) do
 			if key ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
-				local owned = 0
-				if _InventoryOperationCatalogLogic:ContainsStackable(key) or string.sub(key, 1, 12) == "skill_stone." then
-					owned = stackables[key] or 0
-				else
-					owned = wallet[key] or 0
-				end
+				-- Read the balance out of whichever snapshot map carries the id. This screen used to
+				-- re-derive the store from a catalog the client cannot read, so every warehouse item
+				-- displayed as owned=0. Asking both maps is unambiguous only because the writers now
+				-- refuse a key belonging to another store (`AcceptsIntoStore`); if this preview ever
+				-- disagrees with the server, suspect a balance stranded before those guards.
+				local owned = stackables[key] or wallet[key] or 0
 				local isItemSufficient = owned >= amount
 				if not isItemSufficient then canAfford = false end
 				table.insert(costs, {

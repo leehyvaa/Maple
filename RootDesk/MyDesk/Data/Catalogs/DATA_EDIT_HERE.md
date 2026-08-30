@@ -21,8 +21,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 스킬 정의·표시·연출·구버전 ID | `SkillCatalogData.csv`, `SkillPresentationData.csv`, `SkillVisualData.csv`, `SkillAliasData.csv` |
 | 슬롯 스킬 숙련도 곡선·배율 | `SkillMasteryRuleData.csv`. `requiredExp`는 **그 레벨에서 다음 레벨로** 가는 비용이고 최대 레벨 행은 `0`으로 상한을 표시합니다. `powerBp`는 피해·회복·보너스 스탯 같은 출력 필드를, `sensitiveBp`는 경감·저항·지속시간에 쓰이며 쿨타임에는 나눠서 적용합니다. 상한·돌 경험치·런 분배 비율·교체 환급 비율은 `SkillSystemRuleData.csv`의 `MASTERY_MAX_LEVEL`·`MASTERY_STONE_EXP`·`MASTERY_RUN_EXP_SHARE_BP`·`MASTERY_SWAP_REFUND_BP`입니다 |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
-| 인벤토리 stackable 정의·최초 수량 | `InventoryStackableData.csv` |
-| 장비 분해 레벨별 지갑 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `WalletCurrencyData.csv`, `InventoryOperationRuleData.csv` |
+| 계수 자원(재화·소모품·재료·창고 아이템·골드) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
+| 장비 분해 레벨별 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `ResourceLedgerData.csv`, `InventoryOperationRuleData.csv` |
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
 | 맵 노드 파티 HUD 초상화·HP 슬롯 치수 | `PartyStatusHudPresentationRuleData.csv`. 마스크·아바타 값은 전투 리포트 대원 행 얼굴 크롭의 원본이기도 하다. 값을 바꾸면 `node tools/msw/builders/build_combat_report_member_row.cjs`를 다시 실행해 결산 행 프레이밍을 맞춘다 |
@@ -53,7 +53,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 몬스터·조우·던전별 이벤트·히든 보스·함정 | `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `MonsterEncounterPoolData.csv`, `MonsterDropData.csv`, `DungeonHiddenBossPoolData.csv`, `EventData.csv`, `EventChoiceData.csv`, `EventPoolData.csv`, `TrapData.csv` |
 | 전투 시뮬레이션 한계·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격 기본값·단위 변환·역할 별칭 | `CombatRuntimeRuleData.csv`, `CombatRoleAliasData.csv` |
 | 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
-| 재화·상점·entitlement 검증·시즌·월정액·보상 | `WalletCurrencyData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
+| 계수 자원·상점·entitlement 검증·시즌·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
 | 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
@@ -72,16 +72,59 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 `PersistenceRuntimePolicyData.csv`는 플레이어 저장 payload 형식과 분리된 운영 정책입니다. `AUTOSAVE_*`와 `LOAD_RETRY_*`는 서버 저장·로드, `CLIENT_LOAD_POLL_*`은 서버가 클라이언트 DTO로 투영하는 최초 로드 polling, `AUTO_SNAPSHOT_*`은 자동 탐험 상세/요약 보존을 소유합니다. `schemaVersion`, DataStorage 결과 코드, 안정 저장 key는 이 표에서 바꾸지 않습니다.
 
+## 계수 자원 원장 — 새 아이템 추가·상점 등록·복구
+
+세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 골드는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
+
+두 열의 역할이 다릅니다.
+
+- `store` — **물리 저장 위치**. `GOLD`(Resources의 단일 정수) / `WALLET`(Resources의 맵) / `STACKABLE`(Inventory의 맵) 셋뿐입니다. 세 통이 합쳐지지 않은 이유는 유료 재화가 2단계 결제를 쓰고, Inventory payload에는 장비 인스턴스가 같이 있어서 골드가 바뀔 때마다 다시 쓰면 안 되기 때문입니다.
+- `category` — **의미 태그**. `CURRENCY`·`CONSUMABLE`·`TICKET`·`COSMETIC`·`MATERIAL`·`GROWTH_STONE`·`ENGRAVING`. 이 표를 사람이 훑을 때 정렬·필터하는 열이고, 창고 stackable 투영이 행마다 그대로 넘겨받습니다. 화면을 이 태그로 묶는 기능은 아직 없습니다 — 태그로 조회하는 코드가 생길 때 인덱스를 추가합니다. 지금 값을 바꿔도 지급·소모 라우팅에는 영향이 없습니다(라우팅은 `store`만 봅니다).
+
+새 아이템 하나를 추가하는 절차는 이렇습니다.
+
+1. `ResourceLedgerData.csv`에 행을 추가합니다. `sortOrder`는 다른 행과 겹치지 않는 값, `store`는 위 셋 중 하나, `category`는 위 태그 중 하나, `maintainerNote`는 비워 둘 수 없습니다. `initialAmount`는 신규 계정 기본 보유량, `makerTestMinimum`은 Maker 테스트에서만 채워 주는 하한이고 `initialAmount`보다 작으면 로드가 실패합니다.
+2. 여기까지가 **지급·소모가 동작하는 최소 조건**입니다. 코드는 손대지 않습니다 — `ResourceLedgerDomainLogic`이 `store`를 보고 라우팅합니다.
+
+여기서 끝나는 건 "원장이 아는 아이템"까지입니다. **화면에 보이게** 하려면 두 가지가 더 필요합니다.
+
+3. 창고·성장 화면에 이름·아이콘·설명을 띄우려면 `GrowthItemCatalogData.csv`에 행을 추가합니다. `quantitySource`는 원장의 `store`와 일치해야 합니다(`WALLET`↔`WALLET`, `STACKABLE`↔`STACKABLE`). 어긋나면 화면이 반대쪽 맵에서 잔량을 읽어 보유량 0으로 보이므로, `GrowthItemCatalogLogic`이 서버 로드에서 `GROWTH_ITEM_QUANTITY_SOURCE_MISMATCH`로 거부합니다. `titleKey`/`descriptionKey`에 적은 locale key도 함께 추가합니다(`Locale*Data.csv` + `ContentLocaleKeys.csv`).
+4. 상점에 올릴 거라면 아래 상점 절차를 따릅니다. 상점 행에는 `shop.wallet.<itemId>` locale key가 **강제**입니다.
+
+`DataSetManifestData.csv`는 손대지 않아도 됩니다. 이 표는 `MINIMUM` 모드라 행이 늘어나는 건 통과하고, 줄어들 때만 걸립니다. **행을 지울 때는** 그 하한(`minRows`)도 같이 내려야 게이트를 통과합니다 — 지우는 쪽에만 확인 절차가 붙는 게 의도입니다.
+
+스킬석만 예외입니다. `skill_stone.<skillId>`는 스킬 마스터에서 생성되는 동적 ID 계열이라 원장에 스킬마다 행을 만들지 않습니다. 이 접두사는 `ResourceLedgerCatalogLogic.DynamicStackablePrefix`가 소유하고, `Contains`/`GetStore`가 행 없는 이 계열까지 답해 줍니다. 그래서 우편·상점 카탈로그의 FK 검증은 접두사를 따로 알 필요가 없고, 스킬석을 지급하는 상점 행도 그대로 통과합니다.
+
+상점에 올리려면 `ShopProductData.csv`에 행을 추가합니다.
+
+- `grantKind=ITEM`, `grantItemId=<원장 itemId>`. 상점은 그 ID가 재화인지 창고 아이템인지 몰라도 됩니다.
+- `currencyKey`는 **가격을 받을** 재화(`dimension_crystal` / `expedition_token` / `world_coin`), `grantItemId`는 **지급할** 아이템입니다. 둘을 혼동하지 않습니다.
+- `category`는 상점 탭(`CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
+- locale key 4개가 필요합니다: `shop.product.<소문자 productId>.name` / `.description` / `.grant`, 그리고 지급 아이템 이름인 `shop.wallet.<소문자 grantItemId>`. 마지막 키는 `tools/msw/audit_localization.cjs`가 상점 행마다 강제하며 없으면 `LOCALE_SHOP_GRANT_KEY_MISSING:<grantItemId>`로 실패합니다. 접두사가 `wallet`인 건 과거 이름이 남은 것이고, 지금은 창고 아이템에도 같은 접두사를 씁니다 — 키 전체를 개칭하면 로케일 표와 키 레지스트리만 대량으로 흔들리고 검증 대상은 그대로여서 그대로 뒀습니다.
+- `grantItemId`가 원장에 없으면 `MonetizationCatalogLogic`이 시작 시 로드를 거부합니다. 오타는 플레이어가 사서 아무것도 못 받는 대신 부팅에서 걸립니다.
+- `MONTHLY`·`SEASON_PREMIUM`·`ROSTER_SLOT`·`COSMETIC`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다.
+
+유저에게 아이템을 복구해 줄 때는 우편을 씁니다.
+
+1. `GeneralMailTemplateData.csv`에 행을 추가하고 `attachmentJson`을 `{"items":{"<itemId>":<수량>, ...}}`로 씁니다. 통을 나눠 쓰지 않습니다 — 골드·재화·창고 아이템을 한 맵에 섞어도 원장이 각각 제 위치로 보냅니다.
+2. 장비 인스턴스는 세는 자원이 아니므로 따로 씁니다: `{"equipment":[{"templateId":"<...>"}]}`. 한 첨부에 `items`와 `equipment`를 함께 둘 수 있습니다.
+3. 전체 대상은 운영자 명령 `MAIL_GLOBAL <templateId> <campaignId>`, **한 사람 대상은 `MAIL_USER <userId> <templateId> <deliveryId>`**입니다(`mailuser`, `mail.user`). 오프라인 유저도 큐에 들어가므로 접속을 기다릴 필요가 없고, `deliveryId`가 중복 발송 방지 키입니다.
+4. 원장에 없는 ID를 적으면 `MailCatalogLogic`이 `MAIL_ATTACHMENT_ITEM_INVALID:<templateId>:<itemId>`로 카탈로그 로드를 거부합니다. 수량이 문자열·음수·소수인 경우도 같은 코드에 `<itemId>#amount` 형태로 걸립니다. 잘못 보낸 우편이 수령 단계에서만 실패하는 상황을 막습니다.
+
+옛 `{"wallet":{...}}` / `{"stackables":{...}}` 형태도 계속 읽습니다. 이미 유저 우편함에 들어간 메일이 있기 때문입니다. 새로 작성할 때는 `items`만 씁니다.
+
+퀘스트·업적 보상(`ObjectiveDefinitionData.csv`의 `rewardJson`)도 같은 첨부 문법과 같은 검증을 씁니다. `{"items":{"<itemId>":<수량>}}`로 쓰고, 골드와 재화·창고 아이템을 한 맵에 섞어도 됩니다. 원장에 없는 ID나 문자열·음수·소수 수량은 `ObjectiveCatalogLogic`이 `OBJECTIVE_REWARD_ITEM_INVALID:<objectiveId>:<itemId>` (수량 오류는 `<itemId>#amount`)로 로드에서 거부합니다. 오타가 있으면 그 퀘스트가 COMPLETABLE까지 간 뒤 수령에서만 실패하는 대신 부팅에서 걸립니다.
+
 장비·인벤토리는 아래 네 표의 역할을 섞지 않습니다.
 
 | 표 | PK/FK | 사람이 수정하는 내용 |
 |---|---|---|
 | `EquipmentCatalogData.csv` | PK `templateId` | canonical 장비 정의, slot, 레벨, 전투 수치, `optionsJson`, 행별 기존 `legacyAlias` |
 | `EquipmentAliasData.csv` | PK `alias`; FK `templateId` → `EquipmentCatalogData.templateId` | 추가 구버전·호환 ID를 canonical 장비로 연결 |
-| `InventoryStackableData.csv` | PK `stackableId` | 인벤토리 내부 stackable 종류, category, 최초 수량, 표시 순서 |
-| `EquipmentDismantleRewardData.csv` | 복합 PK `(equipmentLevel, rewardId)`; FK `rewardId` → `WalletCurrencyData.walletKey` | 장비 레벨별 지갑 재화와 지급량 |
+| `ResourceLedgerData.csv` | PK `itemId` | 모든 계수 자원의 종류, 물리 저장 위치(`store`), 의미 태그(`category`), 최초 수량, Maker 테스트 하한, 표시 순서 |
+| `EquipmentDismantleRewardData.csv` | 복합 PK `(equipmentLevel, rewardId)`; FK `rewardId` → `ResourceLedgerData.itemId` | 장비 레벨별 분해 보상과 지급량 |
 
-분해 보상의 `rewardId`는 `InventoryStackableData.stackableId`가 아닙니다. 새 분해 재화를 추가할 때는 먼저 `WalletCurrencyData.csv`에 활성 `walletKey`를 추가하고, 모든 장비 레벨에 같은 reward ID 집합을 빠짐없이 작성합니다. 각 레벨에는 양수 보상이 적어도 하나 있어야 하며 현재 레벨 범위는 1~10으로 연속이어야 합니다. `InventoryOperationCatalogLogic`은 알 수 없는 wallet FK, 중복 `(equipmentLevel,rewardId)`, 빠진 레벨, reward 집합 불일치, 전부 0인 레벨을 시작 시 거부합니다. alias를 추가할 때는 canonical 장비를 먼저 만들고 `EquipmentAliasData.templateId`로 연결하며, 저장된 canonical `templateId`를 alias로 일괄 교체하지 않습니다.
+분해 보상의 `rewardId`는 원장의 `itemId`이며, **`store=WALLET` 행만 쓸 수 있습니다**. `InventoryOperationCatalogLogic:LoadDismantleRewards`의 FK가 지갑 정의를 조회하므로 `STACKABLE` 행을 적으면 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`라는, 원인이 드러나지 않는 코드로 로드가 거부됩니다. 새 분해 보상을 추가할 때는 먼저 `ResourceLedgerData.csv`에 `store=WALLET` 활성 행을 추가하고, 모든 장비 레벨에 같은 reward ID 집합을 빠짐없이 작성합니다. 각 레벨에는 양수 보상이 적어도 하나 있어야 하며 현재 레벨 범위는 1~10으로 연속이어야 합니다. `InventoryOperationCatalogLogic`은 알 수 없는 원장 FK, 중복 `(equipmentLevel,rewardId)`, 빠진 레벨, reward 집합 불일치, 전부 0인 레벨을 시작 시 거부합니다. alias를 추가할 때는 canonical 장비를 먼저 만들고 `EquipmentAliasData.templateId`로 연결하며, 저장된 canonical `templateId`를 alias로 일괄 교체하지 않습니다.
 
 `SquadRuleData.csv`는 일반 소대 슬롯 수·정원과 RAID/Champions 편성 인원을 한 곳에서 소유합니다. `SquadRuleCatalogLogic`은 정확한 필수 행·정수 범위·정렬 순서뿐 아니라 `REGULAR_MEMBER_REQUIRED = REGULAR_MEMBER_MAX`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED = CHAMPIONS_SOURCE_MEMBER_REQUIRED + 1` 관계를 모두 통과한 뒤에만 게시합니다. 최초 로그인 대기 소대 ID도 같은 Catalog의 안정 ID 생성기를 사용하되 payload DTO는 상위 bootstrap이 소유합니다. 저장된 `squadId`는 외래키이므로 출시 후 접두사나 형식을 바꾸려면 migration을 먼저 구현합니다.
 

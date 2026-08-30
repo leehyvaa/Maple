@@ -1,5 +1,7 @@
 # Expedition Maintenance Storage / Material Inventory / Promotion Implementation Plan
 
+> **부분 supersede (기록 보존)** — 이 계획의 `InventoryStackableData.csv` / `WalletCurrencyData.csv` 관련 절(§3.3, 매니페스트 하한, 실행 순서 4번, 파일 목록)은 두 표가 `ResourceLedgerData.csv` 하나로 통합·삭제되면서 무효입니다. 현행 절차는 `RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md`가 정본입니다. 본문은 당시 판단의 기록이므로 소급 수정하지 않습니다.
+>
 > Source mission: `Docs/missions/mission_promotion_storage_plan.md`
 >
 > Mode: **planning only**. This document is the implementation artifact; no gameplay/UI/data implementation is performed by this mission.

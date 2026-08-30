@@ -292,7 +292,9 @@ script PendingJobSupportLogic extends Logic
 			string kind, string characterId, string clientActionId, any characterData, any resources, any inventory)
 		-- Validates, charges, and persists one facility lifecycle job.
 		local data = dataIn
+		---@type PlayerResourceComponent
 		local resourcesHandle = resources
+		---@type PlayerInventoryComponent
 		local inventoryHandle = inventory
 		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=START kind=" .. tostring(kind))
 		local lifecycle = pendingJobs:EnsureLifecycle()
@@ -314,49 +316,29 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
-		local split = _FacilityPromotionCatalogLogic:SplitCostEntries(result.job.costSnapshot or {},
+		-- One charge for the whole cost, whatever mix of gold, currency, and warehouse items it is.
+		-- This used to be three classify-then-charge blocks with three rollbacks; the ledger decides
+		-- routing and proves affordability across every store before it writes, so there is one
+		-- failure path and no partially applied charge to unwind.
+		local costs = _ResourceLedgerDomainLogic:WithGold(result.job.costSnapshot or {},
 			result.job.goldCostSnapshot or 0)
-		if not split.ok then
+		local charged = costs
+		if costs.ok then
+			charged = _ResourceLedgerSupportLogic:Spend(resourcesHandle, inventoryHandle,
+				"lifecycle-cost:" .. clientActionId, costs.entries)
+		end
+		if not charged.ok then
 			lifecycle.jobs[result.job.jobId] = nil
 			lifecycle.appliedOps[clientActionId] = nil
 			lifecycle.nextSequence -= 1
-			return { ok = false, code = split.code, mutated = false, lifecycle = lifecycle }
-		end
-		local goldCost = split.goldAmount
-		local walletCosts = split.walletEntries
-		local stackableCosts = split.stackableEntries
-		if goldCost > 0 then
-			local spentGold = resourcesHandle:SpendGoldOnce("lifecycle-gold-cost:" .. clientActionId, goldCost)
-			if not spentGold.ok then
-				lifecycle.jobs[result.job.jobId] = nil
-				lifecycle.appliedOps[clientActionId] = nil
-				lifecycle.nextSequence -= 1
-				return { ok = false, code = spentGold.code, mutated = false, lifecycle = lifecycle }
-			end
-		end
-		if split.hasWallet then
-			local spentWallet = resourcesHandle:SpendWalletOnce("lifecycle-wallet-cost:" .. clientActionId, walletCosts)
-			if not spentWallet.ok then
-				lifecycle.jobs[result.job.jobId] = nil
-				lifecycle.appliedOps[clientActionId] = nil
-				lifecycle.nextSequence -= 1
-				return { ok = false, code = spentWallet.code, mutated = false, lifecycle = lifecycle }
-			end
-		end
-		if split.hasStackable then
-			if inventoryHandle == nil then
-				lifecycle.jobs[result.job.jobId] = nil
-				lifecycle.appliedOps[clientActionId] = nil
-				lifecycle.nextSequence -= 1
-				return { ok = false, code = "INVENTORY_NOT_READY", mutated = false, lifecycle = lifecycle }
-			end
-			local spentStackables = inventoryHandle:SpendStackablesOnce("lifecycle-stackable-cost:" .. clientActionId, stackableCosts)
-			if not spentStackables.ok then
-				lifecycle.jobs[result.job.jobId] = nil
-				lifecycle.appliedOps[clientActionId] = nil
-				lifecycle.nextSequence -= 1
-				return { ok = false, code = spentStackables.code, mutated = false, lifecycle = lifecycle }
-			end
+			-- `mutated = false` is deliberate even when the ledger reports it wrote one store before
+			-- failing on the next. Do not propagate `charged.mutated` here: `FacilityJobApplicationLogic
+			-- :FinalizeUnitOfWork` commits when `result.ok or result.mutated` and rolls back otherwise,
+			-- and its unit enlists PendingJobs, Resources, and Inventory together. Reporting `false`
+			-- is what makes it roll back -- restoring every participant's payload and re-hydrating the
+			-- memoized tables -- so the partial charge is undone. Reporting `true` would commit it and
+			-- leave the player charged for a job that does not exist.
+			return { ok = false, code = charged.code, mutated = false, lifecycle = lifecycle }
 		end
 		data.lifecycle = lifecycle
 		data.dataVersion += 1
@@ -498,9 +480,11 @@ script PendingJobSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportCancelLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
 			string jobId, string clientActionId, any resources, any inventory)
-		-- Cancels one lifecycle job and applies its idempotent wallet, gold, and stackable refund.
+		-- Cancels one lifecycle job and refunds its cost through the ledger in one idempotent grant.
 		local data = dataIn
+		---@type PlayerResourceComponent
 		local resourcesHandle = resources
+		---@type PlayerInventoryComponent
 		local inventoryHandle = inventory
 		local lifecycle = pendingJobs:EnsureLifecycle()
 		if lifecycle == nil then
@@ -511,35 +495,22 @@ script PendingJobSupportLogic extends Logic
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
 		local goldRefund = result.goldRefund or 0
-		if goldRefund > 0 then
-			local refundedGold = resourcesHandle:AddGoldOnce("lifecycle-gold-refund:" .. clientActionId, goldRefund)
-			if not refundedGold.ok then
-				return { ok = false, code = refundedGold.code, mutated = false, lifecycle = lifecycle, job = result.job }
-			end
+		-- The refund is the charge read backwards through the same ledger, which is the point: the
+		-- two paths cannot disagree about which store an id belongs to, and an id no store claims
+		-- fails the cancel instead of being paid out into the wrong balance.
+		local refunds = _ResourceLedgerDomainLogic:WithGold(result.refund or {}, goldRefund)
+		local refunded = refunds
+		if refunds.ok then
+			refunded = _ResourceLedgerSupportLogic:Grant(resourcesHandle, inventoryHandle,
+				"lifecycle-refund:" .. clientActionId, refunds.entries)
 		end
-		-- Same classifier as the charge path, so a refund cannot silently route an item id into the
-		-- wallet store. An id that no store claims fails the cancel instead of being paid out wrong.
-		local split = _FacilityPromotionCatalogLogic:SplitCostEntries(result.refund or {}, goldRefund)
-		if not split.ok then
-			return { ok = false, code = split.code, mutated = false, lifecycle = lifecycle, job = result.job }
-		end
-		if split.hasWallet then
-			local refunded = resourcesHandle:AddWalletOnce("lifecycle-wallet-refund:" .. clientActionId, split.walletEntries)
-			if not refunded.ok then
-				return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job }
-			end
-		end
-		if split.hasStackable then
-			-- Fail closed, mirroring the charge path. Returning ok with mutated=false leaves the
-			-- in-memory cancel unsaved, so the job stays cancellable instead of the player losing
-			-- the item refund while the job is recorded as cancelled.
-			if inventoryHandle == nil then
-				return { ok = false, code = "INVENTORY_NOT_READY", mutated = false, lifecycle = lifecycle, job = result.job }
-			end
-			local refundedStackables = inventoryHandle:AddStackablesOnce("lifecycle-stackable-refund:" .. clientActionId, split.stackableEntries)
-			if not refundedStackables.ok then
-				return { ok = false, code = refundedStackables.code, mutated = false, lifecycle = lifecycle, job = result.job }
-			end
+		if not refunded.ok then
+			-- Same reason as the charge path: `false` here is what drives the unit of work to roll
+			-- back, discarding a refund that only reached some of the stores. `_FacilityLogic:CancelJob`
+			-- already marked the job cancelled in the decoded lifecycle table, and the rollback's
+			-- re-hydrate is what discards that too -- so a half-refunded cancel leaves the job intact
+			-- and retryable rather than cancelled without its money back.
+			return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
 		data.lifecycle = lifecycle
 		data.dataVersion += 1

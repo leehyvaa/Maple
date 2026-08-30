@@ -47,38 +47,9 @@ script FacilityPromotionCatalogLogic extends Logic
 		return _CharacterLifecycleCatalogLogic:ComputeRequiredExp(row.requiredExp, promotion)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table SplitCostEntries(table entries, integer goldAmount)
-		-- Single source of truth for classifying a lifecycle cost or refund map into the gold,
-		-- wallet, and stackable stores. Job start, retirement start, and job cancel all route
-		-- through here so the three paths cannot drift on which id belongs to which store, and
-		-- so an unauthored id is rejected identically on the charge and the refund side.
-		local walletEntries = {}
-		local stackableEntries = {}
-		local hasWallet = false
-		local hasStackable = false
-		for entryId, amount in pairs(entries or {}) do
-			if entryId ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
-				if _InventoryOperationCatalogLogic:ContainsStackable(entryId) or string.sub(entryId, 1, 12) == "skill_stone." then
-					stackableEntries[entryId] = amount
-					hasStackable = true
-				elseif _ResourceEconomyCatalogLogic:GetWalletDefinition(entryId) ~= nil then
-					walletEntries[entryId] = amount
-					hasWallet = true
-				else
-					return { ok = false, code = "LIFECYCLE_COST_ID_INVALID" }
-				end
-			end
-		end
-		return { ok = true, goldAmount = goldAmount or 0, walletEntries = walletEntries,
-			stackableEntries = stackableEntries, hasWallet = hasWallet, hasStackable = hasStackable }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SplitPromotionCosts(table rule)
-		-- Rule-shaped convenience over SplitCostEntries for callers holding a promotion rule.
-		return self:SplitCostEntries(rule ~= nil and rule.costs or {},
-			rule ~= nil and (rule.goldCost or 0) or 0)
-	end
+	-- `SplitCostEntries` / `SplitPromotionCosts` lived here and answered "which store owns this cost
+	-- id" by asking two catalogs in a fixed order. `ResourceLedgerDomainLogic` now owns that question
+	-- for every counted resource in the game, so keeping a second classifier here would recreate the
+	-- drift both methods were written to prevent.
 
 end

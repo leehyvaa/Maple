@@ -332,11 +332,6 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string WalletCopy(string walletKey)
-		return _PresentationCopyCatalogLogic:Text("shop.wallet." .. string.lower(walletKey or ""))
-	end
-
-	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
@@ -508,14 +503,17 @@ script ShopUILogic extends Logic
 			return 0
 		end
 		local grantKind = tostring(product.grantKind or "")
-		local walletKey = tostring(product.walletKey or "")
+		local grantItemId = tostring(product.grantItemId or "")
 		local balances = self.Snapshot.balances or {}
-		local wallet = self.Snapshot.wallet or {}
-		if product.category == "CHARGE" or walletKey == "dimension_crystal" then
-			return tonumber(tostring(balances.dimension_crystal or wallet.dimension_crystal or 0)) or 0
+		-- `wallet` is the owned-count map the server keyed by ledger item id, so one lookup covers a
+		-- currency, the gold scalar, and a warehouse item alike. This screen deliberately does not
+		-- re-derive the store: it cannot read the ledger, and guessing is what produced owned=0 rows.
+		local owned = self.Snapshot.wallet or {}
+		if product.category == "CHARGE" or grantItemId == "dimension_crystal" then
+			return tonumber(tostring(balances.dimension_crystal or owned.dimension_crystal or 0)) or 0
 		end
-		if walletKey ~= "" then
-			return tonumber(tostring(wallet[walletKey] or 0)) or 0
+		if grantItemId ~= "" then
+			return tonumber(tostring(owned[grantItemId] or 0)) or 0
 		end
 		if grantKind == "MONTHLY" then
 			if self.Snapshot.monthlyPassActive == true then
@@ -556,7 +554,7 @@ script ShopUILogic extends Logic
 		if not isvalid(self.ConfirmIcon) then
 			return
 		end
-		local itemId = tostring(product.walletKey or "")
+		local itemId = tostring(product.grantItemId or "")
 		if itemId == "" and product.category == "CHARGE" then
 			itemId = "dimension_crystal"
 		end

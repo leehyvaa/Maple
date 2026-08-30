@@ -317,8 +317,8 @@ Match의 `BASIS_POINTS_DENOMINATOR`를 비교합니다. canonical이 유효하�
 장비·인벤토리 경계도 다음과 같이 정리했습니다.
 
 - `EquipmentCatalogData`가 52개 canonical 장비를, `EquipmentAliasData`가 구버전 alias → `templateId` 호환 FK를 소유합니다. 조회 결과는 alias로 접근해도 항상 canonical `id`를 유지하므로 저장 payload에 호환 alias가 새로 기록되지 않습니다.
-- `InventoryStackableData`는 인벤토리 내부 stackable 24종과 최초 수량만 소유합니다. 장비 분해 산출물은 이 표의 stackable이 아니라 지갑 재화입니다.
-- 기존 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`의 원인은 `EquipmentDismantleRewardData.rewardId`를 stackable ID로 검증한 잘못된 FK였습니다. 현재 `InventoryOperationCatalogLogic`은 `_ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId)`로 `WalletCurrencyData.walletKey`를 검증하고, 레벨 1~10의 연속성·동일 reward 집합·레벨별 양수 보상·복합 key 중복도 함께 검사합니다. 최신 Play의 `DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels=1-10 stackables=24 source=UserDataSet`가 수정 후 원자 로드를 입증합니다.
+- `ResourceLedgerData`가 골드·지갑 재화·창고 stackable을 한 표에서 소유합니다(`store` = 물리 저장 위치, `category` = 의미 태그). 장비 분해 산출물은 이 표의 `store=WALLET` 행입니다. 예전의 `WalletCurrencyData` / `InventoryStackableData` 두 표는 삭제되었습니다.
+- 기존 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`의 원인은 `EquipmentDismantleRewardData.rewardId`를 stackable ID로 검증한 잘못된 FK였습니다. 현재 `InventoryOperationCatalogLogic`은 `_ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId)`로 원장의 `store=WALLET` 행을 검증하고, 레벨 1~10의 연속성·동일 reward 집합·레벨별 양수 보상·복합 key 중복도 함께 검사합니다. 이 카탈로그는 `DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels=1-10 stackables=<N> source=UserDataSet`로 원자 로드를 알립니다. `<N>`은 원장의 `store=STACKABLE` 활성 행 수이므로 원장 표를 늘리면 함께 올라갑니다 — 아래 2026-07-15 관측 블록의 `stackables=24`는 `InventoryStackableData` 시절 수치이고, 원장 통합 후 기준값은 46입니다.
 
 성장방침 저장 계약은 CUSTOM을 **주력 1개 + 서로 다른 보조 2개**로 고정했습니다. 구버전 payload가 여러 주력/보조를 갖거나 중복·무효 stat을 포함하면 `CharacterDataComponent.MigrateToCurrent()`가 모든 지원 schema에서 `CharacterDomainLogic.BackfillCharacter()`를 호출합니다. `GrowthPolicyRulesLogic.NormalizeCustomPolicy()`는 유효한 기존 주력의 첫 값을 주력으로 보존하고, 남은 기존 주력 → 기존 보조 → canonical stat 순서로 보조 2개를 결정론적으로 채워 초기화나 무작위 재선택 없이 이관합니다. 실제 이관 시 `DE-GROWTH CUSTOM_POLICY_MIGRATED character=<id>`를 남깁니다.
 

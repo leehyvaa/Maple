@@ -153,7 +153,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 전쟁 경로 목표와 난이도 | `AllianceWarObjectiveData.csv` | `objectiveId`, `difficultyMin`, `difficultyMax` |
 | 전쟁 점수와 보상 환산 | `AllianceWarScoringData.csv` | `ruleId`, `numberValue` |
 
-모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 활성 `WalletCurrencyData.walletKey`를 참조하며 수량은 양의 정수여야 한다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
+모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 `ResourceLedgerData`에서 `store=WALLET`인 활성 `itemId`를 참조하며 수량은 양의 정수여야 한다. 연맹 공헌도 상점은 지갑 재화만 지급하므로 골드와 창고 아이템은 여기서 지급할 수 없다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
 
 아이덴티티는 `emblem`, `hallBackground`, `trophy`, `monument`마다 활성 `defaultOwned=true` 행이 정확히 하나 필요하다. 보스 가중치 세 항목의 합은 항상 100이어야 한다. 새 전쟁 목표는 점수 처리 방식도 필요하므로 데이터 행만 추가하지 말고 `AllianceLogic.SimulateWar`의 명시적 처리와 검증 allow-list를 함께 확장한다.
 
@@ -165,7 +165,8 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 |---|---|---|
 | 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
-| 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` |
+| 계수 자원(재화·소모품·재료·창고 아이템·골드) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
+| 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
 | 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
 | 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
 | 자동 탐험 결정 | `AutoExplorationScalarRuleData`, `AutoExplorationBandRuleData`, `AutoExplorationScoreRuleData` | `AutoExplorationPolicyCatalogLogic` |
@@ -191,7 +192,24 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 자동 저장·로드 retry/polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData` | `PersistenceRuntimePolicyCatalogLogic` → server persistence와 client-safe retry DTO |
 | 캐릭터 이름 금칙어 | `CharacterReservedNameData` | `CharacterGenerationCatalogLogic` |
 
-`EquipmentDismantleRewardData.rewardId`는 인벤토리 stackable ID가 아니라 활성 `WalletCurrencyData.walletKey`를 참조하는 FK이며, `InventoryOperationCatalogLogic`이 게시 전에 전 행을 검증한다.
+`EquipmentDismantleRewardData.rewardId`는 활성 `ResourceLedgerData` 행 중 **`store=WALLET`인 `itemId`만** 참조하는 FK이며(`InventoryOperationCatalogLogic`이 `_ResourceEconomyCatalogLogic:GetWalletDefinition`으로 판정), 게시 전에 전 행을 검증한다. 분해 산출물은 지갑 재화만이라는 뜻이다 — 창고 stackable을 적으면 로드가 거부된다.
+
+### 6.3 계수 자원 원장
+
+세는 자원은 종류를 가리지 않고 `ResourceLedgerData.csv` 한 표가 소유한다. `store`는 물리 저장 위치(`GOLD` 스칼라 / `WALLET` 맵 / `STACKABLE` 맵)이고, `category`는 기능·운영·UI가 묶어 보는 의미 태그다. 세 저장소는 통합하지 않았다 — 유료 재화의 2단계 결제와, 장비 인스턴스를 함께 담은 Inventory payload의 쓰기 증폭 때문이다. 통합한 것은 **분류와 API**다.
+
+| 계층 | 클래스 | 책임 |
+|---|---|---|
+| CATALOG | `ResourceLedgerCatalogLogic` | 표 로드·검증, `itemId → store/category` 조회, store별·category별 정렬 목록, 저장소별 기본값 |
+| DOMAIN | `ResourceLedgerDomainLogic` | 유일한 지급/소모 진입점. `Grant`/`Spend`(영수증 포함, 컴포넌트 핸들)와 `ApplyToPayloads`(외부 영수증 아래, raw payload), 미등록 ID 거부 |
+
+`store=GOLD` 행은 정확히 하나여야 한다. 골드를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 골드를 특수 store로 격리해 분류만 통합한다.
+
+`ShopProductData.grantKind=ITEM`의 `grantItemId`, `EquipmentDismantleRewardData.rewardId`(단 `store=WALLET` 한정), 우편 첨부 `{"items":{...}}`의 key는 모두 이 표를 향하는 FK이고 각 소비 카탈로그가 로드 시점에 검증한다. `skill_stone.<skillId>`만 예외로, 스킬 마스터에서 생성되는 동적 계열이므로 행을 만들지 않는다. 이 접두사는 `ResourceLedgerCatalogLogic.DynamicStackablePrefix`가 소유하고, `Contains`/`GetStore`가 행 없는 이 계열까지 답하므로 소비 카탈로그는 접두사를 직접 알지 않는다 — CATALOG는 DOMAIN을 호출할 수 없어서(`role_dependencies.csv`) 접두사가 도메인에 있으면 각 카탈로그가 리터럴을 복제하게 된다.
+
+`EntitlementProductData.walletKey`도 `store=WALLET`만 허용한다. 이 열이 `walletDefaults`를 만들고, 그 `walletDefaults`가 다시 시즌·챔피언십 보상 행의 FK 기준이 되므로, 여기서 다른 store의 ID를 통과시키면 아무도 읽지 않는 `wallet.<itemId>` 키가 생기고 보상 행이 그 키로 지급하게 된다(웰컴메일 `wallet.gold`와 같은 실패의 한 단계 위).
+
+지갑 맵 writer(`SupportAddWalletOnce`/`SupportSpendWalletOnce`)는 원장이 다른 store로 판정한 ID를 `WALLET_KEY_INVALID`로 거부한다. 원장이 모르는 ID는 통과시킨다 — 원장보다 먼저 저작된 맵이 남아 있어 거부하면 동작 변경이 되기 때문이다.
 
 `CharacterGenerationRuleData`는 캐릭터 생성 확률·스탯·용량뿐 아니라 외형 성향의 남성적/여성적 선택 가중치, 동일 성향/중성 파츠 선택 가중치, 외형과 스카우트 생성 단계별 `*_SALT`, `*_SEED_OFFSET`, 확률 분모, 이름 suffix modulus, 명시 outfit index stride를 typed 정수 rule로 소유한다. 각 행은 `minValue`, `maxValue`, `ruleKind`를 가지며 잠긴 schema/호환 행은 min=value=max여야 한다. Catalog는 필수 행·정수 타입·범위·확률 상한·`DETERMINISTIC_GENERATION_VERSION`과 정렬된 `COMPATIBILITY_LOCKED` payload fingerprint를 원자 검증한 뒤 게시한다. `AvatarPartPoolData`의 각 행은 `presentationTag`와 선택적 `outfitSetId`를 가지며, Catalog는 태그 enum·세트 ID 형식·각 성향의 생성 가능 후보 존재를 게시 전에 검증한다. seed mixer 자체의 계수와 modulus는 저장 replay를 위한 versioned 알고리즘 계약이므로 versioned deterministic strategy에만 있으며 운영 DB에서 조정하지 않는다.
 

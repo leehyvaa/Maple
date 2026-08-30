@@ -567,6 +567,7 @@ script PlayerInventorySupportLogic extends Logic
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end
+		_ResourceLedgerSupportLogic:ReportMisfiledBalances(data.stackables, "STACKABLE")
 		return { ok = true, changed = changed, payloadJson = _HttpService:JSONEncode(data) }
 	end
 
@@ -584,7 +585,7 @@ script PlayerInventorySupportLogic extends Logic
 				if amount < 0 then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 				end
-				if not _InventoryOperationCatalogLogic:ContainsStackable(key) and string.sub(key, 1, 12) ~= "skill_stone." then
+				if not _InventoryOperationCatalogLogic:ContainsStackable(key) and not _ResourceLedgerCatalogLogic:IsDynamicStackable(key) then
 					return { ok = false, code = "STACKABLE_ID_INVALID", mutated = false }
 				end
 				if (data.stackables[key] or 0) < amount then
@@ -618,7 +619,7 @@ script PlayerInventorySupportLogic extends Logic
 				if amount < 0 then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 				end
-				if not _InventoryOperationCatalogLogic:ContainsStackable(key) and string.sub(key, 1, 12) ~= "skill_stone." then
+				if not _InventoryOperationCatalogLogic:ContainsStackable(key) and not _ResourceLedgerCatalogLogic:IsDynamicStackable(key) then
 					return { ok = false, code = "STACKABLE_ID_INVALID", mutated = false }
 				end
 				data.stackables[key] = (data.stackables[key] or 0) + amount
