@@ -319,9 +319,30 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveSkillBoxClass(table entry)
+		-- One personality per box; locked and unique outrank the authored slot permission.
+		if entry == nil or entry.locked == true then return "LOCKED" end
+		if entry.isUnique == true then return "UNIQUE" end
+		if entry.topAllowed == true then return "TOP" end
+		if entry.activeAllowed == true then return "ACTIVE" end
+		return "PASSIVE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color ResolveSkillBoxBackground(string boxClass)
+		-- Palette: gray locked, orange unique, purple ultimate-capable, blue active-capable, olive passive-only.
+		if boxClass == "LOCKED" then return Color(0.376470588, 0.392156863, 0.419607843, 1) end
+		if boxClass == "UNIQUE" then return Color(0.850980392, 0.466666667, 0.023529412, 1) end
+		if boxClass == "TOP" then return Color(0.415686275, 0.239215686, 0.560784314, 1) end
+		if boxClass == "ACTIVE" then return Color(0.184313725, 0.419607843, 0.541176471, 1) end
+		return Color(0.368627451, 0.419607843, 0.227450980, 1)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyCharacterSkillBoxes(table entries, table buttons, string lockedSkillLabel)
 		-- Renders the six read-only skill boxes while preserving hover input for locked slots.
 		local lockedCount = 0
+		local classes = {}
 		for index, button in ipairs(buttons or {}) do
 			local entry = entries ~= nil and entries[index] or nil
 			if button ~= nil and isvalid(button.Entity) and entry ~= nil then
@@ -329,13 +350,15 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				button.Enable = true
 				button.Entity.TextGUIRendererComponent.Text = entry.locked == true
 					and lockedSkillLabel or (entry.name or "")
-				local background = entry.locked == true and Color(0.38, 0.38, 0.38, 1)
-					or (entry.isUnique == true and Color(0.85, 0.38, 0.05, 1)
-						or (entry.isElevated == true and Color(0.64, 0.34, 0.06, 1)
-							or Color(0.36, 0.22, 0.12, 1)))
-				button.Entity.SpriteGUIRendererComponent.Color = background
+				local boxClass = self:ResolveSkillBoxClass(entry)
+				local sprite = button.Entity.SpriteGUIRendererComponent
+				sprite.Color = self:ResolveSkillBoxBackground(boxClass)
+				sprite.Outline = boxClass == "TOP" -- gold frame marks the ultimate-capable box only
+				sprite.OutlineColor = Color(0.968627451, 0.788235294, 0.294117647, 1)
+				sprite.OutlineWidth = 3
 				button.Entity.TextGUIRendererComponent.FontColor = entry.locked == true
 					and Color(0.78, 0.78, 0.78, 1) or Color(1, 0.95, 0.78, 1)
+				table.insert(classes, tostring(index) .. ":" .. boxClass)
 				if entry.locked == true then
 					lockedCount += 1
 				end
@@ -345,19 +368,23 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local unique = entries ~= nil and entries[6] or nil
 		log("DE-MAINT SKILL_PANEL count=" .. tostring(entries ~= nil and #entries or 0)
 			.. " locked=" .. tostring(lockedCount)
+			.. " classes=" .. table.concat(classes, ",")
 			.. " slot5=" .. tostring(slot5 ~= nil and slot5.name or "")
 			.. " unique=" .. tostring(unique ~= nil and unique.name or ""))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowSkillTooltip(table entry, Entity tooltip)
-		-- Displays one skill tooltip using the same fixed overlay pattern as personality traits.
+		-- Tier-coloured name then the generated body, and nothing else: slot index and permission
+		-- are already carried by the box background colour, so repeating them here was just noise.
 		if entry == nil or not isvalid(tooltip) then
 			return
 		end
-		tooltip.TextGUIRendererComponent.Text = tostring(entry.name or "") .. "\n" .. tostring(entry.detail or "")
+		tooltip.TextGUIRendererComponent.Text = _SkillDescriptionPresenterLogic:ComposeTooltip(
+			entry.name or "", entry.grade or "", entry.detail or "")
 		tooltip.Enable = true
 		log("DE-MAINT SKILL_TOOLTIP_OPEN name=" .. tostring(entry.name or "")
+			.. " grade=" .. tostring(entry.grade or "")
 			.. " locked=" .. tostring(entry.locked == true))
 	end
 

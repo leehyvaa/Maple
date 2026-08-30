@@ -1,0 +1,449 @@
+@Logic
+script SkillDescriptionPresenterLogic extends Logic
+	-- Builds the skill tooltip: a tier-coloured title plus a plain-language body assembled from the
+	-- authored effect rows. Sentences are LocaleDataSet templates fetched by key (code-side Korean is
+	-- rejected by CODE_TEXT_LITERAL / LOCALE_MLUA_HARDCODE, and a whole-sentence template also lets a
+	-- translator reorder around the numbers). The numbers are read from the effect rows at render
+	-- time, so a balance pass on SkillCatalogData.csv cannot leave the tooltip quoting a stale value.
+
+	property table EffectNounKeyCache = nil
+
+	property table TargetKeyCache = nil
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string localeKey)
+		-- Single funnel for player-visible copy so no sentence can be hardcoded by accident.
+		return _PresentationCopyCatalogLogic:Text(localeKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Fill(string template, string first, string second, string third)
+		-- Templates carry {0}/{1}/{2}. Percent signs inside the substituted values must be doubled
+		-- first because gsub treats % as an escape character in the replacement string.
+		local a = string.gsub(tostring(first or ""), "%%", "%%%%")
+		local b = string.gsub(tostring(second or ""), "%%", "%%%%")
+		local c = string.gsub(tostring(third or ""), "%%", "%%%%")
+		local filled = string.gsub(template, "{0}", a)
+		filled = string.gsub(filled, "{1}", b)
+		return (string.gsub(filled, "{2}", c))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GradeColorHex(string grade)
+		-- COMMON through ULTIMATE map onto the five tier colours used across the skill UI.
+		local key = string.upper(grade or "")
+		if key == "ULTIMATE" then return "#E2AA3B" end
+		if key == "LEGENDARY" then return "#9258D6" end
+		if key == "EPIC" then return "#3E7BC4" end
+		if key == "RARE" then return "#3FAE8A" end
+		return "#8B929C"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ColorizeName(string name, string grade)
+		-- A locked slot has no name, and an empty colour span would only leave a stray blank line.
+		local label = tostring(name or "")
+		if label == "" then
+			return ""
+		end
+		return "<color=" .. self:GradeColorHex(grade) .. ">" .. label .. "</color>"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ComposeTooltip(string name, string grade, string detail)
+		-- Joins the coloured title to the body, dropping the whole title block when there is no name.
+		local title = self:ColorizeName(name, grade)
+		if title == "" then
+			return tostring(detail or "")
+		end
+		return title .. "\n\n" .. tostring(detail or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Num(number value)
+		-- One decimal, rounded half away from zero, trailing .0 trimmed. Negatives need the mirrored
+		-- form because math.floor(-10.5) is -11, which would print an authored -1 as "-1.1".
+		local raw = value or 0
+		local scaled = raw * 10
+		local rounded = (raw >= 0 and math.floor(scaled + 0.5) or -math.floor(-scaled + 0.5)) / 10
+		if rounded == math.floor(rounded) then
+			return tostring(math.floor(rounded))
+		end
+		return tostring(rounded)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Signed(number value)
+		-- Modifier rows read as gains or losses, so the sign carries meaning and stays visible.
+		if (value or 0) > 0 then
+			return "+" .. self:Num(value)
+		end
+		return self:Num(value)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table TargetKeys()
+		-- Lazily built so the first hover works regardless of which side ran OnBeginPlay first.
+		if self.TargetKeyCache ~= nil then
+			return self.TargetKeyCache
+		end
+		self.TargetKeyCache = {
+			SELF = "skill.desc.target.self",
+			ALL_ALLIES = "skill.desc.target.allies_all",
+			ALL_IN_BOX_ENEMIES = "skill.desc.target.enemies_box",
+			NEAREST_ENEMY = "skill.desc.target.enemy_nearest",
+			CHAIN_NEAREST_ENEMIES = "skill.desc.target.enemies_chain",
+			LOWEST_HP_RATE_ALLY = "skill.desc.target.ally_lowest_hp",
+			LOWEST_HP_RATE_ENEMY = "skill.desc.target.enemy_lowest_hp",
+			HIGHEST_ATTACK_ENEMY = "skill.desc.target.enemy_top_attack",
+			HIGHEST_MAX_HP_ENEMY = "skill.desc.target.enemy_top_maxhp",
+			HIGHEST_EVASION_ENEMY = "skill.desc.target.enemy_top_evasion",
+			MOST_ACTIVE_SKILLS_ENEMY = "skill.desc.target.enemy_most_actives",
+		}
+		return self.TargetKeyCache
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TargetLabel(string selector)
+		-- An unauthored selector means the combat resolver picks the target, so say exactly that.
+		local key = self:TargetKeys()[string.upper(selector or "")]
+		return self:Copy(key or "skill.desc.target.auto")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BasisLabel(string basis)
+		-- Damage rows scale off one of three authored attack bases.
+		local key = string.upper(basis or "")
+		if key == "MAGIC_ATTACK" then return self:Copy("skill.desc.basis.magic") end
+		if key == "WEAPON_ATTACK_TYPE" then return self:Copy("skill.desc.basis.weapon") end
+		return self:Copy("skill.desc.basis.physical")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EnumCopy(string prefix, string value, string allowed, string fallback)
+		-- Enum ids map straight onto locale keys, so one lookup replaces several if-chains. The
+		-- allowed list stops an unauthored id from resolving to a key that was never written.
+		local id = string.lower(value or "")
+		if id ~= "" and string.find(allowed, "|" .. id .. "|", 1, true) ~= nil then
+			return self:Copy(prefix .. id)
+		end
+		return self:Copy(fallback)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatLabel(string stat)
+		-- Stat ids are authored lowercase in the effect rows.
+		return self:EnumCopy("skill.desc.stat.", stat, "|str|agi|vit|int|sense|luck|",
+			"skill.desc.stat.generic")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ElementLabel(string element)
+		-- Only the authored elemental keywords appear in resist and damage rows.
+		return self:EnumCopy("skill.desc.element.", element, "|fire|ice|electric|poison|",
+			"skill.desc.element.generic")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatusLabel(string status)
+		-- Status names shown here match the ones the combat log uses.
+		return self:EnumCopy("skill.desc.status.", status, "|weaken|stun|slow|vulnerable|mana_seal|",
+			"skill.desc.status.generic")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string KindLabel(string kind)
+		-- Slot skills are active or passive; the per-character skill is its own kind.
+		return self:EnumCopy("skill.desc.kind.", kind, "|passive|unique|", "skill.desc.kind.active")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EffectNounKeys()
+		-- Modifier-family ops share one sentence shape, so each only needs a noun key.
+		if self.EffectNounKeyCache ~= nil then
+			return self.EffectNounKeyCache
+		end
+		self.EffectNounKeyCache = {
+			MODIFY_EVASION_PP = "skill.desc.noun.evasion",
+			EVASION_PP = "skill.desc.noun.evasion",
+			MODIFY_WATCH_REST_AMBUSH_PP = "skill.desc.noun.ambush_risk",
+			MODIFY_MINING_YIELD_RATE = "skill.desc.noun.mining_yield",
+			MINING_YIELD_RATE = "skill.desc.noun.mining_yield",
+			MODIFY_MOVE_SUPPLY_FLAT = "skill.desc.noun.move_supply",
+			MODIFY_EXTRA_RESOURCE_RATE_PP = "skill.desc.noun.extra_resource",
+			EXTRA_RESOURCE_RATE_PP = "skill.desc.noun.extra_resource",
+			MODIFY_STATUS_DURATION_RATE = "skill.desc.noun.status_duration_taken",
+			STATUS_DURATION_REDUCTION_RATE = "skill.desc.noun.status_duration_taken",
+			MODIFY_COMMON_FARM_YIELD_RATE = "skill.desc.noun.farm_yield_common",
+			MODIFY_RARE_FARM_RATE_PP = "skill.desc.noun.farm_rate_rare",
+			MODIFY_DAMAGE_DONE_RATE = "skill.desc.noun.damage_done",
+			MODIFY_HEALING_DONE_RATE = "skill.desc.noun.healing_done",
+			HEALING_DONE_RATE = "skill.desc.noun.healing_done",
+			REDIRECT_ALLY_DAMAGE_RATE = "skill.desc.noun.redirect_ally_damage",
+			MODIFY_RARE_REWARD_WEIGHT_RATE = "skill.desc.noun.rare_reward_weight",
+			RARE_REWARD_WEIGHT_RATE = "skill.desc.noun.rare_reward_weight",
+			MODIFY_HIDDEN_REWARD_WEIGHT_RATE = "skill.desc.noun.hidden_reward_weight",
+			PARTY_MOBILITY_FLAT = "skill.desc.noun.party_mobility",
+			PORT_DETECTION_SENSE_FLAT = "skill.desc.noun.port_detect_sense",
+			PORT_DETECTION_RANGE_FLAT = "skill.desc.noun.port_detect_range",
+			MODIFY_SELF_DAMAGE_REDUCTION_PP = "skill.desc.noun.self_damage_reduction",
+			MODIFY_CLOSER_ALLY_DAMAGE_REDUCTION_PP = "skill.desc.noun.ally_damage_reduction",
+			MODIFY_DAMAGE_REDUCTION_PP = "skill.desc.noun.damage_reduction",
+			ALL_DAMAGE_REDUCTION_PP = "skill.desc.noun.all_damage_reduction",
+			MODIFY_MAX_HP_RATE = "skill.desc.noun.max_hp",
+			MAGIC_DAMAGE_RATE = "skill.desc.noun.magic_damage",
+			PHYSICAL_DAMAGE_RATE = "skill.desc.noun.physical_damage",
+			AMBUSH_DAMAGE_RATE = "skill.desc.noun.ambush_damage",
+			ACTIVE_COOLDOWN_RATE = "skill.desc.noun.active_cooldown",
+			INJURY_RESIST_PP = "skill.desc.noun.injury_resist",
+			PRECISION_HIT_PP = "skill.desc.noun.precision_hit",
+			OVERHEAL_TO_SHIELD_RATE = "skill.desc.noun.overheal_to_shield",
+			PARTY_LUCK_CALC_FLAT = "skill.desc.noun.party_luck",
+			TRACE_DURATION_FLAT = "skill.desc.noun.trace_duration",
+		}
+		return self.EffectNounKeyCache
+	end
+
+	@ExecSpace("ClientOnly")
+	method number LevelValue(table effect, integer level)
+		-- Unique skills author one value per level band; slot skills author a single scalar.
+		local byLevel = effect.values_by_level or effect.values_pp_by_level
+		if type(byLevel) == "table" and #byLevel > 0 then
+			local index = math.max(1, math.min(#byLevel, math.floor(level or 1)))
+			return byLevel[index] or 0
+		end
+		if effect.value ~= nil then return effect.value end
+		if effect.value_pp ~= nil then return effect.value_pp end
+		if effect.rate ~= nil then return effect.rate end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatAmount(string op, table effect, integer level)
+		-- Percentage points, plain rates, and flat counts all arrive in `value`, so the unit is
+		-- inferred: a `_PP` op or a `values_pp_by_level` row is points, a magnitude below 1 is a
+		-- rate, and anything left is already a flat count.
+		local amount = self:LevelValue(effect, level)
+		if effect.values_pp_by_level ~= nil or effect.value_pp ~= nil
+			or string.sub(op, -3) == "_PP" then
+			return self:Signed(amount) .. "%p"
+		end
+		if string.sub(op, -5) == "_FLAT" then
+			return self:Signed(amount)
+		end
+		if amount > -1 and amount < 1 then
+			return self:Signed(amount * 100) .. "%"
+		end
+		return self:Signed(amount)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string WithDuration(string sentence, table effect)
+		-- A buff only reads as temporary when the authored row actually carries a duration.
+		local seconds = effect.duration_sec or 0
+		if seconds > 0 then
+			return self:Fill(self:Copy("skill.desc.eff.duration"), sentence, self:Num(seconds), "")
+		end
+		return sentence
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeDamage(table effect)
+		-- Headline multiplier plus whichever optional riders the row authored, one bullet each.
+		local text = self:Fill(self:Copy("skill.desc.eff.damage"), self:BasisLabel(effect.basis),
+			self:Num((effect.multiplier or 0) * 100), "")
+		if effect.element ~= nil then
+			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.damage_element"),
+				self:ElementLabel(effect.element), "", "")
+		end
+		if (effect.hit_bonus_pp or 0) ~= 0 then
+			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.damage_hit"),
+				self:Num(effect.hit_bonus_pp), "", "")
+		end
+		if (effect.ignore_physical_reduction_pp or 0) ~= 0 then
+			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.damage_pierce_reduction"),
+				self:Num(effect.ignore_physical_reduction_pp), "", "")
+		end
+		if (effect.target_evasion_ignore_rate or 0) ~= 0 then
+			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.damage_pierce_evasion"),
+				self:Num((effect.target_evasion_ignore_rate or 0) * 100), "", "")
+		end
+		local conditional = effect.conditional_final_rate
+		if type(conditional) == "table" and (conditional.value or 0) ~= 0 then
+			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.damage_conditional"),
+				self:Num((conditional.value or 0) * 100), "", "")
+		end
+		return text
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeHealOrShield(string op, table effect)
+		-- Heal scales off a flat base plus INT; shield is authored as a share of max HP.
+		if op == "SHIELD" then
+			return self:WithDuration(self:Fill(self:Copy("skill.desc.eff.shield"),
+				self:Num((effect.max_hp_rate or 0) * 100), "", ""), effect)
+		end
+		local text = self:Fill(self:Copy("skill.desc.eff.heal"), self:Num(effect.base or 0),
+			self:Num(effect.int_scale or 0), "")
+		if (effect.multiplier or 1) ~= 1 then
+			text = text .. "\n· " .. self:Fill(self:Copy("skill.desc.eff.heal_multiplier"),
+				self:Num((effect.multiplier or 1) * 100), "", "")
+		end
+		return text
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeStrike(string op, table effect)
+		-- Multi-target and multi-hit damage each get their own sentence shape.
+		if op == "CHAIN_DAMAGE" then
+			local percents = {}
+			for _, value in ipairs(effect.multipliers or {}) do
+				table.insert(percents, self:Num(value * 100) .. "%")
+			end
+			return self:Fill(self:Copy("skill.desc.eff.chain_damage"), self:BasisLabel(effect.basis),
+				table.concat(percents, " -> "), "")
+		end
+		return self:Fill(self:Copy("skill.desc.eff.multi_hit"), self:BasisLabel(effect.total_basis),
+			self:Num((effect.total_multiplier or 0) * 100), self:Num(effect.hits or 1))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeSpecial(string op, table effect, integer level)
+		-- Ops whose sentence shape does not fit the shared modifier template.
+		if op == "CHAIN_DAMAGE" or op == "MULTI_HIT_DAMAGE" then
+			return self:DescribeStrike(op, effect)
+		end
+		if op == "APPLY_STATUS" then
+			if (effect.magnitude or 0) ~= 0 then
+				return self:WithDuration(self:Fill(self:Copy("skill.desc.eff.status_magnitude"),
+					self:StatusLabel(effect.status), self:Num((effect.magnitude or 0) * 100), ""), effect)
+			end
+			return self:WithDuration(self:Fill(self:Copy("skill.desc.eff.status"),
+				self:StatusLabel(effect.status), "", ""), effect)
+		end
+		if op == "DISPEL_ONE_STATUS" then
+			return self:Fill(self:Copy("skill.desc.eff.dispel"),
+				self:Num((effect.rate or 0) * 100), "", "")
+		end
+		if op == "TAUNT" then
+			return self:Fill(self:Copy("skill.desc.eff.taunt"), self:Num(effect.max_targets or 0), "", "")
+		end
+		if op == "MODIFY_DAMAGE_REDUCTION" then
+			return self:Fill(self:Copy("skill.desc.eff.damage_reduction"),
+				self:Num(effect.physical_pp or 0), self:Num(effect.magic_pp or 0), "")
+		end
+		if op == "EFFECTIVE_STAT_FLAT" then
+			return self:Fill(self:Copy("skill.desc.eff.stat_flat"), self:StatLabel(effect.stat),
+				self:FormatAmount(op, effect, level), "")
+		end
+		if op == "MODIFY_ELEMENT_RESIST_PP" then
+			return self:Fill(self:Copy("skill.desc.eff.element_resist"),
+				self:ElementLabel(effect.element), self:FormatAmount(op, effect, level), "")
+		end
+		if op == "EXPLORATION_CHECK_RATE" then
+			return self:Fill(self:Copy("skill.desc.eff.exploration_check"),
+				self:FormatAmount(op, effect, level), "", "")
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeEffect(table effect, integer level)
+		-- One authored effect row becomes one bullet, or is dropped when it has no player-facing
+		-- meaning yet. Dropping beats printing a raw op name into the tooltip.
+		local op = string.upper(effect.op or "")
+		if op == "DAMAGE" then
+			return "· " .. self:DescribeDamage(effect)
+		end
+		if op == "HEAL" or op == "SHIELD" then
+			return "· " .. self:DescribeHealOrShield(op, effect)
+		end
+		local special = self:DescribeSpecial(op, effect, level)
+		if special ~= "" then
+			return "· " .. special
+		end
+		local nounKey = self:EffectNounKeys()[op]
+		if nounKey == nil then
+			return ""
+		end
+		return "· " .. self:WithDuration(self:Fill(self:Copy("skill.desc.eff.modifier"),
+			self:Copy(nounKey), self:FormatAmount(op, effect, level), ""), effect)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string HeadlineText(table rule, integer level)
+		-- Tier plus kind, with the level shown only for the level-banded unique skill.
+		local gradeName = _PresentationCopyCatalogLogic:Text("skill.grade."
+			.. string.lower(rule.grade or "common"))
+		local headline = self:Fill(self:Copy("skill.desc.head.line"), gradeName,
+			self:KindLabel(rule.kind), "")
+		if string.upper(rule.kind or "") == "UNIQUE" and (level or 0) > 0 then
+			return self:Fill(self:Copy("skill.desc.head.level"), headline,
+				tostring(math.floor(level)), "")
+		end
+		return headline
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasFinalConsonant(string word)
+		-- The Korean object particle is 을 after a closed syllable and 를 after an open one, so the
+		-- sentence picks between two authored templates instead of printing a clumsy "을(를)".
+		local length = string.len(word)
+		if length < 3 then
+			return false
+		end
+		local lead = string.byte(word, length - 2)
+		local mid = string.byte(word, length - 1)
+		local tail = string.byte(word, length)
+		if lead == nil or mid == nil or tail == nil then
+			return false
+		end
+		local code = ((lead & 0x0F) << 12) | ((mid & 0x3F) << 6) | (tail & 0x3F)
+		if code < 0xAC00 or code > 0xD7A3 then
+			return false
+		end
+		return ((code - 0xAC00) % 28) ~= 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TargetSentence(table rule)
+		-- Who the skill lands on, phrased for a player rather than as a raw selector id. Allies and
+		-- self take the "used on" template because "aiming at yourself" would read as an attack.
+		local kind = string.upper(rule.kind or "")
+		if kind == "UNIQUE" then
+			return self:Copy("skill.desc.intro.unique")
+		end
+		local target = self:TargetLabel(rule.targetSelector)
+		if kind == "PASSIVE" then
+			return self:Fill(self:Copy("skill.desc.intro.passive"), target, "", "")
+		end
+		if string.find(string.upper(rule.targetSelector or ""), "ENEM") == nil then
+			return self:Fill(self:Copy("skill.desc.intro.active_friendly"), target, "", "")
+		end
+		local template = self:HasFinalConsonant(target) and "skill.desc.intro.active_enemy_closed"
+			or "skill.desc.intro.active_enemy_open"
+		return self:Fill(self:Copy(template), target, "", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildDescription(table rule, integer level)
+		-- Tooltip body: what tier and kind it is, who it lands on, what it does with real numbers,
+		-- and finally the cooldown.
+		if rule == nil then
+			return self:Copy("skill.desc.fallback")
+		end
+		local lines = { self:HeadlineText(rule, level), "", self:TargetSentence(rule) }
+		for _, effect in ipairs(rule.effects or {}) do
+			local text = self:DescribeEffect(effect, level)
+			if text ~= "" then
+				table.insert(lines, text)
+			end
+		end
+		if (rule.cooldownSec or 0) > 0 then
+			table.insert(lines, "")
+			table.insert(lines, self:Fill(self:Copy("skill.desc.eff.cooldown"),
+				self:Num(rule.cooldownSec), "", ""))
+		end
+		return table.concat(lines, "\n")
+	end
+end
