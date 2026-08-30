@@ -1124,6 +1124,8 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 캐릭터는 정적 단일 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Coat/Pants 또는 Longcoat, Shoes, 1H/2H Weapon avatar item RUID를 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. 편성에서는 전신을, 운영실에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. 전투 replay는 전신 avatar를 재사용하며 권위 판정을 월드 actor 물리에 의존하지 않는다.
 
+대원 기록 외형 선택의 좌우 버튼은 클라이언트에서 인덱스만 변경하고 `PreviewAppearance` 읽기 요청을 보낸다. 서버는 캐릭터 소유권, 헤어·얼굴·의상 인덱스 범위, 보유 날개를 검증한 뒤 `CharacterGenerationCatalogLogic`의 현재 풀과 장비 외형 합성기를 사용해 일회성 17슬롯 외형을 반환하며 저장과 외형 토큰 차감은 수행하지 않는다. 클라이언트는 최신 request id와 일치하는 응답만 받아 아바타 RUID를 프리로드한 다음 `AvatarGUIRendererComponent`의 `CostumeManagerComponent`에 적용하므로, 빠른 연속 입력의 역순 응답이나 미로딩 팝인이 이전 미리보기를 덮지 않는다.
+
 캐릭터 생성은 엔진 성별 대신 저장 필드 `appearanceStyle(MASCULINE|FEMININE)`을 사용한다. `AvatarPartPoolData.presentationTag`가 같은 성향이거나 `NEUTRAL`인 파츠만 자동 생성 후보가 되며, 명시적 커스터마이징 index는 전체 풀을 순회해 착용을 제한하지 않는다. `outfitSetId`가 있는 상의/한벌옷을 기준으로 동일 ID의 하의·장갑·신발·모자를 우선 해석하고 누락 부위는 일반 풀로 폴백한다. `AppearanceCode`에도 `appearanceStyle`과 `outfitSetId`를 포함해 replay 및 저장 재구성에서 선택 결과를 유지한다.
 
 문서에 화면이 나열되어 있다는 사실만으로 구현 완료를 주장하지 않는다. 각 화면은 UIBuilder 검증과 Maker 실제 입력·스크린샷·runtime log를 통과해야 한다.

@@ -119,6 +119,8 @@ script CharacterDetailUILogic extends Logic
 
 	property integer AvatarSettleTimerId = 0
 
+	property string AppearancePreviewActionId = ""
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Wires character-meta modal controls. The screen is opened from the maintenance avatar panel.
@@ -802,6 +804,10 @@ script CharacterDetailUILogic extends Logic
 		if envelope == nil or not self.ScreenRoot.Enable then
 			return
 		end
+		if event.Action == "PreviewAppearance" then
+			_CharacterAppearanceSelectionSupportLogic:ApplyAppearancePreviewResult(self, envelope)
+			return
+		end
 		self:ApplyCharacterMetaResult(event.Action, envelope)
 	end
 
@@ -878,6 +884,7 @@ script CharacterDetailUILogic extends Logic
 		end
 		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
 		self.AppearancePurchaseInFlight = false
+		self.AppearancePreviewActionId = ""
 	end
 
 end

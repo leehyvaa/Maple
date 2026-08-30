@@ -195,6 +195,19 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestCharacterAppearancePreview(GameRequestBridgeComponent s, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId)
+		-- Authorizes a read-only preview request; the server resolves every RUID from the validated catalog.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, clientActionId)
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("PreviewAppearance", false, authCode, "", userId)
+			return
+		end
+		_CharacterMetaLogic:HandleAppearancePreview(userId, characterId, hairIndex, faceIndex,
+			outfitIndex, wingCosmeticId, clientActionId)
+	end
+
+	@ExecSpace("Server")
 	method void RequestCharacterMetaInteract(GameRequestBridgeComponent s, string characterId, string clientActionId)
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Interact", userId, clientActionId, function()
