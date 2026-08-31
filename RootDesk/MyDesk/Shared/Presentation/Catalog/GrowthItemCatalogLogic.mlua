@@ -27,6 +27,8 @@ script GrowthItemCatalogLogic extends Logic
 			itemId = dataSetHandle:GetCell(row, "itemId") or "",
 			matchMode = string.upper(dataSetHandle:GetCell(row, "matchMode") or ""),
 			kind = string.upper(dataSetHandle:GetCell(row, "kind") or ""),
+			storageCategory = string.upper(dataSetHandle:GetCell(row, "storageCategory") or "NONE"),
+			quantitySource = string.upper(dataSetHandle:GetCell(row, "quantitySource") or "STACKABLE"),
 			sortOrder = tonumber(dataSetHandle:GetCell(row, "sortOrder")) or 0,
 			titleKey = dataSetHandle:GetCell(row, "titleKey") or "",
 			descriptionKey = dataSetHandle:GetCell(row, "descriptionKey") or "",
@@ -44,6 +46,13 @@ script GrowthItemCatalogLogic extends Logic
 			return false
 		end
 		if entry.matchMode ~= "EXACT" and entry.matchMode ~= "PREFIX" and entry.matchMode ~= "FALLBACK" then
+			return false
+		end
+		if entry.storageCategory ~= "CONSUMABLE" and entry.storageCategory ~= "MATERIAL"
+			and entry.storageCategory ~= "SKILL_STONE" and entry.storageCategory ~= "NONE" then
+			return false
+		end
+		if entry.quantitySource ~= "STACKABLE" and entry.quantitySource ~= "WALLET" then
 			return false
 		end
 		return self:IsPlainRuid(entry.iconRuid)
@@ -86,10 +95,41 @@ script GrowthItemCatalogLogic extends Logic
 			log_error("DE-DATA GROWTH_ITEM_CATALOG_FALLBACK_MISSING dataSet=GrowthItemCatalogData row=0")
 			return false
 		end
+		if self:IsServer() and not self:CrossCheckQuantitySources(entries) then
+			return false
+		end
 		self.Entries = entries
 		self.Prefixes = prefixes
 		self.Fallback = fallback
 		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CrossCheckQuantitySources(table entries)
+		-- Refuses a row whose `quantitySource` contradicts the ledger's `store` for the same id.
+		--
+		-- `quantitySource` is a hand-maintained duplicate of a fact the ledger already owns, and the
+		-- warehouse reads a player's balance out of the map it names. Author a wallet currency and
+		-- leave the column at its `STACKABLE` default and the screen reads the stackables map, finds
+		-- nothing, and displays owned=0 -- no error, and the item looks lost. This turns that into a
+		-- load failure while the authored row is still in front of the person who wrote it.
+		--
+		-- Server-side only, and that is not an oversight: the ledger is `ServerOnly`, so the client's
+		-- copy of this catalog cannot ask. The client half is names and icons; the balance decision
+		-- this column drives is checked here, on the side that can.
+		--
+		-- An id the ledger does not know is skipped rather than rejected. Only a contradiction is a
+		-- defect this check can prove; an unregistered id is a different problem, and the loaders
+		-- that own that foreign key already fail on it.
+		for itemId, entry in pairs(entries) do
+			local store = _ResourceLedgerCatalogLogic:GetStore(itemId)
+			if store ~= "" and store ~= "GOLD" and store ~= entry.quantitySource then
+				log_error("DE-DATA GROWTH_ITEM_QUANTITY_SOURCE_MISMATCH itemId=" .. tostring(itemId)
+					.. " authored=" .. tostring(entry.quantitySource) .. " ledger=" .. tostring(store))
+				return false
+			end
+		end
 		return true
 	end
 
@@ -157,6 +197,22 @@ script GrowthItemCatalogLogic extends Logic
 			return 0
 		end
 		return entry.sortOrder
+	end
+
+	method string ItemStorageCategory(table snapshot, string itemId)
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return "NONE"
+		end
+		return entry.storageCategory or "NONE"
+	end
+
+	method string ItemQuantitySource(table snapshot, string itemId)
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return "STACKABLE"
+		end
+		return entry.quantitySource or "STACKABLE"
 	end
 
 	method boolean IsPlainRuid(string value)

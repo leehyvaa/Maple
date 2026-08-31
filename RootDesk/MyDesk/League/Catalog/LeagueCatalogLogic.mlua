@@ -1,0 +1,266 @@
+@Logic
+script LeagueCatalogLogic extends Logic
+
+	property string TierDataSetName = "LeagueTierData"
+
+	property string RuleDataSetName = "LeagueRuleData"
+
+	property string TeamNameDataSetName = "LeagueTeamNameData"
+
+	property table CachedTiers = nil
+
+	property table CachedTiersById = nil
+
+	property table CachedRules = nil
+
+	property table CachedTeamNameIds = nil
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads the league tier, rule, and team-name catalogs before any season is created.
+		if self:EnsureLoaded() then
+			log("DE-LEAGUE CATALOG_OK tiers=" .. tostring(#self.CachedTiers)
+				.. " rules=" .. tostring(_MasterDataValueLogic:Count(self.CachedRules))
+				.. " teamNames=" .. tostring(#self.CachedTeamNameIds))
+		else
+			log_error("DE-LEAGUE CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Marks the catalog unusable so callers stop instead of running on partial data.
+		self.IsReady = false
+		self.LastErrorCode = code
+		self.CachedTiers = nil
+		self.CachedTiersById = nil
+		self.CachedRules = nil
+		self.CachedTeamNameIds = nil
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetLastErrorCode()
+		-- Exposes the stable load failure code for readiness probes.
+		return self.LastErrorCode
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Catalog-owned tables never leave this class by reference.
+		return _MasterDataValueLogic:CopyValue(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadTiers(any tierData)
+		-- Parses the authored tier ladder and rejects a broken promotion or relegation chain.
+		local tiers = {}
+		local tiersById = {}
+		local handle = tierData
+		for row = 1, handle:GetRowCount() do
+			if handle:GetCell(row, "enabled") == "true" then
+				local tier = {
+					tierId = handle:GetCell(row, "tierId"),
+					tierOrder = tonumber(handle:GetCell(row, "tierOrder")) or 0,
+					dungeonGrade = handle:GetCell(row, "dungeonGrade"),
+					opponentSource = handle:GetCell(row, "opponentSource"),
+					opponentBandId = handle:GetCell(row, "opponentBandId"),
+					opponentPowerPercent = tonumber(handle:GetCell(row, "opponentPowerPercent")) or 0,
+					promoteDirectRank = tonumber(handle:GetCell(row, "promoteDirectRank")) or 0,
+					playoffFromRank = tonumber(handle:GetCell(row, "playoffFromRank")) or 0,
+					playoffToRank = tonumber(handle:GetCell(row, "playoffToRank")) or 0,
+					playoffPromoteSlots = tonumber(handle:GetCell(row, "playoffPromoteSlots")) or 0,
+					relegateFromRank = tonumber(handle:GetCell(row, "relegateFromRank")) or 0,
+					hasRelegation = handle:GetCell(row, "hasRelegation") == "true",
+					nextTierId = handle:GetCell(row, "nextTierId") or "",
+					prevTierId = handle:GetCell(row, "prevTierId") or ""
+				}
+				if tier.tierId == "" or tier.tierOrder < 1 or tier.dungeonGrade == ""
+					or tier.opponentPowerPercent < 1 or tiersById[tier.tierId] ~= nil then
+					return { ok = false, code = "LEAGUE_TIER_INVALID" }
+				end
+				table.insert(tiers, tier)
+				tiersById[tier.tierId] = tier
+			end
+		end
+		if #tiers < 1 then
+			return { ok = false, code = "LEAGUE_TIER_EMPTY" }
+		end
+		table.sort(tiers, function(left, right) return left.tierOrder < right.tierOrder end)
+		for index, tier in ipairs(tiers) do
+			if tier.tierOrder ~= index then
+				return { ok = false, code = "LEAGUE_TIER_ORDER_INVALID" }
+			end
+			if tier.nextTierId ~= "" and tiersById[tier.nextTierId] == nil then
+				return { ok = false, code = "LEAGUE_TIER_NEXT_MISSING" }
+			end
+			if tier.prevTierId ~= "" and tiersById[tier.prevTierId] == nil then
+				return { ok = false, code = "LEAGUE_TIER_PREV_MISSING" }
+			end
+		end
+		return { ok = true, code = "OK", tiers = tiers, tiersById = tiersById }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadRules(any ruleData)
+		-- Parses league scalar rules and refuses duplicated or non-integer values.
+		local rules = {}
+		local handle = ruleData
+		for row = 1, handle:GetRowCount() do
+			if handle:GetCell(row, "enabled") == "true" then
+				local ruleKey = handle:GetCell(row, "ruleKey")
+				local value = tonumber(handle:GetCell(row, "value"))
+				if ruleKey == "" or value == nil or not _MasterDataValueLogic:IsInteger(value)
+					or rules[ruleKey] ~= nil then
+					return { ok = false, code = "LEAGUE_RULE_INVALID" }
+				end
+				rules[ruleKey] = value
+			end
+		end
+		local required = { "TEAM_COUNT", "MATCH_TEAM_COUNT", "REGULAR_ROUND_COUNT", "ROSTER_SIZE",
+			"PLAYOFF_TEAM_COUNT", "PLAYOFF_MATCH_COUNT", "TICKET_DAILY_GRANT", "TICKET_MAX",
+			"TICKET_RECHARGE_COST", "TICKET_RECHARGE_DAILY_LIMIT", "BASIS_POINTS_DENOMINATOR",
+			"RIVAL_SCORE_VARIANCE_BP", "MEMBER_POWER_VARIANCE_BP", "SCORE_POWER_COEFFICIENT",
+			"SCORE_ESCAPE_BASE", "SCORE_FAILED_BASE", "SCORE_RESOURCE_COEFFICIENT",
+			"SCORE_TOKEN_COEFFICIENT", "SCORE_BOSS_BONUS", "SCORE_RIVAL_DEFEAT_COEFFICIENT",
+			"STANDINGS_VIEW_LIMIT", "RIVAL_ROSTER_VIEW_LIMIT" }
+		for _, ruleKey in ipairs(required) do
+			if rules[ruleKey] == nil then
+				return { ok = false, code = "LEAGUE_RULE_MISSING" }
+			end
+		end
+		for placement = 1, rules.MATCH_TEAM_COUNT do
+			if rules["PLACEMENT_POINT_" .. tostring(placement)] == nil then
+				return { ok = false, code = "LEAGUE_PLACEMENT_POINT_MISSING" }
+			end
+		end
+		if rules.TEAM_COUNT ~= rules.MATCH_TEAM_COUNT * 2 then
+			return { ok = false, code = "LEAGUE_TEAM_COUNT_NOT_SPLITTABLE" }
+		end
+		return { ok = true, code = "OK", rules = rules }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadTeamNameIds(any teamNameData)
+		-- Parses the rival team-name pool in authored order so seeded names stay stable.
+		local rows = {}
+		local handle = teamNameData
+		local seen = {}
+		for row = 1, handle:GetRowCount() do
+			if handle:GetCell(row, "enabled") == "true" then
+				local teamNameId = handle:GetCell(row, "teamNameId")
+				local sortOrder = tonumber(handle:GetCell(row, "sortOrder")) or 0
+				if teamNameId == "" or sortOrder < 1 or seen[teamNameId] then
+					return { ok = false, code = "LEAGUE_TEAM_NAME_INVALID" }
+				end
+				seen[teamNameId] = true
+				table.insert(rows, { teamNameId = teamNameId, sortOrder = sortOrder })
+			end
+		end
+		table.sort(rows, function(left, right) return left.sortOrder < right.sortOrder end)
+		local ids = {}
+		for _, entry in ipairs(rows) do
+			table.insert(ids, entry.teamNameId)
+		end
+		return { ok = true, code = "OK", teamNameIds = ids }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Idempotent load so any consumer can call this before its first read.
+		if self.IsReady and self.CachedTiers ~= nil and self.CachedRules ~= nil
+			and self.CachedTeamNameIds ~= nil then
+			return true
+		end
+		local tierData = _DataService:GetTable(self.TierDataSetName)
+		local ruleData = _DataService:GetTable(self.RuleDataSetName)
+		local teamNameData = _DataService:GetTable(self.TeamNameDataSetName)
+		if tierData == nil or ruleData == nil or teamNameData == nil then
+			return self:FailLoad("LEAGUE_DATASET_MISSING")
+		end
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(tierData, self.TierDataSetName)
+			or not _DataSetManifestCatalogLogic:HasDeclaredRows(ruleData, self.RuleDataSetName)
+			or not _DataSetManifestCatalogLogic:HasDeclaredRows(teamNameData, self.TeamNameDataSetName) then
+			return self:FailLoad("LEAGUE_DATASET_ROWS")
+		end
+		local tiers = self:LoadTiers(tierData)
+		if not tiers.ok then
+			return self:FailLoad(tiers.code)
+		end
+		local rules = self:LoadRules(ruleData)
+		if not rules.ok then
+			return self:FailLoad(rules.code)
+		end
+		local teamNames = self:LoadTeamNameIds(teamNameData)
+		if not teamNames.ok then
+			return self:FailLoad(teamNames.code)
+		end
+		if #teamNames.teamNameIds < rules.rules.TEAM_COUNT - 1 then
+			return self:FailLoad("LEAGUE_TEAM_NAME_POOL_TOO_SMALL")
+		end
+		self.CachedTiers = tiers.tiers
+		self.CachedTiersById = tiers.tiersById
+		self.CachedRules = rules.rules
+		self.CachedTeamNameIds = teamNames.teamNameIds
+		self.IsReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRuleInteger(string ruleKey)
+		-- Returns one validated scalar rule, or 0 when the catalog is unavailable.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return self.CachedRules[ruleKey or ""] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPlacementPoint(integer placement)
+		-- Returns the season points awarded for one match placement.
+		return self:GetRuleInteger("PLACEMENT_POINT_" .. tostring(placement or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetTiers()
+		-- Returns the full tier ladder in ascending order as a detached copy.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return self:CopyValue(self.CachedTiers)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetTier(string tierId)
+		-- Returns one detached tier definition, or nil when the id is unknown.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local tier = self.CachedTiersById[tierId or ""]
+		return tier ~= nil and self:CopyValue(tier) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetEntryTierId()
+		-- Returns the lowest tier every new expedition league account starts in.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		return self.CachedTiers[1].tierId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetTeamNameIds()
+		-- Returns the rival team-name pool as a detached copy in authored order.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return self:CopyValue(self.CachedTeamNameIds)
+	end
+
+end

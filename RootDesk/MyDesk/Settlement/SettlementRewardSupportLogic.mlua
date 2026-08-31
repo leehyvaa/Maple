@@ -273,6 +273,10 @@ script SettlementRewardSupportLogic extends Logic
 				if skillId == "" then
 					return { ok = false, code = "SKILL_STONE_INVALID", duplicate = false }
 				end
+			elseif reward.kind == "MATERIAL" or reward.kind == "GATHERING_MATERIAL" then
+				if not _InventoryOperationCatalogLogic:ContainsStackable(reward.templateId or "") then
+					return { ok = false, code = "MATERIAL_TEMPLATE_INVALID", duplicate = false }
+				end
 			else
 				neededSlots += 1
 			end
@@ -282,6 +286,7 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		local grantedItems = 0
 		local grantedStones = 0
+		local grantedMaterials = 0
 		for index, reward in ipairs(cargo.items or {}) do
 			local quantity = math.max(1, reward.quantity or 1)
 			if reward.kind == "SKILL_STONE" then
@@ -294,6 +299,10 @@ script SettlementRewardSupportLogic extends Logic
 				local stackableId = "skill_stone." .. skillId
 				data.stackables[stackableId] = (data.stackables[stackableId] or 0) + quantity
 				grantedStones += quantity
+			elseif reward.kind == "MATERIAL" or reward.kind == "GATHERING_MATERIAL" then
+				local templateId = reward.templateId or ""
+				data.stackables[templateId] = (data.stackables[templateId] or 0) + quantity
+				grantedMaterials += quantity
 			elseif reward.kind == "EQUIPMENT" then
 				for copyIndex = 1, quantity do
 					local instanceId = operationId .. ":" .. tostring(index) .. ":" .. tostring(copyIndex)
@@ -309,7 +318,7 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		data.appliedOps[operationId] = true
 		data.dataVersion = (data.dataVersion or 0) + 1
-		return { ok = true, code = "OK", duplicate = false, itemCount = grantedItems, skillStoneCount = grantedStones }
+		return { ok = true, code = "OK", duplicate = false, itemCount = grantedItems, skillStoneCount = grantedStones, materialCount = grantedMaterials }
 	end
 
 	@ExecSpace("ServerOnly")

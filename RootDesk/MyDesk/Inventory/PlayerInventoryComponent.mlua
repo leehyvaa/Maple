@@ -200,6 +200,12 @@ script PlayerInventoryComponent extends Component
 		if amount <= 0 or stackableId == "" then
 			return { ok = false, code = "AMOUNT_INVALID", mutated = false, version = data.dataVersion }
 		end
+		-- The plural writer validated its ids; this single-item one did not, and it is the writer every
+		-- mail claim and quest reward reaches. A quest authored `{"stackables":{"minor_remedy":1}}` and
+		-- `minor_remedy` is a wallet currency, so the amount landed where no reader looks.
+		if not _ResourceLedgerCatalogLogic:AcceptsIntoStore("STACKABLE", stackableId) then
+			return { ok = false, code = "STACKABLE_KEY_INVALID", mutated = false, version = data.dataVersion }
+		end
 		if data.appliedOps[operationId] == true then
 			return { ok = true,
 				code = "OK",
@@ -438,6 +444,49 @@ script PlayerInventoryComponent extends Component
 			potential = character.potential,
 			cap = cap,
 			stoneId = stoneId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseMasteryStones(table characterIn, table spends, integer expectedVersion, string operationId)
+		local character = characterIn
+		-- Spends mastery stones across several slots as one atomic operation: the popup lets the
+		-- player distribute stones over every row and press confirm once, so splitting this into
+		-- per-slot requests would make each one race the previous one's version bump. The totals
+		-- are revalidated here rather than trusted, because the popup previews the spend locally.
+		local data = self:GetData()
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		if character == nil then
+			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		local planned = _SkillMasteryProgressPolicyLogic:PlanStoneSpend(character, spends)
+		if not planned.ok then
+			return { ok = false, code = planned.code, mutated = false, version = data.dataVersion }
+		end
+		local stoneId = _SkillMasteryProgressPolicyLogic:GetStoneItemId()
+		if (data.stackables[stoneId] or 0) < planned.total then
+			return { ok = false, code = "MASTERY_STONE_LOW", mutated = false, version = data.dataVersion,
+				balance = data.stackables[stoneId] or 0 }
+		end
+		local applied = _SkillMasteryProgressPolicyLogic:ApplyStoneSpendPlan(character, planned.entries)
+		if not applied.ok then
+			return { ok = false, code = applied.code, mutated = false, version = data.dataVersion }
+		end
+		data.stackables[stoneId] -= planned.total
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		data.lastActionId = operationId
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, version = data.dataVersion,
+			spent = planned.total, levelsGained = applied.levelsGained, results = applied.results,
+			balance = data.stackables[stoneId] or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -745,6 +794,26 @@ script PlayerInventoryComponent extends Component
 			if ownerCharacterId ~= "" and ownerCharacterId ~= characterId then
 				characterDataRows:BumpEquipmentVersion(ownerCharacterId)
 			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SpendStackablesOnce(string operationId, table costs)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:SupportSpendStackablesOnce(data, operationId, costs)
+		if result.mutated and result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AddStackablesOnce(string operationId, table amounts)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:SupportAddStackablesOnce(data, operationId, amounts)
+		if result.mutated and result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
 		end
 		return result
 	end

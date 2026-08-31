@@ -113,11 +113,16 @@ script CharacterProgressionRepositoryLogic extends Logic
 					costs[costId] = amount
 				end
 			end
+			local goldCost = tonumber(jobsRows:GetCell(row, "goldCost")) or 0
+			if goldCost < 0 then
+				return false
+			end
 			self.LifecycleJobs[id] = {
 				jobKind = jobsRows:GetCell(row, "jobKind"),
 				promotion = tonumber(jobsRows:GetCell(row, "promotion")),
 				durationMs = tonumber(jobsRows:GetCell(row, "durationMs")),
 				refundRate = tonumber(jobsRows:GetCell(row, "refundRate")),
+				goldCost = goldCost,
 				costs = costs
 			}
 		end

@@ -1,0 +1,34 @@
+@Logic
+script GameRequestBridgeProfileLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that expedition-profile bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_PROFILE_READY")
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetExpeditionProfile(GameRequestBridgeComponent s, string requestId)
+		-- Reads the account's expedition name, mark, and the full mark catalog for the setup screen.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetExpeditionProfile", userId, requestId,
+			function()
+				return _ExpeditionProfileApplicationLogic:GetProfile(s.Entity)
+			end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetExpeditionProfile(GameRequestBridgeComponent s, string expeditionName,
+			string emblemId, string clientActionId)
+		-- Writes the account's expedition name and mark. Serves both first-play setup and every
+		-- later edit, because the identity stays changeable for the life of the account.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "SetExpeditionProfile", userId,
+			clientActionId,
+			function()
+				return _ExpeditionProfileApplicationLogic:SetProfile(s.Entity, expeditionName,
+					emblemId, clientActionId)
+			end)
+	end
+
+end

@@ -1,0 +1,120 @@
+@Logic
+script ExpeditionProfileDomainLogic extends Logic
+
+	-- Owns the rules for the account's public expedition identity (display name + mark).
+	-- This lives in the Player domain rather than the League domain on purpose: the same
+	-- name and mark are what friends, rankings, and the DIAMOND ghost opponents will show,
+	-- so the league is one consumer of this identity and not its owner.
+
+	-- Mirrors the character base-name bounds so a player cannot make an expedition name that
+	-- would have been rejected as a member name.
+	property integer NameMinLength = 2
+
+	property integer NameMaxLength = 12
+
+	@ExecSpace("ServerOnly")
+	method integer Utf8Length(string value)
+		-- Counts codepoints, not bytes, so a Korean name is not rejected for being "too long".
+		local length = 0
+		local index = 1
+		local size = string.len(value or "")
+		while index <= size do
+			local byte = string.byte(value, index)
+			if byte == nil then
+				return length
+			end
+			if byte < 128 then
+				index = index + 1
+			elseif byte < 224 then
+				index = index + 2
+			elseif byte < 240 then
+				index = index + 3
+			else
+				index = index + 4
+			end
+			length = length + 1
+		end
+		return length
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeName(string expeditionName)
+		-- Trims surrounding whitespace so " 길드 " and "길드" cannot both be stored.
+		local normalized, replaced = string.gsub(expeditionName or "", "^%s*(.-)%s*$", "%1")
+		return normalized
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateName(string expeditionName)
+		-- Returns "OK" or a stable failure code. Reserved words reuse the character-name
+		-- token list so the project keeps exactly one blocked-word source.
+		local normalized = self:NormalizeName(expeditionName)
+		local length = self:Utf8Length(normalized)
+		if length < self.NameMinLength or length > self.NameMaxLength then
+			return "EXPEDITION_NAME_LENGTH_INVALID"
+		end
+		if string.find(normalized, "[<>%c]") ~= nil then
+			return "EXPEDITION_NAME_CHARACTER_INVALID"
+		end
+		if _CharacterGenerationCatalogLogic:IsReservedDisplayName(normalized) then
+			return "EXPEDITION_NAME_RESERVED"
+		end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean OwnsEmblem(table ownedEmblemIds, string emblemId)
+		-- A mark is usable when it ships unlocked or when an event granted it to this account.
+		if _LeagueEmblemCatalogLogic:IsDefaultUnlocked(emblemId) then
+			return true
+		end
+		for _, owned in ipairs(ownedEmblemIds or {}) do
+			if owned == emblemId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateEmblem(table ownedEmblemIds, string emblemId)
+		-- Refuses invented ids and marks the account has not unlocked, so the client cannot
+		-- award itself an event mark by submitting its id.
+		if not _LeagueEmblemCatalogLogic:IsKnownEmblemId(emblemId) then
+			return "EXPEDITION_EMBLEM_UNKNOWN"
+		end
+		if not self:OwnsEmblem(ownedEmblemIds, emblemId) then
+			return "EXPEDITION_EMBLEM_LOCKED"
+		end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Validate(string expeditionName, string emblemId, table ownedEmblemIds)
+		-- Validates one whole identity submission and returns the normalized values to store.
+		local nameCode = self:ValidateName(expeditionName)
+		if nameCode ~= "OK" then
+			return { ok = false, code = nameCode }
+		end
+		local emblemCode = self:ValidateEmblem(ownedEmblemIds, emblemId)
+		if emblemCode ~= "OK" then
+			return { ok = false, code = emblemCode }
+		end
+		return { ok = true, code = "OK", name = self:NormalizeName(expeditionName),
+			emblemId = emblemId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDisplay(table profile)
+		-- Resolves what to show for an account that has not finished first-play setup yet, so
+		-- standings and social surfaces never render an empty name or a blank mark.
+		local name = profile ~= nil and (profile.name or "") or ""
+		local emblemId = profile ~= nil and (profile.emblemId or "") or ""
+		if emblemId == "" or not _LeagueEmblemCatalogLogic:IsKnownEmblemId(emblemId) then
+			emblemId = _LeagueEmblemCatalogLogic:GetFallbackEmblemId()
+		end
+		return { name = name, emblemId = emblemId,
+			configured = profile ~= nil and profile.configured == true }
+	end
+
+end

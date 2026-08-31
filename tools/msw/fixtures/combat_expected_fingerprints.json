@@ -1,6 +1,6 @@
 {
   "simRuleVersion": "headless-maple-flat-nopatrol-v9",
-  "sourcePin": "8cdf47ecd28529f8e2e711acb235fba0e569c3cdfca972a59c4abee09a8aaf0c",
+  "sourcePin": "e9e3b37d89bdb9e6b6276abd3ab6687f04248cbab42ef15230f64b8f950ca425",
   "scenarios": [
     {
       "id": "MIXED_ATTRIBUTES",
@@ -27,6 +27,6 @@
       "fingerprint": "PARTY:68:11:3:0:98:11:481:15:17:32:2:5:5:0:41"
     }
   ],
-  "updatedAt": "2026-08-28",
-  "reason": "sourcePin only. ManualExplorationEncounterDomainLogic is inside the pin set and its encounter-retreat handling changed: ApplyEncounterRetreat now returns a boolean, refuses destinations already held by a non-allied squad, distinguishes entrant from waiter, sends both sides back to their own previous node on a mutual retreat, updates lastNodeId, leaves a departure footprint on the abandoned node, and PrepareSquadEncounter derives retreatAvailable from the same occupancy-aware selector. None of that is reachable from the headless combat simulator - it only decides which map node a squad stands on before/after an encounter - so no scenario arithmetic changes. The six-scenario fixture was re-run in Play after the change (SUMMARY ok=true scenarios=6, every scenario match=true) and every fingerprint came back byte-identical to the previous measurement, so the expectations were NOT re-pinned."
+  "updatedAt": "2026-08-30",
+  "reason": "sourcePin only. Slot-skill mastery was wired into the combat loadout path, which put HeadlessCombatLoadoutCatalogLogic.mlua -- a file inside the pin set -- under edit. Three things changed there: MasteryLevelForSkill resolves a per-slot mastery level from the snapshot, ApplyMasteryToResolution funnels every resolved skill through SkillMasteryScalingLogic, and ResolveSkillCandidate gained a trailing snapshot parameter that its nine in-file call sites now pass. The scaling cannot move fixture arithmetic for two independent reasons. First, SkillMasteryScalingLogic:ScaleHeadlessSkill returns the input table unchanged when the level is 1, so an untrained loadout is byte-identical by construction. Second, every scenario builds its party through HeadlessCombatUnitTargetLogic:BuildReadinessSnapshots(), which emits only characterId, level, power and stats -- neither snapshot.skillSlots nor snapshot.skillMastery is ever set, so MasteryLevelForSkill short-circuits to the neutral level before the scaler is even reached. Combat/ was otherwise untouched: no formula, no scratch field, no CSV in the pin set moved, and the four data files that back the pin are byte-identical. The fixture was re-run in Play after the change (RunDiagnostics; SUMMARY ok=true scenarios=6, every scenario match=true, dropped=0, aggregate CONTRACT all true) and all six fingerprints came back byte-identical to the previous measurement, so the expectations were NOT re-pinned."
 }

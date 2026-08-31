@@ -189,9 +189,24 @@ REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATO
 > 서브트리 분리 경로는 `UIBuilder`에 이동/복사 API가 없어 33엔티티를 컴포넌트까지 재작성해야 한다.
 > 두 경로 모두 정확히 127(여유 0)에 착지한다 — 얻는 것은 게이트 한 줄, 잃는 것은 검증 가능성이다.
 
-> ⚠ **2026-08-28 — `uiEntityMax`는 172 / 상한 173, 여유 1이다.** 27a·27b가 `ExpeditionPresentationUI.ui`
-> 200 → 146, `HeadquartersUI.ui` 180 → 172로 내렸고, 이제 **최대값 파일은 `HeadquartersUI.ui` 172**다.
-> 즉 **그 화면에 엔티티 1개만 더 추가되면 게이트가 깨진다.**
+> ⚠ **2026-08-31 (1) — `uiEntityMax`가 173에서 여유 0에 도달했다.** 27a·27b가 `ExpeditionPresentationUI.ui`
+> 200 → 146, `HeadquartersUI.ui` 180 → 172로 내렸고, 이후 탐험대 리그 작업이 HOME의 대원 휴게 광장
+> 서브트리 15엔티티를 걷어내고 리그 순위표 15엔티티(패널 + 헤더 + 12행 + 버튼 2개)를 넣어
+> `HeadquartersUI.ui`가 **173 / 상한 173**이 되었다.
+>
+> ⚠ **2026-08-31 (2) — 상한을 173 → 190으로 올렸다. 소유자 명시 결정이다.** 탐험대 마크 기능이
+> 순위표 행마다 방패 엠블럼 스프라이트 1개를 요구하는데 여유가 0이어서 12개가 아예 들어갈 수 없었다.
+> 측정값 185 + 여유 5로 잡았다.
+>
+> **이 상향은 "예산을 써도 된다"는 뜻이 아니다.** 원래 선택지는 12개 authored 행을
+> **프리팹 템플릿 1개 + 런타임 `Clone`**으로 전환하는 것이었고(참조 구현: 27a의
+> `HeadquartersUILogic:GetChampionsRosterButtons()`, 27b의
+> `ExpeditionPresentationUILogic:EnsureFormationCandidateSlots()`), 이번에는 기능 출시를 택해
+> 그 전환을 보류했을 뿐 **다음에 이 화면에 엔티티가 또 필요해지면 답은 재상향이 아니라 프리팹 전환이다.**
+> 190은 회귀 래칫이지 설계 여유가 아니므로 5칸을 쓸 예산으로 취급하지 않는다.
+>
+> 리그 순위표가 12행을 행당 텍스트 1개(공백 패딩 열 정렬) + 엠블럼 1개로만 렌더하는 이유도 같다.
+> 행별로 순위·팀명·승점·성과를 각각 엔티티로 쪼개면 +36이 되어 190도 넘긴다.
 >
 > 조건: `HeadquartersUI.ui`(또는 `ExpeditionPresentationUI.ui`)에 기능을 추가할 때는
 > **프리팹화(정적 슬롯 N개 → 템플릿 1개 + 런타임 `Clone`)를 같은 작업에서 동반한다.**
@@ -317,8 +332,8 @@ Match의 `BASIS_POINTS_DENOMINATOR`를 비교합니다. canonical이 유효하�
 장비·인벤토리 경계도 다음과 같이 정리했습니다.
 
 - `EquipmentCatalogData`가 52개 canonical 장비를, `EquipmentAliasData`가 구버전 alias → `templateId` 호환 FK를 소유합니다. 조회 결과는 alias로 접근해도 항상 canonical `id`를 유지하므로 저장 payload에 호환 alias가 새로 기록되지 않습니다.
-- `InventoryStackableData`는 인벤토리 내부 stackable 24종과 최초 수량만 소유합니다. 장비 분해 산출물은 이 표의 stackable이 아니라 지갑 재화입니다.
-- 기존 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`의 원인은 `EquipmentDismantleRewardData.rewardId`를 stackable ID로 검증한 잘못된 FK였습니다. 현재 `InventoryOperationCatalogLogic`은 `_ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId)`로 `WalletCurrencyData.walletKey`를 검증하고, 레벨 1~10의 연속성·동일 reward 집합·레벨별 양수 보상·복합 key 중복도 함께 검사합니다. 최신 Play의 `DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels=1-10 stackables=24 source=UserDataSet`가 수정 후 원자 로드를 입증합니다.
+- `ResourceLedgerData`가 골드·지갑 재화·창고 stackable을 한 표에서 소유합니다(`store` = 물리 저장 위치, `category` = 의미 태그). 장비 분해 산출물은 이 표의 `store=WALLET` 행입니다. 예전의 `WalletCurrencyData` / `InventoryStackableData` 두 표는 삭제되었습니다.
+- 기존 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`의 원인은 `EquipmentDismantleRewardData.rewardId`를 stackable ID로 검증한 잘못된 FK였습니다. 현재 `InventoryOperationCatalogLogic`은 `_ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId)`로 원장의 `store=WALLET` 행을 검증하고, 레벨 1~10의 연속성·동일 reward 집합·레벨별 양수 보상·복합 key 중복도 함께 검사합니다. 이 카탈로그는 `DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels=1-10 stackables=<N> source=UserDataSet`로 원자 로드를 알립니다. `<N>`은 원장의 `store=STACKABLE` 활성 행 수이므로 원장 표를 늘리면 함께 올라갑니다 — 아래 2026-07-15 관측 블록의 `stackables=24`는 `InventoryStackableData` 시절 수치이고, 원장 통합 후 기준값은 46입니다.
 
 성장방침 저장 계약은 CUSTOM을 **주력 1개 + 서로 다른 보조 2개**로 고정했습니다. 구버전 payload가 여러 주력/보조를 갖거나 중복·무효 stat을 포함하면 `CharacterDataComponent.MigrateToCurrent()`가 모든 지원 schema에서 `CharacterDomainLogic.BackfillCharacter()`를 호출합니다. `GrowthPolicyRulesLogic.NormalizeCustomPolicy()`는 유효한 기존 주력의 첫 값을 주력으로 보존하고, 남은 기존 주력 → 기존 보조 → canonical stat 순서로 보조 2개를 결정론적으로 채워 초기화나 무작위 재선택 없이 이관합니다. 실제 이관 시 `DE-GROWTH CUSTOM_POLICY_MIGRATED character=<id>`를 남깁니다.
 

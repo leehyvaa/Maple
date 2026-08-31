@@ -177,7 +177,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		if product.grantKind == "ROSTER_SLOT" then
 			return _SystemTextCatalogLogic:Format("commerce.roster_capacity", { quantity = totalGrantQuantity })
 		end
-		if product.grantKind == "WALLET" then
+		if product.grantKind == "ITEM" then
 			return _SystemTextCatalogLogic:Format("commerce.quantity",
 			{ displayName = product.displayName, quantity = totalGrantQuantity })
 		end
@@ -185,8 +185,11 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildShopSnapshot(table resourceData, table characterData, integer nowUtcMs)
+	method table BuildShopSnapshot(table resourceData, table characterData, table inventoryData, integer nowUtcMs)
 		-- Projects the server-authoritative shop, balances, roster capacity, and pass state.
+		--
+		-- The inventory payload joins because a product can grant a warehouse item, whose owned count
+		-- lives there rather than in the wallet map.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
 		if not ensured.ok then
 			return { ok = false, code = ensured.code }
@@ -206,7 +209,7 @@ script CommerceEntitlementDomainLogic extends Logic
 				description = product.description, currencyKey = product.currencyKey,
 				currencyLabel = product.currencyLabel, price = product.price,
 				quantity = product.quantity, grantLabel = product.grantLabel,
-				grantKind = product.grantKind, walletKey = product.walletKey or "",
+				grantKind = product.grantKind, grantItemId = product.grantItemId or "",
 				cosmeticId = product.cosmeticId or "",
 				firstPurchaseBonusAvailable = firstPurchaseBonusAvailable,
 				firstPurchaseQuantity = firstPurchaseBonusAvailable and product.quantity * 2 or product.quantity,
@@ -217,11 +220,12 @@ script CommerceEntitlementDomainLogic extends Logic
 				table.insert(balanceRows, { walletKey = product.currencyKey, label = product.currencyLabel,
 					amount = balances[product.currencyKey] })
 			end
-			if product.category ~= "CHARGE" and product.walletKey ~= nil and product.walletKey ~= ""
-				and not seenWallet[product.walletKey] then
-				seenWallet[product.walletKey] = true
-				table.insert(inventoryRows, { walletKey = product.walletKey,
-					label = product.displayName, amount = resourceData.wallet[product.walletKey] or 0 })
+			if product.category ~= "CHARGE" and product.grantItemId ~= nil and product.grantItemId ~= ""
+				and not seenWallet[product.grantItemId] then
+				seenWallet[product.grantItemId] = true
+				table.insert(inventoryRows, { itemId = product.grantItemId, label = product.displayName,
+					amount = _ResourceLedgerDomainLogic:ReadPayloadAmount(resourceData, inventoryData,
+						product.grantItemId) })
 			end
 		end
 		local rosterCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
@@ -238,9 +242,10 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PurchaseShopProductState(table resourceDataIn, table characterDataIn, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
+	method table PurchaseShopProductState(table resourceDataIn, table characterDataIn, table inventoryDataIn, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
 		local resourceData = resourceDataIn
 		local characterData = characterDataIn
+		local inventoryData = inventoryDataIn
 		-- Validates, debits, and grants one server-owned shop order atomically and idempotently.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
 		if not ensured.ok then
@@ -257,25 +262,39 @@ script CommerceEntitlementDomainLogic extends Logic
 		end
 		local opKey = "shop-purchase:" .. operationId
 		local fingerprint = productId .. ":" .. tostring(orderQuantity)
-		local duplicate = self:SupportTryShopPurchaseDuplicateResponse(resourceData, product, productId,
-			orderQuantity, opKey, fingerprint)
+		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
+		local duplicate = _CommerceShopPurchaseSupportLogic:SupportTryShopPurchaseDuplicateResponse(
+			resourceData, product, productId, orderQuantity, opKey, fingerprint,
+			self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity))
 		if duplicate ~= nil then
 			return duplicate
 		end
-		local validated = self:SupportValidateShopPurchaseOrder(resourceData, characterData, product,
-			orderQuantity, nowUtcMs)
+		-- Roster limits are resolved here rather than inside the check, so the support half never has
+		-- to call back into this class.
+		local isRosterOrder = product.grantKind == "ROSTER_SLOT"
+		local rosterMeta = isRosterOrder and self:EnsureRosterMeta(characterData) or nil
+		local rosterLimits = isRosterOrder and characterData ~= nil
+			and self:ResolveRosterLimits(characterData) or nil
+		local validated = _CommerceShopPurchaseSupportLogic:SupportValidateShopPurchaseOrder(resourceData,
+			inventoryData, product, orderQuantity, self:MaxShopOrderQuantity(product, characterData),
+			rosterMeta, rosterLimits)
 		if not validated.ok then
 			return validated
 		end
-		local rosterMeta = validated.rosterMeta
 		local totalPrice = product.price * orderQuantity
-		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
 		local balance = resourceData.wallet[product.currencyKey] or 0
 		
 		-- One debit and one grant mutation make the whole batch a single atomic order.
 		resourceData.wallet[product.currencyKey] = balance - totalPrice
-		local characterMutated = self:SupportApplyShopPurchaseGrant(resourceData, characterData, product,
-			totalGrantQuantity, nowUtcMs, rosterMeta)
+		local granted = _CommerceShopPurchaseSupportLogic:SupportApplyShopPurchaseGrant(resourceData,
+			characterData, inventoryData, product, totalGrantQuantity, nowUtcMs, rosterMeta)
+		if not granted.ok then
+			-- Undo the debit rather than charge for nothing. Validation already proved the grant is
+			-- routable, so reaching here means the payload is not in the shape the ledger needs.
+			resourceData.wallet[product.currencyKey] = balance
+			return { ok = false, code = granted.code, mutated = false }
+		end
+		local characterMutated = granted.characterMutated == true
 		-- Bind idempotency to the exact product and quantity. Reusing an action ID
 		-- with a different batch must never inherit the first successful response.
 		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, opKey, fingerprint, nil)
@@ -286,99 +305,8 @@ script CommerceEntitlementDomainLogic extends Logic
 			price = product.price, orderQuantity = orderQuantity, totalPrice = totalPrice,
 			quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
 			grantLabel = self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity),
-			newBalance = resourceData.wallet[product.currencyKey], characterMutated = characterMutated }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportTryShopPurchaseDuplicateResponse(table resourceData, table product, string productId,
-		integer orderQuantity, string opKey, string fingerprint)
-		local priorFingerprint = resourceData.appliedOps[opKey]
-		if priorFingerprint == nil or priorFingerprint == false then
-			return nil
-		end
-		-- A version-1 purchase stored only productId. Accept that legacy fingerprint
-		-- exclusively as a one-unit duplicate; every new purchase binds quantity too.
-		local legacyDuplicate = priorFingerprint == productId and orderQuantity == 1
-		if priorFingerprint ~= fingerprint and not legacyDuplicate then
-			return { ok = false, code = "OPERATION_ID_REUSED", mutated = false }
-		end
-		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
-		return { ok = true, code = "OK", mutated = false, duplicate = true,
-			productId = productId, displayName = product.displayName,
-			currencyKey = product.currencyKey, unitPrice = product.price,
-			price = product.price, orderQuantity = orderQuantity,
-			totalPrice = product.price * orderQuantity,
-			quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
-			grantLabel = self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity),
-			newBalance = resourceData.wallet[product.currencyKey] or 0 }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SupportValidateShopPurchaseOrder(table resourceData, table characterData, table product,
-		integer orderQuantity, integer nowUtcMs)
-		if orderQuantity < 1 then
-			return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false }
-		end
-		local maxPerOrder = self:MaxShopOrderQuantity(product, characterData)
-		if orderQuantity > maxPerOrder then
-			if product.grantKind == "ROSTER_SLOT" and maxPerOrder <= 0 then
-				return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false }
-			end
-			return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false }
-		end
-		if product.grantKind == "SEASON_PREMIUM" and resourceData.convenience.seasonPass.premiumUnlocked == true then
-			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
-		end
-		if product.grantKind == "COSMETIC" and resourceData.convenience.cosmetics[product.cosmeticId or ""] == true then
-			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
-		end
-		local rosterMeta = nil
-		if product.grantKind == "ROSTER_SLOT" then
-			if characterData == nil then
-				return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false }
-			end
-			rosterMeta = self:EnsureRosterMeta(characterData)
-			local limits = self:ResolveRosterLimits(characterData)
-			local requestedSlots = (product.quantity or 1) * orderQuantity
-			if limits.capacity + requestedSlots > limits.maximum then
-				return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false }
-			end
-		end
-		if product.grantKind ~= "WALLET" and product.grantKind ~= "MONTHLY"
-			and product.grantKind ~= "SEASON_PREMIUM" and product.grantKind ~= "ROSTER_SLOT"
-			and product.grantKind ~= "COSMETIC" then
-			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
-		end
-		local totalPrice = product.price * orderQuantity
-		local balance = resourceData.wallet[product.currencyKey] or 0
-		if balance < totalPrice then
-			return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false }
-		end
-		return { ok = true, code = "OK", rosterMeta = rosterMeta }
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean SupportApplyShopPurchaseGrant(table resourceData, table characterData, table product,
-		integer totalGrantQuantity, integer nowUtcMs, table rosterMeta)
-		local characterMutated = false
-		if product.grantKind == "WALLET" then
-			resourceData.wallet[product.walletKey] = (resourceData.wallet[product.walletKey] or 0) + totalGrantQuantity
-		elseif product.grantKind == "MONTHLY" then
-			local baseTime = math.max(nowUtcMs, resourceData.convenience.monthlyPass.expiresAtUtcMs or 0)
-			resourceData.convenience.monthlyPass.expiresAtUtcMs = baseTime
-				+ product.grantDurationMs * totalGrantQuantity
-		elseif product.grantKind == "SEASON_PREMIUM" then
-			resourceData.convenience.seasonPass.premiumUnlocked = true
-		elseif product.grantKind == "ROSTER_SLOT" then
-			local maxExtra = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
-			rosterMeta.rosterExtraSlots = math.min(maxExtra,
-				(rosterMeta.rosterExtraSlots or 0) + totalGrantQuantity)
-			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			characterMutated = true
-		elseif product.grantKind == "COSMETIC" then
-			resourceData.convenience.cosmetics[product.cosmeticId] = true
-		end
-		return characterMutated
+			newBalance = resourceData.wallet[product.currencyKey], characterMutated = characterMutated,
+			inventoryMutated = granted.inventoryMutated == true }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -23,7 +23,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 
 | key | 주요 내용 |
 |---|---|
-| PlayerCore | 최초 생성 상태와 계정 공통 식별·진행 정보 |
+| PlayerCore | 최초 생성 상태와 계정 공통 식별·진행 정보. 탐험대 공개 identity(`expeditionName`/`emblemId`/`ownedEmblemIds`)도 여기 있다 |
 | Characters | 보유 대원, 성장, 부상, 성격, 관계와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
@@ -90,6 +90,8 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 - `characterId`는 계정 내에서 고유하다.
 - 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 관계 상태를 가진다.
+- `appearance`는 생성 seed와 `hairIndex`·`faceIndex`뿐 아니라 `capIndex`·`coatIndex`·`longcoatIndex`·`pantsIndex`·`gloveIndex`·`shoesIndex`·`capeIndex`, `outfitMode(COAT_PANTS|LONGCOAT)`, 각 17슬롯 RUID를 저장한다. `appearanceStyle(MASCULINE|FEMININE)`은 착용 제한이 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 schema 5 마이그레이션에서 기존 seed와 외형을 기준으로 독립 부위 인덱스를 보강한다.
+- 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 - 탐험·치료·승급·은퇴·방출 작업에 잠긴 대원은 충돌하는 mutation에 사용할 수 없다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
 - 관계 레벨 임계값, 원정·상호작용 획득량, 쿨다운, 처리 이력 보존량, 명예의 전당 조건·상한과 특수 대사 템플릿은 `CharacterRelationshipRuleData`에서 관리한다.
@@ -124,13 +126,22 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다.
 - RunHistory는 최근 20건만 유지하고 저장 문장보다 결과 code와 요약 fact를 우선한다.
 
+### 5.6 PlayerCore — 탐험대 공개 identity
+
+- 탐험대 이름과 마크는 `PlayerCore` payload의 **선택 필드** `expeditionName`(string) · `emblemId`(string) · `ownedEmblemIds`(string 배열)다. 셋 다 없어도 유효한 payload이므로 `schemaVersion`을 올리지 않았고 migration도 필요 없다.
+- 리그 저장 도메인에 두지 않은 이유는 이 값이 리그 전용이 아니기 때문이다. 친구 추가·랭킹·우편·이적시장·DIAMOND 고스트가 같은 값을 읽으므로 계정 프로필이 소유해야 도메인 경계가 맞는다.
+- 와이어에는 `emblemId`만 흐른다. 서버는 id의 보유 여부만 검증하고, 스프라이트 RUID 해석은 클라이언트가 `LeagueEmblemData`에서 한다(그래서 이 카탈로그는 `serveronly=false`다).
+- 이름 정규화는 서버가 단독으로 한다: 앞뒤 공백 트림 → 2~12자(UTF-8 문자 수) → 금칙어(`CharacterReservedNameData` 재사용). 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
+- `ownedEmblemIds`는 이벤트 지급분만 담는다. `LeagueEmblemData.defaultUnlocked=true` 행은 저장하지 않고 카탈로그가 답하므로, 기본 개방 문장을 늘려도 저장 데이터를 손대지 않는다.
+- 리그 순위표의 플레이어 행은 이 값을 시즌 데이터로 복사하지 않고 live로 읽는다. 그래서 개명이 과거 라운드 행까지 즉시 반영된다.
+
 ## 6. 공유 데이터
 
 다른 사용자와 경쟁하는 기능은 개인 저장과 분리된 GlobalDataStorage를 사용한다.
 
 | 영역 | 저장 원칙 |
 |---|---|
-| 공개 소대 snapshot | 익명화·만료·크기 제한, 원본 캐릭터 소유권과 분리 |
+| 공개 소대 snapshot | 익명화·만료·크기 제한, 원본 캐릭터 소유권과 분리. 단 **팀 단위 identity(`expeditionName`/`emblemId`)는 의도적으로 익명 경계를 넘는다** — 다른 계정에 보여야 하는 값이기 때문이며, 대원 개인 식별자는 계속 익명화된다 |
 | 연맹 | 구성원·공헌·공동 목표를 CAS 재시도 가능한 작은 payload로 관리 |
 | 시즌 | 등록 snapshot과 결과를 주차별 key로 분리 |
 | 이적시장 | 매물, 입찰 escrow, 마감, 낙찰, 우편 outbox를 서버 권위로 관리 |
@@ -151,7 +162,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 전쟁 경로 목표와 난이도 | `AllianceWarObjectiveData.csv` | `objectiveId`, `difficultyMin`, `difficultyMax` |
 | 전쟁 점수와 보상 환산 | `AllianceWarScoringData.csv` | `ruleId`, `numberValue` |
 
-모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 활성 `WalletCurrencyData.walletKey`를 참조하며 수량은 양의 정수여야 한다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
+모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 `ResourceLedgerData`에서 `store=WALLET`인 활성 `itemId`를 참조하며 수량은 양의 정수여야 한다. 연맹 공헌도 상점은 지갑 재화만 지급하므로 골드와 창고 아이템은 여기서 지급할 수 없다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
 
 아이덴티티는 `emblem`, `hallBackground`, `trophy`, `monument`마다 활성 `defaultOwned=true` 행이 정확히 하나 필요하다. 보스 가중치 세 항목의 합은 항상 100이어야 한다. 새 전쟁 목표는 점수 처리 방식도 필요하므로 데이터 행만 추가하지 말고 `AllianceLogic.SimulateWar`의 명시적 처리와 검증 allow-list를 함께 확장한다.
 
@@ -163,7 +174,8 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 |---|---|---|
 | 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
-| 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` |
+| 계수 자원(재화·소모품·재료·창고 아이템·골드) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
+| 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
 | 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
 | 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
 | 자동 탐험 결정 | `AutoExplorationScalarRuleData`, `AutoExplorationBandRuleData`, `AutoExplorationScoreRuleData` | `AutoExplorationPolicyCatalogLogic` |
@@ -173,12 +185,15 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData` | `FacilityPresentationRuleCatalogLogic` → `FacilityManagementUILogic` |
 | 맵 노드 파티 HUD 초상화·HP 슬롯 치수 | `PartyStatusHudPresentationRuleData` | `PartyStatusHudPresentationCatalogLogic` → `PartyStatusHudPresenterLogic`. 전투 리포트 얼굴 크롭은 같은 마스크·아바타 값을 `build_combat_report_member_row.cjs`가 행 폭에 맞춰 축소 저작한다 |
 | 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량·대화 초상화/타자 시간 | `UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character/Dialog UI facade |
-| 현재 owner 화면 내부 딤 정책 | `UIScreenFocusPolicyData` | `UIScreenFocusPolicyCatalogLogic` → `UIScreenFocusPresenterLogic`. 미등록 화면은 `OpenExclusive()` 기본값 |
+| 현재 owner 화면 내부 딤 정책 | `UIScreenFocusPolicyData` | `UIScreenFocusPolicyCatalogLogic` → `UIScreenFocusPresenterLogic` → `UIMotionLogic:Spotlight()`. 미등록 화면은 `OpenExclusive()` 기본값 |
+| UI 모션 preset 수치·모션 자체 색 | `UIMotionPresetData`, `UIMotionColorData` | `UIMotionPresetCatalogLogic` → `UIMotionLogic` / `UIMotionComponent` / Runner·Sequence·TransitionStyle·OverlayPresenter. 채널·easing 화이트리스트와 범위를 fail-closed 검증하며 코드가 참조하는 preset이 빠지면 publish를 거부한다 |
 | 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData` | `ScreenShakeCatalogLogic` → `ScreenShakePresenterLogic`. 보스 충격 우선, 같은 키 쿨다운·낮은 우선순위 거부 |
 | 선택형 대화 좌·우 참여자 | `DialogParticipantData` | `DialogCatalogLogic`. 같은 `dialogId`의 LEFT·RIGHT를 모두 활성화해야 2인 모듈이 켜진다. 현재 `INTRO`는 둘 다 비활성이다. 대사의 화자 슬롯은 `DialogScriptData.speakerSlot` |
 | 장비 분해 보상·인벤토리 작업 보존 정책 | `EquipmentDismantleRewardData`, `InventoryOperationRuleData` | `InventoryOperationCatalogLogic` → `PlayerInventoryComponent` |
 | 전투 런타임·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격·역할 분류 | `CombatRuntimeRuleData`, `CombatRoleAliasData` | `CombatRuntimeCatalogLogic` → headless/world combat, equipment, dungeon catalogs |
 | 챔피언십 일정·트랙·변이·점수·보상 | `Champions*Data` | `ChampionsLeagueCatalogLogic` → Policy/Domain |
+| 탐험대 리그 등급 사다리·승강 규칙·스칼라 규칙·상대 팀 이름 풀 | `LeagueTierData`, `LeagueRuleData`, `LeagueTeamNameData` | `LeagueCatalogLogic` → League Domain/Policy. `LeagueTierData`는 `nextTierId`/`prevTierId` 사다리 연결과 `tierOrder` 연속성을, `LeagueRuleData`는 필수 스칼라 행과 `TEAM_COUNT = MATCH_TEAM_COUNT × 2`를 fail-closed 검증한다 |
+| 탐험대 마크 목록·기본 개방 여부·활성 여부 | `LeagueEmblemData` | `LeagueEmblemCatalogLogic` → 서버는 `emblemId` 보유 검증, 클라이언트는 RUID 해석. `serveronly=false`이며 id/RUID 중복·RUID 길이(32자)·기본 개방 행 존재를 fail-closed 검증한다. **`sortOrder` 연속성은 `enabled=true` 행만 걸러낸 뒤 검사**하므로 비활성 행은 번호를 활성 행 뒤로 몰아야 한다 |
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 공용 에셋·플랫폼 변형 | `PresentationAssetData`, `PresentationAssetVariantData`, `*VisualData`, `AvatarPart*Data` | `PresentationAssetCatalogLogic` → `PresentationAssetVariantCatalogLogic`, 전용 visual catalog |
 | 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. `loadingMode`는 `NONE`/`DATA`/`SCENE`만 허용한다 |
@@ -189,9 +204,26 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 자동 저장·로드 retry/polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData` | `PersistenceRuntimePolicyCatalogLogic` → server persistence와 client-safe retry DTO |
 | 캐릭터 이름 금칙어 | `CharacterReservedNameData` | `CharacterGenerationCatalogLogic` |
 
-`EquipmentDismantleRewardData.rewardId`는 인벤토리 stackable ID가 아니라 활성 `WalletCurrencyData.walletKey`를 참조하는 FK이며, `InventoryOperationCatalogLogic`이 게시 전에 전 행을 검증한다.
+`EquipmentDismantleRewardData.rewardId`는 활성 `ResourceLedgerData` 행 중 **`store=WALLET`인 `itemId`만** 참조하는 FK이며(`InventoryOperationCatalogLogic`이 `_ResourceEconomyCatalogLogic:GetWalletDefinition`으로 판정), 게시 전에 전 행을 검증한다. 분해 산출물은 지갑 재화만이라는 뜻이다 — 창고 stackable을 적으면 로드가 거부된다.
 
-`CharacterGenerationRuleData`는 캐릭터 생성 확률·스탯·용량뿐 아니라 외형과 스카우트 생성 단계별 `*_SALT`, `*_SEED_OFFSET`, 확률 분모, 이름 suffix modulus, 명시 outfit index stride를 typed 정수 rule로 소유한다. 각 행은 `minValue`, `maxValue`, `ruleKind`를 가지며 잠긴 schema/호환 행은 min=value=max여야 한다. Catalog는 필수 행·정수 타입·범위·확률 상한·`DETERMINISTIC_GENERATION_VERSION`과 정렬된 `COMPATIBILITY_LOCKED` payload fingerprint를 원자 검증한 뒤 게시한다. seed mixer 자체의 계수와 modulus는 저장 replay를 위한 versioned 알고리즘 계약이므로 versioned deterministic strategy에만 있으며 운영 DB에서 조정하지 않는다.
+### 6.3 계수 자원 원장
+
+세는 자원은 종류를 가리지 않고 `ResourceLedgerData.csv` 한 표가 소유한다. `store`는 물리 저장 위치(`GOLD` 스칼라 / `WALLET` 맵 / `STACKABLE` 맵)이고, `category`는 기능·운영·UI가 묶어 보는 의미 태그다. 세 저장소는 통합하지 않았다 — 유료 재화의 2단계 결제와, 장비 인스턴스를 함께 담은 Inventory payload의 쓰기 증폭 때문이다. 통합한 것은 **분류와 API**다.
+
+| 계층 | 클래스 | 책임 |
+|---|---|---|
+| CATALOG | `ResourceLedgerCatalogLogic` | 표 로드·검증, `itemId → store/category` 조회, store별·category별 정렬 목록, 저장소별 기본값 |
+| DOMAIN | `ResourceLedgerDomainLogic` | 유일한 지급/소모 진입점. `Grant`/`Spend`(영수증 포함, 컴포넌트 핸들)와 `ApplyToPayloads`(외부 영수증 아래, raw payload), 미등록 ID 거부 |
+
+`store=GOLD` 행은 정확히 하나여야 한다. 골드를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 골드를 특수 store로 격리해 분류만 통합한다.
+
+`ShopProductData.grantKind=ITEM`의 `grantItemId`, `EquipmentDismantleRewardData.rewardId`(단 `store=WALLET` 한정), 우편 첨부 `{"items":{...}}`의 key는 모두 이 표를 향하는 FK이고 각 소비 카탈로그가 로드 시점에 검증한다. `skill_stone.<skillId>`만 예외로, 스킬 마스터에서 생성되는 동적 계열이므로 행을 만들지 않는다. 이 접두사는 `ResourceLedgerCatalogLogic.DynamicStackablePrefix`가 소유하고, `Contains`/`GetStore`가 행 없는 이 계열까지 답하므로 소비 카탈로그는 접두사를 직접 알지 않는다 — CATALOG는 DOMAIN을 호출할 수 없어서(`role_dependencies.csv`) 접두사가 도메인에 있으면 각 카탈로그가 리터럴을 복제하게 된다.
+
+`EntitlementProductData.walletKey`도 `store=WALLET`만 허용한다. 이 열이 `walletDefaults`를 만들고, 그 `walletDefaults`가 다시 시즌·챔피언십 보상 행의 FK 기준이 되므로, 여기서 다른 store의 ID를 통과시키면 아무도 읽지 않는 `wallet.<itemId>` 키가 생기고 보상 행이 그 키로 지급하게 된다(웰컴메일 `wallet.gold`와 같은 실패의 한 단계 위).
+
+지갑 맵 writer(`SupportAddWalletOnce`/`SupportSpendWalletOnce`)는 원장이 다른 store로 판정한 ID를 `WALLET_KEY_INVALID`로 거부한다. 원장이 모르는 ID는 통과시킨다 — 원장보다 먼저 저작된 맵이 남아 있어 거부하면 동작 변경이 되기 때문이다.
+
+`CharacterGenerationRuleData`는 캐릭터 생성 확률·스탯·용량뿐 아니라 외형 성향의 남성적/여성적 선택 가중치, 동일 성향/중성 파츠 선택 가중치, 외형과 스카우트 생성 단계별 `*_SALT`, `*_SEED_OFFSET`, 확률 분모, 이름 suffix modulus, 명시 outfit index stride를 typed 정수 rule로 소유한다. 각 행은 `minValue`, `maxValue`, `ruleKind`를 가지며 잠긴 schema/호환 행은 min=value=max여야 한다. Catalog는 필수 행·정수 타입·범위·확률 상한·`DETERMINISTIC_GENERATION_VERSION`과 정렬된 `COMPATIBILITY_LOCKED` payload fingerprint를 원자 검증한 뒤 게시한다. `AvatarPartPoolData`의 각 행은 `presentationTag`와 선택적 `outfitSetId`를 가지며, Catalog는 태그 enum·세트 ID 형식·각 성향의 생성 가능 후보 존재를 게시 전에 검증한다. 현행 풀 버전은 `6`이며 기존 선두 100개 인덱스를 보존한 채 현재 MSW 아바타 카탈로그에서 재확인된 항목만 사용한다. 제공 수량은 `hair` 7,232, `face` 3,436, `cap` 3,125, `coat` 622, `longcoat` 2,411, `pants` 460, `glove` 476, `shoes` 959, `cape` 633개다. 추가 파츠는 수동 분류 전까지 `NEUTRAL`, 빈 `outfitSetId`, `enabled=true`를 사용한다. seed mixer 자체의 계수와 modulus는 저장 replay를 위한 versioned 알고리즘 계약이므로 versioned deterministic strategy에만 있으며 운영 DB에서 조정하지 않는다.
 
 이적시장의 `MARKET_MAX_CAS_RETRIES`는 운영 조정값이지만 `MARKET_STORAGE_NAME`과 `MARKET_STATE_KEY`는 영구 주소·스키마 계약이다. 후자 둘을 출시 후 변경하려면 기존 GlobalDataStorage 데이터를 새 주소로 이관한 뒤 같은 배포에서 정책 행을 교체한다. `SharedStoragePolicyCatalogLogic`은 필수 key, 정확한 행 수와 `sortOrder`, 문자열/정수 타입, 저장소 이름 중복, `namespace:version` 형태의 시장 상태 key를 원자적으로 검증한다. 점검용 DTO는 방어적 복사이며, `TransferMarketStorageLogic`과 `MarketCatalogLogic` 사이에는 참조가 없다.
 

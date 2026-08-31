@@ -19,6 +19,12 @@ script MailCatalogLogic extends Logic
 				enabled = data:GetCell(row, "enabled") == "true" }
 			if id == "" or templates[id] ~= nil or item.title == "" or item.sender == "" or item.retentionDays <= 0 or item.retentionDays > 365
 				or type(attachment) ~= "table" then return { ok = false, code = "MAIL_TEMPLATE_INVALID:" .. id } end
+			-- Every authored attachment id and amount is checked against the ledger here, at load,
+			-- because the alternative is a mail that looks correct in the mailbox and refuses to be
+			-- claimed. The ledger owns both the shape list and the routing rules, so this loader
+			-- carries no copy of either -- including the rowless skill-stone prefix.
+			local badItemId = _ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(attachment)
+			if badItemId ~= "" then return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID:" .. id .. ":" .. badItemId } end
 			templates[id] = item
 		end
 		return { ok = true, templates = templates }

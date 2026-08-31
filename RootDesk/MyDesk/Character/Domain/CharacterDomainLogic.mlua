@@ -18,9 +18,9 @@ script CharacterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetUnlockedSkillSlotCount(integer level)
-		-- The skill catalog owns the authored level thresholds.
-		return _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(level)
+	method integer GetUnlockedSkillSlotCount(integer promotion)
+		-- The skill catalog owns the authored promotion-rank thresholds.
+		return _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(promotion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -102,6 +102,92 @@ script CharacterDomainLogic extends Logic
 			if character.skillSlots[slot] == nil then
 				character.skillSlots[slot] = ""
 				changed = true
+			end
+		end
+		if self:BackfillSlotSkillMastery(character) then
+			changed = true
+		end
+		if self:ReconcileSkillSlotUnlocks(character) then
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BackfillSlotSkillMastery(table character)
+		-- Mastery is stored on the per-slot metadata record rather than keyed by skill id, so the
+		-- promotion-rank compaction below carries it along with the skill it was earned on. Both
+		-- skill-replacement paths rewrite that record wholesale, which is exactly what makes a swap
+		-- drop mastery; the skillId comparison re-seeds legacy records authored before this field.
+		local changed = false
+		local maximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			local skillId = character.skillSlots[slot] or ""
+			if skillId ~= "" then
+				character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
+				local metadata = character.skillSlotMetadata[slot]
+				if metadata == nil then
+					character.skillSlotMetadata[slot] = { skillId = skillId, masteryLevel = 1, masteryExp = 0 }
+					changed = true
+				elseif metadata.skillId ~= skillId or type(metadata.masteryLevel) ~= "number"
+					or type(metadata.masteryExp) ~= "number" then
+					metadata.skillId = skillId
+					metadata.masteryLevel = 1
+					metadata.masteryExp = 0
+					changed = true
+				elseif metadata.masteryLevel < 1 or metadata.masteryLevel > maximum
+					or metadata.masteryLevel ~= math.floor(metadata.masteryLevel)
+					or metadata.masteryExp < 0 or metadata.masteryExp ~= math.floor(metadata.masteryExp) then
+					metadata.masteryLevel = math.max(1, math.min(maximum, math.floor(metadata.masteryLevel)))
+					metadata.masteryExp = math.max(0, math.floor(metadata.masteryExp))
+					changed = true
+				end
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReconcileSkillSlotUnlocks(table character)
+		-- Slot unlocking moved from character level to promotion rank, so a payload authored under the
+		-- level rule can hold skills in slots this character has not unlocked yet. BuildCombatSkillSlotContext
+		-- masks anything past the unlocked count, which would silently drop those skills from combat.
+		-- Compact them down into unlocked slots that accept them instead. This never discards a skill:
+		-- whatever still cannot fit is left where it is, so it returns on the next promotion.
+		if character.skillSlots == nil then
+			return false
+		end
+		local unlocked = self:GetUnlockedSkillSlotCount(character.promotion or 0)
+		local maximum = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
+		if unlocked < 1 or maximum < 1 then
+			return false
+		end
+		local changed = false
+		for index = unlocked + 1, maximum do
+			local sourceSlot = "slot" .. tostring(index)
+			local skillId = character.skillSlots[sourceSlot] or ""
+			if skillId ~= "" then
+				-- Vacate the source before probing. CanPlaceSkill only excludes the candidate target
+				-- slot from its duplicate and limit counts, so leaving the skill in place would make
+				-- it collide with itself and every relocation would be refused.
+				character.skillSlots[sourceSlot] = ""
+				local targetSlot = _SkillLoadoutPolicyLogic:FindFirstEligibleEmptySlot(character, skillId, nil)
+				if targetSlot ~= "" then
+					character.skillSlots[targetSlot] = skillId
+					if character.skillSlotMetadata ~= nil then
+						character.skillSlotMetadata[targetSlot] = character.skillSlotMetadata[sourceSlot]
+						character.skillSlotMetadata[sourceSlot] = nil
+					end
+					changed = true
+					log("DE-SKILL SLOT_UNLOCK_MIGRATED character=" .. tostring(character.characterId or "")
+						.. " skill=" .. skillId .. " from=" .. sourceSlot .. " to=" .. targetSlot)
+				else
+					character.skillSlots[sourceSlot] = skillId
+					log("DE-SKILL SLOT_UNLOCK_PARKED character=" .. tostring(character.characterId or "")
+						.. " skill=" .. skillId .. " slot=" .. sourceSlot
+						.. " unlocked=" .. tostring(unlocked))
+				end
 			end
 		end
 		return changed

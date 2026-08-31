@@ -1,12 +1,6 @@
 @Logic
 script UITransitionLogic extends Logic
 
-	property Entity TransitionRoot = "fba4db08-ac19-4e93-8020-de5962d982f8"
-
-	property CanvasGroupComponent TransitionCanvas = "fba4db08-ac19-4e93-8020-de5962d982f8"
-
-	property TextGUIRendererComponent TransitionStatusText = "27c39460-79c5-4d85-894e-fa16383fb543"
-
 	property table Routes = nil
 
 	property string State = "IDLE"
@@ -31,30 +25,18 @@ script UITransitionLogic extends Logic
 	property boolean RouteDispatched = false
 
 	property boolean Ready = false
-	property string LoadingTipLocaleKey = ""
-	property number LoadingTipElapsed = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes the shared transition presenter and its generation-scoped route state.
-		self.Ready = self:LoadRoutes()
-		if isvalid(self.TransitionRoot) and self.TransitionCanvas ~= nil then
-			self.TransitionCanvas.GroupAlpha = 0
-			self.TransitionRoot.Enable = false
-		else
-			self.Ready = false
-		end
+		local overlayReady = _UITransitionOverlaySupportLogic:Rest()
+		self.Routes = _UIPresentationFeatureCatalogLogic:BuildTransitionRoutes()
+		self.Ready = self.Routes ~= nil and overlayReady
 		if self.Ready then
 			log("DE-UI TRANSITION_READY routes=" .. tostring(self:RouteCount()))
 		else
 			log_error("DE-UI TRANSITION_INVALID")
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean LoadRoutes()
-		self.Routes = _UIPresentationFeatureCatalogLogic:BuildTransitionRoutes()
-		return self.Routes ~= nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -75,12 +57,47 @@ script UITransitionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void AbortInFlight(string reason)
+		-- Retires whichever transition currently owns the shared overlay before a new one claims it.
+		-- Both machines drive the same overlay through UITransitionOverlaySupportLogic, and both would
+		-- otherwise keep ticking: the styled route would slide a recoloured page while this one ramps
+		-- its alpha, and this one's PresentCurrentScreen would re-animate a root the styled route had
+		-- already claimed. Superseding is the same contract generation replacement already had.
+		_UITransitionStyleSupportLogic:AbortIfBusy(reason)
+		if self.State == "IDLE" then
+			return
+		end
+		log_warning("DE-UI TRANSITION_SUPERSEDED action=" .. tostring(self.PendingAction)
+			.. " state=" .. self.State .. " reason=" .. tostring(reason))
+		self.Generation += 1
+		self:ReleaseOverlay()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseOverlay()
+		-- Clears the fade timer and returns the overlay to rest without claiming a route finished.
+		if self.TimerId > 0 then
+			_TimerService:ClearTimer(self.TimerId)
+		end
+		self.TimerId = 0
+		self.State = "IDLE"
+		_UITransitionOverlaySupportLogic:Release("LEGACY")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Request(string action, string payloadJson)
 		-- Starts one cancel-replacing transition generation and replaces stale route ownership.
 		local route = self.Routes ~= nil and self.Routes[action] or nil
 		if not self.Ready or route == nil or route.enabled ~= true then
+			self:AbortInFlight("UNROUTED")
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
 			_UIPresentationMotionLogic:PresentCurrentScreen()
+			return
+		end
+		-- One owner at a time. This must run before either machine is started, so the overlay is at
+		-- rest whichever of the two claims the route below.
+		self:AbortInFlight(action)
+		if _UITransitionStyleSupportLogic:Present(action, payloadJson, route.presetKey) then
 			return
 		end
 		self.Generation += 1
@@ -92,19 +109,9 @@ script UITransitionLogic extends Logic
 		self.StateElapsed = 0
 		self.TotalElapsed = 0
 		self.RouteDispatched = false
-		self.LoadingTipElapsed = 0
-		self.LoadingTipLocaleKey = self.PendingLoadingMode ~= "NONE"
-			and _AutoBattlerAdoptionCatalogLogic:SelectLoadingTipKey(action, self.Generation) or ""
 		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
-		self.TransitionRoot.Enable = true
-		self.TransitionCanvas.Interactable = true
-		self.TransitionCanvas.BlocksRaycasts = true
-		if self.TransitionStatusText ~= nil then
-			local loadingText = self.LoadingTipLocaleKey ~= ""
-				and _PresentationCopyCatalogLogic:Text(self.LoadingTipLocaleKey)
-				or _PresentationCopyCatalogLogic:Text("ui.manual.031")
-			if loadingText ~= nil and loadingText ~= "" then self.TransitionStatusText.Text = loadingText end
-		end
+		_UITransitionOverlaySupportLogic:Claim("LEGACY")
+		_UITransitionOverlaySupportLogic:BeginTips(action, self.Generation, self.PendingLoadingMode)
 		if self.TimerId <= 0 then
 			self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end, 1 / 60)
 		end
@@ -137,21 +144,16 @@ script UITransitionLogic extends Logic
 			local duration = self.PendingPreset == "QUICK"
 				and self:Rule("UI_TRANSITION_QUICK_FADE_SECONDS", 0.08)
 				or self:Rule("UI_TRANSITION_FADE_OUT_SECONDS", 0.16)
-			self.TransitionCanvas.GroupAlpha = math.min(1, self.StateElapsed / duration)
+			_UITransitionOverlaySupportLogic:SetAlpha(math.min(1, self.StateElapsed / duration))
 			if self.StateElapsed >= duration then
-				self.TransitionCanvas.GroupAlpha = 1
+				_UITransitionOverlaySupportLogic:SetAlpha(1)
 				self.State = "LOADING"
 				self.StateElapsed = 0
 				self:DispatchPendingRoute()
 			end
 		elseif self.State == "LOADING" then
-			self.LoadingTipElapsed += delta
-			if self.LoadingTipElapsed >= 1.5 then
-				self.LoadingTipElapsed = 0
-				self.LoadingTipLocaleKey = _AutoBattlerAdoptionCatalogLogic:SelectLoadingTipKey(
-					self.PendingAction, self.Generation + math.floor(self.TotalElapsed * 10))
-			end
-			self:RenderLoadingStatus()
+			_UITransitionOverlaySupportLogic:AdvanceTips(delta, self.PendingAction,
+				self.Generation + math.floor(self.TotalElapsed * 10))
 			local hold = self.PendingLoadingMode == "NONE" and 0
 				or (self.PendingLoadingMode == "DATA" and self:Rule("UI_TRANSITION_DATA_HOLD_SECONDS", 0.18)
 				or self:Rule("UI_TRANSITION_MIN_HOLD_SECONDS", 0.08))
@@ -164,7 +166,7 @@ script UITransitionLogic extends Logic
 			local duration = self.PendingPreset == "QUICK"
 				and self:Rule("UI_TRANSITION_QUICK_FADE_SECONDS", 0.08)
 				or self:Rule("UI_TRANSITION_FADE_IN_SECONDS", 0.18)
-			self.TransitionCanvas.GroupAlpha = math.max(0, 1 - self.StateElapsed / duration)
+			_UITransitionOverlaySupportLogic:SetAlpha(math.max(0, 1 - self.StateElapsed / duration))
 			if self.StateElapsed >= duration then self:Finish() end
 		end
 	end
@@ -188,13 +190,7 @@ script UITransitionLogic extends Logic
 	method void Finish()
 		-- Releases transition ownership after the current generation finishes.
 		local action = self.PendingAction
-		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
-		self.TimerId = 0
-		self.State = "IDLE"
-		self.TransitionCanvas.GroupAlpha = 0
-		self.TransitionCanvas.Interactable = false
-		self.TransitionCanvas.BlocksRaycasts = false
-		self.TransitionRoot.Enable = false
+		self:ReleaseOverlay()
 		log("DE-UI TRANSITION_DONE action=" .. tostring(action)
 			.. " layer=" .. tostring(_UIScreenStateLogic.CurrentLayer)
 			.. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
@@ -214,15 +210,6 @@ script UITransitionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderLoadingStatus()
-		-- Renders one localized route tip during the data-authored minimum hold.
-		if self.TransitionStatusText == nil then return end
-		local text = self.LoadingTipLocaleKey ~= "" and _PresentationCopyCatalogLogic:Text(self.LoadingTipLocaleKey)
-			or _PresentationCopyCatalogLogic:Text("ui.manual.031")
-		self.TransitionStatusText.Text = text
-	end
-
-	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
 		-- Routes navigation through the transition owner when a data-authored policy is enabled.
@@ -230,6 +217,9 @@ script UITransitionLogic extends Logic
 		if self:CanHandle(event.Action) then
 			self:Request(event.Action, event.PayloadJson)
 		else
+			-- An unregistered action still replaces the screen, so an in-flight transition of either
+			-- kind has to let the overlay go rather than fade over the screen this route just showed.
+			self:AbortInFlight("UNREGISTERED")
 			_UIScreenCoordinatorLogic:RouteImmediate(event.Action, event.PayloadJson)
 			_UIPresentationMotionLogic:PresentCurrentScreen()
 		end

@@ -200,6 +200,26 @@ script SkillLoadoutPolicyLogic extends Logic
 		return count
 	end
 
+	method integer CharacterPromotion(table character)
+		-- Slot unlocks are ranked by promotion, so an unpromoted character reads as rank 0.
+		return math.max(0, math.floor(character ~= nil and (character.promotion or 0) or 0))
+	end
+
+	method table EvaluateSlotKindRule(table permission, string kind, string grade)
+		-- Single source of truth for the authored per-slot permissions, shared by the server
+		-- gate and the client preflight so both reject the same placements.
+		if permission == nil then
+			return { ok = false, code = "SKILL_SLOT_INVALID" }
+		end
+		if kind == "ACTIVE" and permission.activeAllowed ~= true then
+			return { ok = false, code = "ACTIVE_SLOT_RESTRICTED" }
+		end
+		if grade == "ULTIMATE" and permission.topAllowed ~= true then
+			return { ok = false, code = "TOP_SLOT_RESTRICTED" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
 	@ExecSpace("ServerOnly")
 	method table CanPlaceSkill(table character, string skillId, string slot, table context)
 		-- Applies data-authored slot and loadout limits to one placement request.
@@ -212,7 +232,7 @@ script SkillLoadoutPolicyLogic extends Logic
 		if index < 1 or index > maximumSlots then
 			return { ok = false, code = "SKILL_SLOT_INVALID" }
 		end
-		if index > _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character ~= nil and (character.level or 1) or 1) then
+		if index > _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(self:CharacterPromotion(character)) then
 			return { ok = false, code = "SKILL_SLOT_LOCKED" }
 		end
 		local requirement = self:MeetsRequirements(character, skillId, context)
@@ -223,12 +243,18 @@ script SkillLoadoutPolicyLogic extends Logic
 		if self:HasSkill(character, skillId, slot) then
 			return { ok = false, code = "SKILL_DUPLICATE" }
 		end
+		local placement = self:EvaluateSlotKindRule(_SkillGrowthRuleCatalogLogic:GetSlotPermission(index),
+			skill.kind, skill.grade)
+		if not placement.ok then
+			return placement
+		end
 		local activeLimit = _SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE")
 		local topLimit = _SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_TOP")
 		if skill.kind == "ACTIVE" and self:CountEquippedKind(character, "ACTIVE", slot) >= activeLimit then
 			return { ok = false, code = "ACTIVE_SKILL_LIMIT" }
 		end
-		if skill.grade == "TOP" and self:CountEquippedGrade(character, "TOP", slot) >= topLimit then
+		if skill.grade == "ULTIMATE"
+			and self:CountEquippedGrade(character, "ULTIMATE", slot) >= topLimit then
 			return { ok = false, code = "TOP_SKILL_LIMIT" }
 		end
 		return { ok = true, code = "OK", skill = skill, canonicalSkillId = skill.id,
@@ -236,9 +262,28 @@ script SkillLoadoutPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean HasSlotForSkill(table character, table skill)
+		-- Occupancy-agnostic reachability: is there any unlocked slot whose authored permissions
+		-- accept this kind and grade at all. Offering a skill with no such slot would force the
+		-- player to fragment it, so grade rolls fall back instead.
+		if skill == nil then
+			return false
+		end
+		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(self:CharacterPromotion(character))
+		for index = 1, unlocked do
+			local placement = self:EvaluateSlotKindRule(_SkillGrowthRuleCatalogLogic:GetSlotPermission(index),
+				skill.kind, skill.grade)
+			if placement.ok then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method string FindFirstEligibleEmptySlot(table character, string skillId, table context)
 		-- Finds the first unlocked empty slot that accepts the requested skill.
-		local limit = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character ~= nil and (character.level or 1) or 1)
+		local limit = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(self:CharacterPromotion(character))
 		for index = 1, limit do
 			local slot = "slot" .. tostring(index)
 			local occupied = character ~= nil and character.skillSlots ~= nil and character.skillSlots[slot] or nil
@@ -260,7 +305,7 @@ script SkillLoadoutPolicyLogic extends Logic
 			return { ok = false, code = "SKILL_DATA_UNAVAILABLE" }
 		end
 		local active = self:CountEquippedKind(character, "ACTIVE", "")
-		local top = self:CountEquippedGrade(character, "TOP", "")
+		local top = self:CountEquippedGrade(character, "ULTIMATE", "")
 		if active > _SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE") then
 			return { ok = false, code = "ACTIVE_SKILL_LIMIT", active = active }
 		end
@@ -268,7 +313,7 @@ script SkillLoadoutPolicyLogic extends Logic
 			return { ok = false, code = "TOP_SKILL_LIMIT", top = top }
 		end
 		local seen = {}
-		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character ~= nil and (character.level or 1) or 1)
+		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(self:CharacterPromotion(character))
 		local maximumSlotCount = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
 		for index = 1, maximumSlotCount do
 			local rawId = character ~= nil and character.skillSlots ~= nil
@@ -288,10 +333,52 @@ script SkillLoadoutPolicyLogic extends Logic
 				if not requirement.ok then
 					return requirement
 				end
+				local placement = self:EvaluateSlotKindRule(_SkillGrowthRuleCatalogLogic:GetSlotPermission(index),
+					requirement.skill.kind, requirement.skill.grade)
+				if not placement.ok then
+					placement.slot = "slot" .. tostring(index)
+					placement.skillId = id
+					return placement
+				end
 				seen[id] = true
 			end
 		end
 		return { ok = true, code = "OK", active = active, top = top }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindProjectedSlotPermission(table skillRules, integer slotIndex)
+		-- One projected row unlocks one slot, so its slotCount is that slot's index.
+		for _, row in ipairs(skillRules ~= nil and skillRules.slotUnlocks or {}) do
+			if (row.slotCount or 0) == slotIndex then
+				return { slotIndex = slotIndex, activeAllowed = row.activeAllowed == true,
+					topAllowed = row.topAllowed == true }
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ResolveProjectedUnlockedSlotCount(table skillRules, integer promotion)
+		-- Client mirror of GetUnlockedSlotCount over the projected rule snapshot.
+		if skillRules == nil then
+			return 0
+		end
+		local unlocked = 0
+		for _, row in ipairs(skillRules.slotUnlocks or {}) do
+			if promotion >= (row.minPromotion or math.huge) then
+				unlocked = row.slotCount or unlocked
+			else
+				break
+			end
+		end
+		return math.max(0, math.min(unlocked, skillRules.maxSkillSlots or unlocked))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EvaluateProjectedSlotPlacement(table skillRules, integer slotIndex, string kind, string grade)
+		-- Client preflight so a blocked slot is explained before the server request is sent.
+		return self:EvaluateSlotKindRule(self:FindProjectedSlotPermission(skillRules, slotIndex), kind, grade)
 	end
 
 end

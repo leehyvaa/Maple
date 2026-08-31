@@ -22,15 +22,16 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
+		-- Connects the complete maintenance view once for the current UI session.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Connects management controls once and keeps all UI interaction client-local.
 		self:SupportInitializeViewState(view)
 		self:SupportWireRosterRecycler(view)
 		self:SupportWireOpenCloseButtons(view)
 		self:SupportWireTabHandlers(view)
 		self:SupportWireCharacterActions(view)
+		self:SupportWireCharacterSkillTooltips(view)
 		self:SupportWireSpecialFormationSlots(view)
 		self:SupportWireSpecialFormationSaveButtons(view)
 		self:SupportWireEquipmentButtons(view)
@@ -42,9 +43,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportInitializeViewState(ExpeditionMaintenanceUILogic view)
+		-- Resets transient client presentation before any maintenance screen is shown.
 		view.ScreenRoot.Enable = false
 		view.PromotionQuestionCopy = view.ReleaseTitleText.Text
 		view.PromotionLevelRequiredCopy = view.ReleaseQuoteText.Text
+		view.StorageCategory = "CONSUMABLE"
+		view.LockedSkillLabel = view.SkillBoxTemplate.TextGUIRendererComponent.Text
+		view.SkillBoxButtons = {}
+		if isvalid(view.PromotionConfirmPopup) then
+			view.PromotionConfirmPopup.Enable = false
+		end
+		view:HideSkillTooltip()
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		view.Handlers = {}
 		view.RosterCellIndexes = {}
@@ -79,14 +88,68 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.Handlers.promote = view.PromotionButton.Entity:ConnectEvent(ButtonClickEvent, view.HandlePromotionAction)
 		view.Handlers.assignInstructor = view.InstructorAssignButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.AssignFirstInstructor)
+		view.Handlers.selectedInstructorAssign = view.SelectedInstructorAssignButton.Entity:ConnectEvent(
+			ButtonClickEvent, view.AssignSelectedInstructor)
+		view.Handlers.selectedInstructorUnassign = view.SelectedInstructorUnassignButton.Entity:ConnectEvent(
+			ButtonClickEvent, view.UnassignSelectedInstructor)
 		view.Handlers.characterRecord = view.CharacterRecordButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.OpenCharacterRecord)
+		if isvalid(view.MasteryOpenButton) then
+			-- The mastery popup owns its own state; the tab only hands it the client data it holds.
+			view.Handlers.masteryOpen = view.MasteryOpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				_SkillMasteryUILogic:OpenForMaintenance(view.Snapshot, view.SelectedCharacterId, view.SkillEntries)
+			end)
+		end
 		view.Handlers.retire = view.RetireButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRetirement)
 		view.Handlers.release = view.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenReleaseQuote)
 		view.Handlers.releaseConfirm = view.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.ConfirmRelease)
 		view.Handlers.releaseCancel = view.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.CancelRelease)
+		if isvalid(view.PromotionConfirmButton) then
+			view.Handlers.promotionConfirm = view.PromotionConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.ConfirmPromotion)
+		end
+		if isvalid(view.PromotionCancelButton) then
+			view.Handlers.promotionCancel = view.PromotionCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.CancelPromotion)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireCharacterSkillTooltips(ExpeditionMaintenanceUILogic view)
+		-- Builds six boxes from one UI template, then mirrors the character-record personality hover behavior.
+		local xPositions = { -165, -55, 55, 165, -58, 58 }
+		local yPositions = { -55, -55, -55, -55, 55, 55 }
+		for index = 1, 6 do
+			local entity = _SpawnService:SpawnByEntity(view.SkillBoxTemplate,
+				"SkillBox" .. tostring(index), Vector3.zero, view.SkillBoxContainer)
+			entity.UITransformComponent.anchoredPosition = Vector2(xPositions[index], yPositions[index])
+			local size = index >= 5 and 104 or 96
+			entity.UITransformComponent.RectSize = Vector2(size, size)
+			entity.Enable = true
+			entity.ButtonComponent.Enable = true
+			table.insert(view.SkillBoxButtons, entity.ButtonComponent)
+		end
+		view.SkillBoxTemplate.Enable = false
+		for index, button in ipairs(view:GetSkillBoxButtons()) do
+			if button ~= nil and isvalid(button.Entity) then
+				local boxIndex = index
+				local key = "skillBox" .. tostring(index)
+				view.Handlers[key .. "Enter"] = button.Entity:ConnectEvent(UITouchEnterEvent,
+					function() view:ShowSkillTooltip(boxIndex) end)
+				view.Handlers[key .. "Exit"] = button.Entity:ConnectEvent(UITouchExitEvent,
+					function() view:HideSkillTooltip() end)
+				view.Handlers[key .. "Click"] = button.Entity:ConnectEvent(ButtonClickEvent,
+					function()
+						if view.ActiveSkillTooltipIndex == boxIndex and view.SkillTooltip.Enable then
+							view:HideSkillTooltip()
+						else
+							view:ShowSkillTooltip(boxIndex)
+						end
+					end)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -132,6 +195,33 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local key = _ExpeditionMaintenanceActionControllerLogic:RequestAssignFirstInstructor(
 			view.Bridge, view.Snapshot, view.SelectedCharacterId)
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(key)
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportAssignSelectedInstructor(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or view.Bridge == nil or view.SelectedInstructorId == ""
+			or view.SelectedCharacterId == "" then return end
+		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
+			view.Snapshot, view.SelectedInstructorId)
+		if instructor == nil or (instructor.assignedCharacterId or "") ~= "" then return end
+		view.SelectedInstructorAssignButton.Enable = false
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.201")
+		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(view.Bridge,
+			view.SelectedInstructorId, view.SelectedCharacterId,
+			"maintenance-instructor-assign-" .. _UtilLogic:NewGuid())
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportUnassignSelectedInstructor(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or view.Bridge == nil or view.SelectedInstructorId == "" then return end
+		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
+			view.Snapshot, view.SelectedInstructorId)
+		local characterId = instructor ~= nil and (instructor.assignedCharacterId or "") or ""
+		if characterId == "" then return end
+		view.SelectedInstructorUnassignButton.Enable = false
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.202")
+		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(view.Bridge, characterId,
+			"maintenance-instructor-unassign-" .. _UtilLogic:NewGuid())
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOpenRetirement(string sessionKey)
@@ -180,13 +270,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean SupportHandleCharacterActionResult(string sessionKey, string operation, table envelope)
 		local watched = operation == "StartLifecycleJob" or operation == "ClaimLifecycleJob" or operation == "AcceleratePromotion"
-			or operation == "AssignLifecycleInstructor" or operation == "MarketReleaseQuote" or operation == "ReleaseCharacter"
+			or operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor"
+			or operation == "MarketReleaseQuote" or operation == "ReleaseCharacter"
 		if not watched then return false end
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return true end
 		if envelope.ok ~= true then
 			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
 				view.ReleaseConfirmButton.Entity.Enable = true
+			end
+			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
+				view:Render()
 			end
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
 			return true
@@ -227,6 +321,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			function()
 				-- Invokes SelectTab with the value captured for this button.
 				view:SelectTab("CHARACTER")
+			end)
+		view.Handlers.instructorTab = view.InstructorTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				view:SelectTab("INSTRUCTOR")
 			end)
 		view.Handlers.equipTab = view.EquipmentTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
@@ -422,6 +520,21 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if isvalid(view.UseActionButton) then
 			view.Handlers.useAction = view.UseActionButton.Entity:ConnectEvent(ButtonClickEvent, view.UseSelectedGrowthItem)
 		end
+		if isvalid(view.StorageConsumableButton) then
+			view.Handlers.storageConsumable = view.StorageConsumableButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectStorageCategory("CONSUMABLE")
+			end)
+		end
+		if isvalid(view.StorageMaterialButton) then
+			view.Handlers.storageMaterial = view.StorageMaterialButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectStorageCategory("MATERIAL")
+			end)
+		end
+		if isvalid(view.StorageSkillStoneButton) then
+			view.Handlers.storageSkillStone = view.StorageSkillStoneButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectStorageCategory("SKILL_STONE")
+			end)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -500,7 +613,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			return
 		end
 		local dto = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView(
-			view.Snapshot, character, view.SelectedCharacterId, view.SelectedItemId)
+			view.Snapshot, character, view.SelectedCharacterId, view.SelectedItemId, view.StorageCategory)
 		if dto == nil then
 			return
 		end
@@ -649,6 +762,23 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.PolicyEditorMode = plan.policyEditorMode
 		view.StatusText.Text = plan.status
 		view:RenderGrowth()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportConfirmPromotion(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		_ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(view)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportCancelPromotion(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		if isvalid(view.PromotionConfirmPopup) then
+			view.PromotionConfirmPopup.Enable = false
+		end
+		view.PendingCharacterAction = ""
 	end
 
 end

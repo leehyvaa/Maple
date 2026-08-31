@@ -97,6 +97,14 @@ function algorithmNumberReason(relative, methodName, line) {
   if (/progress\s*\*\s*progress\s*\*\s*\(\s*3\s*-\s*2\s*\*\s*progress\s*\)/.test(line)) {
     return "smoothstep-polynomial";
   }
+  // Same class of value as smoothstep above, just collected into one shared curve library instead of
+  // being inlined at a call site: the coefficients of the standard easing curves (the cubic
+  // midpoint split, the cubic factor, the back-overshoot constant) define the curve itself. They are
+  // not values a designer tunes - a designer picks a curve BY NAME through the preset catalog's
+  // easeKind column, and re-tuning a coefficient would silently redefine that named curve everywhere.
+  if (/\/UIMotionRunnerSupportLogic\.mlua$/.test(relative) && methodName === "Ease") {
+    return "easing-curve-polynomial";
+  }
   if (/^(?:StableRewardRoll|BuildInjuryRoll|StableHash|Hash|Next|DeterministicRoll)/.test(methodName)
     && /(?:hash|seed|salt|roll|modul|multiplier|increment|prime|stride|offset|byte|quotient|remainder)/i.test(line)) {
     return "deterministic-algorithm";

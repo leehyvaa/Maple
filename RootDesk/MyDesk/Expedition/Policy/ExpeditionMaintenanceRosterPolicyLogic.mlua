@@ -53,6 +53,129 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildInstructorSelections(table snapshot, string selectedInstructorId)
+		-- Builds a stable ordered instructor selection from the lifecycle dictionary.
+		local ids = {}
+		local instructors = snapshot ~= nil and snapshot.lifecycle ~= nil
+			and snapshot.lifecycle.instructors or nil
+		for instructorId, instructor in pairs(instructors or {}) do
+			if instructorId ~= "schemaVersion" and type(instructor) == "table" then
+				table.insert(ids, instructorId)
+			end
+		end
+		table.sort(ids)
+		local index = 1
+		for candidateIndex, instructorId in ipairs(ids) do
+			if instructorId == selectedInstructorId then
+				index = candidateIndex
+				break
+			end
+		end
+		if #ids > 0 then
+			selectedInstructorId = ids[index]
+		else
+			selectedInstructorId = ""
+		end
+		return { instructorIds = ids, instructorIndex = index,
+			selectedInstructorId = selectedInstructorId }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindInstructor(table snapshot, string instructorId)
+		local instructors = snapshot ~= nil and snapshot.lifecycle ~= nil
+			and snapshot.lifecycle.instructors or nil
+		return instructors ~= nil and instructors[instructorId or ""] or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string InstructorDisplayName(table instructor, integer index)
+		if instructor == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.196")
+		end
+		local displayName = instructor.displayName or ""
+		if displayName ~= "" then return displayName end
+		return _PresentationCopyCatalogLogic:Text("ui.maintenance.176") .. tostring(math.max(1, index))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string InstructorGradeName(string grade)
+		local keys = { NORMAL = "ui.maintenance.186", SKILLED = "ui.maintenance.187",
+			MASTER = "ui.maintenance.188", LEGEND = "ui.maintenance.189" }
+		local key = keys[string.upper(grade or "")] or "ui.maintenance.186"
+		return _PresentationCopyCatalogLogic:Text(key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string InstructorTendencyName(string tendency)
+		local keys = { str = "ui.maintenance.190", agi = "ui.maintenance.191",
+			int = "ui.maintenance.192", vit = "ui.maintenance.193",
+			sense = "ui.maintenance.194", luck = "ui.maintenance.195" }
+		local key = keys[string.lower(tendency or "")] or ""
+		return key ~= "" and _PresentationCopyCatalogLogic:Text(key) or tostring(tendency or "-")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildInstructorEntries(table snapshot, table instructorIds,
+		string selectedInstructorId, integer capacity)
+		local entries = {}
+		for index = 1, capacity do
+			local instructorId = instructorIds ~= nil and instructorIds[index] or nil
+			local instructor = instructorId ~= nil and self:FindInstructor(snapshot, instructorId) or nil
+			local entry = { visible = instructor ~= nil, selected = instructorId == selectedInstructorId,
+				injury = "NONE" }
+			if instructor ~= nil then
+				local assigned = (instructor.assignedCharacterId or "") ~= ""
+				entry.text = self:InstructorDisplayName(instructor, index)
+					.. " · " .. self:InstructorGradeName(instructor.grade or "")
+					.. (assigned and _PresentationCopyCatalogLogic:Text("ui.maintenance.177") or "")
+			end
+			entries[index] = entry
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildInstructorView(table snapshot, string instructorId,
+		integer instructorIndex, string selectedCharacterId)
+		local instructor = self:FindInstructor(snapshot, instructorId)
+		if instructor == nil then
+			return { empty = true,
+				name = _PresentationCopyCatalogLogic:Text("ui.maintenance.196"),
+				summary = _PresentationCopyCatalogLogic:Text("ui.maintenance.203"),
+				assignment = _PresentationCopyCatalogLogic:Text("ui.maintenance.184"),
+				legacy = _PresentationCopyCatalogLogic:Text("ui.maintenance.181") .. " -",
+				canAssign = false, canUnassign = false }
+		end
+		local assignedCharacterId = instructor.assignedCharacterId or ""
+		local assignedName = assignedCharacterId ~= ""
+			and self:CharacterNameById(snapshot, assignedCharacterId)
+			or _PresentationCopyCatalogLogic:Text("ui.maintenance.184")
+		local inheritedSkillId = instructor.inheritedSkillId or ""
+		local inheritedSkillName = inheritedSkillId ~= ""
+			and _PresentationAssetCatalogLogic:GetSkillDisplayName(inheritedSkillId) or "-"
+		local source = instructor.sourceCharacterName or instructor.sourceCharacterId or "-"
+		return {
+			empty = false,
+			instructorId = instructorId,
+			name = self:InstructorDisplayName(instructor, instructorIndex),
+			summary = _PresentationCopyCatalogLogic:Text("ui.maintenance.179")
+				.. self:InstructorGradeName(instructor.grade or "")
+				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.180")
+				.. self:InstructorTendencyName(instructor.tendency or "")
+				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.183") .. source,
+			assignment = assignedCharacterId ~= ""
+				and (_PresentationCopyCatalogLogic:Text("ui.maintenance.178") .. assignedName)
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.184"),
+			legacy = _PresentationCopyCatalogLogic:Text("ui.maintenance.181") .. inheritedSkillName
+				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.182")
+				.. tostring(instructor.inheritedSkillLevel or 0),
+			canAssign = assignedCharacterId == "" and selectedCharacterId ~= "",
+			canUnassign = assignedCharacterId ~= "",
+			assignedCharacterId = assignedCharacterId,
+		}
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildRosterEntries(table snapshot, table characterIds, string selectedCharacterId, integer capacity)
 		-- Builds roster entries from validated input without changing authority.
 		local entries = {}
@@ -215,6 +338,11 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			baseName = character.characterId ~= nil and character.characterId ~= ""
 				and character.characterId or _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
 		end
+		-- A name bought with a rename ticket is shown verbatim; only the generated default
+		-- name carries the personality prefix.
+		if character.nameSource == "CUSTOM" then
+			return baseName
+		end
 		local tag = character.personalityTag or ""
 		local upper = string.upper(tag)
 		if upper == "CHARISMATIC" then
@@ -321,6 +449,60 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table FindProjectedSkillRule(table skillRules, string skillId, boolean isUnique)
+		-- Finds one client-safe rule without reaching into server-only skill catalogs.
+		local options = isUnique and (skillRules ~= nil and skillRules.uniqueSkillOptions or {})
+			or (skillRules ~= nil and skillRules.skillStoneOptions or {})
+		for _, option in ipairs(options) do
+			if option.skillId == skillId or (option.legacyAlias or "") == skillId then return option end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildCharacterSkillEntries(table snapshot, table character)
+		-- Projects five promotion-gated slots plus the always-distinct unique skill box.
+		local rules = snapshot ~= nil and snapshot.skillRules or nil
+		local unlocked = _SkillLoadoutPolicyLogic:ResolveProjectedUnlockedSlotCount(
+			rules, character.promotion or 0)
+		local entries = {}
+		local slots = character.skillSlots or {}
+		local emptyLabel = _PresentationCopyCatalogLogic:Text("ui.skillchoice.051")
+		for index = 1, 5 do
+			local locked = index > unlocked
+			local slot = _SkillLoadoutPolicyLogic:FindProjectedSlotPermission(rules, index) or {}
+			local skillId = slots["slot" .. tostring(index)] or ""
+			local rule = skillId ~= "" and self:FindProjectedSkillRule(rules, skillId, false) or nil
+			local name = locked and "" or (skillId ~= ""
+				and _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId) or emptyLabel)
+			local detail = locked and _PresentationCopyCatalogLogic:Text("skill.desc.slot.locked")
+				or (skillId == "" and _PresentationCopyCatalogLogic:Text("skill.desc.slot.empty")
+					or _SkillDescriptionPresenterLogic:BuildDescription(rule, 0))
+			-- Mastery rides the same entry the skill boxes already consume, so the mastery popup
+			-- reads one DTO instead of re-deriving the slot list from the raw character.
+			local metadata = character.skillSlotMetadata ~= nil
+				and character.skillSlotMetadata["slot" .. tostring(index)] or nil
+			table.insert(entries, { name = name, detail = detail, locked = locked, isUnique = false,
+				grade = rule ~= nil and (rule.grade or "") or "", skillId = skillId,
+				slot = "slot" .. tostring(index),
+				masteryLevel = metadata ~= nil and math.max(1, math.floor(metadata.masteryLevel or 1)) or 1,
+				masteryExp = metadata ~= nil and math.max(0, math.floor(metadata.masteryExp or 0)) or 0,
+				activeAllowed = slot.activeAllowed == true, topAllowed = slot.topAllowed == true })
+		end
+		local uniqueSkillId = character.uniqueSkillId or ""
+		local uniqueRule = uniqueSkillId ~= "" and self:FindProjectedSkillRule(rules, uniqueSkillId, true) or nil
+		local uniqueName = uniqueSkillId ~= "" and _PresentationAssetCatalogLogic:GetSkillDisplayName(uniqueSkillId)
+			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.044")
+		local uniqueDetail = uniqueSkillId ~= ""
+			and _SkillDescriptionPresenterLogic:BuildDescription(uniqueRule, character.uniqueSkillLevel or 0)
+			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.044")
+		table.insert(entries, { name = uniqueName, detail = uniqueDetail, locked = false, isUnique = true,
+			grade = uniqueRule ~= nil and (uniqueRule.grade or "") or "", skillId = uniqueSkillId,
+			activeAllowed = false, topAllowed = false })
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildMainView(table snapshot, string selectedCharacterId, string selectedItemId, table characterIds, integer characterIndex)
 		-- Builds main view from validated input without changing authority.
 		local character = self:FindCharacter(snapshot, selectedCharacterId)
@@ -336,6 +518,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")
 			.. self:InjuryLabel(character.injury.severity)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.079") .. tostring(character.equipmentVersion)
+		dto.skillEntries = self:BuildCharacterSkillEntries(snapshot, character)
 		local inventory = snapshot.inventory
 		local slots = inventory.equippedByCharacter[selectedCharacterId] or { weapon = "", armor = "", accessory = "" }
 		dto.equipment = _PresentationCopyCatalogLogic:Text("ui.maintenance.080") .. self:DisplayItem(snapshot, slots.weapon)

@@ -1,0 +1,209 @@
+@Logic
+script SkillMasteryScalingLogic extends Logic
+
+	property table PowerFieldsByKind = nil
+
+	property table SensitiveFieldsByKind = nil
+
+	property table BonusStatKindSet = nil
+
+
+	method table PowerFields()
+		-- Per effect kind, the fields that carry the skill's raw output. These ride the fast
+		-- track: raising a damage coefficient scales damage linearly, so a flat per-level
+		-- percentage stays predictable no matter how the skill is used.
+		if self.PowerFieldsByKind == nil then
+			self.PowerFieldsByKind = {
+				DAMAGE = { "coefficientBp" },
+				HEAL = { "coefficientBp", "baseHeal", "intScale", "partyLuckScaleBp" },
+				ADD_SHIELD = { "maxHpRateBp" },
+				TEMP_DAMAGE_DONE = { "valueBp" },
+				TEMP_HEALING_DONE = { "valueBp" }
+			}
+		end
+		return self.PowerFieldsByKind
+	end
+
+	method table SensitiveFields()
+		-- Fields where the same growth rate compounds far harder than raw output does:
+		-- crowd-control strength, buff and debuff uptime, accuracy floors, and anything that
+		-- bypasses the defender's mitigation. These ride the conservative track.
+		if self.SensitiveFieldsByKind == nil then
+			self.SensitiveFieldsByKind = {
+				DAMAGE = { "hitBonusBp", "targetEvasionIgnoreBp",
+					"ignorePhysicalReductionBp", "conditionalFinalRateBp" },
+				ADD_SHIELD = { "durationTicks" },
+				APPLY_STATUS = { "magnitudeBp", "durationTicks" },
+				TEMP_DAMAGE_DONE = { "durationTicks" },
+				TEMP_HEALING_DONE = { "durationTicks" },
+				TEMP_DAMAGE_REDUCTION = { "valueBp", "physicalBp", "magicBp", "durationTicks" },
+				TAUNT = { "durationTicks" },
+				DISPEL_ONE = { "rateBp" }
+			}
+		end
+		return self.SensitiveFieldsByKind
+	end
+
+	method table BonusStatKinds()
+		-- Effect kinds carrying a stat-to-scale map that contributes to the same output the
+		-- power track governs. Kinds outside this set leave their maps alone.
+		if self.BonusStatKindSet == nil then
+			self.BonusStatKindSet = { DAMAGE = true, HEAL = true, ADD_SHIELD = true }
+		end
+		return self.BonusStatKindSet
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPowerBp(integer level)
+		-- Cumulative power multiplier in basis points; 10000 means no change. Falls back to
+		-- the neutral multiplier when the curve is unavailable so combat never silently
+		-- loses a skill's authored numbers.
+		local rule = _SkillGrowthRuleCatalogLogic:GetMasteryLevel(level)
+		if rule == nil or type(rule.powerBp) ~= "number" then
+			return _FixedPointMathLogic:BasisPointsFull()
+		end
+		return math.max(_FixedPointMathLogic:BasisPointsFull(), math.floor(rule.powerBp))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetSensitiveBp(integer level)
+		-- Cumulative conservative multiplier in basis points; 10000 means no change.
+		local rule = _SkillGrowthRuleCatalogLogic:GetMasteryLevel(level)
+		if rule == nil or type(rule.sensitiveBp) ~= "number" then
+			return _FixedPointMathLogic:BasisPointsFull()
+		end
+		return math.max(_FixedPointMathLogic:BasisPointsFull(), math.floor(rule.sensitiveBp))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPassiveBonusBp(integer level)
+		-- Delta form for call sites that already take an additive bonus in basis points, such
+		-- as the equipped-passive scaler shared with the lucky-personality bonus.
+		return self:GetPowerBp(level) - _FixedPointMathLogic:BasisPointsFull()
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetSensitivePassiveBonusBp(integer level)
+		-- Delta form of the conservative track, for passives whose value is a mitigation,
+		-- resistance, or duration rather than an output magnitude.
+		return self:GetSensitiveBp(level) - _FixedPointMathLogic:BasisPointsFull()
+	end
+
+	method boolean IsIntegerField(string field)
+		-- Basis-point and tick fields are consumed downstream as whole units, so they round;
+		-- every other authored field keeps its fraction.
+		return string.sub(field, -2) == "Bp" or string.sub(field, -5) == "Ticks"
+	end
+
+	method number ApplyRate(number value, integer scaleBp)
+		-- Single scaling primitive so the power and conservative tracks cannot drift apart.
+		return value * scaleBp / _FixedPointMathLogic:BasisPointsFull()
+	end
+
+	method table ApplyFields(table target, table fields, integer scaleBp)
+		-- Rewrites only the listed numeric fields on an already-copied node. Half-up rounding
+		-- keeps a given level reproducible across server restarts and replay verification.
+		for _, field in ipairs(fields or {}) do
+			local current = target[field]
+			if type(current) == "number" then
+				local raw = self:ApplyRate(current, scaleBp)
+				target[field] = self:IsIntegerField(field) and _FixedPointMathLogic:RoundHalfUp(raw) or raw
+			end
+		end
+		return target
+	end
+
+	method table ScaleNumericMap(table source, integer scaleBp)
+		-- Copies a stat-to-scale map with every numeric entry scaled, leaving the original
+		-- catalog table untouched.
+		local scaled = {}
+		for key, value in pairs(source) do
+			scaled[key] = type(value) == "number" and self:ApplyRate(value, scaleBp) or value
+		end
+		return scaled
+	end
+
+	method integer ScaleCooldownTicks(integer ticks, integer sensitiveBp)
+		-- Cooldown improves by shrinking, so the curve divides here instead of multiplying.
+		-- Clamped at one tick because a zero-tick cooldown would fire every simulation step.
+		local floored = math.max(1, math.floor(ticks))
+		if sensitiveBp <= 0 then
+			return floored
+		end
+		return math.max(1,
+			_FixedPointMathLogic:RoundHalfUp(floored * _FixedPointMathLogic:BasisPointsFull() / sensitiveBp))
+	end
+
+	method table ScaleNode(table node, integer powerBp, integer sensitiveBp)
+		-- Depth-first rewrite of one headless effect node. Every level returns a fresh table
+		-- so a mastery lookup can never mutate the catalog's own effect definition. Fields
+		-- absent from both track tables are deliberately left alone: element split ratios,
+		-- pierce falloff shape, hit counts, and hitbox geometry must not move with mastery.
+		local scaled = {}
+		for key, value in pairs(node) do
+			scaled[key] = value
+		end
+		local kind = tostring(node.kind or "")
+		self:ApplyFields(scaled, self:PowerFields()[kind], powerBp)
+		self:ApplyFields(scaled, self:SensitiveFields()[kind], sensitiveBp)
+		if self:BonusStatKinds()[kind] == true and type(node.bonusStats) == "table" then
+			scaled.bonusStats = self:ScaleNumericMap(node.bonusStats, powerBp)
+		end
+		if type(node.damageEffect) == "table" then
+			scaled.damageEffect = self:ScaleNode(node.damageEffect, powerBp, sensitiveBp)
+		end
+		if type(node.effect) == "table" then
+			scaled.effect = self:ScaleNode(node.effect, powerBp, sensitiveBp)
+		end
+		if type(node.effects) == "table" then
+			local children = {}
+			for _, child in ipairs(node.effects) do
+				table.insert(children, self:ScaleNode(child, powerBp, sensitiveBp))
+			end
+			scaled.effects = children
+		end
+		return scaled
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScaleHeadlessEffect(table effect, integer level)
+		-- Scales a standalone headless effect tree. Level 1 is returned unchanged.
+		if effect == nil then
+			return nil
+		end
+		local resolvedLevel = math.max(1, math.floor(level or 1))
+		if resolvedLevel <= 1 then
+			return effect
+		end
+		return self:ScaleNode(effect, self:GetPowerBp(resolvedLevel), self:GetSensitiveBp(resolvedLevel))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScaleHeadlessSkill(table skill, integer level)
+		-- Applies the mastery curve to a runtime skill built by the combat skill catalog.
+		-- Level 1 returns the input untouched, which is what keeps existing determinism
+		-- fixtures and replay hashes stable for characters that have not trained a slot yet.
+		if skill == nil then
+			return nil
+		end
+		local resolvedLevel = math.max(1, math.floor(level or 1))
+		if resolvedLevel <= 1 then
+			return skill
+		end
+		local powerBp = self:GetPowerBp(resolvedLevel)
+		local sensitiveBp = self:GetSensitiveBp(resolvedLevel)
+		local scaled = {}
+		for key, value in pairs(skill) do
+			scaled[key] = value
+		end
+		if type(skill.effect) == "table" then
+			scaled.effect = self:ScaleNode(skill.effect, powerBp, sensitiveBp)
+		end
+		if type(skill.cooldownTicks) == "number" then
+			scaled.cooldownTicks = self:ScaleCooldownTicks(skill.cooldownTicks, sensitiveBp)
+		end
+		scaled.masteryLevel = resolvedLevel
+		return scaled
+	end
+
+end

@@ -1,0 +1,299 @@
+@Logic
+script UIMotionSequenceSupportLogic extends Logic
+
+	property table CountTimers = nil
+
+	property table CountTokens = nil
+
+	property table ChainTimers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Prepares ledgers for staggered reveals, card swaps, and rolling number readouts.
+		self.CountTimers = {}
+		self.CountTokens = {}
+		self.ChainTimers = {}
+		log("DE-UI MOTION_SEQUENCE_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureLedger()
+		-- Recreates the sequence ledgers when a session boundary cleared them.
+		if self.CountTimers == nil then
+			self.CountTimers = {}
+		end
+		if self.CountTokens == nil then
+			self.CountTokens = {}
+		end
+		if self.ChainTimers == nil then
+			self.ChainTimers = {}
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ResolveSlotDelay(table preset, integer index, table options)
+		-- Spaces one repeated slot: a column count turns a flat list into a row-by-row cascade.
+		local step = preset.staggerSeconds
+		if options ~= nil and tonumber(options.staggerSeconds) ~= nil then
+			step = tonumber(options.staggerSeconds)
+		end
+		local columns = options ~= nil and math.floor(tonumber(options.columns) or 0) or 0
+		if columns < 1 then
+			return preset.delaySeconds + step * index
+		end
+		local rowStep = step
+		if options ~= nil and tonumber(options.rowStaggerSeconds) ~= nil then
+			rowStep = tonumber(options.rowStaggerSeconds)
+		end
+		local row = math.floor(index / columns)
+		local column = index % columns
+		return preset.delaySeconds + rowStep * row + step * column
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildSlotOverrides(table options, number delaySeconds)
+		-- Copies the caller's options and adds this slot's delay, so the computed number goes through
+		-- ApplyOverrides like every other override instead of being written onto a validated preset.
+		-- Copying also keeps a caller that reuses one options table across calls uncontaminated.
+		local merged = {}
+		if options ~= nil then
+			for key, value in pairs(options) do
+				merged[key] = value
+			end
+		end
+		merged.delaySeconds = delaySeconds
+		return merged
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PlayStagger(Entity parent, string presetId, table options)
+		-- Reveals every enabled child of one container in authored order, one slot behind the last.
+		if not isvalid(parent) then
+			return 0
+		end
+		local basePreset = _UIMotionPresetCatalogLogic:Resolve(presetId, options)
+		if basePreset == nil then
+			return 0
+		end
+		-- A long list can compound past the catalog's own delay ceiling. Clamp against that single
+		-- authority so the tail slots still reveal instead of the whole cascade failing validation.
+		local maxDelay = _UIMotionPresetCatalogLogic:MaxDelaySeconds()
+		local clamped = false
+		local index = 0
+		for _, child in ipairs(parent.Children:ToTable()) do
+			if isvalid(child) and child.Enable and child.UITransformComponent ~= nil then
+				local delaySeconds = self:ResolveSlotDelay(basePreset, index, options)
+				if delaySeconds > maxDelay then
+					delaySeconds = maxDelay
+					clamped = true
+				end
+				local slotPreset = _UIMotionPresetCatalogLogic:Resolve(presetId,
+					self:BuildSlotOverrides(options, delaySeconds))
+				if slotPreset == nil then
+					return index
+				end
+				_UIMotionRunnerSupportLogic:Play(child, nil, slotPreset, nil)
+				index += 1
+			end
+		end
+		if clamped then
+			log_warning("DE-UI MOTION_STAGGER_DELAY_CLAMPED preset=" .. tostring(presetId)
+				.. " slots=" .. tostring(index) .. " maxDelay=" .. tostring(maxDelay))
+		end
+		log("DE-UI MOTION_STAGGER preset=" .. tostring(presetId) .. " slots=" .. tostring(index))
+		return index
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayContainerThenSlots(Entity container, Entity slotParent, string containerPresetId,
+		string slotPresetId, table options)
+		-- Settles the big panel first, then cascades the detail slots inside it one row at a time.
+		if not isvalid(container) then
+			return
+		end
+		local containerPreset = _UIMotionPresetCatalogLogic:Resolve(containerPresetId, nil)
+		if containerPreset == nil then
+			return
+		end
+		_UIMotionRunnerSupportLogic:Play(container, nil, containerPreset, nil)
+		if not isvalid(slotParent) then
+			return
+		end
+		local handoff = containerPreset.delaySeconds + containerPreset.durationSeconds
+		self:ScheduleStep(container, handoff, { kind = "STAGGER", target = slotParent,
+			presetId = slotPresetId, options = options })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunStep(table step)
+		-- Executes one scheduled follow-up step. Unknown kinds fail closed with a diagnostic.
+		if step.kind == "STAGGER" then
+			self:PlayStagger(step.target, step.presetId, step.options)
+			return
+		end
+		if step.kind == "PLAY" then
+			if not isvalid(step.target) then
+				return
+			end
+			step.target.Enable = true
+			_UIMotionRunnerSupportLogic:Play(step.target, nil, step.preset, step.runOptions)
+			return
+		end
+		log_error("DE-UI MOTION_STEP_UNKNOWN kind=" .. tostring(step.kind))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleStep(Entity owner, number delaySeconds, table step)
+		-- Runs one follow-up step after a delay, replacing any earlier pending step for this owner.
+		if not isvalid(owner) or step == nil then
+			return
+		end
+		self:EnsureLedger()
+		local key = tostring(owner.Id)
+		local previous = self.ChainTimers[key]
+		if previous ~= nil and previous > 0 then
+			_TimerService:ClearTimer(previous)
+		end
+		if delaySeconds <= 0 then
+			self.ChainTimers[key] = nil
+			self:RunStep(step)
+			return
+		end
+		self.ChainTimers[key] = _TimerService:SetTimerOnce(function()
+			self.ChainTimers[key] = nil
+			if isvalid(owner) then
+				self:RunStep(step)
+			end
+		end, delaySeconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SwapCards(Entity current, Entity next, boolean forward, table options)
+		-- Flips one event card out and the neighbouring card in, like turning a page in a booklet.
+		local outPresetId = forward and "CARD_NEXT_OUT" or "CARD_PREV_OUT"
+		local inPresetId = forward and "CARD_NEXT_IN" or "CARD_PREV_IN"
+		local inPreset = _UIMotionPresetCatalogLogic:Resolve(inPresetId, options)
+		if inPreset == nil then
+			return
+		end
+		local handoff = 0
+		if isvalid(current) then
+			local outPreset = _UIMotionPresetCatalogLogic:Resolve(outPresetId, options)
+			if outPreset ~= nil then
+				handoff = outPreset.delaySeconds + outPreset.durationSeconds
+				_UIMotionRunnerSupportLogic:Play(current, nil, outPreset,
+					{ hideOnFinish = true, restoreOnHide = true })
+			end
+		end
+		if not isvalid(next) then
+			return
+		end
+		self:ScheduleStep(next, handoff, { kind = "PLAY", target = next, preset = inPreset })
+	end
+
+	method string FormatInteger(integer value, boolean groupDigits)
+		-- Renders a rolling readout, optionally grouping thousands so large totals stay legible.
+		local digits = tostring(math.floor(math.abs(value)))
+		local sign = value < 0 and "-" or ""
+		if not groupDigits then
+			return sign .. digits
+		end
+		-- Thousands grouping runs back to front, so the group width lives in the pattern itself
+		-- rather than as a loop counter; the trailing separator a whole-group total produces is
+		-- the leading one after the reverse, and is stripped.
+		local reversed, insertedCount = string.gsub(string.reverse(digits), "(%d%d%d)", "%1,")
+		local grouped, strippedCount = string.gsub(string.reverse(reversed), "^,", "")
+		if insertedCount < 1 and strippedCount < 1 then
+			return sign .. digits
+		end
+		return sign .. grouped
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelCountUp(Entity owner)
+		-- Stops a rolling readout so a newer value cannot be overwritten by the older animation.
+		if not isvalid(owner) then
+			return
+		end
+		self:EnsureLedger()
+		local key = tostring(owner.Id)
+		self.CountTokens[key] = (self.CountTokens[key] or 0) + 1
+		local timerId = self.CountTimers[key]
+		if timerId ~= nil and timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
+		self.CountTimers[key] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CountUp(TextGUIRendererComponent label, integer fromValue, integer toValue,
+		number durationSeconds, table options)
+		-- Rolls a score or settlement total from one value to another instead of snapping to it.
+		if label == nil or not isvalid(label.Entity) then
+			return
+		end
+		local owner = label.Entity
+		self:CancelCountUp(owner)
+		local key = tostring(owner.Id)
+		local token = self.CountTokens[key] or 0
+		local prefix = options ~= nil and options.prefix or ""
+		local suffix = options ~= nil and options.suffix or ""
+		local groupDigits = options ~= nil and options.groupDigits == true
+		local duration = durationSeconds
+		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
+		if duration <= 0 or tickSeconds <= 0 or _ClientDisplaySettingsLogic:IsReducedMotion() then
+			label.Text = prefix .. self:FormatInteger(toValue, groupDigits) .. suffix
+			return
+		end
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.CountTokens[key] ~= token then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			if not isvalid(owner) then
+				-- CancelCountUp cannot help here: it early-returns on this same isvalid check, so
+				-- routing through it would leave this repeat timer spinning for the whole session.
+				-- Retire the token and clear the timer this closure owns, directly.
+				self.CountTokens[key] = (self.CountTokens[key] or 0) + 1
+				self.CountTimers[key] = nil
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed += math.max(0, now - previous)
+			previous = now
+			local progress = math.min(1, elapsed / duration)
+			local eased = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", progress)
+			local current = _FixedPointMathLogic:RoundHalfUp(fromValue + (toValue - fromValue) * eased)
+			label.Text = prefix .. self:FormatInteger(current, groupDigits) .. suffix
+			if progress >= 1 then
+				label.Text = prefix .. self:FormatInteger(toValue, groupDigits) .. suffix
+				self.CountTimers[key] = nil
+				_TimerService:ClearTimer(timerId)
+			end
+		end, tickSeconds)
+		self.CountTimers[key] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every sequence timer so a later play session cannot inherit a pending step.
+		for _, timerId in pairs(self.CountTimers or {}) do
+			if timerId ~= nil and timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+		end
+		for _, timerId in pairs(self.ChainTimers or {}) do
+			if timerId ~= nil and timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+		end
+		self.CountTimers = {}
+		self.CountTokens = {}
+		self.ChainTimers = {}
+	end
+
+end

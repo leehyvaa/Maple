@@ -1,0 +1,346 @@
+@Logic
+script LeagueTeamDomainLogic extends Logic
+
+	property string PlayerTeamId = "TEAM_PLAYER"
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league team generation is available before a season is seeded.
+		log("DE-LEAGUE TEAM_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DerivedSeed(integer seasonSeed, string salt)
+		-- Derives one stable sub-seed so every generated field is reproducible from the season seed.
+		return _DeterministicRandomLogic:HashV1(seasonSeed, salt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RollRange(integer seed, integer spread)
+		-- Maps a seed onto a symmetric integer offset inside the requested spread.
+		if spread < 1 then
+			return 0
+		end
+		local width = spread * 2 + 1
+		return (seed % width) - spread
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildTeamId(integer teamIndex)
+		-- Builds the stable rival team id used by standings, schedule, and match rows.
+		return string.format("TEAM_%02d", teamIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickTeamNameIds(integer seasonSeed, integer rivalCount)
+		-- Draws distinct rival team names from the authored pool without repeating one inside a season.
+		local pool = _LeagueCatalogLogic:GetTeamNameIds()
+		local poolSize = #pool
+		if poolSize < rivalCount then
+			return {}
+		end
+		local picked = {}
+		local used = {}
+		local cursor = self:DerivedSeed(seasonSeed, "TEAM_NAME") % poolSize
+		for index = 1, rivalCount do
+			local attempts = 0
+			local candidate = ""
+			while attempts < poolSize do
+				cursor = (cursor + 1) % poolSize
+				candidate = pool[cursor + 1]
+				if not used[candidate] then
+					break
+				end
+				candidate = ""
+				attempts += 1
+			end
+			if candidate == "" then
+				return {}
+			end
+			used[candidate] = true
+			picked[index] = candidate
+		end
+		return picked
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildGeneratedMember(table template, integer teamSeed, integer powerPercent, integer varianceBp)
+		-- Builds one fixed rival member by scaling the authored NPC template with a stable offset.
+		local denominator = _LeagueCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		local memberSeed = _DeterministicRandomLogic:NextV1(teamSeed, template.memberIndex)
+		local scaledPower = math.floor(template.power * powerPercent / 100)
+		local spread = math.floor(scaledPower * varianceBp / denominator)
+		local power = math.max(1, scaledPower + self:RollRange(memberSeed, spread))
+		local statScale = powerPercent
+		return {
+			memberIndex = template.memberIndex,
+			displayName = _CharacterGenerationCatalogLogic:GetNameBySeed(memberSeed),
+			roleTag = template.roleTag,
+			rangeTag = template.rangeTag,
+			level = math.max(1, math.floor(template.level * statScale / 100)),
+			power = power,
+			str = math.max(1, math.floor(template.str * statScale / 100)),
+			agi = math.max(1, math.floor(template.agi * statScale / 100)),
+			int = math.max(1, math.floor(template.int * statScale / 100)),
+			vit = math.max(1, math.floor(template.vit * statScale / 100)),
+			sense = math.max(1, math.floor(template.sense * statScale / 100)),
+			luck = math.max(1, math.floor(template.luck * statScale / 100))
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildGeneratedRoster(integer teamSeed, integer powerPercent, integer rosterSize)
+		-- Builds one rival roster that stays fixed for the whole season.
+		local templates = _SnapshotMatchCatalogLogic:GetNpcMembers()
+		if #templates < 1 then
+			return {}
+		end
+		local varianceBp = _LeagueCatalogLogic:GetRuleInteger("MEMBER_POWER_VARIANCE_BP")
+		local members = {}
+		for slot = 1, rosterSize do
+			local template = templates[((slot - 1) % #templates) + 1]
+			local rosterMember = self:BuildGeneratedMember(template, teamSeed, powerPercent, varianceBp)
+			rosterMember.memberIndex = slot
+			table.insert(members, rosterMember)
+		end
+		return members
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildGhostRoster(table ghost, integer rosterSize)
+		-- Normalizes one public user snapshot into the fixed league roster shape.
+		local members = {}
+		for slot = 1, rosterSize do
+			local source = ghost.members ~= nil and ghost.members[slot] or nil
+			if source == nil then
+				return {}
+			end
+			table.insert(members, {
+				memberIndex = slot,
+				displayName = tostring(source.displayName or ""),
+				roleTag = tostring(source.roleTag or "FRONT"),
+				rangeTag = tostring(source.rangeTag or "MELEE"),
+				level = math.max(1, math.floor(tonumber(source.level) or 1)),
+				power = math.max(1, math.floor(tonumber(source.power) or 1)),
+				str = math.max(1, math.floor(tonumber(source.str) or 1)),
+				agi = math.max(1, math.floor(tonumber(source.agi) or 1)),
+				int = math.max(1, math.floor(tonumber(source.int) or 1)),
+				vit = math.max(1, math.floor(tonumber(source.vit) or 1)),
+				sense = math.max(1, math.floor(tonumber(source.sense) or 1)),
+				luck = math.max(1, math.floor(tonumber(source.luck) or 1))
+			})
+		end
+		return members
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer AbilityToPower(integer ability)
+		-- Converts a character's basic stat total into the same matching-power scale the NPC pool uses.
+		return math.max(1, math.floor(math.max(0, ability or 0) * 10))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SumRosterPower(table members)
+		-- Sums roster power so schedule seeding and rival simulation share one strength scalar.
+		local total = 0
+		for _, rosterMember in ipairs(members or {}) do
+			total = total + (rosterMember.power or 0)
+		end
+		return total
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickEmblemIds(integer seasonSeed, integer rivalCount, string playerEmblemId)
+		-- Draws distinct marks for the rival teams, skipping whichever mark the account itself
+		-- flies, so no two teams in one league group share a crest. When the catalog is smaller
+		-- than the group, repeats are allowed rather than failing the season: a duplicated crest
+		-- is cosmetic, whereas refusing to build the season would block the whole feature.
+		local pool = {}
+		for _, emblem in ipairs(_LeagueEmblemCatalogLogic:GetEmblems()) do
+			if emblem.emblemId ~= playerEmblemId then
+				table.insert(pool, emblem.emblemId)
+			end
+		end
+		local poolSize = #pool
+		if poolSize < 1 then
+			return {}
+		end
+		local picked = {}
+		local cursor = self:DerivedSeed(seasonSeed, "TEAM_EMBLEM") % poolSize
+		for index = 1, rivalCount do
+			cursor = (cursor + 1) % poolSize
+			picked[index] = pool[cursor + 1]
+		end
+		return picked
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FirstUnusedEmblemId(table used, string playerEmblemId)
+		-- Finds a crest no team in this league group is flying yet. Returns "" when the catalog is
+		-- exhausted, which the caller treats as "leave the current crest alone".
+		for _, emblem in ipairs(_LeagueEmblemCatalogLogic:GetEmblems()) do
+			if emblem.emblemId ~= playerEmblemId and used[emblem.emblemId] ~= true then
+				return emblem.emblemId
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReconcileEmblems(table season, string playerEmblemId)
+		-- Keeps a live season's crests consistent, handling three cases that all surface the same
+		-- way in the standings — several rivals showing one identical mark:
+		--
+		-- 1. Seasons created before marks existed carry no emblemId at all, so every rival row
+		--    would fall back to the same crest for the rest of that season.
+		-- 2. A stored emblemId no longer exists in the catalog because that row was disabled after
+		--    art review. GetEmblemRuid falls back rather than erroring, so without this the affected
+		--    rivals all silently converge on the fallback crest.
+		-- 3. The account renames or re-marks itself mid-season onto a crest a rival already flies.
+		--    The identity is editable for the life of the account, so this is normal, not an error.
+		--
+		-- Cases 1 and 2 refill from the season's own seed (deterministic, no standings change). A
+		-- collision moves only the offending rival, so the other eleven crests stay put instead of
+		-- the whole group reshuffling every time the player edits their mark.
+		if season == nil or season.teams == nil then
+			return false
+		end
+		local rivalCount = 0
+		local missing = false
+		for _, team in ipairs(season.teams) do
+			if team.isPlayer ~= true then
+				rivalCount += 1
+				local emblemId = tostring(team.emblemId or "")
+				if emblemId == "" or not _LeagueEmblemCatalogLogic:IsKnownEmblemId(emblemId) then
+					missing = true
+				end
+			end
+		end
+		local changed = false
+		if missing then
+			local emblemIds = self:PickEmblemIds(season.seasonSeed, rivalCount, playerEmblemId or "")
+			if #emblemIds == rivalCount then
+				local cursor = 0
+				for _, team in ipairs(season.teams) do
+					if team.isPlayer ~= true then
+						cursor += 1
+						team.emblemId = emblemIds[cursor]
+					end
+				end
+				changed = true
+			end
+		end
+		if playerEmblemId == nil or playerEmblemId == "" then
+			return changed
+		end
+		local used = {}
+		for _, team in ipairs(season.teams) do
+			if team.isPlayer ~= true and team.emblemId ~= playerEmblemId then
+				used[team.emblemId] = true
+			end
+		end
+		for _, team in ipairs(season.teams) do
+			if team.isPlayer ~= true and team.emblemId == playerEmblemId then
+				local replacement = self:FirstUnusedEmblemId(used, playerEmblemId)
+				if replacement ~= "" then
+					team.emblemId = replacement
+					used[replacement] = true
+					changed = true
+				end
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRivalTeam(table request, integer rivalIndex, string teamNameId, string emblemId)
+		-- Builds one rival team, preferring an asynchronous user ghost when the tier declares it.
+		local rosterSize = request.rosterSize
+		local teamSeed = self:DerivedSeed(request.seasonSeed, "TEAM_" .. tostring(rivalIndex))
+		local members = {}
+		local source = "GENERATED"
+		local ghostName = ""
+		local ghostEmblemId = ""
+		if request.tier.opponentSource == "USER_GHOST" then
+			local ghost = request.ghosts ~= nil and request.ghosts[rivalIndex] or nil
+			if ghost ~= nil then
+				members = self:BuildGhostRoster(ghost, rosterSize)
+				if #members == rosterSize then
+					source = "USER_GHOST"
+					-- A ghost is a real account, so its own identity wins over a generated name
+					-- and an assigned crest. Blank fields fall through to the generated values.
+					ghostName = tostring(ghost.expeditionName or "")
+					ghostEmblemId = tostring(ghost.emblemId or "")
+				else
+					members = {}
+				end
+			end
+		end
+		if #members ~= rosterSize then
+			members = self:BuildGeneratedRoster(teamSeed, request.tier.opponentPowerPercent, rosterSize)
+		end
+		if #members ~= rosterSize then
+			return nil
+		end
+		return {
+			teamId = self:BuildTeamId(rivalIndex),
+			teamNameId = teamNameId,
+			displayName = ghostName,
+			emblemId = ghostEmblemId ~= "" and ghostEmblemId or (emblemId or ""),
+			isPlayer = false,
+			source = source,
+			power = self:SumRosterPower(members),
+			members = members
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPlayerTeam(table request)
+		-- Builds the player's league team entry; its roster is chosen per match, not at season start.
+		-- The account's own name and mark are stored on the player profile, not copied into the
+		-- season, so renaming the expedition updates every past and present standings row at once.
+		return {
+			teamId = self.PlayerTeamId,
+			teamNameId = "",
+			emblemId = "",
+			isPlayer = true,
+			source = "PLAYER",
+			power = math.max(1, math.floor(request.playerPower or 1)),
+			members = {}
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSeasonTeams(table request)
+		-- Builds the fixed 12-team league group for one season from a single deterministic seed.
+		if request == nil or request.tier == nil then
+			return { ok = false, code = "LEAGUE_TEAM_REQUEST_INVALID", teams = {} }
+		end
+		local teamCount = _LeagueCatalogLogic:GetRuleInteger("TEAM_COUNT")
+		local rosterSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+		if teamCount < 2 or rosterSize < 1 then
+			return { ok = false, code = "LEAGUE_RULE_UNAVAILABLE", teams = {} }
+		end
+		local rivalCount = teamCount - 1
+		local teamNameIds = self:PickTeamNameIds(request.seasonSeed, rivalCount)
+		if #teamNameIds ~= rivalCount then
+			return { ok = false, code = "LEAGUE_TEAM_NAME_POOL_TOO_SMALL", teams = {} }
+		end
+		local emblemIds = self:PickEmblemIds(request.seasonSeed, rivalCount, request.playerEmblemId or "")
+		if #emblemIds ~= rivalCount then
+			return { ok = false, code = "LEAGUE_EMBLEM_POOL_UNAVAILABLE", teams = {} }
+		end
+		local build = { seasonSeed = request.seasonSeed, tier = request.tier, rosterSize = rosterSize,
+			ghosts = request.ghosts, playerPower = request.playerPower }
+		local teams = { self:BuildPlayerTeam(build) }
+		for rivalIndex = 1, rivalCount do
+			local team = self:BuildRivalTeam(build, rivalIndex, teamNameIds[rivalIndex], emblemIds[rivalIndex])
+			if team == nil then
+				return { ok = false, code = "LEAGUE_TEAM_ROSTER_INVALID", teams = {} }
+			end
+			table.insert(teams, team)
+		end
+		return { ok = true, code = "OK", teams = teams }
+	end
+
+end

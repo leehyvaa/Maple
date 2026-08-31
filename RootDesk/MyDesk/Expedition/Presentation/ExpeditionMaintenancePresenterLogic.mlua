@@ -76,6 +76,29 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyInstructor(table dto, table viewIn)
+		-- Projects one selected instructor into the dedicated maintenance detail page.
+		local view = viewIn
+		if dto == nil or view == nil then return end
+		if isvalid(view.nameText) then view.nameText.Text = dto.name or "" end
+		if isvalid(view.summaryText) then view.summaryText.Text = dto.summary or "" end
+		if isvalid(view.assignmentText) then view.assignmentText.Text = dto.assignment or "" end
+		if isvalid(view.legacyText) then view.legacyText.Text = dto.legacy or "" end
+		if isvalid(view.assignButton) then
+			view.assignButton.Entity.Enable = dto.empty ~= true
+			view.assignButton.Enable = dto.canAssign == true
+		end
+		if isvalid(view.unassignButton) then
+			view.unassignButton.Entity.Enable = dto.empty ~= true
+			view.unassignButton.Enable = dto.canUnassign == true
+		end
+		log("DE-MAINT INSTRUCTOR_DETAIL id=" .. tostring(dto.instructorId or "")
+			.. " empty=" .. tostring(dto.empty == true)
+			.. " canAssign=" .. tostring(dto.canAssign == true)
+			.. " canUnassign=" .. tostring(dto.canUnassign == true))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplySpecialSlotLabels(table labels, table buttons)
 		-- Updates client presentation state for apply special slot labels.
 		for index, button in ipairs(buttons or {}) do
@@ -178,16 +201,30 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			end
 		end
 		if isvalid(view.useActionButton) then
-			view.useActionButton.Enable = slot.usable == true
+			if slot.kind == "MATERIAL" then
+				view.useActionButton.Entity.Enable = false
+			else
+				view.useActionButton.Entity.Enable = true
+				view.useActionButton.Enable = slot.usable == true
+			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyGrowthItems(table dto, table viewIn)
 		local view = viewIn
-		-- Renders the owned-only consumable grid and the hover detail card.
+		-- Renders the owned-only consumable/material/skill_stone grid and the hover detail card.
 		if dto == nil or view == nil then
 			return
+		end
+		if view.consumableButton ~= nil and isvalid(view.consumableButton) then
+			self:SetSelectionVisual(view.consumableButton, dto.storageCategory == "CONSUMABLE")
+		end
+		if view.materialButton ~= nil and isvalid(view.materialButton) then
+			self:SetSelectionVisual(view.materialButton, dto.storageCategory == "MATERIAL")
+		end
+		if view.skillStoneButton ~= nil and isvalid(view.skillStoneButton) then
+			self:SetSelectionVisual(view.skillStoneButton, dto.storageCategory == "SKILL_STONE")
 		end
 		if view.inventoryText ~= nil and isvalid(view.inventoryText) then
 			view.inventoryText.Text = ""
@@ -199,7 +236,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.detailText.Entity.Enable = false
 			log("DE-MAINT GROWTH_OVERLAY detailEnable=" .. tostring(view.detailText.Entity.Enable))
 		end
-		if dto.slots == nil then
+		local hasItems = dto.slots ~= nil and #dto.slots > 0
+		if view.storageEmptyText ~= nil and isvalid(view.storageEmptyText) then
+			view.storageEmptyText.Entity.Enable = not hasItems
+			if not hasItems then
+				view.storageEmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.156")
+			end
+		end
+		if not hasItems then
+			if isvalid(view.tooltipRoot) then
+				view.tooltipRoot.Enable = false
+			end
 			return
 		end
 		local selectedIndex = view.selectedSlotIndex or dto.selectedSlotIndex or 1
@@ -295,6 +342,106 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveSkillBoxClass(table entry)
+		-- One personality per box; locked and unique outrank the authored slot permission.
+		if entry == nil or entry.locked == true then return "LOCKED" end
+		if entry.isUnique == true then return "UNIQUE" end
+		if entry.topAllowed == true then return "TOP" end
+		if entry.activeAllowed == true then return "ACTIVE" end
+		return "PASSIVE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color ResolveSkillBoxBackground(string boxClass)
+		-- Palette: gray locked, orange unique, purple ultimate-capable, blue active-capable, olive passive-only.
+		if boxClass == "LOCKED" then return Color(0.376470588, 0.392156863, 0.419607843, 1) end
+		if boxClass == "UNIQUE" then return Color(0.850980392, 0.466666667, 0.023529412, 1) end
+		if boxClass == "TOP" then return Color(0.415686275, 0.239215686, 0.560784314, 1) end
+		if boxClass == "ACTIVE" then return Color(0.184313725, 0.419607843, 0.541176471, 1) end
+		return Color(0.368627451, 0.419607843, 0.227450980, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FitBoxLabel(TextGUIRendererComponent label, string text)
+		-- BestFit wraps before it shrinks, so a 6-7 character skill name settles at MinSize on two
+		-- lines inside a 96px box. Measuring the name at the maximum size and scaling the font down
+		-- by the overflow ratio keeps every name on exactly one line without guessing glyph widths.
+		local maximum = label.MaxSize > 0 and label.MaxSize or label.FontSize
+		label.BestFit = false
+		label.FontSize = maximum
+		label.Text = text
+		local rect = label.Entity.UITransformComponent.RectSize
+		local available = rect.x - label.Padding.left - label.Padding.right
+		local preferred = label:GetPreferredWidth(text)
+		if available > 0 and preferred > available then
+			-- Glyph advance is not perfectly linear in font size, so the ratio only gets close;
+			-- step down from that estimate until the measured width actually fits on one line.
+			label.FontSize = math.max(10, math.floor(maximum * available / preferred))
+			while label.FontSize > 10 and label:GetPreferredWidth(text) > available do
+				label.FontSize = label.FontSize - 1
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCharacterSkillBoxes(table entries, table buttons, string lockedSkillLabel)
+		-- Renders the six read-only skill boxes while preserving hover input for locked slots.
+		local lockedCount = 0
+		local classes = {}
+		for index, button in ipairs(buttons or {}) do
+			local entry = entries ~= nil and entries[index] or nil
+			if button ~= nil and isvalid(button.Entity) and entry ~= nil then
+				button.Entity.Enable = true
+				button.Enable = true
+				self:FitBoxLabel(button.Entity.TextGUIRendererComponent, entry.locked == true
+					and lockedSkillLabel or (entry.name or ""))
+				local boxClass = self:ResolveSkillBoxClass(entry)
+				local sprite = button.Entity.SpriteGUIRendererComponent
+				sprite.Color = self:ResolveSkillBoxBackground(boxClass)
+				sprite.Outline = boxClass == "TOP" -- gold frame marks the ultimate-capable box only
+				sprite.OutlineColor = Color(0.968627451, 0.788235294, 0.294117647, 1)
+				sprite.OutlineWidth = 3
+				button.Entity.TextGUIRendererComponent.FontColor = entry.locked == true
+					and Color(0.78, 0.78, 0.78, 1) or Color(1, 0.95, 0.78, 1)
+				table.insert(classes, tostring(index) .. ":" .. boxClass)
+				if entry.locked == true then
+					lockedCount += 1
+				end
+			end
+		end
+		local slot5 = entries ~= nil and entries[5] or nil
+		local unique = entries ~= nil and entries[6] or nil
+		log("DE-MAINT SKILL_PANEL count=" .. tostring(entries ~= nil and #entries or 0)
+			.. " locked=" .. tostring(lockedCount)
+			.. " classes=" .. table.concat(classes, ",")
+			.. " slot5=" .. tostring(slot5 ~= nil and slot5.name or "")
+			.. " unique=" .. tostring(unique ~= nil and unique.name or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkillTooltip(table entry, Entity tooltip)
+		-- Tier-coloured name then the generated body, and nothing else: slot index and permission
+		-- are already carried by the box background colour, so repeating them here was just noise.
+		if entry == nil or not isvalid(tooltip) then
+			return
+		end
+		tooltip.TextGUIRendererComponent.Text = _SkillDescriptionPresenterLogic:ComposeTooltip(
+			entry.name or "", entry.grade or "", entry.detail or "")
+		tooltip.Enable = true
+		log("DE-MAINT SKILL_TOOLTIP_OPEN name=" .. tostring(entry.name or "")
+			.. " grade=" .. tostring(entry.grade or "")
+			.. " locked=" .. tostring(entry.locked == true))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideSkillTooltip(Entity tooltip)
+		-- Hides the skill tooltip without mutating the selected character or loadout.
+		if isvalid(tooltip) then
+			tooltip.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyMain(table dto, table viewIn)
 		local view = viewIn
 		-- Updates client presentation state for apply main.
@@ -303,6 +450,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		view.characterNameText.Text = dto.characterName
 		view.characterStatsText.Text = dto.characterStats
+		self:ApplyCharacterSkillBoxes(dto.skillEntries, view.skillButtons, view.lockedSkillLabel or "")
 		if view.characterPromotionText ~= nil and isvalid(view.characterPromotionText) then
 			view.characterPromotionText.Text = dto.characterPromotion or ""
 			log("DE-MAINT PROMOTION_LABEL text=" .. tostring(view.characterPromotionText.Text))
@@ -369,6 +517,94 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		view.probabilityText.Text = dto.probabilityText
 	end
 
+	@ExecSpace("ClientOnly")
+	method void ApplyPromotionPlan(table plan, table viewIn)
+		local view = viewIn
+		if view == nil or not isvalid(view.promotionConfirmPopup) then
+			return
+		end
+		if plan == nil or plan.mode == "INVALID" then
+			view.promotionConfirmPopup.Enable = false
+			return
+		end
+		view.promotionConfirmPopup.Enable = true
+		if isvalid(view.promotionPopupTitleText) then
+			view.promotionPopupTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.157")
+		end
+		if isvalid(view.promotionCharacterSummaryText) then
+			local summary = (plan.characterName or "")
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.171")
+				.. tostring(plan.fromPromotion or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.172")
+				.. tostring(plan.toPromotion or 1)
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.173")
+			view.promotionCharacterSummaryText.Text = summary
+		end
+		if isvalid(view.promotionRequirementTitleText) then
+			view.promotionRequirementTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.167")
+		end
+		local insufficientColor = Color(1, 0.2666667, 0.2666667, 1)
+		local normalColor = Color(0.294, 0.227, 0.157, 1)
+
+		if isvalid(view.levelRow) then
+			view.levelRow.Enable = true
+			if isvalid(view.levelNameText) then
+				view.levelNameText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.168")
+			end
+			if isvalid(view.levelAmountText) then
+				view.levelAmountText.Text = string.format("%d / %d", plan.currentLevel or 1, plan.requiredLevel or 10)
+				if plan.isLevelSufficient == false then
+					view.levelAmountText.FontColor = insufficientColor
+				else
+					view.levelAmountText.FontColor = normalColor
+				end
+			end
+		end
+
+		local costs = plan.costs or {}
+		for i = 1, 6 do
+			local rowEntity = view["costRow" .. i]
+			local nameText = view["costRow" .. i .. "NameText"]
+			local amountText = view["costRow" .. i .. "AmountText"]
+			local costEntry = costs[i]
+			if isvalid(rowEntity) then
+				if costEntry ~= nil then
+					rowEntity.Enable = true
+					if isvalid(nameText) then
+						nameText.Text = costEntry.name or ""
+					end
+					if isvalid(amountText) then
+						amountText.Text = tostring(costEntry.owned or 0) .. " / " .. tostring(costEntry.required or 0)
+						if costEntry.isSufficient == false then
+							amountText.FontColor = insufficientColor
+						else
+							amountText.FontColor = normalColor
+						end
+					end
+				else
+					rowEntity.Enable = false
+				end
+			end
+		end
+		if isvalid(view.promotionConfirmButton) then
+			view.promotionConfirmButton.Entity.Enable = true
+			view.promotionConfirmButton.Enable = (plan.canPromote == true)
+		end
+		if isvalid(view.promotionStatusText) then
+			if plan.canPromote then
+				view.promotionStatusText.Entity.Enable = false
+				view.promotionStatusText.Text = ""
+			else
+				view.promotionStatusText.Entity.Enable = true
+				if plan.isLevelSufficient == false and plan.canAfford == false then
+					view.promotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.169")
+				elseif plan.isLevelSufficient == false then
+					view.promotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.165")
+				else
+					view.promotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.164")
+				end
+			end
+		end
+	end
+
 end
-
-

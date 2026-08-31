@@ -1,0 +1,262 @@
+@Logic
+script LeagueProjectionSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league client projection support is registered on the server.
+		log("DE-LEAGUE PROJECTION_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeRosterIds(string rosterJson)
+		-- Decodes the submitted roster array without trusting its shape or element types.
+		if rosterJson == nil or rosterJson == "" then
+			return nil
+		end
+		local decoded = _HttpService:JSONDecode(rosterJson)
+		if type(decoded) ~= "table" then
+			return nil
+		end
+		local source = decoded
+		if type(decoded.memberIds) == "table" then
+			source = decoded.memberIds
+		end
+		local ids = {}
+		for _, value in ipairs(source) do
+			if type(value) ~= "string" then
+				return nil
+			end
+			table.insert(ids, value)
+		end
+		return ids
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadNumber(any value)
+		-- Reads one non-negative integer from an untrusted settlement field.
+		local number = tonumber(value)
+		if number == nil or number ~= number or number < 0 then
+			return 0
+		end
+		return math.floor(number)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRunSummary(table claimResult)
+		-- Normalizes one manual settlement into the league performance metrics used for placement.
+		local summary = { escaped = false, resourceAmount = 0, tokenAmount = 0,
+			rivalDefeatCount = 0, bossDefeated = false }
+		if claimResult == nil then
+			return summary
+		end
+		local run = type(claimResult.run) == "table" and claimResult.run or {}
+		local cargo = type(claimResult.cargo) == "table" and claimResult.cargo or {}
+		local wallet = type(cargo.walletRewards) == "table" and cargo.walletRewards or {}
+		summary.escaped = tostring(run.settlementOutcome or "") == "SUCCESS"
+		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
+		summary.tokenAmount = self:ReadNumber(wallet.expedition_token)
+		summary.bossDefeated = summary.escaped and tostring(run.winner or "") == "PARTY"
+		local combat = type(run.combat) == "table" and run.combat or {}
+		summary.rivalDefeatCount = self:ReadNumber(combat.rivalDefeatCount)
+		return summary
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildStandingsView(table season, table profile)
+		-- Projects the ranked 12-team standings table for the client panel. The player's own row
+		-- takes its name and mark from the live account profile instead of the stored season, so
+		-- renaming the expedition immediately re-labels every row it appears in.
+		local rows = {}
+		if season == nil then
+			return rows
+		end
+		local limit = math.max(1, _LeagueCatalogLogic:GetRuleInteger("STANDINGS_VIEW_LIMIT"))
+		for _, row in ipairs(_LeagueSeasonDomainLogic:BuildStandings(season)) do
+			if row.rank <= limit then
+				local emblemId = row.emblemId
+				-- Ghost rivals carry a real account's expedition name; generated rivals carry none
+				-- and fall back to their localized team-name id on the client.
+				local displayName = tostring(row.displayName or "")
+				if row.isPlayer then
+					emblemId = profile ~= nil and (profile.emblemId or "") or ""
+					displayName = profile ~= nil and (profile.name or "") or ""
+				end
+				table.insert(rows, { rank = row.rank, teamId = row.teamId, teamNameId = row.teamNameId,
+					emblemId = emblemId, displayName = displayName,
+					isPlayer = row.isPlayer, source = row.source, power = row.power,
+					points = row.points, performance = row.performance, played = row.played })
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMemberView(table rosterMember)
+		-- Projects one fixed roster member for the rival roster list.
+		return { memberIndex = rosterMember.memberIndex or 0, displayName = rosterMember.displayName or "",
+			roleTag = rosterMember.roleTag or "", rangeTag = rosterMember.rangeTag or "",
+			level = rosterMember.level or 1, power = rosterMember.power or 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRivalRosters(table season)
+		-- Projects every rival team's season-fixed roster so the entry screen can scout opponents.
+		local rosters = {}
+		if season == nil or season.teams == nil then
+			return rosters
+		end
+		local limit = math.max(1, _LeagueCatalogLogic:GetRuleInteger("RIVAL_ROSTER_VIEW_LIMIT"))
+		local standingsByTeamId = {}
+		for _, row in ipairs(_LeagueSeasonDomainLogic:BuildStandings(season)) do
+			standingsByTeamId[row.teamId] = row
+		end
+		for teamIndex, team in ipairs(season.teams) do
+			if team.isPlayer ~= true and #rosters < limit then
+				local members = {}
+				for _, rosterMember in ipairs(team.members or {}) do
+					table.insert(members, self:BuildMemberView(rosterMember))
+				end
+				local standing = standingsByTeamId[team.teamId]
+				table.insert(rosters, { teamIndex = teamIndex, teamId = team.teamId,
+					teamNameId = team.teamNameId or "", emblemId = team.emblemId or "",
+					source = team.source or "GENERATED",
+					power = team.power or 0,
+					rank = standing ~= nil and standing.rank or 0,
+					points = standing ~= nil and standing.points or 0,
+					members = members })
+			end
+		end
+		return rosters
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidateList(table domains)
+		-- Lists every active member the account may field in a league match, strongest first.
+		local data = domains.characters:GetData()
+		local candidates = {}
+		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
+			if character.retired ~= true then
+				local eligibility = domains.characters:GetEligibility(character.characterId, domains.pendingJobs)
+				table.insert(candidates, { characterId = character.characterId,
+					displayName = character.displayName or character.characterId,
+					ability = character.ability or 0,
+					level = character.level or 1,
+					power = _LeagueTeamDomainLogic:AbilityToPower(character.ability or 0),
+					available = eligibility.ok == true,
+					blockedCode = eligibility.ok == true and "" or tostring(eligibility.code or "") })
+			end
+		end
+		table.sort(candidates, function(left, right)
+			if left.available ~= right.available then
+				return left.available
+			end
+			if left.power ~= right.power then
+				return left.power > right.power
+			end
+			return left.characterId < right.characterId
+		end)
+		return candidates
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLastMatchView(table season)
+		-- Projects the most recent league match result, including every opponent's score.
+		local last = season ~= nil and season.lastMatch or nil
+		if last == nil then
+			return { available = false, roundIndex = 0, phase = "", placement = 0, points = 0,
+				score = 0, entries = {} }
+		end
+		local entries = {}
+		for _, entry in ipairs(last.entries or {}) do
+			local team = season.teams[entry.teamIndex]
+			table.insert(entries, { placement = entry.placement or 0, teamId = entry.teamId or "",
+				teamNameId = team ~= nil and (team.teamNameId or "") or "",
+				isPlayer = team ~= nil and team.isPlayer == true,
+				score = entry.score or 0, points = entry.points or 0 })
+		end
+		return { available = true, roundIndex = last.roundIndex or 0, phase = last.phase or "REGULAR",
+			placement = last.placement or 0, points = last.points or 0, score = last.score or 0,
+			entries = entries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPlayoffView(table season)
+		-- Projects the promotion playoff progress and its running score ranking.
+		if season == nil or season.playoff == nil then
+			return { active = false, currentMatch = 0, totalMatches = 0, ranking = {} }
+		end
+		local playoff = season.playoff
+		local ranking = {}
+		for _, row in ipairs(_LeaguePromotionDomainLogic:BuildPlayoffRanking(season)) do
+			table.insert(ranking, { rank = row.rank, teamId = row.teamId, teamNameId = row.teamNameId,
+				isPlayer = row.isPlayer, score = row.score })
+		end
+		return { active = season.phase == "PLAYOFF", currentMatch = playoff.currentRound or 1,
+			totalMatches = playoff.rounds ~= nil and #playoff.rounds or 0, ranking = ranking }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSeasonHistoryView(table data)
+		-- Projects the bounded completed-season history for the client summary line.
+		local rows = {}
+		for key, entry in pairs(data.seasonHistory or {}) do
+			if key ~= "schemaVersion" and type(entry) == "table" then
+				table.insert(rows, { seasonIndex = entry.seasonIndex or 0, tierId = entry.tierId or "",
+					rank = entry.rank or 0, classification = entry.classification or "STAYED",
+					playoffRank = entry.playoffRank or 0 })
+			end
+		end
+		table.sort(rows, function(left, right) return left.seasonIndex > right.seasonIndex end)
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLeagueView(table data, integer nowUtcMs, table profile)
+		-- Builds the single client DTO every league screen renders from.
+		local season = data.hasSeason and data.season or nil
+		local tier = season ~= nil and _LeagueCatalogLogic:GetTier(season.tierId) or nil
+		local standings = self:BuildStandingsView(season, profile)
+		local view = {
+			schemaVersion = 1,
+			hasSeason = season ~= nil,
+			profile = { name = profile ~= nil and (profile.name or "") or "",
+				emblemId = profile ~= nil and (profile.emblemId or "") or "",
+				configured = profile ~= nil and profile.configured == true },
+			tierId = season ~= nil and season.tierId or "",
+			tierOrder = tier ~= nil and tier.tierOrder or 0,
+			dungeonGrade = tier ~= nil and tier.dungeonGrade or "",
+			opponentSource = tier ~= nil and tier.opponentSource or "",
+			seasonIndex = season ~= nil and (season.seasonIndex or 1) or 0,
+			phase = season ~= nil and (season.phase or "REGULAR") or "",
+			currentRound = season ~= nil and (season.currentRound or 1) or 0,
+			totalRounds = season ~= nil and _LeagueSeasonDomainLogic:TotalRoundCount(season) or 0,
+			playerRank = _LeagueSeasonDomainLogic:FindPlayerRank(standings),
+			standings = standings,
+			ticket = _LeagueTicketPolicyLogic:BuildTicketView(data.ticket, nowUtcMs),
+			matchAvailable = season ~= nil and _LeagueSeasonDomainLogic:IsMatchAvailable(season),
+			pendingMatchOpen = data.pendingMatch ~= nil and data.pendingMatch.active == true,
+			lastMatch = self:BuildLastMatchView(season),
+			playoff = self:BuildPlayoffView(season),
+			seasonHistory = self:BuildSeasonHistoryView(data),
+			themes = tier ~= nil and _LeagueDungeonSelectionPolicyLogic:ListTierThemes(tier.dungeonGrade) or {},
+			promoteDirectRank = tier ~= nil and tier.promoteDirectRank or 0,
+			playoffFromRank = tier ~= nil and tier.playoffFromRank or 0,
+			playoffToRank = tier ~= nil and tier.playoffToRank or 0,
+			relegateFromRank = tier ~= nil and tier.relegateFromRank or 0,
+			hasRelegation = tier ~= nil and tier.hasRelegation == true
+		}
+		if season ~= nil and season.outcome ~= nil then
+			view.outcome = { classification = season.outcome.classification or "STAYED",
+				rank = season.outcome.rank or 0, playoffRank = season.outcome.playoffRank or 0,
+				nextTierId = season.outcome.nextTierId or "" }
+		end
+		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
+			view.pendingMatch = { phase = data.pendingMatch.phase or "REGULAR",
+				roundIndex = data.pendingMatch.roundIndex or 0,
+				dungeonId = data.pendingMatch.dungeonId or "",
+				themeId = data.pendingMatch.themeId or "" }
+		end
+		return view
+	end
+
+end

@@ -1,0 +1,605 @@
+@Logic
+script LeagueEntryUILogic extends Logic
+
+	property Entity ScreenRoot = "b0c2fb40-64ec-4d9e-a423-d66643060adb"
+
+	property TextGUIRendererComponent HeaderText = "c3bceb6c-bc1c-41e2-891d-5c7812dead2d"
+
+	property TextGUIRendererComponent StateText = "33e7274c-bbce-429d-a956-69d8547d62bd"
+
+	property TextGUIRendererComponent InfoText = "03855c58-db47-4d7a-bc65-1d35aa284376"
+
+	property TextGUIRendererComponent PowerText = "c82a6702-3354-48b2-a40a-c77aca9a1b24"
+
+	property TextGUIRendererComponent CandidateTitleText = "46bd0f93-c067-43f0-b1e3-b16dfde34a21"
+
+	property TextGUIRendererComponent TeamNameText = "1236604f-3537-4e51-91b2-1fc2893ca45a"
+
+	property TextGUIRendererComponent Member1Text = "99631bd2-98fe-461b-bdf8-a09a04d39ae1"
+
+	property TextGUIRendererComponent Member2Text = "1fc410f0-4197-45e0-a533-8712934a948d"
+
+	property TextGUIRendererComponent Member3Text = "a36ab362-2a35-487d-9939-cba1258d04af"
+
+	property TextGUIRendererComponent TeamListText = "e7ad882c-1411-4ac3-90b3-046732a2f71b"
+
+	property ButtonComponent BackButton = "ae887932-5b2c-4821-8130-75068915b1e9"
+
+	property ButtonComponent StartButton = "37a70b1e-4b22-4cbb-81cf-bedcd44f06fc"
+
+	property ButtonComponent ClearButton = "24fb41ba-9c94-4c95-8a81-c1f8d154769c"
+
+	property ButtonComponent Slot1Button = "542465be-cecb-454b-9f94-bcf7bc554d1f"
+
+	property ButtonComponent Slot2Button = "21c9c000-f9fb-4a14-aaf0-2560bb560752"
+
+	property ButtonComponent Slot3Button = "5adb90ca-2d21-441a-bb06-1dcd69127b19"
+
+	property ButtonComponent PrevPageButton = "eeea7b1d-681a-4902-9251-f43a83d8dbcd"
+
+	property ButtonComponent NextPageButton = "e79734c0-c1be-4d66-91c1-404a7f8129d6"
+
+	property ButtonComponent PrevTeamButton = "b6cec1b3-00d5-4977-865f-8ba9889e60ae"
+
+	property ButtonComponent NextTeamButton = "1ce5323f-69b9-4c01-a9c9-11e08a1e1adf"
+
+	property integer CandidatePageSize = 8
+
+	property integer CandidatePage = 1
+
+	property integer RivalIndex = 1
+
+	property boolean SessionActive = false
+
+	property string PendingActionId = ""
+
+	property any Candidates = nil
+
+	property any Rivals = nil
+
+	property any League = nil
+
+	property any Selected = nil
+
+	property any Handlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the league entry screen controls once for the whole client session.
+		self.Selected = {}
+		self.Candidates = {}
+		self.Rivals = {}
+		self.Handlers = {}
+		self:WireControls()
+		log("DE-LEAGUE ENTRY_UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireControls()
+		-- Connects every static control on the league entry screen.
+		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.start = self.StartButton.Entity:ConnectEvent(ButtonClickEvent, self.StartMatch)
+		self.Handlers.clear = self.ClearButton.Entity:ConnectEvent(ButtonClickEvent, self.ClearSelection)
+		self.Handlers.prevPage = self.PrevPageButton.Entity:ConnectEvent(ButtonClickEvent, self.PreviousPage)
+		self.Handlers.nextPage = self.NextPageButton.Entity:ConnectEvent(ButtonClickEvent, self.NextPage)
+		self.Handlers.prevTeam = self.PrevTeamButton.Entity:ConnectEvent(ButtonClickEvent, self.PreviousRival)
+		self.Handlers.nextTeam = self.NextTeamButton.Entity:ConnectEvent(ButtonClickEvent, self.NextRival)
+		for slotIndex = 1, 3 do
+			local capturedSlot = slotIndex
+			local slotButton = self:GetSlotButton(capturedSlot)
+			if isvalid(slotButton) then
+				self.Handlers["slot" .. tostring(capturedSlot)] = slotButton.Entity:ConnectEvent(ButtonClickEvent,
+					function() self:RemoveSlot(capturedSlot) end)
+			end
+		end
+		for cardIndex = 1, self.CandidatePageSize do
+			local capturedCard = cardIndex
+			local cardEntity = _EntityService:GetEntityByPath(self:BuildCandidatePath(capturedCard))
+			if isvalid(cardEntity) then
+				self.Handlers["cand" .. tostring(capturedCard)] = cardEntity:ConnectEvent(ButtonClickEvent,
+					function() self:ToggleCandidate(capturedCard) end)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every control connection owned by the league entry screen.
+		if type(self.Handlers) ~= "table" then
+			return
+		end
+		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
+		self.StartButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.start)
+		self.ClearButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.clear)
+		self.PrevPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.prevPage)
+		self.NextPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.nextPage)
+		self.PrevTeamButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.prevTeam)
+		self.NextTeamButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.nextTeam)
+		for slotIndex = 1, 3 do
+			local slotButton = self:GetSlotButton(slotIndex)
+			local connection = self.Handlers["slot" .. tostring(slotIndex)]
+			if connection ~= nil and isvalid(slotButton) then
+				slotButton.Entity:DisconnectEvent(ButtonClickEvent, connection)
+			end
+		end
+		for cardIndex = 1, self.CandidatePageSize do
+			local cardEntity = _EntityService:GetEntityByPath(self:BuildCandidatePath(cardIndex))
+			local connection = self.Handlers["cand" .. tostring(cardIndex)]
+			if connection ~= nil and isvalid(cardEntity) then
+				cardEntity:DisconnectEvent(ButtonClickEvent, connection)
+			end
+		end
+		self.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildCandidatePath(integer cardIndex)
+		-- Resolves one candidate card entity path without adding a bound property per card.
+		return "/ui/LeagueEntryUI/ScreenRoot/Window/ContentRoot/MyPanel/Cand" .. tostring(cardIndex)
+	end
+
+	@ExecSpace("ClientOnly")
+	method ButtonComponent GetSlotButton(integer slotIndex)
+		-- Returns the roster slot button for the requested position.
+		if slotIndex == 1 then
+			return self.Slot1Button
+		end
+		if slotIndex == 2 then
+			return self.Slot2Button
+		end
+		return self.Slot3Button
+	end
+
+	@ExecSpace("ClientOnly")
+	method TextGUIRendererComponent GetMemberText(integer memberIndex)
+		-- Returns the rival roster line for the requested member position.
+		if memberIndex == 1 then
+			return self.Member1Text
+		end
+		if memberIndex == 2 then
+			return self.Member2Text
+		end
+		return self.Member3Text
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Resolves the local player's request bridge component.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			return nil
+		end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Opens the league entry screen and requests its server-authored options.
+		self.SessionActive = true
+		self.CandidatePage = 1
+		self.RivalIndex = 1
+		self.Selected = {}
+		self.ScreenRoot.Enable = true
+		self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
+		self:SetState("LOADING")
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears transient selection state when another screen takes over presentation.
+		self.SessionActive = false
+		self.PendingActionId = ""
+		self.Selected = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns to the product home without consuming a league pass.
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetState(string state)
+		-- Applies one localized status label to the screen header.
+		local labels = { LOADING = "ui.league.021", CONTENT = "ui.league.022",
+			SUBMITTING = "ui.league.023", ERROR = "ui.league.024" }
+		self.StateText.Text = _PresentationCopyCatalogLogic:Text(labels[state] or "ui.league.024")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		-- Requests the selectable member list and every rival team's fixed roster.
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self:SetState("ERROR")
+			return
+		end
+		_GameRequestBridgeLeagueLogic:RequestGetLeagueEntry(bridge, "league-entry-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountSelected()
+		-- Returns how many roster slots are currently filled.
+		local count = 0
+		for _, characterId in ipairs(self.Selected or {}) do
+			if characterId ~= nil and characterId ~= "" then
+				count = count + 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsSelected(string characterId)
+		-- Reports whether one member is already assigned to a roster slot.
+		for _, selectedId in ipairs(self.Selected or {}) do
+			if selectedId == characterId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetPagedCandidates()
+		-- Returns the candidate rows visible on the current page.
+		local rows = {}
+		local all = self.Candidates or {}
+		local first = (self.CandidatePage - 1) * self.CandidatePageSize + 1
+		for offset = 0, self.CandidatePageSize - 1 do
+			table.insert(rows, all[first + offset])
+		end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer GetPageCount()
+		-- Returns the number of candidate pages for the current roster size.
+		local total = #(self.Candidates or {})
+		if total < 1 then
+			return 1
+		end
+		return math.max(1, math.ceil(total / self.CandidatePageSize))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleCandidate(integer cardIndex)
+		-- Assigns or clears one member from the visible candidate card.
+		local candidate = self:GetPagedCandidates()[cardIndex]
+		if candidate == nil then
+			return
+		end
+		if candidate.available ~= true then
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.025"), {},
+				"INFO", "league", 2.0)
+			return
+		end
+		if self:IsSelected(candidate.characterId) then
+			local kept = {}
+			for _, selectedId in ipairs(self.Selected) do
+				if selectedId ~= candidate.characterId then
+					table.insert(kept, selectedId)
+				end
+			end
+			self.Selected = kept
+			self:RenderSelection()
+			return
+		end
+		if self:CountSelected() >= 3 then
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.026"), {},
+				"INFO", "league", 2.0)
+			return
+		end
+		table.insert(self.Selected, candidate.characterId)
+		self:RenderSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RemoveSlot(integer slotIndex)
+		-- Clears one roster slot so another member can take the position.
+		if self.Selected == nil or self.Selected[slotIndex] == nil then
+			return
+		end
+		table.remove(self.Selected, slotIndex)
+		self:RenderSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearSelection()
+		-- Clears every roster slot.
+		self.Selected = {}
+		self:RenderSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreviousPage()
+		-- Moves the candidate list one page back.
+		self.CandidatePage = math.max(1, self.CandidatePage - 1)
+		self:RenderSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NextPage()
+		-- Moves the candidate list one page forward.
+		self.CandidatePage = math.min(self:GetPageCount(), self.CandidatePage + 1)
+		self:RenderSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreviousRival()
+		-- Scouts the previous rival team's fixed roster.
+		local count = #(self.Rivals or {})
+		if count < 1 then
+			return
+		end
+		self.RivalIndex = self.RivalIndex <= 1 and count or self.RivalIndex - 1
+		self:RenderRival()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NextRival()
+		-- Scouts the next rival team's fixed roster.
+		local count = #(self.Rivals or {})
+		if count < 1 then
+			return
+		end
+		self.RivalIndex = self.RivalIndex >= count and 1 or self.RivalIndex + 1
+		self:RenderRival()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FindCandidateName(string characterId)
+		-- Resolves one selected member's display name from the candidate list.
+		for _, candidate in ipairs(self.Candidates or {}) do
+			if candidate.characterId == characterId then
+				return tostring(candidate.displayName or characterId)
+			end
+		end
+		return tostring(characterId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer FindCandidatePower(string characterId)
+		-- Resolves one selected member's matching power from the candidate list.
+		for _, candidate in ipairs(self.Candidates or {}) do
+			if candidate.characterId == characterId then
+				return candidate.power or 0
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSlots()
+		-- Renders the three roster slots and their empty-slot placeholders.
+		for slotIndex = 1, 3 do
+			local slotButton = self:GetSlotButton(slotIndex)
+			if isvalid(slotButton) then
+				local characterId = self.Selected ~= nil and self.Selected[slotIndex] or nil
+				slotButton.Entity.TextGUIRendererComponent.Text = characterId ~= nil
+					and self:FindCandidateName(characterId)
+					or _PresentationCopyCatalogLogic:Text("ui.league.027")
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCandidates()
+		-- Renders the visible candidate cards with availability and selection markers.
+		local rows = self:GetPagedCandidates()
+		for cardIndex = 1, self.CandidatePageSize do
+			local cardEntity = _EntityService:GetEntityByPath(self:BuildCandidatePath(cardIndex))
+			if isvalid(cardEntity) then
+				local candidate = rows[cardIndex]
+				if candidate == nil then
+					cardEntity.Enable = false
+				else
+					cardEntity.Enable = true
+					local marker = self:IsSelected(candidate.characterId) and "◆ " or ""
+					local suffix = candidate.available == true and "" or " (X)"
+					cardEntity.TextGUIRendererComponent.Text = marker
+						.. tostring(candidate.displayName or "")
+						.. "  Lv." .. tostring(candidate.level or 1)
+						.. "  " .. tostring(candidate.power or 0) .. suffix
+				end
+			end
+		end
+		self.CandidateTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.league.028")
+			.. " " .. tostring(self.CandidatePage) .. "/" .. tostring(self:GetPageCount())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPower()
+		-- Renders the selected roster's combined matching power.
+		local total = 0
+		for _, characterId in ipairs(self.Selected or {}) do
+			total = total + self:FindCandidatePower(characterId)
+		end
+		self.PowerText.Text = _PresentationCopyCatalogLogic:Text("ui.league.029")
+			.. " " .. tostring(total)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSelection()
+		-- Renders every control that depends on the current roster selection.
+		self:RenderSlots()
+		self:RenderCandidates()
+		self:RenderPower()
+		if isvalid(self.StartButton) then
+			self.StartButton.Enable = self:CountSelected() == 3
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRival()
+		-- Renders the currently scouted rival team's fixed roster.
+		local rivals = self.Rivals or {}
+		local rival = rivals[self.RivalIndex]
+		if rival == nil then
+			self.TeamNameText.Text = _PresentationCopyCatalogLogic:Text("ui.league.030")
+			for memberIndex = 1, 3 do
+				self:GetMemberText(memberIndex).Text = ""
+			end
+			return
+		end
+		local teamName = _PresentationCopyCatalogLogic:ContentText("league_team", rival.teamNameId or "",
+			tostring(rival.teamId or ""))
+		self.TeamNameText.Text = "[" .. tostring(self.RivalIndex) .. "/" .. tostring(#rivals) .. "] "
+			.. teamName .. " · " .. tostring(rival.rank or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.league.035") .. " · "
+			.. _PresentationCopyCatalogLogic:Text("ui.league.031") .. " " .. tostring(rival.points or 0)
+		for memberIndex = 1, 3 do
+			local rosterMember = rival.members ~= nil and rival.members[memberIndex] or nil
+			self:GetMemberText(memberIndex).Text = rosterMember ~= nil
+				and (tostring(rosterMember.displayName or "") .. "  " .. tostring(rosterMember.roleTag or "")
+					.. "  Lv." .. tostring(rosterMember.level or 1) .. "  " .. tostring(rosterMember.power or 0))
+				or ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderTeamList()
+		-- Renders the compact rival standings list beside the scouted roster.
+		local lines = {}
+		for index, rival in ipairs(self.Rivals or {}) do
+			local teamName = _PresentationCopyCatalogLogic:ContentText("league_team", rival.teamNameId or "",
+				tostring(rival.teamId or ""))
+			table.insert(lines, tostring(rival.rank or index)
+				.. _PresentationCopyCatalogLogic:Text("ui.league.035") .. "  " .. teamName
+				.. "  " .. _PresentationCopyCatalogLogic:Text("ui.league.031")
+				.. " " .. tostring(rival.points or 0))
+		end
+		self.TeamListText.Text = table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderInfo()
+		-- Renders the tier, round, and dungeon rotation summary for this entry.
+		local league = self.League
+		if league == nil then
+			self.InfoText.Text = _PresentationCopyCatalogLogic:Text("ui.league.021")
+			return
+		end
+		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", league.tierId or "",
+			tostring(league.tierId or ""))
+		local roundLabel = tostring(league.currentRound or 1) .. "/" .. tostring(league.totalRounds or 0)
+		if league.phase == "PLAYOFF" and league.playoff ~= nil then
+			roundLabel = tostring(league.playoff.currentMatch or 1)
+				.. "/" .. tostring(league.playoff.totalMatches or 0)
+		end
+		local themes = {}
+		for _, themeId in ipairs(league.themes or {}) do
+			table.insert(themes, _PresentationCopyCatalogLogic:ContentText("league_theme", themeId, themeId))
+		end
+		self.InfoText.Text = tierName .. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.032")
+			.. " " .. roundLabel .. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.033")
+			.. " " .. table.concat(themes, ", ")
+			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.034")
+			.. " " .. tostring(league.ticket ~= nil and league.ticket.balance or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEntryOptions(table league)
+		-- Applies one server-authored entry snapshot to the whole screen.
+		self.League = league
+		self.Candidates = league ~= nil and (league.candidates or {}) or {}
+		self.Rivals = league ~= nil and (league.rivalRosters or {}) or {}
+		self.CandidatePage = math.min(self.CandidatePage, self:GetPageCount())
+		self.RivalIndex = math.max(1, math.min(self.RivalIndex, math.max(1, #self.Rivals)))
+		self:RenderInfo()
+		self:RenderSelection()
+		self:RenderRival()
+		self:RenderTeamList()
+		self:SetState("CONTENT")
+		log("DE-LEAGUE ENTRY_RENDERED candidates=" .. tostring(#self.Candidates)
+			.. " rivals=" .. tostring(#self.Rivals))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartMatch()
+		-- Submits the three chosen members and dispatches them into the tier's random dungeon.
+		if self:CountSelected() ~= 3 then
+			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.026"), {},
+				"INFO", "league", 2.0)
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self:SetState("ERROR")
+			return
+		end
+		self.PendingActionId = "league-start-" .. _UtilLogic:NewGuid()
+		self:SetState("SUBMITTING")
+		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
+			_HttpService:JSONEncode({ memberIds = self.Selected }), self.PendingActionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenManualForRun(table payload)
+		-- Hands the started league run to the shared manual exploration screen.
+		local run = payload ~= nil and payload.run or nil
+		local dungeonId = payload ~= nil and tostring(payload.dungeonId or "") or ""
+		if run == nil or dungeonId == "" then
+			self:SetState("ERROR")
+			return
+		end
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({
+			squadId = tostring(payload.squadId or ""),
+			dungeonId = dungeonId,
+			dungeonName = _PresentationCopyCatalogLogic:ContentText("dungeon", dungeonId, dungeonId) }))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Reapplies locale copy to the open league entry screen after a runtime language change.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.SessionActive then
+			return
+		end
+		self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
+		self:RenderInfo()
+		self:RenderSelection()
+		self:RenderRival()
+		self:RenderTeamList()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLeagueEntryRequestResult(UIPresentationEvent event)
+		-- Applies league entry reads and match-start responses owned by this screen.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or not self.SessionActive then
+			return
+		end
+		local operation = event.Action
+		if operation ~= "GetLeagueEntry" and operation ~= "StartLeagueMatch" then
+			return
+		end
+		if envelope.ok ~= true then
+			self:SetState("ERROR")
+			log_warning("DE-LEAGUE ENTRY_REQUEST_FAILED op=" .. tostring(operation)
+				.. " code=" .. tostring(envelope.code or ""))
+			return
+		end
+		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if result == nil then
+			self:SetState("ERROR")
+			return
+		end
+		if operation == "GetLeagueEntry" then
+			self:ApplyEntryOptions(result.league)
+			return
+		end
+		if envelope.clientActionId ~= self.PendingActionId then
+			return
+		end
+		self:OpenManualForRun(result)
+	end
+
+end

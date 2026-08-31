@@ -1,0 +1,131 @@
+@Logic
+script LeagueMatchDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league match scoring is available before the first round is resolved.
+		log("DE-LEAGUE MATCH_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadCount(table source, string key)
+		-- Reads one non-negative integer metric from an untrusted result summary.
+		local value = source ~= nil and tonumber(source[key]) or nil
+		if value == nil or value ~= value or value < 0 then
+			return 0
+		end
+		return math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ScorePerformance(table summary)
+		-- Converts one settled expedition into the league performance score used for placement.
+		local escaped = summary ~= nil and summary.escaped == true
+		local base = escaped and _LeagueCatalogLogic:GetRuleInteger("SCORE_ESCAPE_BASE")
+			or _LeagueCatalogLogic:GetRuleInteger("SCORE_FAILED_BASE")
+		local score = base
+		score = score + self:ReadCount(summary, "resourceAmount")
+			* _LeagueCatalogLogic:GetRuleInteger("SCORE_RESOURCE_COEFFICIENT")
+		score = score + self:ReadCount(summary, "tokenAmount")
+			* _LeagueCatalogLogic:GetRuleInteger("SCORE_TOKEN_COEFFICIENT")
+		score = score + self:ReadCount(summary, "rivalDefeatCount")
+			* _LeagueCatalogLogic:GetRuleInteger("SCORE_RIVAL_DEFEAT_COEFFICIENT")
+		if summary ~= nil and summary.bossDefeated == true then
+			score = score + _LeagueCatalogLogic:GetRuleInteger("SCORE_BOSS_BONUS")
+		end
+		return math.max(0, score)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SimulateTeamScore(table team, integer seasonSeed, integer roundIndex)
+		-- Produces one rival team's match score deterministically from its fixed roster power.
+		local coefficient = _LeagueCatalogLogic:GetRuleInteger("SCORE_POWER_COEFFICIENT")
+		local denominator = _LeagueCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		local varianceBp = _LeagueCatalogLogic:GetRuleInteger("RIVAL_SCORE_VARIANCE_BP")
+		local base = math.max(1, (team.power or 1) * coefficient)
+		local seed = _DeterministicRandomLogic:HashV1(seasonSeed,
+			tostring(team.teamId or "") .. "_R" .. tostring(roundIndex))
+		local spread = math.floor(base * varianceBp / denominator)
+		local width = spread * 2 + 1
+		local offset = (seed % width) - spread
+		return math.max(0, base + offset)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SortEntriesForPlacement(table entries)
+		-- Orders match entries by score, breaking ties on the stable team id so replays agree.
+		local ordered = {}
+		for _, entry in ipairs(entries) do
+			table.insert(ordered, entry)
+		end
+		table.sort(ordered, function(left, right)
+			if left.score ~= right.score then
+				return left.score > right.score
+			end
+			return left.teamId < right.teamId
+		end)
+		return ordered
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMatch(table request)
+		-- Resolves one 6-team dungeon match into placements and season points.
+		if request == nil or request.teams == nil or request.participants == nil then
+			return { ok = false, code = "LEAGUE_MATCH_REQUEST_INVALID", entries = {} }
+		end
+		local entries = {}
+		for _, teamIndex in ipairs(request.participants) do
+			local team = request.teams[teamIndex]
+			if team == nil then
+				return { ok = false, code = "LEAGUE_MATCH_TEAM_MISSING", entries = {} }
+			end
+			local score = 0
+			if teamIndex == request.playerTeamIndex and request.playerScore ~= nil then
+				score = math.max(0, math.floor(request.playerScore))
+			else
+				score = self:SimulateTeamScore(team, request.seasonSeed, request.roundIndex)
+			end
+			table.insert(entries, { teamIndex = teamIndex, teamId = team.teamId, score = score })
+		end
+		local ordered = self:SortEntriesForPlacement(entries)
+		for placement, entry in ipairs(ordered) do
+			entry.placement = placement
+			entry.points = _LeagueCatalogLogic:GetPlacementPoint(placement)
+		end
+		return { ok = true, code = "OK", entries = ordered }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRound(table request)
+		-- Resolves both dungeon matches of one round so the whole standings table advances together.
+		local playerMatch = self:ResolveMatch({ teams = request.teams, participants = request.playerGroup,
+			playerTeamIndex = request.playerTeamIndex, playerScore = request.playerScore,
+			seasonSeed = request.seasonSeed, roundIndex = request.roundIndex })
+		if not playerMatch.ok then
+			return playerMatch
+		end
+		local otherEntries = {}
+		if request.otherGroup ~= nil and #request.otherGroup > 0 then
+			local otherMatch = self:ResolveMatch({ teams = request.teams, participants = request.otherGroup,
+				playerTeamIndex = 0, playerScore = nil,
+				seasonSeed = request.seasonSeed, roundIndex = request.roundIndex })
+			if not otherMatch.ok then
+				return otherMatch
+			end
+			otherEntries = otherMatch.entries
+		end
+		return { ok = true, code = "OK", playerEntries = playerMatch.entries, otherEntries = otherEntries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindEntry(table entries, integer teamIndex)
+		-- Returns one resolved entry for the requested team index.
+		for _, entry in ipairs(entries or {}) do
+			if entry.teamIndex == teamIndex then
+				return entry
+			end
+		end
+		return nil
+	end
+
+end

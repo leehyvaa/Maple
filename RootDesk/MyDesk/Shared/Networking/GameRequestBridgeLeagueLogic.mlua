@@ -1,0 +1,68 @@
+@Logic
+script GameRequestBridgeLeagueLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_LEAGUE_READY")
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetLeague(GameRequestBridgeComponent s, string requestId)
+		-- Reads the league standings, tier, and pass balance for the owning client.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetLeague", userId, requestId, function()
+			return _LeagueApplicationLogic:GetSnapshot(s.Entity)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetLeagueEntry(GameRequestBridgeComponent s, string requestId)
+		-- Reads the selectable members plus every rival team's fixed roster for the entry screen.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetLeagueEntry", userId, requestId, function()
+			return _LeagueApplicationLogic:GetEntryOptions(s.Entity)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRechargeLeagueTicket(GameRequestBridgeComponent s, string clientActionId)
+		-- Buys one additional league pass with dimension crystals inside the daily limit.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "RechargeLeagueTicket", userId, clientActionId,
+			function()
+				return _LeagueApplicationLogic:RechargeTicket(s.Entity, clientActionId)
+			end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartLeagueMatch(GameRequestBridgeComponent s, string rosterJson, string clientActionId)
+		-- Consumes one league pass, then dispatches the chosen three members into the tier's dungeon.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
+		if authCode ~= "OK" then
+			s:ReceiveTrackedResult("StartLeagueMatch", false, authCode, "error.auth_invalid", "", 0,
+				clientActionId, userId)
+			return
+		end
+		local begun = _LeagueApplicationLogic:BeginMatch(s.Entity, rosterJson, clientActionId)
+		if not begun.ok then
+			s:ReceiveTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
+			return
+		end
+		local run = _ManualExplorationApplicationLogic:StartRun(s.Entity, begun.expectedVersion,
+			clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId)
+		if not run.ok then
+			_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_START_" .. tostring(run.code))
+			s:ReceiveTrackedResult("StartLeagueMatch", false, run.code, run.messageKey or "", "",
+				run.version or 0, clientActionId, userId)
+			return
+		end
+		local payload = { schemaVersion = 1, run = run.run, squadId = begun.squadId,
+			dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
+			roundIndex = begun.roundIndex }
+		s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload),
+			run.version or 0, clientActionId, userId)
+	end
+
+end

@@ -36,7 +36,44 @@
 
 `대원 / 성장·장비`처럼 기능 설명을 여러 줄로 나열하지 않는다. 개발용 저장 상태, 수동 snapshot 게시, 글로벌 시즌 초기화 같은 제어는 일반 사용자 메뉴에 노출하지 않는다.
 
-운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
+운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`, HOME 리그 순위표는 `HeadquartersLeaguePresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
+
+### 2.1 HOME 리그 순위표 패널
+
+HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그 자리는 탐험대 리그 순위표가 차지한다.
+
+- 구성: `LeaguePanel` + `HeaderText`(등급·시즌·라운드·순위·보유 진행권 요약) + `Row1`~`Row12` + `Row1Emblem`~`Row12Emblem` + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전) + `LeagueProfileButton`(`탐험대 이름·마크`).
+- 컬럼 순서는 **순위 · 마크 · 탐험대 · 경기 · 승점 · 탐험 성과**다. 탐험 성과를 맨 뒤에 남기는 이유는 동점 tiebreaker 근거를 순위표에서 바로 읽히게 하려는 것이다.
+- **12행은 행당 엠블럼 스프라이트 1개 + 텍스트 엔티티 1개**로 렌더하고, 텍스트 안에서 순위·팀명·경기·승점·누적 성과를 공백 패딩으로 열 정렬한다(`MeasureWidth`/`PadRight`, 전각 글리프는 2열로 계산). 행별로 컬럼마다 엔티티를 쪼개면 `budgets.uiEntityMax`를 넘긴다.
+- 마크 컬럼은 글리프가 아니라 실제 스프라이트다. 그래서 행 텍스트는 그 자리에 공백 구간만 남기고(`HeadquartersLeaguePresenterLogic.MarkPadWidth`) 스프라이트가 그 위에 앉는다(`patch_home_league_panel.cjs`의 `EMBLEM_X`). **두 값은 한 간격의 양쪽 절반이므로 같이 움직여야 하며, 한쪽만 바꾸면 컬럼이 어긋난다.**
+- 행이 비면 텍스트를 비우는 것으로 끝내지 않고 그 행의 엠블럼 엔티티도 `Enable=false`로 끈다. 그러지 않으면 지난 시즌 문장이 빈 줄 옆에 남는다.
+- 플레이어 행의 이름·마크는 시즌 데이터에 복사하지 않고 계정 프로필에서 live로 읽는다. 그래서 개명하면 과거 라운드 행까지 즉시 새 이름으로 보인다.
+- `R.paper`(Base_Info_01)는 어두운 남색 플레이트다. 본문은 `C.cream`(#FFF7E8), 컬럼 라벨은 `C.gold`(#F7C94B)를 쓴다. 이 플레이트에 `C.ink`를 얹으면 읽을 수 없다.
+- 이 엠블럼 12개를 넣기 위해 `uiEntityMax`를 173 → 190으로 올렸다(측정 185 + 여유 5, 소유자 결정). **다음에 이 화면에 엔티티가 더 필요하면 재상향이 아니라 12행을 프리팹 템플릿 1개 + 런타임 `Clone`으로 전환한다.** 근거와 참조 구현은 `Docs/Architecture_Audit_Report.md`의 2026-08-31 항목에 있다.
+- `리그 진행하기`는 `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")`만 요청한다. 뷰의 `Open()`을 직접 부르지 않는다.
+- 진행권이 0이면 `리그 진행하기`를 비활성화하고 충전 버튼을 안내한다. 충전 실패 코드(보유 상한·일일 한도·잔액 부족)는 그대로 문구로 바꿔 표시하고 낙관적 갱신하지 않는다.
+
+### 2.2 리그 출전 편성 화면 (`LeagueEntryUI`)
+
+- 왼쪽: 출전 가능 대원 목록(페이지 이동). 정확히 3명을 고를 때까지 시작 버튼은 비활성이다. 출전 불가 대원은 차단 코드를 함께 표시한다.
+- 오른쪽: 상대 팀 로스터 열람(팀 이동). 시즌 생성 시 고정된 팀명·순위·승점·전투력과 대원 3명의 이름·역할·사거리·레벨·전투력을 보여 준다.
+- 하단: 배정 예정 던전 등급과 테마 후보를 안내한다. 실제 테마는 서버가 확정하므로 클라이언트가 미리 고르지 않는다.
+- 시작 시 진행권 1장이 소모되며, 서버가 실패를 돌려주면 화면을 닫지 않고 실패 코드만 표시한다.
+
+### 2.3 탐험대 이름·마크 화면 (`ExpeditionProfileUI`)
+
+계정의 탐험대 이름과 마크를 정하는 화면이다. 첫 플레이 지정과 이후 변경이 **같은 화면·같은 서버 경로**를 쓴다.
+
+- 구성: `Window/Title` + `Notice`(언제든 바꿀 수 있다는 안내) + `NameLabel`·`NameInput`·`NameHint`(2~12자) + `EmblemLabel` + `EmblemGrid/Slot1`~`Slot22` + `StatusText` + `ConfirmButton` + `CloseButton` = 35엔티티.
+- 마크 슬롯은 카탈로그의 **활성** 문장 전체를 보여 준다(현재 13종). 미보유(이벤트 지급 전용) 문장도 흐리게 노출해 목표로 보이게 하고, 누르면 무반응이 아니라 미보유 문구를 띄운다. 선택 강조는 알파 3단(선택 1.0 / 보유 0.45 / 미보유 0.2)이다.
+- 슬롯 엔티티는 **22개를 저작**하고 남는 슬롯은 런타임에 `Enable=false`가 된다. 활성 문장 수가 아니라 CSV 행 수에 맞춘 것이며(`build_expedition_profile_ui.cjs`의 `SLOT_COUNT`), 비활성 9종 중 일부는 다른 애니메이션 프레임을 재수집하면 되살릴 수 있어 그때 화면을 다시 빌드하지 않아도 되게 남겨 둔 여유다. 행이 22개를 넘어가면 `SLOT_COUNT`를 함께 올린다.
+- 저장된 `emblemId`가 비활성 행을 가리키게 되면 화면과 순위표는 폴백 문장으로 그린다(`IsKnownEmblemId`가 false → `ResolveDisplay`/`GetEmblemRuid` 폴백). 빈 칸이나 오류로 남지 않는다.
+- **`SetProfile`에는 "이미 설정됨" 게이트를 두지 않는다.** 화면이 약속하는 "언제든지 변경 가능"을 코드로 보장하기 위한 의도적 결정이며, 게이트를 넣는 순간 안내 문구가 거짓이 된다.
+- 이름은 서버가 트림·길이(2~12자)·금칙어를 재검증하고, 마크는 보유 여부를 재검증한다. 클라이언트 검사는 안내용일 뿐이다. 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
+- 진입은 `_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", "")`만 쓴다. 두 진입점이 이 한 경로로 모인다.
+  - **첫 플레이 게이트**: HOME 리그 스냅샷의 `profile.configured`가 `false`면 `HeadquartersLeaguePresenterLogic:PromptProfileIfUnset`이 이 화면으로 보낸다. **클라이언트 세션당 1회만 발동한다** — 닫기가 `OPEN_PRODUCT_HOME`으로 돌아가고 HOME 진입이 리그를 다시 조회하므로, 래치(`ProfilePrompted`)가 없으면 미설정 계정이 이 화면을 영구히 반복하고 플레이어가 거절할 수 없다.
+  - **상시 진입점**: HOME 리그 패널의 `LeagueProfileButton`(`탐험대 이름·마크`). 게이트가 1회로 끝나므로 이후 변경은 이 버튼이 유일한 경로다.
+- 미설정 상태로 닫는 것을 허용한다. 이름이 비면 순위표는 로컬라이즈된 생성 팀명으로 폴백하므로 빈 이름이 화면에 노출되지 않는다.
 
 ## 3. 공통 화면 상태
 
@@ -210,7 +247,23 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ## 9. 정비·시장·우편·상점·시즌패스
 
-- 정비 화면은 캐릭터, 장비, 성장방침, 성장 소모품, 편성을 탭으로 나눈다.
+- 정비 화면(`ExpeditionMaintenanceUI`)은 캐릭터, 교관, 장비, 창고(세부: 소모품·재료·스킬석 3종), 성장방침, 편성을 탭으로 나눈다.
+  - **교관 탭**: 캐릭터 탭 바로 오른쪽에 배치한다. 기존 왼쪽 `RecycleScrollView`를 교관 목록으로 재사용하고, 오른쪽 상세 영역에는 등급·성향·원본 대원·전승 스킬/레벨·현재 배정 대원을 표시한다. 선택한 교관은 현재 선택 대원에게 배정하거나 기존 배정을 해제할 수 있다.
+  - **창고 탭**: 소모품(각성석/각인서/치료제 등), 재료(던전 승급 재료 등), 스킬석을 세부 카테고리 버튼으로 전환하여 인벤토리 아이템을 직관적으로 관리한다.
+  - **대원 상세 패널**: 위로 당긴 능력치 텍스트 아래에 정사각형 스킬 박스 6개를 표시한다. 5번 궁극 장착 가능 슬롯과 주황색 고유 스킬 박스를 같은 상단 강조 행에 두고, 1~4번 일반 슬롯은 하단 행에 둔다. 각 박스는 장착 스킬명을 즉시 노출하며, 마우스 hover(터치 환경은 클릭 토글) 시 등급·유형·대상·재사용 대기시간·효과 요약 툴팁을 연다. 승급 미달 슬롯은 회색 박스와 `미해금` 문구로 표시한다.
+  - **승급 팝업**: 레벨 10 미달 상태에서도 승급 팝업을 열어 필요 레벨(Lv 10) 및 던전 승급 재료/메소 요구량과 보유량을 확인할 수 있으며, 조건 미달 시 확정 버튼이 비활성화된다.
+  - **숙련도 팝업 진입 버튼**: 스킬 박스 블록 안에 `+` 버튼(`SkillBoxContainer/MasteryOpenButton`)을 두고, 누르면 별도 루트 UI `SkillMasteryUI`가 열린다. 정비 탭이 이미 들고 있는 클라이언트 스냅샷과 스킬 항목을 그대로 넘기므로 진입 시 서버 조회가 없다.
+- 숙련도 팝업(`SkillMasteryUI`)은 보유 스킬의 슬롯 숙련도를 올리는 화면이다. 상단에 안내 문구와 보유 숙련의 돌 수, 하단에 교체 시 숙련도가 사라지고 투입 경험치의 절반이 돌로 환급된다는 고지를 둔다.
+  - 슬롯 1~5를 행으로 나열한다. 각 행은 스킬명 · 현재 레벨 · 가로 경험치 바 · `현재/필요` 수치 · `-` / 사용 개수 / `+` 로 구성한다. 고유 스킬과 잠긴 슬롯 행은 숨긴다. 올릴 수 있는 스킬이 없으면 빈 상태 문구를 띄운다.
+  - `+`/`-`는 **미리보기 전용**이다. 누른 만큼의 돌을 서버 규칙과 같은 계산으로 반영해 바를 채우고, 레벨업 분량을 넘기면 레벨 숫자가 바뀌고 바가 초기화된 뒤 남은 경험치만큼 다시 찬다. 최대 레벨에 닿으면 레벨 칸이 `최대`로 바뀌고 경험치 칸은 비며 그 행의 `+`가 더 이상 늘지 않는다. 배분 합계가 보유량을 넘지 못한다.
+  - `확인`은 돌을 쓴 행만 모아 **한 요청**으로 보낸다(행별 개별 요청은 서로의 `dataVersion` 증가와 경쟁한다). 서버가 잔량과 진행을 다시 계산하므로 조작된 미리보기로 레벨을 벌 수 없다. 닫기·확인 후에는 미리보기를 폐기한다.
+  - 이 팝업은 정비 탭의 하위 팝업이라 `UIScreenStateLogic`의 배타적 modal 루트 맵에 없다. 따라서 `UIPresentationEvent`의 `SCREEN_STATE`/`CHANGED`를 구독해 현재 화면이 `MANAGEMENT`가 아니게 되면 스스로 닫는다.
+- 스킬 습득 창(`SkillChoiceUI`)은 가이드 문구, 후보 버튼, 5개 슬롯 카드, 파편화 버튼, 상태 텍스트 간의 겹침이 없는 정돈된 레이아웃을 제공한다.
+  - 액티브 겸용 슬롯(1, 3번), 패시브 전용 슬롯(2, 4번), 궁극 슬롯(5번)의 버튼 색상 및 라벨을 분리한다.
+  - 슬롯 선택 단계 가이드 문구에는 선택한 스킬을 넣을 수 있는 슬롯 번호(`장착 가능 슬롯: 1, 3`)를 표시한다. 이 목록은 `snapshot.skillRules.slotUnlocks`의 `activeAllowed` · `topAllowed`에서 계산하며 슬롯 번호를 코드에 상수로 두지 않는다.
+  - 이미 스킬이 장착된 슬롯 클릭 시 교체 확인 모달(`"[기존 스킬명]스킬을 [새 스킬명](으)로 교체하시겠습니까?"`)을 띄워 오조작을 방지한다.
+  - 패시브 전용 슬롯에 액티브 스킬 장착 시도 시 모달 알림(`"이 슬롯에는 패시브 스킬만 장착할 수 있습니다."`)으로 안내한다(서버 코드 `ACTIVE_SLOT_RESTRICTED`).
+  - 5번 이외 슬롯에 궁극 스킬 장착 시도 시 모달 알림(`"궁극 스킬은 궁극 전용 슬롯에만 장착할 수 있습니다."`)으로 안내한다(서버 코드 `TOP_SLOT_RESTRICTED`).
 - 성장방침 탭은 공격·생존·탐사·채집·균형 프리셋을 각각 독립 버튼으로 한눈에 보여 주고, 프리셋 영역 아래에는 `커스텀` 단일 진입 버튼을 둔다.
 - 커스텀 설정은 `주력 스탯 1개 선택 → 선택한 주력을 제외한 보조 스탯 2개 선택 → 완료`의 단계형 흐름으로 진행한다. 현재 단계와 `보조 선택 수 0/2~2/2`를 표시하고, 정확한 선택이 끝나기 전에는 완료할 수 없다.
 - 커스텀 선택 중에도 두 번째 스탯의 주력 2.0·보조 1.5·기타 1.0 가중 확률표를 즉시 갱신하며, 서버 성공 응답을 받은 뒤에만 현재 성장방침 표시를 바꾼다.
@@ -240,7 +293,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 행 왼쪽은 맵 노드 파티 HUD와 같은 얼굴 크롭이다. `ItemTemplate/PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 얼굴을 자르며, 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭(88px)에 맞춰 축소해 `tools/msw/builders/build_combat_report_member_row.cjs`가 저작한다. 런타임은 `CombatReportUILogic:ApplyMemberPortrait()`가 전투 결과 `appearance`를 입히고 `PlayRate=0`을 유지한다. 초상화 아래 작은 `displayName`만 두고 대원 현재 체력 노드는 두지 않는다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치만 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
 - `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
 - 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
-- `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다.
+- `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다. 네 화면의 `ScreenRoot/Dim`은 authored `.ui`에 `CanvasGroupComponent`(`GroupAlpha=1`)를 갖고, dim은 `UIMotionLogic:Spotlight()`이 `SPOTLIGHT_DIM_IN`으로 정책 alpha까지 페이드해 스냅으로 켜지지 않는다.
 - 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
 
 ### 11.2 대화·전투력 토스트·화면 흔들림
@@ -249,11 +302,19 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - UTF-8 타자 출력·즉시 완성·스페이스·엔터·Next는 유지하고, 패널 hit area도 같은 `Next()`다. 선택지 표시 중에는 패널 클릭을 막는다.
 - 장비·스킬·편성·성장처럼 서버가 전투력을 바꾼 성공 mutation만 `PowerChangeFeedbackLogic`이 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 캡처는 pending generation을 교체하고 마지막 성공만 표시한다. mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성은 소대 `memberIds` 합산이다. 클라이언트가 전투력을 재계산하지 않으며 Notice FIFO를 막지 않는다.
 - 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. 보스 충격이 치명타보다 우선한다. 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 거부한다. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결하지 않는다. 감소 모션이 켜지면 흔들림과 overshoot 모션을 끈다.
-- `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
+- `SCREEN_ENTER` 등록 화면 root와 `POP_IN` 대상은 자체 `CanvasGroup`을 가진다. 모달 화면은 root를 활성화하기 전에 alpha 0과 scale 1.06을 선적용하고, reveal 단계에서 정상 alpha·scale로 복원해 완성 UI가 먼저 보였다가 사라지는 프레임을 금지한다. `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
 
-공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,
-`PopupGroup` 50, `ToastGroup` 60이다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
-머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드와 입력 차단만,
+### 11.3 범용 UI 모션 모듈
+
+- 위 세 preset 밖의 모든 UI 모션은 `UIMotionLogic` 하나만 부른다. 새 화면에 모션을 붙이는 최소 작업은 **`.ui` 엔티티에 `UIMotionComponent` 하나를 붙이는 것**이고, 코드에서 부를 때도 `Play(entity, presetId)` 한 줄이다. 감각을 이 화면만 다르게 하려면 `PlayTuned(entity, presetId, overrides)`로 그 호출의 수치만 덮어쓴다.
+- 재생 수치(채널·시간·delay·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX cue)는 전부 `UIMotionPresetData.csv`가 소유한다. 코드에는 재생 상수를 두지 않으므로 연출 조절은 CSV 편집만으로 끝난다. 다만 `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 않고 행을 추가한다. 화이트리스트 밖 채널·easing, 범위 밖 수치, 중복 `presetId`는 카탈로그 전체 publish를 거부한다.
+- 저작된 연출 계약: 적당한 크기 UI 닫기는 `QUICK_DISMISS`(매우 빠른 알파 소멸), 큰 패널 진입은 `PANEL_SETTLE` 후 내부 슬롯 `CASCADE_ITEM` 순차(`Reveal()`), 좌우 사이드 패널과 모바일 버튼 확장은 `GROW_FROM_ANCHOR`(누른 버튼 위치에서 커짐), 화면 가운데 얇은 알림 줄은 `BANNER_IN`/`BANNER_OUT`, 전투 스킬 카드는 `SKILL_CARD_IN`/`SKILL_CARD_OUT`(위로 흐려지며 사라짐), 보상은 `SPOTLIGHT_DIM_IN` + `REWARD_POP` + 폭죽 오버레이 + `UI_REWARD_FANFARE` cue다. 숫자 결산은 `CountUp()`이 굴린다. 배너·스킬 카드·폭죽은 `MotionOverlayGroup`(order 34)이 담고 `ToastGroup`을 재사용하지 않는다.
+- 감소 모션(`reducedMotion`)이 켜지면 타이머를 만들지 않고 종료 상태로 즉시 정착한다. 틱 간격은 `UIPresentationRuleData`의 `UI_MOTION_TICK_SECONDS`가 소유한다.
+
+공통 계층 순서는 `NotificationBadgeGroup` 28, `MotionOverlayGroup` 34, `TransitionGroup` 40, `TutorialGroup` 45,
+`PopupGroup` 50, `ToastGroup` 60이다. `TransitionGroup`은 `UIType`으로 저작하고 `TransitionRoot`와 `Backdrop`에 각각 1920×1080
+전체 화면 rect를 명시한다. 패널 중심을 채우는 불투명 `Sliced + FillCenter` Backdrop을 사용해 기존 모달 화면까지 검게 덮는다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
+머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드·스타일 스윕과 입력 차단만,
 튜토리얼 계층은 dim/highlight/message만 소유하며 Popup/Toast보다 앞서지 않는다. 네 조각 dimmer의 alpha는 0.32로 두어 일반 화면을 약간만 어둡게 하고, 건너뛰기 버튼은 `MessagePanel`의 오른쪽 아래에 16px inset으로 고정한다. 버튼은 패널의 자식이므로 런타임에 메시지 위치가 바뀌어도 모서리를 함께 따라간다. 이 자식 버튼이 입력을 받도록 `MessagePanel.CanvasGroup`은 `Interactable=true`, `BlocksRaycasts=true`를 유지하되 패널 배경 Sprite는 `RaycastTarget=false`로 둔다.
 
 `FLOW_MAIN`은 스카우트 1회부터 수동 탐험 진입까지 12단계다. 화면 전환은 등록된 navigation action, 스카우트·출정의 비동기 처리는 도메인 성공 신호로만 완료한다. navigation 완료 직후에는 다음 단계의 화면 소유권과 semantic target을 0.2초마다 다시 확인한다. 따라서 스카우트 결과에서 본부로 복귀할 때처럼 화면 root나 스카우트 슬롯·출정 가능 소대가 늦게 준비되어도 현재 단계를 넘기지 않은 채 안내가 즉시 이어진다. 마지막 방식 선택은 자동 탐험이 아니라 `OPEN_MANUAL`만 안내한다.

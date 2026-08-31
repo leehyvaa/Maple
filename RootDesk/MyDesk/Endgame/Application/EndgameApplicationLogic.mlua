@@ -181,7 +181,15 @@ script EndgameApplicationLogic extends Logic
 		end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
+		-- The expedition name and mark ride along on the public snapshot because they are this
+		-- account's public identity: friend lists, rankings, and the DIAMOND ghost opponents all
+		-- read the snapshot, and without these two fields another player's expedition would show
+		-- up anonymously. Member identities stay anonymised; only the team-level identity is public.
+		local profile = core ~= nil
+			and _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile())
+			or { name = "", emblemId = "" }
 		local snapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
+			expeditionName = profile.name, emblemId = profile.emblemId,
 			combatants = combatants, power = power }, DateTime.UtcNow.Elapsed,
 			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), characterData.dataVersion)
 		return { ok = true, code = "OK", snapshot = snapshot }

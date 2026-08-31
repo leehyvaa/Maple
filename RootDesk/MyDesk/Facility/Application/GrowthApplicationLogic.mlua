@@ -269,8 +269,15 @@ script GrowthApplicationLogic extends Logic
 		if character == nil then
 			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion)
 		end
+		-- Inventory joins the unit of work because a level-up replacement discards the old skill's
+		-- mastery and pays part of it back as stones, which is an inventory write.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if inventory == nil then
+			return self:Result(owner, { ok = false, code = "INVENTORY_MISSING" }, versionBefore)
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = versionBefore }
@@ -283,12 +290,22 @@ script GrowthApplicationLogic extends Logic
 		local result = _GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
 		character.equipmentBonuses = previousEquipmentContext
 		if result.ok and not result.duplicate then
+			local refundStones = math.max(0, math.floor(result.masteryRefundStones or 0))
+			if refundStones > 0 then
+				local credited = inventory:AddStackableOnce(clientActionId .. ":masteryRefund",
+					_SkillMasteryProgressPolicyLogic:GetStoneItemId(), refundStones, inventory:GetData().dataVersion)
+				result.masteryRefundStones = credited.ok and refundStones or 0
+				if not credited.ok then
+					log_error("DE-SKILL MASTERY_REFUND_CREDIT_FAILED character=" .. tostring(characterId)
+						.. " code=" .. tostring(credited.code))
+				end
+			end
 			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "GROWTH_SKILL_CHOICE", saveAll = false, forceSave = false })
+				{ reason = "GROWTH_SKILL_CHOICE", saveAll = true, forceSave = false })
 			if not committed.ok then
 				data.dataVersion = versionBefore
 				result.ok = false

@@ -18,6 +18,21 @@ script CharacterMetaDomainPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildAppearanceWithStyle(string ownerProfileCode, string characterId, integer hairIndex,
+		integer faceIndex, integer outfitIndex, string appearanceStyle, string outfitSetId)
+		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
+		return _CharacterGenerationCatalogLogic:BuildAppearanceWithStyle(seed, hairIndex, faceIndex, outfitIndex,
+			appearanceStyle, outfitSetId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearanceFromSelection(string ownerProfileCode, string characterId, table selection,
+		string appearanceStyle)
+		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
+		return _CharacterGenerationCatalogLogic:BuildAppearanceFromSelection(seed, selection, appearanceStyle)
+	end
+
+	@ExecSpace("ServerOnly")
 	method string DefaultDisplayName(table character, string ownerProfileCode)
 		local seed = self:StableHash((ownerProfileCode or "") .. ":default-name:"
 			.. (character.characterId or character.templateId or "unknown"))
@@ -100,4 +115,3 @@ script CharacterMetaDomainPolicyLogic extends Logic
 	end
 
 end
-

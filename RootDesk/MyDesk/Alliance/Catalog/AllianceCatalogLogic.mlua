@@ -183,21 +183,18 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadAllianceShop(any shopData)
-		local walletData = _DataService:GetTable("WalletCurrencyData")
-		if walletData == nil then
+		-- Alliance shop grants are wallet currencies. The foreign key is checked against the
+		-- resource ledger, which is now the single registry for every counted resource, instead of
+		-- re-parsing a wallet-only dataset here. Restricting the check to the WALLET store keeps
+		-- the previous contract exactly: an alliance shop row still cannot grant gold or a
+		-- warehouse stackable, because those are debited and displayed through other paths.
+		local walletKeys = {}
+		for _, walletKey in ipairs(_ResourceLedgerCatalogLogic:GetIdsByStore("WALLET")) do
+			walletKeys[walletKey] = true
+		end
+		if next(walletKeys) == nil then
 			self:FailLoad("WALLET_FK_DATASET_MISSING")
 			return nil
-		end
-		local walletKeys = {}
-		for row = 1, walletData:GetRowCount() do
-			local enabledRaw = walletData:GetCell(row, "enabled") or ""
-			if enabledRaw ~= "true" and enabledRaw ~= "false" then
-				self:FailLoad("WALLET_FK_BOOLEAN_INVALID")
-				return nil
-			end
-			if enabledRaw == "true" then
-				walletKeys[walletData:GetCell(row, "walletKey") or ""] = true
-			end
 		end
 		local shopItems = {}
 		local shopOrder = {}

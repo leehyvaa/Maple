@@ -562,6 +562,9 @@ script PlayerResourceSupportLogic extends Logic
 				if amount < 0 then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 				end
+				if not self:SupportIsWalletKey(key) then
+					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
+				end
 				if (data.wallet[key] or 0) < amount then
 					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
 				end
@@ -579,6 +582,14 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SupportIsWalletKey(string key)
+		-- Refuses to write a ledger id that belongs to another store into the wallet map. The rule
+		-- and its rationale live on the ledger catalog, which the stackable writer shares, so the two
+		-- writers cannot drift apart about what a misfiled key is.
+		return _ResourceLedgerCatalogLogic:AcceptsIntoStore("WALLET", key)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportAddWalletOnce(table data, string operationId, table amounts)
 		-- Performs add wallet once within the script's declared authority.
 		if data == nil or data.wallet == nil then
@@ -591,6 +602,9 @@ script PlayerResourceSupportLogic extends Logic
 			if key ~= "schemaVersion" then
 				if amount < 0 then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if not self:SupportIsWalletKey(key) then
+					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
 				end
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end

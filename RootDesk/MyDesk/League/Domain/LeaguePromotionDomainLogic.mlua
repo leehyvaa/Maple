@@ -1,0 +1,155 @@
+@Logic
+script LeaguePromotionDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that promotion, playoff, and relegation judgement is available on the server.
+		log("DE-LEAGUE PROMOTION_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ClassifyRank(table tier, integer rank, integer teamCount)
+		-- Classifies one final regular-season rank into its season-end outcome for this tier.
+		if rank < 1 then
+			return "UNKNOWN"
+		end
+		if tier.promoteDirectRank > 0 and rank <= tier.promoteDirectRank then
+			return "PROMOTED_DIRECT"
+		end
+		if tier.playoffFromRank > 0 and tier.playoffToRank >= tier.playoffFromRank
+			and rank >= tier.playoffFromRank and rank <= tier.playoffToRank then
+			return "PLAYOFF"
+		end
+		if tier.hasRelegation and tier.relegateFromRank > 0 and rank >= tier.relegateFromRank
+			and rank <= teamCount then
+			return "RELEGATED"
+		end
+		return "STAYED"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectPlayoffTeamIndexes(table standings, table tier)
+		-- Collects the ranked block that competes for the last promotion ticket.
+		local indexes = {}
+		for _, row in ipairs(standings or {}) do
+			if row.rank >= tier.playoffFromRank and row.rank <= tier.playoffToRank then
+				table.insert(indexes, row.teamIndex)
+			end
+		end
+		return indexes
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRegularSeasonEnd(table season)
+		-- Applies the season-end rule set once the final regular round has been played.
+		local tier = _LeagueCatalogLogic:GetTier(season.tierId)
+		if tier == nil then
+			return { ok = false, code = "LEAGUE_TIER_MISSING" }
+		end
+		local standings = _LeagueSeasonDomainLogic:BuildStandings(season)
+		local playerRank = _LeagueSeasonDomainLogic:FindPlayerRank(standings)
+		local teamCount = #standings
+		local classification = self:ClassifyRank(tier, playerRank, teamCount)
+		season.finalStandings = standings
+		season.finalRank = playerRank
+		if classification == "PLAYOFF" then
+			local matchCount = _LeagueCatalogLogic:GetRuleInteger("PLAYOFF_MATCH_COUNT")
+			local indexes = self:CollectPlayoffTeamIndexes(standings, tier)
+			local playoff = _LeagueScheduleDomainLogic:BuildPlayoffSchedule(indexes, matchCount)
+			if not playoff.ok then
+				return { ok = false, code = playoff.code }
+			end
+			season.phase = "PLAYOFF"
+			season.playoff = { rounds = playoff.rounds, currentRound = 1, teamIndexes = indexes, scores = {} }
+			season.outcome = nil
+			log("DE-LEAGUE SEASON_END_PLAYOFF tier=" .. tostring(season.tierId)
+				.. " rank=" .. tostring(playerRank) .. " teams=" .. tostring(#indexes))
+			return { ok = true, code = "OK", classification = classification, rank = playerRank }
+		end
+		season.phase = "COMPLETE"
+		season.outcome = { classification = classification, rank = playerRank,
+			nextTierId = self:ResolveNextTierId(tier, classification) }
+		log("DE-LEAGUE SEASON_END tier=" .. tostring(season.tierId)
+			.. " rank=" .. tostring(playerRank) .. " outcome=" .. classification)
+		return { ok = true, code = "OK", classification = classification, rank = playerRank }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveNextTierId(table tier, string classification)
+		-- Maps one season-end classification onto the tier the next season is played in.
+		if classification == "PROMOTED_DIRECT" or classification == "PROMOTED_PLAYOFF" then
+			return tier.nextTierId ~= "" and tier.nextTierId or tier.tierId
+		end
+		if classification == "RELEGATED" then
+			return tier.prevTierId ~= "" and tier.prevTierId or tier.tierId
+		end
+		return tier.tierId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPlayoffRanking(table season)
+		-- Ranks the playoff block by total score across the consecutive playoff matches.
+		local rows = {}
+		local scores = season.playoff ~= nil and season.playoff.scores or {}
+		for _, teamIndex in ipairs(season.playoff ~= nil and season.playoff.teamIndexes or {}) do
+			local team = season.teams[teamIndex]
+			if team ~= nil then
+				table.insert(rows, { teamIndex = teamIndex, teamId = team.teamId,
+					teamNameId = team.teamNameId or "", isPlayer = team.isPlayer == true,
+					score = scores[tostring(teamIndex)] or 0 })
+			end
+		end
+		table.sort(rows, function(left, right)
+			if left.score ~= right.score then
+				return left.score > right.score
+			end
+			return left.teamId < right.teamId
+		end)
+		for rank, row in ipairs(rows) do
+			row.rank = rank
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePlayoffEnd(table season)
+		-- Awards the final promotion ticket once every playoff match has been played.
+		local tier = _LeagueCatalogLogic:GetTier(season.tierId)
+		if tier == nil then
+			return { ok = false, code = "LEAGUE_TIER_MISSING" }
+		end
+		local ranking = self:BuildPlayoffRanking(season)
+		local playerRank = 0
+		for _, row in ipairs(ranking) do
+			if row.isPlayer then
+				playerRank = row.rank
+				break
+			end
+		end
+		local slots = math.max(0, tier.playoffPromoteSlots)
+		local classification = (playerRank >= 1 and playerRank <= slots) and "PROMOTED_PLAYOFF" or "STAYED"
+		season.phase = "COMPLETE"
+		season.playoffRanking = ranking
+		season.outcome = { classification = classification, rank = season.finalRank or 0,
+			playoffRank = playerRank, nextTierId = self:ResolveNextTierId(tier, classification) }
+		log("DE-LEAGUE PLAYOFF_END tier=" .. tostring(season.tierId)
+			.. " playoffRank=" .. tostring(playerRank) .. " outcome=" .. classification)
+		return { ok = true, code = "OK", classification = classification, playoffRank = playerRank }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCompletionIfDue(table season)
+		-- Advances a season into playoff or completion as soon as its current phase runs out of matches.
+		if season == nil then
+			return { ok = false, code = "LEAGUE_SEASON_MISSING" }
+		end
+		if season.phase == "REGULAR" and not _LeagueSeasonDomainLogic:HasRemainingRound(season) then
+			return self:ResolveRegularSeasonEnd(season)
+		end
+		if season.phase == "PLAYOFF" and not _LeagueSeasonDomainLogic:HasRemainingPlayoffMatch(season) then
+			return self:ResolvePlayoffEnd(season)
+		end
+		return { ok = true, code = "IN_PROGRESS" }
+	end
+
+end

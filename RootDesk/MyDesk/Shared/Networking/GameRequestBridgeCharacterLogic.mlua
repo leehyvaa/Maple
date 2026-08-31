@@ -116,6 +116,15 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestUseMasteryStones(GameRequestBridgeComponent s, string characterId, table spends, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UseMasteryStones", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:UseMasteryStones(s.Entity, characterId,
+				spends, expectedInventoryVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestExchangeSkillFragments(GameRequestBridgeComponent s, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ExchangeSkillFragments", userId, clientActionId, function()
@@ -183,6 +192,43 @@ script GameRequestBridgeCharacterLogic extends Logic
 			_CharacterMetaLogic:HandleCustomize(userId, characterId, hairIndex, faceIndex,
 				outfitIndex, wingCosmeticId, clientActionId)
 		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaCustomizeParts(GameRequestBridgeComponent s, string characterId,
+		string selectionCode, string wingCosmeticId, string clientActionId)
+		-- Uses a distinct RPC name so the legacy aggregate-outfit signature remains compatible.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Customize", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleCustomizeParts(userId, characterId, selectionCode,
+				wingCosmeticId, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterAppearancePreview(GameRequestBridgeComponent s, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId)
+		-- Authorizes a read-only preview request; the server resolves every RUID from the validated catalog.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, clientActionId)
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("PreviewAppearance", false, authCode, "", userId)
+			return
+		end
+		_CharacterMetaLogic:HandleAppearancePreview(userId, characterId, hairIndex, faceIndex,
+			outfitIndex, wingCosmeticId, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterAppearancePartsPreview(GameRequestBridgeComponent s, string characterId,
+		string selectionCode, string wingCosmeticId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, clientActionId)
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("PreviewAppearance", false, authCode, "", userId)
+			return
+		end
+		_CharacterMetaLogic:HandleAppearancePartsPreview(userId, characterId, selectionCode,
+			wingCosmeticId, clientActionId)
 	end
 
 	@ExecSpace("Server")

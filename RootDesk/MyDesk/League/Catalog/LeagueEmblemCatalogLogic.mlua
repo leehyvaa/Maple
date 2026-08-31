@@ -1,0 +1,187 @@
+@Logic
+script LeagueEmblemCatalogLogic extends Logic
+
+	-- Expedition marks are pure presentation, so this catalog is deliberately readable from
+	-- both sides (no @ExecSpace, same as PresentationAssetCatalogLogic): the server validates
+	-- a submitted emblemId and assigns rival marks, while the client resolves emblemId into a
+	-- sprite RUID for the standings rows and the picker. Only the id crosses the wire.
+
+	property string DataSetName = "LeagueEmblemData"
+
+	-- A wrong-length RUID renders nothing at all instead of erroring, so the authored
+	-- length is checked at load time rather than discovered as an empty standings row.
+	property integer ExpectedRuidLength = 32
+
+	property table CachedEmblems = nil
+
+	property table CachedEmblemsById = nil
+
+	property table CachedDefaultIds = nil
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	method void OnBeginPlay()
+		-- Loads the expedition mark catalog before any picker or standings row renders.
+		if self:EnsureLoaded() then
+			log("DE-LEAGUE EMBLEM_CATALOG_OK emblems=" .. tostring(#self.CachedEmblems)
+				.. " default=" .. tostring(#self.CachedDefaultIds))
+		else
+			log_error("DE-LEAGUE EMBLEM_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	method boolean FailLoad(string code)
+		-- Marks the catalog unusable so callers stop instead of rendering partial marks.
+		self.IsReady = false
+		self.LastErrorCode = code
+		self.CachedEmblems = nil
+		self.CachedEmblemsById = nil
+		self.CachedDefaultIds = nil
+		return false
+	end
+
+	method string GetLastErrorCode()
+		-- Exposes the stable load failure code for readiness probes.
+		return self.LastErrorCode
+	end
+
+	method table ParseRows(any emblemData)
+		-- Parses the authored mark list and rejects duplicate ids, duplicate art, or a
+		-- broken sortOrder chain, because the rival assignment walks this list positionally.
+		local emblems = {}
+		local byId = {}
+		local defaults = {}
+		local seenRuid = {}
+		local handle = emblemData
+		local ruidLength = self.ExpectedRuidLength
+		for row = 1, handle:GetRowCount() do
+			if handle:GetCell(row, "enabled") == "true" then
+				local emblem = {
+					emblemId = handle:GetCell(row, "emblemId"),
+					spriteRuid = handle:GetCell(row, "spriteRuid"),
+					sortOrder = tonumber(handle:GetCell(row, "sortOrder")) or 0,
+					defaultUnlocked = handle:GetCell(row, "defaultUnlocked") == "true"
+				}
+				if emblem.emblemId == "" or byId[emblem.emblemId] ~= nil then
+					return { ok = false, code = "LEAGUE_EMBLEM_ID_INVALID" }
+				end
+				if string.len(emblem.spriteRuid) ~= ruidLength or seenRuid[emblem.spriteRuid] then
+					return { ok = false, code = "LEAGUE_EMBLEM_RUID_INVALID" }
+				end
+				seenRuid[emblem.spriteRuid] = true
+				table.insert(emblems, emblem)
+				byId[emblem.emblemId] = emblem
+			end
+		end
+		if #emblems < 1 then
+			return { ok = false, code = "LEAGUE_EMBLEM_EMPTY" }
+		end
+		table.sort(emblems, function(left, right) return left.sortOrder < right.sortOrder end)
+		for index, emblem in ipairs(emblems) do
+			if emblem.sortOrder ~= index then
+				return { ok = false, code = "LEAGUE_EMBLEM_ORDER_INVALID" }
+			end
+			if emblem.defaultUnlocked then
+				table.insert(defaults, emblem.emblemId)
+			end
+		end
+		if #defaults < 1 then
+			return { ok = false, code = "LEAGUE_EMBLEM_NO_DEFAULT" }
+		end
+		return { ok = true, code = "OK", emblems = emblems, byId = byId, defaults = defaults }
+	end
+
+	method boolean EnsureLoaded()
+		-- Idempotent load so any consumer can call this before its first read.
+		if self.IsReady and self.CachedEmblems ~= nil then
+			return true
+		end
+		local emblemData = _DataService:GetTable(self.DataSetName)
+		if emblemData == nil then
+			return self:FailLoad("LEAGUE_EMBLEM_DATASET_MISSING")
+		end
+		local parsed = self:ParseRows(emblemData)
+		if not parsed.ok then
+			return self:FailLoad(parsed.code)
+		end
+		self.CachedEmblems = parsed.emblems
+		self.CachedEmblemsById = parsed.byId
+		self.CachedDefaultIds = parsed.defaults
+		self.IsReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	method integer Count()
+		-- Returns how many marks exist, which bounds the rival assignment walk.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return #self.CachedEmblems
+	end
+
+	method table GetEmblems()
+		-- Returns every mark in authored order as a detached copy for the picker grid.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _MasterDataValueLogic:CopyValue(self.CachedEmblems)
+	end
+
+	method table GetEmblemAt(integer index)
+		-- Returns one mark by authored position, or nil when the index is out of range.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local emblem = self.CachedEmblems[index or 0]
+		return emblem ~= nil and _MasterDataValueLogic:CopyValue(emblem) or nil
+	end
+
+	method boolean IsKnownEmblemId(string emblemId)
+		-- Answers whether a submitted id exists, so the server can refuse invented marks.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		return self.CachedEmblemsById[emblemId or ""] ~= nil
+	end
+
+	method boolean IsDefaultUnlocked(string emblemId)
+		-- Answers whether a mark is available without an event grant.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		local emblem = self.CachedEmblemsById[emblemId or ""]
+		return emblem ~= nil and emblem.defaultUnlocked == true
+	end
+
+	method table GetDefaultUnlockedIds()
+		-- Returns the ids every new account may pick from before any event grant.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _MasterDataValueLogic:CopyValue(self.CachedDefaultIds)
+	end
+
+	method string GetFallbackEmblemId()
+		-- Resolves the mark used before the player has chosen one, or after a stale id.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		return self.CachedDefaultIds[1]
+	end
+
+	method string GetEmblemRuid(string emblemId)
+		-- Resolves one mark's sprite RUID; an unknown id falls back so a row never renders blank.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		local emblem = self.CachedEmblemsById[emblemId or ""]
+		if emblem == nil then
+			emblem = self.CachedEmblemsById[self:GetFallbackEmblemId()]
+		end
+		return emblem ~= nil and emblem.spriteRuid or ""
+	end
+
+end

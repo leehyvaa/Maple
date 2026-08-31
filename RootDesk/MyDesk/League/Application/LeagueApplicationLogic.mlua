@@ -1,0 +1,440 @@
+@Logic
+script LeagueApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the expedition league use cases are registered on the server.
+		log("DE-LEAGUE APPLICATION_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Failure(string code)
+		-- Builds the stable failure envelope every league RPC answers with.
+		return { ok = false, code = code, payloadJson = "", version = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDomains(Entity owner)
+		-- Collects every component one league use case needs, or nil when the account is not loaded.
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if league == nil or core == nil or characters == nil or squads == nil or pendingJobs == nil
+			or inventory == nil or runState == nil or resources == nil then
+			return nil
+		end
+		return { league = league, core = core, characters = characters, squads = squads,
+			pendingJobs = pendingJobs, inventory = inventory, runState = runState,
+			resources = resources }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveProfile(table domains)
+		-- Resolves the account's expedition name and mark, substituting the fallback mark when
+		-- first-play setup has not run yet so no standings row renders without a crest.
+		return _ExpeditionProfileDomainLogic:ResolveDisplay(domains.core:GetExpeditionProfile())
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer BuildSeasonSeed(Entity owner, integer seasonIndex, string tierId)
+		-- Derives one stable season seed so the 12 fixed rosters and the schedule are reproducible.
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local ownerToken = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
+		return _DeterministicRandomLogic:Djb2HashV1(ownerToken .. "|" .. tierId
+			.. "|S" .. tostring(seasonIndex))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveAccountPower(table domains)
+		-- Estimates the account's league strength from its three strongest active members.
+		local data = domains.characters:GetData()
+		local abilities = {}
+		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
+			if character.retired ~= true then
+				table.insert(abilities, character.ability or 0)
+			end
+		end
+		table.sort(abilities, function(left, right) return left > right end)
+		local rosterSize = math.max(1, _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE"))
+		local total = 0
+		for index = 1, rosterSize do
+			total = total + _LeagueTeamDomainLogic:AbilityToPower(abilities[index] or 0)
+		end
+		return math.max(1, total)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateNextSeason(Entity owner, table domains, table data, string tierId, integer seasonIndex,
+			integer nowUtcMs)
+		-- Creates one fixed league season for the requested tier and stores it on the account.
+		local tier = _LeagueCatalogLogic:GetTier(tierId)
+		if tier == nil then
+			return { ok = false, code = "LEAGUE_TIER_MISSING" }
+		end
+		local seed = self:BuildSeasonSeed(owner, seasonIndex, tierId)
+		local created = _LeagueSeasonDomainLogic:CreateSeason({ tier = tier, seasonSeed = seed,
+			seasonIndex = seasonIndex, playerPower = self:ResolveAccountPower(domains),
+			ghosts = self:CollectGhostRosters(tier), nowUtcMs = nowUtcMs,
+			playerEmblemId = self:ResolveProfile(domains).emblemId })
+		if not created.ok then
+			return { ok = false, code = created.code }
+		end
+		domains.league:SetSeason(data, created.season)
+		domains.league:SetPendingMatch(data, nil)
+		return { ok = true, code = "OK", season = created.season }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectGhostRosters(table tier)
+		-- Collects asynchronous public squad snapshots for the endgame tier's ghost matching.
+		if tier.opponentSource ~= "USER_GHOST" then
+			return {}
+		end
+		local limit = _SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX")
+		local query = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "", limit, 0)
+		if not query.ok then
+			log_warning("DE-LEAGUE GHOST_QUERY_FAILED code=" .. tostring(query.code))
+			return {}
+		end
+		local ghosts = {}
+		for _, snapshot in ipairs(query.snapshots or {}) do
+			local members = {}
+			for _, combatant in ipairs(snapshot.members or snapshot.combatants or {}) do
+				table.insert(members, { displayName = combatant.displayName or "",
+					roleTag = combatant.roleTag or "FRONT", rangeTag = combatant.rangeTag or "MELEE",
+					level = combatant.level or 1, power = combatant.power or combatant.matchingPower or 1,
+					str = combatant.str or 1, agi = combatant.agi or 1, int = combatant.int or 1,
+					vit = combatant.vit or 1, sense = combatant.sense or 1, luck = combatant.luck or 1 })
+			end
+			if #members > 0 then
+				-- Carry the ghost's own public identity so a DIAMOND opponent shows the real
+				-- expedition name and crest instead of a generated placeholder team.
+				table.insert(ghosts, { members = members,
+					expeditionName = tostring(snapshot.expeditionName or ""),
+					emblemId = tostring(snapshot.emblemId or "") })
+			end
+		end
+		return ghosts
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureSeason(Entity owner, table domains, table data, integer nowUtcMs)
+		-- Guarantees an active season exists, rolling a completed season into its promoted or relegated tier.
+		if not data.hasSeason then
+			local entryTierId = _LeagueCatalogLogic:GetEntryTierId()
+			if entryTierId == "" then
+				return { ok = false, code = "LEAGUE_CATALOG_NOT_READY" }
+			end
+			return self:CreateNextSeason(owner, domains, data, entryTierId, 1, nowUtcMs)
+		end
+		local season = data.season
+		if _LeagueTeamDomainLogic:ReconcileEmblems(season, self:ResolveProfile(domains).emblemId) then
+			log("DE-LEAGUE EMBLEM_RECONCILED tier=" .. tostring(season.tierId)
+				.. " season=" .. tostring(season.seasonIndex or 1))
+		end
+		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
+		if not completion.ok then
+			return { ok = false, code = completion.code }
+		end
+		if season.phase ~= "COMPLETE" then
+			return { ok = true, code = "OK", season = season }
+		end
+		domains.league:PushSeasonHistory(data, season)
+		local nextTierId = season.outcome ~= nil and season.outcome.nextTierId or season.tierId
+		if nextTierId == "" then
+			nextTierId = season.tierId
+		end
+		return self:CreateNextSeason(owner, domains, data, nextTierId,
+			(season.seasonIndex or 1) + 1, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSnapshot(Entity owner)
+		-- Returns the league standings, tier, pass balance, and match availability for the owning client.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return self:Failure("LEAGUE_DOMAIN_MISSING")
+		end
+		if not _LeagueCatalogLogic:EnsureLoaded() then
+			return self:Failure(_LeagueCatalogLogic:GetLastErrorCode())
+		end
+		local data = domains.league:GetData()
+		if data == nil then
+			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		end
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
+		if not ensured.ok then
+			return self:Failure(ensured.code)
+		end
+		local grant = _LeagueTicketPolicyLogic:RefreshDailyGrant(data.ticket, nowUtcMs)
+		domains.league:Store(data)
+		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
+		log("DE-LEAGUE SNAPSHOT tier=" .. tostring(view.tierId)
+			.. " round=" .. tostring(view.currentRound)
+			.. " rank=" .. tostring(view.playerRank)
+			.. " tickets=" .. tostring(view.ticket.balance)
+			.. " granted=" .. tostring(grant.granted))
+		return { ok = true, code = "OK", league = view }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRoster(table domains, table rosterIds)
+		-- Validates the submitted three members are owned, distinct, and available for dispatch.
+		local rosterSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+		if rosterIds == nil or #rosterIds ~= rosterSize then
+			return { ok = false, code = "LEAGUE_ROSTER_COUNT" }
+		end
+		local seen = {}
+		local power = 0
+		for _, characterId in ipairs(rosterIds) do
+			if type(characterId) ~= "string" or characterId == "" then
+				return { ok = false, code = "LEAGUE_ROSTER_MEMBER_EMPTY" }
+			end
+			if seen[characterId] == true then
+				return { ok = false, code = "LEAGUE_ROSTER_DUPLICATED" }
+			end
+			seen[characterId] = true
+			local eligibility = domains.characters:GetEligibility(characterId, domains.pendingJobs)
+			if not eligibility.ok then
+				return { ok = false, code = eligibility.code or "LEAGUE_ROSTER_INELIGIBLE" }
+			end
+			local character = domains.characters:FindCharacter(characterId)
+			if character == nil then
+				return { ok = false, code = "LEAGUE_ROSTER_MEMBER_MISSING" }
+			end
+			power = power + _LeagueTeamDomainLogic:AbilityToPower(character.ability or 0)
+		end
+		return { ok = true, code = "OK", memberIds = rosterIds, power = math.max(1, power) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssignLeagueSquad(table domains, table rosterIds, string clientActionId)
+		-- Writes the submitted league roster onto the account's active squad so the run can dispatch it.
+		local squadData = domains.squads:GetData()
+		if squadData == nil or squadData.squads == nil or #squadData.squads < 1 then
+			return { ok = false, code = "LEAGUE_SQUAD_UNAVAILABLE" }
+		end
+		local squadId = squadData.activeSquadId or squadData.squads[1].squadId
+		local squad = domains.squads:FindSquad(squadId)
+		if squad == nil then
+			return { ok = false, code = "LEAGUE_SQUAD_UNAVAILABLE" }
+		end
+		local applied = domains.squads:SetSquad(squadId, rosterIds[1], rosterIds[2], rosterIds[3],
+			squad.version or 1, clientActionId .. "-squad", domains.characters, domains.pendingJobs)
+		if not applied.ok then
+			return { ok = false, code = applied.code or "LEAGUE_SQUAD_ASSIGN_FAILED" }
+		end
+		return { ok = true, code = "OK", squadId = squadId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveActivePhase(table season)
+		-- Reports which league phase the next match belongs to and its match index.
+		if _LeagueSeasonDomainLogic:HasRemainingRound(season) then
+			return { ok = true, phase = "REGULAR", roundIndex = season.currentRound }
+		end
+		if _LeagueSeasonDomainLogic:HasRemainingPlayoffMatch(season) then
+			return { ok = true, phase = "PLAYOFF",
+				roundIndex = season.playoff ~= nil and (season.playoff.currentRound or 1) or 1 }
+		end
+		return { ok = false, phase = "", roundIndex = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginMatch(Entity owner, string rosterJson, string clientActionId)
+		-- Consumes one league pass, freezes the entry contract, and returns the dungeon to dispatch.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return self:Failure("LEAGUE_DOMAIN_MISSING")
+		end
+		if not _LeagueCatalogLogic:EnsureLoaded() then
+			return self:Failure(_LeagueCatalogLogic:GetLastErrorCode())
+		end
+		local data = domains.league:GetData()
+		if data == nil then
+			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		end
+		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
+			return self:Failure("LEAGUE_MATCH_ALREADY_OPEN")
+		end
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
+		if not ensured.ok then
+			return self:Failure(ensured.code)
+		end
+		local season = data.season
+		local active = self:ResolveActivePhase(season)
+		if not active.ok then
+			return self:Failure("LEAGUE_SEASON_COMPLETE")
+		end
+		local roster = self:ValidateRoster(domains, _LeagueProjectionSupportLogic:DecodeRosterIds(rosterJson))
+		if not roster.ok then
+			return self:Failure(roster.code)
+		end
+		local tier = _LeagueCatalogLogic:GetTier(season.tierId)
+		if tier == nil then
+			return self:Failure("LEAGUE_TIER_MISSING")
+		end
+		local dungeon = _LeagueDungeonSelectionPolicyLogic:SelectMatchDungeon({
+			dungeonGrade = tier.dungeonGrade, seasonSeed = season.seasonSeed,
+			roundIndex = active.roundIndex, phase = active.phase })
+		if not dungeon.ok then
+			return self:Failure(dungeon.code)
+		end
+		local ticket = _LeagueTicketPolicyLogic:Consume(data.ticket, nowUtcMs)
+		if not ticket.ok then
+			domains.league:Store(data)
+			return self:Failure(ticket.code)
+		end
+		local assigned = self:AssignLeagueSquad(domains, roster.memberIds, clientActionId)
+		if not assigned.ok then
+			_LeagueTicketPolicyLogic:Refund(data.ticket)
+			domains.league:Store(data)
+			return self:Failure(assigned.code)
+		end
+		season.teams[season.playerTeamIndex].power = roster.power
+		domains.league:SetPendingMatch(data, { phase = active.phase, roundIndex = active.roundIndex,
+			dungeonId = dungeon.dungeonId, themeId = dungeon.themeId, squadId = assigned.squadId,
+			memberIds = roster.memberIds, clientActionId = clientActionId, startedAtUtcMs = nowUtcMs })
+		domains.league:Store(data)
+		local runVersion = domains.runState:GetData()
+		log("DE-LEAGUE MATCH_BEGIN tier=" .. tostring(season.tierId)
+			.. " phase=" .. active.phase .. " round=" .. tostring(active.roundIndex)
+			.. " dungeon=" .. tostring(dungeon.dungeonId) .. " theme=" .. tostring(dungeon.themeId))
+		return { ok = true, code = "OK", dungeonId = dungeon.dungeonId, themeId = dungeon.themeId,
+			squadId = assigned.squadId, phase = active.phase, roundIndex = active.roundIndex,
+			expectedVersion = runVersion ~= nil and (runVersion.version or 0) or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AbortMatch(Entity owner, string reason)
+		-- Cancels an open league entry and returns the consumed league pass.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return self:Failure("LEAGUE_DOMAIN_MISSING")
+		end
+		local data = domains.league:GetData()
+		if data == nil then
+			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		end
+		if data.pendingMatch == nil or data.pendingMatch.active ~= true then
+			return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" }
+		end
+		_LeagueTicketPolicyLogic:Refund(data.ticket)
+		domains.league:SetPendingMatch(data, nil)
+		domains.league:Store(data)
+		log_warning("DE-LEAGUE MATCH_ABORTED reason=" .. tostring(reason))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SettleMatch(Entity owner, string runId, table claimResult, string clientActionId)
+		-- Scores the finished expedition, resolves both dungeon matches of the round, and advances the season.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return self:Failure("LEAGUE_DOMAIN_MISSING")
+		end
+		local data = domains.league:GetData()
+		if data == nil or data.pendingMatch == nil or data.pendingMatch.active ~= true then
+			return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" }
+		end
+		local pending = data.pendingMatch
+		local summary = _LeagueProjectionSupportLogic:BuildRunSummary(claimResult)
+		local score = _LeagueMatchDomainLogic:ScorePerformance(summary)
+		local season = data.season
+		local applied = nil
+		if pending.phase == "PLAYOFF" then
+			applied = _LeagueSeasonDomainLogic:ApplyPlayoffMatch(season, score)
+		else
+			applied = _LeagueSeasonDomainLogic:ApplyRegularRound(season, score)
+		end
+		if not applied.ok then
+			domains.league:SetPendingMatch(data, nil)
+			domains.league:Store(data)
+			return self:Failure(applied.code)
+		end
+		domains.league:SetPendingMatch(data, nil)
+		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
+		if not completion.ok then
+			domains.league:Store(data)
+			return self:Failure(completion.code)
+		end
+		data.lastSettledRunId = runId or ""
+		data.lastSettledActionId = clientActionId or ""
+		domains.league:Store(data)
+		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
+		log("DE-LEAGUE MATCH_SETTLED run=" .. tostring(runId)
+			.. " phase=" .. tostring(pending.phase) .. " score=" .. tostring(score)
+			.. " placement=" .. tostring(season.lastMatch ~= nil and season.lastMatch.placement or 0))
+		return { ok = true, code = "OK", league = view }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RechargeTicket(Entity owner, string clientActionId)
+		-- Buys one additional league pass with dimension crystals inside the daily limit.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return self:Failure("LEAGUE_DOMAIN_MISSING")
+		end
+		if not _LeagueCatalogLogic:EnsureLoaded() then
+			return self:Failure(_LeagueCatalogLogic:GetLastErrorCode())
+		end
+		local data = domains.league:GetData()
+		if data == nil then
+			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		end
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local evaluated = _LeagueTicketPolicyLogic:EvaluateRecharge(data.ticket, nowUtcMs)
+		if not evaluated.ok then
+			domains.league:Store(data)
+			return self:Failure(evaluated.code)
+		end
+		local costs = { schemaVersion = 1 }
+		costs[evaluated.currencyId] = evaluated.cost
+		local debit = domains.resources:SpendWalletOnce(clientActionId .. "-league-ticket", costs)
+		if not debit.ok then
+			domains.league:Store(data)
+			return self:Failure(debit.code or "LEAGUE_TICKET_PAYMENT_FAILED")
+		end
+		_LeagueTicketPolicyLogic:CommitRecharge(data.ticket)
+		domains.league:Store(data)
+		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
+		return { ok = true, code = "OK", league = view }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEntryOptions(Entity owner)
+		-- Returns the selectable member list plus every rival team's fixed roster for the entry screen.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return self:Failure("LEAGUE_DOMAIN_MISSING")
+		end
+		if not _LeagueCatalogLogic:EnsureLoaded() then
+			return self:Failure(_LeagueCatalogLogic:GetLastErrorCode())
+		end
+		local data = domains.league:GetData()
+		if data == nil then
+			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		end
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
+		if not ensured.ok then
+			return self:Failure(ensured.code)
+		end
+		domains.league:Store(data)
+		local candidates = _LeagueProjectionSupportLogic:BuildCandidateList(domains)
+		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
+		view.candidates = candidates
+		view.rivalRosters = _LeagueProjectionSupportLogic:BuildRivalRosters(data.season)
+		log("DE-LEAGUE ENTRY_OPTIONS candidates=" .. tostring(#candidates)
+			.. " rivals=" .. tostring(#view.rivalRosters))
+		return { ok = true, code = "OK", league = view }
+	end
+
+end

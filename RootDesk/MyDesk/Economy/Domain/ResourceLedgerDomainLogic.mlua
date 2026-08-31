@@ -1,0 +1,246 @@
+@Logic
+script ResourceLedgerDomainLogic extends Logic
+
+	-- Classification and routing for every counted resource. Before this class each feature that
+	-- paid out or charged a resource had to answer a question the game never wrote down: is this id
+	-- a wallet currency, an inventory stackable, or the bare gold scalar? Each caller answered it
+	-- again, by hand, on both the charge and the refund side -- three branches, three idempotency
+	-- keys, three failure paths, and no compiler to notice when one of them was wrong. The welcome
+	-- mail is the proof it was wrong: it shipped `{"wallet":{"gold":1000}}`, and the wallet writer
+	-- accepted an id no wallet catalog declares, so the grant landed in a key nothing reads and the
+	-- player got nothing.
+	--
+	-- Here callers pass one flat map of itemId -> amount. `ResourceLedgerCatalogLogic` owns which
+	-- physical store each id lives in, so a caller never states it and cannot state it wrong. An id
+	-- the ledger does not know is refused instead of being guessed into a store: a typo in a reward
+	-- table now fails loudly at the grant rather than silently paying out nothing.
+	--
+	-- The three stores still exist physically and are not merged. Gold is a scalar on the Resources
+	-- payload, wallet currencies are a map on the same payload, and stackables live on the Inventory
+	-- payload next to equipment instances. Merging them would mean rewriting the equipment-bearing
+	-- payload on every gold change and would break the two-phase debit that paid currency needs.
+	-- Routing is the fix; relocation is not.
+	--
+	-- This class holds only the half that needs no player handle: it takes ids, amounts, and raw
+	-- payload tables. Granting and spending against a live player -- the methods that take
+	-- `PlayerResourceComponent` / `PlayerInventoryComponent` and drive their receipt-keyed writers --
+	-- live in `ResourceLedgerSupportLogic`. The line is the layer rule, not taste: `role_dependencies.csv`
+	-- does not list COMPONENT among a DOMAIN's allowed dependencies ("Pure aggregate judgement and
+	-- mutation. No entity/service access."), and SUPPORT is the layer that may reach a component.
+	--
+	-- The rowless skill-stone family (`skill_stone.<skillId>`) is recognized by the catalog, not
+	-- here. Its prefix has to be readable by the other catalogs that validate foreign keys at load,
+	-- and a CATALOG cannot call a DOMAIN, so the catalog owns it and this class asks like anyone
+	-- else. Keeping a second copy of the literal here is what let it drift before.
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes resource ledger domain logic and its owned runtime resources.
+		log("DE-DATA RESOURCE_LEDGER_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDynamicStackable(string itemId)
+		-- Reports whether an id belongs to the generated skill-stone family.
+		return _ResourceLedgerCatalogLogic:IsDynamicStackable(itemId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveStore(string itemId)
+		-- Answers the only routing question in the economy. Empty string means the ledger does not
+		-- know this id, which every caller treats as a refusal rather than a default.
+		if itemId == nil or itemId == "" then
+			return ""
+		end
+		return _ResourceLedgerCatalogLogic:GetStore(itemId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MergeInto(table target, table source)
+		-- Folds one authored amount map into an accumulator, ignoring the schema marker. Used to
+		-- accept several authored shapes for the same concept without teaching callers about them.
+		if type(source) ~= "table" then
+			return target
+		end
+		for itemId, amount in pairs(source) do
+			if itemId ~= "schemaVersion" and type(amount) == "number" then
+				target[itemId] = (target[itemId] or 0) + amount
+			end
+		end
+		return target
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadAttachmentItems(table attachment)
+		-- Projects a mail, quest reward, or operator-recovery attachment into one flat item map.
+		--
+		-- `items` is the shape to author from now on: an author writes ids and amounts and never has
+		-- to know which store an id lives in. `wallet` and `stackables` are the two legacy shapes;
+		-- mails carrying them are already sitting in player mailboxes, so they are folded in rather
+		-- than rejected. Folding also repairs the `wallet.gold` mistake for free, because the ledger
+		-- routes `gold` to the scalar store no matter which key it arrived under -- and the same
+		-- rescue applies in reverse to a wallet id that was authored under `stackables`.
+		--
+		-- Which keys those are is asked of the catalog rather than restated here. The load-time
+		-- foreign key check needs the same list and is itself a CATALOG, which cannot call this
+		-- class, so a copy kept here would be the half that drifts.
+		local items = {}
+		for _, source in ipairs(_ResourceLedgerCatalogLogic:CollectAttachmentSources(attachment)) do
+			self:MergeInto(items, source)
+		end
+		return items
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WithGold(table entries, integer goldAmount)
+		-- Folds a separately authored gold amount into a flat item map, returned as
+		-- `{ ok, code, entries }` -- not as the map itself, because the fold can fail when the ledger
+		-- has not published a gold id yet. Callers pass `.entries` on to `Grant` / `Spend`.
+		--
+		-- Some masters still carry gold in its own column beside the item map, because gold used to
+		-- be its own store with its own writer. Callers fold here instead of naming the gold id
+		-- themselves: the ledger owns that name, so a rename stays a data change.
+		local merged = {}
+		self:MergeInto(merged, entries)
+		local amount = goldAmount ~= nil and math.floor(goldAmount) or 0
+		if amount > 0 then
+			local goldItemId = _ResourceLedgerCatalogLogic:GetGoldItemId()
+			if goldItemId == "" then
+				return { ok = false, code = "LEDGER_NOT_READY" }
+			end
+			merged[goldItemId] = (merged[goldItemId] or 0) + amount
+		end
+		return { ok = true, code = "OK", entries = merged }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Classify(table entries)
+		-- Splits one flat item map into the three physical stores, or refuses the whole map.
+		--
+		-- Refusing as a unit matters: a half-classified reward would pay part of itself and leave
+		-- the rest as a silent loss. `LEDGER_UNKNOWN_ITEM` carries the offending id so an operator
+		-- can see which authored row is wrong instead of only that something was.
+		local gold = 0
+		local wallet = {}
+		local stackable = {}
+		local hasGold = false
+		local hasWallet = false
+		local hasStackable = false
+		local count = 0
+		if type(entries) ~= "table" then
+			return { ok = true, code = "OK", gold = 0, wallet = wallet, stackable = stackable,
+				hasGold = false, hasWallet = false, hasStackable = false, count = 0 }
+		end
+		for itemId, rawAmount in pairs(entries) do
+			if itemId ~= "schemaVersion" then
+				if type(rawAmount) ~= "number" or rawAmount < 0 then
+					return { ok = false, code = "LEDGER_AMOUNT_INVALID", itemId = itemId }
+				end
+				-- Routing is resolved before the zero check, not after. A zero-amount row is a no-op
+				-- to pay out but it is still an authored id, and letting an unknown one through
+				-- unexamined is how a typo survives to the next balance pass -- the exact silent
+				-- loss this class exists to stop.
+				local store = self:ResolveStore(itemId)
+				if store ~= "GOLD" and store ~= "WALLET" and store ~= "STACKABLE" then
+					return { ok = false, code = "LEDGER_UNKNOWN_ITEM", itemId = itemId }
+				end
+				local amount = math.floor(rawAmount)
+				if amount > 0 then
+					if store == "GOLD" then
+						gold += amount
+						hasGold = true
+					elseif store == "WALLET" then
+						wallet[itemId] = (wallet[itemId] or 0) + amount
+						hasWallet = true
+					else
+						stackable[itemId] = (stackable[itemId] or 0) + amount
+						hasStackable = true
+					end
+					count += 1
+				end
+			end
+		end
+		return { ok = true, code = "OK", gold = gold, wallet = wallet, stackable = stackable,
+			hasGold = hasGold, hasWallet = hasWallet, hasStackable = hasStackable, count = count }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Contains(string itemId)
+		-- Reports whether the ledger can route this id at all. Content loaders use it as a foreign
+		-- key check so an unauthored id fails at load rather than at the moment a player buys it.
+		return self:ResolveStore(itemId) ~= ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyToPayloads(table resourceData, table inventoryData, table amounts)
+		-- Adds a classified item map straight into the two payload tables, with no receipt of its own.
+		--
+		-- This is for callers that already hold an outer receipt inside an atomic transaction -- the
+		-- shop order is one: it keys `shop-purchase:<actionId>` and commits both payloads together.
+		-- A second per-store receipt there would be dead weight the ledger normalizer later has to
+		-- trim. `ResourceLedgerSupportLogic:Grant` is the receipt-bearing variant, for callers with
+		-- no outer guard.
+		local plan = self:Classify(amounts)
+		if not plan.ok then
+			return plan
+		end
+		if plan.count == 0 then
+			return { ok = true, code = "OK", resourceMutated = false, inventoryMutated = false }
+		end
+		if (plan.hasGold or plan.hasWallet) and type(resourceData) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		if plan.hasWallet and type(resourceData.wallet) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		if plan.hasStackable and (type(inventoryData) ~= "table" or type(inventoryData.stackables) ~= "table") then
+			return { ok = false, code = "INVENTORY_NOT_READY" }
+		end
+		local resourceMutated = false
+		local inventoryMutated = false
+		if plan.hasGold then
+			resourceData.gold = math.floor(resourceData.gold or 0) + plan.gold
+			resourceMutated = true
+		end
+		if plan.hasWallet then
+			for itemId, amount in pairs(plan.wallet) do
+				resourceData.wallet[itemId] = (resourceData.wallet[itemId] or 0) + amount
+			end
+			resourceMutated = true
+		end
+		if plan.hasStackable then
+			for itemId, amount in pairs(plan.stackable) do
+				inventoryData.stackables[itemId] = (inventoryData.stackables[itemId] or 0) + amount
+			end
+			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
+			inventoryMutated = true
+		end
+		return { ok = true, code = "OK", resourceMutated = resourceMutated,
+			inventoryMutated = inventoryMutated, plan = plan }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadPayloadAmount(table resourceData, table inventoryData, string itemId)
+		-- Reads one owned balance out of raw payload tables, for the same reason
+		-- `ResourceLedgerSupportLogic:GetAmount` exists on component handles: the caller asks for an
+		-- id, not for a store.
+		local store = self:ResolveStore(itemId)
+		if store == "GOLD" then
+			return type(resourceData) == "table" and math.floor(resourceData.gold or 0) or 0
+		end
+		if store == "WALLET" then
+			if type(resourceData) ~= "table" or type(resourceData.wallet) ~= "table" then
+				return 0
+			end
+			return math.floor(resourceData.wallet[itemId] or 0)
+		end
+		if store == "STACKABLE" then
+			if type(inventoryData) ~= "table" or type(inventoryData.stackables) ~= "table" then
+				return 0
+			end
+			return math.floor(inventoryData.stackables[itemId] or 0)
+		end
+		return 0
+	end
+
+end

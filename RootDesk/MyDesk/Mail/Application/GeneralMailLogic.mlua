@@ -30,18 +30,18 @@ script GeneralMailLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GrantAttachment(Entity owner, table attachment, string operationId)
+		-- Pays out one attachment. Counted resources go through the ledger as a single flat map, so
+		-- this method no longer decides which of them is a currency and which is a warehouse item --
+		-- that was the branch that let `{"wallet":{"gold":1000}}` write a key nothing reads. Equipment
+		-- instances stay on their own path because they are objects, not balances.
+		---@type PlayerResourceComponent
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if resources == nil then return { ok = false, code = "RESOURCE_DOMAIN_MISSING" } end
-		local walletGrant = resources:AddWalletOnce(operationId .. ":wallet", attachment.wallet or {})
-		if walletGrant == nil or not walletGrant.ok then return walletGrant or { ok = false, code = "MAIL_REWARD_FAILED" } end
-		if attachment.stackables ~= nil then
-			if inventory == nil then return { ok = false, code = "INVENTORY_MISSING" } end
-			for stackableId, amount in pairs(attachment.stackables) do
-				local result = inventory:AddStackableOnce(operationId .. ":stack:" .. stackableId, stackableId, math.floor(amount or 0), inventory:GetData().dataVersion)
-				if not result.ok then return result end
-			end
-		end
+		local items = _ResourceLedgerDomainLogic:ReadAttachmentItems(attachment)
+		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, operationId, items)
+		if granted == nil or not granted.ok then return granted or { ok = false, code = "MAIL_REWARD_FAILED" } end
 		if attachment.equipment ~= nil then
 			if inventory == nil then return { ok = false, code = "INVENTORY_MISSING" } end
 			for index, equipment in ipairs(attachment.equipment) do
@@ -118,7 +118,11 @@ script GeneralMailLogic extends Logic
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
 		local attachment = _HttpService:JSONDecode(target.attachmentJson or "{}")
-		if inventory ~= nil and (attachment.stackables ~= nil or attachment.equipment ~= nil) then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
+		-- Enlisted unconditionally now that the attachment no longer names its own stores: whether an
+		-- authored id lands in the inventory payload is the ledger's answer, not a shape this method
+		-- can read off the JSON. Commit only persists participants whose payload actually changed, so
+		-- joining an untouched aggregate costs nothing.
+		if inventory ~= nil then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unit.ok then return unit end
 		local grant = self:GrantAttachment(owner, attachment, "mail:" .. mailId .. ":" .. clientActionId)

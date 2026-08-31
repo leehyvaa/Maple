@@ -269,6 +269,10 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			local actorName = _ExpeditionReplayMotionPresenterLogic:GetReplayUnitDisplayName(context, cue.sourceId)
 			local label = actorName ~= "" and (actorName .. " · " .. skillName) or skillName
 			self:ShowSkillEffect(context, cue.targetId, effectDefinition, label)
+			-- Left-edge cast card. The icon is the skill's own authored effect art, because a party
+			-- member's face is an avatar render rather than a single sprite RUID.
+			local iconRuid = skillVisual ~= nil and skillVisual.effectRuid or ""
+			_UIMotionOverlayPresenterLogic:ShowSkillCast(label, iconRuid)
 		end
 	end
 

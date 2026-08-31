@@ -84,6 +84,54 @@ script PlayerResourceMigrationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportRepairMisfiledWalletKeys(table data)
+		-- Returns a balance that was written into the wallet map but belongs to the gold scalar.
+		--
+		-- The welcome mail authored `{"wallet":{"gold":1000}}`. The wallet writer had no key check, so
+		-- the grant persisted at `wallet.gold` while every reader of gold looks at `data.gold`. The
+		-- money was neither visible nor spendable. Fixing the mail and adding the key check stop new
+		-- losses; this step gives back what was already lost, once, to the accounts that took it.
+		--
+		-- Only the gold store is repairable here. A stackable id stranded in the wallet map would have
+		-- to move to the Inventory aggregate, which this migration does not hold, so it is reported
+		-- and left in place rather than silently dropped.
+		--
+		-- It cannot double-pay. Moving the stranded amount and re-claiming the mail would both add
+		-- 1000, but `GeneralMailLogic:ClaimMail` enlists the mail aggregate and the resource aggregate
+		-- in one `PersistenceUnitOfWorkLogic` unit committed with `saveAll`, so an account whose gold
+		-- write persisted has its `claimed` flag persisted in the same commit. There is no state where
+		-- the money landed and the mail still looks unclaimed.
+		--
+		-- Deliberately not gated behind a schemaVersion bump: raising it would drag `snapshot.gold`
+		-- readers into this change. The cost is a walk over ~20 wallet keys per load. Retire it -- the
+		-- method and its call site together -- once `DE-DATA WALLET_MISFILED_GOLD_REPAIRED` has been
+		-- absent from production logs for longer than the returning-player window, since a repair can
+		-- only fire on an account that has not logged in since the fix.
+		if data == nil or type(data.wallet) ~= "table" then
+			return { ok = true, changed = false, moved = 0 }
+		end
+		local moved = 0
+		for key, amount in pairs(data.wallet) do
+			if key ~= "schemaVersion" and type(amount) == "number" then
+				local store = _ResourceLedgerCatalogLogic:GetStore(key)
+				if store == "GOLD" then
+					local recovered = math.max(0, math.floor(amount))
+					data.gold = math.floor(data.gold or 0) + recovered
+					data.wallet[key] = nil
+					moved += recovered
+				elseif store == "STACKABLE" then
+					log_warning("DE-DATA WALLET_MISFILED_STACKABLE itemId=" .. tostring(key)
+						.. " amount=" .. tostring(amount) .. " action=manual-recovery-required")
+				end
+			end
+		end
+		if moved > 0 then
+			log("DE-DATA WALLET_MISFILED_GOLD_REPAIRED amount=" .. tostring(moved))
+		end
+		return { ok = true, changed = moved > 0, moved = moved }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportMigrateToCurrent(table data, table ownerPinSet)
 		-- Performs schema migration for the player resource aggregate payload. ownerPinSet (when
 		-- provided) pins receipts still referenced by an active run or pending job so migration
@@ -106,6 +154,10 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			return { ok = false, code = walletMigration.code }
 		end
 		if walletMigration.changed then
+			changed = true
+		end
+		local walletRepair = self:SupportRepairMisfiledWalletKeys(data)
+		if walletRepair.changed then
 			changed = true
 		end
 		if data.financialOps == nil then

@@ -138,7 +138,13 @@ script MonetizationCatalogLogic extends Logic
 			seenEntitlementIds[productKind] = true
 			seenEntitlementOrder[sortOrder] = true
 			if enabled == "true" then
-				if entitlementProducts[productKind] ~= nil or (entitlementKind == "WALLET" and walletKey == "") then
+				-- `walletDefaults` seeded here is what `EnsureData` creates keys for and what the
+				-- season and champions reward loaders validate their reward keys against. So an id
+				-- that is not a wallet-store id has to be refused right here: accepted, it would
+				-- create a `wallet.<itemId>` nothing reads and then licence a reward row to pay into
+				-- it -- the welcome mail's `wallet.gold` failure, one layer up.
+				if entitlementProducts[productKind] ~= nil or (entitlementKind == "WALLET" and walletKey == "")
+					or (walletKey ~= "" and _ResourceLedgerCatalogLogic:GetStore(walletKey) ~= "WALLET") then
 					log_error("DE-MONETIZATION-CATALOG ENTITLEMENT_DUPLICATE_OR_TARGET_INVALID id=" .. productKind)
 					return { ok = false }
 				end
@@ -171,7 +177,8 @@ script MonetizationCatalogLogic extends Logic
 		local walletDefaults = {}
 		local seenShopOrder = {}
 		local seenShopIds = {}
-		local allowedGrantKinds = { WALLET = true, MONTHLY = true, SEASON_PREMIUM = true,
+		-- ITEM replaced WALLET: a row names a ledger id, and the ledger owns which store it lands in.
+		local allowedGrantKinds = { ITEM = true, MONTHLY = true, SEASON_PREMIUM = true,
 			ROSTER_SLOT = true, COSMETIC = true }
 		for row = 1, shopDataRows:GetRowCount() do
 			local productId = shopDataRows:GetCell(row, "productId") or ""
@@ -180,7 +187,7 @@ script MonetizationCatalogLogic extends Logic
 			local description = shopDataRows:GetCell(row, "description") or ""
 			local currencyKey = shopDataRows:GetCell(row, "currencyKey") or ""
 			local currencyLabel = shopDataRows:GetCell(row, "currencyLabel") or ""
-			local walletKey = shopDataRows:GetCell(row, "walletKey") or ""
+			local grantItemId = shopDataRows:GetCell(row, "grantItemId") or ""
 			local cosmeticId = shopDataRows:GetCell(row, "cosmeticId") or ""
 			local grantKind = shopDataRows:GetCell(row, "grantKind") or ""
 			local grantLabel = shopDataRows:GetCell(row, "grantLabel") or ""
@@ -205,7 +212,10 @@ script MonetizationCatalogLogic extends Logic
 			seenShopIds[productId] = true
 			seenShopOrder[orderKey] = true
 			if enabled == "true" then
-				if shopProductById[productId] ~= nil or (grantKind == "WALLET" and walletKey == "")
+				-- Ledger foreign key at load: a mistyped id fails here, not at the player's purchase.
+				if shopProductById[productId] ~= nil
+					or (grantKind == "ITEM" and not _ResourceLedgerCatalogLogic:Contains(grantItemId))
+					or (grantKind ~= "ITEM" and grantItemId ~= "")
 					or (grantKind == "COSMETIC" and cosmeticId == "")
 					or (grantKind == "MONTHLY" and grantDurationMs < 1)
 					or (grantKind ~= "MONTHLY" and grantDurationMs ~= 0)
@@ -218,14 +228,16 @@ script MonetizationCatalogLogic extends Logic
 					sortOrder = math.floor(sortOrder), displayName = displayName,
 					description = description, currencyKey = currencyKey,
 					currencyLabel = currencyLabel, price = math.floor(price),
-					grantKind = grantKind, walletKey = walletKey, cosmeticId = cosmeticId,
+					grantKind = grantKind, grantItemId = grantItemId, cosmeticId = cosmeticId,
 					quantity = math.floor(quantity), maxOrderQuantity = math.floor(maxOrderQuantity),
 					grantDurationMs = math.floor(grantDurationMs), grantLabel = grantLabel }
 				table.insert(shopProducts, product)
 				shopProductById[productId] = product
 				walletDefaults[currencyKey] = 0
-				if walletKey ~= "" then
-					walletDefaults[walletKey] = 0
+				-- Wallet-store ids only. A warehouse id here would have EnsureData create a phantom
+				-- `wallet.<itemId>` nothing reads -- the same mistake the welcome mail made with gold.
+				if grantItemId ~= "" and _ResourceLedgerCatalogLogic:GetStore(grantItemId) == "WALLET" then
+					walletDefaults[grantItemId] = 0
 				end
 			end
 		end
