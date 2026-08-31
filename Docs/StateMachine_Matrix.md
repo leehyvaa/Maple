@@ -162,16 +162,26 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 시즌 상태는 `season.phase`(`REGULAR` → `PLAYOFF` → `COMPLETE`) 하나가 소유하고, 한 경기의 진행 여부는 `data.pendingMatch.active` 하나가 소유한다. 두 값 모두 ServerOnly이며 클라이언트는 투영만 받는다.
 
+한 경기를 어느 진행 스택이 소유하는지는 `data.pendingMatch.progressMode`(`MANUAL` / `AUTO`)가 정하고,
+`BeginMatch`의 `autoProgress` 인자가 이를 한 번만 확정한다. 값이 없는 옛 pendingMatch는 `MANUAL`로 읽는다.
+**정산은 그 모드의 claim에서만 일어난다** — 수동은 `RequestClaimResult`, 자동은 `RequestClaimAutoExploration`이며,
+반대쪽 claim은 `LEAGUE_MATCH_MODE_MISMATCH`로 아무것도 하지 않고 빠진다. 한 진행권이 두 번 채점되지 않게
+하려는 경계다.
+
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 시즌 없음 | `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 카탈로그 로드 성공 | 최하위 등급(BRONZE) 시즌 1 생성. 시드에서 상대 11팀 로스터와 30라운드 대진을 결정적으로 저작 | `REGULAR` 라운드 1 |
-| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 활성 소대에 기록 → pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
-| pendingMatch 열림 | 소대 배정 실패 또는 `StartRun` 실패 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
-| pendingMatch 열림 | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성 | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 활성 소대에 기록 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
+| pendingMatch 열림 (`MANUAL`) | 같은 트랜잭션의 `StartRun` | 진행권·소대 배정 성공 | ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
+| pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | — | 리그가 run을 만들지 않는다. 자동 파견 화면이 전략 확정 시 에너지와 잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
+| pendingMatch 열림 | 소대 배정 실패, `StartRun` 실패, 또는 시작된 run payload 누락 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
+| pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성이고 `progressMode == "MANUAL"` | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| pendingMatch 열림 (`AUTO`) | 자동 파견 정산 (`RequestClaimAutoExploration` → `SettleAutoMatch`) | pendingMatch 활성이고 `progressMode == "AUTO"` | 자동 잡의 `result.settlement.cargo`와 `result.report.summary.outcomeCode`를 같은 성과 점수로 환산한 뒤 수동과 동일한 라운드 해소 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류) | `COMPLETE` |
 | `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |
 | `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | — | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
+| 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
 | 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
 
 동점은 승점 → 누적 탐험 성과 점수 순으로 가린다. 진행권 일일 지급 경계는 서버 UTC 자정이며 클라이언트가 날짜를 정하지 않는다.
@@ -187,11 +197,14 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `UNCONFIGURED` | HOME 리그 스냅샷 도착 | `profile.configured == false`이고 이 클라이언트 세션에서 아직 안내하지 않음 | `ProfilePrompted` 래치, `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `UNCONFIGURED` | HOME 리그 스냅샷 재도착 | 같은 세션에서 이미 안내함 | 없음 — 미설정 계정이 화면에 갇히지 않는다 | `UNCONFIGURED` |
 | `UNCONFIGURED` / `CONFIGURED` | HOME 리그 패널 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
-| `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
+| `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true`이고 `envelope.clientActionId == PendingRequestId` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
+| `EDITING` / `SUBMITTING` | Get/Set 응답 | `envelope.clientActionId != PendingRequestId` | 상태를 바꾸지 않고 `DE-PROFILE RESPONSE_IGNORED` 기록 | 현재 상태 유지 |
 | `EDITING` | 미보유 마크 슬롯 선택 | `option.unlocked ~= true` | 미보유 문구 표시, 선택은 바뀌지 않음 | `EDITING` |
-| `EDITING` | `확정` | 마크가 선택됨 | `RequestSetExpeditionProfile` — 서버가 트림·길이(2~12자)·금칙어·마크 보유를 재검증 | `SUBMITTING` |
-| `SUBMITTING` | 서버 성공 | — | `PlayerCore` 원자 저장(`EXPEDITION_PROFILE_SET`), `dataVersion` 증가, 갱신된 프로필 재렌더 | `CONFIGURED` |
-| `SUBMITTING` | 서버 실패 | `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN` | 화면을 닫지 않고 실패 코드만 표시 | `EDITING` |
+| `EDITING` | `확정` | 마크가 선택됐고 `Submitting == false` | `SetSubmitting(true)`로 논리 guard와 `ConfirmButton.Enable=false`를 함께 적용, 새 `PendingRequestId`로 `RequestSetExpeditionProfile` 호출 — 서버가 트림·길이(2~12자)·허용 문자·예약 이름·마크 보유를 재검증 | `SUBMITTING` |
+| `SUBMITTING` | `확정` 재호출 | `Submitting == true` | 요청을 보내지 않고 `DE-PROFILE SUBMIT_IGNORED` 기록 | `SUBMITTING` |
+| `SUBMITTING` | 서버 성공 | exact `clientActionId` 일치 | `PlayerCore` 원자 저장(`EXPEDITION_PROFILE_SET`), `dataVersion` 증가, 갱신된 프로필 재렌더, 제출 guard 해제 | `CONFIGURED` |
+| `SUBMITTING` | 서버 실패 | exact `clientActionId` 일치 및 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN` | 화면을 닫지 않고 내부 enum suffix 없이 로컬라이즈된 플레이어 문구를 표시하고 제출 guard 해제 | `EDITING` |
+| `UNCONFIGURED` / `CONFIGURED` | trusted `EXPEDITION_EMBLEM` entitlement | 활성·known·event-only 마크이며 entitlement operation이 미처리 | `Resources`의 entitlement 멱등 기록과 `PlayerCore.ownedEmblemIds`를 같은 UnitOfWork로 원자 저장, `GrantEmblem()`이 `dataVersion` 증가 | 기존 프로필 상태 유지 |
 | `CONFIGURED` | 이름 변경으로 상대 팀과 마크가 겹침 | `EnsureSeason`의 `ReconcileEmblems` | **해당 상대 1팀만** 미사용 문장으로 교체(`DE-LEAGUE EMBLEM_RECONCILED`) | `CONFIGURED` |
 | `CONFIGURED` | 시즌에 저장된 상대 마크 id가 카탈로그에서 비활성화됨 | 같은 `ReconcileEmblems` | 빈 값과 동일하게 취급해 시즌 시드에서 상대 마크 전체를 다시 채운다. 그러지 않으면 폴백 문장으로 여러 상대가 몰린다 | `CONFIGURED` |
 | `CONFIGURED` | 공개 스냅샷 게시 (`BuildOwnedPublicSnapshot`) | 활성 소대 3명 유효 | 팀 단위 identity(`expeditionName`/`emblemId`)만 익명 경계를 넘김. 대원 개인 식별자는 계속 익명화 | `CONFIGURED` |

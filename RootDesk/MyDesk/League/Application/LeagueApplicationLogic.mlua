@@ -86,7 +86,7 @@ script LeagueApplicationLogic extends Logic
 		end
 		domains.league:SetSeason(data, created.season)
 		domains.league:SetPendingMatch(data, nil)
-		return { ok = true, code = "OK", season = created.season }
+		return { ok = true, code = "OK", season = created.season, mutated = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -124,33 +124,46 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EnsureSeason(Entity owner, table domains, table data, integer nowUtcMs)
-		-- Guarantees an active season exists, rolling a completed season into its promoted or relegated tier.
+		-- Guarantees an active season and reports whether the working league aggregate changed.
 		if not data.hasSeason then
 			local entryTierId = _LeagueCatalogLogic:GetEntryTierId()
 			if entryTierId == "" then
-				return { ok = false, code = "LEAGUE_CATALOG_NOT_READY" }
+				return { ok = false, code = "LEAGUE_CATALOG_NOT_READY", mutated = false }
 			end
 			return self:CreateNextSeason(owner, domains, data, entryTierId, 1, nowUtcMs)
 		end
 		local season = data.season
-		if _LeagueTeamDomainLogic:ReconcileEmblems(season, self:ResolveProfile(domains).emblemId) then
+		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
+		if not completion.ok then
+			return { ok = false, code = completion.code, mutated = false }
+		end
+		if season.phase == "COMPLETE" then
+			domains.league:PushSeasonHistory(data, season)
+			local nextTierId = season.outcome ~= nil and season.outcome.nextTierId or season.tierId
+			if nextTierId == "" then
+				nextTierId = season.tierId
+			end
+			return self:CreateNextSeason(owner, domains, data, nextTierId,
+				(season.seasonIndex or 1) + 1, nowUtcMs)
+		end
+		local emblemReconciled = _LeagueTeamDomainLogic:ReconcileEmblems(season,
+			self:ResolveProfile(domains).emblemId)
+		if emblemReconciled then
 			log("DE-LEAGUE EMBLEM_RECONCILED tier=" .. tostring(season.tierId)
 				.. " season=" .. tostring(season.seasonIndex or 1))
 		end
-		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
-		if not completion.ok then
-			return { ok = false, code = completion.code }
+		return { ok = true, code = "OK", season = season,
+			mutated = emblemReconciled or completion.code ~= "IN_PROGRESS" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FailureAfterSeasonEnsure(table domains, table data, table ensured, string code)
+		-- Stores a season creation, phase advance, or emblem repair before a later validation rejects entry.
+		if ensured ~= nil and ensured.mutated == true then
+			domains.league:Store(data)
+			log("DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE code=" .. tostring(code))
 		end
-		if season.phase ~= "COMPLETE" then
-			return { ok = true, code = "OK", season = season }
-		end
-		domains.league:PushSeasonHistory(data, season)
-		local nextTierId = season.outcome ~= nil and season.outcome.nextTierId or season.tierId
-		if nextTierId == "" then
-			nextTierId = season.tierId
-		end
-		return self:CreateNextSeason(owner, domains, data, nextTierId,
-			(season.seasonIndex or 1) + 1, nowUtcMs)
+		return self:Failure(code)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -247,8 +260,89 @@ script LeagueApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BeginMatch(Entity owner, string rosterJson, string clientActionId)
-		-- Consumes one league pass, freezes the entry contract, and returns the dungeon to dispatch.
+	method boolean IsRunSlotFree(table domains)
+		-- Reports whether a new manual run may start. Mirrors PreflightStartRun's own state guard so
+		-- the league rejects at the same boundary the run state would, one step earlier.
+		local runData = domains.runState:GetData()
+		local state = runData ~= nil and tostring(runData.state or "NONE") or "NONE"
+		if state == "NONE" or state == "CLAIMED" then
+			return true
+		end
+		log_warning("DE-LEAGUE RUN_SLOT_OCCUPIED state=" .. state
+			.. " run=" .. tostring(runData ~= nil and runData.run ~= nil and runData.run.runId or "nil"))
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveProgressMode(table pendingMatch)
+		-- Reads the stored progress mode, defaulting matches recorded before the mode existed to MANUAL.
+		local mode = pendingMatch ~= nil and tostring(pendingMatch.progressMode or "") or ""
+		return mode == "AUTO" and "AUTO" or "MANUAL"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveAutoMatchResume(table pending)
+		-- Re-opens an auto league entry. The auto path owns no ActiveRun, so there is no run identity
+		-- to reconcile: handing the same dungeon back lets the player restart the auto dispatch
+		-- without spending a second pass.
+		log("DE-LEAGUE MATCH_RESUME_AUTO dungeon=" .. tostring(pending.dungeonId)
+			.. " phase=" .. tostring(pending.phase) .. " round=" .. tostring(pending.roundIndex))
+		return { ok = true, code = "OK", resume = true, progressMode = "AUTO",
+			dungeonId = pending.dungeonId or "", themeId = pending.themeId or "",
+			squadId = pending.squadId or "", phase = pending.phase or "REGULAR",
+			roundIndex = pending.roundIndex or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePendingMatchResume(table domains, table data)
+		-- Returns a matching unfinished league run without consuming another pass or creating a new run.
+		local pending = data ~= nil and data.pendingMatch or nil
+		if self:ResolveProgressMode(pending) == "AUTO" then
+			return self:ResolveAutoMatchResume(pending)
+		end
+		local runData = domains ~= nil and domains.runState:GetData() or nil
+		local run = runData ~= nil and runData.run or nil
+		local allowedStates = { ACTIVE = true, ACTIVE_WAITING_INPUT = true, FINISHED_UNCLAIMED = true }
+		local expectedStartActionId = pending ~= nil and tostring(pending.clientActionId or "") .. "-run" or ""
+		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
+			and run ~= nil and type(run.memberIds) == "table" and #pending.memberIds == #run.memberIds
+		if membersMatch then
+			for index, memberId in ipairs(pending.memberIds) do
+				if run.memberIds[index] ~= memberId then
+					membersMatch = false
+					break
+				end
+			end
+		end
+		local matches = pending ~= nil and pending.active == true and runData ~= nil and run ~= nil
+			and allowedStates[runData.state or ""] == true and run.state == runData.state
+			and tostring(run.squadId or "") == tostring(pending.squadId or "")
+			and tostring(run.dungeonId or "") == tostring(pending.dungeonId or "")
+			and expectedStartActionId ~= "-run" and tostring(run.startActionId or "") == expectedStartActionId
+			and membersMatch
+		if not matches then
+			log_warning("DE-LEAGUE MATCH_RESUME_REJECTED pending=" .. tostring(pending ~= nil and pending.active == true)
+				.. " state=" .. tostring(runData ~= nil and runData.state or "nil")
+				.. " squad=" .. tostring(run ~= nil and run.squadId or "nil")
+				.. " dungeon=" .. tostring(run ~= nil and run.dungeonId or "nil")
+				.. " startAction=" .. tostring(run ~= nil and run.startActionId or "nil")
+				.. " members=" .. tostring(membersMatch))
+			return self:Failure("LEAGUE_MATCH_ALREADY_OPEN")
+		end
+		log("DE-LEAGUE MATCH_RESUME run=" .. tostring(run.runId)
+			.. " state=" .. tostring(runData.state) .. " version=" .. tostring(runData.version or 0))
+		return { ok = true, code = "OK", resume = true, progressMode = "MANUAL",
+			run = domains.runState:BuildClientRun(run),
+			version = runData.version or 0, dungeonId = pending.dungeonId or "",
+			themeId = pending.themeId or "", squadId = pending.squadId or "",
+			phase = pending.phase or "REGULAR", roundIndex = pending.roundIndex or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginMatch(Entity owner, string rosterJson, string clientActionId, boolean autoProgress)
+		-- Consumes one league pass for a new match, or resumes the matching unfinished league run.
+		-- autoProgress selects which progress stack settles the entry: the auto-exploration job the
+		-- player watches, or the manual node run the player drives.
 		local domains = self:ResolveDomains(owner)
 		if domains == nil then
 			return self:Failure("LEAGUE_DOMAIN_MISSING")
@@ -261,31 +355,37 @@ script LeagueApplicationLogic extends Logic
 			return self:Failure("LEAGUE_PAYLOAD_INVALID")
 		end
 		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
-			return self:Failure("LEAGUE_MATCH_ALREADY_OPEN")
+			return self:ResolvePendingMatchResume(domains, data)
 		end
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
 		if not ensured.ok then
-			return self:Failure(ensured.code)
+			return self:FailureAfterSeasonEnsure(domains, data, ensured, ensured.code)
 		end
 		local season = data.season
 		local active = self:ResolveActivePhase(season)
 		if not active.ok then
-			return self:Failure("LEAGUE_SEASON_COMPLETE")
+			return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_SEASON_COMPLETE")
 		end
 		local roster = self:ValidateRoster(domains, _LeagueProjectionSupportLogic:DecodeRosterIds(rosterJson))
 		if not roster.ok then
-			return self:Failure(roster.code)
+			return self:FailureAfterSeasonEnsure(domains, data, ensured, roster.code)
+		end
+		-- A manual entry starts an ActiveRun, so an exploration left open elsewhere would make
+		-- StartRun fail with STATE_INVALID *after* the pass was already spent. Reject before the
+		-- ticket is consumed and name the reason, instead of consuming and refunding silently.
+		if autoProgress ~= true and not self:IsRunSlotFree(domains) then
+			return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_RUN_IN_PROGRESS")
 		end
 		local tier = _LeagueCatalogLogic:GetTier(season.tierId)
 		if tier == nil then
-			return self:Failure("LEAGUE_TIER_MISSING")
+			return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_TIER_MISSING")
 		end
 		local dungeon = _LeagueDungeonSelectionPolicyLogic:SelectMatchDungeon({
 			dungeonGrade = tier.dungeonGrade, seasonSeed = season.seasonSeed,
 			roundIndex = active.roundIndex, phase = active.phase })
 		if not dungeon.ok then
-			return self:Failure(dungeon.code)
+			return self:FailureAfterSeasonEnsure(domains, data, ensured, dungeon.code)
 		end
 		local ticket = _LeagueTicketPolicyLogic:Consume(data.ticket, nowUtcMs)
 		if not ticket.ok then
@@ -298,17 +398,21 @@ script LeagueApplicationLogic extends Logic
 			domains.league:Store(data)
 			return self:Failure(assigned.code)
 		end
+		local progressMode = autoProgress == true and "AUTO" or "MANUAL"
 		season.teams[season.playerTeamIndex].power = roster.power
 		domains.league:SetPendingMatch(data, { phase = active.phase, roundIndex = active.roundIndex,
 			dungeonId = dungeon.dungeonId, themeId = dungeon.themeId, squadId = assigned.squadId,
-			memberIds = roster.memberIds, clientActionId = clientActionId, startedAtUtcMs = nowUtcMs })
+			memberIds = roster.memberIds, clientActionId = clientActionId, startedAtUtcMs = nowUtcMs,
+			progressMode = progressMode })
 		domains.league:Store(data)
 		local runVersion = domains.runState:GetData()
 		log("DE-LEAGUE MATCH_BEGIN tier=" .. tostring(season.tierId)
 			.. " phase=" .. active.phase .. " round=" .. tostring(active.roundIndex)
-			.. " dungeon=" .. tostring(dungeon.dungeonId) .. " theme=" .. tostring(dungeon.themeId))
+			.. " dungeon=" .. tostring(dungeon.dungeonId) .. " theme=" .. tostring(dungeon.themeId)
+			.. " mode=" .. progressMode)
 		return { ok = true, code = "OK", dungeonId = dungeon.dungeonId, themeId = dungeon.themeId,
 			squadId = assigned.squadId, phase = active.phase, roundIndex = active.roundIndex,
+			progressMode = progressMode,
 			expectedVersion = runVersion ~= nil and (runVersion.version or 0) or 0 }
 	end
 
@@ -334,18 +438,53 @@ script LeagueApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SettleMatch(Entity owner, string runId, table claimResult, string clientActionId)
-		-- Scores the finished expedition, resolves both dungeon matches of the round, and advances the season.
+	method table ResolveSettlementTarget(Entity owner, string expectedMode)
+		-- Resolves the open league entry only when it belongs to the settling progress stack, so a
+		-- manual claim never scores an auto entry (or the reverse) with the wrong performance metrics.
 		local domains = self:ResolveDomains(owner)
 		if domains == nil then
-			return self:Failure("LEAGUE_DOMAIN_MISSING")
+			return { ok = false, answer = self:Failure("LEAGUE_DOMAIN_MISSING") }
 		end
 		local data = domains.league:GetData()
 		if data == nil or data.pendingMatch == nil or data.pendingMatch.active ~= true then
-			return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" }
+			return { ok = false, answer = { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } }
 		end
+		local progressMode = self:ResolveProgressMode(data.pendingMatch)
+		if progressMode ~= expectedMode then
+			log("DE-LEAGUE SETTLE_MODE_MISMATCH pending=" .. progressMode
+				.. " settling=" .. tostring(expectedMode))
+			return { ok = false, answer = { ok = true, code = "LEAGUE_MATCH_MODE_MISMATCH" } }
+		end
+		return { ok = true, domains = domains, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SettleMatch(Entity owner, string runId, table claimResult, string clientActionId)
+		-- Scores one finished manual league run through the shared season advance.
+		local target = self:ResolveSettlementTarget(owner, "MANUAL")
+		if not target.ok then
+			return target.answer
+		end
+		return self:ApplyMatchSettlement(target.domains, target.data, runId,
+			_LeagueProjectionSupportLogic:BuildRunSummary(claimResult), clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SettleAutoMatch(Entity owner, string jobId, table autoJob, string clientActionId)
+		-- Scores one finished auto league dispatch through the shared season advance.
+		local target = self:ResolveSettlementTarget(owner, "AUTO")
+		if not target.ok then
+			return target.answer
+		end
+		return self:ApplyMatchSettlement(target.domains, target.data, jobId,
+			_LeagueProjectionSupportLogic:BuildAutoRunSummary(autoJob), clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMatchSettlement(table domains, table data, string runId, table summary,
+			string clientActionId)
+		-- Resolves both dungeon matches of the round and advances the season from one normalized summary.
 		local pending = data.pendingMatch
-		local summary = _LeagueProjectionSupportLogic:BuildRunSummary(claimResult)
 		local score = _LeagueMatchDomainLogic:ScorePerformance(summary)
 		local season = data.season
 		local applied = nil
@@ -370,6 +509,7 @@ script LeagueApplicationLogic extends Logic
 		domains.league:Store(data)
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
 		log("DE-LEAGUE MATCH_SETTLED run=" .. tostring(runId)
+			.. " mode=" .. self:ResolveProgressMode(pending)
 			.. " phase=" .. tostring(pending.phase) .. " score=" .. tostring(score)
 			.. " placement=" .. tostring(season.lastMatch ~= nil and season.lastMatch.placement or 0))
 		return { ok = true, code = "OK", league = view }

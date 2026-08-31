@@ -110,7 +110,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `category`는 상점 탭(`CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
 - locale key 4개가 필요합니다: `shop.product.<소문자 productId>.name` / `.description` / `.grant`, 그리고 지급 아이템 이름인 `shop.wallet.<소문자 grantItemId>`. 마지막 키는 `tools/msw/audit_localization.cjs`가 상점 행마다 강제하며 없으면 `LOCALE_SHOP_GRANT_KEY_MISSING:<grantItemId>`로 실패합니다. 접두사가 `wallet`인 건 과거 이름이 남은 것이고, 지금은 창고 아이템에도 같은 접두사를 씁니다 — 키 전체를 개칭하면 로케일 표와 키 레지스트리만 대량으로 흔들리고 검증 대상은 그대로여서 그대로 뒀습니다.
 - `grantItemId`가 원장에 없으면 `MonetizationCatalogLogic`이 시작 시 로드를 거부합니다. 오타는 플레이어가 사서 아무것도 못 받는 대신 부팅에서 걸립니다.
-- `MONTHLY`·`SEASON_PREMIUM`·`ROSTER_SLOT`·`COSMETIC`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다.
+- `MONTHLY`·`SEASON_PREMIUM`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `SeasonPassApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
 
 유저에게 아이템을 복구해 줄 때는 우편을 씁니다.
 

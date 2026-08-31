@@ -380,13 +380,14 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyTrustedEntitlement(Entity owner, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId)
-		-- Receipt validation/ownership delivery invokes this server-only boundary. Deliberately
-		-- absent from GameRequestBridge so a client cannot grant paid inventory or subscriptions.
+		-- Applies one server-verified entitlement, including event-only expedition marks, in one UoW.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, mutated = false }
@@ -397,10 +398,24 @@ script SeasonPassApplicationLogic extends Logic
 			characterData, entitlementId, productKind, quantity, expiresAtUtcMs, cosmeticId,
 			DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
+			local coreMutated = false
+			if result.emblemId ~= nil and result.emblemId ~= "" then
+				local profile = core:GetExpeditionProfile()
+				local alreadyOwned = _ExpeditionProfileDomainLogic:OwnsEmblem(profile.ownedEmblemIds,
+					result.emblemId)
+				if not alreadyOwned then
+					coreMutated = core:GrantEmblem(result.emblemId)
+					if not coreMutated then
+						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+						return { ok = false, code = "EXPEDITION_EMBLEM_GRANT_FAILED", mutated = false }
+					end
+				end
+			end
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
 			if result.characterMutated then
 				characters.PayloadJson = _HttpService:JSONEncode(characterData)
 			end
+			result.coreMutated = coreMutated
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "TRUSTED_ENTITLEMENT", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
@@ -410,6 +425,8 @@ script SeasonPassApplicationLogic extends Logic
 				result.mutated = false
 			end
 			log("DE-GDD09 ENTITLEMENT_APPLIED product=" .. productKind
+				.. " emblem=" .. tostring(result.emblemId or "")
+				.. " coreMutated=" .. tostring(coreMutated)
 				.. " saveOk=" .. tostring(result.saveOk == true))
 		end
 		return result

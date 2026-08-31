@@ -28,6 +28,8 @@ script ExpeditionProfileUILogic extends Logic
 
 	property string PendingRequestId = ""
 
+	property boolean Submitting = false
+
 	property string StatusKey = ""
 
 	property string StatusEmblemId = ""
@@ -68,9 +70,31 @@ script ExpeditionProfileUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetSubmitting(boolean submitting)
+		-- Keeps the logical submit guard and the visible confirm-button state in sync.
+		self.Submitting = submitting
+		if isvalid(self.ConfirmButton) then
+			self.ConfirmButton.Enable = not submitting
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FailureStatusKey(string code)
+		-- Maps stable server validation codes to player-facing copy without exposing internal enums.
+		if code == "EXPEDITION_NAME_LENGTH_INVALID" then return "ui.profile.018" end
+		if code == "EXPEDITION_NAME_CHARACTER_INVALID" then return "ui.profile.019" end
+		if code == "EXPEDITION_NAME_RESERVED" then return "ui.profile.020" end
+		if code == "EXPEDITION_EMBLEM_LOCKED" then return "ui.profile.006" end
+		if code == "EXPEDITION_EMBLEM_UNKNOWN" then return "ui.profile.021" end
+		return "ui.profile.009"
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Shows the screen and asks the server for the identity plus the whole mark catalog.
 		self.SessionActive = true
+		self.PendingRequestId = ""
+		self:SetSubmitting(false)
 		self.ScreenRoot.Enable = true
 		if isvalid(self.NameInput) then
 			self.NameInput.PlaceHolder = _PresentationCopyCatalogLogic:Text("ui.profile.016")
@@ -90,6 +114,8 @@ script ExpeditionProfileUILogic extends Logic
 		-- Returns to product home. First-play callers reopen this screen until it is configured,
 		-- so closing an unconfigured screen is allowed and simply defers the choice.
 		self.SessionActive = false
+		self.PendingRequestId = ""
+		self:SetSubmitting(false)
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -100,6 +126,7 @@ script ExpeditionProfileUILogic extends Logic
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		self.PendingRequestId = ""
+		self:SetSubmitting(false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -222,8 +249,12 @@ script ExpeditionProfileUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Confirm()
-		-- Submits the identity. Client-side checks are courtesy only; the server revalidates both
-		-- the name and the mark ownership and is the authority on both.
+		-- Submits the identity once. Client-side checks are courtesy only; the server remains authoritative.
+		if self.Submitting then
+			log_warning("DE-PROFILE SUBMIT_IGNORED reason=already-pending action="
+				.. tostring(self.PendingRequestId))
+			return
+		end
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			self:ShowStatusKey("ui.profile.009")
@@ -236,6 +267,7 @@ script ExpeditionProfileUILogic extends Logic
 		end
 		self:ShowStatusKey("ui.profile.008")
 		self.PendingRequestId = "profile-set-" .. _UtilLogic:NewGuid()
+		self:SetSubmitting(true)
 		_GameRequestBridgeProfileLogic:RequestSetExpeditionProfile(bridge, name,
 			self.SelectedEmblemId, self.PendingRequestId)
 	end
@@ -256,7 +288,7 @@ script ExpeditionProfileUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnProfileRequestResult(UIPresentationEvent event)
-		-- Applies one profile read or write response, ignoring anything not from this screen.
+		-- Applies only the response that matches this screen's currently pending request identity.
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or not self.SessionActive then
@@ -266,17 +298,26 @@ script ExpeditionProfileUILogic extends Logic
 		if operation ~= "GetExpeditionProfile" and operation ~= "SetExpeditionProfile" then
 			return
 		end
+		local responseId = tostring(envelope.clientActionId or "")
+		if self.PendingRequestId == "" or responseId ~= self.PendingRequestId then
+			log_warning("DE-PROFILE RESPONSE_IGNORED op=" .. tostring(operation)
+				.. " expected=" .. tostring(self.PendingRequestId) .. " actual=" .. responseId)
+			return
+		end
+		self.PendingRequestId = ""
+		if operation == "SetExpeditionProfile" then
+			self:SetSubmitting(false)
+		end
 		if envelope.ok ~= true then
-			self.StatusKey = "ui.profile.009"
-			self.StatusEmblemId = ""
-			self.StatusSuffix = " (" .. tostring(envelope.code or "") .. ")"
-			self:RenderStatus()
+			self:ShowStatusKey(self:FailureStatusKey(tostring(envelope.code or "")))
 			log_warning("DE-PROFILE REQUEST_FAILED op=" .. tostring(operation)
 				.. " code=" .. tostring(envelope.code or ""))
 			return
 		end
 		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if result == nil or result.profile == nil then
+			self:ShowStatusKey("ui.profile.009")
+			log_warning("DE-PROFILE RESPONSE_INVALID op=" .. tostring(operation))
 			return
 		end
 		self:ApplyProfile(result.profile)

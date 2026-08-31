@@ -130,9 +130,9 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 - 탐험대 이름과 마크는 `PlayerCore` payload의 **선택 필드** `expeditionName`(string) · `emblemId`(string) · `ownedEmblemIds`(string 배열)다. 셋 다 없어도 유효한 payload이므로 `schemaVersion`을 올리지 않았고 migration도 필요 없다.
 - 리그 저장 도메인에 두지 않은 이유는 이 값이 리그 전용이 아니기 때문이다. 친구 추가·랭킹·우편·이적시장·DIAMOND 고스트가 같은 값을 읽으므로 계정 프로필이 소유해야 도메인 경계가 맞는다.
-- 와이어에는 `emblemId`만 흐른다. 서버는 id의 보유 여부만 검증하고, 스프라이트 RUID 해석은 클라이언트가 `LeagueEmblemData`에서 한다(그래서 이 카탈로그는 `serveronly=false`다).
-- 이름 정규화는 서버가 단독으로 한다: 앞뒤 공백 트림 → 2~12자(UTF-8 문자 수) → 금칙어(`CharacterReservedNameData` 재사용). 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
-- `ownedEmblemIds`는 이벤트 지급분만 담는다. `LeagueEmblemData.defaultUnlocked=true` 행은 저장하지 않고 카탈로그가 답하므로, 기본 개방 문장을 늘려도 저장 데이터를 손대지 않는다.
+- 공개·리그 와이어에는 `emblemId`만 흐르고 RUID는 흐르지 않는다. 단, 프로필 편집 DTO의 `options[]`는 선택 화면이 별도 카탈로그 결합 없이 렌더하도록 `emblemId`·`spriteRuid`·`unlocked`를 함께 보낸다. 서버는 id의 보유 여부를 검증하고, 다른 클라이언트 화면의 RUID 해석은 `LeagueEmblemData`가 담당한다(그래서 이 카탈로그는 `serveronly=false`다).
+- 이름 정규화는 서버가 단독으로 한다: 앞뒤 공백 트림 → 2~12자(UTF-8 문자 수) → 제어문자/`<`/`>` 거부 → 금칙어(`CharacterReservedNameData` 재사용). 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
+- `ownedEmblemIds`는 이벤트 지급분만 담는다. `LeagueEmblemData.defaultUnlocked=true` 행은 저장하지 않고 카탈로그가 답하므로, 기본 개방 문장을 늘려도 저장 데이터를 손대지 않는다. 이벤트 전용 마크는 공개 RPC가 아니라 `EXPEDITION_EMBLEM` trusted entitlement만 지급하며, entitlement 중복 기록(`Resources`)과 보유 목록·`dataVersion`(`PlayerCore`)을 같은 UoW로 원자 저장한다.
 - 리그 순위표의 플레이어 행은 이 값을 시즌 데이터로 복사하지 않고 live로 읽는다. 그래서 개명이 과거 라운드 행까지 즉시 반영된다.
 
 ## 6. 공유 데이터

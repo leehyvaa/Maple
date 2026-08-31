@@ -95,8 +95,9 @@ script GameRequestBridgeExplorationLogic extends Logic
 			end
 			result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
 		end
-		local payloadJson = _HttpService:JSONEncode(result)
-		log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
+		local payloadJson = bridge:EncodeJsonSafe(result)
+		log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code
+			.. " version=" .. tostring(result.version) .. " jsonSafe=true")
 		bridge:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
 	end
 
@@ -150,9 +151,28 @@ script GameRequestBridgeExplorationLogic extends Logic
 	method void RequestClaimAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAuto", userId, clientActionId, function()
-			return _ExplorationSettlementApplicationLogic:ClaimAuto(
+			local result = _ExplorationSettlementApplicationLogic:ClaimAuto(
 				bridge.Entity, squadId, jobId, clientActionId)
+			if result.ok then
+				-- An auto league entry settles inside the same claim, mirroring the manual claim, so the
+				-- standings advance exactly once per consumed league pass.
+				self:SettleAutoLeagueEntry(bridge, jobId, result.payloadJson or "", clientActionId)
+			end
+			return result
 		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SettleAutoLeagueEntry(GameRequestBridgeComponent bridge, string jobId, string payloadJson,
+			string clientActionId)
+		-- Scores the open auto league entry from the settled job the claim response carries.
+		local claimed = payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or nil
+		local job = type(claimed) == "table" and type(claimed.job) == "table" and claimed.job or {}
+		local league = _LeagueApplicationLogic:SettleAutoMatch(bridge.Entity, jobId, job, clientActionId)
+		if not league.ok then
+			log_warning("DE-LEAGUE AUTO_SETTLE_SKIPPED job=" .. tostring(jobId)
+				.. " code=" .. tostring(league.code))
+		end
 	end
 
 	@ExecSpace("Server")

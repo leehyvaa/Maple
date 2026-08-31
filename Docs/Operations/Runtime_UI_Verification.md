@@ -49,7 +49,7 @@
 
 `OPEN_EXPEDITION_PROFILE`의 기대 소유권은 `MODAL/EXPEDITION_PROFILE`이며, 진입 증거는
 `DE-UI TRANSITION_DONE action=OPEN_EXPEDITION_PROFILE layer=MODAL screen=EXPEDITION_PROFILE`
-뒤에 오는 `DE-PROFILE UI_RENDERED options=22 ...`다. 화면 안에서 마크를 고르는 조작은
+뒤에 오는 `DE-PROFILE UI_RENDERED options=13 ...`다. 화면 안에서 마크를 고르는 조작은
 `SelectSlot(index)` 직접 호출이 버튼 클릭과 동등하다 — `WireSlot`이 그 메서드를 그대로 감싸
 연결하기 때문이며, 이 근거를 확인하지 않은 다른 메서드는 직접 호출하지 않는다.
 

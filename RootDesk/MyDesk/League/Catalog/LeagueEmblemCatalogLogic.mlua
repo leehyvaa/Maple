@@ -156,6 +156,15 @@ script LeagueEmblemCatalogLogic extends Logic
 		return emblem ~= nil and emblem.defaultUnlocked == true
 	end
 
+	method boolean IsEventOnlyEmblem(string emblemId)
+		-- Restricts trusted event grants to known active marks that are not already free to every account.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		local emblem = self.CachedEmblemsById[emblemId or ""]
+		return emblem ~= nil and emblem.defaultUnlocked ~= true
+	end
+
 	method table GetDefaultUnlockedIds()
 		-- Returns the ids every new account may pick from before any event grant.
 		if not self:EnsureLoaded() then

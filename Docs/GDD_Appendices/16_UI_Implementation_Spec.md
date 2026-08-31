@@ -58,7 +58,9 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 - 왼쪽: 출전 가능 대원 목록(페이지 이동). 정확히 3명을 고를 때까지 시작 버튼은 비활성이다. 출전 불가 대원은 차단 코드를 함께 표시한다.
 - 오른쪽: 상대 팀 로스터 열람(팀 이동). 시즌 생성 시 고정된 팀명·순위·승점·전투력과 대원 3명의 이름·역할·사거리·레벨·전투력을 보여 준다.
 - 하단: 배정 예정 던전 등급과 테마 후보를 안내한다. 실제 테마는 서버가 확정하므로 클라이언트가 미리 고르지 않는다.
-- 시작 시 진행권 1장이 소모되며, 서버가 실패를 돌려주면 화면을 닫지 않고 실패 코드만 표시한다.
+- 하단 버튼 줄은 `StartButton`(`이 편성으로 출전`) + `AutoProgressButton`(자동진행 체크박스) + `ClearButton`(선택 초기화)이다. 체크박스는 별도 팝업이 아니라 출전 버튼 바로 옆의 인라인 토글이며, 표식은 `LeagueEntryUILogic:RenderAutoProgress`가 `[V] `/`[  ] ` 접두와 `ui.league.036`을 합쳐 그린다. **화면을 열 때마다 미체크(수동)로 초기화한다** — 토글을 무시한 플레이어가 직접 조작하는 쪽으로 떨어지게 하는 기본값이다.
+- **자동진행 여부는 진행 스택을 고른다.** 미체크는 수동 노드 탐험(`OPEN_MANUAL`), 체크는 일반 탐험과 같은 자동 파견 화면(`OPEN_AUTO`)으로 보낸다. 선택은 `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`로 넘어가 pending match의 `progressMode`(`MANUAL`/`AUTO`)로 저장되며, 정산도 그 모드에서만 일어난다(수동은 `ClaimResult`, 자동은 `ClaimAutoExploration`). 이미 열린 매치를 재진입할 때는 저장된 모드를 그대로 따른다 — 진행권을 이미 쓴 뒤에 모드를 갈아타지 못한다.
+- 새 매치 시작 시 진행권 1장이 소모된다. `MANUAL`은 서버가 같은 트랜잭션에서 run까지 시작하고, 같은 pending match와 일치하는 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED` run이 남아 있으면 진행권이나 run을 다시 만들지 않고 기존 수동 탐험 또는 정산 화면으로 이어간다. pending의 소대·던전·대원·시작 action이 현재 run과 다르면 자동 복구하거나 취소하지 않고 `LEAGUE_MATCH_ALREADY_OPEN`으로 차단한다. `AUTO`는 자동 파견 화면이 에너지와 잡을 직접 소유하므로 리그가 run을 미리 만들지 않고, 재진입 시 같은 던전을 다시 건네 파견을 다시 시도하게 한다. 그 밖의 서버 실패도 화면을 닫지 않고 실패 코드를 표시한다.
 
 ### 2.3 탐험대 이름·마크 화면 (`ExpeditionProfileUI`)
 
@@ -66,10 +68,11 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 
 - 구성: `Window/Title` + `Notice`(언제든 바꿀 수 있다는 안내) + `NameLabel`·`NameInput`·`NameHint`(2~12자) + `EmblemLabel` + `EmblemGrid/Slot1`~`Slot22` + `StatusText` + `ConfirmButton` + `CloseButton` = 35엔티티.
 - 마크 슬롯은 카탈로그의 **활성** 문장 전체를 보여 준다(현재 13종). 미보유(이벤트 지급 전용) 문장도 흐리게 노출해 목표로 보이게 하고, 누르면 무반응이 아니라 미보유 문구를 띄운다. 선택 강조는 알파 3단(선택 1.0 / 보유 0.45 / 미보유 0.2)이다.
-- 슬롯 엔티티는 **22개를 저작**하고 남는 슬롯은 런타임에 `Enable=false`가 된다. 활성 문장 수가 아니라 CSV 행 수에 맞춘 것이며(`build_expedition_profile_ui.cjs`의 `SLOT_COUNT`), 비활성 9종 중 일부는 다른 애니메이션 프레임을 재수집하면 되살릴 수 있어 그때 화면을 다시 빌드하지 않아도 되게 남겨 둔 여유다. 행이 22개를 넘어가면 `SLOT_COUNT`를 함께 올린다.
+- 슬롯 엔티티는 **22개를 저작**하고 남는 슬롯은 런타임에 `Enable=false`가 된다. 활성 문장 수가 아니라 CSV 행 수에 맞춘 것이며(`build_expedition_profile_ui.cjs`의 `SLOT_COUNT`), 현재 비활성 9종은 저장 FK와 검토 기록을 보존하고 이후 새 활성 마크를 추가할 때 화면을 다시 빌드하지 않아도 되게 남겨 둔 여유다. `EMB_JUSTICEEVENT`는 6개 프레임 모두 파란 공지 막대가 포함되어 프레임 교체로 복구할 수 없다. 행이 22개를 넘어가면 `SLOT_COUNT`를 함께 올린다.
 - 저장된 `emblemId`가 비활성 행을 가리키게 되면 화면과 순위표는 폴백 문장으로 그린다(`IsKnownEmblemId`가 false → `ResolveDisplay`/`GetEmblemRuid` 폴백). 빈 칸이나 오류로 남지 않는다.
 - **`SetProfile`에는 "이미 설정됨" 게이트를 두지 않는다.** 화면이 약속하는 "언제든지 변경 가능"을 코드로 보장하기 위한 의도적 결정이며, 게이트를 넣는 순간 안내 문구가 거짓이 된다.
-- 이름은 서버가 트림·길이(2~12자)·금칙어를 재검증하고, 마크는 보유 여부를 재검증한다. 클라이언트 검사는 안내용일 뿐이다. 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
+- 이름은 서버가 트림·길이(2~12자)·문자·금칙어를 재검증하고, 마크는 보유 여부를 재검증한다. 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이며, UI는 내부 enum을 그대로 노출하지 않고 대응 로케일 문구를 표시한다.
+- `Confirm`은 `Submitting` 논리 가드와 `ConfirmButton.Enable=false`를 함께 써 중복 요청을 막는다. Get/Set 응답은 Bridge가 원 `clientActionId`를 되돌려 주며, 화면은 현재 `PendingRequestId`와 정확히 일치하는 응답만 적용하고 늦게 도착한 응답은 `DE-PROFILE RESPONSE_IGNORED`로 버린다.
 - 진입은 `_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", "")`만 쓴다. 두 진입점이 이 한 경로로 모인다.
   - **첫 플레이 게이트**: HOME 리그 스냅샷의 `profile.configured`가 `false`면 `HeadquartersLeaguePresenterLogic:PromptProfileIfUnset`이 이 화면으로 보낸다. **클라이언트 세션당 1회만 발동한다** — 닫기가 `OPEN_PRODUCT_HOME`으로 돌아가고 HOME 진입이 리그를 다시 조회하므로, 래치(`ProfilePrompted`)가 없으면 미설정 계정이 이 화면을 영구히 반복하고 플레이어가 거절할 수 없다.
   - **상시 진입점**: HOME 리그 패널의 `LeagueProfileButton`(`탐험대 이름·마크`). 게이트가 1회로 끝나므로 이후 변경은 이 버튼이 유일한 경로다.

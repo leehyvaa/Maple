@@ -898,6 +898,7 @@ const regressionScripts=[
   ["monster_formation_collapse_regression.cjs","MONSTER_FORMATION_COLLAPSE_REGRESSION_FAILED"],
   ["rival_symmetry_ai_regression.cjs","RIVAL_SYMMETRY_AI_REGRESSION_FAILED"],
   ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],
+  ["audit_ui_motion_input.cjs","UI_MOTION_INPUT_AUDIT_FAILED"],
   ["audit_localization.cjs","LOCALIZATION_AUDIT_FAILED"],
   ["audit_priority1_adoption.cjs","PRIORITY1_ADOPTION_AUDIT_FAILED"],
   ["audit_priority2_adoption.cjs","PRIORITY2_ADOPTION_AUDIT_FAILED"]

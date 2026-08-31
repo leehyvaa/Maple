@@ -95,7 +95,7 @@
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
 4. 수동 탐험, 자동 deadline/취소/완료, settlement, character job, snapshot match를 각각 실행
 5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
-   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트 **9종**: `combat_regression` · `character_generation_fingerprint` · `personality_catalog_regression` · `codec_sunset_status` · `codec_rewrite_completion` · `weapon_reach_alignment` · `audit_phase10_data` · `audit_canonical_dungeon_content` · `audit_ui_qa`.
+   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **22종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
    `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다. `deferredGateScripts`는 현재 비어 있다.
 6. 서버 positive log(변경 모듈 READY 마커)와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
