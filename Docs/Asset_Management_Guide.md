@@ -60,6 +60,8 @@
 
 아바타 공개 대기, 자동탐험 poll/replay 간격, HQ toast 시간, 캐릭터 상세·랭킹·타임라인 표시 행 수처럼 화면에만 의미가 있는 값은 `UIPresentationRuleData.csv`에서 `ruleId`를 찾아 `value`만 수정합니다. `minValue`/`maxValue`, `integerOnly`, `enabled`는 검증 계약이므로 의미를 확인하지 않고 완화하지 않습니다. 시설 정찰 화면 전용 두 값은 `FacilityPresentationRuleData.csv`, 수동탐험 연출은 `ManualPresentationRuleData.csv`, 전투 리플레이 배치·연출은 `ExpeditionPresentationRuleData.csv`가 각각 소유합니다.
 
+UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상·화면 전환)은 `UIPresentationRuleData.csv`가 아니라 `UIMotionPresetData.csv`에서 해당 `presetId` 행의 `durationSeconds`·`delaySeconds`·`easeKind`·`from/to` 값을 고칩니다. `presetId`는 코드가 이름으로 참조하므로 교체하지 말고 행을 추가하고, `channels`·`easeKind`는 화이트리스트 밖 값을 쓰면 카탈로그 전체 로드가 거부됩니다. 공용 틱 간격과 배너·카드 유지 시간만 `UIPresentationRuleData.csv`의 `UI_MOTION_*` 행이 소유합니다. `UIMotionRunnerSupportLogic:Ease`의 곡선 계수는 조절값이 아니라 곡선 정의이므로 CSV로 열지 않습니다(`Docs/Hardcode_Tuning_Exceptions.md` 참조).
+
 소대 인원, 입찰 증가율, 은퇴 가능 레벨, 미니게임 점수 상한은 서버 규칙입니다. 화면 값을 바꾸려는 목적으로 UI presentation 표에 같은 숫자를 추가하지 말고, 각각 `SquadRuleData.csv`, `MarketRuleData.csv`, `SkillSystemRuleData.csv`, `ExplorationNumericRuleData.csv`의 기존 행을 수정합니다. 서버 projector가 내려 주는 DTO가 모든 화면에 동일하게 반영합니다.
 
 ### 장비

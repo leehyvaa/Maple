@@ -255,7 +255,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 행 왼쪽은 맵 노드 파티 HUD와 같은 얼굴 크롭이다. `ItemTemplate/PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 얼굴을 자르며, 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭(88px)에 맞춰 축소해 `tools/msw/builders/build_combat_report_member_row.cjs`가 저작한다. 런타임은 `CombatReportUILogic:ApplyMemberPortrait()`가 전투 결과 `appearance`를 입히고 `PlayRate=0`을 유지한다. 초상화 아래 작은 `displayName`만 두고 대원 현재 체력 노드는 두지 않는다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치만 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
 - `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
 - 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
-- `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다.
+- `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다. 네 화면의 `ScreenRoot/Dim`은 authored `.ui`에 `CanvasGroupComponent`(`GroupAlpha=1`)를 갖고, dim은 `UIMotionLogic:Spotlight()`이 `SPOTLIGHT_DIM_IN`으로 정책 alpha까지 페이드해 스냅으로 켜지지 않는다.
 - 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
 
 ### 11.2 대화·전투력 토스트·화면 흔들림
@@ -266,10 +266,17 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. 보스 충격이 치명타보다 우선한다. 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 거부한다. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결하지 않는다. 감소 모션이 켜지면 흔들림과 overshoot 모션을 끈다.
 - `SCREEN_ENTER` 등록 화면 root와 `POP_IN` 대상은 자체 `CanvasGroup`을 가진다. 모달 화면은 root를 활성화하기 전에 alpha 0과 scale 1.06을 선적용하고, reveal 단계에서 정상 alpha·scale로 복원해 완성 UI가 먼저 보였다가 사라지는 프레임을 금지한다. `PRESS` 모션은 선택한 버튼만 opt-in이며 scale만 바꾸고 parent CanvasGroup alpha를 걷지 않는다. 대화 초상화 역할 모션은 `UIPresentationWidgetMotionLogic`이 실행한다. 실행 중 대상이 사라지면 Restore 없이 타이머와 원본 상태를 버린다.
 
-공통 계층 순서는 `NotificationBadgeGroup` 28, `TransitionGroup` 40, `TutorialGroup` 45,
+### 11.3 범용 UI 모션 모듈
+
+- 위 세 preset 밖의 모든 UI 모션은 `UIMotionLogic` 하나만 부른다. 새 화면에 모션을 붙이는 최소 작업은 **`.ui` 엔티티에 `UIMotionComponent` 하나를 붙이는 것**이고, 코드에서 부를 때도 `Play(entity, presetId)` 한 줄이다. 감각을 이 화면만 다르게 하려면 `PlayTuned(entity, presetId, overrides)`로 그 호출의 수치만 덮어쓴다.
+- 재생 수치(채널·시간·delay·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX cue)는 전부 `UIMotionPresetData.csv`가 소유한다. 코드에는 재생 상수를 두지 않으므로 연출 조절은 CSV 편집만으로 끝난다. 다만 `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 않고 행을 추가한다. 화이트리스트 밖 채널·easing, 범위 밖 수치, 중복 `presetId`는 카탈로그 전체 publish를 거부한다.
+- 저작된 연출 계약: 적당한 크기 UI 닫기는 `QUICK_DISMISS`(매우 빠른 알파 소멸), 큰 패널 진입은 `PANEL_SETTLE` 후 내부 슬롯 `CASCADE_ITEM` 순차(`Reveal()`), 좌우 사이드 패널과 모바일 버튼 확장은 `GROW_FROM_ANCHOR`(누른 버튼 위치에서 커짐), 화면 가운데 얇은 알림 줄은 `BANNER_IN`/`BANNER_OUT`, 전투 스킬 카드는 `SKILL_CARD_IN`/`SKILL_CARD_OUT`(위로 흐려지며 사라짐), 보상은 `SPOTLIGHT_DIM_IN` + `REWARD_POP` + 폭죽 오버레이 + `UI_REWARD_FANFARE` cue다. 숫자 결산은 `CountUp()`이 굴린다. 배너·스킬 카드·폭죽은 `MotionOverlayGroup`(order 34)이 담고 `ToastGroup`을 재사용하지 않는다.
+- 감소 모션(`reducedMotion`)이 켜지면 타이머를 만들지 않고 종료 상태로 즉시 정착한다. 틱 간격은 `UIPresentationRuleData`의 `UI_MOTION_TICK_SECONDS`가 소유한다.
+
+공통 계층 순서는 `NotificationBadgeGroup` 28, `MotionOverlayGroup` 34, `TransitionGroup` 40, `TutorialGroup` 45,
 `PopupGroup` 50, `ToastGroup` 60이다. `TransitionGroup`은 `UIType`으로 저작하고 `TransitionRoot`와 `Backdrop`에 각각 1920×1080
 전체 화면 rect를 명시한다. 패널 중심을 채우는 불투명 `Sliced + FillCenter` Backdrop을 사용해 기존 모달 화면까지 검게 덮는다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
-머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드와 입력 차단만,
+머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드·스타일 스윕과 입력 차단만,
 튜토리얼 계층은 dim/highlight/message만 소유하며 Popup/Toast보다 앞서지 않는다. 네 조각 dimmer의 alpha는 0.32로 두어 일반 화면을 약간만 어둡게 하고, 건너뛰기 버튼은 `MessagePanel`의 오른쪽 아래에 16px inset으로 고정한다. 버튼은 패널의 자식이므로 런타임에 메시지 위치가 바뀌어도 모서리를 함께 따라간다. 이 자식 버튼이 입력을 받도록 `MessagePanel.CanvasGroup`은 `Interactable=true`, `BlocksRaycasts=true`를 유지하되 패널 배경 Sprite는 `RaycastTarget=false`로 둔다.
 
 `FLOW_MAIN`은 스카우트 1회부터 수동 탐험 진입까지 12단계다. 화면 전환은 등록된 navigation action, 스카우트·출정의 비동기 처리는 도메인 성공 신호로만 완료한다. navigation 완료 직후에는 다음 단계의 화면 소유권과 semantic target을 0.2초마다 다시 확인한다. 따라서 스카우트 결과에서 본부로 복귀할 때처럼 화면 root나 스카우트 슬롯·출정 가능 소대가 늦게 준비되어도 현재 단계를 넘기지 않은 채 안내가 즉시 이어진다. 마지막 방식 선택은 자동 탐험이 아니라 `OPEN_MANUAL`만 안내한다.

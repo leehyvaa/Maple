@@ -1,0 +1,130 @@
+@Logic
+script UITransitionOverlaySupportLogic extends Logic
+
+	property Entity Root = "fba4db08-ac19-4e93-8020-de5962d982f8"
+
+	property CanvasGroupComponent Canvas = "fba4db08-ac19-4e93-8020-de5962d982f8"
+
+	property Entity StatusEntity = "27c39460-79c5-4d85-894e-fa16383fb543"
+
+	property TextGUIRendererComponent StatusText = "27c39460-79c5-4d85-894e-fa16383fb543"
+
+	property Entity MarkEntity = "ff3ea592-bd8f-401d-be9c-b1f8d4b25ed1"
+
+	property string Owner = ""
+
+	property string TipLocaleKey = ""
+
+	property number TipElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method boolean Rest()
+		-- Parks the shared overlay and reports whether it is wired well enough to be used at all.
+		self.Owner = ""
+		if not isvalid(self.Root) or self.Canvas == nil then
+			return false
+		end
+		self.Canvas.GroupAlpha = 0
+		self.Canvas.Interactable = false
+		self.Canvas.BlocksRaycasts = false
+		self.Root.Enable = false
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCovered()
+		-- Reports whether an opaque sheet currently sits over the screen. Both transition machines
+		-- drive these same entities by GUID, so the question belongs to the overlay rather than to
+		-- either machine, and a caller does not have to know which of the two is running.
+		return self.Owner ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Claim(string owner)
+		-- Hands the overlay to one named owner and starts blocking input beneath it. The previous
+		-- owner is expected to have released first; recording the new name is what makes a late
+		-- Release from the superseded owner a no-op instead of a sheet pulled out from under this one.
+		if not isvalid(self.Root) or self.Canvas == nil then
+			return
+		end
+		self.Owner = owner
+		self.Root.Enable = true
+		self.Canvas.Interactable = true
+		self.Canvas.BlocksRaycasts = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetAlpha(number alpha)
+		-- Drives the single canvas both the black fade and the styled sweeps ramp.
+		if self.Canvas ~= nil then
+			self.Canvas.GroupAlpha = alpha
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Release(string owner)
+		-- Returns the overlay to its authored rest, but only for the owner that still holds it.
+		-- Every exit path of both machines runs this, including abort and timeout, so an interrupted
+		-- route can never leave an opaque sheet blocking raycasts with nothing scheduled to lift it.
+		if self.Owner ~= owner then
+			return
+		end
+		self.Owner = ""
+		if self.Canvas ~= nil then
+			self.Canvas.GroupAlpha = 0
+			self.Canvas.Interactable = false
+			self.Canvas.BlocksRaycasts = false
+		end
+		if isvalid(self.Root) then
+			self.Root.Enable = false
+		end
+		self:SetTipsVisible(true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetTipsVisible(boolean visible)
+		-- The loading tip and its mark belong to the black-fade route; a styled sweep hides them so a
+		-- coloured page does not carry someone else's loading text across the screen.
+		if isvalid(self.StatusEntity) then
+			self.StatusEntity.Enable = visible
+		end
+		if isvalid(self.MarkEntity) then
+			self.MarkEntity.Enable = visible
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginTips(string action, integer generation, string loadingMode)
+		-- Picks the tip this route will show and paints it before the fade starts, so the first frame
+		-- of the covered screen already carries text instead of the previous route's line.
+		self.TipElapsed = 0
+		self.TipLocaleKey = loadingMode ~= "NONE"
+			and _AutoBattlerAdoptionCatalogLogic:SelectLoadingTipKey(action, generation) or ""
+		self:RenderTip()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceTips(number delta, string action, integer seed)
+		-- Rotates the tip while the route holds the screen, then repaints it.
+		self.TipElapsed += delta
+		if self.TipElapsed >= 1.5 then
+			self.TipElapsed = 0
+			self.TipLocaleKey = _AutoBattlerAdoptionCatalogLogic:SelectLoadingTipKey(action, seed)
+		end
+		self:RenderTip()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderTip()
+		-- Paints one localized tip, falling back to the generic loading line.
+		if self.StatusText == nil then
+			return
+		end
+		local text = self.TipLocaleKey ~= "" and _PresentationCopyCatalogLogic:Text(self.TipLocaleKey)
+			or _PresentationCopyCatalogLogic:Text("ui.manual.031")
+		if text ~= nil and text ~= "" then
+			self.StatusText.Text = text
+		end
+	end
+
+end

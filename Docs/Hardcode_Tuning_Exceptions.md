@@ -65,6 +65,29 @@
 (UI 타이머·지도 표시 폭·해시·레이아웃을 `ManualPresentationRuleData` / `UIPresentationRuleData` /
 전용 Rule Catalog로 이관).
 
+## 등록된 알고리즘 예외 — easing 곡선 계수 (2026-08-31)
+
+`UIMotionRunnerSupportLogic:Ease`의 계수(`OUT_BACK`의 overshoot `1.70158`, `IN_OUT_CUBIC`의
+중점 분기·3차 계수)는 `hardcode_inventory.cjs`에서 `easing-curve-polynomial`로 분류해
+`algorithmNumberReferences`에 넣는다. **CSV로 빼지 않는다.**
+
+근거: 이 숫자들은 조절값이 아니라 **곡선의 정의 자체**다. 기획자는 계수를 만지는 게 아니라
+`UIMotionPresetData.easeKind` 열에서 **곡선을 이름으로 고른다.** 계수를 CSV로 열어 두면 한 행을
+바꿨을 때 그 이름의 곡선이 프로젝트 전역에서 조용히 다른 곡선이 된다 — 운영자가 조절 가능한 값을
+늘리는 게 아니라 이름의 의미를 불안정하게 만드는 변경이다. 실제 연출 감각은 preset 행의
+`durationSeconds`·`from/to` 값으로 조절하며, 그쪽은 전부 CSV에 있다.
+
+이 분류 도입으로 `algorithmNumberReferences`가 99 → 114로 늘고
+`tuningNumberCandidates`는 671 → 647로 **줄었다**(UI 모션 수치의 CSV 이관 효과 포함).
+
+> ⚠️ **미해결 (본 작업 범위 밖)**: 현재 게이트는
+> `TUNING_CANDIDATE_REGRESSION:actual=647:baseline=143`으로 red다. 게이트가 읽는 실측은
+> `summary.tuningNumberCandidates`(647)인데 비교 기준선은 `audit_baseline.json`의
+> `tuningNumberCandidatesExFixture`(143)라서 **서로 다른 두 지표를 비교하고 있다**
+> (같은 파일의 `tuningNumberCandidates` 키는 802다). 아래 "142 / 여유 0" 서술도 이 시점 실측과
+> 맞지 않는다. 이 불일치는 UI 모션 작업 이전부터 존재했고 이번 변경으로 늘지도 줄지도 않았으므로,
+> 기준선 숫자를 손대는 대신 사실만 기록한다. **기준선을 올려 green을 만드는 커밋은 계속 거부 대상이다.**
+
 ## 신규 CSV 이관 기준
 
 다음 조건을 **모두** 만족할 때만 CSV로 이관합니다.

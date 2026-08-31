@@ -1,0 +1,362 @@
+@Logic
+script UIMotionPresetCatalogLogic extends Logic
+
+	property table Presets = nil
+
+	property table Colors = nil
+
+	property boolean IsReady = false
+
+	property boolean HasFailed = false
+
+	property boolean HaveColorsFailed = false
+
+	method table RequiredPresetIds()
+		-- Declares only the presets shipped code names directly; operators may add more rows freely.
+		-- Every id a .mlua spells out as a literal belongs here, otherwise disabling that row turns a
+		-- load-time refusal into a play-time MOTION_PRESET_MISSING at the moment the effect is needed.
+		return { "SCREEN_ENTER", "POP_IN", "PRESS", "QUICK_DISMISS", "FADE_IN", "FADE_OUT",
+			"CROSS_FADE_IN", "CURTAIN_OPEN", "PAGE_TURN_COVER", "PAGE_TURN_REVEAL",
+			"REWARD_POP", "SPOTLIGHT_DIM_IN", "CASCADE_ITEM", "PANEL_SETTLE",
+			"GROW_FROM_ANCHOR", "BANNER_IN", "BANNER_OUT", "SKILL_CARD_IN", "SKILL_CARD_OUT",
+			"CARD_NEXT_IN", "CARD_NEXT_OUT", "CARD_PREV_IN", "CARD_PREV_OUT" }
+	end
+
+	method number MaxDelaySeconds()
+		-- Single authority for the delay ceiling ValidatePreset enforces, so a caller that computes a
+		-- delay (a stagger index, say) can clamp against the same bound instead of restating it.
+		local maximum = 10
+		return maximum
+	end
+
+	method table AllowedChannels()
+		-- Enumerates the animatable channels a preset row may list in its channels cell.
+		return { SCALE = true, SCALE_X = true, SCALE_Y = true, ALPHA = true, OFFSET = true }
+	end
+
+	method table AllowedEaseKinds()
+		-- Enumerates the easing curves the runner can evaluate.
+		return { LINEAR = true, OUT_QUAD = true, IN_QUAD = true, OUT_CUBIC = true,
+			IN_OUT_CUBIC = true, OUT_BACK = true }
+	end
+
+	method any ParseBoolean(string value)
+		-- Parses strict boolean cells so a malformed operator edit fails closed instead of guessing.
+		if value == "true" then
+			return true
+		end
+		if value == "false" then
+			return false
+		end
+		return nil
+	end
+
+	method table ParseChannels(string value)
+		-- Splits a pipe-joined channel list into a lookup set; an unknown token yields an empty set.
+		local channels = {}
+		local allowed = self:AllowedChannels()
+		local count = 0
+		for token in string.gmatch(value or "", "[^|]+") do
+			local normalized = string.upper(token)
+			if allowed[normalized] ~= true or channels[normalized] == true then
+				return {}
+			end
+			channels[normalized] = true
+			count += 1
+		end
+		if count < 1 then
+			return {}
+		end
+		return channels
+	end
+
+	method boolean ValidatePreset(table preset)
+		-- Range-checks one staged preset so out-of-band numbers never reach the runner.
+		if next(preset.channels) == nil then
+			return false
+		end
+		if self:AllowedEaseKinds()[preset.easeKind] ~= true then
+			return false
+		end
+		if preset.durationSeconds == nil or preset.durationSeconds <= 0 or preset.durationSeconds > 10 then
+			return false
+		end
+		if preset.delaySeconds == nil or preset.delaySeconds < 0
+			or preset.delaySeconds > self:MaxDelaySeconds() then
+			return false
+		end
+		if preset.staggerSeconds == nil or preset.staggerSeconds < 0 or preset.staggerSeconds > 2 then
+			return false
+		end
+		if preset.fromScale == nil or preset.toScale == nil
+			or preset.fromScale <= 0 or preset.toScale <= 0
+			or preset.fromScale > 10 or preset.toScale > 10 then
+			return false
+		end
+		if preset.fromAlpha == nil or preset.toAlpha == nil
+			or preset.fromAlpha < 0 or preset.fromAlpha > 1
+			or preset.toAlpha < 0 or preset.toAlpha > 1 then
+			return false
+		end
+		return self:ValidateOffsets(preset)
+	end
+
+	method boolean ValidateOffsets(table preset)
+		-- Keeps every authored offset inside twice the reference canvas so a typo cannot fling UI away.
+		local offsets = { preset.fromOffsetX, preset.fromOffsetY, preset.toOffsetX, preset.toOffsetY }
+		for _, offset in ipairs(offsets) do
+			if offset == nil or offset < -3840 or offset > 3840 then
+				return false
+			end
+		end
+		return true
+	end
+
+	method table StagePreset(string presetId, table cells)
+		-- Converts one raw row into the typed preset shape the runner and the facade consume.
+		return {
+			presetId = presetId,
+			channels = self:ParseChannels(cells.channels),
+			durationSeconds = tonumber(cells.durationSeconds),
+			delaySeconds = tonumber(cells.delaySeconds),
+			easeKind = string.upper(cells.easeKind or ""),
+			fromScale = tonumber(cells.fromScale),
+			toScale = tonumber(cells.toScale),
+			fromAlpha = tonumber(cells.fromAlpha),
+			toAlpha = tonumber(cells.toAlpha),
+			fromOffsetX = tonumber(cells.fromOffsetX),
+			fromOffsetY = tonumber(cells.fromOffsetY),
+			toOffsetX = tonumber(cells.toOffsetX),
+			toOffsetY = tonumber(cells.toOffsetY),
+			staggerSeconds = tonumber(cells.staggerSeconds),
+			blockInput = cells.blockInput,
+			restoreOnFinish = cells.restoreOnFinish,
+			audioCueKey = cells.audioCueKey or ""
+		}
+	end
+
+	method boolean Fail(string detail)
+		-- Latches the failure so a rejected catalog costs one parse and one diagnostic, not one per
+		-- caller. Resolve runs once per staggered slot, so re-parsing on failure would turn a single
+		-- bad row into N full dataset re-reads and N identical error lines.
+		self.HasFailed = true
+		log_error("DE-DATA UI_MOTION_PRESET_CATALOG_INVALID " .. detail)
+		return false
+	end
+
+	method boolean EnsureLoaded()
+		-- Stages and validates every motion preset before publishing the catalog atomically.
+		if self.IsReady and self.Presets ~= nil then
+			return true
+		end
+		if self.HasFailed then
+			return false
+		end
+		local dataSet = _DataService:GetTable("UIMotionPresetData")
+		if dataSet == nil then
+			return self:Fail("reason=TABLE_MISSING")
+		end
+		local presets = {}
+		for row = 1, dataSet:GetRowCount() do
+			local presetId = string.upper(dataSet:GetCell(row, "presetId") or "")
+			local enabled = self:ParseBoolean(dataSet:GetCell(row, "enabled"))
+			local blockInput = self:ParseBoolean(dataSet:GetCell(row, "blockInput"))
+			local restoreOnFinish = self:ParseBoolean(dataSet:GetCell(row, "restoreOnFinish"))
+			if presetId == "" or enabled == nil or blockInput == nil or restoreOnFinish == nil
+				or presets[presetId] ~= nil then
+				return self:Fail("row=" .. tostring(row))
+			end
+			if enabled then
+				local preset = self:StagePreset(presetId, {
+					channels = dataSet:GetCell(row, "channels") or "",
+					durationSeconds = dataSet:GetCell(row, "durationSeconds"),
+					delaySeconds = dataSet:GetCell(row, "delaySeconds"),
+					easeKind = dataSet:GetCell(row, "easeKind"),
+					fromScale = dataSet:GetCell(row, "fromScale"),
+					toScale = dataSet:GetCell(row, "toScale"),
+					fromAlpha = dataSet:GetCell(row, "fromAlpha"),
+					toAlpha = dataSet:GetCell(row, "toAlpha"),
+					fromOffsetX = dataSet:GetCell(row, "fromOffsetX"),
+					fromOffsetY = dataSet:GetCell(row, "fromOffsetY"),
+					toOffsetX = dataSet:GetCell(row, "toOffsetX"),
+					toOffsetY = dataSet:GetCell(row, "toOffsetY"),
+					staggerSeconds = dataSet:GetCell(row, "staggerSeconds"),
+					blockInput = blockInput,
+					restoreOnFinish = restoreOnFinish,
+					audioCueKey = dataSet:GetCell(row, "audioCueKey")
+				})
+				if not self:ValidatePreset(preset) then
+					return self:Fail("id=" .. presetId)
+				end
+				presets[presetId] = preset
+			end
+		end
+		return self:Publish(presets)
+	end
+
+	method boolean Publish(table presets)
+		-- Publishes the staged catalog only when every preset shipped code depends on is present.
+		for _, presetId in ipairs(self:RequiredPresetIds()) do
+			if presets[presetId] == nil then
+				return self:Fail("missing=" .. presetId)
+			end
+		end
+		self.Presets = presets
+		self.IsReady = true
+		return true
+	end
+
+	method table Get(string presetId)
+		-- Returns one validated preset, or nil with a diagnostic when the id is not registered.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local normalized = string.upper(presetId or "")
+		local preset = self.Presets[normalized]
+		if preset == nil then
+			log_error("DE-UI MOTION_PRESET_MISSING id=" .. tostring(presetId))
+			return nil
+		end
+		return preset
+	end
+
+	method boolean Has(string presetId)
+		-- Reports registration without emitting a diagnostic, for optional-preset callers.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		return self.Presets[string.upper(presetId or "")] ~= nil
+	end
+
+	method integer Count()
+		-- Reports how many presets are live, used by the readiness log and by tooling.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local count = 0
+		for _, _ in pairs(self.Presets) do
+			count += 1
+		end
+		return count
+	end
+
+	method table Resolve(string presetId, table overrides)
+		-- Copies a preset and applies caller overrides so one call site can retune any number.
+		local preset = self:Get(presetId)
+		if preset == nil then
+			return nil
+		end
+		local resolved = self:StagePreset(preset.presetId, {
+			channels = "", durationSeconds = preset.durationSeconds,
+			delaySeconds = preset.delaySeconds, easeKind = preset.easeKind,
+			fromScale = preset.fromScale, toScale = preset.toScale,
+			fromAlpha = preset.fromAlpha, toAlpha = preset.toAlpha,
+			fromOffsetX = preset.fromOffsetX, fromOffsetY = preset.fromOffsetY,
+			toOffsetX = preset.toOffsetX, toOffsetY = preset.toOffsetY,
+			staggerSeconds = preset.staggerSeconds, blockInput = preset.blockInput,
+			restoreOnFinish = preset.restoreOnFinish, audioCueKey = preset.audioCueKey
+		})
+		resolved.channels = {}
+		for channel, _ in pairs(preset.channels) do
+			resolved.channels[channel] = true
+		end
+		if overrides == nil then
+			return resolved
+		end
+		return self:ApplyOverrides(resolved, overrides)
+	end
+
+	method table ApplyOverrides(table resolved, table overrides)
+		-- Applies only recognized numeric or flag overrides, then revalidates the merged preset.
+		local numericKeys = { "durationSeconds", "delaySeconds", "fromScale", "toScale",
+			"fromAlpha", "toAlpha", "fromOffsetX", "fromOffsetY", "toOffsetX", "toOffsetY",
+			"staggerSeconds" }
+		for _, key in ipairs(numericKeys) do
+			local value = tonumber(overrides[key])
+			if value ~= nil then
+				resolved[key] = value
+			end
+		end
+		if overrides.easeKind ~= nil and overrides.easeKind ~= "" then
+			resolved.easeKind = string.upper(overrides.easeKind)
+		end
+		if overrides.audioCueKey ~= nil then
+			resolved.audioCueKey = overrides.audioCueKey
+		end
+		if overrides.blockInput ~= nil then
+			resolved.blockInput = overrides.blockInput == true
+		end
+		if overrides.restoreOnFinish ~= nil then
+			resolved.restoreOnFinish = overrides.restoreOnFinish == true
+		end
+		if not self:ValidatePreset(resolved) then
+			log_error("DE-UI MOTION_PRESET_OVERRIDE_INVALID id=" .. tostring(resolved.presetId))
+			return nil
+		end
+		return resolved
+	end
+
+	method boolean FailColors(string detail)
+		-- Latches the color failure for the same reason Fail latches the preset failure.
+		self.HaveColorsFailed = true
+		log_error("DE-DATA UI_MOTION_COLOR_CATALOG_INVALID " .. detail)
+		return false
+	end
+
+	method boolean EnsureColorsLoaded()
+		-- Stages and validates the motion module's own typed RGBA rows before publishing them.
+		if self.Colors ~= nil then
+			return true
+		end
+		if self.HaveColorsFailed then
+			return false
+		end
+		local dataSet = _DataService:GetTable("UIMotionColorData")
+		if dataSet == nil then
+			return self:FailColors("reason=TABLE_MISSING")
+		end
+		local colors = {}
+		for row = 1, dataSet:GetRowCount() do
+			local styleId = string.upper(dataSet:GetCell(row, "styleId") or "")
+			local enabled = self:ParseBoolean(dataSet:GetCell(row, "enabled"))
+			if styleId == "" or enabled == nil or colors[styleId] ~= nil then
+				return self:FailColors("row=" .. tostring(row))
+			end
+			if enabled then
+				local channels = { tonumber(dataSet:GetCell(row, "r")), tonumber(dataSet:GetCell(row, "g")),
+					tonumber(dataSet:GetCell(row, "b")), tonumber(dataSet:GetCell(row, "a")) }
+				for _, channel in ipairs(channels) do
+					if channel == nil or channel < 0 or channel > 1 then
+						return self:FailColors("id=" .. styleId)
+					end
+				end
+				colors[styleId] = Color(channels[1], channels[2], channels[3], channels[4])
+			end
+		end
+		self.Colors = colors
+		return true
+	end
+
+	method any GetColor(string styleId)
+		-- Returns one validated motion color, or nil with a diagnostic when the id is unknown.
+		if not self:EnsureColorsLoaded() then
+			return nil
+		end
+		local color = self.Colors[string.upper(styleId or "")]
+		if color == nil then
+			log_error("DE-UI MOTION_COLOR_MISSING id=" .. tostring(styleId))
+			return nil
+		end
+		return color
+	end
+
+	method void OnBeginPlay()
+		-- Loads the motion preset and color catalogs before any screen requests a preset.
+		if self:EnsureLoaded() and self:EnsureColorsLoaded() then
+			log("DE-DATA UI_MOTION_PRESETS_OK count=" .. tostring(self:Count()))
+		else
+			log_error("DE-DATA UI_MOTION_PRESETS_INVALID")
+		end
+	end
+
+end

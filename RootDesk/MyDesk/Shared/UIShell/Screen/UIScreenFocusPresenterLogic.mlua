@@ -17,20 +17,9 @@ script UIScreenFocusPresenterLogic extends Logic
 			log_warning("DE-FOCUS DIM_MISSING screen=" .. tostring(screen) .. " path=" .. dimPath)
 			return
 		end
-		local canvas = dimEntity.CanvasGroupComponent
-		local sprite = dimEntity.SpriteGUIRendererComponent
-		local alpha = policy.dimAlphaBp / 10000
-		if canvas ~= nil then
-			canvas.GroupAlpha = alpha
-			canvas.BlocksRaycasts = policy.blockDimInput
-			canvas.Interactable = false
-		end
-		if sprite ~= nil then
-			local color = sprite.Color
-			sprite.Color = Color(color.r, color.g, color.b, alpha)
-			sprite.RaycastTarget = policy.blockDimInput
-		end
-		dimEntity.Enable = true
+		-- The motion module owns the dim from here: it seals input, applies this policy's alpha to
+		-- the dim sprite, and fades the backdrop in instead of snapping it on.
+		_UIMotionLogic:Spotlight(dimEntity, policy.dimAlphaBp / 10000, policy.blockDimInput)
 		log("DE-FOCUS OWNER_DIM screen=" .. tostring(screen)
 			.. " alphaBp=" .. tostring(policy.dimAlphaBp)
 			.. " blockInput=" .. tostring(policy.blockDimInput))

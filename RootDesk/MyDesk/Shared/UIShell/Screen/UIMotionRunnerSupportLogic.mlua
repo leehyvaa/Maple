@@ -1,0 +1,345 @@
+@Logic
+script UIMotionRunnerSupportLogic extends Logic
+
+	property table Tokens = nil
+
+	property table Timers = nil
+
+	property table Captured = nil
+
+	property table Pending = nil
+
+	property table Warned = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Prepares the shared per-entity motion ledger the whole UI motion module runs on.
+		self.Tokens = {}
+		self.Timers = {}
+		self.Captured = {}
+		self.Pending = {}
+		self.Warned = {}
+		log("DE-UI MOTION_RUNNER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureLedger()
+		-- Recreates the ledger tables when a session boundary or a cold call order cleared them.
+		if self.Tokens == nil then
+			self.Tokens = {}
+		end
+		if self.Timers == nil then
+			self.Timers = {}
+		end
+		if self.Captured == nil then
+			self.Captured = {}
+		end
+		if self.Pending == nil then
+			self.Pending = {}
+		end
+		if self.Warned == nil then
+			self.Warned = {}
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WarnUncarriedAlpha(Entity target, table preset, table captured)
+		-- A preset that declares ALPHA on an entity with no CanvasGroup animates its other channels
+		-- and drops the fade. ApplyFrame skips it silently, which is exactly the failure a screen
+		-- author cannot see in a log, so say it once per entity and preset instead of never.
+		if preset.channels.ALPHA ~= true or captured.canvas ~= nil then
+			return
+		end
+		local warnKey = tostring(target.Id) .. ":" .. tostring(preset.presetId)
+		if self.Warned[warnKey] == true then
+			return
+		end
+		self.Warned[warnKey] = true
+		log_warning("DE-UI MOTION_ALPHA_CHANNEL_UNCARRIED preset=" .. tostring(preset.presetId)
+			.. " entity=" .. tostring(target.Name) .. " reason=NO_CANVAS_GROUP")
+	end
+
+	@ExecSpace("ClientOnly")
+	method CanvasGroupComponent ResolveCanvas(Entity transformTarget, Entity alphaTarget)
+		-- Uses an explicit alpha entity or the target's own CanvasGroup; never walks up to a parent.
+		if isvalid(alphaTarget) and alphaTarget.CanvasGroupComponent ~= nil then
+			return alphaTarget.CanvasGroupComponent
+		end
+		if isvalid(transformTarget) and transformTarget.CanvasGroupComponent ~= nil then
+			return transformTarget.CanvasGroupComponent
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Capture(Entity target, Entity alphaTarget, table preset)
+		-- Records the live pose plus which channels this run owns, so restore stays surgical.
+		local transform = target.UITransformComponent
+		local canvas = self:ResolveCanvas(target, alphaTarget)
+		local alpha = canvas ~= nil and canvas.GroupAlpha or 1
+		local interactable = true
+		if canvas ~= nil then
+			interactable = canvas.Interactable
+		end
+		return {
+			transform = transform,
+			canvas = canvas,
+			scale = Vector3(transform.UIScale.x, transform.UIScale.y, transform.UIScale.z),
+			position = Vector2(transform.anchoredPosition.x, transform.anchoredPosition.y),
+			alpha = alpha,
+			-- A target parked at alpha 0 by an earlier hide must not lock every later fade to 0.
+			alphaBase = alpha > 0 and alpha or 1,
+			interactable = interactable,
+			channels = preset.channels
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Restore(table captured)
+		-- Puts back only the channels the run touched, so unrelated live layout edits survive.
+		if captured == nil or captured.channels == nil then
+			return
+		end
+		local transform = captured.transform
+		local channels = captured.channels
+		if transform ~= nil then
+			if channels.SCALE == true or channels.SCALE_X == true or channels.SCALE_Y == true then
+				transform.UIScale = captured.scale
+			end
+			if channels.OFFSET == true then
+				transform.anchoredPosition = captured.position
+			end
+		end
+		if captured.canvas ~= nil then
+			if channels.ALPHA == true then
+				captured.canvas.GroupAlpha = captured.alpha
+			end
+			captured.canvas.Interactable = captured.interactable
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleasePending(string key)
+		-- Undoes the displaced pose a previous non-restoring preset intentionally left behind.
+		self:EnsureLedger()
+		local pending = self.Pending[key]
+		if pending == nil then
+			return
+		end
+		self.Pending[key] = nil
+		self:Restore(pending)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearKey(string key)
+		-- Invalidates the running motion for one key and drops its timer without touching visuals.
+		self:EnsureLedger()
+		self.Tokens[key] = (self.Tokens[key] or 0) + 1
+		local timerId = self.Timers[key]
+		if timerId ~= nil and timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
+		self.Timers[key] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(Entity target)
+		-- Stops the in-flight motion for one entity and puts its captured pose back.
+		if not isvalid(target) then
+			return
+		end
+		local key = tostring(target.Id)
+		self:EnsureLedger()
+		local captured = self.Captured[key]
+		self:ClearKey(key)
+		self:Restore(captured)
+		self.Captured[key] = nil
+		self:ReleasePending(key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Abandon(Entity target)
+		-- Stops the in-flight motion but leaves the current visual state exactly where it is.
+		if not isvalid(target) then
+			return
+		end
+		local key = tostring(target.Id)
+		self:ClearKey(key)
+		self:EnsureLedger()
+		self.Captured[key] = nil
+		-- The point of abandoning is that the current pose survives, so the deferred restore a
+		-- non-restoring preset parked here must be dropped too. Leaving it would let the next
+		-- Cancel or Play put back the very pose this call was asked to preserve.
+		self.Pending[key] = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPlaying(Entity target)
+		-- Reports whether this entity currently owns a live motion timer.
+		if not isvalid(target) or self.Timers == nil then
+			return false
+		end
+		local timerId = self.Timers[tostring(target.Id)]
+		return timerId ~= nil and timerId > 0
+	end
+
+	method number Ease(string easeKind, number progress)
+		-- Evaluates one authored easing curve at a clamped progress value.
+		local t = math.max(0, math.min(1, progress))
+		local inverse = 1 - t
+		if easeKind == "LINEAR" then
+			return t
+		end
+		if easeKind == "OUT_QUAD" then
+			return 1 - inverse * inverse
+		end
+		if easeKind == "IN_QUAD" then
+			return t * t
+		end
+		if easeKind == "IN_OUT_CUBIC" then
+			if t < 0.5 then
+				return 4 * t * t * t
+			end
+			local tail = -2 * t + 2
+			return 1 - tail * tail * tail / 2
+		end
+		if easeKind == "OUT_BACK" then
+			local overshoot = 1.70158
+			local shifted = t - 1
+			return 1 + (overshoot + 1) * shifted * shifted * shifted + overshoot * shifted * shifted
+		end
+		return 1 - inverse * inverse * inverse
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFrame(table captured, table preset, number progress)
+		-- Writes one animation frame for every channel the preset declared.
+		local eased = self:Ease(preset.easeKind, progress)
+		local factor = preset.fromScale + (preset.toScale - preset.fromScale) * eased
+		local transform = captured.transform
+		local channels = preset.channels
+		local scaleX = captured.scale.x
+		local scaleY = captured.scale.y
+		if channels.SCALE == true then
+			scaleX = scaleX * factor
+			scaleY = scaleY * factor
+		end
+		if channels.SCALE_X == true then
+			scaleX = scaleX * factor
+		end
+		if channels.SCALE_Y == true then
+			scaleY = scaleY * factor
+		end
+		if channels.SCALE == true or channels.SCALE_X == true or channels.SCALE_Y == true then
+			transform.UIScale = Vector3(scaleX, scaleY, captured.scale.z)
+		end
+		if channels.OFFSET == true then
+			transform.anchoredPosition = Vector2(
+				captured.position.x + preset.fromOffsetX
+					+ (preset.toOffsetX - preset.fromOffsetX) * eased,
+				captured.position.y + preset.fromOffsetY
+					+ (preset.toOffsetY - preset.fromOffsetY) * eased)
+		end
+		if channels.ALPHA == true and captured.canvas ~= nil then
+			captured.canvas.GroupAlpha = captured.alphaBase
+				* (preset.fromAlpha + (preset.toAlpha - preset.fromAlpha) * eased)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Settle(Entity target, string key, table captured, table preset, table options)
+		-- Applies the authored end state, then hides or restores according to the run options.
+		local hideOnFinish = options ~= nil and options.hideOnFinish == true
+		local restoreOnHide = options == nil or options.restoreOnHide ~= false
+		self:EnsureLedger()
+		self.Timers[key] = nil
+		self.Captured[key] = nil
+		if preset.restoreOnFinish then
+			self:Restore(captured)
+		else
+			self:ApplyFrame(captured, preset, 1)
+			if captured.canvas ~= nil then
+				captured.canvas.Interactable = captured.interactable
+			end
+			self.Pending[key] = captured
+		end
+		if hideOnFinish and isvalid(target) then
+			target.Enable = false
+			if restoreOnHide then
+				self:ReleasePending(key)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Play(Entity target, Entity alphaTarget, table preset, table options)
+		-- Runs one resolved preset on one UI transform; reduced motion snaps straight to the end.
+		if not isvalid(target) or target.UITransformComponent == nil or preset == nil then
+			return
+		end
+		self:Cancel(target)
+		self:EnsureLedger()
+		local key = tostring(target.Id)
+		local captured = self:Capture(target, alphaTarget, preset)
+		self:WarnUncarriedAlpha(target, preset, captured)
+		self.Captured[key] = captured
+		local token = self.Tokens[key] or 0
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			self:Settle(target, key, captured, preset, options)
+			return
+		end
+		self:ApplyFrame(captured, preset, 0)
+		if captured.canvas ~= nil and preset.blockInput then
+			captured.canvas.Interactable = false
+		end
+		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
+		if tickSeconds <= 0 then
+			self:Settle(target, key, captured, preset, options)
+			return
+		end
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.Tokens[key] ~= token then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			if not isvalid(target) then
+				self:ClearKey(key)
+				self.Captured[key] = nil
+				self.Pending[key] = nil
+				return
+			end
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed += math.max(0, now - previous)
+			previous = now
+			if elapsed < preset.delaySeconds then
+				return
+			end
+			local progress = math.min(1, (elapsed - preset.delaySeconds) / preset.durationSeconds)
+			self:ApplyFrame(captured, preset, progress)
+			if progress >= 1 then
+				_TimerService:ClearTimer(timerId)
+				self:Settle(target, key, captured, preset, options)
+			end
+		end, tickSeconds)
+		self.Timers[key] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every motion timer so a later play session cannot inherit an in-flight token.
+		for _, timerId in pairs(self.Timers or {}) do
+			if timerId ~= nil and timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+		end
+		self.Tokens = {}
+		self.Timers = {}
+		self.Captured = {}
+		self.Pending = {}
+		self.Warned = {}
+	end
+
+end

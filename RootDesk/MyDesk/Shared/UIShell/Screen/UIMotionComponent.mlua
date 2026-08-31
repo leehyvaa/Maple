@@ -1,0 +1,170 @@
+@Component
+script UIMotionComponent extends Component
+
+	@Description("Preset row id from UIMotionPresetData. This alone is enough to make the entity animate.")
+	property string PresetId = "POP_IN"
+
+	@Description("Play once as soon as this entity starts. Disabled entities never reach OnBeginPlay; call PlayNow instead.")
+	property boolean PlayOnBeginPlay = true
+
+	@Description("Play again every time the owner enters a map.")
+	property boolean PlayOnMapEnter = false
+
+	@Description("Seconds. 0 keeps the preset duration.")
+	property number DurationSeconds = 0
+
+	@Description("Seconds before the motion starts. Negative keeps the preset delay.")
+	property number DelaySeconds = -1
+
+	@Description("Start scale multiplier. 0 or less keeps the preset value.")
+	property number FromScale = 0
+
+	@Description("End scale multiplier. 0 or less keeps the preset value.")
+	property number ToScale = 0
+
+	@Description("Start alpha 0-1. Negative keeps the preset value.")
+	property number FromAlpha = -1
+
+	@Description("End alpha 0-1. Negative keeps the preset value.")
+	property number ToAlpha = -1
+
+	@Description("Easing curve name. Empty keeps the preset curve. LINEAR OUT_QUAD IN_QUAD OUT_CUBIC IN_OUT_CUBIC OUT_BACK")
+	property string EaseKind = ""
+
+	@Description("Use the four offset numbers below instead of the preset offsets.")
+	property boolean OverrideOffsets = false
+
+	@Description("Start offset X in UI pixels. Used only when OverrideOffsets is on.")
+	property number FromOffsetX = 0
+
+	@Description("Start offset Y in UI pixels. Used only when OverrideOffsets is on.")
+	property number FromOffsetY = 0
+
+	@Description("End offset X in UI pixels. Used only when OverrideOffsets is on.")
+	property number ToOffsetX = 0
+
+	@Description("End offset Y in UI pixels. Used only when OverrideOffsets is on.")
+	property number ToOffsetY = 0
+
+	@Description("After this entity settles, reveal its slots one after another.")
+	property boolean StaggerChildren = false
+
+	@Description("Container whose children cascade. Empty uses this entity.")
+	property Entity SlotParent = ""
+
+	@Description("Preset each cascading slot plays.")
+	property string SlotPresetId = "CASCADE_ITEM"
+
+	@Description("Seconds between two slots. Negative keeps the slot preset stagger.")
+	property number SlotStaggerSeconds = -1
+
+	@Description("Slots per row. 0 cascades as a flat list; a positive value cascades row by row.")
+	property integer SlotColumns = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Runs the authored entrance once the owning UI entity is live, when the author asked for it.
+		if self.PlayOnBeginPlay then
+			self:PlayNow()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnMapEnter(Entity enteredMap)
+		-- Replays the entrance on every map arrival for HUD pieces that persist across screens.
+		if self.PlayOnMapEnter then
+			self:PlayNow()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildOverrides()
+		-- Turns the inspector numbers into a preset override table, skipping every unset field.
+		local overrides = {}
+		if self.DurationSeconds > 0 then
+			overrides.durationSeconds = self.DurationSeconds
+		end
+		if self.DelaySeconds >= 0 then
+			overrides.delaySeconds = self.DelaySeconds
+		end
+		if self.FromScale > 0 then
+			overrides.fromScale = self.FromScale
+		end
+		if self.ToScale > 0 then
+			overrides.toScale = self.ToScale
+		end
+		if self.FromAlpha >= 0 then
+			overrides.fromAlpha = self.FromAlpha
+		end
+		if self.ToAlpha >= 0 then
+			overrides.toAlpha = self.ToAlpha
+		end
+		if self.EaseKind ~= "" then
+			overrides.easeKind = self.EaseKind
+		end
+		if self.OverrideOffsets then
+			overrides.fromOffsetX = self.FromOffsetX
+			overrides.fromOffsetY = self.FromOffsetY
+			overrides.toOffsetX = self.ToOffsetX
+			overrides.toOffsetY = self.ToOffsetY
+		end
+		return overrides
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildSlotOptions()
+		-- Turns the inspector cascade numbers into the stagger options the sequencer understands.
+		local options = {}
+		if self.SlotStaggerSeconds >= 0 then
+			options.staggerSeconds = self.SlotStaggerSeconds
+		end
+		if self.SlotColumns > 0 then
+			options.columns = self.SlotColumns
+		end
+		return options
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayNow()
+		-- Plays the configured preset on this entity, then cascades its slots when asked to.
+		local preset = _UIMotionPresetCatalogLogic:Resolve(self.PresetId, self:BuildOverrides())
+		if preset == nil then
+			return
+		end
+		-- SCREEN_ENTER, POP_IN and PRESS are also rows in this catalog, so an author can legitimately
+		-- point this component at a preset UIPresentationMotionLogic still drives. Two engines each
+		-- capturing "the authored pose" would leave the entity parked at the loser's mid-animation
+		-- value, so make this component the single owner of its entity before capturing.
+		_UIPresentationMotionLogic:Cancel(self.Entity)
+		_UIMotionRunnerSupportLogic:Play(self.Entity, nil, preset, nil)
+		_UIMotionLogic:PlayCue(preset.audioCueKey)
+		if not self.StaggerChildren then
+			return
+		end
+		local slotParent = isvalid(self.SlotParent) and self.SlotParent or self.Entity
+		_UIMotionSequenceSupportLogic:ScheduleStep(self.Entity,
+			preset.delaySeconds + preset.durationSeconds,
+			{ kind = "STAGGER", target = slotParent, presetId = self.SlotPresetId,
+				options = self:BuildSlotOptions() })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideNow(string exitPresetId)
+		-- Plays an exit preset and disables the entity, restoring its authored pose afterwards.
+		local preset = _UIMotionPresetCatalogLogic:Resolve(exitPresetId, nil)
+		if preset == nil then
+			return
+		end
+		_UIMotionRunnerSupportLogic:Play(self.Entity, nil, preset,
+			{ hideOnFinish = true, restoreOnHide = true })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Stops any motion on this entity so a removed entity leaves no live timer. PlayNow claims
+		-- ownership from the legacy engine, so release both rather than leaving that one running.
+		_UIMotionRunnerSupportLogic:Cancel(self.Entity)
+		_UIPresentationMotionLogic:Cancel(self.Entity)
+	end
+
+end
