@@ -25,7 +25,7 @@
 | 화면 상태별 BGM | - | `BGMTrackData.csv` | `trackId` PK, `stateKey`별 복수 후보 |
 | 던전 | `DungeonCatalogData.csv` | 노드 지도는 아래 그래프 데이터셋과 `ui/ManualExplorationUI.ui` | `nodeMapId` → `graphId` |
 | 플레이어 영속성 도메인 | `PersistenceDomainData.csv` | - | `domainKey` PK, `componentType` → 플레이어 저장 컴포넌트 |
-| 연맹 규칙·임무·상점·아이덴티티·전쟁 | `AllianceRuleData.csv` 외 5개 연맹 데이터셋 | 아이덴티티 비주얼을 붙일 때는 `PresentationAssetData.csv` | 영구 `missionId`/`itemId`/`objectiveId`, 상점 grant key → `WalletCurrencyData` |
+| 연맹 규칙·임무·상점·아이덴티티·전쟁 | `AllianceRuleData.csv` 외 5개 연맹 데이터셋 | 아이덴티티 비주얼을 붙일 때는 `PresentationAssetData.csv` | 영구 `missionId`/`itemId`/`objectiveId`, 상점 grant key → `ResourceLedgerData`(store=WALLET) |
 
 `SkillData.csv`와 `EquipmentData.csv`는 이전 ID와 로케일 호환성을 확인하기 위한 레거시 기준표입니다. 새 게임 규칙의 원본으로 사용하지 않습니다. 현재 런타임 규칙은 `SkillCatalogData.csv`와 `EquipmentCatalogData.csv`가 소유합니다. 장비의 대표 저장 호환 ID는 카탈로그의 `legacyAlias`이며, 이미 배포된 다른 ID는 `EquipmentAliasData.csv`에서 보존합니다.
 
@@ -49,6 +49,7 @@
 |---|---|---|
 | `effect` | `SOUND_SERVICE` | 클릭음 등 사운드 효과 |
 | `sprite` | `IMAGE_RUID` | 정적 UI 이미지 |
+| `sprite` | `PARTICLE_SPRITE_RUID` | `UISpriteParticleComponent.SpriteRUID`에 넣는 파티클 텍스처 |
 | `animationclip` | `IMAGE_RUID` | UI에서 재생하는 애니메이션 |
 | `background` | `BACKGROUND_TEMPLATE` | 현재 맵 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 적용하는 배경 template |
 | `damage_skin` | `DATA_REF` | 데미지 스킨 데이터 참조 |
@@ -56,9 +57,27 @@
 
 `assetKey`는 반드시 `CATEGORY.`로 시작해야 하며, 같은 `(category, ownerId, slot)` 조합을 두 번 등록할 수 없습니다.
 
+두 sprite 계약은 대입 방식이 다릅니다. `IMAGE_RUID`은 `DataRef()`로 감싸 렌더러의 `ImageRUID`에 넣고,
+`PARTICLE_SPRITE_RUID`은 순수 32자리 문자열을 `SpriteRUID`에 그대로 넣습니다. `SpriteRUID`의 타입은
+`string`이므로 `DataRef()`로 감싸면 조용히 어긋납니다. 계약 열을 보고 어느 쪽인지 판단합니다.
+
+### 파티클 텍스처는 `.ui`에 authored하지 않습니다
+
+`UISpriteParticleComponent`는 엔티티가 **인스턴스화되는 동안** `SpriteRUID`를 해석합니다. 엔티티가
+아직 enable되기도 전이라, `.ui`에 RUID를 박아 두면 월드가 스트리밍되는 중에 로드 요청이 나가고
+클라이언트가 `RUID(...) is unavailable now`를 남깁니다. 그래서 `.ui`의 `SpriteRUID`는 빈 문자열,
+`PlayOnEnable`은 `false`로 저작하고, 소유 presenter가 첫 재생 시점에 카탈로그에서 RUID를 받아
+대입한 뒤 명시적으로 `Play()`를 부릅니다. 현재 이 방식을 쓰는 자산은 `UI.REWARD_SPARKLE`
+(`ui/MotionOverlayGroup.ui`의 `/RewardBurst/Sparkle`, 소유자 `UIMotionOverlayPresenterLogic`)입니다.
+
+새 파티클을 추가할 때도 같은 순서를 지킵니다 — RUID는 `PresentationAssetData.csv`에
+`PARTICLE_SPRITE_RUID` 계약으로 등록하고, `.ui`에는 넣지 않습니다. 코드 상수로 박는 것도 금지입니다.
+
 ### 화면 타이밍·표시 개수
 
 아바타 공개 대기, 자동탐험 poll/replay 간격, HQ toast 시간, 캐릭터 상세·랭킹·타임라인 표시 행 수처럼 화면에만 의미가 있는 값은 `UIPresentationRuleData.csv`에서 `ruleId`를 찾아 `value`만 수정합니다. `minValue`/`maxValue`, `integerOnly`, `enabled`는 검증 계약이므로 의미를 확인하지 않고 완화하지 않습니다. 시설 정찰 화면 전용 두 값은 `FacilityPresentationRuleData.csv`, 수동탐험 연출은 `ManualPresentationRuleData.csv`, 전투 리플레이 배치·연출은 `ExpeditionPresentationRuleData.csv`가 각각 소유합니다.
+
+UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상·화면 전환)은 `UIPresentationRuleData.csv`가 아니라 `UIMotionPresetData.csv`에서 해당 `presetId` 행의 `durationSeconds`·`delaySeconds`·`easeKind`·`from/to` 값을 고칩니다. `presetId`는 코드가 이름으로 참조하므로 교체하지 말고 행을 추가하고, `channels`·`easeKind`는 화이트리스트 밖 값을 쓰면 카탈로그 전체 로드가 거부됩니다. 공용 틱 간격과 배너·카드 유지 시간만 `UIPresentationRuleData.csv`의 `UI_MOTION_*` 행이 소유합니다. `UIMotionRunnerSupportLogic:Ease`의 곡선 계수는 조절값이 아니라 곡선 정의이므로 CSV로 열지 않습니다(`Docs/Hardcode_Tuning_Exceptions.md` 참조).
 
 소대 인원, 입찰 증가율, 은퇴 가능 레벨, 미니게임 점수 상한은 서버 규칙입니다. 화면 값을 바꾸려는 목적으로 UI presentation 표에 같은 숫자를 추가하지 말고, 각각 `SquadRuleData.csv`, `MarketRuleData.csv`, `SkillSystemRuleData.csv`, `ExplorationNumericRuleData.csv`의 기존 행을 수정합니다. 서버 projector가 내려 주는 DTO가 모든 화면에 동일하게 반영합니다.
 
@@ -103,7 +122,9 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
 
 ### 랜덤 생성 아바타 부위
 
-새 후보 RUID는 `AvatarPartPoolData.csv`에 추가합니다. 이 표는 `category`, `sortOrder`, `ruid`, `enabled`만 가지며, `category`는 `AvatarPartCategoryData.csv`에 선언된 값만 사용하고 같은 카테고리 안에서 `sortOrder`를 중복하지 않습니다. 랜덤 생성 포함 여부와 캐시 전용 여부는 후보마다 반복 입력하지 않고 카테고리 표의 `generationEligible`, `cashOnly`에서 관리합니다.
+새 후보 RUID는 `AvatarPartPoolData.csv`에 추가합니다. 열은 `category`, `sortOrder`, `ruid`, `presentationTag`, `outfitSetId`, `enabled`이며, `category`는 `AvatarPartCategoryData.csv`에 선언된 값만 사용하고 같은 카테고리 안에서 `sortOrder`를 중복하지 않습니다. `presentationTag`는 `MASCULINE`, `FEMININE`, `NEUTRAL` 중 하나를 적습니다. 기존 행은 모두 `NEUTRAL`이므로 실제 아이템을 보며 이 열만 바꾸면 됩니다. 랜덤 생성 포함 여부와 캐시 전용 여부는 후보마다 반복 입력하지 않고 카테고리 표의 `generationEligible`, `cashOnly`에서 관리합니다.
+
+세트로 확인한 `cap`, `coat`, `glove`, `longcoat`, `pants`, `shoes`에는 같은 대문자 snake-case `outfitSetId`를 적습니다. 상의 또는 한벌옷이 세트 기준점이며 같은 ID의 나머지 부위를 우선 조합합니다. 세트 근거가 불확실하면 빈 값으로 두십시오. 현재 원본 풀은 RUID만 있어 자동 판별하지 않았습니다.
 
 `AvatarPartCategoryData.csv`가 각 부위의 정책을 소유합니다.
 
@@ -147,7 +168,7 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
    - `skillId`: 영구 canonical ID
    - `sortOrder`: 같은 `skillClass` 안에서 유일
    - `skillClass`: `SLOT` 또는 `UNIQUE`
-   - `grade`: 슬롯 스킬은 `LOW`/`MID`/`HIGH`/`TOP`, 고유 스킬은 `LOW`/`MID`/`HIGH`
+   - `grade`: 슬롯 스킬은 `COMMON`/`RARE`/`EPIC`/`LEGENDARY`/`ULTIMATE`, 고유 스킬은 `COMMON`/`RARE` (고유는 희소성 표기이며 성능차 없음)
    - `tagsJson`: 빈 배열 금지. 성장 방침은 이 태그로 스킬 그룹을 찾습니다.
    - `requirementsJson`, `effectsJson`: 올바른 JSON. `effectsJson`에는 최소 한 개의 `op`가 필요합니다.
    - `legacyAlias`: `SLOT`은 유일한 호환 ID가 필수입니다. 기존 ID는 재사용하지 않습니다.
@@ -347,7 +368,7 @@ node tools/msw/audit_release.cjs
 | 스킬 실패 보정·최초 보장·계승 계수 | `SkillSystemRuleData.csv` |
 | 치료소 시간·비용·시설 업그레이드 계수 | `LifecycleFacilityData.csv` |
 | 정찰·치료·승급 작업 시간·비용·즉시완료권 | `LifecycleJobData.csv` |
-| 소비 아이템의 실제 효과 | `WalletCurrencyData.csv`의 `effectKind`, `effectValue` |
+| 소비 아이템의 실제 효과 | `ResourceLedgerData.csv`의 `effectKind`, `effectValue` |
 | 캐릭터 관계·명예의 전당 수치 | `CharacterRelationshipRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 이적시장 시간·가격·입찰 규칙 | `MarketRuleData.csv` |

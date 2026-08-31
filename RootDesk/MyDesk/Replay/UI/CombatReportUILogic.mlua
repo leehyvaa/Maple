@@ -7,6 +7,7 @@ script CombatReportUILogic extends Logic
 	property TextGUIRendererComponent TitleText = "23ca6e57-7834-49c0-959b-e642432db574"
 	property TextGUIRendererComponent SummaryText = "e0b07f6c-75a1-4ada-b7c4-69984e94e8d8"
 	property TextGUIRendererComponent BossText = "fcf0e22b-4b61-44e9-aa80-7848b3931fda"
+	property UIMotionComponent WindowMotion = "6385805d-cd3f-4da0-b3b3-9bc5ecb7c60a"
 	property Entity MemberRecyclerEntity = "faeba187-9502-4702-bad3-cd72eb668f4a"
 	property table Handlers = {}
 	property table ViewModel = nil
@@ -57,6 +58,11 @@ script CombatReportUILogic extends Logic
 		end
 		self.ScreenRoot.Enable = true
 		self:Render()
+		-- The window's entrance is authored on the attached motion component, so its numbers are
+		-- tuned in the inspector and this screen only says when to play it.
+		if self.WindowMotion ~= nil then
+			self.WindowMotion:PlayNow()
+		end
 		_AudioCueLogic:Play("UI_REPORT_OPEN")
 		log("DE-COMBAT-REPORT OPEN rows=" .. tostring(#self.ViewModel.rows)
 			.. " name0=" .. tostring(self.ViewModel.rows[1] ~= nil and self.ViewModel.rows[1].displayName or "")
@@ -78,10 +84,16 @@ script CombatReportUILogic extends Logic
 			.. " (" .. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.healing") .. " " .. tostring(model.partyHealing)
 			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.autobattler.report.shield") .. " "
 			.. tostring(model.partyProtectionDone) .. ")"
-		self.BossText.Text = model.bossContributionVisible
-			and (_PresentationCopyCatalogLogic:Text("ui.autobattler.report.boss") .. " "
-				.. tostring(math.floor(model.bossContributionBp / 100)) .. "%")
-			or _PresentationCopyCatalogLogic:Text("ui.autobattler.report.boss_hidden")
+		if model.bossContributionVisible then
+			-- Single-number readout, so it rolls up instead of snapping. The label text is owned by
+			-- the rolling readout while it runs; the hidden branch stays a plain string.
+			_UIMotionLogic:CountUp(self.BossText, 0, math.floor(model.bossContributionBp / 100),
+				_UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_COUNT_UP_SECONDS"),
+				{ prefix = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.boss") .. " ",
+					suffix = "%", groupDigits = true })
+		else
+			self.BossText.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.report.boss_hidden")
+		end
 		self.CurrentAdvice = _ContextAdviceLogic:Evaluate("COMBAT_RESULT", model)
 		self.AdviceButton.Entity.Enable = self.CurrentAdvice ~= nil
 		if self.CurrentAdvice ~= nil and self.AdviceButton.Entity.TextGUIRendererComponent ~= nil then

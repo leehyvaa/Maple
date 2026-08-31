@@ -71,6 +71,35 @@ script ResourceEconomyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table LoadWalletFromLedger()
+		-- Projects the ledger's WALLET store into the wallet-entry shape this class already exposed.
+		-- Validation lives in the ledger, so a bad row fails there and never reaches this projection.
+		if not _ResourceLedgerCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DATASET_MISSING",
+				dataSet = "ResourceLedgerData", row = 0, column = "" }
+		end
+		local walletEntries = {}
+		local ledger = _ResourceLedgerCatalogLogic:GetEntriesByStore("WALLET")
+		local walletOrder = ledger.order
+		for _, walletKey in ipairs(walletOrder) do
+			local entry = ledger.byId[walletKey]
+			if entry == nil then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DATASET_EMPTY",
+					dataSet = "ResourceLedgerData", row = 0, column = "" }
+			end
+			walletEntries[walletKey] = { walletKey = walletKey, category = entry.category,
+				initialAmount = entry.initialAmount, makerTestMinimum = entry.makerTestMinimum,
+				effectKind = entry.effectKind, effectValue = entry.effectValue,
+				sortOrder = entry.sortOrder }
+		end
+		if #walletOrder < 1 then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DATASET_EMPTY",
+				dataSet = "ResourceLedgerData", row = 0, column = "" }
+		end
+		return { ok = true, walletEntries = walletEntries, walletOrder = walletOrder }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Stages wallet, offer, and settlement data so malformed authoring cannot publish a partial catalog.
 		if self.IsReady and self.WalletEntries ~= nil and self.NumberRules ~= nil
@@ -78,16 +107,16 @@ script ResourceEconomyCatalogLogic extends Logic
 			return true
 		end
 		-- DataSet handles are passed to the support parser as `any`; they are not plain tables.
-		local walletData = _DataService:GetTable("WalletCurrencyData")
 		local ruleData = _DataService:GetTable("PlayerResourceRuleData")
 		local choiceData = _DataService:GetTable("RewardChoiceData")
-		if walletData == nil or ruleData == nil or choiceData == nil
-			or walletData:GetRowCount() < 1 or ruleData:GetRowCount() < 1
-			or choiceData:GetRowCount() < 1 then
-			return _ValidationResultLogic:FailFalse("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "WalletCurrencyData", 0, "")
+		if ruleData == nil or choiceData == nil
+			or ruleData:GetRowCount() < 1 or choiceData:GetRowCount() < 1 then
+			return _ValidationResultLogic:FailFalse("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "PlayerResourceRuleData", 0, "")
 		end
-		
-		local walletResult = _ResourceEconomyCatalogSupportLogic:SupportLoadWalletCatalog(walletData)
+		-- The wallet registry moved into ResourceLedgerData, which owns every counted resource in
+		-- one authoring file. This class keeps its wallet-shaped surface so its callers are
+		-- unaffected; it just no longer parses a wallet-only CSV of its own.
+		local walletResult = self:LoadWalletFromLedger()
 		if not walletResult.ok then
 			return _ValidationResultLogic:FailFalse(walletResult.code, walletResult.dataSet, walletResult.row, walletResult.column)
 		end

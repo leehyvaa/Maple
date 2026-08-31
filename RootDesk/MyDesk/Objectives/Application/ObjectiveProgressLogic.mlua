@@ -222,12 +222,18 @@ script ObjectiveProgressLogic extends Logic
 	method table Claim(Entity owner, string objectiveId, string clientActionId)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if not _ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
-		-- Claims one completed objective atomically with its wallet reward.
+		-- Claims one completed objective atomically with its reward.
 		local objective = _ObjectiveCatalogLogic.Objectives ~= nil and _ObjectiveCatalogLogic.Objectives[objectiveId] or nil
 		local questProgress = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievementProgress = owner:GetComponent("script.PlayerAchievementProgressComponent")
 		local progress = objective ~= nil and (objective.kind == "QUEST" and questProgress or achievementProgress) or nil
+		-- Cast both handles: `GetComponent(string)` is typed as the abstract `Component`, and passing
+		-- that where the ledger declares `PlayerResourceComponent` / `PlayerInventoryComponent` is a
+		-- build error (`LEA 1103`), not an Info. Calling a method straight off the abstract handle only
+		-- warns, which is why the previous per-store writer calls needed no cast.
+		---@type PlayerResourceComponent
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if objective == nil or progress == nil or resources == nil or questProgress == nil or achievementProgress == nil then return { ok = false, code = "OBJECTIVE_NOT_FOUND" } end
 		local data = progress:GetData()
@@ -239,25 +245,31 @@ script ObjectiveProgressLogic extends Logic
 		local row = entries[objectiveId]
 		if row == nil or row.state ~= "COMPLETABLE" then return { ok = false, code = "OBJECTIVE_NOT_COMPLETABLE" } end
 		local reward = _HttpService:JSONDecode(objective.rewardJson or "{}")
+		-- Rewards are paid through the ledger instead of being split here by authored shape. The
+		-- shape used to decide the store: `reward.wallet` went to the wallet writer and
+		-- `reward.stackables` to the inventory writer, so an id authored under the wrong key was
+		-- written to a map nothing reads -- gold under `wallet`, and a wallet currency under
+		-- `stackables`. The ledger routes by id, so the authored shape can no longer be wrong.
+		local rewardItems = _ResourceLedgerDomainLogic:ReadAttachmentItems(reward)
+		local rewardPlan = _ResourceLedgerDomainLogic:Classify(rewardItems)
+		if not rewardPlan.ok then return rewardPlan end
 		local participants = {
 			{ target = questProgress, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey },
 			{ target = achievementProgress, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
-		if inventory ~= nil and (reward.stackables ~= nil or reward.equipment ~= nil) then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
+		-- Enlisted off the classified plan, not off the authored keys: a stackable can now arrive
+		-- under `items`, and an inventory write that was never enlisted would be left uncommitted in
+		-- memory and lost at the next load.
+		if inventory ~= nil and (rewardPlan.hasStackable or reward.equipment ~= nil) then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unit.ok then return unit end
-		local wallet = reward.wallet or {}
-		local grant = resources:AddWalletOnce("objective:" .. objectiveId .. ":" .. clientActionId, wallet)
-		if grant == nil or grant.ok ~= true then _PersistenceUnitOfWorkLogic:Rollback(unit) return grant or { ok = false, code = "REWARD_FAILED" } end
-		if reward.stackables ~= nil then
-			if inventory == nil then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "INVENTORY_MISSING" } end
-			for stackableId, amount in pairs(reward.stackables) do
-				local inventoryData = inventory:GetData()
-				local itemGrant = inventory:AddStackableOnce("objective:" .. objectiveId .. ":" .. clientActionId .. ":" .. stackableId, stackableId, math.floor(amount or 0), inventoryData.dataVersion)
-				if not itemGrant.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return itemGrant end
-			end
-		end
+		-- Receipt keys change shape here (`<op>` -> `<op>:wallet`, `<op>:<id>` -> `<op>:stack:<id>`).
+		-- Safe because the claim's real duplicate guard is `row.state`/`claimCount`, committed in the
+		-- same `saveAll` unit as the payout: there is no state where the reward landed and the
+		-- objective still looks claimable. Mail cannot do this -- its per-store receipt IS the guard.
+		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, "objective:" .. objectiveId .. ":" .. clientActionId, rewardItems)
+		if granted == nil or granted.ok ~= true then _PersistenceUnitOfWorkLogic:Rollback(unit) return granted or { ok = false, code = "REWARD_FAILED" } end
 		if reward.equipment ~= nil then
 			if inventory == nil then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "INVENTORY_MISSING" } end
 			for index, equipment in ipairs(reward.equipment) do

@@ -23,6 +23,7 @@ CharacterMetaApplicationLogic,APPLICATION,RootDesk/MyDesk/Character/Application,
 AvatarEquipmentAppearanceLogic,DOMAIN,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
 AvatarMotionPresenterLogic,PRESENTATION,RootDesk/MyDesk/Shared/Presentation,MSW Attack preset shared UI avatar motion layer
 CharacterGenerationCatalogLogic,CATALOG,RootDesk/MyDesk/Character/Catalog,5차 Phase0 자동 등록
+CharacterAvatarPartCatalogSupportLogic,SUPPORT,RootDesk/MyDesk/Character/Catalog,Owns AvatarPartPoolData row parsing and presentation style and outfit set indexes
 CharacterLifecycleCatalogLogic,CATALOG,RootDesk/MyDesk/Character/Catalog,5차 Phase0 자동 등록
 CharacterProgressionRepositoryLogic,REPOSITORY,RootDesk/MyDesk/Character/Catalog,5차 Phase0 자동 등록
 CharacterRelationshipCatalogLogic,CATALOG,RootDesk/MyDesk/Character/Catalog,5차 Phase0 자동 등록
@@ -33,6 +34,7 @@ CharacterDataSupportLogic,SUPPORT,RootDesk/MyDesk/Character/Domain,5차 Phase0 �
 CharacterDomainLogic,DOMAIN,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
 CharacterMetaDomainLogic,DOMAIN,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
 CharacterMetaDomainSupportLogic,SUPPORT,RootDesk/MyDesk/Character/Domain,5차 Phase0 자동 등록
+CharacterAppearanceGenerationSupportLogic,SUPPORT,RootDesk/MyDesk/Character/Domain,Owns deterministic presentation style and outfit set selection
 CharacterMetaDomainPolicyLogic,POLICY,RootDesk/MyDesk/Character/Policy,5차 Phase0 자동 등록
 CharacterPersistencePolicyLogic,POLICY,RootDesk/MyDesk/Character/Policy,5차 Phase0 자동 등록
 GrowthPolicyRulesLogic,POLICY,RootDesk/MyDesk/Character/Policy,5차 Phase0 자동 등록
@@ -216,12 +218,16 @@ SeasonPassApplicationLogic,APPLICATION,RootDesk/MyDesk/Season/Application,5차 P
 CalendarRuleCatalogLogic,CATALOG,RootDesk/MyDesk/Season/Catalog,5차 Phase0 자동 등록
 MonetizationCatalogLogic,CATALOG,RootDesk/MyDesk/Season/Catalog,5차 Phase0 자동 등록
 CommerceEntitlementDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,5차 Phase0 자동 등록
+CommerceShopPurchaseSupportLogic,SUPPORT,RootDesk/MyDesk/Season,상점 주문의 중복·검증·지급 3단계 — 도메인이 줄 예산을 넘겨 분리, 도메인으로 되돌아 호출하지 않는다
 WorldShopCrystalDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,WorldShop receipt and per-SKU first-purchase crystal grant authority
 EntitlementStateDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,5차 Phase0 자동 등록
 SeasonRewardDomainLogic,DOMAIN,RootDesk/MyDesk/Season/Domain,5차 Phase0 자동 등록
 SeasonPassEntitlementLogic,FACADE,RootDesk/MyDesk/Season,5차 Phase0 자동 등록
 SeasonPassUILogic,UI,RootDesk/MyDesk/Season/UI,5차 Phase0 자동 등록
 ShopUILogic,UI,RootDesk/MyDesk/Season/UI,5차 Phase0 자동 등록
+ResourceLedgerCatalogLogic,CATALOG,RootDesk/MyDesk/Economy/Catalog,모든 계수 자원의 단일 등록처 — store가 물리 저장 위치(GOLD/WALLET/STACKABLE), category가 의미 태그
+ResourceLedgerDomainLogic,DOMAIN,RootDesk/MyDesk/Economy/Domain,계수 자원의 분류·라우팅 — id와 raw payload만 받는다. 컴포넌트 핸들이 필요한 지급·소모는 ResourceLedgerSupportLogic
+ResourceLedgerSupportLogic,SUPPORT,RootDesk/MyDesk/Economy,원장의 쓰기 절반 — 플레이어 컴포넌트 핸들을 받아 store별 영수증 writer를 구동한다. DOMAIN 허용 목록에 COMPONENT가 없어 분리
 ResourceEconomyCatalogLogic,CATALOG,RootDesk/MyDesk/Settlement/Catalog,5차 Phase0 자동 등록
 ResourceEconomyCatalogSupportLogic,SUPPORT,RootDesk/MyDesk/Settlement,W8 METHOD_LINE_BUDGET 150→80 catalog load helpers
 SettlementLogic,FACADE,RootDesk/MyDesk/Settlement,5차 Phase0 자동 등록
@@ -337,11 +343,15 @@ SkillCatalogSupportLogic,SUPPORT,RootDesk/MyDesk/Skill/Catalog,5차 Phase0 자�
 SkillDefinitionCatalogLogic,CATALOG,RootDesk/MyDesk/Skill/Catalog,5차 Phase0 자동 등록
 SkillEconomyCatalogLogic,CATALOG,RootDesk/MyDesk/Skill/Catalog,5차 Phase0 자동 등록
 SkillGrowthRuleCatalogLogic,CATALOG,RootDesk/MyDesk/Skill/Catalog,5차 Phase0 자동 등록
+SkillMasteryScalingLogic,CATALOG,RootDesk/MyDesk/Skill/Catalog,슬롯 스킬 숙련도 배율 적용 — powerBp/sensitiveBp 두 트랙을 headless effect 트리와 쿨다운에 투영. CombatSkillCatalogLogic이 예산 한계라 분리
 SkillProjectionDomainLogic,DOMAIN,RootDesk/MyDesk/Skill/Domain,5차 Phase0 자동 등록
 SkillCatalogIntegrityPolicyLogic,POLICY,RootDesk/MyDesk/Skill/Policy,5차 Phase0 자동 등록
 SkillLoadoutPolicyLogic,POLICY,RootDesk/MyDesk/Skill/Policy,5차 Phase0 자동 등록
+SkillMasteryProgressPolicyLogic,POLICY,RootDesk/MyDesk/Skill/Policy,슬롯 숙련도 진행 규칙 — 경험치 누적·레벨업·던전 런 분배·교체 환급 계산의 단일 소유자
 SkillSelectionPolicyLogic,POLICY,RootDesk/MyDesk/Skill/Policy,5차 Phase0 자동 등록
+SkillDescriptionPresenterLogic,PRESENTATION,RootDesk/MyDesk/Skill/Presentation,스킬 툴팁 본문 생성 — 등급 색상·대상·효과 수치를 authored effect row에서 투영
 SkillChoiceUILogic,UI,RootDesk/MyDesk/Skill/UI,5차 Phase0 자동 등록
+SkillMasteryUILogic,UI,RootDesk/MyDesk/Skill/UI,슬롯 숙련도 팝업 — 보유 스킬 목록·숙련의 돌 배분 미리보기·확인 제출
 SpecialFormationRulesLogic,POLICY,RootDesk/MyDesk/Squad/Policy,5차 Phase0 자동 등록
 SquadApplicationLogic,APPLICATION,RootDesk/MyDesk/Squad/Application,5차 Phase0 자동 등록
 SquadDataComponent,AGGREGATE,RootDesk/MyDesk/Squad,5차 Phase0 자동 등록
@@ -456,3 +466,30 @@ CombatFixtureLogic,FIXTURE,RootDesk/MyDesk/Testing,Pierce skill and headless com
 ChampionsFixtureLogic,FIXTURE,RootDesk/MyDesk/Testing,Champions replay scrubbing and six-player round benchmark fixtures
 ChampionsRevampFixtureLogic,FIXTURE,RootDesk/MyDesk/Testing,Champions monthly schedule stage reward and queue fill scenario fixtures
 ManualExplorationEventPresentationSupportLogic,SUPPORT,RootDesk/MyDesk/Exploration/UI,28 P2 분해 신규
+UIMotionPresetCatalogLogic,CATALOG,RootDesk/MyDesk/Shared/Presentation/Catalog,Reusable UI animation preset and motion color catalog
+UIMotionRunnerSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/UIShell/Screen,Generic scale alpha offset tween engine with per-entity cancel and restore
+UIMotionSequenceSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/UIShell/Screen,Staggered slot cascade card swap and rolling number sequencer
+UIMotionLogic,UISHELL,RootDesk/MyDesk/Shared/UIShell/Screen,One-call public UI animation API over the motion preset catalog
+UIMotionComponent,UISHELL,RootDesk/MyDesk/Shared/UIShell/Screen,Attachable UI animation component with inspector number overrides - shell layer like UIScreenKeyboardInputComponent because it drives shell motion rather than a gameplay use case
+UIMotionOverlayPresenterLogic,PRESENTATION,RootDesk/MyDesk/Shared/UIShell/Screen,Shared notice bar skill cast card and reward burst overlay presenter
+UITransitionStyleSupportLogic,SUPPORT,RootDesk/MyDesk/Shared/UIShell/Screen,Styled screen transitions including cross fade page turn curtain and staggered reveal
+UITransitionOverlaySupportLogic,SUPPORT,RootDesk/MyDesk/Shared/UIShell/Screen,Single owner of the shared transition overlay sheet and its loading tip
+LeagueCatalogLogic,CATALOG,RootDesk/MyDesk/League/Catalog,Expedition league tier rule and team-name catalog
+LeagueEmblemCatalogLogic,CATALOG,RootDesk/MyDesk/League/Catalog,Expedition mark shield crest catalog read by both server validation and client rendering
+LeagueTeamDomainLogic,DOMAIN,RootDesk/MyDesk/League/Domain,Season-fixed 12-team league group generation
+LeagueScheduleDomainLogic,DOMAIN,RootDesk/MyDesk/League/Domain,Thirty-round schedule that splits twelve teams into two dungeons
+LeagueMatchDomainLogic,DOMAIN,RootDesk/MyDesk/League/Domain,Match scoring placement and season point award
+LeagueSeasonDomainLogic,DOMAIN,RootDesk/MyDesk/League/Domain,League season state standings and round advance
+LeaguePromotionDomainLogic,DOMAIN,RootDesk/MyDesk/League/Domain,Season-end promotion playoff and relegation judgement
+LeagueTicketPolicyLogic,POLICY,RootDesk/MyDesk/League/Policy,League pass daily grant consume and recharge policy
+LeagueDungeonSelectionPolicyLogic,POLICY,RootDesk/MyDesk/League/Policy,Random themed dungeon selection for the tier grade
+PlayerLeagueComponent,COMPONENT,RootDesk/MyDesk/League/State,Persisted league season standings rosters and pass balance
+LeagueApplicationLogic,APPLICATION,RootDesk/MyDesk/League/Application,League snapshot entry settlement and recharge use cases
+LeagueProjectionSupportLogic,SUPPORT,RootDesk/MyDesk/League,League client DTO projection owned by the league application
+GameRequestBridgeLeagueLogic,BRIDGE,RootDesk/MyDesk/Shared/Networking,League scoped client to server RPC boundary
+GameRequestBridgeProfileLogic,BRIDGE,RootDesk/MyDesk/Shared/Networking,Expedition profile name and mark client to server RPC boundary
+ExpeditionProfileDomainLogic,DOMAIN,RootDesk/MyDesk/Player/Domain,Expedition display name and mark validation rules
+ExpeditionProfileApplicationLogic,APPLICATION,RootDesk/MyDesk/Player/Application,Expedition profile read and write use cases
+LeagueEntryUILogic,UI,RootDesk/MyDesk/League/UI,League match entry screen with roster picking and rival scouting
+HeadquartersLeaguePresenterLogic,PRESENTATION,RootDesk/MyDesk/Expedition/Presentation,Product home league standings panel projection
+ExpeditionProfileUILogic,UI,RootDesk/MyDesk/Player/UI,Expedition identity screen for first play and every later name or mark change

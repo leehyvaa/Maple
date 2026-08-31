@@ -58,7 +58,7 @@ script SkillProjectionDomainLogic extends Logic
 			return false
 		end
 		local keyToFragmentId = {}
-		for _, grade in ipairs({ "LOW", "MID", "HIGH", "TOP" }) do
+		for _, grade in ipairs({ "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }) do
 			local rule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(grade)
 			if rule ~= nil and (rule.characterBalanceKey or "") ~= ""
 					and (rule.fragmentId or "") ~= ""
@@ -93,6 +93,32 @@ script SkillProjectionDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildClientSkillOptions(table gradeEconomy)
+		-- Projects the client-safe slot and unique option lists that back read-only tooltips.
+		-- Split out of BuildClientRuleSnapshot so that method stays inside the line budget.
+		local skillStoneOptions = {}
+		local slotSkillIds = _SkillDefinitionCatalogLogic:GetSlotSkillIds()
+		for _, skillId in ipairs(slotSkillIds) do
+			local skill = self:LookupSlotSkill(skillId)
+			local economy = gradeEconomy[skill.grade]
+			table.insert(skillStoneOptions, { skillId = skillId, legacyAlias = skill.legacyAlias,
+				grade = skill.grade, kind = skill.kind, targetSelector = skill.target_selector,
+				cooldownSec = skill.cooldown_sec or 0, tags = skill.tags or {}, effects = skill.effects or {},
+				retirementLegacyLevel = economy.retirementLegacyLevel,
+				itemId = "skill_stone." .. skillId })
+		end
+		local uniqueSkillOptions = {}
+		local uniqueSkillIds = _SkillDefinitionCatalogLogic:GetUniqueSkillIds()
+		for _, skillId in ipairs(uniqueSkillIds) do
+			local skill = _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId)
+			table.insert(uniqueSkillOptions, { skillId = skillId, grade = skill.generation_grade,
+				kind = "UNIQUE", targetSelector = "SELF", cooldownSec = 0,
+				effects = skill.effects or {} })
+		end
+		return { skillStoneOptions = skillStoneOptions, uniqueSkillOptions = uniqueSkillOptions }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildClientRuleSnapshot()
 		-- Projects only client-safe rules and excludes server-only dataset handles.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
@@ -103,20 +129,13 @@ script SkillProjectionDomainLogic extends Logic
 		local slotUnlocks = {}
 		local slotUnlockRules = _SkillGrowthRuleCatalogLogic:GetSlotUnlocks()
 		for _, rule in ipairs(slotUnlockRules) do
-			table.insert(slotUnlocks, { minLevel = rule.minLevel, slotCount = rule.slotCount })
+			table.insert(slotUnlocks, { minPromotion = rule.minPromotion, slotCount = rule.slotCount,
+				activeAllowed = rule.activeAllowed, topAllowed = rule.topAllowed })
 		end
 		local gradeEconomy = _SkillEconomyCatalogLogic:GetAllGradeRules()
 		local fragmentExchangeRules = {}
 		local awakeningRules = {}
-		local skillStoneOptions = {}
-		local slotSkillIds = _SkillDefinitionCatalogLogic:GetSlotSkillIds()
-		for _, skillId in ipairs(slotSkillIds) do
-			local skill = self:LookupSlotSkill(skillId)
-			local economy = gradeEconomy[skill.grade]
-			table.insert(skillStoneOptions, { skillId = skillId, legacyAlias = skill.legacyAlias,
-				grade = skill.grade, retirementLegacyLevel = economy.retirementLegacyLevel,
-				itemId = "skill_stone." .. skillId })
-		end
+		local skillOptions = self:BuildClientSkillOptions(gradeEconomy)
 		for grade, rule in pairs(gradeEconomy) do
 			if rule.exchangeCost > 0 then
 				table.insert(fragmentExchangeRules, { grade = grade, fragmentId = rule.fragmentId,
@@ -152,12 +171,27 @@ script SkillProjectionDomainLogic extends Logic
 		end
 		local defaultReplacementSlotIndex =
 			math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("DEFAULT_REPLACEMENT_SLOT_INDEX"))
-		return { schemaVersion = 1,
+		-- The mastery curve is client-safe and the popup needs it to preview a spend locally; the
+		-- server still recomputes the advance on confirm, so this is display data only.
+		local masteryLevels = {}
+		for _, rule in ipairs(_SkillGrowthRuleCatalogLogic:GetMasteryLevels()) do
+			table.insert(masteryLevels, { level = rule.level, requiredExp = rule.requiredExp,
+				powerBp = rule.powerBp, sensitiveBp = rule.sensitiveBp })
+		end
+		-- schemaVersion 5: adds the slot-skill mastery curve and stone experience for the popup preview.
+		return { schemaVersion = 5,
+			masteryLevels = masteryLevels,
+			masteryStoneItemId = _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
+			masteryStoneExp = _SkillMasteryProgressPolicyLogic:GetStoneExp(),
+			masterySwapRefundBp = _SkillMasteryProgressPolicyLogic:GetSwapRefundBp(),
 			maxSkillSlots = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount(),
+			maxEquippedActive = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE")),
+			maxEquippedTop = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_TOP")),
 			defaultReplacementSlotIndex = defaultReplacementSlotIndex,
 			retirementMinimumSkillLevel = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("RETIREMENT_MIN_SKILL_LEVEL")),
 			slotUnlocks = slotUnlocks, fragmentExchangeRules = fragmentExchangeRules,
-			awakeningRules = awakeningRules, skillStoneOptions = skillStoneOptions,
+			awakeningRules = awakeningRules, skillStoneOptions = skillOptions.skillStoneOptions,
+			uniqueSkillOptions = skillOptions.uniqueSkillOptions,
 			engravingScrollOptions = engravingScrollOptions }
 	end
 

@@ -304,11 +304,19 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string PromotionResourceLabel(string key)
+		if key == "gold" then return _PresentationCopyCatalogLogic:Text("ui.maintenance.159") end
 		if key == "promotion_seal" then return _PresentationCopyCatalogLogic:Text("ui.report.006") end
 		if key == "ascension_core" then return _PresentationCopyCatalogLogic:Text("ui.report.007") end
 		if key == "high_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore") end
 		if key == "rare_resource" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource") end
 		if key == "expedition_token" then return _PresentationCopyCatalogLogic:Text("shop.currency.expedition_token") end
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		if catalog ~= nil and catalog.items ~= nil and catalog.items[key] ~= nil then
+			return _GrowthItemCatalogLogic:ItemName(catalog, key)
+		end
+		if _InventoryOperationCatalogLogic:ContainsStackable(key) then
+			return _InventoryOperationCatalogLogic:GetStackableDisplayName(key)
+		end
 		return key
 	end
 
@@ -317,48 +325,82 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if snapshot == nil or character == nil then return { mode = "INVALID" } end
 		local characterId = character.characterId or ""
 		local readyId = self:FindPromotionJobId(snapshot, characterId, "READY")
-		if readyId ~= "" then return { mode = "CLAIM", jobId = readyId } end
+		if readyId ~= "" then return { mode = "CLAIM", jobId = readyId, characterName = character.displayName or character.name or characterId } end
 		local runningId = self:FindPromotionJobId(snapshot, characterId, "RUNNING")
 		if runningId ~= "" then return { mode = "RUNNING", jobId = runningId,
-			canAccelerate = self:CanAcceleratePromotion(snapshot, runningId) } end
+			canAccelerate = self:CanAcceleratePromotion(snapshot, runningId), characterName = character.displayName or character.name or characterId } end
 		local rules = snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionRules or {}
 		local maxLevel = rules.maxLevel or 0
 		if maxLevel < 1 then return { mode = "INVALID" } end
-		if (character.level or 1) < maxLevel then
-			return { mode = "LEVEL_REQUIRED", maxLevel = maxLevel }
-		end
 		if (character.promotion or 0) >= (rules.maxPromotion or 0) then
-			return { mode = "PROMOTION_MAX" }
+			return { mode = "PROMOTION_MAX", characterName = character.displayName or character.name or characterId }
 		end
 		local promotion = character.promotion or 0
 		local rule = (rules.byPromotion or {})[promotion] or (rules.byPromotion or {})[tostring(promotion)]
 		if rule == nil then return { mode = "INVALID" } end
+
+		local currentLevel = character.level or 1
+		local isLevelSufficient = currentLevel >= maxLevel
+
 		local wallet = snapshot.wallet or {}
-		local rows = {}
+		local stackables = snapshot.inventory ~= nil and snapshot.inventory.stackables or {}
+		local goldCost = rule.goldCost or 0
+		local ownedGold = snapshot.gold or 0
 		local canAfford = true
-		for key, amount in pairs(rule.costs or {}) do
-			local owned = wallet[key] or 0
-			table.insert(rows, self:PromotionResourceLabel(key) .. "  " .. tostring(owned) .. " / " .. tostring(amount))
-			if owned < amount then canAfford = false end
+		local costs = {}
+		if goldCost > 0 then
+			local isGoldSufficient = ownedGold >= goldCost
+			if not isGoldSufficient then canAfford = false end
+			table.insert(costs, {
+				id = "gold",
+				name = self:PromotionResourceLabel("gold"),
+				owned = ownedGold,
+				required = goldCost,
+				isSufficient = isGoldSufficient
+			})
 		end
-		table.sort(rows)
-		if #rows == 0 then table.insert(rows, _PresentationCopyCatalogLogic:Text("ui.facility.054")) end
-		local durationMs = rule.durationMs or 0
-		local units = snapshot.facilityRules.displayUnits or {}
-		local hourMs = (units.millisecondsPerSecond or 0) * (units.secondsPerMinute or 0) * (units.minutesPerHour or 0)
-		if hourMs < 1 then return { mode = "INVALID" } end
-		local durationText = durationMs <= 0 and _PresentationCopyCatalogLogic:Text("ui.facility.064")
-			or tostring(math.ceil(durationMs / hourMs)) .. _PresentationCopyCatalogLogic:Text("ui.facility.001")
-		local body = _PresentationCopyCatalogLogic:Text("ui.facility.106") .. tostring(character.displayName or character.name or characterId)
-			.. "\nLv." .. tostring(maxLevel) .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.facility.111")
-			.. tostring(promotion) .. " → " .. tostring(promotion + 1)
-			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.facility.001") .. "  " .. durationText
-			.. _PresentationCopyCatalogLogic:Text("ui.facility.094") .. table.concat(rows, "\n")
-		return { mode = "START", canAfford = canAfford, body = body }
+		for key, amount in pairs(rule.costs or {}) do
+			if key ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
+				-- Read the balance out of whichever snapshot map carries the id. This screen used to
+				-- re-derive the store from a catalog the client cannot read, so every warehouse item
+				-- displayed as owned=0. Asking both maps is unambiguous only because the writers now
+				-- refuse a key belonging to another store (`AcceptsIntoStore`); if this preview ever
+				-- disagrees with the server, suspect a balance stranded before those guards.
+				local owned = stackables[key] or wallet[key] or 0
+				local isItemSufficient = owned >= amount
+				if not isItemSufficient then canAfford = false end
+				table.insert(costs, {
+					id = key,
+					name = self:PromotionResourceLabel(key),
+					owned = owned,
+					required = amount,
+					isSufficient = isItemSufficient
+				})
+			end
+		end
+		table.sort(costs, function(a, b)
+			if a.id == "gold" then return true end
+			if b.id == "gold" then return false end
+			return (a.name or "") < (b.name or "")
+		end)
+		local canPromote = isLevelSufficient and canAfford
+		return {
+			mode = "START",
+			characterId = characterId,
+			characterName = character.displayName or character.name or characterId,
+			fromPromotion = promotion,
+			toPromotion = promotion + 1,
+			currentLevel = currentLevel,
+			requiredLevel = maxLevel,
+			isLevelSufficient = isLevelSufficient,
+			canAfford = canAfford,
+			canPromote = canPromote,
+			costs = costs
+		}
 	end
 
 	@ExecSpace("ClientOnly")
-	method string RequestPromotionOperation(any bridge, string characterId, string mode, string jobId)
+	method string RequestPromotionOperation(GameRequestBridgeComponent bridge, string characterId, string mode, string jobId)
 		if bridge == nil or characterId == "" then return "ui.facility.030" end
 		if mode == "CLAIM" then
 			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId,
@@ -387,29 +429,71 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "ACCELERATE", plan.jobId))
 			return
 		end
-		view.PendingCharacterAction = plan.mode
-		view.ReleaseTitleText.Text = view.PromotionQuestionCopy
-		view.ReleaseQuoteText.Text = plan.mode == "LEVEL_REQUIRED" and view.PromotionLevelRequiredCopy
-			or (plan.body or _PresentationCopyCatalogLogic:Text("ui.facility.113"))
-		view.ReleaseConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.059")
-		view.ReleaseCancelButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.063")
-		view.ReleaseConfirmButton.Entity.Enable = plan.mode == "CLAIM" or (plan.mode == "START" and plan.canAfford)
-		if plan.mode == "LEVEL_REQUIRED" or plan.mode == "PROMOTION_MAX" or plan.mode == "INVALID" then
-			view.PendingCharacterAction = "NOTICE"; view.ReleaseConfirmButton.Entity.Enable = true
+		if plan.mode == "PROMOTION_MAX" then
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.166")
+			return
 		end
-		view.ReleaseConfirm.Enable = true
+		if plan.mode == "INVALID" then
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.170")
+			return
+		end
+		if plan.mode == "CLAIM" then
+			view.PendingCharacterAction = "CLAIM"
+			self:ConfirmPromotionAction(view)
+			return
+		end
+		view.PendingCharacterAction = "START"
+		_ExpeditionMaintenancePresenterLogic:ApplyPromotionPlan(plan, {
+			promotionConfirmPopup = view.PromotionConfirmPopup,
+			promotionPopupTitleText = view.PromotionPopupTitleText,
+			promotionCharacterSummaryText = view.PromotionCharacterSummaryText,
+			promotionRequirementTitleText = view.PromotionRequirementTitleText,
+			levelRow = view.PromotionLevelRow, levelNameText = view.PromotionLevelNameText, levelAmountText = view.PromotionLevelAmountText,
+			costRow1 = view.PromotionCostRow1, costRow1NameText = view.PromotionCostRow1NameText, costRow1AmountText = view.PromotionCostRow1AmountText,
+			costRow2 = view.PromotionCostRow2, costRow2NameText = view.PromotionCostRow2NameText, costRow2AmountText = view.PromotionCostRow2AmountText,
+			costRow3 = view.PromotionCostRow3, costRow3NameText = view.PromotionCostRow3NameText, costRow3AmountText = view.PromotionCostRow3AmountText,
+			costRow4 = view.PromotionCostRow4, costRow4NameText = view.PromotionCostRow4NameText, costRow4AmountText = view.PromotionCostRow4AmountText,
+			costRow5 = view.PromotionCostRow5, costRow5NameText = view.PromotionCostRow5NameText, costRow5AmountText = view.PromotionCostRow5AmountText,
+			costRow6 = view.PromotionCostRow6, costRow6NameText = view.PromotionCostRow6NameText, costRow6AmountText = view.PromotionCostRow6AmountText,
+			promotionStatusText = view.PromotionStatusText,
+			promotionConfirmButton = view.PromotionConfirmButton,
+			promotionCancelButton = view.PromotionCancelButton,
+		})
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean ConfirmPromotionAction(ExpeditionMaintenanceUILogic view)
-		if view.PendingCharacterAction == "NOTICE" then return true end
 		if view.PendingCharacterAction ~= "START" and view.PendingCharacterAction ~= "CLAIM" then return false end
 		local mode = view.PendingCharacterAction
 		local jobId = self:FindPromotionJobId(view.Snapshot, view.SelectedCharacterId, "READY")
-		view.PendingCharacterAction = mode == "START" and "START_WAIT" or "CLAIM_WAIT"
-		view.ReleaseConfirm.Enable = false
+		if mode == "CLAIM" then
+			if jobId == "" then return false end
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+				self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "CLAIM", jobId))
+			view.PendingCharacterAction = ""
+			if isvalid(view.PromotionConfirmPopup) then view.PromotionConfirmPopup.Enable = false end
+			return true
+		end
+		local plan = self:BuildPromotionPlan(view.Snapshot, view:FindCharacter())
+		if plan.mode ~= "START" or plan.canPromote ~= true then
+			if isvalid(view.PromotionStatusText) then
+				view.PromotionStatusText.Entity.Enable = true
+				if plan.isLevelSufficient == false and plan.canAfford == false then
+					view.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.169")
+				elseif plan.isLevelSufficient == false then
+					view.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.165")
+				else
+					view.PromotionStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.164")
+				end
+			end
+			return false
+		end
+		view.PendingCharacterAction = "START_WAIT"
+		if isvalid(view.PromotionConfirmPopup) then
+			view.PromotionConfirmPopup.Enable = false
+		end
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-			self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, mode, jobId))
+			self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "START", ""))
 		return true
 	end
 	@ExecSpace("ClientOnly")

@@ -43,9 +43,13 @@ script PresentationAssetCatalogLogic extends Logic
 		local dataSetHandle = dataSet
 		local entries = {}
 		local ownerSlots = {}
+		-- PARTICLE_SPRITE_RUID is a separate sprite contract because its consumer differs at the call
+		-- site: UISpriteParticleComponent.SpriteRUID takes the plain 32-character string, while an
+		-- IMAGE_RUID row is wrapped in DataRef() before it reaches a renderer. Collapsing the two would
+		-- leave the column unable to tell a maintainer which of the two assignments is correct.
 		local allowedContracts = {
 			effect = { SOUND_SERVICE = true },
-			sprite = { IMAGE_RUID = true },
+			sprite = { IMAGE_RUID = true, PARTICLE_SPRITE_RUID = true },
 			animationclip = { IMAGE_RUID = true },
 			background = { BACKGROUND_TEMPLATE = true },
 			damage_skin = { DATA_REF = true },

@@ -35,17 +35,22 @@ script GrowthChoiceLogic extends Logic
 		-- Performs fragment bucket for skill within the script's declared authority.
 		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 		if skill ~= nil then
-			return string.lower(skill.grade == "TOP" and "HIGH" or skill.grade)
+			return string.lower(skill.grade == "ULTIMATE" and "LEGENDARY" or skill.grade)
 		end
 		if skillId == (offerResult.inheritedSkillId or "") then
+			-- Inherited skills originating from a unique skill are absent from the slot skill
+			-- catalog, so the reward grade is derived from the inherited level band instead.
+			-- These must be authored grade ids from SkillGradeEconomyData, not the legacy
+			-- low/mid/high tier words, because RejectSkillChoice feeds this into
+			-- GetGradeEconomyRule to resolve fragmentId and dismantleYield.
 			local level = offerResult.inheritedSkillLevel or 1
-			if level >= _SkillEconomyCatalogLogic:GetMaximumRetirementLegacyLevel() then
-				return "high"
+			if level >= _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_LEVEL3_PLUS_THRESHOLD") then
+				return "legendary"
 			end
-			if level == 2 then
-				return "mid"
+			if level >= _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_LEVEL2_THRESHOLD") then
+				return "epic"
 			end
-			return "low"
+			return "common"
 		end
 		return ""
 	end
@@ -93,6 +98,10 @@ script GrowthChoiceLogic extends Logic
 			end
 		end
 		local replacedSkillId = character.skillSlots[replaceSlot] or ""
+		-- Priced before the metadata rewrite below, which is what clears the old skill's mastery.
+		-- The count is returned rather than credited here because this layer has no inventory.
+		local masteryRefundStones = replacedSkillId ~= ""
+			and _SkillMasteryProgressPolicyLogic:ComputeSlotSwapRefundStones(character, replaceSlot) or 0
 		character.skillSlots[replaceSlot] = selectedSkillId
 		local metadata = self:EnsureSkillSlotMetadata(character)
 		local inherited = selectedSkillId == (offer.result.inheritedSkillId or "")
@@ -115,7 +124,8 @@ script GrowthChoiceLogic extends Logic
 		offer.result.fragmentedSkillId = ""
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
-		return { ok = true, code = "OK", duplicate = false, offer = offer, skillFragments = character.skillFragments }
+		return { ok = true, code = "OK", duplicate = false, offer = offer,
+			masteryRefundStones = masteryRefundStones, skillFragments = character.skillFragments }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -136,7 +146,7 @@ script GrowthChoiceLogic extends Logic
 		if offer.state ~= "SKILL_CHOICE" or not self:IsOfferedCandidate(offer.result, rejectedSkillId) then
 			return { ok = false, code = "SKILL_CANDIDATE_INVALID" }
 		end
-		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.level or 1)
+		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.promotion or 0)
 		for index = 1, unlocked do
 			if (character.skillSlots["slot" .. tostring(index)] or "") == "" then
 				return { ok = false, code = "SKILL_SLOT_AVAILABLE" }

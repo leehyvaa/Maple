@@ -620,9 +620,11 @@ login/query/claim
 
 - 6개 능력치
 - 레벨 1~10
-- 승급 최대 3회
-- 스킬 슬롯 5개
-- active skill 최대 2개
+- 승급 최대 4회 (1차~4차 승급, 승급 조건 사전 확인 팝업 지원)
+- 스킬 슬롯 5개 (승급 차수에 따라 0차 1개, 1차 2개, 2차 3개, 3차 4개, 4차 5개 순차 해금). 해금 차수는 `SkillSlotUnlockData.minPromotion`이 소유하며 레벨과 무관하다
+- 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극 등급 허용 여부다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다
+- 슬롯 성격 위반은 `SkillLoadoutPolicyLogic:EvaluateSlotKindRule`이 서버·클라이언트 공통으로 판정하고 `ACTIVE_SLOT_RESTRICTED` / `TOP_SLOT_RESTRICTED`를 반환한다. 궁극 스킬에 스탯 요구 조건은 없다
+- 스킬 장착/교체: 기장착 슬롯 선택 시 교체 확인 팝업 모달, 슬롯 성격 위반 시 장착 제한 알림 모달
 - 잠재력 cap과 성장 정책
 - 경상·중상·회복 상태
 - pending level-up 저장 후 사용자 선택
@@ -651,6 +653,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 - Scout: EMPTY → RUNNING → READY → CLAIMED 또는 CANCELLED
 - Treatment/Promotion: CREATED → RUNNING → READY → CLAIMED 또는 CANCELLED
 - 교관은 은퇴 캐릭터의 허용 스킬 하나를 상속한다.
+- 교관 스냅샷은 정비하기 목록·상세 표시를 위해 은퇴 당시 대원 이름과 원본 대원 ID를 함께 보존한다.
 - claim에서만 캐릭터 생성·부상 회복·승급 효과를 적용한다.
 
 ### 11.6 차원 결정 상점·원정 보급·차원 결정 충전
@@ -1112,7 +1115,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | 화면 영역 | 현재 역할 |
 |---|---|
 | 원정대 운영실 | 정비하기·탐험하기·이적시장·우편함·시즌패스 등 상위 진입 |
-| 정비하기 | 대원·성장·장비·탐험 편성 프리셋 관리 |
+| 정비하기 | 대원·교관(목록/상세/배정/해제)·성장·장비·탐험 편성 프리셋 관리 |
 | 탐험하기 | 3개 소대 현황 → 던전 선택 → 수동/자동 방식 선택 |
 | 수동 노드맵 | 규모별 그래프, 대원 marker 이동, 발견 정보와 경쟁 소대 표시 |
 | 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |
@@ -1121,6 +1124,10 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | 규칙 도감 | 수동 탐험 맵 헤더 던전명 배지 오른쪽 [도움말] 진입, 데이터 기반 주제 목록·상세·관련 주제와 원래 화면 복귀 |
 
 캐릭터는 정적 단일 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Coat/Pants 또는 Longcoat, Shoes, 1H/2H Weapon avatar item RUID를 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. 편성에서는 전신을, 운영실에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. 전투 replay는 전신 avatar를 재사용하며 권위 판정을 월드 actor 물리에 의존하지 않는다.
+
+대원 기록 외형 선택의 좌우 버튼은 클라이언트에서 헤어·얼굴·모자·상의·한벌옷·하의·장갑·신발·망토의 독립 인덱스만 변경하고 `PreviewAppearance` 읽기 요청을 보낸다. 서버는 캐릭터 소유권, 모든 부위 인덱스 범위, `outfitMode`, 보유 날개를 검증한 뒤 `CharacterGenerationCatalogLogic`의 현재 풀로 일회성 17슬롯 외형을 반환하며 저장과 외형 토큰 차감은 수행하지 않는다. 커스터마이즈 미리보기에서는 장착 전투 장비 합성을 제외해 선택한 기본 복장을 그대로 보여 준다. 상의·하의 선택은 `COAT_PANTS`, 한벌옷 선택은 `LONGCOAT` 모드로 전환하며, 일반 망토와 캐시 날개는 동일한 Cape 슬롯에서 날개가 우선한다. 클라이언트는 최신 request id와 일치하는 응답만 받아 RUID를 프리로드한 다음 `AvatarGUIRendererComponent`의 `CostumeManagerComponent`에 적용하므로 빠른 연속 입력의 역순 응답이 이전 미리보기를 덮지 않는다.
+
+캐릭터 생성은 엔진 성별 대신 저장 필드 `appearanceStyle(MASCULINE|FEMININE)`을 사용한다. `AvatarPartPoolData.presentationTag`가 같은 성향이거나 `NEUTRAL`인 파츠만 자동 생성 후보가 되며, 명시적 커스터마이징 인덱스는 전체 풀을 순회해 착용을 제한하지 않는다. 자동 생성은 `outfitSetId`가 있는 상의/한벌옷을 기준으로 같은 세트의 하의·장갑·신발·모자를 우선 해석하지만, 사용자가 직접 바꾼 뒤에는 각 부위 인덱스와 `outfitMode`가 정본이다. `AppearanceCode`에도 모든 독립 부위 인덱스를 포함해 replay 및 저장 재구성에서 선택 결과를 유지한다.
 
 문서에 화면이 나열되어 있다는 사실만으로 구현 완료를 주장하지 않는다. 각 화면은 UIBuilder 검증과 Maker 실제 입력·스크린샷·runtime log를 통과해야 한다.
 
@@ -1142,21 +1149,22 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 ### 17.6 공용 화면 전환·배지·온보딩
 
-- 모든 등록 Navigate 액션은 `UITransitionRouteData`의 정책을 거쳐 `FADING_OUT → LOADING → FADING_IN`으로 전환된다. 전환 계층은 입력을 차단하고 timeout/예외 시 안전하게 해제한다.
+- 등록 Navigate 액션은 `UITransitionRouteData`의 `presetKey`에 따라 두 경로로 갈린다. `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK`는 `UITransitionStyleSupportLogic`이 소유하고, 나머지(`CROSS_FADE`·`QUICK`)는 기존 검은 화면 `FADING_OUT → LOADING → FADING_IN`으로 전환된다. 두 경로 모두 입력을 차단하고 timeout/예외 시 안전하게 해제하며, 완료 시 동일한 `DE-UI TRANSITION_DONE` 계약을 emit한다. 로딩 팁이 필요한 큰 전환(전투·탐험 진입·종료)은 의도적으로 후자에 남긴다. 두 경로가 공유하는 `TransitionGroup` 시트는 `UITransitionOverlaySupportLogic`이 이름 기반 `Claim`/`Release`로 단독 소유하고, 새 Navigate는 `AbortInFlight()`로 진행 중 route를 회수(`TRANSITION_SUPERSEDED`/`TRANSITION_STYLE_SUPERSEDED`)한 뒤에야 시작하며, 스타일 route도 `UI_TRANSITION_TIMEOUT_SECONDS` watchdog(`TRANSITION_STYLE_RECOVER`)을 갖는다.
 - 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 빨간 점 표시, source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 본부 UI의 자식 노드를 늘리지 않고 독립 `NotificationBadgeGroup.ui`에서 UIBuilder 주입 target의 월드 모서리를 따라 배치한다.
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
 - 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 무한 대기하지 않고 안전 종료한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
-- `UITransitionLogic`은 `UITransitionRouteData.loadingMode`의 `NONE`/`DATA`/`SCENE`에 따라 팁 표시와 최소 유지 시간만 선택한다. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`, 실제 맵·씬 전환만 `SCENE`으로 분류한다. 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 서버 RPC와 화면 콘텐츠 준비는 각 화면의 `LoadingOverlay`가 계속 소유하고, 알 수 없는 준비율을 가짜 퍼센트로 표시하지 않는다.
+- `UITransitionLogic`은 `UITransitionRouteData.loadingMode`의 `NONE`/`DATA`/`SCENE`에 따라 팁 표시와 최소 유지 시간만 선택하고, 팁 문구의 선택·회전·렌더링은 상태 텍스트를 소유하는 `UITransitionOverlaySupportLogic`이 실행한다. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`, 실제 맵·씬 전환만 `SCENE`으로 분류한다. 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 서버 RPC와 화면 콘텐츠 준비는 각 화면의 `LoadingOverlay`가 계속 소유하고, 알 수 없는 준비율을 가짜 퍼센트로 표시하지 않는다.
 - `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
 - 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링(언어·오디오·감소 모션)은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
 - 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 UIShell `RecycleScrollView`를 사용한다. 상점 페이지 번호는 `UICenteredPagination`이며 페이지당 상품 슬롯은 6개다.
 - 전투 리포트는 `CombatReportProjectorLogic`이 `schemaVersion`, `winner`, `endTick`, `partyStates`와 파티 합계를 읽기 전용 모델로 변환한다. 전투 스냅샷은 `displayName`/`baseName`과 `appearance`를 보존하고, 공개 `partyStates`는 이 값을 대원 행 초상화·이름에 그대로 넘긴다. 이름 필드가 없던 시절에 동결된 진행 중 런은 `PlayerRunStateComponent:ReconcileMemberIdentities()`가 `ManualExplorationApplicationLogic:ManualCommand()` 트랜잭션 안에서 `CharacterDataComponent`의 권위 이름으로 채워 넣으므로, 리포트가 `characterId`로 되돌아가지 않는다. 대원 행 초상화는 `PortraitMask` 안의 oversized `Avatar`를 `PreserveAvatar=None`으로 잘라 맵 노드 파티 HUD와 같은 얼굴을 보이며, 행에 현재 체력은 두지 않는다. 크롭 원본은 `PartyStatusHudPresentationRuleData`이고 `build_combat_report_member_row.cjs`가 행 폭에 맞춰 축소 저작한다. 대원별 출력은 가한 피해·받은 피해·지원량 3개이며, 지원량은 시전자 유효 회복 `healing`과 보호막 제공자 실제 흡수량 `protectionDone`을 합산한다. 지원 막대의 회복·보호막 구간은 파티 전체 지원량을 같은 분모로 사용한다. 행에는 3개 통계의 수치·점유율과 회복·보호막 각각의 수치를 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 필드가 없으면 숨기고, 0 합계의 점유율은 0으로 처리한다.
 - `RequestSetAudioSettings`와 `RequestSetDisplaySettings`는 각각 `Resources.audioSettings`와 `Resources.displaySettings`만 원자 저장한다. UI는 최종 믹스나 접근성 확정 값을 보내지 않고, 실패 시 서버 snapshot으로 복구한다.
-- `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData` 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 등록은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 `OpenExclusive()` 기본값이다.
+- `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData` 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 등록은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 `OpenExclusive()` 기본값이다. 프레젠터는 정책 해석과 dim 경로 결정만 소유하고 실제 적용은 `_UIMotionLogic:Spotlight(dimEntity, dimAlphaBp / 10000, blockDimInput)`에 위임한다. `Spotlight`는 `CanvasGroup`이 있으면 sprite alpha를 1로 두고 group만 정책 alpha까지 페이드하며, 없으면 sprite가 그 alpha를 직접 든다 — 두 채널이 곱해져 요청보다 어두워지지 않는다. 네 모달의 `ScreenRoot/Dim`은 authored `.ui`에 `CanvasGroupComponent`를 갖는다.
 - 공식 대화는 `Navigate("OPEN_DIALOG")`만 사용한다. 기본은 단일 초상화 fallback이다. `DialogParticipantData`의 LEFT·RIGHT 완전한 활성 쌍이 선택형 2인 모듈을 켜고 `DialogScriptData.speakerSlot`이 화자를 지정한다. 현재 `INTRO` 두 행은 비활성이며 한쪽만 활성인 설정은 거부한다. `speakerSlot` 열은 기존 `nextScriptId`/`choiceJson`/`enabled` 뒤에 둔다.
 - `PowerChangeFeedbackLogic`은 장비·스킬·편성·성장처럼 서버가 매칭 전투력을 바꾼 성공 mutation만 같은 `clientActionId`의 before/after snapshot으로 비차단 토스트를 띄운다. 연속 변경은 pending generation을 교체하고 마지막 성공만 표시하며, mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성(`FORMATION_CHANGED`)은 해당 소대 `memberIds`만 합산한다. 클라이언트가 전투력을 재계산하지 않는다. 소대 합산·원인 키 조립은 `PowerChangeFeedbackSupportLogic`이 담당한다.
 - `UIPresentationMotionLogic`은 `SCREEN_ENTER`/`POP_IN`/`PRESS`만 소유하고, 대화 초상화 역할과 로컬 패널 흔들림은 `UIPresentationWidgetMotionLogic`에 위임한다. 대상이 실행 중 사라지면 `AbortMotionKey`가 Restore 없이 타이머와 원본 상태를 버린다.
+- 그 밖의 모든 UI 모션은 `UIMotionLogic` 하나가 공개 진입점이다. 화면은 `Play(entity, presetId)` 한 줄, 수치 재조정이 필요하면 `PlayTuned(entity, presetId, overrides)`를 쓰고, `.ui` 엔티티에 `UIMotionComponent`를 붙이면 진입·닫기 모션이 코드 없이 붙는다. 수치는 전부 `UIMotionPresetData`(preset)와 `UIMotionColorData`(모션 자체 색)가 소유하며 코드에 재생 상수를 두지 않는다. 카탈로그는 채널·easing 화이트리스트와 범위를 fail-closed 검증하고 코드가 이름으로 참조하는 preset이 빠지면 publish 자체를 거부한다. 프레임 적용은 `UIMotionRunnerSupportLogic`, 다단·stagger·카운트업은 `UIMotionSequenceSupportLogic`, 화면 전환 스타일은 `UITransitionStyleSupportLogic`, 전환 오버레이 시트와 로딩 팁은 `UITransitionOverlaySupportLogic`, 배너·스킬 카드·보상 폭죽 오버레이는 `UIMotionOverlayPresenterLogic`이 소유한다. Runner는 preset이 선언한 채널만 캡처·복원하므로 모션 중 일어난 무관한 레이아웃 변경을 덮어쓰지 않고, alpha는 `alphaBase`(현재 alpha가 0이면 1)에 곱해 이전 hide가 이후 fade를 0에 고정하지 못하게 한다. ALPHA 채널 preset인데 대상에 `CanvasGroup`도 sprite alpha 경로도 없으면 조용히 넘기지 않고 entity+preset당 1회 `DE-UI MOTION_ALPHA_CHANNEL_UNCARRIED`를 남긴다. stagger 슬롯의 계산된 delay는 카탈로그의 단일 권위 `MaxDelaySeconds()`로 클램프하고 초과 시 `DE-UI MOTION_STAGGER_DELAY_CLAMPED`를 남긴다(캐스케이드 전체를 중단하지 않는다). `reducedMotion`이면 타이머 없이 종료 상태로 즉시 정착한다. 보상 폭죽은 `Navigate` 커튼 뒤에서 소모되지 않도록 `IsCovered()`가 false가 될 때까지(상한은 `UI_TRANSITION_TIMEOUT_SECONDS`) 재생을 미룬다. `UIMotionComponent`는 컴포넌트이지만 셸 모션을 구동하므로 역할은 `UISHELL`이고, `PlayNow()`는 캡처 전에 `_UIPresentationMotionLogic:Cancel()`으로 legacy 엔진의 소유권을 먼저 회수한다.
 - 카메라 흔들림은 `ScreenShakeData`의 `HIT_CRITICAL`·`HIT_BOSS`만 전투 리플레이 피격에 연결한다. `DAMAGE` cue의 `bossImpact`는 보스가 기본 공격이 아닌 스킬로 가한 피해에만 true인 선택용 메타데이터이며 피해 수식을 바꾸지 않는다. 보스 충격이 치명타보다 우선하고, 같은 키 쿨다운과 활성 흔들림의 낮은 우선순위는 `MAX_OR_REPLACE`로 거부한다.
 - `ContextAdviceLogic`은 받은 피해 과다와 보급 부족을 세션 한정 cooldown·노출 상한으로 제어하며 `TutorialFlowLogic`의 저장·지급·완료 상태를 읽거나 쓰지 않는다.
 

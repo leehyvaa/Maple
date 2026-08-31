@@ -1,0 +1,248 @@
+@Logic
+script LeagueSeasonDomainLogic extends Logic
+
+	property integer HistoryLimit = 8
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league season state transitions are available on the server.
+		log("DE-LEAGUE SEASON_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewStandingsRow()
+		-- Builds one empty standings row so every team starts the season at zero.
+		return { points = 0, performance = 0, played = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateSeason(table request)
+		-- Creates one fixed league season: 12 teams, a 30-round schedule, and empty standings.
+		if request == nil or request.tier == nil then
+			return { ok = false, code = "LEAGUE_SEASON_REQUEST_INVALID" }
+		end
+		local teamResult = _LeagueTeamDomainLogic:BuildSeasonTeams({ seasonSeed = request.seasonSeed,
+			tier = request.tier, ghosts = request.ghosts, playerPower = request.playerPower,
+			playerEmblemId = request.playerEmblemId or "" })
+		if not teamResult.ok then
+			return { ok = false, code = teamResult.code }
+		end
+		local scheduleResult = _LeagueScheduleDomainLogic:BuildSchedule(request.seasonSeed)
+		if not scheduleResult.ok then
+			return { ok = false, code = scheduleResult.code }
+		end
+		local standings = {}
+		for index = 1, #teamResult.teams do
+			standings[index] = self:NewStandingsRow()
+		end
+		local season = {
+			schemaVersion = 1,
+			tierId = request.tier.tierId,
+			seasonIndex = math.max(1, math.floor(request.seasonIndex or 1)),
+			seasonSeed = request.seasonSeed,
+			phase = "REGULAR",
+			currentRound = 1,
+			playerTeamIndex = 1,
+			teams = teamResult.teams,
+			schedule = { rounds = scheduleResult.rounds },
+			standings = standings,
+			history = {},
+			playoff = nil,
+			outcome = nil,
+			pendingMatch = nil,
+			lastMatch = nil,
+			createdAtUtcMs = math.max(0, math.floor(request.nowUtcMs or 0))
+		}
+		log("DE-LEAGUE SEASON_CREATED tier=" .. tostring(season.tierId)
+			.. " index=" .. tostring(season.seasonIndex)
+			.. " teams=" .. tostring(#season.teams)
+			.. " rounds=" .. tostring(#season.schedule.rounds))
+		return { ok = true, code = "OK", season = season }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer TotalRoundCount(table season)
+		-- Returns the regular-season round count declared by the schedule this season was built with.
+		if season == nil or season.schedule == nil or season.schedule.rounds == nil then
+			return 0
+		end
+		return #season.schedule.rounds
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasRemainingRound(table season)
+		-- Reports whether the regular season still has a round left to play.
+		return season ~= nil and season.phase == "REGULAR"
+			and (season.currentRound or 1) <= self:TotalRoundCount(season)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildStandings(table season)
+		-- Ranks all teams by season points, breaking ties on total exploration performance.
+		local rows = {}
+		for teamIndex, team in ipairs(season ~= nil and season.teams or {}) do
+			local row = season.standings ~= nil and season.standings[teamIndex] or nil
+			table.insert(rows, {
+				teamIndex = teamIndex,
+				teamId = team.teamId,
+				teamNameId = team.teamNameId or "",
+				displayName = team.displayName or "",
+				emblemId = team.emblemId or "",
+				isPlayer = team.isPlayer == true,
+				source = team.source or "GENERATED",
+				power = team.power or 0,
+				points = row ~= nil and (row.points or 0) or 0,
+				performance = row ~= nil and (row.performance or 0) or 0,
+				played = row ~= nil and (row.played or 0) or 0
+			})
+		end
+		table.sort(rows, function(left, right)
+			if left.points ~= right.points then
+				return left.points > right.points
+			end
+			if left.performance ~= right.performance then
+				return left.performance > right.performance
+			end
+			return left.teamId < right.teamId
+		end)
+		for rank, row in ipairs(rows) do
+			row.rank = rank
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer FindPlayerRank(table standings)
+		-- Returns the player's current standings rank, or 0 when the player row is missing.
+		for _, row in ipairs(standings or {}) do
+			if row.isPlayer then
+				return row.rank
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyEntries(table season, table entries)
+		-- Commits one match's placements into the season standings.
+		for _, entry in ipairs(entries or {}) do
+			local row = season.standings[entry.teamIndex]
+			if row ~= nil then
+				row.points = (row.points or 0) + (entry.points or 0)
+				row.performance = (row.performance or 0) + (entry.score or 0)
+				row.played = (row.played or 0) + 1
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushHistory(table season, table record)
+		-- Keeps a bounded tail of round results so the client can show recent form.
+		if season.history == nil then
+			season.history = {}
+		end
+		table.insert(season.history, record)
+		while #season.history > self.HistoryLimit do
+			table.remove(season.history, 1)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRegularRound(table season, integer playerScore)
+		-- Resolves the current regular-season round for every team and advances the season cursor.
+		if not self:HasRemainingRound(season) then
+			return { ok = false, code = "LEAGUE_ROUND_UNAVAILABLE" }
+		end
+		local roundIndex = season.currentRound
+		local groups = _LeagueScheduleDomainLogic:ResolveRoundGroups(season.schedule, roundIndex,
+			season.playerTeamIndex)
+		if groups == nil then
+			return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" }
+		end
+		local resolved = _LeagueMatchDomainLogic:ResolveRound({ teams = season.teams,
+			playerGroup = groups.playerGroup, otherGroup = groups.otherGroup,
+			playerTeamIndex = season.playerTeamIndex, playerScore = playerScore,
+			seasonSeed = season.seasonSeed, roundIndex = roundIndex })
+		if not resolved.ok then
+			return resolved
+		end
+		self:ApplyEntries(season, resolved.playerEntries)
+		self:ApplyEntries(season, resolved.otherEntries)
+		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.playerEntries, season.playerTeamIndex)
+		season.currentRound = roundIndex + 1
+		season.lastMatch = { roundIndex = roundIndex, phase = "REGULAR",
+			placement = playerEntry ~= nil and playerEntry.placement or 0,
+			points = playerEntry ~= nil and playerEntry.points or 0,
+			score = playerEntry ~= nil and playerEntry.score or 0,
+			entries = resolved.playerEntries }
+		self:PushHistory(season, { roundIndex = roundIndex, phase = "REGULAR",
+			placement = season.lastMatch.placement, points = season.lastMatch.points,
+			score = season.lastMatch.score })
+		log("DE-LEAGUE ROUND_RESOLVED tier=" .. tostring(season.tierId)
+			.. " round=" .. tostring(roundIndex)
+			.. " placement=" .. tostring(season.lastMatch.placement)
+			.. " points=" .. tostring(season.lastMatch.points))
+		return { ok = true, code = "OK", playerEntry = playerEntry,
+			playerEntries = resolved.playerEntries, otherEntries = resolved.otherEntries,
+			roundIndex = roundIndex }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPlayoffMatch(table season, integer playerScore)
+		-- Resolves one promotion-playoff match and accumulates its score for the final ranking.
+		if season == nil or season.phase ~= "PLAYOFF" or season.playoff == nil then
+			return { ok = false, code = "LEAGUE_PLAYOFF_UNAVAILABLE" }
+		end
+		local playoff = season.playoff
+		local roundIndex = playoff.currentRound or 1
+		local round = playoff.rounds ~= nil and playoff.rounds[roundIndex] or nil
+		if round == nil then
+			return { ok = false, code = "LEAGUE_PLAYOFF_ROUND_MISSING" }
+		end
+		local participants = _LeagueScheduleDomainLogic:DecodeGroup(round.groupA)
+		local resolved = _LeagueMatchDomainLogic:ResolveMatch({ teams = season.teams,
+			participants = participants, playerTeamIndex = season.playerTeamIndex,
+			playerScore = playerScore, seasonSeed = season.seasonSeed,
+			roundIndex = 1000 + roundIndex })
+		if not resolved.ok then
+			return resolved
+		end
+		if playoff.scores == nil then
+			playoff.scores = {}
+		end
+		for _, entry in ipairs(resolved.entries) do
+			local key = tostring(entry.teamIndex)
+			playoff.scores[key] = (playoff.scores[key] or 0) + (entry.score or 0)
+		end
+		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.entries, season.playerTeamIndex)
+		playoff.currentRound = roundIndex + 1
+		season.lastMatch = { roundIndex = roundIndex, phase = "PLAYOFF",
+			placement = playerEntry ~= nil and playerEntry.placement or 0,
+			points = 0, score = playerEntry ~= nil and playerEntry.score or 0,
+			entries = resolved.entries }
+		self:PushHistory(season, { roundIndex = roundIndex, phase = "PLAYOFF",
+			placement = season.lastMatch.placement, points = 0, score = season.lastMatch.score })
+		log("DE-LEAGUE PLAYOFF_MATCH_RESOLVED tier=" .. tostring(season.tierId)
+			.. " match=" .. tostring(roundIndex)
+			.. " placement=" .. tostring(season.lastMatch.placement))
+		return { ok = true, code = "OK", playerEntry = playerEntry, entries = resolved.entries,
+			roundIndex = roundIndex }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasRemainingPlayoffMatch(table season)
+		-- Reports whether the promotion playoff still has a match left to play.
+		if season == nil or season.phase ~= "PLAYOFF" or season.playoff == nil then
+			return false
+		end
+		local rounds = season.playoff.rounds or {}
+		return (season.playoff.currentRound or 1) <= #rounds
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsMatchAvailable(table season)
+		-- Reports whether the account can start any league match right now.
+		return self:HasRemainingRound(season) or self:HasRemainingPlayoffMatch(season)
+	end
+
+end

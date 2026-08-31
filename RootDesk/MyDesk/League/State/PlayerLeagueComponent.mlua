@@ -1,0 +1,171 @@
+@Component
+script PlayerLeagueComponent extends Component
+
+	property string PayloadJson = ""
+
+	property string CachedJson = ""
+
+	property any CachedData = nil
+
+	property integer SeasonHistoryLimit = 6
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads the persisted expedition league season, standings, rosters, and pass balance.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDefaultPayload()
+		-- Builds an empty league record so a returning profile can expand into this domain.
+		return "{\"schemaVersion\":1,\"dataVersion\":1,\"hasSeason\":false,"
+			.. "\"season\":{\"schemaVersion\":1},"
+			.. "\"ticket\":{\"balance\":0,\"grantCycleId\":\"\",\"rechargeCycleId\":\"\",\"rechargeCount\":0},"
+			.. "\"pendingMatch\":{\"active\":false},"
+			.. "\"seasonHistory\":{\"schemaVersion\":1}}"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns the decoded league record with memoized parsing and normalized sub-tables.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("League", payloadJson, self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		if resolved == nil then
+			return nil
+		end
+		resolved.schemaVersion = resolved.schemaVersion or 1
+		resolved.dataVersion = resolved.dataVersion or 1
+		resolved.hasSeason = resolved.hasSeason == true
+		if type(resolved.season) ~= "table" then
+			resolved.season = { schemaVersion = 1 }
+		end
+		resolved.ticket = _LeagueTicketPolicyLogic:NormalizeTicketState(resolved.ticket)
+		if type(resolved.pendingMatch) ~= "table" then
+			resolved.pendingMatch = { active = false }
+		end
+		resolved.pendingMatch.active = resolved.pendingMatch.active == true
+		if type(resolved.seasonHistory) ~= "table" then
+			resolved.seasonHistory = { schemaVersion = 1 }
+		end
+		resolved.seasonHistory.schemaVersion = resolved.seasonHistory.schemaVersion or 1
+		return resolved
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Validates the league schema and refuses a record whose season block is unusable.
+		local data = self:GetData()
+		if data == nil or data.schemaVersion ~= 1 then
+			return false
+		end
+		if type(data.ticket) ~= "table" or type(data.pendingMatch) ~= "table" then
+			return false
+		end
+		if not data.hasSeason then
+			return true
+		end
+		local season = data.season
+		return type(season) == "table" and type(season.tierId) == "string" and season.tierId ~= ""
+			and type(season.teams) == "table" and type(season.standings) == "table"
+			and type(season.schedule) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		-- The league domain shipped at schema 1, so migration only asserts the current shape.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LEAGUE_PAYLOAD_INVALID", changed = false }
+		end
+		if data.schemaVersion ~= 1 then
+			return { ok = false, code = "LEAGUE_SCHEMA_UNSUPPORTED", changed = false }
+		end
+		return { ok = true, code = "OK", changed = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Store(table data)
+		-- Commits league state and marks only its persistence domain dirty.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(data)
+		if safe == nil then
+			log_error("DE-LEAGUE STORE_INVALID")
+			return
+		end
+		safe.dataVersion = (tonumber(safe.dataVersion) or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(safe)
+		self.CachedJson = ""
+		self.CachedData = nil
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save ~= nil then
+			save:MarkDomainDirty(_PersistenceDomainRegistryLogic.LeagueKey)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSeason()
+		-- Returns the live season table, or nil when this account has no league season yet.
+		local data = self:GetData()
+		if data == nil or not data.hasSeason then
+			return nil
+		end
+		return data.season
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetSeason(table data, table season)
+		-- Replaces the active season inside the working record without persisting yet.
+		data.season = season
+		data.hasSeason = season ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushSeasonHistory(table data, table season)
+		-- Records one completed season outcome in a bounded history map for the client summary.
+		if season == nil or season.outcome == nil then
+			return
+		end
+		local key = "S" .. tostring(season.seasonIndex or 0)
+		data.seasonHistory[key] = { seasonIndex = season.seasonIndex or 0, tierId = season.tierId or "",
+			rank = season.outcome.rank or 0, classification = season.outcome.classification or "STAYED",
+			playoffRank = season.outcome.playoffRank or 0 }
+		local keys = {}
+		for historyKey, _ in pairs(data.seasonHistory) do
+			if historyKey ~= "schemaVersion" then
+				table.insert(keys, historyKey)
+			end
+		end
+		if #keys <= self.SeasonHistoryLimit then
+			return
+		end
+		table.sort(keys)
+		for index = 1, #keys - self.SeasonHistoryLimit do
+			data.seasonHistory[keys[index]] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetPendingMatch(table data, table pending)
+		-- Stores the in-flight match contract so a settlement can be matched to its league entry.
+		if pending == nil then
+			data.pendingMatch = { active = false }
+			return
+		end
+		pending.active = true
+		data.pendingMatch = pending
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPendingMatch()
+		-- Returns the in-flight league match contract, or nil when no entry is open.
+		local data = self:GetData()
+		if data == nil or data.pendingMatch == nil or data.pendingMatch.active ~= true then
+			return nil
+		end
+		return data.pendingMatch
+	end
+
+end

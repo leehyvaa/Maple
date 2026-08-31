@@ -46,4 +46,67 @@ script PlayerCoreDataComponent extends Component
 		return data.publicOwnerId or ""
 	end
 
+	@ExecSpace("ServerOnly")
+	method table GetExpeditionProfile()
+		-- Returns the account's public expedition identity: display name and mark.
+		-- Both are optional on purpose. Accounts saved before this feature existed have
+		-- neither, so the fields stay absent rather than forcing a schemaVersion migration,
+		-- and `configured` is what callers use to decide whether to run the first-play setup.
+		local data = self:GetData()
+		local name = data ~= nil and tostring(data.expeditionName or "") or ""
+		local emblemId = data ~= nil and tostring(data.emblemId or "") or ""
+		local owned = {}
+		for _, ownedId in ipairs(data ~= nil and (data.ownedEmblemIds or {}) or {}) do
+			table.insert(owned, tostring(ownedId))
+		end
+		return { name = name, emblemId = emblemId, ownedEmblemIds = owned,
+			configured = name ~= "" and emblemId ~= "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean GrantEmblem(string emblemId)
+		-- Adds one event-granted mark to the account. Idempotent, because a mail claim or an
+		-- event grant can be retried and must not stack duplicate ids in the payload.
+		if emblemId == nil or emblemId == "" then
+			return false
+		end
+		local data = self:GetData()
+		if data == nil then
+			return false
+		end
+		if data.ownedEmblemIds == nil then
+			data.ownedEmblemIds = {}
+		end
+		for _, ownedId in ipairs(data.ownedEmblemIds) do
+			if ownedId == emblemId then
+				return false
+			end
+		end
+		table.insert(data.ownedEmblemIds, emblemId)
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		self.CachedJson = self.PayloadJson
+		self.CachedData = data
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyExpeditionProfile(string expeditionName, string emblemId)
+		-- Writes an already-validated identity onto the account payload. Validation lives in
+		-- ExpeditionProfileDomainLogic; this boundary only persists what it was handed so the
+		-- component keeps a single responsibility and cannot be talked into an unchecked name.
+		local data = self:GetData()
+		if data == nil then
+			return false
+		end
+		data.expeditionName = expeditionName or ""
+		data.emblemId = emblemId or ""
+		-- Same convention as every other domain mutation: the payload version advances so a
+		-- concurrent reader cannot commit over this write with a stale copy.
+		data.dataVersion = (data.dataVersion or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		self.CachedJson = self.PayloadJson
+		self.CachedData = data
+		return true
+	end
+
 end

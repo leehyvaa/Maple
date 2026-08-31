@@ -23,6 +23,21 @@ script CharacterMetaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildAppearanceWithStyle(string ownerProfileCode, string characterId, integer hairIndex,
+		integer faceIndex, integer outfitIndex, string appearanceStyle, string outfitSetId)
+		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
+		return _CharacterGenerationCatalogLogic:BuildAppearanceWithStyle(seed, hairIndex, faceIndex, outfitIndex,
+			appearanceStyle, outfitSetId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearanceFromSelection(string ownerProfileCode, string characterId, table selection,
+		string appearanceStyle)
+		return _CharacterMetaDomainPolicyLogic:BuildAppearanceFromSelection(ownerProfileCode, characterId,
+			selection, appearanceStyle)
+	end
+
+	@ExecSpace("ServerOnly")
 	method string DefaultDisplayName(table character, string ownerProfileCode)
 		-- Provides a deterministic fallback from the 100-plus generated-name pool.
 		local seed = self:StableHash((ownerProfileCode or "") .. ":default-name:"
@@ -516,6 +531,18 @@ script CharacterMetaDomainLogic extends Logic
 			end
 		end
 		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyRename(table data, table character, string baseName, string operationId)
+		-- Commits an already validated player-chosen name. CUSTOM marks the name as bought with a
+		-- rename ticket so presentation drops the generated personality prefix.
+		character.baseName = baseName
+		character.displayName = baseName
+		character.nameSource = "CUSTOM"
+		character.identityVersion = 4
+		self:MarkMetaOperation(data.characterMeta, operationId)
+		data.dataVersion = (data.dataVersion or 1) + 1
 	end
 
 	@ExecSpace("ServerOnly")

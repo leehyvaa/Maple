@@ -237,7 +237,8 @@ script CharacterMetaApplicationLogic extends Logic
 		for _, character in ipairs(data.characters or {}) do
 			table.insert(characters, { characterId = character.characterId, displayName = character.displayName,
 				baseName = character.baseName or character.displayName or "",
-				templateId = character.templateId or "", level = character.level or 1, promotion = character.promotion or 0,
+				nameSource = character.nameSource or "GENERATED", templateId = character.templateId or "",
+				level = character.level or 1, promotion = character.promotion or 0,
 				ability = character.ability or 0, potential = character.potential or 0, stats = character.stats,
 				uniqueSkillId = character.uniqueSkillId or "", uniqueSkillGrade = character.uniqueSkillGrade or "",
 				uniqueSkillLevel = character.uniqueSkillLevel or 1, growthPolicy = character.growthPolicy,
@@ -373,13 +374,20 @@ script CharacterMetaApplicationLogic extends Logic
 			appearanceTokenProductId = (offer ~= nil and offer.productId) or "CASH_APPEARANCE_TOKEN",
 			appearanceTokenPrice = offer ~= nil and offer.price or 3,
 			appearanceTokenCurrencyKey = (offer ~= nil and offer.currencyKey) or "dimension_crystal",
+			renameTokens = refreshed.resourceData.wallet.rename_token or 0,
 			dimensionCrystals = refreshed.resourceData.wallet.dimension_crystal or 0,
 			wingCosmetics = cosmetics.wingCosmetics,
 			appearanceOptions = {
 				counts = {
 					HAIR = _CharacterGenerationCatalogLogic:PoolCount("hair"),
 					FACE = _CharacterGenerationCatalogLogic:PoolCount("face"),
-					OUTFIT = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
+					CAP = _CharacterGenerationCatalogLogic:PoolCount("cap"),
+					COAT = _CharacterGenerationCatalogLogic:PoolCount("coat"),
+					LONGCOAT = _CharacterGenerationCatalogLogic:PoolCount("longcoat"),
+					PANTS = _CharacterGenerationCatalogLogic:PoolCount("pants"),
+					GLOVE = _CharacterGenerationCatalogLogic:PoolCount("glove"),
+					SHOES = _CharacterGenerationCatalogLogic:PoolCount("shoes"),
+					CAPE = _CharacterGenerationCatalogLogic:PoolCount("cape")
 				},
 				wingCosmetics = cosmetics.wingCosmeticOptions
 			},
@@ -440,8 +448,10 @@ script CharacterMetaApplicationLogic extends Logic
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		if code == "OK" then
 			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 			})
 			if not unitOfWork.ok then
 				code = unitOfWork.code
@@ -459,15 +469,16 @@ script CharacterMetaApplicationLogic extends Logic
 					local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
 					code = _CharacterMetaDomainLogic:ValidateBaseName(data, characterId, trimmed)
 					if code == "OK" then
-						character.baseName = trimmed
-						character.displayName = trimmed
-						character.nameSource = "CUSTOM"
-						character.identityVersion = 4
-						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
-						data.dataVersion = (data.dataVersion or 1) + 1
+						-- One rename ticket per committed change. Retrying the same operationId
+						-- cannot double spend because the wallet receipt guards the deduction.
+						local spent = resources:SpendWalletOnce("rename:" .. operationId, { rename_token = 1 })
+						if not spent.ok then code = spent.code end
+					end
+					if code == "OK" then
+						_CharacterMetaDomainLogic:ApplyRename(data, character, trimmed, operationId)
 						characters.PayloadJson = _HttpService:JSONEncode(data)
 						local committed = self:CommitUnitOfWork(unitOfWork,
-							{ reason = "CHARACTER_RENAME", saveAll = false })
+							{ reason = "CHARACTER_RENAME", saveAll = true })
 						if not committed.ok then
 							code = committed.code
 						end
@@ -482,10 +493,81 @@ script CharacterMetaApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string operationId)
+	method table DecodeAppearanceSelection(string selectionCode)
+		-- Parses the compact fixed-order index contract without accepting client-supplied RUIDs.
+		local values = {}
+		for token in string.gmatch(selectionCode or "", "[^|]+") do
+			table.insert(values, token)
+		end
+		if #values ~= 11 then
+			return nil
+		end
+		local selection = { hairIndex = tonumber(values[1]), faceIndex = tonumber(values[2]),
+			outfitIndex = tonumber(values[3]), capIndex = tonumber(values[4]),
+			coatIndex = tonumber(values[5]), longcoatIndex = tonumber(values[6]),
+			pantsIndex = tonumber(values[7]), gloveIndex = tonumber(values[8]),
+			shoesIndex = tonumber(values[9]), capeIndex = tonumber(values[10]),
+			outfitMode = string.upper(values[11] or "") }
+		for _, key in ipairs({ "hairIndex", "faceIndex", "outfitIndex", "capIndex", "coatIndex",
+			"longcoatIndex", "pantsIndex", "gloveIndex", "shoesIndex", "capeIndex" }) do
+			local value = selection[key]
+			if value == nil or value ~= math.floor(value) then
+				return nil
+			end
+		end
+		return selection
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAppearanceSelectionValid(table selection)
+		if selection == nil or (selection.outfitMode ~= "COAT_PANTS" and selection.outfitMode ~= "LONGCOAT") then
+			return false
+		end
+		local limits = {
+			{ key = "hairIndex", category = "hair", minimum = 1 },
+			{ key = "faceIndex", category = "face", minimum = 1 },
+			{ key = "capIndex", category = "cap", minimum = 0 },
+			{ key = "coatIndex", category = "coat", minimum = 0 },
+			{ key = "longcoatIndex", category = "longcoat", minimum = 0 },
+			{ key = "pantsIndex", category = "pants", minimum = 0 },
+			{ key = "gloveIndex", category = "glove", minimum = 1 },
+			{ key = "shoesIndex", category = "shoes", minimum = 1 },
+			{ key = "capeIndex", category = "cape", minimum = 0 }
+		}
+		for _, limit in ipairs(limits) do
+			local value = selection[limit.key]
+			if value < limit.minimum or value > _CharacterGenerationCatalogLogic:PoolCount(limit.category) then
+				return false
+			end
+		end
+		local outfitCount = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
+		if selection.outfitIndex < 1 or selection.outfitIndex > outfitCount then
+			return false
+		end
+		if selection.outfitMode == "LONGCOAT" and selection.longcoatIndex < 1 then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex,
+		integer outfitIndex, string wingCosmeticId, string operationId)
+		-- Preserves the legacy aggregate-outfit command contract for older callers.
+		local selectionCode = table.concat({ tostring(hairIndex), tostring(faceIndex), tostring(outfitIndex),
+			"0", "1", "0", "1", "1", "1", "0", "COAT_PANTS" }, "|")
+		return self:HandleCustomizeParts(userId, characterId, selectionCode, wingCosmeticId, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleCustomizeParts(string userId, string characterId, string selectionCode, string wingCosmeticId, string operationId)
 		-- Validates owned appearance choices and commits the resulting character customization.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
+		local selection = code == "OK" and self:DecodeAppearanceSelection(selectionCode) or nil
+		if code == "OK" and not self:IsAppearanceSelectionValid(selection) then
+			code = "APPEARANCE_INVALID"
+		end
 		if code == "OK" then
 			local characters = owner:GetComponent("script.CharacterDataComponent")
 			local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -499,18 +581,12 @@ script CharacterMetaApplicationLogic extends Logic
 				local data = characters:GetData()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
-				local hairCount = _CharacterGenerationCatalogLogic:PoolCount("hair")
-				local faceCount = _CharacterGenerationCatalogLogic:PoolCount("face")
-				local outfitCount = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
 				if character == nil then
 					code = "CHARACTER_NOT_FOUND"
 				elseif character.runLockId ~= nil and character.runLockId ~= "" then
 					code = "CHARACTER_BUSY"
 				elseif data.characterMeta.appliedOps[operationId] == true then
 					code = "OK"
-				elseif hairIndex < 1 or hairIndex > hairCount or faceIndex < 1 or faceIndex > faceCount
-					or outfitIndex < 1 or outfitIndex > outfitCount then
-					code = "APPEARANCE_INVALID"
 				else
 					local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 					local wingRuid = normalizedWingId ~= ""
@@ -525,10 +601,14 @@ script CharacterMetaApplicationLogic extends Logic
 						if not spent.ok then
 							code = spent.code
 						else
-							character.appearance = _CharacterMetaDomainLogic:BuildAppearance(
-								owner.PlayerComponent.ProfileCode, characterId, hairIndex, faceIndex, outfitIndex)
+							local previousAppearance = character.appearance or {}
+							character.appearance = _CharacterMetaDomainLogic:BuildAppearanceFromSelection(
+								owner.PlayerComponent.ProfileCode, characterId, selection,
+								previousAppearance.appearanceStyle or "")
 							character.appearance.wingCosmeticId = normalizedWingId
-							character.appearance.capeRuid = wingRuid
+							if normalizedWingId ~= "" then
+								character.appearance.capeRuid = wingRuid
+							end
 							_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 							data.dataVersion = (data.dataVersion or 1) + 1
 							characters.PayloadJson = _HttpService:JSONEncode(data)
@@ -546,6 +626,68 @@ script CharacterMetaApplicationLogic extends Logic
 			end
 		end
 		return self:BuildResponse("Customize", code == "OK", code, owner, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleAppearancePreview(string userId, string characterId, integer hairIndex, integer faceIndex,
+		integer outfitIndex, string wingCosmeticId, string operationId)
+		-- Preserves the legacy aggregate-outfit preview contract for older callers.
+		local selectionCode = table.concat({ tostring(hairIndex), tostring(faceIndex), tostring(outfitIndex),
+			"0", "1", "0", "1", "1", "1", "0", "COAT_PANTS" }, "|")
+		return self:HandleAppearancePartsPreview(userId, characterId, selectionCode, wingCosmeticId, operationId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleAppearancePartsPreview(string userId, string characterId, string selectionCode, string wingCosmeticId, string operationId)
+		-- Builds a read-only preview from server-owned catalogs so clients never submit avatar RUIDs.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		local selection = code == "OK" and self:DecodeAppearanceSelection(selectionCode) or nil
+		if code == "OK" and not self:IsAppearanceSelectionValid(selection) then
+			code = "APPEARANCE_INVALID"
+		end
+		local appearance = nil
+		if code == "OK" then
+			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local data = characters ~= nil and characters:GetData() or nil
+			local character = data ~= nil and _CharacterMetaDomainLogic:FindCharacter(data, characterId) or nil
+			if character == nil then
+				code = "CHARACTER_NOT_FOUND"
+			elseif character.runLockId ~= nil and character.runLockId ~= "" then
+				code = "CHARACTER_BUSY"
+			else
+				local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
+				local wingRuid = normalizedWingId ~= ""
+					and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
+				local resources = owner:GetComponent("script.PlayerResourceComponent")
+				local resourceData = resources ~= nil and resources:GetData() or nil
+				if normalizedWingId ~= "" and (wingRuid == "" or resourceData == nil
+					or resourceData.convenience == nil or resourceData.convenience.cosmetics == nil
+					or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
+					code = "COSMETIC_NOT_OWNED"
+				else
+					local previousAppearance = character.appearance or {}
+					local baseAppearance = _CharacterMetaDomainLogic:BuildAppearanceFromSelection(
+						owner.PlayerComponent.ProfileCode, characterId, selection,
+						previousAppearance.appearanceStyle or "")
+					baseAppearance.wingCosmeticId = normalizedWingId
+					if normalizedWingId ~= "" then
+						baseAppearance.capeRuid = wingRuid
+					end
+					appearance = baseAppearance
+					appearance.wingCosmeticId = normalizedWingId
+					log("DE-CHAR APPEARANCE_PREVIEW_RESOLVED request=" .. operationId
+						.. " hair=" .. tostring(selection.hairIndex) .. " face=" .. tostring(selection.faceIndex)
+						.. " cap=" .. tostring(selection.capIndex) .. " coat=" .. tostring(selection.coatIndex)
+						.. " longcoat=" .. tostring(selection.longcoatIndex) .. " pants=" .. tostring(selection.pantsIndex)
+						.. " glove=" .. tostring(selection.gloveIndex) .. " shoes=" .. tostring(selection.shoesIndex)
+						.. " cape=" .. tostring(selection.capeIndex) .. " mode=" .. selection.outfitMode)
+				end
+			end
+		end
+		local payload = code == "OK" and _HttpService:JSONEncode({ requestId = operationId,
+			selection = selection, appearance = appearance }) or ""
+		return { operation = "PreviewAppearance", ok = code == "OK", code = code, payloadJson = payload }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -126,6 +126,40 @@ script CharacterMetaDomainSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean NormalizeCharacterAppearance(table character, string ownerProfileCode)
+		local domain = _CharacterMetaDomainPolicyLogic
+		if character.appearance == nil then
+			character.appearance = domain:BuildAppearance(ownerProfileCode, character.characterId, nil, nil, nil)
+			return true
+		end
+		local previousAppearance = character.appearance
+		local expectedSchema = _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1)
+		if previousAppearance.schemaVersion ~= expectedSchema
+			or previousAppearance.bodyRuid == nil or previousAppearance.bodyRuid == ""
+			or previousAppearance.capIndex == nil then
+			character.appearance = domain:BuildAppearanceWithStyle(ownerProfileCode, character.characterId,
+				previousAppearance.hairIndex, previousAppearance.faceIndex, previousAppearance.outfitIndex,
+				previousAppearance.appearanceStyle or "", previousAppearance.outfitSetId or "")
+			character.appearance.wingCosmeticId = previousAppearance.wingCosmeticId or ""
+			character.appearance.capeRuid = previousAppearance.capeRuid or ""
+			return true
+		end
+		if previousAppearance.appearanceStyle ~= "MASCULINE"
+			and previousAppearance.appearanceStyle ~= "FEMININE" then
+			local appearanceSeed = domain:StableHash((ownerProfileCode or "") .. ":" .. (character.characterId or ""))
+			previousAppearance.appearanceStyle = _CharacterGenerationCatalogLogic:ResolveAppearanceStyle(
+				appearanceSeed, "")
+			previousAppearance.outfitSetId = previousAppearance.outfitSetId or ""
+			return true
+		end
+		if previousAppearance.outfitSetId == nil then
+			previousAppearance.outfitSetId = ""
+			return true
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean NormalizeCharacterIdentity(table character, string ownerProfileCode)
 		local domain = _CharacterMetaDomainPolicyLogic
 		local changed = false
@@ -175,18 +209,7 @@ script CharacterMetaDomainSupportLogic extends Logic
 			character.roleTag = domain:ResolveRoleTag(character)
 			changed = true
 		end
-		if character.appearance == nil then
-			character.appearance = domain:BuildAppearance(ownerProfileCode, character.characterId, nil, nil, nil)
-			changed = true
-		elseif character.appearance.schemaVersion
-			~= _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1) then
-			local legacyAppearance = character.appearance
-			character.appearance = domain:BuildAppearance(ownerProfileCode, character.characterId,
-				legacyAppearance.hairIndex, legacyAppearance.faceIndex, legacyAppearance.outfitIndex)
-			changed = true
-		elseif character.appearance.bodyRuid == nil or character.appearance.bodyRuid == "" then
-			character.appearance = domain:BuildAppearance(ownerProfileCode, character.characterId,
-				character.appearance.hairIndex, character.appearance.faceIndex, character.appearance.outfitIndex)
+		if self:NormalizeCharacterAppearance(character, ownerProfileCode) then
 			changed = true
 		end
 		return changed

@@ -559,14 +559,14 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartLifecycleJob(string kind, string characterId, string clientActionId, any characterData, any resources)
+	method table StartLifecycleJob(string kind, string characterId, string clientActionId, any characterData, any resources, any inventory)
 		-- Keeps the aggregate API stable while lifecycle mutation runs in its support leaf.
 		local data = self:GetData()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartLifecycleJob(
-			data, self, kind, characterId, clientActionId, characterData, resources)
+			data, self, kind, characterId, clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self.PayloadJson = result.payloadJson
 		end
@@ -574,7 +574,7 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources)
+	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources, any inventory)
 		-- Keeps retirement validation and lifecycle mutation inside the same support boundary.
 		local data = self:GetData()
 		if data == nil then
@@ -582,7 +582,7 @@ script PendingJobComponent extends Component
 		end
 		local result = _PendingJobSupportLogic:SupportStartRetirementJob(
 			data, self, characterId, legacySkillId, retirementRewardKind,
-			clientActionId, characterData, resources)
+			clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self.PayloadJson = result.payloadJson
 		end
@@ -613,14 +613,14 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CancelLifecycleJob(string jobId, string clientActionId, any resources)
+	method table CancelLifecycleJob(string jobId, string clientActionId, any resources, any inventory)
 		-- Keeps the aggregate API stable while cancellation and refund run in the support leaf.
 		local data = self:GetData()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportCancelLifecycleJob(
-			data, self, jobId, clientActionId, resources)
+			data, self, jobId, clientActionId, resources, inventory)
 		if result.payloadJson ~= nil then
 			self.PayloadJson = result.payloadJson
 		end

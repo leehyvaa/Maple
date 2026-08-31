@@ -1,0 +1,283 @@
+@Logic
+script UIMotionOverlayPresenterLogic extends Logic
+
+	property Entity BannerRoot = "37b970aa-9643-4296-ba07-6fa06613b75f"
+
+	property TextGUIRendererComponent BannerLabel = "a5d05040-0adf-4b9b-af50-5b6808652841"
+
+	property Entity SkillCardRoot = "9fab0a12-aee4-489d-81f1-c0e6f10533e2"
+
+	property TextGUIRendererComponent SkillCardName = "bc5f2e42-8abc-4e2c-8eba-26e11a12d552"
+
+	property SpriteGUIRendererComponent SkillCardPortrait = "190e9b78-b97f-417f-88e6-5033b27c84f4"
+
+	property Entity RewardBurstRoot = "21a5e7a7-0ec3-42f8-a7d1-9eb7ced50a19"
+
+	property UISpriteParticleComponent SparkleParticle = "fb341f44-9409-457c-ac90-562de8706f57"
+
+	property integer NoticeTimerId = 0
+
+	property integer SkillCardTimerId = 0
+
+	property integer BurstTimerId = 0
+
+	property integer RewardDeferTimerId = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Parks every shared overlay piece off-screen so only an explicit request can reveal one.
+		self:HideAll()
+		if not isvalid(self.BannerRoot) or not isvalid(self.SkillCardRoot)
+			or not isvalid(self.RewardBurstRoot) then
+			log_error("DE-UI MOTION_OVERLAY_INVALID")
+			return
+		end
+		log("DE-UI MOTION_OVERLAY_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideAll()
+		-- Disables the notice bar, the skill card, and the reward burst in one pass.
+		if isvalid(self.BannerRoot) then
+			self.BannerRoot.Enable = false
+		end
+		if isvalid(self.SkillCardRoot) then
+			self.SkillCardRoot.Enable = false
+		end
+		self:ParkBurst()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowNotice(string message)
+		-- Sweeps a thin bar across the screen center with one short line, then lets it drift away.
+		self:ShowNoticeFor(message,
+			_UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_NOTICE_HOLD_SECONDS"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowNoticeFor(string message, number holdSeconds)
+		-- Notice variant with an explicit hold, for callers that need a longer or shorter read.
+		if message == nil or message == "" or not isvalid(self.BannerRoot) or holdSeconds <= 0 then
+			return
+		end
+		if self.NoticeTimerId > 0 then
+			_TimerService:ClearTimer(self.NoticeTimerId)
+			self.NoticeTimerId = 0
+		end
+		if self.BannerLabel ~= nil then
+			self.BannerLabel.Text = message
+		end
+		self.BannerRoot.Enable = true
+		_UIMotionLogic:Play(self.BannerRoot, "BANNER_IN")
+		self.NoticeTimerId = _TimerService:SetTimerOnce(function()
+			self.NoticeTimerId = 0
+			self:HideNotice()
+		end, holdSeconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideNotice()
+		-- Floats the notice bar up while fading it out, then parks it again.
+		if not isvalid(self.BannerRoot) then
+			return
+		end
+		_UIMotionLogic:Hide(self.BannerRoot, "BANNER_OUT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkillCast(string skillName, string portraitRuid)
+		-- Snaps a portrait-and-name card in at the left edge the moment a party member casts.
+		self:ShowSkillCastFor(skillName, portraitRuid,
+			_UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_SKILL_CARD_HOLD_SECONDS"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkillCastFor(string skillName, string portraitRuid, number holdSeconds)
+		-- Skill card variant with an explicit hold so a long cast can keep its card up longer.
+		if skillName == nil or skillName == "" or not isvalid(self.SkillCardRoot)
+			or holdSeconds <= 0 then
+			return
+		end
+		if self.SkillCardTimerId > 0 then
+			_TimerService:ClearTimer(self.SkillCardTimerId)
+			self.SkillCardTimerId = 0
+		end
+		if self.SkillCardName ~= nil then
+			self.SkillCardName.Text = skillName
+		end
+		self:ApplyPortrait(portraitRuid)
+		self.SkillCardRoot.Enable = true
+		_UIMotionLogic:Play(self.SkillCardRoot, "SKILL_CARD_IN")
+		self.SkillCardTimerId = _TimerService:SetTimerOnce(function()
+			self.SkillCardTimerId = 0
+			self:HideSkillCast()
+		end, holdSeconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPortrait(string portraitRuid)
+		-- Shows the caster portrait only when the caller resolved a real project resource for it.
+		if self.SkillCardPortrait == nil then
+			return
+		end
+		local hasPortrait = portraitRuid ~= nil and portraitRuid ~= ""
+		if hasPortrait then
+			self.SkillCardPortrait.ImageRUID = DataRef(portraitRuid)
+		end
+		if isvalid(self.SkillCardPortrait.Entity) then
+			self.SkillCardPortrait.Entity.Enable = hasPortrait
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideSkillCast()
+		-- Drifts the skill card up and out the way a combat log entry should leave the screen.
+		if not isvalid(self.SkillCardRoot) then
+			return
+		end
+		_UIMotionLogic:Hide(self.SkillCardRoot, "SKILL_CARD_OUT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BindSparkleTexture()
+		-- Binds the particle texture on first use instead of authoring it into the `.ui`. A particle
+		-- component resolves its SpriteRUID while the entity is being instantiated -- before the
+		-- entity is even enabled -- so an authored RUID is requested while the world is still
+		-- streaming and the client reports `RUID(...) is unavailable now` at scene start. Binding
+		-- here happens long after load, and one assignment holds for the rest of the session.
+		-- Guarding the wiring here rather than at the call site is what lets a true return stand for
+		-- "the particle exists and carries a texture", so callers need no second check before Play().
+		if self.SparkleParticle == nil then
+			return false
+		end
+		if self.SparkleParticle.SpriteRUID ~= "" then
+			return true
+		end
+		local ruid = _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_SPARKLE")
+		if ruid == nil or ruid == "" then
+			log_warning("DE-UI MOTION_SPARKLE_UNBOUND key=UI.REWARD_SPARKLE")
+			return false
+		end
+		self.SparkleParticle.SpriteRUID = ruid
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ParkBurst()
+		-- Returns the burst to a stopped, hidden state. Stopping matters even though the preset does
+		-- not loop: the hold is operator-tunable down to a fraction of the particle lifetime, so a
+		-- short hold hides the root while the emitter is still running. Play() only restarts a stopped
+		-- particle, so skipping the Stop() here would make every burst after the first one silent.
+		if self.SparkleParticle ~= nil then
+			self.SparkleParticle:Stop()
+		end
+		if isvalid(self.RewardBurstRoot) then
+			self.RewardBurstRoot.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayBurst()
+		-- Fires the celebratory particle ring that frames a reward reveal.
+		if not isvalid(self.RewardBurstRoot) then
+			return
+		end
+		local burstSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_REWARD_BURST_SECONDS")
+		if burstSeconds <= 0 then
+			return
+		end
+		if self.BurstTimerId > 0 then
+			_TimerService:ClearTimer(self.BurstTimerId)
+			self.BurstTimerId = 0
+		end
+		if not self:BindSparkleTexture() then
+			return
+		end
+		-- Park first so a burst requested while the previous one is still running restarts instead of
+		-- calling Play() on an emitter that is not stopped yet.
+		self:ParkBurst()
+		self.RewardBurstRoot.Enable = true
+		self.SparkleParticle:Play()
+		self.BurstTimerId = _TimerService:SetTimerOnce(function()
+			self.BurstTimerId = 0
+			self:ParkBurst()
+		end, burstSeconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScreenCovered()
+		-- Reports whether an opaque sheet currently sits over the screen. The question goes to the
+		-- overlay owner rather than to the two transition machines: only a route that actually took
+		-- the sheet hides the celebration, and asking the owner keeps this presenter out of the
+		-- transition machines' dependency cycle.
+		return _UITransitionOverlaySupportLogic:IsCovered()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentReward(Entity rewardPanel)
+		-- Bursts the reward panel up from a small box and fires the celebration ring behind it.
+		-- Darkening the surroundings belongs to the screen's registered focus policy, which the
+		-- motion module already animates, so requesting a second dim here would fight that owner.
+		self:PlayBurst()
+		if isvalid(rewardPanel) then
+			_UIMotionLogic:Show(rewardPanel, "REWARD_POP")
+		end
+		log("DE-UI MOTION_REWARD_PRESENTED panel=" .. tostring(isvalid(rewardPanel)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayReward(Entity rewardPanel)
+		-- The reward screen is entered through a Navigate, so its Open() runs while the transition
+		-- still covers the screen. Celebrating now would spend the whole burst behind that curtain,
+		-- so wait until the screen is actually handed over. The wait is bounded by the transition's
+		-- own timeout, and a later request replaces this one rather than queueing behind it.
+		if self.RewardDeferTimerId > 0 then
+			_TimerService:ClearTimer(self.RewardDeferTimerId)
+			self.RewardDeferTimerId = 0
+		end
+		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
+		if tickSeconds <= 0 or not self:IsScreenCovered() then
+			self:PresentReward(rewardPanel)
+			return
+		end
+		local timeout = _UIPresentationRuleCatalogLogic:GetNumber("UI_TRANSITION_TIMEOUT_SECONDS")
+		local waited = 0
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.RewardDeferTimerId ~= timerId then
+				_TimerService:ClearTimer(timerId)
+				return
+			end
+			waited += tickSeconds
+			if self:IsScreenCovered() and waited < timeout then
+				return
+			end
+			_TimerService:ClearTimer(timerId)
+			self.RewardDeferTimerId = 0
+			self:PresentReward(rewardPanel)
+		end, tickSeconds)
+		self.RewardDeferTimerId = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every overlay timer so a later play session cannot inherit a pending hide.
+		if self.NoticeTimerId > 0 then
+			_TimerService:ClearTimer(self.NoticeTimerId)
+			self.NoticeTimerId = 0
+		end
+		if self.SkillCardTimerId > 0 then
+			_TimerService:ClearTimer(self.SkillCardTimerId)
+			self.SkillCardTimerId = 0
+		end
+		if self.BurstTimerId > 0 then
+			_TimerService:ClearTimer(self.BurstTimerId)
+			self.BurstTimerId = 0
+		end
+		if self.RewardDeferTimerId > 0 then
+			_TimerService:ClearTimer(self.RewardDeferTimerId)
+			self.RewardDeferTimerId = 0
+		end
+	end
+
+end

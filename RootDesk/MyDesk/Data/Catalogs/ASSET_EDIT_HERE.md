@@ -11,6 +11,7 @@
 | 몬스터 공격·피격·사망 SFX 교체 | `MonsterVisualData.csv`의 `attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`; `AudioCueData.csv`의 `COMBAT_MONSTER_*` 행은 동시 재생 정책만 소유 |
 | PC와 다른 모바일 전용 이미지·효과 교체 | `PresentationAssetVariantData.csv`의 해당 `logicalAssetKey.mobileRuid`만 교체 |
 | 메뉴 알림 빨간 점 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.NOTIFICATION_DOT` |
+| 보상 축포 반짝임 입자 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.REWARD_SPARKLE`; `resourceType=sprite`, `rendererUsage=PARTICLE_SPRITE_RUID`. `ui/MotionOverlayGroup.ui`의 `SpriteRUID`는 비워 두고 `UIMotionOverlayPresenterLogic`이 런타임에 넣는다 — `.ui`에 박으면 씬 시작에 `RUID(...) is unavailable now` 경고가 난다 |
 | 화면 상태별 BGM 후보 교체·추가 | `BGMTrackData.csv` (`trackId`, `stateKey`, `ruid`, `weight`, `volume`) |
 | 전투 피해 숫자의 위치·상승·분산·자릿수 간격·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*`·`DAMAGE_DIGIT_GAP` 행 |
 | Soul Hero 원본 일반·치명타 숫자 이미지 교체 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9`; 공통 교체 시 `PresentationAssetData.csv` fallback도 동기화 |
@@ -22,6 +23,7 @@
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
+| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다 |
 | 전투 스킬 수치·쿨다운 | `CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `CombatEffectData.csv` |
 | 던전 노드 위치·연결·그래프 변형 | `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
@@ -81,4 +83,4 @@
 
 수치·확률·비용·시간·저장 스키마를 바꾸려면 같은 폴더의 `DATA_EDIT_HERE.md`에서 도메인별 원본 CSV를 먼저 찾습니다.
 
-아바타 후보 수와 보유 날개 이름은 서버의 `appearanceOptions` DTO로 자동 투영됩니다. 헤어·얼굴·복장 후보를 추가하거나 날개 상품을 교체할 때 `CharacterDetailUILogic.mlua`의 숫자나 라벨을 수정하지 마세요.
+아바타 후보 수와 보유 날개 이름은 서버의 `appearanceOptions` DTO로 자동 투영됩니다. 헤어·얼굴·모자·상의·한벌옷·하의·장갑·신발·망토 후보를 추가하거나 날개 상품을 교체할 때 `CharacterDetailUILogic.mlua`에 후보 수를 하드코딩하지 마세요. 일반 `cape`와 캐시 날개는 같은 Cape 슬롯을 사용하며 날개 선택 시 날개 RUID가 우선합니다.

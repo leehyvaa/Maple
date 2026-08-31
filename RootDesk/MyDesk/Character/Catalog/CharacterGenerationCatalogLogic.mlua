@@ -9,6 +9,10 @@ script CharacterGenerationCatalogLogic extends Logic
 
 	property table Pools = nil
 
+	property table PartEntries = nil
+
+	property table OutfitSets = nil
+
 	property table CategoryPolicies = nil
 
 	property table CategoryOrder = nil
@@ -75,8 +79,11 @@ script CharacterGenerationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean ValidateGenerationRulePolicy(table rules, table compatibilityRuleIds)
 		local requiredRules = {
-			"APPEARANCE_SCHEMA_VERSION", "APPEARANCE_POOL_VERSION", "MIN_GENERATED_NAME_COUNT",
+			"APPEARANCE_SCHEMA_VERSION", "APPEARANCE_POOL_VERSION", "AVATAR_PART_RUID_LENGTH",
+			"MIN_GENERATED_NAME_COUNT",
 			"MIN_VARIANTS_PER_AVATAR_PART", "OUTFIT_VARIANT_COUNT", "CAP_CHANCE_PERCENT",
+			"APPEARANCE_STYLE_MASCULINE_WEIGHT", "APPEARANCE_STYLE_FEMININE_WEIGHT",
+			"APPEARANCE_MATCHED_TAG_WEIGHT", "APPEARANCE_NEUTRAL_TAG_WEIGHT",
 			"EYE_ACCESSORY_CHANCE_PERCENT", "FACE_ACCESSORY_CHANCE_PERCENT",
 			"SUBWEAPON_CHANCE_PERCENT", "ROSTER_BASE_CAPACITY", "ROSTER_MAX_EXTRA_SLOTS",
 			"STARTER_STANDARD_POTENTIAL", "STARTER_HIGH_POTENTIAL", "STARTER_BASE_ABILITY",
@@ -91,7 +98,9 @@ script CharacterGenerationCatalogLogic extends Logic
 			end
 		end
 		local positiveGenerationRules = {
-			"DETERMINISTIC_GENERATION_VERSION", "OPTIONAL_PART_CHANCE_SCALE_PERCENT",
+			"DETERMINISTIC_GENERATION_VERSION", "AVATAR_PART_RUID_LENGTH",
+			"OPTIONAL_PART_CHANCE_SCALE_PERCENT",
+			"APPEARANCE_STYLE_ROLL_SALT", "APPEARANCE_TAG_GROUP_ROLL_SALT",
 			"DUPLICATE_NAME_SUFFIX_MODULUS", "APPEARANCE_MODE_VARIANT_COUNT",
 			"OUTFIT_EXPLICIT_INDEX_SEED_STRIDE", "POOL_PICK_ROLL_SALT",
 			"OPTIONAL_PART_CHANCE_ROLL_SALT", "OPTIONAL_PART_SEED_ROLL_SALT",
@@ -138,6 +147,8 @@ script CharacterGenerationCatalogLogic extends Logic
 		end
 		if rules.DETERMINISTIC_GENERATION_VERSION
 			~= _DeterministicRandomLogic:GetLegacyCharacterGenerationVersion()
+			or rules.APPEARANCE_STYLE_MASCULINE_WEIGHT + rules.APPEARANCE_STYLE_FEMININE_WEIGHT < 1
+			or rules.APPEARANCE_MATCHED_TAG_WEIGHT + rules.APPEARANCE_NEUTRAL_TAG_WEIGHT < 1
 			or rules.OUTFIT_VARIANT_COUNT < 1
 			or rules.APPEARANCE_MODE_VARIANT_COUNT < 1
 			or rules.ROSTER_BASE_CAPACITY < 1 or rules.ROSTER_MAX_EXTRA_SLOTS < 0
@@ -215,7 +226,8 @@ script CharacterGenerationCatalogLogic extends Logic
 				end
 				local totalGradeWeight = 0
 				for grade, weight in pairs(entry.uniqueGradeWeights) do
-					if (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") or type(weight) ~= "number" or weight < 0 then
+					if (grade ~= "COMMON" and grade ~= "RARE")
+						or type(weight) ~= "number" or weight < 0 then
 						return { ok = false }
 					end
 					totalGradeWeight += weight
@@ -330,51 +342,8 @@ script CharacterGenerationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadAvatarPartPools(any partData, table categoryPolicies, table categoryOrder, table rules)
-		local partDataRows = partData
-		local pools = {}
-		local seenRuid = {}
-		local seenPartOrder = {}
-		for row = 1, partDataRows:GetRowCount() do
-			local category = string.lower(partDataRows:GetCell(row, "category") or "")
-			local sortOrder = tonumber(partDataRows:GetCell(row, "sortOrder"))
-			local ruid = partDataRows:GetCell(row, "ruid")
-			local enabledRaw = partDataRows:GetCell(row, "enabled")
-			local orderKey = category .. ":" .. tostring(sortOrder)
-			if categoryPolicies[category] == nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
-				or not self:IsValidRuid(ruid) or seenRuid[ruid] or seenPartOrder[orderKey]
-				or (enabledRaw ~= "true" and enabledRaw ~= "false") then
-				log_error("DE-ASSET AVATAR_PART_ROW_INVALID row=" .. tostring(row))
-				return { ok = false }
-			end
-			seenRuid[ruid] = true
-			seenPartOrder[orderKey] = true
-			if enabledRaw == "true" then
-				pools[category] = pools[category] or {}
-				table.insert(pools[category], { sortOrder = math.floor(sortOrder), ruid = ruid })
-			end
-		end
-		local partCount = 0
-		for category, entries in pairs(pools) do
-			table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)
-			local values = {}
-			for _, entry in ipairs(entries) do
-				table.insert(values, entry.ruid)
-			end
-			pools[category] = values
-			partCount = partCount + #values
-		end
-		for _, category in ipairs(categoryOrder) do
-			local policy = categoryPolicies[category]
-			local minimum = policy.minimumEnabledCount
-			if policy.generationEligible and category ~= "body" then
-				minimum = math.max(minimum, rules.MIN_VARIANTS_PER_AVATAR_PART)
-			end
-			if minimum > 0 and (pools[category] == nil or #pools[category] < minimum) then
-				log_error("DE-ASSET AVATAR_PART_POOL_TOO_SMALL category=" .. category)
-				return { ok = false }
-			end
-		end
-		return { ok = true, pools = pools, partCount = partCount }
+		return _CharacterAvatarPartCatalogSupportLogic:Load(
+			partData, categoryPolicies, categoryOrder, rules)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -387,7 +356,8 @@ script CharacterGenerationCatalogLogic extends Logic
 		if not parts.ok then
 			return { ok = false }
 		end
-		return { ok = true, pools = parts.pools, categoryPolicies = categories.categoryPolicies,
+		return { ok = true, pools = parts.pools, partEntries = parts.partEntries, outfitSets = parts.outfitSets,
+			categoryPolicies = categories.categoryPolicies,
 			categoryOrder = categories.categoryOrder, partCount = parts.partCount }
 	end
 
@@ -441,6 +411,8 @@ script CharacterGenerationCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		local pools = avatarResult.pools
+		local partEntries = avatarResult.partEntries
+		local outfitSets = avatarResult.outfitSets
 		local categoryPolicies = avatarResult.categoryPolicies
 		local categoryOrder = avatarResult.categoryOrder
 		local partCount = avatarResult.partCount
@@ -449,6 +421,8 @@ script CharacterGenerationCatalogLogic extends Logic
 		self.NonLegacyNames = nonLegacyNames
 		self.LegacyNameSet = legacyNameSet
 		self.Pools = pools
+		self.PartEntries = partEntries
+		self.OutfitSets = outfitSets
 		self.CategoryPolicies = categoryPolicies
 		self.CategoryOrder = categoryOrder
 		self.Rules = rules
@@ -549,17 +523,17 @@ script CharacterGenerationCatalogLogic extends Logic
 	method string RollScoutUniqueGrade(table band, integer seed)
 		-- Draws a unique-skill grade from the selected band's authored weights.
 		if band == nil or type(band.uniqueGradeWeights) ~= "table" or (band.totalGradeWeight or 0) < 1 then
-			return "LOW"
+			return "COMMON"
 		end
 		local roll = self:Roll(seed, band.totalGradeWeight)
 		local cumulative = 0
-		for _, grade in ipairs({ "LOW", "MID", "HIGH" }) do
+		for _, grade in ipairs({ "COMMON", "RARE" }) do
 			cumulative += band.uniqueGradeWeights[grade] or 0
 			if roll < cumulative then
 				return grade
 			end
 		end
-		return "LOW"
+		return "COMMON"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -641,6 +615,15 @@ script CharacterGenerationCatalogLogic extends Logic
 		end
 		return self:PickRuid(category,
 			_DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(seed, selectionSalt), nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveAppearanceStyle(integer seed, string requestedStyle)
+		-- Persists a presentation preference, not an engine-enforced avatar gender.
+		if not self:EnsureLoaded() then
+			return "MASCULINE"
+		end
+		return _CharacterAppearanceGenerationSupportLogic:ResolveStyle(seed, requestedStyle, self.Rules)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -752,63 +735,28 @@ script CharacterGenerationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildAppearance(integer seed, integer hairIndex, integer faceIndex, integer outfitIndex)
-		-- Builds one coherent avatar while excluding cash-only wings and unsupported ear categories.
+		return self:BuildAppearanceWithStyle(seed, hairIndex, faceIndex, outfitIndex, "", "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearanceWithStyle(integer seed, integer hairIndex, integer faceIndex, integer outfitIndex,
+		string requestedStyle, string preferredOutfitSetId)
+		-- Builds one coherent avatar from validated style and outfit-set metadata.
 		if not self:EnsureLoaded() then
 			return nil
 		end
-		local safeSeed = math.max(1, math.abs(seed or 1))
-		local outfitCount = math.max(1, self:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1))
-		local resolvedHairIndex = hairIndex ~= nil and self:WrapIndex(hairIndex, #self.Pools.hair)
-			or (self:MixedRoll(safeSeed, self:GetRuleInteger("HAIR_INDEX_ROLL_SALT", 0), #self.Pools.hair) + 1)
-		local resolvedFaceIndex = faceIndex ~= nil and self:WrapIndex(faceIndex, #self.Pools.face)
-			or (self:MixedRoll(safeSeed, self:GetRuleInteger("FACE_INDEX_ROLL_SALT", 0), #self.Pools.face) + 1)
-		local resolvedOutfitIndex = outfitIndex ~= nil and self:WrapIndex(outfitIndex, outfitCount)
-			or (self:MixedRoll(safeSeed, self:GetRuleInteger("OUTFIT_INDEX_ROLL_SALT", 0), outfitCount) + 1)
-		local outfitStride = self:GetRuleInteger("OUTFIT_EXPLICIT_INDEX_SEED_STRIDE", 0)
-		local outfitSeed = outfitIndex ~= nil and (safeSeed + resolvedOutfitIndex * outfitStride) or safeSeed
-		local modeCount = math.max(1, self:GetRuleInteger("APPEARANCE_MODE_VARIANT_COUNT", 1))
-		local longcoatMode = self:MixedRoll(outfitSeed,
-			self:GetRuleInteger("LONGCOAT_MODE_ROLL_SALT", 0), modeCount) == 0
-		local coatRuid = longcoatMode and "" or self:PickRuid("coat", 0,
-			self:MixedRoll(outfitSeed, self:GetRuleInteger("COAT_INDEX_ROLL_SALT", 0), #self.Pools.coat) + 1)
-		local pantsRuid = longcoatMode and "" or self:PickRuid("pants", 0,
-			self:MixedRoll(outfitSeed, self:GetRuleInteger("PANTS_INDEX_ROLL_SALT", 0), #self.Pools.pants) + 1)
-		local longcoatRuid = longcoatMode and self:PickRuid("longcoat", 0,
-			self:MixedRoll(outfitSeed, self:GetRuleInteger("LONGCOAT_INDEX_ROLL_SALT", 0), #self.Pools.longcoat) + 1) or ""
-		-- Weapons are owned by equipment items (EquipmentVisualData), not base character appearance.
-		return {
-			schemaVersion = self:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1),
-			poolVersion = self:GetRuleInteger("APPEARANCE_POOL_VERSION", 1),
-			seed = safeSeed,
-			hairIndex = resolvedHairIndex,
-			faceIndex = resolvedFaceIndex,
-			outfitIndex = resolvedOutfitIndex,
-			bodyRuid = self:PickRuid("body", _DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(safeSeed,
-				self:GetRuleInteger("BODY_SEED_ROLL_SALT", 0)), nil),
-			capRuid = self:PickOptionalRuid("cap",
-				outfitSeed + self:GetRuleInteger("CAP_OPTIONAL_SEED_OFFSET", 0), self:GetOptionalPartChance("cap")),
-			capeRuid = "",
-			coatRuid = coatRuid,
-			earAccessoryRuid = "",
-			earRuid = "",
-			eyeAccessoryRuid = self:PickOptionalRuid("eyeaccessory",
-				outfitSeed + self:GetRuleInteger("EYE_ACCESSORY_OPTIONAL_SEED_OFFSET", 0),
-				self:GetOptionalPartChance("eyeaccessory")),
-			faceAccessoryRuid = self:PickOptionalRuid("faceaccessory",
-				outfitSeed + self:GetRuleInteger("FACE_ACCESSORY_OPTIONAL_SEED_OFFSET", 0),
-				self:GetOptionalPartChance("faceaccessory")),
-			faceRuid = self:PickRuid("face", 0, resolvedFaceIndex),
-			gloveRuid = self:PickRuid("glove", 0,
-				self:MixedRoll(outfitSeed, self:GetRuleInteger("GLOVE_INDEX_ROLL_SALT", 0), #self.Pools.glove) + 1),
-			hairRuid = self:PickRuid("hair", 0, resolvedHairIndex),
-			longcoatRuid = longcoatRuid,
-			oneHandRuid = "",
-			pantsRuid = pantsRuid,
-			shoesRuid = self:PickRuid("shoes", 0,
-				self:MixedRoll(outfitSeed, self:GetRuleInteger("SHOES_INDEX_ROLL_SALT", 0), #self.Pools.shoes) + 1),
-			subWeaponRuid = "",
-			twoHandRuid = ""
-		}
+		return _CharacterAppearanceGenerationSupportLogic:Build(self.PartEntries, self.OutfitSets, self.Rules,
+			seed, hairIndex, faceIndex, outfitIndex, requestedStyle, preferredOutfitSetId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearanceFromSelection(integer seed, table selection, string requestedStyle)
+		-- Resolves every user-selectable clothing slot against the authoritative avatar-part pools.
+		if not self:EnsureLoaded() or selection == nil then
+			return nil
+		end
+		return _CharacterAppearanceGenerationSupportLogic:BuildSelected(self.PartEntries, self.OutfitSets,
+			self.Rules, seed, selection, requestedStyle)
 	end
 
 end

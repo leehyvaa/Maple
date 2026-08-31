@@ -86,6 +86,13 @@ script GameRequestBridgeExplorationLogic extends Logic
 		local result = _ExplorationSettlementApplicationLogic:ClaimManual(
 			bridge.Entity, player.ProfileCode, runId, expectedVersion, clientActionId)
 		if result.ok then
+			-- A league entry settles inside the same claim so the standings and the reward screen agree.
+			local league = _LeagueApplicationLogic:SettleMatch(bridge.Entity, runId, result, clientActionId)
+			if league.ok and league.league ~= nil then
+				result.league = league.league
+			elseif not league.ok then
+				log_warning("DE-LEAGUE SETTLE_SKIPPED run=" .. tostring(runId) .. " code=" .. tostring(league.code))
+			end
 			result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
 		end
 		local payloadJson = _HttpService:JSONEncode(result)

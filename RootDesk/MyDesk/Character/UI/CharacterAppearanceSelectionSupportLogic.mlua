@@ -18,7 +18,15 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		view.HairIndex = character.appearance.hairIndex or 1
 		view.FaceIndex = character.appearance.faceIndex or 1
-		view.OutfitIndex = character.appearance.outfitIndex or 1
+		view.CapIndex = character.appearance.capIndex or 0
+		view.CoatIndex = character.appearance.coatIndex or 0
+		view.LongcoatIndex = character.appearance.longcoatIndex or 0
+		view.PantsIndex = character.appearance.pantsIndex or 0
+		view.GloveIndex = character.appearance.gloveIndex or 1
+		view.ShoesIndex = character.appearance.shoesIndex or 1
+		view.CapeIndex = character.appearance.capeIndex or 0
+		view.OutfitMode = character.appearance.outfitMode or ((character.appearance.longcoatRuid or "") ~= ""
+			and "LONGCOAT" or "COAT_PANTS")
 		view.WingIndex = 1
 		local selectedWing = character.appearance.wingCosmeticId or ""
 		if selectedWing == "" then
@@ -84,9 +92,8 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyAvatarPreview(CharacterDetailUILogic view)
-		-- Keeps the old preview covered until the selected appearance is fully cached and assembled.
-		local appearance = self:ClientAppearance(view)
+	method void ApplyAvatarPreviewAppearance(CharacterDetailUILogic view, table appearance, string source)
+		-- Keeps the old preview covered until the requested appearance is fully cached and assembled.
 		if appearance == nil then
 			return
 		end
@@ -110,9 +117,72 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 				view.AvatarSettleTimerId = 0
 				if requestSerial == view.AvatarApplySerial and view.ScreenRoot.Enable then
 					view.AvatarPreview.Entity.Enable = true
+					log("DE-CHAR APPEARANCE_PREVIEW_APPLIED source=" .. tostring(source or "")
+						.. " hair=" .. tostring(view.HairIndex) .. " face=" .. tostring(view.FaceIndex)
+						.. " cap=" .. tostring(view.CapIndex) .. " coat=" .. tostring(view.CoatIndex)
+						.. " longcoat=" .. tostring(view.LongcoatIndex) .. " pants=" .. tostring(view.PantsIndex)
+						.. " glove=" .. tostring(view.GloveIndex) .. " shoes=" .. tostring(view.ShoesIndex)
+						.. " cape=" .. tostring(view.CapeIndex) .. " wing=" .. tostring(view.WingIndex))
 				end
 			end, math.max(0, settleSeconds))
 		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAvatarPreview(CharacterDetailUILogic view)
+		-- Applies the authoritative saved/render appearance when the screen or selected character changes.
+		self:ApplyAvatarPreviewAppearance(view, self:ClientAppearance(view), "SNAPSHOT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AppearanceSelectionCode(CharacterDetailUILogic view)
+		local character = view:CurrentCharacter()
+		local outfitIndex = character ~= nil and character.appearance ~= nil
+			and (character.appearance.outfitIndex or 1) or 1
+		return table.concat({ tostring(view.HairIndex), tostring(view.FaceIndex), tostring(outfitIndex),
+			tostring(view.CapIndex), tostring(view.CoatIndex), tostring(view.LongcoatIndex),
+			tostring(view.PantsIndex), tostring(view.GloveIndex), tostring(view.ShoesIndex),
+			tostring(view.CapeIndex), view.OutfitMode }, "|")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestAppearancePreview(CharacterDetailUILogic view)
+		-- Requests a server-validated transient appearance without spending a token or mutating character data.
+		local character = view:CurrentCharacter()
+		local bridge = view:GetBridge()
+		if character == nil or bridge == nil then
+			return
+		end
+		local requestId = "meta-appearance-preview-" .. _UtilLogic:NewGuid()
+		view.AppearancePreviewActionId = requestId
+		log("DE-CHAR APPEARANCE_PREVIEW_REQUEST request=" .. requestId
+			.. " hair=" .. tostring(view.HairIndex) .. " face=" .. tostring(view.FaceIndex)
+			.. " cap=" .. tostring(view.CapIndex) .. " coat=" .. tostring(view.CoatIndex)
+			.. " longcoat=" .. tostring(view.LongcoatIndex) .. " pants=" .. tostring(view.PantsIndex)
+			.. " glove=" .. tostring(view.GloveIndex) .. " shoes=" .. tostring(view.ShoesIndex)
+			.. " cape=" .. tostring(view.CapeIndex) .. " mode=" .. view.OutfitMode
+			.. " wing=" .. tostring(view.WingIndex))
+		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePartsPreview(bridge, character.characterId,
+			self:AppearanceSelectionCode(view), self:CurrentWingCosmeticId(view), requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAppearancePreviewResult(CharacterDetailUILogic view, table envelope)
+		-- Rejects stale out-of-order responses before applying the server-built appearance.
+		if envelope == nil or envelope.ok ~= true or envelope.payloadJson == nil
+			or envelope.payloadJson == "" then
+			view.StatusText.Text = view:CodeMessage(envelope ~= nil and (envelope.code or "") or "INVALID_PAYLOAD")
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "PreviewAppearance")
+		if payload == nil or payload.requestId ~= view.AppearancePreviewActionId
+			or payload.appearance == nil then
+			log("DE-CHAR APPEARANCE_PREVIEW_DROPPED request="
+				.. tostring(payload ~= nil and payload.requestId or "")
+				.. " expected=" .. tostring(view.AppearancePreviewActionId))
+			return
+		end
+		self:ApplyAvatarPreviewAppearance(view, payload.appearance, "CYCLE")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -123,6 +193,12 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer WrapOptionalAppearanceIndex(integer index, integer count, integer direction)
+		-- Optional clothing slots reserve zero for an unequipped state.
+		return (math.max(0, index) + direction) % (math.max(1, count) + 1)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CycleAppearance(CharacterDetailUILogic view, string category, integer direction)
 		-- Cycles only within the server-projected catalog boundary.
 		local step = direction == 0 and 1 or direction
@@ -130,16 +206,41 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			view.HairIndex = self:WrapAppearanceIndex(view.HairIndex, self:AppearanceCount(view, "HAIR"), step)
 		elseif category == "FACE" then
 			view.FaceIndex = self:WrapAppearanceIndex(view.FaceIndex, self:AppearanceCount(view, "FACE"), step)
-		elseif category == "OUTFIT" then
-			view.OutfitIndex = self:WrapAppearanceIndex(view.OutfitIndex, self:AppearanceCount(view, "OUTFIT"), step)
+		elseif category == "CAP" then
+			view.CapIndex = self:WrapOptionalAppearanceIndex(view.CapIndex, self:AppearanceCount(view, "CAP"), step)
+		elseif category == "COAT" then
+			view.CoatIndex = self:WrapOptionalAppearanceIndex(view.CoatIndex, self:AppearanceCount(view, "COAT"), step)
+			view.OutfitMode = "COAT_PANTS"
+		elseif category == "LONGCOAT" then
+			view.LongcoatIndex = self:WrapOptionalAppearanceIndex(view.LongcoatIndex,
+				self:AppearanceCount(view, "LONGCOAT"), step)
+			if view.LongcoatIndex == 0 then
+				view.LongcoatIndex = step > 0 and 1 or self:AppearanceCount(view, "LONGCOAT")
+			end
+			view.OutfitMode = "LONGCOAT"
+		elseif category == "PANTS" then
+			view.PantsIndex = self:WrapOptionalAppearanceIndex(view.PantsIndex, self:AppearanceCount(view, "PANTS"), step)
+			view.OutfitMode = "COAT_PANTS"
+		elseif category == "GLOVE" then
+			view.GloveIndex = self:WrapAppearanceIndex(view.GloveIndex, self:AppearanceCount(view, "GLOVE"), step)
+		elseif category == "SHOES" then
+			view.ShoesIndex = self:WrapAppearanceIndex(view.ShoesIndex, self:AppearanceCount(view, "SHOES"), step)
+		elseif category == "CAPE" then
+			view.CapeIndex = self:WrapOptionalAppearanceIndex(view.CapeIndex, self:AppearanceCount(view, "CAPE"), step)
+			view.WingIndex = 1
 		else
 			local wings = self:WingCosmeticOptions(view)
 			view.WingIndex = self:WrapAppearanceIndex(view.WingIndex, math.max(1, #wings), step)
 		end
 		log("DE-CHAR APPEARANCE_CYCLE category=" .. category .. " dir=" .. tostring(step)
 			.. " hair=" .. tostring(view.HairIndex) .. " face=" .. tostring(view.FaceIndex)
-			.. " outfit=" .. tostring(view.OutfitIndex) .. " wing=" .. tostring(view.WingIndex))
+			.. " cap=" .. tostring(view.CapIndex) .. " coat=" .. tostring(view.CoatIndex)
+			.. " longcoat=" .. tostring(view.LongcoatIndex) .. " pants=" .. tostring(view.PantsIndex)
+			.. " glove=" .. tostring(view.GloveIndex) .. " shoes=" .. tostring(view.ShoesIndex)
+			.. " cape=" .. tostring(view.CapeIndex) .. " mode=" .. view.OutfitMode
+			.. " wing=" .. tostring(view.WingIndex))
 		view:RenderActionLabels()
+		self:RequestAppearancePreview(view)
 	end
 
 
@@ -237,10 +338,13 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.007")
 		log("DE-CHAR APPEARANCE_APPLY hair=" .. tostring(view.HairIndex)
-			.. " face=" .. tostring(view.FaceIndex) .. " outfit=" .. tostring(view.OutfitIndex)
+			.. " face=" .. tostring(view.FaceIndex) .. " cap=" .. tostring(view.CapIndex)
+			.. " coat=" .. tostring(view.CoatIndex) .. " longcoat=" .. tostring(view.LongcoatIndex)
+			.. " pants=" .. tostring(view.PantsIndex) .. " glove=" .. tostring(view.GloveIndex)
+			.. " shoes=" .. tostring(view.ShoesIndex) .. " cape=" .. tostring(view.CapeIndex)
 			.. " wing=" .. self:CurrentWingCosmeticId(view))
-		_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomize(bridge, character.characterId, view.HairIndex, view.FaceIndex, view.OutfitIndex,
-			self:CurrentWingCosmeticId(view),
+		_GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge, character.characterId,
+			self:AppearanceSelectionCode(view), self:CurrentWingCosmeticId(view),
 			"meta-appearance-" .. _UtilLogic:NewGuid())
 	end
 

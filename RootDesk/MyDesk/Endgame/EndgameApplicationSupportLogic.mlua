@@ -111,16 +111,12 @@ script EndgameApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean SupportHasTopSkill(table combatant)
-		local uniqueId = combatant ~= nil and (combatant.uniqueSkillId or "") or ""
-		if uniqueId ~= "" then
-			local unique = _SkillDefinitionCatalogLogic:GetSkill(uniqueId)
-			if unique ~= nil and (unique.grade == "TOP" or unique.generation_grade == "TOP") then
-				return true
-			end
-		end
+		-- Unique birth grade is COMMON or RARE only, so a unique skill never counts as an
+		-- ultimate pick here even though its level 5 band matches ultimate slot power.
+		-- The championship restriction targets equipped ultimate slot skills.
 		for _, skillId in ipairs(combatant ~= nil and (combatant.generalSkillIds or {}) or {}) do
 			local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId or "")
-			if skill ~= nil and skill.grade == "TOP" then
+			if skill ~= nil and skill.grade == "ULTIMATE" then
 				return true
 			end
 		end

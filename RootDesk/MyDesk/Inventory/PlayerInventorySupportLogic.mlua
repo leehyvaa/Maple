@@ -373,6 +373,9 @@ script PlayerInventorySupportLogic extends Logic
 			return { ok = false, code = placement.code, mutated = false, version = data.dataVersion }
 		end
 		local replacedSkillId = character.skillSlots[slot] or ""
+		-- The metadata rewrite below clears the outgoing skill's mastery, so refund it first.
+		local refundStones = replacedSkillId ~= ""
+			and _SkillMasteryProgressPolicyLogic:CreditSwapRefund(data.stackables, character, slot) or 0
 		character.skillSlots[slot] = canonical
 		character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
 		character.skillSlotMetadata[slot] = {
@@ -393,6 +396,7 @@ script PlayerInventorySupportLogic extends Logic
 			skillId = canonical,
 			slot = slot,
 			replacedSkillId = replacedSkillId,
+			masteryRefundStones = refundStones,
 			payloadJson = _HttpService:JSONEncode(data) }
 	end
 
@@ -527,6 +531,33 @@ script PlayerInventorySupportLogic extends Logic
 				schemaTwoChanged = true
 				log("DE-GDD09 INVENTORY_GROWTH_MIGRATION_OK starterGear=9 stackables=true")
 			end
+			if (data.growthDataVersion or 0) < 2 then
+				local convertedCount = 0
+				local convertedQty = 0
+				if data.items ~= nil then
+					local toRemove = {}
+					for itemId, item in pairs(data.items) do
+						if itemId ~= "schemaVersion" and type(item) == "table" then
+							local kind = item.kind or ""
+							local templateId = item.templateId or ""
+							if (kind == "MATERIAL" or kind == "GATHERING_MATERIAL")
+								and _InventoryOperationCatalogLogic:ContainsStackable(templateId) then
+								local qty = math.max(1, item.quantity or 1)
+								data.stackables[templateId] = (data.stackables[templateId] or 0) + qty
+								table.insert(toRemove, itemId)
+								convertedCount += 1
+								convertedQty += qty
+							end
+						end
+					end
+					for _, itemId in ipairs(toRemove) do
+						data.items[itemId] = nil
+					end
+				end
+				data.growthDataVersion = 2
+				schemaTwoChanged = true
+				log("DE-GDD09 INVENTORY_MATERIAL_MIGRATION_OK convertedItems=" .. tostring(convertedCount) .. " convertedQty=" .. tostring(convertedQty))
+			end
 			if schemaTwoChanged then
 				data.dataVersion = (data.dataVersion or 1) + 1
 				changed = true
@@ -536,7 +567,69 @@ script PlayerInventorySupportLogic extends Logic
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end
+		_ResourceLedgerSupportLogic:ReportMisfiledBalances(data.stackables, "STACKABLE")
 		return { ok = true, changed = changed, payloadJson = _HttpService:JSONEncode(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSpendStackablesOnce(table data, string operationId, table costs)
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, stackables = data.stackables }
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if not _InventoryOperationCatalogLogic:ContainsStackable(key) and not _ResourceLedgerCatalogLogic:IsDynamicStackable(key) then
+					return { ok = false, code = "STACKABLE_ID_INVALID", mutated = false }
+				end
+				if (data.stackables[key] or 0) < amount then
+					return { ok = false, code = "STACKABLE_LOW_" .. key, mutated = false, stackables = data.stackables }
+				end
+			end
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then
+				data.stackables[key] = (data.stackables[key] or 0) - amount
+			end
+		end
+		data.appliedOps[operationId] = true
+		data.lastActionId = operationId
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, stackables = data.stackables,
+			payloadJson = _HttpService:JSONEncode(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAddStackablesOnce(table data, string operationId, table amounts)
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, stackables = data.stackables }
+		end
+		for key, amount in pairs(amounts or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if not _InventoryOperationCatalogLogic:ContainsStackable(key) and not _ResourceLedgerCatalogLogic:IsDynamicStackable(key) then
+					return { ok = false, code = "STACKABLE_ID_INVALID", mutated = false }
+				end
+				data.stackables[key] = (data.stackables[key] or 0) + amount
+			end
+		end
+		data.appliedOps[operationId] = true
+		data.lastActionId = operationId
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, stackables = data.stackables,
+			payloadJson = _HttpService:JSONEncode(data) }
 	end
 
 end

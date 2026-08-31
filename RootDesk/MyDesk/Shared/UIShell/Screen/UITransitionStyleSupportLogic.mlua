@@ -1,0 +1,321 @@
+@Logic
+script UITransitionStyleSupportLogic extends Logic
+
+	property Entity PageEntity = "7dd94d7a-426f-4dca-b2b1-5965333143ab"
+
+	property SpriteGUIRendererComponent PageSprite = "7dd94d7a-426f-4dca-b2b1-5965333143ab"
+
+	property string PendingAction = ""
+
+	property string PendingPayloadJson = ""
+
+	property string PendingStyle = ""
+
+	property integer PhaseTimerId = 0
+
+	property integer WatchdogTimerId = 0
+
+	property boolean OwnsOverlay = false
+
+	property boolean PageColorCaptured = false
+
+	property Color AuthoredPageColor = Color(0, 0, 0, 1)
+
+	property boolean PagePoseCaptured = false
+
+	property Vector2 AuthoredPagePosition = Vector2(0, 0)
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBusy()
+		-- Reports whether a styled route is still mid-flight, so the shared transition overlay has
+		-- exactly one owner at a time. UITransitionLogic asks this before it starts anything.
+		return self.PendingStyle ~= "" or self.PhaseTimerId > 0 or self.OwnsOverlay
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AbortIfBusy(string reason)
+		-- Releases an in-flight styled route without claiming it finished. A replacing navigation
+		-- supersedes this one, and the overlay it took must come back before the new owner touches it,
+		-- otherwise the screen stays sealed behind an opaque sheet with nothing scheduled to lift it.
+		if not self:IsBusy() then
+			return
+		end
+		log_warning("DE-UI TRANSITION_STYLE_SUPERSEDED action=" .. tostring(self.PendingAction)
+			.. " preset=" .. tostring(self.PendingStyle) .. " reason=" .. tostring(reason))
+		self:ClearPhase()
+		self:ClearWatchdog()
+		self:ReleaseOverlay()
+		self.PendingAction = ""
+		self.PendingPayloadJson = ""
+		self.PendingStyle = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearWatchdog()
+		-- Drops the timeout that guards against a phase never arriving.
+		if self.WatchdogTimerId > 0 then
+			_TimerService:ClearTimer(self.WatchdogTimerId)
+			self.WatchdogTimerId = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartWatchdog()
+		-- Bounds a styled route the way UI_TRANSITION_TIMEOUT_SECONDS bounds the black-fade route.
+		-- Without this a styled phase that never fires would leave input blocked with no recovery.
+		self:ClearWatchdog()
+		local timeout = _UIPresentationRuleCatalogLogic:GetNumber("UI_TRANSITION_TIMEOUT_SECONDS")
+		if timeout <= 0 then
+			return
+		end
+		self.WatchdogTimerId = _TimerService:SetTimerOnce(function()
+			self.WatchdogTimerId = 0
+			if not self:IsBusy() then
+				return
+			end
+			log_warning("DE-UI TRANSITION_STYLE_RECOVER action=" .. tostring(self.PendingAction)
+				.. " preset=" .. tostring(self.PendingStyle))
+			self:ClearPhase()
+			self:Finish()
+		end, timeout)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseOverlay()
+		-- Returns the shared transition overlay to its authored resting state. Only a style that took
+		-- the overlay owns any of this, so a style that never touched it cannot disable it underneath
+		-- the black-fade route. Every exit path runs this, including abort and timeout.
+		if not self.OwnsOverlay then
+			return
+		end
+		self.OwnsOverlay = false
+		_UIMotionLogic:Cancel(self.PageEntity)
+		if self.PageSprite ~= nil and self.PageColorCaptured then
+			self.PageSprite.Color = self.AuthoredPageColor
+		end
+		if self.PagePoseCaptured and isvalid(self.PageEntity)
+			and self.PageEntity.UITransformComponent ~= nil then
+			-- The page was slid off-screen by an OFFSET preset whose restore is deferred. Cancel above
+			-- drains that when a run captured, but an abort between the two phases has no capture to
+			-- drain, so put the pose recorded on the first cover back explicitly.
+			self.PageEntity.UITransformComponent.anchoredPosition = self.AuthoredPagePosition
+		end
+		_UITransitionOverlaySupportLogic:Release("STYLE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Handles(string presetKey)
+		-- Declares which UITransitionRouteData preset keys this styled presenter owns.
+		local style = string.upper(presetKey or "")
+		return style == "TRUE_CROSS_FADE" or style == "PAGE_TURN" or style == "CURTAIN"
+			or style == "STAGGER" or style == "DISMISS_QUICK"
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ResolveOwnerRoot()
+		-- Resolves the root entity of whichever screen currently owns presentation.
+		local path = _UIScreenStateLogic:ResolvePresentationRootPath(
+			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
+		if path == "" then
+			return nil
+		end
+		return _EntityService:GetEntityByPath(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPhase()
+		-- Drops any pending phase timer so a replacing request cannot be finished twice.
+		if self.PhaseTimerId > 0 then
+			_TimerService:ClearTimer(self.PhaseTimerId)
+			self.PhaseTimerId = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SchedulePhase(number seconds, string phase)
+		-- Runs the next phase of a styled transition after the current motion has finished.
+		self:ClearPhase()
+		if seconds <= 0 then
+			self:RunPhase(phase)
+			return
+		end
+		self.PhaseTimerId = _TimerService:SetTimerOnce(function()
+			self.PhaseTimerId = 0
+			self:RunPhase(phase)
+		end, seconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunPhase(string phase)
+		-- Dispatches one scheduled phase; an unknown phase releases ownership instead of hanging.
+		if phase == "ROUTE" then
+			self:RouteAndReveal()
+			return
+		end
+		if phase == "PAGE_REVEAL" then
+			self:RevealPage()
+			return
+		end
+		if phase == "PAGE_END" then
+			self:EndPage()
+			return
+		end
+		log_error("DE-UI TRANSITION_STYLE_PHASE_UNKNOWN phase=" .. tostring(phase))
+		self:Finish()
+	end
+
+	@ExecSpace("ClientOnly")
+	method number PresetSpan(string presetId)
+		-- Reports how long one preset occupies the screen, delay included.
+		local preset = _UIMotionPresetCatalogLogic:Get(presetId)
+		if preset == nil then
+			return 0
+		end
+		return preset.delaySeconds + preset.durationSeconds
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Present(string action, string payloadJson, string presetKey)
+		-- Owns one styled route from start to finish. Returns false when the style is not ours.
+		if not self:Handles(presetKey) then
+			return false
+		end
+		-- A navigation arriving inside an earlier styled route's window supersedes it. Release that
+		-- route's overlay first; otherwise ClearPhase alone would drop its cleanup phase and leave
+		-- the page recoloured, displaced and blocking input with nothing left to finish it.
+		self:AbortIfBusy("REPLACED")
+		self:ClearPhase()
+		self.PendingAction = action
+		self.PendingPayloadJson = payloadJson or ""
+		self.PendingStyle = string.upper(presetKey)
+		self:StartWatchdog()
+		log("DE-UI TRANSITION_BEGIN action=" .. tostring(action) .. " preset=" .. self.PendingStyle)
+		if self.PendingStyle == "PAGE_TURN" then
+			self:CoverPage()
+			return true
+		end
+		if self.PendingStyle == "DISMISS_QUICK" then
+			local outgoing = self:ResolveOwnerRoot()
+			if isvalid(outgoing) then
+				-- Hide, not Play: the fade must end with the authored alpha restored, otherwise the
+				-- next entrance captures alpha 0 as this screen's rest pose and it never shows again.
+				_UIMotionLogic:Hide(outgoing, "QUICK_DISMISS")
+				self:SchedulePhase(self:PresetSpan("QUICK_DISMISS"), "ROUTE")
+				return true
+			end
+		end
+		self:RouteAndReveal()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CoverPage()
+		-- Sweeps an opaque colored page in from the right edge before the screen is replaced.
+		if not isvalid(self.PageEntity) then
+			self:RouteAndReveal()
+			return
+		end
+		if not self.PageColorCaptured and self.PageSprite ~= nil then
+			local authored = self.PageSprite.Color
+			self.AuthoredPageColor = Color(authored.r, authored.g, authored.b, authored.a)
+			self.PageColorCaptured = true
+		end
+		if not self.PagePoseCaptured and self.PageEntity.UITransformComponent ~= nil then
+			local authored = self.PageEntity.UITransformComponent.anchoredPosition
+			self.AuthoredPagePosition = Vector2(authored.x, authored.y)
+			self.PagePoseCaptured = true
+		end
+		local pageColor = _UIMotionPresetCatalogLogic:GetColor("PAGE_TURN_PAGE")
+		if pageColor ~= nil and self.PageSprite ~= nil then
+			self.PageSprite.Color = pageColor
+		end
+		-- From here the shared overlay belongs to this route, and every exit path owes it a release.
+		self.OwnsOverlay = true
+		_UITransitionOverlaySupportLogic:Claim("STYLE")
+		_UITransitionOverlaySupportLogic:SetAlpha(1)
+		_UITransitionOverlaySupportLogic:SetTipsVisible(false)
+		_UIMotionLogic:Play(self.PageEntity, "PAGE_TURN_COVER")
+		self:SchedulePhase(self:PresetSpan("PAGE_TURN_COVER"), "PAGE_REVEAL")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealPage()
+		-- Replaces the screen behind the page, then keeps sweeping left to uncover the new one.
+		self:Route()
+		local incoming = self:PrepareIncoming()
+		if isvalid(incoming) then
+			_UIMotionLogic:Play(incoming, "CROSS_FADE_IN")
+		end
+		_UIMotionLogic:Play(self.PageEntity, "PAGE_TURN_REVEAL")
+		self:SchedulePhase(self:PresetSpan("PAGE_TURN_REVEAL"), "PAGE_END")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndPage()
+		-- Ends the page sweep. Finish owns the overlay release, so the abort and timeout paths run
+		-- exactly the same cleanup this one does instead of a partial copy of it.
+		self:Finish()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Route()
+		-- Performs the screen replacement itself, exactly once per styled request.
+		local ok, errorText = pcall(function()
+			_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
+		end)
+		if not ok then
+			log_error("DE-UI TRANSITION_ROUTE_FAILED action=" .. tostring(self.PendingAction)
+				.. " error=" .. tostring(errorText))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity PrepareIncoming()
+		-- Releases the legacy prepared entrance so exactly one motion engine owns the new root.
+		local incoming = self:ResolveOwnerRoot()
+		if isvalid(incoming) then
+			_UIPresentationMotionLogic:Cancel(incoming)
+		end
+		return incoming
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RouteAndReveal()
+		-- Replaces the screen and plays the style's entrance on the newly owned root.
+		self:Route()
+		local incoming = self:PrepareIncoming()
+		if isvalid(incoming) then
+			if self.PendingStyle == "CURTAIN" then
+				_UIMotionLogic:Play(incoming, "CURTAIN_OPEN")
+			elseif self.PendingStyle == "STAGGER" then
+				_UIMotionLogic:Reveal(incoming, incoming, nil)
+			else
+				_UIMotionLogic:Play(incoming, "CROSS_FADE_IN")
+			end
+		end
+		self:Finish()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish()
+		-- Emits the same completion contract the black-fade transition does, then clears state.
+		self:ClearWatchdog()
+		self:ReleaseOverlay()
+		log("DE-UI TRANSITION_DONE action=" .. tostring(self.PendingAction)
+			.. " layer=" .. tostring(_UIScreenStateLogic.CurrentLayer)
+			.. " screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
+		self.PendingAction = ""
+		self.PendingPayloadJson = ""
+		self.PendingStyle = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the timers and the overlay so a later play session cannot inherit a half-finished
+		-- sweep or a transition root left enabled over the next session's first screen.
+		self:ClearPhase()
+		self:ClearWatchdog()
+		self:ReleaseOverlay()
+	end
+
+end

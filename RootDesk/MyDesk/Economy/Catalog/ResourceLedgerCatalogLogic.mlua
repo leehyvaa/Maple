@@ -1,0 +1,357 @@
+@Logic
+script ResourceLedgerCatalogLogic extends Logic
+
+	-- Single registry for every counted resource in the game. Before this class the same concept
+	-- was split across two authoring files with no rule a person could state: ore and mana stones
+	-- were wallet currencies while dungeon and gathering materials were inventory stackables, and
+	-- gold was neither -- a bare integer on the Resources payload. Nothing predicted which bucket
+	-- an item landed in, so every feature had to branch three ways and a mistake was silent. The
+	-- welcome mail shipped `{"wallet":{"gold":1000}}`, which wrote a wallet key no catalog knows
+	-- and no reader reads.
+	--
+	-- `store` is the physical save location and exists only because the three stores have real
+	-- differences that must survive: paid currency needs a two-phase debit, and the Inventory
+	-- payload also carries equipment instances so it must not be rewritten on every gold change.
+	--
+	-- `category` is the semantic tag. It is validated here (non-empty) and carried on each row, and
+	-- the stackable projection passes it through to the warehouse. There is deliberately no
+	-- category index on this class: nothing queries by tag yet, and a lookup nobody calls would
+	-- claim a grouping feature that does not exist. Its working job today is letting a person read,
+	-- sort, and filter the CSV -- add the index when a screen actually groups by it.
+	--
+	-- Skill stones are the one id family with no row here. They are keyed `skill_stone.<skillId>`
+	-- and generated from the skill master, so authoring one economy row per skill would make every
+	-- new skill an economy change. The prefix lives on this class rather than on the ledger domain
+	-- because the consumers that need it are the other catalogs (mail attachments, shop products)
+	-- validating foreign keys at load, and `role_dependencies.csv` does not let a CATALOG call a
+	-- DOMAIN. Putting it here is what lets `Contains` and `GetStore` answer for the whole id space,
+	-- so no caller has to carry a copy of the literal.
+	property string DynamicStackablePrefix = "skill_stone."
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	property table EntriesById = nil
+
+	property table OrderedIds = nil
+
+	property table IdsByStore = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes resource ledger catalog logic and its owned runtime resources.
+		if self:EnsureLoaded() then
+			log("DE-DATA RESOURCE_LEDGER_READY items=" .. tostring(#self.OrderedIds)
+				.. " gold=" .. tostring(#(self.IdsByStore["GOLD"] or {}))
+				.. " wallet=" .. tostring(#(self.IdsByStore["WALLET"] or {}))
+				.. " stackable=" .. tostring(#(self.IdsByStore["STACKABLE"] or {}))
+				.. " source=UserDataSet")
+		else
+			log_error("DE-DATA RESOURCE_LEDGER_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code, integer row)
+		-- Refuses a partial catalog: a half-loaded ledger would let unknown ids through silently,
+		-- which is the exact failure this class exists to prevent.
+		self.LastErrorCode = code
+		self.IsReady = false
+		self.EntriesById = nil
+		self.OrderedIds = nil
+		self.IdsByStore = nil
+		_ValidationResultLogic:Fail("DE-DATA " .. code, "ResourceLedgerData", row, "")
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsKnownStore(string store)
+		-- The three physical stores are a closed set: adding one means teaching the ledger domain
+		-- how to route it, so a typo in the CSV must fail the load rather than create a fourth.
+		return store == "GOLD" or store == "WALLET" or store == "STACKABLE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsValidItemId(string itemId, string store)
+		-- Wallet and gold ids keep the lower_snake_case contract they already had; stackable ids
+		-- are grandfathered to mixed case because the authored dungeon materials are UPPER_SNAKE.
+		if itemId == "" then
+			return false
+		end
+		if store == "STACKABLE" then
+			return string.match(itemId, "^[A-Za-z][A-Za-z0-9_]*$") ~= nil
+		end
+		return string.match(itemId, "^[a-z][a-z0-9_]*$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsValidEffect(string effectKind, string effectValue)
+		-- Only injury remedies carry an effect today. An unrecognized pair fails the load instead
+		-- of becoming an item that looks consumable but heals nothing.
+		if effectKind == "" then
+			return effectValue == ""
+		end
+		if effectKind ~= "HEAL_INJURY" then
+			return false
+		end
+		return effectValue == "LIGHT" or effectValue == "HEAVY"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.IsReady and self.EntriesById ~= nil and self.OrderedIds ~= nil
+			and self.IdsByStore ~= nil then
+			return true
+		end
+		local dataSetName = "ResourceLedgerData"
+		local data = _DataService:GetTable(dataSetName)
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, dataSetName) then
+			return self:FailLoad("RESOURCE_LEDGER_DATASET_MISSING", 0)
+		end
+		local entries = {}
+		local ordered = {}
+		local byStore = { GOLD = {}, WALLET = {}, STACKABLE = {} }
+		local seenSortOrders = {}
+		for row = 1, data:GetRowCount() do
+			local enabled = data:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return self:FailLoad("RESOURCE_LEDGER_ROW_INVALID", row)
+			end
+			if enabled == "true" then
+				local itemId = data:GetCell(row, "itemId") or ""
+				local store = string.upper(data:GetCell(row, "store") or "")
+				local category = string.upper(data:GetCell(row, "category") or "")
+				local initialAmount = tonumber(data:GetCell(row, "initialAmount"))
+				local makerTestMinimum = tonumber(data:GetCell(row, "makerTestMinimum"))
+				local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
+				local effectKind = string.upper(data:GetCell(row, "effectKind") or "")
+				local effectValue = string.upper(data:GetCell(row, "effectValue") or "")
+				local maintainerNote = data:GetCell(row, "maintainerNote") or ""
+				if not self:IsKnownStore(store) or not self:IsValidItemId(itemId, store)
+					or category == "" or maintainerNote == ""
+					or entries[itemId] ~= nil
+					or not _MasterDataValueLogic:IsInteger(initialAmount) or initialAmount < 0
+					or not _MasterDataValueLogic:IsInteger(makerTestMinimum) or makerTestMinimum < 0
+					or makerTestMinimum < initialAmount
+					or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1
+					or seenSortOrders[sortOrder]
+					or not self:IsValidEffect(effectKind, effectValue) then
+					return self:FailLoad("RESOURCE_LEDGER_ROW_INVALID", row)
+				end
+				seenSortOrders[sortOrder] = true
+				entries[itemId] = { itemId = itemId, store = store, category = category,
+					initialAmount = initialAmount, makerTestMinimum = makerTestMinimum,
+					effectKind = effectKind, effectValue = effectValue, sortOrder = sortOrder }
+				table.insert(ordered, itemId)
+				table.insert(byStore[store], itemId)
+			end
+		end
+		if #ordered < 1 then
+			return self:FailLoad("RESOURCE_LEDGER_DATASET_EMPTY", 0)
+		end
+		-- Exactly one gold row: the routing branch for the scalar store is written for one id.
+		if #byStore["GOLD"] ~= 1 then
+			return self:FailLoad("RESOURCE_LEDGER_GOLD_ROW_INVALID", 0)
+		end
+		table.sort(ordered, function(a, b) return entries[a].sortOrder < entries[b].sortOrder end)
+		for _, ids in pairs(byStore) do
+			table.sort(ids, function(a, b) return entries[a].sortOrder < entries[b].sortOrder end)
+		end
+		self.EntriesById = entries
+		self.OrderedIds = ordered
+		self.IdsByStore = byStore
+		self.IsReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Builds value from validated input without changing authority.
+		return _MasterDataValueLogic:CopyValue(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDynamicStackable(string itemId)
+		-- Reports whether an id belongs to the generated skill-stone family, which has no row.
+		local prefix = self.DynamicStackablePrefix
+		return itemId ~= nil and string.sub(itemId, 1, string.len(prefix)) == prefix
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DynamicStackableSkillId(string itemId)
+		-- Extracts the skill id out of a `skill_stone.<skillId>` item id, or "" for anything else.
+		--
+		-- Content loaders need the skill id rather than the item id, and were slicing it with a
+		-- hard-coded offset of 13 -- the prefix length plus one, restated at each site. Renaming the
+		-- prefix would have left those slices cutting mid-string and producing a wrong skill id
+		-- instead of a rejection. Deriving the offset from the prefix keeps it a single fact.
+		if not self:IsDynamicStackable(itemId) then
+			return ""
+		end
+		return string.sub(itemId, string.len(self.DynamicStackablePrefix) + 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Contains(string itemId)
+		-- Reports whether this id is a resource the game knows -- an enabled row, or a member of
+		-- the rowless dynamic family. Foreign-key checks at load use this, so answering for both
+		-- keeps the prefix out of every consumer.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		return self.EntriesById[itemId or ""] ~= nil or self:IsDynamicStackable(itemId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AcceptsIntoStore(string store, string itemId)
+		-- Guards one balance-map write: may this id be written into `store`?
+		--
+		-- Both aggregates need this and neither should own it. The welcome mail proved why the check
+		-- has to exist -- it shipped `{"wallet":{"gold":1000}}`, gold is a scalar on that same payload
+		-- rather than a wallet key, so the write succeeded into a key nothing reads and the money
+		-- quietly never arrived. A quest reward made the mirror mistake, authoring a wallet currency
+		-- under `stackables`. One implementation here means the wallet writer and the stackable writer
+		-- cannot disagree about the rule, and neither carries a copy of the store names.
+		--
+		-- An id the ledger does not know is allowed through. Skill stones are rowless by design and
+		-- several authored maps predate the ledger, so refusing the unknown would be a behaviour
+		-- change rather than a fix. Only a known contradiction is refused.
+		--
+		-- A broken ledger and an unregistered id both make `GetStore` return "", so readiness is
+		-- checked separately. Without that split one bad CSV row would switch this guard off for
+		-- every key instead of only widening it for unknown ones.
+		if not self:EnsureLoaded() then
+			log_warning("DE-DATA LEDGER_GUARD_UNAVAILABLE store=" .. tostring(store)
+				.. " key=" .. tostring(itemId) .. " code=" .. tostring(self:GetLastErrorCode()))
+			return false
+		end
+		local resolved = self:GetStore(itemId)
+		return resolved == "" or resolved == store
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectAttachmentSources(table attachment)
+		-- Lists the authored item maps inside one reward or attachment, in payout order.
+		--
+		-- `items` is the shape to author from now on; `wallet` and `stackables` are the two legacy
+		-- shapes, and they cannot be dropped because mails carrying them are already sitting in
+		-- player mailboxes and reward masters still author them. Which keys hold an item map is
+		-- authoring-schema knowledge, so it lives here: the load-time foreign key checks that need
+		-- it are catalogs, and `role_dependencies.csv` does not let a CATALOG call the ledger
+		-- domain. `ResourceLedgerDomainLogic:ReadAttachmentItems` folds this same list at payout
+		-- time, so teaching the game one more shape reaches the validator and the payout together
+		-- instead of leaving them to drift apart.
+		--
+		-- Built by explicit inserts rather than an array literal: a nil hole would end an ipairs
+		-- walk early and silently skip the remaining shapes.
+		local sources = {}
+		if type(attachment) ~= "table" then
+			return sources
+		end
+		if type(attachment.items) == "table" then
+			table.insert(sources, attachment.items)
+		end
+		if type(attachment.wallet) == "table" then
+			table.insert(sources, attachment.wallet)
+		end
+		if type(attachment.stackables) == "table" then
+			table.insert(sources, attachment.stackables)
+		end
+		return sources
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindInvalidAttachmentEntry(table attachment)
+		-- Returns the first authored entry the ledger would refuse to pay, or "" when the whole
+		-- attachment is payable. An unroutable id is reported as the id itself; a routable id
+		-- carrying an unusable amount is reported as `<itemId>#amount`.
+		--
+		-- The amount matters as much as the id. A quantity authored as the string "1000", or as a
+		-- negative, or as a fraction, passes an id-only check and then fails at claim time with
+		-- `LEDGER_AMOUNT_INVALID` -- a reward that looks correct in the player's mailbox and refuses
+		-- to be claimed, with the reason visible only in a server log. An operator writing a
+		-- recovery mail is the main reader of this error, so the catalog rejects the row at load
+		-- while the authored file is still in front of them.
+		for _, source in ipairs(self:CollectAttachmentSources(attachment)) do
+			for itemId, amount in pairs(source) do
+				if itemId ~= "schemaVersion" then
+					if not self:Contains(itemId) then
+						return tostring(itemId)
+					end
+					if type(amount) ~= "number" or amount < 0 or math.floor(amount) ~= amount then
+						return tostring(itemId) .. "#amount"
+					end
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetStore(string itemId)
+		-- The single question every grant/spend path asks. Empty string means unregistered.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		local entry = self.EntriesById[itemId or ""]
+		if entry ~= nil then
+			return entry.store
+		end
+		return self:IsDynamicStackable(itemId) and "STACKABLE" or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetGoldItemId()
+		-- The scalar store holds exactly one id; the load refuses any other count.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		return self.IdsByStore["GOLD"][1] or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetIdsByStore(string store)
+		-- Returns the ids of one physical store in authored order.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return self:CopyValue(self.IdsByStore[string.upper(store or "")] or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEntriesByStore(string store)
+		-- Returns one store's rows keyed by id, in a single owned copy.
+		--
+		-- The projections that rebuild the wallet and stackable catalogs need every row of a store at
+		-- once. Walking `GetIdsByStore` and calling `GetEntry` per id costs one readiness check and
+		-- one deep copy per row -- 66 of each at load for no benefit -- and gives each call site its
+		-- own chance to forget the nil check. Handing back the whole store closes both.
+		--
+		-- `order` is sorted by the authored `sortOrder`, not by id. Callers that used to sort their
+		-- own projection rely on that, so the ordering is part of this contract rather than an
+		-- accident of how the load happens to fill `IdsByStore`.
+		local result = { byId = {}, order = {} }
+		if not self:EnsureLoaded() then
+			return result
+		end
+		local ids = self.IdsByStore[string.upper(store or "")]
+		if ids == nil then
+			return result
+		end
+		result.order = self:CopyValue(ids)
+		for _, itemId in ipairs(ids) do
+			result.byId[itemId] = self:CopyValue(self.EntriesById[itemId])
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetLastErrorCode()
+		-- Returns last error code for the current caller.
+		return self.LastErrorCode or ""
+	end
+
+end

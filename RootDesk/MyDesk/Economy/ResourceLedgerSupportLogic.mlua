@@ -1,0 +1,267 @@
+@Logic
+script ResourceLedgerSupportLogic extends Logic
+
+	-- The write half of the resource ledger. One rule separates this class from
+	-- `ResourceLedgerDomainLogic`: **does the method need a player's component handle?**
+	--
+	--   ResourceLedgerDomainLogic  -- classification and routing. Takes ids, amounts, and raw payload
+	--                                 tables. Answers "which store does this id live in" and edits a
+	--                                 payload it was handed. Knows nothing about components.
+	--   ResourceLedgerSupportLogic -- granting and spending against a live player. Takes
+	--                                 `PlayerResourceComponent` / `PlayerInventoryComponent` and
+	--                                 drives their `*Once` writers, so each store write carries a
+	--                                 receipt keyed to the caller's action id.
+	--
+	-- The split is not cosmetic. `role_dependencies.csv` gives DOMAIN the allowance
+	-- `UTIL|CODEC|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|SUPPORT` with the note "Pure aggregate
+	-- judgement and mutation. No entity/service access." COMPONENT is deliberately absent: a DOMAIN
+	-- is meant to be handed its data, not to reach into a player aggregate and write it. These four
+	-- methods started out on the domain and broke that direction -- and the `DOMAIN_ENTITLEMENT` gate
+	-- did not catch it, because it looks for `_EntityService` / `_UserService` / `GetComponent(` and
+	-- taking a component as a *parameter* is none of those. SUPPORT is the layer whose allowance does
+	-- include COMPONENT, so the code lives here and the rule table stays true.
+	--
+	-- Callers: `GeneralMailLogic` (mail attachment payout) and `PendingJobSupportLogic` (facility
+	-- lifecycle charge and refund). Both are allowed to call SUPPORT. The shop takes the other route
+	-- -- `ResourceLedgerDomainLogic:ApplyToPayloads` -- because it already holds an outer receipt.
+
+	@ExecSpace("ServerOnly")
+	method string BuildOperationId(string actionId, string token)
+		-- Derives one store's idempotency key from the caller's single action id. The mail claim
+		-- keys (`<action>:wallet`, `<action>:stack:<itemId>`) are reproduced exactly, so receipts
+		-- already persisted in player payloads keep matching after this class took over the writes.
+		--
+		-- Lifecycle keys are deliberately NOT preserved: they were `lifecycle-<store>-cost:<action>`
+		-- and become `lifecycle-cost:<action>:<store>`. The asymmetry is safe for a reason mail does
+		-- not have -- `lifecycle.appliedOps[clientActionId]` is checked before any store write, so it
+		-- is the duplicate guard and these per-store keys are only a second line. Mail has no such
+		-- outer guard: a claim's only proof it already paid out is the per-store receipt itself, so
+		-- changing its key shape would re-pay every unclaimed-looking mail once.
+		return tostring(actionId) .. ":" .. token
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReportMisfiledBalances(table balances, string expectedStore)
+		-- Names every balance sitting in the wrong store's map, and returns how many it found.
+		--
+		-- The counterpart to the write guard: `ResourceLedgerCatalogLogic:AcceptsIntoStore` stops new
+		-- misfilings, this finds the ones already persisted. Both mistakes really happened -- the
+		-- welcome mail put gold in the wallet map, and a quest reward put a wallet currency in the
+		-- stackables map -- and in both cases the amount is invisible to every reader, so nothing
+		-- surfaces it on its own.
+		--
+		-- Reported, not repaired, and that is a constraint rather than a preference: moving a balance
+		-- means writing the aggregate that owns the destination store, and a migration only holds the
+		-- one it was loaded for. `PlayerResourceMigrationSupportLogic:SupportRepairMisfiledWalletKeys`
+		-- is the one exception -- gold and the wallet map live on the same payload, so it can move it.
+		-- Everything else recovers through the operator path: the log names the account's item, and
+		-- `MAIL_USER <userId> <templateId> <deliveryId>` delivers it back to that one player.
+		--
+		-- Retire this -- the call sites with it -- once `LEDGER_MISFILED_BALANCE` has been absent from
+		-- production logs for longer than the returning-player window, since it can only fire on an
+		-- account that has not logged in since the writers were guarded.
+		if type(balances) ~= "table" then
+			return 0
+		end
+		local found = 0
+		for itemId, amount in pairs(balances) do
+			if itemId ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
+				local store = _ResourceLedgerDomainLogic:ResolveStore(itemId)
+				if store ~= "" and store ~= expectedStore then
+					log_warning("DE-DATA LEDGER_MISFILED_BALANCE itemId=" .. tostring(itemId)
+						.. " amount=" .. tostring(amount) .. " foundIn=" .. tostring(expectedStore)
+						.. " belongsTo=" .. tostring(store) .. " action=manual-recovery-required")
+					found += 1
+				end
+			end
+		end
+		return found
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetAmount(PlayerResourceComponent resources, PlayerInventoryComponent inventory, string itemId)
+		-- Returns one owned balance without the caller knowing where it is stored. This is what a
+		-- shop row, a cost preview, or a warehouse tab asks for.
+		local store = _ResourceLedgerDomainLogic:ResolveStore(itemId)
+		if store == "GOLD" then
+			if resources == nil then
+				return 0
+			end
+			local data = resources:GetData()
+			return data ~= nil and math.floor(data.gold or 0) or 0
+		end
+		if store == "WALLET" then
+			if resources == nil then
+				return 0
+			end
+			local data = resources:GetData()
+			if data == nil or data.wallet == nil then
+				return 0
+			end
+			return math.floor(data.wallet[itemId] or 0)
+		end
+		if store == "STACKABLE" then
+			if inventory == nil then
+				return 0
+			end
+			return inventory:GetStackableAmount(itemId)
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CanAfford(PlayerResourceComponent resources, PlayerInventoryComponent inventory, table costs)
+		-- Checks every store before any of them is written, so a spend that cannot complete leaves
+		-- no partial charge behind. The per-store writers each validate their own slice, but they
+		-- run in sequence: without this pass a gold charge could persist and then the stackable
+		-- charge fail. Failure codes match the store writers' codes so existing error copy still
+		-- resolves.
+		local plan = _ResourceLedgerDomainLogic:Classify(costs)
+		if not plan.ok then
+			return plan
+		end
+		if plan.hasGold or plan.hasWallet then
+			if resources == nil then
+				return { ok = false, code = "LOAD_NOT_READY" }
+			end
+			local data = resources:GetData()
+			if data == nil then
+				return { ok = false, code = "LOAD_NOT_READY" }
+			end
+			if plan.hasGold and math.floor(data.gold or 0) < plan.gold then
+				return { ok = false, code = "GOLD_LOW" }
+			end
+			if plan.hasWallet then
+				if data.wallet == nil then
+					return { ok = false, code = "LOAD_NOT_READY" }
+				end
+				for itemId, amount in pairs(plan.wallet) do
+					if math.floor(data.wallet[itemId] or 0) < amount then
+						return { ok = false, code = "RESOURCE_LOW_" .. itemId }
+					end
+				end
+			end
+		end
+		if plan.hasStackable then
+			if inventory == nil then
+				return { ok = false, code = "INVENTORY_NOT_READY" }
+			end
+			for itemId, amount in pairs(plan.stackable) do
+				if inventory:GetStackableAmount(itemId) < amount then
+					return { ok = false, code = "STACKABLE_LOW_" .. itemId }
+				end
+			end
+		end
+		return { ok = true, code = "OK", plan = plan }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FailWithMutated(table writerResult, string fallbackCode, boolean mutated)
+		-- Reports a failed store write without discarding what the earlier stores already changed.
+		--
+		-- Each store writer reports `mutated` for its own slice only, so handing its table straight
+		-- back would tell the caller "nothing changed" even when a previous store had already edited
+		-- the payload and indexed its receipt. The caller would then skip the save and strand that
+		-- change in memory. `CanAfford` makes the common insufficient-balance path unreachable here,
+		-- but an optimistic-lock miss on the stackable writer still lands in it.
+		local failure = writerResult or { ok = false, code = fallbackCode }
+		failure.mutated = mutated or failure.mutated == true
+		return failure
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Grant(PlayerResourceComponent resources, PlayerInventoryComponent inventory, string actionId, table amounts)
+		-- Pays out one flat item map, routing each id to its store and keying each store write to
+		-- the caller's action id so a replay is a no-op. Callers stay store-blind.
+		local plan = _ResourceLedgerDomainLogic:Classify(amounts)
+		if not plan.ok then
+			return plan
+		end
+		if plan.count == 0 then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local mutated = false
+		if plan.hasGold or plan.hasWallet then
+			if resources == nil then
+				return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+			end
+		end
+		if plan.hasGold then
+			local credited = resources:AddGoldOnce(self:BuildOperationId(actionId, "gold"), plan.gold)
+			if credited == nil or not credited.ok then
+				return self:FailWithMutated(credited, "LEDGER_GRANT_FAILED", mutated)
+			end
+			mutated = mutated or credited.mutated == true
+		end
+		if plan.hasWallet then
+			local credited = resources:AddWalletOnce(self:BuildOperationId(actionId, "wallet"), plan.wallet)
+			if credited == nil or not credited.ok then
+				return self:FailWithMutated(credited, "LEDGER_GRANT_FAILED", mutated)
+			end
+			mutated = mutated or credited.mutated == true
+		end
+		if plan.hasStackable then
+			if inventory == nil then
+				return { ok = false, code = "INVENTORY_NOT_READY", mutated = mutated }
+			end
+			-- One write per id, re-reading the version each time: the single-item writer is the only
+			-- stackable path that carries an optimistic lock, and its per-id key is the receipt shape
+			-- already persisted by every mail claim.
+			for itemId, amount in pairs(plan.stackable) do
+				local data = inventory:GetData()
+				if data == nil then
+					return { ok = false, code = "LOAD_NOT_READY", mutated = mutated }
+				end
+				local credited = inventory:AddStackableOnce(
+					self:BuildOperationId(actionId, "stack:" .. itemId), itemId, amount, data.dataVersion)
+				if credited == nil or not credited.ok then
+					return self:FailWithMutated(credited, "LEDGER_GRANT_FAILED", mutated)
+				end
+				mutated = mutated or credited.mutated == true
+			end
+		end
+		return { ok = true, code = "OK", mutated = mutated, plan = plan }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Spend(PlayerResourceComponent resources, PlayerInventoryComponent inventory, string actionId, table costs)
+		-- Charges one flat item map as a unit. Affordability is proven across every store first, so
+		-- the caller does not have to unwind a partial charge on the common insufficient-balance
+		-- path.
+		local affordable = self:CanAfford(resources, inventory, costs)
+		if not affordable.ok then
+			return affordable
+		end
+		local plan = affordable.plan
+		if plan.count == 0 then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local mutated = false
+		if plan.hasGold then
+			local charged = resources:SpendGoldOnce(self:BuildOperationId(actionId, "gold"), plan.gold)
+			if charged == nil or not charged.ok then
+				return self:FailWithMutated(charged, "LEDGER_SPEND_FAILED", mutated)
+			end
+			mutated = mutated or charged.mutated == true
+		end
+		if plan.hasWallet then
+			local charged = resources:SpendWalletOnce(self:BuildOperationId(actionId, "wallet"), plan.wallet)
+			if charged == nil or not charged.ok then
+				return self:FailWithMutated(charged, "LEDGER_SPEND_FAILED", mutated)
+			end
+			mutated = mutated or charged.mutated == true
+		end
+		if plan.hasStackable then
+			-- Batch on the spend side: the batch writer validates every id before it mutates any,
+			-- which is the guarantee a charge needs. The grant side has no such requirement and uses
+			-- the version-checked single-item writer instead.
+			local charged = inventory:SpendStackablesOnce(self:BuildOperationId(actionId, "stack"), plan.stackable)
+			if charged == nil or not charged.ok then
+				return self:FailWithMutated(charged, "LEDGER_SPEND_FAILED", mutated)
+			end
+			mutated = mutated or charged.mutated == true
+		end
+		return { ok = true, code = "OK", mutated = mutated, plan = plan }
+	end
+
+end

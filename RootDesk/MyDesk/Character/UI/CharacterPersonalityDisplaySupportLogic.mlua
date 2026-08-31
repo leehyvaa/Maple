@@ -21,14 +21,16 @@ script CharacterPersonalityDisplaySupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FormatDisplayName(CharacterDetailUILogic view, string baseName, string personalityTag)
+	method string FormatDisplayName(CharacterDetailUILogic view, string baseName, string personalityTag, string nameSource)
 		-- Composes the localized display name with the personality prefix in client language.
+		-- A name the player bought with a rename ticket (nameSource CUSTOM) is shown verbatim;
+		-- only the generated default name carries the personality prefix.
 		local base = baseName or ""
 		local tag = self:NormalizePersonalityTag(personalityTag)
 		if base == "" then
 			return ""
 		end
-		if tag == "" then
+		if tag == "" or nameSource == "CUSTOM" then
 			return base
 		end
 		local defs = view.Snapshot ~= nil and view.Snapshot.personalityDefinitions or nil

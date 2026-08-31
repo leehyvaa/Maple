@@ -1,0 +1,254 @@
+@Logic
+script CharacterAppearanceGenerationSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer MixedRoll(integer seed, integer salt, integer maxValue)
+		return _DeterministicRandomLogic:LegacyCharacterMixedRollV1(seed, salt, maxValue)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer WrapIndex(integer value, integer count)
+		if count <= 0 then
+			return 1
+		end
+		return ((math.max(1, value or 1) - 1) % count) + 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveStyle(integer seed, string requestedStyle, table rules)
+		local normalized = string.upper(requestedStyle or "")
+		if normalized == "MASCULINE" or normalized == "FEMININE" then
+			return normalized
+		end
+		local masculineWeight = rules.APPEARANCE_STYLE_MASCULINE_WEIGHT or 0
+		local feminineWeight = rules.APPEARANCE_STYLE_FEMININE_WEIGHT or 0
+		local totalWeight = masculineWeight + feminineWeight
+		if totalWeight < 1 then
+			return "MASCULINE"
+		end
+		local roll = self:MixedRoll(math.max(1, math.abs(seed or 1)),
+			rules.APPEARANCE_STYLE_ROLL_SALT or 1, totalWeight)
+		return roll < masculineWeight and "MASCULINE" or "FEMININE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectEntry(table source, integer selectionSeed, integer rollSalt,
+		string appearanceStyle, boolean restrictStyle, table rules)
+		if source == nil or #source < 1 then
+			return nil
+		end
+		local candidates = source
+		if restrictStyle then
+			local matched = {}
+			local neutral = {}
+			for _, entry in ipairs(source) do
+				if entry.presentationTag == appearanceStyle then
+					table.insert(matched, entry)
+				elseif entry.presentationTag == "NEUTRAL" then
+					table.insert(neutral, entry)
+				end
+			end
+			if #matched > 0 and #neutral > 0 then
+				local matchedWeight = rules.APPEARANCE_MATCHED_TAG_WEIGHT or 0
+				local neutralWeight = rules.APPEARANCE_NEUTRAL_TAG_WEIGHT or 0
+				local groupRoll = self:MixedRoll(selectionSeed,
+					(rules.APPEARANCE_TAG_GROUP_ROLL_SALT or 1) + rollSalt,
+					matchedWeight + neutralWeight)
+				candidates = groupRoll < matchedWeight and matched or neutral
+			elseif #matched > 0 then
+				candidates = matched
+			elseif #neutral > 0 then
+				candidates = neutral
+			else
+				return nil
+			end
+		end
+		return candidates[self:MixedRoll(selectionSeed, rollSalt, #candidates) + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickEntry(table partEntries, table outfitSets, string category, integer selectionSeed,
+		integer rollSalt, string appearanceStyle, boolean restrictStyle, string outfitSetId, table rules)
+		local normalizedCategory = string.lower(category or "")
+		local source = partEntries[normalizedCategory]
+		if outfitSetId ~= nil and outfitSetId ~= "" then
+			local set = outfitSets[outfitSetId]
+			source = set ~= nil and set[normalizedCategory] or nil
+		end
+		return self:SelectEntry(source, selectionSeed, rollSalt, appearanceStyle, restrictStyle, rules)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEntryAt(table partEntries, string category, integer index)
+		local entries = partEntries[string.lower(category or "")]
+		if entries == nil or #entries < 1 then
+			return nil
+		end
+		return entries[self:WrapIndex(index, #entries)]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickOptionalEntry(table partEntries, table outfitSets, table rules, string category,
+		integer chanceSeed, integer chancePercent, string appearanceStyle, boolean restrictStyle)
+		local chanceScale = rules.OPTIONAL_PART_CHANCE_SCALE_PERCENT or 0
+		if chanceScale < 1 or self:MixedRoll(chanceSeed,
+			rules.OPTIONAL_PART_CHANCE_ROLL_SALT or 0, chanceScale)
+			>= math.max(0, math.min(chanceScale, chancePercent or 0)) then
+			return nil
+		end
+		local selectionSeed = _DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(chanceSeed,
+			rules.OPTIONAL_PART_SEED_ROLL_SALT or 0)
+		return self:PickEntry(partEntries, outfitSets, category, selectionSeed,
+			rules.POOL_PICK_ROLL_SALT or 0, appearanceStyle, restrictStyle, "", rules)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOutfit(table partEntries, table outfitSets, table rules, integer outfitSeed,
+		boolean longcoatModeIn, string appearanceStyle, boolean restrictStyle, string preferredOutfitSetId)
+		local longcoatMode = longcoatModeIn
+		local preferredSetId = string.upper(preferredOutfitSetId or "")
+		local preferredSet = outfitSets[preferredSetId]
+		if preferredSet == nil then
+			preferredSetId = ""
+		else
+			local hasCoat = preferredSet.coat ~= nil and #preferredSet.coat > 0
+			local hasLongcoat = preferredSet.longcoat ~= nil and #preferredSet.longcoat > 0
+			if hasLongcoat and not hasCoat then longcoatMode = true end
+			if hasCoat and not hasLongcoat then longcoatMode = false end
+		end
+		local anchorCategory = longcoatMode and "longcoat" or "coat"
+		local anchorSalt = rules[longcoatMode and "LONGCOAT_INDEX_ROLL_SALT" or "COAT_INDEX_ROLL_SALT"] or 0
+		local anchor = self:PickEntry(partEntries, outfitSets, anchorCategory, outfitSeed, anchorSalt,
+			appearanceStyle, preferredSetId == "" and restrictStyle or false, preferredSetId, rules)
+		if anchor == nil then
+			anchor = self:PickEntry(partEntries, outfitSets, anchorCategory, outfitSeed, anchorSalt,
+				appearanceStyle, restrictStyle, "", rules)
+		end
+		local outfitSetId = anchor ~= nil and (anchor.outfitSetId or "") or ""
+		local pickPart = function(category, salt)
+			local setEntry = outfitSetId ~= "" and self:PickEntry(partEntries, outfitSets, category,
+				outfitSeed, salt, appearanceStyle, restrictStyle, outfitSetId, rules) or nil
+			return setEntry or self:PickEntry(partEntries, outfitSets, category, outfitSeed, salt,
+				appearanceStyle, restrictStyle, "", rules)
+		end
+		return { outfitSetId = outfitSetId,
+			coat = not longcoatMode and anchor or nil,
+			pants = not longcoatMode and pickPart("pants", rules.PANTS_INDEX_ROLL_SALT or 0) or nil,
+			longcoat = longcoatMode and anchor or nil,
+			cap = outfitSetId ~= "" and self:PickEntry(partEntries, outfitSets, "cap", outfitSeed,
+				rules.POOL_PICK_ROLL_SALT or 0, appearanceStyle, restrictStyle, outfitSetId, rules) or nil,
+			glove = pickPart("glove", rules.GLOVE_INDEX_ROLL_SALT or 0),
+			shoes = pickPart("shoes", rules.SHOES_INDEX_ROLL_SALT or 0) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Assemble(table rules, integer safeSeed, string appearanceStyle, integer resolvedHairIndex,
+		integer resolvedFaceIndex, integer resolvedOutfitIndex, table bodyEntry, table hairEntry, table faceEntry,
+		table outfit, table capEntry, table eyeAccessoryEntry, table faceAccessoryEntry)
+		return { schemaVersion = rules.APPEARANCE_SCHEMA_VERSION or 1,
+			poolVersion = rules.APPEARANCE_POOL_VERSION or 1, seed = safeSeed,
+			appearanceStyle = appearanceStyle, outfitSetId = outfit.outfitSetId or "",
+			hairIndex = resolvedHairIndex, faceIndex = resolvedFaceIndex, outfitIndex = resolvedOutfitIndex,
+			capIndex = capEntry ~= nil and (capEntry.poolIndex or 0) or 0,
+			coatIndex = outfit.coat ~= nil and (outfit.coat.poolIndex or 0) or 0,
+			longcoatIndex = outfit.longcoat ~= nil and (outfit.longcoat.poolIndex or 0) or 0,
+			pantsIndex = outfit.pants ~= nil and (outfit.pants.poolIndex or 0) or 0,
+			gloveIndex = outfit.glove ~= nil and (outfit.glove.poolIndex or 1) or 1,
+			shoesIndex = outfit.shoes ~= nil and (outfit.shoes.poolIndex or 1) or 1,
+			capeIndex = 0, outfitMode = outfit.longcoat ~= nil and "LONGCOAT" or "COAT_PANTS",
+			bodyRuid = bodyEntry.ruid, capRuid = capEntry ~= nil and capEntry.ruid or "", capeRuid = "",
+			coatRuid = outfit.coat ~= nil and outfit.coat.ruid or "", earAccessoryRuid = "", earRuid = "",
+			eyeAccessoryRuid = eyeAccessoryEntry ~= nil and eyeAccessoryEntry.ruid or "",
+			faceAccessoryRuid = faceAccessoryEntry ~= nil and faceAccessoryEntry.ruid or "",
+			faceRuid = faceEntry.ruid, gloveRuid = outfit.glove.ruid, hairRuid = hairEntry.ruid,
+			longcoatRuid = outfit.longcoat ~= nil and outfit.longcoat.ruid or "", oneHandRuid = "",
+			pantsRuid = outfit.pants ~= nil and outfit.pants.ruid or "", shoesRuid = outfit.shoes.ruid,
+			subWeaponRuid = "", twoHandRuid = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Build(table partEntries, table outfitSets, table rules, integer seed, integer hairIndex,
+		integer faceIndex, integer outfitIndex, string requestedStyle, string preferredOutfitSetId)
+		local safeSeed = math.max(1, math.abs(seed or 1))
+		local appearanceStyle = self:ResolveStyle(safeSeed, requestedStyle, rules)
+		local hairEntry = hairIndex ~= nil and self:GetEntryAt(partEntries, "hair", hairIndex)
+			or self:PickEntry(partEntries, outfitSets, "hair", safeSeed, rules.HAIR_INDEX_ROLL_SALT or 0,
+				appearanceStyle, true, "", rules)
+		local faceEntry = faceIndex ~= nil and self:GetEntryAt(partEntries, "face", faceIndex)
+			or self:PickEntry(partEntries, outfitSets, "face", safeSeed, rules.FACE_INDEX_ROLL_SALT or 0,
+				appearanceStyle, true, "", rules)
+		local outfitCount = math.max(1, rules.OUTFIT_VARIANT_COUNT or 1)
+		local resolvedOutfitIndex = outfitIndex ~= nil and self:WrapIndex(outfitIndex, outfitCount)
+			or (self:MixedRoll(safeSeed, rules.OUTFIT_INDEX_ROLL_SALT or 0, outfitCount) + 1)
+		local outfitSeed = outfitIndex ~= nil
+			and (safeSeed + resolvedOutfitIndex * (rules.OUTFIT_EXPLICIT_INDEX_SEED_STRIDE or 0)) or safeSeed
+		local longcoatMode = self:MixedRoll(outfitSeed, rules.LONGCOAT_MODE_ROLL_SALT or 0,
+			math.max(1, rules.APPEARANCE_MODE_VARIANT_COUNT or 1)) == 0
+		local restrictOutfitStyle = outfitIndex == nil
+		local outfit = self:BuildOutfit(partEntries, outfitSets, rules, outfitSeed, longcoatMode,
+			appearanceStyle, restrictOutfitStyle, preferredOutfitSetId)
+		local capEntry = outfit.cap or self:PickOptionalEntry(partEntries, outfitSets, rules, "cap",
+			outfitSeed + (rules.CAP_OPTIONAL_SEED_OFFSET or 0), rules.CAP_CHANCE_PERCENT or 0,
+			appearanceStyle, restrictOutfitStyle)
+		local bodySeed = _DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(safeSeed,
+			rules.BODY_SEED_ROLL_SALT or 0)
+		local bodyEntry = self:PickEntry(partEntries, outfitSets, "body", bodySeed,
+			rules.POOL_PICK_ROLL_SALT or 0, appearanceStyle, true, "", rules)
+		local eyeAccessoryEntry = self:PickOptionalEntry(partEntries, outfitSets, rules, "eyeaccessory",
+			outfitSeed + (rules.EYE_ACCESSORY_OPTIONAL_SEED_OFFSET or 0), rules.EYE_ACCESSORY_CHANCE_PERCENT or 0,
+			appearanceStyle, restrictOutfitStyle)
+		local faceAccessoryEntry = self:PickOptionalEntry(partEntries, outfitSets, rules, "faceaccessory",
+			outfitSeed + (rules.FACE_ACCESSORY_OPTIONAL_SEED_OFFSET or 0), rules.FACE_ACCESSORY_CHANCE_PERCENT or 0,
+			appearanceStyle, restrictOutfitStyle)
+		return self:Assemble(rules, safeSeed, appearanceStyle, hairEntry.poolIndex, faceEntry.poolIndex,
+			resolvedOutfitIndex, bodyEntry, hairEntry, faceEntry, outfit, capEntry,
+			eyeAccessoryEntry, faceAccessoryEntry)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSelected(table partEntries, table outfitSets, table rules, integer seed,
+		table selection, string requestedStyle)
+		-- Rebuilds a full appearance from independently selected avatar-part indices.
+		local base = self:Build(partEntries, outfitSets, rules, seed, selection.hairIndex,
+			selection.faceIndex, selection.outfitIndex or 1, requestedStyle, "")
+		if base == nil then
+			return nil
+		end
+		local capIndex = math.max(0, selection.capIndex or 0)
+		local coatIndex = math.max(0, selection.coatIndex or 0)
+		local longcoatIndex = math.max(0, selection.longcoatIndex or 0)
+		local pantsIndex = math.max(0, selection.pantsIndex or 0)
+		local gloveIndex = math.max(1, selection.gloveIndex or 1)
+		local shoesIndex = math.max(1, selection.shoesIndex or 1)
+		local capeIndex = math.max(0, selection.capeIndex or 0)
+		local capEntry = capIndex > 0 and self:GetEntryAt(partEntries, "cap", capIndex) or nil
+		local coatEntry = coatIndex > 0 and self:GetEntryAt(partEntries, "coat", coatIndex) or nil
+		local longcoatEntry = longcoatIndex > 0 and self:GetEntryAt(partEntries, "longcoat", longcoatIndex) or nil
+		local pantsEntry = pantsIndex > 0 and self:GetEntryAt(partEntries, "pants", pantsIndex) or nil
+		local gloveEntry = self:GetEntryAt(partEntries, "glove", gloveIndex)
+		local shoesEntry = self:GetEntryAt(partEntries, "shoes", shoesIndex)
+		local capeEntry = capeIndex > 0 and self:GetEntryAt(partEntries, "cape", capeIndex) or nil
+		local outfitMode = string.upper(selection.outfitMode or "COAT_PANTS")
+		if outfitMode ~= "LONGCOAT" then
+			outfitMode = "COAT_PANTS"
+		end
+		base.outfitSetId = ""
+		base.outfitMode = outfitMode
+		base.capIndex = capIndex
+		base.coatIndex = coatIndex
+		base.longcoatIndex = longcoatIndex
+		base.pantsIndex = pantsIndex
+		base.gloveIndex = gloveIndex
+		base.shoesIndex = shoesIndex
+		base.capeIndex = capeIndex
+		base.capRuid = capEntry ~= nil and capEntry.ruid or ""
+		base.coatRuid = outfitMode == "COAT_PANTS" and coatEntry ~= nil and coatEntry.ruid or ""
+		base.longcoatRuid = outfitMode == "LONGCOAT" and longcoatEntry ~= nil and longcoatEntry.ruid or ""
+		base.pantsRuid = outfitMode == "COAT_PANTS" and pantsEntry ~= nil and pantsEntry.ruid or ""
+		base.gloveRuid = gloveEntry.ruid
+		base.shoesRuid = shoesEntry.ruid
+		base.capeRuid = capeEntry ~= nil and capeEntry.ruid or ""
+		return base
+	end
+
+end

@@ -219,52 +219,6 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportLoadWalletCatalog(any walletData)
-		local walletEntries = {}
-		local walletOrder = {}
-		local seenSortOrders = {}
-		for row = 1, walletData:GetRowCount() do
-			local enabled = walletData:GetCell(row, "enabled")
-			if enabled ~= "true" and enabled ~= "false" then
-				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
-					dataSet = "WalletCurrencyData", row = row, column = "enabled" }
-			end
-			if enabled == "true" then
-				local walletKey = walletData:GetCell(row, "walletKey") or ""
-				local category = string.upper(walletData:GetCell(row, "category") or "")
-				local initialAmount = tonumber(walletData:GetCell(row, "initialAmount"))
-				local makerTestMinimum = tonumber(walletData:GetCell(row, "makerTestMinimum"))
-				local sortOrder = tonumber(walletData:GetCell(row, "sortOrder"))
-				local effectKind = string.upper(walletData:GetCell(row, "effectKind") or "")
-				local effectValue = string.upper(walletData:GetCell(row, "effectValue") or "")
-				if walletKey == "" or string.match(walletKey, "^[a-z][a-z0-9_]*$") == nil
-					or category == "" or not self:IsNonNegativeInteger(initialAmount)
-					or not self:IsNonNegativeInteger(makerTestMinimum)
-					or makerTestMinimum < initialAmount or not self:IsNonNegativeInteger(sortOrder)
-					or sortOrder < 1 or walletEntries[walletKey] ~= nil
-					or seenSortOrders[sortOrder]
-					or (effectKind == "" and effectValue ~= "")
-					or (effectKind == "HEAL_INJURY" and effectValue ~= "LIGHT" and effectValue ~= "HEAVY")
-					or (effectKind ~= "" and effectKind ~= "HEAL_INJURY") then
-					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
-						dataSet = "WalletCurrencyData", row = row, column = "walletKey" }
-				end
-				seenSortOrders[sortOrder] = true
-				walletEntries[walletKey] = { walletKey = walletKey, category = category,
-					initialAmount = initialAmount, makerTestMinimum = makerTestMinimum,
-					effectKind = effectKind, effectValue = effectValue, sortOrder = sortOrder }
-				table.insert(walletOrder, walletKey)
-			end
-		end
-		table.sort(walletOrder, function(a, b) return walletEntries[a].sortOrder < walletEntries[b].sortOrder end)
-		if #walletOrder < 1 then
-			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DATASET_EMPTY",
-				dataSet = "WalletCurrencyData", row = 0, column = "" }
-		end
-		return { ok = true, walletEntries = walletEntries, walletOrder = walletOrder }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table SupportLoadPlayerResourceRules(any ruleData)
 		local numberRules = {}
 		for row = 1, ruleData:GetRowCount() do

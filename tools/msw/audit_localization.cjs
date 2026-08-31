@@ -98,9 +98,14 @@ for (const product of shopRows) {
   }
   const currencyKey = `shop.currency.${product.currencyKey.toLowerCase()}`;
   if (!localeByKey.has(currencyKey)) failures.push(`LOCALE_SHOP_CURRENCY_KEY_MISSING:${product.currencyKey}`);
-  if (product.walletKey) {
-    const walletKey = `shop.wallet.${product.walletKey.toLowerCase()}`;
-    if (!localeByKey.has(walletKey)) failures.push(`LOCALE_SHOP_WALLET_KEY_MISSING:${product.walletKey}`);
+  // Reads `grantItemId`: the column was renamed from `walletKey` when shop grants moved from the
+  // wallet store to ledger-routed ITEM grants. Left on the old name this check silently became a
+  // no-op -- `product.walletKey` is always undefined now, so every row skipped validation and the
+  // gate reported clean. The `shop.wallet.*` key prefix itself is kept as-is: renaming it would
+  // churn the locale tables and the key registry without changing what is verified.
+  if (product.grantItemId) {
+    const grantKey = `shop.wallet.${product.grantItemId.toLowerCase()}`;
+    if (!localeByKey.has(grantKey)) failures.push(`LOCALE_SHOP_GRANT_KEY_MISSING:${product.grantItemId}`);
   }
 }
 

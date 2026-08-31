@@ -1,0 +1,180 @@
+@Logic
+script UIMotionLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Announces the single entry point every screen uses to animate a UI entity.
+		log("DE-UI MOTION_API_READY presets=" .. tostring(_UIMotionPresetCatalogLogic:Count()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Play(Entity target, string presetId)
+		-- Plays one named preset on one UI entity. This is the whole one-line contract.
+		self:PlayTuned(target, presetId, nil)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayTuned(Entity target, string presetId, table overrides)
+		-- Plays a preset with per-call numeric overrides so one screen can retune any value.
+		self:PlayWithAlpha(target, nil, presetId, overrides)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayWithAlpha(Entity transformTarget, Entity alphaTarget, string presetId,
+		table overrides)
+		-- Separates the scaled transform from the faded CanvasGroup so a child cannot fade its parent.
+		local preset = _UIMotionPresetCatalogLogic:Resolve(presetId, overrides)
+		if preset == nil then
+			return
+		end
+		_UIMotionRunnerSupportLogic:Play(transformTarget, alphaTarget, preset, nil)
+		self:PlayCue(preset.audioCueKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(Entity target, string presetId)
+		-- Enables a hidden entity and plays its entrance preset in one call.
+		if not isvalid(target) then
+			return
+		end
+		target.Enable = true
+		self:Play(target, presetId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide(Entity target, string presetId)
+		-- Plays an exit preset, then disables the entity and returns its authored pose.
+		self:HideTuned(target, presetId, nil)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideTuned(Entity target, string presetId, table overrides)
+		-- Exit variant that accepts per-call overrides; the pose is always restored after hiding.
+		local preset = _UIMotionPresetCatalogLogic:Resolve(presetId, overrides)
+		if preset == nil then
+			return
+		end
+		_UIMotionRunnerSupportLogic:Play(target, nil, preset,
+			{ hideOnFinish = true, restoreOnHide = true })
+		self:PlayCue(preset.audioCueKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Dismiss(Entity target)
+		-- Closes a mid-size panel the way a close button should feel: a very quick fade to nothing.
+		self:Hide(target, "QUICK_DISMISS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(Entity target)
+		-- Stops any motion this module started on the entity and restores its authored pose.
+		_UIMotionRunnerSupportLogic:Cancel(target)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPlaying(Entity target)
+		-- Reports whether a motion is currently running on the entity.
+		return _UIMotionRunnerSupportLogic:IsPlaying(target)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayCue(string cueKey)
+		-- Plays the preset's authored SFX through the central cue policy; empty keys stay silent.
+		if cueKey == nil or cueKey == "" then
+			return
+		end
+		_AudioCueLogic:Play(cueKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Spotlight(Entity dimEntity, number dimAlpha, boolean blockInput)
+		-- Darkens and seals the backdrop so the panel above it owns both attention and input.
+		-- Exactly one of the two opacity channels carries dimAlpha, so the backdrop always lands on
+		-- the requested darkness whether or not the dim can be animated.
+		if not isvalid(dimEntity) then
+			return
+		end
+		local alpha = math.max(0, math.min(1, dimAlpha))
+		local canvas = dimEntity.CanvasGroupComponent
+		if canvas == nil then
+			-- No CanvasGroup means the sprite itself has to carry the requested opacity, and there
+			-- is nothing to animate; the backdrop simply appears at the policy's darkness.
+			self:ApplySpriteAlpha(dimEntity, alpha, blockInput)
+			dimEntity.Enable = true
+			return
+		end
+		-- With a CanvasGroup present the sprite stays fully opaque and the group owns the opacity,
+		-- so the requested alpha is reached exactly once instead of being multiplied twice.
+		self:ApplySpriteAlpha(dimEntity, 1, blockInput)
+		canvas.BlocksRaycasts = blockInput
+		canvas.Interactable = false
+		dimEntity.Enable = true
+		self:PlayTuned(dimEntity, "SPOTLIGHT_DIM_IN", { toAlpha = alpha })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySpriteAlpha(Entity dimEntity, number alpha, boolean blockInput)
+		-- Sets the dim sprite's own opacity and whether it swallows clicks. The caller decides
+		-- whether this channel carries the dim (no CanvasGroup) or stays open for it (CanvasGroup).
+		local sprite = dimEntity.SpriteGUIRendererComponent
+		if sprite == nil then
+			return
+		end
+		local color = sprite.Color
+		sprite.Color = Color(color.r, color.g, color.b, alpha)
+		sprite.RaycastTarget = blockInput
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer Cascade(Entity slotParent, table options)
+		-- Reveals repeated slots from the top-left, one after another, like a list loading in.
+		return _UIMotionSequenceSupportLogic:PlayStagger(slotParent, "CASCADE_ITEM", options)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reveal(Entity container, Entity slotParent, table options)
+		-- Settles the big panel first and cascades its inner slots right after, never both at once.
+		_UIMotionSequenceSupportLogic:PlayContainerThenSlots(container, slotParent,
+			"PANEL_SETTLE", "CASCADE_ITEM", options)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SwapCards(Entity current, Entity next, boolean forward)
+		-- Turns from one event card to its neighbour with a page-flip in the requested direction.
+		_UIMotionSequenceSupportLogic:SwapCards(current, next, forward, nil)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CountUp(TextGUIRendererComponent label, integer fromValue, integer toValue,
+		number durationSeconds, table options)
+		-- Rolls a score or settlement total up to its final value instead of snapping to it.
+		_UIMotionSequenceSupportLogic:CountUp(label, fromValue, toValue, durationSeconds, options)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void GrowFromAnchor(Entity panel, Entity source, table options)
+		-- Grows a large panel out of the button that opened it, the way mobile side menus expand.
+		if not isvalid(panel) or panel.UITransformComponent == nil then
+			return
+		end
+		-- The offset is a delta between two anchored positions inside one canvas, so the preset
+		-- catalog's own offset range is the single authority; an out-of-range delta is rejected there.
+		-- Copy rather than write into the caller's table: a caller that reuses one options table
+		-- across two anchors would otherwise inherit the first anchor's offsets on the second call.
+		local overrides = {}
+		if options ~= nil then
+			for key, value in pairs(options) do
+				overrides[key] = value
+			end
+		end
+		if isvalid(source) and source.UITransformComponent ~= nil then
+			local from = source.UITransformComponent.anchoredPosition
+			local to = panel.UITransformComponent.anchoredPosition
+			overrides.fromOffsetX = from.x - to.x
+			overrides.fromOffsetY = from.y - to.y
+		end
+		panel.Enable = true
+		self:PlayTuned(panel, "GROW_FROM_ANCHOR", overrides)
+	end
+
+end

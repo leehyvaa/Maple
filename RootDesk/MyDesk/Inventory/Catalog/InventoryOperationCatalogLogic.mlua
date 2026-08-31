@@ -86,43 +86,29 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadStackables()
-		-- Loads the authoritative stackable inventory definitions used by defaults and reward foreign keys.
-		local dataSetName = "InventoryStackableData"
-		local data = _DataService:GetTable(dataSetName)
-		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, dataSetName) then
+		-- Projects the ledger's STACKABLE store into the stackable-entry shape this class already
+		-- exposed. The registry itself moved to ResourceLedgerData so wallet currencies, inventory
+		-- stackables, and gold are authored in one file under one validated schema; keeping this
+		-- projection means every existing caller of ContainsStackable/BuildDefaultStackables is
+		-- unaffected by that move.
+		if not _ResourceLedgerCatalogLogic:EnsureLoaded() then
 			return nil
 		end
 		local entries = {}
-		local order = {}
-		local seenSortOrders = {}
-		for row = 1, data:GetRowCount() do
-			local enabled = data:GetCell(row, "enabled")
-			if enabled ~= "true" and enabled ~= "false" then
+		local ledger = _ResourceLedgerCatalogLogic:GetEntriesByStore("STACKABLE")
+		local order = ledger.order
+		for _, stackableId in ipairs(order) do
+			local entry = ledger.byId[stackableId]
+			if entry == nil then
 				return nil
 			end
-			if enabled == "true" then
-				local stackableId = data:GetCell(row, "stackableId") or ""
-				local category = string.upper(data:GetCell(row, "category") or "")
-				local initialAmount = tonumber(data:GetCell(row, "initialAmount"))
-				local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
-				local maintainerNote = data:GetCell(row, "maintainerNote") or ""
-				if stackableId == "" or category == "" or maintainerNote == ""
-					or not _MasterDataValueLogic:IsInteger(initialAmount) or initialAmount < 0
-					or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1
-					or entries[stackableId] ~= nil or seenSortOrders[sortOrder] then
-					return nil
-				end
-				seenSortOrders[sortOrder] = true
-				entries[stackableId] = {
-					stackableId = stackableId,
-					category = category,
-					initialAmount = initialAmount,
-					sortOrder = sortOrder
-				}
-				table.insert(order, stackableId)
-			end
+			entries[stackableId] = {
+				stackableId = stackableId,
+				category = entry.category,
+				initialAmount = entry.initialAmount,
+				sortOrder = entry.sortOrder
+			}
 		end
-		table.sort(order, function(a, b) return entries[a].sortOrder < entries[b].sortOrder end)
 		if #order < 1 then
 			return nil
 		end

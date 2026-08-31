@@ -1,0 +1,137 @@
+@Logic
+script CommerceShopPurchaseSupportLogic extends Logic
+
+	-- The duplicate / validate / grant half of one shop order, extracted from
+	-- `CommerceEntitlementDomainLogic` when shop products became ledger-routed and the class passed
+	-- its line budget. The split follows the seam that was already there: the domain owns the order
+	-- itself -- receipt, debit, response -- and these three steps are the checks and the write.
+	--
+	-- Nothing here calls back into the domain. The two values it would otherwise need, the per-order
+	-- maximum and the aggregate grant label, are computed by the caller and passed in, so the
+	-- dependency stays one-way and the pair cannot become a cycle.
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes commerce shop purchase support logic and its owned runtime resources.
+		log("DE-ARCH COMMERCE_SHOP_PURCHASE_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportTryShopPurchaseDuplicateResponse(table resourceData, table product, string productId,
+		integer orderQuantity, string opKey, string fingerprint, string grantLabel)
+		-- Replays the first successful response for a reused action id, or nil when this is a new order.
+		local priorFingerprint = resourceData.appliedOps[opKey]
+		if priorFingerprint == nil or priorFingerprint == false then
+			return nil
+		end
+		-- A version-1 purchase stored only productId. Accept that legacy fingerprint
+		-- exclusively as a one-unit duplicate; every new purchase binds quantity too.
+		local legacyDuplicate = priorFingerprint == productId and orderQuantity == 1
+		if priorFingerprint ~= fingerprint and not legacyDuplicate then
+			return { ok = false, code = "OPERATION_ID_REUSED", mutated = false }
+		end
+		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
+		return { ok = true, code = "OK", mutated = false, duplicate = true,
+			productId = productId, displayName = product.displayName,
+			currencyKey = product.currencyKey, unitPrice = product.price,
+			price = product.price, orderQuantity = orderQuantity,
+			totalPrice = product.price * orderQuantity,
+			quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
+			grantLabel = grantLabel,
+			newBalance = resourceData.wallet[product.currencyKey] or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportValidateShopPurchaseOrder(table resourceData, table inventoryData, table product,
+		integer orderQuantity, integer maxPerOrder, table rosterMeta, table rosterLimits)
+		-- Proves the order can complete before anything is debited, so a rejected order leaves no
+		-- partial state. `rosterMeta` / `rosterLimits` arrive resolved and are nil for every kind but
+		-- ROSTER_SLOT.
+		if orderQuantity < 1 then
+			return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false }
+		end
+		-- Checked ahead of the quantity ceiling because a missing roster aggregate and a genuinely
+		-- full roster both make `MaxShopOrderQuantity` return 0. Ordered the other way this branch is
+		-- unreachable and a player whose CharacterData failed to load is told their roster is full --
+		-- an answer they cannot act on, and one that hides a load fault from the operator reading the
+		-- failure code.
+		if product.grantKind == "ROSTER_SLOT" and (rosterMeta == nil or rosterLimits == nil) then
+			return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false }
+		end
+		if orderQuantity > maxPerOrder then
+			if product.grantKind == "ROSTER_SLOT" and maxPerOrder <= 0 then
+				return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false }
+			end
+			return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false }
+		end
+		if product.grantKind == "SEASON_PREMIUM" and resourceData.convenience.seasonPass.premiumUnlocked == true then
+			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
+		end
+		if product.grantKind == "COSMETIC" and resourceData.convenience.cosmetics[product.cosmeticId or ""] == true then
+			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
+		end
+		if product.grantKind == "ROSTER_SLOT" then
+			local requestedSlots = (product.quantity or 1) * orderQuantity
+			if rosterLimits.capacity + requestedSlots > rosterLimits.maximum then
+				return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false }
+			end
+		end
+		if product.grantKind ~= "ITEM" and product.grantKind ~= "MONTHLY"
+			and product.grantKind ~= "SEASON_PREMIUM" and product.grantKind ~= "ROSTER_SLOT"
+			and product.grantKind ~= "COSMETIC" then
+			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
+		end
+		if product.grantKind == "ITEM" then
+			-- The catalog already rejected an unauthored id at load; this proves the destination
+			-- payload actually joined the transaction, before any money moves.
+			local store = _ResourceLedgerDomainLogic:ResolveStore(product.grantItemId or "")
+			if store == "" then
+				return { ok = false, code = "LEDGER_UNKNOWN_ITEM", mutated = false }
+			end
+			if store == "STACKABLE" and (inventoryData == nil or inventoryData.stackables == nil) then
+				return { ok = false, code = "INVENTORY_NOT_READY", mutated = false }
+			end
+		end
+		local totalPrice = product.price * orderQuantity
+		local balance = resourceData.wallet[product.currencyKey] or 0
+		if balance < totalPrice then
+			return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false }
+		end
+		return { ok = true, code = "OK", rosterMeta = rosterMeta }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportApplyShopPurchaseGrant(table resourceData, table characterData, table inventoryData,
+		table product, integer totalGrantQuantity, integer nowUtcMs, table rosterMeta)
+		-- Applies one shop grant. A counted resource goes through the ledger, which owns the routing;
+		-- the other four kinds are entitlements written straight onto the convenience payload.
+		local characterMutated = false
+		local inventoryMutated = false
+		if product.grantKind == "ITEM" then
+			local amounts = {}
+			amounts[product.grantItemId] = totalGrantQuantity
+			local applied = _ResourceLedgerDomainLogic:ApplyToPayloads(resourceData, inventoryData, amounts)
+			if not applied.ok then
+				return { ok = false, code = applied.code }
+			end
+			inventoryMutated = applied.inventoryMutated == true
+		elseif product.grantKind == "MONTHLY" then
+			local baseTime = math.max(nowUtcMs, resourceData.convenience.monthlyPass.expiresAtUtcMs or 0)
+			resourceData.convenience.monthlyPass.expiresAtUtcMs = baseTime
+				+ product.grantDurationMs * totalGrantQuantity
+		elseif product.grantKind == "SEASON_PREMIUM" then
+			resourceData.convenience.seasonPass.premiumUnlocked = true
+		elseif product.grantKind == "ROSTER_SLOT" then
+			local maxExtra = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+			rosterMeta.rosterExtraSlots = math.min(maxExtra,
+				(rosterMeta.rosterExtraSlots or 0) + totalGrantQuantity)
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			characterMutated = true
+		elseif product.grantKind == "COSMETIC" then
+			resourceData.convenience.cosmetics[product.cosmeticId] = true
+		end
+		return { ok = true, code = "OK", characterMutated = characterMutated,
+			inventoryMutated = inventoryMutated }
+	end
+
+end

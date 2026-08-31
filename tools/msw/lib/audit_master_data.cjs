@@ -177,6 +177,14 @@ function runMasterDataAudit({ root }) {
     }
   }
 
+  // The generator drift check above only sees generator-input files. master/skills.json is
+  // reference-role, so nothing compared it against the CSV the runtime actually loads, and a
+  // redesign landed in the reference JSON while SkillCatalogData.csv kept the previous shape.
+  // Compare the two directly on the axes that silently diverge: which skills exist, what grade
+  // they carry, and the per-level effect arrays of the unique skills.
+  const skillDrift = compareSkillsReference({ root, relative });
+  for (const failure of skillDrift) failures.push(failure);
+
   return {
     failures,
     warnings,
@@ -184,8 +192,107 @@ function runMasterDataAudit({ root }) {
       declaredFiles: declaredFiles.size,
       declaredContracts: declaredContracts.size,
       driftedCsv,
+      skillReferenceDrift: skillDrift.length,
     },
   };
+}
+
+const SKILL_CSV = "RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv";
+const SKILL_MASTER = "master/skills.json";
+
+// Minimal RFC4180 reader. SkillCatalogData quotes its JSON cells, so splitting on commas is wrong.
+const readCsvRows = (text) => {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (quoted) {
+      if (character === '"') {
+        if (text[index + 1] === '"') { field += '"'; index += 1; } else quoted = false;
+      } else field += character;
+      continue;
+    }
+    if (character === '"') { quoted = true; continue; }
+    if (character === ",") { row.push(field); field = ""; continue; }
+    if (character === "\r") continue;
+    if (character === "\n") { row.push(field); rows.push(row); row = []; field = ""; continue; }
+    field += character;
+  }
+  if (field !== "" || row.length > 0) { row.push(field); rows.push(row); }
+  return rows.filter((entry) => entry.some((cell) => cell.trim() !== ""));
+};
+
+function compareSkillsReference({ root, relative }) {
+  const failures = [];
+  const csvFile = path.join(root, SKILL_CSV);
+  const masterFile = path.join(root, SKILL_MASTER);
+  if (!fs.existsSync(csvFile) || !fs.existsSync(masterFile)) return failures;
+
+  let master;
+  try { master = JSON.parse(fs.readFileSync(masterFile, "utf8")); }
+  catch { failures.push(`SKILL_REFERENCE_JSON:${relative(masterFile)}`); return failures; }
+
+  const rows = readCsvRows(fs.readFileSync(csvFile, "utf8"));
+  if (rows.length < 2) { failures.push(`SKILL_REFERENCE_CSV_EMPTY:${SKILL_CSV}`); return failures; }
+  const header = rows[0];
+  const column = (name) => header.indexOf(name);
+  const iSkill = column("skillId");
+  const iGrade = column("grade");
+  const iClass = column("skillClass");
+  const iEffects = column("effectsJson");
+  if (iSkill < 0 || iGrade < 0 || iClass < 0 || iEffects < 0) {
+    failures.push(`SKILL_REFERENCE_CSV_COLUMNS:${SKILL_CSV}`);
+    return failures;
+  }
+
+  const csvSlot = new Map();
+  const csvUnique = new Map();
+  for (const row of rows.slice(1)) {
+    if (row.length !== header.length) continue;
+    const target = String(row[iClass]).toUpperCase() === "UNIQUE" ? csvUnique : csvSlot;
+    target.set(row[iSkill], { grade: row[iGrade], effects: row[iEffects] });
+  }
+
+  const compareIds = (label, csvMap, masterList) => {
+    const masterIds = new Set(masterList.map((entry) => String(entry.id)));
+    for (const id of csvMap.keys()) {
+      if (!masterIds.has(id)) failures.push(`SKILL_REFERENCE_CSV_ONLY:${label}:${id}`);
+    }
+    for (const id of masterIds) {
+      if (!csvMap.has(id)) failures.push(`SKILL_REFERENCE_MASTER_ONLY:${label}:${id}`);
+    }
+  };
+
+  const masterSlot = Array.isArray(master.skills) ? master.skills : [];
+  const masterUnique = Array.isArray(master.unique_skills) ? master.unique_skills : [];
+  compareIds("slot", csvSlot, masterSlot);
+  compareIds("unique", csvUnique, masterUnique);
+
+  for (const entry of masterSlot) {
+    const row = csvSlot.get(String(entry.id));
+    if (row === undefined) continue;
+    if (row.grade !== String(entry.grade)) {
+      failures.push(`SKILL_REFERENCE_GRADE:slot:${entry.id}:csv=${row.grade}:master=${entry.grade}`);
+    }
+  }
+
+  for (const entry of masterUnique) {
+    const row = csvUnique.get(String(entry.id));
+    if (row === undefined) continue;
+    if (row.grade !== String(entry.generation_grade)) {
+      failures.push(`SKILL_REFERENCE_GRADE:unique:${entry.id}:csv=${row.grade}:master=${entry.generation_grade}`);
+    }
+    let csvEffects;
+    try { csvEffects = JSON.parse(row.effects); }
+    catch { failures.push(`SKILL_REFERENCE_EFFECTS_JSON:${entry.id}`); continue; }
+    if (JSON.stringify(csvEffects) !== JSON.stringify(entry.effects)) {
+      failures.push(`SKILL_REFERENCE_EFFECTS:${entry.id}`);
+    }
+  }
+
+  return failures;
 }
 
 module.exports = { runMasterDataAudit };

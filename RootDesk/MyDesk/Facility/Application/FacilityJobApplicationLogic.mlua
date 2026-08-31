@@ -293,15 +293,17 @@ script FacilityJobApplicationLogic extends Logic
 		-- Starts one lifecycle job and records every affected aggregate.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
 		})
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
 		local result = pending:StartLifecycleJob(kind, characterId, clientActionId,
-			owner:GetComponent("script.CharacterDataComponent"), resources)
+			owner:GetComponent("script.CharacterDataComponent"), resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_START", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
@@ -388,14 +390,16 @@ script FacilityJobApplicationLogic extends Logic
 		-- Cancels one lifecycle job and records its refund domains.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
 		})
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
-		local result = pending:CancelLifecycleJob(jobId, clientActionId, resources)
+		local result = pending:CancelLifecycleJob(jobId, clientActionId, resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_CANCEL", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
@@ -476,15 +480,20 @@ script FacilityJobApplicationLogic extends Logic
 		-- Commits the retirement job and its resource cost as one transaction.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		-- Retirement shares the lifecycle cost pipeline, which can charge stackable items, so the
+		-- inventory aggregate has to join the transaction exactly as it does for StartLifecycleJob.
+		-- Without it a retirement rule that authors an item cost fails with INVENTORY_NOT_READY.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
 		})
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
 		local result = pending:StartRetirementJob(characterId, legacySkillId, rewardKind, clientActionId,
-			owner:GetComponent("script.CharacterDataComponent"), resources)
+			owner:GetComponent("script.CharacterDataComponent"), resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "RETIREMENT_START", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)

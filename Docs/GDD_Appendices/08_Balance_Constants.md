@@ -13,14 +13,29 @@
 | `BASE_STAT_MAX` | 25 | 기본 스탯 최종 상한 |
 | `GENERATED_SINGLE_STAT_MAX` | 13 | 캐릭터 생성 시 단일 기본 스탯 상한 |
 | `LEVEL_MAX` | 10 | 캐릭터 최대 레벨 |
-| `PROMOTION_MAX` | 3 | 최대 승급 횟수 |
+| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차). 승급 1회당 스킬 슬롯 +1 |
+| `MAX_SKILL_SLOTS` | 5 | 최대 스킬 슬롯 수 (0차 1칸 → 4차 5칸) |
+| `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
+| `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |
 | `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
-| `UNIQUE_SKILL_MAX_LEVEL` | 4 | 고유 스킬 최대 레벨 |
-| `INHERITED_SKILL_MAX_LEVEL` | 3 | 전승 스킬 최대 레벨 |
+| `UNIQUE_SKILL_MAX_LEVEL` | 5 | 고유 스킬 최대 레벨 = `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행 수 (4차 승급 완료 시 Lv5) |
+| `INHERITED_SKILL_MAX_LEVEL` | 4 | 전승 스킬 최대 레벨. `SkillPowerScoreData`의 `INHERITED_LEVEL` 행 수 = `SkillGradeEconomyData`의 `retirementLegacyLevel` 최댓값(전설 4) |
 | `INHERITED_SKILL_UNIQUE_LEVEL_DELTA` | -1 | 고유 스킬 전승 시 레벨 감소량 |
 | `INHERITED_SKILL_REINHERIT_LEVEL_DELTA` | -1 | 전승 스킬 재전승 시 레벨 감소량 |
 | `LEVELUP_STAT_GAIN` | 2 | 레벨업 시 기본 스탯 총 상승량 |
 | `SECOND_STAT_SINGLE_PROB_CAP` | 45% | 두 번째 스탯 최종 단일 확률 상한 |
+
+## 스킬 슬롯 해금과 슬롯 성격
+
+`SkillSlotUnlockData`가 단독 소유합니다. 위 `MAX_EQUIPPED_ACTIVE` / `MAX_EQUIPPED_TOP`는 이 표의 `activeAllowed` / `topAllowed` 개수와 일치해야 하며, 불일치하면 카탈로그 로드가 `DE-DATA SKILL_GROWTH_RULE_INVALID`로 실패합니다.
+
+| `minPromotion` | `slotCount` (= 슬롯 번호) | `activeAllowed` | `topAllowed` | 성격 |
+|---:|---:|:---:|:---:|------|
+| 0 | 1 | true | false | 액티브/패시브 겸용 |
+| 1 | 2 | false | false | 패시브 전용 |
+| 2 | 3 | true | false | 액티브/패시브 겸용 |
+| 3 | 4 | false | false | 패시브 전용 |
+| 4 | 5 | true | true | 궁극 슬롯 (액티브/패시브 무관) |
 
 ## 두 번째 스탯 가중치
 
@@ -39,13 +54,13 @@
 | `COACH_BONUS_STAT_MASTER_RATE` | 30% |
 | `COACH_BONUS_STAT_LEGEND_RATE` | 40% |
 | `COACH_BONUS_STAT_GAIN` | +1 |
-| `INHERITED_SKILL_LV3_NORMAL_RATE` | 2.50% |
-| `INHERITED_SKILL_LV3_SKILLED_RATE` | 3.50% |
-| `INHERITED_SKILL_LV3_MASTER_RATE` | 5.00% |
-| `INHERITED_SKILL_LV3_LEGEND_RATE` | 6.67% |
-| `INHERITED_SKILL_RATE_MULTIPLIER_LV1` | 3.0 |
-| `INHERITED_SKILL_RATE_MULTIPLIER_LV2` | 2.0 |
-| `INHERITED_SKILL_RATE_MULTIPLIER_LV3` | 1.0 |
+| `inheritedBaseBp` 일반 교관 | 4.50% |
+| `inheritedBaseBp` 숙련 교관 | 6.30% |
+| `inheritedBaseBp` 명장 교관 | 9.00% |
+| `inheritedBaseBp` 전설 교관 | 12.01% |
+| `INHERITED_LEVEL2_FACTOR_BP` (Lv3 영웅 보정) | ×0.6667 |
+| `INHERITED_LEVEL3_PLUS_FACTOR_BP` (Lv4 전설 보정) | ×0.3333 |
+| `INHERITED_LEVEL2_THRESHOLD` / `INHERITED_LEVEL3_PLUS_THRESHOLD` | 3 / 4 |
 
 ## 스카우트 영입
 
@@ -101,6 +116,19 @@
 | `ELEMENT_RESIST_SINGLE_LV10` | +40~50% |
 | `ELEMENT_RESIST_VALUE_POLICY` | 물리/마법 피해 감소보다 높은 수치, 속성 피해 부분에만 적용 |
 | `ACCESSORY_ELEMENT_RESIST_ROLE` | 소량 저항/특화 |
+| `MASTERY_MAX_LEVEL` | 10 |
+| `MASTERY_STONE_EXP` | 100 |
+| `MASTERY_RUN_EXP_SHARE_BP` | 2500 (25%) |
+| `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
+| 숙련도 Lv1→Lv10 총비용 | 6,200 exp (= 숙련의 돌 62개) |
+| 숙련도 Lv10 `powerBp` / `sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
+| 숙련의 돌 보급 상점가 | 원정 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
+| 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
+
+숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
+`SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
+상점가는 `ShopProductData`가 소유합니다. 관측된 환산비(원정 토큰 60 = 차원 결정 1)에 캐시 묶음
+20% 할인을 적용한 값이고, 두 행 모두 `grantKind=ITEM`·`grantItemId=mastery_stone`입니다.
 
 ## 전투
 
@@ -441,7 +469,7 @@
 - 매칭 전투력을 실제 승률 공식으로 사용하지 않습니다.
 - 자동 탐험만 별도 간이 전투식을 만들지 않습니다.
 - 경제가 부족하다고 레벨업에 추가 재화 비용을 붙이지 않습니다.
-- 최상급 스킬 확률을 올리는 대신 상급 스킬과 장비·교관 조합이 충분히 경쟁력 있게 유지되어야 합니다.
+- 궁극 스킬 확률을 올리는 대신 전설 스킬과 장비·교관 조합이 충분히 경쟁력 있게 유지되어야 합니다.
 - 손실률이 높을 때 정상 탈출 보너스를 새로 추가하지 말고, AI 판단·맵 경로·보급·몬스터 난이도를 먼저 조정합니다.
 - 장비에 모든 속성 저항을 추가하지 않습니다.
 

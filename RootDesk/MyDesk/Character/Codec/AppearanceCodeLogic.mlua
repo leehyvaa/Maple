@@ -11,14 +11,29 @@ script AppearanceCodeLogic extends Logic
 			or _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1)
 		local poolVersion = appearance.poolVersion
 			or _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_POOL_VERSION", 1)
-		return {
+		local seed = math.max(1, math.abs(appearance.seed or 1))
+		local code = {
 			schemaVersion = schemaVersion,
 			poolVersion = poolVersion,
-			seed = math.max(1, math.abs(appearance.seed or 1)),
+			seed = seed,
+			appearanceStyle = _CharacterGenerationCatalogLogic:ResolveAppearanceStyle(
+				seed, appearance.appearanceStyle or ""),
+			outfitSetId = appearance.outfitSetId or "",
 			hairIndex = math.max(1, appearance.hairIndex or 1),
 			faceIndex = math.max(1, appearance.faceIndex or 1),
 			outfitIndex = math.max(1, appearance.outfitIndex or 1)
 		}
+		if appearance.capIndex ~= nil then
+			code.capIndex = math.max(0, appearance.capIndex or 0)
+			code.coatIndex = math.max(0, appearance.coatIndex or 0)
+			code.longcoatIndex = math.max(0, appearance.longcoatIndex or 0)
+			code.pantsIndex = math.max(0, appearance.pantsIndex or 0)
+			code.gloveIndex = math.max(1, appearance.gloveIndex or 1)
+			code.shoesIndex = math.max(1, appearance.shoesIndex or 1)
+			code.capeIndex = math.max(0, appearance.capeIndex or 0)
+			code.outfitMode = appearance.outfitMode or "COAT_PANTS"
+		end
+		return code
 	end
 
 	@ExecSpace("ServerOnly")
@@ -37,11 +52,13 @@ script AppearanceCodeLogic extends Logic
 			log_warning("DE-AVATAR APPEARANCE_CODE_POOL_MISMATCH code="
 				.. tostring(appearanceCode.poolVersion) .. " local=" .. tostring(expectedPool))
 		end
-		return _CharacterGenerationCatalogLogic:BuildAppearance(
-			appearanceCode.seed or 1,
-			appearanceCode.hairIndex,
-			appearanceCode.faceIndex,
-			appearanceCode.outfitIndex)
+		if appearanceCode.capIndex ~= nil then
+			return _CharacterGenerationCatalogLogic:BuildAppearanceFromSelection(appearanceCode.seed or 1,
+				appearanceCode, appearanceCode.appearanceStyle or "")
+		end
+		return _CharacterGenerationCatalogLogic:BuildAppearanceWithStyle(appearanceCode.seed or 1,
+			appearanceCode.hairIndex, appearanceCode.faceIndex, appearanceCode.outfitIndex,
+			appearanceCode.appearanceStyle or "", appearanceCode.outfitSetId or "")
 	end
 
 	@ExecSpace("ServerOnly")

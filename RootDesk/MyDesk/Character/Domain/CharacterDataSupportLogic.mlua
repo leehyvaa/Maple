@@ -22,17 +22,24 @@ script CharacterDataSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildCombatSkillSlotContext(table character)
-		local unlockedSlots = _CharacterDomainLogic:GetUnlockedSkillSlotCount(character.level)
+		local unlockedSlots = _CharacterDomainLogic:GetUnlockedSkillSlotCount(character.promotion or 0)
 		local skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+		local skillMastery = { slot1 = 1, slot2 = 1, slot3 = 1, slot4 = 1, slot5 = 1 }
 		local generalSkillIds = {}
 		local slotSkillScore = 0
 		local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
+		local masteryMaximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
 		for index = 1, 5 do
 			local key = "slot" .. tostring(index)
 			skillSlots[key] = index <= unlockedSlots and (character.skillSlots ~= nil and character.skillSlots[key] or "") or ""
 			if skillSlots[key] ~= "" then
 				table.insert(generalSkillIds, skillSlots[key])
 				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[key] or nil
+				-- A locked slot is masked to empty above, so its mastery stays neutral and cannot
+				-- leak scaling into combat for a skill this promotion rank cannot use yet.
+				skillMastery[key] = metadata ~= nil and math.max(1,
+					math.min(masteryMaximum,
+					math.floor(metadata.masteryLevel or 1))) or 1
 				local inheritedLevel = metadata ~= nil and math.max(0,
 					math.min(inheritedMaximum,
 					metadata.inheritedLevel or 0)) or 0
@@ -45,8 +52,8 @@ script CharacterDataSupportLogic extends Logic
 				end
 			end
 		end
-		return { skillSlots = skillSlots, generalSkillIds = generalSkillIds, slotSkillScore = slotSkillScore,
-			unlockedSlots = unlockedSlots }
+		return { skillSlots = skillSlots, skillMastery = skillMastery, generalSkillIds = generalSkillIds,
+			slotSkillScore = slotSkillScore, unlockedSlots = unlockedSlots }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -66,6 +73,7 @@ script CharacterDataSupportLogic extends Logic
 			injuryPowerBp = injuryPowerBp,
 			equipmentVersion = character.equipmentVersion,
 			skillSlots = skillContext.skillSlots,
+			skillMastery = skillContext.skillMastery,
 			generalSkillIds = skillContext.generalSkillIds,
 			activeSkillSlotCount = skillContext.unlockedSlots,
 			uniqueSkillId = character.uniqueSkillId or "",

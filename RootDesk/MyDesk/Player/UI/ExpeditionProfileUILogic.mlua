@@ -1,0 +1,310 @@
+@Logic
+script ExpeditionProfileUILogic extends Logic
+
+	-- The expedition identity screen. Serves two entries with one implementation: the first-play
+	-- gate (nothing configured yet) and the later edit (already configured). Nothing here branches
+	-- on which one it is, because the server accepts both through the same write path — which is
+	-- exactly what lets the screen promise the choice is reversible.
+
+	property Entity ScreenRoot = "32bc3a6a-57c0-4dc3-abcf-2e3797b8a3a0"
+
+	property TextGUIRendererInputComponent NameInput = "0003cb49-6ae1-403e-b3c5-76c0fb36a837"
+
+	property TextGUIRendererComponent StatusText = "c345b102-24c7-40b8-9795-a2a17e7d5f64"
+
+	property ButtonComponent ConfirmButton = "d775449c-872b-4dc4-a212-24a64eacc9eb"
+
+	property ButtonComponent CloseButton = "96752875-8eb0-419c-9574-2f651e88e0c2"
+
+	property string GridPath = "/ui/ExpeditionProfileUI/ScreenRoot/Window/EmblemGrid/Slot"
+
+	property integer SlotCount = 22
+
+	property table Options = nil
+
+	property table Handlers = nil
+
+	property string SelectedEmblemId = ""
+
+	property string PendingRequestId = ""
+
+	property string StatusKey = ""
+
+	property string StatusEmblemId = ""
+
+	property string StatusSuffix = ""
+
+	property boolean SessionActive = false
+
+	property boolean Configured = false
+
+	-- Slot dimming levels. Three tiers so a glance separates "this is my mark" from "available" from
+	-- "event-only, not yours". Kept as properties rather than inline literals so the presentation
+	-- tuning stays adjustable and out of the hardcoded-number gate.
+	property number SelectedAlpha = 1.0
+
+	property number UnlockedAlpha = 0.45
+
+	property number LockedAlpha = 0.2
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the two static controls once; slot buttons are wired when options first arrive.
+		self.Handlers = {}
+		self.Options = {}
+		self.Handlers.confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.Confirm)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		log("DE-PROFILE UI_READY slots=" .. tostring(self.SlotCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Resolves the local player's request bridge component.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			return nil
+		end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Shows the screen and asks the server for the identity plus the whole mark catalog.
+		self.SessionActive = true
+		self.ScreenRoot.Enable = true
+		if isvalid(self.NameInput) then
+			self.NameInput.PlaceHolder = _PresentationCopyCatalogLogic:Text("ui.profile.016")
+		end
+		self:ShowStatusKey("ui.profile.003")
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self:ShowStatusKey("ui.profile.009")
+			return
+		end
+		self.PendingRequestId = "profile-get-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeProfileLogic:RequestGetExpeditionProfile(bridge, self.PendingRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns to product home. First-play callers reopen this screen until it is configured,
+		-- so closing an unconfigured screen is allowed and simply defers the choice.
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Hides the screen without dropping lifetime handlers.
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		self.PendingRequestId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowStatusKey(string localeKey)
+		-- Records the status line as a locale key so a language switch can re-resolve it.
+		self.StatusKey = localeKey
+		self.StatusEmblemId = ""
+		self.StatusSuffix = ""
+		self:RenderStatus()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowStatusEmblem(string emblemId)
+		-- Records the status line as a mark name, resolved from the league_emblem namespace.
+		self.StatusKey = ""
+		self.StatusEmblemId = emblemId
+		self.StatusSuffix = ""
+		self:RenderStatus()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderStatus()
+		-- Resolves the recorded status source into visible copy.
+		if not isvalid(self.StatusText) then
+			return
+		end
+		if self.StatusEmblemId ~= "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:ContentText("league_emblem",
+				self.StatusEmblemId, self.StatusEmblemId)
+			return
+		end
+		if self.StatusKey == "" then
+			self.StatusText.Text = ""
+			return
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text(self.StatusKey) .. self.StatusSuffix
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireSlot(integer index)
+		-- Connects one mark slot. Selection is local until Confirm; the server revalidates.
+		local entity = _EntityService:GetEntityByPath(self.GridPath .. tostring(index))
+		if not isvalid(entity) then
+			return
+		end
+		local capturedIndex = index
+		self.Handlers["slot" .. tostring(index)] = entity:ConnectEvent(ButtonClickEvent, function()
+			self:SelectSlot(capturedIndex)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectSlot(integer index)
+		-- Records the chosen mark, refusing locked ones with a message instead of silently failing.
+		local option = self.Options[index]
+		if option == nil then
+			return
+		end
+		if option.unlocked ~= true then
+			self:ShowStatusKey("ui.profile.006")
+			return
+		end
+		self.SelectedEmblemId = option.emblemId
+		self:ShowStatusEmblem(option.emblemId)
+		self:RenderSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSelection()
+		-- Dims every unselected slot so the current pick reads at a glance, and dims locked marks
+		-- further so an event-only crest is visibly unavailable rather than merely unresponsive.
+		for index = 1, self.SlotCount do
+			local entity = _EntityService:GetEntityByPath(self.GridPath .. tostring(index))
+			local option = self.Options[index]
+			if isvalid(entity) then
+				local sprite = entity.SpriteGUIRendererComponent
+				if option == nil then
+					entity.Enable = false
+				else
+					entity.Enable = true
+					local alpha = self.UnlockedAlpha
+					if option.unlocked ~= true then
+						alpha = self.LockedAlpha
+					elseif option.emblemId == self.SelectedEmblemId then
+						alpha = self.SelectedAlpha
+					end
+					sprite.Color = Color(1, 1, 1, alpha)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyProfile(table profile)
+		-- Renders the identity and the mark catalog returned by the server.
+		self.Options = {}
+		self.Configured = profile.configured == true
+		self.SelectedEmblemId = tostring(profile.emblemId or "")
+		if isvalid(self.NameInput) then
+			self.NameInput.Text = tostring(profile.name or "")
+		end
+		for index, option in ipairs(profile.options or {}) do
+			if index <= self.SlotCount then
+				self.Options[index] = option
+				local entity = _EntityService:GetEntityByPath(self.GridPath .. tostring(index))
+				if isvalid(entity) then
+					entity.SpriteGUIRendererComponent.ImageRUID = DataRef(option.spriteRuid)
+					if self.Handlers["slot" .. tostring(index)] == nil then
+						self:WireSlot(index)
+					end
+				end
+			end
+		end
+		self:RenderSelection()
+		self:ShowStatusKey(self.Configured and "ui.profile.004" or "ui.profile.005")
+		log("DE-PROFILE UI_RENDERED options=" .. tostring(#(profile.options or {}))
+			.. " configured=" .. tostring(self.Configured)
+			.. " selected=" .. tostring(self.SelectedEmblemId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm()
+		-- Submits the identity. Client-side checks are courtesy only; the server revalidates both
+		-- the name and the mark ownership and is the authority on both.
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self:ShowStatusKey("ui.profile.009")
+			return
+		end
+		local name = isvalid(self.NameInput) and tostring(self.NameInput.Text or "") or ""
+		if self.SelectedEmblemId == "" then
+			self:ShowStatusKey("ui.profile.007")
+			return
+		end
+		self:ShowStatusKey("ui.profile.008")
+		self.PendingRequestId = "profile-set-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeProfileLogic:RequestSetExpeditionProfile(bridge, name,
+			self.SelectedEmblemId, self.PendingRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Reapplies locale copy to the open profile screen after a runtime language change.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.SessionActive then
+			return
+		end
+		if isvalid(self.NameInput) then
+			self.NameInput.PlaceHolder = _PresentationCopyCatalogLogic:Text("ui.profile.016")
+		end
+		self:RenderStatus()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnProfileRequestResult(UIPresentationEvent event)
+		-- Applies one profile read or write response, ignoring anything not from this screen.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or not self.SessionActive then
+			return
+		end
+		local operation = event.Action
+		if operation ~= "GetExpeditionProfile" and operation ~= "SetExpeditionProfile" then
+			return
+		end
+		if envelope.ok ~= true then
+			self.StatusKey = "ui.profile.009"
+			self.StatusEmblemId = ""
+			self.StatusSuffix = " (" .. tostring(envelope.code or "") .. ")"
+			self:RenderStatus()
+			log_warning("DE-PROFILE REQUEST_FAILED op=" .. tostring(operation)
+				.. " code=" .. tostring(envelope.code or ""))
+			return
+		end
+		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if result == nil or result.profile == nil then
+			return
+		end
+		self:ApplyProfile(result.profile)
+		if operation == "SetExpeditionProfile" then
+			self:ShowStatusKey("ui.profile.010")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every wired handler at session end.
+		if type(self.Handlers) ~= "table" then
+			return
+		end
+		if self.Handlers.confirm ~= nil and isvalid(self.ConfirmButton) then
+			self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirm)
+		end
+		if self.Handlers.close ~= nil and isvalid(self.CloseButton) then
+			self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		end
+		for index = 1, self.SlotCount do
+			local connection = self.Handlers["slot" .. tostring(index)]
+			local entity = _EntityService:GetEntityByPath(self.GridPath .. tostring(index))
+			if connection ~= nil and isvalid(entity) then
+				entity:DisconnectEvent(ButtonClickEvent, connection)
+			end
+		end
+		self.Handlers = {}
+	end
+
+end

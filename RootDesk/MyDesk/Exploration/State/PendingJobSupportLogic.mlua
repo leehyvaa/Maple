@@ -289,10 +289,13 @@ script PendingJobSupportLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method table SupportStartLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
-			string kind, string characterId, string clientActionId, any characterData, any resources)
+			string kind, string characterId, string clientActionId, any characterData, any resources, any inventory)
 		-- Validates, charges, and persists one facility lifecycle job.
 		local data = dataIn
+		---@type PlayerResourceComponent
 		local resourcesHandle = resources
+		---@type PlayerInventoryComponent
+		local inventoryHandle = inventory
 		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=START kind=" .. tostring(kind))
 		local lifecycle = pendingJobs:EnsureLifecycle()
 		if lifecycle == nil then
@@ -313,20 +316,29 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
-		local costs = result.job.costSnapshot or {}
-		local hasCost = false
-		for _, amount in pairs(costs) do
-			if amount > 0 then hasCost = true break end
+		-- One charge for the whole cost, whatever mix of gold, currency, and warehouse items it is.
+		-- This used to be three classify-then-charge blocks with three rollbacks; the ledger decides
+		-- routing and proves affordability across every store before it writes, so there is one
+		-- failure path and no partially applied charge to unwind.
+		local costs = _ResourceLedgerDomainLogic:WithGold(result.job.costSnapshot or {},
+			result.job.goldCostSnapshot or 0)
+		local charged = costs
+		if costs.ok then
+			charged = _ResourceLedgerSupportLogic:Spend(resourcesHandle, inventoryHandle,
+				"lifecycle-cost:" .. clientActionId, costs.entries)
 		end
-		local spent = { ok = true, code = "OK" }
-		if hasCost then
-			spent = resourcesHandle:SpendWalletOnce("lifecycle-cost:" .. clientActionId, costs)
-		end
-		if not spent.ok then
+		if not charged.ok then
 			lifecycle.jobs[result.job.jobId] = nil
 			lifecycle.appliedOps[clientActionId] = nil
 			lifecycle.nextSequence -= 1
-			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
+			-- `mutated = false` is deliberate even when the ledger reports it wrote one store before
+			-- failing on the next. Do not propagate `charged.mutated` here: `FacilityJobApplicationLogic
+			-- :FinalizeUnitOfWork` commits when `result.ok or result.mutated` and rolls back otherwise,
+			-- and its unit enlists PendingJobs, Resources, and Inventory together. Reporting `false`
+			-- is what makes it roll back -- restoring every participant's payload and re-hydrating the
+			-- memoized tables -- so the partial charge is undone. Reporting `true` would commit it and
+			-- leave the player charged for a job that does not exist.
+			return { ok = false, code = charged.code, mutated = false, lifecycle = lifecycle }
 		end
 		data.lifecycle = lifecycle
 		data.dataVersion += 1
@@ -337,7 +349,7 @@ script PendingJobSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportStartRetirementJob(table dataIn, PendingJobComponent pendingJobs,
 			string characterId, string legacySkillId, string retirementRewardKind,
-			string clientActionId, any characterData, any resources)
+			string clientActionId, any characterData, any resources, any inventory)
 		-- Validates retirement choices before starting and annotating the lifecycle job.
 		local data = dataIn
 		local characterDataHandle = characterData
@@ -356,7 +368,7 @@ script PendingJobSupportLogic extends Logic
 			end
 		end
 		local result = self:SupportStartLifecycleJob(
-			data, pendingJobs, "RETIRE", characterId, clientActionId, characterData, resources)
+			data, pendingJobs, "RETIRE", characterId, clientActionId, characterData, resources, inventory)
 		if not result.ok or not result.mutated then
 			return result
 		end
@@ -409,24 +421,20 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok then
 			return { ok = false, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
+		-- Retirement cleanup deliberately re-runs on a duplicate claim. Every mutation inside it is
+		-- keyed by jobId through the Once helpers, so a replay is idempotent, and re-entering the
+		-- block is the only path that recovers a claim whose persistence failed after ClaimJob had
+		-- already marked the job complete in memory.
 		local retirementCleanup = result.job ~= nil and result.job.kind == "RETIRE"
 		local cleanupMutated = false
+		local retirementRewardMutated = false
 		if retirementCleanup then
-			local cleanupActionId = "retirement-cleanup:" .. result.job.jobId
-			local squadResult = squadDataHandle:RemoveCharacterFromAllSquads(result.job.characterId, cleanupActionId)
-			local inventoryResult = inventoryHandle:DetachCharacterForMarket(result.job.characterId, cleanupActionId)
-			if not squadResult.ok or not inventoryResult.ok then
-				return { ok = false, code = "RETIREMENT_CLEANUP_FAILED", mutated = false, lifecycle = lifecycle, job = result.job }
+			local cleanup = self:SupportApplyRetirementCleanup(result.job, squadData, inventory, resources)
+			if not cleanup.ok then
+				return { ok = false, code = cleanup.code, mutated = false, lifecycle = lifecycle, job = result.job }
 			end
-			cleanupMutated = squadResult.mutated or inventoryResult.mutated
-			local walletReward = result.job.result ~= nil and result.job.result.walletReward or nil
-			if walletReward ~= nil then
-				local rewardResult = resourcesHandle:AddWalletOnce("retirement-reward:" .. result.job.jobId, walletReward)
-				if not rewardResult.ok then
-					return { ok = false, code = "RETIREMENT_REWARD_FAILED", mutated = false, lifecycle = lifecycle, job = result.job }
-				end
-				result.retirementRewardMutated = rewardResult.mutated
-			end
+			cleanupMutated = cleanup.cleanupMutated
+			retirementRewardMutated = cleanup.rewardMutated
 		end
 		if not result.duplicate then
 			self:SupportCommitCharacterMap(characterData, characters)
@@ -436,17 +444,48 @@ script PendingJobSupportLogic extends Logic
 			data.dataVersion += 1
 		end
 		local payloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = not result.duplicate or cleanupMutated, duplicate = result.duplicate,
+		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=CLAIM kind=" .. tostring(result.job.kind))
+		return { ok = true, code = "OK",
+			mutated = not result.duplicate or cleanupMutated or retirementRewardMutated,
+			duplicate = result.duplicate,
 			retirementCleanup = retirementCleanup, cleanupMutated = cleanupMutated,
-			retirementRewardMutated = result.retirementRewardMutated == true, lifecycle = lifecycle, job = result.job,
+			retirementRewardMutated = retirementRewardMutated, lifecycle = lifecycle, job = result.job,
 			payloadJson = payloadJson, data = data }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportCancelLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
-			string jobId, string clientActionId, any resources)
-		-- Cancels one lifecycle job and applies its idempotent wallet refund.
-		local data = dataIn
+	method table SupportApplyRetirementCleanup(table job, any squadData, any inventory, any resources)
+		-- Detaches a retired character from every squad and from market-facing inventory links, then
+		-- credits the retirement wallet reward. Every write is idempotency-keyed by jobId so the whole
+		-- method is safe to replay on a duplicate claim.
+		local squadDataHandle = squadData
+		local inventoryHandle = inventory
 		local resourcesHandle = resources
+		local cleanupActionId = "retirement-cleanup:" .. tostring(job.jobId)
+		local squadResult = squadDataHandle:RemoveCharacterFromAllSquads(job.characterId, cleanupActionId)
+		local inventoryResult = inventoryHandle:DetachCharacterForMarket(job.characterId, cleanupActionId)
+		if not squadResult.ok or not inventoryResult.ok then
+			return { ok = false, code = "RETIREMENT_CLEANUP_FAILED", cleanupMutated = false, rewardMutated = false }
+		end
+		local cleanupMutated = squadResult.mutated == true or inventoryResult.mutated == true
+		local walletReward = job.result ~= nil and job.result.walletReward or nil
+		if walletReward == nil then
+			return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = false }
+		end
+		local rewardResult = resourcesHandle:AddWalletOnce("retirement-reward:" .. tostring(job.jobId), walletReward)
+		if not rewardResult.ok then
+			return { ok = false, code = "RETIREMENT_REWARD_FAILED", cleanupMutated = cleanupMutated, rewardMutated = false }
+		end
+		return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = rewardResult.mutated == true }
+	end
+	@ExecSpace("ServerOnly")
+	method table SupportCancelLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
+			string jobId, string clientActionId, any resources, any inventory)
+		-- Cancels one lifecycle job and refunds its cost through the ledger in one idempotent grant.
+		local data = dataIn
+		---@type PlayerResourceComponent
+		local resourcesHandle = resources
+		---@type PlayerInventoryComponent
+		local inventoryHandle = inventory
 		local lifecycle = pendingJobs:EnsureLifecycle()
 		if lifecycle == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
@@ -455,8 +494,22 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
-		local refunded = resourcesHandle:AddWalletOnce("lifecycle-refund:" .. clientActionId, result.refund)
+		local goldRefund = result.goldRefund or 0
+		-- The refund is the charge read backwards through the same ledger, which is the point: the
+		-- two paths cannot disagree about which store an id belongs to, and an id no store claims
+		-- fails the cancel instead of being paid out into the wrong balance.
+		local refunds = _ResourceLedgerDomainLogic:WithGold(result.refund or {}, goldRefund)
+		local refunded = refunds
+		if refunds.ok then
+			refunded = _ResourceLedgerSupportLogic:Grant(resourcesHandle, inventoryHandle,
+				"lifecycle-refund:" .. clientActionId, refunds.entries)
+		end
 		if not refunded.ok then
+			-- Same reason as the charge path: `false` here is what drives the unit of work to roll
+			-- back, discarding a refund that only reached some of the stores. `_FacilityLogic:CancelJob`
+			-- already marked the job cancelled in the decoded lifecycle table, and the rollback's
+			-- re-hydrate is what discards that too -- so a half-refunded cancel leaves the job intact
+			-- and retryable rather than cancelled without its money back.
 			return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
 		data.lifecycle = lifecycle
@@ -464,7 +517,7 @@ script PendingJobSupportLogic extends Logic
 		local payloadJson = _HttpService:JSONEncode(data)
 		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=CANCEL")
 		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle,
-			job = result.job, refund = result.refund, payloadJson = payloadJson, data = data }
+			job = result.job, refund = result.refund, goldRefund = goldRefund, payloadJson = payloadJson, data = data }
 	end
 
 	@ExecSpace("ServerOnly")
