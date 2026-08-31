@@ -4,12 +4,9 @@ const {
 
 const { R, C, applyCloseChrome, CLOSE_CHROME } = require("./lib/dungeon_explorers_theme.cjs");
 
-const BODY = "3cf4cb29ae344577b9eed37e531688a4";
-const LOOK = {
-  guardian: { body: BODY, hair: "0cc2f40189c541e386db182b4cb81350", face: "081392f20552422eabfa0b1f932e329c", coat: "ccdf63054b0c4497a41cec2f9dcf6fe8", pants: "c7d62b453c3a429cbfb7214b6d93cf15", shoes: "8a67bb2ad02044f09b014e21b2949283", one: "a40025ecab024ecfbb61bdc3490ace7d" },
-  scout: { body: BODY, hair: "56a38384231746d3b2c06e4cbba7756c", face: "8dc3e76d51d449b28a4953a2162aac74", coat: "7c32c34f75bd4272b1fe4645c1cf5292", pants: "60cd69af40d34427b25023b6b283fb57", shoes: "d17c62c7a81b43abaad097f53da9091d", two: "b38cb173f5554259aeafaeb9f7afd948" },
-  mage: { body: BODY, hair: "90bddaded5c049d5a531ce388c3613ca", face: "b19ecdf523b74f3ba79887e2899dbe22", longcoat: "e571cf6d0fe34b14a3626e1dfcc340c1", shoes: "8d90bfb6fcb44494b7053bb313911f21", two: "6f25cf0054ad48bfa700fc5aa7648968" },
-};
+// HOME no longer hosts a decorative member plaza. The same slot now carries the
+// expedition league standings panel, which is the product's core recurring loop.
+const LEAGUE_ROW_COUNT = 12;
 
 const b = UIBuilder.read("ui/HeadquartersUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", {
@@ -75,24 +72,6 @@ function panel(path, options = {}) {
   });
   b.patchComponent(path, "MOD.Core.SpriteGUIRendererComponent", {
     Color: { r: 1, g: 1, b: 1, a: 1 },
-  });
-}
-
-function addCostume(path, look) {
-  b.addComponent(path, "MOD.Core.CostumeManagerComponent", {
-    "@type": "MOD.Core.CostumeManagerComponent",
-    DefaultEquipUserId: "",
-    UseCustomEquipOnly: true,
-    CustomBodyEquip: look.body,
-    CustomHairEquip: look.hair,
-    CustomFaceEquip: look.face,
-    CustomCoatEquip: look.coat || "",
-    CustomPantsEquip: look.pants || "",
-    CustomLongcoatEquip: look.longcoat || "",
-    CustomShoesEquip: look.shoes,
-    CustomOneHandedWeaponEquip: look.one || "",
-    CustomTwoHandedWeaponEquip: look.two || "",
-    Enable: true,
   });
 }
 
@@ -282,66 +261,74 @@ for (const [index, id] of screens.entries()) {
 b.patch("ScreenRoot/Window/ContentRoot/ALLIANCE/Body", { pos: [0, -116], rect_size: [1460, 76] });
 b.patch("ScreenRoot/Window/ContentRoot/CHAMPIONS/Body", { pos: [0, -90], rect_size: [1460, 64], size: 22 });
 
-// HOME: a readable headquarters hub instead of a modal-looking button grid.
-panel("ScreenRoot/Window/ContentRoot/HOME/PlazaPanel", {
-  pos: [-270, 8],
-  rect_size: [1060, 420],
+// HOME: the expedition league standings replace the former member plaza. The panel
+// entity carries its own summary line so the twelve rows fit inside the shared
+// uiEntityMax budget (see tools/msw/audit_baseline.json budgets.uiEntityMax).
+if (b.find("ScreenRoot/Window/ContentRoot/HOME/PlazaPanel")) {
+  b.remove("ScreenRoot/Window/ContentRoot/HOME/PlazaPanel");
+}
+
+panel("ScreenRoot/Window/ContentRoot/HOME/LeaguePanel", {
+  pos: [-270, 55],
+  rect_size: [1060, 400],
   image_ruid: R.paper,
+  text: "탐험대 리그 · 리그 정보를 불러오는 중입니다.",
+  text_size: 27,
+  text_bold: true,
+  // R.paper (Base_Info_01) is a dark navy plate, so C.ink body text on it is unreadable.
+  // Everything drawn on this panel uses the light-on-dark pair: cream body, gold labels.
+  text_color: C.cream,
+  text_alignment: 0,
 });
-text("ScreenRoot/Window/ContentRoot/HOME/PlazaPanel/Title", "대원 휴게 광장", {
-  anchor: "top-left",
-  pos: [34, -28],
-  rect_size: [500, 48],
-  size: 28,
-  bold: true,
-  color: C.ink,
-  alignment: 3,
-});
-text(
-  "ScreenRoot/Window/ContentRoot/HOME/PlazaPanel/Hint",
-  "출격 전 대원들이 장비를 점검하고 있습니다.",
+b.patchComponent(
+  "ScreenRoot/Window/ContentRoot/HOME/LeaguePanel",
+  "MOD.Core.TextGUIRendererComponent",
   {
-    anchor: "top-right",
-    pos: [-30, -32],
-    rect_size: [470, 42],
-    size: 24,
-    color: C.muted,
-    alignment: 5,
+    Font: "Maple",
+    FontStyle: 1,
+    BestFit: false,
+    MinSize: 22,
+    MaxSize: 27,
+    Overflow: 1,
+    Padding: { left: 26, right: 26, top: 16, bottom: 0 },
   },
 );
+text(
+  "ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/HeaderText",
+  "순위   탐험대                                     경기      승점      탐험 성과",
+  {
+    anchor: "top-left",
+    pos: [26, -58],
+    rect_size: [1010, 26],
+    size: 19,
+    color: C.gold,
+    alignment: 0,
+    bestfit: false,
+  },
+);
+for (let row = 1; row <= LEAGUE_ROW_COUNT; row += 1) {
+  text(`ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/Row${row}`, "-", {
+    anchor: "top-left",
+    pos: [26, -88 - (row - 1) * 25],
+    rect_size: [1010, 25],
+    size: 20,
+    color: C.cream,
+    alignment: 0,
+    bestfit: false,
+  });
+}
 
-[
-  ["Guardian", "수호자", -330, LOOK.guardian],
-  ["Scout", "정찰자", 0, LOOK.scout],
-  ["Mage", "마법사", 330, LOOK.mage],
-].forEach(([key, role, x, look]) => {
-  panel(`ScreenRoot/Window/ContentRoot/HOME/PlazaPanel/${key}Card`, {
-    pos: [x, -45],
-    rect_size: [290, 285],
-    image_ruid: R.inner,
-  });
-  b.avatar(`ScreenRoot/Window/ContentRoot/HOME/PlazaPanel/${key}Card/Avatar`, {
-    pos: [0, 26],
-    rect_size: [180, 200],
-    color: C.white,
-    preserve_avatar: 1,
-    raycast: false,
-  });
-  addCostume(`ScreenRoot/Window/ContentRoot/HOME/PlazaPanel/${key}Card/Avatar`, look);
-  panel(`ScreenRoot/Window/ContentRoot/HOME/PlazaPanel/${key}Card/RoleBadge`, {
-    anchor: "bottom-center",
-    pos: [0, 20],
-    rect_size: [210, 48],
-    image_ruid: R.ok,
-  });
-  text(`ScreenRoot/Window/ContentRoot/HOME/PlazaPanel/${key}Card/Role`, role, {
-    anchor: "bottom-center",
-    pos: [0, 20],
-    rect_size: [230, 46],
-    size: 27,
-    bold: true,
-    color: C.ink,
-  });
+button("ScreenRoot/Window/ContentRoot/HOME/LeagueStartButton", "리그 진행하기", {
+  pos: [-460, -195],
+  rect_size: [420, 88],
+  font_size: 30,
+  image_ruid: R.ok,
+});
+button("ScreenRoot/Window/ContentRoot/HOME/LeagueRechargeButton", "진행권 충전", {
+  pos: [-140, -195],
+  rect_size: [200, 88],
+  font_size: 24,
+  color: C.cream,
 });
 
 panel("ScreenRoot/Window/ContentRoot/HOME/FacilityPanel", {
@@ -605,7 +592,7 @@ text("ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/IdentityPanel/IdentityText",
 ].forEach(([id, label, x, y, image]) => {
   button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/${id}`, label, {
     pos: [x, y],
-    rect_size: [260, 72],
+    rect_size: [260, 88],
     image_ruid: image,
   });
 });
@@ -615,21 +602,28 @@ for (let index = 1; index <= 1; index += 1) {
   const row = Math.floor((index - 1) / 3);
   button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster${index}Button`, `명단 ${index}`, {
     pos: [-280 + col * 280, -86 - row * 64],
-    rect_size: [250, 56],
+    rect_size: [250, 88],
     font_size: 22,
   });
 }
+// Geometry mirrors the tracked .ui so this builder stays non-destructive for the
+// championship strategy grid (Family D tokens were added after the original block).
 [
-  ["JoinChampionsQueueButton", "매칭 시작", -420, -290, R.ok],
-  ["StrategyBossButton", "보스 우선", -140, -290, R.button],
-  ["StrategyFastButton", "몬스터", 140, -290, R.button],
-  ["StrategyTreasureButton", "자원", 420, -290, R.button],
-  ["StrategySafeButton", "밸런스", -140, -352, R.button],
-  ["SubmitChampionsRoundButton", "라운드 제출", 140, -352, R.ok],
-].forEach(([id, label, x, y, image]) => {
+  ["JoinChampionsQueueButton", "매칭 시작", -420, -290, 240, R.ok],
+  ["StrategyBossButton", "보스 우선", -280, -290, 200, R.button],
+  ["StrategyMonsterHuntButton", "몬스터", -60, -290, 200, R.button],
+  ["StrategyTreasureButton", "자원", 160, -290, 200, R.button],
+  ["StrategyBalanceButton", "밸런스", 380, -290, 200, R.button],
+  ["StrategyPartyHuntButton", "파티 사냥", -420, -352, 200, R.button],
+  ["StrategyFarmToggleButton", "적극 채집", -200, -352, 200, R.button],
+  ["StrategyHuntTokenButton", "사냥 지시", 20, -352, 200, R.button],
+  ["StrategyAvoidTokenButton", "회피 지시", 240, -352, 200, R.button],
+  ["StrategyCooperateTokenButton", "협력 지시", -80, -220, 240, R.button],
+  ["SubmitChampionsRoundButton", "라운드 제출", 200, -220, 240, R.ok],
+].forEach(([id, label, x, y, width, image]) => {
   button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/${id}`, label, {
     pos: [x, y],
-    rect_size: [240, 56],
+    rect_size: [width, 88],
     font_size: 22,
     image_ruid: image,
   });
@@ -673,6 +667,9 @@ b.write("ui/HeadquartersUI.ui", {
       ReportPreviousButton: "ScreenRoot/Window/ContentRoot/REPORT/ReportPreviousButton",
       ReportNextButton: "ScreenRoot/Window/ContentRoot/REPORT/ReportNextButton",
       HomeCosmeticText: "ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticText",
+      LeagueSummaryText: "ScreenRoot/Window/ContentRoot/HOME/LeaguePanel",
+      LeagueStartButton: "ScreenRoot/Window/ContentRoot/HOME/LeagueStartButton",
+      LeagueRechargeButton: "ScreenRoot/Window/ContentRoot/HOME/LeagueRechargeButton",
       AllianceBody: "ScreenRoot/Window/ContentRoot/ALLIANCE/Body",
       ChatFeedText: "ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/ChatPanel/ChatFeedText",
       ChatInput: "ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/ChatPanel/ChatInput",
@@ -705,9 +702,14 @@ b.write("ui/HeadquartersUI.ui", {
       ChampionsRoster1Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster1Button",
       JoinChampionsQueueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/JoinChampionsQueueButton",
       StrategyBossButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyBossButton",
-      StrategyFastButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyFastButton",
+      StrategyMonsterHuntButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyMonsterHuntButton",
       StrategyTreasureButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyTreasureButton",
-      StrategySafeButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategySafeButton",
+      StrategyBalanceButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyBalanceButton",
+      StrategyPartyHuntButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyPartyHuntButton",
+      StrategyFarmToggleButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyFarmToggleButton",
+      StrategyHuntTokenButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyHuntTokenButton",
+      StrategyAvoidTokenButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyAvoidTokenButton",
+      StrategyCooperateTokenButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyCooperateTokenButton",
       SubmitChampionsRoundButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/SubmitChampionsRoundButton",
     },
   },

@@ -21,7 +21,8 @@
 
 `CLOSE_OVERLAY` · `OPEN_AUTO` · `OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` ·
 `OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_CONVENIENCE` · `OPEN_DIALOG` ·
-`OPEN_DUNGEON_EXPEDITION` · `OPEN_FIRST_ESCAPE_REWARD` · `OPEN_LEVEL_UP_SUMMARY` ·
+`OPEN_DUNGEON_EXPEDITION` · `OPEN_EXPEDITION_PROFILE` · `OPEN_FIRST_ESCAPE_REWARD` ·
+`OPEN_LEAGUE_ENTRY` · `OPEN_LEVEL_UP_SUMMARY` ·
 `OPEN_LIFECYCLE` · `OPEN_LIVEOPS` · `OPEN_MAILBOX` · `OPEN_MANAGEMENT` ·
 `OPEN_MANAGEMENT_FOR_DISPATCH` · `OPEN_MANUAL` · `OPEN_OBJECTIVES` ·
 `OPEN_OPERATIONS_ADMIN` · `OPEN_OPERATOR_COMMAND` · `OPEN_PRODUCT_HOME` ·
@@ -45,6 +46,12 @@
 1. `_UIScreenStateLogic:Navigate("<ACTION>", "<payloadJson>")`을 호출한다.
 2. normal 로그에서 `DE-UI TRANSITION_DONE action=<ACTION> layer=<LAYER> screen=<SCREEN>`을 기다린다.
 3. 필요하면 별도 실행으로 `UITransitionLogic.State == "IDLE"`을 확인한 뒤 `CHK layer=... screen=...`을 남긴다.
+
+`OPEN_EXPEDITION_PROFILE`의 기대 소유권은 `MODAL/EXPEDITION_PROFILE`이며, 진입 증거는
+`DE-UI TRANSITION_DONE action=OPEN_EXPEDITION_PROFILE layer=MODAL screen=EXPEDITION_PROFILE`
+뒤에 오는 `DE-PROFILE UI_RENDERED options=22 ...`다. 화면 안에서 마크를 고르는 조작은
+`SelectSlot(index)` 직접 호출이 버튼 클릭과 동등하다 — `WireSlot`이 그 메서드를 그대로 감싸
+연결하기 때문이며, 이 근거를 확인하지 않은 다른 메서드는 직접 호출하지 않는다.
 
 현재 추가된 읽기 전용 모달 액션은 `OPEN_COMBAT_REPORT`(기대 `MODAL/COMBAT_REPORT`)와 `OPEN_RULE_CODEX`(기대 `MODAL/RULE_CODEX`)다. 전투 리포트는 먼저 `CombatReportProjectorLogic:Capture()`에 유효한 서버 결과가 있어야 열리며, 도감 payload는 `topicKey` 또는 `contextKey`와 선택적 `returnAction`을 JSON으로 전달한다. 수동 탐험 맵에서 연 도감은 `topicKey=EXPLORATION_ADVICE`, `returnAction=RESUME_MANUAL`을 사용한다. 두 화면도 `Open()` 직접 호출은 가시성 검증으로 인정하지 않는다.
 4. 같은 normal 로그에서 `TRANSITION_ROUTE_FAILED`, `TRANSITION_RECOVER`, runtime error가 없는지 함께 확인한다.

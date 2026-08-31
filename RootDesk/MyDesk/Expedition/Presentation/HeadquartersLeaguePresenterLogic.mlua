@@ -1,0 +1,263 @@
+@Logic
+script HeadquartersLeaguePresenterLogic extends Logic
+
+	property string RowPathPrefix = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/Row"
+
+	property integer RowCount = 12
+
+	-- Blank columns the row text leaves for the mark sprite that sits on top of it.
+	property integer MarkPadWidth = 4
+
+	-- The first-play gate fires at most once per client session. Closing the identity screen routes
+	-- back to product home, which refreshes the league panel again; without this latch the unset
+	-- profile would reopen the screen forever and the player could never decline.
+	property boolean ProfilePrompted = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms that the product-home league panel presenter is available on the client.
+		log("DE-LEAGUE HOME_PRESENTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshLeague(HeadquartersUILogic view)
+		-- Requests the current league standings snapshot for the product-home panel.
+		if view == nil then
+			return
+		end
+		local bridge = view:GetBridge()
+		if bridge == nil then
+			return
+		end
+		_GameRequestBridgeLeagueLogic:RequestGetLeague(bridge, "league-get-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenLeagueEntry(HeadquartersUILogic view)
+		-- Hands ownership to the league entry screen where the round's three members are chosen.
+		if view == nil then
+			return
+		end
+		local league = view.LatestLeague
+		if league ~= nil and league.matchAvailable ~= true then
+			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
+			return
+		end
+		if league ~= nil and league.ticket ~= nil and (league.ticket.balance or 0) < 1 then
+			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.011"))
+			return
+		end
+		view.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenExpeditionProfile(HeadquartersUILogic view)
+		-- Hands ownership to the identity screen. Used by the explicit product-home button and by
+		-- the first-play gate below, so both entries land on exactly the same screen state.
+		if view == nil then
+			return
+		end
+		self.ProfilePrompted = true
+		view.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PromptProfileIfUnset(HeadquartersUILogic view, table league)
+		-- Sends a brand-new account to name its expedition before it sees the standings, because
+		-- the player row and every social surface read that name. Reports whether it took over.
+		if view == nil or self.ProfilePrompted then
+			return false
+		end
+		local profile = league ~= nil and league.profile or nil
+		if profile == nil or profile.configured == true then
+			return false
+		end
+		log("DE-PROFILE FIRST_PLAY_GATE opening=OPEN_EXPEDITION_PROFILE")
+		self:OpenExpeditionProfile(view)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RechargeTicket(HeadquartersUILogic view)
+		-- Requests one additional league pass purchase inside the daily limit.
+		if view == nil then
+			return
+		end
+		local bridge = view:GetBridge()
+		if bridge == nil then
+			return
+		end
+		view:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.league.012"))
+		_GameRequestBridgeLeagueLogic:RequestRechargeLeagueTicket(bridge,
+			"league-recharge-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatTeamName(table row)
+		-- Resolves one standings row into its team label. A real expedition name wins whenever the
+		-- row has one: the account's own name for the player row, and a ghost opponent's public
+		-- name in DIAMOND. Generated rivals have none and fall back to their localized team name.
+		local displayName = tostring(row.displayName or "")
+		if displayName ~= "" then
+			return displayName
+		end
+		if row.isPlayer == true then
+			return _PresentationCopyCatalogLogic:Text("ui.league.001")
+		end
+		return _PresentationCopyCatalogLogic:ContentText("league_team", row.teamNameId or "",
+			tostring(row.teamId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer MeasureWidth(string value)
+		-- Approximates display width by counting one wide glyph as two Latin columns.
+		local width = 0
+		local index = 1
+		local length = string.len(value or "")
+		while index <= length do
+			local byte = string.byte(value, index)
+			if byte == nil then
+				return width
+			end
+			if byte < 128 then
+				width = width + 1
+				index = index + 1
+			elseif byte < 224 then
+				width = width + 1
+				index = index + 2
+			else
+				width = width + 2
+				index = index + 3
+			end
+		end
+		return width
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PadRight(string value, integer width)
+		-- Pads one column so the single-text standings rows stay readable without extra entities.
+		local padded = value or ""
+		local measured = self:MeasureWidth(padded)
+		while measured < width do
+			padded = padded .. " "
+			measured = measured + 1
+		end
+		return padded
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRow(table row)
+		-- Formats one standings line as rank, a blank run reserved for the mark sprite, team,
+		-- played, points, and total exploration score. MarkPadWidth is the text half of the mark
+		-- column; its pixel half is EMBLEM_X in patch_home_league_panel.cjs. Change both together.
+		return self:PadRight(tostring(row.rank or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.league.035"), 5)
+			.. self:PadRight("", self.MarkPadWidth)
+			.. self:PadRight(self:FormatTeamName(row), 30)
+			.. self:PadRight(tostring(row.played or 0), 8)
+			.. self:PadRight(tostring(row.points or 0), 8)
+			.. tostring(row.performance or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildSummary(table league)
+		-- Builds the panel header line describing the tier, round progress, and the player's rank.
+		if league == nil or league.hasSeason ~= true then
+			return _PresentationCopyCatalogLogic:Text("ui.league.002")
+		end
+		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", league.tierId or "",
+			tostring(league.tierId or ""))
+		local phaseKey = league.phase == "PLAYOFF" and "ui.league.004" or "ui.league.003"
+		local roundLabel = tostring(math.min(league.currentRound or 1, league.totalRounds or 0))
+			.. "/" .. tostring(league.totalRounds or 0)
+		if league.phase == "PLAYOFF" and league.playoff ~= nil then
+			roundLabel = tostring(league.playoff.currentMatch or 1)
+				.. "/" .. tostring(league.playoff.totalMatches or 0)
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.league.005") .. " · " .. tierName
+			.. " · " .. _PresentationCopyCatalogLogic:Text(phaseKey) .. " " .. roundLabel
+			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.006")
+			.. " " .. tostring(league.playerRank or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.league.035")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRows(table league)
+		-- Writes the ranked standings rows into the twelve reserved product-home slots, each of
+		-- which is a text line plus a mark sprite. An empty rank hides the mark rather than
+		-- leaving the previous season's crest sitting next to a blank line.
+		local rows = league ~= nil and (league.standings or {}) or {}
+		for index = 1, self.RowCount do
+			local entity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index))
+			local emblem = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Emblem")
+			local row = rows[index]
+			if isvalid(entity) then
+				entity.TextGUIRendererComponent.Text = row ~= nil and self:FormatRow(row) or ""
+			end
+			if isvalid(emblem) then
+				emblem.Enable = row ~= nil
+				if row ~= nil then
+					local ruid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(row.emblemId or ""))
+					if ruid ~= "" then
+						emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderButtons(HeadquartersUILogic view, table league)
+		-- Reflects pass balance and match availability on the two league action buttons.
+		local ticket = league ~= nil and league.ticket or nil
+		local balance = ticket ~= nil and (ticket.balance or 0) or 0
+		local maximum = ticket ~= nil and (ticket.maximum or 0) or 0
+		if isvalid(view.LeagueStartButton) then
+			view.LeagueStartButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.league.007")
+				.. " (" .. tostring(balance) .. "/" .. tostring(maximum) .. ")"
+			view.LeagueStartButton.Enable = league ~= nil and league.matchAvailable == true and balance > 0
+		end
+		if isvalid(view.LeagueRechargeButton) then
+			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0
+			view.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.league.008") .. " " .. tostring(remaining)
+			view.LeagueRechargeButton.Enable = remaining > 0 and balance < maximum
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderLeague(HeadquartersUILogic view, table league)
+		-- Renders one league snapshot into the panel summary, standings rows, and action buttons.
+		if view == nil then
+			return
+		end
+		view.LatestLeague = league
+		if isvalid(view.LeagueSummaryText) then
+			view.LeagueSummaryText.Text = self:BuildSummary(league)
+		end
+		self:RenderRows(league)
+		self:RenderButtons(view, league)
+		if self:PromptProfileIfUnset(view, league) then
+			return
+		end
+		log("DE-LEAGUE HOME_PANEL_RENDERED tier=" .. tostring(league ~= nil and league.tierId or "")
+			.. " rows=" .. tostring(league ~= nil and #(league.standings or {}) or 0)
+			.. " rank=" .. tostring(league ~= nil and league.playerRank or 0))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderLeagueResult(HeadquartersUILogic view, string operation, table result)
+		-- Applies one league read or recharge response and confirms a completed purchase.
+		if view == nil or result == nil then
+			return
+		end
+		self:RenderLeague(view, result.league)
+		if operation == "RechargeLeagueTicket" then
+			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.009"))
+		end
+	end
+
+end

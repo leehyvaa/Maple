@@ -45,6 +45,11 @@ const CONTRACT = Object.freeze({
         "ui.headquarters.", "ui.facility.", "ui.maintenance.", "ui.growthqueue.",
         "ui.p2.home.", "home_cosmetic.",
         "headquarters.", "facility.", "alliance.", "ui.alliance.",
+        // Expedition league is the product-home core loop, so its copy lives with headquarters.
+        "ui.league.", "league_tier.", "league_theme.", "league_team.",
+        // The expedition identity (name + mark) is set from the product-home first-play gate,
+        // and league_emblem.* names the crests the picker shows.
+        "ui.profile.", "league_emblem.",
       ]),
     }),
     Object.freeze({

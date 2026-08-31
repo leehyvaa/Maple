@@ -158,3 +158,44 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | 서버 mutation 성공 | 장비·스킬·편성·성장 응답 | 현재 pending generation의 `clientActionId`와 일치하는 fresh snapshot | 비차단 전투력 토스트. mutation 실패·Load 실패·디코드 실패·Bridge 없음은 Pending 삭제. Notice FIFO에 넣지 않음 | 현재 화면 유지 |
 
 계정 `displaySettings` persist는 오디오와 같이 `load-` bootstrap만 허용한다. 로컬 변경 뒤 늦은 `SERVER_LOADED`는 덮어쓰지 않는다.
+## Expedition League Season / Match
+
+시즌 상태는 `season.phase`(`REGULAR` → `PLAYOFF` → `COMPLETE`) 하나가 소유하고, 한 경기의 진행 여부는 `data.pendingMatch.active` 하나가 소유한다. 두 값 모두 ServerOnly이며 클라이언트는 투영만 받는다.
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| 시즌 없음 | `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 카탈로그 로드 성공 | 최하위 등급(BRONZE) 시즌 1 생성. 시드에서 상대 11팀 로스터와 30라운드 대진을 결정적으로 저작 | `REGULAR` 라운드 1 |
+| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 활성 소대에 기록 → pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
+| pendingMatch 열림 | 소대 배정 실패 또는 `StartRun` 실패 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
+| pendingMatch 열림 | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성 | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
+| `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류) | `COMPLETE` |
+| `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |
+| `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | — | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
+| 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
+
+동점은 승점 → 누적 탐험 성과 점수 순으로 가린다. 진행권 일일 지급 경계는 서버 UTC 자정이며 클라이언트가 날짜를 정하지 않는다.
+
+## Expedition Identity (Name / Mark)
+
+계정의 탐험대 이름과 마크는 리그가 아니라 **계정 프로필**(`PlayerCoreDataComponent` 페이로드의 선택 필드
+`expeditionName` / `emblemId` / `ownedEmblemIds`)이 소유한다. 소셜·랭킹·DIAMOND 고스트가 같은 값을 읽기
+때문이며, 리그 저장 도메인에 두면 우편·이적시장에서 쓸 때 도메인 경계가 어긋난다.
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `UNCONFIGURED` | HOME 리그 스냅샷 도착 | `profile.configured == false`이고 이 클라이언트 세션에서 아직 안내하지 않음 | `ProfilePrompted` 래치, `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
+| `UNCONFIGURED` | HOME 리그 스냅샷 재도착 | 같은 세션에서 이미 안내함 | 없음 — 미설정 계정이 화면에 갇히지 않는다 | `UNCONFIGURED` |
+| `UNCONFIGURED` / `CONFIGURED` | HOME 리그 패널 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
+| `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
+| `EDITING` | 미보유 마크 슬롯 선택 | `option.unlocked ~= true` | 미보유 문구 표시, 선택은 바뀌지 않음 | `EDITING` |
+| `EDITING` | `확정` | 마크가 선택됨 | `RequestSetExpeditionProfile` — 서버가 트림·길이(2~12자)·금칙어·마크 보유를 재검증 | `SUBMITTING` |
+| `SUBMITTING` | 서버 성공 | — | `PlayerCore` 원자 저장(`EXPEDITION_PROFILE_SET`), `dataVersion` 증가, 갱신된 프로필 재렌더 | `CONFIGURED` |
+| `SUBMITTING` | 서버 실패 | `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN` | 화면을 닫지 않고 실패 코드만 표시 | `EDITING` |
+| `CONFIGURED` | 이름 변경으로 상대 팀과 마크가 겹침 | `EnsureSeason`의 `ReconcileEmblems` | **해당 상대 1팀만** 미사용 문장으로 교체(`DE-LEAGUE EMBLEM_RECONCILED`) | `CONFIGURED` |
+| `CONFIGURED` | 시즌에 저장된 상대 마크 id가 카탈로그에서 비활성화됨 | 같은 `ReconcileEmblems` | 빈 값과 동일하게 취급해 시즌 시드에서 상대 마크 전체를 다시 채운다. 그러지 않으면 폴백 문장으로 여러 상대가 몰린다 | `CONFIGURED` |
+| `CONFIGURED` | 공개 스냅샷 게시 (`BuildOwnedPublicSnapshot`) | 활성 소대 3명 유효 | 팀 단위 identity(`expeditionName`/`emblemId`)만 익명 경계를 넘김. 대원 개인 식별자는 계속 익명화 | `CONFIGURED` |
+
+`SetProfile`에는 "이미 설정됨" 게이트가 없다. 첫 플레이와 이후 변경이 같은 경로를 쓰므로 화면이 약속하는
+"언제든지 변경 가능"이 코드로 보장된다. 카탈로그가 팀 수보다 작으면 마크 중복을 허용한다 — 장식 문제로
+시즌 생성을 실패시키지 않는다.

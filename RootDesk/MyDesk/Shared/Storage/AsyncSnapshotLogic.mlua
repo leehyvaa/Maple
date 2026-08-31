@@ -51,6 +51,13 @@ script AsyncSnapshotLogic extends Logic
 			squadName = source.squadName or _SystemTextCatalogLogic:Get("snapshot.anonymous_expedition"),
 				combatants = combatants,
 				power = source.power,
+			-- Team-level identity crosses the anonymity boundary on purpose: the expedition name and
+			-- mark are what one account shows to another (friend lists, rankings, DIAMOND ghost
+			-- opponents). Member identities stay anonymised by ProjectPublicCombatant above. These
+			-- two lines are load-bearing — this projection is explicit, so a field the caller passes
+			-- in `source` but that is not named here is silently dropped with no error.
+			expeditionName = source.expeditionName or "",
+			emblemId = source.emblemId or "",
 			directive = source.directive or source.strategyId or "",
 			strategyId = source.strategyId or source.directive or "",
 			huntToken = source.huntToken or "",

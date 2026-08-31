@@ -36,6 +36,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		self:SupportWireHeadquartersNavigation(view)
 		self:SupportWireHeadquartersAlliance(view)
 		self:SupportWireHeadquartersChampions(view)
+		self:SupportWireHeadquartersLeague(view)
 		self:SupportWireHeadquartersSettings(view)
 		log("DE-ARCH HEADQUARTERS_UI_READY handlers=" .. tostring(type(view.Handlers)))
 	end
@@ -201,6 +202,37 @@ script HeadquartersLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportWireHeadquartersLeague(HeadquartersUILogic view)
+		-- Wires the product-home league panel actions that replaced the former member plaza.
+		if isvalid(view.LeagueStartButton) then
+			view.Handlers.leagueStart = view.LeagueStartButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.OpenLeagueEntry)
+		end
+		if isvalid(view.LeagueRechargeButton) then
+			view.Handlers.leagueRecharge = view.LeagueRechargeButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.RechargeLeagueTicket)
+		end
+		if isvalid(view.LeagueProfileButton) then
+			view.Handlers.leagueProfile = view.LeagueProfileButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.OpenExpeditionProfile)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportUnwireHeadquartersLeague(HeadquartersUILogic view)
+		-- Releases the product-home league panel connections owned by this support class.
+		if view.Handlers.leagueStart ~= nil and isvalid(view.LeagueStartButton) then
+			view.LeagueStartButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leagueStart)
+		end
+		if view.Handlers.leagueRecharge ~= nil and isvalid(view.LeagueRechargeButton) then
+			view.LeagueRechargeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leagueRecharge)
+		end
+		if view.Handlers.leagueProfile ~= nil and isvalid(view.LeagueProfileButton) then
+			view.LeagueProfileButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leagueProfile)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportWireHeadquartersSettings(HeadquartersUILogic view)
 		view:RefreshSettingsChrome()
 		if isvalid(view.SettingsButton) then
@@ -352,6 +384,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				end
 			end
 		end
+		self:SupportUnwireHeadquartersLeague(view)
 		if view.Handlers.settings ~= nil and isvalid(view.SettingsButton) then
 			view.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settings)
 		end

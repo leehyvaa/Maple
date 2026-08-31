@@ -1,0 +1,60 @@
+@Logic
+script LeagueDungeonSelectionPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league dungeon selection is available before the first match entry.
+		log("DE-LEAGUE DUNGEON_POLICY_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectTierDungeons(string dungeonGrade)
+		-- Collects every enabled dungeon whose authored grade matches the league tier.
+		local candidates = {}
+		for _, dungeon in ipairs(_DungeonCatalogLogic:GetDungeons()) do
+			if dungeon.grade == dungeonGrade then
+				table.insert(candidates, { dungeonId = dungeon.dungeonId, themeId = dungeon.themeId or "",
+					gradeOrder = dungeon.gradeOrder or 0, recommendedPower = dungeon.recommendedPower or 0 })
+			end
+		end
+		table.sort(candidates, function(left, right) return left.dungeonId < right.dungeonId end)
+		return candidates
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectMatchDungeon(table request)
+		-- Picks one random-theme dungeon of the tier grade, deterministically per season and round.
+		if request == nil or request.dungeonGrade == nil or request.dungeonGrade == "" then
+			return { ok = false, code = "LEAGUE_DUNGEON_GRADE_INVALID" }
+		end
+		local candidates = self:CollectTierDungeons(request.dungeonGrade)
+		if #candidates < 1 then
+			log_error("DE-LEAGUE DUNGEON_POOL_EMPTY grade=" .. tostring(request.dungeonGrade))
+			return { ok = false, code = "LEAGUE_DUNGEON_POOL_EMPTY" }
+		end
+		local seed = _DeterministicRandomLogic:HashV1(request.seasonSeed or 0,
+			tostring(request.phase or "REGULAR") .. "_THEME_" .. tostring(request.roundIndex or 0))
+		local picked = candidates[(seed % #candidates) + 1]
+		log("DE-LEAGUE DUNGEON_SELECTED grade=" .. tostring(request.dungeonGrade)
+			.. " dungeon=" .. tostring(picked.dungeonId)
+			.. " theme=" .. tostring(picked.themeId)
+			.. " round=" .. tostring(request.roundIndex or 0))
+		return { ok = true, code = "OK", dungeonId = picked.dungeonId, themeId = picked.themeId,
+			recommendedPower = picked.recommendedPower, candidateCount = #candidates }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ListTierThemes(string dungeonGrade)
+		-- Lists the theme ids the tier can draw from so the entry screen can preview the rotation.
+		local themes = {}
+		local seen = {}
+		for _, candidate in ipairs(self:CollectTierDungeons(dungeonGrade)) do
+			if candidate.themeId ~= "" and not seen[candidate.themeId] then
+				seen[candidate.themeId] = true
+				table.insert(themes, candidate.themeId)
+			end
+		end
+		return themes
+	end
+
+end

@@ -1,0 +1,195 @@
+@Logic
+script LeagueScheduleDomainLogic extends Logic
+
+	property integer CandidateCountPerRound = 24
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league schedule generation is available before a season is seeded.
+		log("DE-LEAGUE SCHEDULE_DOMAIN_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PairKey(integer first, integer second)
+		-- Builds the ordered pair key used by the co-occurrence balance counter.
+		if first < second then
+			return tostring(first) .. ":" .. tostring(second)
+		end
+		return tostring(second) .. ":" .. tostring(first)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidateOrder(integer seed, integer teamCount)
+		-- Produces one deterministic permutation of team indexes for a candidate split.
+		local order = {}
+		for index = 1, teamCount do
+			table.insert(order, index)
+		end
+		local state = seed
+		for index = teamCount, 2, -1 do
+			state = _DeterministicRandomLogic:NextV1(state, index)
+			local target = (state % index) + 1
+			local swap = order[index]
+			order[index] = order[target]
+			order[target] = swap
+		end
+		return order
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitFromOrder(table order, integer matchTeamCount)
+		-- Splits one permutation into the two dungeon groups of a round.
+		local groupA = {}
+		local groupB = {}
+		for index, teamIndex in ipairs(order) do
+			if index <= matchTeamCount then
+				table.insert(groupA, teamIndex)
+			else
+				table.insert(groupB, teamIndex)
+			end
+		end
+		table.sort(groupA)
+		table.sort(groupB)
+		return { groupA = groupA, groupB = groupB }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ScoreSplit(table split, table pairCounts)
+		-- Scores a candidate split by the squared co-occurrence load it would add.
+		local score = 0
+		local groups = { split.groupA, split.groupB }
+		for _, group in ipairs(groups) do
+			for first = 1, #group - 1 do
+				for second = first + 1, #group do
+					local current = pairCounts[self:PairKey(group[first], group[second])] or 0
+					score = score + (current + 1) * (current + 1)
+				end
+			end
+		end
+		return score
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplySplit(table split, table pairCounts)
+		-- Commits a chosen split into the running co-occurrence counter.
+		local groups = { split.groupA, split.groupB }
+		for _, group in ipairs(groups) do
+			for first = 1, #group - 1 do
+				for second = first + 1, #group do
+					local key = self:PairKey(group[first], group[second])
+					pairCounts[key] = (pairCounts[key] or 0) + 1
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeGroup(table group)
+		-- Encodes one group as a compact comma list so the persisted schedule stays small.
+		local parts = {}
+		for _, teamIndex in ipairs(group) do
+			table.insert(parts, tostring(teamIndex))
+		end
+		return table.concat(parts, ",")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeGroup(string encoded)
+		-- Decodes one persisted group list back into team indexes.
+		local indexes = {}
+		for token in string.gmatch(encoded or "", "[^,]+") do
+			local value = tonumber(token)
+			if value ~= nil then
+				table.insert(indexes, math.floor(value))
+			end
+		end
+		return indexes
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSchedule(integer seasonSeed)
+		-- Builds a 30-round schedule where every round splits all 12 teams into two 6-team dungeons.
+		local teamCount = _LeagueCatalogLogic:GetRuleInteger("TEAM_COUNT")
+		local matchTeamCount = _LeagueCatalogLogic:GetRuleInteger("MATCH_TEAM_COUNT")
+		local roundCount = _LeagueCatalogLogic:GetRuleInteger("REGULAR_ROUND_COUNT")
+		if teamCount < 2 or matchTeamCount < 1 or roundCount < 1
+			or teamCount ~= matchTeamCount * 2 then
+			return { ok = false, code = "LEAGUE_SCHEDULE_RULE_INVALID", rounds = {} }
+		end
+		local pairCounts = {}
+		local rounds = {}
+		for roundIndex = 1, roundCount do
+			local bestSplit = nil
+			local bestScore = 0
+			for candidateIndex = 1, self.CandidateCountPerRound do
+				local seed = _DeterministicRandomLogic:HashV1(seasonSeed,
+					"ROUND_" .. tostring(roundIndex) .. "_" .. tostring(candidateIndex))
+				local order = self:BuildCandidateOrder(seed, teamCount)
+				local split = self:SplitFromOrder(order, matchTeamCount)
+				local score = self:ScoreSplit(split, pairCounts)
+				if bestSplit == nil or score < bestScore then
+					bestSplit = split
+					bestScore = score
+				end
+			end
+			self:ApplySplit(bestSplit, pairCounts)
+			table.insert(rounds, { roundIndex = roundIndex,
+				groupA = self:EncodeGroup(bestSplit.groupA),
+				groupB = self:EncodeGroup(bestSplit.groupB) })
+		end
+		return { ok = true, code = "OK", rounds = rounds }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRound(table schedule, integer roundIndex)
+		-- Returns one persisted round record, or nil when the round is outside the season.
+		if schedule == nil or schedule.rounds == nil then
+			return nil
+		end
+		return schedule.rounds[roundIndex]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRoundGroups(table schedule, integer roundIndex, integer playerTeamIndex)
+		-- Splits one round into the player's dungeon group and the mirrored simulated group.
+		local round = self:GetRound(schedule, roundIndex)
+		if round == nil then
+			return nil
+		end
+		local groupA = self:DecodeGroup(round.groupA)
+		local groupB = self:DecodeGroup(round.groupB)
+		local inGroupA = false
+		for _, teamIndex in ipairs(groupA) do
+			if teamIndex == playerTeamIndex then
+				inGroupA = true
+				break
+			end
+		end
+		if inGroupA then
+			return { playerGroup = groupA, otherGroup = groupB }
+		end
+		return { playerGroup = groupB, otherGroup = groupA }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPlayoffSchedule(table teamIndexes, integer matchCount)
+		-- Builds the promotion playoff where the same six teams play consecutive matches.
+		if teamIndexes == nil or #teamIndexes < 2 or matchCount < 1 then
+			return { ok = false, code = "LEAGUE_PLAYOFF_RULE_INVALID", rounds = {} }
+		end
+		local sorted = {}
+		for _, teamIndex in ipairs(teamIndexes) do
+			table.insert(sorted, teamIndex)
+		end
+		table.sort(sorted)
+		local encoded = self:EncodeGroup(sorted)
+		local rounds = {}
+		for roundIndex = 1, matchCount do
+			table.insert(rounds, { roundIndex = roundIndex, groupA = encoded, groupB = "" })
+		end
+		log("DE-LEAGUE PLAYOFF_SCHEDULE teams=" .. tostring(#sorted)
+			.. " matches=" .. tostring(matchCount))
+		return { ok = true, code = "OK", rounds = rounds }
+	end
+
+end

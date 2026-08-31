@@ -36,6 +36,16 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent HomeCosmeticText = "ae3f5f96-2b94-4bba-9e95-05be1f622ade"
 
+	property TextGUIRendererComponent LeagueSummaryText = "f3e3bd05-11f4-45e2-aed9-c381934e7bac"
+
+	property ButtonComponent LeagueStartButton = "d3f05ef4-6154-4e68-bd70-a95b4e07463f"
+
+	property ButtonComponent LeagueRechargeButton = "df3ff1c7-829a-41c4-b487-9069f01f392d"
+
+	property ButtonComponent LeagueProfileButton = "9fc8ddbf-399f-4a64-a2d5-39a68adb62c5"
+
+	property any LatestLeague = nil
+
 	property TextGUIRendererComponent AllianceBody = "ccc658d7-6840-467f-a679-865466b9fc46"
 
 	property TextGUIRendererComponent ChatFeedText = "f56e2c63-cb45-4345-ab3e-85bf4f24c6e5"
@@ -226,6 +236,7 @@ script HeadquartersUILogic extends Logic
 				_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid())
 			end
 			self:RefreshResourceHud()
+			self:RefreshLeague()
 		end
 		if screenId == "CHAMPIONS" then
 			local bridge = self:GetBridge()
@@ -497,6 +508,36 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RefreshLeague()
+		-- Requests the latest league standings for the product-home panel.
+		_HeadquartersLeaguePresenterLogic:RefreshLeague(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenLeagueEntry()
+		-- Opens the league match entry screen where three members are chosen for this round.
+		_HeadquartersLeaguePresenterLogic:OpenLeagueEntry(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RechargeLeagueTicket()
+		-- Buys one additional league pass with dimension crystals.
+		_HeadquartersLeaguePresenterLogic:RechargeTicket(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenExpeditionProfile()
+		-- Opens the expedition identity screen so the name and mark stay changeable after first play.
+		_HeadquartersLeaguePresenterLogic:OpenExpeditionProfile(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleHeadquartersLeagueResult(string operation, table result)
+		-- Renders one league read or recharge response into the product-home standings panel.
+		_HeadquartersLeaguePresenterLogic:RenderLeagueResult(self, operation, result)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshSeason()
 		-- Updates client presentation state for refresh season.
 		local bridge = self:GetBridge()
@@ -741,6 +782,7 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
 			and operation ~= "JoinChampionsQueue" and operation ~= "SubmitChampionsRound"
 			and operation ~= "SeasonCosmetic" and operation ~= "GetConvenience"
+			and operation ~= "GetLeague" and operation ~= "RechargeLeagueTicket"
 			and operation ~= "SetHomeCosmetic" and operation ~= "Load" and operation ~= "GetPriority2Features" then
 			return
 		end
@@ -787,6 +829,8 @@ script HeadquartersUILogic extends Logic
 		elseif operation == "RegisterSeason" or operation == "GetSeason" or operation == "SeasonCosmetic"
 			or operation == "JoinChampionsQueue" or operation == "SubmitChampionsRound" then
 			self:HandleHeadquartersSeasonResult(operation, result)
+		elseif operation == "GetLeague" or operation == "RechargeLeagueTicket" then
+			self:HandleHeadquartersLeagueResult(operation, result)
 		end
 		self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))
 	end
