@@ -88,6 +88,18 @@
 > 맞지 않는다. 이 불일치는 UI 모션 작업 이전부터 존재했고 이번 변경으로 늘지도 줄지도 않았으므로,
 > 기준선 숫자를 손대는 대신 사실만 기록한다. **기준선을 올려 green을 만드는 커밋은 계속 거부 대상이다.**
 
+## 이관 완료 — 로딩 팁 회전 간격 (2026-08-31)
+
+`UITransitionOverlaySupportLogic:AdvanceTips`가 들고 있던 회전 간격 리터럴 `1.5`를
+`UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS`(1.5 / 0.2~10)로 옮기고
+`UIPresentationRuleCatalogLogic:RequiredRuleIds()`에 등록했다. 이 값은 플레이어가 팁을 읽는
+속도이므로 아래 이관 기준 세 조건을 모두 만족한다 — 결정론 salt도 파싱 상한도 아니고, 대응 Rule
+CSV와 getter가 같은 변경에 포함됐다.
+
+리터럴은 UI 모션 모듈화 이전 `UITransitionLogic`에 있던 것이 새 클래스로 그대로 따라온
+것이었다. 카탈로그가 fail-closed 화이트리스트라서 행과 `RequiredRuleIds()` 등록 중 하나만
+빠지면 `DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID`로 전체 로드가 거부된다.
+
 ## 신규 CSV 이관 기준
 
 다음 조건을 **모두** 만족할 때만 CSV로 이관합니다.

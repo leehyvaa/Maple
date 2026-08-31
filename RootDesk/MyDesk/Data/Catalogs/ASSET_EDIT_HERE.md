@@ -11,6 +11,7 @@
 | 몬스터 공격·피격·사망 SFX 교체 | `MonsterVisualData.csv`의 `attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`; `AudioCueData.csv`의 `COMBAT_MONSTER_*` 행은 동시 재생 정책만 소유 |
 | PC와 다른 모바일 전용 이미지·효과 교체 | `PresentationAssetVariantData.csv`의 해당 `logicalAssetKey.mobileRuid`만 교체 |
 | 메뉴 알림 빨간 점 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.NOTIFICATION_DOT` |
+| 보상 축포 반짝임 입자 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.REWARD_SPARKLE`; `resourceType=sprite`, `rendererUsage=PARTICLE_SPRITE_RUID`. `ui/MotionOverlayGroup.ui`의 `SpriteRUID`는 비워 두고 `UIMotionOverlayPresenterLogic`이 런타임에 넣는다 — `.ui`에 박으면 씬 시작에 `RUID(...) is unavailable now` 경고가 난다 |
 | 화면 상태별 BGM 후보 교체·추가 | `BGMTrackData.csv` (`trackId`, `stateKey`, `ruid`, `weight`, `volume`) |
 | 전투 피해 숫자의 위치·상승·분산·자릿수 간격·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*`·`DAMAGE_DIGIT_GAP` 행 |
 | Soul Hero 원본 일반·치명타 숫자 이미지 교체 | 실제 PC/mobile 값은 `PresentationAssetVariantData.csv`의 `COMBAT.DAMAGE_DIGIT.NORMAL.0..9`·`COMBAT.DAMAGE_DIGIT.CRITICAL.0..9`; 공통 교체 시 `PresentationAssetData.csv` fallback도 동기화 |

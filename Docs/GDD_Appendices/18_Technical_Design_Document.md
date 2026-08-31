@@ -653,6 +653,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 - Scout: EMPTY → RUNNING → READY → CLAIMED 또는 CANCELLED
 - Treatment/Promotion: CREATED → RUNNING → READY → CLAIMED 또는 CANCELLED
 - 교관은 은퇴 캐릭터의 허용 스킬 하나를 상속한다.
+- 교관 스냅샷은 정비하기 목록·상세 표시를 위해 은퇴 당시 대원 이름과 원본 대원 ID를 함께 보존한다.
 - claim에서만 캐릭터 생성·부상 회복·승급 효과를 적용한다.
 
 ### 11.6 차원 결정 상점·원정 보급·차원 결정 충전
@@ -1114,7 +1115,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | 화면 영역 | 현재 역할 |
 |---|---|
 | 원정대 운영실 | 정비하기·탐험하기·이적시장·우편함·시즌패스 등 상위 진입 |
-| 정비하기 | 대원·성장·장비·탐험 편성 프리셋 관리 |
+| 정비하기 | 대원·교관(목록/상세/배정/해제)·성장·장비·탐험 편성 프리셋 관리 |
 | 탐험하기 | 3개 소대 현황 → 던전 선택 → 수동/자동 방식 선택 |
 | 수동 노드맵 | 규모별 그래프, 대원 marker 이동, 발견 정보와 경쟁 소대 표시 |
 | 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |

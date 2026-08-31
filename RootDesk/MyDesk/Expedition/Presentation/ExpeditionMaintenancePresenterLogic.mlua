@@ -76,6 +76,29 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyInstructor(table dto, table viewIn)
+		-- Projects one selected instructor into the dedicated maintenance detail page.
+		local view = viewIn
+		if dto == nil or view == nil then return end
+		if isvalid(view.nameText) then view.nameText.Text = dto.name or "" end
+		if isvalid(view.summaryText) then view.summaryText.Text = dto.summary or "" end
+		if isvalid(view.assignmentText) then view.assignmentText.Text = dto.assignment or "" end
+		if isvalid(view.legacyText) then view.legacyText.Text = dto.legacy or "" end
+		if isvalid(view.assignButton) then
+			view.assignButton.Entity.Enable = dto.empty ~= true
+			view.assignButton.Enable = dto.canAssign == true
+		end
+		if isvalid(view.unassignButton) then
+			view.unassignButton.Entity.Enable = dto.empty ~= true
+			view.unassignButton.Enable = dto.canUnassign == true
+		end
+		log("DE-MAINT INSTRUCTOR_DETAIL id=" .. tostring(dto.instructorId or "")
+			.. " empty=" .. tostring(dto.empty == true)
+			.. " canAssign=" .. tostring(dto.canAssign == true)
+			.. " canUnassign=" .. tostring(dto.canUnassign == true))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplySpecialSlotLabels(table labels, table buttons)
 		-- Updates client presentation state for apply special slot labels.
 		for index, button in ipairs(buttons or {}) do

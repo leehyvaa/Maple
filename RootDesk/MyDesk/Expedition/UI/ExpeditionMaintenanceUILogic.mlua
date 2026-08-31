@@ -6,6 +6,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property Entity CharacterTab = "0834c6eb-f0a7-4074-91d9-8806b785b7da"
 
+	property Entity InstructorTab = "04b0a24a-cb59-4c4e-8bd3-141e88fc21d4"
+
 	property Entity EquipmentTab = "8ada93ce-1cd8-488b-8268-b6e0a5c085e5"
 
 	property Entity GrowthTab = "a5d29977-3904-4bb7-9b45-0fca41876d38"
@@ -67,6 +69,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property ButtonComponent PromotionCancelButton = "b3db95d3-06e1-4aae-9227-97d4dcab352e"
 
 	property ButtonComponent CharacterTabButton = "ef84a306-4a1e-4ee1-a26d-2c663c8cbd2b"
+
+	property ButtonComponent InstructorTabButton = "b247d5af-4d5c-4f6a-acf8-90750288bb03"
 
 	property ButtonComponent EquipmentTabButton = "ff9d1dfd-304b-4517-9c6a-aa2c74c0855d"
 
@@ -174,6 +178,20 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property TextGUIRendererComponent CharacterStatusText = "02ecb5df-5555-48f2-81a1-9bbd1b1e9e84"
 
+	property TextGUIRendererComponent RosterLabelText = "f661998f-5a32-4374-86eb-9cca4e14372d"
+
+	property TextGUIRendererComponent InstructorNameText = "d9bc671d-3de1-4543-945e-2adba6e5b320"
+
+	property TextGUIRendererComponent InstructorSummaryText = "47ec109b-c729-40bc-9b6e-dc48699e44f8"
+
+	property TextGUIRendererComponent InstructorAssignmentText = "e601588a-d2d3-4d63-9778-e58e3f4c6231"
+
+	property TextGUIRendererComponent InstructorLegacyText = "48ab4d72-83c2-49b6-9b90-029b3007efed"
+
+	property ButtonComponent SelectedInstructorAssignButton = "560e9006-49b0-40e8-9280-82943c422c68"
+
+	property ButtonComponent SelectedInstructorUnassignButton = "3b6721ca-7761-4ca1-af85-686d7ce3400f"
+
 	property Entity SkillBoxContainer = "d5cbf555-62f6-4ffe-90bf-4c6b86ffab71"
 
 	property Entity SkillBoxTemplate = "4766c2d7-d16c-4ea3-840b-39b730a6dd67"
@@ -239,6 +257,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property any SpecialSelections = nil
 
 	property any CharacterIds = nil
+
+	property table InstructorIds = nil
+
+	property string SelectedInstructorId = ""
+
+	property integer InstructorIndex = 1
 
 	property integer CharacterIndex = 1
 
@@ -386,6 +410,22 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SelectInstructor(string instructorId)
+		-- Selects one instructor from the shared maintenance rail.
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectInstructor("default", instructorId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AssignSelectedInstructor()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportAssignSelectedInstructor("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnassignSelectedInstructor()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportUnassignSelectedInstructor("default")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshDynamicSelections()
 		-- Delegates RefreshDynamicSelections while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshDynamicSelections("default")
@@ -399,11 +439,21 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshRosterEntries()
-		-- The left rail is always the squad-member selector, including the equipment tab.
-		local count = self.CharacterIds ~= nil and #self.CharacterIds or 0
-		local entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildRosterEntries(
-			self.Snapshot, self.CharacterIds, self.SelectedCharacterId, count)
+		-- The rail swaps between active members and retired instructors without creating a second scroller.
+		local instructorMode = self.CurrentTab == "INSTRUCTOR"
+		local ids = instructorMode and self.InstructorIds or self.CharacterIds
+		local selectedId = instructorMode and self.SelectedInstructorId or self.SelectedCharacterId
+		local count = ids ~= nil and #ids or 0
+		local entries = instructorMode
+			and _ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorEntries(
+				self.Snapshot, ids, selectedId, count)
+			or _ExpeditionMaintenanceRosterPolicyLogic:BuildRosterEntries(
+				self.Snapshot, ids, selectedId, count)
 		self.RosterEntries = entries
+		if isvalid(self.RosterLabelText) then
+			self.RosterLabelText.Text = _PresentationCopyCatalogLogic:Text(
+				instructorMode and "ui.maintenance.175" or "ui.maintenance.174")
+		end
 		if self.RosterRecycler ~= nil then
 			self.RosterRecycler:SetTotalCount(#entries, false)
 		end

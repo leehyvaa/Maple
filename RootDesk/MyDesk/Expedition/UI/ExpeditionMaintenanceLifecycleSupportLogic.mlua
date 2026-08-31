@@ -88,6 +88,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.Handlers.promote = view.PromotionButton.Entity:ConnectEvent(ButtonClickEvent, view.HandlePromotionAction)
 		view.Handlers.assignInstructor = view.InstructorAssignButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.AssignFirstInstructor)
+		view.Handlers.selectedInstructorAssign = view.SelectedInstructorAssignButton.Entity:ConnectEvent(
+			ButtonClickEvent, view.AssignSelectedInstructor)
+		view.Handlers.selectedInstructorUnassign = view.SelectedInstructorUnassignButton.Entity:ConnectEvent(
+			ButtonClickEvent, view.UnassignSelectedInstructor)
 		view.Handlers.characterRecord = view.CharacterRecordButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.OpenCharacterRecord)
 		if isvalid(view.MasteryOpenButton) then
@@ -193,6 +197,33 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(key)
 	end
 	@ExecSpace("ClientOnly")
+	method void SupportAssignSelectedInstructor(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or view.Bridge == nil or view.SelectedInstructorId == ""
+			or view.SelectedCharacterId == "" then return end
+		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
+			view.Snapshot, view.SelectedInstructorId)
+		if instructor == nil or (instructor.assignedCharacterId or "") ~= "" then return end
+		view.SelectedInstructorAssignButton.Enable = false
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.201")
+		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(view.Bridge,
+			view.SelectedInstructorId, view.SelectedCharacterId,
+			"maintenance-instructor-assign-" .. _UtilLogic:NewGuid())
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportUnassignSelectedInstructor(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or view.Bridge == nil or view.SelectedInstructorId == "" then return end
+		local instructor = _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(
+			view.Snapshot, view.SelectedInstructorId)
+		local characterId = instructor ~= nil and (instructor.assignedCharacterId or "") or ""
+		if characterId == "" then return end
+		view.SelectedInstructorUnassignButton.Enable = false
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.202")
+		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(view.Bridge, characterId,
+			"maintenance-instructor-unassign-" .. _UtilLogic:NewGuid())
+	end
+	@ExecSpace("ClientOnly")
 	method void SupportOpenRetirement(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		local character = view ~= nil and view:FindCharacter() or nil
@@ -239,13 +270,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean SupportHandleCharacterActionResult(string sessionKey, string operation, table envelope)
 		local watched = operation == "StartLifecycleJob" or operation == "ClaimLifecycleJob" or operation == "AcceleratePromotion"
-			or operation == "AssignLifecycleInstructor" or operation == "MarketReleaseQuote" or operation == "ReleaseCharacter"
+			or operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor"
+			or operation == "MarketReleaseQuote" or operation == "ReleaseCharacter"
 		if not watched then return false end
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return true end
 		if envelope.ok ~= true then
 			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
 				view.ReleaseConfirmButton.Entity.Enable = true
+			end
+			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
+				view:Render()
 			end
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
 			return true
@@ -286,6 +321,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			function()
 				-- Invokes SelectTab with the value captured for this button.
 				view:SelectTab("CHARACTER")
+			end)
+		view.Handlers.instructorTab = view.InstructorTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				view:SelectTab("INSTRUCTOR")
 			end)
 		view.Handlers.equipTab = view.EquipmentTabButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()

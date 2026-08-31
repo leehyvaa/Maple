@@ -452,6 +452,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			view.CharacterRecordButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.characterRecord)
 		end
 		view.CharacterTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.charTab)
+		view.InstructorTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.instructorTab)
 		view.EquipmentTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipTab)
 		view.GrowthTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthTab)
 		view.GrowthItemsTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthItemsTab)
@@ -495,6 +496,14 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		end
 		if isvalid(view.InstructorAssignButton) and view.Handlers.assignInstructor ~= nil then
 			view.InstructorAssignButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.assignInstructor)
+		end
+		if isvalid(view.SelectedInstructorAssignButton) and view.Handlers.selectedInstructorAssign ~= nil then
+			view.SelectedInstructorAssignButton.Entity:DisconnectEvent(
+				ButtonClickEvent, view.Handlers.selectedInstructorAssign)
+		end
+		if isvalid(view.SelectedInstructorUnassignButton) and view.Handlers.selectedInstructorUnassign ~= nil then
+			view.SelectedInstructorUnassignButton.Entity:DisconnectEvent(
+				ButtonClickEvent, view.Handlers.selectedInstructorUnassign)
 		end
 		if isvalid(view.MasteryOpenButton) and view.Handlers.masteryOpen ~= nil then
 			view.MasteryOpenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.masteryOpen)
@@ -590,15 +599,26 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view.Snapshot == nil then
 			return
 		end
+		local tab = view.CurrentTab
 		local character = view:FindCharacter()
-		if character == nil then
+		if character == nil and tab ~= "INSTRUCTOR" then
 			return
 		end
-		local tab = view.CurrentTab
 		if tab ~= "SPECIAL" then
 			view:RefreshRosterEntries()
 		end
-		if tab == "CHARACTER" or tab == "EQUIPMENT" then
+		if tab == "INSTRUCTOR" then
+			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorView(
+				view.Snapshot, view.SelectedInstructorId, view.InstructorIndex, view.SelectedCharacterId)
+			_ExpeditionMaintenancePresenterLogic:ApplyInstructor(dto, {
+				nameText = view.InstructorNameText,
+				summaryText = view.InstructorSummaryText,
+				assignmentText = view.InstructorAssignmentText,
+				legacyText = view.InstructorLegacyText,
+				assignButton = view.SelectedInstructorAssignButton,
+				unassignButton = view.SelectedInstructorUnassignButton,
+			})
+		elseif tab == "CHARACTER" or tab == "EQUIPMENT" then
 			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
 				view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
 				view.CharacterIds, view.CharacterIndex)
@@ -660,11 +680,13 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			view.EquipmentBrowseSlot = ""
 		end
 		view:SetTabVisual(view.CharacterTabButton, tab == "CHARACTER")
+		view:SetTabVisual(view.InstructorTabButton, tab == "INSTRUCTOR")
 		view:SetTabVisual(view.EquipmentTabButton, tab == "EQUIPMENT")
 		view:SetTabVisual(view.GrowthTabButton, tab == "GROWTH")
 		view:SetTabVisual(view.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
 		view:SetTabVisual(view.SpecialTabButton, tab == "SPECIAL")
 		view.CharacterTab.Enable = tab == "CHARACTER"
+		view.InstructorTab.Enable = tab == "INSTRUCTOR"
 		view.EquipmentTab.Enable = tab == "EQUIPMENT"
 		view.GrowthTab.Enable = tab == "GROWTH"
 		view.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
@@ -792,12 +814,37 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- The rail always selects a squad member; equipment is selected in the center grid.
+		if view.CurrentTab == "INSTRUCTOR" then
+			if view.InstructorIds == nil or view.InstructorIds[index] == nil then return end
+			view.InstructorIndex = index
+			view:SelectInstructor(view.InstructorIds[index])
+			return
+		end
+		-- Every non-instructor page keeps the rail as the active squad-member selector.
 		if view.CharacterIds == nil or view.CharacterIds[index] == nil then
 			return
 		end
 		view.CharacterIndex = index
 		view:SelectCharacter(view.CharacterIds[index])
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSelectInstructor(string sessionKey, string instructorId)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		if _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(view.Snapshot, instructorId) == nil then
+			return
+		end
+		view.SelectedInstructorId = instructorId
+		for index, id in ipairs(view.InstructorIds or {}) do
+			if id == instructorId then
+				view.InstructorIndex = index
+				break
+			end
+		end
+		view:Render()
+		log("DE-MAINT INSTRUCTOR_SELECTED id=" .. tostring(instructorId)
+			.. " index=" .. tostring(view.InstructorIndex))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -837,6 +884,11 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.SelectedItemId = selection.selectedItemId
 		view.SelectedSlot = selection.selectedSlot
 		view.ItemIdsBySlot = selection.itemIdsBySlot
+		local instructorSelection = _ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorSelections(
+			view.Snapshot, view.SelectedInstructorId)
+		view.InstructorIds = instructorSelection.instructorIds
+		view.InstructorIndex = instructorSelection.instructorIndex
+		view.SelectedInstructorId = instructorSelection.selectedInstructorId
 		if view.CurrentTab == "EQUIPMENT" then
 			view.EquipmentBrowseSlot = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
 		end

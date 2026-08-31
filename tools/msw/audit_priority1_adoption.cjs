@@ -88,7 +88,7 @@ requireEntity(maintenance, `${maintenanceScroll}/ItemTemplate`);
 requireComponent(maintenance, maintenanceScroll, "script.RecycleScrollView");
 requireComponent(maintenance, maintenanceAvatar, "MOD.Core.AvatarGUIRendererComponent");
 requireComponent(maintenance, maintenanceAvatar, "MOD.Core.CostumeManagerComponent");
-for (const tab of ["Character", "Equipment", "Growth", "GrowthItems", "Special"]) {
+for (const tab of ["Character", "Instructor", "Equipment", "Growth", "GrowthItems", "Special"]) {
   requireDisabled(maintenance, `/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/${tab}Tab/Content`);
 }
 forbidPattern(maintenance, /\/RosterButton(?:0[1-9]|[12][0-9]|30)$/, "maintenance");
@@ -227,7 +227,9 @@ const budgets = {
   // authored nodes include three rich squad summary cards (51 descendants) and the
   // four-step dispatch flow, so 130 is the measured structural ceiling, not a waiver.
   "ExpeditionDispatchUI.ui": 130,
-  "ExpeditionMaintenanceUI.ui": 145,
+  // The instructor tab adds a six-button tab row and two detail panels while continuing
+  // to reuse the virtualized CharacterRail instead of authoring a second list.
+  "ExpeditionMaintenanceUI.ui": 190,
   "MailboxUI.ui": 24,
 };
 for (const [name, limit] of Object.entries(budgets)) {

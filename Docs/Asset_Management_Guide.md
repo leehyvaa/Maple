@@ -49,12 +49,29 @@
 |---|---|---|
 | `effect` | `SOUND_SERVICE` | 클릭음 등 사운드 효과 |
 | `sprite` | `IMAGE_RUID` | 정적 UI 이미지 |
+| `sprite` | `PARTICLE_SPRITE_RUID` | `UISpriteParticleComponent.SpriteRUID`에 넣는 파티클 텍스처 |
 | `animationclip` | `IMAGE_RUID` | UI에서 재생하는 애니메이션 |
 | `background` | `BACKGROUND_TEMPLATE` | 현재 맵 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 적용하는 배경 template |
 | `damage_skin` | `DATA_REF` | 데미지 스킨 데이터 참조 |
 | `avataritem` | `AVATAR_CAPE` | 캐시 날개·등 장식 |
 
 `assetKey`는 반드시 `CATEGORY.`로 시작해야 하며, 같은 `(category, ownerId, slot)` 조합을 두 번 등록할 수 없습니다.
+
+두 sprite 계약은 대입 방식이 다릅니다. `IMAGE_RUID`은 `DataRef()`로 감싸 렌더러의 `ImageRUID`에 넣고,
+`PARTICLE_SPRITE_RUID`은 순수 32자리 문자열을 `SpriteRUID`에 그대로 넣습니다. `SpriteRUID`의 타입은
+`string`이므로 `DataRef()`로 감싸면 조용히 어긋납니다. 계약 열을 보고 어느 쪽인지 판단합니다.
+
+### 파티클 텍스처는 `.ui`에 authored하지 않습니다
+
+`UISpriteParticleComponent`는 엔티티가 **인스턴스화되는 동안** `SpriteRUID`를 해석합니다. 엔티티가
+아직 enable되기도 전이라, `.ui`에 RUID를 박아 두면 월드가 스트리밍되는 중에 로드 요청이 나가고
+클라이언트가 `RUID(...) is unavailable now`를 남깁니다. 그래서 `.ui`의 `SpriteRUID`는 빈 문자열,
+`PlayOnEnable`은 `false`로 저작하고, 소유 presenter가 첫 재생 시점에 카탈로그에서 RUID를 받아
+대입한 뒤 명시적으로 `Play()`를 부릅니다. 현재 이 방식을 쓰는 자산은 `UI.REWARD_SPARKLE`
+(`ui/MotionOverlayGroup.ui`의 `/RewardBurst/Sparkle`, 소유자 `UIMotionOverlayPresenterLogic`)입니다.
+
+새 파티클을 추가할 때도 같은 순서를 지킵니다 — RUID는 `PresentationAssetData.csv`에
+`PARTICLE_SPRITE_RUID` 계약으로 등록하고, `.ui`에는 넣지 않습니다. 코드 상수로 박는 것도 금지입니다.
 
 ### 화면 타이밍·표시 개수
 

@@ -37,7 +37,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 규칙 도감 주제 | `HelpTopicData.csv` |
 | 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv` |
 | UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
-| 전환 로딩 팁 | `LoadingTipData.csv` |
+| 전환 로딩 팁 문구 | `LoadingTipData.csv` |
+| 로딩 팁이 다음 팁으로 넘어가는 간격 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS` |
 | 상황형 조언 trigger·cooldown·복귀 action | `ContextAdviceData.csv`. 본편 `TutorialStepData`와 섞지 않는다 |
 | 수동 탐험 사건·선택 결과 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`. `ManualExplorationActivityPresenterLogic`에 한국어를 직접 두지 않는다 |
 | 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |

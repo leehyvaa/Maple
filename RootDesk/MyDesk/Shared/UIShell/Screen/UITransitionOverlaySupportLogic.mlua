@@ -20,14 +20,19 @@ script UITransitionOverlaySupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean Rest()
 		-- Parks the shared overlay and reports whether it is wired well enough to be used at all.
-		self.Owner = ""
+		-- Ownership is only cleared once the wiring checks out: reporting "nobody holds the sheet" for
+		-- an overlay this logic cannot actually park would tell callers the screen is clear while a
+		-- claimed sheet is still up. Tips are restored too, because a styled route hides them and its
+		-- Release may never have run if the previous session ended mid-route.
 		if not isvalid(self.Root) or self.Canvas == nil then
 			return false
 		end
+		self.Owner = ""
 		self.Canvas.GroupAlpha = 0
 		self.Canvas.Interactable = false
 		self.Canvas.BlocksRaycasts = false
 		self.Root.Enable = false
+		self:SetTipsVisible(true)
 		return true
 	end
 
@@ -105,9 +110,10 @@ script UITransitionOverlaySupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AdvanceTips(number delta, string action, integer seed)
-		-- Rotates the tip while the route holds the screen, then repaints it.
+		-- Rotates the tip while the route holds the screen, then repaints it. The interval is a reading
+		-- pace an operator tunes, so it lives in UIPresentationRuleData rather than in this file.
 		self.TipElapsed += delta
-		if self.TipElapsed >= 1.5 then
+		if self.TipElapsed >= _UIPresentationRuleCatalogLogic:GetNumber("UI_TRANSITION_TIP_ROTATE_SECONDS") then
 			self.TipElapsed = 0
 			self.TipLocaleKey = _AutoBattlerAdoptionCatalogLogic:SelectLoadingTipKey(action, seed)
 		end

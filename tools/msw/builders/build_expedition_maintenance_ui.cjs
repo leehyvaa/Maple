@@ -54,6 +54,19 @@ button("ScreenRoot/Window/TabBar/GrowthTabButton", "성장방침", { pos: [0, 0]
 button("ScreenRoot/Window/TabBar/GrowthItemsTabButton", "창고", { pos: [240, 0], rect_size: [230, 88], font_size: 24 });
 button("ScreenRoot/Window/TabBar/SpecialTabButton", "편성", { pos: [480, 0], rect_size: [230, 88], font_size: 26 });
 
+// Six equal-width management tabs. Instructor sits directly beside Character.
+button("ScreenRoot/Window/TabBar/InstructorTabButton", "교관", {
+  pos: [-315, 0], rect_size: [200, 88], font_size: 26,
+});
+for (const [name, x] of [
+  ["Character", -525], ["Instructor", -315], ["Equipment", -105],
+  ["Growth", 105], ["GrowthItems", 315], ["Special", 525],
+]) {
+  b.patch(`ScreenRoot/Window/TabBar/${name}TabButton`, {
+    pos: [x, 0], rect_size: [200, 88],
+  });
+}
+
 b.empty("ScreenRoot/Window/CharacterTab", { pos: [0, -90], rect_size: [1460, 560] });
 b.sprite("ScreenRoot/Window/CharacterTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
 b.panel("ScreenRoot/Window/CharacterTab/AvatarPanel", { pos: [-120, 0], rect_size: [450, 520], color: "#FFF7DD", alpha: 1 });
@@ -175,6 +188,48 @@ button("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/ConfirmButton", "�
 });
 button("ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CancelButton", "취소", {
   anchor: "bottom-center", pos: [130, 20], rect_size: [220, 88], font_size: 26,
+});
+
+b.empty("ScreenRoot/Window/InstructorTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
+b.sprite("ScreenRoot/Window/InstructorTab/Content", {
+  anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false,
+});
+b.panel("ScreenRoot/Window/InstructorTab/SummaryPanel", {
+  pos: [-120, 0], rect_size: [450, 520], color: "#FFF7DD", alpha: 1,
+});
+text("ScreenRoot/Window/InstructorTab/SummaryPanel/Title", "교관 상세", {
+  anchor: "top-center", pos: [0, -44], rect_size: [390, 48], size: 31,
+  bold: true, color: "#55351B",
+});
+text("ScreenRoot/Window/InstructorTab/SummaryPanel/NameText", "교관을 선택하세요.", {
+  anchor: "top-center", pos: [0, -110], rect_size: [390, 58], size: 32,
+  bold: true, color: "#55351B", bestfit: true, min_size: 24, max_size: 32, overflow: 1,
+});
+text("ScreenRoot/Window/InstructorTab/SummaryPanel/SummaryText", "", {
+  anchor: "top-center", pos: [0, -190], rect_size: [390, 190], size: 25,
+  color: "#4B3A28", alignment: 3, bestfit: true, min_size: 21, max_size: 25, overflow: 2,
+});
+text("ScreenRoot/Window/InstructorTab/SummaryPanel/AssignmentText", "미배정", {
+  anchor: "bottom-center", pos: [0, 55], rect_size: [390, 70], size: 25,
+  bold: true, color: "#725335", bestfit: true, min_size: 21, max_size: 25, overflow: 2,
+});
+
+b.panel("ScreenRoot/Window/InstructorTab/DetailPanel", {
+  pos: [405, 0], rect_size: [570, 520], color: "#FFF7DD", alpha: 1,
+});
+text("ScreenRoot/Window/InstructorTab/DetailPanel/Title", "전승 정보", {
+  anchor: "top-center", pos: [0, -44], rect_size: [500, 48], size: 31,
+  bold: true, color: "#55351B",
+});
+text("ScreenRoot/Window/InstructorTab/DetailPanel/LegacyText", "", {
+  anchor: "top-center", pos: [0, -110], rect_size: [500, 230], size: 25,
+  color: "#4B3A28", alignment: 3, bestfit: true, min_size: 21, max_size: 25, overflow: 2,
+});
+button("ScreenRoot/Window/InstructorTab/DetailPanel/AssignButton", "선택 대원에게 배정", {
+  anchor: "bottom-center", pos: [-135, 34], rect_size: [240, 88], image_ruid: R.ok, font_size: 23,
+});
+button("ScreenRoot/Window/InstructorTab/DetailPanel/UnassignButton", "배정 해제", {
+  anchor: "bottom-center", pos: [135, 34], rect_size: [220, 88], font_size: 24,
 });
 
 b.empty("ScreenRoot/Window/EquipmentTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
@@ -375,7 +430,7 @@ b.patch("ScreenRoot/Window/Title", { display_order: 900 });
 b.patch("ScreenRoot/Window/TabBar", { display_order: 800 });
 b.patch("ScreenRoot/Window/StatusText", { display_order: 850 });
 b.patch("ScreenRoot/Window/CloseButton", { display_order: 1000 });
-for (const tab of ["Character", "Equipment", "Growth", "GrowthItems", "Special"]) {
+for (const tab of ["Character", "Instructor", "Equipment", "Growth", "GrowthItems", "Special"]) {
   // Upserting an existing sprite preserves its entity-level Enable flag.
   // Force these redundant package backgrounds off so they cannot cover content.
   b.patch(`ScreenRoot/Window/${tab}Tab/Content`, { enable: false });
@@ -434,11 +489,13 @@ b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua", props: {
     ScreenRoot: "ScreenRoot", CharacterTab: "ScreenRoot/Window/CharacterTab",
+    InstructorTab: "ScreenRoot/Window/InstructorTab",
     EquipmentTab: "ScreenRoot/Window/EquipmentTab", GrowthTab: "ScreenRoot/Window/GrowthTab",
     GrowthItemsTab: "ScreenRoot/Window/GrowthItemsTab",
     SpecialTab: "ScreenRoot/Window/SpecialTab", CharacterRail: "ScreenRoot/Window/CharacterRail",
     CloseButton: "ScreenRoot/Window/CloseButton",
     CharacterTabButton: "ScreenRoot/Window/TabBar/CharacterTabButton",
+    InstructorTabButton: "ScreenRoot/Window/TabBar/InstructorTabButton",
     EquipmentTabButton: "ScreenRoot/Window/TabBar/EquipmentTabButton",
     GrowthTabButton: "ScreenRoot/Window/TabBar/GrowthTabButton",
     GrowthItemsTabButton: "ScreenRoot/Window/TabBar/GrowthItemsTabButton",
@@ -481,6 +538,13 @@ b.write(OUTPUT, {
     CharacterPromotionText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText/PromotionText",
     CharacterStatsText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText",
     CharacterStatusText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText",
+    RosterLabelText: "ScreenRoot/Window/CharacterRail/Label",
+    InstructorNameText: "ScreenRoot/Window/InstructorTab/SummaryPanel/NameText",
+    InstructorSummaryText: "ScreenRoot/Window/InstructorTab/SummaryPanel/SummaryText",
+    InstructorAssignmentText: "ScreenRoot/Window/InstructorTab/SummaryPanel/AssignmentText",
+    InstructorLegacyText: "ScreenRoot/Window/InstructorTab/DetailPanel/LegacyText",
+    SelectedInstructorAssignButton: "ScreenRoot/Window/InstructorTab/DetailPanel/AssignButton",
+    SelectedInstructorUnassignButton: "ScreenRoot/Window/InstructorTab/DetailPanel/UnassignButton",
     EquipmentText: "ScreenRoot/Window/EquipmentTab/CurrentPanel/EquipmentText",
     ItemInfoText: "ScreenRoot/Window/EquipmentTab/ItemInfoText",
     DamageReductionText: "ScreenRoot/Window/EquipmentTab/DamageReductionText",
