@@ -39,21 +39,21 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string GetDefaultDungeonSelectionBackgroundRuid()
+		-- Returns the authored first-step content background required after a dungeon preview is cancelled.
+		return "c26a3cc43a2347979a54ad4d35292271"
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CaptureDungeonSelectionBackground(ExpeditionDispatchUILogic view)
-		-- Captures default UI content background image RUID once before dungeon preview.
+		-- Records the fixed first-step background before a selected dungeon preview replaces it.
 		if view.DispatchBackgroundCaptured then
 			return
 		end
-		local contentEntity = self:ResolveContentEntity(view)
-		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
-			local imageRuid = contentEntity.SpriteGUIRendererComponent.ImageRUID
-			local ruidStr = type(imageRuid) == "table" and (imageRuid.DataId or "") or tostring(imageRuid or "")
-			if ruidStr ~= "" then
-				view.OriginalContentImageRuid = ruidStr
-			end
-		end
+		view.OriginalContentImageRuid = self:GetDefaultDungeonSelectionBackgroundRuid()
 		view.DispatchBackgroundCaptured = true
-		log("DE-DISPATCH UI_CONTENT_BACKGROUND_CAPTURED contentRuid=" .. tostring(view.OriginalContentImageRuid))
+		log("DE-DISPATCH UI_CONTENT_BACKGROUND_CAPTURED source=fixed contentRuid="
+			.. tostring(view.OriginalContentImageRuid))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -87,16 +87,18 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RestoreDungeonSelectionBackground(ExpeditionDispatchUILogic view)
-		-- Restores the original ImageRUID of /ui/ExpeditionDispatchUI/ScreenRoot/Window/Content.
-		if not view.DispatchBackgroundCaptured then
-			return
-		end
+		-- Restores the mandated first-step ImageRUID after a dungeon preview is cancelled or exited.
+		local wasPreviewActive = view.DispatchBackgroundCaptured
 		local contentEntity = self:ResolveContentEntity(view)
-		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil and view.OriginalContentImageRuid ~= "" then
-			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(view.OriginalContentImageRuid)
+		local defaultRuid = self:GetDefaultDungeonSelectionBackgroundRuid()
+		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
+			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(defaultRuid)
+			log("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORED ruid=" .. tostring(defaultRuid)
+				.. " previewActive=" .. tostring(wasPreviewActive))
+		else
+			log_warning("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORE_FAILED ruid=" .. tostring(defaultRuid))
 		end
 		view.DispatchBackgroundCaptured = false
-		log("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORED")
 	end
 
 end

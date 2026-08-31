@@ -124,7 +124,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 등급을 변경하면 기존 던전 선택과 던전 강조를 함께 해제한다.
 - 하급 던전 배경은 `DUN_LOW_FOREST → d025b2a8ae064e9a83f73164028782fa`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`로 매핑한다.
 - 이 자산은 `sprite` 타입이며 `ExpeditionDispatchUI/ScreenRoot/Window/Content` 엔티티의 `SpriteGUIRendererComponent.ImageRUID`로 적용한다.
-- 최초 적용 전 Content의 원본 ImageRUID를 캡처하고 다른 등급 선택 또는 탐험 선택 화면 종료/복귀 시 원래 UI 기본 배경 이미지로 복원한다.
+- 다른 등급 선택, 취소로 1번 소대 화면 복귀, 또는 탐험 선택 화면 종료 시 `Content.ImageRUID`는 항상 `c26a3cc43a2347979a54ad4d35292271`로 복원한다. 런타임 `DataRef` 문자열을 다시 읽어 복원값으로 쓰지 않는다.
 - 던전 카드를 누르면 상세와 현재 소대 전투력을 먼저 갱신하며, 하단 `선택완료`를 눌러야 출전 대원 선택으로 이동한다.
 
 ### 4.3 출전 대원 선택
