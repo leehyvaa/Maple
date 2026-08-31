@@ -1,7 +1,7 @@
 const fs = require("fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
+const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const UI_PATH = "ui/CharacterDetailUI.ui";
 const b = fs.existsSync(UI_PATH) ? UIBuilder.read(UI_PATH) : new UIBuilder("CharacterDetailUI", 5, true);
 
@@ -34,32 +34,48 @@ function button(path, value, options = {}) {
 }
 
 function closeButton(path) {
-  applyCloseChrome(b, path);
+  button(path, "", {
+    anchor: "top-right", pos: [-64, -52], rect_size: [88, 88], image_ruid: R.close,
+    alpha: 0, font_size: 24,
+  });
+  b.patch(path, { display_order: 1000 });
+  b.sprite(`${path}/Icon`, {
+    pos: [0, 0], rect_size: [48, 48], image_ruid: R.close,
+    color: "#FFFFFF", alpha: 1, raycast: false,
+  });
+  b.patch(`${path}/Icon`, { display_order: 1001 });
 }
 
-function arrowButton(path, imageRuid, options = {}) {
-  button(path, "", {
-    rect_size: [88, 88], font_size: 24, image_ruid: imageRuid, color: "#5B351B",
+function arrowButton(path, label, options = {}) {
+  button(path, label, {
+    rect_size: [88, 88], font_size: 28, image_ruid: R.secondary, color: "#FFF1C8",
     ...options,
   });
   b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", {
-    Text: "", FontColor: { r: 1, g: 1, b: 1, a: 0 },
+    Text: label, Font: "Maple", FontStyle: 1, FontSize: 28, BestFit: true,
+    MinSize: 22, MaxSize: 28, HorizontalAlignment: 2, VerticalAlignment: 512,
+    FontColor: { r: 1, g: 0.945, b: 0.784, a: 1 }, OutlineWidth: 1,
+    OutlineColor: { r: 0.29, g: 0.18, b: 0.09, a: 1 }, Enable: true,
   });
 }
 
-function appearanceRow(path, label, y) {
-  b.empty(path, { anchor: "top-center", pos: [0, y], rect_size: [420, 88] });
-  arrowButton(`${path}/Prev`, R.arrowLeft, { anchor: "middle-left", pos: [0, 0], rect_size: [88, 88] });
-  b.sprite(`${path}/Value`, {
-    anchor: "middle-center", pos: [0, 0], rect_size: [232, 88],
-    image_ruid: R.button, color: "#FFFFFF", alpha: 1, raycast: false,
-    text: label, text_size: 24, text_color: "#FFF1C8", text_bold: true, text_alignment: 4,
+function appearanceRow(path, label, x, y, displayOrder) {
+  b.sprite(path, {
+    anchor: "top-center", pos: [x, y], rect_size: [208, 88], image_ruid: R.notification,
+    color: "#162335", alpha: 0.94, raycast: false,
   });
+  b.patch(path, { display_order: displayOrder });
+  arrowButton(`${path}/Prev`, "<", { anchor: "middle-left", pos: [0, 0], rect_size: [88, 88] });
+  b.text(`${path}/Value`, label, {
+    anchor: "middle-center", pos: [0, 0], rect_size: [112, 88], size: 20,
+    color: "#FFF1C8", bold: true, alignment: 4, raycast: false,
+  });
+  b.patch(`${path}/Value`, { display_order: 5 });
   b.patchComponent(`${path}/Value`, "MOD.Core.TextGUIRendererComponent", {
-    Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 24, MaxSize: 24, Overflow: 2,
-    Padding: { left: 10, right: 10, top: 6, bottom: 6 },
+    Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 18, MaxSize: 20, Overflow: 2,
+    Padding: { left: 4, right: 4, top: 4, bottom: 4 },
   });
-  arrowButton(`${path}/Next`, R.arrowRight, { anchor: "middle-right", pos: [0, 0], rect_size: [88, 88] });
+  arrowButton(`${path}/Next`, ">", { anchor: "middle-right", pos: [0, 0], rect_size: [88, 88] });
 }
 
 for (const leftover of [
@@ -69,11 +85,22 @@ for (const leftover of [
   "ScreenRoot/Window/Right/FaceButton",
   "ScreenRoot/Window/Right/OutfitButton",
   "ScreenRoot/Window/Right/WingButton",
+  "ScreenRoot/Window/Right/HairRow",
+  "ScreenRoot/Window/Right/FaceRow",
+  "ScreenRoot/Window/Right/OutfitRow",
+  "ScreenRoot/Window/Right/WingRow",
 ]) {
   if (b.find(leftover)) b.remove(leftover);
 }
 
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
+b.addComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent",
+  GroupAlpha: 1,
+  Interactable: true,
+  BlocksRaycasts: true,
+  Enable: true,
+});
 b.panel("ScreenRoot/Dim", { anchor: "stretch", color: "#080604", alpha: 0.9, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1660, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
 text("ScreenRoot/Window/Title", "대원 기록 · 관계 · 외형", {
@@ -133,16 +160,22 @@ text("ScreenRoot/Window/Center/StatusText", "서버에서 대원 정보를 확�
   anchor: "bottom-center", pos: [0, 20], rect_size: [520, 96], size: 23, color: "#6B3C20", overflow: 2,
 });
 
-text("ScreenRoot/Window/Right/AppearanceTitle", "외형 미리보기", { anchor: "top-center", pos: [0, -48], rect_size: [420, 50], size: 29, bold: true, color: "#5B351B" });
-appearanceRow("ScreenRoot/Window/Right/HairRow", "헤어 1 / 3", -105);
-appearanceRow("ScreenRoot/Window/Right/FaceRow", "얼굴 1 / 3", -200);
-appearanceRow("ScreenRoot/Window/Right/OutfitRow", "복장 1 / 3", -295);
-appearanceRow("ScreenRoot/Window/Right/WingRow", "날개 · 없음", -390);
-button("ScreenRoot/Window/Right/SaveAppearanceButton", "외형 변경하기", { anchor: "top-center", pos: [0, -485], rect_size: [390, 88], font_size: 25, image_ruid: R.ok });
-button("ScreenRoot/Window/Right/PersonalityKeepButton", "기존 성격 유지", { anchor: "top-center", pos: [-105, -580], rect_size: [195, 88], font_size: 22 });
-button("ScreenRoot/Window/Right/PersonalityApplyButton", "새 성격 선택", { anchor: "top-center", pos: [105, -580], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
-button("ScreenRoot/Window/Right/InstructorCycleButton", "교관 성향 후보", { anchor: "top-center", pos: [-105, -675], rect_size: [195, 88], font_size: 22 });
-button("ScreenRoot/Window/Right/InstructorConfirmButton", "교관 성향 확정", { anchor: "top-center", pos: [105, -675], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
+text("ScreenRoot/Window/Right/AppearanceTitle", "외형 미리보기", { anchor: "top-center", pos: [0, -10], rect_size: [440, 42], size: 29, bold: true, color: "#5B351B" });
+appearanceRow("ScreenRoot/Window/Right/HairPartRow", "헤어", -108, -58, 20);
+appearanceRow("ScreenRoot/Window/Right/FacePartRow", "얼굴", 108, -58, 21);
+appearanceRow("ScreenRoot/Window/Right/CapRow", "모자", -108, -146, 12);
+appearanceRow("ScreenRoot/Window/Right/CapeRow", "망토", 108, -146, 13);
+appearanceRow("ScreenRoot/Window/Right/CoatRow", "상의", -108, -234, 14);
+appearanceRow("ScreenRoot/Window/Right/LongcoatRow", "한벌옷", 108, -234, 15);
+appearanceRow("ScreenRoot/Window/Right/PantsRow", "하의", -108, -322, 16);
+appearanceRow("ScreenRoot/Window/Right/GloveRow", "장갑", 108, -322, 17);
+appearanceRow("ScreenRoot/Window/Right/ShoesRow", "신발", -108, -410, 18);
+appearanceRow("ScreenRoot/Window/Right/WingPartRow", "날개", 108, -410, 22);
+button("ScreenRoot/Window/Right/SaveAppearanceButton", "외형 변경하기", { anchor: "top-center", pos: [0, -500], rect_size: [390, 88], font_size: 25, image_ruid: R.ok });
+button("ScreenRoot/Window/Right/PersonalityKeepButton", "기존 성격 유지", { anchor: "top-center", pos: [-105, -590], rect_size: [195, 88], font_size: 22 });
+button("ScreenRoot/Window/Right/PersonalityApplyButton", "새 성격 선택", { anchor: "top-center", pos: [105, -590], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
+button("ScreenRoot/Window/Right/InstructorCycleButton", "교관 성향 후보", { anchor: "top-center", pos: [-105, -680], rect_size: [195, 88], font_size: 22 });
+button("ScreenRoot/Window/Right/InstructorConfirmButton", "교관 성향 확정", { anchor: "top-center", pos: [105, -680], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
 
 b.empty("ScreenRoot/AppearanceConfirm", { anchor: "stretch", enable: false });
 b.patch("ScreenRoot/AppearanceConfirm", { display_order: 2500 });
@@ -200,18 +233,36 @@ b.write(UI_PATH, {
       CareerTabButton: "ScreenRoot/Window/Center/CareerTabButton", BondTabButton: "ScreenRoot/Window/Center/BondTabButton",
       HallTabButton: "ScreenRoot/Window/Center/HallTabButton", DetailText: "ScreenRoot/Window/Center/DetailText",
       InteractButton: "ScreenRoot/Window/Center/InteractButton", StatusText: "ScreenRoot/Window/Center/StatusText",
-      HairPrevButton: "ScreenRoot/Window/Right/HairRow/Prev",
-      HairNextButton: "ScreenRoot/Window/Right/HairRow/Next",
-      HairValueText: "ScreenRoot/Window/Right/HairRow/Value",
-      FacePrevButton: "ScreenRoot/Window/Right/FaceRow/Prev",
-      FaceNextButton: "ScreenRoot/Window/Right/FaceRow/Next",
-      FaceValueText: "ScreenRoot/Window/Right/FaceRow/Value",
-      OutfitPrevButton: "ScreenRoot/Window/Right/OutfitRow/Prev",
-      OutfitNextButton: "ScreenRoot/Window/Right/OutfitRow/Next",
-      OutfitValueText: "ScreenRoot/Window/Right/OutfitRow/Value",
-      WingPrevButton: "ScreenRoot/Window/Right/WingRow/Prev",
-      WingNextButton: "ScreenRoot/Window/Right/WingRow/Next",
-      WingValueText: "ScreenRoot/Window/Right/WingRow/Value",
+      HairPrevButton: "ScreenRoot/Window/Right/HairPartRow/Prev",
+      HairNextButton: "ScreenRoot/Window/Right/HairPartRow/Next",
+      HairValueText: "ScreenRoot/Window/Right/HairPartRow/Value",
+      FacePrevButton: "ScreenRoot/Window/Right/FacePartRow/Prev",
+      FaceNextButton: "ScreenRoot/Window/Right/FacePartRow/Next",
+      FaceValueText: "ScreenRoot/Window/Right/FacePartRow/Value",
+      CapPrevButton: "ScreenRoot/Window/Right/CapRow/Prev",
+      CapNextButton: "ScreenRoot/Window/Right/CapRow/Next",
+      CapValueText: "ScreenRoot/Window/Right/CapRow/Value",
+      CoatPrevButton: "ScreenRoot/Window/Right/CoatRow/Prev",
+      CoatNextButton: "ScreenRoot/Window/Right/CoatRow/Next",
+      CoatValueText: "ScreenRoot/Window/Right/CoatRow/Value",
+      LongcoatPrevButton: "ScreenRoot/Window/Right/LongcoatRow/Prev",
+      LongcoatNextButton: "ScreenRoot/Window/Right/LongcoatRow/Next",
+      LongcoatValueText: "ScreenRoot/Window/Right/LongcoatRow/Value",
+      PantsPrevButton: "ScreenRoot/Window/Right/PantsRow/Prev",
+      PantsNextButton: "ScreenRoot/Window/Right/PantsRow/Next",
+      PantsValueText: "ScreenRoot/Window/Right/PantsRow/Value",
+      GlovePrevButton: "ScreenRoot/Window/Right/GloveRow/Prev",
+      GloveNextButton: "ScreenRoot/Window/Right/GloveRow/Next",
+      GloveValueText: "ScreenRoot/Window/Right/GloveRow/Value",
+      ShoesPrevButton: "ScreenRoot/Window/Right/ShoesRow/Prev",
+      ShoesNextButton: "ScreenRoot/Window/Right/ShoesRow/Next",
+      ShoesValueText: "ScreenRoot/Window/Right/ShoesRow/Value",
+      CapePrevButton: "ScreenRoot/Window/Right/CapeRow/Prev",
+      CapeNextButton: "ScreenRoot/Window/Right/CapeRow/Next",
+      CapeValueText: "ScreenRoot/Window/Right/CapeRow/Value",
+      WingPrevButton: "ScreenRoot/Window/Right/WingPartRow/Prev",
+      WingNextButton: "ScreenRoot/Window/Right/WingPartRow/Next",
+      WingValueText: "ScreenRoot/Window/Right/WingPartRow/Value",
       SaveAppearanceButton: "ScreenRoot/Window/Right/SaveAppearanceButton",
       AppearanceConfirmPopup: "ScreenRoot/AppearanceConfirm",
       AppearanceConfirmOwnedText: "ScreenRoot/AppearanceConfirm/Panel/Owned",

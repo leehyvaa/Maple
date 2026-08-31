@@ -289,6 +289,12 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if payload == nil then
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
 			if operation == "MarketReleaseQuote" then view.ReleaseConfirmButton.Entity.Enable = true end
+			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
+				-- Both instructor actions disable their button before the request leaves the client.
+				-- A malformed success payload still has to restore the affordance from the last valid
+				-- snapshot; otherwise the tab remains permanently locked until it is reopened.
+				view:Render()
+			end
 			return true
 		end
 		if operation == "MarketReleaseQuote" then

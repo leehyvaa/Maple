@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
 const OUTPUT = "ui/ExpeditionMaintenanceUI.ui";
 // Re-open the generated UI when it already exists so repeated builder runs keep
@@ -39,13 +39,25 @@ function button(path, value, options = {}) {
     MaxSize: fontSize, Overflow: 1,
   });
 }
+function closeButton(path) {
+  button(path, "", {
+    anchor: "top-right", pos: [-64, -52], rect_size: [88, 88], image_ruid: R.close,
+    alpha: 0, font_size: 24,
+  });
+  b.patch(path, { display_order: 1000 });
+  b.sprite(`${path}/Icon`, {
+    pos: [0, 0], rect_size: [48, 48], image_ruid: R.close,
+    color: "#FFFFFF", alpha: 1, raycast: false,
+  });
+  b.patch(`${path}/Icon`, { display_order: 1001 });
+}
 
 if (b.find("OpenButton")) b.remove("OpenButton");
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.sprite("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#1C1710", alpha: 0.62, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1670, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
 text("ScreenRoot/Window/Title", "원정대 관리", { anchor: "top-center", pos: [0, -32], rect_size: [720, 64], size: 44, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3 });
-applyCloseChrome(b, "ScreenRoot/Window/CloseButton");
+closeButton("ScreenRoot/Window/CloseButton");
 
 b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -126], rect_size: [1320, 88], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });
 button("ScreenRoot/Window/TabBar/CharacterTabButton", "캐릭터", { pos: [-480, 0], rect_size: [230, 88], font_size: 26 });
@@ -133,7 +145,7 @@ button("ScreenRoot/Window/CharacterTab/DetailPanel/ReleaseButton", "방출하기
 // Opens the skill mastery popup. It sits inside SkillBoxContainer so it travels with the skill
 // block, and its label is the literal "+" glyph rather than locale copy.
 button("ScreenRoot/Window/CharacterTab/DetailPanel/SkillBoxContainer/MasteryOpenButton", "+", {
-  anchor: "middle-center", pos: [242, 82], rect_size: [44, 44], font_size: 30,
+  anchor: "middle-center", pos: [220, 82], rect_size: [88, 88], font_size: 34,
   bg_color: { r: 0.18, g: 0.42, b: 0.34, a: 1.0 },
 });
 
