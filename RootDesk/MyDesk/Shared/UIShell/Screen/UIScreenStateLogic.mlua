@@ -29,9 +29,12 @@ script UIScreenStateLogic extends Logic
 	method void SetEnabled(string path, boolean enabled)
 		-- Applies visibility to a UI root through the presentation-state boundary.
 		local entity = self:Find(path)
-		if isvalid(entity) then
-			entity.Enable = enabled
+		if not isvalid(entity) then
+			log_warning("DE-UI ROOT_MISSING path=" .. tostring(path)
+				.. " requestedEnable=" .. tostring(enabled))
+			return
 		end
+		entity.Enable = enabled
 	end
 
 	@ExecSpace("ClientOnly")
@@ -93,6 +96,35 @@ script UIScreenStateLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer CountEnabledModalRoots()
+		-- Counts valid enabled modal roots so ownership logs report measured state.
+		local count = 0
+		for _, rootPath in ipairs(self:GetModalRootPaths()) do
+			local entity = self:Find(rootPath)
+			if isvalid(entity) and entity.Enable then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LogOwnershipInvariant(string layer, string screen, integer expectedModalCount)
+		-- Emits a positive result only when measured modal ownership matches the contract.
+		local actualModalCount = self:CountEnabledModalRoots()
+		if actualModalCount ~= expectedModalCount then
+			log_warning("DE-UI OWNER_INVARIANT_FAIL layer=" .. tostring(layer)
+				.. " screen=" .. tostring(screen)
+				.. " expectedModalCount=" .. tostring(expectedModalCount)
+				.. " actualModalCount=" .. tostring(actualModalCount))
+			return
+		end
+		log("DE-UI OWNER_INVARIANT_OK layer=" .. tostring(layer)
+			.. " screen=" .. tostring(screen)
+			.. " modalCount=" .. tostring(actualModalCount))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void HideLegacyControls()
 		-- Keeps the unused DefaultGroup HUD off. Screen launchers live on product home, not world HUD buttons.
 		self:SetEnabled("/ui/DefaultGroup", false)
@@ -111,7 +143,7 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", screen == "SQUAD")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", screen == "NODE")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
-		log("DE-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
+		self:LogOwnershipInvariant("BASE", screen, 0)
 		self:PublishStateChanged()
 		_UIScreenFocusPresenterLogic:ApplyOwner(screen, "")
 	end
@@ -140,8 +172,12 @@ script UIScreenStateLogic extends Logic
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
 		local rootPath = self:ResolveModalRootPath(screen)
-		if rootPath ~= "" then self:SetEnabled(rootPath, true) end
-		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
+		if rootPath ~= "" then
+			self:SetEnabled(rootPath, true)
+		else
+			log_warning("DE-UI OWNER_ROOT_UNREGISTERED screen=" .. tostring(screen))
+		end
+		self:LogOwnershipInvariant("MODAL", screen, 1)
 		self:PublishStateChanged()
 		_UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)
 	end
@@ -261,7 +297,8 @@ script UIScreenStateLogic extends Logic
 		-- Initializes the lower-level screen state before controllers begin routing.
 		self:HideLegacyControls()
 		self:HideModalRoots()
-		log("DE-UI STATE_READY dependencyDirection=controller-to-state helpers=remain,click")
+		log("DE-UI STATE_READY dependencyDirection=controller-to-state helpers=remain,click modalCount="
+			.. tostring(self:CountEnabledModalRoots()))
 	end
 
 end
