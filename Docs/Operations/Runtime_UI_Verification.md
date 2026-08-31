@@ -52,6 +52,19 @@
 `DE-UI TRANSITION_DONE`은 전환 종료와 화면 소유권을 한 로그에서 증명하므로 현재의 기본
 증거다. 타이머 시간을 임의로 가정해 즉시 판정하지 않는다.
 
+### 0.2 활성 모달 개수 불변식을 함께 확인한다
+
+`UIScreenStateLogic`은 `GetModalRootMap()`의 중복 제거된 실제 엔티티 상태를 세어 다음
+로그를 남긴다.
+
+- 기본 화면: `DE-UI OWNER_INVARIANT_OK layer=BASE ... modalCount=0`
+- 독립 모달: `DE-UI OWNER_INVARIANT_OK layer=MODAL ... modalCount=1`
+
+고정 문자열이 아니라 `CountEnabledModalRoots()`의 실측값이다. 기대값과 다르면
+`DE-UI OWNER_INVARIANT_FAIL`이, 등록 경로를 찾지 못하면 `DE-UI ROOT_MISSING`이 출력된다.
+따라서 전환 시험은 `TRANSITION_DONE`뿐 아니라 `OWNER_INVARIANT_OK`도 긍정 증거로 남기고,
+두 경고가 없는지 함께 확인한다.
+
 ## 1. 왜 `Open()` 직접 호출이 화면을 안 바꾸나
 
 실제 버튼 핸들러는 `Open()`을 부르지 않는다. `Navigate`를 부른다
