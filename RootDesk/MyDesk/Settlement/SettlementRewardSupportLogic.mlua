@@ -273,7 +273,7 @@ script SettlementRewardSupportLogic extends Logic
 				if skillId == "" then
 					return { ok = false, code = "SKILL_STONE_INVALID", duplicate = false }
 				end
-			elseif reward.kind == "MATERIAL" or reward.kind == "GATHERING_MATERIAL" then
+			elseif reward.kind == "MATERIAL" or reward.kind == "GATHERING_MATERIAL" or reward.kind == "CONSUMABLE" then
 				if not _InventoryOperationCatalogLogic:ContainsStackable(reward.templateId or "") then
 					return { ok = false, code = "MATERIAL_TEMPLATE_INVALID", duplicate = false }
 				end
@@ -299,7 +299,7 @@ script SettlementRewardSupportLogic extends Logic
 				local stackableId = "skill_stone." .. skillId
 				data.stackables[stackableId] = (data.stackables[stackableId] or 0) + quantity
 				grantedStones += quantity
-			elseif reward.kind == "MATERIAL" or reward.kind == "GATHERING_MATERIAL" then
+			elseif reward.kind == "MATERIAL" or reward.kind == "GATHERING_MATERIAL" or reward.kind == "CONSUMABLE" then
 				local templateId = reward.templateId or ""
 				data.stackables[templateId] = (data.stackables[templateId] or 0) + quantity
 				grantedMaterials += quantity
@@ -556,7 +556,8 @@ script SettlementRewardSupportLogic extends Logic
 			local authored = {}
 			_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(authored, run, party, retainedBp, carriedBasisPoints)
 			for _, authoredItem in ipairs(authored) do
-				if authoredItem.kind ~= "EQUIPMENT" and authoredItem.kind ~= "SKILL_STONE" then
+				if authoredItem.kind ~= "EQUIPMENT" and authoredItem.kind ~= "SKILL_STONE"
+					and authoredItem.kind ~= "CONSUMABLE" then
 					table.insert(items, authoredItem)
 				end
 			end

@@ -122,6 +122,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent DismantleButton = "b651bc44-dccb-4899-9d39-4b22cb0e41ef"
 
+	property ButtonComponent EngravingButton = "9694154a-e09f-4f22-98e6-d8725829071e"
+
 	property ButtonComponent GrowthPolicyButton = "d597261c-a5b1-4bd8-8b5b-1def1518115f"
 
 	property Entity PresetPanel = "e3120438-03c1-4cdc-a54a-6a2408a4fa2f"
@@ -614,6 +616,19 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenSelectedEquipmentEngraving()
+		-- Keeps the equipment selection and opens the consumable warehouse where engraving scrolls are used.
+		if self.SelectedItemId == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
+			return
+		end
+		self.StorageCategory = "CONSUMABLE"
+		self.SelectedGrowthSlotIndex = 1
+		self:SelectTab("GROWTH_ITEMS")
+		log("DE-MAINT ENGRAVING_SHORTCUT item=" .. tostring(self.SelectedItemId))
+	end
+
+	@ExecSpace("ClientOnly")
 	method string FindAwakeningTier(table character)
 		-- Returns awakening tier for the current caller.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindAwakeningTier(self.Snapshot, character)
@@ -985,6 +1000,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"
 			or operation == "RejectSkillChoice" or operation == "UseSkillStone"
 			or operation == "ExchangeSkillFragments" or operation == "ApplyMagicEngraving"
+			or operation == "ApplyChaosEngraving" or operation == "ApplyTargetedEngraving"
+			or operation == "ApplyEngravingRefine"
 			or operation == "UseAwakeningStone" or operation == "UseInjuryRemedy"
 			or operation == "DismantleEquipment"
 			or operation == "SetSpecialFormation" then

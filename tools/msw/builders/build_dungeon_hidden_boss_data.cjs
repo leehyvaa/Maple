@@ -195,8 +195,8 @@ const monsters = table("MonsterFullData").rows;
 // drops in dungeons of that grade or higher. A hidden boss is the same monster in all four grades, so
 // this is what makes the HIGHEST dungeon worth clearing - it exposes the whole four-entry hidden table
 // while LOWER exposes one. BASE rows stay at 1 because ordinary drops are never grade-gated.
-const preservedSkillStoneDrops = table("MonsterDropData").rows
-  .filter((row) => row.itemKind === "SKILL_STONE")
+const preservedProgressionDrops = table("MonsterDropData").rows
+  .filter((row) => row.itemKind === "SKILL_STONE" || row.itemKind === "CONSUMABLE")
   .map((row) => ({ ...row, minGradeOrder: row.dropContext === "HIDDEN" ? "3" : "1" }));
 const roleChance = { NORMAL: 3500, ELITE: 6500, BOSS: 10000 };
 const roleQuantity = { NORMAL: [1, 1], ELITE: [1, 2], BOSS: [2, 3] };
@@ -232,7 +232,7 @@ for (const monsterId of [...new Set(hiddenPools.map((row) => row.monsterId))]) {
     itemTemplateId: `skill_stone.${awakenedSkillId}`, itemKind: "SKILL_STONE", chanceBp: 10000, minQuantity: 1, maxQuantity: 1,
     minGradeOrder: "4" });
 }
-monsterDrops.push(...preservedSkillStoneDrops);
+monsterDrops.push(...preservedProgressionDrops);
 write("MonsterDropData", ["monsterId", "dropContext", "entryId", "itemTemplateId", "itemKind", "chanceBp", "minQuantity", "maxQuantity", "minGradeOrder"], monsterDrops);
 
 const localeTable = table("LocaleAdventureData");

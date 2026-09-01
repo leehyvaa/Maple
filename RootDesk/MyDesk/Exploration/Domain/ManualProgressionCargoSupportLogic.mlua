@@ -17,6 +17,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if item.kind == "GATHERING_MATERIAL" and templateId ~= "" then
 			return "GATHERING_MATERIAL:" .. templateId
 		end
+		if item.kind == "CONSUMABLE" and templateId ~= "" then return "CONSUMABLE:" .. templateId end
 		return ""
 	end
 
@@ -168,7 +169,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 				key = "R:" .. tostring(row.resourceId or "")
 				if allowedResources[row.resourceId or ""] ~= true then return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INVALID" } end
 			elseif row.kind == "SUPPLY" then key = "SUPPLY"
-			elseif row.kind == "EQUIPMENT" or row.kind == "SKILL_STONE" or row.kind == "GATHERING_MATERIAL" then
+			elseif row.kind == "EQUIPMENT" or row.kind == "SKILL_STONE" or row.kind == "GATHERING_MATERIAL"
+				or row.kind == "CONSUMABLE" then
 				local canonicalItemKey = self:BuildRecoveredItemKey(row)
 				if canonicalItemKey == "" or row.itemKey ~= canonicalItemKey then return { ok = false, code = "REWARD_SUMMARY_ITEM_INVALID" } end
 				key = "I:" .. canonicalItemKey
@@ -194,7 +196,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 			elseif item.kind == "SKILL_STONE" then
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(item.skillId or string.gsub(item.templateId or "", "^skill_stone%.", ""))
 				item.displayName = skill ~= nil and (skill.name or item.templateId) or item.templateId
-			elseif item.kind == "GATHERING_MATERIAL" then
+			elseif item.kind == "GATHERING_MATERIAL" or item.kind == "CONSUMABLE" then
 				local catalog = growthItemCatalog
 				local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "") or ""
 				item.displayName = name ~= "" and name or (item.templateId or "")
@@ -287,7 +289,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MaterializeCombatRewards(table run, table party)
-		-- Materializes only equipment/skill-stones in-run; materials stay on the legacy settlement path.
+		-- Materializes progression items that participate in carried-item retention; materials stay on settlement.
 		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
 		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
@@ -297,7 +299,9 @@ script ManualProgressionCargoSupportLogic extends Logic
 		self:AppendAuthoredMonsterDrops(authored, run, party, basisPoints, basisPoints)
 		local items = {}
 		for _, item in ipairs(authored) do
-			if item.kind == "EQUIPMENT" or item.kind == "SKILL_STONE" then table.insert(items, item) end
+			if item.kind == "EQUIPMENT" or item.kind == "SKILL_STONE" or item.kind == "CONSUMABLE" then
+				table.insert(items, item)
+			end
 		end
 		local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")

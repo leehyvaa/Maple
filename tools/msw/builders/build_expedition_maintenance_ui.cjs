@@ -270,6 +270,7 @@ text("ScreenRoot/Window/EquipmentTab/DamageReductionText", "피해 감소 계산
 button("ScreenRoot/Window/EquipmentTab/EquipButton", "장착", { anchor: "bottom-center", pos: [390, 18], rect_size: [280, 92], image_ruid: R.ok, font_size: 27 });
 button("ScreenRoot/Window/EquipmentTab/UnequipButton", "슬롯 해제", { anchor: "bottom-center", pos: [0, 18], rect_size: [310, 92], font_size: 27 });
 button("ScreenRoot/Window/EquipmentTab/DismantleButton", "장비 분해", { anchor: "bottom-center", pos: [-390, 18], rect_size: [310, 92], font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/EngravingButton", "마법각인", { anchor: "bottom-center", pos: [-600, 18], rect_size: [210, 92], font_size: 27 });
 
 b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/GrowthTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
@@ -465,7 +466,7 @@ for (const buttonName of ["WeaponItemButton", "ArmorItemButton", "AccessoryItemB
 }
 // The selected-equipment workspace moves as one unit so the roster rail never
 // overlaps the grid while the detail actions remain aligned beneath the card.
-for (const [buttonName, x] of [["DismantleButton", 360], ["UnequipButton", 600], ["EquipButton", 600]]) {
+for (const [buttonName, x] of [["EngravingButton", 120], ["DismantleButton", 360], ["UnequipButton", 600], ["EquipButton", 600]]) {
   b.patch(`ScreenRoot/Window/EquipmentTab/${buttonName}`, {
     anchor: "bottom-center", pos: [x, 0], rect_size: [210, 88], display_order: 700,
   });
@@ -532,6 +533,7 @@ b.write(OUTPUT, {
     AccessoryItemButton: "ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/CategoryBar/AccessoryItemButton",
     EquipButton: "ScreenRoot/Window/EquipmentTab/EquipButton", UnequipButton: "ScreenRoot/Window/EquipmentTab/UnequipButton",
     DismantleButton: "ScreenRoot/Window/EquipmentTab/DismantleButton",
+    EngravingButton: "ScreenRoot/Window/EquipmentTab/EngravingButton",
     GrowthPolicyButton: "ScreenRoot/Window/GrowthTab/GrowthPolicyButton", CustomSaveButton: "ScreenRoot/Window/GrowthTab/CustomSaveButton",
     InheritanceBoosterButton: "ScreenRoot/Window/GrowthTab/InheritanceBoosterButton",
     StrPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/StrPolicyButton",
