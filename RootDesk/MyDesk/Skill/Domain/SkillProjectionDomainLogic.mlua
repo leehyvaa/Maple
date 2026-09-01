@@ -151,9 +151,22 @@ script SkillProjectionDomainLogic extends Logic
 		table.sort(awakeningRules, function(a, b) return a.priority < b.priority end)
 		
 		local engravingTiers = {}
+		local engravingTierRules = {}
 		local engravingRules = _SkillEconomyCatalogLogic:GetAllEngravingRules()
 		for tier, rule in pairs(engravingRules) do
 			table.insert(engravingTiers, { tier = tier, amount = rule.amount })
+			table.insert(engravingTierRules, {
+				tier = tier,
+				rank = rule.rank,
+				probabilityBp = rule.probabilityBp,
+				statFlat = rule.statFlat,
+				elementAttackFlat = rule.elementAttackFlat,
+				accuracyBp = rule.accuracyBp,
+				damageReductionBp = rule.damageReductionBp,
+				elementResistBp = rule.elementResistBp,
+				evasionBp = rule.evasionBp,
+				powerScore = rule.powerScore
+			})
 		end
 		table.sort(engravingTiers, function(a, b)
 			if a.amount ~= b.amount then
@@ -161,11 +174,17 @@ script SkillProjectionDomainLogic extends Logic
 			end
 			return a.tier < b.tier
 		end)
+		table.sort(engravingTierRules, function(a, b)
+			return a.rank < b.rank
+		end)
+
+		local engravingOptionPools = {}
 		local engravingScrollOptions = {}
 		table.insert(engravingScrollOptions, { kind = "CHAOS", itemId = "engraving_scroll_chaos" })
 		table.insert(engravingScrollOptions, { kind = "REFINE", itemId = "engraving_refine_stone" })
 		for _, slotKey in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
 			local pool = _SkillEconomyCatalogLogic:GetOptionPool(slotKey)
+			engravingOptionPools[slotKey] = pool or {}
 			for _, option in ipairs(pool or {}) do
 				if (option.targetedScrollItemId or "") ~= "" then
 					table.insert(engravingScrollOptions, {
@@ -194,8 +213,8 @@ script SkillProjectionDomainLogic extends Logic
 			table.insert(masteryLevels, { level = rule.level, requiredExp = rule.requiredExp,
 				powerBp = rule.powerBp, sensitiveBp = rule.sensitiveBp })
 		end
-		-- schemaVersion 5: adds the slot-skill mastery curve and stone experience for the popup preview.
-		return { schemaVersion = 5,
+		-- schemaVersion 6: adds the full engraving tier rules, option pools, and protected refine cost for MagicEngravingUI.
+		return { schemaVersion = 6,
 			masteryLevels = masteryLevels,
 			masteryStoneItemId = _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
 			masteryStoneExp = _SkillMasteryProgressPolicyLogic:GetStoneExp(),
@@ -208,7 +227,13 @@ script SkillProjectionDomainLogic extends Logic
 			slotUnlocks = slotUnlocks, fragmentExchangeRules = fragmentExchangeRules,
 			awakeningRules = awakeningRules, skillStoneOptions = skillOptions.skillStoneOptions,
 			uniqueSkillOptions = skillOptions.uniqueSkillOptions,
+			engravingTiers = engravingTiers,
+			engravingTierRules = engravingTierRules,
+			engravingOptionPools = engravingOptionPools,
+			protectedRefineGoldCost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost(),
+			probabilityBpScale = 10000,
 			engravingScrollOptions = engravingScrollOptions }
 	end
 
 end
+

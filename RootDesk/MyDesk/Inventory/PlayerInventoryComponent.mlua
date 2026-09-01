@@ -524,10 +524,32 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyEngravingRefine(string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
+	method table ApplyEngravingRefine(string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedVersion, string operationId)
 		local data = self:GetData()
 		local result = _PlayerInventorySupportLogic:BuildApplyEngravingRefine(
+			data, itemInstanceId, socketIndex, protectDowngrade, expectedVersion, operationId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareChaosEngraving(string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:BuildPrepareChaosEngraving(
 			data, itemInstanceId, socketIndex, expectedVersion, operationId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveChaosEngraving(string token, string choice, integer expectedVersion, string operationId)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:BuildResolveChaosEngraving(
+			data, token, choice, expectedVersion, operationId)
 		if result.mutated then
 			self.PayloadJson = _HttpService:JSONEncode(data)
 		end

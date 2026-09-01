@@ -56,6 +56,19 @@ script UIScreenRouteLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("EXPEDITION_PROFILE")
 			_ExpeditionProfileUILogic:Open()
 		end
+		handlers.OPEN_MAGIC_ENGRAVING = function(payloadJson)
+			local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or nil
+			_UIScreenStateLogic:OpenExclusive("MAGIC_ENGRAVING")
+			_MagicEngravingUILogic:Open(payload)
+		end
+		handlers.RETURN_MAGIC_ENGRAVING_PARENT = function(payloadJson)
+			local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
+			local parentScreen = payload.parentScreen or "MANAGEMENT"
+			_UIScreenStateLogic:OpenExclusive(parentScreen)
+			if parentScreen == "MANAGEMENT" then
+				_ExpeditionMaintenanceUILogic:Open()
+			end
+		end
 		handlers.CLOSE_OVERLAY = function(payloadJson) _UIScreenOverlayOwnerLogic:Restore() end
 	end
 

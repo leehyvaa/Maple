@@ -83,7 +83,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				snapshot.inventory.dataVersion, actionId)
 		elseif kind == "REFINE" then
 			_GameRequestBridgeCharacterLogic:RequestApplyEngravingRefine(bridge, targetItemId, socketIndex,
-				snapshot.inventory.dataVersion, actionId)
+				payload.protectDowngrade == true, snapshot.inventory.dataVersion, actionId)
 		else
 			if (payload.tier or "") == "" or (payload.stat or "") == "" then
 				return { handled = false }
@@ -172,12 +172,15 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "ENGRAVING" then
-			local payload = slot.actionPayload or {}
-			if (payload.itemId or "") == "" then
-				payload = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
-					snapshot, selectedCharacterId, selectedItemId) or {}
-			end
-			return self:DispatchEngravingMutation(bridge, snapshot, selectedCharacterId, payload, statusText)
+			local payload = {
+				itemId = slot.itemId or "",
+				selectedCharacterId = selectedCharacterId or "",
+				selectedItemId = selectedItemId or "",
+				parentScreen = "MANAGEMENT"
+			}
+			local payloadJson = _HttpService:JSONEncode(payload)
+			_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
+			return { handled = true }
 		elseif kind == "AWAKENING" then
 			local payload = slot.actionPayload or {}
 			if (payload.grade or "") == "" then

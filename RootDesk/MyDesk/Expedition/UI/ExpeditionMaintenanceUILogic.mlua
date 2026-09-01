@@ -617,15 +617,18 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenSelectedEquipmentEngraving()
-		-- Keeps the equipment selection and opens the consumable warehouse where engraving scrolls are used.
+		-- Opens the dedicated Magic Engraving screen for the selected equipment.
 		if self.SelectedItemId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
 			return
 		end
-		self.StorageCategory = "CONSUMABLE"
-		self.SelectedGrowthSlotIndex = 1
-		self:SelectTab("GROWTH_ITEMS")
-		log("DE-MAINT ENGRAVING_SHORTCUT item=" .. tostring(self.SelectedItemId))
+		local payload = {
+			selectedItemId = self.SelectedItemId,
+			selectedCharacterId = self.SelectedCharacterId,
+			parentScreen = "MANAGEMENT"
+		}
+		local payloadJson = _HttpService:JSONEncode(payload)
+		_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -274,14 +274,10 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local itemId = option.itemId or ""
 			local count = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
 			local actionPayload = self:BuildEngravingActionPayload(snapshot, selectedCharacterId, selectedItemId, option)
-			local usable = self:CanUseEngravingOption(snapshot, selectedCharacterId, selectedItemId, option)
+			local usable = count > 0
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
-				else
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
-				end
+				disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
 			end
 			pushSlot({
 				kind = "ENGRAVING", itemId = itemId,
@@ -416,6 +412,31 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			self:AppendGrowthSkillStoneSlots(snapshot, character, skillRules, slots, pushSlot)
 		end
 		self:DecorateGrowthSlots(catalog, slots)
+		local engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
+		if engraving ~= nil then
+			local kind = string.upper(engraving.kind or "LEGACY")
+			if kind == "CHAOS" then
+				local name = _GrowthItemCatalogLogic:ItemName(catalog, "engraving_scroll_chaos")
+				engravingSummaryText = (name ~= "") and name or _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_name")
+			elseif kind == "REFINE" then
+				local name = _GrowthItemCatalogLogic:ItemName(catalog, "engraving_refine_stone")
+				engravingSummaryText = (name ~= "") and name or _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_name")
+			elseif kind == "TARGETED" then
+				local scrollItemId = engraving.scrollItemId or ""
+				local name = _GrowthItemCatalogLogic:ItemName(catalog, scrollItemId)
+				engravingSummaryText = (name ~= "") and name or _PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+			elseif kind == "LEGACY" then
+				local tier = tostring(engraving.tier or "")
+				local stat = _ClientDisplaySettingsLogic:StatLabel(engraving.stat or "")
+				if tier ~= "" and stat ~= "" then
+					engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.059") .. tier .. " · " .. stat
+				else
+					engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+				end
+			else
+				engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+			end
+		end
 		return {
 			storageCategory = storageCategory,
 			slots = slots,
@@ -430,9 +451,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				.. tostring(exchange.count) .. "/" .. tostring(exchange.cost))
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.058"),
 			engravingEnabled = engraving ~= nil,
-			engravingText = engraving ~= nil and (_PresentationCopyCatalogLogic:Text("ui.maintenance.059")
-				.. engraving.tier .. " · " .. _ClientDisplaySettingsLogic:StatLabel(engraving.stat))
-				or _PresentationCopyCatalogLogic:Text("ui.maintenance.060"),
+			engravingText = engravingSummaryText,
 			awakeningEnabled = awakening ~= "",
 			awakeningText = awakening ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061")
 				.. self:GradeLabel(awakening))

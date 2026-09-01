@@ -11,24 +11,70 @@ const assert = (condition, message) => { if (!condition) failures.push(message);
 const source = (relativePath) => fs.readFileSync(path.join(ROOT, relativePath), "utf8");
 
 const rateRows = readCsv(path.join(DATA, "RequestRateLimitData.csv")).rows;
+const manifestRows = readCsv(path.join(DATA, "DataSetManifestData.csv")).rows;
+const transitionRows = readCsv(path.join(DATA, "UITransitionRouteData.csv")).rows;
+const bindingRows = readCsv(path.join(DATA, "LocalizedUIBindingData.csv")).rows;
+
 const policySource = source("RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua");
 const maintenanceSource = source("RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua");
 const cargoSource = source("RootDesk/MyDesk/Exploration/Domain/ManualProgressionCargoSupportLogic.mlua");
 const settlementSource = source("RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua");
 const uiSource = source("ui/ExpeditionMaintenanceUI.ui");
+const engravingUiSource = source("RootDesk/MyDesk/Engraving/MagicEngravingUILogic.mlua");
+
+// Rate limit manifest cardinality check
+const rateLimitManifest = manifestRows.find((row) => row.dataSetName === "RequestRateLimitData");
+assert(rateLimitManifest != null, "MANIFEST_REQUEST_RATE_LIMIT_ROW_MISSING");
+if (rateLimitManifest != null) {
+  assert(
+    Number(rateLimitManifest.minRows) === rateRows.length,
+    `MANIFEST_CARDINALITY_MISMATCH:manifest=${rateLimitManifest.minRows},actual=${rateRows.length}`
+  );
+}
+
+// UI Transition Route manifest cardinality and route registration check
+const transitionManifest = manifestRows.find((row) => row.dataSetName === "UITransitionRouteData");
+assert(transitionManifest != null, "MANIFEST_TRANSITION_ROUTE_ROW_MISSING");
+if (transitionManifest != null) {
+  assert(
+    Number(transitionManifest.minRows) === transitionRows.length,
+    `MANIFEST_TRANSITION_CARDINALITY_MISMATCH:manifest=${transitionManifest.minRows},actual=${transitionRows.length}`
+  );
+}
+assert(transitionRows.some((row) => row.action === "OPEN_MAGIC_ENGRAVING"), "TRANSITION_ROUTE_OPEN_MAGIC_ENGRAVING_MISSING");
+assert(transitionRows.some((row) => row.action === "RETURN_MAGIC_ENGRAVING_PARENT"), "TRANSITION_ROUTE_RETURN_MAGIC_ENGRAVING_MISSING");
+
+// Localized UI Binding manifest cardinality check
+const bindingManifest = manifestRows.find((row) => row.dataSetName === "LocalizedUIBindingData");
+assert(bindingManifest != null, "MANIFEST_LOCALIZED_BINDING_ROW_MISSING");
+if (bindingManifest != null) {
+  if (bindingManifest.cardinalityMode === "EXACT") {
+    assert(
+      Number(bindingManifest.minRows) === bindingRows.length,
+      `MANIFEST_BINDING_CARDINALITY_MISMATCH:manifest=${bindingManifest.minRows},actual=${bindingRows.length}`
+    );
+  } else {
+    assert(
+      bindingRows.length >= Number(bindingManifest.minRows),
+      `MANIFEST_BINDING_CARDINALITY_BELOW_MINIMUM:manifest=${bindingManifest.minRows},actual=${bindingRows.length}`
+    );
+  }
+}
 
 const requests = [
   "RequestApplyChaosEngraving",
   "RequestApplyTargetedEngraving",
   "RequestApplyEngravingRefine",
+  "RequestPrepareChaosEngraving",
+  "RequestResolveChaosEngraving",
 ];
 for (const request of requests) {
   assert(rateRows.some((row) => row.functionName === request), `RATE_LIMIT_ROW_MISSING:${request}`);
   assert(policySource.includes(`functionName == "${request}"`), `RUNTIME_POLICY_MAPPING_MISSING:${request}`);
 }
-for (const operation of ["ApplyChaosEngraving", "ApplyTargetedEngraving", "ApplyEngravingRefine"]) {
-  assert(maintenanceSource.includes(`operation == "${operation}"`), `MAINTENANCE_RESPONSE_REFRESH_MISSING:${operation}`);
-}
+
+assert(engravingUiSource.includes('@EventSender("LocalPlayer")'), "ENGRAVING_UI_EVENT_SENDER_MISSING");
+assert(!engravingUiSource.includes(":Subscribe("), "ENGRAVING_UI_FORBIDDEN_SUBSCRIBE_METHOD");
 
 const shopRows = readCsv(path.join(DATA, "ShopProductData.csv")).rows.filter((row) => row.enabled === "true");
 assert(shopRows.some((row) => row.grantItemId === "engraving_scroll_chaos"), "SHOP_CHAOS_SCROLL_MISSING");
@@ -57,6 +103,12 @@ assert(maintenanceSource.includes("OpenSelectedEquipmentEngraving"), "EQUIPMENT_
 const result = {
   ok: failures.length === 0,
   requests: requests.length,
+  rateLimitRows: rateRows.length,
+  manifestRateLimitMinRows: rateLimitManifest ? Number(rateLimitManifest.minRows) : 0,
+  transitionRoutes: transitionRows.length,
+  manifestTransitionMinRows: transitionManifest ? Number(transitionManifest.minRows) : 0,
+  localizedBindings: bindingRows.length,
+  manifestBindingMinRows: bindingManifest ? Number(bindingManifest.minRows) : 0,
   shopProducts: shopRows.filter((row) => row.productId.startsWith("CASH_ENGRAVING")).length,
   dropRows: engravingDrops.length,
   targetedRows: targeted.length,
