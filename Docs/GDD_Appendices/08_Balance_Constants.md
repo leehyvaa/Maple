@@ -90,7 +90,7 @@
 | 키 | 값 |
 |----|---:|
 | `SLOT_SKILL_MAX` | 5 |
-| `ACTIVE_SKILL_MAX` | 2 |
+| `ACTIVE_SKILL_MAX` | 3 |
 | `TOP_GRADE_SLOT_SKILL_MAX` | 1 |
 | `EQUIPMENT_SLOT_COUNT` | 3 |
 | `EQUIPMENT_LEVEL_MAX` | 10 |
@@ -124,10 +124,12 @@
 | `MASTERY_STONE_EXP` | 100 |
 | `MASTERY_RUN_EXP_SHARE_BP` | 2500 (25%) |
 | `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
-| 숙련도 Lv1→Lv10 총비용 | 6,200 exp (= 숙련의 돌 62개) |
-| 숙련도 Lv10 `powerBp` / `sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
+| `숙련도 Lv1→Lv10 총비용` | 6,200 exp (= 숙련의 돌 62개) |
+| `숙련도 Lv10 powerBp / sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
 | 숙련의 돌 보급 상점가 | 원정 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
 | 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
+| 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 5 / 1개 (`CASH_ENGRAVING_CHAOS`) |
+| 마법각인 정제석 캐시 상점가 | 차원 결정 6 / 1개 (`CASH_ENGRAVING_REFINE`) |
 
 숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
 `SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
@@ -139,7 +141,7 @@
 | 키 | 값 |
 |----|---:|
 | `HP_BASE` | 80 |
-| `HP_PER_VIT` | 12 |
+| `HP_PER_VIT` | 10 |
 | `ATTACK_PER_MAIN_STAT` | 3 |
 | `HEAL_PER_INT` | 3 |
 | `RANDOM_DAMAGE_MIN` | 0.9 |

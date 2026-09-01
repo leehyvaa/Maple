@@ -901,7 +901,8 @@ const regressionScripts=[
   ["audit_ui_motion_input.cjs","UI_MOTION_INPUT_AUDIT_FAILED"],
   ["audit_localization.cjs","LOCALIZATION_AUDIT_FAILED"],
   ["audit_priority1_adoption.cjs","PRIORITY1_ADOPTION_AUDIT_FAILED"],
-  ["audit_priority2_adoption.cjs","PRIORITY2_ADOPTION_AUDIT_FAILED"]
+  ["audit_priority2_adoption.cjs","PRIORITY2_ADOPTION_AUDIT_FAILED"],
+  ["audit_magic_engraving.cjs","MAGIC_ENGRAVING_AUDIT_FAILED"]
 ];
 // Structural guard against the recurrence itself: every gate entry point sitting in tools/msw root
 // must either run above or be listed here with a reason. Without this, "wired it in" stays a habit

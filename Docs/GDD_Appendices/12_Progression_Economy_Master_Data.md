@@ -569,6 +569,9 @@ PRACTICE = 에너지 미소비
 | 중상/경상 회복제 | 5 / 3 | `major_remedy` / `minor_remedy` 1 |
 | 탐험/승급 가속권 | 5 / 5 | `exploration_accelerator` / `promotion_speed_ticket` 1 |
 | 전승 보조제 | 4 | `inheritance_booster` 1 |
+| 숙련의 돌 묶음 | 20 | `mastery_stone` 5 |
+| 혼돈 마법각인 주문서 | 5 | `engraving_scroll_chaos` 1 (1회 주문 최대 10) |
+| 마법각인 정제석 | 6 | `engraving_refine_stone` 1 (1회 주문 최대 5) |
 | 외형 변경권 | 3 | `appearance_token` 1 |
 | 이름 변경권 | 3 | `rename_token` 1 |
 | 오로라 엔젤 날개 | 16 | 영구 꾸미기 소유권 |
@@ -587,6 +590,7 @@ PRACTICE = 에너지 미소비
 | 외형 변경권 | 800 | `appearance_token` 1 |
 | 이름 변경권 | 800 | `rename_token` 1 |
 | 거점 장식 토큰 | 120 | `base_decor_token` 1 |
+| 숙련의 돌 | 300 | `mastery_stone` 1 |
 
 - 승급 가속권 1개는 진행 중인 승급 준비 완료 시각을 6시간 앞당기며 결과·성공률을 바꾸지 않습니다.
 - 이름 변경권 1개는 대원 기록에서 이름 변경 1회를 확정할 때 소비합니다. 서버가 이름 검증을 통과한 뒤에만 차감하며, 같은 `clientActionId` 재시도는 중복 차감하지 않습니다.

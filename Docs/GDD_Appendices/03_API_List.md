@@ -128,7 +128,12 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 스카우트, 치료, 승급, 은퇴 작업
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
-- 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 각인과 부상 치료
+- 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 부상 치료
+- 장비 3소켓 마법각인:
+  - `RequestApplyChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서로 지정 소켓에 무작위 옵션·수치를 부여합니다.
+  - `RequestApplyTargetedEngraving(characterId, equipmentSlot, targetSocketIndex, scrollItemId, clientActionId)`: 37종 특정 옵션 주문서로 지정 소켓에 확정 옵션과 무작위 수치를 부여합니다.
+  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 마법 각인 정제석으로 기존 옵션을 유지한 채 9분위 수치만 다시 굴립니다.
+  - 세 요청 모두 100% 성공하며, 재각인 시 `max(oldTier, newTier)` 강등 방지가 보장됩니다.
 
 탐험 중인 대원은 충돌하는 변경을 거절한다.
 
