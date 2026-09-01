@@ -124,6 +124,25 @@ script LeagueProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildCandidateEquipmentView(table inventoryData, string characterId)
+		-- Projects only the three equipped item labels needed by the league character-detail panel.
+		local view = { weapon = nil, armor = nil, accessory = nil }
+		if inventoryData == nil or inventoryData.items == nil
+			or inventoryData.equippedByCharacter == nil then
+			return view
+		end
+		local slots = inventoryData.equippedByCharacter[characterId] or {}
+		for _, field in ipairs({ "weapon", "armor", "accessory" }) do
+			local item = inventoryData.items[slots[field] or ""]
+			if item ~= nil then
+				view[field] = { localeKey = item.localeKey or "", displayName = item.displayName or "",
+					templateId = item.templateId or "" }
+			end
+		end
+		return view
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildRivalRosters(table season)
 		-- Projects every rival team's season-fixed roster so the entry screen can scout opponents.
 		local rosters = {}
@@ -169,8 +188,13 @@ script LeagueProjectionSupportLogic extends Logic
 					displayName = character.displayName or character.characterId,
 					roleTag = character.roleTag or "",
 					ability = character.ability or 0,
+					potential = character.potential or 0,
+					promotion = character.promotion or 0,
 					level = character.level or 1,
 					power = _LeagueTeamDomainLogic:AbilityToPower(character.ability or 0),
+					stats = character.stats or {},
+					injurySeverity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE",
+					equipment = self:BuildCandidateEquipmentView(inventoryData, character.characterId),
 					available = eligibility.ok == true,
 					renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
 						character.characterId, inventoryData, character.templateId),

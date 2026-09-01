@@ -502,24 +502,52 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedVersion, string operationId, any resourceData)
-		-- Coordinates resource spending and persists the preflighted engraving mutation.
-		local resourceDataRows = resourceData
+	method table ApplyChaosEngraving(string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
 		local data = self:GetData()
-		local resource = resourceData ~= nil and resourceDataRows:GetData() or nil
+		local result = _PlayerInventorySupportLogic:BuildApplyChaosEngraving(
+			data, itemInstanceId, socketIndex, expectedVersion, operationId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyTargetedEngraving(string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedVersion, string operationId)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:BuildApplyTargetedEngraving(
+			data, itemInstanceId, socketIndex, scrollItemId, expectedVersion, operationId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyEngravingRefine(string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:BuildApplyEngravingRefine(
+			data, itemInstanceId, socketIndex, expectedVersion, operationId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedVersion, string operationId, any resourceData)
+		-- Legacy fallback
+		local data = self:GetData()
 		local preflight = _PlayerInventorySupportLogic:BuildMagicEngravingPreflight(
-			data, itemInstanceId, tier, stat, expectedVersion, operationId, resource)
+			data, itemInstanceId, tier, stat, expectedVersion, operationId, nil)
 		if not preflight.ready then
 			return preflight
 		end
-		local spend = resourceDataRows:SpendWalletOnce(
-			operationId .. ":engraving-cost", preflight.rule.costs)
-		if not spend.ok then
-			return { ok = false, code = spend.code, mutated = false, version = data.dataVersion }
-		end
 		local result = _PlayerInventorySupportLogic:BuildApplyMagicEngraving(
-			data, itemInstanceId, tier, stat, operationId, preflight.rule, preflight.scrollId)
-		self.PayloadJson = _HttpService:JSONEncode(data)
+			data, itemInstanceId, tier, stat, operationId, nil, preflight.scrollId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
 		return result
 	end
 
@@ -568,9 +596,8 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetEquippedStatBonuses(string characterId)
-		-- Returns practical-combat stats, including template stats and magic engravings.
+		-- Returns practical-combat stats, including template stats and 3-socket magic engravings.
 		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
-		local engravingAmountMax = _SkillEconomyCatalogLogic:GetMaximumEngravingAmount()
 		local data = self:GetData()
 		if data == nil then
 			return result
@@ -589,9 +616,21 @@ script PlayerInventoryComponent extends Component
 					result.vit += item.bonuses.vit or 0
 					result.sense += item.bonuses.sense or 0
 					result.luck += item.bonuses.luck or 0
-					local engraving = item.engraving
-					if engraving ~= nil and result[engraving.stat] ~= nil then
-						result[engraving.stat] += math.max(0, math.min(engravingAmountMax, engraving.amount or 0))
+					_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
+					if item.engravingSockets ~= nil then
+						for _, socket in ipairs(item.engravingSockets) do
+							if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
+								local opt = socket.optionType
+								local val = socket.value or 0
+								if opt == "STAT_STR" or opt == "STR" then result.str += val
+								elseif opt == "STAT_AGI" or opt == "AGI" then result.agi += val
+								elseif opt == "STAT_INT" or opt == "INT" then result.int += val
+								elseif opt == "STAT_VIT" or opt == "VIT" then result.vit += val
+								elseif opt == "STAT_SENSE" or opt == "SENSE" then result.sense += val
+								elseif opt == "STAT_LUCK" or opt == "LUCK" then result.luck += val
+								end
+							end
+						end
 					end
 				end
 			end
@@ -603,7 +642,6 @@ script PlayerInventoryComponent extends Component
 	method table GetEquippedEngravingStats(string characterId)
 		-- Isolates magic-engraving stats for the matching-power formula without counting template stats twice.
 		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
-		local engravingAmountMax = _SkillEconomyCatalogLogic:GetMaximumEngravingAmount()
 		local data = self:GetData()
 		if data == nil or data.items == nil or data.equippedByCharacter == nil then
 			return result
@@ -615,13 +653,52 @@ script PlayerInventoryComponent extends Component
 		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
 			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
 			if self:IsValidEquippedItem(item, characterId) then
-				local engraving = item.engraving
-				if engraving ~= nil and result[engraving.stat] ~= nil then
-					result[engraving.stat] += math.max(0, math.min(engravingAmountMax, engraving.amount or 0))
+				_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
+				if item.engravingSockets ~= nil then
+					for _, socket in ipairs(item.engravingSockets) do
+						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
+							local opt = socket.optionType
+							local val = socket.value or 0
+							if opt == "STAT_STR" or opt == "STR" then result.str += val
+							elseif opt == "STAT_AGI" or opt == "AGI" then result.agi += val
+							elseif opt == "STAT_INT" or opt == "INT" then result.int += val
+							elseif opt == "STAT_VIT" or opt == "VIT" then result.vit += val
+							elseif opt == "STAT_SENSE" or opt == "SENSE" then result.sense += val
+							elseif opt == "STAT_LUCK" or opt == "LUCK" then result.luck += val
+							end
+						end
+					end
 				end
 			end
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetEquippedEngravingPowerScore(string characterId)
+		local totalPower = 0
+		local data = self:GetData()
+		if data == nil or data.items == nil or data.equippedByCharacter == nil then
+			return 0
+		end
+		local slots = data.equippedByCharacter[characterId]
+		if slots == nil then
+			return 0
+		end
+		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
+			if self:IsValidEquippedItem(item, characterId) then
+				_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
+				if item.engravingSockets ~= nil then
+					for _, socket in ipairs(item.engravingSockets) do
+						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
+							totalPower += _SkillEconomyCatalogLogic:ResolveEngravingPower(socket.optionType, socket.tier)
+						end
+					end
+				end
+			end
+		end
+		return totalPower
 	end
 
 	@ExecSpace("ServerOnly")

@@ -31,6 +31,11 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 시설 작업 |
 | RunHistory | 최근 원정 정산 기록 20건 |
+| QuestProgress | 공식 퀘스트 진행·주기·보상 수령 상태 |
+| AchievementProgress | 업적 진행·주기·보상 수령 상태 |
+| GeneralMail | 일반·전역 우편과 읽음·수령 상태 |
+| GameplayFactOutbox | 도메인 commit 뒤 퀘스트·업적에 전달할 bounded gameplay fact outbox |
+| League | 탐험대 리그 시즌·순위·고정 상대 로스터·진행권·열린 경기 계약 |
 
 로그인 시 PlayerDBManager가 위 key를 일괄 로드해 메모리 cache를 만들고, 모든 migration과 교차 검증이 끝난 뒤에만 load gate를 연다.
 
@@ -134,6 +139,13 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - 이름 정규화는 서버가 단독으로 한다: 앞뒤 공백 트림 → 2~12자(UTF-8 문자 수) → 제어문자/`<`/`>` 거부 → 금칙어(`CharacterReservedNameData` 재사용). 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
 - `ownedEmblemIds`는 이벤트 지급분만 담는다. `LeagueEmblemData.defaultUnlocked=true` 행은 저장하지 않고 카탈로그가 답하므로, 기본 개방 문장을 늘려도 저장 데이터를 손대지 않는다. 이벤트 전용 마크는 공개 RPC가 아니라 `EXPEDITION_EMBLEM` trusted entitlement만 지급하며, entitlement 중복 기록(`Resources`)과 보유 목록·`dataVersion`(`PlayerCore`)을 같은 UoW로 원자 저장한다.
 - 리그 순위표의 플레이어 행은 이 값을 시즌 데이터로 복사하지 않고 live로 읽는다. 그래서 개명이 과거 라운드 행까지 즉시 반영된다.
+
+### 5.7 League — 시즌·진행권·열린 경기 계약
+
+- `League`는 `PlayerLeagueComponent`가 소유하는 schema 1 영속 도메인이다. `hasSeason`·`season`·`ticket`·`pendingMatch`·최근 6개 `seasonHistory`와 마지막 정산 식별자를 저장하며, ActiveRun이나 자동 잡 본문은 복제하지 않는다.
+- `pendingMatch`는 `phase`·`roundIndex`·`dungeonId`·`themeId`·`squadId`·`memberIds`·`clientActionId`·`startedAtUtcMs`·`progressMode`를 가진 열린 경기 계약이다. `progressMode`가 없는 기존 payload는 `MANUAL`로 읽어 schema를 올리지 않고 호환한다.
+- `MANUAL`은 별도 `ActiveRun` key의 상태·소대·던전·대원·`startActionId`를 pendingMatch와 대조해 재개한다. `AUTO`는 ActiveRun을 만들지 않으며 전략 확정 뒤 생성되는 자동 잡은 `PendingJobs`가 소유한다.
+- 정산은 pendingMatch의 모드와 같은 claim만 허용한다. 수동 `ClaimResult`와 자동 `ClaimAutoExploration`이 각각 리그 정산 훅을 호출하고, 정산이 끝나면 pendingMatch를 해제한다. 이 리그 훅이 추가로 변경하는 영속 도메인은 `League`다.
 
 ## 6. 공유 데이터
 

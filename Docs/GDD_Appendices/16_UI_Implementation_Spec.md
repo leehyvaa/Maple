@@ -55,12 +55,13 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 
 ### 2.2 리그 출전 편성 화면 (`LeagueEntryUI`)
 
-- 왼쪽: 출전 가능 대원 목록(페이지 이동). 정확히 3명을 고를 때까지 시작 버튼은 비활성이다. 출전 불가 대원은 차단 코드를 함께 표시한다.
+- 왼쪽: 일반 탐험 대원 선택과 같은 **4열 갈색 초상화 카드**를 `MemberScroll`의 `RecycleScrollView`로 재사용한다. 각 셀은 탐험 공용 `UI.SELECTION.ACTIVE/INACTIVE` RUID를 사용해 선택 시 노란 테두리를 표시하며, 기존 `Cand1` 페이지와 `Slot1`~`Slot3` 선택 슬롯은 사용하지 않는다. 정확히 3명을 고를 때까지 시작 버튼은 비활성이며, 출전 불가 대원도 클릭하면 상세는 열리되 선택은 차단한다.
+- 가운데: 마지막으로 누른 대원의 아바타·이름/레벨·출전 상태·부상·승급·잠재력·어빌·스탯·장비를 탐험 편성과 같은 `SelectedDetailPanel`에 표시한다. `EquipmentChangeButton`은 기존 `OPEN_MANAGEMENT_FOR_DISPATCH` 액션에 `returnRoute=LEAGUE`를 실어 장비 화면을 열고, `RETURN_DUNGEON_EXPEDITION`의 리그 분기에서 기존 3인 선택을 보존한 채 서버 상세를 다시 받는다.
 - 오른쪽: 상대 팀 로스터 열람(팀 이동). 시즌 생성 시 고정된 팀명·순위·승점·전투력과 대원 3명의 이름·역할·사거리·레벨·전투력을 보여 준다.
 - 하단: 배정 예정 던전 등급과 테마 후보를 안내한다. 실제 테마는 서버가 확정하므로 클라이언트가 미리 고르지 않는다.
 - 하단 버튼 줄은 `StartButton`(`이 편성으로 출전`) + `AutoProgressButton`(자동진행 체크박스) + `ClearButton`(선택 초기화)이다. 체크박스는 별도 팝업이 아니라 출전 버튼 바로 옆의 인라인 토글이며, 표식은 `LeagueEntryUILogic:RenderAutoProgress`가 `[V] `/`[  ] ` 접두와 `ui.league.036`을 합쳐 그린다. **화면을 열 때마다 미체크(수동)로 초기화한다** — 토글을 무시한 플레이어가 직접 조작하는 쪽으로 떨어지게 하는 기본값이다.
 - **자동진행 여부는 진행 스택을 고른다.** 미체크는 수동 노드 탐험(`OPEN_MANUAL`), 체크는 일반 탐험과 같은 자동 파견 화면(`OPEN_AUTO`)으로 보낸다. 선택은 `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`로 넘어가 pending match의 `progressMode`(`MANUAL`/`AUTO`)로 저장되며, 정산도 그 모드에서만 일어난다(수동은 `ClaimResult`, 자동은 `ClaimAutoExploration`). 이미 열린 매치를 재진입할 때는 저장된 모드를 그대로 따른다 — 진행권을 이미 쓴 뒤에 모드를 갈아타지 못한다.
-- 새 매치 시작 시 진행권 1장이 소모된다. `MANUAL`은 서버가 같은 트랜잭션에서 run까지 시작하고, 같은 pending match와 일치하는 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED` run이 남아 있으면 진행권이나 run을 다시 만들지 않고 기존 수동 탐험 또는 정산 화면으로 이어간다. pending의 소대·던전·대원·시작 action이 현재 run과 다르면 자동 복구하거나 취소하지 않고 `LEAGUE_MATCH_ALREADY_OPEN`으로 차단한다. `AUTO`는 자동 파견 화면이 에너지와 잡을 직접 소유하므로 리그가 run을 미리 만들지 않고, 재진입 시 같은 던전을 다시 건네 파견을 다시 시도하게 한다. 그 밖의 서버 실패도 화면을 닫지 않고 실패 코드를 표시한다.
+- 새 매치 시작 시 진행권 1장이 소모된다. `MANUAL`은 다른 ActiveRun이 있으면 진행권 소모 전에 `LEAGUE_RUN_IN_PROGRESS`로 차단하고, 통과하면 같은 `RequestStartLeagueMatch`의 **후속 2단계**에서 run을 시작한다. 같은 pending match와 일치하는 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED` run이 남아 있으면 진행권이나 run을 다시 만들지 않고 기존 수동 탐험 또는 정산 화면으로 이어간다. pending의 소대·던전·대원·시작 action이 현재 run과 다르면 자동 복구하거나 취소하지 않고 `LEAGUE_MATCH_ALREADY_OPEN`으로 차단한다. 새 run 응답은 `StartRun` 결과의 `payloadJson.run`을 디코드해 전달하며, run payload가 없으면 `AbortMatch`로 진행권을 환불하고 `LEAGUE_RUN_PAYLOAD_MISSING`을 표시한다. `AUTO`는 자동 파견 화면이 에너지와 잡을 직접 소유하므로 리그가 run을 미리 만들지 않고, 재진입 시 같은 던전을 다시 건네 파견을 다시 시도하게 한다. 그 밖의 서버 실패도 화면을 닫지 않고 실패 코드를 표시한다.
 
 ### 2.3 탐험대 이름·마크 화면 (`ExpeditionProfileUI`)
 

@@ -318,6 +318,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenForLeague(string characterId)
+		-- Reuses the equipment editor while preserving the active league-entry selection behind it.
+		self:Open()
+		self.ReturnRoute = "LEAGUE"
+		self.SelectedCharacterId = characterId
+		self:SelectTab("EQUIPMENT")
+		log("DE-MAINT OPEN_FOR_LEAGUE character=" .. tostring(characterId))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Delegates Close while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportClose("default")

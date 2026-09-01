@@ -162,11 +162,27 @@ script SkillProjectionDomainLogic extends Logic
 			return a.tier < b.tier
 		end)
 		local engravingScrollOptions = {}
+		table.insert(engravingScrollOptions, { kind = "CHAOS", itemId = "engraving_scroll_chaos" })
+		table.insert(engravingScrollOptions, { kind = "REFINE", itemId = "engraving_refine_stone" })
+		for _, slotKey in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
+			local pool = _SkillEconomyCatalogLogic:GetOptionPool(slotKey)
+			for _, option in ipairs(pool or {}) do
+				if (option.targetedScrollItemId or "") ~= "" then
+					table.insert(engravingScrollOptions, {
+						kind = "TARGETED",
+						itemId = option.targetedScrollItemId,
+						slot = option.slot,
+						optionType = option.optionType
+					})
+				end
+			end
+		end
 		local growthStatIds = _SkillGrowthRuleCatalogLogic:GetGrowthStatIds()
-		for _, tier in ipairs(engravingTiers) do
+		-- Only the retained compatibility items use LOW/MID/HIGH IDs; T1-T9 are roll results, not item IDs.
+		for _, legacyTier in ipairs({ "LOW", "MID", "HIGH" }) do
 			for _, stat in ipairs(growthStatIds) do
-				table.insert(engravingScrollOptions, { tier = tier.tier, stat = stat,
-					itemId = "engraving_scroll_" .. string.lower(tier.tier) .. "_" .. stat })
+				table.insert(engravingScrollOptions, { kind = "LEGACY", tier = legacyTier, stat = stat,
+					itemId = "engraving_scroll_" .. string.lower(legacyTier) .. "_" .. stat })
 			end
 		end
 		local defaultReplacementSlotIndex =

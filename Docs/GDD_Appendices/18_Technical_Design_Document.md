@@ -474,10 +474,15 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 | Characters | 캐릭터 인스턴스·성장·상태 | 필요 시 분할 |
 | Resources | 재화·AppliedOperationIds | 4KB 안팎 |
 | Squads | 3개 소대·편성·자동 탐험 연결 | 4KB 안팎 |
-| ActiveRun | 계정당 수동 Run 1개·소대별 자동 Run·version·bounded replay | 50KB 미만 |
+| ActiveRun | 계정당 수동 Run 1개·version·bounded replay. 자동 Run은 저장하지 않음 | 50KB 미만 |
 | Inventory | 장비·소비·잠금·기간 | 필요 시 분할 |
-| PendingJobs | 스카우트·치료·승급 deadline | 4KB 안팎 |
+| PendingJobs | 소대별 자동 탐험·스카우트·치료·승급 deadline | 4KB 안팎 |
 | RunHistory | 최근 N개 bounded ring | bounded |
+| QuestProgress | 퀘스트 진행·주기·보상 수령 | bounded |
+| AchievementProgress | 업적 진행·주기·보상 수령 | bounded |
+| GeneralMail | 일반·전역 우편·읽음·수령 상태 | bounded |
+| GameplayFactOutbox | commit 이후 전달할 bounded gameplay fact | bounded |
+| League | 탐험대 리그 시즌·순위·고정 로스터·진행권·pendingMatch | bounded |
 
 공식 API 제약:
 
@@ -1298,7 +1303,7 @@ stop
 - duplicate clientActionId와 claim no-op
 - CAS conflict/stale response
 - Batch partial generation
-- 수동 ActiveRun·소대별 자동 Run reconnect와 공유 Static map 사용자 격리
+- 수동 ActiveRun·소대별 자동 탐험 Job reconnect와 공유 Static map 사용자 격리
 - 현재 제품 UI의 locale key와 직관적 메뉴 명칭
 - Event/Timer cleanup
 
@@ -1311,7 +1316,7 @@ stop
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 20Hz 서버 권위 전투 결과를 클라이언트 월드 캐릭터로 재생하며 전투 UI는 속도와 지도 복귀만 제공
-- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
+- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·탐험대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
 모든 기능 변경의 종료 조건은 Stop → Refresh → build log → Play → runtime log → 실제 화면 상호작용 → Stop이다.
@@ -1329,6 +1334,7 @@ stop
 | SquadDataComponent | Component | Player Entity | ServerOnly/Target | stable key Squads, 일반 소대 3개 |
 | PendingJobComponent | Component | Player Entity | ServerOnly/Target | stable key PendingJobs, 소대별 자동 탐험·시설 작업 |
 | PlayerRunStateComponent | Component | Player Entity | ServerOnly/Target | ActiveRun의 계정당 수동 Run 소유 |
+| PlayerLeagueComponent | Component | Player Entity | ServerOnly/Target | stable key League, 시즌·순위·진행권·pendingMatch 소유 |
 | DungeonRunServiceLogic | Logic | World session | ServerOnly | ProfileCode + runId registry, 20Hz headless |
 | DungeonRunControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 전투를 도입할 때만 사용 |
 | DungeonCombatControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 combat |
@@ -1360,9 +1366,13 @@ stop
 | RequestStartRun | 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
 | RequestChooseNode | 이전 Client 호환용으로만 받고 실제 canonical `MOVE_PARTY` command 검증 경로에 위임 |
 | RequestManualCommand | ProfileCode + runId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 진행. 첫 행동 전 `CANCEL_RUN`은 충전·잠금·ActiveRun을 원자 복구 |
-| RequestStartAutoRun | 대상 소대 lock·던전·지침 검증 후 소대별 자동 Run 저장 |
-| RequestCancelAutoRun | 시뮬레이션 전 상태에서 보상·완료 기록 없이 출전 전 상태로 복구 |
-| RequestClaimResult | FINISHED_UNCLAIMED 상태에서 전체 정산을 idempotent 적용 |
+| RequestStartAutoExploration | 대상 소대 lock·던전·전략 검증 후 `PendingJobs`에 소대별 자동 탐험 Job 저장 |
+| RequestCancelAutoExploration | 취소 가능한 자동 탐험 Job을 보상·완료 기록 없이 출전 전 상태로 복구 |
+| RequestClaimResult | FINISHED_UNCLAIMED 수동 탐험을 idempotent 정산하고, 같은 모드의 리그 pendingMatch가 있으면 `SettleMatch`를 한 번 호출 |
+| RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환 |
+| RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 `progressMode`를 고정. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 저장된 모드로 재개 |
+| RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
+| RequestClaimAutoExploration | 완료된 자동 탐험 Job을 idempotent 정산하고, 같은 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch`를 한 번 호출 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
 | RequestClaimFirstEscapeReward | 계정당 1회 pending offer의 허용 스킬석 세 후보 중 하나를 원자 지급 |
@@ -1678,6 +1688,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 시작 캐릭터 3명 | Characters payload | first login default·중복 지급 없음 |
 | 일반 소대 3개·각 3명 | Squads payload | 편성·대원 lock·구형 저장 migration |
 | 수동 1개·자동 소대별 | ActiveRun + PendingJobs | 동시 제한·취소·재접속 복구 |
+| 탐험대 리그 수동·자동 선택 | League.pendingMatch + ActiveRun/PendingJobs | 진행권 중복 소모 없음·모드 고정 재개·반대 모드 claim 무효·수동 run 불일치 차단 |
 | 13·18·21노드 | UserDataSet | 규모별 node·edge validator |
 | 총 4·6·8개 경쟁 소대 | 공개 snapshot + 생성 소대 | 외곽 시작점·중앙 보스·개인정보 비노출 |
 | 등급·테마별 다수 몬스터 | headless encounter snapshot | 풀 최소 3종·복수 적 배치 |
@@ -1821,7 +1832,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 36.3 공식 메일 package 평가
 
-공식 mail-package의 수신/읽음/만료 데이터 계약을 참고하되, 현재 프로젝트는 DefaultPlayer `PlayerMail`과 독립 8-key 저장 관리자를 이미 사용하므로 package 전체를 직접 부착하지 않는다. 프로젝트 native mailbox adapter가 동일한 읽음·만료 의미를 제공하고 기존 저장 hook 충돌을 피한다.
+공식 mail-package의 수신/읽음/만료 데이터 계약을 참고하되, 현재 프로젝트는 DefaultPlayer `PlayerMail`과 독립된 `PersistenceDomainData` 기반 13-key 저장 관리자를 이미 사용하므로 package 전체를 직접 부착하지 않는다. 프로젝트 native mailbox adapter가 동일한 읽음·만료 의미를 제공하고 기존 저장 hook 충돌을 피한다.
 
 ### 36.4 필수 검증
 
@@ -1860,11 +1871,11 @@ SpawnByModelId parent는 nil이 아니다.
 
 ## 39. 데이터 유지보수 계약
 
-- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 ProfileCode UserDataStorage의 `PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory` 8개 stable key에만 기록한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 새 top-level key가 아니라 `Resources.tutorialState`에 둔다.
+- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 stable key(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에만 기록한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 새 top-level key가 아니라 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
 - 중앙 MasterDataRepository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
 - 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.
-- 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 8-key 원자 저장을 명시적 예외로 유지한다.
+- 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 변경한 도메인 집합을 명시해 원자 저장한다. 전체 계정 13개 key 저장은 의도적으로 `SaveEveryDomainAtomicAndWait`를 호출한 경우에만 허용한다.
 - CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 중앙 저장소 로더와 콘텐츠 예상 개수 검증에 함께 등록한다.
 
 ## 평지 전투 책임 분리
