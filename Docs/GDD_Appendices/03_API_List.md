@@ -130,10 +130,11 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 이름·외형·성격·교관 성향 변경
 - 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 부상 치료
 - 장비 3소켓 마법각인:
-  - `RequestApplyChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서로 지정 소켓에 무작위 옵션·수치를 부여합니다.
+  - `RequestPrepareChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서를 1개 소비하여 지정 소켓에 새로운 옵션·수치 후보를 추첨하고 서버에 임시 보관(Pending)합니다.
+  - `RequestResolveChaosEngraving(decision, clientActionId)`: 보관 중인 혼돈 각인 후보에 대해 이전 옵션 유지(`KEEP`) 또는 새 옵션 적용(`APPLY`)을 확정합니다.
   - `RequestApplyTargetedEngraving(characterId, equipmentSlot, targetSocketIndex, scrollItemId, clientActionId)`: 37종 특정 옵션 주문서로 지정 소켓에 확정 옵션과 무작위 수치를 부여합니다.
-  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 마법 각인 정제석으로 기존 옵션을 유지한 채 9분위 수치만 다시 굴립니다.
-  - 세 요청 모두 100% 성공하며, 재각인 시 `max(oldTier, newTier)` 강등 방지가 보장됩니다.
+  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, protectDowngrade, clientActionId)`: 마법 각인 정제석으로 기존 옵션을 유지한 채 9분위 수치를 다시 굴립니다. `protectDowngrade=true` 설정 시 10,000 메소를 소비하여 기존 수치보다 낮은 수치가 나오지 않도록 보호합니다.
+  - 마법각인 및 정제는 100% 성공하며 장비 파괴가 없습니다. 혼돈 각인은 이전/신규 선택권이 주어지며, 정제석은 강등 방지 체크 시에만 하락 방지가 보장됩니다.
 
 탐험 중인 대원은 충돌하는 변경을 거절한다.
 

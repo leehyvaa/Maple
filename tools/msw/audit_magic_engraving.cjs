@@ -100,6 +100,69 @@ assert(settlementSource.includes('reward.kind == "CONSUMABLE"'), "SETTLEMENT_CON
 assert(uiSource.includes("EngravingButton"), "EQUIPMENT_ENGRAVING_BUTTON_MISSING");
 assert(maintenanceSource.includes("OpenSelectedEquipmentEngraving"), "EQUIPMENT_ENGRAVING_ROUTE_MISSING");
 
+// Magic Engraving UI Layout & Flow Audits
+const magicUiJson = JSON.parse(source("ui/MagicEngravingUI.ui"));
+const magicEntities = (magicUiJson.ContentProto && magicUiJson.ContentProto.Entities) || [];
+const findEntityByPath = (targetPath) => magicEntities.find((e) => {
+  const js = typeof e.jsonString === "string" ? JSON.parse(e.jsonString) : e.jsonString;
+  return js && js.path === targetPath;
+});
+
+// 1. GridView check
+const gridEntity = findEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/EquipmentPanel/EquipmentGrid");
+assert(gridEntity != null, "MAGIC_ENGRAVING_EQUIPMENT_GRID_VIEW_MISSING");
+if (gridEntity != null) {
+  const js = typeof gridEntity.jsonString === "string" ? JSON.parse(gridEntity.jsonString) : gridEntity.jsonString;
+  const gridComp = (js["@components"] || []).find((c) => c["@type"] === "MOD.Core.GridViewComponent");
+  assert(gridComp != null, "MAGIC_ENGRAVING_GRID_VIEW_COMPONENT_MISSING");
+  if (gridComp != null) {
+    assert(gridComp.FixedCount === 4, `GRID_FIXED_COUNT_NOT_4:${gridComp.FixedCount}`);
+    assert(gridComp.FixedType === 0, `GRID_FIXED_TYPE_NOT_0:${gridComp.FixedType}`);
+    assert(gridComp.UseScroll === true, `GRID_USE_SCROLL_NOT_TRUE:${gridComp.UseScroll}`);
+  }
+}
+
+// 2. Legacy static slots removed check
+const legacySlot1 = findEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/EquipmentPanel/ListContainer/Slot1");
+assert(legacySlot1 == null, "MAGIC_ENGRAVING_LEGACY_STATIC_SLOTS_REMAIN");
+
+// 3. Panel Dimensions check
+const equipPanel = findEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/EquipmentPanel");
+assert(equipPanel != null, "MAGIC_ENGRAVING_EQUIPMENT_PANEL_MISSING");
+if (equipPanel != null) {
+  const js = typeof equipPanel.jsonString === "string" ? JSON.parse(equipPanel.jsonString) : equipPanel.jsonString;
+  const transform = (js["@components"] || []).find((c) => c["@type"] === "MOD.Core.UITransformComponent");
+  assert(transform && transform.RectSize && transform.RectSize.x === 648, `EQUIPMENT_PANEL_WIDTH_NOT_648:${transform?.RectSize?.x}`);
+}
+
+const detailPanel = findEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/DetailPanel");
+assert(detailPanel != null, "MAGIC_ENGRAVING_DETAIL_PANEL_MISSING");
+if (detailPanel != null) {
+  const js = typeof detailPanel.jsonString === "string" ? JSON.parse(detailPanel.jsonString) : detailPanel.jsonString;
+  const transform = (js["@components"] || []).find((c) => c["@type"] === "MOD.Core.UITransformComponent");
+  assert(transform && transform.RectSize && transform.RectSize.x === 704, `DETAIL_PANEL_WIDTH_NOT_704:${transform?.RectSize?.x}`);
+}
+
+const actionPanel = findEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/ActionPanel");
+assert(actionPanel != null, "MAGIC_ENGRAVING_ACTION_PANEL_MISSING");
+if (actionPanel != null) {
+  const js = typeof actionPanel.jsonString === "string" ? JSON.parse(actionPanel.jsonString) : actionPanel.jsonString;
+  const transform = (js["@components"] || []).find((c) => c["@type"] === "MOD.Core.UITransformComponent");
+  assert(transform && transform.RectSize && transform.RectSize.x === 704, `ACTION_PANEL_WIDTH_NOT_704:${transform?.RectSize?.x}`);
+}
+
+// 4. MLua Flow logic check: Open must not immediately enter CHANGE or REFINE mode
+const openMethodMatch = engravingUiSource.match(/method\s+void\s+Open\(table\s+payload\)([\s\S]*?)end\n/);
+assert(openMethodMatch != null, "ENGRAVING_OPEN_METHOD_MISSING");
+if (openMethodMatch != null) {
+  const openBody = openMethodMatch[1];
+  assert(openBody.includes('self.ActionViewMode = ""'), "ENGRAVING_OPEN_MUST_RESET_ACTION_VIEW_MODE");
+  assert(!openBody.includes('self.ActionViewMode = "CHANGE"'), "ENGRAVING_OPEN_FORBIDDEN_DIRECT_CHANGE_MODE");
+  assert(!openBody.includes('self.ActionViewMode = "REFINE"'), "ENGRAVING_OPEN_FORBIDDEN_DIRECT_REFINE_MODE");
+}
+assert(engravingUiSource.includes('self.ActionViewMode = "CHANGE"'), "ENGRAVING_CHANGE_MODE_ASSIGNMENT_MISSING");
+assert(engravingUiSource.includes('self.ActionViewMode = "REFINE"'), "ENGRAVING_REFINE_MODE_ASSIGNMENT_MISSING");
+
 const result = {
   ok: failures.length === 0,
   requests: requests.length,

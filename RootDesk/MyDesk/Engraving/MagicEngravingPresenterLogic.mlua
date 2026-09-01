@@ -133,22 +133,64 @@ script MagicEngravingPresenterLogic extends Logic
 	method string FormatBaseStats(table item)
 		if item == nil then return "" end
 		local parts = {}
-		if (item.level or 0) > 0 then
-			table.insert(parts, _PresentationCopyCatalogLogic:Text("ui.maintenance.168") .. ": Lv." .. tostring(item.level))
+		local level = item.equipmentLevel or item.level or item.minLevel or 1
+		local power = item.powerScore or (item.bonuses ~= nil and item.bonuses.powerScore or 0)
+		local bonuses = item.bonuses or {}
+
+		-- Line 1: Level and Combat Power
+		local line1Parts = { _PresentationCopyCatalogLogic:Text("ui.maintenance.168") .. ": Lv." .. tostring(level) }
+		if power > 0 then
+			table.insert(line1Parts, _PresentationCopyCatalogLogic:Text("ui.facility.011") .. ": " .. tostring(power))
 		end
-		if (item.powerScore or 0) > 0 then
-			table.insert(parts, _PresentationCopyCatalogLogic:Text("ui.facility.011") .. ": " .. tostring(item.powerScore))
+		table.insert(parts, table.concat(line1Parts, "  |  "))
+
+		-- Line 2: Main Combat Stats
+		local line2Parts = {}
+		if (bonuses.attack or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("PHYSICAL_ATTACK") .. " +" .. tostring(bonuses.attack))
 		end
-		local stats = item.baseStats or {}
-		for k, v in pairs(stats) do
-			if type(v) == "number" and v > 0 then
-				table.insert(parts, self:FormatOptionTypeName(k) .. " +" .. tostring(v))
+		if (bonuses.magic or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("MAGIC_ATTACK") .. " +" .. tostring(bonuses.magic))
+		end
+		if (bonuses.physicalReductionBp or 0) > 0 then
+			local pct = bonuses.physicalReductionBp / 100
+			table.insert(line2Parts, self:FormatOptionTypeName("PHYSICAL_REDUCTION") .. string.format(" +%.1f%%", pct))
+		end
+		if (bonuses.magicReductionBp or 0) > 0 then
+			local pct = bonuses.magicReductionBp / 100
+			table.insert(line2Parts, self:FormatOptionTypeName("MAGIC_REDUCTION") .. string.format(" +%.1f%%", pct))
+		end
+		if (bonuses.criticalBp or 0) > 0 then
+			local pct = bonuses.criticalBp / 100
+			table.insert(line2Parts, self:FormatOptionTypeName("CRITICAL_CHANCE") .. string.format(" +%.1f%%", pct))
+		end
+		if (bonuses.armor or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("ARMOR") .. " +" .. tostring(bonuses.armor))
+		end
+		if (bonuses.magicResist or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("MAGIC_RESIST") .. " +" .. tostring(bonuses.magicResist))
+		end
+		if (bonuses.maxHp or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("MAX_HP") .. " +" .. tostring(bonuses.maxHp))
+		end
+		if #line2Parts > 0 then
+			table.insert(parts, table.concat(line2Parts, "  |  "))
+		end
+
+		-- Line 3: Attribute Stats (STR, AGI, INT, VIT, SENSE, LUCK)
+		local line3Parts = {}
+		local statKeys = { "str", "agi", "int", "vit", "sense", "luck" }
+		for _, key in ipairs(statKeys) do
+			local val = bonuses[key] or 0
+			if val > 0 then
+				table.insert(line3Parts, string.upper(key) .. " +" .. tostring(val))
 			end
 		end
-		if #parts == 0 then
-			return ""
+		if #line3Parts > 0 then
+			table.insert(parts, table.concat(line3Parts, "  "))
 		end
-		return table.concat(parts, "  |  ")
+
+		return table.concat(parts, "\n")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -202,6 +244,57 @@ script MagicEngravingPresenterLogic extends Logic
 			icon = "3bee7ba0853b4fe698ff6adb5c65480e",
 			kind = "UNKNOWN"
 		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentGridEntity(Entity entity, table entry, boolean selected)
+		if not isvalid(entity) then return end
+		local icon = entity:GetChildByName("Icon", false)
+		local levelSlotText = entity:GetChildByName("LevelSlotText", false)
+		local equippedBadge = entity:GetChildByName("EquippedBadge", false)
+		local highlightBorder = entity:GetChildByName("HighlightBorder", false)
+
+		if entry == nil then
+			entity.Enable = false
+			if isvalid(icon) then icon.Enable = false end
+			if isvalid(levelSlotText) then levelSlotText.TextGUIRendererComponent.Text = "" end
+			if isvalid(equippedBadge) then equippedBadge.Enable = false end
+			if isvalid(highlightBorder) then highlightBorder.Enable = false end
+			return
+		end
+
+		entity.Enable = true
+		if isvalid(icon) then
+			local hasIcon = (entry.iconRuid or "") ~= ""
+			icon.Enable = hasIcon
+			if hasIcon then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(entry.iconRuid)
+				icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+			end
+		end
+
+		if isvalid(levelSlotText) then
+			local slotName = entry.slotName or entry.slot or ""
+			local levelVal = entry.level or 1
+			levelSlotText.TextGUIRendererComponent.Text = slotName .. " | Lv." .. tostring(levelVal)
+		end
+
+		if isvalid(equippedBadge) then
+			equippedBadge.Enable = entry.equipped == true
+		end
+
+		if isvalid(highlightBorder) then
+			highlightBorder.Enable = selected == true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentSelectionState(Entity entity, boolean selected)
+		if not isvalid(entity) then return end
+		local highlightBorder = entity:GetChildByName("HighlightBorder", false)
+		if isvalid(highlightBorder) then
+			highlightBorder.Enable = selected == true
+		end
 	end
 
 end

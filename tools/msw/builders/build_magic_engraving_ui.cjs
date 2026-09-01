@@ -88,113 +88,130 @@ text("ScreenRoot/Window/StatusText", "", {
 });
 
 // ==========================================
-// Left Pane: Equipment List Panel (width 460)
+// Left Pane: Equipment List Panel (width 648, height 680)
 // ==========================================
 b.panel("ScreenRoot/Window/EquipmentPanel", {
-  anchor: "middle-left", pos: [40, -10], rect_size: [460, 680], color: "#161B26", alpha: 0.95, raycast: true
+  anchor: "middle-left", pos: [24, -10], rect_size: [648, 680], color: "#161B26", alpha: 0.95, raycast: true
 });
 
 localizedText("ScreenRoot/Window/EquipmentPanel/Title", "ui.engraving.equipment_list", {
-  anchor: "top-center", pos: [0, -16], rect_size: [420, 32], size: 22, bold: true, color: C.gold, alignment: 4
+  anchor: "top-center", pos: [0, -16], rect_size: [600, 32], size: 22, bold: true, color: C.gold, alignment: 4
 });
 
-b.empty("ScreenRoot/Window/EquipmentPanel/ListContainer", {
-  anchor: "top-center", pos: [0, -56], rect_size: [440, 610]
+// 4-Column GridView for equipment selection
+b.gridView("ScreenRoot/Window/EquipmentPanel/EquipmentGrid", {
+  anchor: "top-center", pos: [0, -56], rect_size: [608, 600],
+  color: "#161B26", alpha: 0, raycast: true,
+  total_count: 0,
+  cell_size: { x: 120, y: 120 },
+  fixed_count: 4,
+  fixed_type: 0,
+  spacing: { x: 16, y: 16 },
+  padding: [32, 32, 16, 16],
+  use_scroll: true,
+  scroll_bar_visible: 1,
+  scroll_bar_thickness: 16
 });
 
-for (let i = 1; i <= 8; i++) {
-  const slotPath = `ScreenRoot/Window/EquipmentPanel/ListContainer/Slot${i}`;
-  const y = -((i - 1) * 74);
-  b.empty(slotPath, { anchor: "top-center", pos: [0, y], rect_size: [440, 68] });
-  
-  button(`${slotPath}/Button`, "", {
-    anchor: "stretch", pos: [0, 0], image_ruid: R.itemSlot, bg_color: C.white, alpha: 1
-  });
-  
-  b.sprite(`${slotPath}/Icon`, {
-    anchor: "middle-left", pos: [10, 0], rect_size: [48, 48], image_ruid: R.itemSlot, raycast: false
-  });
-  
-  text(`${slotPath}/NameText`, `장비 ${i}`, {
-    anchor: "top-left", pos: [68, -10], rect_size: [260, 26], size: 19, bold: true, color: C.cream, alignment: 3
-  });
-  
-  text(`${slotPath}/SubText`, `Lv.1`, {
-    anchor: "bottom-left", pos: [68, 10], rect_size: [260, 22], size: 15, color: C.muted, alignment: 3
-  });
-  
-  b.panel(`${slotPath}/EquippedBadge`, {
-    anchor: "middle-right", pos: [-12, 0], rect_size: [60, 28], color: "#2E5C38", alpha: 0.95, enable: false
-  });
-  text(`${slotPath}/EquippedBadge/Label`, "장착", {
-    anchor: "stretch", pos: [0, 0], size: 14, bold: true, color: C.cream, alignment: 4
-  });
+// ItemTemplate inside EquipmentGrid
+const templatePath = "ScreenRoot/Window/EquipmentPanel/EquipmentGrid/ItemTemplate";
+button(templatePath, "", {
+  anchor: "top-left", pos: [0, 0], rect_size: [120, 120],
+  image_ruid: R.itemSlot, bg_color: C.white, alpha: 1, enable: false
+});
 
-  b.sprite(`${slotPath}/HighlightBorder`, {
-    anchor: "stretch", pos: [0, 0], image_ruid: R.select, color: C.gold, enable: false, raycast: false
-  });
-}
+b.sprite(`${templatePath}/Icon`, {
+  anchor: "middle-center", pos: [0, 8], rect_size: [84, 84],
+  image_ruid: R.itemSlot, color: "#FFFFFF", alpha: 1, raycast: false
+});
+b.patchComponent(`${templatePath}/Icon`, "MOD.Core.SpriteGUIRendererComponent", {
+  Type: 0,
+  PreserveSprite: 1,
+  Color: { r: 1, g: 1, b: 1, a: 1 }
+});
+
+text(`${templatePath}/LevelSlotText`, "무기 | Lv.1", {
+  anchor: "bottom-center", pos: [0, 6], rect_size: [110, 22],
+  size: 13, bold: true, color: C.cream, alignment: 4
+});
+
+b.panel(`${templatePath}/EquippedBadge`, {
+  anchor: "top-right", pos: [-6, -6], rect_size: [48, 22],
+  color: "#2E5C38", alpha: 0.95, enable: false
+});
+text(`${templatePath}/EquippedBadge/Label`, "장착", {
+  anchor: "stretch", pos: [0, 0], size: 12, bold: true, color: C.cream, alignment: 4
+});
+
+b.sprite(`${templatePath}/HighlightBorder`, {
+  anchor: "stretch", pos: [0, 0], image_ruid: R.select, color: C.gold, enable: false, raycast: false
+});
 
 localizedText("ScreenRoot/Window/EquipmentPanel/EmptyText", "ui.engraving.no_scrolls", {
-  anchor: "middle-center", pos: [0, 0], rect_size: [400, 40], size: 20, color: C.muted, alignment: 4, enable: false
+  anchor: "middle-center", pos: [0, 0], rect_size: [500, 40], size: 20, color: C.muted, alignment: 4, enable: false
 });
 
 // ==========================================
-// Right Pane: Detail & Sockets Panel (width 840)
+// Right Pane: Detail & Sockets Panel (width 704, height 680)
 // ==========================================
 b.panel("ScreenRoot/Window/DetailPanel", {
-  anchor: "middle-right", pos: [-40, -10], rect_size: [840, 680], color: "#161B26", alpha: 0.95, raycast: true
+  anchor: "middle-right", pos: [-24, -10], rect_size: [704, 680], color: "#161B26", alpha: 0.95, raycast: true
 });
 
-// Upper: Stat Section (height 200)
+// Upper: Stat Section (height 200, width 664)
 b.panel("ScreenRoot/Window/DetailPanel/StatSection", {
-  anchor: "top-center", pos: [0, -16], rect_size: [800, 200], color: "#222A38", alpha: 0.95, raycast: true
+  anchor: "top-center", pos: [0, -16], rect_size: [664, 200], color: "#222A38", alpha: 0.95, raycast: true
 });
 
 b.sprite("ScreenRoot/Window/DetailPanel/StatSection/EquipmentIcon", {
-  anchor: "top-left", pos: [20, -20], rect_size: [72, 72], image_ruid: R.itemSlot, raycast: false
+  anchor: "top-left", pos: [20, -20], rect_size: [72, 72], image_ruid: R.itemSlot, color: "#FFFFFF", alpha: 1, raycast: false
+});
+b.patchComponent("ScreenRoot/Window/DetailPanel/StatSection/EquipmentIcon", "MOD.Core.SpriteGUIRendererComponent", {
+  Type: 0,
+  PreserveSprite: 1,
+  Color: { r: 1, g: 1, b: 1, a: 1 }
 });
 
 text("ScreenRoot/Window/DetailPanel/StatSection/EquipmentName", "선택된 장비 없음", {
-  anchor: "top-left", pos: [105, -20], rect_size: [400, 32], size: 24, bold: true, color: C.cream, alignment: 3
+  anchor: "top-left", pos: [105, -20], rect_size: [360, 32], size: 24, bold: true, color: C.cream, alignment: 3
 });
 
 text("ScreenRoot/Window/DetailPanel/StatSection/EquipmentSlot", "부위: -", {
-  anchor: "top-left", pos: [105, -54], rect_size: [400, 24], size: 17, color: C.muted, alignment: 3
+  anchor: "top-left", pos: [105, -54], rect_size: [360, 24], size: 17, color: C.muted, alignment: 3
 });
 
 text("ScreenRoot/Window/DetailPanel/StatSection/EquipmentStats", "기본 능력치 정보", {
-  anchor: "top-left", pos: [20, -96], rect_size: [760, 90], size: 17, color: C.cream, alignment: 0
+  anchor: "top-left", pos: [20, -96], rect_size: [624, 90], size: 17, color: C.cream, alignment: 0
 });
 
-// Middle: 3 Sockets Section (height 320)
+// Middle: 3 Sockets Section (height 320, width 664)
 b.empty("ScreenRoot/Window/DetailPanel/SocketSection", {
-  anchor: "top-center", pos: [0, -230], rect_size: [800, 320]
+  anchor: "top-center", pos: [0, -230], rect_size: [664, 320]
 });
 
 for (let i = 1; i <= 3; i++) {
   const rowPath = `ScreenRoot/Window/DetailPanel/SocketSection/SocketRow${i}`;
   const y = -((i - 1) * 100);
-  b.empty(rowPath, { anchor: "top-center", pos: [0, y], rect_size: [800, 92] });
+  b.empty(rowPath, { anchor: "top-center", pos: [0, y], rect_size: [664, 92] });
 
   button(`${rowPath}/Button`, "", {
     anchor: "stretch", pos: [0, 0], image_ruid: R.secondary, bg_color: C.white, alpha: 1
   });
 
   localizedText(`${rowPath}/Label`, `ui.engraving.socket_${i}`, {
-    anchor: "middle-left", pos: [20, 0], rect_size: [110, 32], size: 20, bold: true, color: C.gold, alignment: 3
+    anchor: "middle-left", pos: [16, 0], rect_size: [100, 32], size: 20, bold: true, color: C.gold, alignment: 3
   });
 
   b.sprite(`${rowPath}/Icon`, {
-    anchor: "middle-left", pos: [140, 0], rect_size: [48, 48], image_ruid: R.itemSlot, raycast: false
+    anchor: "middle-left", pos: [126, 0], rect_size: [48, 48], image_ruid: R.itemSlot, color: "#FFFFFF", alpha: 1, raycast: false
   });
 
   text(`${rowPath}/OptionText`, "빈 소켓", {
-    anchor: "top-left", pos: [200, -12], rect_size: [520, 30], size: 22, bold: true, color: C.cream, alignment: 3
+    anchor: "top-left", pos: [186, -12], rect_size: [460, 30], size: 21, bold: true, color: C.cream, alignment: 3
   });
 
   text(`${rowPath}/DetailText`, "각인 주문서를 사용해 새로운 효과를 부여하세요.", {
-    anchor: "bottom-left", pos: [200, 12], rect_size: [520, 26], size: 16, color: C.muted, alignment: 3
+    anchor: "bottom-left", pos: [186, 12], rect_size: [460, 26], size: 15, color: C.muted, alignment: 3
   });
 
   b.sprite(`${rowPath}/HighlightBorder`, {
@@ -202,25 +219,25 @@ for (let i = 1; i <= 3; i++) {
   });
 }
 
-// Lower: Action Buttons Row (Change Option / Refine Value)
+// Lower: Action Buttons Row (width 664)
 b.empty("ScreenRoot/Window/DetailPanel/ButtonSection", {
-  anchor: "bottom-center", pos: [0, 20], rect_size: [800, 80]
+  anchor: "bottom-center", pos: [0, 20], rect_size: [664, 80]
 });
 
 localizedButton("ScreenRoot/Window/DetailPanel/ButtonSection/ChangeOptionButton", "ui.engraving.button_change_option", {
-  anchor: "middle-center", pos: [-190, 0], rect_size: [340, 68], image_ruid: R.primary, font_size: 24
+  anchor: "middle-center", pos: [-164, 0], rect_size: [304, 68], image_ruid: R.primary, font_size: 24
 });
 
 localizedButton("ScreenRoot/Window/DetailPanel/ButtonSection/RefineValueButton", "ui.engraving.button_refine_value", {
-  anchor: "middle-center", pos: [190, 0], rect_size: [340, 68], image_ruid: R.ok, font_size: 24
+  anchor: "middle-center", pos: [164, 0], rect_size: [304, 68], image_ruid: R.ok, font_size: 24
 });
 
 // ==========================================
 // Action Overlay Panel (Option Change / Refine Workflow)
-// Sits on top of the Right Detail Pane (width 840)
+// Sits on top of the Right Detail Pane (width 704)
 // ==========================================
 b.panel("ScreenRoot/Window/ActionPanel", {
-  anchor: "middle-right", pos: [-40, -10], rect_size: [840, 680], color: "#141822", alpha: 0.98, enable: false, raycast: true
+  anchor: "middle-right", pos: [-24, -10], rect_size: [704, 680], color: "#141822", alpha: 0.98, enable: false, raycast: true
 });
 
 button("ScreenRoot/Window/ActionPanel/CloseButton", "X", {
@@ -228,20 +245,20 @@ button("ScreenRoot/Window/ActionPanel/CloseButton", "X", {
 });
 
 text("ScreenRoot/Window/ActionPanel/HeaderTitle", "마법 각인 효과 변경", {
-  anchor: "top-center", pos: [0, -18], rect_size: [600, 36], size: 26, bold: true, color: C.gold, alignment: 4
+  anchor: "top-center", pos: [0, -18], rect_size: [500, 36], size: 26, bold: true, color: C.gold, alignment: 4
 });
 
-// Current Socket Summary Bar
+// Current Socket Summary Bar (width 664)
 b.panel("ScreenRoot/Window/ActionPanel/CurrentSocketSummary", {
-  anchor: "top-center", pos: [0, -64], rect_size: [790, 48], color: "#1E2634", alpha: 0.95, raycast: true
+  anchor: "top-center", pos: [0, -64], rect_size: [664, 48], color: "#1E2634", alpha: 0.95, raycast: true
 });
 text("ScreenRoot/Window/ActionPanel/CurrentSocketSummary/Text", "선택 소켓: 1 [빈 소켓]", {
-  anchor: "middle-left", pos: [20, 0], rect_size: [750, 32], size: 20, bold: true, color: C.cream, alignment: 3
+  anchor: "middle-left", pos: [20, 0], rect_size: [624, 32], size: 20, bold: true, color: C.cream, alignment: 3
 });
 
-// Probability & Option Pool Info Pane (height 230)
+// Probability & Option Pool Info Pane (height 230, width 664)
 b.panel("ScreenRoot/Window/ActionPanel/RateInfoPanel", {
-  anchor: "top-center", pos: [0, -122], rect_size: [790, 230], color: "#18202C", alpha: 0.9, raycast: true
+  anchor: "top-center", pos: [0, -122], rect_size: [664, 230], color: "#18202C", alpha: 0.9, raycast: true
 });
 
 localizedText("ScreenRoot/Window/ActionPanel/RateInfoPanel/RateTitle", "ui.engraving.probability_title", {
@@ -249,7 +266,7 @@ localizedText("ScreenRoot/Window/ActionPanel/RateInfoPanel/RateTitle", "ui.engra
 });
 
 text("ScreenRoot/Window/ActionPanel/RateInfoPanel/RateTableText", "T1: 20% | T2: 20% | T3: 15% | T4: 15% | T5: 10% | T6: 8% | T7: 6% | T8: 4% | T9: 2%", {
-  anchor: "top-left", pos: [20, -42], rect_size: [750, 70], size: 15, color: C.cream, alignment: 0
+  anchor: "top-left", pos: [20, -42], rect_size: [624, 70], size: 14, color: C.cream, alignment: 0
 });
 
 localizedText("ScreenRoot/Window/ActionPanel/RateInfoPanel/PoolTitle", "ui.engraving.option_pool_title", {
@@ -257,119 +274,120 @@ localizedText("ScreenRoot/Window/ActionPanel/RateInfoPanel/PoolTitle", "ui.engra
 });
 
 text("ScreenRoot/Window/ActionPanel/RateInfoPanel/PoolText", "공격력, 마법공격력, 치명타확률, 공격속도, 명중률", {
-  anchor: "top-left", pos: [20, -148], rect_size: [750, 70], size: 15, color: C.muted, alignment: 0
+  anchor: "top-left", pos: [20, -148], rect_size: [624, 70], size: 14, color: C.muted, alignment: 0
 });
 
-// Option Change Action Group
+// Option Change Action Group (width 664)
 b.empty("ScreenRoot/Window/ActionPanel/OptionChangeGroup", {
-  anchor: "top-center", pos: [0, -366], rect_size: [790, 290], enable: false
+  anchor: "top-center", pos: [0, -366], rect_size: [664, 290], enable: false
 });
 
 button("ScreenRoot/Window/ActionPanel/OptionChangeGroup/ScrollSlotButton", "+", {
-  anchor: "top-left", pos: [40, -15], rect_size: [88, 88], image_ruid: R.itemSlot, font_size: 42, color: C.gold
+  anchor: "top-left", pos: [30, -15], rect_size: [88, 88], image_ruid: R.itemSlot, font_size: 42, color: C.gold
 });
 
 b.sprite("ScreenRoot/Window/ActionPanel/OptionChangeGroup/SelectedScrollIcon", {
-  anchor: "top-left", pos: [44, -19], rect_size: [80, 80], image_ruid: R.itemSlot, enable: false, raycast: false
+  anchor: "top-left", pos: [34, -19], rect_size: [80, 80], image_ruid: R.itemSlot, enable: false, raycast: false
 });
 
 text("ScreenRoot/Window/ActionPanel/OptionChangeGroup/SelectedScrollName", "주문서를 선택해주세요 (+ 클릭)", {
-  anchor: "top-left", pos: [145, -20], rect_size: [600, 30], size: 21, bold: true, color: C.cream, alignment: 3
+  anchor: "top-left", pos: [135, -20], rect_size: [500, 30], size: 21, bold: true, color: C.cream, alignment: 3
 });
 
 text("ScreenRoot/Window/ActionPanel/OptionChangeGroup/SelectedScrollDesc", "보유한 마법 각인 주문서 목록에서 각인할 주문서를 선택합니다.", {
-  anchor: "top-left", pos: [145, -56], rect_size: [600, 48], size: 16, color: C.muted, alignment: 0
+  anchor: "top-left", pos: [135, -56], rect_size: [500, 48], size: 16, color: C.muted, alignment: 0
 });
 
 localizedButton("ScreenRoot/Window/ActionPanel/OptionChangeGroup/ExecuteChangeButton", "ui.engraving.execute_change", {
-  anchor: "bottom-center", pos: [0, 20], rect_size: [360, 72], image_ruid: R.primary, font_size: 26
+  anchor: "bottom-center", pos: [0, 20], rect_size: [340, 72], image_ruid: R.primary, font_size: 26
 });
 
-// Refine Value Action Group
+// Refine Value Action Group (width 664)
 b.empty("ScreenRoot/Window/ActionPanel/RefineGroup", {
-  anchor: "top-center", pos: [0, -366], rect_size: [790, 290], enable: false
+  anchor: "top-center", pos: [0, -366], rect_size: [664, 290], enable: false
 });
 
 b.sprite("ScreenRoot/Window/ActionPanel/RefineGroup/StoneIcon", {
-  anchor: "top-left", pos: [40, -15], rect_size: [88, 88], image_ruid: "80ae453a13c34001a39af0a777c2c0b5", raycast: false
+  anchor: "top-left", pos: [30, -15], rect_size: [88, 88], image_ruid: "80ae453a13c34001a39af0a777c2c0b5", raycast: false
 });
 
 text("ScreenRoot/Window/ActionPanel/RefineGroup/StoneCountText", "정제석: 1 / 1", {
-  anchor: "top-left", pos: [145, -20], rect_size: [600, 30], size: 21, bold: true, color: C.cream, alignment: 3
+  anchor: "top-left", pos: [135, -20], rect_size: [500, 30], size: 21, bold: true, color: C.cream, alignment: 3
 });
 
 text("ScreenRoot/Window/ActionPanel/RefineGroup/StoneDescText", "선택된 소켓의 옵션 종류는 유지되고 수치(티어)만 재설정됩니다.", {
-  anchor: "top-left", pos: [145, -56], rect_size: [600, 48], size: 16, color: C.muted, alignment: 0
+  anchor: "top-left", pos: [135, -56], rect_size: [500, 48], size: 16, color: C.muted, alignment: 0
 });
 
 // Meso 10000 Protection Checkbox Row
 button("ScreenRoot/Window/ActionPanel/RefineGroup/ProtectCheckbox", "", {
-  anchor: "top-left", pos: [145, -120], rect_size: [40, 40], image_ruid: R.itemSlot
+  anchor: "top-left", pos: [135, -120], rect_size: [40, 40], image_ruid: R.itemSlot
 });
 
 b.sprite("ScreenRoot/Window/ActionPanel/RefineGroup/ProtectCheckmark", {
-  anchor: "top-left", pos: [147, -122], rect_size: [36, 36], image_ruid: R.check, color: C.green, enable: false, raycast: false
+  anchor: "top-left", pos: [137, -122], rect_size: [36, 36], image_ruid: R.check, color: C.green, enable: false, raycast: false
 });
 
 localizedText("ScreenRoot/Window/ActionPanel/RefineGroup/ProtectLabel", "ui.engraving.protect_label", {
-  anchor: "top-left", pos: [195, -124], rect_size: [550, 34], size: 20, bold: true, color: C.gold, alignment: 3
+  anchor: "top-left", pos: [185, -124], rect_size: [460, 34], size: 19, bold: true, color: C.gold, alignment: 3
 });
 
 localizedText("ScreenRoot/Window/ActionPanel/RefineGroup/ProtectHelpText", "ui.engraving.protect_help", {
-  anchor: "top-left", pos: [195, -154], rect_size: [550, 24], size: 14, color: C.muted, alignment: 3
+  anchor: "top-left", pos: [185, -154], rect_size: [460, 24], size: 14, color: C.muted, alignment: 3
 });
 
 localizedButton("ScreenRoot/Window/ActionPanel/RefineGroup/ExecuteRefineButton", "ui.engraving.execute_refine", {
-  anchor: "bottom-center", pos: [0, 20], rect_size: [360, 72], image_ruid: R.ok, font_size: 26
+  anchor: "bottom-center", pos: [0, 20], rect_size: [340, 72], image_ruid: R.ok, font_size: 26
 });
 
 // ==========================================
-// Sub-popup 1: Scroll Picker Popup
+// Scroll Picker Popup (Center Modal)
 // ==========================================
-b.empty("ScreenRoot/ScrollPickerPopup", { anchor: "stretch", enable: false });
-b.patch("ScreenRoot/ScrollPickerPopup", { display_order: 2000 });
-b.panel("ScreenRoot/ScrollPickerPopup/Dimmer", { anchor: "stretch", color: "#080604", alpha: 0.8, raycast: true });
+b.panel("ScreenRoot/ScrollPickerPopup", {
+  anchor: "stretch", color: "#000000", alpha: 0.7, enable: false, raycast: true
+});
 
 b.sprite("ScreenRoot/ScrollPickerPopup/Window", {
-  anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [800, 580],
+  anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [900, 620],
   image_ruid: R.modal, color: C.white, alpha: 1, raycast: true
 });
 
 localizedText("ScreenRoot/ScrollPickerPopup/Window/Title", "ui.engraving.scroll_picker_title", {
-  anchor: "top-center", pos: [0, -28], rect_size: [600, 40], size: 30, bold: true, color: C.cream, alignment: 4
+  anchor: "top-center", pos: [0, -28], rect_size: [500, 40], size: 28, bold: true, color: C.cream,
+  outline: true, outline_color: "#4A2E18", outline_width: 2, alignment: 4
 });
 
 button("ScreenRoot/ScrollPickerPopup/Window/CloseButton", "X", {
-  anchor: "top-right", pos: [-25, -25], rect_size: [48, 48], font_size: 26, bg_color: "#3A1E24"
+  anchor: "top-right", pos: [-24, -24], rect_size: [52, 52], font_size: 26, bg_color: "#3A1E24"
 });
 
-b.empty("ScreenRoot/ScrollPickerPopup/Window/GridContainer", {
-  anchor: "top-center", pos: [0, -78], rect_size: [740, 270]
+b.panel("ScreenRoot/ScrollPickerPopup/Window/GridContainer", {
+  anchor: "top-center", pos: [0, -80], rect_size: [840, 340], color: "#161B26", alpha: 0.95, raycast: true
 });
 
 for (let i = 1; i <= 8; i++) {
-  const col = (i - 1) % 2;
-  const row = Math.floor((i - 1) / 2);
-  const x = col === 0 ? -185 : 185;
-  const y = -(row * 66);
+  const col = (i - 1) % 4;
+  const row = Math.floor((i - 1) / 4);
+  const x = -300 + col * 200;
+  const y = -20 - row * 150;
   const itemPath = `ScreenRoot/ScrollPickerPopup/Window/GridContainer/Item${i}`;
 
-  b.empty(itemPath, { anchor: "top-center", pos: [x, y], rect_size: [355, 60] });
+  b.empty(itemPath, { anchor: "top-center", pos: [x, y], rect_size: [180, 130] });
 
   button(`${itemPath}/Button`, "", {
-    anchor: "stretch", pos: [0, 0], image_ruid: R.secondary, bg_color: C.white, alpha: 1
+    anchor: "stretch", pos: [0, 0], image_ruid: R.itemSlot, bg_color: C.white, alpha: 1
   });
 
   b.sprite(`${itemPath}/Icon`, {
-    anchor: "middle-left", pos: [8, 0], rect_size: [44, 44], image_ruid: R.itemSlot, raycast: false
+    anchor: "top-center", pos: [0, -12], rect_size: [56, 56], image_ruid: R.itemSlot, raycast: false
   });
 
   text(`${itemPath}/NameText`, `주문서 ${i}`, {
-    anchor: "top-left", pos: [58, -8], rect_size: [220, 24], size: 17, bold: true, color: C.cream, alignment: 3
+    anchor: "top-center", pos: [0, -74], rect_size: [170, 24], size: 15, bold: true, color: C.cream, alignment: 4
   });
 
   text(`${itemPath}/CountText`, `x1`, {
-    anchor: "bottom-right", pos: [-12, 8], rect_size: [60, 22], size: 16, bold: true, color: C.gold, alignment: 5
+    anchor: "bottom-center", pos: [0, 6], rect_size: [170, 20], size: 14, color: C.gold, alignment: 4
   });
 
   b.sprite(`${itemPath}/HighlightBorder`, {
@@ -378,89 +396,98 @@ for (let i = 1; i <= 8; i++) {
 }
 
 localizedText("ScreenRoot/ScrollPickerPopup/Window/NoScrollsText", "ui.engraving.no_scrolls", {
-  anchor: "middle-center", pos: [0, -20], rect_size: [600, 36], size: 22, color: C.muted, alignment: 4, enable: false
+  anchor: "middle-center", pos: [0, 0], rect_size: [500, 40], size: 22, color: C.muted, alignment: 4, enable: false
 });
 
-// Tooltip Pane (Hover/Select info)
+// Tooltip / Description Pane
 b.panel("ScreenRoot/ScrollPickerPopup/Window/TooltipPanel", {
-  anchor: "bottom-center", pos: [0, 95], rect_size: [740, 80], color: "#1E2634", alpha: 0.95, raycast: true
+  anchor: "bottom-center", pos: [0, 96], rect_size: [840, 80], color: "#1A2230", alpha: 0.95, raycast: true
 });
 
-text("ScreenRoot/ScrollPickerPopup/Window/TooltipPanel/NameText", "주문서를 선택하세요", {
-  anchor: "top-left", pos: [16, -10], rect_size: [708, 24], size: 18, bold: true, color: C.gold, alignment: 3
+text("ScreenRoot/ScrollPickerPopup/Window/TooltipPanel/NameText", "선택된 주문서 정보", {
+  anchor: "top-left", pos: [20, -10], rect_size: [800, 26], size: 18, bold: true, color: C.gold, alignment: 3
 });
 
-text("ScreenRoot/ScrollPickerPopup/Window/TooltipPanel/DescText", "주문서에 마우스를 올리거나 클릭하면 세부 효과가 표시됩니다.", {
-  anchor: "top-left", pos: [16, -36], rect_size: [708, 36], size: 15, color: C.cream, alignment: 0
+text("ScreenRoot/ScrollPickerPopup/Window/TooltipPanel/DescText", "마우스를 올리거나 클릭하면 주문서 효과를 확인하고 선택할 수 있습니다.", {
+  anchor: "top-left", pos: [20, -38], rect_size: [800, 36], size: 15, color: C.cream, alignment: 0
 });
 
-localizedButton("ScreenRoot/ScrollPickerPopup/Window/SelectButton", "ui.engraving.scroll_select", {
-  anchor: "bottom-center", pos: [0, 22], rect_size: [260, 60], image_ruid: R.primary, font_size: 24
+localizedButton("ScreenRoot/ScrollPickerPopup/Window/SelectButton", "ui.engraving.select_scroll", {
+  anchor: "bottom-center", pos: [0, 24], rect_size: [280, 60], image_ruid: R.primary, font_size: 24
 });
 
 // ==========================================
-// Sub-popup 2: Chaos Choice Popup
+// Chaos Choice Popup (Previous vs Candidate Modal)
 // ==========================================
-b.empty("ScreenRoot/ChaosChoicePopup", { anchor: "stretch", enable: false });
-b.patch("ScreenRoot/ChaosChoicePopup", { display_order: 3000 });
-b.panel("ScreenRoot/ChaosChoicePopup/Dimmer", { anchor: "stretch", color: "#080604", alpha: 0.9, raycast: true });
+b.panel("ScreenRoot/ChaosChoicePopup", {
+  anchor: "stretch", color: "#000000", alpha: 0.82, enable: false, raycast: true
+});
 
 b.sprite("ScreenRoot/ChaosChoicePopup/Window", {
-  anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [880, 520],
+  anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, 0], rect_size: [960, 580],
   image_ruid: R.modal, color: C.white, alpha: 1, raycast: true
 });
 
-localizedText("ScreenRoot/ChaosChoicePopup/Window/Title", "ui.engraving.chaos_result_title", {
-  anchor: "top-center", pos: [0, -28], rect_size: [600, 42], size: 32, bold: true, color: C.cream, alignment: 4
+localizedText("ScreenRoot/ChaosChoicePopup/Window/Title", "ui.engraving.chaos_choice_title", {
+  anchor: "top-center", pos: [0, -28], rect_size: [600, 40], size: 30, bold: true, color: C.cream,
+  outline: true, outline_color: "#4A2E18", outline_width: 2, alignment: 4
 });
 
-localizedText("ScreenRoot/ChaosChoicePopup/Window/Subtitle", "ui.engraving.chaos_result_desc", {
-  anchor: "top-center", pos: [0, -72], rect_size: [600, 28], size: 19, color: C.muted, alignment: 4
+localizedText("ScreenRoot/ChaosChoicePopup/Window/Subtitle", "ui.engraving.chaos_choice_subtitle", {
+  anchor: "top-center", pos: [0, -70], rect_size: [800, 30], size: 18, color: C.gold, alignment: 4
 });
 
 // Left Card: Previous Option
 b.panel("ScreenRoot/ChaosChoicePopup/Window/PreviousCard", {
-  anchor: "middle-center", pos: [-210, -25], rect_size: [380, 270], color: "#1C2432", alpha: 0.95, raycast: true
+  anchor: "middle-center", pos: [-220, -20], rect_size: [380, 360], color: "#1C2433", alpha: 0.95, raycast: true
 });
 
-localizedText("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/Title", "ui.engraving.previous_option", {
-  anchor: "top-center", pos: [0, -18], rect_size: [340, 30], size: 22, bold: true, color: C.cream, alignment: 4
+localizedText("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/Title", "ui.engraving.chaos_previous_title", {
+  anchor: "top-center", pos: [0, -18], rect_size: [340, 32], size: 22, bold: true, color: C.muted, alignment: 4
 });
 
-text("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/OptionText", "빈 소켓", {
-  anchor: "top-center", pos: [0, -65], rect_size: [340, 36], size: 24, bold: true, color: C.cream, alignment: 4
+b.panel("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/OptionBox", {
+  anchor: "top-center", pos: [0, -64], rect_size: [340, 180], color: "#121722", alpha: 0.95, raycast: true
 });
 
-text("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/DetailText", "효과 없음", {
-  anchor: "top-center", pos: [0, -110], rect_size: [340, 48], size: 17, color: C.muted, alignment: 4
+text("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/OptionText", "기존 옵션", {
+  anchor: "top-center", pos: [0, -24], rect_size: [300, 36], size: 24, bold: true, color: C.cream, alignment: 4
 });
 
-localizedButton("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/KeepButton", "ui.engraving.keep_previous", {
-  anchor: "bottom-center", pos: [0, 18], rect_size: [280, 60], image_ruid: R.secondary, font_size: 22
+text("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/DetailText", "옵션 세부 수치", {
+  anchor: "top-center", pos: [0, -70], rect_size: [300, 80], size: 17, color: C.muted, alignment: 4
+});
+
+localizedButton("ScreenRoot/ChaosChoicePopup/Window/PreviousCard/KeepButton", "ui.engraving.chaos_keep_button", {
+  anchor: "bottom-center", pos: [0, 20], rect_size: [320, 68], image_ruid: R.secondary, font_size: 24
 });
 
 // Right Card: Candidate Option
 b.panel("ScreenRoot/ChaosChoicePopup/Window/CandidateCard", {
-  anchor: "middle-center", pos: [210, -25], rect_size: [380, 270], color: "#1C2432", alpha: 0.95, raycast: true
+  anchor: "middle-center", pos: [220, -20], rect_size: [380, 360], color: "#1C2433", alpha: 0.95, raycast: true
 });
 
-localizedText("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/Title", "ui.engraving.new_option", {
-  anchor: "top-center", pos: [0, -18], rect_size: [340, 30], size: 22, bold: true, color: C.gold, alignment: 4
+localizedText("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/Title", "ui.engraving.chaos_candidate_title", {
+  anchor: "top-center", pos: [0, -18], rect_size: [340, 32], size: 22, bold: true, color: C.gold, alignment: 4
 });
 
-text("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/OptionText", "공격력 +18 (T6)", {
-  anchor: "top-center", pos: [0, -65], rect_size: [340, 36], size: 24, bold: true, color: C.gold, alignment: 4
+b.panel("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/OptionBox", {
+  anchor: "top-center", pos: [0, -64], rect_size: [340, 180], color: "#121722", alpha: 0.95, raycast: true
 });
 
-text("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/DetailText", "물리 공격력을 18 증가시킵니다.", {
-  anchor: "top-center", pos: [0, -110], rect_size: [340, 48], size: 17, color: C.cream, alignment: 4
+text("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/OptionText", "새로운 옵션", {
+  anchor: "top-center", pos: [0, -24], rect_size: [300, 36], size: 24, bold: true, color: C.gold, alignment: 4
 });
 
-localizedButton("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/ApplyButton", "ui.engraving.apply_candidate", {
-  anchor: "bottom-center", pos: [0, 18], rect_size: [280, 60], image_ruid: R.primary, font_size: 22
+text("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/DetailText", "옵션 세부 수치", {
+  anchor: "top-center", pos: [0, -70], rect_size: [300, 80], size: 17, color: C.cream, alignment: 4
 });
 
-// Build Props Bind Map for MagicEngravingUILogic.mlua
+localizedButton("ScreenRoot/ChaosChoicePopup/Window/CandidateCard/ApplyButton", "ui.engraving.chaos_apply_button", {
+  anchor: "bottom-center", pos: [0, 20], rect_size: [320, 68], image_ruid: R.primary, font_size: 24
+});
+
+// Bindings
 const props = {
   ScreenRoot: "ScreenRoot",
   TitleText: "ScreenRoot/Window/Title",
@@ -468,8 +495,10 @@ const props = {
   MesoBalanceText: "ScreenRoot/Window/MesoBalanceText",
   StatusText: "ScreenRoot/Window/StatusText",
 
-  // Equipment List
+  // Equipment List Panel
   EquipmentPanel: "ScreenRoot/Window/EquipmentPanel",
+  EquipmentGrid: "ScreenRoot/Window/EquipmentPanel/EquipmentGrid",
+  EquipmentItemTemplate: "ScreenRoot/Window/EquipmentPanel/EquipmentGrid/ItemTemplate",
   EquipmentEmptyText: "ScreenRoot/Window/EquipmentPanel/EmptyText",
 
   // Detail Stat Section
@@ -526,16 +555,6 @@ const props = {
   ChaosCandDetailText: "ScreenRoot/ChaosChoicePopup/Window/CandidateCard/DetailText",
   ChaosApplyButton: "ScreenRoot/ChaosChoicePopup/Window/CandidateCard/ApplyButton",
 };
-
-// Add slot items
-for (let i = 1; i <= 8; i++) {
-  props[`EquipSlot${i}Button`] = `ScreenRoot/Window/EquipmentPanel/ListContainer/Slot${i}/Button`;
-  props[`EquipSlot${i}Icon`] = `ScreenRoot/Window/EquipmentPanel/ListContainer/Slot${i}/Icon`;
-  props[`EquipSlot${i}Name`] = `ScreenRoot/Window/EquipmentPanel/ListContainer/Slot${i}/NameText`;
-  props[`EquipSlot${i}Sub`] = `ScreenRoot/Window/EquipmentPanel/ListContainer/Slot${i}/SubText`;
-  props[`EquipSlot${i}Badge`] = `ScreenRoot/Window/EquipmentPanel/ListContainer/Slot${i}/EquippedBadge`;
-  props[`EquipSlot${i}Highlight`] = `ScreenRoot/Window/EquipmentPanel/ListContainer/Slot${i}/HighlightBorder`;
-}
 
 for (let i = 1; i <= 3; i++) {
   props[`SocketRow${i}Button`] = `ScreenRoot/Window/DetailPanel/SocketSection/SocketRow${i}/Button`;
