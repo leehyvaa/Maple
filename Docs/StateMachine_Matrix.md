@@ -181,6 +181,9 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | pendingMatch 열림 | 소대 배정 실패, `StartRun` 실패, 또는 시작된 run payload 누락 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
 | pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성이고 `progressMode == "MANUAL"` | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
 | pendingMatch 열림 (`AUTO`) | 자동 파견 정산 (`RequestClaimAutoExploration` → `SettleAutoMatch`) | pendingMatch 활성이고 `progressMode == "AUTO"` | 자동 잡의 `result.settlement.cargo`와 `result.report.summary.outcomeCode`를 같은 성과 점수로 환산한 뒤 수동과 동일한 라운드 해소 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| pendingSettlement 활성 + HOME | HOME 리그 snapshot 렌더 | `settlement.available == true` | HOME 순위표만 렌더하고 정산 모달은 자동으로 열지 않는다 | HOME 유지 |
+| pendingSettlement 활성 + League 명시 진입 | `OPEN_LEAGUE_ENTRY` → `GetLeagueEntry` | `settlement.available == true` | League entry root를 넘기고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_LEAGUE_ENTRY`로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
+| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비운 뒤 명시된 `returnAction`으로 Navigate. League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류) | `COMPLETE` |
 | `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |

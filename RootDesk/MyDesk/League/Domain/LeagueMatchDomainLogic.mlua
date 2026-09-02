@@ -18,22 +18,35 @@ script LeagueMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ScorePerformance(table summary)
-		-- Converts one settled expedition into the league performance score used for placement.
+	method table BuildPerformanceScoreBreakdown(table summary)
+		-- Calculates each scoring component individually and returns both the parts and total score.
 		local escaped = summary ~= nil and summary.escaped == true
 		local base = escaped and _LeagueCatalogLogic:GetRuleInteger("SCORE_ESCAPE_BASE")
 			or _LeagueCatalogLogic:GetRuleInteger("SCORE_FAILED_BASE")
-		local score = base
-		score = score + self:ReadCount(summary, "resourceAmount")
+		local resource = self:ReadCount(summary, "resourceAmount")
 			* _LeagueCatalogLogic:GetRuleInteger("SCORE_RESOURCE_COEFFICIENT")
-		score = score + self:ReadCount(summary, "tokenAmount")
+		local token = self:ReadCount(summary, "tokenAmount")
 			* _LeagueCatalogLogic:GetRuleInteger("SCORE_TOKEN_COEFFICIENT")
-		score = score + self:ReadCount(summary, "rivalDefeatCount")
+		local rivalDefeat = self:ReadCount(summary, "rivalDefeatCount")
 			* _LeagueCatalogLogic:GetRuleInteger("SCORE_RIVAL_DEFEAT_COEFFICIENT")
-		if summary ~= nil and summary.bossDefeated == true then
-			score = score + _LeagueCatalogLogic:GetRuleInteger("SCORE_BOSS_BONUS")
-		end
-		return math.max(0, score)
+		local bossBonus = (summary ~= nil and summary.bossDefeated == true)
+			and _LeagueCatalogLogic:GetRuleInteger("SCORE_BOSS_BONUS") or 0
+		local total = math.max(0, base + resource + token + rivalDefeat + bossBonus)
+		return {
+			base = base,
+			resource = resource,
+			token = token,
+			rivalDefeat = rivalDefeat,
+			bossBonus = bossBonus,
+			total = total
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ScorePerformance(table summary)
+		-- Converts one settled expedition into the league performance score used for placement.
+		local breakdown = self:BuildPerformanceScoreBreakdown(summary)
+		return breakdown.total
 	end
 
 	@ExecSpace("ServerOnly")

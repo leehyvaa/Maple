@@ -626,8 +626,21 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyEntryOptions(table league)
-		-- Applies one server-authored entry snapshot to the whole screen.
+		-- Applies one server-authored entry snapshot, resuming pending settlement before entry content.
 		self.League = league
+		if league ~= nil and league.settlement ~= nil and league.settlement.available == true then
+			self.SessionActive = false
+			self.ScreenRoot.Enable = false
+			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(league, nil,
+				"OPEN_LEAGUE_ENTRY")
+			if started then
+				log("DE-LEAGUE ENTRY_PENDING_SETTLEMENT_STARTED id="
+					.. tostring(league.settlement.settlementId or ""))
+				return
+			end
+			self.SessionActive = true
+			self.ScreenRoot.Enable = true
+		end
 		self.Candidates = league ~= nil and (league.candidates or {}) or {}
 		self.Rivals = league ~= nil and (league.rivalRosters or {}) or {}
 		local kept = {}

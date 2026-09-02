@@ -1,9 +1,12 @@
 @Logic
 script UIScreenStateLogic extends Logic
 
-	property string CurrentLayer = "BASE"
-	property string CurrentScreen = "HOME"
+	property string CurrentLayer = "MODAL"
+
+	property string CurrentScreen = "PRODUCT_HOME"
+
 	property string CurrentProductSection = "HOME"
+
 	@ExecSpace("ClientOnly")
 	method void SetProductSection(string section)
 		-- Stores product-home navigation state without exposing a concrete UI controller.
@@ -48,6 +51,7 @@ script UIScreenStateLogic extends Logic
 			SKILL_CHOICE = "/ui/SkillChoiceUI/ScreenRoot", FIRST_ESCAPE_REWARD = "/ui/SkillChoiceUI/ScreenRoot", RETIREMENT = "/ui/SkillChoiceUI/ScreenRoot", LIVEOPS = "/ui/LiveOpsEventBoardUI/ScreenRoot",
 			OBJECTIVES = "/ui/QuestAchievementUI/ScreenRoot", DIALOG = "/ui/DialogUI/ScreenRoot", OPERATIONS_ADMIN = "/ui/OperationsAdminUI/ScreenRoot", OPERATOR_COMMAND = "/ui/OperatorCommandConsoleUI/ScreenRoot",
 			COMBAT_REPORT = "/ui/CombatReportUI/ScreenRoot", RULE_CODEX = "/ui/RuleCodexUI/ScreenRoot", LEAGUE_ENTRY = "/ui/LeagueEntryUI/ScreenRoot",
+			LEAGUE_MATCH_SETTLEMENT = "/ui/LeagueMatchSettlementUI/ScreenRoot", LEAGUE_STANDINGS_TRANSITION = "/ui/LeagueStandingsTransitionUI/ScreenRoot",
 			EXPEDITION_PROFILE = "/ui/ExpeditionProfileUI/ScreenRoot", MAGIC_ENGRAVING = "/ui/MagicEngravingUI/ScreenRoot"
 		}
 	end
@@ -139,8 +143,8 @@ script UIScreenStateLogic extends Logic
 			return
 		end
 		self.CurrentScreen = screen
-		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", true)
-		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", screen == "HOME")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", screen == "RESULT" or screen == "NODE" or screen == "SQUAD")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", screen == "SQUAD")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", screen == "NODE")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
@@ -186,7 +190,6 @@ script UIScreenStateLogic extends Logic
 		self:PublishStateChanged()
 		_UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)
 	end
-
 
 	@ExecSpace("ClientOnly")
 	method void Publish(string topic, string action, string payloadJson)
@@ -302,6 +305,14 @@ script UIScreenStateLogic extends Logic
 		-- Initializes the lower-level screen state before controllers begin routing.
 		self:HideLegacyControls()
 		self:HideModalRoots()
+		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/MainWindow", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", false)
+		self:OpenExclusive("PRODUCT_HOME")
+		_HeadquartersUILogic:Open("HOME")
 		log("DE-UI STATE_READY dependencyDirection=controller-to-state helpers=remain,click modalCount="
 			.. tostring(self:CountEnabledModalRoots()))
 	end

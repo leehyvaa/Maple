@@ -39,11 +39,14 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			return
 		end
 		local league = view.LatestLeague
-		if league ~= nil and league.matchAvailable ~= true then
+		local hasPendingSettlement = league ~= nil and league.settlement ~= nil
+			and league.settlement.available == true
+		if not hasPendingSettlement and league ~= nil and league.matchAvailable ~= true then
 			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
 			return
 		end
-		if league ~= nil and league.ticket ~= nil and (league.ticket.balance or 0) < 1 then
+		if not hasPendingSettlement and league ~= nil and league.ticket ~= nil
+			and (league.ticket.balance or 0) < 1 then
 			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.011"))
 			return
 		end
@@ -240,6 +243,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		end
 		self:RenderRows(league)
 		self:RenderButtons(view, league)
+		-- Pending league settlement is intentionally passive on HOME. It resumes only after the
+		-- player explicitly enters League, so startup never replaces Headquarters with a modal.
 		if self:PromptProfileIfUnset(view, league) then
 			return
 		end

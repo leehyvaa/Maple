@@ -138,6 +138,9 @@ script LeagueApplicationLogic extends Logic
 			return { ok = false, code = completion.code, mutated = false }
 		end
 		if season.phase == "COMPLETE" then
+			if domains.league:HasPendingSettlement(data) then
+				return { ok = true, code = "OK", season = season, mutated = false }
+			end
 			domains.league:PushSeasonHistory(data, season)
 			local nextTierId = season.outcome ~= nil and season.outcome.nextTierId or season.tierId
 			if nextTierId == "" then
@@ -357,6 +360,9 @@ script LeagueApplicationLogic extends Logic
 		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
 			return self:ResolvePendingMatchResume(domains, data)
 		end
+		if domains.league:HasPendingSettlement(data) then
+			return self:Failure("LEAGUE_SETTLEMENT_PENDING")
+		end
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
 		if not ensured.ok then
@@ -485,7 +491,8 @@ script LeagueApplicationLogic extends Logic
 			string clientActionId)
 		-- Resolves both dungeon matches of the round and advances the season from one normalized summary.
 		local pending = data.pendingMatch
-		local score = _LeagueMatchDomainLogic:ScorePerformance(summary)
+		local scoreBreakdown = _LeagueMatchDomainLogic:BuildPerformanceScoreBreakdown(summary)
+		local score = scoreBreakdown.total
 		local season = data.season
 		local applied = nil
 		if pending.phase == "PLAYOFF" then
@@ -506,12 +513,84 @@ script LeagueApplicationLogic extends Logic
 		end
 		data.lastSettledRunId = runId or ""
 		data.lastSettledActionId = clientActionId or ""
+		local settlementId = "S" .. tostring(season.seasonIndex or 1) .. ":" .. tostring(pending.phase or "REGULAR")
+			.. ":R" .. tostring(applied.roundIndex or 1)
+		local settlement = {
+			active = true,
+			schemaVersion = 1,
+			settlementId = settlementId,
+			seasonIndex = season.seasonIndex or 1,
+			tierId = season.tierId or "",
+			phase = pending.phase or "REGULAR",
+			roundIndex = applied.roundIndex or 1,
+			playerTeamIndex = season.playerTeamIndex or 1,
+			playerEntries = applied.playerEntries or {},
+			otherEntries = applied.otherEntries or {},
+			beforeStandings = applied.beforeStandings or {},
+			afterStandings = applied.afterStandings or {},
+			postSettlementPhase = season.phase or "REGULAR",
+			playerScoreBreakdown = scoreBreakdown,
+			outcome = season.outcome ~= nil and {
+				classification = season.outcome.classification or "STAYED",
+				rank = season.outcome.rank or 0,
+				playoffRank = season.outcome.playoffRank or 0,
+				nextTierId = season.outcome.nextTierId or ""
+			} or nil
+		}
+		domains.league:SetPendingSettlement(data, settlement)
 		domains.league:Store(data)
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
 		log("DE-LEAGUE MATCH_SETTLED run=" .. tostring(runId)
 			.. " mode=" .. self:ResolveProgressMode(pending)
 			.. " phase=" .. tostring(pending.phase) .. " score=" .. tostring(score)
-			.. " placement=" .. tostring(season.lastMatch ~= nil and season.lastMatch.placement or 0))
+			.. " placement=" .. tostring(season.lastMatch ~= nil and season.lastMatch.placement or 0)
+			.. " settlementId=" .. tostring(settlementId))
+		return { ok = true, code = "OK", league = view }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeSettlement(Entity owner, string settlementId, string clientActionId)
+		-- Acknowledges the presented league match settlement and advances season rollover if due.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return self:Failure("LEAGUE_DOMAIN_MISSING")
+		end
+		if not _LeagueCatalogLogic:EnsureLoaded() then
+			return self:Failure(_LeagueCatalogLogic:GetLastErrorCode())
+		end
+		local data = domains.league:GetData()
+		if data == nil then
+			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		end
+
+		local pending = domains.league:GetPendingSettlement()
+		local previousAck = data.lastAcknowledgedSettlementId or ""
+
+		if pending == nil then
+			if previousAck ~= settlementId then
+				return self:Failure("LEAGUE_SETTLEMENT_NOT_PENDING")
+			end
+			-- Exact replay of an already applied ACK: idempotent success
+		elseif pending.settlementId ~= settlementId then
+			return self:Failure("LEAGUE_SETTLEMENT_ID_MISMATCH")
+		else
+			domains.league:ClearPendingSettlement(data)
+			data.lastAcknowledgedSettlementId = settlementId
+		end
+
+		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
+		if not ensured.ok then
+			if pending ~= nil and pending.settlementId == settlementId then
+				domains.league:SetPendingSettlement(data, pending)
+				data.lastAcknowledgedSettlementId = previousAck
+			end
+			return self:Failure(ensured.code)
+		end
+
+		domains.league:Store(data)
+		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
+		log("DE-LEAGUE SETTLEMENT_ACKNOWLEDGED id=" .. tostring(settlementId))
 		return { ok = true, code = "OK", league = view }
 	end
 

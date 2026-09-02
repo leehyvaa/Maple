@@ -1,0 +1,160 @@
+@Logic
+script LeagueStandingsTransitionUILogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	property Entity ScreenRoot = nil
+
+	@ExecSpace("ClientOnly")
+	property table RowEntities = {}
+
+	@ExecSpace("ClientOnly")
+	property table CachedSettlement = nil
+
+	@ExecSpace("ClientOnly")
+	property any ActionButtonEntity = nil
+
+	@ExecSpace("ClientOnly")
+	property any ActionButtonHandler = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Binds UI entity references on startup.
+		self:BindEntityReferences()
+		log("DE-LEAGUE STANDINGS_TRANSITION_UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindEntityReferences()
+		-- Locates and stores UI entity paths for 12 standings rows and wires button events.
+		local root = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot")
+		if not isvalid(root) then
+			return
+		end
+		self.ScreenRoot = root
+
+		local rows = {}
+		for i = 1, 12 do
+			local id = i < 10 and ("Row0" .. tostring(i)) or ("Row" .. tostring(i))
+			local rowPath = "/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/StandingsPanel/" .. id
+			local rowEntity = _EntityService:GetEntityByPath(rowPath)
+			if isvalid(rowEntity) then
+				rows[i] = rowEntity
+			else
+				log_error("DE-LEAGUE TRANSITION_ROW_MISSING index=" .. tostring(i))
+			end
+		end
+		self.RowEntities = rows
+
+		local actionBtn = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/ActionButton")
+		if isvalid(actionBtn) and self.ActionButtonHandler == nil then
+			self.ActionButtonEntity = actionBtn
+			self.ActionButtonHandler = actionBtn:ConnectEvent(ButtonClickEvent, function()
+				self:OnActionButtonClicked()
+			end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string payloadJson)
+		-- Opens the Stage 2 standings transition modal and triggers the roll/slide animation.
+		self:BindEntityReferences()
+		if not isvalid(self.ScreenRoot) then
+			return
+		end
+
+		local payload = nil
+		if payloadJson ~= nil and payloadJson ~= "" then
+			payload = _HttpService:JSONDecode(payloadJson)
+		end
+		if payload == nil or payload.settlement == nil then
+			payload = _LeagueSettlementFlowLogic:GetCurrentSettlement()
+		end
+		if payload == nil or payload.settlement == nil then
+			log_warning("DE-LEAGUE TRANSITION_PAYLOAD_MISSING")
+			return
+		end
+
+		local settlement = payload.settlement
+		self.CachedSettlement = settlement
+
+		-- Header and Subtitle
+		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
+		local sub = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/TierSeasonText")
+		if isvalid(sub) and sub.TextGUIRendererComponent ~= nil then
+			local seasonPrefix = _PresentationCopyCatalogLogic:Text("ui.league.054")
+			local transitionSuffix = _PresentationCopyCatalogLogic:Text("ui.league.055")
+			sub.TextGUIRendererComponent.Text = tierName .. " · " .. seasonPrefix .. " "
+				.. tostring(settlement.seasonIndex or 1) .. " " .. transitionSuffix
+		end
+
+		-- Set initial ActionButton & Status text
+		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.051"))
+		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.056"))
+
+		-- Prepare and play animator
+		_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, settlement.transitionRows, settlement.standingsTransition)
+		self.ScreenRoot.Enable = true
+
+		_LeagueStandingsTransitionAnimatorLogic:PlayAnimation(settlement.standingsTransition, function()
+			self:OnAnimationFinished()
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Cancels active animator and hides the Stage 2 standings transition screen.
+		_LeagueStandingsTransitionAnimatorLogic:Cancel()
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetActionButtonText(string label)
+		-- Updates the label on the bottom action button.
+		local btn = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/ActionButton")
+		if isvalid(btn) and btn.TextGUIRendererComponent ~= nil then
+			btn.TextGUIRendererComponent.Text = label
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetStatusText(string label)
+		-- Updates the subtitle status readout.
+		local st = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/StatusText")
+		if isvalid(st) and st.TextGUIRendererComponent ~= nil then
+			st.TextGUIRendererComponent.Text = label
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnAnimationFinished()
+		-- Switches button state from skip to confirm once transition completes.
+		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
+		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.053"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnActionButtonClicked()
+		-- Handles click on the bottom action button (Skip if running, Confirm if done).
+		if _LeagueStandingsTransitionAnimatorLogic.AnimState == "RUNNING" then
+			_LeagueStandingsTransitionAnimatorLogic:SnapToFinal(self.CachedSettlement.standingsTransition)
+			self:OnAnimationFinished()
+		else
+			-- Keep the completed standings modal visible until ACK completion navigates to its owner.
+			_LeagueSettlementFlowLogic:OnStage2ConfirmClicked()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects event handlers and cancels animations on lifecycle end.
+		self:Close()
+		if isvalid(self.ActionButtonEntity) and self.ActionButtonHandler ~= nil then
+			self.ActionButtonEntity:DisconnectEvent(ButtonClickEvent, self.ActionButtonHandler)
+			self.ActionButtonHandler = nil
+			self.ActionButtonEntity = nil
+		end
+	end
+
+end

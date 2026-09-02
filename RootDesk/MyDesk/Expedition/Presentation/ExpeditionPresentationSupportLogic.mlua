@@ -3,7 +3,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 	property table RegisteredViews = nil
 
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, ExpeditionPresentationUILogic view)
+	method void RegisterView(string sessionKey, any view)
 		if self.RegisteredViews == nil then
 			self.RegisteredViews = {}
 		end
@@ -11,7 +11,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method ExpeditionPresentationUILogic GetRegisteredView(string sessionKey)
+	method any GetRegisteredView(string sessionKey)
 		if self.RegisteredViews == nil then
 			return nil
 		end
@@ -98,13 +98,39 @@ script ExpeditionPresentationSupportLogic extends Logic
 			end
 			view.ResultText.Text = _ReportProjectorLogic:Project(result.reportFacts, result.cargo)
 			view.SettlementShown = true
+			view.LeagueSettlementFlowOwnsResult = false
 			view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
 			view:SetScreen("RESULT")
 			log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
-			if result.snapshot ~= nil then
-				_PostSettlementGrowthQueueLogic:BeginWithSnapshot(result.snapshot, "OPEN_DUNGEON_EXPEDITION")
+
+			local hasLeagueSettlement = result.league ~= nil
+				and result.league.settlement ~= nil
+				and result.league.settlement.available == true
+
+			if hasLeagueSettlement then
+				local nextRoute = "OPEN_PRODUCT_HOME"
+				view.LeagueSettlementFlowOwnsResult = true
+				local started = _LeagueSettlementFlowLogic:TryStartSettlementFlow(result.league, function()
+					view.SettlementShown = false
+					view.LeagueSettlementFlowOwnsResult = false
+					view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
+					if result.snapshot ~= nil then
+						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, true)
+					else
+						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, true)
+					end
+				end)
+				if not started then
+					log_error("DE-LEAGUE SETTLEMENT_FLOW_START_FAILED")
+					view:SetUiState("ERROR", "LEAGUE_SETTLEMENT_FLOW_FAILED")
+				end
 			else
-				_PostSettlementGrowthQueueLogic:BeginWithLoad("OPEN_DUNGEON_EXPEDITION")
+				local nextRoute = "OPEN_DUNGEON_EXPEDITION"
+				if result.snapshot ~= nil then
+					_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, false)
+				else
+					_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, false)
+				end
 			end
 		end
 	end
@@ -290,7 +316,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportEnsureReplayStateTables(ExpeditionPresentationUILogic view)
+	method void SupportEnsureReplayStateTables(any view)
 		-- Guarantees every mutable replay map exists before the first context is built. The context
 		-- shares these by reference, so a nil here made the view hand over a table nothing owned and
 		-- a leaf's writes could vanish - the reason each leaf carried its own `or {}` guard.

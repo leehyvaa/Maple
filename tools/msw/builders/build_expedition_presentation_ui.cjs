@@ -73,12 +73,12 @@ function hp(path, x, color, y = 178) {
     rect_size: [216, 14], image_ruid: R.hp, color: color || "#E61F1F" });
 }
 
-b.panel("Backdrop", { anchor: "stretch", color: "#0C2847", alpha: 0.94, raycast: true });
+b.panel("Backdrop", { anchor: "stretch", color: "#0C2847", alpha: 0.94, raycast: true, enable: false });
 sprite("Backdrop/Forest", { anchor: "stretch", image_ruid: R.forest, color: "#BFE8FF", alpha: 0.28 });
-sprite("MainWindow", { pos: [0, -18], rect_size: [1380, 900], image_ruid: R.large });
+sprite("MainWindow", { pos: [0, -18], rect_size: [1380, 900], image_ruid: R.large, enable: false });
 b.empty("SafeArea", { anchor: "stretch" });
 
-b.empty("SafeArea/HomeScreen", { anchor: "stretch" });
+b.empty("SafeArea/HomeScreen", { anchor: "stretch", enable: false });
 title("SafeArea/HomeScreen", "던전 원정대");
 text("SafeArea/HomeScreen/SubTitle", "세 명의 모험가와 숲의 슬라임을 돌파하세요!", {
   anchor: "top-center", pos: [0, -168], rect_size: [980, 48], size: 27, color: "#E7F6FF" });

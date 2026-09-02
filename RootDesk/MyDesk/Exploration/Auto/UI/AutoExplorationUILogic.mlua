@@ -836,8 +836,17 @@ script AutoExplorationUILogic extends Logic
 		self.ReplayActive = false
 		self.ScreenRoot.Enable = true
 		self:Render()
-		-- Resolve pending level-ups immediately after auto settlement presentation.
-		_PostSettlementGrowthQueueLogic:BeginWithLoad("OPEN_DUNGEON_EXPEDITION")
+		if payload.league ~= nil and payload.league.settlement ~= nil and payload.league.settlement.available == true then
+			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlow(payload.league, function()
+				_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions("OPEN_PRODUCT_HOME", true)
+			end)
+			if not started then
+				log_error("DE-LEAGUE AUTO_SETTLEMENT_FLOW_START_FAILED")
+			end
+		else
+			-- Resolve pending level-ups immediately after auto settlement presentation.
+			_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions("OPEN_DUNGEON_EXPEDITION", false)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -879,7 +888,10 @@ script AutoExplorationUILogic extends Logic
 					.. " job=" .. tostring(self.Job.jobId))
 				self:ClearTimer()
 				self.ScreenRoot.Enable = false
-				_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({ job = self.Job }))
+				_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({
+					job = self.Job,
+					league = payload.league
+				}))
 				return
 			end
 			log("DE-AUTO START_UNEXPECTED_STATE squad=" .. tostring(self.SelectedSquadId)
@@ -908,7 +920,10 @@ script AutoExplorationUILogic extends Logic
 			-- Completed jobs are watched on the expedition map before settlement appears.
 			self:ClearTimer()
 			self.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({ job = self.Job }))
+			_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({
+				job = self.Job,
+				league = payload.league
+			}))
 			return
 		end
 		self:Render()

@@ -9,6 +9,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 
 	property boolean ProcessedAny = false
 
+	property boolean NavigateWhenEmpty = false
+
 	property string ReturnAction = "OPEN_DUNGEON_EXPEDITION"
 
 	property table Snapshot = nil
@@ -38,6 +40,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.WaitingResolve = false
 		self.WaitingLoad = false
 		self.ProcessedAny = false
+		self.NavigateWhenEmpty = false
 		self.Phase = "IDLE"
 		self.Snapshot = nil
 		self.CurrentCharacterId = ""
@@ -48,12 +51,19 @@ script PostSettlementGrowthQueueLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginWithSnapshot(table snapshot, string returnAction)
+		-- Starts the post-settlement growth queue with default non-empty navigation.
+		self:BeginWithSnapshotWithOptions(snapshot, returnAction, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginWithSnapshotWithOptions(table snapshot, string returnAction, boolean navigateWhenEmpty)
 		-- Starts the post-settlement growth queue from an already-decoded client snapshot.
 		if self.Active then
 			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
 			return
 		end
 		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
+		self.NavigateWhenEmpty = navigateWhenEmpty == true
 		self.Snapshot = snapshot
 		self.Active = true
 		self.WaitingResolve = false
@@ -63,12 +73,18 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.CurrentOfferId = ""
 		self.LastResolvedOffer = nil
 		self.Phase = "RUNNING"
-		log("DE-GROWTH-Q BEGIN return=" .. self.ReturnAction)
+		log("DE-GROWTH-Q BEGIN return=" .. self.ReturnAction .. " navigateWhenEmpty=" .. tostring(self.NavigateWhenEmpty))
 		self:ContinueQueue()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginWithLoad(string returnAction)
+		-- Loads a fresh snapshot with default non-empty navigation.
+		self:BeginWithLoadWithOptions(returnAction, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginWithLoadWithOptions(string returnAction, boolean navigateWhenEmpty)
 		-- Loads a fresh snapshot first when settlement payload did not include characters.
 		if self.Active then
 			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
@@ -80,6 +96,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			return
 		end
 		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
+		self.NavigateWhenEmpty = navigateWhenEmpty == true
 		self.Active = true
 		self.WaitingLoad = true
 		self.WaitingResolve = false
@@ -89,7 +106,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.CurrentCharacterId = ""
 		self.CurrentOfferId = ""
 		self.LastResolvedOffer = nil
-		log("DE-GROWTH-Q LOAD_START return=" .. self.ReturnAction)
+		log("DE-GROWTH-Q LOAD_START return=" .. self.ReturnAction .. " navigateWhenEmpty=" .. tostring(self.NavigateWhenEmpty))
 		bridge:RequestLoadCached("growth-q-load-" .. _UtilLogic:NewGuid(), false)
 	end
 
@@ -98,15 +115,19 @@ script PostSettlementGrowthQueueLogic extends Logic
 		-- Counts unresolved level-up offers across the roster.
 		local total = 0
 		for _, character in ipairs(snapshot ~= nil and snapshot.characters or {}) do
-			total += character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) or 0
+			local count = character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) or 0
+			total = total + count
 		end
 		return total
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindCharacter(string characterId)
-		-- Finds one character row from the cached queue snapshot.
-		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
+		-- Locates one character in the cached snapshot by id.
+		if self.Snapshot == nil or self.Snapshot.characters == nil then
+			return nil
+		end
+		for _, character in ipairs(self.Snapshot.characters) do
 			if character.characterId == characterId then
 				return character
 			end
@@ -116,12 +137,13 @@ script PostSettlementGrowthQueueLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void FinishQueue()
-		-- Ends the queue and returns to the settlement parent screen.
-		local action = self.ReturnAction
+		-- Finishes the queue and navigates to the configured return screen.
+		local action = self.ReturnAction ~= "" and self.ReturnAction or "OPEN_DUNGEON_EXPEDITION"
 		self.Active = false
 		self.WaitingResolve = false
 		self.WaitingLoad = false
 		self.ProcessedAny = false
+		self.NavigateWhenEmpty = false
 		self.Phase = "IDLE"
 		self.Snapshot = nil
 		self.CurrentCharacterId = ""
@@ -141,7 +163,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			return
 		end
 		if self.Snapshot == nil or self:CountPendingOffers(self.Snapshot) <= 0 then
-			if self.ProcessedAny then
+			if self.ProcessedAny or self.NavigateWhenEmpty then
 				self:FinishQueue()
 			else
 				self:ClearActiveWithoutNavigate()
@@ -163,7 +185,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			end
 		end
 		if nextCharacter == nil or nextPlan == nil then
-			if self.ProcessedAny then
+			if self.ProcessedAny or self.NavigateWhenEmpty then
 				self:FinishQueue()
 			else
 				self:ClearActiveWithoutNavigate()
@@ -298,61 +320,41 @@ script PostSettlementGrowthQueueLogic extends Logic
 		if envelope == nil then
 			return
 		end
-		local operation = event.Action
-		if operation ~= "Load" and operation ~= "ResolveLevelUp" and operation ~= "ResolveLevelUpWithBooster" then
+		if envelope.action == "LoadCached" or envelope.action == "Load" then
+			if not self.WaitingLoad then
+				return
+			end
+			self.WaitingLoad = false
+			if not envelope.ok or envelope.snapshot == nil then
+				log_warning("DE-GROWTH-Q LOAD_FAILED code=" .. tostring(envelope.code))
+				self:FinishQueue()
+				return
+			end
+			self.Snapshot = envelope.snapshot
+			log("DE-GROWTH-Q SNAPSHOT_LOADED pending=" .. tostring(self:CountPendingOffers(self.Snapshot)))
+			self:ContinueQueue()
 			return
 		end
-		if envelope.ok ~= true then
-			log_warning("DE-GROWTH-Q FAIL op=" .. tostring(operation) .. " code=" .. tostring(envelope.code))
-			self.WaitingLoad = false
+		if envelope.action == "ResolveLevelUp" then
+			if not self.WaitingResolve then
+				return
+			end
 			self.WaitingResolve = false
-			if self.ProcessedAny then
+			if not envelope.ok or envelope.snapshot == nil then
+				log_warning("DE-GROWTH-Q RESOLVE_FAILED code=" .. tostring(envelope.code))
 				self:FinishQueue()
+				return
+			end
+			self.Snapshot = envelope.snapshot
+			local character = self:FindCharacter(self.CurrentCharacterId)
+			local offer = self.LastResolvedOffer
+			if character ~= nil and offer ~= nil then
+				self:ShowLevelUpSummary(character, offer)
 			else
-				self:ClearActiveWithoutNavigate()
+				self:ContinueQueue()
 			end
 			return
 		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		local snapshot = payload
-		if payload ~= nil and payload.snapshot ~= nil then
-			snapshot = payload.snapshot
-		end
-		if snapshot == nil and envelope.payloadJson ~= "" then
-			snapshot = _HttpService:JSONDecode(envelope.payloadJson)
-		end
-		if snapshot ~= nil and snapshot.characters ~= nil then
-			self.Snapshot = snapshot
-		end
-		if operation == "Load" then
-			self.WaitingLoad = false
-			self:ContinueQueue()
-			return
-		end
-		self.WaitingResolve = false
-		local character = self:FindCharacter(self.CurrentCharacterId)
-		local offer = nil
-		if character ~= nil and character.pendingLevelUps ~= nil
-			and character.pendingLevelUps.offersById ~= nil then
-			offer = character.pendingLevelUps.offersById[self.CurrentOfferId]
-		end
-		if offer == nil then
-			offer = self.LastResolvedOffer
-		end
-		if character == nil then
-			self:ContinueQueue()
-			return
-		end
-		if offer == nil then
-			offer = {
-				offerId = self.CurrentOfferId,
-				level = character.level,
-				state = "RESOLVED",
-				result = { gainedStats = {} }
-			}
-		end
-		self.LastResolvedOffer = offer
-		self:ShowLevelUpSummary(character, offer)
 	end
 
 end

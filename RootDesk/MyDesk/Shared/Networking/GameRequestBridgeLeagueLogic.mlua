@@ -36,6 +36,17 @@ script GameRequestBridgeLeagueLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestAcknowledgeLeagueSettlement(GameRequestBridgeComponent s, string settlementId,
+			string clientActionId)
+		-- Acknowledges the presented league match settlement and advances season rollover if due.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AcknowledgeLeagueSettlement", userId, clientActionId,
+			function()
+				return _LeagueApplicationLogic:AcknowledgeSettlement(s.Entity, settlementId, clientActionId)
+			end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestStartLeagueMatch(GameRequestBridgeComponent s, string rosterJson,
 			boolean autoProgress, string clientActionId)
 		-- Consumes one league pass, then hands the chosen three members to the progress stack the

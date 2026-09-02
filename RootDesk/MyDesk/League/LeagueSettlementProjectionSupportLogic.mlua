@@ -1,0 +1,206 @@
+@Logic
+script LeagueSettlementProjectionSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that league settlement projection support is registered on the server.
+		log("DE-LEAGUE SETTLEMENT_PROJECTION_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEntryView(table entry, table season, table profile)
+		-- Projects one match participant into the client DTO with emblems and localized names.
+		if entry == nil then
+			return nil
+		end
+		local teamIndex = entry.teamIndex or 1
+		local team = season ~= nil and season.teams ~= nil and season.teams[teamIndex] or nil
+		local emblemId = team ~= nil and (team.emblemId or "") or ""
+		local displayName = team ~= nil and tostring(team.displayName or "") or ""
+		local isPlayer = team ~= nil and team.isPlayer == true
+		if isPlayer then
+			emblemId = profile ~= nil and (profile.emblemId or "") or emblemId
+			displayName = profile ~= nil and (profile.name or "") or displayName
+		end
+		return {
+			teamIndex = teamIndex,
+			teamId = entry.teamId or (team ~= nil and team.teamId or ""),
+			teamNameId = team ~= nil and (team.teamNameId or "") or "",
+			displayName = displayName,
+			emblemId = emblemId,
+			isPlayer = isPlayer,
+			placement = entry.placement or 0,
+			score = entry.score or 0,
+			gainedPoints = entry.points or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildStandingsView(table standings, table season, table profile)
+		-- Normalizes a standings snapshot for the settlement transition view.
+		local rows = {}
+		for _, row in ipairs(standings or {}) do
+			local emblemId = row.emblemId or ""
+			local displayName = tostring(row.displayName or "")
+			if row.isPlayer then
+				emblemId = profile ~= nil and (profile.emblemId or "") or emblemId
+				displayName = profile ~= nil and (profile.name or "") or displayName
+			end
+			table.insert(rows, {
+				teamIndex = row.teamIndex or 0,
+				teamId = row.teamId or "",
+				teamNameId = row.teamNameId or "",
+				displayName = displayName,
+				emblemId = emblemId,
+				isPlayer = row.isPlayer == true,
+				rank = row.rank or 0,
+				points = row.points or 0,
+				performance = row.performance or 0,
+				played = row.played or 0
+			})
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSettlementView(table data, table profile)
+		-- Builds the full settlement projection DTO containing Stage 1 match entries and Stage 2 transition data.
+		if data == nil or data.pendingSettlement == nil or data.pendingSettlement.active ~= true then
+			return { available = false }
+		end
+		local p = data.pendingSettlement
+		local season = data.season
+		local tier = _LeagueCatalogLogic:GetTier(p.tierId)
+
+		local playerEntries = {}
+		for _, entry in ipairs(p.playerEntries or {}) do
+			table.insert(playerEntries, self:BuildEntryView(entry, season, profile))
+		end
+
+		local otherEntries = {}
+		for _, entry in ipairs(p.otherEntries or {}) do
+			table.insert(otherEntries, self:BuildEntryView(entry, season, profile))
+		end
+
+		local beforeStandings = self:BuildStandingsView(p.beforeStandings, season, profile)
+		local afterStandings = self:BuildStandingsView(p.afterStandings, season, profile)
+
+		-- Match before and after snapshots by teamId to calculate transition deltas and match links.
+		local beforeByTeam = {}
+		for _, row in ipairs(beforeStandings) do
+			beforeByTeam[row.teamId] = row
+		end
+		local entriesByTeam = {}
+		for _, entry in ipairs(playerEntries) do
+			entriesByTeam[entry.teamId] = { group = "PLAYER", entry = entry }
+		end
+		for _, entry in ipairs(otherEntries) do
+			entriesByTeam[entry.teamId] = { group = "OTHER", entry = entry }
+		end
+
+		local transitionRows = {}
+		for _, afterRow in ipairs(afterStandings) do
+			local beforeRow = beforeByTeam[afterRow.teamId]
+			local matchInfo = entriesByTeam[afterRow.teamId]
+			local matchEntry = matchInfo ~= nil and matchInfo.entry or nil
+			local beforeRank = beforeRow ~= nil and beforeRow.rank or afterRow.rank
+			local afterRank = afterRow.rank or 0
+			local beforePoints = beforeRow ~= nil and beforeRow.points or 0
+			local afterPoints = afterRow.points or 0
+			local beforePerf = beforeRow ~= nil and beforeRow.performance or 0
+			local afterPerf = afterRow.performance or 0
+
+			table.insert(transitionRows, {
+				teamIndex = afterRow.teamIndex,
+				teamId = afterRow.teamId,
+				teamNameId = afterRow.teamNameId,
+				displayName = afterRow.displayName,
+				emblemId = afterRow.emblemId,
+				isPlayer = afterRow.isPlayer,
+				beforeRank = beforeRank,
+				afterRank = afterRank,
+				rankDelta = beforeRank - afterRank,
+				beforePoints = beforePoints,
+				afterPoints = afterPoints,
+				gainedPoints = matchEntry ~= nil and matchEntry.gainedPoints or (afterPoints - beforePoints),
+				beforePerformance = beforePerf,
+				afterPerformance = afterPerf,
+				gainedPerformance = matchEntry ~= nil and matchEntry.score or (afterPerf - beforePerf),
+				matchGroup = matchInfo ~= nil and matchInfo.group or "NONE",
+				matchPlacement = matchEntry ~= nil and matchEntry.placement or 0
+			})
+		end
+
+		local playerEntry = nil
+		for _, entry in ipairs(playerEntries) do
+			if entry.isPlayer then
+				playerEntry = entry
+				break
+			end
+		end
+
+		local playerBeforeRank = 0
+		local playerAfterRank = 0
+		for _, row in ipairs(beforeStandings) do
+			if row.isPlayer then
+				playerBeforeRank = row.rank
+				break
+			end
+		end
+		for _, row in ipairs(afterStandings) do
+			if row.isPlayer then
+				playerAfterRank = row.rank
+				break
+			end
+		end
+
+		local playerSummary = {
+			placement = playerEntry ~= nil and playerEntry.placement or 0,
+			score = playerEntry ~= nil and playerEntry.score or 0,
+			gainedPoints = playerEntry ~= nil and playerEntry.gainedPoints or 0,
+			beforeRank = playerBeforeRank,
+			afterRank = playerAfterRank,
+			rankDelta = playerBeforeRank - playerAfterRank,
+			scoreBreakdown = p.playerScoreBreakdown or {
+				base = 0, resource = 0, token = 0, rivalDefeat = 0, bossBonus = 0, total = 0
+			}
+		}
+
+		local standingsTransition = {
+			available = p.phase == "REGULAR",
+			promoteDirectRank = tier ~= nil and tier.promoteDirectRank or 0,
+			playoffFromRank = tier ~= nil and tier.playoffFromRank or 0,
+			playoffToRank = tier ~= nil and tier.playoffToRank or 0,
+			relegateFromRank = tier ~= nil and tier.relegateFromRank or 0,
+			hasRelegation = tier ~= nil and tier.hasRelegation == true
+		}
+
+		local outcome = {
+			available = p.outcome ~= nil,
+			classification = p.outcome ~= nil and p.outcome.classification or "",
+			rank = p.outcome ~= nil and p.outcome.rank or 0,
+			playoffRank = p.outcome ~= nil and p.outcome.playoffRank or 0,
+			nextTierId = p.outcome ~= nil and p.outcome.nextTierId or ""
+		}
+
+		return {
+			available = true,
+			schemaVersion = 1,
+			settlementId = p.settlementId or "",
+			seasonIndex = p.seasonIndex or 1,
+			tierId = p.tierId or "",
+			phase = p.phase or "REGULAR",
+			roundIndex = p.roundIndex or 1,
+			postSettlementPhase = p.postSettlementPhase or "REGULAR",
+			playerEntries = playerEntries,
+			otherEntries = otherEntries,
+			beforeStandings = beforeStandings,
+			afterStandings = afterStandings,
+			transitionRows = transitionRows,
+			playerSummary = playerSummary,
+			standingsTransition = standingsTransition,
+			outcome = outcome
+		}
+	end
+
+end

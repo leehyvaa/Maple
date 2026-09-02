@@ -288,9 +288,11 @@ script LeagueProjectionSupportLogic extends Logic
 			playerRank = _LeagueSeasonDomainLogic:FindPlayerRank(standings),
 			standings = standings,
 			ticket = _LeagueTicketPolicyLogic:BuildTicketView(data.ticket, nowUtcMs),
-			matchAvailable = season ~= nil and _LeagueSeasonDomainLogic:IsMatchAvailable(season),
+			matchAvailable = (data.pendingSettlement == nil or data.pendingSettlement.active ~= true)
+				and season ~= nil and _LeagueSeasonDomainLogic:IsMatchAvailable(season),
 			pendingMatchOpen = data.pendingMatch ~= nil and data.pendingMatch.active == true,
 			lastMatch = self:BuildLastMatchView(season),
+			settlement = _LeagueSettlementProjectionSupportLogic:BuildSettlementView(data, profile),
 			playoff = self:BuildPlayoffView(season),
 			seasonHistory = self:BuildSeasonHistoryView(data),
 			themes = tier ~= nil and _LeagueDungeonSelectionPolicyLogic:ListTierThemes(tier.dungeonGrade) or {},

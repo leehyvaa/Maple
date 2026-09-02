@@ -155,24 +155,32 @@ script GameRequestBridgeExplorationLogic extends Logic
 				bridge.Entity, squadId, jobId, clientActionId)
 			if result.ok then
 				-- An auto league entry settles inside the same claim, mirroring the manual claim, so the
-				-- standings advance exactly once per consumed league pass.
-				self:SettleAutoLeagueEntry(bridge, jobId, result.payloadJson or "", clientActionId)
+				-- standings advance exactly once per consumed league pass and the league view is attached.
+				result = self:AttachAutoLeagueSettlement(bridge, jobId, result, clientActionId)
 			end
 			return result
 		end)
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SettleAutoLeagueEntry(GameRequestBridgeComponent bridge, string jobId, string payloadJson,
+	method table AttachAutoLeagueSettlement(GameRequestBridgeComponent bridge, string jobId, table result,
 			string clientActionId)
-		-- Scores the open auto league entry from the settled job the claim response carries.
-		local claimed = payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or nil
+		-- Scores the open auto league entry and embeds the projected league view into the claim payload.
+		if result == nil or result.payloadJson == nil or result.payloadJson == "" then
+			return result
+		end
+		local claimed = _HttpService:JSONDecode(result.payloadJson)
 		local job = type(claimed) == "table" and type(claimed.job) == "table" and claimed.job or {}
 		local league = _LeagueApplicationLogic:SettleAutoMatch(bridge.Entity, jobId, job, clientActionId)
-		if not league.ok then
+		if league.ok and league.league ~= nil then
+			claimed.league = league.league
+			result.payloadJson = _HttpService:JSONEncode(claimed)
+			log("DE-LEAGUE AUTO_SETTLE_ATTACHED job=" .. tostring(jobId))
+		elseif not league.ok then
 			log_warning("DE-LEAGUE AUTO_SETTLE_SKIPPED job=" .. tostring(jobId)
 				.. " code=" .. tostring(league.code))
 		end
+		return result
 	end
 
 	@ExecSpace("Server")
