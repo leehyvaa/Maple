@@ -1331,7 +1331,7 @@ stop
 | CharacterDataComponent | Component | Player Entity | ServerOnly/Target | stable key Characters, 최초 대원 3명 |
 | PlayerInventoryComponent | Component | Player Entity | ServerOnly/Target | stable key Inventory |
 | PlayerResourceComponent | Component | Player Entity | ServerOnly/Target | stable key Resources |
-| SquadDataComponent | Component | Player Entity | ServerOnly/Target | stable key Squads, 일반 소대 3개 |
+| SquadDataComponent | Component | Player Entity | ServerOnly/Target | stable key Squads, 일반 탐험 소대 1개 + 별도 LEAGUE 특수 편성 |
 | PendingJobComponent | Component | Player Entity | ServerOnly/Target | stable key PendingJobs, 소대별 자동 탐험·시설 작업 |
 | PlayerRunStateComponent | Component | Player Entity | ServerOnly/Target | ActiveRun의 계정당 수동 Run 소유 |
 | PlayerLeagueComponent | Component | Player Entity | ServerOnly/Target | stable key League, 시즌·순위·진행권·pendingMatch 소유 |
@@ -1362,7 +1362,7 @@ stop
 | 현재 요청 | Server 처리 |
 |---|---|
 | RequestLoad | load gate를 통과한 서버 cache 반환, 반복 DataStorage read 금지 |
-| RequestSetSquad | 일반 소대 3개 중 대상 소대·대원 lock·expectedSquadVersion 검증 |
+| RequestSetSquad | 단일 일반 탐험 소대의 대원 lock·expectedSquadVersion 검증 |
 | RequestStartRun | 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
 | RequestChooseNode | 이전 Client 호환용으로만 받고 실제 canonical `MOVE_PARTY` command 검증 경로에 위임 |
 | RequestManualCommand | ProfileCode + runId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 진행. 첫 행동 전 `CANCEL_RUN`은 충전·잠금·ActiveRun을 원자 복구 |
@@ -1686,7 +1686,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 |---|---|---|
 | 서버 권위 | ExecSpace + Player Bridge | sender·ownership tamper |
 | 시작 캐릭터 3명 | Characters payload | first login default·중복 지급 없음 |
-| 일반 소대 3개·각 3명 | Squads payload | 편성·대원 lock·구형 저장 migration |
+| 일반 탐험 소대 1개·3명 + 리그 별도 3명 편성 | Squads payload | 편성·대원 lock·3→1 구형 저장 migration·LEAGUE 보정 |
 | 수동 1개·자동 소대별 | ActiveRun + PendingJobs | 동시 제한·취소·재접속 복구 |
 | 탐험대 리그 수동·자동 선택 | League.pendingMatch + ActiveRun/PendingJobs | 진행권 중복 소모 없음·모드 고정 재개·반대 모드 claim 무효·수동 run 불일치 차단 |
 | 13·18·21노드 | UserDataSet | 규모별 node·edge validator |

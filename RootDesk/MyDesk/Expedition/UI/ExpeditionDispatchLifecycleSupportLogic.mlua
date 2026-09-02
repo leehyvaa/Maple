@@ -71,8 +71,20 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.DetailAvatarEntity.Enable = false
 		end
 		local squadStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep"
+		if isvalid(view.Squad2Button) then view.Squad2Button.Entity.Enable = false end
+		if isvalid(view.Squad3Button) then view.Squad3Button.Entity.Enable = false end
+		if isvalid(view.Formation2Button) then view.Formation2Button.Entity.Enable = false end
+		if isvalid(view.Formation3Button) then view.Formation3Button.Entity.Enable = false end
+		if isvalid(view.Squad1Button) and view.Squad1Button.Entity.UITransformComponent ~= nil then
+			local p = view.Squad1Button.Entity.UITransformComponent.anchoredPosition
+			view.Squad1Button.Entity.UITransformComponent.anchoredPosition = Vector2(p.x, 10)
+		end
+		if isvalid(view.Formation1Button) and view.Formation1Button.Entity.UITransformComponent ~= nil then
+			local p = view.Formation1Button.Entity.UITransformComponent.anchoredPosition
+			view.Formation1Button.Entity.UITransformComponent.anchoredPosition = Vector2(p.x, 10)
+		end
 		local previewCount = 0
-		for squadIndex = 1, 3 do
+		for squadIndex = 1, 1 do
 			for memberIndex = 1, 3 do
 				local avatarPath = squadStepPath .. "/Squad" .. tostring(squadIndex)
 					.. "Button/MemberGroup/Member" .. tostring(memberIndex) .. "/Avatar"
@@ -145,28 +157,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			-- Selects the expedition squad assigned to this button.
 			view:SelectSquad(1)
 		end)
-		view.Handlers.squad2 = _UIScreenStateLogic:BindClick(view.Handlers, view.Squad2Button.Entity, function()
-			-- Selects the expedition squad assigned to this button.
-			view:SelectSquad(2)
-		end)
-		view.Handlers.squad3 = _UIScreenStateLogic:BindClick(view.Handlers, view.Squad3Button.Entity, function()
-			-- Selects the expedition squad assigned to this button.
-			view:SelectSquad(3)
-		end)
 		view.Handlers.formation1 = _UIScreenStateLogic:BindClick(view.Handlers, view.Formation1Button.Entity,
 			function()
 				-- Invokes OpenFormation with the value captured for this button.
 				view:OpenFormation(1)
-			end)
-		view.Handlers.formation2 = _UIScreenStateLogic:BindClick(view.Handlers, view.Formation2Button.Entity,
-			function()
-				-- Invokes OpenFormation with the value captured for this button.
-				view:OpenFormation(2)
-			end)
-		view.Handlers.formation3 = _UIScreenStateLogic:BindClick(view.Handlers, view.Formation3Button.Entity,
-			function()
-				-- Invokes OpenFormation with the value captured for this button.
-				view:OpenFormation(3)
 			end)
 		view.Handlers.manual = _UIScreenStateLogic:BindClick(view.Handlers, view.ManualButton.Entity, view.StartManual)
 		view.Handlers.auto = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoButton.Entity, view.StartAuto)
@@ -380,8 +374,12 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local manual = view:GetManualRun()
 		view.ManualOccupied = manual ~= nil
 		view.ManualSquadId = manual ~= nil and (manual.squadId or view.Snapshot.activeSquadId) or ""
-		local squadButtons = { view.Squad1Button, view.Squad2Button, view.Squad3Button }
-		local formationButtons = { view.Formation1Button, view.Formation2Button, view.Formation3Button }
+		local squadButtons = { view.Squad1Button }
+		local formationButtons = { view.Formation1Button }
+		if isvalid(view.Squad2Button) then view.Squad2Button.Entity.Enable = false end
+		if isvalid(view.Squad3Button) then view.Squad3Button.Entity.Enable = false end
+		if isvalid(view.Formation2Button) then view.Formation2Button.Entity.Enable = false end
+		if isvalid(view.Formation3Button) then view.Formation3Button.Entity.Enable = false end
 		for index, button in ipairs(squadButtons) do
 			local squad = view:GetSquad(index)
 			local formation = formationButtons[index]

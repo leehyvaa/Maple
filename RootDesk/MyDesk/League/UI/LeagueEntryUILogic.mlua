@@ -641,6 +641,16 @@ script LeagueEntryUILogic extends Logic
 			self.SessionActive = true
 			self.ScreenRoot.Enable = true
 		end
+		if league ~= nil and league.pendingMatchOpen == true then
+			local bridge = self:GetBridge()
+			if bridge ~= nil then
+				self.PendingActionId = "league-resume-" .. _UtilLogic:NewGuid()
+				self:SetState("SUBMITTING")
+				_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge, "{}", false, self.PendingActionId)
+				log("DE-LEAGUE ENTRY_AUTO_RESUME_REQUESTED action=" .. self.PendingActionId)
+				return
+			end
+		end
 		self.Candidates = league ~= nil and (league.candidates or {}) or {}
 		self.Rivals = league ~= nil and (league.rivalRosters or {}) or {}
 		local kept = {}

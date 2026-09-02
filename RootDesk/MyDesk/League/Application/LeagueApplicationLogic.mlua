@@ -231,22 +231,17 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AssignLeagueSquad(table domains, table rosterIds, string clientActionId)
-		-- Writes the submitted league roster onto the account's active squad so the run can dispatch it.
-		local squadData = domains.squads:GetData()
-		if squadData == nil or squadData.squads == nil or #squadData.squads < 1 then
+		-- Persists the submitted roster in the League-only formation; regular expedition squads stay untouched.
+		local formation = domains.squads:GetSpecialFormation("LEAGUE")
+		if formation == nil then
 			return { ok = false, code = "LEAGUE_SQUAD_UNAVAILABLE" }
 		end
-		local squadId = squadData.activeSquadId or squadData.squads[1].squadId
-		local squad = domains.squads:FindSquad(squadId)
-		if squad == nil then
-			return { ok = false, code = "LEAGUE_SQUAD_UNAVAILABLE" }
-		end
-		local applied = domains.squads:SetSquad(squadId, rosterIds[1], rosterIds[2], rosterIds[3],
-			squad.version or 1, clientActionId .. "-squad", domains.characters, domains.pendingJobs)
+		local applied = domains.squads:SetSpecialFormation("LEAGUE", rosterIds[1], rosterIds[2], rosterIds[3], nil,
+			formation.version or 1, clientActionId .. "-league-formation", domains.characters, domains.pendingJobs)
 		if not applied.ok then
 			return { ok = false, code = applied.code or "LEAGUE_SQUAD_ASSIGN_FAILED" }
 		end
-		return { ok = true, code = "OK", squadId = squadId }
+		return { ok = true, code = "OK", squadId = _SquadRuleCatalogLogic:GetLeagueSquadId() }
 	end
 
 	@ExecSpace("ServerOnly")

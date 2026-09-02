@@ -173,10 +173,10 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 시즌 없음 | `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 카탈로그 로드 성공 | 최하위 등급(BRONZE) 시즌 1 생성. 시드에서 상대 11팀 로스터와 30라운드 대진을 결정적으로 저작 | `REGULAR` 라운드 1 |
-| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 활성 소대에 기록 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
+| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 `specialFormations.LEAGUE`에 저장하고 `squad-league`를 확정 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
 | `REGULAR`, pendingMatch 없음 | `BeginMatch(autoProgress=false)` | ActiveRun 상태가 `NONE`/`CLAIMED`가 아님 | 진행권을 소모하거나 pendingMatch를 만들지 않고 `LEAGUE_RUN_IN_PROGRESS` | 현재 상태 유지 |
-| pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·소대 배정 성공 | ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
-| pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | — | 리그가 run을 만들지 않는다. 자동 파견 화면이 전략 확정 시 에너지와 잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
+| pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·리그 전용 편성 저장 성공 | `squad-league` ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
+| pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | — | 리그가 run을 만들지 않는다. 자동 파견 화면이 `squad-league`로 전략·에너지·잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
 | pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | ActiveRun이 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED`이고 상태·소대·던전·대원·`startActionId`가 pendingMatch와 일치 | 진행권·run을 새로 만들지 않고 기존 run DTO와 저장된 `progressMode` 반환 | 기존 수동 진행/정산 재개 |
 | pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | 현재 ActiveRun이 pendingMatch와 불일치 | 자동 취소·덮어쓰기 없이 `LEAGUE_MATCH_ALREADY_OPEN` | 상태 유지 |
 | pendingMatch 열림 (`AUTO`) | `BeginMatch` 재요청 | `progressMode == "AUTO"` | 진행권·ActiveRun을 만들지 않고 같은 던전·소대·진행 모드 반환 | 자동 파견 화면 재진입 |

@@ -496,14 +496,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local characterData = domains.characterData
 		local inventory = domains.inventory
 		local pendingJobs = domains.pendingJobs
-		local squadData = squadComponent:GetData()
-		local activeSquad = nil
-		for _, squad in ipairs(squadData.squads) do
-			if squad.squadId == squadId then
-				activeSquad = squad
-				break
-			end
-		end
+		local activeSquad = squadComponent ~= nil and squadComponent:ResolveDispatchSquad(squadId) or nil
 		local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
 		if activeMemberIds == nil or #activeMemberIds
 				~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then

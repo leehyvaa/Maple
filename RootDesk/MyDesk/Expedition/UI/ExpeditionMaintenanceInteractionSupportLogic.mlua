@@ -802,6 +802,14 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view.SpecialSelections == nil then
 			return
 		end
+		-- The account owns one regular expedition preset. Hide legacy preset 2/3 panels while
+		-- preserving their authored entities for old UUID bindings and scene compatibility.
+		local championsAPanel = _EntityService:GetEntityByPath(
+			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/SpecialTab/ChampionsAPanel")
+		local championsBPanel = _EntityService:GetEntityByPath(
+			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/SpecialTab/ChampionsBPanel")
+		if isvalid(championsAPanel) then championsAPanel.Enable = false end
+		if isvalid(championsBPanel) then championsBPanel.Enable = false end
 		local dto = _ExpeditionMaintenanceSpecialFormationViewLogic:BuildSpecialView(view.Snapshot, view.SpecialSelections)
 		_ExpeditionMaintenancePresenterLogic:ApplySpecialView(dto, {
 			raidButtons = { view.RaidSlot1Button, view.RaidSlot2Button, view.RaidSlot3Button, view.RaidSlot4Button },

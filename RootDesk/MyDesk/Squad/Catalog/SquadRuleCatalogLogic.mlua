@@ -34,7 +34,10 @@ script SquadRuleCatalogLogic extends Logic
 		return {
 			REGULAR_SQUAD_COUNT = { sortOrder = 1, unit = "COUNT", minimum = 1, maximum = 12 },
 			REGULAR_MEMBER_MAX = { sortOrder = 2, unit = "COUNT", minimum = 1, maximum = 12 },
-			REGULAR_MEMBER_REQUIRED = { sortOrder = 3, unit = "COUNT", minimum = 1, maximum = 12 }
+			REGULAR_MEMBER_REQUIRED = { sortOrder = 3, unit = "COUNT", minimum = 1, maximum = 12 },
+			CHAMPIONS_SOURCE_MEMBER_REQUIRED = { sortOrder = 4, unit = "COUNT", minimum = 1, maximum = 12 },
+			SPECIAL_MEMBER_REQUIRED = { sortOrder = 5, unit = "COUNT", minimum = 1, maximum = 12 },
+			LEAGUE_MEMBER_REQUIRED = { sortOrder = 6, unit = "COUNT", minimum = 1, maximum = 12 }
 		}
 	end
 
@@ -43,7 +46,13 @@ script SquadRuleCatalogLogic extends Logic
 		-- Validates relationships before dependent work continues.
 		local regularMaximum = rules.REGULAR_MEMBER_MAX.value
 		local regularRequired = rules.REGULAR_MEMBER_REQUIRED.value
+		local championsSourceRequired = rules.CHAMPIONS_SOURCE_MEMBER_REQUIRED.value
+		local specialRequired = rules.SPECIAL_MEMBER_REQUIRED.value
+		local leagueRequired = rules.LEAGUE_MEMBER_REQUIRED.value
 		return regularRequired == regularMaximum
+			and championsSourceRequired == regularRequired
+			and specialRequired == championsSourceRequired + 1
+			and leagueRequired == regularRequired
 	end
 
 	@ExecSpace("ServerOnly")
@@ -138,7 +147,9 @@ script SquadRuleCatalogLogic extends Logic
 		return self:CopyValue({ schemaVersion = 1,
 			regularSquadCount = self:GetInteger("REGULAR_SQUAD_COUNT"),
 			regularMemberMax = self:GetInteger("REGULAR_MEMBER_MAX"),
-			regularMemberRequired = self:GetInteger("REGULAR_MEMBER_REQUIRED") })
+			regularMemberRequired = self:GetInteger("REGULAR_MEMBER_REQUIRED"),
+			specialMemberRequired = self:GetInteger("SPECIAL_MEMBER_REQUIRED"),
+			leagueMemberRequired = self:GetInteger("LEAGUE_MEMBER_REQUIRED") })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -148,6 +159,12 @@ script SquadRuleCatalogLogic extends Logic
 			return ""
 		end
 		return "squad-" .. string.format("%02d", slotIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetLeagueSquadId()
+		-- League dispatch identity is separate from every persisted regular squad foreign key.
+		return "squad-league"
 	end
 
 	@ExecSpace("ServerOnly")

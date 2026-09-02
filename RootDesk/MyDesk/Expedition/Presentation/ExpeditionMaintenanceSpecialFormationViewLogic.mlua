@@ -1,8 +1,8 @@
 @Logic
 script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 
-	-- Exploration preset (squad-01 / squad-02 / squad-03) client view model.
-	-- The SpecialTab still uses RAID / CHAMPIONS_A / CHAMPIONS_B widget ids as preset 1/2/3.
+	-- Single regular expedition preset client view model.
+	-- The authored RAID widget ids are retained as compatibility names for the one visible preset.
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -13,12 +13,6 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 	method string GetPresetSquadId(string formationKind)
 		if formationKind == "RAID" then
 			return "squad-01"
-		end
-		if formationKind == "CHAMPIONS_A" then
-			return "squad-02"
-		end
-		if formationKind == "CHAMPIONS_B" then
-			return "squad-03"
 		end
 		return ""
 	end
@@ -147,8 +141,11 @@ script ExpeditionMaintenanceSpecialFormationViewLogic extends Logic
 			unique[selected[index]] = true
 		end
 		local record = self:GetSpecialFormation(snapshot, formationKind)
-		return { ok = true, memberIds = selected, version = record.version or 1,
-			squadId = record.squadId or self:GetPresetSquadId(formationKind) }
+		local squadId = record.squadId or self:GetPresetSquadId(formationKind)
+		if squadId == "" then
+			return { ok = false, code = "UNAVAILABLE" }
+		end
+		return { ok = true, memberIds = selected, version = record.version or 1, squadId = squadId }
 	end
 
 	@ExecSpace("ClientOnly")
