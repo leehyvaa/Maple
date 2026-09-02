@@ -181,6 +181,11 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 		-- Delta Badge (initial "-")
 		local deltaBadge = entity:GetChildByName("DeltaBadge")
 		if isvalid(deltaBadge) then
+			local deltaText = deltaBadge:GetChildByName("DeltaText")
+			if isvalid(deltaText) and deltaText.TextGUIRendererComponent ~= nil then
+				deltaText.TextGUIRendererComponent.Text = "-"
+				deltaText.TextGUIRendererComponent.FontColor = Color(0.5, 0.5, 0.5, 1.0)
+			end
 			local arrow = deltaBadge:GetChildByName("DeltaArrowText")
 			if isvalid(arrow) and arrow.TextGUIRendererComponent ~= nil then
 				arrow.TextGUIRendererComponent.Text = "-"
@@ -348,6 +353,19 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 				-- Delta Badge
 				local deltaBadge = entity:GetChildByName("DeltaBadge")
 				if isvalid(deltaBadge) then
+					local deltaText = deltaBadge:GetChildByName("DeltaText")
+					if isvalid(deltaText) and deltaText.TextGUIRendererComponent ~= nil then
+						if b.rankDelta > 0 then
+							deltaText.TextGUIRendererComponent.Text = "▲ " .. tostring(b.rankDelta)
+							deltaText.TextGUIRendererComponent.FontColor = Color(0.18, 0.8, 0.44, 1.0) -- Green
+						elseif b.rankDelta < 0 then
+							deltaText.TextGUIRendererComponent.Text = "▼ " .. tostring(math.abs(b.rankDelta))
+							deltaText.TextGUIRendererComponent.FontColor = Color(0.95, 0.26, 0.21, 1.0) -- Red
+						else
+							deltaText.TextGUIRendererComponent.Text = "-"
+							deltaText.TextGUIRendererComponent.FontColor = Color(0.5, 0.5, 0.5, 1.0)
+						end
+					end
 					local arrow = deltaBadge:GetChildByName("DeltaArrowText")
 					local num = deltaBadge:GetChildByName("DeltaNumberText")
 					if isvalid(arrow) and arrow.TextGUIRendererComponent ~= nil and isvalid(num) and num.TextGUIRendererComponent ~= nil then

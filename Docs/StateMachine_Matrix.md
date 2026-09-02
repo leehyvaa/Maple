@@ -53,6 +53,8 @@ The v2 row vocabulary is ordered as item rows `low_mana_stone`, `mid_mana_stone`
 
 Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable, while new cargo uses `settlement-v6-personality-gold-bonus`, applies retained basis points once, and then applies the winning party's non-stacking personality gold bonus.
 
+장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
+
 ## Hidden Boss Seal
 
 | Current state | Trigger | Guard | Side effect | Next state |

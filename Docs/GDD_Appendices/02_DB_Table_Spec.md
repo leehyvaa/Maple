@@ -51,7 +51,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | `schemaVersion` | payload의 현재 schema 버전. 대응 migration과 payload 기본값을 먼저 구현한 뒤 올린다. |
 | `legacy` | 구형 일괄 저장 호환 key 여부. 문자열 `true`/`false`만 허용한다. |
 | `validate` | hydrate 후 `ValidatePayload` 호출 여부. 문자열 `true`/`false`만 허용한다. |
-| `warnBytes` / `maxBytes` | 도메인별 JSON 경고·차단 크기. 양의 정수이고 `warnBytes < maxBytes <= 30720`이어야 한다. |
+| `warnBytes` / `maxBytes` | 도메인별 JSON 경고·차단 크기. 양의 정수이고 `warnBytes < maxBytes <= PersistenceRuntimePolicyCatalogLogic의 DataStorage set 상한`이어야 한다. 현재 플랫폼 상한 검증 범위는 30,720~300,000바이트이며 `ActiveRun`은 정상 수동 탐험 체크포인트 실측을 반영해 163,840/196,608바이트를 사용한다. |
 | `enabled` | 레지스트리 포함 여부. 기존 영구 key를 비활성화하려면 먼저 명시적 데이터 migration이 필요하다. |
 | `maintainerNote` | 사람이 도메인 소유 범위와 변경 위험을 바로 판단할 수 있는 설명. 비워 두지 않는다. |
 

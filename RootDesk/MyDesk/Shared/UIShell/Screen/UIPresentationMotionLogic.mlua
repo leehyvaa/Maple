@@ -7,35 +7,38 @@ script UIPresentationMotionLogic extends Logic
 	property table PreparedStates = nil
 	property table PortraitRestStates = nil
 
+	method void EnsureRuntimeState()
+		-- Guarantees tables exist regardless of script OnBeginPlay lifecycle order.
+		if self.MotionTokens == nil then self.MotionTokens = {} end
+		if self.MotionTimers == nil then self.MotionTimers = {} end
+		if self.OriginalStates == nil then self.OriginalStates = {} end
+		if self.PreparedStates == nil then self.PreparedStates = {} end
+		if self.PortraitRestStates == nil then self.PortraitRestStates = {} end
+	end
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms transform/alpha-separated motion presets are ready for screen and widget callers.
-		self.MotionTokens = {}
-		self.MotionTimers = {}
-		self.OriginalStates = {}
-		self.PreparedStates = {}
-		self.PortraitRestStates = {}
+		self:EnsureRuntimeState()
 		log("DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS,PORTRAIT")
 	end
 
 	method void AbortMotionKey(string key)
 		-- Drops in-flight motion when the target is already gone so restore cannot run on a dead entity.
-		if self.MotionTokens == nil then
-			self.MotionTokens = {}
+		self:EnsureRuntimeState()
+		if self.MotionTokens ~= nil then
+			self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
 		end
-		if self.MotionTimers == nil then
-			self.MotionTimers = {}
-		end
-		if self.OriginalStates == nil then
-			self.OriginalStates = {}
-		end
-		self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
-		local timerId = self.MotionTimers[key]
+		local timerId = self.MotionTimers ~= nil and self.MotionTimers[key] or nil
 		if timerId ~= nil and timerId > 0 then
 			_TimerService:ClearTimer(timerId)
 		end
-		self.MotionTimers[key] = nil
-		self.OriginalStates[key] = nil
+		if self.MotionTimers ~= nil then
+			self.MotionTimers[key] = nil
+		end
+		if self.OriginalStates ~= nil then
+			self.OriginalStates[key] = nil
+		end
 		if self.PreparedStates ~= nil then
 			self.PreparedStates[key] = nil
 		end
@@ -87,26 +90,18 @@ script UIPresentationMotionLogic extends Logic
 		if not isvalid(target) then
 			return
 		end
+		self:EnsureRuntimeState()
 		local key = tostring(target.Id)
-		local original = self.OriginalStates ~= nil and self.OriginalStates[key] or nil
-		if self.MotionTokens == nil then
-			self.MotionTokens = {}
-		end
+		local original = self.OriginalStates[key]
 		self.MotionTokens[key] = (self.MotionTokens[key] or 0) + 1
-		local timerId = self.MotionTimers ~= nil and self.MotionTimers[key] or nil
+		local timerId = self.MotionTimers[key]
 		if timerId ~= nil and timerId > 0 then
 			_TimerService:ClearTimer(timerId)
 		end
-		if self.MotionTimers ~= nil then
-			self.MotionTimers[key] = nil
-		end
+		self.MotionTimers[key] = nil
 		self:RestoreOriginal(target, original)
-		if self.OriginalStates ~= nil then
-			self.OriginalStates[key] = nil
-		end
-		if self.PreparedStates ~= nil then
-			self.PreparedStates[key] = nil
-		end
+		self.OriginalStates[key] = nil
+		self.PreparedStates[key] = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -115,6 +110,7 @@ script UIPresentationMotionLogic extends Logic
 		if not isvalid(target) or target.UITransformComponent == nil then
 			return
 		end
+		self:EnsureRuntimeState()
 		self:Cancel(target)
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then
 			return
@@ -130,7 +126,6 @@ script UIPresentationMotionLogic extends Logic
 			original.alpha = canvas.GroupAlpha
 			original.interactable = canvas.Interactable
 		end
-		if self.PreparedStates == nil then self.PreparedStates = {} end
 		self.OriginalStates[key] = original
 		self.PreparedStates[key] = true
 		transform.UIScale = Vector3(originalScale.x * 1.06, originalScale.y * 1.06, originalScale.z)
@@ -153,10 +148,10 @@ script UIPresentationMotionLogic extends Logic
 		if not isvalid(transformTarget) or transformTarget.UITransformComponent == nil then
 			return
 		end
+		self:EnsureRuntimeState()
 		local key = tostring(transformTarget.Id)
 		local transform = transformTarget.UITransformComponent
-		local prepared = presetKey == "SCREEN_ENTER" and self.PreparedStates ~= nil
-			and self.PreparedStates[key] == true
+		local prepared = presetKey == "SCREEN_ENTER" and self.PreparedStates[key] == true
 		local original = nil
 		local canvas = nil
 		local token = 0

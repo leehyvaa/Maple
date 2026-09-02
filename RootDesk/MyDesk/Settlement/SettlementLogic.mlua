@@ -212,6 +212,18 @@ script SettlementLogic extends Logic
 		local history = domains.history
 		log("DE-ARCH SETTLEMENT_RESUME_CONTRACT domainBundle=true run=" .. tostring(run.runId or ""))
 		local settlement = self:EnsureSettlement(run)
+		-- Inventory pressure is a recoverable pause, not a terminal settlement state. The player can
+		-- dismantle equipment between attempts; resume the idempotent inventory stage against the
+		-- immutable cargo instead of leaving every later claim permanently blocked.
+		if settlement.state == "BLOCKED_INVENTORY" then
+			-- Contract fixtures intentionally omit live player domains. Preserve their blocked-state
+			-- observation instead of trying to execute a real reward grant against an empty bundle.
+			if resources == nil or inventory == nil or characters == nil or history == nil then
+				return { ok = false, code = "INVENTORY_FULL", settlement = settlement }
+			end
+			settlement.state = "GRANT_INVENTORY"
+			log("DE-SETTLEMENT INVENTORY_RETRY settlement=" .. tostring(settlement.settlementId or ""))
+		end
 		local guard = 0
 		local settlementGuardLimit = _ResourceEconomyCatalogLogic:GetSettlementNumber("SETTLEMENT_GUARD_LIMIT")
 		while settlement.state ~= "COMPLETE"

@@ -51,7 +51,7 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 - `R.paper`(Base_Info_01)는 어두운 남색 플레이트다. 본문은 `C.cream`(#FFF7E8), 컬럼 라벨은 `C.gold`(#F7C94B)를 쓴다. 이 플레이트에 `C.ink`를 얹으면 읽을 수 없다.
 - 이 엠블럼 12개를 넣기 위해 `uiEntityMax`를 173 → 190으로 올렸다(측정 185 + 여유 5, 소유자 결정). **다음에 이 화면에 엔티티가 더 필요하면 재상향이 아니라 12행을 프리팹 템플릿 1개 + 런타임 `Clone`으로 전환한다.** 근거와 참조 구현은 `Docs/Architecture_Audit_Report.md`의 2026-08-31 항목에 있다.
 - `리그 진행하기`는 `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")`만 요청한다. 뷰의 `Open()`을 직접 부르지 않는다.
-- 진행권이 0이면 `리그 진행하기`를 비활성화하고 충전 버튼을 안내한다. 충전 실패 코드(보유 상한·일일 한도·잔액 부족)는 그대로 문구로 바꿔 표시하고 낙관적 갱신하지 않는다.
+- 새 경기를 열 진행권이 없고, 이어할 pending match도 없고, 미확인 경기 정산도 없으면 `리그 진행하기`를 비활성화하고 충전 버튼을 안내한다. 미확인 정산(`settlement.available`)이나 이미 열린 경기(`pendingMatchOpen`)가 있으면 진행권이 0이어도 버튼을 켜 둔다. HOME은 정산을 자동으로 띄우지 않으므로, 그 버튼이 리그 화면으로 들어가는 유일한 명시 진입점이다. 충전 실패 코드(보유 상한·일일 한도·잔액 부족)는 그대로 문구로 바꿔 표시하고 낙관적 갱신하지 않는다.
 
 ### 2.2 리그 출전 편성 화면 (`LeagueEntryUI`)
 
@@ -126,7 +126,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 등급과 던전은 각각 단일 선택 그룹이다. 실제 `SelectedGrade` 및 `SelectedDungeon.dungeonId`와 일치하는 버튼만 선택 강조색을 사용하고, 나머지 버튼은 모두 같은 중립 배경 RUID·배경색·글자색을 사용한다.
 - hover·pressed·포커스 표현은 일시적인 입력 피드백이며 저장된 선택 강조를 대신하지 않는다. 목록의 첫 항목에 별도 배경 리소스나 정적 색상을 적용하지 않는다.
 - 등급을 변경하면 기존 던전 선택과 던전 강조를 함께 해제한다.
-- 하급 던전 배경은 `DUN_LOW_FOREST → d025b2a8ae064e9a83f73164028782fa`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`로 매핑한다.
+- 하급 던전 배경은 `DUN_LOW_FOREST → d025b2a8ae064e9a83f73164028782fa`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`, `DUN_LOW_SNOW → d56b34dafcd94816a6ac3c81744f482a`, `DUN_LOW_UNDERWATER → 2243d962cd2547c48a4b1cfc2c0fb595`로 매핑한다.
 - 이 자산은 `sprite` 타입이며 `ExpeditionDispatchUI/ScreenRoot/Window/Content` 엔티티의 `SpriteGUIRendererComponent.ImageRUID`로 적용한다.
 - 다른 등급 선택, 취소로 1번 소대 화면 복귀, 또는 탐험 선택 화면 종료 시 `Content.ImageRUID`는 항상 `c26a3cc43a2347979a54ad4d35292271`로 복원한다. 런타임 `DataRef` 문자열을 다시 읽어 복원값으로 쓰지 않는다.
 - 던전 카드를 누르면 상세와 현재 소대 전투력을 먼저 갱신하며, 하단 `선택완료`를 눌러야 출전 대원 선택으로 이동한다.

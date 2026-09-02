@@ -29,6 +29,11 @@ script LeagueSettlementFlowLogic extends Logic
 		end
 		local settlement = leagueData.settlement
 		if self.ActiveFlow ~= nil and self.ActiveFlow.settlementId == (settlement.settlementId or "") then
+			self.ActiveFlow.onFinished = onFinished or self.ActiveFlow.onFinished
+			self.ActiveFlow.returnAction = returnAction ~= "" and returnAction or self.ActiveFlow.returnAction
+			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", _HttpService:JSONEncode({
+				settlement = settlement
+			}))
 			return true
 		end
 
@@ -80,7 +85,7 @@ script LeagueSettlementFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestSettlementAck(string returnStage)
-		-- Sends the settlement ACK RPC with clientActionId tracking.
+		-- Sends the settlement ACK RPC with clientActionId tracking and timeout recovery.
 		if self.ActiveFlow == nil or self.PendingAckActionId ~= "" then
 			return
 		end
@@ -97,6 +102,14 @@ script LeagueSettlementFlowLogic extends Logic
 
 		self.AckReturnStage = returnStage
 		self.PendingAckActionId = "league-ack-" .. _UtilLogic:NewGuid()
+		local currentActionId = self.PendingAckActionId
+		_TimerService:SetTimerOnce(function()
+			if self.PendingAckActionId == currentActionId then
+				log_warning("DE-LEAGUE SETTLEMENT_ACK_TIMEOUT actionId=" .. tostring(currentActionId))
+				self.PendingAckActionId = ""
+			end
+		end, 5.0)
+
 		_GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement(
 			bridge,
 			self.ActiveFlow.settlementId,

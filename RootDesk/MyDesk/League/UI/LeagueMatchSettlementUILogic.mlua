@@ -88,6 +88,30 @@ script LeagueMatchSettlementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RefreshLocalizedView()
+		-- Re-renders localized static and dynamic text when locale changes.
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self.CachedSettlement ~= nil then
+			self:RenderSettlement(self.CachedSettlement)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Resets active session state on screen transition.
+		self.CachedSettlement = nil
+		self:Close()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refreshes localized views when language preference changes.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
+			self:RefreshLocalizedView()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderSettlement(table s)
 		-- Populates the match rows, score breakdown, and player summary.
 		local window = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window")
@@ -100,9 +124,9 @@ script LeagueMatchSettlementUILogic extends Logic
 		if isvalid(tierTextEntity) and tierTextEntity.TextGUIRendererComponent ~= nil then
 			local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", s.tierId or "", tostring(s.tierId or ""))
 			local phaseLabel = s.phase == "PLAYOFF"
-				and _PresentationCopyCatalogLogic:Text("ui.league.048")
-				or (tostring(s.roundIndex) .. _PresentationCopyCatalogLogic:Text("ui.league.049"))
-			local settlementLabel = _PresentationCopyCatalogLogic:Text("ui.league.050")
+				and _PresentationCopyCatalogLogic:Text("ui.league.050")
+				or (tostring(s.roundIndex or 1) .. " " .. _PresentationCopyCatalogLogic:Text("ui.league.032"))
+			local settlementLabel = _PresentationCopyCatalogLogic:Text("ui.league.042")
 			tierTextEntity.TextGUIRendererComponent.Text = tierName .. " · " .. phaseLabel .. " " .. settlementLabel
 		end
 
@@ -143,7 +167,7 @@ script LeagueMatchSettlementUILogic extends Logic
 		-- Renders a single match row with rank, emblem, team name, score, and points gained.
 		local rankText = rowEntity:GetChildByName("RankText")
 		if isvalid(rankText) and rankText.TextGUIRendererComponent ~= nil then
-			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.044")
+			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
 			rankText.TextGUIRendererComponent.Text = tostring(entry.placement or index) .. rankUnit
 		end
 
@@ -185,14 +209,14 @@ script LeagueMatchSettlementUILogic extends Logic
 
 		local placementVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PlacementValueText")
 		if isvalid(placementVal) and placementVal.TextGUIRendererComponent ~= nil then
-			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.044")
+			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
 			placementVal.TextGUIRendererComponent.Text = tostring(summary.placement or 1) .. rankUnit
 		end
 
 		local pointsVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText")
 		if isvalid(pointsVal) and pointsVal.TextGUIRendererComponent ~= nil then
 			local pts = summary.gainedPoints or 0
-			local pointsLabel = _PresentationCopyCatalogLogic:Text("ui.league.047")
+			local pointsLabel = _PresentationCopyCatalogLogic:Text("ui.league.045")
 			pointsVal.TextGUIRendererComponent.Text = pointsLabel .. " " .. (pts >= 0 and "+" or "") .. tostring(pts) .. "P"
 		end
 

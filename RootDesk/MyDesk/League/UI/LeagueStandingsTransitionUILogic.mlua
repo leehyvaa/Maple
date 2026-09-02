@@ -81,15 +81,14 @@ script LeagueStandingsTransitionUILogic extends Logic
 		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
 		local sub = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/TierSeasonText")
 		if isvalid(sub) and sub.TextGUIRendererComponent ~= nil then
-			local seasonPrefix = _PresentationCopyCatalogLogic:Text("ui.league.054")
-			local transitionSuffix = _PresentationCopyCatalogLogic:Text("ui.league.055")
-			sub.TextGUIRendererComponent.Text = tierName .. " · " .. seasonPrefix .. " "
-				.. tostring(settlement.seasonIndex or 1) .. " " .. transitionSuffix
+			local roundText = _PresentationCopyCatalogLogic:Text("ui.league.032")
+			local transitionText = _PresentationCopyCatalogLogic:Text("ui.league.048")
+			sub.TextGUIRendererComponent.Text = tierName .. " · " .. tostring(settlement.seasonIndex or 1) .. " " .. roundText .. " " .. transitionText
 		end
 
 		-- Set initial ActionButton & Status text
-		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.051"))
-		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.056"))
+		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
+		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
 
 		-- Prepare and play animator
 		_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, settlement.transitionRows, settlement.standingsTransition)
@@ -98,6 +97,45 @@ script LeagueStandingsTransitionUILogic extends Logic
 		_LeagueStandingsTransitionAnimatorLogic:PlayAnimation(settlement.standingsTransition, function()
 			self:OnAnimationFinished()
 		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshLocalizedView()
+		-- Re-renders localized headers and button states on locale update.
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self.CachedSettlement ~= nil then
+			local settlement = self.CachedSettlement
+			local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
+			local sub = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/TierSeasonText")
+			if isvalid(sub) and sub.TextGUIRendererComponent ~= nil then
+				local roundText = _PresentationCopyCatalogLogic:Text("ui.league.032")
+				local transitionText = _PresentationCopyCatalogLogic:Text("ui.league.048")
+				sub.TextGUIRendererComponent.Text = tierName .. " · " .. tostring(settlement.seasonIndex or 1) .. " " .. roundText .. " " .. transitionText
+			end
+			if _LeagueStandingsTransitionAnimatorLogic.AnimState == "DONE" then
+				self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
+				self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.043"))
+			else
+				self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
+				self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Resets active session state on screen transition.
+		_LeagueStandingsTransitionAnimatorLogic:Cancel()
+		self.CachedSettlement = nil
+		self:Close()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refreshes localized views when language preference changes.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
+			self:RefreshLocalizedView()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -130,8 +168,8 @@ script LeagueStandingsTransitionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnAnimationFinished()
 		-- Switches button state from skip to confirm once transition completes.
-		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
-		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.053"))
+		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
+		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.043"))
 	end
 
 	@ExecSpace("ClientOnly")

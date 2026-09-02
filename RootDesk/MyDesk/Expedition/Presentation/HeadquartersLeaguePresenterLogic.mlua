@@ -33,20 +33,41 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean CanEnterFromHome(table league)
+		-- HOME's start button must stay clickable for resume paths, not only a fresh ticketed match.
+		if league == nil then
+			return true
+		end
+		if league.settlement ~= nil and league.settlement.available == true then
+			return true
+		end
+		if league.pendingMatchOpen == true then
+			return true
+		end
+		local ticket = league.ticket
+		local balance = ticket ~= nil and (ticket.balance or 0) or 0
+		return league.matchAvailable == true and balance > 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OpenLeagueEntry(HeadquartersUILogic view)
 		-- Hands ownership to the league entry screen where the round's three members are chosen.
 		if view == nil then
 			return
 		end
 		local league = view.LatestLeague
-		local hasPendingSettlement = league ~= nil and league.settlement ~= nil
-			and league.settlement.available == true
-		if not hasPendingSettlement and league ~= nil and league.matchAvailable ~= true then
-			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
-			return
-		end
-		if not hasPendingSettlement and league ~= nil and league.ticket ~= nil
-			and (league.ticket.balance or 0) < 1 then
+		log("DE-LEAGUE HOME_START_CLICK matchAvailable="
+			.. tostring(league ~= nil and league.matchAvailable)
+			.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
+			.. " settlement=" .. tostring(league ~= nil and league.settlement ~= nil
+				and league.settlement.available == true)
+			.. " tickets=" .. tostring(league ~= nil and league.ticket ~= nil
+				and (league.ticket.balance or 0) or 0))
+		if league ~= nil and not self:CanEnterFromHome(league) then
+			if league.matchAvailable ~= true then
+				view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
+				return
+			end
 			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.011"))
 			return
 		end
@@ -221,7 +242,12 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			view.LeagueStartButton.Entity.TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.league.007")
 				.. " (" .. tostring(balance) .. "/" .. tostring(maximum) .. ")"
-			view.LeagueStartButton.Enable = league ~= nil and league.matchAvailable == true and balance > 0
+			view.LeagueStartButton.Enable = self:CanEnterFromHome(league)
+			log("DE-LEAGUE HOME_START_ENABLE enable="
+				.. tostring(view.LeagueStartButton.Enable)
+				.. " matchAvailable=" .. tostring(league ~= nil and league.matchAvailable)
+				.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
+				.. " tickets=" .. tostring(balance))
 		end
 		if isvalid(view.LeagueRechargeButton) then
 			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0

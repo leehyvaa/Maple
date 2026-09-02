@@ -326,24 +326,14 @@ for (let i = 1; i <= 12; i++) {
     color: "#F0F0F0",
   });
 
-  text(`${rowPath}/DeltaBadge/DeltaArrowText`, "-", {
+  text(`${rowPath}/DeltaBadge/DeltaText`, "-", {
     anchor: "middle-center",
     pivot: [0.5, 0.5],
-    pos: [-16, 0],
-    rect_size: [24, 28],
+    pos: [0, 0],
+    rect_size: [70, 28],
     size: 18,
     font_style: 1,
     color: C.muted,
-  });
-
-  text(`${rowPath}/DeltaBadge/DeltaNumberText`, "", {
-    anchor: "middle-center",
-    pivot: [0.5, 0.5],
-    pos: [16, 0],
-    rect_size: [32, 28],
-    size: 18,
-    font_style: 1,
-    color: C.ink,
   });
 }
 

@@ -204,11 +204,17 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void EnsureInitialized()
+		if self.ScreenEntities == nil or self.Handlers == nil then
+			_HeadquartersUIViewBindingLogic:Bind(self)
+			_HeadquartersLifecycleSupportLogic:RegisterView("default", self)
+			_HeadquartersLifecycleSupportLogic:SupportOnBeginPlay("default")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_HeadquartersUIViewBindingLogic:Bind(self)
-		_HeadquartersLifecycleSupportLogic:RegisterView("default", self)
-		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
-		_HeadquartersLifecycleSupportLogic:SupportOnBeginPlay("default")
+		self:EnsureInitialized()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -227,6 +233,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string screenId)
 		-- Opens the owning client UI surface.
+		self:EnsureInitialized()
 		self.ScreenRoot.Enable = true
 		if screenId == "HOME" then
 			self.History = {}
