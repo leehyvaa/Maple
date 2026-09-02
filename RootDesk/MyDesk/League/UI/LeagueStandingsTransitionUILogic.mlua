@@ -87,6 +87,9 @@ script LeagueStandingsTransitionUILogic extends Logic
 		end
 
 		-- Set initial ActionButton & Status text
+		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
+			self.ActionButtonEntity.ButtonComponent.Enable = true
+		end
 		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
 		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
 
@@ -142,6 +145,9 @@ script LeagueStandingsTransitionUILogic extends Logic
 	method void Close()
 		-- Cancels active animator and hides the Stage 2 standings transition screen.
 		_LeagueStandingsTransitionAnimatorLogic:Cancel()
+		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
+			self.ActionButtonEntity.ButtonComponent.Enable = true
+		end
 		if isvalid(self.ScreenRoot) then
 			self.ScreenRoot.Enable = false
 		end
@@ -179,7 +185,9 @@ script LeagueStandingsTransitionUILogic extends Logic
 			_LeagueStandingsTransitionAnimatorLogic:SnapToFinal(self.CachedSettlement.standingsTransition)
 			self:OnAnimationFinished()
 		else
-			-- Keep the completed standings modal visible until ACK completion navigates to its owner.
+			if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
+				self.ActionButtonEntity.ButtonComponent.Enable = false
+			end
 			_LeagueSettlementFlowLogic:OnStage2ConfirmClicked()
 		end
 	end

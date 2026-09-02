@@ -154,6 +154,9 @@ script LeagueSettlementFlowLogic extends Logic
 		self.ActiveFlow = nil
 		self.AckReturnStage = ""
 
+		_LeagueStandingsTransitionUILogic:Close()
+		_LeagueMatchSettlementUILogic:Close()
+
 		if onFinished ~= nil then
 			onFinished()
 		end
@@ -161,6 +164,9 @@ script LeagueSettlementFlowLogic extends Logic
 			log("DE-LEAGUE SETTLEMENT_RETURN action=" .. returnAction
 				.. " id=" .. tostring(finishedSettlementId))
 			_UIScreenStateLogic:Navigate(returnAction, "")
+		elseif onFinished == nil then
+			log("DE-LEAGUE SETTLEMENT_DEFAULT_RETURN id=" .. tostring(finishedSettlementId))
+			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
 		end
 	end
 

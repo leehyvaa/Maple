@@ -54,7 +54,7 @@ script GameRequestBridgeOperatorLogic extends Logic
 			result = { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 }
 		else
 			result = _OperatorCommandLogic:ExecuteForUser(userId, commandText)
-			result.payloadJson = _HttpService:JSONEncode(result)
+			result.payloadJson = bridge:EncodeJsonSafe(result)
 			result.version = 2
 		end
 		bridge:ReceiveTrackedResult("ExecuteOperatorCommand", result.ok == true, result.code or "UNKNOWN",

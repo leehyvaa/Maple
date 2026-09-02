@@ -320,32 +320,35 @@ script PostSettlementGrowthQueueLogic extends Logic
 		if envelope == nil then
 			return
 		end
-		if envelope.action == "LoadCached" or envelope.action == "Load" then
+		local operation = event.Action
+		if operation == "LoadCached" or operation == "Load" then
 			if not self.WaitingLoad then
 				return
 			end
 			self.WaitingLoad = false
-			if not envelope.ok or envelope.snapshot == nil then
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			if not envelope.ok or payload == nil then
 				log_warning("DE-GROWTH-Q LOAD_FAILED code=" .. tostring(envelope.code))
 				self:FinishQueue()
 				return
 			end
-			self.Snapshot = envelope.snapshot
+			self.Snapshot = payload
 			log("DE-GROWTH-Q SNAPSHOT_LOADED pending=" .. tostring(self:CountPendingOffers(self.Snapshot)))
 			self:ContinueQueue()
 			return
 		end
-		if envelope.action == "ResolveLevelUp" then
+		if operation == "ResolveLevelUp" then
 			if not self.WaitingResolve then
 				return
 			end
 			self.WaitingResolve = false
-			if not envelope.ok or envelope.snapshot == nil then
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			if not envelope.ok or payload == nil then
 				log_warning("DE-GROWTH-Q RESOLVE_FAILED code=" .. tostring(envelope.code))
 				self:FinishQueue()
 				return
 			end
-			self.Snapshot = envelope.snapshot
+			self.Snapshot = payload
 			local character = self:FindCharacter(self.CurrentCharacterId)
 			local offer = self.LastResolvedOffer
 			if character ~= nil and offer ~= nil then

@@ -804,7 +804,7 @@ script AutoExplorationUILogic extends Logic
 			local league = self.PendingLeagueData
 			local squadId = self.SelectedSquadId
 			local jobId = self.Job ~= nil and self.Job.jobId or ""
-			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlow(league, function()
+			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(league, function()
 				self.ReturnHomeAfterAutoAck = true
 				local bridge = self:GetBridge()
 				if bridge ~= nil and squadId ~= "" and jobId ~= "" then
@@ -825,7 +825,7 @@ script AutoExplorationUILogic extends Logic
 						_UIScreenStateLogic:Navigate("OPEN_AUTO", _HttpService:JSONEncode({ squadId = squadId }))
 					end
 				end
-			end)
+			end, "OPEN_PRODUCT_HOME")
 			if started then
 				self.PendingLeagueData = nil
 				self:ClearTimer()
