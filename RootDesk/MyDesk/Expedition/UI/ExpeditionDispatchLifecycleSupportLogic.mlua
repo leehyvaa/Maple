@@ -60,6 +60,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if isvalid(view.ConfirmMembersEntity) then
 			view.ConfirmMembersEntity.Enable = false
 		end
+		if isvalid(view.ManualEmergencyConfirmRoot) then
+			view.ManualEmergencyConfirmRoot.Enable = false
+		end
 		local detailPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel"
 		view.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
 		view.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
@@ -168,6 +171,16 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				-- Invokes OpenFormation with the value captured for this button.
 				view:OpenFormation(3)
 			end)
+		view.Handlers.manualEmergency1 = _UIScreenStateLogic:BindClick(view.Handlers,
+			view.ManualEmergencyExit1Button.Entity, function() view:OpenManualEmergencyExit(1) end)
+		view.Handlers.manualEmergency2 = _UIScreenStateLogic:BindClick(view.Handlers,
+			view.ManualEmergencyExit2Button.Entity, function() view:OpenManualEmergencyExit(2) end)
+		view.Handlers.manualEmergency3 = _UIScreenStateLogic:BindClick(view.Handlers,
+			view.ManualEmergencyExit3Button.Entity, function() view:OpenManualEmergencyExit(3) end)
+		view.Handlers.manualEmergencyYes = _UIScreenStateLogic:BindClick(view.Handlers,
+			view.ManualEmergencyConfirmYesButton.Entity, view.ConfirmManualEmergencyExit)
+		view.Handlers.manualEmergencyNo = _UIScreenStateLogic:BindClick(view.Handlers,
+			view.ManualEmergencyConfirmNoButton.Entity, view.CloseManualEmergencyExit)
 		view.Handlers.manual = _UIScreenStateLogic:BindClick(view.Handlers, view.ManualButton.Entity, view.StartManual)
 		view.Handlers.auto = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoButton.Entity, view.StartAuto)
 		if isvalid(view.ConfirmMembersEntity) then
@@ -193,6 +206,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.SelectedMemberIds = {}
 		view.SelectedDetailCharacterId = ""
 		view.SelectedGrade = ""
+		view.PendingManualEmergencyRunId = ""
+		view.ManualEmergencyConfirmRoot.Enable = false
 		view.VisibleDungeons = nil
 		view.DungeonPage = 1
 		view.RequestPhase = "LOADING:INITIAL"
@@ -382,12 +397,16 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.ManualSquadId = manual ~= nil and (manual.squadId or view.Snapshot.activeSquadId) or ""
 		local squadButtons = { view.Squad1Button, view.Squad2Button, view.Squad3Button }
 		local formationButtons = { view.Formation1Button, view.Formation2Button, view.Formation3Button }
+		local emergencyButtons = { view.ManualEmergencyExit1Button, view.ManualEmergencyExit2Button,
+			view.ManualEmergencyExit3Button }
 		for index, button in ipairs(squadButtons) do
 			local squad = view:GetSquad(index)
 			local formation = formationButtons[index]
+			local emergency = emergencyButtons[index]
 			button.Entity.Enable = squad ~= nil
 			formation.Entity.Enable = squad ~= nil
 			formation.Enable = false
+			emergency.Entity.Enable = false
 			if squad ~= nil then
 				local status = _PresentationCopyCatalogLogic:Text("ui.dispatch.009")
 				local lockReason = view:GetSquadJobLockReason(squad)
@@ -396,6 +415,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					and job == nil and lockReason == ""
 				if view.ManualSquadId == squad.squadId then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.010")
+					emergency.Entity.Enable = true
+					emergency.Enable = view.RequestPhase == "IDLE"
+					view:SetButtonText(emergency, _PresentationCopyCatalogLogic:Text("ui.manual.091"))
 				elseif job ~= nil then
 					local displayState = view:ResolveAutoDisplayState(job)
 					if displayState == "SETTLEMENT" then
@@ -434,6 +456,12 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local ownsInitialLoad = operation == "Load" and view.RequestPhase == "LOADING:INITIAL"
 		local ownsRefreshLoad = operation == "Load" and view.RequestPhase == "LOADING:REFRESH"
 		local ownsSetSquad = operation == "SetSquad" and view.RequestPhase == "COMMAND:SET_SQUAD"
+		local ownsEmergencyAbandon = operation == "ManualCommand"
+			and view.RequestPhase == "COMMAND:ABANDON_MANUAL_EMERGENCY"
+		local ownsEmergencyClaim = operation == "ClaimResult"
+			and view.RequestPhase == "COMMAND:CLAIM_MANUAL_EMERGENCY"
+		local ownsEmergencyReload = operation == "Load"
+			and view.RequestPhase == "LOADING:MANUAL_EMERGENCY"
 		local ownsWarDispatch = operation == "AllianceWarDispatch" and view.DispatchPurpose == "ALLIANCE_WAR"
 		if ownsWarDispatch then
 			if envelope.ok ~= true then
@@ -446,7 +474,48 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			_UIScreenStateLogic:Navigate("SHOW_BASE", "")
 			return
 		end
-		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad then
+		if ownsEmergencyAbandon then
+			if envelope.ok ~= true then
+				view.RequestPhase = "LOADING:MANUAL_EMERGENCY"
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
+				local recoveryBridge = view:GetBridge()
+				if recoveryBridge ~= nil then
+					recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), false)
+				else
+					view.RequestPhase = "IDLE"
+				end
+				return
+			end
+			local claimBridge = view:GetBridge()
+			if claimBridge == nil then
+				view.RequestPhase = "IDLE"
+				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
+				return
+			end
+			view.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
+			_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
+				view.PendingManualEmergencyRunId, envelope.version,
+				"dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid())
+			log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(view.PendingManualEmergencyRunId)
+				.. " version=" .. tostring(envelope.version))
+			return
+		end
+		if ownsEmergencyClaim then
+			view.RequestPhase = "LOADING:MANUAL_EMERGENCY"
+			view.StatusText.Text = envelope.ok == true
+				and _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
+				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
+			local reloadBridge = view:GetBridge()
+			if reloadBridge ~= nil then
+				reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), false)
+			else
+				view.RequestPhase = "IDLE"
+			end
+			log("DE-DISPATCH MANUAL_EMERGENCY_CLAIM_RESULT ok=" .. tostring(envelope.ok)
+				.. " runId=" .. tostring(view.PendingManualEmergencyRunId))
+			return
+		end
+		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad and not ownsEmergencyReload then
 			return
 		end
 		if envelope.ok ~= true then
@@ -507,6 +576,12 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(view.SelectedDetailCharacterId))
 		else
 			view.RequestPhase = "IDLE"
+			if ownsEmergencyReload then
+				view.PendingManualEmergencyRunId = ""
+				view.ManualEmergencyConfirmRoot.Enable = false
+				log("DE-DISPATCH MANUAL_EMERGENCY_RELOADED active="
+					.. tostring(view.Snapshot.activeRun ~= nil and view.Snapshot.activeRun.state or "NONE"))
+			end
 			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
 			view:SetStep("SQUADS")
 		end
