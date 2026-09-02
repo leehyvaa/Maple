@@ -114,7 +114,10 @@ script PendingJobSupportLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, job = data.jobs[jobKey] }
 		end
 		local old = data.jobs[jobKey]
-		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then
+		if old ~= nil then
+			log_warning("DE-AUTO START_EXISTING_BLOCKED squad=" .. tostring(squadId)
+				.. " state=" .. tostring(old.state or "nil")
+				.. " job=" .. tostring(old.jobId or "nil"))
 			return { ok = false, code = "AUTO_JOB_ACTIVE", mutated = false }
 		end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
@@ -622,7 +625,10 @@ script PendingJobSupportLogic extends Logic
 			return { ok = true, code = "OK", duplicate = true, selectedPower = 0 }
 		end
 		local old = data.jobs ~= nil and data.jobs[jobKey] or nil
-		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then
+		if old ~= nil then
+			log_warning("DE-AUTO PREFLIGHT_EXISTING_BLOCKED squad=" .. tostring(squadId)
+				.. " state=" .. tostring(old.state or "nil")
+				.. " job=" .. tostring(old.jobId or "nil"))
 			return { ok = false, code = "AUTO_JOB_ACTIVE" }
 		end
 		if resources == nil then

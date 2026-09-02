@@ -174,8 +174,11 @@ script GameRequestBridgeExplorationLogic extends Logic
 		local league = _LeagueApplicationLogic:SettleAutoMatch(bridge.Entity, jobId, job, clientActionId)
 		if league.ok and league.league ~= nil then
 			claimed.league = league.league
-			result.payloadJson = _HttpService:JSONEncode(claimed)
-			log("DE-LEAGUE AUTO_SETTLE_ATTACHED job=" .. tostring(jobId))
+			result.payloadJson = bridge:EncodeJsonSafe(claimed)
+			local settlementId = league.league.settlement ~= nil and tostring(league.league.settlement.settlementId or "") or ""
+			log("DE-LEAGUE AUTO_SETTLE_ATTACHED job=" .. tostring(jobId)
+				.. " settlementId=" .. settlementId
+				.. " bytes=" .. tostring(string.len(result.payloadJson or "")))
 		elseif not league.ok then
 			log_warning("DE-LEAGUE AUTO_SETTLE_SKIPPED job=" .. tostring(jobId)
 				.. " code=" .. tostring(league.code))
