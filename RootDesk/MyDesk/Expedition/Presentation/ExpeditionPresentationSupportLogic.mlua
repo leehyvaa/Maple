@@ -90,47 +90,70 @@ script ExpeditionPresentationSupportLogic extends Logic
 				view:SetUiState("ERROR", "INVALID_PAYLOAD")
 				return
 			end
-			if result.snapshot ~= nil then
-				view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
-				view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
-			else
-				view:ApplyResourceHud(result.gold, nil, nil)
+
+			local previousSnapshot = nil
+			if view.SnapshotJson ~= nil and view.SnapshotJson ~= "" then
+				pcall(function() previousSnapshot = _HttpService:JSONDecode(view.SnapshotJson) end)
 			end
-			view.ResultText.Text = _ReportProjectorLogic:Project(result.reportFacts, result.cargo)
-			view.SettlementShown = true
-			view.LeagueSettlementFlowOwnsResult = false
-			view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
-			view:SetScreen("RESULT")
-			log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
+			local prevGold = previousSnapshot ~= nil and previousSnapshot.gold or 0
+			local newGold = result.snapshot ~= nil and result.snapshot.gold or (prevGold + (result.cargo and result.cargo.gold or 0))
 
-			local hasLeagueSettlement = result.league ~= nil
-				and result.league.settlement ~= nil
-				and result.league.settlement.available == true
-
-			if hasLeagueSettlement then
-				local nextRoute = "OPEN_PRODUCT_HOME"
-				view.LeagueSettlementFlowOwnsResult = true
-				local started = _LeagueSettlementFlowLogic:TryStartSettlementFlow(result.league, function()
-					view.SettlementShown = false
-					view.LeagueSettlementFlowOwnsResult = false
-					view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
-					if result.snapshot ~= nil then
-						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, true)
-					else
-						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, true)
-					end
-				end)
-				if not started then
-					log_error("DE-LEAGUE SETTLEMENT_FLOW_START_FAILED")
-					view:SetUiState("ERROR", "LEAGUE_SETTLEMENT_FLOW_FAILED")
-				end
-			else
-				local nextRoute = "OPEN_DUNGEON_EXPEDITION"
+			local function ContinueClaimResult()
 				if result.snapshot ~= nil then
-					_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, false)
+					view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
+					view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
 				else
-					_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, false)
+					view:ApplyResourceHud(result.gold, nil, nil)
 				end
+				view.ResultText.Text = _ReportProjectorLogic:Project(result.reportFacts, result.cargo)
+				view.SettlementShown = true
+				view.LeagueSettlementFlowOwnsResult = false
+				view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
+				view:SetScreen("RESULT")
+				log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
+
+				local hasLeagueSettlement = result.league ~= nil
+					and result.league.settlement ~= nil
+					and result.league.settlement.available == true
+
+				if hasLeagueSettlement then
+					local nextRoute = "OPEN_PRODUCT_HOME"
+					view.LeagueSettlementFlowOwnsResult = true
+					local started = _LeagueSettlementFlowLogic:TryStartSettlementFlow(result.league, function()
+						view.SettlementShown = false
+						view.LeagueSettlementFlowOwnsResult = false
+						view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
+						if result.snapshot ~= nil then
+							_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, true)
+						else
+							_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, true)
+						end
+					end)
+					if not started then
+						log_error("DE-LEAGUE SETTLEMENT_FLOW_START_FAILED")
+						view:SetUiState("ERROR", "LEAGUE_SETTLEMENT_FLOW_FAILED")
+					end
+				else
+					local nextRoute = "OPEN_DUNGEON_EXPEDITION"
+					if result.snapshot ~= nil then
+						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, false)
+					else
+						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, false)
+					end
+				end
+			end
+
+			if result.cargo ~= nil and result.cargo.manaSettlement ~= nil and #(result.cargo.manaSettlement.rows or {}) > 0 then
+				_RewardSummaryUILogic:OpenFinalSettlement({
+					cargo = result.cargo,
+					previousGold = prevGold,
+					newGold = newGold,
+					energy = previousSnapshot and previousSnapshot.energy or (result.snapshot and result.snapshot.energy or nil),
+					wallet = previousSnapshot and previousSnapshot.wallet or (result.snapshot and result.snapshot.wallet or nil),
+					onCompleted = ContinueClaimResult
+				})
+			else
+				ContinueClaimResult()
 			end
 		end
 	end

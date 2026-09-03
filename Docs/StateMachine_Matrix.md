@@ -31,8 +31,9 @@
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
 | Any active step | Generic `Load` response arrives after a newer local tutorial advance | Same `grantGeneration` and incoming step order is lower than the current step, or a non-terminal snapshot would replace a terminal state | Log `DE-TUTORIAL LOAD_STALE_IGNORED` and keep current presentation/progress; the in-flight newer save remains authoritative | Same step |
 | Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState`, navigate home, grant the next 1+1 bundle | `STEP_OPEN_SCOUT` |
+| Any league state | Maker-only `leagueticket [count]` | Non-published runtime and valid player owner | Grant `count` (default 10) league tickets to `PlayerLeagueComponent`, reset recharge count, commit atomic save, notify client | Same state with recharged balance |
 
-The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals.
+The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals. Developer command `leagueticket` (aliases: `leagueticketrecharge`, `ticketrecharge`, `league.ticket`) grants 10 passes by default for QA testing without deducting dimension crystals.
 
 ## Manual Immediate Reward Summary
 

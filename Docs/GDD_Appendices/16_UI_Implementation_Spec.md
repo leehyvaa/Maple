@@ -79,6 +79,30 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
   - **상시 진입점**: HOME 리그 패널의 `LeagueProfileButton`(`탐험대 이름·마크`). 게이트가 1회로 끝나므로 이후 변경은 이 버튼이 유일한 경로다.
 - 미설정 상태로 닫는 것을 허용한다. 이름이 비면 순위표는 로컬라이즈된 생성 팀명으로 폴백하므로 빈 이름이 화면에 노출되지 않는다.
 
+### 2.4 리그 매치 결산 화면 (`LeagueMatchSettlementUI`)
+
+탐험대 리그 경기(수동 또는 자동)가 종료되고 정산이 완료되었을 때 실행되는 **1단계 결산 모달**이다.
+
+- 진입: `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", "")`
+- 구성: `ScreenRoot/Dim` + `ModalPanel/Header` + `SummaryCard`(조우 던전 정보, 라운드, 획득 승점) + `RankPanel`(조우 6팀 순위, 마크, 팀명, 성과 점수) + `DetailPanel`(정상 탈출, 회수 자원, 토큰, 보스 토벌 등 성과 점수 환산 명세) + `NextButton`([다음]).
+- 데이터 바인딩: `LeagueSettlementFlowLogic`이 서버에서 수신한 `settlement` DTO를 `LeagueMatchSettlementUILogic:Open(settlement, onNext)`으로 전달하여 화면을 렌더링합니다.
+- 조작 및 화면 전이: [다음] 버튼 클릭 시 `onNext` 콜백을 트리거하여 2단계 순위 변동 화면(`LeagueStandingsTransitionUI`)으로 전이합니다.
+- 정규 리그가 아닌 플레이오프 또는 단일 경기 모드일 경우 순위 변동 화면을 건너뛰고 즉시 ACK 및 복귀를 수행할 수 있습니다.
+
+### 2.5 리그 12팀 순위 변동 연출 화면 (`LeagueStandingsTransitionUI`)
+
+매치 결산 후 현재 라운드의 결과가 12팀 전체 리그 순위표에 반영되는 과정을 시각화하는 **2단계 애니메이션 연출 모달**이다.
+
+- 진입: `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_STANDINGS_TRANSITION", "")`
+- 구성: `ScreenRoot/Dim` + `ModalPanel/Header` + `StandingsPanel`(12팀 순위 카드 슬롯, 이전 순위·변동 화살표·새 순위·마크·팀명·승점) + `TierIndicator`(승격권/잔류권/강등선 구분선) + `ActionButton`([확인]/[건너뛰기]).
+- 연출 및 애니메이션 (`LeagueStandingsTransitionAnimatorLogic`):
+  - 이전 라운드 순위표 상태에서 시작하여, 각 팀의 순위 변동 롤/슬라이드 모션을 단계적으로 재생합니다.
+  - 연출 도중 `ActionButton`([건너뛰기])을 누르면 애니메이션을 즉시 완료 상태(최종 순위표)로 건너뜁니다.
+  - 연출이 완료되면 버튼이 [확인]으로 전환됩니다.
+- 서버 ACK 및 화면 복귀:
+  - [확인] 클릭 시 즉시 버튼을 비활성화하여 중복 클릭을 방지하고, `GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement`를 서버에 전송합니다.
+  - 서버 ACK 성공 시 두 결산 모달(`LeagueStandingsTransitionUI`, `LeagueMatchSettlementUI`)을 닫고, `LeagueSettlementFlowLogic`에 지정된 `returnAction`으로 화면 소유권을 복구합니다 (리그 명시 진입 시 `OPEN_LEAGUE_ENTRY`, 자동탐험 완료 시 `OPEN_PRODUCT_HOME`, 후속 레벨업 성장 큐 대기 시 성장 큐 진행 후 복귀).
+
 ## 3. 공통 화면 상태
 
 ```text

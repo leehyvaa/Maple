@@ -620,7 +620,7 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RecordDefeatedMonsterDrops(table party, table battle, table pendingBattle)
+	method void RecordDefeatedMonsterDrops(table party, table battle, table pendingBattle, table run)
 		-- Records defeated monster identities once so settlement can resolve their authored drop rows.
 		if party == nil or battle == nil or battle.winner ~= "PARTY" then return end
 		local defeatedMonsterIds = battle.defeatedMonsterIds or {}
@@ -645,6 +645,16 @@ script SettlementRewardSupportLogic extends Logic
 				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
 					encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
 					rewardBp = rewardBp })
+			end
+			if run ~= nil then
+				local gradeUp = _ManaStoneGradeUpDropPolicyLogic:RollForDefeatedMonster(
+					run, party, battleKey, index, monsterId, rewardBp)
+				if gradeUp ~= nil then
+					party.recoveredResources = party.recoveredResources or { schemaVersion = 2 }
+					local cur = party.recoveredResources[gradeUp.resourceId] or 0
+					party.recoveredResources[gradeUp.resourceId] = cur + gradeUp.quantity
+					log("DE-DROP GRADE_UP_MANA_STONE_AWARDED id=" .. gradeUp.resourceId .. " qty=" .. gradeUp.quantity)
+				end
 			end
 		end
 		party.monsterDropBattleKeys[battleKey] = true

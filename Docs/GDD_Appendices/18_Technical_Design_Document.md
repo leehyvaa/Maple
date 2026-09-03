@@ -476,13 +476,13 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 | Squads | 3개 소대·편성·자동 탐험 연결 | 4KB 안팎 |
 | ActiveRun | 계정당 수동 Run 1개·version·bounded replay. 자동 Run은 저장하지 않음 | 50KB 미만 |
 | Inventory | 장비·소비·잠금·기간 | 필요 시 분할 |
-| PendingJobs | 소대별 자동 탐험·스카우트·치료·승급 deadline | 4KB 안팎 |
+| PendingJobs | 소대별 자동 탐험(전략·결과 DTO)·시설 수명주기 잡·이적시장 outbox·AppliedOps | 48KB 경고 / 64KB 상한 |
 | RunHistory | 최근 N개 bounded ring | bounded |
 | QuestProgress | 퀘스트 진행·주기·보상 수령 | bounded |
 | AchievementProgress | 업적 진행·주기·보상 수령 | bounded |
 | GeneralMail | 일반·전역 우편·읽음·수령 상태 | bounded |
 | GameplayFactOutbox | commit 이후 전달할 bounded gameplay fact | bounded |
-| League | 탐험대 리그 시즌·순위·고정 로스터·진행권·pendingMatch | bounded |
+| League | 탐험대 리그 시즌·순위·고정 로스터·진행권·pendingMatch·pendingSettlement | bounded |
 
 공식 API 제약:
 
@@ -1372,6 +1372,8 @@ stop
 | RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환 |
 | RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 `progressMode`를 고정. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 저장된 모드로 재개 |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
+| RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |
+| RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 운영자 권한을 검증하고 등록된 개발/QA 허용 커맨드(`tutorialreset`, `leagueticket`) 실행 및 후보 목록 반환 |
 | RequestClaimAutoExploration | 완료된 자동 탐험 Job을 idempotent 정산하고, 같은 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch`를 한 번 호출 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |

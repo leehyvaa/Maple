@@ -1,0 +1,136 @@
+@Logic
+script UIFloatingIconFxLogic extends Logic
+
+	property integer Sequence = 0
+	property table ActiveByOwner = {}
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.ActiveByOwner = self.ActiveByOwner or {}
+		self.Sequence = 1
+		log("DE-UI FLOATING_ICON_FX_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelOwner(Entity owner)
+		if not isvalid(owner) or self.ActiveByOwner == nil then return end
+		local key = tostring(owner.Id)
+		local list = self.ActiveByOwner[key]
+		if list ~= nil then
+			for _, item in ipairs(list) do
+				if item.timerId ~= nil and item.timerId > 0 then
+					_TimerService:ClearTimer(item.timerId)
+				end
+				if isvalid(item.clone) then
+					_EntityService:Destroy(item.clone)
+				end
+			end
+			self.ActiveByOwner[key] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer Play(Entity owner, Entity source, Entity fxRoot, Entity iconTemplate, string imageRuid, table options, any onCompleted)
+		if not isvalid(owner) or not isvalid(source) or not isvalid(fxRoot) or not isvalid(iconTemplate) then
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
+		end
+		self.ActiveByOwner = self.ActiveByOwner or {}
+
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
+		end
+
+		options = options or {}
+		local duration = options.durationSeconds or 0.6
+		local risePixels = options.risePixels or 80
+		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS") or 0.016666
+
+		local key = tostring(owner.Id)
+		self.ActiveByOwner[key] = self.ActiveByOwner[key] or {}
+
+		self.Sequence = self.Sequence + 1
+		local seqId = self.Sequence
+
+		local clone = _SpawnService:SpawnByEntity(iconTemplate, "FloatingCoin_" .. tostring(seqId), Vector3.zero, fxRoot)
+		if not isvalid(clone) then
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
+		end
+
+		clone.Enable = true
+		if clone.SpriteGUIRendererComponent ~= nil and imageRuid ~= nil and imageRuid ~= "" then
+			clone.SpriteGUIRendererComponent.ImageRUID = imageRuid
+		end
+
+		local sourceTransform = source.UITransformComponent
+		local cloneTransform = clone.UITransformComponent
+		if sourceTransform ~= nil and cloneTransform ~= nil then
+			cloneTransform.WorldPosition = Vector3(sourceTransform.WorldPosition.x, sourceTransform.WorldPosition.y, cloneTransform.WorldPosition.z)
+		end
+
+		local startY = cloneTransform.anchoredPosition.y
+		local startX = cloneTransform.anchoredPosition.x
+		local sprite = clone.SpriteGUIRendererComponent
+		local canvasGroup = clone.CanvasGroupComponent
+
+		local elapsed = 0
+		local previous = _UtilLogic.ElapsedSeconds
+		local itemRecord = { clone = clone, timerId = 0 }
+		table.insert(self.ActiveByOwner[key], itemRecord)
+
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if not isvalid(clone) or not isvalid(owner) then
+				_TimerService:ClearTimer(timerId)
+				if isvalid(clone) then _EntityService:Destroy(clone) end
+				return
+			end
+
+			local now = _UtilLogic.ElapsedSeconds
+			elapsed = elapsed + math.max(0, now - previous)
+			previous = now
+			local progress = math.min(1, elapsed / duration)
+			local eased = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", progress)
+
+			cloneTransform.anchoredPosition = Vector2(startX, startY + risePixels * eased)
+
+			local alpha = math.max(0, 1 - progress)
+			if canvasGroup ~= nil then
+				canvasGroup.GroupAlpha = alpha
+			elseif sprite ~= nil then
+				local c = sprite.Color
+				sprite.Color = Color(c.r, c.g, c.b, alpha)
+			end
+
+			if progress >= 1 then
+				_TimerService:ClearTimer(timerId)
+				if isvalid(clone) then
+					_EntityService:Destroy(clone)
+				end
+				if type(onCompleted) == "function" then
+					onCompleted()
+				end
+			end
+		end, tickSeconds)
+		itemRecord.timerId = timerId
+		return seqId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _, list in pairs(self.ActiveByOwner or {}) do
+			for _, item in ipairs(list) do
+				if item.timerId ~= nil and item.timerId > 0 then
+					_TimerService:ClearTimer(item.timerId)
+				end
+				if isvalid(item.clone) then
+					_EntityService:Destroy(item.clone)
+				end
+			end
+		end
+		self.ActiveByOwner = {}
+	end
+
+end

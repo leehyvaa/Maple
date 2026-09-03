@@ -1,0 +1,193 @@
+@Logic
+script UIFlyingProjectileEmitterLogic extends Logic
+
+	property integer NextSessionId = 0
+	property table Sessions = {}
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Sessions = self.Sessions or {}
+		self.NextSessionId = 1
+		log("DE-UI FLYING_PROJECTILE_EMITTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelOwner(Entity owner)
+		if not isvalid(owner) or self.Sessions == nil then return end
+		local key = tostring(owner.Id)
+		local session = self.Sessions[key]
+		if session ~= nil then
+			if session.timerId ~= nil and session.timerId > 0 then
+				_TimerService:ClearTimer(session.timerId)
+			end
+			for _, p in ipairs(session.particles or {}) do
+				if isvalid(p.entity) then
+					_EntityService:Destroy(p.entity)
+				end
+			end
+			self.Sessions[key] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsEmitting(Entity owner)
+		if not isvalid(owner) or self.Sessions == nil then return false end
+		local key = tostring(owner.Id)
+		return self.Sessions[key] ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer Emit(Entity owner, Entity source, Entity target, Entity fxRoot, Entity iconTemplate, string imageRuid, integer count, table options, any onParticleArrived, any onCompleted)
+		if not isvalid(owner) or not isvalid(source) or not isvalid(target) or not isvalid(fxRoot) or not isvalid(iconTemplate) then
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
+		end
+		self.Sessions = self.Sessions or {}
+
+		local particleCount = math.max(1, count or _UIPresentationRuleCatalogLogic:GetInteger("MANA_SETTLEMENT_PROJECTILE_COUNT") or 12)
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			if type(onCompleted) == "function" then onCompleted() end
+			return 0
+		end
+
+		options = options or {}
+		local flightDuration = options.durationSeconds or _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_PROJECTILE_SECONDS") or 0.75
+		local stagger = options.staggerSeconds or _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_PROJECTILE_STAGGER") or 0.035
+		local arcHeight = options.arcHeightPixels or _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_PROJECTILE_ARC_PIXELS") or 110
+		local spread = options.startSpreadPixels or _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_PROJECTILE_SPREAD_PIXELS") or 36
+		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS") or 0.016666
+
+		self:CancelOwner(owner)
+		local key = tostring(owner.Id)
+		self.NextSessionId = self.NextSessionId + 1
+		local sessionId = self.NextSessionId
+
+		local sourcePos = source.UITransformComponent.WorldPosition
+		local targetPos = target.UITransformComponent.WorldPosition
+
+		local particles = {}
+		for i = 1, particleCount do
+			local clone = _SpawnService:SpawnByEntity(iconTemplate, "FlyingCoin_" .. tostring(sessionId) .. "_" .. tostring(i), Vector3.zero, fxRoot)
+			if isvalid(clone) then
+				clone.Enable = false
+				if clone.SpriteGUIRendererComponent ~= nil and imageRuid ~= nil and imageRuid ~= "" then
+					clone.SpriteGUIRendererComponent.ImageRUID = imageRuid
+				end
+				local angle = (i * 2.39996)
+				local dist = (i / particleCount) * spread
+				local offsetX = math.cos(angle) * dist
+				local offsetY = math.sin(angle) * dist
+
+				table.insert(particles, {
+					entity = clone,
+					index = i,
+					delay = (i - 1) * stagger,
+					offsetX = offsetX,
+					offsetY = offsetY,
+					started = false,
+					arrived = false
+				})
+			end
+		end
+
+		local session = {
+			owner = owner,
+			sessionId = sessionId,
+			particles = particles,
+			timerId = 0,
+			elapsed = 0,
+			totalDuration = flightDuration + (particleCount - 1) * stagger
+		}
+		self.Sessions[key] = session
+
+		local previous = _UtilLogic.ElapsedSeconds
+		local arrivedCount = 0
+
+		local timerId = 0
+		timerId = _TimerService:SetTimerRepeat(function()
+			if self.Sessions[key] ~= session or not isvalid(owner) or not isvalid(target) then
+				_TimerService:ClearTimer(timerId)
+				for _, p in ipairs(particles) do
+					if isvalid(p.entity) then _EntityService:Destroy(p.entity) end
+				end
+				return
+			end
+
+			local now = _UtilLogic.ElapsedSeconds
+			session.elapsed = session.elapsed + math.max(0, now - previous)
+			previous = now
+
+			local curTargetPos = target.UITransformComponent.WorldPosition
+			local curSourcePos = source.UITransformComponent.WorldPosition
+
+			local midX = (curSourcePos.x + curTargetPos.x) * 0.5
+			local midY = math.max(curSourcePos.y, curTargetPos.y) + (arcHeight * 0.01)
+
+			for _, p in ipairs(particles) do
+				if not p.arrived and isvalid(p.entity) then
+					local t = (session.elapsed - p.delay) / flightDuration
+					if t >= 0 and not p.started then
+						p.started = true
+						p.entity.Enable = true
+					end
+
+					if p.started then
+						if t >= 1.0 then
+							p.arrived = true
+							arrivedCount = arrivedCount + 1
+							p.entity.Enable = false
+							_EntityService:Destroy(p.entity)
+
+							if type(onParticleArrived) == "function" then
+								onParticleArrived(p.index, particleCount)
+							end
+						else
+							local eased = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", t)
+							local converge = 1.0 - eased
+							local curSpreadX = (p.offsetX * converge) * 0.01
+							local curSpreadY = (p.offsetY * converge) * 0.01
+
+							local inv = 1.0 - eased
+							local bx = inv * inv * curSourcePos.x + 2 * inv * eased * midX + eased * eased * curTargetPos.x + curSpreadX
+							local by = inv * inv * curSourcePos.y + 2 * inv * eased * midY + eased * eased * curTargetPos.y + curSpreadY
+
+							local trans = p.entity.UITransformComponent
+							if trans ~= nil then
+								trans.WorldPosition = Vector3(bx, by, trans.WorldPosition.z)
+							end
+						end
+					end
+				end
+			end
+
+			if arrivedCount >= #particles or session.elapsed >= session.totalDuration + 0.1 then
+				_TimerService:ClearTimer(timerId)
+				for _, p in ipairs(particles) do
+					if isvalid(p.entity) then _EntityService:Destroy(p.entity) end
+				end
+				self.Sessions[key] = nil
+				if type(onCompleted) == "function" then
+					onCompleted()
+				end
+			end
+		end, tickSeconds)
+		session.timerId = timerId
+		return sessionId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _, session in pairs(self.Sessions or {}) do
+			if session.timerId ~= nil and session.timerId > 0 then
+				_TimerService:ClearTimer(session.timerId)
+			end
+			for _, p in ipairs(session.particles or {}) do
+				if isvalid(p.entity) then
+					_EntityService:Destroy(p.entity)
+				end
+			end
+		end
+		self.Sessions = {}
+	end
+
+end

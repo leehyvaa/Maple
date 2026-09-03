@@ -122,6 +122,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - dungeonId, 지침, 출전 대원 snapshot, 시작·완료 UTC, 상태, 결과 참조를 가진다.
 - 취소가 성공하면 시작 전 상태로 되돌리고 보상과 탐험 완료 기록을 만들지 않는다.
 - 완료·수령·취소는 동일 action의 재요청으로 두 번 적용되지 않는다.
+- 소대별 자동 탐험(전략·결과 DTO) 외에 스카우트·치료·승급의 시설 수명주기 Job, 이적시장 outbox, 멱등성 보장을 위한 appliedOperationIds를 함께 포함하며, 페이로드 한도는 `PersistenceDomainData.csv`에 따라 `warnBytes = 49152 (48KB)`, `maxBytes = 65536 (64KB)`로 관리된다.
 
 ### 5.5 Resources·Inventory·RunHistory
 
@@ -142,10 +143,11 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 ### 5.7 League — 시즌·진행권·열린 경기 계약
 
-- `League`는 `PlayerLeagueComponent`가 소유하는 schema 1 영속 도메인이다. `hasSeason`·`season`·`ticket`·`pendingMatch`·최근 6개 `seasonHistory`와 마지막 정산 식별자를 저장하며, ActiveRun이나 자동 잡 본문은 복제하지 않는다.
+- `League`는 `PlayerLeagueComponent`가 소유하는 schema 1 영속 도메인이다. `hasSeason`·`season`·`ticket`·`pendingMatch`·`pendingSettlement`·`lastAcknowledgedSettlementId`·최근 6개 `seasonHistory`를 저장하며, ActiveRun이나 자동 잡 본문은 복제하지 않는다.
 - `pendingMatch`는 `phase`·`roundIndex`·`dungeonId`·`themeId`·`squadId`·`memberIds`·`clientActionId`·`startedAtUtcMs`·`progressMode`를 가진 열린 경기 계약이다. `progressMode`가 없는 기존 payload는 `MANUAL`로 읽어 schema를 올리지 않고 호환한다.
+- `pendingSettlement`는 경기 정산 완료 후 클라이언트가 2단계 연출(매치 결산 → 12팀 순위 변동)을 확인하고 ACK할 때까지 유지되는 결산 상태 계약이다 (`active`, `settlementId`, `roundIndex`, `phase`, `standingsTransition` 등).
 - `MANUAL`은 별도 `ActiveRun` key의 상태·소대·던전·대원·`startActionId`를 pendingMatch와 대조해 재개한다. `AUTO`는 ActiveRun을 만들지 않으며 전략 확정 뒤 생성되는 자동 잡은 `PendingJobs`가 소유한다.
-- 정산은 pendingMatch의 모드와 같은 claim만 허용한다. 수동 `ClaimResult`와 자동 `ClaimAutoExploration`이 각각 리그 정산 훅을 호출하고, 정산이 끝나면 pendingMatch를 해제한다. 이 리그 훅이 추가로 변경하는 영속 도메인은 `League`다.
+- 정산은 pendingMatch의 모드와 같은 claim만 허용한다. 수동 `ClaimResult`와 자동 `ClaimAutoExploration`이 각각 리그 정산 훅을 호출하고, 정산이 끝나면 pendingMatch를 해제하며 `pendingSettlement`를 기록한다. 클라이언트가 연출 완료 후 `RequestAcknowledgeLeagueSettlement`를 보내면 `pendingSettlement`가 해제된다. 이 리그 훅이 추가로 변경하는 영속 도메인은 `League`다.
 
 ## 6. 공유 데이터
 
