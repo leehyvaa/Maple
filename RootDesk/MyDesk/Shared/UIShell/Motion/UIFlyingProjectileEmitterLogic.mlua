@@ -66,13 +66,32 @@ script UIFlyingProjectileEmitterLogic extends Logic
 		local targetPos = target.UITransformComponent.WorldPosition
 
 		local particles = {}
+		local leadAlpha = options.leadAlpha or 1.0
+		local trailAlpha = options.trailAlpha or 0.28
+		local leadScale = options.leadScale or 1.05
+		local trailScale = options.trailScale or 0.68
+
 		for i = 1, particleCount do
 			local clone = _SpawnService:SpawnByEntity(iconTemplate, "FlyingCoin_" .. tostring(sessionId) .. "_" .. tostring(i), Vector3.zero, fxRoot)
 			if isvalid(clone) then
 				clone.Enable = false
-				if clone.SpriteGUIRendererComponent ~= nil and imageRuid ~= nil and imageRuid ~= "" then
-					clone.SpriteGUIRendererComponent.ImageRUID = imageRuid
+
+				local ratio = (particleCount > 1) and ((i - 1) / (particleCount - 1)) or 0
+				local alpha = leadAlpha - (ratio * (leadAlpha - trailAlpha))
+				local scale = leadScale - (ratio * (leadScale - trailScale))
+
+				if clone.SpriteGUIRendererComponent ~= nil then
+					if imageRuid ~= nil and imageRuid ~= "" then
+						clone.SpriteGUIRendererComponent.ImageRUID = imageRuid
+					end
+					clone.SpriteGUIRendererComponent.Color = Color(1, 1, 1, alpha)
 				end
+
+				local trans = clone.UITransformComponent
+				if trans ~= nil then
+					trans.Scale = Vector3(scale, scale, 1.0)
+				end
+
 				local angle = (i * 2.39996)
 				local dist = (i / particleCount) * spread
 				local offsetX = math.cos(angle) * dist
@@ -85,7 +104,8 @@ script UIFlyingProjectileEmitterLogic extends Logic
 					offsetX = offsetX,
 					offsetY = offsetY,
 					started = false,
-					arrived = false
+					arrived = false,
+					alpha = alpha
 				})
 			end
 		end
@@ -154,6 +174,10 @@ script UIFlyingProjectileEmitterLogic extends Logic
 							local trans = p.entity.UITransformComponent
 							if trans ~= nil then
 								trans.WorldPosition = Vector3(bx, by, trans.WorldPosition.z)
+							end
+							if t > 0.85 and p.entity.SpriteGUIRendererComponent ~= nil then
+								local arriveFade = math.max(0.0, 1.0 - ((t - 0.85) / 0.15))
+								p.entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, p.alpha * arriveFade)
 							end
 						end
 					end

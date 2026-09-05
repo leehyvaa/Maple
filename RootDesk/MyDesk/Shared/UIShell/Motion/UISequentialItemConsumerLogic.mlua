@@ -167,6 +167,55 @@ script UISequentialItemConsumerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SlideUp(Entity entity, number distanceY, number durationSeconds, any onCompleted)
+		if not isvalid(entity) or entity.UITransformComponent == nil then
+			if type(onCompleted) == "function" then onCompleted() end
+			return
+		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			if type(onCompleted) == "function" then onCompleted() end
+			return
+		end
+
+		self.SlideTimers = self.SlideTimers or {}
+		local transform = entity.UITransformComponent
+		local startPos = transform.anchoredPosition
+		local targetY = startPos.y + (distanceY or 76)
+		local duration = math.max(0.05, durationSeconds or 0.25)
+		local elapsed = 0
+		local interval = 0.016
+		local timerId = 0
+		local entityKey = tostring(entity.Id) .. "_up"
+
+		if self.SlideTimers[entityKey] ~= nil then
+			_TimerService:ClearTimer(self.SlideTimers[entityKey])
+			self.SlideTimers[entityKey] = nil
+		end
+
+		timerId = _TimerService:SetTimerRepeat(function()
+			if not isvalid(entity) or entity.UITransformComponent == nil then
+				_TimerService:ClearTimer(timerId)
+				self.SlideTimers[entityKey] = nil
+				if type(onCompleted) == "function" then onCompleted() end
+				return
+			end
+			elapsed = elapsed + interval
+			local t = math.min(1.0, elapsed / duration)
+			local ease = t * (2 - t)
+			local currentY = startPos.y + (targetY - startPos.y) * ease
+			transform.anchoredPosition = Vector2(startPos.x, currentY)
+
+			if t >= 1.0 then
+				_TimerService:ClearTimer(timerId)
+				self.SlideTimers[entityKey] = nil
+				if type(onCompleted) == "function" then onCompleted() end
+			end
+		end, interval)
+
+		self.SlideTimers[entityKey] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		for _, session in pairs(self.Sessions or {}) do
 			if session.timerId ~= nil and session.timerId > 0 then

@@ -72,6 +72,7 @@ function structuralNumberReason(value, line) {
 function fixtureClassReason(relative) {
   if (/\/CombatDeterminismFixtureLogic\.mlua$/.test(relative)) return "determinism-fixture";
   if (/TestingFixtureRunnerLogic\.mlua$/.test(relative)) return "domain-fixture";
+  if (/\/TestingSuiteContractLogic\.mlua$/.test(relative)) return "domain-fixture";
   if (/FixtureLogic\.mlua$/.test(relative)) return "domain-fixture";
   return "";
 }

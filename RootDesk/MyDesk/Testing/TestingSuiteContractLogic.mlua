@@ -1,0 +1,96 @@
+@Logic
+script TestingSuiteContractLogic extends Logic
+
+	method string ResultStatus(table result, string field)
+		-- Distinguishes missing execution evidence from an explicitly failed result.
+		if result == nil or result.status == "NOT_RUN" or result[field] == nil then return "NOT_RUN" end
+		return result[field] == true and "PASS" or "FAIL"
+	end
+
+	method table PerformanceResult(table result, string durationField, boolean warningOnly)
+		-- Timing is observational: invalid or missing measurements cannot masquerade as passes.
+		local suite = { status = "NOT_RUN", policy = warningOnly and "WARNING_ONLY" or "OBSERVATION_ONLY" }
+		if result == nil or result.ok ~= true or type(result[durationField]) ~= "number" then return suite end
+		suite.durationMs = result[durationField]
+		if suite.durationMs < 0 then return suite end
+		if warningOnly then
+			if type(result.warnThresholdMs) ~= "number" or result.warnThresholdMs < 0 then return suite end
+			suite.warnThresholdMs = result.warnThresholdMs
+			suite.status = suite.durationMs > suite.warnThresholdMs and "WARN" or "PASS"
+		else
+			suite.status = "PASS"
+		end
+		return suite
+	end
+
+	method table BuildResult(table functional, table autoBaseline, table championsBenchmark)
+		-- Preserves legacy functional counts while making all required correctness suites gate readiness.
+		local suites = {
+			functional = { status = self:ResultStatus(functional, "ok") },
+			autoSimulation = { status = self:ResultStatus(autoBaseline, "ok") },
+			determinism = { status = self:ResultStatus(autoBaseline, "replayMatch") },
+			championsSimulation = { status = self:ResultStatus(championsBenchmark, "ok") },
+			autoPerformance = self:PerformanceResult(autoBaseline, "worstRunMs", true),
+			championsPerformance = self:PerformanceResult(championsBenchmark, "durationMs", false)
+		}
+		local failures, notRun = {}, {}
+		for _, key in ipairs({ "functional", "autoSimulation", "determinism", "championsSimulation" }) do
+			if suites[key].status == "FAIL" then table.insert(failures, key) end
+			if suites[key].status == "NOT_RUN" then table.insert(notRun, key) end
+		end
+		local status = "PASS"
+		if #failures > 0 then status = "FAIL"
+		elseif #notRun > 0 then status = "NOT_RUN"
+		elseif suites.autoPerformance.status == "WARN" then status = "WARN" end
+		return { ok = status == "PASS" or status == "WARN", status = status,
+			cases = functional ~= nil and functional.cases or 0,
+			failed = functional ~= nil and functional.failed or 0,
+			suites = suites, gateFailures = failures, notRunSuites = notRun }
+	end
+
+	method void LogResult(table result)
+		-- Logs aggregate status after benchmark returns, separately from the legacy functional marker.
+		local suites = result.suites
+		local message = "DE-TEST SUITE_RESULT status=" .. result.status
+			.. " functional=" .. suites.functional.status .. " auto=" .. suites.autoSimulation.status
+			.. " determinism=" .. suites.determinism.status .. " champions=" .. suites.championsSimulation.status
+			.. " autoPerformance=" .. suites.autoPerformance.status
+			.. " championsPerformance=" .. suites.championsPerformance.status
+		if not result.ok then log_error(message)
+		elseif result.status == "WARN" then log_warning(message)
+		else log(message) end
+	end
+
+	method table RunContractFixture()
+		-- Injects failed and missing results into the real aggregator without running or mutating game state.
+		local functional = { ok = true, cases = 3, failed = 0 }
+		local auto = { ok = true, replayMatch = true, worstRunMs = 240, warnThresholdMs = 240 }
+		local champions = { ok = true, durationMs = 10 }
+		local checks = {
+			{ value = self:BuildResult(functional, auto, champions), status = "PASS", ok = true },
+			{ value = self:BuildResult({ ok = false, cases = 3, failed = 1 }, auto, champions), status = "FAIL", ok = false, gate = "functional" },
+			{ value = self:BuildResult(functional, { ok = false, replayMatch = true }, champions), status = "FAIL", ok = false, gate = "autoSimulation" },
+			{ value = self:BuildResult(functional, { ok = true, replayMatch = false }, champions), status = "FAIL", ok = false, gate = "determinism" },
+			{ value = self:BuildResult(functional, { ok = true, replayMatch = true, worstRunMs = 241, warnThresholdMs = 240 }, champions), status = "WARN", ok = true },
+			{ value = self:BuildResult(functional, auto, { ok = false }), status = "FAIL", ok = false, gate = "championsSimulation" },
+			{ value = self:BuildResult(nil, nil, nil), status = "NOT_RUN", ok = false },
+			{ value = self:BuildResult(functional, { ok = true }, champions), status = "NOT_RUN", ok = false },
+			{ value = self:BuildResult({ ok = false, cases = 3, failed = 1 }, nil, nil), status = "FAIL", ok = false },
+			{ value = self:BuildResult({ status = "NOT_RUN", ok = false, cases = 0, failed = 1 }, auto, champions), status = "NOT_RUN", ok = false }
+		}
+		local failed = 0
+		for index, check in ipairs(checks) do
+			local value = check.value
+			local pass = value.status == check.status and value.ok == check.ok
+			if check.gate ~= nil then pass = pass and value.gateFailures[1] == check.gate end
+			if index == 1 then pass = pass and value.cases == 3 and value.failed == 0 and value.suites.autoPerformance.status == "PASS" end
+			if index == 5 then pass = pass and value.suites.autoPerformance.status == "WARN" and #value.gateFailures == 0 end
+			if index == 7 then pass = pass and #value.notRunSuites == 4 and value.suites.autoPerformance.status == "NOT_RUN" end
+			if index == 8 then pass = pass and value.notRunSuites[1] == "determinism" end
+			if not pass then failed += 1; log_error("DE-TEST SUITE_CONTRACT_CASE_FAILED case=" .. tostring(index)) end
+		end
+		if failed == 0 then log("DE-TEST SUITE_CONTRACT_OK cases=" .. tostring(#checks)) end
+		return { ok = failed == 0, cases = #checks, failed = failed }
+	end
+
+end

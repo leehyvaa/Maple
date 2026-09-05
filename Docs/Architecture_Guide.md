@@ -336,6 +336,8 @@ Catalog 로더는 다음을 모두 검사한 뒤에만 cache를 교체합니다.
 
 ### `master/` JSON — CSV 위의 저작 소스
 
+CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cjs`는 따옴표 밖의 LF/CRLF만 레코드 경계로 해석하며, 셀 안의 줄바꿈·한글·쉼표·이스케이프 따옴표를 보존합니다. `serializeCsv`의 BOM·레코드 개행·마지막 개행 옵션은 유지합니다. 파일 끝의 빈 물리 행은 종전처럼 무시하므로, 단일 열의 빈 값 행은 `""`로 출력해 구분합니다. `node tools/msw/dataset_generation_regression.cjs`가 합성 경계 사례와 현재 CSV 전체의 값 왕복·결정적 출력을 검사하며 `audit_release.cjs`에 포함됩니다. 이 호스트 유틸리티 시험만으로 Maker의 여러 줄 셀 런타임 지원이나 전체 콘텐츠 생성기의 성공을 증명하지는 않습니다.
+
 일부 콘텐츠 표는 손편집 CSV가 아니라 `master/*.json`에서 생성됩니다. 이 이중 소스는 **게이트가 두 쪽의 일치를 증명할 때만** 정당합니다. `master/manifest.json`이 정본 레지스터이고, 각 파일은 `schema`(대응 JSON Schema), `role`, `sha256`을 선언합니다.
 
 | `role` | 의미 | 보장 |

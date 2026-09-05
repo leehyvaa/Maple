@@ -72,7 +72,9 @@ script TestingFixtureRunnerLogic extends Logic
 		local data = _GameDataRepositoryLogic:GetTable("DomainFixtureData")
 		if data == nil or data:GetRowCount() < 1 then
 			log_error("DE-TEST DOMAIN_FIXTURE_DATASET_MISSING")
-			return { ok = false, cases = 0, failed = 1 }
+			local missing = _TestingSuiteContractLogic:BuildResult({ status = "NOT_RUN", ok = false, cases = 0, failed = 1 }, nil, nil)
+			_TestingSuiteContractLogic:LogResult(missing)
+			return missing
 		end
 		local failed = 0
 		local cases = 0
@@ -125,14 +127,19 @@ script TestingFixtureRunnerLogic extends Logic
 			log_error("DE-TEST SOULHERO_FIXTURE_FAILED code="
 				.. tostring(soulHeroFixture ~= nil and soulHeroFixture.code or "NIL"))
 		end
+		local suiteContract = _TestingSuiteContractLogic:RunContractFixture()
+		cases += suiteContract.cases
+		failed += suiteContract.failed
 		if failed == 0 then
 			log("DE-TEST DOMAIN_FIXTURE_OK cases=" .. tostring(cases) .. " failed=0")
 		else
 			log_error("DE-TEST DOMAIN_FIXTURE_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
 		end
-		self:RunAutoExplorationPerformanceBaseline()
-		_ChampionsFixtureLogic:RunChampions6PlayerBenchmark()
-		return { ok = failed == 0, cases = cases, failed = failed }
+		local autoBaseline = self:RunAutoExplorationPerformanceBaseline()
+		local championsBenchmark = _ChampionsFixtureLogic:RunChampions6PlayerBenchmark()
+		local result = _TestingSuiteContractLogic:BuildResult({ ok = failed == 0, cases = cases, failed = failed }, autoBaseline, championsBenchmark)
+		_TestingSuiteContractLogic:LogResult(result)
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

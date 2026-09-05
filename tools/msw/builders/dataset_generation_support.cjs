@@ -39,7 +39,23 @@ function parseCsvLine(line) {
 
 function parseCsvText(text, source = "<memory>") {
   const normalized = String(text).replace(/^\uFEFF/, "");
-  const lines = normalized.split(/\r?\n/);
+  // Split logical records, not physical lines. Keep embedded CR/LF bytes intact;
+  // parseCsvLine remains the single owner of cell decoding and quote validation.
+  const lines = [];
+  let recordStart = 0;
+  let quoted = false;
+  for (let index = 0; index < normalized.length; index += 1) {
+    const char = normalized[index];
+    if (char === '"') {
+      if (quoted && normalized[index + 1] === '"') index += 1;
+      else quoted = !quoted;
+    } else if (char === "\n" && !quoted) {
+      const recordEnd = normalized[index - 1] === "\r" ? index - 1 : index;
+      lines.push(normalized.slice(recordStart, recordEnd));
+      recordStart = index + 1;
+    }
+  }
+  lines.push(normalized.slice(recordStart));
   while (lines.length > 0 && lines.at(-1) === "") lines.pop();
   invariant(lines.length > 0, `${source}: CSV is empty`);
   const headers = parseCsvLine(lines[0]);
@@ -68,7 +84,11 @@ function serializeCsv(headers, rows, options = {}) {
   invariant(new Set(headers).size === headers.length, "CSV headers must be unique");
   const newline = options.newline === "\r\n" ? "\r\n" : "\n";
   const lines = [headers.map(csvCell).join(",")];
-  for (const row of rows) lines.push(headers.map((header) => csvCell(row[header])).join(","));
+  for (const row of rows) {
+    const record = headers.map((header) => csvCell(row[header])).join(",");
+    // An empty single-column row must survive the trailing blank-record policy.
+    lines.push(record === "" ? '""' : record);
+  }
   const suffix = options.finalNewline === false ? "" : newline;
   return `${options.bom ? "\uFEFF" : ""}${lines.join(newline)}${suffix}`;
 }

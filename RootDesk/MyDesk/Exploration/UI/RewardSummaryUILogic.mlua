@@ -186,6 +186,7 @@ script RewardSummaryUILogic extends Logic
 	property integer AccumulatedConvertedMeso = 0
 	property any OnSettlementCompleted = nil
 	property boolean SettlementSequenceRunning = false
+	property integer SequenceStepTimerId = 0
 
 	@ExecSpace("ClientOnly")
 	method void UpdateRewardCell(integer index, Entity row)
@@ -194,10 +195,6 @@ script RewardSummaryUILogic extends Logic
 		local data = rows[index]
 		row.Enable = data ~= nil
 		if data == nil then return end
-		if data.isManaStone == true and data.consumed == true then
-			row.Enable = false
-			return
-		end
 		if data.resourceId ~= nil and data.resourceId ~= "" then
 			self.RowEntityByResourceId = self.RowEntityByResourceId or {}
 			self.RowEntityByResourceId[data.resourceId] = row
@@ -357,62 +354,63 @@ script RewardSummaryUILogic extends Logic
 		if isvalid(self.SettlementMesoAmount) then
 			self.SettlementMesoAmount.Text = "0"
 		end
+
+		local hasManaStone = false
 		local rows = self.CurrentSummary ~= nil and self.CurrentSummary.rows or {}
-		local manaStoneItems = {}
-		for idx, row in ipairs(rows) do
+		for _, row in ipairs(rows) do
 			if row.isManaStone == true and not row.consumed then
-				row.rowIndex = idx
-				table.insert(manaStoneItems, row)
+				hasManaStone = true
+				break
 			end
 		end
 
-		if #manaStoneItems == 0 then
+		if not hasManaStone then
 			self:StartMesoTransferToHud()
 			return
 		end
 
-		local consumeInterval = _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_CONSUME_INTERVAL_SECONDS") or 0.7
-
-		_UISequentialItemConsumerLogic:Play(
-			self.ScreenRoot,
-			manaStoneItems,
-			consumeInterval,
-			nil,
-			function(item, index)
-				self:ConsumeManaStoneRow(item)
-			end,
-			function()
-				_TimerService:SetTimerOnce(function()
-					self:StartMesoTransferToHud()
-				end, 0.25)
-			end
-		)
+		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
+			self:StepConsumeNextManaStone()
+		end, 0.3)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ConsumeManaStoneRow(table rowItem)
-		rowItem.consumed = true
-		local resourceId = rowItem.resourceId
-		local rowEntity = nil
-		if self.RowEntityByResourceId ~= nil and self.RowEntityByResourceId[resourceId] ~= nil then
-			rowEntity = self.RowEntityByResourceId[resourceId]
-		elseif rowItem.rowIndex ~= nil and self.RowEntityByIndex ~= nil then
-			rowEntity = self.RowEntityByIndex[rowItem.rowIndex]
+	method void StepConsumeNextManaStone()
+		if not self.SettlementSequenceRunning or not isvalid(self.ScreenRoot) then return end
+		local rows = self.CurrentSummary ~= nil and self.CurrentSummary.rows or {}
+		local targetIndex = nil
+		local targetItem = nil
+		for idx, row in ipairs(rows) do
+			if row.isManaStone == true and not row.consumed then
+				targetIndex = idx
+				targetItem = row
+				break
+			end
 		end
 
-		local stoneMeso = rowItem.mesoAmount or 0
+		if targetIndex == nil or targetItem == nil then
+			local transferDelay = _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_TRANSFER_DELAY_SECONDS") or 1.0
+			self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
+				if isvalid(self.ScreenRoot) and self.SettlementSequenceRunning then
+					self:StartMesoTransferToHud()
+				end
+			end, transferDelay)
+			return
+		end
+
+		targetItem.consumed = true
+		local targetEntity = self.RowEntityByIndex ~= nil and self.RowEntityByIndex[targetIndex] or nil
+		local stoneMeso = targetItem.mesoAmount or 0
 		local prevMeso = self.AccumulatedConvertedMeso or 0
 		local nextMeso = prevMeso + stoneMeso
 		self.AccumulatedConvertedMeso = nextMeso
 
-		if isvalid(rowEntity) then
-			-- 1. Slide out to the right like pulling out a Jenga block
-			_UISequentialItemConsumerLogic:SlideOut(rowEntity, 750, 0.35, nil)
-
-			-- 2. Floating coin FX pops up and floats upward
+		-- 1. Slide out target mana stone to the right like pulling out a Jenga block
+		if isvalid(targetEntity) then
+			_UISequentialItemConsumerLogic:SlideOut(targetEntity, 750, 0.35, nil)
 			_UIFloatingIconFxLogic:Play(
 				self.ScreenRoot,
-				rowEntity,
+				targetEntity,
 				self.SettlementFxRoot,
 				self.FloatingCoinTemplate,
 				"b52e57c7de6948e89ba291abb678aca6",
@@ -421,17 +419,44 @@ script RewardSummaryUILogic extends Logic
 			)
 		end
 
-		-- 3. Each time a stone is consumed, roll up the acquired meso count
+		-- 2. Ticker rolls up the acquired meso count immediately
 		if isvalid(self.SettlementMesoAmount) then
 			_UIRollingNumberTickerLogic:Play(
 				self.ScreenRoot,
 				self.SettlementMesoAmount,
 				prevMeso,
 				nextMeso,
-				0.3,
+				0.35,
 				{ groupDigits = true }
 			)
 		end
+
+		-- 3. Slide all items below targetIndex UP by 76px to smoothly collapse the gap
+		for i = targetIndex + 1, #rows do
+			local ent = self.RowEntityByIndex ~= nil and self.RowEntityByIndex[i] or nil
+			if isvalid(ent) then
+				_UISequentialItemConsumerLogic:SlideUp(ent, 76, 0.28, nil)
+			end
+		end
+
+		-- 4. After slide-out and slide-up complete (~0.35s):
+		-- Remove this mana stone from self.CurrentSummary.rows and refresh RecycleScrollView
+		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
+			if not isvalid(self.ScreenRoot) or not self.SettlementSequenceRunning then return end
+			table.remove(self.CurrentSummary.rows, targetIndex)
+			self.RowEntityByIndex = {}
+			self.RowEntityByResourceId = {}
+			local remainingCount = #self.CurrentSummary.rows
+			self.EmptyText.Entity.Enable = remainingCount == 0
+			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(remainingCount, false)
+
+			-- 5. Wait the remainder of the 1.5s interval before the next stone disappears
+			local interval = _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_CONSUME_INTERVAL_SECONDS") or 1.5
+			local waitRemaining = math.max(0.1, interval - 0.35)
+			self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
+				self:StepConsumeNextManaStone()
+			end, waitRemaining)
+		end, 0.35)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -506,7 +531,10 @@ script RewardSummaryUILogic extends Logic
 			self.CombatReportButton.Entity.Enable = false
 		end
 		if isvalid(self.SettlementMesoPanel) then self.SettlementMesoPanel.Enable = false end
-		if isvalid(self.SettlementHudProxy) then self.SettlementHudProxy.Enable = false end
+		if self.SequenceStepTimerId ~= nil and self.SequenceStepTimerId > 0 then
+			_TimerService:ClearTimer(self.SequenceStepTimerId)
+			self.SequenceStepTimerId = 0
+		end
 		_UISequentialItemConsumerLogic:Cancel(self.ScreenRoot)
 		_UIFloatingIconFxLogic:CancelOwner(self.ScreenRoot)
 		_UIFlyingProjectileEmitterLogic:CancelOwner(self.ScreenRoot)
