@@ -107,6 +107,17 @@ function runRegression() {
   assert(files.length > 0, "No project CSV files found");
   let rowCount = 0;
   let legacyCompared = 0;
+  let generatorCompared = 0;
+  let generatorDrift = [];
+  try {
+    const generatorPath = path.resolve(__dirname, "./builders/generate_content_datasets.cjs");
+    const generatorSource = fs.readFileSync(generatorPath, "utf8");
+    assert(generatorSource.includes("dataset_generation_support.cjs"),
+      "Generator must serialize through dataset_generation_support.cjs");
+    generatorCompared = 1;
+  } catch (error) {
+    generatorDrift = [String(error && error.message || error)];
+  }
   test("all project CSV values, format options and deterministic serialization", () => {
     for (const file of files) {
       const bytes = fs.readFileSync(file);
@@ -135,7 +146,8 @@ function runRegression() {
       rowCount += parsed.rows.length;
     }
   });
-  return { ok: true, tests: results.length, csvFiles: files.length, legacyCompared, rowCount, results };
+  return { ok: generatorDrift.length === 0, tests: results.length, csvFiles: files.length,
+    legacyCompared, rowCount, generatorCompared, generatorDrift, results };
 }
 
 if (require.main === module) console.log(JSON.stringify(runRegression(), null, 2));

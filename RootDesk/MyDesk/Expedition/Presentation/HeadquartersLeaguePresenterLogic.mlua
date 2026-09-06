@@ -6,7 +6,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	property integer RowCount = 12
 
 	-- Blank columns the row text leaves for the mark sprite that sits on top of it.
-	property integer MarkPadWidth = 4
+	property integer MarkPadWidth = 8
 
 	-- The first-play gate fires at most once per client session. Closing the identity screen routes
 	-- back to product home, which refreshes the league panel again; without this latch the unset
@@ -175,7 +175,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	method string FormatRow(table row)
 		-- Formats one standings line as rank, a blank run reserved for the mark sprite, team,
 		-- played, points, and total exploration score. MarkPadWidth is the text half of the mark
-		-- column; its pixel half is EMBLEM_X in patch_home_league_panel.cjs. Change both together.
+		-- column; its pixel half is the emblem placement in patch_headquarters_layout_v2.cjs.
 		return self:PadRight(tostring(row.rank or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.league.035"), 5)
 			.. self:PadRight("", self.MarkPadWidth)
@@ -219,6 +219,10 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			local row = rows[index]
 			if isvalid(entity) then
 				entity.TextGUIRendererComponent.Text = row ~= nil and self:FormatRow(row) or ""
+				local isPlayer = row ~= nil and row.isPlayer == true
+				entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, isPlayer and 1 or 0)
+				entity.TextGUIRendererComponent.FontColor = isPlayer
+					and Color(0.15, 0.20, 0.29, 1) or Color(1, 0.97, 0.91, 1)
 			end
 			if isvalid(emblem) then
 				emblem.Enable = row ~= nil

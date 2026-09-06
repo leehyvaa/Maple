@@ -24,7 +24,10 @@ script TestingSuiteContractLogic extends Logic
 	end
 
 	method table BuildResult(table functional, table autoBaseline, table championsBenchmark)
-		-- Preserves legacy functional counts while making all required correctness suites gate readiness.
+		-- Aggregate readiness: every required correctness suite gates the result, while timing-only
+		-- suites stay observational (WARNING_ONLY / OBSERVATION_ONLY). Missing benchmark evidence
+		-- yields NOT_RUN, never PASS — release tooling must read SUITE_RESULT, not the earlier
+		-- FUNCTIONAL marker.
 		local suites = {
 			functional = { status = self:ResultStatus(functional, "ok") },
 			autoSimulation = { status = self:ResultStatus(autoBaseline, "ok") },

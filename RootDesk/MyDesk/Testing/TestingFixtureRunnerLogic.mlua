@@ -131,12 +131,16 @@ script TestingFixtureRunnerLogic extends Logic
 		cases += suiteContract.cases
 		failed += suiteContract.failed
 		if failed == 0 then
-			log("DE-TEST DOMAIN_FIXTURE_OK cases=" .. tostring(cases) .. " failed=0")
+			log("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_OK cases=" .. tostring(cases)
+				.. " failed=0 note=FUNCTIONAL_ONLY_READ_SUITE_RESULT_FOR_FINAL")
 		else
-			log_error("DE-TEST DOMAIN_FIXTURE_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
+			log_error("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
 		end
 		local autoBaseline = self:RunAutoExplorationPerformanceBaseline()
 		local championsBenchmark = _ChampionsFixtureLogic:RunChampions6PlayerBenchmark()
+		-- Final readiness contract: release tooling reads SUITE_RESULT and this return value,
+		-- never the FUNCTIONAL marker above. Observation-only suites that did not run keep
+		-- the aggregate at NOT_RUN instead of PASS.
 		local result = _TestingSuiteContractLogic:BuildResult({ ok = failed == 0, cases = cases, failed = failed }, autoBaseline, championsBenchmark)
 		_TestingSuiteContractLogic:LogResult(result)
 		return result

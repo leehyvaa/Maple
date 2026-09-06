@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Dungeon Explorers — UI·UX 레이아웃 디자인 초안 v2 (1920×1080 풀프레임)</title>
+<style>
+  @page { size: 1600px 900px; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0f1520; font-family: "Malgun Gothic", "Segoe UI", "Apple SD Gothic Neo", sans-serif; color: #e8ecf3; }
+  .slide { position: relative; width: 1600px; height: 900px; overflow: hidden; page-break-after: always; break-after: page; background: #101B2C; padding: 56px 64px 48px 64px; }
+  .slide:last-child { page-break-after: auto; }
+  .kicker { position: absolute; top: 24px; left: 64px; font-size: 13px; letter-spacing: 2px; color: #8297AF; }
+  .pageno { position: absolute; top: 24px; right: 64px; font-size: 13px; color: #8297AF; }
+  .foot { position: absolute; bottom: 20px; left: 64px; right: 64px; font-size: 12px; color: #6F7F95; display: flex; justify-content: space-between; }
+  h1 { margin: 0 0 6px 0; font-size: 34px; font-weight: 700; color: #FFF7E8; }
+  h2 { margin: 0 0 6px 0; font-size: 30px; font-weight: 700; color: #FFF7E8; }
+  .sub { font-size: 17px; color: #B9C6D8; margin-bottom: 20px; }
+  .row { display: flex; gap: 28px; }
+  .col { flex: 1; min-width: 0; }
+  .box { background: #192B43; border: 1px solid #2C4160; border-radius: 10px; padding: 16px 18px; }
+  .box h3 { margin: 0 0 8px 0; font-size: 17px; color: #F7C94B; }
+  .box p, .box li { font-size: 14px; line-height: 1.5; color: #DDE5F0; margin: 0; }
+  .box ul { margin: 4px 0 0 0; padding-left: 18px; }
+  .box li { margin-bottom: 3px; }
+  .muted { color: #8FA1B8; }
+  .warn { color: #FFB26B; }
+  .ok { color: #8DE8FF; }
+  .gold { color: #F7C94B; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; background: #2C4160; color: #DDE5F0; margin-right: 4px; vertical-align: middle; }
+  .tag.L { background: #F7C94B; color: #2A1F05; font-weight: 700; }
+  .tag.M { background: #8DE8FF; color: #0B2A33; font-weight: 700; }
+  .tag.S { background: #C9D2E0; color: #1E2838; font-weight: 700; }
+  .tag.H { background: #7BD88F; color: #0F2A16; font-weight: 700; }
+  .tag.X { background: #5B6B84; color: #F2F5FA; font-weight: 700; }
+  table.t { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  table.t th, table.t td { border-bottom: 1px solid #2C4160; padding: 4px 6px; text-align: left; vertical-align: top; }
+  table.t th { color: #F7C94B; font-weight: 700; font-size: 12px; }
+  table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .cap { font-size: 12.5px; color: #9FB0C6; margin-top: 8px; line-height: 1.45; }
+  .swatch { display: flex; gap: 10px; flex-wrap: wrap; }
+  .sw { width: 168px; border-radius: 8px; padding: 10px; font-size: 12px; border: 1px solid #2C4160; }
+  .sw b { display: block; font-size: 13px; margin-bottom: 4px; }
+  .steps { display: flex; gap: 10px; }
+  .step { flex: 1; background: #192B43; border: 1px solid #2C4160; border-radius: 10px; padding: 12px 14px; }
+  .step .n { font-size: 12px; color: #8297AF; letter-spacing: 1px; }
+  .step .t { font-size: 17px; color: #F7C94B; font-weight: 700; margin: 2px 0 6px 0; }
+  .step p { font-size: 13px; color: #DDE5F0; margin: 0; line-height: 1.45; }
+
+  /* ===== 1920x1080 mock canvas ===== */
+  .mkwrap { position: relative; overflow: hidden; border-radius: 8px; border: 1px solid #2C4160; background: #000; }
+  .mk { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: top left; overflow: hidden;
+        background: radial-gradient(ellipse at 30% 20%, #6d9c4a 0%, #3f6a34 35%, #2b4a2a 65%, #1f3320 100%); font-family: "Malgun Gothic", sans-serif; }
+  .mk.wide { width: 2340px; }
+  .mk.tab43 { width: 1440px; }
+  .mk .b { position: absolute; }
+  /* map-ish texture */
+  .mk .map { position: absolute; inset: 0; background:
+     repeating-linear-gradient(90deg, rgba(0,0,0,0.06) 0 40px, rgba(255,255,255,0.03) 40px 80px),
+     repeating-linear-gradient(0deg, rgba(0,0,0,0.05) 0 60px, rgba(255,255,255,0.02) 60px 120px); }
+  .mk .sysL { left: 16px; top: 16px; width: 120px; height: 120px; border-radius: 16px; background: rgba(255,255,255,0.35); border: 2px dashed rgba(255,255,255,0.7); color: #fff; font-size: 22px; display:flex; align-items:center; justify-content:center; text-align:center; }
+  .mk .sysR { right: 16px; top: 16px; width: 200px; height: 96px; border-radius: 16px; background: rgba(255,255,255,0.35); border: 2px dashed rgba(255,255,255,0.7); color: #fff; font-size: 22px; display:flex; align-items:center; justify-content:center; text-align:center; }
+  .mk .dim { position: absolute; inset: -300px; background: rgba(10,14,24,0.72); }
+  .mk .dim.weak { background: rgba(10,14,24,0.28); }
+  .mk .paper { background: #FBF3DC; border: 3px solid #D8C7A0; border-radius: 22px; }
+  .mk .paper2 { background: #F3E9CF; border: 2px solid #E2D3AE; border-radius: 16px; }
+  .mk .card { background: #FFF8E6; border: 2px solid #E6D8B6; border-radius: 16px; }
+  .mk .navy { background: #3A4868; color: #FFF7E8; border-radius: 18px; }
+  .mk .navyflat { background: #3A4868; color: #FFF7E8; }
+  .mk .deep { background: #2B3650; color: #FFF7E8; border-radius: 14px; }
+  .mk .wood { background: #6E4A2E; color: #FFF1D6; border-radius: 14px; border: 3px solid #4E3220; }
+  .mk .gold { background: #F5C531; color: #3A2A08; border-radius: 14px; border: 3px solid #C99A16; font-weight: 700; }
+  .mk .slate { background: #7C879E; color: #FFFFFF; border-radius: 14px; border: 3px solid #5C6780; }
+  .mk .danger { background: #B84A3A; color: #FFF; border-radius: 14px; border: 3px solid #8A3428; }
+  .mk .ghost { background: transparent; color: #3A4868; border-radius: 14px; border: 3px solid #8A99B5; }
+  .mk .txt { color: #2B2F3A; }
+  .mk .txt.on { color: #FFF7E8; }
+  .mk .txt.mute { color: #5B6274; }
+  .mk .c { display: flex; align-items: center; justify-content: center; text-align: center; }
+  .mk .l { display: flex; align-items: center; justify-content: flex-start; padding-left: 24px; text-align: left; }
+  .mk .r { display: flex; align-items: center; justify-content: flex-end; padding-right: 24px; text-align: right; }
+  .mk .f44 { font-size: 44px; font-weight: 700; }
+  .mk .f36 { font-size: 36px; font-weight: 700; }
+  .mk .f32 { font-size: 32px; font-weight: 700; }
+  .mk .f30 { font-size: 30px; font-weight: 700; }
+  .mk .f28 { font-size: 28px; }
+  .mk .f26 { font-size: 26px; }
+  .mk .f24 { font-size: 24px; }
+  .mk .bold { font-weight: 700; }
+  .mk .chip { border-radius: 40px; background: #2B3650; color: #FFF7E8; font-size: 26px; display:flex; align-items:center; justify-content:center; }
+  .mk .avatar { border-radius: 50%; background: radial-gradient(circle at 40% 35%, #f6d9b2, #b98a5a 60%, #6b4a2e); border: 4px solid #E6D8B6; }
+  .mk .avatarBig { background: linear-gradient(180deg, #ffe3bd, #c99a6a 55%, #6b4a2e); border-radius: 30px; border: 4px solid #E6D8B6; }
+  .mk .slot { background: #EFE3C4; border: 3px solid #D2C09A; border-radius: 16px; }
+  .mk .slot.sel { border-color: #F5C531; box-shadow: 0 0 0 5px rgba(245,197,49,0.45) inset; }
+  .mk .bar { background: #D8CDB0; border-radius: 12px; overflow: hidden; }
+  .mk .bar > i { display:block; height:100%; background:#E0563F; }
+  .mk .bar.exp > i { background:#5FA8E0; }
+  .mk .dimlabel { color: #FFF7E8; font-size: 26px; background: rgba(0,0,0,0.45); border-radius: 10px; }
+  .mk .grid { position:absolute; inset:0; background-image: linear-gradient(rgba(141,232,255,0.18) 1px, transparent 1px), linear-gradient(90deg, rgba(141,232,255,0.18) 1px, transparent 1px); background-size: 120px 120px; pointer-events:none; }
+  .mk .ann { position:absolute; color:#8DE8FF; font-size:26px; font-weight:700; background: rgba(6,20,30,0.75); padding: 6px 14px; border-radius: 8px; border:2px solid #8DE8FF; }
+  .mk .dash { position:absolute; border: 4px dashed #8DE8FF; }
+  .mk .dashg { position:absolute; border: 4px dashed #F5C531; }
+  .mk .dashr { position:absolute; border: 4px dashed #FF7A6B; }
+  .mk .oldwin { position:absolute; border: 3px solid rgba(255,122,107,0.9); background: rgba(255,122,107,0.08); }
+  .mk .tabs { display:flex; gap: 16px; }
+  .mk .step-dot { border-radius: 50%; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12.5px; color:#DDE5F0; margin-top:8px; }
+  .legend i { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:5px; }
+</style>
+</head>
+<body>
+
+<!-- ============ 01 COVER ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">01</div>
+  <h1>화면의 기준을 1920×1080 풀프레임으로 맞춥니다</h1>
+  <div class="sub">배경이 비치는 작은 창을 키우는 대신, 화면 자체를 UI의 기준 프레임으로 씁니다. 기존 기능·버튼·연결은 그대로 두고 배치·크기·표면만 다듬는 디자인 초안입니다.</div>
+  <div class="row" style="height:560px">
+    <div class="col box">
+      <h3>이 문서가 답하는 것</h3>
+      <ul>
+        <li>왜 지금 패널 뒤로 배경이 비치는가 — <b>26개 Window 크기·오프셋 실측</b>으로 원인 확정</li>
+        <li>1920×1080에서 <b>꽉 차는 화면 규격(L/M/S 3등급)</b>과 공통 프레임 해부</li>
+        <li>모바일 가로모드(4:3 iPad ~ 19.5:9 폰)에서 <b>세로 고정·가로 가변</b>을 흡수하는 코어 1440 규칙</li>
+        <li>본부·관리·탐험·상점·이적시장·기록·팝업 <b>대표 9화면의 재배치 시안</b></li>
+        <li>MSW 레퍼런스(Chu Chu Burger, Maple Soul Hero)의 실측 규칙 채택 근거</li>
+      </ul>
+      <h3 style="margin-top:16px">유지할 것</h3>
+      <ul>
+        <li>크림 종이 + 네이비 헤더 + 우드 탭 + 골드 선택의 <b>현재 색 계열</b></li>
+        <li>모든 버튼·라우트·액션 이름·상태 흐름 (기능 변경 없음)</li>
+        <li>맵 위에 UI가 열리는 MSW식 구조 (별도 씬 전환 없음)</li>
+      </ul>
+    </div>
+    <div class="col box">
+      <h3>다시 설계할 것</h3>
+      <ul>
+        <li><b>창 크기</b>: 920~1840 폭으로 흩어진 Window → 3등급 고정 규격</li>
+        <li><b>세로 오프셋</b>: 0/-16/-40/-60/-90/-140 → 0 (풀프레임은 stretch)</li>
+        <li><b>Dim</b>: 반투명 1920×1080 → 불투명도 0.72, ±300 블리드</li>
+        <li><b>제목 줄</b>: 탭·소형 버튼이 제목 위에 겹침 → 헤더/탭 스트립 분리</li>
+        <li><b>글자</b>: 12~16u 보조 문구 → 최소 24u, 본문 28u</li>
+        <li><b>버튼 스타일 혼재</b>: 골드/우드/슬레이트/블랙/다크네이비 → 역할별 4종</li>
+        <li><b>푸터 행동</b>: 창 밖으로 걸치는 '선택완료' → 고정 푸터 120u</li>
+      </ul>
+      <h3 style="margin-top:16px">검증 경계</h3>
+      <p>이 시안은 HTML 렌더 기반 설계 검토 자료입니다. 원본 RUID·Maple 폰트·실제 Maker 실행 화면이 아니며, 수치는 1920×1080 디자인 단위(u)입니다. 화면 목록·크기는 <b>UIBuilder read API로 41개 `.ui`를 실측</b>한 값이고, 캡처 16장의 문제 진단은 육안 검토입니다.</p>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>Docs/plan/UIUX_Layout_Draft_v2</span></div>
+</section>
+
+<!-- ============ 02 DIAGNOSIS ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">02</div>
+  <h2>01 진단: 배경이 비치는 이유는 창 크기가 아니라 '기준의 부재'입니다</h2>
+  <div class="sub">캡처 16장과 41개 `.ui` 실측을 겹쳐 보면, 창마다 다른 크기·오프셋이 상하단에 맵이 보이는 띠를 만듭니다.</div>
+  <div class="row">
+    <div class="col" style="flex:0 0 640px">
+      <div class="box" style="margin-bottom:12px">
+        <h3>캡처에서 확인한 문제 (육안)</h3>
+        <ul>
+          <li><span class="warn">상단 띠</span> — 창 top이 y≈110~155에서 시작해 맵·NPC가 보임 (관리·본부·탐험·기록)</li>
+          <li><span class="warn">하단 잘림</span> — '선택완료'·'이전 단계'가 창 경계에 걸침 (탐험 2/4·3/4)</li>
+          <li><span class="warn">제목 겹침</span> — '대원 기록·관계·외형' 제목 위로 탭, 본부 제목 위로 소형 버튼 4개</li>
+          <li><span class="warn">저대비 안내</span> — '소대 선택', '선택 0/3' 연노랑/연회색 글자가 크림 위에서 안 보임</li>
+          <li><span class="warn">배경 이미지 투과</span> — 탐험 2/4 던전 미리보기가 목록 뒤에 비쳐 가독성 저하</li>
+          <li><span class="warn">스타일 혼재</span> — 성장방침은 검정 버튼, 상점은 다크네이비 창, 나머지는 크림</li>
+          <li><span class="warn">시스템 UI 충돌</span> — 수동 탐험의 파티 초상화가 좌상단 채팅 버튼 영역(260×170)과 겹침</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>근본 원인 (실측)</h3>
+        <ul>
+          <li>Window 26개가 <b>모두 고정 중심 앵커</b>(align 0)이며 크기가 920×660 ~ 1840×1020으로 분산</li>
+          <li>Window y오프셋이 0 / -16 / -40 / -60 / -90 / -140 으로 화면마다 다름 → 창마다 다른 위치에 띠</li>
+          <li>Dim은 1920×1080 stretch이지만 알파가 낮아 맵이 그대로 보임</li>
+          <li>모바일 폭 변화를 흡수하는 코어/거터 규칙이 없음</li>
+        </ul>
+      </div>
+    </div>
+    <div class="col">
+      <div class="mkwrap" style="width:800px;height:450px">
+        <div class="mk" style="transform:scale(0.4167)">
+          <div class="map"></div>
+          <div class="b sysL">채팅<br>120</div>
+          <div class="b sysR">친구 · 메뉴</div>
+          <div class="dim weak"></div>
+          <!-- current windows (measured) -->
+          <div class="oldwin" style="left:500px;top:210px;width:920px;height:660px"></div>
+          <div class="oldwin" style="left:460px;top:180px;width:1000px;height:720px"></div>
+          <div class="oldwin" style="left:300px;top:120px;width:1320px;height:840px"></div>
+          <div class="oldwin" style="left:250px;top:130px;width:1420px;height:820px"></div>
+          <div class="oldwin" style="left:130px;top:180px;width:1660px;height:900px"></div>
+          <div class="oldwin" style="left:125px;top:180px;width:1670px;height:900px"></div>
+          <div class="oldwin" style="left:100px;top:280px;width:1720px;height:800px"></div>
+          <div class="oldwin" style="left:90px;top:46px;width:1740px;height:1020px"></div>
+          <div class="oldwin" style="left:40px;top:40px;width:1840px;height:1000px"></div>
+          <div class="oldwin" style="left:120px;top:66px;width:1680px;height:980px"></div>
+          <div class="ann" style="left:560px;top:20px">Window 26개 실측 외곽선 겹침 — 상단 40~280u, 좌우 40~500u가 화면마다 다르게 비어 있음</div>
+          <div class="ann" style="left:1140px;top:990px;font-size:24px">hq y=-140 · 관리 y=-90 · 상점 y=-16</div>
+        </div>
+      </div>
+      <div class="legend"><span><i style="background:rgba(255,122,107,0.9)"></i>현재 Window 외곽선(실측)</span><span><i style="background:rgba(255,255,255,0.5);border:1px dashed #fff"></i>MSW 시스템 UI 예약영역</span><span><i style="background:#3f6a34"></i>맵(배경)</span></div>
+      <div class="cap">Window 크기는 `UIBuilder.read(...).listEntities()`로 41개 파일에서 읽은 값입니다. 오프셋이 다른 창을 겹치면 어느 크기로 통일해도 "가운데 고정 창" 방식으로는 폰·태블릿 폭 변화에서 좌우 여백이 다시 생깁니다. 따라서 창을 키우는 대신 <b>프레임을 화면에 붙이는(stretch)</b> 방식으로 바꿉니다.</div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>02</span></div>
+</section>
+
+<!-- ============ 03 INVENTORY ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">03</div>
+  <h2>02 41개 UI 실측 인벤토리와 등급 배정</h2>
+  <div class="sub">주요 Window 크기·오프셋(현재) → 새 등급. <span class="tag L">L</span> 풀프레임 1920×1080 stretch · <span class="tag M">M</span> 표준 모달 1720×900 · <span class="tag S">S</span> 소형 팝업 960×600 · <span class="tag H">HUD</span> 화면 가장자리 앵커 · <span class="tag X">시스템</span> 변경 없음</div>
+  <div class="row">
+    <div class="col">
+      <table class="t">
+        <tr><th>파일</th><th>현재 Window</th><th>y</th><th>등급</th><th>메모</th></tr>
+        <tr><td>HeadquartersUI</td><td class="num">1720×800</td><td class="num">-140</td><td><span class="tag L">L</span></td><td>본부 = 허브. 상단 소형버튼 4개를 헤더로</td></tr>
+        <tr><td>ExpeditionMaintenanceUI</td><td class="num">1670×900</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>6탭 관리. 좌 360 / 중 / 우 480</td></tr>
+        <tr><td>ExpeditionDispatchUI</td><td class="num">1640×900</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>4단계 위저드. 스텝바 + 고정 푸터</td></tr>
+        <tr><td>ManualExplorationUI</td><td class="num">1840×1000</td><td class="num">0</td><td><span class="tag L">L</span></td><td>이미 풀프레임형. 예약영역만 회피</td></tr>
+        <tr><td>AutoExplorationUI</td><td class="num">1320×840</td><td class="num">0</td><td><span class="tag M">M</span></td><td>소대별 결과 목록</td></tr>
+        <tr><td>ShopUI</td><td class="num">1740×1020</td><td class="num">-16</td><td><span class="tag L">L</span></td><td>다크 창 → 크림 계열로 통일</td></tr>
+        <tr><td>TransferMarketUI</td><td class="num">1680×980</td><td class="num">-16</td><td><span class="tag L">L</span></td><td>명단 행 폭 확보(현재 텍스트 넘침)</td></tr>
+        <tr><td>LeagueEntryUI</td><td class="num">1840×880</td><td class="num">-80</td><td><span class="tag L">L</span></td><td></td></tr>
+        <tr><td>LeagueMatchSettlementUI</td><td class="num">1720×940</td><td class="num">0</td><td><span class="tag L">L</span></td><td>결과/확인 분리(W03 선행)</td></tr>
+        <tr><td>LeagueStandingsTransitionUI</td><td class="num">1720×940</td><td class="num">0</td><td><span class="tag L">L</span></td><td>12팀 순위 변화</td></tr>
+        <tr><td>FacilityManagementUI</td><td class="num">1600×840</td><td class="num">-60</td><td><span class="tag L">L</span></td><td></td></tr>
+        <tr><td>SeasonPassUI</td><td class="num">1450×950</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>가로 트랙형</td></tr>
+        <tr><td>MagicEngravingUI</td><td class="num">1420×820</td><td class="num">0</td><td><span class="tag M">M</span></td><td>관리 위에 열리는 작업 모달</td></tr>
+        <tr><td>SkillChoiceUI</td><td class="num">1420×800</td><td class="num">-40</td><td><span class="tag M">M</span></td><td></td></tr>
+        <tr><td>CharacterDetailUI</td><td class="num">1660×900</td><td class="num">-90</td><td><span class="tag M">M</span></td><td>대원 기록·관계·외형 = 탭 3개</td></tr>
+        <tr><td>ExpeditionProfileUI</td><td class="num">1000×720</td><td class="num">0</td><td><span class="tag M">M</span></td><td>M 규격으로 확대</td></tr>
+        <tr><td>SkillMasteryUI</td><td class="num">920×660</td><td class="num">0</td><td><span class="tag M">M</span></td><td>행 목록 폭 확보</td></tr>
+      </table>
+    </div>
+    <div class="col">
+      <table class="t">
+        <tr><th>파일</th><th>현재 Window</th><th>y</th><th>등급</th><th>메모</th></tr>
+        <tr><td>RewardSummaryUI</td><td class="num">760×840</td><td class="num">0</td><td><span class="tag S">S</span>→<span class="tag M">M</span></td><td>보상 수에 따라 M 전환</td></tr>
+        <tr><td>CombatReportUI / RuleCodexUI</td><td class="num">SafeArea 1920×1080</td><td class="num">0</td><td><span class="tag M">M</span></td><td>이미 SafeArea 구조</td></tr>
+        <tr><td>MailboxUI / QuestAchievementUI / LiveOpsEventBoardUI</td><td class="num">Root 100×100</td><td class="num">-</td><td><span class="tag L">L</span></td><td>루트 크기 100 → stretch로 교정</td></tr>
+        <tr><td>OperationsAdminUI / OperatorCommandConsoleUI</td><td class="num">Root 100×100</td><td class="num">-</td><td><span class="tag M">M</span></td><td>운영 도구, 후순위</td></tr>
+        <tr><td>DialogUI</td><td class="num">Script root</td><td class="num">-</td><td><span class="tag H">HUD</span></td><td>하단 대화 띠 stretch-bottom</td></tr>
+        <tr><td>PartyStatusHudUI</td><td class="num">492×204 ×2</td><td class="num">-24</td><td><span class="tag H">HUD</span></td><td>좌상단 → x≥260 로 이동(예약영역 회피)</td></tr>
+        <tr><td>ExpeditionPresentationUI</td><td class="num">MainWindow 1380×900</td><td class="num">-18</td><td><span class="tag L">L</span></td><td>4 Screen 이미 1920×1080</td></tr>
+        <tr><td>PopupGroup / WoodReferencePopupGroup</td><td class="num">810×910 등</td><td class="num">10</td><td><span class="tag S">S</span></td><td>확인 팝업 표준 960×600</td></tr>
+        <tr><td>ToastGroup / GMMessageBannerUI / MotionOverlayGroup</td><td class="num">1920×200 등</td><td class="num">-</td><td><span class="tag H">HUD</span></td><td>top-center 앵커 유지</td></tr>
+        <tr><td>TutorialGroup / TransitionGroup / NotificationBadgeGroup</td><td class="num">1920×1080</td><td class="num">0</td><td><span class="tag X">X</span></td><td>오버레이, 변경 없음</td></tr>
+        <tr><td>DefaultGroup / WoodReference* (HUD·Button·Default·Toast)</td><td class="num">-</td><td class="num">-</td><td><span class="tag X">X</span></td><td>기본 HUD·조이스틱, 변경 없음</td></tr>
+      </table>
+      <div class="box" style="margin-top:14px">
+        <h3>등급 배정 기준</h3>
+        <ul>
+          <li><b>L</b> — 유저가 '머무르며 관리'하는 화면. 맵을 가려도 되고, 정보량이 많음. 12개</li>
+          <li><b>M</b> — 어떤 화면 위에서든 '열고 닫는' 작업 창. 뒤 화면 맥락이 남아야 함. 10개</li>
+          <li><b>S</b> — 확인·경고·소량 보상. 한 문장 + 버튼 2개</li>
+          <li><b>HUD</b> — 게임 화면 가장자리에 붙는 상시 정보. 코어 1440 안, 예약영역 밖</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>03</span></div>
+</section>
+
+<!-- ============ 04 RESOLUTION & REFERENCE ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">04</div>
+  <h2>03 해상도 원리와 MSW 레퍼런스의 실측 규칙</h2>
+  <div class="sub">스크립트로 해상도를 바꾸는 API는 없습니다. 엔진이 1920×1080 캔버스를 유지하고 폭만 바꾸므로, "폭 변화를 견디는 레이아웃"이 곧 해상도 대응입니다.</div>
+  <div class="row">
+    <div class="col box">
+      <h3>확정된 플랫폼 사실</h3>
+      <ul>
+        <li>UI 기준 해상도 <b>1920×1080 고정</b>, 원점 화면 중앙, X ±960 / Y ±540</li>
+        <li>PC: 창 크기 변경·풀스크린 모두 <b>16:9 비율 유지</b>, 비례 확대/축소만</li>
+        <li>모바일: 가로모드 고정. <b>세로 1080 유지, 가로만 기기 비율에 따라</b> 1440(4:3) ~ 2340(19.5:9)</li>
+        <li>`_UILogic.ScreenWidth/ScreenHeight`는 <b>읽기 전용</b>. SetResolution·Fullscreen·DisplayMode 없음</li>
+        <li>`_CameraService:ZoomTo` 등은 카메라 줌 연출, 해상도 변경 아님</li>
+        <li>PC 시스템 UI 예약영역: 좌상단 ≈260×170, 우상단 ≈220×130 (숨기기 불가)</li>
+      </ul>
+    </div>
+    <div class="col box">
+      <h3>Chu Chu Burger (57 .ui 실측)</h3>
+      <ul>
+        <li>Dim / PopupBack: <b>2520×1680 stretch</b> — 화면 밖 ±300 블리드로 어떤 비율에도 틈 없음</li>
+        <li>주요 화면(Employment·TrainingSetting·AutoTraining·StoreInfo·Shop): <b>Panel 1920×1080 stretch</b> — 창이 아니라 화면 전체가 UI</li>
+        <li>배경 Pattern 4000×4000 / 5000×5000 타일 — 폭이 넓어져도 패턴이 이어짐</li>
+        <li>중형 팝업은 1050×910 · 1130×830 · 1270×875 로 중심 고정</li>
+        <li>`UIScreenLogic.GetRatioX/Y` — 1920 기준값을 실제 ScreenWidth/Height 비율로 변환하는 헬퍼만 존재</li>
+      </ul>
+    </div>
+    <div class="col box">
+      <h3>Maple Soul Hero (57 .ui 실측)</h3>
+      <ul>
+        <li>배경/Dim: <b>7920×7080 stretch</b> (±3000 블리드) — 극단적 비율까지 커버</li>
+        <li>대형 팝업 <b>1706×874 단일 규격</b>(Shop·Ranking·Quest·Crafting·EquipCollection·CashShop), 중형 <b>1306×874</b>(Option·Explore·StageMove·PlayerAbility) — 모두 y=-30</li>
+        <li>BattleGroup: <b>PCOnly / MobileOnly 패널</b> 1920×1080을 분리해 플랫폼별 HUD</li>
+        <li>`GameUtil.OnUpdate`가 ScreenWidth/Height 변화를 감지 → `OnChangeScreenResolution` 이벤트 → `UIMergePopup:SetScaleFactor()`가 (화면비 ÷ 16/9)²를 스케일로 적용</li>
+      </ul>
+    </div>
+  </div>
+  <div class="row" style="margin-top:18px">
+    <div class="col box" style="background:#1B3147">
+      <h3>이 프로젝트가 채택하는 규칙 5개</h3>
+      <div class="row" style="gap:16px">
+        <div class="col"><p><b class="gold">R1 프레임은 stretch</b><br>L등급 화면 루트 Panel은 1920×1080 stretch(align 15). 고정 크기 Window를 화면에 맞춰 키우지 않습니다.</p></div>
+        <div class="col"><p><b class="gold">R2 Dim은 블리드</b><br>Dim·Backdrop은 stretch + OffsetMin/Max ±300 (=2520×1680), 알파 0.72. 맵이 비치지 않습니다.</p></div>
+        <div class="col"><p><b class="gold">R3 모달은 단일 규격</b><br>M = 1720×900, S = 960×600, 모두 y=0 중심 고정. Soul Hero의 1706×874 단일 규격 방식을 따릅니다.</p></div>
+        <div class="col"><p><b class="gold">R4 코어 1440</b><br>필수 정보·조작은 중앙 1440×1080 안에. 좌우 240u는 4:3 기기에서 사라져도 되는 거터입니다.</p></div>
+        <div class="col"><p><b class="gold">R5 감지는 선택</b><br>Soul Hero식 ScreenWidth 변경 감지 이벤트는 '해상도별 스케일'이 필요한 HUD(수동 탐험 맵)에만 붙입니다.</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>04</span></div>
+</section>
+
+<!-- ============ 05 FRAME SYSTEM ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">05</div>
+  <h2>04 프레임 시스템: L / M / S 3등급 + 코어 1440 + 예약영역</h2>
+  <div class="sub">모든 화면은 세 규격 중 하나로만 만듭니다. 화면마다 크기를 정하지 않는 것이 이번 개선의 핵심입니다.</div>
+  <div class="row">
+    <div class="col">
+      <div class="mkwrap" style="width:960px;height:540px">
+        <div class="mk" style="transform:scale(0.5)">
+          <div class="map"></div>
+          <div class="dim"></div>
+          <!-- L frame -->
+          <div class="b paper" style="left:0;top:0;width:1920px;height:1080px;border-radius:0;border:none;opacity:0.35"></div>
+          <div class="dashg" style="left:0;top:0;width:1920px;height:1080px"></div>
+          <div class="ann" style="left:300px;top:24px;border-color:#F5C531;color:#F5C531">L 풀프레임 1920×1080 stretch</div>
+          <!-- core -->
+          <div class="dash" style="left:240px;top:0;width:1440px;height:1080px"></div>
+          <div class="ann" style="left:700px;top:1020px">코어 1440 (4:3 iPad = 1440×1080 캔버스)</div>
+          <!-- reserved zones -->
+          <div class="dashr" style="left:0;top:0;width:260px;height:170px"></div>
+          <div class="ann" style="left:16px;top:180px;border-color:#FF7A6B;color:#FF7A6B;font-size:22px">예약 260×170</div>
+          <div class="dashr" style="left:1700px;top:0;width:220px;height:130px"></div>
+          <div class="ann" style="left:1640px;top:140px;border-color:#FF7A6B;color:#FF7A6B;font-size:22px">예약 220×130</div>
+          <!-- M -->
+          <div class="b paper" style="left:100px;top:90px;width:1720px;height:900px;opacity:0.9"></div>
+          <div class="ann" style="left:124px;top:110px;border-color:#2B3650;color:#2B3650;background:rgba(255,255,255,0.7)">M 표준 모달 1720×900 · 중심(0,0)</div>
+          <!-- S -->
+          <div class="b card" style="left:480px;top:240px;width:960px;height:600px"></div>
+          <div class="ann" style="left:480px;top:186px;border-color:#2B3650;color:#2B3650;background:rgba(255,255,255,0.7)">S 팝업 960×600 · 중심(0,0)</div>
+          <div class="b txt f32" style="left:480px;top:280px;width:960px;height:80px" ><div class="c" style="width:100%;height:100%">제목 36u</div></div>
+          <div class="b txt f28" style="left:540px;top:380px;width:840px;height:200px"><div class="c" style="width:100%;height:100%;line-height:1.5">본문 28u · 두 줄 이내 · 확률/비용은 여기서 숨기지 않음</div></div>
+          <div class="b slate c f30" style="left:560px;top:700px;width:360px;height:96px">취소</div>
+          <div class="b gold c f30" style="left:1000px;top:700px;width:360px;height:96px">확인</div>
+        </div>
+      </div>
+      <div class="legend"><span><i style="background:#F5C531"></i>L 풀프레임</span><span><i style="background:#8DE8FF"></i>코어 1440</span><span><i style="background:#FF7A6B"></i>PC 시스템 UI 예약영역</span><span><i style="background:#FBF3DC"></i>M 모달</span><span><i style="background:#FFF8E6"></i>S 팝업</span></div>
+    </div>
+    <div class="col" style="flex:0 0 470px">
+      <div class="box" style="margin-bottom:12px">
+        <h3><span class="tag L">L</span> 풀프레임</h3>
+        <p>루트 Panel stretch. 헤더 128 / 본문 / 푸터 120. 좌우 240u는 거터: 패턴·장식·보조 정보만. 뒤 맵은 Dim으로 완전히 가림.</p>
+      </div>
+      <div class="box" style="margin-bottom:12px">
+        <h3><span class="tag M">M</span> 표준 모달 1720×900</h3>
+        <p>중심 고정, y=0. 코어 1440보다 넓으므로 4:3 기기에서는 좌우 140u가 화면 밖 → <b>M 내부도 중앙 1440 안에 필수 요소</b>를 둡니다. 헤더 112 / 본문 / 푸터 112.</p>
+      </div>
+      <div class="box" style="margin-bottom:12px">
+        <h3><span class="tag S">S</span> 소형 팝업 960×600</h3>
+        <p>확인·경고·소량 보상. 제목 36u, 본문 28u 두 줄, 버튼 360×96 두 개. 위험 행동만 우측 버튼을 danger색.</p>
+      </div>
+      <div class="box">
+        <h3>공통 수치</h3>
+        <ul>
+          <li>격자 24u · 패널 모서리 22u · 카드 16u</li>
+          <li>터치 최소 88u, 주 행동 ≥ 96u 높이, 인접 간격 ≥ 16u</li>
+          <li>글자: 제목 44 · 섹션 32 · 본문 28 · 보조 24 (24 미만 금지)</li>
+          <li>Dim: stretch, Offset ±300, RGBA(10,14,24,0.72)</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>05</span></div>
+</section>
+
+<!-- ============ 06 L-FRAME ANATOMY ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">06</div>
+  <h2>05 L 프레임 해부: 헤더 · 좌측 레일 · 콘텐츠 · 우측 상세 · 푸터</h2>
+  <div class="sub">관리·상점·이적시장·본부가 모두 같은 뼈대를 씁니다. 화면마다 바뀌는 것은 레일 내용과 콘텐츠 유형뿐입니다.</div>
+  <div class="row">
+    <div class="col">
+      <div class="mkwrap" style="width:1040px;height:585px">
+        <div class="mk" style="transform:scale(0.5417)" id="mk-anatomy"></div>
+      </div>
+    </div>
+    <div class="col" style="flex:0 0 400px">
+      <div class="box" style="margin-bottom:10px"><h3>A 헤더 0~128</h3><p>제목 44u는 뒤로 버튼 오른쪽에 좌측 정렬(재화 칩과 겹치지 않음). 좌 x 280부터, 우 x 1680까지만 사용(예약영역 회피). 좌: 뒤로 ‹. 우: 재화 칩 2~3개 + 닫기 ✕ 96×96.</p></div>
+      <div class="box" style="margin-bottom:10px"><h3>B 탭 스트립 128~224</h3><p>탭 6개까지 한 줄. 탭 높이 80, 폭 균등(최소 200). 선택 = 골드, 비선택 = 우드. 제목과 절대 겹치지 않음.</p></div>
+      <div class="box" style="margin-bottom:10px"><h3>C 좌측 레일 x 240~600</h3><p>대원 목록·카테고리. 행 높이 96, 선택 골드. 스크롤은 레일 안에서만. 4:3에서도 유지.</p></div>
+      <div class="box" style="margin-bottom:10px"><h3>D 콘텐츠 x 624~1176 · E 상세 x 1200~1680</h3><p>콘텐츠는 그리드/목록/아바타, 상세는 항상 우측 480. 상세가 없는 화면은 콘텐츠가 우측까지 확장.</p></div>
+      <div class="box"><h3>F 푸터 960~1080</h3><p>주 행동(골드) 우측 x 1300~1680, 보조(슬레이트) 좌측, 상태 문구 중앙 28u. 버튼이 프레임 밖으로 나가지 않음.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>06</span></div>
+</section>
+
+<!-- ============ 07 TOKENS ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">07</div>
+  <h2>06 표면·색·글자·버튼 토큰 — 현재 계열을 유지하고 역할만 고정합니다</h2>
+  <div class="sub">캡처에서 샘플한 현재 색(크림 #FEF7DD · 네이비 #475675 · 우드 #785336 · 골드 #F8C82A · 슬레이트 #7E899F)을 기준으로 채도·명도만 정돈했습니다.</div>
+  <div class="row">
+    <div class="col">
+      <div class="swatch">
+        <div class="sw" style="background:#FBF3DC;color:#2B2F3A"><b>Paper #FBF3DC</b>L/M 본체 표면. 글자 #2B2F3A (대비 13.1:1)</div>
+        <div class="sw" style="background:#F3E9CF;color:#2B2F3A"><b>Paper-2 #F3E9CF</b>레일·그리드 바닥. 카드와 구분</div>
+        <div class="sw" style="background:#FFF8E6;color:#2B2F3A"><b>Card #FFF8E6</b>상세 카드·슬롯 내부</div>
+        <div class="sw" style="background:#3A4868;color:#FFF7E8"><b>Navy #3A4868</b>헤더·제목 띠. 글자 #FFF7E8 (9.6:1)</div>
+        <div class="sw" style="background:#2B3650;color:#FFF7E8"><b>Navy-deep #2B3650</b>순위표·칩·툴팁 (다크 표면은 이곳만)</div>
+        <div class="sw" style="background:#6E4A2E;color:#FFF1D6"><b>Wood #6E4A2E</b>비선택 탭·목록 행. 글자 #FFF1D6 (8.4:1)</div>
+        <div class="sw" style="background:#F5C531;color:#3A2A08"><b>Gold #F5C531</b>선택 탭·주 행동 버튼. 글자 #3A2A08 (9.9:1)</div>
+        <div class="sw" style="background:#7C879E;color:#FFFFFF"><b>Slate #7C879E</b>보조 행동·취소. 글자 #FFF (3.9:1 → 굵게 30u 이상)</div>
+        <div class="sw" style="background:#B84A3A;color:#FFFFFF"><b>Danger #B84A3A</b>방출·분해·삭제 등 영구 행동만</div>
+        <div class="sw" style="background:#5B6274;color:#FFFFFF"><b>Muted text #5B6274</b>보조 설명. Paper 위 5.6:1 — 24u 이상</div>
+        <div class="sw" style="background:#E0563F;color:#FFFFFF"><b>HP #E0563F</b>게이지 채움</div>
+        <div class="sw" style="background:#5FA8E0;color:#0B2A33"><b>EXP/Info #5FA8E0</b>경험치·정보 강조</div>
+      </div>
+      <div class="cap">대비 수치는 시안 색 기준 근사값입니다. 실제 9-slice RUID·pressed·dim 합성 픽셀에서 다시 측정해야 합니다. 현재 '성장방침'의 검정 버튼, '상점'의 다크네이비 창, '이적시장'의 회청 목록은 위 토큰으로 치환합니다.</div>
+    </div>
+    <div class="col" style="flex:0 0 560px">
+      <div class="box" style="margin-bottom:12px">
+        <h3>글자 크기 (1920 기준 u)</h3>
+        <table class="t">
+          <tr><th>역할</th><th>크기</th><th>예</th></tr>
+          <tr><td>화면 제목</td><td class="num">44 bold</td><td>원정대 관리</td></tr>
+          <tr><td>섹션 제목 · 탭</td><td class="num">32 bold</td><td>캐릭터 / 장비 / 창고</td></tr>
+          <tr><td>본문 · 목록 · 버튼</td><td class="num">28~30</td><td>네오 Lv.4 · 힘 2 민첩 10</td></tr>
+          <tr><td>보조 설명 · 힌트 · 시간</td><td class="num">24 (최소)</td><td>13시간 37분 · 확률 11.8%</td></tr>
+          <tr><td>금지</td><td class="num">&lt; 24</td><td>현재 12~16u 안내 문구 전부 격상</td></tr>
+        </table>
+      </div>
+      <div class="box">
+        <h3>버튼 4종 (비율 유지, 높이 통일)</h3>
+        <div style="display:flex;gap:10px;margin-top:6px;align-items:center;flex-wrap:wrap">
+          <div style="width:150px;height:48px;background:#F5C531;color:#3A2A08;border:2px solid #C99A16;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700">주 행동</div>
+          <div style="width:150px;height:48px;background:#7C879E;color:#fff;border:2px solid #5C6780;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700">보조 · 취소</div>
+          <div style="width:150px;height:48px;background:#6E4A2E;color:#FFF1D6;border:2px solid #4E3220;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700">탭 · 항목</div>
+          <div style="width:150px;height:48px;background:#B84A3A;color:#fff;border:2px solid #8A3428;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700">영구 파괴</div>
+        </div>
+        <ul style="margin-top:10px">
+          <li>주 행동 360×96 (푸터) / 260×88 (카드 내부). 한 화면에 골드는 하나</li>
+          <li>비활성: 같은 형태에 알파 0.45 + 이유 문구 24u. 숨기지 않음</li>
+          <li>탭: 선택 골드 / 비선택 우드. 배지(빨간 점)는 탭 우상단 20u</li>
+          <li>모든 버튼 RectSize ≥ 88×88, 인접 간격 ≥ 16u</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>07</span></div>
+</section>
+
+<!-- ============ 08 HQ ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">08</div>
+  <h2>07 본부(원정대 운영실): 순위표가 주인공, 다음 행동은 하나만 크게</h2>
+  <div class="sub">현재 1720×800(y −140)의 상단 공백과 제목 위 소형 버튼 4개를 없애고, 순위표·시설·행동을 L 프레임에 정렬합니다. 12팀·열 순서·내 팀 강조는 유지.</div>
+  <div class="row">
+    <div class="col">
+      <div class="mkwrap" style="width:1120px;height:630px">
+        <div class="mk" style="transform:scale(0.5833)" id="mk-hq"></div>
+      </div>
+    </div>
+    <div class="col" style="flex:0 0 330px">
+      <div class="box" style="margin-bottom:10px"><h3>바뀐 점</h3><ul>
+        <li>이벤트·목표·안내·운영 → 헤더 아래 <b>탭 스트립</b>으로 이동, 배지 유지</li>
+        <li>순위표 12행을 행 높이 56u로 전부 표시(스크롤 없음), 내 팀 골드 행</li>
+        <li>'리그 진행하기 (10/10)'를 순위표 바로 아래 <b>유일한 골드</b> 버튼으로</li>
+        <li>시설 바로가기 6개를 우측 상세 480 폭에 2열 카드로</li>
+        <li>하단 6버튼(정비·탐험·이적시장·상점·스카우트·시즌패스)은 푸터 120u에 균등 배치</li>
+      </ul></div>
+      <div class="box"><h3>유지</h3><p>서버 확정 표시, 진행권 충전, 탐험대 이름·마크, 좌측 정보 열 순서(순위·이름·인원·승점·자원). Entity budget은 순위표 정렬 개선과 함께 검증합니다.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>08</span></div>
+</section>
+
+<!-- ============ 09 MAINTENANCE - CHARACTER ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">09</div>
+  <h2>08 원정대 관리 – 캐릭터 탭: 목록 · 아바타 · 상세를 고정 위치에</h2>
+  <div class="sub">현재 1670×900(y −90)에서 좌 레일이 4명만 보이고 우측 카드에 빈 공간이 많습니다. 레일은 스크롤 목록으로, 상세는 스탯·장비·스킬·행동을 한 카드로 묶습니다.</div>
+  <div class="row">
+    <div class="col">
+      <div class="mkwrap" style="width:1120px;height:630px">
+        <div class="mk" style="transform:scale(0.5833)" id="mk-char"></div>
+      </div>
+    </div>
+    <div class="col" style="flex:0 0 330px">
+      <div class="box" style="margin-bottom:10px"><h3>바뀐 점</h3><ul>
+        <li>'소대 선택' 연노랑 라벨 → 레일 헤더 32u 네이비 띠 "대원 (4)"</li>
+        <li>레일 행 96u: 초상화 72 + 이름·Lv + 상태 점</li>
+        <li>아바타 영역 520×640, 아래에 '대원 기록' 보조 버튼</li>
+        <li>상세 카드: 이름·Lv·승급 → 스탯 6개 2열 → 장비 3슬롯 → 스킬 4슬롯(잠김은 회색+'미해금') → 행동 2개</li>
+        <li>'은퇴하기'는 슬레이트, '방출하기'는 danger — 영구 행동 표시</li>
+      </ul></div>
+      <div class="box"><h3>공통 패턴</h3><p>교관·성장방침·편성 탭도 같은 뼈대: 레일 유지, 콘텐츠만 교체. 각인·출전에서 돌아왔을 때 레일 선택과 스크롤을 보존합니다.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>09</span></div>
+</section>
+
+<!-- ============ 10 EQUIPMENT / STORAGE ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">10</div>
+  <h2>09 장비 · 창고 탭: 그리드 + 상세의 공통 패턴</h2>
+  <div class="sub">현재 5칸 그리드 아래가 비어 있고 상세 설명이 12~16u입니다. 그리드 셀 160×128·3열 스크롤, 상세는 이름·분류·능력치·설명·행동을 한 카드로.</div>
+  <div class="row">
+    <div class="col">
+      <div class="mkwrap" style="width:1120px;height:630px">
+        <div class="mk" style="transform:scale(0.5833)" id="mk-equip"></div>
+      </div>
+    </div>
+    <div class="col" style="flex:0 0 330px">
+      <div class="box" style="margin-bottom:10px"><h3>바뀐 점</h3><ul>
+        <li>서브탭(무기/방어구/장신구, 소모품/재료/스킬석)은 콘텐츠 상단 72u 우드 탭</li>
+        <li>셀 160×128, 간격 16, 3열×4행 = 12칸 노출 후 스크롤(레일·상세는 고정). 수량은 우하단 26u 흰 글자 + 그림자</li>
+        <li>선택 셀 골드 테두리 + 상세 즉시 갱신</li>
+        <li>상세: 이름 36 → 분류·요구 Lv 28 → 능력치 28 → 설명 26 → 행동 2~3개</li>
+        <li>'장비 분해'는 danger, '장착'은 골드, '마법각인'은 슬레이트(M 모달 열림)</li>
+      </ul></div>
+      <div class="box"><h3>창고 탭</h3><p>같은 레이아웃에 '사용하기'가 주 행동. 재료 설명의 "교환 가능한 파편 없음 (1/8)"은 24u 이상으로, 진행률 바 추가.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>10</span></div>
+</section>
+
+<!-- ============ 11 EXPLORATION WIZARD ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">11</div>
+  <h2>10 던전 탐험하기: 4단계 위저드의 스텝바·콘텐츠·푸터 고정</h2>
+  <div class="sub">현재 '선택완료'가 창 밖에 걸치고, 던전 미리보기가 목록 뒤에 비칩니다. 스텝바 96u, 콘텐츠, 푸터 120u(이전 좌 · 다음 우)로 고정합니다.</div>
+  <div class="row" style="gap:18px">
+    <div class="col">
+      <div class="mkwrap" style="width:720px;height:405px">
+        <div class="mk" style="transform:scale(0.375)" id="mk-wiz2"></div>
+      </div>
+      <div class="cap"><b>2/4 던전 선택</b> — 등급 4버튼 좌 레일, 던전 카드 3개(이름 32·태그 26·권장 CP 28), 우측 480에 선택 던전 미리보기 이미지+요약. 미리보기는 목록 뒤가 아니라 옆.</div>
+    </div>
+    <div class="col">
+      <div class="mkwrap" style="width:720px;height:405px">
+        <div class="mk" style="transform:scale(0.375)" id="mk-wiz3"></div>
+      </div>
+      <div class="cap"><b>3/4 출정 대원 3명</b> — 카드 6열×2행(200×240, 초상화·이름·Lv·상태 태그), 상단 3슬롯 '선택 1/3 · 레이 · - · -'는 36u 네이비 띠. 불가 대원도 상세 열람 가능. 우측 480 상세 + '장비 교체'.</div>
+    </div>
+  </div>
+  <div class="box" style="margin-top:14px">
+    <h3>위저드 공통 규칙</h3>
+    <div class="row" style="gap:16px">
+      <div class="col"><p><b>스텝바</b> 1번~4번 4칸 균등, 현재 골드·완료 네이비·미완 우드, 칸 사이 선. 제목 우측에 "2 / 4 던전 선택" 32u.</p></div>
+      <div class="col"><p><b>푸터</b> 좌 '이전 단계' 슬레이트 360×96, 우 '선택완료 / 탐험 시작' 골드 360×96, 중앙 요약 문구 28u ("squad-01 · 초록 이끼 숲 · 레이, 하엘, 피노키오").</p></div>
+      <div class="col"><p><b>4/4 방식</b> 수동/자동 두 카드 560×360, 설명 28u 두 줄, 선택 카드 골드 테두리. 기본 선택은 수동.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>11</span></div>
+</section>
+
+<!-- ============ 12 MANUAL EXPLORATION HUD ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">12</div>
+  <h2>11 수동 탐험: 이미 풀프레임인 화면은 예약영역·코어만 정리</h2>
+  <div class="sub">현재 1840×1000 구조는 유지합니다. 파티 초상화가 좌상단 채팅 버튼과 겹치므로 x ≥ 280으로 옮기고, 우측 노드 패널의 12~16u 범례를 26u로 키웁니다.</div>
+  <div class="row">
+    <div class="col">
+      <div class="mkwrap" style="width:1120px;height:630px">
+        <div class="mk" style="transform:scale(0.5833)" id="mk-manual"></div>
+      </div>
+    </div>
+    <div class="col" style="flex:0 0 330px">
+      <div class="box" style="margin-bottom:10px"><h3>바뀐 점</h3><ul>
+        <li>파티 3인 초상화 128u → x 280부터. HP 바 폭 128, 높이 16</li>
+        <li>던전 이름 띠(네이비) 상단 중앙, 우측에 자원·틱·탈출 포트 카운트다운 칩</li>
+        <li>맵 뷰포트 x 240~1400 (코어 안), 노드 패널 x 1424~1680, 폭 256… 4:3에서는 패널이 맵 위로 겹치지 않고 우측 거터가 사라짐</li>
+        <li>범례 5줄 26u, 노드 정보 32u, '야영하기' 슬레이트 / '탐험 가방' 우드 / '원정 포기' danger(좌하단)</li>
+        <li>맵 뷰포트만 Soul Hero식 <b>ScreenWidth 변경 감지 → 스케일</b> 적용 대상</li>
+      </ul></div>
+      <div class="box"><h3>탐험 가방(팝업)</h3><p>현재 투명 팝업이 맵 위에 떠서 글자가 섞입니다. S 규격 960×600 카드 + Dim 0.72로 교체, 빈 상태 문구 28u 중앙.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>12</span></div>
+</section>
+
+<!-- ============ 13 SHOP / TRANSFER ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">13</div>
+  <h2>12 상점 · 이적시장: 목록 + 상세를 같은 표면으로</h2>
+  <div class="sub">상점(1740×1020 다크)과 이적시장(1680×980 회청)은 다른 화면처럼 보입니다. 둘 다 L 프레임 크림 표면으로 통일하고 상품/명단 행 폭을 확보합니다.</div>
+  <div class="row" style="gap:18px">
+    <div class="col">
+      <div class="mkwrap" style="width:720px;height:405px">
+        <div class="mk" style="transform:scale(0.375)" id="mk-shop"></div>
+      </div>
+      <div class="cap"><b>원정대 상점</b> — 헤더 우측 보유 토큰·결정 칩. 탭 3개(차원 상점·원정 보급소·결정 충전). 상품 카드 2열×3행 460×176 (이름 32·설명 26·가격 28 골드 칩). 페이지네이션은 푸터 중앙, '상품을 누르면 구매 확인이 열립니다'는 S 팝업으로.</div>
+    </div>
+    <div class="col">
+      <div class="mkwrap" style="width:720px;height:405px">
+        <div class="mk" style="transform:scale(0.375)" id="mk-market"></div>
+      </div>
+      <div class="cap"><b>이적시장</b> — 명단 행 88u: 구분 태그 · 이름 · Lv · 스탯 6개(고정 폭 56씩) · 전투력 · 현재가 · 남은 시간. 현재 한 줄에 눌려 있던 "11/11/11/11/12 P147 13965 13시간 37분"이 열 단위로 정렬. 우측 480 상세 + 입찰가 입력 + '입찰' 골드.</div>
+    </div>
+  </div>
+  <div class="box" style="margin-top:14px">
+    <h3>공통</h3>
+    <div class="row" style="gap:16px">
+      <div class="col"><p><b>재화 칩</b>은 헤더 우측 고정(Navy-deep, 아이콘 40 + 숫자 28). 화면 어디서든 같은 위치.</p></div>
+      <div class="col"><p><b>구매/입찰 확인</b>은 S 팝업. 가격·보유·잔액을 3줄로, 확률이 있는 상품(각인 주문서)은 확률을 팝업 안에 표기.</p></div>
+      <div class="col"><p><b>'Maker 테스트 캐시가 준비되었습니다' 류 상태 문구</b>는 푸터 중앙 28u 자리로 이동, 3초 후 토스트로 대체 가능.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>13</span></div>
+</section>
+
+<!-- ============ 14 MODALS ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">14</div>
+  <h2>13 M / S 모달: 대원 기록 · 확인 팝업 · 탐험 가방</h2>
+  <div class="sub">M은 1720×900 단일 규격. 대원 기록(3열 → 좌 아바타 + 우 탭 콘텐츠 2열)으로 각 열의 글자 공간을 확보합니다.</div>
+  <div class="row" style="gap:18px">
+    <div class="col" style="flex:0 0 880px">
+      <div class="mkwrap" style="width:880px;height:495px">
+        <div class="mk" style="transform:scale(0.4583)" id="mk-record"></div>
+      </div>
+      <div class="cap"><b>대원 기록 (M)</b> — 헤더 112: 제목 '대원 기록' 36u 좌, 탭(성장 기록·유대·명예의 전당·외형) 우드/골드, 닫기 X. 좌 560: 아바타 + 이름·성격 특성 + 이전/다음 + 이름 변경 입력·버튼. 우 1040: 탭 콘텐츠(기록 6줄 30u, 호감도 바, '오늘 대화하기' 골드). 외형 미리보기는 '외형' 탭으로 이동해 3열 압축을 해소.</div>
+    </div>
+    <div class="col">
+      <div class="mkwrap" style="width:600px;height:338px">
+        <div class="mk" style="transform:scale(0.3125)" id="mk-confirm"></div>
+      </div>
+      <div class="cap"><b>구매 확인 (S 960×600)</b> — 제목 36 · 상품명/가격/잔액 3줄 28 · 취소(슬레이트)/구매(골드) 360×96.</div>
+      <div class="box" style="margin-top:10px"><h3>모달 규칙</h3><ul>
+        <li>M/S 모두 Dim 0.72 블리드 뒤에 열림. 뒤 L 화면은 보이되 조작 불가</li>
+        <li>M 헤더 112 / 푸터 112, 내부 필수 요소는 중앙 1440 안</li>
+        <li>닫기 X 96×96 우상단 고정, ESC/뒤로 동일 동작</li>
+        <li>중첩은 M 위 S 한 단계만 허용</li>
+      </ul></div>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>14</span></div>
+</section>
+
+<!-- ============ 15 MOBILE ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">15</div>
+  <h2>14 모바일 가로모드: 4:3(1440) ~ 19.5:9(2340), 세로는 항상 1080</h2>
+  <div class="sub">같은 '관리 – 캐릭터' 화면이 폭만 달라질 때 어떻게 보이는지. 코어 1440 밖은 거터(패턴·여백)이므로 잘려도 기능 손실이 없습니다.</div>
+  <div class="row" style="gap:18px;align-items:flex-start">
+    <div class="col" style="flex:0 0 540px">
+      <div class="mkwrap" style="width:540px;height:405px">
+        <div class="mk tab43" style="transform:scale(0.375)" id="mk-m43"></div>
+      </div>
+      <div class="cap"><b>iPad 4:3 → 1440×1080</b> — 좌우 거터 240씩 사라짐. 레일 360 / 콘텐츠 / 상세 480이 그대로 들어감(240+360+24+552+24+480+... = 1440). 헤더 좌우 패딩 280/240은 시스템 UI가 다른 모바일에선 120으로 축소.</div>
+    </div>
+    <div class="col">
+      <div class="mkwrap" style="width:878px;height:405px">
+        <div class="mk wide" style="transform:scale(0.375)" id="mk-m195"></div>
+      </div>
+      <div class="cap"><b>19.5:9 폰 → 2340×1080</b> — 좌우 거터가 450씩. 코어는 중앙 고정(anchor middle-center), Dim·헤더·푸터·배경 패턴은 stretch로 늘어남. 거터에는 장식/보조 정보만(예: 좌 거터에 대원 요약, 우 거터에 활동 로그) 선택 배치.</div>
+    </div>
+  </div>
+  <div class="row" style="margin-top:14px;gap:16px">
+    <div class="col box"><h3>빌더 규칙</h3><ul>
+      <li>L 루트·Dim·헤더·푸터·배경 = stretch(15)/stretch-top(9)/stretch-bottom(11)</li>
+      <li>코어 컨테이너 = middle-center 1440×1080 고정 크기 empty()</li>
+      <li>코어 내부 요소는 코어 상대 좌표. 거터 요소는 stretch-left/right 자식</li>
+      <li>SafeArea empty()를 코어 부모로 두어 노치 기기 Offset 조정 지점 확보</li>
+    </ul></div>
+    <div class="col box"><h3>해상도 변경 감지 (선택, Soul Hero 방식)</h3><ul>
+      <li>ClientOnly Logic `OnUpdate`에서 `_UILogic.ScreenWidth/Height` 변화 감지 → 커스텀 이벤트 발행</li>
+      <li>구독자는 <b>수동 탐험 맵 뷰포트</b>와 드래그 좌표 변환만. 일반 L/M/S 화면은 anchor로 충분</li>
+      <li>스케일 팩터 = min(1, (W/H) ÷ (16/9)) — 4:3에서 0.75, 그 외 1</li>
+    </ul></div>
+    <div class="col box"><h3>모바일 전용 차이</h3><ul>
+      <li>터치 타깃 88 → 모바일에서 레일 행 96, 그리드 셀 136 유지</li>
+      <li>PC 전용 힌트(단축키) `ActivePlatform=PC`, 조이스틱 등 `Mobile`</li>
+      <li>글자 최소 24u는 폰에서 약 9dp — 보조 문구를 24로 올린 이유</li>
+    </ul></div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>15</span></div>
+</section>
+
+<!-- ============ 16 IMPLEMENTATION & ACCEPTANCE ============ -->
+<section class="slide">
+  <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
+  <div class="pageno">16</div>
+  <h2>15 구현 순서와 인수 기준</h2>
+  <div class="sub">공통 프레임 → 대표 화면 → 확장. 41개 `.ui`를 한 번에 재생성하지 않고, 라우트·EntryKey·바인딩·기능은 보존합니다.</div>
+  <div class="steps">
+    <div class="step"><div class="n">STEP 1</div><div class="t">프레임 템플릿</div><p>UIBuilder로 L/M/S 3개 스캐폴드(헤더·탭·레일·상세·푸터·Dim 블리드) 작성. 토큰 색·폰트 크기 상수화. `preview_ui_layout.cjs`로 88u·예약영역 경고 0 확인.</p></div>
+    <div class="step"><div class="n">STEP 2</div><div class="t">대표 3화면</div><p>관리(캐릭터·장비), 본부, 탐험 위저드를 L 프레임으로 이식. 기존 엔티티 경로·바인딩 UUID 유지, 크기·앵커·색만 patch. W09 경계 안에서 진행.</p></div>
+    <div class="step"><div class="n">STEP 3</div><div class="t">M/S 모달</div><p>대원 기록·각인·스킬 선택·프로필·숙련을 1720×900으로, 확인/보상 팝업을 960×600으로. Dim 알파·블리드 일괄 적용.</p></div>
+    <div class="step"><div class="n">STEP 4</div><div class="t">나머지 L + HUD</div><p>상점·이적시장·리그·시설·시즌패스·우편·퀘스트·이벤트. 파티 HUD 예약영역 회피, 수동 탐험 감지 이벤트(선택).</p></div>
+    <div class="step"><div class="n">STEP 5</div><div class="t">검증</div><p>refresh → build logs → play → Navigate(OPEN_MANAGEMENT 등) → TRANSITION_DONE 로그 → 원본 해상도 캡처. 정산 화면은 W03 선행.</p></div>
+  </div>
+  <div class="row" style="margin-top:16px;gap:16px">
+    <div class="col box">
+      <h3>인수 기준</h3>
+      <table class="t">
+        <tr><th>항목</th><th>기준</th></tr>
+        <tr><td>비침</td><td>L 화면에서 맵 픽셀 0. M/S 뒤 Dim 알파 0.72 이상</td></tr>
+        <tr><td>크기</td><td>L=stretch, M=1720×900, S=960×600 이외 규격 0개</td></tr>
+        <tr><td>글자</td><td>24u 미만 텍스트 0. 제목/본문/보조 3단계 외 크기 사용 시 사유 기록</td></tr>
+        <tr><td>터치</td><td>`preview_ui_layout.cjs` 88u 경고 0, 인접 간격 ≥16</td></tr>
+        <tr><td>예약영역</td><td>`ui_lint` L012 경고 0 (좌상 260×170 · 우상 220×130)</td></tr>
+        <tr><td>적응</td><td>1440·1920·2340 폭에서 필수 요소 잘림 0, 스크린샷 3장</td></tr>
+        <tr><td>기능</td><td>라우트·핸들러·상태 흐름 동일, Navigate 로그로 증명</td></tr>
+      </table>
+    </div>
+    <div class="col box">
+      <h3>이번 초안에서 하지 않은 것 / 다음 결정</h3>
+      <ul>
+        <li>실제 9-slice RUID·Maple 폰트 렌더 확인 — Maker 실행 후 원본 해상도 캡처로 판정</li>
+        <li>세로(portrait) 지원 — 별도 제품 결정. 본 초안은 가로 고정 전제</li>
+        <li>교관·성장방침·편성·리그·시설·시즌패스·우편 개별 시안 — 공통 뼈대 적용 후 필요 시 추가</li>
+        <li>거터(좌우 240/450)에 무엇을 둘지 — 비워두기(기본) vs 요약 정보. 실기기 확인 후 결정</li>
+        <li>애니메이션·전환(UITransitionLogic) 연출 — 레이아웃 확정 후</li>
+      </ul>
+      <h3 style="margin-top:12px">문서 영향</h3>
+      <p>이 초안은 설계 문서이며 코드·데이터를 바꾸지 않았으므로 기획문서 갱신 대상은 없습니다. 구현 단계에서 `.ui` 크기/앵커가 바뀌면 `Docs/GameDesignDocument.md`의 UI 절과 `Docs/Operations/Runtime_UI_Verification.md`의 화면 목록을 함께 갱신합니다.</p>
+    </div>
+  </div>
+  <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>16</span></div>
+</section>
+
+<script>
+// ---------- tiny mock renderer: boxes in 1920x1080 coordinate space ----------
+function B(x, y, w, h, cls, text, extra) {
+  const d = document.createElement('div');
+  d.className = 'b ' + (cls || '');
+  d.style.left = x + 'px'; d.style.top = y + 'px';
+  if (w > 0) d.style.width = w + 'px';
+  if (h > 0) d.style.height = h + 'px';
+  if (w === 0 && h === 0) d.style.whiteSpace = 'nowrap';
+  if (extra) d.setAttribute('style', d.getAttribute('style') + ';' + extra);
+  if (text !== undefined && text !== null) d.innerHTML = text;
+  return d;
+}
+function mount(id, nodes) { const root = document.getElementById(id); if (!root) return; nodes.forEach(n => root.appendChild(n)); }
+function bg(list, opts) {
+  opts = opts || {};
+  const W = opts.width || 1920;
+  const m = document.createElement('div'); m.className = 'map'; list.push(m);
+  if (opts.sys !== false) {
+    list.push(B(16, 16, 120, 120, 'sysL', '채팅'));
+    list.push(B(W - 216, 16, 200, 96, 'sysR', '친구 · 메뉴'));
+  }
+  const dim = document.createElement('div'); dim.className = 'dim'; list.push(dim);
+}
+// L frame skeleton. opts: {width, title, tabs:[], selTab, chips:[], footerL, footerR, footerC, headPadL, headPadR, coreOffset}
+function Lframe(list, o) {
+  const W = o.width || 1920;
+  const cx = (W - 1440) / 2; // core left
+  const padL = o.headPadL ?? 280, padR = o.headPadR ?? 240;
+  list.push(B(0, 0, W, 1080, 'paper', '', 'border-radius:0;border:none'));
+  // gutters pattern
+  if (W > 1440) {
+    list.push(B(0, 0, cx, 1080, '', '', 'background:repeating-linear-gradient(45deg,#EFE3C4 0 18px,#F3E9CF 18px 36px);opacity:.9'));
+    list.push(B(W - cx, 0, cx, 1080, '', '', 'background:repeating-linear-gradient(45deg,#EFE3C4 0 18px,#F3E9CF 18px 36px);opacity:.9'));
+  }
+  // header
+  list.push(B(0, 0, W, 128, 'navyflat'));
+  list.push(B(padL + 120, 0, 620, 128, 'txt on l f44', o.title || '', 'padding-left:0;white-space:nowrap'));
+  list.push(B(padL, 24, 96, 80, 'slate c f32', '‹', 'border-radius:12px'));
+  list.push(B(W - padR - 96, 24, 96, 80, 'slate c f32', '✕', 'border-radius:12px'));
+  (o.chips || []).forEach((c, i) => list.push(B(W - padR - 96 - 24 - (i + 1) * 264, 32, 240, 64, 'chip', c)));
+  // tabs
+  if (o.tabs && o.tabs.length) {
+    list.push(B(cx, 128, 1440, 96, '', '', 'background:#E9DDBD;border-bottom:3px solid #D2C09A'));
+    const n = o.tabs.length, gap = 16, tw = Math.floor((1440 - 48 - gap * (n - 1)) / n);
+    o.tabs.forEach((t, i) => list.push(B(cx + 24 + i * (tw + gap), 136, tw, 80, (i === (o.selTab || 0) ? 'gold' : 'wood') + ' c f32', t)));
+  }
+  // footer
+  list.push(B(0, 960, W, 120, 'navyflat', '', 'background:#E9DDBD;border-top:3px solid #D2C09A'));
+  if (o.footerL) list.push(B(cx + 24, 972, 360, 96, 'slate c f30', o.footerL));
+  if (o.footerR) list.push(B(cx + 1440 - 24 - 360, 972, 360, 96, (o.footerRCls || 'gold') + ' c f30', o.footerR));
+  if (o.footerC) list.push(B(cx + 420, 972, 600, 96, 'txt mute c f28', o.footerC));
+  return cx;
+}
+function rail(list, cx, top, items, sel, header) {
+  const x = cx + 24;
+  list.push(B(x, top, 336, 1080 - top - 144, 'paper2'));
+  if (header) list.push(B(x, top, 336, 64, 'navy c f32', header, 'border-radius:16px 16px 0 0'));
+  items.forEach((it, i) => {
+    const y = top + (header ? 80 : 16) + i * 104;
+    list.push(B(x + 16, y, 304, 96, (i === sel ? 'gold' : 'wood') + ' l f28', it, 'padding-left:104px'));
+    list.push(B(x + 28, y + 12, 72, 72, 'avatar'));
+  });
+}
+function statRows(list, x, y, w, rows) {
+  rows.forEach((r, i) => {
+    list.push(B(x, y + i * 56, w, 48, 'txt l f28', r[0], 'color:#5B6274'));
+    list.push(B(x, y + i * 56, w, 48, 'txt r f28 bold', r[1]));
+  });
+}
+
+// ---- Anatomy ----
+(function () {
+  const L = []; bg(L);
+  const cx = Lframe(L, { title: '화면 제목 44u', tabs: ['탭 1', '탭 2', '탭 3', '탭 4', '탭 5', '탭 6'], selTab: 0, chips: ['◆ 5,980', '◈ 1,560'], footerL: '보조 행동', footerR: '주 행동', footerC: '상태 · 요약 문구 28u' });
+  L.push(B(cx + 24, 248, 336, 688, 'paper2 c f28 txt mute', 'C 좌측 레일<br>x 264~600<br>행 96u'));
+  L.push(B(cx + 384, 248, 552, 688, 'card c f28 txt mute', 'D 콘텐츠<br>x 624~1176'));
+  L.push(B(cx + 960, 248, 480, 688, 'card c f28 txt mute', 'E 상세<br>x 1200~1680<br>폭 480'));
+  L.push(B(240, 0, 1440, 1080, 'dash', '', 'border-color:#8DE8FF'));
+  L.push(B(1000, 40, 0, 0, 'ann', 'A 헤더 0~128 · 좌 280 / 우 240 패딩'));
+  L.push(B(700, 232, 0, 0, 'ann', 'B 탭 스트립 128~224 · 탭 80u'));
+  L.push(B(660, 900, 0, 0, 'ann', 'F 푸터 960~1080 · 버튼 360×96'));
+  L.push(B(30, 500, 0, 0, 'ann', '거터<br>240', 'font-size:22px;white-space:normal;text-align:center'));
+  L.push(B(1720, 500, 0, 0, 'ann', '거터<br>240', 'font-size:22px;white-space:normal;text-align:center'));
+  mount('mk-anatomy', L);
+})();
+
+// ---- HQ ----
+(function () {
+  const L = []; bg(L);
+  const cx = Lframe(L, { title: '원정대 운영실', tabs: ['이벤트 ●', '목표', '안내', '운영', '설정'], selTab: 1, chips: ['◆ 5,980', '◈ 1,560'], footerC: '' });
+  // standings
+  L.push(B(cx + 24, 248, 1000, 64, 'navy l f32', '탐험대 리그 · 브론즈 · 라운드 17/30 · 내 순위 11위', 'border-radius:16px 16px 0 0'));
+  L.push(B(cx + 24, 312, 1000, 560, 'deep', '', 'border-radius:0 0 16px 16px'));
+  const cols = [[16, 80, '순위'], [100, 380, '원정대'], [500, 100, '인원'], [620, 140, '승점'], [780, 200, '자원']];
+  cols.forEach(c => L.push(B(cx + 24 + c[0], 316, c[1], 40, 'txt on l f24', c[2], 'color:#B9C6D8;padding-left:8px')));
+  const rows = ['고사리 원정대', '생 원정대', '철명세 원정대', '백한꼳 원정대', '멀씨 원정대', '길 원정대', '엘길 원정대', '나무방패 원정대', '리한칼날 원정대', '등불 원정대', 'MarkVerify', '풍 원정대'];
+  rows.forEach((r, i) => {
+    const y = 360 + i * 42; const me = i === 10;
+    if (me) L.push(B(cx + 32, y - 2, 984, 44, 'gold', '', 'border-radius:8px'));
+    const col = me ? 'color:#3A2A08' : 'color:#FFF7E8';
+    L.push(B(cx + 40, y, 80, 40, 'txt l f26', (i + 1) + '위', col + ';padding-left:8px'));
+    L.push(B(cx + 124, y, 380, 40, 'txt l f26', r, col + ';padding-left:8px'));
+    L.push(B(cx + 524, y, 100, 40, 'txt l f26', '16', col + ';padding-left:8px'));
+    L.push(B(cx + 644, y, 140, 40, 'txt l f26', String(114 - i * 8), col + ';padding-left:8px'));
+    L.push(B(cx + 804, y, 200, 40, 'txt l f26', (597816 - i * 4200).toLocaleString(), col + ';padding-left:8px'));
+  });
+  L.push(B(cx + 24, 888, 480, 56, 'txt l f26 mute', '서버 확정 · 진행권 충전 5'));
+  L.push(B(cx + 24 + 520, 880, 480, 72, 'gold c f30', '리그 진행하기 (10/10)'));
+  // facilities
+  L.push(B(cx + 1048, 248, 392, 64, 'navy c f32', '시설 바로가기', 'border-radius:16px 16px 0 0'));
+  L.push(B(cx + 1048, 312, 392, 632, 'card', '', 'border-radius:0 0 16px 16px'));
+  const fac = ['연맹', '챔피언십', '원정 기록', '시설 관리', '우편함 ●', '탐험대 이름·마크'];
+  fac.forEach((f, i) => L.push(B(cx + 1064 + (i % 2) * 184, 328 + Math.floor(i / 2) * 104, 176, 88, 'slate c f28', f)));
+  L.push(B(cx + 1064, 648, 360, 280, 'paper2 c f26 txt mute', '개인 거점 장식 · 별빛 야영지<br>(현재 상단 띠 문구 → 여기로)'));
+  // footer 6 buttons
+  const fb = ['정비하기', '탐험하기', '이적시장', '상점', '스카우트', '시즌패스 ●'];
+  fb.forEach((f, i) => L.push(B(cx + 24 + i * 232, 972, 216, 96, (i === 1 ? 'gold' : 'wood') + ' c f30', f)));
+  mount('mk-hq', L);
+})();
+
+// ---- Character tab ----
+function charScreen(id, width) {
+  const L = []; bg(L, { width });
+  const o = { width, title: '원정대 관리', tabs: ['캐릭터', '교관', '장비', '성장방침', '창고', '편성'], selTab: 0, chips: ['◆ 5,980'], footerL: '대원 기록', footerC: '네오 Lv.4 · 승급 0 · 출정 가능' };
+  if (width < 1920) { o.headPadL = 120; o.headPadR = 120; }
+  const cx = Lframe(L, o);
+  rail(L, cx, 248, ['네오  Lv.4', '세이  Lv.1', '에단  Lv.1', '로니  Lv.1', '레이  Lv.1', '하엘  Lv.9'], 0, '대원 (12)');
+  // avatar
+  L.push(B(cx + 384, 248, 552, 688, 'card'));
+  L.push(B(cx + 384 + 96, 300, 360, 480, 'avatarBig'));
+  L.push(B(cx + 384, 800, 552, 56, 'txt c f36', '고결한 네오'));
+  L.push(B(cx + 384 + 96, 864, 360, 56, 'slate c f28', '성격 특성: 고결함'));
+  // detail
+  L.push(B(cx + 960, 248, 480, 688, 'card'));
+  L.push(B(cx + 984, 264, 432, 56, 'txt l f36', '네오  Lv.4'));
+  L.push(B(cx + 984, 264, 432, 56, 'txt r f26 mute', '승급 0'));
+  statRows(L, cx + 984, 336, 200, [['힘', '2'], ['체력', '6'], ['지능', '7']]);
+  statRows(L, cx + 1216, 336, 200, [['민첩', '10'], ['감각', '12'], ['행운', '12']]);
+  L.push(B(cx + 984, 520, 432, 40, 'txt l f26 mute', '장비'));
+  ['선봉의 흔', '미해금', '미해금'].forEach((s, i) => L.push(B(cx + 984 + i * 144, 564, 128, 88, (i === 0 ? 'slot sel' : 'slot') + ' c f24 txt', s)));
+  L.push(B(cx + 984, 668, 432, 40, 'txt l f26 mute', '스킬'));
+  ['작은 치유', '미해금', '미해금', '미해금'].forEach((s, i) => L.push(B(cx + 984 + i * 108, 712, 96, 88, (i === 0 ? 'deep' : 'slot') + ' c f24' + (i === 0 ? '' : ' txt mute'), s)));
+  L.push(B(cx + 984, 832, 204, 88, 'slate c f28', '은퇴하기'));
+  L.push(B(cx + 1212, 832, 204, 88, 'danger c f28', '방출하기'));
+  mount(id, L);
+}
+charScreen('mk-char', 1920);
+charScreen('mk-m43', 1440);
+charScreen('mk-m195', 2340);
+
+// ---- Equipment tab ----
+(function () {
+  const L = []; bg(L);
+  const cx = Lframe(L, { title: '원정대 관리', tabs: ['캐릭터', '교관', '장비', '성장방침', '창고', '편성'], selTab: 2, chips: ['◆ 5,980'], footerC: '네오 Lv.4 · 무기 슬롯 비어 있음' });
+  rail(L, cx, 248, ['네오  Lv.4', '세이  Lv.1', '에단  Lv.1', '로니  Lv.1', '레이  Lv.1', '하엘  Lv.9'], 0, '대원 (12)');
+  L.push(B(cx + 384, 248, 552, 688, 'paper2'));
+  ['무기', '방어구', '장신구'].forEach((t, i) => L.push(B(cx + 400 + i * 176, 264, 160, 72, (i === 0 ? 'gold' : 'wood') + ' c f28', t)));
+  const names = ['잿빛 완드', '피노키오', '마셀', '사른', '', '', '', '', '', '', '', '', '', '', '', '', '', ''];
+  for (let i = 0; i < 12; i++) {
+    const r = Math.floor(i / 3), c = i % 3;
+    L.push(B(cx + 400 + c * 176, 360 + r * 144, 160, 128, i === 0 ? 'slot sel' : 'slot'));
+    if (names[i]) L.push(B(cx + 400 + c * 176, 360 + r * 144 + 94, 160, 30, 'txt c f24', names[i]));
+  }
+  L.push(B(cx + 400, 900, 512, 28, 'txt c f24 mute', '· · ·  스크롤(12칸 노출)'));
+  L.push(B(cx + 960, 248, 480, 688, 'card'));
+  L.push(B(cx + 984, 264, 432, 56, 'txt l f36', '잿빛 완드'));
+  L.push(B(cx + 984, 328, 432, 40, 'txt l f26 mute', '분류 무기 · 요구 Lv.1 · 유형 MAGIC'));
+  statRows(L, cx + 984, 384, 432, [['공격', '0'], ['사거리', '5500']]);
+  L.push(B(cx + 984, 512, 432, 140, 'txt l f26', '무기 장비입니다. 장착한 대원의 전투 능력치를 높입니다.', 'align-items:flex-start;line-height:1.5;padding-top:8px'));
+  L.push(B(cx + 984, 720, 204, 88, 'slate c f28', '마법각인'));
+  L.push(B(cx + 1212, 720, 204, 88, 'danger c f28', '장비 분해'));
+  L.push(B(cx + 984, 832, 432, 88, 'gold c f30', '장착'));
+  mount('mk-equip', L);
+})();
+
+// ---- Wizard 2/4 ----
+function stepbar(L, cx, sel) {
+  const labels = ['1번 소대', '2번 던전', '3번 대원', '4번 방식'];
+  labels.forEach((t, i) => {
+    const x = cx + 120 + i * 320;
+    if (i < 3) L.push(B(x + 280, 178, 40, 8, '', '', 'background:#6E4A2E'));
+    L.push(B(x, 144, 280, 76, (i === sel ? 'gold' : (i < sel ? 'navy' : 'wood')) + ' c f28', t));
+  });
+}
+(function () {
+  const L = []; bg(L);
+  const cx = Lframe(L, { title: '던전 탐험하기 <span style="font-size:32px;color:#8DE8FF">&nbsp; 2 / 4 던전 선택</span>', footerL: '이전 단계', footerR: '선택완료', footerC: 'squad-01 · 초록 이끼 숲 · CP 1951' });
+  L.push(B(cx, 128, 1440, 96, '', '', 'background:#E9DDBD;border-bottom:3px solid #D2C09A'));
+  stepbar(L, cx, 1);
+  // grade rail
+  L.push(B(cx + 24, 248, 264, 688, 'paper2'));
+  ['● 하급 1/2', '중급', '상급', '최상급'].forEach((g, i) => L.push(B(cx + 40, 264 + i * 104, 232, 88, (i === 0 ? 'gold' : 'wood') + ' c f28', g)));
+  // dungeon cards
+  L.push(B(cx + 312, 248, 624, 688, 'paper2'));
+  const d = [['초록 이끼 숲', '수풀 · 39노드', '권장 1500'], ['붉은 재 동굴', '용암 · 39노드', '권장 2400'], ['잊힌 석문 유적', '고대 유적 · 39노드', '권장 1800']];
+  d.forEach((c, i) => {
+    const y = 264 + i * 216;
+    L.push(B(cx + 328, y, 592, 200, i === 0 ? 'slot sel' : 'slot'));
+    L.push(B(cx + 352, y + 20, 540, 48, 'txt l f32', c[0], 'padding-left:0'));
+    L.push(B(cx + 352, y + 80, 540, 40, 'txt l f26 mute', c[1], 'padding-left:0'));
+    L.push(B(cx + 352, y + 132, 240, 48, 'chip f26', c[2]));
+  });
+  L.push(B(cx + 24, 920, 912, 32, 'txt c f24 mute', '같은 등급 버튼을 다시 누르면 다음 페이지가 열립니다'));
+  // preview
+  L.push(B(cx + 960, 248, 480, 688, 'card'));
+  L.push(B(cx + 976, 264, 448, 300, '', '', 'border-radius:12px;background:radial-gradient(ellipse at 40% 30%,#8fbf6a,#3f6a34 60%,#233d24)'));
+  L.push(B(cx + 984, 584, 432, 48, 'txt l f32', '초록 이끼 숲'));
+  statRows(L, cx + 984, 648, 432, [['테마', '수풀'], ['노드', '39'], ['권장 CP', '1500'], ['소대 CP', '1951']]);
+  mount('mk-wiz2', L);
+})();
+// ---- Wizard 3/4 ----
+(function () {
+  const L = []; bg(L);
+  const cx = Lframe(L, { title: '던전 탐험하기 <span style="font-size:32px;color:#8DE8FF">&nbsp; 3 / 4 출정 대원 3명 선택</span>', footerL: '이전 단계', footerR: '선택완료', footerRCls: 'slate', footerC: '선택 1 / 3 · 3명을 모두 고르면 완료할 수 있습니다' });
+  L.push(B(cx, 128, 1440, 96, '', '', 'background:#E9DDBD;border-bottom:3px solid #D2C09A'));
+  stepbar(L, cx, 2);
+  L.push(B(cx + 24, 248, 912, 72, 'navy l f32', '선택 1 / 3'));
+  ['레이', '—', '—'].forEach((s, i) => L.push(B(cx + 320 + i * 200, 256, 184, 56, (i === 0 ? 'gold' : 'slate') + ' c f28', s)));
+  L.push(B(cx + 24, 336, 912, 600, 'paper2'));
+  const roster = ['네오 Lv.4', '레이 Lv.1', '로나 Lv.1', '비안 Lv.1', '사린 Lv.9', '세이 Lv.1', '아멜 Lv.1', '에단 Lv.1', '카엘 Lv.1', '테라 Lv.1', '피노키오 Lv.9', '하엘 Lv.9'];
+  roster.forEach((n, i) => {
+    const r = Math.floor(i / 6), c = i % 6; const x = cx + 40 + c * 148, y = 352 + r * 292;
+    const sel = i === 1, bad = i === 4;
+    L.push(B(x, y, 136, 276, (sel ? 'slot sel' : 'slot'), '', bad ? 'opacity:.55' : ''));
+    L.push(B(x + 28, y + 16, 80, 80, 'avatar'));
+    L.push(B(x, y + 110, 136, 40, 'txt c f26', n));
+    L.push(B(x + 12, y + 160, 112, 40, (bad ? 'danger' : 'deep') + ' c f24', bad ? '중상' : (sel ? '선택됨' : '출정 가능')));
+  });
+  L.push(B(cx + 960, 248, 480, 688, 'card'));
+  L.push(B(cx + 1040, 272, 320, 320, 'avatarBig'));
+  L.push(B(cx + 984, 608, 432, 48, 'txt c f32', '레이  Lv.1'));
+  L.push(B(cx + 984, 664, 432, 40, 'txt c f26 mute', '상태 출정 가능 · 무기 없음'));
+  statRows(L, cx + 984, 716, 200, [['힘', '7'], ['체력', '7'], ['지능', '7']]);
+  statRows(L, cx + 1216, 716, 200, [['민첩', '7'], ['감각', '7'], ['행운', '9']]);
+  L.push(B(cx + 984, 880, 432, 48, 'slate c f28', '장비 교체'));
+  mount('mk-wiz3', L);
+})();
+
+// ---- Manual exploration HUD ----
+(function () {
+  const L = []; bg(L, { sys: true });
+  L.pop(); // remove dim: HUD sits on its own scene
+  // scene background
+  L.push(B(0, 0, 1920, 1080, '', '', 'background:#1d2a22'));
+  L.push(B(16, 16, 120, 120, 'sysL', '채팅'));
+  L.push(B(1704, 16, 200, 96, 'sysR', '친구 · 메뉴'));
+  // party portraits from x=280
+  for (let i = 0; i < 3; i++) {
+    L.push(B(280 + i * 152, 16, 128, 128, 'avatar', '', 'border-radius:16px;border:4px solid #E6D8B6'));
+    L.push(B(280 + i * 152, 150, 128, 16, 'bar', '<i style="width:' + (60 + i * 15) + '%"></i>'));
+  }
+  L.push(B(760, 24, 400, 80, 'navy c f36', '초록 이끼 숲'));
+  L.push(B(1176, 24, 160, 80, 'slate c f28', '도움말'));
+  ['◉ 53/103', '◆ 11', '⏱ 600틱'].forEach((c, i) => L.push(B(1352 + i * 0, 24 + i * 0, 0, 0, '', '')));
+  L.push(B(1352, 24, 336, 48, 'chip f26', '◉ 53/103 · ◆ 11 · 600틱'));
+  L.push(B(1352, 80, 336, 40, 'chip f24', '탈출 포트 개방까지 360틱', 'background:#B84A3A'));
+  // map viewport in core
+  L.push(B(240, 184, 1160, 760, '', '', 'border-radius:22px;border:4px solid #D8C7A0;background:radial-gradient(ellipse at 50% 40%,#5c8c48,#2f4d2e 70%,#1e3220)'));
+  L.push(B(700, 480, 120, 60, 'gold c f28', '출발 1'));
+  L.push(B(760, 540, 8, 120, '', '', 'background:#7BD88F'));
+  L.push(B(700, 660, 120, 60, 'c f28', 'N17', 'background:#7BD88F;border-radius:14px;color:#0F2A16;font-weight:700'));
+  L.push(B(1200, 500, 120, 60, 'c f28', 'N9', 'background:#5FA8E0;border-radius:14px;color:#0B2A33;font-weight:700'));
+  L.push(B(256, 880, 220, 64, 'danger c f28', '원정 포기'));
+  // node panel
+  L.push(B(1424, 184, 256, 760, 'paper'));
+  L.push(B(1424, 184, 256, 72, 'navy c f32', 'N01 · 0턴', 'border-radius:18px 18px 0 0'));
+  L.push(B(1440, 272, 224, 120, 'txt l f24', '경쟁 0 · 유저 0 · 생성 0<br>주간 변이 · 보급 부족', 'align-items:flex-start;line-height:1.45;padding-left:0'));
+  const leg = [['#F5C531', '내 소대'], ['#5FA8E0', '다른 유저 소대'], ['#E0563F', '생성 소대'], ['#7BD88F', '이동 가능 경로'], ['#FF9A3C', '감지한 위험 경로']];
+  leg.forEach((l, i) => { L.push(B(1440, 408 + i * 44, 28, 28, '', '', 'background:' + l[0] + ';border-radius:6px')); L.push(B(1480, 404 + i * 44, 190, 36, 'txt l f24', l[1], 'padding-left:0')); });
+  L.push(B(1440, 664, 224, 88, 'slate c f30', '야영하기'));
+  L.push(B(1440, 768, 224, 88, 'wood c f30', '탐험 가방'));
+  L.push(B(1440, 872, 224, 56, 'txt c f24 mute', '확인한 노드 파랑'));
+  // core/reserved guides
+  L.push(B(240, 0, 1440, 1080, 'dash', '', 'border-color:rgba(141,232,255,.55)'));
+  L.push(B(0, 0, 260, 170, 'dashr'));
+  mount('mk-manual', L);
+})();
+
+// ---- Shop ----
+(function () {
+  const L = []; bg(L);
+  const cx = Lframe(L, { title: '원정대 상점', tabs: ['차원 상점', '원정 보급소', '차원 결정 충전'], selTab: 0, chips: ['◆ 1,560', '◈ 1,000'], footerC: '‹  1  ›' });
+  L.push(B(cx + 24, 248, 1416, 688, 'paper2'));
+  const items = [['스카우트 뽑기권', '빈 스카우트 슬롯에서 새 영입을 시작합니다', '차원 결정 6'], ['스카우트 즉시완료권', '진행 중인 스카우트 대기 시간을 즉시 끝냅니다', '차원 결정 5'], ['중상 회복제', '중상 대원을 즉시 정상 상태로 회복합니다', '차원 결정 5'], ['경상 회복제', '경상 대원을 즉시 정상 상태로 회복합니다', '차원 결정 3'], ['숙련의 돌 묶음', '슬롯 스킬 숙련도를 올리는 재료 묶음입니다', '차원 결정 20'], ['혼돈 마법각인 주문서', '선택한 장비의 각인 슬롯에 무작위 옵션 · 확률 표기', '차원 결정 5']];
+  items.forEach((it, i) => {
+    const c = i % 2, r = Math.floor(i / 2); const x = cx + 48 + c * 700, y = 272 + r * 216;
+    L.push(B(x, y, 680, 200, 'card'));
+    L.push(B(x + 24, y + 20, 128, 128, 'slot'));
+    L.push(B(x + 176, y + 20, 480, 48, 'txt l f32', it[0], 'padding-left:0'));
+    L.push(B(x + 176, y + 76, 480, 64, 'txt l f26 mute', it[1], 'padding-left:0;align-items:flex-start;line-height:1.4'));
+    L.push(B(x + 420, y + 140, 236, 48, 'gold c f26', it[2]));
+  });
+  mount('mk-shop', L);
+})();
+
+// ---- Transfer market ----
+(function () {
+  const L = []; bg(L);
+  const cx = Lframe(L, { title: '이적시장', tabs: ['유저 방출 · 일일 생성 명단', '내 입찰', '명단 갱신'], selTab: 0, chips: ['◆ 5,980'], footerL: '이전', footerC: '1 / 1', footerR: '다음', footerRCls: 'slate' });
+  L.push(B(cx + 24, 248, 912, 688, 'paper2'));
+  const hdr = [['구분', 160], ['이름', 120], ['Lv', 70], ['힘 민 지 체 감 운', 250], ['전투력', 100], ['현재가', 120], ['시간', 0]];
+  let x = cx + 40; hdr.forEach(h => { L.push(B(x, 264, h[1] || 100, 40, 'txt l f24 mute', h[0], 'padding-left:8px')); x += h[1] || 100; });
+  const rows = [['일일 영입', '헤이', '8', '11 11 11 11 11 12', 'P147', '13,965', '13시간'], ['일일 영입', '리안', '7', '11 11 11 11 11 11', 'P136', '14,560', '13시간'], ['일일 영입', '렌', '5', '11 10 11 12 11 10', 'P115', '16,745', '13시간'], ['일일 영입', '라나', '6', '11 10 11 10 10 10', 'P123', '16,815', '13시간'], ['일일 영입', '오웬', '9', '12 11 11 11 12 13', 'P160', '16,390', '13시간']];
+  rows.forEach((r, i) => {
+    const y = 312 + i * 100; L.push(B(cx + 40, y, 880, 88, i === 0 ? 'slot sel' : 'slot'));
+    let xx = cx + 40; hdr.forEach((h, j) => { L.push(B(xx, y + 24, h[1] || 100, 40, 'txt l f26' + (j === 1 ? ' bold' : ''), r[j], 'padding-left:8px')); xx += h[1] || 100; });
+  });
+  L.push(B(cx + 960, 248, 480, 688, 'card'));
+  L.push(B(cx + 984, 264, 432, 56, 'txt l f36', '캐릭터 상세'));
+  L.push(B(cx + 1064, 328, 320, 240, 'avatarBig'));
+  L.push(B(cx + 984, 584, 432, 48, 'txt c f32', '헤이  Lv.8'));
+  statRows(L, cx + 984, 640, 432, [['전투력', 'P147'], ['현재가', '13,965 메소'], ['남은 시간', '13시간 37분']]);
+  L.push(B(cx + 984, 816, 204, 72, 'slot c f26 txt', '입찰가 입력'));
+  L.push(B(cx + 1212, 816, 204, 72, 'gold c f28', '입찰'));
+  L.push(B(cx + 984, 896, 432, 32, 'txt c f24 mute', '방출자는 고정 보상만 받으며 낙찰금은 시스템에 귀속'));
+  mount('mk-market', L);
+})();
+
+// ---- Record modal (M) ----
+(function () {
+  const L = []; bg(L);
+  // behind: a faded L screen hint
+  L.push(B(0, 0, 1920, 1080, 'paper', '', 'border-radius:0;border:none;opacity:.25'));
+  const mx = 100, my = 90;
+  L.push(B(mx, my, 1720, 900, 'paper'));
+  L.push(B(mx, my, 1720, 112, 'navy', '', 'border-radius:22px 22px 0 0'));
+  L.push(B(mx + 32, my + 28, 400, 56, 'txt on l f36', '대원 기록', 'padding-left:0'));
+  ['성장 기록', '유대', '명예의 전당', '외형'].forEach((t, i) => L.push(B(mx + 520 + i * 232, my + 20, 216, 72, (i === 0 ? 'gold' : 'wood') + ' c f28', t)));
+  L.push(B(mx + 1720 - 32 - 96, my + 8, 96, 96, 'slate c f32', '✕', 'border-radius:12px'));
+  // left avatar column
+  L.push(B(mx + 32, my + 136, 528, 732, 'card'));
+  L.push(B(mx + 112, my + 160, 368, 440, 'avatarBig'));
+  L.push(B(mx + 32, my + 616, 528, 48, 'txt c f36', '고결한 네오'));
+  L.push(B(mx + 96, my + 676, 400, 56, 'slate c f26', '성격 특성: 고결함'));
+  L.push(B(mx + 64, my + 748, 200, 56, 'wood c f26', '이전'));
+  L.push(B(mx + 328, my + 748, 200, 56, 'wood c f26', '다음'));
+  L.push(B(mx + 64, my + 812, 300, 48, 'slot c f24 txt mute', '새 이름 (2~12자)'));
+  L.push(B(mx + 380, my + 812, 148, 48, 'slate c f24', '이름 변경'));
+  // right content
+  L.push(B(mx + 584, my + 136, 1104, 732, 'card'));
+  L.push(B(mx + 616, my + 160, 1040, 48, 'txt l f32', '개인 성장 기록', 'padding-left:0'));
+  const rec = ['탐험 20회 · 승리 1회', '보스 공헌 0회 · 몬스터 처치 69마리', '자원 채취 완료 8회', '최고 레벨 4 · 최고 승급 0'];
+  rec.forEach((r, i) => L.push(B(mx + 616, my + 224 + i * 56, 1040, 48, 'txt l f30', r, 'padding-left:0')));
+  L.push(B(mx + 616, my + 480, 1040, 48, 'txt l f32', '호감도 Lv.3 · 21점', 'padding-left:0'));
+  L.push(B(mx + 616, my + 540, 1040, 28, 'bar exp', '<i style="width:42%"></i>'));
+  L.push(B(mx + 616, my + 600, 1040, 40, 'txt l f24 mute', '대원 기록을 불러왔습니다.', 'padding-left:0'));
+  L.push(B(mx + 1296, my + 748, 360, 96, 'gold c f30', '오늘 대화하기'));
+  mount('mk-record', L);
+})();
+
+// ---- Confirm popup (S) ----
+(function () {
+  const L = []; bg(L);
+  L.push(B(0, 0, 1920, 1080, 'paper', '', 'border-radius:0;border:none;opacity:.25'));
+  const sx = 480, sy = 240;
+  L.push(B(sx, sy, 960, 600, 'card', '', 'border-width:3px'));
+  L.push(B(sx, sy + 32, 960, 56, 'txt c f36', '구매 확인'));
+  statRows(L, sx + 120, sy + 130, 720, [['상품', '스카우트 뽑기권 ×1'], ['가격', '차원 결정 6'], ['구매 후 잔액', '1,000 → 994']]);
+  L.push(B(sx + 120, sy + 330, 720, 48, 'txt c f24 mute', '구매 즉시 적용되며 환불되지 않습니다.'));
+  L.push(B(sx + 80, sy + 460, 360, 96, 'slate c f30', '취소'));
+  L.push(B(sx + 520, sy + 460, 360, 96, 'gold c f30', '구매'));
+  mount('mk-confirm', L);
+})();
+
+// preview helper: ?only=N shows a single slide (used for PNG checks; PDF export ignores it)
+(function () {
+  const m = /[?&]only=(\d+)/.exec(location.search);
+  if (!m) return;
+  const n = parseInt(m[1], 10);
+  document.querySelectorAll('.slide').forEach((s, i) => { if (i + 1 !== n) s.style.display = 'none'; });
+})();
+</script>
+</body>
+</html>
