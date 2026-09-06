@@ -208,21 +208,45 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string FormatScore(number value)
+		-- Formats numbers with comma separators for clean tabular presentation (e.g. 597,816).
+		local n = math.floor(value or 0)
+		local formatted = tostring(n)
+		local k
+		while true do
+			formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+			if k == 0 then
+				break
+			end
+		end
+		return formatted
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderRows(table league)
-		-- Writes the ranked standings rows into the twelve reserved product-home slots, each of
-		-- which is a text line plus a mark sprite. An empty rank hides the mark rather than
-		-- leaving the previous season's crest sitting next to a blank line.
+		-- Writes the ranked standings rows into the twelve reserved product-home slots.
+		-- Each row has dedicated columns (Rank, Emblem, Name, Played, Points, Score)
+		-- guaranteeing perfect tabular alignment across all team name lengths and numbers.
 		local rows = league ~= nil and (league.standings or {}) or {}
 		for index = 1, self.RowCount do
 			local entity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index))
 			local emblem = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Emblem")
+			local nameEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Name")
+			local playedEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Played")
+			local pointsEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Points")
+			local scoreEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Score")
 			local row = rows[index]
+			local isPlayer = row ~= nil and row.isPlayer == true
+			local textColor = isPlayer
+				and Color(0.97, 0.79, 0.29, 1) or Color(1, 0.97, 0.91, 1)
 			if isvalid(entity) then
-				entity.TextGUIRendererComponent.Text = row ~= nil and self:FormatRow(row) or ""
-				local isPlayer = row ~= nil and row.isPlayer == true
+				if isvalid(nameEntity) then
+					entity.TextGUIRendererComponent.Text = row ~= nil and (tostring(row.rank or 0) .. _PresentationCopyCatalogLogic:Text("ui.league.035")) or ""
+				else
+					entity.TextGUIRendererComponent.Text = row ~= nil and self:FormatRow(row) or ""
+				end
 				entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, isPlayer and 1 or 0)
-				entity.TextGUIRendererComponent.FontColor = isPlayer
-					and Color(0.15, 0.20, 0.29, 1) or Color(1, 0.97, 0.91, 1)
+				entity.TextGUIRendererComponent.FontColor = textColor
 			end
 			if isvalid(emblem) then
 				emblem.Enable = row ~= nil
@@ -232,6 +256,22 @@ script HeadquartersLeaguePresenterLogic extends Logic
 						emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
 					end
 				end
+			end
+			if isvalid(nameEntity) then
+				nameEntity.TextGUIRendererComponent.Text = row ~= nil and self:FormatTeamName(row) or ""
+				nameEntity.TextGUIRendererComponent.FontColor = textColor
+			end
+			if isvalid(playedEntity) then
+				playedEntity.TextGUIRendererComponent.Text = row ~= nil and tostring(row.played or 0) or ""
+				playedEntity.TextGUIRendererComponent.FontColor = textColor
+			end
+			if isvalid(pointsEntity) then
+				pointsEntity.TextGUIRendererComponent.Text = row ~= nil and tostring(row.points or 0) or ""
+				pointsEntity.TextGUIRendererComponent.FontColor = textColor
+			end
+			if isvalid(scoreEntity) then
+				scoreEntity.TextGUIRendererComponent.Text = row ~= nil and self:FormatScore(row.performance or 0) or ""
+				scoreEntity.TextGUIRendererComponent.FontColor = textColor
 			end
 		end
 	end
