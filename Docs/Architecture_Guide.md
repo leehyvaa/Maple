@@ -176,7 +176,7 @@ PersistenceRuntimePolicyCatalogLogic`, `SettlementLogic → ResourceEconomyCatal
   잉여가 됩니다.
 
 `Resources`·`Inventory` 세 물리 저장소는 통합하지 않았습니다. 유료 재화는 2단계 결제(`BeginWalletDebit` + fingerprint)를
-쓰고, Inventory payload는 장비 인스턴스를 함께 담아 골드가 바뀔 때마다 다시 쓰면 안 되기 때문입니다. 통합한 것은 분류와
+쓰고, Inventory payload는 장비 인스턴스를 함께 담아 메소(골드)가 바뀔 때마다 다시 쓰면 안 되기 때문입니다. 통합한 것은 분류와
 API이며, 라우팅이 해법이고 이전이 아닙니다.
 
 ### ProjectReadiness의 basis-points convention gate

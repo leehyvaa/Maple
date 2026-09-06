@@ -176,7 +176,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 전쟁 경로 목표와 난이도 | `AllianceWarObjectiveData.csv` | `objectiveId`, `difficultyMin`, `difficultyMax` |
 | 전쟁 점수와 보상 환산 | `AllianceWarScoringData.csv` | `ruleId`, `numberValue` |
 
-모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 `ResourceLedgerData`에서 `store=WALLET`인 활성 `itemId`를 참조하며 수량은 양의 정수여야 한다. 연맹 공헌도 상점은 지갑 재화만 지급하므로 골드와 창고 아이템은 여기서 지급할 수 없다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
+모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 `ResourceLedgerData`에서 `store=WALLET`인 활성 `itemId`를 참조하며 수량은 양의 정수여야 한다. 연맹 공헌도 상점은 지갑 재화만 지급하므로 메소와 창고 아이템은 여기서 지급할 수 없다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
 
 아이덴티티는 `emblem`, `hallBackground`, `trophy`, `monument`마다 활성 `defaultOwned=true` 행이 정확히 하나 필요하다. 보스 가중치 세 항목의 합은 항상 100이어야 한다. 새 전쟁 목표는 점수 처리 방식도 필요하므로 데이터 행만 추가하지 말고 `AllianceLogic.SimulateWar`의 명시적 처리와 검증 allow-list를 함께 확장한다.
 
@@ -188,7 +188,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 |---|---|---|
 | 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
-| 계수 자원(재화·소모품·재료·창고 아이템·골드) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
+| 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
 | 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
 | 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
 | 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
@@ -229,7 +229,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | CATALOG | `ResourceLedgerCatalogLogic` | 표 로드·검증, `itemId → store/category` 조회, store별·category별 정렬 목록, 저장소별 기본값 |
 | DOMAIN | `ResourceLedgerDomainLogic` | 유일한 지급/소모 진입점. `Grant`/`Spend`(영수증 포함, 컴포넌트 핸들)와 `ApplyToPayloads`(외부 영수증 아래, raw payload), 미등록 ID 거부 |
 
-`store=GOLD` 행은 정확히 하나여야 한다. 골드를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 골드를 특수 store로 격리해 분류만 통합한다.
+`store=GOLD` 행은 정확히 하나여야 한다. 메소(골드)를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 메소를 특수 store로 격리해 분류만 통합한다.
 
 `ShopProductData.grantKind=ITEM`의 `grantItemId`, `EquipmentDismantleRewardData.rewardId`(단 `store=WALLET` 한정), 우편 첨부 `{"items":{...}}`의 key는 모두 이 표를 향하는 FK이고 각 소비 카탈로그가 로드 시점에 검증한다. `skill_stone.<skillId>`만 예외로, 스킬 마스터에서 생성되는 동적 계열이므로 행을 만들지 않는다. 이 접두사는 `ResourceLedgerCatalogLogic.DynamicStackablePrefix`가 소유하고, `Contains`/`GetStore`가 행 없는 이 계열까지 답하므로 소비 카탈로그는 접두사를 직접 알지 않는다 — CATALOG는 DOMAIN을 호출할 수 없어서(`role_dependencies.csv`) 접두사가 도메인에 있으면 각 카탈로그가 리터럴을 복제하게 된다.
 

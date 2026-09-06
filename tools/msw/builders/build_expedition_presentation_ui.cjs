@@ -7,7 +7,7 @@ const R = {
   info: "be2df1ab4321430da2e24578b402f83a", button: "32da0f3eea2a442abac8ed97fdeb442b",
   ok: "0a0194a2dc554eaabe47240600e2b109", cancel: "c6d376a4daba46cea8f03166f8637f91",
   start: "8dd32e31466d4470992943556215a6e4", slot: "004e5fc9c660a1342a055ae7157e5aeb",
-  selected: "a0ea29a36ce140049bcc088d25469dc5", gold: "5a990aca536417e40bb5e01452fe374e",
+  selected: "a0ea29a36ce140049bcc088d25469dc5", gold: "b52e57c7de6948e89ba291abb678aca6",
   result: "dae61a53e2bb4037b7fb4b1d72c1e3d5", hp: "be2df1ab4321430da2e24578b402f83a",
   forest: "5598609307544aeaa55727553b95717c",
   base: "b44742a7c3de2604ba4999a54ae0b4ed",

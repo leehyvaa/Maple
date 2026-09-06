@@ -25,7 +25,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 스킬 정의·표시·연출·구버전 ID | `SkillCatalogData.csv`, `SkillPresentationData.csv`, `SkillVisualData.csv`, `SkillAliasData.csv` |
 | 슬롯 스킬 숙련도 곡선·배율 | `SkillMasteryRuleData.csv`. `requiredExp`는 **그 레벨에서 다음 레벨로** 가는 비용이고 최대 레벨 행은 `0`으로 상한을 표시합니다. `powerBp`는 피해·회복·보너스 스탯 같은 출력 필드를, `sensitiveBp`는 경감·저항·지속시간에 쓰이며 쿨타임에는 나눠서 적용합니다. 상한·돌 경험치·런 분배 비율·교체 환급 비율은 `SkillSystemRuleData.csv`의 `MASTERY_MAX_LEVEL`·`MASTERY_STONE_EXP`·`MASTERY_RUN_EXP_SHARE_BP`·`MASTERY_SWAP_REFUND_BP`입니다 |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
-| 계수 자원(재화·소모품·재료·창고 아이템·골드) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
+| 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
 | 장비 분해 레벨별 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `ResourceLedgerData.csv`, `InventoryOperationRuleData.csv` |
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
@@ -83,11 +83,11 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 ## 계수 자원 원장 — 새 아이템 추가·상점 등록·복구
 
-세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 골드는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
+세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 메소(골드)는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
 
 두 열의 역할이 다릅니다.
 
-- `store` — **물리 저장 위치**. `GOLD`(Resources의 단일 정수) / `WALLET`(Resources의 맵) / `STACKABLE`(Inventory의 맵) 셋뿐입니다. 세 통이 합쳐지지 않은 이유는 유료 재화가 2단계 결제를 쓰고, Inventory payload에는 장비 인스턴스가 같이 있어서 골드가 바뀔 때마다 다시 쓰면 안 되기 때문입니다.
+- `store` — **물리 저장 위치**. `GOLD`(Resources의 단일 정수) / `WALLET`(Resources의 맵) / `STACKABLE`(Inventory의 맵) 셋뿐입니다. 세 통이 합쳐지지 않은 이유는 유료 재화가 2단계 결제를 쓰고, Inventory payload에는 장비 인스턴스가 같이 있어서 메소가 바뀔 때마다 다시 쓰면 안 되기 때문입니다.
 - `category` — **의미 태그**. `CURRENCY`·`CONSUMABLE`·`TICKET`·`COSMETIC`·`MATERIAL`·`GROWTH_STONE`·`ENGRAVING`. 이 표를 사람이 훑을 때 정렬·필터하는 열이고, 창고 stackable 투영이 행마다 그대로 넘겨받습니다. 화면을 이 태그로 묶는 기능은 아직 없습니다 — 태그로 조회하는 코드가 생길 때 인덱스를 추가합니다. 지금 값을 바꿔도 지급·소모 라우팅에는 영향이 없습니다(라우팅은 `store`만 봅니다).
 
 새 아이템 하나를 추가하는 절차는 이렇습니다.
@@ -115,14 +115,14 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 유저에게 아이템을 복구해 줄 때는 우편을 씁니다.
 
-1. `GeneralMailTemplateData.csv`에 행을 추가하고 `attachmentJson`을 `{"items":{"<itemId>":<수량>, ...}}`로 씁니다. 통을 나눠 쓰지 않습니다 — 골드·재화·창고 아이템을 한 맵에 섞어도 원장이 각각 제 위치로 보냅니다.
+1. `GeneralMailTemplateData.csv`에 행을 추가하고 `attachmentJson`을 `{"items":{"<itemId>":<수량>, ...}}`로 씁니다. 통을 나눠 쓰지 않습니다 — 메소·재화·창고 아이템을 한 맵에 섞어도 원장이 각각 제 위치로 보냅니다.
 2. 장비 인스턴스는 세는 자원이 아니므로 따로 씁니다: `{"equipment":[{"templateId":"<...>"}]}`. 한 첨부에 `items`와 `equipment`를 함께 둘 수 있습니다.
 3. 전체 대상은 운영자 명령 `MAIL_GLOBAL <templateId> <campaignId>`, **한 사람 대상은 `MAIL_USER <userId> <templateId> <deliveryId>`**입니다(`mailuser`, `mail.user`). 오프라인 유저도 큐에 들어가므로 접속을 기다릴 필요가 없고, `deliveryId`가 중복 발송 방지 키입니다.
 4. 원장에 없는 ID를 적으면 `MailCatalogLogic`이 `MAIL_ATTACHMENT_ITEM_INVALID:<templateId>:<itemId>`로 카탈로그 로드를 거부합니다. 수량이 문자열·음수·소수인 경우도 같은 코드에 `<itemId>#amount` 형태로 걸립니다. 잘못 보낸 우편이 수령 단계에서만 실패하는 상황을 막습니다.
 
 옛 `{"wallet":{...}}` / `{"stackables":{...}}` 형태도 계속 읽습니다. 이미 유저 우편함에 들어간 메일이 있기 때문입니다. 새로 작성할 때는 `items`만 씁니다.
 
-퀘스트·업적 보상(`ObjectiveDefinitionData.csv`의 `rewardJson`)도 같은 첨부 문법과 같은 검증을 씁니다. `{"items":{"<itemId>":<수량>}}`로 쓰고, 골드와 재화·창고 아이템을 한 맵에 섞어도 됩니다. 원장에 없는 ID나 문자열·음수·소수 수량은 `ObjectiveCatalogLogic`이 `OBJECTIVE_REWARD_ITEM_INVALID:<objectiveId>:<itemId>` (수량 오류는 `<itemId>#amount`)로 로드에서 거부합니다. 오타가 있으면 그 퀘스트가 COMPLETABLE까지 간 뒤 수령에서만 실패하는 대신 부팅에서 걸립니다.
+퀘스트·업적 보상(`ObjectiveDefinitionData.csv`의 `rewardJson`)도 같은 첨부 문법과 같은 검증을 씁니다. `{"items":{"<itemId>":<수량>}}`로 쓰고, 메소와 재화·창고 아이템을 한 맵에 섞어도 됩니다. 원장에 없는 ID나 문자열·음수·소수 수량은 `ObjectiveCatalogLogic`이 `OBJECTIVE_REWARD_ITEM_INVALID:<objectiveId>:<itemId>` (수량 오류는 `<itemId>#amount`)로 로드에서 거부합니다. 오타가 있으면 그 퀘스트가 COMPLETABLE까지 간 뒤 수령에서만 실패하는 대신 부팅에서 걸립니다.
 
 장비·인벤토리는 아래 네 표의 역할을 섞지 않습니다.
 

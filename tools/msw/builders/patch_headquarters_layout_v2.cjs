@@ -71,20 +71,42 @@ font(W+'/HeaderText', 48);
 b.patchComponent(W+'/HeaderText', T, {HorizontalAlignment: 1, VerticalAlignment: 512});
 b.find(W+'/HeaderText').jsonString.displayOrder = 5;
 
-b.patch(W+'/SettingsButton', {anchor:'top-right', pivot:[0.5,0.5], pos:[-240, -51], rect_size:[170, 74]});
+b.patch(W+'/SettingsButton', {anchor:'top-right', pivot:[0.5,0.5], pos:[-325, -51], rect_size:[170, 74]});
 font(W+'/SettingsButton', 30);
 b.find(W+'/SettingsButton').jsonString.displayOrder = 6;
 
-// Disable stray SettingsFieldLabel so 'ui.settings.006' is not shown on screen
+// Top Header: EnergyIcon (34x34 icon positioned immediately before energy text)
 if (b.find(W+'/SettingsFieldLabel')) {
-  b.patch(W+'/SettingsFieldLabel', { anchor:'top-right', pivot:[0.5,0.5], pos:[0, 0], rect_size:[0, 0], enable: false });
-  b.patchComponent(W+'/SettingsFieldLabel', T, { Text: '' });
+  b.rename(W+'/SettingsFieldLabel', 'EnergyIcon');
+  b.removeComponent(W+'/EnergyIcon', 'MOD.Core.ButtonComponent');
+  b.removeComponent(W+'/EnergyIcon', 'MOD.Core.TextGUIRendererComponent');
+}
+if (b.find(W+'/EnergyIcon')) {
+  b.patch(W+'/EnergyIcon', {
+    anchor: 'top-center',
+    pivot: [0.5, 0.5],
+    pos: [-54, -51],
+    rect_size: [34, 34],
+    enable: true,
+    visible: true
+  });
+  b.patchComponent(W+'/EnergyIcon', S, {
+    ImageRUID: { DataId: '5c2a7c98187d4d26915a4bcb16640950' },
+    Color: { r: 1, g: 1, b: 1, a: 1 },
+    Type: 0,
+    RaycastTarget: false,
+    SortingLayer: 'UI',
+    OrderInLayer: 0,
+    Enable: true
+  });
+  b.find(W+'/EnergyIcon').jsonString.displayOrder = 11;
 }
 
-b.patch(W+'/CloseButton', {anchor:'top-right', pivot:[0.5,0.5], pos:[-240, -51], rect_size:[170, 74], enable: false});
+b.patch(W+'/CloseButton', {anchor:'top-right', pivot:[0.5,0.5], pos:[-325, -51], rect_size:[170, 74], enable: false});
 
-b.patch(W+'/StateText', {anchor:'top-right', pivot:[1,0.5], pos:[-390, -51], rect_size:[340, 48]});
-font(W+'/StateText', 28);
+b.patch(W+'/StateText', {anchor:'top-right', pivot:[0.5,0.5], pos:[-120, -51], rect_size:[200, 48]});
+font(W+'/StateText', 24);
+b.patchComponent(W+'/StateText', T, {HorizontalAlignment: 1, VerticalAlignment: 512});
 b.find(W+'/StateText').jsonString.displayOrder = 5;
 
 // 3. LeaguePanel: reduced height to fit between 102px header and 144px dock (y: 120~920, h=800, w=1016)
@@ -137,45 +159,65 @@ for (let i = 1; i <= 12; i++) {
   b.patchComponent(p+'Score', T, {VerticalAlignment: 512, HorizontalAlignment: 2, BestFit: false, FontSize: 28, MinSize: 28, MaxSize: 28});
 }
 
-// 4. FacilityPanel on the right: reduced height to fit between header and bottom dock (y: 120~830, h=710, w=408)
-rect(H+'/FacilityPanel', 1272, 120, 408, 710);
-b.patch(H+'/FacilityPanel/Title', {anchor:'top-center', pivot:[0.5,0.5], pos:[0, -38], rect_size:[360, 44]});
+// 4. FacilityPanel on the right: expanded height as LeagueStartButton shrank (y: 120~740, h=620, w=408)
+rect(H+'/FacilityPanel', 1272, 120, 408, 620);
+b.patch(H+'/FacilityPanel/Title', {anchor:'top-center', pivot:[0.5,0.5], pos:[0, -36], rect_size:[360, 44]});
 font(H+'/FacilityPanel/Title', 32);
 
-// Facility 6 buttons: starting at y=184, comfortably spaced below panel title
+// Facility 6 buttons: starting at y=222 (~half-button height lower to sit cleanly inside the white inner frame)
 const facility = ['AllianceButton','ChampionsButton','HistoryButton','OperationsButton','ConvenienceButton','LeagueProfileButton'];
 for (let i = 0; i < facility.length; i++) {
-  rect(H+'/'+facility[i], 1288 + (i % 2) * 192, 184 + Math.floor(i / 2) * 94, 184, 84);
+  rect(H+'/'+facility[i], 1288 + (i % 2) * 192, 222 + Math.floor(i / 2) * 92, 184, 84);
   b.patchComponent(H+'/'+facility[i], T, {FontSize: 26, MinSize: 18, MaxSize: 28, BestFit: true, FontColor: b.getComponent(H+'/AllianceButton', T).FontColor});
 }
 
-// Aux 4 buttons: starting at y=484, comfortably spaced
+// Aux 4 buttons: starting at y=512, comfortably spaced below facility buttons
 const aux = ['LiveOpsButton','ObjectivesButton','GuideButton','AdminButton'];
 for (let i = 0; i < aux.length; i++) {
   const p = W+'/'+aux[i];
-  rect(p, 1288 + (i % 2) * 192, 484 + Math.floor(i / 2) * 94, 184, 84);
+  rect(p, 1288 + (i % 2) * 192, 512 + Math.floor(i / 2) * 92, 184, 84);
   b.patchComponent(p, S, {ImageRUID: b.getComponent(H+'/AllianceButton', S).ImageRUID, Type: 1, Color: {r: 1, g: 1, b: 1, a: 1}});
   b.patchComponent(p, T, {FontSize: 28, MinSize: 24, MaxSize: 28, BestFit: true, FontColor: b.getComponent(H+'/AllianceButton', T).FontColor});
 }
 
-// 5. League Action Buttons: under FacilityPanel, matching bottom of LeaguePanel (y: 846~920, h=74)
-rect(H+'/LeagueStartButton', 1272, 846, 408, 74);
-font(H+'/LeagueStartButton', 32);
+// 5. League Action Buttons: reduced ~20% vertically (184px -> 146px, y: 774~920, h=146)
+// FontSize: 34 with centered text (HorizontalAlignment: 2, equal padding: 0)
+rect(H+'/LeagueStartButton', 1272, 774, 408, 146);
+b.patchComponent(H+'/LeagueStartButton', T, {
+  FontSize: 34,
+  MinSize: 24,
+  MaxSize: 35,
+  BestFit: false,
+  HorizontalAlignment: 2,
+  VerticalAlignment: 512,
+  Padding: { left: 0, right: 0, top: 0, bottom: 0 }
+});
 b.find(H+'/LeagueStartButton').jsonString.displayOrder = 10;
 
-// LeagueRechargeButton: small gold badge button with '+' on the top-right corner of LeagueStartButton
-rect(H+'/LeagueRechargeButton', 1636, 824, 46, 46);
+// LeagueRechargeButton: circular gray button with '+' positioned at top-right corner of '(10/10)'
+// Centered at ~(1650, 824), rect top-left at (1628, 802), w=44, h=44
+// Circular sprite 3af9b8375087419fb1b509de5060f6cf tinted with clear medium gray (r: 0.38, g: 0.40, b: 0.44), Type: 1
+rect(H+'/LeagueRechargeButton', 1628, 802, 44, 44);
 b.patchComponent(H+'/LeagueRechargeButton', S, {
-  Color: { r: 0.96, g: 0.77, b: 0.19, a: 1 },
+  ImageRUID: { DataId: '3af9b8375087419fb1b509de5060f6cf' },
+  Color: { r: 0.38, g: 0.40, b: 0.44, a: 1 },
   Type: 1
+});
+b.patchComponent(H+'/LeagueRechargeButton', 'MOD.Core.ButtonComponent', {
+  Colors: {
+    NormalColor: { r: 1, g: 1, b: 1, a: 1 },
+    HighlightedColor: { r: 1.2, g: 1.2, b: 1.2, a: 1 },
+    PressedColor: { r: 0.75, g: 0.75, b: 0.75, a: 1 },
+    DisabledColor: { r: 0.85, g: 0.85, b: 0.85, a: 0.9 }
+  }
 });
 b.patchComponent(H+'/LeagueRechargeButton', T, {
   Text: '+',
-  FontSize: 32,
-  MinSize: 28,
-  MaxSize: 32,
+  FontSize: 38,
+  MinSize: 24,
+  MaxSize: 38,
   BestFit: false,
-  FontColor: { r: 0.18, g: 0.12, b: 0.03, a: 1 },
+  FontColor: { r: 1, g: 1, b: 1, a: 1 },
   HorizontalAlignment: 2,
   VerticalAlignment: 512
 });
@@ -195,6 +237,13 @@ if (bgIdx >= 0) {
   const [bgEntity] = b.entities.splice(bgIdx, 1);
   const targetIdx = b.entities.findIndex(e => e.path.endsWith('/HeaderText'));
   b.entities.splice(targetIdx >= 0 ? targetIdx : 0, 0, bgEntity);
+}
+
+// Ensure LeagueRechargeButton is at the very end of entities so it renders ON TOP of LeagueStartButton
+const rechIdx = b.entities.findIndex(e => e.path.endsWith('/LeagueRechargeButton'));
+if (rechIdx >= 0) {
+  const [rechEntity] = b.entities.splice(rechIdx, 1);
+  b.entities.push(rechEntity);
 }
 
 b.write('ui/HeadquartersUI.ui');
