@@ -250,14 +250,19 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| No bid intent | Valid PlaceBid | Owner, amount, fingerprint, balance and no pending bid | Atomically save escrow debit and MARKET_BID intent in Resources | DEBITED |
+| No bid intent | Valid PlaceBid | Owner, amount, fingerprint, balance no pending bid and full BID payload fits 49,968 bytes | Atomically save escrow debit and MARKET_BID intent plus marketVersion in Resources | DEBITED |
 | DEBITED | BID response is uncertain | No durable decision confirmed | Keep original intent; retry on login/market/mail query; do not refund | DEBITED |
 | DEBITED | Persisted accepted BID decision | Same server operationId and fingerprint | Save local terminal record once | COMMITTED, marketAckPending=true |
 | DEBITED | Persisted rejected BID decision | Same server operationId and fingerprint | Refund original debit once and save terminal record | COMPENSATED, marketAckPending=true |
+| No bid intent | Capacity preflight fails | Full candidate exceeds ordinary limit | Return MARKET_STORAGE_CAPACITY without a debit or intent | No bid intent |
+| DEBITED | No receipt and market version advanced, or recovery revision CAS confirmed | Prior expected token can no longer commit; regressed/uncertain versions are insufficient | Refund original debit once and save terminal record | COMPENSATED, marketAckPending=true |
 | Terminal, ACK pending | ACK_BID succeeds | Local terminal save confirmed | Remove shared decision, then save local pin release | Terminal, marketAckPending=false |
 | Any retained bid intent | Reused clientActionId with changed listing/amount | Fingerprint differs | Reject without another debit or global BID | Unchanged |
 | Refund received | Global refund ACK unavailable | Local amount-bound receipt saved | Preserve receipt through history eviction; do not credit again | marketAckPending=true |
 | Refund ACK pending | Global ACK succeeds or was already applied | Same entitlement | Save local receipt pin release | marketAckPending=false |
 | Release committed | ACTIVATE_RELEASE response fails | Local removal/reward/outbox already saved | Preserve outbox and retry; never restore old characters/jobs/resources | Activation pending |
+| RELEASE_PENDING | RECONCILE_RELEASES | Owner load succeeded, no local write, ID absent from durable outbox | Remove only own pending reservation, character snapshot and linked indexes | Removed |
+| RELEASE_PENDING | RECONCILE_RELEASES | Same owner and ID exists in durable outbox | Activate in shared CAS, then acknowledge outbox in fresh local UoW | LISTED |
+| RELEASE_PENDING | Local save result uncertain or write in progress | LoadSucceeded=false or WriteInProgress=true | Preserve reservation until reload/confirmed save state | RELEASE_PENDING |
 
 The account RPC queue admits at most 16 waiting requests, captures engine caller identity before deferring work, and rechecks the owning Bridge before execution. A thrown application call blocks unsafe follow-up saves. These rows describe authored server behavior; native Maker/Published execution remains to be verified as recorded in [Security_Hardening_20260908.md](Operations/Security_Hardening_20260908.md).

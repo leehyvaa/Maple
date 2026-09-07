@@ -849,12 +849,13 @@ script PlayerResourceSupportLogic extends Logic
 			or type(entry.listingId) ~= "string" or #entry.listingId == 0 or #entry.listingId > 64
 			or not _CoreSchemaLogic:IsFiniteInteger(entry.amount, 1, 9007199254740991)
 			or not _CoreSchemaLogic:IsFiniteInteger(entry.debit, 1, entry.amount) then return false end
+		if entry.marketVersion ~= nil and not _CoreSchemaLogic:IsFiniteInteger(entry.marketVersion, 1, 9007199254740991) then return false end
 		return entry.fingerprint == _HttpService:JSONEncode({ entry.profileCode, entry.listingId, entry.amount })
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportResolveMarketBid(table data, string key, string fingerprint, boolean accepted, string code)
-		-- Only a durable market receipt can authorize a refund or commit of the original debit.
+		-- A durable market receipt or confirmed CAS revision fence authorizes resolution of the original debit.
 		local entry = data ~= nil and data.financialOps ~= nil and data.financialOps[key] or nil
 		if entry == nil or entry.kind ~= "MARKET_BID" or not self:SupportValidateMarketBid(entry)
 			or entry.fingerprint ~= fingerprint then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end

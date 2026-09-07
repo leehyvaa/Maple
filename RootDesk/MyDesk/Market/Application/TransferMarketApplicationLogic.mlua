@@ -28,14 +28,29 @@ script TransferMarketApplicationLogic extends Logic
 			if not loaded.ok then
 				return loaded
 			end
-			local state = _TransferMarketLogic:NormalizeState(loaded.state)
+			local state = _TransferMarketLogic:NormalizeState(_TransferMarketStorageLogic:CloneJsonTable(loaded.state))
 			local result = _TransferMarketLogic:ApplyAction(state, action, args, nowUtcMs)
 			result.state = result.state or state
 			result.durable = loaded.durable == true
 			if not result.mutated then
 				return result
 			end
-			local saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
+			local saved = nil
+			if action == "RECONCILE_RELEASES" then
+				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, result.state)
+			else
+				saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
+			end
+			if action == "BID" and saved.capacity == true then
+				-- Change the exact CAS token before refunding; an older timed-out bid cannot commit afterwards.
+				local fence = _TransferMarketLogic:NormalizeState(loaded.state)
+				fence.version = fence.version + 1
+				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, fence)
+				if saved.ok then
+					log("DE-MARKET BID_CAPACITY_FENCED")
+					return { ok = false, code = "MARKET_STORAGE_CAPACITY", bidRecorded = true, durable = saved.durable }
+				end
+			end
 			if saved.ok then
 				result.durable = saved.durable == true
 				result.attempts = attempt
@@ -57,10 +72,20 @@ script TransferMarketApplicationLogic extends Logic
 		-- Complete every yielding global activation before capturing the local rollback snapshot.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		if pending == nil then return { ok = false, code = "LOAD_NOT_READY" } end
-		local activatedIds = {}
-		for _, entry in ipairs(pending:GetMarketReleaseOutbox()) do
-			local activated = self:ExecuteMarketCommand("ACTIVATE_RELEASE", { listingId = entry.listingId })
-			if activated.ok then table.insert(activatedIds, entry.listingId) end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded
+			or coordinator == nil or coordinator.WriteInProgress then
+			return { ok = false, code = "LOAD_NOT_READY", reconciled = 0 }
+		end
+		local committedIds = {}
+		for _, entry in ipairs(pending:GetMarketReleaseOutbox()) do committedIds[entry.listingId] = true end
+		local recovered = self:ExecuteMarketCommand("RECONCILE_RELEASES", {
+			profileCode = owner.PlayerComponent.ProfileCode, committedIds = committedIds })
+		if not recovered.ok then return { ok = false, code = recovered.code, reconciled = 0 } end
+		local activatedIds = recovered.activatedIds or {}
+		if (recovered.cancelled or 0) > 0 then
+			log("DE-MARKET RELEASE_ORPHANS_REMOVED count=" .. tostring(recovered.cancelled))
 		end
 		if #activatedIds == 0 then return { ok = true, code = "OK", reconciled = 0 } end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -421,15 +446,17 @@ script TransferMarketApplicationLogic extends Logic
 		if target == nil then return self:Result(false, "LISTING_NOT_AVAILABLE", nil) end
 		if amount < target.minimumBid then return self:Result(false, "BID_AMOUNT_INVALID", nil) end
 		local debit = target.myHighestBid and (amount - target.currentBid) or amount
+		local intent = { operationId = "bid:" .. _UtilLogic:NewGuid(), fingerprint = fingerprint,
+			profileCode = profileCode, listingId = listingId, amount = amount, debit = debit,
+			clientActionId = clientActionId, expeditionName = self:ExpeditionName(owner) }
+		local prepared = self:PrepareBid(intent)
+		if not prepared.ok then return self:Result(false, prepared.code, nil) end
+		intent.marketVersion = prepared.marketVersion
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
 		if not unitOfWork.ok then return self:Result(false, unitOfWork.code, nil) end
-		local spent = resources:BeginMarketBid(clientActionId, {
-			operationId = "bid:" .. _UtilLogic:NewGuid(), fingerprint = fingerprint,
-			profileCode = profileCode, listingId = listingId, amount = amount, debit = debit,
-			clientActionId = clientActionId, expeditionName = self:ExpeditionName(owner)
-		})
+		local spent = resources:BeginMarketBid(clientActionId, intent)
 		if not spent.ok then return self:Result(false, spent.code, nil) end
 		local saved = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "MARKET_BID_DEBIT", saveAll = true, forceSave = false })
@@ -485,16 +512,13 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReconcileOneBid(Entity owner, string key, table entry)
-		-- A failed/timeout CAS leaves the debit pending. Refund only a durably recorded rejection.
+		-- A failed/timeout CAS stays pending until a receipt or confirmed revision fence proves the outcome.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if entry.profileCode ~= owner.PlayerComponent.ProfileCode then
 			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
 		end
 		if entry.status == "DEBITED" then
-			local bid = self:ExecuteMarketCommand("BID", { listingId = entry.listingId,
-				bidderProfileCode = entry.profileCode, bidderExpeditionName = entry.expeditionName,
-				amount = entry.amount, expectedDebit = entry.debit, operationId = entry.operationId,
-				fingerprint = entry.fingerprint })
+			local bid = self:ExecuteMarketCommand("BID", self:BidArguments(entry))
 			if bid.bidRecorded ~= true then return { ok = false, code = "MARKET_BID_PENDING" } end
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
@@ -533,6 +557,30 @@ script TransferMarketApplicationLogic extends Logic
 		resources:AcknowledgeMarketRefunds(ids)
 		return _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "MARKET_REFUND_ACK", saveAll = true, forceSave = false })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BidArguments(table entry)
+		-- Replays the server-owned intent, including the immutable market revision captured before debit.
+		return { listingId = entry.listingId, bidderProfileCode = entry.profileCode,
+			bidderExpeditionName = entry.expeditionName, amount = entry.amount, expectedDebit = entry.debit,
+			operationId = entry.operationId, fingerprint = entry.fingerprint, expectedMarketVersion = entry.marketVersion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareBid(table intent)
+		-- Simulate the complete bid before touching gold; bind the eventual CAS to this market revision.
+		local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
+		if not loaded.ok then return loaded end
+		local state = _TransferMarketLogic:NormalizeState(loaded.state)
+		local version = state.version
+		local result = _TransferMarketLogic:ApplyAction(state, "BID", self:BidArguments(intent), DateTime.UtcNow.Elapsed)
+		if not result.ok then return result end
+		if not _TransferMarketStorageLogic:CanStoreBidState(result.state) then
+			log_warning("DE-MARKET BID_CAPACITY_REJECTED_BEFORE_DEBIT")
+			return { ok = false, code = "MARKET_STORAGE_CAPACITY" }
+		end
+		return { ok = true, code = "OK", marketVersion = version }
 	end
 
 end

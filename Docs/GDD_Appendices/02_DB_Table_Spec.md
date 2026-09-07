@@ -168,12 +168,12 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 | 소유 위치 | 기록 | 보존 조건 |
 |---|---|---|
-| Resources.financialOps | market-bid:<clientActionId>, kind=MARKET_BID, profileCode/listingId/amount 지문, debit, 서버 operationId, DEBITED/COMMITTED/COMPENSATED, marketAckPending | DEBITED 또는 ACK 전 상태는 일반 최근 64건 정리에서 제외 |
+| Resources.financialOps | market-bid:<clientActionId>, kind=MARKET_BID, profileCode/listingId/amount 지문, debit, 차감 전 확인한 marketVersion, 서버 operationId, DEBITED/COMMITTED/COMPENSATED, marketAckPending | DEBITED 또는 ACK 전 상태는 일반 최근 64건 정리에서 제외 |
 | Global 시장 bidOperations | 서버 operationId별 계정·지문·성공/거절 결과 | 로컬 terminal 상태 저장 후 ACK_BID까지 유지; 매물 삭제와 독립 |
 | Resources.appliedOps | refund:<entitlementId> → amount, marketAckPending | 전역 환불 ACK 전 개수/바이트 정리에서 제외; ACK 후 pin 해제 |
 | PendingJobs.marketReleaseOutbox | 제거 저장과 함께 기록한 활성화 의도 | 전역 활성화와 로컬 정리 저장이 확인될 때까지 유지 |
 
-구형 boolean 환불 기록은 남아 있는 항목만 재지급 없이 이관한다. fingerprint가 없는 구형 입찰 차감 기록으로 새 입찰을 실행하지 않는다. 내부 거래 원장은 공개 snapshot DTO에 추가하지 않는다.
+구형 boolean 환불 기록은 남아 있는 항목만 재지급 없이 이관한다. fingerprint가 없는 구형 입찰 차감 기록으로 새 입찰을 실행하지 않는다. 내부 거래 원장은 공개 snapshot DTO에 추가하지 않는다. marketVersion은 구형 MARKET_BID 의도에는 없을 수 있으며 새 의도에는 양의 안전 정수로 저장한다. 용량 부족의 환불은 확인된 CAS 버전 변경으로 과거 요청을 차단한 뒤에만 허용한다. outbox에 없는 자기 RELEASE_PENDING 예약은 저장 상태가 확정된 계정의 복구에서 매물·순서·operation 인덱스를 함께 제거한다.
 
 ### 6.1 연맹 정적 DB 유지보수
 

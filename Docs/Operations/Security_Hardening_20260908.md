@@ -28,9 +28,9 @@ feature/ui의 df9bdf0c734f471cd15c1cb0f9460e24f399fb2d에서 feature/security-ha
 
 ### 입찰
 
-1. Resources의 market-bid:<clientActionId>에 MARKET_BID 의도, [profileCode, listingId, amount] 지문, 실제 차감액, 서버 발급 operationId를 보존한다. 차감과 DEBITED 기록은 같은 저장이다.
-2. 저장 확인 뒤 서버 operationId로 BID를 보낸다. 전역 bidOperations에 성공과 거절 결정을 모두 남긴다. 이 기록은 매물 삭제와 독립적이다.
-3. 확정된 전역 결과가 없으면 DEBITED를 유지한다. 결과 불명은 거절/환불 근거가 아니다.
+1. 예상 BID 결과가 일반 CAS 예산 49,968 bytes 안에 드는지 먼저 확인한다. 초과하면 차감·의도 저장 없이 거절한다. Resources의 market-bid:<clientActionId>에 MARKET_BID 의도, [profileCode, listingId, amount] 지문, 실제 차감액, 서버 발급 operationId와 확인한 전역 marketVersion을 보존한다. 차감과 DEBITED 기록은 같은 저장이다.
+2. 저장 확인 뒤 서버 operationId로 같은 marketVersion의 BID를 보낸다. 전역 bidOperations의 기존 결정은 버전 비교와 다른 매물의 마감 처리보다 먼저 확인한다. 새 결정을 저장할 때는 성공과 거절을 모두 남기며 이 기록은 매물 삭제와 독립적이다.
+3. 기존 결정이 없고 marketVersion이 증가했으면 이전 CAS 토큰은 더 이상 일치할 수 없으므로 BID_STATE_CHANGED로 종결한다. 용량 부족으로 결정을 추가할 수 없으면 기존 상태의 version만 CAS 갱신해 이전 요청을 차단한 성공 응답을 확인한 뒤 종결한다. 복구 CAS 결과 불명·버전 역행은 환불 근거가 아니며 DEBITED를 유지한다.
 4. 전역 성공이면 COMMITTED, 확정 거절이면 원래 차감액을 한 번 환불하고 COMPENSATED를 저장한다.
 5. 로컬 terminal 저장이 확인된 후 ACK_BID로 전역 결정을 정리하고, 다시 로컬 marketAckPending 해제를 저장한다.
 6. 로그인 및 시장/우편 조회가 저장된 의도를 재처리한다. 동일 계정에서 미완료 또는 ACK 대기 입찰이 있으면 먼저 복구한다.
@@ -42,12 +42,13 @@ feature/ui의 df9bdf0c734f471cd15c1cb0f9460e24f399fb2d에서 feature/security-ha
 - 환불 영수증은 entitlementId에 금액을 결합하고 전역 ACK 전에는 appliedOps 개수/바이트 정리에서 제외한다. 전역 ACK 이후 로컬 pin 해제가 실패해도 다음 조회에서 재지급 없이 정리한다.
 - 남아 있는 구형 boolean 환불 영수증은 재지급 없이 pin 기록으로 이관한다. 이전 버전에서 이미 제거된 과거 기록은 자동 복구할 수 없다.
 - 방출 예약은 계정으로 범위를 나눈 operation ID와 계정/대원/버전 지문을 사용한다. 로컬 Characters·PendingJobs·Resources 커밋 뒤 전역 활성화가 불확실하면 marketReleaseOutbox를 유지한다.
-- outbox 정리의 로컬 snapshot은 전역 활성화 호출이 끝난 뒤 확보한다. 저장을 기다리는 동안 진행된 다른 작업을 과거 snapshot으로 되돌리지 않는다.
+- 성공한 계정 로드와 진행 중인 로컬 저장이 없음을 확인한 뒤 RECONCILE_RELEASES 한 번의 CAS로 자기 RELEASE_PENDING 예약과 outbox를 대조한다. outbox에 있으면 활성화하고, 없으면 예약·캐릭터 사본·listingOrder/appliedOps 연결을 함께 제거한다. 다른 계정 및 활성 매물은 제거하지 않는다.
+- outbox 정리의 로컬 snapshot은 전역 복구 호출이 끝난 뒤 확보한다. 저장을 기다리는 동안 진행된 다른 작업을 과거 snapshot으로 되돌리지 않는다.
 
 ### 저장 한계와 복구 운영
 
 - Published 시장 상태는 기존 GlobalDataStorage CAS를 사용한다. 초기화의 무조건 Set은 제거하고 UpdateAndWait(key, "", initialJson) 뒤 재조회한다. **누락 key에 빈 expected value를 사용하는 생성 동작은 실제 MSW에서 아직 확인하지 못했다.** 미지원이면 기존 값을 덮어쓰지 않고 실패한다. 출시 전 비어 있는 테스트 저장소와 두 서버 경합으로 확인해야 한다.
-- Published CAS 값은 50,000 bytes를 넘으면 거절한다. 활성 거래/환불 기록을 삭제해서 한도를 맞추지 않는다. 전역 단일 key의 예상 출시 부하·성장량 측정과 필요 시 key 분할은 남아 있다.
+- Published 일반 CAS/입찰 사전검사는 49,968 bytes까지 허용해 native 50,000 bytes 한도 안에 복구 version 갱신용 32 bytes를 남긴다. 예약 정리·version 갱신만 복구 한도를 사용한다. 활성 거래/환불 기록을 삭제해서 한도를 맞추지 않는다. 전역 단일 key의 예상 출시 부하·성장량 측정과 필요 시 key 분할은 남아 있다.
 - 미해결 입찰은 같은 계정의 재접속 또는 다음 시장/우편 조회로 복구한다. 입찰 실패 표시만 보고 수동 환불하거나 financialOps/bidOperations를 지우지 않는다.
 - 실제 저장소 장애·크기 초과로 복구가 계속 실패하면 기존 운영 통제로 관련 신규 요청을 제한하고, 개인 DEBITED 기록과 전역 operationId/지문/결정을 함께 대조한다. 원장 원문을 일반 게임 로그나 Client에 출력하지 않는다.
 - 플랫폼 결제 콜백은 기존 SeasonPassApplicationLogic의 직렬화·영구 영수증 트랜잭션을 사용한다. RPC 큐가 모든 native 콜백/백그라운드 작업을 포괄하지 않으므로 실제 동시성 검증은 별도다.
@@ -81,7 +82,7 @@ git diff --check
 
 | 검사 | 결과 |
 |---|---|
-| security_hardening_regression.py | PASS: 메서드 본문 520개 구문 컴파일, 검증 조건 122개, 실제 RPC 경계 호출 381개 |
+| security_hardening_regression.py | PASS: 메서드 본문 526개 구문 컴파일, 검증 조건 159개, 실제 RPC 경계 호출 381개 |
 | audit_security_hardening.cjs | PASS: Server RPC 127개, rate 정책 127행, 위반 0 |
 | WorldShop adapter / magic engraving 기존 감사 | PASS: 새 영수증 순서·상품 인덱스·CSV 매핑에 맞게 계약 검사 갱신 |
 | git diff --check | PASS |
@@ -97,9 +98,22 @@ git diff --check
 
 - 해소 5건: 미등록 직접 인증 3개(appearance preview 2개와 ScreenData), Component의 RequestPlacement wrapper, GetRequestBridgeLogicName 메서드 99줄 초과.
 - EndgameApplicationLogic: 785 → 783줄, 기존 750줄 기준 초과 유지.
-- PlayerResourceSupportLogic: 792 → 907줄, 기존 650줄 기준 초과 증가. 원자 차감/보상 및 영수증 정리를 기존 등록 소유자에 모으면서 커졌다. 후속 책임 분리 과제다.
-- TUNING_CANDIDATE_REGRESSION: 1039 → 1076, 기준 143 초과 증가. 입력/저장 방어 상수 등이 추가됐으며 검사 수치 자체를 승인 근거로 바꾸지 않았다.
+- PlayerResourceSupportLogic: 792 → 907 → 908줄, 기존 650줄 기준 초과 증가. 원자 차감/보상 및 영수증 정리를 기존 등록 소유자에 모으면서 커졌다. 후속 책임 분리 과제다.
+- TUNING_CANDIDATE_REGRESSION: 1039 → 1076 → 1079, 기준 143 초과 증가. 입력/저장 방어 상수 등이 추가됐으며 검사 수치 자체를 승인 근거로 바꾸지 않았다.
 - 다른 구조·UI·현지화 관련 기존 실패는 이번 보안 변경 범위에서 일괄 수정하지 않았다.
+
+### 리뷰 후속 수정 검증 (2026-09-08)
+
+리뷰 대상 f11c612e에서 재현한 두 회귀를 같은 보안 브랜치에서 수정했다. 기존 122개 조건에 37개를 추가해 159개가 통과했다.
+
+- 실제 StorageLogic의 Published 경로에 native CAS 대역을 연결한 약 50KB 상태: 차감 전 용량 거절, 재접속 후 골드 1,000 유지, 금융 의도 없음, 시장/우편 조회 유지.
+- 사전검사와 차감 저장 사이의 전역 변경, 차감 후 늦은 CAS 도착: 원래 버전에서만 재시도하며 보상 뒤 늦은 CAS는 conflict로 거절. 중복 환불 없음.
+- marketVersion이 없는 기존 DEBITED 의도: 용량 부족에서 version-only CAS 응답 유실 시 환불하지 않고, 다음 확인 성공 뒤 한 번 보상.
+- 이미 저장된 성공 영수증: 이후 시장 용량 증가·매물 마감·버전 변경이 있어도 기존 성공을 먼저 확인하며 오환불하지 않음.
+- 로컬 방출 저장 실패: 원래 캐릭터/골드를 보존하고 outbox에 없는 자기 예약·순서·operation 연결을 제거. 다른 사용자 예약과 활성 매물 보존.
+- 로컬 저장 성공 후 응답 유실, 저장 진행 중, 전역 활성화 ACK 유실: 확정되지 않은 상태를 삭제하지 않으며 재로드한 outbox로 활성화·ACK를 재처리.
+- 정적 전체 감사는 후속 수정 전후 282건 실패로 동일하다. 기존 클래스 줄 수 및 튜닝 후보 수치 초과가 위와 같이 증가했고 새 실패 종류는 없다.
+- Maker get_world_info 호출은 성공했지만 worktree 경로를 반환하거나 대상 worktree를 지정하는 기능이 없어 공용 Maker의 Refresh/Play/Stop은 실행하지 않았다. 본문 실행 증거는 Lua 5.4 + 저장소 대역이며 실제 Maker 런타임 증거가 아니다.
 
 ## 5. 별도 세션에서 남은 필수 검증
 

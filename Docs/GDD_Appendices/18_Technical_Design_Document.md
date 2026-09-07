@@ -1830,12 +1830,12 @@ SpawnByModelId parent는 nil이 아니다.
 - 이적시장 전역 상태는 순수 상태 전이 로직과 별도 저장 어댑터로 분리한다.
 - Published에서는 GlobalDataStorage CAS, Maker에서는 메모리 fallback을 사용한다.
 - Player UserDataStorage와 전역 저장을 하나의 원자 트랜잭션으로 가정하지 않는다. 방출은 `RESERVE_RELEASE → 로컬 Characters·PendingJobs·Resources 저장 → ACTIVATE_RELEASE` saga를 사용한다.
-- 로컬 제거 저장 전 `marketReleaseOutbox`를 함께 기록하고, 활성화 ACK 저장 전 서버가 끊기면 로그인 또는 다음 이적시장/우편함/방출 견적 조회에서 재활성화한다. 이미 커밋한 제거·보상은 전역 활성화 응답 실패만으로 rollback하지 않는다. outbox 정리용 UoW는 전역 활성화의 yield 이후에 시작해 오래된 PendingJobs snapshot으로 새 진행을 지우지 않는다.
+- 로컬 제거 저장 전 `marketReleaseOutbox`를 함께 기록하고, 활성화 ACK 저장 전 서버가 끊기면 로그인 또는 다음 이적시장/우편함/방출 견적 조회에서 재활성화한다. 이미 커밋한 제거·보상은 전역 활성화 응답 실패만으로 rollback하지 않는다. outbox 정리용 UoW는 전역 활성화의 yield 이후에 시작해 오래된 PendingJobs snapshot으로 새 진행을 지우지 않는다. 복구는 `RECONCILE_RELEASES`로 자기 계정의 예약을 한 번에 대조한다. outbox에 있으면 활성화하고 없으면 RELEASE_PENDING 매물과 연결된 listingOrder/appliedOps만 제거한다. LoadComplete/LoadSucceeded가 참이고 로컬 저장이 진행 중이지 않을 때만 수행하며 다른 계정·활성 매물은 제거하지 않는다.
 - 경쟁 입찰·마감은 전역 listing version/CAS로 직렬화하며 first-bid deadline은 최초 한 번만 설정한다.
-- 입찰은 Resources.financialOps에 MARKET_BID/DEBITED 의도와 escrow 차감을 먼저 원자 저장한다. 지문은 계정·매물·금액의 JSON 배열이고, 전역 요청 ID는 서버가 발급한다. bidOperations는 매물 삭제와 독립적으로 성공/거절 결정을 보존한다.
-- 전역 결정 확인 → 로컬 COMMITTED 또는 COMPENSATED 저장 → ACK_BID → 로컬 marketAckPending 해제 저장 순서다. 전역 결과가 불확실하면 차감 의도를 보존하고 재시도하며, 확정된 거절에만 원래 차감액을 한 번 환불한다. 미해결 입찰은 계정당 한 건으로 제한한다.
+- 입찰은 예상 BID 결과의 저장 용량을 먼저 검사하고, 확인한 전역 `marketVersion`과 MARKET_BID/DEBITED 의도·escrow 차감을 Resources에 원자 저장한다. 지문은 계정·매물·금액의 JSON 배열이고 전역 요청 ID는 서버가 발급한다. 재시도는 같은 전역 버전에만 제출하며, bidOperations의 기존 결정 확인은 버전 비교와 다른 매물의 마감 처리보다 먼저 수행한다.
+- 전역 결정 확인 → 로컬 COMMITTED 또는 COMPENSATED 저장 → ACK_BID → 로컬 marketAckPending 해제 저장 순서다. 전역 결과가 불확실하면 차감 의도를 보존하고 재시도하며, 확정된 거절에만 원래 차감액을 한 번 환불한다. 미해결 입찰은 계정당 한 건으로 제한한다. 전역 결정이 없고 저장한 marketVersion보다 새 버전이면 이전 CAS가 반영될 수 없으므로 BID_STATE_CHANGED로 보상한다. 용량 부족으로 기록을 추가할 수 없을 때도 기존 상태의 version만 CAS 갱신해 늦은 입찰을 차단한 성공 응답을 받은 뒤 보상한다. 버전 역행이나 복구 CAS 결과 불명은 보상 근거가 아니다.
 - 전역 초기화는 무조건 Set을 사용하지 않고 빈 expected value의 UpdateAndWait 후 재조회한다. native 저장소가 누락 key의 빈 expected value를 생성 조건으로 처리하는지는 Private Release에서 확인해야 한다. 미지원이면 기존 데이터를 덮어쓰지 않고 조회 실패로 닫힌다.
-- Published CAS payload가 50,000 bytes를 넘으면 거절한다. 미완료 거래를 삭제해 크기를 맞추지 않는다. 전역 시장 key 분할과 예상 출시 부하에서의 용량 검증은 별도 운영 과제다.
+- Published 일반 CAS와 입찰 사전검사는 49,968 bytes 한도를 적용하고, 50,000-byte native 한도까지 32 bytes를 복구용 버전 갱신에 남긴다. 예약 정리와 버전 갱신만 복구 한도를 사용한다. 미완료 입찰·환불을 삭제해 크기를 맞추지 않는다. 전역 시장 key 분할과 예상 출시 부하에서의 용량 검증은 별도 운영 과제다.
 
 ### 36.2 지연 정산
 

@@ -222,10 +222,184 @@ local pending=resetMarket()
 pending.GetMarketReleaseOutbox=function() return {{listingId='listing:one'}} end
 pending.AckMarketRelease=function(self) self.PayloadJson='{"jobs":"acked"}'; return {ok=true} end
 pending.Hydrate=function(self,raw) self.PayloadJson=raw end
-app.ExecuteMarketCommand=function() pending.PayloadJson='{"jobs":"concurrent-progress"}'; return {ok=true} end
+app.ExecuteMarketCommand=function() pending.PayloadJson='{"jobs":"concurrent-progress"}'; return {ok=true,activatedIds={"listing:one"}} end
 failSaveReason='MARKET_RELEASE_OUTBOX_RECONCILE'
 check(not app:ReconcileReleaseOutbox(owner).ok, 'outbox save failure injected')
 check(pending.PayloadJson=='{"jobs":"concurrent-progress"}', 'rollback snapshot captured after yielding activation')
+
+
+-- Review regressions: use actual published storage methods with an explicit native CAS double.
+do
+    local function fillState(state, ceiling)
+        local i=0
+        while true do
+            i=i+1
+            local id='bid:other-player-pending-'..i
+            state.bidOperations[id]={fingerprint=_HttpService:JSONEncode({'other-profile-'..i,'listing:closed-'..i,100}),profileCode='other-profile-'..i,accepted=true,code='OK'}
+            if #_HttpService:JSONEncode(state)>ceiling then state.bidOperations[id]=nil;return end
+        end
+    end
+    local function publishedPort(ceiling)
+        resetMarket()
+        if ceiling then fillState(storage.MakerState,ceiling) end
+        local port={raw=_HttpService:JSONEncode(storage.MakerState),updates=0}
+        function port:GetAndWait() return 0,self.raw end
+        function port:UpdateAndWait(key,expected,value)
+            self.updates=self.updates+1
+            if self.hook then local f=self.hook;self.hook=nil;f(self,expected,value) end
+            if expected~=self.raw then return 2000000,self.raw end
+            if self.failure=='before' then
+                self.failure=nil;self.delayed={expected=expected,value=value};return 1000004,''
+            end
+            self.raw=value
+            if self.failure=='after' then self.failure=nil;return 1000004,'' end
+            return 0,self.raw
+        end
+        _DataStorageService={GetGlobalDataStorage=function() return port end}
+        Environment.IsPublishedPlay=function() return true end
+        return port
+    end
+    local port=publishedPort(50000)
+    local bytes=#port.raw
+    check(bytes>49900 and bytes<=50000,'near-full published aggregate fixture')
+    local bid=app:PlaceBid(owner,'listing:one',100,'capacity-action-001')
+    check(not bid.ok and bid.code=='MARKET_STORAGE_CAPACITY' and money()==1000,'capacity rejected before any gold debit')
+    check(receipt('capacity-action-001')==nil and writes==0 and port.updates==0,'capacity rejection leaves no local intent or global write')
+    check(app:QueryMarket(owner).ok and app:QueryMailbox(owner).ok,'capacity rejection does not wedge market or mailbox reads')
+    resource:Hydrate(savedPayload)
+    check(app:ReconcileBids(owner).ok and money()==1000,'reconnect after capacity rejection has no stranded funds')
+
+    port=publishedPort()
+    port.failure='before'
+    check(not app:PlaceBid(owner,'listing:one',100,'capacity-race-001').ok and money()==900,'hold one timed-out bid after durable debit')
+    local delayed=port.delayed
+    local changed=_HttpService:JSONDecode(port.raw)
+    changed.version=changed.version+1
+    fillState(changed,50000)
+    port.raw=_HttpService:JSONEncode(changed)
+    check(app:ReconcileBids(owner).ok and money()==1000,'changed revision refunds pending bid without growing full global state')
+    check(receipt('capacity-race-001').status=='COMPENSATED','revision mismatch stores terminal compensation')
+    local late=port:UpdateAndWait('',delayed.expected,delayed.value)
+    check(late==2000000 and _HttpService:JSONDecode(port.raw).listings['listing:one'].currentBid==0,'delayed pre-refund CAS can no longer commit')
+    check(app:ReconcileBids(owner).ok and money()==1000,'compensation replay cannot refund twice')
+
+    port=publishedPort(50000)
+    local legacy={operationId='bid:legacy-capacity-001',fingerprint=_HttpService:JSONEncode({'owner-profile','listing:one',100}),profileCode='owner-profile',listingId='listing:one',amount=100,debit=100,clientActionId='legacy-capacity-001',expeditionName='public nickname'}
+    check(resource:BeginMarketBid(legacy.clientActionId,legacy).ok,'legacy debit without revision can still be loaded')
+    savedPayload=resource.PayloadJson
+    port.failure='after'
+    check(not app:ReconcileBids(owner).ok and money()==900,'uncertain capacity-fence result does not refund')
+    resource:Hydrate(savedPayload)
+    check(app:ReconcileBids(owner).ok and money()==1000,'legacy full-state debit recovers after confirmed revision fence')
+    check(receipt(legacy.clientActionId).status=='COMPENSATED','legacy fenced rejection becomes terminal')
+
+    port=publishedPort()
+    port.failure='after'
+    check(not app:PlaceBid(owner,'listing:one',100,'accepted-full-001').ok,'accepted bid with lost acknowledgement is pending locally')
+    local accepted=_HttpService:JSONDecode(port.raw)
+    fillState(accepted,50000)
+    accepted.version=accepted.version+1
+    accepted.listings['listing:one'].auctionEndsAtUtcMs=0
+    port.raw=_HttpService:JSONEncode(accepted)
+    check(app:ReconcileBids(owner).ok and money()==900,'existing accepted receipt wins before revision or unrelated expiry checks')
+    check(receipt('accepted-full-001').status=='COMMITTED','accepted bid is never compensated on a full market')
+
+
+    port=publishedPort()
+    local priorSave=manager.SaveDomainsAtomicAndWait
+    manager.SaveDomainsAtomicAndWait=function(self,keys,reason)
+        local saved=priorSave(self,keys,reason)
+        if saved and reason=='MARKET_BID_DEBIT' then
+            local state=_HttpService:JSONDecode(port.raw);state.version=state.version+1;fillState(state,50000)
+            port.raw=_HttpService:JSONEncode(state)
+        end
+        return saved
+    end
+    local raced=app:PlaceBid(owner,'listing:one',100,'preflight-race-001')
+    check(not raced.ok and money()==1000 and receipt('preflight-race-001').status=='COMPENSATED','capacity race during debit save is refunded without submitting a stale bid')
+    check(port.updates==0,'changed expected revision does not send global BID')
+
+    port=publishedPort()
+    local higher=_HttpService:JSONDecode(port.raw);higher.version=5;port.raw=_HttpService:JSONEncode(higher)
+    port.failure='before'
+    app:PlaceBid(owner,'listing:one',100,'regressed-version-001')
+    local original=port.raw
+    local regressed=_HttpService:JSONDecode(original);regressed.version=4;port.raw=_HttpService:JSONEncode(regressed)
+    check(not app:ReconcileBids(owner).ok and money()==900,'regressed global revision cannot authorize compensation')
+    port.raw=original
+    check(app:ReconcileBids(owner).ok and money()==900,'pending bid recovers after restoring the correct global revision')
+
+    Environment.IsPublishedPlay=function() return false end
+    local function releaseOwner()
+        resetMarket()
+        local pending={PayloadJson='{"outbox":[]}',Hydrate=function(self,p)self.PayloadJson=p end,
+            GetMarketReleaseOutbox=function(self)return _HttpService:JSONDecode(self.PayloadJson).outbox end,
+            ReleaseCharacterLinks=function()return{ok=true}end,
+            EnqueueMarketRelease=function(self,id)self.PayloadJson=_HttpService:JSONEncode({outbox={{listingId=id}}});return{ok=true}end,
+            AckMarketRelease=function(self)self.PayloadJson='{"outbox":[]}';return{ok=true}end}
+        local characters={PayloadJson='{"characters":["character-one"]}',Hydrate=function(self,p)self.PayloadJson=p end,
+            RemoveForMarket=function(self)self.PayloadJson='{"characters":[]}';return{ok=true}end}
+        local originalGet=owner.GetComponent
+        owner.GetComponent=function(self,name)
+            if name=='script.PendingJobComponent' then return pending end
+            if name=='script.CharacterDataComponent' then return characters end
+            return originalGet(self,name)
+        end
+        local id='release:orphan-one'
+        local listing=makeListing(id)
+        listing.sourceType='USER_RELEASE';listing.state='RELEASE_PENDING';listing.sellerProfileCode='owner-profile';listing.releasePayout=25
+        storage.MakerState.listings[id]=listing;table.insert(storage.MakerState.listingOrder,id)
+        storage.MakerState.appliedOps['release:owner-profile:release-action-001']=id
+        return pending,characters,id,listing
+    end
+    local pending,characters,id,listing=releaseOwner()
+    local foreign=makeListing('release:foreign')
+    foreign.sourceType='USER_RELEASE';foreign.state='RELEASE_PENDING';foreign.sellerProfileCode='foreign-profile'
+    storage.MakerState.listings[foreign.listingId]=foreign;table.insert(storage.MakerState.listingOrder,foreign.listingId)
+    local active=copy(listing);active.listingId='release:active';active.state='LISTED'
+    storage.MakerState.listings[active.listingId]=active;table.insert(storage.MakerState.listingOrder,active.listingId)
+    failSaveReason='MARKET_RELEASE'
+    check(not app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',id,{listing=listing}).ok,'release local commit failure injected')
+    check(characters.PayloadJson=='{"characters":["character-one"]}' and money()==1000 and #pending:GetMarketReleaseOutbox()==0,'failed release leaves original character balance and empty durable outbox')
+    check(app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id]==nil,'orphan reservation removed without waiting for expiry')
+    check(storage.MakerState.appliedOps['release:owner-profile:release-action-001']==nil,'orphan operation index removed with character snapshot')
+    local retained=false;for _,key in ipairs(storage.MakerState.listingOrder)do if key==id then retained=true end end
+    check(not retained and storage.MakerState.listings[foreign.listingId].state=='RELEASE_PENDING','cleanup prunes listing order and preserves foreign reservation')
+    check(storage.MakerState.listings[active.listingId].state=='LISTED','cleanup never removes activated owned listing')
+    check(app:ReconcileReleaseOutbox(owner).ok,'orphan cleanup is idempotent')
+
+    pending,characters,id,listing=releaseOwner()
+    local committed=nil
+    manager.SaveDomainsAtomicAndWait=function(self,keys,reason)
+        if reason=='MARKET_RELEASE' then
+            committed={pending=pending.PayloadJson,characters=characters.PayloadJson,resources=resource.PayloadJson}
+            self.LoadSucceeded=false
+            return false
+        end
+        savedPayload=resource.PayloadJson;return true
+    end
+    check(not app:ReleaseCharacter_CommitLocal(owner,'character-one',1,'release-action-001',id,{listing=listing}).ok,'lost local release acknowledgement injected')
+    check(not app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id].state=='RELEASE_PENDING','unsafe local save state cannot cancel a possibly committed reservation')
+    pending:Hydrate(committed.pending);characters:Hydrate(committed.characters);resource:Hydrate(committed.resources);manager.LoadSucceeded=true
+    check(app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id].state=='LISTED','reconnect with durable outbox activates instead of cancelling')
+    check(#pending:GetMarketReleaseOutbox()==0 and characters.PayloadJson=='{"characters":[]}' and money()==1025,'confirmed release preserved and outbox acknowledged')
+    check(app:ReconcileReleaseOutbox(owner).ok and storage.MakerState.listings[id].state=='LISTED' and money()==1025,'release reconciliation never restores or pays twice')
+
+    port=publishedPort()
+    pending,characters,id,listing=releaseOwner()
+    pending:EnqueueMarketRelease(id)
+    port.raw=_HttpService:JSONEncode(storage.MakerState)
+    local coordinator=owner:GetComponent('script.PlayerSaveCoordinatorComponent')
+    coordinator.WriteInProgress=true
+    check(not app:ReconcileReleaseOutbox(owner).ok and port.updates==0,'outbox reconciliation waits for active local writes')
+    coordinator.WriteInProgress=false
+    port.failure='after'
+    check(not app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==1,'global activation acknowledgement loss retains durable outbox')
+    check(_HttpService:JSONDecode(port.raw).listings[id].state=='LISTED','lost acknowledgement may already have activated the release')
+    check(app:ReconcileReleaseOutbox(owner).ok and #pending:GetMarketReleaseOutbox()==0,'activation replay clears outbox only after global confirmation')
+    Environment.IsPublishedPlay=function() return false end
+    resetMarket()
+end
 
 -- Load the real authored product rows, retaining a disabled paid SKU without listing it for sale.
 local monetization = _MonetizationCatalogLogic
