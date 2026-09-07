@@ -170,28 +170,71 @@ text("ScreenRoot/Window/Content/SquadStep/Guide", "출격할 소대를 선택하
   bold: true,
   color: C.cream,
 });
-for (const [index, y] of [[1, 140], [2, 15], [3, -110]]) {
+for (const [index, y] of [[1, 165], [2, 10], [3, -145]]) {
   button(
     `ScreenRoot/Window/Content/SquadStep/Squad${index}Button`,
     `${index}소대  ·  출격 안 함`,
     {
-      pos: [-125, y],
-      rect_size: [960, 110],
+      pos: [-240, y],
+      rect_size: [860, 142],
       font_size: 28,
       image_ruid: index === 1 ? R.ok : R.button,
+    },
+  );
+  const memberGroupPath = `ScreenRoot/Window/Content/SquadStep/Squad${index}Button/MemberGroup`;
+  if (b.find(memberGroupPath)) {
+    b.patch(memberGroupPath, { pos: [-208, -12], rect_size: [444, 96] });
+  }
+  const infoPath = `ScreenRoot/Window/Content/SquadStep/Squad${index}Button/InfoPanel`;
+  if (b.find(infoPath)) {
+    b.patch(infoPath, { pos: [175, 0], rect_size: [290, 116] });
+    b.patch(`${infoPath}/StatusText`, { pos: [16, -18], rect_size: [258, 32] });
+    b.patch(`${infoPath}/SummaryText`, { pos: [16, -53], rect_size: [155, 28] });
+    b.patch(`${infoPath}/PowerText`, { pos: [-16, -53], rect_size: [100, 28] });
+  }
+  button(
+    `ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit${index}Button`,
+    "긴급 탈출",
+    {
+      pos: [310, y],
+      rect_size: [220, 110],
+      font_size: 25,
+      image_ruid: R.danger,
+      enable: false,
     },
   );
   button(
     `ScreenRoot/Window/Content/SquadStep/Formation${index}Button`,
     "캐릭터 편성",
     {
-      pos: [525, y],
-      rect_size: [300, 96],
+      pos: [575, y],
+      rect_size: [250, 118],
       font_size: 27,
       image_ruid: R.button,
     },
   );
 }
+
+b.empty("ScreenRoot/ManualEmergencyConfirmRoot", { anchor: "stretch", enable: false, display_order: 2100 });
+b.panel("ScreenRoot/ManualEmergencyConfirmRoot/Dim", {
+  anchor: "stretch", image_ruid: R.dim, color: "#000000", alpha: 0.58, raycast: true,
+});
+panel("ScreenRoot/ManualEmergencyConfirmRoot/Window", {
+  rect_size: [760, 440], image_ruid: R.modal, raycast: true,
+});
+text("ScreenRoot/ManualEmergencyConfirmRoot/Window/Title", "원정 포기", {
+  anchor: "top-center", pos: [0, -42], pivot: [0.5, 1], rect_size: [660, 66],
+  size: 36, bold: true, color: C.ink,
+});
+text("ScreenRoot/ManualEmergencyConfirmRoot/Window/Body", "", {
+  pos: [0, 25], rect_size: [650, 170], size: 25, bold: true, color: C.ink, overflow: 1,
+});
+button("ScreenRoot/ManualEmergencyConfirmRoot/Window/YesButton", "예", {
+  pos: [-150, -145], rect_size: [250, 88], font_size: 27, image_ruid: R.danger,
+});
+button("ScreenRoot/ManualEmergencyConfirmRoot/Window/NoButton", "아니오", {
+  pos: [150, -145], rect_size: [250, 88], font_size: 27, image_ruid: R.button,
+});
 
 b.empty("ScreenRoot/Window/Content/DungeonStep", {
   anchor: "stretch",
@@ -417,6 +460,14 @@ b.write("ui/ExpeditionDispatchUI.ui", {
       Formation1Button: "ScreenRoot/Window/Content/SquadStep/Formation1Button",
       Formation2Button: "ScreenRoot/Window/Content/SquadStep/Formation2Button",
       Formation3Button: "ScreenRoot/Window/Content/SquadStep/Formation3Button",
+      ManualEmergencyExit1Button: "ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit1Button",
+      ManualEmergencyExit2Button: "ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit2Button",
+      ManualEmergencyExit3Button: "ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit3Button",
+      ManualEmergencyConfirmRoot: "ScreenRoot/ManualEmergencyConfirmRoot",
+      ManualEmergencyConfirmTitle: "ScreenRoot/ManualEmergencyConfirmRoot/Window/Title",
+      ManualEmergencyConfirmBody: "ScreenRoot/ManualEmergencyConfirmRoot/Window/Body",
+      ManualEmergencyConfirmYesButton: "ScreenRoot/ManualEmergencyConfirmRoot/Window/YesButton",
+      ManualEmergencyConfirmNoButton: "ScreenRoot/ManualEmergencyConfirmRoot/Window/NoButton",
       ManualButton: "ScreenRoot/Window/Content/ModeStep/ManualSlot/ManualButton",
       AutoButton: "ScreenRoot/Window/Content/ModeStep/AutoButton",
       StepText: "ScreenRoot/Window/StepText",

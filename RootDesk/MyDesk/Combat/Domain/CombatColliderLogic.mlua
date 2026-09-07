@@ -48,6 +48,11 @@ script CombatColliderLogic extends Logic
 		if source == nil or target == nil or not target.alive then
 			return false
 		end
+		if source.cell ~= nil then
+			if source.team == target.team then return true end
+			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
+			return math.max(math.abs(q), math.abs(r), math.abs(q + r)) == 1
+		end
 		return self:Intersects(self:AttackInterval(source, target, skill), self:BodyInterval(target))
 	end
 
@@ -83,6 +88,7 @@ script CombatColliderLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CollectCandidatesInInterval(table units, table source, table interval, string desiredTeam)
 		-- Filters living units of the requested team whose body interval overlaps the hit interval.
+		if source.cell ~= nil then return _PlacementCombatGridLogic:Candidates(units, source, desiredTeam) end
 		local candidates = {}
 		for _, candidate in ipairs(units) do
 			if candidate.alive and candidate.team == desiredTeam
@@ -133,6 +139,15 @@ script CombatColliderLogic extends Logic
 		-- Returns both the projectile hit interval and deterministically selected targets inside it.
 		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
 		local interval = self:ProjectileInterval(source, projectile)
+		if source.cell ~= nil then
+			local targets = {}
+			for _, candidate in ipairs(units) do
+				if candidate.alive and candidate.team == desiredTeam and candidate.cell == projectile.landingCell then
+					table.insert(targets, candidate)
+				end
+			end
+			return {interval = interval, targets = targets}
+		end
 		local candidates = self:CollectCandidatesInInterval(units, source, interval, desiredTeam)
 		local hitType = self:ResolveHitType(skill)
 		local limit = hitType == "AREA" and self:ResolveMaxTargets(skill) or 1

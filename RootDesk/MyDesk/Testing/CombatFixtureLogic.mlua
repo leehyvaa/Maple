@@ -1,6 +1,57 @@
 @Logic
 script CombatFixtureLogic extends Logic
 
+	property table PlacementReplay = nil
+
+	@ExecSpace("ServerOnly")
+	method boolean RunPlacementRegression()
+		-- Run production encounters twice and reconstruct occupancy from the authoritative stream.
+		local scenarios = _CombatDeterminismFixtureLogic:BuildScenarios()
+		local allPassed = true
+		for _, scenario in ipairs(scenarios) do
+			log("DE-PLACEMENT TEST_BEGIN case=" .. scenario.id)
+			local first = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
+			local second = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
+			local same = _CombatDeterminismFixtureLogic:BuildFingerprint(first)
+				== _CombatDeterminismFixtureLogic:BuildFingerprint(second)
+			same = same and #(first.cues or {}) == #(second.cues or {})
+			for index, cue in ipairs(first.cues or {}) do
+				local other = (second.cues or {})[index] or {}
+				if cue.type ~= other.type or cue.tick ~= other.tick or cue.unitId ~= other.unitId
+					or cue.cell ~= other.cell or cue.fromCell ~= other.fromCell or cue.targetId ~= other.targetId then same = false end
+			end
+			local cells, teams, occupied = {}, {}, {}
+			local pass, moves, attacks = same and first.budgetOk == true, 0, 0
+			for _, cue in ipairs(first.cues or {}) do
+				if cue.type == "SPAWN" then
+					if cue.cell == nil or occupied[cue.cell] ~= nil or cue.rangeCells ~= 1 then pass = false end
+					cells[cue.unitId], teams[cue.unitId] = cue.cell, cue.team
+					occupied[cue.cell] = cue.unitId
+				elseif cue.type == "CELL_MOVE" then
+					moves += 1
+					if teams[cue.unitId] == "PARTY" or cells[cue.unitId] ~= cue.fromCell
+						or _PlacementCombatGridLogic:Distance(cue.fromCell, cue.cell) ~= 1
+						or occupied[cue.cell] ~= nil then pass = false end
+					occupied[cue.fromCell], occupied[cue.cell] = nil, cue.unitId
+					cells[cue.unitId] = cue.cell
+				elseif cue.type == "DEATH" then
+					occupied[cells[cue.unitId]] = nil
+				elseif cue.type == "WINDUP" and teams[cue.sourceId] ~= teams[cue.targetId] then
+					attacks += 1
+					if _PlacementCombatGridLogic:Distance(cells[cue.sourceId], cells[cue.targetId]) ~= 1 then pass = false end
+				elseif cue.type == "MOVE_TO" or cue.type == "MOVE_SAMPLE" or cue.type == "FORCED_MOVE"
+					or cue.type == "TELEPORT" or cue.type == "KNOCKBACK" then pass = false end
+			end
+			pass = pass and moves > 0 and attacks > 0 and (first.partyDamageDealt or 0) > 0
+			allPassed = allPassed and pass
+			if scenario.id == "MIXED_ATTRIBUTES" then self.PlacementReplay = first end
+			log("DE-PLACEMENT TEST_RESULT case=" .. scenario.id .. " pass=" .. tostring(pass)
+				.. " deterministic=" .. tostring(same) .. " moves=" .. tostring(moves) .. " attacks=" .. tostring(attacks))
+		end
+		log("DE-PLACEMENT TEST_SUMMARY pass=" .. tostring(allPassed) .. " cases=" .. tostring(#scenarios))
+		return allPassed
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		log("DE-ARCH COMBAT_FIXTURE_READY")
@@ -240,8 +291,9 @@ script CombatFixtureLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RunStepUnitsOnce(table input)
-		-- Advances the real per-unit FSM over a bounded tick window from a reset consts scratch.
+		-- Advances the placement FSM with the same grid initialization as RunBattle.
 		local units = self:BuildFixtureUnits(input)
+		_PlacementCombatGridLogic:InitializeUnits(units, input.party or {})
 		_HeadlessCombatActionLogic:SetCombatConstsScratch({})
 		local rng = { state = math.max(1, input.seed or 1), drawIndex = 0 }
 		local cues = {}

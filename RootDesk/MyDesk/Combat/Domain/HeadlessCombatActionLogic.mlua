@@ -190,6 +190,8 @@ script HeadlessCombatActionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void StepUnitsBindMovementApproachRetreat(table ctx)
+		-- Horizontal approach/retreat retained for later deletion.
+		--[=[
 		function ctx.tryApproach(unit, target)
 			if _CombatColliderLogic:IsTargetInAttackBox(unit, target, unit.decisionSkill or unit.pendingSkill or unit.basicSkill) then
 				return false
@@ -238,6 +240,13 @@ script HeadlessCombatActionLogic extends Logic
 			ctx.applyMovement(unit, direction, math.min(ctx.moveSpeed(unit) * elapsedTicks, allowanceMilli))
 			unit.lastMovementTick = ctx.tick
 			return true
+		end
+		]=]
+		function ctx.tryApproach(unit, target)
+			return _PlacementCombatGridLogic:Approach(ctx, unit, target)
+		end
+		function ctx.tryRetreat(unit, target)
+			return false
 		end
 	end
 
