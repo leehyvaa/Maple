@@ -40,6 +40,15 @@
 
 2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시즌패스·탐험대 이름·마크 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 재화 HUD(`ResourceHudText`)를, 시설 영역 상단에는 거점 장식(`HomeCosmeticBadge`/`HomeCosmeticText`)을 둔다. 기존 엔티티 UUID와 콜백을 유지하며 엔티티 수는 191개다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
 
+2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2.html`의 L 행 중 우편함을 M등급으로 조정한 14개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, ShopUI, TransferMarketUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, SeasonPassUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 계획서의 버튼 재편·탭 이동·색상 변경은 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다.
+
+M등급 예외: 우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부 1920×1080·배경 2048×1152로 복원하므로 전체 시설 관리는 L을 유지한다.
+
+크기별 전환 효과: 준비 화면은 L 화면 교체에 사용한다. M·S 창 진입·복귀는 기존 UIMotionLogic의 FADE_IN/FADE_OUT으로 투명도만 바꾸며 전체 화면 준비 UI를 표시하지 않는다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
+
+M 창 중첩: 본부에서 OPEN_SCOUT·OPEN_MAILBOX 진입 시 본부를 배경으로 유지하고 CanvasGroup.Interactable만 잠근다. 활성 루트는 2개이고 입력 소유자는 M 창 하나다. 닫기·다른 L 화면 전환 시 보존 상태와 입력 잠금을 해제한다. 우편함 GroupOrder는 19로 본부(17) 위에 표시한다.
+
+
 ### 2.1 HOME 리그 순위표 패널
 
 HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그 자리는 탐험대 리그 순위표가 차지한다.
@@ -293,7 +302,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
     - **정제석 수치 하락 방지 체크박스**: 수치 재설정 패널에서 체크박스 선택 시 10,000 메소를 소비하여 이전 수치보다 낮은 수치가 나오지 않도록 보호한다.
   - **승급 팝업**: 레벨 10 미달 상태에서도 승급 팝업을 열어 필요 레벨(Lv 10) 및 던전 승급 재료/메소 요구량과 보유량을 확인할 수 있으며, 조건 미달 시 확정 버튼이 비활성화된다.
   - **숙련도 팝업 진입 버튼**: 스킬 박스 블록 안에 `+` 버튼(`SkillBoxContainer/MasteryOpenButton`)을 두고, 누르면 별도 루트 UI `SkillMasteryUI`가 열린다. 정비 탭이 이미 들고 있는 클라이언트 스냅샷과 스킬 항목을 그대로 넘기므로 진입 시 서버 조회가 없다.
-- 숙련도 팝업(`SkillMasteryUI`)은 보유 스킬의 슬롯 숙련도를 올리는 화면이다. 상단에 안내 문구와 보유 숙련의 돌 수, 하단에 교체 시 숙련도가 사라지고 투입 경험치의 절반이 돌로 환급된다는 고지를 둔다.
+- 숙련도 팝업(`SkillMasteryUI`)은 보유 스킬의 슬롯 숙련도를 올리는 화면이다. 숙련도 팝업의 시작·세션 초기화·부모 화면 이탈은 애니메이션을 취소하고 루트를 즉시 숨겨 초기화 순서에 의존하지 않는다. 정비 화면에서 열린 팝업을 닫을 때만 페이드아웃한다. 상단에 안내 문구와 보유 숙련의 돌 수, 하단에 교체 시 숙련도가 사라지고 투입 경험치의 절반이 돌로 환급된다는 고지를 둔다.
   - 슬롯 1~5를 행으로 나열한다. 각 행은 스킬명 · 현재 레벨 · 가로 경험치 바 · `현재/필요` 수치 · `-` / 사용 개수 / `+` 로 구성한다. 고유 스킬과 잠긴 슬롯 행은 숨긴다. 올릴 수 있는 스킬이 없으면 빈 상태 문구를 띄운다.
   - `+`/`-`는 **미리보기 전용**이다. 누른 만큼의 돌을 서버 규칙과 같은 계산으로 반영해 바를 채우고, 레벨업 분량을 넘기면 레벨 숫자가 바뀌고 바가 초기화된 뒤 남은 경험치만큼 다시 찬다. 최대 레벨에 닿으면 레벨 칸이 `최대`로 바뀌고 경험치 칸은 비며 그 행의 `+`가 더 이상 늘지 않는다. 배분 합계가 보유량을 넘지 못한다.
   - `확인`은 돌을 쓴 행만 모아 **한 요청**으로 보낸다(행별 개별 요청은 서로의 `dataVersion` 증가와 경쟁한다). 서버가 잔량과 진행을 다시 계산하므로 조작된 미리보기로 레벨을 벌 수 없다. 닫기·확인 후에는 미리보기를 폐기한다.
@@ -372,3 +381,9 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 6. 미니게임 drag와 전투 복귀 버튼을 실제 입력으로 확인한다.
 7. runtime 오류와 겹침·잘림·저대비 문구를 수정한 뒤 반복한다.
 8. 마지막에는 Maker를 Edit mode로 종료한다.
+
+
+본부 배경 복귀: 스카우트·우편함 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. 이 경로는 HeadquartersUILogic.Open 및 PrepareScreenEnter를 호출하지 않으며 기존 본부 섹션을 보존한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
+
+
+스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.

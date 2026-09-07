@@ -187,6 +187,8 @@ script SkillMasteryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every click handler wired in OnBeginPlay.
+		self.IsOpen = false
+		self:SetOpen(false)
 		for _, record in ipairs(self.Handlers or {}) do
 			if isvalid(record.entity) then
 				record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler)
@@ -197,17 +199,23 @@ script SkillMasteryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetOpen(boolean opened)
-		-- Toggles Enable rather than Visible so a hidden popup cannot swallow clicks.
+		local wasOpen = self.IsOpen
 		self.IsOpen = opened
-		if isvalid(self.windowPanel) then
-			self.windowPanel.Enable = opened
-		end
-		local backdrop = isvalid(self.windowPanel) and self.windowPanel.Parent or nil
-		if backdrop ~= nil and isvalid(backdrop) then
-			local dimmer = backdrop:GetChildByName("Backdrop", false)
-			if dimmer ~= nil and isvalid(dimmer) then
-				dimmer.Enable = opened
-			end
+		local root = isvalid(self.windowPanel) and self.windowPanel.Parent or nil
+		if not isvalid(root) then return end
+		if opened then
+			self.windowPanel.Enable = true
+			local dimmer = root:GetChildByName("Backdrop", false)
+			if isvalid(dimmer) then dimmer.Enable = true end
+			_UIMotionLogic:Show(root, "FADE_IN")
+		elseif wasOpen and _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" then
+			_UIMotionLogic:Hide(root, "FADE_OUT")
+		else
+			-- Startup/reset must not depend on motion-runner initialization or a future timer.
+			_UIMotionLogic:Cancel(root)
+			root.Enable = false
+			root.CanvasGroupComponent.GroupAlpha = 1
+			root.CanvasGroupComponent.Interactable = true
 		end
 	end
 
@@ -457,6 +465,7 @@ script SkillMasteryUILogic extends Logic
 	method void ResetSession()
 		-- Called by UIScreenSessionResetLogic when the owning MANAGEMENT screen is torn down, so a
 		-- reopened tab never inherits the previous character's rows or an in-flight preview.
+		self.IsOpen = false
 		self:Close()
 		self.CharacterId = ""
 		self.StoneBalance = 0

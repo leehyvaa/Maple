@@ -148,7 +148,7 @@ script NoticePopupLogic extends Logic
 			self.PopupRoot.CanvasGroupComponent.BlocksRaycasts = true
 			self.PopupRoot.CanvasGroupComponent.Interactable = true
 		end
-		self.PopupRoot.Enable = true
+		_UIMotionLogic:Show(self.PopupRoot, "FADE_IN")
 		log("DE-UI NOTICE_POPUP_OPEN reason=" .. tostring(notice.reason) .. " depth=" .. tostring(#(self.NoticeQueue or {})))
 	end
 
@@ -170,7 +170,8 @@ script NoticePopupLogic extends Logic
 		if isvalid(self.OkEntity) and self.OkEntity.ButtonComponent ~= nil then self.OkEntity.ButtonComponent.Enable = false end
 		if isvalid(self.CancelEntity) and self.CancelEntity.ButtonComponent ~= nil then self.CancelEntity.ButtonComponent.Enable = false end
 		if isvalid(self.PopupRoot) and self.PopupRoot.CanvasGroupComponent ~= nil then
-			self.PopupRoot.CanvasGroupComponent.GroupAlpha = 0
+			_UIMotionLogic:PlayTuned(self.PopupRoot, "FADE_OUT",
+				{ durationSeconds = self.TransitionGapSeconds })
 		end
 
 		local completedNotice = self.CurrentNotice
@@ -225,6 +226,7 @@ script NoticePopupLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HideRoot()
 		if isvalid(self.PopupRoot) then
+			_UIMotionLogic:Cancel(self.PopupRoot)
 			if self.PopupRoot.CanvasGroupComponent ~= nil then
 				self.PopupRoot.CanvasGroupComponent.GroupAlpha = 1
 			end

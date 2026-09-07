@@ -42,6 +42,28 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		return projected
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method string BuildScoutJson(Entity owner)
+		-- Scout reads avoid roster, inventory, combat details and static-content expansion.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local pendingData = pending:GetData()
+		local resourceData = resources:GetData()
+		local lifecycle = self:CopyValue(pendingData.lifecycle or {})
+		lifecycle.appliedOps = nil
+		local level = lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
+		local rules = _FacilityScoutPolicyLogic:BuildClientScoutRuleSnapshot(
+			level, lifecycle.scoutPreference or "BALANCED")
+		local wallet = resourceData.wallet or {}
+		local result = { scoutOnly = true, lifecycle = lifecycle, facilityRules = rules,
+			wallet = { scout_ticket = wallet.scout_ticket or 0,
+				scout_instant_ticket = wallet.scout_instant_ticket or 0 } }
+		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
+		log("DE-SCOUT SNAPSHOT bytes=" .. tostring(#json))
+		return json
+	end
+
 	@ExecSpace("ServerOnly")
 	method string BuildJson(Entity owner, boolean includeStaticContent)
 		-- Read-model projection is deliberately separate from persistence schema registration.

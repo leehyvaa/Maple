@@ -26,6 +26,8 @@ script UITransitionLogic extends Logic
 
 	property boolean Ready = false
 
+	property Entity LocalMotionRoot = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes the shared transition presenter and its generation-scoped route state.
@@ -80,13 +82,89 @@ script UITransitionLogic extends Logic
 			_TimerService:ClearTimer(self.TimerId)
 		end
 		self.TimerId = 0
+		if isvalid(self.LocalMotionRoot) then _UIMotionLogic:Cancel(self.LocalMotionRoot) end
+		self.LocalMotionRoot = nil
 		self.State = "IDLE"
 		_UITransitionOverlaySupportLogic:Release("LEGACY")
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPopupScreen(string screen)
+		local screens = { SCOUT = true, MAILBOX = true, AUTO_EXPLORATION = true,
+			MAGIC_ENGRAVING = true, SKILL_CHOICE = true, FIRST_ESCAPE_REWARD = true,
+			RETIREMENT = true, CHARACTER_META = true, EXPEDITION_PROFILE = true,
+			REWARD_SUMMARY = true, COMBAT_REPORT = true, RULE_CODEX = true,
+			OPERATIONS_ADMIN = true, OPERATOR_COMMAND = true, DIALOG = true }
+		return screens[screen] == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPopupAction(string action)
+		local actions = { OPEN_SCOUT = true, OPEN_MAILBOX = true, OPEN_AUTO = true,
+			OPEN_AUTO_CLAIM = true, SHOW_AUTO_SETTLEMENT = true, OPEN_MAGIC_ENGRAVING = true,
+			OPEN_SKILL_CHOICE = true, OPEN_LEVEL_UP_SUMMARY = true, OPEN_FIRST_ESCAPE_REWARD = true,
+			OPEN_RETIREMENT = true, OPEN_CHARACTER_META = true, OPEN_EXPEDITION_PROFILE = true,
+			OPEN_REWARD_SUMMARY = true, OPEN_COMBAT_REPORT = true, OPEN_RULE_CODEX = true,
+			OPEN_OPERATIONS_ADMIN = true, OPEN_OPERATOR_COMMAND = true, OPEN_DIALOG = true }
+		return actions[action] == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestPopup(string action, string payloadJson)
+		self:AbortInFlight(action)
+		self.Generation += 1
+		self.PendingAction = action
+		self.PendingPayloadJson = payloadJson or ""
+		self.RouteDispatched = false
+		self.TotalElapsed = 0
+		self.StateElapsed = 0
+		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
+		self.State = "POPUP_OUT"
+		self.LocalMotionRoot = nil
+		if self:IsPopupScreen(_UIScreenStateLogic.CurrentScreen) then
+			local path = _UIScreenStateLogic:ResolveModalRootPath(_UIScreenStateLogic.CurrentScreen)
+			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
+			if isvalid(self.LocalMotionRoot) then
+				_UIPresentationMotionLogic:Cancel(self.LocalMotionRoot)
+				-- Existing close handlers hide synchronously; retain their last visual until fade ends.
+				self.LocalMotionRoot.Enable = true
+				_UIMotionLogic:Hide(self.LocalMotionRoot, "FADE_OUT")
+			end
+		end
+		self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end, 1 / 60)
+		log("DE-UI POPUP_TRANSITION_BEGIN action=" .. action .. " overlay=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickPopup()
+		if isvalid(self.LocalMotionRoot) and _UIMotionLogic:IsPlaying(self.LocalMotionRoot) then return end
+		if self.State == "POPUP_OUT" then
+			self:DispatchPendingRoute()
+			if self.State == "IDLE" then return end
+			local path = _UIScreenStateLogic:ResolvePresentationRootPath(
+				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
+			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
+			if isvalid(self.LocalMotionRoot) then
+				-- Restore the legacy prepared pose before the alpha-only module takes ownership.
+				_UIPresentationMotionLogic:Cancel(self.LocalMotionRoot)
+				if self:IsPopupScreen(_UIScreenStateLogic.CurrentScreen) then
+					_UIMotionLogic:Play(self.LocalMotionRoot, "FADE_IN")
+				end
+			end
+			self.State = "POPUP_IN"
+		else
+			self:Finish()
+		end
+	end
+
 	@ExecSpace("ClientOnly")
 	method void Request(string action, string payloadJson)
-		-- Starts one cancel-replacing transition generation and replaces stale route ownership.
+		-- Small windows use local alpha motion, including their return to a full-screen parent.
+		if self:IsPopupAction(action) or self:IsPopupScreen(_UIScreenStateLogic.CurrentScreen) then
+			self:RequestPopup(action, payloadJson)
+			return
+		end
 		local route = self.Routes ~= nil and self.Routes[action] or nil
 		if not self.Ready or route == nil or route.enabled ~= true then
 			self:AbortInFlight("UNROUTED")
@@ -138,6 +216,10 @@ script UITransitionLogic extends Logic
 		local timeout = self:Rule("UI_TRANSITION_TIMEOUT_SECONDS", 5)
 		if self.TotalElapsed >= timeout then
 			self:Recover("TIMEOUT")
+			return
+		end
+		if self.State == "POPUP_OUT" or self.State == "POPUP_IN" then
+			self:TickPopup()
 			return
 		end
 		if self.State == "FADING_OUT" then
@@ -214,7 +296,8 @@ script UITransitionLogic extends Logic
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
 		-- Routes navigation through the transition owner when a data-authored policy is enabled.
 		if event.Topic ~= "NAVIGATION" then return end
-		if self:CanHandle(event.Action) then
+		if self:IsPopupAction(event.Action) or self:IsPopupScreen(_UIScreenStateLogic.CurrentScreen)
+			or self:CanHandle(event.Action) then
 			self:Request(event.Action, event.PayloadJson)
 		else
 			-- An unregistered action still replaces the screen, so an in-flight transition of either

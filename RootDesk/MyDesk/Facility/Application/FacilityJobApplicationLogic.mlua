@@ -273,7 +273,7 @@ script FacilityJobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetLifecycle(Entity owner)
+	method table GetLifecycle(Entity owner, boolean scoutOnly)
 		-- Refreshes lifecycle state behind the application boundary.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -285,6 +285,9 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:GetLifecycle(DateTime.UtcNow.Elapsed)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_LAZY_READY", saveAll = false, failureDomain = "PendingJobs" })
+		if scoutOnly and result.ok then
+			return self:Result(result, _PlayerClientSnapshotProjectorLogic:BuildScoutJson(owner), 0)
+		end
 		return self:SnapshotResult(owner, result)
 	end
 

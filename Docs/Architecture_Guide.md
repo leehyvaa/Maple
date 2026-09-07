@@ -59,6 +59,8 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 최상위 화면 진입의 정본은 계속 `UIScreenStateLogic:Navigate()`이며, 실제 화면 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. `UITransitionLogic`은 `UITransitionRouteData`에 등록된 Navigate 액션을 받아 **먼저 `UITransitionStyleSupportLogic:Present()`에 위임을 시도하고**, 그 스타일 presenter가 소유하지 않는 route만 기존 검은 화면 페이드 아웃·입력 차단·라우팅·페이드 인 상태 머신으로 처리한다. timeout 또는 라우팅 예외가 발생하면 입력 차단을 반드시 해제한다. 개별 화면의 `Open()`은 이 계층을 우회하므로 외부 화면 진입에 사용하지 않는다.
 
+M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를 우선 적용한다. POPUP_OUT → route → POPUP_IN 경로는 TransitionGroup을 Claim하지 않고 기존 UIMotionLogic의 FADE_OUT/FADE_IN을 재사용한다. M·S에서 부모 L로 복귀할 때도 준비 화면과 부모 진입 확대 효과를 생략한다. 완료·취소·타임아웃은 공통 전환 수명주기를 사용한다. 본부에서 스카우트·우편함을 열 때는 기존 배경 보존 규칙이 유지된다. SkillMasteryUI와 공용 NoticePopup은 자체 열기/닫기에서 같은 페이드 프리셋을 사용한다. 숙련도 팝업의 시작·세션 초기화·부모 화면 이탈은 애니메이션을 취소하고 루트를 즉시 숨겨 초기화 순서에 의존하지 않는다. 정비 화면에서 열린 팝업을 닫을 때만 페이드아웃한다.
+
 두 전환 머신은 같은 `TransitionGroup` 오버레이를 구동하므로 **오버레이 자체의 소유권은 `UITransitionOverlaySupportLogic` 하나가 갖는다.** 각 머신은 `Claim("LEGACY")` / `Claim("STYLE")`로 시트를 가져가고 `Release(자기 이름)`으로만 되돌리므로, 뒤늦게 끝난 이전 route가 자기를 대체한 route의 시트를 걷어 버리는 경로가 없다. 진행 중인 전환에 새 Navigate가 들어오면 `UITransitionLogic:AbortInFlight()`가 스타일 route(`AbortIfBusy`)와 검은 화면 route를 순서대로 회수한 뒤에야 새 소유자가 시작한다. 회수는 완료가 아니므로 `DE-UI TRANSITION_DONE`이 아니라 `DE-UI TRANSITION_SUPERSEDED` / `DE-UI TRANSITION_STYLE_SUPERSEDED`를 남긴다. 스타일 route도 검은 화면 route와 같은 `UI_TRANSITION_TIMEOUT_SECONDS` watchdog을 갖고, 만료 시 `DE-UI TRANSITION_STYLE_RECOVER`를 남기며 `Finish()`로 오버레이를 돌려준다. 화면이 실제로 불투명 시트에 덮여 있는지는 이 소유자에게 `IsCovered()`로 묻는다 — 두 머신 중 어느 쪽이 돌고 있는지 묻는 호출자가 없다.
 
 `UITransitionStyleSupportLogic`이 소유하는 `presetKey`는 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK` 다섯 개뿐이고, `CROSS_FADE`·`QUICK`은 계속 `UITransitionLogic`의 로딩 화면 경로를 쓴다. 전투·탐험 진입처럼 큰 화면 전환은 의도적으로 후자에 남겨 로딩 팁을 유지한다. 다섯 스타일은 모두 `UIMotionPresetCatalogLogic`의 preset만 재생하며 자체 수치를 갖지 않는다. `PAGE_TURN`만 다단 phase(cover → route+reveal → end)를 쓰고 오버레이를 실제로 `Claim`하는 유일한 스타일이다. 종료·회수·timeout 세 경로가 모두 같은 `Finish()` → `ReleaseOverlay()`를 지나므로 페이지 색·위치는 스타일이, `GroupAlpha`·입력 차단·로딩 팁 표시는 오버레이 소유자가 authored 상태로 되돌린다. 나머지 네 스타일은 화면을 덮지 않으므로 오버레이를 건드리지 않는다. 어느 스타일이든 완료 시 검은 화면 경로와 동일한 `DE-UI TRANSITION_DONE action=… layer=… screen=…` 계약을 emit하므로 런타임 검증 절차는 갈라지지 않는다. 스타일 route는 `UIPresentationMotionLogic`이 미리 심어 둔 `SCREEN_ENTER`를 `PrepareIncoming()`에서 `Cancel`해 한 화면에 두 모션 엔진이 동시에 붙지 않게 한다.
@@ -375,7 +377,7 @@ UIBuilder로 `.ui`를 만들고 `*UILogic`은 DTO 렌더링만 담당하게 합�
 
 UI 에디터에서 만든 커스텀 그룹은 `UIGroupType.UIType`을 사용하고, 월드가 자동 생성한 삭제 불가 `DefaultGroup`만 `DefaultType`을 유지합니다. 그룹별 `GroupOrder`는 중복 없이 배정합니다. 독립 화면은 별도 `.ui`로 두되 숨김 상태에서 컨트롤러 생명주기가 멈추지 않도록 UIGroup 내부 컨트롤러가 아니라 항상 실행되는 UIShell `@Logic`이 자식 `ScreenRoot.Enable`을 관리합니다.
 
-최상위 화면 진입은 `_UIScreenStateLogic:Navigate(...)`만 사용합니다. 모달의 화면 ID와 루트 경로는 `UIScreenStateLogic:GetModalRootMap()`이 단독 소유하며, `ResolveModalRootPath()`와 `HideModalRoots()`가 같은 맵을 사용해야 합니다. 새 모달을 추가하면서 별도 닫기 목록을 만들지 않습니다. `CountEnabledModalRoots()`는 이 정본의 실제 `ScreenRoot.Enable` 상태를 세고, 기본 화면은 0개·독립 모달은 1개라는 소유권 불변식을 `LogOwnershipInvariant()`로 기록합니다. 등록 경로가 사라지면 `SetEnabled()`가 `DE-UI ROOT_MISSING`을 남겨 조용한 표시 실패를 허용하지 않습니다. State는 OverlayOwner를 역참조하지 않고, OverlayOwner만 State의 공개 조회를 사용합니다.
+최상위 화면 진입은 `_UIScreenStateLogic:Navigate(...)`만 사용합니다. 모달의 화면 ID와 루트 경로는 `UIScreenStateLogic:GetModalRootMap()`이 단독 소유하며, `ResolveModalRootPath()`와 `HideModalRoots()`가 같은 맵을 사용해야 합니다. 새 모달을 추가하면서 별도 닫기 목록을 만들지 않습니다. `CountEnabledModalRoots()`는 이 정본의 실제 `ScreenRoot.Enable` 상태를 세고, 기본 화면은 0개·독립 모달은 1개, 본부에서 연 SCOUT·MAILBOX는 입력이 잠긴 본부 배경을 포함해 2개라는 소유권 불변식을 `LogOwnershipInvariant()`로 기록합니다. 등록 경로가 사라지면 `SetEnabled()`가 `DE-UI ROOT_MISSING`을 남겨 조용한 표시 실패를 허용하지 않습니다. State는 OverlayOwner를 역참조하지 않고, OverlayOwner만 State의 공개 조회를 사용합니다.
 
 ~~`origin/feature/UI&UX`와 병합하기 전에는 해당 브랜치가 소유한 `AutoExplorationUI.ui`, `ExpeditionDispatchUI.ui`, `ManualExplorationUI.ui`의 대량 Builder 재직렬화를 피합니다.~~ **(2026-08-27 해제)** `feature/UI&UX`는 PR #1(`95105202`)로 `develop`에 병합되고 `feature/League`가 `f82216ef`로 그 `develop`을 흡수했으며, 원격 브랜치도 삭제됐습니다(`git fetch --prune` 확인). **이 제약은 더 이상 유효하지 않으므로 `.ui` 대량 재직렬화를 미룰 이유가 없습니다.** 세 그룹의 `UIType` 전환은 현재 `feature/League` 상태를 기준으로 UIBuilder를 실행해 적용합니다.
 
@@ -628,3 +630,9 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 **`selfInjectionWriteRaw` 증가는 성공 신호입니다.** 판정값(`selfInjectionWrite`, limit 0)이
 유지되면서 원시 지표가 오르면 숨어 있던 쓰기가 드러난 것이므로 되돌리지 않습니다
 (2026-07-29: 702 → 707).
+
+
+본부 배경 복귀: 스카우트·우편함 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. 이 경로는 HeadquartersUILogic.Open 및 PrepareScreenEnter를 호출하지 않으며 기존 본부 섹션을 보존한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
+
+
+스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.
