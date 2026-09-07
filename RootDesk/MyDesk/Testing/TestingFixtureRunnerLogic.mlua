@@ -2,8 +2,21 @@
 script TestingFixtureRunnerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table RunReadinessDiagnostics()
+		-- Runs the full release-evidence suite explicitly after normal readiness in Maker.
+		if Environment:IsPublishedPlay() then
+			return { ok = false, code = "DIAGNOSTICS_MAKER_ONLY" }
+		end
+		if not _ProjectReadinessLogic:EnsureReady() then
+			return { ok = false, code = _ProjectReadinessLogic.LastCode }
+		end
+		log("DE-TEST READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT")
+		return self:RunDomainFixtures()
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Confirms that the boot fixture runner is registered before project readiness invokes it.
+		-- Confirms that the explicit QA entry point is registered; startup runs no fixture suite.
 		log("DE-ARCH TESTING_FIXTURE_RUNNER_READY")
 	end
 

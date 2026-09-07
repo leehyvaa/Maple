@@ -104,6 +104,7 @@ M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를
 - **Versioned Deterministic Strategy**: `DeterministicRandomLogic`의 `LegacyCharacter*V1`은 저장 seed를 다시 같은 결과로 만드는 불변 알고리즘 계약입니다. 캐릭터 Catalog는 알고리즘 계수를 복제하지 않고 이 Strategy에 위임하며, 부위별 salt·offset·확률 분모는 범위와 `ruleKind`를 가진 `CharacterGenerationRuleData`가 소유합니다. `COMPATIBILITY_LOCKED` 행은 min=value=max와 V1 fingerprint를 모두 통과해야 합니다. 계수를 조정값처럼 CSV로 옮기거나 기존 V1을 수정하지 않고, 변경 시 새 버전 메서드·fingerprint와 migration을 함께 추가합니다.
 - **Projector**: UI는 aggregate 전체가 아니라 화면용 DTO만 받습니다. Entity, Component, function은 DTO에 넣지 않습니다.
 - **Observer/Event Bus**: Bridge와 캐릭터 메타 응답은 `UIPresentationEventBusLogic`의 `REQUEST_RESULT`/`CHARACTER_META_RESULT` topic으로 발행합니다. 화면은 전역 sequence를 polling하지 않고 topic/operation을 구독하며, 수동 탐험처럼 동시 요청 가능성이 있는 흐름은 `clientActionId`, 탐험 시작 경로는 `requestContext`까지 확인합니다. `audit_release.cjs`가 UI의 `ResultSequence`/`ClientSequence` 재도입을 차단합니다.
+  `REQUEST_RESULT`의 바깥 JSON 봉투는 동일 action·payload 문자열에 대해 마지막 한 건만 해석해 재사용합니다. 각 구독자에게는 중첩 `requestContext`까지 복사한 별도 table을 돌려주고, 큰 `payloadJson`은 불변 문자열로 유지합니다. 요청 ID 검증·topic 필터·내부 payload 해석은 기존 화면의 책임이며, `OnEndPlay`에서 캐시를 해제합니다.
 - **Client polling policy (F5)**: 서버 상태 조회는 **topic/이벤트 우선**입니다. `_TimerService:SetTimerRepeat`으로 서버 요청(`_GameRequest*`·Bridge `Request*`)을 반복 발신하는 경우만 “서버 요청 폴링”으로 간주하며, `tools/msw/polling_allowlist.csv`에 `className,method,reason,note`로 등록해야 합니다. 감사기(`POLLING_UNREGISTERED` / `POLLING_ALLOWLIST_STALE`)는 `SetTimerRepeat(self.<method>, …)` 콜백이 (최대 5단계 추적으로) 서버 요청에 도달하는지 검사합니다. **클라이언트 내부 애니메이션·연출·카운트다운 표시용 타이머는 폴링 규칙 대상이 아닙니다.** 등록된 허용 예: `AutoExplorationUILogic.Poll`(장기 자동 탐험 완료 시 `RequestGetAutoExploration`), `ManualExplorationUILogic.Poll`(요청 타임아웃 복구용 `RequestLoadCached`).
 - **Facade**: 큰 기존 API를 한 번에 깨지 않고 얇은 호환 표면으로 유지합니다. 새 코드는 Facade가 아니라 명시적인 Domain/Application을 호출합니다.
 - **Presentation Facade**: `.ui` UUID와 기존 공개 메서드는 `*UILogic`에 유지하되, facade가 바인딩 context를 만들어 Formation/Motion/Cue leaf presenter로 전달합니다. leaf는 facade 전역을 참조하지 않으며 데이터 조정값은 client-safe typed catalog에서 읽습니다.
@@ -187,6 +188,8 @@ API이며, 라우팅이 해법이고 이전이 아닙니다.
 
 ### ProjectReadiness의 basis-points convention gate
 
+`ProjectReadinessLogic:EnsureReady()`는 Catalog·영속 도메인 registry·basis-points·콘텐츠 유효성 검증만 수행합니다. 전체 도메인 fixture와 자동 탐험/챔피언십 성능 시뮬레이션은 서버 시작 경로에서 실행하지 않습니다. Maker QA는 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하며, 이 진입점은 readiness 성공 후 기존 `RunDomainFixtures()` 전체를 실행하고 published 환경에서는 거부합니다. 정상 시작과 QA 실행의 시간은 따로 측정합니다.
+
 여러 도메인에 같은 단위 계약이 있어도 하위 Catalog가 서로를 참조해 검증하지 않습니다. 상위 composition
 root인 `ProjectReadinessLogic`이 각 Catalog의 `EnsureLoaded()` 성공 후 다음 값을 한 번에 비교합니다.
 
@@ -197,6 +200,16 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 `BASIS_POINTS_MISMATCH_<SOURCE>`로 readiness를 실패시킵니다. 이 검사는
 `ProjectReadinessLogic → 각 Repository/Catalog` 방향의 상위 convention gate이며, 하위 Catalog끼리의
 상호참조나 순환 의존을 만들지 않습니다. 새 공통 단위 계약도 같은 방식으로 상위 gate에 추가합니다.
+
+### 챔피언십 아카이브와 LiveOps 갱신 비용
+
+첫 LiveOps 로딩이 실행 중이면 다른 `EnsureLoaded()` 호출은 그 로딩의 완료를 기다립니다. 0.05초의 대기는 스케줄러 양보이며 저장소를 재조회하지 않습니다. 로딩 중이라는 이유로 readiness를 실패시키지 않고, 원래 로딩 실패나 세션 종료는 실패로 전달합니다.
+
+`ChampionsReplayArchiveStorageLogic`이 리플레이 키 사전 코덱·분할 저장·읽기 캐시를 소유합니다. `SharedEndgameStorageLogic`의 기존 저장/조회/삭제 API는 이 소유자로 위임하며, 조회 결과는 원래의 리플레이 table입니다. 원본 시뮬레이션의 `lastCombatReplay`는 유지하고, 아카이브 party에서만 `battleReplays`와 중복되는 사본을 제외합니다. 반복 필드명을 `CHAMPIONS_REPLAY_KEYS_1` 사전으로 저장하고 읽을 때 복원하므로 cue 값과 viewer별 공개 경계는 바뀌지 않습니다. `MasterDataValueLogic:CopyJsonSafe`는 직렬화할 수 없는 값과 빈 분기를 기존처럼 걸러내되, 유효한 boolean `false`는 객체 필드에서도 보존합니다.
+
+공유 저장 정책의 값당 상한 안에서 UTF-8 조각 최대 19개와 manifest를 하나의 `TransactSetAndWait`로 저장하고 모든 성공 키를 확인합니다. 전체 아카이브 확정 전 라운드 `ApplyRound`를 호출하지 않습니다. 캐시는 직렬화 문자열에 대해 2 MiB와 기존 항목 수 상한을 함께 적용하는 FIFO이며, 조회자는 매번 분리된 table을 받습니다. 덮어쓰기·삭제·세션 종료는 캐시 세대를 갱신하여 이전 조회가 뒤늦게 캐시를 채우지 못하게 합니다. 포맷·한계·기존 데이터 호환은 [TDD §18.3](GDD_Appendices/18_Technical_Design_Document.md#183-챔피언십-아카이브-저장-계약)에 정의합니다.
+
+`LiveOpsCatalogLogic`은 매 프레임 누적 후 5초마다 읽던 경로를 제거했습니다. 운영 변경의 CAS 성공 후 `LiveOpsRevisionChangedEvent`로 policy key·revision만 인스턴스에 알리고, 수신자는 0.1초 동안 알림을 합쳐 권위 저장소를 읽습니다. 알림 유실은 30초 주기 재조회로 복구합니다. 한 번에 조회 쌍 하나만 실행하고, revision이 같으면 재구성하지 않으며 달라지면 이미 읽은 두 문서로 후보를 검증합니다. 실패하면 마지막 정상 카탈로그를 유지하고, 강제 Reload와 실행 중 들어온 알림은 후속 작업으로 보존합니다. 세션 종료 시 두 타이머와 대기 플래그를 해제하고 이전 세대의 응답을 버립니다. 2 MiB·19개는 메모리/원자 저장 계약, 30초·0.1초는 일관성 복구/알림 병합 계약이며 게임 밸런스 값이 아닙니다.
 
 패턴은 이름을 붙이기 위한 장식이 아니라 실패 경계를 명확히 하기 위해 사용합니다. 한 메서드 안에서 UI, 데이터셋 로드, 업무 판정, 저장을 모두 처리하면 위 역할 중 하나로 분리합니다.
 

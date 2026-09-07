@@ -8,22 +8,55 @@ script LiveOpsCatalogLogic extends Logic
 	property string LastErrorCode = ""
 	property integer EventStorageRevision = 0
 	property integer AnnouncementStorageRevision = 0
-	property number RevisionPollDelta = 0
+	property integer ReconcileTimerId = 0
+	property integer RefreshTimerId = 0
+	property boolean RefreshInProgress = false
+	property boolean RefreshRequested = false
+	property boolean ForceRefreshRequested = false
+	property integer RefreshGeneration = 0
+	-- Storage consistency recovery contract; successful notifications refresh without this delay.
+	property number ReconcileIntervalSeconds = 30
 
 	@ExecSpace("ServerOnly")
-	method void OnUpdate(number delta)
-		self.RevisionPollDelta += delta
-		if self.RevisionPollDelta < 5 then return end
-		self.RevisionPollDelta = 0
-		if not self.IsReady then self:EnsureLoaded() return end
-		local events = self:LoadOverrideState("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules")
-		local announcements = self:LoadOverrideState("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements")
-		if events.ok and announcements.ok and ((events.data.revision or 0) ~= self.EventStorageRevision
-			or (announcements.data.revision or 0) ~= self.AnnouncementStorageRevision) then
-			self:Reload()
-			if not Environment:IsPublishedPlay() then log("DE-P2 LIVEOPS_SHARED_REVISION event=" .. tostring(self.EventStorageRevision)
-				.. " announcement=" .. tostring(self.AnnouncementStorageRevision)) end
-		end
+	method void OnBeginPlay()
+		-- Changes arrive through instance events; a slow reconciliation covers missed notifications.
+		self.ReconcileTimerId = _TimerService:SetTimerRepeat(function()
+			self:RefreshSharedOverrides(false)
+		end, self.ReconcileIntervalSeconds, self.ReconcileIntervalSeconds)
+		self:EnsureLoaded()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Releases both the reconciliation clock and any coalesced refresh from this session.
+		if self.ReconcileTimerId ~= 0 then _TimerService:ClearTimer(self.ReconcileTimerId) end
+		if self.RefreshTimerId ~= 0 then _TimerService:ClearTimer(self.RefreshTimerId) end
+		self.ReconcileTimerId, self.RefreshTimerId = 0, 0
+		self.RefreshRequested, self.RefreshInProgress = false, false
+		self.ForceRefreshRequested, self.IsReady = false, false
+		self.RefreshGeneration += 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSharedRefresh()
+		-- Coalesces bursts and defers reads until the current storage operation finishes.
+		self.RefreshRequested = true
+		if self.RefreshInProgress or self.RefreshTimerId ~= 0 then return end
+		self.RefreshTimerId = _TimerService:SetTimerOnce(function()
+			self.RefreshTimerId = 0
+			self:RefreshSharedOverrides(false)
+		end, 0.1)
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnSharedRevisionChanged(LiveOpsRevisionChangedEvent event)
+		-- Notifications are invalidation hints; authoritative schedules always come from storage.
+		local known = nil
+		if event.PolicyKey == "LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME" then known = self.EventStorageRevision end
+		if event.PolicyKey == "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME" then known = self.AnnouncementStorageRevision end
+		if known == nil or event.Revision <= known then return end
+		self:RequestSharedRefresh()
 	end
 
 	method boolean ParseBoolean(string value)
@@ -37,8 +70,13 @@ script LiveOpsCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MutateOverride(string policyKey, string stateKey, string itemId, table item, boolean remove)
+		-- Requests a local refresh and notifies peers only after the CAS is durable.
 		local result = _LiveOpsOverrideSupportLogic:Mutate(policyKey, stateKey, itemId, item, remove)
-		if result.ok and not self:Reload() then return { ok = false, code = self.LastErrorCode } end
+		if result.ok then
+			local reloaded = self:Reload()
+			_LiveOpsOverrideSupportLogic:NotifyRevision(policyKey, result.revision)
+			if not reloaded then return { ok = false, code = self.LastErrorCode } end
+		end
 		return result
 	end
 
@@ -86,7 +124,8 @@ script LiveOpsCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildCandidate()
+	method table BuildCandidate(table eventOverrides, table announcementOverrides)
+		-- Validates a complete snapshot using the two override documents already fetched by refresh.
 		local eventData = _DataService:GetTable("LiveOpsEventData")
 		local flagData = _DataService:GetTable("OperationalFlagData")
 		local messageData = _DataService:GetTable("GMMessageData")
@@ -133,8 +172,6 @@ script LiveOpsCatalogLogic extends Logic
 			end
 			messages[id] = item
 		end
-		local eventOverrides = self:LoadOverrideState("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules")
-		local announcementOverrides = self:LoadOverrideState("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements")
 		if not eventOverrides.ok or not announcementOverrides.ok then
 			return { ok = false, code = not eventOverrides.ok and eventOverrides.code or announcementOverrides.code }
 		end
@@ -166,18 +203,67 @@ script LiveOpsCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Load(boolean force)
+		-- Cached callers do no storage work; explicit reloads still rebuild static definitions.
 		if self.IsReady and not force then return true end
-		local executed, candidate = pcall(function() return self:BuildCandidate() end)
-		if not executed or candidate == nil or not candidate.ok then
-			self.LastErrorCode = executed and candidate ~= nil and candidate.code or "LOAD_EXCEPTION"
-			log_error("DE-P2 LIVEOPS_CATALOG_REJECTED code=" .. tostring(self.LastErrorCode) .. " servingRevision=" .. tostring(self.Revision))
+		if self.RefreshInProgress and not self.IsReady then
+			-- Join the initial read so another OnBeginPlay cannot reject readiness during its yield.
+			local generation = self.RefreshGeneration
+			while self.RefreshInProgress do
+				wait(0.05) -- Scheduler wait only; this loop never polls DataStorage.
+				if generation ~= self.RefreshGeneration then return false end
+			end
+			if not self.IsReady then return false end
+			if not force then return true end
+		end
+		return self:RefreshSharedOverrides(force)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RefreshSharedOverrides(boolean force)
+		-- One in-flight read pair; unchanged revisions avoid both the candidate rebuild and a second read.
+		if self.RefreshInProgress then
+			self.RefreshRequested = true
+			self.ForceRefreshRequested = self.ForceRefreshRequested or force
+			return self.IsReady
+		end
+		force = force or self.ForceRefreshRequested
+		self.ForceRefreshRequested = false
+		local generation = self.RefreshGeneration
+		self.RefreshInProgress, self.RefreshRequested = true, false
+		local executed, result = pcall(function()
+			local events = self:LoadOverrideState("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules")
+			local announcements = self:LoadOverrideState("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements")
+			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
+			if not events.ok or not announcements.ok then
+				return { ok = false, code = not events.ok and events.code or announcements.code }
+			end
+			if self.IsReady and not force and (events.data.revision or 0) == self.EventStorageRevision
+				and (announcements.data.revision or 0) == self.AnnouncementStorageRevision then
+				self.LastErrorCode = ""
+				return { ok = true }
+			end
+			local candidate = self:BuildCandidate(events, announcements)
+			if not candidate.ok then return candidate end
+			self.Events, self.Flags, self.Messages = candidate.events, candidate.flags, candidate.messages
+			self.EventStorageRevision = candidate.eventStorageRevision or 0
+			self.AnnouncementStorageRevision = candidate.announcementStorageRevision or 0
+			self.IsReady, self.LastErrorCode = true, ""
+			self.Revision += 1
+			if not Environment:IsPublishedPlay() then
+				log("DE-P2 LIVEOPS_SHARED_REVISION event=" .. tostring(self.EventStorageRevision)
+					.. " announcement=" .. tostring(self.AnnouncementStorageRevision))
+			end
+			return { ok = true }
+		end)
+		if generation ~= self.RefreshGeneration then return false end
+		self.RefreshInProgress = false
+		if self.RefreshRequested then self:RequestSharedRefresh() end
+		if not executed or result == nil or not result.ok then
+			self.LastErrorCode = executed and result ~= nil and result.code or "LOAD_EXCEPTION"
+			log_error("DE-P2 LIVEOPS_CATALOG_REJECTED code=" .. tostring(self.LastErrorCode)
+				.. " servingRevision=" .. tostring(self.Revision))
 			return false
 		end
-		self.Events, self.Flags, self.Messages = candidate.events, candidate.flags, candidate.messages
-		self.EventStorageRevision = candidate.eventStorageRevision or 0
-		self.AnnouncementStorageRevision = candidate.announcementStorageRevision or 0
-		self.IsReady, self.LastErrorCode = true, ""
-		self.Revision += 1
 		return true
 	end
 
