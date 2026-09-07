@@ -31,6 +31,12 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property Entity MageAvatar = "9acdfd8c-b4b0-41f8-856e-edf4d1f13428"
 
+	property Entity PlacementGuardianAvatar = "19327e3b-782c-45b2-ae76-9e6c1802f04a"
+
+	property Entity PlacementScoutAvatar = "2ca952ad-4126-4d72-83aa-d04393eb0bbf"
+
+	property Entity PlacementMageAvatar = "9bbe26e1-550a-4651-a8c8-1c4a1b211cc7"
+
 	property Entity Rival1Avatar = "0ff21020-140b-49f8-aa3d-b2c0d2095142"
 
 	property Entity Rival2Avatar = "df8377ad-9185-45c3-9dfa-8d88dd40d89b"
@@ -97,13 +103,19 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property ButtonComponent HomeStartButton = "917ae48c-b095-4763-9441-7a0b06817ad6"
 
-	property ButtonComponent SquadConfirmButton = "19e87742-9f05-43df-ba2b-2e80f6187e5f"
+	property ButtonComponent SquadConfirmButton = "8b058af6-341e-4ddb-bfce-f4aa2847c420"
 
-	property ButtonComponent SquadBackButton = "c7d5f377-b331-4bd8-8785-15e8ce8fb98d"
+	property ButtonComponent SquadBackButton = "61bb1ecb-f142-4af2-9808-d4565592ec08"
 
 	property ButtonComponent ReplayExitButton = "d7e382bd-49cf-4739-a7dd-f2f6d8675060"
 
 	property ButtonComponent SpeedButton = "c4447a1f-2d2c-43a0-bf3e-b1f9b87f6abe"
+
+	property ButtonComponent PlacementGuardianButton = "e08998c3-f190-4464-b06c-6608c0d485ee"
+
+	property ButtonComponent PlacementScoutButton = "134ae22a-1192-478c-a8b1-65f26866fc5c"
+
+	property ButtonComponent PlacementMageButton = "e7a87f81-7bff-4043-be6b-b943db6b5585"
 
 	property ButtonComponent ResultClaimButton = "f72913e2-d6e4-4e72-9e04-83322d906201"
 
@@ -134,6 +146,16 @@ script ExpeditionPresentationUILogic extends Logic
 	property TextGUIRendererComponent Monster5Name = nil
 
 	property any Handlers = nil
+
+	property boolean PlacementBoardBound = false
+
+	property integer SelectedPlacementUnit = 1
+
+	property integer GuardianPlacementCell = 28
+
+	property integer ScoutPlacementCell = 30
+
+	property integer MagePlacementCell = 32
 
 	property any CombatCameraState = nil
 
@@ -264,6 +286,7 @@ script ExpeditionPresentationUILogic extends Logic
 			return
 		end
 		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
+		self:BindPlacementBoard()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -280,6 +303,129 @@ script ExpeditionPresentationUILogic extends Logic
 		end
 		local connection = button.Entity:ConnectEvent(ButtonClickEvent, callback)
 		table.insert(self.Handlers, { button = button, connection = connection })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindPlacementBoard()
+		if self.PlacementBoardBound then
+			return
+		end
+		self.PlacementBoardBound = true
+		self:ConnectButton(self.PlacementGuardianButton, function() self:SelectPlacementUnit(1) end)
+		self:ConnectButton(self.PlacementScoutButton, function() self:SelectPlacementUnit(2) end)
+		self:ConnectButton(self.PlacementMageButton, function() self:SelectPlacementUnit(3) end)
+		for index = 1, 33 do
+			local cellIndex = index
+			local cell = _EntityService:GetEntityByPath(
+				"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/Cell"
+				.. tostring(cellIndex))
+			if isvalid(cell) and cell.ButtonComponent ~= nil then
+				self:ConnectButton(cell.ButtonComponent, function() self:PlaceSelectedUnit(cellIndex) end)
+			end
+		end
+		self:RefreshPlacementBoard()
+		log("DE-PLACEMENT BOARD_BOUND cells=33 selected=" .. tostring(self.SelectedPlacementUnit))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity GetPlacementAvatar(integer unitIndex)
+		if unitIndex == 1 then return self.PlacementGuardianAvatar end
+		if unitIndex == 2 then return self.PlacementScoutAvatar end
+		if unitIndex == 3 then return self.PlacementMageAvatar end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer GetPlacementCell(integer unitIndex)
+		if unitIndex == 1 then return self.GuardianPlacementCell end
+		if unitIndex == 2 then return self.ScoutPlacementCell end
+		if unitIndex == 3 then return self.MagePlacementCell end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPlacementCell(integer unitIndex, integer cellIndex)
+		if unitIndex == 1 then self.GuardianPlacementCell = cellIndex end
+		if unitIndex == 2 then self.ScoutPlacementCell = cellIndex end
+		if unitIndex == 3 then self.MagePlacementCell = cellIndex end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetPlacementUnitName(integer unitIndex)
+		if unitIndex == 1 then return "리온" end
+		if unitIndex == 2 then return "로빈" end
+		if unitIndex == 3 then return "루미" end
+		return "빈 칸"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetPlacementEnemyName(integer cellIndex)
+		if cellIndex == 5 or cellIndex == 12 or cellIndex == 19 then return "슬라임" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer GetPlacementCellOccupant(integer cellIndex)
+		for unitIndex = 1, 3 do
+			if self:GetPlacementCell(unitIndex) == cellIndex then return unitIndex end
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 GetPlacementCellPosition(integer cellIndex)
+		if cellIndex >= 1 and cellIndex <= 7 then return Vector2(-345 + (cellIndex - 1) * 115, 175) end
+		if cellIndex >= 8 and cellIndex <= 13 then return Vector2(-287.5 + (cellIndex - 8) * 115, 81) end
+		if cellIndex >= 14 and cellIndex <= 20 then return Vector2(-345 + (cellIndex - 14) * 115, -13) end
+		if cellIndex >= 21 and cellIndex <= 26 then return Vector2(-287.5 + (cellIndex - 21) * 115, -107) end
+		if cellIndex >= 27 and cellIndex <= 33 then return Vector2(-345 + (cellIndex - 27) * 115, -201) end
+		return Vector2(0, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectPlacementUnit(integer unitIndex)
+		if unitIndex < 1 or unitIndex > 3 then return end
+		self.SelectedPlacementUnit = unitIndex
+		self:PlayClick()
+		self:RefreshPlacementBoard()
+		log("DE-PLACEMENT UNIT_SELECTED unit=" .. tostring(unitIndex))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceSelectedUnit(integer cellIndex)
+		if cellIndex < 1 or cellIndex > 33 then return end
+		if self:GetPlacementEnemyName(cellIndex) ~= "" then
+			log("DE-PLACEMENT CELL_ENEMY_OCCUPIED cell=" .. tostring(cellIndex))
+			return
+		end
+		local occupant = self:GetPlacementCellOccupant(cellIndex)
+		if occupant ~= 0 and occupant ~= self.SelectedPlacementUnit then
+			log("DE-PLACEMENT CELL_OCCUPIED cell=" .. tostring(cellIndex) .. " unit=" .. tostring(occupant))
+			return
+		end
+		self:SetPlacementCell(self.SelectedPlacementUnit, cellIndex)
+		self:RefreshPlacementBoard()
+		log("DE-PLACEMENT UNIT_PLACED unit=" .. tostring(self.SelectedPlacementUnit)
+			.. " cell=" .. tostring(cellIndex))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshPlacementBoard()
+		local buttons = { self.PlacementGuardianButton, self.PlacementScoutButton, self.PlacementMageButton }
+		for unitIndex, button in ipairs(buttons) do
+			if button ~= nil and isvalid(button.Entity) and button.Entity.SpriteGUIRendererComponent ~= nil then
+				button.Entity.SpriteGUIRendererComponent.Color = unitIndex == self.SelectedPlacementUnit
+					and Color(0.76, 0.92, 1.0, 1.0) or Color(1.0, 1.0, 1.0, 1.0)
+			end
+			local avatar = self:GetPlacementAvatar(unitIndex)
+			if isvalid(avatar) then
+				avatar.Enable = true
+				avatar.UITransformComponent.anchoredPosition = self:GetPlacementCellPosition(self:GetPlacementCell(unitIndex))
+				avatar.UITransformComponent.RectSize = Vector2(96, 126)
+			end
+		end
+		-- Occupants are identified by avatars; HexImage children render the tiles.
+		-- Do not add status text over the placement images.
 	end
 
 	@ExecSpace("ClientOnly")
@@ -424,13 +570,13 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetCombatPresentation(boolean active)
-		-- Combat owns the full viewport. Wide authored layers move behind the screen-space
-		-- actors, while the smaller expedition content window remains out of the camera.
+		-- The combat result pipeline remains active, but the side-scroll replay scene is not
+		-- presented. BattlePanel now owns the opaque hex deployment board instead.
 		self.Backdrop.Enable = not active
 		self.BackdropForest.Enable = false
-		self.BattleSceneBackdrop.Enable = active
-		self.BattleSky.Enable = active
-		self.BattleGround.Enable = active
+		self.BattleSceneBackdrop.Enable = false
+		self.BattleSky.Enable = false
+		self.BattleGround.Enable = false
 		self.MainWindow.Enable = false
 		self.SkillEffectEntity.Enable = false
 		if not active then
