@@ -186,12 +186,13 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetShopSnapshot(Entity owner)
-		-- Returns shop snapshot for the current caller.
+		-- Projects first-purchase eligibility from the permanent account ledger.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
-			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed)
+			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed,
+			owner:GetComponent("script.PlayerCoreDataComponent"):GetData())
 		return { ok = snapshot.ok, code = snapshot.code,
 			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot) }),
 			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
@@ -244,7 +245,8 @@ script SeasonPassApplicationLogic extends Logic
 				.. " saveOk=" .. tostring(result.saveOk == true))
 		end
 		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
-			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed)
+			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed,
+			owner:GetComponent("script.PlayerCoreDataComponent"):GetData())
 		return { ok = result.ok, code = result.code,
 			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
 				result = self:BuildClientResult(result) }),
@@ -434,34 +436,92 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyWorldShopCrystalPurchase(Entity owner, string purchaseId, string productId)
+		-- Serializes trusted callbacks per account while the permanent-receipt read yields.
+		local manager = owner ~= nil and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+			return { ok = false, code = "PROFILE_NOT_LOADED", mutated = false }
+		end
+		self._T.paidPurchaseBusy = self._T.paidPurchaseBusy or {}
+		local profileCode = owner.PlayerComponent.ProfileCode
+		if self._T.paidPurchaseBusy[profileCode] then
+			return { ok = false, code = "PURCHASE_IN_PROGRESS", mutated = false }
+		end
+		self._T.paidPurchaseBusy[profileCode] = true
+		local executed, result = pcall(function()
+			return self:ApplyWorldShopCrystalPurchaseAndWait(owner, purchaseId, productId)
+		end)
+		self._T.paidPurchaseBusy[profileCode] = nil
+		if not executed then
+			manager:BlockUnsafeSaves("PAID_PURCHASE_EXCEPTION")
+			log_error("DE-WORLDSHOP PURCHASE_EXCEPTION detail=" .. tostring(result))
+			return { ok = false, code = "PURCHASE_EXCEPTION", mutated = false }
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindPaidCrystalReceipt(Entity owner, string purchaseId, string productId)
+		-- Validates available legacy evidence or loads one immutable receipt without trusting its lookup hash.
+		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
+		if policy == nil or purchaseId == nil or #purchaseId < policy.entitlementIdMinLength
+			or #purchaseId > policy.entitlementIdMaxLength then
+			return { ok = false, code = "ENTITLEMENT_ID_INVALID" }
+		end
+		local core = owner:GetComponent("script.PlayerCoreDataComponent"):GetData()
+		if not _PaidCrystalLedgerLogic:ValidateLedger(core.paidCrystalLedger) then
+			return { ok = false, code = "PAID_LEDGER_INVALID" }
+		end
+		local receipt = core.paidCrystalLedger.legacyReceipts["receipt:" .. purchaseId]
+		if receipt == nil then
+			local stored = _PaidCrystalReceiptStorageLogic:ReadReceipt(owner.PlayerComponent.ProfileCode,
+				_PaidCrystalLedgerLogic:ReceiptKey(purchaseId))
+			if not stored.ok or not stored.found then return stored end
+			local decoded, data = pcall(function() return _HttpService:JSONDecode(stored.raw) end)
+			if not decoded or type(data) ~= "table" then return { ok = false, code = "PAID_RECEIPT_CORRUPT" } end
+			receipt = data
+		end
+		return _PaidCrystalLedgerLogic:CheckReceipt(receipt, core.ownerProfileCode, purchaseId, productId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyWorldShopCrystalPurchaseAndWait(Entity owner, string purchaseId, string productId)
 		-- WorldShop is the only caller. This boundary atomically records the receipt,
 		-- consumes the per-SKU first-purchase benefit, grants crystals, and persists.
+		local prior = self:FindPaidCrystalReceipt(owner, purchaseId, productId)
+		if not prior.ok then return { ok = false, code = prior.code, mutated = false } end
+		if not isvalid(owner) then return { ok = false, code = "PROFILE_UNAVAILABLE", mutated = false } end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, mutated = false }
 		end
 		local resourceData = resources:GetData()
-		local result = _SeasonPassEntitlementLogic:ApplyWorldShopCrystalPurchaseState(resourceData,
+		local coreData = core:GetData()
+		local result = _SeasonPassEntitlementLogic:ApplyWorldShopCrystalPurchaseState(resourceData, coreData, prior.receipt,
 			purchaseId, productId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			core.PayloadJson = _HttpService:JSONEncode(coreData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "WORLD_SHOP_CRYSTAL", saveAll = true, forceSave = false })
+				{ reason = "WORLD_SHOP_CRYSTAL", saveAll = true, forceSave = false, paidReceipt = result.receipt })
 			result.saveOk = committed.ok
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
 				result.mutated = false
 			end
+		elseif not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 		end
 		if result.ok then
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 			local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
-				characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed)
+				characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed, coreData)
 			result.payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
 				result = self:BuildClientResult(result) })
 			result.version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0

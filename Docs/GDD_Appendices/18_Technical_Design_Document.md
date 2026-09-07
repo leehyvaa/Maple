@@ -470,7 +470,8 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 
 | Key | 내용 | 목표 |
 |---|---|---|
-| PlayerCore | 계정 초기화·진행·설정·dataVersion | 4KB 안팎 |
+| PlayerCore | schema 2: 계정 식별자·resetEpoch·영구 결제 누계·초회 수령 epoch·고정 legacy 영수증 보관 | 64KiB 경고 / 128KiB 상한; 신규 영수증은 별도 키 |
+| PaidCrystalV1:* | 결제 ID·소유 계정·상품·기본/보너스/실지급량·지급 시각·benefitEpoch/resetEpoch의 건별 영구 영수증 | 건당 4,000 bytes 이하; 일반 autosave 대상 제외 |
 | Characters | 캐릭터 인스턴스·성장·상태 | 필요 시 분할 |
 | Resources | 재화·AppliedOperationIds | 4KB 안팎 |
 | Squads | 정규 소대 1개·리그 전용 편성·자동 탐험 연결·구형 특수편성 호환 데이터 | 24KiB 경고 / 30KiB 상한 |
@@ -503,14 +504,15 @@ UserEnter
   → UserId는 접속 sender 검증과 이전 UserId 컨테이너의 1회 마이그레이션에만 사용
   → 필요한 key를 한 번에 BatchGetAndWait
   → pages 끝까지 읽기
-  → schema migration
-  → 모든 domain Component hydrate
+  → 기존 결제 증거 보존 → schema migration
+  → 모든 domain Component hydrate/의미 검증 → 최종 codec 인코딩 및 크기 검증
+  → 변경된 bootstrap key만 한 번의 TransactSetAndWait로 저장
   → LoadComplete = true
 
 플레이 중
   → 메모리 상태만 변경
   → domain key generation 증가 + dirty
-  → 약 300초 단위 BatchSetAsync
+  → 약 300초 단위 dirty-only BatchSetAndWait(현재 SaveDirtySerialized 경로)
   → successKeys와 savedGeneration이 일치한 key만 dirty 해제
 
 UserLeaveEvent
@@ -541,6 +543,8 @@ decode raw
 ~~~
 
 raw가 손상되면 저장을 중지하고 오류를 기록한다.
+
+`PersistenceDomainData.lifecyclePolicy`는 `PRESERVE`·`SELECTIVE`·`RESET`·`DRAIN`·`REVIEW` 중 하나를 필수로 선언한다. 이 분류 자체는 데이터를 초기화하지 않는다. `PlayerCore.resetEpoch`와 결제 원장의 `benefitEpoch`는 현재 0에서 시작하며 이를 올리는 리셋 기능은 미구현이다. `PendingJobs.lifecycle.instructors`는 보존 대상이 섞인 하위 데이터이므로 PendingJobs 전체 초기화로 처리할 수 없다. 향후 작업 계약은 [Persistence_Evolution.md](../Operations/Persistence_Evolution.md)에 있다.
 
 ### 8.5 동시성과 CAS
 
@@ -666,8 +670,8 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
 - 차원 결정 상점은 MSW 월드샵에서 충전한 `dimension_crystal`, 원정 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·탐험/승급 가속권·전승 보조제·외형/장식 토큰을 제공한다.
 - 월정액, 시즌 프리미엄, 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
-- 내부 Maker 구매는 기능 검증용이며 게시 월드에서는 플랫폼 영수증을 검증한 ServerOnly `ApplyTrustedEntitlement` 경계만 캐시 entitlement를 지급한다.
-- 구매는 Resources와 필요한 Characters payload를 먼저 snapshot하고, 저장 ACK 실패 시 전부 복구해 `SAVE_FAILED`를 반환한다. operation ID는 정확한 상품 ID fingerprint에 묶는다.
+- 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `SeasonPassApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
+- 유료 차원 결정 구매는 Resources·PlayerCore와 건별 영구 영수증을 한 트랜잭션으로 저장한다. 영수증에는 초회 2배를 포함한 실제 지급량을 기록하며 현재 상품 수량으로 과거 금액을 다시 계산하지 않는다. 상품별 초회 수령 epoch는 잔액과 독립적으로 PlayerCore에 둔다. 저장 실패 시 `SAVE_FAILED`를 반환하고, 결과가 불확실하면 후속 저장을 차단한다. 내부 재화 상품은 필요한 도메인의 기존 UoW를 사용한다.
 
 ## 12. 던전 Run
 
@@ -1873,7 +1877,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ## 39. 데이터 유지보수 계약
 
-- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 stable key(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에만 기록한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 새 top-level key가 아니라 `Resources.tutorialState`에 둔다.
+- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 stable key(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에 기록한다. 영구 유료 차원 결정 영수증은 같은 UserDataStorage의 `PaidCrystalV1:*` 별도 키로 보존한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
 - 중앙 MasterDataRepository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
 - 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.

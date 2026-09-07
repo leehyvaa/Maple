@@ -185,7 +185,7 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildShopSnapshot(table resourceData, table characterData, table inventoryData, integer nowUtcMs)
+	method table BuildShopSnapshot(table resourceData, table characterData, table inventoryData, integer nowUtcMs, table coreData)
 		-- Projects the server-authoritative shop, balances, roster capacity, and pass state.
 		--
 		-- The inventory payload joins because a product can grant a warehouse item, whose owned count
@@ -203,7 +203,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		for _, product in ipairs(self:GetShopCatalog()) do
 			local maxPerOrder = self:MaxShopOrderQuantity(product, characterData)
 			local firstPurchaseBonusAvailable = product.category == "CHARGE"
-				and resourceData.appliedOps["worldshop-first:" .. product.productId] ~= true
+				and _PaidCrystalLedgerLogic:IsFirstPurchaseAvailable(coreData, product.productId)
 			table.insert(products, { productId = product.productId, category = product.category,
 				sortOrder = product.sortOrder, displayName = product.displayName,
 				description = product.description, currencyKey = product.currencyKey,

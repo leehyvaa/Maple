@@ -2,15 +2,25 @@
 script WorldShopCrystalDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table ApplyPurchaseState(table resourceDataIn, string purchaseId,
-		string productId, integer nowUtcMs)
-		-- Converts one validated WorldShop receipt into Dimension Crystals. Each
-		-- charge SKU owns an independent, durable first-purchase x2 marker.
+	method table ApplyPurchaseState(table resourceDataIn, table coreData, table prior,
+		string purchaseId, string productId, integer nowUtcMs)
+		-- Prepares the balance, permanent lifetime summary and immutable receipt for ONE transaction.
 		local resourceData = resourceDataIn
 		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
 		if policy == nil or purchaseId == nil or #purchaseId < policy.entitlementIdMinLength
 			or #purchaseId > policy.entitlementIdMaxLength then
 			return { ok = false, code = "ENTITLEMENT_ID_INVALID", mutated = false }
+		end
+		local ledger = coreData ~= nil and coreData.paidCrystalLedger or nil
+		if not _PaidCrystalLedgerLogic:ValidateLedger(ledger) then
+			return { ok = false, code = "PAID_LEDGER_INVALID", mutated = false }
+		end
+		if prior ~= nil then
+			local checked = _PaidCrystalLedgerLogic:CheckReceipt(prior, coreData.ownerProfileCode, purchaseId, productId)
+			if not checked.ok then return { ok = false, code = checked.code, mutated = false } end
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				productId = prior.productId, baseQuantity = prior.baseQuantity,
+				grantedQuantity = prior.grantedQuantity, firstPurchaseBonus = prior.firstPurchaseBonus }
 		end
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
 		if not ensured.ok then
@@ -21,28 +31,26 @@ script WorldShopCrystalDomainLogic extends Logic
 			or product.grantItemId ~= "dimension_crystal" or product.maxOrderQuantity ~= 1 then
 			return { ok = false, code = "WORLD_SHOP_PRODUCT_INVALID", mutated = false }
 		end
-		local operationId = "worldshop-crystal:" .. purchaseId
-		local prior = resourceData.appliedOps[operationId]
-		if prior ~= nil and prior ~= false then
-			return { ok = true, code = "OK", mutated = false, duplicate = true,
-				productId = productId,
-				baseQuantity = type(prior) == "table" and (prior.baseQuantity or product.quantity) or product.quantity,
-				grantedQuantity = type(prior) == "table" and (prior.grantedQuantity or product.quantity) or product.quantity,
-				firstPurchaseBonus = type(prior) == "table" and prior.firstPurchaseBonus == true }
-		end
-		local firstKey = "worldshop-first:" .. productId
-		local firstPurchaseBonus = resourceData.appliedOps[firstKey] ~= true
+		local firstPurchaseBonus = _PaidCrystalLedgerLogic:IsFirstPurchaseAvailable(coreData, productId)
 		local baseQuantity = math.max(1, product.quantity or 1)
 		local grantedQuantity = firstPurchaseBonus and baseQuantity * 2 or baseQuantity
+		local receipt = { schemaVersion = 1, purchaseId = purchaseId, productId = productId,
+			ownerProfileCode = coreData.ownerProfileCode, benefitEpoch = ledger.benefitEpoch,
+			resetEpoch = coreData.resetEpoch, baseQuantity = baseQuantity,
+			bonusQuantity = grantedQuantity - baseQuantity, grantedQuantity = grantedQuantity,
+			firstPurchaseBonus = firstPurchaseBonus, purchasedAtUtcMs = nowUtcMs }
+		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt)
+			or not _PaidCrystalLedgerLogic:IsCount(ledger.totalGrantedQuantity + grantedQuantity)
+			or not _PaidCrystalLedgerLogic:IsCount(ledger.receiptCount + 1) then
+			return { ok = false, code = "PAID_LEDGER_AMOUNT_INVALID", mutated = false }
+		end
 		resourceData.wallet.dimension_crystal = (resourceData.wallet.dimension_crystal or 0) + grantedQuantity
-		resourceData.appliedOps[firstKey] = true
-		resourceData.appliedOps[operationId] = { productId = productId, baseQuantity = baseQuantity,
-			grantedQuantity = grantedQuantity, firstPurchaseBonus = firstPurchaseBonus,
-			purchasedAtUtcMs = nowUtcMs }
+		_PaidCrystalLedgerLogic:AddReceipt(ledger, receipt)
+		coreData.dataVersion = (coreData.dataVersion or 1) + 1
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			productId = productId, baseQuantity = baseQuantity, grantedQuantity = grantedQuantity,
-			firstPurchaseBonus = firstPurchaseBonus,
+			firstPurchaseBonus = firstPurchaseBonus, receipt = receipt,
 			newBalance = resourceData.wallet.dimension_crystal }
 	end
 

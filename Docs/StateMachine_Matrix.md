@@ -215,7 +215,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## Expedition Identity (Name / Mark)
 
-계정의 탐험대 이름과 마크는 리그가 아니라 **계정 프로필**(`PlayerCoreDataComponent` 페이로드의 선택 필드
+계정의 탐험대 이름과 마크는 리그가 아니라 **계정 프로필**(`PlayerCoreDataComponent` schema 2 페이로드의 선택 필드
 `expeditionName` / `emblemId` / `ownedEmblemIds`)이 소유한다. 소셜·랭킹·DIAMOND 고스트가 같은 값을 읽기
 때문이며, 리그 저장 도메인에 두면 우편·이적시장에서 쓸 때 도메인 경계가 어긋난다.
 

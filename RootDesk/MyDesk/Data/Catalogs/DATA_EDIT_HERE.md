@@ -69,7 +69,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
-| 플레이어 저장 key·스키마·크기 제한 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트). 현재 ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
+| 플레이어 저장 key·스키마·크기·보존 정책 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트) 및 필수 `lifecyclePolicy`. 현재 PlayerCore schema 2는 65536/131072, ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
 | RPC rate limit | `RequestRateLimitData.csv` |
@@ -79,6 +79,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | UI 문구와 번역 | 도메인별 `Locale*Data.csv` 8개(key prefix로 파일 결정)와 `ContentLocaleKeys.csv` |
 | 서버가 생성하는 우편·소대명·판정 문구 | `SystemTextData.csv` |
 | RUID와 렌더러 계약 | `ASSET_EDIT_HERE.md` |
+
+저장 항목 추가 시 `lifecyclePolicy`를 반드시 지정합니다(`PRESERVE`/`SELECTIVE`/`RESET`/`DRAIN`/`REVIEW`). 보존 여부가 미정이면 `REVIEW`로 두며, 정책 누락은 서버 준비 검증을 실패시킵니다. 분류만으로 리셋은 실행되지 않습니다. 상품 ID·저장 키·기존 codec alias는 출시 후 재사용하거나 재해석하지 않습니다. 유료 차원 결정의 과거 지급량은 현재 상품 CSV가 아니라 `PlayerCore.paidCrystalLedger` 및 `PaidCrystalV1:*` 영수증이 정본입니다. 자세한 이관·확장 규칙은 `Docs/Operations/Persistence_Evolution.md`를 참조합니다.
 
 `SharedStoragePolicyData.csv`의 `MARKET_MAX_CAS_RETRIES`는 충돌 시 애플리케이션이 다시 시도할 운영값입니다. 반면 `MARKET_STORAGE_NAME`과 `MARKET_STATE_KEY`는 영구 데이터 주소 계약이므로 출시 후 단순 이름 교체처럼 바꾸면 안 됩니다. 새 주소로 데이터를 먼저 이관하고 같은 배포에서 값을 바꿉니다. MSW DataStorage 결과 코드 `1000002`(미존재), `2000000`(충돌)은 플랫폼 프로토콜 계약이라 이 CSV의 운영값으로 넣지 않습니다.
 

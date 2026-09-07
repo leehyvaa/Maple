@@ -51,7 +51,7 @@ try {
   }
 
   const application = read("RootDesk/MyDesk/Season/Application/SeasonPassApplicationLogic.mlua");
-  const applyCrystal = methodBody(application, "ApplyWorldShopCrystalPurchase");
+  const applyCrystal = methodBody(application, "ApplyWorldShopCrystalPurchaseAndWait");
   if (!/if\s+not\s+committed\.ok[\s\S]*result\.ok\s*=\s*false[\s\S]*SAVE_FAILED/.test(applyCrystal)) {
     fail("Dimension Crystal receipt grant does not fail closed when persistence commit fails");
   }
@@ -64,10 +64,36 @@ try {
   const crystalDomain = read("RootDesk/MyDesk/Season/Domain/WorldShopCrystalDomainLogic.mlua");
   const receiptGrant = methodBody(crystalDomain, "ApplyPurchaseState");
   for (const pattern of [
-    /worldshop-crystal:/, /worldshop-first:/,
+    /PaidCrystalLedgerLogic:AddReceipt/, /paidCrystalLedger/,
     /firstPurchaseBonus\s+and\s+baseQuantity\s*\*\s*2\s+or\s+baseQuantity/,
     /resourceData\.wallet\.dimension_crystal/,
   ]) if (!pattern.test(receiptGrant)) fail(`Dimension Crystal receipt rule missing: ${pattern}`);
+
+  const ledger = read("RootDesk/MyDesk/Season/Domain/PaidCrystalLedgerLogic.mlua");
+  const migration = methodBody(ledger, "MigrateCore");
+  for (const pattern of [/worldshop-crystal:/, /worldshop-first:/, /legacyReceipts/, /ValidateReceipt/]) {
+    if (!pattern.test(migration)) fail(`legacy paid receipt preservation missing: ${pattern}`);
+  }
+  if (/appliedOps\s*\[/.test(receiptGrant)) fail("new paid receipts still enter the bounded resource operation ledger");
+  if (!/paidReceipt\s*=\s*result\.receipt/.test(applyCrystal)) fail("purchase does not enlist its permanent receipt");
+  const saves = read("RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua");
+  const atomic = methodBody(saves, "WriteAtomicKeysAndWait");
+  for (const pattern of [/values\[receiptKey\]\s*=\s*rawReceipt/, /TransactSetAndWait\(values\)/,
+    /ContainsEveryKey\(successKeys, committedKeys\)/, /BlockUnsafeSaves/]) {
+    if (!pattern.test(atomic)) fail(`atomic paid receipt persistence missing: ${pattern}`);
+  }
+  const manager = read("RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
+  const bootstrap = methodBody(manager, "RunBootstrapMigrationStages");
+  if (bootstrap.indexOf("MigrateCore") > bootstrap.indexOf("MigrateDomainPayloads")) fail("receipt migration follows resource eviction");
+  if (bootstrap.indexOf("HydrateDomains") < 0 || bootstrap.indexOf("HydrateDomains") > bootstrap.indexOf("CommitBootstrapWrites")) {
+    fail("bootstrap writes precede semantic validation");
+  }
+  const domains = readCsv("RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv");
+  for (const domain of domains) {
+    if (!["PRESERVE", "SELECTIVE", "RESET", "DRAIN", "REVIEW"].includes(domain.lifecyclePolicy)) {
+      fail(`missing explicit lifecycle policy: ${domain.domainKey}`);
+    }
+  }
 
   const products = readCsv("RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv");
   const chargeProducts = products.filter((row) => row.category === "CHARGE" && row.enabled === "true");

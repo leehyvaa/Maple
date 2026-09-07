@@ -77,6 +77,13 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CommitBootstrapWrites(table storageContext, table batch)
 		-- Commits every staged bootstrap mutation in a single transaction so login writes stay at one.
+		if batch.invalid == true or batch.validated ~= true or #batch.keys > 20 then
+			return { ok = false, code = "BOOTSTRAP_BATCH_INVALID", transacts = 0 }
+		end
+		local report = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):BuildByteReport(batch.values, batch.keys)
+		if report.overLimitKey ~= "" then
+			return { ok = false, code = "BOOTSTRAP_PAYLOAD_LIMIT_" .. report.overLimitKey, transacts = 0 }
+		end
 		local outcome = nil
 		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
@@ -221,7 +228,12 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("PROFILE_KEY_COUNT_INVALID")
 			return
 		end
-		local staged = self:RunBootstrapMigrationStages(storageContext, payloads, keys)
+		local prepared, staged = pcall(function() return self:RunBootstrapMigrationStages(storageContext, payloads, keys) end)
+		if not prepared then
+			self:FailLoad("BOOTSTRAP_EXCEPTION")
+			log_error("DE-PERSIST BOOTSTRAP_EXCEPTION detail=" .. tostring(staged))
+			return
+		end
 		if not staged.ok then
 			self:FailLoad(staged.code)
 			return
@@ -247,6 +259,18 @@ script PlayerDBManagerComponent extends Component
 		end
 		local decodedPayloads = decoded.values
 		self:LogCodecProfileCensus(decoded, #keys, storageContext.player.ProfileCode)
+		-- Capture old purchase evidence before any domain migration can evict transient operations.
+		local coreKey = _PersistenceDomainRegistryLogic.PlayerCoreKey
+		local coreData = _HttpService:JSONDecode(decodedPayloads[coreKey])
+		local oldResources = _HttpService:JSONDecode(decodedPayloads[_PersistenceDomainRegistryLogic.ResourcesKey])
+		local coreMigration = _PaidCrystalLedgerLogic:MigrateCore(coreData, oldResources, _UtcSchedulePolicyLogic:NowUtcMs())
+		if not coreMigration.ok then return { ok = false, code = coreMigration.code } end
+		if coreMigration.changed then
+			decodedPayloads[coreKey] = _HttpService:JSONEncode(coreData)
+			self:StageBootstrapWrites(batch, decodedPayloads, { coreKey }, "paidLedger")
+			log("DE-PERSIST PAID_LEDGER_MIGRATED coverage=" .. coreData.paidCrystalLedger.coverage
+				.. " receipts=" .. tostring(coreData.paidCrystalLedger.receiptCount))
+		end
 		local schemaMigration = self:MigrateDomainPayloads(decodedPayloads, batch)
 		if not schemaMigration.ok then
 			return { ok = false, code = schemaMigration.code }
@@ -259,6 +283,15 @@ script PlayerDBManagerComponent extends Component
 		if not publicOwner.ok then
 			return { ok = false, code = publicOwner.code }
 		end
+		-- No storage write is allowed until EVERY resulting domain passed its semantic validator.
+		if not self:HydrateDomains(decodedPayloads) then
+			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
+		end
+		local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
+		if not validated.ok then return { ok = false, code = validated.code } end
+		batch.values = validated.values
+		batch.validated = true
+		log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
 		local committed = self:CommitBootstrapWrites(storageContext, batch)
 		if not committed.ok then
 			return { ok = false, code = committed.code }
@@ -344,8 +377,10 @@ script PlayerDBManagerComponent extends Component
 		end
 		local values = {}
 		values[_PersistenceDomainRegistryLogic.PlayerCoreKey] = _HttpService:JSONEncode({
-			schemaVersion = 1,
+			schemaVersion = 2,
 			dataVersion = 1,
+			resetEpoch = 0,
+			paidCrystalLedger = _PaidCrystalLedgerLogic:NewLedger(true, _UtcSchedulePolicyLogic:NowUtcMs()),
 			initialized = true,
 			ownerProfileCode = ownerProfileCode,
 			publicOwnerId = _UtilLogic:NewGuid()
@@ -663,6 +698,24 @@ script PlayerDBManagerComponent extends Component
 			end
 		end
 		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SavePaidCrystalAndWait(table keys, string reason, table receipt)
+		-- Persists one paid grant through the same loaded-account and atomic-save boundaries.
+		if not self.LoadComplete or not self.LoadSucceeded then return false end
+		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SavePaidCrystalAndWait(keys, reason, receipt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BlockUnsafeSaves(string reason)
+		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		self.LoadComplete = false
+		self.LoadSucceeded = false
+		self.IsLoading = false
+		if self.AutosaveTimerId > 0 then _TimerService:ClearTimer(self.AutosaveTimerId) end
+		self.AutosaveTimerId = 0
+		self:HandleTerminalLoadFailure(reason)
 	end
 
 	@ExecSpace("ServerOnly")

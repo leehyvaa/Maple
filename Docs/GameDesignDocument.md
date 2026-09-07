@@ -359,7 +359,7 @@ AI 에이전트가 구현 작업을 맡을 때는 이 색인을 기준으로 필
 | 부록 | 파일 | 주제 |
 |------|------|------|
 | 01 | [현재 제품 범위](GDD_Appendices/01_MVP_Scope.md) | 현재 playable 포함 범위와 완료 기준 |
-| 02 | [논리 데이터 명세](GDD_Appendices/02_DB_Table_Spec.md) | 도메인별 저장 정보 참고. 실제 저장은 부록 18의 DataStorage key 사용 |
+| 02 | [논리 데이터 명세](GDD_Appendices/02_DB_Table_Spec.md) | 도메인별 저장 정보 참고. 실제 저장은 부록 18의 DataStorage key 사용. 영구 결제 기록과 확장/리셋 준비 계약은 [저장 구조 확장](Operations/Persistence_Evolution.md) 참조 |
 | 03 | [기능 요청 목록](GDD_Appendices/03_API_List.md) | 기능 색인 참고. 실제 통신은 부록 18의 mLua RPC 사용 |
 | 04 | [초기 콘텐츠 데이터 표](GDD_Appendices/04_Initial_Content_Data.md) | 시작 캐릭터, 스카우트, 초기 스킬/장비/던전 데이터 |
 | 05 | [전투 · 성장 · 보상 공식](GDD_Appendices/05_Formulas.md) | 전투력, 성장, 전투, 탐험 판정, 보급품, 경험치, 보스 기여도 공식 |

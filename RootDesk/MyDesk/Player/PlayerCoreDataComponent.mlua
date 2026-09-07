@@ -10,6 +10,8 @@ script PlayerCoreDataComponent extends Component
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
 		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -28,12 +30,14 @@ script PlayerCoreDataComponent extends Component
 		-- Public identity migration runs before the registry hydrates this component,
 		-- so the current schema must always have both owner identifiers at this boundary.
 		local data = self:GetData()
-		return type(data) == "table" and data.schemaVersion == 1
+		return type(data) == "table" and data.schemaVersion == 2
 			and type(data.dataVersion) == "number" and data.dataVersion >= 1
 			and math.floor(data.dataVersion) == data.dataVersion
 			and data.initialized == true
 			and type(data.ownerProfileCode) == "string" and data.ownerProfileCode ~= ""
 			and type(data.publicOwnerId) == "string" and data.publicOwnerId ~= ""
+			and _PaidCrystalLedgerLogic:IsCount(data.resetEpoch)
+			and _PaidCrystalLedgerLogic:ValidateLedger(data.paidCrystalLedger)
 	end
 
 	@ExecSpace("ServerOnly")

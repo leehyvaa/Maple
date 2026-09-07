@@ -9,6 +9,8 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	property integer SavedGeneration = 0
 
+	property boolean WriteInProgress = false
+
 	@ExecSpace("ServerOnly")
 	method table GetStorageKeys()
 		-- Uses the persistence descriptor registry as the ordered key source.
@@ -157,6 +159,40 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveAtomicKeysAndWait(table keys, string reason)
+		-- Serializes storage writes so an earlier autosave cannot overwrite a completed purchase.
+		return self:RunSerializedSave(keys, reason, nil, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SavePaidCrystalAndWait(table keys, string reason, table receipt)
+		-- The immutable receipt is an extra key in the SAME transaction as balance and lifetime totals.
+		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt) then return false end
+		return self:RunSerializedSave(keys, reason, receipt, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunSerializedSave(table keys, string reason, table receipt, boolean atomic)
+		-- Rejects overlapping writes before serialization; callers retain dirty data for retry.
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if self.WriteInProgress or manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+			return false
+		end
+		self.WriteInProgress = true
+		local executed, saved = pcall(function()
+			if atomic then return self:WriteAtomicKeysAndWait(keys, reason, receipt) end
+			return self:WriteDirtyAndWait(reason)
+		end)
+		self.WriteInProgress = false
+		if not executed then
+			manager:BlockUnsafeSaves("SAVE_EXCEPTION")
+			log_error("DE-PERSIST SAVE_EXCEPTION detail=" .. tostring(saved))
+			return false
+		end
+		return saved == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean WriteAtomicKeysAndWait(table keys, string reason, table receipt)
 		-- Commits an explicit aggregate set transactionally after codec and payload-size validation.
 		if keys == nil or #keys == 0 then
 			return true
@@ -198,6 +234,19 @@ script PlayerSaveCoordinatorComponent extends Component
 		if #report.warningKeys > 0 then
 			log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ","))
 		end
+		local committedKeys = {}
+		for _, key in ipairs(keys) do table.insert(committedKeys, key) end
+		if receipt ~= nil then
+			if #keys ~= 2 or values[_PersistenceDomainRegistryLogic.ResourcesKey] == nil
+				or values[_PersistenceDomainRegistryLogic.PlayerCoreKey] == nil
+				or receipt.ownerProfileCode ~= self.Entity.PlayerComponent.ProfileCode then return false end
+			local receiptKey = _PaidCrystalLedgerLogic:ReceiptKey(receipt.purchaseId)
+			local rawReceipt = _HttpService:JSONEncode(receipt)
+			if #receiptKey > 100 or #rawReceipt > 4000 then return false end
+			values[receiptKey] = rawReceipt
+			table.insert(committedKeys, receiptKey)
+		end
+		if #committedKeys > 20 then return false end
 		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason="
 			.. reason
 			.. " bytes="
@@ -206,11 +255,13 @@ script PlayerSaveCoordinatorComponent extends Component
 			.. report.byKey)
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local code, successKeys = storage:TransactSetAndWait(values)
-		self:AcknowledgeSaved(successKeys, savedGenerations)
-		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, keys) then
+		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, committedKeys) then
 			log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
+			-- A timeout may have committed. Stop autosaves and reload on reconnect before any replay.
+			self.Entity:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("ATOMIC_COMMIT_UNCERTAIN")
 			return false
 		end
+		self:AcknowledgeSaved(successKeys, savedGenerations)
 		log("DE-PH3 ATOMIC_SAVE_OK reason="
 			.. reason
 			.. " keys="
@@ -222,6 +273,12 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveDirtyAndWait(string reason)
+		-- Shares the account write guard with transactional purchases and other saves.
+		return self:RunSerializedSave({}, reason, nil, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean WriteDirtyAndWait(string reason)
 		-- Writes the current dirty set in one batch and enforces the one-call autosave budget.
 		local keys = self:GetDirtyKeys()
 		if #keys == 0 then

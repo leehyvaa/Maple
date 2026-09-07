@@ -14,6 +14,11 @@ script PersistenceUnitOfWorkLogic extends Logic
 		if manager == nil then
 			return { ok = false, code = "PERSISTENCE_MANAGER_MISSING", entries = {} }
 		end
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if not manager.LoadComplete or not manager.LoadSucceeded or coordinator == nil
+			or coordinator.WriteInProgress then
+			return { ok = false, code = "PERSISTENCE_NOT_READY", entries = {} }
+		end
 		local entries = {}
 		for _, participant in ipairs(participants or {}) do
 			local target = participant.target
@@ -83,7 +88,9 @@ script PersistenceUnitOfWorkLogic extends Logic
 		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
 		local saved = false
-		if saveAll then
+		if commitOptions.paidReceipt ~= nil then
+			saved = unitOfWork.manager:SavePaidCrystalAndWait(keys, reason, commitOptions.paidReceipt)
+		elseif saveAll then
 			-- Atomic means every participant in this unit, not every unrelated account aggregate.
 			saved = unitOfWork.manager:SaveDomainsAtomicAndWait(keys, reason)
 		else
