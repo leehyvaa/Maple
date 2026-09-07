@@ -415,6 +415,8 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 
 LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revision)`를 `_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync`로 보낸다. 수신 `LiveOpsCatalogLogic`은 이미 반영한 revision을 무시하고 새 알림을 0.1초 동안 합쳐 저장소의 이벤트·공지 문서를 조회한다. 방송은 무효화 힌트이며 문서 자체가 권위다. 30초 주기의 재조회가 누락된 방송을 복구하고, 조회 실패 시 마지막 정상 카탈로그를 계속 제공한다. 정상 응답·변경 없음 기준의 반복 조회는 인스턴스당 분당 4회이며 초기 로드와 운영 변경 조회는 별도다. revision이 같으면 후보 재구성을 생략하고, 변경 시에는 가져온 문서를 그대로 사용해 두 번째 조회 쌍을 만들지 않는다.
 
+명시 `Reload()`는 다른 조회가 진행 중이면 스케줄러 대기로 합류한 뒤, 별도의 새 조회와 후보 적용을 완료하고 결과를 반환한다. 준비된 카탈로그가 있다는 이유만으로 적용 전 성공을 반환하지 않는다. 운영 변경은 CAS 성공 직후 먼저 방송하고 로컬 재로드의 성공·실패를 전달한다. 대기/조회 도중 세션이 끝나면 `LOAD_SESSION_ENDED`로 실패한다. 일반 `EnsureLoaded()`는 정상 카탈로그가 있으면 대기 없이 캐시를 제공한다.
+
 ## 7. 정적 데이터·로컬라이징·리소스
 
 ### 7.1 UserDataSet
@@ -1211,7 +1213,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - 기존 root key `championship-replay:<cacheKey>`와 `SEASON_STORAGE_NAME`을 유지한다. 값당 한도는 `min(MAX_PAYLOAD_BYTES, 32768)` byte다. 작은 아카이브는 단일 Set, 큰 아카이브는 UTF-8 경계를 보존한 `championship-replay-part:<cacheKey>:<index>` 조각과 root manifest를 저장한다.
 - 조각 최대 19개 + manifest 1개를 **하나의 20-key `TransactSetAndWait`**로 확정하고 전체 성공 키를 대조한다. 원자성이 필요한 이유는 라운드 결과를 적용하기 전에 리플레이 전체가 영속 저장되어야 하기 때문이다. Transact의 비용은 Batch보다 높으므로 일반 저장 경로로 확장하지 않는다.
 - 현재 한도에서 압축 JSON은 최대 622,592 byte이며 UTF-8 경계에 따라 실효 한도가 조금 작아질 수 있다. 더 큰 아카이브나 100-byte 초과 key는 저장 전에 실패한다. 조각을 잘라 버리거나 published 저장 실패를 성공으로 바꾸지 않는다. 시즌 문서 등 다른 저장 값의 한도는 그대로 유지한다.
-- manifest의 byte 수와 `HashV1(7919, encoded)`는 **저장한 바이트열의 재결합 검증**에만 쓴다. 별도로 JSON을 재직렬화한 결과의 동일성·시뮬레이션 결정성·보안 서명을 증명하는 값이 아니다. BatchGet의 모든 페이지를 읽고 누락·오염·페이지 오류는 실패로 반환한다.
+- manifest의 byte 수와 `HashV1(7919, encoded)`는 **저장한 바이트열의 재결합 검증**에만 쓴다. 별도로 JSON을 재직렬화한 결과의 동일성·시뮬레이션 결정성·보안 서명을 증명하는 값이 아니다. BatchGet의 모든 페이지를 읽는다. 동시 덮어쓰기로 조각 누락·체크섬 불일치가 생기면 `LoadChampionshipReplay`가 `ReadChampionshipReplayOnce`를 통해 manifest부터 다시 조회한다. `ReplayReadAttemptMax=3`은 최초 시도를 포함한 한도다. 정상 조회와 일반 저장소·페이지 오류에는 재시도를 추가하지 않는다. 3회 후에도 불일치하면 retryable 실패를 반환하고 캐시하지 않는다.
 - 읽기 캐시는 Lua 객체 그래프 대신 직렬화 문자열을 보관한다. FIFO 항목 수는 기존 `SIMULATION_CACHE_MAX`, 전체 문자열 예산은 2 MiB다. 반환 table은 요청마다 분리되고, 덮어쓰기·삭제·종료 시 캐시를 무효화한다. 2 MiB는 캐시 문자열의 합계로, 일시적인 디코딩 메모리나 프로세스 전체 메모리의 상한은 아니다.
 - Maker에서는 동일 포맷·조각 reader를 프로세스 메모리로 시험한다. Maker 메모리의 성공은 published DataStorage 내구성 증거가 아니며, 실제 저장 및 인스턴스 간 전달은 별도 검증한다. 공개 리플레이의 viewer 정보 필터는 복원 이후 기존 경계에서 계속 적용한다.
 

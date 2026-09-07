@@ -15,6 +15,8 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 
 	-- Protocol budgets: 19 parts plus one manifest fit a single native transaction.
 	property integer ReplayChunkCountMax = 19
+	-- Bounds full-snapshot retries when a concurrent writer replaces stable part keys.
+	property integer ReplayReadAttemptMax = 3
 	property integer ArchiveChunkBytes = 0
 	property string ArchiveStorageName = ""
 	property table MakerReplayValues = nil
@@ -314,6 +316,22 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadChampionshipReplay(string cacheKey)
+		-- Re-reads the manifest as well as all parts when a replacement crosses the read boundary.
+		local result = nil
+		for attempt = 1, self.ReplayReadAttemptMax do
+			result = self:ReadChampionshipReplayOnce(cacheKey)
+			if result.ok or (result.code ~= "CHAMPIONSHIP_REPLAY_PART_MISMATCH"
+				and result.code ~= "CHAMPIONSHIP_REPLAY_PART_MISSING") then return result end
+			if attempt < self.ReplayReadAttemptMax then
+				log_warning("DE-CHAMPIONS REPLAY_READ_RETRY key=" .. tostring(cacheKey)
+					.. " attempt=" .. tostring(attempt) .. " code=" .. tostring(result.code))
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadChampionshipReplayOnce(string cacheKey)
 		-- Loads the shared-round replay by cache key; missing records stay missing.
 		if not self:EnsureArchivePolicy() then
 			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }

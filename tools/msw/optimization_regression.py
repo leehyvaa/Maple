@@ -109,10 +109,11 @@ class Harness:
             s.EnsureArchivePolicy = function() return true end
             s.ArchiveChunkBytes, s.ArchiveStorageName = 32768, 'season'
             s.MakerReplayValues = {}
-            kv, transactions, sets, batchReads = {}, 0, 0, 0
+            kv, transactions, sets, batchReads, rootReads = {}, 0, 0, 0, 0
             failTransaction, omitReceipt, failPage = false, false, false
             native = {}
             function native:GetAndWait(key)
+                rootReads = rootReads + 1
                 if kv[key] == nil then return 1000002, nil end
                 local value = kv[key]
                 if onStorageGet ~= nil then local fn=onStorageGet; onStorageGet=nil; fn() end
@@ -296,12 +297,67 @@ class OptimizationTests(unittest.TestCase):
         key = storage.ChampionshipReplayChunkKey(storage, "ack", 1)
         saved = h.lua.globals().kv[key]
         h.lua.globals().kv[key] = None
+        before_reads = h.lua.globals().rootReads
         self.assertEqual(storage.LoadChampionshipReplay(storage, "ack").code, "CHAMPIONSHIP_REPLAY_PART_MISSING")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 3)
         h.lua.globals().kv[key] = saved + "x"
+        before_reads = h.lua.globals().rootReads
         self.assertEqual(storage.LoadChampionshipReplay(storage, "ack").code, "CHAMPIONSHIP_REPLAY_PART_MISMATCH")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 3)
+        self.assertIsNone(archive.ReplayCache)
         h.lua.globals().kv[key] = saved
         h.lua.globals().failPage = True
+        before_reads = h.lua.globals().rootReads
         self.assertEqual(storage.LoadChampionshipReplay(storage, "ack").code, "CHAMPIONSHIP_REPLAY_PARTS_PAGE")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 1)
+
+    def test_archive_read_recovers_identical_rewrite_with_different_dictionary(self):
+        h = self.h
+        archive = h.storage()
+        h.lua.globals().published = True
+        source = replay_fixture()
+        self.assertTrue(archive.SaveReplay(archive, "rewrite", h.table(source)).ok)
+        original = h.plain(h.lua.globals().kv)
+        packed = h.plain(archive.EncodeArchive(archive, h.table(source)))
+        field_count = len(packed["fields"])
+
+        def remap(value):
+            if isinstance(value, list):
+                return [remap(child) for child in value]
+            if isinstance(value, dict):
+                return {"@" + str(field_count + 1 - int(key[1:])): remap(child)
+                        for key, child in value.items()}
+            return value
+
+        # Another instance may assign aliases in a different pairs() order. Make that
+        # difference deterministic so this regression never depends on Lua's hash seed.
+        packed["fields"].reverse()
+        packed["payload"] = remap(packed["payload"])
+        self.assertTrue(archive.SaveChampionshipReplay(archive, "rewrite", h.table(packed)).ok)
+        replacement = h.plain(h.lua.globals().kv)
+        self.assertEqual(h.plain(archive.LoadReplay(archive, "rewrite")), source)
+        h.lua.globals().kv = h.table(original)
+        h.lua.globals().replacement = h.table(replacement)
+        archive.OnEndPlay(archive)
+        h.lua.execute("onStorageGet=function() kv=replacement end")
+        before_reads = h.lua.globals().rootReads
+        self.assertEqual(h.plain(archive.LoadReplay(archive, "rewrite")), source)
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 2)
+        self.assertEqual(h.plain(archive.LoadReplay(archive, "rewrite")), source)
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 2)  # Recovered value is cached.
+
+    def test_archive_retry_reloads_manifest_after_replacement_by_single_key(self):
+        h = self.h
+        archive = h.storage()
+        h.lua.globals().published = True
+        self.assertTrue(archive.SaveReplay(archive, "shrink", h.table(replay_fixture())).ok)
+        root_key = archive.ChampionshipReplayStorageKey(archive, "shrink")
+        h.lua.globals().replacement = h.table({root_key: '{"schemaVersion":1,"value":"new"}'})
+        archive.OnEndPlay(archive)
+        h.lua.execute("onStorageGet=function() kv=replacement end")
+        before_reads = h.lua.globals().rootReads
+        self.assertEqual(archive.LoadReplay(archive, "shrink").value, "new")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 2)
 
     def test_utf8_chunk_boundaries_and_transaction_budget(self):
         h = self.h
@@ -425,11 +481,19 @@ class OptimizationTests(unittest.TestCase):
             end
             eventState={ok=true,data={revision=0,items={}}}
             announcementState={ok=true,data={revision=0,items={}}}
+            -- Cooperative scheduling exists only in this Lua service fake, never in mLua.
+            function wait(seconds) assert(seconds>0); coroutine.yield('wait') end
+            function resumeTask(task)
+                local ok, reason=coroutine.resume(task)
+                assert(ok, reason)
+                return reason
+            end
             function _LiveOpsCatalogLogic:LoadOverrideState(policyKey, stateKey)
                 reads=reads+1
+                local current=stateKey=='event-schedules' and eventState or announcementState
+                local snapshot=_MasterDataValueLogic:CopyValue(current)
                 if onRead ~= nil then local fn=onRead; onRead=nil; fn() end
-                if stateKey=='event-schedules' then return eventState end
-                return announcementState
+                return snapshot
             end
         """)
         return catalog
@@ -515,11 +579,19 @@ class OptimizationTests(unittest.TestCase):
         c = self.liveops()
         c.OnBeginPlay(c)
         revision = c.Revision
-        h.lua.execute("onRead=function() _LiveOpsCatalogLogic:Reload() end")
-        c.RefreshSharedOverrides(c, False)
+        h.lua.execute("""
+            onRead=function() coroutine.yield('storage') end
+            backgroundTask=coroutine.create(function() _LiveOpsCatalogLogic:RefreshSharedOverrides(false) end)
+            assert(resumeTask(backgroundTask)=='storage')
+            forceTask=coroutine.create(function() forceResult=_LiveOpsCatalogLogic:Reload() end)
+            assert(resumeTask(forceTask)=='wait')
+            assert(forceResult==nil)
+            resumeTask(backgroundTask)
+        """)
         self.assertEqual(c.Revision, revision)
-        h.lua.globals().fire(c.RefreshTimerId)
-        self.assertEqual(c.Revision, revision + 1)  # Forced CSV refresh is not lost behind an in-flight read.
+        h.lua.execute("resumeTask(forceTask)")
+        self.assertTrue(h.lua.globals().forceResult)
+        self.assertEqual(c.Revision, revision + 1)  # Success means the forced refresh actually completed.
         h.lua.globals().eventState.data.revision = None
         c.LastErrorCode = "PREVIOUS_FAILURE"
         self.assertTrue(c.RefreshSharedOverrides(c, False))
@@ -533,6 +605,62 @@ class OptimizationTests(unittest.TestCase):
         c.OnBeginPlay(c)
         self.assertTrue(c.IsReady)
         self.assertEqual(c.Revision, revision + 2)
+
+    def test_liveops_operator_waits_for_apply_and_receives_failure_or_session_end(self):
+        for outcome in ("applied", "storage_failure", "session_end"):
+            with self.subTest(outcome=outcome):
+                self.h = Harness()
+                h = self.h
+                c = self.liveops()
+                self.assertTrue(c.EnsureLoaded(c))
+                h.load("LiveOpsOverrideSupportLogic")
+                h.lua.execute("""
+                    _SharedStoragePolicyCatalogLogic={WaitBeforeCasRetry=function() end}
+                    function _LiveOpsOverrideSupportLogic:Load(policyKey,stateKey)
+                        return {ok=true,storageName='announcements',
+                            raw=_HttpService:JSONEncode(announcementState.data),
+                            data=_MasterDataValueLogic:CopyValue(announcementState.data)}
+                    end
+                    _SharedStorageLogic={CompareAndSwap=function(_,storageName,stateKey,old,new)
+                        assert(old==_HttpService:JSONEncode(announcementState.data))
+                        announcementState={ok=true,data=_HttpService:JSONDecode(new)}
+                        return {ok=true}
+                    end}
+                    local read=_LiveOpsCatalogLogic.LoadOverrideState
+                    function _LiveOpsCatalogLogic:LoadOverrideState(policyKey,stateKey)
+                        if pauseAnnouncement and stateKey=='announcements' then
+                            pauseAnnouncement=false
+                            onRead=function() coroutine.yield('storage') end
+                        end
+                        return read(self,policyKey,stateKey)
+                    end
+                    pauseAnnouncement=true
+                    backgroundTask=coroutine.create(function() _LiveOpsCatalogLogic:RefreshSharedOverrides(false) end)
+                    assert(resumeTask(backgroundTask)=='storage')
+                    operatorTask=coroutine.create(function()
+                        operatorResult=_LiveOpsCatalogLogic:UpsertAnnouncement('REVIEW',0,9999999999999,60,10,1,'new message')
+                    end)
+                    assert(resumeTask(operatorTask)=='wait')
+                    assert(operatorResult==nil)
+                """)
+                self.assertEqual(h.lua.globals().announcementState.data.revision, 1)  # Durable CAS already succeeded.
+                self.assertIsNone(c.Messages.REVIEW)
+                h.lua.execute("resumeTask(backgroundTask)")
+                self.assertEqual(c.AnnouncementStorageRevision, 0)  # Background read captured the old snapshot.
+                if outcome == "storage_failure":
+                    h.lua.globals().announcementState = h.table({"ok": False, "code": "STORAGE_DOWN"})
+                elif outcome == "session_end":
+                    c.OnEndPlay(c)
+                h.lua.execute("resumeTask(operatorTask)")
+                result = h.lua.globals().operatorResult
+                if outcome == "applied":
+                    self.assertTrue(result.ok)
+                    self.assertEqual(c.AnnouncementStorageRevision, 1)
+                    self.assertEqual(c.Messages.REVIEW.message, "new message")
+                else:
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.code, "STORAGE_DOWN" if outcome == "storage_failure" else "LOAD_SESSION_ENDED")
+                    self.assertIsNone(c.Messages.REVIEW)
 
     def test_liveops_broadcast_is_best_effort_and_follows_durable_mutation(self):
         h = self.h

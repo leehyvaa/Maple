@@ -15,7 +15,7 @@
 | UI 응답 | 마지막 `REQUEST_RESULT` 바깥 봉투의 JSON 해석 재사용 | 같은 300 KB payload 문자열을 담은 응답을 14개 구독자가 읽을 때 해석 14회 → 1회. 중첩 table의 구독자 간 수정 전파 없음 |
 | LiveOps | 변경 revision 방송 + 0.1초 알림 병합 + 30초 복구 재조회 | 변경 없는 정상 상태에서 문서 Get 분당 24회 → 4회(약 83.3% 감소). 최초 로드·운영 변경·재시도 조회는 별도 |
 
-사전 별칭의 배정 순서는 Lua table 순회에 따라 달라질 수 있으므로 압축 byte 수는 실행마다 조금 다르다. 저장한 문자열을 그대로 조각내고 재결합하므로 이 차이는 게임 판정이나 복원 결과에 영향을 주지 않는다. 실제 게임 리플레이와 MSW JSON encoder의 크기는 Maker에서 다시 측정해야 한다.
+사전 별칭의 배정 순서는 Lua table 순회에 따라 달라질 수 있으므로 압축 byte 수는 실행마다 조금 다르다. 같은 버전의 manifest와 조각을 읽으면 원래 내용을 복원한다. 동일 리플레이의 동시 재저장도 서로 다른 바이트열을 만들 수 있으므로, 리뷰 보완에서는 조각 누락·체크섬 불일치 시 manifest부터 최대 3회 조회하도록 했다. 실제 게임 리플레이와 MSW JSON encoder의 크기는 Maker에서 다시 측정해야 한다.
 
 ## 로컬 검증
 
@@ -27,16 +27,20 @@ git diff --check
 node tools/msw/audit_release.cjs
 ```
 
-`optimization_regression.py`: **14개 시험 PASS**. 실제 `.mlua` 메서드 본문에서 타입·annotation과 지원하는 복합 대입 문법만 변환해 실행하고, JSON·Timer·DataStorage·인스턴스 방송은 시험 대역을 사용한다. Maker 컴파일러나 네이티브 서비스 성공을 대신 증명하지 않는다.
+`optimization_regression.py`: 초기 14개, **리뷰 보완 후 17개 시험 PASS**. 실제 `.mlua` 메서드 본문에서 타입·annotation과 지원하는 복합 대입 문법만 변환해 실행하고, JSON·Timer·DataStorage·인스턴스 방송은 시험 대역을 사용한다. Maker 컴파일러나 네이티브 서비스 성공을 대신 증명하지 않는다.
 
 - 리플레이 복원 동등성: `false`, 한글·이모지, 따옴표, 별칭과 같은 원래 키, 숫자 모양 문자열 키.
 - 원자 저장 성공/실패·성공 키 누락·모든 BatchGet 페이지·누락/오염 조각·페이지 오류·기존 단일 JSON 호환.
 - 19개 조각 상한·UTF-8 경계·key 길이·캐시 용량·덮어쓰기·삭제·진행 중 조회의 뒤늦은 캐시 재등록 방지.
+- 다른 사전 별칭을 사용하는 동일 리플레이의 동시 재저장, 다중 조각에서 단일 값으로 교체 중 조회: manifest부터 재조회하여 정상 복원. 지속 누락·오염은 3회 후 실패, 일반 페이지 오류는 추가 재시도 없음.
 - 실제 `ResolvePendingRound` 호출 사슬에서 저장 실패 시 `ApplyRound` 0회, 전체 저장 확인 후에만 1회.
 - 아카이브에서는 중복 전투 사본을 제외하고 live party의 전투 사본과 나머지 replay 필드는 보존.
 - 정상 시작과 명시 QA 분리, 콘텐츠 오류 차단, published 명시 QA 거부.
 - UI 봉투 해석 횟수·구독자 분리·교차 응답·잘못된 JSON·종료 정리.
-- LiveOps 중복/유실 알림·저장 실패·강제 Reload 병합·최초 로딩 중 readiness 합류·조회 중 종료·다음 세션 재로드·방송 실패 및 CAS 성공 후 발신.
+- LiveOps 중복/유실 알림·저장 실패·강제 Reload 완료 대기·최초 로딩 중 readiness 합류·조회 중 종료·다음 세션 재로드·방송 실패 및 CAS 성공 후 발신.
+- 진행 중인 백그라운드 조회와 운영 변경을 교차 실행: CAS 이후에도 로컬 적용 전에는 성공을 반환하지 않음. 적용 성공·저장소 실패·대기 중 세션 종료 결과를 각각 확인.
+
+추가·보강한 경합 테스트 4개를 수정 전 `b1e3bda5`의 두 mLua 소스에 적용하면 모두 실패하며, 수정된 소스에서는 전체 17개가 통과한다. 테스트 대역 안의 Lua coroutine으로 네이티브 조회 대기와 별도 호출을 교차 실행했고, 프로젝트 mLua에 coroutine을 추가하지 않았다.
 
 `git diff --check`: PASS.
 
@@ -48,7 +52,7 @@ node tools/msw/audit_release.cjs
 MLUA_CODEBLOCK_PAIR:RootDesk/MyDesk/LiveOps/Infrastructure/LiveOpsRevisionChangedEvent.mlua
 ```
 
-새 `@Event`의 `.codeblock`은 Maker Refresh가 생성해야 하므로 수동 생성하지 않았다. 기존 실패가 사라졌거나 전체 릴리스 게이트가 통과했다고 판정하지 않는다. 기존 항목의 수치 변화도 남아 있다: ChampionsSimulation 클래스 767 → 779줄, TestingFixtureRunner 1,128 → 1,141줄, SharedEndgameStorage 633 → 544줄, tuning 후보 집계 1,039 → 1,055. 추가 상수의 메모리·포맷·일관성 계약은 코드와 TDD에 설명했으며 게이트 기준값을 낮추거나 갱신하지 않았다.
+새 `@Event`의 `.codeblock`은 Maker Refresh가 생성해야 하므로 수동 생성하지 않았다. 기존 실패가 사라졌거나 전체 릴리스 게이트가 통과했다고 판정하지 않는다. 기존 항목의 수치 변화도 남아 있다: ChampionsSimulation 클래스 767 → 779줄, TestingFixtureRunner 1,128 → 1,141줄, SharedEndgameStorage 633 → 544줄, tuning 후보 집계 1,039 → 초기 최적화 1,055 → 리뷰 보완 1,056. 리뷰 보완 후에도 실패 288개/경고 36개이며, 초기 최적화와 비교한 실패 목록 차이는 이 tuning 집계값뿐이다. 추가 상수의 메모리·포맷·일관성 계약은 코드와 TDD에 설명했으며 게이트 기준값을 낮추거나 갱신하지 않았다.
 
 ## 남은 Maker 및 실제 서비스 검증
 
@@ -65,7 +69,7 @@ log("DE-OPT QA_RESULT " .. _HttpService:JSONEncode(result))
 ```
 
 5. 기존 QA의 실제 챔피언십 리플레이를 저장·캐시 제거·재로드·viewer별 조회한다. 화면 확인은 `Runtime_UI_Verification.md`의 `Navigate` 및 전환 완료 로그 규칙을 따른다.
-6. 별도 테스트용 published 환경에서는 두 인스턴스의 revision 전달·알림 누락 복구, 실제 원자 분할 저장·재시작 후 재조회·저장 실패 시 라운드 미적용을 확인한다. Maker 메모리 대역의 성공으로 대신 판정하지 않는다.
+6. 별도 테스트용 published 환경에서는 두 인스턴스의 revision 전달·알림 누락 복구, 실제 원자 분할 저장·재시작 후 재조회·저장 실패 시 라운드 미적용을 확인한다. 동일 리플레이 재저장과 조회의 경합 복구, 백그라운드 조회 중 운영 명령의 적용 완료·실패 반환도 확인한다. Maker 메모리 대역의 성공으로 대신 판정하지 않는다.
 7. 검증 후 stop하고 Maker가 생성한 새 이벤트 `.codeblock`을 변경분에 포함한다.
 
 기본 분할 상한은 19 × 32,768 = **622,592 byte**이며 UTF-8 경계에 따라 조금 줄어든다. 이를 넘는 리플레이는 잘라 저장하지 않고 실패한다. Transact는 완전한 아카이브의 선행 확정에 필요해서 사용하며 일반 Batch보다 비용이 높다. UI 해석·저장소 호출 감소를 전체 게임 FPS 개선율로 환산하지 않는다.
@@ -73,3 +77,5 @@ log("DE-OPT QA_RESULT " .. _HttpService:JSONEncode(result))
 ## 문서 영향
 
 `Architecture_Guide.md`, 부록 16 UI 계약, 부록 18 TDD, `StateMachine_Matrix.md`를 현재 구현에 맞췄다. `GameDesignDocument.md`와 데이터의 `DATA_EDIT_HERE.md`·`ASSET_EDIT_HERE.md`도 영향 범위를 확인했으며 게임 기획·CSV 값·에셋 변경은 없어 수정하지 않았다. `Archive/`와 `.ai-bridge/`는 변경하지 않았다.
+
+리뷰 보완에서는 `Architecture_Guide.md`, 부록 18 TDD, `StateMachine_Matrix.md`와 이 검증 기록을 갱신했다. 게임 기획·UI 계약·데이터 편집 지침에는 추가 영향이 없다.

@@ -70,11 +70,14 @@ script LiveOpsCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MutateOverride(string policyKey, string stateKey, string itemId, table item, boolean remove)
-		-- Requests a local refresh and notifies peers only after the CAS is durable.
+		-- Notifies peers after durable CAS, then reports the result of applying a fresh local snapshot.
+		local generation = self.RefreshGeneration
 		local result = _LiveOpsOverrideSupportLogic:Mutate(policyKey, stateKey, itemId, item, remove)
 		if result.ok then
-			local reloaded = self:Reload()
 			_LiveOpsOverrideSupportLogic:NotifyRevision(policyKey, result.revision)
+			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
+			local reloaded = self:Reload()
+			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
 			if not reloaded then return { ok = false, code = self.LastErrorCode } end
 		end
 		return result
@@ -205,15 +208,14 @@ script LiveOpsCatalogLogic extends Logic
 	method boolean Load(boolean force)
 		-- Cached callers do no storage work; explicit reloads still rebuild static definitions.
 		if self.IsReady and not force then return true end
-		if self.RefreshInProgress and not self.IsReady then
-			-- Join the initial read so another OnBeginPlay cannot reject readiness during its yield.
+		if self.RefreshInProgress and (force or not self.IsReady) then
+			-- Readiness joins the initial read; explicit reload waits before starting its own fresh read.
 			local generation = self.RefreshGeneration
 			while self.RefreshInProgress do
 				wait(0.05) -- Scheduler wait only; this loop never polls DataStorage.
 				if generation ~= self.RefreshGeneration then return false end
 			end
-			if not self.IsReady then return false end
-			if not force then return true end
+			if not force then return self.IsReady end
 		end
 		return self:RefreshSharedOverrides(force)
 	end
