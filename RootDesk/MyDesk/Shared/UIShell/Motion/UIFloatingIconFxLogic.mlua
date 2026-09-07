@@ -3,6 +3,8 @@ script UIFloatingIconFxLogic extends Logic
 
 	property integer Sequence = 0
 	property table ActiveByOwner = {}
+	property number DropFlightSeconds = 0.85
+	property number DropRisePixels = 105
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -116,6 +118,82 @@ script UIFloatingIconFxLogic extends Logic
 		end, tickSeconds)
 		itemRecord.timerId = timerId
 		return seqId
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PlayDrop(Entity owner, Entity fxRoot, Entity iconTemplate, string imageRuid, Vector2 origin, Vector2 landing, integer turns)
+		-- Shares owner cleanup with floating rewards; airborne drops are updated once per frame.
+		if not isvalid(owner) or not isvalid(fxRoot) or not isvalid(iconTemplate) or imageRuid == "" then return 0 end
+		self.Sequence += 1
+		local clone = _SpawnService:SpawnByEntity(iconTemplate, "DropIcon_" .. tostring(self.Sequence), Vector3.zero, fxRoot)
+		if not isvalid(clone) then return 0 end
+		-- Build the local spin child explicitly from the registered sprite template.
+		-- The outer clone is only a motion carrier and never renders its own sprite.
+		clone.SpriteGUIRendererComponent.Enable = false
+		local visual = _SpawnService:SpawnByEntity(iconTemplate, "Visual", Vector3.zero, clone)
+		if not isvalid(visual) then _EntityService:Destroy(clone) return 0 end
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		visual.SpriteGUIRendererComponent.ImageRUID = DataRef(imageRuid)
+		visual.SpriteGUIRendererComponent.Color = Color.white
+		-- AspectOnly also preserves the source sprite's placement/pivot. Render into
+		-- a centered rect instead, so the picture itself cannot orbit that source pivot.
+		visual.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+		visual.SpriteGUIRendererComponent:SetNativeSize()
+		local nativeSize = visual.UITransformComponent.RectSize
+		local fit = 32 / math.max(1, nativeSize.x, nativeSize.y)
+		visual.UITransformComponent.RectSize = Vector2(nativeSize.x * fit, nativeSize.y * fit)
+		visual.SpriteGUIRendererComponent.LocalPosition = Vector2.zero
+		visual.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+		visual.UITransformComponent.Pivot = Vector2(0.5, 0.5)
+		visual.UITransformComponent.anchoredPosition = Vector2.zero
+		visual.UITransformComponent.UIRotation = Vector3.zero
+		visual.Enable = true
+		clone.UITransformComponent.anchoredPosition = reduced and landing or origin
+		clone.UITransformComponent.UIRotation = Vector3.zero
+		clone.Enable = true
+		local key = tostring(owner.Id)
+		self.ActiveByOwner[key] = self.ActiveByOwner[key] or {}
+		table.insert(self.ActiveByOwner[key], { clone = clone, visual = visual, owner = owner, drop = true,
+			elapsed = 0, duration = self.DropFlightSeconds,
+			rise = math.max(self.DropRisePixels * 0.9, self.DropRisePixels - math.abs(landing.x - origin.x) * 0.08),
+			origin = origin, landing = landing, turns = math.max(3, math.min(4, turns)), landed = reduced })
+		log("DE-UI DROP_LAUNCH id=" .. tostring(self.Sequence) .. " turns=" .. tostring(turns)
+			.. " origin=" .. tostring(origin) .. " landing=" .. tostring(landing) .. " reduced=" .. tostring(reduced))
+		return self.Sequence
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Analytic arc avoids frame-rate drift; exact full turns land upright with no snap-back.
+		for key, list in pairs(self.ActiveByOwner or {}) do
+			for index = #list, 1, -1 do
+				local item = list[index]
+				if item.drop then
+					if not isvalid(item.owner) or not isvalid(item.clone) or not isvalid(item.visual) then
+						if isvalid(item.clone) then _EntityService:Destroy(item.clone) end
+						table.remove(list, index)
+					elseif not item.landed then
+						item.elapsed += math.max(0, delta)
+						local t = math.min(1, item.elapsed / item.duration)
+						local x = item.origin.x + (item.landing.x - item.origin.x) * t
+						local y = item.origin.y + (item.landing.y - item.origin.y) * t + 4 * item.rise * t * (1 - t)
+						local transform = item.clone.UITransformComponent
+						transform.anchoredPosition = Vector2(x, y)
+						-- Gentle angular deceleration still completes exactly three or four full revolutions.
+						-- Rotate only the zero-offset child. The trajectory root must never rotate.
+						item.visual.UITransformComponent.UIRotation = Vector3(0, 0, -360 * item.turns * (1 - (1 - t) ^ 1.3))
+						if t >= 1 then
+							item.landed = true
+							transform.anchoredPosition = item.landing
+							item.visual.UITransformComponent.UIRotation = Vector3.zero
+							log("DE-UI DROP_LANDED name=" .. item.clone.Name .. " rotation=" .. tostring(item.visual.UITransformComponent.UIRotation.z)
+								.. " position=" .. tostring(transform.anchoredPosition))
+						end
+					end
+				end
+			end
+			if #list == 0 then self.ActiveByOwner[key] = nil end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

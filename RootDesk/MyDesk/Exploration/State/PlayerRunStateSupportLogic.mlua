@@ -649,6 +649,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return { ok = true, replay = nil, applied = applied, duplicate = true, outcome = duplicate }
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(playerParty)
+		local dropBattleKey = playerParty.pendingNodeBattle ~= nil and (playerParty.pendingNodeBattle.battleKey or "") or ""
 		local storedResolution = rivalBattleMeta ~= nil and rivalBattleMeta.resolution or nil
 		if storedResolution ~= nil and type(storedResolution.battle) == "table" then
 			replay = _AsyncSnapshotLogic:CopyValue(storedResolution.battle)
@@ -700,6 +701,7 @@ script PlayerRunStateSupportLogic extends Logic
 				if not bossDrops.ok then return { ok = false, code = bossDrops.code, version = data.version } end
 			end
 			local spanBefore = rewardWindowBefore
+			_CombatDropPresentationLogic:Attach(data.run, playerParty, replay, dropBattleKey, rewardBefore)
 			local spanKind = rewardWindowSourceKind or ""
 			if spanBefore ~= nil and spanKind ~= "" then
 				-- EVENT_CHOICE→REPLAY: one window from pre-event cargo to post-combat cargo.

@@ -1886,6 +1886,8 @@ SpawnByModelId parent는 nil이 아니다.
 |---|---|
 | `PlacementCombatGridLogic` | 33칸 좌표·인접 사거리 1·점유·몬스터 경로 탐색 |
 | `PlacementCombatPresenterLogic` | 보드 배우·HP·공격 및 피해 cue 표시, 기존 횡스크롤 배우 차단 |
+| `CombatDropPresentationLogic` | 기존 몬스터 드롭·보상 증가량을 DEATH cue에 연결하는 서버 표시 메타데이터, 지급·RNG 변경 없음 |
+| `UIFloatingIconFxLogic.PlayDrop` | 공통 포물선·3~4회 회전·정방향 착지, 소유자별 전투 종료 정리 |
 | `CombatSpatialCatalogLogic` | 기존 스킬·투사체 호환 수치 검증/조회 |
 | `HeadlessCombatEngagementLogic` | 칸 거리 최근접 타겟·도발 락 해석 |
 | `CombatColliderLogic` | 인접 칸 후보, 안정 정렬, `maxTargets`, 칸 착탄 |
