@@ -241,7 +241,8 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				equipmentTitleText = view.EquipmentTitleText,
 				itemInfoText = view.ItemInfoText,
 				equipButton = view.EquipButton,
-				unequipButton = view.UnequipButton
+				unequipButton = view.UnequipButton,
+				engravingButton = view.EngravingButton
 			})
 		end
 		log("CHK layer=UI feature=EQUIPMENT_SELECTION previousItem=" .. tostring(previousItemId)
@@ -485,6 +486,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.EquipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equip)
 		view.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.unequip)
 		view.DismantleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dismantle)
+		if isvalid(view.EngravingButton) and view.Handlers.engraving ~= nil then
+			view.EngravingButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.engraving)
+		end
 		if isvalid(self.EquipmentConfirmButton) and view.Handlers.equipmentConfirm ~= nil then
 			self.EquipmentConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirm)
 		end
@@ -651,6 +655,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				armorButton = view.ArmorItemButton, accessoryButton = view.AccessoryItemButton,
 				equipmentCategory = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot,
 				equipButton = view.EquipButton, unequipButton = view.UnequipButton,
+				engravingButton = view.EngravingButton,
 				isEquipmentTab = tab == "EQUIPMENT"
 			})
 		elseif tab == "GROWTH" then
@@ -797,6 +802,14 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view.SpecialSelections == nil then
 			return
 		end
+		-- The account owns one regular expedition preset. Hide legacy preset 2/3 panels while
+		-- preserving their authored entities for old UUID bindings and scene compatibility.
+		local championsAPanel = _EntityService:GetEntityByPath(
+			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/SpecialTab/ChampionsAPanel")
+		local championsBPanel = _EntityService:GetEntityByPath(
+			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/SpecialTab/ChampionsBPanel")
+		if isvalid(championsAPanel) then championsAPanel.Enable = false end
+		if isvalid(championsBPanel) then championsBPanel.Enable = false end
 		local dto = _ExpeditionMaintenanceSpecialFormationViewLogic:BuildSpecialView(view.Snapshot, view.SpecialSelections)
 		_ExpeditionMaintenancePresenterLogic:ApplySpecialView(dto, {
 			raidButtons = { view.RaidSlot1Button, view.RaidSlot2Button, view.RaidSlot3Button, view.RaidSlot4Button },

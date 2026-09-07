@@ -34,9 +34,48 @@ script UIScreenRouteLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("LEAGUE_ENTRY")
 			_LeagueEntryUILogic:Open()
 		end
+		handlers.OPEN_LEAGUE_MATCH_SETTLEMENT = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("LEAGUE_MATCH_SETTLEMENT")
+			_LeagueMatchSettlementUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_LEAGUE_STANDINGS_TRANSITION = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("LEAGUE_STANDINGS_TRANSITION")
+			_LeagueStandingsTransitionUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_MANAGEMENT_FOR_DISPATCH = function(payloadJson)
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			if payload.returnRoute == "LEAGUE" then
+				_ExpeditionMaintenanceUILogic:OpenForLeague(payload.characterId)
+			else
+				_ExpeditionMaintenanceUILogic:OpenForDispatch(payload.characterId)
+			end
+		end
+		handlers.RETURN_DUNGEON_EXPEDITION = function(payloadJson)
+			if payloadJson == "LEAGUE" then
+				_UIScreenStateLogic:OpenExclusive("LEAGUE_ENTRY")
+				_LeagueEntryUILogic:ResumeAfterEquipment()
+			else
+				_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+				_ExpeditionDispatchUILogic:ResumeAfterEquipment()
+			end
+		end
 		handlers.OPEN_EXPEDITION_PROFILE = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("EXPEDITION_PROFILE")
 			_ExpeditionProfileUILogic:Open()
+		end
+		handlers.OPEN_MAGIC_ENGRAVING = function(payloadJson)
+			local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or nil
+			_UIScreenStateLogic:OpenExclusive("MAGIC_ENGRAVING")
+			_MagicEngravingUILogic:Open(payload)
+		end
+		handlers.RETURN_MAGIC_ENGRAVING_PARENT = function(payloadJson)
+			local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
+			local parentScreen = payload.parentScreen or "MANAGEMENT"
+			_UIScreenStateLogic:OpenExclusive(parentScreen)
+			if parentScreen == "MANAGEMENT" then
+				_ExpeditionMaintenanceUILogic:Open()
+			end
 		end
 		handlers.CLOSE_OVERLAY = function(payloadJson) _UIScreenOverlayOwnerLogic:Restore() end
 	end

@@ -250,23 +250,307 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildMagicEngravingPreflight(table data, string itemInstanceId, string tier, string stat,
-			integer expectedVersion, string operationId, table resource)
-		-- Validates engraving inventory, item, scroll, and wallet state before any aggregate mutates.
+	method void EnsureItemEngravingSockets(table item)
+		-- Repairs the three-socket shape and migrates the legacy single engraving without losing its value tier.
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return
+		end
+		if type(item.engravingSockets) ~= "table" then
+			item.engravingSockets = {}
+		end
+		for socketIndex = 1, 3 do
+			local socket = item.engravingSockets[socketIndex]
+			if type(socket) ~= "table" then
+				item.engravingSockets[socketIndex] = {
+					socketIndex = socketIndex, optionType = "", tier = "", value = 0, occupied = false
+				}
+			else
+				socket.socketIndex = socketIndex
+				socket.optionType = socket.optionType or ""
+				socket.tier = socket.tier or ""
+				socket.value = tonumber(socket.value) or 0
+				socket.occupied = (socket.occupied == true or (socket.optionType ~= "" and socket.tier ~= ""))
+					and socket.optionType ~= "" and socket.tier ~= ""
+			end
+		end
+		if item.engraving ~= nil then
+			local stat = string.upper(item.engraving.stat or "")
+			local opt = "STAT_" .. stat
+			local legacyTier = string.upper(item.engraving.tier or "")
+			local newTier = "T2"
+			if legacyTier == "HIGH" then
+				newTier = "T7"
+			elseif legacyTier == "MID" then
+				newTier = "T5"
+			end
+			if item.engravingSockets[1].occupied ~= true and self:IsEngravingStat(string.lower(stat)) then
+				local val = _SkillEconomyCatalogLogic:ResolveValue(opt, newTier)
+				item.engravingSockets[1] = {
+					socketIndex = 1, optionType = opt, tier = newTier, value = val, occupied = true
+				}
+			end
+			item.engraving = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplyChaosEngraving(table data, string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
+		-- Applies a weighted random slot option and preserves the higher of the old and rolled tiers.
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		if data.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
 		end
 		if data.dataVersion ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
 		end
-		local rule = self:EngravingRule(tier)
-		if rule == nil or not self:IsEngravingStat(stat) then
+		if socketIndex < 1 or socketIndex > 3 then
+			return { ok = false, code = "SOCKET_INDEX_INVALID", mutated = false, version = data.dataVersion }
+		end
+		local item = data.items[itemInstanceId]
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
+			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
+		end
+		local scrollId = "engraving_scroll_chaos"
+		if (data.stackables[scrollId] or 0) < 1 then
+			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
+		end
+		self:EnsureItemEngravingSockets(item)
+		local rolledOption = _SkillEconomyCatalogLogic:RollChaosOption(item.slot or "WEAPON")
+		if rolledOption == nil then
+			return { ok = false, code = "OPTION_POOL_EMPTY", mutated = false, version = data.dataVersion }
+		end
+		local rolledTier = _SkillEconomyCatalogLogic:RollEngravingTier()
+		local existingSocket = item.engravingSockets[socketIndex]
+		local oldRank = 0
+		if existingSocket ~= nil and existingSocket.occupied and existingSocket.tier ~= "" then
+			local oldRule = _SkillEconomyCatalogLogic:GetEngravingRule(existingSocket.tier)
+			if oldRule ~= nil then
+				oldRank = oldRule.rank or 0
+			end
+		end
+		local newRule = _SkillEconomyCatalogLogic:GetEngravingRule(rolledTier)
+		local newRank = newRule ~= nil and newRule.rank or 1
+		local finalRank = math.max(oldRank, newRank)
+		local finalTier = "T" .. tostring(finalRank)
+		local finalOption = rolledOption.optionType
+		local finalValue = _SkillEconomyCatalogLogic:ResolveValue(finalOption, finalTier)
+		local previous = existingSocket ~= nil and {
+			socketIndex = existingSocket.socketIndex,
+			optionType = existingSocket.optionType,
+			tier = existingSocket.tier,
+			value = existingSocket.value,
+			occupied = existingSocket.occupied
+		} or nil
+
+		data.stackables[scrollId] = (data.stackables[scrollId] or 0) - 1
+		item.engravingSockets[socketIndex] = {
+			socketIndex = socketIndex,
+			optionType = finalOption,
+			tier = finalTier,
+			value = finalValue,
+			occupied = true
+		}
+		data.appliedOps[operationId] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = operationId
+		return {
+			ok = true,
+			code = "OK",
+			mutated = true,
+			version = data.dataVersion,
+			socket = item.engravingSockets[socketIndex],
+			replacedSocket = previous
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplyTargetedEngraving(table data, string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedVersion, string operationId)
+		-- Applies one targeted option scroll while preserving the higher of the existing and rolled tiers.
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		if socketIndex < 1 or socketIndex > 3 then
+			return { ok = false, code = "SOCKET_INDEX_INVALID", mutated = false, version = data.dataVersion }
+		end
+		local item = data.items[itemInstanceId]
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
+			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
+		end
+		local normalizedScrollItemId = string.lower(scrollItemId or "")
+		local target = _SkillEconomyCatalogLogic:ResolveTargetedScroll(normalizedScrollItemId)
+		if target == nil or target.slot ~= string.upper(item.slot or "") then
+			return { ok = false, code = "TARGETED_SCROLL_SLOT_MISMATCH", mutated = false, version = data.dataVersion }
+		end
+		if (data.stackables[normalizedScrollItemId] or 0) < 1 then
+			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
+		end
+		self:EnsureItemEngravingSockets(item)
+		local rolledTier = _SkillEconomyCatalogLogic:RollEngravingTier()
+		local existingSocket = item.engravingSockets[socketIndex]
+		local oldRank = 0
+		if existingSocket ~= nil and existingSocket.occupied and existingSocket.tier ~= "" then
+			local oldRule = _SkillEconomyCatalogLogic:GetEngravingRule(existingSocket.tier)
+			if oldRule ~= nil then
+				oldRank = oldRule.rank or 0
+			end
+		end
+		local newRule = _SkillEconomyCatalogLogic:GetEngravingRule(rolledTier)
+		local newRank = newRule ~= nil and newRule.rank or 1
+		local finalRank = math.max(oldRank, newRank)
+		local finalTier = "T" .. tostring(finalRank)
+		local finalOption = target.optionType
+		local finalValue = _SkillEconomyCatalogLogic:ResolveValue(finalOption, finalTier)
+		local previous = existingSocket ~= nil and {
+			socketIndex = existingSocket.socketIndex,
+			optionType = existingSocket.optionType,
+			tier = existingSocket.tier,
+			value = existingSocket.value,
+			occupied = existingSocket.occupied
+		} or nil
+
+		data.stackables[normalizedScrollItemId] = (data.stackables[normalizedScrollItemId] or 0) - 1
+		item.engravingSockets[socketIndex] = {
+			socketIndex = socketIndex,
+			optionType = finalOption,
+			tier = finalTier,
+			value = finalValue,
+			occupied = true
+		}
+		data.appliedOps[operationId] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = operationId
+		return {
+			ok = true,
+			code = "OK",
+			mutated = true,
+			version = data.dataVersion,
+			socket = item.engravingSockets[socketIndex],
+			replacedSocket = previous
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplyEngravingRefine(table data, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedVersion, string operationId)
+		-- Rerolls only the tier of an occupied socket. If protectDowngrade is true, never downgrades its existing tier.
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		if socketIndex < 1 or socketIndex > 3 then
+			return { ok = false, code = "SOCKET_INDEX_INVALID", mutated = false, version = data.dataVersion }
+		end
+		local item = data.items[itemInstanceId]
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
+			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
+		end
+		local stoneId = "engraving_refine_stone"
+		if (data.stackables[stoneId] or 0) < 1 then
+			return { ok = false, code = "REFINE_STONE_LOW", mutated = false, version = data.dataVersion }
+		end
+		self:EnsureItemEngravingSockets(item)
+		local existingSocket = item.engravingSockets[socketIndex]
+		if existingSocket == nil or not existingSocket.occupied or existingSocket.optionType == "" then
+			return { ok = false, code = "SOCKET_EMPTY_CANNOT_REFINE", mutated = false, version = data.dataVersion }
+		end
+		local rolledTier = _SkillEconomyCatalogLogic:RollEngravingTier()
+		local oldRule = _SkillEconomyCatalogLogic:GetEngravingRule(existingSocket.tier)
+		local oldRank = oldRule ~= nil and (oldRule.rank or 0) or 0
+		local newRule = _SkillEconomyCatalogLogic:GetEngravingRule(rolledTier)
+		local newRank = newRule ~= nil and (newRule.rank or 1) or 1
+		local finalRank = newRank
+		local finalTier = rolledTier
+		if protectDowngrade == true then
+			finalRank = math.max(oldRank, newRank)
+			finalTier = "T" .. tostring(finalRank)
+		end
+		local finalOption = existingSocket.optionType
+		local finalValue = _SkillEconomyCatalogLogic:ResolveValue(finalOption, finalTier)
+		local previous = {
+			socketIndex = existingSocket.socketIndex,
+			optionType = existingSocket.optionType,
+			tier = existingSocket.tier,
+			value = existingSocket.value,
+			occupied = existingSocket.occupied
+		}
+
+		data.stackables[stoneId] = (data.stackables[stoneId] or 0) - 1
+		item.engravingSockets[socketIndex] = {
+			socketIndex = socketIndex,
+			optionType = finalOption,
+			tier = finalTier,
+			value = finalValue,
+			occupied = true
+		}
+		data.appliedOps[operationId] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = operationId
+		return {
+			ok = true,
+			code = "OK",
+			mutated = true,
+			version = data.dataVersion,
+			socket = item.engravingSockets[socketIndex],
+			replacedSocket = previous,
+			protectDowngrade = protectDowngrade == true,
+			rolledTier = rolledTier,
+			finalTier = finalTier
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPendingEngravingChoice(table data, string itemInstanceId)
+		-- Treats an unresolved chaos choice as a mutation lock without changing the user's lock flag.
+		local pending = data ~= nil and data.pendingEngravingChoice or nil
+		return pending ~= nil and pending.itemInstanceId == itemInstanceId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPrepareChaosEngraving(table data, string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion, pendingChoice = data.pendingEngravingChoice }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		if socketIndex < 1 or socketIndex > 3 then
+			return { ok = false, code = "SOCKET_INDEX_INVALID", mutated = false, version = data.dataVersion }
+		end
+		if data.pendingEngravingChoice ~= nil then
 			return {
-				ok = false, code = "ENGRAVING_SCROLL_INVALID",
-				mutated = false, version = data.dataVersion
+				ok = true,
+				code = "OK",
+				mutated = false,
+				version = data.dataVersion,
+				pendingChoice = data.pendingEngravingChoice
 			}
 		end
 		local item = data.items[itemInstanceId]
@@ -276,47 +560,188 @@ script PlayerInventorySupportLogic extends Logic
 		if item.locked == true then
 			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
 		end
-		local scrollId = "engraving_scroll_" .. string.lower(tier) .. "_" .. stat
+		local scrollId = "engraving_scroll_chaos"
 		if (data.stackables[scrollId] or 0) < 1 then
-			return {
-				ok = false, code = "ENGRAVING_SCROLL_LOW",
-				mutated = false, version = data.dataVersion
-			}
+			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
 		end
-		if resource == nil or resource.wallet == nil then
-			return {
-				ok = false, code = "RESOURCE_LOAD_NOT_READY",
-				mutated = false, version = data.dataVersion
-			}
+		self:EnsureItemEngravingSockets(item)
+		local rolledOption = _SkillEconomyCatalogLogic:RollChaosOption(item.slot or "WEAPON")
+		if rolledOption == nil then
+			return { ok = false, code = "OPTION_POOL_EMPTY", mutated = false, version = data.dataVersion }
 		end
-		for key, amount in pairs(rule.costs) do
-			if (resource.wallet[key] or 0) < amount then
-				return {
-					ok = false, code = "RESOURCE_LOW_" .. key,
-					mutated = false, version = data.dataVersion
-				}
+		local rolledTier = _SkillEconomyCatalogLogic:RollEngravingTier()
+		local rolledValue = _SkillEconomyCatalogLogic:ResolveValue(rolledOption.optionType, rolledTier)
+		local existingSocket = item.engravingSockets[socketIndex]
+		local previous = existingSocket ~= nil and {
+			socketIndex = existingSocket.socketIndex,
+			optionType = existingSocket.optionType or "",
+			tier = existingSocket.tier or "",
+			value = existingSocket.value or 0,
+			occupied = existingSocket.occupied == true
+		} or {
+			socketIndex = socketIndex,
+			optionType = "",
+			tier = "",
+			value = 0,
+			occupied = false
+		}
+		local candidate = {
+			socketIndex = socketIndex,
+			optionType = rolledOption.optionType,
+			tier = rolledTier,
+			value = rolledValue,
+			occupied = true
+		}
+		local token = "chaos-" .. _UtilLogic:NewGuid()
+		data.stackables[scrollId] = (data.stackables[scrollId] or 0) - 1
+		data.pendingEngravingChoice = {
+			schemaVersion = 1,
+			token = token,
+			itemInstanceId = itemInstanceId,
+			socketIndex = socketIndex,
+			prepareOperationId = operationId,
+			previousSocket = previous,
+			candidateSocket = candidate,
+			createdInventoryVersion = data.dataVersion
+		}
+		data.appliedOps[operationId] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = operationId
+		return {
+			ok = true,
+			code = "OK",
+			mutated = true,
+			version = data.dataVersion,
+			pendingChoice = data.pendingEngravingChoice
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildResolveChaosEngraving(table data, string token, string choice, integer expectedVersion, string operationId)
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		if choice ~= "APPLY_CANDIDATE" and choice ~= "KEEP_PREVIOUS" then
+			return { ok = false, code = "CHAOS_CHOICE_INVALID", mutated = false, version = data.dataVersion }
+		end
+		local pending = data.pendingEngravingChoice
+		if pending == nil or pending.token ~= token then
+			return { ok = false, code = "CHAOS_CHOICE_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		local item = data.items ~= nil and data.items[pending.itemInstanceId] or nil
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			if choice ~= "KEEP_PREVIOUS" then
+				return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 			end
+			-- A legacy orphan can be dismissed, but never recreates equipment or refunds a consumed roll.
+			data.pendingEngravingChoice = nil
+			data.appliedOps[operationId] = true
+			data.dataVersion = (data.dataVersion or 1) + 1
+			data.lastActionId = operationId
+			log("DE-GDD09 CHAOS_ORPHAN_CLEARED item=" .. tostring(pending.itemInstanceId))
+			return { ok = true, code = "OK", mutated = true, itemMutated = false,
+				version = data.dataVersion, choice = choice, orphanCleared = true,
+				itemInstanceId = pending.itemInstanceId }
+		end
+		self:EnsureItemEngravingSockets(item)
+		local itemMutated = false
+		if choice == "APPLY_CANDIDATE" then
+			item.engravingSockets[pending.socketIndex] = pending.candidateSocket
+			itemMutated = true
+		end
+		data.pendingEngravingChoice = nil
+		data.appliedOps[operationId] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = operationId
+		return {
+			ok = true,
+			code = "OK",
+			mutated = true,
+			itemMutated = itemMutated,
+			version = data.dataVersion,
+			socket = item.engravingSockets[pending.socketIndex],
+			choice = choice,
+			itemInstanceId = pending.itemInstanceId
+		}
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table BuildMagicEngravingPreflight(table data, string itemInstanceId, string tier, string stat,
+			integer expectedVersion, string operationId, table resource)
+		-- Validates the retained LOW/MID/HIGH compatibility scroll path before it maps to socket 1.
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		local item = data.items[itemInstanceId]
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
+			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
+		end
+		local tierKey = string.upper(tier or "")
+		local statKey = string.lower(stat or "")
+		if (tierKey ~= "LOW" and tierKey ~= "MID" and tierKey ~= "HIGH") or not self:IsEngravingStat(statKey) then
+			return { ok = false, code = "ENGRAVING_SCROLL_INVALID", mutated = false, version = data.dataVersion }
+		end
+		local scrollId = "engraving_scroll_" .. string.lower(tierKey) .. "_" .. statKey
+		if (data.stackables[scrollId] or 0) < 1 then
+			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
 		end
 		return {
 			ok = true, code = "OK", ready = true, mutated = false, version = data.dataVersion,
-			rule = rule, scrollId = scrollId
+			scrollId = scrollId
 		}
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildApplyMagicEngraving(table data, string itemInstanceId, string tier, string stat,
 			string operationId, table rule, string scrollId)
-		-- Applies a preflighted engraving to decoded inventory data.
+		-- Legacy fallback execution mapping to socket 1
 		local item = data.items[itemInstanceId]
-		local previous = item.engraving
-		data.stackables[scrollId] -= 1
-		item.engraving = { stat = stat, amount = rule.amount, tier = string.upper(tier) }
+		self:EnsureItemEngravingSockets(item)
+		data.stackables[scrollId] = (data.stackables[scrollId] or 0) - 1
+		local opt = "STAT_" .. string.upper(stat)
+		local legacyTier = string.upper(tier or "")
+		local newTier = "T2"
+		if legacyTier == "HIGH" then newTier = "T7" elseif legacyTier == "MID" then newTier = "T5" end
+		local existingSocket = item.engravingSockets[1]
+		local existingRule = existingSocket ~= nil and existingSocket.occupied == true
+			and _SkillEconomyCatalogLogic:GetEngravingRule(existingSocket.tier or "") or nil
+		local requestedRule = _SkillEconomyCatalogLogic:GetEngravingRule(newTier)
+		local finalRank = math.max(existingRule ~= nil and (existingRule.rank or 0) or 0,
+			requestedRule ~= nil and (requestedRule.rank or 1) or 1)
+		local finalTier = "T" .. tostring(finalRank)
+		local val = _SkillEconomyCatalogLogic:ResolveValue(opt, finalTier)
+		item.engravingSockets[1] = {
+			socketIndex = 1,
+			optionType = opt,
+			tier = finalTier,
+			value = val,
+			occupied = true
+		}
+		item.engraving = nil
 		data.appliedOps[operationId] = true
-		data.dataVersion += 1
+		data.dataVersion = (data.dataVersion or 1) + 1
 		data.lastActionId = operationId
 		return {
 			ok = true, code = "OK", mutated = true, version = data.dataVersion,
-			engraving = item.engraving, replacedEngraving = previous
+			socket = item.engravingSockets[1]
 		}
 	end
 
@@ -410,7 +835,9 @@ script PlayerInventorySupportLogic extends Logic
 			physicalReductionBp = 0, magicReductionBp = 0, statusReductionBp = 0,
 			magicDamageBp = 0, healingDoneBp = 0, activeCooldownBp = 0, activeAttackSkillDamageBp = 0,
 			shieldEffectBp = 0, ambushDamageBp = 0, injuryResistBp = 0, precisionHitBp = 0,
-			powerScore = 0, masterOptions = {}, equipmentEntries = {}, scoutEntries = {},
+			accuracyBp = 0, evasionBp = 0,
+			elementAttackFlat = { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 },
+			powerScore = 0, engravingPowerScore = 0, masterOptions = {}, equipmentEntries = {}, scoutEntries = {},
 			elementResistBp = { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 },
 			rangeMilli = 0, preferredRangeMilli = 0, speedPerTick = 0, attackIntervalMs = 0,
 			weaponType = "", attackType = "", attackElement = "", elementShareBp = 0,
@@ -458,6 +885,47 @@ script PlayerInventorySupportLogic extends Logic
 				result.elementResistBp.ICE += elementResists.ICE or bonuses.iceResistBp or 0
 				result.elementResistBp.ELECTRIC += elementResists.ELECTRIC or bonuses.electricResistBp or 0
 				result.elementResistBp.POISON += elementResists.POISON or bonuses.poisonResistBp or 0
+
+				-- Socket Engraving bonuses
+				self:EnsureItemEngravingSockets(item)
+				if item.engravingSockets ~= nil then
+					for _, socket in ipairs(item.engravingSockets) do
+						if socket ~= nil and socket.occupied and socket.optionType ~= "" and socket.tier ~= "" then
+							local opt = socket.optionType
+							local val = socket.value or 0
+							if opt == "PHYSICAL_REDUCTION" then
+								result.physicalReductionBp += val
+							elseif opt == "MAGIC_REDUCTION" then
+								result.magicReductionBp += val
+							elseif opt == "ELEMENT_RESIST_FIRE" then
+								result.elementResistBp.FIRE += val
+							elseif opt == "ELEMENT_RESIST_ICE" then
+								result.elementResistBp.ICE += val
+							elseif opt == "ELEMENT_RESIST_ELECTRIC" then
+								result.elementResistBp.ELECTRIC += val
+							elseif opt == "ELEMENT_RESIST_POISON" then
+								result.elementResistBp.POISON += val
+							elseif opt == "ACCURACY" then
+								result.accuracyBp += val
+							elseif opt == "EVASION" then
+								result.dodgeBp += val
+								result.evasionBp += val
+							elseif opt == "ELEMENT_ATTACK_FIRE" then
+								result.elementAttackFlat.FIRE = (result.elementAttackFlat.FIRE or 0) + val
+							elseif opt == "ELEMENT_ATTACK_ICE" then
+								result.elementAttackFlat.ICE = (result.elementAttackFlat.ICE or 0) + val
+							elseif opt == "ELEMENT_ATTACK_ELECTRIC" then
+								result.elementAttackFlat.ELECTRIC = (result.elementAttackFlat.ELECTRIC or 0) + val
+							elseif opt == "ELEMENT_ATTACK_POISON" then
+								result.elementAttackFlat.POISON = (result.elementAttackFlat.POISON or 0) + val
+							end
+							local socketPower = _SkillEconomyCatalogLogic:ResolveEngravingPower(opt, socket.tier)
+							result.powerScore += socketPower
+							result.engravingPowerScore += socketPower
+						end
+					end
+				end
+
 				if item.slot == "WEAPON" then
 					result.rangeMilli = bonuses.rangeMilli or 0
 					result.preferredRangeMilli = bonuses.preferredRangeMilli or 0
@@ -557,6 +1025,20 @@ script PlayerInventorySupportLogic extends Logic
 				data.growthDataVersion = 2
 				schemaTwoChanged = true
 				log("DE-GDD09 INVENTORY_MATERIAL_MIGRATION_OK convertedItems=" .. tostring(convertedCount) .. " convertedQty=" .. tostring(convertedQty))
+			end
+			if (data.growthDataVersion or 0) < 3 then
+				local migratedCount = 0
+				if data.items ~= nil then
+					for itemId, item in pairs(data.items) do
+						if itemId ~= "schemaVersion" and type(item) == "table" and item.kind == "EQUIPMENT" then
+							self:EnsureItemEngravingSockets(item)
+							migratedCount += 1
+						end
+					end
+				end
+				data.growthDataVersion = 3
+				schemaTwoChanged = true
+				log("DE-GDD09 INVENTORY_ENGRAVING_3SOCKET_MIGRATION_OK migratedItems=" .. tostring(migratedCount))
 			end
 			if schemaTwoChanged then
 				data.dataVersion = (data.dataVersion or 1) + 1

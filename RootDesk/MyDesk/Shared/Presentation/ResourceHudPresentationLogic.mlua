@@ -30,25 +30,34 @@ script ResourceHudPresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string BuildText(any gold, any energy, any wallet)
+	method string BuildText(any gold, any energy, any wallet, any hideEnergyLabel)
 		-- Builds the shared gold/energy/cash strip used by headquarters and expedition HUDs.
 		local fields = self:ParseWalletFields(energy, wallet)
-		return _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(gold or 0)
-			.. _PresentationCopyCatalogLogic:Text("ui.expedition.030")
+		local hideEnergy = hideEnergyLabel == true
+		local mesoPrefix = hideEnergy and "       " or _PresentationCopyCatalogLogic:Text("ui.expedition.001")
+		local energySep = hideEnergy and "         " or _PresentationCopyCatalogLogic:Text("ui.expedition.030")
+		return mesoPrefix .. tostring(gold or 0)
+			.. energySep
 			.. tostring(fields.energyCurrent) .. "/" .. tostring(fields.energyMax)
 			.. _PresentationCopyCatalogLogic:Text("ui.expedition.031") .. tostring(fields.dimensionCrystal)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyToText(TextGUIRendererComponent textRenderer, any gold, any energy, any wallet)
+	method void ApplyToText(TextGUIRendererComponent textRenderer, any gold, any energy, any wallet, any hideEnergyLabel)
 		-- Applies the shared resource strip to one TextGUIRenderer when bound.
-		-- Typed instead of `any` so the audit gate can see the `.Text` write; both call sites
-		-- (HeadquartersUILogic.ResourceHudText, ExpeditionPresentationUILogic.GoldText) already
-		-- declare TextGUIRendererComponent properties.
 		if not isvalid(textRenderer) then
 			return
 		end
-		textRenderer.Text = self:BuildText(gold, energy, wallet)
+		textRenderer.Text = self:BuildText(gold, energy, wallet, hideEnergyLabel)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAnimatedGold(TextGUIRendererComponent textRenderer, any displayGold, any energy, any wallet)
+		-- Applies animated gold while preserving current energy and crystal values.
+		if not isvalid(textRenderer) then
+			return
+		end
+		textRenderer.Text = self:BuildText(displayGold, energy, wallet, false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -61,4 +70,3 @@ script ResourceHudPresentationLogic extends Logic
 	end
 
 end
-

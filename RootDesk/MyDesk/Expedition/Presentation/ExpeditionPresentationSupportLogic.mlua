@@ -3,7 +3,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 	property table RegisteredViews = nil
 
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, ExpeditionPresentationUILogic view)
+	method void RegisterView(string sessionKey, any view)
 		if self.RegisteredViews == nil then
 			self.RegisteredViews = {}
 		end
@@ -11,7 +11,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method ExpeditionPresentationUILogic GetRegisteredView(string sessionKey)
+	method any GetRegisteredView(string sessionKey)
 		if self.RegisteredViews == nil then
 			return nil
 		end
@@ -90,21 +90,70 @@ script ExpeditionPresentationSupportLogic extends Logic
 				view:SetUiState("ERROR", "INVALID_PAYLOAD")
 				return
 			end
-			if result.snapshot ~= nil then
-				view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
-				view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
-			else
-				view:ApplyResourceHud(result.gold, nil, nil)
+
+			local previousSnapshot = nil
+			if view.SnapshotJson ~= nil and view.SnapshotJson ~= "" then
+				pcall(function() previousSnapshot = _HttpService:JSONDecode(view.SnapshotJson) end)
 			end
-			view.ResultText.Text = _ReportProjectorLogic:Project(result.reportFacts, result.cargo)
-			view.SettlementShown = true
-			view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
-			view:SetScreen("RESULT")
-			log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
-			if result.snapshot ~= nil then
-				_PostSettlementGrowthQueueLogic:BeginWithSnapshot(result.snapshot, "OPEN_DUNGEON_EXPEDITION")
+			local prevGold = previousSnapshot ~= nil and previousSnapshot.gold or 0
+			local newGold = result.snapshot ~= nil and result.snapshot.gold or (prevGold + (result.cargo and result.cargo.gold or 0))
+
+			local function ContinueClaimResult()
+				if result.snapshot ~= nil then
+					view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
+					view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
+				else
+					view:ApplyResourceHud(result.gold, nil, nil)
+				end
+				view.ResultText.Text = _ReportProjectorLogic:Project(result.reportFacts, result.cargo)
+				view.SettlementShown = true
+				view.LeagueSettlementFlowOwnsResult = false
+				view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
+				view:SetScreen("RESULT")
+				log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
+
+				local hasLeagueSettlement = result.league ~= nil
+					and result.league.settlement ~= nil
+					and result.league.settlement.available == true
+
+				if hasLeagueSettlement then
+					local nextRoute = "OPEN_PRODUCT_HOME"
+					view.LeagueSettlementFlowOwnsResult = true
+					local started = _LeagueSettlementFlowLogic:TryStartSettlementFlow(result.league, function()
+						view.SettlementShown = false
+						view.LeagueSettlementFlowOwnsResult = false
+						view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
+						if result.snapshot ~= nil then
+							_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, true)
+						else
+							_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, true)
+						end
+					end)
+					if not started then
+						log_error("DE-LEAGUE SETTLEMENT_FLOW_START_FAILED")
+						view:SetUiState("ERROR", "LEAGUE_SETTLEMENT_FLOW_FAILED")
+					end
+				else
+					local nextRoute = "OPEN_DUNGEON_EXPEDITION"
+					if result.snapshot ~= nil then
+						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, false)
+					else
+						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, false)
+					end
+				end
+			end
+
+			if result.cargo ~= nil and result.cargo.manaSettlement ~= nil and #(result.cargo.manaSettlement.rows or {}) > 0 then
+				_RewardSummaryUILogic:OpenFinalSettlement({
+					cargo = result.cargo,
+					previousGold = prevGold,
+					newGold = newGold,
+					energy = previousSnapshot and previousSnapshot.energy or (result.snapshot and result.snapshot.energy or nil),
+					wallet = previousSnapshot and previousSnapshot.wallet or (result.snapshot and result.snapshot.wallet or nil),
+					onCompleted = ContinueClaimResult
+				})
 			else
-				_PostSettlementGrowthQueueLogic:BeginWithLoad("OPEN_DUNGEON_EXPEDITION")
+				ContinueClaimResult()
 			end
 		end
 	end
@@ -290,7 +339,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportEnsureReplayStateTables(ExpeditionPresentationUILogic view)
+	method void SupportEnsureReplayStateTables(any view)
 		-- Guarantees every mutable replay map exists before the first context is built. The context
 		-- shares these by reference, so a nil here made the view hand over a table nothing owned and
 		-- a leaf's writes could vanish - the reason each leaf carried its own `or {}` guard.
@@ -568,7 +617,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Keeps the home resource strip in sync: gold, energy, and premium cash.
-		_ResourceHudPresentationLogic:ApplyToText(view.GoldText, gold, energy, wallet)
+		_ResourceHudPresentationLogic:ApplyToText(view.GoldText, gold, energy, wallet, false)
 		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "PRESENTATION")
 	end
 
@@ -591,6 +640,8 @@ script ExpeditionPresentationSupportLogic extends Logic
 				message = _PresentationCopyCatalogLogic:Text("ui.expedition.028")
 			elseif code == "RUN_DATA_INVALID" or code == "RUN_STATE_UNSUPPORTED" or code == "RUN_NODE_INVALID" then
 				message = _PresentationCopyCatalogLogic:Text("ui.expedition.029")
+			elseif code == "INVENTORY_FULL" then
+				message = _PresentationCopyCatalogLogic:Text("ui.manual.inventory_full")
 			end
 			view.ErrorText.Text = message .. "\n" .. code
 		end

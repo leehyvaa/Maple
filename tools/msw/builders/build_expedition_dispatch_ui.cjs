@@ -175,29 +175,18 @@ for (const [index, y] of [[1, 165], [2, 10], [3, -145]]) {
     `ScreenRoot/Window/Content/SquadStep/Squad${index}Button`,
     `${index}소대  ·  출격 안 함`,
     {
-      pos: [-240, y],
-      rect_size: [860, 142],
+      pos: [-120, y],
+      rect_size: [1100, 142],
       font_size: 28,
       image_ruid: index === 1 ? R.ok : R.button,
     },
   );
-  const memberGroupPath = `ScreenRoot/Window/Content/SquadStep/Squad${index}Button/MemberGroup`;
-  if (b.find(memberGroupPath)) {
-    b.patch(memberGroupPath, { pos: [-208, -12], rect_size: [444, 96] });
-  }
-  const infoPath = `ScreenRoot/Window/Content/SquadStep/Squad${index}Button/InfoPanel`;
-  if (b.find(infoPath)) {
-    b.patch(infoPath, { pos: [175, 0], rect_size: [290, 116] });
-    b.patch(`${infoPath}/StatusText`, { pos: [16, -18], rect_size: [258, 32] });
-    b.patch(`${infoPath}/SummaryText`, { pos: [16, -53], rect_size: [155, 28] });
-    b.patch(`${infoPath}/PowerText`, { pos: [-16, -53], rect_size: [100, 28] });
-  }
   button(
     `ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit${index}Button`,
-    "긴급 탈출",
+    "원정 종료",
     {
-      pos: [310, y],
-      rect_size: [220, 110],
+      pos: [575, y],
+      rect_size: [250, 118],
       font_size: 25,
       image_ruid: R.danger,
       enable: false,
@@ -222,7 +211,7 @@ b.panel("ScreenRoot/ManualEmergencyConfirmRoot/Dim", {
 panel("ScreenRoot/ManualEmergencyConfirmRoot/Window", {
   rect_size: [760, 440], image_ruid: R.modal, raycast: true,
 });
-text("ScreenRoot/ManualEmergencyConfirmRoot/Window/Title", "원정 포기", {
+text("ScreenRoot/ManualEmergencyConfirmRoot/Window/Title", "원정 종료", {
   anchor: "top-center", pos: [0, -42], pivot: [0.5, 1], rect_size: [660, 66],
   size: 36, bold: true, color: C.ink,
 });

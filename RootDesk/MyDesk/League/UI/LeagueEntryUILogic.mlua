@@ -1,57 +1,65 @@
 @Logic
 script LeagueEntryUILogic extends Logic
 
-	property Entity ScreenRoot = "b0c2fb40-64ec-4d9e-a423-d66643060adb"
+	property Entity ScreenRoot = "6779d41f-d0a5-4862-a8ea-077e13ff850b"
 
-	property TextGUIRendererComponent HeaderText = "c3bceb6c-bc1c-41e2-891d-5c7812dead2d"
+	property TextGUIRendererComponent HeaderText = "2ca1b172-b8ef-4ae1-996b-4ec87271435d"
 
-	property TextGUIRendererComponent StateText = "33e7274c-bbce-429d-a956-69d8547d62bd"
+	property TextGUIRendererComponent StateText = "bb3611d6-790f-402e-b8ab-09657568b828"
 
-	property TextGUIRendererComponent InfoText = "03855c58-db47-4d7a-bc65-1d35aa284376"
+	property TextGUIRendererComponent InfoText = "46dc23b5-e5a4-4c6b-b1b4-df77a03bea19"
 
-	property TextGUIRendererComponent PowerText = "c82a6702-3354-48b2-a40a-c77aca9a1b24"
+	property TextGUIRendererComponent PowerText = "ed163e83-2795-4676-86d3-1bc95a433ba6"
 
-	property TextGUIRendererComponent CandidateTitleText = "46bd0f93-c067-43f0-b1e3-b16dfde34a21"
+	property TextGUIRendererComponent SelectionText = "91db9528-4d30-4e5b-b318-8cbf0c25d8a8"
 
-	property TextGUIRendererComponent TeamNameText = "1236604f-3537-4e51-91b2-1fc2893ca45a"
+	property Entity DetailAvatar = "77335c8e-16bf-4134-8739-63a542366585"
 
-	property TextGUIRendererComponent Member1Text = "99631bd2-98fe-461b-bdf8-a09a04d39ae1"
+	property Entity DetailNameText = "2617f0dd-ef2a-4c75-b0f7-c022c950fe50"
 
-	property TextGUIRendererComponent Member2Text = "1fc410f0-4197-45e0-a533-8712934a948d"
+	property Entity DetailStatusText = "8e906f54-eb6e-443e-98aa-b1b9c8b74d69"
 
-	property TextGUIRendererComponent Member3Text = "a36ab362-2a35-487d-9939-cba1258d04af"
+	property Entity DetailStatsText = "adac4be3-40e5-403f-944d-15037450aa53"
 
-	property TextGUIRendererComponent TeamListText = "e7ad882c-1411-4ac3-90b3-046732a2f71b"
+	property Entity DetailEquipmentText = "6335ef89-7155-4f08-87f5-47a182d60e33"
 
-	property ButtonComponent BackButton = "ae887932-5b2c-4821-8130-75068915b1e9"
+	property TextGUIRendererComponent TeamNameText = "352f2c1d-ba46-4c87-8f4c-d315e9d374c7"
 
-	property ButtonComponent StartButton = "37a70b1e-4b22-4cbb-81cf-bedcd44f06fc"
+	property TextGUIRendererComponent Member1Text = "251a78b7-e651-408a-99e6-7db9b58ac18f"
 
-	property ButtonComponent ClearButton = "24fb41ba-9c94-4c95-8a81-c1f8d154769c"
+	property TextGUIRendererComponent Member2Text = "11b95ed7-a18c-4802-8b1d-9bc5af887af0"
 
-	property ButtonComponent Slot1Button = "542465be-cecb-454b-9f94-bcf7bc554d1f"
+	property TextGUIRendererComponent Member3Text = "8827f6dc-d85a-4b86-8122-80c2e360e90c"
 
-	property ButtonComponent Slot2Button = "21c9c000-f9fb-4a14-aaf0-2560bb560752"
+	property TextGUIRendererComponent TeamListText = "e578bf66-679e-4c48-95e3-99eea67e37a7"
 
-	property ButtonComponent Slot3Button = "5adb90ca-2d21-441a-bb06-1dcd69127b19"
+	property ButtonComponent BackButton = "f5718a85-bdc4-41b1-80f3-ce65fdc25a68"
 
-	property ButtonComponent PrevPageButton = "eeea7b1d-681a-4902-9251-f43a83d8dbcd"
+	property ButtonComponent StartButton = "b0422d2e-1f12-4caf-9ec1-952dd0aa3d7b"
 
-	property ButtonComponent NextPageButton = "e79734c0-c1be-4d66-91c1-404a7f8129d6"
+	property ButtonComponent AutoProgressButton = "490b65af-19a0-49da-a421-005c2e52a801"
 
-	property ButtonComponent PrevTeamButton = "b6cec1b3-00d5-4977-865f-8ba9889e60ae"
+	property ButtonComponent ClearButton = "a70d22b6-65d4-4a35-940e-223dbfd11913"
 
-	property ButtonComponent NextTeamButton = "1ce5323f-69b9-4c01-a9c9-11e08a1e1adf"
+	property ButtonComponent EquipmentChangeButton = "39455b3a-cbf1-464f-9236-0284da946bed"
 
-	property integer CandidatePageSize = 8
+	property ButtonComponent PrevTeamButton = "e99182d6-76ef-4996-8d5c-fb867832ac7c"
 
-	property integer CandidatePage = 1
+	property ButtonComponent NextTeamButton = "739cec6c-cf5e-4efc-8b94-b508e0d5be4f"
 
 	property integer RivalIndex = 1
 
 	property boolean SessionActive = false
 
+	property boolean AutoProgress = false
+
+	property boolean AppearanceReady = false
+
+	property integer RenderGeneration = 0
+
 	property string PendingActionId = ""
+
+	property string SelectedDetailCharacterId = ""
 
 	property any Candidates = nil
 
@@ -63,6 +71,16 @@ script LeagueEntryUILogic extends Logic
 
 	property any Handlers = nil
 
+	property any MemberRecycler = nil
+
+	property table MemberEntries = nil
+
+	property table MemberAvatarEntities = nil
+
+	property table MemberCellIndexes = nil
+
+	property table MemberCellBindings = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Wires the league entry screen controls once for the whole client session.
@@ -70,36 +88,43 @@ script LeagueEntryUILogic extends Logic
 		self.Candidates = {}
 		self.Rivals = {}
 		self.Handlers = {}
+		self.MemberEntries = {}
+		self.MemberAvatarEntities = {}
+		self.MemberCellIndexes = {}
+		self.MemberCellBindings = {}
+		self:WireRosterRecycler()
 		self:WireControls()
 		log("DE-LEAGUE ENTRY_UI_READY")
 	end
 
 	@ExecSpace("ClientOnly")
+	method void WireRosterRecycler()
+		-- Uses the same four-column recycled roster cells as expedition dispatch.
+		local scroll = _EntityService:GetEntityByPath(
+			"/ui/LeagueEntryUI/ScreenRoot/Window/ContentRoot/MyPanel/MemberScroll")
+		if not isvalid(scroll) or scroll.RecycleScrollView == nil then
+			log_error("DE-LEAGUE ENTRY_RECYCLE_MISSING")
+			return
+		end
+		self.MemberRecycler = scroll.RecycleScrollView
+		self.MemberRecycler.onUpdateCell = function(index, entity)
+			self:UpdateCandidateCell(index, entity)
+		end
+		log("DE-LEAGUE ENTRY_ROSTER_READY mode=RECYCLE columns=4")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void WireControls()
-		-- Connects every static control on the league entry screen.
+		-- Connects the static controls; recycled candidate cells bind themselves on first use.
 		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.start = self.StartButton.Entity:ConnectEvent(ButtonClickEvent, self.StartMatch)
+		self.Handlers.autoProgress = self.AutoProgressButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.ToggleAutoProgress)
 		self.Handlers.clear = self.ClearButton.Entity:ConnectEvent(ButtonClickEvent, self.ClearSelection)
-		self.Handlers.prevPage = self.PrevPageButton.Entity:ConnectEvent(ButtonClickEvent, self.PreviousPage)
-		self.Handlers.nextPage = self.NextPageButton.Entity:ConnectEvent(ButtonClickEvent, self.NextPage)
+		self.Handlers.equipment = self.EquipmentChangeButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.OpenEquipmentChange)
 		self.Handlers.prevTeam = self.PrevTeamButton.Entity:ConnectEvent(ButtonClickEvent, self.PreviousRival)
 		self.Handlers.nextTeam = self.NextTeamButton.Entity:ConnectEvent(ButtonClickEvent, self.NextRival)
-		for slotIndex = 1, 3 do
-			local capturedSlot = slotIndex
-			local slotButton = self:GetSlotButton(capturedSlot)
-			if isvalid(slotButton) then
-				self.Handlers["slot" .. tostring(capturedSlot)] = slotButton.Entity:ConnectEvent(ButtonClickEvent,
-					function() self:RemoveSlot(capturedSlot) end)
-			end
-		end
-		for cardIndex = 1, self.CandidatePageSize do
-			local capturedCard = cardIndex
-			local cardEntity = _EntityService:GetEntityByPath(self:BuildCandidatePath(capturedCard))
-			if isvalid(cardEntity) then
-				self.Handlers["cand" .. tostring(capturedCard)] = cardEntity:ConnectEvent(ButtonClickEvent,
-					function() self:ToggleCandidate(capturedCard) end)
-			end
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -110,56 +135,21 @@ script LeagueEntryUILogic extends Logic
 		end
 		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
 		self.StartButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.start)
+		self.AutoProgressButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.autoProgress)
 		self.ClearButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.clear)
-		self.PrevPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.prevPage)
-		self.NextPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.nextPage)
+		self.EquipmentChangeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.equipment)
 		self.PrevTeamButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.prevTeam)
 		self.NextTeamButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.nextTeam)
-		for slotIndex = 1, 3 do
-			local slotButton = self:GetSlotButton(slotIndex)
-			local connection = self.Handlers["slot" .. tostring(slotIndex)]
-			if connection ~= nil and isvalid(slotButton) then
-				slotButton.Entity:DisconnectEvent(ButtonClickEvent, connection)
+		for _, binding in pairs(self.MemberCellBindings or {}) do
+			if binding.connection ~= nil and isvalid(binding.entity) then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
 			end
 		end
-		for cardIndex = 1, self.CandidatePageSize do
-			local cardEntity = _EntityService:GetEntityByPath(self:BuildCandidatePath(cardIndex))
-			local connection = self.Handlers["cand" .. tostring(cardIndex)]
-			if connection ~= nil and isvalid(cardEntity) then
-				cardEntity:DisconnectEvent(ButtonClickEvent, connection)
-			end
+		if self.MemberRecycler ~= nil then
+			self.MemberRecycler.onUpdateCell = nil
 		end
 		self.Handlers = nil
-	end
-
-	@ExecSpace("ClientOnly")
-	method string BuildCandidatePath(integer cardIndex)
-		-- Resolves one candidate card entity path without adding a bound property per card.
-		return "/ui/LeagueEntryUI/ScreenRoot/Window/ContentRoot/MyPanel/Cand" .. tostring(cardIndex)
-	end
-
-	@ExecSpace("ClientOnly")
-	method ButtonComponent GetSlotButton(integer slotIndex)
-		-- Returns the roster slot button for the requested position.
-		if slotIndex == 1 then
-			return self.Slot1Button
-		end
-		if slotIndex == 2 then
-			return self.Slot2Button
-		end
-		return self.Slot3Button
-	end
-
-	@ExecSpace("ClientOnly")
-	method TextGUIRendererComponent GetMemberText(integer memberIndex)
-		-- Returns the rival roster line for the requested member position.
-		if memberIndex == 1 then
-			return self.Member1Text
-		end
-		if memberIndex == 2 then
-			return self.Member2Text
-		end
-		return self.Member3Text
+		self.MemberCellBindings = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -176,9 +166,15 @@ script LeagueEntryUILogic extends Logic
 	method void Open()
 		-- Opens the league entry screen and requests its server-authored options.
 		self.SessionActive = true
-		self.CandidatePage = 1
 		self.RivalIndex = 1
 		self.Selected = {}
+		self.SelectedDetailCharacterId = ""
+		-- A preload callback from a previous visit must not repaint this one's portraits.
+		self.RenderGeneration += 1
+		self.AppearanceReady = false
+		-- Manual progress is the default so a player who ignores the toggle drives the run themselves.
+		self.AutoProgress = false
+		self:RenderAutoProgress()
 		self.ScreenRoot.Enable = true
 		self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
 		self:SetState("LOADING")
@@ -187,16 +183,18 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Clears transient selection state when another screen takes over presentation.
+		-- Stops presentation callbacks while retaining the in-memory pick for equipment handoff.
+		-- Open() still clears it for every genuinely new league-entry visit.
 		self.SessionActive = false
 		self.PendingActionId = ""
-		self.Selected = {}
+		self.RenderGeneration += 1
+		self.AppearanceReady = false
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Returns to the product home without consuming a league pass.
-		self.SessionActive = false
+		self:ResetSession()
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -207,6 +205,20 @@ script LeagueEntryUILogic extends Logic
 		local labels = { LOADING = "ui.league.021", CONTENT = "ui.league.022",
 			SUBMITTING = "ui.league.023", ERROR = "ui.league.024" }
 		self.StateText.Text = _PresentationCopyCatalogLogic:Text(labels[state] or "ui.league.024")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowFailure(string code)
+		-- Names the blocking reason on the screen. A bare "request failed" leaves the player with no
+		-- action to take, so codes the player can actually resolve get their own copy.
+		local named = { LEAGUE_RUN_IN_PROGRESS = "ui.league.037",
+			LEAGUE_MATCH_ALREADY_OPEN = "ui.league.038" }
+		local key = named[code]
+		if key == nil then
+			self:SetState("ERROR")
+			return
+		end
+		self.StateText.Text = _PresentationCopyCatalogLogic:Text(key)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -244,37 +256,19 @@ script LeagueEntryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table GetPagedCandidates()
-		-- Returns the candidate rows visible on the current page.
-		local rows = {}
-		local all = self.Candidates or {}
-		local first = (self.CandidatePage - 1) * self.CandidatePageSize + 1
-		for offset = 0, self.CandidatePageSize - 1 do
-			table.insert(rows, all[first + offset])
-		end
-		return rows
-	end
-
-	@ExecSpace("ClientOnly")
-	method integer GetPageCount()
-		-- Returns the number of candidate pages for the current roster size.
-		local total = #(self.Candidates or {})
-		if total < 1 then
-			return 1
-		end
-		return math.max(1, math.ceil(total / self.CandidatePageSize))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ToggleCandidate(integer cardIndex)
-		-- Assigns or clears one member from the visible candidate card.
-		local candidate = self:GetPagedCandidates()[cardIndex]
+	method void ToggleCandidate(integer candidateIndex)
+		-- Shows the clicked member's detail, then toggles the yellow selection frame when fieldable.
+		local candidate = self.Candidates ~= nil and self.Candidates[candidateIndex] or nil
 		if candidate == nil then
 			return
 		end
+		self.SelectedDetailCharacterId = candidate.characterId
+		self:RenderCandidateDetail(candidate)
 		if candidate.available ~= true then
 			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.025"), {},
 				"INFO", "league", 2.0)
+			log("DE-LEAGUE ENTRY_MEMBER_DETAIL character=" .. tostring(candidate.characterId)
+				.. " available=false")
 			return
 		end
 		if self:IsSelected(candidate.characterId) then
@@ -286,6 +280,8 @@ script LeagueEntryUILogic extends Logic
 			end
 			self.Selected = kept
 			self:RenderSelection()
+			log("DE-LEAGUE ENTRY_MEMBER_TOGGLED character=" .. tostring(candidate.characterId)
+				.. " selected=false count=" .. tostring(self:CountSelected()))
 			return
 		end
 		if self:CountSelected() >= 3 then
@@ -295,16 +291,8 @@ script LeagueEntryUILogic extends Logic
 		end
 		table.insert(self.Selected, candidate.characterId)
 		self:RenderSelection()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RemoveSlot(integer slotIndex)
-		-- Clears one roster slot so another member can take the position.
-		if self.Selected == nil or self.Selected[slotIndex] == nil then
-			return
-		end
-		table.remove(self.Selected, slotIndex)
-		self:RenderSelection()
+		log("DE-LEAGUE ENTRY_MEMBER_TOGGLED character=" .. tostring(candidate.characterId)
+			.. " selected=true count=" .. tostring(self:CountSelected()))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -315,17 +303,22 @@ script LeagueEntryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PreviousPage()
-		-- Moves the candidate list one page back.
-		self.CandidatePage = math.max(1, self.CandidatePage - 1)
-		self:RenderSelection()
+	method void ToggleAutoProgress()
+		-- Switches this entry between watching an auto dispatch and driving the run node by node.
+		self.AutoProgress = not self.AutoProgress
+		self:RenderAutoProgress()
+		log("DE-LEAGUE ENTRY_AUTO_PROGRESS enabled=" .. tostring(self.AutoProgress))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void NextPage()
-		-- Moves the candidate list one page forward.
-		self.CandidatePage = math.min(self:GetPageCount(), self.CandidatePage + 1)
-		self:RenderSelection()
+	method void RenderAutoProgress()
+		-- Renders the auto-progress checkbox marker beside the dispatch button.
+		if not isvalid(self.AutoProgressButton) then
+			return
+		end
+		self.AutoProgressButton.Entity.TextGUIRendererComponent.Text =
+			(self.AutoProgress and "[V] " or "[  ] ")
+			.. _PresentationCopyCatalogLogic:Text("ui.league.036")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -351,64 +344,138 @@ script LeagueEntryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FindCandidateName(string characterId)
-		-- Resolves one selected member's display name from the candidate list.
+	method table FindCandidate(string characterId)
+		-- Resolves one candidate row by id for slot, portrait, and power rendering.
+		if characterId == nil or characterId == "" then
+			return nil
+		end
 		for _, candidate in ipairs(self.Candidates or {}) do
 			if candidate.characterId == characterId then
-				return tostring(candidate.displayName or characterId)
+				return candidate
 			end
 		end
-		return tostring(characterId)
+		return nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer FindCandidatePower(string characterId)
 		-- Resolves one selected member's matching power from the candidate list.
-		for _, candidate in ipairs(self.Candidates or {}) do
-			if candidate.characterId == characterId then
-				return candidate.power or 0
-			end
-		end
-		return 0
+		local candidate = self:FindCandidate(characterId)
+		return candidate ~= nil and (candidate.power or 0) or 0
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderSlots()
-		-- Renders the three roster slots and their empty-slot placeholders.
-		for slotIndex = 1, 3 do
-			local slotButton = self:GetSlotButton(slotIndex)
-			if isvalid(slotButton) then
-				local characterId = self.Selected ~= nil and self.Selected[slotIndex] or nil
-				slotButton.Entity.TextGUIRendererComponent.Text = characterId ~= nil
-					and self:FindCandidateName(characterId)
-					or _PresentationCopyCatalogLogic:Text("ui.league.027")
-			end
+	method string CandidateStateLabel(boolean locked, boolean selected)
+		-- Names the card state in words so tint is never the only cue.
+		if locked then
+			return _PresentationCopyCatalogLogic:Text("ui.league.041")
 		end
+		if selected then
+			return _PresentationCopyCatalogLogic:Text("ui.league.039")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.league.040")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CandidateEquipmentName(table item)
+		-- Uses the dispatch detail panel's localized equipment naming contract.
+		return _ExpeditionDispatchSelectionPolicyLogic:EquipmentDisplayName(item)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildCandidateDetail(table candidate)
+		-- Adapts the league-owned candidate DTO to the exact dispatch character-detail presenter.
+		if candidate == nil then
+			return { hasCharacter = false, name = _PresentationCopyCatalogLogic:Text("ui.league.027") }
+		end
+		local locked = candidate.available ~= true
+		local equipment = candidate.equipment or {}
+		return {
+			hasCharacter = true,
+			name = tostring(candidate.displayName or candidate.characterId or "")
+				.. "  Lv." .. tostring(candidate.level or 1),
+			status = _PresentationCopyCatalogLogic:Text("ui.dispatch.046")
+				.. self:CandidateStateLabel(locked, self:IsSelected(candidate.characterId))
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.048")
+				.. _ExpeditionDispatchSelectionPolicyLogic:InjuryLabel(candidate.injurySeverity or "NONE")
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.049") .. tostring(candidate.promotion or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.050") .. tostring(candidate.potential or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.051") .. tostring(candidate.ability or 0),
+			stats = _ClientDisplaySettingsLogic:FormatCharacterStats(candidate.stats or {}),
+			equipment = _PresentationCopyCatalogLogic:Text("ui.dispatch.058")
+				.. self:CandidateEquipmentName(equipment.weapon)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.059")
+				.. self:CandidateEquipmentName(equipment.armor)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.060")
+				.. self:CandidateEquipmentName(equipment.accessory),
+			equipmentChangeEnabled = true,
+			equipmentChangeText = _PresentationCopyCatalogLogic:Text("ui.dispatch.061")
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCandidateDetail(table candidate)
+		-- Paints the same avatar, status, stats, equipment, and action used by expedition dispatch.
+		local dto = self:BuildCandidateDetail(candidate)
+		_ExpeditionDispatchRosterPresenterLogic:ApplyCharacterDetail(dto, {
+			detailAvatarEntity = self.DetailAvatar,
+			detailNameEntity = self.DetailNameText,
+			detailStatusEntity = self.DetailStatusText,
+			detailStatsEntity = self.DetailStatsText,
+			detailEquipmentEntity = self.DetailEquipmentText,
+			equipmentChangeEntity = self.EquipmentChangeButton.Entity
+		})
+		if not isvalid(self.DetailAvatar) then return end
+		local appearance = candidate ~= nil and (candidate.renderAppearance or candidate.appearance) or nil
+		self.DetailAvatar.Enable = self.AppearanceReady and appearance ~= nil
+		if self.DetailAvatar.Enable then
+			_ExpeditionDispatchRosterPresenterLogic:ApplyDetailAvatar(self.DetailAvatar, appearance)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateCandidateCell(integer index, Entity entity)
+		-- Rebinds one physical recycler cell to its current logical candidate row.
+		if not isvalid(entity) then return end
+		local entityKey = tostring(entity.Id)
+		local previousIndex = self.MemberCellIndexes[entityKey]
+		if previousIndex ~= nil and previousIndex ~= index then
+			self.MemberAvatarEntities[previousIndex] = nil
+		end
+		self.MemberCellIndexes[entityKey] = index
+		self.MemberAvatarEntities[index] = entity:GetChildByName("Avatar")
+		if self.MemberCellBindings[entityKey] == nil then
+			local connection = entity:ConnectEvent(ButtonClickEvent, function()
+				local currentIndex = self.MemberCellIndexes[entityKey]
+				if currentIndex ~= nil then self:ToggleCandidate(currentIndex) end
+			end)
+			self.MemberCellBindings[entityKey] = { entity = entity, connection = connection }
+		end
+		local stars = { entity:GetChildByName("Star1"), entity:GetChildByName("Star2"),
+			entity:GetChildByName("Star3"), entity:GetChildByName("Star4"), entity:GetChildByName("Star5") }
+		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(self.MemberEntries[index], entity,
+			entity:GetChildByName("NameLevelText"), entity:GetChildByName("StateBadge"), stars)
+		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(self.MemberAvatarEntities[index],
+			self.Candidates ~= nil and self.Candidates[index] or nil, self.AppearanceReady)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderCandidates()
-		-- Renders the visible candidate cards with availability and selection markers.
-		local rows = self:GetPagedCandidates()
-		for cardIndex = 1, self.CandidatePageSize do
-			local cardEntity = _EntityService:GetEntityByPath(self:BuildCandidatePath(cardIndex))
-			if isvalid(cardEntity) then
-				local candidate = rows[cardIndex]
-				if candidate == nil then
-					cardEntity.Enable = false
-				else
-					cardEntity.Enable = true
-					local marker = self:IsSelected(candidate.characterId) and "◆ " or ""
-					local suffix = candidate.available == true and "" or " (X)"
-					cardEntity.TextGUIRendererComponent.Text = marker
-						.. tostring(candidate.displayName or "")
-						.. "  Lv." .. tostring(candidate.level or 1)
-						.. "  " .. tostring(candidate.power or 0) .. suffix
-				end
-			end
+		-- Rebuilds logical cards; the recycler keeps the four-column grid free of paging buttons.
+		self.MemberEntries = {}
+		for _, candidate in ipairs(self.Candidates or {}) do
+			local selected = self:IsSelected(candidate.characterId)
+			local locked = candidate.available ~= true
+			table.insert(self.MemberEntries, {
+				name = tostring(candidate.displayName or ""), level = candidate.level or 1,
+				promotion = candidate.promotion or 0, selected = selected,
+				lock = locked and tostring(candidate.blockedCode or "LOCKED") or "",
+				state = self:CandidateStateLabel(locked, selected)
+			})
 		end
-		self.CandidateTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.league.028")
-			.. " " .. tostring(self.CandidatePage) .. "/" .. tostring(self:GetPageCount())
+		if self.MemberRecycler ~= nil then
+			self.MemberRecycler:SetTotalCount(#self.MemberEntries, false)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -424,13 +491,65 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderSelection()
-		-- Renders every control that depends on the current roster selection.
-		self:RenderSlots()
+		-- Renders yellow card selection, compact count/power, and the last clicked member detail.
 		self:RenderCandidates()
 		self:RenderPower()
+		self:RenderAutoProgress()
+		if isvalid(self.SelectionText) then
+			self.SelectionText.Text = _PresentationCopyCatalogLogic:Text("ui.league.028") .. " · "
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.069")
+				.. tostring(self:CountSelected()) .. " / 3"
+		end
+		local detail = self:FindCandidate(self.SelectedDetailCharacterId)
+		if detail == nil and self.Candidates ~= nil then detail = self.Candidates[1] end
+		if detail ~= nil then self.SelectedDetailCharacterId = detail.characterId end
+		self:RenderCandidateDetail(detail)
 		if isvalid(self.StartButton) then
 			self.StartButton.Enable = self:CountSelected() == 3
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PreloadPortraits()
+		-- Warms every grid and detail appearance once per entry before revealing avatars together.
+		self.AppearanceReady = false
+		self.RenderGeneration += 1
+		local generation = self.RenderGeneration
+		local total = #(self.Candidates or {})
+		_AvatarAppearanceUILogic:PreloadCharacters(self.Candidates, function(success)
+			if generation ~= self.RenderGeneration or not self.SessionActive then
+				return
+			end
+			self.AppearanceReady = success == true
+			self:RenderSelection()
+			log("DE-LEAGUE ENTRY_PORTRAITS_READY candidates=" .. tostring(total)
+				.. " success=" .. tostring(success == true))
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenEquipmentChange()
+		-- Opens the shared equipment editor for the detail member while preserving this entry selection.
+		local candidate = self:FindCandidate(self.SelectedDetailCharacterId)
+		if candidate == nil then return end
+		self.SessionActive = false
+		self.RenderGeneration += 1
+		self.AppearanceReady = false
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT_FOR_DISPATCH",
+			_HttpService:JSONEncode({ characterId = candidate.characterId, returnRoute = "LEAGUE" }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResumeAfterEquipment()
+		-- Reloads server detail/equipment data without discarding the three-member league selection.
+		self.SessionActive = true
+		self.RenderGeneration += 1
+		self.AppearanceReady = false
+		self.ScreenRoot.Enable = true
+		self:SetState("LOADING")
+		self:Refresh()
+		log("DE-LEAGUE ENTRY_RESUME_EQUIPMENT selected=" .. tostring(self:CountSelected()))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -440,9 +559,9 @@ script LeagueEntryUILogic extends Logic
 		local rival = rivals[self.RivalIndex]
 		if rival == nil then
 			self.TeamNameText.Text = _PresentationCopyCatalogLogic:Text("ui.league.030")
-			for memberIndex = 1, 3 do
-				self:GetMemberText(memberIndex).Text = ""
-			end
+			self.Member1Text.Text = ""
+			self.Member2Text.Text = ""
+			self.Member3Text.Text = ""
 			return
 		end
 		local teamName = _PresentationCopyCatalogLogic:ContentText("league_team", rival.teamNameId or "",
@@ -451,13 +570,17 @@ script LeagueEntryUILogic extends Logic
 			.. teamName .. " · " .. tostring(rival.rank or 0)
 			.. _PresentationCopyCatalogLogic:Text("ui.league.035") .. " · "
 			.. _PresentationCopyCatalogLogic:Text("ui.league.031") .. " " .. tostring(rival.points or 0)
+		local lines = {}
 		for memberIndex = 1, 3 do
 			local rosterMember = rival.members ~= nil and rival.members[memberIndex] or nil
-			self:GetMemberText(memberIndex).Text = rosterMember ~= nil
+			lines[memberIndex] = rosterMember ~= nil
 				and (tostring(rosterMember.displayName or "") .. "  " .. tostring(rosterMember.roleTag or "")
 					.. "  Lv." .. tostring(rosterMember.level or 1) .. "  " .. tostring(rosterMember.power or 0))
 				or ""
 		end
+		self.Member1Text.Text = lines[1]
+		self.Member2Text.Text = lines[2]
+		self.Member3Text.Text = lines[3]
 	end
 
 	@ExecSpace("ClientOnly")
@@ -503,16 +626,47 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyEntryOptions(table league)
-		-- Applies one server-authored entry snapshot to the whole screen.
+		-- Applies one server-authored entry snapshot, resuming pending settlement before entry content.
 		self.League = league
+		if league ~= nil and league.settlement ~= nil and league.settlement.available == true then
+			self.SessionActive = false
+			self.ScreenRoot.Enable = false
+			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(league, nil,
+				"OPEN_LEAGUE_ENTRY")
+			if started then
+				log("DE-LEAGUE ENTRY_PENDING_SETTLEMENT_STARTED id="
+					.. tostring(league.settlement.settlementId or ""))
+				return
+			end
+			self.SessionActive = true
+			self.ScreenRoot.Enable = true
+		end
+		if league ~= nil and league.pendingMatchOpen == true then
+			local bridge = self:GetBridge()
+			if bridge ~= nil then
+				self.PendingActionId = "league-resume-" .. _UtilLogic:NewGuid()
+				self:SetState("SUBMITTING")
+				_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge, "{}", false, self.PendingActionId)
+				log("DE-LEAGUE ENTRY_AUTO_RESUME_REQUESTED action=" .. self.PendingActionId)
+				return
+			end
+		end
 		self.Candidates = league ~= nil and (league.candidates or {}) or {}
 		self.Rivals = league ~= nil and (league.rivalRosters or {}) or {}
-		self.CandidatePage = math.min(self.CandidatePage, self:GetPageCount())
+		local kept = {}
+		for _, characterId in ipairs(self.Selected or {}) do
+			local candidate = self:FindCandidate(characterId)
+			if candidate ~= nil and candidate.available == true and #kept < 3 then
+				table.insert(kept, characterId)
+			end
+		end
+		self.Selected = kept
 		self.RivalIndex = math.max(1, math.min(self.RivalIndex, math.max(1, #self.Rivals)))
 		self:RenderInfo()
 		self:RenderSelection()
 		self:RenderRival()
 		self:RenderTeamList()
+		self:PreloadPortraits()
 		self:SetState("CONTENT")
 		log("DE-LEAGUE ENTRY_RENDERED candidates=" .. tostring(#self.Candidates)
 			.. " rivals=" .. tostring(#self.Rivals))
@@ -534,24 +688,35 @@ script LeagueEntryUILogic extends Logic
 		self.PendingActionId = "league-start-" .. _UtilLogic:NewGuid()
 		self:SetState("SUBMITTING")
 		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
-			_HttpService:JSONEncode({ memberIds = self.Selected }), self.PendingActionId)
+			_HttpService:JSONEncode({ memberIds = self.Selected }), self.AutoProgress, self.PendingActionId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OpenManualForRun(table payload)
-		-- Hands the started league run to the shared manual exploration screen.
-		local run = payload ~= nil and payload.run or nil
+	method void EnterStartedMatch(table payload)
+		-- Hands the opened league entry to the progress screen its stored mode selected: the auto
+		-- exploration screen the player watches, or the manual node screen the player drives.
 		local dungeonId = payload ~= nil and tostring(payload.dungeonId or "") or ""
-		if run == nil or dungeonId == "" then
+		local progressMode = payload ~= nil and tostring(payload.progressMode or "MANUAL") or "MANUAL"
+		-- Only the manual stack pre-starts a run on the server; the auto stack starts its job from
+		-- the auto screen, so requiring a run there would reject every auto entry.
+		local runMissing = progressMode ~= "AUTO" and (payload == nil or payload.run == nil)
+		if dungeonId == "" or runMissing then
 			self:SetState("ERROR")
+			log_warning("DE-LEAGUE MATCH_ENTER_INVALID mode=" .. progressMode
+				.. " dungeon=" .. dungeonId .. " runMissing=" .. tostring(runMissing))
 			return
 		end
 		self.SessionActive = false
+		self.RenderGeneration += 1
 		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({
+		local handoffJson = _HttpService:JSONEncode({
 			squadId = tostring(payload.squadId or ""),
 			dungeonId = dungeonId,
-			dungeonName = _PresentationCopyCatalogLogic:ContentText("dungeon", dungeonId, dungeonId) }))
+			themeId = tostring(payload.themeId or ""),
+			dungeonName = _PresentationCopyCatalogLogic:ContentText("dungeon", dungeonId, dungeonId) })
+		log("DE-LEAGUE MATCH_ENTER mode=" .. progressMode .. " dungeon=" .. dungeonId
+			.. " resumed=" .. tostring(payload.resumed == true))
+		_UIScreenStateLogic:Navigate(progressMode == "AUTO" and "OPEN_AUTO" or "OPEN_MANUAL", handoffJson)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -582,7 +747,7 @@ script LeagueEntryUILogic extends Logic
 			return
 		end
 		if envelope.ok ~= true then
-			self:SetState("ERROR")
+			self:ShowFailure(tostring(envelope.code or ""))
 			log_warning("DE-LEAGUE ENTRY_REQUEST_FAILED op=" .. tostring(operation)
 				.. " code=" .. tostring(envelope.code or ""))
 			return
@@ -599,7 +764,7 @@ script LeagueEntryUILogic extends Logic
 		if envelope.clientActionId ~= self.PendingActionId then
 			return
 		end
-		self:OpenManualForRun(result)
+		self:EnterStartedMatch(result)
 	end
 
 end

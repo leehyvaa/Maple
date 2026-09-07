@@ -50,7 +50,8 @@ script CombatFormulaLogic extends Logic
 		local rawDodgeBp = self:Clamp(defender.dodgeBp or 0, 0, dodgeCapBp)
 		local evasionIgnoreBp = self:Clamp(effect.targetEvasionIgnoreBp or 0, 0, basisPoints)
 		local ignoredDodgeBp = self:MulBp(rawDodgeBp, evasionIgnoreBp)
-		local dodgeBp = self:Clamp(rawDodgeBp - ignoredDodgeBp - (effect.hitBonusBp or 0), 0, dodgeCapBp)
+		local generalAccuracyBp = attacker.accuracyBp or 0
+		local dodgeBp = self:Clamp(rawDodgeBp - ignoredDodgeBp - (effect.hitBonusBp or 0) - generalAccuracyBp, 0, dodgeCapBp)
 		if hitRoll < dodgeBp then
 			return { hit = false, critical = false, amount = 0, absorbed = 0 }
 		end
@@ -80,7 +81,7 @@ script CombatFormulaLogic extends Logic
 		reductionBp = self:Clamp(reductionBp, 0,
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
 		mitigated = math.max(1, self:MulBp(mitigated, basisPoints - reductionBp))
-		local amount = self:ApplyElementResistance(mitigated, effect, defender)
+		local amount = self:ApplyElementResistance(mitigated, effect, defender, attacker, coefficientBp, reductionBp)
 		amount = self:MulBp(amount, defender.vulnerableBp or basisPoints)
 		if effect.ambush == true then
 			amount = self:MulBp(amount, _CombatDefinitionRepositoryLogic:GetCombatInteger("AMBUSH_BP"))
@@ -127,7 +128,7 @@ script CombatFormulaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ApplyElementResistance(integer amount, table effect, table defender)
+	method integer ApplyElementResistance(integer amount, table effect, table defender, table attacker, integer coefficientBp, integer reductionBp)
 		-- Evaluates apply element resistance without presentation side effects.
 		local attackElement = effect.element or ""
 		if amount <= 0 or attackElement == "" then
@@ -140,6 +141,14 @@ script CombatFormulaLogic extends Logic
 		end
 		local neutralAmount = self:MulBp(amount, basisPoints - elementShareBp)
 		local elementAmount = amount - neutralAmount
+		if attacker ~= nil and attacker.elementAttackFlat ~= nil and coefficientBp ~= nil and reductionBp ~= nil then
+			local flatBonus = attacker.elementAttackFlat[attackElement] or 0
+			if flatBonus > 0 then
+				local flatScaled = self:MulBp(flatBonus, coefficientBp)
+				local flatReduced = self:MulBp(flatScaled, basisPoints - reductionBp)
+				elementAmount = elementAmount + self:MulBp(flatReduced, elementShareBp)
+			end
+		end
 		local defenseState = defender.elementDefense ~= nil and defender.elementDefense[attackElement] or ""
 		if defenseState == "IMMUNE" then
 			elementAmount = math.min(1, elementAmount)

@@ -414,6 +414,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		end
 		local amount = math.max(1, math.min(quantity or 1, product.maxQuantity or 1))
 		local characterMutated = false
+		local emblemId = ""
 		if product.walletKey ~= nil then
 			resourceData.wallet[product.walletKey] = (resourceData.wallet[product.walletKey] or 0) + amount
 		elseif product.entitlementKind == "MONTHLY" then
@@ -430,6 +431,11 @@ script CommerceEntitlementDomainLogic extends Logic
 				return { ok = false, code = "COSMETIC_ID_INVALID", mutated = false }
 			end
 			resourceData.convenience.cosmetics[cosmeticId] = true
+		elseif product.entitlementKind == "EXPEDITION_EMBLEM" then
+			if not _LeagueEmblemCatalogLogic:IsEventOnlyEmblem(cosmeticId) then
+				return { ok = false, code = "EXPEDITION_EMBLEM_GRANT_INVALID", mutated = false }
+			end
+			emblemId = cosmeticId
 		elseif product.entitlementKind == "ROSTER_SLOTS" then
 			if characterData == nil then
 				return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false }
@@ -446,7 +452,7 @@ script CommerceEntitlementDomainLogic extends Logic
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
 		end
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
-			characterMutated = characterMutated, productKind = productKind }
+			characterMutated = characterMutated, emblemId = emblemId, productKind = productKind }
 	end
 
 	@ExecSpace("ServerOnly")

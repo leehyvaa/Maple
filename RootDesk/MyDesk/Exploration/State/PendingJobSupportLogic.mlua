@@ -114,7 +114,10 @@ script PendingJobSupportLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, job = data.jobs[jobKey] }
 		end
 		local old = data.jobs[jobKey]
-		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then
+		if old ~= nil then
+			log_warning("DE-AUTO START_EXISTING_BLOCKED squad=" .. tostring(squadId)
+				.. " state=" .. tostring(old.state or "nil")
+				.. " job=" .. tostring(old.jobId or "nil"))
 			return { ok = false, code = "AUTO_JOB_ACTIVE", mutated = false }
 		end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
@@ -193,14 +196,7 @@ script PendingJobSupportLogic extends Logic
 		local characterData = domains.characterData
 		local inventory = domains.inventory
 		local pendingJobs = domains.pendingJobs
-		local squadData = squadComponent:GetData()
-		local active = nil
-		for _, squad in ipairs(squadData.squads) do
-			if squad.squadId == squadId then
-				active = squad
-				break
-			end
-		end
+		local active = squadComponent ~= nil and squadComponent:ResolveDispatchSquad(squadId) or nil
 		local activeMemberIds = active ~= nil and active.memberIds or nil
 		if activeMemberIds == nil
 			or #activeMemberIds ~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
@@ -629,7 +625,10 @@ script PendingJobSupportLogic extends Logic
 			return { ok = true, code = "OK", duplicate = true, selectedPower = 0 }
 		end
 		local old = data.jobs ~= nil and data.jobs[jobKey] or nil
-		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then
+		if old ~= nil then
+			log_warning("DE-AUTO PREFLIGHT_EXISTING_BLOCKED squad=" .. tostring(squadId)
+				.. " state=" .. tostring(old.state or "nil")
+				.. " job=" .. tostring(old.jobId or "nil"))
 			return { ok = false, code = "AUTO_JOB_ACTIVE" }
 		end
 		if resources == nil then
@@ -640,14 +639,7 @@ script PendingJobSupportLogic extends Logic
 		if slotStatus.available <= 0 then
 			return { ok = false, code = "AUTO_SLOT_FULL" }
 		end
-		local squadData = squadComponent ~= nil and squadComponentHandle:GetData() or nil
-		local active = nil
-		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
-			if squad.squadId == squadId then
-				active = squad
-				break
-			end
-		end
+		local active = squadComponentHandle ~= nil and squadComponentHandle:ResolveDispatchSquad(squadId) or nil
 		local memberIds = active ~= nil and active.memberIds or nil
 		if memberIds == nil or #memberIds
 			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then

@@ -1,0 +1,270 @@
+@Logic
+script LeagueMatchSettlementUILogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	property Entity ScreenRoot = nil
+
+	@ExecSpace("ClientOnly")
+	property table RowEntities = {}
+
+	@ExecSpace("ClientOnly")
+	property table CachedSettlement = nil
+
+	@ExecSpace("ClientOnly")
+	property any NextButtonEntity = nil
+
+	@ExecSpace("ClientOnly")
+	property any NextButtonHandler = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Binds UI entity references on startup.
+		self:BindEntityReferences()
+		log("DE-LEAGUE MATCH_SETTLEMENT_UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindEntityReferences()
+		-- Locates and stores UI entity paths and wires button events.
+		local root = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot")
+		if not isvalid(root) then
+			return
+		end
+		self.ScreenRoot = root
+
+		local rows = {}
+		for i = 1, 6 do
+			local rowPath = "/ui/LeagueMatchSettlementUI/ScreenRoot/Window/MatchPanel/Row0" .. tostring(i)
+			local rowEntity = _EntityService:GetEntityByPath(rowPath)
+			if isvalid(rowEntity) then
+				rows[i] = rowEntity
+			else
+				log_error("DE-LEAGUE SETTLEMENT_ROW_MISSING index=" .. tostring(i))
+			end
+		end
+		self.RowEntities = rows
+
+		local nextBtn = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/NextButton")
+		if isvalid(nextBtn) and self.NextButtonHandler == nil then
+			self.NextButtonEntity = nextBtn
+			self.NextButtonHandler = nextBtn:ConnectEvent(ButtonClickEvent, function()
+				self:OnNextButtonClicked()
+			end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string payloadJson)
+		-- Opens the Stage 1 match settlement dialog and populates data from the payload.
+		self:BindEntityReferences()
+		if not isvalid(self.ScreenRoot) then
+			return
+		end
+
+		local payload = nil
+		if payloadJson ~= nil and payloadJson ~= "" then
+			payload = _HttpService:JSONDecode(payloadJson)
+		end
+		if payload == nil or payload.settlement == nil then
+			payload = _LeagueSettlementFlowLogic:GetCurrentSettlement()
+		end
+		if payload == nil or payload.settlement == nil then
+			log_warning("DE-LEAGUE SETTLEMENT_PAYLOAD_MISSING")
+			return
+		end
+
+		local settlement = payload.settlement
+		self.CachedSettlement = settlement
+		self:RenderSettlement(settlement)
+		self.ScreenRoot.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Hides the Stage 1 match settlement screen.
+		if isvalid(self.ScreenRoot) then
+			self.ScreenRoot.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshLocalizedView()
+		-- Re-renders localized static and dynamic text when locale changes.
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self.CachedSettlement ~= nil then
+			self:RenderSettlement(self.CachedSettlement)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Resets active session state on screen transition.
+		self.CachedSettlement = nil
+		self:Close()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refreshes localized views when language preference changes.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
+			self:RefreshLocalizedView()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSettlement(table s)
+		-- Populates the match rows, score breakdown, and player summary.
+		local window = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window")
+		if not isvalid(window) then
+			return
+		end
+
+		-- Tier & Round subtitle
+		local tierTextEntity = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/TierRoundText")
+		if isvalid(tierTextEntity) and tierTextEntity.TextGUIRendererComponent ~= nil then
+			local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", s.tierId or "", tostring(s.tierId or ""))
+			local phaseLabel = s.phase == "PLAYOFF"
+				and _PresentationCopyCatalogLogic:Text("ui.league.050")
+				or (tostring(s.roundIndex or 1) .. " " .. _PresentationCopyCatalogLogic:Text("ui.league.032"))
+			local settlementLabel = _PresentationCopyCatalogLogic:Text("ui.league.042")
+			tierTextEntity.TextGUIRendererComponent.Text = tierName .. " · " .. phaseLabel .. " " .. settlementLabel
+		end
+
+		-- 6 Match Rows
+		local entries = s.playerEntries or {}
+		for i = 1, 6 do
+			local rowEntity = self.RowEntities[i]
+			local entry = entries[i]
+			if isvalid(rowEntity) then
+				if entry == nil then
+					rowEntity.Enable = false
+				else
+					rowEntity.Enable = true
+					self:RenderRow(rowEntity, entry, i)
+				end
+			end
+		end
+
+		-- Player Summary & Breakdown
+		self:RenderPlayerSummary(s)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveTeamName(table entry, integer index)
+		-- Resolves a real expedition name first, then the generated team catalog key, then a safe fallback.
+		local name = tostring(entry ~= nil and entry.displayName or "")
+		if name == "" and entry ~= nil and entry.teamNameId ~= nil and entry.teamNameId ~= "" then
+			name = _PresentationCopyCatalogLogic:ContentText("league_team", entry.teamNameId, entry.teamNameId)
+		end
+		if name == "" then
+			name = tostring(entry ~= nil and (entry.teamId or entry.teamIndex or index) or index)
+		end
+		return name
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRow(Entity rowEntity, table entry, integer index)
+		-- Renders a single match row with rank, emblem, team name, score, and points gained.
+		local rankText = rowEntity:GetChildByName("RankText")
+		if isvalid(rankText) and rankText.TextGUIRendererComponent ~= nil then
+			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
+			rankText.TextGUIRendererComponent.Text = tostring(entry.placement or index) .. rankUnit
+		end
+
+		local emblem = rowEntity:GetChildByName("Emblem")
+		if isvalid(emblem) and emblem.SpriteGUIRendererComponent ~= nil then
+			local ruid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(entry.emblemId or ""))
+			if ruid ~= "" then
+				emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			end
+		end
+
+		local teamName = rowEntity:GetChildByName("TeamNameText")
+		if isvalid(teamName) and teamName.TextGUIRendererComponent ~= nil then
+			teamName.TextGUIRendererComponent.Text = self:ResolveTeamName(entry, index)
+		end
+
+		local scoreText = rowEntity:GetChildByName("ScoreText")
+		if isvalid(scoreText) and scoreText.TextGUIRendererComponent ~= nil then
+			scoreText.TextGUIRendererComponent.Text = tostring(entry.score or 0)
+		end
+
+		local pointsText = rowEntity:GetChildByName("GainedPointsText")
+		if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil then
+			local pts = entry.gainedPoints or 0
+			pointsText.TextGUIRendererComponent.Text = (pts >= 0 and "+" or "") .. tostring(pts) .. "P"
+		end
+
+		local highlight = rowEntity:GetChildByName("PlayerHighlight")
+		if isvalid(highlight) then
+			highlight.Enable = entry.isPlayer == true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPlayerSummary(table s)
+		-- Renders the player squad placement card and score calculation breakdown.
+		local summary = s.playerSummary or {}
+		local breakdown = summary.scoreBreakdown or {}
+
+		local placementVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PlacementValueText")
+		if isvalid(placementVal) and placementVal.TextGUIRendererComponent ~= nil then
+			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
+			placementVal.TextGUIRendererComponent.Text = tostring(summary.placement or 1) .. rankUnit
+		end
+
+		local pointsVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/PlacementCard/PointsValueText")
+		if isvalid(pointsVal) and pointsVal.TextGUIRendererComponent ~= nil then
+			local pts = summary.gainedPoints or 0
+			local pointsLabel = _PresentationCopyCatalogLogic:Text("ui.league.045")
+			pointsVal.TextGUIRendererComponent.Text = pointsLabel .. " " .. (pts >= 0 and "+" or "") .. tostring(pts) .. "P"
+		end
+
+		local baseVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/BaseValue")
+		if isvalid(baseVal) and baseVal.TextGUIRendererComponent ~= nil then
+			baseVal.TextGUIRendererComponent.Text = tostring(breakdown.base or 0)
+		end
+
+		local resVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/ResourceValue")
+		if isvalid(resVal) and resVal.TextGUIRendererComponent ~= nil then
+			resVal.TextGUIRendererComponent.Text = "+" .. tostring(breakdown.resource or 0)
+		end
+
+		local tokenVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/TokenValue")
+		if isvalid(tokenVal) and tokenVal.TextGUIRendererComponent ~= nil then
+			tokenVal.TextGUIRendererComponent.Text = "+" .. tostring(breakdown.token or 0)
+		end
+
+		local rivalVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/RivalDefeatValue")
+		if isvalid(rivalVal) and rivalVal.TextGUIRendererComponent ~= nil then
+			rivalVal.TextGUIRendererComponent.Text = "+" .. tostring(breakdown.rivalDefeat or 0)
+		end
+
+		local bossVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/BossBonusValue")
+		if isvalid(bossVal) and bossVal.TextGUIRendererComponent ~= nil then
+			bossVal.TextGUIRendererComponent.Text = "+" .. tostring(breakdown.bossBonus or 0)
+		end
+
+		local totalVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/TotalValue")
+		if isvalid(totalVal) and totalVal.TextGUIRendererComponent ~= nil then
+			totalVal.TextGUIRendererComponent.Text = tostring(breakdown.total or summary.score or 0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnNextButtonClicked()
+		-- Keeps Stage 1 visible until navigation or ACK completion hands screen ownership elsewhere.
+		_LeagueSettlementFlowLogic:OnStage1NextClicked()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects event handlers and cleans up on lifecycle end.
+		if isvalid(self.NextButtonEntity) and self.NextButtonHandler ~= nil then
+			self.NextButtonEntity:DisconnectEvent(ButtonClickEvent, self.NextButtonHandler)
+			self.NextButtonHandler = nil
+			self.NextButtonEntity = nil
+		end
+	end
+
+end

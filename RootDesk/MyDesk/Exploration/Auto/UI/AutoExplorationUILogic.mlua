@@ -103,6 +103,16 @@ script AutoExplorationUILogic extends Logic
 
 	property integer ReplaySpeed = 1
 
+	property boolean StartRequestInFlight = false
+
+	property table PendingLeagueData = nil
+
+	property boolean SettlementHandoffInFlight = false
+
+	property boolean AutoAckInFlight = false
+
+	property boolean ReturnHomeAfterAutoAck = false
+
 	@ExecSpace("ClientOnly")
 	method void InitializePresentationCache()
 		-- Freezes session-stable timer rules and labels outside the polling path.
@@ -417,6 +427,14 @@ script AutoExplorationUILogic extends Logic
 				"dungeon", self.SelectedDungeonId, selection.dungeonName or self.SelectedDungeonName)
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 		end
+		self.StartRequestInFlight = false
+		self.PendingLeagueData = nil
+		self.SettlementHandoffInFlight = false
+		self.AutoAckInFlight = false
+		self.ReturnHomeAfterAutoAck = false
+		if isvalid(self.DispatchButton) then
+			self.DispatchButton.Enable = true
+		end
 		self.ScreenRoot.Enable = true
 		self:ClearTimer()
 		self:ApplyStrategyButtonCaptions()
@@ -522,13 +540,26 @@ script AutoExplorationUILogic extends Logic
 		-- Sends the authoritative dispatch; success returns immediately to the squad board.
 		local bridge = self:GetBridge()
 		if bridge == nil then
+			log_warning("DE-AUTO BRIDGE_NIL squad=" .. tostring(self.SelectedSquadId))
 			return
 		end
+		if self.StartRequestInFlight then
+			log_warning("DE-AUTO START_DUPLICATE_BLOCKED squad=" .. tostring(self.SelectedSquadId))
+			return
+		end
+		self.StartRequestInFlight = true
+		if isvalid(self.DispatchButton) then
+			self.DispatchButton.Enable = false
+		end
+		local actionId = "auto-start-" .. _UtilLogic:NewGuid()
+		log("DE-AUTO START_REQUEST_SENT action=" .. actionId
+			.. " squad=" .. tostring(self.SelectedSquadId)
+			.. " dungeon=" .. tostring(self.SelectedDungeonId))
 		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self)
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
 			planJson,
-			"auto-start-" .. _UtilLogic:NewGuid())
+			actionId)
 		self.DirectiveText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.048")
 	end
 
@@ -762,7 +793,55 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ReturnToSquad()
 		-- Leaves this modal and restores the squad overview.
+		if self.AutoAckInFlight or self.SettlementHandoffInFlight then
+			log_warning("DE-AUTO RETURN_DUPLICATE_BLOCKED ack=" .. tostring(self.AutoAckInFlight)
+				.. " handoff=" .. tostring(self.SettlementHandoffInFlight))
+			return
+		end
+		if self.PendingLeagueData ~= nil and self.PendingLeagueData.settlement ~= nil
+				and self.PendingLeagueData.settlement.available == true then
+			self.SettlementHandoffInFlight = true
+			local league = self.PendingLeagueData
+			local squadId = self.SelectedSquadId
+			local jobId = self.Job ~= nil and self.Job.jobId or ""
+			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(league, function()
+				self.ReturnHomeAfterAutoAck = true
+				local bridge = self:GetBridge()
+				if bridge ~= nil and squadId ~= "" and jobId ~= "" then
+					self.AutoAckInFlight = true
+					local actionId = "auto-ack-" .. _UtilLogic:NewGuid()
+					log("DE-AUTO LEAGUE_FLOW_ACK_SENT squad=" .. tostring(squadId)
+						.. " job=" .. tostring(jobId) .. " action=" .. actionId)
+					_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(
+						bridge, squadId, jobId, actionId)
+				else
+					log_warning("DE-AUTO LEAGUE_FLOW_ACK_RECOVER bridgeNil=" .. tostring(bridge == nil)
+						.. " squad=" .. tostring(squadId) .. " job=" .. tostring(jobId))
+					self.AutoAckInFlight = false
+					self.SettlementHandoffInFlight = false
+					if self.Job ~= nil then
+						_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.Job }))
+					else
+						_UIScreenStateLogic:Navigate("OPEN_AUTO", _HttpService:JSONEncode({ squadId = squadId }))
+					end
+				end
+			end, "OPEN_PRODUCT_HOME")
+			if started then
+				self.PendingLeagueData = nil
+				self:ClearTimer()
+				self.ScreenRoot.Enable = false
+				log("DE-LEAGUE AUTO_SETTLEMENT_HANDOFF settlementId="
+					.. tostring(league.settlement.settlementId or ""))
+				return
+			else
+				log_error("DE-LEAGUE AUTO_SETTLEMENT_FLOW_START_FAILED settlementId="
+					.. tostring(league.settlement.settlementId or ""))
+				self.SettlementHandoffInFlight = false
+				return
+			end
+		end
 		if self.Job ~= nil and self.Job.state == "SETTLEMENT" and (self.Job.jobId or "") ~= "" then
+			self.AutoAckInFlight = true
 			_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(self:GetBridge(), self.SelectedSquadId, self.Job.jobId,
 				"auto-ack-" .. _UtilLogic:NewGuid())
 			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
@@ -777,6 +856,11 @@ script AutoExplorationUILogic extends Logic
 	method void OnEndPlay()
 		-- Releases runtime resources owned by auto exploration ui logic.
 		self:ClearTimer()
+		self.StartRequestInFlight = false
+		self.PendingLeagueData = nil
+		self.SettlementHandoffInFlight = false
+		self.AutoAckInFlight = false
+		self.ReturnHomeAfterAutoAck = false
 		if self.Handlers == nil then
 			return
 		end
@@ -825,6 +909,8 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowSettlement(string payloadJson)
 		-- Renders settlement only after the automatic observation replay ends.
+		self.SettlementHandoffInFlight = false
+		self.AutoAckInFlight = false
 		local payload = _HttpService:JSONDecode(payloadJson)
 		if payload == nil or payload.job == nil then
 			return
@@ -836,8 +922,19 @@ script AutoExplorationUILogic extends Logic
 		self.ReplayActive = false
 		self.ScreenRoot.Enable = true
 		self:Render()
-		-- Resolve pending level-ups immediately after auto settlement presentation.
-		_PostSettlementGrowthQueueLogic:BeginWithLoad("OPEN_DUNGEON_EXPEDITION")
+		if payload.league ~= nil and payload.league.settlement ~= nil and payload.league.settlement.available == true then
+			self.PendingLeagueData = payload.league
+			log("DE-LEAGUE AUTO_SETTLEMENT_DEFERRED settlementId="
+				.. tostring(payload.league.settlement.settlementId or ""))
+		else
+			self.PendingLeagueData = nil
+			if self.ReturnHomeAfterAutoAck then
+				log("DE-AUTO ACK_RETRY_PRESENTED squad=" .. tostring(self.SelectedSquadId))
+			else
+				-- Resolve pending level-ups immediately after auto settlement presentation.
+				_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions("OPEN_DUNGEON_EXPEDITION", false)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -856,9 +953,23 @@ script AutoExplorationUILogic extends Logic
 			and operation ~= "ClaimAuto" and operation ~= "CancelAuto" and operation ~= "AcknowledgeAuto" then
 			return
 		end
+		if operation == "StartAuto" then
+			self.StartRequestInFlight = false
+		end
 		if envelope.ok ~= true then
+			if operation == "StartAuto" and isvalid(self.DispatchButton) then
+				self.DispatchButton.Enable = true
+			end
+			if operation == "AcknowledgeAuto" then
+				self.AutoAckInFlight = false
+				self.SettlementHandoffInFlight = false
+				if self.ReturnHomeAfterAutoAck then
+					_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.Job }))
+				end
+			end
 			self.DirectiveText.Text = self:FormatRequestError(envelope.code or "")
-			log("DE-AUTO START_BLOCKED code=" .. tostring(envelope.code)
+			log("DE-AUTO REQUEST_BLOCKED operation=" .. tostring(operation)
+				.. " code=" .. tostring(envelope.code)
 				.. " squad=" .. tostring(self.SelectedSquadId))
 			return
 		end
@@ -879,7 +990,10 @@ script AutoExplorationUILogic extends Logic
 					.. " job=" .. tostring(self.Job.jobId))
 				self:ClearTimer()
 				self.ScreenRoot.Enable = false
-				_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({ job = self.Job }))
+				_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({
+					job = self.Job,
+					league = payload.league
+				}))
 				return
 			end
 			log("DE-AUTO START_UNEXPECTED_STATE squad=" .. tostring(self.SelectedSquadId)
@@ -889,7 +1003,24 @@ script AutoExplorationUILogic extends Logic
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 			return
 		end
-		if operation == "CancelAuto" or operation == "AcknowledgeAuto" then
+		if operation == "AcknowledgeAuto" then
+			self.AutoAckInFlight = false
+			self.SettlementHandoffInFlight = false
+			self:ClearTimer()
+			log("DE-AUTO SLOT_RELEASED squad=" .. tostring(self.SelectedSquadId)
+				.. " state=" .. tostring(self.Job ~= nil and self.Job.state or "NONE")
+				.. " saveOk=" .. tostring(payload.saveOk == true)
+				.. " returnHome=" .. tostring(self.ReturnHomeAfterAutoAck))
+			self.ScreenRoot.Enable = false
+			if self.ReturnHomeAfterAutoAck then
+				self.ReturnHomeAfterAutoAck = false
+				_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions("OPEN_PRODUCT_HOME", true)
+			else
+				_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			end
+			return
+		end
+		if operation == "CancelAuto" then
 			self:ClearTimer()
 			log("DE-AUTO SLOT_RELEASED squad=" .. tostring(self.SelectedSquadId)
 				.. " state=" .. tostring(self.Job ~= nil and self.Job.state or "NONE")
@@ -908,7 +1039,10 @@ script AutoExplorationUILogic extends Logic
 			-- Completed jobs are watched on the expedition map before settlement appears.
 			self:ClearTimer()
 			self.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({ job = self.Job }))
+			_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({
+				job = self.Job,
+				league = payload.league
+			}))
 			return
 		end
 		self:Render()

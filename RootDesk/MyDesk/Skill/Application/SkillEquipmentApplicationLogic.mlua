@@ -144,16 +144,202 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyMagicEngraving(Entity owner, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
-		-- Executes apply magic engraving and returns a stable operation result.
+	method table ApplyChaosEngraving(Entity owner, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local itemBefore = inventory:FindItem(itemInstanceId)
 		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
+		local result = inventory:ApplyChaosEngraving(itemInstanceId, socketIndex, expectedInventoryVersion, clientActionId)
+		if result.ok and result.mutated then
+			if boundCharacterId ~= "" then
+				characters:BumpEquipmentVersion(boundCharacterId)
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "CHAOS_ENGRAVING", saveAll = true, forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedInventoryVersion
+				log_error("DE-GDD09 CHAOS_ENGRAVING_SAVE_FAILED item=" .. itemInstanceId)
+			else
+				log("DE-GDD09 CHAOS_ENGRAVING_APPLIED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex))
+			end
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyTargetedEngraving(Entity owner, string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedInventoryVersion, string clientActionId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local itemBefore = inventory:FindItem(itemInstanceId)
+		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
+		local result = inventory:ApplyTargetedEngraving(itemInstanceId, socketIndex, scrollItemId, expectedInventoryVersion, clientActionId)
+		if result.ok and result.mutated then
+			if boundCharacterId ~= "" then
+				characters:BumpEquipmentVersion(boundCharacterId)
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "TARGETED_ENGRAVING", saveAll = true, forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedInventoryVersion
+				log_error("DE-GDD09 TARGETED_ENGRAVING_SAVE_FAILED item=" .. itemInstanceId)
+			else
+				log("DE-GDD09 TARGETED_ENGRAVING_APPLIED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex) .. " scroll=" .. scrollItemId)
+			end
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyEngravingRefine(Entity owner, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedInventoryVersion, string clientActionId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local itemBefore = inventory:FindItem(itemInstanceId)
+		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
+		local units = {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		}
+		if protectDowngrade == true then
+			table.insert(units, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, units)
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
+		local goldResult = nil
+		if protectDowngrade == true then
+			local goldCost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
+			goldResult = resources:SpendGoldOnce("refine-protect:" .. clientActionId, goldCost)
+			if not goldResult.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedInventoryVersion })
+			end
+		end
+		local result = inventory:ApplyEngravingRefine(itemInstanceId, socketIndex, protectDowngrade, expectedInventoryVersion, clientActionId)
+		if not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(owner, result)
+		end
+		if result.mutated or (goldResult ~= nil and goldResult.mutated == true) then
+			if boundCharacterId ~= "" then
+				characters:BumpEquipmentVersion(boundCharacterId)
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "ENGRAVING_REFINE", saveAll = true, forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedInventoryVersion
+				log_error("DE-GDD09 ENGRAVING_REFINE_SAVE_FAILED item=" .. itemInstanceId)
+			else
+				log("DE-GDD09 ENGRAVING_REFINE_APPLIED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex))
+			end
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareChaosEngraving(Entity owner, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
+		local result = inventory:PrepareChaosEngraving(itemInstanceId, socketIndex, expectedInventoryVersion, clientActionId)
+		if not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(owner, result)
+		end
+		if result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "CHAOS_ENGRAVING_PREPARE", saveAll = true, forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedInventoryVersion
+				log_error("DE-GDD09 CHAOS_ENGRAVING_PREPARE_SAVE_FAILED item=" .. itemInstanceId)
+			else
+				log("DE-GDD09 CHAOS_ENGRAVING_PREPARED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex))
+			end
+		end
+		local res = self:Result(owner, result)
+		res.pendingChoice = result.pendingChoice
+		return res
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveChaosEngraving(Entity owner, string token, string choice, integer expectedInventoryVersion, string clientActionId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
+		local result = inventory:ResolveChaosEngraving(token, choice, expectedInventoryVersion, clientActionId)
+		if not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(owner, result)
+		end
+		if result.mutated then
+			if result.itemMutated == true and (result.itemInstanceId or "") ~= "" then
+				local itemAfter = inventory:FindItem(result.itemInstanceId)
+				local boundCharacterId = itemAfter ~= nil and (itemAfter.boundCharacterId or "") or ""
+				if boundCharacterId ~= "" then
+					characters:BumpEquipmentVersion(boundCharacterId)
+				end
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "CHAOS_ENGRAVING_RESOLVE", saveAll = true, forceSave = false })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedInventoryVersion
+				log_error("DE-GDD09 CHAOS_ENGRAVING_RESOLVE_SAVE_FAILED token=" .. token)
+			else
+				log("DE-GDD09 CHAOS_ENGRAVING_RESOLVED token=" .. token .. " choice=" .. choice)
+			end
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMagicEngraving(Entity owner, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
+		-- Legacy fallback
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local itemBefore = inventory:FindItem(itemInstanceId)
+		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
 		})
 		if not unitOfWork.ok then
@@ -164,7 +350,7 @@ script SkillEquipmentApplicationLogic extends Logic
 			stat,
 			expectedInventoryVersion,
 			clientActionId,
-			resources)
+			nil)
 		if result.ok and result.mutated then
 			if boundCharacterId ~= "" then
 				characters:BumpEquipmentVersion(boundCharacterId)

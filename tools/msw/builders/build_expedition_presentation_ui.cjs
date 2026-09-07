@@ -7,7 +7,7 @@ const R = {
   info: "be2df1ab4321430da2e24578b402f83a", button: "32da0f3eea2a442abac8ed97fdeb442b",
   ok: "0a0194a2dc554eaabe47240600e2b109", cancel: "c6d376a4daba46cea8f03166f8637f91",
   start: "8dd32e31466d4470992943556215a6e4", slot: "004e5fc9c660a1342a055ae7157e5aeb",
-  selected: "a0ea29a36ce140049bcc088d25469dc5", gold: "5a990aca536417e40bb5e01452fe374e",
+  selected: "a0ea29a36ce140049bcc088d25469dc5", gold: "b52e57c7de6948e89ba291abb678aca6",
   result: "dae61a53e2bb4037b7fb4b1d72c1e3d5", hp: "be2df1ab4321430da2e24578b402f83a",
   forest: "5598609307544aeaa55727553b95717c",
   base: "b44742a7c3de2604ba4999a54ae0b4ed",
@@ -75,12 +75,12 @@ function hp(path, x, color, y = 178) {
     rect_size: [216, 14], image_ruid: R.hp, color: color || "#E61F1F" });
 }
 
-b.panel("Backdrop", { anchor: "stretch", color: "#0C2847", alpha: 0.94, raycast: true });
+b.panel("Backdrop", { anchor: "stretch", color: "#0C2847", alpha: 0.94, raycast: true, enable: false });
 sprite("Backdrop/Forest", { anchor: "stretch", image_ruid: R.forest, color: "#BFE8FF", alpha: 0.28 });
-sprite("MainWindow", { pos: [0, -18], rect_size: [1380, 900], image_ruid: R.large });
+sprite("MainWindow", { pos: [0, -18], rect_size: [1380, 900], image_ruid: R.large, enable: false });
 b.empty("SafeArea", { anchor: "stretch" });
 
-b.empty("SafeArea/HomeScreen", { anchor: "stretch" });
+b.empty("SafeArea/HomeScreen", { anchor: "stretch", enable: false });
 title("SafeArea/HomeScreen", "던전 원정대");
 text("SafeArea/HomeScreen/SubTitle", "세 명의 모험가와 숲의 슬라임을 돌파하세요!", {
   anchor: "top-center", pos: [0, -168], rect_size: [980, 48], size: 27, color: "#E7F6FF" });
@@ -106,7 +106,22 @@ button("SafeArea/HomeScreen/SystemMenuButton", "운영 메뉴", { anchor: "botto
   rect_size: [430, 108], font_size: 31, image_ruid: R.button, bg_color: "#FFFFFF" });
 
 b.empty("SafeArea/SquadScreen", { anchor: "stretch", enable: false });
-title("SafeArea/SquadScreen", "소대 캐릭터 편성");
+// PAGE_TURN reveals this screen with CROSS_FADE_IN. Carry ALPHA on the screen
+// container itself while keeping all squad controls eligible for input after settle.
+b.upsertComponent("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent",
+  GroupAlpha: 1,
+  Interactable: true,
+  BlocksRaycasts: true,
+  Enable: true,
+});
+const hasDynamicSquad = Boolean(b.find("SafeArea/SquadScreen/Window"));
+if (!hasDynamicSquad) {
+  title("SafeArea/SquadScreen", "소대 캐릭터 편성");
+}
+// Older copies of this UI used three fixed cards. The current authored UI has a dynamic Window
+// roster; keep this fallback only for clean checkouts that do not have that newer hierarchy.
+if (!hasDynamicSquad) {
 [
   ["Guardian", -480, "리온", "가디언", "HP 140  ·  공격 16", "전열을 지키는 검의 방패"],
   ["Scout", 0, "로빈", "스카우트", "HP 105  ·  공격 13", "먼 거리에서 화살을 연사"],
@@ -131,6 +146,7 @@ button("SafeArea/SquadScreen/SquadBackButton", "취소", { anchor: "bottom-cente
   rect_size: [300, 96], font_size: 29, image_ruid: R.cancel, bg_color: "#FFFFFF" });
 button("SafeArea/SquadScreen/SquadConfirmButton", "이 편성 저장", { anchor: "bottom-center", pos: [180, 56],
   rect_size: [430, 96], font_size: 29, image_ruid: R.ok, bg_color: "#FFFFFF" });
+}
 
 // NodeScreen is the combat-stage container only. The prototype 3-node route
 // (N01 야영지 → N02 슬라임 숲 → N03 정산 지점) and its "숲의 원정로" banner are gone:
@@ -299,6 +315,15 @@ for (const key of ["SpeedButton", "ReplayExitButton"]) {
 b.patch("SafeArea/NodeScreen/BattlePanel/ControlDock", { display_order: 700 });
 
 b.empty("SafeArea/ResultScreen", { anchor: "stretch", enable: false });
+// PANEL_SETTLE animates the result container before CASCADE_ITEM reveals its child slots.
+// Keep this group separate from the three child groups so container and slot alpha tweens do not compete.
+b.upsertComponent("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent",
+  GroupAlpha: 1,
+  Interactable: true,
+  BlocksRaycasts: true,
+  Enable: true,
+});
 title("SafeArea/ResultScreen", "원정 완료!");
 sprite("SafeArea/ResultScreen/RewardPanel", { rect_size: [900, 570], image_ruid: R.panel, color: "#FFF0C7" });
 sprite("SafeArea/ResultScreen/RewardPanel/Effect", { pos: [0, 90], rect_size: [420, 360], image_ruid: R.result, color: "#B9D8FF", alpha: 0.82 });
@@ -311,6 +336,21 @@ text("SafeArea/ResultScreen/RewardPanel/ResultText", "원정 성공\n메소 +100
   bestfit: true, min_size: 28, max_size: 38, overflow: 2 });
 button("SafeArea/ResultScreen/ResultClaimButton", "보상 받고 돌아가기", { anchor: "bottom-center",
   pos: [0, 82], rect_size: [480, 104], font_size: 30, image_ruid: R.ok, bg_color: "#FFFFFF" });
+// CASCADE_ITEM animates each target's alpha independently. Give every stagger target its own
+// CanvasGroup instead of sharing ResultScreen's group, which would make child tweens compete.
+for (const [path, blocksRaycasts] of [
+  ["SafeArea/ResultScreen/Header", false],
+  ["SafeArea/ResultScreen/RewardPanel", false],
+  ["SafeArea/ResultScreen/ResultClaimButton", true],
+]) {
+  b.upsertComponent(`/ui/ExpeditionPresentationUI/${path}`, "MOD.Core.CanvasGroupComponent", {
+    "@type": "MOD.Core.CanvasGroupComponent",
+    GroupAlpha: 1,
+    Interactable: true,
+    BlocksRaycasts: blocksRaycasts,
+    Enable: true,
+  });
+}
 
 // Shared pool: only three full-body avatar entities for squad and replay.
 b.empty("AvatarStage", { anchor: "stretch", enable: false });
@@ -368,8 +408,12 @@ b.write(OUTPUT, {
     LoadingOverlay: "LoadingOverlay", ErrorOverlay: "ErrorOverlay", SubmittingOverlay: "SubmittingOverlay",
     HomeStartButton: "SafeArea/HomeScreen/HomeStartButton",
     SystemMenuButton: "SafeArea/HomeScreen/SystemMenuButton",
-    SquadConfirmButton: "SafeArea/SquadScreen/SquadConfirmButton",
-    SquadBackButton: "SafeArea/SquadScreen/SquadBackButton",
+    SquadConfirmButton: hasDynamicSquad
+      ? "SafeArea/SquadScreen/Window/ActionBar/ConfirmButton"
+      : "SafeArea/SquadScreen/SquadConfirmButton",
+    SquadBackButton: hasDynamicSquad
+      ? "SafeArea/SquadScreen/Window/ActionBar/BackButton"
+      : "SafeArea/SquadScreen/SquadBackButton",
     ReplayExitButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton",
     SpeedButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/SpeedButton",
     PlacementGuardianButton: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector/GuardianButton",

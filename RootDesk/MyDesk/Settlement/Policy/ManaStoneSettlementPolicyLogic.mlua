@@ -1,0 +1,75 @@
+@Logic
+script ManaStoneSettlementPolicyLogic extends Logic
+
+	method void OnBeginPlay()
+		log("DE-ARCH MANA_STONE_SETTLEMENT_POLICY_READY")
+	end
+
+	method table GetExchangeRates()
+		local rule = nil
+		pcall(function()
+			rule = _ResourceEconomyCatalogLogic:GetSettlementJson("MANA_STONE_EXCHANGE_RATES")
+		end)
+		if type(rule) == "table" and type(rule.low_mana_stone) == "number" then
+			return rule
+		end
+		return {
+			low_mana_stone = 100,
+			mid_mana_stone = 1000,
+			high_mana_stone = 10000
+		}
+	end
+
+	method boolean IsManaStone(string resourceId)
+		local normalized = string.lower(resourceId or "")
+		return normalized == "low_mana_stone" or normalized == "mid_mana_stone" or normalized == "high_mana_stone"
+	end
+
+	method integer GetMesoPerUnit(string resourceId)
+		local rates = self:GetExchangeRates()
+		local normalized = string.lower(resourceId or "")
+		return math.max(0, math.floor(rates[normalized] or 0))
+	end
+
+	method table BuildConversionReceipt(table retainedWallet)
+		retainedWallet = retainedWallet or {}
+		local rates = self:GetExchangeRates()
+		local orderedKeys = { "low_mana_stone", "mid_mana_stone", "high_mana_stone" }
+		local rows = {}
+		local totalMeso = 0
+
+		for _, resourceId in ipairs(orderedKeys) do
+			local quantity = math.max(0, math.floor(retainedWallet[resourceId] or 0))
+			if quantity > 0 then
+				local mesoPerUnit = math.max(0, math.floor(rates[resourceId] or 0))
+				local mesoAmount = quantity * mesoPerUnit
+				totalMeso = totalMeso + mesoAmount
+				table.insert(rows, {
+					resourceId = resourceId,
+					quantity = quantity,
+					mesoPerUnit = mesoPerUnit,
+					mesoAmount = mesoAmount
+				})
+			end
+		end
+
+		return {
+			schemaVersion = 1,
+			rows = rows,
+			totalMeso = totalMeso
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RemoveConvertedManaStones(table retainedWallet)
+		local cleaned = {}
+		for k, v in pairs(retainedWallet or {}) do
+			cleaned[k] = v
+		end
+		cleaned.low_mana_stone = 0
+		cleaned.mid_mana_stone = 0
+		cleaned.high_mana_stone = 0
+		return cleaned
+	end
+
+end

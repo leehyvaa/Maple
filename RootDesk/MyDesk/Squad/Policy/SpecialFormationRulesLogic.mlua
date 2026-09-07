@@ -4,7 +4,7 @@ script SpecialFormationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsFormationKind(string formationKind)
 		-- CHAMPIONS is retained only as a write alias for slot A while old clients migrate.
-		return formationKind == "RAID" or formationKind == "CHAMPIONS"
+		return formationKind == "RAID" or formationKind == "LEAGUE" or formationKind == "CHAMPIONS"
 			or formationKind == "CHAMPIONS_A" or formationKind == "CHAMPIONS_B"
 	end
 
@@ -19,9 +19,12 @@ script SpecialFormationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetFormationKindForConsumer(string consumerKind)
-		-- Maps each competitive consumer to its separately persisted four-character formation.
+		-- Maps each competitive consumer to its separately persisted formation.
 		if consumerKind == "ALLIANCE_WAR" or consumerKind == "RAID" then
 			return "RAID"
+		end
+		if consumerKind == "LEAGUE" then
+			return "LEAGUE"
 		end
 		if consumerKind == "SEASON" or consumerKind == "CHAMPIONS" then
 			return "CHAMPIONS_A"
@@ -38,8 +41,10 @@ script SpecialFormationRulesLogic extends Logic
 		if not _SquadRuleCatalogLogic:EnsureLoaded() then
 			return { ok = false, code = "SQUAD_RULE_NOT_READY" }
 		end
+		local requiredRuleId = formationKind == "LEAGUE"
+			and "LEAGUE_MEMBER_REQUIRED" or "SPECIAL_MEMBER_REQUIRED"
 		if memberIds == nil
-			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("SPECIAL_MEMBER_REQUIRED") then
+			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger(requiredRuleId) then
 			return { ok = false, code = "FORMATION_MEMBER_COUNT" }
 		end
 		local seen = {}
@@ -103,7 +108,7 @@ script SpecialFormationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportEnsureFormationRecords(table special)
 		local changed = false
-		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
+		for _, formationKind in ipairs({ "RAID", "LEAGUE", "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local record = special[formationKind]
 			if record == nil then
 				record = self:NewFormation(formationKind)
@@ -168,14 +173,14 @@ script SpecialFormationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RemoveCharacter(table data, string characterId)
-		-- Invalidates an affected four-person record instead of leaving an illegal three-person remainder.
+		-- Invalidates an affected exact-size record instead of leaving a partial formation.
 		local migrated = self:EnsureSchema(data)
 		if not migrated.ok then
 			return { ok = false, code = migrated.code, changed = false, clearedCount = 0 }
 		end
 		local changed = migrated.changed
 		local clearedCount = 0
-		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
+		for _, formationKind in ipairs({ "RAID", "LEAGUE", "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local record = data.specialFormations[formationKind]
 			for _, memberId in ipairs(record.memberIds or {}) do
 				if memberId == characterId then

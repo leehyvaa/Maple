@@ -1,0 +1,41 @@
+@Logic
+script ManaStoneGradeUpDropPolicyLogic extends Logic
+
+	method void OnBeginPlay()
+		log("DE-ARCH MANA_STONE_GRADE_UP_DROP_POLICY_READY")
+	end
+
+	method string ResolveNextManaStone(string grade)
+		local upper = string.upper(grade or "")
+		if upper == "LOW" or upper == "1" then
+			return "mid_mana_stone"
+		elseif upper == "MID" or upper == "2" then
+			return "high_mana_stone"
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp)
+		if run == nil or monsterId == nil or monsterId == "" then return nil end
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS") or 10000
+		if (rewardBp or basisPoints) < basisPoints then
+			return nil
+		end
+		local monsterDef = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
+		if monsterDef == nil then return nil end
+		local targetStone = self:ResolveNextManaStone(monsterDef.grade or "")
+		if targetStone == "" then return nil end
+
+		local chanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANA_STONE_GRADE_UP_DROP_CHANCE_BP") or 400
+		local salt = "mana-grade-up:" .. tostring(battleKey or "") .. ":" .. tostring(sourceIndex or 1) .. ":" .. tostring(monsterId) .. ":" .. targetStone
+		local roll = _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints)
+		if roll < chanceBp then
+			log("DE-DROP MANA_GRADE_UP_SUCCESS monster=" .. tostring(monsterId) .. " grade=" .. tostring(monsterDef.grade)
+				.. " awarded=" .. tostring(targetStone) .. " roll=" .. tostring(roll) .. " chance=" .. tostring(chanceBp))
+			return { resourceId = targetStone, quantity = 1 }
+		end
+		return nil
+	end
+
+end

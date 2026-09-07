@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const { R, C, applyCloseChrome } = require("./lib/dungeon_explorers_theme.cjs");
+const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
 const OUTPUT = "ui/ExpeditionMaintenanceUI.ui";
 // Re-open the generated UI when it already exists so repeated builder runs keep
@@ -39,13 +39,25 @@ function button(path, value, options = {}) {
     MaxSize: fontSize, Overflow: 1,
   });
 }
+function closeButton(path) {
+  button(path, "", {
+    anchor: "top-right", pos: [-64, -52], rect_size: [88, 88], image_ruid: R.close,
+    alpha: 0, font_size: 24,
+  });
+  b.patch(path, { display_order: 1000 });
+  b.sprite(`${path}/Icon`, {
+    pos: [0, 0], rect_size: [48, 48], image_ruid: R.close,
+    color: "#FFFFFF", alpha: 1, raycast: false,
+  });
+  b.patch(`${path}/Icon`, { display_order: 1001 });
+}
 
 if (b.find("OpenButton")) b.remove("OpenButton");
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.sprite("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#1C1710", alpha: 0.62, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1670, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
 text("ScreenRoot/Window/Title", "원정대 관리", { anchor: "top-center", pos: [0, -32], rect_size: [720, 64], size: 44, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3 });
-applyCloseChrome(b, "ScreenRoot/Window/CloseButton");
+closeButton("ScreenRoot/Window/CloseButton");
 
 b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -126], rect_size: [1320, 88], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });
 button("ScreenRoot/Window/TabBar/CharacterTabButton", "캐릭터", { pos: [-480, 0], rect_size: [230, 88], font_size: 26 });
@@ -133,7 +145,7 @@ button("ScreenRoot/Window/CharacterTab/DetailPanel/ReleaseButton", "방출하기
 // Opens the skill mastery popup. It sits inside SkillBoxContainer so it travels with the skill
 // block, and its label is the literal "+" glyph rather than locale copy.
 button("ScreenRoot/Window/CharacterTab/DetailPanel/SkillBoxContainer/MasteryOpenButton", "+", {
-  anchor: "middle-center", pos: [242, 82], rect_size: [44, 44], font_size: 30,
+  anchor: "middle-center", pos: [220, 82], rect_size: [88, 88], font_size: 34,
   bg_color: { r: 0.18, g: 0.42, b: 0.34, a: 1.0 },
 });
 
@@ -258,6 +270,7 @@ text("ScreenRoot/Window/EquipmentTab/DamageReductionText", "피해 감소 계산
 button("ScreenRoot/Window/EquipmentTab/EquipButton", "장착", { anchor: "bottom-center", pos: [390, 18], rect_size: [280, 92], image_ruid: R.ok, font_size: 27 });
 button("ScreenRoot/Window/EquipmentTab/UnequipButton", "슬롯 해제", { anchor: "bottom-center", pos: [0, 18], rect_size: [310, 92], font_size: 27 });
 button("ScreenRoot/Window/EquipmentTab/DismantleButton", "장비 분해", { anchor: "bottom-center", pos: [-390, 18], rect_size: [310, 92], font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/EngravingButton", "마법각인", { anchor: "bottom-center", pos: [-600, 18], rect_size: [210, 92], font_size: 27 });
 
 b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/GrowthTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD", enable: false });
@@ -453,7 +466,7 @@ for (const buttonName of ["WeaponItemButton", "ArmorItemButton", "AccessoryItemB
 }
 // The selected-equipment workspace moves as one unit so the roster rail never
 // overlaps the grid while the detail actions remain aligned beneath the card.
-for (const [buttonName, x] of [["DismantleButton", 360], ["UnequipButton", 600], ["EquipButton", 600]]) {
+for (const [buttonName, x] of [["EngravingButton", 120], ["DismantleButton", 360], ["UnequipButton", 600], ["EquipButton", 600]]) {
   b.patch(`ScreenRoot/Window/EquipmentTab/${buttonName}`, {
     anchor: "bottom-center", pos: [x, 0], rect_size: [210, 88], display_order: 700,
   });
@@ -520,6 +533,7 @@ b.write(OUTPUT, {
     AccessoryItemButton: "ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/CategoryBar/AccessoryItemButton",
     EquipButton: "ScreenRoot/Window/EquipmentTab/EquipButton", UnequipButton: "ScreenRoot/Window/EquipmentTab/UnequipButton",
     DismantleButton: "ScreenRoot/Window/EquipmentTab/DismantleButton",
+    EngravingButton: "ScreenRoot/Window/EquipmentTab/EngravingButton",
     GrowthPolicyButton: "ScreenRoot/Window/GrowthTab/GrowthPolicyButton", CustomSaveButton: "ScreenRoot/Window/GrowthTab/CustomSaveButton",
     InheritanceBoosterButton: "ScreenRoot/Window/GrowthTab/InheritanceBoosterButton",
     StrPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/StrPolicyButton",

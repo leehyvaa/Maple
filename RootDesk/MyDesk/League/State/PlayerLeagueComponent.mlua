@@ -24,6 +24,8 @@ script PlayerLeagueComponent extends Component
 			.. "\"season\":{\"schemaVersion\":1},"
 			.. "\"ticket\":{\"balance\":0,\"grantCycleId\":\"\",\"rechargeCycleId\":\"\",\"rechargeCount\":0},"
 			.. "\"pendingMatch\":{\"active\":false},"
+			.. "\"pendingSettlement\":{\"active\":false},"
+			.. "\"lastAcknowledgedSettlementId\":\"\","
 			.. "\"seasonHistory\":{\"schemaVersion\":1}}"
 	end
 
@@ -48,6 +50,11 @@ script PlayerLeagueComponent extends Component
 			resolved.pendingMatch = { active = false }
 		end
 		resolved.pendingMatch.active = resolved.pendingMatch.active == true
+		if type(resolved.pendingSettlement) ~= "table" then
+			resolved.pendingSettlement = { active = false }
+		end
+		resolved.pendingSettlement.active = resolved.pendingSettlement.active == true
+		resolved.lastAcknowledgedSettlementId = resolved.lastAcknowledgedSettlementId or ""
 		if type(resolved.seasonHistory) ~= "table" then
 			resolved.seasonHistory = { schemaVersion = 1 }
 		end
@@ -166,6 +173,44 @@ script PlayerLeagueComponent extends Component
 			return nil
 		end
 		return data.pendingMatch
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetPendingSettlement(table data, table settlement)
+		-- Persists the current round's settlement snapshot until client presentation is confirmed.
+		if settlement == nil then
+			data.pendingSettlement = { active = false }
+			return
+		end
+		settlement.active = true
+		data.pendingSettlement = settlement
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPendingSettlement()
+		-- Returns the unacknowledged round settlement record, or nil when none is waiting.
+		local data = self:GetData()
+		if data == nil or data.pendingSettlement == nil or data.pendingSettlement.active ~= true then
+			return nil
+		end
+		return data.pendingSettlement
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearPendingSettlement(table data)
+		-- Clears the pending settlement after the client acknowledges presentation.
+		if data ~= nil then
+			data.pendingSettlement = { active = false }
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPendingSettlement(table data)
+		-- Reports whether a round settlement is awaiting client presentation and acknowledgment.
+		if data == nil then
+			data = self:GetData()
+		end
+		return data ~= nil and data.pendingSettlement ~= nil and data.pendingSettlement.active == true
 	end
 
 end

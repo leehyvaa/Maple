@@ -47,7 +47,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 		end
 	end
 	@ExecSpace("ClientOnly")
-	method table DecodeSnapshot(ExpeditionPresentationUILogic view)
+	method table DecodeSnapshot(any view)
 		-- Decodes the latest server-owned client snapshot for formation rendering.
 		if view == nil or view.SnapshotJson == nil or view.SnapshotJson == "" then
 			return nil
@@ -78,7 +78,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 		return required > 0 and required or 3
 	end
 	@ExecSpace("ClientOnly")
-	method boolean IsInteractive(ExpeditionPresentationUILogic view)
+	method boolean IsInteractive(any view)
 		-- Returns whether formation input is currently allowed by the presentation state overlays.
 		return view ~= nil and view.FormationSquadId ~= ""
 			and (not isvalid(view.LoadingOverlay) or not view.LoadingOverlay.Enable)
@@ -87,13 +87,13 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetStatus(ExpeditionPresentationUILogic view, string message, boolean isError)
+	method void SetStatus(any view, string message, boolean isError)
 		-- Stores a persistent text-and-color status cue for the next formation render.
 		view.FormationStatusMessage = message or ""
 		view.FormationStatusIsError = isError
 	end
 	@ExecSpace("ClientOnly")
-	method void ResetFormationState(ExpeditionPresentationUILogic view, boolean preserveSquadId)
+	method void ResetFormationState(any view, boolean preserveSquadId)
 		-- Invalidates callbacks and resets transient formation input while optionally preserving its route target.
 		view.FormationRenderGeneration += 1
 		if not preserveSquadId then view.FormationSquadId = "" end
@@ -107,7 +107,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 		view.FormationReloadOnDismiss = false
 	end
 	@ExecSpace("ClientOnly")
-	method void OpenScout(ExpeditionPresentationUILogic view)
+	method void OpenScout(any view)
 		-- Leaves formation management through the coordinator-owned scout route.
 		self:ResetFormationState(view, false)
 		view.SquadScreen.Enable = false
@@ -115,7 +115,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 		_UIScreenStateLogic:Navigate("OPEN_SCOUT", "")
 	end
 	@ExecSpace("ClientOnly")
-	method void BindFormationButtons(ExpeditionPresentationUILogic view)
+	method void BindFormationButtons(any view)
 		-- Connects all repeated formation buttons through the facade-owned disconnect registry.
 		for index = 1, view.FormationPageSize do
 			local slotIndex = index
@@ -171,7 +171,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean InitializeFormation(ExpeditionPresentationUILogic view)
+	method boolean InitializeFormation(any view)
 		-- Preselects the saved squad, then preloads all roster appearances for flicker-free paging.
 		local snapshot = self:DecodeSnapshot(view)
 		if snapshot == nil then return false end
@@ -210,7 +210,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderSelectedSlots(ExpeditionPresentationUILogic view, table snapshot, boolean interactive)
+	method void RenderSelectedSlots(any view, table snapshot, boolean interactive)
 		-- Projects the current three-member selection into the upper fixed slots.
 		local required = self:RequiredMemberCount(snapshot)
 		for index = 1, required do
@@ -243,7 +243,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderRosterPage(ExpeditionPresentationUILogic view, table snapshot, table roster, boolean selectionInteractive, boolean navigationEnabled)
+	method void RenderRosterPage(any view, table snapshot, table roster, boolean selectionInteractive, boolean navigationEnabled)
 		-- Projects one six-card roster page with text, color, and explicit state labels.
 		local pageSize = view.FormationPageSize
 		local pageCount = math.max(1, math.ceil(#roster / pageSize))
@@ -281,7 +281,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderCharacterDetail(ExpeditionPresentationUILogic view, table snapshot, table roster)
+	method void RenderCharacterDetail(any view, table snapshot, table roster)
 		-- Projects the focused roster member into the right-side detail panel.
 		local character = _ExpeditionDispatchSelectionPolicyLogic:FindRosterCharacter(
 			snapshot, view.FormationFocusCharacterId)
@@ -305,7 +305,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderFormation(ExpeditionPresentationUILogic view)
+	method void RenderFormation(any view)
 		-- Renders the complete formation state, including empty, shortage, paging, and locked input states.
 		if view == nil or view.FormationInitialized ~= true then return end
 		local snapshot = self:DecodeSnapshot(view)
@@ -365,7 +365,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ToggleCandidate(ExpeditionPresentationUILogic view, integer slotIndex)
+	method void ToggleCandidate(any view, integer slotIndex)
 		-- Toggles one visible roster candidate while preserving the explicit three-member limit.
 		if view == nil or not self:IsInteractive(view) then return end
 		local snapshot = self:DecodeSnapshot(view)
@@ -397,7 +397,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RemoveSelectedSlot(ExpeditionPresentationUILogic view, integer slotIndex)
+	method void RemoveSelectedSlot(any view, integer slotIndex)
 		-- Removes one selected member from the upper slot and keeps that member focused in detail.
 		if view == nil or not self:IsInteractive(view) then return end
 		local snapshot = self:DecodeSnapshot(view)
@@ -414,7 +414,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ChangePage(ExpeditionPresentationUILogic view, integer delta)
+	method void ChangePage(any view, integer delta)
 		-- Changes the roster page within the current sorted roster bounds.
 		if view == nil or not self:IsInteractive(view) then return end
 		local snapshot = self:DecodeSnapshot(view)

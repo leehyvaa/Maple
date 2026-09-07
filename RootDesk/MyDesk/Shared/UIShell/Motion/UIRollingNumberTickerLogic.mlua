@@ -1,0 +1,30 @@
+﻿@Logic
+script UIRollingNumberTickerLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		log("DE-UI ROLLING_NUMBER_TICKER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(Entity owner, TextGUIRendererComponent label)
+		if label ~= nil and isvalid(label.Entity) then
+			_UIMotionLogic:CancelCountUp(label)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Play(Entity owner, TextGUIRendererComponent label, integer fromValue, integer toValue, number durationSeconds, table options)
+		if label == nil or not isvalid(label.Entity) then
+			if options ~= nil and type(options.onCompleted) == "function" then
+				options.onCompleted()
+			end
+			return
+		end
+
+		options = options or {}
+		local duration = durationSeconds or _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_MESO_COUNT_SECONDS") or 0.75
+		_UIMotionLogic:CountUp(label, fromValue, toValue, duration, options)
+	end
+
+end

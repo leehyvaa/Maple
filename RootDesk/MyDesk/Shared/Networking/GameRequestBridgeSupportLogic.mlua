@@ -128,26 +128,28 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void DispatchJsonMutation(GameRequestBridgeComponent bridge, string operation, string userId, string clientActionId, any invoke)
-		-- Preserves legacy JSON-result RPCs while centralizing their mutation authorization and response shape.
+		-- Preserves legacy JSON payload shape while round-tripping the exact mutation request identity.
 		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then
-			bridge:ReceiveResult(operation, false, authCode, "", "", 0, userId)
+			bridge:ReceiveTrackedResult(operation, false, authCode, "", "", 0, clientActionId, userId)
 			return
 		end
 		local result = invoke()
-		bridge:ReceiveResult(operation, result.ok, result.code, "", bridge:EncodeJsonSafe(result), 0, userId)
+		bridge:ReceiveTrackedResult(operation, result.ok, result.code, "", bridge:EncodeJsonSafe(result), 0,
+			clientActionId, userId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void DispatchJsonRead(GameRequestBridgeComponent bridge, string operation, string userId, string requestId, any invoke)
-		-- Preserves legacy JSON-result RPCs while centralizing their read authorization and response shape.
+		-- Preserves legacy JSON payload shape while round-tripping the exact read request identity.
 		local authCode = self:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then
-			bridge:ReceiveResult(operation, false, authCode, "", "", 0, userId)
+			bridge:ReceiveTrackedResult(operation, false, authCode, "", "", 0, requestId, userId)
 			return
 		end
 		local result = invoke()
-		bridge:ReceiveResult(operation, result.ok, result.code, "", bridge:EncodeJsonSafe(result), 0, userId)
+		bridge:ReceiveTrackedResult(operation, result.ok, result.code, "", bridge:EncodeJsonSafe(result), 0,
+			requestId, userId)
 	end
 
 	@ExecSpace("ServerOnly")

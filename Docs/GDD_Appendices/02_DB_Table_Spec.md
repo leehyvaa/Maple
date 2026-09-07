@@ -31,6 +31,11 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 시설 작업 |
 | RunHistory | 최근 원정 정산 기록 20건 |
+| QuestProgress | 공식 퀘스트 진행·주기·보상 수령 상태 |
+| AchievementProgress | 업적 진행·주기·보상 수령 상태 |
+| GeneralMail | 일반·전역 우편과 읽음·수령 상태 |
+| GameplayFactOutbox | 도메인 commit 뒤 퀘스트·업적에 전달할 bounded gameplay fact outbox |
+| League | 탐험대 리그 시즌·순위·고정 상대 로스터·진행권·열린 경기 계약 |
 
 로그인 시 PlayerDBManager가 위 key를 일괄 로드해 메모리 cache를 만들고, 모든 migration과 교차 검증이 끝난 뒤에만 load gate를 연다.
 
@@ -46,7 +51,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | `schemaVersion` | payload의 현재 schema 버전. 대응 migration과 payload 기본값을 먼저 구현한 뒤 올린다. |
 | `legacy` | 구형 일괄 저장 호환 key 여부. 문자열 `true`/`false`만 허용한다. |
 | `validate` | hydrate 후 `ValidatePayload` 호출 여부. 문자열 `true`/`false`만 허용한다. |
-| `warnBytes` / `maxBytes` | 도메인별 JSON 경고·차단 크기. 양의 정수이고 `warnBytes < maxBytes <= 30720`이어야 한다. |
+| `warnBytes` / `maxBytes` | 도메인별 JSON 경고·차단 크기. 양의 정수이고 `warnBytes < maxBytes <= PersistenceRuntimePolicyCatalogLogic의 DataStorage set 상한`이어야 한다. 현재 플랫폼 상한 검증 범위는 30,720~300,000바이트이며 `ActiveRun`은 정상 수동 탐험 체크포인트 실측을 반영해 163,840/196,608바이트를 사용한다. |
 | `enabled` | 레지스트리 포함 여부. 기존 영구 key를 비활성화하려면 먼저 명시적 데이터 migration이 필요하다. |
 | `maintainerNote` | 사람이 도메인 소유 범위와 변경 위험을 바로 판단할 수 있는 설명. 비워 두지 않는다. |
 
@@ -71,7 +76,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 ### 4.1 최초 계정
 
 - 시작 대원 3명을 한 번만 생성한다.
-- `SquadRuleData`의 현재 정책에 따라 일반 소대 슬롯 3개를 만든다.
+- `SquadRuleData`의 현재 정책에 따라 일반 소대 슬롯 1개를 만든다.
 - 첫 활성 소대에는 현재 정책의 완성 인원인 시작 대원 3명을 편성한다.
 - 나머지 소대는 빈 편성으로 시작할 수 있으며 안정 ID는 `SquadRuleCatalogLogic`이 순서대로 만든다.
 - ActiveRun은 `NONE`, PendingJobs는 빈 상태로 시작한다.
@@ -117,6 +122,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - dungeonId, 지침, 출전 대원 snapshot, 시작·완료 UTC, 상태, 결과 참조를 가진다.
 - 취소가 성공하면 시작 전 상태로 되돌리고 보상과 탐험 완료 기록을 만들지 않는다.
 - 완료·수령·취소는 동일 action의 재요청으로 두 번 적용되지 않는다.
+- 소대별 자동 탐험(전략·결과 DTO) 외에 스카우트·치료·승급의 시설 수명주기 Job, 이적시장 outbox, 멱등성 보장을 위한 appliedOperationIds를 함께 포함하며, 페이로드 한도는 `PersistenceDomainData.csv`에 따라 `warnBytes = 49152 (48KB)`, `maxBytes = 65536 (64KB)`로 관리된다.
 
 ### 5.5 Resources·Inventory·RunHistory
 
@@ -130,10 +136,18 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 - 탐험대 이름과 마크는 `PlayerCore` payload의 **선택 필드** `expeditionName`(string) · `emblemId`(string) · `ownedEmblemIds`(string 배열)다. 셋 다 없어도 유효한 payload이므로 `schemaVersion`을 올리지 않았고 migration도 필요 없다.
 - 리그 저장 도메인에 두지 않은 이유는 이 값이 리그 전용이 아니기 때문이다. 친구 추가·랭킹·우편·이적시장·DIAMOND 고스트가 같은 값을 읽으므로 계정 프로필이 소유해야 도메인 경계가 맞는다.
-- 와이어에는 `emblemId`만 흐른다. 서버는 id의 보유 여부만 검증하고, 스프라이트 RUID 해석은 클라이언트가 `LeagueEmblemData`에서 한다(그래서 이 카탈로그는 `serveronly=false`다).
-- 이름 정규화는 서버가 단독으로 한다: 앞뒤 공백 트림 → 2~12자(UTF-8 문자 수) → 금칙어(`CharacterReservedNameData` 재사용). 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
-- `ownedEmblemIds`는 이벤트 지급분만 담는다. `LeagueEmblemData.defaultUnlocked=true` 행은 저장하지 않고 카탈로그가 답하므로, 기본 개방 문장을 늘려도 저장 데이터를 손대지 않는다.
+- 공개·리그 와이어에는 `emblemId`만 흐르고 RUID는 흐르지 않는다. 단, 프로필 편집 DTO의 `options[]`는 선택 화면이 별도 카탈로그 결합 없이 렌더하도록 `emblemId`·`spriteRuid`·`unlocked`를 함께 보낸다. 서버는 id의 보유 여부를 검증하고, 다른 클라이언트 화면의 RUID 해석은 `LeagueEmblemData`가 담당한다(그래서 이 카탈로그는 `serveronly=false`다).
+- 이름 정규화는 서버가 단독으로 한다: 앞뒤 공백 트림 → 2~12자(UTF-8 문자 수) → 제어문자/`<`/`>` 거부 → 금칙어(`CharacterReservedNameData` 재사용). 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이다.
+- `ownedEmblemIds`는 이벤트 지급분만 담는다. `LeagueEmblemData.defaultUnlocked=true` 행은 저장하지 않고 카탈로그가 답하므로, 기본 개방 문장을 늘려도 저장 데이터를 손대지 않는다. 이벤트 전용 마크는 공개 RPC가 아니라 `EXPEDITION_EMBLEM` trusted entitlement만 지급하며, entitlement 중복 기록(`Resources`)과 보유 목록·`dataVersion`(`PlayerCore`)을 같은 UoW로 원자 저장한다.
 - 리그 순위표의 플레이어 행은 이 값을 시즌 데이터로 복사하지 않고 live로 읽는다. 그래서 개명이 과거 라운드 행까지 즉시 반영된다.
+
+### 5.7 League — 시즌·진행권·열린 경기 계약
+
+- `League`는 `PlayerLeagueComponent`가 소유하는 schema 1 영속 도메인이다. `hasSeason`·`season`·`ticket`·`pendingMatch`·`pendingSettlement`·`lastAcknowledgedSettlementId`·최근 6개 `seasonHistory`를 저장하며, ActiveRun이나 자동 잡 본문은 복제하지 않는다.
+- `pendingMatch`는 `phase`·`roundIndex`·`dungeonId`·`themeId`·`squadId`·`memberIds`·`clientActionId`·`startedAtUtcMs`·`progressMode`를 가진 열린 경기 계약이다. `progressMode`가 없는 기존 payload는 `MANUAL`로 읽어 schema를 올리지 않고 호환한다.
+- `pendingSettlement`는 경기 정산 완료 후 클라이언트가 2단계 연출(매치 결산 → 12팀 순위 변동)을 확인하고 ACK할 때까지 유지되는 결산 상태 계약이다 (`active`, `settlementId`, `roundIndex`, `phase`, `standingsTransition` 등).
+- `MANUAL`은 별도 `ActiveRun` key의 상태·소대·던전·대원·`startActionId`를 pendingMatch와 대조해 재개한다. `AUTO`는 ActiveRun을 만들지 않으며 전략 확정 뒤 생성되는 자동 잡은 `PendingJobs`가 소유한다.
+- 정산은 pendingMatch의 모드와 같은 claim만 허용한다. 수동 `ClaimResult`와 자동 `ClaimAutoExploration`이 각각 리그 정산 훅을 호출하고, 정산이 끝나면 pendingMatch를 해제하며 `pendingSettlement`를 기록한다. 클라이언트가 연출 완료 후 `RequestAcknowledgeLeagueSettlement`를 보내면 `pendingSettlement`가 해제된다. 이 리그 훅이 추가로 변경하는 영속 도메인은 `League`다.
 
 ## 6. 공유 데이터
 
@@ -162,7 +176,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 전쟁 경로 목표와 난이도 | `AllianceWarObjectiveData.csv` | `objectiveId`, `difficultyMin`, `difficultyMax` |
 | 전쟁 점수와 보상 환산 | `AllianceWarScoringData.csv` | `ruleId`, `numberValue` |
 
-모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 `ResourceLedgerData`에서 `store=WALLET`인 활성 `itemId`를 참조하며 수량은 양의 정수여야 한다. 연맹 공헌도 상점은 지갑 재화만 지급하므로 골드와 창고 아이템은 여기서 지급할 수 없다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
+모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 `ResourceLedgerData`에서 `store=WALLET`인 활성 `itemId`를 참조하며 수량은 양의 정수여야 한다. 연맹 공헌도 상점은 지갑 재화만 지급하므로 메소와 창고 아이템은 여기서 지급할 수 없다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
 
 아이덴티티는 `emblem`, `hallBackground`, `trophy`, `monument`마다 활성 `defaultOwned=true` 행이 정확히 하나 필요하다. 보스 가중치 세 항목의 합은 항상 100이어야 한다. 새 전쟁 목표는 점수 처리 방식도 필요하므로 데이터 행만 추가하지 말고 `AllianceLogic.SimulateWar`의 명시적 처리와 검증 allow-list를 함께 확장한다.
 
@@ -174,7 +188,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 |---|---|---|
 | 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
-| 계수 자원(재화·소모품·재료·창고 아이템·골드) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
+| 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
 | 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
 | 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
 | 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
@@ -215,7 +229,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | CATALOG | `ResourceLedgerCatalogLogic` | 표 로드·검증, `itemId → store/category` 조회, store별·category별 정렬 목록, 저장소별 기본값 |
 | DOMAIN | `ResourceLedgerDomainLogic` | 유일한 지급/소모 진입점. `Grant`/`Spend`(영수증 포함, 컴포넌트 핸들)와 `ApplyToPayloads`(외부 영수증 아래, raw payload), 미등록 ID 거부 |
 
-`store=GOLD` 행은 정확히 하나여야 한다. 골드를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 골드를 특수 store로 격리해 분류만 통합한다.
+`store=GOLD` 행은 정확히 하나여야 한다. 메소(골드)를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 메소를 특수 store로 격리해 분류만 통합한다.
 
 `ShopProductData.grantKind=ITEM`의 `grantItemId`, `EquipmentDismantleRewardData.rewardId`(단 `store=WALLET` 한정), 우편 첨부 `{"items":{...}}`의 key는 모두 이 표를 향하는 FK이고 각 소비 카탈로그가 로드 시점에 검증한다. `skill_stone.<skillId>`만 예외로, 스킬 마스터에서 생성되는 동적 계열이므로 행을 만들지 않는다. 이 접두사는 `ResourceLedgerCatalogLogic.DynamicStackablePrefix`가 소유하고, `Contains`/`GetStore`가 행 없는 이 계열까지 답하므로 소비 카탈로그는 접두사를 직접 알지 않는다 — CATALOG는 DOMAIN을 호출할 수 없어서(`role_dependencies.csv`) 접두사가 도메인에 있으면 각 카탈로그가 리터럴을 복제하게 된다.
 
@@ -255,7 +269,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 
 ## 8. 검증 기준
 
-- 최초 계정에 대원 3명과 소대 슬롯 3개가 한 번만 생기는지 확인한다.
+- 최초 계정에 대원 3명과 소대 슬롯 1개가 한 번만 생기는지 확인한다.
 - 구형 1소대·자동 탐험 저장이 손실 없이 변환되는지 확인한다.
 - 수동 Run 하나와 소대별 자동 탐험이 재접속 후 각각 복구되는지 확인한다.
 - 중복 action, stale version, 부분 저장 실패가 이중 지급이나 진행 초기화를 만들지 않는지 확인한다.

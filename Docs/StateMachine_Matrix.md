@@ -31,8 +31,9 @@
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
 | Any active step | Generic `Load` response arrives after a newer local tutorial advance | Same `grantGeneration` and incoming step order is lower than the current step, or a non-terminal snapshot would replace a terminal state | Log `DE-TUTORIAL LOAD_STALE_IGNORED` and keep current presentation/progress; the in-flight newer save remains authoritative | Same step |
 | Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState`, navigate home, grant the next 1+1 bundle | `STEP_OPEN_SCOUT` |
+| Any league state | Maker-only `leagueticket [count]` | Non-published runtime and valid player owner | Grant `count` (default 10) league tickets to `PlayerLeagueComponent`, reset recharge count, commit atomic save, notify client | Same state with recharged balance |
 
-The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals.
+The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals. Developer command `leagueticket` (aliases: `leagueticketrecharge`, `ticketrecharge`, `league.ticket`) grants 10 passes by default for QA testing without deducting dimension crystals.
 
 ## Manual Immediate Reward Summary
 
@@ -52,6 +53,8 @@ The three characters created by account bootstrap remain intact. The tutorial re
 The v2 row vocabulary is ordered as item rows `low_mana_stone`, `mid_mana_stone`, `high_mana_stone`, `low_ore`, `high_ore`, `rare_resource`, followed by auxiliary `SUPPLY`. Finalized rows are unique, positive, strictly ordered, and limited to eight. Command-owned mining candidates survive the command-to-advance merge only when the advance result has no candidate; dual candidates fail with `REWARD_SUMMARY_CANDIDATE_COLLISION`.
 
 Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable, while new cargo uses `settlement-v6-personality-gold-bonus`, applies retained basis points once, and then applies the winning party's non-stacking personality gold bonus.
+
+장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
 ## Hidden Boss Seal
 
@@ -162,16 +165,38 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 시즌 상태는 `season.phase`(`REGULAR` → `PLAYOFF` → `COMPLETE`) 하나가 소유하고, 한 경기의 진행 여부는 `data.pendingMatch.active` 하나가 소유한다. 두 값 모두 ServerOnly이며 클라이언트는 투영만 받는다.
 
+한 경기를 어느 진행 스택이 소유하는지는 `data.pendingMatch.progressMode`(`MANUAL` / `AUTO`)가 정하고,
+`BeginMatch`의 `autoProgress` 인자가 이를 한 번만 확정한다. 값이 없는 옛 pendingMatch는 `MANUAL`로 읽는다.
+**정산은 그 모드의 claim에서만 일어난다** — 수동은 `RequestClaimResult`, 자동은 `RequestClaimAutoExploration`이며,
+반대쪽 claim은 `LEAGUE_MATCH_MODE_MISMATCH`로 아무것도 하지 않고 빠진다. 한 진행권이 두 번 채점되지 않게
+하려는 경계다.
+
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 시즌 없음 | `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 카탈로그 로드 성공 | 최하위 등급(BRONZE) 시즌 1 생성. 시드에서 상대 11팀 로스터와 30라운드 대진을 결정적으로 저작 | `REGULAR` 라운드 1 |
-| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 활성 소대에 기록 → pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
-| pendingMatch 열림 | 소대 배정 실패 또는 `StartRun` 실패 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
-| pendingMatch 열림 | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성 | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 활성 pendingSettlement 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 `specialFormations.LEAGUE`에 저장하고 `squad-league`를 확정 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
+| `REGULAR`, pendingMatch 없음 | `BeginMatch(autoProgress=false)` | ActiveRun 상태가 `NONE`/`CLAIMED`가 아님 | 진행권을 소모하거나 pendingMatch를 만들지 않고 `LEAGUE_RUN_IN_PROGRESS` | 현재 상태 유지 |
+| pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·리그 전용 편성 저장 성공 | `squad-league` ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
+| pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | — | 리그가 run을 만들지 않는다. 자동 파견 화면이 `squad-league`로 전략·에너지·잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
+| pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | ActiveRun이 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED`이고 상태·소대·던전·대원·`startActionId`가 pendingMatch와 일치 | 진행권·run을 새로 만들지 않고 기존 run DTO와 저장된 `progressMode` 반환 | 기존 수동 진행/정산 재개 |
+| pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | 현재 ActiveRun이 pendingMatch와 불일치 | 자동 취소·덮어쓰기 없이 `LEAGUE_MATCH_ALREADY_OPEN` | 상태 유지 |
+| pendingMatch 열림 (`AUTO`) | `BeginMatch` 재요청 | `progressMode == "AUTO"` | 진행권·ActiveRun을 만들지 않고 같은 던전·소대·진행 모드 반환 | 자동 파견 화면 재진입 |
+| pendingMatch 열림 | 소대 배정 실패, `StartRun` 실패, 또는 시작된 run payload 누락 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
+| pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성이고 `progressMode == "MANUAL"` | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| pendingMatch 열림 (`AUTO`) | 자동 파견 정산 (`RequestClaimAutoExploration` → `SettleAutoMatch`) | pendingMatch 활성이고 `progressMode == "AUTO"` | 자동 잡의 `result.settlement.cargo`와 `result.report.summary.outcomeCode`를 같은 성과 점수로 환산한 뒤 수동과 동일한 라운드 해소 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| pendingSettlement 활성 | `BeginMatch` | 미확인 결산 존재 | `LEAGUE_SETTLEMENT_PENDING`, 진행권 소비·다음 경기 시작 차단 | 현재 상태 유지 |
+| `COMPLETE` + pendingSettlement 활성 | `EnsureSeason` | 미확인 결산 존재 | 시즌 교체를 보류하여 결산 DTO 보존 | `COMPLETE` 유지 |
+| pendingSettlement 활성 | `AcknowledgeLeagueSettlement` | settlementId 일치 | pending 비활성화·`lastAcknowledgedSettlementId` 저장 후 `EnsureSeason` 호출(시즌 완료 시 즉시 롤오버). 실패 시 pending/이전 ACK를 복구; 같은 ID 재요청은 중복 ACK로 처리 | 결산 확인 완료 또는 새 시즌 `REGULAR` |
+| pendingSettlement 활성 + HOME | HOME 리그 snapshot 렌더 | `settlement.available == true` | HOME 순위표만 렌더하고 정산 모달은 자동으로 열지 않는다 | HOME 유지 |
+| pendingSettlement 활성 + League 명시 진입 | `OPEN_LEAGUE_ENTRY` → `GetLeagueEntry` | `settlement.available == true` | League entry root를 넘기고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_LEAGUE_ENTRY`로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
+| 결산 ACK 대기 | 5초 타임아웃 | 같은 요청 ID 대기 중 | 버튼 재활성화, 늦은 응답을 위해 ID 유지. 재시도 시 새 ID로 교체 | 재시도 가능 |
+| 결산 ACK 타임아웃 | 늦은 성공 ACK | 재시도 전의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
+| pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비운 뒤 명시된 `returnAction`으로 Navigate. League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류) | `COMPLETE` |
 | `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |
-| `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | — | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
+| `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 활성 pendingSettlement 없음 | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
+| 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
 | 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
 
 동점은 승점 → 누적 탐험 성과 점수 순으로 가린다. 진행권 일일 지급 경계는 서버 UTC 자정이며 클라이언트가 날짜를 정하지 않는다.
@@ -186,12 +211,15 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 |---|---|---|---|---|
 | `UNCONFIGURED` | HOME 리그 스냅샷 도착 | `profile.configured == false`이고 이 클라이언트 세션에서 아직 안내하지 않음 | `ProfilePrompted` 래치, `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `UNCONFIGURED` | HOME 리그 스냅샷 재도착 | 같은 세션에서 이미 안내함 | 없음 — 미설정 계정이 화면에 갇히지 않는다 | `UNCONFIGURED` |
-| `UNCONFIGURED` / `CONFIGURED` | HOME 리그 패널 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
-| `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
+| `UNCONFIGURED` / `CONFIGURED` | HOME 시설 바로가기 영역 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
+| `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true`이고 `envelope.clientActionId == PendingRequestId` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
+| `EDITING` / `SUBMITTING` | Get/Set 응답 | `envelope.clientActionId != PendingRequestId` | 상태를 바꾸지 않고 `DE-PROFILE RESPONSE_IGNORED` 기록 | 현재 상태 유지 |
 | `EDITING` | 미보유 마크 슬롯 선택 | `option.unlocked ~= true` | 미보유 문구 표시, 선택은 바뀌지 않음 | `EDITING` |
-| `EDITING` | `확정` | 마크가 선택됨 | `RequestSetExpeditionProfile` — 서버가 트림·길이(2~12자)·금칙어·마크 보유를 재검증 | `SUBMITTING` |
-| `SUBMITTING` | 서버 성공 | — | `PlayerCore` 원자 저장(`EXPEDITION_PROFILE_SET`), `dataVersion` 증가, 갱신된 프로필 재렌더 | `CONFIGURED` |
-| `SUBMITTING` | 서버 실패 | `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN` | 화면을 닫지 않고 실패 코드만 표시 | `EDITING` |
+| `EDITING` | `확정` | 마크가 선택됐고 `Submitting == false` | `SetSubmitting(true)`로 논리 guard와 `ConfirmButton.Enable=false`를 함께 적용, 새 `PendingRequestId`로 `RequestSetExpeditionProfile` 호출 — 서버가 트림·길이(2~12자)·허용 문자·예약 이름·마크 보유를 재검증 | `SUBMITTING` |
+| `SUBMITTING` | `확정` 재호출 | `Submitting == true` | 요청을 보내지 않고 `DE-PROFILE SUBMIT_IGNORED` 기록 | `SUBMITTING` |
+| `SUBMITTING` | 서버 성공 | exact `clientActionId` 일치 | `PlayerCore` 원자 저장(`EXPEDITION_PROFILE_SET`), `dataVersion` 증가, 갱신된 프로필 재렌더, 제출 guard 해제 | `CONFIGURED` |
+| `SUBMITTING` | 서버 실패 | exact `clientActionId` 일치 및 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN` | 화면을 닫지 않고 내부 enum suffix 없이 로컬라이즈된 플레이어 문구를 표시하고 제출 guard 해제 | `EDITING` |
+| `UNCONFIGURED` / `CONFIGURED` | trusted `EXPEDITION_EMBLEM` entitlement | 활성·known·event-only 마크이며 entitlement operation이 미처리 | `Resources`의 entitlement 멱등 기록과 `PlayerCore.ownedEmblemIds`를 같은 UnitOfWork로 원자 저장, `GrantEmblem()`이 `dataVersion` 증가 | 기존 프로필 상태 유지 |
 | `CONFIGURED` | 이름 변경으로 상대 팀과 마크가 겹침 | `EnsureSeason`의 `ReconcileEmblems` | **해당 상대 1팀만** 미사용 문장으로 교체(`DE-LEAGUE EMBLEM_RECONCILED`) | `CONFIGURED` |
 | `CONFIGURED` | 시즌에 저장된 상대 마크 id가 카탈로그에서 비활성화됨 | 같은 `ReconcileEmblems` | 빈 값과 동일하게 취급해 시즌 시드에서 상대 마크 전체를 다시 채운다. 그러지 않으면 폴백 문장으로 여러 상대가 몰린다 | `CONFIGURED` |
 | `CONFIGURED` | 공개 스냅샷 게시 (`BuildOwnedPublicSnapshot`) | 활성 소대 3명 유효 | 팀 단위 identity(`expeditionName`/`emblemId`)만 익명 경계를 넘김. 대원 개인 식별자는 계속 익명화 | `CONFIGURED` |

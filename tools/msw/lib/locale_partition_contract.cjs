@@ -43,6 +43,7 @@ const CONTRACT = Object.freeze({
       target: "LocaleHeadquartersData",
       prefixes: Object.freeze([
         "ui.headquarters.", "ui.facility.", "ui.maintenance.", "ui.growthqueue.",
+        "ui.engraving.",
         "ui.p2.home.", "home_cosmetic.",
         "headquarters.", "facility.", "alliance.", "ui.alliance.",
         // Expedition league is the product-home core loop, so its copy lives with headquarters.

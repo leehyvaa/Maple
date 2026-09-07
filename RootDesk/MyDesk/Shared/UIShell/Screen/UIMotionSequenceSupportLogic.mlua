@@ -241,8 +241,12 @@ script UIMotionSequenceSupportLogic extends Logic
 		local groupDigits = options ~= nil and options.groupDigits == true
 		local duration = durationSeconds
 		local tickSeconds = _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_TICK_SECONDS")
+		local formatter = options ~= nil and type(options.formatter) == "function" and options.formatter or nil
 		if duration <= 0 or tickSeconds <= 0 or _ClientDisplaySettingsLogic:IsReducedMotion() then
-			label.Text = prefix .. self:FormatInteger(toValue, groupDigits) .. suffix
+			label.Text = formatter ~= nil and formatter(toValue) or (prefix .. self:FormatInteger(toValue, groupDigits) .. suffix)
+			if options ~= nil and type(options.onCompleted) == "function" then
+				options.onCompleted()
+			end
 			return
 		end
 		local elapsed = 0
@@ -268,11 +272,14 @@ script UIMotionSequenceSupportLogic extends Logic
 			local progress = math.min(1, elapsed / duration)
 			local eased = _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", progress)
 			local current = _FixedPointMathLogic:RoundHalfUp(fromValue + (toValue - fromValue) * eased)
-			label.Text = prefix .. self:FormatInteger(current, groupDigits) .. suffix
+			label.Text = formatter ~= nil and formatter(current) or (prefix .. self:FormatInteger(current, groupDigits) .. suffix)
 			if progress >= 1 then
-				label.Text = prefix .. self:FormatInteger(toValue, groupDigits) .. suffix
+				label.Text = formatter ~= nil and formatter(toValue) or (prefix .. self:FormatInteger(toValue, groupDigits) .. suffix)
 				self.CountTimers[key] = nil
 				_TimerService:ClearTimer(timerId)
+				if options ~= nil and type(options.onCompleted) == "function" then
+					options.onCompleted()
+				end
 			end
 		end, tickSeconds)
 		self.CountTimers[key] = timerId

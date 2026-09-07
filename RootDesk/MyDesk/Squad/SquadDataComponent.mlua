@@ -61,7 +61,8 @@ script SquadDataComponent extends Component
 		local formation = special[formationKind]
 		if type(formation) ~= "table" or formation.schemaVersion ~= 2
 			or formation.formationKind ~= formationKind or not self:IsPositiveInteger(formation.version)
-			or type(formation.lastActionId) ~= "string" or type(formation.sourceSquadId) ~= "string" then
+			or (formation.lastActionId ~= nil and type(formation.lastActionId) ~= "string")
+			or (formation.sourceSquadId ~= nil and type(formation.sourceSquadId) ~= "string") then
 			return false
 		end
 		if formation.memberIds == nil then
@@ -75,12 +76,19 @@ script SquadDataComponent extends Component
 		-- Validates payload before dependent work continues.
 		local data = self:GetData()
 		if not _SquadRuleCatalogLogic:EnsureLoaded() then
+			log_warning("DE-PERSIST SQUAD_INVALID reason=CATALOG_NOT_LOADED")
 			return false
 		end
 		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
 		if type(data) ~= "table" or data.schemaVersion ~= 1
 			or not self:IsPositiveInteger(data.dataVersion) or type(data.activeSquadId) ~= "string"
 			or data.activeSquadId == "" or type(data.squads) ~= "table" or #data.squads ~= squadCount then
+			log_warning("DE-PERSIST SQUAD_INVALID reason=HEADER_OR_COUNT type=" .. type(data)
+				.. " squadsCount=" .. tostring(type(data) == "table" and type(data.squads) == "table" and #data.squads or "nil")
+				.. " expectedCount=" .. tostring(squadCount)
+				.. " schemaVersion=" .. tostring(type(data) == "table" and data.schemaVersion or "nil")
+				.. " dataVersion=" .. tostring(type(data) == "table" and data.dataVersion or "nil")
+				.. " activeSquadId=" .. tostring(type(data) == "table" and data.activeSquadId or "nil"))
 			return false
 		end
 		local squadIds = {}
@@ -89,22 +97,32 @@ script SquadDataComponent extends Component
 			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index or type(squad) ~= "table"
 				or type(squad.squadId) ~= "string" or squad.squadId == "" or squadIds[squad.squadId] == true
 				or not self:IsPositiveInteger(squad.version) or not self:ValidateRegularMemberIds(squad.memberIds) then
+				log_warning("DE-PERSIST SQUAD_INVALID reason=SQUAD_ROW index=" .. tostring(index))
 				return false
 			end
 			if squad.lastActionId ~= nil and type(squad.lastActionId) ~= "string" then
+				log_warning("DE-PERSIST SQUAD_INVALID reason=LAST_ACTION_ID index=" .. tostring(index))
 				return false
 			end
 			squadIds[squad.squadId] = true
 			arrayCount += 1
 		end
 		if arrayCount ~= #data.squads or squadIds[data.activeSquadId] ~= true then
+			log_warning("DE-PERSIST SQUAD_INVALID reason=ACTIVE_SQUAD_MISMATCH active=" .. tostring(data.activeSquadId))
 			return false
 		end
 		local special = data.specialFormations
-		return type(special) == "table" and special.schemaVersion == 2
-			and self:ValidateSpecialFormation(special, "RAID")
-			and self:ValidateSpecialFormation(special, "CHAMPIONS_A")
-			and self:ValidateSpecialFormation(special, "CHAMPIONS_B")
+		if type(special) ~= "table" or special.schemaVersion ~= 2 then
+			log_warning("DE-PERSIST SQUAD_INVALID reason=SPECIAL_SCHEMA version=" .. tostring(type(special) == "table" and special.schemaVersion or "nil"))
+			return false
+		end
+		for _, kind in ipairs({ "RAID", "LEAGUE", "CHAMPIONS_A", "CHAMPIONS_B" }) do
+			if not self:ValidateSpecialFormation(special, kind) then
+				log_warning("DE-PERSIST SQUAD_INVALID reason=SPECIAL_FORMATION kind=" .. kind)
+				return false
+			end
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -117,9 +135,25 @@ script SquadDataComponent extends Component
 		if data == nil then
 			return { ok = false, changed = false }
 		end
+		local changed = false
+		if data.schemaVersion == nil then
+			data.schemaVersion = 1
+			changed = true
+		elseif data.schemaVersion == 2 then
+			data.schemaVersion = 1
+			changed = true
+			log("DE-DATA SQUAD_SCHEMA_COMPAT from=2 to=1")
+		elseif data.schemaVersion ~= 1 then
+			return { ok = false, changed = false, code = "SQUAD_SCHEMA_UNSUPPORTED" }
+		end
+		if data.dataVersion == nil then
+			data.dataVersion = 1
+			changed = true
+		elseif not self:IsPositiveInteger(data.dataVersion) then
+			return { ok = false, changed = false, code = "SQUAD_DATA_VERSION_INVALID" }
+		end
 		data.squads = data.squads or {}
 		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
-		local changed = false
 		local regularMigration = self:SupportMigrateRegularSquads(data, squadCount)
 		if not regularMigration.ok then
 			return regularMigration
@@ -143,6 +177,10 @@ script SquadDataComponent extends Component
 			self.PayloadJson = _HttpService:JSONEncode(data)
 			log("DE-DATA SQUAD_MIGRATED slots=" .. tostring(squadCount)
 				.. " regularMembers=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")))
+		end
+		if not self:ValidatePayload() then
+			log_error("DE-DATA SQUAD_POST_MIGRATION_INVALID")
+			return { ok = false, changed = false, code = "SQUAD_POST_MIGRATION_INVALID" }
 		end
 		return { ok = true, changed = changed }
 	end
@@ -172,7 +210,10 @@ script SquadDataComponent extends Component
 				squad.memberIds = nil
 				changed = true
 			end
-			squad.version = squad.version or 1
+			if squad.version == nil then
+				squad.version = 1
+				changed = true
+			end
 		end
 		for index = #data.squads + 1, squadCount do
 			local squadId = _SquadRuleCatalogLogic:BuildRegularSquadId(index)
@@ -203,6 +244,17 @@ script SquadDataComponent extends Component
 				data.activeSquadId = normalizedActiveSquadId
 				changed = true
 			end
+			local activeExists = false
+			for _, squad in ipairs(data.squads) do
+				if squad.squadId == data.activeSquadId then
+					activeExists = true
+					break
+				end
+			end
+			if not activeExists then
+				data.activeSquadId = data.squads[1].squadId
+				changed = true
+			end
 		end
 		return { ok = true, changed = changed }
 	end
@@ -210,7 +262,7 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SupportMigrateSpecialFormationSources(table data)
 		local changed = false
-		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
+		for _, formationKind in ipairs({ "RAID", "LEAGUE", "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local formation = data.specialFormations[formationKind]
 			if formation ~= nil then
 				local normalizedSourceSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(formation.sourceSquadId or "")
@@ -238,7 +290,7 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table FindSquad(string squadId)
-		-- Returns squad for the current caller.
+		-- Returns one persisted regular expedition squad.
 		local data = self:GetData()
 		if data == nil then
 			return nil
@@ -249,6 +301,17 @@ script SquadDataComponent extends Component
 			end
 		end
 		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDispatchSquad(string squadId)
+		local regular = self:FindSquad(squadId)
+		if regular ~= nil then return regular end
+		if squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then return nil end
+		local formation = self:GetSpecialFormation("LEAGUE")
+		if formation == nil or formation.memberIds == nil then return nil end
+		return _MasterDataValueLogic:CopyValue({ squadId = squadId, memberIds = formation.memberIds,
+			version = formation.version or 1, formationKind = "LEAGUE" })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -334,7 +397,7 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
 		local characterDataRows = characterData
-		-- Commits one exact-size RAID or CHAMPIONS formation after server-side ownership and availability checks.
+		-- Commits one exact-size special formation after server-side ownership and availability checks.
 		local data = self:GetData()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
@@ -355,7 +418,10 @@ script SquadDataComponent extends Component
 		if formation.version ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", version = formation.version, mutated = false }
 		end
-		local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId, fourthCharacterId }
+		local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		if fourthCharacterId ~= nil and fourthCharacterId ~= "" then
+			table.insert(memberIds, fourthCharacterId)
+		end
 		local shape = _SpecialFormationRulesLogic:ValidateMemberIds(normalizedKind, memberIds)
 		if not shape.ok then
 			return { ok = false, code = shape.code, version = formation.version, mutated = false }

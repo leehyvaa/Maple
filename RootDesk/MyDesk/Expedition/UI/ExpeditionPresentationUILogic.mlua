@@ -1,6 +1,6 @@
 @Logic
 script ExpeditionPresentationUILogic extends Logic
-	-- Support entry contract: presentation support logic receives this facade as a typed view.
+
 	property Entity HomeScreen = "a37944b1-cf10-43b5-8efb-70d3ad7b4133"
 
 	property Entity SquadScreen = "aab43450-3505-4339-9e58-684a8cdaf596"
@@ -103,9 +103,9 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property ButtonComponent HomeStartButton = "917ae48c-b095-4763-9441-7a0b06817ad6"
 
-	property ButtonComponent SquadConfirmButton = "8b058af6-341e-4ddb-bfce-f4aa2847c420"
+	property ButtonComponent SquadConfirmButton = "19e87742-9f05-43df-ba2b-2e80f6187e5f"
 
-	property ButtonComponent SquadBackButton = "61bb1ecb-f142-4af2-9808-d4565592ec08"
+	property ButtonComponent SquadBackButton = "c7d5f377-b331-4bd8-8785-15e8ce8fb98d"
 
 	property ButtonComponent ReplayExitButton = "d7e382bd-49cf-4739-a7dd-f2f6d8675060"
 
@@ -159,15 +159,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property any CombatCameraState = nil
 
-	-- Every replay timer, in one ledger owned by ExpeditionReplayTimerLedgerLogic: motion, death hide,
-	-- projectile flight and delayed hit presentation. Four separate maps here meant four clear-alls
-	-- per teardown and three copies of the same clear helper across presenter classes.
 	property any TimerLedger = nil
 
-	-- One record per replay unit, owned by ExpeditionReplayUnitStateLogic. It replaced eleven
-	-- parallel per-unit maps (position / dead / attackCount / motionState / targetX / worldX /
-	-- maxHp / monsterContentId / moveSpeedMultiplier / visualMode / appearanceReady), which made
-	-- adding or retiring one unit an eleven-place edit.
 	property any UnitRecords = nil
 
 	property any HitTimingWindUpMsByKey = nil
@@ -235,16 +228,32 @@ script ExpeditionPresentationUILogic extends Logic
 	property string MagicProjectileRUID = ""
 
 	property boolean InitialMenuOpened = false
+
 	property string FormationSquadId = ""
+
 	property table FormationSelectedIds = nil
+
 	property integer FormationPage = 1
+
 	property integer FormationPageSize = 10
+
 	property string FormationFocusCharacterId = ""
+
 	property string FormationStatusMessage = ""
+
 	property boolean FormationStatusIsError = false
+
 	property boolean FormationInitialized = false
 
 	property boolean FormationCandidateSlotsReady = false
+
+	property boolean LeagueSettlementFlowOwnsResult = false
+
+	property boolean FormationAppearanceReady = false
+
+	property boolean FormationReloadOnDismiss = false
+
+	property integer FormationRenderGeneration = 0
 
 	@ExecSpace("ClientOnly")
 	method void EnsureFormationCandidateSlots()
@@ -263,13 +272,13 @@ script ExpeditionPresentationUILogic extends Logic
 		self.FormationCandidateSlotsReady = true
 		log("DE-UI FORMATION_ROSTER_SLOTS built=" .. tostring(self.FormationPageSize))
 	end
-	property boolean FormationAppearanceReady = false
-	property boolean FormationReloadOnDismiss = false
-	property integer FormationRenderGeneration = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_ExpeditionPresentationUIViewBindingLogic:Bind(self)
+		if isvalid(self.HomeScreen) then self.HomeScreen.Enable = false end
+		if isvalid(self.Backdrop) then self.Backdrop.Enable = false end
+		if isvalid(self.MainWindow) then self.MainWindow.Enable = false end
 		-- Binds authored UI first, then delegates fourth-slot materialization to presentation support.
 		-- A-4 bundle A: bound before the slot-materialization early returns, so a presenter release
 		-- signal is still delivered on a screen that failed asset validation.
@@ -519,6 +528,10 @@ script ExpeditionPresentationUILogic extends Logic
 	method void OnResultClaim()
 		-- Handles the result claim lifecycle or interaction event.
 		if self.SettlementShown then
+			if self.LeagueSettlementFlowOwnsResult then
+				log("DE-PH6 SETTLEMENT_WAIT_LEAGUE_FLOW")
+				return
+			end
 			if _PostSettlementGrowthQueueLogic.Active then
 				log("DE-PH6 SETTLEMENT_WAIT_GROWTH_QUEUE")
 				return
@@ -971,6 +984,14 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		self:ReleaseCombatPresentation("RESET_SESSION")
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
 		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent(self, event)
@@ -980,15 +1001,6 @@ script ExpeditionPresentationUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnReplayPresentationEvent(UIPresentationEvent event)
 		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent(self, event)
-	end
-
-
-	@ExecSpace("ClientOnly")
-	method void ResetSession()
-		-- Clears session-scoped UI state before another screen owns presentation.
-		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
-		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		self:ReleaseCombatPresentation("RESET_SESSION")
 	end
 
 end

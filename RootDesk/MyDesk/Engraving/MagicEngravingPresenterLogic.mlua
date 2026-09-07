@@ -1,0 +1,300 @@
+@Logic
+script MagicEngravingPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method string FormatOptionTypeName(string optionType)
+		local opt = string.upper(optionType or "")
+		if opt == "PHYSICAL_ATTACK_FLAT" or opt == "PHYSICAL_ATTACK" or opt == "PATK" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_physical_attack") end
+		if opt == "MAGIC_ATTACK_FLAT" or opt == "MAGIC_ATTACK" or opt == "MATK" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_magic_attack") end
+		if opt == "CRITICAL_CHANCE_BP" or opt == "CRITICAL_CHANCE" or opt == "CRIT" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_critical_chance") end
+		if opt == "ATTACK_SPEED_BP" or opt == "ATTACK_SPEED" or opt == "ATK_SPD" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_attack_speed") end
+		if opt == "ACCURACY_BP" or opt == "ACCURACY" or opt == "ACC" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_accuracy") end
+		if opt == "ARMOR_FLAT" or opt == "ARMOR" or opt == "DEF" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_armor") end
+		if opt == "MAGIC_RESIST_FLAT" or opt == "MAGIC_RESIST" or opt == "MDEF" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_magic_resist") end
+		if opt == "DAMAGE_REDUCTION_BP" or opt == "PHYSICAL_REDUCTION" or opt == "MAGIC_REDUCTION" or opt == "DAMAGE_REDUCTION" or opt == "DMG_RED" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_damage_reduction") end
+		if opt == "EVASION_BP" or opt == "EVASION" or opt == "EVA" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_evasion") end
+		if opt == "MAX_HP_FLAT" or opt == "MAX_HP" or opt == "HP" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_max_hp") end
+		if opt == "STR_FLAT" or opt == "STAT_STR" or opt == "STR" then return _ClientDisplaySettingsLogic:StatLabel("str") end
+		if opt == "AGI_FLAT" or opt == "STAT_AGI" or opt == "AGI" then return _ClientDisplaySettingsLogic:StatLabel("agi") end
+		if opt == "INT_FLAT" or opt == "STAT_INT" or opt == "INT" then return _ClientDisplaySettingsLogic:StatLabel("int") end
+		if opt == "VIT_FLAT" or opt == "STAT_VIT" or opt == "VIT" then return _ClientDisplaySettingsLogic:StatLabel("vit") end
+		if opt == "SENSE_FLAT" or opt == "STAT_SENSE" or opt == "SENSE" then return _ClientDisplaySettingsLogic:StatLabel("sense") end
+		if opt == "LUCK_FLAT" or opt == "STAT_LUCK" or opt == "LUCK" then return _ClientDisplaySettingsLogic:StatLabel("luck") end
+		if opt == "ALL_STAT_FLAT" or opt == "ALL_STAT" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_all_stat") end
+		if opt == "FIRE_ATTACK_FLAT" or opt == "ELEMENT_ATTACK_FIRE" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_fire_attack") end
+		if opt == "ICE_ATTACK_FLAT" or opt == "ELEMENT_ATTACK_ICE" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_ice_attack") end
+		if opt == "LIGHTNING_ATTACK_FLAT" or opt == "ELEMENT_ATTACK_ELECTRIC" or opt == "ELEMENT_ATTACK_LIGHTNING" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_lightning_attack") end
+		if opt == "POISON_ATTACK_FLAT" or opt == "ELEMENT_ATTACK_POISON" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_poison_attack") end
+		if opt == "HOLY_ATTACK_FLAT" or opt == "ELEMENT_ATTACK_HOLY" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_holy_attack") end
+		if opt == "DARK_ATTACK_FLAT" or opt == "ELEMENT_ATTACK_DARK" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_dark_attack") end
+		if opt == "FIRE_RESIST_BP" or opt == "ELEMENT_RESIST_FIRE" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_fire_resist") end
+		if opt == "ICE_RESIST_BP" or opt == "ELEMENT_RESIST_ICE" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_ice_resist") end
+		if opt == "LIGHTNING_RESIST_BP" or opt == "ELEMENT_RESIST_ELECTRIC" or opt == "ELEMENT_RESIST_LIGHTNING" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_lightning_resist") end
+		if opt == "POISON_RESIST_BP" or opt == "ELEMENT_RESIST_POISON" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_poison_resist") end
+		if opt == "HOLY_RESIST_BP" or opt == "ELEMENT_RESIST_HOLY" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_holy_resist") end
+		if opt == "DARK_RESIST_BP" or opt == "ELEMENT_RESIST_DARK" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_dark_resist") end
+		return optionType or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatOptionValue(string optionType, number value)
+		local opt = string.upper(optionType or "")
+		local num = value or 0
+		local isBp = string.find(opt, "_BP") ~= nil
+			or opt == "ACCURACY"
+			or opt == "EVASION"
+			or opt == "PHYSICAL_REDUCTION"
+			or opt == "MAGIC_REDUCTION"
+			or opt == "DAMAGE_REDUCTION"
+			or opt == "CRITICAL_CHANCE"
+			or opt == "ATTACK_SPEED"
+			or string.sub(opt, 1, 15) == "ELEMENT_RESIST_"
+		if isBp then
+			local pct = num / 100
+			return string.format("+%.1f%%", pct)
+		end
+		return "+" .. tostring(math.floor(num))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FormatSocketLine(table socket)
+		if socket == nil or socket.occupied ~= true or (socket.optionType or "") == "" then
+			return {
+				title = _PresentationCopyCatalogLogic:Text("ui.engraving.empty_socket"),
+				detail = _PresentationCopyCatalogLogic:Text("ui.engraving.empty_socket_desc"),
+				optionText = _PresentationCopyCatalogLogic:Text("ui.engraving.empty_socket"),
+				tier = "",
+				occupied = false
+			}
+		end
+		local name = self:FormatOptionTypeName(socket.optionType)
+		local valStr = self:FormatOptionValue(socket.optionType, socket.value)
+		local tierStr = (socket.tier ~= nil and socket.tier ~= "") and (" (" .. socket.tier .. ")") or ""
+		return {
+			title = name .. " " .. valStr .. tierStr,
+			detail = name .. " +" .. tostring(socket.value),
+			optionText = name .. " " .. valStr .. tierStr,
+			tier = socket.tier or "",
+			occupied = true
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatTierRateTable(table tierRules)
+		if tierRules == nil or #tierRules == 0 then
+			return "T1: 20.0% | T2: 20.0% | T3: 15.0% | T4: 15.0% | T5: 10.0%\nT6: 8.0% | T7: 6.0% | T8: 4.0% | T9: 2.0%"
+		end
+		local parts1 = {}
+		local parts2 = {}
+		for idx, rule in ipairs(tierRules) do
+			local pct = (rule.probabilityBp or 0) / 100
+			local str = string.format("%s: %.1f%%", rule.tier or ("T" .. tostring(idx)), pct)
+			if idx <= 5 then
+				table.insert(parts1, str)
+			else
+				table.insert(parts2, str)
+			end
+		end
+		local line1 = table.concat(parts1, " | ")
+		local line2 = table.concat(parts2, " | ")
+		if line2 ~= "" then
+			return line1 .. "\n" .. line2
+		end
+		return line1
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatOptionPoolText(table optionPool)
+		if optionPool == nil or #optionPool == 0 then
+			return _PresentationCopyCatalogLogic:Text("ui.engraving.option_pool_title")
+		end
+		local names = {}
+		local seen = {}
+		for _, opt in ipairs(optionPool) do
+			local name = self:FormatOptionTypeName(opt.optionType)
+			if not seen[name] then
+				seen[name] = true
+				table.insert(names, name)
+			end
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.engraving.msg_rate_prefix") .. table.concat(names, ", ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatItemSlotName(string slot)
+		local s = string.upper(slot or "")
+		if s == "WEAPON" then return _PresentationCopyCatalogLogic:Text("ui.engraving.slot_weapon") end
+		if s == "ARMOR" then return _PresentationCopyCatalogLogic:Text("ui.engraving.slot_armor") end
+		if s == "ACCESSORY" then return _PresentationCopyCatalogLogic:Text("ui.engraving.slot_accessory") end
+		return slot or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatBaseStats(table item)
+		if item == nil then return "" end
+		local parts = {}
+		local level = item.equipmentLevel or item.level or item.minLevel or 1
+		local power = item.powerScore or (item.bonuses ~= nil and item.bonuses.powerScore or 0)
+		local bonuses = item.bonuses or {}
+
+		-- Line 1: Level and Combat Power
+		local line1Parts = { _PresentationCopyCatalogLogic:Text("ui.maintenance.168") .. ": Lv." .. tostring(level) }
+		if power > 0 then
+			table.insert(line1Parts, _PresentationCopyCatalogLogic:Text("ui.facility.011") .. ": " .. tostring(power))
+		end
+		table.insert(parts, table.concat(line1Parts, "  |  "))
+
+		-- Line 2: Main Combat Stats
+		local line2Parts = {}
+		if (bonuses.attack or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("PHYSICAL_ATTACK") .. " +" .. tostring(bonuses.attack))
+		end
+		if (bonuses.magic or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("MAGIC_ATTACK") .. " +" .. tostring(bonuses.magic))
+		end
+		if (bonuses.physicalReductionBp or 0) > 0 then
+			local pct = bonuses.physicalReductionBp / 100
+			table.insert(line2Parts, self:FormatOptionTypeName("PHYSICAL_REDUCTION") .. string.format(" +%.1f%%", pct))
+		end
+		if (bonuses.magicReductionBp or 0) > 0 then
+			local pct = bonuses.magicReductionBp / 100
+			table.insert(line2Parts, self:FormatOptionTypeName("MAGIC_REDUCTION") .. string.format(" +%.1f%%", pct))
+		end
+		if (bonuses.criticalBp or 0) > 0 then
+			local pct = bonuses.criticalBp / 100
+			table.insert(line2Parts, self:FormatOptionTypeName("CRITICAL_CHANCE") .. string.format(" +%.1f%%", pct))
+		end
+		if (bonuses.armor or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("ARMOR") .. " +" .. tostring(bonuses.armor))
+		end
+		if (bonuses.magicResist or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("MAGIC_RESIST") .. " +" .. tostring(bonuses.magicResist))
+		end
+		if (bonuses.maxHp or 0) > 0 then
+			table.insert(line2Parts, self:FormatOptionTypeName("MAX_HP") .. " +" .. tostring(bonuses.maxHp))
+		end
+		if #line2Parts > 0 then
+			table.insert(parts, table.concat(line2Parts, "  |  "))
+		end
+
+		-- Line 3: Attribute Stats (STR, AGI, INT, VIT, SENSE, LUCK)
+		local line3Parts = {}
+		local statKeys = { "str", "agi", "int", "vit", "sense", "luck" }
+		for _, key in ipairs(statKeys) do
+			local val = bonuses[key] or 0
+			if val > 0 then
+				table.insert(line3Parts, string.upper(key) .. " +" .. tostring(val))
+			end
+		end
+		if #line3Parts > 0 then
+			table.insert(parts, table.concat(line3Parts, "  "))
+		end
+
+		return table.concat(parts, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FormatScrollInfo(string scrollItemId, table skillRules)
+		local normalized = string.lower(scrollItemId or "")
+		if normalized == "engraving_scroll_chaos" then
+			return {
+				name = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_name"),
+				desc = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_desc"),
+				icon = "01527b55b6c74b0ebac84abef59c8684",
+				kind = "CHAOS"
+			}
+		end
+		if normalized == "engraving_refine_stone" then
+			return {
+				name = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_name"),
+				desc = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_desc"),
+				icon = "80ae453a13c34001a39af0a777c2c0b5",
+				kind = "REFINE"
+			}
+		end
+		for _, opt in ipairs(skillRules ~= nil and skillRules.engravingScrollOptions or {}) do
+			if opt.itemId == normalized then
+				if opt.kind == "TARGETED" then
+					local optName = self:FormatOptionTypeName(opt.optionType)
+					local slotName = self:FormatItemSlotName(opt.slot)
+					return {
+						name = "[" .. slotName .. "] " .. optName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
+						desc = slotName .. " " .. optName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
+						icon = "3bee7ba0853b4fe698ff6adb5c65480e",
+						kind = "TARGETED",
+						slot = opt.slot,
+						optionType = opt.optionType
+					}
+				elseif opt.kind == "LEGACY" then
+					local statName = self:FormatOptionTypeName(opt.stat)
+					return {
+						name = "[" .. tostring(opt.tier) .. "] " .. statName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
+						desc = statName .. " " .. _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
+						icon = "3bee7ba0853b4fe698ff6adb5c65480e",
+						kind = "LEGACY",
+						tier = opt.tier,
+						stat = opt.stat
+					}
+				end
+			end
+		end
+		return {
+			name = _PresentationCopyCatalogLogic:Text("ui.engraving.title"),
+			desc = _PresentationCopyCatalogLogic:Text("ui.engraving.empty_socket_desc"),
+			icon = "3bee7ba0853b4fe698ff6adb5c65480e",
+			kind = "UNKNOWN"
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentGridEntity(Entity entity, table entry, boolean selected)
+		if not isvalid(entity) then return end
+		local icon = entity:GetChildByName("Icon", false)
+		local levelSlotText = entity:GetChildByName("LevelSlotText", false)
+		local equippedBadge = entity:GetChildByName("EquippedBadge", false)
+		local highlightBorder = entity:GetChildByName("HighlightBorder", false)
+
+		if entry == nil then
+			entity.Enable = false
+			if isvalid(icon) then icon.Enable = false end
+			if isvalid(levelSlotText) then levelSlotText.TextGUIRendererComponent.Text = "" end
+			if isvalid(equippedBadge) then equippedBadge.Enable = false end
+			if isvalid(highlightBorder) then highlightBorder.Enable = false end
+			return
+		end
+
+		entity.Enable = true
+		if isvalid(icon) then
+			local hasIcon = (entry.iconRuid or "") ~= ""
+			icon.Enable = hasIcon
+			if hasIcon then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(entry.iconRuid)
+				icon.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
+			end
+		end
+
+		if isvalid(levelSlotText) then
+			local slotName = entry.slotName or entry.slot or ""
+			local levelVal = entry.level or 1
+			levelSlotText.TextGUIRendererComponent.Text = slotName .. " | Lv." .. tostring(levelVal)
+		end
+
+		if isvalid(equippedBadge) then
+			equippedBadge.Enable = entry.equipped == true
+		end
+
+		if isvalid(highlightBorder) then
+			highlightBorder.Enable = selected == true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentSelectionState(Entity entity, boolean selected)
+		if not isvalid(entity) then return end
+		local highlightBorder = entity:GetChildByName("HighlightBorder", false)
+		if isvalid(highlightBorder) then
+			highlightBorder.Enable = selected == true
+		end
+	end
+
+end

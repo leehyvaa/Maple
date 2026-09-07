@@ -24,8 +24,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 스킬 슬롯 승급 해금 차수·슬롯 성격 | `SkillSlotUnlockData.csv`. `minPromotion`이 해금 승급 차수, `slotCount`가 해금 후 슬롯 수(= 그 행이 여는 슬롯 번호), `activeAllowed`가 액티브 허용, `topAllowed`가 최상급 등급 허용입니다. `activeAllowed` 개수는 `SkillSystemRuleData.MAX_EQUIPPED_ACTIVE`와, `topAllowed` 개수는 `MAX_EQUIPPED_TOP`과 일치해야 하며 어긋나면 카탈로그가 `DE-DATA SKILL_GROWTH_RULE_INVALID`로 로드에 실패합니다 |
 | 스킬 정의·표시·연출·구버전 ID | `SkillCatalogData.csv`, `SkillPresentationData.csv`, `SkillVisualData.csv`, `SkillAliasData.csv` |
 | 슬롯 스킬 숙련도 곡선·배율 | `SkillMasteryRuleData.csv`. `requiredExp`는 **그 레벨에서 다음 레벨로** 가는 비용이고 최대 레벨 행은 `0`으로 상한을 표시합니다. `powerBp`는 피해·회복·보너스 스탯 같은 출력 필드를, `sensitiveBp`는 경감·저항·지속시간에 쓰이며 쿨타임에는 나눠서 적용합니다. 상한·돌 경험치·런 분배 비율·교체 환급 비율은 `SkillSystemRuleData.csv`의 `MASTERY_MAX_LEVEL`·`MASTERY_STONE_EXP`·`MASTERY_RUN_EXP_SHARE_BP`·`MASTERY_SWAP_REFUND_BP`입니다 |
+| 마법각인 정제 하락 방지 비용 | `SkillSystemRuleData.csv`의 `ENGRAVING_PROTECTED_REFINE_GOLD_COST` (현재 10,000 메소) |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
-| 계수 자원(재화·소모품·재료·창고 아이템·골드) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
+| 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
 | 장비 분해 레벨별 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `ResourceLedgerData.csv`, `InventoryOperationRuleData.csv` |
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
@@ -52,6 +53,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 여러 도메인이 공유하는 UTC 일·주 단위 | `CalendarRuleData.csv` |
 | 던전 목록·노드·연결·그래프 | `DungeonCatalogData.csv`, `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
 | 던전 선택 화면의 UI 패널 배경 RUID | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` |
+| 수동 탐험 지도 화면의 던전별 배경 RUID | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP` |
 | 수동 탐험 행동·테마·난이도·런타임·결과 보고서 | `Exploration*Data.csv` 계열 (`ExplorationNumericRuleData.csv`의 `MANUAL_*`, `REPORT_*` 규칙 포함) |
 | 자동 탐험 점수·지시·임계 구간·결정 튜닝 | `AutoDirectiveData.csv`(지시 ID·점수 프로필·목표·노드 점수), `AutoExplorationScalarRuleData.csv`, `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv` |
 | 비동기 상대 매칭 한도·파워 밴드·슬롯 순서·기본 NPC 편성 | `SnapshotMatchRuleData.csv`, `SnapshotBandScaleData.csv`, `SnapshotBandSlotData.csv`, `SnapshotNpcMemberData.csv` |
@@ -59,13 +61,15 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 수동 탐험 화면 테마·선 굵기·색·캐릭터 좌표·미니게임 경로와 연출 수치 | `ManualPresentationRuleData.csv`, `ManualThemeColorData.csv`, `ManualActorLayoutData.csv`, `ManualMiniGamePatternData.csv`, `ManualStyleColorData.csv` |
 | 몬스터·조우·던전별 이벤트·히든 보스·함정 | `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `MonsterEncounterPoolData.csv`, `MonsterDropData.csv`, `DungeonHiddenBossPoolData.csv`, `EventData.csv`, `EventChoiceData.csv`, `EventPoolData.csv`, `TrapData.csv` |
 | 전투 시뮬레이션 한계·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격 기본값·단위 변환·역할 별칭 | `CombatRuntimeRuleData.csv`, `CombatRoleAliasData.csv` |
+| 마나석 자동 환전 | `SettlementRuleData.csv`의 `MANA_STONE_EXCHANGE_RATES` (하급/중급/상급 100/1,000/10,000 메소). 보전율 적용 후 수량을 환전하고 cargo 영수증으로 경험치 수량을 보존한다 |
+| 상위 등급 마나석 추가 드롭 | `ExplorationNumericRuleData.csv`의 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP` (현재 400bp, 허용 300~500bp). 하급/중급 몬스터 대상이며 보상 감쇠 전투는 제외 |
 | 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
 | 계수 자원·상점·entitlement 검증·시즌·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
 | 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
-| 플레이어 저장 key·스키마·크기 제한 | `PersistenceDomainData.csv` |
+| 플레이어 저장 key·스키마·크기 제한 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트). 현재 ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
 | RPC rate limit | `RequestRateLimitData.csv` |
@@ -82,11 +86,11 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 ## 계수 자원 원장 — 새 아이템 추가·상점 등록·복구
 
-세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 골드는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
+세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 메소(골드)는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
 
 두 열의 역할이 다릅니다.
 
-- `store` — **물리 저장 위치**. `GOLD`(Resources의 단일 정수) / `WALLET`(Resources의 맵) / `STACKABLE`(Inventory의 맵) 셋뿐입니다. 세 통이 합쳐지지 않은 이유는 유료 재화가 2단계 결제를 쓰고, Inventory payload에는 장비 인스턴스가 같이 있어서 골드가 바뀔 때마다 다시 쓰면 안 되기 때문입니다.
+- `store` — **물리 저장 위치**. `GOLD`(Resources의 단일 정수) / `WALLET`(Resources의 맵) / `STACKABLE`(Inventory의 맵) 셋뿐입니다. 세 통이 합쳐지지 않은 이유는 유료 재화가 2단계 결제를 쓰고, Inventory payload에는 장비 인스턴스가 같이 있어서 메소가 바뀔 때마다 다시 쓰면 안 되기 때문입니다.
 - `category` — **의미 태그**. `CURRENCY`·`CONSUMABLE`·`TICKET`·`COSMETIC`·`MATERIAL`·`GROWTH_STONE`·`ENGRAVING`. 이 표를 사람이 훑을 때 정렬·필터하는 열이고, 창고 stackable 투영이 행마다 그대로 넘겨받습니다. 화면을 이 태그로 묶는 기능은 아직 없습니다 — 태그로 조회하는 코드가 생길 때 인덱스를 추가합니다. 지금 값을 바꿔도 지급·소모 라우팅에는 영향이 없습니다(라우팅은 `store`만 봅니다).
 
 새 아이템 하나를 추가하는 절차는 이렇습니다.
@@ -110,18 +114,18 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `category`는 상점 탭(`CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
 - locale key 4개가 필요합니다: `shop.product.<소문자 productId>.name` / `.description` / `.grant`, 그리고 지급 아이템 이름인 `shop.wallet.<소문자 grantItemId>`. 마지막 키는 `tools/msw/audit_localization.cjs`가 상점 행마다 강제하며 없으면 `LOCALE_SHOP_GRANT_KEY_MISSING:<grantItemId>`로 실패합니다. 접두사가 `wallet`인 건 과거 이름이 남은 것이고, 지금은 창고 아이템에도 같은 접두사를 씁니다 — 키 전체를 개칭하면 로케일 표와 키 레지스트리만 대량으로 흔들리고 검증 대상은 그대로여서 그대로 뒀습니다.
 - `grantItemId`가 원장에 없으면 `MonetizationCatalogLogic`이 시작 시 로드를 거부합니다. 오타는 플레이어가 사서 아무것도 못 받는 대신 부팅에서 걸립니다.
-- `MONTHLY`·`SEASON_PREMIUM`·`ROSTER_SLOT`·`COSMETIC`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다.
+- `MONTHLY`·`SEASON_PREMIUM`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `SeasonPassApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
 
 유저에게 아이템을 복구해 줄 때는 우편을 씁니다.
 
-1. `GeneralMailTemplateData.csv`에 행을 추가하고 `attachmentJson`을 `{"items":{"<itemId>":<수량>, ...}}`로 씁니다. 통을 나눠 쓰지 않습니다 — 골드·재화·창고 아이템을 한 맵에 섞어도 원장이 각각 제 위치로 보냅니다.
+1. `GeneralMailTemplateData.csv`에 행을 추가하고 `attachmentJson`을 `{"items":{"<itemId>":<수량>, ...}}`로 씁니다. 통을 나눠 쓰지 않습니다 — 메소·재화·창고 아이템을 한 맵에 섞어도 원장이 각각 제 위치로 보냅니다.
 2. 장비 인스턴스는 세는 자원이 아니므로 따로 씁니다: `{"equipment":[{"templateId":"<...>"}]}`. 한 첨부에 `items`와 `equipment`를 함께 둘 수 있습니다.
 3. 전체 대상은 운영자 명령 `MAIL_GLOBAL <templateId> <campaignId>`, **한 사람 대상은 `MAIL_USER <userId> <templateId> <deliveryId>`**입니다(`mailuser`, `mail.user`). 오프라인 유저도 큐에 들어가므로 접속을 기다릴 필요가 없고, `deliveryId`가 중복 발송 방지 키입니다.
 4. 원장에 없는 ID를 적으면 `MailCatalogLogic`이 `MAIL_ATTACHMENT_ITEM_INVALID:<templateId>:<itemId>`로 카탈로그 로드를 거부합니다. 수량이 문자열·음수·소수인 경우도 같은 코드에 `<itemId>#amount` 형태로 걸립니다. 잘못 보낸 우편이 수령 단계에서만 실패하는 상황을 막습니다.
 
 옛 `{"wallet":{...}}` / `{"stackables":{...}}` 형태도 계속 읽습니다. 이미 유저 우편함에 들어간 메일이 있기 때문입니다. 새로 작성할 때는 `items`만 씁니다.
 
-퀘스트·업적 보상(`ObjectiveDefinitionData.csv`의 `rewardJson`)도 같은 첨부 문법과 같은 검증을 씁니다. `{"items":{"<itemId>":<수량>}}`로 쓰고, 골드와 재화·창고 아이템을 한 맵에 섞어도 됩니다. 원장에 없는 ID나 문자열·음수·소수 수량은 `ObjectiveCatalogLogic`이 `OBJECTIVE_REWARD_ITEM_INVALID:<objectiveId>:<itemId>` (수량 오류는 `<itemId>#amount`)로 로드에서 거부합니다. 오타가 있으면 그 퀘스트가 COMPLETABLE까지 간 뒤 수령에서만 실패하는 대신 부팅에서 걸립니다.
+퀘스트·업적 보상(`ObjectiveDefinitionData.csv`의 `rewardJson`)도 같은 첨부 문법과 같은 검증을 씁니다. `{"items":{"<itemId>":<수량>}}`로 쓰고, 메소와 재화·창고 아이템을 한 맵에 섞어도 됩니다. 원장에 없는 ID나 문자열·음수·소수 수량은 `ObjectiveCatalogLogic`이 `OBJECTIVE_REWARD_ITEM_INVALID:<objectiveId>:<itemId>` (수량 오류는 `<itemId>#amount`)로 로드에서 거부합니다. 오타가 있으면 그 퀘스트가 COMPLETABLE까지 간 뒤 수령에서만 실패하는 대신 부팅에서 걸립니다.
 
 장비·인벤토리는 아래 네 표의 역할을 섞지 않습니다.
 
@@ -134,7 +138,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 분해 보상의 `rewardId`는 원장의 `itemId`이며, **`store=WALLET` 행만 쓸 수 있습니다**. `InventoryOperationCatalogLogic:LoadDismantleRewards`의 FK가 지갑 정의를 조회하므로 `STACKABLE` 행을 적으면 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`라는, 원인이 드러나지 않는 코드로 로드가 거부됩니다. 새 분해 보상을 추가할 때는 먼저 `ResourceLedgerData.csv`에 `store=WALLET` 활성 행을 추가하고, 모든 장비 레벨에 같은 reward ID 집합을 빠짐없이 작성합니다. 각 레벨에는 양수 보상이 적어도 하나 있어야 하며 현재 레벨 범위는 1~10으로 연속이어야 합니다. `InventoryOperationCatalogLogic`은 알 수 없는 원장 FK, 중복 `(equipmentLevel,rewardId)`, 빠진 레벨, reward 집합 불일치, 전부 0인 레벨을 시작 시 거부합니다. alias를 추가할 때는 canonical 장비를 먼저 만들고 `EquipmentAliasData.templateId`로 연결하며, 저장된 canonical `templateId`를 alias로 일괄 교체하지 않습니다.
 
-`SquadRuleData.csv`는 일반 소대 슬롯 수·정원과 RAID/Champions 편성 인원을 한 곳에서 소유합니다. `SquadRuleCatalogLogic`은 정확한 필수 행·정수 범위·정렬 순서뿐 아니라 `REGULAR_MEMBER_REQUIRED = REGULAR_MEMBER_MAX`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED = CHAMPIONS_SOURCE_MEMBER_REQUIRED + 1` 관계를 모두 통과한 뒤에만 게시합니다. 최초 로그인 대기 소대 ID도 같은 Catalog의 안정 ID 생성기를 사용하되 payload DTO는 상위 bootstrap이 소유합니다. 저장된 `squadId`는 외래키이므로 출시 후 접두사나 형식을 바꾸려면 migration을 먼저 구현합니다.
+`SquadRuleData.csv`는 일반 탐험 소대 슬롯 수·정원, 리그 3인 편성, RAID/Champions 4인 편성 인원을 한 곳에서 소유합니다. 현재 정확히 6개 필수 행이며 `REGULAR_SQUAD_COUNT=1`입니다. `SquadRuleCatalogLogic`은 정수 범위·정렬 순서뿐 아니라 `REGULAR_MEMBER_REQUIRED = REGULAR_MEMBER_MAX`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED = CHAMPIONS_SOURCE_MEMBER_REQUIRED + 1`, `LEAGUE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED` 관계를 모두 통과한 뒤에만 게시합니다. 최초 로그인 대기 소대 ID도 같은 Catalog의 안정 ID 생성기를 사용하되 payload DTO는 상위 bootstrap이 소유합니다. 저장된 `squadId`는 외래키이므로 출시 후 접두사나 형식을 바꾸려면 migration을 먼저 구현합니다.
 
 시설 화면에서만 쓰는 `SCOUT_REVEAL_SETTLE_SECONDS`와 `SCOUT_CLOCK_REFRESH_SECONDS`는 client-safe `FacilityPresentationRuleData.csv`에서 조정합니다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 서버의 시설/정찰 Catalog가 소유하고 snapshot DTO로 투영하며, 밀리초·분·시간·basis-point 변환 단위도 같은 DTO 계약으로 전달합니다. 이 도메인 값을 화면 표에 복제하지 않습니다.
 

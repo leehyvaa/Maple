@@ -289,6 +289,12 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if payload == nil then
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
 			if operation == "MarketReleaseQuote" then view.ReleaseConfirmButton.Entity.Enable = true end
+			if operation == "AssignLifecycleInstructor" or operation == "UnassignLifecycleInstructor" then
+				-- Both instructor actions disable their button before the request leaves the client.
+				-- A malformed success payload still has to restore the affordance from the last valid
+				-- snapshot; otherwise the tab remains permanently locked until it is reopened.
+				view:Render()
+			end
 			return true
 		end
 		if operation == "MarketReleaseQuote" then
@@ -427,6 +433,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.Handlers.equip = view.EquipButton.Entity:ConnectEvent(ButtonClickEvent, view.EquipSelected)
 		view.Handlers.unequip = view.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, view.UnequipSelected)
 		view.Handlers.dismantle = view.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, view.DismantleSelected)
+		if isvalid(view.EngravingButton) then
+			view.Handlers.engraving = view.EngravingButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.OpenSelectedEquipmentEngraving)
+		end
 		if isvalid(_ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton) then
 			view.Handlers.equipmentConfirm = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
@@ -696,6 +706,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.ScreenRoot.Enable = false
 		if returnRoute == "DISPATCH" then
 			_UIScreenStateLogic:Navigate("RETURN_DUNGEON_EXPEDITION", "")
+		elseif returnRoute == "LEAGUE" then
+			_UIScreenStateLogic:Navigate("RETURN_DUNGEON_EXPEDITION", "LEAGUE")
 		else
 			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 		end

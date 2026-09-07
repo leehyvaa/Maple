@@ -1,0 +1,207 @@
+@Logic
+script PersistenceUnitOfWorkFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table NewHarness(string scenario)
+		-- Models a save adapter in local tables; no player entity or DataStorage handle is acquired.
+		local harness = { scenario = scenario, keys = { "Resources", "Inventory", "Unrelated" },
+			targets = {}, durable = {}, generations = {}, acknowledged = {}, saves = {},
+			interleaved = false, nestedOk = false, storageObservation = "NOT_CALLED" }
+		for _, key in ipairs(harness.keys) do
+			local target = { PayloadJson = "0", hydrateCalls = 0 }
+			target.Hydrate = function(receiver, payloadJson)
+				receiver.PayloadJson = payloadJson
+				receiver.hydrateCalls += 1
+			end
+			harness.targets[key] = target
+			harness.durable[key] = "0"
+			harness.generations[key] = 0
+			harness.acknowledged[key] = 0
+		end
+		harness.targets.Unrelated.PayloadJson = "unrelated-dirty"
+		harness.generations.Unrelated = 1
+		local manager = {}
+		manager.MarkDomainsDirty = function(receiver, keys)
+			for _, key in ipairs(keys) do
+				harness.generations[key] += 1
+			end
+		end
+		manager.SaveDomainsAtomicAndWait = function(receiver, keys, reason)
+			return self:SimulateSave(harness, keys, reason, "ATOMIC")
+		end
+		manager.SaveDirtyAndWait = function(receiver, reason)
+			local keys = {}
+			for _, key in ipairs(harness.keys) do
+				if harness.generations[key] ~= harness.acknowledged[key] then
+					table.insert(keys, key)
+				end
+			end
+			return self:SimulateSave(harness, keys, reason, "BATCH")
+		end
+		harness.manager = manager
+		return harness
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewUnitOfWork(table harness, table keys)
+		-- Mirrors Begin's returned table because its real Entity parameter cannot accept a fake owner.
+		local entries = {}
+		for _, key in ipairs(keys) do
+			table.insert(entries, { target = harness.targets[key], domainKey = key,
+				payloadJson = harness.targets[key].PayloadJson })
+		end
+		return { ok = true, code = "OK", manager = harness.manager, entries = entries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplySimulatedWrite(table harness, table values, table snapshots, table keys, boolean acknowledge)
+		-- Models confirmed key writes and generation acknowledgements; this is not the real coordinator.
+		for _, key in ipairs(keys) do
+			harness.durable[key] = values[key]
+			if acknowledge and harness.generations[key] == snapshots[key] then
+				harness.acknowledged[key] = snapshots[key]
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SimulateSave(table harness, table keys, string reason, string mode)
+		-- Supplies deterministic callback order and boolean outcomes to the production UoW Commit.
+		local values = {}
+		local snapshots = {}
+		for _, key in ipairs(keys) do
+			values[key] = harness.targets[key].PayloadJson
+			snapshots[key] = harness.generations[key]
+		end
+		table.insert(harness.saves, { mode = mode, reason = reason, keys = table.concat(keys, ",") })
+		if reason == "W01_B" or reason == "W01_AUTOSAVE" then
+			self:ApplySimulatedWrite(harness, values, snapshots, keys, true)
+			return true
+		end
+		local scenario = harness.scenario
+		if scenario == "COMMAND_INTERLEAVE" and not harness.interleaved then
+			harness.interleaved = true
+			local nested = self:NewUnitOfWork(harness, { "Resources" })
+			harness.targets.Resources.PayloadJson = "B"
+			local committed = _PersistenceUnitOfWorkLogic:Commit(nested,
+				{ reason = "W01_B", saveAll = true })
+			harness.nestedOk = committed.ok == true
+			harness.storageObservation = "A_FAILED_AFTER_B_COMMIT"
+			return false
+		elseif scenario == "AUTOSAVE_INTERLEAVE" and not harness.interleaved then
+			harness.interleaved = true
+			harness.nestedOk = harness.manager:SaveDirtyAndWait("W01_AUTOSAVE")
+			harness.storageObservation = "A_FAILED_AFTER_SIMULATED_AUTOSAVE"
+			return false
+		elseif scenario == "BATCH_UNRELATED_FAILURE" or scenario == "BATCH_PARTIAL_PARTICIPANTS" then
+			self:ApplySimulatedWrite(harness, values, snapshots, { "Resources" }, true)
+			harness.storageObservation = "PARTIAL_SUCCESS_RESOURCES"
+			return false
+		elseif scenario == "TIMEOUT_COMMITTED" then
+			self:ApplySimulatedWrite(harness, values, snapshots, keys, false)
+			harness.storageObservation = "UNKNOWN_TO_CALLER_COMMITTED_IN_MODEL"
+			return false
+		elseif scenario == "TIMEOUT_NOT_COMMITTED" or scenario == "DEFINITE_FAILURE" then
+			harness.storageObservation = scenario
+			return false
+		end
+		self:ApplySimulatedWrite(harness, values, snapshots, keys, true)
+		harness.storageObservation = "CONFIRMED_SUCCESS"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunScenario(table specification)
+		-- Checks observed UoW behavior separately from the memory-versus-modeled-storage invariant.
+		local harness = self:NewHarness(specification.name)
+		local keys = { "Resources" }
+		if specification.name == "BATCH_PARTIAL_PARTICIPANTS" then
+			table.insert(keys, "Inventory")
+		end
+		local unitOfWork = self:NewUnitOfWork(harness, keys)
+		if specification.name ~= "NO_CHANGE" then
+			for _, key in ipairs(keys) do harness.targets[key].PayloadJson = "A" end
+		end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "W01_A", saveAll = specification.atomic, forceSave = false })
+		local invariantOk = true
+		local states = {}
+		for _, key in ipairs(keys) do
+			local target = harness.targets[key]
+			local same = target.PayloadJson == harness.durable[key]
+			invariantOk = invariantOk and same
+			table.insert(states, { key = key, memory = target.PayloadJson,
+				durableModel = harness.durable[key], equal = same,
+				dirtyModel = harness.generations[key] ~= harness.acknowledged[key],
+				generationModel = harness.generations[key], acknowledgedModel = harness.acknowledged[key],
+				hydrateCalls = target.hydrateCalls })
+		end
+		local expectationMatched = committed.ok == specification.expectedOk
+			and invariantOk == specification.expectedInvariant and #harness.saves == specification.expectedSaves
+			and harness.targets.Resources.PayloadJson == specification.expectedMemory
+			and harness.durable.Resources == specification.expectedDurable
+			and states[1].dirtyModel == specification.expectedDirty
+		if specification.expectedNested then expectationMatched = expectationMatched and harness.nestedOk end
+		if specification.name == "ATOMIC_PARTICIPANTS_SUCCESS" then
+			expectationMatched = expectationMatched and harness.durable.Unrelated == "0"
+				and harness.generations.Unrelated ~= harness.acknowledged.Unrelated
+		end
+		log("DE-TEST UOW_DIAGNOSTIC scenario=" .. specification.name
+			.. " expectationMatched=" .. tostring(expectationMatched)
+			.. " invariantOk=" .. tostring(invariantOk) .. " result=" .. tostring(committed.code)
+			.. " memory=" .. states[1].memory .. " durableModel=" .. states[1].durableModel
+			.. " dirtyModel=" .. tostring(states[1].dirtyModel)
+			.. " storageCalls=0 note=DIAGNOSTIC_MODEL_NOT_SAFETY_PASS")
+		return { scenario = specification.name, expectationMatched = expectationMatched,
+			invariantOk = invariantOk, resultOk = committed.ok, resultCode = committed.code,
+			storageObservation = harness.storageObservation, saves = harness.saves, states = states }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunDiagnostics()
+		-- Explicit Maker-only diagnostic: known violations never join the normal gameplay fixture suite.
+		if not Environment:IsMakerPlay() then
+			return { ok = false, status = "NOT_RUN", code = "MAKER_PLAY_REQUIRED", storageCalls = 0 }
+		end
+		local specifications = {
+			{ name = "ATOMIC_PARTICIPANTS_SUCCESS", atomic = true, expectedOk = true,
+				expectedInvariant = true, expectedSaves = 1, expectedMemory = "A", expectedDurable = "A", expectedDirty = false },
+			{ name = "BATCH_UNRELATED_FAILURE", atomic = false, expectedOk = false,
+				expectedInvariant = false, expectedSaves = 1, expectedMemory = "0", expectedDurable = "A", expectedDirty = false },
+			{ name = "BATCH_PARTIAL_PARTICIPANTS", atomic = false, expectedOk = false,
+				expectedInvariant = false, expectedSaves = 1, expectedMemory = "0", expectedDurable = "A", expectedDirty = false },
+			{ name = "DEFINITE_FAILURE", atomic = true, expectedOk = false,
+				expectedInvariant = true, expectedSaves = 1, expectedMemory = "0", expectedDurable = "0", expectedDirty = true },
+			{ name = "COMMAND_INTERLEAVE", atomic = true, expectedOk = false, expectedNested = true,
+				expectedInvariant = false, expectedSaves = 2, expectedMemory = "0", expectedDurable = "B", expectedDirty = false },
+			{ name = "AUTOSAVE_INTERLEAVE", atomic = true, expectedOk = false, expectedNested = true,
+				expectedInvariant = false, expectedSaves = 2, expectedMemory = "0", expectedDurable = "A", expectedDirty = false },
+			{ name = "TIMEOUT_COMMITTED", atomic = true, expectedOk = false,
+				expectedInvariant = false, expectedSaves = 1, expectedMemory = "0", expectedDurable = "A", expectedDirty = true },
+			{ name = "TIMEOUT_NOT_COMMITTED", atomic = true, expectedOk = false,
+				expectedInvariant = true, expectedSaves = 1, expectedMemory = "0", expectedDurable = "0", expectedDirty = true },
+			{ name = "NO_CHANGE", atomic = false, expectedOk = true,
+				expectedInvariant = true, expectedSaves = 0, expectedMemory = "0", expectedDurable = "0", expectedDirty = false }
+		}
+		local cases = {}
+		local unexpected = 0
+		local violations = 0
+		for _, specification in ipairs(specifications) do
+			local result = self:RunScenario(specification)
+			table.insert(cases, result)
+			if not result.expectationMatched then unexpected += 1 end
+			if not result.invariantOk then violations += 1 end
+		end
+		local status = unexpected > 0 and "DIAGNOSTIC_MISMATCH"
+			or (violations > 0 and "OBSERVED_CONDITIONAL_VIOLATIONS" or "NO_MODELED_VIOLATIONS")
+		log("DE-TEST UOW_DIAGNOSTIC_DONE cases=" .. tostring(#cases)
+			.. " unexpected=" .. tostring(unexpected) .. " modeledViolations=" .. tostring(violations)
+			.. " status=" .. status .. " storageCalls=0 begin=SIMULATED commit=PRODUCTION rollback=PRODUCTION"
+			.. " note=DIAGNOSTIC_MODEL_NOT_SAFETY_PASS")
+		return { ok = unexpected == 0, status = status, cases = cases, caseCount = #cases,
+			unexpected = unexpected, modeledViolations = violations, storageCalls = 0,
+			productionBegin = "NOT_RUN", productionCoordinator = "NOT_RUN", engineInterleaving = "NOT_RUN",
+			reconnect = "NOT_RUN", duplicateAction = "NOT_RUN", nativeTimeout = "NOT_RUN" }
+	end
+
+end

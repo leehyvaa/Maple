@@ -35,9 +35,15 @@ script HeadquartersNavigationSupportLogic extends Logic
 			ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
 			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
 		view.HeaderText.Text = names[screenId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.003")
-		view.StateText.Text = state == "LOADING" and _PresentationCopyCatalogLogic:Text("ui.headquarters.007")
-			or state == "ERROR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
-			or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
+		if Environment:IsPublishedPlay() then
+			view.StateText.Text = ""
+			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = false end
+		else
+			view.StateText.Text = state == "LOADING" and _PresentationCopyCatalogLogic:Text("ui.headquarters.007")
+				or state == "ERROR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
+			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = true end
+		end
 		if isvalid(view.LoadingSpinnerEntity) then view.LoadingSpinnerEntity.Enable = state == "LOADING" end
 		view.CloseButton.Entity.Enable = screenId ~= "HOME"
 		view:LayoutSettingsChrome(screenId)
@@ -60,8 +66,14 @@ script HeadquartersNavigationSupportLogic extends Logic
 			EMPTY = _PresentationCopyCatalogLogic:Text("ui.headquarters.012"),
 			ERROR = _PresentationCopyCatalogLogic:Text("ui.headquarters.008"),
 			SUBMITTING = _PresentationCopyCatalogLogic:Text("ui.headquarters.013") }
-		local label = labels[state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
-		view.StateText.Text = state == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
+		if Environment:IsPublishedPlay() then
+			view.StateText.Text = ""
+			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = false end
+		else
+			local label = labels[state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
+			view.StateText.Text = state == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
+			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = true end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

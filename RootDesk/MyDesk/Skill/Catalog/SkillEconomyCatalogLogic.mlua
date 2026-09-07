@@ -5,6 +5,10 @@ script SkillEconomyCatalogLogic extends Logic
 
 	property table EngravingRules = nil
 
+	property table OptionPoolBySlot = nil
+
+	property table TargetedScrollToOption = nil
+
 	property table StarterEquipmentByRole = nil
 
 	property boolean IsReady = false
@@ -64,7 +68,11 @@ script SkillEconomyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any EnsureLoaded_ParseEngravingRules(any engravingData)
+		-- Loads the nine authored engraving tiers and rejects incomplete or ambiguous tier tables.
 		local engravingRules = {}
+		local seenRanks = {}
+		local enabledCount = 0
+		local totalProbabilityBp = 0
 		for row = 1, engravingData:GetRowCount() do
 			local enabled = engravingData:GetCell(row, "enabled")
 			local tier = string.upper(engravingData:GetCell(row, "tier") or "")
@@ -72,21 +80,90 @@ script SkillEconomyCatalogLogic extends Logic
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled == "true" then
-				local amount = tonumber(engravingData:GetCell(row, "amount"))
-				local costs = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(engravingData, row, "costJson")
-				if tier == "" or engravingRules[tier] ~= nil or amount == nil or amount < 1
-					or type(costs) ~= "table" then
+				local rank = tonumber(engravingData:GetCell(row, "rank")) or 0
+				local probabilityBp = tonumber(engravingData:GetCell(row, "probabilityBp")) or 0
+				local statFlat = tonumber(engravingData:GetCell(row, "statFlat")) or 0
+				local elementAttackFlat = tonumber(engravingData:GetCell(row, "elementAttackFlat")) or 0
+				local accuracyBp = tonumber(engravingData:GetCell(row, "accuracyBp")) or 0
+				local damageReductionBp = tonumber(engravingData:GetCell(row, "damageReductionBp")) or 0
+				local elementResistBp = tonumber(engravingData:GetCell(row, "elementResistBp")) or 0
+				local evasionBp = tonumber(engravingData:GetCell(row, "evasionBp")) or 0
+				local powerScore = tonumber(engravingData:GetCell(row, "powerScore")) or 0
+				if tier == "" or tier ~= "T" .. tostring(rank) or engravingRules[tier] ~= nil
+					or rank < 1 or rank > 9 or seenRanks[rank] == true or probabilityBp < 1 then
 					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 				end
-				for resourceId, cost in pairs(costs) do
-					if type(resourceId) ~= "string" or resourceId == "" or type(cost) ~= "number" or cost < 0 then
-						return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
-					end
-				end
-				engravingRules[tier] = { tier = tier, amount = amount, costs = costs }
+				seenRanks[rank] = true
+				enabledCount += 1
+				totalProbabilityBp = totalProbabilityBp + probabilityBp
+				engravingRules[tier] = {
+					tier = tier,
+					rank = rank,
+					probabilityBp = probabilityBp,
+					statFlat = statFlat,
+					amount = statFlat, -- Legacy compatibility
+					elementAttackFlat = elementAttackFlat,
+					accuracyBp = accuracyBp,
+					damageReductionBp = damageReductionBp,
+					elementResistBp = elementResistBp,
+					evasionBp = evasionBp,
+					powerScore = powerScore
+				}
 			end
 		end
+		if enabledCount ~= 9 or totalProbabilityBp ~= 10000 then
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID_PROBABILITY", "", 0, "")
+		end
 		return engravingRules
+	end
+
+	@ExecSpace("ServerOnly")
+	method any EnsureLoaded_ParseOptionPool(any poolData)
+		-- Loads the exact 11/13/13 slot option contract and the targeted-scroll reverse lookup.
+		local poolBySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
+		local targetedToOption = {}
+		local seenOptions = {}
+		local seenSortOrders = {}
+		local enabledCount = 0
+		for row = 1, poolData:GetRowCount() do
+			local enabled = poolData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID_POOL", "", 0, "")
+			end
+			if enabled == "true" then
+				local sortOrder = tonumber(poolData:GetCell(row, "sortOrder")) or 0
+				local slot = string.upper(poolData:GetCell(row, "slot") or "")
+				local optionType = string.upper(poolData:GetCell(row, "optionType") or "")
+				local valueCategory = string.upper(poolData:GetCell(row, "valueCategory") or "")
+				local targetedScrollItemId = string.lower(poolData:GetCell(row, "targetedScrollItemId") or "")
+				local chaosWeight = tonumber(poolData:GetCell(row, "chaosWeight")) or 0
+				local optionKey = slot .. ":" .. optionType
+				if sortOrder < 1 or sortOrder ~= math.floor(sortOrder) or seenSortOrders[sortOrder] == true
+					or slot == "" or optionType == "" or valueCategory == "" or poolBySlot[slot] == nil
+					or seenOptions[optionKey] == true or targetedScrollItemId == ""
+					or targetedToOption[targetedScrollItemId] ~= nil
+					or chaosWeight < 1 or chaosWeight ~= math.floor(chaosWeight) then
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID_POOL", "", 0, "")
+				end
+				seenSortOrders[sortOrder] = true
+				seenOptions[optionKey] = true
+				enabledCount += 1
+				local entry = {
+					sortOrder = sortOrder,
+					slot = slot,
+					optionType = optionType,
+					valueCategory = valueCategory,
+					targetedScrollItemId = targetedScrollItemId,
+					chaosWeight = chaosWeight
+				}
+				table.insert(poolBySlot[slot], entry)
+				targetedToOption[targetedScrollItemId] = entry
+			end
+		end
+		if enabledCount ~= 37 or #poolBySlot.WEAPON ~= 11 or #poolBySlot.ARMOR ~= 13 or #poolBySlot.ACCESSORY ~= 13 then
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID_POOL", "", 0, "")
+		end
+		return poolBySlot, targetedToOption
 	end
 
 	@ExecSpace("ServerOnly")
@@ -120,8 +197,9 @@ script SkillEconomyCatalogLogic extends Logic
 		end
 		local economyData = _DataService:GetTable("SkillGradeEconomyData")
 		local engravingData = _DataService:GetTable("EngravingRuleData")
+		local poolData = _DataService:GetTable("EngravingOptionPoolData")
 		local starterData = _DataService:GetTable("RoleStarterEquipmentData")
-		if economyData == nil or engravingData == nil or starterData == nil then
+		if economyData == nil or engravingData == nil or poolData == nil or starterData == nil then
 			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 		end
 		local gradeEconomy = self:EnsureLoaded_ParseGradeEconomy(economyData)
@@ -132,12 +210,18 @@ script SkillEconomyCatalogLogic extends Logic
 		if engravingRules == nil or type(engravingRules) ~= "table" then
 			return false
 		end
+		local poolBySlot, targetedToOption = self:EnsureLoaded_ParseOptionPool(poolData)
+		if type(poolBySlot) ~= "table" or type(targetedToOption) ~= "table" then
+			return false
+		end
 		local starterEquipmentByRole = self:EnsureLoaded_ParseStarterEquipment(starterData)
 		if starterEquipmentByRole == nil or type(starterEquipmentByRole) ~= "table" then
 			return false
 		end
 		self.GradeEconomy = gradeEconomy
 		self.EngravingRules = engravingRules
+		self.OptionPoolBySlot = poolBySlot
+		self.TargetedScrollToOption = targetedToOption
 		self.StarterEquipmentByRole = starterEquipmentByRole
 		self.IsReady = true
 		return true
@@ -150,7 +234,8 @@ script SkillEconomyCatalogLogic extends Logic
 			return nil
 		end
 		return _SkillCatalogCodecLogic:CopyValue({ GradeEconomy = self.GradeEconomy,
-			EngravingRules = self.EngravingRules, StarterEquipmentByRole = self.StarterEquipmentByRole })
+			EngravingRules = self.EngravingRules, OptionPoolBySlot = self.OptionPoolBySlot,
+			StarterEquipmentByRole = self.StarterEquipmentByRole })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -229,6 +314,107 @@ script SkillEconomyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetOptionPool(string slot)
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		local pool = self.OptionPoolBySlot[string.upper(slot or "")]
+		return pool ~= nil and _SkillCatalogCodecLogic:CopyValue(pool) or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveTargetedScroll(string scrollItemId)
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local entry = self.TargetedScrollToOption[string.lower(scrollItemId or "")]
+		return entry ~= nil and _SkillCatalogCodecLogic:CopyValue(entry) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method number ResolveValue(string optionType, string tier)
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local rule = self.EngravingRules[string.upper(tier or "")]
+		if rule == nil then
+			return 0
+		end
+		local opt = string.upper(optionType or "")
+		if string.find(opt, "^STAT_") or opt == "STR" or opt == "AGI" or opt == "INT" or opt == "VIT" or opt == "SENSE" or opt == "LUCK" then
+			return rule.statFlat or 0
+		elseif string.find(opt, "^ELEMENT_ATTACK_") then
+			return rule.elementAttackFlat or 0
+		elseif opt == "ACCURACY" or opt == "ACCURACY_RATE" then
+			return rule.accuracyBp or 0
+		elseif opt == "PHYSICAL_REDUCTION" or opt == "MAGIC_REDUCTION" or opt == "PHYSICAL_DEF_RATE" or opt == "MAGIC_DEF_RATE" then
+			return rule.damageReductionBp or 0
+		elseif string.find(opt, "^ELEMENT_RESIST_") then
+			return rule.elementResistBp or 0
+		elseif opt == "EVASION" or opt == "EVASION_RATE" then
+			return rule.evasionBp or 0
+		end
+		return rule.statFlat or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveEngravingPower(string optionType, string tier)
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local rule = self.EngravingRules[string.upper(tier or "")]
+		return rule ~= nil and (rule.powerScore or 0) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollEngravingTier()
+		if not self:EnsureLoaded() then
+			return "T1"
+		end
+		local roll = math.random(1, 10000)
+		local accumulated = 0
+		for i = 1, 9 do
+			local tierKey = "T" .. tostring(i)
+			local rule = self.EngravingRules[tierKey]
+			if rule ~= nil then
+				accumulated = accumulated + (rule.probabilityBp or 0)
+				if roll <= accumulated then
+					return tierKey
+				end
+			end
+		end
+		return "T9"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RollChaosOption(string slot)
+		-- Rolls one slot-valid option using the authored chaosWeight distribution.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local pool = self.OptionPoolBySlot[string.upper(slot or "")]
+		if pool == nil or #pool == 0 then
+			return nil
+		end
+		local totalWeight = 0
+		for _, entry in ipairs(pool) do
+			totalWeight += entry.chaosWeight or 0
+		end
+		if totalWeight < 1 then
+			return nil
+		end
+		local roll = math.random(1, totalWeight)
+		local accumulated = 0
+		for _, entry in ipairs(pool) do
+			accumulated += entry.chaosWeight or 0
+			if roll <= accumulated then
+				return _SkillCatalogCodecLogic:CopyValue(entry)
+			end
+		end
+		return _SkillCatalogCodecLogic:CopyValue(pool[#pool])
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetMaximumEngravingAmount()
 		-- Derives the projection clamp from enabled engraving tiers instead of duplicating it in inventory code.
 		if not self:EnsureLoaded() then
@@ -236,7 +422,7 @@ script SkillEconomyCatalogLogic extends Logic
 		end
 		local maximum = 0
 		for _, rule in pairs(self.EngravingRules) do
-			maximum = math.max(maximum, rule.amount or 0)
+			maximum = math.max(maximum, rule.statFlat or 0)
 		end
 		return maximum
 	end
@@ -252,6 +438,17 @@ script SkillEconomyCatalogLogic extends Logic
 			maximum = math.max(maximum, rule.retirementLegacyLevel or 0)
 		end
 		return maximum
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetProtectedRefineGoldCost()
+		if _SkillGrowthRuleCatalogLogic:EnsureLoaded() and _SkillGrowthRuleCatalogLogic.SystemRules ~= nil then
+			local cost = _SkillGrowthRuleCatalogLogic.SystemRules["ENGRAVING_PROTECTED_REFINE_GOLD_COST"]
+			if cost ~= nil and cost > 0 then
+				return cost
+			end
+		end
+		return 10000
 	end
 
 end

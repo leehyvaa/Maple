@@ -36,8 +36,21 @@ script GameRequestBridgeLeagueLogic extends Logic
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartLeagueMatch(GameRequestBridgeComponent s, string rosterJson, string clientActionId)
-		-- Consumes one league pass, then dispatches the chosen three members into the tier's dungeon.
+	method void RequestAcknowledgeLeagueSettlement(GameRequestBridgeComponent s, string settlementId,
+			string clientActionId)
+		-- Acknowledges the presented league match settlement and advances season rollover if due.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AcknowledgeLeagueSettlement", userId, clientActionId,
+			function()
+				return _LeagueApplicationLogic:AcknowledgeSettlement(s.Entity, settlementId, clientActionId)
+			end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartLeagueMatch(GameRequestBridgeComponent s, string rosterJson,
+			boolean autoProgress, string clientActionId)
+		-- Consumes one league pass, then hands the chosen three members to the progress stack the
+		-- player picked: the auto-exploration dispatch they watch, or a manual node run they drive.
 		local userId = senderUserId
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
@@ -45,9 +58,27 @@ script GameRequestBridgeLeagueLogic extends Logic
 				clientActionId, userId)
 			return
 		end
-		local begun = _LeagueApplicationLogic:BeginMatch(s.Entity, rosterJson, clientActionId)
+		local begun = _LeagueApplicationLogic:BeginMatch(s.Entity, rosterJson, clientActionId, autoProgress)
 		if not begun.ok then
 			s:ReceiveTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
+			return
+		end
+		if begun.resume == true then
+			local resumedPayload = { schemaVersion = 1, run = begun.run, squadId = begun.squadId,
+				dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
+				roundIndex = begun.roundIndex, progressMode = begun.progressMode, resumed = true }
+			s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(resumedPayload),
+				begun.version or 0, clientActionId, userId)
+			return
+		end
+		if begun.progressMode == "AUTO" then
+			-- The auto stack owns its own dispatch: the auto screen spends energy and starts the job
+			-- once the player confirms a strategy, so no ActiveRun is created here.
+			local autoPayload = { schemaVersion = 1, squadId = begun.squadId,
+				dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
+				roundIndex = begun.roundIndex, progressMode = "AUTO", resumed = false }
+			s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(autoPayload),
+				begun.expectedVersion or 0, clientActionId, userId)
 			return
 		end
 		local run = _ManualExplorationApplicationLogic:StartRun(s.Entity, begun.expectedVersion,
@@ -58,11 +89,34 @@ script GameRequestBridgeLeagueLogic extends Logic
 				run.version or 0, clientActionId, userId)
 			return
 		end
-		local payload = { schemaVersion = 1, run = run.run, squadId = begun.squadId,
+		-- StartRun answers with the bridge envelope, so the started run lives inside payloadJson.
+		-- Reading run.run instead would silently ship a payload with no run and strand the entry screen.
+		local runView = self:DecodeStartedRun(run.payloadJson or "")
+		if runView == nil then
+			_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_PAYLOAD_MISSING")
+			log_error("DE-LEAGUE MATCH_RUN_PAYLOAD_MISSING action=" .. tostring(clientActionId))
+			s:ReceiveTrackedResult("StartLeagueMatch", false, "LEAGUE_RUN_PAYLOAD_MISSING", "", "",
+				run.version or 0, clientActionId, userId)
+			return
+		end
+		local payload = { schemaVersion = 1, run = runView, squadId = begun.squadId,
 			dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
-			roundIndex = begun.roundIndex }
+			roundIndex = begun.roundIndex, progressMode = "MANUAL", resumed = false }
 		s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload),
 			run.version or 0, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeStartedRun(string payloadJson)
+		-- Extracts the started run from the manual dispatch envelope's JSON payload.
+		if payloadJson == nil or payloadJson == "" then
+			return nil
+		end
+		local decoded = _HttpService:JSONDecode(payloadJson)
+		if type(decoded) ~= "table" then
+			return nil
+		end
+		return decoded.run
 	end
 
 end

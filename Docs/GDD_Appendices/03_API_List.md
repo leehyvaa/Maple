@@ -128,7 +128,13 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 스카우트, 치료, 승급, 은퇴 작업
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
-- 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 각인과 부상 치료
+- 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 부상 치료
+- 장비 3소켓 마법각인:
+  - `RequestPrepareChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서를 1개 소비하여 지정 소켓에 새로운 옵션·수치 후보를 추첨하고 서버에 임시 보관(Pending)합니다.
+  - `RequestResolveChaosEngraving(decision, clientActionId)`: 보관 중인 혼돈 각인 후보에 대해 이전 옵션 유지(`KEEP`) 또는 새 옵션 적용(`APPLY`)을 확정합니다.
+  - `RequestApplyTargetedEngraving(characterId, equipmentSlot, targetSocketIndex, scrollItemId, clientActionId)`: 37종 특정 옵션 주문서로 지정 소켓에 확정 옵션과 무작위 수치를 부여합니다.
+  - `RequestApplyEngravingRefine(characterId, equipmentSlot, targetSocketIndex, protectDowngrade, clientActionId)`: 마법 각인 정제석으로 기존 옵션을 유지한 채 9분위 수치를 다시 굴립니다. `protectDowngrade=true` 설정 시 10,000 메소를 소비하여 기존 수치보다 낮은 수치가 나오지 않도록 보호합니다.
+  - 마법각인 및 정제는 100% 성공하며 장비 파괴가 없습니다. 혼돈 각인은 이전/신규 선택권이 주어지며, 정제석은 강등 방지 체크 시에만 하락 방지가 보장됩니다.
 
 탐험 중인 대원은 충돌하는 변경을 거절한다.
 
@@ -164,6 +170,19 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - `RequestSetAudioSettings(bridge, masterVolume, bgmVolume, sfxVolume, requestId)`: 세 음량을 `Resources.audioSettings`에 원자 저장한다. Client가 최종 믹스 결과를 보내지 않는다.
 - `RequestSetDisplaySettings(bridge, reducedMotion, requestId)`: 감소 모션만 `Resources.displaySettings`에 저장한다. 접근성 값을 `audioSettings`에 섞지 않는다.
 - 두 요청 모두 sender/rate limit/tracked `requestId`를 거치며 실패 시 서버 snapshot으로 화면을 복구한다.
+
+### 5.9 탐험대 리그
+
+- `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
+- `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다.
+- `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장) 및 일일 충전 한도(5회)를 검증하고 차원 결정 60개를 지갑에서 원자적으로 차감한 뒤 리그 진행권 1장을 추가 지급합니다.
+- `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기는 기존 모드로 재개합니다.
+- `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
+
+### 5.10 운영자 관리 콘솔
+
+- `RequestGetOperatorCandidates(prefix, requestId)`: 운영자 권한을 검증하고 등록된 허용 명령어 키워드 및 자동완성 후보 목록을 반환합니다.
+- `RequestExecuteOperatorCommand(commandText, clientActionId)`: 운영자 권한을 검증하고 허용된 화이트리스트 명령어를 서버에서 실행합니다 (`tutorialreset`, `leagueticket` 등).
 
 ## 6. 오류와 복구
 

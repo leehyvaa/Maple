@@ -61,6 +61,49 @@ script OperatorCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ExecuteLeagueTicketRecharge(Entity owner, table tokens)
+		-- Recharges league passes for developer and QA testing (default 10).
+		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
+		local leagueComponent = owner:GetComponent("script.PlayerLeagueComponent")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if leagueComponent == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local data = leagueComponent:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local amount = 10
+		if tokens ~= nil and tokens[2] ~= nil and tokens[2] ~= "" then
+			local parsed = tonumber(tokens[2])
+			if parsed ~= nil and parsed > 0 then
+				amount = math.floor(parsed)
+			end
+		end
+		data.ticket = _LeagueTicketPolicyLogic:NormalizeTicketState(data.ticket)
+		local before = data.ticket.balance or 0
+		data.ticket.balance = before + amount
+		data.ticket.rechargeCount = 0
+		leagueComponent:Store(data)
+		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.LeagueKey)
+		local saved = save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.LeagueKey }, "LEAGUE_TICKET_RECHARGE")
+		if not saved then
+			return { ok = false, code = "SAVE_FAILED" }
+		end
+		log("DE-LEAGUE TICKET_RECHARGE_COMMAND before=" .. tostring(before)
+			.. " after=" .. tostring(data.ticket.balance) .. " owner=" .. tostring(owner.PlayerComponent.UserId))
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge ~= nil then
+			pcall(function()
+				local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+				local domains = _LeagueApplicationLogic:ResolveDomains(owner)
+				local profile = domains ~= nil and _LeagueApplicationLogic:ResolveProfile(domains) or nil
+				local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, profile)
+				local payload = { ok = true, code = "OK", league = view }
+				bridge:ReceiveResult("RechargeLeagueTicket", true, "OK", "", bridge:EncodeJsonSafe(payload), 1, owner.PlayerComponent.UserId)
+			end)
+		end
+		return { ok = true, code = "OK", balance = data.ticket.balance, granted = amount }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Registers every allowlisted server-side operator command handler.
 		self.ServerHandlers.NOTICE = function(tokens) local message = tokens[2] or "" if message == "" then return { ok = false, code = "ARGUMENT_INVALID" } end _GMMessageScheduleLogic:PublishToAll("OPERATOR", message, 8) return { ok = true, code = "OK" } end
@@ -75,6 +118,9 @@ script OperatorCommandLogic extends Logic
 		self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteAnnouncement(tokens[2] or "") end
 		self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
 			return self:ExecuteTutorialReset(_CharacterMetaApplicationLogic:FindOwner(forUserId))
+		end
+		self.ServerHandlers.LEAGUE_TICKET_RECHARGE = function(tokens, forUserId)
+			return self:ExecuteLeagueTicketRecharge(_CharacterMetaApplicationLogic:FindOwner(forUserId), tokens)
 		end
 	end
 
@@ -201,12 +247,12 @@ script OperatorCommandLogic extends Logic
 		if not self:ValidateArguments(command, tokens) then return self:Finish(userId, command, tokens, { ok = false, code = "ARGUMENT_INVALID" }) end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, command.requiredCapability) then return self:Finish(userId, command, tokens, { ok = false, code = "CAPABILITY_FORBIDDEN" }) end
 		local executor = self.ServerHandlers[command.handlerId]
-		if command.handlerId == "TUTORIAL_RESET" and not Environment:IsPublishedPlay() then
+		if (command.handlerId == "TUTORIAL_RESET" or command.handlerId == "LEAGUE_TICKET_RECHARGE") and not Environment:IsPublishedPlay() then
 			local makerResult = executor ~= nil and executor(tokens, userId)
 				or { ok = false, code = "COMMAND_HANDLER_MISSING" }
 			makerResult.auditId = ""
 			makerResult.auditState = "MAKER_ONLY"
-			log("DE-TUTORIAL RESET_AUDIT_BYPASS scope=maker-only")
+			log("DE-OPERATOR AUDIT_BYPASS scope=maker-only handler=" .. tostring(command.handlerId))
 			return makerResult
 		end
 		local intentAudit = _OperatorAuditStorageLogic:Record(userId, "COMMAND_ATTEMPT", self:BuildAuditTarget(command, tokens), true, "AUTHORIZED")

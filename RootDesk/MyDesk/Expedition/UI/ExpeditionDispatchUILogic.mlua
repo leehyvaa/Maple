@@ -35,6 +35,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property ButtonComponent Squad1Button = "0b395d5b-a36c-49af-9eb3-ad7c8fdbf9aa"
 
+	-- Authored compatibility rows remain bound, but the one-squad catalog keeps them hidden at runtime.
 	property ButtonComponent Squad2Button = "d20915f0-7b98-4c52-838d-8ec2790a3777"
 
 	property ButtonComponent Squad3Button = "6a1ffb38-e49e-4510-8e60-3065ed19f50e"
@@ -388,7 +389,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if squad == nil or run == nil or squad.squadId ~= self.ManualSquadId then return end
 		self.PendingManualEmergencyRunId = run.runId or ""
 		if self.PendingManualEmergencyRunId == "" then return end
-		self.ManualEmergencyConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_title")
+		self.ManualEmergencyConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.014")
 		self.ManualEmergencyConfirmBody.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_body")
 		self.ManualEmergencyConfirmYesButton.Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.manual.abandon_yes")
@@ -408,7 +409,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ConfirmManualEmergencyExit()
 		-- Fully releases the manual slot: active runs are abandoned first, while an already finished
-		-- run skips directly to its zero-reward claim. The lifecycle support reloads the dispatch DTO.
+		-- run claims its existing result without abandoning it. The lifecycle support reloads the dispatch DTO.
 		if self.RequestPhase ~= "IDLE" or self.PendingManualEmergencyRunId == "" then return end
 		local active = self.Snapshot ~= nil and self.Snapshot.activeRun or nil
 		local run = active ~= nil and active.run or nil

@@ -32,6 +32,9 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view == nil then
 			return
 		end
+		if view.Handlers ~= nil and view.ScreenEntities ~= nil then
+			return
+		end
 		self:SupportInitializeHeadquartersView(view)
 		self:SupportWireHeadquartersNavigation(view)
 		self:SupportWireHeadquartersAlliance(view)
@@ -55,7 +58,9 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				.. screenId)
 		end
 		view.Handlers = {}
-		view.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.001")
+		if view.HomeCosmeticText ~= nil and isvalid(view.HomeCosmeticText.Entity) then
+			view.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.001")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -70,7 +75,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.Handlers.shop = view.ShopButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
 		view.Handlers.mailbox = view.MailboxButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_MAILBOX", "") end)
+			function() _UIScreenStateLogic:Navigate("OPEN_MAILBOX", "") end)
 		local conveniencePath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton"
 		local convenienceEntity = _EntityService:GetEntityByPath(conveniencePath)
 		if isvalid(convenienceEntity) then
@@ -107,7 +112,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if isvalid(scoutEntity) then
 			view.Handlers.scoutEntity = scoutEntity
 			view.Handlers.scout = scoutEntity:ConnectEvent(ButtonClickEvent, function()
-				view.ScreenRoot.Enable = false
 				_UIScreenStateLogic:Navigate("OPEN_SCOUT", "")
 			end)
 		end
@@ -284,7 +288,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyFeatureVisibility(HeadquartersUILogic view)
-		-- Keeps the four product-home tiles visible at the HOME top-left.
+		-- Keeps the four product-home tiles visible below the facility identity buttons.
 		-- Route guards still block a click when the matching feature flag is off.
 		local visible = view.CurrentScreen == "HOME"
 		local visibleCount = 0

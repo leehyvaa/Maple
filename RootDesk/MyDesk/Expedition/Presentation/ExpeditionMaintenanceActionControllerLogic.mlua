@@ -58,19 +58,51 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ApplyAvailableEngraving(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusTextIn)
-		local statusText = statusTextIn
-		-- Performs apply available engraving within the script's declared authority.
-		local engraving = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
-			snapshot, selectedCharacterId, selectedItemId)
-		if bridge == nil or engraving == nil then
+	method table DispatchEngravingMutation(any bridge, table snapshot, string selectedCharacterId, table payload, TextGUIRendererComponent statusTextIn)
+		-- Routes the maintenance action to the matching server-authoritative engraving RPC.
+		if bridge == nil or snapshot == nil or snapshot.inventory == nil or payload == nil then
 			return { handled = false }
 		end
-		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
+		local targetItemId = payload.itemId or ""
+		local kind = string.upper(payload.kind or "LEGACY")
+		local socketIndex = math.floor(payload.socketIndex or 1)
+		if targetItemId == "" or socketIndex < 1 or socketIndex > 3 then
+			return { handled = false }
+		end
+		statusTextIn.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-engraving-")
-		_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, engraving.itemId, engraving.tier, engraving.stat,
-			snapshot.inventory.dataVersion, actionId)
+		if kind == "CHAOS" then
+			_GameRequestBridgeCharacterLogic:RequestApplyChaosEngraving(bridge, targetItemId, socketIndex,
+				snapshot.inventory.dataVersion, actionId)
+		elseif kind == "TARGETED" then
+			local scrollItemId = payload.scrollItemId or ""
+			if scrollItemId == "" then
+				return { handled = false }
+			end
+			_GameRequestBridgeCharacterLogic:RequestApplyTargetedEngraving(bridge, targetItemId, socketIndex, scrollItemId,
+				snapshot.inventory.dataVersion, actionId)
+		elseif kind == "REFINE" then
+			_GameRequestBridgeCharacterLogic:RequestApplyEngravingRefine(bridge, targetItemId, socketIndex,
+				payload.protectDowngrade == true, snapshot.inventory.dataVersion, actionId)
+		else
+			if (payload.tier or "") == "" or (payload.stat or "") == "" then
+				return { handled = false }
+			end
+			_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, targetItemId, payload.tier, payload.stat,
+				snapshot.inventory.dataVersion, actionId)
+		end
 		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ApplyAvailableEngraving(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusTextIn)
+		-- Applies the first owned engraving action that resolves to a compatible target.
+		local engraving = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
+			snapshot, selectedCharacterId, selectedItemId)
+		if engraving == nil then
+			return { handled = false }
+		end
+		return self:DispatchEngravingMutation(bridge, snapshot, selectedCharacterId, engraving, statusTextIn)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -140,20 +172,14 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				snapshot.inventory.dataVersion, actionId)
 			return { handled = true }
 		elseif kind == "ENGRAVING" then
-			local payload = slot.actionPayload or {}
-			local targetItemId = payload.itemId or ""
-			if targetItemId == "" then
-				local candidate = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
-					snapshot, selectedCharacterId, selectedItemId)
-				targetItemId = candidate ~= nil and candidate.itemId or ""
-			end
-			if targetItemId == "" or (payload.tier or "") == "" or (payload.stat or "") == "" then
-				return { handled = false }
-			end
-			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
-			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", selectedCharacterId, "ui-engraving-")
-			_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, targetItemId, payload.tier, payload.stat,
-				snapshot.inventory.dataVersion, actionId)
+			local payload = {
+				itemId = slot.itemId or "",
+				selectedCharacterId = selectedCharacterId or "",
+				selectedItemId = selectedItemId or "",
+				parentScreen = "MANAGEMENT"
+			}
+			local payloadJson = _HttpService:JSONEncode(payload)
+			_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
 			return { handled = true }
 		elseif kind == "AWAKENING" then
 			local payload = slot.actionPayload or {}

@@ -122,6 +122,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent DismantleButton = "b651bc44-dccb-4899-9d39-4b22cb0e41ef"
 
+	property ButtonComponent EngravingButton = "9694154a-e09f-4f22-98e6-d8725829071e"
+
 	property ButtonComponent GrowthPolicyButton = "d597261c-a5b1-4bd8-8b5b-1def1518115f"
 
 	property Entity PresetPanel = "e3120438-03c1-4cdc-a54a-6a2408a4fa2f"
@@ -315,6 +317,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.SelectedCharacterId = characterId
 		self:SelectTab("EQUIPMENT")
 		log("DE-MAINT OPEN_FOR_DISPATCH character=" .. tostring(characterId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenForLeague(string characterId)
+		-- Reuses the equipment editor while preserving the active league-entry selection behind it.
+		self:Open()
+		self.ReturnRoute = "LEAGUE"
+		self.SelectedCharacterId = characterId
+		self:SelectTab("EQUIPMENT")
+		log("DE-MAINT OPEN_FOR_LEAGUE character=" .. tostring(characterId))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -601,6 +613,22 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Returns engraving candidate for the current caller.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
 			self.Snapshot, self.SelectedCharacterId, self.SelectedItemId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenSelectedEquipmentEngraving()
+		-- Opens the dedicated Magic Engraving screen for the selected equipment.
+		if self.SelectedItemId == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
+			return
+		end
+		local payload = {
+			selectedItemId = self.SelectedItemId,
+			selectedCharacterId = self.SelectedCharacterId,
+			parentScreen = "MANAGEMENT"
+		}
+		local payloadJson = _HttpService:JSONEncode(payload)
+		_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -975,6 +1003,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"
 			or operation == "RejectSkillChoice" or operation == "UseSkillStone"
 			or operation == "ExchangeSkillFragments" or operation == "ApplyMagicEngraving"
+			or operation == "ApplyChaosEngraving" or operation == "ApplyTargetedEngraving"
+			or operation == "ApplyEngravingRefine"
 			or operation == "UseAwakeningStone" or operation == "UseInjuryRemedy"
 			or operation == "DismantleEquipment"
 			or operation == "SetSpecialFormation" then

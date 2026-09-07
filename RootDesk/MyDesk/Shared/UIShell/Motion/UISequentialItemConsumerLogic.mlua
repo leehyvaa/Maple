@@ -1,0 +1,234 @@
+@Logic
+script UISequentialItemConsumerLogic extends Logic
+
+	property table Sessions = {}
+	property table SlideTimers = {}
+	property integer NextGeneration = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Sessions = self.Sessions or {}
+		self.SlideTimers = self.SlideTimers or {}
+		self.NextGeneration = 1
+		log("DE-UI SEQUENTIAL_ITEM_CONSUMER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(Entity owner)
+		if not isvalid(owner) or self.Sessions == nil then return end
+		local key = tostring(owner.Id)
+		local session = self.Sessions[key]
+		if session ~= nil then
+			if session.timerId ~= nil and session.timerId > 0 then
+				_TimerService:ClearTimer(session.timerId)
+			end
+			self.Sessions[key] = nil
+		end
+		for entityKey, timerId in pairs(self.SlideTimers or {}) do
+			if timerId ~= nil and timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+		end
+		self.SlideTimers = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPlaying(Entity owner)
+		if not isvalid(owner) or self.Sessions == nil then return false end
+		local key = tostring(owner.Id)
+		return self.Sessions[key] ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer Play(Entity owner, table items, number intervalSeconds, any onItemConsumeStart, any onItemConsumed, any onAllConsumed)
+		if not isvalid(owner) then return 0 end
+		self.Sessions = self.Sessions or {}
+		self:Cancel(owner)
+		items = items or {}
+		if #items == 0 then
+			if type(onAllConsumed) == "function" then
+				onAllConsumed()
+			end
+			return 0
+		end
+
+		local key = tostring(owner.Id)
+		local generation = self.NextGeneration
+		self.NextGeneration = self.NextGeneration + 1
+
+		local interval = intervalSeconds or 1.0
+		if _ClientDisplaySettingsLogic:IsReducedMotion() or interval <= 0 then
+			for index, item in ipairs(items) do
+				if type(onItemConsumeStart) == "function" then onItemConsumeStart(item, index) end
+				if type(onItemConsumed) == "function" then onItemConsumed(item, index) end
+			end
+			if type(onAllConsumed) == "function" then onAllConsumed() end
+			return generation
+		end
+
+		local session = {
+			owner = owner,
+			items = items,
+			interval = interval,
+			currentIndex = 0,
+			generation = generation,
+			timerId = 0
+		}
+		self.Sessions[key] = session
+
+		local function Step()
+			if self.Sessions[key] ~= session or session.generation ~= generation or not isvalid(owner) then
+				return
+			end
+			session.currentIndex = session.currentIndex + 1
+			local index = session.currentIndex
+			if index <= #items then
+				local item = items[index]
+				if type(onItemConsumed) == "function" then
+					onItemConsumed(item, index)
+				end
+				if index < #items then
+					if type(onItemConsumeStart) == "function" then
+						onItemConsumeStart(items[index + 1], index + 1)
+					end
+					session.timerId = _TimerService:SetTimerOnce(Step, interval)
+				else
+					self.Sessions[key] = nil
+					if type(onAllConsumed) == "function" then
+						onAllConsumed()
+					end
+				end
+			else
+				self.Sessions[key] = nil
+				if type(onAllConsumed) == "function" then
+					onAllConsumed()
+				end
+			end
+		end
+
+		if type(onItemConsumeStart) == "function" then
+			onItemConsumeStart(items[1], 1)
+		end
+		session.timerId = _TimerService:SetTimerOnce(Step, interval)
+		return generation
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SlideOut(Entity entity, number distanceX, number durationSeconds, any onCompleted)
+		if not isvalid(entity) or entity.UITransformComponent == nil then
+			if type(onCompleted) == "function" then onCompleted() end
+			return
+		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			entity.Enable = false
+			if type(onCompleted) == "function" then onCompleted() end
+			return
+		end
+
+		self.SlideTimers = self.SlideTimers or {}
+		local transform = entity.UITransformComponent
+		local startPos = transform.anchoredPosition
+		local targetX = startPos.x + (distanceX or 750)
+		local duration = math.max(0.05, durationSeconds or 0.35)
+		local elapsed = 0
+		local interval = 0.016
+		local timerId = 0
+		local entityKey = tostring(entity.Id)
+
+		if self.SlideTimers[entityKey] ~= nil then
+			_TimerService:ClearTimer(self.SlideTimers[entityKey])
+			self.SlideTimers[entityKey] = nil
+		end
+
+		timerId = _TimerService:SetTimerRepeat(function()
+			if not isvalid(entity) or entity.UITransformComponent == nil then
+				_TimerService:ClearTimer(timerId)
+				self.SlideTimers[entityKey] = nil
+				if type(onCompleted) == "function" then onCompleted() end
+				return
+			end
+			elapsed = elapsed + interval
+			local t = math.min(1.0, elapsed / duration)
+			-- Quadratic ease-in: pulls out like sliding a Jenga block
+			local ease = t * t
+			local currentX = startPos.x + (targetX - startPos.x) * ease
+			transform.anchoredPosition = Vector2(currentX, startPos.y)
+
+			if t >= 1.0 then
+				_TimerService:ClearTimer(timerId)
+				self.SlideTimers[entityKey] = nil
+				entity.Enable = false
+				transform.anchoredPosition = startPos
+				if type(onCompleted) == "function" then onCompleted() end
+			end
+		end, interval)
+
+		self.SlideTimers[entityKey] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SlideUp(Entity entity, number distanceY, number durationSeconds, any onCompleted)
+		if not isvalid(entity) or entity.UITransformComponent == nil then
+			if type(onCompleted) == "function" then onCompleted() end
+			return
+		end
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			if type(onCompleted) == "function" then onCompleted() end
+			return
+		end
+
+		self.SlideTimers = self.SlideTimers or {}
+		local transform = entity.UITransformComponent
+		local startPos = transform.anchoredPosition
+		local targetY = startPos.y + (distanceY or 76)
+		local duration = math.max(0.05, durationSeconds or 0.25)
+		local elapsed = 0
+		local interval = 0.016
+		local timerId = 0
+		local entityKey = tostring(entity.Id) .. "_up"
+
+		if self.SlideTimers[entityKey] ~= nil then
+			_TimerService:ClearTimer(self.SlideTimers[entityKey])
+			self.SlideTimers[entityKey] = nil
+		end
+
+		timerId = _TimerService:SetTimerRepeat(function()
+			if not isvalid(entity) or entity.UITransformComponent == nil then
+				_TimerService:ClearTimer(timerId)
+				self.SlideTimers[entityKey] = nil
+				if type(onCompleted) == "function" then onCompleted() end
+				return
+			end
+			elapsed = elapsed + interval
+			local t = math.min(1.0, elapsed / duration)
+			local ease = t * (2 - t)
+			local currentY = startPos.y + (targetY - startPos.y) * ease
+			transform.anchoredPosition = Vector2(startPos.x, currentY)
+
+			if t >= 1.0 then
+				_TimerService:ClearTimer(timerId)
+				self.SlideTimers[entityKey] = nil
+				if type(onCompleted) == "function" then onCompleted() end
+			end
+		end, interval)
+
+		self.SlideTimers[entityKey] = timerId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _, session in pairs(self.Sessions or {}) do
+			if session.timerId ~= nil and session.timerId > 0 then
+				_TimerService:ClearTimer(session.timerId)
+			end
+		end
+		self.Sessions = {}
+		for entityKey, timerId in pairs(self.SlideTimers or {}) do
+			if timerId ~= nil and timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+		end
+		self.SlideTimers = {}
+	end
+
+end

@@ -8,7 +8,7 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent HeaderText = "15178b9c-0c86-4f69-887b-8b37edea5cd1"
 
-	property TextGUIRendererComponent ResourceHudText = "72836aa0-d404-4017-a256-6e5b3becbd40"
+	property TextGUIRendererComponent ResourceHudText = "cdcfc539-81bc-47a4-858e-2342b0e557b3"
 
 	property TextGUIRendererComponent StateText = "1777dccf-779b-4182-8170-481e472f85fb"
 
@@ -34,7 +34,7 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent OperationsButton = "6757e86c-5138-4500-b3a2-3e3832856834"
 
-	property TextGUIRendererComponent HomeCosmeticText = "ae3f5f96-2b94-4bba-9e95-05be1f622ade"
+	property TextGUIRendererComponent HomeCosmeticText = "99b4a565-f0fd-4335-91b6-9a925bdca738"
 
 	property TextGUIRendererComponent LeagueSummaryText = "f3e3bd05-11f4-45e2-aed9-c381934e7bac"
 
@@ -164,7 +164,7 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent SettingsBodyText = "1f9423ea-7bb9-4799-b691-f28337b21efc"
 
-	property TextGUIRendererComponent LanguageFieldLabel = "4995a8a8-367e-4d74-816b-18976c3c4e48"
+	property TextGUIRendererComponent LanguageFieldLabel = "3aa3bbfa-9f6c-4b40-8df6-25ed412fc99d"
 
 	property ButtonComponent ReducedMotionButton = "51d4d232-6cbc-46a0-bcde-0d8997272b0a"
 
@@ -189,32 +189,27 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table GetScreenOrder()
 		-- Returns screen order for the current caller.
-		return { "HOME", "SETTINGS", "CHARACTER_LIST", "CHARACTER_DETAIL", "GROWTH_POLICY", "EQUIPMENT", "SQUAD", "DUNGEON_SELECT",
-			"MANUAL_MAP",
-				"ENCOUNTER",
-				"REPLAY",
-				"SETTLEMENT",
-				"REPORT",
-				"AUTO_DISPATCH",
-				"AUTO_WAIT",
-				"SCOUT",
-				"CLINIC",
-				"INSTRUCTOR",
-			"ALLIANCE", "ALLIANCE_SOCIAL", "CHAMPIONS" }
+		return { "HOME", "SETTINGS", "ALLIANCE", "ALLIANCE_SOCIAL", "CHAMPIONS", "REPORT" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureInitialized()
+		if self.ScreenEntities == nil or self.Handlers == nil then
+			_HeadquartersUIViewBindingLogic:Bind(self)
+			_HeadquartersLifecycleSupportLogic:RegisterView("default", self)
+			_HeadquartersLifecycleSupportLogic:SupportOnBeginPlay("default")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_HeadquartersUIViewBindingLogic:Bind(self)
-		_HeadquartersLifecycleSupportLogic:RegisterView("default", self)
-		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
-		_HeadquartersLifecycleSupportLogic:SupportOnBeginPlay("default")
+		self:EnsureInitialized()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyResourceHud(any gold, any energy, any wallet)
 		-- Always-on product-home strip: gold, energy, and premium cash.
-		_ResourceHudPresentationLogic:ApplyToText(self.ResourceHudText, gold, energy, wallet)
+		_ResourceHudPresentationLogic:ApplyToText(self.ResourceHudText, gold, energy, wallet, true)
 		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "HQ")
 	end
 
@@ -227,6 +222,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string screenId)
 		-- Opens the owning client UI surface.
+		self:EnsureInitialized()
 		self.ScreenRoot.Enable = true
 		if screenId == "HOME" then
 			self.History = {}
@@ -646,10 +642,12 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean HandleHeadquartersConvenienceResult(table result)
 		local home = result.convenience ~= nil and result.convenience.homeCosmetic or nil
-		self.HomeCosmeticText.Text = home ~= nil
-			and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077")
-			.. _PresentationCopyCatalogLogic:ContentText("home_cosmetic", home.selectedId, home.selectedName))
-			or _PresentationCopyCatalogLogic:Text("ui.headquarters.078")
+		if self.HomeCosmeticText ~= nil and isvalid(self.HomeCosmeticText.Entity) then
+			self.HomeCosmeticText.Text = home ~= nil
+				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077")
+				.. _PresentationCopyCatalogLogic:ContentText("home_cosmetic", home.selectedId, home.selectedName))
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.078")
+		end
 		local reward = result.convenience ~= nil and result.convenience.firstEscapeReward or nil
 		if reward ~= nil and reward.offerId ~= nil and reward.offerId ~= ""
 			and reward.offerId ~= self.FirstEscapePromptedOfferId then
@@ -727,7 +725,9 @@ script HeadquartersUILogic extends Logic
 		self.ChampionsBody.Text = table.concat(lines, "\n")
 		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
 		if operation == "SeasonCosmetic" then
-			self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109")
+			if self.HomeCosmeticText ~= nil and isvalid(self.HomeCosmeticText.Entity) then
+				self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109")
+			end
 		end
 		if (operation == "SubmitChampionsRound" or operation == "GetSeason")
 			and result.championshipJob ~= nil

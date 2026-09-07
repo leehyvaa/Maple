@@ -159,6 +159,7 @@ script LeagueSeasonDomainLogic extends Logic
 		if groups == nil then
 			return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING" }
 		end
+		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveRound({ teams = season.teams,
 			playerGroup = groups.playerGroup, otherGroup = groups.otherGroup,
 			playerTeamIndex = season.playerTeamIndex, playerScore = playerScore,
@@ -168,13 +169,17 @@ script LeagueSeasonDomainLogic extends Logic
 		end
 		self:ApplyEntries(season, resolved.playerEntries)
 		self:ApplyEntries(season, resolved.otherEntries)
+		local afterStandings = self:BuildStandings(season)
 		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.playerEntries, season.playerTeamIndex)
 		season.currentRound = roundIndex + 1
 		season.lastMatch = { roundIndex = roundIndex, phase = "REGULAR",
 			placement = playerEntry ~= nil and playerEntry.placement or 0,
 			points = playerEntry ~= nil and playerEntry.points or 0,
 			score = playerEntry ~= nil and playerEntry.score or 0,
-			entries = resolved.playerEntries }
+			entries = resolved.playerEntries,
+			otherEntries = resolved.otherEntries or {},
+			beforeStandings = beforeStandings,
+			afterStandings = afterStandings }
 		self:PushHistory(season, { roundIndex = roundIndex, phase = "REGULAR",
 			placement = season.lastMatch.placement, points = season.lastMatch.points,
 			score = season.lastMatch.score })
@@ -183,7 +188,8 @@ script LeagueSeasonDomainLogic extends Logic
 			.. " placement=" .. tostring(season.lastMatch.placement)
 			.. " points=" .. tostring(season.lastMatch.points))
 		return { ok = true, code = "OK", playerEntry = playerEntry,
-			playerEntries = resolved.playerEntries, otherEntries = resolved.otherEntries,
+			playerEntries = resolved.playerEntries, otherEntries = resolved.otherEntries or {},
+			beforeStandings = beforeStandings, afterStandings = afterStandings,
 			roundIndex = roundIndex }
 	end
 
@@ -200,6 +206,7 @@ script LeagueSeasonDomainLogic extends Logic
 			return { ok = false, code = "LEAGUE_PLAYOFF_ROUND_MISSING" }
 		end
 		local participants = _LeagueScheduleDomainLogic:DecodeGroup(round.groupA)
+		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveMatch({ teams = season.teams,
 			participants = participants, playerTeamIndex = season.playerTeamIndex,
 			playerScore = playerScore, seasonSeed = season.seasonSeed,
@@ -214,18 +221,24 @@ script LeagueSeasonDomainLogic extends Logic
 			local key = tostring(entry.teamIndex)
 			playoff.scores[key] = (playoff.scores[key] or 0) + (entry.score or 0)
 		end
+		local afterStandings = self:BuildStandings(season)
 		local playerEntry = _LeagueMatchDomainLogic:FindEntry(resolved.entries, season.playerTeamIndex)
 		playoff.currentRound = roundIndex + 1
 		season.lastMatch = { roundIndex = roundIndex, phase = "PLAYOFF",
 			placement = playerEntry ~= nil and playerEntry.placement or 0,
 			points = 0, score = playerEntry ~= nil and playerEntry.score or 0,
-			entries = resolved.entries }
+			entries = resolved.entries,
+			otherEntries = {},
+			beforeStandings = beforeStandings,
+			afterStandings = afterStandings }
 		self:PushHistory(season, { roundIndex = roundIndex, phase = "PLAYOFF",
 			placement = season.lastMatch.placement, points = 0, score = season.lastMatch.score })
 		log("DE-LEAGUE PLAYOFF_MATCH_RESOLVED tier=" .. tostring(season.tierId)
 			.. " match=" .. tostring(roundIndex)
 			.. " placement=" .. tostring(season.lastMatch.placement))
 		return { ok = true, code = "OK", playerEntry = playerEntry, entries = resolved.entries,
+			playerEntries = resolved.entries, otherEntries = {},
+			beforeStandings = beforeStandings, afterStandings = afterStandings,
 			roundIndex = roundIndex }
 	end
 

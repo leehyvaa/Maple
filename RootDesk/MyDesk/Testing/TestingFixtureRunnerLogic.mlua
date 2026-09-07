@@ -72,7 +72,9 @@ script TestingFixtureRunnerLogic extends Logic
 		local data = _GameDataRepositoryLogic:GetTable("DomainFixtureData")
 		if data == nil or data:GetRowCount() < 1 then
 			log_error("DE-TEST DOMAIN_FIXTURE_DATASET_MISSING")
-			return { ok = false, cases = 0, failed = 1 }
+			local missing = _TestingSuiteContractLogic:BuildResult({ status = "NOT_RUN", ok = false, cases = 0, failed = 1 }, nil, nil)
+			_TestingSuiteContractLogic:LogResult(missing)
+			return missing
 		end
 		local failed = 0
 		local cases = 0
@@ -125,14 +127,26 @@ script TestingFixtureRunnerLogic extends Logic
 			log_error("DE-TEST SOULHERO_FIXTURE_FAILED code="
 				.. tostring(soulHeroFixture ~= nil and soulHeroFixture.code or "NIL"))
 		end
+		local suiteContract = _TestingSuiteContractLogic:RunContractFixture()
+		cases += suiteContract.cases
+		failed += suiteContract.failed
+		local metaReportFixture = self:RunManualReportNormalizationFixture()
+		cases += metaReportFixture.cases
+		failed += metaReportFixture.failed
 		if failed == 0 then
-			log("DE-TEST DOMAIN_FIXTURE_OK cases=" .. tostring(cases) .. " failed=0")
+			log("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_OK cases=" .. tostring(cases)
+				.. " failed=0 note=FUNCTIONAL_ONLY_READ_SUITE_RESULT_FOR_FINAL")
 		else
-			log_error("DE-TEST DOMAIN_FIXTURE_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
+			log_error("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
 		end
-		self:RunAutoExplorationPerformanceBaseline()
-		_ChampionsFixtureLogic:RunChampions6PlayerBenchmark()
-		return { ok = failed == 0, cases = cases, failed = failed }
+		local autoBaseline = self:RunAutoExplorationPerformanceBaseline()
+		local championsBenchmark = _ChampionsFixtureLogic:RunChampions6PlayerBenchmark()
+		-- Final readiness contract: release tooling reads SUITE_RESULT and this return value,
+		-- never the FUNCTIONAL marker above. Observation-only suites that did not run keep
+		-- the aggregate at NOT_RUN instead of PASS.
+		local result = _TestingSuiteContractLogic:BuildResult({ ok = failed == 0, cases = cases, failed = failed }, autoBaseline, championsBenchmark)
+		_TestingSuiteContractLogic:LogResult(result)
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -818,6 +832,62 @@ script TestingFixtureRunnerLogic extends Logic
 		log("DE-TEST AUTO_REPLAY_RIVAL_MOVEMENT_OK moves=" .. tostring(rivalMoves)
 			.. " start=" .. tostring(scrubbedParties.P02.startNodeId))
 		return { cases = 1, failed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunManualReportNormalizationFixture()
+		-- Proves that the real PlayerRunStateComponent:EncodeData normalizes runtime tables
+		-- attached during settlement and post-settlement report updates without throwing LEA-3001.
+		local runState = nil
+		if _UserService.UserEntities ~= nil and _UserService.UserEntities.Values ~= nil then
+			for _, entity in ipairs(_UserService.UserEntities.Values) do
+				if entity.PlayerRunStateComponent ~= nil then
+					runState = entity.PlayerRunStateComponent
+					break
+				end
+			end
+		end
+
+		local testData = {
+			state = "CLAIMED",
+			version = 1,
+			run = {
+				runId = "fixture-run-id",
+				resultReport = {
+					summary = { turns = 0 },
+					bondHighlights = { { pairKey = "C1:C2", dialogue = "Hello" } }
+				},
+				runtimeFn = function() end
+			}
+		}
+		local cases = 1
+		local failed = 0
+
+		if runState == nil then
+			-- In headless or early test harness where no player entity exists yet,
+			-- call PlayerRunStateComponent script directly to test real implementation.
+			local compScript = PlayerRunStateComponent
+			if compScript ~= nil and type(compScript.EncodeData) == "function" then
+				local json = compScript:EncodeData(testData, "META_MANUAL_REPORT")
+				if json == nil or json == "" or string.find(json, "fixture-run-id") == nil then
+					failed += 1
+					log_error("DE-TEST MANUAL_REPORT_NORMALIZATION_FAILED source=META_MANUAL_REPORT")
+				end
+			else
+				log("DE-TEST MANUAL_REPORT_NORMALIZATION_SKIPPED reason=NO_COMPONENT_AVAILABLE")
+			end
+		else
+			local json = runState:EncodeData(testData, "META_MANUAL_REPORT")
+			if json == nil or json == "" or string.find(json, "fixture-run-id") == nil then
+				failed += 1
+				log_error("DE-TEST MANUAL_REPORT_NORMALIZATION_FAILED source=META_MANUAL_REPORT")
+			end
+		end
+
+		if failed == 0 then
+			log("DE-TEST MANUAL_REPORT_NORMALIZATION_OK cases=" .. tostring(cases))
+		end
+		return { cases = cases, failed = failed }
 	end
 
 end

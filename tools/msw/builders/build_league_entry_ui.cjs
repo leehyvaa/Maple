@@ -1,15 +1,20 @@
 "use strict";
 
-// Expedition league match entry screen: pick three members for the round on the left,
-// scout every rival team's season-fixed roster on the right.
+// Expedition league match entry screen: pick three members from the same brown four-column
+// roster grid and character-detail panel used by expedition dispatch, then scout the season-fixed
+// rival roster without leaving the screen.
 const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
-const CANDIDATE_PAGE_SIZE = 8;
+const CANDIDATE_COLUMNS = 4;
 const CONTENT = "ScreenRoot/Window/ContentRoot";
+const MY_PANEL = `${CONTENT}/MyPanel`;
+const RIVAL_PANEL = `${CONTENT}/RivalPanel`;
+const ROSTER_SCROLL = `${MY_PANEL}/MemberScroll`;
+const DETAIL_PANEL = `${MY_PANEL}/SelectedDetailPanel`;
 
 const b = new UIBuilder("LeagueEntryUI");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", {
@@ -42,6 +47,10 @@ function panel(path, options = {}) {
   });
 }
 
+function sprite(path, options = {}) {
+  b.sprite(path, { color: C.white, alpha: 1, sprite_type: 1, raycast: false, ...options });
+}
+
 function button(path, value, options = {}) {
   const fontSize = options.font_size || 24;
   const imageRuid = options.image_ruid || R.button;
@@ -66,6 +75,39 @@ function button(path, value, options = {}) {
   });
 }
 
+// AvatarGUIRenderer + an all-empty custom costume set. AvatarAppearanceUILogic:Apply fills every
+// Custom*Equip slot once the server-owned appearance RUIDs have finished preloading, so leaving
+// them blank here is the intended "nothing rendered yet" state rather than a missing binding.
+function avatar(path, options = {}) {
+  b.avatar(path, {
+    preserve_avatar: 1,
+    raycast: false,
+    enable: false,
+    ...options,
+  });
+  b.upsertComponent(path, "MOD.Core.CostumeManagerComponent", {
+    "@type": "MOD.Core.CostumeManagerComponent",
+    DefaultEquipUserId: "",
+    UseCustomEquipOnly: true,
+    CustomBodyEquip: "",
+    CustomCapEquip: "",
+    CustomCapeEquip: "",
+    CustomCoatEquip: "",
+    CustomEyeAccessoryEquip: "",
+    CustomFaceAccessoryEquip: "",
+    CustomFaceEquip: "",
+    CustomGloveEquip: "",
+    CustomHairEquip: "",
+    CustomLongcoatEquip: "",
+    CustomOneHandedWeaponEquip: "",
+    CustomPantsEquip: "",
+    CustomShoesEquip: "",
+    CustomSubWeaponEquip: "",
+    CustomTwoHandedWeaponEquip: "",
+    Enable: true,
+  });
+}
+
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.patch("ScreenRoot", { display_order: 22 });
 b.panel("ScreenRoot/Dim", {
@@ -76,9 +118,12 @@ b.panel("ScreenRoot/Dim", {
   raycast: true,
 });
 b.patch("ScreenRoot/Dim", { display_order: 0 });
+// Portrait cards need more height than the old text rows, but the window top must stay at or
+// below y=360 so the header and close button clear the PC reserved chrome (chat button top-left,
+// friends / menu top-right). 880 tall at y=-80 is the tallest window that still respects both.
 panel("ScreenRoot/Window", {
-  pos: [0, -140],
-  rect_size: [1720, 800],
+  pos: [0, -80],
+  rect_size: [1840, 880],
   image_ruid: R.panel,
   raycast: true,
 });
@@ -118,139 +163,182 @@ button("ScreenRoot/Window/BackButton", "돌아가기", {
 });
 b.patch("ScreenRoot/Window/BackButton", { display_order: 950 });
 
-panel(CONTENT, { pos: [0, -35], rect_size: [1600, 680], image_ruid: R.inner, raycast: true });
+panel(CONTENT, { pos: [0, -50], rect_size: [1740, 740], image_ruid: R.inner, raycast: true });
 b.patch(CONTENT, { display_order: 20 });
 
 text(`${CONTENT}/InfoText`, "리그 정보를 불러오는 중입니다.", {
   anchor: "top-center",
-  pos: [0, -34],
-  rect_size: [1520, 40],
+  pos: [0, -26],
+  rect_size: [1660, 38],
   size: 24,
   color: C.cream,
 });
 
-// Left column: roster picking.
-panel(`${CONTENT}/MyPanel`, { pos: [-390, 0], rect_size: [780, 520], image_ruid: R.paper });
-text(`${CONTENT}/MyPanel/Title`, "출전 대원 3명 선택", {
+// Left: the dispatch roster picker itself — a four-column recycler and the same brown detail card.
+panel(MY_PANEL, { pos: [-260, 30], rect_size: [1200, 536], image_ruid: R.paper });
+text(`${MY_PANEL}/Title`, "출전 대원 3명 선택", {
   anchor: "top-left",
-  pos: [24, -22],
-  rect_size: [420, 40],
+  pos: [24, -18],
+  rect_size: [400, 40],
   size: 26,
   bold: true,
   alignment: 3,
 });
-text(`${CONTENT}/MyPanel/PowerText`, "편성 전투력 0", {
+text(`${MY_PANEL}/PowerText`, "편성 전투력 0", {
   anchor: "top-right",
-  pos: [-24, -22],
-  rect_size: [300, 40],
+  pos: [-382, -18],
+  rect_size: [340, 40],
   size: 22,
   color: C.muted,
   alignment: 5,
 });
-for (let slot = 1; slot <= 3; slot += 1) {
-  button(`${CONTENT}/MyPanel/Slot${slot}`, "빈 슬롯", {
-    anchor: "top-left",
-    pos: [24 + (slot - 1) * 250, -78],
-    rect_size: [240, 88],
-    font_size: 22,
-    image_ruid: R.ok,
-  });
-}
-text(`${CONTENT}/MyPanel/CandidateTitle`, "대원 목록 1/1", {
+
+text(`${MY_PANEL}/SelectionText`, "선택 0 / 3", {
   anchor: "top-left",
-  pos: [24, -182],
-  rect_size: [380, 34],
+  pos: [24, -54],
+  rect_size: [760, 32],
   size: 20,
   color: C.muted,
   alignment: 3,
 });
-button(`${CONTENT}/MyPanel/PrevPageButton`, "◀", {
-  anchor: "top-right",
-  pos: [-190, -180],
-  rect_size: [150, 50],
-  font_size: 22,
+
+panel(ROSTER_SCROLL, {
+  pos: [-180, -42], rect_size: [800, 442], image_ruid: R.inner, raycast: true,
 });
-button(`${CONTENT}/MyPanel/NextPageButton`, "▶", {
-  anchor: "top-right",
-  pos: [-24, -180],
-  rect_size: [150, 50],
-  font_size: 22,
+const cardPath = `${ROSTER_SCROLL}/ItemTemplate`;
+button(cardPath, "", {
+  rect_size: [185, 140], font_size: 20, image_ruid: R.characterSlot, enable: false,
 });
-for (let card = 1; card <= CANDIDATE_PAGE_SIZE; card += 1) {
-  const column = (card - 1) % 2;
-  const row = Math.floor((card - 1) / 2);
-  button(`${CONTENT}/MyPanel/Cand${card}`, "-", {
-    anchor: "top-left",
-    pos: [24 + column * 380, -232 - row * 68],
-    rect_size: [370, 60],
-    font_size: 20,
+avatar(`${cardPath}/Avatar`, {
+  anchor: "top-center",
+  pos: [0, -4],
+  rect_size: [108, 100],
+});
+text(`${cardPath}/NameLevelText`, "", {
+  anchor: "bottom-center",
+  pos: [0, 20],
+  rect_size: [174, 32],
+  size: 22,
+  bold: true,
+  color: C.cream,
+});
+text(`${cardPath}/StateBadge`, "", {
+  anchor: "top-right",
+  pos: [-8, -7],
+  rect_size: [76, 24],
+  size: 14,
+  color: C.success,
+});
+for (let index = 1; index <= 5; index += 1) {
+  sprite(`${cardPath}/Star${index}`, {
+    anchor: "bottom-center",
+    pos: [-48 + (index - 1) * 24, 5],
+    rect_size: [20, 20],
+    image_ruid: R.select,
   });
 }
+b.upsertComponent(`/ui/LeagueEntryUI/${ROSTER_SCROLL}`, "script.RecycleScrollView", {
+  ScrollingType: 1,
+  CrossAxisItemCount: CANDIDATE_COLUMNS,
+  ChildAlignmentType: 0,
+  ScrollSensitivity: 1,
+});
+
+panel(DETAIL_PANEL, {
+  pos: [402, -42], rect_size: [350, 442], image_ruid: R.panel, raycast: true,
+});
+avatar(`${DETAIL_PANEL}/DetailAvatar`, {
+  anchor: "top-center", pos: [0, -12], rect_size: [145, 132], enable: false,
+});
+text(`${DETAIL_PANEL}/NameLevelText`, "대원을 선택하세요", {
+  anchor: "top-center", pos: [0, -148], rect_size: [322, 36], size: 22, bold: true,
+});
+text(`${DETAIL_PANEL}/StatusText`, "", {
+  anchor: "top-center", pos: [0, -188], rect_size: [322, 32], size: 17,
+});
+text(`${DETAIL_PANEL}/StatsText`, "", {
+  anchor: "top-center", pos: [0, -224], rect_size: [322, 54], size: 17, overflow: 2,
+});
+text(`${DETAIL_PANEL}/EquipmentText`, "", {
+  anchor: "top-center", pos: [0, -282], rect_size: [322, 52], size: 18, overflow: 2,
+});
+button(`${DETAIL_PANEL}/EquipmentChangeButton`, "장비 교체", {
+  anchor: "bottom-center", pos: [0, 14], rect_size: [286, 88], font_size: 22,
+});
 
 // Right column: rival scouting.
-panel(`${CONTENT}/RivalPanel`, { pos: [390, 0], rect_size: [780, 520], image_ruid: R.paper });
-text(`${CONTENT}/RivalPanel/Title`, "다른 탐험대 출전 선수", {
+panel(RIVAL_PANEL, { pos: [660, 30], rect_size: [400, 536], image_ruid: R.paper });
+text(`${RIVAL_PANEL}/Title`, "다른 탐험대 출전 선수", {
   anchor: "top-left",
-  pos: [24, -22],
-  rect_size: [420, 40],
-  size: 26,
+  pos: [20, -20],
+  rect_size: [160, 40],
+  size: 25,
   bold: true,
   alignment: 3,
 });
-button(`${CONTENT}/RivalPanel/PrevTeamButton`, "◀", {
+button(`${RIVAL_PANEL}/PrevTeamButton`, "◀", {
   anchor: "top-right",
-  pos: [-190, -24],
-  rect_size: [150, 50],
+  pos: [-112, -12],
+  rect_size: [88, 88],
   font_size: 22,
 });
-button(`${CONTENT}/RivalPanel/NextTeamButton`, "▶", {
+button(`${RIVAL_PANEL}/NextTeamButton`, "▶", {
   anchor: "top-right",
-  pos: [-24, -24],
-  rect_size: [150, 50],
+  pos: [-20, -12],
+  rect_size: [88, 88],
   font_size: 22,
 });
-text(`${CONTENT}/RivalPanel/TeamNameText`, "상대 팀 정보를 불러오는 중입니다.", {
+text(`${RIVAL_PANEL}/TeamNameText`, "상대 팀 정보를 불러오는 중입니다.", {
   anchor: "top-left",
-  pos: [24, -84],
-  rect_size: [730, 40],
-  size: 23,
+  pos: [20, -118],
+  rect_size: [360, 38],
+  size: 20,
   bold: true,
   alignment: 3,
 });
 for (let member = 1; member <= 3; member += 1) {
-  text(`${CONTENT}/RivalPanel/Member${member}`, "", {
+  text(`${RIVAL_PANEL}/Member${member}`, "", {
     anchor: "top-left",
-    pos: [24, -132 - (member - 1) * 52],
-    rect_size: [730, 48],
-    size: 21,
+    pos: [20, -166 - (member - 1) * 48],
+    rect_size: [360, 46],
+    size: 19,
     alignment: 3,
   });
 }
-text(`${CONTENT}/RivalPanel/TeamListText`, "", {
+text(`${RIVAL_PANEL}/TeamListText`, "", {
   anchor: "top-left",
-  pos: [24, -300],
-  rect_size: [730, 200],
-  size: 19,
+  pos: [20, -326],
+  rect_size: [360, 190],
+  size: 17,
   color: C.muted,
   alignment: 0,
   overflow: 2,
 });
 
 button(`${CONTENT}/StartButton`, "이 편성으로 출전", {
-  pos: [-390, -292],
-  rect_size: [420, 80],
+  pos: [-620, -300],
+  rect_size: [390, 88],
   font_size: 28,
   image_ruid: R.ok,
 });
+// Auto-progress toggle sits directly beside the dispatch button: checked watches the auto
+// simulation, unchecked drives the run node by node. LeagueEntryUILogic owns the [V]/[  ] marker.
+button(`${CONTENT}/AutoProgressButton`, "[  ] 자동진행", {
+  pos: [-260, -300],
+  rect_size: [300, 88],
+  font_size: 24,
+  image_ruid: R.secondary,
+});
 button(`${CONTENT}/ClearButton`, "선택 초기화", {
-  pos: [-60, -292],
-  rect_size: [220, 80],
+  pos: [18, -300],
+  rect_size: [220, 88],
   font_size: 24,
 });
 
 b.write("ui/LeagueEntryUI.ui", {
   lint: true,
   strict: true,
+  lint_verbose: true,
   bind: {
     mlua: "RootDesk/MyDesk/League/UI/LeagueEntryUILogic.mlua",
     props: {
@@ -259,21 +347,23 @@ b.write("ui/LeagueEntryUI.ui", {
       StateText: "ScreenRoot/Window/StateText",
       BackButton: "ScreenRoot/Window/BackButton",
       InfoText: `${CONTENT}/InfoText`,
-      PowerText: `${CONTENT}/MyPanel/PowerText`,
-      CandidateTitleText: `${CONTENT}/MyPanel/CandidateTitle`,
-      Slot1Button: `${CONTENT}/MyPanel/Slot1`,
-      Slot2Button: `${CONTENT}/MyPanel/Slot2`,
-      Slot3Button: `${CONTENT}/MyPanel/Slot3`,
-      PrevPageButton: `${CONTENT}/MyPanel/PrevPageButton`,
-      NextPageButton: `${CONTENT}/MyPanel/NextPageButton`,
-      PrevTeamButton: `${CONTENT}/RivalPanel/PrevTeamButton`,
-      NextTeamButton: `${CONTENT}/RivalPanel/NextTeamButton`,
-      TeamNameText: `${CONTENT}/RivalPanel/TeamNameText`,
-      Member1Text: `${CONTENT}/RivalPanel/Member1`,
-      Member2Text: `${CONTENT}/RivalPanel/Member2`,
-      Member3Text: `${CONTENT}/RivalPanel/Member3`,
-      TeamListText: `${CONTENT}/RivalPanel/TeamListText`,
+      PowerText: `${MY_PANEL}/PowerText`,
+      SelectionText: `${MY_PANEL}/SelectionText`,
+      DetailAvatar: `${DETAIL_PANEL}/DetailAvatar`,
+      DetailNameText: `${DETAIL_PANEL}/NameLevelText`,
+      DetailStatusText: `${DETAIL_PANEL}/StatusText`,
+      DetailStatsText: `${DETAIL_PANEL}/StatsText`,
+      DetailEquipmentText: `${DETAIL_PANEL}/EquipmentText`,
+      EquipmentChangeButton: `${DETAIL_PANEL}/EquipmentChangeButton`,
+      PrevTeamButton: `${RIVAL_PANEL}/PrevTeamButton`,
+      NextTeamButton: `${RIVAL_PANEL}/NextTeamButton`,
+      TeamNameText: `${RIVAL_PANEL}/TeamNameText`,
+      Member1Text: `${RIVAL_PANEL}/Member1`,
+      Member2Text: `${RIVAL_PANEL}/Member2`,
+      Member3Text: `${RIVAL_PANEL}/Member3`,
+      TeamListText: `${RIVAL_PANEL}/TeamListText`,
       StartButton: `${CONTENT}/StartButton`,
+      AutoProgressButton: `${CONTENT}/AutoProgressButton`,
       ClearButton: `${CONTENT}/ClearButton`,
     },
   },
@@ -281,6 +371,7 @@ b.write("ui/LeagueEntryUI.ui", {
 
 console.log(JSON.stringify({
   output: "ui/LeagueEntryUI.ui",
-  candidateSlots: CANDIDATE_PAGE_SIZE,
+  rosterMode: "RECYCLE",
+  candidateColumns: CANDIDATE_COLUMNS,
   entities: b.listEntities().length,
 }));

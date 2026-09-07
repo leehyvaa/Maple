@@ -6,7 +6,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	property integer RowCount = 12
 
 	-- Blank columns the row text leaves for the mark sprite that sits on top of it.
-	property integer MarkPadWidth = 4
+	property integer MarkPadWidth = 8
 
 	-- The first-play gate fires at most once per client session. Closing the identity screen routes
 	-- back to product home, which refreshes the league panel again; without this latch the unset
@@ -33,17 +33,41 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean CanEnterFromHome(table league)
+		-- HOME's start button must stay clickable for resume paths, not only a fresh ticketed match.
+		if league == nil then
+			return true
+		end
+		if league.settlement ~= nil and league.settlement.available == true then
+			return true
+		end
+		if league.pendingMatchOpen == true then
+			return true
+		end
+		local ticket = league.ticket
+		local balance = ticket ~= nil and (ticket.balance or 0) or 0
+		return league.matchAvailable == true and balance > 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OpenLeagueEntry(HeadquartersUILogic view)
 		-- Hands ownership to the league entry screen where the round's three members are chosen.
 		if view == nil then
 			return
 		end
 		local league = view.LatestLeague
-		if league ~= nil and league.matchAvailable ~= true then
-			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
-			return
-		end
-		if league ~= nil and league.ticket ~= nil and (league.ticket.balance or 0) < 1 then
+		log("DE-LEAGUE HOME_START_CLICK matchAvailable="
+			.. tostring(league ~= nil and league.matchAvailable)
+			.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
+			.. " settlement=" .. tostring(league ~= nil and league.settlement ~= nil
+				and league.settlement.available == true)
+			.. " tickets=" .. tostring(league ~= nil and league.ticket ~= nil
+				and (league.ticket.balance or 0) or 0))
+		if league ~= nil and not self:CanEnterFromHome(league) then
+			if league.matchAvailable ~= true then
+				view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.010"))
+				return
+			end
 			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.league.011"))
 			return
 		end
@@ -151,7 +175,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	method string FormatRow(table row)
 		-- Formats one standings line as rank, a blank run reserved for the mark sprite, team,
 		-- played, points, and total exploration score. MarkPadWidth is the text half of the mark
-		-- column; its pixel half is EMBLEM_X in patch_home_league_panel.cjs. Change both together.
+		-- column; its pixel half is the emblem placement in patch_headquarters_layout_v2.cjs.
 		return self:PadRight(tostring(row.rank or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.league.035"), 5)
 			.. self:PadRight("", self.MarkPadWidth)
@@ -184,17 +208,45 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string FormatScore(number value)
+		-- Formats numbers with comma separators for clean tabular presentation (e.g. 597,816).
+		local n = math.floor(value or 0)
+		local formatted = tostring(n)
+		local k
+		while true do
+			formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+			if k == 0 then
+				break
+			end
+		end
+		return formatted
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderRows(table league)
-		-- Writes the ranked standings rows into the twelve reserved product-home slots, each of
-		-- which is a text line plus a mark sprite. An empty rank hides the mark rather than
-		-- leaving the previous season's crest sitting next to a blank line.
+		-- Writes the ranked standings rows into the twelve reserved product-home slots.
+		-- Each row has dedicated columns (Rank, Emblem, Name, Played, Points, Score)
+		-- guaranteeing perfect tabular alignment across all team name lengths and numbers.
 		local rows = league ~= nil and (league.standings or {}) or {}
 		for index = 1, self.RowCount do
 			local entity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index))
 			local emblem = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Emblem")
+			local nameEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Name")
+			local playedEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Played")
+			local pointsEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Points")
+			local scoreEntity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Score")
 			local row = rows[index]
+			local isPlayer = row ~= nil and row.isPlayer == true
+			local textColor = isPlayer
+				and Color(0.97, 0.79, 0.29, 1) or Color(1, 0.97, 0.91, 1)
 			if isvalid(entity) then
-				entity.TextGUIRendererComponent.Text = row ~= nil and self:FormatRow(row) or ""
+				if isvalid(nameEntity) then
+					entity.TextGUIRendererComponent.Text = row ~= nil and (tostring(row.rank or 0) .. _PresentationCopyCatalogLogic:Text("ui.league.035")) or ""
+				else
+					entity.TextGUIRendererComponent.Text = row ~= nil and self:FormatRow(row) or ""
+				end
+				entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, isPlayer and 1 or 0)
+				entity.TextGUIRendererComponent.FontColor = textColor
 			end
 			if isvalid(emblem) then
 				emblem.Enable = row ~= nil
@@ -204,6 +256,22 @@ script HeadquartersLeaguePresenterLogic extends Logic
 						emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
 					end
 				end
+			end
+			if isvalid(nameEntity) then
+				nameEntity.TextGUIRendererComponent.Text = row ~= nil and self:FormatTeamName(row) or ""
+				nameEntity.TextGUIRendererComponent.FontColor = textColor
+			end
+			if isvalid(playedEntity) then
+				playedEntity.TextGUIRendererComponent.Text = row ~= nil and tostring(row.played or 0) or ""
+				playedEntity.TextGUIRendererComponent.FontColor = textColor
+			end
+			if isvalid(pointsEntity) then
+				pointsEntity.TextGUIRendererComponent.Text = row ~= nil and tostring(row.points or 0) or ""
+				pointsEntity.TextGUIRendererComponent.FontColor = textColor
+			end
+			if isvalid(scoreEntity) then
+				scoreEntity.TextGUIRendererComponent.Text = row ~= nil and self:FormatScore(row.performance or 0) or ""
+				scoreEntity.TextGUIRendererComponent.FontColor = textColor
 			end
 		end
 	end
@@ -218,12 +286,16 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			view.LeagueStartButton.Entity.TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.league.007")
 				.. " (" .. tostring(balance) .. "/" .. tostring(maximum) .. ")"
-			view.LeagueStartButton.Enable = league ~= nil and league.matchAvailable == true and balance > 0
+			view.LeagueStartButton.Enable = self:CanEnterFromHome(league)
+			log("DE-LEAGUE HOME_START_ENABLE enable="
+				.. tostring(view.LeagueStartButton.Enable)
+				.. " matchAvailable=" .. tostring(league ~= nil and league.matchAvailable)
+				.. " pendingMatch=" .. tostring(league ~= nil and league.pendingMatchOpen)
+				.. " tickets=" .. tostring(balance))
 		end
 		if isvalid(view.LeagueRechargeButton) then
 			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0
-			view.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.league.008") .. " " .. tostring(remaining)
+			view.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text = "+"
 			view.LeagueRechargeButton.Enable = remaining > 0 and balance < maximum
 		end
 	end
@@ -240,6 +312,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		end
 		self:RenderRows(league)
 		self:RenderButtons(view, league)
+		-- Pending league settlement is intentionally passive on HOME. It resumes only after the
+		-- player explicitly enters League, so startup never replaces Headquarters with a modal.
 		if self:PromptProfileIfUnset(view, league) then
 			return
 		end

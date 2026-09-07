@@ -53,12 +53,16 @@ script SettlementLogic extends Logic
 			table.insert(items, progressionItem)
 		end
 		local walletRewards = self:BuildRecoveredWallet(run, party, retainedBp)
+		local manaReceipt = _ManaStoneSettlementPolicyLogic:BuildConversionReceipt(walletRewards)
+		local finalGold = gold + (manaReceipt.totalMeso or 0)
+		local cleanedWalletRewards = _ManaStoneSettlementPolicyLogic:RemoveConvertedManaStones(walletRewards)
 		local cargo = { schemaVersion = 1,
 			settlementRuleVersion = self.SettlementRuleVersion,
 			cargoId = "cargo:" .. run.runId,
-			gold = gold,
+			gold = finalGold,
+			manaSettlement = manaReceipt,
 			expPerCharacter = 0, retainedBp = retainedBp, explorationScore = explorationScore,
-			walletRewards = walletRewards }
+			walletRewards = cleanedWalletRewards }
 		if #items > 0 then
 			cargo.items = items
 		end
@@ -141,7 +145,16 @@ script SettlementLogic extends Logic
 		local equipmentExp = _ResourceEconomyCatalogLogic:GetSettlementJson("EQUIPMENT_EXP_BY_LEVEL") or {}
 		local experience = 0
 		for resourceId, weight in pairs(resourceWeights) do
-			experience += (wallet[resourceId] or 0) * weight
+			local qty = wallet[resourceId] or 0
+			if (qty == 0 or qty == nil) and cargo.manaSettlement ~= nil and cargo.manaSettlement.rows ~= nil then
+				for _, row in ipairs(cargo.manaSettlement.rows) do
+					if row.resourceId == resourceId then
+						qty = row.quantity or 0
+						break
+					end
+				end
+			end
+			experience += qty * weight
 		end
 		for _, item in ipairs(cargo.items or {}) do
 			local quantity = math.max(0, item.quantity or 1)
@@ -212,6 +225,18 @@ script SettlementLogic extends Logic
 		local history = domains.history
 		log("DE-ARCH SETTLEMENT_RESUME_CONTRACT domainBundle=true run=" .. tostring(run.runId or ""))
 		local settlement = self:EnsureSettlement(run)
+		-- Inventory pressure is a recoverable pause, not a terminal settlement state. The player can
+		-- dismantle equipment between attempts; resume the idempotent inventory stage against the
+		-- immutable cargo instead of leaving every later claim permanently blocked.
+		if settlement.state == "BLOCKED_INVENTORY" then
+			-- Contract fixtures intentionally omit live player domains. Preserve their blocked-state
+			-- observation instead of trying to execute a real reward grant against an empty bundle.
+			if resources == nil or inventory == nil or characters == nil or history == nil then
+				return { ok = false, code = "INVENTORY_FULL", settlement = settlement }
+			end
+			settlement.state = "GRANT_INVENTORY"
+			log("DE-SETTLEMENT INVENTORY_RETRY settlement=" .. tostring(settlement.settlementId or ""))
+		end
 		local guard = 0
 		local settlementGuardLimit = _ResourceEconomyCatalogLogic:GetSettlementNumber("SETTLEMENT_GUARD_LIMIT")
 		while settlement.state ~= "COMPLETE"

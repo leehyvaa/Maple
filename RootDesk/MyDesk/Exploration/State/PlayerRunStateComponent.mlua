@@ -134,7 +134,7 @@ script PlayerRunStateComponent extends Component
 	method string EncodeData(table data, string source)
 		-- Normalizes every boundary that can attach runtime-assembled replay or settlement tables.
 		local needsNormalization = source == "START_RUN" or source == "MANUAL_COMMAND"
-			or source == "SETTLEMENT_COMPLETE"
+			or source == "SETTLEMENT_COMPLETE" or source == "META_MANUAL_REPORT"
 		if needsNormalization then
 			local safeData = _MasterDataValueLogic:CopyJsonSafe(data)
 			if safeData == nil then
@@ -355,14 +355,8 @@ script PlayerRunStateComponent extends Component
 		if dungeon == nil or not dungeon.enabled then
 			return { ok = false, code = "DUNGEON_INVALID", version = data.version }
 		end
-		local squadData = squadComponentHandle ~= nil and squadComponentHandle:GetData() or nil
-		local activeSquad = nil
-		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
-			if squad.squadId == (manualStartRequest.squadId or "") then
-				activeSquad = squad
-				break
-			end
-		end
+		local activeSquad = squadComponentHandle ~= nil
+			and squadComponentHandle:ResolveDispatchSquad(manualStartRequest.squadId or "") or nil
 		local memberIds = activeSquad ~= nil and activeSquad.memberIds or nil
 		if memberIds == nil or #memberIds
 			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then

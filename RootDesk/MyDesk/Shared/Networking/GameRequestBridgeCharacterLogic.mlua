@@ -134,6 +134,51 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestApplyChaosEngraving(GameRequestBridgeComponent s, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ApplyChaosEngraving", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:ApplyChaosEngraving(s.Entity, itemInstanceId,
+				socketIndex, expectedInventoryVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestApplyTargetedEngraving(GameRequestBridgeComponent s, string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ApplyTargetedEngraving", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:ApplyTargetedEngraving(s.Entity, itemInstanceId,
+				socketIndex, scrollItemId, expectedInventoryVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestApplyEngravingRefine(GameRequestBridgeComponent s, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ApplyEngravingRefine", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:ApplyEngravingRefine(s.Entity, itemInstanceId,
+				socketIndex, protectDowngrade, expectedInventoryVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPrepareChaosEngraving(GameRequestBridgeComponent s, string itemInstanceId, integer socketIndex, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "PrepareChaosEngraving", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:PrepareChaosEngraving(s.Entity, itemInstanceId,
+				socketIndex, expectedInventoryVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResolveChaosEngraving(GameRequestBridgeComponent s, string token, string choice, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ResolveChaosEngraving", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:ResolveChaosEngraving(s.Entity, token,
+				choice, expectedInventoryVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestApplyMagicEngraving(GameRequestBridgeComponent s, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ApplyMagicEngraving", userId, clientActionId, function()

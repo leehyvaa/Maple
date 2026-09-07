@@ -79,25 +79,15 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindEngravingCandidate(table snapshot, string selectedCharacterId, string selectedItemId)
-		-- Returns engraving candidate for the current caller.
+		-- Returns the first owned engraving action that has a valid target and socket.
 		if snapshot == nil or snapshot.inventory == nil then
-			return nil
-		end
-		local itemId = ""
-		local slots = snapshot.inventory.equippedByCharacter[selectedCharacterId] or {}
-		for _, candidate in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "", selectedItemId }) do
-			if candidate ~= "" and snapshot.inventory.items[candidate] ~= nil then
-				itemId = candidate
-				break
-			end
-		end
-		if itemId == "" then
 			return nil
 		end
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, option in ipairs(rules ~= nil and rules.engravingScrollOptions or {}) do
-			if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, option.itemId or "") > 0 then
-				return { itemId = itemId, tier = option.tier, stat = option.stat }
+			local payload = self:BuildEngravingActionPayload(snapshot, selectedCharacterId, selectedItemId, option)
+			if payload ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, option.itemId or "") > 0 then
+				return payload
 			end
 		end
 		return nil
@@ -143,14 +133,23 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FindEngravingTargetItemId(table snapshot, string selectedCharacterId, string selectedItemId)
-		-- Returns engraving target item id for the current caller.
+	method string FindEngravingTargetItemId(table snapshot, string selectedCharacterId, string selectedItemId, string desiredSlot)
+		-- Prefers the selected equipment, then resolves an equipped item matching the requested slot.
 		if snapshot == nil or snapshot.inventory == nil then
 			return ""
 		end
-		local slots = snapshot.inventory.equippedByCharacter[selectedCharacterId] or {}
-		for _, candidate in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "", selectedItemId }) do
-			if candidate ~= "" and snapshot.inventory.items[candidate] ~= nil then
+		local inventory = snapshot.inventory
+		local desired = string.upper(desiredSlot or "")
+		local function matches(candidate)
+			local item = candidate ~= "" and inventory.items[candidate] or nil
+			return item ~= nil and item.kind == "EQUIPMENT" and (desired == "" or string.upper(item.slot or "") == desired)
+		end
+		if matches(selectedItemId or "") then
+			return selectedItemId
+		end
+		local slots = inventory.equippedByCharacter[selectedCharacterId] or {}
+		for _, candidate in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "" }) do
+			if matches(candidate) then
 				return candidate
 			end
 		end
@@ -158,12 +157,63 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean CanUseEngravingScroll(table snapshot, string selectedCharacterId, string selectedItemId, string scrollItemId)
-		-- Returns whether the current state satisfies the use engraving scroll condition.
-		if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, scrollItemId or "") <= 0 then
+	method integer FindEngravingSocketIndex(table item, string engravingKind)
+		-- Uses the first empty socket for engraving and the first occupied socket for refinement.
+		if item == nil then
+			return 0
+		end
+		local sockets = item.engravingSockets or {}
+		local kind = string.upper(engravingKind or "LEGACY")
+		if kind == "LEGACY" then
+			return 1
+		end
+		if kind == "REFINE" then
+			for socketIndex = 1, 3 do
+				local socket = sockets[socketIndex]
+				if socket ~= nil and socket.occupied == true then
+					return socketIndex
+				end
+			end
+			return 0
+		end
+		for socketIndex = 1, 3 do
+			local socket = sockets[socketIndex]
+			if socket == nil or socket.occupied ~= true then
+				return socketIndex
+			end
+		end
+		return 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildEngravingActionPayload(table snapshot, string selectedCharacterId, string selectedItemId, table option)
+		-- Resolves slot compatibility and a deterministic socket for one engraving inventory option.
+		if snapshot == nil or snapshot.inventory == nil or option == nil then
+			return nil
+		end
+		local kind = string.upper(option.kind or "LEGACY")
+		local desiredSlot = kind == "TARGETED" and (option.slot or "") or ""
+		local targetItemId = self:FindEngravingTargetItemId(snapshot, selectedCharacterId, selectedItemId, desiredSlot)
+		local item = targetItemId ~= "" and snapshot.inventory.items[targetItemId] or nil
+		local socketIndex = self:FindEngravingSocketIndex(item, kind)
+		if targetItemId == "" or socketIndex < 1 then
+			return nil
+		end
+		local payload = { itemId = targetItemId, kind = kind, scrollItemId = option.itemId or "", socketIndex = socketIndex }
+		if kind == "LEGACY" then
+			payload.tier = option.tier
+			payload.stat = option.stat
+		end
+		return payload
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanUseEngravingOption(table snapshot, string selectedCharacterId, string selectedItemId, table option)
+		-- Requires both inventory quantity and a compatible target/socket for the selected option.
+		if option == nil or _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, option.itemId or "") <= 0 then
 			return false
 		end
-		return self:FindEngravingTargetItemId(snapshot, selectedCharacterId, selectedItemId) ~= ""
+		return self:BuildEngravingActionPayload(snapshot, selectedCharacterId, selectedItemId, option) ~= nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -223,21 +273,18 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		for _, option in ipairs(skillRules ~= nil and skillRules.engravingScrollOptions or {}) do
 			local itemId = option.itemId or ""
 			local count = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
-			local targetItemId = self:FindEngravingTargetItemId(snapshot, selectedCharacterId, selectedItemId)
-			local usable = self:CanUseEngravingScroll(snapshot, selectedCharacterId, selectedItemId, itemId)
+			local actionPayload = self:BuildEngravingActionPayload(snapshot, selectedCharacterId, selectedItemId, option)
+			local usable = count > 0
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
-				else
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
-				end
+				disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
 			end
 			pushSlot({
 				kind = "ENGRAVING", itemId = itemId,
 				count = count, usable = usable, disabledReason = disabledReason,
+				engravingKind = option.kind,
 				tier = option.tier, stat = option.stat,
-				actionPayload = { itemId = targetItemId, tier = option.tier, stat = option.stat }
+				actionPayload = actionPayload or {}
 			})
 		end
 	end
@@ -365,6 +412,31 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			self:AppendGrowthSkillStoneSlots(snapshot, character, skillRules, slots, pushSlot)
 		end
 		self:DecorateGrowthSlots(catalog, slots)
+		local engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
+		if engraving ~= nil then
+			local kind = string.upper(engraving.kind or "LEGACY")
+			if kind == "CHAOS" then
+				local name = _GrowthItemCatalogLogic:ItemName(catalog, "engraving_scroll_chaos")
+				engravingSummaryText = (name ~= "") and name or _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_chaos_name")
+			elseif kind == "REFINE" then
+				local name = _GrowthItemCatalogLogic:ItemName(catalog, "engraving_refine_stone")
+				engravingSummaryText = (name ~= "") and name or _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_name")
+			elseif kind == "TARGETED" then
+				local scrollItemId = engraving.scrollItemId or ""
+				local name = _GrowthItemCatalogLogic:ItemName(catalog, scrollItemId)
+				engravingSummaryText = (name ~= "") and name or _PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+			elseif kind == "LEGACY" then
+				local tier = tostring(engraving.tier or "")
+				local stat = _ClientDisplaySettingsLogic:StatLabel(engraving.stat or "")
+				if tier ~= "" and stat ~= "" then
+					engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.059") .. tier .. " · " .. stat
+				else
+					engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+				end
+			else
+				engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+			end
+		end
 		return {
 			storageCategory = storageCategory,
 			slots = slots,
@@ -379,9 +451,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				.. tostring(exchange.count) .. "/" .. tostring(exchange.cost))
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.058"),
 			engravingEnabled = engraving ~= nil,
-			engravingText = engraving ~= nil and (_PresentationCopyCatalogLogic:Text("ui.maintenance.059")
-				.. engraving.tier .. " · " .. _ClientDisplaySettingsLogic:StatLabel(engraving.stat))
-				or _PresentationCopyCatalogLogic:Text("ui.maintenance.060"),
+			engravingText = engravingSummaryText,
 			awakeningEnabled = awakening ~= "",
 			awakeningText = awakening ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061")
 				.. self:GradeLabel(awakening))

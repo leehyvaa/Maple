@@ -151,6 +151,17 @@ script FacilityManagementUILogic extends Logic
 		-- Keeps the dedicated scout screen and the full maintenance screen mutually exclusive.
 		self.OpenMode = mode == "SCOUT" and "SCOUT" or "ALL"
 		local scoutOpen = self.OpenMode == "SCOUT"
+		local window = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
+		if isvalid(window) then
+			local transform = window.UITransformComponent
+			local width = scoutOpen and 1720 or 1920
+			local height = scoutOpen and 900 or 1080
+			transform.UIScale = Vector3(width / transform.RectSize.x, height / transform.RectSize.y, 1)
+			local backgroundScale = scoutOpen and 1 or (16 / 15)
+			window.SpriteGUIRendererComponent.LocalScale = Vector2(backgroundScale, backgroundScale)
+			log("DE-UI FACILITY_SIZE mode=" .. self.OpenMode .. " content=" .. tostring(width)
+				.. "x" .. tostring(height) .. " backgroundScale=" .. tostring(backgroundScale))
+		end
 		if isvalid(self.WindowTitleEntity) then
 			self.WindowTitleEntity.Enable = not scoutOpen
 		end
@@ -173,7 +184,7 @@ script FacilityManagementUILogic extends Logic
 	method void OpenAllFacilities()
 		-- Returns from scout focus to the complete facility-management view.
 		self:SetOpenMode("ALL")
-		self:Render()
+		self:Refresh()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -255,7 +266,7 @@ script FacilityManagementUILogic extends Logic
 		self:RenderScoutSlots()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "scout-reveal-close-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "scout-reveal-close-" .. _UtilLogic:NewGuid(), true)
 		end
 	end
 
@@ -329,7 +340,7 @@ script FacilityManagementUILogic extends Logic
 		if isvalid(self.ScoutRevealOverlayEntity) then
 			self.ScoutRevealOverlayEntity.Enable = false
 		end
-		self.ScreenRoot.Enable = false
+		if self.OpenMode ~= "SCOUT" then self.ScreenRoot.Enable = false end
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
@@ -362,7 +373,7 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.017")
-		_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "lifecycle-get-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "lifecycle-get-" .. _UtilLogic:NewGuid(), self.OpenMode == "SCOUT")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -689,9 +700,15 @@ script FacilityManagementUILogic extends Logic
 		end
 		local claimedScoutJobId = operation == "ClaimLifecycleJob" and self.PendingScoutClaimJobId or ""
 		self.PendingScoutClaimJobId = ""
+		if payload.scoutOnly == true and self.OpenMode ~= "SCOUT" then return end
 		self.Snapshot = payload
-		self:RebuildCharacterIds()
-		self:Render()
+		if payload.scoutOnly == true then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.114")
+			self:RenderScoutSlots()
+		else
+			self:RebuildCharacterIds()
+			self:Render()
+		end
 		if operation == "StartLifecycleJob" and self.OpenMode == "SCOUT" then
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "SCOUT_STARTED")
 		end

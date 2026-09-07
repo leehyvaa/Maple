@@ -496,14 +496,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local characterData = domains.characterData
 		local inventory = domains.inventory
 		local pendingJobs = domains.pendingJobs
-		local squadData = squadComponent:GetData()
-		local activeSquad = nil
-		for _, squad in ipairs(squadData.squads) do
-			if squad.squadId == squadId then
-				activeSquad = squad
-				break
-			end
-		end
+		local activeSquad = squadComponent ~= nil and squadComponent:ResolveDispatchSquad(squadId) or nil
 		local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
 		if activeMemberIds == nil or #activeMemberIds
 				~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
@@ -775,8 +768,11 @@ script PlayerRunStateSupportLogic extends Logic
 		local repositoryKind = encounterKind
 		local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
-		local hiddenMonsterId = encounterKind == "HIDDEN_BOSS" and data.run.manual ~= nil
-			and data.run.manual.environment ~= nil and data.run.manual.environment.hiddenBoss ~= nil
+		local hiddenMonsterId = ""
+		if encounterKind == "HIDDEN_BOSS" and data.run.manual ~= nil
+			and data.run.manual.environment ~= nil and data.run.manual.environment.hiddenBoss ~= nil then
+			hiddenMonsterId = tostring(data.run.manual.environment.hiddenBoss.monsterId or "")
+		end
 		local collapseActive = data.run.manual ~= nil and data.run.manual.environment ~= nil
 			and data.run.manual.environment.collapseActive == true
 		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
