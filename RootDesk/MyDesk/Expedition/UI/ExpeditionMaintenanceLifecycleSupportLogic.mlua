@@ -662,6 +662,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportConfigureGrowthGrid("default", view, dto)
 		end
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, view:BuildGrowthItemsPresenterView())
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportScheduleStorageReveal(view)
 		local fragmentParts = {}
 		local zeroCount = 0
 		local slotParts = {}
@@ -689,6 +690,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	method void SupportClose(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportResetStorageMotion()
 
 		-- Invalidates pending avatar callbacks before returning to the owning screen.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")

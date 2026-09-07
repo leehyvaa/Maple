@@ -11,7 +11,10 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property Entity SquadStep = "0f7c37c5-87a5-49ba-a3ac-48a725831b2a"
 
-	property Entity ModeStep = "41875cd0-ff72-4335-b4ce-251f6fbe8f5b"
+	property Entity AutoExploreToggle = nil
+
+	property boolean AutomaticExploration = false
+	property boolean MemberCascadePlayed = false
 
 	property Entity MembersStep = nil
 
@@ -62,9 +65,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property ButtonComponent ManualEmergencyConfirmNoButton = "fc2fa97b-5a58-48f9-9def-fba11112999f"
 
-	property ButtonComponent ManualButton = "7f87f6f2-2655-4341-b1bf-2f5992b75c3f"
 
-	property ButtonComponent AutoButton = "e6ed2529-da56-46e6-b473-cb31181cd962"
 
 	property TextGUIRendererComponent StepText = "173e015f-7d00-4ea8-8a42-e39408c8cafe"
 
@@ -690,7 +691,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.067")
 			return
 		end
-		self:RenderMemberSelection()
+		self:RefreshMemberSelectionState(false)
 		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
 		if memberRequired > 0 and #self.SelectedMemberIds == memberRequired then
@@ -701,13 +702,43 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderMemberSelection()
 		-- Updates client presentation state for render member selection.
+		self:CancelMemberCascade()
 		self:RebuildRosterCharacters()
+		self:RefreshMemberSelectionState(true)
+		if not self.MemberCascadePlayed and self.MemberRecycler ~= nil and #self.MemberEntries > 0 then
+			local count = _UIMotionLogic:Cascade(self.MemberRecycler.ViewPort, {
+				durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2, maxStartDelaySeconds = 0.25, easeKind = "OUT_QUAD",
+				fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
+			self.MemberCascadePlayed = count > 0
+			log("DE-DISPATCH MEMBER_CASCADE slots=" .. tostring(count))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelMemberCascade()
+		for _, binding in pairs(self.MemberCellBindings or {}) do
+			if isvalid(binding.entity) then _UIMotionLogic:Cancel(binding.entity) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshMemberSelectionState(boolean rebuildCells)
+		-- Selection changes preserve cell instances, scrolling and already loaded avatars.
 		local dto = _ExpeditionDispatchSelectionPolicyLogic:BuildMemberSelection(
 			self.Snapshot, self.RosterCharacters, self.SelectedMemberIds, self.SelectedDetailCharacterId)
 		self.SelectedDetailCharacterId = dto.selectedDetailCharacterId
 		self.MemberEntries = dto.entries
-		if self.MemberRecycler ~= nil then
+		if rebuildCells and self.MemberRecycler ~= nil then
 			self.MemberRecycler:SetTotalCount(#dto.entries, false)
+		else
+			for entityKey, binding in pairs(self.MemberCellBindings or {}) do
+				local index = self.MemberCellIndexes[entityKey]
+				local entity = binding.entity
+				if index ~= nil and isvalid(entity) and entity.Enable then
+					_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(self.MemberEntries[index], entity,
+						entity:GetChildByName("NameLevelText"), entity:GetChildByName("StateBadge"), nil)
+				end
+			end
 		end
 		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail(self, dto.detailCharacter)
 		_ExpeditionDispatchRosterPresenterLogic:ApplySelectionSummary(dto, {
@@ -737,10 +768,45 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void ToggleAutomaticExploration()
+		if self.CurrentStep ~= "DUNGEON" or self.RequestPhase ~= "IDLE" then return end
+		self.AutomaticExploration = not self.AutomaticExploration
+		self:RefreshAutoExploreToggle()
+		log("DE-DISPATCH AUTO_CHECK checked=" .. tostring(self.AutomaticExploration))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshAutoExploreToggle()
+		if not isvalid(self.AutoExploreToggle) then return end
+		self.AutoExploreToggle.Enable = self.CurrentStep == "DUNGEON" and self.DispatchPurpose ~= "ALLIANCE_WAR"
+		local mark = self.AutoExploreToggle:GetChildByName("Check", false)
+		if isvalid(mark) then mark.Enable = self.AutomaticExploration end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectEntryStep()
+		-- A persisted active run/job is the authority; device/session history is not guessed locally.
+		local manual = self:GetManualRun()
+		local squad = self:GetSquad(1)
+		local automatic = squad ~= nil and self:FindAutoJob(squad.squadId) or nil
+		self.ManualOccupied = manual ~= nil
+		self.ManualSquadId = manual ~= nil and (manual.squadId or self.Snapshot.activeSquadId) or ""
+		if manual ~= nil or automatic ~= nil then
+			self:SetStep("SQUADS")
+		else
+			self:SelectSquad(1)
+		end
+		log("DE-DISPATCH ENTRY step=" .. self.CurrentStep .. " manual=" .. tostring(manual ~= nil)
+			.. " auto=" .. tostring(automatic ~= nil))
+	end
+
 	@ExecSpace("ClientOnly")
 	method void ConfirmCurrentStep()
 		-- Routes the shared confirmation control to dungeon review or the authoritative member save.
 		if self.CurrentStep == "DUNGEON" then
+			if self.RequestPhase ~= "IDLE" then return end
 			if self.SelectedDungeon ~= nil then
 				self:SetStep("MEMBERS")
 				_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_CONFIRMED")
@@ -869,18 +935,19 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetStep(string step)
 		-- Updates client presentation state for set step.
+		if step == "MEMBERS" and self.CurrentStep ~= "MEMBERS" then self.MemberCascadePlayed = false end
+		if step ~= "MEMBERS" then self:CancelMemberCascade() end
 		if step == "SQUADS" then
 			_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
 		end
 		self.CurrentStep = step
-		self:RefreshStepRail(step)
 		self.SquadStep.Enable = step == "SQUADS"
 		self.DungeonStep.Enable = step == "DUNGEON"
 		if isvalid(self.MembersStep) then
 			self.MembersStep.Enable = step == "MEMBERS"
 		end
-		self.ModeStep.Enable = step == "MODE"
-		self.BackButton.Entity.Enable = step ~= "SQUADS"
+		self:RefreshAutoExploreToggle()
+		self.BackButton.Entity.Enable = step == "MEMBERS"
 		if isvalid(self.ConfirmMembersEntity) then
 			self.ConfirmMembersEntity.Enable = step == "DUNGEON" or step == "MEMBERS"
 			if step == "DUNGEON" then
@@ -894,7 +961,7 @@ script ExpeditionDispatchUILogic extends Logic
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.077")
 				or step == "MEMBERS"
 				and _PresentationCopyCatalogLogic:Text("ui.dispatch.078")
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.079")
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
 		if step == "SQUADS" and self.Snapshot ~= nil then
 			self:RenderSquadOverview()
 		end
@@ -905,33 +972,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if step == "MEMBERS" then
 			self:RenderMemberSelection()
 		end
-		if step == "MODE" then
-			local blocked = self.ManualOccupied and self.ManualSquadId ~= self.SelectedSquadId
-			self.ManualButton.Entity.Enable = not blocked
-			self:SetButtonText(self.ManualButton,
-				blocked
-					and _PresentationCopyCatalogLogic:Text("ui.dispatch.081")
-					or _PresentationCopyCatalogLogic:Text("ui.dispatch.082"))
-			self.AutoButton.Entity.Enable = true
-			self.DetailText.Text = self:BuildDispatchSelectionSummary()
-				.. "\n"
-				.. (blocked
-				and _PresentationCopyCatalogLogic:Text("ui.dispatch.083")
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.084"))
-		end
-	end
 
-	@ExecSpace("ClientOnly")
-	method void RefreshStepRail(string step)
-		-- Marks the current position on the four-step progress rail without changing navigation ownership.
-		local steps = { "SQUADS", "DUNGEON", "MEMBERS", "MODE" }
-		local rootPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/ProgressRail/Step"
-		for index, key in ipairs(steps) do
-			local entity = _EntityService:GetEntityByPath(rootPath .. tostring(index) .. "/Active")
-			if isvalid(entity) then
-				entity.Enable = key == step
-			end
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -952,12 +993,10 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Back()
 		-- Updates client presentation state for back.
-		if self.CurrentStep == "MODE" then
-			self:SetStep("MEMBERS")
-		elseif self.CurrentStep == "MEMBERS" then
+		if self.CurrentStep == "MEMBERS" then
 			self:SetStep("DUNGEON")
 		else
-			self:SetStep("SQUADS")
+			self:Close()
 		end
 	end
 

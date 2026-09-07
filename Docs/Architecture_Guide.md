@@ -636,3 +636,14 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 
 스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.
+
+
+탐험 진입: ExpeditionDispatchUILogic.SelectEntryStep는 저장된 수동 run·자동 job이 있으면 SQUADS 복귀 화면, 없으면 기본 소대를 내부 선택해 DUNGEON으로 진입한다. AutomaticExploration은 진입 시 false이며 던전 단계 체크박스가 소유한다. SetSquad 성공 후 수동은 StartManual, 자동은 StartAuto로 연결하고 MODE 엔티티·바인딩은 제거한다.
+
+복귀 화면의 원정 종료는 ManualCommand 응답의 currentVersion으로 ClaimResult를 요청하고, 종료·정산 뒤에는 서버 상태를 새로 조회한다. LocalizedUIBindingData 재생성은 실제 연결 행 수와 DataSetManifestData의 최소 행 수를 함께 갱신한다.
+
+자동 정산의 SupportFinalizeAutoSettleJob은 리플레이·리포트의 선택적 빈 분기를 CopyJsonSafe로 정규화한 후 PendingJobs에 인코딩한다. 대원 선택의 RefreshMemberSelectionState(false)는 스크롤 셀 초기화와 아바타 재적용 없이 선택 상태를 반영한다.
+
+공용 목록 모션은 `_UIMotionLogic:Cascade(parent, options)`를 사용한다. `riseHeightRatio`를 양수로 지정하면 각 자식의 RectSize.y와 UIScale.y로 계산한 높이에 비례해 아래에서 올라온다. 예: `{ riseHeightRatio = 1 / 4 }`. 대원·창고 목록은 이동 0.32초, `alphaDurationSeconds = 0.2`, 간격 0.035초, `maxStartDelaySeconds = 0.25`를 사용한다. 페이드 시간이 생략되면 기존처럼 이동과 같은 시간을 쓰며, 지정 시 0초 초과·전체 지속 시간 이하로 검증한다. 시작 지연 상한은 목록의 각 카드에 적용한다. 지연·시간·페이드 옵션과 함께 재사용할 수 있으며, 셀의 CanvasGroupComponent가 투명도를 담당한다. 채널 추가도 UIMotionPresetCatalogLogic의 overrides 검증을 거친다.
+
+가상 그리드는 Cascade의 `options.targets`에 표시 인덱스 순으로 정렬한 Entity 배열을 전달할 수 있다. 창고는 GrowthVisibleByIndex의 각 셀에서 MotionContent 자식을 모아 이 배열을 만들고, 렌더 완료 후 한 번 재생한다. GridView는 바깥 셀의 배치를 소유하고, MotionContent의 프레임·수량·아이콘만 함께 이동·페이드인한다. 창고의 분류·탭 이동과 닫기는 SupportResetStorageMotion으로 진행 중 모션과 예약 타이머를 취소하고 즉시 처리한다. 탐험 대원 목록도 이탈 시 즉시 숨기며, 두 목록 모두 페이드아웃은 사용하지 않는다.

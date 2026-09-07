@@ -174,9 +174,11 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UpdateMemberRecycleCell(ExpeditionDispatchUILogic view, integer index, Entity entity)
 		if not isvalid(entity) then return end
+		if entity.CanvasGroupComponent == nil then entity:AddComponent(CanvasGroupComponent) end
 		local entityKey = tostring(entity.Id)
 		local previousIndex = view.MemberCellIndexes[entityKey]
 		if previousIndex ~= nil and previousIndex ~= index then
+			_UIMotionLogic:Cancel(entity)
 			view.MemberAvatarEntities[previousIndex] = nil
 		end
 		view.MemberCellIndexes[entityKey] = index

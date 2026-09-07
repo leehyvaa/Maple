@@ -80,15 +80,33 @@ script UIMotionSequenceSupportLogic extends Logic
 		local maxDelay = _UIMotionPresetCatalogLogic:MaxDelaySeconds()
 		local clamped = false
 		local index = 0
-		for _, child in ipairs(parent.Children:ToTable()) do
+		local children = options ~= nil and options.targets or nil
+		if children == nil then children = parent.Children:ToTable() end
+		for _, child in ipairs(children) do
 			if isvalid(child) and child.Enable and child.UITransformComponent ~= nil then
 				local delaySeconds = self:ResolveSlotDelay(basePreset, index, options)
 				if delaySeconds > maxDelay then
 					delaySeconds = maxDelay
 					clamped = true
 				end
-				local slotPreset = _UIMotionPresetCatalogLogic:Resolve(presetId,
-					self:BuildSlotOverrides(options, delaySeconds))
+				-- A caller can bound the full list entrance independently of the catalog safety ceiling.
+				local startLimit = options ~= nil and tonumber(options.maxStartDelaySeconds) or nil
+				if startLimit ~= nil and startLimit == startLimit and startLimit >= 0 then
+					delaySeconds = math.min(delaySeconds, startLimit)
+				end
+				local slotOverrides = self:BuildSlotOverrides(options, delaySeconds)
+				local riseRatio = options ~= nil and tonumber(options.riseHeightRatio) or 0
+				if riseRatio ~= nil and riseRatio > 0 then
+					local channelNames = { "OFFSET" }
+					for channel, _ in pairs(basePreset.channels) do
+						if channel ~= "OFFSET" then table.insert(channelNames, channel) end
+					end
+					slotOverrides.channels = table.concat(channelNames, "|")
+					local transform = child.UITransformComponent
+					slotOverrides.fromOffsetY = -math.abs(transform.RectSize.y * transform.UIScale.y) * riseRatio
+					slotOverrides.toOffsetY = 0
+				end
+				local slotPreset = _UIMotionPresetCatalogLogic:Resolve(presetId, slotOverrides)
 				if slotPreset == nil then
 					return index
 				end

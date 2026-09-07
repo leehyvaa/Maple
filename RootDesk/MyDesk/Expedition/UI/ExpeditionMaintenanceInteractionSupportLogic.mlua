@@ -11,6 +11,51 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	property table EquipmentVisibleIndexByEntityId = nil
 	property table EquipmentIndexByItemId = nil
 	property table GrowthVisibleByIndex = nil
+	property boolean StorageRevealPending = false
+	property integer StorageRevealTimer = 0
+
+	@ExecSpace("ClientOnly")
+	method void SupportResetStorageMotion()
+		if self.StorageRevealTimer > 0 then _TimerService:ClearTimer(self.StorageRevealTimer) end
+		self.StorageRevealTimer = 0
+		self.StorageRevealPending = false
+		if isvalid(self.GrowthItemGridView) then
+			local root = self.GrowthItemGridView.Entity
+			_UIMotionLogic:Cancel(root)
+			if root.CanvasGroupComponent ~= nil then root.CanvasGroupComponent.GroupAlpha = 1 end
+		end
+		for _, entity in pairs(self.GrowthVisibleByIndex or {}) do
+			if isvalid(entity) then _UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false)) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportScheduleStorageReveal(ExpeditionMaintenanceUILogic view)
+		if not self.StorageRevealPending or self.StorageRevealTimer > 0 or view.CurrentTab ~= "GROWTH_ITEMS" then return end
+		local root = self.GrowthItemGridView.Entity
+		if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
+		root.CanvasGroupComponent.GroupAlpha = 0
+		self.StorageRevealTimer = _TimerService:SetTimerOnce(function()
+			self.StorageRevealTimer = 0
+			root.CanvasGroupComponent.GroupAlpha = 1
+			if view.CurrentTab ~= "GROWTH_ITEMS" or not view.ScreenRoot.Enable then return end
+			local targets = {}
+			for index = 1, #(view.GrowthSlotDtos.slots or {}) do
+				local entity = self.GrowthVisibleByIndex[index]
+				if isvalid(entity) and entity.Enable then
+					local content = entity:GetChildByName("MotionContent", false)
+					if isvalid(content) then table.insert(targets, content) end
+				end
+			end
+			if #targets == 0 then return end
+			self.StorageRevealPending = false
+			local count = _UIMotionLogic:Cascade(self.GrowthItemGridView.Entity, {
+				targets = targets, durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2, maxStartDelaySeconds = 0.25,
+				easeKind = "OUT_QUAD", fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
+			log("DE-MAINT STORAGE_CASCADE slots=" .. tostring(count) .. " category=" .. view.StorageCategory)
+		end, 0.05)
+	end
+
 	property table GrowthVisibleIndexByEntityId = nil
 	property integer EquipmentFullRefreshCount = 0
 	property integer GrowthFullRefreshCount = 0
@@ -262,14 +307,17 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.GrowthSlotDtos = dto
 		self.GrowthItemGridView.ItemEntity = view.GrowthItemSlot1.Entity
 		self.GrowthItemGridView.OnRefresh = function(index, entity)
+			_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
 			local slotIndex = index + 1
 			local slots = view.GrowthSlotDtos ~= nil and view.GrowthSlotDtos.slots or {}
 			self:SupportRegisterVisibleEntity(view, slotIndex, entity, false)
 			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
 				entity, slots[slotIndex], slotIndex == view.SelectedGrowthSlotIndex)
 			self:SupportBindGridEntity(view, entity, slotIndex, "", false)
+			self:SupportScheduleStorageReveal(view)
 		end
 		self.GrowthItemGridView.OnClear = function(index, entity)
+			_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
 			local slotIndex = index + 1
 			if self:SupportClearVisibleEntity(view, slotIndex, entity, false) then
 				_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(entity, nil, false)
@@ -415,6 +463,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
+		self:SupportResetStorageMotion()
 		-- Releases the session timer when another screen takes over presentation.
 		-- Button wiring is owned by the Logic lifetime and must survive routing: this Logic is a
 		-- world-session singleton, so OnBeginPlay never runs again to re-wire the handlers.
@@ -430,6 +479,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnEndPlay(string sessionKey)
+		self:SupportResetStorageMotion()
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
@@ -588,6 +638,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 		local target = category ~= "" and category or "CONSUMABLE"
+		if target == view.StorageCategory then return end
+		self:SupportResetStorageMotion()
+		self.StorageRevealPending = true
 		view.StorageCategory = target
 		view.SelectedGrowthSlotIndex = 1
 		view:Render()
@@ -673,6 +726,10 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	method void SupportSelectTab(string sessionKey, string tab)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
+		if tab ~= view.CurrentTab then self:SupportResetStorageMotion() end
+		if tab == "GROWTH_ITEMS" and (view.CurrentTab ~= tab or not view.GrowthItemsTab.Enable) then
+			self.StorageRevealPending = true
+		end
 
 		-- Switches one management content page and hides the character rail on the full-width special page.
 		view:HideSkillTooltip()

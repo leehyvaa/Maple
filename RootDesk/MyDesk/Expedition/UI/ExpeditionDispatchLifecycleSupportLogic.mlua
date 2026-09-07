@@ -116,7 +116,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.MemberRecycler.onUpdateCell = function(index, entity)
 			_ExpeditionDispatchRosterViewSupportLogic:UpdateMemberRecycleCell(view, index, entity)
 		end
-		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=4")
+		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=2 recovery=SQUADS")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -175,8 +175,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.ManualEmergencyConfirmYesButton.Entity, view.ConfirmManualEmergencyExit)
 		view.Handlers.manualEmergencyNo = _UIScreenStateLogic:BindClick(view.Handlers,
 			view.ManualEmergencyConfirmNoButton.Entity, view.CloseManualEmergencyExit)
-		view.Handlers.manual = _UIScreenStateLogic:BindClick(view.Handlers, view.ManualButton.Entity, view.StartManual)
-		view.Handlers.auto = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoButton.Entity, view.StartAuto)
+		view.AutoExploreToggle = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/AutoExploreToggle")
+		view.Handlers.autoToggle = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoExploreToggle, view.ToggleAutomaticExploration)
 		if isvalid(view.ConfirmMembersEntity) then
 			view.Handlers.confirmMembers = _UIScreenStateLogic:BindClick(view.Handlers, view.ConfirmMembersEntity,
 				view.ConfirmCurrentStep)
@@ -204,6 +204,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.ManualEmergencyConfirmRoot.Enable = false
 		view.VisibleDungeons = nil
 		view.DungeonPage = 1
+		view.AutomaticExploration = false
+		view.MemberCascadePlayed = false
 		view.RequestPhase = "LOADING:INITIAL"
 		log("DE-U4 DISPATCH_REQUEST_PHASE phase=" .. view.RequestPhase)
 		view.RosterAvatarsReady = false
@@ -213,7 +215,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.DetailAvatarEntity.Enable = false
 		end
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
-		view:SetStep("SQUADS")
+		view:SetStep("LOADING")
 		if view.AutoCountdownTimerId > 0 then
 			_TimerService:ClearTimer(view.AutoCountdownTimerId)
 		end
@@ -232,7 +234,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
 		end
 		local squadRules = view.Snapshot ~= nil and view.Snapshot.squadRules or nil
-		log("DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE maxSquads="
+		log("DE-DUNGEON-UI OPEN flow=RECOVERY-OR-DUNGEON-MEMBERS maxSquads="
 			.. tostring(squadRules ~= nil and (squadRules.regularSquadCount or 0) or 0))
 	end
 
@@ -299,6 +301,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		view.SessionActive = false
+		view:CancelMemberCascade()
 		view.RosterAvatarsReady = false
 		if view.AvatarRevealTimerId > 0 then
 			_TimerService:ClearTimer(view.AvatarRevealTimerId)
@@ -479,7 +482,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
 				local recoveryBridge = view:GetBridge()
 				if recoveryBridge ~= nil then
-					recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), false)
+					recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), true)
 				else
 					view.RequestPhase = "IDLE"
 				end
@@ -493,10 +496,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			end
 			view.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
 			_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
-				view.PendingManualEmergencyRunId, envelope.version,
+				view.PendingManualEmergencyRunId, envelope.currentVersion,
 				"dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid())
 			log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(view.PendingManualEmergencyRunId)
-				.. " version=" .. tostring(envelope.version))
+				.. " version=" .. tostring(envelope.currentVersion))
 			return
 		end
 		if ownsEmergencyClaim then
@@ -506,7 +509,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
 			local reloadBridge = view:GetBridge()
 			if reloadBridge ~= nil then
-				reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), false)
+				reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), true)
 			else
 				view.RequestPhase = "IDLE"
 			end
@@ -560,11 +563,12 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				return
 			end
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
-			view:SetStep("MODE")
+			-- Route only after the authoritative formation save succeeds.
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_CONFIRMED")
 			local squadRules = view.Snapshot.squadRules or {}
 			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. view.SelectedSquadId
 				.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
+			if view.AutomaticExploration then view:StartAuto() else view:StartManual() end
 		elseif ownsRefreshLoad then
 			view.RequestPhase = "IDLE"
 			-- Pass the view, not this support logic: WarmRosterAvatars reads view.Snapshot and would
@@ -582,7 +586,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					.. tostring(view.Snapshot.activeRun ~= nil and view.Snapshot.activeRun.state or "NONE"))
 			end
 			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
-			view:SetStep("SQUADS")
+			view:SelectEntryStep()
 		end
 	end
 

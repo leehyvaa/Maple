@@ -371,12 +371,13 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		job.state = "SETTLEMENT"
 		job.version += 1
-		job.result = { status = "COMPLETE", code = settled.code,
+		-- Replay/report branches contain optional empty tables; normalize before the pending payload encode.
+		job.result = _MasterDataValueLogic:CopyJsonSafe({ status = "COMPLETE", code = settled.code,
 			signature = simulation.signature, traceCount = simulation.traceCount,
 			settlement = settled.settlement, report = archive.record.report or simulation.report,
 			snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
 			replay = archive.record.replay or { schemaVersion = 1,
-				dungeonId = job.dungeonId, dungeonName = job.dungeonName } }
+				dungeonId = job.dungeonId, dungeonName = job.dungeonName } })
 		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
 		pending:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1

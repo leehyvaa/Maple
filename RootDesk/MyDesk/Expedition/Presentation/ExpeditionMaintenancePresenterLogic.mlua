@@ -128,15 +128,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if button == nil or not isvalid(button.Entity) then
 			return
 		end
-		local icon = button.Entity:GetChildByName("Icon", false)
+		local content = button.Entity:GetChildByName("MotionContent", false)
+		if not isvalid(content) then content = button.Entity end
+		local icon = content:GetChildByName("Icon", false)
 		if slot == nil then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
 			return
 		end
 		button.Entity.Enable = true
-		button.Entity.TextGUIRendererComponent.Text = tostring(slot.count or 0)
-		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+		content.TextGUIRendererComponent.Text = tostring(slot.count or 0)
+		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			selected and frameRuids.active or frameRuids.inactive)
 		if isvalid(icon) then
 			-- Toggle the icon sprite so a recycled tile never leaks the previous item's art.
@@ -165,6 +167,9 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyGrowthSelectionState(Entity entity, boolean selected)
 		-- Changes only the root frame of one visible growth tile.
+		if not isvalid(entity) then return end
+		local content = entity:GetChildByName("MotionContent", false)
+		if isvalid(content) then entity = content end
 		if not isvalid(entity) or not isvalid(entity.SpriteGUIRendererComponent) then
 			return
 		end
