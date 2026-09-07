@@ -311,6 +311,7 @@ script ExpeditionPresentationUILogic extends Logic
 			return
 		end
 		self.PlacementBoardBound = true
+		_PlacementCombatPresenterLogic:PrepareBoardGraphics()
 		self:ConnectButton(self.PlacementGuardianButton, function() self:SelectPlacementUnit(1) end)
 		self:ConnectButton(self.PlacementScoutButton, function() self:SelectPlacementUnit(2) end)
 		self:ConnectButton(self.PlacementMageButton, function() self:SelectPlacementUnit(3) end)
@@ -360,7 +361,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GetPlacementEnemyName(integer cellIndex)
-		if cellIndex == 5 or cellIndex == 12 or cellIndex == 19 then return "슬라임" end
+		if _PlacementCombatGridLogic:IsReserved(cellIndex) then return "몬스터 배치 칸" end
 		return ""
 	end
 
@@ -384,6 +385,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectPlacementUnit(integer unitIndex)
+		if _PlacementCombatPresenterLogic.Active then return end
 		if unitIndex < 1 or unitIndex > 3 then return end
 		self.SelectedPlacementUnit = unitIndex
 		self:PlayClick()
@@ -393,6 +395,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlaceSelectedUnit(integer cellIndex)
+		if _PlacementCombatPresenterLogic.Active then return end
 		if cellIndex < 1 or cellIndex > 33 then return end
 		if self:GetPlacementEnemyName(cellIndex) ~= "" then
 			log("DE-PLACEMENT CELL_ENEMY_OCCUPIED cell=" .. tostring(cellIndex))
@@ -404,6 +407,8 @@ script ExpeditionPresentationUILogic extends Logic
 			return
 		end
 		self:SetPlacementCell(self.SelectedPlacementUnit, cellIndex)
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestPlacement(self.GuardianPlacementCell, self.ScoutPlacementCell, self.MagePlacementCell) end
 		self:RefreshPlacementBoard()
 		log("DE-PLACEMENT UNIT_PLACED unit=" .. tostring(self.SelectedPlacementUnit)
 			.. " cell=" .. tostring(cellIndex))
@@ -411,6 +416,9 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshPlacementBoard()
+		if _PlacementCombatPresenterLogic.Active then return end
+		local selector = _PlacementCombatPresenterLogic:Find("/UnitSelector")
+		if isvalid(selector) then selector.Enable = true end
 		local buttons = { self.PlacementGuardianButton, self.PlacementScoutButton, self.PlacementMageButton }
 		for unitIndex, button in ipairs(buttons) do
 			if button ~= nil and isvalid(button.Entity) and button.Entity.SpriteGUIRendererComponent ~= nil then

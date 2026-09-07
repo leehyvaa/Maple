@@ -127,6 +127,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		-- Releases every combat-owned visual, timer, and replay identity before screen handoff.
 		local facadeView = facade
 		local owner = facadeView.ReplayOwner or ""
+		_PlacementCombatPresenterLogic:Stop()
 		self:ClearPostCombatTransitionTimer(facade)
 		_CombatReplayDirectorLogic:StopReplay()
 		facadeView:InvalidateReplaySession()
@@ -206,6 +207,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(any facade, table replay)
+		-- Retired horizontal stage bootstrap retained for later deletion.
+		--[=[
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
 		_MonsterNodeCombatFSMLogic:Stop()
@@ -277,6 +280,28 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			self:ResolveAvatarPreloadGate(facade, capturedSessionGeneration, capturedReplayGeneration,
 				(result ~= nil and result.ok == true) and "SUCCESS" or "DEGRADED")
 		end)
+		]=]
+		local facadeView = facade
+		self:ClearPostCombatTransitionTimer(facade)
+		self:StopMotionInterpolation(facade)
+		_MonsterNodeCombatFSMLogic:Stop()
+		facadeView:ClearAllReplayTimers()
+		facadeView.CombatPresentationKind = string.upper(replay.presentationKind or "MONSTER")
+		facadeView:SetScreen("NODE")
+		facadeView:SetCombatPresentation(true)
+		facadeView.BattlePanel.Enable = true
+		if facadeView.ReplayOwner == "MANUAL" then
+			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
+		end
+		_PlacementCombatPresenterLogic:Begin(facade, replay)
+		if replay.simRuleVersion ~= "placement-hex-fixed-party-v1" then
+			-- Persisted horizontal battles retain their result; never invent cell positions or rerun rewards.
+			_CombatReplayDirectorLogic:StopReplay()
+			_PlacementCombatPresenterLogic:ApplyCue(facade, {type = "END", winner = replay.winner, tick = replay.endTick})
+			log("DE-PLACEMENT LEGACY_RESULT_ONLY")
+			return
+		end
+		_CombatReplayDirectorLogic:ContinueStartupAfterReady()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -376,6 +401,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartMotionInterpolation(any facade)
+		-- Retired horizontal movement timer, retained for later deletion.
+		--[=[
 		local facadeView = facade
 		self:StopMotionInterpolation(facade)
 		facadeView.MotionLastTime = _UtilLogic.ElapsedSeconds
@@ -387,6 +414,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if not Environment:IsPublishedPlay() then
 			log("DE-PRESENTATION MOTION_INTERPOLATION source=ExpeditionPresentationRuleData")
 		end
+		]=]
+		self:StopMotionInterpolation(facade)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -473,13 +502,13 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if event.Action == "BEGIN" then
 			facadeView:BeginCombatReplay(payload)
 		elseif event.Action == "MONSTER_FSM_START" then
-			facadeView:BeginMonsterNodeCombatFSM()
+			-- Retired horizontal monster FSM.
 		elseif event.Action == "MONSTER_FSM_COMBAT" then
-			facadeView:BeginMonsterNodeReplayCombat()
+			-- Retired horizontal replay motion.
 		elseif event.Action == "INTRO" then
-			facadeView:BeginCombatIntro(payload)
+			-- Retired horizontal intro; board actors already occupy their cells.
 		elseif event.Action == "INTRO_END" then
-			facadeView:EndCombatIntro()
+			-- Board playback uses the existing replay clock without stage animation.
 		elseif event.Action == "CUE" then
 			self:RouteReplayCue(facade, payload)
 		end
@@ -487,12 +516,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RouteReplayCue(any facade, table cue)
-		local facadeView = facade
-		local cueType = string.lower(cue.type or "")
-		local routeHandler = self.CueHandlers ~= nil and self.CueHandlers[cueType] or nil
-		if routeHandler ~= nil then
-			routeHandler(facadeView, cue)
-		end
+		-- Retired horizontal dispatcher: retained handlers are never invoked.
+		-- local routeHandler = self.CueHandlers[string.lower(cue.type or "")]
+		-- if routeHandler ~= nil then routeHandler(facade, cue) end
+		_PlacementCombatPresenterLogic:ApplyCue(facade, cue)
 	end
 
 end

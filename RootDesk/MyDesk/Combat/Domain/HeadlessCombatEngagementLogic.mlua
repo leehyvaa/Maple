@@ -32,6 +32,7 @@ script HeadlessCombatEngagementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table FindNearestDetectedEnemy(table units, table source)
 		-- Arena-wide nearest enemy: no detection radius; stalemate from out-of-range targets is impossible.
+		if source.cell ~= nil then return _PlacementCombatGridLogic:NearestEnemy(units, source) end
 		local nearest = nil
 		for _, candidate in ipairs(units) do
 			if candidate.alive and candidate.team ~= source.team then
@@ -50,7 +51,8 @@ script HeadlessCombatEngagementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveEnemyTarget(table units, table source, integer tick)
 		local locked = self:ResolveAggroLock(units, source, tick)
-		if locked ~= nil then
+		if locked ~= nil and (source.cell == nil or source.team ~= "PARTY"
+			or _PlacementCombatGridLogic:Distance(source.cell, locked.cell) == 1) then
 			return locked
 		end
 		return self:FindNearestDetectedEnemy(units, source)

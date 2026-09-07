@@ -57,8 +57,10 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 			end
 			return candidate.stableIndex < best.stableIndex
 		end
-		local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
-		local bestDistance = math.abs(best.positionMilli - source.positionMilli)
+		local candidateDistance = source.cell ~= nil and _PlacementCombatGridLogic:Distance(candidate.cell, source.cell)
+			or math.abs(candidate.positionMilli - source.positionMilli)
+		local bestDistance = source.cell ~= nil and _PlacementCombatGridLogic:Distance(best.cell, source.cell)
+			or math.abs(best.positionMilli - source.positionMilli)
 		if candidateDistance < bestDistance then
 			return true
 		end

@@ -199,3 +199,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 `SetProfile`에는 "이미 설정됨" 게이트가 없다. 첫 플레이와 이후 변경이 같은 경로를 쓰므로 화면이 약속하는
 "언제든지 변경 가능"이 코드로 보장된다. 카탈로그가 팀 수보다 작으면 마크 중복을 허용한다 — 장식 문제로
 시즌 생성을 실패시키지 않는다.
+
+## 배치 전투 상태 전이 (2026-09-07)
+
+`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 인접 1칸에 없으면 PARTY는 대기하고 MONSTER만 `PlacementCombatGridLogic.Approach`로 한 칸 이동합니다. 캐릭터는 `MOVING` 접근·후퇴를 하지 않습니다. 클라이언트 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다.

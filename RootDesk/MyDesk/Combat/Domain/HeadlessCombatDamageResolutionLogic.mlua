@@ -181,9 +181,11 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		for _, enemy in ipairs(units or {}) do
 			if enemy.alive and enemy.team ~= source.team then
 				candidateDistance = math.min(candidateDistance,
-					math.abs(candidate.positionMilli - enemy.positionMilli))
+					candidate.cell ~= nil and _PlacementCombatGridLogic:Distance(candidate.cell, enemy.cell)
+					or math.abs(candidate.positionMilli - enemy.positionMilli))
 				sourceDistance = math.min(sourceDistance,
-					math.abs(source.positionMilli - enemy.positionMilli))
+					source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell, enemy.cell)
+					or math.abs(source.positionMilli - enemy.positionMilli))
 			end
 		end
 		return candidateDistance < sourceDistance

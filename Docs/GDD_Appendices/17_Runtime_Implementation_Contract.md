@@ -187,27 +187,21 @@ maker_stop
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-nopatrol-v9`다.
+- 리플레이 스키마는 2, `simRuleVersion=placement-hex-fixed-party-v1`다.
 - 스키마 2 미만 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
 - **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
   클라이언트의 호환 분기도 `LEGACY_CODEC_SUNSET` 집행과 같은 창에서 제거했다. 지금 이 cue 이름이
   코드에 남아 있는 곳은 `CombatDeterminismFixtureLogic`의 **도달 불가 회귀 가드** 하나뿐이며,
   "patrol cue가 다시 생기지 않음"을 지키는 용도이므로 삭제하지 않는다.
-- cue: `SPAWN`(+`speedMilliPerTick`), `MOVE_TO`(+`arriveTick`), `DETECT`, `CHASE_TARGET`, `TAUNT`,
-  `TELEPORT`, `KNOCKBACK`, `FORCED_MOVE`, `Y_OFFSET`, `PROJECTILE`, `PROJECTILE_IMPACT`,
-  `WINDUP`(+`windupTicks`/`recoveryTicks`/`stepMs`), `DAMAGE`, `STATUS_TICK`, `DEATH`, `END`.
-- 이동은 **목표 좌표 cue(`MOVE_TO`)와 클라이언트 보간**으로 표현한다. per-tick cue도, 주기적
-  전 유닛 좌표 스냅샷도 발행하지 않는다. `MOVE_SAMPLE`은 발행도 재생도 하지 않으며, 이름이 남은
-  곳은 `HeadlessCombatResultLogic:IsPresentationOnlyCue`의 **연출 전용 분류 목록** 하나뿐이다
-  (예산 포화 시 강등 대상 판정용).
+- cue: `SPAWN`(+`cell`, `rangeCells=1`), `CELL_MOVE`(+`fromCell`, `cell`), 기존 공격·투사체·피해·회복·상태·사망·종료 cue.
+- 캐릭터 이동 cue는 발행하지 않습니다. 몬스터는 인접한 비점유 칸으로만 이동합니다. 기존 `MOVE_TO` 발행과 횡스크롤 재생 경로는 비활성화했습니다.
 - 결정론 진단 시나리오에서 `droppedCues>0` 또는 `budgetOk=false`는 릴리스 실패다.
 - 실전 런타임에서 예산이 포화되면 cue를 통째로 버리지 않고 **연출 전용 cue만 강등**한다
   (아래 "cue 예산 우선순위 계약" 참조). 클라이언트는 강등·드롭 리플레이를 거부하지 않고
   경고 로그와 함께 열화 재생한다. 거부는 화면에 아무 것도 남기지 않아 더 나쁜 실패였다.
 
-`PROJECTILE`은 발사·비행 연출을 시작하고 `PROJECTILE_IMPACT`는 서버 착탄 박스와 실제
-피격 대상 집합을 확정한다. 프레젠터는 착탄 cue를 받으면 로컬 보간 타이머를 즉시 종료한다.
+`PROJECTILE`의 서버 효과·비행 틱 계산은 유지하며 착탄 대상은 저장된 `landingCell`의 유닛입니다. 보드 프레젠터는 공격 동작과 확정 피해를 표시하고 기존 횡스크롤 투사체 연출을 실행하지 않습니다.
 
 ### cue 예산 우선순위 계약 (9차)
 
@@ -227,18 +221,9 @@ maker_stop
 넘치면 그때는 기존대로 `droppedCues`와 `CUE_BUDGET_EXHAUSTED` 오류로 남는다.
 결정론 진단의 `cueReserve` 계약이 이 우선순위를 게이트한다.
 
-### cue 보간 계약 (10차, MOVE_TO)
+### 배치 좌표 계약
 
-| cue | 클라이언트 처리 | 서버 보장 |
-|---|---|---|
-| `MOVE_TO` | `positionMilli`를 **목표로 삼아** `arriveTick`과 재생 커서 tick 차이로 **등속** 접근한다. `SPAWN.speedMilliPerTick`은 `arriveTick` 부재 시에만 폴백한다 | 목표는 아레나 안이며, `arriveTick > tick`이어야 한다. `moveGoalTimed`·`slowMoveGoalTimed` 계약이 도착 tick을 검증한다 |
-| `TELEPORT` · `KNOCKBACK` · `FORCED_MOVE` | **보간 없이 즉시** 좌표를 적용한다 | 의도된 위치 점프만 이 cue를 동반한다 |
-
-`MOVE_TO`는 변위가 아니라 **도착지**다. 접근은 `대상 좌표 - 방향 × reach`, 후퇴는 허용량 끝이 도착지다. 도착지를 실어 보내므로 클라이언트가 외삽해도 서버 좌표를 지나치지
-않는다. 유닛이 멈출 때(공격 진입·기절) 현재 좌표를 도착지로 하는 종료 cue를 한 번 더 보낸다.
-
-결정론 진단의 `moveGoalSane` 계약이 아레나 범위와 유닛당 발행 간격을 게이트하고,
-`noKiteOscillation`이 목표 방향 반전 횟수를 결정 횟수 이내로 묶는다.
+`PlacementCombatGridLogic`의 33칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 장비 reach에 관계없이 1칸입니다.
 
 ### 전투 진입 HP 보정 계약 (8차, D1)
 
