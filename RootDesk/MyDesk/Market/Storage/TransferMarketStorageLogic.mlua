@@ -107,7 +107,8 @@ script TransferMarketStorageLogic extends Logic
 				return { ok = false, code = "MARKET_STORAGE_MISSING", durable = true }
 			end
 			local encoded = _HttpService:JSONEncode(initialState)
-			local initCode = storage:SetAndWait(self.StateKey, encoded)
+			-- Never overwrite another server's initialization after a missing-key read.
+			local initCode = storage:UpdateAndWait(self.StateKey, "", encoded)
 			if initCode ~= 0 and initCode ~= conflictCode then
 				return { ok = false, code = "MARKET_STORAGE_INIT_" .. tostring(initCode), retryable = true, durable = true }
 			end
@@ -120,8 +121,8 @@ script TransferMarketStorageLogic extends Logic
 		if raw == nil or raw == "" then
 			return { ok = false, code = "MARKET_STORAGE_EMPTY", durable = true }
 		end
-		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then
+		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decodedOk or type(decoded) ~= "table" then
 			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
 		end
 		return { ok = true, code = "OK", state = decoded, token = raw, durable = true }
@@ -146,18 +147,21 @@ script TransferMarketStorageLogic extends Logic
 			self.MakerRevision += 1
 			return { ok = true, code = "OK", token = tostring(self.MakerRevision), durable = false }
 		end
+		local encoded = _HttpService:JSONEncode(nextState)
+		-- Update uses a stricter wire limit than Set; never attempt a destructive reset to fit.
+		if #encoded > 50000 then return { ok = false, code = "MARKET_STORAGE_CAPACITY", durable = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local updateCode,
 			updateToken = storage:UpdateAndWait(self.StateKey,
 			expectedToken,
-			_HttpService:JSONEncode(nextState))
+			encoded)
 		if updateCode == 0 then
 			return { ok = true, code = "OK", durable = true }
 		end
 		if updateCode == self:DataStorageConflictCode() then
 			return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
-		return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true }
+		return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true, uncertain = true, retryable = true }
 	end
 
 end

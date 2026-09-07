@@ -665,10 +665,8 @@ script EndgameApplicationLogic extends Logic
 		if core == nil then
 			return { ok = false, code = "CHAMPIONS_DOMAIN_MISSING" }
 		end
-		local decodeOk, decoded = pcall(function()
-			return _HttpService:JSONDecode(planJson or "")
-		end)
-		if not decodeOk or type(decoded) ~= "table" then
+		local decoded = _GameRequestBridgeSupportLogic:DecodeRequestJson(planJson)
+		if decoded == nil then
 			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
 		end
 		local ownerToken = core:GetOrCreatePublicOwnerId()

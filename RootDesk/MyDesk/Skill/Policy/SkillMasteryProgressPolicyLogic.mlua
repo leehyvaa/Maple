@@ -151,14 +151,25 @@ script SkillMasteryProgressPolicyLogic extends Logic
 		-- Normalizes and validates a confirm-time spend list before anything is debited. Rejecting
 		-- the whole plan on a bad entry is deliberate: a partial apply would charge stones for
 		-- slots the player never saw succeed.
+		local maxSlots = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
+		local stoneExp = self:GetStoneExp()
+		if not _CoreSchemaLogic:IsDenseArray(spends, maxSlots)
+			or not _CoreSchemaLogic:IsFiniteInteger(stoneExp, 1, 9007199254740991) then
+			return { ok = false, code = "MASTERY_SPEND_INVALID" }
+		end
+		local maximumTotal = math.floor(9007199254740991 / stoneExp)
 		local entries = {}
 		local total = 0
 		local seen = {}
 		for _, spend in ipairs(spends or {}) do
-			local slot = type(spend) == "table" and tostring(spend.slot or "") or ""
-			local count = type(spend) == "table" and math.floor(spend.count or 0) or 0
-			if slot == "" or count < 1 then
+			local slot = type(spend) == "table" and spend.slot or nil
+			local count = type(spend) == "table" and spend.count or nil
+			if type(slot) ~= "string" or #slot == 0 or #slot > _CoreSchemaLogic:StableIdMaximumLength()
+				or not _CoreSchemaLogic:IsFiniteInteger(count, 1, maximumTotal - total) then
 				return { ok = false, code = "MASTERY_SPEND_INVALID" }
+			end
+			for key, _ in pairs(spend) do
+				if key ~= "slot" and key ~= "count" then return { ok = false, code = "MASTERY_SPEND_INVALID" } end
 			end
 			if seen[slot] == true then
 				return { ok = false, code = "MASTERY_SPEND_DUPLICATE_SLOT" }

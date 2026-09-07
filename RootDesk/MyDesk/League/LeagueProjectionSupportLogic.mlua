@@ -13,7 +13,7 @@ script LeagueProjectionSupportLogic extends Logic
 		if rosterJson == nil or rosterJson == "" then
 			return nil
 		end
-		local decoded = _HttpService:JSONDecode(rosterJson)
+		local decoded = _GameRequestBridgeSupportLogic:DecodeRequestJson(rosterJson)
 		if type(decoded) ~= "table" then
 			return nil
 		end
@@ -21,9 +21,10 @@ script LeagueProjectionSupportLogic extends Logic
 		if type(decoded.memberIds) == "table" then
 			source = decoded.memberIds
 		end
+		if not _CoreSchemaLogic:IsDenseArray(source, 64) then return nil end
 		local ids = {}
 		for _, value in ipairs(source) do
-			if type(value) ~= "string" then
+			if type(value) ~= "string" or #value == 0 or #value > _CoreSchemaLogic:StableIdMaximumLength() then
 				return nil
 			end
 			table.insert(ids, value)

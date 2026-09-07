@@ -16,149 +16,189 @@ script GameRequestBridgeExplorationLogic extends Logic
 	-- helper stops being a simplification. Left as explicit code on purpose.
 	@ExecSpace("Server")
 	method void RequestStartRun(GameRequestBridgeComponent bridgeIn, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
-		local bridge = bridgeIn
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveTrackedResult("StartRun",
-				false,
-				authCode,
-				"error.auth_invalid",
-				"",
-				expectedVersion,
-				clientActionId,
-				userId)
-			return
-		end
-		local result = _ManualExplorationApplicationLogic:StartRun(bridge.Entity, expectedVersion,
-			clientActionId, requestContext, dungeonId, squadId)
-		bridge:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
-			result.payloadJson or "", result.version, clientActionId, userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ expectedVersion, clientActionId, requestContext, dungeonId, squadId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestStartRun", function()
+			local bridge = bridgeIn
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+			if authCode ~= "OK" then
+				bridge:ReceiveTrackedResult("StartRun",
+					false,
+					authCode,
+					"error.auth_invalid",
+					"",
+					expectedVersion,
+					clientActionId,
+					userId)
+				return
+			end
+			local result = _ManualExplorationApplicationLogic:StartRun(bridge.Entity, expectedVersion,
+				clientActionId, requestContext, dungeonId, squadId)
+			bridge:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
+				result.payloadJson or "", result.version, clientActionId, userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestChooseNode(GameRequestBridgeComponent bridgeIn, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
-		local bridge = bridgeIn
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-			return
-		end
-		local result = _ManualExplorationApplicationLogic:ChooseNode(bridge.Entity, runId,
-			targetNodeId, expectedVersion, clientActionId)
-		bridge:SendApplicationResult("ChooseNode", result, userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ runId, targetNodeId, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestChooseNode", function()
+			local bridge = bridgeIn
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+			if authCode ~= "OK" then
+				bridge:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+				return
+			end
+			local result = _ManualExplorationApplicationLogic:ChooseNode(bridge.Entity, runId,
+				targetNodeId, expectedVersion, clientActionId)
+			bridge:SendApplicationResult("ChooseNode", result, userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestManualCommand(GameRequestBridgeComponent bridgeIn, string runId, string command, string argument, integer expectedVersion, string clientActionId)
-		local bridge = bridgeIn
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveTrackedResult("ManualCommand",
-				false,
-				authCode,
-				"error.auth_invalid",
-				"",
-				expectedVersion,
-				clientActionId,
-				userId)
-			return
-		end
-		local result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
-			command, argument, expectedVersion, clientActionId)
-		bridge:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
-			result.payloadJson or "", result.version, clientActionId, userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ runId, command, argument, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestManualCommand", function()
+			local bridge = bridgeIn
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+			if authCode ~= "OK" then
+				bridge:ReceiveTrackedResult("ManualCommand",
+					false,
+					authCode,
+					"error.auth_invalid",
+					"",
+					expectedVersion,
+					clientActionId,
+					userId)
+				return
+			end
+			local result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
+				command, argument, expectedVersion, clientActionId)
+			bridge:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
+				result.payloadJson or "", result.version, clientActionId, userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimResult(GameRequestBridgeComponent bridgeIn, string runId, integer expectedVersion, string clientActionId)
-		local bridge = bridgeIn
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-			return
-		end
-		local player = bridge.Entity.PlayerComponent
-		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
-		local result = _ExplorationSettlementApplicationLogic:ClaimManual(
-			bridge.Entity, player.ProfileCode, runId, expectedVersion, clientActionId)
-		if result.ok then
-			-- A league entry settles inside the same claim so the standings and the reward screen agree.
-			local league = _LeagueApplicationLogic:SettleMatch(bridge.Entity, runId, result, clientActionId)
-			if league.ok and league.league ~= nil then
-				result.league = league.league
-			elseif not league.ok then
-				log_warning("DE-LEAGUE SETTLE_SKIPPED run=" .. tostring(runId) .. " code=" .. tostring(league.code))
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ runId, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestClaimResult", function()
+			local bridge = bridgeIn
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+			if authCode ~= "OK" then
+				bridge:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+				return
 			end
-			result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
-		end
-		local payloadJson = bridge:EncodeJsonSafe(result)
-		log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code
-			.. " version=" .. tostring(result.version) .. " jsonSafe=true")
-		bridge:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+			local player = bridge.Entity.PlayerComponent
+			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+			local result = _ExplorationSettlementApplicationLogic:ClaimManual(
+				bridge.Entity, player.ProfileCode, runId, expectedVersion, clientActionId)
+			if result.ok then
+				-- A league entry settles inside the same claim so the standings and the reward screen agree.
+				local league = _LeagueApplicationLogic:SettleMatch(bridge.Entity, runId, result, clientActionId)
+				if league.ok and league.league ~= nil then
+					result.league = league.league
+				elseif not league.ok then
+					log_warning("DE-LEAGUE SETTLE_SKIPPED run=" .. tostring(runId) .. " code=" .. tostring(league.code))
+				end
+				result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
+			end
+			local payloadJson = bridge:EncodeJsonSafe(result)
+			log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code
+				.. " version=" .. tostring(result.version) .. " jsonSafe=true")
+			bridge:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directiveOrPlanJson, string clientActionId)
-		-- Starts ordinary auto exploration. Pass strategy plan JSON in directiveOrPlanJson when schemaVersion 1 is used.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
-			local directive = directiveOrPlanJson
-			local strategyPlanJson = ""
-			if directiveOrPlanJson ~= nil and string.sub(directiveOrPlanJson, 1, 1) == "{" then
-				strategyPlanJson = directiveOrPlanJson
-				local decoded = _HttpService:JSONDecode(directiveOrPlanJson)
-				if decoded ~= nil and (decoded.strategyId or "") ~= "" then
-					directive = decoded.strategyId
-				end
-			end
-			return _FacilityJobApplicationLogic:StartAutoExploration(
-				bridge.Entity, squadId, dungeonId, directive, clientActionId, strategyPlanJson)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, dungeonId, directiveOrPlanJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestStartAutoExploration", function()
+			-- Starts ordinary auto exploration. Pass strategy plan JSON in directiveOrPlanJson when schemaVersion 1 is used.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
+				local parsed = self:DecodeAutoDirective(directiveOrPlanJson)
+				if not parsed.ok then return { ok = false, code = "INVALID_PAYLOAD" } end
+				local directive, strategyPlanJson = parsed.directive, parsed.strategyPlanJson
+				return _FacilityJobApplicationLogic:StartAutoExploration(
+					bridge.Entity, squadId, dungeonId, directive, clientActionId, strategyPlanJson)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartPracticeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directiveOrPlanJson, string clientActionId)
-		-- Practice-mode auto start. Same JSON-or-legacy directive contract as the standard request.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
-			local directive = directiveOrPlanJson
-			local strategyPlanJson = ""
-			if directiveOrPlanJson ~= nil and string.sub(directiveOrPlanJson, 1, 1) == "{" then
-				strategyPlanJson = directiveOrPlanJson
-				local decoded = _HttpService:JSONDecode(directiveOrPlanJson)
-				if decoded ~= nil and (decoded.strategyId or "") ~= "" then
-					directive = decoded.strategyId
-				end
-			end
-			return _FacilityJobApplicationLogic:StartAutoExplorationMode(
-				bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE", strategyPlanJson)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, dungeonId, directiveOrPlanJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestStartPracticeAutoExploration", function()
+			-- Practice-mode auto start. Same JSON-or-legacy directive contract as the standard request.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
+				local parsed = self:DecodeAutoDirective(directiveOrPlanJson)
+				if not parsed.ok then return { ok = false, code = "INVALID_PAYLOAD" } end
+				local directive, strategyPlanJson = parsed.directive, parsed.strategyPlanJson
+				return _FacilityJobApplicationLogic:StartAutoExplorationMode(
+					bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE", strategyPlanJson)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetAutoExploration(GameRequestBridgeComponent bridge, string squadId, string requestId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetAuto", userId, requestId, function()
-			return _FacilityJobApplicationLogic:GetAutoExploration(bridge.Entity, squadId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestGetAutoExploration", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetAuto", userId, requestId, function()
+				return _FacilityJobApplicationLogic:GetAutoExploration(bridge.Entity, squadId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAuto", userId, clientActionId, function()
-			local result = _ExplorationSettlementApplicationLogic:ClaimAuto(
-				bridge.Entity, squadId, jobId, clientActionId)
-			if result.ok then
-				-- An auto league entry settles inside the same claim, mirroring the manual claim, so the
-				-- standings advance exactly once per consumed league pass and the league view is attached.
-				result = self:AttachAutoLeagueSettlement(bridge, jobId, result, clientActionId)
-			end
-			return result
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestClaimAutoExploration", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAuto", userId, clientActionId, function()
+				local result = _ExplorationSettlementApplicationLogic:ClaimAuto(
+					bridge.Entity, squadId, jobId, clientActionId)
+				if result.ok then
+					-- An auto league entry settles inside the same claim, mirroring the manual claim, so the
+					-- standings advance exactly once per consumed league pass and the league view is attached.
+					result = self:AttachAutoLeagueSettlement(bridge, jobId, result, clientActionId)
+				end
+				return result
+			end)
 		end)
 	end
 
@@ -188,93 +228,158 @@ script GameRequestBridgeExplorationLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestCancelAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "CancelAuto", userId, clientActionId, function()
-			return _FacilityJobApplicationLogic:CancelAutoExploration(
-				bridge.Entity, squadId, jobId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestCancelAutoExploration", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "CancelAuto", userId, clientActionId, function()
+				return _FacilityJobApplicationLogic:CancelAutoExploration(
+					bridge.Entity, squadId, jobId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAcknowledgeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "AcknowledgeAuto", userId, clientActionId, function()
-			return _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
-				bridge.Entity, squadId, jobId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestAcknowledgeAutoExploration", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "AcknowledgeAuto", userId, clientActionId, function()
+				return _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
+					bridge.Entity, squadId, jobId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAccelerateAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "AccelerateAuto", userId, clientActionId, function()
-			return _SeasonPassApplicationLogic:AccelerateAutoExploration(
-				bridge.Entity, squadId, jobId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestAccelerateAutoExploration", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "AccelerateAuto", userId, clientActionId, function()
+				return _SeasonPassApplicationLogic:AccelerateAutoExploration(
+					bridge.Entity, squadId, jobId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetRunHistory(GameRequestBridgeComponent bridge, string requestId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
-			return
-		end
-		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if manager == nil or not manager.LoadComplete then
-			bridge:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
-			return
-		end
-		---@type RunHistoryComponent
-		local history = bridge.Entity:GetComponent("script.RunHistoryComponent")
-		local cleanup = _SettlementRewardSupportLogic:SupportProcessPendingReplayDeletes(bridge.Entity, history)
-		if cleanup.changed == true then
-			manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.RunHistoryKey },
-				"RUN_HISTORY_REPLAY_RETENTION")
-		end
-		bridge:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestGetRunHistory", function()
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
+			if authCode ~= "OK" then
+				bridge:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
+				return
+			end
+			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if manager == nil or not manager.LoadComplete then
+				bridge:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+				return
+			end
+			---@type RunHistoryComponent
+			local history = bridge.Entity:GetComponent("script.RunHistoryComponent")
+			local cleanup = _SettlementRewardSupportLogic:SupportProcessPendingReplayDeletes(bridge.Entity, history)
+			if cleanup.changed == true then
+				manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.RunHistoryKey },
+					"RUN_HISTORY_REPLAY_RETENTION")
+			end
+			bridge:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetManualRunDetail(GameRequestBridgeComponent bridge, string requestId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
-		if authCode ~= "OK" then
-			bridge:ReceiveTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
-			return
-		end
-		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
-		local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
-		local payloadJson = manager ~= nil and manager:BuildManualRunDetailJson() or ""
-		if payloadJson == "" then
-			bridge:ReceiveTrackedResult("ManualRunDetail",
-				false,
-				"LOAD_NOT_READY",
-				"error.load_not_ready",
-				"",
-				0,
-				requestId,
-				userId)
-			return
-		end
-		bridge:ReceiveTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
-			runState ~= nil and (runState.version or 0) or 0, requestId, userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestGetManualRunDetail", function()
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+			if authCode ~= "OK" then
+				bridge:ReceiveTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+				return
+			end
+			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+			local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+			local payloadJson = manager ~= nil and manager:BuildManualRunDetailJson() or ""
+			if payloadJson == "" then
+				bridge:ReceiveTrackedResult("ManualRunDetail",
+					false,
+					"LOAD_NOT_READY",
+					"error.load_not_ready",
+					"",
+					0,
+					requestId,
+					userId)
+				return
+			end
+			bridge:ReceiveTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
+				runState ~= nil and (runState.version or 0) or 0, requestId, userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetManualReplay(GameRequestBridgeComponent bridge, string runId, string requestId)
-		-- Reads one validated retained manual replay for the owning history screen.
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ runId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestGetManualReplay", function()
+			-- Reads one validated retained manual replay for the owning history screen.
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+			if authCode ~= "OK" then
+				bridge:ReceiveTrackedResult("ManualReplay", false, authCode, "error.auth_invalid", "", 0,
+					requestId, userId)
+				return
+			end
+			local result = _ExplorationSettlementApplicationLogic:LoadManualReplay(bridge.Entity, runId)
+			bridge:ReceiveTrackedResult("ManualReplay", result.ok, result.code, "", result.payloadJson or "",
+				0, requestId, userId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPlacement(GameRequestBridgeComponent bridge, integer first, integer second, integer third)
+		-- Placement shares the registered Logic RPC rate limit and ownership/load gates.
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
-		if authCode ~= "OK" then
-			bridge:ReceiveTrackedResult("ManualReplay", false, authCode, "error.auth_invalid", "", 0,
-				requestId, userId)
-			return
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, userId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ first, second, third }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(first) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(second) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(third) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestPlacement", function()
+			if _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, "placement") ~= "OK" then return end
+			bridge:ApplyPlacement(first, second, third)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeAutoDirective(string raw)
+		-- Accept either a bounded legacy identifier or a safely decoded strategy object.
+		if type(raw) ~= "string" then return { ok = false } end
+		if string.match(raw, "^%s*{") ~= nil then
+			local decoded = _GameRequestBridgeSupportLogic:DecodeRequestJson(raw)
+			if decoded == nil or type(decoded.strategyId) ~= "string"
+				or not _CoreSchemaLogic:IsStableId(decoded.strategyId) then return { ok = false } end
+			return { ok = true, directive = decoded.strategyId, strategyPlanJson = raw }
 		end
-		local result = _ExplorationSettlementApplicationLogic:LoadManualReplay(bridge.Entity, runId)
-		bridge:ReceiveTrackedResult("ManualReplay", result.ok, result.code, "", result.payloadJson or "",
-			0, requestId, userId)
+		return { ok = _CoreSchemaLogic:IsStableId(raw), directive = raw, strategyPlanJson = "" }
 	end
 
 end

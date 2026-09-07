@@ -13,49 +13,67 @@ script GameRequestBridgeSessionLogic extends Logic
 	-- logic, not the four-line boilerplate the tracked dispatch helpers replaced.
 	@ExecSpace("Server")
 	method void RequestLoad(GameRequestBridgeComponent bridgeIn, string requestId)
-		local bridge = bridgeIn
-		-- Authenticates and builds the bootstrap client snapshot for one player session.
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
-		if authCode ~= "OK" then
-			bridge:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
-			return
-		end
-		
-		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if manager == nil or not manager.LoadComplete then
-			local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
-			local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
-			bridge:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
-					retryPayload, 0, requestId, userId)
-			return
-		end
-		
-		local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
-		local payloadJson = bridge.StaticBundleDelivered
-				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
-			if payloadJson ~= "" then
-				bridge.StaticBundleDelivered = true
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestLoad", function()
+			local bridge = bridgeIn
+			-- Authenticates and builds the bootstrap client snapshot for one player session.
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
+			if authCode ~= "OK" then
+				bridge:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+				return
 			end
-		log("DE-PH1 RPC_OK operation=Load")
-		bridge:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+
+			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+				local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
+				local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
+				bridge:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
+						retryPayload, 0, requestId, userId)
+				return
+			end
+
+			_TransferMarketApplicationLogic:ReconcileBids(bridge.Entity)
+			if manager.LoadSucceeded then _TransferMarketApplicationLogic:ReconcileReleaseOutbox(bridge.Entity) end
+			if not manager.LoadSucceeded then
+				bridge:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
+				return
+			end
+			local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+			local payloadJson = bridge.StaticBundleDelivered
+					and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
+				if payloadJson ~= "" then
+					bridge.StaticBundleDelivered = true
+				end
+			log("DE-PH1 RPC_OK operation=Load")
+			bridge:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestScreenData(GameRequestBridgeComponent bridge, string scope, string requestId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
-		local dispatch = scope == "DISPATCH_OVERVIEW" or scope == "DISPATCH_MEMBERS"
-		local operation = dispatch and "GetDispatchData" or (scope == "RESOURCE_HUD" and "GetResourceHud" or "GetEngravingData")
-		if authCode ~= "OK" then
-			bridge:ReceiveTrackedResult(operation, false, authCode, "", "", 0, requestId, userId)
-			return
-		end
-		if not dispatch and scope ~= "RESOURCE_HUD" and scope ~= "ENGRAVING" then return end
-		local json = dispatch and _PlayerClientSnapshotProjectorLogic:BuildDispatchDataJson(bridge.Entity, scope == "DISPATCH_MEMBERS")
-			or _PlayerClientSnapshotProjectorLogic:BuildScreenDataJson(bridge.Entity, scope)
-		bridge:ReceiveTrackedResult(operation, json ~= "", json ~= "" and "OK" or "DATA_NOT_READY",
-			"", json, 0, requestId, userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ scope, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestScreenData", function()
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+			local dispatch = scope == "DISPATCH_OVERVIEW" or scope == "DISPATCH_MEMBERS"
+			local operation = dispatch and "GetDispatchData" or (scope == "RESOURCE_HUD" and "GetResourceHud" or "GetEngravingData")
+			if authCode ~= "OK" then
+				bridge:ReceiveTrackedResult(operation, false, authCode, "", "", 0, requestId, userId)
+				return
+			end
+			if not dispatch and scope ~= "RESOURCE_HUD" and scope ~= "ENGRAVING" then return end
+			local json = dispatch and _PlayerClientSnapshotProjectorLogic:BuildDispatchDataJson(bridge.Entity, scope == "DISPATCH_MEMBERS")
+				or _PlayerClientSnapshotProjectorLogic:BuildScreenDataJson(bridge.Entity, scope)
+			bridge:ReceiveTrackedResult(operation, json ~= "", json ~= "" and "OK" or "DATA_NOT_READY",
+				"", json, 0, requestId, userId)
+		end)
 	end
 
 end

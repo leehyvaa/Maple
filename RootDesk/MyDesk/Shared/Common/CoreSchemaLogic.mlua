@@ -20,6 +20,7 @@ script CoreSchemaLogic extends Logic
 		-- Returns whether the current state satisfies the operation id condition.
 		return value ~= nil and string.len(value) >= self:OperationIdMinimumLength()
 			and string.len(value) <= self:OperationIdMaximumLength()
+			and string.find(value, "%c") == nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -176,6 +177,34 @@ script CoreSchemaLogic extends Logic
 			return a.id < b.id
 		end)
 		return copy
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsFiniteInteger(any value, number minimum, number maximum)
+		-- Monetary and count inputs must keep their exact integer value; never floor an untrusted value.
+		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+			and value >= minimum and value <= maximum and value == math.floor(value)
+	end
+
+
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDenseArray(table values, integer maximum)
+		-- Reject sparse indices and object keys rather than letting ipairs silently drop them.
+		if type(values) ~= "table" then return false end
+		local count = 0
+		for key, _ in pairs(values) do
+			if not self:IsFiniteInteger(key, 1, maximum) then return false end
+			count = count + 1
+			if count > maximum then return false end
+		end
+		return count == #values
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRequestInteger(any value)
+		-- The wire protocol permits only integers represented exactly by JSON numbers.
+		return self:IsFiniteInteger(value, -9007199254740991, 9007199254740991)
 	end
 
 end

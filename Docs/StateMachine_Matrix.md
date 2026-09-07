@@ -245,3 +245,19 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 `HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 인접 1칸에 없으면 PARTY는 대기하고 MONSTER만 `PlacementCombatGridLogic.Approach`로 한 칸 이동합니다. 캐릭터는 `MOVING` 접근·후퇴를 하지 않습니다. 클라이언트 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다.
 
 드롭 아이콘은 몬스터 DEATH에서 `AIRBORNE → LANDED`로 진행합니다. 0.85초 동안 최대 105 UI px 높이의 포물선과 3~4회 회전을 재생하고 착지 좌표·회전 0도로 고정합니다. 이동 루트와 중앙 Visual의 회전을 분리하며, 동일 출발점에서 바깥쪽일수록 낮은 좁은 부채꼴 궤적으로 퍼져 중심 간 34 UI px 간격으로 착지합니다. Visual은 원본 스프라이트 피벗 보존을 끄고 그림 자체 중앙에서 회전합니다. 착지한 아이콘은 전투 표시가 끝날 때까지 유지하며 Release/재시작에서 소유자 단위로 제거합니다. 중복 DEATH 및 건너뛰기 cue는 새 연출을 만들지 않고, 모션 감소 설정에서는 즉시 정방향으로 착지합니다.
+
+## Market Bid and Refund Recovery
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| No bid intent | Valid PlaceBid | Owner, amount, fingerprint, balance and no pending bid | Atomically save escrow debit and MARKET_BID intent in Resources | DEBITED |
+| DEBITED | BID response is uncertain | No durable decision confirmed | Keep original intent; retry on login/market/mail query; do not refund | DEBITED |
+| DEBITED | Persisted accepted BID decision | Same server operationId and fingerprint | Save local terminal record once | COMMITTED, marketAckPending=true |
+| DEBITED | Persisted rejected BID decision | Same server operationId and fingerprint | Refund original debit once and save terminal record | COMPENSATED, marketAckPending=true |
+| Terminal, ACK pending | ACK_BID succeeds | Local terminal save confirmed | Remove shared decision, then save local pin release | Terminal, marketAckPending=false |
+| Any retained bid intent | Reused clientActionId with changed listing/amount | Fingerprint differs | Reject without another debit or global BID | Unchanged |
+| Refund received | Global refund ACK unavailable | Local amount-bound receipt saved | Preserve receipt through history eviction; do not credit again | marketAckPending=true |
+| Refund ACK pending | Global ACK succeeds or was already applied | Same entitlement | Save local receipt pin release | marketAckPending=false |
+| Release committed | ACTIVATE_RELEASE response fails | Local removal/reward/outbox already saved | Preserve outbox and retry; never restore old characters/jobs/resources | Activation pending |
+
+The account RPC queue admits at most 16 waiting requests, captures engine caller identity before deferring work, and rechecks the owning Bridge before execution. A thrown application call blocks unsafe follow-up saves. These rows describe authored server behavior; native Maker/Published execution remains to be verified as recorded in [Security_Hardening_20260908.md](Operations/Security_Hardening_20260908.md).

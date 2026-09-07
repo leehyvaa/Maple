@@ -878,6 +878,7 @@ const {execFileSync}=require("node:child_process");
 // so every audit_*/*_regression entry point in tools/msw root now runs here. Adding a new one
 // without wiring it is what makes a red script invisible.
 const regressionScripts=[
+  ["audit_security_hardening.cjs","SECURITY_HARDENING_AUDIT_FAILED"],
   ["dataset_generation_regression.cjs","DATASET_GENERATION_REGRESSION_FAILED"],
   ["locale_catalog_regression.cjs","LOCALE_CATALOG_REGRESSION_FAILED"],
   ["combat_regression.cjs","COMBAT_REGRESSION_FAILED"],

@@ -307,4 +307,36 @@ script PlayerResourceComponent extends Component
 		return result
 	end
 
+	@ExecSpace("ServerOnly")
+	method table BeginMarketBid(string clientActionId, table intent)
+		-- Applies the market ledger transition through the same payload/cache contract as other resources.
+		local result = _PlayerResourceSupportLogic:SupportBeginMarketBid(self:GetData(), clientActionId, intent)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMarketBid(string key, string fingerprint, boolean accepted, string code)
+		-- Applies the market ledger transition through the same payload/cache contract as other resources.
+		local result = _PlayerResourceSupportLogic:SupportResolveMarketBid(self:GetData(), key, fingerprint, accepted, code)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeMarketBid(string key, string fingerprint)
+		-- Applies the market ledger transition through the same payload/cache contract as other resources.
+		local result = _PlayerResourceSupportLogic:SupportAcknowledgeMarketBid(self:GetData(), key, fingerprint)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeMarketRefunds(table ids)
+		-- Persist the release of refund receipt pins only after a confirmed shared acknowledgement.
+		local result = _PlayerResourceSupportLogic:SupportAcknowledgeMarketRefunds(self:GetData(), ids)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
 end

@@ -6,9 +6,10 @@ script OperatorRosterStorageLogic extends Logic
 	method table Load(string userId)
 		if userId == nil or userId == "" then return nil end
 		local loaded = _SharedStorageLogic:Get(self.StorageName, "operator:" .. userId)
-		if not loaded.ok or loaded.value == "" then return nil end
+		-- Cached permissions cannot prove that an operator has not been revoked.
+		if not loaded.ok or loaded.stale == true or loaded.value == "" then return nil end
 		local decodedOk, entry = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not decodedOk or entry == nil or entry.schemaVersion ~= 1 or entry.enabled ~= true or type(entry.capabilities) ~= "table" then return nil end
+		if not decodedOk or type(entry) ~= "table" or entry.schemaVersion ~= 1 or entry.enabled ~= true or type(entry.capabilities) ~= "table" then return nil end
 		return entry
 	end
 
