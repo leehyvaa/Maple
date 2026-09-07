@@ -182,6 +182,11 @@ script CharacterDataComponent extends Component
 		local removedRetired = 0
 		for index = #data.characters, 1, -1 do
 			if data.characters[index].retired == true then
+				local envelope = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data,
+					_CharacterGenerationCatalogLogic:GetRosterBaseCapacity(),
+					_CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots())
+				_CharacterMetaDomainLogic:PreserveRetiredCareer(envelope.meta, data.characters[index],
+					data.characters[index].retiredAtUtcMs or 0)
 				table.remove(data.characters, index)
 				removedRetired += 1
 				changed = true

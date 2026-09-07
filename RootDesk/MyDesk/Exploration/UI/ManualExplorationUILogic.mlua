@@ -177,6 +177,34 @@ script ManualExplorationUILogic extends Logic
 	property integer AutoReplayIndex = 0
 	property integer AutoReplayTimerId = 0
 	property integer AutoReplaySpeed = 1
+	property Entity AutoProgressRoot = "e3ad4ae4-8da4-4801-bcc8-69a870b9a826"
+	property UITransformComponent AutoProgressIcon = "9a776587-0097-4ed7-8b10-f1de39aca6d2"
+	property number AutoProgressAngle = 0
+	property Entity AutoProgressMap = "d8fe8d87-6531-4a20-b8a6-5deddaf422f5"
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Shows map progress only while the automatic observer owns a visible map; rotates only the icon.
+		if not isvalid(self.AutoProgressRoot) or not isvalid(self.AutoProgressIcon) then return end
+		local mapPanel = self.AutoProgressMap
+		local active = self.AutoReplayActive and self.SessionActive and not self.AutoReplayWaitingForBattle
+			and _UIScreenStateLogic.CurrentScreen == "AUTO_REPLAY"
+			and isvalid(mapPanel) and mapPanel.EnabledInHierarchy and mapPanel.VisibleInHierarchy
+		if self.AutoProgressRoot.Enable ~= active then
+			self.AutoProgressRoot.Enable = active
+			if not Environment:IsPublishedPlay() then
+				log("DE-AUTO MAP_PROGRESS active=" .. tostring(active))
+			end
+		end
+		if not active then
+			if self.AutoProgressAngle ~= 0 then
+				self.AutoProgressAngle = 0
+				self.AutoProgressIcon.UIRotation = Vector3(0, 0, 0)
+			end
+			return
+		end
+		self.AutoProgressAngle = (self.AutoProgressAngle + delta * 120) % 360
+		self.AutoProgressIcon.UIRotation = Vector3(0, 0, -self.AutoProgressAngle)
+	end
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_ManualExplorationUIViewBindingLogic:Bind(self)

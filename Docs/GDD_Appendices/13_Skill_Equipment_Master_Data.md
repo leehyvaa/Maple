@@ -213,6 +213,8 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 
 ### 2.1 시작 캐릭터 장비
 
+신규 스카우트 영입은 아래 최초 시작 대원 세트와 별도로 **기본 힘 ≥ 지능 → `wp_rust_sword`(근접), 지능 > 힘 → `wp_ash_wand`(원거리)** 무기 1개를 지급·자동 장착합니다. 직업·역할 라벨로 선택하지 않습니다. 선택용 별칭은 `EquipmentAliasData`의 `recruit_melee`·`recruit_ranged`이며 저장값은 canonical `templateId`입니다.
+
 | 역할 라벨 | 무기 | 방어구 | 장신구 | 의도 |
 | --- | --- | --- | --- | --- |
 | 전위 | `wp_rust_sword` | `ar_recruit_mail` | `ac_ration_pouch` | 근접 물리, 체력·보급 학습 |

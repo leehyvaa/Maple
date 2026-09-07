@@ -38,9 +38,9 @@
 
 운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`, HOME 리그 순위표는 `HeadquartersLeaguePresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 
-2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시즌패스·탐험대 이름·마크 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를, 시설 영역 상단에는 거점 장식(`HomeCosmeticBadge`/`HomeCosmeticText`)을 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
+2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시즌패스·탐험대 이름·마크 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를, 시설 영역 상단에는 거점 장식(`HomeCosmeticBadge`/`HomeCosmeticText`)을 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
 
-2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2.html`의 L 행 중 우편함을 M등급으로 조정한 14개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, ShopUI, TransferMarketUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, SeasonPassUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 계획서의 버튼 재편·탭 이동·색상 변경은 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다.
+2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 14개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, ShopUI, TransferMarketUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, SeasonPassUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 계획서의 버튼 재편·탭 이동·색상 변경은 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다.
 
 M등급 예외: 우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부 1920×1080·배경 2048×1152로 복원하므로 전체 시설 관리는 L을 유지한다.
 
@@ -161,6 +161,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - 상단 단계 번호 표시(`ProgressRail`)와 연결선은 표시하지 않는다.
 - 하급·중급·상급·최상급 등급과 테마 던전을 선택한다.
+- 각 등급의 테마 던전 5개를 세로 5줄로 한 페이지에 모두 표시한다. 페이지가 하나일 때는 등급 버튼에 페이지 번호를 표시하지 않는다.
 - 추천 전투력, 규모, 예상 시간과 환경 설명을 함께 보여 준다.
 - 선택된 등급·던전은 색과 marker로 명확히 구분한다.
 - 등급과 던전은 각각 단일 선택 그룹이다. 실제 `SelectedGrade` 및 `SelectedDungeon.dungeonId`와 일치하는 버튼만 선택 강조색을 사용하고, 나머지 버튼은 모두 같은 중립 배경 RUID·배경색·글자색을 사용한다.
@@ -181,11 +182,15 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 4.4 자동 탐험 설정
 
+- `AutoExplorationUILogic.Open`은 이전 작업 표시를 초기화하고 서버 `GetAuto` 조회가 완료될 때까지 파견 버튼을 비활성화한다. 현재 소대의 `NONE` 응답에서만 새 파견을 허용하며, `CLAIMABLE`은 기존 탐험의 결과 받기를 표시한다. 첫 파견의 즉시 시뮬레이션 실패나 `AUTO_JOB_ACTIVE` 응답 뒤에도 상태를 다시 조회해 남은 작업으로 복구한다.
+- 밝은 패널의 설명·전략 요약·결과 본문은 짙은 남색으로 표시하고, 어두운 버튼과 제목은 흰색 글자에 어두운 외곽선을 적용한다.
 - `수동 탐험`: 행동 정지점마다 직접 선택한다.
 - `자동 탐험`: 지침과 완료 예상 시간을 확인하고 파견한다.
 - 자동 탐험 설정은 `주 목표`, `행동 성향`, `토큰 사용`을 서로 다른 카드 영역으로 묶고, 선택한 소대·던전·전략 요약을 파견 버튼 위에서 즉시 갱신한다.
 - 자동 탐험 대기 상태에서는 새로고침보다 수령 가능한 `결과 확인`을 더 크게 강조하며, 취소 행동은 별도 위험 색으로 분리한다.
 - 리플레이의 속도 제어와 `다음 행동`·`재생 완료`는 서로 다른 행에 배치한다.
+- 전략 버튼은 현재 선택한 전략 하나만 짙은 선택 이미지로 강조한다. 보물 탐색·보물 사냥꾼은 같은 보물 버튼에서 전환하며 어느 쪽이든 그 버튼을 강조한다. 사냥·회피·협력 버튼은 공개 라이벌 소대를 대상으로 하는 설정이며, 선택 가능한 라이벌이 없으면 `대상 없음`을 표시하고 비활성화한다.
+- 자동 탐험 노드맵 재생 중에는 상단 초상화 오른쪽과 맵 이름 사이에 주황색 `AUTO`와 그 위의 순환 화살표 아이콘을 표시한다. `ScreenRoot/Window/AutoProgress`를 상단 중앙 기준 (-335, -24)에 배치한다. 글자는 고정하고 아이콘만 시계 방향으로 3초에 한 바퀴 회전한다. 수동 탐험·전투 화면·탐험 종료·화면 이탈 시 숨기고 회전각을 초기화한다. `ManualExplorationUILogic.OnUpdate`가 현재 `AUTO_REPLAY` 화면 소유권과 탐험 세션·별도로 바인딩한 지도 가시성으로 표시 여부를 결정한다.
 
 ## 5. 편성 UI
 
@@ -292,6 +297,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ## 9. 정비·시장·우편·상점·시즌패스
 
+- 대원 기록(`CharacterDetailUI`)은 `현역 / 은퇴` 목록을 사용한다. 현역은 **활동 기록**, 은퇴 대원·교관은 **공적 기록**이며 탐험·승리·보스 승리·몬스터 처치·자원 채취 횟수와 최고 레벨·승급을 같은 형식으로 표시한다. 은퇴 목록은 읽기 전용이고 대화·이름 변경·외형 변경은 현역에만 제공한다. 플레이어와 대원 간 호감도는 유지하며 기록 수에 따른 성장 보너스는 제공하지 않는다.
 - 정비 화면(`ExpeditionMaintenanceUI`)은 캐릭터, 교관, 장비, 창고(세부: 소모품·재료·스킬석 3종), 성장방침, 편성을 탭으로 나눈다.
   - **교관 탭**: 캐릭터 탭 바로 오른쪽에 배치한다. 기존 왼쪽 `RecycleScrollView`를 교관 목록으로 재사용하고, 오른쪽 상세 영역에는 등급·성향·원본 대원·전승 스킬/레벨·현재 배정 대원을 표시한다. 선택한 교관은 현재 선택 대원에게 배정하거나 기존 배정을 해제할 수 있다.
   - **창고 탭**: 소모품(각성석/각인서/치료제 등), 재료(던전 승급 재료 등), 스킬석을 세부 카테고리 버튼으로 전환하여 인벤토리 아이템을 직관적으로 관리한다.
@@ -344,7 +350,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 11.1 전투 리포트와 규칙 도감
 
-- `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 공용 오버레이 `NotificationBadgeGroup.ui`의 authored order 28과 파일을 공유하지 않는다. 전투 직후 `RewardSummaryUI.ui` 하단에 [전투 분석]과 [확인]을 나란히 배치하고, 전투 report가 없는 비전투 보상에서는 분석 버튼을 숨긴 채 [확인]을 중앙 정렬한다. 분석 버튼은 검증된 결산 payload를 return payload로 싣고 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", payload)`만 호출한다.
+- `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 전투 직후 `RewardSummaryUI.ui` 하단에 [전투 분석]과 [확인]을 나란히 배치하고, 전투 report가 없는 비전투 보상에서는 분석 버튼을 숨긴 채 [확인]을 중앙 정렬한다. 분석 버튼은 검증된 결산 payload를 return payload로 싣고 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", payload)`만 호출한다.
 - 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 행 왼쪽은 맵 노드 파티 HUD와 같은 얼굴 크롭이다. `ItemTemplate/PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 얼굴을 자르며, 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭(88px)에 맞춰 축소해 `tools/msw/builders/build_combat_report_member_row.cjs`가 저작한다. 런타임은 `CombatReportUILogic:ApplyMemberPortrait()`가 전투 결과 `appearance`를 입히고 `PlayRate=0`을 유지한다. 초상화 아래 작은 `displayName`만 두고 대원 현재 체력 노드는 두지 않는다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치만 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
 - `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
 - 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
@@ -366,17 +372,16 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 저작된 연출 계약: 적당한 크기 UI 닫기는 `QUICK_DISMISS`(매우 빠른 알파 소멸), 큰 패널 진입은 `PANEL_SETTLE` 후 내부 슬롯 `CASCADE_ITEM` 순차(`Reveal()`), 좌우 사이드 패널과 모바일 버튼 확장은 `GROW_FROM_ANCHOR`(누른 버튼 위치에서 커짐), 화면 가운데 얇은 알림 줄은 `BANNER_IN`/`BANNER_OUT`, 전투 스킬 카드는 `SKILL_CARD_IN`/`SKILL_CARD_OUT`(위로 흐려지며 사라짐), 보상은 `SPOTLIGHT_DIM_IN` + `REWARD_POP` + 폭죽 오버레이 + `UI_REWARD_FANFARE` cue다. 숫자 결산은 `CountUp()`이 굴린다. 배너·스킬 카드·폭죽은 `MotionOverlayGroup`(order 34)이 담고 `ToastGroup`을 재사용하지 않는다.
 - 감소 모션(`reducedMotion`)이 켜지면 타이머를 만들지 않고 종료 상태로 즉시 정착한다. 틱 간격은 `UIPresentationRuleData`의 `UI_MOTION_TICK_SECONDS`가 소유한다.
 
-공통 계층 순서는 `NotificationBadgeGroup` 28, `MotionOverlayGroup` 34, `TransitionGroup` 40, `TutorialGroup` 45,
+공통 오버레이 계층 순서는 `MotionOverlayGroup` 34, `TransitionGroup` 40, `TutorialGroup` 45,
 `PopupGroup` 50, `ToastGroup` 60이다. `TransitionGroup`은 `UIType`으로 저작하고 `TransitionRoot`와 `Backdrop`에 각각 1920×1080
-전체 화면 rect를 명시한다. 패널 중심을 채우는 불투명 `Sliced + FillCenter` Backdrop을 사용해 기존 모달 화면까지 검게 덮는다. 배지는 본부의 관련 버튼 위치를 추적하지만 별도 UIGroup에
-머물러 친구 브랜치의 본부 레이아웃과 결합하지 않는다. 전환 계층은 페이드·스타일 스윕과 입력 차단만,
+전체 화면 rect를 명시한다. 패널 중심을 채우는 불투명 `Sliced + FillCenter` Backdrop을 사용해 기존 모달 화면까지 검게 덮는다. 배지는 `HeadquartersUI`의 해당 버튼 아래 `NotificationBadge` 자식으로 두어 버튼의 Enable·CanvasGroup 페이드·렌더 순서를 그대로 상속한다. 전환 중 알림 응답이 도착해도 숨겨진 부모 밖에 점만 표시되지 않는다. 기존 `NotificationBadgeGroup`은 자식 없는 비활성 루트다. 전환 계층은 페이드·스타일 스윕과 입력 차단만,
 튜토리얼 계층은 dim/highlight/message만 소유하며 Popup/Toast보다 앞서지 않는다. 네 조각 dimmer의 alpha는 0.32로 두어 일반 화면을 약간만 어둡게 하고, 건너뛰기 버튼은 `MessagePanel`의 오른쪽 아래에 16px inset으로 고정한다. 버튼은 패널의 자식이므로 런타임에 메시지 위치가 바뀌어도 모서리를 함께 따라간다. 이 자식 버튼이 입력을 받도록 `MessagePanel.CanvasGroup`은 `Interactable=true`, `BlocksRaycasts=true`를 유지하되 패널 배경 Sprite는 `RaycastTarget=false`로 둔다.
 
 `FLOW_MAIN`은 스카우트 1회부터 수동 탐험 진입까지 12단계다. 화면 전환은 등록된 navigation action, 스카우트·출정의 비동기 처리는 도메인 성공 신호로만 완료한다. navigation 완료 직후에는 다음 단계의 화면 소유권과 semantic target을 0.2초마다 다시 확인한다. 따라서 스카우트 결과에서 본부로 복귀할 때처럼 화면 root나 스카우트 슬롯·출정 가능 소대가 늦게 준비되어도 현재 단계를 넘기지 않은 채 안내가 즉시 이어진다. 마지막 방식 선택은 자동 탐험이 아니라 `OPEN_MANUAL`만 안내한다.
 
 본부 HUD의 generic tutorial `Load`가 최신 단계 저장과 경쟁하면 같은 `grantGeneration`의 낮은 단계나 terminal 상태를 되돌리는 snapshot을 적용하지 않고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. Maker에서 전체 흐름만 다시 시험할 때는 운영 관리의 운영자 콘솔에서 `tutorialreset`을 실행한다. 이 명령은 출시 환경에서 차단되며 캐릭터·재화·다른 진행을 지우지 않고 `tutorialState`와 지급 세대만 초기화하므로, 반복 실행 시 영입 대원과 1+1 이용권은 누적된다.
 
-알림 표시는 숫자 카운트를 쓰지 않고 Chu Chu Burger의 28×28 `RedDot` 스프라이트만 사용한다.
+알림 표시는 숫자 카운트 없이 14×14 크기의 무광 주황색(`#F28C28`) 원을 사용한다. 각 버튼 자식의 `PolygonGUIRendererComponent`가 48개 꼭짓점으로 원을 그리며, 반사광·그라데이션·그림자는 사용하지 않는다. 기존 `UI.NOTIFICATION_DOT` 이미지 대신 UIBuilder 스크립트 `patch_notification_badges.cjs`가 크기와 색을 관리하고 버튼 오른쪽 위 8px 안쪽에 배치한다.
 표시 대상은 관리·탐험·우편함·시즌·목표 5개이며, 시장 결과 우편은 우편함 점에 합산한다.
 
 1. UIBuilder validate와 write를 통과한다.

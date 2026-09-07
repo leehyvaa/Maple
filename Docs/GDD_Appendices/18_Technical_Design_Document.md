@@ -1155,7 +1155,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 ### 17.6 공용 화면 전환·배지·온보딩
 
 - 등록 Navigate 액션은 `UITransitionRouteData`의 `presetKey`에 따라 두 경로로 갈린다. `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK`는 `UITransitionStyleSupportLogic`이 소유하고, 나머지(`CROSS_FADE`·`QUICK`)는 기존 검은 화면 `FADING_OUT → LOADING → FADING_IN`으로 전환된다. 두 경로 모두 입력을 차단하고 timeout/예외 시 안전하게 해제하며, 완료 시 동일한 `DE-UI TRANSITION_DONE` 계약을 emit한다. 로딩 팁이 필요한 큰 전환(전투·탐험 진입·종료)은 의도적으로 후자에 남긴다. 두 경로가 공유하는 `TransitionGroup` 시트는 `UITransitionOverlaySupportLogic`이 이름 기반 `Claim`/`Release`로 단독 소유하고, 새 Navigate는 `AbortInFlight()`로 진행 중 route를 회수(`TRANSITION_SUPERSEDED`/`TRANSITION_STYLE_SUPERSEDED`)한 뒤에야 시작하며, 스타일 route도 `UI_TRANSITION_TIMEOUT_SECONDS` watchdog(`TRANSITION_STYLE_RECOVER`)을 갖는다.
-- 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 빨간 점 표시, source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 본부 UI의 자식 노드를 늘리지 않고 독립 `NotificationBadgeGroup.ui`에서 UIBuilder 주입 target의 월드 모서리를 따라 배치한다.
+- 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 14×14 무광 주황색 점 표시, source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 `HeadquartersUI.ui`의 해당 버튼 아래 `NotificationBadge` 자식으로 오른쪽 위 8px 안쪽에 배치한다. 버튼과 상위 화면의 Enable·CanvasGroup 페이드·렌더 순서를 상속하므로 전환 중에도 버튼과 같은 시점에 사라진다. 별도 좌표 추적·전환 완료 후 숨김은 사용하지 않으며, 기존 `NotificationBadgeGroup.ui`는 자식 없는 비활성 루트다.
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
 - 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 무한 대기하지 않고 안전 종료한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
@@ -1316,7 +1316,7 @@ stop
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 20Hz 서버 권위 전투 결과를 클라이언트 월드 캐릭터로 재생하며 전투 UI는 속도와 지도 복귀만 제공
-- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·탐험대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
+- 성장·장비·시설·자동 AI·이적시장·우편함·연맹·탐험대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
 모든 기능 변경의 종료 조건은 Stop → Refresh → build log → Play → runtime log → 실제 화면 상호작용 → Stop이다.

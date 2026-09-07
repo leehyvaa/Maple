@@ -221,7 +221,7 @@
         <tr><th>파일</th><th>현재 Window</th><th>y</th><th>등급</th><th>메모</th></tr>
         <tr><td>HeadquartersUI</td><td class="num">1720×800</td><td class="num">-140</td><td><span class="tag L">L</span></td><td>본부 = 허브. 상단 소형버튼 4개를 헤더로</td></tr>
         <tr><td>ExpeditionMaintenanceUI</td><td class="num">1670×900</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>6탭 관리. 좌 360 / 중 / 우 480</td></tr>
-        <tr><td>ExpeditionDispatchUI</td><td class="num">1640×900</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>4단계 위저드. 스텝바 + 고정 푸터</td></tr>
+        <tr><td>ExpeditionDispatchUI</td><td class="num">1640×900</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>던전 → 대원 선택. 등급별 5개 표시, 자동탐험 체크박스</td></tr>
         <tr><td>ManualExplorationUI</td><td class="num">1840×1000</td><td class="num">0</td><td><span class="tag L">L</span></td><td>이미 풀프레임형. 예약영역만 회피</td></tr>
         <tr><td>AutoExplorationUI</td><td class="num">1320×840</td><td class="num">0</td><td><span class="tag M">M</span></td><td>소대별 결과 목록</td></tr>
         <tr><td>ShopUI</td><td class="num">1740×1020</td><td class="num">-16</td><td><span class="tag L">L</span></td><td>다크 창 → 크림 계열로 통일</td></tr>
@@ -233,7 +233,7 @@
         <tr><td>SeasonPassUI</td><td class="num">1450×950</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>가로 트랙형</td></tr>
         <tr><td>MagicEngravingUI</td><td class="num">1420×820</td><td class="num">0</td><td><span class="tag M">M</span></td><td>관리 위에 열리는 작업 모달</td></tr>
         <tr><td>SkillChoiceUI</td><td class="num">1420×800</td><td class="num">-40</td><td><span class="tag M">M</span></td><td></td></tr>
-        <tr><td>CharacterDetailUI</td><td class="num">1660×900</td><td class="num">-90</td><td><span class="tag M">M</span></td><td>대원 기록·관계·외형 = 탭 3개</td></tr>
+        <tr><td>CharacterDetailUI</td><td class="num">1660×900</td><td class="num">-90</td><td><span class="tag M">M</span></td><td>현역 활동 기록 / 은퇴 공적 기록. 호감도·외형은 현역 전용</td></tr>
         <tr><td>ExpeditionProfileUI</td><td class="num">1000×720</td><td class="num">0</td><td><span class="tag M">M</span></td><td>M 규격으로 확대</td></tr>
         <tr><td>SkillMasteryUI</td><td class="num">920×660</td><td class="num">0</td><td><span class="tag M">M</span></td><td>행 목록 폭 확보</td></tr>
       </table>
@@ -455,7 +455,7 @@
         <ul style="margin-top:10px">
           <li>주 행동 360×96 (푸터) / 260×88 (카드 내부). 한 화면에 골드는 하나</li>
           <li>비활성: 같은 형태에 알파 0.45 + 이유 문구 24u. 숨기지 않음</li>
-          <li>탭: 선택 골드 / 비선택 우드. 배지(빨간 점)는 탭 우상단 20u</li>
+          <li>탭: 선택 골드 / 비선택 우드. 알림은 버튼 자식인 14×14 무광 주황색 점(#F28C28)으로, 버튼과 함께 숨김·페이드</li>
           <li>모든 버튼 RectSize ≥ 88×88, 인접 간격 ≥ 16u</li>
         </ul>
       </div>
@@ -546,28 +546,28 @@
 <section class="slide">
   <div class="kicker">DUNGEON EXPLORERS / UI·UX LAYOUT DRAFT v2</div>
   <div class="pageno">11</div>
-  <h2>10 던전 탐험하기: 4단계 위저드의 스텝바·콘텐츠·푸터 고정</h2>
-  <div class="sub">현재 '선택완료'가 창 밖에 걸치고, 던전 미리보기가 목록 뒤에 비칩니다. 스텝바 96u, 콘텐츠, 푸터 120u(이전 좌 · 다음 우)로 고정합니다.</div>
+  <h2>10 던전 탐험하기: 던전 선택 → 대원 선택</h2>
+  <div class="sub">2026-09-08 기능 기준 반영: 단계 번호와 연결선 없이 던전·대원 선택 두 단계로 진행합니다. 아래 레이아웃은 예시이며 실제 배치는 UI 구현 명세를 따릅니다.</div>
   <div class="row" style="gap:18px">
     <div class="col">
       <div class="mkwrap" style="width:720px;height:405px">
         <div class="mk" style="transform:scale(0.375)" id="mk-wiz2"></div>
       </div>
-      <div class="cap"><b>2/4 던전 선택</b> — 등급 4버튼 좌 레일, 던전 카드 3개(이름 32·태그 26·권장 CP 28), 우측 480에 선택 던전 미리보기 이미지+요약. 미리보기는 목록 뒤가 아니라 옆.</div>
+      <div class="cap"><b>던전 선택</b> — 등급 4버튼과 등급별 던전 카드 5개를 한 페이지에 표시합니다. 선택한 던전 하나만 강조하며, 선택완료 왼쪽의 자동탐험 체크박스는 기본 해제입니다.</div>
     </div>
     <div class="col">
       <div class="mkwrap" style="width:720px;height:405px">
         <div class="mk" style="transform:scale(0.375)" id="mk-wiz3"></div>
       </div>
-      <div class="cap"><b>3/4 출정 대원 3명</b> — 카드 6열×2행(200×240, 초상화·이름·Lv·상태 태그), 상단 3슬롯 '선택 1/3 · 레이 · - · -'는 36u 네이비 띠. 불가 대원도 상세 열람 가능. 우측 480 상세 + '장비 교체'.</div>
+      <div class="cap"><b>출정 대원 3명</b> — 보유 대원 목록에서 3명을 고르고 상태·스탯·장비 상세와 장비 교체를 제공합니다. 실제 목록은 RecycleScrollView를 사용합니다.</div>
     </div>
   </div>
   <div class="box" style="margin-top:14px">
     <h3>위저드 공통 규칙</h3>
     <div class="row" style="gap:16px">
-      <div class="col"><p><b>스텝바</b> 1번~4번 4칸 균등, 현재 골드·완료 네이비·미완 우드, 칸 사이 선. 제목 우측에 "2 / 4 던전 선택" 32u.</p></div>
+      <div class="col"><p><b>진입</b> 새 탐험은 기본 소대를 내부 선택해 던전 선택으로 진입합니다. 진행 중이거나 미정산인 탐험이 있으면 소대 복귀 화면을 사용합니다.</p></div>
       <div class="col"><p><b>푸터</b> 좌 '이전 단계' 슬레이트 360×96, 우 '선택완료 / 탐험 시작' 골드 360×96, 중앙 요약 문구 28u ("squad-01 · 초록 이끼 숲 · 레이, 하엘, 피노키오").</p></div>
-      <div class="col"><p><b>4/4 방식</b> 수동/자동 두 카드 560×360, 설명 28u 두 줄, 선택 카드 골드 테두리. 기본 선택은 수동.</p></div>
+      <div class="col"><p><b>진행 방식</b> 별도 방식 선택 단계는 없습니다. 던전 단계에서 자동탐험을 체크하면 대원 선택 후 자동 파견 전략 설정으로 이어집니다.</p></div>
     </div>
   </div>
   <div class="foot"><span>2026-09-05 · 설계 검토 시안 / 실제 게임 캡처·Maker 실행 검증 아님</span><span>11</span></div>
@@ -641,7 +641,7 @@
       <div class="mkwrap" style="width:880px;height:495px">
         <div class="mk" style="transform:scale(0.4583)" id="mk-record"></div>
       </div>
-      <div class="cap"><b>대원 기록 (M)</b> — 헤더 112: 제목 '대원 기록' 36u 좌, 탭(성장 기록·유대·명예의 전당·외형) 우드/골드, 닫기 X. 좌 560: 아바타 + 이름·성격 특성 + 이전/다음 + 이름 변경 입력·버튼. 우 1040: 탭 콘텐츠(기록 6줄 30u, 호감도 바, '오늘 대화하기' 골드). 외형 미리보기는 '외형' 탭으로 이동해 3열 압축을 해소.</div>
+      <div class="cap"><b>대원 기록 (M)</b> — 현역 / 은퇴 목록을 전환합니다. 현역의 활동 기록과 은퇴 대원·교관의 공적 기록은 같은 항목을 표시합니다. 은퇴 기록은 읽기 전용이며, 대화·이름 변경·외형 변경은 현역에게만 제공합니다. 호감도는 플레이어와 대원 사이의 값입니다.</div>
     </div>
     <div class="col">
       <div class="mkwrap" style="width:600px;height:338px">
@@ -919,34 +919,24 @@ charScreen('mk-m195', 2340);
   mount('mk-equip', L);
 })();
 
-// ---- Wizard 2/4 ----
-function stepbar(L, cx, sel) {
-  const labels = ['1번 소대', '2번 던전', '3번 대원', '4번 방식'];
-  labels.forEach((t, i) => {
-    const x = cx + 120 + i * 320;
-    if (i < 3) L.push(B(x + 280, 178, 40, 8, '', '', 'background:#6E4A2E'));
-    L.push(B(x, 144, 280, 76, (i === sel ? 'gold' : (i < sel ? 'navy' : 'wood')) + ' c f28', t));
-  });
-}
+// ---- Dungeon selection ----
 (function () {
   const L = []; bg(L);
-  const cx = Lframe(L, { title: '던전 탐험하기 <span style="font-size:32px;color:#8DE8FF">&nbsp; 2 / 4 던전 선택</span>', footerL: '이전 단계', footerR: '선택완료', footerC: 'squad-01 · 초록 이끼 숲 · CP 1951' });
-  L.push(B(cx, 128, 1440, 96, '', '', 'background:#E9DDBD;border-bottom:3px solid #D2C09A'));
-  stepbar(L, cx, 1);
+  const cx = Lframe(L, { title: '던전 탐험하기 · 던전 선택', footerL: '이전 단계', footerR: '선택완료', footerC: 'squad-01 · 초록 이끼 숲' });
+  L.push(B(cx + 808, 980, 240, 72, 'slate c f28', '□ 자동탐험'));
   // grade rail
   L.push(B(cx + 24, 248, 264, 688, 'paper2'));
-  ['● 하급 1/2', '중급', '상급', '최상급'].forEach((g, i) => L.push(B(cx + 40, 264 + i * 104, 232, 88, (i === 0 ? 'gold' : 'wood') + ' c f28', g)));
+  ['● 하급', '중급', '상급', '최상급'].forEach((g, i) => L.push(B(cx + 40, 264 + i * 104, 232, 88, (i === 0 ? 'gold' : 'wood') + ' c f28', g)));
   // dungeon cards
   L.push(B(cx + 312, 248, 624, 688, 'paper2'));
-  const d = [['초록 이끼 숲', '수풀 · 39노드', '권장 1500'], ['붉은 재 동굴', '용암 · 39노드', '권장 2400'], ['잊힌 석문 유적', '고대 유적 · 39노드', '권장 1800']];
+  const d = [['초록 이끼 숲', '수풀 · 39노드', '권장 1500'], ['잊힌 석문 유적', '고대 유적 · 39노드', '권장 1800'], ['서리바람 오솔길', '설원 · 39노드', '권장 2100'], ['붉은 재 동굴', '용암 · 39노드', '권장 2400'], ['산호빛 침수 통로', '수중 · 39노드', '권장 2700']];
   d.forEach((c, i) => {
-    const y = 264 + i * 216;
-    L.push(B(cx + 328, y, 592, 200, i === 0 ? 'slot sel' : 'slot'));
-    L.push(B(cx + 352, y + 20, 540, 48, 'txt l f32', c[0], 'padding-left:0'));
-    L.push(B(cx + 352, y + 80, 540, 40, 'txt l f26 mute', c[1], 'padding-left:0'));
-    L.push(B(cx + 352, y + 132, 240, 48, 'chip f26', c[2]));
+    const y = 264 + i * 128;
+    L.push(B(cx + 328, y, 592, 116, i === 0 ? 'slot sel' : 'slot'));
+    L.push(B(cx + 352, y + 12, 540, 42, 'txt l f30', c[0], 'padding-left:0'));
+    L.push(B(cx + 352, y + 62, 540, 40, 'txt l f26 mute', c[1] + ' · ' + c[2], 'padding-left:0'));
   });
-  L.push(B(cx + 24, 920, 912, 32, 'txt c f24 mute', '같은 등급 버튼을 다시 누르면 다음 페이지가 열립니다'));
+  L.push(B(cx + 24, 920, 912, 32, 'txt c f24 mute', '선택한 등급의 던전 5개를 모두 표시합니다'));
   // preview
   L.push(B(cx + 960, 248, 480, 688, 'card'));
   L.push(B(cx + 976, 264, 448, 300, '', '', 'border-radius:12px;background:radial-gradient(ellipse at 40% 30%,#8fbf6a,#3f6a34 60%,#233d24)'));
@@ -954,12 +944,10 @@ function stepbar(L, cx, sel) {
   statRows(L, cx + 984, 648, 432, [['테마', '수풀'], ['노드', '39'], ['권장 CP', '1500'], ['소대 CP', '1951']]);
   mount('mk-wiz2', L);
 })();
-// ---- Wizard 3/4 ----
+// ---- Member selection ----
 (function () {
   const L = []; bg(L);
-  const cx = Lframe(L, { title: '던전 탐험하기 <span style="font-size:32px;color:#8DE8FF">&nbsp; 3 / 4 출정 대원 3명 선택</span>', footerL: '이전 단계', footerR: '선택완료', footerRCls: 'slate', footerC: '선택 1 / 3 · 3명을 모두 고르면 완료할 수 있습니다' });
-  L.push(B(cx, 128, 1440, 96, '', '', 'background:#E9DDBD;border-bottom:3px solid #D2C09A'));
-  stepbar(L, cx, 2);
+  const cx = Lframe(L, { title: '던전 탐험하기 · 출정 대원 3명 선택', footerL: '이전 단계', footerR: '선택완료', footerRCls: 'slate', footerC: '선택 1 / 3 · 3명을 모두 고르면 완료할 수 있습니다' });
   L.push(B(cx + 24, 248, 912, 72, 'navy l f32', '선택 1 / 3'));
   ['레이', '—', '—'].forEach((s, i) => L.push(B(cx + 320 + i * 200, 256, 184, 56, (i === 0 ? 'gold' : 'slate') + ' c f28', s)));
   L.push(B(cx + 24, 336, 912, 600, 'paper2'));
@@ -1071,7 +1059,7 @@ function stepbar(L, cx, sel) {
   L.push(B(mx, my, 1720, 900, 'paper'));
   L.push(B(mx, my, 1720, 112, 'navy', '', 'border-radius:22px 22px 0 0'));
   L.push(B(mx + 32, my + 28, 400, 56, 'txt on l f36', '대원 기록', 'padding-left:0'));
-  ['성장 기록', '유대', '명예의 전당', '외형'].forEach((t, i) => L.push(B(mx + 520 + i * 232, my + 20, 216, 72, (i === 0 ? 'gold' : 'wood') + ' c f28', t)));
+  ['현역', '은퇴'].forEach((t, i) => L.push(B(mx + 520 + i * 232, my + 20, 216, 72, (i === 0 ? 'gold' : 'wood') + ' c f28', t)));
   L.push(B(mx + 1720 - 32 - 96, my + 8, 96, 96, 'slate c f32', '✕', 'border-radius:12px'));
   // left avatar column
   L.push(B(mx + 32, my + 136, 528, 732, 'card'));
@@ -1084,7 +1072,7 @@ function stepbar(L, cx, sel) {
   L.push(B(mx + 380, my + 812, 148, 48, 'slate c f24', '이름 변경'));
   // right content
   L.push(B(mx + 584, my + 136, 1104, 732, 'card'));
-  L.push(B(mx + 616, my + 160, 1040, 48, 'txt l f32', '개인 성장 기록', 'padding-left:0'));
+  L.push(B(mx + 616, my + 160, 1040, 48, 'txt l f32', '활동 기록', 'padding-left:0'));
   const rec = ['탐험 20회 · 승리 1회', '보스 공헌 0회 · 몬스터 처치 69마리', '자원 채취 완료 8회', '최고 레벨 4 · 최고 승급 0'];
   rec.forEach((r, i) => L.push(B(mx + 616, my + 224 + i * 56, 1040, 48, 'txt l f30', r, 'padding-left:0')));
   L.push(B(mx + 616, my + 480, 1040, 48, 'txt l f32', '호감도 Lv.3 · 21점', 'padding-left:0'));

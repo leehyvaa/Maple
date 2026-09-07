@@ -24,7 +24,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | key | 주요 내용 |
 |---|---|
 | PlayerCore | 최초 생성 상태와 계정 공통 식별·진행 정보. 탐험대 공개 identity(`expeditionName`/`emblemId`/`ownedEmblemIds`)도 여기 있다 |
-| Characters | 보유 대원, 성장, 부상, 성격, 관계와 외형 식별자 |
+| Characters | 보유 대원, 성장, 부상, 성격, 탐험대장 호감도와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
 | Resources | 재화, 차원 결정 상점·원정 보급 편의권, 시즌·월정액·장식 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 월드샵 영수증/중복 지급 방지 기록 |
@@ -94,12 +94,13 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 ### 5.1 Characters
 
 - `characterId`는 계정 내에서 고유하다.
-- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 관계 상태를 가진다.
+- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 탐험대장 호감도 상태를 가진다.
 - `appearance`는 생성 seed와 `hairIndex`·`faceIndex`뿐 아니라 `capIndex`·`coatIndex`·`longcoatIndex`·`pantsIndex`·`gloveIndex`·`shoesIndex`·`capeIndex`, `outfitMode(COAT_PANTS|LONGCOAT)`, 각 17슬롯 RUID를 저장한다. `appearanceStyle(MASCULINE|FEMININE)`은 착용 제한이 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 schema 5 마이그레이션에서 기존 seed와 외형을 기준으로 독립 부위 인덱스를 보강한다.
 - 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 - 탐험·치료·승급·은퇴·방출 작업에 잠긴 대원은 충돌하는 mutation에 사용할 수 없다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
-- 관계 레벨 임계값, 원정·상호작용 획득량, 쿨다운, 처리 이력 보존량, 명예의 전당 조건·상한과 특수 대사 템플릿은 `CharacterRelationshipRuleData`에서 관리한다.
+- 플레이어와 대원 간 호감도 임계값은 `CharacterRelationshipLevelData`, 원정·상호작용의 기본 호감도 획득량, 쿨다운과 처리 이력 보존량은 `CharacterRelationshipRuleData`에서 관리한다. 은퇴 대원 수에 따른 호감도 성장 보너스는 없다. 대원끼리의 관계 점수·레벨·특수 대사는 저장하거나 전송하지 않으며 이전 저장본의 해당 필드는 정규화 시 폐기한다.
+- 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 `Characters.characterMeta.retiredCareers`의 `entries`와 `order`에 보관한다. 명예의 전당을 사용하던 구형 저장본의 기록은 이곳으로 이전하고 보너스 필드와 소수점 이월값은 폐기한다. 은퇴 확정과 기록 보존은 같은 저장 트랜잭션으로 처리하며, UI 응답의 `retiredCareers`는 편성 가능한 `characters` 목록과 분리한다.
 - `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 `CharacterMetaApplicationLogic`의 `PersistenceUnitOfWorkLogic` 경계가 담당한다.
 
 ### 5.2 Squads
@@ -122,6 +123,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - dungeonId, 지침, 출전 대원 snapshot, 시작·완료 UTC, 상태, 결과 참조를 가진다.
 - 취소가 성공하면 시작 전 상태로 되돌리고 보상과 탐험 완료 기록을 만들지 않는다.
 - 완료·수령·취소는 동일 action의 재요청으로 두 번 적용되지 않는다.
+- 신규 스카우트 수령 시 Inventory에 기본 힘·지능 기준 무기 1개와 장착 연결을 생성하고 Characters·PendingJobs와 같은 트랜잭션으로 저장한다. Inventory.appliedOps의 `recruit-weapon:<characterId>`가 재지급을 막으며 장비는 canonical templateId로 저장한다.
 - 소대별 자동 탐험(전략·결과 DTO) 외에 스카우트·치료·승급의 시설 수명주기 Job, 이적시장 outbox, 멱등성 보장을 위한 appliedOperationIds를 함께 포함하며, 페이로드 한도는 `PersistenceDomainData.csv`에 따라 `warnBytes = 49152 (48KB)`, `maxBytes = 65536 (64KB)`로 관리된다.
 
 ### 5.5 Resources·Inventory·RunHistory
@@ -186,7 +188,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 | 영역 | 단일 원본 | 소비 경계 |
 |---|---|---|
-| 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
+| 캐릭터 생성·대장 호감도·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
 | 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
 | 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |

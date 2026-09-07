@@ -68,6 +68,19 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GrantRecruitWeapon(table character)
+		-- The lifecycle claim transaction persists this inventory change with the new member.
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(data, character)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("DE-SCOUT WEAPON_GRANTED character=" .. character.characterId
+				.. " template=" .. result.item.templateId .. " type=" .. result.item.bonuses.weaponType)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildDefaultStackables()
 		-- Builds default stackables from validated input without changing authority.
 		local values = _InventoryOperationCatalogLogic:BuildDefaultStackables()

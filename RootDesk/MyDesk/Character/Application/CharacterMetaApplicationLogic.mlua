@@ -143,6 +143,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RefreshOwnerProcessExpeditions(table data, table runData, table pendingData)
+		-- Applies personal career/favorability facts and migrates legacy saved report fields.
 		local characterChanged = false
 		local runReportChanged = false
 		local pendingReportChanged = false
@@ -154,10 +155,8 @@ script CharacterMetaApplicationLogic extends Logic
 			data.characterMeta.lastClaimedManualRunId = manualFacts.runId
 			characterChanged = true
 		end
-		if manualFacts ~= nil and runData ~= nil and runData.run ~= nil and runData.run.resultReport ~= nil then
-			local attached = _DungeonResultReportLogic:AttachBondDialogues(runData.run.resultReport,
-				data.characterMeta, manualFacts.runId)
-			if attached.changed then
+		if runData ~= nil and runData.run ~= nil and runData.run.resultReport ~= nil then
+			if _DungeonResultReportLogic:PruneRetiredFields(runData.run.resultReport) then
 				runReportChanged = true
 			end
 		end
@@ -171,11 +170,20 @@ script CharacterMetaApplicationLogic extends Logic
 					data.characterMeta.lastSettledAutoRunIds[key] = autoFacts.runId
 					characterChanged = true
 				end
-				if autoFacts ~= nil and job.result ~= nil and job.result.report ~= nil then
-					local attached = _DungeonResultReportLogic:AttachBondDialogues(job.result.report,
-						data.characterMeta, autoFacts.runId)
-					if attached.changed then
+				if job.result ~= nil and job.result.report ~= nil then
+					if _DungeonResultReportLogic:PruneRetiredFields(job.result.report) then
 						pendingReportChanged = true
+					end
+				end
+			end
+		end
+		for _, bucketName in ipairs({ "autoSnapshotArchive", "autoResultHistory" }) do
+			for _, record in pairs(pendingData[bucketName] or {}) do
+				if type(record) == "table" then
+					for _, field in ipairs({ "report", "resultSummary", "reportSummary" }) do
+						if _DungeonResultReportLogic:PruneRetiredFields(record[field]) then
+							pendingReportChanged = true
+						end
 					end
 				end
 			end
@@ -203,7 +211,7 @@ script CharacterMetaApplicationLogic extends Logic
 		end
 		local expeditionResult = self:RefreshOwnerProcessExpeditions(begin.data, begin.runData, begin.pendingData)
 		characterChanged = characterChanged or expeditionResult.characterChanged
-		if _CharacterMetaDomainLogic:ReconcileHallOfFame(begin.data, begin.pendingData) then
+		if _CharacterMetaDomainLogic:ReconcileRetiredCareers(begin.data, begin.pendingData) then
 			characterChanged = true
 		end
 		if characterChanged then
@@ -257,27 +265,18 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSnapshotMetaCollections(table meta)
-		local bonds = _HttpService:JSONDecode("[]")
-		for key, bond in pairs(meta.bonds or {}) do
-			if key ~= "schemaVersion" then
-				table.insert(bonds, bond)
-			end
-		end
-		table.sort(bonds, function(a, b) return a.pairKey < b.pairKey end)
-		local hall = _HttpService:JSONDecode("[]")
-		for index = 2, #meta.hallOfFame.order do
-			local entry = meta.hallOfFame.entries[meta.hallOfFame.order[index]]
+		-- Archived careers remain separate from the deployable roster.
+		local records = _HttpService:JSONDecode("[]")
+		for index = 2, #meta.retiredCareers.order do
+			local entry = meta.retiredCareers.entries[meta.retiredCareers.order[index]]
 			if entry ~= nil then
-				table.insert(hall, entry)
+				table.insert(records, entry)
 			end
 		end
-		if #bonds == 0 then
-			bonds = nil
+		if #records == 0 then
+			records = nil
 		end
-		if #hall == 0 then
-			hall = nil
-		end
-		return { bonds = bonds, hall = hall }
+		return { retiredCareers = records }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -364,9 +363,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local capacity = baseCapacity + math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
 		local offer = _SeasonPassEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
-			characters = characters, bonds = collections.bonds, hall = collections.hall,
-			hallPassiveBp = meta.hallOfFame.passiveBp or 0,
-			lastSpecialBondDialogues = meta.lastSpecialBondDialogues,
+			characters = characters, retiredCareers = collections.retiredCareers,
 			instructors = lifecycle.instructors, scoutJobs = lifecycle.scoutJobs,
 			scoutSlotCount = lifecycle.scoutSlotCount,
 			serverNowUtcMs = DateTime.UtcNow.Elapsed, rosterCurrent = current, rosterCapacity = capacity,
@@ -717,8 +714,7 @@ script CharacterMetaApplicationLogic extends Logic
 					code = "INTERACTION_COOLDOWN"
 				else
 					_CharacterMetaDomainLogic:ApplyRelationshipGain(character.favorability,
-						_CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_FAVOR_POINTS"),
-						data.characterMeta.hallOfFame.passiveBp or 0)
+						_CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_FAVOR_POINTS"))
 					character.favorability.lastInteractionAtUtcMs = now
 					character.favorability.interactionCooldownAtUtcMs = now
 					+ _CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_COOLDOWN_MS")

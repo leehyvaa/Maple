@@ -89,7 +89,7 @@ UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상
 
 - `templateId`: 영구 canonical ID입니다. 출시 후 이름을 바꾸거나 재사용하지 않습니다.
 - `EquipmentCatalogData.csv`의 `legacyAlias`: 레거시 기준표 및 비주얼 데이터와 일치하는 대표 저장 호환 ID입니다. 현재 무기 `EQ_W_*`, 방어구 `EQ_A_*`, 액세서리 `EQ_X_*`를 사용합니다.
-- `EquipmentAliasData.csv`의 `alias`: 이전 버전에서 이미 저장했을 수 있는 보조 호환 ID입니다. 현재 액세서리 `EQ_C_*`를 canonical `ac_*`에 연결합니다.
+- `EquipmentAliasData.csv`의 `alias`: 이전 버전에서 이미 저장했을 수 있는 보조 호환 ID입니다. 현재 액세서리 `EQ_C_*`를 canonical `ac_*`에 연결합니다. `aliasKind=RECRUIT_GRANT`의 `recruit_melee`·`recruit_ranged`는 신규 영입 무기 선택용이며 각각 `wp_rust_sword`·`wp_ash_wand`를 가리킵니다.
 
 별칭을 정리한다는 이유로 기존 행을 삭제하거나 다른 장비에 재사용하면 저장 데이터가 다른 아이템으로 해석될 수 있습니다. 새 호환 ID가 필요하면 `EquipmentAliasData.csv`에 행을 추가하고 `aliasKind`에 추가 이유를 기록합니다. 대표 ID를 조회하는 `LegacyAlias`는 항상 카탈로그의 `legacyAlias`만 반환하며, 보조 별칭은 입력 해석에만 사용됩니다.
 
@@ -369,7 +369,7 @@ node tools/msw/audit_release.cjs
 | 치료소 시간·비용·시설 업그레이드 계수 | `LifecycleFacilityData.csv` |
 | 정찰·치료·승급 작업 시간·비용·즉시완료권 | `LifecycleJobData.csv` |
 | 소비 아이템의 실제 효과 | `ResourceLedgerData.csv`의 `effectKind`, `effectValue` |
-| 캐릭터 관계·명예의 전당 수치 | `CharacterRelationshipRuleData.csv` |
+| 탐험대장–대원 기본 호감도 획득량·활동 기록·공적 기록 규칙 | `CharacterRelationshipRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 이적시장 시간·가격·입찰 규칙 | `MarketRuleData.csv` |
 | 자동 탐험 판단·경로·보상·위험 점수 | `AutoExplorationScalarRuleData.csv`, `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv` |

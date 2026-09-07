@@ -56,6 +56,18 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
+## Scout Recruit Claim
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| 수령 가능한 `SCOUT` 작업 | `ClaimLifecycleJob` | 대원 합류·장비 지급 조건 충족 | 기본 힘 ≥ 지능이면 근접, 지능 > 힘이면 원거리 Lv1 무기 1개 자동 장착. `Characters`·`Inventory`·`PendingJobs`를 같은 UnitOfWork로 저장 | 합류 완료 |
+| 수령 가능한 `SCOUT` 작업 | 결과 수령 | 인벤토리 공간 부족 또는 무기 생성 실패 | 합류 확정과 작업 상태 변경을 보류 | 수령 가능한 상태 유지, 조건 해결 후 재시도 |
+| 수령 완료 작업 | 같은 결과 재수령 | 이미 처리된 작업 | 영입·무기 지급 반복 안 함. 무기 지급 이력은 `recruit-weapon:<characterId>`로 보존 | 완료 유지 |
+
+## Auto Dispatch Entry
+
+자동 파견 화면은 서버 `GetAuto` 조회 중 새 파견을 비활성화한다. 현재 소대가 `NONE`이면 새 파견을 허용하고, `CLAIMABLE`이면 남아 있는 결과 받기를 표시한다. `AUTO_JOB_ACTIVE` 또는 첫 시뮬레이션 실패 응답 뒤에도 상태를 다시 조회해 기존 작업으로 복귀한다. UI 표시 변경만으로 서버 작업을 삭제하거나 새 작업으로 덮어쓰지 않는다.
+
 ## Hidden Boss Seal
 
 | Current state | Trigger | Guard | Side effect | Next state |

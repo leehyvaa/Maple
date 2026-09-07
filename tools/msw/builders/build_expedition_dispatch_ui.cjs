@@ -364,6 +364,7 @@ if (b.find("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")) {
 }
 
 require("./patch_dispatch_two_step_flow.cjs").apply(b);
+require("./patch_dispatch_five_dungeons.cjs").apply(b);
 
 b.write("ui/ExpeditionDispatchUI.ui", {
   lint: true,
@@ -384,6 +385,8 @@ b.write("ui/ExpeditionDispatchUI.ui", {
       Dungeon1Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon1Button",
       Dungeon2Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon2Button",
       Dungeon3Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon3Button",
+      Dungeon4Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon4Button",
+      Dungeon5Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon5Button",
       Squad1Button: "ScreenRoot/Window/Content/SquadStep/Squad1Button",
       Squad2Button: "ScreenRoot/Window/Content/SquadStep/Squad2Button",
       Squad3Button: "ScreenRoot/Window/Content/SquadStep/Squad3Button",

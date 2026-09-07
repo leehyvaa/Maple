@@ -156,6 +156,14 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				-- Invokes SelectDungeon with the value captured for this button.
 				view:SelectDungeon(3)
 			end)
+		view.Handlers.dungeon4 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon4Button.Entity,
+			function()
+				view:SelectDungeon(4)
+			end)
+		view.Handlers.dungeon5 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon5Button.Entity,
+			function()
+				view:SelectDungeon(5)
+			end)
 		view.Handlers.squad1 = _UIScreenStateLogic:BindClick(view.Handlers, view.Squad1Button.Entity, function()
 			-- Selects the expedition squad assigned to this button.
 			view:SelectSquad(1)
@@ -250,7 +258,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local changedGrade = view.SelectedGrade ~= grade or view.VisibleDungeons == nil
 		view.SelectedGrade = grade
 		local bucket = view.CatalogByGrade[grade]
-		local dungeonButtons = { view.Dungeon1Button, view.Dungeon2Button, view.Dungeon3Button }
+		local dungeonButtons = { view.Dungeon1Button, view.Dungeon2Button, view.Dungeon3Button, view.Dungeon4Button, view.Dungeon5Button }
 		local pageSize = #dungeonButtons
 		view.DungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
 		if changedGrade then
@@ -264,7 +272,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			table.insert(view.VisibleDungeons, bucket[index])
 		end
 		view.SelectedDungeon = nil
-		local pageSuffix = " " .. tostring(view.DungeonPage) .. "/" .. tostring(view.DungeonPageCount)
+		local pageSuffix = view.DungeonPageCount > 1
+			and (" " .. tostring(view.DungeonPage) .. "/" .. tostring(view.DungeonPageCount)) or ""
 		view:SetButtonText(view.LowerButton,
 			grade == "LOWER"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.018")
@@ -289,6 +298,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view:RenderDungeonButton(button, index)
 		end
 		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
+		log("DE-DISPATCH DUNGEON_LIST grade=" .. grade .. " visible=" .. tostring(#view.VisibleDungeons)
+			.. " pages=" .. tostring(view.DungeonPageCount))
 	end
 
 	@ExecSpace("ClientOnly")

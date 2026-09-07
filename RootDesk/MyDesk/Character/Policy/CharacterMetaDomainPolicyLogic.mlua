@@ -76,29 +76,15 @@ script CharacterMetaDomainPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ApplyRelationshipGain(table recordIn, integer basePoints, integer passiveBp)
+	method integer ApplyRelationshipGain(table recordIn, integer basePoints)
 		local record = recordIn
-		local scale = _CharacterRelationshipCatalogLogic:GetInteger("RELATIONSHIP_CARRY_SCALE")
-		local passiveDivisor = _CharacterRelationshipCatalogLogic:GetInteger("PASSIVE_BP_TO_MILLI_DIVISOR")
-		if scale < 1 or passiveDivisor < 1 then
-			return 0
-		end
-		local carry = (record.relationshipCarryMilli or 0) + math.max(0, basePoints) * scale
-			+ math.floor(math.max(0, basePoints) * math.max(0, passiveBp) / passiveDivisor)
-		local gained = math.floor(carry / scale)
-		record.relationshipCarryMilli = carry % scale
+		local gained = math.max(0, basePoints)
+		record.relationshipCarryMilli = nil
 		record.points = (record.points or 0) + gained
 		record.level = self:RelationshipLevel(record.points)
 		return gained
 	end
 
-	@ExecSpace("ServerOnly")
-	method string PairKey(string firstId, string secondId)
-		if firstId < secondId then
-			return firstId .. "|" .. secondId
-		end
-		return secondId .. "|" .. firstId
-	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkRunProcessed(table meta, string runId)

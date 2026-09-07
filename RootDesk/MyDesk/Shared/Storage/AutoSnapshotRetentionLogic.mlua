@@ -215,6 +215,10 @@ script AutoSnapshotRetentionLogic extends Logic
 			return nil
 		end
 		local load = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
+		if load.ok and type(load.value) == "table" then
+			_DungeonResultReportLogic:PruneRetiredFields(load.value.report)
+			_DungeonResultReportLogic:PruneRetiredFields(load.value.resultSummary)
+		end
 		return load.ok and load.value or nil
 	end
 

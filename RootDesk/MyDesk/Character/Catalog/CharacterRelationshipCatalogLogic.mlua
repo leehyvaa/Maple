@@ -3,8 +3,6 @@ script CharacterRelationshipCatalogLogic extends Logic
 
 	property table Numbers = nil
 
-	property table Strings = nil
-
 	property table Levels = nil
 
 	property boolean IsReady = false
@@ -14,7 +12,7 @@ script CharacterRelationshipCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Initializes character relationship catalog logic and its owned runtime resources.
+		-- Loads player-to-character favorability and personal career rules.
 		if self:EnsureLoaded() then
 			log("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_OK source=CharacterRelationshipRuleData")
 		else
@@ -25,7 +23,7 @@ script CharacterRelationshipCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Ensures the loaded contract is loaded and valid before use.
-		if self.IsReady and self.Numbers ~= nil and self.Strings ~= nil and self.Levels ~= nil then
+		if self.IsReady and self.Numbers ~= nil and self.Levels ~= nil then
 			return true
 		end
 		local data = _DataService:GetTable("CharacterRelationshipRuleData")
@@ -34,11 +32,10 @@ script CharacterRelationshipCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 		end
 		local numbers = {}
-		local strings = {}
 		for row = 1, data:GetRowCount() do
 			local ruleId = data:GetCell(row, "ruleId") or ""
 			local valueKind = string.upper(data:GetCell(row, "valueKind") or "")
-			if ruleId == "" or numbers[ruleId] ~= nil or strings[ruleId] ~= nil then
+			if ruleId == "" or numbers[ruleId] ~= nil then
 				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
 			if valueKind == "NUMBER" then
@@ -47,12 +44,6 @@ script CharacterRelationshipCatalogLogic extends Logic
 					return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 				end
 				numbers[ruleId] = value
-			elseif valueKind == "STRING" then
-				local value = data:GetCell(row, "stringValue") or ""
-				if value == "" then
-					return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
-				end
-				strings[ruleId] = value
 			else
 				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
@@ -72,29 +63,18 @@ script CharacterRelationshipCatalogLogic extends Logic
 			previousPoints = minPoints
 		end
 		for _, ruleId in ipairs({
-			"RELATIONSHIP_CARRY_SCALE",
-			"PASSIVE_BP_TO_MILLI_DIVISOR", "EXPEDITION_FAVOR_BASE_POINTS",
+			"EXPEDITION_FAVOR_BASE_POINTS",
 			"EXPEDITION_VICTORY_FAVOR_BONUS", "EXPEDITION_BOSS_FAVOR_BONUS",
-			"PAIR_FAVOR_BASE_POINTS", "PAIR_VICTORY_FAVOR_BONUS", "INTERACTION_FAVOR_POINTS",
+			"INTERACTION_FAVOR_POINTS",
 			"INTERACTION_COOLDOWN_MS", "IDEMPOTENCY_HISTORY_LIMIT", "PROCESSED_RUN_HISTORY_LIMIT",
-			"SPECIAL_DIALOGUE_HISTORY_LIMIT", "SPECIAL_DIALOGUE_BOND_LEVEL", "VETERAN_EXPEDITION_COUNT",
-			"VICTORY_RETAINED_BP", "HALL_MIN_PROMOTION", "HALL_MIN_LEVEL", "HALL_MIN_EXPEDITIONS",
-			"HALL_MIN_BOSS_WINS", "HALL_PASSIVE_PER_CHARACTER_BP", "HALL_PASSIVE_MAX_BP"
+			"VETERAN_EXPEDITION_COUNT",
+			"VICTORY_RETAINED_BP"
 			}) do
 			if numbers[ruleId] == nil then
 				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
 		end
-		for _, ruleId in ipairs({ "BOND_DIALOGUE_BOSS", "BOND_DIALOGUE_VICTORY", "BOND_DIALOGUE_DEFEAT" }) do
-			if strings[ruleId] == nil then
-				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
-			end
-		end
-		if numbers.RELATIONSHIP_CARRY_SCALE < 1 or numbers.PASSIVE_BP_TO_MILLI_DIVISOR < 1 then
-			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
-		end
 		self.Numbers = numbers
-		self.Strings = strings
 		self.Levels = levels
 		self.IsReady = true
 		return true
@@ -109,14 +89,6 @@ script CharacterRelationshipCatalogLogic extends Logic
 		return self.Numbers[ruleId or ""] or 0
 	end
 
-	@ExecSpace("ServerOnly")
-	method string GetString(string ruleId)
-		-- Returns string for the current caller.
-		if not self:EnsureLoaded() then
-			return ""
-		end
-		return self.Strings[ruleId or ""] or ""
-	end
 
 	@ExecSpace("ServerOnly")
 	method integer RelationshipLevel(integer points)
@@ -148,13 +120,5 @@ script CharacterRelationshipCatalogLogic extends Logic
 		return result
 	end
 
-	@ExecSpace("ServerOnly")
-	method string FormatDialogue(string context, string firstName, string secondName)
-		-- Performs format dialogue within the script's declared authority.
-		local template = self:GetString("BOND_DIALOGUE_" .. string.upper(context or ""))
-		local withFirst, firstCount = string.gsub(template, "{first}", function() return firstName or "" end)
-		local result, secondCount = string.gsub(withFirst, "{second}", function() return secondName or "" end)
-		return result
-	end
 
 end

@@ -413,9 +413,19 @@ script PendingJobSupportLogic extends Logic
 			end
 		end
 		local characters = self:SupportBuildCharacterMap(characterData)
+		-- A failed weapon grant must leave the recruit job claimable, including its decoded cache.
+		if scoutClaimable then lifecycle = _HttpService:JSONDecode(_HttpService:JSONEncode(lifecycle)) end
 		local result = _FacilityLogic:ClaimJob(lifecycle, characters, jobId, DateTime.UtcNow.Elapsed, clientActionId)
 		if not result.ok then
 			return { ok = false, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		end
+		if not result.duplicate and result.job ~= nil and result.job.kind == "SCOUT" then
+			local recruited = characters[result.job.characterId]
+			local weapon = inventoryHandle:GrantRecruitWeapon(recruited)
+			if not weapon.ok then
+				return { ok = false, code = weapon.code, mutated = false, job = requestedJob }
+			end
+			if weapon.mutated then recruited.equipmentVersion = (recruited.equipmentVersion or 0) + 1 end
 		end
 		-- Retirement cleanup deliberately re-runs on a duplicate claim. Every mutation inside it is
 		-- keyed by jobId through the Once helpers, so a replay is idempotent, and re-entering the

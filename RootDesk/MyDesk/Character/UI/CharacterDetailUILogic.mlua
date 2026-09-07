@@ -21,11 +21,14 @@ script CharacterDetailUILogic extends Logic
 
 	property ButtonComponent NextButton = "84b5fb30-bdcd-43f1-a1b7-d1f732bc0899"
 
-	property ButtonComponent CareerTabButton = "29058e26-a016-4112-a6d0-71256a7926fe"
+	property ButtonComponent ActiveCareerButton = "29058e26-a016-4112-a6d0-71256a7926fe"
 
-	property ButtonComponent BondTabButton = "e0042007-c0e0-4b5c-b04d-72597844ef70"
 
-	property ButtonComponent HallTabButton = "e5a8eb05-4cd3-43f5-9a15-c42c666619ea"
+	property ButtonComponent RetiredCareerButton = "e5a8eb05-4cd3-43f5-9a15-c42c666619ea"
+
+	property Entity AppearancePanel = "825e61c6-ed31-4ff6-bc81-9002ea57d22d"
+
+	property TextGUIRendererComponent RetiredInfoText = "0ca811f6-1476-4534-9615-ac71a495ccb9"
 
 	property TextGUIRendererComponent DetailText = "7b9723a3-f3d5-4f97-b265-527a3260f549"
 
@@ -153,7 +156,7 @@ script CharacterDetailUILogic extends Logic
 
 	property integer WingIndex = 1
 
-	property string DetailMode = "CAREER"
+	property string CareerScope = "ACTIVE"
 
 	property integer InstructorIndex = 1
 
@@ -256,20 +259,15 @@ script CharacterDetailUILogic extends Logic
 				_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
 			end)
 		self.Handlers.interact = self.InteractButton.Entity:ConnectEvent(ButtonClickEvent, self.Interact)
-		self.Handlers.career = self.CareerTabButton.Entity:ConnectEvent(ButtonClickEvent,
+		self.Handlers.activeCareer = self.ActiveCareerButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				-- Invokes SetDetailMode with the value captured for this button.
-				self:SetDetailMode("CAREER")
+				-- Invokes SetCareerScope with the value captured for this button.
+				self:SetCareerScope("ACTIVE")
 			end)
-		self.Handlers.bond = self.BondTabButton.Entity:ConnectEvent(ButtonClickEvent,
+		self.Handlers.retiredCareer = self.RetiredCareerButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
-				-- Invokes SetDetailMode with the value captured for this button.
-				self:SetDetailMode("BOND")
-			end)
-		self.Handlers.hall = self.HallTabButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes SetDetailMode with the value captured for this button.
-				self:SetDetailMode("HALL")
+				-- Invokes SetCareerScope with the value captured for this button.
+				self:SetCareerScope("RETIRED")
 			end)
 		self.Handlers.personalityKeep = self.PersonalityKeepButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
@@ -315,13 +313,18 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table CareerRecords()
+		if self.Snapshot == nil then return {} end
+		if self.CareerScope == "RETIRED" then return self.Snapshot.retiredCareers or {} end
+		return self.Snapshot.characters or {}
+	end
+
+	@ExecSpace("ClientOnly")
 	method table CurrentCharacter()
-		-- Returns the selected presentation record while tolerating an empty roster.
-		if self.Snapshot == nil or self.Snapshot.characters == nil or #self.Snapshot.characters == 0 then
-			return nil
-		end
-		self.SelectedIndex = math.max(1, math.min(#self.Snapshot.characters, self.SelectedIndex))
-		return self.Snapshot.characters[self.SelectedIndex]
+		local records = self:CareerRecords()
+		if #records == 0 then return nil end
+		self.SelectedIndex = math.max(1, math.min(#records, self.SelectedIndex))
+		return records[self.SelectedIndex]
 	end
 
 	@ExecSpace("ClientOnly")
@@ -336,7 +339,9 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(string characterId)
-		-- Opens the coordinator-owned modal and requests fresh authoritative character data through the bridge.
+		-- Opens unified career records and requests fresh authoritative data.
+		self.CareerScope = "ACTIVE"
+		self.SelectedIndex = 1
 		if characterId ~= nil and characterId ~= "" then
 			self.TargetCharacterId = characterId
 		end
@@ -375,15 +380,16 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CycleCharacter(integer direction)
 		-- Selects the adjacent roster member and restores that member's saved appearance preview.
-		if self.Snapshot == nil or #self.Snapshot.characters == 0 then
+		local records = self:CareerRecords()
+		if #records == 0 then
 			return
 		end
 		_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
 		self.SelectedIndex += direction
 		if self.SelectedIndex < 1 then
-			self.SelectedIndex = #self.Snapshot.characters
+			self.SelectedIndex = #records
 		end
-		if self.SelectedIndex > #self.Snapshot.characters then
+		if self.SelectedIndex > #records then
 			self.SelectedIndex = 1
 		end
 		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
@@ -392,6 +398,7 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Rename()
+		if self.CareerScope == "RETIRED" then return end
 		-- Submits the typed display name for server validation and persistence.
 		local character = self:CurrentCharacter()
 		if character == nil then
@@ -421,6 +428,7 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Interact()
+		if self.CareerScope == "RETIRED" then return end
 		-- Requests today's favorability interaction for the selected member.
 		local character = self:CurrentCharacter()
 		if character == nil then
@@ -435,14 +443,23 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetDetailMode(string mode)
-		-- Switches the central panel between career, bond, and memorial records.
-		self.DetailMode = mode
-		self:RenderDetail()
+	method void SetCareerScope(string scope)
+		self.CareerScope = scope == "RETIRED" and "RETIRED" or "ACTIVE"
+		self.SelectedIndex = 1
+		self.AvatarApplySerial += 1
+		self.AvatarPreview.Entity.Enable = false
+		self.AppearancePreviewActionId = ""
+		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
+		_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
+		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
+		self.StatusText.Text = ""
+		self:Render()
+		log("DE-CAREER VIEW scope=" .. self.CareerScope .. " count=" .. tostring(#self:CareerRecords()))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResolvePersonality(boolean applyCandidate)
+		if self.CareerScope == "RETIRED" then return end
 		-- Resolves the selected promotion personality choice through the authoritative meta RPC.
 		local character = self:CurrentCharacter()
 		if character == nil or character.pendingPersonalityChoice == nil then
@@ -507,23 +524,6 @@ script CharacterDetailUILogic extends Logic
 			"meta-instructor-" .. _UtilLogic:NewGuid())
 	end
 
-	@ExecSpace("ClientOnly")
-	method string CharacterName(string characterId)
-		-- Resolves a roster identifier for bond presentation.
-		if self.Snapshot ~= nil then
-			for _, character in ipairs(self.Snapshot.characters or {}) do
-				if character.characterId == characterId then
-					return character.displayName
-				end
-			end
-			for _, entry in ipairs(self.Snapshot.hall or {}) do
-				if entry.characterId == characterId then
-					return entry.displayName
-				end
-			end
-		end
-		return characterId
-	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderDetail()
@@ -533,40 +533,43 @@ script CharacterDetailUILogic extends Logic
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.018")
 			return
 		end
-		if self.DetailMode == "CAREER" then
-			self:RenderCareerDetail(character)
-		elseif self.DetailMode == "BOND" then
-			self:RenderBondDetail(character)
-		else
-			self:RenderHallDetail()
-		end
+		self:RenderCareerDetail(character)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderCareerDetail(table character)
+		-- Use the same history fields with a title appropriate to the member's service status.
 		local career = character.career or {}
+		local unavailable = character.career == nil and "-" or 0
 		local favor = character.favorability or {}
-		self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.019")
+		local headingKey = self.CareerScope == "RETIRED" and "ui.character.career.retired_heading" or "ui.character.019"
+		self.DetailText.Text = _PresentationCopyCatalogLogic:Text(headingKey)
 				.. tostring(career.expeditionCount
-				or 0)
+				or unavailable)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.020")
 					.. tostring(career.victoryCount
-					or 0)
+					or unavailable)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.021")
 					.. tostring(career.bossWins
-					or 0)
+					or unavailable)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.022")
 					.. tostring(career.monsterKills
-					or 0)
+					or unavailable)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.023")
 					.. tostring(career.resourceClears
-					or 0)
+					or unavailable)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.024")
 					.. tostring(career.maxLevel
 					or character.level)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.025")
 					.. tostring(career.maxPromotion
 					or character.promotion)
+
+		if self.CareerScope == "RETIRED" then
+			self.DetailText.Text = self.DetailText.Text .. "\n\n" .. _PresentationCopyCatalogLogic:Text("ui.character.career.retired_status")
+			return
+		end
+		self.DetailText.Text = self.DetailText.Text
 					.. _PresentationCopyCatalogLogic:Text("ui.character.026")
 					.. tostring(favor.level
 					or 0)
@@ -576,56 +579,7 @@ script CharacterDetailUILogic extends Logic
 					.. _PresentationCopyCatalogLogic:Text("ui.character.027")
 	end
 
-	@ExecSpace("ClientOnly")
-	method void RenderBondDetail(table character)
-		local lines = { _PresentationCopyCatalogLogic:Text("ui.character.028") }
-			local count = 0
-			for _, bond in ipairs(self.Snapshot.bonds or {}) do
-				if bond.firstCharacterId == character.characterId or bond.secondCharacterId == character.characterId then
-					local otherId = bond.firstCharacterId == character.characterId and bond.secondCharacterId or bond.firstCharacterId
-					table.insert(lines, "\n" .. self:CharacterName(otherId) .. " · Lv." .. tostring(bond.level or 0)
-								.. " ("
-								.. tostring(bond.points
-								or 0)
-							.. _PresentationCopyCatalogLogic:Text("ui.character.029")
-							.. tostring(bond.expeditionCount
-							or 0)
-							.. _PresentationCopyCatalogLogic:Text("ui.character.030")
-								.. tostring(bond.victoriesTogether
-								or 0)
-								.. _PresentationCopyCatalogLogic:Text("ui.character.031"))
-					if bond.lastSpecialDialogue ~= nil and bond.lastSpecialDialogue ~= "" then
-						table.insert(lines, "\n  " .. bond.lastSpecialDialogue)
-					end
-					count += 1
-				end
-			end
-			self.DetailText.Text = count > 0 and table.concat(lines, "")
-				or _PresentationCopyCatalogLogic:Text("ui.character.032")
-	end
 
-	@ExecSpace("ClientOnly")
-	method void RenderHallDetail()
-		local lines = { _PresentationCopyCatalogLogic:Text("ui.character.033")
-				.. tostring(_PresentationUnitConversionLogic:BasisPointsToPercent(self.Snapshot.hallPassiveBp or 0)) .. "%\n" }
-			local hallVisibleRows = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_HALL_VISIBLE_ROWS")
-			for index, entry in ipairs(self.Snapshot.hall or {}) do
-				if index <= hallVisibleRows then
-					table.insert(lines, "\n" .. entry.displayName .. " · Lv." .. tostring(entry.level)
-						.. _PresentationCopyCatalogLogic:Text("ui.character.034")
-						.. tostring(entry.promotion)
-						.. _PresentationCopyCatalogLogic:Text("ui.character.035")
-						.. tostring(entry.career ~= nil
-						and entry.career.expeditionCount
-						or 0)
-						.. _PresentationCopyCatalogLogic:Text("ui.character.031"))
-				end
-			end
-			self.DetailText.Text = #(self.Snapshot.hall
-				or {}) > 0
-				and table.concat(lines, "")
-				or _PresentationCopyCatalogLogic:Text("ui.character.036")
-	end
 
 	@ExecSpace("ClientOnly")
 	method string AppearanceIndexLabel(string localeKey, string category, integer index)
@@ -638,7 +592,7 @@ script CharacterDetailUILogic extends Logic
 	method void RenderActionLabels()
 		-- Updates appearance-token, personality, and instructor action affordances.
 		local character = self:CurrentCharacter()
-		local busy = character ~= nil and character.runLocked == true
+		local busy = character == nil or character.retired == true or character.runLocked == true
 		self.HairValueText.Text = _PresentationCopyCatalogLogic:Text("ui.character.037")
 			.. tostring(self.HairIndex)
 			.. " / " .. tostring(_CharacterAppearanceSelectionSupportLogic:AppearanceCount(self, "HAIR"))
@@ -691,8 +645,8 @@ script CharacterDetailUILogic extends Logic
 			self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = personalityApplyLabel .. candidateName
 		end
 		local instructor = self:CurrentInstructor()
-		self.InstructorCycleButton.Entity.Enable = instructor ~= nil
-		self.InstructorConfirmButton.Entity.Enable = instructor ~= nil
+		self.InstructorCycleButton.Entity.Enable = instructor ~= nil and self.CareerScope == "ACTIVE"
+		self.InstructorConfirmButton.Entity.Enable = instructor ~= nil and self.CareerScope == "ACTIVE"
 		if instructor ~= nil then
 			self.InstructorCandidateIndex = math.max(1, math.min(#instructor.candidates, self.InstructorCandidateIndex))
 			local instructorCycleLabel = _PresentationCopyCatalogLogic:Text("ui.character.044")
@@ -703,7 +657,16 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Render()
-		-- Refreshes the full character-meta modal from the latest server snapshot and local preview state.
+		-- One career view, with a read-only archive scope.
+		local retired = self.CareerScope == "RETIRED"
+		self.AppearancePanel.Enable = not retired
+		self.RetiredInfoText.Entity.Enable = retired
+		self.RetiredInfoText.Text = _PresentationCopyCatalogLogic:Text("ui.character.career.retired_notice")
+		self.ActiveCareerButton.Entity.SpriteGUIRendererComponent.Color = retired and Color(0.65, 0.65, 0.65, 1) or Color(1, 1, 1, 1)
+		self.RetiredCareerButton.Entity.SpriteGUIRendererComponent.Color = retired and Color(1, 1, 1, 1) or Color(0.65, 0.65, 0.65, 1)
+		self:RenderActionLabels()
+		self.AvatarApplySerial += 1
+		self.AvatarPreview.Entity.Enable = false
 		local character = self:CurrentCharacter()
 		if character == nil then
 			self.NameText.Text = _PresentationCopyCatalogLogic:Text("ui.character.045")
@@ -711,7 +674,8 @@ script CharacterDetailUILogic extends Logic
 			self.PersonalityBadge.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.086") .. ": -"
 			self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.047")
 				.. tostring(self.Snapshot ~= nil and self.Snapshot.rosterCapacity or "-")
-			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.018")
+			self.DetailText.Text = _PresentationCopyCatalogLogic:Text(retired and "ui.character.career.retired_empty" or "ui.character.018")
+			self.RosterText.Text = retired and _PresentationCopyCatalogLogic:Text("ui.asset.024") .. " 0 / 0" or self.RosterText.Text
 			_CharacterPersonalityDisplaySupportLogic:HidePersonalityTooltip(self)
 			return
 		end
@@ -729,9 +693,11 @@ script CharacterDetailUILogic extends Logic
 			.. tostring(self.Snapshot.rosterCurrent)
 			.. " / "
 			.. tostring(self.Snapshot.rosterCapacity)
+		if retired then
+			self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.asset.024") .. " " .. tostring(self.SelectedIndex) .. " / " .. tostring(#self:CareerRecords())
+		end
 		_CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(self)
 		self:RenderDetail()
-		self:RenderActionLabels()
 		if character.runLocked then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.050")
 		end
@@ -796,8 +762,8 @@ script CharacterDetailUILogic extends Logic
 				end
 			end
 			self.TargetCharacterId = ""
-		elseif self.SelectedIndex > #self.Snapshot.characters then
-			self.SelectedIndex = math.max(1, #self.Snapshot.characters)
+		elseif self.SelectedIndex > #self:CareerRecords() then
+			self.SelectedIndex = math.max(1, #self:CareerRecords())
 		end
 		self.RenameInput.Text = ""
 		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
@@ -870,9 +836,8 @@ script CharacterDetailUILogic extends Logic
 		self.AppearanceConfirmYesButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearanceConfirmYes)
 		self.AppearanceConfirmNoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearanceConfirmNo)
 		self.InteractButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.interact)
-		self.CareerTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.career)
-		self.BondTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bond)
-		self.HallTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hall)
+		self.ActiveCareerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.activeCareer)
+		self.RetiredCareerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.retiredCareer)
 		self.PersonalityKeepButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityKeep)
 		self.PersonalityApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityApply)
 		if self.Handlers.personalityEnter ~= nil and isvalid(self.PersonalityBadge) then
