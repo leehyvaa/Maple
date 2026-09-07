@@ -38,7 +38,7 @@
 
 운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`, HOME 리그 순위표는 `HeadquartersLeaguePresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 
-2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시즌패스·탐험대 이름·마크 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 재화 HUD(`ResourceHudText`)를, 시설 영역 상단에는 거점 장식(`HomeCosmeticBadge`/`HomeCosmeticText`)을 둔다. 기존 엔티티 UUID와 콜백을 유지하며 엔티티 수는 191개다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
+2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시즌패스·탐험대 이름·마크 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를, 시설 영역 상단에는 거점 장식(`HomeCosmeticBadge`/`HomeCosmeticText`)을 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
 
 2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2.html`의 L 행 중 우편함을 M등급으로 조정한 14개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, ShopUI, TransferMarketUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, SeasonPassUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 계획서의 버튼 재편·탭 이동·색상 변경은 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다.
 
@@ -402,3 +402,31 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 정비와 캐릭터 상세는 데이터 렌더를 전체 외형 사전 로딩으로 막지 않는다. 선택된 한 명의 미리보기만 기존 개별 로더가 준비한다.
 - 탐험 대원·리그 후보·소대 편성은 표시 중인 카드와 선택 미리보기만 ApplyVisible로 외형을 로딩한다. 목록 밖 카드와 다음 페이지는 표시 시점에 준비하며 동일 셀·동일 외형의 중복 요청을 생략한다.
 - 우편함은 선택한 우편 분류, 이적시장은 조회 목록, 상점은 상품·구매 조건, 목표·이벤트·원정대 프로필은 각 기능의 기존 전용 조회를 사용한다. 전투 리플레이의 출전 인원 사전 로딩은 전투 시작에 필요한 데이터이므로 유지한다.
+
+### 참고용 UI 하이라키 분류
+
+`ui/` 아래에는 별도 `Reference.directory` 폴더 항목을 두지 않는다. 이전 빈 폴더 메타데이터는 Maker의 Mislocated Entries에 표시되어 제거했다. 참고 UI는 `ui/ReferenceUI.ui` 하나에 보관하며 하이라키에서는 `/ui/ReferenceUI` 아래 6개 컨테이너로 분류한다. WoodReference 5종과 미사용 기본 HUD의 기존 엔티티 516개를 보존하고, 중첩 UIGroup은 제거하여 최상위 ReferenceUI만 UIGroup을 가진다. 중복 슬롯 이름에는 번호를 붙여 각 슬롯과 자식이 보존되도록 했다.
+
+- `DefaultGroup`
+- `WoodReferenceButtonGroup`
+- `WoodReferenceDefaultGroup`
+- `WoodReferenceHUDGroup`
+- `WoodReferencePopupGroup`
+- `WoodReferenceToastGroup`
+
+ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활성이다. Maker 편집 모드에서 원하는 컨테이너를 활성화하여 확인한다. 플레이 시작 시 HideLegacyControls가 ReferenceUI 전체를 숨긴다. 병합 과정에서 엔티티 UUID를 새로 발급하고 내부 참조를 재연결했으며, LocalizedUIBindingData의 참고 UI 번역 경로 46개도 `/ui/ReferenceUI/...`로 갱신했다.
+
+### 차원결정 아이콘 (2026-09-08)
+
+- 원본 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-worldshop.png`에서 주변 효과를 제거한 투명 PNG `dimension-crystal-icon.png`를 사용한다.
+- `GrowthItemCatalogData.csv`의 `dimension_crystal` 행이 공용 아이콘 RUID `7bdd5d3d559c4817b9b4815083adb034`를 소유한다. 본부 상단과 상점 충전 확인 아이콘이 이 행을 참조한다.
+- 본부 상단은 차원결정 명칭 없이 38×38 아이콘과 보유량을 표시하며 각 재화의 수량 칸은 독립적으로 배치한다.
+
+- MCP 업로드로 발급했던 RUID는 Maker에서 `CannotLoad`를 반환하여 사용하지 않는다. Maker의 `Import From → Import Image`로 가져온 RUID `7bdd5d3d559c4817b9b4815083adb034`로 카탈로그와 본부 미리보기를 함께 교체했다.
+
+- 최종 검증: `.sprite` 항목 저장·분류 후 두 RUID의 타입이 `Sprite`로 확인됐다. `OPEN_PRODUCT_HOME` 진입 완료 후 본부 렌더러 RUID, 보유량 1000, 아이콘·수량의 동일 중심 y=-50을 로그로 확인했다. 메인 화면에서 두 아이콘의 렌더링도 확인했다.
+
+### 본부 재화 아이콘 정렬 및 에너지 이미지 (2026-09-08)
+
+- 차원결정 아이콘의 UITransform 피벗을 `(0.5, 0.5)`로 명시해 보유량과 동일한 세로 중심 `y=-50`에 맞춘다.
+- 에너지 아이콘은 금빛 결정 번개 형태의 투명 PNG로 교체한다. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`, Maker Import Image RUID는 `46964fa55d514bc0a76cec36bacfa6f7`이며 본부에서 38×38로 비율을 유지해 표시한다.

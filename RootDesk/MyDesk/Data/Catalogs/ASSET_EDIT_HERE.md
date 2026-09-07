@@ -23,6 +23,8 @@
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
+| 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
+| 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
 | 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다 |
 | 전투 스킬 수치·쿨다운 | `CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `CombatEffectData.csv` |
@@ -40,7 +42,7 @@
 - 모든 `SpriteRUID`, `TileSetRUID`, `TemplateRUID` 등의 사용 개수
 - 각 RUID를 쓰는 대표 엔티티 path 3개
 
-현재 `map01`은 MapleTile(`TileMapMode=0`)이며 주요 모델 배치는 `foothold` 62개, `rope` 62개, `mapobject` 35개, `staticnpc` 24개, `maplemaplayer` 8개, `tilemap` 8개, `portal` 7개입니다. 전체 반복 인스턴스를 바꿀 때는 원본 모델을, 특정 한 곳만 바꿀 때는 출력된 엔티티 path의 인스턴스를 수정합니다. `.map` JSON을 직접 고치지 말고 Maker 또는 MapBuilder를 사용합니다.
+현재 `map01`은 MapleTile(`TileMapMode=0`)이며 루트·단색 Background·SpawnLocation만 남긴 UI용 맵입니다. 중력은 0이며 레이어·타일·발판·로프·NPC·포털은 제거했습니다. 전체 반복 인스턴스를 바꿀 때는 원본 모델을, 특정 한 곳만 바꿀 때는 출력된 엔티티 path의 인스턴스를 수정합니다. `.map` JSON을 직접 고치지 말고 Maker 또는 MapBuilder를 사용합니다.
 
 ## 스킬 하나를 한눈에 찾기
 
@@ -89,3 +91,7 @@
 ### 배치 전투 표시 (2026-09-07)
 
 보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸과 불투명 배경은 `ExpeditionPresentationUI.ui`의 네이티브 PixelGUIRendererComponent로 표시합니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
+
+### 가져온 재화 이미지 항목
+
+Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔다. 로컬 파일은 `RootDesk/MyDesk/UIAssets/Currency/dimension-crystal-icon.sprite`와 `energy-icon.sprite`이며 RUID는 각각 `7bdd5d3d559c4817b9b4815083adb034`, `46964fa55d514bc0a76cec36bacfa6f7`이다. 가져온 뒤 Maker에서 저장해야 `.sprite` 항목이 로컬에 생성된다. `Mislocated`로 저장된 항목은 RUID를 바꾸지 않고 해당 폴더로 옮긴 뒤 Refresh한다.

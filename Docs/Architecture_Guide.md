@@ -375,7 +375,7 @@ CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cj
 
 UIBuilder로 `.ui`를 만들고 `*UILogic`은 DTO 렌더링만 담당하게 합니다. 콘텐츠 표시명과 아이콘은 presentation catalog에서 조회합니다. 서버 mutation은 Bridge의 새 요청과 전용 Application 유스케이스로 연결합니다.
 
-UI 에디터에서 만든 커스텀 그룹은 `UIGroupType.UIType`을 사용하고, 월드가 자동 생성한 삭제 불가 `DefaultGroup`만 `DefaultType`을 유지합니다. 그룹별 `GroupOrder`는 중복 없이 배정합니다. 독립 화면은 별도 `.ui`로 두되 숨김 상태에서 컨트롤러 생명주기가 멈추지 않도록 UIGroup 내부 컨트롤러가 아니라 항상 실행되는 UIShell `@Logic`이 자식 `ScreenRoot.Enable`을 관리합니다.
+UI 에디터에서 만든 커스텀 그룹은 `UIGroupType.UIType`을 사용합니다. 미사용 기본 HUD `DefaultGroup`과 WoodReference 5종은 `ui/ReferenceUI.ui`의 일반 컨테이너로 통합하며, 이 파일에는 최상위 `ReferenceUI`만 UIGroup을 가집니다. 참고 UI는 DefaultShow=false와 시작 시 숨김 처리로 플레이에서 비활성 상태를 유지합니다. 그룹별 `GroupOrder`는 중복 없이 배정합니다. 독립 화면은 별도 `.ui`로 두되 숨김 상태에서 컨트롤러 생명주기가 멈추지 않도록 UIGroup 내부 컨트롤러가 아니라 항상 실행되는 UIShell `@Logic`이 자식 `ScreenRoot.Enable`을 관리합니다.
 
 최상위 화면 진입은 `_UIScreenStateLogic:Navigate(...)`만 사용합니다. 모달의 화면 ID와 루트 경로는 `UIScreenStateLogic:GetModalRootMap()`이 단독 소유하며, `ResolveModalRootPath()`와 `HideModalRoots()`가 같은 맵을 사용해야 합니다. 새 모달을 추가하면서 별도 닫기 목록을 만들지 않습니다. `CountEnabledModalRoots()`는 이 정본의 실제 `ScreenRoot.Enable` 상태를 세고, 기본 화면은 0개·독립 모달은 1개, 본부에서 연 SCOUT·MAILBOX는 입력이 잠긴 본부 배경을 포함해 2개라는 소유권 불변식을 `LogOwnershipInvariant()`로 기록합니다. 등록 경로가 사라지면 `SetEnabled()`가 `DE-UI ROOT_MISSING`을 남겨 조용한 표시 실패를 허용하지 않습니다. State는 OverlayOwner를 역참조하지 않고, OverlayOwner만 State의 공개 조회를 사용합니다.
 

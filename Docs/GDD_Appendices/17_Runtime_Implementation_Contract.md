@@ -5,7 +5,7 @@
 
 ## 1. 실행 topology
 
-- `map01`은 `TileMapMode = 0` MapleTile presentation 공간이다.
+- `map01`은 `TileMapMode = 0`, Gravity=0인 최소 실행 공간이다. 기존 맵 레이어·지형·장식은 제거하고 맵 본체·단색 배경·시작 위치만 유지한다. 탐험대 조우·채광은 ClientOnly UI에서 표시한다.
 - 월드 동적 Entity에는 해당 맵 규칙에 맞는 Body를 사용한다.
 - 노드 그래프, 소대 AI와 전투 결과는 ServerOnly 논리 상태다.
 - 공유 map-root는 사용자별 Run, RNG, 보상과 NPC HP를 소유하지 않는다.

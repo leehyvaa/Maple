@@ -71,13 +71,13 @@ MapBuilder로 확인한 실제 값은 다음과 같다.
 
 | 항목 | 값 | 기술 영향 |
 |---|---:|---|
-| TileMapMode | 0, MapleTile | 횡스크롤 발판 맵 |
-| Gravity | 1 | 중력 사용 |
+| TileMapMode | 0, MapleTile | UI 게임 실행용 최소 맵; 모드 유지 |
+| Gravity | 0 | 발판 없는 실행 공간에서 낙하 방지 |
 | IsInstanceMap | false | 현재 맵은 Static Room 기본 맵 |
-| Tile | 629개 | 실제 지형 |
-| Foothold | 34개 | 이동·낙하·착지 기준 |
+| Tile | 0개 | 기존 가져오기 지형 제거 |
+| Foothold | 0개 | UI 연출에서 월드 발판 미사용 |
 
-동적 플레이어와 몬스터 Body는 RigidbodyComponent, 맵 지형은 TileMapComponent + FootholdComponent를 사용한다. KinematicbodyComponent나 SideviewbodyComponent를 섞지 않는다.
+기존 맵 레이어 8개와 장식·NPC·포털·로프·타일맵·커스텀 발판을 제거했다. 맵 본체, 단색 Background, SpawnLocation(0, 0)만 유지하며 맵 경계는 (-10, -6)~(10, 6)이다. 맵의 FootholdComponent는 빈 상태로 유지하고 기존 배경음 설정은 보존한다. MapleTile의 플레이어 Body 구성은 유지한다.
 
 던전 노드 그래프는 별도 탑다운 물리 맵이 아니다. 서버의 그래프 상태와 ClientOnly UI로 표현한다. 보스전이나 연출 전투를 물리 공간에서 보여 줄 때만 map01 또는 별도 MapleTile 전투 맵으로 전환한다.
 
@@ -1860,7 +1860,7 @@ SpawnByModelId parent는 nil이 아니다.
 4. 빈 RUID·중복 키·끊긴 참조를 콘텐츠 검증기가 차단하도록 유지한다.
 5. Stop → Refresh → build log → Play → runtime log → 실제 화면 순서로 검증한다.
 
-`map01`은 MapleTile 가져오기 맵이다. 배경을 바꾸기 위해 importer 관리 노드의 RUID를 일괄 치환하지 않고, 대규모 환경 변경은 새 맵을 가져온 뒤 게임 엔트리를 교체한다. 일부 반복 장식은 `.model` 인스턴스로 둔다.
+`map01`은 기존 가져오기 맵의 지형·장식을 제거한 최소 실행 맵이다. MapLayerComponent와 TileMapComponent는 없으며 단색 Background와 SpawnLocation만 맵 루트 아래에 둔다. 탐험대 조우·채광 장면은 ManualExplorationUI의 ActivityRoot에서 표시한다.
 
 ## 38. 씬 객체 소유권과 계층
 

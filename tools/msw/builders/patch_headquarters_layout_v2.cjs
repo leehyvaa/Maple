@@ -91,7 +91,7 @@ if (b.find(W+'/EnergyIcon')) {
     visible: true
   });
   b.patchComponent(W+'/EnergyIcon', S, {
-    ImageRUID: { DataId: '5c2a7c98187d4d26915a4bcb16640950' },
+    ImageRUID: { DataId: '46964fa55d514bc0a76cec36bacfa6f7' },
     Color: { r: 1, g: 1, b: 1, a: 1 },
     Type: 0,
     RaycastTarget: false,

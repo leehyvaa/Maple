@@ -10,6 +10,12 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent ResourceHudText = "cdcfc539-81bc-47a4-858e-2342b0e557b3"
 
+	property TextGUIRendererComponent EnergyHudText = "fdc6979c-2d60-4ae6-b924-fda0e9465f84"
+
+	property TextGUIRendererComponent DimensionCrystalHudText = "3d58adb3-1a5f-4725-a99a-95a45bdeef32"
+
+	property SpriteGUIRendererComponent DimensionCrystalIcon = "bbcbdb77-76ec-4986-ac2c-0dc2e60382e4"
+
 	property TextGUIRendererComponent StateText = "1777dccf-779b-4182-8170-481e472f85fb"
 
 	property ButtonComponent CloseButton = "97e9b86a-f5bf-4483-b2bf-35f37528447c"
@@ -209,7 +215,23 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyResourceHud(any gold, any energy, any wallet)
 		-- Always-on product-home strip: gold, energy, and premium cash.
-		_ResourceHudPresentationLogic:ApplyToText(self.ResourceHudText, gold, energy, wallet, true)
+		local fields = _ResourceHudPresentationLogic:ParseWalletFields(energy, wallet)
+		if isvalid(self.ResourceHudText) then
+			self.ResourceHudText.Text = tostring(gold or 0)
+		end
+		if isvalid(self.EnergyHudText) then
+			self.EnergyHudText.Text = tostring(fields.energyCurrent) .. "/" .. tostring(fields.energyMax)
+		end
+		if isvalid(self.DimensionCrystalHudText) then
+			self.DimensionCrystalHudText.Text = tostring(fields.dimensionCrystal)
+		end
+		if isvalid(self.DimensionCrystalIcon) then
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			local ruid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, "dimension_crystal")
+			if ruid ~= "" then
+				self.DimensionCrystalIcon.ImageRUID = DataRef(ruid)
+			end
+		end
 		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "HQ")
 	end
 
