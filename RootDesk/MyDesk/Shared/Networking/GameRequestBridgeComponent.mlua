@@ -1,6 +1,21 @@
 @Component
 script GameRequestBridgeComponent extends Component
 
+	property table PlacementCells = nil
+
+	@ExecSpace("Server")
+	method void RequestPlacement(integer first, integer second, integer third)
+		-- Sender identity comes from the RPC context, never a client supplied user ID.
+		if self.Entity.PlayerComponent.UserId ~= senderUserId then return end
+		local cells, seen = {first, second, third}, {}
+		for _, cell in ipairs(cells) do
+			if cell < 1 or cell > 33 or seen[cell] or _PlacementCombatGridLogic:IsReserved(cell) then return end
+			seen[cell] = true
+		end
+		self.PlacementCells = cells
+		log("DE-PLACEMENT FORMATION_ACCEPTED cells=" .. tostring(first) .. "," .. tostring(second) .. "," .. tostring(third))
+	end
+
 	property string LastOperation = ""
 
 	property string LastPayloadJson = ""

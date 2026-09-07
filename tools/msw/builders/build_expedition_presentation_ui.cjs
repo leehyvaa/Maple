@@ -13,6 +13,7 @@ const R = {
   base: "b44742a7c3de2604ba4999a54ae0b4ed",
   battleForest: "2d0a6f543b184cacbe0e127e1c2daed5",
   battleGround: "2b73e2c6c05143a192ea6d1a08966349",
+  placementHex: "6aab22e3e8cf4ea891cbb50f2ef9745e",
 };
 // Static frame RUIDs are intentional for SpriteGUIRenderer: the old direct
 // animationclip showed only a dark shadow layer in this UI replay canvas.
@@ -52,7 +53,8 @@ function sprite(path, options = {}) {
 function avatar(path, look, options = {}) {
   b.avatar(path, { anchor: options.anchor || "middle-center", pos: options.pos || [0, 0],
     rect_size: options.rect_size || [320, 480], pivot: options.pivot || [0.5, 0.5],
-    preserve_avatar: 1, raycast: false, enable: options.enable ?? true });
+    preserve_avatar: 1, flip_x: options.flip_x ?? false,
+    raycast: false, enable: options.enable ?? true });
   b.addComponent(path, "MOD.Core.CostumeManagerComponent", {
     "@type": "MOD.Core.CostumeManagerComponent", DefaultEquipUserId: "", UseCustomEquipOnly: true,
     CustomBodyEquip: look.body, CustomHairEquip: look.hair, CustomFaceEquip: look.face,
@@ -205,6 +207,98 @@ sprite("SafeArea/NodeScreen/BattlePanel/SkillEffect", { pos: [0, -15], rect_size
   image_ruid: "3c24dba83be3485b9f42f4d1bb55c8f1", enable: false });
 b.patchComponent("SafeArea/NodeScreen/BattlePanel/SkillEffect", "MOD.Core.SpriteGUIRendererComponent",
   { AnimClipPlayType: 0, PlayRate: 1.35, PreserveSprite: 1 });
+
+// Deployment board: client-side placement is deliberately isolated from the
+// replay actors so their existing motion cues cannot overwrite a chosen cell.
+b.empty("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot", { anchor: "stretch", enable: true });
+b.patch("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot", { display_order: 650 });
+sprite("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/Dimmer", {
+  // This opaque layer deliberately replaces the old side-scroll replay scene.
+  anchor: "stretch", image_ruid: R.base, color: "#071426", alpha: 1, raycast: true,
+});
+sprite("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame", {
+  pos: [0, 10], rect_size: [1380, 790], image_ruid: R.large, color: "#F3F8FF", alpha: 1,
+});
+text("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/Title", "전투 배치", {
+  anchor: "top-center", pos: [0, -58], rect_size: [940, 60], size: 46, bold: true,
+  color: "#1E355A", outline: true, outline_color: "#FFFFFF", outline_width: 2,
+  bestfit: true, min_size: 34, max_size: 46, overflow: 1,
+});
+text("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/Guide", "캐릭터를 선택한 뒤 빈 육각 칸을 눌러 이동하세요", {
+  anchor: "top-center", pos: [0, -120], rect_size: [1040, 42], size: 28, bold: true,
+  color: "#506787", bestfit: true, min_size: 22, max_size: 28, overflow: 1,
+});
+sprite("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface", {
+  pos: [0, -48], rect_size: [1140, 610], image_ruid: R.inner, color: "#DCEBFA", alpha: 1,
+});
+text("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/ZoneLabel", "아군 배치 구역", {
+  anchor: "top-center", pos: [0, -42], rect_size: [760, 38], size: 27, bold: true,
+  color: "#345B86", bestfit: true, min_size: 21, max_size: 27, overflow: 1,
+});
+
+// Seven/ six staggered columns make a 33-cell hexagonal board. Each button is
+// wider than the project's 88 px mobile touch target, while the image child
+// provides the actual hexagonal appearance.
+[
+  [-345, -230, -115, 0, 115, 230, 345],
+  [-287.5, -172.5, -57.5, 57.5, 172.5, 287.5],
+  [-345, -230, -115, 0, 115, 230, 345],
+  [-287.5, -172.5, -57.5, 57.5, 172.5, 287.5],
+  [-345, -230, -115, 0, 115, 230, 345],
+].forEach((row, rowIndex) => {
+  const y = 175 - rowIndex * 94;
+  const rowStart = [1, 8, 14, 21, 27][rowIndex];
+  row.forEach((x, columnIndex) => {
+    const cellIndex = rowStart + columnIndex;
+    const cellPath = `SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/Cell${cellIndex}`;
+    button(cellPath, "", {
+      anchor: "middle-center", pos: [x, y], rect_size: [108, 88], font_size: 16,
+      // Button owns the hit area only. Its renderer must remain fully transparent.
+      image_ruid: "", bg_color: "#FFFFFF", alpha: 0, color: "#315D91",
+    });
+    b.patchComponent(cellPath, "MOD.Core.ButtonComponent", { Transition: 0 });
+    // Simple preserves the whole hex silhouette; this artwork is not a 9-slice panel.
+    if (b.find(`${cellPath}/Label`)) b.remove(`${cellPath}/Label`);
+    sprite(`${cellPath}/HexImage`, {
+      anchor: "middle-center", pos: [0, 0], rect_size: [108, 88],
+      image_ruid: R.placementHex, sprite_type: 0, raycast: false,
+    });
+    ["HexTop", "HexTopRight", "HexBottomRight", "HexBottom", "HexBottomLeft", "HexTopLeft"]
+      .forEach(name => { if (b.find(`${cellPath}/${name}`)) b.remove(`${cellPath}/${name}`); });
+  });
+});
+avatar("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/GuardianAvatar", LOOK.guardian,
+  { pos: [-230, -201], pivot: [0.5, 0], rect_size: [96, 126], flip_x: true });
+avatar("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/ScoutAvatar", LOOK.scout,
+  { pos: [0, -201], pivot: [0.5, 0], rect_size: [96, 126], flip_x: true });
+avatar("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/MageAvatar", LOOK.mage,
+  { pos: [230, -201], pivot: [0.5, 0], rect_size: [96, 126], flip_x: true });
+// Enemy units occupy the upper-right cells of the same board. Their positions
+// are visual-only for this phase; the existing server combat result pipeline remains unchanged.
+sprite("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/EnemySlime1", {
+  pos: [115, 175], pivot: [0.5, 0], rect_size: [88, 74], image_ruid: SLIME.stand,
+});
+sprite("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/EnemySlime2", {
+  pos: [172.5, 81], pivot: [0.5, 0], rect_size: [88, 74], image_ruid: SLIME.stand,
+});
+sprite("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/EnemySlime3", {
+  pos: [230, -13], pivot: [0.5, 0], rect_size: [88, 74], image_ruid: SLIME.stand,
+});
+for (let index = 1; index <= 3; index++) {
+  b.patchComponent(`SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/EnemySlime${index}`,
+    "MOD.Core.SpriteGUIRendererComponent", { FlipX: false, FlipY: false, Type: 0 });
+}
+b.empty("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector", {
+  anchor: "bottom-center", pos: [0, 34], rect_size: [980, 96],
+});
+[
+  ["Guardian", -300, "리온 · 가디언", R.selected],
+  ["Scout", 0, "로빈 · 스카우트", R.button],
+  ["Mage", 300, "루미 · 메이지", R.button],
+].forEach(([key, x, label, image]) => button(
+  `SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector/${key}Button`, label,
+  { pos: [x, 0], rect_size: [270, 88], font_size: 23, image_ruid: image, bg_color: "#FFFFFF" }
+));
 sprite("SafeArea/NodeScreen/BattlePanel/ControlDock", {
   anchor: "bottom-center", pos: [0, 18], rect_size: [850, 116],
   image_ruid: R.info, color: "#FFFFFF", alpha: 1, raycast: false,
@@ -287,6 +381,9 @@ b.write(OUTPUT, {
     MainWindow: "MainWindow",
     AvatarStage: "AvatarStage", GuardianAvatar: "AvatarStage/GuardianAvatar",
     ScoutAvatar: "AvatarStage/ScoutAvatar", MageAvatar: "AvatarStage/MageAvatar",
+    PlacementGuardianAvatar: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/GuardianAvatar",
+    PlacementScoutAvatar: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/ScoutAvatar",
+    PlacementMageAvatar: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/MageAvatar",
     GuardianPortrait: "SafeArea/HomeScreen/GuardianCard/Avatar",
     ScoutPortrait: "SafeArea/HomeScreen/ScoutCard/Avatar",
     MagePortrait: "SafeArea/HomeScreen/MageCard/Avatar",
@@ -319,6 +416,9 @@ b.write(OUTPUT, {
       : "SafeArea/SquadScreen/SquadBackButton",
     ReplayExitButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton",
     SpeedButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/SpeedButton",
+    PlacementGuardianButton: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector/GuardianButton",
+    PlacementScoutButton: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector/ScoutButton",
+    PlacementMageButton: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector/MageButton",
     ResultClaimButton: "SafeArea/ResultScreen/ResultClaimButton",
     ErrorDismissButton: "ErrorOverlay/ErrorDismissButton",
     GoldText: "SafeArea/HomeScreen/GoldPanel/GoldText",

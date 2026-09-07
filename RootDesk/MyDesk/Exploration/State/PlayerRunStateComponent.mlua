@@ -415,8 +415,15 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildCurrentBattleSnapshots(table partyIn, table fallbackSnapshots)
-		-- Delegates authoritative combat snapshot creation to the shared member-HP domain.
-		return _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(partyIn, fallbackSnapshots)
+		-- The authenticated session placement becomes immutable battle input.
+		local result = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(partyIn, fallbackSnapshots)
+		local bridge = self.Entity:GetComponent("script.GameRequestBridgeComponent")
+		if result.ok and bridge ~= nil then
+			for index, snapshot in ipairs(result.snapshots or {}) do
+				snapshot.placementCell = (bridge.PlacementCells or {})[index]
+			end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

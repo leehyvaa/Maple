@@ -46,6 +46,22 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property ButtonComponent Formation3Button = "ecda9f95-87da-43f1-8cb7-6384436a688a"
 
+	property ButtonComponent ManualEmergencyExit1Button = "baa6483e-252b-4f15-a1ec-3a3e2f0c4b54"
+
+	property ButtonComponent ManualEmergencyExit2Button = "a862e5a8-c71f-494f-ba95-3c85554d1d16"
+
+	property ButtonComponent ManualEmergencyExit3Button = "89326fe9-c8aa-401d-82f7-f7f233f55aa5"
+
+	property Entity ManualEmergencyConfirmRoot = "dc4e5a40-801c-44cc-b565-2e52f2a1a9b4"
+
+	property TextGUIRendererComponent ManualEmergencyConfirmTitle = "b03abb5f-f5de-47a8-953c-18587e497c32"
+
+	property TextGUIRendererComponent ManualEmergencyConfirmBody = "5ceb17ed-caa0-4228-916c-0c3ee1b02fb9"
+
+	property ButtonComponent ManualEmergencyConfirmYesButton = "fefc9640-2dcd-4f66-8bd8-f384814068a3"
+
+	property ButtonComponent ManualEmergencyConfirmNoButton = "fc2fa97b-5a58-48f9-9def-fba11112999f"
+
 	property ButtonComponent ManualButton = "7f87f6f2-2655-4341-b1bf-2f5992b75c3f"
 
 	property ButtonComponent AutoButton = "e6ed2529-da56-46e6-b473-cb31181cd962"
@@ -81,6 +97,8 @@ script ExpeditionDispatchUILogic extends Logic
 	property boolean ManualOccupied = false
 
 	property string ManualSquadId = ""
+
+	property string PendingManualEmergencyRunId = ""
 
 	property any RosterCharacters = nil
 
@@ -360,6 +378,66 @@ script ExpeditionDispatchUILogic extends Logic
 				dungeonName = _PresentationCopyCatalogLogic:ContentText(
 					"dungeon", run.dungeonId or "DUN_LOW_FOREST",
 					run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.dispatch.017")) }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenManualEmergencyExit(integer index)
+		-- Opens a destructive-action confirmation only for the squad that owns the current manual run.
+		if self.RequestPhase ~= "IDLE" then return end
+		local squad = self:GetSquad(index)
+		local run = self:GetManualRun()
+		if squad == nil or run == nil or squad.squadId ~= self.ManualSquadId then return end
+		self.PendingManualEmergencyRunId = run.runId or ""
+		if self.PendingManualEmergencyRunId == "" then return end
+		self.ManualEmergencyConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.014")
+		self.ManualEmergencyConfirmBody.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_body")
+		self.ManualEmergencyConfirmYesButton.Entity.TextGUIRendererComponent.Text =
+			_PresentationCopyCatalogLogic:Text("ui.manual.abandon_yes")
+		self.ManualEmergencyConfirmNoButton.Entity.TextGUIRendererComponent.Text =
+			_PresentationCopyCatalogLogic:Text("ui.manual.abandon_no")
+		self.ManualEmergencyConfirmRoot.Enable = true
+		log("DE-DISPATCH MANUAL_EMERGENCY_CONFIRM_OPEN runId=" .. tostring(self.PendingManualEmergencyRunId)
+			.. " squad=" .. tostring(squad.squadId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseManualEmergencyExit()
+		self.ManualEmergencyConfirmRoot.Enable = false
+		self.PendingManualEmergencyRunId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmManualEmergencyExit()
+		-- Fully releases the manual slot: active runs are abandoned first, while an already finished
+		-- run claims its existing result without abandoning it. The lifecycle support reloads the dispatch DTO.
+		if self.RequestPhase ~= "IDLE" or self.PendingManualEmergencyRunId == "" then return end
+		local active = self.Snapshot ~= nil and self.Snapshot.activeRun or nil
+		local run = active ~= nil and active.run or nil
+		if run == nil or (run.runId or "") ~= self.PendingManualEmergencyRunId then
+			self:CloseManualEmergencyExit()
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. "MANUAL_RUN_STALE"
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
+			return
+		end
+		self.ManualEmergencyConfirmRoot.Enable = false
+		local version = active.version or run.version or 1
+		if active.state == "FINISHED_UNCLAIMED" then
+			self.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
+			_GameRequestBridgeExplorationLogic:RequestClaimResult(bridge, run.runId, version,
+				"dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid())
+		else
+			self.RequestPhase = "COMMAND:ABANDON_MANUAL_EMERGENCY"
+			_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, run.runId, "ABANDON_RUN", "",
+				version, "dispatch-manual-emergency-abandon-" .. _UtilLogic:NewGuid())
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
+		self:RenderSquadOverview()
+		log("DE-DISPATCH MANUAL_EMERGENCY_REQUEST phase=" .. tostring(self.RequestPhase)
+			.. " runId=" .. tostring(run.runId))
 	end
 
 	@ExecSpace("ClientOnly")

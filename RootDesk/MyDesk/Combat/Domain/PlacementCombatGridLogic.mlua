@@ -1,0 +1,167 @@
+@Logic
+script PlacementCombatGridLogic extends Logic
+
+	property table Distances = nil
+	property table Neighbors = nil
+
+	method void EnsureGeometry()
+		-- Cache the finite board once; pathfinding does not cross reflected methods per edge.
+		if self.Distances ~= nil then return end
+		self.Distances, self.Neighbors = {}, {}
+		local cells = {}
+		for cell = 1, 33 do cells[cell] = self:Cell(cell) end
+		for first = 1, 33 do
+			self.Distances[first], self.Neighbors[first] = {}, {}
+			for second = 1, 33 do
+				local a, b = cells[first], cells[second]
+				local q, r = a.q - b.q, a.r - b.r
+				local distance = math.max(math.abs(q), math.abs(r), math.abs(q + r))
+				self.Distances[first][second] = distance
+				if distance == 1 then table.insert(self.Neighbors[first], second) end
+			end
+		end
+	end
+
+	method table Cell(integer cell)
+		-- Odd rows have six cells; axial coordinates share the UI's 7/6/7/6/7 layout.
+		local starts = {1, 8, 14, 21, 27}
+		for row = 4, 0, -1 do
+			if cell >= starts[row + 1] and cell <= 33 then
+				local column = cell - starts[row + 1]
+				return { q = column - math.floor(row / 2), r = row,
+					x = -345 + column * 115 + (row % 2) * 57.5, y = 175 - row * 94 }
+			end
+		end
+		return { q = 0, r = 0, x = 0, y = 0 }
+	end
+
+	method integer Distance(integer first, integer second)
+		self:EnsureGeometry()
+		return (self.Distances[first] or {})[second] or 1000
+	end
+
+	method boolean IsReserved(integer cell)
+		-- Reserve all five opponent slots even for a three-monster encounter.
+		return cell == 5 or cell == 12 or cell == 19 or cell == 6 or cell == 13
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitializeUnits(table units, table snapshots)
+		-- Keep loadouts/stats intact and replace only the old continuous spatial state.
+		local partyCells, enemyCells = {28, 30, 32, 27, 33}, {5, 12, 19, 6, 13}
+		local occupied, partyIndex, enemyIndex = {}, 0, 0
+		for _, unit in ipairs(units) do
+			local cell = 0
+			if unit.team == "PARTY" then
+				partyIndex += 1
+				cell = (snapshots[partyIndex] or {}).placementCell or partyCells[partyIndex] or 0
+				if cell < 1 or cell > 33 or cell ~= math.floor(cell) or self:IsReserved(cell) or occupied[cell] then
+					cell = partyCells[partyIndex] or 0
+				end
+			else
+				enemyIndex += 1
+				cell = enemyCells[enemyIndex] or 0
+			end
+			if cell == 0 or occupied[cell] then
+				for fallback = 33, 1, -1 do
+					if not occupied[fallback] and not self:IsReserved(fallback) then cell = fallback break end
+				end
+			end
+			occupied[cell] = true
+			unit.cell = cell
+			local point = self:Cell(cell)
+			unit.gridQ, unit.gridR = point.q, point.r
+			unit.rangeCells = 1
+			unit.positionMilli = math.floor(self:Cell(cell).x * 10)
+			unit.nextCellMoveTick = 1
+			unit.knockbackMilli = 0
+		end
+		log("DE-PLACEMENT SERVER_GRID units=" .. tostring(#units) .. " range=1 partyFixed=true")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NearestEnemy(table units, table source)
+		-- A stationary party member always selects an adjacent enemy before a distant one.
+		local nearest, best = nil, 1000
+		for _, candidate in ipairs(units) do
+			if candidate.alive and candidate.team ~= source.team then
+				local q, r = source.gridQ - candidate.gridQ, source.gridR - candidate.gridR
+				local distance = math.max(math.abs(q), math.abs(r), math.abs(q + r))
+				if distance < best then nearest = candidate best = distance end
+			end
+		end
+		return nearest
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NextCell(table units, table source, table target)
+		-- Breadth-first search routes around living occupants; never overlaps or jumps a cell.
+		self:EnsureGeometry()
+		local distances, neighbors = self.Distances, self.Neighbors
+		local occupied, seen, queue, firstStep = {}, {}, {source.cell}, {}
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.id ~= source.id then occupied[unit.cell] = true end
+		end
+		seen[source.cell] = true
+		local head = 1
+		while head <= #queue do
+			local current = queue[head]
+			head += 1
+			if current ~= source.cell and distances[current][target.cell] == 1 then
+				return firstStep[current]
+			end
+			for _, nextCell in ipairs(neighbors[current]) do
+				if not seen[nextCell] and not occupied[nextCell] then
+					seen[nextCell] = true
+					firstStep[nextCell] = firstStep[current] or nextCell
+					table.insert(queue, nextCell)
+				end
+			end
+		end
+		return source.cell
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Approach(table ctx, table unit, table target)
+		-- Characters never move. Monsters advance at most one cell per decision interval.
+		if unit.team == "PARTY" or self:Distance(unit.cell, target.cell) <= 1 then return false end
+		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
+		if ctx.tick < (unit.nextCellMoveTick or 1) then return true end
+		local slow = unit.statuses["SLOW"]
+		local speedBp = slow ~= nil and math.max(1, ctx.basisPoints - slow.magnitudeBp) or ctx.basisPoints
+		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
+		local nextCell = self:NextCell(ctx.units, unit, target)
+		if nextCell == unit.cell then
+			-- If this opponent is fully surrounded, try another reachable party member.
+			for _, candidate in ipairs(ctx.units) do
+				if candidate.alive and candidate.team ~= unit.team then
+					nextCell = self:NextCell(ctx.units, unit, candidate)
+					if nextCell ~= unit.cell then break end
+				end
+			end
+		end
+		if nextCell ~= unit.cell then
+			local fromCell = unit.cell
+			unit.cell = nextCell
+			local point = self:Cell(nextCell)
+			unit.gridQ, unit.gridR = point.q, point.r
+			unit.positionMilli = math.floor(self:Cell(nextCell).x * 10)
+			ctx.pushCue({type = "CELL_MOVE", tick = ctx.tick, unitId = unit.id, fromCell = fromCell, cell = nextCell})
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Candidates(table units, table source, string team)
+		-- Enemy effects and attacks share the same one-cell boundary; ally support keeps its rules.
+		local result = {}
+		for _, candidate in ipairs(units) do
+			if candidate.alive and candidate.team == team
+				and (team == source.team or self:Distance(source.cell, candidate.cell) == 1) then
+				table.insert(result, candidate)
+			end
+		end
+		return result
+	end
+
+end

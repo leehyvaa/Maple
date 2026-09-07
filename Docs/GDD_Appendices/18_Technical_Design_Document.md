@@ -906,7 +906,7 @@ custom AttackComponent
 ### 14.3 step과 budget
 
 - headless combat은 20Hz, stepMs = 50이다.
-- 전투 기준 길이는 18 world units다.
+- 전투 기준 공간은 7-6-7-6-7행의 33칸 육각 보드다.
 - live combat 보조 로직은 OnUpdate(delta) accumulator + MaxStepsPerFrame을 쓴다.
 - 밀린 step을 한 frame에 무한 처리하지 않는다.
 - duration tick 상한을 넘으면 timeout 처리한다.
@@ -1880,15 +1880,17 @@ SpawnByModelId parent는 nil이 아니다.
 - 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 변경한 도메인 집합을 명시해 원자 저장한다. 전체 계정 13개 key 저장은 의도적으로 `SaveEveryDomainAtomicAndWait`를 호출한 경우에만 허용한다.
 - CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 중앙 저장소 로더와 콘텐츠 예상 개수 검증에 함께 등록한다.
 
-## 평지 전투 책임 분리
+## 배치 전투 책임 분리
 
 | leaf | 책임 |
 |---|---|
-| `CombatSpatialCatalogLogic` | 공간·무기 reach 데이터 검증/조회 |
-| `HeadlessCombatEngagementLogic` | 무대 전역 최근접 타겟·도발 락 해석 |
-| `CombatColliderLogic` | 몸통·공격 x 구간, 안정 정렬, `maxTargets` |
+| `PlacementCombatGridLogic` | 33칸 좌표·인접 사거리 1·점유·몬스터 경로 탐색 |
+| `PlacementCombatPresenterLogic` | 보드 배우·HP·공격 및 피해 cue 표시, 기존 횡스크롤 배우 차단 |
+| `CombatSpatialCatalogLogic` | 기존 스킬·투사체 호환 수치 검증/조회 |
+| `HeadlessCombatEngagementLogic` | 칸 거리 최근접 타겟·도발 락 해석 |
+| `CombatColliderLogic` | 인접 칸 후보, 안정 정렬, `maxTargets`, 칸 착탄 |
 | `HeadlessCombatActionLogic` | IDLE→CHASE→WINDUP→RESOLVING→RECOVERY |
-| `HeadlessCombatEffectLogic` | 피해, i-frame, 넉백, 도발, 위치 변경 |
+| `HeadlessCombatEffectLogic` | 피해, i-frame, 회복·상태·도발; 배치 전투의 위치 변경·넉백 비활성화 |
 | `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
 
 `CombatDeterminismFixtureLogic.RunDiagnostics`는 Maker 서버에서 생산 코드를 같은 시드로 두 번
@@ -1897,3 +1899,6 @@ SpawnByModelId parent는 nil이 아니다.
 `combat_regression.cjs`는 현재 소스, 런타임 로그, 기대 지문 JSON의 버전·핀·시나리오 집합을
 1:1 대조하며 하나라도 오래됐으면 `RUNTIME_LOG_STALE`, 결과가 다르면
 `FINGERPRINT_MISMATCH`로 실패한다.
+
+
+배치 규칙 검증은 Maker 서버의 `CombatFixtureLogic:RunPlacementRegression()`으로 수행합니다. 일반 속성·임시 피해감소·보스·다수 유닛·라이벌·HP 0 진입의 6개 시나리오를 같은 시드로 각각 두 번 실행하여 결과와 cue의 결정성, 아군 고정, 몬스터 인접 한 칸 이동, 점유 충돌 없음, 공격 사거리 1, 기존 횡 이동 cue 미발생을 검사합니다. 이전 횡 전투 기대 지문은 새 규칙의 통과 근거로 사용하지 않습니다.

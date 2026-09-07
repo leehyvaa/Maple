@@ -611,62 +611,16 @@ else:
 - 늦게 합류한 소대는 실제 보스 세션 참여 틱 비율을 피해·탱킹·힐 세 항목에 먼저 적용한 뒤 동일한 정규화 공식을 사용합니다.
 - 화면 밖 경쟁 소대에 재생 가능한 전투 기록이 없는 경우에는 결정론적 전투력·체력·지능 대체값으로 세 항목을 구성합니다. 실제 전투 기록이 생긴 소대는 대체값을 사용하지 않고 기록된 피해·탱킹·유효 회복량으로 교체합니다.
 
-## 5.x 평지 x축 콜라이더 판정
+## 5.x 배치 전투 거리·이동 판정
 
-- 몸통 구간: `[x - bodyWidth/2, x + bodyWidth/2]`
-- 정면 공격 박스: 오른쪽 `[x, x + reach]`, 왼쪽 `[x - reach, x]`
-- 겹침: `attack.minX <= body.maxX && body.minX <= attack.maxX`
-- 동률: `abs(target.x - source.x)` 오름차순 후 `stableIndex` 오름차순
-- `SINGLE`: 첫 대상 1명
-- `AREA`: 앞의 정렬 순서대로 `maxTargets`명
-
-y 좌표·`boxHeight`·`bodyHeight`는 연출/데이터 호환용이며 명중 판정에는 사용하지 않는다.
-원거리 기본공격의 투사체 정사각형 한 변은 `bodyWidth * PROJECTILE_SIZE_BP / 10000`이다.
-성공한 피격 뒤 `HIT_IFRAME_TICKS` 동안 재피격을 막고, 살아 있는 몬스터는
-`KNOCKBACK_MILLI`만큼 공격자 반대 방향으로 밀되 무대 경계에서 clamp한다.
-
-### 무대 전역 감지와 cue 예산
-
-순찰(PATROL)은 11차에서 완전히 제거됐다. 살아 있는 적이 하나라도 있으면 FSM은 무대 전역
-`[-ARENA_MAX, +ARENA_MAX]`에서 최근접 적을 즉시 선택하고 tick 1부터 `MOVE_TO`로 접근한다.
-감지 실패·순찰 이탈 상태는 존재하지 않는다.
-
-클라이언트 좌표는 `px = (positionMilli / (ARENA_MAX - ARENA_MIN)) × ARENA_TRAVEL_X + laneX`로
-유도한다. 0 milli = 화면 중앙이며 몬스터 전용 X 클램프는 없다.
-
-첫 `WINDUP` 회귀 창은 조우 종류별 4키가 소유한다(12차): `FIRST_WINDUP_TICK_MIN/MAX_NODE`(30~50),
-`FIRST_WINDUP_TICK_MIN/MAX_RIVAL`(1~10). 11차
-실측 기준은 몬스터 노드 41틱, 라이벌 대치 시작 1틱이며 창은 `1~45`틱이다.
-
-리플레이 cue 수는 `MAX_CUES`보다 작아야 하고 `droppedCues=0`이어야 한다. 피해 이벤트 수와
-`DAMAGE` cue 수가 다르거나 cue가 한 건이라도 드롭되면 `budgetOk=false`이며 릴리스 게이트
-실패다. 대표 결정론 시나리오는 추가로 `MAX_CUES × 0.6` 이하를 유지한다.
-
-### 이동 스텝 상한 (8차)
-
-접근·후퇴 한 스텝의 이동량은 `moveSpeed × min(경과 틱, MOVE_STEP_MAX_TICKS)`이다. 경과 틱은
-`tick - lastMovementTick`이며 `lastMovementTick`이 없으면 `MOVE_STEP_MAX_TICKS`를 기본값으로
-쓴다. 이산 이벤트 스케줄러는 `MOVING` 상태 유닛의 다음 이동 틱
-(`lastMovementTick + MOVE_STEP_MAX_TICKS`)을 깨우기 후보로 포함하므로, 결정 간격까지 건너뛰어
-한 번에 큰 변위를 몰아주는 순간이동이 생기지 않는다.
-
-`MOVE_SAMPLE` 사이 좌표 변화는 클라이언트가 보간한다. 따라서 통상 이동은 위 상한 안에
-있어야 하고, 즉시 적용되는 위치 변경은 `TELEPORT` · `KNOCKBACK` · `FORCED_MOVE` cue를 동반한
-경우만 허용한다.
-
-### 후퇴 규칙 (8차, D2)
-
-후퇴는 **PARTY 원거리 유닛**만, **`tick < nextActionTick`(쿨타임 중)**에만 성립한다. 근접
-유닛은 후퇴 대상이 아니다. 이동량은 다음 상한 안으로 클램프한다.
-
-```text
-retreatLimit = min(preferredRangeMilli, ResolveReachMilli(unit, skill) - RETREAT_BOX_MARGIN_MILLI)
-allowance    = retreatLimit - 현재 거리
-allowance <= 0  → 후퇴하지 않음
-```
-
-이 클램프는 후퇴 뒤에도 대상이 공격 박스에 남는 것을 보장한다(`IsTargetInAttackBox == true`).
-쿨타임이 끝난 틱에는 후퇴를 시도하지 않고 박스 안이면 즉시 `WINDUP`으로 전이한다.
+- 판정 공간: 33칸 육각 보드(7-6-7-6-7행). 축 좌표 `q,r`의 거리는 `max(abs(dq), abs(dr), abs(dq+dr))`입니다.
+- 모든 캐릭터의 공격 사거리: 인접 1칸. 무기 reach·박스 폭으로 늘어나지 않습니다.
+- 아군 캐릭터: 시작 배치 칸 고정. 접근·후퇴·위치 변경 효과와 넉백을 적용하지 않습니다.
+- 몬스터: 살아 있는 유닛이 점유한 칸을 피해 경로를 찾고 판단 주기마다 최대 한 칸씩 이동합니다. 감속은 이동 간격에 적용합니다.
+- 적 공격 후보는 인접 칸으로 제한한 뒤 기존 스킬 선택·최대 대상 수·피해 공식을 사용합니다. 아군 회복·보호막은 기존 지원 대상 규칙을 사용합니다.
+- 피격 무적시간은 기존 `HIT_IFRAME_TICKS`를 유지합니다.
+- 서버가 `SPAWN.cell`과 `CELL_MOVE.fromCell/cell`을 발행하고 보드는 동일한 칸 좌표를 재생합니다.
+- `droppedCues=0`, `damageCueCount=damageEventCount`, `budgetOk=true`를 검증합니다.
 
 ### 전투 진입 HP 보정 (8차, D1)
 
@@ -678,7 +632,4 @@ allowance <= 0  → 후퇴하지 않음
 
 ### 원거리 착탄
 
-무기 `reachMilli`는 공격 시작 가능 거리일 뿐 타격 박스 폭이 아니다. 투사체는 발사 시점의
-대상 x를 착탄 좌표로 저장하고 정수식 `ceil(distance / speed)`로 비행 틱을 정한다. 착탄 시
-`[landingX - size/2, landingX + size/2]`와 적 몸통 구간을 다시 겹침 검사한다. 원래 대상이
-죽었더라도 박스에 다른 적이 있으면 스킬 규칙으로 맞히며, 후보가 없으면 빗나간다.
+원거리 기본공격·스킬도 인접 1칸에서만 시작합니다. 서버 투사체는 대상의 `landingCell`과 비행 틱을 저장하며, 착탄 때 그 칸에 살아 있는 적이 있는지 확인합니다. 원래 대상이 죽거나 이동했더라도 해당 칸의 적을 다시 판정하며 빈 칸이면 빗나갑니다. 기존 x축 투사체 연출은 보드에서 실행하지 않습니다.

@@ -227,3 +227,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 첫 명령은 CSV 열 수, UserDataSet·LocaleDataSet UUID, manifest 등록·최소 행·PK 중복, 문구 key 누락·고아, 코드 내 한국어 리터럴, raw RUID, 클래스 순환과 계층 역참조를 함께 검사합니다. 두 번째 명령은 사람이 검토할 DB 인벤토리이고, 세 번째 명령은 데이터로 옮길 후보 숫자·ID·인라인 표를 우선순위로 보여 줍니다. 새 UI 문구를 대량 이관할 때만 `node tools/msw/builders/sync_ui_copy_catalog.cjs`를 실행하고 생성된 `ko`/`en` 행을 검수합니다. 그 다음 Maker에서 Stop → Refresh Workspace → Build Error 0 → Play → runtime Error 0과 `DE-ARCH PROJECT_READY`를 확인합니다.
 
 전체 클래스 책임과 저장 흐름은 `Docs/Architecture_Guide.md`, 상세 에셋 교체는 `Docs/Asset_Management_Guide.md`, 저장 payload 계약은 `Docs/GDD_Appendices/02_DB_Table_Spec.md`를 봅니다.
+
+### 배치 전투 공간 규칙 (2026-09-07)
+
+현재 전투는 `PlacementCombatGridLogic`의 33칸 육각 보드와 인접 1칸 사거리를 사용합니다. 기존 무기 reach·x축 스폰·후퇴 수치를 수정해도 배치 전투의 캐릭터 사거리나 위치는 바뀌지 않습니다. 기본 공격력·공격 주기·스킬·피해·회복·상태 수치는 기존 데이터가 계속 소유합니다. 몬스터의 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS`를 기준으로 감속을 반영합니다.

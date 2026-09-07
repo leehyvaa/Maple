@@ -53,6 +53,10 @@ script HeadlessCombatEffectLogic extends Logic
 		if target == nil then
 			return
 		end
+		if source.cell ~= nil and target.team ~= source.team then
+			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
+			if math.max(math.abs(q), math.abs(r), math.abs(q + r)) ~= 1 then return end
+		end
 		if effect.condition == "TARGET_NEAREST" then
 			local nearest = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, source, tick)
 			if nearest == nil or nearest.id ~= target.id then
@@ -89,6 +93,8 @@ script HeadlessCombatEffectLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyRepositionKindEffect(table sourceIn, table target, table effect, table cues, integer tick)
 		local source = sourceIn
+		-- Placement combat fixes character cells; the spatial child of a skill is retired.
+		if source.cell ~= nil then return end
 
 			local offset = math.max(0, effect.offsetMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"))
 			local direction = target.positionMilli >= source.positionMilli and 1 or -1
@@ -126,7 +132,8 @@ script HeadlessCombatEffectLogic extends Logic
 			local candidates = {}
 			for _, candidate in ipairs(units) do
 				if candidate.alive and candidate.team ~= source.team
-					and math.abs(candidate.positionMilli - source.positionMilli) <= radiusMilli then
+					and ((source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell, candidate.cell) == 1)
+					or (source.cell == nil and math.abs(candidate.positionMilli - source.positionMilli) <= radiusMilli)) then
 					table.insert(candidates, candidate)
 				end
 			end
@@ -325,7 +332,8 @@ script HeadlessCombatEffectLogic extends Logic
 				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
 			local nextTarget = nil
 			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team == chainTarget.team and visited[candidate.id] ~= true then
+				if candidate.alive and candidate.team == chainTarget.team and visited[candidate.id] ~= true
+					and (source.cell == nil or _PlacementCombatGridLogic:Distance(source.cell, candidate.cell) == 1) then
 					if nextTarget == nil
 						or math.abs(candidate.positionMilli
 							- chainTarget.positionMilli)
@@ -349,12 +357,13 @@ script HeadlessCombatEffectLogic extends Logic
 		local source = sourceIn
 		if effect.kind == "SPAWN_PROJECTILE" then
 			if #projectiles < _CombatRuntimeCatalogLogic:GetInteger("MAX_PROJECTILES") then
-				local distance = math.abs(target.positionMilli - source.positionMilli)
+				local distance = source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell, target.cell) * 1000
+				or math.abs(target.positionMilli - source.positionMilli)
 				local speed = math.max(1, math.floor(effect.speedMilliPerTick
 					or _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")))
 				local flightTicks = math.max(1, math.floor((distance + speed - 1) / speed))
 				table.insert(projectiles, { sourceId = source.id, targetId = target.id,
-					launchPositionMilli = source.positionMilli,
+					launchPositionMilli = source.positionMilli, landingCell = target.cell,
 					landingPositionMilli = target.positionMilli,
 					sourceBodyWidthMilli = source.bodyWidthMilli,
 					projectileKind = effect.projectileKind,
@@ -370,6 +379,8 @@ script HeadlessCombatEffectLogic extends Logic
 					flightTicks = flightTicks })
 			end
 		elseif effect.kind == "MOVE" then
+			-- Retired horizontal displacement; remaining sequence effects still execute.
+			if source.cell ~= nil then return end
 			source.positionMilli = math.max(_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
 				math.min(_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"),
 					source.positionMilli + effect.distanceMilli))
