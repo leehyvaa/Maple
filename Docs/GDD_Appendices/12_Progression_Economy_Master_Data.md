@@ -80,6 +80,9 @@
 
 | 회수 성과 | ID/등급 | 경험치 |
 | --- | --- | --- |
+| 하급 마나석 | `low_mana_stone` | 7 |
+| 중급 마나석 | `mid_mana_stone` | 10 |
+| 상급 마나석 | `high_mana_stone` | 15 |
 | 하급 광석 | `low_ore` | 7 |
 | 상급 광석 | `high_ore` | 10 |
 | 희귀 자원 | `rare_resource` | 30 |
@@ -97,8 +100,14 @@
 
 
 - 경험치는 아이템을 **던전에서 회수한 시점에 한 번만** 지급합니다. 장비를 장착·분해하거나 스킬석을 사용할 때 다시 지급하지 않습니다.
-- 비상 탈출/리타이어/타임아웃의 보전율을 적용한 뒤 실제 인벤토리에 들어온 수량만 경험치로 환산합니다.
+- 비상 탈출/리타이어/타임아웃의 보전율 적용 후 지급 수량으로 경험치를 계산합니다. 자동 환전된 마나석은 지갑 수량 대신 `cargo.manaSettlement.rows`의 수량을 읽어 경험치를 보존합니다.
 - `expedition_token`, 승급 인장, 초월 핵, 스카우트권, 마법각인 주문서는 경험치로 환산하지 않습니다.
+
+#### 마나석 자동 환전과 추가 드롭
+
+- 신규 cargo 구성 시 `ManaStoneSettlementPolicyLogic`이 보전율 적용 후의 하급·중급·상급 마나석을 전량 메소로 환전합니다. `SettlementRuleData.MANA_STONE_EXCHANGE_RATES`의 개당 환율은 각각 **100 / 1,000 / 10,000 메소**입니다.
+- 환전 내역은 `cargo.manaSettlement`(`schemaVersion=1`, `rows`, `totalMeso`)에 고정하고, 환전액을 `cargo.gold`에 합산합니다. 세 마나석의 `cargo.walletRewards` 값은 0으로 만들어 중복 지급하지 않습니다. 이미 생성된 cargo를 재시도할 때 새 환율로 다시 계산하지 않습니다.
+- `ManaStoneGradeUpDropPolicyLogic`은 승리한 전투의 처치 몬스터별로 하급→중급, 중급→상급 마나석 **1개** 추가 드롭을 판정합니다. `ExplorationNumericRuleData.MANA_STONE_GRADE_UP_DROP_CHANCE_BP`는 **400bp(4%)**이며 허용 범위는 300~500bp입니다. 상급 이상 몬스터와 보상 배율이 100% 미만인 반복 전투는 대상에서 제외합니다. battleKey별 중복 기록을 막고 결정적 보상 롤을 사용합니다.
 
 #### 던전 1회당 경험치 목표
 

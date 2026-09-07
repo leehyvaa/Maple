@@ -24,6 +24,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 스킬 슬롯 승급 해금 차수·슬롯 성격 | `SkillSlotUnlockData.csv`. `minPromotion`이 해금 승급 차수, `slotCount`가 해금 후 슬롯 수(= 그 행이 여는 슬롯 번호), `activeAllowed`가 액티브 허용, `topAllowed`가 최상급 등급 허용입니다. `activeAllowed` 개수는 `SkillSystemRuleData.MAX_EQUIPPED_ACTIVE`와, `topAllowed` 개수는 `MAX_EQUIPPED_TOP`과 일치해야 하며 어긋나면 카탈로그가 `DE-DATA SKILL_GROWTH_RULE_INVALID`로 로드에 실패합니다 |
 | 스킬 정의·표시·연출·구버전 ID | `SkillCatalogData.csv`, `SkillPresentationData.csv`, `SkillVisualData.csv`, `SkillAliasData.csv` |
 | 슬롯 스킬 숙련도 곡선·배율 | `SkillMasteryRuleData.csv`. `requiredExp`는 **그 레벨에서 다음 레벨로** 가는 비용이고 최대 레벨 행은 `0`으로 상한을 표시합니다. `powerBp`는 피해·회복·보너스 스탯 같은 출력 필드를, `sensitiveBp`는 경감·저항·지속시간에 쓰이며 쿨타임에는 나눠서 적용합니다. 상한·돌 경험치·런 분배 비율·교체 환급 비율은 `SkillSystemRuleData.csv`의 `MASTERY_MAX_LEVEL`·`MASTERY_STONE_EXP`·`MASTERY_RUN_EXP_SHARE_BP`·`MASTERY_SWAP_REFUND_BP`입니다 |
+| 마법각인 정제 하락 방지 비용 | `SkillSystemRuleData.csv`의 `ENGRAVING_PROTECTED_REFINE_GOLD_COST` (현재 10,000 메소) |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
 | 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
 | 장비 분해 레벨별 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `ResourceLedgerData.csv`, `InventoryOperationRuleData.csv` |
@@ -60,13 +61,15 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 수동 탐험 화면 테마·선 굵기·색·캐릭터 좌표·미니게임 경로와 연출 수치 | `ManualPresentationRuleData.csv`, `ManualThemeColorData.csv`, `ManualActorLayoutData.csv`, `ManualMiniGamePatternData.csv`, `ManualStyleColorData.csv` |
 | 몬스터·조우·던전별 이벤트·히든 보스·함정 | `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `MonsterEncounterPoolData.csv`, `MonsterDropData.csv`, `DungeonHiddenBossPoolData.csv`, `EventData.csv`, `EventChoiceData.csv`, `EventPoolData.csv`, `TrapData.csv` |
 | 전투 시뮬레이션 한계·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격 기본값·단위 변환·역할 별칭 | `CombatRuntimeRuleData.csv`, `CombatRoleAliasData.csv` |
+| 마나석 자동 환전 | `SettlementRuleData.csv`의 `MANA_STONE_EXCHANGE_RATES` (하급/중급/상급 100/1,000/10,000 메소). 보전율 적용 후 수량을 환전하고 cargo 영수증으로 경험치 수량을 보존한다 |
+| 상위 등급 마나석 추가 드롭 | `ExplorationNumericRuleData.csv`의 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP` (현재 400bp, 허용 300~500bp). 하급/중급 몬스터 대상이며 보상 감쇠 전투는 제외 |
 | 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
 | 계수 자원·상점·entitlement 검증·시즌·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
 | 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
-| 플레이어 저장 key·스키마·크기 제한 | `PersistenceDomainData.csv` |
+| 플레이어 저장 key·스키마·크기 제한 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트). 현재 ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
 | RPC rate limit | `RequestRateLimitData.csv` |

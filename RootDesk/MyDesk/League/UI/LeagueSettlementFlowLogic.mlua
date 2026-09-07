@@ -10,6 +10,10 @@ script LeagueSettlementFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	property string AckReturnStage = ""
 
+	property integer AckTimerId = 0
+
+	property boolean AckTimedOut = false
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms league settlement flow coordinator ready on client.
@@ -31,12 +35,13 @@ script LeagueSettlementFlowLogic extends Logic
 		if self.ActiveFlow ~= nil and self.ActiveFlow.settlementId == (settlement.settlementId or "") then
 			self.ActiveFlow.onFinished = onFinished or self.ActiveFlow.onFinished
 			self.ActiveFlow.returnAction = returnAction ~= "" and returnAction or self.ActiveFlow.returnAction
-			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", _HttpService:JSONEncode({
+			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe({
 				settlement = settlement
-			}))
+			})))
 			return true
 		end
 
+		self:ClearAckTracking()
 		self.ActiveFlow = {
 			settlement = settlement,
 			league = leagueData,
@@ -46,9 +51,9 @@ script LeagueSettlementFlowLogic extends Logic
 		}
 		log("DE-LEAGUE SETTLEMENT_FLOW_STARTED id=" .. tostring(self.ActiveFlow.settlementId)
 			.. " returnAction=" .. tostring(self.ActiveFlow.returnAction))
-		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", _HttpService:JSONEncode({
+		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe({
 			settlement = settlement
-		}))
+		})))
 		return true
 	end
 
@@ -72,9 +77,9 @@ script LeagueSettlementFlowLogic extends Logic
 			return
 		end
 
-		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_STANDINGS_TRANSITION", _HttpService:JSONEncode({
+		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_STANDINGS_TRANSITION", _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe({
 			settlement = settlement
-		}))
+		})))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -84,30 +89,69 @@ script LeagueSettlementFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearAckTracking()
+		-- Invalidates outstanding callbacks and releases the timer on completion or session end.
+		if self.AckTimerId > 0 then _TimerService:ClearTimer(self.AckTimerId) end
+		self.AckTimerId = 0
+		self.PendingAckActionId = ""
+		self.AckTimedOut = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RestoreAckInput()
+		-- Restores the existing confirmation control without replaying a screen transition.
+		local buttonEntity = self.AckReturnStage == "STAGE2"
+			and _LeagueStandingsTransitionUILogic.ActionButtonEntity
+			or _LeagueMatchSettlementUILogic.NextButtonEntity
+		if isvalid(buttonEntity) and buttonEntity.ButtonComponent ~= nil then
+			buttonEntity.ButtonComponent.Enable = true
+		end
+		log("DE-LEAGUE ACK_INPUT_RESTORED stage=" .. self.AckReturnStage)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnAckTimeout(string actionId)
+		-- Keeps the request correlation alive for a late success, while allowing an explicit retry.
+		if self.ActiveFlow == nil or self.PendingAckActionId ~= actionId then return end
+		self.AckTimerId = 0
+		self.AckTimedOut = true
+		self:RestoreAckInput()
+		log_warning("DE-LEAGUE SETTLEMENT_ACK_TIMEOUT actionId=" .. actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Prevents a previous play session from consuming a later session's ACK.
+		self:ClearAckTracking()
+		self.ActiveFlow = nil
+		self.AckReturnStage = ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RequestSettlementAck(string returnStage)
 		-- Sends the settlement ACK RPC with clientActionId tracking and timeout recovery.
-		if self.ActiveFlow == nil or self.PendingAckActionId ~= "" then
+		if self.ActiveFlow == nil or (self.PendingAckActionId ~= "" and not self.AckTimedOut) then
 			return
 		end
 
+		self.AckReturnStage = returnStage
 		local player = _UserService.LocalPlayer
 		if not isvalid(player) then
+			self:RestoreAckInput()
 			return
 		end
 
 		local bridge = player.GameRequestBridgeComponent
 		if bridge == nil then
+			self:RestoreAckInput()
 			return
 		end
 
-		self.AckReturnStage = returnStage
+		self:ClearAckTracking()
 		self.PendingAckActionId = "league-ack-" .. _UtilLogic:NewGuid()
 		local currentActionId = self.PendingAckActionId
-		_TimerService:SetTimerOnce(function()
-			if self.PendingAckActionId == currentActionId then
-				log_warning("DE-LEAGUE SETTLEMENT_ACK_TIMEOUT actionId=" .. tostring(currentActionId))
-				self.PendingAckActionId = ""
-			end
+		self.AckTimerId = _TimerService:SetTimerOnce(function()
+			self:OnAckTimeout(currentActionId)
 		end, 5.0)
 
 		_GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement(
@@ -135,15 +179,11 @@ script LeagueSettlementFlowLogic extends Logic
 			return
 		end
 
-		self.PendingAckActionId = ""
+		self:ClearAckTracking()
 
 		if envelope.ok ~= true then
 			log_warning("DE-LEAGUE SETTLEMENT_ACK_FAILED code=" .. tostring(envelope.code))
-			local action = self.AckReturnStage == "STAGE2"
-				and "OPEN_LEAGUE_STANDINGS_TRANSITION"
-				or "OPEN_LEAGUE_MATCH_SETTLEMENT"
-			_UIScreenStateLogic:Navigate(action,
-				_HttpService:JSONEncode({ settlement = self.ActiveFlow.settlement }))
+			self:RestoreAckInput()
 			return
 		end
 

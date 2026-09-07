@@ -473,10 +473,10 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 | PlayerCore | 계정 초기화·진행·설정·dataVersion | 4KB 안팎 |
 | Characters | 캐릭터 인스턴스·성장·상태 | 필요 시 분할 |
 | Resources | 재화·AppliedOperationIds | 4KB 안팎 |
-| Squads | 3개 소대·편성·자동 탐험 연결 | 4KB 안팎 |
-| ActiveRun | 계정당 수동 Run 1개·version·bounded replay. 자동 Run은 저장하지 않음 | 50KB 미만 |
-| Inventory | 장비·소비·잠금·기간 | 필요 시 분할 |
-| PendingJobs | 소대별 자동 탐험(전략·결과 DTO)·시설 수명주기 잡·이적시장 outbox·AppliedOps | 48KB 경고 / 64KB 상한 |
+| Squads | 정규 소대 1개·리그 전용 편성·자동 탐험 연결·구형 특수편성 호환 데이터 | 24KiB 경고 / 30KiB 상한 |
+| ActiveRun | 계정당 수동 Run 1개·version·bounded replay. 자동 Run은 저장하지 않음 | 160KiB 경고 / 192KiB 상한 |
+| Inventory | 장비·소비·잠금·기간·pendingEngravingChoice | 64KiB 경고 / 128KiB 상한 |
+| PendingJobs | 소대별 자동 탐험(전략·결과 DTO)·시설 수명주기 잡·이적시장 outbox·AppliedOps | 48KiB 경고 / 64KiB 상한 |
 | RunHistory | 최근 N개 bounded ring | bounded |
 | QuestProgress | 퀘스트 진행·주기·보상 수령 | bounded |
 | AchievementProgress | 업적 진행·주기·보상 수령 | bounded |
@@ -1121,7 +1121,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 |---|---|
 | 원정대 운영실 | 정비하기·탐험하기·이적시장·우편함·시즌패스 등 상위 진입 |
 | 정비하기 | 대원·교관(목록/상세/배정/해제)·성장·장비·탐험 편성 프리셋 관리 |
-| 탐험하기 | 3개 소대 현황 → 던전 선택 → 수동/자동 방식 선택 |
+| 탐험하기 | 정규 소대 1개 현황 → 던전 선택 → 수동/자동 방식 선택 |
 | 수동 노드맵 | 규모별 그래프, 대원 marker 이동, 발견 정보와 경쟁 소대 표시 |
 | 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |
 | 정산·자동 결과 | 결과 수령, 취소, 재접속 복구와 원정 지도 복귀 |
@@ -1291,7 +1291,7 @@ stop
 
 ### 22.3 핵심 case
 
-- 시작 캐릭터 3명과 3개 소대 슬롯 bootstrap
+- 시작 캐릭터 3명과 정규 소대 1개 슬롯 bootstrap
 - 13·18·21노드 그래프와 대응 간선 무결성 검증
 - 규모별 총 4·6·8개 소대, 공개 사용자 snapshot 우선·서버 생성 소대 보완
 - 등급·테마별 몬스터 풀과 다수 몬스터 조우
@@ -1311,7 +1311,7 @@ stop
 
 ## 23. 현재 제품 구현 기준
 
-- 신규 로그인 → 시작 캐릭터 3명 자동 지급 → 3개 소대와 원정대 운영실 진입
+- 신규 로그인 → 시작 캐릭터 3명 자동 지급 → 정규 소대 1개와 원정대 운영실 진입
 - 계정당 수동 탐험 1개, 소대별 자동 탐험 저장·취소·완료·재개
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임

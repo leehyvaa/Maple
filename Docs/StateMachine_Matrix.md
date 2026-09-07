@@ -174,7 +174,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 시즌 없음 | `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 카탈로그 로드 성공 | 최하위 등급(BRONZE) 시즌 1 생성. 시드에서 상대 11팀 로스터와 30라운드 대진을 결정적으로 저작 | `REGULAR` 라운드 1 |
-| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 `specialFormations.LEAGUE`에 저장하고 `squad-league`를 확정 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
+| `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 활성 pendingSettlement 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 `specialFormations.LEAGUE`에 저장하고 `squad-league`를 확정 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
 | `REGULAR`, pendingMatch 없음 | `BeginMatch(autoProgress=false)` | ActiveRun 상태가 `NONE`/`CLAIMED`가 아님 | 진행권을 소모하거나 pendingMatch를 만들지 않고 `LEAGUE_RUN_IN_PROGRESS` | 현재 상태 유지 |
 | pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·리그 전용 편성 저장 성공 | `squad-league` ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
 | pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | — | 리그가 run을 만들지 않는다. 자동 파견 화면이 `squad-league`로 전략·에너지·잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
@@ -184,13 +184,18 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | pendingMatch 열림 | 소대 배정 실패, `StartRun` 실패, 또는 시작된 run payload 누락 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
 | pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성이고 `progressMode == "MANUAL"` | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
 | pendingMatch 열림 (`AUTO`) | 자동 파견 정산 (`RequestClaimAutoExploration` → `SettleAutoMatch`) | pendingMatch 활성이고 `progressMode == "AUTO"` | 자동 잡의 `result.settlement.cargo`와 `result.report.summary.outcomeCode`를 같은 성과 점수로 환산한 뒤 수동과 동일한 라운드 해소 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| pendingSettlement 활성 | `BeginMatch` | 미확인 결산 존재 | `LEAGUE_SETTLEMENT_PENDING`, 진행권 소비·다음 경기 시작 차단 | 현재 상태 유지 |
+| `COMPLETE` + pendingSettlement 활성 | `EnsureSeason` | 미확인 결산 존재 | 시즌 교체를 보류하여 결산 DTO 보존 | `COMPLETE` 유지 |
+| pendingSettlement 활성 | `AcknowledgeLeagueSettlement` | settlementId 일치 | pending 비활성화·`lastAcknowledgedSettlementId` 저장 후 `EnsureSeason` 호출(시즌 완료 시 즉시 롤오버). 실패 시 pending/이전 ACK를 복구; 같은 ID 재요청은 중복 ACK로 처리 | 결산 확인 완료 또는 새 시즌 `REGULAR` |
 | pendingSettlement 활성 + HOME | HOME 리그 snapshot 렌더 | `settlement.available == true` | HOME 순위표만 렌더하고 정산 모달은 자동으로 열지 않는다 | HOME 유지 |
 | pendingSettlement 활성 + League 명시 진입 | `OPEN_LEAGUE_ENTRY` → `GetLeagueEntry` | `settlement.available == true` | League entry root를 넘기고 `LeagueSettlementFlowLogic`이 경기 정산을 시작, 복귀 액션을 `OPEN_LEAGUE_ENTRY`로 기록 | `LEAGUE_MATCH_SETTLEMENT` |
+| 결산 ACK 대기 | 5초 타임아웃 | 같은 요청 ID 대기 중 | 버튼 재활성화, 늦은 응답을 위해 ID 유지. 재시도 시 새 ID로 교체 | 재시도 가능 |
+| 결산 ACK 타임아웃 | 늦은 성공 ACK | 재시도 전의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
 | pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비운 뒤 명시된 `returnAction`으로 Navigate. League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류) | `COMPLETE` |
 | `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |
-| `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | — | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
+| `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 활성 pendingSettlement 없음 | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
 | 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
 | 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
 

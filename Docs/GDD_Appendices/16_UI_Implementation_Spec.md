@@ -24,7 +24,7 @@
 | 버튼 | 이동 |
 |---|---|
 | 정비하기 | 원정대 관리 |
-| 탐험하기 | 3개 소대 현황 |
+| 탐험하기 | 정규 소대 1개 현황 |
 | 이적시장 | 캐릭터 매물과 입찰 |
 | 우편함 | 받은 알림 |
 | 상점 | 차원 결정 충전·차원 결정 상점·원정 보급 상품과 보유 편의 아이템 |
@@ -95,24 +95,25 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 
 탐험대 리그 경기(수동 또는 자동)가 종료되고 정산이 완료되었을 때 실행되는 **1단계 결산 모달**이다.
 
-- 진입: `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", "")`
-- 구성: `ScreenRoot/Dim` + `ModalPanel/Header` + `SummaryCard`(조우 던전 정보, 라운드, 획득 승점) + `RankPanel`(조우 6팀 순위, 마크, 팀명, 성과 점수) + `DetailPanel`(정상 탈출, 회수 자원, 토큰, 보스 토벌 등 성과 점수 환산 명세) + `NextButton`([다음]).
-- 데이터 바인딩: `LeagueSettlementFlowLogic`이 서버에서 수신한 `settlement` DTO를 `LeagueMatchSettlementUILogic:Open(settlement, onNext)`으로 전달하여 화면을 렌더링합니다.
-- 조작 및 화면 전이: [다음] 버튼 클릭 시 `onNext` 콜백을 트리거하여 2단계 순위 변동 화면(`LeagueStandingsTransitionUI`)으로 전이합니다.
+- 진입: `LeagueSettlementFlowLogic`이 `settlement` DTO를 `{ settlement = ... }` JSON으로 감싸 `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", payloadJson)` 호출.
+- 바인딩 구조: `ScreenRoot/Window/TierRoundText`, `Window/MatchPanel/Row01`~`Row06`(조우 6팀 순위·마크·팀명·성과 점수), `Window/PlayerSummary/PlacementCard`(순위·승점), `PlayerSummary/BreakdownPanel`(탈출·자원·토큰·상대 처치·보스·합계), `Window/NextButton`([다음]).
+- 데이터 바인딩: 라우터가 `LeagueMatchSettlementUILogic:Open(string payloadJson)`을 호출하고, 뷰가 JSON의 `settlement`를 디코드하여 렌더링합니다.
+- 조작 및 화면 전이: [다음] 버튼 클릭 시 `LeagueSettlementFlowLogic:OnStage1NextClicked()`를 호출하여 2단계 순위 변동 화면(`LeagueStandingsTransitionUI`)으로 전이합니다.
 - 정규 리그가 아닌 플레이오프 또는 단일 경기 모드일 경우 순위 변동 화면을 건너뛰고 즉시 ACK 및 복귀를 수행할 수 있습니다.
 
 ### 2.5 리그 12팀 순위 변동 연출 화면 (`LeagueStandingsTransitionUI`)
 
 매치 결산 후 현재 라운드의 결과가 12팀 전체 리그 순위표에 반영되는 과정을 시각화하는 **2단계 애니메이션 연출 모달**이다.
 
-- 진입: `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_STANDINGS_TRANSITION", "")`
-- 구성: `ScreenRoot/Dim` + `ModalPanel/Header` + `StandingsPanel`(12팀 순위 카드 슬롯, 이전 순위·변동 화살표·새 순위·마크·팀명·승점) + `TierIndicator`(승격권/잔류권/강등선 구분선) + `ActionButton`([확인]/[건너뛰기]).
+- 진입: `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_STANDINGS_TRANSITION", payloadJson)` (`payloadJson`은 `{ settlement = ... }` JSON; 뷰 진입 시그니처는 `LeagueStandingsTransitionUILogic:Open(string payloadJson)`).
+- 바인딩 구조: `ScreenRoot/Window/TierSeasonText`, `Window/StandingsPanel`(12팀 순위 행), `Window/StatusText`, `Window/ActionButton`([확인]/[건너뛰기]).
 - 연출 및 애니메이션 (`LeagueStandingsTransitionAnimatorLogic`):
   - 이전 라운드 순위표 상태에서 시작하여, 각 팀의 순위 변동 롤/슬라이드 모션을 단계적으로 재생합니다.
   - 연출 도중 `ActionButton`([건너뛰기])을 누르면 애니메이션을 즉시 완료 상태(최종 순위표)로 건너뜁니다.
   - 연출이 완료되면 버튼이 [확인]으로 전환됩니다.
+- ACK 대기·복구: 5초 타임아웃이면 확인 버튼을 다시 활성화하고 요청 ID를 유지해 늦은 성공 응답을 받습니다. 재시도는 새 요청 ID를 사용하며 이전 시도의 응답은 무시합니다. 실패 응답은 재진입 연출 없이 확인 버튼을 복구하고, 완료·새 flow·세션 종료 시 타이머와 추적 상태를 정리합니다.
 - 서버 ACK 및 화면 복귀:
-  - [확인] 클릭 시 즉시 버튼을 비활성화하여 중복 클릭을 방지하고, `GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement`를 서버에 전송합니다.
+  - [확인] 클릭 시 즉시 버튼을 비활성화하여 중복 클릭을 방지하고, `LeagueSettlementFlowLogic:OnStage2ConfirmClicked()` → `RequestSettlementAck()` → `GameRequestBridgeLeagueLogic:RequestAcknowledgeLeagueSettlement` 순서로 서버에 전송합니다.
   - 서버 ACK 성공 시 두 결산 모달(`LeagueStandingsTransitionUI`, `LeagueMatchSettlementUI`)을 닫고, `LeagueSettlementFlowLogic`에 지정된 `returnAction`으로 화면 소유권을 복구합니다 (리그 명시 진입 시 `OPEN_LEAGUE_ENTRY`, 자동탐험 완료 시 `OPEN_PRODUCT_HOME`, 후속 레벨업 성장 큐 대기 시 성장 큐 진행 후 복귀).
 
 ## 3. 공통 화면 상태
@@ -298,7 +299,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
       - 1회 클릭: 해당 소켓 선택 및 하이라이트 전환
       - 더블 클릭 (0.35초 이내) 또는 `옵션 변경` 버튼: 해당 소켓 대상 효과변경 모드 진입
       - `수치 재설정` 버튼: 점유된 소켓에 한해 정제석 수치 재설정 모드 진입
-    - **혼돈 주문서 선택 팝업**: 이전 옵션 카드와 신규 옵션 카드를 나란히 노출하여 [기존 옵션 유지(`KEEP`)]와 [새 옵션 적용(`APPLY`)] 중 유저가 직접 선택할 수 있다.
+    - **혼돈 주문서 선택 팝업**: 이전 옵션 카드와 신규 옵션 카드를 나란히 노출하여 [기존 옵션 유지(`KEEP_PREVIOUS`)]와 [새 옵션 적용(`APPLY_CANDIDATE`)] 중 유저가 직접 선택할 수 있다.
     - **정제석 수치 하락 방지 체크박스**: 수치 재설정 패널에서 체크박스 선택 시 10,000 메소를 소비하여 이전 수치보다 낮은 수치가 나오지 않도록 보호한다.
   - **승급 팝업**: 레벨 10 미달 상태에서도 승급 팝업을 열어 필요 레벨(Lv 10) 및 던전 승급 재료/메소 요구량과 보유량을 확인할 수 있으며, 조건 미달 시 확정 버튼이 비활성화된다.
   - **숙련도 팝업 진입 버튼**: 스킬 박스 블록 안에 `+` 버튼(`SkillBoxContainer/MasteryOpenButton`)을 두고, 누르면 별도 루트 UI `SkillMasteryUI`가 열린다. 정비 탭이 이미 들고 있는 클라이언트 스냅샷과 스킬 항목을 그대로 넘기므로 진입 시 서버 조회가 없다.

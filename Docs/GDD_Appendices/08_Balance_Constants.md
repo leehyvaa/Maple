@@ -130,7 +130,7 @@
 | 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
 | 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 5 / 1개 (`CASH_ENGRAVING_CHAOS`) |
 | 마법각인 정제석 캐시 상점가 | 차원 결정 6 / 1개 (`CASH_ENGRAVING_REFINE`) |
-| `ENGRAVING_REFINE_PROTECT_MESO_COST` | 10,000 Meso (정제석 수치 하락 방지 보호 비용) |
+| `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 10,000 Meso (정제석 수치 하락 방지 보호 비용) |
 
 숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
 `SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.

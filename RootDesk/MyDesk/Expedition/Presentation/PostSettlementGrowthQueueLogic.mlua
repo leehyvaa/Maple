@@ -263,7 +263,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.Phase = "SUMMARY"
 		self.ProcessedAny = true
 		log("DE-GROWTH-Q SUMMARY character=" .. tostring(payload.characterId)
-			.. " level=" .. tostring(payload.level))
+			.. " level=" .. tostring(payload.level)
+			.. " gained=" .. tostring(payload.gainedStatsText) .. " skillChoice=" .. tostring(payload.hasSkillChoice))
 		_UIScreenStateLogic:Navigate("OPEN_LEVEL_UP_SUMMARY", _HttpService:JSONEncode(payload))
 	end
 
@@ -350,7 +351,11 @@ script PostSettlementGrowthQueueLogic extends Logic
 			end
 			self.Snapshot = payload
 			local character = self:FindCharacter(self.CurrentCharacterId)
-			local offer = self.LastResolvedOffer
+			local offers = character ~= nil and character.pendingLevelUps ~= nil
+				and character.pendingLevelUps.offersById or nil
+			local offer = offers ~= nil and offers[self.CurrentOfferId] or nil
+			if offer == nil then offer = self.LastResolvedOffer end
+			self.LastResolvedOffer = offer
 			if character ~= nil and offer ~= nil then
 				self:ShowLevelUpSummary(character, offer)
 			else

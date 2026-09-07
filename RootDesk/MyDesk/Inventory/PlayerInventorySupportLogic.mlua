@@ -313,7 +313,7 @@ script PlayerInventorySupportLogic extends Logic
 		if item == nil or item.kind ~= "EQUIPMENT" then
 			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
-		if item.locked == true then
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
 			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
 		end
 		local scrollId = "engraving_scroll_chaos"
@@ -389,7 +389,7 @@ script PlayerInventorySupportLogic extends Logic
 		if item == nil or item.kind ~= "EQUIPMENT" then
 			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
-		if item.locked == true then
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
 			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
 		end
 		local normalizedScrollItemId = string.lower(scrollItemId or "")
@@ -465,7 +465,7 @@ script PlayerInventorySupportLogic extends Logic
 		if item == nil or item.kind ~= "EQUIPMENT" then
 			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
-		if item.locked == true then
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
 			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
 		end
 		local stoneId = "engraving_refine_stone"
@@ -520,6 +520,13 @@ script PlayerInventorySupportLogic extends Logic
 			rolledTier = rolledTier,
 			finalTier = finalTier
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPendingEngravingChoice(table data, string itemInstanceId)
+		-- Treats an unresolved chaos choice as a mutation lock without changing the user's lock flag.
+		local pending = data ~= nil and data.pendingEngravingChoice or nil
+		return pending ~= nil and pending.itemInstanceId == itemInstanceId
 	end
 
 	@ExecSpace("ServerOnly")
@@ -628,9 +635,20 @@ script PlayerInventorySupportLogic extends Logic
 		if pending == nil or pending.token ~= token then
 			return { ok = false, code = "CHAOS_CHOICE_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
-		local item = data.items[pending.itemInstanceId]
+		local item = data.items ~= nil and data.items[pending.itemInstanceId] or nil
 		if item == nil or item.kind ~= "EQUIPMENT" then
-			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
+			if choice ~= "KEEP_PREVIOUS" then
+				return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
+			end
+			-- A legacy orphan can be dismissed, but never recreates equipment or refunds a consumed roll.
+			data.pendingEngravingChoice = nil
+			data.appliedOps[operationId] = true
+			data.dataVersion = (data.dataVersion or 1) + 1
+			data.lastActionId = operationId
+			log("DE-GDD09 CHAOS_ORPHAN_CLEARED item=" .. tostring(pending.itemInstanceId))
+			return { ok = true, code = "OK", mutated = true, itemMutated = false,
+				version = data.dataVersion, choice = choice, orphanCleared = true,
+				itemInstanceId = pending.itemInstanceId }
 		end
 		self:EnsureItemEngravingSockets(item)
 		local itemMutated = false
@@ -673,7 +691,7 @@ script PlayerInventorySupportLogic extends Logic
 		if item == nil or item.kind ~= "EQUIPMENT" then
 			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
-		if item.locked == true then
+		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
 			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
 		end
 		local tierKey = string.upper(tier or "")
