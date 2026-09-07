@@ -147,8 +147,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 		-- Applies one preloaded roster appearance to an authored avatar renderer.
 		if not isvalid(avatarEntity) then return end
 		local appearance = character ~= nil and (character.renderAppearance or character.appearance) or nil
-		avatarEntity.Enable = appearanceReady and appearance ~= nil
-		if avatarEntity.Enable then _AvatarAppearanceUILogic:Apply(avatarEntity, appearance) end
+		_AvatarAppearanceUILogic:ApplyVisible(avatarEntity, appearance)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -197,13 +196,7 @@ script ExpeditionFormationPresenterLogic extends Logic
 		local generation = view.FormationRenderGeneration
 		local squadId = view.FormationSquadId
 		self:RenderFormation(view)
-		_AvatarAppearanceUILogic:PreloadCharacters(roster, function(success)
-			if view.FormationRenderGeneration ~= generation or view.FormationSquadId ~= squadId then return end
-			view.FormationAppearanceReady = success == true
-			self:RenderFormation(view)
-			log("DE-DUNGEON FORMATION_APPEARANCE_READY squad=" .. tostring(squadId)
-				.. " roster=" .. tostring(#roster) .. " success=" .. tostring(success == true))
-		end)
+		log("DE-UI LOAD_SCOPE screen=FORMATION fullRosterPreload=false")
 		log("DE-DUNGEON FORMATION_INITIALIZED squad=" .. tostring(view.FormationSquadId)
 			.. " roster=" .. tostring(#roster) .. " selected=" .. tostring(#view.FormationSelectedIds))
 		return true

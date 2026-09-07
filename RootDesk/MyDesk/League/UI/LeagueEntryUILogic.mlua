@@ -427,10 +427,7 @@ script LeagueEntryUILogic extends Logic
 		})
 		if not isvalid(self.DetailAvatar) then return end
 		local appearance = candidate ~= nil and (candidate.renderAppearance or candidate.appearance) or nil
-		self.DetailAvatar.Enable = self.AppearanceReady and appearance ~= nil
-		if self.DetailAvatar.Enable then
-			_ExpeditionDispatchRosterPresenterLogic:ApplyDetailAvatar(self.DetailAvatar, appearance)
-		end
+		_AvatarAppearanceUILogic:ApplyVisible(self.DetailAvatar, appearance)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -511,20 +508,9 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PreloadPortraits()
-		-- Warms every grid and detail appearance once per entry before revealing avatars together.
-		self.AppearanceReady = false
-		self.RenderGeneration += 1
-		local generation = self.RenderGeneration
-		local total = #(self.Candidates or {})
-		_AvatarAppearanceUILogic:PreloadCharacters(self.Candidates, function(success)
-			if generation ~= self.RenderGeneration or not self.SessionActive then
-				return
-			end
-			self.AppearanceReady = success == true
-			self:RenderSelection()
-			log("DE-LEAGUE ENTRY_PORTRAITS_READY candidates=" .. tostring(total)
-				.. " success=" .. tostring(success == true))
-		end)
+		-- Recycled visible cells and the selected detail load their own appearances.
+		self:RenderSelection()
+		log("DE-UI LOAD_SCOPE screen=LEAGUE_ENTRY fullRosterPreload=false")
 	end
 
 	@ExecSpace("ClientOnly")

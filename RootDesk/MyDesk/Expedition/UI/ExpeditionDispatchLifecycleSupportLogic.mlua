@@ -228,7 +228,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		end, 1.0)
 		local bridge = view:GetBridge()
 		if bridge ~= nil then
-			bridge:RequestLoadCached("squad-overview-" .. _UtilLogic:NewGuid(), false)
+			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", "squad-overview-" .. _UtilLogic:NewGuid())
 		else
 			view.RequestPhase = "IDLE"
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
@@ -437,7 +437,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				_ExpeditionDispatchRosterViewSupportLogic:RenderSquadRow(view, index, squad, status)
 			end
 		end
-		if view.RosterAvatarsReady then
+		if view.CurrentStep == "SQUADS" then
 			_ExpeditionDispatchRosterViewSupportLogic:ApplySquadPreviewAvatars(view)
 		end
 		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
@@ -455,8 +455,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		local operation = event.Action
-		local ownsInitialLoad = operation == "Load" and view.RequestPhase == "LOADING:INITIAL"
-		local ownsRefreshLoad = operation == "Load" and view.RequestPhase == "LOADING:REFRESH"
+		local ownsInitialLoad = (operation == "Load" or operation == "GetDispatchData") and view.RequestPhase == "LOADING:INITIAL"
+		local ownsRefreshLoad = (operation == "Load" or operation == "GetDispatchData") and view.RequestPhase == "LOADING:REFRESH"
 		local ownsSetSquad = operation == "SetSquad" and view.RequestPhase == "COMMAND:SET_SQUAD"
 		local ownsEmergencyAbandon = operation == "ManualCommand"
 			and view.RequestPhase == "COMMAND:ABANDON_MANUAL_EMERGENCY"
@@ -571,9 +571,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			if view.AutomaticExploration then view:StartAuto() else view:StartManual() end
 		elseif ownsRefreshLoad then
 			view.RequestPhase = "IDLE"
-			-- Pass the view, not this support logic: WarmRosterAvatars reads view.Snapshot and would
-			-- bail out silently on the wrong receiver, leaving every roster avatar hidden.
-			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
 			view:SetStep("MEMBERS")
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.090")
 			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(view.SelectedDetailCharacterId))
@@ -585,8 +582,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				log("DE-DISPATCH MANUAL_EMERGENCY_RELOADED active="
 					.. tostring(view.Snapshot.activeRun ~= nil and view.Snapshot.activeRun.state or "NONE"))
 			end
-			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
 			view:SelectEntryStep()
+			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
 		end
 	end
 

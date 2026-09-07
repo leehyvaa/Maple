@@ -666,7 +666,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.RequestPhase = "IDLE"
 			return
 		end
-		bridge:RequestLoadCached("dispatch-equipment-refresh-" .. _UtilLogic:NewGuid(), false)
+		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_MEMBERS", "dispatch-equipment-refresh-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -808,7 +808,14 @@ script ExpeditionDispatchUILogic extends Logic
 		if self.CurrentStep == "DUNGEON" then
 			if self.RequestPhase ~= "IDLE" then return end
 			if self.SelectedDungeon ~= nil then
-				self:SetStep("MEMBERS")
+				if self.Snapshot ~= nil and self.Snapshot.dispatchOverview == true then
+					local bridge = self:GetBridge()
+					if bridge == nil then return end
+					self.RequestPhase = "LOADING:REFRESH"
+					_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_MEMBERS", "dispatch-members-" .. _UtilLogic:NewGuid())
+				else
+					self:SetStep("MEMBERS")
+				end
 				_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_CONFIRMED")
 			end
 			return

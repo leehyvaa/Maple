@@ -3,6 +3,12 @@ script AvatarAppearanceUILogic extends Logic
 
 	property table CachedRuids = nil
 
+	property table VisibleRequests = nil
+
+	property table VisibleQueue = nil
+
+	property integer VisibleFlushTimer = 0
+
 	property integer SessionGeneration = 0
 
 	@ExecSpace("ClientOnly")
@@ -10,6 +16,10 @@ script AvatarAppearanceUILogic extends Logic
 		-- Initializes the session-wide avatar resource cache used by every preview screen.
 		self.CachedRuids = {}
 		self.SessionGeneration += 1
+		self.VisibleRequests = {}
+		self.VisibleQueue = {}
+		if self.VisibleFlushTimer > 0 then _TimerService:ClearTimer(self.VisibleFlushTimer) end
+		self.VisibleFlushTimer = 0
 		log("DE-AVATAR PRELOAD_CACHE_READY generation=" .. tostring(self.SessionGeneration))
 	end
 
@@ -164,9 +174,77 @@ script AvatarAppearanceUILogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
+	method void ApplyVisible(Entity avatar, table appearance)
+		-- Only mounted, visible cells request resources; recycling and navigation invalidate callbacks.
+		if not isvalid(avatar) then return end
+		if self.VisibleRequests == nil then self.VisibleRequests = {} end
+		local key = tostring(avatar.Id)
+		if appearance == nil or not isvalid(avatar.Parent) or not avatar.Parent.EnabledInHierarchy then
+			self.VisibleRequests[key] = nil
+			avatar.Enable = false
+			return
+		end
+		local signature = _HttpService:JSONEncode(appearance)
+		local previous = self.VisibleRequests[key]
+		if previous ~= nil and previous.signature == signature then
+			if previous.ready then avatar.Enable = true end
+			return
+		end
+		local request = { signature = signature, ready = false }
+		self.VisibleRequests[key] = request
+		avatar.Enable = false
+		if self.VisibleQueue == nil then self.VisibleQueue = {} end
+		table.insert(self.VisibleQueue, { avatar = avatar, appearance = appearance, request = request, key = key })
+		if self.VisibleFlushTimer == 0 then
+			self.VisibleFlushTimer = _TimerService:SetTimerOnce(function() self:FlushVisibleQueue() end, 0.01)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FlushVisibleQueue()
+		self.VisibleFlushTimer = 0
+		local queue = self.VisibleQueue or {}
+		self.VisibleQueue = {}
+		local entries = {}
+		local appearances = {}
+		for _, entry in ipairs(queue) do
+			if isvalid(entry.avatar) and self.VisibleRequests[entry.key] == entry.request
+				and isvalid(entry.avatar.Parent) and entry.avatar.Parent.EnabledInHierarchy then
+				table.insert(entries, entry)
+				table.insert(appearances, entry.appearance)
+			elseif self.VisibleRequests[entry.key] == entry.request then
+				self.VisibleRequests[entry.key] = nil
+			end
+		end
+		if #entries == 0 then return end
+		log("DE-AVATAR VISIBLE_BATCH count=" .. tostring(#entries))
+		self:PreloadAppearancesDetailed(appearances, function(result)
+			for _, entry in ipairs(entries) do
+				local avatar = entry.avatar
+				if isvalid(avatar) and self.VisibleRequests[entry.key] == entry.request then
+					local missing = {}
+					self:CollectAppearanceRuids(entry.appearance, {}, missing)
+					if #missing == 0 and isvalid(avatar.Parent) and avatar.Parent.EnabledInHierarchy then
+						self:Apply(avatar, entry.appearance)
+						entry.request.ready = true
+						avatar.Enable = true
+						log("DE-AVATAR VISIBLE_READY entity=" .. tostring(avatar.Name))
+					else
+						self.VisibleRequests[entry.key] = nil
+					end
+				end
+			end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Advances the generation so pending preload callbacks can no longer mutate a closed screen.
 		self.SessionGeneration += 1
+		self.VisibleRequests = {}
+		self.VisibleQueue = {}
+		if self.VisibleFlushTimer > 0 then _TimerService:ClearTimer(self.VisibleFlushTimer) end
+		self.VisibleFlushTimer = 0
 		log("DE-AVATAR PRELOAD_SESSION_RESET generation=" .. tostring(self.SessionGeneration))
 	end
 

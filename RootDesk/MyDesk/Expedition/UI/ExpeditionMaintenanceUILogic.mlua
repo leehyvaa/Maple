@@ -982,22 +982,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 				return
 			end
 			self.SnapshotLoadSerial += 1
-			local requestSerial = self.SnapshotLoadSerial
-			if isvalid(self.CharacterAvatar) then
-				self.CharacterAvatar.Enable = false
-			end
-			_AvatarAppearanceUILogic:PreloadCharacters(nextSnapshot.characters, function(loaded)
-				if requestSerial ~= self.SnapshotLoadSerial or not self.ScreenRoot.Enable then
-					return
-				end
-				self.Snapshot = nextSnapshot
-				self:RefreshDynamicSelections()
-				self.SpecialSelections = nil
-				self.StatusText.Text = loaded
-					and _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
-					or _PresentationCopyCatalogLogic:Text("ui.maintenance.003")
-				self:Render()
-			end)
+			if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
+			self.Snapshot = nextSnapshot
+			self:RefreshDynamicSelections()
+			self.SpecialSelections = nil
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
+			self:Render()
+			log("DE-UI LOAD_SCOPE screen=MAINTENANCE tab=" .. self.CurrentTab .. " fullRosterPreload=false")
 		elseif operation == "EquipItem" or operation == "SwapEquipment" or operation == "UnequipItem"
 			or operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy"
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"

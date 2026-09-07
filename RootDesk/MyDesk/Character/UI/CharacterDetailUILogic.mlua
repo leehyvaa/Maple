@@ -769,7 +769,7 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyCharacterMetaResult(string operation, table envelope)
-		-- Preloads the full roster before exposing any newly received avatar appearance.
+		-- Renders data immediately; the selected preview owns its single-appearance preload.
 		if envelope == nil then
 			return
 		end
@@ -786,58 +786,50 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self.SnapshotLoadSerial += 1
-		local requestSerial = self.SnapshotLoadSerial
 		self.AvatarPreview.Entity.Enable = false
-		_AvatarAppearanceUILogic:PreloadCharacters(nextSnapshot.characters, function(loaded)
-			if requestSerial ~= self.SnapshotLoadSerial or not self.ScreenRoot.Enable then
-				return
-			end
-			self.Snapshot = nextSnapshot
-			if self.TargetCharacterId ~= "" then
-				for index, character in ipairs(self.Snapshot.characters or {}) do
-					if character.characterId == self.TargetCharacterId then
-						self.SelectedIndex = index
-						break
-					end
+		self.Snapshot = nextSnapshot
+		if self.TargetCharacterId ~= "" then
+			for index, character in ipairs(self.Snapshot.characters or {}) do
+				if character.characterId == self.TargetCharacterId then
+					self.SelectedIndex = index
+					break
 				end
-				self.TargetCharacterId = ""
-			elseif self.SelectedIndex > #self.Snapshot.characters then
-				self.SelectedIndex = math.max(1, #self.Snapshot.characters)
 			end
-			self.RenameInput.Text = ""
-			_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
-			self:Render()
-			local names = { Snapshot = _PresentationCopyCatalogLogic:Text("ui.character.069"),
-				Rename = _PresentationCopyCatalogLogic:Text("ui.character.070"),
-				Customize = _PresentationCopyCatalogLogic:Text("ui.character.071"),
-				Interact = _PresentationCopyCatalogLogic:Text("ui.character.072"),
-					Personality = _PresentationCopyCatalogLogic:Text("ui.character.073"),
-				InstructorTendency = _PresentationCopyCatalogLogic:Text("ui.character.074") }
-			self.StatusText.Text = names[operation] or _PresentationCopyCatalogLogic:Text("ui.character.075")
-			if operation == "Rename" then
-				self.StatusText.Text = self.StatusText.Text
-					.. _PresentationCopyCatalogLogic:Text("ui.character.089")
-					.. tostring(self.Snapshot.renameTokens or 0)
-			end
-			if not loaded then
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.076")
-			end
-			if operation == "Interact" then
-				local character = self:CurrentCharacter()
-				local level = character ~= nil and (character.favorability.level or 0) or 0
-				local closeLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_CLOSE_LEVEL")
-				local warmLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_WARM_LEVEL")
-				local dialogue = closeLevel > 0 and level >= closeLevel and _PresentationCopyCatalogLogic:Text("ui.character.077")
-					or (warmLevel > 0 and level >= warmLevel and _PresentationCopyCatalogLogic:Text("ui.character.078")
-						or _PresentationCopyCatalogLogic:Text("ui.character.079"))
-				self.StatusText.Text = (character ~= nil
-					and character.displayName
-					or _PresentationCopyCatalogLogic:Text("ui.character.080"))
-					.. ": “"
-					.. dialogue
-					.. "”"
-			end
-		end)
+			self.TargetCharacterId = ""
+		elseif self.SelectedIndex > #self.Snapshot.characters then
+			self.SelectedIndex = math.max(1, #self.Snapshot.characters)
+		end
+		self.RenameInput.Text = ""
+		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self)
+		self:Render()
+		local names = { Snapshot = _PresentationCopyCatalogLogic:Text("ui.character.069"),
+			Rename = _PresentationCopyCatalogLogic:Text("ui.character.070"),
+			Customize = _PresentationCopyCatalogLogic:Text("ui.character.071"),
+			Interact = _PresentationCopyCatalogLogic:Text("ui.character.072"),
+				Personality = _PresentationCopyCatalogLogic:Text("ui.character.073"),
+			InstructorTendency = _PresentationCopyCatalogLogic:Text("ui.character.074") }
+		self.StatusText.Text = names[operation] or _PresentationCopyCatalogLogic:Text("ui.character.075")
+		if operation == "Rename" then
+			self.StatusText.Text = self.StatusText.Text
+				.. _PresentationCopyCatalogLogic:Text("ui.character.089")
+				.. tostring(self.Snapshot.renameTokens or 0)
+		end
+		if operation == "Interact" then
+			local character = self:CurrentCharacter()
+			local level = character ~= nil and (character.favorability.level or 0) or 0
+			local closeLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_CLOSE_LEVEL")
+			local warmLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_WARM_LEVEL")
+			local dialogue = closeLevel > 0 and level >= closeLevel and _PresentationCopyCatalogLogic:Text("ui.character.077")
+				or (warmLevel > 0 and level >= warmLevel and _PresentationCopyCatalogLogic:Text("ui.character.078")
+					or _PresentationCopyCatalogLogic:Text("ui.character.079"))
+			self.StatusText.Text = (character ~= nil
+				and character.displayName
+				or _PresentationCopyCatalogLogic:Text("ui.character.080"))
+				.. ": “"
+				.. dialogue
+				.. "”"
+		end
+		log("DE-UI LOAD_SCOPE screen=CHARACTER_DETAIL fullRosterPreload=false")
 	end
 
 	@ExecSpace("ClientOnly")

@@ -647,3 +647,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 공용 목록 모션은 `_UIMotionLogic:Cascade(parent, options)`를 사용한다. `riseHeightRatio`를 양수로 지정하면 각 자식의 RectSize.y와 UIScale.y로 계산한 높이에 비례해 아래에서 올라온다. 예: `{ riseHeightRatio = 1 / 4 }`. 대원·창고 목록은 이동 0.32초, `alphaDurationSeconds = 0.2`, 간격 0.035초, `maxStartDelaySeconds = 0.25`를 사용한다. 페이드 시간이 생략되면 기존처럼 이동과 같은 시간을 쓰며, 지정 시 0초 초과·전체 지속 시간 이하로 검증한다. 시작 지연 상한은 목록의 각 카드에 적용한다. 지연·시간·페이드 옵션과 함께 재사용할 수 있으며, 셀의 CanvasGroupComponent가 투명도를 담당한다. 채널 추가도 UIMotionPresetCatalogLogic의 overrides 검증을 거친다.
 
 가상 그리드는 Cascade의 `options.targets`에 표시 인덱스 순으로 정렬한 Entity 배열을 전달할 수 있다. 창고는 GrowthVisibleByIndex의 각 셀에서 MotionContent 자식을 모아 이 배열을 만들고, 렌더 완료 후 한 번 재생한다. GridView는 바깥 셀의 배치를 소유하고, MotionContent의 프레임·수량·아이콘만 함께 이동·페이드인한다. 창고의 분류·탭 이동과 닫기는 SupportResetStorageMotion으로 진행 중 모션과 예약 타이머를 취소하고 즉시 처리한다. 탐험 대원 목록도 이탈 시 즉시 숨기며, 두 목록 모두 페이드아웃은 사용하지 않는다.
+
+화면별 읽기 경계: GameRequestBridgeSessionLogic.RequestScreenData는 인증 후 GetResourceHud/GetEngravingData/GetDispatchData로 응답한다. 부분 응답은 전체 Load 캐시에 저장하지 않고, GetDispatchData는 레거시 정적 스냅샷 병합도 건너뛴다. PlayerClientSnapshotProjectorLogic의 BuildScreenDataJson·BuildFacilityJson·BuildDispatchDataJson이 필요한 도메인만 투영한다. 일반 Load 계약과 변경 명령의 권위·버전 검증은 유지한다.
+
+외형의 표시 시점 로딩: AvatarAppearanceUILogic.ApplyVisible은 부모의 EnabledInHierarchy를 확인하고 셀별 외형 서명과 요청 객체로 중복 및 재활용 응답을 차단한다. 0.01초 표시 요청 큐를 FlushVisibleQueue로 묶어 공통 RUID를 한 번만 사전 로딩하며, 큐 처리 전에 숨겨진 카드는 요청 원장에서 제거해 재진입을 허용한다. 화면 전환 ResetSession은 요청 원장을 초기화하며 성공한 RUID 캐시는 유지한다. 캐릭터 상세/정비의 전체 roster preload 게이트와 탐험/리그/편성의 전체 외형 일괄 prewarm을 제거했다.

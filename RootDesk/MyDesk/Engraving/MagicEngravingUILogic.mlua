@@ -185,7 +185,8 @@ script MagicEngravingUILogic extends Logic
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
 
 		local operation = event.Action
-		if operation == "Load" then
+		if operation == "GetEngravingData" then
+			if envelope.ok ~= true then self.StatusText.Text = self:ErrorMessage(envelope.code) return end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if payload ~= nil and type(payload) == "table" and payload.inventory ~= nil then
 				self.Snapshot = payload
@@ -283,10 +284,8 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		self:ConnectEvents()
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = true end
 		self:FetchSnapshotAndRefresh()
-		if isvalid(self.ScreenRoot) then
-			self.ScreenRoot.Enable = true
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -305,16 +304,9 @@ script MagicEngravingUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void FetchSnapshotAndRefresh()
 		local bridge = self:GetBridge()
-		if bridge ~= nil and bridge.CachedSnapshotJson ~= "" then
-			local ok, decoded = pcall(function() return _HttpService:JSONDecode(bridge.CachedSnapshotJson) end)
-			if ok and type(decoded) == "table" and decoded.inventory ~= nil then
-				self.Snapshot = decoded
-			end
+		if bridge ~= nil then
+			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "ENGRAVING", "magic-engraving-open-" .. _UtilLogic:NewGuid())
 		end
-		if (self.Snapshot == nil or self.Snapshot.inventory == nil) and bridge ~= nil then
-			_GameRequestBridgeSessionLogic:RequestLoad(bridge, "magic-engraving-open-" .. _UtilLogic:NewGuid())
-		end
-		self:Refresh()
 	end
 
 	@ExecSpace("ClientOnly")
