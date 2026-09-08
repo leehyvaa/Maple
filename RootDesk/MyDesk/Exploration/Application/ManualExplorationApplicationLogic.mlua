@@ -94,7 +94,7 @@ script ManualExplorationApplicationLogic extends Logic
 		if not result.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 		elseif result.mutated or lockRepair.changed then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", saveAll = true, forceSave = false })
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -133,7 +133,7 @@ script ManualExplorationApplicationLogic extends Logic
 		local result = runState:ChooseNode(player.ProfileCode, runId, targetNodeId, expectedVersion, clientActionId)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "LEGACY_CHOOSE_NODE", saveAll = false, forceSave = false })
+				{ reason = "LEGACY_CHOOSE_NODE", forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -191,7 +191,6 @@ script ManualExplorationApplicationLogic extends Logic
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = result.recoveryDiscarded == true and "MANUAL_RECOVERY_DISCARD" or (command == "CANCEL_RUN"
 					and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND"),
-				saveAll = command == "CANCEL_RUN",
 				forceSave = result.requiresSave == true
 			})
 			commitSucceeded = committed.ok

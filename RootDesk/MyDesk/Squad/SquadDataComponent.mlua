@@ -9,7 +9,7 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -131,7 +131,7 @@ script SquadDataComponent extends Component
 		if not _SquadRuleCatalogLogic:EnsureLoaded() then
 			return { ok = false, changed = false, code = "SQUAD_RULE_NOT_READY" }
 		end
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, changed = false }
 		end
@@ -174,7 +174,7 @@ script SquadDataComponent extends Component
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			log("DE-DATA SQUAD_MIGRATED slots=" .. tostring(squadCount)
 				.. " regularMembers=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")))
 		end
@@ -346,7 +346,7 @@ script SquadDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table RemoveCharacterFromAllSquads(string characterId, string clientActionId)
 		-- Removes a character from regular squads and invalidates any affected exact-size special formation.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -374,7 +374,7 @@ script SquadDataComponent extends Component
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return { ok = true, code = "OK", mutated = changed, clearedSpecialCount = specialResult.clearedCount }
 	end
@@ -398,7 +398,7 @@ script SquadDataComponent extends Component
 	method table SetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
 		local characterDataRows = characterData
 		-- Commits one exact-size special formation after server-side ownership and availability checks.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
 		end
@@ -464,7 +464,7 @@ script SquadDataComponent extends Component
 		formation.version += 1
 		formation.lastActionId = clientActionId
 		data.dataVersion = (data.dataVersion or 1) + 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", version = formation.version, mutated = true, formation = formation }
 	end
 
@@ -472,7 +472,7 @@ script SquadDataComponent extends Component
 	method table SetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
 		local characterDataRows = characterData
 		-- Performs set squad within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or data.squads == nil then
 			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
 		end
@@ -529,8 +529,29 @@ script SquadDataComponent extends Component
 		squad.lastActionId = clientActionId
 		data.activeSquadId = squadId
 		data.dataVersion = (data.dataVersion or 1) + 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", version = squad.version, mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

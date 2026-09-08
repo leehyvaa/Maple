@@ -352,10 +352,12 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 전투 직후 `RewardSummaryUI.ui` 하단에 [전투 분석]과 [확인]을 나란히 배치하고, 전투 report가 없는 비전투 보상에서는 분석 버튼을 숨긴 채 [확인]을 중앙 정렬한다. 분석 버튼은 검증된 결산 payload를 return payload로 싣고 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", payload)`만 호출한다.
 - 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 행 왼쪽은 맵 노드 파티 HUD와 같은 얼굴 크롭이다. `ItemTemplate/PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 얼굴을 자르며, 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭(88px)에 맞춰 축소해 `tools/msw/builders/build_combat_report_member_row.cjs`가 저작한다. 런타임은 `CombatReportUILogic:ApplyMemberPortrait()`가 전투 결과 `appearance`를 입히고 `PlayRate=0`을 유지한다. 초상화 아래 작은 `displayName`만 두고 대원 현재 체력 노드는 두지 않는다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치만 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
-- `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 6개 초기 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
+- `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 5개 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
 - 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
 - `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다. 네 화면의 `ScreenRoot/Dim`은 authored `.ui`에 `CanvasGroupComponent`(`GroupAlpha=1`)를 갖고, dim은 `UIMotionLogic:Spotlight()`이 `SPOTLIGHT_DIM_IN`으로 정책 alpha까지 페이드해 스냅으로 켜지지 않는다.
-- 주제 검색 입력은 초기 6개 규모에서는 만들지 않는다. 목록이 확장될 때 `HelpTopicData`를 대상으로 하는 필터로 추가하고 정적 topic 엔티티를 늘리지 않는다.
+- 전체 도감은 5개 주제를 재활용 목록으로 표시하며 선택한 주제만 강조한다. 화면만으로 알 수 있는 조작 설명은 주제로 만들지 않는다. 화면에 드러나지 않는 계산·손실·선택 규칙만 남기며 같은 사실을 여러 주제로 반복하지 않는다.
+
+스카우트·자동 탐험 2개 화면만 창 상단의 [도움말]을 둔다. 각각 기본 무기 지급 기준과 보물 탐색/보물 사냥꾼 전환 규칙을 1~2문장으로 안내한다. 본부·출정 준비·정비·캐릭터 상세·상점·우편함에는 별도 도움말 버튼을 두지 않는다. `ContextHelpPanel`은 소유 창의 자식이며 `Navigate`로 화면을 교체하지 않는다. 닫기 버튼 또는 카드 바깥을 누르면 안내만 닫혀 던전·대원·탭 선택이 유지된다. 화면 전환 시작 시 안내를 닫고 공유 루트의 도움말 버튼은 현재 화면에만 활성화한다. 제목과 본문은 밝은 카드 위의 짙은 글씨이며 한·영 locale을 사용한다. `node tools/msw/builders/patch_context_help_ui.cjs`로 기존 UI 빌더 실행 뒤 재적용할 수 있다.
 
 ### 11.2 대화·전투력 토스트·화면 흔들림
 
@@ -377,7 +379,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 전체 화면 rect를 명시한다. 패널 중심을 채우는 불투명 `Sliced + FillCenter` Backdrop을 사용해 기존 모달 화면까지 검게 덮는다. 배지는 `HeadquartersUI`의 해당 버튼 아래 `NotificationBadge` 자식으로 두어 버튼의 Enable·CanvasGroup 페이드·렌더 순서를 그대로 상속한다. 전환 중 알림 응답이 도착해도 숨겨진 부모 밖에 점만 표시되지 않는다. 기존 `NotificationBadgeGroup`은 자식 없는 비활성 루트다. 전환 계층은 페이드·스타일 스윕과 입력 차단만,
 튜토리얼 계층은 dim/highlight/message만 소유하며 Popup/Toast보다 앞서지 않는다. 네 조각 dimmer의 alpha는 0.32로 두어 일반 화면을 약간만 어둡게 하고, 건너뛰기 버튼은 `MessagePanel`의 오른쪽 아래에 16px inset으로 고정한다. 버튼은 패널의 자식이므로 런타임에 메시지 위치가 바뀌어도 모서리를 함께 따라간다. 이 자식 버튼이 입력을 받도록 `MessagePanel.CanvasGroup`은 `Interactable=true`, `BlocksRaycasts=true`를 유지하되 패널 배경 Sprite는 `RaycastTarget=false`로 둔다.
 
-`FLOW_MAIN`은 스카우트 1회부터 수동 탐험 진입까지 12단계다. 화면 전환은 등록된 navigation action, 스카우트·출정의 비동기 처리는 도메인 성공 신호로만 완료한다. navigation 완료 직후에는 다음 단계의 화면 소유권과 semantic target을 0.2초마다 다시 확인한다. 따라서 스카우트 결과에서 본부로 복귀할 때처럼 화면 root나 스카우트 슬롯·출정 가능 소대가 늦게 준비되어도 현재 단계를 넘기지 않은 채 안내가 즉시 이어진다. 마지막 방식 선택은 자동 탐험이 아니라 `OPEN_MANUAL`만 안내한다.
+`FLOW_MAIN`은 스카우트 1회부터 수동 탐험 진입까지 10단계다. 화면 전환은 등록된 navigation action, 스카우트·출정의 비동기 처리는 도메인 성공 신호로만 완료한다. navigation 완료 직후에는 다음 단계의 화면 소유권과 semantic target을 0.2초마다 다시 확인한다. 따라서 스카우트 결과에서 본부로 복귀할 때처럼 화면 root나 스카우트 슬롯·던전 목록이 늦게 준비되어도 현재 단계를 넘기지 않은 채 안내가 즉시 이어진다. 마지막 `CONFIRM_MEMBERS`의 선택 완료가 편성 저장 후 `OPEN_MANUAL`로 이어지면 튜토리얼을 완료한다. 별도의 수동 시작 버튼은 없다. 과거 저장 단계 `SELECT_SQUAD`는 `SELECT_DUNGEON`, `START_MANUAL`은 `CONFIRM_MEMBERS`로 재개한다. 대상과 모든 부모의 활성·가시성을 확인하고 전환 중에는 안내를 숨긴다. 대상 world corner를 0.1초마다 다시 읽어 강조 영역을 갱신하며 메시지를 화면 안쪽 여유 공간에 배치한다. 10초 대상 대기는 진단 기준이며 자동 건너뛰기 조건이 아니다.
 
 본부 HUD의 generic tutorial `Load`가 최신 단계 저장과 경쟁하면 같은 `grantGeneration`의 낮은 단계나 terminal 상태를 되돌리는 snapshot을 적용하지 않고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. Maker에서 전체 흐름만 다시 시험할 때는 운영 관리의 운영자 콘솔에서 `tutorialreset`을 실행한다. 이 명령은 출시 환경에서 차단되며 캐릭터·재화·다른 진행을 지우지 않고 `tutorialState`와 지급 세대만 초기화하므로, 반복 실행 시 영입 대원과 1+1 이용권은 누적된다.
 
@@ -402,7 +404,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 ### 화면 진입 데이터·외형 로딩 범위
 
 - 본부 재화 HUD는 GetResourceHud로 gold·energy·wallet만 조회한다.
-- 마법 각인은 GetEngravingData로 골드·장비/재료 인벤토리·각인에 필요한 skillRules를 조회하며 이전 전체 스냅샷의 유효성에 의존하지 않는다.
+- 마법 각인은 GetEngravingData로 골드·장비/재료 인벤토리·각인에 필요한 skillRules를 조회하며 이전 전체 스냅샷의 유효성에 의존하지 않는다. 각 방문은 별도 요청 세션을 가지며 operation/actionId가 일치하는 응답을 한 번만 소비한다. 화면을 닫거나 다른 화면으로 이동하면 세션·선택 목록·그리드 이벤트·하위 팝업을 정리해 이전 방문의 응답이 현재 화면을 갱신하지 못하게 한다.
 - 시설 관리 조회는 시설/작업·지갑·선택용 대원의 기본 정보만 반환한다. 전투 스탯 계산·장비 목록·외형 조합은 수행하지 않는다. 스카우트는 기존 scoutOnly 응답을 유지한다.
 - 탐험 첫 진입은 GetDispatchData(DISPATCH_OVERVIEW)로 던전·소대·진행 상태와 현재 소대 대원만 조회한다. 던전 선택 완료 후 DISPATCH_MEMBERS에서 전체 후보·장비 정보를 받는다. 선택 화면에서 돌아왔다가 다시 진입할 때는 이미 받은 후보 정보를 재사용한다.
 - 정비와 캐릭터 상세는 데이터 렌더를 전체 외형 사전 로딩으로 막지 않는다. 선택된 한 명의 미리보기만 기존 개별 로더가 준비한다.
@@ -436,3 +438,6 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 
 - 차원결정 아이콘의 UITransform 피벗을 `(0.5, 0.5)`로 명시해 보유량과 동일한 세로 중심 `y=-50`에 맞춘다.
 - 에너지 아이콘은 금빛 결정 번개 형태의 투명 PNG로 교체한다. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`, Maker Import Image RUID는 `46964fa55d514bc0a76cec36bacfa6f7`이며 본부에서 38×38로 비율을 유지해 표시한다.
+
+
+정비 화면의 장비/창고 가상 셀·선택 표시·버튼 연결·예약 모션은 `ExpeditionMaintenanceGridPresenterLogic`이 소유한다. 화면은 DTO와 선택 콜백으로 연결하고 `ResetSession()`에서 그리드 수명을 끝낸다. 모달 경로와 세션 정리 콜백은 `UIScreenRegistryLogic`의 같은 항목에 등록하며 화면 진입은 계속 `Navigate` 경로만 사용한다.

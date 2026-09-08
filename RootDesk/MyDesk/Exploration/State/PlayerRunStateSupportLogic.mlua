@@ -151,28 +151,6 @@ script PlayerRunStateSupportLogic extends Logic
 			command, clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method boolean SupportIsPlayerTerminalForSettlement(table party, table manual)
-		-- True only when the player party or the manual run itself has a real terminal cause.
-		-- Do not trust injuryCause alone while party.state is still ACTIVE (stale/partial markers).
-		-- Shared by finalizer, ValidatePayload, PrepareRunClaim, and NPC settlement scoping.
-		if manual ~= nil and manual.state == "TIMEOUT" then
-			return true
-		end
-		if party == nil then
-			return false
-		end
-		local state = party.state or ""
-		if state == "FINISHED_PORT" or state == "FINISHED_ESCAPE" or state == "FINISHED_CENTRAL_GATE"
-			or state == "FINISHED_BOSS" then
-			return true
-		end
-		if state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED" or state == "FORCED_RETIRED"
-			or state == "DEFEATED" then
-			return true
-		end
-		return false
-	end
 
 	@ExecSpace("ServerOnly")
 	method string SupportReadResultReportExitCode(table run)
@@ -206,7 +184,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if playerParty == nil or (playerParty.state or "") ~= "ACTIVE" then
 			return false
 		end
-		if self:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+		if _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(playerParty, manual) then
 			return false
 		end
 		local exitCode = self:SupportReadResultReportExitCode(run)
@@ -243,7 +221,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return false
 		end
 		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId or ""] or nil
-		if self:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+		if _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(playerParty, manual) then
 			return false
 		end
 		data.state = "ACTIVE_WAITING_INPUT"
@@ -271,7 +249,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return
 		end
 		local settledParty = data.run.manual.parties[data.run.manual.playerPartyId]
-		if not self:SupportIsPlayerTerminalForSettlement(settledParty, data.run.manual) then
+		if not _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(settledParty, data.run.manual) then
 			-- Reject leaked NPC-local SETTLEMENT (or any ACTIVE-player finalize) so the UI cannot
 			-- open a 실패·IN_PROGRESS report while the expedition is still playable.
 			log_error("DE-MANUAL SETTLEMENT_REJECTED playerState="

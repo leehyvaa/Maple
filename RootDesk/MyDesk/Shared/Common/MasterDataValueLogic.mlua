@@ -3,14 +3,13 @@ script MasterDataValueLogic extends Logic
 
 	method any CopyValue(any value)
 		-- Master-data caches never escape by reference.
-		if type(value) ~= "table" then
-			return value
+		local function copy(current)
+			if type(current) ~= "table" then return current end
+			local result = {}
+			for key, child in pairs(current) do result[key] = copy(child) end
+			return result
 		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:CopyValue(child)
-		end
-		return result
+		return copy(value)
 	end
 
 	@ExecSpace("ServerOnly")

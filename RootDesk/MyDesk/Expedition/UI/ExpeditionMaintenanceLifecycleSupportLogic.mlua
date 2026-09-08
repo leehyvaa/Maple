@@ -651,18 +651,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.SelectedGrowthSlotIndex = 1
 		end
 		dto.selectedSlotIndex = view.SelectedGrowthSlotIndex
-		local layoutSame = _ExpeditionMaintenanceInteractionSupportLogic:SupportGrowthSlotLayoutEquals(
-			previousSlots, dto.slots)
-		local canUpdateInPlace = layoutSame and isvalid(_ExpeditionMaintenanceInteractionSupportLogic.GrowthItemGridView)
-			and _ExpeditionMaintenanceInteractionSupportLogic.GrowthItemGridView.TotalCount == #(dto.slots or {})
 		view.GrowthSlotDtos = dto
-		if canUpdateInPlace then
-			_ExpeditionMaintenanceInteractionSupportLogic:SupportApplyVisibleGrowthTiles(view, dto)
-		else
-			_ExpeditionMaintenanceInteractionSupportLogic:SupportConfigureGrowthGrid("default", view, dto)
-		end
+		local canUpdateInPlace = _ExpeditionMaintenanceGridPresenterLogic:UpdateGrowth(
+			view.GrowthItemSlot1.Entity, dto, function(index) view:SelectGrowthSlot(index) end,
+			function() return view.CurrentTab == "GROWTH_ITEMS" and view.ScreenRoot.Enable end, view.StorageCategory)
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, view:BuildGrowthItemsPresenterView())
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportScheduleStorageReveal(view)
 		local fragmentParts = {}
 		local zeroCount = 0
 		local slotParts = {}
@@ -679,7 +672,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			.. " selected=" .. tostring(view.SelectedGrowthSlotIndex)
 			.. " character=" .. tostring(view.SelectedCharacterId)
 			.. " inplace=" .. tostring(canUpdateInPlace)
-			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceInteractionSupportLogic.GrowthFullRefreshCount)
+			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceGridPresenterLogic.GrowthFullRefreshCount)
 			.. " zeroCount=" .. tostring(zeroCount)
 			.. " fragments=" .. tostring(#fragmentParts)
 			.. " fragmentSlots=" .. table.concat(fragmentParts, ",")
@@ -690,7 +683,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	method void SupportClose(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportResetStorageMotion()
+		_ExpeditionMaintenanceGridPresenterLogic:ResetSession()
 
 		-- Invalidates pending avatar callbacks before returning to the owning screen.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")

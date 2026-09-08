@@ -96,3 +96,7 @@
 ### 가져온 재화 이미지 항목
 
 Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔다. 로컬 파일은 `RootDesk/MyDesk/UIAssets/Currency/dimension-crystal-icon.sprite`와 `energy-icon.sprite`이며 RUID는 각각 `7bdd5d3d559c4817b9b4815083adb034`, `46964fa55d514bc0a76cec36bacfa6f7`이다. 가져온 뒤 Maker에서 저장해야 `.sprite` 항목이 로컬에 생성된다. `Mislocated`로 저장된 항목은 RUID를 바꾸지 않고 해당 폴더로 옮긴 뒤 Refresh한다.
+
+### 화면별 도움말 카드
+
+스카우트·자동 탐험 2개 화면의 `ContextHelpButton`/`ContextHelpPanel`과 도감 본문 레이아웃은 `node tools/msw/builders/patch_context_help_ui.cjs`가 UIBuilder로 저작합니다. 기존 화면 빌더를 실행했다면 이 패치를 재적용합니다. 도움말은 소유 창의 자식이며 공통 스킨의 패널·버튼을 사용합니다. 문구는 `HelpTopicData` 및 `LocaleAdventureData`에서 수정합니다.

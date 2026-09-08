@@ -55,7 +55,7 @@ script CharacterMetaApplicationLogic extends Logic
 		-- Commits a character-meta unit of work with named save options and normalizes its result.
 		commitOptions = commitOptions or {}
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = commitOptions.reason or "", saveAll = commitOptions.saveAll == true, forceSave = false })
+			{ reason = commitOptions.reason or "", forceSave = false })
 		if not committed.ok then
 			return { ok = false, code = committed.code, mutated = false }
 		end
@@ -79,8 +79,8 @@ script CharacterMetaApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, changed = false }
 		end
-		local data = characters:GetData()
-		local pendingData = pending:GetData()
+		local data = characters:CreateWorkingCopy()
+		local pendingData = pending:CreateWorkingCopy()
 		local prepared = _CharacterMetaDomainLogic:PrepareRetirementSnapshot(data, pendingData, jobId,
 			owner.PlayerComponent.ProfileCode)
 		if not prepared.ok then
@@ -89,10 +89,10 @@ script CharacterMetaApplicationLogic extends Logic
 		end
 		if prepared.changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			characters.PayloadJson = _HttpService:JSONEncode(data)
+			characters:ReplaceData(data)
 		end
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "RETIREMENT_SNAPSHOT", saveAll = false })
+			{ reason = "RETIREMENT_SNAPSHOT"})
 		if not committed.ok then
 			return { ok = false, code = committed.code, changed = false }
 		end
@@ -128,10 +128,10 @@ script CharacterMetaApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code }
 		end
-		local data = characters:GetData()
-		local resourceData = resources:GetData()
-		local pendingData = pending:GetData()
-		local runData = runState:GetData()
+		local data = characters:CreateWorkingCopy()
+		local resourceData = resources:CreateWorkingCopy()
+		local pendingData = pending:CreateWorkingCopy()
+		local runData = runState:CreateWorkingCopy()
 		if data == nil or resourceData == nil or pendingData == nil then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return { ok = false, code = "LOAD_NOT_READY" }
@@ -216,22 +216,22 @@ script CharacterMetaApplicationLogic extends Logic
 		end
 		if characterChanged then
 			begin.data.dataVersion = (begin.data.dataVersion or 1) + 1
-			begin.characters.PayloadJson = _HttpService:JSONEncode(begin.data)
+			begin.characters:ReplaceData(begin.data)
 		end
 		if resourceChanged then
 			begin.resourceData.dataVersion = (begin.resourceData.dataVersion or 1) + 1
-			begin.resources.PayloadJson = _HttpService:JSONEncode(begin.resourceData)
+			begin.resources:ReplaceData(begin.resourceData)
 		end
 		if expeditionResult.runReportChanged then
 			begin.runData.dataVersion = (begin.runData.dataVersion or 1) + 1
-			begin.runState.PayloadJson = _HttpService:JSONEncode(begin.runData)
+			begin.runState:ReplaceData(begin.runData)
 		end
 		if expeditionResult.pendingReportChanged then
 			begin.pendingData.dataVersion = (begin.pendingData.dataVersion or 1) + 1
-			begin.pending.PayloadJson = _HttpService:JSONEncode(begin.pendingData)
+			begin.pending:ReplaceData(begin.pendingData)
 		end
 		local committed = self:CommitUnitOfWork(begin.unitOfWork,
-			{ reason = "CHARACTER_META_REFRESH", saveAll = false })
+			{ reason = "CHARACTER_META_REFRESH"})
 		if not committed.ok then
 			return { ok = false, code = committed.code, changed = false }
 		end
@@ -351,7 +351,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local data = refreshed.data
 		local meta = data.characterMeta
 		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
-		local inventoryData = inventoryComponent ~= nil and inventoryComponent:GetData() or nil
+		local inventoryData = inventoryComponent ~= nil and inventoryComponent:CreateWorkingCopy() or nil
 		local characters = self:BuildSnapshotCharacters(data, inventoryData)
 		local collections = self:BuildSnapshotMetaCollections(meta)
 		local lifecycle = self:BuildSnapshotLifecycleContext(refreshed)
@@ -426,8 +426,8 @@ script CharacterMetaApplicationLogic extends Logic
 			return false
 		end
 		data.dataVersion = (data.dataVersion or 1) + 1
-		characters.PayloadJson = _HttpService:JSONEncode(data)
-		return self:CommitUnitOfWork(unitOfWork, { reason = reason, saveAll = false }).ok
+		characters:ReplaceData(data)
+		return self:CommitUnitOfWork(unitOfWork, { reason = reason}).ok
 	end
 
 	@ExecSpace("ServerOnly")
@@ -453,7 +453,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = characters:GetData()
+				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
@@ -473,9 +473,9 @@ script CharacterMetaApplicationLogic extends Logic
 					end
 					if code == "OK" then
 						_CharacterMetaDomainLogic:ApplyRename(data, character, trimmed, operationId)
-						characters.PayloadJson = _HttpService:JSONEncode(data)
+						characters:ReplaceData(data)
 						local committed = self:CommitUnitOfWork(unitOfWork,
-							{ reason = "CHARACTER_RENAME", saveAll = true })
+							{ reason = "CHARACTER_RENAME"})
 						if not committed.ok then
 							code = committed.code
 						end
@@ -575,7 +575,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = characters:GetData()
+				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
@@ -588,7 +588,7 @@ script CharacterMetaApplicationLogic extends Logic
 					local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 					local wingRuid = normalizedWingId ~= ""
 						and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
-					local resourceData = resources:GetData()
+					local resourceData = resources:CreateWorkingCopy()
 					if normalizedWingId ~= "" and (wingRuid == "" or resourceData.convenience == nil
 						or resourceData.convenience.cosmetics == nil
 						or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
@@ -608,9 +608,9 @@ script CharacterMetaApplicationLogic extends Logic
 							end
 							_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 							data.dataVersion = (data.dataVersion or 1) + 1
-							characters.PayloadJson = _HttpService:JSONEncode(data)
+							characters:ReplaceData(data)
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "CHARACTER_CUSTOMIZE", saveAll = true })
+			{ reason = "CHARACTER_CUSTOMIZE"})
 							if not committed.ok then
 								code = committed.code
 							end
@@ -646,7 +646,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local appearance = nil
 		if code == "OK" then
 			local characters = owner:GetComponent("script.CharacterDataComponent")
-			local data = characters ~= nil and characters:GetData() or nil
+			local data = characters ~= nil and characters:CreateWorkingCopy() or nil
 			local character = data ~= nil and _CharacterMetaDomainLogic:FindCharacter(data, characterId) or nil
 			if character == nil then
 				code = "CHARACTER_NOT_FOUND"
@@ -657,7 +657,7 @@ script CharacterMetaApplicationLogic extends Logic
 				local wingRuid = normalizedWingId ~= ""
 					and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
 				local resources = owner:GetComponent("script.PlayerResourceComponent")
-				local resourceData = resources ~= nil and resources:GetData() or nil
+				local resourceData = resources ~= nil and resources:CreateWorkingCopy() or nil
 				if normalizedWingId ~= "" and (wingRuid == "" or resourceData == nil
 					or resourceData.convenience == nil or resourceData.convenience.cosmetics == nil
 					or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
@@ -700,7 +700,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = characters:GetData()
+				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				local now = DateTime.UtcNow.Elapsed
@@ -722,9 +722,9 @@ script CharacterMetaApplicationLogic extends Logic
 						character.favorability.unlockedConversation or 0, character.favorability.level)
 					_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 					data.dataVersion = (data.dataVersion or 1) + 1
-					characters.PayloadJson = _HttpService:JSONEncode(data)
+					characters:ReplaceData(data)
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "CHARACTER_INTERACTION", saveAll = false })
+			{ reason = "CHARACTER_INTERACTION"})
 					if not committed.ok then
 						code = committed.code
 					end
@@ -750,7 +750,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = characters:GetData()
+				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
@@ -761,9 +761,9 @@ script CharacterMetaApplicationLogic extends Logic
 					if result.ok and not result.duplicate then
 						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 						data.dataVersion = (data.dataVersion or 1) + 1
-						characters.PayloadJson = _HttpService:JSONEncode(data)
+						characters:ReplaceData(data)
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "PERSONALITY_CHOICE", saveAll = false })
+			{ reason = "PERSONALITY_CHOICE"})
 						if not committed.ok then
 							code = committed.code
 						end
@@ -790,7 +790,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = pending:GetData()
+				local data = pending:CreateWorkingCopy()
 				if data == nil or data.lifecycle == nil then
 					code = "LOAD_NOT_READY"
 				else
@@ -800,9 +800,9 @@ script CharacterMetaApplicationLogic extends Logic
 					if result.ok and not result.duplicate then
 						data.lifecycle = result.state
 						data.dataVersion = (data.dataVersion or 1) + 1
-						pending.PayloadJson = _HttpService:JSONEncode(data)
+						pending:ReplaceData(data)
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "INSTRUCTOR_TENDENCY", saveAll = false })
+			{ reason = "INSTRUCTOR_TENDENCY"})
 						if not committed.ok then
 							code = committed.code
 						end
@@ -838,7 +838,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = pending:GetData()
+				local data = pending:CreateWorkingCopy()
 				local job = data ~= nil and data.lifecycle ~= nil and data.lifecycle.jobs[jobId] or nil
 				if job == nil or job.kind ~= "SCOUT" then
 					code = "SCOUT_JOB_NOT_FOUND"
@@ -848,7 +848,7 @@ script CharacterMetaApplicationLogic extends Logic
 				elseif job.state ~= "RUNNING" and job.state ~= "READY" then
 					code = "SCOUT_JOB_STATE_INVALID"
 				else
-					local capacity = _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
+					local capacity = _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:CreateWorkingCopy(), 1)
 					if not capacity.ok then
 						code = capacity.code
 					else
@@ -862,7 +862,7 @@ script CharacterMetaApplicationLogic extends Logic
 								job.state = "READY"
 								job.version = (job.version or 1) + 1
 								data.dataVersion = (data.dataVersion or 1) + 1
-								pending.PayloadJson = _HttpService:JSONEncode(data)
+								pending:ReplaceData(data)
 							end
 						end
 						if code == "OK" then
@@ -873,7 +873,7 @@ script CharacterMetaApplicationLogic extends Logic
 							else
 								reveal = claimed.job ~= nil and claimed.job.result or nil
 								local committed = self:CommitUnitOfWork(unitOfWork,
-									{ reason = "SCOUT_INSTANT_COMPLETE_AND_CLAIM", saveAll = true })
+									{ reason = "SCOUT_INSTANT_COMPLETE_AND_CLAIM"})
 								if not committed.ok then
 									code = committed.code
 									reveal = nil

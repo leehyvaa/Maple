@@ -14,6 +14,8 @@ script RuleCodexUILogic extends Logic
 	property table Handlers = {}
 	property integer SelectedIndex = 0
 	property string ReturnAction = "OPEN_PRODUCT_HOME"
+	property table ContextPanels = {}
+	property string OpenContextKey = ""
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -25,6 +27,70 @@ script RuleCodexUILogic extends Logic
 			self.TopicRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateTopicCell(index, entity) end
 		end
 		log("DE-CODEX UI_READY")
+		self:BindContextPanels()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindContextPanels()
+		-- Binds inline help inside each owning screen so reading it preserves all selections.
+		if not _AutoBattlerAdoptionCatalogLogic:EnsureHelpLoaded() then return end
+		local roots = _UIScreenStateLogic:GetModalRootMap()
+		for contextKey, _ in pairs(_AutoBattlerAdoptionCatalogLogic.ContextBindings) do
+			local rootPath = roots[contextKey]
+			if rootPath == nil then continue end
+			local root = _EntityService:GetEntityByPath(rootPath)
+			local button = isvalid(root) and root:GetChildByName("ContextHelpButton", true) or nil
+			local panel = isvalid(root) and root:GetChildByName("ContextHelpPanel", true) or nil
+			if not isvalid(button) or not isvalid(panel) then continue end
+			local key = contextKey
+			local close = panel:GetChildByName("CloseButton", true)
+			self.ContextPanels[key] = { button = button, panel = panel,
+				title = panel:GetChildByName("HelpTitle", true), body = panel:GetChildByName("HelpBody", true) }
+			panel.Enable = false
+			button.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.help.screen.context.open")
+			local dismiss = panel:GetChildByName("DismissButton", true)
+			dismiss.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.help.screen.context.close")
+			self.Handlers["helpdismiss:" .. key] = dismiss:ConnectEvent(ButtonClickEvent, function() self:CloseContext() end)
+			self.Handlers["help:" .. key] = button:ConnectEvent(ButtonClickEvent, function() self:ToggleContext(key) end)
+			self.Handlers["helpclose:" .. key] = close:ConnectEvent(ButtonClickEvent, function() self:CloseContext() end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleContext(string contextKey)
+		-- Opens the current screen's short guide without routing away or resetting its view.
+		if self.OpenContextKey == contextKey then self:CloseContext() return end
+		if _UIScreenStateLogic.CurrentScreen ~= contextKey then return end
+		local entry = self.ContextPanels[contextKey]
+		if entry == nil then return end
+		local topicKey = _AutoBattlerAdoptionCatalogLogic:ResolveTopicKey(contextKey)
+		local catalog = _AutoBattlerAdoptionCatalogLogic:GetHelpTopics()
+		local topic = catalog ~= nil and catalog.byKey[topicKey] or nil
+		if topic == nil then return end
+		self:CloseContext()
+		entry.title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(topic.titleKey)
+		entry.body.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(topic.bodyKey)
+		entry.panel.Enable = true
+		self.OpenContextKey = contextKey
+		log("DE-HELP CONTEXT_OPEN screen=" .. contextKey .. " topic=" .. topicKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseContext()
+		-- Closes only the inline help layer and leaves the owning screen untouched.
+		local entry = self.ContextPanels[self.OpenContextKey]
+		if entry ~= nil and isvalid(entry.panel) then entry.panel.Enable = false end
+		self.OpenContextKey = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Removes inline help immediately on a screen transition and scopes shared-root buttons.
+		if self.OpenContextKey ~= "" and (not _UITransitionStatusLogic:IsIdle()
+			or _UIScreenStateLogic.CurrentScreen ~= self.OpenContextKey) then self:CloseContext() end
+		for key, entry in pairs(self.ContextPanels) do
+			entry.button.Enable = _UIScreenStateLogic.CurrentScreen == key
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -72,7 +138,10 @@ script RuleCodexUILogic extends Logic
 		end
 		local topic = self.Topics[index]
 		entity.Enable = topic ~= nil
-		if topic ~= nil then entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(topic.titleKey) end
+		if topic ~= nil then
+			entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(topic.titleKey)
+			self:SetTopicVisual(entity, index == self.SelectedIndex)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -86,6 +155,26 @@ script RuleCodexUILogic extends Logic
 		local categoryKey = "ui.autobattler.category." .. string.lower(topic.category or "combat")
 		self.CategoryText.Text = _PresentationCopyCatalogLogic:Text(categoryKey)
 		self.RelatedButton.Entity.Enable = topic.relatedTopicKey ~= ""
+		for key, binding in pairs(self.CellBindings) do
+			if isvalid(binding.entity) then
+				local selected = self.CellIndexes[key] == index
+				self:SetTopicVisual(binding.entity, selected)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetTopicVisual(Entity entity, boolean selected)
+		-- Keeps selection visible after hover, press and recycled-cell reuse.
+		local color = selected and Color(1, 0.82, 0.4, 1) or Color(1, 1, 1, 1)
+		local colors = entity.ButtonComponent.Colors
+		colors.NormalColor = color
+		colors.HighlightedColor = color
+		colors.PressedColor = color
+		colors.SelectedColor = color
+		entity.ButtonComponent.Colors = colors
+		entity.ButtonComponent.Selectable = false
+		entity.SpriteGUIRendererComponent.Color = color
 	end
 
 	@ExecSpace("ClientOnly")
@@ -108,9 +197,17 @@ script RuleCodexUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		-- Re-renders visible localized codex content after a locale change.
-		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.ScreenRoot.Enable then return end
-		self.TopicRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Topics, true)
-		self:Select(self.SelectedIndex)
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then return end
+		for _, entry in pairs(self.ContextPanels) do
+			entry.button.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.help.screen.context.open")
+			entry.panel:GetChildByName("DismissButton", true).TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.autobattler.help.screen.context.close")
+		end
+		local contextKey = self.OpenContextKey
+		if contextKey ~= "" then self:CloseContext() self:ToggleContext(contextKey) end
+		if self.ScreenRoot.Enable then
+			self.TopicRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Topics, true)
+			self:Select(self.SelectedIndex)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -123,6 +220,14 @@ script RuleCodexUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases fixed and recycled button connections.
+		self:CloseContext()
+		for key, entry in pairs(self.ContextPanels) do
+			if isvalid(entry.button) then entry.button:DisconnectEvent(ButtonClickEvent, self.Handlers["help:" .. key]) end
+			local close = isvalid(entry.panel) and entry.panel:GetChildByName("CloseButton", true) or nil
+			if isvalid(close) then close:DisconnectEvent(ButtonClickEvent, self.Handlers["helpclose:" .. key]) end
+			local dismiss = isvalid(entry.panel) and entry.panel:GetChildByName("DismissButton", true) or nil
+			if isvalid(dismiss) then dismiss:DisconnectEvent(ButtonClickEvent, self.Handlers["helpdismiss:" .. key]) end
+		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RelatedButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.related)
 		for _, binding in pairs(self.CellBindings) do

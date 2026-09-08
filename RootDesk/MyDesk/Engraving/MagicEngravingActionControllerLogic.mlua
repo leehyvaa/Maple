@@ -2,7 +2,9 @@
 script MagicEngravingActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method table ExecuteOptionChange(any bridge, table snapshot, string selectedItemId, integer socketIndex, string scrollItemId, TextGUIRendererComponent statusText)
+	method table ExecuteOptionChange(any bridge, table snapshot, string selectedItemId, integer socketIndex, string scrollItemId, TextGUIRendererComponent statusText, table requestSession)
+		-- Dispatches one tracked request for the current screen visit.
+		if not _UIScreenRequestSessionLogic:CanRequest(requestSession) then return { handled = false } end
 		if bridge == nil or snapshot == nil or (selectedItemId or "") == "" or socketIndex < 1 or socketIndex > 3 then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.select_equipment") end
 			return { handled = false }
@@ -24,6 +26,7 @@ script MagicEngravingActionControllerLogic extends Logic
 
 		if normalizedScroll == "engraving_scroll_chaos" then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_chaos_trying") end
+			if not _UIScreenRequestSessionLogic:Track(requestSession, "PrepareChaosEngraving", actionId) then return { handled = false } end
 			_GameRequestBridgeCharacterLogic:RequestPrepareChaosEngraving(bridge, selectedItemId, socketIndex,
 				snapshot.inventory.dataVersion, actionId)
 			return { handled = true, isChaos = true }
@@ -32,11 +35,13 @@ script MagicEngravingActionControllerLogic extends Logic
 		local scrollInfo = _MagicEngravingPresenterLogic:FormatScrollInfo(normalizedScroll, snapshot.skillRules)
 		if scrollInfo.kind == "TARGETED" then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_applying") end
+			if not _UIScreenRequestSessionLogic:Track(requestSession, "ApplyTargetedEngraving", actionId) then return { handled = false } end
 			_GameRequestBridgeCharacterLogic:RequestApplyTargetedEngraving(bridge, selectedItemId, socketIndex, normalizedScroll,
 				snapshot.inventory.dataVersion, actionId)
 			return { handled = true, isChaos = false }
 		elseif scrollInfo.kind == "LEGACY" then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_applying") end
+			if not _UIScreenRequestSessionLogic:Track(requestSession, "ApplyMagicEngraving", actionId) then return { handled = false } end
 			_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, selectedItemId, scrollInfo.tier, scrollInfo.stat,
 				snapshot.inventory.dataVersion, actionId)
 			return { handled = true, isChaos = false }
@@ -46,7 +51,9 @@ script MagicEngravingActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ExecuteRefine(any bridge, table snapshot, string selectedItemId, integer socketIndex, boolean protectDowngrade, TextGUIRendererComponent statusText)
+	method table ExecuteRefine(any bridge, table snapshot, string selectedItemId, integer socketIndex, boolean protectDowngrade, TextGUIRendererComponent statusText, table requestSession)
+		-- Dispatches one tracked request for the current screen visit.
+		if not _UIScreenRequestSessionLogic:CanRequest(requestSession) then return { handled = false } end
 		if bridge == nil or snapshot == nil or (selectedItemId or "") == "" or socketIndex < 1 or socketIndex > 3 then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.select_equipment") end
 			return { handled = false }
@@ -72,18 +79,22 @@ script MagicEngravingActionControllerLogic extends Logic
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", boundCharacterId, "ui-refine-")
 
 		if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_refining") end
+		if not _UIScreenRequestSessionLogic:Track(requestSession, "ApplyEngravingRefine", actionId) then return { handled = false } end
 		_GameRequestBridgeCharacterLogic:RequestApplyEngravingRefine(bridge, selectedItemId, socketIndex, protectDowngrade == true,
 			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ResolveChaosChoice(any bridge, table snapshot, string token, string choice, TextGUIRendererComponent statusText)
+	method table ResolveChaosChoice(any bridge, table snapshot, string token, string choice, TextGUIRendererComponent statusText, table requestSession)
+		-- Dispatches one tracked request for the current screen visit.
+		if not _UIScreenRequestSessionLogic:CanRequest(requestSession) then return { handled = false } end
 		if bridge == nil or snapshot == nil or (token or "") == "" then
 			return { handled = false }
 		end
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "EQUIPMENT_CHANGED", "", "ui-chaos-choice-")
 		if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_resolving") end
+		if not _UIScreenRequestSessionLogic:Track(requestSession, "ResolveChaosEngraving", actionId) then return { handled = false } end
 		_GameRequestBridgeCharacterLogic:RequestResolveChaosEngraving(bridge, token, choice,
 			snapshot.inventory.dataVersion, actionId)
 		return { handled = true }

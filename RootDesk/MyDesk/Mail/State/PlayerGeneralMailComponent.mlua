@@ -8,7 +8,7 @@ script PlayerGeneralMailComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads the persisted general mailbox.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 		self.CachedJson = ""
 		self.CachedData = nil
 	end
@@ -67,11 +67,32 @@ script PlayerGeneralMailComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Store(table data)
 		-- Commits mailbox state and marks only the mail domain dirty.
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		self.CachedJson = ""
 		self.CachedData = nil
 		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if save ~= nil then save:MarkDomainDirty(_PersistenceDomainRegistryLogic.GeneralMailKey) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

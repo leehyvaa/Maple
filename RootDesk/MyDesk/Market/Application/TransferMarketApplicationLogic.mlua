@@ -76,7 +76,7 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		if reconciled > 0 then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "MARKET_RELEASE_OUTBOX_RECONCILE", saveAll = true, forceSave = false })
+				{ reason = "MARKET_RELEASE_OUTBOX_RECONCILE", forceSave = false })
 			if not committed.ok then
 				return { ok = false, code = "MARKET_RELEASE_OUTBOX_SAVE_FAILED", reconciled = reconciled }
 			end
@@ -237,7 +237,7 @@ script TransferMarketApplicationLogic extends Logic
 			return { ok = false, code = payout.code }
 		end
 		local releaseCommitted = _PersistenceUnitOfWorkLogic:Commit(releaseUnitOfWork,
-			{ reason = "MARKET_RELEASE", saveAll = true, forceSave = false })
+			{ reason = "MARKET_RELEASE", forceSave = false })
 		if not releaseCommitted.ok then
 			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
 			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
@@ -272,7 +272,7 @@ script TransferMarketApplicationLogic extends Logic
 				if recoveryUnitOfWork.ok then
 					_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
 					local recoveryCommitted = _PersistenceUnitOfWorkLogic:Commit(recoveryUnitOfWork,
-						{ reason = "MARKET_RELEASE_ACTIVATE_ROLLBACK", saveAll = true, forceSave = false })
+						{ reason = "MARKET_RELEASE_ACTIVATE_ROLLBACK", forceSave = false })
 					restored = recoveryCommitted.ok
 				end
 				self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
@@ -323,7 +323,7 @@ script TransferMarketApplicationLogic extends Logic
 			local outboxAck = pending:AckMarketRelease(listingId, "market-release-ack:" .. listingId)
 			if outboxAck.mutated then
 				local ackCommitted = _PersistenceUnitOfWorkLogic:Commit(ackUnitOfWork,
-					{ reason = "MARKET_RELEASE_OUTBOX_ACK", saveAll = true, forceSave = false })
+					{ reason = "MARKET_RELEASE_OUTBOX_ACK", forceSave = false })
 				if not ackCommitted.ok then
 					log_warning("DE-MARKET OUTBOX_ACK_DEFERRED listing=" .. listingId)
 				end
@@ -387,7 +387,7 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		if hasIds then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "MARKET_ENTITLEMENTS", saveAll = true, forceSave = false })
+				{ reason = "MARKET_ENTITLEMENTS", forceSave = false })
 			if committed.ok then
 				self:ExecuteMarketCommand("ACK_ENTITLEMENTS", {
 				profileCode = owner.PlayerComponent.ProfileCode, ids = ids })
@@ -455,7 +455,7 @@ script TransferMarketApplicationLogic extends Logic
 			return self:Result(false, spent.code, { minimumBid = target.minimumBid, gold = spent.gold })
 		end
 		local debitCommitted = _PersistenceUnitOfWorkLogic:Commit(debitUnitOfWork,
-			{ reason = "MARKET_BID_DEBIT", saveAll = true, forceSave = false })
+			{ reason = "MARKET_BID_DEBIT", forceSave = false })
 		if not debitCommitted.ok then
 			return self:Result(false, "MARKET_BID_SAVE_FAILED", nil)
 		end
@@ -470,7 +470,7 @@ script TransferMarketApplicationLogic extends Logic
 				local refund = resources:AddGoldOnce("market-bid-rollback:" .. clientActionId, debit)
 				if refund.ok and refund.mutated then
 					local refundCommitted = _PersistenceUnitOfWorkLogic:Commit(refundUnitOfWork,
-						{ reason = "MARKET_BID_ROLLBACK", saveAll = true, forceSave = false })
+						{ reason = "MARKET_BID_ROLLBACK", forceSave = false })
 					if not refundCommitted.ok then
 						log_error("DE-MARKET BID_ROLLBACK_SAVE_FAILED listing=" .. listingId)
 					end

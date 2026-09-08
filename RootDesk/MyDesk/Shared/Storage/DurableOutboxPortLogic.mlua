@@ -20,7 +20,7 @@ script DurableOutboxPortLogic extends Logic
 	method table SupportReserveRow(any owner, string branchKey, string rowId, table rowPayload, string clientActionId)
 		-- Reserves one durable outbox row before the owning aggregate commits.
 		local ownerComponent = owner
-		local data = ownerComponent:GetData()
+		local data = ownerComponent:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -31,7 +31,7 @@ script DurableOutboxPortLogic extends Logic
 		data[branchKey][rowId] = rowPayload
 		data.dataVersion = (data.dataVersion or 1) + 1
 		data.lastActionId = clientActionId
-		ownerComponent.PayloadJson = _HttpService:JSONEncode(data)
+		ownerComponent:ReplaceData(data)
 		return { ok = true, code = "OK", mutated = true }
 	end
 
@@ -40,7 +40,7 @@ script DurableOutboxPortLogic extends Logic
 		-- Returns a stable ordered copy of pending rows without mutating the owning aggregate.
 		local ownerComponent = owner
 		-- Returns ordered durable outbox rows without exposing the aggregate payload table.
-		local data = ownerComponent:GetData()
+		local data = ownerComponent:CreateWorkingCopy()
 		local rows = {}
 		if data == nil then
 			return rows
@@ -60,7 +60,7 @@ script DurableOutboxPortLogic extends Logic
 		-- Removes an acknowledged row and advances the owning aggregate's durable action identity.
 		local ownerComponent = owner
 		-- Acknowledges a reconciled outbox row and removes the durable reservation.
-		local data = ownerComponent:GetData()
+		local data = ownerComponent:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -71,7 +71,7 @@ script DurableOutboxPortLogic extends Logic
 		data[branchKey][rowId] = nil
 		data.dataVersion = (data.dataVersion or 1) + 1
 		data.lastActionId = clientActionId
-		ownerComponent.PayloadJson = _HttpService:JSONEncode(data)
+		ownerComponent:ReplaceData(data)
 		return { ok = true, code = "OK", mutated = true }
 	end
 

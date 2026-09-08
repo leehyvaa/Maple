@@ -1,0 +1,77 @@
+@Logic
+script BossContributionDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ForfeitBossContributionOnExit(table runIn, table partyIn, string reason)
+		-- Boss contribution rewards are paid ONLY to expeditions that escape AFTER the boss dies.
+		-- A party that leaves the dungeon first — by choice, by rout, or by force — surrenders its
+		-- share even if it did most of the damage. This is the single enforcement point.
+		local run = runIn
+		local party = partyIn
+		if run == nil or party == nil then
+			return { ok = false, code = "ARGUMENT_MISSING", forfeited = false }
+		end
+		local environment = run.environment
+		local session = environment ~= nil and environment.bossSession or nil
+		-- Once the boss of that tier is dead the session has already settled; a later escape keeps what it earned.
+		local isHiddenBossContribution = party.lastBossTier == "HIDDEN"
+		if isHiddenBossContribution then
+			if environment ~= nil and (environment.hiddenBossDefeated == true
+				or (environment.hiddenBoss ~= nil and environment.hiddenBoss.defeated == true)) then
+				return { ok = true, code = "HIDDEN_BOSS_ALREADY_DEFEATED", forfeited = false }
+			end
+		else
+			if environment ~= nil and environment.bossDefeated == true then
+				return { ok = true, code = "BOSS_ALREADY_DEFEATED", forfeited = false }
+			end
+		end
+		local forfeitedBp = party.bossContributionBp or 0
+		local wasParticipant = session ~= nil and session.participants ~= nil
+			and session.participants[party.partyId] ~= nil
+		if not wasParticipant and forfeitedBp <= 0 and party.bossEngaged ~= true then
+			return { ok = true, code = "NOT_A_PARTICIPANT", forfeited = false }
+		end
+		party.bossContributionBp = 0
+		party.bossRewardEligible = false
+		party.bossExitReady = false
+		party.bossEngaged = false
+		party.bossContributionForfeited = true
+		party.bossContributionForfeitReason = reason or "EXIT_BEFORE_BOSS_DEFEAT"
+		if wasParticipant then
+			local entry = session.participants[party.partyId]
+			entry.state = "WITHDRAWN"
+			entry.withdrawnTurn = run.turn
+			entry.withdrawnTick = run.elapsedTicks or 0
+			entry.withdrawReason = reason or "EXIT_BEFORE_BOSS_DEFEAT"
+			entry.rewardEligible = false
+			entry.contributionBp = 0
+			entry.preliminaryContributionBp = 0
+			-- Keep the row for auditing, but drop it from participantOrder so aggregation and the
+			-- largest-remainder item split renormalize across the remaining participants only.
+			local remainingOrder = {}
+			for _, participantId in ipairs(session.participantOrder or {}) do
+				if participantId ~= party.partyId then
+					table.insert(remainingOrder, participantId)
+				end
+			end
+			session.participantOrder = remainingOrder
+			session.withdrawnOrder = session.withdrawnOrder or {}
+			table.insert(session.withdrawnOrder, party.partyId)
+			-- An emptied session must not stay ENGAGED, or AdvanceBossSession would finalize a
+			-- victory with zero eligible participants.
+			if #remainingOrder == 0 and session.status == "ENGAGED" then
+				session.status = "IDLE"
+				session.battleResolvedCount = 0
+				session.battleSuccessCount = 0
+				log("DE-BOSS SESSION_EMPTIED_BY_WITHDRAW turn=" .. tostring(run.turn) .. " tick=" .. tostring(run.elapsedTicks or 0))
+			end
+		end
+		log("DE-BOSS CONTRIBUTION_FORFEITED party=" .. tostring(party.partyId)
+			.. " reason=" .. tostring(reason or "EXIT_BEFORE_BOSS_DEFEAT")
+			.. " forfeitedBp=" .. tostring(forfeitedBp)
+			.. " tier=" .. tostring(party.lastBossTier or "MAIN")
+			.. " remaining=" .. tostring(#(session ~= nil and session.participantOrder or {})))
+		return { ok = true, code = "OK", forfeited = true, forfeitedBp = forfeitedBp }
+	end
+
+end

@@ -226,7 +226,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "MINIGAME_COMPLETE" then
 			return self:ExecuteMiniGameCommand(run, party, argument)
 		elseif command == "ABANDON_RUN" then
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "ABANDON_RUN")
+			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "ABANDON_RUN")
 			party.state = "FINISHED_ESCAPE"
 			party.retainedRewardBp = 0
 			party.exitCause = "ABANDON_RUN"
@@ -234,14 +234,14 @@ script ManualExplorationCommandDomainLogic extends Logic
 			stop = "SETTLEMENT"
 		elseif command == "EMERGENCY_ESCAPE" then
 			-- Leaving before the boss dies forfeits any boss contribution already earned.
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "EMERGENCY_ESCAPE")
+			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "EMERGENCY_ESCAPE")
 			party.state = "FINISHED_ESCAPE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ESCAPE_RETAINED_REWARD_BP")
 			party.exitCause = "EMERGENCY_ESCAPE"
 			party.injuryCause = "EMERGENCY_ESCAPE"
 			stop = "SETTLEMENT"
 		elseif command == "OPEN_REST_PORTS" then
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "REST_PORT_ESCAPE")
+			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "REST_PORT_ESCAPE")
 			run.environment.portsUsed[party.nodeId] = true
 			party.state = "FINISHED_PORT"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
@@ -249,7 +249,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "USE_CENTRAL_GATE" then
 			-- The central gate only opens once the boss is dead, so ForfeitBossContributionOnExit
 			-- short-circuits on bossDefeated and correctly keeps an earned share.
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "CENTRAL_GATE")
+			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "CENTRAL_GATE")
 			party.state = "FINISHED_CENTRAL_GATE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
 			stop = "SETTLEMENT"
@@ -261,7 +261,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			_ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
 			stop = "BOSS_SESSION_WAITING"
 		elseif command == "ROUT" then
-			_ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, "ROUT")
+			_BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, "ROUT")
 			party.state = "ROUTED"
 			stop = "SETTLEMENT"
 		end

@@ -9,7 +9,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 		self.CachedJson = ""
 		self.CachedData = nil
 	end
@@ -80,7 +80,7 @@ script PlayerResourceComponent extends Component
 		-- Final defense: normalizes the resource ledger with owner-derived pins and enforces the
 		-- byte watermark before any save that includes the Resources domain. Pinned receipts
 		-- (active run charge, pending job energy, trusted entitlement) are never evicted.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or type(data.appliedOps) ~= "table" then
 			return { ok = true, changed = false }
 		end
@@ -94,7 +94,7 @@ script PlayerResourceComponent extends Component
 		local changed = ledgerResult.changed or financialTrims > 0 or byteResult.changed or false
 		if changed then
 			local encoded = byteResult.payloadJson or _PlayerResourceSupportLogic:SupportEncodePayload(data)
-			self.PayloadJson = encoded
+			self:RestorePayload(encoded)
 			log("DE-RESOURCE LEDGER_PREPARE normalized=" .. tostring(changed)
 				.. " bytes=" .. tostring(string.len(encoded or "")))
 		end
@@ -104,7 +104,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void ApplySupportPayload(table result)
 		if result ~= nil and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 	end
 
@@ -139,7 +139,7 @@ script PlayerResourceComponent extends Component
 		-- Delegates MigrateToCurrent while this class preserves its public compatibility boundary.
 		-- Owner-derived pins are passed so the login-time v3→v4 migration never evicts receipts
 		-- that an active run or pending job still references for refund/retry safety.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local pinSet = self:CollectLedgerPinSet(data)
 		local result = _PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(data, pinSet)
 		self:ApplySupportPayload(result)
@@ -149,7 +149,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table OfferFirstNormalEscapeRewardOnce(string settlementId, table run)
 		-- Delegates first-escape reward offers to settlement reward support.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _SettlementRewardSupportLogic:SupportOfferFirstNormalEscapeRewardOnce(data, settlementId, run)
 		self:ApplySupportPayload(result)
 		return result
@@ -158,7 +158,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ResolveBossMaterialPityOnce(string settlementId, boolean eligible, string grade, table walletRewards)
 		-- Delegates boss material pity resolution to settlement reward support.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _SettlementRewardSupportLogic:SupportResolveBossMaterialPityOnce(data,
 			settlementId, eligible, grade, walletRewards)
 		self:ApplySupportPayload(result)
@@ -167,7 +167,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RefreshEnergy(integer nowUtcMs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportRefreshEnergy(data, nowUtcMs)
 		self:ApplySupportPayload(result)
 		return result
@@ -175,7 +175,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ConsumeEnergy(string operationId, integer nowUtcMs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportConsumeEnergy(data, operationId, nowUtcMs)
 		self:ApplySupportPayload(result)
 		return result
@@ -183,7 +183,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RefundConsumedEnergy(string consumeOperationId, string refundOperationId, integer nowUtcMs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportRefundConsumedEnergy(data,
 			consumeOperationId, refundOperationId, nowUtcMs)
 		self:ApplySupportPayload(result)
@@ -192,7 +192,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RefreshRewardCharge(integer nowUtcMs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportRefreshRewardCharge(data, nowUtcMs)
 		self:ApplySupportPayload(result)
 		return result
@@ -200,7 +200,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ConsumeRewardCharge(string operationId, integer nowUtcMs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportConsumeRewardCharge(data, operationId, nowUtcMs)
 		self:ApplySupportPayload(result)
 		return result
@@ -208,7 +208,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RefundConsumedRewardCharge(string consumeOperationId, string refundOperationId, integer nowUtcMs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportRefundConsumedRewardCharge(data,
 			consumeOperationId, refundOperationId, nowUtcMs)
 		self:ApplySupportPayload(result)
@@ -217,7 +217,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RefundRewardCharge(string operationId, integer nowUtcMs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportRefundRewardCharge(data, operationId, nowUtcMs)
 		self:ApplySupportPayload(result)
 		return result
@@ -225,7 +225,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SpendWalletOnce(string operationId, table costs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportSpendWalletOnce(data, operationId, costs)
 		self:ApplySupportPayload(result)
 		return result
@@ -233,7 +233,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table AddWalletOnce(string operationId, table amounts)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportAddWalletOnce(data, operationId, amounts)
 		self:ApplySupportPayload(result)
 		return result
@@ -241,7 +241,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BeginWalletDebit(string operationId, string fingerprint, table costs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportBeginWalletDebit(data,
 			operationId, fingerprint, costs)
 		self:ApplySupportPayload(result)
@@ -250,7 +250,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table CommitWalletDebit(string operationId, string fingerprint)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportCommitWalletDebit(data, operationId, fingerprint)
 		self:ApplySupportPayload(result)
 		return result
@@ -258,7 +258,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table CompensateWalletDebit(string operationId, string fingerprint, table amounts)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportCompensateWalletDebit(data,
 			operationId, fingerprint, amounts)
 		self:ApplySupportPayload(result)
@@ -267,7 +267,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GrantWalletOperation(string operationId, string fingerprint, table amounts)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportGrantWalletOperation(data,
 			operationId, fingerprint, amounts)
 		self:ApplySupportPayload(result)
@@ -276,7 +276,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table AddGoldOnce(string operationId, integer amount)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportAddGoldOnce(data, operationId, amount)
 		self:ApplySupportPayload(result)
 		return result
@@ -284,7 +284,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SpendGoldOnce(string operationId, integer amount)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportSpendGoldOnce(data, operationId, amount)
 		self:ApplySupportPayload(result)
 		return result
@@ -292,7 +292,7 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SetAudioSettings(number masterVolume, number bgmVolume, number sfxVolume)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportSetAudioSettings(data,
 			masterVolume, bgmVolume, sfxVolume)
 		self:ApplySupportPayload(result)
@@ -301,10 +301,31 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SetDisplaySettings(boolean reducedMotion)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportSetDisplaySettings(data, reducedMotion)
 		self:ApplySupportPayload(result)
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

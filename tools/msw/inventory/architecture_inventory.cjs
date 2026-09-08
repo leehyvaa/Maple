@@ -38,7 +38,7 @@ for (const file of walk(sourceRoot)) {
 for (const entry of classes.values()) {
   if (classes.has(entry.parent) && entry.parent !== entry.name) entry.dependencies.add(entry.parent);
   const stripped = stripMluaForScan(entry.text);
-  for (const dep of extractDependencies(stripped, entry.name, new Set(classes.keys()))) {
+  for (const dep of extractDependencies(entry.text, entry.name, new Set(classes.keys()))) {
     entry.dependencies.add(dep);
   }
   for (const match of entry.text.matchAll(/GetComponent\("script\.([A-Za-z0-9_]+)"\)/g)) {

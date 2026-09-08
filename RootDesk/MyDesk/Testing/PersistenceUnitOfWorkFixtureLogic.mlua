@@ -8,10 +8,10 @@ script PersistenceUnitOfWorkFixtureLogic extends Logic
 			targets = {}, durable = {}, generations = {}, acknowledged = {}, saves = {},
 			interleaved = false, nestedOk = false, storageObservation = "NOT_CALLED" }
 		for _, key in ipairs(harness.keys) do
-			local target = { PayloadJson = "0", hydrateCalls = 0 }
-			target.Hydrate = function(receiver, payloadJson)
+			local target = { PayloadJson = "0", restoreCalls = 0 }
+			target.RestorePayload = function(receiver, payloadJson)
 				receiver.PayloadJson = payloadJson
-				receiver.hydrateCalls += 1
+				receiver.restoreCalls += 1
 			end
 			harness.targets[key] = target
 			harness.durable[key] = "0"
@@ -84,7 +84,7 @@ script PersistenceUnitOfWorkFixtureLogic extends Logic
 			local nested = self:NewUnitOfWork(harness, { "Resources" })
 			harness.targets.Resources.PayloadJson = "B"
 			local committed = _PersistenceUnitOfWorkLogic:Commit(nested,
-				{ reason = "W01_B", saveAll = true })
+				{ reason = "W01_B"})
 			harness.nestedOk = committed.ok == true
 			harness.storageObservation = "A_FAILED_AFTER_B_COMMIT"
 			return false
@@ -93,7 +93,7 @@ script PersistenceUnitOfWorkFixtureLogic extends Logic
 			harness.nestedOk = harness.manager:SaveDirtyAndWait("W01_AUTOSAVE")
 			harness.storageObservation = "A_FAILED_AFTER_SIMULATED_AUTOSAVE"
 			return false
-		elseif scenario == "BATCH_UNRELATED_FAILURE" or scenario == "BATCH_PARTIAL_PARTICIPANTS" then
+		elseif (scenario == "BATCH_UNRELATED_FAILURE" or scenario == "BATCH_PARTIAL_PARTICIPANTS") and mode == "BATCH" then
 			self:ApplySimulatedWrite(harness, values, snapshots, { "Resources" }, true)
 			harness.storageObservation = "PARTIAL_SUCCESS_RESOURCES"
 			return false
@@ -123,7 +123,7 @@ script PersistenceUnitOfWorkFixtureLogic extends Logic
 			for _, key in ipairs(keys) do harness.targets[key].PayloadJson = "A" end
 		end
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = "W01_A", saveAll = specification.atomic, forceSave = false })
+			{ reason = "W01_A", forceSave = false })
 		local invariantOk = true
 		local states = {}
 		for _, key in ipairs(keys) do
@@ -134,7 +134,7 @@ script PersistenceUnitOfWorkFixtureLogic extends Logic
 				durableModel = harness.durable[key], equal = same,
 				dirtyModel = harness.generations[key] ~= harness.acknowledged[key],
 				generationModel = harness.generations[key], acknowledgedModel = harness.acknowledged[key],
-				hydrateCalls = target.hydrateCalls })
+				restoreCalls = target.restoreCalls })
 		end
 		local expectationMatched = committed.ok == specification.expectedOk
 			and invariantOk == specification.expectedInvariant and #harness.saves == specification.expectedSaves
@@ -142,9 +142,11 @@ script PersistenceUnitOfWorkFixtureLogic extends Logic
 			and harness.durable.Resources == specification.expectedDurable
 			and states[1].dirtyModel == specification.expectedDirty
 		if specification.expectedNested then expectationMatched = expectationMatched and harness.nestedOk end
-		if specification.name == "ATOMIC_PARTICIPANTS_SUCCESS" then
+		if specification.name == "ATOMIC_PARTICIPANTS_SUCCESS" or specification.name == "BATCH_UNRELATED_FAILURE"
+			or specification.name == "BATCH_PARTIAL_PARTICIPANTS" then
 			expectationMatched = expectationMatched and harness.durable.Unrelated == "0"
 				and harness.generations.Unrelated ~= harness.acknowledged.Unrelated
+				and harness.saves[1].mode == "ATOMIC"
 		end
 		log("DE-TEST UOW_DIAGNOSTIC scenario=" .. specification.name
 			.. " expectationMatched=" .. tostring(expectationMatched)
@@ -164,23 +166,23 @@ script PersistenceUnitOfWorkFixtureLogic extends Logic
 			return { ok = false, status = "NOT_RUN", code = "MAKER_PLAY_REQUIRED", storageCalls = 0 }
 		end
 		local specifications = {
-			{ name = "ATOMIC_PARTICIPANTS_SUCCESS", atomic = true, expectedOk = true,
+			{ name = "ATOMIC_PARTICIPANTS_SUCCESS", expectedOk = true,
 				expectedInvariant = true, expectedSaves = 1, expectedMemory = "A", expectedDurable = "A", expectedDirty = false },
-			{ name = "BATCH_UNRELATED_FAILURE", atomic = false, expectedOk = false,
-				expectedInvariant = false, expectedSaves = 1, expectedMemory = "0", expectedDurable = "A", expectedDirty = false },
-			{ name = "BATCH_PARTIAL_PARTICIPANTS", atomic = false, expectedOk = false,
-				expectedInvariant = false, expectedSaves = 1, expectedMemory = "0", expectedDurable = "A", expectedDirty = false },
-			{ name = "DEFINITE_FAILURE", atomic = true, expectedOk = false,
+			{ name = "BATCH_UNRELATED_FAILURE", expectedOk = true,
+				expectedInvariant = true, expectedSaves = 1, expectedMemory = "A", expectedDurable = "A", expectedDirty = false },
+			{ name = "BATCH_PARTIAL_PARTICIPANTS", expectedOk = true,
+				expectedInvariant = true, expectedSaves = 1, expectedMemory = "A", expectedDurable = "A", expectedDirty = false },
+			{ name = "DEFINITE_FAILURE", expectedOk = false,
 				expectedInvariant = true, expectedSaves = 1, expectedMemory = "0", expectedDurable = "0", expectedDirty = true },
-			{ name = "COMMAND_INTERLEAVE", atomic = true, expectedOk = false, expectedNested = true,
+			{ name = "COMMAND_INTERLEAVE", expectedOk = false, expectedNested = true,
 				expectedInvariant = false, expectedSaves = 2, expectedMemory = "0", expectedDurable = "B", expectedDirty = false },
-			{ name = "AUTOSAVE_INTERLEAVE", atomic = true, expectedOk = false, expectedNested = true,
+			{ name = "AUTOSAVE_INTERLEAVE", expectedOk = false, expectedNested = true,
 				expectedInvariant = false, expectedSaves = 2, expectedMemory = "0", expectedDurable = "A", expectedDirty = false },
-			{ name = "TIMEOUT_COMMITTED", atomic = true, expectedOk = false,
+			{ name = "TIMEOUT_COMMITTED", expectedOk = false,
 				expectedInvariant = false, expectedSaves = 1, expectedMemory = "0", expectedDurable = "A", expectedDirty = true },
-			{ name = "TIMEOUT_NOT_COMMITTED", atomic = true, expectedOk = false,
+			{ name = "TIMEOUT_NOT_COMMITTED", expectedOk = false,
 				expectedInvariant = true, expectedSaves = 1, expectedMemory = "0", expectedDurable = "0", expectedDirty = true },
-			{ name = "NO_CHANGE", atomic = false, expectedOk = true,
+			{ name = "NO_CHANGE", expectedOk = true,
 				expectedInvariant = true, expectedSaves = 0, expectedMemory = "0", expectedDurable = "0", expectedDirty = false }
 		}
 		local cases = {}

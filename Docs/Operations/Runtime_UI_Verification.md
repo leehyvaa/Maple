@@ -45,13 +45,15 @@
 
 1. `_UIScreenStateLogic:Navigate("<ACTION>", "<payloadJson>")`을 호출한다.
 2. normal 로그에서 `DE-UI TRANSITION_DONE action=<ACTION> layer=<LAYER> screen=<SCREEN>`을 기다린다.
-3. 필요하면 별도 실행으로 `UITransitionLogic.State == "IDLE"`을 확인한 뒤 `CHK layer=... screen=...`을 남긴다.
+3. 필요하면 별도 실행으로 `_UITransitionStatusLogic:IsIdle()`을 확인한 뒤 `CHK layer=... screen=...`을 남긴다.
 
 `OPEN_EXPEDITION_PROFILE`의 기대 소유권은 `MODAL/EXPEDITION_PROFILE`이며, 진입 증거는
 `DE-UI TRANSITION_DONE action=OPEN_EXPEDITION_PROFILE layer=MODAL screen=EXPEDITION_PROFILE`
 뒤에 오는 `DE-PROFILE UI_RENDERED options=13 ...`다. 화면 안에서 마크를 고르는 조작은
 `SelectSlot(index)` 직접 호출이 버튼 클릭과 동등하다 — `WireSlot`이 그 메서드를 그대로 감싸
 연결하기 때문이며, 이 근거를 확인하지 않은 다른 메서드는 직접 호출하지 않는다.
+
+마법각인 진입 액션은 `OPEN_MAGIC_ENGRAVING`, 복귀는 `RETURN_MAGIC_ENGRAVING_PARENT`다. 진입 payload는 선택적으로 `parentScreen`, `selectedItemId`, `selectedCharacterId`, `itemId`를 받는다. 기대 소유권은 `MODAL/MAGIC_ENGRAVING`이며, 전환 완료 뒤 요청 세션의 대기가 끝나고 Snapshot이 채워졌는지 별도로 확인한다.
 
 현재 추가된 읽기 전용 모달 액션은 `OPEN_COMBAT_REPORT`(기대 `MODAL/COMBAT_REPORT`)와 `OPEN_RULE_CODEX`(기대 `MODAL/RULE_CODEX`)다. 전투 리포트는 먼저 `CombatReportProjectorLogic:Capture()`에 유효한 서버 결과가 있어야 열리며, 도감 payload는 `topicKey` 또는 `contextKey`와 선택적 `returnAction`을 JSON으로 전달한다. 수동 탐험 맵에서 연 도감은 `topicKey=EXPLORATION_ADVICE`, `returnAction=RESUME_MANUAL`을 사용한다. 두 화면도 `Open()` 직접 호출은 가시성 검증으로 인정하지 않는다.
 4. 같은 normal 로그에서 `TRANSITION_ROUTE_FAILED`, `TRANSITION_RECOVER`, runtime error가 없는지 함께 확인한다.

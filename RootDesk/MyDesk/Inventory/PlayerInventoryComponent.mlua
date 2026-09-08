@@ -12,7 +12,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -70,10 +70,10 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table GrantRecruitWeapon(table character)
 		-- The lifecycle claim transaction persists this inventory change with the new member.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(data, character)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			log("DE-SCOUT WEAPON_GRANTED character=" .. character.characterId
 				.. " template=" .. result.item.templateId .. " type=" .. result.item.bonuses.weaponType)
 		end
@@ -158,10 +158,10 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
 		-- Migrates persisted inventory payload to the current schema version.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildMigrateToCurrent(data, self)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -206,7 +206,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AddStackableOnce(string operationId, string stackableId, integer amount, integer expectedVersion)
 		-- Performs add stackable once within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -233,7 +233,7 @@ script PlayerInventoryComponent extends Component
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		data.lastActionId = operationId
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true, version = data.dataVersion, amount = data.stackables[stackableId] }
 	end
 
@@ -252,7 +252,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AddEquipmentOnce(string operationId, string itemInstanceId, string templateId, integer expectedVersion)
 		-- Performs add equipment once within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -276,7 +276,7 @@ script PlayerInventoryComponent extends Component
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		data.lastActionId = operationId
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true, version = data.dataVersion, item = item }
 	end
 
@@ -284,7 +284,7 @@ script PlayerInventoryComponent extends Component
 	method table DismantleEquipment(string itemInstanceId, integer expectedVersion, string operationId, any characterData)
 		-- Converts one unequipped, non-starter equipment instance into the canonical
 		-- level-based ore/token yield. Engravings are intentionally never refunded.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or data.items == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -340,7 +340,7 @@ script PlayerInventoryComponent extends Component
 		end
 		data.dataVersion = (data.dataVersion or 1) + 1
 		data.lastActionId = operationId
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			version = data.dataVersion, itemInstanceId = itemInstanceId, equipmentLevel = level, rewards = rewards }
 	end
@@ -349,7 +349,7 @@ script PlayerInventoryComponent extends Component
 	method table ApplySkillStone(table character, string skillId, string replaceSlot, integer expectedVersion, string operationId, table context)
 		-- Applies one skill stone to a character slot with optimistic concurrency.
 		local result = _PlayerInventorySupportLogic:BuildApplySkillStone(
-			self:GetData(),
+			self:CreateWorkingCopy(),
 			character,
 			skillId,
 			replaceSlot,
@@ -357,7 +357,7 @@ script PlayerInventoryComponent extends Component
 			operationId,
 			context)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -366,7 +366,7 @@ script PlayerInventoryComponent extends Component
 	method table ExchangeSkillFragments(table characterIn, string grade, string targetSkillId, integer expectedVersion, string operationId)
 		local character = characterIn
 		-- Performs exchange skill fragments within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -396,7 +396,7 @@ script PlayerInventoryComponent extends Component
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		data.lastActionId = operationId
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true,
 			code = "OK",
 			mutated = true,
@@ -409,7 +409,7 @@ script PlayerInventoryComponent extends Component
 	method table UseAwakeningStone(table characterIn, string tier, integer expectedVersion, string operationId)
 		local character = characterIn
 		-- Performs use awakening stone within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -449,7 +449,7 @@ script PlayerInventoryComponent extends Component
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		data.lastActionId = operationId
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true,
 			code = "OK",
 			mutated = true,
@@ -466,7 +466,7 @@ script PlayerInventoryComponent extends Component
 		-- player distribute stones over every row and press confirm once, so splitting this into
 		-- per-slot requests would make each one race the previous one's version bump. The totals
 		-- are revalidated here rather than trusted, because the popup previews the spend locally.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -496,7 +496,7 @@ script PlayerInventoryComponent extends Component
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		data.lastActionId = operationId
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true, version = data.dataVersion,
 			spent = planned.total, levelsGained = applied.levelsGained, results = applied.results,
 			balance = data.stackables[stoneId] or 0 }
@@ -516,55 +516,55 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ApplyChaosEngraving(string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildApplyChaosEngraving(
 			data, itemInstanceId, socketIndex, expectedVersion, operationId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyTargetedEngraving(string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedVersion, string operationId)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildApplyTargetedEngraving(
 			data, itemInstanceId, socketIndex, scrollItemId, expectedVersion, operationId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyEngravingRefine(string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedVersion, string operationId)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildApplyEngravingRefine(
 			data, itemInstanceId, socketIndex, protectDowngrade, expectedVersion, operationId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table PrepareChaosEngraving(string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildPrepareChaosEngraving(
 			data, itemInstanceId, socketIndex, expectedVersion, operationId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveChaosEngraving(string token, string choice, integer expectedVersion, string operationId)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildResolveChaosEngraving(
 			data, token, choice, expectedVersion, operationId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return result
 	end
@@ -572,7 +572,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedVersion, string operationId, any resourceData)
 		-- Legacy fallback
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local preflight = _PlayerInventorySupportLogic:BuildMagicEngravingPreflight(
 			data, itemInstanceId, tier, stat, expectedVersion, operationId, nil)
 		if not preflight.ready then
@@ -581,7 +581,7 @@ script PlayerInventoryComponent extends Component
 		local result = _PlayerInventorySupportLogic:BuildApplyMagicEngraving(
 			data, itemInstanceId, tier, stat, operationId, nil, preflight.scrollId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return result
 	end
@@ -804,7 +804,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table DetachCharacterForMarket(string characterId, string clientActionId)
 		-- Performs detach character for market within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -827,7 +827,7 @@ script PlayerInventoryComponent extends Component
 		if changed then
 			data.dataVersion += 1
 			data.lastActionId = clientActionId
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return { ok = true, code = "OK", mutated = changed }
 	end
@@ -835,7 +835,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table EnsureMarketCharacterSlots(string characterId, string clientActionId)
 		-- Ensures the market character slots contract is loaded and valid before use.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -845,7 +845,7 @@ script PlayerInventoryComponent extends Component
 		data.equippedByCharacter[characterId] = { weapon = "", armor = "", accessory = "" }
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true }
 	end
 
@@ -863,12 +863,12 @@ script PlayerInventoryComponent extends Component
 	method table ApplyEquip(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, any characterData)
 		-- Resolves aggregate collaborators, persists a successful equipment mutation, and bumps character equipment version.
 		local characterDataRows = characterData
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local character = characterDataRows:FindCharacter(characterId)
 		local result = _PlayerInventorySupportLogic:BuildApplyEquip(
 			data, character, characterId, itemInstanceId, expectedVersion, clientActionId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			characterDataRows:BumpEquipmentVersion(characterId)
 		end
 		return result
@@ -878,12 +878,12 @@ script PlayerInventoryComponent extends Component
 	method table ApplyUnequip(string characterId, string slot, integer expectedVersion, string clientActionId, any characterData)
 		-- Resolves aggregate collaborators, persists a successful unequip mutation, and bumps character equipment version.
 		local characterDataRows = characterData
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local character = characterDataRows:FindCharacter(characterId)
 		local result = _PlayerInventorySupportLogic:BuildApplyUnequip(
 			data, character, characterId, slot, expectedVersion, clientActionId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			characterDataRows:BumpEquipmentVersion(characterId)
 		end
 		return result
@@ -893,7 +893,7 @@ script PlayerInventoryComponent extends Component
 	method table ApplySwapEquipment(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, any characterData)
 		-- Resolves the authoritative current owner, then atomically swaps both characters' same-slot bindings.
 		local characterDataRows = characterData
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local targetCharacter = characterDataRows:FindCharacter(characterId)
 		local ownerCharacterId = _PlayerInventorySupportLogic:FindEquippedOwner(data, itemInstanceId)
 		local ownerCharacter = characterDataRows:FindCharacter(ownerCharacterId)
@@ -901,7 +901,7 @@ script PlayerInventoryComponent extends Component
 			data, targetCharacter, ownerCharacter, characterId, ownerCharacterId,
 			itemInstanceId, expectedVersion, clientActionId)
 		if result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			characterDataRows:BumpEquipmentVersion(characterId)
 			if ownerCharacterId ~= "" and ownerCharacterId ~= characterId then
 				characterDataRows:BumpEquipmentVersion(ownerCharacterId)
@@ -912,22 +912,43 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SpendStackablesOnce(string operationId, table costs)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:SupportSpendStackablesOnce(data, operationId, costs)
 		if result.mutated and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AddStackablesOnce(string operationId, table amounts)
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:SupportAddStackablesOnce(data, operationId, amounts)
 		if result.mutated and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

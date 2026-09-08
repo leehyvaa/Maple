@@ -1162,7 +1162,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 14×14 무광 주황색 점 표시, source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 `HeadquartersUI.ui`의 해당 버튼 아래 `NotificationBadge` 자식으로 오른쪽 위 8px 안쪽에 배치한다. 버튼과 상위 화면의 Enable·CanvasGroup 페이드·렌더 순서를 상속하므로 전환 중에도 버튼과 같은 시점에 사라진다. 별도 좌표 추적·전환 완료 후 숨김은 사용하지 않으며, 기존 `NotificationBadgeGroup.ui`는 자식 없는 비활성 루트다.
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
-- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 출정 가능한 소대·던전·대원 3명 선택, 수동 탐험 시작까지 12단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 무한 대기하지 않고 안전 종료한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
+- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 자동 선택된 출정 소대에서 던전·대원 3명 선택 후 수동 탐험 진입까지 10단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
 - `UITransitionLogic`은 `UITransitionRouteData.loadingMode`의 `NONE`/`DATA`/`SCENE`에 따라 팁 표시와 최소 유지 시간만 선택하고, 팁 문구의 선택·회전·렌더링은 상태 텍스트를 소유하는 `UITransitionOverlaySupportLogic`이 실행한다. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`, 실제 맵·씬 전환만 `SCENE`으로 분류한다. 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 서버 RPC와 화면 콘텐츠 준비는 각 화면의 `LoadingOverlay`가 계속 소유하고, 알 수 없는 준비율을 가짜 퍼센트로 표시하지 않는다.
 - `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
 - 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링(언어·오디오·감소 모션)은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
@@ -1329,7 +1329,8 @@ stop
 
 | 이름 | 종류 | 수명/부착 | ExecSpace | 저장/비고 |
 |---|---|---|---|---|
-| PlayerDBManagerComponent | Component | Player Entity | ServerOnly | Batch 조정 |
+| PlayerDBManagerComponent | Component | Player Entity | ServerOnly | 로드·검증·저장 조정, 초기화·migration·로그인 후처리는 전용 로직에 위임 |
+| AccountInitializationLogic / AccountMigrationLogic / AccountLoginHookRegistryLogic | Logic | World session | ServerOnly | 최초 payload 생성 / 구버전 변환 / 기능별로 등록한 로그인 콜백 실행 |
 | GameRequestBridgeComponent | Component | Player Entity | Server/Client | RPC |
 | PlayerCoreDataComponent | Component | Player Entity | ServerOnly/Target | stable key PlayerCore |
 | CharacterDataComponent | Component | Player Entity | ServerOnly/Target | stable key Characters, 최초 대원 3명 |
@@ -1907,4 +1908,13 @@ SpawnByModelId parent는 nil이 아니다.
 `FINGERPRINT_MISMATCH`로 실패한다.
 
 
-배치 규칙 검증은 Maker 서버의 `CombatFixtureLogic:RunPlacementRegression()`으로 수행합니다. 일반 속성·임시 피해감소·보스·다수 유닛·라이벌·HP 0 진입의 6개 시나리오를 같은 시드로 각각 두 번 실행하여 결과와 cue의 결정성, 아군 고정, 몬스터 인접 한 칸 이동, 점유 충돌 없음, 공격 사거리 1, 기존 횡 이동 cue 미발생을 검사합니다. 이전 횡 전투 기대 지문은 새 규칙의 통과 근거로 사용하지 않습니다.
+릴리스 전투 회귀 검증은 Maker 서버의 `CombatDeterminismFixtureLogic:RunDiagnostics()`으로 수행합니다. `CombatFixtureLogic:RunPlacementRegression()`은 별도 배치 진단용 진입점입니다. 일반 속성·임시 피해감소·보스·다수 유닛·라이벌·HP 0 진입의 6개 시나리오를 같은 시드로 각각 두 번 실행하여 결과와 cue의 결정성, 아군 고정, 몬스터 인접 한 칸 이동, 점유 충돌 없음, 공격 사거리 1, 기존 횡 이동 cue 미발생을 검사합니다. 이전 횡 전투 기대 지문은 새 규칙의 통과 근거로 사용하지 않습니다.
+
+
+### 저장·UI 책임 경계 (2026-09-08)
+
+저장 Component 13종은 `GetData()` 읽기 캐시와 `CreateWorkingCopy()` 변경 사본을 구분한다. 완료된 사본은 `ReplaceData()`로 게시하며, rollback은 migration 없는 `RestorePayload()`로 원래 JSON과 캐시를 복구한다. 다중 도메인 UoW는 변경된 참여 key의 원자 저장을 항상 사용하고 dirty 자동 저장의 Batch와 분리한다. 불확실한 저장 결과는 후속 저장 차단 및 재접속 복구 대상이며 메모리 복원으로 durable rollback을 단정하지 않는다.
+
+화면 ID·루트·정리 함수는 `UIScreenRegistryLogic`에 함께 등록한다. 정비 GridView는 `ExpeditionMaintenanceGridPresenterLogic`이 셀·DTO·이벤트 수명을 소유하며 UI에서 필요한 데이터와 선택 콜백만 받는다. 마법각인의 `UIScreenRequestSessionLogic`은 방문별 operation/actionId를 일치시켜 늦은 응답·중복 응답을 거부한다. 전환 상태 조회는 `UITransitionStatusLogic:IsIdle()`, 전투 재생 완료는 `BeginWithCompletion()`의 콜백 계약을 사용한다.
+
+로그인 후처리는 `GameplayFactOutboxLogic`·`GeneralMailLogic`·`GlobalMailCampaignLogic`·`PersonalMailDeliveryLogic`이 시작 시 `RegisterOrdered`로 등록한다. 기본 순서는 100·200·300·400이며 동일 priority는 hook ID로 정렬한다. 새 hook도 priority·ID 순서로 실행되고 같은 ID 재등록은 이전 콜백을 대체한다. 등록 목록은 월드 세션 종료 시 해제한다.

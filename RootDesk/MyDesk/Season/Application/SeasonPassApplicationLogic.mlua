@@ -164,11 +164,11 @@ script SeasonPassApplicationLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:GetData(),
+		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:CreateWorkingCopy(),
 			characters:GetData(), DateTime.UtcNow.Elapsed)
 		local payload = { convenience = self:BuildClientSnapshot(snapshot), result = self:BuildClientResult(result) }
 		return { ok = result.ok, code = result.code, payloadJson = _HttpService:JSONEncode(payload),
-			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -177,11 +177,11 @@ script SeasonPassApplicationLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:GetData(),
+		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:CreateWorkingCopy(),
 			characters:GetData(), DateTime.UtcNow.Elapsed)
 		return { ok = snapshot.ok, code = snapshot.code,
 			payloadJson = _HttpService:JSONEncode({ convenience = self:BuildClientSnapshot(snapshot) }),
-			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -190,12 +190,12 @@ script SeasonPassApplicationLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
+		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:CreateWorkingCopy(),
 			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed,
 			owner:GetComponent("script.PlayerCoreDataComponent"):GetData())
 		return { ok = snapshot.ok, code = snapshot.code,
 			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot) }),
-			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -219,21 +219,21 @@ script SeasonPassApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
 		end
-		local resourceData = resources:GetData()
-		local characterData = characters:GetData()
-		local inventoryData = inventory ~= nil and inventory:GetData() or nil
+		local resourceData = resources:CreateWorkingCopy()
+		local characterData = characters:CreateWorkingCopy()
+		local inventoryData = inventory ~= nil and inventory:CreateWorkingCopy() or nil
 		local result = _CommerceEntitlementDomainLogic:PurchaseShopProductState(resourceData, characterData,
 			inventoryData, productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources:ReplaceData(resourceData)
 			if result.characterMutated then
-				characters.PayloadJson = _HttpService:JSONEncode(characterData)
+				characters:ReplaceData(characterData)
 			end
 			if result.inventoryMutated and inventory ~= nil then
-				inventory.PayloadJson = _HttpService:JSONEncode(inventoryData)
+				inventory:ReplaceData(inventoryData)
 			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SHOP_PURCHASE", saveAll = true, forceSave = false })
+				{ reason = "SHOP_PURCHASE", forceSave = false })
 			result.saveOk = committed.ok
 			if not result.saveOk then
 				result.ok = false
@@ -244,13 +244,13 @@ script SeasonPassApplicationLogic extends Logic
 				.. " totalPrice=" .. tostring(result.totalPrice or 0) .. " code=" .. result.code
 				.. " saveOk=" .. tostring(result.saveOk == true))
 		end
-		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
+		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:CreateWorkingCopy(),
 			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed,
 			owner:GetComponent("script.PlayerCoreDataComponent"):GetData())
 		return { ok = result.ok, code = result.code,
 			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
 				result = self:BuildClientResult(result) }),
-			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -265,15 +265,15 @@ script SeasonPassApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Result(owner, { ok = false, code = unitOfWork.code })
 		end
-		local resourceData = resources:GetData()
-		local inventoryData = inventory:GetData()
+		local resourceData = resources:CreateWorkingCopy()
+		local inventoryData = inventory:CreateWorkingCopy()
 		local result = _SeasonPassEntitlementLogic:ClaimFirstEscapeRewardState(resourceData, inventoryData,
 			offerId, skillId, clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			inventory.PayloadJson = _HttpService:JSONEncode(inventoryData)
+			resources:ReplaceData(resourceData)
+			inventory:ReplaceData(inventoryData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "FIRST_ESCAPE_REWARD", saveAll = true, forceSave = false })
+				{ reason = "FIRST_ESCAPE_REWARD", forceSave = false })
 			result.saveOk = committed.ok
 			if not result.saveOk then
 				result.ok = false
@@ -302,7 +302,7 @@ script SeasonPassApplicationLogic extends Logic
 		local result = pending:AccelerateAutoExploration(squadId, jobId, clientActionId, resources)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "AUTO_ACCELERATE", saveAll = true, forceSave = false })
+				{ reason = "AUTO_ACCELERATE", forceSave = false })
 			result.saveOk = committed.ok
 			log("DE-GDD09 AUTO_ACCELERATED squad=" .. squadId .. " job=" .. jobId
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -320,13 +320,13 @@ script SeasonPassApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Result(owner, { ok = false, code = unitOfWork.code })
 		end
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		local result = _SeasonPassEntitlementLogic:ClaimSeasonRewardState(resourceData, track, tier,
 			clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources:ReplaceData(resourceData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SEASON_PASS_CLAIM", saveAll = true, forceSave = false })
+				{ reason = "SEASON_PASS_CLAIM", forceSave = false })
 			result.saveOk = committed.ok
 			log("DE-GDD09 SEASON_REWARD track=" .. track .. " tier=" .. tostring(tier)
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -344,13 +344,13 @@ script SeasonPassApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Result(owner, { ok = false, code = unitOfWork.code })
 		end
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		local result = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, cosmeticId,
 			clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources:ReplaceData(resourceData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "HOME_COSMETIC", saveAll = true, forceSave = false })
+				{ reason = "HOME_COSMETIC", forceSave = false })
 			result.saveOk = committed.ok
 			log("DE-GDD09 HOME_COSMETIC id=" .. cosmeticId .. " cost=" .. tostring(result.cost or 0)
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -368,13 +368,13 @@ script SeasonPassApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, mutated = false }
 		end
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		local result = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData, sourceId, amount,
 			DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources:ReplaceData(resourceData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SEASON_XP_GRANT", saveAll = true, forceSave = false })
+				{ reason = "SEASON_XP_GRANT", forceSave = false })
 			result.saveOk = committed.ok
 		end
 		return result
@@ -394,8 +394,8 @@ script SeasonPassApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, mutated = false }
 		end
-		local resourceData = resources:GetData()
-		local characterData = characters:GetData()
+		local resourceData = resources:CreateWorkingCopy()
+		local characterData = characters:CreateWorkingCopy()
 		local result = _SeasonPassEntitlementLogic:ApplyTrustedEntitlementState(resourceData,
 			characterData, entitlementId, productKind, quantity, expiresAtUtcMs, cosmeticId,
 			DateTime.UtcNow.Elapsed)
@@ -413,13 +413,13 @@ script SeasonPassApplicationLogic extends Logic
 					end
 				end
 			end
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources:ReplaceData(resourceData)
 			if result.characterMutated then
-				characters.PayloadJson = _HttpService:JSONEncode(characterData)
+				characters:ReplaceData(characterData)
 			end
 			result.coreMutated = coreMutated
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "TRUSTED_ENTITLEMENT", saveAll = true, forceSave = false })
+				{ reason = "TRUSTED_ENTITLEMENT", forceSave = false })
 			result.saveOk = committed.ok
 			if not committed.ok then
 				result.ok = false
@@ -467,7 +467,7 @@ script SeasonPassApplicationLogic extends Logic
 			or #purchaseId > policy.entitlementIdMaxLength then
 			return { ok = false, code = "ENTITLEMENT_ID_INVALID" }
 		end
-		local core = owner:GetComponent("script.PlayerCoreDataComponent"):GetData()
+		local core = owner:GetComponent("script.PlayerCoreDataComponent"):CreateWorkingCopy()
 		if not _PaidCrystalLedgerLogic:ValidateLedger(core.paidCrystalLedger) then
 			return { ok = false, code = "PAID_LEDGER_INVALID" }
 		end
@@ -500,15 +500,15 @@ script SeasonPassApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, mutated = false }
 		end
-		local resourceData = resources:GetData()
-		local coreData = core:GetData()
+		local resourceData = resources:CreateWorkingCopy()
+		local coreData = core:CreateWorkingCopy()
 		local result = _SeasonPassEntitlementLogic:ApplyWorldShopCrystalPurchaseState(resourceData, coreData, prior.receipt,
 			purchaseId, productId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			core.PayloadJson = _HttpService:JSONEncode(coreData)
+			resources:ReplaceData(resourceData)
+			core:ReplaceData(coreData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "WORLD_SHOP_CRYSTAL", saveAll = true, forceSave = false, paidReceipt = result.receipt })
+				{ reason = "WORLD_SHOP_CRYSTAL", forceSave = false, paidReceipt = result.receipt })
 			result.saveOk = committed.ok
 			if not committed.ok then
 				result.ok = false
@@ -520,7 +520,7 @@ script SeasonPassApplicationLogic extends Logic
 		end
 		if result.ok then
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-			local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:GetData(),
+			local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:CreateWorkingCopy(),
 				characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed, coreData)
 			result.payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
 				result = self:BuildClientResult(result) })

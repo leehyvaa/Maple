@@ -23,7 +23,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if characters == nil or runState == nil or runData == nil then
 			return false
 		end
-		local characterData = charactersHandle:GetData()
+		local characterData = charactersHandle:CreateWorkingCopy()
 		if characterData == nil then
 			return false
 		end
@@ -43,11 +43,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		if characterChanged then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			charactersHandle.PayloadJson = _HttpService:JSONEncode(characterData)
+			charactersHandle:ReplaceData(characterData)
 		end
 		if reportChanged then
 			runData.dataVersion = (runData.dataVersion or 1) + 1
-			runStateHandle.PayloadJson = runStateHandle:EncodeData(runData, "META_MANUAL_REPORT")
+			runStateHandle:RestorePayload(runStateHandle:EncodeData(runData, "META_MANUAL_REPORT"))
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=MANUAL run="
@@ -65,7 +65,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if characters == nil or pending == nil or pendingData == nil or job == nil then
 			return false
 		end
-		local characterData = charactersHandle:GetData()
+		local characterData = charactersHandle:CreateWorkingCopy()
 		if characterData == nil then
 			return false
 		end
@@ -87,11 +87,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		if characterChanged then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			charactersHandle.PayloadJson = _HttpService:JSONEncode(characterData)
+			charactersHandle:ReplaceData(characterData)
 		end
 		if reportChanged then
 			pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
-			pendingHandle.PayloadJson = _HttpService:JSONEncode(pendingData)
+			pendingHandle:ReplaceData(pendingData)
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=AUTO run="
@@ -228,20 +228,20 @@ script ExplorationSettlementApplicationLogic extends Logic
 				history = history
 			})
 			if not settlement.ok then
-				runState.PayloadJson = runState:EncodeData(data, "SETTLEMENT_BLOCKED")
+				runState:RestorePayload(runState:EncodeData(data, "SETTLEMENT_BLOCKED"))
 				result = runState:Failure(settlement.code, data.version)
 			else
 				result = runState:CommitRunClaim(data, clientActionId, settlement)
 				characters:ClearRunLock(runId)
 				result.gold = resources:GetData().gold
 				if (data.run.rewardMode or "STANDARD") ~= "PRACTICE" then
-					local resourceData = resources:GetData()
+					local resourceData = resources:CreateWorkingCopy()
 					result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
 						"manual:" .. runId,
 						_SeasonPassEntitlementLogic:GetRuleInteger("MANUAL_EXPLORATION_SETTLEMENT_XP"),
 						DateTime.UtcNow.Elapsed)
 					if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-						resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+						resources:ReplaceData(resourceData)
 					end
 				end
 			end
@@ -257,7 +257,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			end
 		end
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = "SETTLEMENT_ACK", saveAll = true, forceSave = false })
+			{ reason = "SETTLEMENT_ACK", forceSave = false })
 		result.saveOk = commit.ok
 		if not commit.ok then
 			result.ok = false
@@ -310,7 +310,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			end
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-			local retryData = pending:GetData()
+			local retryData = pending:CreateWorkingCopy()
 			local retryJob = pending:GetAutoJobFromData(retryData, squadId)
 			return { result = { ok = false, code = settled.code, mutated = false, job = retryJob },
 				refreshed = refreshed }
@@ -360,7 +360,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if not archive.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-			local retryData = pending:GetData()
+			local retryData = pending:CreateWorkingCopy()
 			local retryJob = pending:GetAutoJobFromData(retryData, squadId)
 			return { result = { ok = false, code = archive.code, mutated = false, job = retryJob },
 				refreshed = refreshed }
@@ -377,16 +377,16 @@ script ExplorationSettlementApplicationLogic extends Logic
 		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
 		pending:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
-		pending.PayloadJson = _HttpService:JSONEncode(data)
+		pending:ReplaceData(data)
 		local result = { ok = true, code = settled.code, mutated = true, job = job }
 		if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
-			local resourceData = resources:GetData()
+			local resourceData = resources:CreateWorkingCopy()
 			result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
 				"auto:" .. jobId,
 				_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
 				DateTime.UtcNow.Elapsed)
 			if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-				resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+				resources:ReplaceData(resourceData)
 			end
 		end
 		return { result = result, refreshed = refreshed }
@@ -413,7 +413,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result.job.result.replay = nil
 				result.job.snapshot = { schemaVersion = 1, archived = true,
 					storageKey = result.job.snapshotStorageKey or "" }
-				pending.PayloadJson = _HttpService:JSONEncode(data)
+				pending:ReplaceData(data)
 			end
 		end
 		if result ~= nil and result.ok then
@@ -430,7 +430,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if payloadChanged and (result.ok or result.mutated or refreshed.mutated) then
 			local saveReason = (result.ok or result.mutated) and "AUTO_SETTLEMENT" or "AUTO_LAZY_READY"
 			local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = saveReason, saveAll = true, forceSave = false })
+				{ reason = saveReason, forceSave = false })
 			result.saveOk = commit.ok
 			if not result.saveOk then
 				result.ok = false
@@ -483,7 +483,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if not refreshed.ok then
 			return self:AutoEnvelope(refreshed, "")
 		end
-		local data = pending:GetData()
+		local data = pending:CreateWorkingCopy()
 		local job = pending:GetAutoJobFromData(data, squadId)
 		if job == nil or job.jobId ~= jobId then
 			return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = job }, "")

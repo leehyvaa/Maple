@@ -20,15 +20,15 @@
 | `STEP_INSTANT_SCOUT_1` | Instant completion succeeds and emits `SCOUT_RECRUITED` | Current step expects the signal | Persist next step | `STEP_DISMISS_SCOUT_1` |
 | `STEP_DISMISS_SCOUT_1` | Reveal/result close target is clicked | Current target handler generation matches | Persist next step | `STEP_RETURN_HOME` |
 | `STEP_RETURN_HOME` | Product-home navigation is observed | The single scout result cycle is complete | Persist next step | `STEP_ENTER_EXPEDITION` |
-| `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches | Persist next step | `STEP_SELECT_SQUAD` |
-| `STEP_SELECT_SQUAD` | Available squad selection emits `DISPATCH_SQUAD_SELECTED` | Selected squad is unlocked and idle | Persist next step | `STEP_SELECT_DUNGEON` |
+| `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches; the available squad is selected by the dispatch screen | Persist next step | `STEP_SELECT_DUNGEON` |
 | `STEP_SELECT_DUNGEON` | Dungeon selection emits `DISPATCH_DUNGEON_SELECTED` | Selected dungeon is valid | Persist next step | `STEP_CONFIRM_DUNGEON` |
 | `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
 | `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
-| `STEP_CONFIRM_MEMBERS` | Squad save succeeds and emits `DISPATCH_MEMBERS_CONFIRMED` | Server accepts the formation | Persist next step | `STEP_START_MANUAL` |
-| `STEP_START_MANUAL` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds | Persist completed state and hide overlay | `COMPLETED` |
+| `STEP_CONFIRM_MEMBERS` | Formation is saved and `OPEN_MANUAL` navigation is observed | Manual mode route succeeds | Persist completed state and hide overlay | `COMPLETED` |
 | Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
+| Any active step | Target wait reaches 10 seconds | Target is still unavailable | Log `TARGET_WAITING`; keep waiting without marking completed or skipped | Same step |
+| Any active step | Layout changes or a transition starts | Target and ancestors must be enabled and visible | Track world corners every 0.1 seconds; hide during transitions; place the message within screen bounds | Same step |
 | Any active step | Generic `Load` response arrives after a newer local tutorial advance | Same `grantGeneration` and incoming step order is lower than the current step, or a non-terminal snapshot would replace a terminal state | Log `DE-TUTORIAL LOAD_STALE_IGNORED` and keep current presentation/progress; the in-flight newer save remains authoritative | Same step |
 | Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState`, navigate home, grant the next 1+1 bundle | `STEP_OPEN_SCOUT` |
 | Any league state | Maker-only `leagueticket [count]` | Non-published runtime and valid player owner | Grant `count` (default 10) league tickets to `PlayerLeagueComponent`, reset recharge count, commit atomic save, notify client | Same state with recharged balance |
@@ -115,7 +115,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## UI Transition
 
-등록된 Navigate route는 먼저 스타일 presenter에 위임을 시도하고, 소유되지 않은 route만 아래 검은 화면 상태 머신으로 내려온다.
+등록된 Navigate route는 먼저 스타일 presenter에 위임을 시도하고, 소유되지 않은 route만 아래 검은 화면 상태 머신으로 내려온다. 외부 소비자는 두 머신이 갱신하는 `UITransitionStatusLogic:IsIdle()`로 대기 여부를 조회한다. 스타일 진행 중 검은 화면 머신의 `State`만 보고 IDLE로 판단하지 않는다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
@@ -245,3 +245,16 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 `HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 인접 1칸에 없으면 PARTY는 대기하고 MONSTER만 `PlacementCombatGridLogic.Approach`로 한 칸 이동합니다. 캐릭터는 `MOVING` 접근·후퇴를 하지 않습니다. 클라이언트 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다.
 
 드롭 아이콘은 몬스터 DEATH에서 `AIRBORNE → LANDED`로 진행합니다. 0.85초 동안 최대 105 UI px 높이의 포물선과 3~4회 회전을 재생하고 착지 좌표·회전 0도로 고정합니다. 이동 루트와 중앙 Visual의 회전을 분리하며, 동일 출발점에서 바깥쪽일수록 낮은 좁은 부채꼴 궤적으로 퍼져 중심 간 34 UI px 간격으로 착지합니다. Visual은 원본 스프라이트 피벗 보존을 끄고 그림 자체 중앙에서 회전합니다. 착지한 아이콘은 전투 표시가 끝날 때까지 유지하며 Release/재시작에서 소유자 단위로 제거합니다. 중복 DEATH 및 건너뛰기 cue는 새 연출을 만들지 않고, 모션 감소 설정에서는 즉시 정방향으로 착지합니다.
+
+
+## 화면 요청 세션 (마법각인)
+
+| 현재 상태 | 입력 | 조건 | 결과 | 다음 상태 |
+|---|---|---|---|---|
+| 없음/종료 | Navigate 진입 | 화면 lifecycle 등록됨 | 이전 구독 정리, 새 방문 세션 생성 | READY |
+| READY | 조회·변경 요청 | operation/actionId 유효 | 상관관계 기록 후 Bridge 호출 | PENDING |
+| PENDING | 추가 요청 | 기존 응답 대기 중 | 새 요청 거부 | PENDING |
+| PENDING | 응답 | operation/actionId 모두 일치 | 요청 소모 후 결과 반영 | READY |
+| PENDING | 다른 요청·이전 방문 응답 | 상관관계 불일치 | 무시 | PENDING |
+| ANY | 화면 이탈 | Registry reset | 세션 무효화, 구독·GridView 콜백·팝업 정리 | CLOSED |
+| CLOSED/READY | 중복·늦은 응답 | 유효한 pending 없음 | 무시 | 유지 |

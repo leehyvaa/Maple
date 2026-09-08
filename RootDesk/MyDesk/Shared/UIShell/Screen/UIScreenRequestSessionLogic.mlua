@@ -1,0 +1,45 @@
+@Logic
+script UIScreenRequestSessionLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table Begin()
+		-- Creates state owned by one opening of a screen, never shared between visits.
+		return { active = true, operation = "", actionId = "" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Track(table session, string operation, string actionId)
+		-- Serializes requests in this screen and records correlation before RPC dispatch.
+		if session == nil or not session.active or session.actionId ~= ""
+			or operation == "" or actionId == "" then return false end
+		session.operation = operation
+		session.actionId = actionId
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Accept(table session, string operation, string actionId)
+		-- Consumes exactly one response; closed, duplicate, and previous-visit replies are ignored.
+		if session == nil or not session.active or actionId == nil or actionId == ""
+			or session.operation ~= operation or session.actionId ~= actionId then return false end
+		session.operation = ""
+		session.actionId = ""
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(table session)
+		-- Invalidates outstanding requests without claiming to cancel an already dispatched server action.
+		if session == nil then return end
+		session.active = false
+		session.operation = ""
+		session.actionId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanRequest(table session)
+		-- Reports whether a screen visit can dispatch before recording any feedback side effects.
+		return session ~= nil and session.active == true and session.actionId == ""
+	end
+
+end

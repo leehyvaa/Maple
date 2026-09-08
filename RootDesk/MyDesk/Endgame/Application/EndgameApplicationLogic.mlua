@@ -154,9 +154,9 @@ script EndgameApplicationLogic extends Logic
 	method table BuildOwnedPublicSnapshot(Entity owner)
 		-- Builds the regular three-person anonymous expedition snapshot; special formations never replace it.
 		local player = owner.PlayerComponent
-		local squads = owner:GetComponent("script.SquadDataComponent"):GetData()
+		local squads = owner:GetComponent("script.SquadDataComponent"):CreateWorkingCopy()
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local characterData = characters:GetData()
+		local characterData = characters:CreateWorkingCopy()
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local active = nil
 		for _, squad in ipairs(squads.squads) do
@@ -210,7 +210,7 @@ script EndgameApplicationLogic extends Logic
 		if characters == nil or inventory == nil or pendingJobs == nil or core == nil then
 			return nil
 		end
-		local characterData = characters:GetData()
+		local characterData = characters:CreateWorkingCopy()
 		if characterData == nil then
 			return nil
 		end
@@ -293,7 +293,7 @@ script EndgameApplicationLogic extends Logic
 		if squads == nil then
 			return { ok = false, code = "RAID_FORMATION_INVALID" }
 		end
-		local squadData = squads:GetData()
+		local squadData = squads:CreateWorkingCopy()
 		local active = nil
 		for _, squad in ipairs(squadData ~= nil and (squadData.squads or {}) or {}) do
 			if squad.squadId == squadData.activeSquadId then
@@ -348,7 +348,7 @@ script EndgameApplicationLogic extends Logic
 		result.personalSaveOk = true
 		if grant.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "ALLIANCE_WAR_CLAIM", saveAll = true, forceSave = false })
+				{ reason = "ALLIANCE_WAR_CLAIM", forceSave = false })
 			result.personalSaveOk = committed.ok
 		end
 		if not result.personalSaveOk then
@@ -555,16 +555,16 @@ script EndgameApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" }
 		end
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		local cosmetic = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, argument,
 			operationId, DateTime.UtcNow.Elapsed)
 		if not cosmetic.ok then
 			return cosmetic
 		end
 		if cosmetic.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources:ReplaceData(resourceData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "CHAMPIONS_HOME_COSMETIC", saveAll = true, forceSave = false })
+				{ reason = "CHAMPIONS_HOME_COSMETIC", forceSave = false })
 			cosmetic.saveOk = committed.ok
 			if not cosmetic.saveOk then
 				return { ok = false, code = "HOME_COSMETIC_SAVE_FAILED", retryable = true }

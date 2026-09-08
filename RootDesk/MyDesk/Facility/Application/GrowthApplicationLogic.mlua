@@ -38,7 +38,7 @@ script GrowthApplicationLogic extends Logic
 		if component == nil then
 			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = 0 }
 		end
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 }
 		end
@@ -68,9 +68,9 @@ script GrowthApplicationLogic extends Logic
 		character.growthPolicy = { kind = "CUSTOM", primary = validated.primary, secondary = validated.secondary }
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
-		component.PayloadJson = _HttpService:JSONEncode(data)
+		component:ReplaceData(data)
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = "GROWTH_POLICY_CUSTOM", saveAll = false, forceSave = false })
+			{ reason = "GROWTH_POLICY_CUSTOM", forceSave = false })
 		if not committed.ok then
 			log_error("DE-APP GROWTH_POLICY_SAVE_FAILED character=" .. characterId)
 			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, expectedVersion)
@@ -100,7 +100,7 @@ script GrowthApplicationLogic extends Logic
 		if resources == nil then
 			return { ok = true }
 		end
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		if resourceData ~= nil and resourceData.appliedOps ~= nil
 			and resourceData.appliedOps["inheritance-booster:" .. clientActionId] == true then
 			return { ok = true, duplicate = true }
@@ -152,11 +152,10 @@ script GrowthApplicationLogic extends Logic
 		if result.ok and not result.duplicate then
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
-			component.PayloadJson = _HttpService:JSONEncode(data)
+			component:ReplaceData(data)
 			local boosterMutated = boosterSpent ~= nil and boosterSpent.mutated
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = boosterMutated and "GROWTH_INHERITANCE_BOOSTER" or "GROWTH_LEVEL_UP",
-				saveAll = boosterMutated,
 				forceSave = false
 			})
 			if not committed.ok then
@@ -176,7 +175,7 @@ script GrowthApplicationLogic extends Logic
 	method table ResolveLevelUpMode(Entity owner, string characterId, string offerId, string policyKind, boolean useInheritanceBooster, string clientActionId)
 		-- Resolves a pending level-up offer and records the character aggregate mutation.
 		local component = owner:GetComponent("script.CharacterDataComponent")
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		local character = nil
 		for _, candidate in ipairs(data ~= nil and data.characters or {}) do
 			if candidate.characterId == characterId then
@@ -198,7 +197,7 @@ script GrowthApplicationLogic extends Logic
 		local lifecycleChanges = _PersistenceUnitOfWorkLogic:ChangedEntries(lifecycleUnitOfWork)
 		if #lifecycleChanges > 0 then
 			local normalized = _PersistenceUnitOfWorkLogic:Commit(lifecycleUnitOfWork,
-				{ reason = "GROWTH_LIFECYCLE_NORMALIZE", saveAll = false, forceSave = false })
+				{ reason = "GROWTH_LIFECYCLE_NORMALIZE", forceSave = false })
 			if not normalized.ok then
 				return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, 0)
 			end
@@ -259,7 +258,7 @@ script GrowthApplicationLogic extends Logic
 	method table ResolveSkillChoice(Entity owner, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
 		-- Applies an idempotent skill choice through the growth application boundary.
 		local component = owner:GetComponent("script.CharacterDataComponent")
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		local versionBefore = data ~= nil and data.dataVersion or 0
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		if _CharacterPersistencePolicyLogic:HasOperation(data, clientActionId) then
@@ -303,9 +302,9 @@ script GrowthApplicationLogic extends Logic
 			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
-			component.PayloadJson = _HttpService:JSONEncode(data)
+			component:ReplaceData(data)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "GROWTH_SKILL_CHOICE", saveAll = true, forceSave = false })
+				{ reason = "GROWTH_SKILL_CHOICE", forceSave = false })
 			if not committed.ok then
 				data.dataVersion = versionBefore
 				result.ok = false
@@ -321,7 +320,7 @@ script GrowthApplicationLogic extends Logic
 	method table RejectSkillChoice(Entity owner, string characterId, string offerId, string rejectedSkillId, string clientActionId)
 		-- Executes reject skill choice and returns a stable operation result.
 		local component = owner:GetComponent("script.CharacterDataComponent")
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		local versionBefore = data ~= nil and data.dataVersion or 0
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		if _CharacterPersistencePolicyLogic:HasOperation(data, clientActionId) then
@@ -347,7 +346,7 @@ script GrowthApplicationLogic extends Logic
 			local fragmentId = result.fragmentId or ""
 			local fragmentAmount = result.fragmentAmount or 0
 			if fragmentId ~= "" and fragmentAmount > 0 then
-				local inventoryData = inventory:GetData()
+				local inventoryData = inventory:CreateWorkingCopy()
 				local grant = inventory:AddStackableOnce(
 					"reject-fragment:" .. clientActionId, fragmentId, fragmentAmount, inventoryData.dataVersion)
 				if grant == nil or grant.ok ~= true then
@@ -361,9 +360,9 @@ script GrowthApplicationLogic extends Logic
 			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
-			component.PayloadJson = _HttpService:JSONEncode(data)
+			component:ReplaceData(data)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "GROWTH_SKILL_REJECT", saveAll = false, forceSave = false })
+				{ reason = "GROWTH_SKILL_REJECT", forceSave = false })
 			if not committed.ok then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 				result.ok = false
@@ -394,7 +393,7 @@ script GrowthApplicationLogic extends Logic
 		local result = characters:SetGrowthPolicy(characterId, policyKind, expectedVersion, clientActionId)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "GROWTH_POLICY_PRESET", saveAll = false, forceSave = false })
+				{ reason = "GROWTH_POLICY_PRESET", forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"

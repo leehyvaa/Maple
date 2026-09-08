@@ -9,7 +9,7 @@ script PlayerCoreDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 		self.CachedJson = ""
 		self.CachedData = nil
 	end
@@ -74,7 +74,7 @@ script PlayerCoreDataComponent extends Component
 		if emblemId == nil or emblemId == "" then
 			return false
 		end
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return false
 		end
@@ -88,7 +88,7 @@ script PlayerCoreDataComponent extends Component
 		end
 		table.insert(data.ownedEmblemIds, emblemId)
 		data.dataVersion = (data.dataVersion or 1) + 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		self.CachedJson = self.PayloadJson
 		self.CachedData = data
 		return true
@@ -99,7 +99,7 @@ script PlayerCoreDataComponent extends Component
 		-- Writes an already-validated identity onto the account payload. Validation lives in
 		-- ExpeditionProfileDomainLogic; this boundary only persists what it was handed so the
 		-- component keeps a single responsibility and cannot be talked into an unchecked name.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return false
 		end
@@ -108,10 +108,31 @@ script PlayerCoreDataComponent extends Component
 		-- Same convention as every other domain mutation: the payload version advances so a
 		-- concurrent reader cannot commit over this write with a stale copy.
 		data.dataVersion = (data.dataVersion or 1) + 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		self.CachedJson = self.PayloadJson
 		self.CachedData = data
 		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

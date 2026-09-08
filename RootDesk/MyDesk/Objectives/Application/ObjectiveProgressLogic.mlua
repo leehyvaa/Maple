@@ -176,7 +176,7 @@ script ObjectiveProgressLogic extends Logic
 			questData.trackedObjectiveId = objectiveId
 		else _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "QUEST_ACTION_INVALID" } end
 		quests:Store(questData)
-		return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "QUEST_" .. action, saveAll = true })
+		return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "QUEST_" .. action})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -292,7 +292,7 @@ script ObjectiveProgressLogic extends Logic
 		entries[objectiveId] = row
 		questProgress:Store(questData)
 		achievementProgress:Store(achievementData)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OBJECTIVE_CLAIM", saveAll = true })
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OBJECTIVE_CLAIM"})
 		return committed.ok and { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode(self:BuildSnapshot(owner)) } or committed
 	end
 

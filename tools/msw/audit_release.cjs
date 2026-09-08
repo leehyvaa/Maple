@@ -509,7 +509,7 @@ for(const file of mlua){
 for(const [name,entry] of classes){
   if(classes.has(entry.parent)&&entry.parent!==name)entry.deps.add(entry.parent);
   const stripped=stripMluaForScan(entry.text);
-  for(const dep of extractDependencies(stripped,name,new Set(classes.keys())))entry.deps.add(dep);
+  for(const dep of extractDependencies(entry.text,name,new Set(classes.keys())))entry.deps.add(dep);
 }
 const mutual=[];
 for(const [name,entry] of classes)for(const dep of entry.deps)if(name<dep&&classes.get(dep)?.deps.has(name))mutual.push(`${name}<->${dep}`);
@@ -710,6 +710,18 @@ for(const edge of augmentedMutual.sort())augmentedWarnings.push(`AUGMENTED_MUTUA
 for(const component of augmentedScc)augmentedWarnings.push(`AUGMENTED_DEPENDENCY_SCC:${component.join("->")}`);
 
 const roleDependencyRegistry=loadRoleDependencies();
+const { loadSupportContracts, effectiveRoleOf }=require("./lib/audit_roles.cjs");
+const supportContracts=loadSupportContracts();
+const contractRoleOf=name=>effectiveRoleOf(name,classRoleRegistry,supportContracts);
+for(const name of classes.keys()){
+  if(roleOf(name)==="SUPPORT" && (!supportContracts.map.has(name) || supportContracts.map.get(name)==="SUPPORT"))
+    failures.push(`SUPPORT_CONTRACT_MISSING:${name}`);
+}
+for(const [name,role] of supportContracts.map){
+  if(!classes.has(name)||roleOf(name)!=="SUPPORT")failures.push(`SUPPORT_CONTRACT_STALE:${name}`);
+  if(!roleDependencyRegistry.map.has(role)||role==="FIXTURE"||role==="FACADE_OR_SERVICE")
+    failures.push(`SUPPORT_CONTRACT_INVALID:${name}:${role}`);
+}
 const roleDependencyViolations=[];
 const topicRoleCrossings=[];
 if(!roleDependencyRegistry.loaded)failures.push("ROLE_DEPENDENCY_TABLE_MISSING:tools/msw/role_dependencies.csv");
@@ -726,9 +738,9 @@ else{
     return allowed===null||allowed.has(toRole);
   };
   for(const [name,deps] of couplingAdjacency){
-    const role=roleOf(name);
+    const role=contractRoleOf(name);
     for(const dep of deps){
-      const depRole=roleOf(dep);
+      const depRole=contractRoleOf(dep);
       // Promoted from warning to failure on 2026-07-27, when the list reached 0. R-6a deliberately
       // reported instead of failing because the violations it first surfaced were pre-existing debt
       // and section 9.5(f) forbids covering them with a numeric baseline. They were closed in code
@@ -744,7 +756,7 @@ else{
   for(const edge of [...(phase0.topicEdges||[])].sort()){
     const [from,to]=edge.split("->");
     if(!classes.has(from)||!classes.has(to))continue;
-    const fromRole=roleOf(from),toRole=roleOf(to);
+    const fromRole=contractRoleOf(from),toRole=contractRoleOf(to);
     if(!roleAllows(fromRole,toRole))topicRoleCrossings.push(`TOPIC_ROLE_CROSSING:${fromRole}->${toRole}:${from}->${to}`);
   }
 }
@@ -878,6 +890,7 @@ const {execFileSync}=require("node:child_process");
 // so every audit_*/*_regression entry point in tools/msw root now runs here. Adding a new one
 // without wiring it is what makes a red script invisible.
 const regressionScripts=[
+  ["architecture_contract_regression.cjs","ARCHITECTURE_CONTRACT_REGRESSION_FAILED"],
   ["dataset_generation_regression.cjs","DATASET_GENERATION_REGRESSION_FAILED"],
   ["locale_catalog_regression.cjs","LOCALE_CATALOG_REGRESSION_FAILED"],
   ["combat_regression.cjs","COMBAT_REGRESSION_FAILED"],

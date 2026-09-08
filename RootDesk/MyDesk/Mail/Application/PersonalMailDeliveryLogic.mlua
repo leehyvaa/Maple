@@ -98,7 +98,7 @@ script PersonalMailDeliveryLogic extends Logic
 				end
 			end
 			if not changed then _PersistenceUnitOfWorkLogic:Rollback(unit) return end
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "PERSONAL_MAIL_INGEST", saveAll = true })
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "PERSONAL_MAIL_INGEST"})
 			if not committed.ok then log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED user=" .. userId) return end
 			local pending = {}
 			for _, delivery in ipairs(state.data.deliveries) do
@@ -118,5 +118,18 @@ script PersonalMailDeliveryLogic extends Logic
 		end
 		log_warning("DE-P2 PERSONAL_MAIL_INGEST_CONFLICT user=" .. userId)
 	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Registers this application's login responsibility through the ordered lifecycle port.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("PERSONAL_MAIL", 400, function(owner) self:OnAccountLogin(owner) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnAccountLogin(Entity owner)
+		-- Runs only after the account has completed storage recovery.
+		self:Ingest(owner, owner.PlayerComponent.UserId)
+	end
+
 
 end

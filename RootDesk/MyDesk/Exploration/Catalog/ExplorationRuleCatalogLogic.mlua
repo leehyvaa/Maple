@@ -356,4 +356,18 @@ script ExplorationRuleCatalogLogic extends Logic
 		return nil
 	end
 
+	@ExecSpace("ServerOnly")
+	method integer GetPortOpenTick(string grade)
+		-- Freezes the authored grade port open tick into each run (180/210/240/270).
+		local gradeEntry = self:GetGrade(grade)
+		return gradeEntry ~= nil and gradeEntry.portOpenTick
+			or self:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TICK")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetCollapseTick(string grade)
+		-- Freezes the authored grade collapse tick into each run (300/330/360/390).
+		return self:GetGrade(grade).collapseTick
+	end
+
 end

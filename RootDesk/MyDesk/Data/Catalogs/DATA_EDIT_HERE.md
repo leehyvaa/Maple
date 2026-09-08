@@ -39,8 +39,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 최상위 화면 전환 preset·`loadingMode`(`NONE`/`DATA`/`SCENE`)·활성 여부 | `UITransitionRouteData.csv`. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`. `SCENE`은 실제 맵·씬 전환용 허용값이며 현재 행은 없다. `presetKey`를 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK`로 두면 검은 화면 대신 그 스타일이 재생되고 `loadingMode`·팁은 쓰이지 않는다. 로딩 팁을 유지해야 하는 큰 전환(전투·탐험 진입·종료)은 `CROSS_FADE`/`QUICK`으로 남긴다 |
 | UI 모션 preset 수치(재생 채널·시간·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX) | `UIMotionPresetData.csv`. 화면 진입·닫기·팝업·배너·스킬 카드·보상·화면 전환이 모두 이 표만 읽는다. `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가한다. `channels`는 `SCALE`/`SCALE_X`/`SCALE_Y`/`ALPHA`/`OFFSET`을 `|`로 잇고, `easeKind`는 `LINEAR`/`OUT_QUAD`/`IN_QUAD`/`OUT_CUBIC`/`IN_OUT_CUBIC`/`OUT_BACK`만 쓴다. 화이트리스트 밖 토큰·범위 밖 수치·중복 `presetId`는 `DE-DATA UI_MOTION_PRESET_CATALOG_INVALID`로 **카탈로그 전체 로드를 거부**하므로 한 행만 잘못 고쳐도 UI 모션이 통째로 죽는다 |
 | UI 모션 자체 색(페이지 넘김 배경색 등) | `UIMotionColorData.csv`. `r`/`g`/`b`/`a` 0~1. 현재 행은 `PAGE_TURN_PAGE` 하나뿐이며, authored 스프라이트 색으로 충분한 연출은 여기에 행을 만들지 않는다 |
-| 규칙 도감 주제 | `HelpTopicData.csv` |
-| 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv` |
+| 규칙 도감 주제 | `HelpTopicData.csv`: 전투·기여도·탈출 규칙 3개와 스카우트·자동 탐험 규칙 2개로 총 5개. 문구는 `LocaleAdventureData.csv`의 `ui.autobattler.help.*` |
+| 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv`: 전투 리포트 1개와 스카우트·자동 탐험 도움말 2개로 총 3개 |
 | UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
 | 전환 로딩 팁 문구 | `LoadingTipData.csv` |
 | 로딩 팁이 다음 팁으로 넘어가는 간격 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS` |
@@ -48,7 +48,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 수동 탐험 사건·선택 결과 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`. `ManualExplorationActivityPresenterLogic`에 한국어를 직접 두지 않는다 |
 | 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
 | 메뉴 알림 주황색 점 parent/source 연결 | `NotificationBadgeData.csv` (`DOT` 고정, 시장 결과는 `MENU_SOCIAL`). 크기·색·버튼 자식 배치는 `ASSET_EDIT_HERE.md` 참조 |
-| 온보딩 12단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령) |
+| 온보딩 10단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령). 마지막 `CONFIRM_MEMBERS`는 `OPEN_MANUAL` 진입으로 완료한다 |
 | 부상 결과·저항·승급 XP·은퇴 점수와 보상 | `InjuryOutcomeData.csv`, `CharacterLifecycleRuleData.csv`, `PromotionProgressionData.csv`, `RetirementGrowthRuleData.csv`, `RetirementRewardRuleData.csv` |
 | 여러 도메인이 공유하는 UTC 일·주 단위 | `CalendarRuleData.csv` |
 | 던전 목록·노드·연결·그래프 | `DungeonCatalogData.csv`, `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |

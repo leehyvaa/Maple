@@ -11,7 +11,7 @@ script GameRequestBridgeLiveOpsLogic extends Logic
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetLiveOps", userId, requestId, function()
 			if not _OperationalFlagLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
 			local rows = _LiveOpsEventLogic:BuildVisibleSnapshot()
-			local flagsJson = _HttpService:JSONEncode(_OperationalFlagLogic:BuildClientSnapshot())
+			local flagsJson = self:EncodeObject(_OperationalFlagLogic:BuildClientSnapshot())
 			local payloadJson = "{\"events\":" .. self:EncodeArray(rows)
 				.. ",\"flags\":" .. flagsJson .. ",\"revision\":" .. tostring(_LiveOpsCatalogLogic.Revision) .. "}"
 			return { ok = true, code = "OK", payloadJson = payloadJson, version = 2 }
@@ -23,8 +23,16 @@ script GameRequestBridgeLiveOpsLogic extends Logic
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetPriority2Features", userId, requestId, function()
 			local flags = _OperationalFlagLogic:BuildClientSnapshot()
 			local adminAuthorized = _OperatorCommandLogic:CanOpenAdmin(userId)
-			return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ flags = flags, adminAuthorized = adminAuthorized }), version = 2 }
+			return { ok = true, code = "OK", payloadJson = "{\"flags\":" .. self:EncodeObject(flags) .. ",\"adminAuthorized\":" .. tostring(adminAuthorized == true) .. "}", version = 2 }
 		end)
 	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeObject(table value)
+		-- MSW cannot infer an empty table's JSON type; this protocol requires an object.
+		if value == nil or next(value) == nil then return "{}" end
+		return _HttpService:JSONEncode(value)
+	end
+
 
 end

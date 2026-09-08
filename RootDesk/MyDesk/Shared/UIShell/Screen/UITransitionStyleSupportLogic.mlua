@@ -48,6 +48,7 @@ script UITransitionStyleSupportLogic extends Logic
 		self.PendingAction = ""
 		self.PendingPayloadJson = ""
 		self.PendingStyle = ""
+		_UITransitionStatusLogic:SetBusy("STYLE", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -188,6 +189,7 @@ script UITransitionStyleSupportLogic extends Logic
 		self.PendingAction = action
 		self.PendingPayloadJson = payloadJson or ""
 		self.PendingStyle = string.upper(presetKey)
+		_UITransitionStatusLogic:SetBusy("STYLE", true)
 		self:StartWatchdog()
 		log("DE-UI TRANSITION_BEGIN action=" .. tostring(action) .. " preset=" .. self.PendingStyle)
 		if self.PendingStyle == "PAGE_TURN" then
@@ -307,6 +309,7 @@ script UITransitionStyleSupportLogic extends Logic
 		self.PendingAction = ""
 		self.PendingPayloadJson = ""
 		self.PendingStyle = ""
+		_UITransitionStatusLogic:SetBusy("STYLE", false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -316,6 +319,8 @@ script UITransitionStyleSupportLogic extends Logic
 		self:ClearPhase()
 		self:ClearWatchdog()
 		self:ReleaseOverlay()
+		self.PendingStyle = ""
+		_UITransitionStatusLogic:SetBusy("STYLE", false)
 	end
 
 end

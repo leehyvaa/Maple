@@ -270,7 +270,7 @@ script SettlementLogic extends Logic
 		---@type CharacterDataComponent
 		local characters = domains.characters
 		local history = domains.history
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		local result = _SettlementRewardSupportLogic:SupportApplyCurrentStage(
 			run,
 			settlement,
@@ -279,7 +279,7 @@ script SettlementLogic extends Logic
 			characters,
 			history)
 		if result.resourcePayloadJson ~= nil then
-			resources.PayloadJson = result.resourcePayloadJson
+			resources:RestorePayload(result.resourcePayloadJson)
 		end
 		return result
 	end

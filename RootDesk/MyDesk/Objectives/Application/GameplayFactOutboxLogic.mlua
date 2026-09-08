@@ -7,7 +7,7 @@ script GameplayFactOutboxLogic extends Logic
 		-- component in the same persistence UoW as the source-domain mutation.
 		local outbox = owner ~= nil and owner:GetComponent("script.PlayerGameplayFactOutboxComponent") or nil
 		if outbox == nil or factId == "" or factType == "" or amount <= 0 then return false end
-		local data = outbox:GetData()
+		local data = outbox:CreateWorkingCopy()
 		if data.receipts[factId] ~= nil then return true end
 		if data.pending[factId] ~= nil then return true end
 		local decodedOk, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "{}") end)
@@ -47,7 +47,7 @@ script GameplayFactOutboxLogic extends Logic
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
 		})
 		if not unit.ok then log_error("DE-P2 FACTS_DRAIN_UOW_FAILED") return end
-		local data = outbox:GetData()
+		local data = outbox:CreateWorkingCopy()
 		local applied = 0
 		for factId, fact in pairs(data.pending) do
 			if factId ~= "schemaVersion" and data.receipts[fact.factId] == nil then
@@ -68,12 +68,28 @@ script GameplayFactOutboxLogic extends Logic
 			for index = 257, #ids do data.receipts[ids[index]] = nil end
 		end
 		outbox:Store(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN", saveAll = true })
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN"})
 		if not committed.ok then
 			log_error("DE-P2 FACTS_DRAIN_SAVE_FAILED count=" .. tostring(applied))
 			return
 		end
 		if applied > 0 then log("DE-P2 FACTS_DRAINED count=" .. tostring(applied)) end
 	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Registers this application's login responsibility through the ordered lifecycle port.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("LOGIN_FACT", 100, function(owner) self:OnAccountLogin(owner) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnAccountLogin(Entity owner)
+		-- Runs only after the account has completed storage recovery.
+		local loginDay = math.floor(_UtcSchedulePolicyLogic:NowUtcMs() / 86400000)
+		if self:Append(owner, "login:" .. tostring(owner.PlayerComponent.UserId) .. ":day:" .. tostring(loginDay), "LOGIN", 1, "{}") then
+			self:Drain(owner)
+		end
+	end
+
 
 end

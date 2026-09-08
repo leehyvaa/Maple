@@ -1,0 +1,87 @@
+@Logic
+script AccountInitializationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildFirstLoginPayloads(Entity owner, string ownerProfileCode)
+		-- Builds first-login state from the starter roster and character masters.
+		local roster = _CharacterDataSupportLogic:BuildStarterRoster(ownerProfileCode)
+		if roster.ok ~= true then
+			return {}
+		end
+		local values = {}
+		values[_PersistenceDomainRegistryLogic.PlayerCoreKey] = _HttpService:JSONEncode({
+			schemaVersion = 2,
+			dataVersion = 1,
+			resetEpoch = 0,
+			paidCrystalLedger = _PaidCrystalLedgerLogic:NewLedger(true, _UtcSchedulePolicyLogic:NowUtcMs()),
+			initialized = true,
+			ownerProfileCode = ownerProfileCode,
+			publicOwnerId = _UtilLogic:NewGuid()
+		})
+		values[_PersistenceDomainRegistryLogic.CharactersKey] = _HttpService:JSONEncode({
+			schemaVersion = 1,
+			dataVersion = 1,
+			characters = roster.characters
+		})
+		values[_PersistenceDomainRegistryLogic.SquadsKey] = _HttpService:JSONEncode({
+			schemaVersion = 1,
+			dataVersion = 1,
+			activeSquadId = roster.squadId,
+			squads = roster.defaultSquads,
+			specialFormations = {
+				schemaVersion = 2,
+				RAID = { schemaVersion = 2, formationKind = "RAID", version = 1, lastActionId = "", sourceSquadId = "" },
+				LEAGUE = { schemaVersion = 2, formationKind = "LEAGUE", version = 1, lastActionId = "", sourceSquadId = "" },
+				CHAMPIONS_A = { schemaVersion = 2, formationKind = "CHAMPIONS_A", version = 1, lastActionId = "", sourceSquadId = "" },
+				CHAMPIONS_B = { schemaVersion = 2, formationKind = "CHAMPIONS_B", version = 1, lastActionId = "", sourceSquadId = "" }
+			}
+		})
+		values[_PersistenceDomainRegistryLogic.ActiveRunKey] = _HttpService:JSONEncode({
+			schemaVersion = 1,
+			dataVersion = 1,
+			ownerProfileCode = ownerProfileCode,
+			state = "NONE",
+			version = 0,
+			run = { runId = "" }
+		})
+		values[_PersistenceDomainRegistryLogic.ResourcesKey] = _HttpService:JSONEncode({
+			schemaVersion = 1,
+			dataVersion = 1,
+			gold = 0,
+			appliedOps = { schemaVersion = 1 }
+		})
+		local expansion = self:BuildExpansionPayloads(owner)
+		for key, value in pairs(expansion) do
+			values[key] = value
+		end
+		return values
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildExpansionPayloads(Entity owner)
+		-- Creates default payloads for domains added after the original account schema.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+		local runHistory = owner:GetComponent("script.RunHistoryComponent")
+		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
+		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
+		local mail = owner:GetComponent("script.PlayerGeneralMailComponent")
+		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		if inventory == nil or pendingJobs == nil or runHistory == nil or quests == nil
+			or achievements == nil or mail == nil or outbox == nil or league == nil then
+			return {}
+		end
+		local values = {}
+		values[_PersistenceDomainRegistryLogic.InventoryKey] = inventory:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.QuestProgressKey] = quests:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.AchievementProgressKey] = achievements:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.GeneralMailKey] = mail:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.GameplayFactOutboxKey] = outbox:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.LeagueKey] = league:BuildDefaultPayload()
+		return values
+	end
+
+end

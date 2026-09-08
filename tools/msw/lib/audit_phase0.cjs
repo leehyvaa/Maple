@@ -204,7 +204,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
 
   for (const [name, entry] of classes) {
     const stripped = stripMluaForScan(entry.text);
-    const deps = require("./audit_mlua_extract.cjs").extractDependencies(stripped, name, classSet);
+    const deps = require("./audit_mlua_extract.cjs").extractDependencies(entry.text, name, classSet);
     strippedEdges += deps.size;
     if (classes.has(entry.parent) && entry.parent !== name) strippedEdges += 1;
   }

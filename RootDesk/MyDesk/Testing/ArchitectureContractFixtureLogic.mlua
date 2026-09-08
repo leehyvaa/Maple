@@ -1,0 +1,101 @@
+@Logic
+script ArchitectureContractFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table VerifyPayloadOwners(Entity owner)
+		-- Exercises real aggregate caches without saving or leaving a changed player payload behind.
+		if not Environment:IsMakerPlay() or not isvalid(owner) then
+			return { ok = false, code = "MAKER_PLAYER_REQUIRED" }
+		end
+		local names = { "CharacterDataComponent", "PendingJobComponent", "PlayerRunStateComponent",
+			"PlayerInventoryComponent", "PlayerLeagueComponent", "PlayerGeneralMailComponent",
+			"PlayerAchievementProgressComponent", "PlayerGameplayFactOutboxComponent", "PlayerQuestProgressComponent",
+			"PlayerCoreDataComponent", "PlayerResourceComponent", "RunHistoryComponent", "SquadDataComponent" }
+		local failures = {}
+		for _, name in ipairs(names) do
+			local target = owner:GetComponent("script." .. name)
+			if target == nil then
+				table.insert(failures, name .. ":MISSING")
+			else
+				local original = target.PayloadJson
+				local ok, errorText = pcall(function()
+					local cached = target:GetData()
+					cached.__architectureProbe = "cached-only"
+					-- The bytes are identical: rollback must still discard a modified decoded reference.
+					_PersistenceUnitOfWorkLogic:Rollback({ entries = {
+						{ target = target, payloadJson = original } } })
+					assert(target:GetData().__architectureProbe == nil, "IDENTICAL_BYTES_CACHE_STALE")
+					local draft = target:CreateWorkingCopy()
+					draft.__architectureProbe = "draft-only"
+					assert(target:GetData().__architectureProbe == nil, "DRAFT_ALIASES_CACHE")
+					target:ReplaceData(draft)
+					assert(target:GetData().__architectureProbe == "draft-only", "PUBLISH_MISSING")
+					target:RestorePayload(original)
+					assert(target.PayloadJson == original and target:GetData().__architectureProbe == nil,
+						"RESTORE_MISMATCH")
+				end)
+				-- Always restore, including an assertion failure; this fixture never calls a save adapter.
+				target:RestorePayload(original)
+				if not ok then table.insert(failures, name .. ":" .. tostring(errorText)) end
+				log("DE-ARCH-TEST PAYLOAD owner=" .. name .. " ok=" .. tostring(ok) .. " storageCalls=0")
+			end
+		end
+		log("DE-ARCH-TEST PAYLOAD_DONE owners=" .. tostring(#names) .. " failures=" .. tostring(#failures))
+		return { ok = #failures == 0, owners = #names, failures = failures, storageCalls = 0 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table VerifyRequestSessions()
+		-- Checks busy, wrong-operation, duplicate, closed, and previous-visit response handling.
+		if not Environment:IsMakerPlay() then return { ok = false, code = "MAKER_REQUIRED" } end
+		local old = _UIScreenRequestSessionLogic:Begin()
+		local current = _UIScreenRequestSessionLogic:Begin()
+		local cases = {}
+		cases.track = _UIScreenRequestSessionLogic:Track(old, "LOAD", "old-id")
+		cases.busy = not _UIScreenRequestSessionLogic:Track(old, "EDIT", "other-id")
+		cases.wrongOperation = not _UIScreenRequestSessionLogic:Accept(old, "EDIT", "old-id")
+		cases.newVisit = _UIScreenRequestSessionLogic:Track(current, "LOAD", "new-id")
+		cases.staleVisit = not _UIScreenRequestSessionLogic:Accept(current, "LOAD", "old-id")
+		_UIScreenRequestSessionLogic:Close(old)
+		cases.closed = not _UIScreenRequestSessionLogic:Accept(old, "LOAD", "old-id")
+		cases.exact = _UIScreenRequestSessionLogic:Accept(current, "LOAD", "new-id")
+		cases.duplicate = not _UIScreenRequestSessionLogic:Accept(current, "LOAD", "new-id")
+		local failures = 0
+		for name, ok in pairs(cases) do
+			if not ok then failures += 1 end
+			log("DE-ARCH-TEST REQUEST case=" .. name .. " ok=" .. tostring(ok))
+		end
+		log("DE-ARCH-TEST REQUEST_DONE cases=8 failures=" .. tostring(failures))
+		return { ok = failures == 0, cases = cases }
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table VerifyLoginHooks(Entity owner)
+		-- Use callback doubles, restore registry state even on failure, and never call storage.
+		if not Environment:IsMakerPlay() then return {ok = false, code = "MAKER_REQUIRED"} end
+		local registry = _AccountLoginHookRegistryLogic
+		local saved = registry.Hooks
+		local order = {}
+		registry.Hooks = {}
+		local passed, detail = pcall(function()
+			local ids = {"LOGIN_FACT", "WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"}
+			for index = #ids, 1, -1 do
+				local id = ids[index]
+				registry:RegisterOrdered(id, index * 100, function() table.insert(order, id) end)
+			end
+			registry:RegisterOrdered("NEW_FEATURE_B", 250, function() table.insert(order, "REPLACED") end)
+			registry:RegisterOrdered("NEW_FEATURE_A", 250, function() table.insert(order, "NEW_FEATURE_A") end)
+			registry:RegisterOrdered("NEW_FEATURE_B", 250, function() table.insert(order, "NEW_FEATURE_B") end)
+			assert(registry:RunLogin(owner), "HOOK_EXECUTION_FAILED")
+			assert(table.concat(order, ",") == "LOGIN_FACT,WELCOME_MAIL,NEW_FEATURE_A,NEW_FEATURE_B,GLOBAL_MAIL,PERSONAL_MAIL",
+				"ORDER_OR_REPLACEMENT_FAILED")
+		end)
+		registry.Hooks = saved
+		log("DE-ARCH-TEST LOGIN_HOOKS ok=" .. tostring(passed) .. " callbacks=" .. tostring(#order)
+			.. " restored=" .. tostring(registry.Hooks == saved) .. " storageCalls=0")
+		return {ok = passed, detail = tostring(detail or ""), callbacks = #order, storageCalls = 0}
+	end
+
+
+end

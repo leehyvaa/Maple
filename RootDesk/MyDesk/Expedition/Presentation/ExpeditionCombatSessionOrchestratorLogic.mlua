@@ -209,6 +209,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	method void BeginCombatReplay(any facade, table replay)
 		-- Retired horizontal stage bootstrap retained for later deletion.
 		--[=[
+		---@type ExpeditionPresentationUILogic
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
 		_MonsterNodeCombatFSMLogic:Stop()
@@ -293,7 +294,10 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if facadeView.ReplayOwner == "MANUAL" then
 			_PartyStatusHudSinkLogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
 		end
-		_PlacementCombatPresenterLogic:Begin(facade, replay)
+		_PlacementCombatPresenterLogic:BeginWithCompletion(facadeView, replay, function()
+			facade.ReplayComplete = true
+			self:SchedulePostCombatTransition(facade)
+		end)
 		if replay.simRuleVersion ~= "placement-hex-fixed-party-v1" then
 			-- Persisted horizontal battles retain their result; never invent cell positions or rerun rewards.
 			_CombatReplayDirectorLogic:StopReplay()
