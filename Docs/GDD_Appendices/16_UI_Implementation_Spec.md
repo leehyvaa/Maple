@@ -9,6 +9,7 @@
 - UI를 만지는 method는 ClientOnly다.
 - UI는 DataStorage를 직접 읽지 않고 Local Player의 Bridge를 호출한다.
 - 서버는 UI Entity를 참조하지 않는다.
+- `UIPresentationEventBusLogic`은 마지막 `REQUEST_RESULT`의 action·JSON 문자열이 같은 동안 바깥 봉투를 한 번 해석해 재사용한다. 구독자는 중첩 필드까지 분리된 복사본을 받고 `clientActionId`·`requestContext` 검증을 계속 수행한다. 내부 `payloadJson` 해석과 화면 라우팅은 기존 계약을 유지하며, 캐시는 클라이언트 `OnEndPlay`에서 해제한다.
 - 기준 해상도는 1920×1080 중앙 원점이며 모바일 터치 대상은 최소 88×88 px이다.
 - handler와 timer는 저장하고 **`OnEndPlay`에서만** 해제한다. 화면 라우팅마다 호출되는 세션 리셋
   (`ResetSession`)은 일시 상태(선택·필터·스크롤·타이머)만 초기화하고 `ButtonClickEvent` 구독은

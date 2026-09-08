@@ -1,0 +1,705 @@
+"""Execute the changed mLua method bodies in Lua with deterministic service fakes.
+
+Requires lupa (pip install lupa), or --lua-deps PATH to an isolated installation.
+This checks behavior and failure handling; it does not replace Maker compilation/play.
+"""
+import argparse
+import csv
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+parser = argparse.ArgumentParser()
+parser.add_argument("--lua-deps")
+args, remaining = parser.parse_known_args()
+if args.lua_deps:
+    sys.path.insert(0, args.lua_deps)
+from lupa.lua53 import LuaRuntime, lua_type
+
+
+class Harness:
+    def __init__(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.decode_count = 0
+        self.lua.globals().encode_json = self.encode
+        self.lua.globals().decode_json = self.decode
+        self.lua.execute("""
+            logs = {}
+            function log(s) table.insert(logs, s) end
+            log_error, log_warning = log, log
+            function isvalid(v) return v ~= nil end
+            published = false
+            Environment = {IsPublishedPlay = function() return published end}
+            _HttpService = {
+                JSONEncode = function(_, v) return encode_json(v) end,
+                JSONDecode = function(_, s) return decode_json(s) end
+            }
+            _ChampionsLeagueCatalogLogic = {GetRuleInteger = function() return 128 end}
+        """)
+        self.load("MasterDataValueLogic")
+        self.load("DeterministicRandomLogic")
+
+    def table(self, value):
+        if isinstance(value, dict):
+            return self.lua.table_from({k: self.table(v) for k, v in value.items()})
+        if isinstance(value, list):
+            return self.lua.table_from([self.table(v) for v in value])
+        return value
+
+    def plain(self, value):
+        if lua_type(value) != "table":
+            return value
+        keys = list(value.keys())
+        if keys and all(isinstance(k, (int, float)) for k in keys) and set(keys) == set(range(1, len(keys) + 1)):
+            return [self.plain(value[i]) for i in range(1, len(keys) + 1)]
+        return {str(k): self.plain(value[k]) for k in keys}
+
+    def encode(self, value):
+        return json.dumps(self.plain(value), ensure_ascii=False, separators=(",", ":"))
+
+    def decode(self, raw):
+        self.decode_count += 1
+        return self.table(json.loads(raw))
+
+    def load(self, name, only=None):
+        existing = self.lua.globals()["_" + name]
+        if existing is not None:
+            return existing
+        path = next((ROOT / "RootDesk/MyDesk").rglob(name + ".mlua"))
+        source = path.read_text(encoding="utf-8-sig")
+        lines = source.splitlines()
+        chunks = [f"_{name} = {{}}"]
+        for line in lines:
+            prop = re.match(r"\s*property\s+\S+\s+(\w+)\s*=\s*(.*)", line)
+            if prop:
+                chunks.append(f"_{name}.{prop[1]} = {prop[2]}")
+        i = 0
+        while i < len(lines):
+            head = re.match(r"^(\s*)(?:method\s+\w+\s+|handler\s+)(\w+)\s*\(", lines[i])
+            if not head:
+                i += 1
+                continue
+            declaration = lines[i]
+            while ")" not in declaration:
+                i += 1
+                declaration += lines[i]
+            params = declaration[declaration.index("(") + 1:declaration.index(")")]
+            names = [p.strip().split()[-1] for p in params.split(",") if p.strip()]
+            body = []
+            i += 1
+            while i < len(lines) and lines[i].rstrip() != head[1] + "end":
+                body.append(lines[i])
+                i += 1
+            if only is None or head[2] in only:
+                # Only compound arithmetic on simple locals/fields is used in these methods.
+                text = "\n".join(body)
+                text = re.sub(r"\b([\w.]+)\s*([+\-])=", lambda m: f"{m[1]} = {m[1]} {m[2]}", text)
+                chunks.append(f"function _{name}:{head[2]}({','.join(names)})\n{text}\nend")
+            i += 1
+        self.lua.execute("\n".join(chunks), name=str(path))
+        return self.lua.globals()["_" + name]
+
+    def storage(self):
+        self.load("ChampionsReplayArchiveStorageLogic")
+        self.lua.execute("""
+            local s = _ChampionsReplayArchiveStorageLogic
+            s.EnsureArchivePolicy = function() return true end
+            s.ArchiveChunkBytes, s.ArchiveStorageName = 32768, 'season'
+            s.MakerReplayValues = {}
+            kv, transactions, sets, batchReads, rootReads = {}, 0, 0, 0, 0
+            failTransaction, omitReceipt, failPage = false, false, false
+            native = {}
+            function native:GetAndWait(key)
+                rootReads = rootReads + 1
+                if kv[key] == nil then return 1000002, nil end
+                local value = kv[key]
+                if onStorageGet ~= nil then local fn=onStorageGet; onStorageGet=nil; fn() end
+                return 0, value
+            end
+            function native:SetAndWait(key, value)
+                sets = sets + 1; kv[key] = value; return 0
+            end
+            function native:TransactSetAndWait(values)
+                transactions = transactions + 1
+                if failTransaction then return 1000006, {} end
+                local keys = {}
+                for key, value in pairs(values) do kv[key] = value; table.insert(keys, key) end
+                if omitReceipt then table.remove(keys) end
+                return 0, keys
+            end
+            function native:BatchGetAndWait(keys)
+                batchReads = batchReads + 1
+                local items = {}
+                for _, key in ipairs(keys) do
+                    if kv[key] ~= nil then table.insert(items, {KeyInfo={Key=key}, Value=kv[key]}) end
+                end
+                local pages = {at=1, IsLastPage=#items <= 2}
+                function pages:GetCurrentPageDatas()
+                    local result = {}
+                    for i=self.at, math.min(self.at+1, #items) do table.insert(result, items[i]) end
+                    return result
+                end
+                function pages:LoadNextPageAndWait() return failPage and 1000004 or 0 end
+                function pages:MoveToNextPageAndWait()
+                    self.at = self.at + 2; self.IsLastPage = self.at + 1 >= #items
+                end
+                return 0, pages
+            end
+            function native:BatchDeleteAndWait(keys)
+                for _, key in ipairs(keys) do kv[key] = nil end
+                return 0, keys
+            end
+            _DataStorageService = {GetGlobalDataStorage=function() return native end}
+        """)
+        return self.lua.globals()._ChampionsReplayArchiveStorageLogic
+
+
+def replay_fixture():
+    cues = [{"type": "DAMAGE", "tick": i, "unitId": "party-1-member-2",
+             "targetId": "monster-3", "damage": 12, "hpRemaining": 2000-i,
+             "critical": False, "skillId": "monster-basic-attack"} for i in range(1800)]
+    return {"schemaVersion": 1, "dungeonName": "검증 던전 🗡️", "memberIds": ["A", "B"],
+            "battleReplays": [{"turn": 1, "partyId": "P01", "replay": {"cues": cues, "winner": "PARTY"}}],
+            "parties": {"P01": {"partyId": "P01", "hpPercent": 100}},
+            "graph": {"@1": {"x": 0, "note": "quotes \" / slash \\"}, "1": {"x": -1}}}
+
+
+class OptimizationTests(unittest.TestCase):
+    def setUp(self):
+        self.h = Harness()
+
+    def test_envelope_decode_once_and_subscriber_isolation(self):
+        h = self.h
+        bus = h.load("UIPresentationEventBusLogic")
+        raw = json.dumps({"ok": True, "payloadJson": "x" * 300000,
+                          "requestContext": {"owner": "A"}, "clientActionId": "action-7"})
+        for _ in range(14):
+            envelope = bus.DecodePresentationEnvelope(bus, "REQUEST_RESULT", "Load", raw, "REQUEST_RESULT")
+            self.assertEqual(envelope.requestContext.owner, "A")
+            envelope.requestContext.owner = "mutated"
+        self.assertEqual(h.decode_count, 1)
+        self.assertIsNone(bus.DecodePresentationEnvelope(bus, "NAVIGATION", "Load", raw, "REQUEST_RESULT"))
+        self.assertEqual(h.decode_count, 1)
+        # An interleaved response may evict the one-entry cache; it cannot corrupt the previous response.
+        bus.DecodePresentationEnvelope(bus, "REQUEST_RESULT", "Buy", '{"ok":false}', "REQUEST_RESULT")
+        again = bus.DecodePresentationEnvelope(bus, "REQUEST_RESULT", "Load", raw, "REQUEST_RESULT")
+        self.assertEqual(again.clientActionId, "action-7")
+        for _ in range(3):
+            self.assertIsNone(bus.DecodePresentationEnvelope(bus, "REQUEST_RESULT", "Load", "broken", "REQUEST_RESULT"))
+        self.assertEqual(h.decode_count, 4)
+        bus.OnEndPlay(bus)
+        self.assertFalse(bus.HasCachedRequest)
+        self.assertEqual(bus.CachedRequestJson, "")
+
+    def test_archive_codec_round_trip_and_byte_cache(self):
+        h = self.h
+        archive = h.load("ChampionsReplayArchiveStorageLogic")
+        replay = h.table(replay_fixture())
+        packed = archive.EncodeArchive(archive, replay)
+        encoded = h.encode(packed)
+        restored = archive.DecodeArchive(archive, h.decode(encoded))
+        self.assertEqual(h.plain(restored), replay_fixture())
+        ratio = len(encoded.encode()) / len(h.encode(replay).encode())
+        self.assertLess(ratio, 0.95)
+        print(f"representative archive: plain={len(h.encode(replay).encode())} compact={len(encoded.encode())} bytes")
+        packed.storageCodec = "UNKNOWN"
+        self.assertIsNone(archive.DecodeArchive(archive, packed))
+        packed = archive.EncodeArchive(archive, replay)
+        packed.payload["@999999"] = True
+        self.assertIsNone(archive.DecodeArchive(archive, packed))
+        archive.ReplayCacheByteLimit = len(encoded.encode()) + 10
+        archive.PutEncodedReplay(archive, "first", encoded)
+        archive.PutEncodedReplay(archive, "second", encoded)
+        self.assertIsNone(archive.ReplayCache["first"])
+        self.assertEqual(archive.ReplayCacheBytes, len(encoded.encode()))
+        archive.PutEncodedReplay(archive, "second", "{}")
+        self.assertEqual(archive.ReplayCacheBytes, 2)
+        archive.OnEndPlay(archive)
+        self.assertEqual(archive.ReplayCacheBytes, 0)
+
+    def test_large_archive_atomic_round_trip_and_old_format(self):
+        h = self.h
+        storage = h.storage()
+        archive = h.load("ChampionsReplayArchiveStorageLogic")
+        h.lua.globals().published = True
+        replay = h.table(replay_fixture())
+        result = archive.SaveReplay(archive, "TEST:R1", replay)
+        self.assertTrue(result.ok)
+        self.assertEqual(h.lua.globals().transactions, 1)
+        self.assertEqual(h.lua.globals().sets, 0)
+        self.assertTrue(all(len(v.encode()) <= 32768 for v in h.lua.globals().kv.values()))
+        archive.OnEndPlay(archive)  # Force the durable path, including all BatchGet pages.
+        loaded = archive.LoadReplay(archive, "TEST:R1")
+        self.assertEqual(h.plain(loaded), replay_fixture())
+        loaded.parties.P01.hpPercent = 0
+        self.assertEqual(archive.LoadReplay(archive, "TEST:R1").parties.P01.hpPercent, 100)
+        old = '{"schemaVersion":1,"dungeonId":"legacy"}'
+        h.lua.globals().kv[storage.ChampionshipReplayStorageKey(storage, "old")] = old
+        self.assertEqual(archive.LoadReplay(archive, "old").dungeonId, "legacy")
+        compatibility = h.load("SharedEndgameStorageLogic")
+        compatibility_result = compatibility.LoadChampionshipReplay(compatibility, "TEST:R1")
+        self.assertEqual(h.plain(compatibility_result.replay), replay_fixture())
+        self.assertIsNone(compatibility_result.encodedReplay)
+        self.assertTrue(storage.DeleteChampionshipReplay(storage, "TEST:R1").ok)
+        self.assertFalse(any("TEST:R1" in key for key in h.lua.globals().kv.keys()))
+        self.assertIsNone(archive.LoadReplay(archive, "TEST:R1"))
+        self.assertTrue(storage.DeleteChampionshipReplay(storage, "TEST:R1").ok)
+
+    def test_archive_overwrite_delete_and_inflight_cache_invalidation(self):
+        for published in (False, True):
+            with self.subTest(published=published):
+                h = Harness()
+                archive = h.storage()
+                h.lua.globals().published = published
+                self.assertTrue(archive.SaveReplay(archive, "replace", h.table(replay_fixture())).ok)
+                self.assertTrue(archive.SaveChampionshipReplay(archive, "replace", h.table({"value": False})).ok)
+                self.assertIs(archive.LoadReplay(archive, "replace").value, False)
+                self.assertTrue(archive.DeleteChampionshipReplay(archive, "replace").ok)
+                self.assertIsNone(archive.LoadReplay(archive, "replace"))
+                self.assertEqual(archive.ReplayCacheBytes, 0)
+                # A legacy single-key archive may fit even when its hypothetical part keys do not.
+                cache_key = "x" * (100 - len(archive.ChampionshipReplayStorageKey(archive, "")))
+                self.assertTrue(archive.SaveReplay(archive, cache_key, h.table({"value": 1})).ok)
+                self.assertTrue(archive.DeleteChampionshipReplay(archive, cache_key).ok)
+
+        h = self.h
+        archive = h.storage()
+        h.lua.globals().published = True
+        archive.SaveReplay(archive, "race", h.table({"value": "before"}))
+        archive.OnEndPlay(archive)
+        h.lua.execute("""
+            onStorageGet=function() _ChampionsReplayArchiveStorageLogic:DeleteChampionshipReplay('race') end
+        """)
+        self.assertEqual(archive.LoadReplay(archive, "race").value, "before")
+        self.assertIsNone(archive.ReplayCache["race"])
+        self.assertIsNone(archive.LoadReplay(archive, "race"))
+
+    def test_storage_failures_never_become_durable_success(self):
+        h = self.h
+        storage = h.storage()
+        archive = h.load("ChampionsReplayArchiveStorageLogic")
+        h.lua.globals().published = True
+        h.lua.globals().failTransaction = True
+        failed = archive.SaveReplay(archive, "fail", h.table(replay_fixture()))
+        self.assertFalse(failed.ok)
+        self.assertTrue(failed.retryable)
+        self.assertEqual(list(h.lua.globals().kv.keys()), [])
+        self.assertIsNone(archive.ReplayCache)
+        h.lua.globals().failTransaction = False
+        h.lua.globals().omitReceipt = True
+        self.assertFalse(archive.SaveReplay(archive, "ack", h.table(replay_fixture())).ok)
+        h.lua.globals().omitReceipt = False
+        self.assertTrue(archive.SaveReplay(archive, "ack", h.table(replay_fixture())).ok)
+        archive.OnEndPlay(archive)
+        key = storage.ChampionshipReplayChunkKey(storage, "ack", 1)
+        saved = h.lua.globals().kv[key]
+        h.lua.globals().kv[key] = None
+        before_reads = h.lua.globals().rootReads
+        self.assertEqual(storage.LoadChampionshipReplay(storage, "ack").code, "CHAMPIONSHIP_REPLAY_PART_MISSING")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 3)
+        h.lua.globals().kv[key] = saved + "x"
+        before_reads = h.lua.globals().rootReads
+        self.assertEqual(storage.LoadChampionshipReplay(storage, "ack").code, "CHAMPIONSHIP_REPLAY_PART_MISMATCH")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 3)
+        self.assertIsNone(archive.ReplayCache)
+        h.lua.globals().kv[key] = saved
+        h.lua.globals().failPage = True
+        before_reads = h.lua.globals().rootReads
+        self.assertEqual(storage.LoadChampionshipReplay(storage, "ack").code, "CHAMPIONSHIP_REPLAY_PARTS_PAGE")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 1)
+
+    def test_archive_read_recovers_identical_rewrite_with_different_dictionary(self):
+        h = self.h
+        archive = h.storage()
+        h.lua.globals().published = True
+        source = replay_fixture()
+        self.assertTrue(archive.SaveReplay(archive, "rewrite", h.table(source)).ok)
+        original = h.plain(h.lua.globals().kv)
+        packed = h.plain(archive.EncodeArchive(archive, h.table(source)))
+        field_count = len(packed["fields"])
+
+        def remap(value):
+            if isinstance(value, list):
+                return [remap(child) for child in value]
+            if isinstance(value, dict):
+                return {"@" + str(field_count + 1 - int(key[1:])): remap(child)
+                        for key, child in value.items()}
+            return value
+
+        # Another instance may assign aliases in a different pairs() order. Make that
+        # difference deterministic so this regression never depends on Lua's hash seed.
+        packed["fields"].reverse()
+        packed["payload"] = remap(packed["payload"])
+        self.assertTrue(archive.SaveChampionshipReplay(archive, "rewrite", h.table(packed)).ok)
+        replacement = h.plain(h.lua.globals().kv)
+        self.assertEqual(h.plain(archive.LoadReplay(archive, "rewrite")), source)
+        h.lua.globals().kv = h.table(original)
+        h.lua.globals().replacement = h.table(replacement)
+        archive.OnEndPlay(archive)
+        h.lua.execute("onStorageGet=function() kv=replacement end")
+        before_reads = h.lua.globals().rootReads
+        self.assertEqual(h.plain(archive.LoadReplay(archive, "rewrite")), source)
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 2)
+        self.assertEqual(h.plain(archive.LoadReplay(archive, "rewrite")), source)
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 2)  # Recovered value is cached.
+
+    def test_archive_retry_reloads_manifest_after_replacement_by_single_key(self):
+        h = self.h
+        archive = h.storage()
+        h.lua.globals().published = True
+        self.assertTrue(archive.SaveReplay(archive, "shrink", h.table(replay_fixture())).ok)
+        root_key = archive.ChampionshipReplayStorageKey(archive, "shrink")
+        h.lua.globals().replacement = h.table({root_key: '{"schemaVersion":1,"value":"new"}'})
+        archive.OnEndPlay(archive)
+        h.lua.execute("onStorageGet=function() kv=replacement end")
+        before_reads = h.lua.globals().rootReads
+        self.assertEqual(archive.LoadReplay(archive, "shrink").value, "new")
+        self.assertEqual(h.lua.globals().rootReads - before_reads, 2)
+
+    def test_utf8_chunk_boundaries_and_transaction_budget(self):
+        h = self.h
+        storage = h.storage()
+        for suffix in ("검", "🗡️", '"\\\\'):
+            raw = '{"value":"' + "x" * 32755 + suffix * 1000 + '"}'
+            write = storage.BuildChampionshipReplayWrite(storage, "utf8", raw)
+            self.assertTrue(write.ok)
+            parts = [write["values"][storage.ChampionshipReplayChunkKey(storage, "utf8", i)]
+                     for i in range(1, write.chunkCount + 1)]
+            self.assertEqual("".join(parts), raw)
+            self.assertTrue(all(len(p.encode("utf8")) <= 32768 for p in parts))
+        limit = 32768 * 19
+        self.assertTrue(storage.BuildChampionshipReplayWrite(storage, "limit", "x" * limit).ok)
+        self.assertFalse(storage.BuildChampionshipReplayWrite(storage, "limit", "x" * (limit + 1)).ok)
+        self.assertFalse(storage.BuildChampionshipReplayWrite(storage, "x" * 100, "small").ok)
+
+    def test_round_is_applied_only_after_the_complete_archive_is_stored(self):
+        h = self.h
+        archive = h.storage()
+        league = h.load("ChampionsLeagueLogic", {"ResolvePendingRound"})
+        h.lua.globals().published = True
+        h.lua.globals().preparedRound = h.table({"ok": True, "roundIndex": 1, "variantKey": "fixed",
+                                                "shared": {"replay": replay_fixture()}})
+        h.lua.execute("""
+            appliedRounds=0
+            _ChampionsMatchDomainLogic={PrepareRound=function() return preparedRound end}
+            function _ChampionsMatchDomainLogic:ApplyRound(season, match, prepared, cacheKey, durable)
+                local stored=_ChampionsReplayArchiveStorageLogic:LoadChampionshipReplay(cacheKey)
+                assert(stored.ok and stored.durable and durable, 'archive missing at commit')
+                appliedRounds=appliedRounds+1; return {ok=true}
+            end
+        """)
+        season, match = h.table({"seasonId": "TEST"}), h.table({"matchId": "MATCH"})
+        h.lua.globals().failTransaction = True
+        self.assertFalse(league.ResolvePendingRound(league, season, match).ok)
+        self.assertEqual(h.lua.globals().appliedRounds, 0)
+        h.lua.globals().failTransaction = False
+        self.assertTrue(league.ResolvePendingRound(league, season, match).ok)
+        self.assertEqual(h.lua.globals().appliedRounds, 1)
+
+    def test_archive_projection_keeps_live_combat_and_other_fields(self):
+        h = self.h
+        simulation = h.load("ChampionsSimulationDomainLogic", {"BuildChampionshipRawReplay"})
+        h.lua.execute("""
+            _DungeonCatalogLogic = {GetDungeon=function() return {displayName='dungeon'} end}
+            _ChampionsSimulationDomainLogic.ProjectReplayNodeLayout = function() return {layout=1} end
+        """)
+        run = {"parties": {"P01": {"partyId": "P01", "hpPercent": 70,
+                                  "lastCombatReplay": {"cues": [{"type": "DAMAGE"}]}}},
+               "autoBattleReplays": [{"replay": {"cues": [{"type": "DAMAGE"}]}}]}
+        live = h.table({"run": run})
+        replay = simulation.BuildChampionshipRawReplay(simulation, h.table({"memberIds": ["A"]}),
+                                                       h.table({"dungeonId": "d", "frozenInput": {}}), live, "SAFE", 1)
+        self.assertIsNotNone(live.run.parties.P01.lastCombatReplay)
+        self.assertIsNone(replay.parties.P01.lastCombatReplay)
+        self.assertEqual(replay.parties.P01.hpPercent, 70)
+        self.assertEqual(h.plain(replay.battleReplays), run["autoBattleReplays"])
+
+    def test_boot_does_not_run_fixtures_and_explicit_qa_still_does(self):
+        h = self.h
+        ready = h.load("ProjectReadinessLogic")
+        runner = h.load("TestingFixtureRunnerLogic", {"RunReadinessDiagnostics"})
+        source = next((ROOT / "RootDesk").rglob("ProjectReadinessLogic.mlua")).read_text()
+        for dependency in set(re.findall(r"(_\w+):\w+\(", source)):
+            if h.lua.globals()[dependency] is None:
+                h.lua.globals()[dependency] = h.lua.table()
+            for method in set(re.findall(re.escape(dependency) + r":(\w+)\(", source)):
+                h.lua.execute(f"{dependency}.{method} = function() return true end")
+        h.lua.execute("""
+            _CharacterDomainLogic = {}
+            _PersistenceDomainRegistryLogic.ValidateRegistry = function() return {ok=true} end
+            _ContentValidatorLogic.ValidateAll = function() return {ok=true} end
+            _ProjectReadinessLogic.ValidateBasisPointConvention = function() return true end
+            fixtureCalls=0
+            _TestingFixtureRunnerLogic.RunDomainFixtures = function()
+                fixtureCalls=fixtureCalls+1; return {ok=true, evidence='full-suite'}
+            end
+        """)
+        self.assertTrue(ready.EnsureReady(ready))
+        self.assertTrue(ready.EnsureReady(ready))
+        self.assertEqual(h.lua.globals().fixtureCalls, 0)
+        self.assertEqual(runner.RunReadinessDiagnostics(runner).evidence, "full-suite")
+        self.assertEqual(h.lua.globals().fixtureCalls, 1)
+        ready.IsReady = False
+        h.lua.execute("_ContentValidatorLogic.ValidateAll = function() return {ok=false,code='BROKEN_CONTENT'} end")
+        self.assertFalse(ready.EnsureReady(ready))
+        self.assertFalse(ready.IsReady)
+        self.assertEqual(ready.LastCode, "BROKEN_CONTENT")
+        h.lua.globals().published = True
+        self.assertFalse(runner.RunReadinessDiagnostics(runner).ok)
+        self.assertEqual(h.lua.globals().fixtureCalls, 1)
+
+    def liveops(self):
+        h = self.h
+        catalog = h.load("LiveOpsCatalogLogic")
+        datasets = {}
+        for name in ("LiveOpsEventData", "OperationalFlagData", "GMMessageData"):
+            with (ROOT / f"RootDesk/MyDesk/Data/Catalogs/{name}.csv").open(encoding="utf-8-sig", newline="") as f:
+                datasets[name] = list(csv.DictReader(f))
+        h.lua.globals().datasetRows = h.table(datasets)
+        h.lua.execute("""
+            _DataService={GetTable=function(_,name)
+                local rows=datasetRows[name]
+                return {GetRowCount=function() return #rows end, GetCell=function(_,row,col) return rows[row][col] end}
+            end}
+            _UtcSchedulePolicyLogic={IsValidWindow=function(_,a,b,c,d) return a<=b and b<c and c<=d end}
+            timers, nextTimer, reads = {}, 0, 0
+            _TimerService={}
+            function _TimerService:SetTimerRepeat(fn, interval, delay)
+                nextTimer=nextTimer+1; timers[nextTimer]={fn=fn,interval=interval,delay=delay}; return nextTimer
+            end
+            function _TimerService:SetTimerOnce(fn, delay)
+                nextTimer=nextTimer+1; timers[nextTimer]={fn=fn,delay=delay}; return nextTimer
+            end
+            function _TimerService:ClearTimer(id) timers[id]=nil end
+            function fire(id)
+                local timer=timers[id]
+                if timer.interval==nil then timers[id]=nil end
+                timer.fn()
+            end
+            eventState={ok=true,data={revision=0,items={}}}
+            announcementState={ok=true,data={revision=0,items={}}}
+            -- Cooperative scheduling exists only in this Lua service fake, never in mLua.
+            function wait(seconds) assert(seconds>0); coroutine.yield('wait') end
+            function resumeTask(task)
+                local ok, reason=coroutine.resume(task)
+                assert(ok, reason)
+                return reason
+            end
+            function _LiveOpsCatalogLogic:LoadOverrideState(policyKey, stateKey)
+                reads=reads+1
+                local current=stateKey=='event-schedules' and eventState or announcementState
+                local snapshot=_MasterDataValueLogic:CopyValue(current)
+                if onRead ~= nil then local fn=onRead; onRead=nil; fn() end
+                return snapshot
+            end
+        """)
+        return catalog
+
+    def test_liveops_notifications_coalesce_and_reconcile_recovers_misses(self):
+        h = self.h
+        c = self.liveops()
+        c.OnBeginPlay(c)
+        self.assertTrue(c.IsReady)
+        self.assertEqual(h.lua.globals().reads, 2)
+        timer = c.ReconcileTimerId
+        self.assertEqual(h.lua.globals().timers[timer].interval, 30)
+        revision = c.Revision
+        h.lua.globals().fire(timer)
+        h.lua.globals().fire(timer)
+        self.assertEqual(h.lua.globals().reads, 6)  # Four steady-state reads per minute, formerly 24.
+        self.assertEqual(c.Revision, revision)
+        h.lua.globals().eventState.data.revision = 1
+        event = h.table({"PolicyKey": "LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "Revision": 1})
+        c.OnSharedRevisionChanged(c, event)
+        pending = c.RefreshTimerId
+        c.OnSharedRevisionChanged(c, event)
+        self.assertEqual(c.RefreshTimerId, pending)
+        h.lua.globals().fire(pending)
+        self.assertEqual(c.EventStorageRevision, 1)
+        self.assertEqual(h.lua.globals().reads, 8)  # No second read pair while rebuilding.
+        c.OnSharedRevisionChanged(c, event)
+        self.assertEqual(c.RefreshTimerId, 0)
+        h.lua.globals().announcementState.data.revision = 2  # Simulate a lost notification.
+        h.lua.globals().fire(timer)
+        self.assertEqual(c.AnnouncementStorageRevision, 2)
+        before = c.Revision
+        h.lua.globals().eventState.ok = False
+        h.lua.globals().eventState.code = "STORAGE_DOWN"
+        h.lua.globals().fire(timer)
+        self.assertEqual(c.Revision, before)
+        self.assertTrue(c.IsReady)
+        self.assertEqual(c.LastErrorCode, "STORAGE_DOWN")
+        c.OnEndPlay(c)
+        self.assertEqual(list(h.lua.globals().timers.keys()), [])
+
+    def test_liveops_notification_during_yield_schedules_followup(self):
+        h = self.h
+        c = self.liveops()
+        c.EnsureLoaded(c)
+        h.lua.execute("""
+            onRead=function()
+                _LiveOpsCatalogLogic:OnSharedRevisionChanged({PolicyKey='LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME',Revision=4})
+            end
+        """)
+        c.RefreshSharedOverrides(c, False)
+        self.assertFalse(c.RefreshInProgress)
+        self.assertGreater(c.RefreshTimerId, 0)
+        h.lua.globals().eventState.data.revision = 4
+        h.lua.globals().fire(c.RefreshTimerId)
+        self.assertEqual(c.EventStorageRevision, 4)
+
+    def test_liveops_readiness_joins_the_first_inflight_load(self):
+        h = self.h
+        c = self.liveops()
+        h.lua.execute("""
+            waited=0
+            function wait(seconds)
+                assert(seconds>0)
+                waited=waited+1
+                _LiveOpsCatalogLogic.RefreshInProgress=false
+                _LiveOpsCatalogLogic.IsReady=true
+            end
+        """)
+        c.RefreshInProgress = True
+        self.assertTrue(c.EnsureLoaded(c))
+        self.assertEqual(h.lua.globals().waited, 1)
+        self.assertEqual(h.lua.globals().reads, 0)  # The other caller owns the sole initial read pair.
+        c.IsReady, c.RefreshInProgress = False, True
+        h.lua.execute("wait=function() _LiveOpsCatalogLogic.RefreshInProgress=false end")
+        self.assertFalse(c.EnsureLoaded(c))  # A failed owner read remains fail-closed.
+        c.RefreshInProgress = True
+        h.lua.execute("wait=function() _LiveOpsCatalogLogic:OnEndPlay() end")
+        self.assertFalse(c.EnsureLoaded(c))
+
+    def test_liveops_force_reload_and_session_end_survive_yield(self):
+        h = self.h
+        c = self.liveops()
+        c.OnBeginPlay(c)
+        revision = c.Revision
+        h.lua.execute("""
+            onRead=function() coroutine.yield('storage') end
+            backgroundTask=coroutine.create(function() _LiveOpsCatalogLogic:RefreshSharedOverrides(false) end)
+            assert(resumeTask(backgroundTask)=='storage')
+            forceTask=coroutine.create(function() forceResult=_LiveOpsCatalogLogic:Reload() end)
+            assert(resumeTask(forceTask)=='wait')
+            assert(forceResult==nil)
+            resumeTask(backgroundTask)
+        """)
+        self.assertEqual(c.Revision, revision)
+        h.lua.execute("resumeTask(forceTask)")
+        self.assertTrue(h.lua.globals().forceResult)
+        self.assertEqual(c.Revision, revision + 1)  # Success means the forced refresh actually completed.
+        h.lua.globals().eventState.data.revision = None
+        c.LastErrorCode = "PREVIOUS_FAILURE"
+        self.assertTrue(c.RefreshSharedOverrides(c, False))
+        self.assertEqual(c.LastErrorCode, "")
+        self.assertEqual(c.Revision, revision + 1)
+        h.lua.execute("onRead=function() _LiveOpsCatalogLogic:OnEndPlay() end")
+        self.assertFalse(c.RefreshSharedOverrides(c, True))
+        self.assertFalse(c.IsReady)
+        self.assertEqual(c.Revision, revision + 1)
+        self.assertEqual(list(h.lua.globals().timers.keys()), [])
+        c.OnBeginPlay(c)
+        self.assertTrue(c.IsReady)
+        self.assertEqual(c.Revision, revision + 2)
+
+    def test_liveops_operator_waits_for_apply_and_receives_failure_or_session_end(self):
+        for outcome in ("applied", "storage_failure", "session_end"):
+            with self.subTest(outcome=outcome):
+                self.h = Harness()
+                h = self.h
+                c = self.liveops()
+                self.assertTrue(c.EnsureLoaded(c))
+                h.load("LiveOpsOverrideSupportLogic")
+                h.lua.execute("""
+                    _SharedStoragePolicyCatalogLogic={WaitBeforeCasRetry=function() end}
+                    function _LiveOpsOverrideSupportLogic:Load(policyKey,stateKey)
+                        return {ok=true,storageName='announcements',
+                            raw=_HttpService:JSONEncode(announcementState.data),
+                            data=_MasterDataValueLogic:CopyValue(announcementState.data)}
+                    end
+                    _SharedStorageLogic={CompareAndSwap=function(_,storageName,stateKey,old,new)
+                        assert(old==_HttpService:JSONEncode(announcementState.data))
+                        announcementState={ok=true,data=_HttpService:JSONDecode(new)}
+                        return {ok=true}
+                    end}
+                    local read=_LiveOpsCatalogLogic.LoadOverrideState
+                    function _LiveOpsCatalogLogic:LoadOverrideState(policyKey,stateKey)
+                        if pauseAnnouncement and stateKey=='announcements' then
+                            pauseAnnouncement=false
+                            onRead=function() coroutine.yield('storage') end
+                        end
+                        return read(self,policyKey,stateKey)
+                    end
+                    pauseAnnouncement=true
+                    backgroundTask=coroutine.create(function() _LiveOpsCatalogLogic:RefreshSharedOverrides(false) end)
+                    assert(resumeTask(backgroundTask)=='storage')
+                    operatorTask=coroutine.create(function()
+                        operatorResult=_LiveOpsCatalogLogic:UpsertAnnouncement('REVIEW',0,9999999999999,60,10,1,'new message')
+                    end)
+                    assert(resumeTask(operatorTask)=='wait')
+                    assert(operatorResult==nil)
+                """)
+                self.assertEqual(h.lua.globals().announcementState.data.revision, 1)  # Durable CAS already succeeded.
+                self.assertIsNone(c.Messages.REVIEW)
+                h.lua.execute("resumeTask(backgroundTask)")
+                self.assertEqual(c.AnnouncementStorageRevision, 0)  # Background read captured the old snapshot.
+                if outcome == "storage_failure":
+                    h.lua.globals().announcementState = h.table({"ok": False, "code": "STORAGE_DOWN"})
+                elif outcome == "session_end":
+                    c.OnEndPlay(c)
+                h.lua.execute("resumeTask(operatorTask)")
+                result = h.lua.globals().operatorResult
+                if outcome == "applied":
+                    self.assertTrue(result.ok)
+                    self.assertEqual(c.AnnouncementStorageRevision, 1)
+                    self.assertEqual(c.Messages.REVIEW.message, "new message")
+                else:
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.code, "STORAGE_DOWN" if outcome == "storage_failure" else "LOAD_SESSION_ENDED")
+                    self.assertIsNone(c.Messages.REVIEW)
+
+    def test_liveops_broadcast_is_best_effort_and_follows_durable_mutation(self):
+        h = self.h
+        support = h.load("LiveOpsOverrideSupportLogic")
+        h.lua.execute("""
+            sentEvents={}
+            LiveOpsRevisionChangedEvent=function() return {} end
+            SendEventRequestResultCode={OK=0}
+            _WorldInstanceService={RequestSendEventToAllWorldInstancesAsync=function(_, event, callback)
+                if throwSend then error('transport unavailable') end
+                table.insert(sentEvents, event); callback(sendCode or 0, event)
+            end}
+        """)
+        support.NotifyRevision(support, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", 7)
+        self.assertEqual(len(h.lua.globals().sentEvents), 0)
+        h.lua.globals().published = True
+        support.NotifyRevision(support, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", 7)
+        self.assertEqual(h.lua.globals().sentEvents[1].Revision, 7)
+        h.lua.globals().sendCode = 1000005
+        support.NotifyRevision(support, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", 8)
+        h.lua.globals().throwSend = True
+        support.NotifyRevision(support, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", 9)
+        self.assertEqual(len(h.lua.globals().logs), 2)
+        h.lua.globals().throwSend = False
+        h.lua.globals().sendCode = 0
+        catalog = self.liveops()
+        h.lua.execute("""
+            mutationOk=false
+            _LiveOpsOverrideSupportLogic.Mutate=function() return {ok=mutationOk,revision=10} end
+            _LiveOpsCatalogLogic.Reload=function(self) self.LastErrorCode='RELOAD_FAILED'; return false end
+        """)
+        before = len(h.lua.globals().sentEvents)
+        catalog.MutateOverride(catalog, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", "x", h.table({}), False)
+        self.assertEqual(len(h.lua.globals().sentEvents), before)
+        h.lua.globals().mutationOk = True
+        result = catalog.MutateOverride(catalog, "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", "x", h.table({}), False)
+        self.assertEqual(result.code, "RELOAD_FAILED")
+        self.assertEqual(len(h.lua.globals().sentEvents), before + 1)  # Durable change still reaches peers.
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0], *remaining], verbosity=2)

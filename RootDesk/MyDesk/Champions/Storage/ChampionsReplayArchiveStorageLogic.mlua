@@ -1,30 +1,126 @@
 @Logic
 script ChampionsReplayArchiveStorageLogic extends Logic
 
-	-- Championship shared-round replay archive: durable payload + in-memory read-through cache.
-	--
-	-- Step 16 (R-2 / role bundle B). Before this class existed the archive was split across two
-	-- DOMAIN classes and both reached into STORAGE directly:
-	--
-	--   ChampionsMatchDomainLogic      -> _SharedEndgameStorageLogic:SaveChampionshipReplay
-	--   ChampionsSimulationDomainLogic -> _SharedEndgameStorageLogic:LoadChampionshipReplay
-	--                                     + an LRU cache held in its own properties
-	--
-	-- The second one was a misplaced responsibility, not just a wrong edge: a replay warehouse with
-	-- an eviction policy has nothing to do with simulating a round. Both halves now live here, so
-	-- the domain classes are back to pure judgement and the durable key namespace has exactly one
-	-- owner.
-	--
-	-- Role STORAGE. It may reach _SharedEndgameStorageLogic (STORAGE), the catalog for its cache
-	-- bound (CATALOG) and _MasterDataValueLogic (UTIL) - deliberately not _AsyncSnapshotLogic,
-	-- which is registered DOMAIN and would invert the layer again for a plain deep copy.
-	--
-	-- The cache is per-server-process and is not authoritative. A miss falls through to the durable
-	-- record; a durable miss returns nil and the caller degrades to the pending-job projection.
+	-- Owns compact replay serialization, atomic archive I/O, and the bounded read-through cache.
 
 	property table ReplayCache = nil
 
 	property table ReplayCacheOrder = nil
+
+	property integer ReplayCacheBytes = 0
+	property integer ReplayCacheGeneration = 0
+
+	-- Structural memory budget for serialized entries, independent of the lightweight score cache.
+	property integer ReplayCacheByteLimit = 2097152
+
+	-- Protocol budgets: 19 parts plus one manifest fit a single native transaction.
+	property integer ReplayChunkCountMax = 19
+	-- Bounds full-snapshot retries when a concurrent writer replaces stable part keys.
+	property integer ReplayReadAttemptMax = 3
+	property integer ArchiveChunkBytes = 0
+	property string ArchiveStorageName = ""
+	property table MakerReplayValues = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Bounds cache lifetime to this server session, including repeated Maker plays.
+		self.ReplayCache = nil
+		self.ReplayCacheOrder = nil
+		self.ReplayCacheBytes = 0
+		self.ReplayCacheGeneration += 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodeArchive(table replay)
+		-- Stores repeated object keys once in a self-contained dictionary; cue values stay lossless.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(replay)
+		if type(safe) ~= "table" then return nil end
+		local fields, byField = {}, {}
+		local function encode(value)
+			if type(value) ~= "table" then return value end
+			local packed = {}
+			for key, child in pairs(value) do
+				local storedKey = key
+				if type(key) == "string" then
+					if byField[key] == nil then
+						table.insert(fields, key)
+						byField[key] = "@" .. tostring(#fields)
+					end
+					storedKey = byField[key]
+				end
+				packed[storedKey] = encode(child)
+			end
+			return packed
+		end
+		local packed = encode(safe)
+		return { storageCodec = "CHAMPIONS_REPLAY_KEYS_1", fields = fields, payload = packed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeArchive(table stored)
+		-- Reads both existing plain archives and the dictionary format before owner privacy projection.
+		if type(stored) ~= "table" then return nil end
+		if stored.storageCodec == nil then return stored end
+		if stored.storageCodec ~= "CHAMPIONS_REPLAY_KEYS_1" or type(stored.fields) ~= "table"
+			or type(stored.payload) ~= "table" then return nil end
+		local fields, seen = stored.fields, {}
+		for _, field in ipairs(fields) do
+			if type(field) ~= "string" or seen[field] then return nil end
+			seen[field] = true
+		end
+		local valid = true
+		local function decode(value, depth)
+			if type(value) ~= "table" then return value end
+			if depth > 64 then valid = false return nil end
+			local restored = {}
+			for key, child in pairs(value) do
+				local originalKey = key
+				if type(key) == "string" then
+					local index = tonumber(string.match(key, "^@([1-9]%d*)$"))
+					originalKey = index ~= nil and fields[index] or nil
+					if originalKey == nil then valid = false return nil end
+				end
+				restored[originalKey] = decode(child, depth + 1)
+			end
+			return restored
+		end
+		local replay = decode(stored.payload, 0)
+		return valid and replay or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PutEncodedReplay(string cacheKey, string encoded)
+		-- Caches immutable bytes, not several detached copies of a large Lua object graph.
+		if cacheKey == nil or cacheKey == "" or encoded == nil then return end
+		self.ReplayCache = self.ReplayCache or {}
+		self.ReplayCacheOrder = self.ReplayCacheOrder or {}
+		local previous = self.ReplayCache[cacheKey]
+		if previous ~= nil then
+			self.ReplayCacheBytes -= #previous
+		else
+			table.insert(self.ReplayCacheOrder, cacheKey)
+		end
+		self.ReplayCache[cacheKey] = encoded
+		self.ReplayCacheBytes += #encoded
+		local cacheMax = math.max(1, _ChampionsLeagueCatalogLogic:GetRuleInteger("SIMULATION_CACHE_MAX"))
+		while #self.ReplayCacheOrder > cacheMax or self.ReplayCacheBytes > math.max(0, self.ReplayCacheByteLimit) do
+			local expiredKey = table.remove(self.ReplayCacheOrder, 1)
+			self.ReplayCacheBytes -= #(self.ReplayCache[expiredKey] or "")
+			self.ReplayCache[expiredKey] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RemoveCachedReplay(string cacheKey)
+		-- Invalidates compatibility writes/deletes as well as the normal read-through API.
+		self.ReplayCacheGeneration += 1
+		if self.ReplayCache == nil or self.ReplayCache[cacheKey] == nil then return end
+		self.ReplayCacheBytes -= #self.ReplayCache[cacheKey]
+		self.ReplayCache[cacheKey] = nil
+		for index, key in ipairs(self.ReplayCacheOrder or {}) do
+			if key == cacheKey then table.remove(self.ReplayCacheOrder, index) break end
+		end
+	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildCacheKey(string seasonId, string matchId, integer roundIndex, string variantKey)
@@ -39,25 +135,12 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PutReplay(string cacheKey, table replay)
-		-- Inserts a detached copy and evicts in insertion order once the configured bound is passed.
+		-- Retains the table-based cache API for callers while enforcing the same byte budget.
 		if cacheKey == nil or cacheKey == "" or replay == nil then
 			return
 		end
-		self.ReplayCache = self.ReplayCache or {}
-		self.ReplayCacheOrder = self.ReplayCacheOrder or {}
-		if self.ReplayCache[cacheKey] == nil then
-			table.insert(self.ReplayCacheOrder, cacheKey)
-		end
-		self.ReplayCache[cacheKey] = _MasterDataValueLogic:CopyValue(replay)
-		local cacheMax = _ChampionsLeagueCatalogLogic:GetRuleInteger("SIMULATION_CACHE_MAX")
-		if cacheMax < 1 then
-			cacheMax = 1
-		end
-		while #self.ReplayCacheOrder > cacheMax do
-			local expiredKey = table.remove(self.ReplayCacheOrder, 1)
-			self.ReplayCache[expiredKey] = nil
-		end
-		log("DE-CHAMPIONS REPLAY_CACHE_PUT key=" .. cacheKey)
+		local packed = self:EncodeArchive(replay)
+		if packed ~= nil then self:PutEncodedReplay(cacheKey, _HttpService:JSONEncode(packed)) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -70,18 +153,20 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 		if cacheKey == nil or cacheKey == "" or replay == nil then
 			return { ok = false, code = "CHAMPIONS_REPLAY_MISSING", durable = false }
 		end
-		local saved = _SharedEndgameStorageLogic:SaveChampionshipReplay(cacheKey, replay)
+		local packed = self:EncodeArchive(replay)
+		if packed == nil then return { ok = false, code = "CHAMPIONS_REPLAY_INVALID", retryable = false } end
+		local saved = self:SaveChampionshipReplay(cacheKey, packed)
 		if saved == nil or saved.ok ~= true then
 			local code = saved ~= nil and saved.code or "CHAMPIONS_REPLAY_STORE_FAILED"
 			log("DE-CHAMPIONS REPLAY_STORE_FAILED key=" .. cacheKey .. " code=" .. tostring(code))
-			if _SharedEndgameStorageLogic:IsDurableRelease() then
+			if self:IsDurableRelease() then
 				return { ok = false, code = code, retryable = true, durable = true }
 			end
 			self:PutReplay(cacheKey, replay)
 			return { ok = true, code = "OK", durable = false, degraded = true,
 				payloadBytes = saved ~= nil and saved.payloadBytes or 0 }
 		end
-		self:PutReplay(cacheKey, replay)
+		self:PutEncodedReplay(cacheKey, saved.encodedReplay)
 		return { ok = true, code = "OK", durable = saved.durable == true,
 			payloadBytes = saved.payloadBytes or 0 }
 	end
@@ -92,16 +177,271 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 		self.ReplayCache = self.ReplayCache or {}
 		local cached = self.ReplayCache[cacheKey or ""]
 		if cached ~= nil then
-			return _MasterDataValueLogic:CopyValue(cached)
+			return self:DecodeArchive(_HttpService:JSONDecode(cached))
 		end
-		local loaded = _SharedEndgameStorageLogic:LoadChampionshipReplay(cacheKey or "")
+		local generation = self.ReplayCacheGeneration
+		local loaded = self:LoadChampionshipReplay(cacheKey or "")
 		if loaded == nil or loaded.ok ~= true or loaded.replay == nil then
 			return nil
 		end
-		self:PutReplay(cacheKey, loaded.replay)
+		local replay = self:DecodeArchive(loaded.replay)
+		if replay == nil then return nil end
+		if generation == self.ReplayCacheGeneration then
+			self:PutEncodedReplay(cacheKey, loaded.encodedReplay or _HttpService:JSONEncode(loaded.replay))
+		end
 		log("DE-CHAMPIONS REPLAY_CACHE_LOAD_DURABLE key=" .. tostring(cacheKey)
 			.. " durable=" .. tostring(loaded.durable == true))
-		return _MasterDataValueLogic:CopyValue(loaded.replay)
+		return replay
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDurableRelease()
+		-- Maker archives are isolated process memory; published archives use global storage.
+		return Environment:IsPublishedPlay()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureArchivePolicy()
+		-- Reuses the shared storage catalog's name and per-value cap, without owning season state.
+		if self.ArchiveStorageName ~= "" and self.ArchiveChunkBytes > 0 then return true end
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return false end
+		self.ArchiveStorageName = _SharedStoragePolicyCatalogLogic:GetString("SEASON_STORAGE_NAME")
+		self.ArchiveChunkBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
+		return self.ArchiveStorageName ~= "" and self.ArchiveChunkBytes > 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureArchiveCache()
+		-- Maker uses the same serialized records and part keys as the native storage adapter.
+		self.MakerReplayValues = self.MakerReplayValues or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChampionshipReplayStorageKey(string cacheKey)
+		-- Keeps the shared dungeon archive off the season document while remaining globally addressable.
+		return "championship-replay:" .. tostring(cacheKey or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChampionshipReplayChunkKey(string cacheKey, integer index)
+		-- Uses the full archive identity, with no truncated/hash-only key collision surface.
+		return "championship-replay-part:" .. tostring(cacheKey or "") .. ":" .. tostring(index)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionshipReplayWrite(string cacheKey, string encoded)
+		-- Publishes all parts and their manifest atomically within the native 20-key transaction limit.
+		local key = self:ChampionshipReplayStorageKey(cacheKey)
+		local chunkBytes = math.min(32768, self.ArchiveChunkBytes)
+		if #key > 100 or chunkBytes < 4 then return { ok = false, code = "CHAMPIONSHIP_REPLAY_POLICY_INVALID" } end
+		if #encoded <= chunkBytes then
+			return { ok = true, values = { [key] = encoded }, keys = { key }, chunkCount = 0 }
+		end
+		local values, keys = {}, { key }
+		local first, count = 1, 0
+		while first <= #encoded do
+			count += 1
+			if count > self.ReplayChunkCountMax then
+				return { ok = false, code = "CHAMPIONSHIP_REPLAY_PAYLOAD_TOO_LARGE" }
+			end
+			local nextByte = math.min(#encoded + 1, first + chunkBytes)
+			-- A storage string must remain valid UTF-8 even when a name crosses the part boundary.
+			while nextByte <= #encoded and string.byte(encoded, nextByte) >= 128
+				and string.byte(encoded, nextByte) < 192 do nextByte -= 1 end
+			local partKey = self:ChampionshipReplayChunkKey(cacheKey, count)
+			if #partKey > 100 then return { ok = false, code = "CHAMPIONSHIP_REPLAY_KEY_TOO_LONG" } end
+			values[partKey] = string.sub(encoded, first, nextByte - 1)
+			table.insert(keys, partKey)
+			first = nextByte
+		end
+		values[key] = _HttpService:JSONEncode({ storageFormat = "CHAMPIONS_REPLAY_CHUNKS_1",
+			chunkCount = count, payloadBytes = #encoded,
+			checksum = _DeterministicRandomLogic:HashV1(7919, encoded) })
+		return { ok = true, values = values, keys = keys, chunkCount = count }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveChampionshipReplay(string cacheKey, table replay)
+		-- Keeps season payload limits intact while committing a larger replay as one atomic batch.
+		if not self:EnsureArchivePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
+		if cacheKey == nil or cacheKey == "" or replay == nil then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
+		end
+		self:EnsureArchiveCache()
+		local encodeOk, safeValue, encoded = pcall(function()
+			local safe = _MasterDataValueLogic:CopyJsonSafe(replay)
+			if safe == nil then
+				return nil, nil
+			end
+			return safe, _HttpService:JSONEncode(safe)
+		end)
+		if not encodeOk or safeValue == nil or encoded == nil then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
+		end
+		local payloadBytes = #encoded
+		local write = self:BuildChampionshipReplayWrite(cacheKey, encoded)
+		if not write.ok then
+			return { ok = false, code = write.code, durable = self:IsDurableRelease(),
+				payloadBytes = payloadBytes }
+		end
+		log("DE-CHAMPIONS REPLAY_STORE_BYTES key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes)
+			.. " chunks=" .. tostring(write.chunkCount))
+		local key = self:ChampionshipReplayStorageKey(cacheKey)
+		self:RemoveCachedReplay(cacheKey)
+		if not self:IsDurableRelease() then
+			-- Maker exercises the same encoded manifest and chunk reader as the durable path.
+			for storedKey, value in pairs(write.values) do self.MakerReplayValues[storedKey] = value end
+			return { ok = true, code = "OK", durable = false, payloadBytes = payloadBytes, encodedReplay = encoded }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.ArchiveStorageName)
+		local saveCode = 0
+		if write.chunkCount == 0 then
+			saveCode = storage:SetAndWait(key, encoded)
+		else
+			local code, successKeys = storage:TransactSetAndWait(write.values)
+			saveCode = code
+			if code == 0 and not _MasterDataValueLogic:ContainsEveryKey(successKeys, write.keys) then
+				saveCode = 1000006
+			end
+		end
+		-- A read may have refilled the old value while the native write yielded.
+		self:RemoveCachedReplay(cacheKey)
+		if saveCode == 0 then
+			return { ok = true, code = "OK", durable = true, payloadBytes = payloadBytes, encodedReplay = encoded }
+		end
+		return { ok = false, code = "CHAMPIONSHIP_REPLAY_SAVE_" .. tostring(saveCode), durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadChampionshipReplay(string cacheKey)
+		-- Re-reads the manifest as well as all parts when a replacement crosses the read boundary.
+		local result = nil
+		for attempt = 1, self.ReplayReadAttemptMax do
+			result = self:ReadChampionshipReplayOnce(cacheKey)
+			if result.ok or (result.code ~= "CHAMPIONSHIP_REPLAY_PART_MISMATCH"
+				and result.code ~= "CHAMPIONSHIP_REPLAY_PART_MISSING") then return result end
+			if attempt < self.ReplayReadAttemptMax then
+				log_warning("DE-CHAMPIONS REPLAY_READ_RETRY key=" .. tostring(cacheKey)
+					.. " attempt=" .. tostring(attempt) .. " code=" .. tostring(result.code))
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadChampionshipReplayOnce(string cacheKey)
+		-- Loads the shared-round replay by cache key; missing records stay missing.
+		if not self:EnsureArchivePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
+		if cacheKey == nil or cacheKey == "" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", missing = true,
+				durable = self:IsDurableRelease() }
+		end
+		self:EnsureArchiveCache()
+		local key = self:ChampionshipReplayStorageKey(cacheKey)
+		local durable = self:IsDurableRelease()
+		local storage = nil
+		local code, raw = 0, nil
+		if durable then
+			storage = _DataStorageService:GetGlobalDataStorage(self.ArchiveStorageName)
+			code, raw = storage:GetAndWait(key)
+		else
+			raw = self.MakerReplayValues[key]
+			if raw == nil then code = 1000002 end
+		end
+		if code == 1000002 then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_NOT_FOUND", missing = true, durable = durable }
+		end
+		if code ~= 0 then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_LOAD_" .. tostring(code), retryable = true, durable = durable }
+		end
+		if raw == nil or raw == "" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_EMPTY", durable = durable }
+		end
+		local decodeOk, replay = pcall(function()
+			return _HttpService:JSONDecode(raw)
+		end)
+		if not decodeOk or type(replay) ~= "table" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INVALID", durable = durable }
+		end
+		if replay.storageFormat ~= nil then
+			local count = replay.chunkCount
+			if replay.storageFormat ~= "CHAMPIONS_REPLAY_CHUNKS_1"
+				or not _MasterDataValueLogic:IsInteger(count) or count < 1 or count > self.ReplayChunkCountMax then
+				return { ok = false, code = "CHAMPIONSHIP_REPLAY_MANIFEST_INVALID", durable = durable }
+			end
+			local keys, values = {}, self.MakerReplayValues
+			for index = 1, count do table.insert(keys, self:ChampionshipReplayChunkKey(cacheKey, index)) end
+			if durable then
+				local partCode, pages = storage:BatchGetAndWait(keys)
+				if partCode ~= 0 or pages == nil then
+					return { ok = false, code = "CHAMPIONSHIP_REPLAY_PARTS_LOAD", retryable = true, durable = true }
+				end
+				local loaded = _MasterDataValueLogic:ReadStoragePages(pages)
+				if not loaded.ok then return { ok = false, code = "CHAMPIONSHIP_REPLAY_PARTS_PAGE", retryable = true, durable = true } end
+				values = loaded.values
+			end
+			local parts = {}
+			for _, partKey in ipairs(keys) do
+				if type(values[partKey]) ~= "string" then
+					return { ok = false, code = "CHAMPIONSHIP_REPLAY_PART_MISSING", retryable = true, durable = durable }
+				end
+				table.insert(parts, values[partKey])
+			end
+			raw = table.concat(parts)
+			if #raw ~= replay.payloadBytes or _DeterministicRandomLogic:HashV1(7919, raw) ~= replay.checksum then
+				return { ok = false, code = "CHAMPIONSHIP_REPLAY_PART_MISMATCH", retryable = true, durable = durable }
+			end
+			decodeOk, replay = pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not decodeOk or type(replay) ~= "table" then
+				return { ok = false, code = "CHAMPIONSHIP_REPLAY_INVALID", durable = durable }
+			end
+		end
+		return { ok = true, code = "OK", replay = replay, durable = durable, encodedReplay = raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteChampionshipReplay(string cacheKey)
+		-- Deletes one stored championship replay by cache key.
+		if not self:EnsureArchivePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
+		if cacheKey == nil or cacheKey == "" then
+			return { ok = false, code = "CHAMPIONSHIP_REPLAY_INPUT_INVALID", durable = self:IsDurableRelease() }
+		end
+		self:EnsureArchiveCache()
+		local key = self:ChampionshipReplayStorageKey(cacheKey)
+		if #key > 100 then return { ok = false, code = "CHAMPIONSHIP_REPLAY_KEY_TOO_LONG", durable = self:IsDurableRelease() } end
+		self:RemoveCachedReplay(cacheKey)
+		local keys = { key }
+		-- Stable part keys also cover leftover tails if an archive was replaced by a smaller one.
+		for index = 1, self.ReplayChunkCountMax do
+			local partKey = self:ChampionshipReplayChunkKey(cacheKey, index)
+			if #partKey <= 100 then table.insert(keys, partKey) end
+		end
+		if not self:IsDurableRelease() then
+			if self.MakerReplayValues ~= nil then
+				for _, storedKey in ipairs(keys) do self.MakerReplayValues[storedKey] = nil end
+			end
+			return { ok = true, code = "OK", durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.ArchiveStorageName)
+		local loadCode, pages = storage:BatchGetAndWait(keys)
+		if loadCode ~= 0 or pages == nil then return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_LOAD", durable = true } end
+		local loaded = _MasterDataValueLogic:ReadStoragePages(pages)
+		if not loaded.ok then return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_PAGE", durable = true } end
+		local existing = {}
+		for storedKey, _ in pairs(loaded.values) do table.insert(existing, storedKey) end
+		if #existing == 0 then return { ok = true, code = "OK", durable = true } end
+		local code, successKeys = storage:BatchDeleteAndWait(existing)
+		self:RemoveCachedReplay(cacheKey)
+		if code == 0 and _MasterDataValueLogic:ContainsEveryKey(successKeys, existing) then
+			return { ok = true, code = "OK", durable = true }
+		end
+		return { ok = false, code = "CHAMPIONSHIP_REPLAY_DELETE_" .. tostring(code), durable = true }
 	end
 
 end

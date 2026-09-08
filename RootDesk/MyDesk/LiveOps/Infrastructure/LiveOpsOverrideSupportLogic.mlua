@@ -2,6 +2,22 @@
 script LiveOpsOverrideSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method void NotifyRevision(string policyKey, integer revision)
+		-- Best-effort peer invalidation; the catalog's reconciliation timer recovers lost events.
+		if not Environment:IsPublishedPlay() then return end
+		local event = LiveOpsRevisionChangedEvent()
+		event.PolicyKey, event.Revision = policyKey, revision
+		local sent = pcall(function()
+			_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(code, sentEvent)
+				if code ~= SendEventRequestResultCode.OK then
+					log_warning("DE-P2 LIVEOPS_NOTIFY_FAILED code=" .. tostring(code))
+				end
+			end)
+		end)
+		if not sent then log_warning("DE-P2 LIVEOPS_NOTIFY_FAILED code=EXCEPTION") end
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Load(string policyKey, string stateKey)
 		local storageName = _SharedStoragePolicyCatalogLogic:GetString(policyKey)
 		if storageName == "" then return { ok = false, code = "STORAGE_POLICY_MISSING" } end

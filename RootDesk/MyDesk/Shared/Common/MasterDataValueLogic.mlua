@@ -44,7 +44,9 @@ script MasterDataValueLogic extends Logic
 				return count > 0 and result or nil
 			end
 			for key, child in pairs(current) do
-				local safeChild = type(key) == "string" and copy(child) or nil
+				-- `and copy(child) or nil` erased a valid false boolean from stored objects.
+				local safeChild = nil
+				if type(key) == "string" then safeChild = copy(child) end
 				if safeChild ~= nil then
 					result[key] = safeChild
 					count += 1

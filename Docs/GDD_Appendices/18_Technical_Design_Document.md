@@ -30,7 +30,7 @@
 | 직접 조작형 확장 전투 | 별도 콘텐츠로 승인할 때만 AttackComponent → HitComponent → HitEvent 적용 |
 | 실시간 격리 | 향후 live/co-op 콘텐츠에만 Instance Room 검토 |
 | UI | UIBuilder로 작성한 .ui + ClientOnly UI Logic |
-| 리플레이 | 세션 이벤트 재생과 소형 요약 저장 |
+| 리플레이 | 세션 이벤트 재생·요약 저장, 챔피언십은 키 사전 코덱과 원자 분할 아카이브(§18.3) |
 | 검증 | Maker refresh → build logs → play → positive runtime logs → stop |
 
 현재 “수동 Run”은 플레이어가 노드와 행동을 선택하고 진행을 승인한다는 뜻이다. 전투 중 캐릭터를 직접 조작한다는 뜻이 아니며, 수동 Run의 전투도 동일한 20Hz headless 판정과 Client replay를 사용한다.
@@ -287,7 +287,7 @@ MessageKey는 LocaleDataSet key다. 문장은 ClientOnly _LocalizationService:Ge
 - 영구 deadline은 DateTime.UtcNow.Elapsed의 UTC epoch milliseconds로 저장한다.
 - 시뮬레이션은 integer Tick을 사용한다.
 - _UtilLogic.ServerElapsedSeconds는 현재 world instance 수명 시간이므로 영구 작업에 사용하지 않는다.
-- _TimerService는 현재 세션 UI·연출·짧은 콜백에만 사용한다.
+- _TimerService는 현재 세션 UI·연출·짧은 콜백과 LiveOps의 휘발성 재조회에 사용한다. 영구 일정의 권위는 저장된 UTC 시각이다.
 - Timer ID는 OnEndPlay에서 ClearTimer한다.
 
 ### 5.4 결정적 순서와 난수
@@ -412,6 +412,10 @@ end
 | Durable pending action | UserDataStorage field | 다음 로그인/claim에서 재개 |
 
 Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대신 scalar ID만 보낸다.
+
+LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revision)`를 `_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync`로 보낸다. 수신 `LiveOpsCatalogLogic`은 이미 반영한 revision을 무시하고 새 알림을 0.1초 동안 합쳐 저장소의 이벤트·공지 문서를 조회한다. 방송은 무효화 힌트이며 문서 자체가 권위다. 30초 주기의 재조회가 누락된 방송을 복구하고, 조회 실패 시 마지막 정상 카탈로그를 계속 제공한다. 정상 응답·변경 없음 기준의 반복 조회는 인스턴스당 분당 4회이며 초기 로드와 운영 변경 조회는 별도다. revision이 같으면 후보 재구성을 생략하고, 변경 시에는 가져온 문서를 그대로 사용해 두 번째 조회 쌍을 만들지 않는다.
+
+명시 `Reload()`는 다른 조회가 진행 중이면 스케줄러 대기로 합류한 뒤, 별도의 새 조회와 후보 적용을 완료하고 결과를 반환한다. 준비된 카탈로그가 있다는 이유만으로 적용 전 성공을 반환하지 않는다. 운영 변경은 CAS 성공 직후 먼저 방송하고 로컬 재로드의 성공·실패를 전달한다. 대기/조회 도중 세션이 끝나면 `LOAD_SESSION_ENDED`로 실패한다. 일반 `EnsureLoaded()`는 정상 카탈로그가 있으면 대기 없이 캐시를 제공한다.
 
 ## 7. 정적 데이터·로컬라이징·리소스
 
@@ -1186,6 +1190,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | Live cue | session memory | VFX/SFX용 event |
 | Run summary | UserDataStorage | 시작·핵심 결정·결과 |
 | Recent replay | session 또는 bounded JSON | 제한 핵심 event |
+| Championship archive | 공유 GlobalDataStorage + bounded byte cache | 서버 확정 리플레이를 사전 코덱으로 저장하고 viewer별로 투영(§18.3) |
 | Full per-tick | native 범위 밖 | 필요 시 외부 별도 설계 |
 
 ### 18.2 Client playback
@@ -1200,6 +1205,17 @@ ClientOnly ReplayDirectorLogic:
 - pool 반환 시 Timer/Event/Status reset
 
 Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 다시 계산하지 않는다. `DAMAGE` cue의 `bossImpact`는 보스가 기본 공격이 아닌 스킬로 가한 피해의 카메라 흔들림 선택용 메타데이터이며 피해 수식·HP를 바꾸지 않는다. 보스 충격이면 `HIT_BOSS`, 아니면 치명타만 `HIT_CRITICAL`을 재생하고 일반 hit에는 흔들림을 연결하지 않는다.
+
+### 18.3 챔피언십 아카이브 저장 계약
+
+- 소유자는 `ChampionsReplayArchiveStorageLogic`이다. `BuildChampionshipRawReplay`는 live party의 `lastCombatReplay`를 바꾸지 않고, 아카이브 party에서만 이 중복 필드를 복사하지 않는다. 전투 재생 원본은 `battleReplays`에 유지한다.
+- 저장 포맷 `CHAMPIONS_REPLAY_KEYS_1`은 반복 객체 필드명을 `fields` 사전에 한 번 두고 `payload`에서 별칭으로 참조한다. 숫자·문자열·boolean cue 값은 유지하고 로드 시 원래 키로 복원한다. `CopyJsonSafe`는 객체의 `false`도 보존한다. 이전의 코덱 없는 단일 JSON 아카이브도 읽는다.
+- 기존 root key `championship-replay:<cacheKey>`와 `SEASON_STORAGE_NAME`을 유지한다. 값당 한도는 `min(MAX_PAYLOAD_BYTES, 32768)` byte다. 작은 아카이브는 단일 Set, 큰 아카이브는 UTF-8 경계를 보존한 `championship-replay-part:<cacheKey>:<index>` 조각과 root manifest를 저장한다.
+- 조각 최대 19개 + manifest 1개를 **하나의 20-key `TransactSetAndWait`**로 확정하고 전체 성공 키를 대조한다. 원자성이 필요한 이유는 라운드 결과를 적용하기 전에 리플레이 전체가 영속 저장되어야 하기 때문이다. Transact의 비용은 Batch보다 높으므로 일반 저장 경로로 확장하지 않는다.
+- 현재 한도에서 압축 JSON은 최대 622,592 byte이며 UTF-8 경계에 따라 실효 한도가 조금 작아질 수 있다. 더 큰 아카이브나 100-byte 초과 key는 저장 전에 실패한다. 조각을 잘라 버리거나 published 저장 실패를 성공으로 바꾸지 않는다. 시즌 문서 등 다른 저장 값의 한도는 그대로 유지한다.
+- manifest의 byte 수와 `HashV1(7919, encoded)`는 **저장한 바이트열의 재결합 검증**에만 쓴다. 별도로 JSON을 재직렬화한 결과의 동일성·시뮬레이션 결정성·보안 서명을 증명하는 값이 아니다. BatchGet의 모든 페이지를 읽는다. 동시 덮어쓰기로 조각 누락·체크섬 불일치가 생기면 `LoadChampionshipReplay`가 `ReadChampionshipReplayOnce`를 통해 manifest부터 다시 조회한다. `ReplayReadAttemptMax=3`은 최초 시도를 포함한 한도다. 정상 조회와 일반 저장소·페이지 오류에는 재시도를 추가하지 않는다. 3회 후에도 불일치하면 retryable 실패를 반환하고 캐시하지 않는다.
+- 읽기 캐시는 Lua 객체 그래프 대신 직렬화 문자열을 보관한다. FIFO 항목 수는 기존 `SIMULATION_CACHE_MAX`, 전체 문자열 예산은 2 MiB다. 반환 table은 요청마다 분리되고, 덮어쓰기·삭제·종료 시 캐시를 무효화한다. 2 MiB는 캐시 문자열의 합계로, 일시적인 디코딩 메모리나 프로세스 전체 메모리의 상한은 아니다.
+- Maker에서는 동일 포맷·조각 reader를 프로세스 메모리로 시험한다. Maker 메모리의 성공은 published DataStorage 내구성 증거가 아니며, 실제 저장 및 인스턴스 간 전달은 별도 검증한다. 공개 리플레이의 viewer 정보 필터는 복원 이후 기존 경계에서 계속 적용한다.
 
 ## 19. 보안
 
@@ -1276,6 +1292,8 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 | performance | Lua/Performance Profiler, soak |
 
 TestRunner는 Maker play에서만 실행되도록 guard한다.
+
+정상 서버 시작의 `ProjectReadinessLogic:EnsureReady()`는 Catalog·registry·basis-points·콘텐츠 검증을 유지하고 전체 시뮬레이션 fixture는 실행하지 않는다. QA는 Maker의 Server 컨텍스트에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하여 기존 `RunDomainFixtures()` 전체를 실행한다. `DE-TEST READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`과 반환 결과·하위 fixture 로그를 함께 확인한다. QA는 서버 시작 시간 측정과 분리하며, 로컬 Lua 회귀 시험은 Maker 빌드·플레이를 대체하지 않는다.
 
 ### 22.2 필수 루프
 
