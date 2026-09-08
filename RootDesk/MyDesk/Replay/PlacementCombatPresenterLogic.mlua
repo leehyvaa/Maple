@@ -29,6 +29,7 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshPlacementHighlights()
+		-- Reuse Auto Battler's smooth placement sprite at its authored relative scale.
 		local facade = _ExpeditionPresentationUILogic
 		local selected = facade.SelectedPlacementUnit
 		local show = self.Preparing and not self.StartPending and selected >= 1 and selected <= 3
@@ -36,13 +37,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local available = Color(0.3, 0.92, 0.68, 1)
 		local current = Color(1, 0.78, 0.3, 1)
 		local occupied = Color(0.4, 0.46, 0.54, 1)
-		local palettes = {self:BuildHighlightPixels(available), self:BuildHighlightPixels(current), self:BuildHighlightPixels(occupied)}
 		for index = 1, _PlacementCombatGridLogic.CellCount do
-			local color = neutral
-			if show and not _PlacementCombatGridLogic:IsReserved(index) then
-				local occupant = facade:GetPlacementCellOccupant(index)
-				color = occupant == selected and current or (occupant == 0 and available or occupied)
-			end
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
 			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = neutral end
 			local overlay = self:Find("/GridSurface/Cell" .. tostring(index) .. "/PlacementHighlight")
@@ -50,7 +45,7 @@ script PlacementCombatPresenterLogic extends Logic
 				overlay.Enable = show and not _PlacementCombatGridLogic:IsReserved(index)
 				if overlay.Enable then
 					local occupant = facade:GetPlacementCellOccupant(index)
-					overlay.PixelGUIRendererComponent:ResetWithColors(16, 16, palettes[occupant == selected and 2 or (occupant == 0 and 1 or 3)])
+					overlay.SpriteGUIRendererComponent.Color = occupant == selected and current or (occupant == 0 and available or occupied)
 				end
 			end
 		end
@@ -61,22 +56,6 @@ script PlacementCombatPresenterLogic extends Logic
 					or (show and "민트: 배치 가능 · 금색: 현재 위치 · 회색: 아군 점유" or "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작")
 			end
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method table BuildHighlightPixels(Color color)
-		-- Independent luminous fill/border stays visible over dark source sprites.
-		local pixels = {}
-		for y = 1, 16 do
-			local edge = math.max(0, math.abs(y - 8.5) - 3.5)
-			local width = 7.5 - edge
-			for x = 1, 16 do
-				local inside = math.abs(x - 8.5) <= width
-				local border = math.abs(x - 8.5) >= width - 1 or y == 1 or y == 16
-				pixels[#pixels + 1] = inside and Color(color.r, color.g, color.b, border and 1 or 0.7) or Color(0, 0, 0, 0)
-			end
-		end
-		return pixels
 	end
 
 	@ExecSpace("ClientOnly")
@@ -105,6 +84,8 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ArrangeBoardLayers()
 		-- Keep every tile below actors, and health/cue labels above actors.
+		local background = self:Find("/GridSurface/ArenaViewport")
+		if isvalid(background) then _UILogic:SetSiblingIndex(background.UITransformComponent, 1) end
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local cell = self:Find("/GridSurface/Cell" .. tostring(index))
 			if isvalid(cell) then _UILogic:SetSiblingIndex(cell.UITransformComponent, 1000000) end
