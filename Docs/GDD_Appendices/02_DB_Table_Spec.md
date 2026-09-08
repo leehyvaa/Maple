@@ -52,6 +52,8 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | `legacy` | 구형 일괄 저장 호환 key 여부. 문자열 `true`/`false`만 허용한다. |
 | `validate` | hydrate 후 `ValidatePayload` 호출 여부. 문자열 `true`/`false`만 허용한다. |
 | `warnBytes` / `maxBytes` | 도메인별 JSON 경고·차단 크기. 양의 정수이고 `warnBytes < maxBytes <= PersistenceRuntimePolicyCatalogLogic의 DataStorage set 상한`이어야 한다. 현재 플랫폼 상한 검증 범위는 30,720~300,000바이트이며 `ActiveRun`은 정상 수동 탐험 체크포인트 실측을 반영해 163,840/196,608바이트를 사용한다. |
+| `codecId` | 저장 인코딩 식별자. 기존 TEXT_KEYS_3 alias를 재해석하지 않으며 신규 코덱은 이전 decoder와 함께 도입한다. |
+| `lifecyclePolicy` | `PRESERVE`/`SELECTIVE`/`RESET`/`DRAIN`/`REVIEW` 중 필수 값. 향후 리셋 검토 분류이며 실행 명령이 아니다. 누락·오타는 등록 실패다. |
 | `enabled` | 레지스트리 포함 여부. 기존 영구 key를 비활성화하려면 먼저 명시적 데이터 migration이 필요하다. |
 | `maintainerNote` | 사람이 도메인 소유 범위와 변경 위험을 바로 판단할 수 있는 설명. 비워 두지 않는다. |
 
@@ -72,6 +74,8 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay 전체 tick, 무제한 history, 공개할 필요가 없는 내부 판정값은 저장하지 않는다.
 
 ## 4. 최초 계정과 마이그레이션
+
+초기 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 기능별 로그인 후처리는 `AccountLoginHookRegistryLogic`이 소유한다. `PlayerDBManagerComponent`는 이들을 조정한다. PlayerCore schema 2의 `resetEpoch`·`paidCrystalLedger`와 별도 `PaidCrystalV1:*` 영수증의 이관·보존 규칙은 [저장 구조 확장 지침](../Operations/Persistence_Evolution.md)을 따른다.
 
 ### 4.1 최초 계정
 
@@ -262,7 +266,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 
 파티 HUD presentation DB도 `serverOnly=false`이며 마스크·아바타·HP 슬롯 치수를 `ruleId`로 소유한다. `PartyStatusHudPresentationCatalogLogic`이 필수 행·범위·정수를 검증한 뒤 cache를 게시한다. 전투 리포트 대원 행은 이 표의 마스크·아바타 값만 행 폭에 맞춰 축소 저작하고, HP 슬롯 규칙은 맵 노드 HUD 전용이다.
 
-공용 UI presentation DB도 `serverOnly=false`이지만 화면에만 의미가 있는 29개 값을 소유한다. `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
+공용 UI presentation DB도 `serverOnly=false`이지만 화면 표시·모션·대기 시간을 위한 42개 값을 소유한다(현재 CSV 실측; manifest는 최소 15행을 검증). `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
 정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 이 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다.
 

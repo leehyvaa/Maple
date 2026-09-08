@@ -140,8 +140,10 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - load와 migration이 모두 성공한 뒤 요청 gate를 연다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
 - checkpoint와 autosave는 변경 key만 저장한다.
-- Client가 호출한 mutation은 관련 PayloadJson을 먼저 snapshot하고 동기 저장의 success key를 확인한 뒤에만 성공 응답을 보낸다. 실패하면 메모리 payload도 원복하고 `SAVE_FAILED`를 반환한다.
-- UserLeaveEvent에서는 완료를 기다리는 마지막 저장을 수행한다.
+- Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
+- UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
+- 13개 payload 소유자의 `GetData()`는 읽기 경계다. 변경은 `CreateWorkingCopy()`에서 수행하고 성공한 결과만 소유자 메서드로 반영한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
+- UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·호출 제한 상태를 정리한 뒤 완료를 기다리는 마지막 저장을 수행한다. 진행 중인 요청을 취소했다고 처리하지 않는다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
 - DataStorage를 전투 step, OnUpdate와 짧은 animation timer에서 호출하지 않는다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
@@ -169,6 +171,8 @@ maker_stop
 → 발견 문제 수정 후 반복
 → maker_stop
 ```
+
+정상 부팅은 Catalog·registry·콘텐츠 검증만 수행한다. 전체 도메인 fixture는 Maker Server의 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`로 명시 실행하고 BEGIN·하위 fixture·완료 로그를 확인한다. `PROJECT_READY`만으로 fixture 통과를 판정하지 않는다.
 
 필수 확인:
 

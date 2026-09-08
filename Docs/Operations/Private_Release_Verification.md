@@ -21,6 +21,19 @@
 | 이적시장 경쟁 | 동시 입찰의 listing version 직렬화, outbid 환불과 낙찰 인계 멱등 적용 |
 | Maker/Release 격리 | Maker의 공유 상태가 Release 조회에 나타나지 않음 |
 
+## 2026-09-08 통합 후 추가 필수 검증 (미실행)
+
+아래는 실제 게시 환경에서 수행할 항목이며 완료 기록이 아니다. Maker 통합 검증의 거래소 조회 OK와 우편함 `FEATURE_DISABLED`, 아카이브 메모리 대역 결과는 [통합 기록](UI_Branch_Merge_Verification_20260908.md)을 따른다.
+
+| 영역 | 합격 조건 |
+|---|---|
+| 시장 재시도·용량 | 같은 action ID의 매물/금액 변경 거부, 차감 전 용량 초과의 무차감, 차감 후 응답 유실·재접속의 단일 COMMITTED/COMPENSATED 종결 |
+| 시장 ACK·방출 | 전역 결정→로컬 저장→ACK 단계별 중단 후 중복 환불 없음, 확정 outbox로 방출 활성화 복구, 고아 RELEASE_PENDING 정리 |
+| 유료 영수증 | 실제 플랫폼 콜백 재전달·응답 유실·재접속에서 Resources/PlayerCore/영수증 3-key 일관성, 중복 지급 없음 |
+| 챔피언십 아카이브 | 실제 DataStorage manifest+조각 원자 저장, 다른 인스턴스 조회·재시작 복원, 누락/경합/손상 거부 및 실제 용량·지연 측정 |
+| LiveOps | 인스턴스 간 revision 방송, 알림 병합, 알림 유실 뒤 30초 재조회 복구, 실패 시 마지막 정상값 유지 |
+| 운영 권한 | 일반 계정의 운영 명령·타인 Bridge 요청 거부, 실제 Room의 Logic별/총량 rate limit과 재접속 상태 정리 |
+
 ## 수동 실행 순서
 
 1. Private Release를 만들고 계정 A와 B로 접속한다.

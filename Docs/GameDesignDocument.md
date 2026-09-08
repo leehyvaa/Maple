@@ -3,7 +3,7 @@
 > **문서 역할**: 전체 게임 흐름과 핵심 의도를 빠르게 파악하는 상위 기획서
 > **최종 수정**: 2026-09-08
 > **현재 단계**: 정식 제품 동선·성장·탐험·소셜·이적시장 구현 후 UX·기획 커버리지와 출시 보안 마감
-> **출시 보안**: RPC 입력·소유권·호출 제한, 입찰 용량 사전검사·환불 복구·미완료 방출 예약 정리, 운영 권한 및 결제 재전달 방어를 반영했다. 로컬 검증 결과와 미완료 Maker/Private Release 검증은 [구현 기록](Operations/Security_Hardening_20260908.md)을 따른다.
+> **출시 보안**: RPC 입력·소유권·호출 제한, 입찰 용량 사전검사·환불 복구·미완료 방출 예약 정리, 운영 권한 및 결제 재전달 방어를 반영했다. 통합 후 로컬·Maker 검증 결과와 남은 Private Release 검증은 [통합 검증 기록](Operations/UI_Branch_Merge_Verification_20260908.md)을 따른다. 전체 릴리스 게이트는 아직 실패 상태다.
 > **MSW 기술 최우선 계약**: [부록 18. MapleStory Worlds / mLua 기술 설계서](GDD_Appendices/18_Technical_Design_Document.md)
 > **mLua 작성·리뷰 기준**: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](GDD_Appendices/19_mLua_Coding_Convention.md)
 > **상세 규칙 위치**: 세부 수치, 공식, AI 의사결정, 성장·경제·콘텐츠 데이터, 던전 데이터와 화면 흐름은 `Docs/GDD_Appendices/`의 부록 문서를 기준으로 합니다.

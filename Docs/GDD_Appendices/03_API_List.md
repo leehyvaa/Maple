@@ -33,6 +33,19 @@ ClientOnly UI
 
 같은 `clientActionId`와 같은 fingerprint의 요청은 기존 결과 의미를 반환한다. 같은 ID를 다른 operation에 재사용하면 거절한다.
 
+### 화면별 조회 RPC (2026-09-08 통합 기준)
+
+`GameRequestBridgeSessionLogic:RequestScreenData(bridge, scope, requestId)`는 실제 sender·소유 Bridge·입력 envelope를 검사하고 계정 FIFO와 read 인증을 거친다. 공용 입력 제한의 소유자는 `RequestPayloadCodecLogic`이며 Bridge의 검증 메서드는 호환 위임이다.
+
+| scope | 응답 operation | 조회 범위 |
+|---|---|---|
+| `RESOURCE_HUD` | `GetResourceHud` | 갱신한 에너지·골드·지갑 |
+| `ENGRAVING` | `GetEngravingData` | 골드·투영 인벤토리·skillRules |
+| `DISPATCH_OVERVIEW` | `GetDispatchData` | 첫 소대의 대원 요약·편성·작업·던전·규칙 |
+| `DISPATCH_MEMBERS` | `GetDispatchData` | 전체 대원 투영과 인벤토리·combatDetails를 포함한 선택 화면 데이터 |
+
+`requestId`를 그대로 돌려주며 알 수 없는 scope는 처리하지 않는다. 부분 응답을 전체 `Load` snapshot으로 간주하지 않는다. 스카우트·시설은 별도 lifecycle 조회에서 `BuildScoutJson`/`BuildFacilityJson`을 사용한다. 공개 RPC를 새로 추가할 때는 `RequestRateLimitData`의 선언 Logic 매핑도 함께 갱신한다.
+
 ### 2.1 RPC 이름은 계약이다 — `RequestGetPriority2Features` 보존 기록
 
 **서버 RPC 이름은 클래스 이름과 함께 바꾸지 않는다.** 이름 자체가 세 곳의 계약 키다.

@@ -5,7 +5,7 @@
 정적 게이트 통과는 **컴파일 성공을 의미하지 않는다.** `audit_release.cjs`는 mLua를 파싱하지 않고 텍스트로 스캔하므로 시그니처·반환형 불일치와 애노테이션 유실을 **원리적으로 검출하지 못한다.** 아래 4개를 **모두** 충족해야 완료다.
 
 1. `node tools/msw/audit_release.cjs` → `ok=true`, `failures: []`
-2. 회귀 스크립트 전부 통과 (1번이 내부에서 실행한다)
+2. 연결된 회귀·감사 26종 통과. 보안·최적화 Python 회귀는 별도 실행한다(아래 QA 절)
 3. Maker Stop → Refresh Workspace → **Build Error 0**
 4. Play → **Runtime Error 0** + `ProjectReady` + **변경 모듈의 positive log(READY 마커) 확인**
 
@@ -95,7 +95,7 @@
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
 4. 수동 탐험, 자동 deadline/취소/완료, settlement, character job, snapshot match를 각각 실행
 5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
-   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **22종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
+   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **26종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
    `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다. `deferredGateScripts`는 현재 비어 있다.
 6. 서버 positive log(변경 모듈 READY 마커)와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
@@ -126,6 +126,12 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 `DE-UI TRANSITION_DONE action=<ACTION> layer=<LAYER> screen=<SCREEN>`을 기다린 뒤 소유권을
 판정한다. 세부 절차는 `Docs/Operations/Runtime_UI_Verification.md` §0.1을 따른다.
 
+## 정상 부팅과 명시 QA
+
+`PROJECT_READY`는 Catalog·registry·콘텐츠 검증 완료다. 서버 부팅에서 전체 시뮬레이션 fixture를 자동 실행하지 않는다. Maker Server에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하고 `READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`, 하위 fixture 결과 및 완료 로그를 보존한다. 모든 `maker_execute_script` 뒤 normal 로그를 확인한다. 정상 부팅 시간과 QA 수행 시간은 분리한다.
+
+`audit_release.cjs`의 26종 목록은 `gateScripts.wired`가 정본이다. `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`는 별도 회귀이며 실행 환경은 [보안 기록](Security_Hardening_20260908.md)·[최적화 기록](Optimization_Verification_20260908.md)을 따른다. 로컬 회귀는 Maker·Private Release를 대신하지 않는다.
+
 ## 저장 장애
 
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
@@ -140,7 +146,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 ## 챔피언십·연맹 장애
 
 - 진행 중 Run과 등록 snapshot의 ruleVersion은 변경하지 않는다.
-- snapshot pool 장애는 개인 8-key 저장을 롤백하거나 수정하지 않는다.
+- snapshot pool 장애는 개인 13개 도메인 저장을 롤백하거나 수정하지 않는다.
 - 연맹 보상은 사용자별 claim을 독립 재시도하며 전역 ACID/exactly-once를 주장하지 않는다.
 - ranking은 정확한 순위 보상 대신 확정된 score 구간 보상을 사용한다.
 
@@ -149,7 +155,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 - RPC는 sender, PlayerComponent.UserId, ProfileCode ownership, state, version, action ID를 검증한다.
 - client에는 private UserId, DataStorage key, seed, 미발견 정보, 전체 장비 내부값을 보내지 않는다.
 - 로그에 ProfileCode, token, 전체 save JSON을 남기지 않는다.
-- 출시 전 모든 Server RPC에 component rate limit이 적용됐는지 확인한다.
+- 모든 Server RPC의 선언 Logic과 `RequestRateLimitData.logicName`을 대조한다. `SetServerFunctionRateLimitForLogic`의 함수별 제한과 총량 제한을 Room당 한 번 등록하고 계정별 로컬 token bucket도 같은 정책을 적용한다. Component 대상 등록으로 대체하지 않는다.
 
 ## 예산
 
@@ -164,23 +170,24 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 | 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
 | 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 96 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
 | 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
-| Server RPC rate limit | `RequestRateLimitData` | 행별 한도(예: 2회/0.2초, 4회/1초) | 전역 N/초 상한 없음. 신규 Server RPC 추가 시 이 CSV에 행이 있는지 확인(아래 보안 절과 연결) |
+| Server RPC 함수별 제한 | `RequestRateLimitData` | 127행의 `maxCalls`/`refillPerSecond` | 실제 선언 Logic과 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
+| Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
 | 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
-| 공유 저장 payload 상한 | `SharedStoragePolicyData` · `MAX_PAYLOAD_BYTES` | 32768 | GlobalDataStorage 등 공유 payload 직렬화 상한(개인 8-key와 별개) |
-| 개인 8-key 실측 참고 | `PlayerSaveCoordinatorComponent` probe | 합계 ~5000 bytes 내외 | 내부 목표치가 아닌 운영 관측 기준. 상한은 `DATASTORAGE_SET_MAX_BYTES` |
+| 일반 공유 저장 payload 상한 | `SharedStoragePolicyData` · `MAX_PAYLOAD_BYTES` | 32768 | 개인 13개 도메인과 별개. 챔피언십 아카이브·시장은 전용 경계 적용 |
+| 챔피언십 아카이브 | `ChampionsReplayArchiveStorageLogic` | manifest + 최대 19개 조각 | UTF-8 바이트 분할·전체 키 원자 저장. 상세 계약은 부록 18 §18.3 |
+| 시장 저장 payload | `TransferMarketStorageLogic` | 일반 49,968 / 복구 50,000 bytes | 버전 갱신에 32 bytes 예약. 미완료 거래 삭제로 크기를 맞추지 않는다 |
+| 개인 저장 크기 | `PersistenceDomainData` 및 SaveCoordinator 계측 | 13개 도메인별 측정 | 과거 8-key/~5000 bytes 관측을 현행 용량으로 재사용하지 않는다 |
 | 저장소 로드 재시도 | `PersistenceRuntimePolicyData` · `LOAD_RETRY_MAX_ATTEMPTS` | 3 | 일시적 읽기 실패 시 총 로드 시도 상한. 저장 CAS 재시도는 별 경로 |
 
 ## 출시 전 확인(미결 과제)
 
-구조 부채 항목은 2026-07-30 7차 계획까지 **전부 종결**됐다
-(`audit_release.cjs` ok=true / failures=0).
-경고 수준의 관찰 항목과 종결 이력은 [`Docs/Architecture_Audit_Report.md`](../Architecture_Audit_Report.md) §9가 소유한다.
+2026-09-08 통합 코드 `86c93fd6` 기준 전체 게이트는 **실패 372건·경고 105건**이다. 7월 종결 판정은 당시 이력이며 현재 출시 준비 완료를 뜻하지 않는다. 현행 지표는 [아키텍처 감사 보고서](../Architecture_Audit_Report.md) §2, Maker 검증 범위는 [통합 검증 기록](UI_Branch_Merge_Verification_20260908.md)을 따른다.
 
 | 항목 | 관리 주체 | 확인 방법 |
 |---|---|---|
 | 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
 | `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
-| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | **종결 (2026-07-30)**. 실측 142 = 기준선 142로 여유 0이며 1건만 늘어도 실패한다. 추가 하향은 실제 후보를 제거한 뒤에만 한다 |
+| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 현재 실측 1,105 / 기준선 143으로 실패. 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다 |
 
 ## 문서 보관 규칙
 

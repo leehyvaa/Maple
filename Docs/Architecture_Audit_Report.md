@@ -27,10 +27,29 @@
 
 ## 2. 최종 구조 판정
 
-### 2026-08-27 실측 (현행 정본)
+### 2026-09-08 실측 (현행 정본)
 
-**게이트는 현재 red다.** 아래는 `feature/League`(P0-1 오탐 수정 반영 후) 실측값이며, **이 절이
-지표의 정본**이다. 재현 명령은 §1 하단과 동일하다.
+통합 `feature/ui`의 `86c93fd6`에서 `node tools/msw/audit_release.cjs`를 다시 실행했다. `feature/optimization-audit`의 `ced05126`과 `feature/security-hardening`의 `902b2a6f`가 포함된 상태다.
+
+| 항목 | 실측 |
+|---|---:|
+| release gate | **FAIL: failures=372, warnings=105** |
+| classes / edges | 527 / 2,670 |
+| mutual / SCC | 34 / 9 |
+| applicationPeerEdges / layerViolations / facadeBackReferences | 0 / 1 / 1 |
+| oversizedClasses | 54 |
+| roleDependency violations / topicRoleCrossings | 90 / 30 |
+| augmentedEdges / augmentedMutual / augmentedScc | 2,743 / 48 / 1 |
+| tuningNumberCandidates / baseline | 1,105 / 143 |
+| mLua / codeblock | 527 / 527 |
+| Server RPC / 정책 행 | 127 / 127 |
+| 연결된 회귀·감사 | 26종, deferred 0 |
+
+역할 의존·순환·크기뿐 아니라 UI·현지화·콘텐츠 감사도 남아 있으므로 전체 실패를 단순 줄 수 부채 또는 런타임 무영향으로 단정하지 않는다. 통합 때의 Maker 빌드는 Error 0 / Warning 15였으며, 전투 6시나리오×2회·28계약 및 일부 화면 경로를 검증했다. **이 문서 갱신 작업에서 Maker를 재실행한 것은 아니다.** 전체 원시 실패 목록과 긍정 로그의 정본은 [통합 검증 기록](Operations/UI_Branch_Merge_Verification_20260908.md) 및 연결된 fixtures다.
+
+### 2026-08-27~28 실측 이력 (현행 수치로 사용하지 않음)
+
+**당시 게이트는 red였다.** 아래는 `feature/League`(P0-1 오탐 수정 반영 후)의 과거 실측이다. 현재 지표는 위 2026-09-08 표를 사용하며 아래 수치·종결 판정을 현재 코드에 적용하지 않는다.
 
 ```text
 node tools/msw/audit_release.cjs

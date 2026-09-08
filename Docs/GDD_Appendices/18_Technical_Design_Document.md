@@ -1870,7 +1870,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 36.4 필수 검증
 
-2026-09-08 보안 브랜치에서 Lua 메서드 실행·장애 주입 및 정적 RPC 검사는 수행했다. 아래 Maker runtime/Private Release 항목은 수행하지 않았으며, 로컬 테스트를 그 증거로 대체하지 않는다. 실행 명령과 상세 한계는 [보안 구현 기록](../Operations/Security_Hardening_20260908.md)을 따른다.
+2026-09-08 통합 후 보안 회귀 172개 시나리오·381개 RPC 경계 검사와 정적 검사를 통과했다. Maker에서는 이적시장 Navigate 완료, `MODAL/TRANSFER_MARKET` 소유권과 조회 RPC 응답 OK를 확인했다. 우편함은 `FEATURE_DISABLED`여서 데이터 조회 성공으로 세지 않는다. 아래 전체 시나리오 중 빈 우편함 직렬화·방출 견적/취소·Private Release 다중 계정 거래는 아직 증명하지 않았다. 근거는 [통합 검증 기록](../Operations/UI_Branch_Merge_Verification_20260908.md), 장애 주입 범위는 [보안 구현 기록](../Operations/Security_Hardening_20260908.md)을 따른다.
 
 - pure probe: 고정 방출 보상과 시작가 분리, 첫 입찰 24시간, outbid 환불, 낙찰 acquisition/mail, 7일 무입찰 삭제, UTC 일일 5명, 무장비.
 - Maker runtime: 홈→이적시장/우편함, 실제 RPC 결과, 빈 우편함 직렬화, 방출 견적/취소, 화면 소유권과 Error 0.

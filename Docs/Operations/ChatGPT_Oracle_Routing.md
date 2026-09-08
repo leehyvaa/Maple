@@ -48,26 +48,55 @@
 
 ## 3. 제출 공통 규칙
 
-모든 GPT/브라우저 제출 전에 `chatgpt-question-designer`를 먼저 사용한다. 일반 모드
+모든 GPT/브라우저 제출 전에 `chatgpt-question-designer`를 먼저 사용한다. Pro 이외의 일반 모드
 (`direct`, `plan`, `review`, `edit`, `orchestrator`, `deep-research`, comprehensive,
 Web Multi-GPT)는 Oracle과 등록된 `@DevSpace`를 사용한다. 일반 제출의 작성란에는
 `@DevSpace`와 `C:\DungeonExplorers` 아래의 절대 UTF-8 mission 경로만 둔다.
 
-이 PC에서는 **새 Pro 제출을 금지한다.** 사용자가 Pro를 요청해도 작업 의도에 따라
-`direct` 또는 `review` 일반 경로로 전환한다.
-comprehensive 계획도 Pro 단계를 선택하지 않고 `review` 또는 Web Multi만 선택한다.
+사용자가 `pro`·`프로`로 진행하라고 요청하면 **`chatgpt-pro-browser` 스킬의 Oracle Pro
+경로를 사용한다.** 계획·검토·수정 등 작업 의도는 Pro 미션에 유지한다. 일반 GPT로 자동
+전환하지 않는다. Pro는 `@DevSpace`나 앱을 사용하지 않고, 미션과 필요한 프로젝트 문맥을
+호스트에서 정확한 파일 첨부로 준비한다. Pro가 프로젝트를 직접 읽거나 편집했다고 가정하지 않는다.
+현재 설치된 스킬이 목록에 없으면 호스트 로컬 스킬 경로에서 확인한다.
 
-## 4. 추론 수준 (2축 분리)
+이 문서의 모델 선택 규칙을 수정하거나 예시 문구를 인용하는 요청은 웹 제출 요청이 아니다.
+실제로 웹 작업을 요청했을 때만 제출한다.
 
-추론 수준은 두 축으로 분리되어 있다. 일반 모드(`direct`·`plan`·`review`·`edit`·
-`orchestrator`·`deep-research`·Web Multi)는 호스트 정책 `regular_reasoning_level`에
-묶여 `Very High`만 사용한다. comprehensive의 웹 단계는 `comprehensive_reasoning_level`을
-따르며 현재 `High`로 설정돼 있다. 두 값은 독립이며, comprehensive 단계가 일반 모드의
-`Very High` 잠금을 약화시키지 않는다. Pro와 receipt recovery는 전송 방식 제약상 heavy를
-유지한다. 정책 파일은 `%USERPROFILE%\.codex\policies\chatgpt-oracle.json`이다.
+## 4. 사용자 요청에 따른 모델·추론 수준 선택
 
-이미 제출돼 저장된 Pro 실행은 같은 실행 ID의 정확한 결과 복구만 허용한다. 새 작업에
-agbrowse나 CodexPro 경로를 사용하지 말고, 이들은 기존 실행의 정확한 복구에만 사용한다.
+2026-09-08 사용자 지시로 기존 Pro 금지와 Pro→일반 GPT 강제 전환을 폐지했다.
+모델 선택과 작업 의도는 별도로 해석한다. 아래 표현은 대소문자와 띄어쓰기를 정규화한다.
+
+| 사용자 요청 | 호스트가 선택할 경로 / 인자 | 확인할 실행 계약 |
+|---|---|---|
+| `매우높음`, `매우 높음`, `xhigh`, `Very High`로 실행 | 작업 의도에 맞는 일반 모드, `--reasoning-level "Very High"` | `reasoning_level=Very High`, 일반 모델, `thinking_time=heavy` |
+| `pro`, `프로`로 진행 / Pro에게 검토 요청 | `--mode pro`, 작업 의도는 첨부 미션에 기재 | `reasoning_level=Pro`, `transport=pro-attachment-only`, Pro 모델 |
+| 모델·추론 수준 미지정 | 기존 작업 모드 유지, 일반 경로의 기본값 `Very High` | 이전 요청에서 명시한 선택이 같은 작업에 유효하면 그 선택 유지 |
+
+`xhigh`와 `매우높음`은 자연어 별칭이다. 현재 설치된 CLI에는 그대로 넘기지 말고
+`Very High`로 정규화한다. Pro는 일반 모델에 `--reasoning-level pro`를 붙이는 방식이
+아니라 별도 `--mode pro` 경로다. 현재 설치 실행기는 Pro 계약에 `reasoning_level=Pro`,
+`model=gpt-5.5-pro`, `thinking_time=heavy`를 사용한다. 이는 로컬 실행기 별칭이며,
+계정에서 해당 Pro 모델을 실제 선택했다는 Oracle 증거를 확인해야 성공으로 인정한다.
+
+호스트 정책 파일은 `%USERPROFILE%\.codex\policies\chatgpt-oracle.json`이다.
+현재 값은 `allow_pro=true`, `regular_reasoning_level="Very High"`,
+`comprehensive_reasoning_level="Very High"`다. 두 추론 정책은 독립 필드이며,
+Pro 허용은 자동 Pro 선택을 뜻하지 않는다. 이 파일은 PC 공통 정책이므로 다른 프로젝트의
+실행기에도 적용된다. 사용자가 지정한 경로가 차단되거나 계정에 없으면 정확한 원인을
+보고하고 중단하며, 임의로 모델이나 추론 수준을 낮추지 않는다.
+
+comprehensive·Web Multi 등 복합 워크플로에서도 명시한 선택을 무시하지 않는다.
+현재 comprehensive의 `reasoning_policy_scope=comprehensive`는 `devspace` 전송만
+허용하므로 **종합 모드 전체를 Pro로 실행하는 것은 현재 실행기에서 지원하지 않는다.**
+이 조합은 제출 전에 제약을 알리고 중단한다. 종합 단계를 단일 Pro 호출로 바꾸거나,
+Pro라고 보고하면서 일반 GPT로 실행하지 않는다. 다른 복합 모드도 Pro 지원을 확인한
+경우에만 진행한다.
+
+제출 전 `chatgpt_oracle_profiles.py resolve` 또는 dispatch `--dry-run`으로 선택 결과를
+확인한다. 실제 제출 후에도 모델 선택 증거를 확인하며, 사전 검사만으로 웹 실행 성공을
+주장하지 않는다. 이미 제출된 실행은 기존 모델·첨부·실행 ID를 유지해 정확히 복구한다.
+새 작업에 agbrowse나 CodexPro 경로를 사용하지 말고, 이들은 기존 실행의 정확한 복구에만 사용한다.
 
 ## 5. `orchestrator` vs comprehensive 선택
 
