@@ -9,146 +9,239 @@ script GameRequestBridgeAllianceLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestCreateAlliance(GameRequestBridgeComponent s, string allianceId, string clientActionId)
-		-- Authenticates and forwards one alliance creation mutation to the application layer.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "CreateAlliance", userId, clientActionId, function()
-			return _EndgameApplicationLogic:CreateAlliance(s.Entity, allianceId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCreateAlliance", function()
+			-- Authenticates and forwards one alliance creation mutation to the application layer.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "CreateAlliance", userId, clientActionId, function()
+				return _EndgameApplicationLogic:CreateAlliance(s.Entity, allianceId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestDonateAlliance(GameRequestBridgeComponent s, string allianceId, integer amount, string clientActionId)
-		-- Authenticates and forwards one alliance donation mutation to the application layer.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "DonateAlliance", userId, clientActionId, function()
-			return _EndgameApplicationLogic:DonateAlliance(s.Entity, allianceId, amount, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, amount, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(amount) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestDonateAlliance", function()
+			-- Authenticates and forwards one alliance donation mutation to the application layer.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "DonateAlliance", userId, clientActionId, function()
+				return _EndgameApplicationLogic:DonateAlliance(s.Entity, allianceId, amount, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetAlliance(GameRequestBridgeComponent s, string allianceId, string requestId)
-		-- Returns a membership-filtered alliance DTO for the authenticated caller.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetAlliance", userId, requestId, function()
-			return _EndgameApplicationLogic:GetAlliance(s.Entity, allianceId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetAlliance", function()
+			-- Returns a membership-filtered alliance DTO for the authenticated caller.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetAlliance", userId, requestId, function()
+				return _EndgameApplicationLogic:GetAlliance(s.Entity, allianceId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetAllianceSocial(GameRequestBridgeComponent s, string allianceId, string requestId)
-		-- Queries bounded chat, notice, identity, and war summaries only for an authenticated member.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetAllianceSocial", userId, requestId, function()
-			return _EndgameApplicationLogic:GetAllianceSocial(s.Entity, allianceId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetAllianceSocial", function()
+			-- Queries bounded chat, notice, identity, and war summaries only for an authenticated member.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetAllianceSocial", userId, requestId, function()
+				return _EndgameApplicationLogic:GetAllianceSocial(s.Entity, allianceId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSendAllianceChat(GameRequestBridgeComponent s, string allianceId, string message, string clientActionId)
-		-- Sends one authenticated message through the server-side length and rate-limit policy.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceChatSend", userId, clientActionId, function()
-			return _EndgameApplicationLogic:SendAllianceChat(s.Entity, allianceId, message, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, message, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestSendAllianceChat", function()
+			-- Sends one authenticated message through the server-side length and rate-limit policy.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceChatSend", userId, clientActionId, function()
+				return _EndgameApplicationLogic:SendAllianceChat(s.Entity, allianceId, message, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetAllianceNotice(GameRequestBridgeComponent s, string allianceId, string message, string clientActionId)
-		-- Applies an authenticated OWNER/OFFICER notice update without exposing private member identifiers.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceNoticeSet", userId, clientActionId, function()
-			return _EndgameApplicationLogic:SetAllianceNotice(s.Entity, allianceId, message, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, message, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestSetAllianceNotice", function()
+			-- Applies an authenticated OWNER/OFFICER notice update without exposing private member identifiers.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceNoticeSet", userId, clientActionId, function()
+				return _EndgameApplicationLogic:SetAllianceNotice(s.Entity, allianceId, message, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUnlockSelectAllianceIdentity(GameRequestBridgeComponent s, string allianceId, string itemId, string clientActionId)
-		-- Unlocks or selects one server-catalogued noncombat alliance identity item.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceIdentity", userId, clientActionId, function()
-			return _EndgameApplicationLogic:UnlockAndSelectAllianceIdentity(
-				s.Entity, allianceId, itemId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, itemId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestUnlockSelectAllianceIdentity", function()
+			-- Unlocks or selects one server-catalogued noncombat alliance identity item.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceIdentity", userId, clientActionId, function()
+				return _EndgameApplicationLogic:UnlockAndSelectAllianceIdentity(
+					s.Entity, allianceId, itemId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestJoinAlliance(GameRequestBridgeComponent s, string allianceId, string role, string clientActionId)
-		-- Authenticates and forwards one alliance join mutation to the application layer.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "JoinAlliance", userId, clientActionId, function()
-			return _EndgameApplicationLogic:MutateAlliance(
-				s.Entity, allianceId, "JOIN", role, 0, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, role, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestJoinAlliance", function()
+			-- Authenticates and forwards one alliance join mutation to the application layer.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "JoinAlliance", userId, clientActionId, function()
+				return _EndgameApplicationLogic:MutateAlliance(
+					s.Entity, allianceId, "JOIN", role, 0, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestLeaveAlliance(GameRequestBridgeComponent s, string allianceId, string clientActionId)
-		-- Authenticates and forwards one alliance leave mutation to the application layer.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "LeaveAlliance", userId, clientActionId, function()
-			return _EndgameApplicationLogic:MutateAlliance(
-				s.Entity, allianceId, "LEAVE", "", 0, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestLeaveAlliance", function()
+			-- Authenticates and forwards one alliance leave mutation to the application layer.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "LeaveAlliance", userId, clientActionId, function()
+				return _EndgameApplicationLogic:MutateAlliance(
+					s.Entity, allianceId, "LEAVE", "", 0, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestTransferAllianceOwnership(GameRequestBridgeComponent s, string allianceId, string targetMemberPublicId, string clientActionId)
-		-- Authenticates and forwards one alliance ownership transfer mutation to the application layer.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "TransferAllianceOwnership", userId, clientActionId, function()
-			return _EndgameApplicationLogic:TransferAllianceOwnership(
-				s.Entity, allianceId, targetMemberPublicId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, targetMemberPublicId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestTransferAllianceOwnership", function()
+			-- Authenticates and forwards one alliance ownership transfer mutation to the application layer.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "TransferAllianceOwnership", userId, clientActionId, function()
+				return _EndgameApplicationLogic:TransferAllianceOwnership(
+					s.Entity, allianceId, targetMemberPublicId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAttendAlliance(GameRequestBridgeComponent s, string allianceId, string dayId, string clientActionId)
-		-- Authenticates and forwards one alliance attendance mutation to the application layer.
-		local userId = senderUserId
-		-- Keep the legacy dayId parameter for UI compatibility, but never use it as an authority value.
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AttendAlliance", userId, clientActionId, function()
-			return _EndgameApplicationLogic:AttendAlliance(s.Entity, allianceId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, dayId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAttendAlliance", function()
+			-- Authenticates and forwards one alliance attendance mutation to the application layer.
+			local userId = callerUserId
+			-- Keep the legacy dayId parameter for UI compatibility, but never use it as an authority value.
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AttendAlliance", userId, clientActionId, function()
+				return _EndgameApplicationLogic:AttendAlliance(s.Entity, allianceId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCompleteAllianceMission(GameRequestBridgeComponent s, string allianceId, string missionId, integer score, string clientActionId)
-		-- Authenticates and forwards one alliance mission completion mutation to the application layer.
-		local userId = senderUserId
-		-- score remains in the RPC signature only for compatibility; the server catalogue owns the awarded score.
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceMission", userId, clientActionId, function()
-			return _EndgameApplicationLogic:CompleteAllianceMission(
-				s.Entity, allianceId, missionId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, missionId, score, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(score) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCompleteAllianceMission", function()
+			-- Authenticates and forwards one alliance mission completion mutation to the application layer.
+			local userId = callerUserId
+			-- score remains in the RPC signature only for compatibility; the server catalogue owns the awarded score.
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceMission", userId, clientActionId, function()
+				return _EndgameApplicationLogic:CompleteAllianceMission(
+					s.Entity, allianceId, missionId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPurchaseAllianceShop(GameRequestBridgeComponent s, string allianceId, string itemId, integer cost, string clientActionId)
-		-- Authenticates and forwards one alliance shop purchase mutation to the application layer.
-		local userId = senderUserId
-		-- cost remains in the RPC signature only for compatibility; the server catalogue owns cost and grant.
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceShop", userId, clientActionId, function()
-			return _EndgameApplicationLogic:PurchaseAllianceShop(
-				s.Entity, allianceId, itemId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, itemId, cost, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(cost) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPurchaseAllianceShop", function()
+			-- Authenticates and forwards one alliance shop purchase mutation to the application layer.
+			local userId = callerUserId
+			-- cost remains in the RPC signature only for compatibility; the server catalogue owns cost and grant.
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceShop", userId, clientActionId, function()
+				return _EndgameApplicationLogic:PurchaseAllianceShop(
+					s.Entity, allianceId, itemId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestDispatchAllianceWar(GameRequestBridgeComponent s, string allianceId, string clientActionId)
-		-- Dispatches the current three-person squad chosen at expedition time. Clients cannot choose a seed namespace.
-		local userId = senderUserId
-		log("DE-ALLIANCE WAR_DISPATCH_RPC alliance=" .. tostring(allianceId))
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceWarDispatch", userId, clientActionId, function()
-			return _EndgameApplicationLogic:DispatchAllianceWar(s.Entity, allianceId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestDispatchAllianceWar", function()
+			-- Dispatches the current three-person squad chosen at expedition time. Clients cannot choose a seed namespace.
+			local userId = callerUserId
+			log("DE-ALLIANCE WAR_DISPATCH_RPC alliance=" .. tostring(allianceId))
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceWarDispatch", userId, clientActionId, function()
+				return _EndgameApplicationLogic:DispatchAllianceWar(s.Entity, allianceId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimAllianceWar(GameRequestBridgeComponent s, string allianceId, string clientActionId)
-		-- Claims the server-computed personal war score; no client score or contribution is accepted.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceWarClaim", userId, clientActionId, function()
-			return _EndgameApplicationLogic:ClaimAllianceWar(s.Entity, allianceId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimAllianceWar", function()
+			-- Claims the server-computed personal war score; no client score or contribution is accepted.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceWarClaim", userId, clientActionId, function()
+				return _EndgameApplicationLogic:ClaimAllianceWar(s.Entity, allianceId, clientActionId)
+			end)
 		end)
 	end
 

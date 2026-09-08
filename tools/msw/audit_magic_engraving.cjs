@@ -70,7 +70,8 @@ const requests = [
 ];
 for (const request of requests) {
   assert(rateRows.some((row) => row.functionName === request), `RATE_LIMIT_ROW_MISSING:${request}`);
-  assert(policySource.includes(`functionName == "${request}"`), `RUNTIME_POLICY_MAPPING_MISSING:${request}`);
+  assert(rateRows.some((row) => row.functionName === request && row.logicName === "GameRequestBridgeCharacterLogic")
+    && policySource.includes('data:GetCell(row, "logicName")'), `RUNTIME_POLICY_MAPPING_MISSING:${request}`);
 }
 
 assert(engravingUiSource.includes('@EventSender("LocalPlayer")'), "ENGRAVING_UI_EVENT_SENDER_MISSING");

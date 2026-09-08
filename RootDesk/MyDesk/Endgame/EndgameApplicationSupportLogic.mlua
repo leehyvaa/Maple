@@ -138,11 +138,10 @@ script EndgameApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportDecodeRosterIds(string rosterJson)
-		local decodeOk, decoded = pcall(function()
-			return _HttpService:JSONDecode(rosterJson or "")
-		end)
+		-- The native JSON parser only receives a bounded payload with bounded nesting.
+		local decoded = _CoreSchemaLogic:DecodeRequestJson(rosterJson)
 		local rosterSize = _ChampionsLeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
-		if not decodeOk or type(decoded) ~= "table" or rosterSize < 1 or #decoded ~= rosterSize then
+		if not _CoreSchemaLogic:IsDenseArray(decoded, rosterSize) or rosterSize < 1 or #decoded ~= rosterSize then
 			return nil
 		end
 		local ids = {}

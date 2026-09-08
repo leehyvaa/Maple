@@ -3,10 +3,11 @@ script GameRequestBridgeComponent extends Component
 
 	property table PlacementCells = nil
 
-	@ExecSpace("Server")
-	method void RequestPlacement(integer first, integer second, integer third)
-		-- Sender identity comes from the RPC context, never a client supplied user ID.
-		if self.Entity.PlayerComponent.UserId ~= senderUserId then return end
+	property boolean SecurityReady = false
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPlacement(integer first, integer second, integer third)
+		-- Only the authenticated exploration bridge can submit a validated placement.
 		local cells, seen = {first, second, third}, {}
 		for _, cell in ipairs(cells) do
 			if cell < 1 or cell > 33 or seen[cell] or _PlacementCombatGridLogic:IsReserved(cell) then return end
@@ -156,6 +157,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ServerOnly")
 	method string ValidateCaller(string userId, string clientActionId, boolean requireLoad)
 		-- Validates caller before dependent work continues.
+		if not self.SecurityReady then return "SECURITY_NOT_READY" end
 		local player = self.Entity.PlayerComponent
 		if player == nil or player.UserId ~= userId then
 			return "AUTH_INVALID"
@@ -172,7 +174,7 @@ script GameRequestBridgeComponent extends Component
 		end
 		if requireLoad then
 			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			if manager == nil or not manager.LoadComplete then
+			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
 				return "LOAD_NOT_READY"
 			end
 		end
@@ -209,6 +211,12 @@ script GameRequestBridgeComponent extends Component
 			self.CachedSnapshotVersion = 0
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATE reason=CharacterMeta:" .. tostring(event.Action))
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseRequestState()
+		-- The attached Bridge releases its account queue and admission state before logout persistence.
+		_GameRequestBridgeSupportLogic:ReleaseRequestState(self.Entity)
 	end
 
 end

@@ -34,13 +34,15 @@ try {
     fail("WorldShop callback is not registered by the entitlement adapter");
   }
   for (const pattern of [
-    /GetUserEntityByUserId/, /FindShopProduct/, /product\.category\s*~=\s*"CHARGE"/,
-    /product\.walletKey\s*~=\s*"dimension_crystal"/,
-    /WorldShopService:GetProductAndWait/, /WorldShopProductStatus\.Ing/,
+    /GetUserEntityByUserId/,
     /SeasonPassApplicationLogic:ApplyWorldShopCrystalPurchase\s*\(\s*owner\s*,/,
     /LogStorageService:LogPurchaseInfo/,
   ]) if (!pattern.test(purchase)) fail(`WorldShop purchase contract missing: ${pattern}`);
 
+  if (/GetProductAndWait|WorldShopProductStatus/.test(purchase)) fail("paid fulfillment must not depend on current sale status");
+  const retainedCatalog = read("RootDesk/MyDesk/Season/Catalog/MonetizationCatalogLogic.mlua");
+  if (!/enabled == "true" or category == "CHARGE"/.test(retainedCatalog)
+    || !retainedCatalog.includes('paidShopProductById[product.productId] = product')) fail("disabled paid SKU fulfillment definition lost");
   const shopUi = read("RootDesk/MyDesk/Season/UI/ShopUILogic.mlua");
   const purchaseSelected = methodBody(shopUi, "PurchaseSelected");
   if (!/product\.category\s*==\s*"CHARGE"[\s\S]*WorldShopService:PromptPurchase\s*\(\s*product\.productId\s*\)/.test(purchaseSelected)) {
@@ -64,7 +66,8 @@ try {
   const crystalDomain = read("RootDesk/MyDesk/Season/Domain/WorldShopCrystalDomainLogic.mlua");
   const receiptGrant = methodBody(crystalDomain, "ApplyPurchaseState");
   for (const pattern of [
-    /PaidCrystalLedgerLogic:AddReceipt/, /paidCrystalLedger/,
+    /PaidCrystalLedgerLogic:AddReceipt/, /paidCrystalLedger/, /FindPaidShopProduct/,
+    /product\.grantItemId\s*~=\s*"dimension_crystal"/,
     /firstPurchaseBonus\s+and\s+baseQuantity\s*\*\s*2\s+or\s+baseQuantity/,
     /resourceData\.wallet\.dimension_crystal/,
   ]) if (!pattern.test(receiptGrant)) fail(`Dimension Crystal receipt rule missing: ${pattern}`);
@@ -96,8 +99,8 @@ try {
   }
 
   const products = readCsv("RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv");
-  const chargeProducts = products.filter((row) => row.category === "CHARGE" && row.enabled === "true");
-  if (chargeProducts.length !== 6) fail(`expected 6 enabled Dimension Crystal charge packages, found ${chargeProducts.length}`);
+  const chargeProducts = products.filter((row) => row.category === "CHARGE");
+  if (chargeProducts.length !== 6) fail(`expected 6 retained Dimension Crystal charge packages, found ${chargeProducts.length}`);
   const expectedChargeTiers = [
     ["1BFMEVQ54", 2, 100, 0],
     ["DCW2GCWB3", 8, 400, 0],

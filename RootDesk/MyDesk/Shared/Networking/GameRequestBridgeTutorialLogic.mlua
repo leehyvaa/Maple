@@ -2,22 +2,36 @@
 script GameRequestBridgeTutorialLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestGrantStarterBundle(GameRequestBridgeComponent bridge, integer grantGeneration, string requestId)
-		-- Authorizes one tracked starter-bundle grant. Authorization and the result envelope are owned by
-		-- DispatchTrackedMutation, which also unifies the failure envelope on ""/0 (this method used to
-		-- send "{}"/1 - copy-paste drift, never read by TutorialFlowLogic on a failed result).
-		_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "TutorialGrant", senderUserId,
-			requestId, function()
-				return _TutorialProgressSupportLogic:GrantStarter(bridge.Entity, grantGeneration)
-			end)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ grantGeneration, requestId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(grantGeneration) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestGrantStarterBundle", function()
+			-- Authorizes one tracked starter-bundle grant. Authorization and the result envelope are owned by
+			-- DispatchTrackedMutation, which also unifies the failure envelope on ""/0 (this method used to
+			-- send "{}"/1 - copy-paste drift, never read by TutorialFlowLogic on a failed result).
+			_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "TutorialGrant", callerUserId,
+				requestId, function()
+					return _TutorialProgressSupportLogic:GrantStarter(bridge.Entity, grantGeneration)
+				end)
+		end)
 	end
 	@ExecSpace("Server")
 	method void RequestPersist(GameRequestBridgeComponent bridge, string flowId, string stepId,
 		boolean completed, boolean skipped, integer grantGeneration, string requestId)
-		-- Authorizes one tracked tutorial-progress persist.
-		_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "TutorialPersist", senderUserId,
-			requestId, function()
-				return _TutorialProgressSupportLogic:Persist(bridge.Entity, flowId, stepId, completed,
-					skipped, grantGeneration)
-			end)
+		-- Verify caller ownership before reading the supplied component.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ flowId, stepId, completed, skipped, grantGeneration, requestId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(grantGeneration) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestPersist", function()
+			-- Authorizes one tracked tutorial-progress persist.
+			_GameRequestBridgeSupportLogic:DispatchTrackedMutation(bridge, "TutorialPersist", callerUserId,
+				requestId, function()
+					return _TutorialProgressSupportLogic:Persist(bridge.Entity, flowId, stepId, completed,
+						skipped, grantGeneration)
+				end)
+		end)
 	end
 end

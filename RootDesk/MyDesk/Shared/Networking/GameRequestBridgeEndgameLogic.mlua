@@ -9,30 +9,42 @@ script GameRequestBridgeEndgameLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestQueryEndgame(GameRequestBridgeComponent s, string requestId)
-		-- Authenticates and forwards one endgame query read to the application layer.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "QueryEndgame", userId, requestId, function()
-			return _EndgameApplicationLogic:QueryEndgame(s.Entity)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestQueryEndgame", function()
+			-- Authenticates and forwards one endgame query read to the application layer.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "QueryEndgame", userId, requestId, function()
+				return _EndgameApplicationLogic:QueryEndgame(s.Entity)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPublishPublicSnapshot(GameRequestBridgeComponent s, string clientActionId)
-		-- Authenticates and forwards one public snapshot publish mutation to the application layer.
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("PublishSnapshot", false, authCode, "", "", 0, userId)
-			return
-		end
-		local result = _EndgameApplicationLogic:PublishSnapshot(s.Entity)
-		s:ReceiveResult("PublishSnapshot",
-			result.ok,
-			result.code,
-			"",
-			s:EncodeJsonSafe(result),
-			result.version or 0,
-			userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPublishPublicSnapshot", function()
+			-- Authenticates and forwards one public snapshot publish mutation to the application layer.
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
+			if authCode ~= "OK" then
+				s:ReceiveResult("PublishSnapshot", false, authCode, "", "", 0, userId)
+				return
+			end
+			local result = _EndgameApplicationLogic:PublishSnapshot(s.Entity)
+			s:ReceiveResult("PublishSnapshot",
+				result.ok,
+				result.code,
+				"",
+				s:EncodeJsonSafe(result),
+				result.version or 0,
+				userId)
+		end)
 	end
 
 end

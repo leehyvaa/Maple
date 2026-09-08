@@ -111,7 +111,7 @@ M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를
 - **Manual Immediate Reward Summary**: 전투 승리, 최종 채굴 및 보스 토벌 전리품 지급은 도메인에서 before/after 순증분 후보만 만들고, `ManualExplorationApplicationLogic`이 같은 요청의 UnitOfWork commit 성공을 확인한 뒤에만 `schemaVersion=1` 공개 계약으로 승격합니다. Client는 응답의 `sourceActionId`가 소유 중인 `clientActionId`와 일치할 때만 단회 handoff에 저장하며, 전투 replay 종료 또는 채굴/보스 처치 완료 뒤 `RewardSummaryUI`를 거쳐 기존 수동 탐험 세션으로 복귀합니다. 저장 실패·중복 응답·불일치·미지원 source는 팝업을 만들지 않습니다.
 - **Facility Presentation Boundary**: `FacilityManagementUILogic`은 입력·화면 생명주기를 유지하고 문자열 구성은 `FacilityManagementPresentationPolicyLogic`에 위임합니다. 이 client-only leaf는 facade를 역참조하지 않고 서버 snapshot DTO만 포맷하며, facade의 reveal settle·countdown refresh는 `FacilityPresentationRuleCatalogLogic`의 검증된 값만 읽습니다. 정찰 선호 해금·순서·소요 시간·잠재력 구간·확률과 표시 단위는 서버의 기존 시설/정찰 Catalog가 snapshot DTO로 투영하므로, UI가 도메인 숫자를 다시 소유하거나 server-only Catalog를 직접 참조하지 않습니다.
 - **Shared UI Presentation Boundary**: 여러 화면에서 사람이 조정할 로컬 settle/poll/replay/toast 시간, 표시 행 수, 빠른 기부량, 대화 초상화·타자 간격은 client-safe `UIPresentationRuleData`(29개 값)를 `UIPresentationRuleCatalogLogic`이 원자 검증해 제공합니다. 소대 cardinality, 시장 입찰 규칙, 은퇴 최소 스킬 레벨, 미니게임 점수 상한, 챔피언십 예선 수는 각각의 server-only Catalog가 DTO로 투영하며 공용 UI 표에 복제하지 않습니다. 실시간 단위 변환은 도메인 밸런스가 아닌 `PresentationUnitConversionLogic`의 측정 계약입니다.
-- **Saga + Outbox**: 개인 재화와 GlobalDataStorage를 동시에 바꾸는 이적시장·연맹 작업은 reserve/commit/ack 또는 compensate 순서를 사용합니다.
+- **Saga + Outbox**: 개인 재화와 GlobalDataStorage를 동시에 바꾸는 이적시장·연맹 작업은 reserve/commit/ack 또는 compensate 순서를 사용합니다. 시장 입찰은 Resources에 차감과 거래 내용 지문을 먼저 원자 저장하고, 서버 발급 ID의 전역 입찰 결정 → 로컬 COMMITTED/COMPENSATED 저장 → 전역 ACK 순서로 복구합니다. 저장 결과가 불확실하면 즉시 환불하지 않습니다. 방출 활성화 실패도 이미 저장한 대원 제거·보상을 과거 스냅샷으로 되돌리지 않으며 outbox를 유지합니다. 입찰 차감 전 예상 payload 용량을 검사하고 확인한 전역 marketVersion을 의도에 저장합니다. 다른 버전에서 새 입찰로 재실행하지 않으며, 기존 결정 또는 이전 CAS를 차단한 버전 증거로 종결합니다. 방출 복구는 성공적으로 로드되고 저장 중이 아닌 계정의 outbox와 자기 RELEASE_PENDING 예약을 한 번의 CAS로 대조해 활성화 또는 예약·인덱스 제거를 수행합니다.
 - **Registry**: 영속 도메인 key·컴포넌트·스키마·크기·`lifecyclePolicy`는 `PersistenceDomainData.csv`에서 관리합니다. 보존 정책이 없거나 잘못된 도메인은 등록을 거부합니다. `SELECTIVE`/`REVIEW`는 전체 삭제 허가가 아니며, 실제 리셋 실행기는 아직 없습니다.
 - **영구 결제 원장**: `PlayerCore` schema 2의 `paidCrystalLedger`가 초회 보너스를 포함한 누적 실지급량과 상품별 `benefitEpoch` 수령 상태를 보존합니다. `PaidCrystalLedgerLogic`은 이관·검증을, `PaidCrystalReceiptStorageLogic`은 건별 `PaidCrystalV1:*` 조회를 담당합니다. 새 영수증은 `Resources.appliedOps`에 넣지 않습니다. `Resources`·`PlayerCore`·영수증 3개 키가 같은 `TransactSetAndWait`로 저장됩니다. 기존 영수증은 재화 원장 정리 전에 고정 `legacyReceipts`로 이관하고, 복구할 수 없는 과거 기록은 `LEGACY_PARTIAL`로 표시합니다.
 - **저장 전 검증과 실패 격리**: bootstrap은 모든 도메인의 hydrate/의미 검증 및 최종 인코딩 후에만 크기·20-key 제한을 검사하고 커밋합니다. 일반 저장도 스키마/의미 검증을 거칩니다. `WriteInProgress`가 계정 내 중첩 저장을 거부하며, 원자 저장 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 중단하고 재접속 후 재로드를 요구합니다. 운영 절차와 외부 저장소 범위는 `Docs/Operations/Persistence_Evolution.md`를 따릅니다.
@@ -123,6 +123,15 @@ M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를
 - **전투 드롭 연출 경계**: 서버 `CombatDropPresentationLogic.Attach`는 기존 보상 판정 결과를 DEATH cue의 선택적 `drops`에 연결합니다. 전투 RNG·보상 지급을 변경하지 않습니다. 클라이언트 `PlacementCombatPresenterLogic`은 아이콘을 사전 준비하고 공통 `UIFloatingIconFxLogic.PlayDrop`으로 사망 위치에서 띄웁니다.
 - **Combat Replay Damage Number Boundary**: 서버의 피해·HP가 유일한 권위입니다. 배치 보드의 `PartyHP/MonsterHP`와 `PartyCue/MonsterCue` 텍스트로 현재 HP·피해·회복을 표시하고 MSW 기본 공격 모션을 재사용합니다. 기존 `DamageNumberPresenterLogic`·횡스크롤 hit/projectile 프레젠터는 새 전투 경로에서 호출하지 않습니다. 지연 표시 타이머는 세대 번호와 종료 시 일괄 해제로 다음 전투에 누출되지 않습니다.
 - **Manual Exploration Empowered Boss State**: 수동 탐험 중 테마별 채집 이벤트(`evt_luminous_bloom_*`)에서 [채집한다] 선택 시 발동 소대에게 테마 희귀 채집 재료를 지급하고, 던전 일반 보스를 `EMPOWERED` 상태(HP 1.5배 비례 스케일링, 공격력/마력 1.5배, 보상 1.25배)로 원자적 전이(`ManualExplorationBossDomainLogic:EmpowerMainBoss`)시키며, 던전 내 모든 소대에게 분노한 포효 월드 알림을 전파합니다. 원샷 필터링을 통해 보스가 생존하고 아직 강화되지 않은 상태에서만 이벤트가 출현합니다.
+
+### 서버 요청과 경제 보안 경계
+
+- 127개 Server RPC는 등록된 GameRequestBridge Logic에서만 노출합니다. 진입 즉시 엔진의 senderUserId와 실제 Player Entity/부착 Bridge를 대조하고, 제한된 입력 구조를 확인한 뒤 계정별 FIFO로 처리합니다. 저장을 기다리는 동안 같은 계정의 다른 RPC가 변경을 끼워 넣지 않도록 하며, 대기 요청은 최대 16개입니다. 이 큐가 플랫폼 콜백·백그라운드 작업 전체를 직렬화한다는 뜻은 아닙니다.
+- RequestRateLimitData의 functionName/logicName이 실제 선언의 단일 매핑입니다. bootstrap은 Room당 한 번 native 총량·함수별 제한을 등록하고 SecurityReady를 엽니다. 서버 로컬 token bucket도 같은 정책을 적용합니다. 데이터가 필요한 요청은 LoadComplete와 LoadSucceeded가 모두 참이어야 합니다.
+- 문자열 한 개 16 KiB, 요청 값 합산 예산 32 KiB, 노드 512개, 테이블 깊이 8을 입력 경계로 둡니다. 정수·유한수·dense array 검증은 용도별 서버 정책과 함께 적용하며, JSON 문자열은 파싱 전 길이·중첩을 제한합니다.
+- 시장의 미해결 입찰 및 전역 ACK 전 로컬 기록, 환불 영수증은 일반 최근 이력 정리에서 제외합니다. 공개 DTO는 내부 financialOps/bidOperations 및 소유자 식별자를 포함하지 않아야 합니다.
+- 운영자 권한은 stale 저장 캐시를 거절합니다. 결제는 영구 영수증을 먼저 대조하며 판매 종료 CHARGE 상품의 정의를 별도 보존해 이미 성립한 구매를 이행합니다. 신규 판매 노출과 구매 이행 여부는 별도 카탈로그 인덱스가 소유합니다.
+- WorldConfig의 PlayerEntityAuthorityCheck/ServiceAuthorityCheck/RestrictedPlayerEntitySync를 활성화했습니다. 이 브랜치의 Maker import·실행과 Published 저장/결제 검증은 아직 수행하지 않았습니다. 근거와 재현 명령은 [보안 구현 기록](Operations/Security_Hardening_20260908.md)을 따릅니다.
 
 ### Expedition과 Exploration 용어 경계
 
@@ -681,3 +690,11 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - 배치 전투 재생 완료는 `PlacementCombatPresenterLogic:BeginWithCompletion()`의 콜백으로 전달한다. Presenter는 `ExpeditionCombatSessionOrchestratorLogic`을 직접 호출하지 않는다.
 - `architecture_contract_regression.cjs`는 저장 소유권 우회, 화면 생명주기 등록 누락, 위 역참조의 재유입, Support 계약 누락을 실패로 판정하고 release 감사에 연결된다. 추출기는 Lua 긴 문자열·긴 주석·이스케이프를 구분한다.
 - 전체 release 감사의 크기·의존성·UI·로케일 규칙은 완화하지 않는다. 검사 범위가 넓어져 드러난 기존 결합은 숨기지 않으며, 이 변경이 프로젝트 전체의 순환 제거를 뜻하지는 않는다.
+
+
+### 2026-09-08 UI 통합 리뷰 보완
+
+- `PlayerResourceComponent`의 자원·시장 지원 함수는 읽기 캐시 대신 `CreateWorkingCopy()`를 전달하고 `ApplySupportPayload()`에서만 결과를 게시한다. 실패·예외가 기존 읽기 참조를 오염시키지 않는다.
+- `PlayerResourceSupportLogic:SupportNormalizeAppliedLedger()`는 중복 순서를 정리하고 가장 오래된 일반 영수증부터 제거한다. 최신 요청 영수증과 `marketAckPending`·trusted entitlement pin은 유지한다. 없는 legacy 순서도 재구성하며 같은 입력의 정규화 결과는 안정적이다.
+- 길이·깊이·노드 수를 제한하는 `DecodeRequestJson`·`IsRequestEnvelope` 구현은 `CoreSchemaLogic`이 소유한다. Endgame Application은 Bridge 지원 로직을 참조하지 않는다. RPC 진입점의 같은 검증 제한은 유지한다.
+- 로그아웃 시 `PlayerBootstrapLogic`은 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 해당 계정 대기 요청과 rate 상태를 정리한 뒤 저장한다.

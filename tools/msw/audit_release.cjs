@@ -891,6 +891,8 @@ const {execFileSync}=require("node:child_process");
 // without wiring it is what makes a red script invisible.
 const regressionScripts=[
   ["architecture_contract_regression.cjs","ARCHITECTURE_CONTRACT_REGRESSION_FAILED"],
+
+  ["audit_security_hardening.cjs","SECURITY_HARDENING_AUDIT_FAILED"],
   ["dataset_generation_regression.cjs","DATASET_GENERATION_REGRESSION_FAILED"],
   ["locale_catalog_regression.cjs","LOCALE_CATALOG_REGRESSION_FAILED"],
   ["combat_regression.cjs","COMBAT_REGRESSION_FAILED"],

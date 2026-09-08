@@ -72,7 +72,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 플레이어 저장 key·스키마·크기·보존 정책 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트) 및 필수 `lifecyclePolicy`. 현재 PlayerCore schema 2는 65536/131072, ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
-| RPC rate limit | `RequestRateLimitData.csv` |
+| RPC 함수별 제한·선언 Logic 매핑 | `RequestRateLimitData.csv` (functionName, logicName, maxCalls, refillPerSecond) |
 | 튜토리얼 대상 재시도·타임아웃 | `UIPresentationRuleData.csv`의 `TUTORIAL_TARGET_RETRY_SECONDS`, `TUTORIAL_TARGET_TIMEOUT_SECONDS` |
 | DATA route의 최소 전환 유지 시간 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_DATA_HOLD_SECONDS` |
 | UI 모션 틱 간격·배너/스킬 카드 유지 시간·숫자 카운트업 시간 | `UIPresentationRuleData.csv`의 `UI_MOTION_*` 행. 틱을 코드 리터럴로 두지 않으므로 저사양 대응은 이 값으로 조절한다 |
@@ -233,3 +233,11 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 ### 배치 전투 공간 규칙 (2026-09-07)
 
 현재 전투는 `PlacementCombatGridLogic`의 33칸 육각 보드와 인접 1칸 사거리를 사용합니다. 기존 무기 reach·x축 스폰·후퇴 수치를 수정해도 배치 전투의 캐릭터 사거리나 위치는 바뀌지 않습니다. 기본 공격력·공격 주기·스킬·피해·회복·상태 수치는 기존 데이터가 계속 소유합니다. 몬스터의 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS`를 기준으로 감속을 반영합니다.
+
+## 출시 보안 정책과 판매 종료 상품
+
+RequestRateLimitData의 127행은 실제 Server RPC 127개와 일치해야 합니다. 새 RPC나 선언 Logic 이동은 functionName/logicName과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
+
+PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
+
+WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enabled만 false로 전환하고 행과 productId·grantItemId·grantQuantity를 유지합니다. 서버는 disabled CHARGE 정의도 구매 이행용 인덱스에 남겨 지연/중복 결제 콜백을 처리합니다. 과거 SKU ID 재사용이나 지급 정의 변경은 금지하며 새 상품은 새 ID로 등록합니다. 기존 영수증의 실지급량은 현재 카탈로그 수량으로 재계산하지 않습니다.

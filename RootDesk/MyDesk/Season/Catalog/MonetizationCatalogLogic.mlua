@@ -13,6 +13,8 @@ script MonetizationCatalogLogic extends Logic
 
 	property table ShopProductById = nil
 
+	property table PaidShopProductById = nil
+
 	property table SeasonRewards = nil
 
 	property table HomeCosmetics = nil
@@ -174,9 +176,12 @@ script MonetizationCatalogLogic extends Logic
 		local shopDataRows = shopData
 		local shopProducts = {}
 		local shopProductById = {}
+		local paidShopProductById = {}
 		local walletDefaults = {}
 		local seenShopOrder = {}
 		local seenShopIds = {}
+		local index = { shopProducts = shopProducts, shopProductById = shopProductById,
+			paidShopProductById = paidShopProductById, walletDefaults = walletDefaults }
 		-- ITEM replaced WALLET: a row names a ledger id, and the ledger owns which store it lands in.
 		local allowedGrantKinds = { ITEM = true, MONTHLY = true, SEASON_PREMIUM = true,
 			ROSTER_SLOT = true, COSMETIC = true }
@@ -211,7 +216,7 @@ script MonetizationCatalogLogic extends Logic
 			end
 			seenShopIds[productId] = true
 			seenShopOrder[orderKey] = true
-			if enabled == "true" then
+			if enabled == "true" or category == "CHARGE" then
 				-- Ledger foreign key at load: a mistyped id fails here, not at the player's purchase.
 				if shopProductById[productId] ~= nil
 					or (grantKind == "ITEM" and not _ResourceLedgerCatalogLogic:Contains(grantItemId))
@@ -231,14 +236,7 @@ script MonetizationCatalogLogic extends Logic
 					grantKind = grantKind, grantItemId = grantItemId, cosmeticId = cosmeticId,
 					quantity = math.floor(quantity), maxOrderQuantity = math.floor(maxOrderQuantity),
 					grantDurationMs = math.floor(grantDurationMs), grantLabel = grantLabel }
-				table.insert(shopProducts, product)
-				shopProductById[productId] = product
-				walletDefaults[currencyKey] = 0
-				-- Wallet-store ids only. A warehouse id here would have EnsureData create a phantom
-				-- `wallet.<itemId>` nothing reads -- the same mistake the welcome mail made with gold.
-				if grantItemId ~= "" and _ResourceLedgerCatalogLogic:GetStore(grantItemId) == "WALLET" then
-					walletDefaults[grantItemId] = 0
-				end
+				if not self:RegisterShopProduct(index, product, enabled == "true") then return { ok = false } end
 			end
 		end
 		table.sort(shopProducts, function(a, b)
@@ -248,7 +246,7 @@ script MonetizationCatalogLogic extends Logic
 			return a.category < b.category
 		end)
 		
-		return { ok = true, shopProducts = shopProducts, shopProductById = shopProductById, walletDefaults = walletDefaults }
+		return { ok = true, shopProducts = shopProducts, shopProductById = shopProductById, paidShopProductById = paidShopProductById, walletDefaults = walletDefaults }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -426,6 +424,7 @@ script MonetizationCatalogLogic extends Logic
 		self.EntitlementProducts = entitlementProducts
 		self.ShopProducts = shopProducts
 		self.ShopProductById = shopProductById
+		self.PaidShopProductById = shopResult.paidShopProductById
 		self.SeasonRewards = seasonRewards
 		self.HomeCosmetics = homeCosmetics
 		self.HomeCosmeticOrder = homeCosmeticOrder
@@ -552,6 +551,33 @@ script MonetizationCatalogLogic extends Logic
 			return {}
 		end
 		return self:CopyValue(self.WalletDisplayOrder)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindPaidShopProduct(string productId)
+		-- A paid SKU retains its original grant definition after its sale UI is disabled.
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.PaidShopProductById[productId or ""])
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RegisterShopProduct(table index, table product, boolean enabled)
+		-- Build separate sale and permanent fulfillment indexes before publishing the loaded catalog.
+		if product.category == "CHARGE" then
+			if product.grantKind ~= "ITEM" or product.grantItemId ~= "dimension_crystal" or product.maxOrderQuantity ~= 1 then
+				return false
+			end
+			index.paidShopProductById[product.productId] = product
+		end
+		if enabled then
+			table.insert(index.shopProducts, product)
+			index.shopProductById[product.productId] = product
+		end
+		index.walletDefaults[product.currencyKey] = 0
+		if product.grantItemId ~= "" and _ResourceLedgerCatalogLogic:GetStore(product.grantItemId) == "WALLET" then
+			index.walletDefaults[product.grantItemId] = 0
+		end
+		return true
 	end
 
 end

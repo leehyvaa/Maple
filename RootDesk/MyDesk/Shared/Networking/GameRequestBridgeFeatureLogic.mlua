@@ -9,118 +9,226 @@ script GameRequestBridgeFeatureLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestGetLiveOps(GameRequestBridgeComponent s, string requestId)
-		-- Returns the visible event board projection.
-		local userId = senderUserId
-		_GameRequestBridgeLiveOpsLogic:GetLiveOps(s, userId, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetLiveOps", function()
+			-- Returns the visible event board projection.
+			local userId = callerUserId
+			_GameRequestBridgeLiveOpsLogic:GetLiveOps(s, userId, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetPriority2Features(GameRequestBridgeComponent s, string requestId)
-		local userId = senderUserId
-		_GameRequestBridgeLiveOpsLogic:GetPriority2Features(s, userId, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetPriority2Features", function()
+			local userId = callerUserId
+			_GameRequestBridgeLiveOpsLogic:GetPriority2Features(s, userId, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetObjectives(GameRequestBridgeComponent s, string requestId)
-		-- Returns quest and achievement progress for the authenticated owner.
-		local userId = senderUserId
-		_GameRequestBridgeObjectiveLogic:GetObjectives(s, userId, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetObjectives", function()
+			-- Returns quest and achievement progress for the authenticated owner.
+			local userId = callerUserId
+			_GameRequestBridgeObjectiveLogic:GetObjectives(s, userId, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimObjective(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
-		-- Claims one completed objective through the shared mutation dispatcher.
-		local userId = senderUserId
-		_GameRequestBridgeObjectiveLogic:ClaimObjective(s, userId, objectiveId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ objectiveId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimObjective", function()
+			-- Claims one completed objective through the shared mutation dispatcher.
+			local userId = callerUserId
+			_GameRequestBridgeObjectiveLogic:ClaimObjective(s, userId, objectiveId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimAllObjectives(GameRequestBridgeComponent s, string kind, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeObjectiveLogic:ClaimAllObjectives(s, userId, kind, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ kind, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimAllObjectives", function()
+			local userId = callerUserId
+			_GameRequestBridgeObjectiveLogic:ClaimAllObjectives(s, userId, kind, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetGeneralMail(GameRequestBridgeComponent s, string requestId)
-		-- Returns the general mailbox independently from market mail.
-		local userId = senderUserId
-		_GameRequestBridgeGeneralMailLogic:GetGeneralMail(s, userId, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetGeneralMail", function()
+			-- Returns the general mailbox independently from market mail.
+			local userId = callerUserId
+			_GameRequestBridgeGeneralMailLogic:GetGeneralMail(s, userId, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestReadGeneralMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
-		-- Marks one general mail read through the shared mutation dispatcher.
-		local userId = senderUserId
-		_GameRequestBridgeGeneralMailLogic:ReadGeneralMail(s, userId, mailId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ mailId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestReadGeneralMail", function()
+			-- Marks one general mail read through the shared mutation dispatcher.
+			local userId = callerUserId
+			_GameRequestBridgeGeneralMailLogic:ReadGeneralMail(s, userId, mailId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimGeneralMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
-		-- Claims one general mail attachment through the shared mutation dispatcher.
-		local userId = senderUserId
-		_GameRequestBridgeGeneralMailLogic:ClaimGeneralMail(s, userId, mailId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ mailId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimGeneralMail", function()
+			-- Claims one general mail attachment through the shared mutation dispatcher.
+			local userId = callerUserId
+			_GameRequestBridgeGeneralMailLogic:ClaimGeneralMail(s, userId, mailId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimAllGeneralMail(GameRequestBridgeComponent s, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeGeneralMailLogic:ClaimAllGeneralMail(s, userId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimAllGeneralMail", function()
+			local userId = callerUserId
+			_GameRequestBridgeGeneralMailLogic:ClaimAllGeneralMail(s, userId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartDialog(GameRequestBridgeComponent s, string dialogId, string requestId)
-		-- Starts one authored dialog through an authenticated read request.
-		local userId = senderUserId
-		_GameRequestBridgeDialogLogic:StartDialog(s, userId, dialogId, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ dialogId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartDialog", function()
+			-- Starts one authored dialog through an authenticated read request.
+			local userId = callerUserId
+			_GameRequestBridgeDialogLogic:StartDialog(s, userId, dialogId, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAdvanceDialog(GameRequestBridgeComponent s, string scriptId, string choiceId, string requestId)
-		-- Advances one authored dialog node through an authenticated read request.
-		local userId = senderUserId
-		_GameRequestBridgeDialogLogic:AdvanceDialog(s, userId, scriptId, choiceId, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ scriptId, choiceId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAdvanceDialog", function()
+			-- Advances one authored dialog node through an authenticated read request.
+			local userId = callerUserId
+			_GameRequestBridgeDialogLogic:AdvanceDialog(s, userId, scriptId, choiceId, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCancelDialog(GameRequestBridgeComponent s, string requestId)
-		-- Releases the authenticated server conversation whenever the overlay loses ownership.
-		local userId = senderUserId
-		_GameRequestBridgeDialogLogic:CancelDialog(s, userId, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCancelDialog", function()
+			-- Releases the authenticated server conversation whenever the overlay loses ownership.
+			local userId = callerUserId
+			_GameRequestBridgeDialogLogic:CancelDialog(s, userId, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestExecuteOperatorCommand(GameRequestBridgeComponent s, string commandText, string clientActionId)
-		-- Executes one allowlisted operator command through the authenticated mutation path.
-		local userId = senderUserId
-		_GameRequestBridgeOperatorLogic:ExecuteCommand(s, userId, commandText, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ commandText, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestExecuteOperatorCommand", function()
+			-- Executes one allowlisted operator command through the authenticated mutation path.
+			local userId = callerUserId
+			_GameRequestBridgeOperatorLogic:ExecuteCommand(s, userId, commandText, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetOperatorCommands(GameRequestBridgeComponent s, string prefix, string requestId)
-		-- Returns client-safe autocomplete metadata from the server catalog.
-		local userId = senderUserId
-		_GameRequestBridgeOperatorLogic:GetCommands(s, userId, prefix, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ prefix, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorCommands", function()
+			-- Returns client-safe autocomplete metadata from the server catalog.
+			local userId = callerUserId
+			_GameRequestBridgeOperatorLogic:GetCommands(s, userId, prefix, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetOperatorCandidates(GameRequestBridgeComponent s, string prefix, string requestId)
-		local userId = senderUserId
-		_GameRequestBridgeOperatorLogic:GetCandidates(s, userId, prefix, requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ prefix, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorCandidates", function()
+			local userId = callerUserId
+			_GameRequestBridgeOperatorLogic:GetCandidates(s, userId, prefix, requestId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAcceptQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
-		_GameRequestBridgeObjectiveLogic:MutateQuest(s, senderUserId, objectiveId, "Accept", clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ objectiveId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAcceptQuest", function()
+			_GameRequestBridgeObjectiveLogic:MutateQuest(s, callerUserId, objectiveId, "Accept", clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAbandonQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
-		_GameRequestBridgeObjectiveLogic:MutateQuest(s, senderUserId, objectiveId, "Abandon", clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ objectiveId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAbandonQuest", function()
+			_GameRequestBridgeObjectiveLogic:MutateQuest(s, callerUserId, objectiveId, "Abandon", clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestTrackQuest(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
-		_GameRequestBridgeObjectiveLogic:MutateQuest(s, senderUserId, objectiveId, "Track", clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ objectiveId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestTrackQuest", function()
+			_GameRequestBridgeObjectiveLogic:MutateQuest(s, callerUserId, objectiveId, "Track", clientActionId)
+		end)
 	end
 
 end

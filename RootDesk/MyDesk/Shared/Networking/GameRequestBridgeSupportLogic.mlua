@@ -257,4 +257,100 @@ script GameRequestBridgeSupportLogic extends Logic
 		return _HttpService:JSONEncode(payload)
 	end
 
+	@ExecSpace("ServerOnly")
+	method boolean IsCallerBridge(GameRequestBridgeComponent bridge, string userId)
+		-- Rejects missing, destroyed, or foreign components before any RPC dereferences its reply target.
+		if bridge == nil or not isvalid(bridge) or not isvalid(bridge.Entity)
+			or userId == nil or userId == "" then return false end
+		local owner = _UserService:GetUserEntityByUserId(userId)
+		return isvalid(owner) and bridge.Entity == owner
+			and owner:GetComponent("script.GameRequestBridgeComponent") == bridge
+			and owner.PlayerComponent ~= nil and owner.PlayerComponent.UserId == userId
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunRequest(GameRequestBridgeComponent bridge, string userId, string functionName, any invoke)
+		-- Serialize one account across yielding application calls; keep a bounded FIFO of waiting UI requests.
+		if not self:AdmitRequest(bridge.Entity, functionName) then return end
+		self._T.requestQueues = self._T.requestQueues or {}
+		local key = bridge.Entity.Id
+		local queue = self._T.requestQueues[key]
+		local entry = { bridge = bridge, owner = bridge.Entity, userId = userId, functionName = functionName, invoke = invoke }
+		if queue ~= nil then
+			if #queue.items >= 16 then queue.dropped = queue.dropped + 1 return end
+			table.insert(queue.items, entry)
+			return
+		end
+		queue = { items = { entry }, dropped = 0 }
+		self._T.requestQueues[key] = queue
+		while #queue.items > 0 do
+			local work = table.remove(queue.items, 1)
+			local executed = pcall(function()
+				if self:IsCallerBridge(work.bridge, work.userId) then work.invoke() end
+			end)
+			if not executed then
+				-- An application may have mutated memory before throwing; do not autosave uncertain state.
+				local owner = work.owner
+				local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+				if manager ~= nil then manager:BlockUnsafeSaves("RPC_APPLICATION_EXCEPTION") end
+				log_error("DE-SECURITY RPC_APPLICATION_EXCEPTION function=" .. work.functionName)
+			end
+		end
+		self._T.requestQueues[key] = nil
+		if queue.dropped > 0 then
+			log_warning("DE-SECURITY RPC_QUEUE_LIMIT dropped=" .. tostring(queue.dropped))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRequestEnvelope(table values)
+		-- Share the bounded input contract with server applications through CoreSchema.
+		return _CoreSchemaLogic:IsRequestEnvelope(values)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeRequestJson(string raw)
+		-- Share the bounded input contract with server applications through CoreSchema.
+		return _CoreSchemaLogic:DecodeRequestJson(raw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ConsumeRequestToken(table bucket, number maximum, number refill, number nowMs)
+		-- Server clock and catalog values drive a fallback bucket even when native registration only logs a warning.
+		if maximum <= 0 or refill <= 0 then return false end
+		local elapsed = math.max(0, nowMs - (bucket.at or nowMs)) / 1000
+		bucket.tokens = math.min(maximum, (bucket.tokens or maximum) + elapsed * refill)
+		bucket.at = math.max(bucket.at or nowMs, nowMs)
+		if bucket.tokens < 1 then return false end
+		bucket.tokens = bucket.tokens - 1
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AdmitRequest(Entity owner, string functionName)
+		-- Missing policy fails closed, and different expensive endpoints also share one account budget.
+		local spec = _PersistenceRuntimePolicyCatalogLogic:GetRequestRateLimitSpec(functionName)
+		if spec == nil then return false end
+		self._T.requestRateBuckets = self._T.requestRateBuckets or {}
+		local buckets = self._T.requestRateBuckets[owner.Id]
+		if buckets == nil then
+			buckets = { total = {}, functions = {} }
+			self._T.requestRateBuckets[owner.Id] = buckets
+		end
+		local nowMs = DateTime.UtcNow.Elapsed
+		if not self:ConsumeRequestToken(buckets.total,
+			_PersistenceRuntimePolicyCatalogLogic:GetInteger("RPC_TOTAL_MAX_CALLS"),
+			_PersistenceRuntimePolicyCatalogLogic:GetInteger("RPC_TOTAL_REFILL_PER_SECOND"), nowMs) then return false end
+		buckets.functions[functionName] = buckets.functions[functionName] or {}
+		return self:ConsumeRequestToken(buckets.functions[functionName], spec.maxCalls, spec.refillPerSecond, nowMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseRequestState(Entity owner)
+		-- Leave events discard waiting client work and rate buckets without interrupting a persisted operation.
+		if self._T.requestRateBuckets ~= nil then self._T.requestRateBuckets[owner.Id] = nil end
+		local queue = self._T.requestQueues ~= nil and self._T.requestQueues[owner.Id] or nil
+		if queue ~= nil then queue.items = {} end
+	end
+
 end

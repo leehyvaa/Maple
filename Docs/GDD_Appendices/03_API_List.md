@@ -7,9 +7,10 @@
 
 ```text
 ClientOnly UI
-→ Local Player의 GameRequestBridgeComponent
-→ @ExecSpace("Server") Request method
-→ sender·load·rate limit·소유권·version·멱등성 검증
+→ Local Player의 GameRequestBridgeComponent 참조
+→ GameRequestBridge*Logic의 @ExecSpace("Server") Request method
+→ sender/Bridge·입력 제한·서버 rate limit·계정 큐
+→ 보안 준비·load·도메인 소유권·version·멱등성 검증
 → ServerOnly domain mutation 또는 simulation
 → 대상 사용자 @ExecSpace("Client") result
 → Client cache와 UI 갱신
@@ -42,7 +43,7 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 | 계약 | 위치 | 이름을 바꾸면 |
 |---|---|---|
 | rate limit 키 | `RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv:100` | 행 키가 어긋나 `RATE_LIMIT_MISSING` + `RATE_LIMIT_ORPHAN` |
-| 런타임 정책 매핑 | `Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua:339` (`functionName == "..."`) | 정책이 이 요청을 못 찾는다 |
+| 런타임 정책 매핑 | `RequestRateLimitData.csv`의 `logicName` → `PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName` | 선언 Logic과 매핑이 어긋나 제한 등록이 실패한다 |
 | 클라이언트 호출 표면 | `Shared/Networking/GameRequestBridgeFeatureLogic.mlua:18`(선언) → `GameRequestBridgeLiveOpsLogic.mlua:22,23`(leaf + `DispatchRead` 키) · `Expedition/UI/HeadquartersUILogic.mlua:226,744,765`(호출 + `operation` 문자열) · `Expedition/UI/HeadquartersLifecycleSupportLogic.mlua:103`(호출) | 세 계약을 한 커밋에서 동시에 옮겨야 한다 |
 
 **게이트는 이 패턴을 잡지 못한다.** `audit_release.cjs`의 `priorityTokenPattern`은
@@ -63,20 +64,25 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 ## 3. 서버 검증 순서
 
-1. `senderUserId == PlayerComponent.UserId`
-2. Player data load gate
-3. Request별 rate limit
-4. action ID 형식과 중복 fingerprint
-5. payload 크기, 타입, ID allow-list
-6. 캐릭터·소대·Run·Job의 ProfileCode 소유권
-7. expectedVersion
-8. 현재 상태에서 operation 허용 여부
-9. 재화, 편성 인원, 탐험·작업 lock
-10. ServerOnly 처리
-11. dirty generation과 결과 기록
-12. 대상 Client 응답
+1. 엔진 senderUserId, 실제 Player Entity 및 정확히 부착된 Bridge 검증
+2. 입력 길이·테이블 크기·깊이·유한수·정수 검증
+3. 총량/함수별 rate limit과 계정별 FIFO 입장; 실행 시 Bridge 소유권 재검증
+4. SecurityReady 및 필요한 요청의 LoadComplete/LoadSucceeded 검증
+5. action ID 형식과 중복 fingerprint
+6. payload 크기, 타입, ID allow-list
+7. 캐릭터·소대·Run·Job의 ProfileCode 소유권
+8. expectedVersion
+9. 현재 상태에서 operation 허용 여부
+10. 재화, 편성 인원, 탐험·작업 lock
+11. ServerOnly 처리
+12. dirty generation과 결과 기록
+13. 대상 Client 응답
 
-실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다.
+실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다. 실제 도메인별 검증 순서는 각 handler가 소유하되, 공통 입력/소유권 경계는 모든 Server RPC에서 먼저 실행한다.
+
+현재 공개 Server RPC 127개와 RequestRateLimitData 127행을 audit_security_hardening.cjs가 대조한다. 각 행의 logicName은 실제 선언 Logic과 같아야 한다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
+
+기본 예산은 총량 80회/초당 40회 충전과 CSV의 함수별 예산이다. 값은 token bucket 용량/충전율이며 동시 실행 개수나 분당 저장 크레딧을 뜻하지 않는다. native 등록과 서버 로컬 제한을 함께 사용하고 대기열은 계정당 16개로 제한한다.
 
 ## 4. 공통 결과
 
@@ -148,7 +154,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 마감 정산과 소유권 이전
 - 우편 조회와 읽음 처리
 
-방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다.
+방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다. 입찰은 clientActionId를 계정·매물·금액 지문에 결합하고 서버 발급 operationId로 전역 결정과 대조한다. 저장 응답이 불확실하면 미해결 상태를 유지해 로그인 또는 다음 시장/우편 조회에서 복구한다. 다른 매물·금액으로 같은 ID를 재사용하면 거절한다. 차감 전 용량 초과는 의도 생성 없이 MARKET_STORAGE_CAPACITY로 반환한다. 차감 후 시장 버전이 바뀌면 기존 전역 결정을 우선 대조하고, 결정이 없을 때 과거 CAS가 반영될 수 없음을 확인해 보상한다. 복구되지 않은 방출 예약은 자기 계정의 확정 outbox와 대조해 정리한다.
 
 ### 5.6 연맹·시즌
 

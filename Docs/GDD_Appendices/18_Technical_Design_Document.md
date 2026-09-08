@@ -675,6 +675,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 - 차원 결정 상점은 MSW 월드샵에서 충전한 `dimension_crystal`, 원정 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·탐험/승급 가속권·전승 보조제·외형/장식 토큰을 제공한다.
 - 월정액, 시즌 프리미엄, 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `SeasonPassApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
+- WorldShop 콜백은 현재 판매 상태를 조회하기 전에 영구 영수증과 기존 지급 결과를 대조한다. MonetizationCatalogLogic은 disabled CHARGE 정의를 PaidShopProductById에 보존하되 일반 판매 목록에는 노출하지 않는다. 미지의 SKU는 거절하며, 기존 SKU ID를 재사용하거나 과거 지급 수량을 변경하지 않는다.
 - 유료 차원 결정 구매는 Resources·PlayerCore와 건별 영구 영수증을 한 트랜잭션으로 저장한다. 영수증에는 초회 2배를 포함한 실제 지급량을 기록하며 현재 상품 수량으로 과거 금액을 다시 계산하지 않는다. 상품별 초회 수령 epoch는 잔액과 독립적으로 PlayerCore에 둔다. 저장 실패 시 `SAVE_FAILED`를 반환하고, 결과가 불확실하면 후속 저장을 차단한다. 내부 재화 상품은 필요한 도메인의 기존 UoW를 사용한다.
 
 ## 12. 던전 Run
@@ -1219,11 +1220,13 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 
 ## 19. 보안
 
-- Maker에서 PlayerEntityAuthorityCheck를 우선 활성화한다.
-- ServiceAuthorityCheck와 restricted sync를 검토한다.
-- 모든 Server RPC에서 senderUserId를 검증한다.
+- WorldConfig의 PlayerEntityAuthorityCheck, ServiceAuthorityCheck, RestrictedPlayerEntitySync를 모두 활성화했다. 공유 Maker를 조작하지 않은 독립 브랜치 변경이므로 실제 import·호환성 검증은 남아 있다.
+- 모든 Server RPC는 bridge 접근 전에 엔진 senderUserId와 실제 소유 Entity/부착 Component를 검증한다. 보안 준비 완료(SecurityReady), 필요한 요청의 LoadComplete/LoadSucceeded를 함께 검사한다.
 - client가 보낸 userId, damage, reward, price, elapsed time을 믿지 않는다.
-- RPC별 rate limit을 둔다.
+- 127개 Server RPC와 RequestRateLimitData 127행의 functionName/logicName을 자동 대조한다. Room당 native 등록은 한 번 수행하며, 서버 로컬 token bucket도 같은 함수별 정책과 총량 정책(용량 80, 초당 40 충전)을 적용한다.
+- 입력 문자열 16 KiB/개, 합산 값 예산 32 KiB, 노드 512개, 테이블 깊이 8을 제한한다. JSON 파싱 전 길이·중첩을 확인하고 용도별 정수·유한수·dense array·ID 검증을 적용한다.
+- 계정별 RPC FIFO는 한 번에 하나만 실행하며 대기는 최대 16개다. 예외 발생 시 불확실한 메모리를 자동 저장하지 않도록 BlockUnsafeSaves를 적용한다. 이 경계가 플랫폼 결제 콜백이나 모든 백그라운드 작업을 대체하지는 않는다.
+- 운영자 권한 저장 조회는 stale 캐시를 거절한다.
 - seed, 미발견 node, NPC strategy를 Sync하지 않는다.
 - private data는 대상 Client RPC 또는 Player Entity @TargetUserSync를 쓴다.
 - log에 ProfileCode, token, seed, full save JSON을 쓰지 않는다.
@@ -1845,21 +1848,29 @@ SpawnByModelId parent는 nil이 아니다.
 
 - 이적시장 전역 상태는 순수 상태 전이 로직과 별도 저장 어댑터로 분리한다.
 - Published에서는 GlobalDataStorage CAS, Maker에서는 메모리 fallback을 사용한다.
-- Player UserDataStorage와 전역 저장을 하나의 원자 트랜잭션으로 가정하지 않는다. 방출은 `RESERVE_RELEASE → 로컬 5도메인 저장 → ACTIVATE_RELEASE` saga를 사용한다.
-- 로컬 제거 저장 전 `marketReleaseOutbox`를 함께 기록하고, 활성화 ACK 저장 전 서버가 끊기면 다음 이적시장/우편함/방출 견적 조회에서 재활성화한다.
+- Player UserDataStorage와 전역 저장을 하나의 원자 트랜잭션으로 가정하지 않는다. 방출은 `RESERVE_RELEASE → 로컬 Characters·PendingJobs·Resources 저장 → ACTIVATE_RELEASE` saga를 사용한다.
+- 로컬 제거 저장 전 `marketReleaseOutbox`를 함께 기록하고, 활성화 ACK 저장 전 서버가 끊기면 로그인 또는 다음 이적시장/우편함/방출 견적 조회에서 재활성화한다. 이미 커밋한 제거·보상은 전역 활성화 응답 실패만으로 rollback하지 않는다. outbox 정리용 UoW는 전역 활성화의 yield 이후에 시작해 오래된 PendingJobs snapshot으로 새 진행을 지우지 않는다. 복구는 `RECONCILE_RELEASES`로 자기 계정의 예약을 한 번에 대조한다. outbox에 있으면 활성화하고 없으면 RELEASE_PENDING 매물과 연결된 listingOrder/appliedOps만 제거한다. LoadComplete/LoadSucceeded가 참이고 로컬 저장이 진행 중이지 않을 때만 수행하며 다른 계정·활성 매물은 제거하지 않는다.
 - 경쟁 입찰·마감은 전역 listing version/CAS로 직렬화하며 first-bid deadline은 최초 한 번만 설정한다.
+- 입찰은 예상 BID 결과의 저장 용량을 먼저 검사하고, 확인한 전역 `marketVersion`과 MARKET_BID/DEBITED 의도·escrow 차감을 Resources에 원자 저장한다. 지문은 계정·매물·금액의 JSON 배열이고 전역 요청 ID는 서버가 발급한다. 재시도는 같은 전역 버전에만 제출하며, bidOperations의 기존 결정 확인은 버전 비교와 다른 매물의 마감 처리보다 먼저 수행한다.
+- 전역 결정 확인 → 로컬 COMMITTED 또는 COMPENSATED 저장 → ACK_BID → 로컬 marketAckPending 해제 저장 순서다. 전역 결과가 불확실하면 차감 의도를 보존하고 재시도하며, 확정된 거절에만 원래 차감액을 한 번 환불한다. 미해결 입찰은 계정당 한 건으로 제한한다. 전역 결정이 없고 저장한 marketVersion보다 새 버전이면 이전 CAS가 반영될 수 없으므로 BID_STATE_CHANGED로 보상한다. 용량 부족으로 기록을 추가할 수 없을 때도 기존 상태의 version만 CAS 갱신해 늦은 입찰을 차단한 성공 응답을 받은 뒤 보상한다. 버전 역행이나 복구 CAS 결과 불명은 보상 근거가 아니다.
+- 전역 초기화는 무조건 Set을 사용하지 않고 빈 expected value의 UpdateAndWait 후 재조회한다. native 저장소가 누락 key의 빈 expected value를 생성 조건으로 처리하는지는 Private Release에서 확인해야 한다. 미지원이면 기존 데이터를 덮어쓰지 않고 조회 실패로 닫힌다.
+- Published 일반 CAS와 입찰 사전검사는 49,968 bytes 한도를 적용하고, 50,000-byte native 한도까지 32 bytes를 복구용 버전 갱신에 남긴다. 예약 정리와 버전 갱신만 복구 한도를 사용한다. 미완료 입찰·환불을 삭제해 크기를 맞추지 않는다. 전역 시장 key 분할과 예상 출시 부하에서의 용량 검증은 별도 운영 과제다.
 
 ### 36.2 지연 정산
 
 - 마감 시 승자 계정을 오프라인 직접 수정하지 않는다. acquisition/refund/mail outbox를 생성한다.
 - 유저가 이적시장 또는 우편함을 조회할 때 만료 매물을 lazy finalize하고 entitlement를 로컬 저장에 멱등 반영한 뒤 ACK한다.
 - 캐릭터 인계는 `marketAssetId`, 환불은 `entitlementId`, 방출 보상은 `listingId` 기반 operation ID로 중복을 막는다.
+- 환불 영수증은 amount와 marketAckPending을 저장한다. 전역 ACK 이전에는 일반 appliedOps 개수/바이트 정리에서 제거하지 않고, ACK 후 새 로컬 UoW에서 해제한다. 전역 ACK만 성공한 뒤 끊겨도 다음 조회가 로컬 미해제 영수증을 대조해 정리한다.
+- 아직 남아 있는 구형 boolean 환불 영수증은 재지급 없이 pinned 기록으로 변환한다. 이미 삭제된 과거 영수증까지 복구한다고 가정하지 않는다.
 
 ### 36.3 공식 메일 package 평가
 
 공식 mail-package의 수신/읽음/만료 데이터 계약을 참고하되, 현재 프로젝트는 DefaultPlayer `PlayerMail`과 독립된 `PersistenceDomainData` 기반 13-key 저장 관리자를 이미 사용하므로 package 전체를 직접 부착하지 않는다. 프로젝트 native mailbox adapter가 동일한 읽음·만료 의미를 제공하고 기존 저장 hook 충돌을 피한다.
 
 ### 36.4 필수 검증
+
+2026-09-08 보안 브랜치에서 Lua 메서드 실행·장애 주입 및 정적 RPC 검사는 수행했다. 아래 Maker runtime/Private Release 항목은 수행하지 않았으며, 로컬 테스트를 그 증거로 대체하지 않는다. 실행 명령과 상세 한계는 [보안 구현 기록](../Operations/Security_Hardening_20260908.md)을 따른다.
 
 - pure probe: 고정 방출 보상과 시작가 분리, 첫 입찰 24시간, outbid 환불, 낙찰 acquisition/mail, 7일 무입찰 삭제, UTC 일일 5명, 무장비.
 - Maker runtime: 홈→이적시장/우편함, 실제 RPC 결과, 빈 우편함 직렬화, 방출 견적/취소, 화면 소유권과 Error 0.
@@ -1936,3 +1947,11 @@ SpawnByModelId parent는 nil이 아니다.
 화면 ID·루트·정리 함수는 `UIScreenRegistryLogic`에 함께 등록한다. 정비 GridView는 `ExpeditionMaintenanceGridPresenterLogic`이 셀·DTO·이벤트 수명을 소유하며 UI에서 필요한 데이터와 선택 콜백만 받는다. 마법각인의 `UIScreenRequestSessionLogic`은 방문별 operation/actionId를 일치시켜 늦은 응답·중복 응답을 거부한다. 전환 상태 조회는 `UITransitionStatusLogic:IsIdle()`, 전투 재생 완료는 `BeginWithCompletion()`의 콜백 계약을 사용한다.
 
 로그인 후처리는 `GameplayFactOutboxLogic`·`GeneralMailLogic`·`GlobalMailCampaignLogic`·`PersonalMailDeliveryLogic`이 시작 시 `RegisterOrdered`로 등록한다. 기본 순서는 100·200·300·400이며 동일 priority는 hook ID로 정렬한다. 새 hook도 priority·ID 순서로 실행되고 같은 ID 재등록은 이전 콜백을 대체한다. 등록 목록은 월드 세션 종료 시 해제한다.
+
+
+### 2026-09-08 UI 통합 리뷰 보완
+
+- `PlayerResourceComponent`의 자원·시장 지원 함수는 읽기 캐시 대신 `CreateWorkingCopy()`를 전달하고 `ApplySupportPayload()`에서만 결과를 게시한다. 실패·예외가 기존 읽기 참조를 오염시키지 않는다.
+- `PlayerResourceSupportLogic:SupportNormalizeAppliedLedger()`는 중복 순서를 정리하고 가장 오래된 일반 영수증부터 제거한다. 최신 요청 영수증과 `marketAckPending`·trusted entitlement pin은 유지한다. 없는 legacy 순서도 재구성하며 같은 입력의 정규화 결과는 안정적이다.
+- 길이·깊이·노드 수를 제한하는 `DecodeRequestJson`·`IsRequestEnvelope` 구현은 `CoreSchemaLogic`이 소유한다. Endgame Application은 Bridge 지원 로직을 참조하지 않는다. RPC 진입점의 같은 검증 제한은 유지한다.
+- 로그아웃 시 `PlayerBootstrapLogic`은 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 해당 계정 대기 요청과 rate 상태를 정리한 뒤 저장한다.

@@ -9,90 +9,156 @@ script GameRequestBridgeFacilityLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestGetLifecycle(GameRequestBridgeComponent s, string requestId, boolean scoutOnly)
-		-- Routes the lifecycle snapshot read through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetLifecycle", senderUserId, requestId, function()
-			return _FacilityJobApplicationLogic:GetLifecycle(s.Entity, scoutOnly)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId, scoutOnly }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetLifecycle", function()
+			-- Routes the lifecycle snapshot read through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "GetLifecycle", callerUserId, requestId, function()
+				return _FacilityJobApplicationLogic:GetLifecycle(s.Entity, scoutOnly)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetScoutPreference(GameRequestBridgeComponent s, string preference, string clientActionId)
-		-- Routes scout-preference mutation through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetScoutPreference", senderUserId, clientActionId, function()
-			return _ScoutPreferenceApplicationLogic:SetScoutPreference(s.Entity, preference)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ preference, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestSetScoutPreference", function()
+			-- Routes scout-preference mutation through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetScoutPreference", callerUserId, clientActionId, function()
+				return _ScoutPreferenceApplicationLogic:SetScoutPreference(s.Entity, preference)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartLifecycleJob(GameRequestBridgeComponent s, string kind, string characterId, string clientActionId)
-		-- Routes lifecycle-job creation through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartLifecycleJob", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:StartLifecycleJob(s.Entity, kind, characterId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ kind, characterId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartLifecycleJob", function()
+			-- Routes lifecycle-job creation through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartLifecycleJob", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:StartLifecycleJob(s.Entity, kind, characterId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimLifecycleJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
-		-- Routes lifecycle-job claim through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimLifecycleJob", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:ClaimLifecycleJob(s.Entity, jobId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimLifecycleJob", function()
+			-- Routes lifecycle-job claim through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimLifecycleJob", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:ClaimLifecycleJob(s.Entity, jobId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUpgradeLifecycleFacility(GameRequestBridgeComponent s, string facility, string clientActionId)
-		-- Routes facility upgrade through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UpgradeLifecycleFacility", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:UpgradeLifecycleFacility(s.Entity, facility, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ facility, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestUpgradeLifecycleFacility", function()
+			-- Routes facility upgrade through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "UpgradeLifecycleFacility", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:UpgradeLifecycleFacility(s.Entity, facility, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCancelLifecycleJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
-		-- Routes lifecycle-job cancellation through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "CancelLifecycleJob", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:CancelLifecycleJob(s.Entity, jobId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCancelLifecycleJob", function()
+			-- Routes lifecycle-job cancellation through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "CancelLifecycleJob", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:CancelLifecycleJob(s.Entity, jobId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAssignLifecycleInstructor(GameRequestBridgeComponent s, string instructorId, string characterId, string clientActionId)
-		-- Routes instructor assignment through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "AssignLifecycleInstructor", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:AssignInstructor(s.Entity, instructorId, characterId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ instructorId, characterId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAssignLifecycleInstructor", function()
+			-- Routes instructor assignment through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "AssignLifecycleInstructor", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:AssignInstructor(s.Entity, instructorId, characterId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUnassignLifecycleInstructor(GameRequestBridgeComponent s, string characterId, string clientActionId)
-		-- Routes instructor removal through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UnassignLifecycleInstructor", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:UnassignInstructor(s.Entity, characterId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestUnassignLifecycleInstructor", function()
+			-- Routes instructor removal through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "UnassignLifecycleInstructor", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:UnassignInstructor(s.Entity, characterId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAcceleratePromotionJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
-		-- Routes promotion acceleration through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "AcceleratePromotion", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:AcceleratePromotionJob(s.Entity, jobId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ jobId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAcceleratePromotionJob", function()
+			-- Routes promotion acceleration through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "AcceleratePromotion", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:AcceleratePromotionJob(s.Entity, jobId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartRetirement(GameRequestBridgeComponent s, string characterId, string legacySkillId, string clientActionId)
-		-- Routes retirement creation through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartRetirement", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:StartRetirement(s.Entity, characterId, legacySkillId, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, legacySkillId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartRetirement", function()
+			-- Routes retirement creation through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartRetirement", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:StartRetirement(s.Entity, characterId, legacySkillId, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartRetirementWithReward(GameRequestBridgeComponent s, string characterId, string legacySkillId, string rewardKind, string clientActionId)
-		-- Routes reward-bearing retirement through the shared authorization template.
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartRetirement", senderUserId, clientActionId, function()
-			return _FacilityJobApplicationLogic:StartRetirementWithReward(
-				s.Entity, characterId, legacySkillId, rewardKind, clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, legacySkillId, rewardKind, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartRetirementWithReward", function()
+			-- Routes reward-bearing retirement through the shared authorization template.
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartRetirement", callerUserId, clientActionId, function()
+				return _FacilityJobApplicationLogic:StartRetirementWithReward(
+					s.Entity, characterId, legacySkillId, rewardKind, clientActionId)
+			end)
 		end)
 	end
 

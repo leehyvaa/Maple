@@ -73,6 +73,9 @@ for (const [name, { source }] of scripts) {
 }
 
 for (const [caller, callee] of [
+  ["EndgameApplicationLogic", "GameRequestBridgeSupportLogic"],
+  ["EndgameApplicationSupportLogic", "GameRequestBridgeSupportLogic"],
+  ["PlayerBootstrapLogic", "GameRequestBridgeSupportLogic"],
   ["ExpeditionMaintenanceGridPresenterLogic", "ExpeditionMaintenanceUILogic"],
   ["LeagueSettlementFlowLogic", "LeagueMatchSettlementUILogic"],
   ["LeagueSettlementFlowLogic", "LeagueStandingsTransitionUILogic"],

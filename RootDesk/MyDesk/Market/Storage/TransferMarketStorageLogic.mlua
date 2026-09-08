@@ -107,7 +107,8 @@ script TransferMarketStorageLogic extends Logic
 				return { ok = false, code = "MARKET_STORAGE_MISSING", durable = true }
 			end
 			local encoded = _HttpService:JSONEncode(initialState)
-			local initCode = storage:SetAndWait(self.StateKey, encoded)
+			-- Never overwrite another server's initialization after a missing-key read.
+			local initCode, _ = storage:UpdateAndWait(self.StateKey, "", encoded)
 			if initCode ~= 0 and initCode ~= conflictCode then
 				return { ok = false, code = "MARKET_STORAGE_INIT_" .. tostring(initCode), retryable = true, durable = true }
 			end
@@ -120,15 +121,15 @@ script TransferMarketStorageLogic extends Logic
 		if raw == nil or raw == "" then
 			return { ok = false, code = "MARKET_STORAGE_EMPTY", durable = true }
 		end
-		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then
+		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decodedOk or type(decoded) ~= "table" then
 			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
 		end
 		return { ok = true, code = "OK", state = decoded, token = raw, durable = true }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CompareAndSwap(string expectedToken, table nextState)
+	method table CompareAndSwapWithinLimit(string expectedToken, table nextState, integer byteLimit)
 		-- Persists an already-mutated aggregate. Domain commands and retry decisions
 		-- deliberately remain outside this lower persistence port.
 		if not self:EnsurePolicy() then
@@ -146,18 +147,40 @@ script TransferMarketStorageLogic extends Logic
 			self.MakerRevision += 1
 			return { ok = true, code = "OK", token = tostring(self.MakerRevision), durable = false }
 		end
+		local encoded = _HttpService:JSONEncode(nextState)
+		-- Update uses a stricter wire limit than Set; never attempt a destructive reset to fit.
+		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local updateCode,
 			updateToken = storage:UpdateAndWait(self.StateKey,
 			expectedToken,
-			_HttpService:JSONEncode(nextState))
+			encoded)
 		if updateCode == 0 then
 			return { ok = true, code = "OK", durable = true }
 		end
 		if updateCode == self:DataStorageConflictCode() then
 			return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
-		return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true }
+		return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true, uncertain = true, retryable = true }
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean CanStoreBidState(table state)
+		-- Leave 32 bytes for a recovery-only revision fence at the native 50,000-byte limit.
+		return #_HttpService:JSONEncode(state) <= 49968
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompareAndSwap(string expectedToken, table nextState)
+		-- Ordinary writes preserve the revision-fence headroom even when other accounts mutate the market.
+		return self:CompareAndSwapWithinLimit(expectedToken, nextState, 49968)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompareAndSwapRecovery(string expectedToken, table nextState)
+		-- Cleanup and cancellation fences may use the native limit; they never admit a new bid.
+		return self:CompareAndSwapWithinLimit(expectedToken, nextState, 50000)
 	end
 
 end

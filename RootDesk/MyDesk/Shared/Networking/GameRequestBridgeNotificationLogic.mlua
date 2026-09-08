@@ -2,13 +2,19 @@
 script GameRequestBridgeNotificationLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestSummary(GameRequestBridgeComponent bridge, string requestId)
-		-- Authorizes one tracked notification-badge read. Authorization and the result envelope are owned
-		-- by DispatchTrackedRead; the closure only projects the payload.
-		_GameRequestBridgeSupportLogic:DispatchTrackedRead(bridge, "NotificationBadgeSummary", senderUserId,
-			requestId, function()
-				return { ok = true, code = "OK",
-					payloadJson = _NotificationBadgeProjectionLogic:BuildCountsJson(bridge.Entity),
-					version = 1 }
-			end)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestSummary", function()
+			-- Authorizes one tracked notification-badge read. Authorization and the result envelope are owned
+			-- by DispatchTrackedRead; the closure only projects the payload.
+			_GameRequestBridgeSupportLogic:DispatchTrackedRead(bridge, "NotificationBadgeSummary", callerUserId,
+				requestId, function()
+					return { ok = true, code = "OK",
+						payloadJson = _NotificationBadgeProjectionLogic:BuildCountsJson(bridge.Entity),
+						version = 1 }
+				end)
+		end)
 	end
 end

@@ -35,7 +35,7 @@ script PlayerResourceSupportLogic extends Logic
 				local candidate = order[index]
 				if candidate ~= "__ORDER_SENTINEL__" and data.appliedOps[candidate] ~= nil
 					and not ((pinSet ~= nil and pinSet[candidate] == true)
-						or self:SupportIsPinnedReceipt(candidate)) then
+						or self:SupportIsPinnedReceipt(candidate, data)) then
 					evictIndex = index
 					break
 				end
@@ -59,7 +59,7 @@ script PlayerResourceSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportIsNonNegativeInteger(any value)
 		-- Returns whether the current state satisfies the non negative integer condition.
-		return type(value) == "number" and value >= 0 and math.floor(value) == value
+		return _CoreSchemaLogic:IsFiniteInteger(value, 0, 9007199254740991)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -92,11 +92,14 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean SupportIsPinnedReceipt(string operationId)
+	method boolean SupportIsPinnedReceipt(string operationId, table data)
 		-- Returns whether a receipt is intrinsically pinned. Trusted-entitlement receipts guard real
 		-- incremental deliveries (wallet / roster slots) against duplicate grants from arbitrary
 		-- re-delivery, so they are never evicted by count or byte trim.
-		return type(operationId) == "string" and string.sub(operationId, 1, 20) == "trusted-entitlement:"
+		if type(operationId) ~= "string" then return false end
+		if string.sub(operationId, 1, 20) == "trusted-entitlement:" then return true end
+		local receipt = data ~= nil and data.appliedOps ~= nil and data.appliedOps[operationId] or nil
+		return type(receipt) == "table" and receipt.marketAckPending == true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -124,104 +127,61 @@ script PlayerResourceSupportLogic extends Logic
 		else
 			data.appliedOps[operationId] = value
 		end
-		local limit = self:SupportGetResourceOperationLimit()
-		if limit < 1 then return 0 end
-		-- Walk the ledger oldest→newest, keeping pinned receipts and evicting unpinned past budget.
-		local keptOrder = { "__ORDER_SENTINEL__" }
-		local pinnedTail = {}
-		local unpinnedCount = 0
-		local removed = 0
-		for _, existing in ipairs(data.appliedOpOrder) do
-			if existing ~= "__ORDER_SENTINEL__" and data.appliedOps[existing] ~= nil then
-				local pinned = (pinSet ~= nil and pinSet[existing] == true)
-					or self:SupportIsPinnedReceipt(existing)
-				if pinned then
-					pinnedTail[existing] = true
-				elseif unpinnedCount < limit then
-					table.insert(keptOrder, existing)
-					unpinnedCount += 1
-				else
-					removed += self:SupportEvictAppliedReceipt(data, existing)
-				end
-			end
-		end
-		for id, _ in pairs(pinnedTail) do table.insert(keptOrder, id) end
-		data.appliedOpOrder = keptOrder
-		return removed
+		local normalized = self:SupportNormalizeAppliedLedger(data, pinSet)
+		return normalized.removed or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportNormalizeAppliedLedger(table data, table pinSet)
-		-- Normalizes the resource appliedOps ledger: reconciles order/map, preserves FIFO order,
-		-- drops unpinned receipts past the count budget together with their auxiliary ledger rows,
-		-- and reports the true changed flag so the save boundary re-persists a repaired payload.
-		if data == nil then return { ok = true, changed = false } end
+		-- Preserve pins and the newest ordinary receipts; keep FIFO order stable across reloads.
+		if data == nil then return { ok = true, changed = false, removed = 0 } end
 		if type(data.appliedOps) ~= "table" then
 			data.appliedOps = { schemaVersion = 1 }
 			data.appliedOpOrder = { "__ORDER_SENTINEL__" }
-			return { ok = true, changed = true }
+			return { ok = true, changed = true, removed = 0 }
 		end
+		local changed = false
 		if type(data.appliedOps.schemaVersion) ~= "number" then
 			data.appliedOps.schemaVersion = 1
+			changed = true
 		end
-		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
-		local seenInOrder = {}
-		for _, existing in ipairs(sourceOrder) do
-			if existing ~= "__ORDER_SENTINEL__" then seenInOrder[existing] = true end
-		end
-		-- Newly discovered map keys (e.g. v3 payloads) append deterministically after survived order.
+		local indexed = self:SupportBuildOrderIndex(data.appliedOpOrder)
+		local order = indexed.order
 		local missing = {}
 		for operationId, _ in pairs(data.appliedOps) do
-			if operationId ~= "schemaVersion" and seenInOrder[operationId] ~= true then
+			if operationId ~= "schemaVersion" and indexed.retained[operationId] ~= true then
 				table.insert(missing, operationId)
 			end
 		end
 		table.sort(missing)
+		for _, operationId in ipairs(missing) do table.insert(order, operationId) end
+		local pins = {}
+		local ordinaryCount = 0
+		for _, operationId in ipairs(order) do
+			if operationId ~= "__ORDER_SENTINEL__" and data.appliedOps[operationId] ~= nil then
+				pins[operationId] = (pinSet ~= nil and pinSet[operationId] == true)
+					or self:SupportIsPinnedReceipt(operationId, data)
+				if not pins[operationId] then ordinaryCount += 1 end
+			end
+		end
 		local limit = self:SupportGetResourceOperationLimit()
+		local excess = limit > 0 and math.max(0, ordinaryCount - limit) or 0
 		local rebuilt = { "__ORDER_SENTINEL__" }
-		local pinnedTail = {}
-		local unpinnedCount = 0
-		for _, existing in ipairs(sourceOrder) do
-			if existing ~= "__ORDER_SENTINEL__" and data.appliedOps[existing] ~= nil then
-				local pinned = (pinSet ~= nil and pinSet[existing] == true)
-					or self:SupportIsPinnedReceipt(existing)
-				if pinned then
-					pinnedTail[existing] = true
-				elseif limit < 1 or unpinnedCount < limit then
-					table.insert(rebuilt, existing)
-					unpinnedCount += 1
+		local removed = 0
+		for _, operationId in ipairs(order) do
+			if operationId ~= "__ORDER_SENTINEL__" and data.appliedOps[operationId] ~= nil then
+				if not pins[operationId] and excess > 0 then
+					removed += self:SupportEvictAppliedReceipt(data, operationId)
+					excess -= 1
 				else
-					self:SupportEvictAppliedReceipt(data, existing)
+					table.insert(rebuilt, operationId)
 				end
 			end
 		end
-		-- Append deterministic missing keys (respecting budget / pin).
-		for _, existing in ipairs(missing) do
-			if data.appliedOps[existing] ~= nil then
-				local pinned = (pinSet ~= nil and pinSet[existing] == true)
-					or self:SupportIsPinnedReceipt(existing)
-				if pinned then
-					pinnedTail[existing] = true
-				elseif limit < 1 or unpinnedCount < limit then
-					table.insert(rebuilt, existing)
-					unpinnedCount += 1
-				else
-					self:SupportEvictAppliedReceipt(data, existing)
-				end
-			end
-		end
-		-- Any pinned receipt not yet in order (re-pinned on a later pass) is preserved.
-		for operationId, _ in pairs(data.appliedOps) do
-			if operationId ~= "schemaVersion" then
-				local pinned = (pinSet ~= nil and pinSet[operationId] == true)
-					or self:SupportIsPinnedReceipt(operationId)
-				if pinned then pinnedTail[operationId] = true end
-			end
-		end
-		for id, _ in pairs(pinnedTail) do table.insert(rebuilt, id) end
-		local changed = not self:SameOrder(data.appliedOpOrder, rebuilt)
+		changed = changed or type(data.appliedOpOrder) ~= "table"
+			or not self:SameOrder(data.appliedOpOrder, rebuilt) or removed > 0
 		data.appliedOpOrder = rebuilt
-		return { ok = true, changed = changed }
+		return { ok = true, changed = changed, removed = removed }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -278,7 +238,7 @@ script PlayerResourceSupportLogic extends Logic
 			local candidate = order[cursor]
 			local entry = data.financialOps[candidate]
 			local status = type(entry) == "table" and entry.status or ""
-			if status ~= "DEBITED" then
+			if status ~= "DEBITED" and not (type(entry) == "table" and entry.marketAckPending == true) then
 				table.remove(order, cursor)
 				data.financialOps[candidate] = nil
 				removed += 1
@@ -313,6 +273,12 @@ script PlayerResourceSupportLogic extends Logic
 			or not self:SupportValidateVersionedTable(data.audioSettings)
 			or not self:SupportValidateVersionedTable(data.displaySettings) then
 			return false
+		end
+		for _, entry in pairs(data.financialOps) do
+			if type(entry) == "table" and entry.kind == "MARKET_BID" then
+				if not self:SupportValidateMarketBid(entry) or type(entry.marketAckPending) ~= "boolean"
+					or (entry.status ~= "DEBITED" and entry.status ~= "COMMITTED" and entry.status ~= "COMPENSATED") then return false end
+			end
 		end
 		if type(data.tutorialState.flowId) ~= "string" or data.tutorialState.flowId == ""
 			or type(data.tutorialState.stepId) ~= "string" or data.tutorialState.stepId == ""
@@ -750,19 +716,29 @@ script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportAddGoldOnce(table data, string operationId, integer amount)
-		-- Performs add gold once within the script's declared authority.
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		if amount < 0 then
+		-- Market refunds remain pinned until the shared entitlement acknowledges the saved grant.
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 			return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 		end
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, gold = data.gold }
+		local marketRefund = string.sub(operationId, 1, 7) == "refund:"
+		local existing = data.appliedOps[operationId]
+		if existing ~= nil then
+			if type(existing) == "table" and existing.amount ~= amount then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+			end
+			if not marketRefund or type(existing) == "table" then
+				return { ok = true, code = "OK", mutated = false, gold = data.gold }
+			end
+			-- Upgrade an available legacy receipt without re-crediting its already granted refund.
+		elseif not _CoreSchemaLogic:IsFiniteInteger(data.gold, 0, 9007199254740991 - amount) then
+			return { ok = false, code = "GOLD_RANGE_INVALID", mutated = false }
+		else
+			data.gold = data.gold + amount
 		end
-		data.gold += amount
-		self:SupportIndexAppliedOperation(data, operationId, true, nil)
-		data.dataVersion += 1
+		local receipt = marketRefund and { amount = amount, marketAckPending = true } or true
+		self:SupportIndexAppliedOperation(data, operationId, receipt, nil)
+		data.dataVersion = data.dataVersion + 1
 		return { ok = true, code = "OK", mutated = true, gold = data.gold,
 			payloadJson = self:SupportEncodePayload(data) }
 	end
@@ -788,4 +764,101 @@ script PlayerResourceSupportLogic extends Logic
 		return { ok = true, code = "OK", mutated = true, gold = data.gold,
 			payloadJson = self:SupportEncodePayload(data) }
 	end
+	@ExecSpace("ServerOnly")
+	method table SupportBeginMarketBid(table data, string clientActionId, table intent)
+		-- Gold and the exact durable market command enter the same Resources transaction.
+		if data == nil or type(data.financialOps) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
+		local key = "market-bid:" .. clientActionId
+		local existing = data.financialOps[key]
+		if existing ~= nil then
+			if type(existing) ~= "table" or existing.kind ~= "MARKET_BID" or existing.fingerprint ~= intent.fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+			end
+			return { ok = true, code = "OK", duplicate = true, mutated = false }
+		end
+		if data.appliedOps["market-bid-debit:" .. clientActionId] ~= nil then
+			return { ok = false, code = "MARKET_LEGACY_OPERATION_RETRY_REQUIRED" }
+		end
+		for _, entry in pairs(data.financialOps) do
+			if type(entry) == "table" and entry.kind == "MARKET_BID"
+				and (entry.status == "DEBITED" or entry.marketAckPending == true) then
+				return { ok = false, code = "MARKET_BID_PENDING" }
+			end
+		end
+		if not self:SupportValidateMarketBid(intent) then return { ok = false, code = "BID_AMOUNT_INVALID" } end
+		if not _CoreSchemaLogic:IsFiniteInteger(data.gold, intent.debit, 9007199254740991) then
+			return { ok = false, code = "GOLD_LOW", gold = data.gold }
+		end
+		local entry = _MasterDataValueLogic:CopyValue(intent)
+		entry.kind, entry.status, entry.marketAckPending = "MARKET_BID", "DEBITED", true
+		data.gold = data.gold - entry.debit
+		data.financialOps[key] = entry
+		self:SupportIndexFinancialOperation(data, key)
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportValidateMarketBid(table entry)
+		-- Recovery reads persisted intent, so validate its identity, exact cost and fingerprint too.
+		if type(entry) ~= "table" or type(entry.operationId) ~= "string" or #entry.operationId > 80
+			or #entry.operationId < 8 or type(entry.profileCode) ~= "string" or entry.profileCode == ""
+			or type(entry.listingId) ~= "string" or #entry.listingId == 0 or #entry.listingId > 64
+			or not _CoreSchemaLogic:IsFiniteInteger(entry.amount, 1, 9007199254740991)
+			or not _CoreSchemaLogic:IsFiniteInteger(entry.debit, 1, entry.amount) then return false end
+		if entry.marketVersion ~= nil and not _CoreSchemaLogic:IsFiniteInteger(entry.marketVersion, 1, 9007199254740991) then return false end
+		return entry.fingerprint == _HttpService:JSONEncode({ entry.profileCode, entry.listingId, entry.amount })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportResolveMarketBid(table data, string key, string fingerprint, boolean accepted, string code)
+		-- A durable market receipt or confirmed CAS revision fence authorizes resolution of the original debit.
+		local entry = data ~= nil and data.financialOps ~= nil and data.financialOps[key] or nil
+		if entry == nil or entry.kind ~= "MARKET_BID" or not self:SupportValidateMarketBid(entry)
+			or entry.fingerprint ~= fingerprint then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		local status = accepted and "COMMITTED" or "COMPENSATED"
+		if entry.status == status then return { ok = true, code = "OK", mutated = false } end
+		if entry.status ~= "DEBITED" then return { ok = false, code = "OPERATION_STATE_INVALID" } end
+		if not accepted then
+			if not _CoreSchemaLogic:IsFiniteInteger(data.gold, 0, 9007199254740991 - entry.debit) then
+				return { ok = false, code = "GOLD_RANGE_INVALID" }
+			end
+			data.gold = data.gold + entry.debit
+		end
+		entry.status, entry.resultCode = status, code
+		entry.marketAckPending = true
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAcknowledgeMarketBid(table data, string key, string fingerprint)
+		-- Terminal local receipts stay pinned until their corresponding shared receipt is acknowledged.
+		local entry = data ~= nil and data.financialOps ~= nil and data.financialOps[key] or nil
+		if entry == nil or entry.kind ~= "MARKET_BID" or entry.fingerprint ~= fingerprint
+			or (entry.status ~= "COMMITTED" and entry.status ~= "COMPENSATED") then
+			return { ok = false, code = "OPERATION_STATE_INVALID" }
+		end
+		if entry.marketAckPending ~= true then return { ok = true, code = "OK", mutated = false } end
+		entry.marketAckPending = false
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAcknowledgeMarketRefunds(table data, table ids)
+		-- A successful global ACK permits the normal bounded local receipt history to evict these grants.
+		local changed = false
+		for operationId, _ in pairs(ids) do
+			local receipt = data.appliedOps[operationId]
+			if type(receipt) == "table" and receipt.marketAckPending == true then
+				receipt.marketAckPending = false
+				changed = true
+			end
+		end
+		if not changed then return { ok = true, code = "OK", mutated = false } end
+		data.dataVersion = data.dataVersion + 1
+		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
+	end
+
 end
