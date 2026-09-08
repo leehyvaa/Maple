@@ -3,16 +3,19 @@ script PlacementCombatGridLogic extends Logic
 
 	property table Distances = nil
 	property table Neighbors = nil
+	property integer CellCount = 56
+	property integer Columns = 8
+	property integer TeamColumns = 4
 
 	method void EnsureGeometry()
 		-- Cache the finite board once; pathfinding does not cross reflected methods per edge.
 		if self.Distances ~= nil then return end
 		self.Distances, self.Neighbors = {}, {}
 		local cells = {}
-		for cell = 1, 33 do cells[cell] = self:Cell(cell) end
-		for first = 1, 33 do
+		for cell = 1, self.CellCount do cells[cell] = self:Cell(cell) end
+		for first = 1, self.CellCount do
 			self.Distances[first], self.Neighbors[first] = {}, {}
-			for second = 1, 33 do
+			for second = 1, self.CellCount do
 				local a, b = cells[first], cells[second]
 				local q, r = a.q - b.q, a.r - b.r
 				local distance = math.max(math.abs(q), math.abs(r), math.abs(q + r))
@@ -23,16 +26,12 @@ script PlacementCombatGridLogic extends Logic
 	end
 
 	method table Cell(integer cell)
-		-- Odd rows have six cells; axial coordinates share the UI's 7/6/7/6/7 layout.
-		local starts = {1, 8, 14, 21, 27}
-		for row = 4, 0, -1 do
-			if cell >= starts[row + 1] and cell <= 33 then
-				local column = cell - starts[row + 1]
-				return { q = column - math.floor(row / 2), r = row,
-					x = -345 + column * 115 + (row % 2) * 57.5, y = 175 - row * 94 }
-			end
-		end
-		return { q = 0, r = 0, x = 0, y = 0 }
+		-- Seven staggered rows of eight hexes: four columns per team.
+		if cell < 1 or cell > self.CellCount then return { q = 0, r = 0, x = 0, y = 0 } end
+		local row = math.floor((cell - 1) / self.Columns)
+		local column = (cell - 1) % self.Columns
+		return { q = column - math.floor(row / 2), r = row,
+			x = -431.25 + column * 115 + (row % 2) * 57.5, y = 282 - row * 94 }
 	end
 
 	method integer Distance(integer first, integer second)
@@ -41,30 +40,35 @@ script PlacementCombatGridLogic extends Logic
 	end
 
 	method boolean IsReserved(integer cell)
-		-- Reserve all five opponent slots even for a three-monster encounter.
-		return cell == 5 or cell == 12 or cell == 19 or cell == 6 or cell == 13
+		-- The entire right half is reserved for enemy deployment, not just occupied slots.
+		return cell >= 1 and cell <= self.CellCount and (cell - 1) % self.Columns >= self.TeamColumns
+	end
+
+	method integer DefaultCell(string team, integer index)
+		-- Start both teams in matching rows, facing inward from their own half.
+		local cells = team == "PARTY" and {19, 27, 35, 11, 43} or {22, 30, 38, 14, 46}
+		return cells[index] or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method void InitializeUnits(table units, table snapshots)
 		-- Keep loadouts/stats intact and replace only the old continuous spatial state.
-		local partyCells, enemyCells = {28, 30, 32, 27, 33}, {5, 12, 19, 6, 13}
 		local occupied, partyIndex, enemyIndex = {}, 0, 0
 		for _, unit in ipairs(units) do
 			local cell = 0
 			if unit.team == "PARTY" then
 				partyIndex += 1
-				cell = (snapshots[partyIndex] or {}).placementCell or partyCells[partyIndex] or 0
-				if cell < 1 or cell > 33 or cell ~= math.floor(cell) or self:IsReserved(cell) or occupied[cell] then
-					cell = partyCells[partyIndex] or 0
+				cell = (snapshots[partyIndex] or {}).placementCell or self:DefaultCell("PARTY", partyIndex)
+				if cell < 1 or cell > self.CellCount or cell ~= math.floor(cell) or self:IsReserved(cell) or occupied[cell] then
+					cell = self:DefaultCell("PARTY", partyIndex)
 				end
 			else
 				enemyIndex += 1
-				cell = enemyCells[enemyIndex] or 0
+				cell = self:DefaultCell("MONSTER", enemyIndex)
 			end
 			if cell == 0 or occupied[cell] then
-				for fallback = 33, 1, -1 do
-					if not occupied[fallback] and not self:IsReserved(fallback) then cell = fallback break end
+				for fallback = 1, self.CellCount do
+					if not occupied[fallback] and self:IsReserved(fallback) == (unit.team ~= "PARTY") then cell = fallback break end
 				end
 			end
 			occupied[cell] = true
@@ -76,7 +80,7 @@ script PlacementCombatGridLogic extends Logic
 			unit.nextCellMoveTick = 1
 			unit.knockbackMilli = 0
 		end
-		log("DE-PLACEMENT SERVER_GRID units=" .. tostring(#units) .. " range=1 partyFixed=true")
+		log("DE-PLACEMENT SERVER_GRID units=" .. tostring(#units) .. " cells=56 partyLeft=28 enemyRight=28 range=1 partyFixed=true")
 	end
 
 	@ExecSpace("ServerOnly")

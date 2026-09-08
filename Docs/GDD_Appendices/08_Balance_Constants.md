@@ -165,7 +165,7 @@
 | `STUN_DEFAULT` | 1.0초 |
 | `MANA_SEAL_DEFAULT` | 3.0초 |
 | `SHIELD_CAP` | 대상 최대 HP의 40% |
-| 배치 전투 공간 | 33칸 육각 보드; 공격 사거리 1칸 |
+| 배치 전투 공간 | 56칸 육각 보드; 공격 사거리 1칸 |
 | `COMBAT_FIXED_STEP_HZ` | 20 Hz |
 | `COMBAT_FIXED_STEP_SEC` | 0.05초 |
 | `COMBAT_BASE_MOVE_SPEED` | 2.5 unit/sec |
@@ -516,7 +516,7 @@ DAILY_ECONOMY_TARGETS
 
 ## 기존 평지 전투 데이터 소스 (배치 공간에는 미사용)
 
-현재 배치 공간은 `PlacementCombatGridLogic`의 33칸·사거리 1칸을 사용합니다. 아래 x축 스폰·reach·이동 보간·후퇴 키는 호환 데이터로 남아 있으나 새 전투의 위치나 사거리를 결정하지 않습니다. 피해·스킬·HP·효과·cue 예산 관련 수치는 계속 사용합니다. 몬스터의 기본 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS=500`입니다.
+현재 배치 공간은 `PlacementCombatGridLogic`의 56칸·사거리 1칸을 사용합니다. 아래 x축 스폰·reach·이동 보간·후퇴 키는 호환 데이터로 남아 있으나 새 전투의 위치나 사거리를 결정하지 않습니다. 피해·스킬·HP·효과·cue 예산 관련 수치는 계속 사용합니다. 몬스터의 기본 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS=500`입니다.
 
 | 데이터 | 주요 키 |
 |---|---|

@@ -906,7 +906,7 @@ custom AttackComponent
 ### 14.3 step과 budget
 
 - headless combat은 20Hz, stepMs = 50이다.
-- 전투 기준 공간은 7-6-7-6-7행의 33칸 육각 보드다.
+- 전투 기준 공간은 7행 × 8열의 56칸 육각 보드다.
 - live combat 보조 로직은 OnUpdate(delta) accumulator + MaxStepsPerFrame을 쓴다.
 - 밀린 step을 한 frame에 무한 처리하지 않는다.
 - duration tick 상한을 넘으면 timeout 처리한다.
@@ -1884,7 +1884,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 | leaf | 책임 |
 |---|---|
-| `PlacementCombatGridLogic` | 33칸 좌표·인접 사거리 1·점유·몬스터 경로 탐색 |
+| `PlacementCombatGridLogic` | 56칸 좌표·인접 사거리 1·점유·몬스터 경로 탐색 |
 | `PlacementCombatPresenterLogic` | 보드 배우·HP·공격 및 피해 cue 표시, 기존 횡스크롤 배우 차단 |
 | `CombatSpatialCatalogLogic` | 기존 스킬·투사체 호환 수치 검증/조회 |
 | `HeadlessCombatEngagementLogic` | 칸 거리 최근접 타겟·도발 락 해석 |

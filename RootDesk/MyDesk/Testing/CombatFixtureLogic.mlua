@@ -25,6 +25,8 @@ script CombatFixtureLogic extends Logic
 			for _, cue in ipairs(first.cues or {}) do
 				if cue.type == "SPAWN" then
 					if cue.cell == nil or occupied[cue.cell] ~= nil or cue.rangeCells ~= 1 then pass = false end
+					if cue.cell ~= nil and (cue.cell < 1 or cue.cell > 56
+						or _PlacementCombatGridLogic:IsReserved(cue.cell) ~= (cue.team ~= "PARTY")) then pass = false end
 					cells[cue.unitId], teams[cue.unitId] = cue.cell, cue.team
 					occupied[cue.cell] = cue.unitId
 				elseif cue.type == "CELL_MOVE" then

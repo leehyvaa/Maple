@@ -16,6 +16,7 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareBoardGraphics()
+		-- Restore runtime sibling order after Maker imports newly added cells.
 		local dimmer = _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/Dimmer")
 		if isvalid(dimmer) then dimmer.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(0.063, 0.133, 0.22, 1)) end
 		local pixels = {}
@@ -26,10 +27,33 @@ script PlacementCombatPresenterLogic extends Logic
 				pixels[#pixels + 1] = inside and Color(0.608, 0.804, 0.902, 1) or Color(0, 0, 0, 0)
 			end
 		end
-		for index = 1, 33 do
+		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
 			if isvalid(hex) then hex.PixelGUIRendererComponent:ResetWithColors(16, 16, pixels) end
 		end
+		self:ArrangeBoardLayers()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ArrangeBoardLayers()
+		-- Keep every tile below actors, and health/cue labels above actors.
+		for index = 1, _PlacementCombatGridLogic.CellCount do
+			local cell = self:Find("/GridSurface/Cell" .. tostring(index))
+			if isvalid(cell) then _UILogic:SetSiblingIndex(cell.UITransformComponent, 1000000) end
+		end
+		for _, name in ipairs({"GuardianAvatar", "ScoutAvatar", "MageAvatar", "PartyAvatar4", "PartyAvatar5",
+			"EnemySlime1", "EnemySlime2", "EnemySlime3", "EnemySlime4", "EnemySlime5",
+			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5"}) do
+			local actor = self:Find("/GridSurface/" .. name)
+			if isvalid(actor) then _UILogic:SetSiblingIndex(actor.UITransformComponent, 1000000) end
+		end
+		for _, prefix in ipairs({"PartyHP", "MonsterHP", "PartyCue", "MonsterCue"}) do
+			for index = 1, 5 do
+				local label = self:Find("/GridSurface/" .. prefix .. tostring(index))
+				if isvalid(label) then _UILogic:SetSiblingIndex(label.UITransformComponent, 1000000) end
+			end
+		end
+		log("DE-PLACEMENT LAYERS_READY cellsBelowActors=true labelsAboveActors=true")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -112,7 +136,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
-		local record = {entity = entity, cell = cue.cell or (party and facade:GetPlacementCell(index) or 5),
+		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
 			team = cue.team, monsterId = cue.monsterId or "", dead = false,
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(index)),
