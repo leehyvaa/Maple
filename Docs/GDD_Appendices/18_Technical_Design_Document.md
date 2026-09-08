@@ -1901,4 +1901,4 @@ SpawnByModelId parent는 nil이 아니다.
 `FINGERPRINT_MISMATCH`로 실패한다.
 
 
-배치 규칙 검증은 Maker 서버의 `CombatFixtureLogic:RunPlacementRegression()`으로 수행합니다. 일반 속성·임시 피해감소·보스·다수 유닛·라이벌·HP 0 진입의 6개 시나리오를 같은 시드로 각각 두 번 실행하여 결과와 cue의 결정성, 아군 고정, 몬스터 인접 한 칸 이동, 점유 충돌 없음, 공격 사거리 1, 기존 횡 이동 cue 미발생을 검사합니다. 이전 횡 전투 기대 지문은 새 규칙의 통과 근거로 사용하지 않습니다.
+배치 규칙 검증은 Maker 서버의 `CombatFixtureLogic:RunPlacementRegression()`으로 수행합니다. 일반 속성·임시 피해감소·보스·다수 유닛·라이벌·HP 0 진입의 6개 시나리오를 같은 시드로 각각 두 번 실행하여 결과와 cue의 결정성, 아군·몬스터 양쪽의 인접 한 칸 이동, 점유 충돌 없음, 공격 사거리 1, 기존 횡 이동 cue 미발생을 검사합니다. 이전 횡 전투 기대 지문은 새 규칙의 통과 근거로 사용하지 않습니다.

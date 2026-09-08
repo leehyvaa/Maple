@@ -28,35 +28,22 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildHexPixels(Color color)
-		local pixels = {}
-		for y = 1, 16 do
-			for x = 1, 16 do
-				local edge = math.max(0, math.abs(y - 8.5) - 3.5)
-				local inside = math.abs(x - 8.5) <= 7.5 - edge
-				pixels[#pixels + 1] = inside and color or Color(0, 0, 0, 0)
-			end
-		end
-		return pixels
-	end
-
-	@ExecSpace("ClientOnly")
 	method void RefreshPlacementHighlights()
 		local facade = _ExpeditionPresentationUILogic
 		local selected = facade.SelectedPlacementUnit
 		local show = self.Preparing and not self.StartPending and selected >= 1 and selected <= 3
-		local neutral = self:BuildHexPixels(Color(0.608, 0.804, 0.902, 1))
-		local available = self:BuildHexPixels(Color(0.3, 0.92, 0.68, 1))
-		local current = self:BuildHexPixels(Color(1, 0.78, 0.3, 1))
-		local occupied = self:BuildHexPixels(Color(0.4, 0.46, 0.54, 1))
+		local neutral = Color(1, 1, 1, 0.65)
+		local available = Color(0.3, 0.92, 0.68, 1)
+		local current = Color(1, 0.78, 0.3, 1)
+		local occupied = Color(0.4, 0.46, 0.54, 1)
 		for index = 1, _PlacementCombatGridLogic.CellCount do
-			local pixels = neutral
+			local color = neutral
 			if show and not _PlacementCombatGridLogic:IsReserved(index) then
 				local occupant = facade:GetPlacementCellOccupant(index)
-				pixels = occupant == selected and current or (occupant == 0 and available or occupied)
+				color = occupant == selected and current or (occupant == 0 and available or occupied)
 			end
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
-			if isvalid(hex) then hex.PixelGUIRendererComponent:ResetWithColors(16, 16, pixels) end
+			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = color end
 		end
 		if self.Preparing then
 			local guide = self:Find("/Guide")
@@ -139,7 +126,7 @@ script PlacementCombatPresenterLogic extends Logic
 			end
 		end
 		local guide = self:Find("/Guide")
-		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "전투 중 · 사거리 1칸 · 몬스터가 한 칸씩 접근합니다" end
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "전투 중 · 아군과 몬스터가 이동하며 교전합니다" end
 		local zone = self:Find("/GridSurface/ZoneLabel")
 		if isvalid(zone) then zone.Enable = false end
 		log("DE-PLACEMENT REPLAY_BEGIN legacyHidden=true rule=" .. tostring(replay.simRuleVersion))
@@ -256,6 +243,13 @@ script PlacementCombatPresenterLogic extends Logic
 			self:WriteActorPosition(move.entity, move.hpText, move.cueText, position)
 			if progress >= 1 then
 				self.Moves[key] = nil
+				for _, record in pairs(self.Units or {}) do
+					if record.entity == move.entity and record.moving and not record.dead then
+						record.moving = false
+						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
+						else self:MonsterState(record, "stand") end
+					end
+				end
 				log("DE-PLACEMENT MOVE_END actor=" .. move.entity.Name .. " cell=" .. tostring(move.cell))
 			end
 		end
@@ -322,7 +316,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self.Timers[key] = nil
 			log("DE-PLACEMENT CUE_HIDE unit=" .. unitId)
 			if isvalid(record.cueText) then record.cueText.Enable = false end
-			if record.dead then return end
+			if record.dead or record.moving then return end
 			if record.avatar then
 				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
 			else self:MonsterState(record, "stand") end
@@ -337,14 +331,23 @@ script PlacementCombatPresenterLogic extends Logic
 		if kind == "SPAWN" then self:Spawn(facade, cue) return end
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
-		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.team ~= "PARTY" then
+		if kind == "CELL_MOVE" and record ~= nil and not record.dead then
+			local right = _PlacementCombatGridLogic:Cell(cue.cell).x >= _PlacementCombatGridLogic:Cell(record.cell).x
 			record.cell = cue.cell
+			record.moving = true
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			self:Render(record)
-			self:MonsterState(record, "move")
+			if record.avatar then
+				record.entity.AvatarGUIRendererComponent.FlipX = right
+				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Walk, true, 1)
+			else
+				record.entity.SpriteGUIRendererComponent.FlipX = right
+				self:MonsterState(record, "move")
+			end
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source, target = self.Units[cue.sourceId], self.Units[cue.targetId]
 			if source ~= nil and not source.dead then
+				source.moving = false
 				if target ~= nil then
 					local right = _PlacementCombatGridLogic:Cell(target.cell).x >= _PlacementCombatGridLogic:Cell(source.cell).x
 					if source.avatar then source.entity.AvatarGUIRendererComponent.FlipX = right

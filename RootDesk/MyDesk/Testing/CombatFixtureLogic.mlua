@@ -22,6 +22,7 @@ script CombatFixtureLogic extends Logic
 			end
 			local cells, teams, occupied = {}, {}, {}
 			local pass, moves, attacks = same and first.budgetOk == true, 0, 0
+			local partyMoves, enemyMoves = 0, 0
 			for _, cue in ipairs(first.cues or {}) do
 				if cue.type == "SPAWN" then
 					if cue.cell == nil or occupied[cue.cell] ~= nil or cue.rangeCells ~= 1 then pass = false end
@@ -31,7 +32,8 @@ script CombatFixtureLogic extends Logic
 					occupied[cue.cell] = cue.unitId
 				elseif cue.type == "CELL_MOVE" then
 					moves += 1
-					if teams[cue.unitId] == "PARTY" or cells[cue.unitId] ~= cue.fromCell
+					if teams[cue.unitId] == "PARTY" then partyMoves += 1 else enemyMoves += 1 end
+					if cells[cue.unitId] ~= cue.fromCell
 						or _PlacementCombatGridLogic:Distance(cue.fromCell, cue.cell) ~= 1
 						or occupied[cue.cell] ~= nil then pass = false end
 					occupied[cue.fromCell], occupied[cue.cell] = nil, cue.unitId
@@ -44,11 +46,12 @@ script CombatFixtureLogic extends Logic
 				elseif cue.type == "MOVE_TO" or cue.type == "MOVE_SAMPLE" or cue.type == "FORCED_MOVE"
 					or cue.type == "TELEPORT" or cue.type == "KNOCKBACK" then pass = false end
 			end
-			pass = pass and moves > 0 and attacks > 0 and (first.partyDamageDealt or 0) > 0
+			pass = pass and partyMoves > 0 and enemyMoves > 0 and attacks > 0 and (first.partyDamageDealt or 0) > 0
 			allPassed = allPassed and pass
 			if scenario.id == "MIXED_ATTRIBUTES" then self.PlacementReplay = first end
 			log("DE-PLACEMENT TEST_RESULT case=" .. scenario.id .. " pass=" .. tostring(pass)
-				.. " deterministic=" .. tostring(same) .. " moves=" .. tostring(moves) .. " attacks=" .. tostring(attacks))
+				.. " deterministic=" .. tostring(same) .. " moves=" .. tostring(moves) .. " attacks=" .. tostring(attacks)
+				.. " partyMoves=" .. tostring(partyMoves) .. " enemyMoves=" .. tostring(enemyMoves))
 		end
 		log("DE-PLACEMENT TEST_SUMMARY pass=" .. tostring(allPassed) .. " cases=" .. tostring(#scenarios))
 		return allPassed

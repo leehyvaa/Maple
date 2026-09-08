@@ -31,7 +31,7 @@ script PlacementCombatGridLogic extends Logic
 		local row = math.floor((cell - 1) / self.Columns)
 		local column = (cell - 1) % self.Columns
 		return { q = column - math.floor(row / 2), r = row,
-			x = -431.25 + column * 115 + (row % 2) * 57.5, y = 282 - row * 94 }
+			x = -356 + column * 95 + (row % 2) * 47, y = 172.5 - row * 57.5 }
 	end
 
 	method integer Distance(integer first, integer second)
@@ -80,12 +80,12 @@ script PlacementCombatGridLogic extends Logic
 			unit.nextCellMoveTick = 1
 			unit.knockbackMilli = 0
 		end
-		log("DE-PLACEMENT SERVER_GRID units=" .. tostring(#units) .. " cells=56 partyLeft=28 enemyRight=28 range=1 partyFixed=true")
+		log("DE-PLACEMENT SERVER_GRID units=" .. tostring(#units) .. " cells=56 partyLeft=28 enemyRight=28 range=1 bothTeamsMove=true")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table NearestEnemy(table units, table source)
-		-- A stationary party member always selects an adjacent enemy before a distant one.
+		-- Both teams prefer an adjacent enemy before approaching a distant one.
 		local nearest, best = nil, 1000
 		for _, candidate in ipairs(units) do
 			if candidate.alive and candidate.team ~= source.team then
@@ -127,8 +127,8 @@ script PlacementCombatGridLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Approach(table ctx, table unit, table target)
-		-- Characters never move. Monsters advance at most one cell per decision interval.
-		if unit.team == "PARTY" or self:Distance(unit.cell, target.cell) <= 1 then return false end
+		-- Both teams advance at most one unoccupied cell per decision interval.
+		if self:Distance(unit.cell, target.cell) <= 1 then return false end
 		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
 		if ctx.tick < (unit.nextCellMoveTick or 1) then return true end
 		local slow = unit.statuses["SLOW"]
@@ -136,7 +136,7 @@ script PlacementCombatGridLogic extends Logic
 		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
 		local nextCell = self:NextCell(ctx.units, unit, target)
 		if nextCell == unit.cell then
-			-- If this opponent is fully surrounded, try another reachable party member.
+			-- If this opponent is fully surrounded, try another reachable enemy.
 			for _, candidate in ipairs(ctx.units) do
 				if candidate.alive and candidate.team ~= unit.team then
 					nextCell = self:NextCell(ctx.units, unit, candidate)
