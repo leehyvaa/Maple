@@ -2,11 +2,15 @@
 script PlacementCombatPresenterLogic extends Logic
 
 	property boolean Active = false
+	property boolean Preparing = false
+	property boolean StartPending = false
 	property table Units = nil
 	property table Timers = nil
 	property integer Generation = 0
 	property integer PartyCount = 0
 	property integer MonsterCount = 0
+	property table Moves = nil
+	property number CellMoveSeconds = 0.25
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 
 	@ExecSpace("ClientOnly")
@@ -19,19 +23,48 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Restore runtime sibling order after Maker imports newly added cells.
 		local dimmer = _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/Dimmer")
 		if isvalid(dimmer) then dimmer.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(0.063, 0.133, 0.22, 1)) end
+		self:RefreshPlacementHighlights()
+		self:ArrangeBoardLayers()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildHexPixels(Color color)
 		local pixels = {}
 		for y = 1, 16 do
 			for x = 1, 16 do
 				local edge = math.max(0, math.abs(y - 8.5) - 3.5)
 				local inside = math.abs(x - 8.5) <= 7.5 - edge
-				pixels[#pixels + 1] = inside and Color(0.608, 0.804, 0.902, 1) or Color(0, 0, 0, 0)
+				pixels[#pixels + 1] = inside and color or Color(0, 0, 0, 0)
 			end
 		end
+		return pixels
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshPlacementHighlights()
+		local facade = _ExpeditionPresentationUILogic
+		local selected = facade.SelectedPlacementUnit
+		local show = self.Preparing and not self.StartPending and selected >= 1 and selected <= 3
+		local neutral = self:BuildHexPixels(Color(0.608, 0.804, 0.902, 1))
+		local available = self:BuildHexPixels(Color(0.3, 0.92, 0.68, 1))
+		local current = self:BuildHexPixels(Color(1, 0.78, 0.3, 1))
+		local occupied = self:BuildHexPixels(Color(0.4, 0.46, 0.54, 1))
 		for index = 1, _PlacementCombatGridLogic.CellCount do
+			local pixels = neutral
+			if show and not _PlacementCombatGridLogic:IsReserved(index) then
+				local occupant = facade:GetPlacementCellOccupant(index)
+				pixels = occupant == selected and current or (occupant == 0 and available or occupied)
+			end
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
 			if isvalid(hex) then hex.PixelGUIRendererComponent:ResetWithColors(16, 16, pixels) end
 		end
-		self:ArrangeBoardLayers()
+		if self.Preparing then
+			local guide = self:Find("/Guide")
+			if isvalid(guide) then
+				guide.TextGUIRendererComponent.Text = self.StartPending and "전투 시작 중..."
+					or (show and "민트: 배치 가능 · 금색: 현재 위치 · 회색: 아군 점유" or "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작")
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -70,6 +103,14 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Stop()
 		-- Every delayed cue is generation-scoped, including callbacks from a previous battle.
+		self.Preparing, self.StartPending = false, false
+		self:RefreshPlacementHighlights()
+		local startButton = self:Find("/StartBattleButton")
+		if isvalid(startButton) then startButton.Enable = false end
+		for _, move in pairs(self.Moves or {}) do
+			self:WriteActorPosition(move.entity, move.hpText, move.cueText, move.target)
+		end
+		self.Moves = {}
 		self.Generation += 1
 		self.Active = false
 		for _, timer in pairs(self.Timers or {}) do
@@ -105,19 +146,118 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PreparePlacement(ExpeditionPresentationUILogic facade, table preview)
+		-- Enter through Navigate, showing spawn previews without starting the replay clock.
+		facade:SetScreen("NODE")
+		facade:SetCombatPresentation(true)
+		facade.BattlePanel.Enable = true
+		self:Begin(facade, preview)
+		for _, cue in ipairs(preview.cues or {}) do
+			if cue.type == "SPAWN" then
+				self:Spawn(facade, cue)
+				if cue.team == "PARTY" then facade:SetPlacementCell(self.PartyCount, cue.cell) end
+			end
+		end
+		self.Active, self.Preparing = false, true
+		facade.SelectedPlacementUnit = 0
+		local button = self:Find("/StartBattleButton")
+		if isvalid(button) then button.Enable = true end
+		local guide = self:Find("/Guide")
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작" end
+		facade:RefreshPlacementBoard()
+		log("DE-PLACEMENT PREPARATION_READY waitingForStart=true actors=" .. tostring(self.PartyCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartPreparedBattle()
+		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
+		if not self.Preparing or self.StartPending then return end
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
+		if view == nil or view.Run == nil or view.RequestPhase ~= "IDLE" then return end
+		local facade = _ExpeditionPresentationUILogic
+		self.StartPending = true
+		self:RefreshPlacementHighlights()
+		local button = self:Find("/StartBattleButton")
+		if isvalid(button) then button.Enable = false end
+		view:SendCommand("START_COMBAT", _HttpService:JSONEncode({facade.GuardianPlacementCell,
+			facade.ScoutPlacementCell, facade.MagePlacementCell}))
+		log("DE-PLACEMENT START_REQUESTED")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render(table record)
+		-- HP updates must not snap an actor out of an in-flight cell movement.
 		local point = _PlacementCombatGridLogic:Cell(record.cell)
+		local position = Vector2(point.x, point.y)
+		if isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
+			position = record.entity.UITransformComponent.anchoredPosition
+			if record.hp <= 0 then self.Moves[record.entity.Id] = nil end
+		end
+		self:WriteActorPosition(record.entity, record.hpText, record.cueText, position)
 		if isvalid(record.entity) then
-			record.entity.UITransformComponent.anchoredPosition = Vector2(point.x, point.y)
 			record.entity.Enable = record.hp > 0
 		end
 		if isvalid(record.hpText) then
-			record.hpText.UITransformComponent.anchoredPosition = Vector2(point.x, point.y - 28)
 			record.hpText.TextGUIRendererComponent.Text = tostring(record.hp) .. "/" .. tostring(record.maxHp)
 			record.hpText.Enable = record.hp > 0
 		end
-		if isvalid(record.cueText) then
-			record.cueText.UITransformComponent.anchoredPosition = Vector2(point.x, point.y + 100)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WriteActorPosition(Entity actor, Entity hpText, Entity cueText, Vector2 position)
+		-- Move the actor and its labels as one visual unit in UI coordinates.
+		if isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
+		if isvalid(hpText) then hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28) end
+		if isvalid(cueText) then cueText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y + 100) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveActor(Entity actor, Entity hpText, Entity cueText, integer cell, boolean replay)
+		-- Adapt Auto Battler UnitAIWanderComponent.Move's linear progress to the UI board.
+		if not isvalid(actor) then return end
+		if self.Moves == nil then self.Moves = {} end
+		local previous = self.Moves[actor.Id]
+		if previous ~= nil and previous.cell == cell then return end
+		local point = _PlacementCombatGridLogic:Cell(cell)
+		local start = actor.UITransformComponent.anchoredPosition
+		if start.x == point.x and start.y == point.y then
+			self.Moves[actor.Id] = nil
+			return
+		end
+		self.Moves[actor.Id] = {entity = actor, hpText = hpText, cueText = cueText,
+			start = Vector2(start.x, start.y), target = Vector2(point.x, point.y),
+			cell = cell, elapsed = 0, replay = replay}
+		log("DE-PLACEMENT MOVE_BEGIN actor=" .. actor.Name .. " cell=" .. tostring(cell))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
+		if self.Preparing and self.StartPending then
+			local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
+			if view ~= nil and view.RequestPhase == "IDLE" then
+				self.StartPending = false
+				self:RefreshPlacementHighlights()
+				local button = self:Find("/StartBattleButton")
+				if isvalid(button) then button.Enable = true end
+			end
+		end
+		for key, move in pairs(self.Moves or {}) do
+			if not isvalid(move.entity) then
+				self.Moves[key] = nil
+				continue
+			end
+			if move.replay and _CombatReplayDirectorLogic.IsPaused then continue end
+			local speed = move.replay and math.max(0.01, _CombatReplayDirectorLogic.Speed) or 1
+			move.elapsed += delta * speed
+			local progress = math.min(1, move.elapsed / self.CellMoveSeconds)
+			local position = Vector2(move.start.x * (1 - progress) + move.target.x * progress,
+				move.start.y * (1 - progress) + move.target.y * progress)
+			self:WriteActorPosition(move.entity, move.hpText, move.cueText, position)
+			if progress >= 1 then
+				self.Moves[key] = nil
+				log("DE-PLACEMENT MOVE_END actor=" .. move.entity.Name .. " cell=" .. tostring(move.cell))
+			end
 		end
 	end
 
@@ -197,8 +337,9 @@ script PlacementCombatPresenterLogic extends Logic
 		if kind == "SPAWN" then self:Spawn(facade, cue) return end
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
-		if kind == "CELL_MOVE" and record ~= nil and record.team ~= "PARTY" then
+		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.team ~= "PARTY" then
 			record.cell = cue.cell
+			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			self:Render(record)
 			self:MonsterState(record, "move")
 		elseif kind == "WINDUP" or kind == "ATTACK" then

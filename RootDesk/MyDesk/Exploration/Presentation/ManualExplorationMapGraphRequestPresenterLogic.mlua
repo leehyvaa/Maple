@@ -86,8 +86,16 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			view.EventRoot.Enable = plan.eventEnabled
 		end
 		if plan.action == "RENDER" then
+			if view.Run ~= nil and view.Run.combatPreparation ~= nil then
+				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({replay = view.Run.combatPreparation}))
+				return
+			end
 			view:Render()
 		elseif plan.action == "RENDER_AND_PENDING" then
+			if view.Run ~= nil and view.Run.combatPreparation ~= nil then
+				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({replay = view.Run.combatPreparation}))
+				return
+			end
 			view:Render()
 			view:PresentPendingActivityIfNeeded()
 		elseif plan.action == "ANIMATE_MOVE" then

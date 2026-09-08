@@ -324,6 +324,14 @@ script ExpeditionPresentationUILogic extends Logic
 		self:ConnectButton(self.PlacementGuardianButton, function() self:SelectPlacementUnit(1) end)
 		self:ConnectButton(self.PlacementScoutButton, function() self:SelectPlacementUnit(2) end)
 		self:ConnectButton(self.PlacementMageButton, function() self:SelectPlacementUnit(3) end)
+		for index = 1, 3 do
+			local unitIndex = index
+			local avatar = self:GetPlacementAvatar(index)
+			local select = avatar:GetChildByName("SelectButton")
+			if isvalid(select) then self:ConnectButton(select.ButtonComponent, function() self:SelectPlacementUnit(unitIndex) end) end
+		end
+		local start = _PlacementCombatPresenterLogic:Find("/StartBattleButton")
+		if isvalid(start) then self:ConnectButton(start.ButtonComponent, function() _PlacementCombatPresenterLogic:StartPreparedBattle() end) end
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local cellIndex = index
 			local cell = _EntityService:GetEntityByPath(
@@ -391,7 +399,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectPlacementUnit(integer unitIndex)
-		if _PlacementCombatPresenterLogic.Active then return end
+		if not _PlacementCombatPresenterLogic.Preparing or _PlacementCombatPresenterLogic.StartPending then return end
 		if unitIndex < 1 or unitIndex > 3 then return end
 		self.SelectedPlacementUnit = unitIndex
 		self:PlayClick()
@@ -401,7 +409,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlaceSelectedUnit(integer cellIndex)
-		if _PlacementCombatPresenterLogic.Active then return end
+		if not _PlacementCombatPresenterLogic.Preparing or _PlacementCombatPresenterLogic.StartPending then return end
+		if self.SelectedPlacementUnit < 1 or self.SelectedPlacementUnit > 3 then return end
 		if cellIndex < 1 or cellIndex > _PlacementCombatGridLogic.CellCount then return end
 		if self:GetPlacementEnemyName(cellIndex) ~= "" then
 			log("DE-PLACEMENT CELL_ENEMY_OCCUPIED cell=" .. tostring(cellIndex))
@@ -413,8 +422,6 @@ script ExpeditionPresentationUILogic extends Logic
 			return
 		end
 		self:SetPlacementCell(self.SelectedPlacementUnit, cellIndex)
-		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestPlacement(self.GuardianPlacementCell, self.ScoutPlacementCell, self.MagePlacementCell) end
 		self:RefreshPlacementBoard()
 		log("DE-PLACEMENT UNIT_PLACED unit=" .. tostring(self.SelectedPlacementUnit)
 			.. " cell=" .. tostring(cellIndex))
@@ -422,9 +429,10 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshPlacementBoard()
-		if _PlacementCombatPresenterLogic.Active then return end
+		if not _PlacementCombatPresenterLogic.Preparing then return end
+		_PlacementCombatPresenterLogic:RefreshPlacementHighlights()
 		local selector = _PlacementCombatPresenterLogic:Find("/UnitSelector")
-		if isvalid(selector) then selector.Enable = true end
+		if isvalid(selector) then selector.Enable = false end
 		local buttons = { self.PlacementGuardianButton, self.PlacementScoutButton, self.PlacementMageButton }
 		for unitIndex, button in ipairs(buttons) do
 			if button ~= nil and isvalid(button.Entity) and button.Entity.SpriteGUIRendererComponent ~= nil then
@@ -434,7 +442,10 @@ script ExpeditionPresentationUILogic extends Logic
 			local avatar = self:GetPlacementAvatar(unitIndex)
 			if isvalid(avatar) then
 				avatar.Enable = true
-				avatar.UITransformComponent.anchoredPosition = self:GetPlacementCellPosition(self:GetPlacementCell(unitIndex))
+				local presenter = _PlacementCombatPresenterLogic
+				presenter:MoveActor(avatar, presenter:Find("/GridSurface/PartyHP" .. tostring(unitIndex)),
+					presenter:Find("/GridSurface/PartyCue" .. tostring(unitIndex)), self:GetPlacementCell(unitIndex), false)
+				avatar.AvatarGUIRendererComponent.Color = unitIndex == self.SelectedPlacementUnit and Color(1, 0.85, 0.5, 1) or Color(1, 1, 1, 1)
 				avatar.UITransformComponent.RectSize = Vector2(72, 94)
 			end
 		end

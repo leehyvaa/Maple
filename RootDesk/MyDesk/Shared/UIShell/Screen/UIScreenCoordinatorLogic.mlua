@@ -157,6 +157,11 @@ script UIScreenCoordinatorLogic extends Logic
 			-- Claim MANUAL_REPLAY HUD ownership before StartReplay emits BEGIN + spawn HP cues.
 			local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "", "START_MANUAL_REPLAY")
 			local replay = payload ~= nil and payload.replay or nil
+			if replay ~= nil and replay.preparation == true then
+				_CombatReplayDirectorLogic:StopReplay()
+				_PlacementCombatPresenterLogic:PreparePlacement(_ExpeditionPresentationUILogic, replay)
+				return
+			end
 			local presentationKind = replay ~= nil and (replay.presentationKind or "MONSTER") or "MONSTER"
 			_PartyStatusHudUILogic:EnterManualReplay("PREPARE", presentationKind)
 			_CombatReplayDirectorLogic:StartReplay(payloadJson)
