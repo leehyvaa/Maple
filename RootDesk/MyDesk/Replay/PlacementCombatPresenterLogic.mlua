@@ -36,6 +36,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local available = Color(0.3, 0.92, 0.68, 1)
 		local current = Color(1, 0.78, 0.3, 1)
 		local occupied = Color(0.4, 0.46, 0.54, 1)
+		local palettes = {self:BuildHighlightPixels(available), self:BuildHighlightPixels(current), self:BuildHighlightPixels(occupied)}
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local color = neutral
 			if show and not _PlacementCombatGridLogic:IsReserved(index) then
@@ -43,7 +44,15 @@ script PlacementCombatPresenterLogic extends Logic
 				color = occupant == selected and current or (occupant == 0 and available or occupied)
 			end
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
-			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = color end
+			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = neutral end
+			local overlay = self:Find("/GridSurface/Cell" .. tostring(index) .. "/PlacementHighlight")
+			if isvalid(overlay) then
+				overlay.Enable = show and not _PlacementCombatGridLogic:IsReserved(index)
+				if overlay.Enable then
+					local occupant = facade:GetPlacementCellOccupant(index)
+					overlay.PixelGUIRendererComponent:ResetWithColors(16, 16, palettes[occupant == selected and 2 or (occupant == 0 and 1 or 3)])
+				end
+			end
 		end
 		if self.Preparing then
 			local guide = self:Find("/Guide")
@@ -52,6 +61,45 @@ script PlacementCombatPresenterLogic extends Logic
 					or (show and "민트: 배치 가능 · 금색: 현재 위치 · 회색: 아군 점유" or "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작")
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildHighlightPixels(Color color)
+		-- Independent luminous fill/border stays visible over dark source sprites.
+		local pixels = {}
+		for y = 1, 16 do
+			local edge = math.max(0, math.abs(y - 8.5) - 3.5)
+			local width = 7.5 - edge
+			for x = 1, 16 do
+				local inside = math.abs(x - 8.5) <= width
+				local border = math.abs(x - 8.5) >= width - 1 or y == 1 or y == 16
+				pixels[#pixels + 1] = inside and Color(color.r, color.g, color.b, border and 1 or 0.7) or Color(0, 0, 0, 0)
+			end
+		end
+		return pixels
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderBars(table record)
+		if not isvalid(record.hpText) then return end
+		self:RenderBar(record.hpText:GetChildByName("HPBar"), record.hp, record.maxHp, Color(0.25, 0.95, 0.42, 1))
+		if record.team == "PARTY" then
+			self:RenderBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp, Color(0.2, 0.65, 1, 1))
+			local text = record.hpText:GetChildByName("MPValue")
+			if isvalid(text) then text.TextGUIRendererComponent.Text = "MP " .. tostring(record.mp) .. " / " .. tostring(record.maxMp) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderBar(Entity bar, number current, number maximum, Color color)
+		if not isvalid(bar) then return end
+		bar.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(0.04, 0.06, 0.1, 1))
+		local fill = bar:GetChildByName("Fill")
+		if not isvalid(fill) then return end
+		local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
+		fill.Enable = ratio > 0
+		fill.PixelGUIRendererComponent:ResetWithColor(1, 1, color)
+		fill.UITransformComponent.RectSize = Vector2(104 * ratio, 6)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -188,6 +236,7 @@ script PlacementCombatPresenterLogic extends Logic
 			record.hpText.TextGUIRendererComponent.Text = tostring(record.hp) .. "/" .. tostring(record.maxHp)
 			record.hpText.Enable = record.hp > 0
 		end
+		self:RenderBars(record)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -271,6 +320,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
 		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
+			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
 			team = cue.team, monsterId = cue.monsterId or "", dead = false,
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(index)),
@@ -344,6 +394,13 @@ script PlacementCombatPresenterLogic extends Logic
 				record.entity.SpriteGUIRendererComponent.FlipX = right
 				self:MonsterState(record, "move")
 			end
+		elseif kind == "MP" and record ~= nil then
+			record.mp, record.maxMp = cue.mp or 0, cue.maxMp or record.maxMp
+			self:RenderBars(record)
+		elseif kind == "MANA_SKILL" and record ~= nil and not record.dead then
+			record.moving = false
+			_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Heal, true, 1)
+			self:ShowCue(unitId, "테스트 스킬!", Color(0.45, 0.85, 1, 1))
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source, target = self.Units[cue.sourceId], self.Units[cue.targetId]
 			if source ~= nil and not source.dead then
