@@ -168,6 +168,31 @@ def replay_fixture():
 
 
 class OptimizationTests(unittest.TestCase):
+    def test_archive_checksum_matches_legacy_and_bounds_byte_calls(self):
+        h = Harness()
+        storage = h.storage()
+        h.lua.execute('''
+            local s = _ChampionsReplayArchiveStorageLogic
+            local samples = {"", "a", "ab", "abc", string.char(0, 1, 127, 128, 255)}
+            for _, size in ipairs({191, 192, 193, 4097, 32769}) do
+                table.insert(samples, string.rep("x", size))
+            end
+            table.insert(samples, string.rep("한글🗡️", 1000))
+            local rawByte = string.byte
+            for _, sample in ipairs(samples) do
+                local expected = _DeterministicRandomLogic:HashV1(7919, sample)
+                local calls = 0
+                string.byte = function(...)
+                    calls = calls + 1
+                    return rawByte(...)
+                end
+                local actual = s:ComputeArchiveChecksum(sample)
+                string.byte = rawByte
+                assert(actual == expected, "legacy checksum changed")
+                assert(calls == math.floor(#sample / 3) + (#sample % 3), "byte calls not grouped")
+            end
+        ''')
+
     def setUp(self):
         self.h = Harness()
 

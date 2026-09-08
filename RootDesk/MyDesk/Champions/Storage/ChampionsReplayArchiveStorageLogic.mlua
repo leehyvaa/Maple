@@ -229,6 +229,22 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ComputeArchiveChecksum(string encoded)
+		-- Folds three bytes of HashV1(seed=7919) per iteration without changing stored checksums.
+		-- 131^3 * (2^31-2) plus the byte terms stays below 2^53: exact even on doubles.
+		local result = 7919
+		local complete = #encoded - (#encoded % 3)
+		for index = 1, complete, 3 do
+			local a, b, c = string.byte(encoded, index, index + 2)
+			result = (result * 2248091 + a * 17161 + b * 131 + c) % 2147483647
+		end
+		for index = complete + 1, #encoded do
+			result = (result * 131 + string.byte(encoded, index)) % 2147483647
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildChampionshipReplayWrite(string cacheKey, string encoded)
 		-- Publishes all parts and their manifest atomically within the native 20-key transaction limit.
 		local key = self:ChampionshipReplayStorageKey(cacheKey)
@@ -256,7 +272,7 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 		end
 		values[key] = _HttpService:JSONEncode({ storageFormat = "CHAMPIONS_REPLAY_CHUNKS_1",
 			chunkCount = count, payloadBytes = #encoded,
-			checksum = _DeterministicRandomLogic:HashV1(7919, encoded) })
+			checksum = self:ComputeArchiveChecksum(encoded) })
 		return { ok = true, values = values, keys = keys, chunkCount = count }
 	end
 
@@ -392,7 +408,7 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 				table.insert(parts, values[partKey])
 			end
 			raw = table.concat(parts)
-			if #raw ~= replay.payloadBytes or _DeterministicRandomLogic:HashV1(7919, raw) ~= replay.checksum then
+			if #raw ~= replay.payloadBytes or self:ComputeArchiveChecksum(raw) ~= replay.checksum then
 				return { ok = false, code = "CHAMPIONSHIP_REPLAY_PART_MISMATCH", retryable = true, durable = durable }
 			end
 			decodeOk, replay = pcall(function() return _HttpService:JSONDecode(raw) end)

@@ -119,3 +119,8 @@ node tools/msw/audit_release.cjs
 ## 후속 코드 리뷰 — 2026-09-08
 
 `PlayerResourceComponent`의 지원 로직 호출 20곳을 `CreateWorkingCopy()`로 바꿨다. 이전 코드는 `GetData()`가 반환한 공유 캐시를 변경하여, 지원 함수가 실패하거나 payload 없이 반환하면 저장된 바이트와 읽기 캐시가 달라질 수 있었다. 변경은 `ApplySupportPayload`의 명시적 결과 게시로만 확정한다. 브랜치 통합 검증은 별도 후속 기록에서 다룬다.
+
+
+## UI 브랜치 통합 후 검증 (2026-09-08)
+
+이 문서의 당시 결과는 유지한다. 이후 UI 통합에서 추가한 수정, Maker 빌드·런타임 검증, 잔여 릴리스 항목은 [UI 통합 코드 리뷰 및 검증](UI_Branch_Merge_Verification_20260908.md)을 따른다.

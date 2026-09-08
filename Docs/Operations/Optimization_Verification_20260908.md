@@ -79,3 +79,8 @@ log("DE-OPT QA_RESULT " .. _HttpService:JSONEncode(result))
 `Architecture_Guide.md`, 부록 16 UI 계약, 부록 18 TDD, `StateMachine_Matrix.md`를 현재 구현에 맞췄다. `GameDesignDocument.md`와 데이터의 `DATA_EDIT_HERE.md`·`ASSET_EDIT_HERE.md`도 영향 범위를 확인했으며 게임 기획·CSV 값·에셋 변경은 없어 수정하지 않았다. `Archive/`와 `.ai-bridge/`는 변경하지 않았다.
 
 리뷰 보완에서는 `Architecture_Guide.md`, 부록 18 TDD, `StateMachine_Matrix.md`와 이 검증 기록을 갱신했다. 게임 기획·UI 계약·데이터 편집 지침에는 추가 영향이 없다.
+
+
+## UI 브랜치 통합 후 검증 (2026-09-08)
+
+이 문서의 당시 결과는 유지한다. 이후 UI 통합에서 추가한 수정, Maker 빌드·런타임 검증, 잔여 릴리스 항목은 [UI 통합 코드 리뷰 및 검증](UI_Branch_Merge_Verification_20260908.md)을 따른다.

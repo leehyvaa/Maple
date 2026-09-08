@@ -136,3 +136,8 @@ git diff --check
 - RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md: rate 정책 및 판매 종료 SKU 유지 규칙.
 
 기존 게임 수치·보상 기획 의도를 변경하지 않았으며, 자산 편집 문서 영향은 없다. Archive와 .ai-bridge는 수정하지 않았다.
+
+
+## UI 브랜치 통합 후 검증 (2026-09-08)
+
+이 문서의 당시 결과는 유지한다. 이후 UI 통합에서 추가한 수정, Maker 빌드·런타임 검증, 잔여 릴리스 항목은 [UI 통합 코드 리뷰 및 검증](UI_Branch_Merge_Verification_20260908.md)을 따른다.

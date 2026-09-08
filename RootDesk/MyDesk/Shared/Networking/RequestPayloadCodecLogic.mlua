@@ -1,0 +1,63 @@
+@Logic
+script RequestPayloadCodecLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRequestEnvelope(table values)
+		-- Fixed wire limits: 32 KiB aggregate, 16 KiB per string, 512 nodes, eight table levels.
+		local pending = { { value = values, depth = 0 } }
+		local cursor, nodes, bytes = 1, 1, 0
+		while cursor <= #pending do
+			local entry = pending[cursor]
+			cursor = cursor + 1
+			local value, kind = entry.value, type(entry.value)
+			if kind == "table" then
+				if entry.depth >= 8 then return false end
+				for key, child in pairs(value) do
+					if type(key) == "string" then
+						if #key > 80 then return false end
+						bytes = bytes + #key
+					elseif not _CoreSchemaLogic:IsFiniteInteger(key, 1, 512) then return false end
+					nodes = nodes + 1
+					if nodes > 512 then return false end
+					table.insert(pending, { value = child, depth = entry.depth + 1 })
+				end
+			elseif kind == "string" then
+				if #value > 16384 then return false end
+				bytes = bytes + #value
+			elseif kind == "number" then
+				if value ~= value or value == math.huge or value == -math.huge
+					or math.abs(value) > 9007199254740991 then return false end
+				bytes = bytes + 8
+			elseif kind ~= "boolean" and kind ~= "nil" then return false end
+			if bytes > 32768 then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeRequestJson(string raw)
+		-- Bound nesting before the native parser; a short but deeply nested JSON can exhaust its stack.
+		if type(raw) ~= "string" or #raw == 0 or #raw > 16384 then return nil end
+		local depth, quoted, escaped = 0, false, false
+		for index = 1, #raw do
+			local token = string.byte(raw, index)
+			if quoted then
+				if escaped then escaped = false
+				elseif token == 92 then escaped = true
+				elseif token == 34 then quoted = false end
+			elseif token == 34 then quoted = true
+			elseif token == 123 or token == 91 then
+				depth = depth + 1
+				if depth > 8 then return nil end
+			elseif token == 125 or token == 93 then
+				depth = depth - 1
+				if depth < 0 then return nil end
+			end
+		end
+		if quoted or depth ~= 0 then return nil end
+		local ok, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(value) ~= "table" or not self:IsRequestEnvelope(value) then return nil end
+		return value
+	end
+
+end
