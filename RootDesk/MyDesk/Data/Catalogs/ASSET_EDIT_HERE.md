@@ -100,3 +100,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 ### 화면별 도움말 카드
 
 스카우트·자동 탐험 2개 화면의 `ContextHelpButton`/`ContextHelpPanel`과 도감 본문 레이아웃은 `node tools/msw/builders/patch_context_help_ui.cjs`가 UIBuilder로 저작합니다. 기존 화면 빌더를 실행했다면 이 패치를 재적용합니다. 도움말은 소유 창의 자식이며 공통 스킨의 패널·버튼을 사용합니다. 문구는 `HelpTopicData` 및 `LocaleAdventureData`에서 수정합니다.
+
+## 메인 메뉴 원정대 헤더
+
+`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 공식 리소스 검색에서 확인한 흰색 원형 스프라이트 `2bb44432852d428fb2f0096de736cb28`(40×40)을 바탕/채움/안쪽 원에 사용한다. 채움은 Radial360이며 색은 `#57D6C1`, 비어 있는 링은 `#718299`다. 탐험대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.

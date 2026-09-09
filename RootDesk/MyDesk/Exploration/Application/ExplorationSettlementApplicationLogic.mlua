@@ -190,8 +190,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local characters, inventory = owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.PlayerInventoryComponent")
 		local history = owner:GetComponent("script.RunHistoryComponent")
 		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if runState == nil or resources == nil or characters == nil
-			or inventory == nil or history == nil or factOutbox == nil then
+			or inventory == nil or history == nil or factOutbox == nil or core == nil then
 			return { ok = false, code = "SETTLEMENT_DOMAIN_MISSING", version = expectedVersion, mutated = false }
 		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -200,7 +201,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
-			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
+			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
 		})
 		if not unitOfWork.ok then return runState:Failure(unitOfWork.code, expectedVersion) end
 		local prepared = runState:PrepareRunClaim(ownerProfileCode, runId, expectedVersion)
@@ -231,6 +233,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				runState:RestorePayload(runState:EncodeData(data, "SETTLEMENT_BLOCKED"))
 				result = runState:Failure(settlement.code, data.version)
 			else
+				core:GrantExpeditionExperience(settlement.settlement, data.run.rewardMode or "STANDARD")
 				result = runState:CommitRunClaim(data, clientActionId, settlement)
 				characters:ClearRunLock(runId)
 				result.gold = resources:GetData().gold
@@ -238,7 +241,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		if result ~= nil and result.ok then
 			self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode)
-			if not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
+			if not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
+				and not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ subjectProfileCode = ownerProfileCode,
 					dimensions = { runId = runId }, sourceOperationId = clientActionId,
 					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
@@ -354,6 +358,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			return { result = { ok = false, code = archive.code, mutated = false, job = retryJob },
 				refreshed = refreshed }
 		end
+		domains.core:GrantExpeditionExperience(settled.settlement, job.rewardMode or "STANDARD")
 		job.state = "SETTLEMENT"
 		job.version += 1
 		-- Replay/report branches contain optional empty tables; normalize before the pending payload encode.
@@ -395,7 +400,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 				pending:ReplaceData(data)
 			end
 		end
-		if result ~= nil and result.ok then
+		if result ~= nil and result.ok and result.mutated and result.job ~= nil
+			and (result.job.rewardMode or "STANDARD") ~= "PRACTICE" then
 			local factId = result.job ~= nil and result.job.jobId or jobId
 			if not _GameplayFactOutboxLogic:Stage(owner, "auto-clear:" .. tostring(factId), "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ dimensions = { jobId = tostring(factId) },
@@ -441,19 +447,21 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local history = owner:GetComponent("script.RunHistoryComponent")
 		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if pending == nil or resources == nil or inventory == nil or characters == nil
-			or history == nil or factOutbox == nil then
+			or history == nil or factOutbox == nil or core == nil then
 			return self:AutoEnvelope({ ok = false, code = "SETTLEMENT_DOMAIN_MISSING" }, "")
 		end
 		local domains = { pending = pending, resources = resources, inventory = inventory,
-			characters = characters, history = history }
+			characters = characters, history = history, core = core }
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
-			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
+			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
 		})
 		if not unitOfWork.ok then
 			return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "")
@@ -485,4 +493,3 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 end
-

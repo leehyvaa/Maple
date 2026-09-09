@@ -68,6 +68,23 @@ script PlayerCoreDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetExpeditionProgression()
+		return _ExpeditionProgressionDomainLogic:Project(self:GetData())
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GrantExpeditionExperience(table settlement, string rewardMode)
+		local data = self:CreateWorkingCopy()
+		if data == nil then return end
+		local result = _ExpeditionProgressionDomainLogic:ApplySettlement(data, settlement, rewardMode)
+		if result.changed then
+			self:ReplaceData(data)
+			log("DE-EXPEDITION LEVEL_XP from=" .. tostring(result.fromLevel)
+				.. " level=" .. tostring(result.level) .. " gained=" .. tostring(result.gainedXp))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean GrantEmblem(string emblemId)
 		-- Adds one event-granted mark to the account. Idempotent, because a mail claim or an
 		-- event grant can be retried and must not stack duplicate ids in the payload.

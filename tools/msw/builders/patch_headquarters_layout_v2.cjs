@@ -235,4 +235,4 @@ if (rechIdx >= 0) {
 
 b.write('ui/HeadquartersUI.ui');
 console.log('HQ_LAYOUT entities=' + b.listEntities().length);
-
+require('./patch_expedition_header.cjs').patchExpeditionHeader();

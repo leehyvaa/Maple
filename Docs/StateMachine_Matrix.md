@@ -223,7 +223,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 |---|---|---|---|---|
 | `UNCONFIGURED` | HOME 리그 스냅샷 도착 | `profile.configured == false`이고 이 클라이언트 세션에서 아직 안내하지 않음 | `ProfilePrompted` 래치, `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `UNCONFIGURED` | HOME 리그 스냅샷 재도착 | 같은 세션에서 이미 안내함 | 없음 — 미설정 계정이 화면에 갇히지 않는다 | `UNCONFIGURED` |
-| `UNCONFIGURED` / `CONFIGURED` | HOME 시설 바로가기 영역 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
+| `UNCONFIGURED` / `CONFIGURED` | HOME 상단 이름 옆 설정 또는 시설 바로가기 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true`이고 `envelope.clientActionId == PendingRequestId` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
 | `EDITING` / `SUBMITTING` | Get/Set 응답 | `envelope.clientActionId != PendingRequestId` | 상태를 바꾸지 않고 `DE-PROFILE RESPONSE_IGNORED` 기록 | 현재 상태 유지 |
 | `EDITING` | 미보유 마크 슬롯 선택 | `option.unlocked ~= true` | 미보유 문구 표시, 선택은 바뀌지 않음 | `EDITING` |
@@ -297,3 +297,21 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | RELEASE_PENDING | Local save result uncertain or write in progress | LoadSucceeded=false or WriteInProgress=true | Preserve reservation until reload/confirmed save state | RELEASE_PENDING |
 
 The account RPC queue admits at most 16 waiting requests, captures engine caller identity before deferring work, and rechecks the owning Bridge before execution. A thrown application call blocks unsafe follow-up saves. These rows describe authored server behavior; native Maker/Published execution remains to be verified as recorded in [Security_Hardening_20260908.md](Operations/Security_Hardening_20260908.md).
+
+## 원정대 레벨 및 결산 안내
+
+| 현재 상태 | 사건 | 조건 | 처리 | 다음 상태 |
+|---|---|---|---|---|
+| Lv N / XP x | 수동·자동 결산 COMPLETE | 일반 보상이며 해당 결산 XP 영수증 없음 | PlayerCore와 결산 영수증을 보상 UoW에 함께 저장; +10 XP(임시), N×100 도달마다 승급 및 잔여 XP 이월 | 갱신된 레벨·XP |
+| 결산 연출 / 캐릭터 성장 선택 | 성장 큐 종료 | 미해결 성장 없음, 현재 레벨 > 확인 레벨·이번 세션 표시 레벨 | SHOW_EXPEDITION_LEVEL_UP Navigate → 안내 팝업 | 안내 대기 |
+| 안내 대기 | 확인 | 현재 서버 레벨 이하의 유효한 정수 | RequestAcknowledgeExpeditionLevel로 확인 레벨 단조 증가 저장; 지정된 복귀 경로 실행 | 정상 화면 |
+| 임의 상태 | 중복 결산 / 연습 / 취소 / 미완료 | XP 지급 대상 아님 | 원정대 XP 유지 | 기존 상태 |
+
+### 임무·업적 상태 (2026-09-10)
+| 대상 | 전이 | 조건 |
+|---|---|---|
+| 일일임무 | IN_PROGRESS → COMPLETABLE | 목표 충족 즉시 activityPoints 자동 적립; 별도 수령 불가 |
+| 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
+| 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
+| 일일 초기화 | 오늘 임무·점수 보상 → IN_PROGRESS | UTC 00:00(한국시간 09:00), 출석 완료분은 새 날짜 로그인에서 다시 반영 |
+| 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |

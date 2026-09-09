@@ -1,6 +1,11 @@
 @Logic
 script PostSettlementGrowthQueueLogic extends Logic
 
+	property integer PresentedLevel = 1
+	property integer PendingAckLevel = 0
+	property string PendingAckRequest = ""
+
+
 	property boolean Active = false
 
 	property boolean WaitingResolve = false
@@ -35,7 +40,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearActiveWithoutNavigate()
-		-- Clears queue state while leaving the current settlement screen alone.
+		-- Account-level notice follows all character growth choices.
+		self:FinishSettlement(self.Snapshot, self.ReturnAction, false)
 		self.Active = false
 		self.WaitingResolve = false
 		self.WaitingLoad = false
@@ -139,6 +145,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 	method void FinishQueue()
 		-- Finishes the queue and navigates to the configured return screen.
 		local action = self.ReturnAction ~= "" and self.ReturnAction or "OPEN_DUNGEON_EXPEDITION"
+		local notice = self:FinishSettlement(self.Snapshot, action, true)
 		self.Active = false
 		self.WaitingResolve = false
 		self.WaitingLoad = false
@@ -150,7 +157,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.CurrentOfferId = ""
 		self.LastResolvedOffer = nil
 		log("DE-GROWTH-Q FINISH action=" .. tostring(action))
-		_UIScreenStateLogic:Navigate(action, "")
+		if not notice then _UIScreenStateLogic:Navigate(action, "") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -362,6 +369,64 @@ script PostSettlementGrowthQueueLogic extends Logic
 				self:ContinueQueue()
 			end
 			return
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean FinishSettlement(table snapshot, string returnAction, boolean navigateAfter)
+		if self:CountPendingOffers(snapshot) > 0 then return false end
+		local expedition = snapshot ~= nil and snapshot.expedition or nil
+		local progress = expedition ~= nil and expedition.progression or nil
+		if progress == nil then return false end
+		local level = progress.level or 1
+		if level <= math.max(progress.acknowledgedLevel or 1, self.PresentedLevel) then return false end
+		_UIScreenStateLogic:Navigate("SHOW_EXPEDITION_LEVEL_UP", _HttpService:JSONEncode({
+			level = level, returnAction = returnAction, navigateAfter = navigateAfter }))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowLevelUp(string payloadJson)
+		local payload = _HttpService:JSONDecode(payloadJson)
+		local level = payload.level or 1
+		local shown = _NoticePopupLogic:ShowNotice({
+			message = _PresentationCopyCatalogLogic:Text("ui.expeditionheader.002") .. "\n" .. tostring(level),
+			reason = "EXPEDITION_LEVEL_UP", dedupKey = "expedition-level-" .. tostring(level),
+			resetPolicy = "KEEP_ONCE", onConfirm = function()
+				self.PendingAckLevel = level
+				self:SendAcknowledgement()
+				if payload.navigateAfter then _UIScreenStateLogic:Navigate(payload.returnAction, "") end
+			end })
+		if shown then
+			self.PresentedLevel = math.max(self.PresentedLevel, level)
+		elseif payload.navigateAfter then
+			_UIScreenStateLogic:Navigate(payload.returnAction, "")
+		end
+		log("DE-EXPEDITION LEVEL_NOTICE level=" .. tostring(level) .. " shown=" .. tostring(shown))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendAcknowledgement()
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) or self.PendingAckLevel <= 0 or self.PendingAckRequest ~= "" then return end
+		---@type GameRequestBridgeComponent
+		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
+		if bridge == nil then return end
+		self.PendingAckRequest = "expedition-level-ack-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeProfileLogic:RequestAcknowledgeExpeditionLevel(bridge, self.PendingAckLevel, self.PendingAckRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnExpeditionLevelAcknowledged(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		if event.Action == "AcknowledgeExpeditionLevel" and envelope.clientActionId == self.PendingAckRequest then
+			self.PendingAckRequest = ""
+			if envelope.ok then self.PendingAckLevel = 0 end
+		elseif envelope.ok and (event.Action == "Load" or event.Action == "GetResourceHud") then
+			self:SendAcknowledgement()
 		end
 	end
 

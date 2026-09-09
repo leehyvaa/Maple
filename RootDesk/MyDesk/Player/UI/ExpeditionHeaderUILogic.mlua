@@ -1,0 +1,67 @@
+@Logic
+script ExpeditionHeaderUILogic extends Logic
+
+	property Entity HeaderRoot = "ad3f7d26-fb82-4b6c-b0a1-b5fdc70be790"
+	property TextGUIRendererComponent LevelText = "3234bed2-2bfd-4c35-a1ac-424d88e717a6"
+	property SpriteGUIRendererComponent ExperienceFill = "eb67ed71-551c-40c7-9740-cfc608b3b893"
+	property SpriteGUIRendererComponent Emblem = "979570e2-4f19-4cb7-82a0-fc81ac69ade8"
+	property TextGUIRendererComponent NameText = "dc14a23e-f5af-4352-b468-ba0516986548"
+	property ButtonComponent ProfileButton = "468047c0-16e3-434c-b06f-eba1dd655474"
+	property any ProfileHandler = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self:ResetSession()
+		self.ProfileHandler = self.ProfileButton.Entity:ConnectEvent(ButtonClickEvent, self.EditProfile)
+		log("DE-EXPEDITION HEADER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Header display is hydrated by the next authoritative HUD projection.
+		self.LevelText.Text = "1"
+		self.ExperienceFill.FillAmount = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EditProfile()
+		_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", _HttpService:JSONEncode({ returnAction = "OPEN_PRODUCT_HOME" }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(table expedition)
+		if expedition == nil then return end
+		local progress = expedition.progression or {}
+		self.LevelText.Text = tostring(progress.level or 1)
+		self.ExperienceFill.FillAmount = math.max(0, math.min(1, progress.fill or 0))
+		local name = tostring(expedition.name or "")
+		self.NameText.Text = name ~= "" and name or _PresentationCopyCatalogLogic:Text("ui.expeditionheader.001")
+		local width = math.max(24, math.min(212, self.NameText:GetPreferredWidth(self.NameText.Text)))
+		self.NameText.Entity.UITransformComponent.RectSize = Vector2(width, 64)
+		self.ProfileButton.Entity.UITransformComponent.anchoredPosition = Vector2(width - 35, 0)
+		self.Emblem.ImageRUID = DataRef(_LeagueEmblemCatalogLogic:GetEmblemRuid(expedition.emblemId or ""))
+		log("DE-EXPEDITION HEADER_RENDER level=" .. self.LevelText.Text
+			.. " fill=" .. tostring(self.ExperienceFill.FillAmount) .. " name=" .. self.NameText.Text)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnHeaderRequestResult(UIPresentationEvent event)
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		if not envelope.ok then return end
+		if event.Action == "Load" or event.Action == "GetResourceHud" then
+			local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			if snapshot ~= nil then self:Apply(snapshot.expedition) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.ProfileHandler ~= nil and isvalid(self.ProfileButton) then
+			self.ProfileButton.Entity:DisconnectEvent(ButtonClickEvent, self.ProfileHandler)
+		end
+		self.ProfileHandler = nil
+	end
+end

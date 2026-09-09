@@ -618,4 +618,14 @@ script PlayerDBManagerComponent extends Component
 		return result
 	end
 
+	@ExecSpace("ServerOnly")
+	method table BuildExpeditionHeader()
+		-- Read account-owned state at the persistence component boundary for the public DTO.
+		local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
+		if core == nil then return nil end
+		local profile = _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile())
+		profile.progression = core:GetExpeditionProgression()
+		return profile
+	end
+
 end

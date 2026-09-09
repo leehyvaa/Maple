@@ -696,3 +696,4 @@ console.log(
     entities: b.listEntities().length,
   }),
 );
+require('./patch_expedition_header.cjs').patchExpeditionHeader();

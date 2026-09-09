@@ -24,6 +24,20 @@ script GameRequestBridgeProfileLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestAcknowledgeExpeditionLevel(GameRequestBridgeComponent s, integer level, string clientActionId)
+		if not _CoreSchemaLogic:IsRequestInteger(level) then return end
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAcknowledgeExpeditionLevel", function()
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AcknowledgeExpeditionLevel", callerUserId,
+				clientActionId, function()
+					return _ExpeditionProfileApplicationLogic:AcknowledgeLevel(s.Entity, level)
+				end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestSetExpeditionProfile(GameRequestBridgeComponent s, string expeditionName,
 			string emblemId, string clientActionId)
 		-- Verify caller ownership before reading the supplied component.

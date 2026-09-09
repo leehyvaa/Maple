@@ -242,9 +242,15 @@ PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFI
 
 WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enabled만 false로 전환하고 행과 productId·grantItemId·grantQuantity를 유지합니다. 서버는 disabled CHARGE 정의도 구매 이행용 인덱스에 남겨 지연/중복 결제 콜백을 처리합니다. 과거 SKU ID 재사용이나 지급 정의 변경은 금지하며 새 상품은 새 ID로 등록합니다. 기존 영수증의 실지급량은 현재 카탈로그 수량으로 재계산하지 않습니다.
 
+
 탐험 가속권 및 개인 거점 장식은 폐지했다. 해당 상품·재화·장식 카탈로그·지급 규칙을 재생성하지 않는다. `AllianceShopData`는 판매 항목이 없어 헤더만 있으며 manifest 최소 행 수 0을 허용한다.
 
 월정액의 자동 슬롯 추가 혜택 및 자동 탐험 시간 상·하한 규칙은 폐지했다. `PersistenceCodecAliasData`의 `autoSlotBonus` 두 항목은 이미 저장된 압축 키의 해석을 위한 고정 사전이므로 삭제·재번호화하지 않는다. 신규 혜택 계산 및 클라이언트 응답에는 이 필드를 생성하지 않는다.
+
+## 원정대 레벨 경험치 (임시 밸런스)
+
+`SettlementRuleData.csv`의 `EXPEDITION_SETTLEMENT_XP=10`은 일반 수동·자동 탐험 결산 1회당 계정 XP다. `EXPEDITION_LEVEL_XP_STEP=100`은 다음 레벨까지 `현재 레벨 × 이 값`을 요구한다. 연습·취소·중복 결산은 제외하며 초과 XP는 이월한다. 캐릭터 경험치와 독립된 값이다. 이 두 행만 바꾸면 지급량과 성장 속도를 조정할 수 있다. `ui.expeditionheader.*` 문구는 `LocaleHeadquartersData.csv`가 소유한다.
+
 
 ### 월정액 구매·일일 지급·정산 정책 (2026-09-10)
 
@@ -254,3 +260,8 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - 일반 수동·자동 탐험 시작 시 `dungeonConvenience.mesoMultiplierBp`를 10000 또는 15000으로 고정한다. 정산 시 마석 환산분을 포함한 기본 메소 전체에 적용하고 소수점은 버린다. 연습전과 챔피언스 리그에는 적용하지 않는다. 기존 저장 정산은 재산출하지 않는다.
 - 결산 하단에서 마석 환산 → 기본 메소 확정 → 작은 `x1.5` 표시 → 0.85초 추가 카운트업 → 기존 메소 아이콘의 상단 HUD 비행 → HUD 숫자 반영 순으로 재생한다. 비구독자는 배율 단계를 건너뛴다. 닫기 시 타이머와 연출을 취소한다.
 - 현재 상품·경험치·보상 트랙으로서의 시즌패스는 제거했다. 과거 저장값은 읽을 때 제거하고 압축 저장 사전의 기존 슬롯은 하위 호환을 위해 유지한다. 월정액 보급품 증가 및 자동 슬롯 추가 혜택은 없다.
+
+### 임무와 업적 편집 (2026-09-10)
+`ObjectiveDefinitionData.csv`의 목표값(`targetValue`와 `conditionsJson` 내부 targetValue를 함께), 보상(`rewardJson`, 권장 `{"items":{"gold":500}}`), 순서와 enabled를 편집한다. 제목/설명은 `LocaleLiveServiceData.csv`의 해당 title/description 키로 관리한다. 기존 objectiveId는 수령 상태의 식별자이므로 재사용하지 않는다.
+일일임무는 kind=QUEST, cycle=DAY, parentObjectiveId=DAILY, activityPoints=10~20, rewardJson={}이다. 점수 보상은 factType=DAILY_POINTS, parentObjectiveId=DAILY_REWARDS, activityPoints=0이다. 업적은 kind=ACHIEVEMENT, cycle=NONE, activityPoints=0이다. 현재 투영은 단일 누적 조건을 사용하며 각 단계에 독립 ID를 둔다. 지원 누적은 LOGIN, DUNGEON_CLEAR, CHARACTER_RECRUIT, CHARACTER_RETIRE, CHARACTER_PROMOTE, EQUIPMENT_EQUIP이고 EXPEDITION_LEVEL은 현재 원정대 레벨이다.
+기본 일일임무: 출석 1회 10점, 탐험 1/3/5/10회 각 20점, 장비 장착 1회 10점, 캐릭터 영입 1회 20점(총 120점; 최종 보상 요구 100점). 점수 보상은 40/60/80/100점에 골드 500/750/1000/1500. 초기화는 한국시간 매일 09:00이다.

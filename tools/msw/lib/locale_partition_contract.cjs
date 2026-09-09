@@ -50,7 +50,7 @@ const CONTRACT = Object.freeze({
         "ui.league.", "league_tier.", "league_theme.", "league_team.",
         // The expedition identity (name + mark) is set from the product-home first-play gate,
         // and league_emblem.* names the crests the picker shows.
-        "ui.profile.", "league_emblem.",
+        "ui.profile.", "ui.expeditionheader.", "league_emblem.",
       ]),
     }),
     Object.freeze({

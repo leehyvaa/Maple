@@ -61,6 +61,26 @@ script ExpeditionProfileApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table AcknowledgeLevel(Entity owner, integer level)
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		if core == nil then return self:Failure("PROFILE_DOMAIN_MISSING") end
+		local current = core:GetExpeditionProgression()
+		if level < 1 or level > current.level then return self:Failure("INVALID_LEVEL") end
+		if level <= current.acknowledgedLevel then return { ok = true, code = "OK", level = level } end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
+		})
+		if not unitOfWork.ok then return self:Failure(unitOfWork.code or "PROFILE_SAVE_UNAVAILABLE") end
+		local data = core:CreateWorkingCopy()
+		if _ExpeditionProgressionDomainLogic:Acknowledge(data, level) then core:ReplaceData(data) end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "EXPEDITION_LEVEL_ACK", forceSave = false })
+		if not committed.ok then return self:Failure(committed.code or "PROFILE_SAVE_FAILED") end
+		log("DE-EXPEDITION LEVEL_ACK level=" .. tostring(level))
+		return { ok = true, code = "OK", level = level }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SetProfile(Entity owner, string expeditionName, string emblemId, string clientActionId)
 		-- Validates and commits one identity change. This is the same path for first-play setup and
 		-- for a later rename, so there is no "already configured" gate: the identity is editable

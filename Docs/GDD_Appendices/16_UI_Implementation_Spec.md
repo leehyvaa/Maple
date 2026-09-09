@@ -75,6 +75,12 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 - **자동진행 여부는 진행 스택을 고른다.** 미체크는 수동 노드 탐험(`OPEN_MANUAL`), 체크는 일반 탐험과 같은 자동 파견 화면(`OPEN_AUTO`)으로 보낸다. 선택은 `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`로 넘어가 pending match의 `progressMode`(`MANUAL`/`AUTO`)로 저장되며, 정산도 그 모드에서만 일어난다(수동은 `ClaimResult`, 자동은 `ClaimAutoExploration`). 이미 열린 매치를 재진입할 때는 저장된 모드를 그대로 따른다 — 진행권을 이미 쓴 뒤에 모드를 갈아타지 못한다.
 - 새 매치 시작 시 진행권 1장이 소모된다. `MANUAL`은 다른 ActiveRun이 있으면 진행권 소모 전에 `LEAGUE_RUN_IN_PROGRESS`로 차단하고, 통과하면 같은 `RequestStartLeagueMatch`의 **후속 2단계**에서 run을 시작한다. 같은 pending match와 일치하는 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED` run이 남아 있으면 진행권이나 run을 다시 만들지 않고 기존 수동 탐험 또는 정산 화면으로 이어간다. pending의 소대·던전·대원·시작 action이 현재 run과 다르면 자동 복구하거나 취소하지 않고 `LEAGUE_MATCH_ALREADY_OPEN`으로 차단한다. 새 run 응답은 `StartRun` 결과의 `payloadJson.run`을 디코드해 전달하며, run payload가 없으면 `AbortMatch`로 진행권을 환불하고 `LEAGUE_RUN_PAYLOAD_MISSING`을 표시한다. `AUTO`는 자동 파견 화면이 에너지와 잡을 직접 소유하므로 리그가 run을 미리 만들지 않고, 재진입 시 같은 던전을 다시 건네 파견을 다시 시도하게 한다. 그 밖의 서버 실패도 화면을 닫지 않고 실패 코드를 표시한다.
 
+### 2.2.1 메인 메뉴 계정 헤더
+
+`ExpeditionHeader`는 HOME에서만 표시한다. 왼쪽부터 78px 레벨 링(62px 안쪽 원과 숫자), 52px 마크, 탐험대 이름, 42px 정사각형 대각선 세 줄 설정 아이콘을 배치한다. 설정의 입력 영역은 72×80px이다. 링은 `SpriteGUIRendererComponent`의 Filled / Radial360 / FillOrigin=2 / FillClockWise=true이며 `FillAmount = xp / requiredXp`로 표시한다. HOME의 기존 `HeaderText` 제목은 숨긴다. 다른 본부 섹션은 기존 제목을 사용한다.
+
+`patch_expedition_header.cjs`가 UIBuilder로 배치와 런타임 UUID 바인딩을 생성한다. 본부 생성기와 v2 배치 패치의 마지막 단계에서도 실행해 재생성 시 헤더를 유지한다. 캐릭터 성장 큐 종료 후 `SHOW_EXPEDITION_LEVEL_UP` 액션이 공용 NoticePopup에 `원정대 레벨이 올랐습니다!`와 도달 레벨을 표시한다. 확인한 뒤 원래 복귀 액션을 실행하고, 확인 레벨은 서버에 저장한다.
+
 ### 2.3 탐험대 이름·마크 화면 (`ExpeditionProfileUI`)
 
 계정의 탐험대 이름과 마크를 정하는 화면이다. 첫 플레이 지정과 이후 변경이 **같은 화면·같은 서버 경로**를 쓴다.
@@ -88,7 +94,7 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 - `Confirm`은 `Submitting` 논리 가드와 `ConfirmButton.Enable=false`를 함께 써 중복 요청을 막는다. Get/Set 응답은 Bridge가 원 `clientActionId`를 되돌려 주며, 화면은 현재 `PendingRequestId`와 정확히 일치하는 응답만 적용하고 늦게 도착한 응답은 `DE-PROFILE RESPONSE_IGNORED`로 버린다.
 - 진입은 `_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", "")`만 쓴다. 두 진입점이 이 한 경로로 모인다.
   - **첫 플레이 게이트**: HOME 리그 스냅샷의 `profile.configured`가 `false`면 `HeadquartersLeaguePresenterLogic:PromptProfileIfUnset`이 이 화면으로 보낸다. **클라이언트 세션당 1회만 발동한다** — 닫기가 `OPEN_PRODUCT_HOME`으로 돌아가고 HOME 진입이 리그를 다시 조회하므로, 래치(`ProfilePrompted`)가 없으면 미설정 계정이 이 화면을 영구히 반복하고 플레이어가 거절할 수 없다.
-  - **상시 진입점**: HOME 시설 바로가기 영역의 `LeagueProfileButton`(`탐험대 이름·마크`). 게이트가 1회로 끝나므로 이후 변경은 이 버튼이 유일한 경로다.
+  - **상시 진입점**: HOME 시설 바로가기 영역의 `LeagueProfileButton`(`탐험대 이름·마크`). 상단 이름 오른쪽 `ExpeditionHeader/ProfileButton`에서도 같은 `OPEN_EXPEDITION_PROFILE` Navigate로 진입한다.
 - 미설정 상태로 닫는 것을 허용한다. 이름이 비면 순위표는 로컬라이즈된 생성 팀명으로 폴백하므로 빈 이름이 화면에 노출되지 않는다.
 
 ### 2.4 리그 매치 결산 화면 (`LeagueMatchSettlementUI`)
@@ -442,3 +448,6 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 정비 화면의 장비/창고 가상 셀·선택 표시·버튼 연결·예약 모션은 `ExpeditionMaintenanceGridPresenterLogic`이 소유한다. 화면은 DTO와 선택 콜백으로 연결하고 `ResetSession()`에서 그리드 수명을 끝낸다. 모달 경로와 세션 정리 콜백은 `UIScreenRegistryLogic`의 같은 항목에 등록하며 화면 진입은 계속 `Navigate` 경로만 사용한다.
 
 월정액 결산은 하단 기본 메소 확정 뒤 작은 `x1.5` 표시와 0.85초 추가 카운트업을 재생하고 기존 상단 메소 HUD 비행 연출을 이어간다. 월정액 구매는 상점 CASH 탭에서 월드코인으로 처리하며 미등록 상품은 판매 준비 중으로 표시한다.
+
+### QuestAchievementUI 팝업 예외 (2026-09-10)
+기존 L형 전체 화면 확대 규칙에서 `QuestAchievementUI`를 제외한다. 현재 창은 1480×800, 중심 (0, -40), 배율 1이며 `build_objectives_ui.cjs`가 재생성을 담당한다. 상단 일일임무/업적 탭, 왼쪽 304×550 요약, 오른쪽 1080×550 재활용 스크롤 목록, 하단 상태/모두 받기로 구성한다. 업적 행 아래 540px 게이지는 현재값/목표값 비율로 채우고 텍스트 수치도 함께 표시한다. 기존 `Detail/ProgressBar`와 분리 상세 패널은 사용하지 않는다. 보상 버튼을 누르면 공용 안내 팝업으로 미리보기한다.

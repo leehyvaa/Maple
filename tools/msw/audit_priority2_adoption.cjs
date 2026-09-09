@@ -46,7 +46,8 @@ for (const required of ["ScreenRoot/SafeArea/Window/GeneralTab", "ScreenRoot/Saf
   if (![...mailboxPaths].some((entityPath) => entityPath.endsWith(`/${required}`))) failures.push(`MAILBOX_SHELL_MISSING:${required}`);
 }
 const objectiveUi = UIBuilder.read("ui/QuestAchievementUI.ui");
-if (!objectiveUi.hasComponent("ScreenRoot/SafeArea/Window/Detail/ProgressBar", "script.UIFilledProgressBar")) failures.push("OBJECTIVE_OFFICIAL_PROGRESS_BAR_MISSING");
+if (!objectiveUi.hasComponent("ScreenRoot/SafeArea/Window/ObjectiveList", "script.RecycleScrollView")) failures.push("OBJECTIVE_RECYCLER_MISSING");
+if (!objectiveUi.hasComponent("ScreenRoot/SafeArea/Window/ObjectiveList/ItemTemplate/Gauge/Fill", "MOD.Core.SpriteGUIRendererComponent")) failures.push("OBJECTIVE_ROW_PROGRESS_GAUGE_MISSING");
 
 const persistenceRows = rows("RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv");
 for (const key of ["QuestProgress", "AchievementProgress", "GeneralMail", "GameplayFactOutbox"]) {

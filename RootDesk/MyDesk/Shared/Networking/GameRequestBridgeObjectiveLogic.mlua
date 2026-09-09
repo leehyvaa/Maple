@@ -39,6 +39,8 @@ script GameRequestBridgeObjectiveLogic extends Logic
 		-- Field-by-field encoding keeps engine-backed nested tables out of JSONEncode.
 		return "{\"objectiveId\":" .. self:EncodeString(row.objectiveId or "")
 			.. ",\"kind\":" .. self:EncodeString(row.kind or "")
+				.. ",\"activityPoints\":" .. self:EncodeNumber(row.activityPoints or 0)
+				.. ",\"factType\":" .. self:EncodeString(row.factType or "")
 			.. ",\"title\":" .. self:EncodeString(row.title or "")
 			.. ",\"description\":" .. self:EncodeString(row.description or "")
 			.. ",\"value\":" .. self:EncodeNumber(row.value)
@@ -70,8 +72,9 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	method void GetObjectives(GameRequestBridgeComponent bridge, string userId, string requestId)
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetObjectives", userId, requestId, function()
 			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
-			local rows = _ObjectiveProgressLogic:BuildSnapshot(bridge.Entity)
-			local payloadJson = "{\"objectives\":" .. self:EncodeArray(rows) .. "}"
+			_GameplayFactOutboxLogic:OnAccountLogin(bridge.Entity)
+				local rows = _ObjectiveProgressLogic:BuildSnapshot(bridge.Entity)
+			local payloadJson = "{\"requestId\":" .. self:EncodeString(requestId) .. ",\"objectives\":" .. self:EncodeArray(rows) .. "}"
 			return { ok = true, code = "OK", payloadJson = payloadJson, version = 2 }
 		end)
 	end
@@ -80,7 +83,9 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	method void ClaimObjective(GameRequestBridgeComponent bridge, string userId, string objectiveId, string clientActionId)
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimObjective", userId, clientActionId, function()
 			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
-			return _ObjectiveProgressLogic:Claim(bridge.Entity, objectiveId, clientActionId)
+			local result = _ObjectiveProgressLogic:Claim(bridge.Entity, objectiveId, clientActionId)
+			result.payloadJson = "{\"requestId\":" .. self:EncodeString(clientActionId) .. ",\"result\":" .. (result.payloadJson or "{}") .. "}"
+			return result
 		end)
 	end
 
@@ -88,7 +93,9 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	method void ClaimAllObjectives(GameRequestBridgeComponent bridge, string userId, string kind, string clientActionId)
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAllObjectives", userId, clientActionId, function()
 			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
-			return _ObjectiveProgressLogic:ClaimAll(bridge.Entity, kind, clientActionId)
+			local result = _ObjectiveProgressLogic:ClaimAll(bridge.Entity, kind, clientActionId)
+			result.payloadJson = "{\"requestId\":" .. self:EncodeString(clientActionId) .. ",\"result\":" .. (result.payloadJson or "{}") .. "}"
+			return result
 		end)
 	end
 

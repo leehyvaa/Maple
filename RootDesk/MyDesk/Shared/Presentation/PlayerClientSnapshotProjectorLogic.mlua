@@ -44,6 +44,13 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
+	method table BuildExpeditionHeader(Entity owner)
+		---@type PlayerDBManagerComponent
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		return manager ~= nil and manager:BuildExpeditionHeader() or nil
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildScreenDataJson(Entity owner, string scope)
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if resources == nil then return "" end
@@ -51,7 +58,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		if scope == "RESOURCE_HUD" then
 			resources:RefreshEnergy(DateTime.UtcNow.Elapsed)
 			local data = resources:GetData()
-			result = { gold = data.gold, energy = data.energy, wallet = data.wallet }
+			result = { gold = data.gold, energy = data.energy, wallet = data.wallet,
+				expedition = self:BuildExpeditionHeader(owner) }
 		elseif scope == "ENGRAVING" then
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 			if inventory == nil then return "" end
@@ -177,7 +185,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				inventoryComponent = inventoryComponent
 			},
 			characterData, inventoryData, combatDetails, reductionCapBp)
-		local result = { characters = projectedCharacters,
+		local result = { expedition = self:BuildExpeditionHeader(owner), characters = projectedCharacters,
 			characterDataVersion = characterData.dataVersion,
 			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
 			specialFormations = squadData.specialFormations,
@@ -367,7 +375,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		-- Combines public aggregate versions into the cache key for the full client projection.
 		local componentNames = { "script.CharacterDataComponent", "script.SquadDataComponent",
 			"script.PlayerRunStateComponent", "script.PlayerResourceComponent",
-			"script.PlayerInventoryComponent", "script.PendingJobComponent" }
+			"script.PlayerInventoryComponent", "script.PendingJobComponent", "script.PlayerCoreDataComponent" }
 		local parts = {}
 		for _, componentName in ipairs(componentNames) do
 			local component = manager.Entity:GetComponent(componentName)

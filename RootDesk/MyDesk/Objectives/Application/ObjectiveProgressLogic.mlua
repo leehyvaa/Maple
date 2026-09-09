@@ -26,8 +26,69 @@ script ObjectiveProgressLogic extends Logic
 				changed = true
 			end
 		end
+		if questData.activityDay ~= questData.cycleReset.DAY then
+			local legacyLogin = questData.activityDay == nil and questData.quests.QUEST_DAILY_LOGIN or nil
+			questData.activityDay = questData.cycleReset.DAY
+			questData.facts = { schemaVersion = 1 }
+			if legacyLogin ~= nil and (legacyLogin.value or 0) >= 1 then
+				questData.facts.LOGIN = 1
+				achievementData.lastAttendanceDay = questData.activityDay
+			end
+			changed = true
+		end
 		questData.resetAtUtcMs = questData.cycleReset.DAY
 		achievementData.resetAtUtcMs = achievementData.cycleReset.DAY
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SeedLifetimeCounters(table achievementData)
+		-- Preserve known progress when higher milestones are added to an existing account.
+		if achievementData.counterSchema == 1 then return end
+		for id, row in pairs(achievementData.achievements) do
+			local definition = _ObjectiveCatalogLogic.Objectives[id]
+			if definition ~= nil then
+				for _, condition in ipairs(definition.conditions) do
+					local value = row.values ~= nil and row.values[condition.progressKey] or row.value or 0
+					achievementData.facts[condition.factType] = math.max(achievementData.facts[condition.factType] or 0, value)
+				end
+			end
+		end
+		achievementData.counterSchema = 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RefreshMilestones(Entity owner, table questData, table achievementData)
+		-- Project independent milestones and automatically earned daily activity points.
+		self:SeedLifetimeCounters(achievementData)
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local level = core ~= nil and core:GetExpeditionProgression().level or 1
+		local changed, points = false, 0
+		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
+			if objective.enabled and objective.factType ~= "DAILY_POINTS" and #objective.conditions == 1 then
+				local source = objective.kind == "QUEST" and questData.quests or achievementData.achievements
+				local counters = objective.kind == "QUEST" and questData.facts or achievementData.facts
+				local value = objective.factType == "EXPEDITION_LEVEL" and level or (counters[objective.factType] or 0)
+				local row = source[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", claimCount = 0 }
+				local beforeValue, beforeState = row.value, row.state
+				row.values = row.values or { schemaVersion = 1 }
+				row.values[objective.conditions[1].progressKey] = math.min(objective.targetValue, value)
+				self:RefreshCompletion(row, objective)
+				if (objective.activityPoints or 0) > 0 and row.value >= objective.targetValue then points += objective.activityPoints end
+				if source[id] == nil or beforeValue ~= row.value or beforeState ~= row.state then changed = true end
+				source[id] = row
+			end
+		end
+		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
+			if objective.enabled and objective.factType == "DAILY_POINTS" then
+				local row = questData.quests[id] or { values = { schemaVersion = 1 }, state = "IN_PROGRESS", claimCount = 0 }
+				local beforeValue, beforeState = row.value, row.state
+				row.values.DAILY_POINTS = points
+				self:RefreshCompletion(row, objective)
+				if questData.quests[id] == nil or beforeValue ~= row.value or beforeState ~= row.state then changed = true end
+				questData.quests[id] = row
+			end
+		end
 		return changed
 	end
 
@@ -121,8 +182,24 @@ script ObjectiveProgressLogic extends Logic
 		local achievementData = achievements:GetData()
 		self:ApplyCycleReset(questData, achievementData)
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		self:SeedLifetimeCounters(achievementData)
+		local occurred = math.floor(fact.occurredAtUtcMs or now)
+		local currentDay = self:CycleStartUtcMs("DAY", now)
+		local factDay = self:CycleStartUtcMs("DAY", occurred)
+		if occurred > now then return false end
+		if fact.factType == "LOGIN" then
+			if factDay <= (achievementData.lastAttendanceDay or -1) then return true end
+			achievementData.lastAttendanceDay = factDay
+			fact.amount = 1
+		end
+		local supported = { LOGIN = true, DUNGEON_CLEAR = true, EQUIPMENT_EQUIP = true,
+			CHARACTER_RECRUIT = true, CHARACTER_RETIRE = true, CHARACTER_PROMOTE = true }
+		if supported[fact.factType] then
+			achievementData.facts[fact.factType] = (achievementData.facts[fact.factType] or 0) + fact.amount
+			if factDay == currentDay then questData.facts[fact.factType] = (questData.facts[fact.factType] or 0) + fact.amount end
+		end
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
-			if self:IsAvailable(objective, questData, achievementData, now) then
+			if self:IsAvailable(objective, questData, achievementData, now) and (objective.cycle == "NONE" or self:CycleStartUtcMs(objective.cycle, occurred) == self:CycleStartUtcMs(objective.cycle, now)) then
 				local targetData = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 				local row = targetData[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", updatedAtUtcMs = 0, claimCount = 0 }
 				if row.state ~= "CLAIMED" then
@@ -138,6 +215,7 @@ script ObjectiveProgressLogic extends Logic
 				end
 			end
 		end
+		self:RefreshMilestones(owner, questData, achievementData)
 		quests:Store(questData)
 		achievements:Store(achievementData)
 		return true
@@ -155,7 +233,7 @@ script ObjectiveProgressLogic extends Logic
 		local objective = _ObjectiveCatalogLogic.Objectives[objectiveId]
 		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
 		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
-		if objective == nil or objective.kind ~= "QUEST" or quests == nil or achievements == nil then return { ok = false, code = "QUEST_NOT_FOUND" } end
+		if objective == nil or objective.kind ~= "QUEST" or (objective.activityPoints or 0) > 0 or objective.factType == "DAILY_POINTS" or quests == nil or achievements == nil then return { ok = false, code = "QUEST_NOT_FOUND" } end
 		local questData, achievementData = quests:GetData(), achievements:GetData()
 		if not self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs()) then return { ok = false, code = "QUEST_LOCKED" } end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -190,7 +268,8 @@ script ObjectiveProgressLogic extends Logic
 		if quests == nil or achievements == nil then return rows end
 		local questData, achievementData = quests:GetData(), achievements:GetData()
 		local reset = self:ApplyCycleReset(questData, achievementData)
-		if reset then quests:Store(questData) achievements:Store(achievementData) end
+		local refreshed = self:RefreshMilestones(owner, questData, achievementData)
+		if reset or refreshed then quests:Store(questData) achievements:Store(achievementData) end
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 			if objective.enabled then
 				local source = objective.kind == "QUEST" and questData.quests or achievementData.achievements
@@ -207,7 +286,8 @@ script ObjectiveProgressLogic extends Logic
 				local totalTarget = 0
 				for _, condition in ipairs(objective.conditions or {}) do totalTarget += condition.targetValue end
 				table.insert(rows, { objectiveId = id, kind = objective.kind, title = objective.title, description = objective.description, value = progress.value or 0, targetValue = progress.targetValue or totalTarget,
-					conditions = conditions, state = available and (progress.state or "AVAILABLE") or "LOCKED", cycle = objective.cycle, parentObjectiveId = objective.parentObjectiveId or "", step = objective.step or 0,
+					activityPoints = objective.activityPoints or 0, factType = objective.factType,
+						conditions = conditions, state = available and (progress.state or "AVAILABLE") or "LOCKED", cycle = objective.cycle, parentObjectiveId = objective.parentObjectiveId or "", step = objective.step or 0,
 					prerequisiteIds = prerequisiteIds, rewardJson = objective.rewardJson or "{}",
 					claimCount = progress.claimCount or 0, accepted = progress.accepted == true,
 					tracked = objective.kind == "QUEST" and questData.trackedObjectiveId == id,
@@ -236,12 +316,13 @@ script ObjectiveProgressLogic extends Logic
 		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if objective == nil or progress == nil or resources == nil or questProgress == nil or achievementProgress == nil then return { ok = false, code = "OBJECTIVE_NOT_FOUND" } end
-		local data = progress:GetData()
 		local questData = questProgress:GetData()
 		local achievementData = achievementProgress:GetData()
 		self:ApplyCycleReset(questData, achievementData)
 		if not self:IsAvailable(objective, questData, achievementData, _UtcSchedulePolicyLogic:NowUtcMs()) then return { ok = false, code = "OBJECTIVE_LOCKED" } end
-		local entries = objective.kind == "QUEST" and data.quests or data.achievements
+		if (objective.activityPoints or 0) > 0 then return { ok = false, code = "DAILY_POINTS_AUTOMATIC" } end
+		self:RefreshMilestones(owner, questData, achievementData)
+		local entries = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 		local row = entries[objectiveId]
 		if row == nil or row.state ~= "COMPLETABLE" then return { ok = false, code = "OBJECTIVE_NOT_COMPLETABLE" } end
 		local reward = _HttpService:JSONDecode(objective.rewardJson or "{}")
@@ -293,7 +374,8 @@ script ObjectiveProgressLogic extends Logic
 		questProgress:Store(questData)
 		achievementProgress:Store(achievementData)
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OBJECTIVE_CLAIM"})
-		return committed.ok and { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode(self:BuildSnapshot(owner)) } or committed
+		-- The client refreshes via GetObjectives, whose encoder handles engine-backed tables.
+		return committed.ok and { ok = true, code = "OK", payloadJson = "{}" } or committed
 	end
 
 	@ExecSpace("ServerOnly")
@@ -302,13 +384,13 @@ script ObjectiveProgressLogic extends Logic
 		local snapshot = self:BuildSnapshot(owner)
 		local claimed, failed = 0, 0
 		for _, row in ipairs(snapshot) do
-			if row.kind == kind and row.state == "COMPLETABLE" then
+			if row.kind == kind and row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 then
 				local result = self:Claim(owner, row.objectiveId, clientActionId .. ":" .. row.objectiveId)
 				if result ~= nil and result.ok then claimed += 1 else failed += 1 end
 			end
 		end
 		return { ok = failed == 0, code = failed == 0 and "OK" or "PARTIAL_FAILURE",
-			payloadJson = _HttpService:JSONEncode({ claimed = claimed, failed = failed, objectives = self:BuildSnapshot(owner) }) }
+			payloadJson = "{\"claimed\":" .. tostring(claimed) .. ",\"failed\":" .. tostring(failed) .. "}" }
 	end
 
 end

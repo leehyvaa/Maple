@@ -828,7 +828,9 @@ script CharacterMetaApplicationLogic extends Logic
 			local characters = owner:GetComponent("script.CharacterDataComponent")
 			local squads = owner:GetComponent("script.SquadDataComponent")
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+			local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 				{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 				{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
@@ -868,7 +870,10 @@ script CharacterMetaApplicationLogic extends Logic
 						if code == "OK" then
 							local claimed = pending:ClaimLifecycleJob(jobId, "instant-claim:" .. operationId,
 								characters, squads, inventory, resources)
-							if not claimed.ok then
+							if claimed.ok and not _GameplayFactOutboxLogic:StageLifecycle(owner, claimed) then
+							claimed.ok, claimed.code = false, "FACT_STAGE_FAILED"
+						end
+						if not claimed.ok then
 								code = claimed.code
 							else
 								reveal = claimed.job ~= nil and claimed.job.result or nil
@@ -889,6 +894,7 @@ script CharacterMetaApplicationLogic extends Logic
 			end
 		end
 		if code == "OK" and reveal ~= nil then
+			_GameplayFactOutboxLogic:Drain(owner)
 			log("DE-SCOUT INSTANT_CLAIM_OK job=" .. jobId .. " character="
 				.. tostring(reveal.characterId or ""))
 		end
