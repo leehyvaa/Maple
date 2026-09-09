@@ -130,3 +130,13 @@
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
 - 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+
+
+## 원본 스킬트리 카탈로그 (2026-09-09)
+
+- `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
+- `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
+- `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
+- `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
+- 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
+- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
