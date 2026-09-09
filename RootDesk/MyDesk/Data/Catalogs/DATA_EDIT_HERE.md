@@ -231,3 +231,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 ### 배치 전투 공간 규칙 (2026-09-07)
 
 현재 전투는 `PlacementCombatGridLogic`의 33칸 육각 보드와 인접 1칸 사거리를 사용합니다. 기존 무기 reach·x축 스폰·후퇴 수치를 수정해도 배치 전투의 캐릭터 사거리나 위치는 바뀌지 않습니다. 기본 공격력·공격 주기·스킬·피해·회복·상태 수치는 기존 데이터가 계속 소유합니다. 몬스터의 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS`를 기준으로 감속을 반영합니다.
+
+### 숲 던전 테스트 로스터 (2026-09-09)
+
+하급~상급 숲의 일반/엘리트 후보는 `DungeonMonsterPoolData.csv`와 `master/dungeon_monster_pools.json`을 함께 고칩니다. 현재 각 역할 2종이며 전체 풀은 107행입니다. `MonsterFullData.csv`의 숲 전용 `mon_forest_*` 10개 정의는 `master/monsters.json`과 동기화하고, `MonsterVisualData.csv`·`MonsterDropData.csv`·번역 key도 연결합니다. 상세 구성과 임시 능력치 기준은 부록 14 §1.2.2를 따릅니다. 일반 후보 최소 종수는 `CombatRuntimeRuleData.csv`의 `DUNGEON_NORMAL_POOL_MIN_ROWS=2`이며 실제 전투 마릿수와 별개입니다.

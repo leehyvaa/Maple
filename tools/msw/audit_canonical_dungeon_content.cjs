@@ -124,18 +124,14 @@ function checkOperations(operations, label) {
 }
 
 const expectedCounts = {
-  MonsterFullData: 61,
+  MonsterFullData: 71,
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
-  DungeonMonsterPoolData: 110,
+  DungeonMonsterPoolData: 107,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
-  // 477 = 61 BASE theme_material (Lower) + 61 BASE theme_material_mid (Mid) + 61 BASE theme_material_up (Up)
-  //     + 61 BASE skill stone + 10 HIDDEN material (5 bosses x 2)
-  //     + 5 HIDDEN awakened skill stone + 10 curated HIDDEN skill stone
-  //     + 61 mastery stone (one per monster: BASE for ordinary, HIDDEN for bosses)
-  //     + 61 targeted engraving scroll + 61 chaos engraving scroll + 25 elite/boss refining stone.
-  MonsterDropData: 477,
+  // Existing 477 drops plus 6 forest ELITE variants x 8 and 4 NORMAL variants x 7.
+  MonsterDropData: 553,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -313,12 +309,37 @@ for (const row of data.DungeonMonsterPoolData) {
   if (!dungeonPools.has(row.dungeonId)) dungeonPools.set(row.dungeonId, { NORMAL: 0, ELITE: 0, BOSS: 0 });
   dungeonPools.get(row.dungeonId)[row.monsterRole] += 1;
 }
+const normalPoolMinRows = Number(readCsv("CombatRuntimeRuleData")
+  .find((row) => row.ruleId === "DUNGEON_NORMAL_POOL_MIN_ROWS").integerValue);
+check(Number.isInteger(normalPoolMinRows) && normalPoolMinRows >= 1, "invalid NORMAL pool minimum");
 for (const dungeon of dungeons) {
   const pool = dungeonPools.get(dungeon.dungeonId) || {};
-  check(pool.NORMAL >= 3 && pool.ELITE >= 1 && pool.BOSS >= 1, `${dungeon.dungeonId} role coverage invalid`);
+  check(pool.NORMAL >= normalPoolMinRows && pool.ELITE >= 1 && pool.BOSS >= 1, `${dungeon.dungeonId} role coverage invalid`);
 }
 
 const encounterSlots = new Set();
+// Forest test progression: the previous tier's elite species become ordinary monsters.
+const forestRosters = {
+  DUN_LOW_FOREST: [["mon_slime", "mon_green_mushroom"], ["mon_forest_evil_eye_elite", "mon_forest_curse_eye_elite"]],
+  DUN_MID_FOREST: [["mon_forest_evil_eye", "mon_forest_curse_eye"], ["mon_forest_mix_golem_elite", "mon_forest_copper_drake_elite"]],
+  DUN_UP_FOREST: [["mon_forest_mix_golem", "mon_forest_copper_drake"], ["mon_forest_wild_kargo_elite", "mon_forest_jr_balrog_elite"]],
+};
+for (const [dungeonId, roles] of Object.entries(forestRosters)) {
+  for (const [index, role] of ["NORMAL", "ELITE"].entries()) {
+    const actual = data.DungeonMonsterPoolData.filter((row) => row.dungeonId === dungeonId && row.monsterRole === role);
+    check(actual.length === 2 && roles[index].every((id) => actual.some((row) => row.monsterId === id)),
+      `${dungeonId}:${role} forest roster drift`);
+  }
+}
+for (const species of ["evil_eye", "curse_eye", "mix_golem", "copper_drake"]) {
+  const normal = monsterById.get(`mon_forest_${species}`);
+  const elite = monsterById.get(`mon_forest_${species}_elite`);
+  for (const key of ["sourceGrade", "sourceGradeOrder", "hp", "attack", "damageType", "attackIntervalMs",
+    "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson"]) {
+    check(normal?.[key] === elite?.[key], `${species} promoted NORMAL ${key} drift`);
+  }
+}
+
 for (const row of data.MonsterEncounterPoolData) {
   check(monsterIds.has(row.monsterId), `${row.encounterId} missing monster ${row.monsterId}`);
   strictNumber(row.encounterWeight, `${row.encounterId}.weight`, { integer: true, min: 1 });

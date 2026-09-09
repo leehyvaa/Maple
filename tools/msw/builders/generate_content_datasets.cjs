@@ -313,10 +313,13 @@ for (const grade of dungeonGrades) {
 // 244 rows against the 110 shipped ones and put TOP-grade monsters into LOW dungeons. No derivation
 // can reproduce the shipped table, and the reason is a content gap rather than curation: several
 // tiers still reuse the tier below because the roster has no higher-grade monster for that theme yet
-// (forest has 8 monsters, all LOW; only 6 TOP-grade monsters exist across every theme). A generator
+// (the original forest roster only contained LOW monsters). A generator
 // cannot invent monsters that do not exist, so the roster is authored in
 // master/dungeon_monster_pools.json and emitted 1:1 here.
 const dungeonMonsterPoolMaster = readJson(DUNGEON_MONSTER_POOL_SOURCE);
+const normalPoolMinRows = Number(readCsv(path.join(OUT, "CombatRuntimeRuleData.csv"))
+  .rows.find((row) => row.ruleId === "DUNGEON_NORMAL_POOL_MIN_ROWS").integerValue);
+assert(Number.isInteger(normalPoolMinRows) && normalPoolMinRows >= 1, "Invalid NORMAL pool minimum");
 assert(Array.isArray(dungeonMonsterPoolMaster.pools), "master/dungeon_monster_pools.json pools must be an array");
 const dungeonIdsInOrder = new Set(dungeons.map((dungeon) => dungeon.dungeonId));
 const seenPoolDungeonIds = new Set();
@@ -346,7 +349,7 @@ requireMinimum(manifest, "DungeonCatalogData", dungeons);
 uniqueBy(dungeons, "dungeonId", "dungeon");
 for (const dungeon of dungeons) {
   const pool = dungeonMonsterPoolRows.filter((row) => row.dungeonId === dungeon.dungeonId);
-  assert(pool.filter((row) => row.monsterRole === "NORMAL").length >= 3, `${dungeon.dungeonId} requires at least three NORMAL monsters`);
+  assert(pool.filter((row) => row.monsterRole === "NORMAL").length >= normalPoolMinRows, `${dungeon.dungeonId} requires the configured minimum NORMAL species`);
   assert(pool.some((row) => row.monsterRole === "ELITE"), `${dungeon.dungeonId} requires an ELITE monster`);
   assert(pool.some((row) => row.monsterRole === "BOSS"), `${dungeon.dungeonId} requires a BOSS monster`);
   for (const row of pool) assert(monsterIds.has(row.monsterId), `${dungeon.dungeonId} references missing monster ${row.monsterId}`);
