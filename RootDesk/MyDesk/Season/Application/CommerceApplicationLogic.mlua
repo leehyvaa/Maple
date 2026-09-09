@@ -35,7 +35,7 @@ script CommerceApplicationLogic extends Logic
 		local current = resources:GetData()
 		local monthly = current ~= nil and current.convenience ~= nil and current.convenience.monthlyPass or nil
 		if monthly == nil or (monthly.expiresAtUtcMs or 0) <= now
-			or (monthly.lastDailyGrantDay or -1) >= math.floor(now / 86400000) then
+			or (monthly.lastDailyGrantDay or -1) >= _UtcSchedulePolicyLogic:GetGameDayIndex(now) then
 			return { ok = true, code = "OK", mutated = false }
 		end
 		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {

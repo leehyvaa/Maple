@@ -293,4 +293,4 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 - 로그에 ProfileCode, 전체 payload, seed와 개인정보가 출력되지 않는지 확인한다.
 
 ### 임무 활동 누적 필드 (2026-09-10)
-QuestProgress의 `activityDay`는 현재 UTC 일 시작 시각(ms), `facts`는 오늘 사실별 횟수이다. AchievementProgress의 `facts`는 평생 횟수, `counterSchema=1`은 기존 업적 진행도에서 최소 확인 누적을 이관했음을 뜻하고 `lastAttendanceDay`는 마지막 출석 날짜다. 기존 업적 행의 수령 상태는 유지한다. 과거 저장에 존재하지 않는 영입·은퇴·승급 전체 이력은 추측해 복구하지 않으며 새 확정 이벤트부터 누적한다. 저장 키는 추가하지 않는다.
+QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시작 시각(ms), `facts`는 오늘 사실별 횟수이다. AchievementProgress의 `facts`는 평생 횟수, `counterSchema=1`은 기존 업적 진행도에서 최소 확인 누적을 이관했음을 뜻하고 `lastAttendanceDay`는 마지막 출석 날짜다. 기존 업적 행의 수령 상태는 유지한다. 과거 저장에 존재하지 않는 영입·은퇴·승급 전체 이력은 추측해 복구하지 않으며 새 확정 이벤트부터 누적한다. 저장 키는 추가하지 않는다.

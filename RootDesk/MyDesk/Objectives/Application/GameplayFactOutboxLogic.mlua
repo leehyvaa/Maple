@@ -1,5 +1,6 @@
 @Logic
 script GameplayFactOutboxLogic extends Logic
+	property integer AttendanceCheckTimerId = 0
 
 	@ExecSpace("ServerOnly")
 	method boolean Stage(Entity owner, string factId, string factType, integer amount, string payloadJson)
@@ -101,14 +102,42 @@ script GameplayFactOutboxLogic extends Logic
 	method void OnBeginPlay()
 		-- Registers this application's login responsibility through the ordered lifecycle port.
 		_AccountLoginHookRegistryLogic:RegisterOrdered("LOGIN_FACT", 100, function(owner) self:OnAccountLogin(owner) end)
+		self.AttendanceCheckTimerId = _TimerService:SetTimerRepeat(function()
+			self:CheckOnlineAttendance()
+		end, 60, 60)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release the online attendance check with the world session.
+		if self.AttendanceCheckTimerId > 0 then _TimerService:ClearTimer(self.AttendanceCheckTimerId) end
+		self.AttendanceCheckTimerId = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CheckOnlineAttendance()
+		-- Memory-only due checks; use the existing durable login fact path only when due.
+		local boundary = _UtcSchedulePolicyLogic:GetCycleStartUtcMs("DAY", _UtcSchedulePolicyLogic:NowUtcMs())
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(owner) then
+				local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+				local progress = owner:GetComponent("script.PlayerAchievementProgressComponent")
+				if manager ~= nil and manager.LoadComplete and manager.LoadSucceeded and progress ~= nil
+					and (progress:GetData().lastAttendanceDay or -1) < boundary then
+					self:OnAccountLogin(owner)
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnAccountLogin(Entity owner)
 		-- Runs only after the account has completed storage recovery.
-		local loginDay = math.floor(_UtcSchedulePolicyLogic:NowUtcMs() / 86400000)
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local loginDay = _UtcSchedulePolicyLogic:GetGameDayIndex(now)
+		local boundary = _UtcSchedulePolicyLogic:GetCycleStartUtcMs("DAY", now)
 		local progress = owner:GetComponent("script.PlayerAchievementProgressComponent")
-		if progress ~= nil and (progress:GetData().lastAttendanceDay or -1) >= loginDay * 86400000 then
+		if progress ~= nil and (progress:GetData().lastAttendanceDay or -1) >= boundary then
 			self:Drain(owner)
 			return
 		end
@@ -125,7 +154,7 @@ script GameplayFactOutboxLogic extends Logic
 			local q, a = quests:GetData(), progress:GetData()
 			_ObjectiveProgressLogic:ApplyCycleReset(q, a)
 			_ObjectiveProgressLogic:SeedLifetimeCounters(a)
-			a.lastAttendanceDay = loginDay * 86400000
+			a.lastAttendanceDay = boundary
 			a.facts.LOGIN = math.max(1, a.facts.LOGIN or 0)
 			q.facts.LOGIN = 1
 			_ObjectiveProgressLogic:RefreshMilestones(owner, q, a)
@@ -134,7 +163,7 @@ script GameplayFactOutboxLogic extends Logic
 			self:Drain(owner)
 			return
 		end
-		if self:Append(owner, loginId, "LOGIN", 1, "{}") then
+		if self:Append(owner, loginId, "LOGIN", 1, _HttpService:JSONEncode({ occurredAtUtcMs = now })) then
 			self:Drain(owner)
 		end
 	end

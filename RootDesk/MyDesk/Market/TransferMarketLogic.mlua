@@ -225,7 +225,7 @@ script TransferMarketLogic extends Logic
 		-- Rotates system listings only after every daily character can be generated from validated catalog data.
 		local dayMs = self:Rule("DAY_MS")
 		local dailyListingCount = self:Rule("DAILY_LISTING_COUNT")
-		local dayId = math.floor(nowUtcMs / dayMs)
+		local dayId = _UtcSchedulePolicyLogic:GetGameDayIndex(nowUtcMs)
 		if state.dailyDayId == dayId then
 			return false
 		end
@@ -245,7 +245,7 @@ script TransferMarketLogic extends Logic
 				listing.deletedReason = "DAILY_ROTATION"
 			end
 		end
-		local dayStart = dayId * dayMs
+		local dayStart = _UtcSchedulePolicyLogic:GetCycleStartInInputEpoch("DAY", nowUtcMs)
 		local systemDispatchLabel = _SystemTextCatalogLogic:Get("market.system_dispatch")
 		for slot = 1, dailyListingCount do
 			local listingId = "daily:" .. tostring(dayId) .. ":" .. tostring(slot)

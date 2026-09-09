@@ -3,11 +3,11 @@ script CommerceEntitlementDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GrantMonthlyDailyState(table data, integer nowUtcMs)
-		-- Credits one UTC login-day benefit; missed days never accumulate.
+		-- Credits one game-day login benefit; missed days never accumulate.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
 		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
 		local monthly = data.convenience.monthlyPass
-		local day = math.floor(nowUtcMs / 86400000)
+		local day = _UtcSchedulePolicyLogic:GetGameDayIndex(nowUtcMs)
 		if monthly.expiresAtUtcMs <= nowUtcMs or (monthly.lastDailyGrantDay or -1) >= day then
 			return { ok = true, code = "OK", mutated = false }
 		end

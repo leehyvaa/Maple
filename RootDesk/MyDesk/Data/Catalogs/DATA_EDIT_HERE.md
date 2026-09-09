@@ -256,7 +256,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 ### 월정액 구매·일일 지급·정산 정책 (2026-09-10)
 
 - 상점 CASH 탭의 월정액은 30일 이용권이며 월드코인으로만 구매한다. 월정액의 통화는 `world_coin`이고 `worldProductId`가 실제 Maker 등록 상품 ID다. 가격은 800월드코인으로 확정했다. Maker 등록 상품 ID는 미등록 상태이며, ID 등록 전에는 판매 준비 상태로 표시하고 구매를 차단한다. 차원결정 차감 경로와 서버 일반 entitlement 지급 경로는 월정액 구매를 허용하지 않는다.
-- 구매 성공 시 `max(현재 시각, 기존 만료 시각) + 30일`로 만료를 연장한다. 로그인한 UTC 날짜마다 차원결정 2개를 자동 지급하며, 접속하지 않은 날은 적립하지 않는다. 구매 당일에도 같은 일일 지급 규칙을 적용한다. 연속 접속 중 날짜가 바뀌면 60초 이내 확인한다.
+- 구매 성공 시 `max(현재 시각, 기존 만료 시각) + 30일`로 만료를 연장한다. 한국 04:00(UTC 19:00)부터 다음 초기화까지의 게임일에 접속하면 하루 한 번 차원결정 2개를 자동 지급하며, 접속하지 않은 날은 적립하지 않는다. 구매 당일에도 같은 일일 지급 규칙을 적용한다. 연속 접속 중 날짜가 바뀌면 60초 이내 확인한다.
 - `Resources.convenience.monthlyPass`에 `expiresAtUtcMs`와 `lastDailyGrantDay`를 저장한다. 일일 지급 표식과 재화는 하나의 원자 저장으로 확정한다. 월드샵 결제는 구매 ID별 영구 영수증과 만료 연장을 원자 저장한 뒤 성공 응답하므로 재전송으로 중복 연장하지 않는다.
 - 일반 수동·자동 탐험 시작 시 `dungeonConvenience.mesoMultiplierBp`를 10000 또는 15000으로 고정한다. 정산 시 마석 환산분을 포함한 기본 메소 전체에 적용하고 소수점은 버린다. 연습전과 챔피언스 리그에는 적용하지 않는다. 기존 저장 정산은 재산출하지 않는다.
 - 결산 하단에서 마석 환산 → 기본 메소 확정 → 작은 `x1.5` 표시 → 0.85초 추가 카운트업 → 기존 메소 아이콘의 상단 HUD 비행 → HUD 숫자 반영 순으로 재생한다. 비구독자는 배율 단계를 건너뛴다. 닫기 시 타이머와 연출을 취소한다.
@@ -265,6 +265,12 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 ### 임무와 업적 편집 (2026-09-10)
 `ObjectiveDefinitionData.csv`의 목표값(`targetValue`와 `conditionsJson` 내부 targetValue를 함께), 보상(`rewardJson`, 권장 `{"items":{"gold":500}}`), 순서와 enabled를 편집한다. 제목/설명은 `LocaleLiveServiceData.csv`의 해당 title/description 키로 관리한다. 기존 objectiveId는 수령 상태의 식별자이므로 재사용하지 않는다.
 일일임무는 kind=QUEST, cycle=DAY, parentObjectiveId=DAILY, activityPoints=10~20, rewardJson={}이다. 점수 보상은 factType=DAILY_POINTS, parentObjectiveId=DAILY_REWARDS, activityPoints=0이다. 업적은 kind=ACHIEVEMENT, cycle=NONE, activityPoints=0이다. 현재 투영은 단일 누적 조건을 사용하며 각 단계에 독립 ID를 둔다. 지원 누적은 LOGIN, DUNGEON_CLEAR, CHARACTER_RECRUIT, CHARACTER_RETIRE, CHARACTER_PROMOTE, EQUIPMENT_EQUIP이고 EXPEDITION_LEVEL은 현재 원정대 레벨이다.
-기본 일일임무: 출석 1회 10점, 탐험 1/3/5/10회 각 20점, 장비 장착 1회 10점, 캐릭터 영입 1회 20점(총 120점; 최종 보상 요구 100점). 점수 보상은 40/60/80/100점에 골드 500/750/1000/1500. 초기화는 한국시간 매일 09:00이다.
+기본 일일임무: 출석 1회 10점, 탐험 1/3/5/10회 각 20점, 장비 장착 1회 10점, 캐릭터 영입 1회 20점(총 120점; 최종 보상 요구 100점). 점수 보상은 40/60/80/100점에 골드 500/750/1000/1500. 초기화는 한국시간 매일 04:00(UTC 19:00)이다.
+
+### 원정대 레벨업 에너지 (2026-09-10)
+
+원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한이 아니다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
+
+일일·주간 초기화 시각은 `UtcSchedulePolicyLogic`이 소유합니다: 일일 한국 04:00(UTC 19:00), 주간 월요일 한국 04:00(일요일 UTC 19:00). `CalendarRuleData.csv`는 24시간·7일의 길이만 정의하며 초기화 시각 조정용이 아닙니다. 출석과 월정액은 연속 접속 중에도 60초 주기로 확인합니다.
 
 `LoadingScreenData.csv`: FOREST/LAVA/SNOW/RUINS/UNDERWATER 테마별 그룹 RUID와 이름 키. `LoadingTipData.csv`: `routeTag`는 COMMON 또는 테마 ID, `localeKey`는 `LocaleAdventureData.csv`의 ui.loading.*. 풀 선택이 먼저 50:50이고 내부는 균등 선택이므로 weight는 호환 열로 1을 유지한다. 초기 14개 팁은 수정·추가 가능하며 공용과 각 테마에는 최소 한 행을 유지한다. `tools/msw/builders/write_loading_catalogs.cjs`는 초기 콘텐츠 재생성용으로 수동 수정한 팁을 덮어쓰므로 주의한다.

@@ -83,7 +83,7 @@ script AllianceOwnershipDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean TouchMemberActivity(table alliance, string memberId, integer nowUtcMs)
-		-- Coalesces member activity updates to at most once per UTC day to save CAS write overhead.
+		-- Coalesces member activity updates to once per game day to save CAS write overhead.
 		if alliance == nil or alliance.members == nil or memberId == nil or memberId == "" then
 			return false
 		end
@@ -91,12 +91,8 @@ script AllianceOwnershipDomainLogic extends Logic
 		if memberRecord == nil or alliance.status == "DISSOLVED" then
 			return false
 		end
-		local dayMs = _CalendarRuleCatalogLogic:GetInteger("UTC_DAY_MILLISECONDS")
-		if dayMs <= 0 then
-			dayMs = 86400000
-		end
-		local previousDay = math.floor((memberRecord.lastActiveUtcMs or 0) / dayMs)
-		local currentDay = math.floor(nowUtcMs / dayMs)
+		local previousDay = _UtcSchedulePolicyLogic:GetCycleStartUtcMs("DAY", memberRecord.lastActiveUtcMs or 0)
+		local currentDay = _UtcSchedulePolicyLogic:GetCycleStartUtcMs("DAY", nowUtcMs)
 		if previousDay < currentDay then
 			memberRecord.lastActiveUtcMs = nowUtcMs
 			return true

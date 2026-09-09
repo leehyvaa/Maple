@@ -221,7 +221,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
 | 임의 상태 | `RechargeTicket` | 보유량 < 상한, 당일 충전 횟수 < 한도, 차원 결정 잔액 충분 | 지갑 차감이 성공한 뒤에만 진행권 +1 커밋 | 현재 상태 유지 |
 
-동점은 승점 → 누적 탐험 성과 점수 순으로 가린다. 진행권 일일 지급 경계는 서버 UTC 자정이며 클라이언트가 날짜를 정하지 않는다.
+동점은 승점 → 누적 탐험 성과 점수 순으로 가린다. 진행권 일일 지급 경계는 한국 04:00(UTC 19:00)이며 클라이언트가 날짜를 정하지 않는다.
 
 ## Expedition Identity (Name / Mark)
 
@@ -312,7 +312,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 | 현재 상태 | 사건 | 조건 | 처리 | 다음 상태 |
 |---|---|---|---|---|
-| Lv N / XP x | 수동·자동 결산 COMPLETE | 일반 보상이며 해당 결산 XP 영수증 없음 | PlayerCore와 결산 영수증을 보상 UoW에 함께 저장; +10 XP(임시), N×100 도달마다 승급 및 잔여 XP 이월 | 갱신된 레벨·XP |
+| Lv N / XP x | 수동·자동 결산 COMPLETE | 일반 보상이며 해당 결산 XP 영수증 없음 | PlayerCore·Resources·결산 영수증을 같은 보상 UoW에 저장; +10 XP(임시), N×100 도달마다 승급 및 잔여 XP 이월; 상승한 레벨마다 에너지 +100, 초과 보유 허용 | 갱신된 레벨·XP·에너지 |
 | 결산 연출 / 캐릭터 성장 선택 | 성장 큐 종료 | 미해결 성장 없음, 현재 레벨 > 확인 레벨·이번 세션 표시 레벨 | SHOW_EXPEDITION_LEVEL_UP Navigate → 안내 팝업 | 안내 대기 |
 | 안내 대기 | 확인 | 현재 서버 레벨 이하의 유효한 정수 | RequestAcknowledgeExpeditionLevel로 확인 레벨 단조 증가 저장; 지정된 복귀 경로 실행 | 정상 화면 |
 | 임의 상태 | 중복 결산 / 연습 / 취소 / 미완료 | XP 지급 대상 아님 | 원정대 XP 유지 | 기존 상태 |
@@ -323,7 +323,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 일일임무 | IN_PROGRESS → COMPLETABLE | 목표 충족 즉시 activityPoints 자동 적립; 별도 수령 불가 |
 | 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
-| 일일 초기화 | 오늘 임무·점수 보상 → IN_PROGRESS | UTC 00:00(한국시간 09:00), 출석 완료분은 새 날짜 로그인에서 다시 반영 |
+| 일일 초기화 | 오늘 임무·점수 보상 → IN_PROGRESS | UTC 19:00(한국시간 04:00), 로그인 또는 연속 접속 중 60초 주기 확인으로 새 게임일 출석 반영 |
 | 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |
 
 ## 탐험 기동력 효과 수명 (2026-09-10)

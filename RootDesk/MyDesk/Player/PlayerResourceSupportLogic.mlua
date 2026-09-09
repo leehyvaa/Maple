@@ -302,7 +302,7 @@ script PlayerResourceSupportLogic extends Logic
 
 		local energy = data.energy
 		if type(energy) ~= "table" or not self:SupportIsNonNegativeInteger(energy.current)
-			or not self:SupportIsNonNegativeInteger(energy.max) or energy.max < 1 or energy.current > energy.max
+			or not self:SupportIsNonNegativeInteger(energy.max) or energy.max < 1
 			or not self:SupportIsNonNegativeInteger(energy.rechargeIntervalMs) or energy.rechargeIntervalMs < 1
 			or not self:SupportIsNonNegativeInteger(energy.nextRechargeAtUtcMs)
 			or energy.max ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
@@ -418,7 +418,7 @@ script PlayerResourceSupportLogic extends Logic
 			return { ok = false, code = "ENERGY_EMPTY", mutated = false, current = data.energy.current, cost = cost }
 		end
 		data.energy.current -= cost
-		if data.energy.nextRechargeAtUtcMs == 0 then
+		if data.energy.current < data.energy.max and data.energy.nextRechargeAtUtcMs == 0 then
 			data.energy.nextRechargeAtUtcMs = nowUtcMs + data.energy.rechargeIntervalMs
 		end
 		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
@@ -458,7 +458,7 @@ script PlayerResourceSupportLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
 				current = data.energy.current }
 		end
-		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
+		data.energy.current += cost
 		if data.energy.current >= data.energy.max then
 			data.energy.nextRechargeAtUtcMs = 0
 		end
@@ -501,7 +501,7 @@ script PlayerResourceSupportLogic extends Logic
 		if data.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", mutated = false, current = data.energy.current }
 		end
-		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
+		data.energy.current += cost
 		if data.energy.current >= data.energy.max then
 			data.energy.nextRechargeAtUtcMs = 0
 		end
