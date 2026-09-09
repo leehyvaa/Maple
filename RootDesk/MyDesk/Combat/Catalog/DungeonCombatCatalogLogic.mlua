@@ -240,29 +240,6 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildCanonicalElementResists(table definition)
-		-- Builds canonical element resists from validated input without changing authority.
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
-			return {}
-		end
-		local result = {}
-		local relationBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELEMENT_RELATION_BP")
-		local elementImmuneBp = _CombatDefinitionRepositoryLogic:GetCombatInteger("ELEMENT_IMMUNE_BP")
-		for element, relation in pairs(definition.elementDefense or {}) do
-			local value = 0
-			if relation == "resist" then
-				value = relationBp
-			elseif relation == "weak" then
-				value = -relationBp
-			elseif relation == "immune" then
-				value = elementImmuneBp
-			end
-			result[string.upper(element)] = value
-		end
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
 	method table PickWeightedMonster(table pool, integer seed, string salt)
 		-- Performs pick weighted monster within the script's declared authority.
 		if pool == nil or #pool < 1 then
@@ -445,7 +422,7 @@ script DungeonCombatCatalogLogic extends Logic
 			physicalReductionBp = definition.physicalReductionBp,
 			magicReductionBp = definition.magicReductionBp,
 			dodgeBp = definition.dodgeBp,
-			elementResistBp = self:BuildCanonicalElementResists(definition),
+			elementResistBp = {},
 			positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
 				+ (index - 1) * _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING"),
 			speedPerTick = ranged and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_RANGED_SPEED_PER_TICK")
