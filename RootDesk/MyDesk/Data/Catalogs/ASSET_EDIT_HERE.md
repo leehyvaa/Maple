@@ -118,3 +118,15 @@
 | 타나토스 | `mob/8170000.img` |
 
 기존 파이어보어 행은 유지합니다. 승계하는 일반·엘리트 변형은 동일한 종의 RUID를 공유하므로 외형 수정 시 두 역할의 행을 함께 확인합니다.
+
+
+### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
+
+- `WeaponSourceData.csv`: 요청된 16분류의 무기 478개. 원본 아이템 ID·이름·분류·요구 레벨·요구 조건 JSON·능력치 표기 JSON·상세 조회 상태·출처 URL을 보존합니다.
+- `WeaponSourceVisualData.csv`: 같은 `sourceItemId`로 연결되는 avataritem RUID·슬롯·아이콘·검색어·매칭 상태 478행입니다. 419행은 리소스를 확인했으며 59행은 `NOT_FOUND`입니다. 미확인 행의 RUID·아이콘·슬롯은 비워 둡니다.
+- `WeaponSourceCatalogLogic`이 두 표의 PK·FK·레벨·JSON·RUID 형식을 검증하고 복사본을 조회합니다. `ProjectReadinessLogic`에 로딩 검증을 연결했습니다.
+- 원본 수집 카탈로그이며 기존 `EquipmentCatalogData` 52개 장비의 전투 능력치·획득 풀에 자동 합류하지 않습니다. 원본 공격속도 등급을 게임의 초 단위 공격 주기로 임의 변환하지 않습니다.
+- 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
+- 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
+- 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
+- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
