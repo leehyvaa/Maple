@@ -401,7 +401,7 @@
 | `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 보스 물리 공격력 배율 (160%) |
 | `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 보스 마법 공격력 배율 (160%) |
 | `DIMENSIONAL_BOSS_DEFENSE_FLAT` | 12 | 차원 보스 방어력 고정 추가 |
-| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 보스 저항력 고정 추가 |
+| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 보스 일반 마법 방어력(`resist`) 고정 추가. 4속성 저항과 별개 |
 | `DIMENSIONAL_BOSS_PHYSICAL_REDUCTION_BONUS_BP` | 1200 | 차원 보스 물리 피해감소 추가 (+12%p) |
 | `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 보스 마법 피해감소 추가 (+12%p) |
 | `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 보스 물리 관통 (+10%p) |
