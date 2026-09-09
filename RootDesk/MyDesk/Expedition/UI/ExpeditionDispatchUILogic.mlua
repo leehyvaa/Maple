@@ -889,7 +889,9 @@ script ExpeditionDispatchUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
 			dungeonName = self.SelectedDungeon.dungeonName, grade = self.SelectedDungeon.grade,
-			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount }
+			themeId = self.SelectedDungeon.themeId, nodeCount = self.SelectedDungeon.nodeCount,
+			loadingTicket = "manual-entry-" .. _UtilLogic:NewGuid() }
+		_IllustratedLoadingLogic:Begin("MANUAL", self.SelectedDungeon.themeId, payload.loadingTicket)
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode(payload))
 	end
 

@@ -411,8 +411,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_CAPACITY_NORMAL")
 		if _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, destinationNodeId, party.partyId) >= nodeCapacity then
 			-- Sequential simulation uses the global gauge ordering as the documented same-tick tie breaker.
-			party.supply = math.max(0, party.supply
-				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS"))
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS")))
 			party.trace = math.min(percentCap, party.trace
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_TRACE_GAIN"))
 			party.lastCongestedNodeId = destinationNodeId
@@ -426,7 +426,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local moveCost = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {},
 			run.dungeonTheme or "",
 			run.environment.unstable == true)
-		party.supply = math.max(0, party.supply - moveCost)
+		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply - moveCost))
 		party.trace = math.min(percentCap, party.trace
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MOVE_TRACE_GAIN"))
 		party.lastNodeId = party.nodeId
@@ -473,6 +473,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		table.insert(run.decisionTrace,
 			{ turn = run.turn,
+			resourceSnapshot = run.autoMode == true and _ExplorationResourceDeltaDomainLogic:CaptureReplay(run) or nil,
 			partyId = partyId,
 			command = command,
 			argument = argument,

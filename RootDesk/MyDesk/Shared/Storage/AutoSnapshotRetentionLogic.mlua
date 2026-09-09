@@ -164,9 +164,16 @@ script AutoSnapshotRetentionLogic extends Logic
 		for _, row in ipairs(trace or {}) do
 			if type(row) == "table" then
 				if row.partyId == playerPartyId then
-					table.insert(scrubbed, _MasterDataValueLogic:CopyValue(row))
+					local safeRow = _MasterDataValueLogic:CopyValue(row)
+					if safeRow.resourceSnapshot ~= nil and safeRow.resourceSnapshot.partyId ~= playerPartyId then
+						safeRow.resourceSnapshot = nil
+					end
+					table.insert(scrubbed, safeRow)
 				elseif row.traceKind ~= "AUTO_DECISION" then
 					local safeRow = _MasterDataValueLogic:CopyValue(row)
+					if safeRow.resourceSnapshot ~= nil and safeRow.resourceSnapshot.partyId ~= playerPartyId then
+						safeRow.resourceSnapshot = nil
+					end
 					if safeRow.traceKind == "MOVE_PARTY" then
 						safeRow.command = "MOVE_PARTY"
 						if safeRow.argument == nil or safeRow.argument == "" then

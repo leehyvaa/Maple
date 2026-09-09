@@ -92,6 +92,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsPopupScreen(string screen)
+		if _UIScreenStateLogic:ResolvePresentationRootPath("MODAL", screen) ~= "" then return true end
 		local screens = { SCOUT = true, MAILBOX = true, AUTO_EXPLORATION = true,
 			MAGIC_ENGRAVING = true, SKILL_CHOICE = true, FIRST_ESCAPE_REWARD = true,
 			RETIREMENT = true, CHARACTER_META = true, EXPEDITION_PROFILE = true,
@@ -102,6 +103,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsPopupAction(string action)
+		if self.Routes ~= nil and self.Routes[action] ~= nil then return true end
 		local actions = { OPEN_SCOUT = true, OPEN_MAILBOX = true, OPEN_AUTO = true,
 			OPEN_AUTO_CLAIM = true, SHOW_AUTO_SETTLEMENT = true, OPEN_MAGIC_ENGRAVING = true,
 			OPEN_SKILL_CHOICE = true, OPEN_LEVEL_UP_SUMMARY = true, OPEN_FIRST_ESCAPE_REWARD = true,
@@ -125,7 +127,8 @@ script UITransitionLogic extends Logic
 		_UITransitionStatusLogic:SetBusy("STANDARD", true)
 		self.LocalMotionRoot = nil
 		if self:IsPopupScreen(_UIScreenStateLogic.CurrentScreen) then
-			local path = _UIScreenStateLogic:ResolveModalRootPath(_UIScreenStateLogic.CurrentScreen)
+			local path = _UIScreenStateLogic:ResolvePresentationRootPath(
+				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
 			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
 			if isvalid(self.LocalMotionRoot) then
 				_UIPresentationMotionLogic:Cancel(self.LocalMotionRoot)

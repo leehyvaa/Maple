@@ -469,6 +469,10 @@ script ManualExplorationRunDomainLogic extends Logic
 					(gaugeParty.actionGauge or 0) + (gaugeParty.mobility or mobilityDefault))
 			end
 		end
+		for _, effectPartyId in ipairs(run.partyOrder or {}) do
+			local effectParty = run.parties[effectPartyId]
+			if effectParty ~= nil then _ExplorationResourceDeltaDomainLogic:ExpireMobility(run, effectParty) end
+		end
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
 			and hidden.encounterState ~= "ENGAGED" then

@@ -309,9 +309,9 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportApplyCanonicalResourceOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
 		if op == "SUPPLY_FLAT" then
-			party.supply = math.max(0, math.min(party.maxSupply
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, math.min(party.maxSupply
 				or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
-				(party.supply or 0) + math.floor(operation.value or 0)))
+				(party.supply or 0) + math.floor(operation.value or 0))))
 		elseif op == "RESOURCE_FLAT" then
 			local amount = math.floor(operation.value or 0)
 			self:AddRecovered(party, operation.resource_id or "expedition_token", amount)
@@ -374,6 +374,8 @@ script DungeonEventLogic extends Logic
 		elseif op == "CONSUME_ACTION" then
 			party.actionGauge = math.max(0, (party.actionGauge or 0) - math.floor((operation.value or 1)
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_ACTION_GAUGE_UNIT")))
+		elseif op == "MOBILITY_FLAT" then
+			_ExplorationResourceDeltaDomainLogic:GrantMobility(run, party, math.floor(operation.value or 0), math.floor(operation.count or 0))
 		elseif op == "RUN_MODIFIER" then
 			party.expeditionDamageHealingBp = math.max(party.expeditionDamageHealingBp or bpFull,
 				bpFull + math.floor(math.max(operation.damage_done_rate or 0, operation.healing_done_rate or 0) * bpFull))

@@ -424,9 +424,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 		if not hpResult.ok then return hpResult end
 		if restKind == "REST_NODE" then
 			if party.restSupplyClaimed[party.nodeId] ~= true then
-				party.supply = math.min(party.maxSupply
+				_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.min(party.maxSupply
 					or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply
-					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_SUPPLY_GAIN"))
+					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_SUPPLY_GAIN")))
 				party.restSupplyClaimed[party.nodeId] = true
 			end
 			party.trace = math.max(0, party.trace
@@ -584,7 +584,12 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetPartySchemaMobility(table party, string themeId)
-		return _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+		-- Event bonuses are applied after the ordinary theme formula and retain its final bounds.
+		return _DungeonExplorationRulesLogic:ClampInteger(
+			_DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+			+ _ExplorationResourceDeltaDomainLogic:GetMobilityBonus(party),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
 	end
 
 	@ExecSpace("ServerOnly")

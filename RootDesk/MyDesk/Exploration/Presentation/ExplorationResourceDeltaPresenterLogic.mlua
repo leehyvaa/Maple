@@ -1,0 +1,107 @@
+@Logic
+script ExplorationResourceDeltaPresenterLogic extends Logic
+
+	property Entity ScreenRoot = "264fe3c4-029b-4a17-af80-c9de0a454480"
+	property Entity SupplyTemplate = "e25c5e1e-53cb-455e-8d72-77d420f4b4f0"
+	property Entity MobilityTemplate = "ccbd1130-5b1d-46ea-9868-4784d19efd84"
+	property string SessionKey = ""
+	property integer LastSequence = 0
+	property integer Sequence = 0
+	property table Pending = nil
+	property table Active = nil
+	property number Cooldown = 0
+	property number Duration = 1.1
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes transient client presentation without altering gameplay resources.
+		self:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Cancels queued and visible numbers on close/reopen so old changes cannot leak.
+		for _, item in ipairs(self.Active or {}) do
+			if isvalid(item.entity) then _EntityService:Destroy(item.entity) end
+		end
+		self.Active = {}
+		self.Pending = {}
+		self.SessionKey = ""
+		self.LastSequence = 0
+		self.Cooldown = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Observe(string sessionKey, table party)
+		-- Initial snapshots establish a baseline; subsequent sequence ids play exactly once.
+		if party == nil then return end
+		local key = sessionKey .. ":" .. tostring(party.partyId or "")
+		local latest = party.resourceDeltaSequence or 0
+		if self.SessionKey ~= key or latest < self.LastSequence then
+			self:ResetSession()
+			self.SessionKey = key
+			self.LastSequence = latest
+			return
+		end
+		for _, row in ipairs(party.resourceDeltas or {}) do
+			if (row.sequence or 0) > self.LastSequence and (row.amount or 0) ~= 0 then
+				table.insert(self.Pending, { resource = row.resource, amount = row.amount })
+			end
+		end
+		self.LastSequence = latest
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SpawnNumber(table row)
+		-- Bold outlined Maple numerals appear beside the icon, with independent overlapping lifetimes.
+		local template = row.resource == "SUPPLY" and self.SupplyTemplate or self.MobilityTemplate
+		if not isvalid(template) or not isvalid(template.Parent) then return end
+		self.Sequence += 1
+		local clone = _SpawnService:SpawnByEntity(template, "ResourceDelta" .. tostring(self.Sequence), Vector3.zero, template.Parent, false)
+		if not isvalid(clone) then return end
+		local amount = math.floor(row.amount)
+		clone.TextGUIRendererComponent.Text = (amount > 0 and "+" or "") .. tostring(amount)
+		clone.TextGUIRendererComponent.FontColor = amount > 0 and Color(0.25, 1, 0.38, 1) or Color(1, 0.2, 0.2, 1)
+		clone.UITransformComponent.anchoredPosition = Vector2(14, -16)
+		clone.UITransformComponent.UIScale = Vector3(1.15, 1.15, 1)
+		clone.CanvasGroupComponent.GroupAlpha = 1
+		clone.Enable = true
+		_UILogic:SetSiblingIndex(clone.UITransformComponent, 999)
+		table.insert(self.Active, { entity = clone, age = 0, resource = row.resource, amount = amount })
+		if not Environment:IsPublishedPlay() then log("DE-HUD RESOURCE_DELTA_CREATE resource=" .. row.resource .. " amount=" .. tostring(amount)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Rises with ease-out while shrinking and fading; queue spacing keeps rapid changes legible.
+		if self.SessionKey == "" then return end
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then self:ResetSession() return end
+		self.Cooldown = math.max(0, self.Cooldown - delta)
+		if self.Cooldown <= 0 and #self.Pending > 0 then
+			self:SpawnNumber(table.remove(self.Pending, 1))
+			self.Cooldown = 0.18
+		end
+		for index = #self.Active, 1, -1 do
+			local item = self.Active[index]
+			item.age += delta
+			local t = math.min(1, item.age / math.max(0.01, self.Duration))
+			if isvalid(item.entity) then
+				local scale = 1.15 - 0.5 * t
+				item.entity.UITransformComponent.anchoredPosition = Vector2(14, -16 + 46 * (1 - (1 - t) * (1 - t)))
+				item.entity.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+				item.entity.CanvasGroupComponent.GroupAlpha = 1 - t * t
+			end
+			if t >= 1 or not isvalid(item.entity) then
+				if isvalid(item.entity) then _EntityService:Destroy(item.entity) end
+				table.remove(self.Active, index)
+				if not Environment:IsPublishedPlay() then log("DE-HUD RESOURCE_DELTA_DESTROY resource=" .. item.resource .. " amount=" .. tostring(item.amount)) end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases all short-lived presentation entities at world teardown.
+		self:ResetSession()
+	end
+end

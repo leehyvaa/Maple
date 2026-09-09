@@ -115,22 +115,32 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## UI Transition
 
-등록된 Navigate route는 먼저 스타일 presenter에 위임을 시도하고, 소유되지 않은 route만 아래 검은 화면 상태 머신으로 내려온다. 외부 소비자는 두 머신이 갱신하는 `UITransitionStatusLogic:IsIdle()`로 대기 여부를 조회한다. 스타일 진행 중 검은 화면 머신의 `State`만 보고 IDLE로 판단하지 않는다.
+일반 L·M·S 화면은 로컬 알파 페이드만 사용한다. 최초 실행과 확정 탐험 진입은 별도 일러스트 오버레이가 일반 화면 위에서 대기한다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `IDLE` | 등록된 Navigate route 시작 | `presetKey`가 `UITransitionStyleSupportLogic:Handles()`에 해당 | 스타일 presenter가 소유권을 가져가고 검은 화면 머신은 진입하지 않음 | `IDLE` (styled 경로) |
-| `IDLE` | 등록된 Navigate route 시작 | route와 preset 유효, styled 아님 | generation 증가, input 차단, route의 `loadingMode`·tip 확정 | `FADING_OUT` |
-| `FADING_OUT` | fade-out 완료 | 현재 generation | pending route dispatch | `LOADING` |
-| `LOADING` | mode별 최소 유지 완료 | `NONE`=0초, `DATA`=짧은 유지, `SCENE`=기본 유지 | 팁 정리, fade-in 시작 | `FADING_IN` |
-| `FADING_IN` | fade-in 완료 | 현재 generation | overlay 숨김, input 차단 해제 | `IDLE` |
-| `ANY` | route 실패·timeout | 현재 generation | 미dispatch면 안전 route 1회 후 overlay와 input 차단 해제 | `IDLE` |
+| IDLE | 등록된 Navigate | — | 이전 화면 FADE_OUT | POPUP_OUT |
+| POPUP_OUT | fade 완료 | 현재 세대 | RouteImmediate 1회, 새 화면 FADE_IN | POPUP_IN |
+| POPUP_IN | fade 완료 | 현재 세대 | 소유권 해제, TRANSITION_DONE | IDLE |
+| ANY | 교체·오류·시간 초과 | — | 모션 취소, 입력 해제 | IDLE |
 
-서버 RPC와 화면 콘텐츠의 실제 준비 상태는 전환 상태 머신에 등록하지 않고 각 화면의 `LoadingOverlay`에서 표시한다. `loadingMode` 허용값은 `NONE`/`DATA`/`SCENE`이며, 현재 `UITransitionRouteData.csv`에는 `SCENE` 행이 없다. 전환 timeout은 `Recover` 뒤 `IDLE`로 돌아가며 별도 task 원장을 두지 않는다.
+### Illustrated Loading
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| 비활성 | 최초 본부 진입 | 세션 첫 실행 | 테마 무작위 선택, 팁 50:50 풀 선택, 이미지 preload | 준비 중 |
+| 비활성 | 수동 파견 확정 / 자동 전략 확정 출발 | 유효한 요청 티켓 | 선택 테마 표시, 입력 차단, preload | 준비 중 |
+| 준비 중 | 콘텐츠 완료 | 동일 모드·티켓 | 준비 플래그, 자동이면 재생 Navigate 예약 | 준비 중 |
+| 준비 중 | preload 완료 및 콘텐츠 완료 | 탐험 이미지 표시 4초 이상; 최초 실행 추가 대기 없음 | 예약 Navigate 실행, 일반 전환 완료 대기 | 준비 중 |
+| 준비 중 | 모든 조건 충족 | 일반 페이드 유휴 | 100%, REVEAL 로그 | 페이드 종료 중 |
+| 페이드 종료 중 | 0.25초 경과 | — | 오버레이·입력 차단 해제 | 비활성 |
+| ANY | 다른 화면 이동·세션 종료·리소스 실패·30초 초과 | 현재 세대 | 해제; 확보된 자동 결과 내비게이션 복구 | 비활성 |
+
+진행률은 대기 연출 값이다. 준비 전 100%를 표시하지 않으며 세대 번호가 다른 프리로드 콜백은 무시한다. `UITransitionStatusLogic:IsIdle()`은 일러스트 소유권도 포함한다.
 
 ## UI Transition Style (styled route)
 
-`UITransitionStyleSupportLogic`은 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK` 다섯 `presetKey`만 소유한다.
+등록된 일반 Navigate는 로컬 페이드가 우선하므로 다음은 호환 presenter 자체의 계약이다. `UITransitionStyleSupportLogic`은 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK` 다섯 `presetKey`만 소유한다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
@@ -315,3 +325,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
 | 일일 초기화 | 오늘 임무·점수 보상 → IN_PROGRESS | UTC 00:00(한국시간 09:00), 출석 완료분은 새 날짜 로그인에서 다시 반영 |
 | 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |
+
+## 탐험 기동력 효과 수명 (2026-09-10)
+
+`MOBILITY_FLAT` 성공 적용 → 파티별 `mobilityEffects` 활성화 → 현재 기동력 재계산 및 증감 기록. `count > 0`이면 `expiresTick = elapsedTicks + count`로 저장하고 해당 마지막 틱의 행동 게이지 충전 후 제거한다. 동결·전투 중에도 던전 전역 틱이 진행하면 수명은 줄어든다. `count = 0`은 탐험 종료까지 유지하며 다음 Run에는 이월하지 않는다. 효과가 만료되면 남은 효과를 합산하여 재계산하고 실제 기동력 감소만 HUD에 전달한다.

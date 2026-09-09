@@ -166,7 +166,7 @@ script DungeonContentRepositoryParseLogic extends Logic
 	method boolean ValidateCanonicalOperations(table operations, table monsterEncounterPools)
 		local pools = monsterEncounterPools or {}
 		local supported = {
-			CONSUME_ACTION = true, DROP_SKILL_STONE = true, ENVIRONMENT_DAMAGE_IMMUNITY = true,
+			MOBILITY_FLAT = true, CONSUME_ACTION = true, DROP_SKILL_STONE = true, ENVIRONMENT_DAMAGE_IMMUNITY = true,
 			GRANT_TREASURE_KEY = true,
 			GRANT_FARM_PROFILE_RATE = true, IGNORE_POST_COMBAT_SUPPLY_COST = true,
 			IGNORE_THEME_MOBILITY_PENALTY = true, MOVE_ALONG_SELECTED_PATH = true,
@@ -183,6 +183,9 @@ script DungeonContentRepositoryParseLogic extends Logic
 			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then
 				return nil
 			end
+			if operation.op == "MOBILITY_FLAT" and (type(operation.value) ~= "number"
+				or operation.value ~= math.floor(operation.value) or type(operation.count) ~= "number"
+				or operation.count < 0 or operation.count ~= math.floor(operation.count)) then return false end
 			if operation.op == "START_MONSTER_ENCOUNTER" and pools[operation.pool_id or ""] == nil then
 				return nil
 			end

@@ -266,13 +266,14 @@ graph TD
 - 같은 `choiceId`+`phase` 안에서는 `seq` 오름차순으로 적용되며, 첫 실패에서 중단됩니다.
 - `WEIGHTED_REWARD`의 하위 효과는 `parentSeq`로 부모를 가리키고 `weight`로 추첨 가중치를 적습니다. 같은 `weight` 값끼리 한 묶음(entry)이 됩니다.
 - 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
-- 허용 연산은 아래 31종뿐입니다. 런타임 권위는 `DungeonContentRepositoryParseLogic.ValidateCanonicalOperations`이며, 실제 동작은 `DungeonEventLogic.SupportApplyCanonical*Op`입니다. `audit_canonical_dungeon_content.cjs`가 op 이름과 필수 열을 검사합니다.
+- 허용 연산은 아래 32종뿐입니다. 런타임 권위는 `DungeonContentRepositoryParseLogic.ValidateCanonicalOperations`이며, 실제 동작은 `DungeonEventLogic.SupportApplyCanonical*Op`입니다. `audit_canonical_dungeon_content.cjs`가 op 이름과 필수 열을 검사합니다.
 
 비율(`rate` 타입)은 `0.12 = 12%`처럼 소수로 적습니다(basis point 아님). 런타임이 `MANUAL_BP_FULL`로 환산합니다.
 
 | op | 필수 열 | 의미 |
 | --- | --- | --- |
 | `SUPPLY_FLAT` | `value` | 보급품 증감(음수 허용). 0~`maxSupply`로 클램프 |
+| `MOBILITY_FLAT` | `value`, `count` | 기동력 정수 증감. `count` 양수=유지 던전 틱, 0=이번 탐험 종료까지. 효과 합산 후 기동력 1~25 제한 |
 | `RESOURCE_FLAT` | `resourceId`, `value` | 자원 정액 지급(음수=회수) |
 | `RESOURCE_RANGE` | `resourceId`, `value`, `valueMax` | `value`~`valueMax` 범위 결정론적 난수 지급 |
 | `RESOURCE_FLAT_CHANCE` | `resourceId`, `value`, `rate` | `rate` 확률로 정액 지급 |

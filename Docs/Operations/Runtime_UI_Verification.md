@@ -36,8 +36,8 @@
 
 ### 0.1 비동기 전환 완료 뒤 소유권을 판정한다
 
-현재 등록된 Navigate 액션은 `UITransitionRouteData` 정책에 따라
-`FADING_OUT → LOADING → FADING_IN → IDLE`을 비동기로 거친다. 따라서
+현재 등록된 일반 Navigate 액션은 크기와 관계없이
+`POPUP_OUT → POPUP_IN → IDLE` 로컬 페이드를 비동기로 거친다. 따라서
 `Navigate()` 직후 같은 실행문에서 `CurrentLayer`/`CurrentScreen`을 찍으면 이전 화면을
 관찰할 수 있다. 이는 진입 실패의 증거가 아니다.
 
@@ -60,6 +60,8 @@
 
 `DE-UI TRANSITION_DONE`은 전환 종료와 화면 소유권을 한 로그에서 증명하므로 현재의 기본
 증거다. 타이머 시간을 임의로 가정해 즉시 판정하지 않는다.
+
+최초 실행·확정 탐험 출발은 `IllustratedLoadingLogic`이 별도 오버레이를 소유한다. 이 경우 `TRANSITION_DONE`뿐 아니라 `DE-LOADING REVEAL`과 `END reason=DONE`도 확인한다. 수동/자동 출발의 `visibleSeconds`는 4 이상이어야 한다. `ASSETS ready=true`와 콘텐츠 완료를 함께 확인하며, `UITransitionStatusLogic:IsIdle()`은 일러스트 대기도 포함한다.
 
 ### 0.2 활성 모달 개수 불변식을 함께 확인한다
 

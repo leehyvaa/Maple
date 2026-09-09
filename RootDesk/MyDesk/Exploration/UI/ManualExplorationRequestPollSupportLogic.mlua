@@ -111,6 +111,18 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		local supply = math.max(0, math.floor(party.supply or 0))
 		local maxSupply = math.max(0, math.floor(party.maxSupply or 0))
 		for _, row in ipairs(trace or {}) do
+			local snapshot = row.resourceSnapshot
+			if type(snapshot) == "table" then
+				local initial = { SUPPLY = snapshot.supply, MOBILITY = snapshot.mobility }
+				for index = #(snapshot.rows or {}), 1, -1 do
+					local change = snapshot.rows[index]
+					initial[change.resource] = change.before
+				end
+				return { supply = initial.SUPPLY, maxSupply = maxSupply, mobility = initial.MOBILITY,
+					actionGauge = 0, exhaustionCount = 0, resourceTimeline = true }
+			end
+		end
+		for _, row in ipairs(trace or {}) do
 			if type(row) == "table" and row.partyId == partyId and type(row.supply) == "number" then
 				supply = math.max(0, math.floor(row.supply))
 				break
@@ -223,7 +235,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			averageMemberHpPercent = 100,
 			memberHud = self:BuildAutoReplayMemberHud(replayPlayerParty),
 			supply = resources.supply, maxSupply = resources.maxSupply, mobility = resources.mobility,
-			actionGauge = resources.actionGauge, exhaustionCount = resources.exhaustionCount }
+			actionGauge = resources.actionGauge, exhaustionCount = resources.exhaustionCount,
+			resourceTimeline = resources.resourceTimeline == true, resourceDeltaSequence = 0, resourceDeltas = {} }
 		view.SessionActive = true
 		view.ScreenRoot.Enable = true
 		view.CloseButton.Entity.Enable = false
@@ -407,10 +420,19 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if row.partyId == party.partyId then
 			-- Retained AUTO_DECISION rows carry the pre-command supply / exhaustion, so the observer
 			-- header tracks the same numbers the simulator acted on instead of a frozen snapshot.
-			if type(row.supply) == "number" then party.supply = math.max(0, math.floor(row.supply)) end
+			if party.resourceTimeline ~= true and type(row.supply) == "number" then party.supply = math.max(0, math.floor(row.supply)) end
 			if type(row.exhaustionCount) == "number" then
 				party.exhaustionCount = math.max(0, math.floor(row.exhaustionCount))
 			end
+		end
+		if type(row.resourceSnapshot) == "table" then
+			local snapshot = row.resourceSnapshot
+			party.supply = snapshot.supply
+			party.mobility = snapshot.mobility
+			party.resourceDeltas = snapshot.rows or {}
+			party.resourceDeltaSequence = snapshot.sequence or 0
+			party.resourceTimeline = true
+			view:Render()
 		end
 		local hpChanged = false
 		if row.partyId == party.partyId and row.memberHpSummary ~= nil then

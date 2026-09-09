@@ -1,5 +1,6 @@
 @Logic
 script ManualExplorationUILogic extends Logic
+	property string LoadingTicket = ""
 	-- Support entry contract: presenter/poll support logics receive this facade as a typed view.
 	-- Facade delegation index:
 	--   request lifecycle/replay -> ManualExplorationRequestPollSupportLogic
@@ -905,6 +906,7 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.

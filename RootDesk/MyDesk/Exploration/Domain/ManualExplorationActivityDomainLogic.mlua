@@ -245,9 +245,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if encounter == nil then
 			encounter = { supplyDelta = 0, traceDelta = 0 }
 		end
-		party.supply = math.max(0,
+		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0,
 			math.min(party.maxSupply or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
-			party.supply + encounter.supplyDelta))
+			party.supply + encounter.supplyDelta)))
 		party.trace = math.max(0, math.min(percentCap, party.trace + encounter.traceDelta))
 		local rewardCalc = self:SupportComputeFarmingStagedReward(run, party, activity, score, envelope, minReward, bpFull)
 		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
@@ -461,8 +461,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			local hpPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(party,
 				0 - _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP"))
 			if not hpPlan.ok then return hpPlan end
-			party.supply = math.max(0, party.supply
-				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_SUPPLY_LOSS"))
+			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_SUPPLY_LOSS")))
 			local hpResult = _ExplorationPartyHpDomainLogic:CommitPartyHpDeltaPlan(party, hpPlan)
 			if not hpResult.ok then return hpResult end
 		end
@@ -545,8 +545,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			end
 		end
 		local orderedIds, treasureKey = validated.orderedIds, validated.treasureKey == true
-		winner.supply = winnerSupply + supplyAmount
-		loser.supply = loserSupply - supplyAmount
+		_ExplorationResourceDeltaDomainLogic:SetSupply(winner, winnerSupply + supplyAmount)
+		_ExplorationResourceDeltaDomainLogic:SetSupply(loser, loserSupply - supplyAmount)
 		for _, resourceId in ipairs(orderedIds) do
 			local quantity = plan.resources[resourceId]
 			winner.recoveredResources[resourceId] += quantity

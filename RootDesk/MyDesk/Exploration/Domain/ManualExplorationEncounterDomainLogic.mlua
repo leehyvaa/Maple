@@ -297,9 +297,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		party.deferredNodeReason = ""
 		party.trace = math.min(percentCap, (party.trace or 0)
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_TRACE_GAIN"))
-		party.supply = math.max(0, (party.supply or 0) - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(
+		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0) - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(
 			party.snapshots or {}, run.dungeonTheme or "",
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_BASE_SUPPLY_COST")))
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_BASE_SUPPLY_COST"))))
 		log("DE-GDD10 RETREAT_SUCCESS party=" .. party.partyId .. " from=" .. prevNode
 			.. " node=" .. destination .. " entrant=" .. tostring(wasEntrant))
 		return true
@@ -386,10 +386,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		run.alliances[allianceId] = { allianceId = allianceId, state = "ACTIVE", partyA = low, partyB = high,
 			remainingPlayerActions = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_ACTION_LIMIT"),
 			startedTurn = run.turn, reason = "ENCOUNTER_MATRIX" }
-		party.supply = math.min(party.maxSupply or supplyDefault, party.supply
-			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN"))
-		other.supply = math.min(other.maxSupply or supplyDefault, other.supply
-			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN"))
+		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.min(party.maxSupply or supplyDefault, party.supply
+			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN")))
+		_ExplorationResourceDeltaDomainLogic:SetSupply(other, math.min(other.maxSupply or supplyDefault, other.supply
+			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN")))
 		self:ShareAllianceIntel(run, party, other)
 	end
 
