@@ -319,7 +319,7 @@
 
 | 키 | 값 |
 |----|---:|
-| `ENERGY_MAX` | 100 |
+| `ENERGY_MAX` | 100 (자연회복 상한; 레벨업 지급분은 초과 보유 가능) |
 | `ENERGY_RECHARGE_INTERVAL_MS` | 360000 (6분당 +1) |
 | `ENERGY_COST_PER_EXPEDITION` | 10 (STANDARD 수동·자동 시작 시 소비) |
 | `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% (PRACTICE는 에너지 미소비) |

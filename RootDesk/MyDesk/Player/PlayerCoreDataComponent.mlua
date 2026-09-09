@@ -74,10 +74,20 @@ script PlayerCoreDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void GrantExpeditionExperience(table settlement, string rewardMode)
+		-- Core, Resources and the settlement receipt are owned by the caller's atomic UoW.
 		local data = self:CreateWorkingCopy()
 		if data == nil then return end
+		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		local resourceData = resources:CreateWorkingCopy()
 		local result = _ExpeditionProgressionDomainLogic:ApplySettlement(data, settlement, rewardMode)
 		if result.changed then
+			local energyGranted = _ExpeditionProgressionDomainLogic:ApplyLevelEnergy(resourceData, result, DateTime.UtcNow.Elapsed)
+			if energyGranted > 0 then
+				resources:ReplaceData(resourceData)
+				settlement.expeditionProgression.energyGranted = energyGranted
+				log("DE-EXPEDITION LEVEL_ENERGY amount=" .. tostring(energyGranted)
+					.. " current=" .. tostring(resourceData.energy.current))
+			end
 			self:ReplaceData(data)
 			log("DE-EXPEDITION LEVEL_XP from=" .. tostring(result.fromLevel)
 				.. " level=" .. tostring(result.level) .. " gained=" .. tostring(result.gainedXp))
