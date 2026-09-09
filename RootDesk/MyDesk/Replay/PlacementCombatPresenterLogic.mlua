@@ -60,12 +60,27 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderBars(table record)
+		-- Keep HP numbers and render party mana only as a blue gauge.
 		if not isvalid(record.hpText) then return end
 		self:RenderBar(record.hpText:GetChildByName("HPBar"), record.hp, record.maxHp, Color(0.25, 0.95, 0.42, 1))
 		if record.team == "PARTY" then
-			self:RenderBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp, Color(0.2, 0.65, 1, 1))
-			local text = record.hpText:GetChildByName("MPValue")
-			if isvalid(text) then text.TextGUIRendererComponent.Text = "MP " .. tostring(record.mp) .. " / " .. tostring(record.maxMp) end
+			self:RenderManaBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderManaBar(Entity bar, number current, number maximum)
+		-- Resize the left-anchored sliced fill; keep the empty track visible at zero MP.
+		if not isvalid(bar) then return end
+		local fill = bar:GetChildByName("Fill")
+		if not isvalid(fill) then return end
+		local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
+		fill.Enable = ratio > 0
+		fill.UITransformComponent.RectSize = Vector2(math.max(0, bar.UITransformComponent.RectSize.x - 4) * ratio, 6)
+		if self._T.manaRatios == nil then self._T.manaRatios = {} end
+		if self._T.manaRatios[bar.Id] ~= ratio then
+			self._T.manaRatios[bar.Id] = ratio
+			log("DE-MANA BAR_UPDATED ratio=" .. tostring(ratio) .. " width=" .. tostring(fill.UITransformComponent.RectSize.x))
 		end
 	end
 
