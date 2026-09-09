@@ -229,6 +229,17 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildThemeElementDefense(string themeId, string encounterKind)
+		-- Explicit states prevent legacy defense elements and numeric resists from stacking with theme affinity.
+		local defense = { FIRE = "NEUTRAL", ICE = "NEUTRAL", ELECTRIC = "NEUTRAL", POISON = "NEUTRAL" }
+		if encounterKind == "DIMENSIONAL_BOSS" then return defense end
+		local theme = _DungeonContentRepositoryLogic:GetContentTheme(themeId or "")
+		if theme == nil then return nil end
+		if theme.weakElement ~= "" then defense[theme.weakElement] = "WEAK" end
+		return defense
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildCanonicalElementResists(table definition)
 		-- Builds canonical element resists from validated input without changing authority.
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
@@ -346,7 +357,7 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildDungeonFallbackEncounter(string encounterKind, integer seed, string reason, boolean collapseActive)
+	method table BuildDungeonFallbackEncounter(string encounterKind, integer seed, string reason, boolean collapseActive, string themeId)
 		-- Normalizes legacy fallback data so emergency paths preserve dungeon encounter composition rules.
 		local fallbackKind = (encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS") and "BOSS" or "NORMAL"
 		local fallback = _CombatDefinitionRepositoryLogic:BuildCombatEncounter(fallbackKind)
@@ -354,7 +365,7 @@ script DungeonCombatCatalogLogic extends Logic
 			.. " seed=" .. tostring(seed) .. " collapse=" .. tostring(collapseActive == true) .. " reason=" .. tostring(reason))
 		local fallbackMonsters = fallback.monsters or {}
 		if #fallbackMonsters < 1 then
-			return { kind = encounterKind, monsters = {} }
+			return { kind = encounterKind, themeId = themeId or "", monsters = {} }
 		end
 
 		if fallbackKind == "BOSS" then
@@ -368,7 +379,7 @@ script DungeonCombatCatalogLogic extends Logic
 			local monster = _MasterDataValueLogic:CopyValue(pickedBoss)
 			monster.id = "M01"
 			monster.positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
-			return { kind = encounterKind, monsters = { monster } }
+			return { kind = encounterKind, themeId = themeId or "", monsters = { monster } }
 		end
 
 		local pickedNormal = fallbackMonsters[1]
@@ -403,7 +414,7 @@ script DungeonCombatCatalogLogic extends Logic
 			monster.positionMilli = monsterCenterX + (index - 1) * monsterSpawnSpacing
 			table.insert(monsters, monster)
 		end
-		return { kind = encounterKind, monsters = monsters }
+		return { kind = encounterKind, themeId = themeId or "", monsters = monsters }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -468,7 +479,7 @@ script DungeonCombatCatalogLogic extends Logic
 			return { kind = encounterKind, monsters = {} }
 		end
 		if gradeOrder == nil or gradeOrder < 1 or themeId == nil or themeId == "" then
-			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "DUNGEON_CONTEXT_INVALID", collapseActive)
+			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "DUNGEON_CONTEXT_INVALID", collapseActive, themeId)
 		end
 		themeId = _DungeonContentRepositoryLogic:NormalizeContentTheme(themeId)
 		local themeRule = _DungeonContentRepositoryLogic:GetContentTheme(themeId)
@@ -487,7 +498,7 @@ script DungeonCombatCatalogLogic extends Logic
 		local normalPool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "NORMAL")
 		if #primaryPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_PRIMARY_POOL_MIN_ROWS")
 			or #normalPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_POOL_MIN_ROWS") then
-			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "POOL_COVERAGE_INVALID", collapseActive)
+			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "POOL_COVERAGE_INVALID", collapseActive, themeId)
 		end
 		local selections = {}
 		if (role == "BOSS" or role == "HIDDEN_BOSS" or role == "DIMENSIONAL_BOSS") and explicitMonsterId ~= nil and explicitMonsterId ~= "" then
@@ -496,17 +507,22 @@ script DungeonCombatCatalogLogic extends Logic
 			selections = self:SelectDungeonEncounterMonsters(dungeonId, encounterKind, seed, role, primaryPool, normalPool, collapseActive)
 		end
 		if #selections < 1 then
-			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "SELECTION_EMPTY", collapseActive)
+			return self:BuildDungeonFallbackEncounter(encounterKind, seed, "SELECTION_EMPTY", collapseActive, themeId)
 		end
 		local monsters = {}
 		local selected = {}
 		local themeElement = themeRule.combatElement or ""
+		local themeDefense = self:BuildThemeElementDefense(themeId, encounterKind)
 		for index, selection in ipairs(selections) do
 			local definition = self:MonsterDefinition(selection.monsterId)
 			if definition == nil then
-				return self:BuildDungeonFallbackEncounter(encounterKind, seed, "MONSTER_DEFINITION_MISSING", collapseActive)
+				return self:BuildDungeonFallbackEncounter(encounterKind, seed, "MONSTER_DEFINITION_MISSING", collapseActive, themeId)
 			end
-			table.insert(monsters, self:BuildDungeonMonsterFromDefinition(definition, selection, index, gradeOrder, themeElement))
+			local monster = self:BuildDungeonMonsterFromDefinition(definition, selection, index, gradeOrder, themeElement)
+			monster.elementDefense = _MasterDataValueLogic:CopyValue(themeDefense)
+			monster.elementResistBp = {}
+			monster.element = ""
+			table.insert(monsters, monster)
 			table.insert(selected, selection.monsterId)
 		end
 		log("DE-COMBAT ENCOUNTER_POOL dungeon=" .. dungeonId .. " tier=" .. encounterKind

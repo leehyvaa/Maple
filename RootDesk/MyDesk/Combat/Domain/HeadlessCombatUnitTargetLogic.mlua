@@ -200,6 +200,10 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		-- A party-only encounter (fixture smoke rows, escort setups) carries no monsters table,
 		-- so read it through an explicit empty default instead of indexing nil.
 		local monsterSpecs = encounter.monsters or {}
+		local themeDefense = nil
+		if encounterKind == "DIMENSIONAL_BOSS" or (encounter.themeId or "") ~= "" then
+			themeDefense = _DungeonCombatCatalogLogic:BuildThemeElementDefense(encounter.themeId or "", encounterKind)
+		end
 		-- Step 19 (A-11): thirteen literal-keyed catalog rules, constant for the whole append. They were
 		-- read per monster (MONSTER_DEFAULT_RANGE_MILLI twice per monster) - the densest in-loop catalog
 		-- block in the project. Values are unchanged, so the determinism fingerprints stay byte-identical.
@@ -240,11 +244,12 @@ script HeadlessCombatUnitTargetLogic extends Logic
 					resist = spec.resist or defaultResist,
 					dodgeBp = spec.dodgeBp or 0,
 				physicalReductionBp = spec.physicalReductionBp or 0, magicReductionBp = spec.magicReductionBp or 0,
-				elementResistBp = spec.elementResistBp or {},
+				elementResistBp = themeDefense ~= nil and {} or (spec.elementResistBp or {}),
+				elementDefense = _MasterDataValueLogic:CopyValue(themeDefense or spec.elementDefense),
 				criticalBp = spec.criticalBp or 0,
 					criticalDamageBp = defaultCriticalDamageBp,
 					statusReductionBp = spec.statusReductionBp or 0,
-				vulnerableBp = basisPoints, element = spec.element or "",
+				vulnerableBp = basisPoints, element = themeDefense ~= nil and "" or (spec.element or ""),
 				attackElement = spec.attackElement or "",
 				elementShareBp = spec.elementShareBp or 0,
 					modifiers = spec.modifiers or {},

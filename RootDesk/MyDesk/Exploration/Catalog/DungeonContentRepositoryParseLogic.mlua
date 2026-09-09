@@ -118,6 +118,13 @@ script DungeonContentRepositoryParseLogic extends Logic
 				local themeId = string.upper(dataHandle:GetCell(row, "themeId") or "")
 				local sortOrder = tonumber(dataHandle:GetCell(row, "sortOrder"))
 				local combatElement = string.upper(dataHandle:GetCell(row, "combatElement") or "")
+				local weakElement = string.upper(dataHandle:GetCell(row, "weakElement") or "")
+				local elements = { FIRE = true, ICE = true, ELECTRIC = true, POISON = true }
+				if themeId == "RUINS" then
+					if weakElement ~= "" then return { ok = false } end
+				elseif elements[weakElement] ~= true then
+					return { ok = false }
+				end
 				local commonWeight = tonumber(dataHandle:GetCell(row, "eventCommonWeight"))
 				local themeWeight = tonumber(dataHandle:GetCell(row, "eventThemeWeight"))
 				if themeId == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
@@ -127,6 +134,7 @@ script DungeonContentRepositoryParseLogic extends Logic
 				end
 				seenSortOrders[sortOrder] = true
 				local entry = { themeId = themeId, sortOrder = sortOrder, combatElement = combatElement,
+					weakElement = weakElement,
 					eventCommonWeight = commonWeight, eventThemeWeight = themeWeight }
 				contentThemes[themeId] = entry
 				contentThemeAliases[themeId] = themeId
@@ -205,4 +213,3 @@ script DungeonContentRepositoryParseLogic extends Logic
 	end
 
 end
-
