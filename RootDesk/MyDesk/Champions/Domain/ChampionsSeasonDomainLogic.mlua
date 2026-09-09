@@ -195,10 +195,6 @@ script ChampionsSeasonDomainLogic extends Logic
 			season.bracket = nil
 			changed = true
 		end
-		if season.cosmetics ~= nil then
-			season.cosmetics = nil
-			changed = true
-		end
 		return changed
 	end
 
@@ -392,14 +388,6 @@ script ChampionsSeasonDomainLogic extends Logic
 		return { ok = true, code = "OK", changed = changed, season = season, pendingRounds = pendingRounds }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildCosmeticEligibility(table core)
-		-- Guard: PlayerCoreDataComponent cosmetic profile for personal cosmetics only.
-		if core ~= nil and core.EnableCosmeticEquip == true then
-			return { ok = true, code = "OK", competitivePower = 0 }
-		end
-		return { ok = false, code = "SEASON_COSMETIC_PERSONAL_ONLY", competitivePower = 0 }
-	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientView(table season, string ownerToken)

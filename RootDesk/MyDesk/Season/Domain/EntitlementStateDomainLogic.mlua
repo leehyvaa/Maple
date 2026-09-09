@@ -87,22 +87,6 @@ script EntitlementStateDomainLogic extends Logic
 			champions.claimOrder = nil
 			changed = true
 		end
-		local homeCosmeticOrder = _MonetizationCatalogLogic:GetHomeCosmeticOrder()
-		for _, item in ipairs(homeCosmeticOrder) do
-			if item.defaultUnlocked and convenience.cosmetics[item.cosmeticId] ~= true then
-				convenience.cosmetics[item.cosmeticId] = true
-				changed = true
-			end
-		end
-		local defaultHomeId = _MonetizationCatalogLogic:GetRuleString("DEFAULT_HOME_COSMETIC_ID")
-		local homeCosmetics = _MonetizationCatalogLogic:GetHomeCosmetics()
-		if convenience.selectedHomeCosmeticId == nil or convenience.selectedHomeCosmeticId == "" then
-			convenience.selectedHomeCosmeticId = defaultHomeId
-			changed = true
-		elseif homeCosmetics[convenience.selectedHomeCosmeticId] == nil then
-			convenience.selectedHomeCosmeticId = defaultHomeId
-			changed = true
-		end
 		if convenience.seasonPass == nil or convenience.seasonPass.seasonId ~= self:CurrentSeasonId(nowUtcMs) then
 			convenience.seasonPass = self:BuildSeasonState(nowUtcMs)
 			changed = true

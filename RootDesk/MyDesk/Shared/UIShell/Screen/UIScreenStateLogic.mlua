@@ -277,35 +277,9 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatRemainMs(number remainMs, string style, table options)
-		-- Formats the four countdown styles shared by product UI without owning screen copy.
+		-- Formats countdown styles shared by product UI without owning screen copy.
 		local safeRemainMs = math.max(0, remainMs or 0)
 		local labels = options or {}
-		if style == "DISPATCH_COUNTDOWN" then
-			local totalSeconds = _PresentationUnitConversionLogic:MillisecondsToCeilSeconds(safeRemainMs)
-			local minutes = math.floor(totalSeconds / 60)
-			local seconds = totalSeconds % 60
-			if totalSeconds == 0 then
-				return labels.done or ""
-			end
-			if seconds == 0 then
-				return (labels.prefix or "") .. tostring(minutes) .. (labels.minute or "")
-			end
-			return (labels.prefix or "") .. string.format("%02d:%02d", minutes, seconds)
-		end
-		if style == "AUTO_DURATION" then
-			local totalMinutes = _PresentationUnitConversionLogic:MillisecondsToCeilMinutes(safeRemainMs)
-			local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(totalMinutes)
-			local minutes = _PresentationUnitConversionLogic:RemainingMinutes(totalMinutes)
-			if hours > 0 then
-				return tostring(hours) .. (labels.hour or "")
-					.. tostring(minutes) .. (labels.minute or "")
-			end
-			if totalMinutes > 0 then
-				return tostring(totalMinutes) .. (labels.minute or "")
-			end
-			return tostring(_PresentationUnitConversionLogic:MillisecondsToCeilSeconds(safeRemainMs))
-				.. (labels.second or "")
-		end
 		if style == "MARKET_DURATION" then
 			local totalMinutes = _PresentationUnitConversionLogic:MillisecondsToFloorMinutes(safeRemainMs)
 			local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(totalMinutes)

@@ -184,7 +184,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local clientJob = result.job ~= nil
 			and pending:ProjectAutoJobForClient(result.job, { includeReplay = false })
-			or { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
+			or { state = "NONE", jobId = "", squadId = squadId }
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
@@ -219,15 +219,6 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:CancelAutoExploration(
 			squadId, jobId, clientActionId)
 		if result.ok and result.mutated then
-			if result.ok and result.cancelledAcceleratorConsumed == true then
-				result.acceleratorRefund = resources:AddWalletOnce(
-					"auto-accelerator-refund:" .. clientActionId, { exploration_accelerator = 1 })
-				if not result.acceleratorRefund.ok then
-					result.ok = false
-					result.code = result.acceleratorRefund.code
-					result.mutated = false
-				end
-			end
 			if result.ok and (result.entryEnergyOperationId or "") ~= "" then
 				result.energyRefund = resources:RefundConsumedEnergy(result.entryEnergyOperationId,
 					"auto-energy-cancel:" .. clientActionId, DateTime.UtcNow.Elapsed)

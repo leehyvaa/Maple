@@ -153,12 +153,6 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property integer DetailAvatarTimerId = 0
 
-	property integer AutoCountdownTimerId = 0
-
-	property string AutoOverviewSignature = ""
-
-	property table RemainLabels = nil
-
 	-- Mirrors the fixed first-step Content background from ExpeditionDispatchUI.ui. The background
 	-- support logic applies this RUID after every cancelled or exited dungeon preview.
 	property string OriginalContentImageRuid = "c26a3cc43a2347979a54ad4d35292271"
@@ -266,22 +260,14 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FormatRemain(integer completeAtUtcMs)
-		-- Formats the authoritative real-time deadline as a live MM:SS countdown.
-		local remain = math.max(0, completeAtUtcMs - DateTime.UtcNow.Elapsed)
-		return _UIScreenStateLogic:FormatRemainMs(remain, "DISPATCH_COUNTDOWN", self.RemainLabels)
-	end
-
-	@ExecSpace("ClientOnly")
 	method string ResolveAutoDisplayState(table job)
 		-- Derives the display-only auto-job state; the server snapshot is never mutated here.
-		-- A DISPATCHED job whose deadline has passed is shown as CLAIMABLE until the server
-		-- confirms the transition, so the label is live without the client claiming authority.
+		-- Saved DISPATCHED jobs are immediately claimable; the server migrates on access.
 		if job == nil then
 			return ""
 		end
 		local state = job.state or ""
-		if state == "DISPATCHED" and DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) then
+		if state == "DISPATCHED" then
 			return "CLAIMABLE"
 		end
 		return state
@@ -337,8 +323,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.ScreenRoot.Enable = false
 			if self:ResolveAutoDisplayState(auto) == "CLAIMABLE" then
 				-- A completed squad card immediately begins its no-input observation replay.
-				-- Uses the derived display state so a deadline that passed client-side still
-				-- routes to the claim replay without the client rewriting the server snapshot.
+				-- Legacy dispatches take the same claim route; migration stays server-owned.
 				_UIScreenStateLogic:Navigate("OPEN_AUTO_CLAIM", _HttpService:JSONEncode({ squadId = squad.squadId,
 					dungeonId = auto.dungeonId,
 					dungeonName = _PresentationCopyCatalogLogic:ContentText(
@@ -1025,10 +1010,6 @@ script ExpeditionDispatchUILogic extends Logic
 		self.RosterAvatarsReady = false
 		self.AvatarWarmSerial += 1
 		self.DetailAvatarSerial += 1
-		if self.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(self.AutoCountdownTimerId)
-		end
-		self.AutoCountdownTimerId = 0
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end

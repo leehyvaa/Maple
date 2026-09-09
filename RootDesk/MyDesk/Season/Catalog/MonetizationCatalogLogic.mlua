@@ -17,9 +17,7 @@ script MonetizationCatalogLogic extends Logic
 
 	property table SeasonRewards = nil
 
-	property table HomeCosmetics = nil
 
-	property table HomeCosmeticOrder = nil
 
 	property table ChampionsRewards = nil
 
@@ -62,16 +60,12 @@ script MonetizationCatalogLogic extends Logic
 			end
 		end
 		local requiredNonNegativeRules = { "INHERITANCE_BOOSTER_BONUS_BP", "MONTHLY_SUPPLY_START_FLAT",
-			"MONTHLY_SUPPLY_MAX_FLAT", "MONTHLY_AUTO_SLOT_BONUS", "SETTLEMENT_DECOR_TOKEN_GRANT" }
+			"MONTHLY_SUPPLY_MAX_FLAT" }
 		for _, ruleId in ipairs(requiredNonNegativeRules) do
 			if rules[ruleId] == nil or rules[ruleId].integerValue < 0 then
 				log_error("DE-MONETIZATION-CATALOG RULE_MISSING_OR_INVALID id=" .. ruleId)
 				return { ok = false }
 			end
-		end
-		if rules.DEFAULT_HOME_COSMETIC_ID == nil or rules.DEFAULT_HOME_COSMETIC_ID.stringValue == "" then
-			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_RULE_INVALID")
-			return { ok = false }
 		end
 		
 		local entitlementPolicy = {}
@@ -258,19 +252,24 @@ script MonetizationCatalogLogic extends Logic
 			local track = rewardData:GetCell(row, "track") or ""
 			local tier = tonumber(rewardData:GetCell(row, "tier"))
 			local walletKey = rewardData:GetCell(row, "walletKey") or ""
-			local quantity = tonumber(rewardData:GetCell(row, "quantity"))
+			local quantityText = rewardData:GetCell(row, "quantity") or ""
+			local quantity = tonumber(quantityText)
+			local emptyReward = walletKey == "" and quantityText == ""
 			local uniqueKey = track .. ":" .. tostring(tier) .. ":" .. walletKey
 			if (track ~= "FREE" and track ~= "PREMIUM") or tier == nil or tier < 1
 				or tier > rules.SEASON_TIER_COUNT.integerValue or tier ~= math.floor(tier)
-				or walletKey == "" or walletDefaults[walletKey] == nil or quantity == nil
-				or quantity < 1 or quantity ~= math.floor(quantity) or seenSeasonReward[uniqueKey] then
+				or (not emptyReward and (walletKey == "" or walletDefaults[walletKey] == nil
+					or quantity == nil or quantity < 1 or quantity ~= math.floor(quantity)))
+				or seenSeasonReward[uniqueKey] then
 				log_error("DE-MONETIZATION-CATALOG SEASON_REWARD_ROW_INVALID row=" .. tostring(row))
 				return { ok = false }
 			end
 			seenSeasonReward[uniqueKey] = true
 			local rewardKey = track .. ":" .. tostring(math.floor(tier))
 			seasonRewards[rewardKey] = seasonRewards[rewardKey] or {}
-			seasonRewards[rewardKey][walletKey] = math.floor(quantity)
+			if not emptyReward then
+				seasonRewards[rewardKey][walletKey] = math.floor(quantity)
+			end
 			rewardCoverage[rewardKey] = true
 		end
 		for tier = 1, rules.SEASON_TIER_COUNT.integerValue do
@@ -282,50 +281,6 @@ script MonetizationCatalogLogic extends Logic
 		return { ok = true, seasonRewards = seasonRewards }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table LoadHomeCosmetics(any cosmeticData, table rules, table walletDefaults)
-		local homeCosmetics = {}
-		local homeCosmeticOrder = {}
-		local seenCosmeticOrder = {}
-		local seenCosmeticIds = {}
-		for row = 1, cosmeticData:GetRowCount() do
-			local cosmeticId = cosmeticData:GetCell(row, "cosmeticId") or ""
-			local displayName = cosmeticData:GetCell(row, "displayName") or ""
-			local sortOrder = tonumber(cosmeticData:GetCell(row, "sortOrder"))
-			local cost = tonumber(cosmeticData:GetCell(row, "cost"))
-			local defaultUnlocked = cosmeticData:GetCell(row, "defaultUnlocked")
-			local enabled = cosmeticData:GetCell(row, "enabled")
-			if cosmeticId == "" or seenCosmeticIds[cosmeticId] or displayName == "" or sortOrder == nil
-				or sortOrder < 0 or sortOrder ~= math.floor(sortOrder) or seenCosmeticOrder[sortOrder]
-				or cost == nil or cost < 0 or cost ~= math.floor(cost)
-				or (defaultUnlocked ~= "true" and defaultUnlocked ~= "false")
-				or (enabled ~= "true" and enabled ~= "false") then
-				log_error("DE-MONETIZATION-CATALOG HOME_COSMETIC_ROW_INVALID row=" .. tostring(row))
-				return { ok = false }
-			end
-			seenCosmeticIds[cosmeticId] = true
-			seenCosmeticOrder[sortOrder] = true
-			if enabled == "true" then
-				if homeCosmetics[cosmeticId] ~= nil then
-					log_error("DE-MONETIZATION-CATALOG HOME_COSMETIC_DUPLICATE id=" .. cosmeticId)
-					return { ok = false }
-				end
-				local item = { cosmeticId = cosmeticId, sortOrder = math.floor(sortOrder),
-					displayName = displayName, cost = math.floor(cost),
-					defaultUnlocked = defaultUnlocked == "true" }
-				homeCosmetics[cosmeticId] = item
-				table.insert(homeCosmeticOrder, item)
-			end
-		end
-		table.sort(homeCosmeticOrder, function(a, b) return a.sortOrder < b.sortOrder end)
-		local defaultHomeId = rules.DEFAULT_HOME_COSMETIC_ID.stringValue
-		if walletDefaults.base_decor_token == nil or homeCosmetics[defaultHomeId] == nil
-			or homeCosmetics[defaultHomeId].defaultUnlocked ~= true then
-			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_MISSING id=" .. defaultHomeId)
-			return { ok = false }
-		end
-		return { ok = true, homeCosmetics = homeCosmetics, homeCosmeticOrder = homeCosmeticOrder }
-	end
 
 	@ExecSpace("ServerOnly")
 	method table LoadChampionsRewards(any championsData, table walletDefaults)
@@ -369,10 +324,9 @@ script MonetizationCatalogLogic extends Logic
 		local shopData = _DataService:GetTable("ShopProductData")
 		local ruleData = _DataService:GetTable("SeasonPassRuleData")
 		local rewardData = _DataService:GetTable("SeasonRewardData")
-		local cosmeticData = _DataService:GetTable("HomeCosmeticData")
 		local championsData = _DataService:GetTable("ChampionsRewardData")
 		if entitlementData == nil or entitlementPolicyData == nil or shopData == nil or ruleData == nil or rewardData == nil
-			or cosmeticData == nil or championsData == nil then
+			or championsData == nil then
 			log_error("DE-MONETIZATION-CATALOG DATASET_MISSING")
 			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
@@ -408,12 +362,6 @@ script MonetizationCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		local seasonRewards = seasonRewardResult.seasonRewards
-		local homeCosmeticResult = self:LoadHomeCosmetics(cosmeticData, rules, walletDefaults)
-		if homeCosmeticResult.ok ~= true then
-			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
-		end
-		local homeCosmetics = homeCosmeticResult.homeCosmetics
-		local homeCosmeticOrder = homeCosmeticResult.homeCosmeticOrder
 		local championsRewardResult = self:LoadChampionsRewards(championsData, walletDefaults)
 		if championsRewardResult.ok ~= true then
 			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
@@ -426,15 +374,12 @@ script MonetizationCatalogLogic extends Logic
 		self.ShopProductById = shopProductById
 		self.PaidShopProductById = shopResult.paidShopProductById
 		self.SeasonRewards = seasonRewards
-		self.HomeCosmetics = homeCosmetics
-		self.HomeCosmeticOrder = homeCosmeticOrder
 		self.ChampionsRewards = championsRewards
 		self.WalletDefaults = walletDefaults
 		self.WalletDisplayOrder = walletDisplayOrder
 		self.CatalogReady = true
 		log("DE-MONETIZATION-CATALOG READY shop=" .. tostring(#shopProducts)
 			.. " tiers=" .. tostring(rules.SEASON_TIER_COUNT.integerValue)
-			.. " cosmetics=" .. tostring(#homeCosmeticOrder)
 			.. " entitlementPolicy=" .. tostring(entitlementPolicyData:GetRowCount()))
 		return true
 	end
@@ -508,23 +453,7 @@ script MonetizationCatalogLogic extends Logic
 		return self:CopyValue(self.SeasonRewards[(track or "") .. ":" .. tostring(tier)])
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetHomeCosmetics()
-		-- Returns home cosmetics for the current caller.
-		if not self:EnsureLoaded() then
-			return {}
-		end
-		return self:CopyValue(self.HomeCosmetics)
-	end
 
-	@ExecSpace("ServerOnly")
-	method table GetHomeCosmeticOrder()
-		-- Returns home cosmetic order for the current caller.
-		if not self:EnsureLoaded() then
-			return {}
-		end
-		return self:CopyValue(self.HomeCosmeticOrder)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table GetChampionsReward(string rewardTier)

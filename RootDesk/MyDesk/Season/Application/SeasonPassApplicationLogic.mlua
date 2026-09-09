@@ -13,15 +13,9 @@ script SeasonPassApplicationLogic extends Logic
 		local autoRows = {}
 		for _, job in ipairs(snapshot.autoJobs or {}) do
 			table.insert(autoRows, { squadId = tostring(job.squadId or ""), jobId = tostring(job.jobId or ""),
-				state = tostring(job.state or ""), completeAtUtcMs = tonumber(tostring(job.completeAtUtcMs or 0)) or 0,
+				state = tostring(job.state or ""),
 				dungeonId = tostring(job.dungeonId or ""),
 				dungeonName = tostring(job.dungeonName or "") })
-		end
-		local homeRows = {}
-		for _, row in ipairs((snapshot.homeCosmetic or {}).rows or {}) do
-			table.insert(homeRows, { cosmeticId = tostring(row.cosmeticId or ""),
-				displayName = tostring(row.displayName or ""), cost = tonumber(tostring(row.cost or 0)) or 0,
-				unlocked = row.unlocked == true, selected = row.selected == true })
 		end
 		local wallet = snapshot.wallet or {}
 		local clientWallet = { schemaVersion = 1 }
@@ -33,10 +27,6 @@ script SeasonPassApplicationLogic extends Logic
 		for _, row in ipairs(snapshot.walletRows or {}) do
 			table.insert(walletRows, { walletKey = tostring(row.walletKey or ""),
 				label = tostring(row.label or ""), amount = tonumber(tostring(row.amount or 0)) or 0 })
-		end
-		local cosmeticFlags = { schemaVersion = 1 }
-		for _, row in ipairs(homeRows) do
-			cosmeticFlags[row.cosmeticId] = row.unlocked == true
 		end
 		local firstEscape = snapshot.firstEscapeReward
 		local firstEscapeChoices = {}
@@ -52,8 +42,7 @@ script SeasonPassApplicationLogic extends Logic
 			monthlyPass = { active = (snapshot.monthlyPass or {}).active == true,
 				expiresAtUtcMs = tonumber(tostring((snapshot.monthlyPass or {}).expiresAtUtcMs or 0)) or 0,
 				supplyStartFlat = tonumber(tostring((snapshot.monthlyPass or {}).supplyStartFlat or 0)) or 0,
-				supplyMaxFlat = tonumber(tostring((snapshot.monthlyPass or {}).supplyMaxFlat or 0)) or 0,
-				autoSlotBonus = tonumber(tostring((snapshot.monthlyPass or {}).autoSlotBonus or 0)) or 0 },
+				supplyMaxFlat = tonumber(tostring((snapshot.monthlyPass or {}).supplyMaxFlat or 0)) or 0 },
 			autoSlots = { used = tonumber(tostring((snapshot.autoSlots or {}).used or 0)) or 0,
 				maximum = tonumber(tostring((snapshot.autoSlots or {}).maximum or 0)) or 0,
 				available = tonumber(tostring((snapshot.autoSlots or {}).available or 0)) or 0 },
@@ -63,9 +52,6 @@ script SeasonPassApplicationLogic extends Logic
 			autoJobs = #autoRows > 0 and autoRows or nil,
 			wallet = clientWallet, walletRows = #walletRows > 0 and walletRows or nil,
 			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0,
-			homeCosmetic = { selectedId = tostring((snapshot.homeCosmetic or {}).selectedId or ""),
-				selectedName = tostring((snapshot.homeCosmetic or {}).selectedName or ""),
-				rows = #homeRows > 0 and homeRows or nil },
 			seasonPass = { seasonId = tostring((snapshot.seasonPass or {}).seasonId or ""),
 				xp = tonumber(tostring((snapshot.seasonPass or {}).xp or 0)) or 0,
 				tierXp = tonumber(tostring((snapshot.seasonPass or {}).tierXp or 0)) or 0,
@@ -76,8 +62,7 @@ script SeasonPassApplicationLogic extends Logic
 				nextFreeTier = tonumber(tostring((snapshot.seasonPass or {}).nextFreeTier or 0)) or 0,
 				nextPremiumTier = tonumber(tostring((snapshot.seasonPass or {}).nextPremiumTier or 0)) or 0 },
 			firstEscapeReward = firstEscape ~= nil and #firstEscapeChoices > 0 and {
-				offerId = tostring(firstEscape.offerId or ""), state = "PENDING", choices = firstEscapeChoices } or nil,
-			cosmetics = cosmeticFlags
+				offerId = tostring(firstEscape.offerId or ""), state = "PENDING", choices = firstEscapeChoices } or nil
 		}
 	end
 
@@ -90,7 +75,6 @@ script SeasonPassApplicationLogic extends Logic
 			track = tostring(result.track or ""), selectedId = tostring(result.selectedId or ""),
 			displayName = tostring(result.displayName or ""), unlockedNow = result.unlockedNow == true,
 			xp = tonumber(tostring(result.xp or 0)) or 0,
-			baseDecorToken = tonumber(tostring(result.baseDecorToken or 0)) or 0,
 			productKind = tostring(result.productKind or ""), productId = tostring(result.productId or ""),
 			currencyKey = tostring(result.currencyKey or ""), price = tonumber(tostring(result.price or 0)) or 0,
 			unitPrice = tonumber(tostring(result.unitPrice or result.price or 0)) or 0,
@@ -286,29 +270,6 @@ script SeasonPassApplicationLogic extends Logic
 		return self:Result(owner, result)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table AccelerateAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
-		-- Executes accelerate auto exploration and returns a stable operation result.
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		---@type PlayerResourceComponent
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unitOfWork.ok then
-			return self:Result(owner, { ok = false, code = unitOfWork.code })
-		end
-		local result = pending:AccelerateAutoExploration(squadId, jobId, clientActionId, resources)
-		if result.ok and result.mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "AUTO_ACCELERATE", forceSave = false })
-			result.saveOk = committed.ok
-			log("DE-GDD09 AUTO_ACCELERATED squad=" .. squadId .. " job=" .. jobId
-				.. " saveOk=" .. tostring(result.saveOk == true))
-		end
-		return self:Result(owner, result)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table ClaimSeasonReward(Entity owner, string track, integer tier, string clientActionId)
@@ -334,29 +295,6 @@ script SeasonPassApplicationLogic extends Logic
 		return self:Result(owner, result)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table SetHomeCosmetic(Entity owner, string cosmeticId, string clientActionId)
-		-- Executes set home cosmetic and returns a stable operation result.
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unitOfWork.ok then
-			return self:Result(owner, { ok = false, code = unitOfWork.code })
-		end
-		local resourceData = resources:CreateWorkingCopy()
-		local result = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, cosmeticId,
-			clientActionId, DateTime.UtcNow.Elapsed)
-		if result.ok and result.mutated then
-			resources:ReplaceData(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "HOME_COSMETIC", forceSave = false })
-			result.saveOk = committed.ok
-			log("DE-GDD09 HOME_COSMETIC id=" .. cosmeticId .. " cost=" .. tostring(result.cost or 0)
-				.. " saveOk=" .. tostring(result.saveOk == true))
-		end
-		return self:Result(owner, result)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table GrantSeasonXp(Entity owner, string sourceId, integer amount)

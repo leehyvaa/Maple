@@ -102,16 +102,6 @@ script SeasonPassEntitlementLogic extends Logic
 		return _CommerceEntitlementDomainLogic:GetAutoSlotStatus(pendingData, resourceData, nowUtcMs)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table AccelerateAutoJobState(table pendingData, table resourceData, string squadId, string jobId, string operationId, integer nowUtcMs)
-		-- Performs accelerate auto job state within the script's declared authority.
-		return _CommerceEntitlementDomainLogic:AccelerateAutoJobState(pendingData,
-			resourceData,
-			squadId,
-			jobId,
-			operationId,
-			nowUtcMs)
-	end
 
 	@ExecSpace("ServerOnly")
 	method integer ApplyInheritanceBoosterChance(integer baseChanceBp)
@@ -216,11 +206,6 @@ script SeasonPassEntitlementLogic extends Logic
 		return _SeasonRewardDomainLogic:GrantSeasonXpState(data, operationId, amount, nowUtcMs)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetHomeCosmeticCatalog()
-		-- Returns home cosmetic catalog for the current caller.
-		return _CommerceEntitlementDomainLogic:GetHomeCosmeticCatalog()
-	end
 
 	@ExecSpace("ServerOnly")
 	method table GetChampionsReward(string rewardTier)
@@ -235,17 +220,7 @@ script SeasonPassEntitlementLogic extends Logic
 			placement, rewardTier, ownerOperationId, nowUtcMs)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table SetHomeCosmeticState(table data, string cosmeticId, string operationId, integer nowUtcMs)
-		-- Performs set home cosmetic state within the script's declared authority.
-		return _CommerceEntitlementDomainLogic:SetHomeCosmeticState(data, cosmeticId, operationId, nowUtcMs)
-	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildHomeCosmeticSnapshot(table data, integer nowUtcMs)
-		-- Builds home cosmetic snapshot from validated input without changing authority.
-		return _CommerceEntitlementDomainLogic:BuildHomeCosmeticSnapshot(data, nowUtcMs)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table ClaimSeasonRewardState(table data, string track, integer tier, string operationId, integer nowUtcMs)
@@ -273,7 +248,7 @@ script SeasonPassEntitlementLogic extends Logic
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
 				and (job.state == "DISPATCHED" or job.state == "CLAIMABLE" or job.state == "SIMULATING") then
 				table.insert(autoJobs, { squadId = job.snapshot ~= nil and job.snapshot.squadId or "",
-					jobId = job.jobId, state = job.state, completeAtUtcMs = job.completeAtUtcMs or 0,
+					jobId = job.jobId, state = job.state,
 					dungeonId = job.dungeonId or "",
 					dungeonName = job.dungeonName or job.dungeonId or "" })
 			end
@@ -296,11 +271,9 @@ script SeasonPassEntitlementLogic extends Logic
 		return { ok = true, code = "OK", serverNowUtcMs = nowUtcMs,
 			monthlyPass = { active = self:IsMonthlyPassActive(resourceData, nowUtcMs),
 				expiresAtUtcMs = resourceData.convenience.monthlyPass.expiresAtUtcMs or 0,
-				supplyStartFlat = modifiers.supplyStartFlat, supplyMaxFlat = modifiers.supplyMaxFlat,
-				autoSlotBonus = modifiers.autoSlotBonus },
+				supplyStartFlat = modifiers.supplyStartFlat, supplyMaxFlat = modifiers.supplyMaxFlat },
 			autoSlots = slot, autoJobs = autoJobs, wallet = resourceData.wallet, walletRows = walletRows,
 			rosterCapacity = rosterCapacity,
-			homeCosmetic = self:BuildHomeCosmeticSnapshot(resourceData, nowUtcMs),
 			seasonPass = { seasonId = season.seasonId, xp = season.xp,
 				tierXp = tierXp, tierCount = tierCount,
 				maxXp = tierXp * tierCount,

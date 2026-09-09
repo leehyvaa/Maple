@@ -70,7 +70,6 @@ const shopRows = objects(readCsv("ShopProductData.csv"))
   .filter((row) => row.enabled.toLowerCase() === "true");
 const deterministicContentCatalogs = [
   { file: "DungeonCatalogData.csv", namespace: "dungeon", id: "dungeonId" },
-  { file: "HomeCosmeticData.csv", namespace: "home_cosmetic", id: "cosmeticId" },
   { file: "ExplorationWeeklyModifierData.csv", namespace: "modifier", id: "modifierId" },
   { file: "TrapData.csv", namespace: "trap", id: "trapId" },
   { file: "ChampionsSquadSlotData.csv", namespace: "champions_slot", id: "slotIndex" },

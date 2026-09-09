@@ -27,7 +27,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Characters | 보유 대원, 성장, 부상, 성격, 탐험대장 호감도와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
-| Resources | 재화, 차원 결정 상점·원정 보급 편의권, 시즌·월정액·장식 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 월드샵 영수증/중복 지급 방지 기록 |
+| Resources | 재화, 차원 결정 상점·원정 보급 편의권, 시즌·월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 시설 작업 |
 | RunHistory | 최근 원정 정산 기록 20건 |

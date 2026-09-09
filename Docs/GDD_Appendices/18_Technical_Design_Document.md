@@ -592,7 +592,7 @@ Settlement:<runId> load
 
 ## 10. 장기 작업
 
-스카우트·치료·승급·자동 탐험 대기에 영구 worker를 사용하지 않는다.
+스카우트·치료·승급 대기에 영구 worker를 사용하지 않는다. 자동 탐험은 예약 완료 시각 없이 즉시 CLAIMABLE로 생성하고 결과 계산을 요청하므로 아래 장기 대기 흐름에 포함하지 않는다.
 
 ~~~text
 start
@@ -620,7 +620,7 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 일반 수동·자동 탐험 공용 에너지·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 일반 자동 탐험은 수동 탐험과 같은 에너지 원장을 사용한다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
@@ -672,7 +672,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 ### 11.6 차원 결정 상점·원정 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 차원 결정 상점은 MSW 월드샵에서 충전한 `dimension_crystal`, 원정 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·탐험/승급 가속권·전승 보조제·외형/장식 토큰을 제공한다.
+- 차원 결정 상점은 MSW 월드샵에서 충전한 `dimension_crystal`, 원정 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·승급 가속권·전승 보조제·외형 변경권을 제공한다.
 - 월정액, 시즌 프리미엄, 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `SeasonPassApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
 - WorldShop 콜백은 현재 판매 상태를 조회하기 전에 영구 영수증과 기존 지급 결과를 대조한다. MonetizationCatalogLogic은 disabled CHARGE 정의를 PaidShopProductById에 보존하되 일반 판매 목록에는 노출하지 않는다. 미지의 SKU는 거절하며, 기존 SKU ID를 재사용하거나 과거 지급 수량을 변경하지 않는다.
@@ -692,7 +692,7 @@ RunSnapshotData:
 - 팀당 3인 CombatantSnapshot
 - start node, boss node, escape port
 - rngVersion과 rngState
-- startedAtUtcMs와 completeAtUtcMs
+- startedAtUtcMs (탐험에는 예약 완료 시각 completeAtUtcMs를 저장하지 않음)
 
 snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 
@@ -724,7 +724,7 @@ snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 ~~~text
 CREATING
   ├─ manual → ACTIVE_WAITING_INPUT ↔ ADVANCING
-  └─ auto → DISPATCHED → CLAIMABLE → SIMULATING
+  └─ auto → CLAIMABLE → SIMULATING
 
 ADVANCING
   ├─ ACTIVE_WAITING_INPUT

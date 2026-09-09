@@ -360,6 +360,24 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean NormalizeAutoExplorationState(table job, integer nowUtcMs)
+		-- Upgrade saved scheduled dispatches without imposing the retired deadline.
+		if job == nil or job.jobType ~= "AUTO_EXPLORATION" then
+			return false
+		end
+		local changed = job.completeAtUtcMs ~= nil
+		job.completeAtUtcMs = nil
+		if job.state == "DISPATCHED" then
+			job.state = "CLAIMABLE"
+			job.version = (job.version or 0) + 1
+			job.transitionTrace = job.transitionTrace or {}
+			table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs })
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RefreshAutoExploration(string squadId, string jobId, integer nowUtcMs)
 		-- Performs refresh auto exploration within the script's declared authority.
 		local data = self:CreateWorkingCopy()
@@ -390,10 +408,7 @@ script PendingJobComponent extends Component
 			data.dataVersion += 1
 			mutated = true
 		end
-		if job.state == "DISPATCHED" and nowUtcMs >= job.completeAtUtcMs then
-			job.state = "CLAIMABLE"
-			job.version += 1
-			table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs })
+		if self:NormalizeAutoExplorationState(job, nowUtcMs) then
 			data.dataVersion += 1
 			mutated = true
 		end
@@ -403,32 +418,12 @@ script PendingJobComponent extends Component
 		return { ok = true, code = "OK", mutated = mutated, job = job }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table AccelerateAutoExploration(string squadId, string jobId, string clientActionId,
-			PlayerResourceComponent resources)
-		-- Consumes one accelerator only after the server has verified the exact unsettled job.
-		-- `resources` is typed so the audit gate sees the cross-component `.PayloadJson` write;
-		-- the sole caller (SeasonPassApplicationLogic) resolves it via GetComponent already.
-		local data = self:CreateWorkingCopy()
-		local nowUtcMs = DateTime.UtcNow.Elapsed
-		if data == nil or resources == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		local resourceData = resources:CreateWorkingCopy()
-		local result = _SeasonPassEntitlementLogic:AccelerateAutoJobState(data, resourceData,
-			squadId, jobId, clientActionId, nowUtcMs)
-		if result.ok and result.mutated then
-			self:RestorePayload(_HttpService:JSONEncode(data))
-			resources:ReplaceData(resourceData)
-		end
-		return result
-	end
 
 	@ExecSpace("ServerOnly")
 	method table CancelAutoExploration(string squadId, string jobId, string clientActionId)
 		-- Removes an unsettled auto exploration without rewards, history, or residual character locks.
 		local data = self:CreateWorkingCopy()
-		local cleared = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
+		local cleared = { state = "NONE", jobId = "", squadId = squadId }
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, job = cleared }
 		end
@@ -452,14 +447,12 @@ script PendingJobComponent extends Component
 		if job.state == "SIMULATING" then
 			return { ok = false, code = "AUTO_JOB_BUSY", mutated = false, job = job }
 		end
-		local cancelledAcceleratorConsumed = job.acceleratorConsumed == true
 		local entryEnergyOperationId = job.entryEnergyOperationId or ""
 		data.jobs[jobKey] = nil
 		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
 		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true, duplicate = false, job = cleared,
-			cancelledAcceleratorConsumed = cancelledAcceleratorConsumed,
 			entryEnergyOperationId = entryEnergyOperationId }
 	end
 
@@ -472,7 +465,7 @@ script PendingJobComponent extends Component
 		end
 		if self:HasAppliedOperation(data, clientActionId) then
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
-				job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+				job = { state = "NONE", jobId = "", squadId = squadId } }
 		end
 		local key = self:AutoJobKey(squadId)
 		local job = data.jobs[key]
@@ -490,7 +483,7 @@ script PendingJobComponent extends Component
 		data.dataVersion += 1
 		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true,
-			job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+			job = { state = "NONE", jobId = "", squadId = squadId } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -508,7 +501,7 @@ script PendingJobComponent extends Component
 		local job = self:GetAutoJobFromData(data, squadId)
 		if job == nil then
 			return { ok = true, code = "OK", mutated = cleanup.changed == true,
-			job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+			job = { state = "NONE", jobId = "", squadId = squadId } }
 		end
 		return self:RefreshAutoExploration(squadId, job.jobId, nowUtcMs)
 	end

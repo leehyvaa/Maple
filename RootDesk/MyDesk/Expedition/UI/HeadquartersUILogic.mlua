@@ -40,7 +40,6 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent OperationsButton = "6757e86c-5138-4500-b3a2-3e3832856834"
 
-	property TextGUIRendererComponent HomeCosmeticText = "99b4a565-f0fd-4335-91b6-9a925bdca738"
 
 	property TextGUIRendererComponent LeagueSummaryText = "f3e3bd05-11f4-45e2-aed9-c381934e7bac"
 
@@ -110,7 +109,6 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent MinorLeagueButton = "29111e82-85ae-4643-815b-e2312d9be573"
 
-	property ButtonComponent SeasonCosmeticButton = "7620484b-55ba-43b1-aa37-3530e7be4210"
 
 	property string SelectedLeague = "TRACK_A"
 
@@ -596,15 +594,6 @@ script HeadquartersUILogic extends Logic
 		end
 	end
 
-	@ExecSpace("ClientOnly")
-	method void PurchaseSeasonCosmetic()
-		-- Updates client presentation state for purchase season cosmetic.
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.073"))
-			_GameRequestBridgeSeasonLogic:RequestPurchaseSeasonCosmetic(bridge,"HOME_TREE", "season-cosmetic-" .. _UtilLogic:NewGuid())
-		end
-	end
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSeason()
@@ -663,13 +652,6 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean HandleHeadquartersConvenienceResult(table result)
-		local home = result.convenience ~= nil and result.convenience.homeCosmetic or nil
-		if self.HomeCosmeticText ~= nil and isvalid(self.HomeCosmeticText.Entity) then
-			self.HomeCosmeticText.Text = home ~= nil
-				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077")
-				.. _PresentationCopyCatalogLogic:ContentText("home_cosmetic", home.selectedId, home.selectedName))
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.078")
-		end
 		local reward = result.convenience ~= nil and result.convenience.firstEscapeReward or nil
 		if reward ~= nil and reward.offerId ~= nil and reward.offerId ~= ""
 			and reward.offerId ~= self.FirstEscapePromptedOfferId then
@@ -746,11 +728,6 @@ script HeadquartersUILogic extends Logic
 		local lines = self:BuildHeadquartersSeasonLines(season, registration, offSeason, result.calendar or season.calendar)
 		self.ChampionsBody.Text = table.concat(lines, "\n")
 		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
-		if operation == "SeasonCosmetic" then
-			if self.HomeCosmeticText ~= nil and isvalid(self.HomeCosmeticText.Entity) then
-				self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109")
-			end
-		end
 		if (operation == "SubmitChampionsRound" or operation == "GetSeason")
 			and result.championshipJob ~= nil
 			and result.championshipJob.result ~= nil and result.championshipJob.result.replay ~= nil then
@@ -803,9 +780,9 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "AllianceIdentity"
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
 			and operation ~= "JoinChampionsQueue" and operation ~= "SubmitChampionsRound"
-			and operation ~= "SeasonCosmetic" and operation ~= "GetConvenience"
+			and operation ~= "GetConvenience"
 			and operation ~= "GetLeague" and operation ~= "RechargeLeagueTicket"
-			and operation ~= "SetHomeCosmetic" and operation ~= "GetResourceHud" and operation ~= "Load" and operation ~= "GetPriority2Features" then
+			and operation ~= "GetResourceHud" and operation ~= "Load" and operation ~= "GetPriority2Features" then
 			return
 		end
 		if envelope.ok ~= true then
@@ -831,7 +808,7 @@ script HeadquartersUILogic extends Logic
 			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility(self)
 			return
 		end
-		if operation == "GetConvenience" or operation == "SetHomeCosmetic" then
+		if operation == "GetConvenience" then
 			if self:HandleHeadquartersConvenienceResult(result) then
 				return
 			end
@@ -848,7 +825,7 @@ script HeadquartersUILogic extends Logic
 			or operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
 			or operation == "AllianceIdentity" then
 			self:HandleHeadquartersAllianceResult(operation, result)
-		elseif operation == "RegisterSeason" or operation == "GetSeason" or operation == "SeasonCosmetic"
+		elseif operation == "RegisterSeason" or operation == "GetSeason"
 			or operation == "JoinChampionsQueue" or operation == "SubmitChampionsRound" then
 			self:HandleHeadquartersSeasonResult(operation, result)
 		elseif operation == "GetLeague" or operation == "RechargeLeagueTicket" then

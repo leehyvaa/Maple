@@ -33,12 +33,10 @@ script SeasonRewardDomainLogic extends Logic
 		local tierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
 		data.convenience.seasonPass.xp = math.min(tierXp * tierCount,
 			data.convenience.seasonPass.xp + bounded)
-		local decorGrant = _MonetizationCatalogLogic:GetRuleInteger("SETTLEMENT_DECOR_TOKEN_GRANT")
-		data.wallet.base_decor_token = (data.wallet.base_decor_token or 0) + decorGrant
 		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(data, key, true, nil)
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
-			xp = data.convenience.seasonPass.xp, baseDecorToken = data.wallet.base_decor_token }
+			xp = data.convenience.seasonPass.xp }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -105,6 +103,9 @@ script SeasonRewardDomainLogic extends Logic
 		if reward == nil then
 			return { ok = false, code = "SEASON_REWARD_INVALID", mutated = false }
 		end
+		if next(reward) == nil then
+			return { ok = false, code = "SEASON_REWARD_EMPTY", mutated = false }
+		end
 		local season = data.convenience.seasonPass
 		local tierXp = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_XP")
 		local tierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
@@ -147,7 +148,8 @@ script SeasonRewardDomainLogic extends Logic
 		local unlocked = math.min(tierCount, math.floor(season.xp / tierXp))
 		local claimed = track == "PREMIUM" and season.premiumClaimed or season.freeClaimed
 		for tier = 1, unlocked do
-			if claimed[tostring(tier)] ~= true then
+			local reward = self:GetSeasonReward(track, tier)
+			if claimed[tostring(tier)] ~= true and reward ~= nil and next(reward) ~= nil then
 				return tier
 			end
 		end

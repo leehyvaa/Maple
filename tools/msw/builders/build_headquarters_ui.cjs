@@ -389,22 +389,6 @@ button("ScreenRoot/Window/ContentRoot/HOME/MailboxButton", "우편함", {
   color: C.cream,
 });
 
-panel("ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticBadge", {
-  pos: [-270, 288],
-  rect_size: [760, 56],
-  image_ruid: R.menu,
-});
-text("ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticText", "개인 거점 장식 · 기본", {
-  pos: [-270, 288],
-  rect_size: [700, 42],
-  size: 24,
-  bold: true,
-  color: C.cream,
-  outline: true,
-  outline_color: C.ink,
-  outline_width: 2,
-  enable: true,
-});
 
 panel("ScreenRoot/Window/ContentRoot/HOME/Dock", {
   pos: [0, -300],
@@ -588,7 +572,6 @@ text("ScreenRoot/Window/ContentRoot/ALLIANCE_SOCIAL/IdentityPanel/IdentityText",
   ["MinorLeagueButton", "챔피언십 B", 0, 78, R.button],
   ["RegisterSeasonButton", "9명 명단 제출", 280, 78, R.ok],
   ["ChampionsRefreshButton", "대회 현황", -160, 0, R.button],
-  ["SeasonCosmeticButton", "시즌 외형", 160, 0, R.button],
 ].forEach(([id, label, x, y, image]) => {
   button(`ScreenRoot/Window/ContentRoot/CHAMPIONS/${id}`, label, {
     pos: [x, y],
@@ -666,7 +649,6 @@ b.write("ui/HeadquartersUI.ui", {
       ReportBody: "ScreenRoot/Window/ContentRoot/REPORT/Body",
       ReportPreviousButton: "ScreenRoot/Window/ContentRoot/REPORT/ReportPreviousButton",
       ReportNextButton: "ScreenRoot/Window/ContentRoot/REPORT/ReportNextButton",
-      HomeCosmeticText: "ScreenRoot/Window/ContentRoot/HOME/HomeCosmeticText",
       LeagueSummaryText: "ScreenRoot/Window/ContentRoot/HOME/LeaguePanel",
       LeagueStartButton: "ScreenRoot/Window/ContentRoot/HOME/LeagueStartButton",
       LeagueRechargeButton: "ScreenRoot/Window/ContentRoot/HOME/LeagueRechargeButton",
@@ -698,7 +680,6 @@ b.write("ui/HeadquartersUI.ui", {
       ChampionsRefreshButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/ChampionsRefreshButton",
       MajorLeagueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/MajorLeagueButton",
       MinorLeagueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/MinorLeagueButton",
-      SeasonCosmeticButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/SeasonCosmeticButton",
       ChampionsRoster1Button: "ScreenRoot/Window/ContentRoot/CHAMPIONS/Roster1Button",
       JoinChampionsQueueButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/JoinChampionsQueueButton",
       StrategyBossButton: "ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyBossButton",

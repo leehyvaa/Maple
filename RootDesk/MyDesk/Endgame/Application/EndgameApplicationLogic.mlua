@@ -532,52 +532,6 @@ script EndgameApplicationLogic extends Logic
 		return result
 	end
 
-	@ExecSpace("ServerOnly")
-	method table MutateSeason(Entity owner, string action, string argument, string clientActionId)
-		-- Executes mutate season and returns a stable operation result.
-		if action ~= "COSMETIC" then
-			return { ok = false, code = "SEASON_SERVER_SCHEDULED_ONLY" }
-		end
-		local profileCode = owner.PlayerComponent.ProfileCode
-		local operationId = _ChampionsLeagueLogic:OperationKey(profileCode, "COSMETIC", clientActionId)
-		if operationId == "" then
-			return { ok = false, code = "OPERATION_ID_INVALID" }
-		end
-		-- Apply the lower entitlement policy inside this use case's own transaction;
-		-- peer application services never call one another.
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if resources == nil then
-			return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" }
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" }
-		end
-		local resourceData = resources:CreateWorkingCopy()
-		local cosmetic = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, argument,
-			operationId, DateTime.UtcNow.Elapsed)
-		if not cosmetic.ok then
-			return cosmetic
-		end
-		if cosmetic.mutated then
-			resources:ReplaceData(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "CHAMPIONS_HOME_COSMETIC", forceSave = false })
-			cosmetic.saveOk = committed.ok
-			if not cosmetic.saveOk then
-				return { ok = false, code = "HOME_COSMETIC_SAVE_FAILED", retryable = true }
-			end
-		end
-		local result = self:GetSeason(owner)
-		if not result.ok then
-			return result
-		end
-		result.cosmeticApplied = argument
-		result.competitivePower = 0
-		return result
-	end
 
 	@ExecSpace("ServerOnly")
 	method table RegisterSeason(Entity owner, string league, string rosterJson, string clientActionId)

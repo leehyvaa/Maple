@@ -241,3 +241,11 @@ RequestRateLimitData의 127행은 실제 Server RPC 127개와 일치해야 합�
 PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
 
 WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enabled만 false로 전환하고 행과 productId·grantItemId·grantQuantity를 유지합니다. 서버는 disabled CHARGE 정의도 구매 이행용 인덱스에 남겨 지연/중복 결제 콜백을 처리합니다. 과거 SKU ID 재사용이나 지급 정의 변경은 금지하며 새 상품은 새 ID로 등록합니다. 기존 영수증의 실지급량은 현재 카탈로그 수량으로 재계산하지 않습니다.
+
+## 시즌 패스 보상 공란 (2026-09-10)
+
+`SeasonRewardData.csv`의 기본 키는 `rewardId`다. `walletKey`와 `quantity`를 모두 공란으로 두면 지급하지 않는 보상 자리다. 한쪽만 비우는 것은 오류다. 무료 4·9단계의 기존 탐험 토큰 35개는 유지하며 삭제한 보상 행만 공란이다. 프리미엄 1·6단계는 비워 둔다. 수령 후보 검색은 공란 단계를 건너뛰며 직접 수령 요청은 `SEASON_REWARD_EMPTY`를 반환한다. 임의 대체 보상을 넣지 않는다.
+
+탐험 가속권 및 개인 거점 장식은 폐지했다. 해당 상품·재화·장식 카탈로그·지급 규칙을 재생성하지 않는다. `AllianceShopData`는 판매 항목이 없어 헤더만 있으며 manifest 최소 행 수 0을 허용한다.
+
+월정액의 자동 슬롯 추가 혜택 및 자동 탐험 시간 상·하한 규칙은 폐지했다. `PersistenceCodecAliasData`의 `autoSlotBonus` 두 항목은 이미 저장된 압축 키의 해석을 위한 고정 사전이므로 삭제·재번호화하지 않는다. 신규 혜택 계산 및 클라이언트 응답에는 이 필드를 생성하지 않는다.

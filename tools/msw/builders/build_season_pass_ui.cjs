@@ -51,12 +51,10 @@ b.patchComponent("ScreenRoot/Window/LeftPanel/SelectAutoButton", "MOD.Core.TextG
   Text: "자동 탐험 선택",
 });
 b.patchComponent("ScreenRoot/Window/RightPanel/Guide", "MOD.Core.TextGUIRendererComponent", {
-  Text: "일반 던전 정산: 시즌 XP 100 · 장식 토큰 1개\n월정액·프리미엄 권한은 서버 영수증으로만 반영됩니다.",
+  Text: "일반 던전 정산: 시즌 XP 100\n월정액·프리미엄 권한은 서버 영수증으로만 반영됩니다.",
 });
 
 // Maintain the 88px touch targets with at least 16px between actionable rows.
-b.patch("ScreenRoot/Window/RightPanel/CosmeticText", { pos: [0, 8] });
-b.patch("ScreenRoot/Window/RightPanel/CosmeticButton", { pos: [0, -88] });
 b.patch("ScreenRoot/Window/RightPanel/FreeClaimButton", { pos: [0, -192] });
 b.patch("ScreenRoot/Window/RightPanel/PremiumClaimButton", { pos: [0, -296] });
 

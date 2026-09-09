@@ -256,20 +256,6 @@ script GameRequestBridgeExplorationLogic extends Logic
 		end)
 	end
 
-	@ExecSpace("Server")
-	method void RequestAccelerateAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ squadId, jobId, clientActionId }) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestAccelerateAutoExploration", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "AccelerateAuto", userId, clientActionId, function()
-				return _SeasonPassApplicationLogic:AccelerateAutoExploration(
-					bridge.Entity, squadId, jobId, clientActionId)
-			end)
-		end)
-	end
 
 	@ExecSpace("Server")
 	method void RequestGetRunHistory(GameRequestBridgeComponent bridge, string requestId)

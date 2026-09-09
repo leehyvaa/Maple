@@ -71,11 +71,7 @@ script AutoExplorationUILogic extends Logic
 
 	property any Handlers = nil
 
-	property integer TimerId = 0
-
 	property integer ReplayTimerId = 0
-
-	property number CountdownIntervalSeconds = 1
 
 	property number ReplayStepSeconds = 0.1
 
@@ -86,10 +82,6 @@ script AutoExplorationUILogic extends Logic
 	property table ResultLabels = nil
 
 	property table ReplayCommandLabels = nil
-
-	property table CountdownLabels = nil
-
-	property string LastCountdownText = ""
 
 	property string SelectedDungeonId = "DUN_LOW_FOREST"
 
@@ -121,10 +113,8 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void InitializePresentationCache()
-		-- Freezes session-stable timer rules and labels outside the polling path.
+		-- Caches replay timing rules and presentation labels.
 		self.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.auto.075")
-		self.CountdownIntervalSeconds = math.max(1,
-			_UIPresentationRuleCatalogLogic:GetNumber("AUTO_POLL_INTERVAL_SECONDS"))
 		self.ReplayStepSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_STEP_SECONDS")
 		self.ReplayEventSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_EVENT_SECONDS")
 		self.DirectiveLabels = {
@@ -155,14 +145,6 @@ script AutoExplorationUILogic extends Logic
 			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.auto.019"),
 			USE_CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.auto.020"),
 			default = _PresentationCopyCatalogLogic:Text("ui.auto.021")
-		}
-		self.CountdownLabels = {
-			claimable = _PresentationCopyCatalogLogic:Text("ui.auto.069"),
-			prefix = _PresentationCopyCatalogLogic:Text("ui.auto.070"),
-			suffix = _PresentationCopyCatalogLogic:Text("ui.auto.071"),
-			hour = _PresentationCopyCatalogLogic:Text("ui.auto.072"),
-			minute = _PresentationCopyCatalogLogic:Text("ui.auto.073"),
-			second = _PresentationCopyCatalogLogic:Text("ui.auto.074")
 		}
 	end
 
@@ -254,21 +236,8 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void EnsureCountdownTimer()
-		-- Runs the deadline check at one-second resolution only while a dispatch is active.
-		if self.TimerId > 0 then
-			return
-		end
-		self.TimerId = _TimerService:SetTimerRepeat(self.Poll,
-			self.CountdownIntervalSeconds, 0)
-		if self.TimerId == 0 then
-			log_error("DE-AUTO COUNTDOWN_TIMER_FAILED")
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void EnsureReplayTimer()
-		-- Keeps replay cadence independent from the much slower countdown deadline check.
+		-- Advances replay at its configured cadence.
 		if self.ReplayTimerId > 0 then
 			return
 		end
@@ -276,15 +245,6 @@ script AutoExplorationUILogic extends Logic
 		if self.ReplayTimerId == 0 then
 			log_error("DE-AUTO REPLAY_TIMER_FAILED")
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearCountdownTimer()
-		-- Stops the dispatch deadline timer.
-		if self.TimerId > 0 then
-			_TimerService:ClearTimer(self.TimerId)
-		end
-		self.TimerId = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -299,25 +259,19 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearTimer()
 		-- Stops every timer owned by this screen.
-		self:ClearCountdownTimer()
 		self:ClearReplayTimer()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SyncTimers()
-		-- Exactly one state-specific timer may own polling at a time.
+		-- Only replay playback needs a periodic timer.
 		local state = self.Job ~= nil and self.Job.state or "NONE"
 		if self.ReplayActive then
-			self:ClearCountdownTimer()
 			self:EnsureReplayTimer()
-		elseif state == "DISPATCHED" then
-			self:ClearReplayTimer()
-			self:EnsureCountdownTimer()
 		else
 			self:ClearTimer()
 		end
 		log("DE-U3 TIMER_STATE state=" .. tostring(state)
-			.. " countdown=" .. tostring(self.TimerId > 0)
 			.. " replay=" .. tostring(self.ReplayTimerId > 0))
 	end
 
@@ -431,7 +385,6 @@ script AutoExplorationUILogic extends Logic
 		self.StartRequestInFlight = false
 		self.AutoStateReady = false
 		self.Job = nil
-		self.LastCountdownText = ""
 		self.PendingLeagueData = nil
 		self.SettlementHandoffInFlight = false
 		self.AutoAckInFlight = false
@@ -637,12 +590,11 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Poll()
-		-- Runs only the branch owned by the currently active state-specific timer.
+		-- Advances active replay playback.
 		if self.ReplayActive then
 			self:UpdateReplay()
 			return
 		end
-		self:UpdateCountdown()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -678,17 +630,17 @@ script AutoExplorationUILogic extends Logic
 		local state = self.Job ~= nil and self.Job.state or "NONE"
 		self.DispatchButton.Enable = self.AutoStateReady and state == "NONE" and not self.StartRequestInFlight
 		self.DispatchPanel.Enable = state == "NONE" or state == "SETTLEMENT"
-		self.WaitingPanel.Enable = state == "DISPATCHED" or state == "CLAIMABLE" or state == "SIMULATING"
+		self.WaitingPanel.Enable = state == "CLAIMABLE" or state == "SIMULATING"
 		self.ReplayPanel.Enable = state == "SETTLEMENT" and self.ReplayActive
 		self.CompletePanel.Enable = state == "SETTLEMENT" and not self.ReplayActive
-		self.RefreshButton.Entity.Enable = state == "DISPATCHED" or state == "CLAIMABLE"
+		self.RefreshButton.Entity.Enable = state == "CLAIMABLE"
 		self.ClaimButton.Entity.Enable = state == "CLAIMABLE"
-		self.CancelButton.Entity.Enable = state == "DISPATCHED"
+		self.CancelButton.Entity.Enable = state == "CLAIMABLE"
 		if state == "SETTLEMENT" then
 			self.DispatchPanel.Enable = false
 		end
-		if state == "DISPATCHED" or state == "CLAIMABLE" then
-			self:UpdateCountdown()
+		if state == "CLAIMABLE" then
+			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.069")
 		end
 		if state == "SETTLEMENT" then
 			local reportText = self:FormatThreeLevelReport(self.Job.result.report)
@@ -799,40 +751,6 @@ script AutoExplorationUILogic extends Logic
 					.. argument)
 		end
 		self.ReplayText.Text = table.concat(lines, "\n")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void UpdateCountdown()
-		-- Updates client presentation state for update countdown.
-		if self.Job == nil or self.Job.state == "NONE" then
-			return
-		end
-		if self.Job.state == "CLAIMABLE" then
-			if self.LastCountdownText ~= self.CountdownLabels.claimable then
-				self.LastCountdownText = self.CountdownLabels.claimable
-				self.WaitingText.Text = self.LastCountdownText
-			end
-			return
-		end
-		if self.Job.state ~= "DISPATCHED" then
-			return
-		end
-		local remain = math.max(0, self.Job.completeAtUtcMs - DateTime.UtcNow.Elapsed)
-		local nextText = self.CountdownLabels.prefix .. self:FormatDuration(remain) .. self.CountdownLabels.suffix
-		if self.LastCountdownText ~= nextText then
-			self.LastCountdownText = nextText
-			self.WaitingText.Text = nextText
-		end
-		if remain == 0 then
-			self:ClearCountdownTimer()
-			self:Refresh()
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FormatDuration(number remainMs)
-		-- Delegates the cached-label duration style to the shared UIShell formatter.
-		return _UIScreenStateLogic:FormatRemainMs(remainMs, "AUTO_DURATION", self.CountdownLabels)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1035,7 +953,6 @@ script AutoExplorationUILogic extends Logic
 				return
 			end
 			self.AutoStateReady = true
-			self.LastCountdownText = ""
 			log("DE-AUTO STATE_LOADED squad=" .. tostring(jobSquadId)
 				.. " state=" .. tostring(payload.job.state))
 		end

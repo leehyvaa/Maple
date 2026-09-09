@@ -81,19 +81,6 @@ script GameRequestBridgeSeasonLogic extends Logic
 		end)
 	end
 
-	@ExecSpace("Server")
-	method void RequestSetHomeCosmetic(GameRequestBridgeComponent s, string cosmeticId, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ cosmeticId, clientActionId }) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestSetHomeCosmetic", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetHomeCosmetic", userId, clientActionId, function()
-				return _SeasonPassApplicationLogic:SetHomeCosmetic(s.Entity, cosmeticId, clientActionId)
-			end)
-		end)
-	end
 
 	@ExecSpace("Server")
 	method void RequestGetSeason(GameRequestBridgeComponent s, string requestId)
@@ -109,20 +96,6 @@ script GameRequestBridgeSeasonLogic extends Logic
 		end)
 	end
 
-	@ExecSpace("Server")
-	method void RequestPurchaseSeasonCosmetic(GameRequestBridgeComponent s, string cosmeticId, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ cosmeticId, clientActionId }) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPurchaseSeasonCosmetic", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "SeasonCosmetic", userId, clientActionId, function()
-				return _EndgameApplicationLogic:MutateSeason(
-					s.Entity, "COSMETIC", cosmeticId, clientActionId)
-			end)
-		end)
-	end
 
 	@ExecSpace("Server")
 	method void RequestRegisterSeason(GameRequestBridgeComponent s, string league, string clientActionId)

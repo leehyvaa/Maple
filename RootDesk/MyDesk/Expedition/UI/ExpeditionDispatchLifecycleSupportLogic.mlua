@@ -47,11 +47,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.MemberCellBindings = {}
 		view.RosterCharacters = {}
 		view.SelectedMemberIds = {}
-		view.RemainLabels = {
-			done = _PresentationCopyCatalogLogic:Text("ui.dispatch.003"),
-			prefix = _PresentationCopyCatalogLogic:Text("ui.dispatch.004"),
-			minute = _PresentationCopyCatalogLogic:Text("ui.dispatch.005")
-		}
 		local membersStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep"
 		view.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
 		view.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
@@ -224,16 +219,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		end
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
 		view:SetStep("LOADING")
-		if view.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(view.AutoCountdownTimerId)
-		end
-		view.AutoOverviewSignature = ""
-		view.AutoCountdownTimerId = _TimerService:SetTimerRepeat(function()
-			if not view.SessionActive or view.CurrentStep ~= "SQUADS" or view.Snapshot == nil then
-				return
-			end
-			self:SupportTickSquadOverviewCountdown(view)
-		end, 1.0)
 		local bridge = view:GetBridge()
 		if bridge ~= nil then
 			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", "squad-overview-" .. _UtilLogic:NewGuid())
@@ -320,12 +305,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if view.DetailAvatarTimerId > 0 then
 			_TimerService:ClearTimer(view.DetailAvatarTimerId)
 		end
-		if view.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(view.AutoCountdownTimerId)
-		end
 		view.AvatarRevealTimerId = 0
 		view.DetailAvatarTimerId = 0
-		view.AutoCountdownTimerId = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -343,12 +324,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if view.DetailAvatarTimerId > 0 then
 			_TimerService:ClearTimer(view.DetailAvatarTimerId)
 		end
-		if view.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(view.AutoCountdownTimerId)
-		end
 		view.AvatarRevealTimerId = 0
 		view.DetailAvatarTimerId = 0
-		view.AutoCountdownTimerId = 0
 		if view.Handlers == nil then
 			return
 		end
@@ -362,37 +339,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local unwired = _UIScreenStateLogic:UnbindAll(view.Handlers)
 		log("DE-U7 DISPATCH_UNWIRED handlers=" .. tostring(unwired))
 		view.Handlers = nil
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SupportTickSquadOverviewCountdown(ExpeditionDispatchUILogic view)
-		-- Patches only the per-second squad labels; a full render runs on state transitions.
-		-- The signature folds each squad's derived display state so a real transition
-		-- (DISPATCHED -> CLAIMABLE, job appearing/disappearing) still triggers one full render.
-		local signature = ""
-		local statuses = {}
-		for index = 1, 3 do
-			local squad = view:GetSquad(index)
-			if squad == nil then
-				signature = signature .. index .. ":-|"
-			else
-				local job = view:FindAutoJob(squad.squadId)
-				local displayState = view:ResolveAutoDisplayState(job)
-				signature = signature .. index .. ":" .. displayState .. "|"
-				if job ~= nil and displayState == "DISPATCHED" then
-					statuses[index] = _PresentationCopyCatalogLogic:Text("ui.dispatch.011")
-						.. view:FormatRemain(job.completeAtUtcMs)
-				end
-			end
-		end
-		if signature ~= view.AutoOverviewSignature then
-			view.AutoOverviewSignature = signature
-			view:RenderSquadOverview()
-			return
-		end
-		for index, status in pairs(statuses) do
-			_ExpeditionDispatchRosterViewSupportLogic:UpdateSquadRowStatus(index, status)
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -438,7 +384,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					elseif displayState == "CLAIMABLE" then
 						status = _PresentationCopyCatalogLogic:Text("ui.auto.008")
 					else
-						status = _PresentationCopyCatalogLogic:Text("ui.dispatch.011") .. view:FormatRemain(job.completeAtUtcMs)
+						status = _PresentationCopyCatalogLogic:Text("ui.auto.049")
 					end
 				elseif lockReason ~= "" then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")

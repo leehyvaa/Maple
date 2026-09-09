@@ -15,19 +15,6 @@ for (const s of dummy) {
   if (b.find(p)) b.remove(p);
 }
 if (b.find(H+'/FacilityPanel/Hint')) b.remove(H+'/FacilityPanel/Hint');
-if (b.find(H+'/HomeCosmeticBadge')) b.remove(H+'/HomeCosmeticBadge');
-// Keep HomeCosmeticText for script binding (UUID: 99b4a565-f0fd-4335-91b6-9a925bdca738), but disable it completely so it is invisible
-if (!b.find(H+'/HomeCosmeticText')) {
-  b.text(H+'/HomeCosmeticText', '', { enable: false, rect_size: [0, 0], pos: [0, 0] });
-  const ent = b.find(H+'/HomeCosmeticText');
-  if (ent) ent.id = '99b4a565-f0fd-4335-91b6-9a925bdca738';
-} else {
-  const ent = b.find(H+'/HomeCosmeticText');
-  if (ent) ent.id = '99b4a565-f0fd-4335-91b6-9a925bdca738';
-  b.patch(H+'/HomeCosmeticText', { enable: false, rect_size: [0, 0], pos: [0, 0] });
-  b.patchComponent(H+'/HomeCosmeticText', T, { Text: '' });
-}
-
 // 1. Root and Window (1920x1080 full screen frame, top header y: 0~96)
 b.patch('ScreenRoot',{anchor:'stretch',pos:[0,0],rect_size:[1920,1080]});
 b.patch('ScreenRoot/Dim',{anchor:'stretch',pos:[0,0],rect_size:[1920,1080]});
