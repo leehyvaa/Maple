@@ -230,7 +230,6 @@
         <tr><td>LeagueMatchSettlementUI</td><td class="num">1720×940</td><td class="num">0</td><td><span class="tag L">L</span></td><td>결과/확인 분리(W03 선행)</td></tr>
         <tr><td>LeagueStandingsTransitionUI</td><td class="num">1720×940</td><td class="num">0</td><td><span class="tag L">L</span></td><td>12팀 순위 변화</td></tr>
         <tr><td>FacilityManagementUI</td><td class="num">1600×840</td><td class="num">-60</td><td><span class="tag L">L</span></td><td></td></tr>
-        <tr><td>SeasonPassUI</td><td class="num">1450×950</td><td class="num">-90</td><td><span class="tag L">L</span></td><td>가로 트랙형</td></tr>
         <tr><td>MagicEngravingUI</td><td class="num">1420×820</td><td class="num">0</td><td><span class="tag M">M</span></td><td>관리 위에 열리는 작업 모달</td></tr>
         <tr><td>SkillChoiceUI</td><td class="num">1420×800</td><td class="num">-40</td><td><span class="tag M">M</span></td><td></td></tr>
         <tr><td>CharacterDetailUI</td><td class="num">1660×900</td><td class="num">-90</td><td><span class="tag M">M</span></td><td>현역 활동 기록 / 은퇴 공적 기록. 호감도·외형은 현역 전용</td></tr>
@@ -482,7 +481,7 @@
         <li>순위표 12행을 행 높이 56u로 전부 표시(스크롤 없음), 내 팀 골드 행</li>
         <li>'리그 진행하기 (10/10)'를 순위표 바로 아래 <b>유일한 골드</b> 버튼으로</li>
         <li>시설 바로가기 6개를 우측 상세 480 폭에 2열 카드로</li>
-        <li>하단 6버튼(정비·탐험·이적시장·상점·스카우트·시즌패스)은 푸터 120u에 균등 배치</li>
+        <li>하단 6버튼(정비·탐험·이적시장·상점·스카우트·우편함)은 푸터 120u에 균등 배치</li>
       </ul></div>
       <div class="box"><h3>유지</h3><p>서버 확정 표시, 진행권 충전, 탐험대 이름·마크, 좌측 정보 열 순서(순위·이름·인원·승점·자원). Entity budget은 순위표 정렬 개선과 함께 검증합니다.</p></div>
     </div>
@@ -710,7 +709,7 @@
     <div class="step"><div class="n">STEP 1</div><div class="t">프레임 템플릿</div><p>UIBuilder로 L/M/S 3개 스캐폴드(헤더·탭·레일·상세·푸터·Dim 블리드) 작성. 토큰 색·폰트 크기 상수화. `preview_ui_layout.cjs`로 88u·예약영역 경고 0 확인.</p></div>
     <div class="step"><div class="n">STEP 2</div><div class="t">대표 3화면</div><p>관리(캐릭터·장비), 본부, 탐험 위저드를 L 프레임으로 이식. 기존 엔티티 경로·바인딩 UUID 유지, 크기·앵커·색만 patch. W09 경계 안에서 진행.</p></div>
     <div class="step"><div class="n">STEP 3</div><div class="t">M/S 모달</div><p>대원 기록·각인·스킬 선택·프로필·숙련을 1720×900으로, 확인/보상 팝업을 960×600으로. Dim 알파·블리드 일괄 적용.</p></div>
-    <div class="step"><div class="n">STEP 4</div><div class="t">나머지 L + HUD</div><p>상점·이적시장·리그·시설·시즌패스·우편·퀘스트·이벤트. 파티 HUD 예약영역 회피, 수동 탐험 감지 이벤트(선택).</p></div>
+    <div class="step"><div class="n">STEP 4</div><div class="t">나머지 L + HUD</div><p>상점·이적시장·리그·시설·우편·퀘스트·이벤트. 파티 HUD 예약영역 회피, 수동 탐험 감지 이벤트(선택).</p></div>
     <div class="step"><div class="n">STEP 5</div><div class="t">검증</div><p>refresh → build logs → play → Navigate(OPEN_MANAGEMENT 등) → TRANSITION_DONE 로그 → 원본 해상도 캡처. 정산 화면은 W03 선행.</p></div>
   </div>
   <div class="row" style="margin-top:16px;gap:16px">
@@ -732,7 +731,7 @@
       <ul>
         <li>실제 9-slice RUID·Maple 폰트 렌더 확인 — Maker 실행 후 원본 해상도 캡처로 판정</li>
         <li>세로(portrait) 지원 — 별도 제품 결정. 본 초안은 가로 고정 전제</li>
-        <li>교관·성장방침·편성·리그·시설·시즌패스·우편 개별 시안 — 공통 뼈대 적용 후 필요 시 추가</li>
+        <li>교관·성장방침·편성·리그·시설·우편 개별 시안 — 공통 뼈대 적용 후 필요 시 추가</li>
         <li>거터(좌우 240/450)에 무엇을 둘지 — 비워두기(기본) vs 요약 정보. 실기기 확인 후 결정</li>
         <li>애니메이션·전환(UITransitionLogic) 연출 — 레이아웃 확정 후</li>
       </ul>
@@ -858,7 +857,7 @@ function statRows(list, x, y, w, rows) {
   const fac = ['연맹', '챔피언십', '원정 기록', '시설 관리', '우편함 ●', '탐험대 이름·마크'];
   fac.forEach((f, i) => L.push(B(cx + 1064 + (i % 2) * 184, 328 + Math.floor(i / 2) * 104, 176, 88, 'slate c f28', f)));
   // footer 6 buttons
-  const fb = ['정비하기', '탐험하기', '이적시장', '상점', '스카우트', '시즌패스 ●'];
+  const fb = ['정비하기', '탐험하기', '이적시장', '상점', '스카우트', '우편함 ●'];
   fb.forEach((f, i) => L.push(B(cx + 24 + i * 232, 972, 216, 96, (i === 1 ? 'gold' : 'wood') + ' c f30', f)));
   mount('mk-hq', L);
 })();

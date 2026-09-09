@@ -20,15 +20,21 @@ script WorldShopCrystalDomainLogic extends Logic
 			if not checked.ok then return { ok = false, code = checked.code, mutated = false } end
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
 				productId = prior.productId, baseQuantity = prior.baseQuantity,
-				grantedQuantity = prior.grantedQuantity, firstPurchaseBonus = prior.firstPurchaseBonus }
+				grantedQuantity = prior.grantedQuantity, firstPurchaseBonus = prior.firstPurchaseBonus,
+				grantKind = prior.grantKind or "ITEM", expiresAtUtcMs = prior.expiresAtUtcMs }
 		end
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
 		if not ensured.ok then
 			return { ok = false, code = ensured.code, mutated = false }
 		end
 		local product = _MonetizationCatalogLogic:FindPaidShopProduct(productId)
+		if product ~= nil and product.grantKind == "MONTHLY" then
+			return _CommerceEntitlementDomainLogic:ApplyMonthlyPurchaseState(resourceData, coreData,
+				product, purchaseId, nowUtcMs)
+		end
 		if product == nil or product.category ~= "CHARGE" or product.grantKind ~= "ITEM"
-			or product.grantItemId ~= "dimension_crystal" or product.maxOrderQuantity ~= 1 then
+			or product.currencyKey ~= "world_coin" or product.grantItemId ~= "dimension_crystal"
+			or product.maxOrderQuantity ~= 1 then
 			return { ok = false, code = "WORLD_SHOP_PRODUCT_INVALID", mutated = false }
 		end
 		local firstPurchaseBonus = _PaidCrystalLedgerLogic:IsFirstPurchaseAvailable(coreData, productId)

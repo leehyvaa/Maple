@@ -64,7 +64,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 마나석 자동 환전 | `SettlementRuleData.csv`의 `MANA_STONE_EXCHANGE_RATES` (하급/중급/상급 100/1,000/10,000 메소). 보전율 적용 후 수량을 환전하고 cargo 영수증으로 경험치 수량을 보존한다 |
 | 상위 등급 마나석 추가 드롭 | `ExplorationNumericRuleData.csv`의 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP` (현재 400bp, 허용 300~500bp). 하급/중급 몬스터 대상이며 보상 감쇠 전투는 제외 |
 | 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
-| 계수 자원·상점·entitlement 검증·시즌·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
+| 계수 자원·상점·entitlement 검증·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `CommerceRuleData.csv`, `ChampionsRewardData.csv` |
 | 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
@@ -116,7 +116,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `category`는 상점 탭(`CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
 - locale key 4개가 필요합니다: `shop.product.<소문자 productId>.name` / `.description` / `.grant`, 그리고 지급 아이템 이름인 `shop.wallet.<소문자 grantItemId>`. 마지막 키는 `tools/msw/audit_localization.cjs`가 상점 행마다 강제하며 없으면 `LOCALE_SHOP_GRANT_KEY_MISSING:<grantItemId>`로 실패합니다. 접두사가 `wallet`인 건 과거 이름이 남은 것이고, 지금은 창고 아이템에도 같은 접두사를 씁니다 — 키 전체를 개칭하면 로케일 표와 키 레지스트리만 대량으로 흔들리고 검증 대상은 그대로여서 그대로 뒀습니다.
 - `grantItemId`가 원장에 없으면 `MonetizationCatalogLogic`이 시작 시 로드를 거부합니다. 오타는 플레이어가 사서 아무것도 못 받는 대신 부팅에서 걸립니다.
-- `MONTHLY`·`SEASON_PREMIUM`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `SeasonPassApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
+- `MONTHLY`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `CommerceApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
 
 유저에게 아이템을 복구해 줄 때는 우편을 씁니다.
 
@@ -242,10 +242,15 @@ PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFI
 
 WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enabled만 false로 전환하고 행과 productId·grantItemId·grantQuantity를 유지합니다. 서버는 disabled CHARGE 정의도 구매 이행용 인덱스에 남겨 지연/중복 결제 콜백을 처리합니다. 과거 SKU ID 재사용이나 지급 정의 변경은 금지하며 새 상품은 새 ID로 등록합니다. 기존 영수증의 실지급량은 현재 카탈로그 수량으로 재계산하지 않습니다.
 
-## 시즌 패스 보상 공란 (2026-09-10)
-
-`SeasonRewardData.csv`의 기본 키는 `rewardId`다. `walletKey`와 `quantity`를 모두 공란으로 두면 지급하지 않는 보상 자리다. 한쪽만 비우는 것은 오류다. 무료 4·9단계의 기존 탐험 토큰 35개는 유지하며 삭제한 보상 행만 공란이다. 프리미엄 1·6단계는 비워 둔다. 수령 후보 검색은 공란 단계를 건너뛰며 직접 수령 요청은 `SEASON_REWARD_EMPTY`를 반환한다. 임의 대체 보상을 넣지 않는다.
-
 탐험 가속권 및 개인 거점 장식은 폐지했다. 해당 상품·재화·장식 카탈로그·지급 규칙을 재생성하지 않는다. `AllianceShopData`는 판매 항목이 없어 헤더만 있으며 manifest 최소 행 수 0을 허용한다.
 
 월정액의 자동 슬롯 추가 혜택 및 자동 탐험 시간 상·하한 규칙은 폐지했다. `PersistenceCodecAliasData`의 `autoSlotBonus` 두 항목은 이미 저장된 압축 키의 해석을 위한 고정 사전이므로 삭제·재번호화하지 않는다. 신규 혜택 계산 및 클라이언트 응답에는 이 필드를 생성하지 않는다.
+
+### 월정액 구매·일일 지급·정산 정책 (2026-09-10)
+
+- 상점 CASH 탭의 월정액은 30일 이용권이며 월드코인으로만 구매한다. 월정액의 통화는 `world_coin`이고 `worldProductId`가 실제 Maker 등록 상품 ID다. 가격과 ID는 미확정 상태이며, 등록 전에는 판매 준비 상태로 표시하고 구매를 차단한다. 차원결정 차감 경로와 서버 일반 entitlement 지급 경로는 월정액 구매를 허용하지 않는다.
+- 구매 성공 시 `max(현재 시각, 기존 만료 시각) + 30일`로 만료를 연장한다. 로그인한 UTC 날짜마다 차원결정 1개를 자동 지급하며, 접속하지 않은 날은 적립하지 않는다. 구매 당일에도 같은 일일 지급 규칙을 적용한다. 연속 접속 중 날짜가 바뀌면 60초 이내 확인한다.
+- `Resources.convenience.monthlyPass`에 `expiresAtUtcMs`와 `lastDailyGrantDay`를 저장한다. 일일 지급 표식과 재화는 하나의 원자 저장으로 확정한다. 월드샵 결제는 구매 ID별 영구 영수증과 만료 연장을 원자 저장한 뒤 성공 응답하므로 재전송으로 중복 연장하지 않는다.
+- 일반 수동·자동 탐험 시작 시 `dungeonConvenience.mesoMultiplierBp`를 10000 또는 15000으로 고정한다. 정산 시 마석 환산분을 포함한 기본 메소 전체에 적용하고 소수점은 버린다. 연습전과 챔피언스 리그에는 적용하지 않는다. 기존 저장 정산은 재산출하지 않는다.
+- 결산 하단에서 마석 환산 → 기본 메소 확정 → 작은 `x1.5` 표시 → 0.85초 추가 카운트업 → 기존 메소 아이콘의 상단 HUD 비행 → HUD 숫자 반영 순으로 재생한다. 비구독자는 배율 단계를 건너뛴다. 닫기 시 타이머와 연출을 취소한다.
+- 현재 상품·경험치·보상 트랙으로서의 시즌패스는 제거했다. 과거 저장값은 읽을 때 제거하고 압축 저장 사전의 기존 슬롯은 하위 호환을 위해 유지한다. 월정액 보급품 증가 및 자동 슬롯 추가 혜택은 없다.

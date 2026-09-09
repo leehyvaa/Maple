@@ -425,12 +425,6 @@ button("ScreenRoot/Window/ContentRoot/HOME/ScoutButton", "스카우트", {
   font_size: 27,
   image_ruid: R.ok,
 });
-button("ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton", "시즌패스", {
-  pos: [675, -300],
-  rect_size: [245, 100],
-  font_size: 25,
-  image_ruid: R.ok,
-});
 
 button("ScreenRoot/Window/ContentRoot/REPORT/ReportPreviousButton", "이전 기록", {
   pos: [-180, -292],
@@ -641,7 +635,6 @@ b.write("ui/HeadquartersUI.ui", {
       TransferMarketButton: "ScreenRoot/Window/ContentRoot/HOME/TransferMarketButton",
       ShopButton: "ScreenRoot/Window/ContentRoot/HOME/ShopButton",
       MailboxButton: "ScreenRoot/Window/ContentRoot/HOME/MailboxButton",
-      ConvenienceButton: "ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton",
       AllianceButton: "ScreenRoot/Window/ContentRoot/HOME/AllianceButton",
       ChampionsButton: "ScreenRoot/Window/ContentRoot/HOME/ChampionsButton",
       HistoryButton: "ScreenRoot/Window/ContentRoot/HOME/HistoryButton",

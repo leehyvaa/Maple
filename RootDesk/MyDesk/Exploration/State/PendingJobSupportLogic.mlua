@@ -123,7 +123,7 @@ script PendingJobSupportLogic extends Logic
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING", mutated = false }
 		end
-		local slotStatus = _SeasonPassEntitlementLogic:GetAutoSlotStatus(data, resourcesHandle:CreateWorkingCopy(), nowUtcMs)
+		local slotStatus = _CommerceEntitlementLogic:GetAutoSlotStatus(data, resourcesHandle:CreateWorkingCopy(), nowUtcMs)
 		if slotStatus.available <= 0 then
 			return { ok = false, code = "AUTO_SLOT_FULL", mutated = false,
 			autoSlots = slotStatus }
@@ -144,7 +144,7 @@ script PendingJobSupportLogic extends Logic
 		end
 		local rivalBuild = self:SupportBuildAutoExplorationRivals(ownerEntity, active, snapshots, dungeon, data,
 			nowUtcMs, rivalSnapshotCandidates, directive, normalizedPlan)
-		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resourcesHandle:CreateWorkingCopy(), nowUtcMs, false)
+		local dungeonConvenience = _CommerceEntitlementLogic:GetDungeonModifiers(resourcesHandle:CreateWorkingCopy(), nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.dungeonConvenience = dungeonConvenience
 		end
@@ -643,7 +643,7 @@ script PendingJobSupportLogic extends Logic
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING" }
 		end
-		local slotStatus = _SeasonPassEntitlementLogic:GetAutoSlotStatus(
+		local slotStatus = _CommerceEntitlementLogic:GetAutoSlotStatus(
 			data, resourcesHandle:GetData(), DateTime.UtcNow.Elapsed)
 		if slotStatus.available <= 0 then
 			return { ok = false, code = "AUTO_SLOT_FULL" }

@@ -320,15 +320,12 @@ script PlayerResourceSupportLogic extends Logic
 			or not self:SupportValidateVersionedTable(convenience.cosmetics)
 			or not self:SupportValidateVersionedTable(convenience.champions)
 			or not self:SupportValidateVersionedTable(convenience.champions.titles)
-			or not self:SupportValidateVersionedTable(convenience.champions.claims)
-			or not self:SupportValidateVersionedTable(convenience.seasonPass) then
+			or not self:SupportValidateVersionedTable(convenience.champions.claims) then
 			return false
 		end
-		local season = convenience.seasonPass
-		return type(season.seasonId) == "string" and season.seasonId ~= ""
-			and self:SupportIsNonNegativeInteger(season.xp) and type(season.premiumUnlocked) == "boolean"
-			and self:SupportValidateVersionedTable(season.freeClaimed)
-			and self:SupportValidateVersionedTable(season.premiumClaimed)
+		return type(convenience.monthlyPass.lastDailyGrantDay) == "number"
+			and convenience.monthlyPass.lastDailyGrantDay >= -1
+			and math.floor(convenience.monthlyPass.lastDailyGrantDay) == convenience.monthlyPass.lastDailyGrantDay
 	end
 
 	@ExecSpace("ServerOnly")

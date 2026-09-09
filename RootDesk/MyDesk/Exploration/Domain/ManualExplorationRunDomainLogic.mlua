@@ -381,16 +381,13 @@ script ManualExplorationRunDomainLogic extends Logic
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
-			local convenience = #(party.snapshots or {}) > 0 and (party.snapshots[1].dungeonConvenience or {}) or {}
-			local maxEntitlement = math.max(0, convenience.supplyMaxFlat or 0)
-			local startEntitlement = math.max(0, convenience.supplyStartFlat or 0)
-			party.maxSupply = _DungeonExplorationRulesLogic:GetStartingMaxSupply(
-				party.snapshots or {}, run.dungeonTheme, maxEntitlement)
+			party.maxSupply = _DungeonExplorationRulesLogic:CalculateStartingSupply(
+				party.snapshots or {}, run.dungeonTheme)
 			local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
 				party.snapshots or {}, "START_MAX_SUPPLY_FLAT", run.dungeonTheme, "")
 			local weeklyStart = (run.environment.weeklyMutation.startingSupply
 				or weeklyDefaultStartingSupply)
-			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart) + startEntitlement)
+			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart))
 			party.revealAdjacentLinkRisk = _DungeonExplorationRulesLogic:HasPartyExplorationFlag(
 				party.snapshots or {}, "REVEAL_ADJACENT_LINK_RISK", run.dungeonTheme, "INFORMATION")
 			party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party)

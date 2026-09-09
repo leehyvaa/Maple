@@ -7,19 +7,6 @@ script GameRequestBridgeSeasonLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_SEASON_READY")
 	end
 
-	@ExecSpace("Server")
-	method void RequestGetConvenience(GameRequestBridgeComponent s, string requestId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetConvenience", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchRead(s, "GetConvenience", userId, requestId, function()
-				return _SeasonPassApplicationLogic:GetSnapshot(s.Entity)
-			end)
-		end)
-	end
 
 	@ExecSpace("Server")
 	method void RequestGetShop(GameRequestBridgeComponent s, string requestId)
@@ -30,7 +17,7 @@ script GameRequestBridgeSeasonLogic extends Logic
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetShop", function()
 			local userId = callerUserId
 			_GameRequestBridgeSupportLogic:DispatchRead(s, "GetShop", userId, requestId, function()
-				return _SeasonPassApplicationLogic:GetShopSnapshot(s.Entity)
+				return _CommerceApplicationLogic:GetShopSnapshot(s.Entity)
 			end)
 		end)
 	end
@@ -45,7 +32,7 @@ script GameRequestBridgeSeasonLogic extends Logic
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPurchaseShopProduct", function()
 			local userId = callerUserId
 			_GameRequestBridgeSupportLogic:DispatchMutation(s, "PurchaseShop", userId, clientActionId, function()
-				return _SeasonPassApplicationLogic:PurchaseShopProduct(
+				return _CommerceApplicationLogic:PurchaseShopProduct(
 					s.Entity, productId, orderQuantity, clientActionId)
 			end)
 		end)
@@ -60,26 +47,12 @@ script GameRequestBridgeSeasonLogic extends Logic
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimFirstEscapeReward", function()
 			local userId = callerUserId
 			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimFirstEscapeReward", userId, clientActionId, function()
-				return _SeasonPassApplicationLogic:ClaimFirstEscapeReward(
+				return _CommerceApplicationLogic:ClaimFirstEscapeReward(
 					s.Entity, offerId, skillId, clientActionId)
 			end)
 		end)
 	end
 
-	@ExecSpace("Server")
-	method void RequestClaimSeasonPass(GameRequestBridgeComponent s, string track, integer tier, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
-		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ track, tier, clientActionId }) then return end
-		if not _CoreSchemaLogic:IsRequestInteger(tier) then return end
-		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimSeasonPass", function()
-			local userId = callerUserId
-			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimSeasonPass", userId, clientActionId, function()
-				return _SeasonPassApplicationLogic:ClaimSeasonReward(s.Entity, track, tier, clientActionId)
-			end)
-		end)
-	end
 
 
 	@ExecSpace("Server")
@@ -174,6 +147,20 @@ script GameRequestBridgeSeasonLogic extends Logic
 			local userId = callerUserId
 			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "LeaveChampionsQueue", userId, clientActionId, function()
 				return _EndgameApplicationLogic:LeaveChampionsQueue(s.Entity, league, phase)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetConvenience(GameRequestBridgeComponent s, string requestId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetConvenience", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "GetConvenience", userId, requestId, function()
+				return _CommerceApplicationLogic:GetSnapshot(s.Entity)
 			end)
 		end)
 	end

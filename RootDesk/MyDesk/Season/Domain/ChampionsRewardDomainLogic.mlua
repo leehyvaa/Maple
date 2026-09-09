@@ -1,0 +1,60 @@
+@Logic
+script ChampionsRewardDomainLogic extends Logic
+
+
+
+	@ExecSpace("ServerOnly")
+	method table GetChampionsReward(string rewardTier)
+		-- Returns champions reward for the current caller.
+		return _MonetizationCatalogLogic:GetChampionsReward(rewardTier)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantChampionsRewardState(table dataIn, string seasonId, string league, string stageId, integer placement, string rewardTier, string ownerOperationId, integer nowUtcMs)
+		local data = dataIn
+		-- Evaluates grant champions reward state without presentation side effects.
+		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
+		if seasonId == nil or seasonId == ""
+			or (league ~= "MAJOR" and league ~= "MINOR" and league ~= "TRACK_A" and league ~= "TRACK_B")
+			or not _CoreSchemaLogic:IsOperationId(ownerOperationId) then
+			return { ok = false, code = "CHAMPIONS_REWARD_ARGUMENT_INVALID", mutated = false }
+		end
+		local reward = self:GetChampionsReward(rewardTier)
+		if reward == nil then
+			return { ok = false, code = "CHAMPIONS_REWARD_TIER_INVALID", mutated = false }
+		end
+		local champions = ensured.convenience.champions
+		if champions.claims[seasonId] ~= nil then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				reward = reward, titleId = champions.claims[seasonId].titleId }
+		end
+		for walletKey, amount in pairs(reward) do
+			data.wallet[walletKey] = (data.wallet[walletKey] or 0) + amount
+		end
+		local titleId = ""
+		if rewardTier == "TIER_FINAL_1ST" then
+			titleId = "CHAMPIONS_" .. league .. "_CHAMPION"
+			champions.titles[titleId] = true
+		end
+		champions.claims[seasonId] = { league = league, stageId = stageId, placement = placement, rewardTier = rewardTier,
+			titleId = titleId, operationId = ownerOperationId, claimedAtUtcMs = nowUtcMs }
+		champions.claimOrder = champions.claimOrder or {}
+		table.insert(champions.claimOrder, seasonId)
+		local historyLimit = _MonetizationCatalogLogic:GetRuleInteger("CHAMPIONS_CLAIM_HISTORY_LIMIT")
+		while #champions.claimOrder > historyLimit do
+			local expiredSeasonId = table.remove(champions.claimOrder, 1)
+			champions.claims[expiredSeasonId] = nil
+		end
+		champions.lastAward = { seasonId = seasonId, league = league, stageId = stageId, placement = placement,
+			rewardTier = rewardTier, titleId = titleId, claimedAtUtcMs = nowUtcMs }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			reward = reward, titleId = titleId, stageId = stageId, placement = placement, rewardTier = rewardTier }
+	end
+
+
+
+end

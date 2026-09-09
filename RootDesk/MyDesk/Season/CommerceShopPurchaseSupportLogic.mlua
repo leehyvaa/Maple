@@ -64,9 +64,6 @@ script CommerceShopPurchaseSupportLogic extends Logic
 			end
 			return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false }
 		end
-		if product.grantKind == "SEASON_PREMIUM" and resourceData.convenience.seasonPass.premiumUnlocked == true then
-			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
-		end
 		if product.grantKind == "COSMETIC" and resourceData.convenience.cosmetics[product.cosmeticId or ""] == true then
 			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
 		end
@@ -76,8 +73,7 @@ script CommerceShopPurchaseSupportLogic extends Logic
 				return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false }
 			end
 		end
-		if product.grantKind ~= "ITEM" and product.grantKind ~= "MONTHLY"
-			and product.grantKind ~= "SEASON_PREMIUM" and product.grantKind ~= "ROSTER_SLOT"
+		if product.grantKind ~= "ITEM" and product.grantKind ~= "ROSTER_SLOT"
 			and product.grantKind ~= "COSMETIC" then
 			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
 		end
@@ -104,7 +100,7 @@ script CommerceShopPurchaseSupportLogic extends Logic
 	method table SupportApplyShopPurchaseGrant(table resourceData, table characterData, table inventoryData,
 		table product, integer totalGrantQuantity, integer nowUtcMs, table rosterMeta)
 		-- Applies one shop grant. A counted resource goes through the ledger, which owns the routing;
-		-- the other four kinds are entitlements written straight onto the convenience payload.
+		-- roster and cosmetic grants are entitlements written straight onto the convenience payload.
 		local characterMutated = false
 		local inventoryMutated = false
 		if product.grantKind == "ITEM" then
@@ -115,12 +111,6 @@ script CommerceShopPurchaseSupportLogic extends Logic
 				return { ok = false, code = applied.code }
 			end
 			inventoryMutated = applied.inventoryMutated == true
-		elseif product.grantKind == "MONTHLY" then
-			local baseTime = math.max(nowUtcMs, resourceData.convenience.monthlyPass.expiresAtUtcMs or 0)
-			resourceData.convenience.monthlyPass.expiresAtUtcMs = baseTime
-				+ product.grantDurationMs * totalGrantQuantity
-		elseif product.grantKind == "SEASON_PREMIUM" then
-			resourceData.convenience.seasonPass.premiumUnlocked = true
 		elseif product.grantKind == "ROSTER_SLOT" then
 			local maxExtra = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
 			rosterMeta.rosterExtraSlots = math.min(maxExtra,

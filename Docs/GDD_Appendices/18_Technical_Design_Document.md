@@ -620,7 +620,7 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 일반 수동·자동 탐험 공용 에너지·재화·차원 결정 상점/원정 보급 편의권·월정액·시즌 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 일반 자동 탐험은 수동 탐험과 같은 에너지 원장을 사용한다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 일반 수동·자동 탐험 공용 에너지·재화·차원 결정 상점/원정 보급 편의권·월정액 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 일반 자동 탐험은 수동 탐험과 같은 에너지 원장을 사용한다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
@@ -673,8 +673,8 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
 - 차원 결정 상점은 MSW 월드샵에서 충전한 `dimension_crystal`, 원정 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·승급 가속권·전승 보조제·외형 변경권을 제공한다.
-- 월정액, 시즌 프리미엄, 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
-- 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `SeasonPassApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
+- 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
+- 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
 - WorldShop 콜백은 현재 판매 상태를 조회하기 전에 영구 영수증과 기존 지급 결과를 대조한다. MonetizationCatalogLogic은 disabled CHARGE 정의를 PaidShopProductById에 보존하되 일반 판매 목록에는 노출하지 않는다. 미지의 SKU는 거절하며, 기존 SKU ID를 재사용하거나 과거 지급 수량을 변경하지 않는다.
 - 유료 차원 결정 구매는 Resources·PlayerCore와 건별 영구 영수증을 한 트랜잭션으로 저장한다. 영수증에는 초회 2배를 포함한 실제 지급량을 기록하며 현재 상품 수량으로 과거 금액을 다시 계산하지 않는다. 상품별 초회 수령 epoch는 잔액과 독립적으로 PlayerCore에 둔다. 저장 실패 시 `SAVE_FAILED`를 반환하고, 결과가 불확실하면 후속 저장을 차단한다. 내부 재화 상품은 필요한 도메인의 기존 UoW를 사용한다.
 
@@ -1128,7 +1128,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 | 화면 영역 | 현재 역할 |
 |---|---|
-| 원정대 운영실 | 정비하기·탐험하기·이적시장·우편함·시즌패스 등 상위 진입 |
+| 원정대 운영실 | 정비하기·탐험하기·이적시장·우편함 등 상위 진입 |
 | 정비하기 | 대원·교관(목록/상세/배정/해제)·성장·장비·탐험 편성 프리셋 관리 |
 | 탐험하기 | 정규 소대 1개 현황 → 던전 선택 → 수동/자동 방식 선택 |
 | 수동 노드맵 | 규모별 그래프, 대원 marker 이동, 발견 정보와 경쟁 소대 표시 |

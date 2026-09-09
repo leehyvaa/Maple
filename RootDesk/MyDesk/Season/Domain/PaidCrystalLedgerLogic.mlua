@@ -21,6 +21,15 @@ script PaidCrystalLedgerLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean ValidateReceipt(table receipt)
 		-- Validates historical amounts without consulting today's product prices or quantities.
+		if type(receipt) == "table" and receipt.schemaVersion == 2 then
+			return receipt.grantKind == "MONTHLY"
+				and type(receipt.purchaseId) == "string" and #receipt.purchaseId > 0 and #receipt.purchaseId <= 120
+				and type(receipt.productId) == "string" and receipt.productId ~= ""
+				and type(receipt.ownerProfileCode) == "string" and receipt.ownerProfileCode ~= ""
+				and self:IsCount(receipt.purchasedAtUtcMs) and self:IsCount(receipt.expiresAtUtcMs)
+				and self:IsCount(receipt.durationMs) and receipt.durationMs > 0
+				and receipt.expiresAtUtcMs >= receipt.purchasedAtUtcMs + receipt.durationMs
+		end
 		return type(receipt) == "table" and receipt.schemaVersion == 1
 			and type(receipt.purchaseId) == "string" and #receipt.purchaseId > 0 and #receipt.purchaseId <= 120
 			and type(receipt.productId) == "string" and receipt.productId ~= ""
@@ -63,7 +72,8 @@ script PaidCrystalLedgerLogic extends Logic
 		local count, base, bonus = 0, 0, 0
 		for purchaseId, receipt in pairs(ledger.legacyReceipts) do
 			if purchaseId == "schemaVersion" then continue end
-			if not self:ValidateReceipt(receipt) or purchaseId ~= "receipt:" .. receipt.purchaseId then return false end
+			if not self:ValidateReceipt(receipt) or receipt.schemaVersion ~= 1
+				or purchaseId ~= "receipt:" .. receipt.purchaseId then return false end
 			count += 1
 			base += receipt.baseQuantity
 			bonus += receipt.bonusQuantity

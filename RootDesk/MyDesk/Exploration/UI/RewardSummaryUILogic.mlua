@@ -181,6 +181,7 @@ script RewardSummaryUILogic extends Logic
 
 	property string PresentationMode = "IMMEDIATE_REWARD"
 	property table SettlementPayload = nil
+	property table PendingFinalSettlement = nil
 	property table RowEntityByResourceId = nil
 	property table RowEntityByIndex = nil
 	property integer AccumulatedConvertedMeso = 0
@@ -365,7 +366,7 @@ script RewardSummaryUILogic extends Logic
 		end
 
 		if not hasManaStone then
-			self:StartMesoTransferToHud()
+			self:StartMonthlyMesoBonus()
 			return
 		end
 
@@ -392,7 +393,7 @@ script RewardSummaryUILogic extends Logic
 			local transferDelay = _UIPresentationRuleCatalogLogic:GetNumber("MANA_SETTLEMENT_TRANSFER_DELAY_SECONDS") or 1.0
 			self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
 				if isvalid(self.ScreenRoot) and self.SettlementSequenceRunning then
-					self:StartMesoTransferToHud()
+					self:StartMonthlyMesoBonus()
 				end
 			end, transferDelay)
 			return
@@ -460,6 +461,38 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void StartMonthlyMesoBonus()
+		if not self.SettlementSequenceRunning then return end
+		local cargo = self.CurrentSummary ~= nil and self.CurrentSummary.cargo or {}
+		local bonus = cargo.mesoBonus or {}
+		local total = cargo.gold or 0
+		local base = bonus.baseMeso or total
+		local active = bonus.multiplierBp == 15000
+		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount,
+			self.AccumulatedConvertedMeso or 0, base, 0.35, { groupDigits = true,
+				onCompleted = function()
+					if not self.SettlementSequenceRunning then return end
+					if not active then self:StartMesoTransferToHud() return end
+					self.SettlementMesoAmount.IsRichText = true
+					self.SettlementMesoAmount.Text = _UIMotionSequenceSupportLogic:FormatInteger(base, true) .. " <size=24>x1.5</size>"
+					log("DE-UI MONTHLY_MESO_MULTIPLIER base=" .. tostring(base) .. " total=" .. tostring(total))
+					self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
+						if not self.SettlementSequenceRunning then return end
+						_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount,
+							base, total, 0.85, { formatter = function(value)
+								return _UIMotionSequenceSupportLogic:FormatInteger(math.floor(value), true) .. " <size=24>x1.5</size>"
+							end, onCompleted = function()
+								if not self.SettlementSequenceRunning then return end
+								log("DE-UI MONTHLY_MESO_ROLL_COMPLETE total=" .. tostring(total))
+								self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
+									if self.SettlementSequenceRunning then self:StartMesoTransferToHud() end
+								end, 0.3)
+							end })
+					end, 0.35)
+				end })
+	end
+
+	@ExecSpace("ClientOnly")
 	method void StartMesoTransferToHud()
 		local projectileCount = _UIPresentationRuleCatalogLogic:GetInteger("MANA_SETTLEMENT_PROJECTILE_COUNT") or 12
 		local targetIcon = self.SettlementHudProxy ~= nil and self.SettlementHudProxy:GetChildByName("GoldIcon", false) or self.SettlementHudProxy
@@ -523,6 +556,7 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CloseView()
+		self.SettlementSequenceRunning = false
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
 			self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(0, true)
@@ -545,6 +579,7 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Confirm()
+		if self.SettlementSequenceRunning then return end
 		if self.Confirming then
 			log("DE-REWARD CONFIRM_DUPLICATE_IGNORED")
 			return
@@ -594,6 +629,7 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		self.PendingFinalSettlement = nil
 		self:ResetSession()
 		_ManualRewardSummaryHandoffLogic:Reset("POPUP_END_PLAY")
 		if self.Handlers.confirm ~= nil and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then

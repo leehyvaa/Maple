@@ -1,17 +1,15 @@
 @Logic
-script SeasonPassEntitlementLogic extends Logic
+script CommerceEntitlementLogic extends Logic
 
 	property integer InheritanceBoosterBonusBp = 0
 
-	property integer SeasonTierXp = 0
 
-	property integer SeasonTierCount = 0
 
 	property boolean CatalogReady = false
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Initializes season pass entitlement logic and its owned runtime resources.
+		-- Initializes commerce entitlement logic and its owned runtime resources.
 		if not self:EnsureCatalogLoaded() then
 			log_error("DE-COMMERCE CATALOG_INVALID purchases_and_rewards_blocked")
 		end
@@ -30,8 +28,6 @@ script SeasonPassEntitlementLogic extends Logic
 			return false
 		end
 		self.InheritanceBoosterBonusBp = _MonetizationCatalogLogic:GetRuleInteger("INHERITANCE_BOOSTER_BONUS_BP")
-		self.SeasonTierXp = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_XP")
-		self.SeasonTierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
 		self.CatalogReady = true
 		return true
 	end
@@ -60,17 +56,7 @@ script SeasonPassEntitlementLogic extends Logic
 		return _MonetizationCatalogLogic:GetEntitlementProducts()
 	end
 
-	@ExecSpace("ServerOnly")
-	method string CurrentSeasonId(integer nowUtcMs)
-		-- Performs current season id within the script's declared authority.
-		return _EntitlementStateDomainLogic:CurrentSeasonId(nowUtcMs)
-	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildSeasonState(integer nowUtcMs)
-		-- Builds season state from validated input without changing authority.
-		return _EntitlementStateDomainLogic:BuildSeasonState(nowUtcMs)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table EnsureData(table data, integer nowUtcMs)
@@ -153,7 +139,7 @@ script SeasonPassEntitlementLogic extends Logic
 
 	-- `BuildShopSnapshot` and `PurchaseShopProductState` are no longer re-exported here. Both took an
 	-- inventory payload when shop products became ledger-routed, and both had exactly one caller --
-	-- `SeasonPassApplicationLogic` -- so the hop through this facade only widened the surface that had
+	-- `CommerceApplicationLogic` -- so the hop through this facade only widened the surface that had
 	-- to be kept in step with the domain signature. The application calls the domain directly.
 
 	@ExecSpace("ServerOnly")
@@ -194,45 +180,25 @@ script SeasonPassEntitlementLogic extends Logic
 			purchaseId, productId, nowUtcMs)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetSeasonReward(string track, integer tier)
-		-- Returns season reward for the current caller.
-		return _SeasonRewardDomainLogic:GetSeasonReward(track, tier)
-	end
 
-	@ExecSpace("ServerOnly")
-	method table GrantSeasonXpState(table data, string operationId, integer amount, integer nowUtcMs)
-		-- Performs grant season xp state within the script's declared authority.
-		return _SeasonRewardDomainLogic:GrantSeasonXpState(data, operationId, amount, nowUtcMs)
-	end
 
 
 	@ExecSpace("ServerOnly")
 	method table GetChampionsReward(string rewardTier)
 		-- Returns champions reward for the current caller.
-		return _SeasonRewardDomainLogic:GetChampionsReward(rewardTier)
+		return _ChampionsRewardDomainLogic:GetChampionsReward(rewardTier)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GrantChampionsRewardState(table data, string seasonId, string league, string stageId, integer placement, string rewardTier, string ownerOperationId, integer nowUtcMs)
 		-- Performs grant champions reward state within the script's declared authority.
-		return _SeasonRewardDomainLogic:GrantChampionsRewardState(data, seasonId, league, stageId,
+		return _ChampionsRewardDomainLogic:GrantChampionsRewardState(data, seasonId, league, stageId,
 			placement, rewardTier, ownerOperationId, nowUtcMs)
 	end
 
 
 
-	@ExecSpace("ServerOnly")
-	method table ClaimSeasonRewardState(table data, string track, integer tier, string operationId, integer nowUtcMs)
-		-- Performs claim season reward state within the script's declared authority.
-		return _SeasonRewardDomainLogic:ClaimSeasonRewardState(data, track, tier, operationId, nowUtcMs)
-	end
 
-	@ExecSpace("ServerOnly")
-	method integer NextClaimableTier(table data, string track, integer nowUtcMs)
-		-- Performs next claimable tier within the script's declared authority.
-		return _SeasonRewardDomainLogic:NextClaimableTier(data, track, nowUtcMs)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildSnapshot(table resourceData, table pendingData, table characterData, integer nowUtcMs)
@@ -242,7 +208,6 @@ script SeasonPassEntitlementLogic extends Logic
 			return { ok = false, code = ensured.code }
 		end
 		local slot = self:GetAutoSlotStatus(pendingData, resourceData, nowUtcMs)
-		local season = resourceData.convenience.seasonPass
 		local autoJobs = {}
 		for key, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
@@ -260,8 +225,6 @@ script SeasonPassEntitlementLogic extends Logic
 		end
 		local firstEscape = resourceData.pendingRewards ~= nil and resourceData.pendingRewards.firstNormalEscape or nil
 		local modifiers = self:GetDungeonModifiers(resourceData, nowUtcMs, false)
-		local tierXp = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_XP")
-		local tierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
 		local walletRows = {}
 		local walletDisplayOrder = _MonetizationCatalogLogic:GetWalletDisplayOrder()
 		for _, entry in ipairs(walletDisplayOrder) do
@@ -271,16 +234,9 @@ script SeasonPassEntitlementLogic extends Logic
 		return { ok = true, code = "OK", serverNowUtcMs = nowUtcMs,
 			monthlyPass = { active = self:IsMonthlyPassActive(resourceData, nowUtcMs),
 				expiresAtUtcMs = resourceData.convenience.monthlyPass.expiresAtUtcMs or 0,
-				supplyStartFlat = modifiers.supplyStartFlat, supplyMaxFlat = modifiers.supplyMaxFlat },
+				mesoMultiplierBp = modifiers.mesoMultiplierBp, dailyCrystalQuantity = 1 },
 			autoSlots = slot, autoJobs = autoJobs, wallet = resourceData.wallet, walletRows = walletRows,
 			rosterCapacity = rosterCapacity,
-			seasonPass = { seasonId = season.seasonId, xp = season.xp,
-				tierXp = tierXp, tierCount = tierCount,
-				maxXp = tierXp * tierCount,
-				unlockedTier = math.min(tierCount, math.floor(season.xp / tierXp)),
-				premiumUnlocked = season.premiumUnlocked == true,
-				nextFreeTier = self:NextClaimableTier(resourceData, "FREE", nowUtcMs),
-				nextPremiumTier = self:NextClaimableTier(resourceData, "PREMIUM", nowUtcMs) },
 			cosmetics = resourceData.convenience.cosmetics,
 			firstEscapeReward = firstEscape ~= nil and firstEscape.state == "PENDING" and {
 				offerId = firstEscape.offerId, state = "PENDING", choices = firstEscape.choices } or nil,

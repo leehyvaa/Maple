@@ -15,7 +15,6 @@ const DOTS = {
   ManagementBadgeRoot: `${HOME}/ManagementButton/NotificationBadge`,
   ExplorationBadgeRoot: `${HOME}/ManualButton/NotificationBadge`,
   MailBadgeRoot: `${HOME}/MailboxButton/NotificationBadge`,
-  SeasonBadgeRoot: `${HOME}/ConvenienceButton/NotificationBadge`,
   QuestBadgeRoot: `${WINDOW}/ObjectivesButton/NotificationBadge`,
 };
 

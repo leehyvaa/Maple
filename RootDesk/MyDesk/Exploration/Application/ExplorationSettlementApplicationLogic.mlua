@@ -234,16 +234,6 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result = runState:CommitRunClaim(data, clientActionId, settlement)
 				characters:ClearRunLock(runId)
 				result.gold = resources:GetData().gold
-				if (data.run.rewardMode or "STANDARD") ~= "PRACTICE" then
-					local resourceData = resources:CreateWorkingCopy()
-					result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
-						"manual:" .. runId,
-						_SeasonPassEntitlementLogic:GetRuleInteger("MANUAL_EXPLORATION_SETTLEMENT_XP"),
-						DateTime.UtcNow.Elapsed)
-					if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-						resources:ReplaceData(resourceData)
-					end
-				end
 			end
 		end
 		if result ~= nil and result.ok then
@@ -267,7 +257,6 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.run = nil
 			result.cargo = nil
 			result.reportFacts = nil
-			result.seasonPassXp = nil
 			log_error("DE-PH1 SETTLEMENT_ACK_SAVE_FAILED run=" .. runId)
 		else
 			_GameplayFactOutboxLogic:Drain(owner)
@@ -379,16 +368,6 @@ script ExplorationSettlementApplicationLogic extends Logic
 		data.dataVersion += 1
 		pending:ReplaceData(data)
 		local result = { ok = true, code = settled.code, mutated = true, job = job }
-		if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
-			local resourceData = resources:CreateWorkingCopy()
-			result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
-				"auto:" .. jobId,
-				_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
-				DateTime.UtcNow.Elapsed)
-			if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-				resources:ReplaceData(resourceData)
-			end
-		end
 		return { result = result, refreshed = refreshed }
 	end
 

@@ -324,11 +324,11 @@ script CharacterMetaApplicationLogic extends Logic
 		local seenWingCosmetics = { NONE = true }
 		local ownedCosmetics = refreshed.resourceData.convenience ~= nil
 			and refreshed.resourceData.convenience.cosmetics or {}
-		for _, product in ipairs(_SeasonPassEntitlementLogic:GetShopCatalog()) do
+		for _, product in ipairs(_CommerceEntitlementLogic:GetShopCatalog()) do
 			local cosmeticId = product.cosmeticId or ""
 			if cosmeticId ~= "" and seenWingCosmetics[cosmeticId] ~= true
 				and ownedCosmetics[cosmeticId] == true
-				and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(cosmeticId) ~= "" then
+				and _CommerceEntitlementLogic:GetWingCosmeticRuid(cosmeticId) ~= "" then
 				seenWingCosmetics[cosmeticId] = true
 				table.insert(wingCosmetics, cosmeticId)
 				table.insert(wingCosmeticOptions, {
@@ -361,7 +361,7 @@ script CharacterMetaApplicationLogic extends Logic
 			or _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
 		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
 		local capacity = baseCapacity + math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
-		local offer = _SeasonPassEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
+		local offer = _CommerceEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
 			characters = characters, retiredCareers = collections.retiredCareers,
 			instructors = lifecycle.instructors, scoutJobs = lifecycle.scoutJobs,
@@ -587,7 +587,7 @@ script CharacterMetaApplicationLogic extends Logic
 				else
 					local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 					local wingRuid = normalizedWingId ~= ""
-						and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
+						and _CommerceEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
 					local resourceData = resources:CreateWorkingCopy()
 					if normalizedWingId ~= "" and (wingRuid == "" or resourceData.convenience == nil
 						or resourceData.convenience.cosmetics == nil
@@ -655,7 +655,7 @@ script CharacterMetaApplicationLogic extends Logic
 			else
 				local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 				local wingRuid = normalizedWingId ~= ""
-					and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
+					and _CommerceEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
 				local resources = owner:GetComponent("script.PlayerResourceComponent")
 				local resourceData = resources ~= nil and resources:CreateWorkingCopy() or nil
 				if normalizedWingId ~= "" and (wingRuid == "" or resourceData == nil

@@ -28,7 +28,6 @@ const TARGETS = {
   AutoExplorationUILogic: "auto",
   SkillChoiceUILogic: "skillchoice",
   ExpeditionPresentationUILogic: "expedition",
-  SeasonPassUILogic: "season",
   ShopUILogic: "shop",
   TransferMarketUILogic: "market",
   MailboxUILogic: "mailbox",

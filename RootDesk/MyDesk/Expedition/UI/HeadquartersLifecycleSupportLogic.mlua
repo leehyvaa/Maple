@@ -73,15 +73,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
 		view.Handlers.mailbox = view.MailboxButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _UIScreenStateLogic:Navigate("OPEN_MAILBOX", "") end)
-		local conveniencePath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton"
-		local convenienceEntity = _EntityService:GetEntityByPath(conveniencePath)
-		if isvalid(convenienceEntity) then
-			view.Handlers.convenienceEntity = convenienceEntity
-			view.Handlers.convenience = convenienceEntity:ConnectEvent(ButtonClickEvent, function()
-				view.ScreenRoot.Enable = false
-				_UIScreenStateLogic:Navigate("OPEN_CONVENIENCE", "")
-			end)
-		end
 		view.Handlers.history = view.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenHistory)
 		view.Handlers.operations = view.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
@@ -324,9 +315,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.TransferMarketButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.transferMarket)
 		view.ShopButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.shop)
 		view.MailboxButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.mailbox)
-		if view.Handlers.convenience ~= nil and isvalid(view.Handlers.convenienceEntity) then
-			view.Handlers.convenienceEntity:DisconnectEvent(ButtonClickEvent, view.Handlers.convenience)
-		end
 		view.AllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.alliance)
 		view.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.champions)
 		view.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.history)

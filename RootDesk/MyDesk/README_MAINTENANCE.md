@@ -59,7 +59,7 @@ RootDesk/MyDesk/
 | 클라이언트→서버 요청 | `Shared/Networking/GameRequestBridgeComponent.mlua` + `GameRequestBridge*Logic.mlua` |
 | 시설·생애주기 use case | `Facility/Application/FacilityJobApplicationLogic.mlua` |
 | 성장·스킬 선택 use case | `Facility/Application/GrowthApplicationLogic.mlua`, `Skill/Application/SkillEquipmentApplicationLogic.mlua` |
-| Alliance·Season use case | `Endgame/EndgameApplicationLogic.mlua`, `Season/SeasonPassApplicationLogic.mlua` |
+| Alliance·Season use case | `Endgame/EndgameApplicationLogic.mlua`, `Season/Application/CommerceApplicationLogic.mlua` |
 | 수동·자동 탐험 use case | `Exploration/Application/ManualExplorationApplicationLogic.mlua`, `Exploration/Auto/AutoExplorationLogic.mlua` |
 | 개인 저장 | `Shared/Persistence/PlayerDBManagerComponent.mlua`, `PlayerSaveCoordinatorComponent.mlua` |
 | 저장 도메인 매핑 | `Shared/Persistence/PersistenceDomainRegistryLogic.mlua` + `Data/Catalogs/PersistenceDomainData.csv` |

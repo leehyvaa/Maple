@@ -17,7 +17,6 @@ const SAMPLE_BY_SCREEN = Object.freeze({
   CharacterDetailUI: ["CharacterInfo"],
   ShopUI: ["Shop", "ShopPurchase"],
   MailboxUI: ["PostBox"],
-  SeasonPassUI: ["SpecialPass"],
   SkillChoiceUI: ["SkillSelect", "SkillDetail"],
   RewardSummaryUI: ["Result", "StageResult"],
   ExpeditionPresentationUI: ["Result", "StageResult"],

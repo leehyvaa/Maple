@@ -1,20 +1,7 @@
 @Logic
 script EntitlementStateDomainLogic extends Logic
 
-	@ExecSpace("ServerOnly")
-	method string CurrentSeasonId(integer nowUtcMs)
-		-- Evaluates current season id without presentation side effects.
-		local seasonWeeks = math.max(1, _MonetizationCatalogLogic:GetRuleInteger("SEASON_WEEKS"))
-		return "PASS-S" .. tostring(math.floor(_CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs) / seasonWeeks))
-	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildSeasonState(integer nowUtcMs)
-		-- Builds season state from validated input without changing authority.
-		return { schemaVersion = 1, seasonId = self:CurrentSeasonId(nowUtcMs), xp = 0,
-			premiumUnlocked = false, freeClaimed = { schemaVersion = 1 },
-			premiumClaimed = { schemaVersion = 1 } }
-	end
 
 	@ExecSpace("ServerOnly")
 	method table EnsureData(table dataIn, integer nowUtcMs)
@@ -41,7 +28,7 @@ script EntitlementStateDomainLogic extends Logic
 		end
 		if data.convenience == nil then
 			data.convenience = { schemaVersion = 1, monthlyPass = { expiresAtUtcMs = 0 },
-				cosmetics = { schemaVersion = 1 }, seasonPass = self:BuildSeasonState(nowUtcMs) }
+				cosmetics = { schemaVersion = 1 } }
 			changed = true
 		end
 		local convenienceResult = self:SupportEnsureConvenienceData(data.convenience, nowUtcMs)
@@ -87,20 +74,13 @@ script EntitlementStateDomainLogic extends Logic
 			champions.claimOrder = nil
 			changed = true
 		end
-		if convenience.seasonPass == nil or convenience.seasonPass.seasonId ~= self:CurrentSeasonId(nowUtcMs) then
-			convenience.seasonPass = self:BuildSeasonState(nowUtcMs)
+		-- Remove retired progress from old saves without granting or resetting any active benefit.
+		if convenience.seasonPass ~= nil then
+			convenience.seasonPass = nil
 			changed = true
 		end
-		local season = convenience.seasonPass
-		season.schemaVersion = 1
-		season.xp = math.max(0, season.xp or 0)
-		season.premiumUnlocked = season.premiumUnlocked == true
-		if season.freeClaimed == nil then
-			season.freeClaimed = { schemaVersion = 1 }
-			changed = true
-		end
-		if season.premiumClaimed == nil then
-			season.premiumClaimed = { schemaVersion = 1 }
+		if convenience.monthlyPass.lastDailyGrantDay == nil then
+			convenience.monthlyPass.lastDailyGrantDay = -1
 			changed = true
 		end
 		return { changed = changed }

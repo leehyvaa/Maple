@@ -62,7 +62,7 @@ function inferRoleFromName(name) {
     return "DOMAIN";
   }
 
-  if (/^(?:Alliance|AutoExploration|ChampionsLeague|Facility|Growth|ManualExploration|SeasonPassEntitlement|Settlement|TransferMarket)Logic$/.test(name)) {
+  if (/^(?:Alliance|AutoExploration|ChampionsLeague|Facility|Growth|ManualExploration|CommerceEntitlement|Settlement|TransferMarket)Logic$/.test(name)) {
     return "FACADE";
   }
 

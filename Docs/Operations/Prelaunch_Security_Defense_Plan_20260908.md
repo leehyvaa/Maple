@@ -63,7 +63,7 @@ P0는 경제 무결성 때문에 출시 전에 닫아야 하는 항목이다. P1
 | 엔진 호출자 신원과 플레이어 소유권 검사 | [GameRequestBridgeComponent](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua), ValidateCaller 157행 | 임의로 전달한 다른 플레이어 bridge를 정상 소유자로 승인하지 않음 |
 | 로드 성공·저장 중 상태 확인 | [PersistenceUnitOfWorkLogic](../../RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua), Begin 11행 | 주요 경제 변경은 저장 준비가 안 된 상태에서 시작하지 않음 |
 | 다중 도메인의 원자적 저장 | [PlayerSaveCoordinatorComponent](../../RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua), WriteAtomicKeysAndWait 195행 | TransactSetAndWait와 성공 키 확인 사용. 원자적 저장 결과가 불명확하면 후속 저장 차단 |
-| 영구 결제 영수증과 동시 콜백 보호 | [SeasonPassApplicationLogic](../../RootDesk/MyDesk/Season/Application/SeasonPassApplicationLogic.mlua), 438·463·487행 | 계정별 처리 중 표시, PurchaseId 원문·소유자·상품 대조, 영수증과 지급의 공동 저장 |
+| 영구 결제 영수증과 동시 콜백 보호 | [CommerceApplicationLogic](../../RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua), 438·463·487행 | 계정별 처리 중 표시, PurchaseId 원문·소유자·상품 대조, 영수증과 지급의 공동 저장 |
 | 내부 상점의 유료 충전 우회 차단 | [CommerceEntitlementDomainLogic](../../RootDesk/MyDesk/Season/Domain/CommerceEntitlementDomainLogic.mlua), 245행 | CHARGE는 WORLD_SHOP_REQUIRED로 거절. 일반 구매는 상품·수량에 중복 키 결합 |
 | 운영자 명령 허용 목록과 세부 권한 | [OperatorCommandLogic](../../RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua), 238행 | 출시 환경 허용 여부·인자·capability·사전 감사 저장 검사 |
 | 연맹 가입·경제 요청의 서버 검증 | [AllianceMemberIdentityDomainLogic](../../RootDesk/MyDesk/Alliance/Domain/AllianceMemberIdentityDomainLogic.mlua), 66행; [EndgameApplicationLogic](../../RootDesk/MyDesk/Endgame/Application/EndgameApplicationLogic.mlua), 81행 이후 | 가입 역할은 MEMBER만 허용. 출석 날짜와 미션 점수는 서버에서 결정 |
@@ -426,7 +426,6 @@ UnitOfWork Begin은 현재 WriteInProgress를 검사하지만 Begin부터 Commit
 | RequestGetShop | [GameRequestBridgeSeasonLogic.mlua:18](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua) | 확인 | 있음 |
 | RequestPurchaseShopProduct | [GameRequestBridgeSeasonLogic.mlua:26](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua) | 확인 | 있음 |
 | RequestClaimFirstEscapeReward | [GameRequestBridgeSeasonLogic.mlua:35](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua) | 확인 | 있음 |
-| RequestClaimSeasonPass | [GameRequestBridgeSeasonLogic.mlua:44](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua) | 확인 | 있음 |
 | RequestSetHomeCosmetic | [GameRequestBridgeSeasonLogic.mlua:52](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua) | 확인 | 있음 |
 | RequestGetSeason | [GameRequestBridgeSeasonLogic.mlua:60](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua) | 확인 | 있음 |
 | RequestPurchaseSeasonCosmetic | [GameRequestBridgeSeasonLogic.mlua:68](../../RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua) | 확인 | 있음 |

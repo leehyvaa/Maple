@@ -190,7 +190,7 @@ for (const uiName of registry.productionUi || []) {
 const { SAMPLE_BY_SCREEN, sampleStructureProfile } = require("./builders/lib/simplefantasy_catalog.cjs");
 for (const screen of [
   "HeadquartersUI", "ExpeditionDispatchUI", "ExpeditionMaintenanceUI", "CharacterDetailUI",
-  "ShopUI", "MailboxUI", "SeasonPassUI", "SkillChoiceUI", "RewardSummaryUI",
+  "ShopUI", "MailboxUI", "SkillChoiceUI", "RewardSummaryUI",
   "ExpeditionPresentationUI", "PartyStatusHudUI", "ManualExplorationUI", "AutoExplorationUI",
 ]) {
   if (!Array.isArray(SAMPLE_BY_SCREEN[screen]) || SAMPLE_BY_SCREEN[screen].length === 0) failures.push(`SIMPLEFANTASY_SAMPLE_PROFILE:${screen}`);

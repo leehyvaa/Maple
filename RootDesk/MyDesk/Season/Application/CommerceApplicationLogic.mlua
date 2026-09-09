@@ -1,10 +1,82 @@
 @Logic
-script SeasonPassApplicationLogic extends Logic
+script CommerceApplicationLogic extends Logic
+	property integer MonthlyCheckTimerId = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Initializes season pass application logic and its owned runtime resources.
+		-- Initializes commerce application logic and its owned runtime resources.
 		log("DE-ARCH CONVENIENCE_APPLICATION_READY trust=server-only-entitlements")
+		_AccountLoginHookRegistryLogic:RegisterOrdered("MONTHLY_DAILY", 50, function(owner)
+			self:GrantMonthlyDaily(owner)
+		end)
+		self.MonthlyCheckTimerId = _TimerService:SetTimerRepeat(function()
+			for _, owner in ipairs(_UserService.UserEntities.Values) do
+				if isvalid(owner) then self:GrantMonthlyDaily(owner) end
+			end
+		end, 60, 60)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release the daily-boundary check with this world session.
+		if self.MonthlyCheckTimerId > 0 then _TimerService:ClearTimer(self.MonthlyCheckTimerId) end
+		self.MonthlyCheckTimerId = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantMonthlyDaily(Entity owner)
+		-- Memory-only due check; storage is touched once for an eligible day, atomically with the marker.
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or resources == nil then
+			return { ok = false, code = "PROFILE_NOT_LOADED", mutated = false }
+		end
+		local now = DateTime.UtcNow.Elapsed
+		local current = resources:GetData()
+		local monthly = current ~= nil and current.convenience ~= nil and current.convenience.monthlyPass or nil
+		if monthly == nil or (monthly.expiresAtUtcMs or 0) <= now
+			or (monthly.lastDailyGrantDay or -1) >= math.floor(now / 86400000) then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey } })
+		if not work.ok then return { ok = false, code = work.code, mutated = false } end
+		local data = resources:CreateWorkingCopy()
+		local result = _CommerceEntitlementDomainLogic:GrantMonthlyDailyState(data, now)
+		if not result.ok or not result.mutated then return result end
+		resources:ReplaceData(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "MONTHLY_DAILY", forceSave = false })
+		if not committed.ok then return { ok = false, code = "SAVE_FAILED", mutated = false } end
+		log("DE-MONTHLY DAILY_GRANTED day=" .. tostring(result.day) .. " quantity=" .. tostring(result.quantity))
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		if bridge ~= nil then
+			bridge:ReceiveResult("MonthlyDaily", true, "OK", "", _HttpService:JSONEncode(result),
+				data.dataVersion, owner.PlayerComponent.UserId)
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMonthlyDailyResult(UIPresentationEvent event)
+		-- Refresh the shared wallet projection after an acknowledged daily grant.
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "MonthlyDaily" then return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge ~= nil then bridge:RequestLoadCached("monthly-daily-" .. _UtilLogic:NewGuid(), true) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSnapshot(Entity owner)
+		-- Returns snapshot for the current caller.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local snapshot = _CommerceEntitlementLogic:BuildSnapshot(resources:GetData(), pending:CreateWorkingCopy(),
+			characters:GetData(), DateTime.UtcNow.Elapsed)
+		return { ok = snapshot.ok, code = snapshot.code,
+			payloadJson = _HttpService:JSONEncode({ convenience = self:BuildClientSnapshot(snapshot) }),
+			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -41,8 +113,8 @@ script SeasonPassApplicationLogic extends Logic
 			serverNowUtcMs = tonumber(tostring(snapshot.serverNowUtcMs or 0)) or 0,
 			monthlyPass = { active = (snapshot.monthlyPass or {}).active == true,
 				expiresAtUtcMs = tonumber(tostring((snapshot.monthlyPass or {}).expiresAtUtcMs or 0)) or 0,
-				supplyStartFlat = tonumber(tostring((snapshot.monthlyPass or {}).supplyStartFlat or 0)) or 0,
-				supplyMaxFlat = tonumber(tostring((snapshot.monthlyPass or {}).supplyMaxFlat or 0)) or 0 },
+				mesoMultiplierBp = tonumber(tostring((snapshot.monthlyPass or {}).mesoMultiplierBp or 10000)) or 10000,
+				dailyCrystalQuantity = 1 },
 			autoSlots = { used = tonumber(tostring((snapshot.autoSlots or {}).used or 0)) or 0,
 				maximum = tonumber(tostring((snapshot.autoSlots or {}).maximum or 0)) or 0,
 				available = tonumber(tostring((snapshot.autoSlots or {}).available or 0)) or 0 },
@@ -52,15 +124,6 @@ script SeasonPassApplicationLogic extends Logic
 			autoJobs = #autoRows > 0 and autoRows or nil,
 			wallet = clientWallet, walletRows = #walletRows > 0 and walletRows or nil,
 			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0,
-			seasonPass = { seasonId = tostring((snapshot.seasonPass or {}).seasonId or ""),
-				xp = tonumber(tostring((snapshot.seasonPass or {}).xp or 0)) or 0,
-				tierXp = tonumber(tostring((snapshot.seasonPass or {}).tierXp or 0)) or 0,
-				tierCount = tonumber(tostring((snapshot.seasonPass or {}).tierCount or 0)) or 0,
-				maxXp = tonumber(tostring((snapshot.seasonPass or {}).maxXp or 0)) or 0,
-				unlockedTier = tonumber(tostring((snapshot.seasonPass or {}).unlockedTier or 0)) or 0,
-				premiumUnlocked = (snapshot.seasonPass or {}).premiumUnlocked == true,
-				nextFreeTier = tonumber(tostring((snapshot.seasonPass or {}).nextFreeTier or 0)) or 0,
-				nextPremiumTier = tonumber(tostring((snapshot.seasonPass or {}).nextPremiumTier or 0)) or 0 },
 			firstEscapeReward = firstEscape ~= nil and #firstEscapeChoices > 0 and {
 				offerId = tostring(firstEscape.offerId or ""), state = "PENDING", choices = firstEscapeChoices } or nil
 		}
@@ -71,10 +134,9 @@ script SeasonPassApplicationLogic extends Logic
 		-- Builds client result from validated input without changing authority.
 		return { ok = result.ok == true, code = tostring(result.code or ""),
 			mutated = result.mutated == true, duplicate = result.duplicate == true, saveOk = result.saveOk == true,
-			cost = tonumber(tostring(result.cost or 0)) or 0, tier = tonumber(tostring(result.tier or 0)) or 0,
-			track = tostring(result.track or ""), selectedId = tostring(result.selectedId or ""),
+			cost = tonumber(tostring(result.cost or 0)) or 0,
+			selectedId = tostring(result.selectedId or ""),
 			displayName = tostring(result.displayName or ""), unlockedNow = result.unlockedNow == true,
-			xp = tonumber(tostring(result.xp or 0)) or 0,
 			productKind = tostring(result.productKind or ""), productId = tostring(result.productId or ""),
 			currencyKey = tostring(result.currencyKey or ""), price = tonumber(tostring(result.price or 0)) or 0,
 			unitPrice = tonumber(tostring(result.unitPrice or result.price or 0)) or 0,
@@ -85,6 +147,8 @@ script SeasonPassApplicationLogic extends Logic
 			baseQuantity = tonumber(tostring(result.baseQuantity or 0)) or 0,
 			grantedQuantity = tonumber(tostring(result.grantedQuantity or 0)) or 0,
 			firstPurchaseBonus = result.firstPurchaseBonus == true,
+			grantKind = tostring(result.grantKind or ""),
+			expiresAtUtcMs = result.expiresAtUtcMs or 0,
 			grantLabel = tostring(result.grantLabel or ""),
 			selectedSkillId = tostring(result.selectedSkillId or ""),
 			newBalance = tonumber(tostring(result.newBalance or 0)) or 0,
@@ -105,6 +169,7 @@ script SeasonPassApplicationLogic extends Logic
 				grantLabel = tostring(product.grantLabel or ""), batchable = product.batchable == true,
 				grantKind = tostring(product.grantKind or ""), grantItemId = tostring(product.grantItemId or ""),
 				cosmeticId = tostring(product.cosmeticId or ""),
+				worldProductId = tostring(product.worldProductId or ""), purchaseAvailable = product.purchaseAvailable == true,
 				firstPurchaseBonusAvailable = product.firstPurchaseBonusAvailable == true,
 				firstPurchaseQuantity = tonumber(tostring(product.firstPurchaseQuantity or product.quantity or 0)) or 0,
 				maxPerOrder = tonumber(tostring(product.maxPerOrder or 1)) or 1 })
@@ -138,7 +203,6 @@ script SeasonPassApplicationLogic extends Logic
 			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0,
 			monthlyPassActive = snapshot.monthlyPassActive == true,
 			monthlyPassExpiresAtUtcMs = tonumber(tostring(snapshot.monthlyPassExpiresAtUtcMs or 0)) or 0,
-			seasonPremiumActive = snapshot.seasonPremiumActive == true,
 			products = #rows > 0 and rows or nil }
 	end
 
@@ -148,25 +212,13 @@ script SeasonPassApplicationLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:CreateWorkingCopy(),
+		local snapshot = _CommerceEntitlementLogic:BuildSnapshot(resources:GetData(), pending:CreateWorkingCopy(),
 			characters:GetData(), DateTime.UtcNow.Elapsed)
 		local payload = { convenience = self:BuildClientSnapshot(snapshot), result = self:BuildClientResult(result) }
 		return { ok = result.ok, code = result.code, payloadJson = _HttpService:JSONEncode(payload),
 			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetSnapshot(Entity owner)
-		-- Returns snapshot for the current caller.
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:CreateWorkingCopy(),
-			characters:GetData(), DateTime.UtcNow.Elapsed)
-		return { ok = snapshot.ok, code = snapshot.code,
-			payloadJson = _HttpService:JSONEncode({ convenience = self:BuildClientSnapshot(snapshot) }),
-			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
-	end
 
 	@ExecSpace("ServerOnly")
 	method table GetShopSnapshot(Entity owner)
@@ -251,7 +303,7 @@ script SeasonPassApplicationLogic extends Logic
 		end
 		local resourceData = resources:CreateWorkingCopy()
 		local inventoryData = inventory:CreateWorkingCopy()
-		local result = _SeasonPassEntitlementLogic:ClaimFirstEscapeRewardState(resourceData, inventoryData,
+		local result = _CommerceEntitlementLogic:ClaimFirstEscapeRewardState(resourceData, inventoryData,
 			offerId, skillId, clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources:ReplaceData(resourceData)
@@ -271,52 +323,8 @@ script SeasonPassApplicationLogic extends Logic
 	end
 
 
-	@ExecSpace("ServerOnly")
-	method table ClaimSeasonReward(Entity owner, string track, integer tier, string clientActionId)
-		-- Executes claim season reward and returns a stable operation result.
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unitOfWork.ok then
-			return self:Result(owner, { ok = false, code = unitOfWork.code })
-		end
-		local resourceData = resources:CreateWorkingCopy()
-		local result = _SeasonPassEntitlementLogic:ClaimSeasonRewardState(resourceData, track, tier,
-			clientActionId, DateTime.UtcNow.Elapsed)
-		if result.ok and result.mutated then
-			resources:ReplaceData(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SEASON_PASS_CLAIM", forceSave = false })
-			result.saveOk = committed.ok
-			log("DE-GDD09 SEASON_REWARD track=" .. track .. " tier=" .. tostring(tier)
-				.. " saveOk=" .. tostring(result.saveOk == true))
-		end
-		return self:Result(owner, result)
-	end
 
 
-	@ExecSpace("ServerOnly")
-	method table GrantSeasonXp(Entity owner, string sourceId, integer amount)
-		-- Internal gameplay hook. It has no client RPC and is idempotent by settlement/job id.
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = unitOfWork.code, mutated = false }
-		end
-		local resourceData = resources:CreateWorkingCopy()
-		local result = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData, sourceId, amount,
-			DateTime.UtcNow.Elapsed)
-		if result.ok and result.mutated then
-			resources:ReplaceData(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SEASON_XP_GRANT", forceSave = false })
-			result.saveOk = committed.ok
-		end
-		return result
-	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyTrustedEntitlement(Entity owner, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId)
@@ -334,7 +342,7 @@ script SeasonPassApplicationLogic extends Logic
 		end
 		local resourceData = resources:CreateWorkingCopy()
 		local characterData = characters:CreateWorkingCopy()
-		local result = _SeasonPassEntitlementLogic:ApplyTrustedEntitlementState(resourceData,
+		local result = _CommerceEntitlementLogic:ApplyTrustedEntitlementState(resourceData,
 			characterData, entitlementId, productKind, quantity, expiresAtUtcMs, cosmeticId,
 			DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
@@ -440,7 +448,7 @@ script SeasonPassApplicationLogic extends Logic
 		end
 		local resourceData = resources:CreateWorkingCopy()
 		local coreData = core:CreateWorkingCopy()
-		local result = _SeasonPassEntitlementLogic:ApplyWorldShopCrystalPurchaseState(resourceData, coreData, prior.receipt,
+		local result = _CommerceEntitlementLogic:ApplyWorldShopCrystalPurchaseState(resourceData, coreData, prior.receipt,
 			purchaseId, productId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources:ReplaceData(resourceData)

@@ -15,7 +15,6 @@ script MonetizationCatalogLogic extends Logic
 
 	property table PaidShopProductById = nil
 
-	property table SeasonRewards = nil
 
 
 
@@ -51,16 +50,15 @@ script MonetizationCatalogLogic extends Logic
 			rules[ruleId] = { integerValue = math.floor(integerValue),
 				stringValue = ruleDataRows:GetCell(row, "stringValue") or "" }
 		end
-		local requiredPositiveRules = { "SEASON_TIER_XP", "SEASON_TIER_COUNT", "SEASON_WEEKS",
-			"AUTO_SLOT_BASE_COUNT", "SEASON_XP_GRANT_MAX", "CHAMPIONS_CLAIM_HISTORY_LIMIT" }
+		local requiredPositiveRules = { "AUTO_SLOT_BASE_COUNT", "CHAMPIONS_CLAIM_HISTORY_LIMIT",
+			"MONTHLY_MESO_MULTIPLIER_BP", "MONTHLY_DAILY_CRYSTAL_QUANTITY" }
 		for _, ruleId in ipairs(requiredPositiveRules) do
 			if rules[ruleId] == nil or rules[ruleId].integerValue < 1 then
 				log_error("DE-MONETIZATION-CATALOG RULE_MISSING_OR_INVALID id=" .. ruleId)
 				return { ok = false }
 			end
 		end
-		local requiredNonNegativeRules = { "INHERITANCE_BOOSTER_BONUS_BP", "MONTHLY_SUPPLY_START_FLAT",
-			"MONTHLY_SUPPLY_MAX_FLAT" }
+		local requiredNonNegativeRules = { "INHERITANCE_BOOSTER_BONUS_BP" }
 		for _, ruleId in ipairs(requiredNonNegativeRules) do
 			if rules[ruleId] == nil or rules[ruleId].integerValue < 0 then
 				log_error("DE-MONETIZATION-CATALOG RULE_MISSING_OR_INVALID id=" .. ruleId)
@@ -112,7 +110,7 @@ script MonetizationCatalogLogic extends Logic
 		local entitlementProducts = {}
 		local seenEntitlementOrder = {}
 		local seenEntitlementIds = {}
-		local allowedEntitlementKinds = { WALLET = true, MONTHLY = true, SEASON_PREMIUM = true,
+		local allowedEntitlementKinds = { WALLET = true, MONTHLY = true,
 			ROSTER_SLOTS = true, COSMETIC = true, EXPEDITION_EMBLEM = true }
 		for row = 1, entitlementDataRows:GetRowCount() do
 			local productKind = entitlementDataRows:GetCell(row, "productKind") or ""
@@ -177,7 +175,7 @@ script MonetizationCatalogLogic extends Logic
 		local index = { shopProducts = shopProducts, shopProductById = shopProductById,
 			paidShopProductById = paidShopProductById, walletDefaults = walletDefaults }
 		-- ITEM replaced WALLET: a row names a ledger id, and the ledger owns which store it lands in.
-		local allowedGrantKinds = { ITEM = true, MONTHLY = true, SEASON_PREMIUM = true,
+		local allowedGrantKinds = { ITEM = true, MONTHLY = true,
 			ROSTER_SLOT = true, COSMETIC = true }
 		for row = 1, shopDataRows:GetRowCount() do
 			local productId = shopDataRows:GetCell(row, "productId") or ""
@@ -196,6 +194,8 @@ script MonetizationCatalogLogic extends Logic
 			local maxOrderQuantity = tonumber(shopDataRows:GetCell(row, "maxOrderQuantity"))
 			local grantDurationMs = tonumber(shopDataRows:GetCell(row, "grantDurationMs"))
 			local enabled = shopDataRows:GetCell(row, "enabled")
+			local worldProductId = shopDataRows:GetCell(row, "worldProductId") or ""
+			if worldProductId == "" and category == "CHARGE" then worldProductId = productId end
 			local orderKey = category .. ":" .. tostring(sortOrder)
 			if productId == "" or seenShopIds[productId] or category == "" or displayName == "" or description == ""
 				or currencyKey == "" or currencyLabel == "" or grantLabel == "" or not allowedGrantKinds[grantKind]
@@ -210,7 +210,7 @@ script MonetizationCatalogLogic extends Logic
 			end
 			seenShopIds[productId] = true
 			seenShopOrder[orderKey] = true
-			if enabled == "true" or category == "CHARGE" then
+			if enabled == "true" or currencyKey == "world_coin" then
 				-- Ledger foreign key at load: a mistyped id fails here, not at the player's purchase.
 				if shopProductById[productId] ~= nil
 					or (grantKind == "ITEM" and not _ResourceLedgerCatalogLogic:Contains(grantItemId))
@@ -218,7 +218,7 @@ script MonetizationCatalogLogic extends Logic
 					or (grantKind == "COSMETIC" and cosmeticId == "")
 					or (grantKind == "MONTHLY" and grantDurationMs < 1)
 					or (grantKind ~= "MONTHLY" and grantDurationMs ~= 0)
-					or ((grantKind == "COSMETIC" or grantKind == "SEASON_PREMIUM")
+					or ((grantKind == "COSMETIC" or grantKind == "MONTHLY")
 						and (quantity ~= 1 or maxOrderQuantity ~= 1)) then
 					log_error("DE-MONETIZATION-CATALOG SHOP_GRANT_INVALID id=" .. productId)
 					return { ok = false }
@@ -229,7 +229,7 @@ script MonetizationCatalogLogic extends Logic
 					currencyLabel = currencyLabel, price = math.floor(price),
 					grantKind = grantKind, grantItemId = grantItemId, cosmeticId = cosmeticId,
 					quantity = math.floor(quantity), maxOrderQuantity = math.floor(maxOrderQuantity),
-					grantDurationMs = math.floor(grantDurationMs), grantLabel = grantLabel }
+					grantDurationMs = math.floor(grantDurationMs), grantLabel = grantLabel, worldProductId = worldProductId }
 				if not self:RegisterShopProduct(index, product, enabled == "true") then return { ok = false } end
 			end
 		end
@@ -243,43 +243,6 @@ script MonetizationCatalogLogic extends Logic
 		return { ok = true, shopProducts = shopProducts, shopProductById = shopProductById, paidShopProductById = paidShopProductById, walletDefaults = walletDefaults }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table LoadSeasonRewards(any rewardData, table rules, table walletDefaults)
-		local seasonRewards = {}
-		local rewardCoverage = {}
-		local seenSeasonReward = {}
-		for row = 1, rewardData:GetRowCount() do
-			local track = rewardData:GetCell(row, "track") or ""
-			local tier = tonumber(rewardData:GetCell(row, "tier"))
-			local walletKey = rewardData:GetCell(row, "walletKey") or ""
-			local quantityText = rewardData:GetCell(row, "quantity") or ""
-			local quantity = tonumber(quantityText)
-			local emptyReward = walletKey == "" and quantityText == ""
-			local uniqueKey = track .. ":" .. tostring(tier) .. ":" .. walletKey
-			if (track ~= "FREE" and track ~= "PREMIUM") or tier == nil or tier < 1
-				or tier > rules.SEASON_TIER_COUNT.integerValue or tier ~= math.floor(tier)
-				or (not emptyReward and (walletKey == "" or walletDefaults[walletKey] == nil
-					or quantity == nil or quantity < 1 or quantity ~= math.floor(quantity)))
-				or seenSeasonReward[uniqueKey] then
-				log_error("DE-MONETIZATION-CATALOG SEASON_REWARD_ROW_INVALID row=" .. tostring(row))
-				return { ok = false }
-			end
-			seenSeasonReward[uniqueKey] = true
-			local rewardKey = track .. ":" .. tostring(math.floor(tier))
-			seasonRewards[rewardKey] = seasonRewards[rewardKey] or {}
-			if not emptyReward then
-				seasonRewards[rewardKey][walletKey] = math.floor(quantity)
-			end
-			rewardCoverage[rewardKey] = true
-		end
-		for tier = 1, rules.SEASON_TIER_COUNT.integerValue do
-			if not rewardCoverage["FREE:" .. tostring(tier)] or not rewardCoverage["PREMIUM:" .. tostring(tier)] then
-				log_error("DE-MONETIZATION-CATALOG SEASON_REWARD_COVERAGE_MISSING tier=" .. tostring(tier))
-				return { ok = false }
-			end
-		end
-		return { ok = true, seasonRewards = seasonRewards }
-	end
 
 
 	@ExecSpace("ServerOnly")
@@ -322,10 +285,9 @@ script MonetizationCatalogLogic extends Logic
 		local entitlementData = _DataService:GetTable("EntitlementProductData")
 		local entitlementPolicyData = _DataService:GetTable("EntitlementPolicyData")
 		local shopData = _DataService:GetTable("ShopProductData")
-		local ruleData = _DataService:GetTable("SeasonPassRuleData")
-		local rewardData = _DataService:GetTable("SeasonRewardData")
+		local ruleData = _DataService:GetTable("CommerceRuleData")
 		local championsData = _DataService:GetTable("ChampionsRewardData")
-		if entitlementData == nil or entitlementPolicyData == nil or shopData == nil or ruleData == nil or rewardData == nil
+		if entitlementData == nil or entitlementPolicyData == nil or shopData == nil or ruleData == nil
 			or championsData == nil then
 			log_error("DE-MONETIZATION-CATALOG DATASET_MISSING")
 			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
@@ -357,11 +319,6 @@ script MonetizationCatalogLogic extends Logic
 				walletDefaults[walletKey] = defaultValue
 			end
 		end
-		local seasonRewardResult = self:LoadSeasonRewards(rewardData, rules, walletDefaults)
-		if seasonRewardResult.ok ~= true then
-			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
-		end
-		local seasonRewards = seasonRewardResult.seasonRewards
 		local championsRewardResult = self:LoadChampionsRewards(championsData, walletDefaults)
 		if championsRewardResult.ok ~= true then
 			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
@@ -373,13 +330,11 @@ script MonetizationCatalogLogic extends Logic
 		self.ShopProducts = shopProducts
 		self.ShopProductById = shopProductById
 		self.PaidShopProductById = shopResult.paidShopProductById
-		self.SeasonRewards = seasonRewards
 		self.ChampionsRewards = championsRewards
 		self.WalletDefaults = walletDefaults
 		self.WalletDisplayOrder = walletDisplayOrder
 		self.CatalogReady = true
 		log("DE-MONETIZATION-CATALOG READY shop=" .. tostring(#shopProducts)
-			.. " tiers=" .. tostring(rules.SEASON_TIER_COUNT.integerValue)
 			.. " entitlementPolicy=" .. tostring(entitlementPolicyData:GetRowCount()))
 		return true
 	end
@@ -444,14 +399,6 @@ script MonetizationCatalogLogic extends Logic
 		return self:CopyValue(self.ShopProductById[productId or ""])
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetSeasonReward(string track, integer tier)
-		-- Returns season reward for the current caller.
-		if not self:EnsureLoaded() then
-			return nil
-		end
-		return self:CopyValue(self.SeasonRewards[(track or "") .. ":" .. tostring(tier)])
-	end
 
 
 
@@ -492,11 +439,15 @@ script MonetizationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean RegisterShopProduct(table index, table product, boolean enabled)
 		-- Build separate sale and permanent fulfillment indexes before publishing the loaded catalog.
-		if product.category == "CHARGE" then
-			if product.grantKind ~= "ITEM" or product.grantItemId ~= "dimension_crystal" or product.maxOrderQuantity ~= 1 then
-				return false
+		if product.grantKind == "MONTHLY" and product.currencyKey ~= "world_coin" then return false end
+		if product.currencyKey == "world_coin" then
+			local crystal = product.category == "CHARGE" and product.grantKind == "ITEM"
+				and product.grantItemId == "dimension_crystal"
+			if (not crystal and product.grantKind ~= "MONTHLY") or product.maxOrderQuantity ~= 1 then return false end
+			if product.worldProductId ~= "" then
+				if product.price < 1 or index.paidShopProductById[product.worldProductId] ~= nil then return false end
+				index.paidShopProductById[product.worldProductId] = product
 			end
-			index.paidShopProductById[product.productId] = product
 		end
 		if enabled then
 			table.insert(index.shopProducts, product)

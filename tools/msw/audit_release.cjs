@@ -536,7 +536,7 @@ const applicationPeerEdges=[];
 const layerViolations=[];
 const facadeBackReferences=[];
 const forbiddenStorageDomains=new Set([
-  "TransferMarketLogic","AllianceLogic","ChampionsLeagueLogic","SeasonPassEntitlementLogic",
+  "TransferMarketLogic","AllianceLogic","ChampionsLeagueLogic","CommerceEntitlementLogic",
   "FacilityLogic","GrowthLogic","ManualExplorationLogic","AutoExplorationLogic","SettlementLogic",
   "CharacterDomainLogic","CharacterMetaDomainLogic"
 ]);

@@ -37,7 +37,6 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
 		handlers.OPEN_MANAGEMENT = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic:Open() end
 		handlers.OPEN_CHARACTER_META = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CHARACTER_META"); _CharacterDetailUILogic:Open(payloadJson) end
-		handlers.OPEN_CONVENIENCE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CONVENIENCE"); _SeasonPassUILogic:Open() end
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
 		handlers.OPEN_DUNGEON_EXPEDITION = function(payloadJson) _UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION"); _ExpeditionDispatchUILogic:OpenWithPurpose(payloadJson or "") end
 		handlers.OPEN_RULE_CODEX = function(payloadJson)
@@ -168,6 +167,18 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:ForceBase("RESULT")
 		end
 		handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
+			if payloadJson == "FINAL_SETTLEMENT" then
+				local pending = _RewardSummaryUILogic.PendingFinalSettlement
+				_RewardSummaryUILogic.PendingFinalSettlement = nil
+				if pending == nil or not _RewardSummaryUILogic:HasValidBindings() then
+					coordinator:RecoverRewardSummaryFailure("FINAL_PREPARE") return
+				end
+				_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
+				if not _RewardSummaryUILogic:OpenFinalSettlement(pending) then
+					coordinator:RecoverRewardSummaryFailure("FINAL_OPEN")
+				end
+				return
+			end
 			if not _RewardSummaryUILogic:Prepare(payloadJson) then
 				coordinator:RecoverRewardSummaryFailure("PREPARE")
 				return
@@ -262,7 +273,6 @@ script UIScreenCoordinatorLogic extends Logic
 		_UIScreenRegistryLogic:Register("TRANSFER_MARKET", "/ui/TransferMarketUI/ScreenRoot", function() _TransferMarketUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MAILBOX", "/ui/MailboxUI/ScreenRoot", function() _MailboxUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("CHARACTER_META", "/ui/CharacterDetailUI/ScreenRoot", function() _CharacterDetailUILogic:ResetSession() end)
-		_UIScreenRegistryLogic:Register("CONVENIENCE", "/ui/SeasonPassUI/ScreenRoot", function() _SeasonPassUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SHOP", "/ui/ShopUI/ScreenRoot", function() _ShopUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SKILL_CHOICE", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("FIRST_ESCAPE_REWARD", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
