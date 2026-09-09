@@ -57,9 +57,9 @@ script LeagueTicketPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RefreshDailyGrant(table state, integer nowUtcMs)
-		-- Grants the free daily allowance once per UTC day and resets the daily recharge counter.
+		-- Grants once per game day, including compatibility with an already-granted old boundary.
 		local cycleId = _UtcSchedulePolicyLogic:GetCycleId(self.DailyCycleId, nowUtcMs)
-		if state.grantCycleId == cycleId then
+		if _UtcSchedulePolicyLogic:IsCurrentCycleOrLater(state.grantCycleId, self.DailyCycleId, nowUtcMs) then
 			return { changed = false, granted = 0, state = state }
 		end
 		local grant = math.max(0, _LeagueCatalogLogic:GetRuleInteger("TICKET_DAILY_GRANT"))
@@ -97,7 +97,7 @@ script LeagueTicketPolicyLogic extends Logic
 		-- Validates one additional league pass purchase against the storage and daily limits.
 		self:RefreshDailyGrant(state, nowUtcMs)
 		local cycleId = _UtcSchedulePolicyLogic:GetCycleId(self.DailyCycleId, nowUtcMs)
-		if state.rechargeCycleId ~= cycleId then
+		if not _UtcSchedulePolicyLogic:IsCurrentCycleOrLater(state.rechargeCycleId, self.DailyCycleId, nowUtcMs) then
 			state.rechargeCycleId = cycleId
 			state.rechargeCount = 0
 		end

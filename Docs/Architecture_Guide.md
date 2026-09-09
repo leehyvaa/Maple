@@ -706,8 +706,12 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 `ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Docs/Operations/UI_Branch_Merge_Verification_20260908.md`를 따른다.
 
 ### 임무·업적 누적과 일일 활동 (2026-09-10)
-`GameplayFactOutboxLogic`는 탐험 결산 및 캐릭터 영입·은퇴·승급 확정과 같은 저장 단위에 사실을 적재한다. 결산 재요청·연습 탐험·중복 생애주기 수령은 누적에서 제외한다. Drain은 발생 시각 순서로 사실을 적용하고 진행도와 outbox 영수증을 함께 저장한다. `ObjectiveProgressLogic`는 평생 누적(`AchievementProgress.facts`)과 오늘 누적(`QuestProgress.facts`)을 분리하고 원정대 레벨은 PlayerCore에서 투영한다. 출석은 서버 UTC 날짜별 한 번이며 오래된 지연 사실은 오늘 임무에 반영하지 않는다. 각 보상은 진행 상태와 재화를 같은 UoW로 저장하며 모두 받기는 보상별 원자 처리 결과를 합산한다(부분 실패 시 성공한 보상 유지). UI 조회 응답은 requestId로 현재 요청과 대조한다.
+`GameplayFactOutboxLogic`는 탐험 결산 및 캐릭터 영입·은퇴·승급 확정과 같은 저장 단위에 사실을 적재한다. 결산 재요청·연습 탐험·중복 생애주기 수령은 누적에서 제외한다. Drain은 발생 시각 순서로 사실을 적용하고 진행도와 outbox 영수증을 함께 저장한다. `ObjectiveProgressLogic`는 평생 누적(`AchievementProgress.facts`)과 오늘 누적(`QuestProgress.facts`)을 분리하고 원정대 레벨은 PlayerCore에서 투영한다. 출석은 한국 04:00(UTC 19:00) 게임일별 한 번이며 로그인 훅과 연속 접속 중 60초 주기 확인이 같은 영수증 경로를 사용한다. 오래된 지연 사실은 오늘 임무에 반영하지 않는다. 각 보상은 진행 상태와 재화를 같은 UoW로 저장하며 모두 받기는 보상별 원자 처리 결과를 합산한다(부분 실패 시 성공한 보상 유지). UI 조회 응답은 requestId로 현재 요청과 대조한다.
 
 ### 원정대 레벨업 에너지 (2026-09-10)
 
 원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한이 아니다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
+
+### 게임 일일·주간 경계
+
+`UtcSchedulePolicyLogic`이 모든 게임일 경계를 소유한다. 일일은 한국 04:00(UTC 19:00), 주간은 월요일 한국 04:00(일요일 UTC 19:00)이다. 임무·리그·월정액·출석·시장과 `CalendarRuleCatalogLogic`을 경유하는 연맹·탐험 주간 시드가 이를 공유한다. Calendar 어댑터는 기존 MSW epoch 날짜·주 번호를 유지하며, 공통 경계 시각은 Unix ms를 반환한다. `GetCycleStartInInputEpoch`는 시장의 기존 만료 시각 단위를 유지한다. 기존 UTC 자정 수령 기록은 다음 새 경계까지 인정하여 중복 지급을 방지한다. 연속 접속 출석과 월정액은 각 서버 타이머가 60초 주기로 확인하고 미접속일을 소급 지급하지 않는다. 이벤트 절대 일정, 월정액 30일 만료, 에너지 회복 및 경매의 경과 시간은 달력 경계와 별개다.
