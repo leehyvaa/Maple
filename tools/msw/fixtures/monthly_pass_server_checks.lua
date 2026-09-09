@@ -8,12 +8,12 @@ local duplicate = _CommerceEntitlementDomainLogic:GrantMonthlyDailyState(data, n
 local nextDay = _CommerceEntitlementDomainLogic:GrantMonthlyDailyState(data, now + 86400000)
 local missed = _CommerceEntitlementDomainLogic:GrantMonthlyDailyState(data, now + 5 * 86400000)
 local expired = _CommerceEntitlementDomainLogic:GrantMonthlyDailyState(data, now + 30 * 86400000)
-assert(first.mutated and not duplicate.mutated and nextDay.mutated and missed.quantity == 1)
-assert(not expired.mutated and data.wallet.dimension_crystal == 13)
+assert(first.mutated and not duplicate.mutated and nextDay.mutated and first.quantity == 2 and nextDay.quantity == 2 and missed.quantity == 2)
+assert(not expired.mutated and data.wallet.dimension_crystal == 16)
 assert(_CommerceEntitlementDomainLogic:GetDungeonModifiers(data, now, false).mesoMultiplierBp == 15000)
 assert(_CommerceEntitlementDomainLogic:GetDungeonModifiers(data, now, true).mesoMultiplierBp == 10000)
 assert(_CommerceEntitlementDomainLogic:GetDungeonModifiers(data, now + 30 * 86400000, false).mesoMultiplierBp == 10000)
-log("DE-MONTHLY TEST_DAILY_PASS duplicate=false missedDayQuantity=1 expired=false leagueBp=10000")
+log("DE-MONTHLY TEST_DAILY_PASS duplicate=false missedDayQuantity=2 expired=false leagueBp=10000")
 
 local purchaseData = {wallet = {dimension_crystal = 10}, dataVersion = 1}
 assert(_EntitlementStateDomainLogic:EnsureData(purchaseData, now).ok)
@@ -23,7 +23,7 @@ local product = {productId = "MONTHLY_TEST_LOCAL", worldProductId = "MONTHLY_TES
     currencyKey = "world_coin", grantKind = "MONTHLY", quantity = 1, maxOrderQuantity = 1,
     grantDurationMs = 30 * 86400000}
 local bought = _CommerceEntitlementDomainLogic:ApplyMonthlyPurchaseState(purchaseData, core, product, "monthly-test-receipt-01", now)
-assert(bought.ok and bought.receipt.schemaVersion == 2 and purchaseData.wallet.dimension_crystal == 11)
+assert(bought.ok and bought.receipt.schemaVersion == 2 and purchaseData.wallet.dimension_crystal == 12)
 local expiry = purchaseData.convenience.monthlyPass.expiresAtUtcMs
 local again = _WorldShopCrystalDomainLogic:ApplyPurchaseState(purchaseData, core, bought.receipt,
     "monthly-test-receipt-01", "MONTHLY_TEST_WORLD", now + 1)
@@ -33,7 +33,7 @@ local conflict = _WorldShopCrystalDomainLogic:ApplyPurchaseState(purchaseData, c
 assert(not conflict.ok)
 local renewal = _CommerceEntitlementDomainLogic:ApplyMonthlyPurchaseState(purchaseData, core, product, "monthly-test-receipt-02", now + 1)
 assert(renewal.ok and purchaseData.convenience.monthlyPass.expiresAtUtcMs == expiry + 30 * 86400000)
-assert(purchaseData.wallet.dimension_crystal == 11 and core.paidCrystalLedger.totalGrantedQuantity == 0)
+assert(purchaseData.wallet.dimension_crystal == 12 and core.paidCrystalLedger.totalGrantedQuantity == 0)
 product.currencyKey = "dimension_crystal"
 assert(not _CommerceEntitlementDomainLogic:ApplyMonthlyPurchaseState(purchaseData, core, product, "monthly-test-receipt-03", now).ok)
 log("DE-MONTHLY TEST_PURCHASE_PASS renewalDays=60 duplicate=false receiptConflictRejected=true crystalPayment=false")
