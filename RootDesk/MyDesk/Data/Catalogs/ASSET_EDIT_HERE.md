@@ -92,4 +92,29 @@
 
 ### 숲 던전 테스트 몬스터 외형 (2026-09-09)
 
-`MonsterVisualData.csv`는 역할별 변형을 포함해 71행입니다. `mon_forest_copper_drake`와 `mon_forest_copper_drake_elite`는 공식 카파 드레이크 팩 `mob/4130100.img`, `mon_forest_wild_kargo_elite`는 공식 와일드카고 팩 `mob/6230100.img`의 stand/move/hit1/die1 애니메이션과 Damage/Die 사운드를 사용합니다. 2026-09-09 msw-search 검색·상세 응답에서 확인한 RUID입니다. 다른 숲 역할 변형은 기존 동일 종의 외형을 공유합니다. 외형을 바꿀 때 일반·엘리트 변형 행을 함께 확인합니다.
+`MonsterVisualData.csv`는 역할별 변형을 포함해 94행입니다. `mon_forest_copper_drake`와 `mon_forest_copper_drake_elite`는 공식 카파 드레이크 팩 `mob/4130100.img`, `mon_forest_wild_kargo_elite`는 공식 와일드카고 팩 `mob/6230100.img`의 stand/move/hit1/die1 애니메이션과 Damage/Die 사운드를 사용합니다. 2026-09-09 msw-search 검색·상세 응답에서 확인한 RUID입니다. 다른 숲 역할 변형은 기존 동일 종의 외형을 공유합니다. 외형을 바꿀 때 일반·엘리트 변형 행을 함께 확인합니다.
+
+### 불·유적 테스트 몬스터 공식 리소스 (2026-09-09)
+
+`mon_lava_*`·`mon_ruins_*` 23개 항목은 아래 공식 팩의 stand/move/hit1/die1 애니메이션을 사용합니다. 피아누스 팩에는 move가 없어 `moveRuid=standRuid`로 설정합니다. 공격·피격·사망 SFX는 해당 팩의 `_audio/Attack1`(없으면 Attack2)·Damage·Die를 사용하고, 없는 사운드 슬롯은 빈 값으로 둡니다. msw-search 검색·상세 응답으로 확인한 값만 사용합니다.
+
+| 몬스터 | 공식 팩 ID |
+|---|---|
+| 파이어보어 | `mob/3210100.img` |
+| 파이어스톤볼 | `mob/5200002.img` |
+| 레드 드레이크 | `mob/6130100.img` |
+| 파이어봄 | `mob/5100002.img` |
+| 파이렛 | `mob/7140000.img` |
+| 딥 버푼 | `mob/6400100.img` |
+| 파이어독 | `mob/8140500.img` |
+| 피아누스 | `mob/8510000.img` |
+| 스톤볼 | `mob/3000000.img` |
+| 다크 리티 | `mob/5300001.img` |
+| 삼미호 | `mob/5100004.img` |
+| 깨비 | `mob/5100105.img` |
+| 쿨리 좀비 | `mob/5130107.img` |
+| 엘리쟈 | `mob/8220000.img` |
+| 크림슨 발록 | `mob/9300210.img` |
+| 타나토스 | `mob/8170000.img` |
+
+기존 파이어보어 행은 유지합니다. 승계하는 일반·엘리트 변형은 동일한 종의 RUID를 공유하므로 외형 수정 시 두 역할의 행을 함께 확인합니다.

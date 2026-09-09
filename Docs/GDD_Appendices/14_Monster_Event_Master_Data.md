@@ -3,7 +3,7 @@
 > 관련 본문: 몬스터 노드, 보스전, 이벤트 노드, 드롭
 > 밸런스 버전: BALANCE_0.2.0
 
-이 문서는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 현재 런타임 권위는 `MonsterFullData` 71개 정의(역할별 변형 포함), 던전 20종의 개별 풀, 이벤트 65종입니다. 보상 수치는 부록 12를 함께 참조합니다.
+이 문서는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 현재 런타임 권위는 `MonsterFullData` 94개 정의(역할별 변형 포함), 던전 20종의 개별 풀, 이벤트 65종입니다. 보상 수치는 부록 12를 함께 참조합니다.
 
 ---
 ## 1. 일반 몬스터·엘리트·보스 마스터 데이터
@@ -23,7 +23,7 @@
 
 ### 1.2 핵심 몬스터 표와 런타임 카탈로그
 
-아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터와 역할별 변형을 포함한 전체 71개 정의의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스와 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`, 차원 보스는 `DungeonDimensionalBossPoolData.csv`에서 독립적으로 편집합니다(§1.2.1 배정 규칙 참조).
+아래 표는 최초 핵심 32종의 기획 기준을 보존합니다. 이후 추가된 하급 테마 몬스터와 역할별 변형을 포함한 전체 94개 정의의 현재 수치와 스킬은 `MonsterFullData.csv`가 권위입니다. 던전별 일반/정예/보스 후보는 `DungeonMonsterPoolData.csv`, 히든 보스와 전용 기동력(`mobility`)은 `DungeonHiddenBossPoolData.csv`, 차원 보스는 `DungeonDimensionalBossPoolData.csv`에서 독립적으로 편집합니다(§1.2.1 배정 규칙 참조).
 
 각 몬스터는 `MonsterVisualData.csv`의 `modelId`(공식 리소스 팩 ID, 예: `mob/0210100.img`)를 기준으로 스프라이트·애니메이션·사운드 에셋이 통합 관리됩니다. 전투 리플레이 모션은 `stand/move/hit/die`만 사용하므로 `attackRuid` 열을 추가하지 않습니다. attack/damage/die는 SFX 열(`attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`)입니다.
 
@@ -93,8 +93,44 @@
 - 하급 일반 2종은 기존 ID를 사용합니다. 나머지는 `mon_forest_<species>`(일반) / `mon_forest_<species>_elite`(엘리트)로 분리한 10개 정의입니다. `species`는 `evil_eye`, `curse_eye`, `mix_golem`, `copper_drake`, `wild_kargo`, `jr_balrog`이며 마지막 2종은 엘리트만 있습니다.
 - 테스트 기본 HP/공격은 하급 엘리트 680/31(스텀프 기준), 중급 엘리트 1500/55(마뇽 기준), 상급 엘리트 3300/86(다크예티 기준)입니다. 다른 전투 필드는 기존 동일 종 정의를 재사용합니다. 신규 카파 드레이크는 드레이크, 와일드 카고는 헥터를 임시 전투 필드 기준으로 사용합니다. 수치는 최종 밸런스가 아닙니다.
 - 다음 등급의 일반 변형은 직전 엘리트의 기본 능력·패턴·`sourceGradeOrder`를 유지하고 `monsterKind=NORMAL`로 전환합니다. 출현 던전과 원본 등급 차이에 대한 기존 HP/공격 보정은 계속 적용됩니다. 엘리트 상태이상 저항·보스 판정은 승계하지 않습니다.
-- 실제 드롭은 일반 변형에 슬라임 BASE 표, 엘리트 변형에 각 등급 기준 엘리트 BASE 표를 복사하고 승급 재료를 FOREST 재료로 연결했습니다. 보스·히든·차원 보스와 다른 17개 던전의 후보는 유지합니다.
+- 실제 드롭은 일반 변형에 슬라임 BASE 표, 엘리트 변형에 각 등급 기준 엘리트 BASE 표를 복사하고 승급 재료를 FOREST 재료로 연결했습니다. 숲 구성은 이 절을 기준으로 유지하며, 불·유적 확장 구성은 §1.2.3을 따릅니다.
 - `DUNGEON_NORMAL_POOL_MIN_ROWS=2`는 후보 종수의 하한입니다. 실제 편성 마릿수(§1.4)는 그대로입니다. 런타임·생성기·정적 감사가 같은 설정을 읽습니다.
+
+#### 1.2.3 불·유적 던전 테스트 출현 구성 (2026-09-09)
+
+| 테마 · 등급 · 던전 | 일반 후보 | 엘리트 후보 |
+|---|---|---|
+| 불 · 하급 · 붉은 재 동굴 (`DUN_LOW_LAVA`) | 파이어보어, 파이어스톤볼 | 레드 드레이크, 파이어봄 |
+| 불 · 중급 · 용암 단층지대 (`DUN_MID_LAVA`) | 레드 드레이크, 파이어봄 | 파이렛, 딥 버푼 |
+| 불 · 상급 · 마그마 심장부 (`DUN_UP_LAVA`) | 파이렛, 딥 버푼 | 파이어독, 피아누스 |
+| 유적 · 하급 · 잊힌 석문 유적 (`DUN_LOW_RUINS`) | 스톤볼, 다크 리티 | 삼미호, 깨비 |
+| 유적 · 중급 · 룬 기계 회랑 (`DUN_MID_RUINS`) | 삼미호, 깨비 | 쿨리 좀비, 엘리쟈 |
+| 유적 · 상급 · 고대 기록 보관소 (`DUN_UP_RUINS`) | 쿨리 좀비, 엘리쟈 | 크림슨 발록, 타나토스 |
+
+- 각 역할의 두 후보는 동일 가중치입니다. 파이어보어는 기존 `mon_fire_boar`를 사용하고, 나머지는 `mon_lava_<species>` / `mon_ruins_<species>` 및 `_elite` 접미사로 분리한 23개 정의입니다. 하급 일반 신규 3개, 엘리트 12개, 다음 등급 일반 변형 8개입니다.
+- 숲과 같은 승계 규칙을 사용합니다. 하급/중급/상급 엘리트 기본 HP·공격은 각각 680·31 / 1500·55 / 3300·86이며, 다음 등급 일반은 직전 엘리트의 기본 능력·패턴·원본 등급을 유지합니다. 기존 던전 등급 보정은 계속 적용하되 일반 역할의 상태이상 저항·보상을 사용합니다.
+- 파이어스톤볼 기본 HP·공격은 파이어보어(150·18), 스톤볼은 스톤골렘(140·21), 다크 리티는 커즈아이(130·17)를 기준으로 합니다. 수치는 테스트용이며, 다른 전투 필드의 임시 기준은 아래 표와 같습니다.
+
+| 몬스터 | 공격·방어·패턴 기준 정의 |
+|---|---|
+| 파이어스톤볼 | `mon_red_drake` |
+| 레드 드레이크 | `mon_red_drake` |
+| 파이어봄 | `mon_fallen_imp` |
+| 파이렛 | `mon_stige` |
+| 딥 버푼 | `mon_dark_stone_golem` |
+| 파이어독 | `mon_dark_drake` |
+| 피아누스 | `boss_leviathan` |
+| 스톤볼 | `mon_stone_golem` |
+| 다크 리티 | `mon_curse_eye` |
+| 삼미호 | `mon_lupin` |
+| 깨비 | `mon_zombie_lupin` |
+| 쿨리 좀비 | `mon_coolie_zombie` |
+| 엘리쟈 | `mon_jr_wraith` |
+| 크림슨 발록 | `boss_crimson_balrog` |
+| 타나토스 | `mon_thanatos` |
+
+- 일반 변형의 BASE 드롭은 불 테마 파이어보어, 유적 테마 커즈아이를 기준으로 합니다. 엘리트는 숲과 같은 등급별 기준 엘리트 BASE 표를 쓰고 승급 재료를 LAVA/RUINS로 바꿉니다. 신규 정의는 모두 자기 monsterId로 외형·드롭·한영 번역을 조회합니다.
+- 보스·히든·차원 보스 풀과 이번 대상 외 14개 던전 후보는 유지합니다. 피아누스·크림슨 발록도 이번 역할에서는 `ELITE`이므로 보스 판정이 없습니다.
 
 ### 1.3 보스 세부 티어 보정
 
@@ -132,7 +168,7 @@
 ### 1.3.2 몬스터별 드롭 데이터 계약
 
 - `MonsterDropData.csv`의 복합키는 `(monsterId, dropContext, entryId)`입니다. `BASE`는 일반·정예·보스 전투, `HIDDEN`은 히든 보스 전투에서 사용합니다. 런타임은 `DIMENSIONAL` 컨텍스트도 읽을 수 있지만 현재 저작된 행은 없습니다.
-- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`, `minGradeOrder`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 현재 `MonsterDropData.csv`는 553행이며 71개 몬스터 정의 전부에 BASE 재료·스킬석 드롭이 연결되어 있습니다. 숙련석·각인 주문서·엘리트/보스 정제석과 기존 HIDDEN 전용 보상도 포함합니다.
+- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`, `minGradeOrder`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 현재 `MonsterDropData.csv`는 726행이며 94개 몬스터 정의 전부에 BASE 재료·스킬석 드롭이 연결되어 있습니다. 숙련석·각인 주문서·엘리트/보스 정제석과 기존 HIDDEN 전용 보상도 포함합니다.
 - **`minGradeOrder`는 히든 테이블 및 BASE 승급재료의 등급 노출을 결정합니다.** `BASE` 승급재료는 하급(`theme_material`, `minGradeOrder=1`), 중급(`theme_material_mid`, `minGradeOrder=2`), 상급(`theme_material_up`, `minGradeOrder=3`)으로 던전 등급에 맞춰 필터링되며, 스킬석 등 기타 `BASE` 행은 `minGradeOrder=1`입니다. 히든 보스는 테마당 1종이라 드롭 테이블도 네 등급이 공유하므로, 등급이 낮아질수록 도달 가능한 엔트리 수를 줄입니다 (최상급 4개 → 상급 3개 → 중급 2개 → 하급 1개).
   - 히든 4엔트리 순서: `1` 각성 정수 → `2` 봉인 조각 → `3` 스킬석 → `4` 각성 스킬석.
 - **히든 드롭 확률은 등급별로 크게 감쇠합니다.** `MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_1..4` = 2500 / 4500 / 7000 / 10000 bp를 `HIDDEN` 엔트리 확률에 곱합니다(최상급만 감쇠 없음).

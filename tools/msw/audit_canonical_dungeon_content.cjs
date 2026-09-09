@@ -124,14 +124,14 @@ function checkOperations(operations, label) {
 }
 
 const expectedCounts = {
-  MonsterFullData: 71,
+  MonsterFullData: 94,
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
-  DungeonMonsterPoolData: 107,
+  DungeonMonsterPoolData: 105,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
-  // Existing 477 drops plus 6 forest ELITE variants x 8 and 4 NORMAL variants x 7.
-  MonsterDropData: 553,
+  // Existing 553 drops plus 12 LAVA/RUINS ELITE variants x 8 and 11 NORMAL variants x 7.
+  MonsterDropData: 726,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -318,25 +318,31 @@ for (const dungeon of dungeons) {
 }
 
 const encounterSlots = new Set();
-// Forest test progression: the previous tier's elite species become ordinary monsters.
-const forestRosters = {
+// Theme test progression: the previous tier's elite species become ordinary monsters.
+const testRosters = {
+  DUN_LOW_LAVA: [["mon_fire_boar","mon_lava_fire_stone_ball"],["mon_lava_red_drake_elite","mon_lava_fire_bomb_elite"]],
+  DUN_MID_LAVA: [["mon_lava_red_drake","mon_lava_fire_bomb"],["mon_lava_pirate_elite","mon_lava_deep_buffoon_elite"]],
+  DUN_UP_LAVA: [["mon_lava_pirate","mon_lava_deep_buffoon"],["mon_lava_fire_dog_elite","mon_lava_pianus_elite"]],
+  DUN_LOW_RUINS: [["mon_ruins_stone_ball","mon_ruins_dark_leatty"],["mon_ruins_samiho_elite","mon_ruins_blin_elite"]],
+  DUN_MID_RUINS: [["mon_ruins_samiho","mon_ruins_blin"],["mon_ruins_coolie_zombie_elite","mon_ruins_eliza_elite"]],
+  DUN_UP_RUINS: [["mon_ruins_coolie_zombie","mon_ruins_eliza"],["mon_ruins_crimson_balrog_elite","mon_ruins_thanatos_elite"]],
   DUN_LOW_FOREST: [["mon_slime", "mon_green_mushroom"], ["mon_forest_evil_eye_elite", "mon_forest_curse_eye_elite"]],
   DUN_MID_FOREST: [["mon_forest_evil_eye", "mon_forest_curse_eye"], ["mon_forest_mix_golem_elite", "mon_forest_copper_drake_elite"]],
   DUN_UP_FOREST: [["mon_forest_mix_golem", "mon_forest_copper_drake"], ["mon_forest_wild_kargo_elite", "mon_forest_jr_balrog_elite"]],
 };
-for (const [dungeonId, roles] of Object.entries(forestRosters)) {
+for (const [dungeonId, roles] of Object.entries(testRosters)) {
   for (const [index, role] of ["NORMAL", "ELITE"].entries()) {
     const actual = data.DungeonMonsterPoolData.filter((row) => row.dungeonId === dungeonId && row.monsterRole === role);
     check(actual.length === 2 && roles[index].every((id) => actual.some((row) => row.monsterId === id)),
-      `${dungeonId}:${role} forest roster drift`);
+      `${dungeonId}:${role} test roster drift`);
   }
 }
-for (const species of ["evil_eye", "curse_eye", "mix_golem", "copper_drake"]) {
-  const normal = monsterById.get(`mon_forest_${species}`);
-  const elite = monsterById.get(`mon_forest_${species}_elite`);
+for (const normalId of ["mon_forest_evil_eye","mon_forest_curse_eye","mon_forest_mix_golem","mon_forest_copper_drake","mon_lava_red_drake","mon_lava_fire_bomb","mon_lava_pirate","mon_lava_deep_buffoon","mon_ruins_samiho","mon_ruins_blin","mon_ruins_coolie_zombie","mon_ruins_eliza"]) {
+  const normal = monsterById.get(normalId);
+  const elite = monsterById.get(normalId + "_elite");
   for (const key of ["sourceGrade", "sourceGradeOrder", "hp", "attack", "damageType", "attackIntervalMs",
     "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson"]) {
-    check(normal?.[key] === elite?.[key], `${species} promoted NORMAL ${key} drift`);
+    check(normal?.[key] === elite?.[key], `${normalId} promoted NORMAL ${key} drift`);
   }
 }
 
