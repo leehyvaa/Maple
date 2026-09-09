@@ -48,7 +48,10 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 			root.CanvasGroupComponent.GroupAlpha = 1
 			if self.IsStorageActive == nil or not self.IsStorageActive() then return end
 			local targets = {}
-			for index = 1, #(self.GrowthDto.slots or {}) do
+			local visibleIndices = {}
+			for index, _ in pairs(self.GrowthVisibleByIndex or {}) do table.insert(visibleIndices, index) end
+			table.sort(visibleIndices)
+			for _, index in ipairs(visibleIndices) do
 				local entity = self.GrowthVisibleByIndex[index]
 				if isvalid(entity) and entity.Enable then
 					local content = entity:GetChildByName("MotionContent", false)

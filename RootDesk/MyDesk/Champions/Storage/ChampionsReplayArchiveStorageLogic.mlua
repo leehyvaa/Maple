@@ -302,6 +302,15 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 			return { ok = false, code = write.code, durable = self:IsDurableRelease(),
 				payloadBytes = payloadBytes }
 		end
+		-- Clear every unused fixed slot in the SAME transaction as the manifest. A delayed cleanup
+		-- must never delete a newer writer's reused part key. Empty slots retain no replay payload.
+		for index = write.chunkCount + 1, self.ReplayChunkCountMax do
+			local partKey = self:ChampionshipReplayChunkKey(cacheKey, index)
+			if #partKey <= 100 then
+				write.values[partKey] = ""
+				table.insert(write.keys, partKey)
+			end
+		end
 		log("DE-CHAMPIONS REPLAY_STORE_BYTES key=" .. cacheKey .. " bytes=" .. tostring(payloadBytes)
 			.. " chunks=" .. tostring(write.chunkCount))
 		local key = self:ChampionshipReplayStorageKey(cacheKey)
@@ -313,9 +322,7 @@ script ChampionsReplayArchiveStorageLogic extends Logic
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.ArchiveStorageName)
 		local saveCode = 0
-		if write.chunkCount == 0 then
-			saveCode = storage:SetAndWait(key, encoded)
-		else
+		do
 			local code, successKeys = storage:TransactSetAndWait(write.values)
 			saveCode = code
 			if code == 0 and not _MasterDataValueLogic:ContainsEveryKey(successKeys, write.keys) then

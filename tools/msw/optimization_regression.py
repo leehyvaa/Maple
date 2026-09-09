@@ -282,6 +282,10 @@ class OptimizationTests(unittest.TestCase):
                 self.assertTrue(archive.SaveReplay(archive, "replace", h.table(replay_fixture())).ok)
                 self.assertTrue(archive.SaveChampionshipReplay(archive, "replace", h.table({"value": False})).ok)
                 self.assertIs(archive.LoadReplay(archive, "replace").value, False)
+                if published:
+                    for index in range(1, archive.ReplayChunkCountMax + 1):
+                        part = archive.ChampionshipReplayChunkKey(archive, "replace", index)
+                        self.assertEqual(h.lua.globals().kv[part], "")
                 self.assertTrue(archive.DeleteChampionshipReplay(archive, "replace").ok)
                 self.assertIsNone(archive.LoadReplay(archive, "replace"))
                 self.assertEqual(archive.ReplayCacheBytes, 0)

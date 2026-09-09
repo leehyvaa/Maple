@@ -160,6 +160,20 @@ script ExpeditionDispatchUILogic extends Logic
 	property boolean DispatchBackgroundCaptured = false
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Retry only the authoritative read; never replay a timed-out formation or expedition command.
+		if not self.SessionActive then return end
+		if _UIScreenRequestSessionLogic:AdvanceTimeout(self._T.dispatchSession, delta) then
+			self._T.dispatchReadId = ""
+			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
+			local bridge = self:GetBridge()
+			if bridge ~= nil then
+				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, self._T.dispatchReadScope)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_ExpeditionDispatchUIViewBindingLogic:Bind(self)
 		_ExpeditionDispatchLifecycleSupportLogic:RegisterView("default", self)
@@ -655,7 +669,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.RequestPhase = "IDLE"
 			return
 		end
-		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_MEMBERS", "dispatch-equipment-refresh-" .. _UtilLogic:NewGuid())
+		_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, "DISPATCH_MEMBERS")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -801,7 +815,7 @@ script ExpeditionDispatchUILogic extends Logic
 					local bridge = self:GetBridge()
 					if bridge == nil then return end
 					self.RequestPhase = "LOADING:REFRESH"
-					_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_MEMBERS", "dispatch-members-" .. _UtilLogic:NewGuid())
+					_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, "DISPATCH_MEMBERS")
 				else
 					self:SetStep("MEMBERS")
 				end
@@ -818,6 +832,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ConfirmMembers()
 		-- Persists the exact three selected members before exposing manual or automatic mode.
+		if not _UIScreenRequestSessionLogic:CanRequest(self._T.dispatchSession) then return end
 		if self.RequestPhase ~= "IDLE" then
 			return
 		end
@@ -850,6 +865,10 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(self.Snapshot, "FORMATION_CHANGED",
 			self.SelectedSquadId, "dispatch-set-squad-")
+		if not _UIScreenRequestSessionLogic:Track(self._T.dispatchSession, "SetSquad", actionId) then
+			self.RequestPhase = "IDLE"
+			return
+		end
 		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge,self.SelectedSquadId, self.SelectedMemberIds[1], self.SelectedMemberIds[2],
 			self.SelectedMemberIds[memberRequired], squad.version or 1, actionId)
 	end

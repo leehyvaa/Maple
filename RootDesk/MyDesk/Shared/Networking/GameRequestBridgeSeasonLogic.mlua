@@ -80,10 +80,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 			if authCode ~= "OK" then
-				s:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
+				s:SendLegacyResult("RegisterSeason", false, authCode, "", "", 0, userId)
 				return
 			end
-			s:ReceiveResult("RegisterSeason", false, "CHAMPIONS_ROSTER_REQUIRED", "", "", 0, userId)
+			s:SendLegacyResult("RegisterSeason", false, "CHAMPIONS_ROSTER_REQUIRED", "", "", 0, userId)
 		end)
 	end
 
@@ -97,15 +97,15 @@ script GameRequestBridgeSeasonLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 			if authCode ~= "OK" then
-				s:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
+				s:SendLegacyResult("RegisterSeason", false, authCode, "", "", 0, userId)
 				return
 			end
 			if league ~= "TRACK_A" and league ~= "TRACK_B" then
-				s:ReceiveResult("RegisterSeason", false, "CHAMPIONS_LEAGUE_INVALID", "", "", 0, userId)
+				s:SendLegacyResult("RegisterSeason", false, "CHAMPIONS_LEAGUE_INVALID", "", "", 0, userId)
 				return
 			end
 			local result = _EndgameApplicationLogic:RegisterSeason(s.Entity, league, rosterJson, clientActionId)
-			s:ReceiveResult("RegisterSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+			s:SendLegacyResult("RegisterSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
 		end)
 	end
 

@@ -77,9 +77,12 @@ function buildTarget(logicRelative, uiName, binderName, viewType) {
 }
 
 let total = 0;
-for (const target of TARGETS) {
+const selectedView = process.argv[2];
+const targets = selectedView ? TARGETS.filter(target => target[1] === selectedView) : TARGETS;
+if (!targets.length) throw new Error(`Unknown view: ${selectedView}`);
+for (const target of targets) {
   const count = buildTarget(...target);
   total += count;
   console.log(`${target[2]}: ${count} bindings`);
 }
-console.log(`Priority1 ViewBinding generation: ${TARGETS.length} adapters, ${total} bindings`);
+console.log(`Priority1 ViewBinding generation: ${targets.length} adapters, ${total} bindings`);

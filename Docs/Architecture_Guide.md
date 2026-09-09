@@ -687,7 +687,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - 13개 저장 Component는 `RestorePayload`·`ReplaceData`·`CreateWorkingCopy`를 제공한다. `GetData()`는 읽기 캐시이며, 변경은 저장 JSON에서 새로 디코딩한 작업 사본으로 수행한다. `RestorePayload`는 JSON이 이전과 같아도 `CachedJson`·`CachedData`를 모두 무효화한다. Hydrate의 migration과 실패 rollback은 서로 다른 경계다.
 - DBManager는 로드·검증·저장 순서를 조정한다. 최초 계정/확장 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 로그인 fact·우편 후처리는 각 Application이 `AccountLoginHookRegistryLogic:RegisterOrdered()`로 등록한다. Registry는 필수 등록을 확인하고 priority·ID 순서로 실행하며 DBManager는 개별 후처리 구현을 참조하지 않는다.
 - 정비 화면의 장비/창고 GridView DTO·가시 셀·선택 표시·이벤트 연결·예약 모션은 `ExpeditionMaintenanceGridPresenterLogic`이 소유한다. 화면 전체를 전달하지 않고 DTO·template Entity·선택 콜백을 전달한다. 탭과 대원 선택 상태 변경은 화면 소유자에 남는다.
-- 마법각인은 방문마다 `UIScreenRequestSessionLogic`으로 요청 수명을 만들고 operation과 actionId가 모두 일치하는 응답 한 번만 소비한다. 화면 이탈 시 세션·그리드 콜백·동적 버튼·하위 팝업을 정리한다. 이미 서버에 전송된 명령 취소를 의미하지 않는다.
+- 마법각인은 방문마다 `UIScreenRequestSessionLogic`으로 요청 수명을 만들고 operation과 actionId가 모두 일치하는 응답 한 번만 소비한다. 12초 무응답이면 변경 요청을 재전송하지 않고 조회 복구 상태로 전환한다. 정상 `GetEngravingData` 스냅샷을 적용한 뒤에만 변경 입력을 다시 허용한다. 화면 이탈 시 세션·그리드 콜백·동적 버튼·하위 팝업을 정리한다. 이미 서버에 전송된 명령 취소를 의미하지 않는다.
 - 배치 전투 재생 완료는 `PlacementCombatPresenterLogic:BeginWithCompletion()`의 콜백으로 전달한다. Presenter는 `ExpeditionCombatSessionOrchestratorLogic`을 직접 호출하지 않는다.
 - `architecture_contract_regression.cjs`는 저장 소유권 우회, 화면 생명주기 등록 누락, 위 역참조의 재유입, Support 계약 누락을 실패로 판정하고 release 감사에 연결된다. 추출기는 Lua 긴 문자열·긴 주석·이스케이프를 구분한다.
 - 전체 release 감사의 크기·의존성·UI·로케일 규칙은 완화하지 않는다. 검사 범위가 넓어져 드러난 기존 결합은 숨기지 않으며, 이 변경이 프로젝트 전체의 순환 제거를 뜻하지는 않는다.
@@ -723,3 +723,23 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 `ManualExplorationMapGraphPresenterLogic.SupportRender`가 `ExplorationResourceDeltaPresenterLogic.Observe`로 전달한다. 최초 진입은 기준점만 저장하고, 이후 새 sequence만 큐에 넣어 0.18초 간격으로 생성한다. `ManualExplorationUI.ui`의 두 `DeltaTemplate`을 복제해 이동·축소·CanvasGroup 페이드를 적용하고 1.1초 후 제거한다. 화면 종료/재진입과 월드 종료에서 큐·복제 엔티티를 정리한다.
 
 `MOBILITY_FLAT` 효과는 파티의 `mobilityEffects`에 저장한다. `ManualExplorationRunDomainLogic.AdvanceDungeonTick`은 게이지 충전 후 만료를 처리한다. `GetPartySchemaMobility`는 활성 효과 합을 포함하여 재접속 시에도 동일한 수치를 복원한다. 다음 Run 생성에는 효과를 복사하지 않는다.
+
+### 계정 작업 경계와 UI 응답 복구 (2026-09-10)
+
+`PlayerSaveCoordinatorComponent.RunAccountOperation`은 RPC 작업, 월정액·온라인 출석 타이머, 실제 구매 콜백에 같은 계정 소유권을 부여한다. `OperationInProgress`는 외부 저장 대기와 UoW 롤백까지 유지하며, 이 동안 주기 dirty 저장을 건너뛴다. `WriteInProgress`는 그 내부의 실제 저장 중첩을 막는다. 대기 요청은 최대 30초 기다리며, 주기 타이머는 혼잡 시 다음 주기에 확인한다. 예외로 메모리 상태가 불확실해지면 `BlockUnsafeSaves`로 격리한다.
+
+`PlayerDBManagerComponent.RequestReady`는 hydrate 완료 플래그와 별개다. 복구 저장과 로그인 훅까지 끝난 뒤 외부 요청을 허용한다. `PlayerBootstrapLogic.OnUserLeave`는 `FlushOnLeave`로 `Closing`을 설정하고 신규 작업을 차단한다. 진행 중 작업·저장·bootstrap을 최대 30초 기다린 다음 남은 dirty 도메인을 다시 수집한다. 제한 시간 초과와 최종 저장 실패는 명시적으로 오류 로그를 남긴다. 엔진이 종료 대기를 보장하지 않는 강제 종료까지 보장하는 계약은 아니다.
+
+출정 조회는 `dispatchReadId`와 `dispatchReadScope`를 전송 전에 보관하고 응답 ID 및 `dispatchOverview` 범위가 모두 일치해야 적용한다. 재방문·종료 시 소유권을 비워 과거 응답을 무효화한다. 문맥 도움말은 화면 레지스트리가 늦게 준비되어도 재시도하며, 이미 연결한 컨텍스트에는 이벤트를 중복 연결하지 않는다.
+
+`TransferMarketLogic.PruneUnbidSystemListings`는 종료된 `SYSTEM_DAILY` 중 입찰액·입찰자·판매자·개별 처리 영수증이 없는 행만 목록과 인덱스에서 제거한다. 추가로 `PlanRetiredListings`/`CompactRetiredState`는 이미 저장된 종료 매물 중 미수령 권리·미확인 입찰이 없는 행을 정리한다. `TransferMarketStorageLogic.ArchiveRetiredRecords`가 전역 listing 증거와 판매자별 operation 영수증을 보관한 다음 live CAS 목록을 줄인다. 보관 실패 시 삭제하지 않고, 미수령 권리는 만료시키지 않는다. 중복 출품과 release outbox 복구는 분리된 영수증을 조회한다.
+
+### UI 리뷰 후속 성능·수명 계약 (2026-09-10)
+
+`ObjectiveProgressLogic.ClaimAll`은 `ApplyClaim(..., false)`로 개별 성공분을 모으고 한 번의 UoW 저장으로 확정한다. 항목별 검증 실패는 해당 항목만 롤백하며 마지막 저장 실패는 묶음 전체를 롤백한다. 기존 부분 성공 응답을 유지한다.
+
+`GameRequestBridgeComponent.SendTrackedResult`/`SendLegacyResult`는 `ReceiveVersionedResult`에 `BuildSnapshotDomainStamp`를 동봉한다. 전체 Load 투영의 Characters/Squads/ActiveRun/Resources/Inventory/PendingJobs/PlayerCore 세대 및 로드 시도를 비교하고, 불명확한 응답은 보수적으로 캐시를 폐기한다. 캐시 TTL은 5초다. 조회 이름이 아닌 실제 변경 도메인으로 판정한다.
+
+각인·임무/업적·출정 조회/편성은 공통 요청 세션의 ID·닫힘·12초 만료·조회 복구 계약을 사용한다. 출정은 개요/대원 범위도 비교한다. 변경 명령은 무응답만으로 자동 재전송하지 않는다.
+
+`ChampionsReplayArchiveStorageLogic.SaveChampionshipReplay`는 manifest와 사용/미사용 조각을 최대 20개 키의 동일 원자 저장에 포함한다. 미사용 조각은 빈 값으로 대체해 동시 덮어쓰기와 안전하게 정리한다. 빈 키의 물리 삭제는 최종 삭제 경로가 담당한다.

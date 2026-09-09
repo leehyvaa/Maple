@@ -19,6 +19,7 @@ script QuestAchievementUILogic extends Logic
 	property string Kind = "QUEST"
 	property string PendingRequestId = ""
 	property string PendingClaimId = ""
+	property table RequestSession = nil
 	property number RequestElapsed = 0
 	property number RefreshElapsed = 0
 
@@ -79,6 +80,8 @@ script QuestAchievementUILogic extends Logic
 		self.Kind = kind == "ACHIEVEMENT" and "ACHIEVEMENT" or "QUEST"
 		self.ScreenRoot.Enable = true
 		self.PendingRequestId, self.PendingClaimId = "", ""
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
+		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
 		self.Rows = {}
 		self:FilterRows(true)
 		self:Refresh()
@@ -104,6 +107,7 @@ script QuestAchievementUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingRequestId = "objectives:" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "GetObjectives", self.PendingRequestId) then self.PendingRequestId = "" return end
 		self.RequestElapsed, self.RefreshElapsed = 0, 0
 		_GameRequestBridgeFeatureLogic:RequestGetObjectives(bridge, self.PendingRequestId)
 	end
@@ -113,13 +117,13 @@ script QuestAchievementUILogic extends Logic
 		-- Refresh an open screen across daily reset; never poll storage per frame.
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
 		self.RefreshElapsed += delta
-		if self.PendingRequestId ~= "" or self.PendingClaimId ~= "" then
-			self.RequestElapsed += delta
-			if self.RequestElapsed > 12 then
-				self.PendingRequestId, self.PendingClaimId = "", ""
-				self.StatusText.Text = self:Copy("retry")
-				self:FilterRows(false)
-			end
+		if _UIScreenRequestSessionLogic:AdvanceTimeout(self.RequestSession, delta) then
+			self.PendingRequestId, self.PendingClaimId = "", ""
+			self.StatusText.Text = self:Copy("retry")
+			self:FilterRows(false)
+		end
+		if self.RequestSession ~= nil and self.RequestSession.recovering and self.PendingRequestId == "" then
+			if self.RefreshElapsed >= 2 then self:Refresh() end
 		elseif self.RefreshElapsed >= 30 then self:Refresh() end
 	end
 
@@ -154,7 +158,7 @@ script QuestAchievementUILogic extends Logic
 		self.AchievementTab.Entity:GetChildByName("Selected").Enable = self.Kind == "ACHIEVEMENT"
 		self.ScoreText.Text = tostring(score) .. " / 100"
 		self.SummaryText.Text = self:Copy("achievements_summary") .. "\n" .. tostring(claimed) .. " / " .. tostring(total) .. "\n\n" .. self:Copy("sort_hint")
-		self.ClaimAllButton.Enable = claimable > 0 and self.PendingClaimId == ""
+		self.ClaimAllButton.Enable = claimable > 0 and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
 		self.ClaimAllButton.Entity.TextGUIRendererComponent.Text = self:Copy("claim_all") .. " (" .. tostring(claimable) .. ")"
 		for index = 1, 4 do
 			local card = self.DailyPanel:GetChildByName("Milestone" .. tostring(index))
@@ -200,7 +204,7 @@ script QuestAchievementUILogic extends Logic
 		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
 		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
 		claim.TextGUIRendererComponent.Text = self:Copy(row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and "claim_short" or "locked"))
-		claim.ButtonComponent.Enable = row.state == "COMPLETABLE" and self.PendingClaimId == ""
+		claim.ButtonComponent.Enable = row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -223,17 +227,19 @@ script QuestAchievementUILogic extends Logic
 		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
 		local copyKey = row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and (daily and "completed" or "claim_short") or "in_progress")
 		claim.TextGUIRendererComponent.Text = self:Copy(copyKey)
-		claim.ButtonComponent.Enable = not daily and row.state == "COMPLETABLE" and self.PendingClaimId == ""
+		claim.ButtonComponent.Enable = not daily and row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
 		entity.SpriteGUIRendererComponent.Color = row.state == "CLAIMED" and Color(0.75, 0.78, 0.8, 1) or Color.white
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimRow(table row)
 		-- Only claimable rewards reach the server; mission points are automatic.
+		if not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
 		if self.PendingClaimId ~= "" or self.PendingRequestId ~= "" or row.state ~= "COMPLETABLE" or (row.activityPoints or 0) > 0 then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingClaimId = "objective:" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "ClaimObjective", self.PendingClaimId) then self.PendingClaimId = "" return end
 		self.RequestElapsed = 0
 		self:FilterRows(false)
 		_GameRequestBridgeFeatureLogic:RequestClaimObjective(bridge, row.objectiveId, self.PendingClaimId)
@@ -242,10 +248,12 @@ script QuestAchievementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClaimAll()
 		-- Batch action is scoped to the selected tab and retains per-reward server guards.
+		if not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
 		if self.PendingClaimId ~= "" or self.PendingRequestId ~= "" then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingClaimId = "objective-all:" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "ClaimAllObjectives", self.PendingClaimId) then self.PendingClaimId = "" return end
 		self.RequestElapsed = 0
 		self:FilterRows(false)
 		_GameRequestBridgeFeatureLogic:RequestClaimAllObjectives(bridge, self.Kind, self.PendingClaimId)
@@ -254,6 +262,7 @@ script QuestAchievementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Invalidate pending responses after the popup loses ownership.
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
 		self.ScreenRoot.Enable = false
 		self.PendingRequestId, self.PendingClaimId = "", ""
 	end
@@ -261,6 +270,7 @@ script QuestAchievementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Release handlers on both fixed controls and recycled rows.
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
 		for _, binding in pairs(self.Bindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
 		self.Bindings, self.CellRows = {}, {}
 		self.ObjectiveRecyclerEntity.RecycleScrollView.onUpdateCell = nil
@@ -288,10 +298,12 @@ script QuestAchievementUILogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		local responseId = payload ~= nil and payload.requestId or envelope.clientActionId
 		if expected == "" or responseId ~= expected then return end
+		if not _UIScreenRequestSessionLogic:Accept(self.RequestSession, event.Action, responseId) then return end
 		if event.Action == "GetObjectives" then
 			self.PendingRequestId = ""
-			if envelope.ok then
-				self.Rows = payload ~= nil and payload.objectives or {}
+			if envelope.ok and payload ~= nil and payload.objectives ~= nil then
+				self.Rows = payload.objectives
+				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self.StatusText.Text = self:Copy("reset_hint")
 			else self.StatusText.Text = self:Copy("retry") end
 			self:FilterRows(false)

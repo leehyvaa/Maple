@@ -83,20 +83,20 @@ script GameRequestBridgeLeagueLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 			if authCode ~= "OK" then
-				s:ReceiveTrackedResult("StartLeagueMatch", false, authCode, "error.auth_invalid", "", 0,
+				s:SendTrackedResult("StartLeagueMatch", false, authCode, "error.auth_invalid", "", 0,
 					clientActionId, userId)
 				return
 			end
 			local begun = _LeagueApplicationLogic:BeginMatch(s.Entity, rosterJson, clientActionId, autoProgress)
 			if not begun.ok then
-				s:ReceiveTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
+				s:SendTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
 				return
 			end
 			if begun.resume == true then
 				local resumedPayload = { schemaVersion = 1, run = begun.run, squadId = begun.squadId,
 					dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
 					roundIndex = begun.roundIndex, progressMode = begun.progressMode, resumed = true }
-				s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(resumedPayload),
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(resumedPayload),
 					begun.version or 0, clientActionId, userId)
 				return
 			end
@@ -106,7 +106,7 @@ script GameRequestBridgeLeagueLogic extends Logic
 				local autoPayload = { schemaVersion = 1, squadId = begun.squadId,
 					dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
 					roundIndex = begun.roundIndex, progressMode = "AUTO", resumed = false }
-				s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(autoPayload),
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(autoPayload),
 					begun.expectedVersion or 0, clientActionId, userId)
 				return
 			end
@@ -114,7 +114,7 @@ script GameRequestBridgeLeagueLogic extends Logic
 				clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId)
 			if not run.ok then
 				_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_START_" .. tostring(run.code))
-				s:ReceiveTrackedResult("StartLeagueMatch", false, run.code, run.messageKey or "", "",
+				s:SendTrackedResult("StartLeagueMatch", false, run.code, run.messageKey or "", "",
 					run.version or 0, clientActionId, userId)
 				return
 			end
@@ -124,14 +124,14 @@ script GameRequestBridgeLeagueLogic extends Logic
 			if runView == nil then
 				_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_PAYLOAD_MISSING")
 				log_error("DE-LEAGUE MATCH_RUN_PAYLOAD_MISSING action=" .. tostring(clientActionId))
-				s:ReceiveTrackedResult("StartLeagueMatch", false, "LEAGUE_RUN_PAYLOAD_MISSING", "", "",
+				s:SendTrackedResult("StartLeagueMatch", false, "LEAGUE_RUN_PAYLOAD_MISSING", "", "",
 					run.version or 0, clientActionId, userId)
 				return
 			end
 			local payload = { schemaVersion = 1, run = runView, squadId = begun.squadId,
 				dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
 				roundIndex = begun.roundIndex, progressMode = "MANUAL", resumed = false }
-			s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload),
+			s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload),
 				run.version or 0, clientActionId, userId)
 		end)
 	end

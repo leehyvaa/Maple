@@ -33,11 +33,11 @@ script GameRequestBridgeEndgameLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 			if authCode ~= "OK" then
-				s:ReceiveResult("PublishSnapshot", false, authCode, "", "", 0, userId)
+				s:SendLegacyResult("PublishSnapshot", false, authCode, "", "", 0, userId)
 				return
 			end
 			local result = _EndgameApplicationLogic:PublishSnapshot(s.Entity)
-			s:ReceiveResult("PublishSnapshot",
+			s:SendLegacyResult("PublishSnapshot",
 				result.ok,
 				result.code,
 				"",

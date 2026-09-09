@@ -47,7 +47,7 @@ script ObjectiveProgressLogic extends Logic
 		if achievementData.counterSchema == 1 then return end
 		for id, row in pairs(achievementData.achievements) do
 			local definition = _ObjectiveCatalogLogic.Objectives[id]
-			if definition ~= nil then
+			if definition ~= nil and self:IsCounterMilestone(definition) then
 				for _, condition in ipairs(definition.conditions) do
 					local value = row.values ~= nil and row.values[condition.progressKey] or row.value or 0
 					achievementData.facts[condition.factType] = math.max(achievementData.facts[condition.factType] or 0, value)
@@ -55,6 +55,15 @@ script ObjectiveProgressLogic extends Logic
 			end
 		end
 		achievementData.counterSchema = 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCounterMilestone(table objective)
+		-- Only unfiltered, non-repeating cumulative goals can be rebuilt from lifetime counters.
+		if objective.repeatable or #objective.conditions ~= 1 then return false end
+		local condition = objective.conditions[1]
+		return condition.factType == objective.factType and condition["operator"] == "AT_LEAST"
+			and (condition.dimensionKey or "") == "" and (condition.dimensionValue or "") == ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -72,7 +81,9 @@ script ObjectiveProgressLogic extends Logic
 				local row = source[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", claimCount = 0 }
 				local beforeValue, beforeState = row.value, row.state
 				row.values = row.values or { schemaVersion = 1 }
-				row.values[objective.conditions[1].progressKey] = math.min(objective.targetValue, value)
+				if self:IsCounterMilestone(objective) then
+					row.values[objective.conditions[1].progressKey] = math.min(objective.conditions[1].targetValue, value)
+				end
 				self:RefreshCompletion(row, objective)
 				if (objective.activityPoints or 0) > 0 and row.value >= objective.targetValue then points += objective.activityPoints end
 				if source[id] == nil or beforeValue ~= row.value or beforeState ~= row.state then changed = true end
@@ -300,6 +311,12 @@ script ObjectiveProgressLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Claim(Entity owner, string objectiveId, string clientActionId)
+		-- A single claim uses the same staged reward path as bulk claims.
+		return self:ApplyClaim(owner, objectiveId, clientActionId, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyClaim(Entity owner, string objectiveId, string clientActionId, boolean saveImmediately)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if not _ObjectiveCatalogLogic:EnsureLoaded() then return { ok = false, code = "CATALOG_UNAVAILABLE" } end
 		-- Claims one completed objective atomically with its reward.
@@ -373,6 +390,7 @@ script ObjectiveProgressLogic extends Logic
 		entries[objectiveId] = row
 		questProgress:Store(questData)
 		achievementProgress:Store(achievementData)
+		if not saveImmediately then return { ok = true, code = "OK" } end
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OBJECTIVE_CLAIM"})
 		-- The client refreshes via GetObjectives, whose encoder handles engine-backed tables.
 		return committed.ok and { ok = true, code = "OK", payloadJson = "{}" } or committed
@@ -380,15 +398,40 @@ script ObjectiveProgressLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimAll(Entity owner, string kind, string clientActionId)
+		-- Stage independently valid rewards, then persist the successful subset in one transaction.
 		if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		local snapshot = self:BuildSnapshot(owner)
+		local participants = {}
+		for _, entry in ipairs({
+			{ "PlayerQuestProgressComponent", _PersistenceDomainRegistryLogic.QuestProgressKey },
+			{ "PlayerAchievementProgressComponent", _PersistenceDomainRegistryLogic.AchievementProgressKey },
+			{ "PlayerResourceComponent", _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ "PlayerInventoryComponent", _PersistenceDomainRegistryLogic.InventoryKey }
+		}) do
+			local target = owner:GetComponent("script." .. entry[1])
+			if target ~= nil then table.insert(participants, { target = target, domainKey = entry[2] }) end
+		end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unit.ok then return unit end
 		local claimed, failed = 0, 0
 		for _, row in ipairs(snapshot) do
 			if row.kind == kind and row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 then
-				local result = self:Claim(owner, row.objectiveId, clientActionId .. ":" .. row.objectiveId)
-				if result ~= nil and result.ok then claimed += 1 else failed += 1 end
+				local result = self:ApplyClaim(owner, row.objectiveId, clientActionId .. ":" .. row.objectiveId, false)
+				if result ~= nil and result.ok then
+					claimed += 1
+				else
+					failed += 1
+				end
 			end
 		end
+		if claimed > 0 then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OBJECTIVE_CLAIM_ALL" })
+			if not committed.ok then
+				return { ok = false, code = committed.code, payloadJson = _HttpService:JSONEncode({ claimed = 0, failed = claimed + failed }) }
+			end
+		end
+		log("DE-OBJECTIVES CLAIM_ALL claimed=" .. tostring(claimed) .. " failed=" .. tostring(failed)
+			.. " saves=" .. tostring(claimed > 0 and 1 or 0))
 		return { ok = failed == 0, code = failed == 0 and "OK" or "PARTIAL_FAILURE",
 			payloadJson = "{\"claimed\":" .. tostring(claimed) .. ",\"failed\":" .. tostring(failed) .. "}" }
 	end

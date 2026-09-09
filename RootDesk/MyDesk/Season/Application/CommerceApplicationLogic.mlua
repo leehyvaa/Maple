@@ -11,7 +11,14 @@ script CommerceApplicationLogic extends Logic
 		end)
 		self.MonthlyCheckTimerId = _TimerService:SetTimerRepeat(function()
 			for _, owner in ipairs(_UserService.UserEntities.Values) do
-				if isvalid(owner) then self:GrantMonthlyDaily(owner) end
+				if isvalid(owner) then
+					local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+					if coordinator ~= nil then
+						coordinator:RunAccountOperation("MONTHLY_DAILY", false, function()
+							return self:GrantMonthlyDaily(owner)
+						end)
+					end
+				end
 			end
 		end, 60, 60)
 	end
@@ -50,7 +57,7 @@ script CommerceApplicationLogic extends Logic
 		log("DE-MONTHLY DAILY_GRANTED day=" .. tostring(result.day) .. " quantity=" .. tostring(result.quantity))
 		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
 		if bridge ~= nil then
-			bridge:ReceiveResult("MonthlyDaily", true, "OK", "", _HttpService:JSONEncode(result),
+			bridge:SendLegacyResult("MonthlyDaily", true, "OK", "", _HttpService:JSONEncode(result),
 				data.dataVersion, owner.PlayerComponent.UserId)
 		end
 		return result
@@ -384,7 +391,7 @@ script CommerceApplicationLogic extends Logic
 	method table ApplyWorldShopCrystalPurchase(Entity owner, string purchaseId, string productId)
 		-- Serializes trusted callbacks per account while the permanent-receipt read yields.
 		local manager = owner ~= nil and owner:GetComponent("script.PlayerDBManagerComponent") or nil
-		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or not manager.RequestReady then
 			return { ok = false, code = "PROFILE_NOT_LOADED", mutated = false }
 		end
 		self._T.paidPurchaseBusy = self._T.paidPurchaseBusy or {}
@@ -394,7 +401,10 @@ script CommerceApplicationLogic extends Logic
 		end
 		self._T.paidPurchaseBusy[profileCode] = true
 		local executed, result = pcall(function()
-			return self:ApplyWorldShopCrystalPurchaseAndWait(owner, purchaseId, productId)
+			local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			return coordinator:RunAccountOperation("PAID_PURCHASE", true, function()
+				return self:ApplyWorldShopCrystalPurchaseAndWait(owner, purchaseId, productId)
+			end)
 		end)
 		self._T.paidPurchaseBusy[profileCode] = nil
 		if not executed then

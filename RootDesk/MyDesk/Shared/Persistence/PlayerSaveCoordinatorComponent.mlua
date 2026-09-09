@@ -10,6 +10,54 @@ script PlayerSaveCoordinatorComponent extends Component
 	property integer SavedGeneration = 0
 
 	property boolean WriteInProgress = false
+	property boolean OperationInProgress = false
+	property boolean Closing = false
+
+	@ExecSpace("ServerOnly")
+	method table RunAccountOperation(string reason, boolean waitForTurn, any invoke)
+		-- Holds account ownership across the entire yielding application, including rollback.
+		local elapsed = 0
+		while self.OperationInProgress or self.WriteInProgress do
+			if self.Closing or not waitForTurn or elapsed >= 30 then
+				return { ok = false, code = "ACCOUNT_BUSY", mutated = false }
+			end
+			wait(0.05)
+			elapsed += 0.05
+		end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if self.Closing or manager == nil or not manager.RequestReady then
+			return { ok = false, code = "PROFILE_NOT_LOADED", mutated = false }
+		end
+		self.OperationInProgress = true
+		local executed, result = pcall(invoke)
+		if not executed then
+			manager:BlockUnsafeSaves("ACCOUNT_OPERATION_EXCEPTION")
+			log_error("DE-PERSIST ACCOUNT_OPERATION_EXCEPTION reason=" .. reason)
+		end
+		self.OperationInProgress = false
+		if not executed then return { ok = false, code = "ACCOUNT_OPERATION_EXCEPTION", mutated = false } end
+		return result or { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FlushOnLeave()
+		-- Reject new work, drain an in-flight operation/write, then recollect every dirty domain.
+		self.Closing = true
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local elapsed = 0
+		while self.OperationInProgress or self.WriteInProgress or (manager ~= nil
+			and (manager.IsLoading or (manager.LoadSucceeded and not manager.RequestReady))) do
+			if elapsed >= 30 then
+				log_error("DE-PERSIST LEAVE_DRAIN_TIMEOUT")
+				return false
+			end
+			wait(0.05)
+			elapsed += 0.05
+		end
+		local saved = self:SaveDirtyAndWait("USER_LEAVE")
+		if not saved then log_error("DE-PERSIST LEAVE_SAVE_FAILED") end
+		return saved
+	end
 
 	@ExecSpace("ServerOnly")
 	method table GetStorageKeys()
@@ -274,6 +322,9 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean SaveDirtyAndWait(string reason)
 		-- Shares the account write guard with transactional purchases and other saves.
+		if self.OperationInProgress then return false end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.RequestReady then return false end
 		return self:RunSerializedSave({}, reason, nil, false)
 	end
 

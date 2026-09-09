@@ -169,6 +169,23 @@ script MagicEngravingUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Lost responses recover through a read behind the server's serialized command queue.
+		local session = self.RequestSession
+		if session == nil or not session.active then return end
+		if _UIScreenRequestSessionLogic:AdvanceTimeout(session, delta) then
+			log_warning("DE-UI ENGRAVING_REQUEST_TIMEOUT recovery=snapshot")
+		end
+		if session.recovering and session.actionId == "" then
+			session.retryDelay = (session.retryDelay or 0) - math.max(0, delta)
+			if session.retryDelay <= 0 then
+				session.retryDelay = 2
+				self:FetchSnapshotAndRefresh()
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
@@ -193,6 +210,7 @@ script MagicEngravingUILogic extends Logic
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if payload ~= nil and type(payload) == "table" and payload.inventory ~= nil then
 				self.Snapshot = payload
+				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self:Refresh()
 			end
 			return
