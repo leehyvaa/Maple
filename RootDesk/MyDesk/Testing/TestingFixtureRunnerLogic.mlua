@@ -146,6 +146,7 @@ script TestingFixtureRunnerLogic extends Logic
 		local metaReportFixture = self:RunManualReportNormalizationFixture()
 		cases += metaReportFixture.cases
 		failed += metaReportFixture.failed
+		local skipped = metaReportFixture.skipped or 0
 		local retiredPairFixture = self:RunRetiredPairDataFixture()
 		cases += retiredPairFixture.cases
 		failed += retiredPairFixture.failed
@@ -155,9 +156,11 @@ script TestingFixtureRunnerLogic extends Logic
 		failed += recruitWeaponFixture.failed
 		cases += careerArchiveFixture.cases
 		failed += careerArchiveFixture.failed
-		if failed == 0 then
+		if failed == 0 and skipped == 0 then
 			log("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_OK cases=" .. tostring(cases)
 				.. " failed=0 note=FUNCTIONAL_ONLY_READ_SUITE_RESULT_FOR_FINAL")
+		elseif failed == 0 then
+			log("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_NOT_RUN skipped=" .. tostring(skipped))
 		else
 			log_error("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
 		end
@@ -166,7 +169,8 @@ script TestingFixtureRunnerLogic extends Logic
 		-- Final readiness contract: release tooling reads SUITE_RESULT and this return value,
 		-- never the FUNCTIONAL marker above. Observation-only suites that did not run keep
 		-- the aggregate at NOT_RUN instead of PASS.
-		local result = _TestingSuiteContractLogic:BuildResult({ ok = failed == 0, cases = cases, failed = failed }, autoBaseline, championsBenchmark)
+		local result = _TestingSuiteContractLogic:BuildResult({ ok = failed == 0 and skipped == 0, cases = cases, failed = failed, skipped = skipped,
+			status = (failed == 0 and skipped > 0) and "NOT_RUN" or nil }, autoBaseline, championsBenchmark)
 		_TestingSuiteContractLogic:LogResult(result)
 		return result
 	end
@@ -644,49 +648,6 @@ script TestingFixtureRunnerLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean AuditDualPendingClear(table input, table expected)
-		local state = {
-			pendingCommand = input.pendingCommand or "",
-			pendingMoveFrom = input.pendingMoveFrom or "",
-			pendingMoveTo = input.pendingMoveTo or "",
-			pendingCommandResult = {},
-			pendingRequestId = "req-fixture",
-			requestDeadline = 999,
-		}
-		state.pendingCommand = ""
-		state.pendingMoveFrom = ""
-		state.pendingMoveTo = ""
-		state.pendingCommandResult = nil
-		state.pendingRequestId = ""
-		state.requestDeadline = 0
-		if expected.pendingCommand ~= nil and state.pendingCommand ~= expected.pendingCommand then
-			return false
-		end
-		if expected.pendingMoveFrom ~= nil and state.pendingMoveFrom ~= expected.pendingMoveFrom then
-			return false
-		end
-		if expected.pendingMoveTo ~= nil and state.pendingMoveTo ~= expected.pendingMoveTo then
-			return false
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean AuditAutoSettlementJobGate(table input, table expected)
-		local job = input.job or {}
-		local duplicate = job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
-		local code = duplicate and "OK" or ((job.state ~= "CLAIMABLE") and "JOB_NOT_READY" or "OK")
-		local ok = duplicate
-		if expected.ok ~= nil and ok ~= (expected.ok == true) then
-			return false
-		end
-		if expected.code ~= nil and code ~= expected.code then
-			return false
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BuildPathfindingFixtureRun(table input)
 		-- A fully synthetic graph: the authored dungeon catalog costs ~18s to configure, which no boot
 		-- fixture can afford. Overriding graph/frozenNodeLayout keeps ExplorationRunQueryLogic off the
@@ -795,12 +756,6 @@ script TestingFixtureRunnerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RunSelfAuditFixture(string fixtureId, string targetMethod, table input, table expected)
-		if targetMethod == "AuditDualPendingClear" then
-			return self:AuditDualPendingClear(input, expected)
-		end
-		if targetMethod == "AuditAutoSettlementJobGate" then
-			return self:AuditAutoSettlementJobGate(input, expected)
-		end
 		log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
 		return false
 	end
@@ -1122,6 +1077,7 @@ script TestingFixtureRunnerLogic extends Logic
 				end
 			else
 				log("DE-TEST MANUAL_REPORT_NORMALIZATION_SKIPPED reason=NO_COMPONENT_AVAILABLE")
+				return { cases = 0, failed = 0, skipped = 1, status = "NOT_RUN", ok = false }
 			end
 		else
 			local json = runState:EncodeData(testData, "META_MANUAL_REPORT")

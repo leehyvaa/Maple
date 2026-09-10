@@ -742,6 +742,14 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 `ObjectiveProgressLogic.ClaimAll`은 `ApplyClaim(..., false)`로 개별 성공분을 모으고 한 번의 UoW 저장으로 확정한다. 항목별 검증 실패는 해당 항목만 롤백하며 마지막 저장 실패는 묶음 전체를 롤백한다. 기존 부분 성공 응답을 유지한다.
 
+### 테스트 실행과 판정 경계
+
+`audit_release.cjs`가 UI·번역 감사를 한 번씩 실행한다. Priority1/2 감사는 전체 실행에서 `--skip-integration`을 받고, 단독 실행에서는 UI·번역 검사를 포함한다. Priority1의 JavaScript 경로 모형 비교는 `--algorithm-experiment`로 명시적으로 실행한다. 실제 경로 탐색 회귀 근거는 `TestingFixtureRunnerLogic.RunPathfindingFixture`의 게임 메서드 호출이다.
+
+성격 선택·HP·부상·패배·약탈·명령 실패 처리·자동 정산의 행동 검사는 `optimization_regression.py`에서 실제 mLua 본문을 실행한다. 테스트 내부에서 결과를 직접 만드는 `AuditDualPendingClear`·`AuditAutoSettlementJobGate`와 해당 CSV 등록은 제거했다. 저장 호환성 fixture는 유지한다. 보고서 정규화 대상이 없으면 실행 건수 0, `skipped=1`, `NOT_RUN`으로 집계하며 전체 suite도 PASS가 될 수 없다.
+
+보안·UI 호스트 검사는 `mlua_test_harness.py`의 공용 로더를 사용하고 별도의 실행 진입점을 갖는다. UI 검사를 import하거나 실행하는 과정에서 보안 시나리오를 실행하지 않는다. 전투 source pin은 전이적 스크립트와 그 코드에서 명시한 카탈로그를 추적한다. 동적으로 조합하는 표 이름을 추가하면 `dynamicCatalogs`에도 호출 근거와 함께 등록한다. 표시 언어 설정인 `LanguageOptionData`는 제외하지만 전투 코드·규칙 변경은 기존 런타임 증거를 무효화한다.
+
 `GameRequestBridgeComponent.SendTrackedResult`/`SendLegacyResult`는 `ReceiveVersionedResult`에 `BuildSnapshotDomainStamp`를 동봉한다. 전체 Load 투영의 Characters/Squads/ActiveRun/Resources/Inventory/PendingJobs/PlayerCore 세대 및 로드 시도를 비교하고, 불명확한 응답은 보수적으로 캐시를 폐기한다. 캐시 TTL은 5초다. 조회 이름이 아닌 실제 변경 도메인으로 판정한다.
 
 각인·임무/업적·출정 조회/편성은 공통 요청 세션의 ID·닫힘·12초 만료·조회 복구 계약을 사용한다. 출정은 개요/대원 범위도 비교한다. 변경 명령은 무응답만으로 자동 재전송하지 않는다.

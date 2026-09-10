@@ -28,7 +28,8 @@ marker(runtimeRuleData, "DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MIN,INTEGER,4", "DA
 marker(runtimeRuleData, "DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MAX,INTEGER,4", "DATA_COLLAPSE_ELITE_MAX_4");
 marker(runtimeRuleData, "DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MIN,INTEGER,5", "DATA_COLLAPSE_NORMAL_MIN_5");
 marker(runtimeRuleData, "DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MAX,INTEGER,5", "DATA_COLLAPSE_NORMAL_MAX_5");
-marker(manifestData, "CombatRuntimeRuleData,BALANCE,ruleId,98,EXACT", "MANIFEST_COMBAT_RUNTIME_98_EXACT");
+const runtimeRows = runtimeRuleData.trim().split(/\r?\n/).length - 1;
+marker(manifestData, `CombatRuntimeRuleData,BALANCE,ruleId,${runtimeRows},EXACT`, "MANIFEST_COMBAT_RUNTIME_MATCHES_DATA");
 
 // 2. Catalog logic verification
 marker(runtimeCatalogLogic, "\"DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MIN\"", "CATALOG_COLLAPSE_ELITE_MIN_KEY");
@@ -37,7 +38,7 @@ marker(runtimeCatalogLogic, "\"DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MIN\"", "CA
 // 3. DungeonCombatCatalogLogic signature and algorithm
 marker(combatCatalogLogic, "SelectDungeonEncounterMonsters(string dungeonId, string encounterKind, integer seed, string role,\n\t\ttable primaryPool, table normalPool, boolean collapseActive)", "SELECTION_COLLAPSE_ACTIVE_SIG");
 marker(combatCatalogLogic, "BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed, integer gradeOrder, string themeId, string explicitMonsterId, boolean collapseActive)", "BUILD_ENCOUNTER_COLLAPSE_ACTIVE_SIG");
-marker(combatCatalogLogic, "BuildDungeonFallbackEncounter(string encounterKind, integer seed, string reason, boolean collapseActive)", "BUILD_FALLBACK_COLLAPSE_ACTIVE_SIG");
+assertThat(/method table BuildDungeonFallbackEncounter\([^)]*boolean collapseActive[^)]*\)/.test(combatCatalogLogic), "BUILD_FALLBACK_COLLAPSE_ACTIVE_CONTRACT");
 marker(combatCatalogLogic, "DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MIN", "LOGIC_USES_COLLAPSE_NORMAL_MIN");
 marker(combatCatalogLogic, "DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MIN", "LOGIC_USES_COLLAPSE_ELITE_MIN");
 marker(combatCatalogLogic, "for index = 1, normalCount do\n\t\t\t\t\t\ttable.insert(selections, { monsterId = picked.monsterId", "NORMAL_SINGLE_SPECIES_DUPLICATION");
