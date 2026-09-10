@@ -293,14 +293,22 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				or 0) + (equipmentElementResists.ICE
 				or equipment.iceResistBp
 				or 0),
-			ELECTRIC = (directElementResists.ELECTRIC
+			WIND = (directElementResists.WIND
+				or directElementResists.ELECTRIC
+				or snapshot.windResistBp
 				or snapshot.electricResistBp
-				or 0) + (equipmentElementResists.ELECTRIC
+				or 0) + (equipmentElementResists.WIND
+				or equipmentElementResists.ELECTRIC
+				or equipment.windResistBp
 				or equipment.electricResistBp
 				or 0),
-			POISON = (directElementResists.POISON
+			EARTH = (directElementResists.EARTH
+				or directElementResists.POISON
+				or snapshot.earthResistBp
 				or snapshot.poisonResistBp
-				or 0) + (equipmentElementResists.POISON
+				or 0) + (equipmentElementResists.EARTH
+				or equipmentElementResists.POISON
+				or equipment.earthResistBp
 				or equipment.poisonResistBp
 				or 0)
 		}
@@ -345,7 +353,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				+ (snapshot.modifiers ~= nil and ((snapshot.modifiers.damageReductionBp or 0) + (snapshot.modifiers.magicReductionBp or 0)) or 0),
 			accuracyBp = snapshot.accuracyBp or equipment.accuracyBp or 0,
 			elementAttackFlat = snapshot.elementAttackFlat or equipment.elementAttackFlat
-				or { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 },
+				or { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
 			elementResistBp = self:BuildPartyElementResists(snapshot, equipment),
 			statusReductionBp = snapshot.statusReductionBp
 				or ((stats.sense or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"))

@@ -155,7 +155,7 @@ for (const [name, count] of Object.entries(expectedCounts)) {
 
 const monsters = data.MonsterFullData;
 const monsterIds = unique(monsters, "monsterId", "monster");
-const validThemes = new Set(["FOREST", "LAVA", "SNOW", "RUINS", "UNDERWATER"]);
+const validThemes = new Set(["FOREST", "LAVA", "SNOW", "RUINS", "CANYON"]);
 const validRoles = new Set(["NORMAL", "ELITE", "BOSS"]);
 for (const monster of monsters) {
   check(validThemes.has(monster.themeId), `${monster.monsterId} invalid theme ${monster.themeId}`);
@@ -307,7 +307,7 @@ for (const row of data.DungeonMonsterPoolData) {
   const dungeon = dungeonById.get(row.dungeonId);
   const monster = monsterById.get(row.monsterId);
   if (dungeon && monster) {
-    check(monster.themeId === dungeon.themeId, `${key} theme mismatch`);
+    // Explicit dungeon pools may reuse species; encounter theme owns elemental policy.
     check(monster.monsterKind === row.monsterRole, `${key} role mismatch`);
   }
   if (!dungeonPools.has(row.dungeonId)) dungeonPools.set(row.dungeonId, { NORMAL: 0, ELITE: 0, BOSS: 0 });

@@ -231,7 +231,7 @@ script DungeonCombatCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildThemeElementDefense(string themeId, string encounterKind)
 		-- Explicit states prevent legacy defense elements and numeric resists from stacking with theme affinity.
-		local defense = { FIRE = "NEUTRAL", ICE = "NEUTRAL", ELECTRIC = "NEUTRAL", POISON = "NEUTRAL" }
+		local defense = { FIRE = "NEUTRAL", ICE = "NEUTRAL", WIND = "NEUTRAL", EARTH = "NEUTRAL" }
 		if encounterKind == "DIMENSIONAL_BOSS" then return defense end
 		local theme = _DungeonContentRepositoryLogic:GetContentTheme(themeId or "")
 		if theme == nil then return nil end
@@ -395,6 +395,18 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ApplyThemeAttackElement(table effect, string element)
+		-- All damage nodes follow the encountered dungeon, including reused species and bosses.
+		if effect == nil then return end
+		if effect.kind == "DAMAGE" then
+			effect.element = element
+			effect.elementShareBp = element ~= "" and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_THEME_ELEMENT_SHARE_BP") or 0
+		end
+		if effect.effect ~= nil then self:ApplyThemeAttackElement(effect.effect, element) end
+		for _, child in ipairs(effect.effects or {}) do self:ApplyThemeAttackElement(child, element) end
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildDungeonMonsterFromDefinition(table definition, table selection, integer index, integer gradeOrder,
 		string themeElement)
 		local contentId = selection.monsterId
@@ -407,6 +419,12 @@ script DungeonCombatCatalogLogic extends Logic
 		local hp = math.max(1, math.floor(definition.hp * scaleBp / basisPoints))
 		local attack = math.max(1, math.floor(definition.attack * scaleBp / basisPoints))
 		local skills = self:BuildCanonicalMonsterSkills(definition)
+		local basicAttack = _MasterDataValueLogic:CopyValue(definition.basicAttack or {})
+		if selection.monsterRole ~= "DIMENSIONAL_BOSS" then
+			for _, skill in ipairs(skills) do self:ApplyThemeAttackElement(skill.effect, themeElement) end
+			basicAttack.element = themeElement
+			basicAttack.element_ratio = themeElement ~= "" and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_THEME_ELEMENT_SHARE_BP") / basisPoints or 0
+		end
 		return {
 			id = "M0" .. tostring(index),
 			monsterId = contentId,
@@ -437,10 +455,10 @@ script DungeonCombatCatalogLogic extends Logic
 					and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_BOSS_STATUS_REDUCTION_BP") or 0),
 			boss = definition.monsterKind == "BOSS",
 			element = themeElement,
-			attackElement = themeElement,
-			elementShareBp = themeElement ~= ""
+			attackElement = selection.monsterRole == "DIMENSIONAL_BOSS" and "" or themeElement,
+			elementShareBp = selection.monsterRole ~= "DIMENSIONAL_BOSS" and themeElement ~= ""
 				and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_THEME_ELEMENT_SHARE_BP") or 0,
-			basicAttack = definition.basicAttack,
+			basicAttack = basicAttack,
 			canonicalPatterns = definition.patterns,
 			dropTableId = definition.dropTableId,
 			skill = skills[1],
@@ -495,10 +513,15 @@ script DungeonCombatCatalogLogic extends Logic
 			if definition == nil then
 				return self:BuildDungeonFallbackEncounter(encounterKind, seed, "MONSTER_DEFINITION_MISSING", collapseActive, themeId)
 			end
-			local monster = self:BuildDungeonMonsterFromDefinition(definition, selection, index, gradeOrder, themeElement)
+			local encounterSelection = _MasterDataValueLogic:CopyValue(selection)
+			if role == "DIMENSIONAL_BOSS" then encounterSelection.monsterRole = role end
+			local monster = self:BuildDungeonMonsterFromDefinition(definition, encounterSelection, index, gradeOrder, themeElement)
 			monster.elementDefense = _MasterDataValueLogic:CopyValue(themeDefense)
 			monster.elementResistBp = {}
 			monster.element = ""
+			if role ~= "DIMENSIONAL_BOSS" then
+				monster.dodgeBp = math.min(_CombatRuntimeCatalogLogic:GetInteger("DAMAGE_DODGE_CAP_BP"), (monster.dodgeBp or 0) + (themeRule.monsterDodgeBonusBp or 0))
+			end
 			table.insert(monsters, monster)
 			table.insert(selected, selection.monsterId)
 		end

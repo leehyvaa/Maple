@@ -85,21 +85,41 @@ script CombatFormulaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string NormalizeElementKey(string element)
+		-- Reads old saved element identifiers as the corresponding current element.
+		local key = string.upper(element or "")
+		if key == "ELECTRIC" or key == "LIGHTNING" then return "WIND" end
+		if key == "POISON" then return "EARTH" end
+		return key
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadElementValue(table values, string element)
+		-- Canonical values take precedence, so migration aliases never count twice.
+		if values == nil then return 0 end
+		if values[element] ~= nil then return values[element] end
+		if element == "WIND" then return values.ELECTRIC or values.LIGHTNING or 0 end
+		if element == "EARTH" then return values.POISON or 0 end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetElementResistanceBp(table defender, string attackElement)
 		-- Returns element resistance bp for the current caller.
 		if attackElement == "" then
 			return 0
 		end
 		local values = defender.elementResistBp or {}
-		local resistance = values[attackElement] or 0
+		attackElement = self:NormalizeElementKey(attackElement)
+		local resistance = self:ReadElementValue(values, attackElement)
 		if attackElement == "FIRE" then
 			resistance += defender.fireResistBp or 0
 		elseif attackElement == "ICE" then
 			resistance += defender.iceResistBp or 0
-		elseif attackElement == "ELECTRIC" then
-			resistance += defender.electricResistBp or 0
-		elseif attackElement == "POISON" then
-			resistance += defender.poisonResistBp or 0
+		elseif attackElement == "WIND" then
+			resistance += defender.windResistBp or defender.electricResistBp or 0
+		elseif attackElement == "EARTH" then
+			resistance += defender.earthResistBp or defender.poisonResistBp or 0
 		end
 		return self:Clamp(resistance, 0, _CombatRuntimeCatalogLogic:GetInteger("ELEMENT_RESIST_CAP_BP"))
 	end
@@ -107,9 +127,9 @@ script CombatFormulaLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer ApplyElementResistance(integer amount, table effect, table defender, table attacker, integer coefficientBp, integer reductionBp)
 		-- Evaluates apply element resistance without presentation side effects.
-		local attackElement = effect.element or ""
+		local attackElement = self:NormalizeElementKey(effect.element)
 		if amount <= 0 or (attackElement ~= "FIRE" and attackElement ~= "ICE"
-			and attackElement ~= "ELECTRIC" and attackElement ~= "POISON") then
+			and attackElement ~= "WIND" and attackElement ~= "EARTH") then
 			return amount
 		end
 		local basisPoints = _CombatDefinitionRepositoryLogic:GetCombatInteger("BASIS_POINTS")
@@ -120,7 +140,7 @@ script CombatFormulaLogic extends Logic
 		local neutralAmount = self:MulBp(amount, basisPoints - elementShareBp)
 		local elementAmount = amount - neutralAmount
 		if attacker ~= nil and attacker.elementAttackFlat ~= nil and coefficientBp ~= nil and reductionBp ~= nil then
-			local flatBonus = attacker.elementAttackFlat[attackElement] or 0
+			local flatBonus = self:ReadElementValue(attacker.elementAttackFlat, attackElement)
 			if flatBonus > 0 then
 				local flatScaled = self:MulBp(flatBonus, coefficientBp)
 				local flatReduced = self:MulBp(flatScaled, basisPoints - reductionBp)

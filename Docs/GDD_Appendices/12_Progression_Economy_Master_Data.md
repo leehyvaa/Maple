@@ -16,7 +16,7 @@
 | 몬스터 등급 | `normal`, `elite`, `boss` | 보스 세부 티어는 `standard`, `empowered`, `hidden` |
 | 장비 슬롯 | `weapon`, `armor`, `accessory` | 장비 자체 희귀도는 사용하지 않음 |
 | 피해 타입 | `physical`, `magic` | 회복은 피해 타입이 아님 |
-| 속성 | `none`, `fire`, `ice`, `electric`, `poison` | 장비의 모든 속성 저항 옵션은 금지 |
+| 속성 | `none`, `fire`, `ice`, `wind`, `poison` | 장비의 모든 속성 저항 옵션은 금지 |
 | 노드 타입 | `start`, `monster`, `farming`, `rest`, `event`, `boss` | 함정은 `farming` 활동 중 발생하는 하위 사건이며 독립 노드 타입이 아님 |
 | 부상 | `normal`, `minor`, `major` | 정상/경상/중상 |
 
@@ -304,7 +304,7 @@ PRACTICE = 에너지 미소비
 | `luminous_bloom_lava` | 잿불꽃 | 화산 (Lava) | 화산 테마 이벤트에서 채집 가능한 불꽃이 맺힌 광석 |
 | `luminous_bloom_snow` | 빙정꽃 | 빙하 (Snow) | 빙하 테마 이벤트에서 채집 가능한 얼지 않는 설화 |
 | `luminous_bloom_ruins` | 룬빛꽃 | 고대 유적 (Ruins) | 유적 테마 이벤트에서 채집 가능한 고대 영혼의 조각 |
-| `luminous_bloom_underwater` | 심해 산호꽃 | 수중 (Underwater) | 수중 테마 이벤트에서 채집 가능한 심해의 빛나는 산호 가지 |
+| `luminous_bloom_underwater` | 절벽 바람꽃 | 협곡 (Underwater) | 협곡 테마 이벤트에서 채집 가능한 협곡의 빛나는 꽃잎 |
 
 ### 2.4 공통 드롭 판정 모델
 

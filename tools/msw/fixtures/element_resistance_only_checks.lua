@@ -1,4 +1,4 @@
-local elements = { "FIRE", "ICE", "ELECTRIC", "POISON" }
+local elements = { "FIRE", "ICE", "WIND", "EARTH" }
 for _, element in ipairs(elements) do
     local effect = { element = element, elementShareBp = 3000 }
     for _, oldState in ipairs({ "", "HALF", "IMMUNE" }) do

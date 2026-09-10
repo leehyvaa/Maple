@@ -1,6 +1,6 @@
 -- Maker server_main, detached encounter tables; no account or replay writes.
 local function checkTheme(theme, weak)
-    local elements = {"FIRE", "ICE", "ELECTRIC", "POISON"}
+    local elements = {"FIRE", "ICE", "WIND", "EARTH"}
     for _, kind in ipairs({"NORMAL", "ELITE", "BOSS", "HIDDEN_BOSS", "DIMENSIONAL_BOSS"}) do
         local defense = _DungeonCombatCatalogLogic:BuildThemeElementDefense(theme, kind)
         for _, element in ipairs(elements) do
@@ -9,7 +9,7 @@ local function checkTheme(theme, weak)
         end
         -- Deliberately conflicting legacy fields must not create resistance or a second multiplier.
         local spec = {id="M01", monsterId="legacy-test", maxHp=1000, attack=10, element="FIRE",
-            elementResistBp={FIRE=9000, ICE=9000, ELECTRIC=9000, POISON=9000},
+            elementResistBp={FIRE=9000, ICE=9000, WIND=9000, EARTH=9000},
             elementDefense={FIRE="IMMUNE"}, skills={}}
         local units = {}
         _HeadlessCombatUnitTargetLogic:AppendMonsterUnits(units,
@@ -31,10 +31,11 @@ assert(_DungeonContentRepositoryLogic:EnsureLoaded())
 assert(_CombatRuntimeCatalogLogic:EnsureLoaded())
 assert(_CombatSpatialCatalogLogic:EnsureLoaded())
 assert(_CombatDefinitionRepositoryLogic:EnsureLoaded())
-checkTheme("FOREST", "POISON")
+checkTheme("FOREST", "WIND")
 checkTheme("LAVA", "ICE")
 checkTheme("SNOW", "FIRE")
-checkTheme("UNDERWATER", "ELECTRIC")
+checkTheme("CANYON", "EARTH")
+checkTheme("UNDERWATER", "EARTH")
 checkTheme("RUINS", "")
 assert(_DungeonCombatCatalogLogic:BuildThemeElementDefense("VOLCANO", "NORMAL").ICE == "WEAK")
 assert(_DungeonCombatCatalogLogic:BuildThemeElementDefense("GLACIER", "BOSS").FIRE == "WEAK")
