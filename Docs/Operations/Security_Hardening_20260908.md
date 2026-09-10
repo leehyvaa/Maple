@@ -1,5 +1,7 @@
 # 출시 보안 보완 구현·검증 기록
 
+> 후속 상태: 시즌패스 제거 후 상거래 소유자는 CommerceApplicationLogic이며 `5f2e88ed`의 RPC/정책은 각각 124개다. RPC·월정액 타이머·구매 콜백은 동일한 계정 작업 경계를 사용한다. 아래 127개와 과거 클래스명·직렬화 범위는 당시 구현/검증 기록이다. 최신 보완은 [UI 리뷰 수정 기록](UI_Review_Fixes_20260910.md)을 따른다.
+
 작성일: 2026-09-08 (KST)
 
 feature/ui의 df9bdf0c734f471cd15c1cb0f9460e24f399fb2d에서 feature/security-hardening을 분기해 C:/DungeonExplorers-security 독립 worktree에서 작업했다. 원래 C:/DungeonExplorers 작업 트리와 다른 AI의 미커밋 변경은 수정하지 않았다. Oracle·DevSpace·다른 에이전트에 위임하지 않고 로컬에서 직접 수행했다.

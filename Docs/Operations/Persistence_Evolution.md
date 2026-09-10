@@ -1,6 +1,6 @@
 # 저장 구조 확장과 향후 소프트 리셋 준비
 
-2026-09-08 구현 기준. 이 변경은 저장 구조 보강이며 리셋 실행·메일 환급·초회 이벤트 재충전 기능을 추가하거나 실행하지 않는다.
+최초 작성 2026-09-08, 현재 저장 계약은 feature/ui `5f2e88ed` 기준으로 갱신했다. 아래 날짜가 명시된 검증 결과는 당시 기록이다. 이 변경은 저장 구조 보강이며 리셋 실행·메일 환급·초회 이벤트 재충전 기능을 추가하거나 실행하지 않는다.
 
 ## 1. 현재 저장 계약
 
@@ -25,8 +25,8 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 
 1. 로그인은 decode → 이전 결제 증거 보존 → domain migration → 모든 도메인 hydrate/의미 검증 → 최종 codec 인코딩 → 크기/20-key 제한 확인 → 변경 키의 단일 트랜잭션 순서다. 하나라도 실패하면 bootstrap 쓰기를 하지 않는다.
 2. 일반 저장도 실제 payload의 스키마와 도메인 검증을 통과해야 한다. 일부 도메인의 `validate=false`라도 schemaVersion 일치는 필수다.
-3. 구매 콜백은 같은 계정 내에서 중복 실행을 막고 영구 영수증을 먼저 조회한다. 첫 결제 성공은 Resources·PlayerCore·영수증의 3-key 트랜잭션으로 확정한다. 모든 키가 확인돼야 성공 ACK를 반환한다.
-4. `WriteInProgress` 동안 다른 UoW 시작/저장 요청은 거부된다. 겹친 autosave가 과거 데이터를 늦게 덮어쓰지 않도록 한다. 이 guard는 서버 세션 내부 직렬화이며 분산 lease/CAS를 구현한 것은 아니다.
+3. 구매 콜백은 RPC·월정액 타이머와 동일한 `RunAccountOperation` 경계 안에서 실행하고 영구 영수증을 먼저 조회한다. 첫 결제 성공은 Resources·PlayerCore·영수증의 3-key 트랜잭션으로 확정한다. 모든 키가 확인돼야 성공 ACK를 반환한다.
+4. `WriteInProgress`는 실제 저장을, `OperationInProgress`는 외부 대기·UoW 종료까지의 계정 업무를 보호한다. 업무 중 autosave는 건너뛴다. hydrate의 LoadComplete/LoadSucceeded와 외부 요청의 RequestReady를 구분하고, 복구 저장·로그인 훅 이후에만 RequestReady를 연다. 종료 시 Closing으로 신규 작업을 막고 `FlushOnLeave`가 진행 중 작업을 최대 30초 기다린 뒤 dirty 집합을 재수집해 저장한다. timeout/실패는 기록한다. 서버 세션 내부 직렬화이며 분산 lease/CAS나 강제 종료의 저장 보장은 아니다.
 5. 원자 저장의 오류·누락 ACK·예외는 저장 여부가 불확실할 수 있다. `BlockUnsafeSaves`가 LoadComplete/LoadSucceeded를 내리고 자동 저장을 중단한다. 게시 월드에서는 접속을 종료하고, 재접속 로드 후 영구 영수증으로 재처리 여부를 결정한다. 오래된 메모리 rollback 상태를 다시 저장하지 않는다.
 
 ## 4. 새 데이터 추가 시

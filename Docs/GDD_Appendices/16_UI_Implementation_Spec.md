@@ -44,7 +44,9 @@
 
 M등급 예외: 우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부 1920×1080·배경 2048×1152로 복원하므로 전체 시설 관리는 L을 유지한다.
 
-크기별 전환 효과: 준비 화면은 L 화면 교체에 사용한다. M·S 창 진입·복귀는 기존 UIMotionLogic의 FADE_IN/FADE_OUT으로 투명도만 바꾸며 전체 화면 준비 UI를 표시하지 않는다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
+화면 전환 효과: L·M·S 크기와 무관하게 일반 화면 진입·복귀는 `UIMotionLogic`의 `FADE_OUT`/`FADE_IN`을 사용한다. 전체 일러스트 로딩은 최초 실행과 선택을 모두 마친 탐험 출발에서만 표시한다. `UITransitionRouteData`의 기존 preset/loadingMode 값은 일반 화면에 준비 화면을 다시 켜는 설정이 아니다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
+
+현재 HOME 상단은 `숫자 레벨과 경험치 링 → 탐험대 마크 → 탐험대 이름 → 대각선 세 줄 설정 버튼` 순서다. `원정대 운영실` 제목을 이 위치에 표시하지 않는다. 링은 현재 레벨 XP 비율을 표시하고, 설정 버튼은 기존 이름·마크 편집으로 연결한다. 아래 2026-09-06 배치 수치와 2026-09-07 확대 기록은 기반 배치의 이력이며, 상단 헤더와 `QuestAchievementUI`의 현재 예외를 재생성 시 함께 적용해야 한다.
 
 M 창 중첩: 본부에서 OPEN_SCOUT·OPEN_MAILBOX 진입 시 본부를 배경으로 유지하고 CanvasGroup.Interactable만 잠근다. 활성 루트는 2개이고 입력 소유자는 M 창 하나다. 닫기·다른 L 화면 전환 시 보존 상태와 입력 잠금을 해제한다. 우편함 GroupOrder는 19로 본부(17) 위에 표시한다.
 
@@ -77,7 +79,7 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 
 ### 2.2.1 메인 메뉴 계정 헤더
 
-`ExpeditionHeader`는 HOME에서만 표시한다. 왼쪽부터 78px 레벨 링(62px 안쪽 원과 숫자), 52px 마크, 탐험대 이름, 42px 정사각형 대각선 세 줄 설정 아이콘을 배치한다. 설정의 입력 영역은 72×80px이다. 링은 `SpriteGUIRendererComponent`의 Filled / Radial360 / FillOrigin=2 / FillClockWise=true이며 `FillAmount = xp / requiredXp`로 표시한다. HOME의 기존 `HeaderText` 제목은 숨긴다. 다른 본부 섹션은 기존 제목을 사용한다.
+`ExpeditionHeader`는 HOME에서만 표시한다. 왼쪽부터 78px 레벨 링(62px 안쪽 원과 숫자), 52px 마크, 탐험대 이름, 42px 정사각형 대각선 세 줄 설정 아이콘을 배치한다. 설정의 현재 입력 영역은 56×80px이다(UIBuilder로 저장된 UI 확인). 시각 아이콘 크기와 입력 영역은 별개이며, 이 수치가 모바일 최소 터치 영역 기준을 충족한다는 뜻은 아니다. 링은 `SpriteGUIRendererComponent`의 Filled / Radial360 / FillOrigin=2 / FillClockWise=true이며 `FillAmount = xp / requiredXp`로 표시한다. HOME의 기존 `HeaderText` 제목은 숨긴다. 다른 본부 섹션은 기존 제목을 사용한다.
 
 `patch_expedition_header.cjs`가 UIBuilder로 배치와 런타임 UUID 바인딩을 생성한다. 본부 생성기와 v2 배치 패치의 마지막 단계에서도 실행해 재생성 시 헤더를 유지한다. 캐릭터 성장 큐 종료 후 `SHOW_EXPEDITION_LEVEL_UP` 액션이 공용 NoticePopup에 `원정대 레벨이 올랐습니다!`와 도달 레벨을 표시한다. 확인한 뒤 원래 복귀 액션을 실행하고, 확인 레벨은 서버에 저장한다.
 
@@ -408,10 +410,10 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 화면 진입 데이터·외형 로딩 범위
 
-- 본부 재화 HUD는 GetResourceHud로 gold·energy·wallet만 조회한다.
+- 본부 재화 HUD는 GetResourceHud로 gold·energy·wallet과 원정대 헤더 DTO인 expedition을 조회한다.
 - 마법 각인은 GetEngravingData로 골드·장비/재료 인벤토리·각인에 필요한 skillRules를 조회하며 이전 전체 스냅샷의 유효성에 의존하지 않는다. 각 방문은 별도 요청 세션을 가지며 operation/actionId가 일치하는 응답을 한 번만 소비한다. 화면을 닫거나 다른 화면으로 이동하면 세션·선택 목록·그리드 이벤트·하위 팝업을 정리해 이전 방문의 응답이 현재 화면을 갱신하지 못하게 한다.
 - 시설 관리 조회는 시설/작업·지갑·선택용 대원의 기본 정보만 반환한다. 전투 스탯 계산·장비 목록·외형 조합은 수행하지 않는다. 스카우트는 기존 scoutOnly 응답을 유지한다.
-- 탐험 첫 진입은 GetDispatchData(DISPATCH_OVERVIEW)로 던전·소대·진행 상태와 현재 소대 대원만 조회한다. 던전 선택 완료 후 DISPATCH_MEMBERS에서 전체 후보·장비 정보를 받는다. 선택 화면에서 돌아왔다가 다시 진입할 때는 이미 받은 후보 정보를 재사용한다.
+- 탐험 첫 진입은 GetDispatchData(DISPATCH_OVERVIEW)로 던전·소대·진행 상태와 현재 소대 대원만 조회한다. 던전 선택 완료 후 DISPATCH_MEMBERS에서 전체 후보·장비 정보를 받는다. 같은 방문의 유효한 후보 정보는 재사용하되, 각 응답은 요청 ID와 개요/대원 범위가 모두 일치해야 한다. 이전 방문·중복·다른 범위의 응답으로 현재 요청을 완료하지 않는다.
 - 정비와 캐릭터 상세는 데이터 렌더를 전체 외형 사전 로딩으로 막지 않는다. 선택된 한 명의 미리보기만 기존 개별 로더가 준비한다.
 - 탐험 대원·리그 후보·소대 편성은 표시 중인 카드와 선택 미리보기만 ApplyVisible로 외형을 로딩한다. 목록 밖 카드와 다음 페이지는 표시 시점에 준비하며 동일 셀·동일 외형의 중복 요청을 생략한다.
 - 우편함은 선택한 우편 분류, 이적시장은 조회 목록, 상점은 상품·구매 조건, 목표·이벤트·원정대 프로필은 각 기능의 기존 전용 조회를 사용한다. 전투 리플레이의 출전 인원 사전 로딩은 전투 시작에 필요한 데이터이므로 유지한다.

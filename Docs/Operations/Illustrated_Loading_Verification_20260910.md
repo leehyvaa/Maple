@@ -1,5 +1,7 @@
 # 최초 실행·탐험 일러스트 로딩 검증
 
+> 아래 이미지 생성·UNDERWATER 로그와 시간 측정은 최초 검증 기록이다. 현재 5개 테마는 FOREST/LAVA/SNOW/RUINS/CANYON이며 협곡 그림은 후속 교체된 LoadingScreenData.csv의 RUID를 사용한다. 시작마다 팁 하나를 테마/COMMON 풀에서 50:50으로 고르고, 탐험만 이미지 준비 후 최소 4초 기다린다. 현재 계약은 [UI 명세](../GDD_Appendices/16_UI_Implementation_Spec.md)를 따른다.
+
 - 테마 5장과 로딩바 1개를 내장 image_gen으로 생성하고 월드 그룹 D3vBO에 등록했다. 원본·RUID·프롬프트 설명: `Assets/Loading/`.
 - 최초 실행: FOREST/LAVA/SNOW/UNDERWATER 선택 로그, 이미지 preload와 본부 데이터 완료 후 종료를 확인했다. 전체 5개 리소스 preload 성공도 별도 확인했다.
 - 수동 탐험: Navigate로 던전 선택창 진입 → 기존 버튼 핸들러의 소대/던전/인원 선택·확정 → 서버 StartRun 성공 → 이미지 표시 4.0135초 후 REVEAL. 최종 MANUAL_DUNGEON/IDLE 확인.

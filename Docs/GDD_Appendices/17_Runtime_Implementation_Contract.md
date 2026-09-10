@@ -68,8 +68,8 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 ## 5. 자동 탐험
 
 - 파견 시 소대, dungeon, 지침, 완료 UTC와 경쟁 roster를 snapshot으로 고정한다.
-- 화면을 닫거나 다른 메뉴로 이동해도 Job은 유지된다.
-- 완료 시 같은 수동 탐험 core를 사용해 전체 노드 진행을 계산한다.
+- 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
+- 시작 시 고정 snapshot과 CLAIMABLE Job을 저장하고 수령·정산 경로에서 같은 탐험 core로 전체 진행을 계산한다. 현실 시간 완료 타이머를 기다리지 않으며 클라이언트는 확정된 리플레이와 정산을 이어서 표시한다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
 - 취소는 시작 전 상태로 되돌리고 출전 lock을 해제한다.
 - 기존 자동 저장은 소대별 Job 구조로 migration한다.
@@ -137,13 +137,13 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 ## 9. 저장과 복구
 
 - PlayerDBManager가 로그인 때 stable key를 일괄 로드한다.
-- load와 migration이 모두 성공한 뒤 요청 gate를 연다.
+- hydrate·migration 이후 LoadComplete/LoadSucceeded를 설정하고, Run lock 복구 저장·로그인 훅까지 성공한 뒤 RequestReady로 외부 요청 gate를 연다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
 - checkpoint와 autosave는 변경 key만 저장한다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자의 `GetData()`는 읽기 경계다. 변경은 `CreateWorkingCopy()`에서 수행하고 성공한 결과만 소유자 메서드로 반영한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
-- UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·호출 제한 상태를 정리한 뒤 완료를 기다리는 마지막 저장을 수행한다. 진행 중인 요청을 취소했다고 처리하지 않는다.
+- UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
 - DataStorage를 전투 step, OnUpdate와 짧은 animation timer에서 호출하지 않는다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
@@ -244,8 +244,8 @@ maker_stop
 
 - `CombatReportProjectorLogic`은 서버 전투 결과의 `partyStates`와 파티 합계만 복사·정규화한다. 공개 결과의 `healing`은 시전자가 자신·아군에게 제공한 유효 회복, `protectionDone`은 제공자의 보호막이 실제 흡수한 피해다. `displayName`과 `appearance`도 전투 스냅샷에서 복사하며 UI가 이름을 재생성하거나 초상화를 다른 권위에서 찾지 않는다. 이름 필드가 비어 동결된 진행 중 런은 `PlayerRunStateComponent:ReconcileMemberIdentities()`가 `ManualCommand()` 안에서 `CharacterDataComponent`의 권위 이름을 채운다. Projector는 대원별 `support = healing + protectionDone`을 만들고, 가한 피해·받은 피해는 각각의 파티 합계, 회복·보호막 구간은 공통 `partyHealing + partyProtectionDone` 지원 합계를 분모로 점유율을 계산한다. UI는 `PortraitMask/Avatar`에 `PreserveAvatar=None`으로 맵 HUD와 같은 얼굴 크롭을 적용하고 행에 현재 체력을 바인딩하지 않으며, 3개 통계의 수치·점유율과 지원 하위 두 항목의 수치만 렌더링하고 합계·기여도·종료 결과를 권위 값 밖에서 재계산하지 않는다.
 - `OPEN_COMBAT_REPORT`와 `OPEN_RULE_CODEX`는 `UIScreenCoordinatorLogic` 등록 액션이며 각각 `MODAL/COMBAT_REPORT`, `MODAL/RULE_CODEX`를 소유한다. 전투 직후 report readiness는 `CombatReportUILogic`이 END cue까지 검증하고, `RewardSummaryUILogic`은 전투 종류의 확정 보상에서만 진입 버튼을 노출한다. 리포트 payload의 허용된 `returnAction=OPEN_REWARD_SUMMARY`는 원본 확정 보상 JSON을 함께 보존해 닫을 때 다시 `Prepare` 검증을 거친다. 수동 탐험의 규칙 도감 버튼은 `topicKey=EXPLORATION_ADVICE`, `returnAction=RESUME_MANUAL`을 사용하며 `OPEN_RULE_CODEX`와 복귀 액션 모두 활성 탐험 세션을 보존한다.
-- `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 허용한다. 로컬 화면·리플레이·결과·대화 route는 `NONE`, 서버 데이터 진입 route는 `DATA`, 실제 맵·씬 전환이 생길 때만 `SCENE`을 사용한다. 현재 CSV에는 `SCENE` 행이 없다. `UITransitionLogic`은 이 값으로 팁과 최소 유지 시간만 결정하며 서버 RPC 완료율을 추측하지 않는다. 팁 문구의 선택·회전·렌더링은 상태 텍스트를 소유하는 `UITransitionOverlaySupportLogic`이 실행한다. timeout·route 실패는 `Recover` 뒤 `IDLE`로 돌아가며 별도 task 원장을 두지 않는다. 화면 내부 로딩은 각 화면의 `LoadingOverlay`가 소유한다.
-- `presetKey`가 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK`인 route는 `UITransitionStyleSupportLogic`이 소유하며 `loadingMode`와 팁을 쓰지 않는다. 이 스타일들은 자체 수치를 갖지 않고 `UIMotionPresetData`의 preset만 재생한다. 전투·탐험 진입·종료처럼 로딩 팁이 필요한 큰 전환은 `CROSS_FADE`/`QUICK`으로 남겨 기존 로딩 화면을 유지한다. 스타일 route는 `UIPresentationMotionLogic`이 미리 심어 둔 `SCREEN_ENTER`를 취소해 한 화면에 두 모션 엔진이 겹치지 않게 하고, 완료 시 검은 화면 경로와 같은 `TRANSITION_DONE` 계약을 emit한다.
+- 일반 등록 Navigate는 크기에 관계없이 로컬 FADE_OUT/FADE_IN을 우선한다. `UITransitionRouteData.loadingMode`의 NONE/DATA/SCENE은 호환 필드이며 일러스트 표시 조건이 아니다. `IllustratedLoadingLogic`이 최초 실행·확정된 탐험 출발의 전체 화면을 별도로 소유한다. 최초 실행은 5개 테마 무작위, 탐험은 선택 테마를 사용하고 팁은 테마/COMMON 풀을 먼저 50:50으로 선택한다. 탐험만 이미지 준비 후 최소 4초를 유지하며 콘텐츠 완료와 목적지 전환을 기다린다. 바는 준비 상태와 유지 시간의 연출 진행률이며 실제 서버 처리율은 아니다. 일반 화면 데이터 준비는 내부 LoadingOverlay가 소유한다.
+- `UITransitionStyleSupportLogic`은 TRUE_CROSS_FADE·PAGE_TURN·CURTAIN·STAGGER·DISMISS_QUICK 호환 presenter를 보유한다. 현재 등록 route에서는 로컬 페이드가 우선하므로 전투·정산 화면이라는 이유로 이 경로나 검은 전체 로딩을 켜지 않는다. 호환 presenter의 모션 수치는 UIMotionPresetData에 남고 완료 로그·timeout·중단 정리 계약은 유지한다.
 - 두 전환 경로가 공유하는 `TransitionGroup` 오버레이는 `UITransitionOverlaySupportLogic` 한 클래스가 소유한다. `Claim("LEGACY")`/`Claim("STYLE")`로 가져가고 `Release(자기 이름)`으로만 놓으므로 대체된 route의 늦은 정리가 새 소유자의 시트를 걷지 않는다. 새 Navigate는 `UITransitionLogic:AbortInFlight()`로 스타일·검은 화면 route를 순서대로 회수한 뒤 시작하고, 회수는 `TRANSITION_SUPERSEDED`/`TRANSITION_STYLE_SUPERSEDED`로만 기록한다(`TRANSITION_DONE`을 위조하지 않는다). 스타일 route도 `UI_TRANSITION_TIMEOUT_SECONDS` watchdog을 가지며 만료 시 `TRANSITION_STYLE_RECOVER` 뒤 오버레이를 반환한다. "화면이 실제로 덮여 있는가"는 `IsCovered()` 한 곳에만 묻는다.
 - 본부 `.ui` UUID와 공개 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 - `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`가 `OWNER_DIM`만 적용한다. 정책 없는 화면은 no-op이다. dim의 어둡기·입력 봉인·페이드는 프레젠터가 직접 쓰지 않고 `_UIMotionLogic:Spotlight()`이 소유한다.

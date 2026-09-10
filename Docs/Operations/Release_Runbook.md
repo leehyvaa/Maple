@@ -170,7 +170,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 | 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
 | 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 96 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
 | 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
-| Server RPC 함수별 제한 | `RequestRateLimitData` | 127행의 `maxCalls`/`refillPerSecond` | 실제 선언 Logic과 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
+| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (`5f2e88ed`: 124행) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
 | Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
 | 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
 | 일반 공유 저장 payload 상한 | `SharedStoragePolicyData` · `MAX_PAYLOAD_BYTES` | 32768 | 개인 13개 도메인과 별개. 챔피언십 아카이브·시장은 전용 경계 적용 |

@@ -1,5 +1,7 @@
 # 던전 테마 약점 적용 및 검증 (2026-09-10)
 
+> 이 문서는 최초 약점 도입 당시 기록이다. `5f2e88ed`의 feature/ui에는 후속 테마 개편까지 병합되었다. 현재 공격/약점은 숲 EARTH/WIND, 용암 FIRE/ICE, 설원 ICE/FIRE, 유적 중립/중립, 협곡 WIND/EARTH이며 해저는 협곡으로 대체되었다. 아래 독·전기·해저 표와 병합 대기 설명을 현재 계약으로 사용하지 않는다. 정본은 ContentThemeData.csv와 [GDD](../GameDesignDocument.md)다.
+
 `feature/ui`에서 분기한 `feature/dungeon-theme-affinity` 작업이다. ui 병합은 별도 지시 후 진행한다.
 
 ## 적용 정책

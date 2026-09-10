@@ -895,8 +895,8 @@ end
 동시 점유를 허용하지 않는다. 기존 x 구간 collider 함수는 별도 계약 시험 대상으로 남아 있지만
 현재 배치 이동 판정의 근거로 사용하지 않는다.
 
-전투 회귀 핀은 Combat 소스에서 도달하는 전이적 스크립트 의존성과 전체 Catalog CSV를
-포함한다. 실제 `ResolveDamage`, scratch 복사, 공유 복사·외형·성향 로직과 픽스처도 고정한다. 코드 변경 없이 핀 값만 갱신하거나 근거 로그 없이 승인하지 않는다. scratch 재사용은
+전투 회귀 핀은 Combat 소스에서 도달하는 전이적 스크립트 의존성과 그 소스에서 이름을 참조하는 Catalog CSV를
+포함한다. 동적으로 조합하는 데이터셋 이름은 `combat_regression.cjs`의 `dynamicCatalogs`에 호출 근거와 함께 명시하며, 표시 전용 `LanguageOptionData`는 제외한다. 전체 Catalog CSV를 무조건 포함하지 않는다. 실제 `ResolveDamage`, scratch 복사, 공유 복사·외형·성향 로직과 픽스처도 고정한다. 코드 변경 없이 핀 값만 갱신하거나 근거 로그 없이 승인하지 않는다. scratch 재사용은
 대여 전 전체 키 초기화, 읽는 defender 필드 전수 복사, 호출 중 중첩 대여 금지의 세 조건을 지킨다.
 
 기대 지문은 `tools/msw/fixtures/combat_expected_fingerprints.json`이 소유한다. 전투 결과 변경과

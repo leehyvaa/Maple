@@ -42,8 +42,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 규칙 도감 주제 | `HelpTopicData.csv`: 전투·기여도·탈출 규칙 3개와 스카우트·자동 탐험 규칙 2개로 총 5개. 문구는 `LocaleAdventureData.csv`의 `ui.autobattler.help.*` |
 | 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv`: 전투 리포트 1개와 스카우트·자동 탐험 도움말 2개로 총 3개 |
 | UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
-| 전환 로딩 팁 문구 | `LoadingTipData.csv` |
-| 로딩 팁이 다음 팁으로 넘어가는 간격 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS` |
+| 최초 실행·탐험 진입 일러스트와 팁 | `LoadingScreenData.csv`, `LoadingTipData.csv`, `LocaleAdventureData.csv`의 `ui.loading.*`. 아래 로딩 편집 계약 참고 |
+| 구 전환 presenter의 팁 회전 간격(호환) | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS`. 현재 IllustratedLoadingLogic은 시작 시 한 팁을 선택하며 이 간격을 사용하지 않음 |
 | 상황형 조언 trigger·cooldown·복귀 action | `ContextAdviceData.csv`. 본편 `TutorialStepData`와 섞지 않는다 |
 | 수동 탐험 사건·선택 결과 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`. `ManualExplorationActivityPresenterLogic`에 한국어를 직접 두지 않는다 |
 | 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
@@ -237,7 +237,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 
 ## 출시 보안 정책과 판매 종료 상품
 
-RequestRateLimitData의 127행은 실제 Server RPC 127개와 일치해야 합니다. 새 RPC나 선언 Logic 이동은 functionName/logicName과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
+RequestRateLimitData는 실제 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다(`5f2e88ed`: 각각 124개). 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
 
 PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
 
