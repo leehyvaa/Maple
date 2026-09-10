@@ -241,32 +241,42 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string screenId)
 		-- Opens the owning client UI surface.
+		-- A top-level open starts a new response-correlation epoch. Dynamic _T state keeps this
+		-- visit-only concern out of the public serialized UI contract.
+		self._T.hqReadIds = {}
+		self._T.hqReadScreens = {}
+		self._T.hqMutationIds = {}
+		self._T.hqMutationScreens = {}
 		self:EnsureInitialized()
 		self.ScreenRoot.Enable = true
+		-- Establish the visit before issuing reads, including any synchronous response path.
+		self:Navigate(screenId, "CONTENT", false)
 		if screenId == "HOME" then
 			self.History = {}
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
-				_GameRequestBridgeSeasonLogic:RequestGetConvenience(bridge,"home-cosmetic-get-" .. _UtilLogic:NewGuid())
-				_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid())
+				local convenienceId = "home-cosmetic-get-" .. _UtilLogic:NewGuid()
+				self._T.hqReadIds.GetConvenience = convenienceId
+				self._T.hqReadScreens.GetConvenience = "HOME"
+				_GameRequestBridgeSeasonLogic:RequestGetConvenience(bridge, convenienceId)
+				local featureId = "features:" .. _UtilLogic:NewGuid()
+				self._T.hqReadIds.GetPriority2Features = featureId
+				self._T.hqReadScreens.GetPriority2Features = ""
+				_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, featureId)
 			end
 			self:RefreshResourceHud()
 			self:RefreshLeague()
 		end
 		if screenId == "CHAMPIONS" then
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, "season-get-" .. _UtilLogic:NewGuid())
-			end
+			-- Opening and refreshing share one request-correlation owner.
+			self:RefreshSeason()
 		end
-		self:Navigate(screenId, "CONTENT", false)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Product home is the root screen. Closing a child returns here instead of exposing the legacy prototype title.
-		self.ScreenRoot.Enable = true
-		self:Navigate("HOME", "CONTENT", false)
+		self:Open("HOME")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -558,7 +568,12 @@ script HeadquartersUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
 			self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066"))
-			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge,"season-get-" .. _UtilLogic:NewGuid())
+			local requestId = "season-get-" .. _UtilLogic:NewGuid()
+			self._T.hqReadIds = self._T.hqReadIds or {}
+			self._T.hqReadScreens = self._T.hqReadScreens or {}
+			self._T.hqReadIds.GetSeason = requestId
+			self._T.hqReadScreens.GetSeason = "CHAMPIONS"
+			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, requestId)
 		end
 	end
 
@@ -783,6 +798,33 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "GetLeague" and operation ~= "RechargeLeagueTicket"
 			and operation ~= "GetResourceHud" and operation ~= "Load" and operation ~= "GetPriority2Features" then
 			return
+		end
+		if operation == "Load" then
+			-- Load is a process-wide event. Headquarters only owns the bridge bootstrap load;
+			-- maintenance/formation/manual cached loads have their own screens and must not repaint HOME.
+			local requestId = tostring(envelope.clientActionId or "")
+			if string.sub(requestId, 1, 5) ~= "load-" then return end
+		elseif operation == "GetConvenience" or operation == "GetRunHistory"
+				or operation == "GetSeason" or operation == "GetResourceHud"
+				or operation == "GetPriority2Features" or operation == "GetLeague" then
+			local readIds = self._T.hqReadIds or {}
+			local readScreens = self._T.hqReadScreens or {}
+			local expectedId = tostring(readIds[operation] or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			local expectedScreen = tostring(readScreens[operation] or "")
+			readIds[operation] = nil
+			readScreens[operation] = nil
+			if expectedScreen ~= "" and self.CurrentScreen ~= expectedScreen then return end
+		elseif operation == "RechargeLeagueTicket" or operation == "RegisterSeason"
+				or operation == "JoinChampionsQueue" or operation == "SubmitChampionsRound" then
+			local mutationIds = self._T.hqMutationIds or {}
+			local mutationScreens = self._T.hqMutationScreens or {}
+			local expectedId = tostring(mutationIds[operation] or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			local expectedScreen = tostring(mutationScreens[operation] or "")
+			mutationIds[operation] = nil
+			mutationScreens[operation] = nil
+			if expectedScreen ~= "" and self.CurrentScreen ~= expectedScreen then return end
 		end
 		if envelope.ok ~= true then
 			if envelope.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then

@@ -377,6 +377,7 @@ script PlayerResourceSupportLogic extends Logic
 		if energy.current >= energy.max then
 			if energy.nextRechargeAtUtcMs ~= 0 then
 				energy.nextRechargeAtUtcMs = 0
+				data.dataVersion = (data.dataVersion or 0) + 1
 				return { ok = true, code = "OK", changed = true, current = energy.current,
 					payloadJson = self:SupportEncodePayload(data) }
 			end
@@ -384,6 +385,7 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		if energy.nextRechargeAtUtcMs == 0 then
 			energy.nextRechargeAtUtcMs = nowUtcMs + energy.rechargeIntervalMs
+			data.dataVersion = (data.dataVersion or 0) + 1
 			return { ok = true, code = "OK", changed = true, current = energy.current,
 				payloadJson = self:SupportEncodePayload(data) }
 		end
@@ -522,7 +524,7 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		for key, amount in pairs(costs or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then
+				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 				end
 				if not self:SupportIsWalletKey(key) then
@@ -563,11 +565,14 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		for key, amount in pairs(amounts or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then
+				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 				end
 				if not self:SupportIsWalletKey(key) then
 					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
+				end
+				if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[key] or 0, 0, 9007199254740991 - amount) then
+					return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
 				end
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
@@ -598,8 +603,11 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		for key, amount in pairs(costs or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then
+				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if not self:SupportIsWalletKey(key) then
+					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
 				end
 				if (data.wallet[key] or 0) < amount then
 					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
@@ -664,8 +672,14 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		for key, amount in pairs(amounts or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then
+				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if not self:SupportIsWalletKey(key) then
+					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
+				end
+				if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[key] or 0, 0, 9007199254740991 - amount) then
+					return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
 				end
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
@@ -698,8 +712,14 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		for key, amount in pairs(amounts or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then
+				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if not self:SupportIsWalletKey(key) then
+					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
+				end
+				if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[key] or 0, 0, 9007199254740991 - amount) then
+					return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
 				end
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
@@ -746,7 +766,7 @@ script PlayerResourceSupportLogic extends Logic
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		if amount < 0 then
+		if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 			return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 		end
 		if data.appliedOps[operationId] == true then

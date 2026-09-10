@@ -30,7 +30,13 @@ script UIScreenCoordinatorLogic extends Logic
 	method void SupportRegisterHubScreenHandlers(table handlers)
 		-- Registers product-hub and independent reference-screen routes.
 		handlers.OPEN_PRODUCT_HOME = function(payloadJson)
-			if _UIScreenStateLogic:RestoreProductHomeUnderlay() then return end
+			if _UIScreenStateLogic:RestoreProductHomeUnderlay() then
+				-- The route reset invalidated the retained HOME visit's request ownership before
+				-- Scout/Mailbox took focus. State is restored first; then the HQ route owner starts
+				-- a fresh correlation epoch instead of reviving those obsolete responses.
+				_HeadquartersUILogic:Open("HOME")
+				return
+			end
 			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
 			_HeadquartersUILogic:Open("HOME")
 		end

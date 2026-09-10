@@ -68,7 +68,9 @@ script PartyStatusHudUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Disconnects status-slot handlers before the world session tears down.
+		-- Release lifetime sink closures before the world session tears down so the
+		-- presentation port cannot retain this ending UI facade.
+		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
 	end

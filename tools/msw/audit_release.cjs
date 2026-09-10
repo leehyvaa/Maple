@@ -83,6 +83,8 @@ const directWriterWhitelist=new Set([
 ]);
 for(const file of mswTools){
   const relative=path.relative(root,file).replaceAll("\\","/");
+  // Node test fixtures write only disposable temporary inputs; they are not live-data generators.
+  if(relative.startsWith("tools/msw/tests/") && /\.test\.cjs$/.test(relative))continue;
   if(!/(?:generate|generation|sync)/i.test(path.basename(file))||directWriterWhitelist.has(relative))continue;
   const text=fs.readFileSync(file,"utf8");
   const directCalls=[...text.matchAll(/\b(?:fs\s*\.\s*)?(writeFileSync|renameSync)\s*\(/g)].map(match=>match[1]);

@@ -29,7 +29,12 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		if bridge == nil then
 			return
 		end
-		_GameRequestBridgeLeagueLogic:RequestGetLeague(bridge, "league-get-" .. _UtilLogic:NewGuid())
+		local requestId = "league-get-" .. _UtilLogic:NewGuid()
+		view._T.hqReadIds = view._T.hqReadIds or {}
+		view._T.hqReadScreens = view._T.hqReadScreens or {}
+		view._T.hqReadIds.GetLeague = requestId
+		view._T.hqReadScreens.GetLeague = "HOME"
+		_GameRequestBridgeLeagueLogic:RequestGetLeague(bridge, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -114,8 +119,12 @@ script HeadquartersLeaguePresenterLogic extends Logic
 			return
 		end
 		view:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.league.012"))
-		_GameRequestBridgeLeagueLogic:RequestRechargeLeagueTicket(bridge,
-			"league-recharge-" .. _UtilLogic:NewGuid())
+		local requestId = "league-recharge-" .. _UtilLogic:NewGuid()
+		view._T.hqMutationIds = view._T.hqMutationIds or {}
+		view._T.hqMutationScreens = view._T.hqMutationScreens or {}
+		view._T.hqMutationIds.RechargeLeagueTicket = requestId
+		view._T.hqMutationScreens.RechargeLeagueTicket = "HOME"
+		_GameRequestBridgeLeagueLogic:RequestRechargeLeagueTicket(bridge, requestId)
 	end
 
 	@ExecSpace("ClientOnly")

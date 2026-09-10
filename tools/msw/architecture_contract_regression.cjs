@@ -94,7 +94,11 @@ check(![...graph.get("AccountLoginHookRegistryLogic")].some(name => roles.map.ge
 check([...graph.get("PlayerDBManagerComponent")].filter(name => roles.map.get(name) === "APPLICATION")
   .every(name => ["AccountInitializationLogic", "AccountMigrationLogic"].includes(name)), "DB_LOGIN_BUSINESS_DEPENDENCY");
 try {
-  execFileSync(process.execPath, ["--test", path.join(__dirname, "tests/architecture_extract.test.cjs")], { encoding: "utf8" });
+  const inventory = JSON.parse(execFileSync(process.execPath,
+    [path.join(__dirname, "inventory/architecture_inventory.cjs"), "--summary"], {encoding:"utf8"}));
+  check(inventory.classCount === scripts.size, `INVENTORY_MISSING_SCRIPTS:${inventory.classCount}:${scripts.size}`);
+  execFileSync(process.execPath, ["--test", path.join(__dirname, "tests/architecture_extract.test.cjs"),
+    path.join(__dirname, "tests/audit_workspace.test.cjs")], { encoding: "utf8" });
 } catch (error) {
   failures.push(`EXTRACTOR_TESTS:${error.stdout || error.message}`);
 }

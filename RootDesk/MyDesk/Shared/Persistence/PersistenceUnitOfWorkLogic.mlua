@@ -26,6 +26,14 @@ script PersistenceUnitOfWorkLogic extends Logic
 			if target == nil or domainKey == "" or target.RestorePayload == nil then
 				return { ok = false, code = "PERSISTENCE_PARTICIPANT_INVALID", entries = entries }
 			end
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(domainKey)
+			if descriptor == nil or descriptor.componentType == nil or descriptor.componentType == "" then
+				return { ok = false, code = "PERSISTENCE_PARTICIPANT_INVALID", entries = entries }
+			end
+			if owner:GetComponent(descriptor.componentType) ~= target then
+				log_error("DE-PERSIST UOW_OWNERSHIP_MISMATCH key=" .. tostring(domainKey))
+				return { ok = false, code = "PERSISTENCE_PARTICIPANT_OWNERSHIP", entries = entries }
+			end
 			table.insert(entries, {
 				target = target,
 				domainKey = domainKey,

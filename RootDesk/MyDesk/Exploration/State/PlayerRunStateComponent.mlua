@@ -24,7 +24,7 @@ script PlayerRunStateComponent extends Component
 		if manual ~= nil and type(data.run.combatantSnapshots) == "table" then
 			local parties = type(manual.parties) == "table" and manual.parties or {}
 			local playerParty = parties[manual.playerPartyId or ""]
-			if playerParty ~= nil then
+			if type(playerParty) == "table" then
 				if type(playerParty.snapshots) ~= "table" then
 					playerParty.snapshots = data.run.combatantSnapshots
 				end
@@ -63,14 +63,15 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean IsNonNegativeInteger(any value)
 		-- Returns whether the current state satisfies the non negative integer condition.
-		return type(value) == "number" and value >= 0 and math.floor(value) == value
+		return type(value) == "number" and value >= 0 and _CoreSchemaLogic:IsRequestInteger(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRunMemberIds(any memberIds)
 		-- Validates run member ids before dependent work continues.
-		if type(memberIds) ~= "table" or #memberIds
-			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+		local expectedCount = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT")
+		if type(memberIds) ~= "table" or not _CoreSchemaLogic:IsDenseArray(memberIds, expectedCount)
+			or #memberIds ~= expectedCount then
 			return false
 		end
 		local seen = {}
@@ -116,9 +117,9 @@ script PlayerRunStateComponent extends Component
 			or not self:ValidateRunMemberIds(run.memberIds) or type(run.manual) ~= "table" then
 			return false
 		end
-		local playerParty = run.manual.parties ~= nil
+		local playerParty = type(run.manual.parties) == "table"
 			and run.manual.parties[run.manual.playerPartyId or ""] or nil
-		if playerParty == nil or type(playerParty.snapshots) ~= "table" then
+		if type(playerParty) ~= "table" or type(playerParty.snapshots) ~= "table" then
 			return false
 		end
 		-- Finished settlement must prove a real player/manual terminal cause (shared predicate).

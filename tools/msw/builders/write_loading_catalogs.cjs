@@ -1,6 +1,8 @@
 const fs = require('node:fs');
+const path = require('node:path');
 const crypto = require('node:crypto');
-const dir = 'RootDesk/MyDesk/Data/Catalogs/';
+const { readCsv, serializeCsv, existingTextFormat, parseGenerationArgs, finalizeOutputs,
+ invariant, indexBy } = require('./dataset_generation_support.cjs');
 const themes = [
  ['FOREST','910c3e23c6234c78be5e677d204b919f','숲을 향하여','Into the forest'],
  ['LAVA','2a234a546fb44317aef9b1a57e64d0d9','화산을 향하여','Into the volcano'],
@@ -18,29 +20,61 @@ const tips = {
 };
 // Save/locale IDs remain stable when the display theme changes.
 const stableId = id => id === "CANYON" ? "UNDERWATER" : id;
-function csv(rows) { return rows.map(r=>r.map(v=>/[",\n]/.test(v)?'"'+v.replaceAll('"','""')+'"':v).join(',')).join('\n')+'\n'; }
-fs.writeFileSync(dir+'LoadingScreenData.csv',csv([['themeId','ruid','nameKey'],...themes.map(([id,ruid])=>[id,ruid,'ui.loading.theme.'+stableId(id).toLowerCase()])]));
+function buildLoadingCatalogs(rootDir) {
+const dir = path.join(rootDir, 'RootDesk/MyDesk/Data/Catalogs/');
+const outputs = new Map();
+function output(name, headers, rows) {
+ outputs.set(name, serializeCsv(headers, rows, existingTextFormat(path.join(dir, name))));
+}
+output('LoadingScreenData.csv', ['themeId','ruid','nameKey'], themes.map(([id,ruid])=>({
+ themeId:id, ruid, nameKey:'ui.loading.theme.'+stableId(id).toLowerCase()
+})));
 if(!fs.existsSync(dir+'LoadingScreenData.userdataset')) {
  const d=JSON.parse(fs.readFileSync(dir+'LoadingTipData.userdataset','utf8')); const id=crypto.randomUUID();
  d.EntryKey='userdataset://'+id; d.ContentProto.Json.id=id; d.ContentProto.Json.name='LoadingScreenData';
- fs.writeFileSync(dir+'LoadingScreenData.userdataset',JSON.stringify(d,null,2)+'\n');
+ outputs.set('LoadingScreenData.userdataset',JSON.stringify(d,null,2)+'\n');
 }
 const locale=[['ui.loading.startup','원정대의 모험을 준비하는 중','Preparing your expedition']];
 for(const [id,,ko,en] of themes) locale.push(['ui.loading.theme.'+stableId(id).toLowerCase(),ko,en]);
-const rows=[['tipKey','routeTag','localeKey','weight','enabled']];
+const rows=[];
 for(const [pool,entries] of Object.entries(tips)) entries.forEach(([ko,en],i)=>{
  const key='ui.loading.tip.'+stableId(pool).toLowerCase()+'.'+(i+1);
- rows.push(['TIP_'+stableId(pool)+'_'+(i+1),pool,key,'1','true']);locale.push([key,ko,en]);
+ rows.push({tipKey:'TIP_'+stableId(pool)+'_'+(i+1),routeTag:pool,localeKey:key,weight:'1',enabled:'true'});
+ locale.push([key,ko,en]);
 });
-fs.writeFileSync(dir+'LoadingTipData.csv',csv(rows));
-// Append only this feature's locale namespace; preserve every unrelated row verbatim.
-const file=dir+'LocaleAdventureData.csv';
-const lines=fs.readFileSync(file,'utf8').trimEnd().split(/\r?\n/).filter(l=>!l.startsWith('ui.loading.'));
-const header=lines.shift();lines.push(...locale.map(([key,ko,en])=>csv([[key,'LOADING_SCREEN','Illustrated loading',ko,en]]).trimEnd()));
-lines.sort((a,b)=>a.split(',')[0].localeCompare(b.split(',')[0],'en'));
-fs.writeFileSync(file,header+'\n'+lines.join('\n')+'\n');
-const keys=dir+'ContentLocaleKeys.csv';
-const existing=fs.readFileSync(keys,'utf8').trimEnd().split(/\r?\n/);const kh=existing.shift();
-fs.writeFileSync(keys,kh+'\n'+[...new Set([...existing,...locale.map(x=>x[0])])].sort((a,b)=>a.localeCompare(b,'en')).join('\n')+'\n');
-fs.writeFileSync('Assets/Loading/manifest.json',JSON.stringify({generator:'image_gen.imagegen',date:'2026-09-10',themes:themes.map(([themeId,ruid])=>({themeId,ruid,...(themeId === 'CANYON' ? {source:'MSW official resource'} : {file:themeId.toLowerCase()+'.png'})})),bar:{file:'bar.png',ruid:'9c90236aa2d2448e9ebb0836e75025ed'}},null,2)+'\n');
-console.log('Loading catalogs: 5 themes, 14 tips, 20 locale keys.');
+output('LoadingTipData.csv', ['tipKey','routeTag','localeKey','weight','enabled'], rows);
+// Work on logical CSV records: physical-line filtering corrupts quoted multiline translations.
+const translations = readCsv(path.join(dir, 'LocaleAdventureData.csv'));
+invariant(['Key','Source','Note','ko','en'].every(key=>translations.headers.includes(key)), 'Loading locale headers missing');
+const kept = translations.rows.filter(row=>!row.Key.startsWith('ui.loading.'));
+kept.push(...locale.map(([Key,ko,en])=>({Key,Source:'LOADING_SCREEN',Note:'Illustrated loading',ko,en})));
+indexBy(kept, 'Key', 'loading locale');
+kept.sort((a,b)=>a.Key.localeCompare(b.Key,'en'));
+output('LocaleAdventureData.csv', translations.headers, kept);
+const keyTable = readCsv(path.join(dir, 'ContentLocaleKeys.csv'));
+invariant(keyTable.headers.length === 1 && keyTable.headers[0] === 'localeKey', 'Locale key header missing');
+const keys = [...new Set([...keyTable.rows.map(row=>row.localeKey), ...locale.map(row=>row[0])])];
+keys.sort((a,b)=>a.localeCompare(b,'en'));
+output('ContentLocaleKeys.csv', keyTable.headers, keys.map(localeKey=>({localeKey})));
+const manifest = readCsv(path.join(dir, 'DataSetManifestData.csv'));
+const entries = indexBy(manifest.rows, 'dataSetName', 'dataset manifest');
+invariant(entries.has('DataSetManifestData'), 'Manifest must describe itself');
+if (!entries.has('LoadingScreenData')) {
+ manifest.rows.push({dataSetName:'LoadingScreenData',category:'ASSET',primaryKey:'themeId',minRows:String(themes.length),
+  cardinalityMode:'MINIMUM',maintainerNote:'Illustrated loading screens keyed by canonical dungeon theme'});
+ // This is the exact manifest row count, not a relaxed runtime-content budget.
+ entries.get('DataSetManifestData').minRows = String(manifest.rows.length);
+}
+output('DataSetManifestData.csv', manifest.headers, manifest.rows);
+// Image provenance in Assets/Loading/manifest.json belongs to asset authoring, not catalog generation.
+return outputs;
+}
+
+if (require.main === module) {
+ const rootDir = path.resolve(__dirname, '../../..');
+ const liveDir = path.join(rootDir, 'RootDesk/MyDesk/Data/Catalogs');
+ const mode = parseGenerationArgs(process.argv.slice(2), {rootDir,liveDir});
+ const outputs = buildLoadingCatalogs(rootDir);
+ console.log(JSON.stringify(finalizeOutputs({liveDir,outputs,mode,label:'loading-catalogs'}),null,2));
+}
+module.exports = { buildLoadingCatalogs };

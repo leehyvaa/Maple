@@ -133,7 +133,7 @@ script ResourceLedgerDomainLogic extends Logic
 		end
 		for itemId, rawAmount in pairs(entries) do
 			if itemId ~= "schemaVersion" then
-				if type(rawAmount) ~= "number" or rawAmount < 0 then
+				if not _CoreSchemaLogic:IsFiniteInteger(rawAmount, 0, 9007199254740991) then
 					return { ok = false, code = "LEDGER_AMOUNT_INVALID", itemId = itemId }
 				end
 				-- Routing is resolved before the zero check, not after. A zero-amount row is a no-op
@@ -144,7 +144,7 @@ script ResourceLedgerDomainLogic extends Logic
 				if store ~= "GOLD" and store ~= "WALLET" and store ~= "STACKABLE" then
 					return { ok = false, code = "LEDGER_UNKNOWN_ITEM", itemId = itemId }
 				end
-				local amount = math.floor(rawAmount)
+				local amount = rawAmount
 				if amount > 0 then
 					if store == "GOLD" then
 						gold += amount

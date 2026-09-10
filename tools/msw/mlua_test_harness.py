@@ -80,6 +80,12 @@ def create_harness():
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }
     _PersistenceRuntimePolicyCatalogLogic = { GetInteger = function() return 64 end }
     ''')
+    # Native catalog access is a test port; use the authored mapping instead of weakening UoW ownership.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        descriptors = {row['domainKey']: {'componentType': row['componentType']}
+                       for row in csv.DictReader(rows) if row['enabled'] == 'true'}
+    lua.globals()._PersistenceDomainRegistryLogic.GetDescriptor = (
+        lambda _, key: lua.table_from(descriptors[key]) if key in descriptors else None)
     for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',

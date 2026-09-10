@@ -11,6 +11,7 @@ local function account()
     owner.GetComponent=function(self,name)
         if name=='script.PlayerDBManagerComponent' then return manager end
         if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
+        if name=='script.PlayerResourceComponent' then return self.resources end
     end
     manager.BlockUnsafeSaves=function() manager.RequestReady=false; manager.LoadSucceeded=false end
     return owner,manager,coordinator
@@ -21,6 +22,7 @@ for _, settlementSucceeds in ipairs({false,true}) do
     local owner, manager, coordinator = account()
     local target = {PayloadJson='100'}
     target.RestorePayload=function(self,payload) self.PayloadJson=payload end
+    owner.resources=target -- The participant is the owner's actual Resources aggregate, not an unrelated table.
     manager.MarkDomainsDirty=function() end
     local durable, crystal, receipt = '100', 10, false
     manager.SaveDomainsAtomicAndWait=function() if settlementSucceeds then durable=target.PayloadJson end; return settlementSucceeds end

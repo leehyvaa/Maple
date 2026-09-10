@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { stripMluaForScan, extractDependencies } = require("../lib/audit_mlua_extract.cjs");
+const { extractDependencies } = require("../lib/audit_mlua_extract.cjs");
 const { loadClassRoles, roleOf: roleOfRegistry } = require("../lib/audit_roles.cjs");
 
 const root = path.resolve(__dirname, "..", "..", "..");
@@ -18,11 +18,11 @@ const roleOf = (name) => roleOfRegistry(name, roleRegistry);
 const classes = new Map();
 for (const file of walk(sourceRoot)) {
   const text = fs.readFileSync(file, "utf8");
-  const declaration = text.match(/\bscript\s+([A-Za-z0-9_]+)\s+extends\s+([A-Za-z0-9_]+)/);
+  const declaration = text.match(/^\s*script\s+([A-Za-z0-9_]+)(?:\s+extends\s+([A-Za-z0-9_]+))?/m);
   if (!declaration) continue;
   classes.set(declaration[1], {
     name: declaration[1],
-    parent: declaration[2],
+    parent: declaration[2] || "",
     role: roleOf(declaration[1]),
     file: path.relative(root, file).replaceAll("\\", "/"),
     lines: text.split(/\r?\n/).length,
@@ -35,14 +35,11 @@ for (const file of walk(sourceRoot)) {
   });
 }
 
+const classNames = new Set(classes.keys());
 for (const entry of classes.values()) {
   if (classes.has(entry.parent) && entry.parent !== entry.name) entry.dependencies.add(entry.parent);
-  const stripped = stripMluaForScan(entry.text);
-  for (const dep of extractDependencies(entry.text, entry.name, new Set(classes.keys()))) {
+  for (const dep of extractDependencies(entry.text, entry.name, classNames)) {
     entry.dependencies.add(dep);
-  }
-  for (const match of entry.text.matchAll(/GetComponent\("script\.([A-Za-z0-9_]+)"\)/g)) {
-    if (classes.has(match[1]) && match[1] !== entry.name) entry.dependencies.add(match[1]);
   }
 }
 

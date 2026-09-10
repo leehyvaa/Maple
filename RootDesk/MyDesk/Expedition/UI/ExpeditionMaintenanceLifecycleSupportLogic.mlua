@@ -242,8 +242,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
 		view.ReleaseConfirm.Enable = true
 		view.ReleaseConfirmButton.Entity.Enable = false
+		local requestId = "market-release-quote-" .. _UtilLogic:NewGuid()
+		view._T.maintenanceRequestIds = view._T.maintenanceRequestIds or {}
+		view._T.maintenanceRequestIds.MarketReleaseQuote = requestId
 		_GameRequestBridgeMarketLogic:RequestGetMarketReleaseQuote(view.Bridge, view.SelectedCharacterId,
-			"market-release-quote-" .. _UtilLogic:NewGuid())
+			requestId)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportConfirmRelease(string sessionKey)
@@ -256,8 +259,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view.PendingReleaseVersion <= 0 or view.SelectedCharacterId == "" or view.Bridge == nil then return end
 		view.ReleaseConfirmButton.Entity.Enable = false
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
+		local requestId = "market-release-" .. _UtilLogic:NewGuid()
+		view._T.maintenanceRequestIds = view._T.maintenanceRequestIds or {}
+		view._T.maintenanceRequestIds.ReleaseCharacter = requestId
 		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(view.Bridge, view.SelectedCharacterId,
-			view.PendingReleaseVersion, "market-release-" .. _UtilLogic:NewGuid())
+			view.PendingReleaseVersion, requestId)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportCancelRelease(string sessionKey)
@@ -266,6 +272,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.ReleaseConfirm.Enable = false
 		view.PendingReleaseVersion = 0
 		view.PendingCharacterAction = ""
+		local requestIds = view._T.maintenanceRequestIds or {}
+		requestIds.MarketReleaseQuote = nil
 	end
 	@ExecSpace("ClientOnly")
 	method boolean SupportHandleCharacterActionResult(string sessionKey, string operation, table envelope)
@@ -310,7 +318,9 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.PendingReleaseVersion = 0
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
 				.. tostring(payload.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-			view.Bridge:RequestLoadCached("ui-load-" .. _UtilLogic:NewGuid(), false)
+			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
+			view._T.maintenanceLoadId = requestId
+			view.Bridge:RequestLoadCached(requestId, false)
 		else
 			view.Snapshot = payload
 			view:RefreshDynamicSelections()
@@ -689,6 +699,12 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		local returnRoute = view.ReturnRoute
 		view.ReturnRoute = "PRODUCT_HOME"
+		view._T.maintenanceLoadId = ""
+		view._T.maintenanceRequestIds = {}
+		view.PendingReleaseVersion = 0
+		view.PendingCharacterAction = ""
+		if isvalid(view.ReleaseConfirm) then view.ReleaseConfirm.Enable = false end
+		if isvalid(view.PromotionConfirmPopup) then view.PromotionConfirmPopup.Enable = false end
 		view.SnapshotLoadSerial += 1
 		view.AvatarApplySerial += 1
 		if view.AvatarSettleTimerId > 0 then

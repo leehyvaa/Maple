@@ -306,6 +306,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
+		-- A new visit cannot inherit confirmation state or request ownership from the prior route.
+		self._T.maintenanceRequestIds = {}
+		self.PendingReleaseVersion = 0
+		self.PendingCharacterAction = ""
+		if isvalid(self.ReleaseConfirm) then self.ReleaseConfirm.Enable = false end
+		if isvalid(self.PromotionConfirmPopup) then self.PromotionConfirmPopup.Enable = false end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpen("default")
 	end
 
@@ -1051,6 +1057,17 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 		end
 		local operation = event.Action
+		if operation == "Load" then
+			local expectedId = tostring(self._T.maintenanceLoadId or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			self._T.maintenanceLoadId = ""
+		elseif operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
+			local requestIds = self._T.maintenanceRequestIds or {}
+			local expectedId = tostring(requestIds[operation] or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			-- Consume before handling success/failure so duplicates cannot replay UI side effects.
+			requestIds[operation] = nil
+		end
 		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
 				"default", operation, envelope) then return end
 		if envelope.ok ~= true then
@@ -1099,7 +1116,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 				log("DE-MAINT DISMANTLE_RESULT code=" .. tostring(envelope.code))
 			end
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
-			self.Bridge:RequestLoadCached("ui-load-" .. _UtilLogic:NewGuid(), false)
+			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
+			self._T.maintenanceLoadId = requestId
+			self.Bridge:RequestLoadCached(requestId, false)
 		end
 	end
 	@ExecSpace("ClientOnly")
@@ -1111,6 +1130,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void ResetSession()
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		self._T.maintenanceRequestIds = {}
+		self.PendingReleaseVersion = 0
+		self.PendingCharacterAction = ""
+		if isvalid(self.ReleaseConfirm) then self.ReleaseConfirm.Enable = false end
+		if isvalid(self.PromotionConfirmPopup) then self.PromotionConfirmPopup.Enable = false end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportResetSession("default")
 	end
 

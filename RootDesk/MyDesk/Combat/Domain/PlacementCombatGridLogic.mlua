@@ -72,7 +72,7 @@ script PlacementCombatGridLogic extends Logic
 			local point = self:Cell(cell)
 			unit.gridQ, unit.gridR = point.q, point.r
 			unit.rangeCells = 1
-			unit.positionMilli = math.floor(self:Cell(cell).x * 10)
+			unit.positionMilli = math.floor(point.x * 10)
 			unit.nextCellMoveTick = 1
 			unit.knockbackMilli = 0
 		end
@@ -145,7 +145,7 @@ script PlacementCombatGridLogic extends Logic
 			unit.cell = nextCell
 			local point = self:Cell(nextCell)
 			unit.gridQ, unit.gridR = point.q, point.r
-			unit.positionMilli = math.floor(self:Cell(nextCell).x * 10)
+			unit.positionMilli = math.floor(point.x * 10)
 			ctx.pushCue({type = "CELL_MOVE", tick = ctx.tick, unitId = unit.id, fromCell = fromCell, cell = nextCell})
 		end
 		return true
@@ -155,9 +155,11 @@ script PlacementCombatGridLogic extends Logic
 	method table Candidates(table units, table source, string team)
 		-- Enemy effects and attacks share the same one-cell boundary; ally support keeps its rules.
 		local result = {}
+		if team ~= source.team then self:EnsureGeometry() end
+		local distances = self.Distances ~= nil and self.Distances[source.cell] or nil
 		for _, candidate in ipairs(units) do
 			if candidate.alive and candidate.team == team
-				and (team == source.team or self:Distance(source.cell, candidate.cell) == 1) then
+				and (team == source.team or (distances ~= nil and distances[candidate.cell] == 1)) then
 				table.insert(result, candidate)
 			end
 		end

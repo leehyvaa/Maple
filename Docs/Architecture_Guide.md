@@ -755,3 +755,33 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 각인·임무/업적·출정 조회/편성은 공통 요청 세션의 ID·닫힘·12초 만료·조회 복구 계약을 사용한다. 출정은 개요/대원 범위도 비교한다. 변경 명령은 무응답만으로 자동 재전송하지 않는다.
 
 `ChampionsReplayArchiveStorageLogic.SaveChampionshipReplay`는 manifest와 사용/미사용 조각을 최대 20개 키의 동일 원자 저장에 포함한다. 미사용 조각은 빈 값으로 대체해 동시 덮어쓰기와 안전하게 정리한다. 빈 키의 물리 삭제는 최종 삭제 경로가 담당한다.
+
+### 객체 소유권·입력 불변식 보강 (2026-09-10)
+
+`PersistenceUnitOfWorkLogic.Begin`은 도메인 이름만 신뢰하지 않는다. `PersistenceDomainRegistryLogic`의 descriptor에 선언된 componentType을 소유 Entity에서 조회하여 participant의 실제 target과 같아야 시작한다. 다른 계정 객체 또는 잘못 붙인 도메인 이름은 mutation 전에 거부한다. 테스트 더블도 `PersistenceDomainData.csv`의 동일 매핑과 실제 소유 객체를 제공해야 한다.
+
+`CoreSchemaLogic.IsDenseArray`는 Lua의 `#table`을 연속성 증거로 사용하지 않는다. 유효한 양의 정수 키의 개수와 최댓값이 같아야 한다. 따라서 빈 배열과 false 원소는 허용하면서, 내부 인덱스가 빠진 배열은 테이블 생성 방식과 무관하게 거부한다. 우선순위 큐의 `Peek`도 false 데이터와 빈 큐(nil)를 구분한다.
+
+활성 탐험 저장의 버전은 `CoreSchemaLogic.IsRequestInteger` 범위의 비음수 정수여야 하며, 중첩 manual/party 값의 형식을 검사한 뒤 접근한다. 저장 검증을 통과한 버전이 클라이언트 요청의 expectedVersion 범위 밖이 되는 불일치를 허용하지 않는다. 원장의 수량 및 골드·지갑 변경은 소수·비유한 값·잘못된 저장 종류·합산 범위 초과를 검증한다. 에너지 수치가 같아도 회복 예약 시각이 바뀌면 dataVersion을 갱신하여 화면 캐시가 이전 예약을 재사용하지 않는다.
+
+카탈로그의 `MasterDataValueLogic.IsInteger`는 양·음의 무한대도 명시적으로 거부한다. CSV 숫자 변환이 오버플로되어도 유효한 초기 재화나 정렬 순서로 게시하지 않는다. `ResourceLedgerCatalogLogic.FindInvalidAttachmentEntry`는 공용 `CoreSchemaLogic.IsRequestInteger`와 비음수 조건으로 실제 지급 분류기와 같은 범위를 사용한다. 로딩 때 허용한 보상량을 수령 때만 거부하는 기준 불일치를 없애며, 프로토콜 최댓값을 카탈로그에 다시 복사하지 않는다. 지급량·밸런스 변경이 아니라 이미 존재하는 정수 프로토콜의 검증 경계를 맞춘 것이다.
+
+### UI 조회 응답의 방문 소유권 (2026-09-10)
+
+정비 화면은 Load 요청 ID를 캐시 조회 호출 **전에** 기록한다. 동기 캐시 적중, 늦은 응답, 화면 재방문이 같은 요청 소유권을 사용한다. 본부의 편의·기록·시즌·자원·기능 조회는 operation별 최신 요청 ID와 요청한 화면을 함께 대조한다. 전역 Load는 본부 bootstrap 요청만 수용한다. 화면 reset/종료 시 방문별 ID를 비운다. 시즌 열기와 수동 새로고침은 `RefreshSeason` 하나로 발행·상관관계를 관리한다.
+
+본부의 `GetLeague`와 리그 티켓 충전·챔피언스 등록/대기/라운드 제출도 요청 ID와 요청한 내부 화면을 함께 대조한다. 성공·실패 모두 첫 일치 응답에서 ID를 소비한다. 내부 탭을 떠나는 `Navigate`에서도 화면에 속한 조회·변경 ID를 폐기하므로, 같은 탭에 돌아온 후 이전 응답이 프로필 설정이나 자동 리플레이를 열지 못한다. 화면에 종속되지 않는 기능 조회는 내부 탭 전환 중에도 유지한다. `Open`은 화면 소유권을 확정한 다음 조회를 발행한다. 내부 화면에서 HOME으로 뒤로 가기·닫기를 할 때와 SCOUT·MAILBOX의 본부 배경을 복원할 때 모두 `Open("HOME")`으로 새 조회 방문을 시작한다. 배경 복원의 입력 소유권은 State가 먼저 복원하며, State가 구체적인 본부 UI를 역참조하지 않는다. 기능 조회는 HOME 열기가 소유하고, 일회성 버튼 연결 단계에서는 중복 발행하지 않는다.
+
+정비의 `MarketReleaseQuote`와 `ReleaseCharacter`는 발행 전에 ID를 기록하고 첫 일치 응답만 적용한다. 열기·reset·닫기·종료는 이전 판매 버전, 진행 중 화면 동작, 판매/승급 확인 팝업을 비운다. 판매 확인을 취소하면 진행 중 견적의 UI 소유권을 무효화한다. 이는 서버에서 이미 처리 중인 변경 명령을 취소하거나 자동 재전송하는 계약이 아니다.
+
+오디오·디스플레이 저장 실패 응답은 현재 요청 ID를 먼저 소비하고 재시도를 예약한다. 같은 실패 응답을 다시 받아도 재시도 예산을 중복 소비하지 않는다. `GameRequestBridgeComponent`의 Load 재시도는 `_T.loadRetries`에서 요청 ID별 타이머와 횟수를 관리한다. 완료된 요청의 타이머만 취소하고 다른 화면의 대기는 보존한다. 타이머 대기 중 중복 실패는 예산을 소비하지 않으며, 재시도를 예약하지 못하거나 한도를 소진하면 원래 ID의 실패를 UI에 전달한다. 콜백은 컴포넌트 속성 접근 전에 `isvalid`를 검사하고, 종료 시 모든 타이머와 이미 대기열에 들어간 콜백의 소유권을 해제한다. 도움말 reset은 문맥 팝업도 닫고, 파티 HUD 종료는 sink의 핸들러 참조도 해제한다. 같은 음량 상태의 재수신은 재생 중 SFX를 다시 갱신하지 않는다.
+
+### 전투 계산·생성 도구·검사 범위 (2026-09-10)
+
+`PlacementCombatGridLogic`은 초기 배치와 실제 이동 때 이미 계산한 좌표를 재사용한다. 적 대상 수집은 거리 행을 한 번 조회하며 대상별 Distance 메서드 디스패치를 반복하지 않는다. 후보 순서·거리·경로 탐색·난수 소비와 배치 규칙은 유지한다. 호출 횟수 검사는 FPS 벤치마크와 구분한다.
+
+`write_loading_catalogs.cjs`는 기본 dry-run이며 `--publish`로만 원본을 갱신한다. 공용 CSV 파서로 여러 줄 번역을 보존하고 출력 다섯 파일을 모두 계획한 뒤 공용 staging/publish 트랜잭션으로 적용한다. LoadingScreenData와 manifest 자체의 정확한 행 수를 함께 등록한다. 이미지 생성 출처 manifest는 카탈로그 생성기의 수정 대상이 아니다.
+
+고아 코드블록 검사는 RootDesk의 정확한 디렉터리 경계를 사용한다. 루트의 `.git`, `.builder-work`, `.ai-bridge` 개발 작업물은 제외하지만 RootDesk-backup 같은 형제 폴더와 다른 숨김 폴더의 실제 고아 파일은 계속 거부한다. 아키텍처 인벤토리는 extends 없는 Struct도 포함하고 주석 속 컴포넌트 이름을 의존성으로 세지 않는다. 릴리스 감사는 임시 파일을 만드는 `tools/msw/tests/*.test.cjs`를 라이브 데이터 생성기로 분류하지 않는다.
+
+통합 호스트 검사는 `node tools/msw/tests/run_architecture_review.cjs`로 실행한다. lupa가 격리 설치되어 있으면 `--lua-deps <경로>`를 사용한다. 이 검사는 실제 mLua 본문을 실행하되 네이티브·저장 포트는 테스트 더블이며, Maker 빌드와 실제 Play 검증을 대체하지 않는다. 이번 변경과 잔여 설계 부채는 `Docs/Operations/Architecture_Review_2026-09-10.md`에 기록한다.

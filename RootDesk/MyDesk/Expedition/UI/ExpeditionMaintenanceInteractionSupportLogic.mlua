@@ -158,6 +158,10 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then
 			return
 		end
+		view._T.maintenanceLoadId = ""
+		view._T.maintenanceRequestIds = {}
+		view.PendingReleaseVersion = 0
+		view.PendingCharacterAction = ""
 		if view.AvatarSettleTimerId > 0 then
 			_TimerService:ClearTimer(view.AvatarSettleTimerId)
 			view.AvatarSettleTimerId = 0
@@ -169,6 +173,12 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
+		view._T.maintenanceLoadId = ""
+		view._T.maintenanceRequestIds = {}
+		view.PendingReleaseVersion = 0
+		view.PendingCharacterAction = ""
+		if isvalid(view.ReleaseConfirm) then view.ReleaseConfirm.Enable = false end
+		if isvalid(view.PromotionConfirmPopup) then view.PromotionConfirmPopup.Enable = false end
 
 		-- Disconnects every management control so UI reloads cannot accumulate duplicate callbacks.
 		if view.AvatarSettleTimerId > 0 then
@@ -407,6 +417,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 		-- Opens behind an avatar cover while all owned appearances are warmed into the session cache.
 		view.ReturnRoute = "PRODUCT_HOME"
+		view._T.maintenanceRequestIds = {}
+		view.PendingReleaseVersion = 0
+		view.PendingCharacterAction = ""
 		view.ScreenRoot.Enable = true
 		view.SnapshotLoadSerial += 1
 		view.AvatarApplySerial += 1
@@ -425,7 +438,10 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			end
 		end
 		if view.Bridge ~= nil then
-			view.Bridge:RequestLoadCached("ui-open-" .. _UtilLogic:NewGuid(), false)
+			local requestId = "ui-open-" .. _UtilLogic:NewGuid()
+			-- RequestLoadCached can publish synchronously on a cache hit, so record ownership first.
+			view._T.maintenanceLoadId = requestId
+			view.Bridge:RequestLoadCached(requestId, false)
 		end
 	end
 

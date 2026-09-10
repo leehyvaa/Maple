@@ -281,7 +281,8 @@ script ResourceLedgerCatalogLogic extends Logic
 					if not self:Contains(itemId) then
 						return tostring(itemId)
 					end
-					if type(amount) ~= "number" or amount < 0 or math.floor(amount) ~= amount then
+					-- Match the payout boundary so an accepted attachment cannot fail only at claim time.
+					if not _CoreSchemaLogic:IsRequestInteger(amount) or amount < 0 then
 						return tostring(itemId) .. "#amount"
 					end
 				end

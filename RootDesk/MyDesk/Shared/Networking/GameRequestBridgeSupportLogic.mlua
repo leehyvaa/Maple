@@ -193,12 +193,12 @@ script GameRequestBridgeSupportLogic extends Logic
 			local envelope = _HttpService:JSONDecode(payloadJson)
 			retryPolicy = envelope ~= nil and envelope.retryPolicy or nil
 		end
-		if retryPolicy ~= nil then
-			bridge:ScheduleLoadRetry(clientActionId, retryPolicy)
+		if retryPolicy ~= nil and bridge:ScheduleLoadRetry(clientActionId, retryPolicy) then
 			return
 		end
+		-- A terminal result (including retry exhaustion) must reach its exact UI owner.
+		if operation == "Load" then bridge:CancelLoadRetry(clientActionId) end
 		if operation == "Load" and ok then
-			bridge.LoadRetryCount = 0
 			bridge.SnapshotCacheValid = true
 			bridge.CachedSnapshotJson = payloadJson or ""
 			bridge.CachedSnapshotVersion = currentVersion

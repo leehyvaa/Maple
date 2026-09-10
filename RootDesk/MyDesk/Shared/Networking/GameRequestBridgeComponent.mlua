@@ -31,10 +31,6 @@ script GameRequestBridgeComponent extends Component
 
 	property integer ResultSequence = 0
 
-	property integer LoadRetryCount = 0
-
-	property integer LoadRetryTimerId = 0
-
 	property boolean SnapshotCacheValid = false
 
 	property string CachedSnapshotJson = ""
@@ -127,25 +123,48 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ScheduleLoadRetry(string requestId, table retryPolicy)
-		-- Retries bootstrap load through the session RPC without creating a support/session dependency cycle.
+	method boolean ScheduleLoadRetry(string requestId, table retryPolicy)
+		-- Each read keeps its own timer and budget: bootstrap and screen loads can overlap.
 		if retryPolicy == nil or (retryPolicy.maxAttempts or 0) <= 0
 			or (retryPolicy.delayMs or 0) <= 0 or (retryPolicy.millisecondsPerSecond or 0) <= 0
-			or self.LoadRetryCount >= retryPolicy.maxAttempts then
-			return
+			or requestId == nil or requestId == "" then
+			return false
 		end
-		self.LoadRetryCount += 1
-		if self.LoadRetryTimerId > 0 then
-			_TimerService:ClearTimer(self.LoadRetryTimerId)
+		self._T.loadRetries = self._T.loadRetries or {}
+		local retry = self._T.loadRetries[requestId]
+		if retry == nil then
+			retry = { attempts = 0, timerId = 0 }
+			self._T.loadRetries[requestId] = retry
 		end
-		local retryActionId = requestId
-		if retryActionId == nil or retryActionId == "" then
-			retryActionId = "load-retry-" .. _UtilLogic:NewGuid()
-		end
-		self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
-			self.LoadRetryTimerId = 0
-			_GameRequestBridgeSessionLogic:RequestLoad(self, retryActionId)
+		-- Duplicate failure deliveries while waiting do not consume another attempt.
+		if retry.timerId > 0 then return true end
+		if retry.attempts >= retryPolicy.maxAttempts then return false end
+		retry.attempts += 1
+		retry.timerId = _TimerService:SetTimerOnce(function()
+			if not isvalid(self) then return end
+			if (self._T.loadRetries or {})[requestId] ~= retry then return end
+			retry.timerId = 0
+			_GameRequestBridgeSessionLogic:RequestLoad(self, requestId)
 		end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
+		return retry.timerId > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelLoadRetry(string requestId)
+		local retries = self._T.loadRetries or {}
+		local retry = retries[requestId]
+		if retry == nil then return end
+		retries[requestId] = nil
+		if retry.timerId > 0 then _TimerService:ClearTimer(retry.timerId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		local retries = self._T.loadRetries or {}
+		self._T.loadRetries = {}
+		for _, retry in pairs(retries) do
+			if retry.timerId > 0 then _TimerService:ClearTimer(retry.timerId) end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

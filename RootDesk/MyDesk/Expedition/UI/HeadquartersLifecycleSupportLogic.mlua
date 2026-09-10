@@ -93,8 +93,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				table.insert(view.Handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId })
 			end
 		end
-		local bridge = view:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid()) end
 		local scoutPath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton"
 		local scoutEntity = _EntityService:GetEntityByPath(scoutPath)
 		if isvalid(scoutEntity) then
@@ -296,6 +294,12 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view == nil then
 			return
 		end
+		-- Outstanding reads belong to the screen visit, not the Logic lifetime. Keep button
+		-- wiring intact while invalidating replies that can arrive after another screen takes over.
+		view._T.hqReadIds = {}
+		view._T.hqReadScreens = {}
+		view._T.hqMutationIds = {}
+		view._T.hqMutationScreens = {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -305,6 +309,10 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view == nil then
 			return
 		end
+		view._T.hqReadIds = {}
+		view._T.hqReadScreens = {}
+		view._T.hqMutationIds = {}
+		view._T.hqMutationScreens = {}
 		if type(view.Handlers) ~= "table" then
 			return
 		end

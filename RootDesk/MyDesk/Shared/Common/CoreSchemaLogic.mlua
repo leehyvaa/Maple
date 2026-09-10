@@ -193,12 +193,15 @@ script CoreSchemaLogic extends Logic
 		-- Reject sparse indices and object keys rather than letting ipairs silently drop them.
 		if type(values) ~= "table" then return false end
 		local count = 0
+		local lastIndex = 0
 		for key, _ in pairs(values) do
 			if not self:IsFiniteInteger(key, 1, maximum) then return false end
 			count = count + 1
+			if key > lastIndex then lastIndex = key end
 			if count > maximum then return false end
 		end
-		return count == #values
+		-- Lua's length is only a border for sparse tables; count == #values can still hide holes.
+		return count == lastIndex
 	end
 
 	@ExecSpace("ServerOnly")
