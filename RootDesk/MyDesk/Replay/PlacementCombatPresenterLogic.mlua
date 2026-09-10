@@ -270,6 +270,13 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
 		if self.Active and not _CombatReplayDirectorLogic.IsPaused then
 			for unitId, record in pairs(self.Units or {}) do
+				if (record.attackRemaining or 0) > 0 then
+					record.attackRemaining = math.max(0, record.attackRemaining - delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
+					if record.attackRemaining == 0 and not record.dead and not record.moving and (record.skillRemaining or 0) <= 0 then
+						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, false, 1)
+						else self:MonsterState(record, "stand") end
+					end
+				end
 				if (record.skillRemaining or 0) > 0 then
 					record.skillRemaining = math.max(0, record.skillRemaining - delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
 					if record.skillRemaining == 0 then
@@ -308,7 +315,7 @@ script PlacementCombatPresenterLogic extends Logic
 				for _, record in pairs(self.Units or {}) do
 					if record.entity == move.entity and record.moving and not record.dead then
 						record.moving = false
-						if (record.skillRemaining or 0) > 0 then continue end
+						if (record.skillRemaining or 0) > 0 or (record.attackRemaining or 0) > 0 then continue end
 						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
 						else self:MonsterState(record, "stand") end
 					end
@@ -382,10 +389,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self.Timers[key] = nil
 			log("DE-PLACEMENT CUE_HIDE unit=" .. unitId)
 			if isvalid(record.cueText) then record.cueText.Enable = false end
-			if record.dead or record.moving or (record.skillRemaining or 0) > 0 then return end
-			if record.avatar then
-				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
-			else self:MonsterState(record, "stand") end
+			-- Labels have no ownership of actor motion; damage text must not cancel an attack.
 		end, 0.55)
 	end
 
@@ -401,6 +405,8 @@ script PlacementCombatPresenterLogic extends Logic
 			visual.coreActionCandidate, visual.coreActionCandidate, SpriteAnimClipPlayType.Onetime, 1)
 		if not played then return end
 		record.moving = false
+		record.attackRemaining = 0
+		record.windupTarget = nil
 		record.skillRemaining = 0.6
 		local effect = record.skillEffect
 		effect.Enable = false
@@ -430,7 +436,7 @@ script PlacementCombatPresenterLogic extends Logic
 			if record.avatar and (record.skillRemaining or 0) > 0 then return end
 			if record.avatar then
 				record.entity.AvatarGUIRendererComponent.FlipX = right
-				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Walk, true, 1)
+				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Walk, false, 1)
 			else
 				record.entity.SpriteGUIRendererComponent.FlipX = right
 				self:MonsterState(record, "move")
@@ -443,7 +449,15 @@ script PlacementCombatPresenterLogic extends Logic
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source, target = self.Units[cue.sourceId], self.Units[cue.targetId]
 			if source ~= nil and not source.dead then
+				-- WINDUP starts the swing; its matching hit cue must not restart the same swing.
+				if kind == "ATTACK" and source.windupTarget == cue.targetId then
+					source.windupTarget = nil
+					log("DE-PLACEMENT ATTACK_CONTINUED unit=" .. cue.sourceId)
+					return
+				end
+				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
 				if (source.skillRemaining or 0) > 0 then return end
+				source.attackRemaining = math.max(0.6, ((cue.windupTicks or 0) + (cue.recoveryTicks or 0)) * (cue.stepMs or 100) / 1000)
 				source.moving = false
 				if target ~= nil then
 					local right = _PlacementCombatGridLogic:Cell(target.cell).x >= _PlacementCombatGridLogic:Cell(source.cell).x
