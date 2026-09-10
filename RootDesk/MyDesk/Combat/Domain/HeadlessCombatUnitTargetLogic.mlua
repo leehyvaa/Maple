@@ -58,6 +58,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			or equipment.rangeMilli
 			or weapon.rangeMilli
 			or 0
+		-- Equipped data takes precedence over empty legacy snapshot fields.
+		if (equipment.rangeMilli or 0) > 0 then rangeMilli = equipment.rangeMilli end
 		if rangeMilli <= 0 and snapshot.attackRange ~= nil then
 			if type(snapshot.attackRange) == "number" then
 				rangeMilli = math.floor(snapshot.attackRange * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
@@ -237,6 +239,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				id = spec.id,
 					monsterId = spec.monsterId or spec.id,
 					team = "MONSTER",
+					rangeCells = spec.rangeCells or 1,
 					stableIndex = stableIndexOffset + index,
 				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
 				defense = spec.defense or defaultDefense,
@@ -374,7 +377,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		-- Converts one squad snapshot into a deterministic combat unit while retaining its display name.
 		local stats = snapshot.stats or {}
 		local equipment = snapshot.equipmentBonuses or {}
-		local basicMagical = (equipment.attackType or "") == "MAGICAL"
+		local basicMagical = equipment.attackType == "MAGICAL" or equipment.attackType == "MAGIC"
 		local skillBundle = self:BuildPartyUnitSkillBundle(snapshot, index, profile.ownerIndex, basicMagical,
 			basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick)
 		local skillChoice = skillBundle.skillChoice
@@ -392,6 +395,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			id = "C0" .. tostring(index), characterId = snapshot.characterId,
 			displayName = snapshot.displayName or snapshot.baseName or snapshot.name or snapshot.characterId,
 			team = "PARTY", stableIndex = index,
+			rangeCells = 1 + math.max(0, math.floor(equipment.rangeBonusCells or 0)),
 			hp = math.max(entryMinHp, math.min(maxHp, startingHp)), maxHp = maxHp,
 			attack = combatStats.attack, magic = combatStats.magic, intStat = combatStats.intStat,
 			stats = stats, modifiers = snapshot.modifiers or {},
@@ -425,7 +429,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "",
 			statuses = {}, shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
 			skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
-			attackIntervalMs = equipment.attackIntervalMs
+			attackIntervalMs = (equipment.attackIntervalMs or 0) > 0 and equipment.attackIntervalMs
 				or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
 			basicSkill = basicSkill,
 			appearanceCode = snapshot.appearanceCode,

@@ -24,25 +24,27 @@ class GameplayArchitectureTests(unittest.TestCase):
                 calls = calls + 1
                 return distance(self, first, second)
             end
-            for sourceCell = 1, 33 do
+            for sourceCell = 1, grid.CellCount do
+              for range = 1, 3 do
                 local units = {}
-                for cell = 1, 33 do
+                for cell = 1, grid.CellCount do
                     table.insert(units, {id='U'..cell, cell=cell, team='ENEMY', alive=cell%3~=0})
                 end
-                local source = {cell=sourceCell, team='PARTY'}
+                local source = {cell=sourceCell, team='PARTY', rangeCells=range}
                 local expected, a = {}, grid:Cell(sourceCell)
                 for _, unit in ipairs(units) do
                     local b = grid:Cell(unit.cell)
                     local q,r = a.q-b.q, a.r-b.r
                     local expectedDistance = math.max(math.abs(q), math.abs(r), math.abs(q+r))
                     assert(distance(grid, sourceCell, unit.cell) == expectedDistance)
-                    if unit.alive and expectedDistance == 1 then table.insert(expected,unit) end
+                    if unit.alive and expectedDistance <= range then table.insert(expected,unit) end
                 end
                 local actual = grid:Candidates(units, source, 'ENEMY')
                 assert(#actual == #expected)
                 for i = 1, #expected do assert(actual[i] == expected[i]) end
                 source.team = 'ENEMY'
-                assert(#grid:Candidates(units, source, 'ENEMY') == 22)
+                assert(#grid:Candidates(units, source, 'ENEMY') == grid.CellCount-math.floor(grid.CellCount/3))
+              end
             end
             assert(calls == 0, 'candidate filtering still dispatches Distance for every unit')
         """)
@@ -50,15 +52,17 @@ class GameplayArchitectureTests(unittest.TestCase):
     def test_grid_initialization_reuses_each_computed_point(self):
         h = create_harness()
         h.load_class("PlacementCombatGridLogic")
+        h.load_class("PlacementCombatManaLogic")
         h.lua.execute("""
             local grid = _PlacementCombatGridLogic
-            local units = {{id='a',team='PARTY'}, {id='b',team='PARTY'}, {id='c',team='PARTY'},
+            local units = {{id='a',team='PARTY',rangeCells=3}, {id='b',team='PARTY'}, {id='c',team='PARTY'},
                 {id='d',team='ENEMY'}, {id='e',team='ENEMY'}}
             local cell, calls = grid.Cell, 0
             grid.Cell = function(self, index) calls = calls + 1; return cell(self,index) end
             grid:InitializeUnits(units, {{},{},{}})
             assert(calls == #units, 'initialization recomputes a point already held locally')
-            for index, expected in ipairs({28,30,32,5,12}) do
+            assert(units[1].rangeCells == 3 and units[2].rangeCells == 1)
+            for index, expected in ipairs({19,27,35,22,30}) do
                 local unit, point = units[index], cell(grid,expected)
                 assert(unit.cell == expected and unit.gridQ == point.q and unit.gridR == point.r)
                 assert(unit.positionMilli == math.floor(point.x*10))
@@ -75,6 +79,67 @@ class GameplayArchitectureTests(unittest.TestCase):
             assert(grid:Approach(ctx,source,target))
             assert(source.cell == expectedNext and #cues == 1)
             assert(calls == 1, 'movement recomputes the new point')
+        """)
+
+    def test_prepared_battle_rejects_sparse_or_non_formation_commands(self):
+        h = create_harness()
+        h.load_class("PlacementCombatGridLogic")
+        h.load_class("PlayerRunStateSupportLogic", {"SupportStartPreparedCombat"})
+        h.lua.execute("""
+            local state = {Failure=function(self,code,version) return {ok=false,code=code} end}
+            for _, cells in ipairs({{[1]=1,[3]=3}, {1,2,3,extra=4}, {1,1,3}, {1,2,5}, {1,2,57}, {1,2,1.5}}) do
+                _HttpService.JSONDecode = function() return cells end
+                local result = _PlayerRunStateSupportLogic:SupportStartPreparedCombat(
+                    {version=1}, nil, state, 'invalid', 'action')
+                assert(result.ok == false and result.code == 'PLACEMENT_INVALID')
+            end
+        """)
+
+    def test_manual_battle_prepares_before_resolving_final_formation(self):
+        h = create_harness()
+        h.load_class("PlacementCombatGridLogic")
+        h.load_class("AsyncSnapshotLogic", {"CopyValue"})
+        h.load_class("PlayerRunStateSupportLogic", {"SupportHandleManualCombatReplay", "SupportStartPreparedCombat"})
+        h.lua.execute("""
+            local support = _PlayerRunStateSupportLogic
+            local initialized, simulated = 0, 0
+            _HeadlessCombatLogic = {
+                SimRuleVersion='placement-hex-56-weapons-v5',
+                InitializeBattleState=function(self,snapshots,encounter,seed)
+                    initialized=initialized+1
+                    return {units={},cues={}}
+                end,
+                EmitBattleSpawnCues=function(self,units,cues)
+                    table.insert(cues,{type='SPAWN',unitId='C01',cell=19})
+                end,
+                RunBattle=function() error('battle ran before final formation') end
+            }
+            support.SupportBuildManualCombatEncounter=function() return {id='persisted-encounter'} end
+            local state={BuildCurrentBattleSnapshots=function() return {ok=true,snapshots={{},{},{}}} end}
+            local data={version=1,run={runId='run',seed=17,manual={turn=4,
+                playerPartyId='party',parties={party={nodeId='node'}}}}}
+            local applied={stopReason='REPLAY',run=data.run.manual}
+            local preview=support:SupportHandleManualCombatReplay(data,state,applied,{},nil,100,100,10000,{},'NODE')
+            assert(preview.ok and preview.replay.preparation and initialized==1)
+            assert(data.run.combat.status=='PREPARING' and data.run.manual.preparedCombat.applied.run==nil)
+            data=_HttpService:JSONDecode(_HttpService:JSONEncode(data))
+            _ManualExplorationLogic={GetNodeForRun=function() return {} end}
+            _ExplorationRuleCatalogLogic={GetInteger=function() return 10000 end}
+            support.SupportHandleManualCombatReplay=function(self,current,runState,restored)
+                local prepared=current.run.manual.preparedCombat
+                assert(prepared.confirmed and prepared.encounter.id=='persisted-encounter')
+                assert(prepared.cells[1]==52 and prepared.cells[2]==27 and prepared.cells[3]==35)
+                assert(restored.stopReason=='REPLAY')
+                simulated=simulated+1
+                return {ok=true,applied=restored,replay={winner='PARTY'}}
+            end
+            support.SupportFinalizeManualCommandSettlement=function() end
+            support.SupportBuildManualCommandResult=function(self,current,runState,result,replay,command,id)
+                assert(current.run.manual.preparedCombat==nil and command=='START_COMBAT' and id=='action')
+                return {ok=true,replay=replay}
+            end
+            local result=support:SupportStartPreparedCombat(data,nil,state,'[52,27,35]','action')
+            assert(result.ok and result.replay.winner=='PARTY' and simulated==1)
         """)
 
     def test_dense_array_checks_membership_not_only_lua_length(self):

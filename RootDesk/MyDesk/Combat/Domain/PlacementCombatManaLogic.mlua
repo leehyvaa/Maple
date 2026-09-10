@@ -1,0 +1,64 @@
+@Logic
+script PlacementCombatManaLogic extends Logic
+
+	property number MaxMp = 5
+	property number DamageDealtGain = 1
+	property number DamageTakenGain = 0.5
+
+	@ExecSpace("ServerOnly")
+	method void Initialize(table unit)
+		unit.mp = 0
+		unit.maxMp = unit.team == "PARTY" and self.MaxMp or 0
+		unit.manaSkillCasts = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Gain(table unit, number amount, table cues, integer tick)
+		if unit == nil or unit.cell == nil or unit.team ~= "PARTY" or not unit.alive or unit.hp <= 0 then return end
+		local before = unit.mp or 0
+		unit.mp = math.min(unit.maxMp or self.MaxMp, before + amount)
+		if unit.mp ~= before then
+			_HeadlessCombatResultLogic:PushCue(cues, {type = "MP", tick = tick, unitId = unit.id,
+				mp = unit.mp, maxMp = unit.maxMp or self.MaxMp})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnDamage(table source, table target, number damage, table cues, integer tick)
+		-- One grant per successful damage event, including periodic damage; misses/shields grant none.
+		if damage <= 0 or source == nil or target == nil or source.team == target.team then return end
+		self:Gain(source, self.DamageDealtGain, cues, tick)
+		self:Gain(target, self.DamageTakenGain, cues, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TryCast(table ctx, table unit)
+		-- Called at the next legal decision, after stun/windup/recovery/cooldown handling.
+		if unit.team ~= "PARTY" or unit.cell == nil or not unit.alive or unit.hp <= 0
+			or (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp then return false end
+		unit.mp = 0
+		unit.manaSkillCasts = (unit.manaSkillCasts or 0) + 1
+		ctx.pushCue({type = "MP", tick = ctx.tick, unitId = unit.id, mp = 0, maxMp = unit.maxMp})
+		self:ExecuteSkill(ctx, unit)
+		unit.decisionSkill, unit.decisionTargetId = nil, ""
+		unit.nextActionTick = ctx.tick + ctx.decisionIntervalTicks
+		unit.nextDecisionTick = unit.nextActionTick
+		ctx.setState(unit, "RECOVERY", unit.nextActionTick)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExecuteSkill(table ctx, table unit)
+		-- Extension point: replace this placeholder with the future skill's effect pipeline.
+		-- No damage or rewards are invented before a real skill has been authored.
+		local target = ctx.resolveMovementTarget(unit)
+		if target ~= nil and target.team == unit.team then
+			target = ctx.selectTarget(unit, "NEAREST")
+		end
+		ctx.pushCue({type = "MANA_SKILL", tick = ctx.tick, unitId = unit.id,
+			targetId = target ~= nil and target.id or "",
+			skillId = "mana_test", castCount = unit.manaSkillCasts})
+		log("DE-MANA TEST_SKILL unit=" .. unit.id .. " casts=" .. tostring(unit.manaSkillCasts))
+	end
+
+end

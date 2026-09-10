@@ -249,9 +249,9 @@ else {
   const contractKeys = [
     "collider", "taunt", "expiry", "selectorInside", "outsideIgnored", "tauntInside",
     "chainCap", "projectileHit", "projectileReplacement", "projectileMiss",
-    "attackWhenReady", "partyFixedOnCooldown", "partyFixedOutOfRange", "monsterApproaches",
-    "zeroHpDeath", "cueReserve", "partyFixed", "adjacentMoves", "uniqueOccupancy",
-    "attackRange", "noLegacyMovement", "noActionsAfterDeath", "endCue", "monsterMovement",
+    "attackWhenReady", "partyFixedOnCooldown", "partyApproaches", "monsterApproaches",
+    "zeroHpDeath", "cueReserve", "validTeams", "adjacentMoves", "uniqueOccupancy",
+    "attackRange", "noLegacyMovement", "noActionsAfterDeath", "endCue", "movement",
     "budgetOk", "damageCueCoverage", "zeroHpEntry", "noStalemate",
   ];
   const contractLine = [...logText.matchAll(/DE-COMBAT-FIXTURE CONTRACT ([^\r\n]+)/g)]

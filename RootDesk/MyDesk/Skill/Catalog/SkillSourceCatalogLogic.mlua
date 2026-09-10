@@ -1,0 +1,143 @@
+@Logic
+script SkillSourceCatalogLogic extends Logic
+
+	property boolean IsReady = false
+	property table Entries = nil
+	property table ByKey = nil
+	property table AnimationsByKey = nil
+
+	method boolean EnsureLoaded()
+		-- Loads source facts and resource candidates atomically without changing combat definitions.
+		if self.IsReady then
+			return true
+		end
+		local source = _DataService:GetTable("SkillSourceData")
+		local visual = _DataService:GetTable("SkillSourceVisualData")
+		local animations = _DataService:GetTable("SkillSourceAnimationData")
+		if source == nil or visual == nil or animations == nil or source:GetRowCount() < 1
+			or source:GetRowCount() ~= visual:GetRowCount() then
+			return false
+		end
+		local entries = {}
+		local byKey = {}
+		local byAnimationKey = {}
+		for row = 1, source:GetRowCount() do
+			local entry = {}
+			for _, column in ipairs({"sourceSkillKey", "family", "jobBranch", "jobLine", "sourceSkillName",
+				"displayName", "skillKind", "sourceSkillId", "sourceIconUrl", "sourceUrl"}) do
+				entry[column] = source:GetCell(row, column)
+				if entry[column] == "" and column ~= "sourceSkillId" then
+					return false
+				end
+			end
+			entry.sortOrder = tonumber(source:GetCell(row, "sortOrder"))
+			entry.maxLevel = tonumber(source:GetCell(row, "maxLevel"))
+			entry.levelFacts = _HttpService:JSONDecode(source:GetCell(row, "levelFactsJson"))
+			if byKey[entry.sourceSkillKey] ~= nil or entry.sortOrder ~= row
+				or entry.maxLevel == nil or entry.maxLevel < 1 or entry.maxLevel ~= math.floor(entry.maxLevel)
+				or type(entry.levelFacts) ~= "table" or (entry.skillKind ~= "ACTIVE" and entry.skillKind ~= "PASSIVE") then
+				return false
+			end
+			byKey[entry.sourceSkillKey] = entry
+			byAnimationKey[entry.sourceSkillKey] = {}
+			table.insert(entries, entry)
+		end
+		if not self:LoadResourceRows(byKey, byAnimationKey) then
+			return false
+		end
+		for _, entry in ipairs(entries) do
+			if #byAnimationKey[entry.sourceSkillKey] ~= entry.animationCount then
+				return false
+			end
+		end
+		self.Entries = entries
+		self.ByKey = byKey
+		self.AnimationsByKey = byAnimationKey
+		self.IsReady = true
+		log("DE-DATA SKILL_SOURCE_READY rows=" .. tostring(#entries) .. " animations=" .. tostring(animations:GetRowCount()))
+		return true
+	end
+
+	method boolean LoadResourceRows(table byKey, table byAnimationKey)
+		-- Validates resource candidates and clip foreign keys before publishing the cache.
+		local visual = _DataService:GetTable("SkillSourceVisualData")
+		local animations = _DataService:GetTable("SkillSourceAnimationData")
+		local animationKeys = {}
+		for row = 1, visual:GetRowCount() do
+			local key = visual:GetCell(row, "sourceSkillKey")
+			local entry = byKey[key]
+			if entry == nil or entry.matchStatus ~= nil then
+				return false
+			end
+			for _, column in ipairs({"resourcePackId", "matchStatus", "iconImageRuid", "animationStatus"}) do
+				entry[column] = visual:GetCell(row, column)
+			end
+			entry.animationCount = tonumber(visual:GetCell(row, "animationCount"))
+			entry.resourceNames = _HttpService:JSONDecode(visual:GetCell(row, "resourceNamesJson"))
+			if entry.animationCount == nil or entry.animationCount < 0
+				or entry.animationCount ~= math.floor(entry.animationCount) or type(entry.resourceNames) ~= "table" then
+				return false
+			end
+			if entry.matchStatus == "NOT_FOUND" then
+				if entry.resourcePackId ~= "" or entry.iconImageRuid ~= "" or entry.animationCount ~= 0
+					or entry.animationStatus ~= "RESOURCE_NOT_FOUND" then
+					return false
+				end
+			elseif entry.matchStatus == "EXACT_ID" or entry.matchStatus == "ID_MATCH_NAME_CHANGED"
+				or entry.matchStatus == "NAME_MATCH_DIFFERENT_ID" then
+				if entry.resourcePackId == "" or (entry.iconImageRuid ~= "" and not self:IsRuid(entry.iconImageRuid))
+					or (entry.animationCount == 0 and entry.animationStatus ~= "NO_ANIMATION_IN_PACK")
+					or (entry.animationCount > 0 and entry.animationStatus ~= "AVAILABLE") then
+					return false
+				end
+			else
+				return false
+			end
+		end
+		for row = 1, animations:GetRowCount() do
+			local entry = {}
+			for _, column in ipairs({"animationKey", "sourceSkillKey", "relativePath", "animationRuid", "previewUrl"}) do
+				entry[column] = animations:GetCell(row, column)
+			end
+			entry.frameCount = tonumber(animations:GetCell(row, "frameCount"))
+			if byKey[entry.sourceSkillKey] == nil or animationKeys[entry.animationKey] or entry.relativePath == ""
+				or entry.animationKey ~= entry.sourceSkillKey .. ":" .. entry.relativePath or not self:IsRuid(entry.animationRuid)
+				or entry.frameCount == nil or entry.frameCount < 0 or entry.frameCount ~= math.floor(entry.frameCount) then
+				return false
+			end
+			animationKeys[entry.animationKey] = true
+			table.insert(byAnimationKey[entry.sourceSkillKey], entry)
+		end
+		return true
+	end
+
+	method boolean IsRuid(string ruid)
+		-- Rejects malformed resource identifiers before they can reach a renderer.
+		return _PresentationAssetCatalogLogic:IsPlainRuid(ruid)
+	end
+
+	method table Get(string sourceSkillKey)
+		-- Returns a detached source skill including its resource match status.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.ByKey[sourceSkillKey or ""])
+	end
+
+	method table GetAll()
+		-- Returns every branch entry in source tree order.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _MasterDataValueLogic:CopyValue(self.Entries)
+	end
+
+	method table GetAnimations(string sourceSkillKey)
+		-- Returns all clip roles and variants from the matched resource pack.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _MasterDataValueLogic:CopyValue(self.AnimationsByKey[sourceSkillKey or ""] or {})
+	end
+
+end

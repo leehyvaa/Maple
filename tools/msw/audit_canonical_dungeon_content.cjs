@@ -124,18 +124,14 @@ function checkOperations(operations, label) {
 }
 
 const expectedCounts = {
-  MonsterFullData: 61,
+  MonsterFullData: 94,
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
-  DungeonMonsterPoolData: 110,
+  DungeonMonsterPoolData: 105,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
-  // 477 = 61 BASE theme_material (Lower) + 61 BASE theme_material_mid (Mid) + 61 BASE theme_material_up (Up)
-  //     + 61 BASE skill stone + 10 HIDDEN material (5 bosses x 2)
-  //     + 5 HIDDEN awakened skill stone + 10 curated HIDDEN skill stone
-  //     + 61 mastery stone (one per monster: BASE for ordinary, HIDDEN for bosses)
-  //     + 61 targeted engraving scroll + 61 chaos engraving scroll + 25 elite/boss refining stone.
-  MonsterDropData: 477,
+  // Existing 553 drops plus 12 LAVA/RUINS ELITE variants x 8 and 11 NORMAL variants x 7.
+  MonsterDropData: 726,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -313,12 +309,43 @@ for (const row of data.DungeonMonsterPoolData) {
   if (!dungeonPools.has(row.dungeonId)) dungeonPools.set(row.dungeonId, { NORMAL: 0, ELITE: 0, BOSS: 0 });
   dungeonPools.get(row.dungeonId)[row.monsterRole] += 1;
 }
+const normalPoolMinRows = Number(readCsv("CombatRuntimeRuleData")
+  .find((row) => row.ruleId === "DUNGEON_NORMAL_POOL_MIN_ROWS").integerValue);
+check(Number.isInteger(normalPoolMinRows) && normalPoolMinRows >= 1, "invalid NORMAL pool minimum");
 for (const dungeon of dungeons) {
   const pool = dungeonPools.get(dungeon.dungeonId) || {};
-  check(pool.NORMAL >= 3 && pool.ELITE >= 1 && pool.BOSS >= 1, `${dungeon.dungeonId} role coverage invalid`);
+  check(pool.NORMAL >= normalPoolMinRows && pool.ELITE >= 1 && pool.BOSS >= 1, `${dungeon.dungeonId} role coverage invalid`);
 }
 
 const encounterSlots = new Set();
+// Theme test progression: the previous tier's elite species become ordinary monsters.
+const testRosters = {
+  DUN_LOW_LAVA: [["mon_fire_boar","mon_lava_fire_stone_ball"],["mon_lava_red_drake_elite","mon_lava_fire_bomb_elite"]],
+  DUN_MID_LAVA: [["mon_lava_red_drake","mon_lava_fire_bomb"],["mon_lava_pirate_elite","mon_lava_deep_buffoon_elite"]],
+  DUN_UP_LAVA: [["mon_lava_pirate","mon_lava_deep_buffoon"],["mon_lava_fire_dog_elite","mon_lava_pianus_elite"]],
+  DUN_LOW_RUINS: [["mon_ruins_stone_ball","mon_ruins_dark_leatty"],["mon_ruins_samiho_elite","mon_ruins_blin_elite"]],
+  DUN_MID_RUINS: [["mon_ruins_samiho","mon_ruins_blin"],["mon_ruins_coolie_zombie_elite","mon_ruins_eliza_elite"]],
+  DUN_UP_RUINS: [["mon_ruins_coolie_zombie","mon_ruins_eliza"],["mon_ruins_crimson_balrog_elite","mon_ruins_thanatos_elite"]],
+  DUN_LOW_FOREST: [["mon_slime", "mon_green_mushroom"], ["mon_forest_evil_eye_elite", "mon_forest_curse_eye_elite"]],
+  DUN_MID_FOREST: [["mon_forest_evil_eye", "mon_forest_curse_eye"], ["mon_forest_mix_golem_elite", "mon_forest_copper_drake_elite"]],
+  DUN_UP_FOREST: [["mon_forest_mix_golem", "mon_forest_copper_drake"], ["mon_forest_wild_kargo_elite", "mon_forest_jr_balrog_elite"]],
+};
+for (const [dungeonId, roles] of Object.entries(testRosters)) {
+  for (const [index, role] of ["NORMAL", "ELITE"].entries()) {
+    const actual = data.DungeonMonsterPoolData.filter((row) => row.dungeonId === dungeonId && row.monsterRole === role);
+    check(actual.length === 2 && roles[index].every((id) => actual.some((row) => row.monsterId === id)),
+      `${dungeonId}:${role} test roster drift`);
+  }
+}
+for (const normalId of ["mon_forest_evil_eye","mon_forest_curse_eye","mon_forest_mix_golem","mon_forest_copper_drake","mon_lava_red_drake","mon_lava_fire_bomb","mon_lava_pirate","mon_lava_deep_buffoon","mon_ruins_samiho","mon_ruins_blin","mon_ruins_coolie_zombie","mon_ruins_eliza"]) {
+  const normal = monsterById.get(normalId);
+  const elite = monsterById.get(normalId + "_elite");
+  for (const key of ["sourceGrade", "sourceGradeOrder", "hp", "attack", "damageType", "attackIntervalMs",
+    "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson"]) {
+    check(normal?.[key] === elite?.[key], `${normalId} promoted NORMAL ${key} drift`);
+  }
+}
+
 for (const row of data.MonsterEncounterPoolData) {
   check(monsterIds.has(row.monsterId), `${row.encounterId} missing monster ${row.monsterId}`);
   strictNumber(row.encounterWeight, `${row.encounterId}.weight`, { integer: true, min: 1 });

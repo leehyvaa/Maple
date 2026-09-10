@@ -1,6 +1,6 @@
 @Logic
 script CombatDeterminismFixtureLogic extends Logic
-	property string SourcePin = "2699fcc417e9dbcd0c232caea6c11e54f05189dab2c4dab121e4a326afd5bc82"
+	property string SourcePin = "7c070aeba6a4c9c6e5b24ac115eaf16c8c2fbae3d7e24ad3ffa1d29781a1d1f3"
 
 	@ExecSpace("ServerOnly")
 	method table BuildScenarios()
@@ -313,24 +313,26 @@ script CombatDeterminismFixtureLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RunContractFixtures()
-		-- Current combat fixes the party on its cells; only monsters approach.
+		-- Both teams approach enemies; equipped range determines when movement stops.
 		local rng = {state = 17, drawIndex = 0}
 		local units = self:BuildContractFixtureUnits()
 		local collider = self:RunContractTauntAndColliderTests(units.units, units.tank, units.nearAlly, rng)
 		local selector = self:RunContractSelectorProjectileTests(rng)
 		local ready = self:BuildActionFixturePair(0, 0, 1)
-		_PlacementCombatGridLogic:InitializeUnits(ready.units, {{placementCell = 4}})
+		ready.archer.rangeCells = 2
+		_PlacementCombatGridLogic:InitializeUnits(ready.units, {{placementCell = 20}})
 		_HeadlessCombatActionLogic:SetCombatConstsScratch({})
 		_HeadlessCombatActionLogic:StepUnits({ready.archer}, ready.units, {}, {}, 1, rng, {})
-		local attackWhenReady = ready.archer.state == "WINDUP" and ready.archer.cell == 4
+		local attackWhenReady = ready.archer.state == "WINDUP" and ready.archer.cell == 20
 		local waiting = self:BuildActionFixturePair(0, 0, 40)
-		_PlacementCombatGridLogic:InitializeUnits(waiting.units, {{placementCell = 4}})
+		waiting.archer.rangeCells = 2
+		_PlacementCombatGridLogic:InitializeUnits(waiting.units, {{placementCell = 20}})
 		_HeadlessCombatActionLogic:StepUnits({waiting.archer}, waiting.units, {}, {}, 1, rng, {})
-		local partyFixedOnCooldown = waiting.archer.cell == 4 and waiting.archer.state ~= "WINDUP"
+		local partyFixedOnCooldown = waiting.archer.cell == 20 and waiting.archer.state ~= "WINDUP"
 		local far = self:BuildActionFixturePair(0, 0, 1)
-		_PlacementCombatGridLogic:InitializeUnits(far.units, {{placementCell = 28}})
+		_PlacementCombatGridLogic:InitializeUnits(far.units, {{placementCell = 1}})
 		_HeadlessCombatActionLogic:StepUnits({far.archer}, far.units, {}, {}, 1, rng, {})
-		local partyFixedOutOfRange = far.archer.cell == 28 and far.archer.state ~= "WINDUP"
+		local partyApproaches = _PlacementCombatGridLogic:Distance(1, far.archer.cell) == 1 and far.archer.state ~= "WINDUP"
 		local fromCell = far.monster.cell
 		_HeadlessCombatActionLogic:StepUnits({far.monster}, far.units, {}, {}, 1, rng, {})
 		local monsterApproaches = _PlacementCombatGridLogic:Distance(fromCell, far.monster.cell) == 1
@@ -343,31 +345,32 @@ script CombatDeterminismFixtureLogic extends Logic
 			.. " projectileHit=" .. tostring(selector.projectileHit) .. " projectileReplacement=" .. tostring(selector.projectileReplacement)
 			.. " projectileMiss=" .. tostring(selector.projectileMissed))
 		log("DE-COMBAT-FIXTURE CONTRACT attackWhenReady=" .. tostring(attackWhenReady)
-			.. " partyFixedOnCooldown=" .. tostring(partyFixedOnCooldown) .. " partyFixedOutOfRange=" .. tostring(partyFixedOutOfRange)
+			.. " partyFixedOnCooldown=" .. tostring(partyFixedOnCooldown) .. " partyApproaches=" .. tostring(partyApproaches)
 			.. " monsterApproaches=" .. tostring(monsterApproaches) .. " zeroHpDeath=" .. tostring(zeroHpDeath)
 			.. " cueReserve=" .. tostring(cueReserve))
 		return collider.collider and collider.locked and collider.expired and selector.selectorInside
 			and selector.outsideIgnored and selector.tauntInside and selector.chainCap and selector.projectileHit
 			and selector.projectileReplacement and selector.projectileMissed and attackWhenReady
-			and partyFixedOnCooldown and partyFixedOutOfRange and monsterApproaches and zeroHpDeath and cueReserve
+			and partyFixedOnCooldown and partyApproaches and monsterApproaches and zeroHpDeath and cueReserve
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ValidatePlacementReplay(table result)
 		-- Reconstruct occupancy from production cues and reject illegal movement or actions after death.
-		local cells, teams, occupied, dead = {}, {}, {}, {}
-		local checks = {partyFixed = true, adjacentMoves = true, uniqueOccupancy = true,
+		local cells, teams, ranges, occupied, dead = {}, {}, {}, {}, {}
+		local checks = {validTeams = true, adjacentMoves = true, uniqueOccupancy = true,
 			attackRange = true, noLegacyMovement = true, noActionsAfterDeath = true, endCue = true}
 		local moveCount, endCount = 0, 0
 		for _, cue in ipairs(result.cues or {}) do
 			local id = cue.unitId or cue.sourceId or ""
 			if cue.type == "SPAWN" then
 				local cell = cue.cell or 0
-				if cell < 1 or cell > 33 or cell ~= math.floor(cell) or occupied[cell] ~= nil then checks.uniqueOccupancy = false end
+				if cell < 1 or cell > _PlacementCombatGridLogic.CellCount or cell ~= math.floor(cell) or occupied[cell] ~= nil then checks.uniqueOccupancy = false end
 				cells[id], teams[id], occupied[cell] = cell, cue.team, id
+				ranges[id] = cue.rangeCells or 1
 			elseif cue.type == "CELL_MOVE" then
 				moveCount += 1
-				if teams[id] ~= "MONSTER" then checks.partyFixed = false end
+				if teams[id] ~= "MONSTER" and teams[id] ~= "PARTY" then checks.validTeams = false end
 				if dead[id] then checks.noActionsAfterDeath = false end
 				if cells[id] ~= cue.fromCell or _PlacementCombatGridLogic:Distance(cue.fromCell, cue.cell) ~= 1 then checks.adjacentMoves = false end
 				if occupied[cue.cell] ~= nil then checks.uniqueOccupancy = false end
@@ -376,7 +379,7 @@ script CombatDeterminismFixtureLogic extends Logic
 				if dead[id] then checks.noActionsAfterDeath = false end
 				local target = cue.targetId
 				if cells[id] == nil or cells[target] == nil or dead[target] then checks.attackRange = false
-				elseif teams[id] ~= teams[target] and _PlacementCombatGridLogic:Distance(cells[id], cells[target]) ~= 1 then checks.attackRange = false end
+				elseif teams[id] ~= teams[target] and _PlacementCombatGridLogic:Distance(cells[id], cells[target]) > ranges[id] then checks.attackRange = false end
 			elseif cue.type == "DEATH" then
 				if dead[id] then checks.noActionsAfterDeath = false end
 				dead[id] = true
@@ -389,7 +392,7 @@ script CombatDeterminismFixtureLogic extends Logic
 			end
 		end
 		checks.endCue = checks.endCue and endCount == 1
-		checks.monsterMovement = moveCount > 0
+		checks.movement = moveCount > 0
 		checks.damageCueCoverage = (result.damageCueCount or 0) == (result.damageEventCount or 0)
 		checks.noStalemate = (result.damageEventCount or 0) > 0
 		checks.budgetOk = result.budgetOk == true and (result.droppedCues or 0) == 0

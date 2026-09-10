@@ -3,14 +3,18 @@ script PlacementCombatPresenterLogic extends Logic
 
 	property any CompletionCallback = nil
 	property boolean Active = false
+	property boolean Preparing = false
+	property boolean StartPending = false
 	property table Units = nil
 	property table Timers = nil
 	property integer Generation = 0
 	property integer PartyCount = 0
 	property integer MonsterCount = 0
 	property table DropIcons = {}
-	property Entity DropRoot = "4abea850-078a-4658-9ff0-00e98de643f6"
-	property Entity DropTemplate = "9ca3fcbe-6b16-4ab7-a03e-b518a5de89cf"
+	property Entity DropRoot = "8226f0bd-e9a2-41c8-ac79-2c6865e4ee83"
+	property Entity DropTemplate = "037ea8b4-cb58-4e81-a626-ddb02ac32402"
+	property table Moves = nil
+	property number CellMoveSeconds = 0.25
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 
 	@ExecSpace("ClientOnly")
@@ -20,20 +24,105 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareBoardGraphics()
+		-- Restore runtime sibling order after Maker imports newly added cells.
 		local dimmer = _EntityService:GetEntityByPath("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/Dimmer")
 		if isvalid(dimmer) then dimmer.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(0.063, 0.133, 0.22, 1)) end
-		local pixels = {}
-		for y = 1, 16 do
-			for x = 1, 16 do
-				local edge = math.max(0, math.abs(y - 8.5) - 3.5)
-				local inside = math.abs(x - 8.5) <= 7.5 - edge
-				pixels[#pixels + 1] = inside and Color(0.608, 0.804, 0.902, 1) or Color(0, 0, 0, 0)
+		self:RefreshPlacementHighlights()
+		self:ArrangeBoardLayers()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshPlacementHighlights()
+		-- Reuse Auto Battler's smooth placement sprite at its authored relative scale.
+		local facade = _ExpeditionPresentationUILogic
+		local selected = facade.SelectedPlacementUnit
+		local show = self.Preparing and not self.StartPending and selected >= 1 and selected <= 3
+		local neutral = Color(1, 1, 1, 0.65)
+		local available = Color(0.3, 0.92, 0.68, 1)
+		local current = Color(1, 0.78, 0.3, 1)
+		local occupied = Color(0.4, 0.46, 0.54, 1)
+		for index = 1, _PlacementCombatGridLogic.CellCount do
+			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
+			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = neutral end
+			local overlay = self:Find("/GridSurface/Cell" .. tostring(index) .. "/PlacementHighlight")
+			if isvalid(overlay) then
+				overlay.Enable = show and not _PlacementCombatGridLogic:IsReserved(index)
+				if overlay.Enable then
+					local occupant = facade:GetPlacementCellOccupant(index)
+					overlay.SpriteGUIRendererComponent.Color = occupant == selected and current or (occupant == 0 and available or occupied)
+				end
 			end
 		end
-		for index = 1, 33 do
-			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
-			if isvalid(hex) then hex.PixelGUIRendererComponent:ResetWithColors(16, 16, pixels) end
+		if self.Preparing then
+			local guide = self:Find("/Guide")
+			if isvalid(guide) then
+				guide.TextGUIRendererComponent.Text = self.StartPending and "전투 시작 중..."
+					or (show and "민트: 배치 가능 · 금색: 현재 위치 · 회색: 아군 점유" or "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작")
+			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderBars(table record)
+		-- Keep HP numbers and render party mana only as a blue gauge.
+		if not isvalid(record.hpText) then return end
+		self:RenderBar(record.hpText:GetChildByName("HPBar"), record.hp, record.maxHp, Color(0.25, 0.95, 0.42, 1))
+		if record.team == "PARTY" then
+			self:RenderManaBar(record.hpText:GetChildByName("MPBar"), record.mp, record.maxMp)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderManaBar(Entity bar, number current, number maximum)
+		-- Resize the left-anchored sliced fill; keep the empty track visible at zero MP.
+		if not isvalid(bar) then return end
+		local fill = bar:GetChildByName("Fill")
+		if not isvalid(fill) then return end
+		local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
+		fill.Enable = ratio > 0
+		fill.UITransformComponent.RectSize = Vector2(math.max(0, bar.UITransformComponent.RectSize.x - 4) * ratio, 6)
+		if self._T.manaRatios == nil then self._T.manaRatios = {} end
+		if self._T.manaRatios[bar.Id] ~= ratio then
+			self._T.manaRatios[bar.Id] = ratio
+			log("DE-MANA BAR_UPDATED ratio=" .. tostring(ratio) .. " width=" .. tostring(fill.UITransformComponent.RectSize.x))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderBar(Entity bar, number current, number maximum, Color color)
+		if not isvalid(bar) then return end
+		bar.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(0.04, 0.06, 0.1, 1))
+		local fill = bar:GetChildByName("Fill")
+		if not isvalid(fill) then return end
+		local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
+		fill.Enable = ratio > 0
+		fill.PixelGUIRendererComponent:ResetWithColor(1, 1, color)
+		fill.UITransformComponent.RectSize = Vector2(104 * ratio, 6)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ArrangeBoardLayers()
+		-- Keep every tile below actors, and health/cue labels above actors.
+		local background = self:Find("/GridSurface/ArenaViewport")
+		if isvalid(background) then _UILogic:SetSiblingIndex(background.UITransformComponent, 1) end
+		for index = 1, _PlacementCombatGridLogic.CellCount do
+			local cell = self:Find("/GridSurface/Cell" .. tostring(index))
+			if isvalid(cell) then _UILogic:SetSiblingIndex(cell.UITransformComponent, 1000000) end
+		end
+		for _, name in ipairs({"GuardianAvatar", "ScoutAvatar", "MageAvatar", "PartyAvatar4", "PartyAvatar5",
+			"EnemySlime1", "EnemySlime2", "EnemySlime3", "EnemySlime4", "EnemySlime5",
+			"RivalAvatar1", "RivalAvatar2", "RivalAvatar3", "RivalAvatar4", "RivalAvatar5"}) do
+			local actor = self:Find("/GridSurface/" .. name)
+			if isvalid(actor) then _UILogic:SetSiblingIndex(actor.UITransformComponent, 1000000) end
+		end
+		if isvalid(self.DropRoot) then _UILogic:SetSiblingIndex(self.DropRoot.UITransformComponent, 1000000) end
+		for _, prefix in ipairs({"PartyHP", "MonsterHP", "PartyCue", "MonsterCue"}) do
+			for index = 1, 5 do
+				local label = self:Find("/GridSurface/" .. prefix .. tostring(index))
+				if isvalid(label) then _UILogic:SetSiblingIndex(label.UITransformComponent, 1000000) end
+			end
+		end
+		log("DE-PLACEMENT LAYERS_READY cellsBelowActors=true labelsAboveActors=true")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -52,6 +141,17 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Every delayed cue is generation-scoped, including callbacks from a previous battle.
 		_UIFloatingIconFxLogic:CancelOwner(self.DropRoot)
 		self.DropIcons = {}
+		for _, record in pairs(self.Units or {}) do
+			self:ResetSkillEffect(record)
+		end
+		self.Preparing, self.StartPending = false, false
+		self:RefreshPlacementHighlights()
+		local startButton = self:Find("/StartBattleButton")
+		if isvalid(startButton) then startButton.Enable = false end
+		for _, move in pairs(self.Moves or {}) do
+			self:WriteActorPosition(move.entity, move.hpText, move.cueText, move.target)
+		end
+		self.Moves = {}
 		self.Generation += 1
 		self.Active = false
 		self.CompletionCallback = nil
@@ -83,7 +183,7 @@ script PlacementCombatPresenterLogic extends Logic
 			end
 		end
 		local guide = self:Find("/Guide")
-		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "전투 중 · 사거리 1칸 · 몬스터가 한 칸씩 접근합니다" end
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "전투 중 · 아군과 몬스터가 이동하며 교전합니다" end
 		local zone = self:Find("/GridSurface/ZoneLabel")
 		if isvalid(zone) then zone.Enable = false end
 		log("DE-PLACEMENT REPLAY_BEGIN legacyHidden=true rule=" .. tostring(replay.simRuleVersion))
@@ -140,19 +240,148 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PreparePlacement(ExpeditionPresentationUILogic facade, table preview)
+		-- Enter through Navigate, showing spawn previews without starting the replay clock.
+		facade:SetScreen("NODE")
+		facade:SetCombatPresentation(true)
+		facade.BattlePanel.Enable = true
+		self:BeginWithCompletion(facade, preview, nil)
+		for _, cue in ipairs(preview.cues or {}) do
+			if cue.type == "SPAWN" then
+				self:Spawn(facade, cue)
+				if cue.team == "PARTY" then facade:SetPlacementCell(self.PartyCount, cue.cell) end
+			end
+		end
+		self.Active, self.Preparing = false, true
+		facade.SelectedPlacementUnit = 0
+		local button = self:Find("/StartBattleButton")
+		if isvalid(button) then button.Enable = true end
+		local guide = self:Find("/Guide")
+		if isvalid(guide) then guide.TextGUIRendererComponent.Text = "캐릭터 클릭 → 왼쪽 28칸에 배치 → 전투 시작" end
+		facade:RefreshPlacementBoard()
+		log("DE-PLACEMENT PREPARATION_READY waitingForStart=true actors=" .. tostring(self.PartyCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartPreparedBattle()
+		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
+		if not self.Preparing or self.StartPending then return end
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
+		if view == nil or view.Run == nil or view.RequestPhase ~= "IDLE" then return end
+		local facade = _ExpeditionPresentationUILogic
+		self.StartPending = true
+		self:RefreshPlacementHighlights()
+		local button = self:Find("/StartBattleButton")
+		if isvalid(button) then button.Enable = false end
+		view:SendCommand("START_COMBAT", _HttpService:JSONEncode({facade.GuardianPlacementCell,
+			facade.ScoutPlacementCell, facade.MagePlacementCell}))
+		log("DE-PLACEMENT START_REQUESTED")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render(table record)
+		-- HP updates must not snap an actor out of an in-flight cell movement.
 		local point = _PlacementCombatGridLogic:Cell(record.cell)
+		local position = Vector2(point.x, point.y)
+		if isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
+			position = record.entity.UITransformComponent.anchoredPosition
+			if record.hp <= 0 then self.Moves[record.entity.Id] = nil end
+		end
+		self:WriteActorPosition(record.entity, record.hpText, record.cueText, position)
 		if isvalid(record.entity) then
-			record.entity.UITransformComponent.anchoredPosition = Vector2(point.x, point.y)
 			record.entity.Enable = record.hp > 0
 		end
 		if isvalid(record.hpText) then
-			record.hpText.UITransformComponent.anchoredPosition = Vector2(point.x, point.y - 28)
 			record.hpText.TextGUIRendererComponent.Text = tostring(record.hp) .. "/" .. tostring(record.maxHp)
 			record.hpText.Enable = record.hp > 0
 		end
-		if isvalid(record.cueText) then
-			record.cueText.UITransformComponent.anchoredPosition = Vector2(point.x, point.y + 100)
+		self:RenderBars(record)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WriteActorPosition(Entity actor, Entity hpText, Entity cueText, Vector2 position)
+		-- Move the actor and its labels as one visual unit in UI coordinates.
+		if isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
+		if isvalid(hpText) then hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28) end
+		if isvalid(cueText) then cueText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y + 100) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveActor(Entity actor, Entity hpText, Entity cueText, integer cell, boolean replay)
+		-- Adapt Auto Battler UnitAIWanderComponent.Move's linear progress to the UI board.
+		if not isvalid(actor) then return end
+		if self.Moves == nil then self.Moves = {} end
+		local previous = self.Moves[actor.Id]
+		if previous ~= nil and previous.cell == cell then return end
+		local point = _PlacementCombatGridLogic:Cell(cell)
+		local start = actor.UITransformComponent.anchoredPosition
+		if start.x == point.x and start.y == point.y then
+			self.Moves[actor.Id] = nil
+			return
+		end
+		self.Moves[actor.Id] = {entity = actor, hpText = hpText, cueText = cueText,
+			start = Vector2(start.x, start.y), target = Vector2(point.x, point.y),
+			cell = cell, elapsed = 0, replay = replay}
+		log("DE-PLACEMENT MOVE_BEGIN actor=" .. actor.Name .. " cell=" .. tostring(cell))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
+		if self.Active and not _CombatReplayDirectorLogic.IsPaused then
+			for unitId, record in pairs(self.Units or {}) do
+				if (record.attackRemaining or 0) > 0 then
+					record.attackRemaining = math.max(0, record.attackRemaining - delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
+					if record.attackRemaining == 0 and not record.dead and not record.moving and (record.skillRemaining or 0) <= 0 then
+						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, false, 1)
+						else self:MonsterState(record, "stand") end
+					end
+				end
+				if (record.skillRemaining or 0) > 0 then
+					record.skillRemaining = math.max(0, record.skillRemaining - delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
+					if record.skillRemaining == 0 then
+						self:ResetSkillEffect(record)
+						if not record.dead and not record.moving then
+							_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
+						end
+						log("DE-MANA POWER_STRIKE_END unit=" .. unitId)
+					end
+				end
+			end
+		end
+		if self.Preparing and self.StartPending then
+			local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
+			if view ~= nil and view.RequestPhase == "IDLE" then
+				self.StartPending = false
+				self:RefreshPlacementHighlights()
+				local button = self:Find("/StartBattleButton")
+				if isvalid(button) then button.Enable = true end
+			end
+		end
+		for key, move in pairs(self.Moves or {}) do
+			if not isvalid(move.entity) then
+				self.Moves[key] = nil
+				continue
+			end
+			if move.replay and _CombatReplayDirectorLogic.IsPaused then continue end
+			local speed = move.replay and math.max(0.01, _CombatReplayDirectorLogic.Speed) or 1
+			move.elapsed += delta * speed
+			local progress = math.min(1, move.elapsed / self.CellMoveSeconds)
+			local position = Vector2(move.start.x * (1 - progress) + move.target.x * progress,
+				move.start.y * (1 - progress) + move.target.y * progress)
+			self:WriteActorPosition(move.entity, move.hpText, move.cueText, position)
+			if progress >= 1 then
+				self.Moves[key] = nil
+				for _, record in pairs(self.Units or {}) do
+					if record.entity == move.entity and record.moving and not record.dead then
+						record.moving = false
+						if (record.skillRemaining or 0) > 0 or (record.attackRemaining or 0) > 0 then continue end
+						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
+						else self:MonsterState(record, "stand") end
+					end
+				end
+				log("DE-PLACEMENT MOVE_END actor=" .. move.entity.Name .. " cell=" .. tostring(move.cell))
+			end
 		end
 	end
 
@@ -171,12 +400,18 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
-		local record = {entity = entity, cell = cue.cell or (party and facade:GetPlacementCell(index) or 5),
+		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
+			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
 			team = cue.team, monsterId = cue.monsterId or "", dead = false,
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(index)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(index))}
 		self.Units[cue.unitId] = record
+		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
+		if isvalid(record.skillEffect) then
+			record.skillEffectHomePosition = record.skillEffect.UITransformComponent.anchoredPosition
+		end
+		self:ResetSkillEffect(record)
 		entity.Enable = true
 		if avatar then
 			if cue.appearance ~= nil then _AvatarAppearanceUILogic:Apply(entity, cue.appearance) end
@@ -217,28 +452,100 @@ script PlacementCombatPresenterLogic extends Logic
 			self.Timers[key] = nil
 			log("DE-PLACEMENT CUE_HIDE unit=" .. unitId)
 			if isvalid(record.cueText) then record.cueText.Enable = false end
-			if record.dead then return end
-			if record.avatar then
-				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
-			else self:MonsterState(record, "stand") end
+			-- Labels have no ownership of actor motion; damage text must not cancel an attack.
 		end, 0.55)
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSkillEffect(table record)
+		local effect = record.skillEffect
+		if not isvalid(effect) then return end
+		effect.Enable = false
+		if isvalid(record.entity) and effect.Parent ~= record.entity then effect:AttachTo(record.entity) end
+		if record.skillEffectHomePosition ~= nil then
+			effect.UITransformComponent.anchoredPosition = record.skillEffectHomePosition
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayManaSkill(string unitId, table record, string targetId)
+		-- MP-full cues use the authored Power Strike motion and effect without adding damage.
+		local visual = _PresentationAssetCatalogLogic:GetSkillVisual("skill_power_strike")
+		if not record.avatar or visual == nil or not isvalid(record.skillEffect) then
+			log_warning("DE-MANA POWER_STRIKE_MISSING unit=" .. unitId)
+			return
+		end
+		local target = self.Units[targetId]
+		local hasTarget = target ~= nil and not target.dead and isvalid(target.entity)
+		if hasTarget then
+			record.entity.AvatarGUIRendererComponent.FlipX = target.entity.UITransformComponent.anchoredPosition.x
+				>= record.entity.UITransformComponent.anchoredPosition.x
+		end
+		self:ResetSkillEffect(record)
+		local played = _AvatarMotionPresenterLogic:PlayCustomAction(record.entity,
+			visual.coreActionCandidate, visual.coreActionCandidate, SpriteAnimClipPlayType.Onetime, 1)
+		if not played then return end
+		record.moving = false
+		record.attackRemaining = 0
+		record.windupTarget = nil
+		record.skillRemaining = 0.6
+		local effect = record.skillEffect
+		effect.Enable = false
+		effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.effectRuid)
+		effect.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+		effect.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
+		-- Parent to the authoritative target so its movement carries the hit effect.
+		-- Each caster retains its own effect, including simultaneous hits on one monster.
+		if hasTarget and effect:AttachTo(target.entity) then
+			effect.UITransformComponent.anchoredPosition = Vector2(0, 0)
+			_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
+			effect.Enable = true
+		end
+		self:ShowCue(unitId, "파워스트라이크!", Color(0.45, 0.85, 1, 1))
+		log("DE-MANA POWER_STRIKE_BEGIN unit=" .. unitId .. " target=" .. targetId .. " effect=" .. tostring(effect.Enable) .. " action=" .. visual.coreActionCandidate)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyCue(ExpeditionPresentationUILogic facade, table cue)
+		-- Plays authoritative combat cues, reserving the MP-full action for Power Strike.
 		if not self.Active then return end
 		self:HideLegacy(facade)
 		local kind = string.upper(cue.type or "")
 		if kind == "SPAWN" then self:Spawn(facade, cue) return end
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
-		if kind == "CELL_MOVE" and record ~= nil and record.team ~= "PARTY" then
+		if kind == "CELL_MOVE" and record ~= nil and not record.dead then
+			local right = _PlacementCombatGridLogic:Cell(cue.cell).x >= _PlacementCombatGridLogic:Cell(record.cell).x
 			record.cell = cue.cell
+			record.moving = true
+			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			self:Render(record)
-			self:MonsterState(record, "move")
+			if record.avatar and (record.skillRemaining or 0) > 0 then return end
+			if record.avatar then
+				record.entity.AvatarGUIRendererComponent.FlipX = right
+				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Walk, false, 1)
+			else
+				record.entity.SpriteGUIRendererComponent.FlipX = right
+				self:MonsterState(record, "move")
+			end
+		elseif kind == "MP" and record ~= nil then
+			record.mp, record.maxMp = cue.mp or 0, cue.maxMp or record.maxMp
+			self:RenderBars(record)
+		elseif kind == "MANA_SKILL" and record ~= nil and not record.dead then
+			self:PlayManaSkill(unitId, record, cue.targetId or "")
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source, target = self.Units[cue.sourceId], self.Units[cue.targetId]
 			if source ~= nil and not source.dead then
+				-- WINDUP starts the swing; its matching hit cue must not restart the same swing.
+				if kind == "ATTACK" and source.windupTarget == cue.targetId then
+					source.windupTarget = nil
+					log("DE-PLACEMENT ATTACK_CONTINUED unit=" .. cue.sourceId)
+					return
+				end
+				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
+				if (source.skillRemaining or 0) > 0 then return end
+				source.attackRemaining = math.max(0.6, ((cue.windupTicks or 0) + (cue.recoveryTicks or 0)) * (cue.stepMs or 100) / 1000)
+				source.moving = false
 				if target ~= nil then
 					local right = _PlacementCombatGridLogic:Cell(target.cell).x >= _PlacementCombatGridLogic:Cell(source.cell).x
 					if source.avatar then source.entity.AvatarGUIRendererComponent.FlipX = right

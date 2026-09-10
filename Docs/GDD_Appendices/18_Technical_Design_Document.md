@@ -918,7 +918,7 @@ custom AttackComponent
 ### 14.3 step과 budget
 
 - headless combat은 20Hz, stepMs = 50이다.
-- 전투 기준 공간은 7-6-7-6-7행의 33칸 육각 보드다.
+- 전투 기준 공간은 7행 × 8열의 56칸 육각 보드다.
 - live combat 보조 로직은 OnUpdate(delta) accumulator + MaxStepsPerFrame을 쓴다.
 - 밀린 step을 한 frame에 무한 처리하지 않는다.
 - duration tick 상한을 넘으면 timeout 처리한다.
@@ -1921,7 +1921,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 | leaf | 책임 |
 |---|---|
-| `PlacementCombatGridLogic` | 33칸 좌표·인접 사거리 1·점유·몬스터 경로 탐색 |
+| `PlacementCombatGridLogic` | 56칸 좌표·인접 사거리 1·점유·몬스터 경로 탐색 |
 | `PlacementCombatPresenterLogic` | 보드 배우·HP·공격 및 피해 cue 표시, 기존 횡스크롤 배우 차단 |
 | `CombatDropPresentationLogic` | 기존 몬스터 드롭·보상 증가량을 DEATH cue에 연결하는 서버 표시 메타데이터, 지급·RNG 변경 없음 |
 | `UIFloatingIconFxLogic.PlayDrop` | 공통 포물선·3~4회 회전·정방향 착지, 소유자별 전투 종료 정리 |
@@ -1940,7 +1940,7 @@ SpawnByModelId parent는 nil이 아니다.
 `FINGERPRINT_MISMATCH`로 실패한다.
 
 
-릴리스 전투 회귀 검증은 Maker 서버의 `CombatDeterminismFixtureLogic:RunDiagnostics()`으로 수행합니다. `CombatFixtureLogic:RunPlacementRegression()`은 별도 배치 진단용 진입점입니다. 일반 속성·임시 피해감소·보스·다수 유닛·라이벌·HP 0 진입의 6개 시나리오를 같은 시드로 각각 두 번 실행하여 결과와 cue의 결정성, 아군 고정, 몬스터 인접 한 칸 이동, 점유 충돌 없음, 공격 사거리 1, 기존 횡 이동 cue 미발생을 검사합니다. 이전 횡 전투 기대 지문은 새 규칙의 통과 근거로 사용하지 않습니다.
+릴리스 전투 회귀 검증은 Maker 서버의 `CombatDeterminismFixtureLogic:RunDiagnostics()`으로 수행합니다. `CombatFixtureLogic:RunPlacementRegression()`은 별도 배치 진단용 진입점입니다. 일반 속성·임시 피해감소·보스·다수 유닛·라이벌·HP 0 진입의 6개 시나리오를 같은 시드로 각각 두 번 실행하여 결과와 cue의 결정성, 아군·몬스터 양쪽의 인접 한 칸 이동, 점유 충돌 없음, 공격자의 rangeCells 이내 사거리, 기존 횡 이동 cue 미발생을 검사합니다. 이전 횡 전투 기대 지문은 새 규칙의 통과 근거로 사용하지 않습니다.
 
 
 ### 저장·UI 책임 경계 (2026-09-08)

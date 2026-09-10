@@ -93,6 +93,8 @@
 
 보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸과 불투명 배경은 `ExpeditionPresentationUI.ui`의 네이티브 PixelGUIRendererComponent로 표시합니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
 
+56칸 보드의 드롭 아이콘은 `GridSurface/DropFx/IconTemplate`을 복제합니다. 템플릿은 `enable=true`, 스프라이트 알파 0, `RaycastTarget=false`로 작성합니다. 비활성 템플릿은 이번 Maker 실행에서 엔티티 조회·바인딩이 되지 않았습니다. 생성된 아이콘의 색상은 `UIFloatingIconFxLogic:PlayDrop`이 복원하며, `PlacementCombatPresenterLogic`은 배우 위·텍스트 아래에 드롭 레이어를 배치하고 화면 종료 시 복제본을 정리합니다. UI 구조 변경은 UIBuilder로 수행합니다.
+
 ### 가져온 재화 이미지 항목
 
 Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔다. 로컬 파일은 `RootDesk/MyDesk/UIAssets/Currency/dimension-crystal-icon.sprite`와 `energy-icon.sprite`이며 RUID는 각각 `7bdd5d3d559c4817b9b4815083adb034`, `46964fa55d514bc0a76cec36bacfa6f7`이다. 가져온 뒤 Maker에서 저장해야 `.sprite` 항목이 로컬에 생성된다. `Mislocated`로 저장된 항목은 RUID를 바꾸지 않고 해당 폴더로 옮긴 뒤 Refresh한다.
@@ -108,3 +110,54 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 ## 최초 실행·탐험 로딩
 
 테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
+
+### 숲 던전 테스트 몬스터 외형 (2026-09-09)
+
+`MonsterVisualData.csv`는 역할별 변형을 포함해 94행입니다. `mon_forest_copper_drake`와 `mon_forest_copper_drake_elite`는 공식 카파 드레이크 팩 `mob/4130100.img`, `mon_forest_wild_kargo_elite`는 공식 와일드카고 팩 `mob/6230100.img`의 stand/move/hit1/die1 애니메이션과 Damage/Die 사운드를 사용합니다. 2026-09-09 msw-search 검색·상세 응답에서 확인한 RUID입니다. 다른 숲 역할 변형은 기존 동일 종의 외형을 공유합니다. 외형을 바꿀 때 일반·엘리트 변형 행을 함께 확인합니다.
+
+### 불·유적 테스트 몬스터 공식 리소스 (2026-09-09)
+
+`mon_lava_*`·`mon_ruins_*` 23개 항목은 아래 공식 팩의 stand/move/hit1/die1 애니메이션을 사용합니다. 피아누스 팩에는 move가 없어 `moveRuid=standRuid`로 설정합니다. 공격·피격·사망 SFX는 해당 팩의 `_audio/Attack1`(없으면 Attack2)·Damage·Die를 사용하고, 없는 사운드 슬롯은 빈 값으로 둡니다. msw-search 검색·상세 응답으로 확인한 값만 사용합니다.
+
+| 몬스터 | 공식 팩 ID |
+|---|---|
+| 파이어보어 | `mob/3210100.img` |
+| 파이어스톤볼 | `mob/5200002.img` |
+| 레드 드레이크 | `mob/6130100.img` |
+| 파이어봄 | `mob/5100002.img` |
+| 파이렛 | `mob/7140000.img` |
+| 딥 버푼 | `mob/6400100.img` |
+| 파이어독 | `mob/8140500.img` |
+| 피아누스 | `mob/8510000.img` |
+| 스톤볼 | `mob/3000000.img` |
+| 다크 리티 | `mob/5300001.img` |
+| 삼미호 | `mob/5100004.img` |
+| 깨비 | `mob/5100105.img` |
+| 쿨리 좀비 | `mob/5130107.img` |
+| 엘리쟈 | `mob/8220000.img` |
+| 크림슨 발록 | `mob/9300210.img` |
+| 타나토스 | `mob/8170000.img` |
+
+기존 파이어보어 행은 유지합니다. 승계하는 일반·엘리트 변형은 동일한 종의 RUID를 공유하므로 외형 수정 시 두 역할의 행을 함께 확인합니다.
+
+
+### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
+
+- `WeaponSourceData.csv`: 요청된 16분류의 무기 478개. 원본 아이템 ID·이름·분류·요구 레벨·요구 조건 JSON·능력치 표기 JSON·상세 조회 상태·출처 URL을 보존합니다.
+- `WeaponSourceVisualData.csv`: 같은 `sourceItemId`로 연결되는 avataritem RUID·슬롯·아이콘·검색어·매칭 상태 478행입니다. 419행은 리소스를 확인했으며 59행은 `NOT_FOUND`입니다. 미확인 행의 RUID·아이콘·슬롯은 비워 둡니다.
+- `WeaponSourceCatalogLogic`이 두 표의 PK·FK·레벨·JSON·RUID 형식을 검증하고 복사본을 조회합니다. `ProjectReadinessLogic`에 로딩 검증을 연결했습니다.
+- 원본 수집 카탈로그 중 선별한 한손검 10종·스태프 10종만 출시 풀에 등록했습니다. `EquipmentCatalogData`는 72종이며 기존 무기 20종은 호환용으로 보존하고 일반 드롭에서 제외합니다. 나머지 원본 무기는 자동으로 획득 풀에 합류하지 않습니다. 원본 공격속도 등급을 게임의 초 단위 공격 주기로 임의 변환하지 않습니다.
+- 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
+- 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
+- 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
+- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+
+
+## 원본 스킬트리 카탈로그 (2026-09-09)
+
+- `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
+- `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
+- `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
+- `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
+- 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
+- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.

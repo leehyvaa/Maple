@@ -1,0 +1,99 @@
+@Logic
+script WeaponSourceCatalogLogic extends Logic
+
+	property boolean IsReady = false
+	property table Entries = nil
+	property table ById = nil
+
+	method boolean EnsureLoaded()
+		-- Validates the imported reference tables without adding weapons to live reward pools.
+		if self.IsReady then
+			return true
+		end
+		local source = _DataService:GetTable("WeaponSourceData")
+		local visual = _DataService:GetTable("WeaponSourceVisualData")
+		if source == nil or visual == nil or source:GetRowCount() < 1
+			or source:GetRowCount() ~= visual:GetRowCount() then
+			return false
+		end
+		local entries = {}
+		local byId = {}
+		for row = 1, source:GetRowCount() do
+			local entry = {
+				sourceItemId = source:GetCell(row, "sourceItemId"),
+				displayName = source:GetCell(row, "displayName"),
+				weaponCategory = source:GetCell(row, "weaponCategory"),
+				categoryName = source:GetCell(row, "categoryName"),
+				requiredLevel = source:GetCell(row, "requiredLevel"),
+				detailStatus = source:GetCell(row, "detailStatus"),
+				sourceUrl = source:GetCell(row, "sourceUrl"),
+				requirements = _HttpService:JSONDecode(source:GetCell(row, "requirementsJson")),
+				sourceStats = _HttpService:JSONDecode(source:GetCell(row, "sourceStatsJson"))
+			}
+			local level = tonumber(entry.requiredLevel)
+			if entry.sourceItemId == "" or byId[entry.sourceItemId] ~= nil
+				or entry.displayName == "" or entry.weaponCategory == "" or entry.categoryName == ""
+				or entry.sourceUrl == "" or type(entry.requirements) ~= "table" or type(entry.sourceStats) ~= "table"
+				or (entry.requiredLevel ~= "" and (level == nil or level < 0 or level ~= math.floor(level)))
+				or (entry.detailStatus ~= "AVAILABLE" and entry.detailStatus ~= "DETAIL_UNAVAILABLE") then
+				return false
+			end
+			byId[entry.sourceItemId] = entry
+			table.insert(entries, entry)
+		end
+		local matched = 0
+		for row = 1, visual:GetRowCount() do
+			local id = visual:GetCell(row, "sourceItemId")
+			local entry = byId[id]
+			if entry == nil or entry.matchStatus ~= nil then
+				return false
+			end
+			local ruid = visual:GetCell(row, "avatarItemRuid")
+			local slot = visual:GetCell(row, "avatarSlot")
+			local icon = visual:GetCell(row, "iconImageRuid")
+			local status = visual:GetCell(row, "matchStatus")
+			if status == "NOT_FOUND" then
+				if ruid ~= "" or slot ~= "" or icon ~= "" then
+					return false
+				end
+			elseif status == "EXACT_KO_NAME" or status == "TRANSLATED_NAME" then
+				if string.len(ruid) ~= 32 or string.match(ruid, "^[0-9a-f]+$") == nil
+					or (slot ~= "ONE_HANDED_WEAPON" and slot ~= "TWO_HANDED_WEAPON")
+					or icon ~= "thumbnail://" .. ruid or visual:GetCell(row, "matchedName") == "" then
+					return false
+				end
+				matched += 1
+			else
+				return false
+			end
+			entry.avatarItemRuid = ruid
+			entry.avatarSlot = slot
+			entry.iconImageRuid = icon
+			entry.matchStatus = status
+			entry.matchedName = visual:GetCell(row, "matchedName")
+			entry.searchQuery = visual:GetCell(row, "searchQuery")
+		end
+		self.Entries = entries
+		self.ById = byId
+		self.IsReady = true
+		log("DE-DATA WEAPON_SOURCE_READY rows=" .. tostring(#entries) .. " matched=" .. tostring(matched))
+		return true
+	end
+
+	method table Get(string sourceItemId)
+		-- Returns a detached source record, including explicit unresolved-resource status.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.ById[sourceItemId or ""])
+	end
+
+	method table GetAll()
+		-- Returns all imported weapons in their source category and level order.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _MasterDataValueLogic:CopyValue(self.Entries)
+	end
+
+end
