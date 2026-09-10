@@ -192,14 +192,14 @@ maker_stop
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
 - 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-weapons-v5`다.
-- 스키마 2 미만 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
+- 스키마 2 미만 또는 현재 보드 규칙 버전과 다른 구버전 리플레이는 결과만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다. 스키마가 2라는 이유만으로 현재 보드 재생 호환을 보장하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
 - **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
   클라이언트의 호환 분기도 `LEGACY_CODEC_SUNSET` 집행과 같은 창에서 제거했다. 지금 이 cue 이름이
   코드에 남아 있는 곳은 `CombatDeterminismFixtureLogic`의 **도달 불가 회귀 가드** 하나뿐이며,
   "patrol cue가 다시 생기지 않음"을 지키는 용도이므로 삭제하지 않는다.
-- cue: `SPAWN`(+`cell`, `rangeCells=1`), `CELL_MOVE`(+`fromCell`, `cell`), 기존 공격·투사체·피해·회복·상태·사망·종료 cue.
-- 캐릭터 이동 cue는 발행하지 않습니다. 몬스터는 인접한 비점유 칸으로만 이동합니다. 기존 `MOVE_TO` 발행과 횡스크롤 재생 경로는 비활성화했습니다.
+- cue: `SPAWN`(+`cell`, 실제 `rangeCells`, `mp`, `maxMp`), `CELL_MOVE`(+`fromCell`, `cell`), `MP`, `MANA_SKILL`, 기존 공격·투사체·피해·회복·상태·사망·종료 cue.
+- 아군과 몬스터 모두 `CELL_MOVE`를 발행하며 인접한 비점유 칸으로 이동합니다. 시작 배치의 왼쪽/오른쪽 영역 제한은 전투 중 이동에 적용하지 않습니다. 기존 `MOVE_TO` 발행과 횡스크롤 재생 경로는 비활성화했습니다.
 - 결정론 진단 시나리오에서 `droppedCues>0` 또는 `budgetOk=false`는 릴리스 실패다.
 - 실전 런타임에서 예산이 포화되면 cue를 통째로 버리지 않고 **연출 전용 cue만 강등**한다
   (아래 "cue 예산 우선순위 계약" 참조). 클라이언트는 강등·드롭 리플레이를 거부하지 않고
@@ -214,20 +214,22 @@ maker_stop
 
 | 등급 | cue | 처리 |
 |---|---|---|
-| 미소비 evidence | `STATE`, `ATTACK_BOX`, `STATUS_ADD`, `STATUS_EXPIRE`, `IFRAME_BLOCK`, `MISS` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
-| 연출 전용 | `MOVE_TO`, `CHASE_TARGET`, `DETECT`, (은퇴한 `MOVE_SAMPLE` — 분류 목록에만 잔존) | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
-| 권위 증거 | `DAMAGE`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `TAUNT`, `TELEPORT`, `KNOCKBACK`, `FORCED_MOVE`, `Y_OFFSET`, `STATUS_TICK` | 예약 구간을 사용해 항상 수용 |
+| 미소비 evidence | `STATE`, `ATTACK_BOX`, `IFRAME_BLOCK`, `MISS` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
+| 연출 전용 | `MOVE_TO`, `MOVE_SAMPLE`, `CHASE_TARGET`, `DETECT`, `PIERCE`, `STATUS_ADD`, `STATUS_EXPIRE`, `STATUS_DISPEL`, `SHIELD_ADD`, `SHIELD_EXPIRE` 및 켜진 evidence cue | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
+| 예약 영역 사용 | 위 두 분류 이외의 cue. `CELL_MOVE`, `MP`, `MANA_SKILL`, `DAMAGE`, `HEAL`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `STATUS_TICK` 등 | 예약 구간을 사용해 항상 수용 |
 
 미소비 evidence cue를 게이트하는 근거는 계측이다. v7까지 리플레이 페이로드의 43~51%가
 `RouteReplayCue`에 분기가 없는 cue였다. 재현이 필요할 때만 플래그를 1로 올린다.
 
-따라서 긴 전투는 **모션 매끄러움만** 잃고 승패·HP·사망 시점은 보존된다. 권위 증거까지
+따라서 연출 강등 시 모션·상태·보호막 표시 일부가 생략될 수 있지만 승패·HP·사망 시점은 보존된다. 권위 증거까지
 넘치면 그때는 기존대로 `droppedCues`와 `CUE_BUDGET_EXHAUSTED` 오류로 남는다.
 결정론 진단의 `cueReserve` 계약이 이 우선순위를 게이트한다.
 
 ### 배치 좌표 계약
 
-`PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다.
+`PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 구형 `ApplyEffect`의 적 대상 효과에는 인접 칸 검사가 별도로 남아 있어 모든 효과가 무기 사거리를 공유한다고 해석하지 않습니다.
+
+MP 시험 경로의 최대 MP는 5이며 실제 피해 +1·생존 피격 +0.5로 충전합니다. 다음 행동 가능한 결정에서 전량 소모하고 `MANA_SKILL`을 표시하지만 추가 피해는 없습니다. 전용 침묵·스킬 사거리·환급 검사는 후속 범위입니다. 상세는 [전투 교체 계약](../Combat_System_Replacement_Detailed.md)을 따릅니다.
 
 ### 전투 진입 HP 보정 계약 (8차, D1)
 

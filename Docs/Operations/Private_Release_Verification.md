@@ -1,5 +1,7 @@
 # DungeonExplorers Private Release 검증 매트릭스
 
+> 현행 코드 연결(2026-09-11): [전투·UI 병합 검증](Develop_UI_Merge_Verification_20260911.md)을 우선 확인한다. 아래 날짜별 실행 결과는 당시 이력이며 전투 버전·지표·통과를 현재 코드의 새 실행 근거로 사용하지 않는다. Private Release 미실행 항목은 여전히 별도 검증 대상이다.
+
 ## 환경 경계
 
 - Maker Play의 저장소는 Release와 분리된다.

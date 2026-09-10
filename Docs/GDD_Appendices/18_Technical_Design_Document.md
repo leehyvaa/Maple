@@ -882,7 +882,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 ### 14.1 서버 권위 전투와 클라이언트 재생
 
-권위 전투는 §14.3의 20Hz headless step이다. 서버는 snapshot과 명령을 계산해 bounded combat event log와 결과를 만들고, 클라이언트는 이를 월드 캐릭터로 재생할 뿐 HP·명중·보상을 판정하지 않는다.
+권위 전투는 §14.3의 20Hz headless step이다. 서버는 snapshot과 명령을 계산해 bounded combat event log와 결과를 만들고, 클라이언트는 이를 56칸 보드의 UI 아바타·몬스터 배우로 재생할 뿐 HP·명중·보상을 판정하지 않는다.
 
 다음 파이프라인은 향후 직접 조작형 전투를 별도 콘텐츠로 승인했을 때만 적용한다.
 
@@ -923,18 +923,14 @@ custom AttackComponent
 - 밀린 step을 한 frame에 무한 처리하지 않는다.
 - duration tick 상한을 넘으면 timeout 처리한다.
 
-headless step 순서:
+headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 
-1. expire/status update
-2. AI action selection
-3. move intent collection
-4. cast/windup update
-5. skill/projectile resolve intent
-6. damage/heal/shield/status stable sort
-7. simultaneous effect apply
-8. death resolution
-9. victory/timeout
-10. compact event
+1. `AdvanceTick`: 상태 틱 → 보호막 만료 → 예약 투사체 착탄.
+2. `EvaluateWinner`: 사망 반영 후 생존 팀 판정.
+3. 행동 시점이면 안정된 유닛 순서로 `StepUnits`, 이후 `MarkDeaths`.
+4. `FindNextRelevantBattleTick`으로 다음 필요한 틱에 진행. 상한 도달 시 `TIMEOUT_WINNER` 적용 후 END cue와 결과 조립.
+
+시간 단위는 고정 50ms지만 비어 있는 틱을 전부 순회하지 않는다. 모든 유닛의 효과를 모아 동시 적용하는 별도 intent 큐는 현재 실행 순서가 아니다. 보드·행동·MP의 상세 경계는 [전투 교체 계약](../Combat_System_Replacement_Detailed.md)을 따른다.
 
 ### 14.4 행동 상태
 
@@ -945,22 +941,15 @@ ANY_NON_DEAD → STUNNED → IDLE/허용 복귀
 ANY → DEAD
 ~~~
 
-DEAD는 terminal이다. 같은 headless step의 예약 effect는 death resolution 전까지 수집하되 skill metadata의 cancelOnSourceDeath를 따른다.
+DEAD는 terminal이다. 진행 중 선딜·회복·쿨다운·이동·기절을 유닛별로 처리한다. 예약 효과의 생존·사거리 검사는 실제 effect 경로를 따르며, 효과 전체를 death resolution 직전까지 모아 동시 적용한다고 가정하지 않는다.
 
 ### 14.5 target selection
 
-Target rule:
+이동 목표는 `HeadlessCombatEngagementLogic`이 도발 락과 육각 거리의 최근접 적을 해석한다. 아군 도발 락은 공격 사거리 안의 대상일 때 적용하며, 최근접 거리 동률은 안정된 유닛 입력 순서로 결정한다. 실제 스킬 후보는 `HeadlessCombatTargetSelectionLogic`과 `CombatColliderLogic`이 팀·생존·사거리·선택 규칙을 검증한다. 원거리 이동 목표와 공격 가능한 후보를 같은 목록으로 가정하지 않는다. 지원 규칙 이름은 해당 로직·카탈로그를 따르며 구현에 없는 `HIGHEST_THREAT`를 문서 목록만 보고 추가하지 않는다.
 
-- NEAREST
-- LOWEST_HP
-- HIGHEST_THREAT
-- RANDOM_STABLE
-- SELF
-- ALLY_LOWEST_HP
+### 14.6 Live AI와 animation (직접 조작형 확장 시)
 
-서버가 후보를 다시 만들고 거리·팀·사망 여부를 검사한다. tie는 distance → targetId 같은 comparator로 푼다.
-
-### 14.6 Live AI와 animation
+다음은 §14.1의 후속 직접 조작형 전투에만 해당한다. 현재 headless 보드는 이 Native BT·이동 파이프라인을 사용하지 않는다.
 
 - AIComponent.IsLegacy = false와 Server authority를 기준으로 한다.
 - SelectorNode, SequenceNode, custom leaf를 사용한다.
@@ -970,19 +959,7 @@ Target rule:
 
 ### 14.7 skill/effect
 
-SkillData.kind:
-
-- Damage
-- Heal
-- AddShield
-- ApplyStatus
-- SpawnProjectile
-- Move
-- Repeat
-- Sequence
-- Conditional
-
-명시적 handler가 EffectIntent를 만들고 고정 apply pipeline이 상태를 변경한다. reflection factory를 사용하지 않는다.
+현재 효과는 `CombatEffectData`와 카탈로그가 검증한 effect table을 `HeadlessCombatEffectLogic`의 명시적 kind 분기로 처리한다. 일반 피해·회복·보호막·상태·도발·투사체와 반복/분기 효과의 실제 허용 종류는 코드·카탈로그가 정본이다. 성장용 `SkillData.kind`와 별도의 `EffectIntent` 동시 적용 큐가 있다고 가정하지 않는다. 배치 전투에서 위치 변경·넉백 효과는 비활성이고, MP 시험 스킬은 이 피해 효과 경로를 아직 호출하지 않는다.
 
 ### 14.8 피해 수식
 
@@ -1343,7 +1320,7 @@ stop
 - 계정당 수동 탐험 1개, 소대별 자동 탐험 저장·취소·완료·재개
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
-- 20Hz 서버 권위 전투 결과를 클라이언트 월드 캐릭터로 재생하며 전투 UI는 속도와 지도 복귀만 제공
+- 수동 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
 - 성장·장비·시설·자동 AI·이적시장·우편함·연맹·탐험대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
@@ -1912,28 +1889,29 @@ SpawnByModelId parent는 nil이 아니다.
 
 - 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 `PersistenceDomainData.csv`에 등록된 ProfileCode UserDataStorage의 13개 stable key(`PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory`, `QuestProgress`, `AchievementProgress`, `GeneralMail`, `GameplayFactOutbox`, `League`)에 기록한다. 영구 유료 차원 결정 영수증은 같은 UserDataStorage의 `PaidCrystalV1:*` 별도 키로 보존한다. 온보딩의 flow/step/completed/skipped/grantGeneration/rewardGranted는 `Resources.tutorialState`에 둔다.
 - 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
-- 중앙 MasterDataRepository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
+- 각 도메인 Catalog/Repository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. `MasterDataRepositoryLogic`은 호환·준비도 조합 경계이며 모든 도메인의 신규 조회를 중앙으로 모으지 않는다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
 - 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.
 - 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 변경한 도메인 집합을 명시해 원자 저장한다. 전체 계정 13개 key 저장은 의도적으로 `SaveEveryDomainAtomicAndWait`를 호출한 경우에만 허용한다.
-- CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 중앙 저장소 로더와 콘텐츠 예상 개수 검증에 함께 등록한다.
+- CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 담당 Catalog 로더·중앙 데이터 등록 정보·콘텐츠 참조 무결성 검증에 함께 등록한다.
 
 ## 배치 전투 책임 분리
 
 | leaf | 책임 |
 |---|---|
-| `PlacementCombatGridLogic` | 56칸 좌표·인접 사거리 1·점유·몬스터 경로 탐색 |
-| `PlacementCombatPresenterLogic` | 보드 배우·HP·공격 및 피해 cue 표시, 기존 횡스크롤 배우 차단 |
+| `PlacementCombatGridLogic` | 56칸 좌표·실제 rangeCells·점유·양 팀 접근 경로 |
+| `PlacementCombatPresenterLogic` | 배치 준비·시작 요청, 보드 배우·HP/MP·드롭·공격 cue 표시와 종료 정리 |
+| `PlacementCombatManaLogic` | 아군 MP 충전·전량 소비·시험용 MANA_SKILL cue. 실제 추가 피해는 미구현 |
 | `CombatDropPresentationLogic` | 기존 몬스터 드롭·보상 증가량을 DEATH cue에 연결하는 서버 표시 메타데이터, 지급·RNG 변경 없음 |
 | `UIFloatingIconFxLogic.PlayDrop` | 공통 포물선·3~4회 회전·정방향 착지, 소유자별 전투 종료 정리 |
 | `CombatSpatialCatalogLogic` | 기존 스킬·투사체 호환 수치 검증/조회 |
 | `HeadlessCombatEngagementLogic` | 칸 거리 최근접 타겟·도발 락 해석 |
-| `CombatColliderLogic` | 인접 칸 후보, 안정 정렬, `maxTargets`, 칸 착탄 |
-| `HeadlessCombatActionLogic` | IDLE→CHASE→WINDUP→RESOLVING→RECOVERY |
+| `CombatColliderLogic` | 공격자의 rangeCells 안 후보, 안정 정렬, `maxTargets`, 칸 착탄 |
+| `HeadlessCombatActionLogic` | 기절·선딜·회복·쿨다운·이동 처리 후 새 결정, MP 시험 발동 또는 일반 스킬/공격 |
 | `HeadlessCombatEffectLogic` | 피해, i-frame, 회복·상태·도발; 배치 전투의 위치 변경·넉백 비활성화 |
 | `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
 
 `CombatDeterminismFixtureLogic.RunDiagnostics`는 Maker 서버에서 생산 코드를 같은 시드로 두 번
-실행해 일반 속성, 임시 피해감소, 보스, 다수 난전, 라이벌의 5개 시나리오 지문을 비교한다.
+실행해 일반 속성, 임시 피해감소, 보스, 다수 난전, 라이벌, HP 0 진입의 6개 시나리오 지문을 비교한다.
 로그에는 `SIM_RULE_VERSION`과 정규화된 전투 mLua/CSV `sourcePin`을 함께 남긴다.
 `combat_regression.cjs`는 현재 소스, 런타임 로그, 기대 지문 JSON의 버전·핀·시나리오 집합을
 1:1 대조하며 하나라도 오래됐으면 `RUNTIME_LOG_STALE`, 결과가 다르면

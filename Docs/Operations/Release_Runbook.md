@@ -5,11 +5,11 @@
 정적 게이트 통과는 **컴파일 성공을 의미하지 않는다.** `audit_release.cjs`는 mLua를 파싱하지 않고 텍스트로 스캔하므로 시그니처·반환형 불일치와 애노테이션 유실을 **원리적으로 검출하지 못한다.** 아래 4개를 **모두** 충족해야 완료다.
 
 1. `node tools/msw/audit_release.cjs` → `ok=true`, `failures: []`
-2. 연결된 회귀·감사 26종 통과. 보안·최적화 Python 회귀는 별도 실행한다(아래 QA 절)
+2. 연결된 회귀·감사 29종 통과. 보안·최적화 Python 회귀는 별도 실행한다(아래 QA 절)
 3. Maker Stop → Refresh Workspace → **Build Error 0**
-4. Play → **Runtime Error 0** + `ProjectReady` + **변경 모듈의 positive log(READY 마커) 확인**
+4. Play → **Runtime Error 0** + `PROJECT_READY` + **변경 경로의 실제 실행·상태 확인 로그**
 
-4번의 READY 마커가 별 항목인 이유: `@Logic` 애노테이션이 유실되면 컴파일은 통과하고(3번 초록) 게이트 지표는 오히려 개선될 수 있는데, 싱글턴이 등록되지 않아 `_LogicName`이 런타임 `nil`이 된다. 이 유형은 READY 마커 부재로만 드러난다. 1·2·3번만 보고 완료로 판정하는 것이 2026-07-26 사고의 직접 원인이었다.
+4번의 실행 증거가 별 항목인 이유: `@Logic` 애노테이션이 유실되면 컴파일은 통과하고(3번 초록) 게이트 지표는 오히려 개선될 수 있는데, 싱글턴이 등록되지 않아 `_LogicName`이 런타임 `nil`이 된다. 이 유형은 해당 싱글턴의 존재와 실제 호출 결과를 확인해야 드러난다. `DiagnosticLogLogic`으로 기본 비활성화된 등록·렌더 로그가 없다는 이유만으로 실패로 판정하지 않는다. 필요하면 해당 진단 채널을 켜거나 한 번의 상태 프로브로 확인한다. 1·2·3번만 보고 완료로 판정하는 것이 2026-07-26 사고의 직접 원인이었다.
 
 **작업 전/후 Build Error 개수를 숫자로 기록한다.** "에러 없음"이라는 서술은 측정 기록이 아니다.
 
@@ -52,7 +52,7 @@
 2) Maker Stop → Refresh Workspace
 3) maker_logs(kind="build")                → Error 0
 4) Maker Play
-5) maker_logs(kind="normal")               → Error 0 + ProjectReady + 대상 클래스 positive log
+5) maker_logs(kind="normal")               → Error 0 + PROJECT_READY + 변경 경로 실행·상태 증거
 ```
 
 - 5번을 `clear_logs`로 비우고 프로브만 읽는 것은 충족이 아니다.
@@ -75,44 +75,43 @@
 실제로 있었다(`Archive/…_20260728.md` §24의 `LEA 1103` ×4). 판정은 **절대값이 아니라 델타**다.
 타입별 가능·불가 판정은 `Docs/Architecture_Guide.md` §9.4를 본다.
 
-### 작업 환경 주의 (이 워크스페이스 고유)
+### 작업 환경과 증거 수집
 
-- 셸 출력이 오염되고 Exit Code가 신뢰할 수 없다. `node .builder-work/run.cjs "<cmd>"`로 감싸 실행하고
-  결과는 `.builder-work/out.txt`를 읽는다. 명령 실행과 결과 파일 읽기는 **순차로** 한다(같은 배치에
-  넣으면 이전 실행의 결과를 읽는다). 기존 터미널을 재사용하면 실행되지 않고 이전 출력만 되돌아온다.
-- `;` 연결 금지. PowerShell이 `^`를 먹으므로 `git diff a^ b` 대신 `a~1`. inline `node -e` 금지 —
-  헬퍼 `.cjs` 파일을 만들어 실행한다. 정규식에 `|`가 들어가면 인용이 깨지므로 패턴을 파일로 넘긴다.
-- `maker_logs`는 severity 필터·`lines` 옵션이 사실상 없다. 1회 호출에 전량이 온다(build 380~430 /
-  normal 150~310). `maker_clear_logs`는 normal만 지운다.
-- 대기는 `maker_mouse_input`의 `[{action:"wait",duration:20000}]` 1회(30000은 MCP 타임아웃).
-- 이 프로젝트에서는 Maker **Save를 누르지 않는 편이 안정적**이라는 운영 판단이 있다.
-- `.builder-work/`는 gitignore된 작업 폴더다. 헬퍼를 자유롭게 추가해도 좋다.
+- 호스트 Codex는 로컬 파일·PowerShell·Git·Node 도구를 사용한다. DevSpace를 파일 접근 대체 수단으로 사용하지 않는다. 도구 경계는 루트 `AGENTS.md`가 정본이다.
+- 과거 특정 터미널의 출력 재사용 문제에 썼던 `.builder-work/run.cjs`·고정 `out.txt`는 현재 환경의 필수 실행 경로가 아니다. 명령·종료 코드·현재 출력 파일을 함께 확인한다. 결과 파일을 쓰는 명령과 그 파일 읽기는 순서대로 실행한다.
+- `.builder-work/`는 Git에서 제외된 검증 작업 폴더다. 로그는 실행별 이름과 대상 커밋을 기록하고 한국어 출력의 UTF-8 인코딩을 확인한다.
+- `maker_logs`는 실제 연결 도구의 스키마로 호출하고 build/normal을 구분한다. 과거의 로그 수나 지원되지 않는 필터를 고정 가정하지 않으며, 기존 로그를 지워 실패 증거를 감추지 않는다.
+- 비동기 전환은 짧은 대기와 로그 재조회로 완료를 확인한다. `maker_mouse_input`의 가상 wait 액션이나 UI 버튼 좌표 추정을 사용하지 않는다. UI는 [Navigate 검증 규칙](Runtime_UI_Verification.md)을 따른다.
+- 문서만 변경했다면 Maker 실행은 면제한다. 엔진 파일을 바꾼 경우 Stop → Refresh → build → Play → normal → Stop의 실제 호출을 기록한다.
 
 ## 배포 전 고정 순서
 
 1. Maker Edit mode에서 workspace refresh
 2. Build Error/Warning 0 확인 (작업 전/후 개수를 숫자로 기록)
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
-4. 수동 탐험, 자동 deadline/취소/완료, settlement, character job, snapshot match를 각각 실행
+4. 수동 탐험의 배치 준비/START_COMBAT/재생 복귀, 자동 CLAIMABLE 생성·계산·수령/취소/복구, settlement, character deadline job, snapshot match를 각각 실행
 5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
-   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **26종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
+   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **29종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
    `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다. `deferredGateScripts`는 현재 비어 있다.
-6. 서버 positive log(변경 모듈 READY 마커)와 payload/Credit 측정 기록
+6. 서버 변경 경로의 실행·상태 증거와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
 
-### 공용 프레젠테이션 기반 positive log
+### 공용 프레젠테이션 실행 증거
 
-전환·배지·플랫폼 에셋·BGM·온보딩을 건드린 릴리스는 일반 `PROJECT_READY` 외에 다음
-초기화 로그가 모두 있어야 한다. 개수는 현재 데이터 스냅샷이며 CSV 변경 시 실측값을 갱신한다.
+기본 부팅의 `PROJECT_READY`와 오류·실패 로그를 확인한 뒤, 변경한 화면의 `TRANSITION_DONE`·OWNER 및 데이터 로드 결과를 확인한다. 단순 클래스 등록·바인딩·렌더 성공은 `DiagnosticLogLogic` 채널로 기본 출력이 제한되므로 모든 모듈의 READY를 상시 요구하지 않는다.
 
-```text
-DE-UI TRANSITION_READY routes=37
-DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS
-DE-UI BADGE_READY definitions=11
-DE-ASSET VARIANT_READY entries=55
-DE-AUDIO BGM_READY states=8
-DE-TUTORIAL READY flows=1
-```
+전환·배지·플랫폼 에셋·BGM·온보딩에는 다음 준비 마커도 존재한다. 숫자는 해당 카탈로그의 현재 결과를 확인하고 과거 행 수를 합격 조건으로 고정하지 않는다.
+
+| 대상 | 확인 로그 |
+|---|---|
+| 전환 | `DE-UI TRANSITION_READY routes=...` |
+| 기본 모션 | `DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS,PORTRAIT` |
+| 배지 | `DE-UI BADGE_READY definitions=...` |
+| 플랫폼 자산 | `DE-ASSET VARIANT_READY entries=...` |
+| BGM | `DE-AUDIO BGM_READY states=...` |
+| 온보딩 | `DE-TUTORIAL READY flows=...` |
+
+진단이 필요하면 해당 실행 공간에서 `DiagnosticLogLogic.ConfigureServer/ConfigureClient`로 대상 채널만 켜고, 검증 뒤 기본 설정으로 복구한다. 화면 소유권 실패·저장 실패를 상세 채널에 숨기지 않는다.
 
 Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼쪽 위의 `운영` 버튼(이벤트·목표·가이드 다음 네 번째 바로가기)에서 `운영 관리 → 운영자 콘솔`로 들어가 입력칸에 `tutorialreset`을 쓰고 Enter 또는 `실행` 버튼을 누른다. 이 명령은 출시 환경에서 차단되며, 현재 플레이어의 다른 저장 도메인은 보존한 채 `Resources.tutorialState`의 진행·지급 세대만 초기화한다. 새 세대에는 스카우트권 1장과 즉시완료권 1장을 다시 지급한다. 성공 증거는 `DE-TUTORIAL RESET_OK`, `RESET_AUDIT_BYPASS`, `RESET_APPLIED`, `GRANT_OK`, `STEP ... step=OPEN_SCOUT` 순서다.
 
@@ -130,14 +129,14 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 
 `PROJECT_READY`는 Catalog·registry·콘텐츠 검증 완료다. 서버 부팅에서 전체 시뮬레이션 fixture를 자동 실행하지 않는다. Maker Server에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하고 `READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`, 하위 fixture 결과 및 완료 로그를 보존한다. 모든 `maker_execute_script` 뒤 normal 로그를 확인한다. 정상 부팅 시간과 QA 수행 시간은 분리한다.
 
-`audit_release.cjs`의 26종 목록은 `gateScripts.wired`가 정본이다. `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`는 별도 회귀이며 실행 환경은 [보안 기록](Security_Hardening_20260908.md)·[최적화 기록](Optimization_Verification_20260908.md)을 따른다. 로컬 회귀는 Maker·Private Release를 대신하지 않는다.
+`audit_release.cjs`의 29종 목록은 `gateScripts.wired`가 정본이다. `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`는 별도 회귀이며 실행 환경은 [보안 기록](Security_Hardening_20260908.md)·[최적화 기록](Optimization_Verification_20260908.md)을 따른다. 로컬 회귀는 Maker·Private Release를 대신하지 않는다.
 
 ## 저장 장애
 
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
-- 자동 탐험은 UTC deadline을 저장하며 Timer가 아니라 login/query/claim에서 READY로 전이한다.
+- 자동 탐험은 시작 스냅샷을 저장하고 즉시 `CLAIMABLE` 작업을 만든다. claim/resume에서 남은 계산·정산을 재개하며 현실 시간 deadline이나 가속권을 사용하지 않는다. 스카우트·치료·승급의 deadline 작업과 구분한다.
 - 이전 UserId 저장은 첫 로그인에서 ProfileCode 저장소로 복사하고 원본은 자동 삭제하지 않는다.
 - 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.
   clean login/timer tick의 0회 write는 정상이다. `DE-TEST STORAGE_WRITE_BUDGET_OK cases=7`과 실제
@@ -181,13 +180,13 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 
 ## 출시 전 확인(미결 과제)
 
-2026-09-08 통합 코드 `86c93fd6` 기준 전체 게이트는 **실패 372건·경고 105건**이다. 7월 종결 판정은 당시 이력이며 현재 출시 준비 완료를 뜻하지 않는다. 현행 지표는 [아키텍처 감사 보고서](../Architecture_Audit_Report.md) §2, Maker 검증 범위는 [통합 검증 기록](UI_Branch_Merge_Verification_20260908.md)을 따른다.
+2026-09-11 통합 코드 `59fdece9`의 병합 검증 기준 전체 게이트는 **실패 532건·경고 118건**이다. 7월 종결 판정은 당시 이력이며 현재 출시 준비 완료를 뜻하지 않는다. 현행 지표는 [아키텍처 감사 보고서](../Architecture_Audit_Report.md) §2, Maker 검증 범위는 [통합 검증 기록](Develop_UI_Merge_Verification_20260911.md)을 따른다.
 
 | 항목 | 관리 주체 | 확인 방법 |
 |---|---|---|
 | 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
 | `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
-| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 현재 실측 1,105 / 기준선 143으로 실패. 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다 |
+| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-11 실측 1,180 / 기준선 143으로 실패. 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다 |
 
 ## 문서 보관 규칙
 
@@ -201,8 +200,8 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 4. 보관 문서에서 **여전히 유효한 규칙은 정본으로 이관**한다. 아카이브를 뒤져야 규칙을 알 수 있는 상태로 두지 않는다.
 5. `Archive/README.md`의 목록과 "살아남은 규칙이 어디로 갔는가" 표를 같은 커밋에서 갱신한다.
 
-`Docs/` 루트에 남는 정본은 5개다: `Architecture_Guide.md`(규칙) · `Architecture_Audit_Report.md`(실측·미결) ·
+`Docs/`의 기본 정본은 다음과 같다: `Architecture_Guide.md`(규칙) · `Architecture_Audit_Report.md`(실측·미결) ·
 `Hardcode_Tuning_Exceptions.md`(예외 등록) · `Asset_Management_Guide.md`(콘텐츠 교체 절차) ·
-`GameDesignDocument.md`(+ `GDD_Appendices/`). 여기에 실행 지시서를 새로 만들면 수명이 끝난 뒤 반드시 보관한다.
+`GameDesignDocument.md`(+ `GDD_Appendices/`). 전투 구현 요약·상세는 `Combat_System_Replacement_Summary.md`·`Combat_System_Replacement_Detailed.md`로 유지하며 현재 계약과 최초 참고 분석을 구분한다. 실행 지시서는 수명이 끝난 뒤 보관하고 날짜가 있는 검증 결과를 현재 실행 결과로 소급해서 바꾸지 않는다.
 
 PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간 Private Release soak를 출시 전 확인한다.

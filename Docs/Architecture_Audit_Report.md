@@ -27,7 +27,28 @@
 
 ## 2. 최종 구조 판정
 
-### 2026-09-08 실측 (현행 정본)
+### 2026-09-11 전투·UI 병합 실측 (현행 기준)
+
+`feature/ui`의 병합 커밋 `59fdece9`(부모 `df0e6d48`, `15732ffc`)에 대응하는 병합 완료 검증 기록이다. 원시 결과는 `.builder-work/merge-resolve-20260911/release-audit-final.log`, 실행·Maker 범위는 [병합 검증 기록](Operations/Develop_UI_Merge_Verification_20260911.md)을 따른다. 아래는 그 결과를 읽어 옮긴 값이며 문서 수정만으로 런타임을 새 검증했다는 의미가 아니다.
+
+| 항목 | 실측 |
+|---|---:|
+| release gate | **FAIL: failures=532, warnings=118** |
+| classes / edges | 535 / 2,844 |
+| mutual / SCC | 34 / 10 |
+| applicationPeerEdges / layerViolations / facadeBackReferences | 0 / 1 / 1 |
+| oversizedClasses | 57 |
+| roleDependency violations / topicRoleCrossings | 96 / 30 |
+| augmentedEdges / augmentedMutual / augmentedScc | 2,918 / 48 / 2 |
+| tuningNumberCandidates / baseline | 1,180 / 143 |
+| mLua / codeblock | 535 / 535 |
+| Server RPC / 정책 행 | 124 / 124 |
+| 연결된 회귀·감사 | 29종, deferred 0 |
+| master 생성 CSV / 스킬 참조 drift | 0 / 0 |
+
+전체 실패에는 구조·의존·UI·번역 항목이 섞여 있다. 전부 새 병합 결함 또는 런타임 무영향이라고 분류하지 않는다. 이전 검사와 도구·범위가 달라 단순 건수 차이를 수정한 버그 수로 해석하지 않는다. Maker 빌드 Error 0 / Warning 15, 전투 6시나리오 반복 및 제한된 보드 재생을 확인했지만 실제 계정의 탐험 출발·정산 전체, 게시 환경·다중 사용자는 별도 검증이다.
+
+### 2026-09-08 실측 이력 (현행 수치로 사용하지 않음)
 
 통합 `feature/ui`의 `86c93fd6`에서 `node tools/msw/audit_release.cjs`를 다시 실행했다. `feature/optimization-audit`의 `ced05126`과 `feature/security-hardening`의 `902b2a6f`가 포함된 상태다.
 
@@ -49,7 +70,7 @@
 
 ### 2026-08-27~28 실측 이력 (현행 수치로 사용하지 않음)
 
-**당시 게이트는 red였다.** 아래는 `feature/League`(P0-1 오탐 수정 반영 후)의 과거 실측이다. 현재 지표는 위 2026-09-08 표를 사용하며 아래 수치·종결 판정을 현재 코드에 적용하지 않는다.
+**당시 게이트는 red였다.** 아래는 `feature/League`(P0-1 오탐 수정 반영 후)의 과거 실측이다. 현재 지표는 위 2026-09-11 표를 사용하며 아래 수치·종결 판정을 현재 코드에 적용하지 않는다.
 
 ```text
 node tools/msw/audit_release.cjs
@@ -68,7 +89,7 @@ node tools/msw/audit_release.cjs
 > 문제가 아니라 **명시적으로 이연한 구조 부채**다.
 >
 > **명시적 이연(기한 없는 부채가 아님)**: `METHOD_LINE_BUDGET` 66 + `CLASS_LINE_BUDGET` 33 = 99건은
-> [`League_Structure_Remaining_Work_Plan_20260827.md` §12.3 · §15.4](League_Structure_Remaining_Work_Plan_20260827.md)에서
+> [`League_Structure_Remaining_Work_Plan_20260827.md` §12.3 · §15.4](../Archive/League_Structure_Remaining_Work_Plan_20260827.md)에서
 > 소유자 결정 대기로 이연했다. 이연 3건(`HeadlessCombatLogic` 이동+`sourcePin` 재핀 /
 > `AvatarAppearanceUILogic` 개명 / `ClientDisplaySettingsLogic` 역할 재판정)도 같은 절에 사유가 있다.
 >
@@ -86,7 +107,7 @@ node tools/msw/audit_release.cjs
 > `oversizedClasses` 40 / `roleDependency.violations` 13 / `selfInjectionParam` 21 /
 > `tuningNumberCandidates` 798은 **무변화**이며 단계 10 이후의 작업 대상이다.
 > `hotPathCatalogLookup` 예산 36은 호이스팅만으로 도달 불가로 판정됐다 —
-> 근거는 [`League_Structure_Improvement_Plan_20260827.md` §10.11-(f)](League_Structure_Improvement_Plan_20260827.md).
+> 근거는 [`League_Structure_Improvement_Plan_20260827.md` §10.11-(f)](../Archive/League_Structure_Improvement_Plan_20260827.md).
 >
 > **2026-08-27 이전 이동 (같은 날 세션 2 실측)**: `failures=204  warnings=33`.
 > 계획서 **단계 1~3(P0 전부)이 종료**된 결과다 — 단계 2([P0-2] 상시 red 회귀 5종 +
@@ -96,7 +117,7 @@ node tools/msw/audit_release.cjs
 > 아래 표에서 함께 움직인 칸은 `master/` 행뿐이다 — 구조 지표(classes / scc / oversized /
 > `ROLE_DEPENDENCY` / self-injection / `hotPathCatalogLookup` / `tuningNumberCandidates` /
 > `uiEntityMax`)는 **전부 그대로**이며, 그것이 단계 4 이후의 작업 대상이다. 진행 기록은
-> [`League_Structure_Improvement_Plan_20260827.md` §10.7~10.10](League_Structure_Improvement_Plan_20260827.md).
+> [`League_Structure_Improvement_Plan_20260827.md` §10.7~10.10](../Archive/League_Structure_Improvement_Plan_20260827.md).
 
 | 축 | 실측 | 계약 | 판정 |
 |---|---:|---|---|
@@ -196,7 +217,7 @@ REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATO
 > `GraphClip`/`GraphHost` 재구성 6 · 커맨드 패널 그룹·쿨다운 5 · 라이벌 3 + Slash 4 · 규칙집·테마 배지 2 ·
 > 이벤트 PassButton 1 · 맵 AbandonButton 1 = 39, 삭제는 `OpenButton`·`CommandPanel/GaugeText` 2).
 > 추가로 17개는 새 `GraphHost` 하위로 **이전만** 됐다(순증 0). 전체 원장:
-> [`League_Structure_Remaining_Work_Plan_20260827.md` §9.20](League_Structure_Remaining_Work_Plan_20260827.md).
+> [`League_Structure_Remaining_Work_Plan_20260827.md` §9.20](../Archive/League_Structure_Remaining_Work_Plan_20260827.md).
 >
 > 이 예산은 **`ManualExplorationUI.ui` 단 하나에만 걸린 회귀 방지 래칫**이고(다른 33개 `.ui`에는 파일 전용
 > 예산이 없다) 값 127은 달성값 123 + 여유 4였다. 즉 "799로 되돌아가지 마라"는 뜻이지 "128은 위험하다"가

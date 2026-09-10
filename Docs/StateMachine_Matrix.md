@@ -2,13 +2,7 @@
 
 ## Global UI Transition
 
-| Current state | Trigger | Guard | Side effect | Next state |
-|---|---|---|---|---|
-| `IDLE` | Registered `Navigate(action, payload)` | Route policy enabled and overlay bindings valid | Enable transition root, block input, start fade timer | `FADING_OUT` |
-| `FADING_OUT` | Fade reaches full alpha | Generation still current | Call `UIScreenCoordinatorLogic:RouteImmediate` exactly once | `LOADING` |
-| `LOADING` | Minimum hold expires | Route dispatch completed | Present current screen with `SCREEN_ENTER` motion | `FADING_IN` |
-| `FADING_IN` | Alpha reaches zero | Generation still current | Disable overlay and release raycasts/interactable | `IDLE` |
-| Any active state | Timeout or route exception | Always | Attempt one safe route dispatch if not dispatched, then release overlay/input | `IDLE` |
+일반 화면의 현행 상태는 아래 [UI Transition](#ui-transition)의 `IDLE → POPUP_OUT → POPUP_IN → IDLE`다. 최초 실행·확정 탐험 진입만 [Illustrated Loading](#illustrated-loading)을 함께 사용한다. 예전 검은 전환 오버레이의 `FADING_OUT → LOADING → FADING_IN`을 모든 화면의 기본 경로로 적용하지 않는다.
 
 ## Main Tutorial Flow
 
@@ -104,14 +98,25 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `EMPOWERED` | 보스전 승리 | `bossTier == "EMPOWERED"` | `empoweredBossDefeated = true` 기록, 정산 시 자원 배율 1.25배 및 부록 12 경험치 적용 | `DEFEATED` |
 | `STANDARD` / `DEFEATED` | 채집 이벤트 노드 진입 | 보스 사망 또는 이미 강화됨 | 이벤트 추첨 후보에서 원샷 제외 | `STANDARD` / `DEFEATED` |
 
-## Combat Replay Avatar Preload Gate
+## Manual Combat Preparation
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `UNLOADED` | 조우 씬 진입 (`RenderSquadEncounter`) | 라이벌 아바타 외형 목록 존재 | `AvatarAppearanceUILogic:PreloadAppearances`로 1차 백그라운드 프리워밍 | `PREWARMED` |
-| `INIT_REPLAY` | `BeginCombatReplay(replay)` | 리플레이 데이터 유효 | 스폰 큐 내 모든 아바타 외형 추출, 배치 프리로드 시작, 1.8초 타임아웃 타이머 가동 | `PRELOADING` |
-| `PRELOADING` | 배치 프리로드 완료 또는 1.8초 타임아웃 만료 | `SessionGeneration` 및 `ReplayGeneration` 일치, 미해결 상태 | `AvatarGateResolved = true`, `ContinueStartupAfterReady()` 호출 (스폰 큐 발행, 인트로 시작) | `REPLAY_ACTIVE` |
-| `ANY` | 화면 이탈 (`ReleaseCombatPresentation`) | Always | 타임아웃 타이머 해제, `AvatarGateResolved = false`, 리플레이 세션 무효화 | `UNLOADED` |
+| 조우 준비 | 등록된 전투 Navigate | 준비용 preview | SPAWN만 표시, 대원·빈칸 선택 및 시작 버튼 활성 | `Preparing=true` |
+| 준비 | 대원·셀 선택 | 왼쪽 28칸, 다른 아군과 비중복 | 로컬 시작 배치·강조 표시 변경 | 준비 유지 |
+| 준비 | `StartPreparedBattle` | 수동 뷰 유효, 요청 IDLE | 세 칸을 `START_COMBAT`으로 제출, 중복 입력 잠금 | `StartPending=true` |
+| 시작 요청 | 서버 명령 처리 | 소유자·버전·3개 연속 정수 셀·영역·중복 검증 | 서버 계산 후 확정 replay 전달 | 전투 재생 |
+| 시작 요청 | 요청 실패 후 복구 | 현재 세션 유효 | 시작 잠금·강조를 현재 준비 상태로 복구 | 준비 |
+| 전투 재생 | END 및 완료 callback | 현재 재생 세대 | 결과·보상·지도 복귀 경로 1회 진행 | 전투 종료 |
+| ANY | 종료·세션 교체 | — | Stop으로 모션·타이머·드롭·callback 정리 | 비활성 |
+
+자동 탐험·기록 리플레이는 `BeginWithCompletion`으로 전투 재생에 진입한다. 사용자 재배치가 잠겨도 전투 중 양 팀의 서버 `CELL_MOVE`는 계속된다.
+
+## Combat Replay Startup
+
+현재 `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 기존 타이머·보간을 정리하고 보드 `BeginWithCompletion` 뒤 `CombatReplayDirectorLogic:ContinueStartupAfterReady`로 진행한다. `placement-hex-56-weapons-v5`와 다른 규칙의 기록은 기존 결과만 표시한다.
+
+과거의 `INIT_REPLAY → PRELOADING → 1.8초 timeout → REPLAY_ACTIVE` 일괄 아바타 게이트는 같은 메서드의 비활성 횡스크롤 초기화 블록에 남아 있다. 현재 보드 시작 상태로 판정하지 않는다. 개별 아바타 비동기 로드·세대 검사는 해당 아바타 로직의 계약을 따르며, 그 완료를 전투 결과 확정 조건으로 사용하지 않는다.
 
 ## UI Transition
 

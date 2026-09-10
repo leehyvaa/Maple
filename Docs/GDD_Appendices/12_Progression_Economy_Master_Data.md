@@ -16,7 +16,7 @@
 | 몬스터 등급 | `normal`, `elite`, `boss` | 보스 세부 티어는 `standard`, `empowered`, `hidden` |
 | 장비 슬롯 | `weapon`, `armor`, `accessory` | 장비 자체 희귀도는 사용하지 않음 |
 | 피해 타입 | `physical`, `magic` | 회복은 피해 타입이 아님 |
-| 전투 속성 | `NONE`, `FIRE`, `ICE`, `WIND`, `EARTH` | 무속성·화염·냉기·바람·대지. 장비의 모든 속성 저항 옵션은 금지. 구 ELECTRIC/POISON 식별자의 호환 변환과 중독 상태이상은 별도 계약 |
+| 전투 속성 | `NONE`, `FIRE`, `ICE`, `WIND`, `EARTH` | 무속성·화염·냉기·바람·대지. 장비의 모든 속성 동시 저항 옵션은 금지하며 개별 속성 저항은 상한 90%로 유지. 구 ELECTRIC/POISON 식별자의 호환 변환과 중독 상태이상은 별도 계약 |
 | 노드 타입 | `start`, `monster`, `farming`, `rest`, `event`, `boss` | 함정은 `farming` 활동 중 발생하는 하위 사건이며 독립 노드 타입이 아님 |
 | 부상 | `normal`, `minor`, `major` | 정상/경상/중상 |
 

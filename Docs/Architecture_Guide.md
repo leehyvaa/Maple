@@ -235,7 +235,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 캐릭터 생성도 같은 경계를 사용합니다. `CharacterGenerationCatalogLogic`은 이름·아바타 풀과 `CharacterGenerationRuleData`를 원자 검증하고, 확률·suffix modulus·부위별 salt/offset을 typed integer rule로 읽습니다. RUID가 소문자 16진 32자인지는 리소스 식별자 schema contract이므로 코드 validator에 남습니다. 대원 기록의 외형 좌우 선택은 클라이언트가 RUID를 제출하지 않고 헤어·얼굴 및 7개 복장 부위의 인덱스와 `outfitMode`만 `RequestCharacterAppearancePartsPreview`로 보내며, 서버가 같은 Catalog로 17슬롯 외형을 조립해 반환합니다. 일반 망토와 보유 날개는 서버에서 같은 Cape 슬롯 우선순위를 해석하고, 최신 요청 ID만 프리로드·적용되며 이 읽기 경로는 저장 스냅샷 캐시를 무효화하지 않습니다. seed mixer의 소수·계수·modulus는 밸런스 DB가 아니라 `DeterministicRandomLogic.LegacyCharacter*V1`의 불변 알고리즘 계약이며 Catalog나 소비자를 역참조하지 않습니다.
 
-장비의 월드 단위 사거리 투영·원거리 판정·선호 거리와 전투의 동일/약점 속성 배율·회피 상한·결정론적 피해 편차·snapshot 스탯 계수도 같은 typed runtime catalog에서 읽습니다. `EquipmentCatalogLogic`과 `CombatFormulaLogic`은 수치 원본을 소유하지 않으며, 피해 편차의 `31`/`17`처럼 저장 replay를 결정하는 salt만 코드의 알고리즘 계약으로 유지합니다.
+현재 배치 전투의 일반 공격 사거리는 기본 1칸 + `EquipmentCatalogData.rangeBonusCells`이며, 양 팀 접근과 `CombatColliderLogic`이 같은 `rangeCells`를 사용합니다. 기존 월드 단위 사거리·선호 거리는 호환 필드로 남고 새 보드 판정을 대신하지 않습니다. 속성 약점 배율·개별 저항 상한·회피 상한·결정론적 피해 편차·snapshot 스탯 계수는 typed runtime catalog에서 읽습니다. `EquipmentCatalogLogic`과 `CombatFormulaLogic`은 수치 원본을 소유하지 않으며, 피해 편차의 `31`/`17`처럼 저장 replay를 결정하는 salt만 코드의 알고리즘 계약으로 유지합니다.
 
 같은 기준으로 `SkillCatalogLogic`은 프로젝트 준비도와 여러 스킬 데이터 영역을 합치는 migration·projection 호환 기능만 제공합니다. 일반 호출자는 정의·alias·tag에 `SkillDefinitionCatalogLogic`, 등급 경제·각인·초기 장비에 `SkillEconomyCatalogLogic`, 성장 수치·슬롯·power rule에 `SkillGrowthRuleCatalogLogic`, 장착 판정에 `SkillLoadoutPolicyLogic`, 후보 추첨에 `SkillSelectionPolicyLogic`을 사용합니다.
 
@@ -426,7 +426,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=SettlementLogic --all
 node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 ```
 
-첫 명령은 위반이 있으면 실패하는 release gate이며, 내부에서 회귀·감사 스크립트 **26종**을 실행합니다.
+첫 명령은 위반이 있으면 실패하는 release gate이며, 내부에서 회귀·감사 스크립트 **29종**(2026-09-11 통합 기준)을 실행합니다.
 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이고, 실측 목록은
 `node tools/msw/audit_release.cjs`의 `gateScripts.wired`로 확인합니다 — 여기에 이름을 복제해 두면
 스크립트가 늘 때마다 낡습니다.
