@@ -134,6 +134,9 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Stop()
 		-- Every delayed cue is generation-scoped, including callbacks from a previous battle.
+		for _, record in pairs(self.Units or {}) do
+			if isvalid(record.skillEffect) then record.skillEffect.Enable = false end
+		end
 		self.Preparing, self.StartPending = false, false
 		self:RefreshPlacementHighlights()
 		local startButton = self:Find("/StartBattleButton")
@@ -265,6 +268,20 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
+		if self.Active and not _CombatReplayDirectorLogic.IsPaused then
+			for unitId, record in pairs(self.Units or {}) do
+				if (record.skillRemaining or 0) > 0 then
+					record.skillRemaining = math.max(0, record.skillRemaining - delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
+					if record.skillRemaining == 0 then
+						if isvalid(record.skillEffect) then record.skillEffect.Enable = false end
+						if not record.dead and not record.moving then
+							_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
+						end
+						log("DE-MANA POWER_STRIKE_END unit=" .. unitId)
+					end
+				end
+			end
+		end
 		if self.Preparing and self.StartPending then
 			local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
 			if view ~= nil and view.RequestPhase == "IDLE" then
@@ -291,6 +308,7 @@ script PlacementCombatPresenterLogic extends Logic
 				for _, record in pairs(self.Units or {}) do
 					if record.entity == move.entity and record.moving and not record.dead then
 						record.moving = false
+						if (record.skillRemaining or 0) > 0 then continue end
 						if record.avatar then _AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
 						else self:MonsterState(record, "stand") end
 					end
@@ -322,6 +340,8 @@ script PlacementCombatPresenterLogic extends Logic
 			hpText = self:Find("/GridSurface/" .. prefix .. "HP" .. tostring(index)),
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(index))}
 		self.Units[cue.unitId] = record
+		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
+		if isvalid(record.skillEffect) then record.skillEffect.Enable = false end
 		entity.Enable = true
 		if avatar then
 			if cue.appearance ~= nil then _AvatarAppearanceUILogic:Apply(entity, cue.appearance) end
@@ -362,7 +382,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self.Timers[key] = nil
 			log("DE-PLACEMENT CUE_HIDE unit=" .. unitId)
 			if isvalid(record.cueText) then record.cueText.Enable = false end
-			if record.dead or record.moving then return end
+			if record.dead or record.moving or (record.skillRemaining or 0) > 0 then return end
 			if record.avatar then
 				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Stand, true, 1)
 			else self:MonsterState(record, "stand") end
@@ -370,7 +390,31 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PlayManaSkill(string unitId, table record)
+		-- MP-full cues use the authored Power Strike motion and effect without adding damage.
+		local visual = _PresentationAssetCatalogLogic:GetSkillVisual("skill_power_strike")
+		if not record.avatar or visual == nil or not isvalid(record.skillEffect) then
+			log_warning("DE-MANA POWER_STRIKE_MISSING unit=" .. unitId)
+			return
+		end
+		local played = _AvatarMotionPresenterLogic:PlayCustomAction(record.entity,
+			visual.coreActionCandidate, visual.coreActionCandidate, SpriteAnimClipPlayType.Onetime, 1)
+		if not played then return end
+		record.moving = false
+		record.skillRemaining = 0.6
+		local effect = record.skillEffect
+		effect.Enable = false
+		effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.effectRuid)
+		effect.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+		effect.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
+		effect.Enable = true
+		self:ShowCue(unitId, "파워스트라이크!", Color(0.45, 0.85, 1, 1))
+		log("DE-MANA POWER_STRIKE_BEGIN unit=" .. unitId .. " action=" .. visual.coreActionCandidate)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyCue(ExpeditionPresentationUILogic facade, table cue)
+		-- Plays authoritative combat cues, reserving the MP-full action for Power Strike.
 		if not self.Active then return end
 		self:HideLegacy(facade)
 		local kind = string.upper(cue.type or "")
@@ -383,6 +427,7 @@ script PlacementCombatPresenterLogic extends Logic
 			record.moving = true
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			self:Render(record)
+			if record.avatar and (record.skillRemaining or 0) > 0 then return end
 			if record.avatar then
 				record.entity.AvatarGUIRendererComponent.FlipX = right
 				_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Walk, true, 1)
@@ -394,12 +439,11 @@ script PlacementCombatPresenterLogic extends Logic
 			record.mp, record.maxMp = cue.mp or 0, cue.maxMp or record.maxMp
 			self:RenderBars(record)
 		elseif kind == "MANA_SKILL" and record ~= nil and not record.dead then
-			record.moving = false
-			_AvatarMotionPresenterLogic:PlayBodyActionState(record.entity, MapleAvatarBodyActionState.Heal, true, 1)
-			self:ShowCue(unitId, "테스트 스킬!", Color(0.45, 0.85, 1, 1))
+			self:PlayManaSkill(unitId, record)
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source, target = self.Units[cue.sourceId], self.Units[cue.targetId]
 			if source ~= nil and not source.dead then
+				if (source.skillRemaining or 0) > 0 then return end
 				source.moving = false
 				if target ~= nil then
 					local right = _PlacementCombatGridLogic:Cell(target.cell).x >= _PlacementCombatGridLogic:Cell(source.cell).x
