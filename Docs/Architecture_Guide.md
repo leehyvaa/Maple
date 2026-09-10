@@ -115,7 +115,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - **Saga + Outbox**: 개인 재화와 GlobalDataStorage를 동시에 바꾸는 이적시장·연맹 작업은 reserve/commit/ack 또는 compensate 순서를 사용합니다. 시장 입찰은 Resources에 차감과 거래 내용 지문을 먼저 원자 저장하고, 서버 발급 ID의 전역 입찰 결정 → 로컬 COMMITTED/COMPENSATED 저장 → 전역 ACK 순서로 복구합니다. 저장 결과가 불확실하면 즉시 환불하지 않습니다. 방출 활성화 실패도 이미 저장한 대원 제거·보상을 과거 스냅샷으로 되돌리지 않으며 outbox를 유지합니다. 입찰 차감 전 예상 payload 용량을 검사하고 확인한 전역 marketVersion을 의도에 저장합니다. 다른 버전에서 새 입찰로 재실행하지 않으며, 기존 결정 또는 이전 CAS를 차단한 버전 증거로 종결합니다. 방출 복구는 성공적으로 로드되고 저장 중이 아닌 계정의 outbox와 자기 RELEASE_PENDING 예약을 한 번의 CAS로 대조해 활성화 또는 예약·인덱스 제거를 수행합니다.
 - **Registry**: 영속 도메인 key·컴포넌트·스키마·크기·`lifecyclePolicy`는 `PersistenceDomainData.csv`에서 관리합니다. 보존 정책이 없거나 잘못된 도메인은 등록을 거부합니다. `SELECTIVE`/`REVIEW`는 전체 삭제 허가가 아니며, 실제 리셋 실행기는 아직 없습니다.
 - **영구 결제 원장**: `PlayerCore` schema 2의 `paidCrystalLedger`가 초회 보너스를 포함한 누적 실지급량과 상품별 `benefitEpoch` 수령 상태를 보존합니다. `PaidCrystalLedgerLogic`은 이관·검증을, `PaidCrystalReceiptStorageLogic`은 건별 `PaidCrystalV1:*` 조회를 담당합니다. 새 영수증은 `Resources.appliedOps`에 넣지 않습니다. `Resources`·`PlayerCore`·영수증 3개 키가 같은 `TransactSetAndWait`로 저장됩니다. 기존 영수증은 재화 원장 정리 전에 고정 `legacyReceipts`로 이관하고, 복구할 수 없는 과거 기록은 `LEGACY_PARTIAL`로 표시합니다.
-- **저장 전 검증과 실패 격리**: bootstrap은 모든 도메인의 hydrate/의미 검증 및 최종 인코딩 후에만 크기·20-key 제한을 검사하고 커밋합니다. 일반 저장도 스키마/의미 검증을 거칩니다. `WriteInProgress`가 계정 내 중첩 저장을 거부하며, 원자 저장 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 중단하고 재접속 후 재로드를 요구합니다. 운영 절차와 외부 저장소 범위는 `Docs/Operations/Persistence_Evolution.md`를 따릅니다.
+- **저장 전 검증과 실패 격리**: bootstrap은 모든 도메인의 hydrate/의미 검증 및 최종 인코딩 후에만 크기·20-key 제한을 검사하고 커밋합니다. 일반 저장도 스키마/의미 검증을 거칩니다. `WriteInProgress`가 계정 내 중첩 저장을 거부하며, 원자 저장 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 중단하고 재접속 후 재로드를 요구합니다. 보존·이관·향후 리셋 범위는 [부록 02 §4.3~4.7](GDD_Appendices/02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장), 장애 대응은 [런북](Operations/Release_Runbook.md#저장-장애)을 따릅니다.
 - **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다. 로그인 bootstrap write는 1회, 선택적 run-lock reconcile은 1회, dirty autosave는 1회 batch를 현재 상한으로 두며 `PersistenceBootstrapWriteBatchLogic`의 7개 storage-write fixture와 실제 저장 경로 카운터가 회귀를 감시합니다. clean login/timer tick의 0회 write는 정상입니다. `PlayerRunStateComponent:EncodeData`는 런타임에 조립된 리플레이/정산/결과 리포트(`START_RUN`, `MANUAL_COMMAND`, `SETTLEMENT_COMPLETE`, `META_MANUAL_REPORT`)를 저장할 때 `_MasterDataValueLogic:CopyJsonSafe`를 통과시켜 MSW JSON 직렬화 불가 타입(`LuaTableToJsonType.UnknownType`) 누출을 방지합니다.
 - **Squad Cardinality Policy**: 일반 탐험 소대 슬롯은 1개이고 정규/리그 편성은 각각 3명, RAID/Champions 특수 편성은 4명입니다. 이 수치는 `SquadRuleData.csv`의 `REGULAR_SQUAD_COUNT`, `REGULAR_MEMBER_*`, `LEAGUE_MEMBER_REQUIRED`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED`가 단독 소유하고 `SquadRuleCatalogLogic`이 정확한 6행·타입·상호 관계를 원자 검증합니다. `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap은 이 하위 Catalog만 읽으며 Catalog는 이 소비자나 UI·Storage를 역참조하지 않습니다. Catalog는 대기 소대의 안정 ID만 생성하고, 저장 payload DTO와 schema/version은 상위 Aggregate·bootstrap이 계속 소유합니다. 클라이언트는 server-only Catalog를 직접 호출하지 않고 `PlayerClientSnapshotProjectorLogic.squadRules`의 방어적 DTO만 읽으며, DTO가 없거나 잘못되면 로스터 정책은 인원 수 `0`과 `INCOMPLETE`로 닫힙니다.
 - **Shared UIShell Notice Queue Architecture**: 공용 `PopupGroup`은 단일 활성 슬롯 overwrite 방식에서 `NoticePopupLogic`이 소유하는 **FIFO 큐(Queue) 상태 머신**으로 관리됩니다. 대기열은 최대 10개(Cap)를 허용하며, `dedupKey` 기반 2단계 중복 제거(Semantic Key 및 0.25초 Burst Key)를 적용합니다. 알림 전환 시 0.08초 알파 갭과 입력 잠금을 거쳐 자연스러운 닫힘/열림을 연출하며, 화면 전환(`UIScreenCoordinatorLogic:ResetConflictingUiSession`) 시 일반 알림은 `DROP`, 세션 종료 안내(예: 타임아웃 강제 퇴각)는 `KEEP_ONCE` 정책으로 1회 보존됩니다. 매칭 전투력 증감은 이 큐에 넣지 않고 `PowerChangeFeedbackLogic`이 `ToastPresenterLogic`으로 띄웁니다.
@@ -134,7 +134,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - 문자열 한 개 16 KiB, 요청 값 합산 예산 32 KiB, 노드 512개, 테이블 깊이 8을 입력 경계로 둡니다. 정수·유한수·dense array 검증은 용도별 서버 정책과 함께 적용하며, JSON 문자열은 파싱 전 길이·중첩을 제한합니다.
 - 시장의 미해결 입찰 및 전역 ACK 전 로컬 기록, 환불 영수증은 일반 최근 이력 정리에서 제외합니다. 공개 DTO는 내부 financialOps/bidOperations 및 소유자 식별자를 포함하지 않아야 합니다.
 - 운영자 권한은 stale 저장 캐시를 거절합니다. 결제는 영구 영수증을 먼저 대조하며 판매 종료 CHARGE 상품의 정의를 별도 보존해 이미 성립한 구매를 이행합니다. 신규 판매 노출과 구매 이행 여부는 별도 카탈로그 인덱스가 소유합니다.
-- WorldConfig의 PlayerEntityAuthorityCheck/ServiceAuthorityCheck/RestrictedPlayerEntitySync를 활성화했습니다. 이 브랜치의 Maker import·실행과 Published 저장/결제 검증은 아직 수행하지 않았습니다. 근거와 재현 명령은 [보안 구현 기록](Operations/Security_Hardening_20260908.md)을 따릅니다.
+- WorldConfig의 PlayerEntityAuthorityCheck/ServiceAuthorityCheck/RestrictedPlayerEntitySync를 활성화했습니다. 이후 Maker 검증은 [병합 당시 기록](../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)의 범위에 한정되며 Published 저장·실결제 성공을 뜻하지 않습니다. 현행 복구·검증 절차는 [런북](Operations/Release_Runbook.md#이적시장-미완료-거래-복구)과 [Private Release 매트릭스](Operations/Private_Release_Verification.md), 도입 근거는 [당시 보안 기록](../Archive/Operations/20260911/Security_Hardening_20260908.md)으로 구분합니다.
 
 ### Expedition과 Exploration 용어 경계
 
@@ -705,7 +705,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 ### UI 통합 리뷰: 아카이브 체크섬 계산 (2026-09-08)
 
-`ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Docs/Operations/UI_Branch_Merge_Verification_20260908.md`를 따른다.
+`ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md`를 따른다.
 
 ### 임무·업적 누적과 일일 활동 (2026-09-10)
 `GameplayFactOutboxLogic`는 탐험 결산 및 캐릭터 영입·은퇴·승급 확정과 같은 저장 단위에 사실을 적재한다. 결산 재요청·연습 탐험·중복 생애주기 수령은 누적에서 제외한다. Drain은 발생 시각 순서로 사실을 적용하고 진행도와 outbox 영수증을 함께 저장한다. `ObjectiveProgressLogic`는 평생 누적(`AchievementProgress.facts`)과 오늘 누적(`QuestProgress.facts`)을 분리하고 원정대 레벨은 PlayerCore에서 투영한다. 출석은 한국 04:00(UTC 19:00) 게임일별 한 번이며 로그인 훅과 연속 접속 중 60초 주기 확인이 같은 영수증 경로를 사용한다. 오래된 지연 사실은 오늘 임무에 반영하지 않는다. 각 보상은 진행 상태와 재화를 같은 UoW로 저장하며 모두 받기는 보상별 원자 처리 결과를 합산한다(부분 실패 시 성공한 보상 유지). UI 조회 응답은 requestId로 현재 요청과 대조한다.
@@ -786,7 +786,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 고아 코드블록 검사는 RootDesk의 정확한 디렉터리 경계를 사용한다. 루트의 `.git`, `.builder-work`, `.ai-bridge` 개발 작업물은 제외하지만 RootDesk-backup 같은 형제 폴더와 다른 숨김 폴더의 실제 고아 파일은 계속 거부한다. 아키텍처 인벤토리는 extends 없는 Struct도 포함하고 주석 속 컴포넌트 이름을 의존성으로 세지 않는다. 릴리스 감사는 임시 파일을 만드는 `tools/msw/tests/*.test.cjs`를 라이브 데이터 생성기로 분류하지 않는다.
 
-통합 호스트 검사는 `node tools/msw/tests/run_architecture_review.cjs`로 실행한다. lupa가 격리 설치되어 있으면 `--lua-deps <경로>`를 사용한다. 이 검사는 실제 mLua 본문을 실행하되 네이티브·저장 포트는 테스트 더블이며, Maker 빌드와 실제 Play 검증을 대체하지 않는다. 이번 변경과 잔여 설계 부채는 `Docs/Operations/Architecture_Review_2026-09-10.md`에 기록한다.
+통합 호스트 검사는 `node tools/msw/tests/run_architecture_review.cjs`로 실행한다. lupa가 격리 설치되어 있으면 `--lua-deps <경로>`를 사용한다. 이 검사는 실제 mLua 본문을 실행하되 네이티브·저장 포트는 테스트 더블이며, Maker 빌드와 실제 Play 검증을 대체하지 않는다. 당시 변경·재검토는 [구조 검토 이력](../Archive/Operations/20260911/Architecture_Review_20260910.md)에 보존한다. 현행 설계 부채는 [아키텍처 감사 보고서](Architecture_Audit_Report.md), 실기 미결은 [Private Release 매트릭스](Operations/Private_Release_Verification.md)에서 갱신한다.
 
 
 
@@ -799,7 +799,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
-- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+- 분류별 수와 미확인 목록: `Archive/Operations/20260911/Weapon_Source_Import_20260909.md`.
 
 
 ## 원본 스킬트리 카탈로그 (2026-09-09)
@@ -809,4 +809,4 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
-- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+- 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.

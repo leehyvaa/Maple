@@ -80,7 +80,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 서버가 생성하는 우편·소대명·판정 문구 | `SystemTextData.csv` |
 | RUID와 렌더러 계약 | `ASSET_EDIT_HERE.md` |
 
-저장 항목 추가 시 `lifecyclePolicy`를 반드시 지정합니다(`PRESERVE`/`SELECTIVE`/`RESET`/`DRAIN`/`REVIEW`). 보존 여부가 미정이면 `REVIEW`로 두며, 정책 누락은 서버 준비 검증을 실패시킵니다. 분류만으로 리셋은 실행되지 않습니다. 상품 ID·저장 키·기존 codec alias는 출시 후 재사용하거나 재해석하지 않습니다. 유료 차원 결정의 과거 지급량은 현재 상품 CSV가 아니라 `PlayerCore.paidCrystalLedger` 및 `PaidCrystalV1:*` 영수증이 정본입니다. 자세한 이관·확장 규칙은 `Docs/Operations/Persistence_Evolution.md`를 참조합니다.
+저장 항목 추가 시 `lifecyclePolicy`를 반드시 지정합니다(`PRESERVE`/`SELECTIVE`/`RESET`/`DRAIN`/`REVIEW`). 보존 여부가 미정이면 `REVIEW`로 두며, 정책 누락은 서버 준비 검증을 실패시킵니다. 분류만으로 리셋은 실행되지 않습니다. 상품 ID·저장 키·기존 codec alias는 출시 후 재사용하거나 재해석하지 않습니다. 유료 차원 결정의 과거 지급량은 현재 상품 CSV가 아니라 `PlayerCore.paidCrystalLedger` 및 `PaidCrystalV1:*` 영수증이 정본입니다. 자세한 이관·확장 규칙은 [저장 확장 계약](../../../../Docs/GDD_Appendices/02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장)를 참조합니다.
 
 `SharedStoragePolicyData.csv`의 `MARKET_MAX_CAS_RETRIES`는 충돌 시 애플리케이션이 다시 시도할 운영값입니다. 반면 `MARKET_STORAGE_NAME`과 `MARKET_STATE_KEY`는 영구 데이터 주소 계약이므로 출시 후 단순 이름 교체처럼 바꾸면 안 됩니다. 새 주소로 데이터를 먼저 이관하고 같은 배포에서 값을 바꿉니다. MSW DataStorage 결과 코드 `1000002`(미존재), `2000000`(충돌)은 플랫폼 프로토콜 계약이라 이 CSV의 운영값으로 넣지 않습니다.
 
@@ -305,7 +305,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
-- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+- 분류별 수와 미확인 목록: `Archive/Operations/20260911/Weapon_Source_Import_20260909.md`.
 
 
 ## 원본 스킬트리 카탈로그 (2026-09-09)
@@ -315,7 +315,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
-- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+- 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 ### 출시 무기 편집
 

@@ -29,7 +29,7 @@
 
 ### 2026-09-11 전투·UI 병합 실측 (현행 기준)
 
-`feature/ui`의 병합 커밋 `59fdece9`(부모 `df0e6d48`, `15732ffc`)에 대응하는 병합 완료 검증 기록이다. 원시 결과는 `.builder-work/merge-resolve-20260911/release-audit-final.log`, 실행·Maker 범위는 [병합 검증 기록](Operations/Develop_UI_Merge_Verification_20260911.md)을 따른다. 아래는 그 결과를 읽어 옮긴 값이며 문서 수정만으로 런타임을 새 검증했다는 의미가 아니다.
+`feature/ui`의 병합 커밋 `59fdece9`(부모 `df0e6d48`, `15732ffc`)에 대응하는 병합 완료 검증 기록이다. 원시 결과는 `.builder-work/merge-resolve-20260911/release-audit-final.log`, 실행·Maker 범위는 [병합 검증 기록](../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)을 따른다. 아래는 그 결과를 읽어 옮긴 값이며 문서 수정만으로 런타임을 새 검증했다는 의미가 아니다.
 
 | 항목 | 실측 |
 |---|---:|
@@ -66,7 +66,7 @@
 | Server RPC / 정책 행 | 127 / 127 |
 | 연결된 회귀·감사 | 26종, deferred 0 |
 
-역할 의존·순환·크기뿐 아니라 UI·현지화·콘텐츠 감사도 남아 있으므로 전체 실패를 단순 줄 수 부채 또는 런타임 무영향으로 단정하지 않는다. 통합 때의 Maker 빌드는 Error 0 / Warning 15였으며, 전투 6시나리오×2회·28계약 및 일부 화면 경로를 검증했다. **이 문서 갱신 작업에서 Maker를 재실행한 것은 아니다.** 전체 원시 실패 목록과 긍정 로그의 정본은 [통합 검증 기록](Operations/UI_Branch_Merge_Verification_20260908.md) 및 연결된 fixtures다.
+역할 의존·순환·크기뿐 아니라 UI·현지화·콘텐츠 감사도 남아 있으므로 전체 실패를 단순 줄 수 부채 또는 런타임 무영향으로 단정하지 않는다. 통합 때의 Maker 빌드는 Error 0 / Warning 15였으며, 전투 6시나리오×2회·28계약 및 일부 화면 경로를 검증했다. **이 문서 갱신 작업에서 Maker를 재실행한 것은 아니다.** 전체 원시 실패 목록과 긍정 로그의 정본은 [통합 검증 기록](../Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md) 및 연결된 fixtures다.
 
 ### 2026-08-27~28 실측 이력 (현행 수치로 사용하지 않음)
 

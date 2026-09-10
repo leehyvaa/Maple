@@ -75,7 +75,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 ## 4. 최초 계정과 마이그레이션
 
-초기 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 기능별 로그인 후처리는 `AccountLoginHookRegistryLogic`이 소유한다. `PlayerDBManagerComponent`는 이들을 조정한다. PlayerCore schema 2의 `resetEpoch`·`paidCrystalLedger`와 별도 `PaidCrystalV1:*` 영수증의 이관·보존 규칙은 [저장 구조 확장 지침](../Operations/Persistence_Evolution.md)을 따른다.
+초기 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 기능별 로그인 후처리는 `AccountLoginHookRegistryLogic`이 소유한다. `PlayerDBManagerComponent`는 이들을 조정한다. PlayerCore schema 2의 `resetEpoch`·`paidCrystalLedger`와 별도 `PaidCrystalV1:*` 영수증의 이관·보존 규칙은 [아래 §4.3~4.7](#43-영구-결제-증거와-저장-확장)을 따른다.
 
 ### 4.1 최초 계정
 
@@ -92,6 +92,60 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - 구형 소대 ID는 load 시 현재 ID로 변환하되, 이미 진행 중인 Run의 소유 관계를 잃지 않는다.
 - migration은 존재하는 캐릭터, 장비, 재화, 정산 결과를 초기화하지 않는다.
 - 같은 payload에 migration을 반복 적용해도 두 번 생성하거나 두 번 지급하지 않는다.
+
+### 4.3 영구 결제 증거와 저장 확장
+
+- 기존 ProfileCode UserDataStorage의 13개 도메인 키를 유지한다. PlayerCore의 결제 원장은 schema 1 → 2 이관으로 도입했다.
+- `PlayerCore.resetEpoch`는 현재 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며 이를 증가시키는 실행 경로는 없다.
+- `paidCrystalLedger`는 schema 1이다. `receiptCount`, `totalBaseQuantity`, `totalBonusQuantity`, `totalGrantedQuantity`에 구매 당시 확정된 수량을 누적한다. 초회 2배의 추가 지급량도 bonus/total에 포함된다. 무료 보상·현재 잔액·재지급 보상은 이 구매 누계에 합산하지 않는다.
+- `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 현재 epoch는 0이며 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
+- 신규 영수증은 `PaidCrystalV1:*` 건별 키로 영구 보존한다. 일반 autosave 목록과 `Resources.appliedOps` 정리 대상에 넣지 않는다. 건당 4,000 bytes, 키 100 bytes를 넘으면 저장 전에 거부한다.
+- 영수증은 원래 `purchaseId`, `productId`, `ownerProfileCode`, `baseQuantity`, `bonusQuantity`, `grantedQuantity`, `firstPurchaseBonus`, `purchasedAtUtcMs`, `benefitEpoch`, `resetEpoch`를 보관한다. `purchasedAtUtcMs`는 플랫폼 주문 시간이 아니라 서버 지급 처리 시각이다(현재 콜백은 주문 시각을 제공하지 않음).
+- 키는 V1 해시 두 개와 원본 ID 길이를 이용한 조회 인덱스다. 권위는 원본 ID/소유자/상품이 일치하는 영수증이며 해시가 충돌하거나 데이터가 손상되면 덮어쓰기·재지급 없이 거부한다. 키 생성 V1을 변경하거나 ID를 재사용하지 않는다.
+- 빈 map도 MSW JSON에 저장할 수 있도록 `firstPurchaseClaims`와 `legacyReceipts`에 `schemaVersion=1` 표식을 둔다. 상품/영수증 키는 `product:`/`receipt:` 접두사를 사용해 메타데이터와 충돌하지 않는다.
+
+### 4.4 이전 결제 증거 이관
+
+`PaidCrystalLedgerLogic.MigrateCore`는 **Resources 마이그레이션/원장 정리 전에** 남아 있는 `worldshop-crystal:*` 영수증과 `worldshop-first:*` 표식을 읽는다. 영수증은 `PlayerCore.paidCrystalLedger.legacyReceipts`의 고정 보관분으로 복사한다. 신규 구매는 이 보관분을 늘리지 않는다. 알려지지 않은 기존 필드는 보존하며 같은 migration을 다시 실행해도 누계를 중복 합산하지 않는다.
+
+이전 영수증의 수량이 손상되면 현재 상품 CSV로 추측하지 않고 로드를 중단한다. 새로 생성되는 계정은 `coverage=COMPLETE`, 기존 schema 1 계정은 `coverage=LEGACY_PARTIAL`이다. 기존 데이터에서는 과거 정리 과정으로 삭제된 영수증이 있는지 증명할 수 없기 때문이다. `LEGACY_PARTIAL`의 합계는 **확인 가능한 금액의 합계**이며 전체 과금액이라고 간주하면 안 된다. 이미 사라진 ID의 과거 중복 콜백도 현재 DB만으로는 판별할 수 없다. 출시 전/리셋 전 플랫폼 결제 로그와 대사해 누락된 증거를 복구하는 별도 운영 절차가 필요하다. 완전성 표식을 임의로 COMPLETE로 바꾸지 않는다.
+
+PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확장된 영수증 보관분을 수용하기 위한 한도다. 새 구매 이력은 별도 키로 증가하므로 PlayerCore에 전체 신규 이력을 모으지 않는다. 전체 영수증 내보내기는 같은 UserDataStorage의 키 목록에서 `PaidCrystalV1:*`를 수집하고 고정 legacy 보관분을 함께 합산한다. 자동 내보내기 도구는 미구현이다.
+
+### 4.5 저장 순서와 실패 격리
+
+1. 로그인은 decode → 이전 결제 증거 보존 → domain migration → 모든 도메인 hydrate/의미 검증 → 최종 codec 인코딩 → 크기/20-key 제한 확인 → 변경 키의 단일 트랜잭션 순서다. 하나라도 실패하면 bootstrap 쓰기를 하지 않는다.
+2. 일반 저장도 실제 payload의 스키마와 도메인 검증을 통과해야 한다. 일부 도메인의 `validate=false`라도 schemaVersion 일치는 필수다.
+3. 구매 콜백은 RPC·월정액 타이머와 동일한 `RunAccountOperation` 경계 안에서 실행하고 영구 영수증을 먼저 조회한다. 첫 결제 성공은 Resources·PlayerCore·영수증의 3-key 트랜잭션으로 확정한다. 모든 키가 확인돼야 성공 ACK를 반환한다.
+4. `WriteInProgress`는 실제 저장을, `OperationInProgress`는 외부 대기·UoW 종료까지의 계정 업무를 보호한다. 업무 중 autosave는 건너뛴다. hydrate의 LoadComplete/LoadSucceeded와 외부 요청의 RequestReady를 구분하고, 복구 저장·로그인 훅 이후에만 RequestReady를 연다. 종료 시 Closing으로 신규 작업을 막고 `FlushOnLeave`가 진행 중 작업을 최대 30초 기다린 뒤 dirty 집합을 재수집해 저장한다. timeout/실패는 기록한다. 서버 세션 내부 직렬화이며 분산 lease/CAS나 강제 종료의 저장 보장은 아니다.
+5. 원자 저장의 오류·누락 ACK·예외는 저장 여부가 불확실할 수 있다. `BlockUnsafeSaves`가 LoadComplete/LoadSucceeded를 내리고 자동 저장을 중단한다. 게시 월드에서는 접속을 종료하고, 재접속 로드 후 영구 영수증으로 재처리 여부를 결정한다. 오래된 메모리 rollback 상태를 다시 저장하지 않는다.
+
+### 4.6 데이터 추가와 생명주기 분류
+
+- 아이템·스탯·저장 키·codec alias ID를 삭제 후 다른 의미로 재사용하지 않는다. 새 필드 기본값은 과거 데이터 migration에 명시하고, 캐릭터의 외형·성격·고유특성처럼 기존 값은 복사해 유지한다.
+- 실제 스키마 변경은 component validator와 registry schemaVersion, 순차 migration, 구형/현재형/미래형/손상형 fixture를 함께 갱신한다. 미래 버전은 다운그레이드하지 않는다.
+- 기존 TEXT_KEYS_3 alias 사전은 fingerprint가 저장 데이터에 들어가므로 기존 사전을 고치면 과거 payload 해독이 실패한다. 새 필드는 원래 키로 저장하거나, 필요 시 새 codec ID와 과거 decoder를 함께 추가한다.
+- `PersistenceDomainData.lifecyclePolicy` 누락/오타는 등록 실패다. 이 분류는 검토 계약이며 리셋 실행 명령이 아니다.
+
+| 현재 도메인 | 정책 | 향후 처리 시 주의 |
+|---|---|---|
+| PlayerCore | PRESERVE | 계정 식별자·영구 결제 누계/증거 보존 |
+| Characters | SELECTIVE | characterId·외형·성격·고유특성 보존; 성장·스킬·능력치 변환은 별도 규칙 필요 |
+| Resources | SELECTIVE | 재화 외 설정·권리·진행 정보가 섞여 있으므로 통째 삭제 금지 |
+| Inventory | RESET | 장비 참조를 가진 Characters/진행 중 선택 상태도 함께 처리해야 함 |
+| PendingJobs | SELECTIVE | `lifecycle.instructors`와 관련 교관 메타데이터 보존; 작업/배치 상태 별도 처리 |
+| ActiveRun / GameplayFactOutbox | DRAIN | 진행/보상/전달 중 작업을 먼저 종료 또는 정산 |
+| Squads / RunHistory / QuestProgress / AchievementProgress / GeneralMail / League | REVIEW | 정책 확정 전 자동 삭제 불가 |
+
+### 4.7 향후 리셋 구현 과제 (미구현)
+
+현재는 계정/도메인/이력 구분만 준비했다. 전체 계정·오프라인 계정 적용, 점검 중 쓰기 차단, 리셋 ID별 진행 원장, 실행 전 원본 백업과 복구 리허설, 변환 dry-run/참조 검증, 중단 후 재개, 우편 재지급의 중복 방지는 별도 구현해야 한다. 현재 마이그레이션에 별도 영구 백업 생성기는 없다.
+
+사용자가 제시한 잠재력 상한 90·어빌 총합 50 재분배·성장/스킬 초기화·외형/성격/고유특성/교관 보존은 향후 변환 규칙으로 적용한다. 새 스탯이 생겼을 때 분배 대상도 명시해야 한다. 과금 환급은 잔액 대신 검증된 누적 **실지급량**을 기준으로 계산하고, 환급 우편은 다시 과금 누계에 더하지 않는다.
+
+계정의 13개 키만 대상으로 삼으면 충분하지 않다. `TransferMarketStorageLogic`의 이적시장 보관·정산, `SharedEndgameStorageLogic`의 별도 개인/공용 스냅샷, `PersonalMailDeliveryLogic`의 배송 큐와 `GlobalMailCampaignLogic`의 전역 우편도 점검 대상으로 포함한다. 이전 우편/진행 작업이 리셋 뒤 재화를 되살리지 않도록 구 epoch의 보상 전달 정책을 먼저 확정해야 한다.
+
+이 분류는 리셋 실행 승인이 아니다. 실제 적용 전 별도 구현·기획 확정·운영 검증이 필요하다. 저장 장애 대응은 [배포·복구 런북](../Operations/Release_Runbook.md#저장-장애), 게시 환경 검증은 [Private Release 매트릭스](../Operations/Private_Release_Verification.md)를 따른다.
 
 ## 5. 도메인 계약
 
@@ -306,7 +360,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
-- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+- 분류별 수와 미확인 목록: `Archive/Operations/20260911/Weapon_Source_Import_20260909.md`.
 
 
 ## 원본 스킬트리 카탈로그 (2026-09-09)
@@ -316,4 +370,4 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
-- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+- 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.

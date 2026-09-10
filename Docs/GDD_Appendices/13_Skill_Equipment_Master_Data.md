@@ -211,6 +211,10 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 
 ## 2. 실제 장비 마스터 데이터
 
+현재 `WeaponSourceData`·`WeaponSourceVisualData`의 478행은 무기 원본·표시 자료입니다. 이것이 478종 모두 획득 가능하다는 뜻은 아닙니다. 런타임 `EquipmentCatalogData`는 전체 장비 72행이며, 그중 출시 한손검·스태프는 아래 §2.2의 20종입니다. 원본 자료, 출시 장비, 저장 호환 템플릿의 범위를 구분합니다.
+
+공격 타입·무기 보정·드롭 허용 여부는 런타임 장비 카탈로그를 따릅니다. 기본 공격 사거리는 1칸에 `rangeBonusCells`를 더하며, 공격 간격은 실제 장비의 `base_attack_interval_sec` → `attackIntervalMs` 전달 경로를 따릅니다. 민첩으로 무기 공격 속도를 다시 계산하지 않습니다. 사거리의 이동·타기팅 반영과 효과별 예외는 [부록 17의 배치 좌표 계약](17_Runtime_Implementation_Contract.md#배치-좌표-계약)에 둡니다.
+
 ### 2.1 시작 캐릭터 장비
 
 신규 스카우트 영입은 아래 최초 시작 대원 세트와 별도로 **기본 힘 ≥ 지능 → `wp_rust_sword`(근접), 지능 > 힘 → `wp_ash_wand`(원거리)** 무기 1개를 지급·자동 장착합니다. 직업·역할 라벨로 선택하지 않습니다. 선택용 별칭은 `EquipmentAliasData`의 `recruit_melee`·`recruit_ranged`이며 저장값은 canonical `templateId`입니다.

@@ -3,7 +3,7 @@
 > 문서 상태: MSW 네이티브 기준 전면 개정본
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
-> 최종 갱신: 2026-08-25
+> 최종 갱신: 2026-09-11 (전투 문서 통합·현행 계약 대조)
 > 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 > mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
@@ -52,7 +52,7 @@
 
 ### 0.3 근거 우선순위
 
-1. 현재 프로젝트의 Maker 상태와 실제 .map/.model/.ui
+1. 현재 프로젝트의 실제 .mlua·런타임 카탈로그와 Maker 상태·.map/.model/.ui. 구현된 사실은 코드가 우선하며, 후속 설계는 별도로 표시한다
 2. 프로젝트 AGENTS.md와 MSW Foundation/domain Skill
 3. Maker MCP의 API·Guide 검색 결과
 4. Environment/NativeScripts의 .d.mlua 선언
@@ -551,7 +551,7 @@ decode raw
 
 raw가 손상되면 저장을 중지하고 오류를 기록한다.
 
-`PersistenceDomainData.lifecyclePolicy`는 `PRESERVE`·`SELECTIVE`·`RESET`·`DRAIN`·`REVIEW` 중 하나를 필수로 선언한다. 이 분류 자체는 데이터를 초기화하지 않는다. `PlayerCore.resetEpoch`와 결제 원장의 `benefitEpoch`는 현재 0에서 시작하며 이를 올리는 리셋 기능은 미구현이다. `PendingJobs.lifecycle.instructors`는 보존 대상이 섞인 하위 데이터이므로 PendingJobs 전체 초기화로 처리할 수 없다. 향후 작업 계약은 [Persistence_Evolution.md](../Operations/Persistence_Evolution.md)에 있다.
+`PersistenceDomainData.lifecyclePolicy`는 `PRESERVE`·`SELECTIVE`·`RESET`·`DRAIN`·`REVIEW` 중 하나를 필수로 선언한다. 이 분류 자체는 데이터를 초기화하지 않는다. `PlayerCore.resetEpoch`와 결제 원장의 `benefitEpoch`는 현재 0에서 시작하며 이를 올리는 리셋 기능은 미구현이다. `PendingJobs.lifecycle.instructors`는 보존 대상이 섞인 하위 데이터이므로 PendingJobs 전체 초기화로 처리할 수 없다. 향후 작업 계약은 [저장 확장 계약](02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장)에 있다.
 
 ### 8.5 동시성과 CAS
 
@@ -880,6 +880,10 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 ## 14. 전투
 
+전투의 상위 요약은 [GDD §5](../GameDesignDocument.md#5-전투와-결과-정산-요약), 게임 규칙은 [부록 10 §6.10](10_Dungeon_Exploration_Details.md#610-전투-시스템-서버-육각-칸-판정--클라이언트-보드-재생), 데이터는 [부록 13](13_Skill_Equipment_Master_Data.md)·[부록 14](14_Monster_Event_Master_Data.md), UI는 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면), 요청·좌표·MP·리플레이 계약은 [부록 17](17_Runtime_Implementation_Contract.md)에 둔다. 이 절은 실제 실행 순서와 기술 경계를 설명하고, §14.11에 최초 외부 참고 분석을 보존한다.
+
+현재 규칙 버전은 `placement-hex-56-weapons-v5`, 리플레이 스키마는 2다. 스키마가 같더라도 규칙 버전이 다른 저장 기록은 결과만 표시하고 현재 규칙으로 재시뮬레이션하지 않는다.
+
 ### 14.1 서버 권위 전투와 클라이언트 재생
 
 권위 전투는 §14.3의 20Hz headless step이다. 서버는 snapshot과 명령을 계산해 bounded combat event log와 결과를 만들고, 클라이언트는 이를 56칸 보드의 UI 아바타·몬스터 배우로 재생할 뿐 HP·명중·보상을 판정하지 않는다.
@@ -921,7 +925,7 @@ custom AttackComponent
 - 전투 기준 공간은 7행 × 8열의 56칸 육각 보드다.
 - live combat 보조 로직은 OnUpdate(delta) accumulator + MaxStepsPerFrame을 쓴다.
 - 밀린 step을 한 frame에 무한 처리하지 않는다.
-- duration tick 상한을 넘으면 timeout 처리한다.
+- `AI_DECISION_INTERVAL_MS=500`, 일반 상한 1,800틱(90초), 보스 상한 2,400틱(120초)이며 시간 초과는 `TIMEOUT_WINNER=MONSTER`로 처리한다.
 
 headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 
@@ -930,7 +934,7 @@ headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 3. 행동 시점이면 안정된 유닛 순서로 `StepUnits`, 이후 `MarkDeaths`.
 4. `FindNextRelevantBattleTick`으로 다음 필요한 틱에 진행. 상한 도달 시 `TIMEOUT_WINNER` 적용 후 END cue와 결과 조립.
 
-시간 단위는 고정 50ms지만 비어 있는 틱을 전부 순회하지 않는다. 모든 유닛의 효과를 모아 동시 적용하는 별도 intent 큐는 현재 실행 순서가 아니다. 보드·행동·MP의 상세 경계는 [전투 교체 계약](../Combat_System_Replacement_Detailed.md)을 따른다.
+시간 단위는 고정 50ms지만 비어 있는 틱을 전부 순회하지 않는다. 모든 유닛의 효과를 모아 동시 적용하는 별도 intent 큐는 현재 실행 순서가 아니다. 보드·행동·MP의 상세 경계는 [부록 17](17_Runtime_Implementation_Contract.md)을 따른다.
 
 ### 14.4 행동 상태
 
@@ -941,7 +945,7 @@ ANY_NON_DEAD → STUNNED → IDLE/허용 복귀
 ANY → DEAD
 ~~~
 
-DEAD는 terminal이다. 진행 중 선딜·회복·쿨다운·이동·기절을 유닛별로 처리한다. 예약 효과의 생존·사거리 검사는 실제 effect 경로를 따르며, 효과 전체를 death resolution 직전까지 모아 동시 적용한다고 가정하지 않는다.
+DEAD는 terminal이다. 유닛별로 기절 → 진행 중 선딜 → 회복 → 쿨다운 → 이동 상태 → 새 행동 결정을 처리한다. 회복·쿨다운 중에도 조건부 이동이 가능하며, 새 행동 결정의 MP 시험 발동은 일반 공격·스킬 선택보다 먼저 검사한다. 예약 효과의 생존·사거리 검사는 실제 effect 경로를 따르며, 효과 전체를 death resolution 직전까지 모아 동시 적용한다고 가정하지 않는다.
 
 ### 14.5 target selection
 
@@ -976,6 +980,8 @@ hpDamage = max(0, criticalAdjusted - shieldAbsorb)
 
 ### 14.9 status와 shield
 
+현재 headless 전투는 유닛 table의 상태·보호막 목록을 서버 틱과 `HeadlessCombatEffectLogic` 계열에서 처리한다. 아래 Native Component 구성은 §14.1의 후속 직접 조작형 전투 설계이며, 현재 보드가 이 컴포넌트들을 사용한다는 뜻이 아니다.
+
 - custom StatusEffectComponent와 HitComponent로 구현한다.
 - status: key, sourceId, magnitude, stackCount, expiresAtTick
 - stack policy: REPLACE, REFRESH, ADD_STACK, MAX_MAGNITUDE
@@ -984,7 +990,9 @@ hpDamage = max(0, criticalAdjusted - shieldAbsorb)
 
 ### 14.10 projectile
 
-Body 없는 projectile model:
+현재 headless 투사체는 예약 착탄 틱과 `landingCell`로 판정한다. 보드 프레젠터는 확정 공격·피해를 표시하며 기존 횡스크롤 투사체 이동 경로는 사용하지 않는다.
+
+아래 Body 없는 projectile model은 §14.1의 후속 직접 조작형 전투에만 적용한다:
 
 ~~~text
 Transform + SpriteRenderer + ProjectileComponent + Attack
@@ -996,6 +1004,78 @@ Transform + SpriteRenderer + ProjectileComponent + Attack
 ~~~
 
 parent nil은 금지한다. VFX는 ClientOnly, 판정은 ServerOnly다.
+
+### 14.11 최초 Auto Battler 참고 분석 (2026-08-31 이력)
+
+다음은 전투 교체 문서에 있던 외부 저장소 분석을 옮긴 기록이다. 외부 원본의 맵·BT·스킬·투사체 설명이며 현재 프로젝트의 구현 계약이 아니다. 현행 계약은 §14.1~14.10과 부록 17에서 확인하되 실제 코드와 다르면 코드를 우선한다. 특히 MP 시험 경로는 아래 스킬의 침묵·사거리 조건과 실제 피해 처리를 아직 구현하지 않았고, 원본 시너지·경제·전체 스킬을 모두 이식하지 않았다. 기존 출처를 보존한 것이며 이번 통합에서 외부 저장소나 라이선스를 새로 검증한 결과는 아니다.
+
+#### 14.11.1 전장
+
+- `Arena.map`과 `Lobby.map`은 `TileMapMode=1`, 즉 RectTile 기반이다.
+- 전투 타일은 `Zone`, `type`, `horizontalNum`, `verticalNum`을 가진다.
+- 경로 계산은 타일 좌표를 노드 좌표로 변환하고 여섯 이웃 방향을 탐색한다.
+- 유닛은 현재 타일과 다음 타일을 관리하며, 점유된 칸을 고려해 경로를 선택한다.
+
+근거:
+
+- [`TileComponent_New.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/TileComponent_New.mlua)
+- [`BTLogic_New.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/System/BTLogic_New.mlua)
+
+#### 14.11.2 유닛 행동 트리
+
+`UnitAIWanderComponent`는 런타임에 다음 트리를 만든다.
+
+```text
+Sequence(root)
+├─ Selector(Target)
+│  └─ TargetCheck
+└─ Selector(Behavior)
+   ├─ SkillCheck
+   ├─ MoveCheck
+   └─ AttackCheck
+```
+
+따라서 한 판단 주기 안에서 대상이 먼저 확보되어야 하며, 행동은 스킬, 이동, 일반 공격 순서로 평가된다.
+
+근거: [`UnitAIWanderComponent.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/Unit/01_UnitComponent/UnitAIWanderComponent.mlua)
+
+#### 14.11.3 대상 선택
+
+- 대상 확인 기본 주기는 소스상 0.5초다.
+- 기존 대상이 죽었거나 공격 불가·무적 상태이거나 유효 타일을 잃으면 대상을 해제한다.
+- 기본 규칙은 가장 가까운 공격 가능 적 선택이다.
+- 특수 시너지에 따른 HP·마법 저항력 기반 대상 규칙도 존재하지만 이번 범위에서는 도입하지 않는다.
+
+근거: [`TargetCheck.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/Unit/BT/TargetCheck.mlua)
+
+#### 14.11.4 스킬, 이동, 일반 공격
+
+- `SkillCheck`: 유효 대상, 최대 MP 초과가 아닌 최대 MP 도달, 최대 MP가 0이 아님, 기절·침묵이 아님, 스킬 사거리 이내일 때 스킬을 실행한다.
+- `MoveCheck`: MP가 가득 찬 경우 스킬 사거리, 그 외에는 일반 공격 사거리를 기준으로 이동 필요 여부를 판단한다. 경로가 있으면 다음 한 칸을 선택한다.
+- `AttackCheck`: 대상이 일반 공격 사거리 안에 있고 기절·무장 해제가 아니면 공격한다. 조건을 만족하면 MP도 얻는다.
+
+근거:
+
+- [`SkillCheck.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/Unit/BT/SkillCheck.mlua)
+- [`MoveCheck.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/Unit/BT/MoveCheck.mlua)
+- [`AttackCheck.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/Unit/BT/AttackCheck.mlua)
+
+#### 14.11.5 투사체와 종료
+
+- 참고 투사체는 목표를 추적하며 0.01초 반복 타이머로 이동한다.
+- 목표가 사라지거나 죽거나 전투가 끝나면 투사체를 종료한다.
+- 목표와의 거리가 0.5 이하가 되면 공격 컴포넌트에 피해 처리를 위임한다.
+- 10초가 지나면 강제로 종료한다.
+- `GameManager`는 Setting, Battle, Clean 등의 단계를 진행하며, 한쪽 유닛 수가 0이 되면 결과를 정한다.
+
+근거:
+
+- [`AProjectileInfo.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/Unit/00_ProjectileComponent/AProjectileInfo.mlua)
+- [`GameManager.mlua`](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler/RootDesk/MyDesk/InGame/Managers/GameManager.mlua)
+
+#### 14.11.6 참고 출처 기록
+
+최초 분석 대상은 [MSW-Git/MSWRemake의 고정 커밋 `373805e11`](https://github.com/MSW-Git/MSWRemake/tree/373805e11fbb3485230f2ffccf8e25d2160cbe2f/%5BRemake%5D%20Maple%20Auto%20Battler)이다. 당시 문서의 [라이선스 참조](https://github.com/MSW-Git/MSWRemake/blob/373805e11fbb3485230f2ffccf8e25d2160cbe2f/LICENSE)도 보존한다. 원본 코드·에셋의 사용 범위나 라이선스를 이번 문서 동기화로 새 검증했다고 주장하지 않는다. 통합 전 제안 전문과 수정 이력은 `e3756f1b`의 `Docs/Combat_System_Replacement_Detailed.md` Git 기록에 남아 있다.
 
 ## 15. 보상·성장·보고서
 
@@ -1320,7 +1400,7 @@ stop
 - 계정당 수동 탐험 1개, 소대별 자동 탐험 저장·취소·완료·재개
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
-- 수동 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
+- 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
 - 성장·장비·시설·자동 AI·이적시장·우편함·연맹·탐험대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
@@ -1699,7 +1779,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 탐험대 리그 수동·자동 선택 | League.pendingMatch + ActiveRun/PendingJobs | 진행권 중복 소모 없음·모드 고정 재개·반대 모드 claim 무효·수동 run 불일치 차단 |
 | 13·18·21노드 | UserDataSet | 규모별 node·edge validator |
 | 총 4·6·8개 경쟁 소대 | 공개 snapshot + 생성 소대 | 외곽 시작점·중앙 보스·개인정보 비노출 |
-| 등급·테마별 다수 몬스터 | headless encounter snapshot | 풀 최소 3종·복수 적 배치 |
+| 등급·테마별 다수 몬스터 | headless encounter snapshot | 일반 후보 풀 최소 2종·복수 적 배치 |
 | 자원 채집과 함정 하위 사건 | activity state + 미니게임 token | drag·판정·채집 재개 |
 | 20Hz 전투 | pure headless engine | same seed step golden |
 | Client replay | bounded cue + VisualReplayDirector + AvatarGUIRenderer | HP·hit/death·재생 속도가 결과 불변 |
@@ -1850,7 +1930,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 36.4 필수 검증
 
-2026-09-08 통합 후 보안 회귀 172개 시나리오·381개 RPC 경계 검사와 정적 검사를 통과했다. Maker에서는 이적시장 Navigate 완료, `MODAL/TRANSFER_MARKET` 소유권과 조회 RPC 응답 OK를 확인했다. 우편함은 `FEATURE_DISABLED`여서 데이터 조회 성공으로 세지 않는다. 아래 전체 시나리오 중 빈 우편함 직렬화·방출 견적/취소·Private Release 다중 계정 거래는 아직 증명하지 않았다. 근거는 [통합 검증 기록](../Operations/UI_Branch_Merge_Verification_20260908.md), 장애 주입 범위는 [보안 구현 기록](../Operations/Security_Hardening_20260908.md)을 따른다.
+2026-09-08 통합 당시 보안 회귀 172개 시나리오·381개 RPC 경계 검사와 정적 검사를 통과했다. Maker에서는 이적시장 Navigate 완료, `MODAL/TRANSFER_MARKET` 소유권과 조회 RPC 응답 OK를 확인했다. 당시 우편함은 `FEATURE_DISABLED`여서 데이터 조회 성공으로 세지 않았다. 그 실행은 아래 전체 시나리오 중 빈 우편함 직렬화·방출 견적/취소·Private Release 다중 계정 거래를 증명하지 않는다. 당시 근거는 [통합 검증 기록](../../Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md), 장애 주입 범위는 [보안 구현 기록](../../Archive/Operations/20260911/Security_Hardening_20260908.md)에 보존한다. 현행 실행 절차와 미결 관리는 [런북](../Operations/Release_Runbook.md#이적시장-미완료-거래-복구)과 [Private Release 매트릭스](../Operations/Private_Release_Verification.md)를 따른다.
 
 - pure probe: 고정 방출 보상과 시작가 분리, 첫 입찰 24시간, outbid 환불, 낙찰 acquisition/mail, 7일 무입찰 삭제, UTC 일일 5명, 무장비.
 - Maker runtime: 홈→이적시장/우편함, 실제 RPC 결과, 빈 우편함 직렬화, 방출 견적/취소, 화면 소유권과 Error 0.
@@ -1940,4 +2020,4 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### UI 통합 리뷰: 아카이브 체크섬 계산 (2026-09-08)
 
-`ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Docs/Operations/UI_Branch_Merge_Verification_20260908.md`를 따른다.
+`ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md`를 따른다.

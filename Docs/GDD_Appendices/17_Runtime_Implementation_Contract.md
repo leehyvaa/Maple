@@ -67,7 +67,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ## 5. 자동 탐험
 
-- 파견 시 소대, dungeon, 지침, 완료 UTC와 경쟁 roster를 snapshot으로 고정한다.
+- 파견 시 소대, dungeon, 지침과 경쟁 roster를 snapshot으로 고정한다. 완료 예정 시각을 기다리는 방식은 사용하지 않는다.
 - 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
 - 시작 시 고정 snapshot과 CLAIMABLE Job을 저장하고 수령·정산 경로에서 같은 탐험 core로 전체 진행을 계산한다. 현실 시간 완료 타이머를 기다리지 않으며 클라이언트는 확정된 리플레이와 정산을 이어서 표시한다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
@@ -78,7 +78,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ### 6.1 몬스터 전투
 
-- 해당 등급·테마 풀에서 최소 3종 중 허용 몬스터를 선택한다.
+- 해당 등급·테마의 일반 후보 풀은 최소 2종(`DUNGEON_NORMAL_POOL_MIN_ROWS`)을 검증한 뒤 허용 몬스터를 선택한다. 후보 종수와 실제 출현 마릿수는 다르며 [부록 14 §1.4](14_Monster_Event_Master_Data.md#14-몬스터-노드-편성-규칙)를 따른다.
 - encounter는 여러 몬스터를 구성할 수 있다.
 - 일반, 엘리트, 보스의 능력치·보상 규칙을 구분한다.
 
@@ -108,31 +108,21 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - 같은 snapshot, command sequence, rule version과 PRNG state는 같은 결과를 내야 한다.
 - 전역 `math.randomseed`에 의존하지 않는다.
-- target·effect tie-break는 안정적인 integer와 entityId 순서를 사용한다.
+- 타깃 동률은 실제 선택기의 안정된 유닛 입력 순서를 따르고, 육각 이웃 탐색은 셀 ID 순서를 따른다. 효과 전체를 entityId 순으로 재정렬하거나 동시에 적용하는 계약은 없다.
 - native physics, Client FPS, sprite frame은 판정에 관여하지 않는다.
 - 한 전투의 step 수와 replay cue 크기에 상한을 둔다.
 
-한 step의 기본 순서:
-
-1. 예약 사망·이탈 확정
-2. 상태 지속시간·cooldown 감소
-3. target과 action 선택
-4. 논리 이동
-5. 공격·스킬 effect queue
-6. projectile 도달 처리
-7. shield·damage·heal·status 안정 정렬
-8. HP clamp와 사망 확정
-9. 승패·timeout 검사
-10. compact replay cue 기록
+`HeadlessCombatLogic:RunBattle(combatantSnapshots, encounter, seed)`는 `InitializeBattleState → EmitBattleSpawnCues → RunBattleTickLoop → AssembleBattleResult`로 실행한다. 실제 틱 처리 순서는 [부록 18 §14.3](18_Technical_Design_Document.md#143-step과-budget)에 둔다. 전투 상한은 일반 1,800틱·보스 2,400틱이며 `TIMEOUT_WINNER=MONSTER`다. `EvaluateWinner`는 아군 전멸을 먼저 확인하므로 양 팀 전멸도 MONSTER로 판정한다.
 
 ## 8. Client replay
 
-- 서버가 전투를 확정한 뒤 순서가 고정된 cue를 보낸다.
-- Client는 avatar와 몬스터 이동, 공격, 피해, 회복과 사망을 재생한다.
-- 속도 변경은 재생 시간만 바꾼다.
-- `원정 지도로 돌아가기`는 표시 화면만 바꾸며 판정 결과를 취소하지 않는다.
-- Client가 피해, target, RNG와 보상을 다시 계산하지 않는다.
-- sprite 색상, 그림자, SortingLayer와 몬스터 다수 배치를 실제 스크린샷으로 검증한다.
+- 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. 확정 전투는 서버가 결과와 cue를 먼저 만들고 클라이언트가 이를 재생한다.
+- `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
+- 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 내부 재생 시간·배속 처리가 남아 있다고 숨긴 버튼을 현재 사용자 흐름으로 문서화하지 않는다.
+- `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
+- 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
+- 완료 리플레이는 `BeginWithCompletion`으로 재생한다. 종료·화면 이탈 시 드래그·타이머·이동·스킬 이펙트·드롭·완료 콜백을 정리한다. 화면 이탈은 서버 명령 취소와 같지 않다.
+- 클라이언트는 피해·target·RNG·승패를 다시 계산하지 않는다. 화면의 크기·자산·레이어 상세는 [부록 10 §6.9](10_Dungeon_Exploration_Details.md#69-현재-2d-표시와-후속-플랫폼-확장), UI 흐름은 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면)에 둔다.
 
 ## 9. 저장과 복구
 
@@ -167,7 +157,7 @@ maker_stop
 → maker_play
 → 실제 입력과 화면 왕복
 → runtime logs
-→ screenshot
+→ 필요 시 전체 화면 전환 확인용 screenshot
 → 발견 문제 수정 후 반복
 → maker_stop
 ```
@@ -176,7 +166,7 @@ maker_stop
 
 필수 확인:
 
-- 최초 운영실과 3소대 현황
+- 메인 메뉴의 원정대 레벨·마크·이름 헤더와 실제 보유 소대 현황
 - 편성 저장과 탐험 중 대원 표시
 - 수동 1개 제한과 소대별 자동 탐험
 - 4·6·8소대 시작점과 지도 이동
@@ -185,7 +175,9 @@ maker_stop
 - 자동 취소와 정산 멱등성
 - 재접속 복구와 build/runtime error 부재
 
-검증이 끝나면 Maker를 Edit mode로 종료한다.
+검증이 끝나면 Maker를 Edit mode로 종료한다. UI 진입은 `Navigate` 경로와 전환 완료·소유권 로그로 검증하며 스크린샷에서 작은 텍스트·상태를 읽었다고 판정하지 않는다. 문서만 수정한 작업은 [릴리스 런북](../Operations/Release_Runbook.md)의 문서 변경 예외에 따라 링크·소스 대조를 검증한다.
+
+2026-09-11 병합 당시의 Maker 빌드·전투 6개 시나리오 반복·출시 무기 20종·테마 조우 100건 결과는 [병합 검증 기록](../../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)에 보존한다. 이 과거 기록은 모바일 성능·장시간 다중 사용자·저장 장애나 현재 작업의 새 실행 결과를 대신하지 않는다.
 
 ## 서버 권위 전투/리플레이 계약 v2
 
@@ -216,7 +208,7 @@ maker_stop
 |---|---|---|
 | 미소비 evidence | `STATE`, `ATTACK_BOX`, `IFRAME_BLOCK`, `MISS` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
 | 연출 전용 | `MOVE_TO`, `MOVE_SAMPLE`, `CHASE_TARGET`, `DETECT`, `PIERCE`, `STATUS_ADD`, `STATUS_EXPIRE`, `STATUS_DISPEL`, `SHIELD_ADD`, `SHIELD_EXPIRE` 및 켜진 evidence cue | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
-| 예약 영역 사용 | 위 두 분류 이외의 cue. `CELL_MOVE`, `MP`, `MANA_SKILL`, `DAMAGE`, `HEAL`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `STATUS_TICK` 등 | 예약 구간을 사용해 항상 수용 |
+| 예약 영역 사용 | 위 두 분류 이외의 cue. `CELL_MOVE`, `MP`, `MANA_SKILL`, `DAMAGE`, `HEAL`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `STATUS_TICK` 등 | 예약 구간을 사용할 수 있으나 전체 `MAX_CUES` 상한은 유지 |
 
 미소비 evidence cue를 게이트하는 근거는 계측이다. v7까지 리플레이 페이로드의 43~51%가
 `RouteReplayCue`에 분기가 없는 cue였다. 재현이 필요할 때만 플래그를 1로 올린다.
@@ -225,11 +217,32 @@ maker_stop
 넘치면 그때는 기존대로 `droppedCues`와 `CUE_BUDGET_EXHAUSTED` 오류로 남는다.
 결정론 진단의 `cueReserve` 계약이 이 우선순위를 게이트한다.
 
+### 수동 배치 시작 요청 계약
+
+`PlayerRunStateSupportLogic`의 `REPLAY` 정지 경로는 미확정 `preparedCombat`과 `PREPARING` 상태를 만들고 SPAWN 미리보기만 반환한다. `RIVAL_REPLAY`는 이 분기를 거치지 않고 바로 계산한다. 자동 탐험·저장 기록에도 새 배치를 요구하지 않는다.
+
+1. 등록된 화면 진입 경로가 `PreparePlacement`로 미리보기를 표시한다. 준비 중 전투 시간은 진행하지 않는다.
+2. `StartPreparedBattle`은 최종 세 셀의 배열을 `START_COMBAT`으로 보낸다. 요청 중 중복 시작·재배치는 잠근다.
+3. 수동 명령 경계의 소유권·버전·상태 검증 뒤 배치 처리부가 JSON 디코드, 길이 3의 빈 인덱스 없는 배열, 숫자 정수, 1~56 범위, 왼쪽 아군 영역, 중복 금지를 확인한다.
+4. 준비 정보를 확정해 같은 서버 전투 경로를 계산한다. 실패 시 확정 표식을 복구하며 유효한 현재 화면의 실패 응답 처리에서 준비 입력을 다시 허용한다. 오래된 응답이나 화면 종료가 이미 처리 중인 서버 작업을 취소하지는 않는다.
+
+준비 상태와 상대 편성은 ActiveRun에 저장되어 재접속 시 복원한다. 시작 전 클라이언트에서 바꾼 배치는 `START_COMBAT` 요청 때 확정한다. 배치 제한 시간은 미구현이다. 요구사항과 화면 조작은 [부록 10 §6.10](10_Dungeon_Exploration_Details.md#610-전투-시스템-서버-육각-칸-판정--클라이언트-보드-재생)을 따른다.
+
 ### 배치 좌표 계약
 
 `PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 구형 `ApplyEffect`의 적 대상 효과에는 인접 칸 검사가 별도로 남아 있어 모든 효과가 무기 사거리를 공유한다고 해석하지 않습니다.
 
-MP 시험 경로의 최대 MP는 5이며 실제 피해 +1·생존 피격 +0.5로 충전합니다. 다음 행동 가능한 결정에서 전량 소모하고 `MANA_SKILL`을 표시하지만 추가 피해는 없습니다. 전용 침묵·스킬 사거리·환급 검사는 후속 범위입니다. 상세는 [전투 교체 계약](../Combat_System_Replacement_Detailed.md)을 따릅니다.
+셀 ID는 위에서부터 행마다 왼쪽→오른쪽으로 1~56, 행·열 인덱스는 0부터 시작한다. 홀수 행을 오른쪽으로 이동시킨 육각 보드에서 `gridQ = column - floor(row / 2)`, `gridR = row`로 거리를 계산한다. `positionMilli`는 기존 소비자 호환 필드이며 1차원 거리를 현재 전투 판정에 사용하지 않는다. 기본 아군은 19·27·35(추가 슬롯 11·43), 적 기본 목록은 22·30·38·14·46이다.
+
+양 팀 모두 사거리 밖에서는 빈칸을 BFS로 탐색해 한 칸 이동한다. 이웃 셀은 ID 순으로 방문하고, 현재 대상의 경로가 막히면 다른 살아 있는 적으로 향하는 경로를 확인한다. 가능한 빈칸이 없으면 현재 셀을 유지한다. 좌우 영역 제한은 초기 배치에만 적용한다.
+
+### MP 시험 발동 계약
+
+- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=5`, 적 기본 `maxMp=0`으로 초기화한다.
+- 상대 팀에 실제 HP 피해를 준 이벤트마다 공격자는 +1, 생존 피격자는 +0.5를 얻는다. 지속 피해도 포함한다. 빗나감·0 피해·보호막 전부 흡수는 충전하지 않는다.
+- `TryCast`는 기절·선딜·회복·쿨다운 처리를 지난 행동 가능한 결정에서 실행한다. MP가 가득 차면 일반 공격 선택보다 먼저 전량 소모하고 발동 횟수를 증가시킨다. 다음 행동·결정 틱을 의사결정 주기 뒤로 잡고 `RECOVERY`로 전환한다.
+- `ExecuteSkill`은 `MANA_SKILL(skillId=mana_test, targetId, castCount)` cue와 진단 로그만 만든다. 유효한 대상이 없으면 빈 targetId일 수 있으며, 현재 피해 효과를 호출하지 않는다. 클라이언트는 대상이 유효할 때만 파워스트라이크 이펙트를 표시한다.
+- 일반 스킬 선택의 `MANA_SEAL` 처리를 MP 시험 발동의 침묵 보장으로 해석하지 않는다. 실제 MP 효과·콘텐츠별 최대 MP·전용 침묵·사거리·실패 환급은 후속 범위다. 외부 참고 구현의 `SkillCheck`와 동등하지 않다.
 
 ### 전투 진입 HP 보정 계약 (8차, D1)
 

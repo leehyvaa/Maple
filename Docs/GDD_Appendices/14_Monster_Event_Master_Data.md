@@ -180,6 +180,8 @@
 
 ### 1.4 몬스터 노드 편성 규칙
 
+현재 몬스터 원본/런타임 능력치(`master/monsters.json` → `MonsterFullData`)와 표시 자료(`MonsterVisualData`)는 94종이며, `master/dungeon_monster_pools.json`에서 생성하는 `DungeonMonsterPoolData`는 105행입니다. 일반 후보 풀의 최소 종수는 `DUNGEON_NORMAL_POOL_MIN_ROWS=2`입니다. 후보 종수와 아래 실제 조우 마릿수를 혼동하지 않습니다. 표시 자료의 직접 편집·생성 소유권은 [ASSET_EDIT_HERE](../../RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md)를 따릅니다.
+
 - **평상시 (비붕괴 상태, `collapseActive == false`)**:
   - **일반 몬스터 노드**: 해당 던전의 일반 몬스터 풀(`DungeonMonsterPoolData.csv`)에서 대표 몬스터 1종류를 가중치 추첨하고, 해당 **동일한 단일 종류(Single-species Pack) 3~4마리**(`DUNGEON_NORMAL_MONSTER_COUNT_MIN=3`, `MAX=4`)가 편성되어 전투에 돌입합니다.
   - **엘리트 노드**: 정예 풀에서 추첨된 **엘리트 1마리 + 일반 미니언 2마리**(`DUNGEON_ELITE_MINION_COUNT_MIN=2`, `MAX=2`, 총 3마리)가 편성됩니다.
@@ -188,14 +190,15 @@
   - **엘리트 노드 (몬스터 노드 변이)**: **엘리트 1마리 + 일반 미니언 4마리**(`DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MIN=4`, `MAX=4`, 총 5마리)의 강화 믹스 팩이 편성됩니다.
 - **보스 노드 / 히든 보스 노드 / 차원 보스 노드**: 던전 등급/히든 풀/차원 보스 풀의 단일 보스 1마리가 출현합니다. (붕괴 여부와 무관하게 단일 보스 유지).
 
-### 1.5 전투 조우·교전 시작 (11차)
+### 1.5 전투 조우·교전 시작
 
-| 조우 유형 | 연출 | 전투 시작 |
-|---|---|---|
-| **몬스터 노드** | 별도 대치 연출 없음 | tick 1부터 서버 FSM 즉시 교전. 스폰 좌표는 `PARTY_SPAWN_X_*` / `MONSTER_CENTER_X` |
-| **라이벌 소대** | `APPROACH_CHOICE` 접근·대치 연출(전투 cue 없음) | 플레이어 ATTACK 선택 시 `STANDOFF_GAP_MILLI`·`MONSTER_SPAWN_SPACING`에서 유도한 대치 좌표에서 헤드리스 전투 시작 |
+| 조우 유형 | 현재 진입·전투 시작 |
+|---|---|
+| 수동 몬스터·보스 | `REPLAY` 경로에서 배치 미리보기를 만든 뒤 `START_COMBAT`으로 확정 배치를 받아 서버 계산 |
+| 라이벌 소대 | `APPROACH_CHOICE` 접근·대치와 공격 선택 이후 `RIVAL_REPLAY`로 서버 계산. 몬스터 배치 준비는 거치지 않음 |
+| 자동 탐험·저장 기록 | 계산된 결과와 cue를 준비 입력 없이 재생 |
 
-클라이언트 좌표는 `ARENA_MIN/MAX`·`ARENA_TRAVEL_X` 유도식을 공유한다. 전투 리플레이 좌표의 유일한 출처는 서버 `SPAWN` cue다.
+교전 판정은 `PlacementCombatGridLogic`의 56칸 육각 보드를 기준으로 합니다. 기존 1차원 `PARTY_SPAWN_X_*`·`MONSTER_CENTER_X`나 대치 연출 좌표가 현재 전투 사거리·승패를 결정하지 않습니다. 초기 위치와 이동은 서버 `SPAWN.cell`·`CELL_MOVE`가 정본입니다. 플레이 규칙은 [부록 10 §6.10](10_Dungeon_Exploration_Details.md#610-전투-시스템-서버-육각-칸-판정--클라이언트-보드-재생), 요청·재생 계약은 [부록 17](17_Runtime_Implementation_Contract.md)을 따릅니다.
 
 ---
 

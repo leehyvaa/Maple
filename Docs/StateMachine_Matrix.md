@@ -312,7 +312,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | RELEASE_PENDING | RECONCILE_RELEASES | Same owner and ID exists in durable outbox | Activate in shared CAS, then acknowledge outbox in fresh local UoW | LISTED |
 | RELEASE_PENDING | Local save result uncertain or write in progress | LoadSucceeded=false or WriteInProgress=true | Preserve reservation until reload/confirmed save state | RELEASE_PENDING |
 
-The account RPC queue admits at most 16 waiting requests, captures engine caller identity before deferring work, and rechecks the owning Bridge before execution. A thrown application call blocks unsafe follow-up saves. These rows describe authored server behavior; native Maker/Published execution remains to be verified as recorded in [Security_Hardening_20260908.md](Operations/Security_Hardening_20260908.md).
+The account RPC queue admits at most 16 waiting requests, captures engine caller identity before deferring work, and rechecks the owning Bridge before execution. A thrown application call blocks unsafe follow-up saves. These rows describe authored server behavior. Historical Maker coverage is recorded in the [merge verification](../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md); the [Private Release matrix](Operations/Private_Release_Verification.md) owns remaining native storage, cross-server and payment checks. Recovery procedures are in the [release runbook](Operations/Release_Runbook.md#이적시장-미완료-거래-복구).
 
 ## 원정대 레벨 및 결산 안내
 

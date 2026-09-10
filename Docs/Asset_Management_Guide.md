@@ -114,6 +114,15 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
 
 무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `AvatarMotionPresenterLogic:PlayBasicAttack` → `PlayBodyActionState` → `BodyActionStateChangeEvent`(아바타 루트) 경로로 `MapleAvatarBodyActionState.Attack`을 재생하고, **장착된 avataritem에 맞는 스윙·사격·시전 동작은 MSW가 결정합니다.** 프로젝트 데이터는 무기→액션 매핑을 다시 들지 않습니다 — `attackMotionProfile` 열과 `AvatarAttackActionResolverLogic`은 제거됐고 회귀 검사가 재도입을 막습니다. 스프라이트 액션 ID를 직접 지정하는 경로는 `PlayCustomAction` → `ActionStateChangedEvent`(바디)이며 전용 스킬 연출(`SkillVisualData.coreActionCandidate`)에만 씁니다. 역할 기반(`SCOUT→shoot1` 등) fallback도 쓰지 않습니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
 
+### 원본 무기·스킬 수집 자료의 사용 경계
+
+`WeaponSourceData`·`WeaponSourceVisualData`, `SkillSourceData`·`SkillSourceVisualData`·`SkillSourceAnimationData`는 원본 수치와 리소스 후보를 보관하는 참고 카탈로그다. 실제 출시 장비·전투 스킬의 정의 및 표시 계약은 각각 `EquipmentCatalogData`·`EquipmentVisualData`, `SkillCatalogData`·`SkillVisualData`가 소유한다. 참고 행을 추가하는 것만으로 게임에 자동 출시하지 않는다.
+
+- 원본 숫자 ID가 없으면 임의 ID를 만들지 않는다. 누락 레벨 수치도 추측해 채우지 않는다. 안정 로컬 키와 출처·상태를 유지한다.
+- 이름 일치·ID 일치·이름 변경·미확인·패키지 내 클립 없음은 서로 다른 상태다. 비슷한 이름이나 현대 MSW 리소스가 있다는 이유만으로 구버전 스킬과 같은 효과·모션이라고 확정하지 않는다.
+- 무기 미확정 RUID와 스킬 미확인/클립 없음 후보는 재검토 대상으로 남긴다. 현재 상태는 원본 CSV에서 확인하고, `audit_weapon_sources.cjs`·`audit_skill_sources.cjs`와 실제 리소스 로드로 변경분을 검증한다. 이전 로드 통과는 새 RUID의 실행 증거가 아니다.
+- 최초 출처·후보 대조·누락 목록은 [무기 수집 이력](../Archive/Operations/20260911/Weapon_Source_Import_20260909.md)과 [스킬 수집 이력](../Archive/Operations/20260911/Skill_Source_Import_20260909.md)에 보존한다. 이력의 행 수·판정은 당시 기록이며 최신 후보 상태는 카탈로그를 따른다.
+
 ### 시작 캐릭터 아바타
 
 `AvatarVisualData.csv`는 시작 캐릭터 및 이전 저장 데이터의 기본 얼굴·헤어·의상 폴백입니다. `templateId`는 `StarterRosterData.csv`의 `scoutTemplateId`와 일치해야 합니다.

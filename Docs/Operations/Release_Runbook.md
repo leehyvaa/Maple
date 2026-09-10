@@ -1,5 +1,20 @@
 # DungeonExplorers 배포·복구 런북
 
+## Operations 문서 안내
+
+이 폴더에는 반복해서 사용하는 지침과 아직 검증해야 할 항목만 둔다. 날짜별 작업 보고·완료 기록·원본 수집 내역은 [Archive 색인](../../Archive/README.md#2026-09-11-operations-정리)에서 찾는다. 기록의 보관은 미결 과제의 완료 판정이 아니다.
+
+| 문서 | 용도 |
+|---|---|
+| [Release_Runbook.md](Release_Runbook.md) | 배포·복구 순서, 완료 판정과 문서 보관 규칙 |
+| [Private_Release_Verification.md](Private_Release_Verification.md) | 게시 환경·다중 사용자·실결제 검증과 미결 항목 |
+| [Runtime_UI_Verification.md](Runtime_UI_Verification.md) | Navigate 진입, 화면 소유권·비동기 완료 확인 |
+| [Maker_Runtime_Performance.md](Maker_Runtime_Performance.md) | 성능 계측 절차와 과거 측정 해석 시 주의점 |
+| [Any_Parameter_Migration.md](Any_Parameter_Migration.md) | 파라미터 타입 변경의 필수 사전 확인 |
+| [ChatGPT_Oracle_Routing.md](ChatGPT_Oracle_Routing.md) | 명시적 GPT/Oracle 요청의 실행 경로 |
+
+기획·데이터 계약은 GDD와 부록, 구조 규칙은 Architecture_Guide, 최신 감사 수치·구조 미결은 Architecture_Audit_Report가 소유한다. 운영 지침 대신 새 날짜별 보고서를 이 폴더에 계속 추가하지 않는다.
+
 ## "완료"의 정의
 
 정적 게이트 통과는 **컴파일 성공을 의미하지 않는다.** `audit_release.cjs`는 mLua를 파싱하지 않고 텍스트로 스캔하므로 시그니처·반환형 불일치와 애노테이션 유실을 **원리적으로 검출하지 못한다.** 아래 4개를 **모두** 충족해야 완료다.
@@ -129,7 +144,11 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 
 `PROJECT_READY`는 Catalog·registry·콘텐츠 검증 완료다. 서버 부팅에서 전체 시뮬레이션 fixture를 자동 실행하지 않는다. Maker Server에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하고 `READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`, 하위 fixture 결과 및 완료 로그를 보존한다. 모든 `maker_execute_script` 뒤 normal 로그를 확인한다. 정상 부팅 시간과 QA 수행 시간은 분리한다.
 
-`audit_release.cjs`의 29종 목록은 `gateScripts.wired`가 정본이다. `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`는 별도 회귀이며 실행 환경은 [보안 기록](Security_Hardening_20260908.md)·[최적화 기록](Optimization_Verification_20260908.md)을 따른다. 로컬 회귀는 Maker·Private Release를 대신하지 않는다.
+`audit_release.cjs`의 하위 검사 목록은 `gateScripts.wired`가 정본이다. 보안·UI·최적화와 저장·요청 수명 회귀는 프로젝트 루트에서 `node tools/msw/tests/run_architecture_review.cjs --lua-deps <lupa 설치 경로>`로 묶어 실행한다. 기존 로컬 의존성 경로를 확인하고 사용하며 `.builder-work/ui-review-deps`는 한 환경의 예시다. 별도 실행은 `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`를 사용한다. Python 환경에 Lupa가 없다면 분리된 가상환경에 `tools/msw/security_test_requirements.txt`의 의존성을 설치한다.
+
+이 호스트 검사는 실제 mLua 본문에 엔진·저장 서비스 대역을 연결한다. MSW 타입 검사·RPC 직렬화·컴포넌트 프록시와 실제 저장·결제를 증명하지 않는다. 명령·대상 커밋·추가 변경 유무·의존성 경로·종료 코드와 결과를 함께 보존하고, Maker·Private Release는 각자의 검증 절차로 확인한다.
+
+저장 이관의 Maker 합성 검증은 `_PersistenceEvolutionFixtureLogic:Run()`과 `RunBootstrapFailureCases(owner)`를 사용한다. 후자는 테스트 계정의 gate와 payload를 잠시 변경한 뒤 복구하므로 격리된 검증 계정에서만 수행한다. 실제 결제·계정 저장 API 성공을 뜻하지 않으며, 각 호출 뒤 normal 로그의 scenario와 DONE, 원본 상태 복구를 확인한다. 실행 계획의 사용자 입력·계정 소유권은 현재 fixture 계약을 확인해 준비한다.
 
 ## 저장 장애
 
@@ -141,6 +160,20 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 - 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.
   clean login/timer tick의 0회 write는 정상이다. `DE-TEST STORAGE_WRITE_BUDGET_OK cases=7`과 실제
   `LOGIN_WRITE_BUDGET ... ok=true`를 함께 확인하며, fixture 검증을 위해 DataStorage를 추가 호출하지 않는다.
+
+### 원자 저장·결제 오류 대응
+
+- 저장 여부가 불확실한 오류·누락 ACK·예외에서는 `BlockUnsafeSaves`로 저장 gate가 닫힌 상태를 유지한다. 게시 월드는 재접속 후 저장소를 다시 읽고 영구 영수증을 대조한다. 메모리 롤백본을 임의 저장하거나 영수증을 삭제해 재지급하지 않는다.
+- `RunAccountOperation`이 RPC·정기 지급·구매 콜백을 직렬화한다. 종료 시 `Closing`으로 신규 작업을 차단하고 `FlushOnLeave`가 최대 30초 대기 후 남은 dirty 집합을 다시 저장한다. 시간 초과·실패를 무시하지 않는다. 이 경계는 한 서버 세션 내부이며 강제 종료·서버 간 배타권의 보장은 아니다.
+- 과거 `LEGACY_PARTIAL` 결제 누계는 확인 가능한 영수증 합계다. 실제 과금 총액으로 단정하거나 `COMPLETE`로 덮지 않는다. 누락 증거는 플랫폼 결제 기록과 별도로 대사한다. 전체 수집은 `PaidCrystalV1:*` 키와 고정 legacy 보관분을 함께 대상으로 하며 자동 내보내기·리셋·환급 도구는 미구현이다.
+- 필드·보존·이관 순서는 [부록 02 §4.3~4.7](../GDD_Appendices/02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장), 실결제·응답 유실 시험은 [Private Release 매트릭스](Private_Release_Verification.md)를 따른다.
+
+### 이적시장 미완료 거래 복구
+
+- UI의 실패 응답만으로 환불하지 않는다. 로컬 `DEBITED` 금융 의도와 전역 operation의 매물·금액·소유권 지문, COMMITTED/COMPENSATED 결정을 대조한다. 판단이 불확실하면 미완료 상태를 유지하고 로그인/시장/우편 복구 경로로 재확인한다.
+- 전역 결정을 확인하고 로컬 결과를 저장한 뒤 ACK한다. 미확정 입찰·ACK 전 기록·환불 영수증·방출 outbox는 일반 이력 정리 대상에서 제외한다. 로컬 저장이 확인되지 않은 방출은 활성화하지 않고, 다른 계정의 예약을 임의 정리하지 않는다.
+- 용량 부족을 해결하려고 미완료 거래·미수령 권리·영수증을 삭제하지 않는다. 일반 payload 49,968 bytes와 복구 50,000 bytes 경계, version 여유 32 bytes를 유지한다. 장애 조사에서는 새 변경 요청을 제한하고 저장 증거를 대조하되 원문 개인 식별자·전체 저장 JSON을 콘솔에 남기지 않는다.
+- 첫 전역 key의 동시 초기화, 서로 다른 서버의 CAS, 저장/ACK 전후 중단은 게시 환경에서 검증해야 한다. 호스트 대역의 성공을 실제 `UpdateAndWait` 동작 확정으로 쓰지 않는다. [저장 계약](../GDD_Appendices/02_DB_Table_Spec.md)과 [복구 상태 전이](../StateMachine_Matrix.md)를 함께 확인한다.
 
 ## 챔피언십·연맹 장애
 
@@ -180,7 +213,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 
 ## 출시 전 확인(미결 과제)
 
-2026-09-11 통합 코드 `59fdece9`의 병합 검증 기준 전체 게이트는 **실패 532건·경고 118건**이다. 7월 종결 판정은 당시 이력이며 현재 출시 준비 완료를 뜻하지 않는다. 현행 지표는 [아키텍처 감사 보고서](../Architecture_Audit_Report.md) §2, Maker 검증 범위는 [통합 검증 기록](Develop_UI_Merge_Verification_20260911.md)을 따른다.
+2026-09-11 통합 코드 `59fdece9`의 병합 검증 기준 전체 게이트는 **실패 532건·경고 118건**이다. 7월 종결 판정은 당시 이력이며 현재 출시 준비 완료를 뜻하지 않는다. 현행 지표는 [아키텍처 감사 보고서](../Architecture_Audit_Report.md) §2, Maker 검증 범위는 [통합 검증 기록](../../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)을 따른다.
 
 | 항목 | 관리 주체 | 확인 방법 |
 |---|---|---|
@@ -190,7 +223,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 
 ## 문서 보관 규칙
 
-회차 검증 기록은 최근 2회차만 `Docs/Operations/Private_Release_Verification.md` 본문에 유지하고, 이전 회차는 `Archive/Verification/<날짜>-<회차>.md`로 이동한다.
+회차 검증 기록은 최근 2회차의 요약·대상·한계만 `Docs/Operations/Private_Release_Verification.md` 본문에 유지한다. 상세 결과는 `Archive/Verification/<주제>_YYYYMMDD.md`, 여러 기능을 함께 다룬 작업 보고는 `Archive/Operations/<보관일>/`에 두고 연결한다. 이전 회차에서 아직 유효한 미결 검증은 현행 매트릭스에 남긴다.
 
 종결된 계획·집행·복구 문서는 `Archive/`로 보관하고 `Docs/`에는 정본만 남긴다. 보관 규칙:
 
@@ -202,6 +235,6 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 
 `Docs/`의 기본 정본은 다음과 같다: `Architecture_Guide.md`(규칙) · `Architecture_Audit_Report.md`(실측·미결) ·
 `Hardcode_Tuning_Exceptions.md`(예외 등록) · `Asset_Management_Guide.md`(콘텐츠 교체 절차) ·
-`GameDesignDocument.md`(+ `GDD_Appendices/`). 전투 구현 요약·상세는 `Combat_System_Replacement_Summary.md`·`Combat_System_Replacement_Detailed.md`로 유지하며 현재 계약과 최초 참고 분석을 구분한다. 실행 지시서는 수명이 끝난 뒤 보관하고 날짜가 있는 검증 결과를 현재 실행 결과로 소급해서 바꾸지 않는다.
+`GameDesignDocument.md`(+ `GDD_Appendices/`). 전투 요약은 [GDD §5](../GameDesignDocument.md#5-전투와-결과-정산-요약), 상세는 기존 부록 10·13·14·16·17·18의 담당 절에 통합한다. 최초 외부 참고 분석은 [부록 18 §14.11](../GDD_Appendices/18_Technical_Design_Document.md#1411-최초-auto-battler-참고-분석-2026-08-31-이력)에 날짜와 함께 보존하며 현재 구현 계약과 구분한다. 실행 지시서는 수명이 끝난 뒤 보관하고 날짜가 있는 검증 결과를 현재 실행 결과로 소급해서 바꾸지 않는다.
 
 PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간 Private Release soak를 출시 전 확인한다.
