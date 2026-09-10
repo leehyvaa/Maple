@@ -24,7 +24,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | key | 주요 내용 |
 |---|---|
 | PlayerCore | 최초 생성 상태와 계정 공통 식별·진행 정보. 탐험대 공개 identity(`expeditionName`/`emblemId`/`ownedEmblemIds`)도 여기 있다 |
-| Characters | 보유 대원, 성장, 부상, 성격, 탐험대장 호감도와 외형 식별자 |
+| Characters | 보유 대원, 성장, 부상, 성격, 탐험대장 충성도와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
 | Resources | 재화, 차원 결정 상점·원정 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 월드샵 영수증/중복 지급 방지 기록 |
@@ -152,12 +152,12 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 ### 5.1 Characters
 
 - `characterId`는 계정 내에서 고유하다.
-- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 탐험대장 호감도 상태를 가진다.
+- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 탐험대장 충성도 상태를 가진다.
 - `appearance`는 생성 seed와 `hairIndex`·`faceIndex`뿐 아니라 `capIndex`·`coatIndex`·`longcoatIndex`·`pantsIndex`·`gloveIndex`·`shoesIndex`·`capeIndex`, `outfitMode(COAT_PANTS|LONGCOAT)`, 각 17슬롯 RUID를 저장한다. `appearanceStyle(MASCULINE|FEMININE)`은 착용 제한이 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 schema 5 마이그레이션에서 기존 seed와 외형을 기준으로 독립 부위 인덱스를 보강한다.
 - 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 - 탐험·치료·승급·은퇴·방출 작업에 잠긴 대원은 충돌하는 mutation에 사용할 수 없다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
-- 플레이어와 대원 간 호감도 임계값은 `CharacterRelationshipLevelData`, 원정·상호작용의 기본 호감도 획득량, 쿨다운과 처리 이력 보존량은 `CharacterRelationshipRuleData`에서 관리한다. 은퇴 대원 수에 따른 호감도 성장 보너스는 없다. 대원끼리의 관계 점수·레벨·특수 대사는 저장하거나 전송하지 않으며 이전 저장본의 해당 필드는 정규화 시 폐기한다.
+- 대원별 `loyalty`는 0~100의 정수이며 신규 대원은 0점이다. 원정 완료 정산마다 참여 대원에게 +1점만 지급하고 같은 원정은 중복 지급하지 않는다. `CharacterRelationshipRuleData`는 `EXPEDITION_LOYALTY_POINTS=1`, `LOYALTY_MAX_POINTS=100`과 활동 기록의 처리 이력 보존량을 관리한다. 별도 충성도 레벨·효과·대화·쿨다운은 없다. 이전 저장본의 `favorability.points`는 0~100으로 제한해 `loyalty`로 이관하고 기존 레벨·대화 상태를 포함한 `favorability` 객체는 제거한다. 현역·은퇴 기록·은퇴 대기 스냅샷에 같은 이관을 적용한다. 기존 압축 저장본을 읽기 위한 `PersistenceCodecAliasData`의 고정 별칭은 유지하며 새 저장본에는 충성도만 기록한다. 대원끼리의 관계 점수·레벨·특수 대사는 저장하거나 전송하지 않는다.
 - 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 `Characters.characterMeta.retiredCareers`의 `entries`와 `order`에 보관한다. 명예의 전당을 사용하던 구형 저장본의 기록은 이곳으로 이전하고 보너스 필드와 소수점 이월값은 폐기한다. 은퇴 확정과 기록 보존은 같은 저장 트랜잭션으로 처리하며, UI 응답의 `retiredCareers`는 편성 가능한 `characters` 목록과 분리한다.
 - `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 `CharacterMetaApplicationLogic`의 `PersistenceUnitOfWorkLogic` 경계가 담당한다.
 
@@ -257,7 +257,7 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 
 | 영역 | 단일 원본 | 소비 경계 |
 |---|---|---|
-| 캐릭터 생성·대장 호감도·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
+| 캐릭터 생성·대장 충성도·부상·승급·은퇴 | `Character*` (`CharacterRelationshipRuleData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
 | 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
 | 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `CommerceRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
@@ -321,7 +321,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 
 파티 HUD presentation DB도 `serverOnly=false`이며 마스크·아바타·HP 슬롯 치수를 `ruleId`로 소유한다. `PartyStatusHudPresentationCatalogLogic`이 필수 행·범위·정수를 검증한 뒤 cache를 게시한다. 전투 리포트 대원 행은 이 표의 마스크·아바타 값만 행 폭에 맞춰 축소 저작하고, HP 슬롯 규칙은 맵 노드 HUD 전용이다.
 
-공용 UI presentation DB도 `serverOnly=false`이지만 화면 표시·모션·대기 시간을 위한 42개 값을 소유한다(현재 CSV 실측; manifest는 최소 15행을 검증). `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
+공용 UI presentation DB도 `serverOnly=false`이지만 화면 표시·모션·대기 시간을 위한 39개 값을 소유한다(현재 CSV 실측; manifest는 최소 14행을 검증). `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
 정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 이 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다.
 
@@ -371,3 +371,11 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+
+### 수동 원정 탐험 기록과 발자국 관측
+
+플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 턴/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `age / fromNodeId / toNodeId`만 투영합니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
+
+### 발자국의 과거 체력·부상 정보
+
+흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.

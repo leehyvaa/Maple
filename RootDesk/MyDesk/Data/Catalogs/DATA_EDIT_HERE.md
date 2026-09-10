@@ -14,7 +14,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 |---|---|
 | 캐릭터 이름·생성 확률·스탯·외형 후보 | `CharacterNamePoolData.csv`, `CharacterGenerationRuleData.csv`, `ScoutGenerationBandData.csv`, `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` |
 | 캐릭터 이름 금칙어·비교 방식 | `CharacterReservedNameData.csv` |
-| 플레이어와 대원 간 호감도 레벨·기본 획득량·활동 기록·공적 기록 | `CharacterRelationshipLevelData.csv`, `CharacterRelationshipRuleData.csv` |
+| 대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 레벨·대화·효과 없음 |
 | 탐험 편성 프리셋 슬롯 수·정원·완성 인원 | `SquadRuleData.csv` |
 | 탐험대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다 |
 | 탐험대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다 |
@@ -322,3 +322,9 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 `EquipmentCatalogData.csv`의 `dropEnabled`는 일반 드롭 포함 여부(필수 true/false), `rangeBonusCells`는 미장착 기본 1칸에 더하는 정수 칸 수(빈칸은 0), `sourceItemId`는 `WeaponSourceData`의 원본 ID입니다. 출시 검·스태프 20종은 장비 Lv별 1종씩이며 기존 무기 20종은 `enabled=true`, `dropEnabled=false`로 저장 호환성을 유지합니다.
 
 공격력은 검의 `damageType=physical`이면 AD, 스태프의 `damageType=magic`이면 AP입니다. `attackIntervalSec`는 초 단위이고 `rangeBonusCells`는 육각 칸 수입니다. 선정은 원본 요구 Lv90 이하로 제한합니다. 장비 Lv·점수·이름·외형을 수정하면 `EquipmentData`, `EquipmentVisualData`, 로케일과 `master/equipment.json`도 일치시켜야 합니다. `weapon_launch_regression.cjs`로 풀·확률·수치·점수 동기화를 검증합니다.
+
+- 수동 탐험 하단 기록·발자국 툴팁 문구: `LocaleAdventureData.csv`의 `ui.manual.journal.*`. 실제 감각 판정은 기존 `ExplorationTraceTierData.csv`를 따르며, 현재 최근/오래됨 표현 경계는 `ExplorationJournalDomainLogic`의 2턴입니다.
+
+### 발자국의 과거 체력·부상 정보
+
+흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.

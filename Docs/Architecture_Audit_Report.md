@@ -42,7 +42,7 @@
 | augmentedEdges / augmentedMutual / augmentedScc | 2,918 / 48 / 2 |
 | tuningNumberCandidates / baseline | 1,180 / 143 |
 | mLua / codeblock | 535 / 535 |
-| Server RPC / 정책 행 | 124 / 124 |
+| Server RPC / 정책 행 | 123 / 123 |
 | 연결된 회귀·감사 | 29종, deferred 0 |
 | master 생성 CSV / 스킬 참조 drift | 0 / 0 |
 
@@ -351,7 +351,7 @@ Match의 `BASIS_POINTS_DENOMINATOR`를 비교합니다. canonical이 유효하�
 
 | 변경 종류 | 단일 진실 원천 |
 |---|---|
-| 캐릭터 이름·외형·생성·관계 레벨 | `CharacterNamePoolData`, `CharacterGenerationRuleData`, `CharacterRelationshipLevelData`, `AvatarPart*Data` |
+| 캐릭터 이름·외형·생성·충성도 | `CharacterNamePoolData`, `CharacterGenerationRuleData`, `CharacterRelationshipRuleData`, `AvatarPart*Data` |
 | 성장·스킬 | `Growth*Data`, `SkillCatalog/Presentation/Visual/SystemRuleData` |
 | 공용 UTC 일·주 단위 | `CalendarRuleData` |
 | 장비 | `EquipmentCatalog/Visual/AliasData`, 분해는 `EquipmentDismantleRewardData` |

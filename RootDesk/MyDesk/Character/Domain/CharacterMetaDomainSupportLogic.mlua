@@ -9,12 +9,9 @@ script CharacterMetaDomainSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ProcessExpeditionMembers(table facts, table members)
-		local domain = _CharacterMetaDomainPolicyLogic
-		local favorBase = _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_FAVOR_BASE_POINTS")
-			+ (facts.victory and _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_VICTORY_FAVOR_BONUS") or 0)
-			+ (facts.bossWin and _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_BOSS_FAVOR_BONUS") or 0)
-		-- Step 19 (A-11): literal-keyed threshold, constant for the whole call. Read once instead of
-		-- once per member, matching how favorBase above is already hoisted.
+		-- Adds exactly one loyalty point per completed expedition, capped at 100.
+		local loyaltyGain = _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_LOYALTY_POINTS")
+		local loyaltyCap = _CharacterRelationshipCatalogLogic:GetInteger("LOYALTY_MAX_POINTS")
 		local veteranExpeditionCount = _CharacterRelationshipCatalogLogic:GetInteger("VETERAN_EXPEDITION_COUNT")
 		for _, character in ipairs(members) do
 			local career = character.career
@@ -42,16 +39,14 @@ script CharacterMetaDomainSupportLogic extends Logic
 			if career.expeditionCount >= veteranExpeditionCount then
 				career.milestones.VETERAN_10 = true
 			end
-			domain:ApplyRelationshipGain(character.favorability, favorBase)
-			character.favorability.unlockedConversation = math.max(character.favorability.unlockedConversation or 0,
-				character.favorability.level)
+			character.loyalty = math.min(loyaltyCap, (character.loyalty or 0) + loyaltyGain)
 		end
 	end
 
 
 	@ExecSpace("ServerOnly")
 	method table BuildProcessExpedition(table data, table facts)
-		-- Applies one claimed manual or settled automatic expedition to careers and player-to-character favorability.
+		-- Applies one claimed manual or settled automatic expedition to careers and player-to-character loyalty.
 		local domain = _CharacterMetaDomainPolicyLogic
 		local meta = data.characterMeta
 		if facts == nil or facts.runId == nil or facts.runId == "" or meta.processedRuns[facts.runId] == true then
@@ -169,13 +164,12 @@ script CharacterMetaDomainSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean NormalizeCharacterCareerAndFavorability(table character)
+	method boolean NormalizeCharacterCareerAndLoyalty(table character)
+		-- Normalizes career records and migrates loyalty without changing combat statistics.
 		local changed = false
-		for _, record in pairs({ character.career, character.favorability }) do
-			if type(record) == "table" and record.relationshipCarryMilli ~= nil then
-				record.relationshipCarryMilli = nil
-				changed = true
-			end
+		if type(character.career) == "table" and character.career.relationshipCarryMilli ~= nil then
+			character.career.relationshipCarryMilli = nil
+			changed = true
 		end
 		if character.career == nil then
 			character.career = { schemaVersion = 1, expeditionCount = 0, victoryCount = 0, bossWins = 0,
@@ -203,27 +197,31 @@ script CharacterMetaDomainSupportLogic extends Logic
 				changed = true
 			end
 		end
-		if character.favorability == nil then
-			character.favorability = { schemaVersion = 1, points = 0, level = 0, interactionCooldownAtUtcMs = 0,
-				lastInteractionAtUtcMs = 0, unlockedConversation = 0 }
-			changed = true
-		else
-			character.favorability.schemaVersion = character.favorability.schemaVersion or 1
-			character.favorability.points = character.favorability.points or 0
-			character.favorability.level = character.favorability.level or 0
-			character.favorability.interactionCooldownAtUtcMs = character.favorability.interactionCooldownAtUtcMs or 0
-			character.favorability.lastInteractionAtUtcMs = character.favorability.lastInteractionAtUtcMs or 0
-			character.favorability.unlockedConversation = character.favorability.unlockedConversation or 0
+		return self:NormalizeCharacterLoyalty(character) or changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeCharacterLoyalty(table character)
+		-- Migrates legacy points once and discards the entire retired progression record.
+		local points = tonumber(character.loyalty)
+		if points == nil and type(character.favorability) == "table" then
+			points = tonumber(character.favorability.points)
 		end
-		return changed
+		local loyalty = math.max(0, math.min(100, math.floor(points or 0)))
+		if character.loyalty ~= loyalty or character.favorability ~= nil then
+			character.loyalty = loyalty
+			character.favorability = nil
+			return true
+		end
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildNormalizeCharacter(table characterIn, string ownerProfileCode)
 		local character = characterIn
-		-- Backfills appearance, relationship, and career records without changing combat statistics.
+		-- Backfills appearance, loyalty, and career records without changing combat statistics.
 		local changed = self:NormalizeCharacterIdentity(character, ownerProfileCode)
-		if self:NormalizeCharacterCareerAndFavorability(character) then
+		if self:NormalizeCharacterCareerAndLoyalty(character) then
 			changed = true
 		end
 		return { ok = true, changed = changed, character = character }

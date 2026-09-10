@@ -56,6 +56,8 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		data.run.manual.cooperationResponseContext = cooperationContext
 		local commandPartyBefore = data.run.manual.parties[data.run.manual.playerPartyId]
+		local journalNodeId = commandPartyBefore ~= nil and commandPartyBefore.nodeId or ""
+		local journalKind = _ExplorationJournalDomainLogic:CommandKind(command, argument, commandPartyBefore, data.run.manual)
 		local commandRewardBefore = commandPartyBefore ~= nil and _ManualRewardSummaryDomainLogic:CaptureParty(commandPartyBefore) or nil
 		local rewardWindowBefore = nil
 		local rewardWindowSourceKind = nil
@@ -118,6 +120,8 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 		end
 		local playerParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		_ExplorationJournalDomainLogic:RecordOutcome(data.run.manual, playerParty, commandRewardBefore,
+			command == "MOVE_PARTY" and playerParty.nodeId or journalNodeId, journalKind)
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)
 		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
 		data.run.currentNodeId = playerParty.nodeId
@@ -376,6 +380,8 @@ script PlayerRunStateSupportLogic extends Logic
 			manual = manualRun
 		}
 		run.manual.currentNodeType = "START"
+		_ExplorationJournalDomainLogic:Append(manualRun, manualRun.parties[manualRun.playerPartyId],
+			run.currentNodeId, "ARRIVAL", {})
 		data.state = run.state
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -653,6 +659,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return { ok = true, replay = nil, applied = applied, duplicate = true, outcome = duplicate }
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(playerParty)
+		local journalCombatNodeId = playerParty.nodeId
 		local dropBattleKey = playerParty.pendingNodeBattle ~= nil and (playerParty.pendingNodeBattle.battleKey or "") or ""
 		local storedResolution = rivalBattleMeta ~= nil and rivalBattleMeta.resolution or nil
 		if storedResolution ~= nil and type(storedResolution.battle) == "table" then
@@ -753,6 +760,11 @@ script PlayerRunStateSupportLogic extends Logic
 				end
 			end
 		end
+		local finalParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		local journalKind = replay.presentationKind == "RIVAL" and "RIVAL" or "MONSTER"
+		if replay.winner ~= "PARTY" then journalKind = journalKind .. "_LOSS" end
+		_ExplorationJournalDomainLogic:RecordOutcome(data.run.manual, finalParty, rewardBefore,
+			journalCombatNodeId, journalKind)
 		return { ok = true, replay = replay, applied = applied }
 	end
 

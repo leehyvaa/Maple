@@ -32,7 +32,6 @@ script CharacterDetailUILogic extends Logic
 
 	property TextGUIRendererComponent DetailText = "7b9723a3-f3d5-4f97-b265-527a3260f549"
 
-	property ButtonComponent InteractButton = "7e11c43a-f51c-4295-8f1f-9da1e3be0201"
 
 	property TextGUIRendererComponent StatusText = "dd8888fc-949b-42af-9bd0-12a15c044cf5"
 
@@ -258,7 +257,6 @@ script CharacterDetailUILogic extends Logic
 			function()
 				_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
 			end)
-		self.Handlers.interact = self.InteractButton.Entity:ConnectEvent(ButtonClickEvent, self.Interact)
 		self.Handlers.activeCareer = self.ActiveCareerButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SetCareerScope with the value captured for this button.
@@ -426,21 +424,6 @@ script CharacterDetailUILogic extends Logic
 			"meta-rename-" .. _UtilLogic:NewGuid())
 	end
 
-	@ExecSpace("ClientOnly")
-	method void Interact()
-		if self.CareerScope == "RETIRED" then return end
-		-- Requests today's favorability interaction for the selected member.
-		local character = self:CurrentCharacter()
-		if character == nil then
-			return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.008")
-		_GameRequestBridgeCharacterLogic:RequestCharacterMetaInteract(bridge, character.characterId, "meta-interact-" .. _UtilLogic:NewGuid())
-	end
 
 	@ExecSpace("ClientOnly")
 	method void SetCareerScope(string scope)
@@ -541,7 +524,6 @@ script CharacterDetailUILogic extends Logic
 		-- Use the same history fields with a title appropriate to the member's service status.
 		local career = character.career or {}
 		local unavailable = character.career == nil and "-" or 0
-		local favor = character.favorability or {}
 		local headingKey = self.CareerScope == "RETIRED" and "ui.character.career.retired_heading" or "ui.character.019"
 		self.DetailText.Text = _PresentationCopyCatalogLogic:Text(headingKey)
 				.. tostring(career.expeditionCount
@@ -570,13 +552,9 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self.DetailText.Text = self.DetailText.Text
-					.. _PresentationCopyCatalogLogic:Text("ui.character.026")
-					.. tostring(favor.level
-					or 0)
-					.. " · "
-					.. tostring(favor.points
-					or 0)
-					.. _PresentationCopyCatalogLogic:Text("ui.character.027")
+			.. _PresentationCopyCatalogLogic:Text("ui.character.026")
+			.. tostring(character.loyalty or 0) .. " / 100"
+			.. _PresentationCopyCatalogLogic:Text("ui.character.027")
 	end
 
 
@@ -632,7 +610,6 @@ script CharacterDetailUILogic extends Logic
 		self.SaveAppearanceButton.Entity.Enable = not busy
 		self.RenameInput.Entity.Enable = not busy
 		self.RenameButton.Entity.Enable = not busy
-		self.InteractButton.Entity.Enable = not busy
 		local choice = character ~= nil and character.pendingPersonalityChoice or nil
 		local pendingPersonality = choice ~= nil and choice.state == "PENDING"
 		self.PersonalityKeepButton.Entity.Enable = pendingPersonality
@@ -722,7 +699,6 @@ script CharacterDetailUILogic extends Logic
 			RESOURCE_LOW_rename_token = _PresentationCopyCatalogLogic:Text("ui.character.088"),
 			RESOURCE_LOW_dimension_crystal = _PresentationCopyCatalogLogic:Text("ui.character.085"),
 				COSMETIC_NOT_OWNED = _PresentationCopyCatalogLogic:Text("ui.character.060"),
-			INTERACTION_COOLDOWN = _PresentationCopyCatalogLogic:Text("ui.character.061"),
 			PERSONALITY_CHOICE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.062"),
 				INSTRUCTOR_TENDENCY_INVALID = _PresentationCopyCatalogLogic:Text("ui.character.063"),
 			RESOURCE_LOW_scout_instant_ticket = _PresentationCopyCatalogLogic:Text("ui.character.064"),
@@ -771,7 +747,6 @@ script CharacterDetailUILogic extends Logic
 		local names = { Snapshot = _PresentationCopyCatalogLogic:Text("ui.character.069"),
 			Rename = _PresentationCopyCatalogLogic:Text("ui.character.070"),
 			Customize = _PresentationCopyCatalogLogic:Text("ui.character.071"),
-			Interact = _PresentationCopyCatalogLogic:Text("ui.character.072"),
 				Personality = _PresentationCopyCatalogLogic:Text("ui.character.073"),
 			InstructorTendency = _PresentationCopyCatalogLogic:Text("ui.character.074") }
 		self.StatusText.Text = names[operation] or _PresentationCopyCatalogLogic:Text("ui.character.075")
@@ -780,21 +755,7 @@ script CharacterDetailUILogic extends Logic
 				.. _PresentationCopyCatalogLogic:Text("ui.character.089")
 				.. tostring(self.Snapshot.renameTokens or 0)
 		end
-		if operation == "Interact" then
-			local character = self:CurrentCharacter()
-			local level = character ~= nil and (character.favorability.level or 0) or 0
-			local closeLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_CLOSE_LEVEL")
-			local warmLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_WARM_LEVEL")
-			local dialogue = closeLevel > 0 and level >= closeLevel and _PresentationCopyCatalogLogic:Text("ui.character.077")
-				or (warmLevel > 0 and level >= warmLevel and _PresentationCopyCatalogLogic:Text("ui.character.078")
-					or _PresentationCopyCatalogLogic:Text("ui.character.079"))
-			self.StatusText.Text = (character ~= nil
-				and character.displayName
-				or _PresentationCopyCatalogLogic:Text("ui.character.080"))
-				.. ": “"
-				.. dialogue
-				.. "”"
-		end
+
 		log("DE-UI LOAD_SCOPE screen=CHARACTER_DETAIL fullRosterPreload=false")
 	end
 
@@ -835,7 +796,6 @@ script CharacterDetailUILogic extends Logic
 		self.SaveAppearanceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearance)
 		self.AppearanceConfirmYesButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearanceConfirmYes)
 		self.AppearanceConfirmNoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearanceConfirmNo)
-		self.InteractButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.interact)
 		self.ActiveCareerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.activeCareer)
 		self.RetiredCareerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.retiredCareer)
 		self.PersonalityKeepButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityKeep)

@@ -143,7 +143,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RefreshOwnerProcessExpeditions(table data, table runData, table pendingData)
-		-- Applies personal career/favorability facts and migrates legacy saved report fields.
+		-- Applies personal career/loyalty facts and migrates legacy saved report fields.
 		local characterChanged = false
 		local runReportChanged = false
 		local pendingReportChanged = false
@@ -256,7 +256,7 @@ script CharacterMetaApplicationLogic extends Logic
 				appearance = character.appearance,
 				renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
 					character.characterId, inventoryData, character.templateId),
-				career = character.career, favorability = character.favorability,
+				career = character.career, loyalty = character.loyalty,
 				pendingPersonalityChoice = character.pendingPersonalityChoice,
 				runLocked = character.runLockId ~= nil and character.runLockId ~= "" })
 		end
@@ -687,55 +687,6 @@ script CharacterMetaApplicationLogic extends Logic
 		return { operation = "PreviewAppearance", ok = code == "OK", code = code, payloadJson = payload }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table HandleInteract(string userId, string characterId, string operationId)
-		-- Applies one character interaction and returns any newly revealed metadata.
-		local code = self:ValidateRequest(userId, operationId)
-		local owner = code == "OK" and self:FindOwner(userId) or nil
-		if code == "OK" then
-			local characters = owner:GetComponent("script.CharacterDataComponent")
-			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-			})
-			if not unitOfWork.ok then
-				code = unitOfWork.code
-			else
-				local data = characters:CreateWorkingCopy()
-				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
-				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
-				local now = DateTime.UtcNow.Elapsed
-				if character == nil then
-					code = "CHARACTER_NOT_FOUND"
-				elseif character.runLockId ~= nil and character.runLockId ~= "" then
-					code = "CHARACTER_BUSY"
-				elseif data.characterMeta.appliedOps[operationId] == true then
-					code = "OK"
-				elseif now < (character.favorability.interactionCooldownAtUtcMs or 0) then
-					code = "INTERACTION_COOLDOWN"
-				else
-					_CharacterMetaDomainLogic:ApplyRelationshipGain(character.favorability,
-						_CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_FAVOR_POINTS"))
-					character.favorability.lastInteractionAtUtcMs = now
-					character.favorability.interactionCooldownAtUtcMs = now
-					+ _CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_COOLDOWN_MS")
-					character.favorability.unlockedConversation = math.max(
-						character.favorability.unlockedConversation or 0, character.favorability.level)
-					_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
-					data.dataVersion = (data.dataVersion or 1) + 1
-					characters:ReplaceData(data)
-		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "CHARACTER_INTERACTION"})
-					if not committed.ok then
-						code = committed.code
-					end
-				end
-				if code ~= "OK" then
-					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				end
-			end
-		end
-		return self:BuildResponse("Interact", code == "OK", code, owner, nil)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table HandleResolvePersonality(string userId, string characterId, boolean applyCandidate, string operationId)

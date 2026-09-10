@@ -1,0 +1,267 @@
+@Logic
+script ExplorationJournalPresenterLogic extends Logic
+
+	property string RunId = ""
+	property integer Sequence = -1
+	property table Rows = {}
+	property table Markers = {}
+	property table Seen = {}
+	property string SeenRunId = ""
+	property table Handlers = {}
+	property table Flashes = {}
+	property GridViewComponent Grid = nil
+	property Entity Layer = nil
+	property Entity Template = nil
+	property Entity Tooltip = nil
+	property Entity Latest = nil
+	property string MarkerSignature = ""
+	property string Hovered = ""
+	property number ScrollDue = 0
+	property number ScrollTarget = 1
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		-- Resolves journal copy through the existing Korean/English catalog.
+		return _PresentationCopyCatalogLogic:Text("ui.manual.journal." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Bind()
+		-- Binds authored UI and installs callbacks exactly once per Maker session.
+		if isvalid(self.Grid) then return true end
+		local root = "/ui/ManualExplorationUI/ScreenRoot/Window"
+		local grid = _EntityService:GetEntityByPath(root .. "/Journal/Rows")
+		local row = _EntityService:GetEntityByPath(root .. "/Journal/RowTemplate")
+		self.Layer = _EntityService:GetEntityByPath(root .. "/MapPanel/GraphClip/GraphHost/FootprintLayer")
+		self.Template = isvalid(self.Layer) and self.Layer:GetChildByName("Template") or nil
+		self.Tooltip = _EntityService:GetEntityByPath(root .. "/TraceTooltip")
+		self.Latest = _EntityService:GetEntityByPath(root .. "/Journal/Latest")
+		if not isvalid(grid) or not isvalid(row) or not isvalid(self.Template) then return false end
+		self.Grid = grid.GridViewComponent
+		self.Grid.ItemEntity = row
+		self.Grid.OnRefresh = function(index, entity)
+			local data = self.Rows[index + 1]
+			entity.TextGUIRendererComponent.Text = data ~= nil and self:FormatRow(data) or ""
+			entity.TextGUIRendererComponent.FontColor = data ~= nil and (data.kind == "TRACE" or data.kind == "TRACE_UPGRADE")
+				and Color(0.94, 0.8, 0.49, 1) or Color(0.92, 0.87, 0.78, 1)
+		end
+		self.Grid.OnClear = function(index, entity) entity.TextGUIRendererComponent.Text = "" end
+		local title = _EntityService:GetEntityByPath(root .. "/Journal/Title")
+		title.TextGUIRendererComponent.Text = self:Copy("title")
+		self.Latest.TextGUIRendererComponent.Text = self:Copy("latest")
+		local clickToken = self.Latest:ConnectEvent(ButtonClickEvent, function() self:ScrollLatest() end)
+		table.insert(self.Handlers, { entity = self.Latest, event = "CLICK", clickToken = clickToken })
+		log("DE-JOURNAL UI_READY")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TraceText(table trace)
+		-- Condition describes the time of passage; strength and exact HP remain undisclosed.
+		local text = self:Copy("trace." .. string.lower(trace.freshness or "UNKNOWN"))
+		if trace.age ~= nil then text = text .. " · " .. tostring(trace.age) .. self:Copy("turnsAgo") end
+		if trace.fromNodeId ~= nil and trace.fromNodeId ~= "" and trace.toNodeId ~= nil and trace.toNodeId ~= "" then
+			text = text .. "\n" .. trace.fromNodeId .. " → " .. trace.toNodeId
+		end
+		if trace.tier == "DIRECTION_AGE_AND_INJURY" then
+			if trace.health ~= nil and trace.health ~= "UNKNOWN" then text = text .. "\n" .. self:Copy("health." .. string.lower(trace.health)) end
+			if trace.injuryEvidence == true then text = text .. "\n" .. self:Copy("injury") end
+		end
+		return text
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRow(table row)
+		-- Formats one node-stamped event; quantities retain their gain/loss signs.
+		local details = row.details or {}
+		local text = ""
+		if row.kind == "TRACE" or row.kind == "TRACE_UPGRADE" then text = self:TraceText(details)
+		else text = self:Copy("action." .. string.lower(row.kind or "event")) end
+		local items = {}
+		for _, item in ipairs(details.rows or {}) do
+			local label = item.displayName or item.templateId or ""
+			if item.kind == "SUPPLY" then label = self:Copy("supply")
+			elseif item.kind == "RESOURCE_ITEM" then
+				local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(item.resourceId or "")
+				label = presentation ~= nil and presentation.label or tostring(item.resourceId or "")
+			end
+			local quantity = item.quantity or 0
+			table.insert(items, label .. " " .. (quantity > 0 and "+" or "") .. tostring(quantity))
+		end
+		if #items > 0 then text = text .. " · " .. table.concat(items, ", ") end
+		return tostring(row.nodeId or "?") .. " - " .. text
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScrollLatest()
+		-- Explicitly returns to the latest row and resumes following new events.
+		self.ScrollTarget = 1
+		self.ScrollDue = _UtilLogic.ElapsedSeconds + 0.05
+		if isvalid(self.Latest) then self.Latest.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(table run, table manual, table party)
+		-- Refreshes only changed journal data and already authorized map knowledge.
+		if party == nil or manual == nil or not self:Bind() then return end
+		local runId = tostring(run ~= nil and run.runId or "")
+		if self.RunId ~= runId then self:ResetSession() self.RunId = runId end
+		if self.SeenRunId ~= runId then self.Seen = {} self.SeenRunId = runId end
+		local sequence = party.journalSequence or 0
+		if sequence ~= self.Sequence then
+			local oldCount = #self.Rows
+			local position = self.Grid:GetScrollNormalizedPosition(UITransformAxis.Vertical)
+			local follow = oldCount <= 2 or position >= 0.98
+			self.Rows = party.explorationJournal or {}
+			self.Sequence = sequence
+			self.Grid.TotalCount = #self.Rows
+			self.Grid:Refresh(false, true)
+			if follow then self:ScrollLatest() else
+				local oldHeight = math.max(1, oldCount * 64 - 138)
+				local newHeight = math.max(1, #self.Rows * 64 - 138)
+				self.ScrollTarget = position * oldHeight / newHeight
+				self.ScrollDue = _UtilLogic.ElapsedSeconds + 0.05
+				self.Latest.Enable = true
+			end
+			log("DE-JOURNAL RENDER rows=" .. tostring(#self.Rows) .. " follow=" .. tostring(follow))
+		end
+		local traces = party.knownFootprints or {}
+		local signature = _HttpService:JSONEncode(traces) .. ":" .. tostring(party.nodeId)
+		if signature ~= self.MarkerSignature then
+			self.MarkerSignature = signature
+			self:RenderFootprints(manual, party, traces)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCamera(Vector2 offset)
+		-- Shares the exact map camera offset used for nodes and edges, including movement tween frames.
+		if isvalid(self.Layer) then self.Layer.UITransformComponent.anchoredPosition = offset end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowTooltip(string key, Vector2 screenPosition)
+		-- Shows only the projected trace details; the target is a witnessed footprint, not a rival.
+		local marker = self.Markers[key]
+		if marker == nil or not isvalid(marker.entity) or not marker.entity.Enable or not isvalid(self.Tooltip) then return end
+		self.Hovered = key
+		self.Tooltip:GetChildByName("Text").TextGUIRendererComponent.Text = self:TraceText(marker.trace)
+		local pos = _UILogic:ScreenToUIPosition(screenPosition)
+		self.Tooltip.UITransformComponent.anchoredPosition = Vector2(math.max(-680, math.min(680, pos.x + 80)), math.max(-360, math.min(360, pos.y + 90)))
+		self.Tooltip.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideTooltip()
+		-- Clears hover ownership when a marker expires, the pointer exits, or the screen changes.
+		self.Hovered = ""
+		if isvalid(self.Tooltip) then self.Tooltip.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Marker(string key, table trace, Vector2 position, number rotation)
+		-- Reuses a sprite per visible footprint segment and stores its paired hover handlers.
+		local entry = self.Markers[key]
+		if entry == nil then
+			local entity = self.Template:Clone("Footprint_" .. key)
+			entry = { entity = entity, trace = trace }
+			self.Markers[key] = entry
+			entry.enter = entity:ConnectEvent(UITouchEnterEvent, function(event) self:ShowTooltip(key, event.TouchPoint) end)
+			entry.exit = entity:ConnectEvent(UITouchExitEvent, function(event) if self.Hovered == key then self:HideTooltip() end end)
+		end
+		entry.trace = trace
+		entry.entity.Enable = true
+		entry.entity.UITransformComponent.anchoredPosition = position
+		entry.entity.UITransformComponent.UIRotation = rotation
+		local blood = entry.entity:GetChildByName("BloodDrop")
+		if isvalid(blood) then blood.Enable = key == tostring(trace.noticeId or 0) and trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.injuryEvidence == true end
+		entry.entity.SpriteGUIRendererComponent.Color = trace.freshness == "OLD" and Color(0.65,0.59,0.47,0.65) or Color(1,0.88,0.62,0.95)
+		return entry.entity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderFootprints(table manual, table party, table traces)
+		-- Draws node badges and repeated directional steps only on explicitly known edges.
+		for _, entry in pairs(self.Markers) do entry.entity.Enable = false end
+		self:HideTooltip()
+		local layout = manual.graph ~= nil and manual.graph.nodeLayout or {}
+		local count = 0
+		for _, trace in ipairs(traces) do
+			if layout[trace.nodeId or ""] ~= nil then
+				local key = tostring(trace.noticeId or 0)
+				local position = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, trace.nodeId)
+				local marker = self:Marker(key, trace, position + Vector2(54,20), 0)
+				count += 1
+				if party.nodeId == trace.nodeId and not self.Seen[key] then
+					self.Seen[key] = true
+					local glow = marker:GetChildByName("Glow")
+					glow.Enable = true
+					self.Flashes[key] = { entity = glow, started = _UtilLogic.ElapsedSeconds }
+					log("DE-JOURNAL TRACE_FLASH_START node=" .. trace.nodeId)
+				end
+				local fromId, toId = trace.fromNodeId or "", trace.toNodeId or ""
+				if fromId ~= "" and toId ~= "" and fromId ~= toId and layout[fromId] ~= nil and layout[toId] ~= nil then
+					local knownEdge = false
+					for _, edge in ipairs(manual.graph.edgeOrder or {}) do
+						if (edge.fromNodeId == fromId and edge.toNodeId == toId) or (edge.fromNodeId == toId and edge.toNodeId == fromId) then knownEdge = true end
+					end
+					if knownEdge then
+						local from = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, fromId)
+						local to = _ManualExplorationMapViewPolicyLogic:GetNodePosition(manual, toId)
+						local delta = to - from
+						local length = math.sqrt(delta.x * delta.x + delta.y * delta.y)
+						local steps = math.min(12, math.max(1, math.floor(length / 48)))
+						local offset = Vector2(-delta.y, delta.x) * (18 / math.max(1,length))
+						local rotation = math.deg(math.atan(delta.y,delta.x)) - 90
+						for i = 1, steps do self:Marker(key .. "_" .. tostring(i), trace, from + delta * (i / (steps + 1)) + offset, rotation) end
+					end
+				end
+			end
+		end
+		log("DE-JOURNAL FOOTPRINTS nodes=" .. tostring(count))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Runs a single soft pulse per newly discovered footprint; no repeated timer or popup.
+		if self.ScrollDue > 0 and _UtilLogic.ElapsedSeconds >= self.ScrollDue and isvalid(self.Grid) then
+			self.ScrollDue = 0
+			self.Grid:SetScrollNormalizedPosition(UITransformAxis.Vertical, self.ScrollTarget)
+		end
+		for key, flash in pairs(self.Flashes) do
+			local elapsed = _UtilLogic.ElapsedSeconds - flash.started
+			if elapsed >= 0.85 or not isvalid(flash.entity) then
+				if isvalid(flash.entity) then flash.entity.Enable = false end
+				self.Flashes[key] = nil
+				log("DE-JOURNAL TRACE_FLASH_END")
+			else flash.entity.CanvasGroupComponent.GroupAlpha = math.sin(elapsed / 0.85 * math.pi) * 0.55 end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Releases pooled entities and hover events; run history itself remains server-owned.
+		for _, entry in pairs(self.Markers) do
+			if isvalid(entry.entity) then
+				entry.entity:DisconnectEvent(UITouchEnterEvent, entry.enter)
+				entry.entity:DisconnectEvent(UITouchExitEvent, entry.exit)
+				entry.entity:Destroy()
+			end
+		end
+		self.Markers = {} self.Flashes = {} self.Rows = {}
+		self.Sequence = -1 self.RunId = "" self.MarkerSignature = ""
+		self.ScrollDue = 0
+		self:HideTooltip()
+		if isvalid(self.Grid) then self.Grid.TotalCount = 0 self.Grid:Refresh(true, true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects static UI handlers before releasing the map session.
+		self:ResetSession()
+		for _, record in ipairs(self.Handlers) do
+			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.clickToken) end
+		end
+		self.Handlers = {} self.Grid = nil
+	end
+end

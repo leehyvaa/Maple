@@ -103,7 +103,7 @@ b.addComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
 });
 b.panel("ScreenRoot/Dim", { anchor: "stretch", color: "#080604", alpha: 0.9, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1660, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
-text("ScreenRoot/Window/Title", "대원 기록 · 호감도 · 외형", {
+text("ScreenRoot/Window/Title", "대원 기록 · 충성도 · 외형", {
   anchor: "top-center", pos: [-80, -42], rect_size: [980, 64], size: 42, bold: true,
   color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3, min_size: 34,
 });
@@ -155,7 +155,6 @@ text("ScreenRoot/Window/Center/DetailText", "탐험 기록을 불러오는 중�
   anchor: "top-center", pos: [0, -160], rect_size: [520, 350], pivot: [0.5, 1], size: 25,
   color: "#4E321D", overflow: 2, best_fit: false, min_size: 23,
 });
-button("ScreenRoot/Window/Center/InteractButton", "오늘 대화하기", { pos: [0, -205], rect_size: [340, 88], font_size: 26, image_ruid: R.ok });
 text("ScreenRoot/Window/Center/StatusText", "서버에서 대원 정보를 확인합니다.", {
   anchor: "bottom-center", pos: [0, 20], rect_size: [520, 96], size: 23, color: "#6B3C20", overflow: 2,
 });
@@ -232,7 +231,7 @@ b.write(UI_PATH, {
       PrevButton: "ScreenRoot/Window/Left/PrevButton", NextButton: "ScreenRoot/Window/Left/NextButton",
       ActiveCareerButton: "ScreenRoot/Window/Center/ActiveCareerButton",
       RetiredCareerButton: "ScreenRoot/Window/Center/RetiredCareerButton", DetailText: "ScreenRoot/Window/Center/DetailText",
-      InteractButton: "ScreenRoot/Window/Center/InteractButton", StatusText: "ScreenRoot/Window/Center/StatusText",
+      StatusText: "ScreenRoot/Window/Center/StatusText",
       HairPrevButton: "ScreenRoot/Window/Right/HairPartRow/Prev",
       HairNextButton: "ScreenRoot/Window/Right/HairPartRow/Next",
       HairValueText: "ScreenRoot/Window/Right/HairPartRow/Value",
