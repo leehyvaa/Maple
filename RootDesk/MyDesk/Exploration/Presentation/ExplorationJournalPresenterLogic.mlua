@@ -57,11 +57,15 @@ script ExplorationJournalPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string TraceText(table trace)
-		-- Age precision follows the observation tier; strength and injury remain undisclosed.
+		-- Condition describes the time of passage; strength and exact HP remain undisclosed.
 		local text = self:Copy("trace." .. string.lower(trace.freshness or "UNKNOWN"))
 		if trace.age ~= nil then text = text .. " · " .. tostring(trace.age) .. self:Copy("turnsAgo") end
 		if trace.fromNodeId ~= nil and trace.fromNodeId ~= "" and trace.toNodeId ~= nil and trace.toNodeId ~= "" then
 			text = text .. "\n" .. trace.fromNodeId .. " → " .. trace.toNodeId
+		end
+		if trace.tier == "DIRECTION_AGE_AND_INJURY" then
+			if trace.health ~= nil and trace.health ~= "UNKNOWN" then text = text .. "\n" .. self:Copy("health." .. string.lower(trace.health)) end
+			if trace.injuryEvidence == true then text = text .. "\n" .. self:Copy("injury") end
 		end
 		return text
 	end
@@ -169,6 +173,8 @@ script ExplorationJournalPresenterLogic extends Logic
 		entry.entity.Enable = true
 		entry.entity.UITransformComponent.anchoredPosition = position
 		entry.entity.UITransformComponent.UIRotation = rotation
+		local blood = entry.entity:GetChildByName("BloodDrop")
+		if isvalid(blood) then blood.Enable = key == tostring(trace.noticeId or 0) and trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.injuryEvidence == true end
 		entry.entity.SpriteGUIRendererComponent.Color = trace.freshness == "OLD" and Color(0.65,0.59,0.47,0.65) or Color(1,0.88,0.62,0.95)
 		return entry.entity
 	end

@@ -45,7 +45,27 @@ script ExplorationJournalFixtureLogic extends Logic
 		domain:RecordOutcome(run, party, before, "N33", "WAIT")
 		local noGainOk = pcall(function() return _HttpService:JSONEncode({ explorationJournal = party.explorationJournal }) end)
 		if not noGainOk then failed += 1 end
-		log("DE-JOURNAL FIXTURE cases=12 failed=" .. tostring(failed))
-		return { cases = 12, failed = failed }
+		local rival = { snapshots = {{characterId="R1", injurySeverity="LIGHT"}}, memberHpBp = {schemaVersion=2,R1=3000} }
+		local frozen = domain:CaptureCondition(rival)
+		if frozen.health ~= "EXHAUSTED" or frozen.injuryEvidence ~= true then failed += 1 end
+		rival.memberHpBp.R1 = 7000
+		if domain:CaptureCondition(rival).health ~= "WORN" then failed += 1 end
+		rival.memberHpBp.R1 = 7001 rival.snapshots[1].injurySeverity = "NONE"
+		if domain:CaptureCondition(rival).health ~= "HEALTHY" or domain:CaptureCondition(rival).injuryEvidence then failed += 1 end
+		local observer = { partyId="P01" }
+		local historical = {partyId="RIVAL", createdTurn=15,expiresTurn=20,condition=frozen}
+		domain:ObserveTrace(run, observer, historical, "EXACT_AGE_AND_DIRECTION", "N01")
+		local projected = domain:ProjectFootprints(run, observer)[1]
+		if projected.health ~= nil or projected.injuryEvidence ~= nil then failed += 1 end
+		domain:ObserveTrace(run, observer, historical, "DIRECTION_AGE_AND_INJURY", "N01")
+		projected = domain:ProjectFootprints(run, observer)[1]
+		if projected.health ~= "EXHAUSTED" or projected.injuryEvidence ~= true then failed += 1 end
+		local saved = _HttpService:JSONDecode(_HttpService:JSONEncode(observer))
+		if domain:ProjectFootprints(run, saved)[1].health ~= "EXHAUSTED" or saved.explorationJournal[2].details.injuryEvidence ~= true then failed += 1 end
+		historical.condition = nil historical.createdTurn = 16
+		domain:ObserveTrace(run, observer, historical, "DIRECTION_AGE_AND_INJURY", "N02")
+		if domain:ProjectFootprints(run, observer)[2].health ~= nil then failed += 1 end
+		log("DE-JOURNAL FIXTURE cases=19 failed=" .. tostring(failed))
+		return { cases = 19, failed = failed }
 	end
 end

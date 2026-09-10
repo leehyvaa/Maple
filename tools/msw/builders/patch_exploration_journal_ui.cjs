@@ -16,8 +16,9 @@ function patchJournal(b) {
   b.upsertComponent(graph+'/FootprintLayer/Template','MOD.Core.UITouchReceiveComponent',{Enable:true});
   b.sprite(graph+'/FootprintLayer/Template/Glow',{rect_size:[50,58],image_ruid:'d6472fa501f54833b037f1af514594f6',sprite_type:0,color:'#FFF7CF',alpha:1,raycast:false,enable:false});
   b.upsertComponent(graph+'/FootprintLayer/Template/Glow','MOD.Core.CanvasGroupComponent',{GroupAlpha:0,BlocksRaycasts:false,Interactable:false});
-  b.panel(root+'/TraceTooltip',{rect_size:[430,118],color:'#211B15',alpha:0.98,raycast:false,enable:false,display_order:2600});
-  b.text(root+'/TraceTooltip/Text','',{rect_size:[400,96],size:21,color:'#F3E5CA',alignment:3,overflow:1});
+  b.polygon(graph+'/FootprintLayer/Template/BloodDrop',{pos:[22,-7],rect_size:[16,22],points:[[0,11],[-6,1],[-7,-3],[-5,-8],[0,-10],[5,-8],[7,-3],[6,1]],color:'#C94B4B',enable:false});
+  b.panel(root+'/TraceTooltip',{rect_size:[520,230],color:'#211B15',alpha:0.98,raycast:false,enable:false,display_order:2600});
+  b.text(root+'/TraceTooltip/Text','',{rect_size:[490,206],size:21,color:'#F3E5CA',alignment:3,overflow:1});
   return b;
 }
 module.exports={patchJournal};

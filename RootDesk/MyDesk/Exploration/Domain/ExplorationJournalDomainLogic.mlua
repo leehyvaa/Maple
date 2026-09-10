@@ -2,6 +2,21 @@
 script ExplorationJournalDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table CaptureCondition(table party)
+		-- Freezes coarse health and injury evidence at creation; never queries a rival on observation.
+		local plan = _ExplorationPartyHpDomainLogic:BuildPartyHpPlan(party, false, {})
+		local health = "UNKNOWN"
+		if plan.ok then
+			health = plan.averagePercent > 70 and "HEALTHY" or (plan.averagePercent > 30 and "WORN" or "EXHAUSTED")
+		end
+		local injured = party.exhaustionInjuryPending == true or party.injurySeverity == "LIGHT" or party.injurySeverity == "HEAVY"
+		for _, snapshot in ipairs(party.snapshots or {}) do
+			if snapshot.injurySeverity == "LIGHT" or snapshot.injurySeverity == "HEAVY" then injured = true end
+		end
+		return { health = health, injuryEvidence = injured }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void Append(table run, table party, string nodeId, string kind, table details)
 		-- Persists only the player's witnessed events in the same transaction as the run.
 		if run == nil or party == nil or party.partyId ~= run.playerPartyId or run.autoMode == true then return end
@@ -61,20 +76,23 @@ script ExplorationJournalDomainLogic extends Logic
 		local ageKnown = direction or tier == "APPROXIMATE_AGE"
 		local age = math.max(0, (run.turn or 0) - (trace.createdTurn or 0))
 		local observed = { nodeId = nodeId, tier = tier, rank = rank, observedTurn = run.turn or 0,
+			health = tier == "DIRECTION_AGE_AND_INJURY" and trace.condition ~= nil and trace.condition.health or nil,
+			injuryEvidence = tier == "DIRECTION_AGE_AND_INJURY" and trace.condition ~= nil and trace.condition.injuryEvidence == true or nil,
 			createdTurn = ageKnown and trace.createdTurn or nil, expiresTurn = trace.expiresTurn,
 			age = ageKnown and age or nil, freshness = ageKnown and (age <= 2 and "RECENT" or "OLD") or "UNKNOWN",
 			fromNodeId = direction and (trace.fromNodeId or "") or "",
 			toNodeId = direction and (trace.toNodeId or "") or "" }
 		self:Append(run, party, nodeId, previous == nil and "TRACE" or "TRACE_UPGRADE", {
 			tier = tier, freshness = observed.freshness, age = direction and age or nil,
-			fromNodeId = observed.fromNodeId, toNodeId = observed.toNodeId })
+			fromNodeId = observed.fromNodeId, toNodeId = observed.toNodeId,
+			health = observed.health, injuryEvidence = observed.injuryEvidence })
 		observed.noticeId = previous ~= nil and previous.noticeId or (party.journalSequence or 0)
 		party.knownFootprints[key] = observed
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ProjectFootprints(table run, table party)
-		-- Projects only witnessed information; no identity, strength, injury, or unobserved path is exposed.
+		-- Highest tier exposes coarse historical condition only; identity and strength stay private.
 		local result = {}
 		if run == nil or party == nil then return result end
 		for _, trace in pairs(party.knownFootprints or {}) do
@@ -82,6 +100,8 @@ script ExplorationJournalDomainLogic extends Logic
 				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
 				local age = trace.createdTurn ~= nil and math.max(0, (run.turn or 0) - trace.createdTurn) or nil
 				table.insert(result, { noticeId = trace.noticeId, nodeId = trace.nodeId, tier = trace.tier,
+					health = trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.health or nil,
+					injuryEvidence = trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.injuryEvidence == true or nil,
 					freshness = age ~= nil and (age <= 2 and "RECENT" or "OLD") or "UNKNOWN",
 					age = direction and age or nil, fromNodeId = direction and trace.fromNodeId or "",
 					toNodeId = direction and trace.toNodeId or "" })
