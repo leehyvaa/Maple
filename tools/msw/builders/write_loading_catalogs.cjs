@@ -4,11 +4,11 @@ const crypto = require('node:crypto');
 const { readCsv, serializeCsv, existingTextFormat, parseGenerationArgs, finalizeOutputs,
  invariant, indexBy } = require('./dataset_generation_support.cjs');
 const themes = [
- ['FOREST','910c3e23c6234c78be5e677d204b919f','숲을 향하여','Into the forest'],
- ['LAVA','2a234a546fb44317aef9b1a57e64d0d9','화산을 향하여','Into the volcano'],
- ['SNOW','8d7f67f8f99d4e928bf7581ce71fd3e0','빙하를 향하여','Into the glacier'],
- ['RUINS','41eaeb51d4f145b293fa33d896547e8b','고대 유적을 향하여','Into the ancient ruins'],
- ['CANYON','87276a2477df470f89fd0488d9ce27c0','바람의 협곡을 향하여','Into the windswept canyon']
+ ['FOREST','010d50d3f2f94624a4188026620ba629','숲을 향하여','Into the forest'],
+ ['LAVA','d082d8384036441386348b80e6e00b82','화산을 향하여','Into the volcano'],
+ ['SNOW','e88f80ec6ce24f6baa9e7b9188c252e6','빙하를 향하여','Into the glacier'],
+ ['RUINS','f9ee3759ad62404f803d6148c115238e','고대 유적을 향하여','Into the ancient ruins'],
+ ['CANYON','47da714ebe7948629d62a042a5a38e1e','바람의 협곡을 향하여','Into the windswept canyon']
 ];
 const tips = {
  COMMON:[['출발 전 소대 편성과 장비를 확인하세요. 던전마다 유리한 조합이 달라집니다.','Check your squad and equipment before departure. Each dungeon favors different strengths.'],['보급품과 체력을 살피며 탈출 경로를 계획하세요.','Watch your supplies and HP, and plan your escape route.'],['정찰로 얻은 정보는 다음 행동을 선택하는 데 도움이 됩니다.','Scouting information helps you choose your next move.'],['일일임무 점수를 모으면 40·60·80·100점마다 보상을 받을 수 있습니다.','Daily mission rewards unlock at 40, 60, 80 and 100 points.']],
