@@ -151,11 +151,11 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property integer SelectedPlacementUnit = 1
 
-	property integer GuardianPlacementCell = 28
+	property integer GuardianPlacementCell = 19
 
-	property integer ScoutPlacementCell = 30
+	property integer ScoutPlacementCell = 27
 
-	property integer MagePlacementCell = 32
+	property integer MagePlacementCell = 35
 
 	property any CombatCameraState = nil
 
@@ -324,7 +324,15 @@ script ExpeditionPresentationUILogic extends Logic
 		self:ConnectButton(self.PlacementGuardianButton, function() self:SelectPlacementUnit(1) end)
 		self:ConnectButton(self.PlacementScoutButton, function() self:SelectPlacementUnit(2) end)
 		self:ConnectButton(self.PlacementMageButton, function() self:SelectPlacementUnit(3) end)
-		for index = 1, 33 do
+		for index = 1, 3 do
+			local unitIndex = index
+			local avatar = self:GetPlacementAvatar(index)
+			local select = avatar:GetChildByName("SelectButton")
+			if isvalid(select) then self:ConnectButton(select.ButtonComponent, function() self:SelectPlacementUnit(unitIndex) end) end
+		end
+		local start = _PlacementCombatPresenterLogic:Find("/StartBattleButton")
+		if isvalid(start) then self:ConnectButton(start.ButtonComponent, function() _PlacementCombatPresenterLogic:StartPreparedBattle() end) end
+		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local cellIndex = index
 			local cell = _EntityService:GetEntityByPath(
 				"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/Cell"
@@ -334,7 +342,7 @@ script ExpeditionPresentationUILogic extends Logic
 			end
 		end
 		self:RefreshPlacementBoard()
-		log("DE-PLACEMENT BOARD_BOUND cells=33 selected=" .. tostring(self.SelectedPlacementUnit))
+		log("DE-PLACEMENT BOARD_BOUND cells=56 selected=" .. tostring(self.SelectedPlacementUnit))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -384,17 +392,14 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 GetPlacementCellPosition(integer cellIndex)
-		if cellIndex >= 1 and cellIndex <= 7 then return Vector2(-345 + (cellIndex - 1) * 115, 175) end
-		if cellIndex >= 8 and cellIndex <= 13 then return Vector2(-287.5 + (cellIndex - 8) * 115, 81) end
-		if cellIndex >= 14 and cellIndex <= 20 then return Vector2(-345 + (cellIndex - 14) * 115, -13) end
-		if cellIndex >= 21 and cellIndex <= 26 then return Vector2(-287.5 + (cellIndex - 21) * 115, -107) end
-		if cellIndex >= 27 and cellIndex <= 33 then return Vector2(-345 + (cellIndex - 27) * 115, -201) end
-		return Vector2(0, 0)
+		-- Share the authoritative 56-cell geometry with combat and replay.
+		local point = _PlacementCombatGridLogic:Cell(cellIndex)
+		return Vector2(point.x, point.y)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectPlacementUnit(integer unitIndex)
-		if _PlacementCombatPresenterLogic.Active then return end
+		if not _PlacementCombatPresenterLogic.Preparing or _PlacementCombatPresenterLogic.StartPending then return end
 		if unitIndex < 1 or unitIndex > 3 then return end
 		self.SelectedPlacementUnit = unitIndex
 		self:PlayClick()
@@ -404,8 +409,9 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlaceSelectedUnit(integer cellIndex)
-		if _PlacementCombatPresenterLogic.Active then return end
-		if cellIndex < 1 or cellIndex > 33 then return end
+		if not _PlacementCombatPresenterLogic.Preparing or _PlacementCombatPresenterLogic.StartPending then return end
+		if self.SelectedPlacementUnit < 1 or self.SelectedPlacementUnit > 3 then return end
+		if cellIndex < 1 or cellIndex > _PlacementCombatGridLogic.CellCount then return end
 		if self:GetPlacementEnemyName(cellIndex) ~= "" then
 			log("DE-PLACEMENT CELL_ENEMY_OCCUPIED cell=" .. tostring(cellIndex))
 			return
@@ -416,8 +422,6 @@ script ExpeditionPresentationUILogic extends Logic
 			return
 		end
 		self:SetPlacementCell(self.SelectedPlacementUnit, cellIndex)
-		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestPlacement(self.GuardianPlacementCell, self.ScoutPlacementCell, self.MagePlacementCell) end
 		self:RefreshPlacementBoard()
 		log("DE-PLACEMENT UNIT_PLACED unit=" .. tostring(self.SelectedPlacementUnit)
 			.. " cell=" .. tostring(cellIndex))
@@ -425,9 +429,10 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshPlacementBoard()
-		if _PlacementCombatPresenterLogic.Active then return end
+		if not _PlacementCombatPresenterLogic.Preparing then return end
+		_PlacementCombatPresenterLogic:RefreshPlacementHighlights()
 		local selector = _PlacementCombatPresenterLogic:Find("/UnitSelector")
-		if isvalid(selector) then selector.Enable = true end
+		if isvalid(selector) then selector.Enable = false end
 		local buttons = { self.PlacementGuardianButton, self.PlacementScoutButton, self.PlacementMageButton }
 		for unitIndex, button in ipairs(buttons) do
 			if button ~= nil and isvalid(button.Entity) and button.Entity.SpriteGUIRendererComponent ~= nil then
@@ -437,8 +442,11 @@ script ExpeditionPresentationUILogic extends Logic
 			local avatar = self:GetPlacementAvatar(unitIndex)
 			if isvalid(avatar) then
 				avatar.Enable = true
-				avatar.UITransformComponent.anchoredPosition = self:GetPlacementCellPosition(self:GetPlacementCell(unitIndex))
-				avatar.UITransformComponent.RectSize = Vector2(96, 126)
+				local presenter = _PlacementCombatPresenterLogic
+				presenter:MoveActor(avatar, presenter:Find("/GridSurface/PartyHP" .. tostring(unitIndex)),
+					presenter:Find("/GridSurface/PartyCue" .. tostring(unitIndex)), self:GetPlacementCell(unitIndex), false)
+				avatar.AvatarGUIRendererComponent.Color = unitIndex == self.SelectedPlacementUnit and Color(1, 0.85, 0.5, 1) or Color(1, 1, 1, 1)
+				avatar.UITransformComponent.RectSize = Vector2(72, 94)
 			end
 		end
 		-- Occupants are identified by avatars; HexImage children render the tiles.

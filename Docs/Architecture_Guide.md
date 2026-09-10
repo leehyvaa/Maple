@@ -117,7 +117,8 @@ M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를
 - **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다. 로그인 bootstrap write는 1회, 선택적 run-lock reconcile은 1회, dirty autosave는 1회 batch를 현재 상한으로 두며 `PersistenceBootstrapWriteBatchLogic`의 7개 storage-write fixture와 실제 저장 경로 카운터가 회귀를 감시합니다. clean login/timer tick의 0회 write는 정상입니다. `PlayerRunStateComponent:EncodeData`는 런타임에 조립된 리플레이/정산/결과 리포트(`START_RUN`, `MANUAL_COMMAND`, `SETTLEMENT_COMPLETE`, `META_MANUAL_REPORT`)를 저장할 때 `_MasterDataValueLogic:CopyJsonSafe`를 통과시켜 MSW JSON 직렬화 불가 타입(`LuaTableToJsonType.UnknownType`) 누출을 방지합니다.
 - **Squad Cardinality Policy**: 일반 탐험 소대 슬롯은 1개이고 정규/리그 편성은 각각 3명, RAID/Champions 특수 편성은 4명입니다. 이 수치는 `SquadRuleData.csv`의 `REGULAR_SQUAD_COUNT`, `REGULAR_MEMBER_*`, `LEAGUE_MEMBER_REQUIRED`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED`가 단독 소유하고 `SquadRuleCatalogLogic`이 정확한 6행·타입·상호 관계를 원자 검증합니다. `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap은 이 하위 Catalog만 읽으며 Catalog는 이 소비자나 UI·Storage를 역참조하지 않습니다. Catalog는 대기 소대의 안정 ID만 생성하고, 저장 payload DTO와 schema/version은 상위 Aggregate·bootstrap이 계속 소유합니다. 클라이언트는 server-only Catalog를 직접 호출하지 않고 `PlayerClientSnapshotProjectorLogic.squadRules`의 방어적 DTO만 읽으며, DTO가 없거나 잘못되면 로스터 정책은 인원 수 `0`과 `INCOMPLETE`로 닫힙니다.
 - **Shared UIShell Notice Queue Architecture**: 공용 `PopupGroup`은 단일 활성 슬롯 overwrite 방식에서 `NoticePopupLogic`이 소유하는 **FIFO 큐(Queue) 상태 머신**으로 관리됩니다. 대기열은 최대 10개(Cap)를 허용하며, `dedupKey` 기반 2단계 중복 제거(Semantic Key 및 0.25초 Burst Key)를 적용합니다. 알림 전환 시 0.08초 알파 갭과 입력 잠금을 거쳐 자연스러운 닫힘/열림을 연출하며, 화면 전환(`UIScreenCoordinatorLogic:ResetConflictingUiSession`) 시 일반 알림은 `DROP`, 세션 종료 안내(예: 타임아웃 강제 퇴각)는 `KEEP_ONCE` 정책으로 1회 보존됩니다. 매칭 전투력 증감은 이 큐에 넣지 않고 `PowerChangeFeedbackLogic`이 `ToastPresenterLogic`으로 띄웁니다.
-- **배치 전투 재생 경계**: `PlacementCombatGridLogic`은 33칸·인접 1칸 사거리·고정 캐릭터·몬스터 경로 탐색을 소유합니다. 기존 서버 스킬·피해·상태·정산 계산은 유지합니다. `ExpeditionCombatSessionOrchestratorLogic`은 `PlacementCombatPresenterLogic`으로만 cue를 보내며, 기존 횡스크롤 무대 생성·인트로·이동 타이머는 주석 처리한 경로로 보존합니다. 새로운 리플레이 버전은 `placement-hex-fixed-party-v1`이고 이전 버전은 재시뮬레이션 없이 결과만 표시합니다.
+- **배치 준비 경계**: 수동 몬스터 전투 입장 시 `PlayerRunStateSupportLogic`이 `manual.preparedCombat`에 준비 상태와 스폰 미리보기를 저장합니다. `START_COMBAT` 명령에서 최종 배치를 검증하고 기존 전투 계산·정산 경로를 실행합니다. UI는 `START_MANUAL_REPLAY` Navigate 경로에서 `preparation` 미리보기를 구분하며, 전투 시작 버튼 전에는 Director 시계를 시작하지 않습니다.
+- **배치 전투 재생 경계**: `PlacementCombatGridLogic`은 56칸·무기별 사거리·아군·몬스터 공통 경로 탐색을 소유합니다. `PlacementCombatManaLogic`은 아군의 MP 초기화·피해 이벤트별 충전·최대 MP 소모·테스트 스킬 실행 지점을 소유합니다. 기존 서버 피해·상태·정산 계산에 MP 충전과 행동 결정 시 테스트 스킬 분기를 연결합니다. 클라이언트의 `PlacementCombatPresenterLogic:PlayManaSkill`은 `MANA_SKILL` cue를 `skill_power_strike`의 시전자의 `swingO1` 동작과 `targetId`가 지정한 공격 대상의 `PowerStrikeEffect`로 표시하고, 0.6초 동안 일반 공격·이동 모션의 덮어쓰기를 막습니다. 서버의 테스트 스킬 실행 지점은 추가 피해를 만들지 않으며, 테스트용 기본 `MaxMp`는 5입니다. 일반 공격은 `WINDUP`/`ATTACK` 쌍을 한 번만 재생하고 동작 종료 시간을 별도로 관리합니다. 문구 숨김 타이머는 애니메이션을 변경하지 않으며, 연속 걷기 요청은 동작을 강제 초기화하지 않습니다. `ExpeditionCombatSessionOrchestratorLogic`은 `PlacementCombatPresenterLogic`으로만 cue를 보내며, 기존 횡스크롤 무대 생성·인트로·이동 타이머는 주석 처리한 경로로 보존합니다. 새로운 리플레이 버전은 `placement-hex-56-weapons-v5`이고 이전 버전은 재시뮬레이션 없이 결과만 표시합니다.
 - **Combat Replay Damage Number Boundary**: 서버의 피해·HP가 유일한 권위입니다. 배치 보드의 `PartyHP/MonsterHP`와 `PartyCue/MonsterCue` 텍스트로 현재 HP·피해·회복을 표시하고 MSW 기본 공격 모션을 재사용합니다. 기존 `DamageNumberPresenterLogic`·횡스크롤 hit/projectile 프레젠터는 새 전투 경로에서 호출하지 않습니다. 지연 표시 타이머는 세대 번호와 종료 시 일괄 해제로 다음 전투에 누출되지 않습니다.
 - **Manual Exploration Empowered Boss State**: 수동 탐험 중 테마별 채집 이벤트(`evt_luminous_bloom_*`)에서 [채집한다] 선택 시 발동 소대에게 테마 희귀 채집 재료를 지급하고, 던전 일반 보스를 `EMPOWERED` 상태(HP 1.5배 비례 스케일링, 공격력/마력 1.5배, 보상 1.25배)로 원자적 전이(`ManualExplorationBossDomainLogic:EmpowerMainBoss`)시키며, 던전 내 모든 소대에게 분노한 포효 월드 알림을 전파합니다. 원샷 필터링을 통해 보스가 생존하고 아직 강화되지 않은 상태에서만 이벤트가 출현합니다.
 
@@ -353,7 +354,7 @@ CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cj
 
 > **이중 소스는 생성기가 살아 있는 동안만 계약입니다.** 2026-08-27 실측에서 `master/monsters.json`이 다시 한 세대 뒤처져(32몬스터 창작 이름 세대 vs 커밋 CSV 61몬스터) 생성기가 locale key 부재로 예외 종료하고 있었고, 생성기가 죽어 있는 동안 `MASTER_CSV_DRIFT` 검증 자체가 불가능해 5개 표가 조용히 갈라졌습니다. 즉 **생성기 예외는 "도구 고장"이 아니라 계약 정지**입니다. 복구 도구는 `tools/msw/builders/resync_master_monsters.cjs`(커밋 CSV → `master/monsters.json` 역산, `--check` 지원)이고, 역산이 충실한지는 재생성 결과가 바이트 동일한지로 증명합니다 — 단 **바이트 동일은 변환의 정확성만 증명하고 방향(어느 쪽이 정본인가)은 증명하지 않습니다.** 방향의 근거는 "런타임이 CSV를 읽는다"는 사실입니다.
 
-> **파생 가능한 것만 파생합니다.** 던전 편성(`DungeonMonsterPoolData`)은 한때 "던전 테마와 같은 테마의 몬스터 전부"로 파생됐지만, 몬스터 로스터에 상위 등급이 아직 없는 테마가 있어(forest 8마리 전원 LOW, TOP 등급 전체 6마리) 출하 표는 하위 티어를 재사용한 미완성 상태입니다. 생성기는 존재하지 않는 몬스터를 만들 수 없으므로 이 표는 `master/dungeon_monster_pools.json`에 저작하고 1:1로 emit합니다. **콘텐츠 공백을 몬스터 치환이나 등급 재작성으로 "고치지" 마십시오 — 그것이 밸런스 변경입니다.** 채우려면 `master/monsters.json`에 몬스터를 먼저 저작합니다.
+> **던전 후보는 명시적으로 저작합니다.** `DungeonMonsterPoolData`는 `master/dungeon_monster_pools.json`에서 1:1로 생성합니다. 2026-09-09 요청에 따라 하급~상급 숲·불·유적 9개 던전은 일반 2종·엘리트 2종의 단계별 테스트 로스터를 사용하며, 이전 등급 엘리트를 다음 등급 일반으로 쓰는 변형을 포함한 전용 몬스터 정의 33개(숲 10개, 불·유적 23개)를 `master/monsters.json`에 추가했습니다. 몬스터 역할은 정의에 고정되므로 기존 보스·다른 던전 ID를 재사용해 역할을 바꾸지 않습니다. 후보 종수 검증은 생성기·정적 감사·런타임 모두 `CombatRuntimeRuleData.DUNGEON_NORMAL_POOL_MIN_ROWS`(현재 2)를 따릅니다.
 
 문구는 실행 공간에 따라 두 저장소로 나눕니다. 클라이언트 화면 문구는 도메인별로 분할된 8개 `Locale*Data.csv`를 `PresentationCopyCatalogLogic`으로 읽고, 서버가 DTO·우편에 넣어야 하는 문구는 server-only `SystemTextData.csv`를 `SystemTextCatalogLogic`으로 읽습니다. 분할 대상과 key prefix 소유 규칙은 `tools/msw/lib/locale_partition_contract.cjs`가 단일 소유하며, key가 어느 파일에 들어갈지는 그 계약이 결정합니다(미매칭 key는 `LOCALE_ROUTE_UNOWNED`로 차단). 이름 금칙어는 `CharacterReservedNameData.csv`가 소유합니다. `.mlua`의 한국어 문자열 리터럴은 허용하지 않으며, release audit가 문구 key 누락과 사용되지 않는 고아 key도 막습니다.
 
@@ -636,3 +637,25 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 
 스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.
+
+
+### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
+
+- `WeaponSourceData.csv`: 요청된 16분류의 무기 478개. 원본 아이템 ID·이름·분류·요구 레벨·요구 조건 JSON·능력치 표기 JSON·상세 조회 상태·출처 URL을 보존합니다.
+- `WeaponSourceVisualData.csv`: 같은 `sourceItemId`로 연결되는 avataritem RUID·슬롯·아이콘·검색어·매칭 상태 478행입니다. 419행은 리소스를 확인했으며 59행은 `NOT_FOUND`입니다. 미확인 행의 RUID·아이콘·슬롯은 비워 둡니다.
+- `WeaponSourceCatalogLogic`이 두 표의 PK·FK·레벨·JSON·RUID 형식을 검증하고 복사본을 조회합니다. `ProjectReadinessLogic`에 로딩 검증을 연결했습니다.
+- 원본 478종 중 90제 이하 한손검 10종·스태프 10종을 선별해 출시 무기로 등록했습니다. `EquipmentCatalogData`는 총 72종(출시 무기 20·기존 호환 무기 20·방어구 15·장신구 17)이며, 기존 무기는 `dropEnabled=false`로 일반 드롭에서 제외합니다. 나머지 원본은 자동 합류하지 않으며 원본 요구 레벨·공격속도 표기는 게임 내 장비 Lv·초 단위 공격 간격과 별개입니다.
+- 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
+- 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
+- 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
+- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+
+
+## 원본 스킬트리 카탈로그 (2026-09-09)
+
+- `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
+- `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
+- `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
+- `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
+- 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
+- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.

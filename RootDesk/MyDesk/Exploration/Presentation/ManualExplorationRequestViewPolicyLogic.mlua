@@ -337,6 +337,10 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table PlanCommandPresentation(table result, string payloadJson, string pendingCommand, table activeActivity, table playerParty)
 		-- Separates completed request ownership from the presentation that follows its response.
+		if result.replay == nil and result.run ~= nil and result.run.combatPreparation ~= nil then
+			return { action = "REPLAY", payloadJson = _HttpService:JSONEncode({replay = result.run.combatPreparation}),
+				clearPendingCommand = true }
+		end
 		if result.replay ~= nil then
 			return { action = "REPLAY", payloadJson = payloadJson, clearPendingCommand = true,
 				rewardSummary = result.rewardSummary, ownedClientActionId = result.presentationOwnedClientActionId or "" }

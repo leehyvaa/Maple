@@ -35,6 +35,12 @@ script PlayerRunStateSupportLogic extends Logic
 		if data.run.manual.layoutRecoveryRequired == true then
 			return runState:Failure("RECOVERY_REQUIRED", data.version)
 		end
+		if data.run.manual.preparedCombat ~= nil then
+			if command ~= "START_COMBAT" then return runState:Failure("COMBAT_PREPARATION_REQUIRED", data.version) end
+			return self:SupportStartPreparedCombat(data, ownerEntity, runState, argument, clientActionId)
+		elseif command == "START_COMBAT" then
+			return runState:Failure("COMBAT_NOT_PREPARED", data.version)
+		end
 		local recoveredBattle = self:SupportRecoverPendingRivalBattle(data, runState, command, clientActionId)
 		if recoveredBattle ~= nil then
 			return recoveredBattle
@@ -633,6 +639,26 @@ script PlayerRunStateSupportLogic extends Logic
 		if applied.stopReason ~= "REPLAY" and applied.stopReason ~= "RIVAL_REPLAY" then
 			return { ok = true, replay = replay, applied = applied }
 		end
+		if applied.stopReason == "REPLAY" and (data.run.manual.preparedCombat == nil
+			or data.run.manual.preparedCombat.confirmed ~= true) then
+			local encounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+			local snapshots = runState:BuildCurrentBattleSnapshots(playerParty, nil)
+			if not snapshots.ok then return snapshots end
+			local state = _HeadlessCombatLogic:InitializeBattleState(snapshots.snapshots, encounter, data.run.seed + data.run.manual.turn)
+			if state == nil or state.invalid then return runState:Failure("COMBAT_PREVIEW_INVALID", data.version) end
+			_HeadlessCombatLogic:EmitBattleSpawnCues(state.units, state.cues)
+			local savedApplied = {}
+			for key, value in pairs(applied) do
+				if key ~= "run" then savedApplied[key] = _AsyncSnapshotLogic:CopyValue(value) end
+			end
+			local preview = { preparation = true, presentationKind = "MONSTER",
+				simRuleVersion = _HeadlessCombatLogic.SimRuleVersion, cues = state.cues }
+			data.run.manual.preparedCombat = { applied = savedApplied, preview = preview, encounter = encounter,
+				rewardWindowBefore = rewardWindowBefore, rewardWindowSourceKind = rewardWindowSourceKind }
+			data.run.combat = { status = "PREPARING", winner = "" }
+			log("DE-PLACEMENT SERVER_PREPARED run=" .. data.run.runId .. " simulationStarted=false")
+			return { ok = true, replay = preview, applied = applied }
+		end
 		local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY"
 			and data.run.manual.pendingRivalBattle or nil
 		local defeatKey = ""
@@ -653,10 +679,15 @@ script PlayerRunStateSupportLogic extends Logic
 		if storedResolution ~= nil and type(storedResolution.battle) == "table" then
 			replay = _AsyncSnapshotLogic:CopyValue(storedResolution.battle)
 		else
-			local combatEncounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+			local combatEncounter = data.run.manual.preparedCombat ~= nil and data.run.manual.preparedCombat.encounter
+				or self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
 			local battleSeed = data.run.seed + data.run.manual.turn
 			local snapshotResult = runState:BuildCurrentBattleSnapshots(playerParty, nil)
 			if not snapshotResult.ok then return { ok = false, code = snapshotResult.code, version = data.version } end
+			local prepared = data.run.manual.preparedCombat
+			if prepared ~= nil and prepared.confirmed == true then
+				for index, snapshot in ipairs(snapshotResult.snapshots) do snapshot.placementCell = prepared.cells[index] end
+			end
 			replay = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, combatEncounter, battleSeed)
 			if rivalBattleMeta ~= nil then
 				rivalBattleMeta.resolution = { schemaVersion = 1,
@@ -743,6 +774,35 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 		end
 		return { ok = true, replay = replay, applied = applied }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportStartPreparedCombat(table data, Entity ownerEntity, PlayerRunStateComponent runState, string argument, string clientActionId)
+		-- Validate final formation and resolve the persisted encounter once inside the existing transaction.
+		local decoded, cells = pcall(function() return _HttpService:JSONDecode(argument) end)
+		if not decoded or type(cells) ~= "table" or #cells ~= 3 then return runState:Failure("PLACEMENT_INVALID", data.version) end
+		local seen = {}
+		for _, cell in ipairs(cells) do
+			if type(cell) ~= "number" or cell ~= math.floor(cell) or cell < 1
+				or cell > _PlacementCombatGridLogic.CellCount or _PlacementCombatGridLogic:IsReserved(cell) or seen[cell] then
+				return runState:Failure("PLACEMENT_INVALID", data.version)
+			end
+			seen[cell] = true
+		end
+		local prepared = data.run.manual.preparedCombat
+		prepared.confirmed, prepared.cells = true, cells
+		local party = data.run.manual.parties[data.run.manual.playerPartyId]
+		local node = _ManualExplorationLogic:GetNodeForRun(data.run.manual, party.nodeId)
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		log("DE-PLACEMENT SERVER_START cells=" .. tostring(cells[1]) .. "," .. tostring(cells[2]) .. "," .. tostring(cells[3]))
+		local result = self:SupportHandleManualCombatReplay(data, runState, prepared.applied, party, node,
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"), bpFull,
+			prepared.rewardWindowBefore, prepared.rewardWindowSourceKind)
+		if not result.ok then prepared.confirmed = false return result end
+		data.run.manual.preparedCombat = nil
+		self:SupportFinalizeManualCommandSettlement(data, result.applied, bpFull)
+		return self:SupportBuildManualCommandResult(data, runState, result.applied, result.replay, "START_COMBAT", clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")

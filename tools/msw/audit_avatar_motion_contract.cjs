@@ -208,8 +208,8 @@ function auditEquipmentData() {
       weaponRuids.add(row.avatarItemRuid);
     }
   }
-  if (weaponCount !== 20) {
-    fail(`expected 20 weapons, found ${weaponCount}`);
+  if (weaponCount !== 40) {
+    fail(`expected 20 launch and 20 compatibility weapons, found ${weaponCount}`);
   }
   return { weaponCount };
 }

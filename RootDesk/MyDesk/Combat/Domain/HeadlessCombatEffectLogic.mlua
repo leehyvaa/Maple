@@ -492,6 +492,7 @@ script HeadlessCombatEffectLogic extends Logic
 			pierceIndex = effect.pierceIndex,
 			pierceCount = effect.pierceCount,
 			pierceScaleBp = effect.pierceScaleBp })
+		_PlacementCombatManaLogic:OnDamage(source, target, remaining, cues, tick)
 		if target.alive and target.hp > 0 and target.team == "MONSTER" and remaining > 0
 			and (target.knockbackMilli or 0) > 0 then
 			local direction = target.positionMilli >= source.positionMilli and 1 or -1
@@ -636,6 +637,8 @@ script HeadlessCombatEffectLogic extends Logic
 							statusId = statusId,
 							amount = status.amount,
 							remainingHp = unit.hp })
+						local source = _HeadlessCombatUnitTargetLogic:GetUnitById(units, status.sourceId)
+						_PlacementCombatManaLogic:OnDamage(source, unit, status.amount, cues, tick)
 					end
 					if tick >= status.expireTick then
 						table.insert(expired, statusId)

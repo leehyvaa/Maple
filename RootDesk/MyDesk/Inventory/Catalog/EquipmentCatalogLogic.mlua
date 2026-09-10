@@ -62,6 +62,14 @@ script EquipmentCatalogLogic extends Logic
 				local entry = { id = templateId, name = displayName, slot = slot,
 					level = level, power_score = powerScore, options = options,
 					legacyAlias = legacyAlias, sortOrder = sortOrder }
+				local dropEnabled = dataSet:GetCell(row, "dropEnabled")
+				local rangeCell = dataSet:GetCell(row, "rangeBonusCells")
+				local rangeBonus = rangeCell == "" and 0 or tonumber(rangeCell)
+				if (dropEnabled ~= "true" and dropEnabled ~= "false") or rangeBonus == nil
+					or rangeBonus < 0 or rangeBonus ~= math.floor(rangeBonus) then
+					return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "drop/range")
+				end
+				entry.drop_enabled, entry.range_bonus_cells = dropEnabled == "true", rangeBonus
 				local stringFields = { damage_type = "damageType", element = "element" }
 				for target, column in pairs(stringFields) do
 					local value = dataSet:GetCell(row, column)
@@ -317,6 +325,7 @@ script EquipmentCatalogLogic extends Logic
 				bonuses.attack = entry.attack or 0
 			end
 			bonuses.attackType = string.upper(entry.damage_type or "")
+			bonuses.rangeBonusCells = entry.range_bonus_cells or 0
 			local rangeWorld = entry.range or 0
 			local legacyRangeMilli = math.floor(rangeWorld * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
 			local reachRule = _CombatSpatialCatalogLogic:GetWeaponRuleForTemplate(entry.id, legacyRangeMilli)
@@ -363,4 +372,3 @@ script EquipmentCatalogLogic extends Logic
 	end
 
 end
-
