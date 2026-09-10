@@ -79,7 +79,7 @@ _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid
 _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }
 _PersistenceRuntimePolicyCatalogLogic = { GetInteger = function() return 64 end }
 ''')
-for name in ['CoreSchemaLogic', 'RequestPayloadCodecLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
+for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
              'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
              'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
              'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',

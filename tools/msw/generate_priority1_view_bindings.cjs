@@ -61,7 +61,7 @@ function buildTarget(logicRelative, uiName, binderName, viewType) {
     `\t\tlocal ok = true`,
     ...assignments,
     `\t\tif ok then`,
-    `\t\t\tlog("DE-UI BINDINGS view=${uiName} count=${boundCount}")`,
+    `\t\t\tif _DiagnosticLogLogic:ShouldLogClient("UI") then log("DE-UI BINDINGS view=${uiName} count=${boundCount}") end`,
     `\t\telse`,
     `\t\t\tlog_warning("DE-UI BINDINGS_INCOMPLETE view=${uiName}")`,
     `\t\tend`,

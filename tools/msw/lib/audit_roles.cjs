@@ -49,7 +49,7 @@ function inferRoleFromName(name) {
   if (/ValidatorLogic$/.test(name)) return "VALIDATOR";
   if (/ReadinessLogic$/.test(name)) return "VALIDATOR";
 
-  if (/^(?:CoreSchema|DeterministicRandom|FixedPointMath|ValidationResult|MasterDataValue|AutoExplorationPartyIdentity|ExplorationRunVersion|StorageRetryBackoff)Logic$/.test(name)) {
+  if (/^(?:DiagnosticLog|CoreSchema|DeterministicRandom|FixedPointMath|ValidationResult|MasterDataValue|AutoExplorationPartyIdentity|ExplorationRunVersion|StorageRetryBackoff)Logic$/.test(name)) {
     return "UTIL";
   }
 

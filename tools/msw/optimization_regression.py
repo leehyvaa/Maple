@@ -39,6 +39,8 @@ class Harness:
             }
             _ChampionsLeagueCatalogLogic = {GetRuleInteger = function() return 128 end}
         """)
+        self.load("DiagnosticLogLogic")
+        self.lua.globals()._DiagnosticLogLogic._T = self.lua.table()
         self.load("MasterDataValueLogic")
         self.load("DeterministicRandomLogic")
 
@@ -168,6 +170,22 @@ def replay_fixture():
 
 
 class OptimizationTests(unittest.TestCase):
+    def test_diagnostic_channels_are_opt_in_bounded_and_release_disabled(self):
+        h = Harness()
+        diag = h.load("DiagnosticLogLogic")
+        self.assertFalse(diag.ShouldLogServer(diag, "APPEARANCE"))
+        diag.ConfigureServer(diag, "APPEARANCE|SKILL")
+        self.assertFalse(diag.ShouldLogClient(diag, "APPEARANCE"))
+        self.assertFalse(diag.ShouldLogServer(diag, "GRAPH"))
+        diag.ChannelBudget = 2
+        self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
+        self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
+        self.assertFalse(diag.ShouldLogServer(diag, "SKILL"))
+        diag.ConfigureServer(diag, "SKILL")
+        self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
+        h.lua.globals().published = True
+        self.assertFalse(diag.ShouldLogServer(diag, "SKILL"))
+
     def test_archive_checksum_matches_legacy_and_bounds_byte_calls(self):
         h = Harness()
         storage = h.storage()

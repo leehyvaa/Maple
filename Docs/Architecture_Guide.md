@@ -736,6 +736,10 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 ### UI 리뷰 후속 성능·수명 계약 (2026-09-10)
 
+`DiagnosticLogLogic`은 Maker의 선택적 상세 로그만 제어한다. ARCH(개별 등록 준비), APPEARANCE(무기 외형), SKILL(변화 없는 슬롯 보류), GRAPH(그래프 구성), UI(바인딩/스크롤 준비/헤더·자원 렌더)는 기본 비활성화다. 실행 컨텍스트에서 `ConfigureServer("APPEARANCE|SKILL")` 또는 `ConfigureClient("UI")`로 필요한 분야만 켠다. 분야별 최대 200회 출력하며 재설정하면 예산을 초기화한다. 빈 문자열로 끄며 게시 플레이에서는 상세 로그를 출력하지 않는다. 설정은 계정 저장이나 원격 RPC를 사용하지 않는다.
+
+실제 PROJECT_READY, 저장·요청 실패, Warning/Error, 화면 전환 완료·소유권 검증, 실제 스킬 이동 로그는 이 스위치를 통과하지 않는다. 카탈로그 재검증 동작 및 기존 전투 고빈도 진단 설정도 유지한다. UI 바인더 생성기와 로그 감사기는 새 상세 가드를 인식한다.
+
 `ObjectiveProgressLogic.ClaimAll`은 `ApplyClaim(..., false)`로 개별 성공분을 모으고 한 번의 UoW 저장으로 확정한다. 항목별 검증 실패는 해당 항목만 롤백하며 마지막 저장 실패는 묶음 전체를 롤백한다. 기존 부분 성공 응답을 유지한다.
 
 `GameRequestBridgeComponent.SendTrackedResult`/`SendLegacyResult`는 `ReceiveVersionedResult`에 `BuildSnapshotDomainStamp`를 동봉한다. 전체 Load 투영의 Characters/Squads/ActiveRun/Resources/Inventory/PendingJobs/PlayerCore 세대 및 로드 시도를 비교하고, 불명확한 응답은 보수적으로 캐시를 폐기한다. 캐시 TTL은 5초다. 조회 이름이 아닌 실제 변경 도메인으로 판정한다.

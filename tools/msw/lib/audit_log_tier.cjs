@@ -26,7 +26,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { stripMluaForScan, collectMethodBlocks } = require("./audit_mlua_extract.cjs");
 
-const GUARD_PATTERN = /ShouldLogHotPath|IsPublishedPlay/;
+const GUARD_PATTERN = /ShouldLogHotPath|ShouldLogServer|ShouldLogClient|IsPublishedPlay/;
 const LOG_PATTERN = /\blog(_warning|_error)?\s*\(/;
 
 function walk(dir, out = []) {
