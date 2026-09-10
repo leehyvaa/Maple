@@ -892,6 +892,7 @@ const regressionScripts=[
   ["audit_worldshop_entitlement_adapter.cjs","WORLDSHOP_ENTITLEMENT_ADAPTER_AUDIT_FAILED"],
   ["audit_canonical_dungeon_content.cjs","CANONICAL_DUNGEON_CONTENT_AUDIT_FAILED"],
   ["audit_weapon_sources.cjs","WEAPON_SOURCE_AUDIT_FAILED"],
+  ["weapon_launch_regression.cjs","WEAPON_LAUNCH_REGRESSION_FAILED"],
   ["audit_skill_sources.cjs","SKILL_SOURCE_AUDIT_FAILED"],
   ["audit_builder_header_drift.cjs","BUILDER_HEADER_DRIFT_AUDIT_FAILED"],
   // Deleting a method while a self-call to it survives is not a build error in mlua - it is an

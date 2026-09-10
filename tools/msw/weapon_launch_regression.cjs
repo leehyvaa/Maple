@@ -1,0 +1,113 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const root = path.resolve(__dirname, "../..");
+const dir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
+
+function read(name) {
+  const text = fs.readFileSync(path.join(dir, name + ".csv"), "utf8").replace(/^\ufeff/, "");
+  const rows = []; let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++; }
+    else if (c === '"') quoted = !quoted;
+    else if (c === ',' && !quoted) { row.push(cell); cell = ""; }
+    else if (c === '\n' && !quoted) { rows.push([...row, cell.replace(/\r$/, "")]); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) rows.push([...row, cell.replace(/\r$/, "")]);
+  assert.equal(quoted, false, name + " CSV quotes");
+  const headers = rows.shift();
+  return rows.map(values => {
+    assert.equal(values.length, headers.length, name + " CSV columns");
+    return Object.fromEntries(headers.map((key, i) => [key, values[i]]));
+  });
+}
+
+// Neutral stationary target, primary stat 20 => base offense 60. One windup tick,
+// then weapon cooldown ticks before the next windup. Random damage has mean 1.
+function baseline30s(weapon) {
+  const interval = Math.round(Number(weapon.attackIntervalSec) * 1000);
+  let hits = 0;
+  for (let tick = 2; tick <= 600; tick += Math.ceil(interval / 50) + 1) hits++;
+  const perHit = Math.floor((60 + Number(weapon.attack)) * interval / 1000 + 1e-9);
+  const bareHit = Math.floor(60 * interval / 1000 + 1e-9);
+  return { hits, damage: hits * perHit,
+    powerScore: Math.round((perHit - bareHit) * hits * 1.015 / 15) };
+}
+
+const catalog = read("EquipmentCatalogData");
+const active = catalog.filter(x => x.enabled === "true" && x.slot === "WEAPON" && x.dropEnabled === "true");
+const sources = new Map(read("WeaponSourceData").map(x => [x.sourceItemId, x]));
+const visuals = new Map(read("EquipmentVisualData").map(x => [x.templateId, x]));
+const sourceVisuals = new Map(read("WeaponSourceVisualData").map(x => [x.sourceItemId, x]));
+const aliases = new Map(read("EquipmentData").map(x => [x.equipmentId, x]));
+const master = JSON.parse(fs.readFileSync(path.join(root, "master/equipment.json"), "utf8"));
+const locale = new Map(read("LocaleCharacterData").map(x => [x.Key, x]));
+const swords = [1302000,1302007,1302002,1302008,1302009,1302010,1302011,1302012,1302018,1302023];
+const staffs = [1382000,1382004,1382002,1382017,1382019,1382001,1382006,1382007,1382010,1382008];
+assert.equal(active.length, 20);
+assert.equal(catalog.length, 72);
+assert.equal(catalog.filter(x => x.slot === "WEAPON" && x.dropEnabled === "false").length, 20);
+assert.deepEqual(active.map(x => Number(x.sourceItemId)), [...swords, ...staffs]);
+for (const w of active) {
+  const source = sources.get(w.sourceItemId), visual = visuals.get(w.templateId);
+  const staff = w.templateId.startsWith("wp_staff_");
+  const ids = staff ? staffs : swords;
+  const level = ids.indexOf(Number(w.sourceItemId)) + 1;
+  assert.equal(Number(w.level), level);
+  assert.equal(w.damageType, staff ? "magic" : "physical");
+  assert.equal(source.weaponCategory, staff ? "STAFF" : "ONE_HANDED_SWORD");
+  assert.ok(Number(source.requiredLevel || JSON.parse(source.requirementsJson)["REQ LEV"] || 0) <= 90);
+  assert.equal(w.displayName, source.displayName);
+  assert.equal(Number(w.rangeBonusCells), staff ? (level >= 8 ? 3 : 2) : 1);
+  assert.equal(Number(w.range), 1 + Number(w.rangeBonusCells));
+  assert.equal(Number(w.reachMilliOverride), Number(w.range) * 1000);
+  assert.equal(visual.avatarItemRuid, sourceVisuals.get(w.sourceItemId).avatarItemRuid);
+  assert.match(visual.avatarItemRuid, /^[a-f0-9]{32}$/);
+  assert.equal(visual.iconImageRuid, "thumbnail://" + visual.avatarItemRuid);
+  const mapping = aliases.get(w.legacyAlias), model = master.weapons.find(x => x.id === w.templateId);
+  assert.equal(locale.get(mapping.localeKey).ko, w.displayName);
+  for (const [csv, json] of [["attack","attack"],["level","level"],["powerScore","power_score"],
+    ["attackIntervalSec","base_attack_interval_sec"],["rangeBonusCells","range_bonus_cells"]]) {
+    assert.equal(Number(w[csv]), model[json], w.templateId + " master " + json);
+  }
+  assert.equal(model.drop_enabled, true);
+  assert.equal(Number(mapping.power), Number(w.powerScore));
+  assert.equal(Number(w.powerScore), baseline30s(w).powerScore);
+}
+const balance = [];
+for (let level = 1; level <= 10; level++) {
+  const pair = active.filter(w => Number(w.level) === level);
+  assert.equal(pair.length, 2);
+  const sword = pair.find(w => w.damageType === "physical"), staff = pair.find(w => w.damageType === "magic");
+  assert.ok(Number(sword.attackIntervalSec) < Number(staff.attackIntervalSec));
+  assert.ok(Number(sword.attack) > Number(staff.attack));
+  const a = baseline30s(sword), b = baseline30s(staff);
+  const deviation = Math.abs(a.damage - b.damage) / Math.max(a.damage, b.damage);
+  assert.ok(deviation <= 0.15, "same-level baseline damage deviation " + level);
+  balance.push({ level, swordDamage: a.damage, staffDamage: b.damage, deviationPct: +(100 * deviation).toFixed(2) });
+}
+const expectedLevels = {
+  LOW: [[1,3500],[2,4000],[3,2200],[4,300]],
+  MID: [[3,1000],[4,3500],[5,3500],[6,1800],[7,200]],
+  HIGH: [[6,1000],[7,3500],[8,3500],[9,1700],[10,300]],
+  TOP: [[8,1500],[9,5000],[10,3500]]
+};
+const reachable = new Set();
+for (const grade of read("SettlementProgressionGradeData")) {
+  assert.equal(Number(grade.normalEquipmentChanceBp), 1000);
+  assert.equal(Number(grade.bossEquipmentChanceBp), 10000);
+  assert.deepEqual(JSON.parse(grade.equipmentLevelWeightsJson).map(x => [x.level, x.weight]), expectedLevels[grade.grade]);
+  assert.deepEqual(JSON.parse(grade.equipmentSlotWeightsJson).map(x => [x.slot, x.weight]),
+    [["WEAPON",3500],["ARMOR",3500],["ACCESSORY",3000]]);
+  for (const [level] of expectedLevels[grade.grade]) {
+    const pool = active.filter(w => Number(w.level) === level);
+    assert.equal(pool.length, 2, grade.grade + " weapon level " + level);
+    if (grade.grade !== "TOP") pool.forEach(w => reachable.add(w.templateId));
+  }
+}
+assert.equal(reachable.size, 20, "all twenty obtainable in LOW/MID/HIGH");
+console.log(JSON.stringify({ ok: true, activeWeapons: active.length, reachable: reachable.size, balance }, null, 2));

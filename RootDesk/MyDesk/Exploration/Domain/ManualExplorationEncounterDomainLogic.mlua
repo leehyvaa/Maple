@@ -579,6 +579,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 							* monsterSpawnSpacing / 2),
 				speedPerTick = profile.speedPerTick,
 				rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,
+				rangeCells = 1 + math.max(0, math.floor(equipment.rangeBonusCells or 0)),
 				statusReductionBp = snapshot.statusReductionBp or ((stats.sense or defaultStat)
 					* rivalStatusReductionPerSenseBp
 					+ (equipment.statusReductionBp or 0)),
@@ -589,7 +590,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				elementAttackFlat = snapshot.elementAttackFlat or equipment.elementAttackFlat or { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 },
 				attackIntervalMs = equipment.attackIntervalMs
 					or rivalAttackIntervalMs,
-				attackType = equipment.attackType or "",
+				attackType = equipment.attackType == "MAGIC" and "MAGICAL" or (equipment.attackType or ""),
 				boss = false, element = profile.defenseElement or "", attackElement = profile.attackElement,
 				elementShareBp = profile.elementShareBp, skill = skillChoice.skill, skillSource = skillChoice.source,
 				modifiers = { firstStrikeDamageBp = snapshot.rivalAmbushBonusBp or 0 },

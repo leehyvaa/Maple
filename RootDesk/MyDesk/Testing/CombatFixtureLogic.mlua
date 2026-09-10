@@ -4,6 +4,68 @@ script CombatFixtureLogic extends Logic
 	property table PlacementReplay = nil
 
 	@ExecSpace("ServerOnly")
+	method boolean RunWeaponLaunchRegression()
+		-- Exercise the registered catalog -> inventory -> combat pipeline without saved-player writes.
+		local count, passed = 0, true
+		log("DE-WEAPON TEST_ENTER")
+		for _, id in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
+			local entry = _EquipmentCatalogLogic:Get(id)
+			if entry.slot ~= "WEAPON" or not entry.drop_enabled then continue end
+			log("DE-WEAPON ITEM_BEGIN id=" .. id)
+			local item = _EquipmentCatalogLogic:BuildInventoryItem("weapon-fixture", id, false)
+			local snapshots = _HeadlessCombatLogic:BuildReadinessSnapshots()
+			for _, snapshot in ipairs(snapshots) do snapshot.appearance = {} end
+			snapshots[1].equipmentBonuses = item.bonuses
+			snapshots[1].rangeMilli = 0
+			local units = _HeadlessCombatUnitTargetLogic:BuildUnits(snapshots, {monsters = {}})
+			_PlacementCombatGridLogic:InitializeUnits(units, snapshots)
+			local unit = units[1]
+			local expected = entry.damage_type == "magic" and "MAGICAL" or "PHYSICAL"
+			local ok = unit.rangeCells == 1 + entry.range_bonus_cells and units[2].rangeCells == 1
+				and unit.basicSkill.effect.damageType == expected
+				and unit.attackIntervalMs == math.floor(entry.base_attack_interval_sec * 1000)
+			for cell = 1, 56 do
+				local point = _PlacementCombatGridLogic:Cell(cell)
+				local target = {alive = true, team = "MONSTER", cell = cell, gridQ = point.q, gridR = point.r}
+				local inside = _PlacementCombatGridLogic:Distance(unit.cell, cell) <= unit.rangeCells
+				ok = ok and _CombatColliderLogic:IsTargetInAttackBox(unit, target, unit.basicSkill) == inside
+			end
+			passed = passed and ok
+			count += 1
+			log("DE-WEAPON ITEM_TEST id=" .. id .. " pass=" .. tostring(ok) .. " range=" .. tostring(unit.rangeCells) .. " type=" .. expected)
+		end
+		passed = passed and count == 20 and self:RunWeaponDropRegression()
+		log("DE-WEAPON LAUNCH_TEST pass=" .. tostring(passed) .. " active=" .. tostring(count))
+		return passed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunWeaponDropRegression()
+		-- Bounded runtime smoke; the offline audit exhaustively checks level/slot distributions.
+		local passed, seen = true, {}
+		for _, grade in ipairs({"LOW", "MID", "HIGH"}) do
+			local weapons, swords, staffs = 0, 0, 0
+			for index = 1, 10 do
+				local run = {runId = "weapon-fixture-" .. tostring(index), seed = index * 7919}
+				local id = _SettlementRewardPolicyLogic:SelectDroppedEquipmentTemplate(run, grade, "drop:" .. tostring(index * 17))
+				local entry = _EquipmentCatalogLogic:Get(id)
+				if entry == nil then passed = false
+				elseif entry.slot == "WEAPON" then
+					passed = passed and entry.drop_enabled and entry.range_bonus_cells > 0
+					seen[id] = true
+					weapons += 1
+					if entry.damage_type == "magic" then staffs += 1 else swords += 1 end
+				end
+			end
+			log("DE-WEAPON DROP_TEST grade=" .. grade .. " samples=10 weapons=" .. tostring(weapons) .. " swords=" .. tostring(swords) .. " staffs=" .. tostring(staffs))
+		end
+		local reached = 0
+		for _, _ in pairs(seen) do reached += 1 end
+		log("DE-WEAPON DROP_SUMMARY pass=" .. tostring(passed) .. " sampledWeapons=" .. tostring(reached))
+		return passed
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean RunPlacementRegression()
 		-- Run production encounters twice and reconstruct occupancy from the authoritative stream.
 		local scenarios = _CombatDeterminismFixtureLogic:BuildScenarios()

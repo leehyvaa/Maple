@@ -177,9 +177,10 @@ script SettlementRewardPolicyLogic extends Logic
 		local wantedLevel = self:RollEquipmentLevel(run, dungeonGrade, salt)
 		local bestLevel = 0
 		local pool = {}
-		for _, templateId in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
-			local entry = _EquipmentCatalogLogic:Get(templateId)
-			if entry ~= nil and entry.slot == slot and entry.level <= wantedLevel then
+		-- Read catalog-owned entries without copying every template for each reward roll.
+		for _, templateId in ipairs(_EquipmentCatalogLogic.BySlot[slot] or {}) do
+			local entry = _EquipmentCatalogLogic.Templates[templateId]
+			if entry ~= nil and entry.drop_enabled ~= false and entry.slot == slot and entry.level <= wantedLevel then
 				if entry.level > bestLevel then
 					bestLevel = entry.level
 					pool = {}
@@ -446,4 +447,3 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 end
-

@@ -52,7 +52,7 @@ script HeadlessCombatEngagementLogic extends Logic
 	method table ResolveEnemyTarget(table units, table source, integer tick)
 		local locked = self:ResolveAggroLock(units, source, tick)
 		if locked ~= nil and (source.cell == nil or source.team ~= "PARTY"
-			or _PlacementCombatGridLogic:Distance(source.cell, locked.cell) == 1) then
+			or _PlacementCombatGridLogic:Distance(source.cell, locked.cell) <= (source.rangeCells or 1)) then
 			return locked
 		end
 		return self:FindNearestDetectedEnemy(units, source)
@@ -66,4 +66,3 @@ script HeadlessCombatEngagementLogic extends Logic
 	end
 
 end
-

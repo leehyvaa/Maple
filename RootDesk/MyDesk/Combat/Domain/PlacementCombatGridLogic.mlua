@@ -76,12 +76,12 @@ script PlacementCombatGridLogic extends Logic
 			_PlacementCombatManaLogic:Initialize(unit)
 			local point = self:Cell(cell)
 			unit.gridQ, unit.gridR = point.q, point.r
-			unit.rangeCells = 1
+			unit.rangeCells = math.max(1, unit.rangeCells or 1)
 			unit.positionMilli = math.floor(self:Cell(cell).x * 10)
 			unit.nextCellMoveTick = 1
 			unit.knockbackMilli = 0
 		end
-		log("DE-PLACEMENT SERVER_GRID units=" .. tostring(#units) .. " cells=56 partyLeft=28 enemyRight=28 range=1 bothTeamsMove=true")
+		log("DE-PLACEMENT SERVER_GRID units=" .. tostring(#units) .. " cells=56 partyLeft=28 enemyRight=28 range=equipment bothTeamsMove=true")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -112,7 +112,7 @@ script PlacementCombatGridLogic extends Logic
 		while head <= #queue do
 			local current = queue[head]
 			head += 1
-			if current ~= source.cell and distances[current][target.cell] == 1 then
+			if current ~= source.cell and distances[current][target.cell] <= (source.rangeCells or 1) then
 				return firstStep[current]
 			end
 			for _, nextCell in ipairs(neighbors[current]) do
@@ -129,7 +129,7 @@ script PlacementCombatGridLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean Approach(table ctx, table unit, table target)
 		-- Both teams advance at most one unoccupied cell per decision interval.
-		if self:Distance(unit.cell, target.cell) <= 1 then return false end
+		if self:Distance(unit.cell, target.cell) <= (unit.rangeCells or 1) then return false end
 		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
 		if ctx.tick < (unit.nextCellMoveTick or 1) then return true end
 		local slow = unit.statuses["SLOW"]
@@ -158,11 +158,11 @@ script PlacementCombatGridLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Candidates(table units, table source, string team)
-		-- Enemy effects and attacks share the same one-cell boundary; ally support keeps its rules.
+		-- Enemy selection uses the equipped range; ally support keeps its own rules.
 		local result = {}
 		for _, candidate in ipairs(units) do
 			if candidate.alive and candidate.team == team
-				and (team == source.team or self:Distance(source.cell, candidate.cell) == 1) then
+				and (team == source.team or self:Distance(source.cell, candidate.cell) <= (source.rangeCells or 1)) then
 				table.insert(result, candidate)
 			end
 		end
