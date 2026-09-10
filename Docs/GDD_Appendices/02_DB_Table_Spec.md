@@ -371,3 +371,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+
+### 수동 원정 탐험 기록과 발자국 관측
+
+플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 턴/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `age / fromNodeId / toNodeId`만 투영합니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.

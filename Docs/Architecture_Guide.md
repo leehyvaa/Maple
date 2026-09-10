@@ -810,3 +810,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+
+### Exploration journal boundary
+
+`ExplorationJournalDomainLogic` records player-visible command/combat outcomes and individually discovered footprints inside the ActiveRun transaction. `PlayerRunStateClientProjectionSupportLogic` projects the player's journal and a privacy-filtered, non-expired footprint list. `ExplorationJournalPresenterLogic` owns the virtualized bottom log, paired hover handlers, map-camera-following footprint pool, and one-shot glow. The client never reads raw `run.traces` or resolves hidden rival positions. Strength/injury display remains deferred.

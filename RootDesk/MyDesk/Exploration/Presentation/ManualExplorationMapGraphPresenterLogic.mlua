@@ -176,6 +176,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			return
 		end
 		local party = header.party
+		_ExplorationJournalPresenterLogic:Render(view.Run, view.Manual, party)
 		_ExplorationResourceDeltaPresenterLogic:Observe(tostring(view.Run ~= nil and view.Run.runId or "manual"), party)
 		view.Manual.currentNodeType = header.currentNodeType
 		view.MoveTargets = header.moves
@@ -650,31 +651,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Trace intel is presented as text only; it never creates a rival marker.
-		local intel = party ~= nil and party.traceIntel or nil
-		if intel == nil or intel.kind ~= "TRACE" then
-			return
-		end
-		local traceLabel = _PresentationCopyCatalogLogic:Text("ui.manual.090")
-		local message = traceLabel .. " · " .. _PresentationCopyCatalogLogic:Text("ui.manual.058")
-		if intel.tier == "APPROXIMATE_AGE" then
-			message = traceLabel .. " · " .. tostring(intel.age or 0)
-				.. " · " .. _PresentationCopyCatalogLogic:Text("ui.manual.058")
-		elseif intel.tier == "EXACT_AGE_AND_DIRECTION" or intel.tier == "DIRECTION_AGE_AND_INJURY" then
-			message = traceLabel .. " · " .. tostring(intel.age or 0) .. " · "
-				.. tostring(intel.fromNodeId or "?") .. " → " .. tostring(intel.toNodeId or "?")
-			if intel.injuryVisible == true then
-				message = message .. _PresentationCopyCatalogLogic:Text("ui.maintenance.053")
-			end
-		end
-		if isvalid(view.RivalSummaryText) then
-			view.RivalSummaryText.Text = message
-		end
-		if view.LastTraceNoticeKey ~= tostring(intel.noticeKey or "") then
-			view.LastTraceNoticeKey = tostring(intel.noticeKey or "")
-			log("DE-MANUAL TRACE_NOTICE tier=" .. tostring(intel.tier)
-				.. " age=" .. tostring(intel.age or -1))
-		end
+		-- Footprints and discovery messages are rendered by ExplorationJournalPresenterLogic.
 	end
 
 	@ExecSpace("ClientOnly")

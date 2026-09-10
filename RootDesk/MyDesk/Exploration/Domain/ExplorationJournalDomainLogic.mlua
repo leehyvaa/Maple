@@ -1,0 +1,93 @@
+@Logic
+script ExplorationJournalDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Append(table run, table party, string nodeId, string kind, table details)
+		-- Persists only the player's witnessed events in the same transaction as the run.
+		if run == nil or party == nil or party.partyId ~= run.playerPartyId or run.autoMode == true then return end
+		party.explorationJournal = party.explorationJournal or {}
+		party.journalSequence = (party.journalSequence or 0) + 1
+		local payload = details or {}
+		payload.schemaVersion = 1
+		table.insert(party.explorationJournal, { sequence = party.journalSequence, nodeId = nodeId or party.nodeId,
+			turn = run.turn or 0, kind = kind, details = payload })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordOutcome(table run, table party, table before, string nodeId, string kind)
+		-- Records signed cargo differences, including losses, rather than predicted rewards.
+		if party == nil or before == nil then return end
+		local after = _ManualRewardSummaryDomainLogic:CaptureParty(party)
+		local rows = {}
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			local quantity = (after.recoveredResources[resourceId] or 0) - (before.recoveredResources[resourceId] or 0)
+			if quantity ~= 0 then table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId, quantity = quantity }) end
+		end
+		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildRecoveredItemDeltaRows(before.recoveredItems, after.recoveredItems, true)) do
+			table.insert(rows, row)
+		end
+		local supply = after.supply - before.supply
+		if supply ~= 0 then table.insert(rows, { kind = "SUPPLY", quantity = supply }) end
+		self:Append(run, party, nodeId, kind, { rows = #rows > 0 and rows or nil })
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CommandKind(string command, string argument, table beforeParty, table run)
+		-- Uses the completed action's original node, including mining and rest node choices.
+		if beforeParty == nil then return command end
+		if command == "NODE_FUNCTION_CHOICE" and argument == "SKIP" then return "SKIP_NODE" end
+		if command == "MINIGAME_COMPLETE" then return "MINING" end
+		if command == "EVENT_CHOICE" then return "EVENT" end
+		if command == "MOVE_PARTY" then return "ARRIVAL" end
+		if command == "REST" or command == "WATCH_REST" or command == "FULL_REST" then return "REST" end
+		if command == "USE_NODE" or command == "NODE_FUNCTION_CHOICE" then
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, beforeParty.nodeId)
+			if node ~= nil and (node.nodeType == "REST" or node.nodeType == "PORT") then return "REST" end
+		end
+		return command
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ObserveTrace(table run, table party, table trace, string tier, string nodeId)
+		-- Remembers each discovered footprint independently, never reconstructing unseen rival routes.
+		if party.partyId ~= run.playerPartyId or run.autoMode == true then return end
+		party.knownFootprints = party.knownFootprints or {}
+		local key = tostring(trace.partyId) .. ":" .. nodeId .. ":" .. tostring(trace.createdTurn or 0)
+			.. ":" .. tostring(trace.fromNodeId or "") .. ":" .. tostring(trace.toNodeId or "")
+		local previous = party.knownFootprints[key]
+		local rank = _DungeonExplorationRulesLogic:GetTraceTierIndex(tier)
+		if previous ~= nil and rank <= (previous.rank or 0) then return end
+		local direction = tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
+		local ageKnown = direction or tier == "APPROXIMATE_AGE"
+		local age = math.max(0, (run.turn or 0) - (trace.createdTurn or 0))
+		local observed = { nodeId = nodeId, tier = tier, rank = rank, observedTurn = run.turn or 0,
+			createdTurn = ageKnown and trace.createdTurn or nil, expiresTurn = trace.expiresTurn,
+			age = ageKnown and age or nil, freshness = ageKnown and (age <= 2 and "RECENT" or "OLD") or "UNKNOWN",
+			fromNodeId = direction and (trace.fromNodeId or "") or "",
+			toNodeId = direction and (trace.toNodeId or "") or "" }
+		self:Append(run, party, nodeId, previous == nil and "TRACE" or "TRACE_UPGRADE", {
+			tier = tier, freshness = observed.freshness, age = direction and age or nil,
+			fromNodeId = observed.fromNodeId, toNodeId = observed.toNodeId })
+		observed.noticeId = previous ~= nil and previous.noticeId or (party.journalSequence or 0)
+		party.knownFootprints[key] = observed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectFootprints(table run, table party)
+		-- Projects only witnessed information; no identity, strength, injury, or unobserved path is exposed.
+		local result = {}
+		if run == nil or party == nil then return result end
+		for _, trace in pairs(party.knownFootprints or {}) do
+			if (trace.expiresTurn or 0) > (run.turn or 0) then
+				local direction = trace.tier == "EXACT_AGE_AND_DIRECTION" or trace.tier == "DIRECTION_AGE_AND_INJURY"
+				local age = trace.createdTurn ~= nil and math.max(0, (run.turn or 0) - trace.createdTurn) or nil
+				table.insert(result, { noticeId = trace.noticeId, nodeId = trace.nodeId, tier = trace.tier,
+					freshness = age ~= nil and (age <= 2 and "RECENT" or "OLD") or "UNKNOWN",
+					age = direction and age or nil, fromNodeId = direction and trace.fromNodeId or "",
+					toNodeId = direction and trace.toNodeId or "" })
+			end
+		end
+		table.sort(result, function(a, b) return a.noticeId < b.noticeId end)
+		return result
+	end
+end

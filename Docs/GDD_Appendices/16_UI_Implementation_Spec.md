@@ -454,3 +454,7 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 
 ### QuestAchievementUI 팝업 예외 (2026-09-10)
 기존 L형 전체 화면 확대 규칙에서 `QuestAchievementUI`를 제외한다. 현재 창은 1480×800, 중심 (0, -40), 배율 1이며 `build_objectives_ui.cjs`가 재생성을 담당한다. 상단 일일임무/업적 탭, 왼쪽 304×550 요약, 오른쪽 1080×550 재활용 스크롤 목록, 하단 상태/모두 받기로 구성한다. 업적 행 아래 540px 게이지는 현재값/목표값 비율로 채우고 텍스트 수치도 함께 표시한다. 기존 `Detail/ProgressBar`와 분리 상세 패널은 사용하지 않는다. 보상 버튼을 누르면 공용 안내 팝업으로 미리보기한다.
+
+### 수동 탐험 하단 기록과 흔적 표시
+
+`ManualExplorationUI/ScreenRoot/Window/Journal`은 지도 아래 1320×190 영역에 최신순이 아래인 탐험 기록을 제공합니다. `GridViewComponent`로 보이는 행만 재사용하며 위쪽 기록을 읽을 때 새 이벤트가 와도 스크롤 위치를 유지합니다. `최신 기록` 버튼으로 아래로 복귀할 수 있습니다. `ExplorationJournalPresenterLogic`은 공개된 `explorationJournal`과 `knownFootprints`만 소비합니다. 발자국은 별도 `FootprintLayer`에서 지도 카메라와 함께 이동하며, 알려진 노드 배지·방향을 파악한 간선의 반복 발자국·hover 툴팁·최초 0.85초 반짝임을 표시합니다. 발견 팝업은 띄우지 않습니다.

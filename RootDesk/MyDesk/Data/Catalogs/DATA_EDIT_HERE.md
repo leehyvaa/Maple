@@ -322,3 +322,5 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 `EquipmentCatalogData.csv`의 `dropEnabled`는 일반 드롭 포함 여부(필수 true/false), `rangeBonusCells`는 미장착 기본 1칸에 더하는 정수 칸 수(빈칸은 0), `sourceItemId`는 `WeaponSourceData`의 원본 ID입니다. 출시 검·스태프 20종은 장비 Lv별 1종씩이며 기존 무기 20종은 `enabled=true`, `dropEnabled=false`로 저장 호환성을 유지합니다.
 
 공격력은 검의 `damageType=physical`이면 AD, 스태프의 `damageType=magic`이면 AP입니다. `attackIntervalSec`는 초 단위이고 `rangeBonusCells`는 육각 칸 수입니다. 선정은 원본 요구 Lv90 이하로 제한합니다. 장비 Lv·점수·이름·외형을 수정하면 `EquipmentData`, `EquipmentVisualData`, 로케일과 `master/equipment.json`도 일치시켜야 합니다. `weapon_launch_regression.cjs`로 풀·확률·수치·점수 동기화를 검증합니다.
+
+- 수동 탐험 하단 기록·발자국 툴팁 문구: `LocaleAdventureData.csv`의 `ui.manual.journal.*`. 실제 감각 판정은 기존 `ExplorationTraceTierData.csv`를 따르며, 현재 최근/오래됨 표현 경계는 `ExplorationJournalDomainLogic`의 2턴입니다.

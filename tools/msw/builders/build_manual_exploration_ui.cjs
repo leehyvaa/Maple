@@ -299,6 +299,7 @@ if (b.find("ScreenRoot/EncounterRoot/Window/Rival2")) b.remove("ScreenRoot/Encou
 if (b.find("ScreenRoot/EncounterRoot/Window/Rival3")) b.remove("ScreenRoot/EncounterRoot/Window/Rival3");
 if (b.find("ScreenRoot/EncounterRoot/Window/Slash")) b.remove("ScreenRoot/EncounterRoot/Window/Slash");
 
+require('./patch_exploration_journal_ui.cjs').patchJournal(b);
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
