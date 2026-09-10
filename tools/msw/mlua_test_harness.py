@@ -1,0 +1,97 @@
+"""Execute actual authored mLua method bodies with Lua 5.4; native/storage ports are explicit test doubles.
+Install: python -m pip install -r tools/msw/security_test_requirements.txt
+This is not the Maker type checker or a published DataStorage integration test.
+"""
+import json
+import csv
+import re
+from pathlib import Path
+from lupa.lua54 import LuaRuntime, lua_type
+
+ROOT = Path(__file__).resolve().parents[2]
+def create_harness():
+    lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
+    classes = {}
+    compiled = 0
+
+    def load_class(name, only=None):
+        nonlocal compiled
+        if name in classes:
+            return classes[name]
+        matches = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
+        assert len(matches) == 1, (name, matches)
+        text = matches[0].read_text(encoding='utf-8-sig')
+        obj = lua.table_from({'_T': lua.table()})
+        lua.globals()['_' + name] = obj
+        classes[name] = obj
+        for field, expression in re.findall(r'^\s*property\s+\w+\s+(\w+)\s*=\s*([^\n]+)', text, re.M):
+            obj[field] = lua.eval(expression.strip())
+        for method, params, body in re.findall(r'^\tmethod\s+\w+\s+(\w+)\((.*?)\)\s*\n(.*?)^\tend\s*$', text, re.M | re.S):
+            if only is not None and method not in only:
+                continue
+            names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
+            # mLua compound assignments in these files use an ordinary Lua lvalue and expression.
+            def assignment(match):
+                lhs, op, rhs = match.groups()
+                expression, sep, comment = rhs.partition('--')
+                ending = ''
+                if expression.rstrip().endswith(' end'):
+                    expression = expression.rstrip()[:-4]
+                    ending = ' end'
+                return lhs + ' = ' + lhs + ' ' + op + ' (' + expression.rstrip() + ')' + ending + (' --' + comment if sep else '')
+            body = re.sub(r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*([^\n]+)', assignment, body)
+            assert not re.search(r'^\s*continue\b', body, re.M), 'Unsupported continue in ' + name + ':' + method
+            try:
+                obj[method] = lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n' + body + '\nend')
+            except Exception as exc:
+                raise AssertionError(name + ':' + method + ': ' + str(exc)) from exc
+            compiled += 1
+        return obj
+
+    def to_python(value):
+        if lua_type(value) != 'table':
+            return value
+        entries = dict(value.items())
+        if entries and set(entries) == set(range(1, len(entries) + 1)):
+            return [to_python(entries[i]) for i in range(1, len(entries) + 1)]
+        return {str(k): to_python(v) for k, v in entries.items()}
+
+    http = lua.table()
+    http.JSONEncode = lambda _, value: json.dumps(to_python(value), ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    http.JSONDecode = lambda _, raw: lua.table_from(json.loads(raw), recursive=True) if raw.lstrip().startswith(('{', '[')) else json.loads(raw)
+    lua.globals()._HttpService = http
+    lua.execute('''
+    function isvalid(value) return value ~= nil and value.destroyed ~= true end
+    function log(...) end
+    function log_warning(...) end
+    security_error_logs = {}
+    function log_error(message) table.insert(security_error_logs, tostring(message)) end
+    function copy(value)
+        if type(value) ~= 'table' then return value end
+        local result = {}
+        for k,v in pairs(value) do result[k] = copy(v) end
+        return result
+    end
+    _MasterDataValueLogic = { CopyValue = function(self, value) return copy(value) end }
+    DateTime = { UtcNow = { Elapsed = 1000 } }
+    Environment = { IsPublishedPlay = function() return false end }
+    local sequence = 0
+    _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
+    _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }
+    _PersistenceRuntimePolicyCatalogLogic = { GetInteger = function() return 64 end }
+    ''')
+    for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
+                 'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
+                 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
+                 'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
+                 'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
+                 'MonetizationCatalogLogic', 'CommerceApplicationLogic', 'LeagueProjectionSupportLogic',
+                 'EndgameApplicationSupportLogic', 'EndgameApplicationLogic']:
+        load_class(name)
+    for path in (ROOT / 'RootDesk/MyDesk/Shared/Networking').glob('GameRequestBridge*Logic.mlua'):
+        load_class(path.stem)
+    load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
+    load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader'})
+
+    from types import SimpleNamespace
+    return SimpleNamespace(lua=lua, classes=classes, load_class=load_class, compiled=lambda: compiled)

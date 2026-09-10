@@ -22,7 +22,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that expedition-dispatch UI lifecycle support is available on the client.
-		log("DE-ARCH EXPEDITION_DISPATCH_UI_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH EXPEDITION_DISPATCH_UI_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -197,6 +197,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 		-- Opens the dispatch flow and keeps visible automatic-job countdowns live.
 		view.SessionActive = true
+		view._T.dispatchReadId = ""
+		view._T.dispatchReadScope = ""
+		_UIScreenRequestSessionLogic:Close(view._T.dispatchSession)
+		view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
 		view.ScreenRoot.Enable = true
 		view.SelectedSquadId = ""
 		view.SelectedDungeon = nil
@@ -221,7 +225,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view:SetStep("LOADING")
 		local bridge = view:GetBridge()
 		if bridge ~= nil then
-			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "DISPATCH_OVERVIEW", "squad-overview-" .. _UtilLogic:NewGuid())
+			self:RequestDispatchData(view, bridge, "DISPATCH_OVERVIEW")
 		else
 			view.RequestPhase = "IDLE"
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
@@ -297,6 +301,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		view.SessionActive = false
+		view._T.dispatchReadId = ""
+		view._T.dispatchReadScope = ""
+		_UIScreenRequestSessionLogic:Close(view._T.dispatchSession)
+		view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
 		view:CancelMemberCascade()
 		view.RosterAvatarsReady = false
 		if view.AvatarRevealTimerId > 0 then
@@ -405,6 +413,17 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
+	method void RequestDispatchData(ExpeditionDispatchUILogic view, GameRequestBridgeComponent bridge, string scope)
+		-- Record a unique visit/request identity and expected projection before dispatch.
+		local requestId = "dispatch-" .. _UtilLogic:NewGuid()
+		view._T.dispatchSession = view._T.dispatchSession or _UIScreenRequestSessionLogic:Begin()
+		if not _UIScreenRequestSessionLogic:Track(view._T.dispatchSession, "GetDispatchData", requestId) then return end
+		view._T.dispatchReadId = requestId
+		view._T.dispatchReadScope = scope
+		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, scope, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyDispatchRequestResult(ExpeditionDispatchUILogic view, UIPresentationEvent event, table envelope)
 		-- Applies one decoded dispatch response: ownership of the in-flight request, the failure status
 		-- text, and the step the screen lands on. Moved out of the view so the handler stays plumbing.
@@ -412,9 +431,20 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		local operation = event.Action
-		local ownsInitialLoad = (operation == "Load" or operation == "GetDispatchData") and view.RequestPhase == "LOADING:INITIAL"
-		local ownsRefreshLoad = (operation == "Load" or operation == "GetDispatchData") and view.RequestPhase == "LOADING:REFRESH"
+		if operation == "GetDispatchData" then
+			if (view._T.dispatchReadId or "") == "" or envelope.clientActionId ~= view._T.dispatchReadId then return end
+			if envelope.ok then
+				local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+				if payload == nil or payload.dispatchOverview ~= (view._T.dispatchReadScope == "DISPATCH_OVERVIEW") then return end
+			end
+			if not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
+			if envelope.ok then _UIScreenRequestSessionLogic:ConfirmRecovery(view._T.dispatchSession) end
+			view._T.dispatchReadId = ""
+		end
+		local ownsInitialLoad = operation == "GetDispatchData" and view.RequestPhase == "LOADING:INITIAL"
+		local ownsRefreshLoad = operation == "GetDispatchData" and view.RequestPhase == "LOADING:REFRESH"
 		local ownsSetSquad = operation == "SetSquad" and view.RequestPhase == "COMMAND:SET_SQUAD"
+		if ownsSetSquad and not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
 		local ownsEmergencyAbandon = operation == "ManualCommand"
 			and view.RequestPhase == "COMMAND:ABANDON_MANUAL_EMERGENCY"
 		local ownsEmergencyClaim = operation == "ClaimResult"

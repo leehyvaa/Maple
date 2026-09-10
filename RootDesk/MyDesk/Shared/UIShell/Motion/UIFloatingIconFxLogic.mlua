@@ -168,7 +168,9 @@ script UIFloatingIconFxLogic extends Logic
 		for key, list in pairs(self.ActiveByOwner or {}) do
 			for index = #list, 1, -1 do
 				local item = list[index]
-				if item.drop then
+				if not item.drop and not isvalid(item.clone) then
+					table.remove(list, index)
+				elseif item.drop then
 					if not isvalid(item.owner) or not isvalid(item.clone) or not isvalid(item.visual) then
 						if isvalid(item.clone) then _EntityService:Destroy(item.clone) end
 						table.remove(list, index)

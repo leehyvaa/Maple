@@ -57,16 +57,20 @@ for (const key of ["QuestProgress", "AchievementProgress", "GeneralMail", "Gamep
 const rateRows = rows("RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv");
 const rateNames = rateRows.map((row) => row.split(",")[0]);
 const requestNames = [];
+const requestOwners = new Map();
 for (const file of walk(path.join(ROOT, "RootDesk/MyDesk")).filter((file) => file.endsWith(".mlua"))) {
   const text = fs.readFileSync(file, "utf8");
-  for (const match of text.matchAll(/@ExecSpace\("Server"\)[\s\S]{0,100}?method\s+\w+\s+(Request\w+)\s*\(/g)) requestNames.push(match[1]);
+  for (const match of text.matchAll(/@ExecSpace\("Server"\)[\s\S]{0,100}?method\s+\w+\s+(Request\w+)\s*\(/g)) { requestNames.push(match[1]); requestOwners.set(match[1], path.basename(file, ".mlua")); }
 }
 for (const request of requestNames) if (!rateNames.includes(request)) failures.push(`RATE_LIMIT_MISSING:${request}`);
 for (const rate of rateNames) if (!requestNames.includes(rate)) failures.push(`RATE_LIMIT_ORPHAN:${rate}`);
 if (new Set(rateNames).size !== rateNames.length) failures.push("RATE_LIMIT_DUPLICATE");
 const runtimePolicy = read("RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua");
-for (const request of rateNames.filter((name) => /OperatorCandidates|AcceptQuest|AbandonQuest|TrackQuest/.test(name))) {
-  if (!runtimePolicy.includes(`functionName == "${request}"`)) failures.push(`RATE_LIMIT_OWNER_MISSING:${request}`);
+const ownerColumn = read("RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv").split(/\r?\n/)[0].split(",").indexOf("logicName");
+if (ownerColumn < 0 || !runtimePolicy.includes("spec.logicName")) failures.push("RATE_LIMIT_OWNER_SCHEMA_MISSING");
+for (const row of rateRows) {
+  const cells = row.split(",");
+  if (cells[ownerColumn] !== requestOwners.get(cells[0])) failures.push(`RATE_LIMIT_OWNER_MISMATCH:${cells[0]}`);
 }
 
 // The milestone-named `Priority2/` folder was removed in P2-4; its six catalog classes moved into
@@ -143,7 +147,7 @@ if (!p2Catalog.includes("property integer Revision") || !p2Catalog.includes("met
   failures.push("PRIORITY2_CATALOG_VALIDATION_INCOMPLETE");
 }
 if (!liveOpsCatalog.includes("UpsertEventSchedule") || !liveOpsCatalog.includes("UpsertAnnouncement")
-  || !liveOpsCatalog.includes("RevisionPollDelta") || !liveOpsCatalog.includes("EventStorageRevision")) failures.push("LIVEOPS_DYNAMIC_OVERRIDE_MISSING");
+  || !liveOpsCatalog.includes("OnSharedRevisionChanged") || !liveOpsCatalog.includes("SetTimerRepeat") || !liveOpsCatalog.includes("RefreshSharedOverrides(false)") || !liveOpsCatalog.includes("EventStorageRevision")) failures.push("LIVEOPS_DYNAMIC_OVERRIDE_MISSING");
 if (liveOpsCatalog.includes("_SharedStorageLogic")
   || !read("RootDesk/MyDesk/LiveOps/Infrastructure/LiveOpsOverrideSupportLogic.mlua").includes("CompareAndSwap")) failures.push("LIVEOPS_OVERRIDE_REPOSITORY_BOUNDARY_INVALID");
 
@@ -165,17 +169,17 @@ const marketBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMa
 if (!marketBridge.includes('payload.source = "MARKET"') || !marketBridge.includes("payload.requestId = requestId")) failures.push("MARKET_MAIL_CORRELATION_MISSING");
 
 const dbManager = read("RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
-if (!dbManager.includes(":day:")) failures.push("LOGIN_FACT_NOT_DAILY_IDEMPOTENT");
+if (!outbox.includes(":day:") || !outbox.includes("OnAccountLogin")) failures.push("LOGIN_FACT_NOT_DAILY_IDEMPOTENT");
 const objectiveProgress = read("RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua");
 if (!objectiveProgress.includes("ApplyCycleReset") || !objectiveProgress.includes('"WEEK"')
   || !objectiveProgress.includes("IsAvailable")) failures.push("OBJECTIVE_LIFECYCLE_INCOMPLETE");
 if (!objectiveProgress.includes("EnsureConditionValues") || !objectiveProgress.includes("repeatLimit")
-  || !objectiveProgress.includes("AddEquipmentOnce") || !objectiveProgress.includes("AddStackableOnce")) failures.push("OBJECTIVE_MULTI_CONDITION_OR_REWARD_MISSING");
+  || !objectiveProgress.includes("AddEquipmentOnce") || (!objectiveProgress.includes("_ResourceLedgerSupportLogic:Grant") || !read("RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua").includes("AddStackableOnce"))) failures.push("OBJECTIVE_MULTI_CONDITION_OR_REWARD_MISSING");
 
 const operatorBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua");
 if (!operatorBridge.includes("GetAuthorizedCandidates") || !operatorBridge.includes("ExecuteForUser")
   || !operatorBridge.includes("AuthorizeMutation") || !operatorBridge.includes("AuthorizeRead")
-  || !operatorBridge.includes("ReceiveTrackedResult")) failures.push("OPERATOR_CATALOG_AUTH_MISSING");
+  || !operatorBridge.includes("SendTrackedResult")) failures.push("OPERATOR_CATALOG_AUTH_MISSING");
 const operatorCommand = read("RootDesk/MyDesk/Operator/Application/OperatorCommandLogic.mlua");
 if (!operatorCommand.includes("BuildAuditTarget") || !operatorCommand.includes("requiredCapability")) failures.push("OPERATOR_CAPABILITY_OR_REDACTION_MISSING");
 if (!operatorCommand.includes("ServerHandlers") || operatorCommand.includes('keyword == "notice"')) failures.push("OPERATOR_HANDLER_REGISTRY_MISSING");
@@ -193,7 +197,7 @@ const priority2Routes = read("RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenRout
 for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OPERATIONS_ADMIN", "OPEN_OPERATOR_COMMAND"]) {
   if (!priority2Routes.includes(`handlers.${action}`)) failures.push(`NAVIGATION_ROUTE_MISSING:${action}`);
 }
-if (!coordinator.includes("_UIScreenRouteLogic:Register") || !coordinator.includes("_UIScreenSessionResetLogic:ResetCurrent")) failures.push("UI_COORDINATOR_DELEGATION_MISSING");
+if (!coordinator.includes("_UIScreenRouteLogic:Register") || !coordinator.includes("_UIScreenSessionResetLogic:TryResetCurrent")) failures.push("UI_COORDINATOR_DELEGATION_MISSING");
 const headquarters = UIBuilder.read("ui/HeadquartersUI.ui");
 const headquartersLifecycle = read("RootDesk/MyDesk/Expedition/UI/HeadquartersLifecycleSupportLogic.mlua");
 for (const entry of ["LiveOpsButton", "ObjectivesButton", "GuideButton", "AdminButton"]) {
@@ -218,10 +222,10 @@ for (const file of uiFiles) {
 }
 
 const integrationAudits = {};
-for (const [script, label] of [
+for (const [script, label] of (process.argv.includes("--skip-integration") ? [] : [
   ["tools/msw/audit_ui_qa.cjs", "UI_QA"],
   ["tools/msw/audit_localization.cjs", "LOCALIZATION"],
-]) {
+])) {
   const result = spawnSync(process.execPath, [path.join(ROOT, script)], { cwd: ROOT, encoding: "utf8" });
   integrationAudits[label] = result.status === 0;
   if (result.status !== 0) failures.push(`INTEGRATION_AUDIT_FAILED:${label}`);

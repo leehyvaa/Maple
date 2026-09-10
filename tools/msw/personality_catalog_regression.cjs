@@ -53,15 +53,7 @@ function legacyRoll(seed, maximum) {
   return Math.abs(seed * 1103515245 + 12345) % maximum;
 }
 
-function selectTag(seed, definitions, totalWeight) {
-  const roll = legacyRoll(seed, totalWeight);
-  let cumulative = 0;
-  for (const definition of definitions) {
-    cumulative += definition.weight;
-    if (roll < cumulative) return definition.tag;
-  }
-  return definitions[0].tag;
-}
+
 
 const rows = fs.readFileSync(csvPath, "utf8").trim().split(/\r?\n/).slice(1).map(parseRow);
 const definitions = rows.filter((row) => row.enabled).sort((a, b) => a.sortOrder - b.sortOrder);
@@ -88,12 +80,6 @@ for (const definition of definitions) {
   if (JSON.stringify(definition.modifiers) !== JSON.stringify(expected[definition.tag])) mismatches += 1;
 }
 const totalWeight = definitions.reduce((sum, definition) => sum + definition.weight, 0);
-for (let seed = -100000; seed <= 100000; seed += 1) {
-  const before = selectTag(seed, definitions, totalWeight);
-  const snapshot = structuredClone({ definitions, totalWeight });
-  const after = selectTag(seed, snapshot.definitions, snapshot.totalWeight);
-  if (before !== after) mismatches += 1;
-}
 
 const policy = fs.readFileSync(policyPath, "utf8");
 const catalog = fs.readFileSync(catalogPath, "utf8");
@@ -101,7 +87,7 @@ const result = {
   rows: rows.length,
   traits: definitions.length,
   totalWeight,
-  selectionSeeds: 200001,
+  selectionModelComparison: "removed: actual method coverage belongs to Lua tests",
   mismatches,
   policyDirectDataService: (policy.match(/_DataService/g) || []).length,
   catalogDefensiveDefinition: /GetDefinition[\s\S]*CopyValue\(self\.DefinitionsByTag/.test(catalog),

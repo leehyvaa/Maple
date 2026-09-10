@@ -4,7 +4,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that exploration-scoped bridge routing is registered before RPC handling begins.
-		log("DE-ARCH GAME_REQUEST_BRIDGE_EXPLORATION_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_EXPLORATION_READY") end
 	end
 
 	-- The four tracked RPCs below are deliberately NOT routed through
@@ -26,7 +26,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 			if authCode ~= "OK" then
-				bridge:ReceiveTrackedResult("StartRun",
+				bridge:SendTrackedResult("StartRun",
 					false,
 					authCode,
 					"error.auth_invalid",
@@ -38,7 +38,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			end
 			local result = _ManualExplorationApplicationLogic:StartRun(bridge.Entity, expectedVersion,
 				clientActionId, requestContext, dungeonId, squadId)
-			bridge:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
+			bridge:SendTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
 				result.payloadJson or "", result.version, clientActionId, userId)
 		end)
 	end
@@ -55,7 +55,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 			if authCode ~= "OK" then
-				bridge:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+				bridge:SendLegacyResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 				return
 			end
 			local result = _ManualExplorationApplicationLogic:ChooseNode(bridge.Entity, runId,
@@ -76,7 +76,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 			if authCode ~= "OK" then
-				bridge:ReceiveTrackedResult("ManualCommand",
+				bridge:SendTrackedResult("ManualCommand",
 					false,
 					authCode,
 					"error.auth_invalid",
@@ -88,7 +88,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			end
 			local result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
 				command, argument, expectedVersion, clientActionId)
-			bridge:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
+			bridge:SendTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
 				result.payloadJson or "", result.version, clientActionId, userId)
 		end)
 	end
@@ -105,7 +105,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 			if authCode ~= "OK" then
-				bridge:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+				bridge:SendLegacyResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 				return
 			end
 			local player = bridge.Entity.PlayerComponent
@@ -125,7 +125,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local payloadJson = bridge:EncodeJsonSafe(result)
 			log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code
 				.. " version=" .. tostring(result.version) .. " jsonSafe=true")
-			bridge:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+			bridge:SendLegacyResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
 		end)
 	end
 
@@ -267,12 +267,12 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
 			if authCode ~= "OK" then
-				bridge:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
+				bridge:SendLegacyResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
 				return
 			end
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
 			if manager == nil or not manager.LoadComplete then
-				bridge:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+				bridge:SendLegacyResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
 				return
 			end
 			---@type RunHistoryComponent
@@ -282,7 +282,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 				manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.RunHistoryKey },
 					"RUN_HISTORY_REPLAY_RETENTION")
 			end
-			bridge:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
+			bridge:SendLegacyResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
 		end)
 	end
 
@@ -296,14 +296,14 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
 			if authCode ~= "OK" then
-				bridge:ReceiveTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+				bridge:SendTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
 				return
 			end
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
 			local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
 			local payloadJson = manager ~= nil and manager:BuildManualRunDetailJson() or ""
 			if payloadJson == "" then
-				bridge:ReceiveTrackedResult("ManualRunDetail",
+				bridge:SendTrackedResult("ManualRunDetail",
 					false,
 					"LOAD_NOT_READY",
 					"error.load_not_ready",
@@ -313,7 +313,7 @@ script GameRequestBridgeExplorationLogic extends Logic
 					userId)
 				return
 			end
-			bridge:ReceiveTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
+			bridge:SendTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
 				runState ~= nil and (runState.version or 0) or 0, requestId, userId)
 		end)
 	end
@@ -329,12 +329,12 @@ script GameRequestBridgeExplorationLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
 			if authCode ~= "OK" then
-				bridge:ReceiveTrackedResult("ManualReplay", false, authCode, "error.auth_invalid", "", 0,
+				bridge:SendTrackedResult("ManualReplay", false, authCode, "error.auth_invalid", "", 0,
 					requestId, userId)
 				return
 			end
 			local result = _ExplorationSettlementApplicationLogic:LoadManualReplay(bridge.Entity, runId)
-			bridge:ReceiveTrackedResult("ManualReplay", result.ok, result.code, "", result.payloadJson or "",
+			bridge:SendTrackedResult("ManualReplay", result.ok, result.code, "", result.payloadJson or "",
 				0, requestId, userId)
 		end)
 	end

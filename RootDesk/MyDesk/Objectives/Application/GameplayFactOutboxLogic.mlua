@@ -124,7 +124,13 @@ script GameplayFactOutboxLogic extends Logic
 				local progress = owner:GetComponent("script.PlayerAchievementProgressComponent")
 				if manager ~= nil and manager.LoadComplete and manager.LoadSucceeded and progress ~= nil
 					and (progress:GetData().lastAttendanceDay or -1) < boundary then
-					self:OnAccountLogin(owner)
+					local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+					if coordinator ~= nil then
+						coordinator:RunAccountOperation("ONLINE_ATTENDANCE", false, function()
+							self:OnAccountLogin(owner)
+							return { ok = true }
+						end)
+					end
 				end
 			end
 		end

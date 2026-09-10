@@ -44,6 +44,14 @@ script GameRequestBridgeComponent extends Component
 	property boolean StaticBundleDelivered = false
 
 	property string CachedStaticContentJson = ""
+	property string CachedDomainStamp = ""
+	property number SnapshotCacheAge = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Bound freshness even if a timer changes the server while no response is in flight.
+		self.SnapshotCacheAge += math.max(0, delta)
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -60,7 +68,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ClientOnly")
 	method void RequestLoadCached(string requestId, boolean requireFresh)
 		-- Reuses one server-authored snapshot for presentation-only screen changes and falls back after every mutation.
-		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" then
+		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" and self.SnapshotCacheAge < 5 then
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_HIT action=" .. tostring(requestId)
 				.. " version=" .. tostring(self.CachedSnapshotVersion))
 			_GameRequestBridgeSupportLogic:ApplyResult(self, "Load", true, "OK", "", self.CachedSnapshotJson,
@@ -72,13 +80,41 @@ script GameRequestBridgeComponent extends Component
 		_GameRequestBridgeSessionLogic:RequestLoad(self, requestId)
 	end
 
-	@ExecSpace("ClientOnly")
-	method boolean IsSnapshotCacheSafeRead(string operation)
-		-- Classifies read-only feature snapshots that cannot change the player-domain snapshot cached here.
-		return operation == "GetDispatchData" or operation == "GetResourceHud" or operation == "GetEngravingData"
-			or operation == "GetConvenience" or operation == "GetRunHistory"
-			or operation == "ManualRunDetail" or operation == "ManualReplay" or operation == "GetShop"
-			or operation == "GetAlliance" or operation == "GetAllianceSocial" or operation == "GetSeason"
+	@ExecSpace("ServerOnly")
+	method string BuildSnapshotDomainStamp()
+		-- This projection depends on seven account domains; objectives/mail alone do not invalidate it.
+		local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if coordinator == nil or manager == nil or not manager.RequestReady then return "" end
+		local registry = _PersistenceDomainRegistryLogic
+		local versions = { tostring(manager.LoadAttempt) }
+		for _, key in ipairs({ registry.CharactersKey, registry.SquadsKey, registry.ActiveRunKey,
+			registry.ResourcesKey, registry.InventoryKey, registry.PendingJobsKey, registry.PlayerCoreKey }) do
+			table.insert(versions, tostring((coordinator.DomainGenerations or {})[key] or 0))
+		end
+		return table.concat(versions, ":")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string forUserId)
+		-- Carry the domain version with the same response, avoiding a separate out-of-order RPC.
+		self:ReceiveVersionedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
+			clientActionId, self:BuildSnapshotDomainStamp(), forUserId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendLegacyResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string forUserId)
+		-- Legacy feature payloads also participate in the versioned cache contract.
+		self:SendTrackedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
+			self._T.authorizedRequestId or "", forUserId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveVersionedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string domainStamp)
+		-- Consume metadata before publishing the ordinary screen result.
+		self._T.responseDomainStamp = domainStamp
+		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+		self._T.responseDomainStamp = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -135,7 +171,7 @@ script GameRequestBridgeComponent extends Component
 				result = claim
 			end
 		end
-		self:ReceiveResult(operation, result.ok, result.code, "", result.payloadJson or "", result.version or 0, forUserId)
+		self:SendLegacyResult(operation, result.ok, result.code, "", result.payloadJson or "", result.version or 0, forUserId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -174,7 +210,7 @@ script GameRequestBridgeComponent extends Component
 		end
 		if requireLoad then
 			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or not manager.RequestReady then
 				return "LOAD_NOT_READY"
 			end
 		end

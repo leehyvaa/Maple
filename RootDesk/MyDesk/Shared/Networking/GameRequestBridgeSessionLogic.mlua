@@ -4,7 +4,7 @@ script GameRequestBridgeSessionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that session-scoped bridge routing is registered before RPC handling begins.
-		log("DE-ARCH GAME_REQUEST_BRIDGE_SESSION_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_SESSION_READY") end
 	end
 
 	-- Not routed through DispatchTrackedMutation/DispatchTrackedRead: this RPC uses AuthorizeBootstrap
@@ -23,15 +23,15 @@ script GameRequestBridgeSessionLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
 			if authCode ~= "OK" then
-				bridge:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+				bridge:SendTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
 				return
 			end
 
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
-			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or not manager.RequestReady then
 				local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
 				local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
-				bridge:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
+				bridge:SendTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
 						retryPayload, 0, requestId, userId)
 				return
 			end
@@ -39,7 +39,7 @@ script GameRequestBridgeSessionLogic extends Logic
 			_TransferMarketApplicationLogic:ReconcileBids(bridge.Entity)
 			if manager.LoadSucceeded then _TransferMarketApplicationLogic:ReconcileReleaseOutbox(bridge.Entity) end
 			if not manager.LoadSucceeded then
-				bridge:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
+				bridge:SendTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
 				return
 			end
 			local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
@@ -49,7 +49,7 @@ script GameRequestBridgeSessionLogic extends Logic
 					bridge.StaticBundleDelivered = true
 				end
 			log("DE-PH1 RPC_OK operation=Load")
-			bridge:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+			bridge:SendTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
 		end)
 	end
 
@@ -65,16 +65,15 @@ script GameRequestBridgeSessionLogic extends Logic
 			local dispatch = scope == "DISPATCH_OVERVIEW" or scope == "DISPATCH_MEMBERS"
 			local operation = dispatch and "GetDispatchData" or (scope == "RESOURCE_HUD" and "GetResourceHud" or "GetEngravingData")
 			if authCode ~= "OK" then
-				bridge:ReceiveTrackedResult(operation, false, authCode, "", "", 0, requestId, userId)
+				bridge:SendTrackedResult(operation, false, authCode, "", "", 0, requestId, userId)
 				return
 			end
 			if not dispatch and scope ~= "RESOURCE_HUD" and scope ~= "ENGRAVING" then return end
 			local json = dispatch and _PlayerClientSnapshotProjectorLogic:BuildDispatchDataJson(bridge.Entity, scope == "DISPATCH_MEMBERS")
 				or _PlayerClientSnapshotProjectorLogic:BuildScreenDataJson(bridge.Entity, scope)
-			bridge:ReceiveTrackedResult(operation, json ~= "", json ~= "" and "OK" or "DATA_NOT_READY",
+			bridge:SendTrackedResult(operation, json ~= "", json ~= "" and "OK" or "DATA_NOT_READY",
 				"", json, 0, requestId, userId)
 		end)
 	end
 
 end
-

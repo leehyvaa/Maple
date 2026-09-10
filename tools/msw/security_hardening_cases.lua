@@ -97,7 +97,7 @@ local function resetMarket()
     owner.PlayerComponent.ProfileCode='owner-profile'
     owner.PlayerComponent.Nickname='public nickname'
     owner.destroyed=nil
-    manager.LoadComplete,manager.LoadSucceeded=true,true
+    manager.LoadComplete,manager.LoadSucceeded,manager.RequestReady=true,true,true
     local initial={schemaVersion=4,dataVersion=1,gold=1000,wallet={},appliedOps={schemaVersion=1},appliedOpOrder={'__ORDER_SENTINEL__'},financialOps={schemaVersion=1},financialOpOrder={'__ORDER_SENTINEL__'}}
     resource:Hydrate(_HttpService:JSONEncode(initial))
     savedPayload=resource.PayloadJson
@@ -446,13 +446,13 @@ local applied = 0
 local nativeSaleReads = 0
 _WorldShopService = {GetProductAndWait=function() nativeSaleReads=nativeSaleReads+1;return {Status='End'} end}
 _LogStorageService = {LogPurchaseInfo=function() end}
-_SeasonPassApplicationLogic.ApplyWorldShopCrystalPurchase=function(self,entity,purchaseId,productId)
+_CommerceApplicationLogic.ApplyWorldShopCrystalPurchase=function(self,entity,purchaseId,productId)
     applied=applied+1
     return {ok=true,duplicate=true,mutated=false}
 end
 check(_WorldShopEntitlementAdapterLogic:ProcessPurchase({UserId='owner-user',ProductId=disabledId,PurchaseId='purchase-one'}), 'trusted callback reaches receipt reconciliation after sale ends')
 check(applied==1 and nativeSaleReads==0, 'sale availability is not used to reject paid delivery')
-_SeasonPassApplicationLogic.ApplyWorldShopCrystalPurchase=function() return {ok=false,code='SAVE_FAILED'} end
+_CommerceApplicationLogic.ApplyWorldShopCrystalPurchase=function() return {ok=false,code='SAVE_FAILED'} end
 check(not _WorldShopEntitlementAdapterLogic:ProcessPurchase({UserId='owner-user',ProductId=disabledId,PurchaseId='purchase-one'}), 'failed fulfillment is not acknowledged to platform')
 
 -- Registration errors keep player bridges closed; joins do not reset established token buckets.
@@ -588,13 +588,14 @@ do
     local queue = {items={{id='waiting'}},processing=true}
     support._T.requestQueues = {['leave-owner']=queue}
     support._T.requestRateBuckets = {['leave-owner']={total={tokens=0}}}
-    local manager = {SaveDirtyAndWait=function(self,reason)
+    local coordinator = {FlushOnLeave=function(self)
+        local reason = 'USER_LEAVE'
         check(reason=='USER_LEAVE' and #queue.items==0 and support._T.requestRateBuckets['leave-owner']==nil, 'logout releases queued work and tokens before save')
         saved=true
     end}
     leaveOwner.GetComponent=function(self,name)
         if name=='script.GameRequestBridgeComponent' then return bridge end
-        if name=='script.PlayerDBManagerComponent' then return manager end
+        if name=='script.PlayerSaveCoordinatorComponent' then return coordinator end
     end
     bridge.Entity=leaveOwner
     _UserService={GetUserEntityByUserId=function()return leaveOwner end}

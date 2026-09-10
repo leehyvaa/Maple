@@ -36,6 +36,7 @@ script RuleCodexUILogic extends Logic
 		if not _AutoBattlerAdoptionCatalogLogic:EnsureHelpLoaded() then return end
 		local roots = _UIScreenStateLogic:GetModalRootMap()
 		for contextKey, _ in pairs(_AutoBattlerAdoptionCatalogLogic.ContextBindings) do
+			if self.ContextPanels[contextKey] ~= nil then continue end
 			local rootPath = roots[contextKey]
 			if rootPath == nil then continue end
 			local root = _EntityService:GetEntityByPath(rootPath)
@@ -86,6 +87,11 @@ script RuleCodexUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Removes inline help immediately on a screen transition and scopes shared-root buttons.
+		self._T.bindRetry = (self._T.bindRetry or 0) - math.max(0, delta)
+		if self._T.bindRetry <= 0 then
+			self._T.bindRetry = 1
+			if self.ContextPanels[_UIScreenStateLogic.CurrentScreen] == nil then self:BindContextPanels() end
+		end
 		if self.OpenContextKey ~= "" and (not _UITransitionStatusLogic:IsIdle()
 			or _UIScreenStateLogic.CurrentScreen ~= self.OpenContextKey) then self:CloseContext() end
 		for key, entry in pairs(self.ContextPanels) do

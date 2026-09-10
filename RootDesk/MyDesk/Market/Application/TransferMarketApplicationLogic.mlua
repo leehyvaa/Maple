@@ -29,9 +29,34 @@ script TransferMarketApplicationLogic extends Logic
 				return loaded
 			end
 			local state = _TransferMarketLogic:NormalizeState(_TransferMarketStorageLogic:CloneJsonTable(loaded.state))
+			if action == "RESERVE_RELEASE" then
+				local key = _TransferMarketStorageLogic:RetiredReleaseKey(args.sellerProfileCode, args.operationId)
+				local prior = _TransferMarketStorageLogic:ReadRetiredRecord(args.sellerProfileCode, key)
+				if not prior.ok then return prior end
+				if not prior.missing then return { ok = false, code = "OPERATION_ALREADY_TERMINAL" } end
+			end
+			if action == "RECONCILE_RELEASES" then
+				args.retiredCommittedIds = {}
+				for listingId, _ in pairs(args.committedIds or {}) do
+					if state.listings[listingId] == nil then
+						local prior = _TransferMarketStorageLogic:ReadRetiredRecord("", "retired:" .. listingId)
+						if not prior.ok then return prior end
+						if not prior.missing and prior.record.sellerProfileCode == args.profileCode then
+							args.retiredCommittedIds[listingId] = true
+						end
+					end
+				end
+			end
+			-- Archive only terminal facts already committed in the loaded CAS version.
+			local retired = _TransferMarketLogic:PlanRetiredListings(state)
 			local result = _TransferMarketLogic:ApplyAction(state, action, args, nowUtcMs)
 			result.state = result.state or state
 			result.durable = loaded.durable == true
+			if action ~= "BID" and action ~= "RESERVE_RELEASE" then
+				local archived = _TransferMarketStorageLogic:ArchiveRetiredRecords(retired)
+				if not archived.ok then return archived end
+				if _TransferMarketLogic:CompactRetiredState(result.state, retired, nowUtcMs) then result.mutated = true end
+			end
 			if not result.mutated then
 				return result
 			end

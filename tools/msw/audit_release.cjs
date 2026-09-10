@@ -943,7 +943,7 @@ for(const [script,failureCode] of regressionScripts){
   const scriptPath=path.join(root,"tools","msw",script);
   if(!fs.existsSync(scriptPath)){failures.push(`REGRESSION_SCRIPT_MISSING:${script}`);continue;}
   try{
-    execFileSync(process.execPath,[scriptPath],{cwd:root,stdio:"pipe"});
+    execFileSync(process.execPath,[scriptPath, ...(/^audit_priority[12]_adoption\.cjs$/.test(script) ? ["--skip-integration"] : [])],{cwd:root,stdio:"pipe"});
   }catch(error){
     failures.push(failureCode);
   }

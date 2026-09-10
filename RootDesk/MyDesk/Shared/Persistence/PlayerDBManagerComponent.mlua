@@ -1,5 +1,6 @@
 @Component
 script PlayerDBManagerComponent extends Component
+	property boolean RequestReady = false
 
 	property boolean LoadComplete = false
 
@@ -181,6 +182,7 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		self.LoadAttempt += 1
+		self.RequestReady = false
 		self.IsLoading = true
 		self.LoadComplete = false
 		self.LoadSucceeded = false
@@ -333,6 +335,7 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		self:EnsureAutosaveTimer()
+		self.RequestReady = true
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 			.. " storage=ProfileCode owner=ProfileCode")
@@ -545,6 +548,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void BlockUnsafeSaves(string reason)
 		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		self.RequestReady = false
 		self.LoadComplete = false
 		self.LoadSucceeded = false
 		self.IsLoading = false
@@ -556,6 +560,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void FailLoad(string reason)
 		-- Resets load state, schedules an eligible jittered retry, or escalates a terminal failure.
+		self.RequestReady = false
 		self.IsLoading = false
 		self.LoadComplete = false
 		self.LoadSucceeded = false

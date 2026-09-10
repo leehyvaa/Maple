@@ -4,7 +4,7 @@ script GameRequestBridgeMarketLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that market-scoped bridge routing is registered before RPC handling begins.
-		log("DE-ARCH GAME_REQUEST_BRIDGE_MARKET_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_MARKET_READY") end
 	end
 
 	@ExecSpace("Server")
@@ -32,7 +32,7 @@ script GameRequestBridgeMarketLogic extends Logic
 			local userId = callerUserId
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 			if authCode ~= "OK" then
-				s:ReceiveResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId)
+				s:SendLegacyResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId)
 				return
 			end
 			s:SendApplicationResult("ReleaseCharacter", _TransferMarketApplicationLogic:ReleaseCharacter(

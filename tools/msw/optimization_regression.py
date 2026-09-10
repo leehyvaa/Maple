@@ -39,6 +39,8 @@ class Harness:
             }
             _ChampionsLeagueCatalogLogic = {GetRuleInteger = function() return 128 end}
         """)
+        self.load("DiagnosticLogLogic")
+        self.lua.globals()._DiagnosticLogLogic._T = self.lua.table()
         self.load("MasterDataValueLogic")
         self.load("DeterministicRandomLogic")
 
@@ -96,7 +98,7 @@ class Harness:
             if only is None or head[2] in only:
                 # Only compound arithmetic on simple locals/fields is used in these methods.
                 text = "\n".join(body)
-                text = re.sub(r"\b([\w.]+)\s*([+\-])=", lambda m: f"{m[1]} = {m[1]} {m[2]}", text)
+                text = re.sub(r"\b([\w.]+(?:\[[^\]\n]+\])?)\s*([+\-])=", lambda m: f"{m[1]} = {m[1]} {m[2]}", text)
                 chunks.append(f"function _{name}:{head[2]}({','.join(names)})\n{text}\nend")
             i += 1
         self.lua.execute("\n".join(chunks), name=str(path))
@@ -168,6 +170,184 @@ def replay_fixture():
 
 
 class OptimizationTests(unittest.TestCase):
+    def test_actual_combat_injury_risk_retirement_and_duplicate(self):
+        h = Harness()
+        for name in ["FixedPointMathLogic", "ExplorationPartyHpDomainLogic", "ExplorationCombatDefeatDomainLogic"]:
+            h.load(name)
+        h.lua.execute('''
+            _AsyncSnapshotLogic=_MasterDataValueLogic
+            _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId="B"} end}
+            _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function() return true end}
+            _ManualExplorationPartyDomainLogic={ApplyForcedRoutExit=function() return {ok=true} end,
+                AfterPartyRelocated=function(_,run,party,node) party.nodeId=node end}
+            local policy={schemaVersion=2,algorithm="player-combat-injury-v2",bpFull=10000,
+                hpFloorBp=3000,retainedRewardBp=3000,vitBaseline=10,vitPointResistBp=200,
+                vitResistCapBp=4000,luckBaseline=10,luckPointResistBp=100,luckResistCapBp=2000,
+                totalResistCapBp=6000,baseRiskBp={MONSTER_DEFEAT=2500,RIVAL_DEFEAT=2500,BOSS_FAILURE=5000}}
+            local run={combatDefeatPolicy=policy,seed=1}
+            local party={partyId="P",nodeId="A",snapshots={{characterId="a",stats={vit=10,luck=10}}},memberHpBp={a=0}}
+            local d=_ExplorationCombatDefeatDomainLogic
+            _DeterministicRandomLogic.HashV1=function() return 0 end
+            for _,case in ipairs({{10,10,0,2500},{15,15,0,2125},{30,30,5000,1000}}) do
+                party.snapshots[1].stats={vit=case[1],luck=case[2]}; party.snapshots[1].injuryResistBp=case[3]
+                local built=d:BuildRegularCombatDefeatPlan(run,party,"risk","MONSTER","MONSTER_DEFEAT",nil)
+                assert(built.ok and built.plan.riskRows[1].finalRiskBp==case[4])
+                local boss=d:BuildRegularCombatDefeatPlan(run,party,"boss","BOSS","BOSS_FAILURE",nil)
+                assert(boss.plan.riskRows[1].finalRiskBp==case[4]*2)
+            end
+            local first=d:ApplyRegularCombatDefeat(run,party,"one","MONSTER","MONSTER_DEFEAT",nil)
+            assert(first.ok and not first.outcome.routed and party.snapshots[1].injurySeverity=="LIGHT")
+            assert(party.memberHpBp.a==3000)
+            local duplicate=d:ApplyRegularCombatDefeat(run,party,"one","MONSTER","MONSTER_DEFEAT",nil)
+            assert(duplicate.ok and duplicate.duplicate and not duplicate.outcome.routed)
+            local second=d:ApplyRegularCombatDefeat(run,party,"two","MONSTER","MONSTER_DEFEAT",nil)
+            assert(second.ok and second.outcome.routed)
+            party.snapshots[1].injurySeverity="HEAVY"
+            assert(d:BuildRegularCombatDefeatPlan(run,party,"heavy","MONSTER","MONSTER_DEFEAT",nil).plan.routed)
+        ''')
+
+    def test_actual_rival_plunder_capacity_and_rounding(self):
+        h = Harness()
+        h.load("ManualExplorationRivalPlunderPolicyLogic", {"BuildRivalPlunderPlan"})
+        h.lua.execute('''
+            local p=_ManualExplorationRivalPlunderPolicyLogic
+            p.ValidateRivalPlunderPolicy=function(_,policy) return {ok=true,policy=policy} end
+            _ManualRewardSummaryDomainLogic={GetOrderedResourceIds=function() return {"ORE"} end,
+                CreateRecoveredResources=function() return {ORE=0} end}
+            _TreasureChestDomainLogic={HasKey=function() return false end}
+            local run={seed=1,rivalPlunderPolicy={schemaVersion=1,bpFull=10000,supplyBp=10000,itemBp=5000}}
+            local winner={partyId="W",supply=95,maxSupply=100}
+            local loser={partyId="L",supply=100,recoveredResources={ORE=25}}
+            local result=p:BuildRivalPlunderPlan(run,winner,loser,"battle")
+            assert(result.ok and result.plan.supplyAmount==5 and result.plan.itemUnits==12 and result.plan.resources.ORE==12)
+            assert(winner.supply==95 and loser.recoveredResources.ORE==25)
+            loser.supply=0
+            assert(p:BuildRivalPlunderPlan(run,winner,loser,"battle").plan.supplyAmount==0)
+        ''')
+
+    def test_personality_actual_selector_boundaries_and_detached_snapshot(self):
+        h = Harness()
+        h.load("PersonalityCatalogLogic", {"CopyValue", "GetDefinition", "GetWeightedDefinitionSnapshot"})
+        h.load("PersonalityPolicyLogic", {"SelectTag"})
+        h.lua.execute('''
+            local c = _PersonalityCatalogLogic
+            c.EnsureLoaded = function() return true end
+            c.WeightedDefinitions = {{tag="A",weight=2},{tag="B",weight=3}}
+            c.DefinitionsByTag = {A=c.WeightedDefinitions[1], B=c.WeightedDefinitions[2]}
+            c.TotalWeight = 5
+            local p = _PersonalityPolicyLogic
+            p.EnsureLoaded = function() return true end
+            local rng = _DeterministicRandomLogic.LegacyFacilityRollV1
+            for _, seed in ipairs({-100000,-1,0,1,100000}) do
+                assert(p:SelectTag(seed) == p:SelectTag(seed))
+            end
+            _DeterministicRandomLogic.LegacyFacilityRollV1 = function(_, seed) return seed end
+            assert(p:SelectTag(0)=="A" and p:SelectTag(1)=="A")
+            assert(p:SelectTag(2)=="B" and p:SelectTag(4)=="B")
+            local snapshot = c:GetWeightedDefinitionSnapshot()
+            snapshot.definitions[1].weight=999; snapshot.totalWeight=999
+            local definition = c:GetDefinition("A"); definition.tag="CHANGED"
+            assert(c:GetWeightedDefinitionSnapshot().definitions[1].weight==2)
+            assert(c:GetDefinition("A").tag=="A" and c.TotalWeight==5)
+            c.TotalWeight=0; assert(p:SelectTag(0)=="")
+        ''')
+
+    def test_actual_manual_failure_clears_command_and_movement(self):
+        h = Harness()
+        h.load("ManualExplorationRequestViewPolicyLogic")
+        h.lua.execute('''
+            _ManualExplorationActivityPresenterLogic={FormatRequestError=function(_,code) return code end}
+            local p=_ManualExplorationRequestViewPolicyLogic
+            local state={requestPhase="COMMAND:WAIT",pendingMoveFrom="A",pendingMoveTo="B",pendingCommandResult={}}
+            local plan=p:ProcessLoadOperationFailure("ManualCommand","REQUEST_FAILED",state,{})
+            assert(p:GetPendingCommand(state.requestPhase)=="")
+            assert(state.pendingMoveFrom=="" and state.pendingMoveTo=="")
+            assert(state.pendingCommandResult==nil and plan.action=="RENDER")
+        ''')
+
+    def test_actual_auto_claim_rejects_incomplete_settlement(self):
+        h = Harness()
+        h.load("ExplorationSettlementApplicationLogic", {"ClaimAuto"})
+        h.lua.execute('''
+            _PersistenceUnitOfWorkLogic={Begin=function() return {ok=true} end}
+            _PersistenceDomainRegistryLogic={}
+            DateTime={UtcNow={Elapsed=100}}
+            local job={jobId="J",state="SETTLEMENT",result={status="BLOCKED_USER_CHOICE"}}
+            local pending={RefreshAutoExploration=function() return {ok=true} end,
+                CreateWorkingCopy=function() return {} end,GetAutoJobFromData=function() return job end}
+            local owner={GetComponent=function(_,name)
+                if name=="script.PendingJobComponent" then return pending end
+                return {}
+            end}
+            local app=_ExplorationSettlementApplicationLogic
+            app.ClaimAutoFinalizeResponse=function(_,owner,unit,domains,data,result) return result end
+            app.ClaimAutoSettleClaimableJob=function() error("must not grant blocked or duplicate job") end
+            app.ApplyAutoCharacterMeta=function() end
+            local blocked=app:ClaimAuto(owner,"S","J","ACTION")
+            assert(not blocked.ok and blocked.code=="JOB_NOT_READY" and not blocked.mutated)
+            job.result.status="COMPLETE"
+            local duplicate=app:ClaimAuto(owner,"S","J","ACTION")
+            assert(duplicate.ok and duplicate.duplicate and not duplicate.mutated)
+        ''')
+
+    def test_unavailable_report_normalization_is_not_a_pass(self):
+        h = Harness()
+        h.load("TestingFixtureRunnerLogic", {"RunManualReportNormalizationFixture"})
+        h.lua.execute('''
+            _UserService={UserEntities={Values={}}}
+            local result=_TestingFixtureRunnerLogic:RunManualReportNormalizationFixture()
+            assert(result.cases==0 and result.skipped==1 and result.status=="NOT_RUN" and not result.ok)
+            for _,message in ipairs(logs) do assert(not string.find(message,"NORMALIZATION_OK",1,true)) end
+        ''')
+
+    def test_actual_member_hp_distribution_and_migration(self):
+        h = Harness()
+        h.load("FixedPointMathLogic")
+        h.load("ExplorationPartyHpDomainLogic")
+        h.lua.execute('''
+            local hp=_ExplorationPartyHpDomainLogic
+            local distributed=hp:BuildEvenDistribution({"a","b","c"},10001)
+            assert(distributed.ok and distributed.memberHpBp.a==3334 and distributed.memberHpBp.c==3333)
+            assert(not hp:BuildEvenDistribution({"a","b"},20001).ok)
+            local canonical=hp:ValidateCanonicalSnapshots({{characterId="a"},{characterId="b"},{characterId="c"}})
+            local party={memberHpBp={a=1000},hpPercent=30}
+            local migrated=hp:BuildMigratedMap(party,canonical,false)
+            assert(migrated.ok and migrated.memberHpBp.a==1000 and migrated.memberHpBp.b==4000 and migrated.memberHpBp.c==4000)
+            assert(party.memberHpBp.b==nil)
+            party.memberHpBp.a=10000; party.hpPercent=1
+            assert(not hp:BuildMigratedMap(party,canonical,false).ok)
+            local fullParty={snapshots={{characterId="a"},{characterId="b"}},memberHpBp={a=9000,b=10000}}
+            assert(hp:ApplyPartyHpDeltaBp(fullParty,2000).ok)
+            assert(fullParty.memberHpBp.a==10000 and fullParty.memberHpBp.b==10000)
+            fullParty.memberHpBp={a=1000,b=5000}
+            assert(hp:ApplyPartyHpDeltaBp(fullParty,2000).ok)
+            assert(fullParty.memberHpBp.a==3000 and fullParty.memberHpBp.b==7000)
+        ''')
+        h.load("ManualExplorationPartyDomainLogic", {"ApplyRecoveryAttenuation"})
+        h.lua.execute('''
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                return ({MANUAL_BP_FULL=10000,MANUAL_PERCENT_FULL=100,MANUAL_WEEKLY_REST_HEALING_PERCENT=50})[key]
+            end}
+            assert(_ManualExplorationPartyDomainLogic:ApplyRecoveryAttenuation(
+                {environment={weeklyMutation={restHealingReduced=true}}},{exhaustionPenalty={healingBp=5000}},3000)==750)
+        ''')
+
+    def test_diagnostic_channels_are_opt_in_bounded_and_release_disabled(self):
+        h = Harness()
+        diag = h.load("DiagnosticLogLogic")
+        self.assertFalse(diag.ShouldLogServer(diag, "APPEARANCE"))
+        diag.ConfigureServer(diag, "APPEARANCE|SKILL")
+        self.assertFalse(diag.ShouldLogClient(diag, "APPEARANCE"))
+        self.assertFalse(diag.ShouldLogServer(diag, "GRAPH"))
+        diag.ChannelBudget = 2
+        self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
+        self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
+        self.assertFalse(diag.ShouldLogServer(diag, "SKILL"))
+        diag.ConfigureServer(diag, "SKILL")
+        self.assertTrue(diag.ShouldLogServer(diag, "SKILL"))
+        h.lua.globals().published = True
+        self.assertFalse(diag.ShouldLogServer(diag, "SKILL"))
+
     def test_archive_checksum_matches_legacy_and_bounds_byte_calls(self):
         h = Harness()
         storage = h.storage()
@@ -282,6 +462,10 @@ class OptimizationTests(unittest.TestCase):
                 self.assertTrue(archive.SaveReplay(archive, "replace", h.table(replay_fixture())).ok)
                 self.assertTrue(archive.SaveChampionshipReplay(archive, "replace", h.table({"value": False})).ok)
                 self.assertIs(archive.LoadReplay(archive, "replace").value, False)
+                if published:
+                    for index in range(1, archive.ReplayChunkCountMax + 1):
+                        part = archive.ChampionshipReplayChunkKey(archive, "replace", index)
+                        self.assertEqual(h.lua.globals().kv[part], "")
                 self.assertTrue(archive.DeleteChampionshipReplay(archive, "replace").ok)
                 self.assertIsNone(archive.LoadReplay(archive, "replace"))
                 self.assertEqual(archive.ReplayCacheBytes, 0)

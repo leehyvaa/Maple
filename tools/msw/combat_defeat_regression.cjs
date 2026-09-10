@@ -86,69 +86,7 @@ marker(injuryRules, "BOSS_FAILURE,5000,5500,true", "BOSS_BASE_RISK_PRESERVED");
 marker(injuryRules, "HIDDEN_BOSS_FAILURE,5000,5500,true", "HIDDEN_BOSS_BASE_RISK_PRESERVED");
 marker(autoRules, "RIVAL_LOSS_SUPPLY_DAMAGE,12,", "LEGACY_AUTO_SUPPLY_RULE_PRESERVED");
 
-function distribute(ids, total) {
-  if (!ids.length || total < 0 || total > ids.length * 10000) return null;
-  const quotient = Math.floor(total / ids.length);
-  const remainder = total - quotient * ids.length;
-  return Object.fromEntries(ids.map((id, index) => [id, quotient + (index < remainder ? 1 : 0)]));
-}
-assertThat(JSON.stringify(distribute(["a", "b", "c"], 10001)) === '{"a":3334,"b":3334,"c":3333}',
-  "AGGREGATE_TOTAL_EXACT_DISTRIBUTION");
-assertThat(distribute(["a", "b"], 20001) === null, "AGGREGATE_CONTRADICTION_REJECTED");
-
-function migratePartial(ids, known, averageBp) {
-  const missing = ids.filter(id => known[id] === undefined);
-  const residual = averageBp * ids.length - Object.values(known).reduce((a, b) => a + b, 0);
-  const filled = distribute(missing, residual);
-  return filled && Object.assign({}, known, filled);
-}
-assertThat(JSON.stringify(migratePartial(["a", "b", "c"], { a: 1000 }, 3000))
-  === '{"a":1000,"b":4000,"c":4000}', "PARTIAL_MIGRATION_PRESERVES_TOTAL");
-assertThat(migratePartial(["a", "b"], { a: 9000 }, 1000) === null, "PARTIAL_MIGRATION_FAILS_CLOSED");
-
-function applyDelta(values, delta) { return values.map(value => Math.max(0, Math.min(10000, value + delta))); }
-assertThat(applyDelta([9000, 10000], 2000).join(",") === "10000,10000", "WAIT_CAP");
-assertThat(applyDelta([1000, 5000], 2000).join(",") === "3000,7000", "WAIT_NORMAL_HEAL");
-assertThat(Math.floor(3000 * 50 / 100 * 5000 / 10000) === 750, "WAIT_WEEKLY_AND_EXHAUSTION_ATTENUATION");
-
-function risk(base, vit, luck, skill) {
-  const vitResist = Math.min(4000, Math.max(0, vit - 10) * 200);
-  const luckResist = Math.min(2000, Math.max(0, luck - 10) * 100);
-  const total = Math.min(6000, vitResist + luckResist + Math.max(0, skill));
-  return Math.floor(base * (10000 - total) / 10000);
-}
-assertThat(risk(2500, 10, 10, 0) === 2500, "RISK_BASE");
-assertThat(risk(2500, 30, 30, 5000) === 1000, "RISK_TOTAL_CAP");
-assertThat(risk(2500, 15, 15, 0) === 2125, "RISK_MULTIPLICATIVE_REDUCTION");
-assertThat(risk(5000, 10, 10, 0) === 5000, "BOSS_RISK_BASE");
-assertThat(risk(5000, 30, 30, 5000) === 2000, "BOSS_RISK_TOTAL_CAP");
-assertThat(risk(5000, 15, 15, 0) === 4250, "BOSS_RISK_MULTIPLICATIVE_REDUCTION");
-
-function v2Loss(state, key, rolledLight) {
-  if (state.processed.has(key)) return state.processed.get(key);
-  const preExisting = state.injuries.some(value => value === "LIGHT" || value === "HEAVY");
-  state.hp = state.hp.map(value => Math.max(3000, value));
-  if (rolledLight) state.injuries = state.injuries.map(value => value === "NONE" ? "LIGHT" : value);
-  const outcome = { retired: preExisting, newLight: rolledLight ? 1 : 0 };
-  state.processed.set(key, outcome);
-  return outcome;
-}
-const first = { hp: [0], injuries: ["NONE"], processed: new Map() };
-assertThat(v2Loss(first, "one", true).retired === false && first.injuries[0] === "LIGHT",
-  "NEW_LIGHT_SAME_LOSS_CONTINUES");
-assertThat(v2Loss(first, "two", false).retired === true, "PREEXISTING_LIGHT_NEXT_LOSS_RETIRES");
-const heavy = { hp: [0], injuries: ["HEAVY"], processed: new Map() };
-assertThat(v2Loss(heavy, "heavy", false).retired === true, "PREEXISTING_HEAVY_RETIRES");
-const duplicate = { hp: [0], injuries: ["NONE"], processed: new Map() };
-const firstOutcome = v2Loss(duplicate, "same", true);
-const repeatedOutcome = v2Loss(duplicate, "same", false);
-assertThat(firstOutcome === repeatedOutcome && duplicate.injuries[0] === "LIGHT", "DUPLICATE_BATTLE_KEY_IDEMPOTENT");
-
-function transfer(loserSupply, winnerSupply, winnerMax, itemTotal) {
-  return { supply: Math.min(loserSupply, winnerMax - winnerSupply), items: Math.floor(itemTotal * 0.5) };
-}
-assertThat(transfer(100, 95, 100, 25).supply === 5, "PLUNDER_SUPPLY_CAPACITY");
-assertThat(transfer(0, 0, 100, 25).items === 12, "PLUNDER_HALF_ITEM_FLOOR");
+// Behavioral coverage executes the actual mLua methods in optimization_regression.py.
 assertThat(!autoCombat.includes("BuildRivalPlunderPlan"), "MONSTER_PATH_NO_PLUNDER");
 assertThat(!runDomain.includes("hpPercent = initialPartyRequest.percentCap, combatDefeatCount = 0"),
   "NEW_RUN_NO_V2_COUNTER");

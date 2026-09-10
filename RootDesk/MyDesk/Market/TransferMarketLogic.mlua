@@ -310,6 +310,27 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean PruneUnbidSystemListings(table state)
+		-- Unbid generated rows have no seller, paid bid, acquisition or release receipt to retain.
+		local removed = {}
+		for id, listing in pairs(state.listings) do
+			if type(listing) == "table" and listing.sourceType == "SYSTEM_DAILY" and listing.state == "DELETED"
+				and (listing.currentBid or 0) == 0 and (listing.currentBidderProfileCode or "") == ""
+				and (listing.sellerProfileCode or "") == "" then
+				local hasReceipt = false
+				for key, _ in pairs(listing.appliedOps or {}) do if key ~= "schemaVersion" then hasReceipt = true end end
+				if not hasReceipt then removed[id] = true end
+			end
+		end
+		if next(removed) == nil then return false end
+		for id, _ in pairs(removed) do state.listings[id] = nil end
+		for index = #state.listingOrder, 1, -1 do
+			if removed[state.listingOrder[index]] then table.remove(state.listingOrder, index) end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ProcessDueListings(table state, integer nowUtcMs)
 		-- Finalizes expired listings and creates their refund acquisition and mail side effects.
 		local changed = false
@@ -332,6 +353,76 @@ script TransferMarketLogic extends Logic
 				end
 			end
 		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PlanRetiredListings(table state)
+		-- Pending rights and unacknowledged bids keep their source listing reachable.
+		local protected, records = {}, {}
+		for _, groups in ipairs({ state.refunds, state.acquisitions }) do
+			for _, rows in pairs(groups or {}) do
+				if type(rows) == "table" then
+					for _, row in ipairs(rows) do
+						if row.state == "PENDING" then protected[row.listingId] = true end
+					end
+				end
+			end
+		end
+		for _, receipt in pairs(state.bidOperations or {}) do
+			if type(receipt) == "table" then
+				local decodedOk, fingerprint = pcall(function() return _HttpService:JSONDecode(receipt.fingerprint or "") end)
+				if not decodedOk or type(fingerprint) ~= "table" then return {} end
+				if type(fingerprint[2]) ~= "string" or fingerprint[2] == "" then return {} end
+				protected[fingerprint[2]] = true
+			end
+		end
+		for id, listing in pairs(state.listings) do
+			if type(listing) == "table" and not protected[id]
+				and (listing.state == "DELETED" or listing.state == "AWARDED") then
+				table.insert(records, { listingId = id, state = listing.state,
+					sellerProfileCode = listing.sellerProfileCode or "", releaseFingerprint = listing.releaseFingerprint or "",
+					operations = {} })
+				-- Bound each archive batch; later commands continue draining older terminal rows.
+				if #records >= 32 then break end
+			end
+		end
+		for _, record in ipairs(records) do
+			for operationId, listingId in pairs(state.appliedOps) do
+				if listingId == record.listingId then table.insert(record.operations, operationId) end
+			end
+		end
+		return records
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CompactRetiredState(table state, table archived, integer nowUtcMs)
+		-- Called only after terminal evidence was durably archived; never expires pending rights.
+		local removed, changed = {}, false
+		for _, record in ipairs(archived) do
+			removed[record.listingId] = true
+			state.listings[record.listingId] = nil
+			for _, operationId in ipairs(record.operations) do state.appliedOps[operationId] = nil end
+			changed = true
+		end
+		for index = #state.listingOrder, 1, -1 do
+			if removed[state.listingOrder[index]] then table.remove(state.listingOrder, index) end
+		end
+		for _, groups in ipairs({ state.refunds, state.acquisitions, state.mails }) do
+			for profileCode, rows in pairs(groups or {}) do
+				if type(rows) == "table" then
+					for index = #rows, 1, -1 do
+						local row = rows[index]
+						if row.state == "CLAIMED" or (groups == state.mails and row.dueDateUtcMs ~= nil and row.dueDateUtcMs <= nowUtcMs) then
+							table.remove(rows, index)
+							changed = true
+						end
+					end
+					if #rows == 0 then groups[profileCode] = nil end
+				end
+			end
+		end
+		if changed then state.version += 1 end
 		return changed
 	end
 
@@ -515,6 +606,7 @@ script TransferMarketLogic extends Logic
 		if action == "BID" then return self:ApplyRecordedBid(state, args, nowUtcMs, false) end
 		local mutated = self:ProcessDueListings(state, nowUtcMs)
 		mutated = self:EnsureDailyListings(state, nowUtcMs) or mutated
+		mutated = self:PruneUnbidSystemListings(state) or mutated
 		if action == "REFRESH" then
 			if mutated then
 				state.version += 1
@@ -611,6 +703,7 @@ script TransferMarketLogic extends Logic
 			return { ok = false, code = "MARKET_RELEASE_OWNER_INVALID", mutated = false, state = state }
 		end
 		local removed, activatedIds, cancelled, mutated = {}, {}, 0, false
+		for listingId, _ in pairs(args.retiredCommittedIds or {}) do table.insert(activatedIds, listingId) end
 		for id, listing in pairs(state.listings) do
 			if type(listing) == "table" and listing.sourceType == "USER_RELEASE"
 				and listing.sellerProfileCode == args.profileCode then

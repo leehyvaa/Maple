@@ -107,10 +107,21 @@ function computeSourcePin() {
       if (!selected.has(target)) { selected.add(target); queue.push(target); }
     }
   }
-  // Catalog lookups may choose tables dynamically; conservatively pin every catalog CSV.
+  // Preserve the transitive code boundary. Data are narrower: pin tables named by
+  // those scripts (including configurable dataset-name properties), plus an explicit
+  // escape hatch for names assembled dynamically. Display-only language preferences
+  // do not participate in the combat fingerprints.
   const dataDir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
+  const referencedText = [...selected].map(file => read(file)).join("\n");
+  const dynamicCatalogs = new Set(); // Add runtime-composed dataset names here with their caller.
+  const displayOnlyCatalogs = new Set(["LanguageOptionData"]);
   const sourceFiles = [...selected, ...fs.readdirSync(dataDir)
-    .filter(name => name.endsWith(".csv")).map(name => path.join(dataDir, name))];
+    .filter(name => name.endsWith(".csv"))
+    .filter(name => {
+      const table = name.slice(0, -4);
+      return !displayOnlyCatalogs.has(table) && (dynamicCatalogs.has(table)
+        || referencedText.includes('"' + table + '"'));
+    }).map(name => path.join(dataDir, name))];
   sourceFiles.sort();
   const payload = sourceFiles.map((filePath) => {
     let body = normalize(read(filePath));

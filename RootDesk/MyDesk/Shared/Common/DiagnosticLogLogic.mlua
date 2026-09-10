@@ -1,0 +1,47 @@
+@Logic
+script DiagnosticLogLogic extends Logic
+
+	property string ServerChannels = ""
+	property string ClientChannels = ""
+	property integer ChannelBudget = 200
+
+	@ExecSpace("ServerOnly")
+	method void ConfigureServer(string channels)
+		-- Maker-only opt-in; never adds a remotely callable diagnostics endpoint.
+		self.ServerChannels = channels
+		self._T.serverCounts = {}
+		log("DE-DIAGNOSTICS SERVER channels=" .. channels .. " budget=" .. tostring(self.ChannelBudget))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfigureClient(string channels)
+		-- Client diagnostics are independent of server configuration and gameplay settings.
+		self.ClientChannels = channels
+		self._T.clientCounts = {}
+		log("DE-DIAGNOSTICS CLIENT channels=" .. channels .. " budget=" .. tostring(self.ChannelBudget))
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ShouldLogServer(string channel)
+		-- Check before formatting a detailed message; bound output per channel until reconfigured.
+		if Environment:IsPublishedPlay() or channel == "" then return false end
+		if string.find("|" .. self.ServerChannels .. "|", "|" .. channel .. "|", 1, true) == nil then return false end
+		self._T.serverCounts = self._T.serverCounts or {}
+		local count = self._T.serverCounts[channel] or 0
+		if count >= self.ChannelBudget then return false end
+		self._T.serverCounts[channel] = count + 1
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShouldLogClient(string channel)
+		-- Warning/error and ownership logs do not pass through this optional detail gate.
+		if Environment:IsPublishedPlay() or channel == "" then return false end
+		if string.find("|" .. self.ClientChannels .. "|", "|" .. channel .. "|", 1, true) == nil then return false end
+		self._T.clientCounts = self._T.clientCounts or {}
+		local count = self._T.clientCounts[channel] or 0
+		if count >= self.ChannelBudget then return false end
+		self._T.clientCounts[channel] = count + 1
+		return true
+	end
+end
