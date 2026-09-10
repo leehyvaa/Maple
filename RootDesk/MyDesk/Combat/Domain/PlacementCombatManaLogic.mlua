@@ -51,7 +51,12 @@ script PlacementCombatManaLogic extends Logic
 	method void ExecuteSkill(table ctx, table unit)
 		-- Extension point: replace this placeholder with the future skill's effect pipeline.
 		-- No damage or rewards are invented before a real skill has been authored.
+		local target = ctx.resolveMovementTarget(unit)
+		if target ~= nil and target.team == unit.team then
+			target = ctx.selectTarget(unit, "NEAREST")
+		end
 		ctx.pushCue({type = "MANA_SKILL", tick = ctx.tick, unitId = unit.id,
+			targetId = target ~= nil and target.id or "",
 			skillId = "mana_test", castCount = unit.manaSkillCasts})
 		log("DE-MANA TEST_SKILL unit=" .. unit.id .. " casts=" .. tostring(unit.manaSkillCasts))
 	end
