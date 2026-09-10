@@ -304,7 +304,7 @@ PRACTICE = 에너지 미소비
 | `luminous_bloom_lava` | 잿불꽃 | 화산 (Lava) | 화산 테마 이벤트에서 채집 가능한 불꽃이 맺힌 광석 |
 | `luminous_bloom_snow` | 빙정꽃 | 빙하 (Snow) | 빙하 테마 이벤트에서 채집 가능한 얼지 않는 설화 |
 | `luminous_bloom_ruins` | 룬빛꽃 | 고대 유적 (Ruins) | 유적 테마 이벤트에서 채집 가능한 고대 영혼의 조각 |
-| `luminous_bloom_underwater` | 절벽 바람꽃 | 협곡 (Underwater) | 협곡 테마 이벤트에서 채집 가능한 협곡의 빛나는 꽃잎 |
+| `luminous_bloom_underwater` | 절벽 바람꽃 | 협곡 (Canyon) | 협곡 테마 이벤트에서 채집 가능한 협곡의 빛나는 꽃잎 |
 
 ### 2.4 공통 드롭 판정 모델
 

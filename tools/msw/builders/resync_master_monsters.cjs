@@ -39,7 +39,7 @@ const SOURCE_THEME_BY_RUNTIME = {
   LAVA: "volcano",
   RUINS: "ruins",
   SNOW: "glacier",
-  UNDERWATER: "underwater",
+  CANYON: "canyon",
 };
 
 function fail(message) {

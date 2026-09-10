@@ -118,7 +118,7 @@ const choiceLabelKo = {
   synchronize: "동기화",
   rescue: "구조",
   sprint: "전력 질주",
-  maintain: "공기주머니 정비",
+  maintain: "등반 장비 정비",
   gather: "채집한다",
   pry: "보관함 개봉",
 };
@@ -141,7 +141,7 @@ const eventIds = uniqueBy(eventsSource, "id", "event");
 const trapIds = uniqueBy(trapsSource, "id", "trap");
 const validMonsterGrades = new Set(["LOW", "MID", "HIGH", "TOP"]);
 const validRanks = new Set(["NORMAL", "ELITE", "BOSS"]);
-const validMonsterThemes = new Set(["forest", "volcano", "ruins", "glacier", "underwater"]);
+const validMonsterThemes = new Set(["forest", "volcano", "ruins", "glacier", "canyon"]);
 const supportedMonsterOperations = new Set([
   "DAMAGE", "APPLY_STATUS", "MODIFY_DAMAGE_REDUCTION", "MODIFY_DAMAGE_DONE_RATE",
   "MULTI_HIT_DAMAGE", "MODIFY_ALL_DAMAGE_REDUCTION_PP", "CHAIN_DAMAGE",
@@ -209,7 +209,7 @@ const runtimeThemeBySource = {
   volcano: "LAVA",
   ruins: "RUINS",
   glacier: "SNOW",
-  underwater: "UNDERWATER",
+  canyon: "CANYON",
 };
 const monsters = monstersSource.map((monster) => ({
   monsterId: monster.id,
@@ -272,10 +272,10 @@ const dungeonThemes = [
     environments: ["고열 지대와 지진 간선", "용암 단층과 지진 간선", "화산의 심장과 고열 지대", "발록의 불꽃과 용암 폭풍"],
   },
   {
-    id: "UNDERWATER",
-    names: ["산호빛 침수 통로", "가라앉은 신전", "심해 산호 성채", "레비아탄의 해구"],
+    id: "CANYON", stableId: "UNDERWATER",
+    names: ["바람깎인 절벽길", "칼바람 협곡", "폭풍의 첨봉", "천공룡의 둥지"],
     powers: [2700, 5000, 8100, 12200],
-    environments: ["산호 지대와 이동 보급 소모", "침수 신전과 조류", "심해 수압과 전류", "레비아탄의 해구와 강한 수압"],
+    environments: Array(4).fill("깎아지른 절벽과 강풍·비행형 몬스터·높은 회피율"),
   },
 ];
 
@@ -283,13 +283,13 @@ const dungeonThemes = [
 // sequence were all frozen before the catalog order above was settled, so they still ship as
 // FOREST -> LAVA -> SNOW -> RUINS -> UNDERWATER. Reusing `dungeonThemes` for those tables silently
 // rewrites their row order, which is why this list is explicit rather than derived.
-const legacyThemeOrder = ["FOREST", "LAVA", "SNOW", "RUINS", "UNDERWATER"];
+const legacyThemeOrder = ["FOREST", "LAVA", "SNOW", "RUINS", "CANYON"];
 
 const dungeons = [];
 const dungeonMonsterPoolRows = [];
 for (const grade of dungeonGrades) {
   for (const theme of dungeonThemes) {
-    const dungeonId = `DUN_${grade.prefix}_${theme.id}`;
+    const dungeonId = `DUN_${grade.prefix}_${theme.stableId || theme.id}`;
     const sizeSummary = grade.nodeCount === 39 ? "39노드·외곽 4개 출발점" : grade.nodeCount === 49 ? "49노드·외곽 6개 출발점" : "59노드·외곽 8개 출발점";
     dungeons.push({
       dungeonId,
@@ -361,7 +361,7 @@ const supportedEventOperations = new Set([
   "REMOVE_ALL_TRACES", "RESOURCE_FLAT", "RESOURCE_FLAT_CHANCE", "RESOURCE_RANGE", "RESOURCE_RATE_LOSS",
   "REVEAL_MAP_FIELDS", "REVEAL_NEXT_NODE_TYPE", "REVEAL_NODES", "ROLL_EQUIPMENT_DROP",
   "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST", "ROLL_INJURY", "RUN_MODIFIER", "START_ELITE_ENCOUNTER",
-  "START_MONSTER_ENCOUNTER", "SUPPLY_FLAT", "TARGET_MAX_HP_DAMAGE_RATE", "WEIGHTED_REWARD",
+  "START_MONSTER_ENCOUNTER", "MOBILITY_FLAT", "SUPPLY_FLAT", "TARGET_MAX_HP_DAMAGE_RATE", "WEIGHTED_REWARD",
   "TRIGGER_EARTHQUAKE", "GRANT_TREASURE_KEY", "EMPOWER_BOSS",
 ]);
 function validateEventOperations(operations, label) {
@@ -435,7 +435,7 @@ for (const event of eventsSource) {
 const legacyOrderedDungeons = [];
 for (const grade of dungeonGrades) {
   for (const themeId of legacyThemeOrder) {
-    const dungeon = dungeons.find((candidate) => candidate.dungeonId === `DUN_${grade.prefix}_${themeId}`);
+    const dungeon = dungeons.find((candidate) => candidate.gradeOrder === grade.order && candidate.themeId === themeId);
     assert(dungeon !== undefined, `legacy dungeon order references unknown dungeon DUN_${grade.prefix}_${themeId}`);
     legacyOrderedDungeons.push(dungeon);
   }
@@ -510,7 +510,7 @@ const trapPoolThemes = legacyThemeOrder.map((id) => {
 const trapPoolRows = [];
 for (const sourcePool of eventMaster.trap_pools || []) {
   for (const theme of trapPoolThemes) {
-    const poolId = `trap_pool_${theme.id.toLowerCase()}`;
+    const poolId = `trap_pool_${(theme.stableId || theme.id).toLowerCase()}`;
     for (const entry of sourcePool.entries || []) {
       assert(trapIds.has(entry.trap_id), `${sourcePool.id} references missing trap ${entry.trap_id}`);
       requiredNumber(entry.weight, `${sourcePool.id}:${entry.trap_id}.weight`, { integer: true, min: 1 });

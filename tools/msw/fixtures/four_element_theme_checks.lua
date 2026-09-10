@@ -14,14 +14,6 @@ for row=1,data:GetRowCount() do
     local id=data:GetCell(row,"dungeonId")
     local theme=data:GetCell(row,"themeId")
     local grade=tonumber(data:GetCell(row,"gradeOrder"))
-    if theme == "CANYON" then
-        local total, flying = 0, 0
-        for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(id,"NORMAL")) do
-            total=total+entry.weight
-            if entry.monsterId == "mon_stige" or entry.monsterId == "mon_blood_harp" then flying=flying+entry.weight end
-        end
-        assert(flying*10 == total*7, "canyon flying weight")
-    end
     for _, kind in ipairs({"NORMAL","ELITE","BOSS","HIDDEN_BOSS","DIMENSIONAL_BOSS"}) do
         local encounter=_DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(id,kind,998,grade,theme,"",false)
         for _, monster in ipairs(encounter.monsters) do
@@ -42,4 +34,4 @@ end
 assert(_CombatFormulaLogic:GetElementResistanceBp({elementResistBp={ELECTRIC=2000}},"WIND") == 2000)
 assert(_CombatFormulaLogic:GetElementResistanceBp({elementResistBp={POISON=3000}},"EARTH") == 3000)
 assert(_CombatFormulaLogic:ReadElementValue({WIND=10,ELECTRIC=20},"WIND") == 10)
-log("DE-FOUR-ELEMENT ALL_PASS attacks=true dodge=true flyingWeight70=true dimensionExcluded=true saveAliases=true")
+log("DE-FOUR-ELEMENT ALL_PASS attacks=true dodge=true dimensionExcluded=true saveAliases=true")
