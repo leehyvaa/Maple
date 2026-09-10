@@ -65,14 +65,14 @@
 | wp_ash_wand | 잿빛 완드 | Metal Wand | 83fb3aa0ec924e01bea17901b5320e26 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
 | wp_scout_dagger | 길잡이 단검 | Iron Dagger | 11ccce1ca9224050897b2d59fe14a3bf | weapon | ONE_HANDED_WEAPON | ONE_HAND_STAB | ✅ | 🟡 | stabO1 |
 | wp_guard_mace | 보초 철퇴 | Amaranthine Mace | 69a7b34c5cb24096815fe57c839577e0 | weapon | ONE_HANDED_WEAPON | ONE_HAND_BLUNT | ✅ | 🟡 | swingO1 |
-| wp_spark_rod | 전광 막대 | VIP Wand | 1d639e715ef94d688825798897380609 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_spark_rod | 돌풍 막대 | VIP Wand | 1d639e715ef94d688825798897380609 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
 | wp_frost_spear | 서리창 | Azure Spear | 9c1b15df931049939eed5ba862fb48ac | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_STAB | ✅ | 🟡 | stabT1 |
 | wp_mercenary_greatsword | 용병 대검 | Two-handed Sword | ca497c7d10034021a40d64e880bae4ae | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_SLASH | ✅ | 🟡 | swingT1 |
 | wp_runic_wand | 룬 완드 | Elemental Wand 1 | cacbebafaa7d41e18b6e65dae4e2a39a | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
 | wp_eagle_longbow | 매눈 장궁 | Battle Bow | 0b85f005a25241189d274e61c5df0cdd | twohandweapon | TWO_HANDED_WEAPON | BOW | ✅ | 🟡 | shoot1 |
 | wp_flame_blade | 화염 장검 | Blazing Sword | b788d232966444309ab2aacbf18ccb4f | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
-| wp_plague_staff | 역병 지팡이 | Skull Staff | 6b1ddc08dd1e49c0ac47cff7b5b3cc85 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
-| wp_thunder_hammer | 뇌광 망치 | 雷神之錘 | 5c301c88a8144e9a9a43f0b97f854ea7 | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_BLUNT | ✅ | 🟡 | swingT1 |
+| wp_plague_staff | 대지 지팡이 | Skull Staff | 6b1ddc08dd1e49c0ac47cff7b5b3cc85 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_thunder_hammer | 질풍 망치 | 雷神之錘 | 5c301c88a8144e9a9a43f0b97f854ea7 | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_BLUNT | ✅ | 🟡 | swingT1 |
 | wp_shadow_twinblade | 그림자 쌍검 | Raven's Wing | 43195cca18eb4ed594778f2ff7af205f | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_SLASH | ✅ | 🟡 | swingT1 |
 | wp_guardian_blade | 수호자의 검 | Adventurer's Sword | ffda73c2f0ca4a6ca82434436663a001 | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
 | wp_frost_archon_staff | 서리군주 지팡이 | Ice Flower | d528e056626a417cb48189d6730a5b03 | twohandweapon | TWO_HANDED_WEAPON | MAGIC_TWO_HAND | ✅ | 🟡 | swingO2 |

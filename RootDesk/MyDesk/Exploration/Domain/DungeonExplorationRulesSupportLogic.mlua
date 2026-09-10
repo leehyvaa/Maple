@@ -322,6 +322,17 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		party.failedGimmickRewardQualityBp = rules.failedGimmickRewardQualityBp
 		party.lastThemeAction = normalizedAction
 		if postCombatCost ~= nil then
+			-- Consume only at the eligible canyon battle boundary; read old saved charges once.
+			if _ExplorationRuleCatalogLogic:NormalizeTheme(themeId) == "CANYON" then
+				local exemptions = party.canyonPostCombatSupplyExemptions
+					or party.underwaterPostCombatSupplyExemptions or 0
+				party.underwaterPostCombatSupplyExemptions = nil
+				party.canyonPostCombatSupplyExemptions = math.max(0, exemptions)
+				if postCombatCost > 0 and exemptions > 0 then
+					postCombatCost = 0
+					party.canyonPostCombatSupplyExemptions = exemptions - 1
+				end
+			end
 			_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0) - postCombatCost))
 		elseif actionPolicy.themeEffect == "REWARD_QUALITY" then
 			party.rewardQualityBp = math.min(party.rewardQualityBp or self:BasisPoints(),

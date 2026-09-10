@@ -46,7 +46,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			rangeMilli = rangeMilli,
 			preferredRangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MELEE_PREFERRED_RANGE_MILLI"),
 			speedPerTick = _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK"),
-			attackElement = "", elementShareBp = 0, defenseElement = "" }
+			attackElement = "", elementShareBp = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -161,8 +161,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				or profile.elementShareBp
 				or equipment.elementShareBp
 				or weapon.elementShareBp
-				or 0,
-			defenseElement = snapshot.defenseElement or profile.defenseElement or "" }
+				or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -200,6 +199,10 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		-- A party-only encounter (fixture smoke rows, escort setups) carries no monsters table,
 		-- so read it through an explicit empty default instead of indexing nil.
 		local monsterSpecs = encounter.monsters or {}
+		local themeDefense = nil
+		if encounterKind == "DIMENSIONAL_BOSS" or (encounter.themeId or "") ~= "" then
+			themeDefense = _DungeonCombatCatalogLogic:BuildThemeElementDefense(encounter.themeId or "", encounterKind)
+		end
 		-- Step 19 (A-11): thirteen literal-keyed catalog rules, constant for the whole append. They were
 		-- read per monster (MONSTER_DEFAULT_RANGE_MILLI twice per monster) - the densest in-loop catalog
 		-- block in the project. Values are unchanged, so the determinism fingerprints stay byte-identical.
@@ -240,11 +243,12 @@ script HeadlessCombatUnitTargetLogic extends Logic
 					resist = spec.resist or defaultResist,
 					dodgeBp = spec.dodgeBp or 0,
 				physicalReductionBp = spec.physicalReductionBp or 0, magicReductionBp = spec.magicReductionBp or 0,
-				elementResistBp = spec.elementResistBp or {},
+				elementResistBp = themeDefense ~= nil and {} or (spec.elementResistBp or {}),
+				elementDefense = _MasterDataValueLogic:CopyValue(themeDefense or spec.elementDefense),
 				criticalBp = spec.criticalBp or 0,
 					criticalDamageBp = defaultCriticalDamageBp,
 					statusReductionBp = spec.statusReductionBp or 0,
-				vulnerableBp = basisPoints, element = spec.element or "",
+				vulnerableBp = basisPoints, element = themeDefense ~= nil and "" or (spec.element or ""),
 				attackElement = spec.attackElement or "",
 				elementShareBp = spec.elementShareBp or 0,
 					modifiers = spec.modifiers or {},
@@ -289,14 +293,22 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				or 0) + (equipmentElementResists.ICE
 				or equipment.iceResistBp
 				or 0),
-			ELECTRIC = (directElementResists.ELECTRIC
+			WIND = (directElementResists.WIND
+				or directElementResists.ELECTRIC
+				or snapshot.windResistBp
 				or snapshot.electricResistBp
-				or 0) + (equipmentElementResists.ELECTRIC
+				or 0) + (equipmentElementResists.WIND
+				or equipmentElementResists.ELECTRIC
+				or equipment.windResistBp
 				or equipment.electricResistBp
 				or 0),
-			POISON = (directElementResists.POISON
+			EARTH = (directElementResists.EARTH
+				or directElementResists.POISON
+				or snapshot.earthResistBp
 				or snapshot.poisonResistBp
-				or 0) + (equipmentElementResists.POISON
+				or 0) + (equipmentElementResists.EARTH
+				or equipmentElementResists.POISON
+				or equipment.earthResistBp
 				or equipment.poisonResistBp
 				or 0)
 		}
@@ -341,16 +353,13 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				+ (snapshot.modifiers ~= nil and ((snapshot.modifiers.damageReductionBp or 0) + (snapshot.modifiers.magicReductionBp or 0)) or 0),
 			accuracyBp = snapshot.accuracyBp or equipment.accuracyBp or 0,
 			elementAttackFlat = snapshot.elementAttackFlat or equipment.elementAttackFlat
-				or { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 },
+				or { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
 			elementResistBp = self:BuildPartyElementResists(snapshot, equipment),
 			statusReductionBp = snapshot.statusReductionBp
 				or ((stats.sense or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"))
 					* _CombatRuntimeCatalogLogic:GetInteger("SENSE_STATUS_MULTIPLIER")
 					+ (equipment.statusReductionBp or 0)),
 			vulnerableBp = basisPoints,
-			element = profile.defenseElement ~= ""
-				and profile.defenseElement
-				or (index == _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT") and "LIGHT" or ""),
 			attackElement = profile.attackElement,
 			elementShareBp = profile.elementShareBp
 		}
@@ -392,7 +401,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			physicalReductionBp = combatStats.physicalReductionBp, magicReductionBp = combatStats.magicReductionBp,
 			accuracyBp = combatStats.accuracyBp, elementAttackFlat = combatStats.elementAttackFlat,
 			elementResistBp = combatStats.elementResistBp, statusReductionBp = combatStats.statusReductionBp,
-			vulnerableBp = combatStats.vulnerableBp, element = combatStats.element,
+			vulnerableBp = combatStats.vulnerableBp,
 			attackElement = combatStats.attackElement, elementShareBp = combatStats.elementShareBp,
 			positionMilli = snapshot.positionMilli
 				or (encounterKind == "RIVAL"

@@ -173,7 +173,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 등급과 던전은 각각 단일 선택 그룹이다. 실제 `SelectedGrade` 및 `SelectedDungeon.dungeonId`와 일치하는 버튼만 선택 강조색을 사용하고, 나머지 버튼은 모두 같은 중립 배경 RUID·배경색·글자색을 사용한다.
 - hover·pressed·포커스 표현은 일시적인 입력 피드백이며 저장된 선택 강조를 대신하지 않는다. 목록의 첫 항목에 별도 배경 리소스나 정적 색상을 적용하지 않는다.
 - 등급을 변경하면 기존 던전 선택과 던전 강조를 함께 해제한다.
-- 하급 던전 배경은 `DUN_LOW_FOREST → d025b2a8ae064e9a83f73164028782fa`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`, `DUN_LOW_SNOW → d56b34dafcd94816a6ac3c81744f482a`, `DUN_LOW_UNDERWATER → 2243d962cd2547c48a4b1cfc2c0fb595`로 매핑한다.
+- 하급 던전 배경은 `DUN_LOW_FOREST → d025b2a8ae064e9a83f73164028782fa`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`, `DUN_LOW_SNOW → d56b34dafcd94816a6ac3c81744f482a`, `DUN_LOW_UNDERWATER → 87276a2477df470f89fd0488d9ce27c0`로 매핑한다.
 - 이 자산은 `sprite` 타입이며 `ExpeditionDispatchUI/ScreenRoot/Window/Content` 엔티티의 `SpriteGUIRendererComponent.ImageRUID`로 적용한다.
 - 다른 등급 선택, 취소로 1번 소대 화면 복귀, 또는 탐험 선택 화면 종료 시 `Content.ImageRUID`는 항상 `c26a3cc43a2347979a54ad4d35292271`로 복원한다. 런타임 `DataRef` 문자열을 다시 읽어 복원값으로 쓰지 않는다.
 - 던전 카드를 누르면 상세와 현재 소대 전투력을 먼저 갱신하며, 하단 `선택완료`를 눌러야 출전 대원 선택으로 이동한다.
