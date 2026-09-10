@@ -14,7 +14,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 |---|---|
 | 캐릭터 이름·생성 확률·스탯·외형 후보 | `CharacterNamePoolData.csv`, `CharacterGenerationRuleData.csv`, `ScoutGenerationBandData.csv`, `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` |
 | 캐릭터 이름 금칙어·비교 방식 | `CharacterReservedNameData.csv` |
-| 플레이어와 대원 간 호감도 레벨·기본 획득량·활동 기록·공적 기록 | `CharacterRelationshipLevelData.csv`, `CharacterRelationshipRuleData.csv` |
+| 대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 레벨·대화·효과 없음 |
 | 탐험 편성 프리셋 슬롯 수·정원·완성 인원 | `SquadRuleData.csv` |
 | 탐험대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다 |
 | 탐험대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다 |

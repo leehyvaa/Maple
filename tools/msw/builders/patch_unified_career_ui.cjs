@@ -8,7 +8,7 @@ for (const [name, label] of [['ActiveCareerButton', '현역'], ['RetiredCareerBu
   b.patchComponent(center + name, 'MOD.Core.TextGUIRendererComponent', { Text: label });
 }
 b.patchComponent('ScreenRoot/Window/Title', 'MOD.Core.TextGUIRendererComponent', {
-  Text: '대원 기록 · 호감도 · 외형',
+  Text: '대원 기록 · 충성도 · 외형',
 });
 b.text('ScreenRoot/Window/RetiredInfoText', '은퇴 대원의 공적 기록을 보관합니다.', {
   pos: [555, -15], rect_size: [440, 620], size: 28, color: '#24344D',

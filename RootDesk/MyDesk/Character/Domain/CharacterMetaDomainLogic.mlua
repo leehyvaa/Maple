@@ -216,6 +216,13 @@ script CharacterMetaDomainLogic extends Logic
 				changed = true
 			end
 		end
+		for _, entries in ipairs({ meta.retiredCareers.entries, meta.retirementSnapshots }) do
+			for _, character in pairs(entries) do
+				if type(character) == "table" and _CharacterMetaDomainSupportLogic:NormalizeCharacterLoyalty(character) then
+					changed = true
+				end
+			end
+		end
 		if self:DeduplicateGeneratedNames(data, ownerProfileCode) then
 			changed = true
 		end
@@ -273,21 +280,12 @@ script CharacterMetaDomainLogic extends Logic
 		return { ok = true, code = "OK", current = current, capacity = capacity }
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer RelationshipLevel(integer points)
-		-- Maps relationship points to the five non-combat story tiers.
-		return _CharacterRelationshipCatalogLogic:RelationshipLevel(points)
-	end
 
-	@ExecSpace("ServerOnly")
-	method integer ApplyRelationshipGain(table record, integer basePoints)
-		return _CharacterMetaDomainPolicyLogic:ApplyRelationshipGain(record, basePoints)
-	end
 
 
 	@ExecSpace("ServerOnly")
 	method void MarkRunProcessed(table meta, string runId)
-		-- Records a bounded idempotency key after all career and relationship changes are applied.
+		-- Records a bounded idempotency key after all career and loyalty changes are applied.
 		meta.processedRuns[runId] = true
 		table.insert(meta.processedRunOrder, runId)
 		local historyLimit = _CharacterRelationshipCatalogLogic:GetInteger("PROCESSED_RUN_HISTORY_LIMIT")
@@ -302,7 +300,7 @@ script CharacterMetaDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ProcessExpedition(table data, table facts)
-		-- Applies one claimed manual or settled automatic expedition to careers and player-to-character favorability.
+		-- Applies one claimed manual or settled automatic expedition to careers and player-to-character loyalty.
 		return _CharacterMetaDomainSupportLogic:BuildProcessExpedition(data, facts).ok
 	end
 
