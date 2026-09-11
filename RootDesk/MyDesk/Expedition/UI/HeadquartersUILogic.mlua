@@ -206,6 +206,7 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		_HeadquartersUIViewBindingLogic:Bind(self)
 		self:EnsureInitialized()
 	end
 
@@ -266,6 +267,7 @@ script HeadquartersUILogic extends Logic
 			end
 			self:RefreshResourceHud()
 			self:RefreshLeague()
+			_HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup(self)
 		end
 		if screenId == "CHAMPIONS" then
 			-- Opening and refreshing share one request-correlation owner.
@@ -780,6 +782,15 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		local operation = event.Action
+		if operation == "GetDispatchData" and self.CurrentScreen == "HOME"
+			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
+			self._T.entryWarmId = ""
+			if envelope.ok then
+				_HeadquartersLifecycleSupportLogic:WarmEntryAppearances(
+					_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation))
+			end
+			return
+		end
 		if operation ~= "CreateAlliance" and operation ~= "GetRunHistory"
 				and operation ~= "GetAlliance"
 				and operation ~= "JoinAlliance"

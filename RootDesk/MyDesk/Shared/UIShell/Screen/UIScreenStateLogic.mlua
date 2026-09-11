@@ -13,6 +13,8 @@ script UIScreenStateLogic extends Logic
 
 	property boolean ProductHomeWasInteractable = true
 
+	property Entity TransitionRetainedRoot = nil
+
 	@ExecSpace("ClientOnly")
 	method void SetProductSection(string section)
 		-- Stores product-home navigation state without exposing a concrete UI controller.
@@ -43,6 +45,7 @@ script UIScreenStateLogic extends Logic
 				.. " requestedEnable=" .. tostring(enabled))
 			return
 		end
+		if not enabled and entity == self.TransitionRetainedRoot then return end
 		entity.Enable = enabled
 	end
 
@@ -113,6 +116,18 @@ script UIScreenStateLogic extends Logic
 	method void LogOwnershipInvariant(string layer, string screen, integer expectedModalCount)
 		-- Emits a positive result only when measured modal ownership matches the contract.
 		local actualModalCount = self:CountEnabledModalRoots()
+		local retained = self.TransitionRetainedRoot
+		local owner = self:Find(self:ResolvePresentationRootPath(layer, screen))
+		local home = self:Find(self:ResolveModalRootPath("PRODUCT_HOME"))
+		if isvalid(retained) and retained.Enable and retained ~= owner
+			and not (self.ProductHomeUnderlay and retained == home) then
+			for _, path in ipairs(self:GetModalRootPaths()) do
+				if self:Find(path) == retained then
+					expectedModalCount += 1
+					break
+				end
+			end
+		end
 		if actualModalCount ~= expectedModalCount then
 			log_warning("DE-UI OWNER_INVARIANT_FAIL layer=" .. tostring(layer)
 				.. " screen=" .. tostring(screen)
@@ -214,7 +229,7 @@ script UIScreenStateLogic extends Logic
 		local rootPath = self:ResolveModalRootPath(screen)
 		if rootPath ~= "" then
 			local root = self:Find(rootPath)
-			if isvalid(root) then
+			if isvalid(root) and root ~= self.TransitionRetainedRoot then
 				_UIPresentationMotionLogic:PrepareScreenEnter(root)
 			end
 			self:SetEnabled(rootPath, true)

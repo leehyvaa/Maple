@@ -52,6 +52,10 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes game request bridge component and its owned runtime resources.
+		self._T.dispatchCache = {}
+		self._T.dispatchPending = {}
+		self._T.entryCacheEpoch = 0
+		self._T.entryDomainStamp = ""
 		local readyText = _PresentationCopyCatalogLogic:Text("foundation.ready")
 		if readyText == nil or readyText == "" then
 			log_error("DE-PH1 LOCALE_INVALID")
@@ -67,8 +71,11 @@ script GameRequestBridgeComponent extends Component
 		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" and self.SnapshotCacheAge < 5 then
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_HIT action=" .. tostring(requestId)
 				.. " version=" .. tostring(self.CachedSnapshotVersion))
+			local cacheAge = self.SnapshotCacheAge
+			local replayStarted = _UtilLogic.ElapsedSeconds
 			_GameRequestBridgeSupportLogic:ApplyResult(self, "Load", true, "OK", "", self.CachedSnapshotJson,
 				self.CachedSnapshotVersion, requestId)
+			self.SnapshotCacheAge = cacheAge + math.max(0, _UtilLogic.ElapsedSeconds - replayStarted)
 			return
 		end
 		log("DE-OPT CLIENT_SNAPSHOT_CACHE_MISS action=" .. tostring(requestId)
@@ -108,14 +115,22 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveVersionedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string domainStamp)
 		-- Consume metadata before publishing the ordinary screen result.
+		local waiters = _GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, ok,
+			payloadJson, currentVersion, clientActionId, domainStamp)
 		self._T.responseDomainStamp = domainStamp
 		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+		for _, waitingId in ipairs(waiters) do
+			self._T.responseDomainStamp = domainStamp
+			_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, waitingId)
+		end
 		self._T.responseDomainStamp = nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method void InvalidateSnapshotCache(string reason)
 		-- Drops the presentation snapshot cache after character-meta mutations such as InstantScout.
+		self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
+		self._T.dispatchCache = {}
 		self.SnapshotCacheValid = false
 		self.CachedSnapshotJson = ""
 		self.CachedSnapshotVersion = 0
@@ -160,6 +175,10 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Release outstanding readers and cached account projections at world-session end.
+		self._T.dispatchCache = {}
+		self._T.dispatchPending = {}
+		self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
 		local retries = self._T.loadRetries or {}
 		self._T.loadRetries = {}
 		for _, retry in pairs(retries) do
@@ -239,6 +258,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Receives a response whose clientActionId must round-trip to the owning UI request.
+		_GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, false, "", 0, clientActionId, "")
 		_GameRequestBridgeSupportLogic:ApplyResult(self,
 			operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
 	end
@@ -246,6 +266,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
 		-- Keeps legacy callers compatible while explicitly marking their result as untracked.
+		_GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, false, "", 0, "", "")
 		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, "")
 	end
 
@@ -261,6 +282,8 @@ script GameRequestBridgeComponent extends Component
 		-- Invalidates the bridge-owned cache without making the character-meta channel depend on this component.
 		if event.Topic == "CHARACTER_META_RESULT" and event.Action ~= "Snapshot"
 			and event.Action ~= "PreviewAppearance" then
+			self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
+			self._T.dispatchCache = {}
 			self.SnapshotCacheValid = false
 			self.CachedSnapshotJson = ""
 			self.CachedSnapshotVersion = 0

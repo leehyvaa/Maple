@@ -563,10 +563,19 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Updates client presentation state for prepare character avatar.
-		if not isvalid(view.CharacterAvatar) or appearance == nil then
+		if not isvalid(view.CharacterAvatar) then return end
+		view.AvatarApplySerial += 1
+		if view.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			view.AvatarSettleTimerId = 0
+		end
+		if appearance == nil then view.CharacterAvatar.Enable = false; return end
+		if _AvatarAppearanceUILogic:IsApplied(view.CharacterAvatar, appearance) then
+			view.CharacterAvatar.Enable = view.CurrentTab == "CHARACTER"
+			log("DE-OPT MAINTENANCE_AVATAR_REUSE")
 			return
 		end
-		view.AvatarApplySerial += 1
+		view.CharacterAvatar.Enable = false
 		local requestSerial = view.AvatarApplySerial
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if requestSerial ~= view.AvatarApplySerial or not view.ScreenRoot.Enable then

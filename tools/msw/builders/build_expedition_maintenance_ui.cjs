@@ -498,6 +498,12 @@ for (const shortcut of [
 }
 if (b.find("OpenButton")) b.remove("OpenButton");
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua", props: {

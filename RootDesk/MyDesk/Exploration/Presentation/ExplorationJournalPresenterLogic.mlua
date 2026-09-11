@@ -56,6 +56,16 @@ script ExplorationJournalPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetDungeonName(string dungeonName)
+		-- Keeps the map name beside the journal it belongs to, including locale changes.
+		local title = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/Journal/Title")
+		if isvalid(title) then
+			title.TextGUIRendererComponent.Text = self:Copy("title")
+				.. (dungeonName ~= "" and " - " .. dungeonName or "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method string TraceText(table trace)
 		-- Condition describes the time of passage; strength and exact HP remain undisclosed.
 		local text = self:Copy("trace." .. string.lower(trace.freshness or "UNKNOWN"))
@@ -79,7 +89,8 @@ script ExplorationJournalPresenterLogic extends Logic
 		else text = self:Copy("action." .. string.lower(row.kind or "event")) end
 		local items = {}
 		for _, item in ipairs(details.rows or {}) do
-			local label = item.displayName or item.templateId or ""
+			local label = item.displayName ~= nil and item.displayName ~= ""
+				and item.displayName or item.templateId or ""
 			if item.kind == "SUPPLY" then label = self:Copy("supply")
 			elseif item.kind == "RESOURCE_ITEM" then
 				local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(item.resourceId or "")
@@ -89,7 +100,7 @@ script ExplorationJournalPresenterLogic extends Logic
 			table.insert(items, label .. " " .. (quantity > 0 and "+" or "") .. tostring(quantity))
 		end
 		if #items > 0 then text = text .. " · " .. table.concat(items, ", ") end
-		return tostring(row.nodeId or "?") .. " - " .. text
+		return tostring(row.nodeId or "?") .. " - " .. text:gsub("\n", " · ")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -110,15 +121,20 @@ script ExplorationJournalPresenterLogic extends Logic
 		local sequence = party.journalSequence or 0
 		if sequence ~= self.Sequence then
 			local oldCount = #self.Rows
-			local position = self.Grid:GetScrollNormalizedPosition(UITransformAxis.Vertical)
-			local follow = oldCount <= 2 or position >= 0.98
+			-- A second response may arrive before OnUpdate applies the previous scroll.
+			-- Continue from its target so latest-follow and the historical reading offset survive.
+			local position = self.ScrollDue > 0 and self.ScrollTarget
+				or self.Grid:GetScrollNormalizedPosition(UITransformAxis.Vertical)
+			local pitch = math.max(1, self.Grid.CellSize.y + self.Grid.Spacing.y)
+			local viewport = self.Grid.Entity.UITransformComponent.RectSize.y
+			local follow = oldCount <= math.floor(viewport / pitch) or position >= 0.98
 			self.Rows = party.explorationJournal or {}
 			self.Sequence = sequence
 			self.Grid.TotalCount = #self.Rows
 			self.Grid:Refresh(false, true)
 			if follow then self:ScrollLatest() else
-				local oldHeight = math.max(1, oldCount * 64 - 138)
-				local newHeight = math.max(1, #self.Rows * 64 - 138)
+				local oldHeight = math.max(1, oldCount * pitch - viewport)
+				local newHeight = math.max(1, #self.Rows * pitch - viewport)
 				self.ScrollTarget = position * oldHeight / newHeight
 				self.ScrollDue = _UtilLogic.ElapsedSeconds + 0.05
 				self.Latest.Enable = true
@@ -172,7 +188,7 @@ script ExplorationJournalPresenterLogic extends Logic
 		entry.trace = trace
 		entry.entity.Enable = true
 		entry.entity.UITransformComponent.anchoredPosition = position
-		entry.entity.UITransformComponent.UIRotation = rotation
+		entry.entity.UITransformComponent.UIRotation = Vector3(0, 0, rotation)
 		local blood = entry.entity:GetChildByName("BloodDrop")
 		if isvalid(blood) then blood.Enable = key == tostring(trace.noticeId or 0) and trace.tier == "DIRECTION_AGE_AND_INJURY" and trace.injuryEvidence == true end
 		entry.entity.SpriteGUIRendererComponent.Color = trace.freshness == "OLD" and Color(0.65,0.59,0.47,0.65) or Color(1,0.88,0.62,0.95)

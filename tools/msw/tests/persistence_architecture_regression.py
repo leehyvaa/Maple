@@ -148,6 +148,7 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         self.assertEqual(8, data["dataVersion"])
 
     def _prepare_load_bridge(self):
+        self.harness.load_class("UIPresentationEventBusLogic")
         self.lua.execute(
             """
             timers, cleared, requests, results = {}, {}, {}, {}
@@ -163,11 +164,9 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
             _GameRequestBridgeSessionLogic = {
                 RequestLoad = function(self, bridge, id) table.insert(requests, id) end
             }
-            _UIPresentationEventBusLogic = {
-                Publish = function(self, topic, action, payload)
-                    table.insert(results, _HttpService:JSONDecode(payload))
-                end
-            }
+            _UIPresentationEventBusLogic.Publish = function(self, topic, action, payload)
+                table.insert(results, _HttpService:JSONDecode(payload))
+            end
             fire_timer = function(id)
                 local callback = timers[id]
                 timers[id] = nil

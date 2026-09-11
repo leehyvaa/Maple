@@ -296,6 +296,9 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		end
 		-- Outstanding reads belong to the screen visit, not the Logic lifetime. Keep button
 		-- wiring intact while invalidating replies that can arrive after another screen takes over.
+		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
+		view._T.entryWarmTimer = 0
+		view._T.entryWarmId = ""
 		view._T.hqReadIds = {}
 		view._T.hqReadScreens = {}
 		view._T.hqMutationIds = {}
@@ -309,6 +312,11 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view == nil then
 			return
 		end
+		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
+		view._T.entryWarmTimer = 0
+		view._T.entryWarmId = ""
+		view._T.entryBackgroundReady = false
+		view._T.entryBackgroundPending = false
 		view._T.hqReadIds = {}
 		view._T.hqReadScreens = {}
 		view._T.hqMutationIds = {}
@@ -410,6 +418,67 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)
 		end
 		view.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleEntryWarmup(HeadquartersUILogic view)
+		-- Defer a bounded warm-up until HOME has had time to finish its transition.
+		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
+		view._T.entryWarmTimer = _TimerService:SetTimerOnce(function()
+			view._T.entryWarmTimer = 0
+			if not view.ScreenRoot.Enable or view.CurrentScreen ~= "HOME"
+				or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME" then return end
+			local bridge = view:GetBridge()
+			if bridge == nil then return end
+			if bridge.CachedSnapshotJson ~= "" then
+				self:WarmEntryAppearances(_HttpService:JSONDecode(bridge.CachedSnapshotJson))
+			end
+			local requestId = "entry-warm-" .. _UtilLogic:NewGuid()
+			view._T.entryWarmId = requestId
+			_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, "DISPATCH_OVERVIEW", requestId)
+			-- This background is displayed before a dungeon is selected; dungeon-specific art stays lazy.
+			if view._T.entryBackgroundReady ~= true and view._T.entryBackgroundPending ~= true then
+				view._T.entryBackgroundPending = true
+				_ResourceService:PreloadAsync({ _ExpeditionDispatchBackgroundSupportLogic:GetDefaultDungeonSelectionBackgroundRuid() },
+					function(statuses)
+						view._T.entryBackgroundPending = false
+						view._T.entryBackgroundReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
+					end)
+			end
+		end, 0.35)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WarmEntryAppearances(table snapshot)
+		-- Warm the selected member, first four management rows and the current three-member squad.
+		if snapshot == nil then return end
+		local characters, byId = {}, {}
+		for _, character in ipairs(snapshot.characters or {}) do
+			if character.retired ~= true then
+				table.insert(characters, character)
+				byId[character.characterId] = character
+			end
+		end
+		if #characters == 0 then return end
+		local appearances, seen = {}, {}
+		local add = function(character)
+			if character == nil or seen[character.characterId] then return end
+			seen[character.characterId] = true
+			local appearance = character.renderAppearance or character.appearance
+			if appearance ~= nil then table.insert(appearances, appearance) end
+		end
+		table.sort(characters, function(a, b) return a.characterId < b.characterId end)
+		add(byId[_ExpeditionMaintenanceUILogic.SelectedCharacterId])
+		for index = 1, math.min(4, #characters) do add(characters[index]) end
+		local squad = (snapshot.squads or {})[1]
+		for index = 1, 3 do
+			local id = squad ~= nil and (squad.memberIds or {})[index] or nil
+			if id ~= nil then add(byId[id]) end
+		end
+		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function(loaded)
+			log("DE-OPT HOME_ENTRY_ASSETS ready=" .. tostring(loaded) .. " characters=" .. tostring(#appearances)
+				.. " fullRosterPreload=false")
+		end)
 	end
 
 end

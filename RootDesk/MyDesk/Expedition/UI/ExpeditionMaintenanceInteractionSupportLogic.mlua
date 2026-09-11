@@ -159,6 +159,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			return
 		end
 		view._T.maintenanceLoadId = ""
+		view._T.maintenanceLoadQueued = false
+		view._T.maintenancePendingPayload = nil
+		view._T.maintenanceLoading = false
 		view._T.maintenanceRequestIds = {}
 		view.PendingReleaseVersion = 0
 		view.PendingCharacterAction = ""
@@ -174,6 +177,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 		view._T.maintenanceLoadId = ""
+		view._T.maintenanceLoadQueued = false
+		view._T.maintenancePendingPayload = nil
+		view._T.maintenanceLoading = false
 		view._T.maintenanceRequestIds = {}
 		view.PendingReleaseVersion = 0
 		view.PendingCharacterAction = ""
@@ -343,6 +349,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local tab = view.CurrentTab
 		local character = view:FindCharacter()
 		if character == nil and tab ~= "INSTRUCTOR" then
+			if isvalid(view.CharacterAvatar) then view.CharacterAvatar.Enable = false end
 			return
 		end
 		if tab ~= "SPECIAL" then
@@ -360,6 +367,13 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				unassignButton = view.SelectedInstructorUnassignButton,
 			})
 		elseif tab == "CHARACTER" or tab == "EQUIPMENT" then
+			if tab == "CHARACTER" and view._T.characterRenderedSnapshot == view.Snapshot
+				and view._T.characterRenderedId == view.SelectedCharacterId then
+				view:PrepareCharacterAvatar(character.renderAppearance or character.appearance)
+				log("DE-OPT MAINTENANCE_CHARACTER_VIEW_REUSE")
+				return
+			end
+			view._T.characterRenderedSnapshot = nil
 			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
 				view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
 				view.CharacterIds, view.CharacterIndex)
@@ -396,6 +410,10 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				engravingButton = view.EngravingButton,
 				isEquipmentTab = tab == "EQUIPMENT"
 			})
+			if tab == "CHARACTER" then
+				view._T.characterRenderedSnapshot = view.Snapshot
+				view._T.characterRenderedId = view.SelectedCharacterId
+			end
 		elseif tab == "GROWTH" then
 			view:RenderGrowth()
 			view:RenderDamageReduction()
@@ -415,12 +433,15 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Opens behind an avatar cover while all owned appearances are warmed into the session cache.
+		-- Reopen the retained view; only changed appearances need a new preload/settle cycle.
 		view.ReturnRoute = "PRODUCT_HOME"
 		view._T.maintenanceRequestIds = {}
 		view.PendingReleaseVersion = 0
 		view.PendingCharacterAction = ""
 		view.ScreenRoot.Enable = true
+		view._T.maintenanceOpenedAt = _UtilLogic.ElapsedSeconds
+		view._T.maintenancePendingPayload = nil
+		view._T.maintenanceLoading = true
 		view.SnapshotLoadSerial += 1
 		view.AvatarApplySerial += 1
 		if view.AvatarSettleTimerId > 0 then
@@ -428,7 +449,10 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			view.AvatarSettleTimerId = 0
 		end
 		if isvalid(view.CharacterAvatar) then
-			view.CharacterAvatar.Enable = false
+			local character = view:FindCharacter()
+			local appearance = character ~= nil and (character.renderAppearance or character.appearance) or nil
+			view.CharacterAvatar.Enable = view.CurrentTab == "CHARACTER"
+				and _AvatarAppearanceUILogic:IsApplied(view.CharacterAvatar, appearance)
 		end
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.005")
 		if view.Bridge == nil then
@@ -441,8 +465,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			local requestId = "ui-open-" .. _UtilLogic:NewGuid()
 			-- RequestLoadCached can publish synchronously on a cache hit, so record ownership first.
 			view._T.maintenanceLoadId = requestId
-			view.Bridge:RequestLoadCached(requestId, false)
+			view._T.maintenanceLoadQueued = true
 		end
+		log("DE-MAINT SHELL_READY tab=" .. view.CurrentTab .. " dataDeferred=true")
 	end
 
 	@ExecSpace("ClientOnly")

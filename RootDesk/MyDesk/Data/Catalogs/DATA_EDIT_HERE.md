@@ -14,7 +14,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 |---|---|
 | 캐릭터 이름·생성 확률·스탯·외형 후보 | `CharacterNamePoolData.csv`, `CharacterGenerationRuleData.csv`, `ScoutGenerationBandData.csv`, `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` |
 | 캐릭터 이름 금칙어·비교 방식 | `CharacterReservedNameData.csv` |
-| 대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 레벨·대화·효과 없음 |
+| 현역 대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 교관 충성도·은퇴기록 충성도 보존 없음. 레벨·대화·효과 없음 |
 | 탐험 편성 프리셋 슬롯 수·정원·완성 인원 | `SquadRuleData.csv` |
 | 탐험대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다 |
 | 탐험대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다 |
@@ -276,6 +276,10 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 일일·주간 초기화 시각은 `UtcSchedulePolicyLogic`이 소유합니다: 일일 한국 04:00(UTC 19:00), 주간 월요일 한국 04:00(일요일 UTC 19:00). `CalendarRuleData.csv`는 24시간·7일의 길이만 정의하며 초기화 시각 조정용이 아닙니다. 출석과 월정액은 연속 접속 중에도 60초 주기로 확인합니다.
 
 `LoadingScreenData.csv`: FOREST/LAVA/SNOW/RUINS/CANYON 테마별 그룹 RUID와 이름 키. `LoadingTipData.csv`: `routeTag`는 COMMON 또는 테마 ID, `localeKey`는 `LocaleAdventureData.csv`의 ui.loading.*. 풀 선택이 먼저 50:50이고 내부는 균등 선택이므로 weight는 호환 열로 1을 유지한다. 초기 14개 팁은 수정·추가 가능하며 공용과 각 테마에는 최소 한 행을 유지한다. `tools/msw/builders/write_loading_catalogs.cjs`는 초기 콘텐츠 재생성용으로 수동 수정한 팁을 덮어쓰므로 주의한다.
+
+로딩 재생성은 기본 dry-run이며 `--publish`를 명시할 때만 저장한다. 공유 번역의 `ui.loading.*` 이외 레코드는 원래 순서와 셀 표현을 보존하고, 공용 CSV 파서가 허용하는 마지막 빈 줄도 유지한다. 변경 후 `node --test tools/msw/tests/loading_catalog_generation.test.cjs tools/msw/tests/loading_artwork_integrity.test.cjs`로 재생성 멱등성과 에셋 연결을 확인한다.
+
+협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 전체 번역 키 목록의 정규 정렬은 `generate_phase10_locale_visual_data.cjs`가 소유한다. 새 번역 키를 추가한 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다.
 
 ### 테마별 몬스터 약점 (2026-09-10)
 

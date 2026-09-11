@@ -54,7 +54,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 ### 공용 UI 프레젠테이션 계층
 
-최상위 화면 진입은 `UIScreenStateLogic:Navigate()`를 사용하고, 실제 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. 등록된 일반 화면은 크기 L·M·S와 무관하게 `UITransitionLogic`의 `POPUP_OUT → route → POPUP_IN`을 거쳐 `UIMotionLogic`의 `FADE_OUT`/`FADE_IN`을 재생한다. `TransitionGroup` 준비 화면이나 확대 모션을 사용하지 않는다. 기존 본부 배경 보존 규칙과 완료·취소·타임아웃 처리는 유지한다.
+최상위 화면 진입은 `UIScreenStateLogic:Navigate()`를 사용하고, 실제 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. 등록된 일반 화면은 크기 L·M·S와 무관하게 `UITransitionLogic`의 `PREPARING → CROSS_FADING`을 거친다. 이전 루트를 보존한 채 RouteImmediate를 실행하고, 한 타이머의 같은 진행률로 이전 화면 알파를 1→0, 새 화면 알파를 0→1로 동시에 변경한다. 시간은 FADE_IN 프리셋을 사용한다. 전환 중에는 두 화면의 입력을 잠그고 완료·취소 시 이전 루트와 입력 상태를 정리한다. `TransitionGroup` 준비 화면이나 확대 모션을 사용하지 않는다. 기존 본부 배경 보존 규칙과 완료·취소·타임아웃 처리는 유지한다.
 
 전체 일러스트는 별도 `IllustratedLoadingLogic`/`IllustratedLoadingUI`가 소유한다. 최초 본부 진입은 5개 테마 중 무작위 선택하고 본부 자원 데이터 완료를 기다린다. 수동 탐험은 파견 확정 시 생성한 `loadingTicket`을 뷰까지 전달하고 초기 데이터/시작 요청 체인이 IDLE에 도달하면 준비 완료한다. 자동 탐험은 전략 확정 후 서버 출발 요청부터 표시하고 성공 응답의 `OPEN_AUTO_REPLAY` 내비게이션을 최소 대기 이후에 실행한다. 던전 선택·전략 선택·기존 탐험 조회·전투 재생 전환에는 새 일러스트를 띄우지 않는다.
 
@@ -84,7 +84,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - **공개 스냅샷의 익명 경계는 `AsyncSnapshotLogic:Publish`의 명시적 프로젝션이다.** 팀 단위 identity(`expeditionName`/`emblemId`)는 의도적으로 이 경계를 넘고 대원 개인 식별자는 `ProjectPublicCombatant`가 계속 익명화한다. **Publish는 화이트리스트 방식이므로 `source`에만 담고 반환 테이블에 이름을 쓰지 않은 필드는 오류 없이 조용히 사라진다** — 스냅샷에 새 필드를 실을 때는 반드시 반환 테이블도 함께 고친다.
 - 리그 한 경기는 **모드 확정 단계 + 기존 탐험 스택 단계 + 정산 훅**이다. `BeginMatch`는 새 경기에서만 진행권 소모·던전 배정·리그 전용 `squad-league`·`progressMode`를 pendingMatch에 기록한다. 수동은 시작 전에 ActiveRun 슬롯을 검사하고, 그 뒤 별도 `StartRun` 단계가 실패하거나 `payloadJson.run`이 없으면 `AbortMatch`가 진행권을 환불하고 pendingMatch를 해제한다. 자동은 ActiveRun을 만들지 않는다. 열린 pendingMatch의 재요청은 수동이면 run의 상태·소대·던전·대원·시작 action을 모두 대조하고, 자동이면 같은 던전·소대 계약을 돌려주므로 어느 쪽도 진행권을 다시 소모하지 않는다. 이 구조는 단일 트랜잭션이 아니라 실패 시 보상과 엄격한 재개 검증을 갖는 2단계 경계다.
 - `CombatReportProjectorLogic` + `CombatReportUILogic`: 서버 전투 결과를 읽기 전용 표시 모델로 변환하고 독립 `CombatReportUI.ui`에 렌더한다. `HeadlessCombatEffectLogic`은 유효 회복을 시전자 내부 `healingDone`, 실제 보호막 흡수를 보호막 제공자 `protectionDone`에 귀속하며, 공개 `partyStates`에서는 전자를 `healing`으로 내보낸다. 리포트는 가한 피해·받은 피해·지원량 3개 통계를 수치와 파티 내 점유율로 표시한다. 대원 행 왼쪽은 전투 결과 `appearance` 초상화와 그 아래 작은 `displayName`이다. 초상화는 맵 노드 파티 HUD와 같은 얼굴 크롭이며, `PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 잘라 낸다. 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭에 맞춰 축소해 `build_combat_report_member_row.cjs`가 저작하므로 두 화면의 프레이밍이 갈라지지 않는다. 행에 대원 현재 체력은 표시하지 않는다. 지원량은 `healing + protectionDone`이고, 지원 막대는 회복(초록)·보호막(파랑) 구간을 파티 전체 지원량이라는 같은 분모로 누적하며 행 텍스트에는 지원 총량·총점유율과 회복·보호막 수치만 표시한다. UI는 전투 원수치나 보스 기여도를 새로 계산하지 않는다. 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 `RecycleScrollView`를 쓰고, 상점 페이지 번호는 `UICenteredPagination`(페이지당 상품 6개)을 쓴다. 던전 노드 graph는 RecycleScrollView를 쓰지 않는다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
-- `AutoBattlerAdoptionCatalogLogic`, `RuleCodexUILogic`, `ContextAdviceLogic`: 도움말·문맥 binding·로딩 팁·SFX·조언 데이터를 클라이언트 카탈로그로 읽는다. 규칙 도감과 전투 리포트는 각각 `OPEN_RULE_CODEX`, `OPEN_COMBAT_REPORT` Navigate 소유권을 사용한다. 규칙 도감 상시 버튼은 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽 [도움말]이 소유하고 `EXPLORATION_ADVICE` 주제로 연 뒤 `RESUME_MANUAL`로 활성 탐험에 복귀한다. 던전 노드 그래프는 서버 snapshot의 authored `nodeLayout` 좌표를 별도 축소 없이 사용해 develop 기준 간격을 보존한다. `GraphClip`의 사각 `MaskComponent`가 노드·간선·경쟁 소대·파티 마커를 `MapPanel` 안에서만 렌더링하고, `ApplyMapCamera()`는 현재 소대 좌표의 반대 방향으로 그래프 레이어를 이동해 진행 위치를 프레임 중앙에 유지한다. 전투 리포트에는 상시 도감 버튼을 두지 않고 결과에 따른 상황 조언의 자세히 보기만 도감으로 연결한다. 전투 리포트 진입 버튼은 전투 직후 `RewardSummaryUI` 하단이 소유하고, report 닫기는 보존한 확정 보상 payload로 같은 결산창을 다시 검증·복원한다. 조언은 10단계 본편 튜토리얼 상태를 변경하지 않는다.
+- `AutoBattlerAdoptionCatalogLogic`, `RuleCodexUILogic`, `ContextAdviceLogic`: 도움말·문맥 binding·로딩 팁·SFX·조언 데이터를 클라이언트 카탈로그로 읽는다. 규칙 도감과 전투 리포트는 각각 `OPEN_RULE_CODEX`, `OPEN_COMBAT_REPORT` Navigate 소유권을 사용한다. 규칙 도감 상시 버튼은 `ManualExplorationUI` 상단 갈색 헤더 오른쪽 [도움말]이 소유하고 `EXPLORATION_ADVICE` 주제로 연 뒤 `RESUME_MANUAL`로 활성 탐험에 복귀한다. 던전 노드 그래프는 서버 snapshot의 authored `nodeLayout` 좌표를 별도 축소 없이 사용해 develop 기준 간격을 보존한다. `GraphClip`의 사각 `MaskComponent`가 노드·간선·경쟁 소대·파티 마커를 `MapPanel` 안에서만 렌더링하고, `ApplyMapCamera()`는 현재 소대 좌표의 반대 방향으로 그래프 레이어를 이동해 진행 위치를 프레임 중앙에 유지한다. 전투 리포트에는 상시 도감 버튼을 두지 않고 결과에 따른 상황 조언의 자세히 보기만 도감으로 연결한다. 전투 리포트 진입 버튼은 전투 직후 `RewardSummaryUI` 하단이 소유하고, report 닫기는 보존한 확정 보상 payload로 같은 결산창을 다시 검증·복원한다. 조언은 10단계 본편 튜토리얼 상태를 변경하지 않는다.
 - `RuleCodexUILogic.ContextPanels`: 스카우트·자동 탐험 2개 화면의 창 자식 안내 카드를 `ContextHelpBindingData`로 연결한다. `HelpTopicData`는 전투 수치·기여도·탈출 규칙 3개와 화면별 규칙 2개로 총 5개이며 binding은 전투 리포트를 포함해 3개다. 안내 열기·닫기는 화면 소유권을 바꾸지 않아 기존 선택을 보존하고 화면 전환 시 닫힌다.
 - `PresentationAssetVariantCatalogLogic` + `PresentationAssetVariantData`: 하나의 logical asset key에 PC/mobile RUID 슬롯을 분리한다. 현재 60개 키는 두 슬롯이 동일하고, 이후 모바일 문제가 있는 키만 데이터에서 교체한다.
 - `NotificationBadgeLogic` + `NotificationBadgeData`: 클라이언트 shell은 `GameRequestBridgeNotificationLogic`의 rate-limited tracked request만 호출하고, 서버의 `NotificationBadgeProjectionLogic`이 general mail/market mail/objective/auto/facility 상태를 leaf source로 집계한다. 최신 request ID와 일치하는 응답만 본부의 관리·탐험·우편함·시즌·목표 5개 메뉴에 무광 주황색 점으로 투영한다. 이적시장 결과는 우편함 화면의 MARKET 탭에서 읽으므로 별도 시장 버튼 배지를 만들지 않고 일반 우편과 함께 `MENU_SOCIAL`에 집계한다. badge graph는 DOT-only·부모 존재·순환 없음 계약으로 검증하며, 같은 source 갱신은 overwrite하므로 중복 누적하지 않는다.
@@ -679,9 +679,9 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 가상 그리드는 Cascade의 `options.targets`에 표시 인덱스 순으로 정렬한 Entity 배열을 전달할 수 있다. 창고는 GrowthVisibleByIndex의 각 셀에서 MotionContent 자식을 모아 이 배열을 만들고, 렌더 완료 후 한 번 재생한다. GridView는 바깥 셀의 배치를 소유하고, MotionContent의 프레임·수량·아이콘만 함께 이동·페이드인한다. 창고의 분류·탭 이동과 닫기는 `ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()`으로 진행 중 모션과 예약 타이머를 취소하고 즉시 처리한다. 탐험 대원 목록도 이탈 시 즉시 숨기며, 두 목록 모두 페이드아웃은 사용하지 않는다.
 
-화면별 읽기 경계: GameRequestBridgeSessionLogic.RequestScreenData는 인증 후 GetResourceHud/GetEngravingData/GetDispatchData로 응답한다. 부분 응답은 전체 Load 캐시에 저장하지 않고, GetDispatchData는 레거시 정적 스냅샷 병합도 건너뛴다. PlayerClientSnapshotProjectorLogic의 BuildScreenDataJson·BuildFacilityJson·BuildDispatchDataJson이 필요한 도메인만 투영한다. 일반 Load 계약과 변경 명령의 권위·버전 검증은 유지한다.
+화면별 읽기 경계: GameRequestBridgeSessionLogic.RequestScreenData는 인증 후 GetResourceHud/GetEngravingData/GetDispatchData로 응답한다. 클라이언트 RequestCachedDispatch는 DISPATCH_OVERVIEW와 DISPATCH_MEMBERS를 분리해 요청 시작 기준 5초 동안 재사용하고, 같은 범위의 진행 중 요청에 합류한 방문에는 각자 요청 ID로 응답을 전달한다. 캐시 기한이 지나도 이미 합류한 요청의 응답 전달은 유지한다. 도메인 stamp 변경·캐릭터 메타 무효화·세션 종료로 캐시를 폐기하며, 변경 관측 이전에 시작된 응답은 다시 캐시하지 않는다. 부분 응답은 전체 Load 캐시에 저장하지 않고, GetDispatchData는 레거시 정적 스냅샷 병합도 건너뛴다. PlayerClientSnapshotProjectorLogic의 BuildScreenDataJson·BuildFacilityJson·BuildDispatchDataJson이 필요한 도메인만 투영한다. 일반 Load 계약과 변경 명령의 권위·버전 검증은 유지한다.
 
-외형의 표시 시점 로딩: AvatarAppearanceUILogic.ApplyVisible은 부모의 EnabledInHierarchy를 확인하고 셀별 외형 서명과 요청 객체로 중복 및 재활용 응답을 차단한다. 0.01초 표시 요청 큐를 FlushVisibleQueue로 묶어 공통 RUID를 한 번만 사전 로딩하며, 큐 처리 전에 숨겨진 카드는 요청 원장에서 제거해 재진입을 허용한다. 화면 전환 ResetSession은 요청 원장을 초기화하며 성공한 RUID 캐시는 유지한다. 캐릭터 상세/정비의 전체 roster preload 게이트와 탐험/리그/편성의 전체 외형 일괄 prewarm을 제거했다.
+외형의 표시 시점 로딩: AvatarAppearanceUILogic.ApplyVisible은 부모의 EnabledInHierarchy를 확인하고 셀별 외형 서명과 요청 객체로 중복 및 재활용 응답을 차단한다. 0.01초 표시 요청 큐를 FlushVisibleQueue로 묶어 공통 RUID를 한 번만 사전 로딩하며, 큐 처리 전에 숨겨진 카드는 요청 원장에서 제거해 재진입을 허용한다. 화면 전환 ResetSession은 요청 원장을 초기화하며 성공한 RUID 캐시와 실제 적용 외형은 유지한다. PreloadAppearancesDetailed는 진행 중 RUID별 대기자를 공유하고 이전 화면 콜백만 무효화한다. IsApplied는 캐시의 엔티티 참조와 실제 CostumeManager 필드를 함께 검사하며, 재사용 시 해당 셀의 이전 요청도 취소한다. 월드 종료는 리소스·엔티티 캐시를 모두 해제한다. HeadquartersLifecycleSupportLogic은 HOME에서 0.35초 뒤 탐험 개요와 기본 배경, 정비 선택 대원·첫 4명·현재 소대 3명의 중복 제거 외형(최대 8명)만 준비한다. 전체 roster preload 게이트는 사용하지 않으며 멤버 후보 데이터·숨은 탭·목록 밖 카드는 필요할 때 준비한다. 정비는 동일 스냅샷/선택의 DTO·로스터·캐릭터 화면을 재사용하고 언어 변경 시 이를 무효화한다.
 
 
 ## 2026-09-08 구조 개선 계약
@@ -720,7 +720,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 ### 탐험 자원 증감 표시 (2026-09-10)
 
-`ExplorationResourceDeltaDomainLogic`은 보급품의 실제 변경과 이벤트 기동력 효과를 서버에서 처리하고, 파티별 단조 증가 `resourceDeltaSequence` 및 최근 128건 `resourceDeltas`를 보관한다. `PlayerRunStateClientProjectionSupportLogic`은 본인 파티의 내역만 투영한다. 자동 trace의 `resourceSnapshot`은 직전 기록 이후 증감만 복사하며, `AutoSnapshotRetentionLogic`은 관측자와 다른 `partyId`의 자원 스냅샷을 제거한다.
+`ExplorationResourceDeltaDomainLogic`은 보급품의 실제 변경과 이벤트 기동력 효과를 서버에서 처리하고, 파티별 단조 증가 `resourceDeltaSequence` 및 최근 128건 `resourceDeltas`를 보관한다. `PlayerRunStateClientProjectionSupportLogic`은 본인 파티의 내역만 투영한다. 내역이 없는 경우 `resourceDeltas` 필드를 생략해 MSW JSON 변환의 빈 테이블 오류를 방지하며, 클라이언트는 누락을 빈 목록으로 취급한다. 자동 trace의 `resourceSnapshot`은 직전 기록 이후 증감만 복사하며, `AutoSnapshotRetentionLogic`은 관측자와 다른 `partyId`의 자원 스냅샷을 제거한다.
 
 `ManualExplorationMapGraphPresenterLogic.SupportRender`가 `ExplorationResourceDeltaPresenterLogic.Observe`로 전달한다. 최초 진입은 기준점만 저장하고, 이후 새 sequence만 큐에 넣어 0.18초 간격으로 생성한다. `ManualExplorationUI.ui`의 두 `DeltaTemplate`을 복제해 이동·축소·CanvasGroup 페이드를 적용하고 1.1초 후 제거한다. 화면 종료/재진입과 월드 종료에서 큐·복제 엔티티를 정리한다.
 
@@ -752,7 +752,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 보안·UI 호스트 검사는 `mlua_test_harness.py`의 공용 로더를 사용하고 별도의 실행 진입점을 갖는다. UI 검사를 import하거나 실행하는 과정에서 보안 시나리오를 실행하지 않는다. 전투 source pin은 전이적 스크립트와 그 코드에서 명시한 카탈로그를 추적한다. 동적으로 조합하는 표 이름을 추가하면 `dynamicCatalogs`에도 호출 근거와 함께 등록한다. 표시 언어 설정인 `LanguageOptionData`는 제외하지만 전투 코드·규칙 변경은 기존 런타임 증거를 무효화한다.
 
-`GameRequestBridgeComponent.SendTrackedResult`/`SendLegacyResult`는 `ReceiveVersionedResult`에 `BuildSnapshotDomainStamp`를 동봉한다. 전체 Load 투영의 Characters/Squads/ActiveRun/Resources/Inventory/PendingJobs/PlayerCore 세대 및 로드 시도를 비교하고, 불명확한 응답은 보수적으로 캐시를 폐기한다. 캐시 TTL은 5초다. 조회 이름이 아닌 실제 변경 도메인으로 판정한다.
+`GameRequestBridgeComponent.SendTrackedResult`/`SendLegacyResult`는 `ReceiveVersionedResult`에 `BuildSnapshotDomainStamp`를 동봉한다. 전체 Load 투영의 Characters/Squads/ActiveRun/Resources/Inventory/PendingJobs/PlayerCore 세대 및 로드 시도를 비교하고, 불명확한 응답은 보수적으로 캐시를 폐기한다. 캐시 TTL은 5초이며 클라이언트 적중으로 원래 만료 시각을 연장하지 않는다. 조회 이름이 아닌 실제 변경 도메인으로 판정한다.
 
 각인·임무/업적·출정 조회/편성은 공통 요청 세션의 ID·닫힘·12초 만료·조회 복구 계약을 사용한다. 출정은 개요/대원 범위도 비교한다. 변경 명령은 무응답만으로 자동 재전송하지 않는다.
 
@@ -770,7 +770,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 ### UI 조회 응답의 방문 소유권 (2026-09-10)
 
-정비 화면은 Load 요청 ID를 캐시 조회 호출 **전에** 기록한다. 동기 캐시 적중, 늦은 응답, 화면 재방문이 같은 요청 소유권을 사용한다. 본부의 편의·기록·시즌·자원·기능 조회는 operation별 최신 요청 ID와 요청한 화면을 함께 대조한다. 전역 Load는 본부 bootstrap 요청만 수용한다. 화면 reset/종료 시 방문별 ID를 비운다. 시즌 열기와 수동 새로고침은 `RefreshSeason` 하나로 발행·상관관계를 관리한다.
+정비 화면은 기본 패널을 즉시 켜고 Load 요청 ID를 캐시 조회 호출 **전에** 기록한다. 조회는 다음 프레임에 발행하고, 응답 payload는 전환 완료까지 보류한 뒤 디코드·렌더한다. reset/종료 시 미발행 조회와 보류 payload도 폐기한다. 동기 캐시 적중, 늦은 응답, 화면 재방문이 같은 요청 소유권을 사용한다. 본부의 편의·기록·시즌·자원·기능 조회는 operation별 최신 요청 ID와 요청한 화면을 함께 대조한다. 전역 Load는 본부 bootstrap 요청만 수용한다. 화면 reset/종료 시 방문별 ID를 비운다. 시즌 열기와 수동 새로고침은 `RefreshSeason` 하나로 발행·상관관계를 관리한다.
 
 본부의 `GetLeague`와 리그 티켓 충전·챔피언스 등록/대기/라운드 제출도 요청 ID와 요청한 내부 화면을 함께 대조한다. 성공·실패 모두 첫 일치 응답에서 ID를 소비한다. 내부 탭을 떠나는 `Navigate`에서도 화면에 속한 조회·변경 ID를 폐기하므로, 같은 탭에 돌아온 후 이전 응답이 프로필 설정이나 자동 리플레이를 열지 못한다. 화면에 종속되지 않는 기능 조회는 내부 탭 전환 중에도 유지한다. `Open`은 화면 소유권을 확정한 다음 조회를 발행한다. 내부 화면에서 HOME으로 뒤로 가기·닫기를 할 때와 SCOUT·MAILBOX의 본부 배경을 복원할 때 모두 `Open("HOME")`으로 새 조회 방문을 시작한다. 배경 복원의 입력 소유권은 State가 먼저 복원하며, State가 구체적인 본부 UI를 역참조하지 않는다. 기능 조회는 HOME 열기가 소유하고, 일회성 버튼 연결 단계에서는 중복 발행하지 않는다.
 
@@ -783,6 +783,8 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 `PlacementCombatGridLogic`은 초기 배치와 실제 이동 때 이미 계산한 좌표를 재사용한다. 적 대상 수집은 거리 행을 한 번 조회하며 대상별 Distance 메서드 디스패치를 반복하지 않는다. 후보 순서·거리·경로 탐색·난수 소비와 배치 규칙은 유지한다. 호출 횟수 검사는 FPS 벤치마크와 구분한다.
 
 `write_loading_catalogs.cjs`는 기본 dry-run이며 `--publish`로만 원본을 갱신한다. 공용 CSV 파서로 여러 줄 번역을 보존하고 출력 다섯 파일을 모두 계획한 뒤 공용 staging/publish 트랜잭션으로 적용한다. LoadingScreenData와 manifest 자체의 정확한 행 수를 함께 등록한다. 이미지 생성 출처 manifest는 카탈로그 생성기의 수정 대상이 아니다.
+
+2026-09-11 검토: 로딩 생성기는 공유 번역 파일에서 자신이 소유한 `ui.loading.*` 레코드만 갱신하고, 다른 문구의 행 순서·공백·인용부호·여러 줄 셀을 보존한다. 로딩 에셋 무결성 검사는 다섯 테마의 manifest·카탈로그 RUID, 원본/배포 PNG의 해시와 크기, UIBuilder로 읽은 실제 UI 컴포넌트의 이미지 참조를 대조한다. 이는 로컬 파일 간 일치 여부 검증이며 원격 리소스 접근이나 실제 표시 품질의 검증은 아니다.
 
 고아 코드블록 검사는 RootDesk의 정확한 디렉터리 경계를 사용한다. 루트의 `.git`, `.builder-work`, `.ai-bridge` 개발 작업물은 제외하지만 RootDesk-backup 같은 형제 폴더와 다른 숨김 폴더의 실제 고아 파일은 계속 거부한다. 아키텍처 인벤토리는 extends 없는 Struct도 포함하고 주석 속 컴포넌트 이름을 의존성으로 세지 않는다. 릴리스 감사는 임시 파일을 만드는 `tools/msw/tests/*.test.cjs`를 라이브 데이터 생성기로 분류하지 않는다.
 
@@ -811,9 +813,15 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
-### Exploration journal boundary
+### 교관·은퇴기록의 충성도 폐기 (2026-09-11 재검토)
 
-`ExplorationJournalDomainLogic` records player-visible command/combat outcomes and individually discovered footprints inside the ActiveRun transaction. `PlayerRunStateClientProjectionSupportLogic` projects the player's journal and a privacy-filtered, non-expired footprint list. `ExplorationJournalPresenterLogic` owns the virtualized bottom log, paired hover handlers, map-camera-following footprint pool, and one-shot glow. The client never reads raw `run.traces` or resolves hidden rival positions. Strength/injury display remains deferred.
+교관은 충성도가 없으며 은퇴기록에도 충성도를 남기지 않는다. `PreserveRetiredCareer`는 공적 기록만 보존하고, 기존 기록의 `loyalty`·`favorability`는 제거한다. `ClearRetiredLoyalty`는 은퇴 대기 스냅샷 생성·갱신 및 기록 정규화에 적용하며, 현역 원본은 은퇴 확정 전까지 보존한다. `NormalizeCharacterLoyalty`의 점수 이관은 현역에만 적용하고 은퇴 상태에는 필드를 재생성하지 않는다. `ClaimJob_HandleRetire`는 은퇴 확정 시 원본의 충성도를 제거하고, `FacilityStatePolicyLogic.NormalizeState`는 기존 교관·은퇴 보상 기록에 남은 필드를 정리한다. 현역 원정 완료당 +1, 상한 100 및 기존 저장 코덱 별칭은 유지한다.
+
+### 탐험일지 표시와 검증
+
+`ExplorationJournalDomainLogic` records player-visible command/combat outcomes and individually discovered footprints inside the ActiveRun transaction. `PlayerRunStateClientProjectionSupportLogic` projects the player's journal and a privacy-filtered, non-expired footprint list. `ExplorationJournalPresenterLogic` owns the virtualized bottom log, paired hover handlers, map-camera-following footprint pool, and one-shot glow. The client never reads raw `run.traces` or resolves hidden rival positions. Strength display remains deferred; historical health and injury evidence are disclosed only at `DIRECTION_AGE_AND_INJURY`.
+
+2026-09-11 검토: 발자국 회전은 네이티브 `UIRotation` 계약에 맞춰 `Vector3(0, 0, angle)`로 적용한다. 일지 갱신이 지연 스크롤 적용 전에 연속 도착하면 대기 중인 목표 위치를 이어받아 최신 기록 추적과 과거 기록 열람 위치를 보존한다. 보상 표시 이름이 빈 문자열이면 `templateId`를 표시한다. 탐험일지의 세 클래스는 역할 레지스트리에 등록하며, `ExplorationJournalFixtureLogic.Run`은 시작 시 자동 실행하지 않고 명시적 `RunDomainFixtures`에서만 집계한다. `tools/msw/tests/exploration_journal_regression.py`와 충성도 회귀 검사는 공용 `run_architecture_review.cjs`에 포함한다. 호스트의 Lua 실행·네이티브 테스트 더블 검증은 Maker 빌드·실제 Play 검증과 구분한다.
 
 ### 발자국의 과거 체력·부상 정보
 

@@ -201,8 +201,18 @@ script CharacterMetaDomainSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ClearRetiredLoyalty(table character)
+		-- Retirement records and instructors have no loyalty, including legacy favorability.
+		local changed = character.loyalty ~= nil or character.favorability ~= nil
+		character.loyalty = nil
+		character.favorability = nil
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean NormalizeCharacterLoyalty(table character)
-		-- Migrates legacy points once and discards the entire retired progression record.
+		-- Migrates active-member points only; retired characters have no loyalty field.
+		if character.retired == true then return self:ClearRetiredLoyalty(character) end
 		local points = tonumber(character.loyalty)
 		if points == nil and type(character.favorability) == "table" then
 			points = tonumber(character.favorability.points)

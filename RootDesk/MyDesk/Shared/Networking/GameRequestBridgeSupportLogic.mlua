@@ -227,7 +227,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		
 		if operation == "Load" then
-			local snapshot = _HttpService:JSONDecode(payloadJson)
+			local snapshot = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "Load")
 			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
 		end
 	end
@@ -236,6 +236,7 @@ script GameRequestBridgeSupportLogic extends Logic
 	method string MergeSnapshotStaticContent(GameRequestBridgeComponent bridgeIn, string payloadJson)
 		-- Merges cacheable static snapshot sections into partial client responses without changing request identity.
 		local bridge = bridgeIn
+		if bridge.SnapshotCacheValid and bridge.CachedSnapshotJson == payloadJson then return payloadJson end
 		-- Static catalogue DTOs are sent once per session and reattached locally for legacy screens
 		-- that still consume the unified snapshot shape.
 		local payload = _HttpService:JSONDecode(payloadJson)
@@ -247,6 +248,7 @@ script GameRequestBridgeSupportLogic extends Logic
 			bridge.CachedStaticContentJson = _HttpService:JSONEncode({ dungeons = payload.dungeons,
 				skillRules = payload.skillRules, growthPolicyRules = payload.growthPolicyRules,
 				squadRules = payload.squadRules })
+			_UIPresentationEventBusLogic:RememberSnapshot(payloadJson, payload)
 			return payloadJson
 		end
 		if bridge.CachedStaticContentJson == "" then
@@ -260,7 +262,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		payload.skillRules = staticContent.skillRules
 		payload.growthPolicyRules = staticContent.growthPolicyRules
 		payload.squadRules = staticContent.squadRules
-		return _HttpService:JSONEncode(payload)
+		local mergedJson = _HttpService:JSONEncode(payload)
+		_UIPresentationEventBusLogic:RememberSnapshot(mergedJson, payload)
+		return mergedJson
 	end
 
 	@ExecSpace("ServerOnly")

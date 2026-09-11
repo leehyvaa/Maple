@@ -93,7 +93,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.hq_champions = self.harness.load_class(
             "HeadquartersChampionsPresenterLogic", {"RegisterSeason", "JoinQueue", "SubmitRound", "EnsureRosterIds", "EncodeRosterJson"}
         )
-        self.maintenance = self.harness.load_class("ExpeditionMaintenanceUILogic", {"Open", "ResetSession"})
+        self.maintenance = self.harness.load_class("ExpeditionMaintenanceUILogic", {"Open", "ResetSession", "OnUpdate"})
         load_authored_handler(self.harness, "ExpeditionMaintenanceUILogic", "OnMaintenanceRequestResult")
         self.maintenance_lifecycle = self.harness.load_class(
             "ExpeditionMaintenanceLifecycleSupportLogic",
@@ -110,6 +110,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _PresentationCopyCatalogLogic = { Text = function(self,key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
             _FeatureClientLogic = { ApplySnapshot = function() end }
+            _HeadquartersLifecycleSupportLogic.ScheduleEntryWarmup = function() end
             _HeadquartersNavigationSupportLogic = { RefreshResourceHud = function() end, Navigate = function() end }
             _HeadquartersSettingsSupportLogic = { RefreshChrome = function() end }
             _ExpeditionHeaderUILogic = { HeaderRoot = { Enable = false } }
@@ -543,6 +544,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
         self.assertFalse(view.PromotionConfirmPopup.Enable)
 
         view.Open(view)
+        view.OnUpdate(view, 0.016)
         self.assertTrue(str(self.lua.globals()._test_load_id).startswith("ui-open-"))
         view.SelectedCharacterId = "character-b"
         view.FindCharacter = self.lua.eval("function() return {characterId='character-b'} end")

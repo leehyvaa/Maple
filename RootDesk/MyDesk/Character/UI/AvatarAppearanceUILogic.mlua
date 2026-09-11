@@ -2,6 +2,8 @@
 script AvatarAppearanceUILogic extends Logic
 
 	property table CachedRuids = nil
+	property table InFlightRuids = nil
+	property table AppliedEntities = nil
 
 	property table VisibleRequests = nil
 
@@ -15,6 +17,8 @@ script AvatarAppearanceUILogic extends Logic
 	method void OnBeginPlay()
 		-- Initializes the session-wide avatar resource cache used by every preview screen.
 		self.CachedRuids = {}
+		self.InFlightRuids = {}
+		self.AppliedEntities = {}
 		self.SessionGeneration += 1
 		self.VisibleRequests = {}
 		self.VisibleQueue = {}
@@ -36,7 +40,7 @@ script AvatarAppearanceUILogic extends Logic
 			appearance.longcoatRuid, appearance.oneHandRuid, appearance.pantsRuid,
 			appearance.shoesRuid, appearance.subWeaponRuid, appearance.twoHandRuid
 		}
-		for _, ruid in ipairs(candidates) do
+		for _, ruid in pairs(candidates) do
 			if ruid ~= nil and ruid ~= "" and seen[ruid] ~= true and self.CachedRuids[ruid] ~= true then
 				seen[ruid] = true
 				table.insert(ruids, ruid)
@@ -52,59 +56,86 @@ script AvatarAppearanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PreloadAppearancesDetailed(table appearances, any completeCallback)
-		-- Preloads a deduplicated appearance batch returning detailed batch outcome.
+		-- Share pending resource loads while keeping each caller's navigation generation.
 		local capturedGeneration = self.SessionGeneration
-		if self.CachedRuids == nil then
-			self.CachedRuids = {}
-		end
-		local seen = {}
-		local ruids = {}
+		self.CachedRuids = self.CachedRuids or {}
+		self.InFlightRuids = self.InFlightRuids or {}
+		local cache = self.CachedRuids
+		local inFlight = self.InFlightRuids
+		local ruids, seen = {}, {}
 		for _, appearance in ipairs(appearances or {}) do
 			self:CollectAppearanceRuids(appearance, seen, ruids)
 		end
-		if #ruids == 0 then
-			if completeCallback ~= nil and capturedGeneration == self.SessionGeneration then
-				completeCallback({ ok = true, total = 0, failed = 0, success = 0, cached = true, failedRuids = {} })
-			elseif capturedGeneration ~= self.SessionGeneration then
-				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration="
-					.. tostring(capturedGeneration) .. " currentGeneration=" .. tostring(self.SessionGeneration))
-			end
-			return
+		local result = { ok = true, total = #ruids, success = 0, failed = 0,
+			cached = #ruids == 0, failedRuids = {}, statusByRuid = {} }
+		local remaining = #ruids
+		local finish = function()
+			if capturedGeneration ~= self.SessionGeneration then return end
+			if completeCallback ~= nil then completeCallback(result) end
 		end
-		_ResourceService:PreloadAsync(ruids, function(statuses)
-			local failed = 0
-			local success = 0
-			local failedRuids = {}
-			local statusByRuid = {}
-			for index, ruid in ipairs(ruids) do
-				local status = statuses ~= nil and statuses[index] or nil
-				statusByRuid[ruid] = status
+		if remaining == 0 then finish(); return end
+		local newRuids = {}
+		for _, ruid in ipairs(ruids) do
+			local resourceId = ruid
+			local listeners = inFlight[resourceId]
+			if listeners == nil then
+				listeners = {}
+				inFlight[resourceId] = listeners
+				table.insert(newRuids, resourceId)
+			end
+			table.insert(listeners, function(status)
+				result.statusByRuid[resourceId] = status
 				if status == PreloadResultStatus.Success then
-					self.CachedRuids[ruid] = true
-					success += 1
+					result.success += 1
 				else
-					failed += 1
-					table.insert(failedRuids, ruid)
+					result.ok = false
+					result.failed += 1
+					table.insert(result.failedRuids, resourceId)
 				end
+				remaining -= 1
+				if remaining == 0 then finish() end
+			end)
+		end
+		if #newRuids == 0 then return end
+		_ResourceService:PreloadAsync(newRuids, function(statuses)
+			-- A previous Play session must never populate the new session's cache.
+			if self.CachedRuids ~= cache then return end
+			for index, ruid in ipairs(newRuids) do
+				local status = statuses ~= nil and statuses[index] or nil
+				if status == PreloadResultStatus.Success then cache[ruid] = true end
+				local listeners = inFlight[ruid] or {}
+				inFlight[ruid] = nil
+				for _, complete in ipairs(listeners) do complete(status) end
 			end
-			if not Environment:IsPublishedPlay() then log("DE-AVATAR PRELOAD_DONE count=" .. tostring(#ruids) .. " success=" .. tostring(success)
-				.. " failed=" .. tostring(failed) .. " generation=" .. tostring(capturedGeneration)) end
-			if capturedGeneration ~= self.SessionGeneration then
-				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration="
-					.. tostring(capturedGeneration) .. " currentGeneration=" .. tostring(self.SessionGeneration))
-				return
-			end
-			if completeCallback ~= nil then
-				completeCallback({
-					ok = (failed == 0),
-					total = #ruids,
-					success = success,
-					failed = failed,
-					failedRuids = failedRuids,
-					statusByRuid = statusByRuid
-				})
-			end
+			log("DE-AVATAR PRELOAD_SHARED resources=" .. tostring(#newRuids))
 		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsApplied(Entity avatarEntity, table appearance)
+		-- Validate actual costume fields as other screens may also own this entity.
+		if not isvalid(avatarEntity) or appearance == nil
+			or avatarEntity.CostumeManagerComponent == nil then return false end
+		if (self.AppliedEntities or {})[tostring(avatarEntity.Id)] ~= avatarEntity then return false end
+		local costume = avatarEntity.CostumeManagerComponent
+		return costume.UseCustomEquipOnly and costume.DefaultEquipUserId == ""
+			and costume.CustomBodyEquip == (appearance.bodyRuid or "")
+			and costume.CustomCapEquip == (appearance.capRuid or "")
+			and costume.CustomCapeEquip == (appearance.capeRuid or "")
+			and costume.CustomCoatEquip == (appearance.coatRuid or "")
+			and costume.CustomEarAccessoryEquip == ""
+			and costume.CustomEarEquip == ""
+			and costume.CustomEyeAccessoryEquip == (appearance.eyeAccessoryRuid or "")
+			and costume.CustomFaceAccessoryEquip == (appearance.faceAccessoryRuid or "")
+			and costume.CustomFaceEquip == (appearance.faceRuid or "")
+			and costume.CustomGloveEquip == (appearance.gloveRuid or "")
+			and costume.CustomHairEquip == (appearance.hairRuid or "")
+			and costume.CustomLongcoatEquip == (appearance.longcoatRuid or "")
+			and costume.CustomOneHandedWeaponEquip == (appearance.oneHandRuid or "")
+			and costume.CustomPantsEquip == (appearance.pantsRuid or "")
+			and costume.CustomShoesEquip == (appearance.shoesRuid or "")
+			and costume.CustomSubWeaponEquip == (appearance.subWeaponRuid or "")
+			and costume.CustomTwoHandedWeaponEquip == (appearance.twoHandRuid or "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -142,6 +173,7 @@ script AvatarAppearanceUILogic extends Logic
 		if not isvalid(avatarEntity) or avatarEntity.CostumeManagerComponent == nil or appearance == nil then
 			return
 		end
+		if self:IsApplied(avatarEntity, appearance) then return end
 		local costume = avatarEntity.CostumeManagerComponent
 		costume.UseCustomEquipOnly = true
 		costume.DefaultEquipUserId = ""
@@ -170,6 +202,8 @@ script AvatarAppearanceUILogic extends Logic
 		costume.CustomOneHandedWeaponEquip = appearance.oneHandRuid or ""
 		costume.CustomSubWeaponEquip = appearance.subWeaponRuid or ""
 		costume.CustomTwoHandedWeaponEquip = appearance.twoHandRuid or ""
+		self.AppliedEntities = self.AppliedEntities or {}
+		self.AppliedEntities[tostring(avatarEntity.Id)] = avatarEntity
 	end
 
 
@@ -182,6 +216,11 @@ script AvatarAppearanceUILogic extends Logic
 		if appearance == nil or not isvalid(avatar.Parent) or not avatar.Parent.EnabledInHierarchy then
 			self.VisibleRequests[key] = nil
 			avatar.Enable = false
+			return
+		end
+		if self:IsApplied(avatar, appearance) then
+			self.VisibleRequests[key] = nil
+			avatar.Enable = true
 			return
 		end
 		local signature = _HttpService:JSONEncode(appearance)
@@ -241,6 +280,9 @@ script AvatarAppearanceUILogic extends Logic
 	method void ResetSession()
 		-- Advances the generation so pending preload callbacks can no longer mutate a closed screen.
 		self.SessionGeneration += 1
+		for key, entity in pairs(self.AppliedEntities or {}) do
+			if not isvalid(entity) then self.AppliedEntities[key] = nil end
+		end
 		self.VisibleRequests = {}
 		self.VisibleQueue = {}
 		if self.VisibleFlushTimer > 0 then _TimerService:ClearTimer(self.VisibleFlushTimer) end
@@ -248,4 +290,12 @@ script AvatarAppearanceUILogic extends Logic
 		log("DE-AVATAR PRELOAD_SESSION_RESET generation=" .. tostring(self.SessionGeneration))
 	end
 
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release entity references and invalidate callbacks at world-session shutdown.
+		self:ResetSession()
+		self.CachedRuids = {}
+		self.InFlightRuids = {}
+		self.AppliedEntities = {}
+	end
 end

@@ -112,6 +112,9 @@ script TestingFixtureRunnerLogic extends Logic
 		local sessionItemPlunderFixture = _ManualRewardSummaryFixtureLogic:RunSessionItemPlunderFixture()
 		cases += sessionItemPlunderFixture.cases
 		failed += sessionItemPlunderFixture.failed
+		local explorationJournalFixture = _ExplorationJournalFixtureLogic:Run()
+		cases += explorationJournalFixture.cases
+		failed += explorationJournalFixture.failed
 		local graphTraversalFixture = self:RunGraphTraversalGuardFixture()
 		cases += graphTraversalFixture.cases
 		failed += graphTraversalFixture.failed
@@ -957,11 +960,13 @@ script TestingFixtureRunnerLogic extends Logic
 		local data = { characters = {} }
 		local meta = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10).meta
 		local legacyCareer = { expeditionCount = 23, maxLevel = 14, relationshipCarryMilli = 900 }
-		meta.hallOfFame = { entries = { old = { characterId = "old", displayName = "Old", career = legacyCareer } },
+		meta.hallOfFame = { entries = { old = { characterId = "old", displayName = "Old", career = legacyCareer,
+			favorability = { points = 73 } } },
 			order = { "__ORDER_SENTINEL__", "old" }, passiveBp = 500 }
 		local migrated = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10)
 		if not migrated.changed or meta.hallOfFame ~= nil or meta.retiredCareers.entries.old.career.expeditionCount ~= 23
 			or meta.retiredCareers.entries.old.career.relationshipCarryMilli ~= nil
+			or meta.retiredCareers.entries.old.loyalty ~= nil or meta.retiredCareers.entries.old.favorability ~= nil
 			or _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10).changed then
 			failed += 1
 			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=LEGACY_MIGRATION")
@@ -971,7 +976,7 @@ script TestingFixtureRunnerLogic extends Logic
 			failed += 1
 			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=IMMUTABLE_COPY")
 		end
-		local rookie = { characterId = "rookie", displayName = "Rookie", level = 1, promotion = 0,
+		local rookie = { characterId = "rookie", displayName = "Rookie", level = 1, promotion = 0, loyalty = 42,
 			career = { expeditionCount = 0, victoryCount = 0, bossWins = 0, monsterKills = 0 } }
 		meta.retirementSnapshots.job = rookie
 		meta.retirementSnapshots.cancelled = { characterId = "cancelled" }
@@ -990,6 +995,7 @@ script TestingFixtureRunnerLogic extends Logic
 		local saved = meta.retiredCareers.entries.rookie
 		if not archived or repeated or saved == nil or saved.retired ~= true
 			or saved.level ~= 1 or saved.career.expeditionCount ~= 0 or saved.retiredAtUtcMs ~= 100
+			or saved.loyalty ~= nil or saved.favorability ~= nil
 			or #meta.retiredCareers.order ~= 3 or meta.retirementSnapshots.job ~= nil then
 			failed += 1
 			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=ALL_RETIREMENTS")

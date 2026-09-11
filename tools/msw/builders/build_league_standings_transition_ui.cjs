@@ -357,6 +357,12 @@ text("ScreenRoot/Window/StatusText", "점수 정산 및 순위 변동 중...", {
   color: C.muted,
 });
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
 b.write("ui/LeagueStandingsTransitionUI.ui", {
   lint: true,
   strict: true,

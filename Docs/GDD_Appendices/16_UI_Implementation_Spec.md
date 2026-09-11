@@ -9,7 +9,7 @@
 - UI를 만지는 method는 ClientOnly다.
 - UI는 DataStorage를 직접 읽지 않고 Local Player의 Bridge를 호출한다.
 - 서버는 UI Entity를 참조하지 않는다.
-- `UIPresentationEventBusLogic`은 마지막 `REQUEST_RESULT`의 action·JSON 문자열이 같은 동안 바깥 봉투를 한 번 해석해 재사용한다. 구독자는 중첩 필드까지 분리된 복사본을 받고 `clientActionId`·`requestContext` 검증을 계속 수행한다. 내부 `payloadJson` 해석과 화면 라우팅은 기존 계약을 유지하며, 캐시는 클라이언트 `OnEndPlay`에서 해제한다.
+- `UIPresentationEventBusLogic`은 마지막 `REQUEST_RESULT`의 action·JSON 문자열이 같은 동안 바깥 봉투를 한 번 해석해 재사용한다. 구독자는 중첩 필드까지 분리된 복사본을 받고 `clientActionId`·`requestContext` 검증을 계속 수행한다. 통합 스냅샷의 내부 `payloadJson`도 Bridge가 해석·병합한 결과 한 건을 문자열과 함께 보관한다. 같은 문자열을 읽는 구독자에게는 독립된 깊은 복사본을 제공해 반복 JSON 해석을 피한다. 새로운 스냅샷이 오면 교체하며 기존 요청 소유권·캐시 유효기간은 유지한다. 두 캐시는 클라이언트 `OnEndPlay`에서 해제한다.
 - 기준 해상도는 1920×1080 중앙 원점이며 모바일 터치 대상은 최소 88×88 px이다.
 - handler와 timer는 저장하고 **`OnEndPlay`에서만** 해제한다. 화면 라우팅마다 호출되는 세션 리셋
   (`ResetSession`)은 일시 상태(선택·필터·스크롤·타이머)만 초기화하고 `ButtonClickEvent` 구독은
@@ -44,7 +44,7 @@
 
 M등급 예외: 우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부 1920×1080·배경 2048×1152로 복원하므로 전체 시설 관리는 L을 유지한다.
 
-화면 전환 효과: L·M·S 크기와 무관하게 일반 화면 진입·복귀는 `UIMotionLogic`의 `FADE_OUT`/`FADE_IN`을 사용한다. 전체 일러스트 로딩은 최초 실행과 선택을 모두 마친 탐험 출발에서만 표시한다. `UITransitionRouteData`의 기존 preset/loadingMode 값은 일반 화면에 준비 화면을 다시 켜는 설정이 아니다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
+화면 전환 효과: L·M·S 크기와 무관하게 일반 화면 교체는 `UITransitionLogic`의 `PREPARING → CROSS_FADING`으로 처리한다. 기존 화면을 유지한 채 새 화면을 준비하고, `FADE_IN` 프리셋의 시간 동안 같은 진행률로 이전 알파 1→0·새 알파 0→1을 동시에 적용한다. 전환 중 두 루트의 입력을 잠그며, 완료·취소 시 이전 루트를 끄고 알파·입력을 복원한다. 등록된 화면의 ScreenRoot에는 CanvasGroup이 있어야 한다. 유지되는 본부 underlay와 동일 루트 재진입은 중복 페이드하지 않는다. 전체 일러스트 로딩은 최초 실행과 선택을 모두 마친 탐험 출발에서만 표시한다. `UITransitionRouteData`의 기존 preset/loadingMode 값은 일반 화면에 준비 화면을 다시 켜는 설정이 아니다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
 
 현재 HOME 상단은 `숫자 레벨과 경험치 링 → 탐험대 마크 → 탐험대 이름 → 대각선 세 줄 설정 버튼` 순서다. `원정대 운영실` 제목을 이 위치에 표시하지 않는다. 링은 현재 레벨 XP 비율을 표시하고, 설정 버튼은 기존 이름·마크 편집으로 연결한다. 아래 2026-09-06 배치 수치와 2026-09-07 확대 기록은 기반 배치의 이력이며, 상단 헤더와 `QuestAchievementUI`의 현재 예외를 재생성 시 함께 적용해야 한다.
 
@@ -199,7 +199,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 미수령 `CLAIMABLE` 작업 복구 화면에서는 새로고침보다 `결과 확인`을 강조하며, 취소 행동은 별도 위험 색으로 분리한다. `CLAIMABLE`은 미정산 작업 상태이며 모든 계산·보상 지급이 이미 끝났다는 뜻은 아니다.
 - 리플레이의 속도 제어와 `다음 행동`·`재생 완료`는 서로 다른 행에 배치한다.
 - 전략 버튼은 현재 선택한 전략 하나만 짙은 선택 이미지로 강조한다. 보물 탐색·보물 사냥꾼은 같은 보물 버튼에서 전환하며 어느 쪽이든 그 버튼을 강조한다. 사냥·회피·협력 버튼은 공개 라이벌 소대를 대상으로 하는 설정이며, 선택 가능한 라이벌이 없으면 `대상 없음`을 표시하고 비활성화한다.
-- 자동 탐험 노드맵 재생 중에는 상단 초상화 오른쪽과 맵 이름 사이에 주황색 `AUTO`와 그 위의 순환 화살표 아이콘을 표시한다. `ScreenRoot/Window/AutoProgress`를 상단 중앙 기준 (-335, -24)에 배치한다. 글자는 고정하고 아이콘만 시계 방향으로 3초에 한 바퀴 회전한다. 수동 탐험·전투 화면·탐험 종료·화면 이탈 시 숨기고 회전각을 초기화한다. `ManualExplorationUILogic.OnUpdate`가 현재 `AUTO_REPLAY` 화면 소유권과 탐험 세션·별도로 바인딩한 지도 가시성으로 표시 여부를 결정한다.
+- 자동 탐험 노드맵 재생 중에는 상단 초상화 오른쪽에 주황색 `AUTO`와 그 위의 순환 화살표 아이콘을 표시한다. `ScreenRoot/Window/AutoProgress`를 상단 중앙 기준 (-335, -24)에 배치한다. 글자는 고정하고 아이콘만 시계 방향으로 3초에 한 바퀴 회전한다. 수동 탐험·전투 화면·탐험 종료·화면 이탈 시 숨기고 회전각을 초기화한다. `ManualExplorationUILogic.OnUpdate`가 현재 `AUTO_REPLAY` 화면 소유권과 탐험 세션·별도로 바인딩한 지도 가시성으로 표시 여부를 결정한다.
 
 ## 5. 편성 UI
 
@@ -306,7 +306,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ## 9. 정비·시장·우편·상점
 
-- 대원 기록(`CharacterDetailUI`)은 `현역 / 은퇴` 목록을 사용한다. 현역은 **활동 기록**, 은퇴 대원·교관은 **공적 기록**이며 탐험·승리·보스 승리·몬스터 처치·자원 채취 횟수와 최고 레벨·승급을 같은 형식으로 표시한다. 은퇴 목록은 읽기 전용이고 이름 변경·외형 변경은 현역에만 제공한다. 현역 활동 기록에는 `충성도 N / 100점`을 표시한다. 대화 버튼·대사·쿨다운·충성도 레벨·효과는 없으며, 원정 완료 정산마다 +1점만 지급한다.
+- 대원 기록(`CharacterDetailUI`)은 `현역 / 은퇴` 목록을 사용한다. 현역은 **활동 기록**, 은퇴 대원·교관은 **공적 기록**이며 탐험·승리·보스 승리·몬스터 처치·자원 채취 횟수와 최고 레벨·승급을 같은 형식으로 표시한다. 은퇴 목록은 읽기 전용이고 이름 변경·외형 변경은 현역에만 제공한다. 현역 활동 기록에는 `충성도 N / 100점`을 표시한다. 교관에게는 충성도가 존재하지 않으며 은퇴기록에도 충성도를 저장·표시하지 않는다. 대화 버튼·대사·쿨다운·충성도 레벨·효과는 없으며, 원정 완료 정산마다 +1점만 지급한다.
 - 정비 화면(`ExpeditionMaintenanceUI`)은 캐릭터, 교관, 장비, 창고(세부: 소모품·재료·스킬석 3종), 성장방침, 편성을 탭으로 나눈다.
   - **교관 탭**: 캐릭터 탭 바로 오른쪽에 배치한다. 기존 왼쪽 `RecycleScrollView`를 교관 목록으로 재사용하고, 오른쪽 상세 영역에는 등급·성향·원본 대원·전승 스킬/레벨·현재 배정 대원을 표시한다. 선택한 교관은 현재 선택 대원에게 배정하거나 기존 배정을 해제할 수 있다.
   - **창고 탭**: 소모품(각성석/각인서/치료제 등), 재료(던전 승급 재료 등), 스킬석을 세부 카테고리 버튼으로 전환하여 인벤토리 아이템을 직관적으로 관리한다.
@@ -360,7 +360,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - `CombatReportUI.ui`는 독립 모달 파일이며 해당 파일 canvas `GroupOrder`는 28이다. 전투 직후 `RewardSummaryUI.ui` 하단에 [전투 분석]과 [확인]을 나란히 배치하고, 전투 report가 없는 비전투 보상에서는 분석 버튼을 숨긴 채 [확인]을 중앙 정렬한다. 분석 버튼은 검증된 결산 payload를 return payload로 싣고 `_UIScreenStateLogic:Navigate("OPEN_COMBAT_REPORT", payload)`만 호출한다.
 - 대원 행은 `RecycleScrollView`로 재사용하며 가한 피해·받은 피해·지원량 3개 통계를 실제 수치와 파티 내 점유율로 표시한다. 행 왼쪽은 맵 노드 파티 HUD와 같은 얼굴 크롭이다. `ItemTemplate/PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 얼굴을 자르며, 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭(88px)에 맞춰 축소해 `tools/msw/builders/build_combat_report_member_row.cjs`가 저작한다. 런타임은 `CombatReportUILogic:ApplyMemberPortrait()`가 전투 결과 `appearance`를 입히고 `PlayRate=0`을 유지한다. 초상화 아래 작은 `displayName`만 두고 대원 현재 체력 노드는 두지 않는다. 지원량은 유효 회복과 실제 흡수된 제공 보호막의 합이며, 520px 누적 막대에서 회복은 초록·보호막은 파랑 구간으로 분리한다. 두 구간의 비율은 파티 전체 지원량을 같은 분모로 사용하므로 합이 해당 대원의 지원 점유율이 된다. 행 텍스트에는 지원 총량·총점유율과 회복·보호막 각각의 수치만 표시하고 하위 점유율은 숨긴다. 보스 기여도는 서버 결과의 공개 필드가 있을 때만 표시한다.
-- `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 5개 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
+- `RuleCodexUI.ui`는 해당 파일 canvas `GroupOrder` 29의 독립 모달이며 `HelpTopicData`의 5개 주제를 `RecycleScrollView` 목록과 상세 패널로 표시한다. 상시 진입 버튼은 전투 리포트가 아니라 `ManualExplorationUI` 상단 갈색 헤더 오른쪽에 [도움말]로 두고 `EXPLORATION_ADVICE`를 연다. 닫을 때 `RESUME_MANUAL`로 보존된 탐험 화면 소유권에 복귀하며, 전투 리포트의 상황 조언에서 연 경우에만 `OPEN_COMBAT_REPORT`로 돌아간다. 던전 노드 그래프는 authored `nodeLayout` 좌표를 별도 축소하지 않는다. `MapPanel/GraphClip`의 사각 마스크가 그래프 자식을 패널 경계에서 잘라 내고, `ApplyMapCamera()`가 현재 소대를 프레임 중앙에 둔 채 그래프 레이어를 반대 방향으로 이동한다.
 - 리포트·도감의 외부 진입은 뷰 `Open()`을 직접 호출하지 않는다. 리포트 닫기는 `OPEN_REWARD_SUMMARY` Navigate로 같은 결산창을 복원하며, 둘 다 SafeArea와 88px 이상 주요 터치 대상을 유지한다.
 - `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`는 `UIScreenFocusPolicyData`의 `OWNER_DIM`만 적용한다. 미등록 화면은 `OpenExclusive()` 기본값이며 숨긴 이전 owner를 다시 켜지 않는다. 네 화면의 `ScreenRoot/Dim`은 authored `.ui`에 `CanvasGroupComponent`(`GroupAlpha=1`)를 갖고, dim은 `UIMotionLogic:Spotlight()`이 `SPOTLIGHT_DIM_IN`으로 정책 alpha까지 페이드해 스냅으로 켜지지 않는다.
 - 전체 도감은 5개 주제를 재활용 목록으로 표시하며 선택한 주제만 강조한다. 화면만으로 알 수 있는 조작 설명은 주제로 만들지 않는다. 화면에 드러나지 않는 계산·손실·선택 규칙만 남기며 같은 사실을 여러 주제로 반복하지 않는다.
@@ -377,7 +377,9 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 11.3 범용 UI 모션 모듈
 
-- 위 세 preset 밖의 모든 UI 모션은 `UIMotionLogic` 하나만 부른다. 새 화면에 모션을 붙이는 최소 작업은 **`.ui` 엔티티에 `UIMotionComponent` 하나를 붙이는 것**이고, 코드에서 부를 때도 `Play(entity, presetId)` 한 줄이다. 감각을 이 화면만 다르게 하려면 `PlayTuned(entity, presetId, overrides)`로 그 호출의 수치만 덮어쓴다.
+- `CommonBackgroundUI/Background`는 본부 `HeadquartersUI/ScreenRoot/Window`와 같은 패널 이미지(`0f4b90db8a87477e9c7a962b045f90eb`)와 흰색 tint를 사용하는 상시 배경이다. 독립 UIGroup의 GroupOrder는 0, DefaultShow는 true이며, 화면 root의 숨김·페이드 대상에 포함하지 않는다. 전체 Stretch에 좌우 64·상하 36px 여유를 두어 패널 테두리를 화면 밖으로 밀고 밝은 내부 면으로 채운다. CanvasGroup의 Interactable·BlocksRaycasts와 Sprite의 RaycastTarget은 모두 false다. 기존 메뉴 페이드와 로딩 오버레이는 그대로 동작한다.
+
+- 화면 간 동시 페이드는 `UITransitionLogic`이 두 루트의 알파를 같은 시계로 구동한다. 그 외 위 세 preset 밖의 UI 모션은 `UIMotionLogic` 하나만 부른다. 새 화면에 모션을 붙이는 최소 작업은 **`.ui` 엔티티에 `UIMotionComponent` 하나를 붙이는 것**이고, 코드에서 부를 때도 `Play(entity, presetId)` 한 줄이다. 감각을 이 화면만 다르게 하려면 `PlayTuned(entity, presetId, overrides)`로 그 호출의 수치만 덮어쓴다.
 - 재생 수치(채널·시간·delay·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX cue)는 전부 `UIMotionPresetData.csv`가 소유한다. 코드에는 재생 상수를 두지 않으므로 연출 조절은 CSV 편집만으로 끝난다. 다만 `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 않고 행을 추가한다. 화이트리스트 밖 채널·easing, 범위 밖 수치, 중복 `presetId`는 카탈로그 전체 publish를 거부한다.
 - 저작된 연출 계약: 적당한 크기 UI 닫기는 `QUICK_DISMISS`(매우 빠른 알파 소멸), 큰 패널 진입은 `PANEL_SETTLE` 후 내부 슬롯 `CASCADE_ITEM` 순차(`Reveal()`), 좌우 사이드 패널과 모바일 버튼 확장은 `GROW_FROM_ANCHOR`(누른 버튼 위치에서 커짐), 화면 가운데 얇은 알림 줄은 `BANNER_IN`/`BANNER_OUT`, 전투 스킬 카드는 `SKILL_CARD_IN`/`SKILL_CARD_OUT`(위로 흐려지며 사라짐), 보상은 `SPOTLIGHT_DIM_IN` + `REWARD_POP` + 폭죽 오버레이 + `UI_REWARD_FANFARE` cue다. 숫자 결산은 `CountUp()`이 굴린다. 배너·스킬 카드·폭죽은 `MotionOverlayGroup`(order 34)이 담고 `ToastGroup`을 재사용하지 않는다.
 - 감소 모션(`reducedMotion`)이 켜지면 타이머를 만들지 않고 종료 상태로 즉시 정착한다. 틱 간격은 `UIPresentationRuleData`의 `UI_MOTION_TICK_SECONDS`가 소유한다.
@@ -414,9 +416,10 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 본부 재화 HUD는 GetResourceHud로 gold·energy·wallet과 원정대 헤더 DTO인 expedition을 조회한다.
 - 마법 각인은 GetEngravingData로 골드·장비/재료 인벤토리·각인에 필요한 skillRules를 조회하며 이전 전체 스냅샷의 유효성에 의존하지 않는다. 각 방문은 별도 요청 세션을 가지며 operation/actionId가 일치하는 응답을 한 번만 소비한다. 화면을 닫거나 다른 화면으로 이동하면 세션·선택 목록·그리드 이벤트·하위 팝업을 정리해 이전 방문의 응답이 현재 화면을 갱신하지 못하게 한다.
 - 시설 관리 조회는 시설/작업·지갑·선택용 대원의 기본 정보만 반환한다. 전투 스탯 계산·장비 목록·외형 조합은 수행하지 않는다. 스카우트는 기존 scoutOnly 응답을 유지한다.
-- 탐험 첫 진입은 GetDispatchData(DISPATCH_OVERVIEW)로 던전·소대·진행 상태와 현재 소대 대원만 조회한다. 던전 선택 완료 후 DISPATCH_MEMBERS에서 전체 후보·장비 정보를 받는다. 같은 방문의 유효한 후보 정보는 재사용하되, 각 응답은 요청 ID와 개요/대원 범위가 모두 일치해야 한다. 이전 방문·중복·다른 범위의 응답으로 현재 요청을 완료하지 않는다.
-- 정비와 캐릭터 상세는 데이터 렌더를 전체 외형 사전 로딩으로 막지 않는다. 선택된 한 명의 미리보기만 기존 개별 로더가 준비한다.
-- 탐험 대원·리그 후보·소대 편성은 표시 중인 카드와 선택 미리보기만 ApplyVisible로 외형을 로딩한다. 목록 밖 카드와 다음 페이지는 표시 시점에 준비하며 동일 셀·동일 외형의 중복 요청을 생략한다.
+- 탐험 첫 진입은 GetDispatchData(DISPATCH_OVERVIEW)로 던전·소대·진행 상태와 현재 소대 대원만 준비한다. 본부 HOME 진입 0.35초 뒤 해당 개요를 미리 조회하며, RequestCachedDispatch가 개요/대원 범위별 응답을 요청 시작부터 5초 이내에 재사용한다. 같은 범위의 진행 중 요청은 공유하고 응답은 각 방문의 요청 ID로 전달한다. 도메인 세대 변경·명시적 무효화·세션 종료 시 캐시를 폐기하며 적중으로 유효 시간을 연장하지 않는다. 던전 선택 완료 후 DISPATCH_MEMBERS에서 전체 후보·장비 정보를 받는다. 각 응답은 현재 요청 ID와 개요/대원 범위가 모두 일치해야 한다.
+- HOME은 이미 받은 스냅샷에서 정비의 선택 대원·ID순 첫 4명·현재 소대 3명의 외형을 중복 제거해 최대 8명까지 미리 준비한다. 탐험 기본 배경도 한 번 사전 로딩하며 던전별 배경·보이지 않는 탭·목록 전체는 이 단계에서 준비하지 않는다. HOME을 먼저 떠나면 예약 작업을 취소한다.
+- 정비와 캐릭터 상세는 데이터 렌더를 전체 외형 사전 로딩으로 막지 않는다. 선택 미리보기는 개별 로더를 사용하며, 정비·탐험 상세는 실제 적용 외형이 같으면 재적용·추가 settle 대기를 생략한다. 정비는 같은 스냅샷·선택의 로스터와 캐릭터 화면을 재사용하고, 변경된 응답이나 언어 변경 때 갱신한다.
+- 탐험 대원·리그 후보·소대 편성은 표시 중인 카드와 선택 미리보기만 ApplyVisible로 외형을 적용한다. 목록 밖 카드와 다음 페이지는 표시 시점에 준비하며, 이미 적용된 동일 외형은 화면 재진입 후에도 재사용한다. 서로 겹친 프리로드는 RUID별 진행 중 요청을 공유한다. 화면 이탈 시 오래된 콜백의 UI 갱신은 막되 완료된 리소스 캐시는 유지하고, 월드 세션 종료 때 해제한다.
 - 우편함은 선택한 우편 분류, 이적시장은 조회 목록, 상점은 상품·구매 조건, 목표·이벤트·원정대 프로필은 각 기능의 기존 전용 조회를 사용한다. 전투 리플레이의 출전 인원 사전 로딩은 전투 시작에 필요한 데이터이므로 유지한다.
 
 ### 참고용 UI 하이라키 분류
@@ -457,8 +460,12 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 
 ### 수동 탐험 하단 기록과 흔적 표시
 
-`ManualExplorationUI/ScreenRoot/Window/Journal`은 지도 아래 1320×190 영역에 최신순이 아래인 탐험 기록을 제공합니다. `GridViewComponent`로 보이는 행만 재사용하며 위쪽 기록을 읽을 때 새 이벤트가 와도 스크롤 위치를 유지합니다. `최신 기록` 버튼으로 아래로 복귀할 수 있습니다. `ExplorationJournalPresenterLogic`은 공개된 `explorationJournal`과 `knownFootprints`만 소비합니다. 발자국은 별도 `FootprintLayer`에서 지도 카메라와 함께 이동하며, 알려진 노드 배지·방향을 파악한 간선의 반복 발자국·hover 툴팁·최초 0.85초 반짝임을 표시합니다. 발견 팝업은 띄우지 않습니다.
+`ManualExplorationUI/ScreenRoot/Window/Journal`은 지도 아래 1320×190 영역에 `탐험 기록 - 던전명` 제목과 최신순이 아래인 탐험 기록을 제공합니다. 138px 뷰포트에서 행 높이 26px·간격 1px로 약 5행을 표시하며, 기록 안의 줄바꿈은 구분점으로 이어 한 행에 표시합니다. 지도 상단의 기존 `ThemeBadge`는 숨깁니다. 식량·기동력 chip은 우측 범례 아래, 폐쇄 틱 chip은 노드·턴 표시 위 중앙, `Window/AbandonButton`은 우측 최상단에 배치합니다. `GridViewComponent`로 보이는 행만 재사용하며 위쪽 기록을 읽을 때 새 이벤트가 와도 스크롤 위치를 유지합니다. `최신 기록` 버튼으로 아래로 복귀할 수 있습니다. `ExplorationJournalPresenterLogic`은 공개된 `explorationJournal`과 `knownFootprints`만 소비합니다. 발자국은 별도 `FootprintLayer`에서 지도 카메라와 함께 이동하며, 알려진 노드 배지·방향을 파악한 간선의 반복 발자국·hover 툴팁·최초 0.85초 반짝임을 표시합니다. 발견 팝업은 띄우지 않습니다.
 
 ### 발자국의 과거 체력·부상 정보
 
 흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.
+
+정비 화면의 기본 패널은 `SupportOpen`에서 즉시 활성화합니다. 실제 조회는 다음 `OnUpdate`에서 시작하며, 동기 캐시 응답도 `maintenancePendingPayload`에 보관했다가 `UITransitionStatusLogic.IsIdle` 이후 `ApplyLoadedSnapshot`으로 디코드·목록·상세를 반영합니다. 진입 중 탭 선택에 따른 동적 Render는 보류하며, 화면 reset/종료는 미발행 조회와 보류 응답을 함께 폐기합니다. 데이터 준비 총시간이 없어지는 것은 아니며 `SHELL_READY`와 `DATA_READY`로 표시 순서를 구분합니다.
+
+`PartyStatusHudUILogic.PresentManual`은 실행 중 `_UILogic.GetSiblingIndex/SetSiblingIndex`로 HUD를 `ManualExplorationUI` 바로 앞에 배치합니다. `GroupOrder` 속성 변경만으로 실제 형제 순서가 바뀐다고 가정하지 않습니다. 파일에 저장된 순서와 Maker 실행 순서가 달라도 좌상단 대원 초상화 세 개가 지도 뒤에 놓이지 않게 합니다. 다른 화면으로 나갈 때의 HUD 소유권 해제는 기존 reset 경로를 따릅니다.

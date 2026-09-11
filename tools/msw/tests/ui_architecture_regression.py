@@ -98,7 +98,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.harness = create_harness()
         cls.lua = cls.harness.lua
-        cls.maintenance = cls.harness.load_class("ExpeditionMaintenanceUILogic", set())
+        cls.maintenance = cls.harness.load_class("ExpeditionMaintenanceUILogic", {"OnUpdate"})
         load_authored_handler(
             cls.harness, "ExpeditionMaintenanceUILogic", "OnMaintenanceRequestResult"
         )
@@ -218,6 +218,8 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         support.RegisteredViews = self.lua.table_from({"default": view})
 
         support.SupportOpen(support, "default")
+        self.assertTrue(view._T.maintenanceLoadQueued)
+        view.OnUpdate(view, 0.016)
 
         request_id = self.lua.globals()._test_last_request_id
         self.assertTrue(request_id.startswith("ui-open-"))

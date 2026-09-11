@@ -335,6 +335,12 @@ button(`${CONTENT}/ClearButton`, "선택 초기화", {
   font_size: 24,
 });
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
 b.write("ui/LeagueEntryUI.ui", {
   lint: true,
   strict: true,

@@ -218,7 +218,7 @@ script CharacterMetaDomainLogic extends Logic
 		end
 		for _, entries in ipairs({ meta.retiredCareers.entries, meta.retirementSnapshots }) do
 			for _, character in pairs(entries) do
-				if type(character) == "table" and _CharacterMetaDomainSupportLogic:NormalizeCharacterLoyalty(character) then
+				if type(character) == "table" and _CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(character) then
 					changed = true
 				end
 			end
@@ -381,6 +381,7 @@ script CharacterMetaDomainLogic extends Logic
 				and data.characterMeta.retirementSnapshots[jobId] == nil and byId[job.characterId] ~= nil then
 				local encodedSnapshot = _HttpService:JSONEncode(byId[job.characterId])
 				data.characterMeta.retirementSnapshots[jobId] = _HttpService:JSONDecode(encodedSnapshot)
+				_CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(data.characterMeta.retirementSnapshots[jobId])
 				changed = true
 			end
 		end
@@ -413,18 +414,20 @@ script CharacterMetaDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean PreserveRetiredCareer(table meta, table character, integer retiredAtUtcMs)
+		-- Keeps final career facts without persisting loyalty or legacy favorability.
 		local id = character.characterId or ""
 		if id == "" then return false end
 		local existing = meta.retiredCareers.entries[id]
+		local loyaltyChanged = existing ~= nil and _CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(existing)
 		if existing ~= nil and existing.career ~= nil and character.career == nil then
 			if (existing.retiredAtUtcMs or 0) == 0 and retiredAtUtcMs > 0 then
 				existing.retiredAtUtcMs = retiredAtUtcMs
 				return true
 			end
-			return false
+			return loyaltyChanged
 		end
 		if existing ~= nil and not (existing.career == nil and character.career ~= nil)
-			and not ((existing.retiredAtUtcMs or 0) == 0 and retiredAtUtcMs > 0) then return false end
+			and not ((existing.retiredAtUtcMs or 0) == 0 and retiredAtUtcMs > 0) then return loyaltyChanged end
 		local entry = { schemaVersion = 1, characterId = id, retired = true,
 			displayName = character.displayName or character.baseName or id,
 			baseName = character.baseName or character.displayName or id, nameSource = character.nameSource or "CUSTOM",
@@ -571,6 +574,7 @@ script CharacterMetaDomainLogic extends Logic
 			return { ok = false, code = "CHARACTER_NOT_FOUND", changed = normalized.changed }
 		end
 		normalized.meta.retirementSnapshots[jobId] = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		_CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(normalized.meta.retirementSnapshots[jobId])
 		log("DE-GDD09 RETIREMENT_SNAPSHOT_READY job=" .. jobId .. " character=" .. character.characterId)
 		return { ok = true, code = "OK", changed = true, characterId = character.characterId }
 	end

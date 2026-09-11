@@ -545,6 +545,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local ids = instructorMode and self.InstructorIds or self.CharacterIds
 		local selectedId = instructorMode and self.SelectedInstructorId or self.SelectedCharacterId
 		local count = ids ~= nil and #ids or 0
+		local rosterKey = tostring(instructorMode) .. ":" .. tostring(selectedId)
+		if self._T.rosterSnapshot == self.Snapshot and self._T.rosterKey == rosterKey then return end
+		self._T.rosterSnapshot = self.Snapshot
+		self._T.rosterKey = rosterKey
 		local entries = instructorMode
 			and _ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorEntries(
 				self.Snapshot, ids, selectedId, count)
@@ -807,7 +811,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Render()
-		-- Delegates Render while this class preserves its public compatibility boundary.
+		-- Defer dynamic rendering while the opening shell is still loading.
+		if self._T.maintenanceLoading == true then return end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
 		self:RefreshCharacterActions()
 	end
@@ -1036,6 +1041,51 @@ script ExpeditionMaintenanceUILogic extends Logic
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportOnEndPlay("default")
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Show the authored shell first; fetch during the fade and apply data once it settles.
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		if self._T.maintenanceLoadQueued == true then
+			self._T.maintenanceLoadQueued = false
+			if self.Bridge ~= nil then self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false) end
+			return
+		end
+		local payloadJson = self._T.maintenancePendingPayload
+		if payloadJson == nil or not _UITransitionStatusLogic:IsIdle() then return end
+		self._T.maintenancePendingPayload = nil
+		self._T.maintenanceLoading = false
+		self:ApplyLoadedSnapshot(payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLoadedSnapshot(string payloadJson)
+		-- Applies the owned response only after the generic panels have appeared.
+		local unchanged = self.Snapshot ~= nil and self._T.maintenanceSnapshotRef == self.Snapshot
+			and self._T.maintenanceSnapshotJson == payloadJson
+		local nextSnapshot = unchanged and self.Snapshot
+			or _UIPresentationEventBusLogic:DecodeObject(payloadJson, "Load")
+		if nextSnapshot == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. "INVALID_PAYLOAD"
+			return
+		end
+		self.SnapshotLoadSerial += 1
+		self.Snapshot = nextSnapshot
+		self._T.maintenanceSnapshotJson = payloadJson
+		self._T.maintenanceSnapshotRef = self.Snapshot
+		if not unchanged then
+			self:RefreshDynamicSelections()
+			self.SpecialSelections = nil
+		else
+			log("DE-OPT MAINTENANCE_SNAPSHOT_REUSE")
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
+		self:Render()
+		log("DE-UI LOAD_SCOPE screen=MAINTENANCE tab=" .. self.CurrentTab .. " fullRosterPreload=false")
+		log("DE-MAINT DATA_READY tab=" .. self.CurrentTab .. " shellElapsed="
+			.. tostring(_UtilLogic.ElapsedSeconds - (self._T.maintenanceOpenedAt or _UtilLogic.ElapsedSeconds)))
+	end
+
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnMaintenanceRequestResult(UIPresentationEvent event)
@@ -1071,6 +1121,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
 				"default", operation, envelope) then return end
 		if envelope.ok ~= true then
+			if operation == "Load" then self._T.maintenanceLoading = false end
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 			if operation == "UseInjuryRemedy" and envelope.code == "CHARACTER_RUN_LOCKED" then
 				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.139")
@@ -1082,19 +1133,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		if operation == "Load" and envelope.payloadJson ~= "" then
-			local nextSnapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if nextSnapshot == nil then
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. "INVALID_PAYLOAD"
-				return
-			end
-			self.SnapshotLoadSerial += 1
-			if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
-			self.Snapshot = nextSnapshot
-			self:RefreshDynamicSelections()
-			self.SpecialSelections = nil
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
-			self:Render()
-			log("DE-UI LOAD_SCOPE screen=MAINTENANCE tab=" .. self.CurrentTab .. " fullRosterPreload=false")
+			-- Keep decoding, list construction and avatar rendering out of the opening fade.
+			self._T.maintenancePendingPayload = envelope.payloadJson
 		elseif operation == "EquipItem" or operation == "SwapEquipment" or operation == "UnequipItem"
 			or operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy"
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"
@@ -1124,7 +1164,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
-		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self.ScreenRoot.Enable then self:Render() end
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
+			self._T.rosterSnapshot = nil
+			self._T.characterRenderedSnapshot = nil
+			if self.ScreenRoot.Enable then self:Render() end
+		end
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()

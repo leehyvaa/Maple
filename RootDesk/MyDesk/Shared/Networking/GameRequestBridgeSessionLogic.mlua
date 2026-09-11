@@ -76,4 +76,65 @@ script GameRequestBridgeSessionLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("ClientOnly")
+	method void RequestCachedDispatch(GameRequestBridgeComponent bridge, string scope, string requestId)
+		-- Reuse a fresh server projection or join one in-flight read of the same scope.
+		if scope ~= "DISPATCH_OVERVIEW" and scope ~= "DISPATCH_MEMBERS" then return end
+		local now = _UtilLogic.ElapsedSeconds
+		bridge._T.dispatchCache = bridge._T.dispatchCache or {}
+		bridge._T.dispatchPending = bridge._T.dispatchPending or {}
+		local entry = bridge._T.dispatchCache[scope]
+		if entry ~= nil and now - entry.started < 5 and entry.stamp ~= ""
+			and entry.stamp == bridge._T.entryDomainStamp then
+			log("DE-OPT DISPATCH_CACHE_HIT scope=" .. scope)
+			local previousStamp = bridge._T.responseDomainStamp
+			bridge._T.responseDomainStamp = entry.stamp
+			_GameRequestBridgeSupportLogic:ApplyResult(bridge, "GetDispatchData", true, "OK", "",
+				entry.json, entry.version, requestId)
+			bridge._T.responseDomainStamp = previousStamp
+			return
+		end
+		for key, pending in pairs(bridge._T.dispatchPending) do
+			if now - pending.started >= 5 and #pending.waiters == 0 then
+				bridge._T.dispatchPending[key] = nil
+			elseif now - pending.started < 5 and pending.scope == scope
+				and pending.epoch == (bridge._T.entryCacheEpoch or 0) then
+				table.insert(pending.waiters, requestId)
+				log("DE-OPT DISPATCH_READ_JOIN scope=" .. scope)
+				return
+			end
+		end
+		bridge._T.dispatchPending[requestId] = { scope = scope, started = now,
+			epoch = bridge._T.entryCacheEpoch or 0, waiters = {} }
+		log("DE-OPT DISPATCH_CACHE_MISS scope=" .. scope)
+		self:RequestScreenData(bridge, scope, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ObserveDispatchResult(GameRequestBridgeComponent bridge, string operation, boolean ok,
+		string payloadJson, integer version, string requestId, string domainStamp)
+		-- Version metadata invalidates cached projections even for nominal reads with side effects.
+		if domainStamp == "" or bridge._T.entryDomainStamp ~= domainStamp then
+			bridge._T.dispatchCache = {}
+			if (bridge._T.entryDomainStamp or "") ~= "" then
+				-- A read started before an observed dependency change cannot seed a reusable cache.
+				bridge._T.entryCacheEpoch = (bridge._T.entryCacheEpoch or 0) + 1
+			end
+		end
+		bridge._T.entryDomainStamp = domainStamp
+		if operation ~= "GetDispatchData" then return {} end
+		local pending = (bridge._T.dispatchPending or {})[requestId]
+		if pending == nil then return {} end
+		bridge._T.dispatchPending[requestId] = nil
+		if ok and payloadJson ~= "" and domainStamp ~= ""
+			and pending.epoch == (bridge._T.entryCacheEpoch or 0)
+			and _UtilLogic.ElapsedSeconds - pending.started < 5 then
+			bridge._T.dispatchCache = bridge._T.dispatchCache or {}
+			bridge._T.dispatchCache[pending.scope] = { json = payloadJson, version = version,
+				stamp = domainStamp, started = pending.started }
+			log("DE-OPT DISPATCH_CACHE_STORE scope=" .. pending.scope)
+		end
+		return pending.waiters
+	end
+
 end

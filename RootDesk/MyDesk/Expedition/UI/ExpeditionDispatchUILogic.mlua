@@ -218,6 +218,8 @@ script ExpeditionDispatchUILogic extends Logic
 		if rows == nil or #rows < 1 then
 			return false
 		end
+		if self._T.dispatchCatalogRows == rows and self.CatalogByGrade ~= nil then return true end
+		self._T.dispatchCatalogRows = rows
 		self.CatalogByGrade = { LOWER = {}, INTERMEDIATE = {}, UPPER = {}, HIGHEST = {} }
 		for _, dungeon in ipairs(rows) do
 			local grade = dungeon.grade
@@ -1068,9 +1070,12 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
-		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
-				and self.SessionActive then
-			self:SetStep(self.CurrentStep)
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
+			self._T.dispatchCatalogRows = nil
+			if self.SessionActive then
+				self:LoadCatalog()
+				self:SetStep(self.CurrentStep)
+			end
 		end
 	end
 

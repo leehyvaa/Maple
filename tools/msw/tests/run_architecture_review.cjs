@@ -19,14 +19,17 @@ const suites = [
   ["catalog integer boundaries", python, ["tools/msw/tests/catalog_integer_boundary_regression.py"]],
   ["active run integer boundaries", python, ["tools/msw/tests/active_run_integer_boundary_regression.py"]],
   ["gameplay/common", python, ["tools/msw/tests/gameplay_architecture_regression.py"]],
+  ["exploration journal", python, ["tools/msw/tests/exploration_journal_regression.py"]],
+  ["character loyalty", python, ["tools/msw/tests/character_loyalty_regression.py"]],
   ["persistence", python, ["tools/msw/tests/persistence_architecture_regression.py"]],
   ["UI lifecycle", python, ["tools/msw/tests/ui_architecture_regression.py"]],
   ["UI request ownership", python, ["tools/msw/tests/ui_request_ownership_regression.py"]],
+  ["UI entry loading", python, ["tools/msw/tests/ui_entry_loading_regression.py"]],
   ["existing security", python, ["tools/msw/security_hardening_regression.py"]],
   ["existing UI", python, ["tools/msw/ui_review_regression.py"]],
   ["existing optimization", python, ["tools/msw/optimization_regression.py"]],
   ["workspace and loading tools", process.execPath, ["--test","tools/msw/tests/audit_workspace.test.cjs",
-    "tools/msw/tests/loading_catalog_generation.test.cjs"]],
+    "tools/msw/tests/loading_catalog_generation.test.cjs","tools/msw/tests/loading_artwork_integrity.test.cjs"]],
   ["architecture contracts", process.execPath, ["tools/msw/architecture_contract_regression.cjs"]],
 ];
 const results = [];

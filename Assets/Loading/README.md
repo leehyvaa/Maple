@@ -1,18 +1,18 @@
 # 탐험 로딩 이미지
 
-2026-09-11 내장 `image_gen.imagegen`으로 배경 5장을 새로 생성하고 MSW 그룹 `D3vBO`에 업로드했다. `forest/lava/snow/ruins/canyon.png`는 각각 1672×941 원본이다. 모델 버전은 내장 도구에서 노출하지 않아 특정 버전으로 기록하지 않는다. 새 RUID는 `manifest.json`에 기록한다. 기존 4개 배경 PNG는 교체했고, 이전 수중 PNG는 제거했다. 기존 협곡 공식 리소스 대신 새 협곡 일러스트를 연결했다. 이전 원격 에셋 자체를 삭제하지는 않았다.
+2026-09-11 사용자가 선택한 3장의 원본 PNG를 MSW 그룹 `D3vBO`에 sprite/background로 등록했다. 모두 1672×941이며 리사이즈나 재생성 없이 등록했다. RUID와 원본 경로는 `manifest.json`이 정본이다.
 
-배경에 글자나 로딩바를 합성하지 않는다. 하단 약 18%를 낮은 디테일 영역으로 남기고, 기존 `IllustratedLoadingUI`가 팁·진행바·퍼센트를 별도로 표시한다. `bar.png`는 기존 2172×724 투명 PNG를 유지한다. 생성 요청 해상도와 관계없이 반환된 실제 배경 해상도는 위 수치이며 업스케일하지 않았다.
+| 던전 테마 | 원본 | 배포 이미지 |
+|---|---|---|
+| FOREST | SourceAssets/party_10_forest.png | forest.png |
+| SNOW | SourceAssets/party_08_snow.png | snow.png |
+| RUINS | SourceAssets/party_10_ruins.png | ruins.png |
+| LAVA / CANYON | 루인10 임시 공유 | ruins.png |
 
-## 생성 프롬프트
+기존 5개 배경 RUID는 로딩 카탈로그와 UI 기본값에서 제외했다. 원격 저장소의 이전 리소스는 삭제하지 않았다. 현재 5개 테마가 고유 이미지 3장을 사용하며, 최초 실행의 기존 테마 무작위 선택 방식은 유지한다. 따라서 최초 실행에서 유적 이미지가 선택될 확률은 3/5이다.
 
-공통 프롬프트 방향: 16:9 MapleStory promotional splash illustration, crisp dark colored outlines, clean cel shading, large expressive eyes, squat 2-to-3-head chibi characters, blond blue-cloaked warrior, auburn green-cape archer, lavender-haired purple pointed-hat mage. Large foreground characters and readable expressions; bottom 18 percent quiet low-detail ground for separate tooltip above live progress bar. No text, UI, logo, watermark, photorealism, 3D or realistic microtextures. 사용자 첨부 메이플스토리 이미지를 화풍 기준으로 요청했다.
+배경의 글자·팁·진행바는 이미지에 합성하지 않고 기존 IllustratedLoadingUI에서 별도로 표시한다. 기존 bar.png와 bar RUID는 유지한다.
 
-- Forest: large archer parting leaves, mage delighted by a floating forest spirit, warrior looking toward a hollow-tree doorway; mint and yellow greens, cartoon foliage and mushroom creatures.
-- Lava: three explorers comically startled by a distant eruption on a safe basalt ridge; warrior raises shield, mage grips hat, archer looks back; orange lava and purple smoke.
-- Snow: warrior leading across a snowbank, archer startled by a round snow creature, mage laughing with glowing staff; turquoise ice arch and distant palace, soft aurora.
-- Ruins: archer beckons viewer along broken causeway, mage studies crystal compass, warrior points toward distant temple; broken guardian head, floating stones and turquoise/sandstone colors.
-- Canyon: three explorers cross a narrow windy ledge with safety rope; warrior reaches back, mage holds hat, archer holds rope; red sandstone gorge and distant rope bridge.
-- Bar: one wide thin fully filled cyan crystal strip, pale gold bevel, restrained glow, transparent alpha background, no text or frame; left-edge anchored width animation in game.
+이미지는 내장 image_gen.imagegen으로 생성한 리뷰 결과다. 세부 생성 기록은 SourceAssets의 review_20260911_party_v8 및 review_20260911_party_v10/prompts.json을 참조한다. 모델 버전은 내장 도구에서 노출하지 않는다.
 
-테마 RUID/이름 키는 `LoadingScreenData.csv`, 팁 목록은 `LoadingTipData.csv`, 번역 문구는 `LocaleAdventureData.csv`의 `ui.loading.*`를 편집한다. 배치·로딩바 리소스는 `tools/msw/builders/build_illustrated_loading_ui.cjs`를 통해 수정한다. 데이터 생성기는 초기 콘텐츠 재생성용이므로 수동으로 수정한 팁을 보존하려면 다시 실행하지 않는다.
+교체 시 LoadingScreenData.csv, manifest.json, 이 폴더 PNG, write_loading_catalogs.cjs 기본값, build_illustrated_loading_ui.cjs 및 IllustratedLoadingUI의 기본 숲 RUID를 함께 갱신한다. 기존 팁 보존을 위해 전체 카탈로그 생성기는 이번 교체에 실행하지 않았다.

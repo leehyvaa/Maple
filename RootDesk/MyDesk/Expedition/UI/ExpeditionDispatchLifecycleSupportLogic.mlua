@@ -420,7 +420,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if not _UIScreenRequestSessionLogic:Track(view._T.dispatchSession, "GetDispatchData", requestId) then return end
 		view._T.dispatchReadId = requestId
 		view._T.dispatchReadScope = scope
-		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, scope, requestId)
+		_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, scope, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -431,10 +431,14 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		local operation = event.Action
+		local decodedDispatchPayload = nil
 		if operation == "GetDispatchData" then
 			if (view._T.dispatchReadId or "") == "" or envelope.clientActionId ~= view._T.dispatchReadId then return end
 			if envelope.ok then
-				local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+				local payload = view._T.dispatchSnapshotJson == envelope.payloadJson
+					and view._T.dispatchSnapshotRef == view.Snapshot and view.Snapshot
+					or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+				decodedDispatchPayload = payload
 				if payload == nil or payload.dispatchOverview ~= (view._T.dispatchReadScope == "DISPATCH_OVERVIEW") then return end
 			end
 			if not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
@@ -521,7 +525,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			end
 			return
 		end
-		view.Snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		view.Snapshot = decodedDispatchPayload or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		view._T.dispatchSnapshotJson = envelope.payloadJson
+		view._T.dispatchSnapshotRef = view.Snapshot
 		if view.Snapshot == nil then
 			view.RequestPhase = "IDLE"
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")

@@ -6,6 +6,7 @@
 
 | 작업 | 수정 파일 |
 |---|---|
+| 화면 전환 중에도 유지되는 공통 배경 | `ui/CommonBackgroundUI.ui`의 `Background`를 UIBuilder로 수정. 본부 `HeadquartersUI/ScreenRoot/Window`의 패널 이미지 `0f4b90db8a87477e9c7a962b045f90eb`와 흰색 tint를 공유한다. 독립 그룹 order 0·상시 표시·입력 통과를 유지 |
 | 현재 전투 스킬 효과·투사체·몬스터 애니메이션·클릭음 교체 | `PresentationAssetData.csv` |
 | UI·전투 리포트·규칙 도감·조언 SFX 교체 | `AudioCueData.csv`의 해당 `cueKey.ruid`; `UI_CLICK_DYNAMIC`은 `UICompoundButton.SoundRUID`를 정책에 주입하므로 빈 RUID를 유지하고 cue key와 concurrency/cooldown/occupancy 정책은 유지 |
 | 몬스터 공격·피격·사망 SFX 교체 | `MonsterVisualData.csv`의 `attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`; `AudioCueData.csv`의 `COMBAT_MONSTER_*` 행은 동시 재생 정책만 소유 |
@@ -109,7 +110,9 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 ## 최초 실행·탐험 로딩
 
-테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 현재 5장은 2026-09-11 내장 이미지 생성 도구로 새로 만든 1672×941 캐릭터 중심 일러스트이며 협곡도 같은 방식으로 생성했다. 배경에 팁·진행바를 굽지 않고 하단 약 18%에 별도 UI로 표시한다. RUID를 바꾸면 카탈로그 생성기의 기본값과 UI 빌더의 기본 숲 RUID도 함께 갱신한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
+테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 현재 고유 이미지는 3장(1672×941)이며 사용자 선택 원본은 SourceAssets/party_10_forest.png, party_08_snow.png, party_10_ruins.png다. FOREST는 포레스트10, SNOW는 스노우8, RUINS는 루인10을 사용하고 LAVA·CANYON은 루인10 RUID를 임시 공유한다. 기존 5개 RUID는 사용 목록에서 제외했다. 배경에 팁·진행바를 굽지 않고 하단 약 18%에 별도 UI로 표시한다. RUID를 바꾸면 카탈로그 생성기의 기본값과 UI 빌더의 기본 숲 RUID도 함께 갱신한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
+
+로딩 그림 교체 후 `node --test tools/msw/tests/loading_artwork_integrity.test.cjs`를 실행한다. manifest·카탈로그·SourceAssets 원본·UIBuilder로 조회한 실제 UI 참조를 비교하며, 원격 RUID 가용성과 Maker에서의 표시 상태는 별도로 확인한다.
 
 ### 숲 던전 테스트 몬스터 외형 (2026-09-09)
 

@@ -116,6 +116,12 @@ button("ScreenRoot/SkillConfirmPopup/Panel/CancelButton", "취소", {
   anchor: "bottom-center", pos: [130, 25], rect_size: [220, 88], font_size: 26,
 });
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
 b.write(UI_PATH, {
   lint: true,
   strict: true,

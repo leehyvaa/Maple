@@ -13,6 +13,8 @@ script UIPresentationEventBusLogic extends Logic
 		self.CachedRequestJson = ""
 		self.CachedRequestEnvelope = nil
 		self.HasCachedRequest = false
+		self._T.snapshotJson = nil
+		self._T.snapshotObject = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -79,8 +81,18 @@ script UIPresentationEventBusLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RememberSnapshot(string payloadJson, table snapshot)
+		-- Retains one decoded server snapshot; callers always receive detached copies.
+		self._T.snapshotJson = payloadJson
+		self._T.snapshotObject = _MasterDataValueLogic:CopyValue(snapshot)
+	end
+
+	@ExecSpace("ClientOnly")
 	method table DecodeObject(string payloadJson, string context)
 		-- Request envelopes carry their authoritative DTO as a nested JSON string.
+		if self._T.snapshotObject ~= nil and self._T.snapshotJson == payloadJson then
+			return _MasterDataValueLogic:CopyValue(self._T.snapshotObject)
+		end
 		local decodeOk, payload = pcall(function()
 			return _HttpService:JSONDecode(payloadJson or "")
 		end)

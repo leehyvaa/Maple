@@ -102,6 +102,15 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			return
 		end
 		local appearance = character.renderAppearance or character.appearance
+		if view.DetailAvatarTimerId > 0 then
+			_TimerService:ClearTimer(view.DetailAvatarTimerId)
+			view.DetailAvatarTimerId = 0
+		end
+		if _AvatarAppearanceUILogic:IsApplied(view.DetailAvatarEntity, appearance) then
+			view.DetailAvatarEntity.Enable = view.CurrentStep == "MEMBERS"
+			log("DE-OPT DISPATCH_DETAIL_REUSE")
+			return
+		end
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if requestSerial ~= view.DetailAvatarSerial or not view.SessionActive then
 				return

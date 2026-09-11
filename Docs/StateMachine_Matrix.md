@@ -2,7 +2,7 @@
 
 ## Global UI Transition
 
-일반 화면의 현행 상태는 아래 [UI Transition](#ui-transition)의 `IDLE → POPUP_OUT → POPUP_IN → IDLE`다. 최초 실행·확정 탐험 진입만 [Illustrated Loading](#illustrated-loading)을 함께 사용한다. 예전 검은 전환 오버레이의 `FADING_OUT → LOADING → FADING_IN`을 모든 화면의 기본 경로로 적용하지 않는다.
+일반 화면의 현행 상태는 아래 [UI Transition](#ui-transition)의 `IDLE → PREPARING → CROSS_FADING → IDLE`다. 최초 실행·확정 탐험 진입만 [Illustrated Loading](#illustrated-loading)을 함께 사용한다. 예전 검은 전환 오버레이의 `FADING_OUT → LOADING → FADING_IN`을 모든 화면의 기본 경로로 적용하지 않는다.
 
 ## Main Tutorial Flow
 
@@ -57,6 +57,21 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | 수령 가능한 `SCOUT` 작업 | `ClaimLifecycleJob` | 대원 합류·장비 지급 조건 충족 | 기본 힘 ≥ 지능이면 근접, 지능 > 힘이면 원거리 Lv1 무기 1개 자동 장착. `Characters`·`Inventory`·`PendingJobs`를 같은 UnitOfWork로 저장 | 합류 완료 |
 | 수령 가능한 `SCOUT` 작업 | 결과 수령 | 인벤토리 공간 부족 또는 무기 생성 실패 | 합류 확정과 작업 상태 변경을 보류 | 수령 가능한 상태 유지, 조건 해결 후 재시도 |
 | 수령 완료 작업 | 같은 결과 재수령 | 이미 처리된 작업 | 영입·무기 지급 반복 안 함. 무기 지급 이력은 `recruit-weapon:<characterId>`로 보존 | 완료 유지 |
+
+## UI Entry Preparation
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| HOME | 진입 후 0.35초 | 현재 소유권이 PRODUCT_HOME이며 HOME 섹션 | 탐험 개요·기본 배경·최대 8명 외형만 사전 준비 | HOME 유지 |
+| 개요/대원 조회 | 화면 진입 또는 단계 전환 | 같은 scope·domain stamp·요청 시작 후 5초 미만 | 캐시 응답을 현재 요청 ID로 전달 | 해당 화면의 데이터 준비 완료 |
+| 같은 범위 조회 중 | 새 방문 요청 | 같은 캐시 세대·5초 미만 | 진행 중 조회에 합류; 각 ID로 결과 전달 | 응답 대기 |
+| 캐시 보유 | 도메인 변경·명시적 무효화·월드 종료 | 항상 | 캐시 폐기; 이전 세대 응답의 재저장 차단 | 다음 요청에서 재조회 |
+| 외형 적용 완료 | 재진입·동일 대원 선택 | 실제 CostumeManager 외형 일치 | 외형 재적용·추가 settle 대기 생략 | 표시 준비 완료 |
+| HOME 준비 예약 | 화면 이탈 | 준비 타이머 대기 중 | 타이머 취소; 다른 화면을 열지 않음 | 취소 |
+| 정비 닫힘 | OPEN_MANAGEMENT | 등록된 화면 | 기본 패널 활성화·Load ID 기록 | 기본 패널 표시 / 조회 예약 |
+| 정비 조회 예약 | 다음 프레임 | 화면 활성 | 캐시 또는 서버 조회 시작 | 데이터 대기 |
+| 정비 데이터 대기 | 소유한 Load 응답 | 요청 ID 일치 | payload 보류; 전환 완료 뒤 목록·상세 반영 | 정비 준비 완료 |
+| 정비 조회/반영 대기 | reset·종료 | 항상 | 예약 조회·보류 payload 폐기 | 취소 |
 
 ## Auto Dispatch Entry
 
@@ -124,9 +139,9 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| IDLE | 등록된 Navigate | — | 이전 화면 FADE_OUT | POPUP_OUT |
-| POPUP_OUT | fade 완료 | 현재 세대 | RouteImmediate 1회, 새 화면 FADE_IN | POPUP_IN |
-| POPUP_IN | fade 완료 | 현재 세대 | 소유권 해제, TRANSITION_DONE | IDLE |
+| IDLE | 등록된 Navigate | — | 이전 루트 보존·입력 잠금, RouteImmediate 1회 | PREPARING |
+| PREPARING | route 반환 | 현재 세대 | 이전/새 루트 동시 페이드 시작 | CROSS_FADING |
+| CROSS_FADING | 공통 진행률 1 | 현재 세대 | 이전 루트 정리, 입력·알파 복원, TRANSITION_DONE | IDLE |
 | ANY | 교체·오류·시간 초과 | — | 모션 취소, 입력 해제 | IDLE |
 
 ### Illustrated Loading
