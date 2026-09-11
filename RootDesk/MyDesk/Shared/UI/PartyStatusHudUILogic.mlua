@@ -38,7 +38,7 @@ script PartyStatusHudUILogic extends Logic
 		end
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
 		self:BindPresentationSink()
-		log("DE-ARCH PARTY_STATUS_HUD_UI_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH PARTY_STATUS_HUD_UI_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -68,7 +68,9 @@ script PartyStatusHudUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Disconnects status-slot handlers before the world session tears down.
+		-- Release lifetime sink closures before the world session tears down so the
+		-- presentation port cannot retain this ending UI facade.
+		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
 	end
@@ -93,6 +95,18 @@ script PartyStatusHudUILogic extends Logic
 			return
 		end
 		self.Owner = "MANUAL_MAP"
+		-- Runtime rendering follows sibling order; GroupOrder alone only changes group metadata.
+		local mapGroup = _EntityService:GetEntityByPath("/ui/ManualExplorationUI")
+		local hudGroup = _EntityService:GetEntityByPath("/ui/PartyStatusHudUI")
+		if isvalid(mapGroup) and isvalid(hudGroup) then
+			local mapIndex = _UILogic:GetSiblingIndex(mapGroup.UITransformComponent)
+			local hudIndex = _UILogic:GetSiblingIndex(hudGroup.UITransformComponent)
+			if hudIndex <= mapIndex then
+				_UILogic:SetSiblingIndex(hudGroup.UITransformComponent, mapIndex)
+			end
+			log("DE-HUD ORDER mapSibling=" .. tostring(_UILogic:GetSiblingIndex(mapGroup.UITransformComponent))
+				.. " hudSibling=" .. tostring(_UILogic:GetSiblingIndex(hudGroup.UITransformComponent)))
+		end
 		local generation = self.SessionGeneration
 		if isvalid(self.ScreenRoot) then
 			self.ScreenRoot.Enable = true

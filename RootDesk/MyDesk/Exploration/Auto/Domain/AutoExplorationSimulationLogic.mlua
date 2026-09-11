@@ -317,13 +317,12 @@ script AutoExplorationSimulationLogic extends Logic
 				party.lastNodeId = startNodeId
 				party.visited = { schemaVersion = 1, [startNodeId] = true }
 				party.discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" }
-				local convenience = #(party.snapshots or {}) > 0 and (party.snapshots[1].dungeonConvenience or {}) or {}
 				local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
 					party.snapshots or {}, "START_MAX_SUPPLY_FLAT", run.dungeonTheme or "", "")
 				local weeklyStart = run.environment.weeklyMutation ~= nil
 					and (run.environment.weeklyMutation.startingSupply or defaultStartSupply) or defaultStartSupply
 				party.supply = math.min(party.maxSupply or defaultMaxSupply,
-					weeklyStart + math.floor(equipmentStart) + math.max(0, convenience.supplyStartFlat or 0))
+					weeklyStart + math.floor(equipmentStart))
 			end
 		end
 	end
@@ -367,7 +366,7 @@ script AutoExplorationSimulationLogic extends Logic
 			weeklyMutation = weeklyMutation, environmentSnapshot = { schemaVersion = 2,
 				closureClockVersion = 2,
 				gimmicks = layout.environmentGimmicks, weeklySeed = weeklySeed, weeklyMutation = weeklyMutation,
-				collapseTick = _DungeonExplorationRulesLogic:GetCollapseTick(
+				collapseTick = _ExplorationRuleCatalogLogic:GetCollapseTick(
 					dungeon ~= nil and dungeon.grade or "LOWER"),
 				closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS"),
 				closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS") } }

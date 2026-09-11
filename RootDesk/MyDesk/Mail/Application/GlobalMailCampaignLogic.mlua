@@ -123,4 +123,17 @@ script GlobalMailCampaignLogic extends Logic
 		self:ReconcileCampaigns(owner, data)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Registers this application's login responsibility through the ordered lifecycle port.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("GLOBAL_MAIL", 300, function(owner) self:OnAccountLogin(owner) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnAccountLogin(Entity owner)
+		-- Runs only after the account has completed storage recovery.
+		self:DeliverActiveCampaigns(owner)
+	end
+
+
 end

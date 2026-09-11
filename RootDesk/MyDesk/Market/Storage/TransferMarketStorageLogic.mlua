@@ -10,6 +10,72 @@ script TransferMarketStorageLogic extends Logic
 	property any MakerState = nil
 
 	property integer MakerRevision = 0
+	property table MakerRetiredRecords = nil
+
+	@ExecSpace("ServerOnly")
+	method string RetiredReleaseKey(string profileCode, string operationId)
+		-- Keep the full operation identity in its owner's container; never truncate/hash receipt keys.
+		local prefix = "release:" .. profileCode .. ":"
+		if string.sub(operationId, 1, #prefix) ~= prefix then return "" end
+		local key = "mr:" .. string.sub(operationId, #prefix + 1)
+		return #key <= 100 and key or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadRetiredRecord(string profileCode, string key)
+		-- A missing archive is distinct from an unavailable archive; callers fail closed on I/O errors.
+		if not self:EnsurePolicy() or key == "" or #key > 100 then return { ok = false, code = "MARKET_ARCHIVE_KEY_INVALID" } end
+		local raw, code = nil, 0
+		if not self:IsDurableRelease() then
+			raw = (self.MakerRetiredRecords or {})[profileCode .. "|" .. key]
+		else
+			local storage = profileCode == "" and _DataStorageService:GetGlobalDataStorage(self.StorageName)
+				or _DataStorageService:GetUserDataStorage(profileCode)
+			code, raw = storage:GetAndWait(key)
+		end
+		if code == self:DataStorageMissingCode() or (code == 0 and (raw == nil or raw == "")) then return { ok = true, missing = true } end
+		if code ~= 0 then return { ok = false, code = "MARKET_ARCHIVE_LOAD_FAILED", retryable = true } end
+		local decoded, record = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(record) ~= "table" then return { ok = false, code = "MARKET_ARCHIVE_INVALID" } end
+		return { ok = true, record = record }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ArchiveRetiredRecords(table records)
+		-- Persist irreversible terminal evidence BEFORE removing anything from the live CAS aggregate.
+		if #records == 0 then return { ok = true } end
+		if not self:EnsurePolicy() then return { ok = false, code = "MARKET_STORAGE_POLICY_NOT_READY" } end
+		local groups = { [""] = {} }
+		for _, record in ipairs(records) do
+			local listingKey = "retired:" .. record.listingId
+			if #listingKey > 100 then return { ok = false, code = "MARKET_ARCHIVE_KEY_INVALID" } end
+			local encoded = _HttpService:JSONEncode(record)
+			groups[""][listingKey] = encoded
+			for _, operationId in ipairs(record.operations) do
+				local profile = record.sellerProfileCode
+				local key = self:RetiredReleaseKey(profile, operationId)
+				if profile == "" or key == "" then return { ok = false, code = "MARKET_ARCHIVE_KEY_INVALID" } end
+				groups[profile] = groups[profile] or {}
+				groups[profile][key] = encoded
+			end
+		end
+		for profile, values in pairs(groups) do
+			if not self:IsDurableRelease() then
+				self.MakerRetiredRecords = self.MakerRetiredRecords or {}
+				for key, value in pairs(values) do self.MakerRetiredRecords[profile .. "|" .. key] = value end
+			else
+				local storage = profile == "" and _DataStorageService:GetGlobalDataStorage(self.StorageName)
+					or _DataStorageService:GetUserDataStorage(profile)
+				local keys = {}
+				for key, _ in pairs(values) do table.insert(keys, key) end
+				local code, saved = storage:BatchSetAndWait(values)
+				if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(saved, keys) then
+					return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", retryable = true }
+				end
+			end
+		end
+		return { ok = true }
+	end
 
 	@ExecSpace("ServerOnly")
 	method integer DataStorageMissingCode()
@@ -28,6 +94,7 @@ script TransferMarketStorageLogic extends Logic
 		-- Persistence owns only serialized state and its optimistic-concurrency token.
 		-- The application layer supplies the initial domain aggregate.
 		self.MakerState = nil
+		self.MakerRetiredRecords = nil
 		self.MakerRevision = 0
 	end
 
@@ -107,7 +174,8 @@ script TransferMarketStorageLogic extends Logic
 				return { ok = false, code = "MARKET_STORAGE_MISSING", durable = true }
 			end
 			local encoded = _HttpService:JSONEncode(initialState)
-			local initCode = storage:SetAndWait(self.StateKey, encoded)
+			-- Never overwrite another server's initialization after a missing-key read.
+			local initCode, _ = storage:UpdateAndWait(self.StateKey, "", encoded)
 			if initCode ~= 0 and initCode ~= conflictCode then
 				return { ok = false, code = "MARKET_STORAGE_INIT_" .. tostring(initCode), retryable = true, durable = true }
 			end
@@ -120,15 +188,15 @@ script TransferMarketStorageLogic extends Logic
 		if raw == nil or raw == "" then
 			return { ok = false, code = "MARKET_STORAGE_EMPTY", durable = true }
 		end
-		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then
+		local decodedOk, decoded = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decodedOk or type(decoded) ~= "table" then
 			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
 		end
 		return { ok = true, code = "OK", state = decoded, token = raw, durable = true }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CompareAndSwap(string expectedToken, table nextState)
+	method table CompareAndSwapWithinLimit(string expectedToken, table nextState, integer byteLimit)
 		-- Persists an already-mutated aggregate. Domain commands and retry decisions
 		-- deliberately remain outside this lower persistence port.
 		if not self:EnsurePolicy() then
@@ -146,18 +214,40 @@ script TransferMarketStorageLogic extends Logic
 			self.MakerRevision += 1
 			return { ok = true, code = "OK", token = tostring(self.MakerRevision), durable = false }
 		end
+		local encoded = _HttpService:JSONEncode(nextState)
+		-- Update uses a stricter wire limit than Set; never attempt a destructive reset to fit.
+		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local updateCode,
 			updateToken = storage:UpdateAndWait(self.StateKey,
 			expectedToken,
-			_HttpService:JSONEncode(nextState))
+			encoded)
 		if updateCode == 0 then
 			return { ok = true, code = "OK", durable = true }
 		end
 		if updateCode == self:DataStorageConflictCode() then
 			return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
-		return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true }
+		return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true, uncertain = true, retryable = true }
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean CanStoreBidState(table state)
+		-- Leave 32 bytes for a recovery-only revision fence at the native 50,000-byte limit.
+		return #_HttpService:JSONEncode(state) <= 49968
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompareAndSwap(string expectedToken, table nextState)
+		-- Ordinary writes preserve the revision-fence headroom even when other accounts mutate the market.
+		return self:CompareAndSwapWithinLimit(expectedToken, nextState, 49968)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompareAndSwapRecovery(string expectedToken, table nextState)
+		-- Cleanup and cancellation fences may use the native limit; they never admit a new bid.
+		return self:CompareAndSwapWithinLimit(expectedToken, nextState, 50000)
 	end
 
 end

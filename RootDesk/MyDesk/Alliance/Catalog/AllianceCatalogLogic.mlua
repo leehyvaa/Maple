@@ -58,7 +58,8 @@ script AllianceCatalogLogic extends Logic
 		local dataHandle = data
 		-- Validates data set minimum before dependent work continues.
 		local minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum(dataSetName)
-		return minimum > 0 and data ~= nil and dataHandle:GetRowCount() >= minimum
+		return (minimum > 0 or (dataSetName == "AllianceShopData" and minimum == 0))
+			and data ~= nil and dataHandle:GetRowCount() >= minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -248,7 +249,7 @@ script AllianceCatalogLogic extends Logic
 				table.insert(shopOrder, itemId)
 			end
 		end
-		if not self:ValidateContinuousSort(shopSort, shopData:GetRowCount()) or #shopOrder < 1 then
+		if not self:ValidateContinuousSort(shopSort, shopData:GetRowCount()) then
 			self:FailLoad("SHOP_SORT_OR_ENABLED_INVALID")
 			return nil
 		end

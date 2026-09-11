@@ -2,7 +2,7 @@
 
 이 문서는 AI 도움 없이 스킬을 추가하고, 장비·아바타·몬스터 RUID를 교체하고, 던전 노드 지도를 수정하기 위한 작업 기준입니다.
 
-실제 편집 시작 위치는 `RootDesk/MyDesk/Data/Catalogs/`입니다. 기존 데이터셋의 내용을 바꿀 때는 같은 이름의 `.csv`만 수정합니다. `.userdataset`은 데이터셋 이름, UUID, 공개 범위를 보관하는 메타데이터이므로 단순 행 추가·수정 때는 건드리지 않습니다.
+런타임 데이터 위치는 `RootDesk/MyDesk/Data/Catalogs/`입니다. CSV 직접 소유 항목은 해당 CSV를 수정하고, 생성 대상은 `master/manifest.json`의 `generator-input`과 생성기를 먼저 확인해 원본과 출력을 함께 갱신합니다. `reference`로 선언된 master 문서는 런타임 원본이 아닙니다. `.userdataset`은 데이터셋 이름, UUID, 공개 범위를 보관하는 메타데이터이므로 단순 행 추가·수정 때는 건드리지 않습니다.
 
 ## 1. 먼저 기억할 네 가지 원칙
 
@@ -18,18 +18,22 @@
 | 성장·탐험 스킬 | `SkillCatalogData.csv`, 호환 별칭은 `SkillAliasData.csv` | `SkillPresentationData.csv`, `SkillVisualData.csv` | 표현·비주얼·별칭의 `skillId` → 카탈로그 `skillId` |
 | 실시간 전투 스킬 | `CombatSkillData.csv`, `CombatEffectData.csv` | `PresentationAssetData.csv`의 logical/default 행 + `PresentationAssetVariantData.csv`의 PC/mobile RUID | 효과 트리 `skillId` → 전투 스킬 `skillId` |
 | 장비 | `EquipmentCatalogData.csv`, `EquipmentAliasData.csv` | `EquipmentVisualData.csv` | `templateId` 1:1, 호환 `alias` → `templateId` |
-| 몬스터 | `MonsterFullData.csv` | `MonsterVisualData.csv` | `monsterId` 1:1, `localeKey` 일치 |
+| 몬스터 | `master/monsters.json` → 생성된 `MonsterFullData.csv` | `MonsterVisualData.csv` | `monsterId` 1:1, `localeKey` 일치 |
 | 시작 캐릭터 외형 | `StarterRosterData.csv` | `AvatarVisualData.csv` | `scoutTemplateId` → `templateId` |
 | 랜덤 캐릭터 외형 | `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` | 각 풀 행의 `ruid` | `category` 1:N |
 | 공통 UI·전투 연출·캐시 외형 | - | `PresentationAssetData.csv` + `PresentationAssetVariantData.csv` | `assetKey`/`logicalAssetKey` 1:1, `(category, ownerId, slot)` 유일 |
 | 화면 상태별 BGM | - | `BGMTrackData.csv` | `trackId` PK, `stateKey`별 복수 후보 |
-| 던전 | `DungeonCatalogData.csv` | 노드 지도는 아래 그래프 데이터셋과 `ui/ManualExplorationUI.ui` | `nodeMapId` → `graphId` |
+| 던전 | `generate_content_datasets.cjs` + 테마 규칙 → `DungeonCatalogData.csv` | 노드 지도는 아래 그래프 데이터셋과 `ui/ManualExplorationUI.ui` | `nodeMapId` → `graphId` |
 | 플레이어 영속성 도메인 | `PersistenceDomainData.csv` | - | `domainKey` PK, `componentType` → 플레이어 저장 컴포넌트 |
 | 연맹 규칙·임무·상점·아이덴티티·전쟁 | `AllianceRuleData.csv` 외 5개 연맹 데이터셋 | 아이덴티티 비주얼을 붙일 때는 `PresentationAssetData.csv` | 영구 `missionId`/`itemId`/`objectiveId`, 상점 grant key → `ResourceLedgerData`(store=WALLET) |
 
 `SkillData.csv`와 `EquipmentData.csv`는 이전 ID와 로케일 호환성을 확인하기 위한 레거시 기준표입니다. 새 게임 규칙의 원본으로 사용하지 않습니다. 현재 런타임 규칙은 `SkillCatalogData.csv`와 `EquipmentCatalogData.csv`가 소유합니다. 장비의 대표 저장 호환 ID는 카탈로그의 `legacyAlias`이며, 이미 배포된 다른 ID는 `EquipmentAliasData.csv`에서 보존합니다.
 
 연맹 콘텐츠도 같은 분리 원칙을 따릅니다. 인원 제한, 임무 점수, 상점 비용·지급, 아이덴티티 해금 조건, 전쟁 목표·점수는 `Alliance*.csv` 여섯 파일이 소유합니다. 엠블럼·회관 배경 같은 실제 RUID를 추가할 때는 규칙 행에 RUID를 섞지 말고 `PresentationAssetData.csv`에 안정 `assetKey`를 만들고 `ownerId`로 연맹 `itemId`를 연결한 뒤, 같은 키의 PC/mobile RUID를 `PresentationAssetVariantData.csv`에 등록합니다. 따라서 밸런스 변경은 연맹 데이터셋만, 그림 교체는 표현 에셋 데이터셋만 수정하면 됩니다.
+
+`generate_content_datasets.cjs`는 `master/monsters.json`, `master/events.json`, `master/dungeon_monster_pools.json`을 입력으로 사용하고 던전·이벤트·함정·편성 CSV 등을 함께 생성합니다. 기본 실행은 검토 모드이며 적용은 지원되는 `--publish` 경로를 사용합니다. 변경 시 master/manifest의 해시와 생성 출력 일치를 검증합니다. 몬스터 비주얼은 `MonsterVisualData.csv`가 별도로 소유하므로 정의·비주얼·드롭·번역의 연결도 함께 확인합니다.
+
+`WeaponSourceData`·`WeaponSourceVisualData`의 478종과 `SkillSourceData` 계열의 357종은 원본 자료 카탈로그입니다. 자료에 등록됐다는 이유로 출시 장비·장착 스킬이 되지 않습니다. 출시 검·스태프 20종의 `dropEnabled`, `rangeBonusCells`, `attackIntervalSec`는 `EquipmentCatalogData`가 소유하며 세부 기준은 부록 13을 따릅니다.
 
 ## 3. 가장 빠른 RUID 교체
 
@@ -89,7 +93,7 @@ UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상
 
 - `templateId`: 영구 canonical ID입니다. 출시 후 이름을 바꾸거나 재사용하지 않습니다.
 - `EquipmentCatalogData.csv`의 `legacyAlias`: 레거시 기준표 및 비주얼 데이터와 일치하는 대표 저장 호환 ID입니다. 현재 무기 `EQ_W_*`, 방어구 `EQ_A_*`, 액세서리 `EQ_X_*`를 사용합니다.
-- `EquipmentAliasData.csv`의 `alias`: 이전 버전에서 이미 저장했을 수 있는 보조 호환 ID입니다. 현재 액세서리 `EQ_C_*`를 canonical `ac_*`에 연결합니다.
+- `EquipmentAliasData.csv`의 `alias`: 이전 버전에서 이미 저장했을 수 있는 보조 호환 ID입니다. 현재 액세서리 `EQ_C_*`를 canonical `ac_*`에 연결합니다. `aliasKind=RECRUIT_GRANT`의 `recruit_melee`·`recruit_ranged`는 신규 영입 무기 선택용이며 각각 `wp_rust_sword`·`wp_ash_wand`를 가리킵니다.
 
 별칭을 정리한다는 이유로 기존 행을 삭제하거나 다른 장비에 재사용하면 저장 데이터가 다른 아이템으로 해석될 수 있습니다. 새 호환 ID가 필요하면 `EquipmentAliasData.csv`에 행을 추가하고 `aliasKind`에 추가 이유를 기록합니다. 대표 ID를 조회하는 `LegacyAlias`는 항상 카탈로그의 `legacyAlias`만 반환하며, 보조 별칭은 입력 해석에만 사용됩니다.
 
@@ -109,6 +113,15 @@ UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상
 RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 수 있습니다. Maker의 아바타 아이템 정보에서 카테고리를 확인한 후 슬롯을 입력합니다. 한손·양손 무기, 상의+하의·한벌옷은 동시에 표시할 수 없습니다.
 
 무기 외형의 단일 원본은 `EquipmentVisualData.csv`입니다. 게임플레이 무기와 표시 avataritem은 1:1입니다. UI 아바타 기본 공격은 `AvatarMotionPresenterLogic:PlayBasicAttack` → `PlayBodyActionState` → `BodyActionStateChangeEvent`(아바타 루트) 경로로 `MapleAvatarBodyActionState.Attack`을 재생하고, **장착된 avataritem에 맞는 스윙·사격·시전 동작은 MSW가 결정합니다.** 프로젝트 데이터는 무기→액션 매핑을 다시 들지 않습니다 — `attackMotionProfile` 열과 `AvatarAttackActionResolverLogic`은 제거됐고 회귀 검사가 재도입을 막습니다. 스프라이트 액션 ID를 직접 지정하는 경로는 `PlayCustomAction` → `ActionStateChangedEvent`(바디)이며 전용 스킬 연출(`SkillVisualData.coreActionCandidate`)에만 씁니다. 역할 기반(`SCOUT→shoot1` 등) fallback도 쓰지 않습니다. 회귀 검사는 `node tools/msw/audit_avatar_motion_contract.cjs`입니다.
+
+### 원본 무기·스킬 수집 자료의 사용 경계
+
+`WeaponSourceData`·`WeaponSourceVisualData`, `SkillSourceData`·`SkillSourceVisualData`·`SkillSourceAnimationData`는 원본 수치와 리소스 후보를 보관하는 참고 카탈로그다. 실제 출시 장비·전투 스킬의 정의 및 표시 계약은 각각 `EquipmentCatalogData`·`EquipmentVisualData`, `SkillCatalogData`·`SkillVisualData`가 소유한다. 참고 행을 추가하는 것만으로 게임에 자동 출시하지 않는다.
+
+- 원본 숫자 ID가 없으면 임의 ID를 만들지 않는다. 누락 레벨 수치도 추측해 채우지 않는다. 안정 로컬 키와 출처·상태를 유지한다.
+- 이름 일치·ID 일치·이름 변경·미확인·패키지 내 클립 없음은 서로 다른 상태다. 비슷한 이름이나 현대 MSW 리소스가 있다는 이유만으로 구버전 스킬과 같은 효과·모션이라고 확정하지 않는다.
+- 무기 미확정 RUID와 스킬 미확인/클립 없음 후보는 재검토 대상으로 남긴다. 현재 상태는 원본 CSV에서 확인하고, `audit_weapon_sources.cjs`·`audit_skill_sources.cjs`와 실제 리소스 로드로 변경분을 검증한다. 이전 로드 통과는 새 RUID의 실행 증거가 아니다.
+- 최초 출처·후보 대조·누락 목록은 [무기 수집 이력](../Archive/Operations/20260911/Weapon_Source_Import_20260909.md)과 [스킬 수집 이력](../Archive/Operations/20260911/Skill_Source_Import_20260909.md)에 보존한다. 이력의 행 수·판정은 당시 기록이며 최신 후보 상태는 카탈로그를 따른다.
 
 ### 시작 캐릭터 아바타
 
@@ -340,7 +353,7 @@ node tools/msw/audit_release.cjs
 |---|---|
 | 버튼 클릭음·공통 선택 이미지 | 논리/default는 `PresentationAssetData.csv`, 실제 PC/mobile RUID는 `PresentationAssetVariantData.csv` |
 | 화면 상태별 BGM 후보·가중치·볼륨 | `BGMTrackData.csv` |
-| 던전 선택 화면의 던전별 배경 template | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` |
+| 던전 선택 화면의 던전별 배경 sprite | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` |
 | 성장 스킬 수치·조건·효과 | `SkillCatalogData.csv` |
 | 이전 저장용 스킬 ID 별칭 | `SkillAliasData.csv` |
 | 성장 스킬 이름 | `SkillCatalogData.csv` + `SkillPresentationData.csv` 동일하게 |
@@ -353,9 +366,10 @@ node tools/msw/audit_release.cjs
 | 시작 캐릭터 기본 외형 | `AvatarVisualData.csv` |
 | 랜덤 생성 외형 후보 | `AvatarPartPoolData.csv` |
 | 랜덤 생성 부위 정책 | `AvatarPartCategoryData.csv` |
-| 몬스터 수치·행동 효과 | `MonsterFullData.csv` |
+| 몬스터 수치·행동 효과 | `master/monsters.json` → 생성된 `MonsterFullData.csv` |
 | 몬스터 modelId·애니메이션·사운드 | `MonsterVisualData.csv` |
-| 던전 목록·테마·권장 전투력 | `DungeonCatalogData.csv` |
+| 던전 목록·테마·권장 전투력 | `generate_content_datasets.cjs`·테마 규칙과 생성된 `DungeonCatalogData.csv` |
+| 던전별 몬스터 후보 | `master/dungeon_monster_pools.json` → `DungeonMonsterPoolData.csv` |
 | 노드 위치·종류 | `DungeonNodeData.csv` |
 | 노드 연결 | `DungeonEdgeData.csv` |
 | 소/중/대 그래프 멤버십 | `DungeonGraphData.csv` + `DungeonGraphNodeData.csv` |
@@ -369,7 +383,7 @@ node tools/msw/audit_release.cjs
 | 치료소 시간·비용·시설 업그레이드 계수 | `LifecycleFacilityData.csv` |
 | 정찰·치료·승급 작업 시간·비용·즉시완료권 | `LifecycleJobData.csv` |
 | 소비 아이템의 실제 효과 | `ResourceLedgerData.csv`의 `effectKind`, `effectValue` |
-| 캐릭터 관계·명예의 전당 수치 | `CharacterRelationshipRuleData.csv` |
+| 탐험대장–대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 규칙 | `CharacterRelationshipRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 이적시장 시간·가격·입찰 규칙 | `MarketRuleData.csv` |
 | 자동 탐험 판단·경로·보상·위험 점수 | `AutoExplorationScalarRuleData.csv`, `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv` |

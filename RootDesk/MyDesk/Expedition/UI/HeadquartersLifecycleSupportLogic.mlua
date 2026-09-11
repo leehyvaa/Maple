@@ -22,7 +22,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that headquarters UI lifecycle support is available on the client.
-		log("DE-ARCH HEADQUARTERS_UI_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH HEADQUARTERS_UI_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -41,7 +41,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		self:SupportWireHeadquartersChampions(view)
 		self:SupportWireHeadquartersLeague(view)
 		self:SupportWireHeadquartersSettings(view)
-		log("DE-ARCH HEADQUARTERS_UI_READY handlers=" .. tostring(type(view.Handlers)))
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH HEADQUARTERS_UI_READY handlers=" .. tostring(type(view.Handlers))) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -58,9 +58,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				.. screenId)
 		end
 		view.Handlers = {}
-		if view.HomeCosmeticText ~= nil and isvalid(view.HomeCosmeticText.Entity) then
-			view.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.001")
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -76,15 +73,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
 		view.Handlers.mailbox = view.MailboxButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _UIScreenStateLogic:Navigate("OPEN_MAILBOX", "") end)
-		local conveniencePath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton"
-		local convenienceEntity = _EntityService:GetEntityByPath(conveniencePath)
-		if isvalid(convenienceEntity) then
-			view.Handlers.convenienceEntity = convenienceEntity
-			view.Handlers.convenience = convenienceEntity:ConnectEvent(ButtonClickEvent, function()
-				view.ScreenRoot.Enable = false
-				_UIScreenStateLogic:Navigate("OPEN_CONVENIENCE", "")
-			end)
-		end
 		view.Handlers.history = view.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenHistory)
 		view.Handlers.operations = view.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
@@ -105,8 +93,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				table.insert(view.Handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId })
 			end
 		end
-		local bridge = view:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid()) end
 		local scoutPath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton"
 		local scoutEntity = _EntityService:GetEntityByPath(scoutPath)
 		if isvalid(scoutEntity) then
@@ -162,8 +148,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			function() view:SelectLeague("TRACK_A") end)
 		view.Handlers.minorLeague = view.MinorLeagueButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view:SelectLeague("TRACK_B") end)
-		view.Handlers.seasonCosmetic = view.SeasonCosmeticButton.Entity:ConnectEvent(ButtonClickEvent,
-			view.PurchaseSeasonCosmetic)
 		view.Handlers.joinChampionsQueue = view.JoinChampionsQueueButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.JoinChampionsQueue)
 		view.Handlers.submitChampionsRound = view.SubmitChampionsRoundButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -310,6 +294,15 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view == nil then
 			return
 		end
+		-- Outstanding reads belong to the screen visit, not the Logic lifetime. Keep button
+		-- wiring intact while invalidating replies that can arrive after another screen takes over.
+		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
+		view._T.entryWarmTimer = 0
+		view._T.entryWarmId = ""
+		view._T.hqReadIds = {}
+		view._T.hqReadScreens = {}
+		view._T.hqMutationIds = {}
+		view._T.hqMutationScreens = {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -319,6 +312,15 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view == nil then
 			return
 		end
+		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
+		view._T.entryWarmTimer = 0
+		view._T.entryWarmId = ""
+		view._T.entryBackgroundReady = false
+		view._T.entryBackgroundPending = false
+		view._T.hqReadIds = {}
+		view._T.hqReadScreens = {}
+		view._T.hqMutationIds = {}
+		view._T.hqMutationScreens = {}
 		if type(view.Handlers) ~= "table" then
 			return
 		end
@@ -329,9 +331,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.TransferMarketButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.transferMarket)
 		view.ShopButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.shop)
 		view.MailboxButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.mailbox)
-		if view.Handlers.convenience ~= nil and isvalid(view.Handlers.convenienceEntity) then
-			view.Handlers.convenienceEntity:DisconnectEvent(ButtonClickEvent, view.Handlers.convenience)
-		end
 		view.AllianceButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.alliance)
 		view.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.champions)
 		view.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.history)
@@ -368,7 +367,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.ChampionsRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsRefresh)
 		view.MajorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.majorLeague)
 		view.MinorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.minorLeague)
-		view.SeasonCosmeticButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.seasonCosmetic)
 		if view.Handlers.joinChampionsQueue ~= nil then
 			view.JoinChampionsQueueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.joinChampionsQueue)
 			view.SubmitChampionsRoundButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.submitChampionsRound)
@@ -420,6 +418,67 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)
 		end
 		view.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleEntryWarmup(HeadquartersUILogic view)
+		-- Defer a bounded warm-up until HOME has had time to finish its transition.
+		if (view._T.entryWarmTimer or 0) > 0 then _TimerService:ClearTimer(view._T.entryWarmTimer) end
+		view._T.entryWarmTimer = _TimerService:SetTimerOnce(function()
+			view._T.entryWarmTimer = 0
+			if not view.ScreenRoot.Enable or view.CurrentScreen ~= "HOME"
+				or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME" then return end
+			local bridge = view:GetBridge()
+			if bridge == nil then return end
+			if bridge.CachedSnapshotJson ~= "" then
+				self:WarmEntryAppearances(_HttpService:JSONDecode(bridge.CachedSnapshotJson))
+			end
+			local requestId = "entry-warm-" .. _UtilLogic:NewGuid()
+			view._T.entryWarmId = requestId
+			_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, "DISPATCH_OVERVIEW", requestId)
+			-- This background is displayed before a dungeon is selected; dungeon-specific art stays lazy.
+			if view._T.entryBackgroundReady ~= true and view._T.entryBackgroundPending ~= true then
+				view._T.entryBackgroundPending = true
+				_ResourceService:PreloadAsync({ _ExpeditionDispatchBackgroundSupportLogic:GetDefaultDungeonSelectionBackgroundRuid() },
+					function(statuses)
+						view._T.entryBackgroundPending = false
+						view._T.entryBackgroundReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
+					end)
+			end
+		end, 0.35)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WarmEntryAppearances(table snapshot)
+		-- Warm the selected member, first four management rows and the current three-member squad.
+		if snapshot == nil then return end
+		local characters, byId = {}, {}
+		for _, character in ipairs(snapshot.characters or {}) do
+			if character.retired ~= true then
+				table.insert(characters, character)
+				byId[character.characterId] = character
+			end
+		end
+		if #characters == 0 then return end
+		local appearances, seen = {}, {}
+		local add = function(character)
+			if character == nil or seen[character.characterId] then return end
+			seen[character.characterId] = true
+			local appearance = character.renderAppearance or character.appearance
+			if appearance ~= nil then table.insert(appearances, appearance) end
+		end
+		table.sort(characters, function(a, b) return a.characterId < b.characterId end)
+		add(byId[_ExpeditionMaintenanceUILogic.SelectedCharacterId])
+		for index = 1, math.min(4, #characters) do add(characters[index]) end
+		local squad = (snapshot.squads or {})[1]
+		for index = 1, 3 do
+			local id = squad ~= nil and (squad.memberIds or {})[index] or nil
+			if id ~= nil then add(byId[id]) end
+		end
+		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function(loaded)
+			log("DE-OPT HOME_ENTRY_ASSETS ready=" .. tostring(loaded) .. " characters=" .. tostring(#appearances)
+				.. " fullRosterPreload=false")
+		end)
 	end
 
 end

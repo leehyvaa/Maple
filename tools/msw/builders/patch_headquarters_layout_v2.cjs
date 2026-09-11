@@ -15,19 +15,6 @@ for (const s of dummy) {
   if (b.find(p)) b.remove(p);
 }
 if (b.find(H+'/FacilityPanel/Hint')) b.remove(H+'/FacilityPanel/Hint');
-if (b.find(H+'/HomeCosmeticBadge')) b.remove(H+'/HomeCosmeticBadge');
-// Keep HomeCosmeticText for script binding (UUID: 99b4a565-f0fd-4335-91b6-9a925bdca738), but disable it completely so it is invisible
-if (!b.find(H+'/HomeCosmeticText')) {
-  b.text(H+'/HomeCosmeticText', '', { enable: false, rect_size: [0, 0], pos: [0, 0] });
-  const ent = b.find(H+'/HomeCosmeticText');
-  if (ent) ent.id = '99b4a565-f0fd-4335-91b6-9a925bdca738';
-} else {
-  const ent = b.find(H+'/HomeCosmeticText');
-  if (ent) ent.id = '99b4a565-f0fd-4335-91b6-9a925bdca738';
-  b.patch(H+'/HomeCosmeticText', { enable: false, rect_size: [0, 0], pos: [0, 0] });
-  b.patchComponent(H+'/HomeCosmeticText', T, { Text: '' });
-}
-
 // 1. Root and Window (1920x1080 full screen frame, top header y: 0~96)
 b.patch('ScreenRoot',{anchor:'stretch',pos:[0,0],rect_size:[1920,1080]});
 b.patch('ScreenRoot/Dim',{anchor:'stretch',pos:[0,0],rect_size:[1920,1080]});
@@ -91,7 +78,7 @@ if (b.find(W+'/EnergyIcon')) {
     visible: true
   });
   b.patchComponent(W+'/EnergyIcon', S, {
-    ImageRUID: { DataId: '5c2a7c98187d4d26915a4bcb16640950' },
+    ImageRUID: { DataId: '46964fa55d514bc0a76cec36bacfa6f7' },
     Color: { r: 1, g: 1, b: 1, a: 1 },
     Type: 0,
     RaycastTarget: false,
@@ -165,7 +152,7 @@ b.patch(H+'/FacilityPanel/Title', {anchor:'top-center', pivot:[0.5,0.5], pos:[0,
 font(H+'/FacilityPanel/Title', 32);
 
 // Facility 6 buttons: starting at y=222 (~half-button height lower to sit cleanly inside the white inner frame)
-const facility = ['AllianceButton','ChampionsButton','HistoryButton','OperationsButton','ConvenienceButton','LeagueProfileButton'];
+const facility = ['AllianceButton','ChampionsButton','HistoryButton','OperationsButton','LeagueProfileButton'];
 for (let i = 0; i < facility.length; i++) {
   rect(H+'/'+facility[i], 1288 + (i % 2) * 192, 222 + Math.floor(i / 2) * 92, 184, 84);
   b.patchComponent(H+'/'+facility[i], T, {FontSize: 26, MinSize: 18, MaxSize: 28, BestFit: true, FontColor: b.getComponent(H+'/AllianceButton', T).FontColor});
@@ -248,4 +235,4 @@ if (rechIdx >= 0) {
 
 b.write('ui/HeadquartersUI.ui');
 console.log('HQ_LAYOUT entities=' + b.listEntities().length);
-
+require('./patch_expedition_header.cjs').patchExpeditionHeader();

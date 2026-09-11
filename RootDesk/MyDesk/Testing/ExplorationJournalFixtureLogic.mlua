@@ -1,0 +1,71 @@
+@Logic
+script ExplorationJournalFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Run()
+		-- Exercises privacy, deduplication, tier upgrades, expiry, signed loot, and save round-trips.
+		local domain = _ExplorationJournalDomainLogic
+		local run = { playerPartyId = "P01", turn = 8 }
+		local party = { partyId = "P01", nodeId = "N17", supply = 10 }
+		local trace = { partyId = "SECRET_RIVAL", fromNodeId = "N16", toNodeId = "N17", createdTurn = 5, expiresTurn = 15 }
+		local failed = 0
+		domain:ObserveTrace(run, party, trace, "PRESENCE_ONLY", "N17")
+		local known = domain:ProjectFootprints(run, party)
+		if #known ~= 1 or known[1].fromNodeId ~= "" or known[1].toNodeId ~= "" or known[1].age ~= nil then failed += 1 end
+		domain:ObserveTrace(run, party, trace, "PRESENCE_ONLY", "N17")
+		if #party.explorationJournal ~= 1 then failed += 1 end
+		domain:ObserveTrace(run, party, trace, "EXACT_AGE_AND_DIRECTION", "N17")
+		known = domain:ProjectFootprints(run, party)
+		if #party.explorationJournal ~= 2 or known[1].fromNodeId ~= "N16" or known[1].age ~= 3 then failed += 1 end
+		local json = _HttpService:JSONEncode(known)
+		if string.find(json, "SECRET_RIVAL", 1, true) ~= nil or known[1].injuryVisible ~= nil then failed += 1 end
+		local another = { partyId = "SECRET_RIVAL", fromNodeId = "N17", toNodeId = "N19", createdTurn = 8, expiresTurn = 15 }
+		domain:ObserveTrace(run, party, another, "APPROXIMATE_AGE", "N19")
+		if #party.explorationJournal ~= 3 or #domain:ProjectFootprints(run, party) ~= 2 then failed += 1 end
+		local before = _ManualRewardSummaryDomainLogic:CaptureParty(party)
+		party.recoveredResources = { low_ore = 3 }
+		party.supply = 12
+		domain:RecordOutcome(run, party, before, "N19", "MINING")
+		local gain = party.explorationJournal[4]
+		if gain.nodeId ~= "N19" or #gain.details.rows ~= 2 or gain.details.rows[1].quantity ~= 3 then failed += 1 end
+		before = _ManualRewardSummaryDomainLogic:CaptureParty(party)
+		party.recoveredResources.low_ore = 1
+		domain:RecordOutcome(run, party, before, "N21", "RIVAL_LOSS")
+		if party.explorationJournal[5].details.rows[1].quantity ~= -2 then failed += 1 end
+		domain:Append(run, {partyId="P02"}, "N99", "ARRIVAL", {})
+		if #party.explorationJournal ~= 5 then failed += 1 end
+		local decoded = _HttpService:JSONDecode(_HttpService:JSONEncode(party))
+		if decoded.journalSequence ~= 5 or #decoded.explorationJournal ~= 5 then failed += 1 end
+		run.turn = 15
+		if #domain:ProjectFootprints(run, decoded) ~= 0 or #decoded.explorationJournal ~= 5 then failed += 1 end
+		domain:Append(run, party, "N33", "REST", {})
+		local emptyOk = pcall(function() return _HttpService:JSONEncode({ explorationJournal = party.explorationJournal }) end)
+		if not emptyOk then failed += 1 end
+		before = _ManualRewardSummaryDomainLogic:CaptureParty(party)
+		domain:RecordOutcome(run, party, before, "N33", "WAIT")
+		local noGainOk = pcall(function() return _HttpService:JSONEncode({ explorationJournal = party.explorationJournal }) end)
+		if not noGainOk then failed += 1 end
+		local rival = { snapshots = {{characterId="R1", injurySeverity="LIGHT"}}, memberHpBp = {schemaVersion=2,R1=3000} }
+		local frozen = domain:CaptureCondition(rival)
+		if frozen.health ~= "EXHAUSTED" or frozen.injuryEvidence ~= true then failed += 1 end
+		rival.memberHpBp.R1 = 7000
+		if domain:CaptureCondition(rival).health ~= "WORN" then failed += 1 end
+		rival.memberHpBp.R1 = 7001 rival.snapshots[1].injurySeverity = "NONE"
+		if domain:CaptureCondition(rival).health ~= "HEALTHY" or domain:CaptureCondition(rival).injuryEvidence then failed += 1 end
+		local observer = { partyId="P01" }
+		local historical = {partyId="RIVAL", createdTurn=15,expiresTurn=20,condition=frozen}
+		domain:ObserveTrace(run, observer, historical, "EXACT_AGE_AND_DIRECTION", "N01")
+		local projected = domain:ProjectFootprints(run, observer)[1]
+		if projected.health ~= nil or projected.injuryEvidence ~= nil then failed += 1 end
+		domain:ObserveTrace(run, observer, historical, "DIRECTION_AGE_AND_INJURY", "N01")
+		projected = domain:ProjectFootprints(run, observer)[1]
+		if projected.health ~= "EXHAUSTED" or projected.injuryEvidence ~= true then failed += 1 end
+		local saved = _HttpService:JSONDecode(_HttpService:JSONEncode(observer))
+		if domain:ProjectFootprints(run, saved)[1].health ~= "EXHAUSTED" or saved.explorationJournal[2].details.injuryEvidence ~= true then failed += 1 end
+		historical.condition = nil historical.createdTurn = 16
+		domain:ObserveTrace(run, observer, historical, "DIRECTION_AGE_AND_INJURY", "N02")
+		if domain:ProjectFootprints(run, observer)[2].health ~= nil then failed += 1 end
+		log("DE-JOURNAL FIXTURE cases=19 failed=" .. tostring(failed))
+		return { cases = 19, failed = failed }
+	end
+end

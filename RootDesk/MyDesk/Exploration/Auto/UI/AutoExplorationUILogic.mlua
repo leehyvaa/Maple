@@ -1,5 +1,7 @@
 @Logic
 script AutoExplorationUILogic extends Logic
+	property string LoadingTicket = ""
+	property string SelectedLoadingTheme = "FOREST"
 
 	property Entity ScreenRoot = "3853b5b1-f4a8-4778-afff-8da7f67b70d5"
 
@@ -61,17 +63,17 @@ script AutoExplorationUILogic extends Logic
 
 	property string SelectedDirective = "BOSS"
 
+	property string SelectedStrategyRuid = "c2660e96661c4a6e8dc8eaa17eb0655c"
+
+	property string UnselectedStrategyRuid = "50426b5b1ee44bc5a1c10355b0e9ad03"
+
 	property any StrategySelection = nil
 
 	property any Job = nil
 
 	property any Handlers = nil
 
-	property integer TimerId = 0
-
 	property integer ReplayTimerId = 0
-
-	property number CountdownIntervalSeconds = 1
 
 	property number ReplayStepSeconds = 0.1
 
@@ -82,10 +84,6 @@ script AutoExplorationUILogic extends Logic
 	property table ResultLabels = nil
 
 	property table ReplayCommandLabels = nil
-
-	property table CountdownLabels = nil
-
-	property string LastCountdownText = ""
 
 	property string SelectedDungeonId = "DUN_LOW_FOREST"
 
@@ -105,6 +103,8 @@ script AutoExplorationUILogic extends Logic
 
 	property boolean StartRequestInFlight = false
 
+	property boolean AutoStateReady = false
+
 	property table PendingLeagueData = nil
 
 	property boolean SettlementHandoffInFlight = false
@@ -115,10 +115,8 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void InitializePresentationCache()
-		-- Freezes session-stable timer rules and labels outside the polling path.
+		-- Caches replay timing rules and presentation labels.
 		self.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.auto.075")
-		self.CountdownIntervalSeconds = math.max(1,
-			_UIPresentationRuleCatalogLogic:GetNumber("AUTO_POLL_INTERVAL_SECONDS"))
 		self.ReplayStepSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_STEP_SECONDS")
 		self.ReplayEventSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_EVENT_SECONDS")
 		self.DirectiveLabels = {
@@ -149,14 +147,6 @@ script AutoExplorationUILogic extends Logic
 			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.auto.019"),
 			USE_CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.auto.020"),
 			default = _PresentationCopyCatalogLogic:Text("ui.auto.021")
-		}
-		self.CountdownLabels = {
-			claimable = _PresentationCopyCatalogLogic:Text("ui.auto.069"),
-			prefix = _PresentationCopyCatalogLogic:Text("ui.auto.070"),
-			suffix = _PresentationCopyCatalogLogic:Text("ui.auto.071"),
-			hour = _PresentationCopyCatalogLogic:Text("ui.auto.072"),
-			minute = _PresentationCopyCatalogLogic:Text("ui.auto.073"),
-			second = _PresentationCopyCatalogLogic:Text("ui.auto.074")
 		}
 	end
 
@@ -248,21 +238,8 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void EnsureCountdownTimer()
-		-- Runs the deadline check at one-second resolution only while a dispatch is active.
-		if self.TimerId > 0 then
-			return
-		end
-		self.TimerId = _TimerService:SetTimerRepeat(self.Poll,
-			self.CountdownIntervalSeconds, 0)
-		if self.TimerId == 0 then
-			log_error("DE-AUTO COUNTDOWN_TIMER_FAILED")
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void EnsureReplayTimer()
-		-- Keeps replay cadence independent from the much slower countdown deadline check.
+		-- Advances replay at its configured cadence.
 		if self.ReplayTimerId > 0 then
 			return
 		end
@@ -270,15 +247,6 @@ script AutoExplorationUILogic extends Logic
 		if self.ReplayTimerId == 0 then
 			log_error("DE-AUTO REPLAY_TIMER_FAILED")
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ClearCountdownTimer()
-		-- Stops the dispatch deadline timer.
-		if self.TimerId > 0 then
-			_TimerService:ClearTimer(self.TimerId)
-		end
-		self.TimerId = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -293,25 +261,19 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearTimer()
 		-- Stops every timer owned by this screen.
-		self:ClearCountdownTimer()
 		self:ClearReplayTimer()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SyncTimers()
-		-- Exactly one state-specific timer may own polling at a time.
+		-- Only replay playback needs a periodic timer.
 		local state = self.Job ~= nil and self.Job.state or "NONE"
 		if self.ReplayActive then
-			self:ClearCountdownTimer()
 			self:EnsureReplayTimer()
-		elseif state == "DISPATCHED" then
-			self:ClearReplayTimer()
-			self:EnsureCountdownTimer()
 		else
 			self:ClearTimer()
 		end
 		log("DE-U3 TIMER_STATE state=" .. tostring(state)
-			.. " countdown=" .. tostring(self.TimerId > 0)
 			.. " replay=" .. tostring(self.ReplayTimerId > 0))
 	end
 
@@ -373,7 +335,8 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatThreeLevelReport(table report)
-		-- Updates client presentation state for format three level report.
+		-- Formats the current report after discarding retired fields in older payloads.
+		_DungeonResultReportLogic:PruneRetiredFields(report)
 		if report == nil or report.summary == nil then
 			return ""
 		end
@@ -401,12 +364,6 @@ script AutoExplorationUILogic extends Logic
 		if timelineCount == 0 then
 			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.auto.043"))
 		end
-		for _, row in ipairs(report.keyTimeline or {}) do
-			if row.code == "BOND_DIALOGUE" and row.dialogue ~= nil and row.dialogue ~= "" then
-				table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.auto.044") .. tostring(row.dialogue)
-					.. (row.reason ~= nil and row.reason ~= "" and (" (" .. tostring(row.reason) .. ")") or ""))
-			end
-		end
 		local hintLabels = {}
 		for _, code in ipairs(report.improvementHints or {}) do
 			table.insert(hintLabels, self:ReportCodeLabel(code))
@@ -426,19 +383,23 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
 				"dungeon", self.SelectedDungeonId, selection.dungeonName or self.SelectedDungeonName)
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
+			self.SelectedLoadingTheme = selection.themeId or "FOREST"
 		end
 		self.StartRequestInFlight = false
+		self.AutoStateReady = false
+		self.Job = nil
 		self.PendingLeagueData = nil
 		self.SettlementHandoffInFlight = false
 		self.AutoAckInFlight = false
 		self.ReturnHomeAfterAutoAck = false
 		if isvalid(self.DispatchButton) then
-			self.DispatchButton.Enable = true
+			self.DispatchButton.Enable = false
 		end
 		self.ScreenRoot.Enable = true
 		self:ClearTimer()
 		self:ApplyStrategyButtonCaptions()
 		self:RefreshStrategySummary()
+		self:Render()
 		self:Refresh()
 	end
 
@@ -459,6 +420,12 @@ script AutoExplorationUILogic extends Logic
 	method void ApplyStrategyButtonCaptions()
 		-- Applies locale keys so button labels match the selected strategy meaning.
 		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		self:ApplyStrategySelectionStyle(self.MonsterHuntButton, selection.strategyId == "MONSTER_HUNT")
+		self:ApplyStrategySelectionStyle(self.BalanceButton, selection.strategyId == "BALANCE")
+		self:ApplyStrategySelectionStyle(self.TreasureButton,
+			selection.strategyId == "TREASURE" or selection.strategyId == "TREASURE_HUNTER")
+		self:ApplyStrategySelectionStyle(self.BossButton, selection.strategyId == "BOSS")
+		self:ApplyStrategySelectionStyle(self.PartyHuntButton, selection.strategyId == "PARTY_HUNT")
 		if isvalid(self.MonsterHuntButton) then
 			self:SetButtonText(self.MonsterHuntButton, _PresentationCopyCatalogLogic:Text("ui.auto.076"))
 		end
@@ -494,6 +461,28 @@ script AutoExplorationUILogic extends Logic
 			self:SetButtonText(self.CooperateTokenButton, _PresentationCopyCatalogLogic:Text("ui.auto.083")
 				.. _StrategyPlanSelectionLogic:FormatTokenList(selection.cooperateTokens))
 		end
+		local hasRivals = #(selection.rivalTokens or {}) > 0
+		self:ApplyRivalTargetAvailability(self.HuntTokenButton, "ui.auto.081", hasRivals)
+		self:ApplyRivalTargetAvailability(self.AvoidTokenButton, "ui.auto.082", hasRivals)
+		self:ApplyRivalTargetAvailability(self.CooperateTokenButton, "ui.auto.083", hasRivals)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStrategySelectionStyle(ButtonComponent button, boolean selected)
+		-- Moves the authored dark selected skin to exactly the strategy held by the draft.
+		if not isvalid(button) then return end
+		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+			selected and self.SelectedStrategyRuid or self.UnselectedStrategyRuid)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRivalTargetAvailability(ButtonComponent button, string labelKey, boolean available)
+		-- Empty public rival lists cannot cycle; make that state explicit instead of accepting no-op clicks.
+		if not isvalid(button) then return end
+		button.Enable = available
+		if not available then
+			self:SetButtonText(button, _PresentationCopyCatalogLogic:Text(labelKey) .. "대상 없음")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -522,6 +511,7 @@ script AutoExplorationUILogic extends Logic
 		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
 		self.SelectedDirective = selection.strategyId
 		self:RefreshStrategySummary()
+		log("DE-AUTO STRATEGY_SELECTED strategy=" .. tostring(selection.strategyId))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -538,6 +528,10 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitAutoDispatch()
 		-- Sends the authoritative dispatch; success returns immediately to the squad board.
+		if not self.AutoStateReady or (self.Job ~= nil and self.Job.state ~= "NONE") then
+			self:Refresh()
+			return
+		end
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			log_warning("DE-AUTO BRIDGE_NIL squad=" .. tostring(self.SelectedSquadId))
@@ -552,6 +546,8 @@ script AutoExplorationUILogic extends Logic
 			self.DispatchButton.Enable = false
 		end
 		local actionId = "auto-start-" .. _UtilLogic:NewGuid()
+		self.LoadingTicket = actionId
+		_IllustratedLoadingLogic:Begin("AUTO", self.SelectedLoadingTheme, actionId)
 		log("DE-AUTO START_REQUEST_SENT action=" .. actionId
 			.. " squad=" .. tostring(self.SelectedSquadId)
 			.. " dungeon=" .. tostring(self.SelectedDungeonId))
@@ -566,6 +562,8 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Refresh()
 		-- Updates client presentation state for refresh.
+		self.AutoStateReady = false
+		self.DispatchButton.Enable = false
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
 			_GameRequestBridgeExplorationLogic:RequestGetAutoExploration(bridge,self.SelectedSquadId, "auto-get-" .. _UtilLogic:NewGuid())
@@ -597,12 +595,11 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Poll()
-		-- Runs only the branch owned by the currently active state-specific timer.
+		-- Advances active replay playback.
 		if self.ReplayActive then
 			self:UpdateReplay()
 			return
 		end
-		self:UpdateCountdown()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -622,6 +619,10 @@ script AutoExplorationUILogic extends Logic
 			return _PresentationCopyCatalogLogic:Text("ui.auto.056")
 		elseif code == "VERSION_CONFLICT" then
 			return _PresentationCopyCatalogLogic:Text("ui.auto.057")
+		elseif code == "AUTO_JOB_ACTIVE" then
+			return "남아 있는 자동 탐험을 확인하고 있습니다. 결과를 받은 뒤 다시 파견해 주세요."
+		elseif code == "AUTO_ENCOUNTER_RESOLVE_FAILED" then
+			return "탐험 처리가 중단되었습니다. 결과 받기를 눌러 기존 탐험을 다시 처리해 주세요."
 		elseif code == "ENERGY_EMPTY" or code == "REWARD_CHARGE_EMPTY" then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.152")
 		end
@@ -632,18 +633,19 @@ script AutoExplorationUILogic extends Logic
 	method void Render()
 		-- Updates client presentation state for render.
 		local state = self.Job ~= nil and self.Job.state or "NONE"
+		self.DispatchButton.Enable = self.AutoStateReady and state == "NONE" and not self.StartRequestInFlight
 		self.DispatchPanel.Enable = state == "NONE" or state == "SETTLEMENT"
-		self.WaitingPanel.Enable = state == "DISPATCHED" or state == "CLAIMABLE" or state == "SIMULATING"
+		self.WaitingPanel.Enable = state == "CLAIMABLE" or state == "SIMULATING"
 		self.ReplayPanel.Enable = state == "SETTLEMENT" and self.ReplayActive
 		self.CompletePanel.Enable = state == "SETTLEMENT" and not self.ReplayActive
-		self.RefreshButton.Entity.Enable = state == "DISPATCHED" or state == "CLAIMABLE"
+		self.RefreshButton.Entity.Enable = state == "CLAIMABLE"
 		self.ClaimButton.Entity.Enable = state == "CLAIMABLE"
-		self.CancelButton.Entity.Enable = state == "DISPATCHED"
+		self.CancelButton.Entity.Enable = state == "CLAIMABLE"
 		if state == "SETTLEMENT" then
 			self.DispatchPanel.Enable = false
 		end
-		if state == "DISPATCHED" or state == "CLAIMABLE" then
-			self:UpdateCountdown()
+		if state == "CLAIMABLE" then
+			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.069")
 		end
 		if state == "SETTLEMENT" then
 			local reportText = self:FormatThreeLevelReport(self.Job.result.report)
@@ -754,40 +756,6 @@ script AutoExplorationUILogic extends Logic
 					.. argument)
 		end
 		self.ReplayText.Text = table.concat(lines, "\n")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void UpdateCountdown()
-		-- Updates client presentation state for update countdown.
-		if self.Job == nil or self.Job.state == "NONE" then
-			return
-		end
-		if self.Job.state == "CLAIMABLE" then
-			if self.LastCountdownText ~= self.CountdownLabels.claimable then
-				self.LastCountdownText = self.CountdownLabels.claimable
-				self.WaitingText.Text = self.LastCountdownText
-			end
-			return
-		end
-		if self.Job.state ~= "DISPATCHED" then
-			return
-		end
-		local remain = math.max(0, self.Job.completeAtUtcMs - DateTime.UtcNow.Elapsed)
-		local nextText = self.CountdownLabels.prefix .. self:FormatDuration(remain) .. self.CountdownLabels.suffix
-		if self.LastCountdownText ~= nextText then
-			self.LastCountdownText = nextText
-			self.WaitingText.Text = nextText
-		end
-		if remain == 0 then
-			self:ClearCountdownTimer()
-			self:Refresh()
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FormatDuration(number remainMs)
-		-- Delegates the cached-label duration style to the shared UIShell formatter.
-		return _UIScreenStateLogic:FormatRemainMs(remainMs, "AUTO_DURATION", self.CountdownLabels)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -957,6 +925,7 @@ script AutoExplorationUILogic extends Logic
 			self.StartRequestInFlight = false
 		end
 		if envelope.ok ~= true then
+			if operation == "StartAuto" then _IllustratedLoadingLogic:Cancel("START_FAILED") end
 			if operation == "StartAuto" and isvalid(self.DispatchButton) then
 				self.DispatchButton.Enable = true
 			end
@@ -968,6 +937,11 @@ script AutoExplorationUILogic extends Logic
 				end
 			end
 			self.DirectiveText.Text = self:FormatRequestError(envelope.code or "")
+			self.WaitingText.Text = self:FormatRequestError(envelope.code or "")
+			if operation == "StartAuto" then
+				-- Start can persist a retryable job before immediate simulation fails.
+				self:Refresh()
+			end
 			log("DE-AUTO REQUEST_BLOCKED operation=" .. tostring(operation)
 				.. " code=" .. tostring(envelope.code)
 				.. " squad=" .. tostring(self.SelectedSquadId))
@@ -977,6 +951,16 @@ script AutoExplorationUILogic extends Logic
 		if payload == nil then
 			self.DirectiveText.Text = self:FormatRequestError("INVALID_PAYLOAD")
 			return
+		end
+		if operation == "GetAuto" then
+			local jobSquadId = payload.job ~= nil and (payload.job.squadId
+				or (payload.job.snapshot ~= nil and payload.job.snapshot.squadId)) or ""
+			if not self.ScreenRoot.Enable or jobSquadId ~= self.SelectedSquadId then
+				return
+			end
+			self.AutoStateReady = true
+			log("DE-AUTO STATE_LOADED squad=" .. tostring(jobSquadId)
+				.. " state=" .. tostring(payload.job.state))
 		end
 		self.Job = payload.job
 		if payload.rivalTokens ~= nil then
@@ -990,10 +974,13 @@ script AutoExplorationUILogic extends Logic
 					.. " job=" .. tostring(self.Job.jobId))
 				self:ClearTimer()
 				self.ScreenRoot.Enable = false
-				_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({
+				local replayPayload = _HttpService:JSONEncode({
 					job = self.Job,
 					league = payload.league
-				}))
+				})
+				if not _IllustratedLoadingLogic:Complete("AUTO", self.LoadingTicket, "OPEN_AUTO_REPLAY", replayPayload) then
+					_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", replayPayload)
+				end
 				return
 			end
 			log("DE-AUTO START_UNEXPECTED_STATE squad=" .. tostring(self.SelectedSquadId)

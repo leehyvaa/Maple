@@ -3,7 +3,7 @@ script DungeonContentRepositoryParseLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		log("DE-ARCH DUNGEON_CONTENT_REPOSITORY_PARSE_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH DUNGEON_CONTENT_REPOSITORY_PARSE_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -118,6 +118,16 @@ script DungeonContentRepositoryParseLogic extends Logic
 				local themeId = string.upper(dataHandle:GetCell(row, "themeId") or "")
 				local sortOrder = tonumber(dataHandle:GetCell(row, "sortOrder"))
 				local combatElement = string.upper(dataHandle:GetCell(row, "combatElement") or "")
+				local weakElement = string.upper(dataHandle:GetCell(row, "weakElement") or "")
+				local elements = { FIRE = true, ICE = true, WIND = true, EARTH = true }
+				local dodgeBonusBp = tonumber(dataHandle:GetCell(row, "monsterDodgeBonusBp"))
+				if dodgeBonusBp == nil or dodgeBonusBp < 0 or dodgeBonusBp > 10000
+					or dodgeBonusBp ~= math.floor(dodgeBonusBp) then return { ok = false } end
+				if themeId == "RUINS" then
+					if weakElement ~= "" or combatElement ~= "" then return { ok = false } end
+				elseif elements[weakElement] ~= true or elements[combatElement] ~= true then
+					return { ok = false }
+				end
 				local commonWeight = tonumber(dataHandle:GetCell(row, "eventCommonWeight"))
 				local themeWeight = tonumber(dataHandle:GetCell(row, "eventThemeWeight"))
 				if themeId == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
@@ -127,6 +137,8 @@ script DungeonContentRepositoryParseLogic extends Logic
 				end
 				seenSortOrders[sortOrder] = true
 				local entry = { themeId = themeId, sortOrder = sortOrder, combatElement = combatElement,
+					weakElement = weakElement,
+					monsterDodgeBonusBp = dodgeBonusBp,
 					eventCommonWeight = commonWeight, eventThemeWeight = themeWeight }
 				contentThemes[themeId] = entry
 				contentThemeAliases[themeId] = themeId
@@ -166,7 +178,7 @@ script DungeonContentRepositoryParseLogic extends Logic
 	method boolean ValidateCanonicalOperations(table operations, table monsterEncounterPools)
 		local pools = monsterEncounterPools or {}
 		local supported = {
-			CONSUME_ACTION = true, DROP_SKILL_STONE = true, ENVIRONMENT_DAMAGE_IMMUNITY = true,
+			MOBILITY_FLAT = true, CONSUME_ACTION = true, DROP_SKILL_STONE = true, ENVIRONMENT_DAMAGE_IMMUNITY = true,
 			GRANT_TREASURE_KEY = true,
 			GRANT_FARM_PROFILE_RATE = true, IGNORE_POST_COMBAT_SUPPLY_COST = true,
 			IGNORE_THEME_MOBILITY_PENALTY = true, MOVE_ALONG_SELECTED_PATH = true,
@@ -183,6 +195,9 @@ script DungeonContentRepositoryParseLogic extends Logic
 			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then
 				return nil
 			end
+			if operation.op == "MOBILITY_FLAT" and (type(operation.value) ~= "number"
+				or operation.value ~= math.floor(operation.value) or type(operation.count) ~= "number"
+				or operation.count < 0 or operation.count ~= math.floor(operation.count)) then return false end
 			if operation.op == "START_MONSTER_ENCOUNTER" and pools[operation.pool_id or ""] == nil then
 				return nil
 			end
@@ -202,4 +217,3 @@ script DungeonContentRepositoryParseLogic extends Logic
 	end
 
 end
-

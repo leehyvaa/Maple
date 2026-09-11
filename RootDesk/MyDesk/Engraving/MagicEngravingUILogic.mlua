@@ -134,6 +134,7 @@ script MagicEngravingUILogic extends Logic
 	property ButtonComponent ChaosApplyButton = "5b447098-625e-4601-a1ef-d1b783a92d4c"
 
 	-- Runtime State
+	property table RequestSession = nil
 	property table Snapshot = nil
 	property string SelectedItemId = ""
 	property string SelectedCharacterId = ""
@@ -163,7 +164,25 @@ script MagicEngravingUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		self:DisconnectEvents()
+		-- Releases all state owned by this screen visit.
+		self:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Lost responses recover through a read behind the server's serialized command queue.
+		local session = self.RequestSession
+		if session == nil or not session.active then return end
+		if _UIScreenRequestSessionLogic:AdvanceTimeout(session, delta) then
+			log_warning("DE-UI ENGRAVING_REQUEST_TIMEOUT recovery=snapshot")
+		end
+		if session.recovering and session.actionId == "" then
+			session.retryDelay = (session.retryDelay or 0) - math.max(0, delta)
+			if session.retryDelay <= 0 then
+				session.retryDelay = 2
+				self:FetchSnapshotAndRefresh()
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -185,10 +204,13 @@ script MagicEngravingUILogic extends Logic
 		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
 
 		local operation = event.Action
-		if operation == "Load" then
+		if not _UIScreenRequestSessionLogic:Accept(self.RequestSession, operation, envelope.clientActionId) then return end
+		if operation == "GetEngravingData" then
+			if envelope.ok ~= true then self.StatusText.Text = self:ErrorMessage(envelope.code) return end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if payload ~= nil and type(payload) == "table" and payload.inventory ~= nil then
 				self.Snapshot = payload
+				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
 				self:Refresh()
 			end
 			return
@@ -254,6 +276,9 @@ script MagicEngravingUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(table payload)
+		-- Starts a new request lifetime before wiring controls or fetching its snapshot.
+		self:ResetSession()
+		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
 		self.ParentScreen = payload ~= nil and payload.parentScreen or "MANAGEMENT"
 		self.SelectedCharacterId = payload ~= nil and payload.selectedCharacterId or ""
 		self.ActionViewMode = ""
@@ -283,15 +308,14 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		self:ConnectEvents()
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = true end
 		self:FetchSnapshotAndRefresh()
-		if isvalid(self.ScreenRoot) then
-			self.ScreenRoot.Enable = true
-		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		self:DisconnectEvents()
+		-- Invalidates the visit before navigating back to its recorded parent.
+		self:ResetSession()
 		if isvalid(self.ScreenRoot) then
 			self.ScreenRoot.Enable = false
 		end
@@ -305,16 +329,11 @@ script MagicEngravingUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void FetchSnapshotAndRefresh()
 		local bridge = self:GetBridge()
-		if bridge ~= nil and bridge.CachedSnapshotJson ~= "" then
-			local ok, decoded = pcall(function() return _HttpService:JSONDecode(bridge.CachedSnapshotJson) end)
-			if ok and type(decoded) == "table" and decoded.inventory ~= nil then
-				self.Snapshot = decoded
-			end
+		if bridge ~= nil then
+			local actionId = "magic-engraving-open-" .. _UtilLogic:NewGuid()
+			if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "GetEngravingData", actionId) then return end
+			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "ENGRAVING", actionId)
 		end
-		if (self.Snapshot == nil or self.Snapshot.inventory == nil) and bridge ~= nil then
-			_GameRequestBridgeSessionLogic:RequestLoad(bridge, "magic-engraving-open-" .. _UtilLogic:NewGuid())
-		end
-		self:Refresh()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -766,14 +785,14 @@ script MagicEngravingUILogic extends Logic
 	method void ExecuteChange()
 		local bridge = self:GetBridge()
 		_MagicEngravingActionControllerLogic:ExecuteOptionChange(bridge, self.Snapshot,
-			self.SelectedItemId, self.SelectedSocketIndex, self.SelectedScrollItemId, self.StatusText)
+			self.SelectedItemId, self.SelectedSocketIndex, self.SelectedScrollItemId, self.StatusText, self.RequestSession)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ExecuteRefine()
 		local bridge = self:GetBridge()
 		_MagicEngravingActionControllerLogic:ExecuteRefine(bridge, self.Snapshot,
-			self.SelectedItemId, self.SelectedSocketIndex, self.ProtectDowngrade, self.StatusText)
+			self.SelectedItemId, self.SelectedSocketIndex, self.ProtectDowngrade, self.StatusText, self.RequestSession)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -806,7 +825,7 @@ script MagicEngravingUILogic extends Logic
 		if self.PendingChaosToken == "" then return end
 		local bridge = self:GetBridge()
 		_MagicEngravingActionControllerLogic:ResolveChaosChoice(bridge, self.Snapshot,
-			self.PendingChaosToken, "KEEP_PREVIOUS", self.StatusText)
+			self.PendingChaosToken, "KEEP_PREVIOUS", self.StatusText, self.RequestSession)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -814,7 +833,7 @@ script MagicEngravingUILogic extends Logic
 		if self.PendingChaosToken == "" then return end
 		local bridge = self:GetBridge()
 		_MagicEngravingActionControllerLogic:ResolveChaosChoice(bridge, self.Snapshot,
-			self.PendingChaosToken, "APPLY_CANDIDATE", self.StatusText)
+			self.PendingChaosToken, "APPLY_CANDIDATE", self.StatusText, self.RequestSession)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -955,6 +974,25 @@ script MagicEngravingUILogic extends Logic
 		self.VisibleGridEntities = nil
 		self.EquipmentGridEntries = nil
 		self.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears visit-owned handlers, virtual cells, requests, and popup state on every route exit.
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
+		self.RequestSession = nil
+		self:DisconnectEvents()
+		self.Snapshot = nil
+		self.OwnedScrollList = nil
+		self.PendingChaosToken = ""
+		self.PendingItemKind = ""
+		self.ActionViewMode = ""
+		self.LastSocketClickIndex = 0
+		self.LastSocketClickAt = 0
+		if isvalid(self.EquipmentGrid) then self.EquipmentGrid.OnRefresh = nil self.EquipmentGrid.OnClear = nil end
+		if isvalid(self.ActionPanel) then self.ActionPanel.Enable = false end
+		if isvalid(self.ScrollPickerPopup) then self.ScrollPickerPopup.Enable = false end
+		if isvalid(self.ChaosChoicePopup) then self.ChaosChoicePopup.Enable = false end
 	end
 
 end

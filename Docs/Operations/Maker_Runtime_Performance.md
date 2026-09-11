@@ -375,19 +375,18 @@ maker_logs: 완료 마커와 오류 확인
 `lines=3`으로 호출해도 버퍼 전체가 반환된다(실측: `count=203`, `count=493`). 도메인 픽스처 스위트
 1회는 **약 8,700~10,300줄**을 남기므로, 그대로 조회하면 응답이 잘리거나 컨텍스트를 삼킨다.
 
-**권장 관용구** — 요약을 upvalue에 담고, 로그를 비운 뒤, 뒤늦은 타이머로 그 요약만 다시 찍는다.
+**명시 QA 관용구** — 2026-09-08부터 readiness 확인을 포함한 `RunReadinessDiagnostics`로 진입한다. 요약 echo는 탐색 편의이며 원시 fixture 로그를 대체하지 않는다.
 
 ```lua
 local summary = "PENDING"
 _TimerService:SetTimerOnce(function()
-    local r = _TestingFixtureRunnerLogic:RunDomainFixtures()
+    local r = _TestingFixtureRunnerLogic:RunReadinessDiagnostics()
     summary = "ok=" .. tostring(r.ok) .. " cases=" .. tostring(r.cases)
 end, 1)
 _TimerService:SetTimerOnce(function() log("ECHO " .. summary) end, 70)
 ```
 
-두 클로저가 같은 지역 변수를 공유한다. 스위트가 끝난 뒤 `maker_clear_logs`로 잡음을 버리고,
-echo 시점에 `maker_logs`를 부르면 필요한 한 줄만 남는다.
+두 클로저가 같은 지역 변수를 공유한다. 모든 execute 뒤 normal 로그를 확인하고, BEGIN·하위 결과·완료 및 오류를 원시 파일로 보존한다. 보존 전에 로그를 지우지 않는다. 완료 시각은 고정 70초 타이머로 판정하지 않으며, `ECHO PENDING`이면 완료 로그를 더 기다린다. 긴 진단 중 다른 execute를 끼워 넣지 않고 로그 조회로 진행을 관찰한다.
 
 ### 13.2 `.csv` 반영 사이클
 

@@ -82,6 +82,10 @@ script UIMotionPresetCatalogLogic extends Logic
 		if preset.durationSeconds == nil or preset.durationSeconds <= 0 or preset.durationSeconds > 10 then
 			return false
 		end
+		if preset.alphaDurationSeconds ~= nil and (preset.alphaDurationSeconds ~= preset.alphaDurationSeconds
+			or preset.alphaDurationSeconds <= 0 or preset.alphaDurationSeconds > preset.durationSeconds) then
+			return false
+		end
 		if preset.delaySeconds == nil or preset.delaySeconds < 0
 			or preset.delaySeconds > self:MaxDelaySeconds() then
 			return false
@@ -269,9 +273,12 @@ script UIMotionPresetCatalogLogic extends Logic
 
 	method table ApplyOverrides(table resolved, table overrides)
 		-- Applies only recognized numeric or flag overrides, then revalidates the merged preset.
+		if type(overrides.channels) == "string" then
+			resolved.channels = self:ParseChannels(overrides.channels)
+		end
 		local numericKeys = { "durationSeconds", "delaySeconds", "fromScale", "toScale",
 			"fromAlpha", "toAlpha", "fromOffsetX", "fromOffsetY", "toOffsetX", "toOffsetY",
-			"staggerSeconds" }
+			"staggerSeconds", "alphaDurationSeconds" }
 		for _, key in ipairs(numericKeys) do
 			local value = tonumber(overrides[key])
 			if value ~= nil then

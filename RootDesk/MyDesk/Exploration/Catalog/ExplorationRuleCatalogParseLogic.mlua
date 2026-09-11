@@ -3,7 +3,7 @@ script ExplorationRuleCatalogParseLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		log("DE-ARCH EXPLORATION_RULE_CATALOG_PARSE_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH EXPLORATION_RULE_CATALOG_PARSE_READY") end
 	end
 
 
@@ -70,7 +70,7 @@ script ExplorationRuleCatalogParseLogic extends Logic
 		local themePriorities = {}
 		local themeFields = { "mobilityBp", "moveSupplyBase", "ambushBonusBp", "guardedAmbushBonusBp",
 			"restHealingBp", "traceBonusTurns", "actionMaxHpDamageBp", "postCombatSupplyCost",
-			"gimmickDifficultyBp", "failedGimmickRewardQualityBp", "fireEffectBp", "electricEffectBp", "iceEffectBp" }
+			"gimmickDifficultyBp", "failedGimmickRewardQualityBp", "fireEffectBp", "windEffectBp", "iceEffectBp", "earthEffectBp" }
 		for row = 1, themeDataRows:GetRowCount() do
 			local enabled = self:ParseBoolean(themeDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
@@ -105,7 +105,7 @@ script ExplorationRuleCatalogParseLogic extends Logic
 		table.sort(themeMatchers, function(a, b)
 			return a.priority < b.priority
 		end)
-		for _, themeId in ipairs({ "DEFAULT", "FOREST", "LAVA", "RUINS", "SNOW", "GLACIER", "UNDERWATER" }) do
+		for _, themeId in ipairs({ "DEFAULT", "FOREST", "LAVA", "RUINS", "SNOW", "GLACIER", "CANYON" }) do
 			if themes[themeId] == nil then
 				return nil
 			end
@@ -119,7 +119,7 @@ script ExplorationRuleCatalogParseLogic extends Logic
 		-- Builds canonical element identifiers and validates every alias.
 		local elements = {}
 		local elementAliases = {}
-		local allowedThemeValueFields = { fireEffectBp = true, electricEffectBp = true, iceEffectBp = true }
+		local allowedThemeValueFields = { fireEffectBp = true, windEffectBp = true, iceEffectBp = true, earthEffectBp = true }
 		for row = 1, elementDataRows:GetRowCount() do
 			local enabled = self:ParseBoolean(elementDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
@@ -142,7 +142,7 @@ script ExplorationRuleCatalogParseLogic extends Logic
 				end
 			end
 		end
-		for _, elementId in ipairs({ "FIRE", "ELECTRIC", "ICE" }) do
+		for _, elementId in ipairs({ "FIRE", "WIND", "ICE", "EARTH" }) do
 			if elements[elementId] == nil then
 				return nil
 			end

@@ -4,18 +4,14 @@ script CharacterMetaDomainSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that character-meta domain support is registered.
-		log("DE-ARCH CHARACTER_META_DOMAIN_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH CHARACTER_META_DOMAIN_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer ProcessExpeditionMembers(table facts, table members, table meta)
-		local domain = _CharacterMetaDomainPolicyLogic
-		local passiveBp = meta.hallOfFame.passiveBp or 0
-		local favorBase = _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_FAVOR_BASE_POINTS")
-			+ (facts.victory and _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_VICTORY_FAVOR_BONUS") or 0)
-			+ (facts.bossWin and _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_BOSS_FAVOR_BONUS") or 0)
-		-- Step 19 (A-11): literal-keyed threshold, constant for the whole call. Read once instead of
-		-- once per member, matching how favorBase above is already hoisted.
+	method void ProcessExpeditionMembers(table facts, table members)
+		-- Adds exactly one loyalty point per completed expedition, capped at 100.
+		local loyaltyGain = _CharacterRelationshipCatalogLogic:GetInteger("EXPEDITION_LOYALTY_POINTS")
+		local loyaltyCap = _CharacterRelationshipCatalogLogic:GetInteger("LOYALTY_MAX_POINTS")
 		local veteranExpeditionCount = _CharacterRelationshipCatalogLogic:GetInteger("VETERAN_EXPEDITION_COUNT")
 		for _, character in ipairs(members) do
 			local career = character.career
@@ -43,61 +39,14 @@ script CharacterMetaDomainSupportLogic extends Logic
 			if career.expeditionCount >= veteranExpeditionCount then
 				career.milestones.VETERAN_10 = true
 			end
-			domain:ApplyRelationshipGain(character.favorability, favorBase, passiveBp)
-			character.favorability.unlockedConversation = math.max(character.favorability.unlockedConversation or 0,
-				character.favorability.level)
+			character.loyalty = math.min(loyaltyCap, (character.loyalty or 0) + loyaltyGain)
 		end
-		return passiveBp
 	end
 
-	@ExecSpace("ServerOnly")
-	method void ProcessExpeditionBonds(table members, table facts, table meta, integer passiveBp)
-		local domain = _CharacterMetaDomainPolicyLogic
-		-- Step 19 (A-11): four literal-keyed rules, constant for the whole call. The pair loop is
-		-- O(members^2), so these were the densest per-iteration catalog reads in this class.
-		local pairBasePoints = _CharacterRelationshipCatalogLogic:GetInteger("PAIR_FAVOR_BASE_POINTS")
-		local pairVictoryBonus = _CharacterRelationshipCatalogLogic:GetInteger("PAIR_VICTORY_FAVOR_BONUS")
-		local specialDialogueBondLevel = _CharacterRelationshipCatalogLogic:GetInteger("SPECIAL_DIALOGUE_BOND_LEVEL")
-		local dialogueLimit = _CharacterRelationshipCatalogLogic:GetInteger("SPECIAL_DIALOGUE_HISTORY_LIMIT")
-		for first = 1, #members do
-			for second = first + 1, #members do
-				local key = domain:PairKey(members[first].characterId, members[second].characterId)
-				local bond = meta.bonds[key]
-				if bond == nil then
-					bond = { schemaVersion = 1, pairKey = key, firstCharacterId = members[first].characterId,
-						secondCharacterId = members[second].characterId, expeditionCount = 0, victoriesTogether = 0,
-						points = 0, level = 0, relationshipCarryMilli = 0, lastRunId = "" }
-					meta.bonds[key] = bond
-				end
-				bond.expeditionCount += 1
-				if facts.victory then
-					bond.victoriesTogether += 1
-				end
-				local pairPoints = pairBasePoints + (facts.victory and pairVictoryBonus or 0)
-				domain:ApplyRelationshipGain(bond, pairPoints, passiveBp)
-				bond.lastRunId = facts.runId
-				if (bond.level or 0) >= specialDialogueBondLevel then
-					local context = facts.bossWin and "BOSS" or (facts.victory and "VICTORY" or "DEFEAT")
-					local firstName = members[first].displayName or members[first].characterId
-					local secondName = members[second].displayName or members[second].characterId
-					local dialogue = _CharacterRelationshipCatalogLogic:FormatDialogue(context, firstName, secondName)
-					bond.lastSpecialDialogue = dialogue
-					bond.lastSpecialDialogueContext = context
-					bond.lastSpecialDialogueRunId = facts.runId
-					meta.lastSpecialBondDialogues = meta.lastSpecialBondDialogues or {}
-					table.insert(meta.lastSpecialBondDialogues, { pairKey = key, runId = facts.runId,
-						context = context, dialogue = dialogue })
-					while #meta.lastSpecialBondDialogues > dialogueLimit do
-						table.remove(meta.lastSpecialBondDialogues, 1)
-					end
-				end
-			end
-		end
-	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildProcessExpedition(table data, table facts)
-		-- Applies one claimed manual or settled automatic expedition to careers, favorability, and pair bonds.
+		-- Applies one claimed manual or settled automatic expedition to careers and player-to-character loyalty.
 		local domain = _CharacterMetaDomainPolicyLogic
 		local meta = data.characterMeta
 		if facts == nil or facts.runId == nil or facts.runId == "" or meta.processedRuns[facts.runId] == true then
@@ -117,8 +66,7 @@ script CharacterMetaDomainSupportLogic extends Logic
 			domain:MarkRunProcessed(meta, facts.runId)
 			return { ok = true, changed = true, data = data }
 		end
-		local passiveBp = self:ProcessExpeditionMembers(facts, members, meta)
-		self:ProcessExpeditionBonds(members, facts, meta, passiveBp)
+		self:ProcessExpeditionMembers(facts, members)
 		domain:MarkRunProcessed(meta, facts.runId)
 		log("DE-GDD09 EXPEDITION_RECORDED run=" .. facts.runId .. " members=" .. tostring(#members)
 			.. " victory=" .. tostring(facts.victory) .. " boss=" .. tostring(facts.bossWin))
@@ -216,12 +164,17 @@ script CharacterMetaDomainSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean NormalizeCharacterCareerAndFavorability(table character)
+	method boolean NormalizeCharacterCareerAndLoyalty(table character)
+		-- Normalizes career records and migrates loyalty without changing combat statistics.
 		local changed = false
+		if type(character.career) == "table" and character.career.relationshipCarryMilli ~= nil then
+			character.career.relationshipCarryMilli = nil
+			changed = true
+		end
 		if character.career == nil then
 			character.career = { schemaVersion = 1, expeditionCount = 0, victoryCount = 0, bossWins = 0,
 				monsterKills = 0, resourceClears = 0, maxLevel = character.level or 1,
-				maxPromotion = character.promotion or 0, relationshipCarryMilli = 0,
+				maxPromotion = character.promotion or 0,
 				lastRunId = "", lastDungeonId = "", lastCompletedAtUtcMs = 0,
 				milestones = { schemaVersion = 1 } }
 			changed = true
@@ -232,7 +185,6 @@ script CharacterMetaDomainSupportLogic extends Logic
 			character.career.bossWins = character.career.bossWins or 0
 			character.career.monsterKills = character.career.monsterKills or 0
 			character.career.resourceClears = character.career.resourceClears or 0
-			character.career.relationshipCarryMilli = character.career.relationshipCarryMilli or 0
 			character.career.milestones = character.career.milestones or { schemaVersion = 1 }
 			local maxLevel = math.max(character.career.maxLevel or 1, character.level or 1)
 			local maxPromotion = math.max(character.career.maxPromotion or 0, character.promotion or 0)
@@ -245,27 +197,41 @@ script CharacterMetaDomainSupportLogic extends Logic
 				changed = true
 			end
 		end
-		if character.favorability == nil then
-			character.favorability = { schemaVersion = 1, points = 0, level = 0, interactionCooldownAtUtcMs = 0,
-				lastInteractionAtUtcMs = 0, unlockedConversation = 0 }
-			changed = true
-		else
-			character.favorability.schemaVersion = character.favorability.schemaVersion or 1
-			character.favorability.points = character.favorability.points or 0
-			character.favorability.level = character.favorability.level or 0
-			character.favorability.interactionCooldownAtUtcMs = character.favorability.interactionCooldownAtUtcMs or 0
-			character.favorability.lastInteractionAtUtcMs = character.favorability.lastInteractionAtUtcMs or 0
-			character.favorability.unlockedConversation = character.favorability.unlockedConversation or 0
-		end
+		return self:NormalizeCharacterLoyalty(character) or changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ClearRetiredLoyalty(table character)
+		-- Retirement records and instructors have no loyalty, including legacy favorability.
+		local changed = character.loyalty ~= nil or character.favorability ~= nil
+		character.loyalty = nil
+		character.favorability = nil
 		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeCharacterLoyalty(table character)
+		-- Migrates active-member points only; retired characters have no loyalty field.
+		if character.retired == true then return self:ClearRetiredLoyalty(character) end
+		local points = tonumber(character.loyalty)
+		if points == nil and type(character.favorability) == "table" then
+			points = tonumber(character.favorability.points)
+		end
+		local loyalty = math.max(0, math.min(100, math.floor(points or 0)))
+		if character.loyalty ~= loyalty or character.favorability ~= nil then
+			character.loyalty = loyalty
+			character.favorability = nil
+			return true
+		end
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildNormalizeCharacter(table characterIn, string ownerProfileCode)
 		local character = characterIn
-		-- Backfills appearance, relationship, and career records without changing combat statistics.
+		-- Backfills appearance, loyalty, and career records without changing combat statistics.
 		local changed = self:NormalizeCharacterIdentity(character, ownerProfileCode)
-		if self:NormalizeCharacterCareerAndFavorability(character) then
+		if self:NormalizeCharacterCareerAndLoyalty(character) then
 			changed = true
 		end
 		return { ok = true, changed = changed, character = character }

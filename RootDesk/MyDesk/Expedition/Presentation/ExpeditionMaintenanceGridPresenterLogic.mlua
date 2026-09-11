@@ -1,0 +1,529 @@
+@Logic
+script ExpeditionMaintenanceGridPresenterLogic extends Logic
+	property GridViewComponent EquipmentGridView = "d7ff3d8a-eb88-4f89-898e-2620866d0113"
+	property ButtonComponent EquipmentGridSlot1 = "37db649d-1603-44bb-b4d6-951c677f5431"
+	property GridViewComponent GrowthItemGridView = "7da7a0dd-b227-4d14-8d32-ad4943e5ec38"
+	property table EquipmentGridSlots = nil
+	property string EquipmentGridCategory = ""
+	property table EquipmentVisibleByIndex = nil
+	property table EquipmentVisibleIndexByEntityId = nil
+	property table EquipmentIndexByItemId = nil
+	property table GrowthVisibleByIndex = nil
+	property boolean EquipmentRevealPending = false
+	property integer EquipmentRevealTimer = 0
+	property integer EquipmentRevealGeneration = 0
+	property integer EquipmentRefreshInFlight = 0
+	property boolean StorageRevealPending = false
+	property integer StorageRevealTimer = 0
+	property integer StorageRevealGeneration = 0
+	property integer StorageRefreshInFlight = 0
+	property table GrowthVisibleIndexByEntityId = nil
+	property integer EquipmentFullRefreshCount = 0
+	property integer GrowthFullRefreshCount = 0
+	property table GridBindings = nil
+	property table GrowthDto = nil
+	property integer GrowthSelectedIndex = 1
+	property any OnEquipmentSelected = nil
+	property any OnGrowthSelected = nil
+	property any IsStorageActive = nil
+	property string StorageCategory = ""
+
+	@ExecSpace("ClientOnly")
+	method void SupportResetStorageMotion()
+		-- Invalidate delayed callbacks while retaining the original storage presentation.
+		self.StorageRevealGeneration += 1
+		self.StorageRefreshInFlight = 0
+		if self.StorageRevealTimer > 0 then _TimerService:ClearTimer(self.StorageRevealTimer) end
+		self.StorageRevealTimer = 0
+		self.StorageRevealPending = false
+		if isvalid(self.GrowthItemGridView) then
+			local root = self.GrowthItemGridView.Entity
+			_UIMotionLogic:Cancel(root)
+			if root.CanvasGroupComponent ~= nil then root.CanvasGroupComponent.GroupAlpha = 1 end
+		end
+		for _, entity in pairs(self.GrowthVisibleByIndex or {}) do
+			if isvalid(entity) then _UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false)) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportScheduleStorageReveal()
+		if not self.StorageRevealPending or self.StorageRevealTimer > 0 or self.IsStorageActive == nil or not self.IsStorageActive() then return end
+		local root = self.GrowthItemGridView.Entity
+		if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
+		root.CanvasGroupComponent.GroupAlpha = 0
+		local generation = self.StorageRevealGeneration
+		self.StorageRevealTimer = _TimerService:SetTimerOnce(function()
+			if generation ~= self.StorageRevealGeneration or not isvalid(root) then return end
+			self.StorageRevealTimer = 0
+			if self.IsStorageActive == nil or not self.IsStorageActive() then return end
+			if self.StorageRefreshInFlight > 0 then
+				self:SupportScheduleStorageReveal()
+				return
+			end
+			root.CanvasGroupComponent.GroupAlpha = 1
+			local targets = {}
+			local visibleIndices = {}
+			for index, _ in pairs(self.GrowthVisibleByIndex or {}) do table.insert(visibleIndices, index) end
+			table.sort(visibleIndices)
+			for _, index in ipairs(visibleIndices) do
+				local entity = self.GrowthVisibleByIndex[index]
+				if isvalid(entity) and entity.Enable then
+					local content = entity:GetChildByName("MotionContent", false)
+					if isvalid(content) then table.insert(targets, content) end
+				end
+			end
+			if #targets == 0 then
+				if self.GrowthDto ~= nil and #(self.GrowthDto.slots or {}) == 0 then
+					self.StorageRevealPending = false
+					root.CanvasGroupComponent.GroupAlpha = 1
+				end
+				return
+			end
+			self.StorageRevealPending = false
+			local count = _UIMotionLogic:Cascade(self.GrowthItemGridView.Entity, {
+				targets = targets, durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2, maxStartDelaySeconds = 0.25,
+				easeKind = "OUT_QUAD", fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
+			log("DE-MAINT STORAGE_CASCADE slots=" .. tostring(count) .. " category=" .. self.StorageCategory)
+		end, 0.05)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportResetEquipmentMotion()
+		-- Hide the old list before restoring any card pose, and invalidate delayed reveals.
+		self.EquipmentRevealGeneration += 1
+		self.EquipmentRefreshInFlight = 0
+		if self.EquipmentRevealTimer > 0 then _TimerService:ClearTimer(self.EquipmentRevealTimer) end
+		self.EquipmentRevealTimer = 0
+		self.EquipmentRevealPending = false
+		if isvalid(self.EquipmentGridView) then
+			local root = self.EquipmentGridView.Entity
+			_UIMotionLogic:Cancel(root)
+			if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
+			root.CanvasGroupComponent.GroupAlpha = 0
+		end
+		for _, entity in pairs(self.EquipmentVisibleByIndex or {}) do
+			if isvalid(entity) then _UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false)) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportScheduleEquipmentReveal()
+		if not self.EquipmentRevealPending or self.EquipmentRevealTimer > 0 or not self:IsEquipmentActive() then return end
+		local root = self.EquipmentGridView.Entity
+		if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
+		root.CanvasGroupComponent.GroupAlpha = 0
+		local generation = self.EquipmentRevealGeneration
+		self.EquipmentRevealTimer = _TimerService:SetTimerOnce(function()
+			if generation ~= self.EquipmentRevealGeneration or not isvalid(root) then return end
+			self.EquipmentRevealTimer = 0
+			if not self:IsEquipmentActive() then return end
+			if self.EquipmentRefreshInFlight > 0 then
+				self:SupportScheduleEquipmentReveal()
+				return
+			end
+			local targets = {}
+			local visibleIndices = {}
+			for index, _ in pairs(self.EquipmentVisibleByIndex or {}) do table.insert(visibleIndices, index) end
+			table.sort(visibleIndices)
+			for _, index in ipairs(visibleIndices) do
+				local entity = self.EquipmentVisibleByIndex[index]
+				if isvalid(entity) and entity.Enable then
+					local content = entity:GetChildByName("MotionContent", false)
+					if isvalid(content) then table.insert(targets, content) end
+				end
+			end
+			if #targets == 0 then
+				if #(self.EquipmentGridSlots or {}) == 0 then
+					self.EquipmentRevealPending = false
+					root.CanvasGroupComponent.GroupAlpha = 1
+				end
+				return
+			end
+			self.EquipmentRevealPending = false
+			local count = _UIMotionLogic:Cascade(self.EquipmentGridView.Entity, {
+				targets = targets, durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2, maxStartDelaySeconds = 0.25,
+				easeKind = "OUT_QUAD", fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
+			-- Cascade initializes every card at its hidden starting pose before the grid is revealed.
+			if generation ~= self.EquipmentRevealGeneration then return end
+			root.CanvasGroupComponent.GroupAlpha = 1
+			log("DE-MAINT EQUIPMENT_CASCADE slots=" .. tostring(count) .. " category=" .. self.EquipmentGridCategory)
+		end, 0.05)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsEquipmentActive()
+		local view = _ExpeditionMaintenanceUILogic
+		return isvalid(view.ScreenRoot) and view.ScreenRoot.Enable and view.CurrentTab == "EQUIPMENT"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareEquipmentReveal()
+		self:SupportResetEquipmentMotion()
+		self.EquipmentRevealPending = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDisconnectGridBindings(table bindings)
+		-- Disconnects every cached GridView click handler.
+		for _, binding in pairs(bindings or {}) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDisconnectGridBinding(Entity entity, boolean equipment)
+		-- Disconnects the click handler owned by one recycled GridView entity.
+		if self.GridBindings == nil or not isvalid(entity) then
+			return
+		end
+		local tableName = equipment and "equipmentGridBindings" or "growthGridBindings"
+		local bindings = self.GridBindings[tableName]
+		local bindingKey = tostring(entity.Id)
+		local binding = bindings ~= nil and bindings[bindingKey] or nil
+		if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+			binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+		end
+		if bindings ~= nil then
+			bindings[bindingKey] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportBindGridEntity(Entity entity,
+		integer slotIndex, string itemId, boolean equipment)
+		-- Binds one recycled GridView entity to its current DTO identity.
+		if not isvalid(entity) then
+			return
+		end
+		self.GridBindings = self.GridBindings or {}
+		local bindingKey = tostring(entity.Id)
+		local tableName = equipment and "equipmentGridBindings" or "growthGridBindings"
+		self.GridBindings[tableName] = self.GridBindings[tableName] or {}
+		self:SupportDisconnectGridBinding(entity, equipment)
+		local connection
+		if equipment then
+			local capturedItemId = itemId or ""
+			local capturedCategory = self.EquipmentGridCategory
+			connection = entity:ConnectEvent(ButtonClickEvent, function()
+				if capturedItemId ~= "" then
+					if self.OnEquipmentSelected ~= nil then self.OnEquipmentSelected(capturedItemId, capturedCategory) end
+				end
+			end)
+		else
+			local capturedIndex = slotIndex
+			connection = entity:ConnectEvent(ButtonClickEvent, function()
+				if self.OnGrowthSelected ~= nil then self.OnGrowthSelected(capturedIndex) end
+			end)
+		end
+		self.GridBindings[tableName][bindingKey] = { entity = entity, connection = connection }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportResetVisibleCache(boolean equipment)
+		-- Clears virtualized entity mappings and their click handlers before a full configure.
+		if equipment then
+			self:SupportDisconnectGridBindings(self.GridBindings ~= nil
+				and self.GridBindings.equipmentGridBindings or nil)
+			if self.GridBindings ~= nil then self.GridBindings.equipmentGridBindings = nil end
+			self.EquipmentVisibleByIndex = {}
+			self.EquipmentVisibleIndexByEntityId = {}
+		else
+			self:SupportDisconnectGridBindings(self.GridBindings ~= nil
+				and self.GridBindings.growthGridBindings or nil)
+			if self.GridBindings ~= nil then self.GridBindings.growthGridBindings = nil end
+			self.GrowthVisibleByIndex = {}
+			self.GrowthVisibleIndexByEntityId = {}
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRegisterVisibleEntity(
+		integer slotIndex, Entity entity, boolean equipment)
+		-- Registers a recycled entity while removing stale forward and reverse mappings.
+		if not isvalid(entity) then return end
+		local byIndex = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
+		local byEntity = equipment and self.EquipmentVisibleIndexByEntityId or self.GrowthVisibleIndexByEntityId
+		local entityId = tostring(entity.Id)
+		local previousIndex = byEntity[entityId]
+		if previousIndex ~= nil and previousIndex ~= slotIndex then
+			byIndex[previousIndex] = nil
+		end
+		local previousEntity = byIndex[slotIndex]
+		if isvalid(previousEntity) and tostring(previousEntity.Id) ~= entityId then
+			byEntity[tostring(previousEntity.Id)] = nil
+			self:SupportDisconnectGridBinding(previousEntity, equipment)
+		end
+		byIndex[slotIndex] = entity
+		byEntity[entityId] = slotIndex
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportClearVisibleEntity(
+		integer slotIndex, Entity entity, boolean equipment)
+		-- Removes a recycled entity only when both mapping directions still agree.
+		if not isvalid(entity) then return false end
+		local byIndex = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
+		local byEntity = equipment and self.EquipmentVisibleIndexByEntityId or self.GrowthVisibleIndexByEntityId
+		local entityId = tostring(entity.Id)
+		if byIndex == nil or byEntity == nil or byIndex[slotIndex] ~= entity
+				or byEntity[entityId] ~= slotIndex then
+			return false
+		end
+		byIndex[slotIndex] = nil
+		byEntity[entityId] = nil
+		self:SupportDisconnectGridBinding(entity, equipment)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyVisibleSelection(integer slotIndex, boolean selected, boolean equipment)
+		-- Applies selection to a visible tile without invoking GridView OnRefresh.
+		local byIndex = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
+		local byEntity = equipment and self.EquipmentVisibleIndexByEntityId or self.GrowthVisibleIndexByEntityId
+		local entity = byIndex ~= nil and byIndex[slotIndex] or nil
+		if not isvalid(entity) then
+			if byIndex ~= nil then byIndex[slotIndex] = nil end
+			return
+		end
+		local entityId = tostring(entity.Id)
+		if byEntity == nil or byEntity[entityId] ~= slotIndex then
+			byIndex[slotIndex] = nil
+			return
+		end
+		if equipment then
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentSelectionState(entity, selected)
+		else
+			_ExpeditionMaintenancePresenterLogic:ApplyGrowthSelectionState(entity, selected)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportConfigureEquipmentGrid(table slots, string category, any onSelected)
+		-- Configures the virtualized equipment grid for one deterministic category list.
+		if not isvalid(self.EquipmentGridView) or not isvalid(self.EquipmentGridSlot1) then
+			return
+		end
+		self:SupportResetVisibleCache(true)
+		self.OnEquipmentSelected = onSelected
+		self.EquipmentGridSlots = _MasterDataValueLogic:CopyValue(slots or {})
+		self.EquipmentGridCategory = category or ""
+		self.EquipmentIndexByItemId = {}
+		for index, slot in ipairs(self.EquipmentGridSlots) do
+			if slot ~= nil and slot.itemId ~= nil and slot.itemId ~= "" then
+				self.EquipmentIndexByItemId[slot.itemId] = index
+			end
+		end
+		self.EquipmentGridView.ItemEntity = self.EquipmentGridSlot1.Entity
+		self.EquipmentGridView.OnRefresh = function(index, entity)
+			local generation = self.EquipmentRevealGeneration
+			self.EquipmentRefreshInFlight += 1
+			local slotIndex = index + 1
+			local slot = self.EquipmentGridSlots[slotIndex]
+			if self.EquipmentVisibleIndexByEntityId[tostring(entity.Id)] ~= slotIndex then
+				_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
+			end
+			self:SupportRegisterVisibleEntity(slotIndex, entity, true)
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, slot)
+			if generation ~= self.EquipmentRevealGeneration then return end
+			self:SupportBindGridEntity(entity, slotIndex, slot ~= nil and slot.itemId or "", true)
+			self.EquipmentRefreshInFlight -= 1
+			self:SupportScheduleEquipmentReveal()
+		end
+		self.EquipmentGridView.OnClear = function(index, entity)
+			local slotIndex = index + 1
+			if self:SupportClearVisibleEntity(slotIndex, entity, true) then
+				_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
+				_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, nil)
+			end
+		end
+		self.EquipmentGridView.TotalCount = #self.EquipmentGridSlots
+		self.EquipmentFullRefreshCount += 1
+		self.EquipmentGridView:Refresh(true, true)
+		self:SupportScheduleEquipmentReveal()
+		log("DE-MAINT EQUIPMENT_GRID_READY total=" .. tostring(#self.EquipmentGridSlots)
+			.. " virtualized=true fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportConfigureGrowthGrid(Entity template, table dto, any onSelected, any isActive, string category)
+		-- Configures the virtualized growth grid and its recycled entity cache.
+		if dto == nil or not isvalid(self.GrowthItemGridView) or not isvalid(template) then
+			return
+		end
+		self:SupportResetVisibleCache(false)
+		self.GrowthDto = dto
+		self.GrowthSelectedIndex = dto.selectedSlotIndex or 1
+		self.OnGrowthSelected = onSelected
+		self.IsStorageActive = isActive
+		self.StorageCategory = category or ""
+		self.GrowthItemGridView.ItemEntity = template
+		self.GrowthItemGridView.OnRefresh = function(index, entity)
+			local generation = self.StorageRevealGeneration
+			self.StorageRefreshInFlight += 1
+			local slotIndex = index + 1
+			-- Native layout refreshes the same cell too; only recycling may interrupt its entrance.
+			local previousIndex = (self.GrowthVisibleIndexByEntityId or {})[tostring(entity.Id)]
+			if previousIndex ~= slotIndex then
+				_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
+			end
+			local slots = self.GrowthDto ~= nil and self.GrowthDto.slots or {}
+			self:SupportRegisterVisibleEntity(slotIndex, entity, false)
+			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
+				entity, slots[slotIndex], slotIndex == self.GrowthSelectedIndex)
+			if generation ~= self.StorageRevealGeneration then return end
+			self:SupportBindGridEntity(entity, slotIndex, "", false)
+			self.StorageRefreshInFlight -= 1
+			self:SupportScheduleStorageReveal()
+		end
+		self.GrowthItemGridView.OnClear = function(index, entity)
+			local slotIndex = index + 1
+			if self:SupportClearVisibleEntity(slotIndex, entity, false) then
+				_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
+				_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(entity, nil, false)
+			end
+		end
+		self.GrowthItemGridView.TotalCount = #(dto.slots or {})
+		self.GrowthFullRefreshCount += 1
+		self.GrowthItemGridView:Refresh(true, true)
+		local cell = self.GrowthItemGridView.CellSize
+		local spacing = self.GrowthItemGridView.Spacing
+		log("DE-MAINT GROWTH_ITEM_GRID_READY total=" .. tostring(self.GrowthItemGridView.TotalCount)
+			.. " virtualized=true fullRefresh=" .. tostring(self.GrowthFullRefreshCount)
+			.. " fixedType=" .. tostring(self.GrowthItemGridView.FixedType)
+			.. " fixedCount=" .. tostring(self.GrowthItemGridView.FixedCount)
+			.. " cell=" .. tostring(cell.x) .. "x" .. tostring(cell.y)
+			.. " spacing=" .. tostring(spacing.x) .. "x" .. tostring(spacing.y))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportGrowthSlotLayoutEquals(table previousSlots, table nextSlots)
+		-- True when the visible inventory identity is unchanged, so GridView must not rebuild.
+		if previousSlots == nil or nextSlots == nil or #previousSlots ~= #nextSlots then
+			return false
+		end
+		for index, slot in ipairs(nextSlots) do
+			local previous = previousSlots[index]
+			if previous == nil or (previous.itemId or "") ~= (slot.itemId or "")
+					or (previous.kind or "") ~= (slot.kind or "") then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyVisibleGrowthTiles(table dto)
+		-- Rewrites count/icon/selection on already-visible tiles without GridView.Refresh.
+		if dto == nil or self.GrowthVisibleByIndex == nil then
+			return
+		end
+		self.GrowthDto = dto
+		self.GrowthSelectedIndex = dto.selectedSlotIndex or 1
+		local slots = dto.slots or {}
+		local selectedIndex = self.GrowthSelectedIndex
+		for slotIndex, entity in pairs(self.GrowthVisibleByIndex) do
+			if isvalid(entity) then
+				_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
+					entity, slots[slotIndex], slotIndex == selectedIndex)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRefreshGrowthGrid(integer previousIndex, integer selectedIndex)
+		-- Updates only visible growth tile root frames; offscreen tiles refresh on reuse.
+		self.GrowthSelectedIndex = selectedIndex
+		if previousIndex ~= selectedIndex then
+			self:SupportApplyVisibleSelection(previousIndex, false, false)
+		end
+		self:SupportApplyVisibleSelection(selectedIndex, true, false)
+		log("CHK layer=UI feature=GROWTH_SELECTION previousIndex=" .. tostring(previousIndex)
+			.. " currentIndex=" .. tostring(selectedIndex)
+			.. " fullRefresh=" .. tostring(self.GrowthFullRefreshCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateEquipmentSelection(string previousItemId, string selectedItemId, string category)
+		-- Refreshes cached selection only; detail composition remains with the screen.
+		local previousIndex = self.EquipmentIndexByItemId ~= nil and self.EquipmentIndexByItemId[previousItemId] or nil
+		local selectedIndex = self.EquipmentIndexByItemId ~= nil and self.EquipmentIndexByItemId[selectedItemId] or nil
+		if self.EquipmentGridSlots ~= nil and self.EquipmentGridCategory == category then
+			if previousIndex ~= nil and self.EquipmentGridSlots[previousIndex] ~= nil then
+				self.EquipmentGridSlots[previousIndex].selected = false
+				self:SupportApplyVisibleSelection(previousIndex, false, true)
+			end
+			if selectedIndex ~= nil and self.EquipmentGridSlots[selectedIndex] ~= nil then
+				self.EquipmentGridSlots[selectedIndex].selected = true
+				self:SupportApplyVisibleSelection(selectedIndex, true, true)
+			end
+		else
+			log("DE-MAINT EQUIPMENT_SELECTION_CACHE_SKIP category=" .. tostring(category))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetEquipmentItemId(integer index)
+		-- Exposes the tile identity without exposing mutable cached DTOs.
+		local entry = self.EquipmentGridSlots ~= nil and self.EquipmentGridSlots[index] or nil
+		return entry ~= nil and tostring(entry.itemId or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareStorageReveal()
+		-- Cancels an earlier reveal before arming the next visible storage list.
+		self:SupportResetStorageMotion()
+		self.StorageRevealPending = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean UpdateGrowth(Entity template, table dto, any onSelected, any isActive, string category)
+		-- Chooses incremental updates using presenter-owned identities and installs intent callbacks.
+		local same = self:SupportGrowthSlotLayoutEquals(self.GrowthDto ~= nil and self.GrowthDto.slots or nil, dto.slots)
+		local inPlace = same and isvalid(self.GrowthItemGridView)
+			and self.GrowthItemGridView.TotalCount == #(dto.slots or {})
+		self.OnGrowthSelected = onSelected
+		self.IsStorageActive = isActive
+		self.StorageCategory = category or ""
+		if inPlace then
+			self:SupportApplyVisibleGrowthTiles(dto)
+		else
+			self:SupportConfigureGrowthGrid(template, dto, onSelected, isActive, category)
+		end
+		self:SupportScheduleStorageReveal()
+		return inPlace
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Releases every clone binding, callback and delayed reveal from this screen visit.
+		self:SupportResetEquipmentMotion()
+		self:SupportResetStorageMotion()
+		self:SupportResetVisibleCache(true)
+		self:SupportResetVisibleCache(false)
+		if isvalid(self.EquipmentGridView) then
+			self.EquipmentGridView.OnRefresh = nil
+			self.EquipmentGridView.OnClear = nil
+		end
+		if isvalid(self.GrowthItemGridView) then
+			self.GrowthItemGridView.OnRefresh = nil
+			self.GrowthItemGridView.OnClear = nil
+		end
+		self.EquipmentGridSlots = nil
+		self.EquipmentIndexByItemId = nil
+		self.GrowthDto = nil
+		self.GridBindings = nil
+		self.OnEquipmentSelected = nil
+		self.OnGrowthSelected = nil
+		self.IsStorageActive = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Uses the same cleanup for navigation and world-session teardown.
+		self:ResetSession()
+	end
+
+end

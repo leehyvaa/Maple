@@ -11,6 +11,7 @@
 const PARAM_COLUMNS = ["resourceId", "value", "valueMax", "rate", "count", "grade", "status", "theme", "nodeType", "poolId", "cause"];
 
 const OPS = {
+  MOBILITY_FLAT: { params: { value: "integer", count: "integer" }, required: ["value", "count"], note: "Add mobility; count positive = dungeon ticks, zero = current run" },
   SUPPLY_FLAT: { params: { value: "number" }, required: ["value"], note: "보급품 증감(음수 허용). maxSupply로 상한 클램프" },
   RESOURCE_FLAT: { params: { resourceId: "string", value: "number" }, required: ["resourceId", "value"], note: "자원 정액 지급(음수=회수)" },
   RESOURCE_RANGE: { params: { resourceId: "string", value: "number", valueMax: "number" }, required: ["resourceId", "value", "valueMax"], note: "value~valueMax 범위 난수 지급. JSON에서는 value:[min,max]" },

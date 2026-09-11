@@ -175,11 +175,11 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetStartingMaxSupply(table snapshots, string themeId, integer entitlementBonus)
+	method integer CalculateStartingSupply(table snapshots, string themeId)
 		-- Returns starting max supply for the current caller.
 		local equipmentFlat = self:GetPartyExplorationModifier(snapshots, "START_MAX_SUPPLY_FLAT", themeId, "")
 		return self:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
-			+ math.floor(equipmentFlat) + math.max(0, entitlementBonus),
+			+ math.floor(equipmentFlat),
 			_ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_MIN"),
 			_ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_MAX"))
 	end
@@ -223,13 +223,6 @@ script DungeonExplorationRulesLogic extends Logic
 			math.ceil(numerator / self:BasisPoints()) + math.floor(flat))
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer GetPortOpenTick(string grade)
-		-- Freezes the authored grade port open tick into each run (180/210/240/270).
-		local gradeEntry = _ExplorationRuleCatalogLogic:GetGrade(grade)
-		return gradeEntry ~= nil and gradeEntry.portOpenTick
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TICK")
-	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetPortOpenTurn(string grade)
@@ -239,11 +232,6 @@ script DungeonExplorationRulesLogic extends Logic
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN")
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer GetCollapseTick(string grade)
-		-- Freezes the authored grade collapse tick into each run (300/330/360/390).
-		return _ExplorationRuleCatalogLogic:GetGrade(grade).collapseTick
-	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetPortSenseRadius(table snapshots)

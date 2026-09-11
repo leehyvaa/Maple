@@ -148,6 +148,7 @@ script AutoExplorationCombatLogic extends Logic
 			return "MEMBER_HP_INVALID"
 		end
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
+		local dropBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)
 		if not hpResult.ok then
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportAbortGlobalNodeFunction(run, party,
@@ -187,6 +188,9 @@ script AutoExplorationCombatLogic extends Logic
 			return battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
 		end
 		summary.combatCount += 1
+		if _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party) then
+			_CombatDropPresentationLogic:Attach(run, party, battle, pendingBattle.battleKey or "", dropBefore)
+		end
 		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MONSTER_BATTLE",
 			encounterKind, battle.winner, "ticks=" .. tostring(battle.endTick))
 		return self:SupportResolveAutoMonsterOutcome(run, party, battle, encounterKind, monsterBattleKey)

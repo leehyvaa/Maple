@@ -57,7 +57,8 @@ script ObjectiveCatalogLogic extends Logic
 			local badRewardEntry = _ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(reward)
 			if badRewardEntry ~= "" then return { ok = false, code = "OBJECTIVE_REWARD_ITEM_INVALID:" .. id .. ":" .. badRewardEntry } end
 			local item = { objectiveId = id, kind = data:GetCell(row, "kind") or "", title = data:GetCell(row, "title") or "", description = data:GetCell(row, "description") or "",
-				conditions = conditions, cycle = data:GetCell(row, "cycle") or "NONE", rewardJson = rewardJson, prerequisiteIds = prerequisites,
+					conditions = conditions, cycle = data:GetCell(row, "cycle") or "NONE", rewardJson = rewardJson, prerequisiteIds = prerequisites,
+					activityPoints = math.floor(tonumber(data:GetCell(row, "activityPoints")) or 0),
 				parentObjectiveId = data:GetCell(row, "parentObjectiveId") or "", step = math.floor(tonumber(data:GetCell(row, "step")) or 0),
 				startUtcMs = math.floor(tonumber(data:GetCell(row, "startUtcMs")) or 0), endUtcMs = math.floor(tonumber(data:GetCell(row, "endUtcMs")) or 0),
 				repeatable = self:ParseBoolean(data:GetCell(row, "repeatable") or "false"), repeatLimit = math.floor(tonumber(data:GetCell(row, "repeatLimit")) or 1),
@@ -83,8 +84,12 @@ script ObjectiveCatalogLogic extends Logic
 					return { ok = false, code = "OBJECTIVE_CONDITION_INVALID:" .. id }
 				end
 			end
-			item.factType = conditions[1].factType
-			item.targetValue = conditions[1].targetValue
+				item.factType = conditions[1].factType
+				item.targetValue = conditions[1].targetValue
+				if item.activityPoints ~= 0 and (item.kind ~= "QUEST" or item.cycle ~= "DAY"
+					or item.activityPoints < 10 or item.activityPoints > 20) then
+					return { ok = false, code = "OBJECTIVE_POINTS_INVALID:" .. id }
+				end
 			objectives[id] = item
 		end
 		for id, objective in pairs(objectives) do

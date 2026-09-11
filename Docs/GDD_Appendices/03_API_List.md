@@ -7,9 +7,10 @@
 
 ```text
 ClientOnly UI
-→ Local Player의 GameRequestBridgeComponent
-→ @ExecSpace("Server") Request method
-→ sender·load·rate limit·소유권·version·멱등성 검증
+→ Local Player의 GameRequestBridgeComponent 참조
+→ GameRequestBridge*Logic의 @ExecSpace("Server") Request method
+→ sender/Bridge·입력 제한·서버 rate limit·계정 큐
+→ 보안 준비·load·도메인 소유권·version·멱등성 검증
 → ServerOnly domain mutation 또는 simulation
 → 대상 사용자 @ExecSpace("Client") result
 → Client cache와 UI 갱신
@@ -32,6 +33,19 @@ ClientOnly UI
 
 같은 `clientActionId`와 같은 fingerprint의 요청은 기존 결과 의미를 반환한다. 같은 ID를 다른 operation에 재사용하면 거절한다.
 
+### 화면별 조회 RPC (2026-09-08 통합 기준)
+
+`GameRequestBridgeSessionLogic:RequestScreenData(bridge, scope, requestId)`는 실제 sender·소유 Bridge·입력 envelope를 검사하고 계정 FIFO와 read 인증을 거친다. 공용 입력 제한의 소유자는 `RequestPayloadCodecLogic`이며 Bridge의 검증 메서드는 호환 위임이다.
+
+| scope | 응답 operation | 조회 범위 |
+|---|---|---|
+| `RESOURCE_HUD` | `GetResourceHud` | 갱신한 에너지·골드·지갑 |
+| `ENGRAVING` | `GetEngravingData` | 골드·투영 인벤토리·skillRules |
+| `DISPATCH_OVERVIEW` | `GetDispatchData` | 첫 소대의 대원 요약·편성·작업·던전·규칙 |
+| `DISPATCH_MEMBERS` | `GetDispatchData` | 전체 대원 투영과 인벤토리·combatDetails를 포함한 선택 화면 데이터 |
+
+`requestId`를 그대로 돌려주며 알 수 없는 scope는 처리하지 않는다. 부분 응답을 전체 `Load` snapshot으로 간주하지 않는다. 스카우트·시설은 별도 lifecycle 조회에서 `BuildScoutJson`/`BuildFacilityJson`을 사용한다. 공개 RPC를 새로 추가할 때는 `RequestRateLimitData`의 선언 Logic 매핑도 함께 갱신한다.
+
 ### 2.1 RPC 이름은 계약이다 — `RequestGetPriority2Features` 보존 기록
 
 **서버 RPC 이름은 클래스 이름과 함께 바꾸지 않는다.** 이름 자체가 세 곳의 계약 키다.
@@ -42,7 +56,7 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 | 계약 | 위치 | 이름을 바꾸면 |
 |---|---|---|
 | rate limit 키 | `RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv:100` | 행 키가 어긋나 `RATE_LIMIT_MISSING` + `RATE_LIMIT_ORPHAN` |
-| 런타임 정책 매핑 | `Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua:339` (`functionName == "..."`) | 정책이 이 요청을 못 찾는다 |
+| 런타임 정책 매핑 | `RequestRateLimitData.csv`의 `logicName` → `PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName` | 선언 Logic과 매핑이 어긋나 제한 등록이 실패한다 |
 | 클라이언트 호출 표면 | `Shared/Networking/GameRequestBridgeFeatureLogic.mlua:18`(선언) → `GameRequestBridgeLiveOpsLogic.mlua:22,23`(leaf + `DispatchRead` 키) · `Expedition/UI/HeadquartersUILogic.mlua:226,744,765`(호출 + `operation` 문자열) · `Expedition/UI/HeadquartersLifecycleSupportLogic.mlua:103`(호출) | 세 계약을 한 커밋에서 동시에 옮겨야 한다 |
 
 **게이트는 이 패턴을 잡지 못한다.** `audit_release.cjs`의 `priorityTokenPattern`은
@@ -63,20 +77,27 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 ## 3. 서버 검증 순서
 
-1. `senderUserId == PlayerComponent.UserId`
-2. Player data load gate
-3. Request별 rate limit
-4. action ID 형식과 중복 fingerprint
-5. payload 크기, 타입, ID allow-list
-6. 캐릭터·소대·Run·Job의 ProfileCode 소유권
-7. expectedVersion
-8. 현재 상태에서 operation 허용 여부
-9. 재화, 편성 인원, 탐험·작업 lock
-10. ServerOnly 처리
-11. dirty generation과 결과 기록
-12. 대상 Client 응답
+1. 엔진 senderUserId, 실제 Player Entity 및 정확히 부착된 Bridge 검증
+2. 입력 길이·테이블 크기·깊이·유한수·정수 검증
+3. 총량/함수별 rate limit과 계정별 FIFO 입장; 실행 시 Bridge 소유권 재검증
+4. SecurityReady 및 필요한 요청의 LoadComplete/LoadSucceeded/RequestReady 검증
+5. action ID 형식과 중복 fingerprint
+6. payload 크기, 타입, ID allow-list
+7. 캐릭터·소대·Run·Job의 ProfileCode 소유권
+8. expectedVersion
+9. 현재 상태에서 operation 허용 여부
+10. 재화, 편성 인원, 탐험·작업 lock
+11. ServerOnly 처리
+12. dirty generation과 결과 기록
+13. 대상 Client 응답
 
-실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다.
+실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다. 실제 도메인별 검증 순서는 각 handler가 소유하되, 공통 입력/소유권 경계는 모든 Server RPC에서 먼저 실행한다.
+
+공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 대원 대화 RPC 제거 후 각각 123개이며, 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
+
+기본 예산은 총량 80회/초당 40회 충전과 CSV의 함수별 예산이다. 값은 token bucket 용량/충전율이며 동시 실행 개수나 분당 저장 크레딧을 뜻하지 않는다. native 등록과 서버 로컬 제한을 함께 사용하고 대기열은 계정당 16개로 제한한다.
+
+준비된 계정의 RPC 실행은 `PlayerSaveCoordinatorComponent.RunAccountOperation`을 통과한다. 월정액·출석 타이머와 유료 구매 콜백도 같은 계정 작업 경계를 사용하며 외부 저장 대기와 롤백이 끝날 때까지 점유한다. 로그인 훅은 `RequestReady=false`인 bootstrap 구간에서 완료한다. 자동 저장은 작업 점유 중 실행하지 않는다.
 
 ## 4. 공통 결과
 
@@ -119,9 +140,8 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 소대별 상태 조회
 - 완료 결과 계산·수령
 - 시작 전 상태로 취소
-- 보유 가속권 사용
 
-자동 탐험의 완료 UTC와 결과는 서버가 계산한다. Client가 남은 시간이나 완료 여부를 확정하지 않는다.
+자동 탐험은 시작 요청에서 고정 snapshot과 CLAIMABLE Job을 저장하고 수령·정산 경로에서 시뮬레이션한다. 신규 Job에는 예약 완료 시각 `completeAtUtcMs`가 없으며 현실 시간 대기 상품이 아니다. 결과와 정산 가능 여부는 서버가 확정한다.
 
 ### 5.4 대원·시설·성장
 
@@ -148,7 +168,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 마감 정산과 소유권 이전
 - 우편 조회와 읽음 처리
 
-방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다.
+방출자는 고정 방출 보상만 받고 낙찰금은 받지 않는다. 입찰·환불·낙찰은 서버 저장이 확인된 뒤 Client에 표시한다. 입찰은 clientActionId를 계정·매물·금액 지문에 결합하고 서버 발급 operationId로 전역 결정과 대조한다. 저장 응답이 불확실하면 미해결 상태를 유지해 로그인 또는 다음 시장/우편 조회에서 복구한다. 다른 매물·금액으로 같은 ID를 재사용하면 거절한다. 차감 전 용량 초과는 의도 생성 없이 MARKET_STORAGE_CAPACITY로 반환한다. 차감 후 시장 버전이 바뀌면 기존 전역 결정을 우선 대조하고, 결정이 없을 때 과거 CAS가 반영될 수 없음을 확인해 보상한다. 복구되지 않은 방출 예약은 자기 계정의 확정 outbox와 대조해 정리한다.
 
 ### 5.6 연맹·시즌
 
@@ -159,7 +179,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.7 차원 결정 충전·차원 결정 상점·원정 보급
 
 - `RequestGetShop(requestId)`: 서버 카탈로그와 현재 `dimension_crystal`·`expedition_token`, 보유 편의 아이템을 조회합니다.
-- `RequestPurchaseShopProduct(productId, clientActionId)`: 가격·통화·지급량을 받지 않고 서버 카탈로그의 `productId`만 구매합니다.
+- `RequestPurchaseShopProduct(productId, orderQuantity, clientActionId)`: 상품 ID와 주문 수량을 받고, 가격·통화·단위 지급량·수량 상한은 서버 카탈로그로 검증합니다. 월드코인 상품의 실제 구매는 별도 플랫폼 결제 경계를 사용합니다.
 - 구매는 sender/rate limit/action fingerprint/잔액/보유 상한을 검증하고 Resources·Characters 저장 성공 뒤에만 성공 응답을 보냅니다.
 - 실제 출시 캐시 결제 영수증은 Client 구매 요청과 분리된 ServerOnly entitlement 경계에서 검증·지급합니다. Maker 테스트에서는 게시 월드 경제와 분리된 테스트 캐시만 사용합니다.
 
@@ -186,11 +206,21 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 ## 6. 오류와 복구
 
+### 임무·업적 및 원정대 프로필 요청
+
+- `RequestGetObjectives(requestId)`: 일일 점수·구간 보상·업적의 서버 진행도를 조회한다.
+- `RequestClaimObjective(objectiveId, clientActionId)`: 수령 가능한 개별 보상을 한 번 지급한다. 일일임무 자체의 점수 적립에는 수령 요청이 필요 없다.
+- `RequestClaimAllObjectives(kind, clientActionId)`: 현재 탭의 수령 가능 항목을 검증하고 성공분을 한 번의 UoW로 저장한다. 개별 검증 실패는 부분 성공으로 반환하지만 최종 저장 실패는 전체 롤백·수령 0건이다.
+- `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.
+- `RequestAcknowledgeExpeditionLevel(level, clientActionId)`: 서버가 이미 부여한 레벨의 안내 확인만 저장한다. XP·레벨·에너지를 추가 지급하지 않는다.
+
+### 실패 응답과 무응답
+
 | code 계열 | Client 처리 |
 |---|---|
 | AUTH / NOT_OWNER | mutation 중단, 소유 snapshot 재조회 |
 | LOAD_NOT_READY | loading 유지 후 bounded 재조회 |
-| RATE_LIMITED | 입력 잠금 해제 후 안내 |
+| RATE_LIMITED / 요청 무응답 | 응답이 있으면 실패 안내. 서버 admission·큐 초과는 무응답 종료도 가능하므로 공통 세션의 만료·재조회 복구로 처리 |
 | INVALID_PAYLOAD / INVALID_ACTION | 현재 화면 유지, 서버 상태 재조회 |
 | VERSION_STALE | 최신 version과 가능한 행동으로 다시 렌더링 |
 | ACTION_DUPLICATE | 기존 결과 사용, 재적용 금지 |
@@ -198,6 +228,8 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 | STORAGE_UNAVAILABLE | 성공 표시 금지, 저장 상태 확인 후 재시도 |
 
 timeout 뒤 mutation을 새 action ID로 자동 반복하지 않는다. 먼저 서버 snapshot을 조회해 기존 요청의 적용 여부를 확인한다.
+
+각인·임무/업적·출정은 `UIScreenRequestSessionLogic`의 방문별 operation/actionId 매칭과 12초 만료를 사용한다. 만료 후 조회로 복구하며 정상 snapshot을 확인하기 전에는 변경 입력을 허용하지 않는다. 출정은 조회 ID 외에 `DISPATCH_OVERVIEW`/`DISPATCH_MEMBERS` 범위도 검증한다. 화면 닫기는 응답 소유권을 끝내며 이미 시작한 서버 작업을 취소하지 않는다.
 
 ## 7. 탐험 권위
 

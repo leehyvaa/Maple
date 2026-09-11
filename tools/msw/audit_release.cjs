@@ -83,6 +83,8 @@ const directWriterWhitelist=new Set([
 ]);
 for(const file of mswTools){
   const relative=path.relative(root,file).replaceAll("\\","/");
+  // Node test fixtures write only disposable temporary inputs; they are not live-data generators.
+  if(relative.startsWith("tools/msw/tests/") && /\.test\.cjs$/.test(relative))continue;
   if(!/(?:generate|generation|sync)/i.test(path.basename(file))||directWriterWhitelist.has(relative))continue;
   const text=fs.readFileSync(file,"utf8");
   const directCalls=[...text.matchAll(/\b(?:fs\s*\.\s*)?(writeFileSync|renameSync)\s*\(/g)].map(match=>match[1]);
@@ -509,7 +511,7 @@ for(const file of mlua){
 for(const [name,entry] of classes){
   if(classes.has(entry.parent)&&entry.parent!==name)entry.deps.add(entry.parent);
   const stripped=stripMluaForScan(entry.text);
-  for(const dep of extractDependencies(stripped,name,new Set(classes.keys())))entry.deps.add(dep);
+  for(const dep of extractDependencies(entry.text,name,new Set(classes.keys())))entry.deps.add(dep);
 }
 const mutual=[];
 for(const [name,entry] of classes)for(const dep of entry.deps)if(name<dep&&classes.get(dep)?.deps.has(name))mutual.push(`${name}<->${dep}`);
@@ -536,7 +538,7 @@ const applicationPeerEdges=[];
 const layerViolations=[];
 const facadeBackReferences=[];
 const forbiddenStorageDomains=new Set([
-  "TransferMarketLogic","AllianceLogic","ChampionsLeagueLogic","SeasonPassEntitlementLogic",
+  "TransferMarketLogic","AllianceLogic","ChampionsLeagueLogic","CommerceEntitlementLogic",
   "FacilityLogic","GrowthLogic","ManualExplorationLogic","AutoExplorationLogic","SettlementLogic",
   "CharacterDomainLogic","CharacterMetaDomainLogic"
 ]);
@@ -710,6 +712,18 @@ for(const edge of augmentedMutual.sort())augmentedWarnings.push(`AUGMENTED_MUTUA
 for(const component of augmentedScc)augmentedWarnings.push(`AUGMENTED_DEPENDENCY_SCC:${component.join("->")}`);
 
 const roleDependencyRegistry=loadRoleDependencies();
+const { loadSupportContracts, effectiveRoleOf }=require("./lib/audit_roles.cjs");
+const supportContracts=loadSupportContracts();
+const contractRoleOf=name=>effectiveRoleOf(name,classRoleRegistry,supportContracts);
+for(const name of classes.keys()){
+  if(roleOf(name)==="SUPPORT" && (!supportContracts.map.has(name) || supportContracts.map.get(name)==="SUPPORT"))
+    failures.push(`SUPPORT_CONTRACT_MISSING:${name}`);
+}
+for(const [name,role] of supportContracts.map){
+  if(!classes.has(name)||roleOf(name)!=="SUPPORT")failures.push(`SUPPORT_CONTRACT_STALE:${name}`);
+  if(!roleDependencyRegistry.map.has(role)||role==="FIXTURE"||role==="FACADE_OR_SERVICE")
+    failures.push(`SUPPORT_CONTRACT_INVALID:${name}:${role}`);
+}
 const roleDependencyViolations=[];
 const topicRoleCrossings=[];
 if(!roleDependencyRegistry.loaded)failures.push("ROLE_DEPENDENCY_TABLE_MISSING:tools/msw/role_dependencies.csv");
@@ -726,9 +740,9 @@ else{
     return allowed===null||allowed.has(toRole);
   };
   for(const [name,deps] of couplingAdjacency){
-    const role=roleOf(name);
+    const role=contractRoleOf(name);
     for(const dep of deps){
-      const depRole=roleOf(dep);
+      const depRole=contractRoleOf(dep);
       // Promoted from warning to failure on 2026-07-27, when the list reached 0. R-6a deliberately
       // reported instead of failing because the violations it first surfaced were pre-existing debt
       // and section 9.5(f) forbids covering them with a numeric baseline. They were closed in code
@@ -744,7 +758,7 @@ else{
   for(const edge of [...(phase0.topicEdges||[])].sort()){
     const [from,to]=edge.split("->");
     if(!classes.has(from)||!classes.has(to))continue;
-    const fromRole=roleOf(from),toRole=roleOf(to);
+    const fromRole=contractRoleOf(from),toRole=contractRoleOf(to);
     if(!roleAllows(fromRole,toRole))topicRoleCrossings.push(`TOPIC_ROLE_CROSSING:${fromRole}->${toRole}:${from}->${to}`);
   }
 }
@@ -878,6 +892,9 @@ const {execFileSync}=require("node:child_process");
 // so every audit_*/*_regression entry point in tools/msw root now runs here. Adding a new one
 // without wiring it is what makes a red script invisible.
 const regressionScripts=[
+  ["architecture_contract_regression.cjs","ARCHITECTURE_CONTRACT_REGRESSION_FAILED"],
+
+  ["audit_security_hardening.cjs","SECURITY_HARDENING_AUDIT_FAILED"],
   ["dataset_generation_regression.cjs","DATASET_GENERATION_REGRESSION_FAILED"],
   ["locale_catalog_regression.cjs","LOCALE_CATALOG_REGRESSION_FAILED"],
   ["combat_regression.cjs","COMBAT_REGRESSION_FAILED"],
@@ -931,7 +948,7 @@ for(const [script,failureCode] of regressionScripts){
   const scriptPath=path.join(root,"tools","msw",script);
   if(!fs.existsSync(scriptPath)){failures.push(`REGRESSION_SCRIPT_MISSING:${script}`);continue;}
   try{
-    execFileSync(process.execPath,[scriptPath],{cwd:root,stdio:"pipe"});
+    execFileSync(process.execPath,[scriptPath, ...(/^audit_priority[12]_adoption\.cjs$/.test(script) ? ["--skip-integration"] : [])],{cwd:root,stdio:"pipe"});
   }catch(error){
     failures.push(failureCode);
   }

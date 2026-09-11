@@ -79,22 +79,10 @@ const messages = {
     ["차원의 문에서 마지막 봉인 문자를 지우자 틈 너머의 무언가가 문을 안쪽에서 두드립니다.", "Erasing the final glyph from the dimensional gate makes something knock from the other side."],
     ["심층부의 역회전 장치를 작동시키자 공간이 접히고, 보이지 않는 거체가 통로를 긁습니다.", "Starting the reverse mechanism folds the passage as an unseen giant scrapes against it."],
   ],
-  DUN_LOW_UNDERWATER: [
-    ["산호에 묻힌 조개 봉인을 열자 물살이 멎고, 침수 통로 끝에서 둔탁한 울음이 번집니다.", "Opening the shell seal buried in coral stills the current and carries a dull cry through the flooded passage."],
-    ["빛나는 해초를 베어 내자 바닥의 모래가 원형으로 꺼지며 거대한 숨구멍이 드러납니다.", "Cutting away the luminous kelp sinks the sand in a circle, exposing an enormous breathing hole."],
-  ],
-  DUN_MID_UNDERWATER: [
-    ["가라앉은 신전의 종을 울리자 물고기 떼가 달아나고, 신전 아래에서 굵은 사슬이 당겨집니다.", "Ringing the sunken temple bell scatters the fish as a heavy chain pulls taut below."],
-    ["조류를 막던 석판을 밀어 내자 검은 물살이 역류하며 신전 기둥들이 흔들립니다.", "Moving the slab that blocked the current sends black water upstream and shakes the temple pillars."],
-  ],
-  DUN_UP_UNDERWATER: [
-    ["심해 산호 왕관을 제단에서 들어 올리자 성채 밖 어둠 속에 거대한 눈이 뜹니다.", "Lifting the deep-coral crown from its altar opens an enormous eye in the darkness beyond the citadel."],
-    ["전류를 흘리던 봉인 산호를 부수자 바닷물이 낮게 진동하고 성벽이 안쪽으로 휘어집니다.", "Breaking the seal coral that carried the current makes the sea hum and bends the walls inward."],
-  ],
-  DUN_TOP_UNDERWATER: [
-    ["해구를 가로지른 닻사슬을 끊자 끝을 알 수 없는 아래에서 거대한 몸이 방향을 틉니다.", "Severing the anchor chain across the trench makes a colossal body turn in the lightless depths."],
-    ["레비아탄의 비늘로 만든 봉인판을 뒤집자 수압이 급변하고, 해구 전체가 한 번 고동칩니다.", "Turning the leviathan-scale seal plate reverses the pressure and makes the whole trench pulse once."],
-  ],
+  DUN_LOW_UNDERWATER: [["절벽에 박힌 봉인석을 뽑자 바람이 멎고, 구름 너머에서 거대한 날개가 펼쳐집니다.", "Removing the seal stone stills the wind as enormous wings unfold beyond the clouds."], ["협곡을 가로지른 봉인 사슬을 끊자 바위 첨봉이 흔들리며 낮은 포효가 울립니다.", "Severing the seal chain across the canyon shakes the spires and awakens a low roar."]],
+  DUN_MID_UNDERWATER: [["절벽에 박힌 봉인석을 뽑자 바람이 멎고, 구름 너머에서 거대한 날개가 펼쳐집니다.", "Removing the seal stone stills the wind as enormous wings unfold beyond the clouds."], ["협곡을 가로지른 봉인 사슬을 끊자 바위 첨봉이 흔들리며 낮은 포효가 울립니다.", "Severing the seal chain across the canyon shakes the spires and awakens a low roar."]],
+  DUN_UP_UNDERWATER: [["절벽에 박힌 봉인석을 뽑자 바람이 멎고, 구름 너머에서 거대한 날개가 펼쳐집니다.", "Removing the seal stone stills the wind as enormous wings unfold beyond the clouds."], ["협곡을 가로지른 봉인 사슬을 끊자 바위 첨봉이 흔들리며 낮은 포효가 울립니다.", "Severing the seal chain across the canyon shakes the spires and awakens a low roar."]],
+  DUN_TOP_UNDERWATER: [["절벽에 박힌 봉인석을 뽑자 바람이 멎고, 구름 너머에서 거대한 날개가 펼쳐집니다.", "Removing the seal stone stills the wind as enormous wings unfold beyond the clouds."], ["협곡을 가로지른 봉인 사슬을 끊자 바위 첨봉이 흔들리며 낮은 포효가 울립니다.", "Severing the seal chain across the canyon shakes the spires and awakens a low roar."]],
 };
 
 const gradeOrder = ["LOW", "MID", "UP", "TOP"];
@@ -175,7 +163,7 @@ const CANONICAL_HIDDEN_BOSS = {
   RUINS: { monsterId: "boss_papulatus", mobility: "6" },
   SNOW: { monsterId: "boss_zakum", mobility: "4" },
   LAVA: { monsterId: "boss_crimson_balrog", mobility: "6" },
-  UNDERWATER: { monsterId: "boss_horntail", mobility: "4" },
+  CANYON: { monsterId: "boss_horntail", mobility: "4" },
 };
 const monsterPools = table("DungeonMonsterPoolData").rows;
 const hiddenPools = dungeons.map((dungeon) => {
@@ -202,7 +190,7 @@ const roleChance = { NORMAL: 3500, ELITE: 6500, BOSS: 10000 };
 const roleQuantity = { NORMAL: [1, 1], ELITE: [1, 2], BOSS: [2, 3] };
 const monsterDrops = monsters.map((monster) => ({
   monsterId: monster.monsterId, dropContext: "BASE", entryId: "theme_material",
-  itemTemplateId: `MAT_${monster.themeId}_ESSENCE`, itemKind: "MATERIAL",
+  itemTemplateId: `MAT_${monster.themeId === "CANYON" ? "UNDERWATER" : monster.themeId}_ESSENCE`, itemKind: "MATERIAL",
   chanceBp: roleChance[monster.monsterKind] || 3500,
   minQuantity: (roleQuantity[monster.monsterKind] || [1, 1])[0], maxQuantity: (roleQuantity[monster.monsterKind] || [1, 1])[1],
   minGradeOrder: "1",
@@ -216,14 +204,14 @@ const AWAKENED_SKILL_STONE_BY_THEME = {
   RUINS: "skill_pathfinder_insight",
   SNOW: "skill_ice_lance",
   LAVA: "skill_meteor_fragment",
-  UNDERWATER: "skill_guardian_challenge",
+  CANYON: "skill_guardian_challenge",
 };
 for (const monsterId of [...new Set(hiddenPools.map((row) => row.monsterId))]) {
   const monster = monsters.find((row) => row.monsterId === monsterId);
   const awakenedSkillId = AWAKENED_SKILL_STONE_BY_THEME[monster.themeId];
   if (!awakenedSkillId) throw new Error(`[hidden-boss] no awakened skill stone for theme ${monster.themeId}`);
   monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "awakened_essence",
-    itemTemplateId: `MAT_${monster.themeId}_ESSENCE`, itemKind: "MATERIAL", chanceBp: 10000, minQuantity: 3, maxQuantity: 5,
+    itemTemplateId: `MAT_${monster.themeId === "CANYON" ? "UNDERWATER" : monster.themeId}_ESSENCE`, itemKind: "MATERIAL", chanceBp: 10000, minQuantity: 3, maxQuantity: 5,
     minGradeOrder: "1" });
   monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "seal_fragment",
     itemTemplateId: "MAT_HIDDEN_SEAL_FRAGMENT", itemKind: "MATERIAL", chanceBp: 2500, minQuantity: 1, maxQuantity: 1,

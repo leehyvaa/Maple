@@ -378,6 +378,12 @@ button("ScreenRoot/Window/NextButton", "다음 (전체 순위 확인)", {
   image_ruid: R.primary,
 });
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
 b.write("ui/LeagueMatchSettlementUI.ui", {
   lint: true,
   strict: true,

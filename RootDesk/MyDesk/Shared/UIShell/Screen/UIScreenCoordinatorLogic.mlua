@@ -1,11 +1,14 @@
 @Logic
 script UIScreenCoordinatorLogic extends Logic
 	property table ActionHandlers = nil
+	property boolean StartupPending = true
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Registers navigation handlers before the presentation bus starts routing.
 		local coordinator = self
 		self.ActionHandlers = {}
+		self:RegisterScreenLifecycles()
+		self.StartupPending = true
 		self:SupportRegisterScreenActionHandlers(coordinator, self.ActionHandlers)
 		self:SupportRegisterReplayActionHandlers(coordinator, self.ActionHandlers)
 		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens routes="
@@ -27,14 +30,20 @@ script UIScreenCoordinatorLogic extends Logic
 	method void SupportRegisterHubScreenHandlers(table handlers)
 		-- Registers product-hub and independent reference-screen routes.
 		handlers.OPEN_PRODUCT_HOME = function(payloadJson)
-			if _UIScreenStateLogic:RestoreProductHomeUnderlay() then return end
+			if _UIScreenStateLogic:RestoreProductHomeUnderlay() then
+				-- The route reset invalidated the retained HOME visit's request ownership before
+				-- Scout/Mailbox took focus. State is restored first; then the HQ route owner starts
+				-- a fresh correlation epoch instead of reviving those obsolete responses.
+				_HeadquartersUILogic:Open("HOME")
+				return
+			end
 			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
 			_HeadquartersUILogic:Open("HOME")
 		end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
 		handlers.OPEN_MANAGEMENT = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic:Open() end
 		handlers.OPEN_CHARACTER_META = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CHARACTER_META"); _CharacterDetailUILogic:Open(payloadJson) end
-		handlers.OPEN_CONVENIENCE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CONVENIENCE"); _SeasonPassUILogic:Open() end
+		handlers.SHOW_EXPEDITION_LEVEL_UP = function(payloadJson) _PostSettlementGrowthQueueLogic:ShowLevelUp(payloadJson) end
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
 		handlers.OPEN_DUNGEON_EXPEDITION = function(payloadJson) _UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION"); _ExpeditionDispatchUILogic:OpenWithPurpose(payloadJson or "") end
 		handlers.OPEN_RULE_CODEX = function(payloadJson)
@@ -170,6 +179,18 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:ForceBase("RESULT")
 		end
 		handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
+			if payloadJson == "FINAL_SETTLEMENT" then
+				local pending = _RewardSummaryUILogic.PendingFinalSettlement
+				_RewardSummaryUILogic.PendingFinalSettlement = nil
+				if pending == nil or not _RewardSummaryUILogic:HasValidBindings() then
+					coordinator:RecoverRewardSummaryFailure("FINAL_PREPARE") return
+				end
+				_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
+				if not _RewardSummaryUILogic:OpenFinalSettlement(pending) then
+					coordinator:RecoverRewardSummaryFailure("FINAL_OPEN")
+				end
+				return
+			end
 			if not _RewardSummaryUILogic:Prepare(payloadJson) then
 				coordinator:RecoverRewardSummaryFailure("PREPARE")
 				return
@@ -200,9 +221,9 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ResetConflictingUiSession(string nextAction)
+	method boolean ResetConflictingUiSession(string nextAction)
 		-- Resets active conflicting screen sessions and filters queued notices upon route change.
-		_UIScreenSessionResetLogic:ResetCurrent(nextAction)
+		return _UIScreenSessionResetLogic:TryResetCurrent(nextAction)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -223,7 +244,8 @@ script UIScreenCoordinatorLogic extends Logic
 	method void Route(string action, string payloadJson)
 		-- Compatibility entry point. Navigation events are normally owned by UITransitionLogic.
 		self:RouteImmediate(action, payloadJson)
-		_UIPresentationMotionLogic:PresentCurrentScreen()
+		_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
+			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -240,12 +262,55 @@ script UIScreenCoordinatorLogic extends Logic
 				log("DE-UI ROUTE_SESSION_PRESERVED action=" .. tostring(action))
 			end
 		else
-			self:ResetConflictingUiSession(action)
+			if not self:ResetConflictingUiSession(action) then return end
 		end
 		routeFn(payloadJson)
 		_BGMStateLogic:ApplyNavigation(action, _UIScreenStateLogic.CurrentScreen)
 		_NotificationBadgeLogic:ObserveNavigation(action)
 		_TutorialFlowLogic:ObserveNavigation(action, _UIScreenStateLogic.CurrentScreen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterScreenLifecycles()
+		-- Defines each modal root together with its exit contract at the composition boundary.
+		_UIScreenRegistryLogic:Register("PRODUCT_HOME", "/ui/HeadquartersUI/ScreenRoot", function() _HeadquartersUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("MANAGEMENT", "/ui/ExpeditionMaintenanceUI/ScreenRoot", function() _ExpeditionMaintenanceUILogic:ResetSession() _SkillMasteryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("DUNGEON_EXPEDITION", "/ui/ExpeditionDispatchUI/ScreenRoot", function() _ExpeditionDispatchUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("MANUAL_DUNGEON", "/ui/ManualExplorationUI/ScreenRoot", function() _ManualExplorationUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("AUTO_REPLAY", "/ui/ManualExplorationUI/ScreenRoot", function() _ManualExplorationUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("AUTO_EXPLORATION", "/ui/AutoExplorationUI/ScreenRoot", function() _AutoExplorationUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("REWARD_SUMMARY", "/ui/RewardSummaryUI/ScreenRoot", function() _RewardSummaryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("LIFECYCLE", "/ui/FacilityManagementUI/ScreenRoot", function() _FacilityManagementUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("SCOUT", "/ui/FacilityManagementUI/ScreenRoot", function() _FacilityManagementUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("TRANSFER_MARKET", "/ui/TransferMarketUI/ScreenRoot", function() _TransferMarketUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("MAILBOX", "/ui/MailboxUI/ScreenRoot", function() _MailboxUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("CHARACTER_META", "/ui/CharacterDetailUI/ScreenRoot", function() _CharacterDetailUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("SHOP", "/ui/ShopUI/ScreenRoot", function() _ShopUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("SKILL_CHOICE", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("FIRST_ESCAPE_REWARD", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("RETIREMENT", "/ui/SkillChoiceUI/ScreenRoot", function() _SkillChoiceUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("LIVEOPS", "/ui/LiveOpsEventBoardUI/ScreenRoot", function() _LiveOpsEventBoardUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("OBJECTIVES", "/ui/QuestAchievementUI/ScreenRoot", function() _QuestAchievementUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("DIALOG", "/ui/DialogUI/ScreenRoot", function() _DungeonDialogUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("OPERATIONS_ADMIN", "/ui/OperationsAdminUI/ScreenRoot", function() _OperationsAdminUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("OPERATOR_COMMAND", "/ui/OperatorCommandConsoleUI/ScreenRoot", function() _OperatorCommandConsoleUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("COMBAT_REPORT", "/ui/CombatReportUI/ScreenRoot", function() _CombatReportUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("RULE_CODEX", "/ui/RuleCodexUI/ScreenRoot", function() _RuleCodexUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("LEAGUE_ENTRY", "/ui/LeagueEntryUI/ScreenRoot", function() _LeagueEntryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("LEAGUE_MATCH_SETTLEMENT", "/ui/LeagueMatchSettlementUI/ScreenRoot", function() _LeagueMatchSettlementUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("LEAGUE_STANDINGS_TRANSITION", "/ui/LeagueStandingsTransitionUI/ScreenRoot", function() _LeagueStandingsTransitionUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("EXPEDITION_PROFILE", "/ui/ExpeditionProfileUI/ScreenRoot", function() _ExpeditionProfileUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("MAGIC_ENGRAVING", "/ui/MagicEngravingUI/ScreenRoot", function() _MagicEngravingUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("BASE", "", function() _ExpeditionPresentationUILogic:ResetSession() end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Starts after every controller has received OnBeginPlay, independent of Logic order.
+		if not self.StartupPending or not _UIScreenStateLogic.Ready then return end
+		self.StartupPending = false
+		_IllustratedLoadingLogic:Begin("STARTUP", "", "STARTUP")
+		self:Route("OPEN_PRODUCT_HOME", "")
 	end
 
 end

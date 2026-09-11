@@ -18,14 +18,17 @@ script OperationalFlagLogic extends Logic
 	method void RefreshCatalog()
 		-- Reconciles persisted overrides with a newly loaded allowlist revision.
 		local count = 0
+		local revision = _LiveOpsCatalogLogic.Revision
+		local values = {}
 		for id, flag in pairs(_LiveOpsCatalogLogic.Flags) do
 			local stored = _SharedStorageLogic:Get(self.StorageName, id)
 			local raw = stored.ok and stored.value ~= "" and stored.value or flag.defaultValue
-			self.Values[id] = self:ParseValue(flag, raw)
+			values[id] = self:ParseValue(flag, raw)
 			count += 1
 		end
-		for id, _ in pairs(self.Values) do if _LiveOpsCatalogLogic.Flags[id] == nil then self.Values[id] = nil end end
-		self.CatalogRevision = _LiveOpsCatalogLogic.Revision
+		-- Readers see a complete revision, never a partially populated flags table.
+		self.Values = values
+		self.CatalogRevision = revision
 		if not Environment:IsPublishedPlay() then log("DE-P2 FLAGS_READY count=" .. tostring(count)) end
 	end
 
@@ -65,6 +68,9 @@ script OperationalFlagLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientSnapshot()
+		-- A client may request flags before this singleton's OnBeginPlay finishes.
+		if not _LiveOpsCatalogLogic:EnsureLoaded() then return {} end
+		if self.CatalogRevision ~= _LiveOpsCatalogLogic.Revision then self:RefreshCatalog() end
 		local result = {}
 		for id, flag in pairs(_LiveOpsCatalogLogic.Flags or {}) do
 			if flag.enabled and flag.clientSync then result[id] = self.Values[id] end

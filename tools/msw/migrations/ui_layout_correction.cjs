@@ -122,7 +122,6 @@ function fixHeadquarters() {
     ["ManualButton", -405],
     ["TransferMarketButton", -135],
     ["ShopButton", 135],
-    ["ConvenienceButton", 675],
   ];
   for (const [name, x] of dockRow) {
     const e = b.listEntities().find((ent) => ent.name === name);

@@ -2,37 +2,14 @@
 script UIScreenSessionResetLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void ResetCurrent(string nextAction)
+	method boolean TryResetCurrent(string nextAction)
 		-- Cleans up active UI session state and filters queued notices upon navigation.
 		_AvatarAppearanceUILogic:ResetSession()
 		_NoticePopupLogic:ResetSession(nextAction or "")
 		local layer, screen = _UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen
-		if layer ~= "MODAL" then _ExpeditionPresentationUILogic:ResetSession()
-		elseif screen == "PRODUCT_HOME" then _HeadquartersUILogic:ResetSession()
-		elseif screen == "MANAGEMENT" then _ExpeditionMaintenanceUILogic:ResetSession() _SkillMasteryUILogic:ResetSession()
-		elseif screen == "DUNGEON_EXPEDITION" then _ExpeditionDispatchUILogic:ResetSession()
-		elseif screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" then _ManualExplorationUILogic:ResetSession()
-		elseif screen == "REWARD_SUMMARY" then _RewardSummaryUILogic:ResetSession()
-		elseif screen == "AUTO_EXPLORATION" then _AutoExplorationUILogic:ResetSession()
-		elseif screen == "LIFECYCLE" or screen == "SCOUT" then _FacilityManagementUILogic:ResetSession()
-		elseif screen == "CHARACTER_META" then _CharacterDetailUILogic:ResetSession()
-		elseif screen == "CONVENIENCE" then _SeasonPassUILogic:ResetSession()
-		elseif screen == "SHOP" then _ShopUILogic:ResetSession()
-		elseif screen == "SKILL_CHOICE" or screen == "FIRST_ESCAPE_REWARD" or screen == "RETIREMENT" then _SkillChoiceUILogic:ResetSession()
-		elseif screen == "TRANSFER_MARKET" then _TransferMarketUILogic:ResetSession()
-		elseif screen == "MAILBOX" then _MailboxUILogic:ResetSession()
-		elseif screen == "LIVEOPS" then _LiveOpsEventBoardUILogic:ResetSession()
-		elseif screen == "OBJECTIVES" then _QuestAchievementUILogic:ResetSession()
-		elseif screen == "DIALOG" then _DungeonDialogUILogic:ResetSession()
-		elseif screen == "OPERATIONS_ADMIN" then _OperationsAdminUILogic:ResetSession()
-		elseif screen == "OPERATOR_COMMAND" then _OperatorCommandConsoleUILogic:ResetSession()
-		elseif screen == "LEAGUE_ENTRY" then _LeagueEntryUILogic:ResetSession()
-		elseif screen == "LEAGUE_MATCH_SETTLEMENT" then _LeagueMatchSettlementUILogic:ResetSession()
-		elseif screen == "LEAGUE_STANDINGS_TRANSITION" then _LeagueStandingsTransitionUILogic:ResetSession()
-		elseif screen == "EXPEDITION_PROFILE" then _ExpeditionProfileUILogic:ResetSession() end
-		if screen == "COMBAT_REPORT" then _CombatReportUILogic:ResetSession()
-		elseif screen == "RULE_CODEX" then _RuleCodexUILogic:ResetSession() end
+		local reset = _UIScreenRegistryLogic:Reset(layer == "MODAL" and screen or "BASE")
 		if not Environment:IsPublishedPlay() then log("DE-U6 SESSION_RESET layer=" .. tostring(layer) .. " screen=" .. tostring(screen) .. " nextAction=" .. tostring(nextAction or "")) end
+		return reset
 	end
 
 end

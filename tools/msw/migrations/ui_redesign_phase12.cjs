@@ -127,7 +127,7 @@ function runHeadquarters() {
   if (state) b.patch(state.path.replace(/^\/ui\/HeadquartersUI\//, ""), { pos: [260, -46], rect_size: [400, 56], anchor: "top-left" });
   if (content) b.patch(content.path.replace(/^\/ui\/HeadquartersUI\//, ""), { pos: [0, -15], rect_size: [1660, 730] });
   // Dock buttons uniform — find HOME dock buttons by common names
-  const dockNames = ["ManagementButton", "ManualButton", "TransferMarketButton", "ShopButton", "MailboxButton", "ConvenienceButton"];
+  const dockNames = ["ManagementButton", "ManualButton", "TransferMarketButton", "ShopButton", "MailboxButton"];
   const dockXs = [-675, -405, -135, 135, 405, 675];
   let di = 0;
   for (const name of dockNames) {

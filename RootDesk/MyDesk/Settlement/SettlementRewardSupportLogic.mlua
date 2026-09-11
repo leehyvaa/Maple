@@ -4,7 +4,7 @@ script SettlementRewardSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that settlement reward support is registered before settlement resumes.
-		log("DE-ARCH SETTLEMENT_REWARD_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH SETTLEMENT_REWARD_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -164,7 +164,7 @@ script SettlementRewardSupportLogic extends Logic
 		-- Resolves each deployed character independently from cause, VIT resistance, and deterministic rolls.
 		-- Typed rather than `any` so the audit gate sees the `.PayloadJson` writes below; the whole
 		-- SupportApplyCurrentStage chain resolves this from GetComponent("script.CharacterDataComponent").
-		local data = characters:GetData()
+		local data = characters:CreateWorkingCopy()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":injuries"
 		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
@@ -173,7 +173,7 @@ script SettlementRewardSupportLogic extends Logic
 		if run.rewardMode == "PRACTICE" then
 			_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 			data.dataVersion += 1
-			characters.PayloadJson = _HttpService:JSONEncode(data)
+			characters:ReplaceData(data)
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.practice_no_injury", {})
 			return
 		end
@@ -238,7 +238,7 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
-		characters.PayloadJson = _HttpService:JSONEncode(data)
+		characters:ReplaceData(data)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -328,13 +328,13 @@ script SettlementRewardSupportLogic extends Logic
 			return { ok = false, code = "INVENTORY_NOT_READY", duplicate = false }
 		end
 		local inventoryHandle = inventory
-		local data = inventoryHandle:GetData()
+		local data = inventoryHandle:CreateWorkingCopy()
 		local operationId = settlement.settlementId .. ":inventory"
 		local result = self:SupportGrantInventoryData(data, settlement.cargo, operationId)
 		if not result.ok or result.duplicate then
 			return result
 		end
-		inventoryHandle.PayloadJson = _HttpService:JSONEncode(data)
+		inventoryHandle:ReplaceData(data)
 		_SettlementRewardPolicyLogic:AddFact(settlement, "report.items",
 			{ count = result.itemCount or 0, skillStones = result.skillStoneCount or 0 })
 		log("DE-SETTLEMENT INVENTORY_GRANTED settlement=" .. tostring(settlement.settlementId)
@@ -352,7 +352,7 @@ script SettlementRewardSupportLogic extends Logic
 			log_error("DE-SETTLEMENT EXPERIENCE_NOT_READY settlement=" .. tostring(settlement ~= nil and settlement.settlementId or "nil"))
 			return
 		end
-		local data = characters:GetData()
+		local data = characters:CreateWorkingCopy()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":experience"
 		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
@@ -371,7 +371,7 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
-		characters.PayloadJson = _HttpService:JSONEncode(data)
+		characters:ReplaceData(data)
 		_SettlementRewardPolicyLogic:AddFact(settlement, "report.experience", { amount = expPerCharacter })
 		log("DE-SETTLEMENT EXPERIENCE_GRANTED settlement=" .. tostring(settlement.settlementId)
 			.. " expPerCharacter=" .. tostring(expPerCharacter))
@@ -385,7 +385,7 @@ script SettlementRewardSupportLogic extends Logic
 			return
 		end
 		local historyHandle = history
-		local data = historyHandle:GetData()
+		local data = historyHandle:CreateWorkingCopy()
 		data.entries = data.entries or { schemaVersion = 1 }
 		if data.entries[settlement.settlementId] ~= nil then
 			return
@@ -428,7 +428,7 @@ script SettlementRewardSupportLogic extends Logic
 			data.entries[oldestId] = nil
 		end
 		data.dataVersion += 1
-		historyHandle.PayloadJson = _HttpService:JSONEncode(data)
+		historyHandle:ReplaceData(data)
 		log("DE-SETTLEMENT HISTORY_UPDATED settlement=" .. tostring(settlement.settlementId)
 			.. " sequence=" .. tostring(data.nextSequence) .. " entries=" .. tostring(count))
 	end
@@ -439,7 +439,7 @@ script SettlementRewardSupportLogic extends Logic
 		if owner == nil or history == nil then
 			return { ok = false, code = "REPLAY_RETENTION_NOT_READY", changed = false }
 		end
-		local data = history:GetData()
+		local data = history:CreateWorkingCopy()
 		data.pendingReplayDeletes = data.pendingReplayDeletes or { schemaVersion = 1 }
 		local changed = false
 		local deleted = 0
@@ -460,7 +460,7 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			history.PayloadJson = _HttpService:JSONEncode(data)
+			history:ReplaceData(data)
 		end
 		return { ok = failed == 0, code = failed == 0 and "OK" or "REPLAY_DELETE_PENDING",
 			changed = changed, deletedCount = deleted, failedCount = failed }

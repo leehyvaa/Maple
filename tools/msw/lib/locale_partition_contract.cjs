@@ -30,7 +30,7 @@ const CONTRACT = Object.freeze({
       owner: "Adventure",
       target: "LocaleAdventureData",
       prefixes: Object.freeze([
-        "ui.manual.", "ui.auto.", "ui.autobattler.", "ui.expedition.", "ui.dispatch.",
+        "ui.manual.", "ui.auto.", "ui.autobattler.", "ui.expedition.", "ui.dispatch.", "ui.loading.",
         "ui.coordinator.", "ui.report.", "ui.reward_summary.", "ui.runhistory.",
         "ui.partyhud.", "ui.combat.",
         "dungeon.", "monster.", "trap.", "modifier.", "event.", "report.",
@@ -44,13 +44,13 @@ const CONTRACT = Object.freeze({
       prefixes: Object.freeze([
         "ui.headquarters.", "ui.facility.", "ui.maintenance.", "ui.growthqueue.",
         "ui.engraving.",
-        "ui.p2.home.", "home_cosmetic.",
+        "ui.p2.home.",
         "headquarters.", "facility.", "alliance.", "ui.alliance.",
         // Expedition league is the product-home core loop, so its copy lives with headquarters.
         "ui.league.", "league_tier.", "league_theme.", "league_team.",
         // The expedition identity (name + mark) is set from the product-home first-play gate,
         // and league_emblem.* names the crests the picker shows.
-        "ui.profile.", "league_emblem.",
+        "ui.profile.", "ui.expeditionheader.", "league_emblem.",
       ]),
     }),
     Object.freeze({

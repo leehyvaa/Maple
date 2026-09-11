@@ -9,7 +9,7 @@ script RunHistoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -43,6 +43,27 @@ script RunHistoryComponent extends Component
 		return data ~= nil and data.schemaVersion == 1
 			and type(data.maxEntries) == "number" and data.maxEntries >= 1
 			and data.maxEntries == math.floor(data.maxEntries) and data.entries ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

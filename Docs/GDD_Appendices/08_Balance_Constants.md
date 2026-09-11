@@ -100,7 +100,7 @@
 | `HP_PER_VIT` | 10 |
 | `PRACTICAL_STAT_CAP` | 80 |
 | `ENGRAVING_TIER_COUNT` | 9 |
-| `ELEMENT_TYPES` | 화염/냉기/전기/독 |
+| `ELEMENT_TYPES` | 화염/얼음/바람/땅 |
 | `WEAPON_ELEMENT_DEFAULT` | 무속성 |
 | `WEAPON_ELEMENT_RATIO_NORMAL` | 30% |
 | `WEAPON_ELEMENT_RATIO_SPECIALIZED` | 50% |
@@ -205,12 +205,12 @@
 | `NORMAL_NODE_OVERFLOW_SUPPLY_COST` | 5 |
 | `RETREAT_SUCCESS_EXTRA_SUPPLY_COST` | 5 |
 
-| 던전 등급 | 권장 소대 전투력 | 기본 폐쇄 틱 | 자동 탐험 완료 대기 |
+| 던전 등급 | 권장 소대 전투력 | 기본 폐쇄 틱 | 자동 탐험 현실 시간 대기 |
 |-----------|-----------------:|---------------:|----------------------:|
-| 하급 | 1,500~2,600 | 300틱 | 4시간 |
-| 중급 | 2,600~4,300 | 330틱 | 6시간 |
-| 상급 | 4,300~6,200 | 360틱 | 8시간 |
-| 최상급 | 6,200~8,500 | 390틱 | 12시간 |
+| 하급 | 1,500~2,600 | 300틱 | 없음 |
+| 중급 | 2,600~4,300 | 330틱 | 없음 |
+| 상급 | 4,300~6,200 | 360틱 | 없음 |
+| 최상급 | 6,200~8,500 | 390틱 | 없음 |
 
 ## 탐험 스탯 판정
 
@@ -313,18 +313,16 @@
 | 보스 실패 | 45% | 55% |
 | 던전 폐쇄 | 40% | 60% |
 
-## 수동·자동 탐험 에너지 / 자동 탐험 대기
+## 수동·자동 탐험 에너지 / 즉시 자동 탐험
 
 소유: `PlayerResourceRuleData.csv` · `ResourceEconomyCatalogLogic`
 
 | 키 | 값 |
 |----|---:|
-| `ENERGY_MAX` | 100 |
+| `ENERGY_MAX` | 100 (자연회복 상한; 레벨업 지급분은 초과 보유 가능) |
 | `ENERGY_RECHARGE_INTERVAL_MS` | 360000 (6분당 +1) |
 | `ENERGY_COST_PER_EXPEDITION` | 10 (STANDARD 수동·자동 시작 시 소비) |
 | `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% (PRACTICE는 에너지 미소비) |
-| `AUTO_QA_DURATION_SEC` | 60초 |
-| `AUTO_RELEASE_DURATION_POLICY` | 던전별 수시간, 출시 밸런스에서 확정 |
 
 - 자동 탐험 시작 시 에너지 10을 소비하고 **즉시 시뮬레이션**한다(구 60초 DISPATCHED 대기 없음). 클라이언트는 리플레이 감상 → 정산 확인 → 원정 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다.
 
@@ -334,8 +332,6 @@
 |----|---:|
 | `SUPPLY_START` | 100 |
 | `SUPPLY_MAX` | 100 |
-| `MONTHLY_SUPPLY_START` | 110 |
-| `MONTHLY_SUPPLY_MAX` | 110 |
 | `MOVE_COST_NORMAL` | 10 |
 | `REST_NODE_SUPPLY_GAIN` | 40 |
 | `SUPPLY_DEPLETION_RETIRE_COUNT` | 4 |
@@ -353,7 +349,7 @@
 | `MOVE_COST_SAFE` | 8 |
 | `MOVE_COST_NORMAL_NODE` | 10 |
 | `MOVE_COST_ROUGH` | 12 |
-| `MOVE_COST_UNDERWATER` | 13 |
+| `MOVE_COST_CANYON` | 13 |
 | `MOVE_COST_GLACIER` | 12 |
 | `MOVE_COST_DESERT` | 14 |
 | `MOVE_COST_CLOSURE_UNSTABLE` | 15 |
@@ -405,7 +401,7 @@
 | `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 보스 물리 공격력 배율 (160%) |
 | `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 보스 마법 공격력 배율 (160%) |
 | `DIMENSIONAL_BOSS_DEFENSE_FLAT` | 12 | 차원 보스 방어력 고정 추가 |
-| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 보스 저항력 고정 추가 |
+| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 보스 일반 마법 방어력(`resist`) 고정 추가. 4속성 저항과 별개 |
 | `DIMENSIONAL_BOSS_PHYSICAL_REDUCTION_BONUS_BP` | 1200 | 차원 보스 물리 피해감소 추가 (+12%p) |
 | `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 보스 마법 피해감소 추가 (+12%p) |
 | `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 보스 물리 관통 (+10%p) |
@@ -429,9 +425,9 @@
 | `RUINS_MECHANIC_DIFFICULTY_MOD` | +15% |
 | `RUINS_FAIL_REWARD_QUALITY_MOD` | -10% |
 | `GLACIER_MOBILITY_GAIN_MOD` | -20% |
-| `UNDERWATER_POST_COMBAT_SUPPLY_COST` | +5 |
-| `UNDERWATER_FIRE_SKILL_MOD` | -20% |
-| `UNDERWATER_ELECTRIC_ICE_SKILL_MOD` | +10% |
+| `CANYON_POST_COMBAT_SUPPLY_COST` | +5 |
+| `CANYON_FIRE_SKILL_MOD` | 0% |
+| `CANYON_ELEMENT_SKILL_MOD` | 0% |
 ## 구현 데이터 버전
 
 | 키 | 값 | 설명 |
@@ -465,8 +461,7 @@
 | 7일 주요 재화 순저축률 | 8~20% | 비용보다 먼저 과다 드롭 원인 확인 |
 | 수동 탐험 평균 보상 우위 | 자동 대비 5~15% | 미니게임 배율·위험 선택 보상 |
 | 같은 레벨 무속성 무기 30초 평타 DPS 편차 | 15% 이하 | 무기 기본 공격력 우선 조정 |
-| 지속 가능한 수동 정상 보상 공급 | 계정당 하루 4회 | 수동 충전 회복/중복 소비 원장 확인 |
-| 지속 가능한 자동 정상 보상 공급 | `슬롯 수 × 24시간 ÷ 던전 대기시간` | 60초 QA 값은 경제 검증에서 제외 |
+| 자연 회복 기준 정상 보상 공급 | 수동·자동 합계 하루 24회분 | 에너지 240/일, 탐험당 10; 회복 상한 손실 제외 |
 | 2차 승급 인장 6개 | 중급 보스 약 9~14회 | 40% 드롭과 2실패 보호 확인 |
 | 3차 승급 초월 핵 3개 | 상급 보스 약 14~20회 | 12% 드롭과 7실패 보호 확인 |
 

@@ -2,9 +2,22 @@
 script TestingFixtureRunnerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table RunReadinessDiagnostics()
+		-- Runs the full release-evidence suite explicitly after normal readiness in Maker.
+		if Environment:IsPublishedPlay() then
+			return { ok = false, code = "DIAGNOSTICS_MAKER_ONLY" }
+		end
+		if not _ProjectReadinessLogic:EnsureReady() then
+			return { ok = false, code = _ProjectReadinessLogic.LastCode }
+		end
+		log("DE-TEST READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT")
+		return self:RunDomainFixtures()
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Confirms that the boot fixture runner is registered before project readiness invokes it.
-		log("DE-ARCH TESTING_FIXTURE_RUNNER_READY")
+		-- Confirms that the explicit QA entry point is registered; startup runs no fixture suite.
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH TESTING_FIXTURE_RUNNER_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -99,6 +112,9 @@ script TestingFixtureRunnerLogic extends Logic
 		local sessionItemPlunderFixture = _ManualRewardSummaryFixtureLogic:RunSessionItemPlunderFixture()
 		cases += sessionItemPlunderFixture.cases
 		failed += sessionItemPlunderFixture.failed
+		local explorationJournalFixture = _ExplorationJournalFixtureLogic:Run()
+		cases += explorationJournalFixture.cases
+		failed += explorationJournalFixture.failed
 		local graphTraversalFixture = self:RunGraphTraversalGuardFixture()
 		cases += graphTraversalFixture.cases
 		failed += graphTraversalFixture.failed
@@ -133,9 +149,24 @@ script TestingFixtureRunnerLogic extends Logic
 		local metaReportFixture = self:RunManualReportNormalizationFixture()
 		cases += metaReportFixture.cases
 		failed += metaReportFixture.failed
-		if failed == 0 then
+		local skipped = metaReportFixture.skipped or 0
+		local retiredPairFixture = self:RunRetiredPairDataFixture()
+		cases += retiredPairFixture.cases
+		failed += retiredPairFixture.failed
+		local careerArchiveFixture = self:RunCareerArchiveFixture()
+		local loyaltyFixture = self:RunLoyaltyFixture()
+		cases += loyaltyFixture.cases
+		failed += loyaltyFixture.failed
+		local recruitWeaponFixture = self:RunRecruitWeaponFixture()
+		cases += recruitWeaponFixture.cases
+		failed += recruitWeaponFixture.failed
+		cases += careerArchiveFixture.cases
+		failed += careerArchiveFixture.failed
+		if failed == 0 and skipped == 0 then
 			log("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_OK cases=" .. tostring(cases)
 				.. " failed=0 note=FUNCTIONAL_ONLY_READ_SUITE_RESULT_FOR_FINAL")
+		elseif failed == 0 then
+			log("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_NOT_RUN skipped=" .. tostring(skipped))
 		else
 			log_error("DE-TEST DOMAIN_FIXTURE_FUNCTIONAL_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
 		end
@@ -144,7 +175,8 @@ script TestingFixtureRunnerLogic extends Logic
 		-- Final readiness contract: release tooling reads SUITE_RESULT and this return value,
 		-- never the FUNCTIONAL marker above. Observation-only suites that did not run keep
 		-- the aggregate at NOT_RUN instead of PASS.
-		local result = _TestingSuiteContractLogic:BuildResult({ ok = failed == 0, cases = cases, failed = failed }, autoBaseline, championsBenchmark)
+		local result = _TestingSuiteContractLogic:BuildResult({ ok = failed == 0 and skipped == 0, cases = cases, failed = failed, skipped = skipped,
+			status = (failed == 0 and skipped > 0) and "NOT_RUN" or nil }, autoBaseline, championsBenchmark)
 		_TestingSuiteContractLogic:LogResult(result)
 		return result
 	end
@@ -622,49 +654,6 @@ script TestingFixtureRunnerLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean AuditDualPendingClear(table input, table expected)
-		local state = {
-			pendingCommand = input.pendingCommand or "",
-			pendingMoveFrom = input.pendingMoveFrom or "",
-			pendingMoveTo = input.pendingMoveTo or "",
-			pendingCommandResult = {},
-			pendingRequestId = "req-fixture",
-			requestDeadline = 999,
-		}
-		state.pendingCommand = ""
-		state.pendingMoveFrom = ""
-		state.pendingMoveTo = ""
-		state.pendingCommandResult = nil
-		state.pendingRequestId = ""
-		state.requestDeadline = 0
-		if expected.pendingCommand ~= nil and state.pendingCommand ~= expected.pendingCommand then
-			return false
-		end
-		if expected.pendingMoveFrom ~= nil and state.pendingMoveFrom ~= expected.pendingMoveFrom then
-			return false
-		end
-		if expected.pendingMoveTo ~= nil and state.pendingMoveTo ~= expected.pendingMoveTo then
-			return false
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean AuditAutoSettlementJobGate(table input, table expected)
-		local job = input.job or {}
-		local duplicate = job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
-		local code = duplicate and "OK" or ((job.state ~= "CLAIMABLE") and "JOB_NOT_READY" or "OK")
-		local ok = duplicate
-		if expected.ok ~= nil and ok ~= (expected.ok == true) then
-			return false
-		end
-		if expected.code ~= nil and code ~= expected.code then
-			return false
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BuildPathfindingFixtureRun(table input)
 		-- A fully synthetic graph: the authored dungeon catalog costs ~18s to configure, which no boot
 		-- fixture can afford. Overriding graph/frozenNodeLayout keeps ExplorationRunQueryLogic off the
@@ -773,12 +762,6 @@ script TestingFixtureRunnerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean RunSelfAuditFixture(string fixtureId, string targetMethod, table input, table expected)
-		if targetMethod == "AuditDualPendingClear" then
-			return self:AuditDualPendingClear(input, expected)
-		end
-		if targetMethod == "AuditAutoSettlementJobGate" then
-			return self:AuditAutoSettlementJobGate(input, expected)
-		end
 		log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
 		return false
 	end
@@ -835,6 +818,285 @@ script TestingFixtureRunnerLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table RunLoyaltyFixture()
+		-- Synthetic records verify migration, codec round-trip, fixed gains, and duplicate settlement.
+		local support = _CharacterMetaDomainSupportLogic
+		local failed = 0
+		for _, sample in ipairs({ { old = -5, expected = 0 }, { old = 25, expected = 25 },
+			{ old = 150, expected = 100 } }) do
+			local character = { favorability = { points = sample.old, level = 5,
+				unlockedConversation = 5, interactionCooldownAtUtcMs = 999999 } }
+			local first = support:NormalizeCharacterLoyalty(character)
+			local again = support:NormalizeCharacterLoyalty(character)
+			if not first or again or character.loyalty ~= sample.expected or character.favorability ~= nil then
+				failed += 1
+			end
+		end
+		local current = { loyalty = 7, favorability = { points = 90 } }
+		support:NormalizeCharacterLoyalty(current)
+		if current.loyalty ~= 7 or current.favorability ~= nil then failed += 1 end
+		local character = { characterId = "loyalty-fixture", level = 1, ability = 17, loyalty = 0 }
+		support:NormalizeCharacterCareerAndLoyalty(character)
+		local data = { characters = { character } }
+		_CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10)
+		for index, flags in ipairs({ { false, false }, { true, false }, { true, true } }) do
+			local facts = { runId = "loyalty-case-" .. tostring(index), memberIds = { character.characterId },
+				victory = flags[1], bossWin = flags[2] }
+			local applied = _CharacterMetaDomainLogic:ProcessExpedition(data, facts)
+			local duplicate = _CharacterMetaDomainLogic:ProcessExpedition(data, facts)
+			if not applied or duplicate or character.loyalty ~= index or character.ability ~= 17 then failed += 1 end
+		end
+		local descriptor = { codecId = "CHARACTERS_TEXT_KEYS_3", schemaVersion = 1 }
+		local legacy = { schemaVersion = 1, characters = { { favorability = { points = 37, level = 5 } } } }
+		local encoded = _PersistencePayloadCodecLogic:EncodePayload(_HttpService:JSONEncode(legacy), descriptor)
+		local decoded = _PersistencePayloadCodecLogic:DecodePayload(encoded.storedJson, descriptor)
+		local migrated = decoded.ok and _HttpService:JSONDecode(decoded.logicalJson) or nil
+		if migrated == nil then
+			failed += 1
+		else
+			support:NormalizeCharacterLoyalty(migrated.characters[1])
+			local saved = _PersistencePayloadCodecLogic:EncodePayload(_HttpService:JSONEncode(migrated), descriptor)
+			local loaded = _PersistencePayloadCodecLogic:DecodePayload(saved.storedJson, descriptor)
+			local result = loaded.ok and _HttpService:JSONDecode(loaded.logicalJson) or nil
+			if result == nil or result.characters[1].loyalty ~= 37 or result.characters[1].favorability ~= nil then
+				failed += 1
+			end
+		end
+		if failed == 0 then log("DE-TEST LOYALTY_OK cases=8")
+		else log_error("DE-TEST LOYALTY_FAILED cases=8 failed=" .. tostring(failed)) end
+		return { cases = 8, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunRetiredPairDataFixture()
+		-- Synthetic data only: legacy cleanup must preserve personal progression and report facts.
+		local data = { characters = {
+			{ characterId = "fixture-a", level = 3, promotion = 0, ability = 17 },
+			{ characterId = "fixture-b", level = 2, promotion = 0, ability = 19 } } }
+		local envelope = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10)
+		local meta = envelope.meta
+		meta.bonds = { legacy = { points = 999, level = 5 } }
+		meta.lastSpecialBondDialogues = { { text = "legacy" } }
+		local cleaned = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10)
+		local cases = 6
+		local failed = 0
+		if not cleaned.changed or meta.bonds ~= nil or meta.lastSpecialBondDialogues ~= nil
+			or _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10).changed then
+			failed += 1
+			log_error("DE-TEST RETIRED_PAIR_DATA_FAILED case=ENVELOPE")
+		end
+		for _, character in ipairs(data.characters) do
+			_CharacterMetaDomainSupportLogic:NormalizeCharacterCareerAndLoyalty(character)
+		end
+		local facts = { runId = "fixture-retired-pair", memberIds = { "fixture-a", "fixture-b" },
+			victory = true, bossWin = false, monsterWins = 2, resourceClears = 1 }
+		local applied = _CharacterMetaDomainLogic:ProcessExpedition(data, facts)
+		local repeated = _CharacterMetaDomainLogic:ProcessExpedition(data, facts)
+		local expectedLoyalty = 1
+		local progressionOk = applied and not repeated and meta.bonds == nil and meta.lastSpecialBondDialogues == nil
+		for _, character in ipairs(data.characters) do
+			progressionOk = progressionOk and character.career.expeditionCount == 1
+				and character.career.monsterKills == 2 and character.career.resourceClears == 1
+				and character.loyalty == expectedLoyalty
+		end
+		if not progressionOk or data.characters[1].ability ~= 17 or data.characters[2].ability ~= 19 then
+			failed += 1
+			log_error("DE-TEST RETIRED_PAIR_DATA_FAILED case=PROGRESSION")
+		end
+		local report = { reportVersion = "gdd10-report-v2-bonds", bondHighlights = { { text = "legacy" } },
+			summary = { turns = 7, gold = 123, specialBondDialogueCount = 2 },
+			keyTimeline = { { code = "EXPLORATION_START", turn = 1 }, { code = "BOND_DIALOGUE", turn = 2 },
+				{ code = "MONSTER_WIN", turn = 3 }, { command = "BOND_DIALOGUE", turn = 4 } } }
+		if not _DungeonResultReportLogic:PruneRetiredFields(report) or report.bondHighlights ~= nil
+			or report.summary.specialBondDialogueCount ~= nil or report.summary.gold ~= 123
+			or report.summary.turns ~= 7 or #report.keyTimeline ~= 2
+			or report.keyTimeline[1].code ~= "EXPLORATION_START" or report.keyTimeline[2].code ~= "MONSTER_WIN"
+			or report.reportVersion ~= "gdd10-report-v3" or _DungeonResultReportLogic:PruneRetiredFields(report) then
+			failed += 1
+			log_error("DE-TEST RETIRED_PAIR_DATA_FAILED case=REPORT")
+		end
+		local emptyReport = { summary = { turns = 1 }, keyTimeline = { { code = "BOND_DIALOGUE" } } }
+		_DungeonResultReportLogic:PruneRetiredFields(emptyReport)
+		local roundTrip = _HttpService:JSONDecode(_HttpService:JSONEncode(emptyReport))
+		if emptyReport.keyTimeline ~= nil or roundTrip.summary.turns ~= 1 then
+			failed += 1
+			log_error("DE-TEST RETIRED_PAIR_DATA_FAILED case=EMPTY_TIMELINE")
+		end
+		_CharacterMetaDomainLogic:PreserveRetiredCareer(meta, { characterId = "fixture-archive" }, 1)
+		local collections = _CharacterMetaApplicationLogic:BuildSnapshotMetaCollections(meta)
+		if collections.bonds ~= nil or collections.lastSpecialBondDialogues ~= nil
+			or collections.retiredCareers == nil or #collections.retiredCareers ~= 1
+			or collections.retiredCareers[1].characterId ~= "fixture-archive" then
+			failed += 1
+			log_error("DE-TEST RETIRED_PAIR_DATA_FAILED case=PUBLIC_COLLECTIONS")
+		end
+		local runData = { state = "IDLE", run = { resultReport = { bondHighlights = { "legacy" } } } }
+		local pendingData = { jobs = { legacyJob = { state = "CLAIMABLE",
+			result = { report = { bondHighlights = { "legacy" }, summary = { gold = 456 } } } } },
+			autoSnapshotArchive = { archived = { report = { bondHighlights = { "legacy" } } } },
+			autoResultHistory = { { reportSummary = { specialBondDialogueCount = 1, gold = 789 } } } }
+		local migration = _CharacterMetaApplicationLogic:RefreshOwnerProcessExpeditions(data, runData, pendingData)
+		local repeatedMigration = _CharacterMetaApplicationLogic:RefreshOwnerProcessExpeditions(data, runData, pendingData)
+		if not migration.runReportChanged or not migration.pendingReportChanged or migration.characterChanged
+			or repeatedMigration.runReportChanged or repeatedMigration.pendingReportChanged
+			or pendingData.jobs.legacyJob.result.report.bondHighlights ~= nil
+			or pendingData.jobs.legacyJob.result.report.summary.gold ~= 456
+			or pendingData.autoSnapshotArchive.archived.report.bondHighlights ~= nil
+			or pendingData.autoResultHistory[1].reportSummary.specialBondDialogueCount ~= nil
+			or pendingData.autoResultHistory[1].reportSummary.gold ~= 789 then
+			failed += 1
+			log_error("DE-TEST RETIRED_PAIR_DATA_FAILED case=SAVED_REPORTS")
+		end
+		if failed == 0 then
+			log("DE-TEST RETIRED_PAIR_DATA_OK cases=" .. tostring(cases))
+		end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunCareerArchiveFixture()
+		local cases = 8
+		local failed = 0
+		local data = { characters = {} }
+		local meta = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10).meta
+		local legacyCareer = { expeditionCount = 23, maxLevel = 14, relationshipCarryMilli = 900 }
+		meta.hallOfFame = { entries = { old = { characterId = "old", displayName = "Old", career = legacyCareer,
+			favorability = { points = 73 } } },
+			order = { "__ORDER_SENTINEL__", "old" }, passiveBp = 500 }
+		local migrated = _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10)
+		if not migrated.changed or meta.hallOfFame ~= nil or meta.retiredCareers.entries.old.career.expeditionCount ~= 23
+			or meta.retiredCareers.entries.old.career.relationshipCarryMilli ~= nil
+			or meta.retiredCareers.entries.old.loyalty ~= nil or meta.retiredCareers.entries.old.favorability ~= nil
+			or _CharacterMetaDomainLogic:EnsureCharacterMetaEnvelope(data, 10, 10).changed then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=LEGACY_MIGRATION")
+		end
+		legacyCareer.expeditionCount = 99
+		if meta.retiredCareers.entries.old.career.expeditionCount ~= 23 then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=IMMUTABLE_COPY")
+		end
+		local rookie = { characterId = "rookie", displayName = "Rookie", level = 1, promotion = 0, loyalty = 42,
+			career = { expeditionCount = 0, victoryCount = 0, bossWins = 0, monsterKills = 0 } }
+		meta.retirementSnapshots.job = rookie
+		meta.retirementSnapshots.cancelled = { characterId = "cancelled" }
+		local pending = { lifecycle = { jobs = { job = { kind = "RETIRE", state = "READY" },
+			cancelled = { kind = "RETIRE", state = "CANCELLED" } } } }
+		_CharacterMetaDomainLogic:ReconcileRetiredCareers(data, pending)
+		if meta.retiredCareers.entries.rookie ~= nil or meta.retiredCareers.entries.cancelled ~= nil
+			or meta.retirementSnapshots.cancelled ~= nil then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=NOT_CLAIMED")
+		end
+		pending.lifecycle.jobs.job.state = "CLAIMED"
+		pending.lifecycle.jobs.job.claimedAtUtcMs = 100
+		local archived = _CharacterMetaDomainLogic:ReconcileRetiredCareers(data, pending)
+		local repeated = _CharacterMetaDomainLogic:ReconcileRetiredCareers(data, pending)
+		local saved = meta.retiredCareers.entries.rookie
+		if not archived or repeated or saved == nil or saved.retired ~= true
+			or saved.level ~= 1 or saved.career.expeditionCount ~= 0 or saved.retiredAtUtcMs ~= 100
+			or saved.loyalty ~= nil or saved.favorability ~= nil
+			or #meta.retiredCareers.order ~= 3 or meta.retirementSnapshots.job ~= nil then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=ALL_RETIREMENTS")
+		end
+		local loyaltyCharacter = { loyalty = 99, level = 1 }
+		_CharacterMetaDomainSupportLogic:NormalizeCharacterCareerAndLoyalty(loyaltyCharacter)
+		_CharacterMetaDomainSupportLogic:ProcessExpeditionMembers({ victory = true, bossWin = true }, { loyaltyCharacter })
+		_CharacterMetaDomainSupportLogic:ProcessExpeditionMembers({ victory = false, bossWin = false }, { loyaltyCharacter })
+		if loyaltyCharacter.loyalty ~= 100 then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=LOYALTY_CAP")
+		end
+		local collections = _CharacterMetaApplicationLogic:BuildSnapshotMetaCollections(meta)
+		local decoded = _HttpService:JSONDecode(_HttpService:JSONEncode(collections))
+		if collections.hall ~= nil or collections.hallPassiveBp ~= nil or #decoded.retiredCareers ~= 2
+			or #data.characters ~= 0 then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=DTO_ROUND_TRIP")
+		end
+		local legacy = { characterId = "partial", level = 2 }
+		_CharacterMetaDomainLogic:PreserveRetiredCareer(meta, legacy, 0)
+		legacy.level = 3
+		legacy.career = { expeditionCount = 8 }
+		_CharacterMetaDomainLogic:PreserveRetiredCareer(meta, legacy, 150)
+		if meta.retiredCareers.entries.partial.level ~= 3 or #meta.retiredCareers.order ~= 4 then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=FINAL_SNAPSHOT")
+		end
+		_CharacterMetaDomainLogic:PreserveRetiredCareer(meta, { characterId = "old", level = 1 }, 200)
+		if meta.retiredCareers.entries.old.career.expeditionCount ~= 23
+			or meta.retiredCareers.entries.old.retiredAtUtcMs ~= 200 then
+			failed += 1
+			log_error("DE-TEST CAREER_ARCHIVE_FAILED case=NO_PARTIAL_DOWNGRADE")
+		end
+		if failed == 0 then log("DE-TEST CAREER_ARCHIVE_OK cases=" .. tostring(cases)) end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunRecruitWeaponFixture()
+		-- Exercises stat selection, canonical equipment bindings, replay, and failure atomicity.
+		local cases = 0
+		local failed = 0
+		for _, scenario in ipairs({
+			{ str = 9, int = 2, role = "MAGE", expected = "MELEE", template = "wp_rust_sword" },
+			{ str = 2, int = 9, role = "FRONTLINE", expected = "RANGED", template = "wp_ash_wand" },
+			{ str = 5, int = 5, role = "SCOUT", expected = "MELEE", template = "wp_rust_sword" }
+		}) do
+			local data = { dataVersion = 1, capacity = 10, items = { schemaVersion = 1 },
+				equippedByCharacter = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 } }
+			local character = { characterId = "fixture-recruit", roleTag = scenario.role,
+				stats = { str = scenario.str, int = scenario.int } }
+			local result = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(data, character)
+			cases += 1
+			if not result.ok or result.item == nil or result.item.templateId ~= scenario.template
+				or result.item.bonuses.weaponType ~= scenario.expected or result.item.boundCharacterId ~= character.characterId
+				or data.equippedByCharacter[character.characterId].weapon ~= result.item.itemInstanceId
+				or result.item.accountBound ~= true or result.item.decomposable ~= false then failed += 1 end
+			local saved = _HttpService:JSONEncode(data)
+			local replay = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(data, character)
+			cases += 1
+			if not replay.ok or replay.mutated or _HttpService:JSONEncode(data) ~= saved then failed += 1 end
+			local decoded = _HttpService:JSONDecode(saved)
+			cases += 1
+			local persistedReplay = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(decoded, character)
+			if not persistedReplay.ok or persistedReplay.mutated
+				or decoded.items[result.item.itemInstanceId].boundCharacterId ~= character.characterId then failed += 1 end
+		end
+		local full = { dataVersion = 1, capacity = 0, items = { schemaVersion = 1 },
+			equippedByCharacter = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 } }
+		local before = _HttpService:JSONEncode(full)
+		local blocked = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(full,
+			{ characterId = "blocked", stats = { str = 3, int = 7 } })
+		cases += 1
+		if blocked.ok or blocked.code ~= "INVENTORY_FULL" or _HttpService:JSONEncode(full) ~= before then failed += 1 end
+		full.capacity = 1
+		local retry = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(full,
+			{ characterId = "blocked", stats = { str = 3, int = 7 } })
+		cases += 1
+		if not retry.ok or retry.item == nil or retry.item.bonuses.weaponType ~= "RANGED" then failed += 1 end
+		local state = _FacilityLogic:CreateState()
+		local roster = {}
+		state.jobs["fixture-recruit-live"] = { jobId = "fixture-recruit-live", kind = "SCOUT",
+			state = "READY", seed = 731, characterId = "", completeAtUtcMs = 0 }
+		local claimed = _FacilityLogic:ClaimJob(state, roster, "fixture-recruit-live", DateTime.UtcNow.Elapsed, "fixture-claim-live")
+		cases += 1
+		if claimed.ok and roster[claimed.job.characterId] ~= nil then
+			local recruit = roster[claimed.job.characterId]
+			local inventory = { dataVersion = 1, capacity = 10, items = { schemaVersion = 1 },
+				equippedByCharacter = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 } }
+			local grant = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(inventory, recruit)
+			local expectedType = recruit.stats.int > recruit.stats.str and "RANGED" or "MELEE"
+			if not grant.ok or grant.item == nil or grant.item.bonuses.weaponType ~= expectedType
+				or grant.item.boundCharacterId ~= recruit.characterId then failed += 1 end
+		else failed += 1 end
+		if failed == 0 then log("DE-TEST RECRUIT_WEAPON_OK cases=" .. tostring(cases))
+		else log_error("DE-TEST RECRUIT_WEAPON_FAILED failed=" .. tostring(failed)) end
+		return { cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RunManualReportNormalizationFixture()
 		-- Proves that the real PlayerRunStateComponent:EncodeData normalizes runtime tables
 		-- attached during settlement and post-settlement report updates without throwing LEA-3001.
@@ -855,7 +1117,7 @@ script TestingFixtureRunnerLogic extends Logic
 				runId = "fixture-run-id",
 				resultReport = {
 					summary = { turns = 0 },
-					bondHighlights = { { pairKey = "C1:C2", dialogue = "Hello" } }
+					keyTimeline = { { turn = 1, code = "EXPLORATION_START" } }
 				},
 				runtimeFn = function() end
 			}
@@ -869,16 +1131,17 @@ script TestingFixtureRunnerLogic extends Logic
 			local compScript = PlayerRunStateComponent
 			if compScript ~= nil and type(compScript.EncodeData) == "function" then
 				local json = compScript:EncodeData(testData, "META_MANUAL_REPORT")
-				if json == nil or json == "" or string.find(json, "fixture-run-id") == nil then
+				if json == nil or json == "" or string.find(json, "fixture-run-id", 1, true) == nil then
 					failed += 1
 					log_error("DE-TEST MANUAL_REPORT_NORMALIZATION_FAILED source=META_MANUAL_REPORT")
 				end
 			else
 				log("DE-TEST MANUAL_REPORT_NORMALIZATION_SKIPPED reason=NO_COMPONENT_AVAILABLE")
+				return { cases = 0, failed = 0, skipped = 1, status = "NOT_RUN", ok = false }
 			end
 		else
 			local json = runState:EncodeData(testData, "META_MANUAL_REPORT")
-			if json == nil or json == "" or string.find(json, "fixture-run-id") == nil then
+			if json == nil or json == "" or string.find(json, "fixture-run-id", 1, true) == nil then
 				failed += 1
 				log_error("DE-TEST MANUAL_REPORT_NORMALIZATION_FAILED source=META_MANUAL_REPORT")
 			end

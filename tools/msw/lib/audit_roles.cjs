@@ -49,7 +49,7 @@ function inferRoleFromName(name) {
   if (/ValidatorLogic$/.test(name)) return "VALIDATOR";
   if (/ReadinessLogic$/.test(name)) return "VALIDATOR";
 
-  if (/^(?:CoreSchema|DeterministicRandom|FixedPointMath|ValidationResult|MasterDataValue|AutoExplorationPartyIdentity|ExplorationRunVersion|StorageRetryBackoff)Logic$/.test(name)) {
+  if (/^(?:DiagnosticLog|CoreSchema|DeterministicRandom|FixedPointMath|ValidationResult|MasterDataValue|AutoExplorationPartyIdentity|ExplorationRunVersion|StorageRetryBackoff)Logic$/.test(name)) {
     return "UTIL";
   }
 
@@ -62,7 +62,7 @@ function inferRoleFromName(name) {
     return "DOMAIN";
   }
 
-  if (/^(?:Alliance|AutoExploration|ChampionsLeague|Facility|Growth|ManualExploration|SeasonPassEntitlement|Settlement|TransferMarket)Logic$/.test(name)) {
+  if (/^(?:Alliance|AutoExploration|ChampionsLeague|Facility|Growth|ManualExploration|CommerceEntitlement|Settlement|TransferMarket)Logic$/.test(name)) {
     return "FACADE";
   }
 
@@ -131,11 +131,32 @@ function roleOf(name, registry) {
   return inferRoleFromName(name);
 }
 
+function loadSupportContracts() {
+  const file = path.join(root, "tools", "msw", "support_contracts.csv");
+  const map = new Map();
+  if (fs.existsSync(file)) {
+    for (const line of fs.readFileSync(file, "utf8").replace(/^\ufeff/, "").split(/\r?\n/).slice(1)) {
+      const [name, role] = line.split(",");
+      if (name) map.set(name.trim(), (role || "").trim());
+    }
+  }
+  return { map, path: file, loaded: fs.existsSync(file) };
+}
+
+function effectiveRoleOf(name, registry, contracts) {
+  const declared = roleOf(name, registry);
+  if (declared !== "SUPPORT") return declared;
+  // Unknown support must use the empty SUPPORT allowance; it can never inherit wildcard access.
+  return contracts?.map.get(name) || "SUPPORT";
+}
+
 module.exports = {
   inferRoleFromName,
   loadClassRoles,
   loadRoleDependencies,
   roleOf,
+  effectiveRoleOf,
+  loadSupportContracts,
   rolesPath,
   roleDependenciesPath,
 };

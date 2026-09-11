@@ -55,7 +55,7 @@ script CharacterMetaApplicationLogic extends Logic
 		-- Commits a character-meta unit of work with named save options and normalizes its result.
 		commitOptions = commitOptions or {}
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = commitOptions.reason or "", saveAll = commitOptions.saveAll == true, forceSave = false })
+			{ reason = commitOptions.reason or "", forceSave = false })
 		if not committed.ok then
 			return { ok = false, code = committed.code, mutated = false }
 		end
@@ -79,8 +79,8 @@ script CharacterMetaApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, changed = false }
 		end
-		local data = characters:GetData()
-		local pendingData = pending:GetData()
+		local data = characters:CreateWorkingCopy()
+		local pendingData = pending:CreateWorkingCopy()
 		local prepared = _CharacterMetaDomainLogic:PrepareRetirementSnapshot(data, pendingData, jobId,
 			owner.PlayerComponent.ProfileCode)
 		if not prepared.ok then
@@ -89,10 +89,10 @@ script CharacterMetaApplicationLogic extends Logic
 		end
 		if prepared.changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			characters.PayloadJson = _HttpService:JSONEncode(data)
+			characters:ReplaceData(data)
 		end
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "RETIREMENT_SNAPSHOT", saveAll = false })
+			{ reason = "RETIREMENT_SNAPSHOT"})
 		if not committed.ok then
 			return { ok = false, code = committed.code, changed = false }
 		end
@@ -128,10 +128,10 @@ script CharacterMetaApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code }
 		end
-		local data = characters:GetData()
-		local resourceData = resources:GetData()
-		local pendingData = pending:GetData()
-		local runData = runState:GetData()
+		local data = characters:CreateWorkingCopy()
+		local resourceData = resources:CreateWorkingCopy()
+		local pendingData = pending:CreateWorkingCopy()
+		local runData = runState:CreateWorkingCopy()
 		if data == nil or resourceData == nil or pendingData == nil then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return { ok = false, code = "LOAD_NOT_READY" }
@@ -143,6 +143,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RefreshOwnerProcessExpeditions(table data, table runData, table pendingData)
+		-- Applies personal career/loyalty facts and migrates legacy saved report fields.
 		local characterChanged = false
 		local runReportChanged = false
 		local pendingReportChanged = false
@@ -154,10 +155,8 @@ script CharacterMetaApplicationLogic extends Logic
 			data.characterMeta.lastClaimedManualRunId = manualFacts.runId
 			characterChanged = true
 		end
-		if manualFacts ~= nil and runData ~= nil and runData.run ~= nil and runData.run.resultReport ~= nil then
-			local attached = _DungeonResultReportLogic:AttachBondDialogues(runData.run.resultReport,
-				data.characterMeta, manualFacts.runId)
-			if attached.changed then
+		if runData ~= nil and runData.run ~= nil and runData.run.resultReport ~= nil then
+			if _DungeonResultReportLogic:PruneRetiredFields(runData.run.resultReport) then
 				runReportChanged = true
 			end
 		end
@@ -171,11 +170,20 @@ script CharacterMetaApplicationLogic extends Logic
 					data.characterMeta.lastSettledAutoRunIds[key] = autoFacts.runId
 					characterChanged = true
 				end
-				if autoFacts ~= nil and job.result ~= nil and job.result.report ~= nil then
-					local attached = _DungeonResultReportLogic:AttachBondDialogues(job.result.report,
-						data.characterMeta, autoFacts.runId)
-					if attached.changed then
+				if job.result ~= nil and job.result.report ~= nil then
+					if _DungeonResultReportLogic:PruneRetiredFields(job.result.report) then
 						pendingReportChanged = true
+					end
+				end
+			end
+		end
+		for _, bucketName in ipairs({ "autoSnapshotArchive", "autoResultHistory" }) do
+			for _, record in pairs(pendingData[bucketName] or {}) do
+				if type(record) == "table" then
+					for _, field in ipairs({ "report", "resultSummary", "reportSummary" }) do
+						if _DungeonResultReportLogic:PruneRetiredFields(record[field]) then
+							pendingReportChanged = true
+						end
 					end
 				end
 			end
@@ -203,27 +211,27 @@ script CharacterMetaApplicationLogic extends Logic
 		end
 		local expeditionResult = self:RefreshOwnerProcessExpeditions(begin.data, begin.runData, begin.pendingData)
 		characterChanged = characterChanged or expeditionResult.characterChanged
-		if _CharacterMetaDomainLogic:ReconcileHallOfFame(begin.data, begin.pendingData) then
+		if _CharacterMetaDomainLogic:ReconcileRetiredCareers(begin.data, begin.pendingData) then
 			characterChanged = true
 		end
 		if characterChanged then
 			begin.data.dataVersion = (begin.data.dataVersion or 1) + 1
-			begin.characters.PayloadJson = _HttpService:JSONEncode(begin.data)
+			begin.characters:ReplaceData(begin.data)
 		end
 		if resourceChanged then
 			begin.resourceData.dataVersion = (begin.resourceData.dataVersion or 1) + 1
-			begin.resources.PayloadJson = _HttpService:JSONEncode(begin.resourceData)
+			begin.resources:ReplaceData(begin.resourceData)
 		end
 		if expeditionResult.runReportChanged then
 			begin.runData.dataVersion = (begin.runData.dataVersion or 1) + 1
-			begin.runState.PayloadJson = _HttpService:JSONEncode(begin.runData)
+			begin.runState:ReplaceData(begin.runData)
 		end
 		if expeditionResult.pendingReportChanged then
 			begin.pendingData.dataVersion = (begin.pendingData.dataVersion or 1) + 1
-			begin.pending.PayloadJson = _HttpService:JSONEncode(begin.pendingData)
+			begin.pending:ReplaceData(begin.pendingData)
 		end
 		local committed = self:CommitUnitOfWork(begin.unitOfWork,
-			{ reason = "CHARACTER_META_REFRESH", saveAll = false })
+			{ reason = "CHARACTER_META_REFRESH"})
 		if not committed.ok then
 			return { ok = false, code = committed.code, changed = false }
 		end
@@ -248,7 +256,7 @@ script CharacterMetaApplicationLogic extends Logic
 				appearance = character.appearance,
 				renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
 					character.characterId, inventoryData, character.templateId),
-				career = character.career, favorability = character.favorability,
+				career = character.career, loyalty = character.loyalty,
 				pendingPersonalityChoice = character.pendingPersonalityChoice,
 				runLocked = character.runLockId ~= nil and character.runLockId ~= "" })
 		end
@@ -257,27 +265,18 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSnapshotMetaCollections(table meta)
-		local bonds = _HttpService:JSONDecode("[]")
-		for key, bond in pairs(meta.bonds or {}) do
-			if key ~= "schemaVersion" then
-				table.insert(bonds, bond)
-			end
-		end
-		table.sort(bonds, function(a, b) return a.pairKey < b.pairKey end)
-		local hall = _HttpService:JSONDecode("[]")
-		for index = 2, #meta.hallOfFame.order do
-			local entry = meta.hallOfFame.entries[meta.hallOfFame.order[index]]
+		-- Archived careers remain separate from the deployable roster.
+		local records = _HttpService:JSONDecode("[]")
+		for index = 2, #meta.retiredCareers.order do
+			local entry = meta.retiredCareers.entries[meta.retiredCareers.order[index]]
 			if entry ~= nil then
-				table.insert(hall, entry)
+				table.insert(records, entry)
 			end
 		end
-		if #bonds == 0 then
-			bonds = nil
+		if #records == 0 then
+			records = nil
 		end
-		if #hall == 0 then
-			hall = nil
-		end
-		return { bonds = bonds, hall = hall }
+		return { retiredCareers = records }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -325,11 +324,11 @@ script CharacterMetaApplicationLogic extends Logic
 		local seenWingCosmetics = { NONE = true }
 		local ownedCosmetics = refreshed.resourceData.convenience ~= nil
 			and refreshed.resourceData.convenience.cosmetics or {}
-		for _, product in ipairs(_SeasonPassEntitlementLogic:GetShopCatalog()) do
+		for _, product in ipairs(_CommerceEntitlementLogic:GetShopCatalog()) do
 			local cosmeticId = product.cosmeticId or ""
 			if cosmeticId ~= "" and seenWingCosmetics[cosmeticId] ~= true
 				and ownedCosmetics[cosmeticId] == true
-				and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(cosmeticId) ~= "" then
+				and _CommerceEntitlementLogic:GetWingCosmeticRuid(cosmeticId) ~= "" then
 				seenWingCosmetics[cosmeticId] = true
 				table.insert(wingCosmetics, cosmeticId)
 				table.insert(wingCosmeticOptions, {
@@ -352,7 +351,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local data = refreshed.data
 		local meta = data.characterMeta
 		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
-		local inventoryData = inventoryComponent ~= nil and inventoryComponent:GetData() or nil
+		local inventoryData = inventoryComponent ~= nil and inventoryComponent:CreateWorkingCopy() or nil
 		local characters = self:BuildSnapshotCharacters(data, inventoryData)
 		local collections = self:BuildSnapshotMetaCollections(meta)
 		local lifecycle = self:BuildSnapshotLifecycleContext(refreshed)
@@ -362,11 +361,9 @@ script CharacterMetaApplicationLogic extends Logic
 			or _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
 		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
 		local capacity = baseCapacity + math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
-		local offer = _SeasonPassEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
+		local offer = _CommerceEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
-			characters = characters, bonds = collections.bonds, hall = collections.hall,
-			hallPassiveBp = meta.hallOfFame.passiveBp or 0,
-			lastSpecialBondDialogues = meta.lastSpecialBondDialogues,
+			characters = characters, retiredCareers = collections.retiredCareers,
 			instructors = lifecycle.instructors, scoutJobs = lifecycle.scoutJobs,
 			scoutSlotCount = lifecycle.scoutSlotCount,
 			serverNowUtcMs = DateTime.UtcNow.Elapsed, rosterCurrent = current, rosterCapacity = capacity,
@@ -429,8 +426,8 @@ script CharacterMetaApplicationLogic extends Logic
 			return false
 		end
 		data.dataVersion = (data.dataVersion or 1) + 1
-		characters.PayloadJson = _HttpService:JSONEncode(data)
-		return self:CommitUnitOfWork(unitOfWork, { reason = reason, saveAll = false }).ok
+		characters:ReplaceData(data)
+		return self:CommitUnitOfWork(unitOfWork, { reason = reason}).ok
 	end
 
 	@ExecSpace("ServerOnly")
@@ -456,7 +453,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = characters:GetData()
+				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
@@ -476,9 +473,9 @@ script CharacterMetaApplicationLogic extends Logic
 					end
 					if code == "OK" then
 						_CharacterMetaDomainLogic:ApplyRename(data, character, trimmed, operationId)
-						characters.PayloadJson = _HttpService:JSONEncode(data)
+						characters:ReplaceData(data)
 						local committed = self:CommitUnitOfWork(unitOfWork,
-							{ reason = "CHARACTER_RENAME", saveAll = true })
+							{ reason = "CHARACTER_RENAME"})
 						if not committed.ok then
 							code = committed.code
 						end
@@ -578,7 +575,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = characters:GetData()
+				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
@@ -590,8 +587,8 @@ script CharacterMetaApplicationLogic extends Logic
 				else
 					local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 					local wingRuid = normalizedWingId ~= ""
-						and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
-					local resourceData = resources:GetData()
+						and _CommerceEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
+					local resourceData = resources:CreateWorkingCopy()
 					if normalizedWingId ~= "" and (wingRuid == "" or resourceData.convenience == nil
 						or resourceData.convenience.cosmetics == nil
 						or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
@@ -611,9 +608,9 @@ script CharacterMetaApplicationLogic extends Logic
 							end
 							_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 							data.dataVersion = (data.dataVersion or 1) + 1
-							characters.PayloadJson = _HttpService:JSONEncode(data)
+							characters:ReplaceData(data)
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "CHARACTER_CUSTOMIZE", saveAll = true })
+			{ reason = "CHARACTER_CUSTOMIZE"})
 							if not committed.ok then
 								code = committed.code
 							end
@@ -649,7 +646,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local appearance = nil
 		if code == "OK" then
 			local characters = owner:GetComponent("script.CharacterDataComponent")
-			local data = characters ~= nil and characters:GetData() or nil
+			local data = characters ~= nil and characters:CreateWorkingCopy() or nil
 			local character = data ~= nil and _CharacterMetaDomainLogic:FindCharacter(data, characterId) or nil
 			if character == nil then
 				code = "CHARACTER_NOT_FOUND"
@@ -658,9 +655,9 @@ script CharacterMetaApplicationLogic extends Logic
 			else
 				local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 				local wingRuid = normalizedWingId ~= ""
-					and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
+					and _CommerceEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
 				local resources = owner:GetComponent("script.PlayerResourceComponent")
-				local resourceData = resources ~= nil and resources:GetData() or nil
+				local resourceData = resources ~= nil and resources:CreateWorkingCopy() or nil
 				if normalizedWingId ~= "" and (wingRuid == "" or resourceData == nil
 					or resourceData.convenience == nil or resourceData.convenience.cosmetics == nil
 					or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
@@ -690,56 +687,6 @@ script CharacterMetaApplicationLogic extends Logic
 		return { operation = "PreviewAppearance", ok = code == "OK", code = code, payloadJson = payload }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table HandleInteract(string userId, string characterId, string operationId)
-		-- Applies one character interaction and returns any newly revealed metadata.
-		local code = self:ValidateRequest(userId, operationId)
-		local owner = code == "OK" and self:FindOwner(userId) or nil
-		if code == "OK" then
-			local characters = owner:GetComponent("script.CharacterDataComponent")
-			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-			})
-			if not unitOfWork.ok then
-				code = unitOfWork.code
-			else
-				local data = characters:GetData()
-				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
-				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
-				local now = DateTime.UtcNow.Elapsed
-				if character == nil then
-					code = "CHARACTER_NOT_FOUND"
-				elseif character.runLockId ~= nil and character.runLockId ~= "" then
-					code = "CHARACTER_BUSY"
-				elseif data.characterMeta.appliedOps[operationId] == true then
-					code = "OK"
-				elseif now < (character.favorability.interactionCooldownAtUtcMs or 0) then
-					code = "INTERACTION_COOLDOWN"
-				else
-					_CharacterMetaDomainLogic:ApplyRelationshipGain(character.favorability,
-						_CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_FAVOR_POINTS"),
-						data.characterMeta.hallOfFame.passiveBp or 0)
-					character.favorability.lastInteractionAtUtcMs = now
-					character.favorability.interactionCooldownAtUtcMs = now
-					+ _CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_COOLDOWN_MS")
-					character.favorability.unlockedConversation = math.max(
-						character.favorability.unlockedConversation or 0, character.favorability.level)
-					_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
-					data.dataVersion = (data.dataVersion or 1) + 1
-					characters.PayloadJson = _HttpService:JSONEncode(data)
-		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "CHARACTER_INTERACTION", saveAll = false })
-					if not committed.ok then
-						code = committed.code
-					end
-				end
-				if code ~= "OK" then
-					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				end
-			end
-		end
-		return self:BuildResponse("Interact", code == "OK", code, owner, nil)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table HandleResolvePersonality(string userId, string characterId, boolean applyCandidate, string operationId)
@@ -754,7 +701,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = characters:GetData()
+				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
@@ -765,9 +712,9 @@ script CharacterMetaApplicationLogic extends Logic
 					if result.ok and not result.duplicate then
 						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 						data.dataVersion = (data.dataVersion or 1) + 1
-						characters.PayloadJson = _HttpService:JSONEncode(data)
+						characters:ReplaceData(data)
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "PERSONALITY_CHOICE", saveAll = false })
+			{ reason = "PERSONALITY_CHOICE"})
 						if not committed.ok then
 							code = committed.code
 						end
@@ -794,7 +741,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = pending:GetData()
+				local data = pending:CreateWorkingCopy()
 				if data == nil or data.lifecycle == nil then
 					code = "LOAD_NOT_READY"
 				else
@@ -804,9 +751,9 @@ script CharacterMetaApplicationLogic extends Logic
 					if result.ok and not result.duplicate then
 						data.lifecycle = result.state
 						data.dataVersion = (data.dataVersion or 1) + 1
-						pending.PayloadJson = _HttpService:JSONEncode(data)
+						pending:ReplaceData(data)
 		local committed = self:CommitUnitOfWork(unitOfWork,
-			{ reason = "INSTRUCTOR_TENDENCY", saveAll = false })
+			{ reason = "INSTRUCTOR_TENDENCY"})
 						if not committed.ok then
 							code = committed.code
 						end
@@ -832,7 +779,9 @@ script CharacterMetaApplicationLogic extends Logic
 			local characters = owner:GetComponent("script.CharacterDataComponent")
 			local squads = owner:GetComponent("script.SquadDataComponent")
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+			local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 				{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 				{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
@@ -842,7 +791,7 @@ script CharacterMetaApplicationLogic extends Logic
 			if not unitOfWork.ok then
 				code = unitOfWork.code
 			else
-				local data = pending:GetData()
+				local data = pending:CreateWorkingCopy()
 				local job = data ~= nil and data.lifecycle ~= nil and data.lifecycle.jobs[jobId] or nil
 				if job == nil or job.kind ~= "SCOUT" then
 					code = "SCOUT_JOB_NOT_FOUND"
@@ -852,7 +801,7 @@ script CharacterMetaApplicationLogic extends Logic
 				elseif job.state ~= "RUNNING" and job.state ~= "READY" then
 					code = "SCOUT_JOB_STATE_INVALID"
 				else
-					local capacity = _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
+					local capacity = _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:CreateWorkingCopy(), 1)
 					if not capacity.ok then
 						code = capacity.code
 					else
@@ -866,18 +815,21 @@ script CharacterMetaApplicationLogic extends Logic
 								job.state = "READY"
 								job.version = (job.version or 1) + 1
 								data.dataVersion = (data.dataVersion or 1) + 1
-								pending.PayloadJson = _HttpService:JSONEncode(data)
+								pending:ReplaceData(data)
 							end
 						end
 						if code == "OK" then
 							local claimed = pending:ClaimLifecycleJob(jobId, "instant-claim:" .. operationId,
 								characters, squads, inventory, resources)
-							if not claimed.ok then
+							if claimed.ok and not _GameplayFactOutboxLogic:StageLifecycle(owner, claimed) then
+							claimed.ok, claimed.code = false, "FACT_STAGE_FAILED"
+						end
+						if not claimed.ok then
 								code = claimed.code
 							else
 								reveal = claimed.job ~= nil and claimed.job.result or nil
 								local committed = self:CommitUnitOfWork(unitOfWork,
-									{ reason = "SCOUT_INSTANT_COMPLETE_AND_CLAIM", saveAll = true })
+									{ reason = "SCOUT_INSTANT_COMPLETE_AND_CLAIM"})
 								if not committed.ok then
 									code = committed.code
 									reveal = nil
@@ -893,6 +845,7 @@ script CharacterMetaApplicationLogic extends Logic
 			end
 		end
 		if code == "OK" and reveal ~= nil then
+			_GameplayFactOutboxLogic:Drain(owner)
 			log("DE-SCOUT INSTANT_CLAIM_OK job=" .. jobId .. " character="
 				.. tostring(reveal.characterId or ""))
 		end

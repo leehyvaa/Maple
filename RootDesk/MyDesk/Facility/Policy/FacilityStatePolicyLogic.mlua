@@ -127,6 +127,15 @@ script FacilityStatePolicyLogic extends Logic
 		state.retirementContributions.schemaVersion = state.retirementContributions.schemaVersion or 1
 		state.retirementContributions.totalPoints = state.retirementContributions.totalPoints or 0
 		state.retirementRecords = state.retirementRecords or { schemaVersion = 1 }
+		-- Neither instructors nor retirement rewards retain active-member loyalty.
+		for _, entries in ipairs({ state.instructors, state.retirementRecords }) do
+			for _, entry in pairs(entries) do
+				if type(entry) == "table" then
+					entry.loyalty = nil
+					entry.favorability = nil
+				end
+			end
+		end
 		state.retirementRewardTotals = state.retirementRewardTotals or { schemaVersion = 1 }
 		state.retirementRewardTotals.schemaVersion = state.retirementRewardTotals.schemaVersion or 1
 		state.retirementRewardTotals.instructorClaims = state.retirementRewardTotals.instructorClaims or 0

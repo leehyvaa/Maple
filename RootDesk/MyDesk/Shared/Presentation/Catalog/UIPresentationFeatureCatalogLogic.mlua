@@ -94,9 +94,8 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		local allowedTargets = { ["HQ.SCOUT_BUTTON"] = true, ["SCOUT.SLOT_1_ACTION"] = true,
 			["SCOUT.SLOT_1_INSTANT"] = true, ["SCOUT.REVEAL_DISMISS"] = true,
 			["SCOUT.CLOSE"] = true, ["HQ.MANUAL_BUTTON"] = true,
-			["DISPATCH.AVAILABLE_SQUAD"] = true, ["DISPATCH.DUNGEON_1"] = true,
-			["DISPATCH.CONFIRM"] = true, ["DISPATCH.MEMBER_LIST"] = true,
-			["DISPATCH.MANUAL"] = true }
+			["DISPATCH.DUNGEON_1"] = true, ["DISPATCH.CONFIRM"] = true,
+			["DISPATCH.MEMBER_LIST"] = true }
 		local stepsByFlow = {}
 		local stepIndexById = {}
 		local lastOrderByFlow = {}
@@ -129,6 +128,9 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			stepIndexById[flowId .. ":" .. stepId] = #stepsByFlow[flowId]
 		end
 		if stepsByFlow.FLOW_MAIN == nil or #stepsByFlow.FLOW_MAIN < 1 then return nil end
+		-- Old saves resume at the equivalent actionable step after the dispatch flow was simplified.
+		stepIndexById["FLOW_MAIN:SELECT_SQUAD"] = stepIndexById["FLOW_MAIN:SELECT_DUNGEON"]
+		stepIndexById["FLOW_MAIN:START_MANUAL"] = stepIndexById["FLOW_MAIN:CONFIRM_MEMBERS"]
 		return { stepsByFlow = stepsByFlow, stepIndexById = stepIndexById }
 	end
 

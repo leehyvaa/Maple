@@ -4,7 +4,7 @@ script CharacterDataSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that character aggregate support is registered before aggregate operations begin.
-		log("DE-ARCH CHARACTER_DATA_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH CHARACTER_DATA_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -113,11 +113,11 @@ script CharacterDataSupportLogic extends Logic
 		if not Environment:IsPublishedPlay() then
 			local weaponVisual = (snapshot.appearance.oneHandRuid or "") ~= ""
 				or (snapshot.appearance.twoHandRuid or "") ~= ""
-			log("DE-VERIFY APPEARANCE_WEAPON character=" .. tostring(character.characterId)
+			if _DiagnosticLogLogic:ShouldLogServer("APPEARANCE") then log("DE-VERIFY APPEARANCE_WEAPON character=" .. tostring(character.characterId)
 				.. " weaponTemplate=" .. tostring(equipment.weaponTemplateId or "")
 				.. " hasWeaponVisual=" .. tostring(weaponVisual)
 				.. " oneHand=" .. tostring((snapshot.appearance.oneHandRuid or "") ~= "")
-				.. " twoHand=" .. tostring((snapshot.appearance.twoHandRuid or "") ~= ""))
+				.. " twoHand=" .. tostring((snapshot.appearance.twoHandRuid or "") ~= "")) end
 		end
 		return { snapshot = snapshot, equipment = equipment, uninjuredMatchingPower = uninjuredMatchingPower }
 	end

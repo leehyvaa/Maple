@@ -2,14 +2,62 @@
 script CommerceEntitlementDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table GrantMonthlyDailyState(table data, integer nowUtcMs)
+		-- Credits one game-day login benefit; missed days never accumulate.
+		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local monthly = data.convenience.monthlyPass
+		local day = _UtcSchedulePolicyLogic:GetGameDayIndex(nowUtcMs)
+		if monthly.expiresAtUtcMs <= nowUtcMs or (monthly.lastDailyGrantDay or -1) >= day then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local amount = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_DAILY_CRYSTAL_QUANTITY")
+		local balance = (data.wallet.dimension_crystal or 0) + amount
+		if not _PaidCrystalLedgerLogic:IsCount(balance) then
+			return { ok = false, code = "MONTHLY_BALANCE_INVALID", mutated = false }
+		end
+		data.wallet.dimension_crystal = balance
+		monthly.lastDailyGrantDay = day
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, day = day, quantity = amount, newBalance = balance }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMonthlyPurchaseState(table data, table core, table product, string purchaseId, integer nowUtcMs)
+		-- Called only after trusted receipt lookup; Resources and receipt commit in one transaction.
+		if product.currencyKey ~= "world_coin" or product.grantKind ~= "MONTHLY"
+			or product.worldProductId == "" or product.quantity ~= 1 or product.maxOrderQuantity ~= 1 then
+			return { ok = false, code = "WORLD_SHOP_PRODUCT_INVALID", mutated = false }
+		end
+		local monthly = data.convenience.monthlyPass
+		local expiresAt = math.max(nowUtcMs, monthly.expiresAtUtcMs) + product.grantDurationMs
+		if not _PaidCrystalLedgerLogic:IsCount(expiresAt) then
+			return { ok = false, code = "MONTHLY_EXPIRY_INVALID", mutated = false }
+		end
+		local receipt = { schemaVersion = 2, grantKind = "MONTHLY", purchaseId = purchaseId,
+			productId = product.worldProductId, ownerProfileCode = core.ownerProfileCode,
+			purchasedAtUtcMs = nowUtcMs, expiresAtUtcMs = expiresAt, durationMs = product.grantDurationMs }
+		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt) then
+			return { ok = false, code = "PAID_RECEIPT_INVALID", mutated = false }
+		end
+		monthly.expiresAtUtcMs = expiresAt
+		local daily = self:GrantMonthlyDailyState(data, nowUtcMs)
+		if not daily.ok then return daily end
+		data.dataVersion = (data.dataVersion or 1) + 1
+		-- Keep PlayerCore in the existing two-domain paid-receipt transaction without crystal totals.
+		core.dataVersion = (core.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, grantKind = "MONTHLY",
+			productId = product.productId, expiresAtUtcMs = expiresAt, receipt = receipt,
+			grantedQuantity = 1, newBalance = data.wallet.dimension_crystal }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetDungeonModifiers(table data, integer nowUtcMs, boolean isLeague)
 		-- Returns dungeon modifiers for the current caller.
 		if isLeague or not _EntitlementStateDomainLogic:IsMonthlyPassActive(data, nowUtcMs) then
-			return { supplyStartFlat = 0, supplyMaxFlat = 0, autoSlotBonus = 0 }
+			return { mesoMultiplierBp = 10000 }
 		end
-		return { supplyStartFlat = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_SUPPLY_START_FLAT"),
-			supplyMaxFlat = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_SUPPLY_MAX_FLAT"),
-			autoSlotBonus = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_AUTO_SLOT_BONUS") }
+		return { mesoMultiplierBp = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_MESO_MULTIPLIER_BP") }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -28,57 +76,12 @@ script CommerceEntitlementDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetAutoSlotStatus(table pendingData, table resourceData, integer nowUtcMs)
 		-- Returns auto slot status for the current caller.
-		local modifiers = self:GetDungeonModifiers(resourceData, nowUtcMs, false)
 		local used = self:CountActiveAutoJobs(pendingData)
-		-- Three squad-scoped auto jobs are the product baseline. Monthly pass adds one
-		-- future-proof slot without reducing the already-shipped three-squad contract.
-		local maximum = _MonetizationCatalogLogic:GetRuleInteger("AUTO_SLOT_BASE_COUNT") + modifiers.autoSlotBonus
+		-- The same authored job limit applies to every account.
+		local maximum = _MonetizationCatalogLogic:GetRuleInteger("AUTO_SLOT_BASE_COUNT")
 		return { used = used, maximum = maximum, available = math.max(0, maximum - used) }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table AccelerateAutoJobState(table pendingDataIn, table resourceDataIn, string squadId, string jobId, string operationId, integer nowUtcMs)
-		local pendingData = pendingDataIn
-		local resourceData = resourceDataIn
-		-- Evaluates accelerate auto job state without presentation side effects.
-		if pendingData == nil or resourceData == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		pendingData.appliedOps = pendingData.appliedOps or { schemaVersion = 1, entries = { schemaVersion = 1 } }
-		pendingData.appliedOps.entries = pendingData.appliedOps.entries or { schemaVersion = 1 }
-		resourceData.appliedOps = resourceData.appliedOps or { schemaVersion = 1 }
-		local key = "AUTO:" .. squadId
-		local job = pendingData.jobs ~= nil and pendingData.jobs[key] or nil
-		if pendingData.appliedOps.entries[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
-		end
-		if job == nil or job.jobId ~= jobId then
-			return { ok = false, code = "JOB_NOT_FOUND", mutated = false }
-		end
-		if job.state == "CLAIMABLE" then
-			return { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
-		end
-		if job.state ~= "DISPATCHED" then
-			return { ok = false, code = "AUTO_JOB_NOT_ACCELERATABLE", mutated = false, job = job }
-		end
-		_EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
-		if (resourceData.wallet.exploration_accelerator or 0) < 1 then
-			return { ok = false, code = "RESOURCE_LOW_exploration_accelerator", mutated = false, job = job }
-		end
-		resourceData.wallet.exploration_accelerator -= 1
-		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, "auto-accelerator:" .. operationId, true, nil)
-		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
-		job.completeAtUtcMs = nowUtcMs
-		job.state = "CLAIMABLE"
-		job.acceleratorConsumed = true
-		job.acceleratorOperationId = operationId
-		job.version = (job.version or 1) + 1
-		job.transitionTrace = job.transitionTrace or {}
-		table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs, reason = "ACCELERATOR" })
-		pendingData.appliedOps.entries[operationId] = true
-		pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
-		return { ok = true, code = "OK", mutated = true, duplicate = false, job = job }
-	end
 
 	@ExecSpace("ServerOnly")
 	method integer ApplyInheritanceBoosterChance(integer baseChanceBp)
@@ -185,7 +188,7 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildShopSnapshot(table resourceData, table characterData, table inventoryData, integer nowUtcMs)
+	method table BuildShopSnapshot(table resourceData, table characterData, table inventoryData, integer nowUtcMs, table coreData)
 		-- Projects the server-authoritative shop, balances, roster capacity, and pass state.
 		--
 		-- The inventory payload joins because a product can grant a warehouse item, whose owned count
@@ -203,7 +206,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		for _, product in ipairs(self:GetShopCatalog()) do
 			local maxPerOrder = self:MaxShopOrderQuantity(product, characterData)
 			local firstPurchaseBonusAvailable = product.category == "CHARGE"
-				and resourceData.appliedOps["worldshop-first:" .. product.productId] ~= true
+				and _PaidCrystalLedgerLogic:IsFirstPurchaseAvailable(coreData, product.productId)
 			table.insert(products, { productId = product.productId, category = product.category,
 				sortOrder = product.sortOrder, displayName = product.displayName,
 				description = product.description, currencyKey = product.currencyKey,
@@ -211,10 +214,12 @@ script CommerceEntitlementDomainLogic extends Logic
 				quantity = product.quantity, grantLabel = product.grantLabel,
 				grantKind = product.grantKind, grantItemId = product.grantItemId or "",
 				cosmeticId = product.cosmeticId or "",
+				worldProductId = product.worldProductId or "",
+				purchaseAvailable = product.currencyKey ~= "world_coin" or (product.worldProductId or "") ~= "",
 				firstPurchaseBonusAvailable = firstPurchaseBonusAvailable,
 				firstPurchaseQuantity = firstPurchaseBonusAvailable and product.quantity * 2 or product.quantity,
 				batchable = maxPerOrder > 1, maxPerOrder = maxPerOrder })
-			if product.category ~= "CHARGE" and not seenCurrency[product.currencyKey] then
+			if product.currencyKey ~= "world_coin" and not seenCurrency[product.currencyKey] then
 				seenCurrency[product.currencyKey] = true
 				balances[product.currencyKey] = resourceData.wallet[product.currencyKey] or 0
 				table.insert(balanceRows, { walletKey = product.currencyKey, label = product.currencyLabel,
@@ -237,8 +242,7 @@ script CommerceEntitlementDomainLogic extends Logic
 			balances = balances, balanceRows = balanceRows, inventoryRows = inventoryRows,
 			wallet = resourceData.wallet, rosterCapacity = rosterCapacity,
 			monthlyPassActive = (resourceData.convenience.monthlyPass.expiresAtUtcMs or 0) > nowUtcMs,
-			monthlyPassExpiresAtUtcMs = resourceData.convenience.monthlyPass.expiresAtUtcMs or 0,
-			seasonPremiumActive = resourceData.convenience.seasonPass.premiumUnlocked == true }
+			monthlyPassExpiresAtUtcMs = resourceData.convenience.monthlyPass.expiresAtUtcMs or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -255,9 +259,8 @@ script CommerceEntitlementDomainLogic extends Logic
 		if product == nil then
 			return { ok = false, code = "SHOP_PRODUCT_INVALID", mutated = false }
 		end
-		if product.category == "CHARGE" then
-			-- Only Dimension Crystal charge packages are granted from a validated
-			-- WorldShop receipt. They can never be invoked through the client shop RPC.
+		if product.currencyKey == "world_coin" or product.grantKind == "MONTHLY" then
+			-- Paid products require the trusted WorldShop callback, never a wallet debit.
 			return { ok = false, code = "WORLD_SHOP_REQUIRED", mutated = false }
 		end
 		local opKey = "shop-purchase:" .. operationId
@@ -418,13 +421,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		if product.walletKey ~= nil then
 			resourceData.wallet[product.walletKey] = (resourceData.wallet[product.walletKey] or 0) + amount
 		elseif product.entitlementKind == "MONTHLY" then
-			if expiresAtUtcMs <= nowUtcMs then
-				return { ok = false, code = "ENTITLEMENT_EXPIRY_INVALID", mutated = false }
-			end
-			resourceData.convenience.monthlyPass.expiresAtUtcMs = math.max(
-				resourceData.convenience.monthlyPass.expiresAtUtcMs or 0, expiresAtUtcMs)
-		elseif product.entitlementKind == "SEASON_PREMIUM" then
-			resourceData.convenience.seasonPass.premiumUnlocked = true
+			return { ok = false, code = "WORLD_SHOP_REQUIRED", mutated = false }
 		elseif product.entitlementKind == "COSMETIC" then
 			if cosmeticId == nil or #cosmeticId < policy.cosmeticIdMinLength
 				or #cosmeticId > policy.cosmeticIdMaxLength then
@@ -455,59 +452,7 @@ script CommerceEntitlementDomainLogic extends Logic
 			characterMutated = characterMutated, emblemId = emblemId, productKind = productKind }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetHomeCosmeticCatalog()
-		-- Returns home cosmetic catalog for the current caller.
-		return _MonetizationCatalogLogic:GetHomeCosmetics()
-	end
 
-	@ExecSpace("ServerOnly")
-	method table SetHomeCosmeticState(table dataIn, string cosmeticId, string operationId, integer nowUtcMs)
-		local data = dataIn
-		-- Evaluates set home cosmetic state without presentation side effects.
-		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
-		if not ensured.ok then
-			return { ok = false, code = ensured.code, mutated = false }
-		end
-		local item = self:GetHomeCosmeticCatalog()[cosmeticId]
-		if item == nil then
-			return { ok = false, code = "HOME_COSMETIC_INVALID", mutated = false }
-		end
-		local key = "home-cosmetic:" .. operationId
-		if data.appliedOps[key] == true then
-			return { ok = true, code = "OK", mutated = false, duplicate = true,
-			selectedId = data.convenience.selectedHomeCosmeticId }
-		end
-		local unlocked = data.convenience.cosmetics[cosmeticId] == true
-		if not unlocked then
-			if (data.wallet.base_decor_token or 0) < item.cost then
-				return { ok = false, code = "RESOURCE_LOW_base_decor_token", mutated = false }
-			end
-			data.wallet.base_decor_token -= item.cost
-			data.convenience.cosmetics[cosmeticId] = true
-		end
-		data.convenience.selectedHomeCosmeticId = cosmeticId
-		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(data, key, true, nil)
-		data.dataVersion = (data.dataVersion or 1) + 1
-		return { ok = true, code = "OK", mutated = true, duplicate = false, selectedId = cosmeticId,
-			displayName = item.displayName, unlockedNow = not unlocked, cost = unlocked and 0 or item.cost }
-	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildHomeCosmeticSnapshot(table data, integer nowUtcMs)
-		-- Builds home cosmetic snapshot from validated input without changing authority.
-		_EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
-		local catalog = self:GetHomeCosmeticCatalog()
-		local rows = {}
-		local homeCosmeticOrder = _MonetizationCatalogLogic:GetHomeCosmeticOrder()
-		for _, item in ipairs(homeCosmeticOrder) do
-			table.insert(rows, { cosmeticId = item.cosmeticId, displayName = item.displayName, cost = item.cost,
-				unlocked = data.convenience.cosmetics[item.cosmeticId] == true,
-				selected = data.convenience.selectedHomeCosmeticId == item.cosmeticId })
-		end
-		local defaultHomeId = _MonetizationCatalogLogic:GetRuleString("DEFAULT_HOME_COSMETIC_ID")
-		local selected = catalog[data.convenience.selectedHomeCosmeticId] or catalog[defaultHomeId]
-		return { selectedId = data.convenience.selectedHomeCosmeticId, selectedName = selected.displayName, rows = rows }
-	end
 
 end

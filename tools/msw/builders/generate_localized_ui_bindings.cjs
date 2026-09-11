@@ -101,5 +101,7 @@ if (unresolved.length) {
 const uniqueBindings = [...new Map(bindings.map((r) => [r.uiPath, r])).values()];
 uniqueBindings.sort((a, b) => a.uiPath.localeCompare(b.uiPath));
 const csv = ["uiPath,localeKey", ...uniqueBindings.map((r) => `${r.uiPath},${r.localeKey}`)].join("\n") + "\n";
-const result = finalizeOutputs({ liveDir: CATALOG, outputs: new Map([[path.basename(TARGET), csv]]), mode, label: "localized-ui-bindings" });
+const manifestPath = path.join(CATALOG, "DataSetManifestData.csv");
+const manifest = fs.readFileSync(manifestPath, "utf8").replace(/(LocalizedUIBindingData,SYSTEM,uiPath,)\d+/, "$1" + uniqueBindings.length);
+const result = finalizeOutputs({ liveDir: CATALOG, outputs: new Map([[path.basename(TARGET), csv], ["DataSetManifestData.csv", manifest]]), mode, label: "localized-ui-bindings" });
 console.log(JSON.stringify({ ok: true, bindings: uniqueBindings.length, ...result }));

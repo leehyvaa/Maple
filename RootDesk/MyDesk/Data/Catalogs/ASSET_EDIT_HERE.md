@@ -6,11 +6,12 @@
 
 | 작업 | 수정 파일 |
 |---|---|
+| 화면 전환 중에도 유지되는 공통 배경 | `ui/CommonBackgroundUI.ui`의 `Background`를 UIBuilder로 수정. 본부 `HeadquartersUI/ScreenRoot/Window`의 패널 이미지 `0f4b90db8a87477e9c7a962b045f90eb`와 흰색 tint를 공유한다. 독립 그룹 order 0·상시 표시·입력 통과를 유지 |
 | 현재 전투 스킬 효과·투사체·몬스터 애니메이션·클릭음 교체 | `PresentationAssetData.csv` |
 | UI·전투 리포트·규칙 도감·조언 SFX 교체 | `AudioCueData.csv`의 해당 `cueKey.ruid`; `UI_CLICK_DYNAMIC`은 `UICompoundButton.SoundRUID`를 정책에 주입하므로 빈 RUID를 유지하고 cue key와 concurrency/cooldown/occupancy 정책은 유지 |
 | 몬스터 공격·피격·사망 SFX 교체 | `MonsterVisualData.csv`의 `attackSfxRuid`·`damageSfxRuid`·`dieSfxRuid`; `AudioCueData.csv`의 `COMBAT_MONSTER_*` 행은 동시 재생 정책만 소유 |
 | PC와 다른 모바일 전용 이미지·효과 교체 | `PresentationAssetVariantData.csv`의 해당 `logicalAssetKey.mobileRuid`만 교체 |
-| 메뉴 알림 빨간 점 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.NOTIFICATION_DOT` |
+| 메뉴 알림 주황색 점 변경 | `tools/msw/builders/patch_notification_badges.cjs`의 `DOT_SIZE`(14), `DOT_COLOR`(`#F28C28`)를 수정하고 UIBuilder를 실행. `HeadquartersUI`의 해당 버튼 아래 `NotificationBadge` 자식에 광택 없는 원을 `PolygonGUIRendererComponent`로 그려 버튼의 페이드·숨김을 상속하며 기존 `UI.NOTIFICATION_DOT` 이미지 키는 사용하지 않음 |
 | 보상 축포 반짝임 입자 교체 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `UI.REWARD_SPARKLE`; `resourceType=sprite`, `rendererUsage=PARTICLE_SPRITE_RUID`. `ui/MotionOverlayGroup.ui`의 `SpriteRUID`는 비워 두고 `UIMotionOverlayPresenterLogic`이 런타임에 넣는다 — `.ui`에 박으면 씬 시작에 `RUID(...) is unavailable now` 경고가 난다 |
 | 화면 상태별 BGM 후보 교체·추가 | `BGMTrackData.csv` (`trackId`, `stateKey`, `ruid`, `weight`, `volume`) |
 | 전투 피해 숫자의 위치·상승·분산·자릿수 간격·크기·지속 시간 조정 | `ExpeditionPresentationRuleData.csv`의 `DAMAGE_TEXT_*`·`DAMAGE_DIGIT_GAP` 행 |
@@ -23,12 +24,15 @@
 | 캐시 날개 상품명·소유 상품 | `ShopProductData.csv` |
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
+| 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
+| 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
 | 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다 |
 | 전투 스킬 수치·쿨다운 | `CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `CombatEffectData.csv` |
 | 던전 노드 위치·연결·그래프 변형 | `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
 | 던전 선택 화면의 던전별 UI 패널 배경 | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
+| 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
 
 ## 월드 맵 에셋을 한눈에 찾기
@@ -40,7 +44,7 @@
 - 모든 `SpriteRUID`, `TileSetRUID`, `TemplateRUID` 등의 사용 개수
 - 각 RUID를 쓰는 대표 엔티티 path 3개
 
-현재 `map01`은 MapleTile(`TileMapMode=0`)이며 주요 모델 배치는 `foothold` 62개, `rope` 62개, `mapobject` 35개, `staticnpc` 24개, `maplemaplayer` 8개, `tilemap` 8개, `portal` 7개입니다. 전체 반복 인스턴스를 바꿀 때는 원본 모델을, 특정 한 곳만 바꿀 때는 출력된 엔티티 path의 인스턴스를 수정합니다. `.map` JSON을 직접 고치지 말고 Maker 또는 MapBuilder를 사용합니다.
+현재 `map01`은 MapleTile(`TileMapMode=0`)이며 루트·단색 Background·SpawnLocation만 남긴 UI용 맵입니다. 중력은 0이며 레이어·타일·발판·로프·NPC·포털은 제거했습니다. 전체 반복 인스턴스를 바꿀 때는 원본 모델을, 특정 한 곳만 바꿀 때는 출력된 엔티티 path의 인스턴스를 수정합니다. `.map` JSON을 직접 고치지 말고 Maker 또는 MapBuilder를 사용합니다.
 
 ## 스킬 하나를 한눈에 찾기
 
@@ -62,14 +66,14 @@
 | wp_ash_wand | 잿빛 완드 | Metal Wand | 83fb3aa0ec924e01bea17901b5320e26 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
 | wp_scout_dagger | 길잡이 단검 | Iron Dagger | 11ccce1ca9224050897b2d59fe14a3bf | weapon | ONE_HANDED_WEAPON | ONE_HAND_STAB | ✅ | 🟡 | stabO1 |
 | wp_guard_mace | 보초 철퇴 | Amaranthine Mace | 69a7b34c5cb24096815fe57c839577e0 | weapon | ONE_HANDED_WEAPON | ONE_HAND_BLUNT | ✅ | 🟡 | swingO1 |
-| wp_spark_rod | 전광 막대 | VIP Wand | 1d639e715ef94d688825798897380609 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_spark_rod | 돌풍 막대 | VIP Wand | 1d639e715ef94d688825798897380609 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
 | wp_frost_spear | 서리창 | Azure Spear | 9c1b15df931049939eed5ba862fb48ac | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_STAB | ✅ | 🟡 | stabT1 |
 | wp_mercenary_greatsword | 용병 대검 | Two-handed Sword | ca497c7d10034021a40d64e880bae4ae | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_SLASH | ✅ | 🟡 | swingT1 |
 | wp_runic_wand | 룬 완드 | Elemental Wand 1 | cacbebafaa7d41e18b6e65dae4e2a39a | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
 | wp_eagle_longbow | 매눈 장궁 | Battle Bow | 0b85f005a25241189d274e61c5df0cdd | twohandweapon | TWO_HANDED_WEAPON | BOW | ✅ | 🟡 | shoot1 |
 | wp_flame_blade | 화염 장검 | Blazing Sword | b788d232966444309ab2aacbf18ccb4f | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
-| wp_plague_staff | 역병 지팡이 | Skull Staff | 6b1ddc08dd1e49c0ac47cff7b5b3cc85 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
-| wp_thunder_hammer | 뇌광 망치 | 雷神之錘 | 5c301c88a8144e9a9a43f0b97f854ea7 | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_BLUNT | ✅ | 🟡 | swingT1 |
+| wp_plague_staff | 대지 지팡이 | Skull Staff | 6b1ddc08dd1e49c0ac47cff7b5b3cc85 | weapon | ONE_HANDED_WEAPON | MAGIC_ONE_HAND | ✅ | 🟡 | swingO2 |
+| wp_thunder_hammer | 질풍 망치 | 雷神之錘 | 5c301c88a8144e9a9a43f0b97f854ea7 | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_BLUNT | ✅ | 🟡 | swingT1 |
 | wp_shadow_twinblade | 그림자 쌍검 | Raven's Wing | 43195cca18eb4ed594778f2ff7af205f | twohandweapon | TWO_HANDED_WEAPON | TWO_HAND_SLASH | ✅ | 🟡 | swingT1 |
 | wp_guardian_blade | 수호자의 검 | Adventurer's Sword | ffda73c2f0ca4a6ca82434436663a001 | weapon | ONE_HANDED_WEAPON | ONE_HAND_SLASH | ✅ | 🟡 | swingO1 |
 | wp_frost_archon_staff | 서리군주 지팡이 | Ice Flower | d528e056626a417cb48189d6730a5b03 | twohandweapon | TWO_HANDED_WEAPON | MAGIC_TWO_HAND | ✅ | 🟡 | swingO2 |
@@ -86,9 +90,29 @@
 
 아바타 후보 수와 보유 날개 이름은 서버의 `appearanceOptions` DTO로 자동 투영됩니다. 헤어·얼굴·모자·상의·한벌옷·하의·장갑·신발·망토 후보를 추가하거나 날개 상품을 교체할 때 `CharacterDetailUILogic.mlua`에 후보 수를 하드코딩하지 마세요. 일반 `cape`와 캐시 날개는 같은 Cape 슬롯을 사용하며 날개 선택 시 날개 RUID가 우선합니다.
 
-### 배치 전투 표시 (2026-09-07)
+### 배치 전투 표시 (2026-09-11 통합 기준)
 
-보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸과 불투명 배경은 `ExpeditionPresentationUI.ui`의 네이티브 PixelGUIRendererComponent로 표시합니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
+보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸·배치 강조·경기장 배경은 `ExpeditionPresentationUI.ui`의 `SpriteGUIRendererComponent`로 Auto Battler 원본 스프라이트를 표시합니다. PixelGUI 생성 강조는 제거됐습니다. 자산·크기 기준은 `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md` §6.9를 따릅니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
+
+56칸 보드의 드롭 아이콘은 `GridSurface/DropFx/IconTemplate`을 복제합니다. 템플릿은 `enable=true`, 스프라이트 알파 0, `RaycastTarget=false`로 작성합니다. 비활성 템플릿은 이번 Maker 실행에서 엔티티 조회·바인딩이 되지 않았습니다. 생성된 아이콘의 색상은 `UIFloatingIconFxLogic:PlayDrop`이 복원하며, `PlacementCombatPresenterLogic`은 배우 위·텍스트 아래에 드롭 레이어를 배치하고 화면 종료 시 복제본을 정리합니다. UI 구조 변경은 UIBuilder로 수행합니다.
+
+### 가져온 재화 이미지 항목
+
+Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔다. 로컬 파일은 `RootDesk/MyDesk/UIAssets/Currency/dimension-crystal-icon.sprite`와 `energy-icon.sprite`이며 RUID는 각각 `7bdd5d3d559c4817b9b4815083adb034`, `46964fa55d514bc0a76cec36bacfa6f7`이다. 가져온 뒤 Maker에서 저장해야 `.sprite` 항목이 로컬에 생성된다. `Mislocated`로 저장된 항목은 RUID를 바꾸지 않고 해당 폴더로 옮긴 뒤 Refresh한다.
+
+### 화면별 도움말 카드
+
+스카우트·자동 탐험 2개 화면의 `ContextHelpButton`/`ContextHelpPanel`과 도감 본문 레이아웃은 `node tools/msw/builders/patch_context_help_ui.cjs`가 UIBuilder로 저작합니다. 기존 화면 빌더를 실행했다면 이 패치를 재적용합니다. 도움말은 소유 창의 자식이며 공통 스킨의 패널·버튼을 사용합니다. 문구는 `HelpTopicData` 및 `LocaleAdventureData`에서 수정합니다.
+
+## 메인 메뉴 원정대 헤더
+
+`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 공식 리소스 검색에서 확인한 흰색 원형 스프라이트 `2bb44432852d428fb2f0096de736cb28`(40×40)을 바탕/채움/안쪽 원에 사용한다. 채움은 Radial360이며 색은 `#57D6C1`, 비어 있는 링은 `#718299`다. 탐험대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
+
+## 최초 실행·탐험 로딩
+
+테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 현재 고유 그림은 3종으로 원본(1672×941)과 PHONE/TABLET 축소본 6장을 보유한다. 축소본은 `SourceAssets/Selected_Loading_Resized/`에 있고 그룹 RUID는 manifest에 기록한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. 사용자 선택 원본은 SourceAssets/party_10_forest.png, party_08_snow.png, party_10_ruins.png다. FOREST는 포레스트10, SNOW는 스노우8, RUINS는 루인10을 사용하고 LAVA·CANYON은 루인10 RUID를 임시 공유한다. 기존 5개 RUID는 사용 목록에서 제외했다. 배경에 팁·진행바를 굽지 않고 하단 약 18%에 별도 UI로 표시한다. RUID를 바꾸면 카탈로그 생성기의 기본값과 UI 빌더의 기본 숲 RUID도 함께 갱신한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
+
+로딩 그림 교체 후 `node --test tools/msw/tests/loading_artwork_integrity.test.cjs`를 실행한다. manifest·카탈로그·SourceAssets 원본·UIBuilder로 조회한 실제 UI 참조를 비교하며, 원격 RUID 가용성과 Maker에서의 표시 상태는 별도로 확인한다.
 
 ### 숲 던전 테스트 몬스터 외형 (2026-09-09)
 
@@ -125,11 +149,11 @@
 - `WeaponSourceData.csv`: 요청된 16분류의 무기 478개. 원본 아이템 ID·이름·분류·요구 레벨·요구 조건 JSON·능력치 표기 JSON·상세 조회 상태·출처 URL을 보존합니다.
 - `WeaponSourceVisualData.csv`: 같은 `sourceItemId`로 연결되는 avataritem RUID·슬롯·아이콘·검색어·매칭 상태 478행입니다. 419행은 리소스를 확인했으며 59행은 `NOT_FOUND`입니다. 미확인 행의 RUID·아이콘·슬롯은 비워 둡니다.
 - `WeaponSourceCatalogLogic`이 두 표의 PK·FK·레벨·JSON·RUID 형식을 검증하고 복사본을 조회합니다. `ProjectReadinessLogic`에 로딩 검증을 연결했습니다.
-- 원본 수집 카탈로그이며 기존 `EquipmentCatalogData` 52개 장비의 전투 능력치·획득 풀에 자동 합류하지 않습니다. 원본 공격속도 등급을 게임의 초 단위 공격 주기로 임의 변환하지 않습니다.
+- 원본 수집 카탈로그 중 선별한 한손검 10종·스태프 10종만 출시 풀에 등록했습니다. `EquipmentCatalogData`는 72종이며 기존 무기 20종은 호환용으로 보존하고 일반 드롭에서 제외합니다. 나머지 원본 무기는 자동으로 획득 풀에 합류하지 않습니다. 원본 공격속도 등급을 게임의 초 단위 공격 주기로 임의 변환하지 않습니다.
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
-- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+- 분류별 수와 미확인 목록: `Archive/Operations/20260911/Weapon_Source_Import_20260909.md`.
 
 
 ## 원본 스킬트리 카탈로그 (2026-09-09)
@@ -139,4 +163,6 @@
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
-- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+- 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+
+- 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.

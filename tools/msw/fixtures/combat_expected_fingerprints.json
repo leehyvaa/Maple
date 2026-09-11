@@ -1,32 +1,32 @@
 {
-  "simRuleVersion": "headless-maple-flat-nopatrol-v9",
-  "sourcePin": "e9e3b37d89bdb9e6b6276abd3ab6687f04248cbab42ef15230f64b8f950ca425",
+  "simRuleVersion": "placement-hex-56-weapons-v5",
+  "sourcePin": "7c070aeba6a4c9c6e5b24ac115eaf16c8c2fbae3d7e24ad3ffa1d29781a1d1f3",
   "scenarios": [
     {
       "id": "MIXED_ATTRIBUTES",
-      "fingerprint": "PARTY:68:15:3:0:98:9:556:32:0:0:2:6:6:0:41"
+      "fingerprint": "PARTY:52:17:3:0:77:8:569:53:0:0:2:7:7:0:11"
     },
     {
       "id": "TEMP_REDUCTION",
-      "fingerprint": "PARTY:71:15:3:0:103:9:574:42:0:0:2:7:7:0:41"
+      "fingerprint": "PARTY:52:15:3:0:77:8:544:44:0:0:2:7:7:0:11"
     },
     {
       "id": "BOSS",
-      "fingerprint": "PARTY:105:22:3:0:134:9:857:75:0:0:2:10:10:0:41"
+      "fingerprint": "PARTY:68:22:3:0:93:9:886:76:0:0:2:10:10:0:11"
     },
     {
       "id": "MANY_UNITS",
-      "fingerprint": "PARTY:71:23:3:0:127:9:859:76:0:0:3:10:10:0:41"
+      "fingerprint": "PARTY:57:23:3:0:91:9:917:87:0:0:3:11:11:0:11"
     },
     {
       "id": "RIVAL",
-      "fingerprint": "PARTY:67:18:3:0:91:9:525:74:0:0:2:8:8:0:1"
+      "fingerprint": "PARTY:52:15:3:0:77:8:547:57:0:0:2:7:7:0:11"
     },
     {
       "id": "ZERO_HP_ENTRY",
-      "fingerprint": "PARTY:68:11:3:0:98:11:481:15:17:32:2:5:5:0:41"
+      "fingerprint": "PARTY:57:13:2:0:65:9:591:34:0:0:2:6:6:0:11"
     }
   ],
-  "updatedAt": "2026-08-30",
-  "reason": "sourcePin only. Slot-skill mastery was wired into the combat loadout path, which put HeadlessCombatLoadoutCatalogLogic.mlua -- a file inside the pin set -- under edit. Three things changed there: MasteryLevelForSkill resolves a per-slot mastery level from the snapshot, ApplyMasteryToResolution funnels every resolved skill through SkillMasteryScalingLogic, and ResolveSkillCandidate gained a trailing snapshot parameter that its nine in-file call sites now pass. The scaling cannot move fixture arithmetic for two independent reasons. First, SkillMasteryScalingLogic:ScaleHeadlessSkill returns the input table unchanged when the level is 1, so an untrained loadout is byte-identical by construction. Second, every scenario builds its party through HeadlessCombatUnitTargetLogic:BuildReadinessSnapshots(), which emits only characterId, level, power and stats -- neither snapshot.skillSlots nor snapshot.skillMastery is ever set, so MasteryLevelForSkill short-circuits to the neutral level before the scaler is even reached. Combat/ was otherwise untouched: no formula, no scratch field, no CSV in the pin set moved, and the four data files that back the pin are byte-identical. The fixture was re-run in Play after the change (RunDiagnostics; SUMMARY ok=true scenarios=6, every scenario match=true, dropped=0, aggregate CONTRACT all true) and all six fingerprints came back byte-identical to the previous measurement, so the expectations were NOT re-pinned."
+  "updatedAt": "2026-09-11",
+  "reason": "develop 전투 시스템 병합: 56칸 육각 보드, 양 팀 이동, 장비 사거리 및 MP 규칙. Maker에서 실제 전투 6개 시나리오를 각각 두 번 실행하여 cue 전체 결정성과 이동·사거리·점유·사망·예산 계약 통과 확인. ui 브랜치의 속성·저장·요청 수명 계약을 유지한 통합 결과로 갱신."
 }

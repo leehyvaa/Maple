@@ -2,7 +2,7 @@
 script NotificationBadgeProjectionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string BuildCountsJson(Entity owner)
-		local counts = { MAIL_UNCLAIMED = 0, SEASON_REWARD = 0, QUEST_REWARD = 0,
+		local counts = { MAIL_UNCLAIMED = 0, QUEST_REWARD = 0,
 			MARKET_ACTIVITY = 0, FACILITY_READY = 0, AUTO_EXPLORATION_DONE = 0 }
 		for _, mail in ipairs(_GeneralMailLogic:BuildSnapshot(owner) or {}) do
 			if mail.state ~= "CLAIMED" and mail.state ~= "EXPIRED" and mail.state ~= "REVOKED" then counts.MAIL_UNCLAIMED += 1 end
@@ -14,15 +14,8 @@ script NotificationBadgeProjectionLogic extends Logic
 				if mail.isRead ~= true then counts.MARKET_ACTIVITY += 1 end
 			end
 		end
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
-		local resourceData = resources ~= nil and resources:GetData() or nil
 		local pendingData = pending ~= nil and pending:GetData() or nil
-		if resourceData ~= nil then
-			local now = DateTime.UtcNow.Elapsed
-			if _SeasonRewardDomainLogic:NextClaimableTier(resourceData, "FREE", now) > 0 then counts.SEASON_REWARD += 1 end
-			if _SeasonRewardDomainLogic:NextClaimableTier(resourceData, "PREMIUM", now) > 0 then counts.SEASON_REWARD += 1 end
-		end
 		for _, row in ipairs(_ObjectiveProgressLogic:BuildSnapshot(owner) or {}) do
 			if row.state == "COMPLETABLE" then counts.QUEST_REWARD += 1 end
 		end

@@ -4,7 +4,7 @@ script PendingJobSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that pending-job support is registered before job mutations begin.
-		log("DE-ARCH PENDING_JOB_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PENDING_JOB_SUPPORT_READY") end
 	end
 	@ExecSpace("ServerOnly")
 	method table SupportBuildAutoFrozenSnapshot(table active, table snapshots, table matchedRivals, table dungeon,
@@ -19,7 +19,7 @@ script PendingJobSupportLogic extends Logic
 			closureWarningTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TICKS"),
 			closureUnstableTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TICKS"),
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
-			portOpenTick = _DungeonExplorationRulesLogic:GetPortOpenTick(dungeon.grade),
+			portOpenTick = _ExplorationRuleCatalogLogic:GetPortOpenTick(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
 		return { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v4",
 			userId = publicOwnerId, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots,
@@ -71,12 +71,11 @@ script PendingJobSupportLogic extends Logic
 			dungeonTheme = dungeon.themeId, nodeMapId = dungeon.nodeMapId,
 			directive = directive, strategyPlan = frozenSnapshot.strategyPlan,
 			rewardMode = rewardMode, seed = jobSeed,
-			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs, version = 1,
+			startedAtUtcMs = nowUtcMs, version = 1,
 			entryEnergyOperationId = energyOperationId,
 			snapshotStorageKey = "auto-snapshot:" .. jobId, dispatchStorageKey = dispatchStorageKey,
 			snapshot = { schemaVersion = 1, squadId = active.squadId, memberIds = active.memberIds },
 			transitionTrace = {
-				{ state = "DISPATCHED", atUtcMs = nowUtcMs },
 				{ state = "CLAIMABLE", atUtcMs = nowUtcMs }
 			}, result = { status = "PENDING" } }
 		log("DE-AUTO ROSTER_FROZEN squad=" .. tostring(squadId) .. " users=" .. tostring(matchedRivals.userCount)
@@ -124,7 +123,7 @@ script PendingJobSupportLogic extends Logic
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING", mutated = false }
 		end
-		local slotStatus = _SeasonPassEntitlementLogic:GetAutoSlotStatus(data, resourcesHandle:GetData(), nowUtcMs)
+		local slotStatus = _CommerceEntitlementLogic:GetAutoSlotStatus(data, resourcesHandle:CreateWorkingCopy(), nowUtcMs)
 		if slotStatus.available <= 0 then
 			return { ok = false, code = "AUTO_SLOT_FULL", mutated = false,
 			autoSlots = slotStatus }
@@ -145,7 +144,7 @@ script PendingJobSupportLogic extends Logic
 		end
 		local rivalBuild = self:SupportBuildAutoExplorationRivals(ownerEntity, active, snapshots, dungeon, data,
 			nowUtcMs, rivalSnapshotCandidates, directive, normalizedPlan)
-		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resourcesHandle:GetData(), nowUtcMs, false)
+		local dungeonConvenience = _CommerceEntitlementLogic:GetDungeonModifiers(resourcesHandle:CreateWorkingCopy(), nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.dungeonConvenience = dungeonConvenience
 		end
@@ -157,7 +156,7 @@ script PendingJobSupportLogic extends Logic
 			code = dungeonLayout.code or "NODE_LAYOUT_INVALID", mutated = false } end
 		dungeonLayout.weeklySeed = weeklySeed
 		dungeonLayout.weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation)
-		local frozenCollapseTick = _DungeonExplorationRulesLogic:GetCollapseTick(dungeon.grade)
+		local frozenCollapseTick = _ExplorationRuleCatalogLogic:GetCollapseTick(dungeon.grade)
 		if weeklyMutation.closureAccelerated == true then
 			frozenCollapseTick = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TICK"),
 				frozenCollapseTick - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TICKS"))
@@ -262,7 +261,7 @@ script PendingJobSupportLogic extends Logic
 		-- Indexes the character aggregate for lifecycle rules without changing its stored order.
 		local characterDataHandle = characterData
 		local result = {}
-		local data = characterDataHandle:GetData()
+		local data = characterDataHandle:CreateWorkingCopy()
 		for _, character in ipairs(data.characters) do
 			result[character.characterId] = character
 		end
@@ -273,7 +272,7 @@ script PendingJobSupportLogic extends Logic
 	method void SupportCommitCharacterMap(any characterData, table characterMap)
 		-- Commits lifecycle character mutations in stable characterId order.
 		local characterDataHandle = characterData
-		local data = characterDataHandle:GetData()
+		local data = characterDataHandle:CreateWorkingCopy()
 		local list = {}
 		for _, character in pairs(characterMap) do
 			table.insert(list, character)
@@ -281,7 +280,7 @@ script PendingJobSupportLogic extends Logic
 		table.sort(list, function(a, b) return a.characterId < b.characterId end)
 		data.characters = list
 		data.dataVersion += 1
-		characterDataHandle.PayloadJson = _HttpService:JSONEncode(data)
+		characterDataHandle:ReplaceData(data)
 	end
 	@ExecSpace("ServerOnly")
 	method table SupportStartLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
@@ -413,9 +412,19 @@ script PendingJobSupportLogic extends Logic
 			end
 		end
 		local characters = self:SupportBuildCharacterMap(characterData)
+		-- A failed weapon grant must leave the recruit job claimable, including its decoded cache.
+		if scoutClaimable then lifecycle = _HttpService:JSONDecode(_HttpService:JSONEncode(lifecycle)) end
 		local result = _FacilityLogic:ClaimJob(lifecycle, characters, jobId, DateTime.UtcNow.Elapsed, clientActionId)
 		if not result.ok then
 			return { ok = false, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		end
+		if not result.duplicate and result.job ~= nil and result.job.kind == "SCOUT" then
+			local recruited = characters[result.job.characterId]
+			local weapon = inventoryHandle:GrantRecruitWeapon(recruited)
+			if not weapon.ok then
+				return { ok = false, code = weapon.code, mutated = false, job = requestedJob }
+			end
+			if weapon.mutated then recruited.equipmentVersion = (recruited.equipmentVersion or 0) + 1 end
 		end
 		-- Retirement cleanup deliberately re-runs on a duplicate claim. Every mutation inside it is
 		-- keyed by jobId through the Once helpers, so a replay is idempotent, and re-entering the
@@ -634,7 +643,7 @@ script PendingJobSupportLogic extends Logic
 		if resources == nil then
 			return { ok = false, code = "RESOURCE_COMPONENT_MISSING" }
 		end
-		local slotStatus = _SeasonPassEntitlementLogic:GetAutoSlotStatus(
+		local slotStatus = _CommerceEntitlementLogic:GetAutoSlotStatus(
 			data, resourcesHandle:GetData(), DateTime.UtcNow.Elapsed)
 		if slotStatus.available <= 0 then
 			return { ok = false, code = "AUTO_SLOT_FULL" }
@@ -692,7 +701,7 @@ script PendingJobSupportLogic extends Logic
 		if acceleration == nil then
 			return { ok = false, code = "PROMOTION_ACCELERATOR_DATA_INVALID", mutated = false, job = job }
 		end
-		local resourceData = resources ~= nil and resourcesHandle:GetData() or nil
+		local resourceData = resources ~= nil and resourcesHandle:CreateWorkingCopy() or nil
 		if resourceData == nil or resourceData.wallet == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end

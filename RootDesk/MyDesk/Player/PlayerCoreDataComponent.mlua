@@ -9,7 +9,9 @@ script PlayerCoreDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
+		self.CachedJson = ""
+		self.CachedData = nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -28,12 +30,14 @@ script PlayerCoreDataComponent extends Component
 		-- Public identity migration runs before the registry hydrates this component,
 		-- so the current schema must always have both owner identifiers at this boundary.
 		local data = self:GetData()
-		return type(data) == "table" and data.schemaVersion == 1
+		return type(data) == "table" and data.schemaVersion == 2
 			and type(data.dataVersion) == "number" and data.dataVersion >= 1
 			and math.floor(data.dataVersion) == data.dataVersion
 			and data.initialized == true
 			and type(data.ownerProfileCode) == "string" and data.ownerProfileCode ~= ""
 			and type(data.publicOwnerId) == "string" and data.publicOwnerId ~= ""
+			and _PaidCrystalLedgerLogic:IsCount(data.resetEpoch)
+			and _PaidCrystalLedgerLogic:ValidateLedger(data.paidCrystalLedger)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -64,13 +68,40 @@ script PlayerCoreDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetExpeditionProgression()
+		return _ExpeditionProgressionDomainLogic:Project(self:GetData())
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GrantExpeditionExperience(table settlement, string rewardMode)
+		-- Core, Resources and the settlement receipt are owned by the caller's atomic UoW.
+		local data = self:CreateWorkingCopy()
+		if data == nil then return end
+		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		local resourceData = resources:CreateWorkingCopy()
+		local result = _ExpeditionProgressionDomainLogic:ApplySettlement(data, settlement, rewardMode)
+		if result.changed then
+			local energyGranted = _ExpeditionProgressionDomainLogic:ApplyLevelEnergy(resourceData, result, DateTime.UtcNow.Elapsed)
+			if energyGranted > 0 then
+				resources:ReplaceData(resourceData)
+				settlement.expeditionProgression.energyGranted = energyGranted
+				log("DE-EXPEDITION LEVEL_ENERGY amount=" .. tostring(energyGranted)
+					.. " current=" .. tostring(resourceData.energy.current))
+			end
+			self:ReplaceData(data)
+			log("DE-EXPEDITION LEVEL_XP from=" .. tostring(result.fromLevel)
+				.. " level=" .. tostring(result.level) .. " gained=" .. tostring(result.gainedXp))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean GrantEmblem(string emblemId)
 		-- Adds one event-granted mark to the account. Idempotent, because a mail claim or an
 		-- event grant can be retried and must not stack duplicate ids in the payload.
 		if emblemId == nil or emblemId == "" then
 			return false
 		end
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return false
 		end
@@ -84,7 +115,7 @@ script PlayerCoreDataComponent extends Component
 		end
 		table.insert(data.ownedEmblemIds, emblemId)
 		data.dataVersion = (data.dataVersion or 1) + 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		self.CachedJson = self.PayloadJson
 		self.CachedData = data
 		return true
@@ -95,7 +126,7 @@ script PlayerCoreDataComponent extends Component
 		-- Writes an already-validated identity onto the account payload. Validation lives in
 		-- ExpeditionProfileDomainLogic; this boundary only persists what it was handed so the
 		-- component keeps a single responsibility and cannot be talked into an unchecked name.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return false
 		end
@@ -104,10 +135,31 @@ script PlayerCoreDataComponent extends Component
 		-- Same convention as every other domain mutation: the payload version advances so a
 		-- concurrent reader cannot commit over this write with a stale copy.
 		data.dataVersion = (data.dataVersion or 1) + 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		self.CachedJson = self.PayloadJson
 		self.CachedData = data
 		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

@@ -273,4 +273,27 @@ script ExplorationRunQueryLogic extends Logic
 		return result
 	end
 
+	@ExecSpace("ServerOnly")
+	method boolean IsPlayerTerminalForSettlement(table party, table manual)
+		-- True only when the player party or the manual run itself has a real terminal cause.
+		-- Do not trust injuryCause alone while party.state is still ACTIVE (stale/partial markers).
+		-- Shared by finalizer, ValidatePayload, PrepareRunClaim, and NPC settlement scoping.
+		if manual ~= nil and manual.state == "TIMEOUT" then
+			return true
+		end
+		if party == nil then
+			return false
+		end
+		local state = party.state or ""
+		if state == "FINISHED_PORT" or state == "FINISHED_ESCAPE" or state == "FINISHED_CENTRAL_GATE"
+			or state == "FINISHED_BOSS" then
+			return true
+		end
+		if state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED" or state == "FORCED_RETIRED"
+			or state == "DEFEATED" then
+			return true
+		end
+		return false
+	end
+
 end

@@ -4,66 +4,104 @@ script GameRequestBridgeMarketLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that market-scoped bridge routing is registered before RPC handling begins.
-		log("DE-ARCH GAME_REQUEST_BRIDGE_MARKET_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_MARKET_READY") end
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetMarketReleaseQuote(GameRequestBridgeComponent s, string characterId, string requestId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchRead(s, "MarketReleaseQuote", userId, requestId, function()
-			return _TransferMarketApplicationLogic:GetReleaseQuote(s.Entity, characterId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetMarketReleaseQuote", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "MarketReleaseQuote", userId, requestId, function()
+				return _TransferMarketApplicationLogic:GetReleaseQuote(s.Entity, characterId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestReleaseCharacter(GameRequestBridgeComponent s, string characterId, integer expectedVersion, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId)
-			return
-		end
-		s:SendApplicationResult("ReleaseCharacter", _TransferMarketApplicationLogic:ReleaseCharacter(
-			s.Entity, characterId, expectedVersion, clientActionId), userId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestReleaseCharacter", function()
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
+			if authCode ~= "OK" then
+				s:SendLegacyResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId)
+				return
+			end
+			s:SendApplicationResult("ReleaseCharacter", _TransferMarketApplicationLogic:ReleaseCharacter(
+				s.Entity, characterId, expectedVersion, clientActionId), userId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestQueryTransferMarket(GameRequestBridgeComponent s, string requestId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchRead(s, "QueryTransferMarket", userId, requestId, function()
-			return _TransferMarketApplicationLogic:QueryMarket(s.Entity)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestQueryTransferMarket", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "QueryTransferMarket", userId, requestId, function()
+				return _TransferMarketApplicationLogic:QueryMarket(s.Entity)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPlaceTransferBid(GameRequestBridgeComponent s, string listingId, integer amount, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "PlaceTransferBid", userId, clientActionId, function()
-			return _TransferMarketApplicationLogic:PlaceBid(
-				s.Entity, listingId, math.max(0, amount), clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ listingId, amount, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(amount) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPlaceTransferBid", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "PlaceTransferBid", userId, clientActionId, function()
+				return _TransferMarketApplicationLogic:PlaceBid(
+					s.Entity, listingId, amount, clientActionId)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetMarketMailbox(GameRequestBridgeComponent s, string requestId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetMarketMailbox", userId, requestId, function()
-			local result = _TransferMarketApplicationLogic:QueryMailbox(s.Entity)
-			if result.ok and result.payloadJson ~= nil and result.payloadJson ~= "" then
-				local payload = _HttpService:JSONDecode(result.payloadJson)
-				payload.source = "MARKET"
-				payload.requestId = requestId
-				result.payloadJson = _HttpService:JSONEncode(payload)
-			end
-			return result
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetMarketMailbox", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchRead(s, "GetMarketMailbox", userId, requestId, function()
+				local result = _TransferMarketApplicationLogic:QueryMailbox(s.Entity)
+				if result.ok and result.payloadJson ~= nil and result.payloadJson ~= "" then
+					local payload = _HttpService:JSONDecode(result.payloadJson)
+					payload.source = "MARKET"
+					payload.requestId = requestId
+					result.payloadJson = _HttpService:JSONEncode(payload)
+				end
+				return result
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestReadMarketMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ReadMarketMail", userId, clientActionId, function()
-			return _TransferMarketApplicationLogic:MarkMailRead(s.Entity, mailId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ mailId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestReadMarketMail", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ReadMarketMail", userId, clientActionId, function()
+				return _TransferMarketApplicationLogic:MarkMailRead(s.Entity, mailId)
+			end)
 		end)
 	end
 

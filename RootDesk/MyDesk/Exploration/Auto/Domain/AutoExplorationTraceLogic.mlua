@@ -29,6 +29,7 @@ script AutoExplorationTraceLogic extends Logic
 		end
 		table.insert(run.decisionTrace, { turn = run.turn, partyId = partyId,
 			command = command, argument = argument, stop = stop, reason = reason or "",
+			resourceSnapshot = _ExplorationResourceDeltaDomainLogic:CaptureReplay(run),
 			memberHpSummary = self:BuildPlayerMemberHpSummary(run, partyId) })
 	end
 
@@ -87,6 +88,7 @@ script AutoExplorationTraceLogic extends Logic
 		table.insert(run.decisionTrace, { schemaVersion = 2, traceKind = "AUTO_ENCOUNTER", turn = run.turn,
 			partyId = party.partyId, otherPartyId = other.partyId, command = "AUTO_ENCOUNTER",
 			argument = detail.action, stop = stop, reason = detail.reason,
+			resourceSnapshot = _ExplorationResourceDeltaDomainLogic:CaptureReplay(run),
 			memberHpSummary = self:BuildPlayerMemberHpSummary(run, party.partyId),
 			actionScores = _AsyncSnapshotLogic:CopyValue(detail.scores or {}),
 			eligibleActions = _AsyncSnapshotLogic:CopyValue(detail.eligibleActions or {}),

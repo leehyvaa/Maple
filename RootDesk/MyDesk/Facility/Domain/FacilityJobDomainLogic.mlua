@@ -287,6 +287,7 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimJob_HandleRetire(table state, table characters, table character, table job, integer nowUtcMs)
+		-- Ends active-member progression before converting the retiree into a reward or instructor.
 		local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
 		if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
 			and state.instructors[assignedInstructorId].assignedCharacterId == character.characterId then
@@ -296,6 +297,8 @@ script FacilityJobDomainLogic extends Logic
 		character.instructorId = ""
 		character.runLockId = ""
 		character.retired = true
+		character.loyalty = nil
+		character.favorability = nil
 		local rewardKind = _CharacterLifecycleCatalogLogic:NormalizeRetirementRewardKind(job.retirementRewardKind)
 		local reward = _FacilityTrainingPolicyLogic:BuildRetirementReward(character, rewardKind)
 		if rewardKind == "INSTRUCTOR" then

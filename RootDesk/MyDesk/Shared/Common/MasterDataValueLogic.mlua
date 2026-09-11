@@ -3,14 +3,13 @@ script MasterDataValueLogic extends Logic
 
 	method any CopyValue(any value)
 		-- Master-data caches never escape by reference.
-		if type(value) ~= "table" then
-			return value
+		local function copy(current)
+			if type(current) ~= "table" then return current end
+			local result = {}
+			for key, child in pairs(current) do result[key] = copy(child) end
+			return result
 		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:CopyValue(child)
-		end
-		return result
+		return copy(value)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -45,7 +44,9 @@ script MasterDataValueLogic extends Logic
 				return count > 0 and result or nil
 			end
 			for key, child in pairs(current) do
-				local safeChild = type(key) == "string" and copy(child) or nil
+				-- `and copy(child) or nil` erased a valid false boolean from stored objects.
+				local safeChild = nil
+				if type(key) == "string" then safeChild = copy(child) end
 				if safeChild ~= nil then
 					result[key] = safeChild
 					count += 1
@@ -77,7 +78,8 @@ script MasterDataValueLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
 		-- Accepts only finite whole numbers from integer-authored data cells.
-		return type(value) == "number" and value == value and value == math.floor(value)
+		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+			and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")

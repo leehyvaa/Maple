@@ -83,6 +83,12 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			},
 			RESOURCE_OPERATION_HISTORY_MAX = {
 				sortOrder = 14, unit = "COUNT", minimum = 1, maximum = 10000
+			},
+			RPC_TOTAL_MAX_CALLS = {
+				sortOrder = 15, unit = "COUNT", minimum = 1, maximum = 1000
+			},
+			RPC_TOTAL_REFILL_PER_SECOND = {
+				sortOrder = 16, unit = "COUNT", minimum = 1, maximum = 1000
 			}
 		}
 	end
@@ -112,13 +118,15 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		local seenSortOrders = {}
 		for row = 1, data:GetRowCount() do
 			local functionName = data:GetCell(row, "functionName") or ""
+			local logicName = data:GetCell(row, "logicName") or ""
 			local maxCalls = tonumber(data:GetCell(row, "maxCalls"))
 			local refillPerSecond = tonumber(data:GetCell(row, "refillPerSecond"))
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local maintainerNote = data:GetCell(row, "maintainerNote") or ""
 			if functionName == "" or #functionName > 96 or maintainerNote == ""
 				or string.match(functionName, "^Request[%w_]+$") == nil
-				or specs[functionName] ~= nil then
+				or specs[functionName] ~= nil or #logicName > 96
+				or string.match(logicName, "^GameRequestBridge[%w_]+Logic$") == nil then
 				return nil
 			end
 			if not _MasterDataValueLogic:IsInteger(maxCalls) or maxCalls < 1 or maxCalls > 100 then
@@ -134,7 +142,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			end
 			seenSortOrders[sortOrder] = true
 			specs[functionName] = {
-				functionName = functionName,
+				functionName = functionName, logicName = logicName,
 				maxCalls = maxCalls,
 				refillPerSecond = refillPerSecond,
 				sortOrder = sortOrder
@@ -327,103 +335,10 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetRequestBridgeLogicName(string functionName)
-		-- Maps each Request* RPC onto the Logic script that owns the @ExecSpace("Server") method.
-		if functionName == "RequestGrantStarterBundle" or functionName == "RequestPersist" then
-			return "GameRequestBridgeTutorialLogic"
-		end
-		if functionName == "RequestSummary" then return "GameRequestBridgeNotificationLogic" end
-		if functionName == "RequestSetAudioSettings" then return "GameRequestBridgeAudioLogic" end
-		if functionName == "RequestSetDisplaySettings" then return "GameRequestBridgeDisplayLogic" end
-		if functionName == "RequestGetLiveOps" or functionName == "RequestGetObjectives"
-			or functionName == "RequestClaimObjective" or functionName == "RequestClaimAllObjectives"
-			or functionName == "RequestGetPriority2Features" or functionName == "RequestGetGeneralMail"
-			or functionName == "RequestReadGeneralMail" or functionName == "RequestClaimGeneralMail"
-			or functionName == "RequestClaimAllGeneralMail" or functionName == "RequestStartDialog"
-			or functionName == "RequestAdvanceDialog" or functionName == "RequestCancelDialog"
-			or functionName == "RequestExecuteOperatorCommand" or functionName == "RequestGetOperatorCommands"
-			or functionName == "RequestGetOperatorCandidates" or functionName == "RequestAcceptQuest"
-			or functionName == "RequestAbandonQuest" or functionName == "RequestTrackQuest" then
-			return "GameRequestBridgeFeatureLogic"
-		end
-		if functionName == "RequestLoad" then
-			return "GameRequestBridgeSessionLogic"
-		end
-		if functionName == "RequestQueryEndgame" or functionName == "RequestPublishPublicSnapshot" then
-			return "GameRequestBridgeEndgameLogic"
-		end
-		if functionName == "RequestGetMarketReleaseQuote" or functionName == "RequestReleaseCharacter"
-			or functionName == "RequestQueryTransferMarket" or functionName == "RequestPlaceTransferBid"
-			or functionName == "RequestGetMarketMailbox" or functionName == "RequestReadMarketMail" then
-			return "GameRequestBridgeMarketLogic"
-		end
-		if functionName == "RequestGetConvenience" or functionName == "RequestGetShop"
-			or functionName == "RequestPurchaseShopProduct" or functionName == "RequestClaimFirstEscapeReward"
-			or functionName == "RequestClaimSeasonPass" or functionName == "RequestSetHomeCosmetic"
-			or functionName == "RequestGetSeason" or functionName == "RequestPurchaseSeasonCosmetic"
-			or functionName == "RequestRegisterSeason" or functionName == "RequestRegisterChampionsRoster"
-			or functionName == "RequestJoinChampionsQueue" or functionName == "RequestLeaveChampionsQueue"
-			or functionName == "RequestSubmitChampionsRound" then
-			return "GameRequestBridgeSeasonLogic"
-		end
-		if functionName == "RequestGetLeague" or functionName == "RequestGetLeagueEntry"
-			or functionName == "RequestStartLeagueMatch" or functionName == "RequestRechargeLeagueTicket"
-			or functionName == "RequestAcknowledgeLeagueSettlement" then
-			return "GameRequestBridgeLeagueLogic"
-		end
-		if functionName == "RequestGetExpeditionProfile"
-			or functionName == "RequestSetExpeditionProfile" then
-			return "GameRequestBridgeProfileLogic"
-		end
-		if functionName == "RequestCreateAlliance" or functionName == "RequestDonateAlliance"
-			or functionName == "RequestGetAlliance" or functionName == "RequestJoinAlliance"
-			or functionName == "RequestLeaveAlliance" or functionName == "RequestAttendAlliance"
-			or functionName == "RequestCompleteAllianceMission" or functionName == "RequestPurchaseAllianceShop"
-			or functionName == "RequestDispatchAllianceWar" or functionName == "RequestClaimAllianceWar"
-			or functionName == "RequestGetAllianceSocial" or functionName == "RequestSendAllianceChat"
-			or functionName == "RequestSetAllianceNotice" or functionName == "RequestUnlockSelectAllianceIdentity"
-			or functionName == "RequestTransferAllianceOwnership" then
-			return "GameRequestBridgeAllianceLogic"
-		end
-		if functionName == "RequestGetLifecycle" or functionName == "RequestStartLifecycleJob"
-			or functionName == "RequestClaimLifecycleJob" or functionName == "RequestUpgradeLifecycleFacility"
-			or functionName == "RequestCancelLifecycleJob" or functionName == "RequestAssignLifecycleInstructor"
-			or functionName == "RequestUnassignLifecycleInstructor" or functionName == "RequestStartRetirement"
-			or functionName == "RequestStartRetirementWithReward" or functionName == "RequestAcceleratePromotionJob"
-			or functionName == "RequestSetScoutPreference" then
-			return "GameRequestBridgeFacilityLogic"
-		end
-		if functionName == "RequestStartRun" or functionName == "RequestChooseNode"
-			or functionName == "RequestManualCommand" or functionName == "RequestClaimResult"
-			or functionName == "RequestStartAutoExploration" or functionName == "RequestGetAutoExploration"
-			or functionName == "RequestClaimAutoExploration" or functionName == "RequestCancelAutoExploration"
-			or functionName == "RequestGetRunHistory" or functionName == "RequestStartPracticeAutoExploration"
-			or functionName == "RequestAccelerateAutoExploration" or functionName == "RequestAcknowledgeAutoExploration"
-			or functionName == "RequestGetManualRunDetail" or functionName == "RequestGetManualReplay" then
-			return "GameRequestBridgeExplorationLogic"
-		end
-		if functionName == "RequestSetSquad" or functionName == "RequestSetSpecialFormation"
-			or functionName == "RequestEquipItem" or functionName == "RequestSwapEquipment"
-			or functionName == "RequestUnequipItem"
-			or functionName == "RequestDismantleEquipment" or functionName == "RequestApplyMagicEngraving"
-			or functionName == "RequestApplyChaosEngraving" or functionName == "RequestApplyTargetedEngraving"
-			or functionName == "RequestApplyEngravingRefine"
-			or functionName == "RequestPrepareChaosEngraving" or functionName == "RequestResolveChaosEngraving"
-			or functionName == "RequestUseSkillStone" or functionName == "RequestUseAwakeningStone"
-			or functionName == "RequestUseMasteryStones"
-			or functionName == "RequestUseInjuryRemedy" or functionName == "RequestExchangeSkillFragments"
-			or functionName == "RequestSetGrowthPolicy" or functionName == "RequestSetCustomGrowthPolicy"
-			or functionName == "RequestResolveLevelUp" or functionName == "RequestResolveLevelUpWithBooster"
-			or functionName == "RequestResolveSkillChoice" or functionName == "RequestRejectSkillChoice"
-			or functionName == "RequestCharacterMetaSnapshot" or functionName == "RequestCharacterMetaRename"
-			or functionName == "RequestCharacterMetaCustomize" or functionName == "RequestCharacterMetaInteract"
-			or functionName == "RequestCharacterMetaPersonality"
-			or functionName == "RequestCharacterMetaInstructorTendency"
-			or functionName == "RequestCharacterMetaInstantScout" then
-			return "GameRequestBridgeCharacterLogic"
-		end
-		-- No prefix fallback: an unmapped Request* must fail readiness in ConfigureBridgeRateLimits
-		-- rather than silently receive another Logic's rate limit.
-		return ""
+		-- The CSV owns each endpoint's native registration target; the release audit compares it with actual declarations.
+		if not self:EnsureLoaded() then return "" end
+		local spec = self.RequestRateLimitSpecsByFunction[functionName or ""]
+		return spec ~= nil and spec.logicName or ""
 	end
 
 	@ExecSpace("ServerOnly")

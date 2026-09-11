@@ -21,13 +21,13 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes persistence bootstrap write batch logic and its owned runtime resources.
-		log("DE-ARCH PERSISTENCE_BOOTSTRAP_BATCH_READY pattern=UnitOfWork scope=login")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PERSISTENCE_BOOTSTRAP_BATCH_READY pattern=UnitOfWork scope=login") end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table NewBatch()
 		-- Creates an empty bootstrap write batch for one login attempt.
-		return { values = {}, keys = {}, stages = {} }
+		return { values = {}, keys = {}, stages = {}, invalid = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -40,6 +40,7 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 	method void Stage(table batch, table values, table keys, string stage)
 		-- Stages one bootstrap stage's encoded values; a repeated key keeps the newest encoding.
 		if batch == nil or values == nil or keys == nil then
+			if batch ~= nil then batch.invalid = true end
 			log_error("DE-PH3 BOOTSTRAP_STAGE_INPUT_INVALID stage=" .. tostring(stage))
 			return
 		end
@@ -47,6 +48,7 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		for _, key in ipairs(keys) do
 			local value = values[key]
 			if value == nil or value == "" then
+				batch.invalid = true
 				-- A stage that names a key but produces no value previously reached storage as a
 				-- nil and surfaced only as an opaque save-code mismatch.
 				log_error("DE-PH3 BOOTSTRAP_STAGE_VALUE_MISSING stage=" .. tostring(stage)

@@ -11,7 +11,6 @@ const files = [
   "ui/MailboxUI.ui",
   "ui/ManualExplorationUI.ui",
   "ui/PopupGroup.ui",
-  "ui/SeasonPassUI.ui",
   "ui/ShopUI.ui",
   "ui/SkillChoiceUI.ui",
   "ui/TransferMarketUI.ui",

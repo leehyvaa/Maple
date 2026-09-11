@@ -573,6 +573,12 @@ for (let i = 1; i <= 8; i++) {
   props[`PickerItem${i}Highlight`] = `ScreenRoot/ScrollPickerPopup/Window/GridContainer/Item${i}/HighlightBorder`;
 }
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
 b.write(UI_PATH, {
   lint: true,
   strict: true,

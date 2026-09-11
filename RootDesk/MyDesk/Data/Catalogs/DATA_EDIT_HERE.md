@@ -14,7 +14,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 |---|---|
 | 캐릭터 이름·생성 확률·스탯·외형 후보 | `CharacterNamePoolData.csv`, `CharacterGenerationRuleData.csv`, `ScoutGenerationBandData.csv`, `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` |
 | 캐릭터 이름 금칙어·비교 방식 | `CharacterReservedNameData.csv` |
-| 캐릭터 관계 레벨·관계 보상·명예의 전당 | `CharacterRelationshipLevelData.csv`, `CharacterRelationshipRuleData.csv` |
+| 현역 대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 교관 충성도·은퇴기록 충성도 보존 없음. 레벨·대화·효과 없음 |
 | 탐험 편성 프리셋 슬롯 수·정원·완성 인원 | `SquadRuleData.csv` |
 | 탐험대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다 |
 | 탐험대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다 |
@@ -36,19 +36,19 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData.csv`. 같은 키는 `cooldownMs` 안이면 무시하고, 활성 흔들림보다 낮은 우선순위는 교체하지 않는다. `UI_ERROR_LIGHT`는 로컬 패널 API만 두고 전면 연결하지 않는다 |
 | 선택형 대화 좌·우 참여자 | `DialogParticipantData.csv`. 같은 `dialogId`의 LEFT·RIGHT 행에 에셋을 채우고 둘 다 `enabled=true`로 켜야 2인 모듈이 활성화된다. 한쪽만 켜면 카탈로그가 거부한다. 현재 `INTRO` 두 행은 재사용 템플릿으로 남기되 둘 다 `false`다. 대사는 `DialogScriptData.speakerSlot`(기존 열 뒤에 추가. 중간에 끼우면 `nextScriptId`/`choiceJson`이 밀린다) |
 | 계정 접근성 `displaySettings` | 플레이어 `Resources` 안의 versioned object. `audioSettings`에 섞지 않는다 |
-| 최상위 화면 전환 preset·`loadingMode`(`NONE`/`DATA`/`SCENE`)·활성 여부 | `UITransitionRouteData.csv`. 로컬 화면·리플레이·결과·대화는 `NONE`, 서버 데이터 진입은 `DATA`. `SCENE`은 실제 맵·씬 전환용 허용값이며 현재 행은 없다. `presetKey`를 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK`로 두면 검은 화면 대신 그 스타일이 재생되고 `loadingMode`·팁은 쓰이지 않는다. 로딩 팁을 유지해야 하는 큰 전환(전투·탐험 진입·종료)은 `CROSS_FADE`/`QUICK`으로 남긴다 |
+| 일반 최상위 화면 전환 | `UITransitionRouteData.csv` 등록 액션은 크기와 무관하게 로컬 FADE_OUT/FADE_IN 우선. 기존 preset/loadingMode는 호환 필드이며 전체 로딩 표시 조건이 아님 |
 | UI 모션 preset 수치(재생 채널·시간·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX) | `UIMotionPresetData.csv`. 화면 진입·닫기·팝업·배너·스킬 카드·보상·화면 전환이 모두 이 표만 읽는다. `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가한다. `channels`는 `SCALE`/`SCALE_X`/`SCALE_Y`/`ALPHA`/`OFFSET`을 `|`로 잇고, `easeKind`는 `LINEAR`/`OUT_QUAD`/`IN_QUAD`/`OUT_CUBIC`/`IN_OUT_CUBIC`/`OUT_BACK`만 쓴다. 화이트리스트 밖 토큰·범위 밖 수치·중복 `presetId`는 `DE-DATA UI_MOTION_PRESET_CATALOG_INVALID`로 **카탈로그 전체 로드를 거부**하므로 한 행만 잘못 고쳐도 UI 모션이 통째로 죽는다 |
 | UI 모션 자체 색(페이지 넘김 배경색 등) | `UIMotionColorData.csv`. `r`/`g`/`b`/`a` 0~1. 현재 행은 `PAGE_TURN_PAGE` 하나뿐이며, authored 스프라이트 색으로 충분한 연출은 여기에 행을 만들지 않는다 |
-| 규칙 도감 주제 | `HelpTopicData.csv` |
-| 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv` |
+| 규칙 도감 주제 | `HelpTopicData.csv`: 전투·기여도·탈출 규칙 3개와 스카우트·자동 탐험 규칙 2개로 총 5개. 문구는 `LocaleAdventureData.csv`의 `ui.autobattler.help.*` |
+| 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv`: 전투 리포트 1개와 스카우트·자동 탐험 도움말 2개로 총 3개 |
 | UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
-| 전환 로딩 팁 문구 | `LoadingTipData.csv` |
-| 로딩 팁이 다음 팁으로 넘어가는 간격 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS` |
+| 최초 실행·탐험 진입 일러스트와 팁 | `LoadingScreenData.csv`, `LoadingTipData.csv`, `LocaleAdventureData.csv`의 `ui.loading.*`. 아래 로딩 편집 계약 참고 |
+| 구 전환 presenter의 팁 회전 간격(호환) | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS`. 현재 IllustratedLoadingLogic은 시작 시 한 팁을 선택하며 이 간격을 사용하지 않음 |
 | 상황형 조언 trigger·cooldown·복귀 action | `ContextAdviceData.csv`. 본편 `TutorialStepData`와 섞지 않는다 |
 | 수동 탐험 사건·선택 결과 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`. `ManualExplorationActivityPresenterLogic`에 한국어를 직접 두지 않는다 |
 | 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
-| 메뉴 빨간 점 parent/source 연결 | `NotificationBadgeData.csv` (`DOT` 고정, 시장 결과는 `MENU_SOCIAL`) |
-| 온보딩 12단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령) |
+| 메뉴 알림 주황색 점 parent/source 연결 | `NotificationBadgeData.csv` (`DOT` 고정, 시장 결과는 `MENU_SOCIAL`). 크기·색·버튼 자식 배치는 `ASSET_EDIT_HERE.md` 참조 |
+| 온보딩 10단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령). 마지막 `CONFIRM_MEMBERS`는 `OPEN_MANUAL` 진입으로 완료한다 |
 | 부상 결과·저항·승급 XP·은퇴 점수와 보상 | `InjuryOutcomeData.csv`, `CharacterLifecycleRuleData.csv`, `PromotionProgressionData.csv`, `RetirementGrowthRuleData.csv`, `RetirementRewardRuleData.csv` |
 | 여러 도메인이 공유하는 UTC 일·주 단위 | `CalendarRuleData.csv` |
 | 던전 목록·노드·연결·그래프 | `DungeonCatalogData.csv`, `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
@@ -64,21 +64,23 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 마나석 자동 환전 | `SettlementRuleData.csv`의 `MANA_STONE_EXCHANGE_RATES` (하급/중급/상급 100/1,000/10,000 메소). 보전율 적용 후 수량을 환전하고 cargo 영수증으로 경험치 수량을 보존한다 |
 | 상위 등급 마나석 추가 드롭 | `ExplorationNumericRuleData.csv`의 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP` (현재 400bp, 허용 300~500bp). 하급/중급 몬스터 대상이며 보상 감쇠 전투는 제외 |
 | 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
-| 계수 자원·상점·entitlement 검증·시즌·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `SeasonPassRuleData.csv`, `SeasonRewardData.csv`, `ChampionsRewardData.csv` |
+| 계수 자원·상점·entitlement 검증·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `CommerceRuleData.csv`, `ChampionsRewardData.csv` |
 | 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
-| 플레이어 저장 key·스키마·크기 제한 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트). 현재 ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
+| 플레이어 저장 key·스키마·크기·보존 정책 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트) 및 필수 `lifecyclePolicy`. 현재 PlayerCore schema 2는 65536/131072, ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
-| RPC rate limit | `RequestRateLimitData.csv` |
+| RPC 함수별 제한·선언 Logic 매핑 | `RequestRateLimitData.csv` (functionName, logicName, maxCalls, refillPerSecond) |
 | 튜토리얼 대상 재시도·타임아웃 | `UIPresentationRuleData.csv`의 `TUTORIAL_TARGET_RETRY_SECONDS`, `TUTORIAL_TARGET_TIMEOUT_SECONDS` |
 | DATA route의 최소 전환 유지 시간 | `UIPresentationRuleData.csv`의 `UI_TRANSITION_DATA_HOLD_SECONDS` |
 | UI 모션 틱 간격·배너/스킬 카드 유지 시간·숫자 카운트업 시간 | `UIPresentationRuleData.csv`의 `UI_MOTION_*` 행. 틱을 코드 리터럴로 두지 않으므로 저사양 대응은 이 값으로 조절한다 |
 | UI 문구와 번역 | 도메인별 `Locale*Data.csv` 8개(key prefix로 파일 결정)와 `ContentLocaleKeys.csv` |
 | 서버가 생성하는 우편·소대명·판정 문구 | `SystemTextData.csv` |
 | RUID와 렌더러 계약 | `ASSET_EDIT_HERE.md` |
+
+저장 항목 추가 시 `lifecyclePolicy`를 반드시 지정합니다(`PRESERVE`/`SELECTIVE`/`RESET`/`DRAIN`/`REVIEW`). 보존 여부가 미정이면 `REVIEW`로 두며, 정책 누락은 서버 준비 검증을 실패시킵니다. 분류만으로 리셋은 실행되지 않습니다. 상품 ID·저장 키·기존 codec alias는 출시 후 재사용하거나 재해석하지 않습니다. 유료 차원 결정의 과거 지급량은 현재 상품 CSV가 아니라 `PlayerCore.paidCrystalLedger` 및 `PaidCrystalV1:*` 영수증이 정본입니다. 자세한 이관·확장 규칙은 [저장 확장 계약](../../../../Docs/GDD_Appendices/02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장)를 참조합니다.
 
 `SharedStoragePolicyData.csv`의 `MARKET_MAX_CAS_RETRIES`는 충돌 시 애플리케이션이 다시 시도할 운영값입니다. 반면 `MARKET_STORAGE_NAME`과 `MARKET_STATE_KEY`는 영구 데이터 주소 계약이므로 출시 후 단순 이름 교체처럼 바꾸면 안 됩니다. 새 주소로 데이터를 먼저 이관하고 같은 배포에서 값을 바꿉니다. MSW DataStorage 결과 코드 `1000002`(미존재), `2000000`(충돌)은 플랫폼 프로토콜 계약이라 이 CSV의 운영값으로 넣지 않습니다.
 
@@ -114,7 +116,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `category`는 상점 탭(`CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
 - locale key 4개가 필요합니다: `shop.product.<소문자 productId>.name` / `.description` / `.grant`, 그리고 지급 아이템 이름인 `shop.wallet.<소문자 grantItemId>`. 마지막 키는 `tools/msw/audit_localization.cjs`가 상점 행마다 강제하며 없으면 `LOCALE_SHOP_GRANT_KEY_MISSING:<grantItemId>`로 실패합니다. 접두사가 `wallet`인 건 과거 이름이 남은 것이고, 지금은 창고 아이템에도 같은 접두사를 씁니다 — 키 전체를 개칭하면 로케일 표와 키 레지스트리만 대량으로 흔들리고 검증 대상은 그대로여서 그대로 뒀습니다.
 - `grantItemId`가 원장에 없으면 `MonetizationCatalogLogic`이 시작 시 로드를 거부합니다. 오타는 플레이어가 사서 아무것도 못 받는 대신 부팅에서 걸립니다.
-- `MONTHLY`·`SEASON_PREMIUM`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `SeasonPassApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
+- `MONTHLY`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `CommerceApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
 
 유저에게 아이템을 복구해 줄 때는 우편을 씁니다.
 
@@ -132,7 +134,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 표 | PK/FK | 사람이 수정하는 내용 |
 |---|---|---|
 | `EquipmentCatalogData.csv` | PK `templateId` | canonical 장비 정의, slot, 레벨, 전투 수치, `optionsJson`, 행별 기존 `legacyAlias` |
-| `EquipmentAliasData.csv` | PK `alias`; FK `templateId` → `EquipmentCatalogData.templateId` | 추가 구버전·호환 ID를 canonical 장비로 연결 |
+| `EquipmentAliasData.csv` | PK `alias`; FK `templateId` → `EquipmentCatalogData.templateId` | 구버전·호환 ID 및 신규 영입 무기 선택용 별칭을 canonical 장비로 연결 |
 | `ResourceLedgerData.csv` | PK `itemId` | 모든 계수 자원의 종류, 물리 저장 위치(`store`), 의미 태그(`category`), 최초 수량, Maker 테스트 하한, 표시 순서 |
 | `EquipmentDismantleRewardData.csv` | 복합 PK `(equipmentLevel, rewardId)`; FK `rewardId` → `ResourceLedgerData.itemId` | 장비 레벨별 분해 보상과 지급량 |
 
@@ -172,12 +174,13 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
    - `phase`: `COST`(지불) · `SUCCESS` · `FAILURE` · `MAJOR_FAILURE`
    - `seq`: 같은 `choiceId`+`phase` 안의 적용 순서. 파일 전역에서 중복되지 않아야 합니다.
    - 예: 보급품 +25 → `op=SUPPLY_FLAT`, `value=25` / 초록석 4~6개 → `op=RESOURCE_RANGE`, `resourceId=low_ore`, `value=4`, `valueMax=6`
+   - 기동력 +2를 12틱 유지: `op=MOBILITY_FLAT`, `value=2`, `count=12`. 이번 탐험 내내 +1: `value=1`, `count=0`. 두 열 모두 정수이며 `count`는 음수 불가입니다. 효과는 합산되며 만료 시 실제 감소량을 HUD에 표시합니다.
 2. `node tools/msw/builders/build_event_effect_data.cjs --publish`로 JSON 열을 재생성합니다(인수 없이 실행하면 dry run).
 3. `node tools/msw/audit_canonical_dungeon_content.cjs`로 op 이름·필수 파라미터·FK를 검사합니다.
 4. Maker에서 `refresh` 후 밑드 로그를 확인합니다.
 
 확률·배율(`rate`)은 `0.12 = 12%`처럼 소수로 적습니다 — 이 표는 basis point가 아니니 유의하세요.
-허용 op 29종과 각각의 필수 열은 부록 14 §2.4에 정본이 있습니다. 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
+허용 op 32종과 각각의 필수 열은 부록 14의 이벤트 효과 표에 정본이 있습니다. 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
 `WEIGHTED_REWARD`는 하위 효과 행이 `parentSeq`로 부모 `seq`를 가리키고 `weight`로 추첨 가중치를 가집니다.
 
 위 파생 표와 알림을 재구성할 때는 `node tools/msw/builders/build_dungeon_hidden_boss_data.cjs`를 실행한 뒤 `node tools/msw/audit_canonical_dungeon_content.cjs`로 FK·커버리지·A/B 구성을 검사합니다.
@@ -232,6 +235,66 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 
 현재 전투는 `PlacementCombatGridLogic`의 56칸 육각 보드와 미장착 1칸 + 장비 `rangeBonusCells` 사거리를 사용합니다. 기존 무기 reach·x축 스폰·후퇴 수치를 수정해도 배치 전투의 캐릭터 사거리나 위치는 바뀌지 않습니다. 기본 공격력·공격 주기·스킬·피해·회복·상태 수치는 기존 데이터가 계속 소유합니다. 몬스터의 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS`를 기준으로 감속을 반영합니다.
 
+## 출시 보안 정책과 판매 종료 상품
+
+RequestRateLimitData는 실제 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다(`5f2e88ed`: 각각 124개). 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
+
+PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
+
+WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enabled만 false로 전환하고 행과 productId·grantItemId·grantQuantity를 유지합니다. 서버는 disabled CHARGE 정의도 구매 이행용 인덱스에 남겨 지연/중복 결제 콜백을 처리합니다. 과거 SKU ID 재사용이나 지급 정의 변경은 금지하며 새 상품은 새 ID로 등록합니다. 기존 영수증의 실지급량은 현재 카탈로그 수량으로 재계산하지 않습니다.
+
+
+탐험 가속권 및 개인 거점 장식은 폐지했다. 해당 상품·재화·장식 카탈로그·지급 규칙을 재생성하지 않는다. `AllianceShopData`는 판매 항목이 없어 헤더만 있으며 manifest 최소 행 수 0을 허용한다.
+
+월정액의 자동 슬롯 추가 혜택 및 자동 탐험 시간 상·하한 규칙은 폐지했다. `PersistenceCodecAliasData`의 `autoSlotBonus` 두 항목은 이미 저장된 압축 키의 해석을 위한 고정 사전이므로 삭제·재번호화하지 않는다. 신규 혜택 계산 및 클라이언트 응답에는 이 필드를 생성하지 않는다.
+
+## 원정대 레벨 경험치 (임시 밸런스)
+
+`SettlementRuleData.csv`의 `EXPEDITION_SETTLEMENT_XP=10`은 일반 수동·자동 탐험 결산 1회당 계정 XP다. `EXPEDITION_LEVEL_XP_STEP=100`은 다음 레벨까지 `현재 레벨 × 이 값`을 요구한다. 연습·취소·중복 결산은 제외하며 초과 XP는 이월한다. 캐릭터 경험치와 독립된 값이다. 이 두 행만 바꾸면 지급량과 성장 속도를 조정할 수 있다. `ui.expeditionheader.*` 문구는 `LocaleHeadquartersData.csv`가 소유한다.
+
+
+### 월정액 구매·일일 지급·정산 정책 (2026-09-10)
+
+- 상점 CASH 탭의 월정액은 30일 이용권이며 월드코인으로만 구매한다. 월정액의 통화는 `world_coin`이고 `worldProductId`가 실제 Maker 등록 상품 ID다. 가격은 800월드코인으로 확정했다. Maker 등록 상품 ID는 미등록 상태이며, ID 등록 전에는 판매 준비 상태로 표시하고 구매를 차단한다. 차원결정 차감 경로와 서버 일반 entitlement 지급 경로는 월정액 구매를 허용하지 않는다.
+- 구매 성공 시 `max(현재 시각, 기존 만료 시각) + 30일`로 만료를 연장한다. 한국 04:00(UTC 19:00)부터 다음 초기화까지의 게임일에 접속하면 하루 한 번 차원결정 2개를 자동 지급하며, 접속하지 않은 날은 적립하지 않는다. 구매 당일에도 같은 일일 지급 규칙을 적용한다. 연속 접속 중 날짜가 바뀌면 60초 이내 확인한다.
+- `Resources.convenience.monthlyPass`에 `expiresAtUtcMs`와 `lastDailyGrantDay`를 저장한다. 일일 지급 표식과 재화는 하나의 원자 저장으로 확정한다. 월드샵 결제는 구매 ID별 영구 영수증과 만료 연장을 원자 저장한 뒤 성공 응답하므로 재전송으로 중복 연장하지 않는다.
+- 일반 수동·자동 탐험 시작 시 `dungeonConvenience.mesoMultiplierBp`를 10000 또는 15000으로 고정한다. 정산 시 마석 환산분을 포함한 기본 메소 전체에 적용하고 소수점은 버린다. 연습전과 챔피언스 리그에는 적용하지 않는다. 기존 저장 정산은 재산출하지 않는다.
+- 결산 하단에서 마석 환산 → 기본 메소 확정 → 작은 `x1.5` 표시 → 0.85초 추가 카운트업 → 기존 메소 아이콘의 상단 HUD 비행 → HUD 숫자 반영 순으로 재생한다. 비구독자는 배율 단계를 건너뛴다. 닫기 시 타이머와 연출을 취소한다.
+- 현재 상품·경험치·보상 트랙으로서의 시즌패스는 제거했다. 과거 저장값은 읽을 때 제거하고 압축 저장 사전의 기존 슬롯은 하위 호환을 위해 유지한다. 월정액 보급품 증가 및 자동 슬롯 추가 혜택은 없다.
+
+### 임무와 업적 편집 (2026-09-10)
+`ObjectiveDefinitionData.csv`의 목표값(`targetValue`와 `conditionsJson` 내부 targetValue를 함께), 보상(`rewardJson`, 권장 `{"items":{"gold":500}}`), 순서와 enabled를 편집한다. 제목/설명은 `LocaleLiveServiceData.csv`의 해당 title/description 키로 관리한다. 기존 objectiveId는 수령 상태의 식별자이므로 재사용하지 않는다.
+일일임무는 kind=QUEST, cycle=DAY, parentObjectiveId=DAILY, activityPoints=10~20, rewardJson={}이다. 점수 보상은 factType=DAILY_POINTS, parentObjectiveId=DAILY_REWARDS, activityPoints=0이다. 업적은 kind=ACHIEVEMENT, cycle=NONE, activityPoints=0이다. 현재 투영은 단일 누적 조건을 사용하며 각 단계에 독립 ID를 둔다. 지원 누적은 LOGIN, DUNGEON_CLEAR, CHARACTER_RECRUIT, CHARACTER_RETIRE, CHARACTER_PROMOTE, EQUIPMENT_EQUIP이고 EXPEDITION_LEVEL은 현재 원정대 레벨이다.
+
+`ObjectiveProgressLogic.IsCounterMilestone`은 단일 `AT_LEAST`, 비반복, 빈 dimensionKey/dimensionValue, 정의와 조건의 factType 일치에 한해 전체 누적값으로 진행도를 재계산한다. 필터·고유값·반복 조건은 이벤트별 진행도를 보존하며 전체 횟수로 덮어쓰거나 전체 카운터의 초기값으로 사용하지 않는다. 필터 업적의 과거 이벤트를 소급 복원하는 기능은 아니다.
+기본 일일임무: 출석 1회 10점, 탐험 1/3/5/10회 각 20점, 장비 장착 1회 10점, 캐릭터 영입 1회 20점(총 120점; 최종 보상 요구 100점). 점수 보상은 40/60/80/100점에 골드 500/750/1000/1500. 초기화는 한국시간 매일 04:00(UTC 19:00)이다.
+
+### 원정대 레벨업 에너지 (2026-09-10)
+
+원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한이 아니다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
+
+일일·주간 초기화 시각은 `UtcSchedulePolicyLogic`이 소유합니다: 일일 한국 04:00(UTC 19:00), 주간 월요일 한국 04:00(일요일 UTC 19:00). `CalendarRuleData.csv`는 24시간·7일의 길이만 정의하며 초기화 시각 조정용이 아닙니다. 출석과 월정액은 연속 접속 중에도 60초 주기로 확인합니다.
+
+`LoadingScreenData.csv`: FOREST/LAVA/SNOW/RUINS/CANYON 테마별 원본 `ruid`, 이름 키, `phoneRuid`·`tabletRuid`를 관리한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다.  `LoadingTipData.csv`: `routeTag`는 COMMON 또는 테마 ID, `localeKey`는 `LocaleAdventureData.csv`의 ui.loading.*. 풀 선택이 먼저 50:50이고 내부는 균등 선택이므로 weight는 호환 열로 1을 유지한다. 초기 14개 팁은 수정·추가 가능하며 공용과 각 테마에는 최소 한 행을 유지한다. `tools/msw/builders/write_loading_catalogs.cjs`는 초기 콘텐츠 재생성용으로 수동 수정한 팁을 덮어쓰므로 주의한다.
+
+로딩 재생성은 기본 dry-run이며 `--publish`를 명시할 때만 저장한다. 공유 번역의 `ui.loading.*` 이외 레코드는 원래 순서와 셀 표현을 보존하고, 공용 CSV 파서가 허용하는 마지막 빈 줄도 유지한다. 변경 후 `node --test tools/msw/tests/loading_catalog_generation.test.cjs tools/msw/tests/loading_artwork_integrity.test.cjs`로 재생성 멱등성과 에셋 연결을 확인한다.
+
+협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 전체 번역 키 목록의 정규 정렬은 `generate_phase10_locale_visual_data.cjs`가 소유한다. 새 번역 키를 추가한 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다.
+
+### 테마별 몬스터 약점 (2026-09-10)
+
+순환 상성은 사용하지 않습니다. 숲=바람(WIND), 용암=얼음(ICE), 설원=화염(FIRE), 협곡=땅(EARTH), 유적=없음입니다. 해당 던전의 모든 일반·엘리트·일반 보스·히든 보스에 같은 약점을 적용합니다. 차원보스는 테마에 관계없이 모든 속성 중립입니다. 몬스터 속성 기획에는 테마별 약점 하나만 존재하며 약점 외 속성은 중립입니다. 약점은 속성 피해 부분만 기존 배율 2배로 계산합니다(총 피해 100, 속성 비중 30%라면 130). 테마 공격은 용암=화염, 설원=얼음, 숲=땅, 협곡=바람입니다. 일반·엘리트·일반 보스·히든 보스의 기본 공격과 피해 패턴에 해당 테마 속성을 적용하며 속성 비중은 기존 테마 비중을 따릅니다. 유적 기본 공격은 무속성이고 차원보스 패턴은 이 테마 공격 덮어쓰기에서 제외합니다.
+
+`ContentThemeData.csv.weakElement`는 FIRE/ICE/WIND/EARTH 중 하나이며 RUINS는 빈 값입니다. `combatElement`는 공격 속성 필드이므로 약점 설정에 사용하지 않습니다. 등장 테마가 원본 몬스터 테마와 달라도 등장 테마가 우선합니다. 차원보스 중립 규칙은 역할 판정으로 강제합니다.
+
+
+### 플레이어 속성 계산 (2026-09-10)
+
+플레이어는 화염·얼음·바람·땅의 속성 강화와 속성 저항만 사용합니다. 무기 속성이나 편성 위치로 방어 속성을 부여하지 않습니다. 동일 속성 반감, 자연·물 순환 상성, 빛·어둠 상성은 없습니다. 속성 강화는 해당 속성 피해에 반영하고, 상대의 해당 속성 저항은 속성 피해 부분에만 적용하며 최종 상한은 90%입니다. 몬스터는 별도로 등장 던전 테마의 약점 하나를 적용하고 유적·차원보스는 중립입니다. 저장된 과거 방어 속성 값은 피해 배율에 사용하지 않습니다. 4대 속성이 아닌 과거 공격 속성 값은 속성 보정 없이 계산합니다.
+
+협곡의 일반 출현 풀은 비행 여부와 무관한 동일 가중치이며 모든 비차원 몬스터에 회피 +500bp를 적용합니다. 명시적 던전 풀은 원본 테마가 다른 종을 재사용할 수 있으며 등장 던전의 공격 속성과 약점이 우선합니다. 기본 공격과 스킬의 DAMAGE 노드는 테마 공격 속성과 DUNGEON_THEME_ELEMENT_SHARE_BP를 사용합니다.
+
+
 ### 숲·불·유적 던전 테스트 로스터 (2026-09-09)
 
 하급~상급 숲·불·유적의 일반/엘리트 후보는 `DungeonMonsterPoolData.csv`와 `master/dungeon_monster_pools.json`을 함께 고칩니다. 현재 각 역할 2종이며 전체 풀은 105행입니다. `MonsterFullData.csv`의 테마 전용 `mon_forest_*` 10개 및 `mon_lava_*`·`mon_ruins_*` 23개 정의는 `master/monsters.json`과 동기화하고, `MonsterVisualData.csv`·`MonsterDropData.csv`·번역 key도 연결합니다. 상세 구성과 임시 능력치 기준은 부록 14 §1.2.2~1.2.3을 따릅니다. 일반 후보 최소 종수는 `CombatRuntimeRuleData.csv`의 `DUNGEON_NORMAL_POOL_MIN_ROWS=2`이며 실제 전투 마릿수와 별개입니다.
@@ -246,7 +309,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
-- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+- 분류별 수와 미확인 목록: `Archive/Operations/20260911/Weapon_Source_Import_20260909.md`.
 
 
 ## 원본 스킬트리 카탈로그 (2026-09-09)
@@ -256,10 +319,16 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
-- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+- 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 ### 출시 무기 편집
 
 `EquipmentCatalogData.csv`의 `dropEnabled`는 일반 드롭 포함 여부(필수 true/false), `rangeBonusCells`는 미장착 기본 1칸에 더하는 정수 칸 수(빈칸은 0), `sourceItemId`는 `WeaponSourceData`의 원본 ID입니다. 출시 검·스태프 20종은 장비 Lv별 1종씩이며 기존 무기 20종은 `enabled=true`, `dropEnabled=false`로 저장 호환성을 유지합니다.
 
 공격력은 검의 `damageType=physical`이면 AD, 스태프의 `damageType=magic`이면 AP입니다. `attackIntervalSec`는 초 단위이고 `rangeBonusCells`는 육각 칸 수입니다. 선정은 원본 요구 Lv90 이하로 제한합니다. 장비 Lv·점수·이름·외형을 수정하면 `EquipmentData`, `EquipmentVisualData`, 로케일과 `master/equipment.json`도 일치시켜야 합니다. `weapon_launch_regression.cjs`로 풀·확률·수치·점수 동기화를 검증합니다.
+
+- 수동 탐험 하단 기록·발자국 툴팁 문구: `LocaleAdventureData.csv`의 `ui.manual.journal.*`. 실제 감각 판정은 기존 `ExplorationTraceTierData.csv`를 따르며, 현재 최근/오래됨 표현 경계는 `ExplorationJournalDomainLogic`의 2턴입니다.
+
+### 발자국의 과거 체력·부상 정보
+
+흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.

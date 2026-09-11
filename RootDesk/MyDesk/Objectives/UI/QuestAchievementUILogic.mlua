@@ -1,283 +1,316 @@
 @Logic
 script QuestAchievementUILogic extends Logic
-
 	property Entity ScreenRoot = "888d2157-7c21-4b85-b9c8-4d76cd09ea40"
-	property ButtonComponent CloseButton = "f22ee1e3-6901-4404-a128-ef90b85c5a83"
-	property ButtonComponent QuestTab = "dbe87198-7631-4d8a-8294-c7603b982fd2"
-	property ButtonComponent AchievementTab = "74e9eda5-3f15-4061-b227-a7d4d49443ce"
-	property Entity CategoryRecyclerEntity = "d676157a-ee57-40d4-a3c9-5927f0aab4ce"
-	property Entity ObjectiveRecyclerEntity = "8f733d52-e270-454f-9ecd-2d42af96e89c"
-	property TextGUIRendererComponent TitleText = "a3d86d4f-7a84-4fa6-b77b-f82444832fdf"
-	property TextGUIRendererComponent SeriesText = "1fcfc7a9-f1d7-497a-b61d-f5fb89b88c92"
-	property TextGUIRendererComponent DescriptionText = "e959274e-3fb1-4473-b309-be812701bbc7"
-	property TextGUIRendererComponent ProgressText = "0ef4b1ad-45b1-482c-9fde-12ea34a0a487"
-	property Entity ProgressBarEntity = "0b5bde83-d248-43c6-9bc7-1b7711bae1e5"
-	property ButtonComponent ClaimButton = "a098d984-4fd0-4240-b2ae-15ce37f57450"
-	property ButtonComponent ClaimAllButton = "732b9958-8e58-4cc4-905d-6a591508f296"
-	property ButtonComponent AcceptButton = "ee498461-9266-48a4-86ab-e8e871b0076f"
-	property ButtonComponent AbandonButton = "8d1c23e5-1438-4215-81fd-3c62b9071666"
-	property ButtonComponent TrackButton = "db8091c7-2982-4d2d-91c9-80d3baa531ca"
-	property GridViewComponent RewardGrid = "c36b4d06-5e65-4ae2-9830-2eeef012343f"
-	property ButtonComponent RewardItemTemplate = "bec36288-7bfa-4207-8a67-61cb0b3d6575"
-	property TextGUIRendererComponent StatusText = "72e68031-af1d-4aa0-87e2-47ef3aa804d2"
-	property table Handlers = {}
+	property ButtonComponent CloseButton = "cb41bc55-c535-4751-889b-a029c118db16"
+	property ButtonComponent QuestTab = "def65d8c-b5bd-498a-b23d-99b8910d7282"
+	property ButtonComponent AchievementTab = "2884893f-895d-44f4-9f56-6b056a3fc6f2"
+	property ButtonComponent ClaimAllButton = "32f62f33-1459-4916-a249-530e551c8f2a"
+	property Entity ObjectiveRecyclerEntity = "9237b055-bb83-48f4-b709-e7de6f42af77"
+	property Entity DailyPanel = "52817f78-6c96-4866-a0b8-775b6f410bda"
+	property Entity AchievementSummary = "58ce834e-bf00-4978-99d2-4c550f0b0327"
+	property TextGUIRendererComponent SummaryText = "07258e47-067e-4f52-a491-c9dca3c9510e"
+	property TextGUIRendererComponent ScoreText = "145ea5e2-0fe5-4299-a3c7-4ea409411a60"
+	property TextGUIRendererComponent StatusText = "bc5f5efe-8a15-4167-8de6-4223e69cefe4"
 	property table Rows = {}
 	property table VisibleRows = {}
-	property table CellBindings = {}
-	property table CellIndexes = {}
-	property table CategoryRows = {}
-	property table CategoryBindings = {}
-	property table CategoryCellIndexes = {}
-	property string SelectedCategory = "ALL"
+	property table Milestones = {}
+	property table Bindings = {}
+	property table CellRows = {}
 	property string Kind = "QUEST"
-	property integer SelectedIndex = 0
-	property table RewardRows = {}
+	property string PendingRequestId = ""
+	property string PendingClaimId = ""
+	property table RequestSession = nil
+	property number RequestElapsed = 0
+	property number RefreshElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		-- Resolve game-owned UI copy on the client.
+		return _PresentationCopyCatalogLogic:Text("ui.p2.objectives." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Localized(string value)
+		-- Definitions may contain locale keys or literal author text.
+		if string.sub(value or "", 1, 6) == "ui.p2." then return _PresentationCopyCatalogLogic:Text(value) end
+		return value or ""
+	end
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
-		-- Returns the local player's request bridge through the established dynamic component boundary.
-		local player = _UserService.LocalPlayer
-		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		-- Use the player-owned authenticated request bridge.
+		local owner = _UserService.LocalPlayer
+		return isvalid(owner) and owner:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Bind(Entity entity, string action)
+		-- Recycled cells retain one handler; their current row is resolved on click.
+		if not isvalid(entity) or self.Bindings[entity.Id] ~= nil then return end
+		local connection = entity:ConnectEvent(ButtonClickEvent, function()
+			if action == "CLOSE" then self:Close()
+			elseif action == "QUEST" or action == "ACHIEVEMENT" then self:SetKind(action)
+			elseif action == "ALL" then self:ClaimAll()
+			else
+				local row = self.CellRows[entity.Id]
+				if row ~= nil then
+					if action == "PREVIEW" then self:Preview(row) else self:ClaimRow(row) end
+				end
+			end
+		end)
+		self.Bindings[entity.Id] = { entity = entity, connection = connection }
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Wires tabs list selection and reward claiming once.
-		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.quest = self.QuestTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SetKind("QUEST") end)
-		self.Handlers.achievement = self.AchievementTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SetKind("ACHIEVEMENT") end)
-		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.Claim)
-		self.Handlers.claimAll = self.ClaimAllButton.Entity:ConnectEvent(ButtonClickEvent, self.ClaimAll)
-		self.Handlers.accept = self.AcceptButton.Entity:ConnectEvent(ButtonClickEvent, self.Accept)
-		self.Handlers.abandon = self.AbandonButton.Entity:ConnectEvent(ButtonClickEvent, self.Abandon)
-		self.Handlers.track = self.TrackButton.Entity:ConnectEvent(ButtonClickEvent, self.Track)
-		self.ClaimAllButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.objectives.claim_all")
-		self.RewardItemTemplate.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.objectives.reward")
+		-- Wire the two tabs, milestone rewards and one virtualized row list.
+		self:Bind(self.CloseButton.Entity, "CLOSE")
+		self:Bind(self.QuestTab.Entity, "QUEST")
+		self:Bind(self.AchievementTab.Entity, "ACHIEVEMENT")
+		self:Bind(self.ClaimAllButton.Entity, "ALL")
 		self.ObjectiveRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateCell(index, entity) end
-		self.CategoryRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateCategoryCell(index, entity) end
-		self.RewardGrid.ItemEntity = self.RewardItemTemplate.Entity
-		self.RewardGrid.OnRefresh = function(index, entity)
-			local reward = self.RewardRows[index + 1]
-			entity.Enable = reward ~= nil
-			if reward ~= nil then entity.TextGUIRendererComponent.Text = reward.label end
-		end
-		self.RewardGrid.OnClear = function(index, entity) if isvalid(entity) then entity.Enable = false end end
+		self.ObjectiveRecyclerEntity.RecycleScrollView.Spacing = Vector2(0, 12)
+		self.ScreenRoot.Enable = false
+		log("DE-OBJECTIVES UI_READY")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Open(string kind)
-		-- Opens objectives on the requested package tab.
-		self.ScreenRoot.Enable = true
+		-- Called only by the registered OPEN_OBJECTIVES screen route.
 		self.Kind = kind == "ACHIEVEMENT" and "ACHIEVEMENT" or "QUEST"
+		self.ScreenRoot.Enable = true
+		self.PendingRequestId, self.PendingClaimId = "", ""
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
+		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
+		self.Rows = {}
+		self:FilterRows(true)
 		self:Refresh()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Returns to product home through canonical navigation.
+		-- Return through the screen coordinator so modal ownership is released.
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetKind(string kind)
-		-- Switches between official quest and achievement views over one projection.
-		self.Kind = kind
-		self.SelectedCategory = "ALL"
-		self:FilterRows()
+		-- Reset scroll only on tab changes; claims preserve the current viewport.
+		self.Kind = kind == "ACHIEVEMENT" and "ACHIEVEMENT" or "QUEST"
+		self:FilterRows(true)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		-- Requests current objective progress from the authoritative player aggregate.
+		-- Correlate responses across close/reopen and avoid duplicate reads.
+		if self.PendingRequestId ~= "" or self.PendingClaimId ~= "" then return end
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetObjectives(bridge, "objectives:" .. _UtilLogic:NewGuid()) end
+		if bridge == nil then return end
+		self.PendingRequestId = "objectives:" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "GetObjectives", self.PendingRequestId) then self.PendingRequestId = "" return end
+		self.RequestElapsed, self.RefreshElapsed = 0, 0
+		_GameRequestBridgeFeatureLogic:RequestGetObjectives(bridge, self.PendingRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void FilterRows()
-		-- Rebuilds the visible tab rows while preserving the shared dataset ordering.
-		self.VisibleRows = {}
-		local categories = { ALL = true }
+	method void OnUpdate(number delta)
+		-- Refresh an open screen across daily reset; never poll storage per frame.
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		self.RefreshElapsed += delta
+		if _UIScreenRequestSessionLogic:AdvanceTimeout(self.RequestSession, delta) then
+			self.PendingRequestId, self.PendingClaimId = "", ""
+			self.StatusText.Text = self:Copy("retry")
+			self:FilterRows(false)
+		end
+		if self.RequestSession ~= nil and self.RequestSession.recovering and self.PendingRequestId == "" then
+			if self.RefreshElapsed >= 2 then self:Refresh() end
+		elseif self.RefreshElapsed >= 30 then self:Refresh() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FilterRows(boolean resetPosition)
+		-- Claimable rewards first, then descending completion ratio, with stable ties.
+		self.VisibleRows, self.Milestones = {}, {}
+		local score, claimed, total, claimable = 0, 0, 0, 0
 		for _, row in ipairs(self.Rows) do
+			if row.kind == "QUEST" and (row.activityPoints or 0) > 0 and row.value >= row.targetValue then score += row.activityPoints end
+			if row.kind == "ACHIEVEMENT" then total += 1 if row.state == "CLAIMED" then claimed += 1 end end
 			if row.kind == self.Kind then
-				local category = (row.parentObjectiveId or "") ~= "" and row.parentObjectiveId or "GENERAL"
-				categories[category] = true
-				if self.SelectedCategory == "ALL" or self.SelectedCategory == category then table.insert(self.VisibleRows, row) end
+				if row.factType == "DAILY_POINTS" then table.insert(self.Milestones, row) else table.insert(self.VisibleRows, row) end
+				if row.state == "COMPLETABLE" and (row.activityPoints or 0) == 0 then claimable += 1 end
 			end
 		end
-		self.CategoryRows = {}
-		for category, _ in pairs(categories) do table.insert(self.CategoryRows, category) end
-		table.sort(self.CategoryRows, function(a, b) if a == "ALL" then return true elseif b == "ALL" then return false else return a < b end end)
-		self.SelectedIndex = 0
-		self.CategoryRecyclerEntity.RecycleScrollView:SetTotalCount(#self.CategoryRows, false)
-		self.ObjectiveRecyclerEntity.RecycleScrollView:SetTotalCount(#self.VisibleRows, false)
-		self:Render()
+		table.sort(self.Milestones, function(a, b) return a.targetValue < b.targetValue end)
+		if self.Kind == "ACHIEVEMENT" then
+			table.sort(self.VisibleRows, function(a, b)
+				local rankA = a.state == "COMPLETABLE" and 0 or (a.state == "CLAIMED" and 2 or 1)
+				local rankB = b.state == "COMPLETABLE" and 0 or (b.state == "CLAIMED" and 2 or 1)
+				if rankA ~= rankB then return rankA < rankB end
+				local ratioA, ratioB = a.value / math.max(1, a.targetValue), b.value / math.max(1, b.targetValue)
+				if ratioA ~= ratioB then return ratioA > ratioB end
+				if a.sortOrder ~= b.sortOrder then return a.sortOrder < b.sortOrder end
+				return a.objectiveId < b.objectiveId
+			end)
+		end
+		self.DailyPanel.Enable = self.Kind == "QUEST"
+		self.AchievementSummary.Enable = self.Kind == "ACHIEVEMENT"
+		self.QuestTab.Entity:GetChildByName("Selected").Enable = self.Kind == "QUEST"
+		self.AchievementTab.Entity:GetChildByName("Selected").Enable = self.Kind == "ACHIEVEMENT"
+		self.ScoreText.Text = tostring(score) .. " / 100"
+		self.SummaryText.Text = self:Copy("achievements_summary") .. "\n" .. tostring(claimed) .. " / " .. tostring(total) .. "\n\n" .. self:Copy("sort_hint")
+		self.ClaimAllButton.Enable = claimable > 0 and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
+		self.ClaimAllButton.Entity.TextGUIRendererComponent.Text = self:Copy("claim_all") .. " (" .. tostring(claimable) .. ")"
+		for index = 1, 4 do
+			local card = self.DailyPanel:GetChildByName("Milestone" .. tostring(index))
+			local row = self.Milestones[index]
+			card.Enable = row ~= nil
+			if row ~= nil then self:RenderMilestone(card, row) end
+		end
+		self.ObjectiveRecyclerEntity.RecycleScrollView:SetTotalCount(#self.VisibleRows, resetPosition)
+		log("DE-OBJECTIVES RENDER kind=" .. self.Kind .. " rows=" .. tostring(#self.VisibleRows) .. " score=" .. tostring(score) .. " claimable=" .. tostring(claimable))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void UpdateCategoryCell(integer index, Entity entity)
-		-- Renders stable dataset-derived categories without coupling the UI to quest ids.
-		if not isvalid(entity) then return end
-		local key = tostring(entity.Id)
-		self.CategoryCellIndexes[key] = index
-		if self.CategoryBindings[key] == nil then
-			self.CategoryBindings[key] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function()
-				self.SelectedCategory = self.CategoryRows[self.CategoryCellIndexes[key]] or "ALL"
-				self:FilterRows()
-			end) }
+	method string RewardText(table row)
+		-- Preview the same attachment JSON that the server grants through its ledger.
+		local reward = _UIPresentationEventBusLogic:DecodeObject(row.rewardJson or "{}", "OBJECTIVE_REWARD") or {}
+		local items = {}
+		for _, sourceKey in ipairs({ "items", "wallet", "stackables" }) do
+			for id, amount in pairs(reward[sourceKey] or {}) do
+				if id ~= "schemaVersion" then items[id] = (items[id] or 0) + amount end
+			end
 		end
-		local category = self.CategoryRows[index]
-		entity.Enable = category ~= nil
-		if category ~= nil then entity.TextGUIRendererComponent.Text = (category == self.SelectedCategory and "● " or "○ ") .. category end
+		local keys, lines = {}, {}
+		for id, _ in pairs(items) do table.insert(keys, id) end
+		table.sort(keys)
+		for _, id in ipairs(keys) do
+			local label = id == "gold" and self:Copy("gold") or _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), id)
+			table.insert(lines, label .. " " .. tostring(items[id]))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Preview(table row)
+		-- Reward previews are available before completion and do not mutate progress.
+		_NoticePopupLogic:Show(self:Localized(row.title) .. "\n\n" .. self:RewardText(row), "OBJECTIVE_REWARD_PREVIEW")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderMilestone(Entity card, table row)
+		-- Each activity milestone has an independent preview and claim state.
+		local preview, claim = card:GetChildByName("Reward"), card:GetChildByName("Claim")
+		preview.TextGUIRendererComponent.Text = tostring(row.targetValue) .. self:Copy("points") .. "\n" .. self:RewardText(row)
+		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
+		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
+		claim.TextGUIRendererComponent.Text = self:Copy(row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and "claim_short" or "locked"))
+		claim.ButtonComponent.Enable = row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateCell(integer index, Entity entity)
-		-- Renders one recycled objective row and maintains one cell event binding.
-		if not isvalid(entity) then return end
-		local key = tostring(entity.Id)
-		self.CellIndexes[key] = index
-		if self.CellBindings[key] == nil then self.CellBindings[key] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self.SelectedIndex = self.CellIndexes[key] self:Render() end) } end
+		-- Refresh every field and handler target when a pooled row is reused during drag.
 		local row = self.VisibleRows[index]
-		entity.Enable = row ~= nil
-		if row ~= nil then entity.TextGUIRendererComponent.Text = (row.step or 0) > 0 and "↳ " or ""
-			entity.TextGUIRendererComponent.Text = entity.TextGUIRendererComponent.Text .. row.title .. "  " .. tostring(row.value) .. "/" .. tostring(row.targetValue) end
+		if row == nil then entity.Enable = false return end
+		entity.Enable = true
+		entity:GetChildByName("Title").TextGUIRendererComponent.Text = self:Localized(row.title)
+		entity:GetChildByName("Description").TextGUIRendererComponent.Text = self:Localized(row.description)
+		entity:GetChildByName("Progress").TextGUIRendererComponent.Text = tostring(row.value) .. " / " .. tostring(row.targetValue)
+		local fill = entity:GetChildByName("Gauge"):GetChildByName("Fill")
+		fill.UITransformComponent.RectSize = Vector2(540 * math.max(0, math.min(1, row.value / math.max(1, row.targetValue))), 10)
+		fill.Enable = row.value > 0
+		local preview, claim = entity:GetChildByName("Reward"), entity:GetChildByName("Claim")
+		local daily = (row.activityPoints or 0) > 0
+		preview.TextGUIRendererComponent.Text = daily and ("+" .. tostring(row.activityPoints) .. self:Copy("points")) or self:RewardText(row)
+		preview.ButtonComponent.Enable = not daily
+		self.CellRows[preview.Id], self.CellRows[claim.Id] = row, row
+		self:Bind(preview, "PREVIEW") self:Bind(claim, "CLAIM")
+		local copyKey = row.state == "CLAIMED" and "claimed" or (row.state == "COMPLETABLE" and (daily and "completed" or "claim_short") or "in_progress")
+		claim.TextGUIRendererComponent.Text = self:Copy(copyKey)
+		claim.ButtonComponent.Enable = not daily and row.state == "COMPLETABLE" and _UIScreenRequestSessionLogic:CanRequest(self.RequestSession)
+		entity.SpriteGUIRendererComponent.Color = row.state == "CLAIMED" and Color(0.75, 0.78, 0.8, 1) or Color.white
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildRewardRows(any row)
-		-- Labels one objective's authored reward for the detail panel.
-		--
-		-- Reads all three authored shapes. `items` is what rewards are authored as now; the two
-		-- legacy keys stay because this runs on the client against the raw authored JSON and cannot
-		-- ask the ledger which shape a row used -- the ledger is server-only. Dropping them would
-		-- render a reward panel that is silently empty rather than wrong.
-		local rows = {}
-		if row == nil or row.rewardJson == nil then return rows end
-		local ok, reward = pcall(function() return _HttpService:JSONDecode(row.rewardJson) end)
-		if not ok or reward == nil then return rows end
-		for itemId, amount in pairs(reward.items or {}) do table.insert(rows, { label = tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) }) end
-		for currencyId, amount in pairs(reward.wallet or {}) do table.insert(rows, { label = tostring(currencyId) .. " x" .. tostring(math.floor(amount or 0)) }) end
-		for itemId, amount in pairs(reward.stackables or {}) do table.insert(rows, { label = tostring(itemId) .. " x" .. tostring(math.floor(amount or 0)) }) end
-		for _, equipment in ipairs(reward.equipment or {}) do table.insert(rows, { label = tostring(equipment.templateId or "") }) end
-		while #rows > 6 do table.remove(rows) end
-		return rows
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Render()
-		-- Renders the selected objective and claim state.
-		local row = self.VisibleRows[self.SelectedIndex]
-		self.TitleText.Text = row ~= nil and row.title or ""
-		if row ~= nil then
-			local series = (row.parentObjectiveId or "") ~= "" and ("Parent: " .. row.parentObjectiveId .. "  |  Step " .. tostring(row.step or 0)) or ""
-			if #(row.prerequisiteIds or {}) > 0 then series = series .. (series ~= "" and "  |  " or "") .. "Requires: " .. table.concat(row.prerequisiteIds, ", ") end
-			self.SeriesText.Text = series
-		else self.SeriesText.Text = "" end
-		self.DescriptionText.Text = row ~= nil and row.description or ""
-		self.ProgressText.Text = row ~= nil and (tostring(row.value) .. " / " .. tostring(row.targetValue)) or ""
-		if isvalid(self.ProgressBarEntity) and self.ProgressBarEntity.UIFilledProgressBar ~= nil then
-			self.ProgressBarEntity.UIFilledProgressBar.MaxValue = row ~= nil and math.max(1, row.targetValue or 1) or 1
-			self.ProgressBarEntity.UIFilledProgressBar:SetValue(row ~= nil and math.max(0, row.value or 0) or 0)
-		end
-		local isQuest = row ~= nil and row.kind == "QUEST"
-		self.AcceptButton.Entity.Enable = isQuest and not (row.accepted == true) and row.state ~= "LOCKED" and row.state ~= "CLAIMED"
-		self.AbandonButton.Entity.Enable = isQuest and row.accepted == true and row.state ~= "CLAIMED"
-		self.TrackButton.Entity.Enable = isQuest and row.accepted == true and row.tracked ~= true and row.state ~= "CLAIMED"
-		self.ClaimButton.Entity.Enable = row ~= nil and row.state == "COMPLETABLE"
-		self.RewardRows = self:BuildRewardRows(row)
-		self.RewardGrid.TotalCount = #self.RewardRows
-		self.RewardGrid:Refresh(true, true)
-		local hasCompletable = false
-		for _, visible in ipairs(self.VisibleRows) do if visible.state == "COMPLETABLE" then hasCompletable = true break end end
-		self.ClaimAllButton.Entity.Enable = hasCompletable
-	end
-
-	@ExecSpace("ClientOnly")
-	method void MutateSelectedQuest(string action)
-		local row = self.VisibleRows[self.SelectedIndex]
+	method void ClaimRow(table row)
+		-- Only claimable rewards reach the server; mission points are automatic.
+		if not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
+		if self.PendingClaimId ~= "" or self.PendingRequestId ~= "" or row.state ~= "COMPLETABLE" or (row.activityPoints or 0) > 0 then return end
 		local bridge = self:GetBridge()
-		if row == nil or row.kind ~= "QUEST" or bridge == nil then return end
-		local requestId = "quest:" .. string.lower(action) .. ":" .. _UtilLogic:NewGuid()
-		if action == "ACCEPT" then _GameRequestBridgeFeatureLogic:RequestAcceptQuest(bridge, row.objectiveId, requestId)
-		elseif action == "ABANDON" then _GameRequestBridgeFeatureLogic:RequestAbandonQuest(bridge, row.objectiveId, requestId)
-		elseif action == "TRACK" then _GameRequestBridgeFeatureLogic:RequestTrackQuest(bridge, row.objectiveId, requestId) end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Accept()
-		self:MutateSelectedQuest("ACCEPT")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Abandon()
-		self:MutateSelectedQuest("ABANDON")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Track()
-		self:MutateSelectedQuest("TRACK")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Claim()
-		-- Claims the selected completable objective through the shared bridge.
-		local row = self.VisibleRows[self.SelectedIndex]
-		local bridge = self:GetBridge()
-		if row ~= nil and bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestClaimObjective(bridge, row.objectiveId, "objective:" .. _UtilLogic:NewGuid()) end
+		if bridge == nil then return end
+		self.PendingClaimId = "objective:" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "ClaimObjective", self.PendingClaimId) then self.PendingClaimId = "" return end
+		self.RequestElapsed = 0
+		self:FilterRows(false)
+		_GameRequestBridgeFeatureLogic:RequestClaimObjective(bridge, row.objectiveId, self.PendingClaimId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimAll()
+		-- Batch action is scoped to the selected tab and retains per-reward server guards.
+		if not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
+		if self.PendingClaimId ~= "" or self.PendingRequestId ~= "" then return end
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestClaimAllObjectives(bridge, self.Kind, "objectives-all:" .. _UtilLogic:NewGuid()) end
+		if bridge == nil then return end
+		self.PendingClaimId = "objective-all:" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "ClaimAllObjectives", self.PendingClaimId) then self.PendingClaimId = "" return end
+		self.RequestElapsed = 0
+		self:FilterRows(false)
+		_GameRequestBridgeFeatureLogic:RequestClaimAllObjectives(bridge, self.Kind, self.PendingClaimId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Hides this modal without disconnecting lifetime event handlers.
+		-- Invalidate pending responses after the popup loses ownership.
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
 		self.ScreenRoot.Enable = false
+		self.PendingRequestId, self.PendingClaimId = "", ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Releases lifetime event handlers and recycled-cell bindings.
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.QuestTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.quest)
-		self.AchievementTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.achievement)
-		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
-		self.ClaimAllButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claimAll)
-		self.AcceptButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.accept)
-		self.AbandonButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.abandon)
-		self.TrackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.track)
-		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
-		for _, binding in pairs(self.CategoryBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
-		self.RewardGrid.OnRefresh = nil
-		self.RewardGrid.OnClear = nil
-		self.RewardGrid.TotalCount = 0
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnRequestResult(UIPresentationEvent event)
-		-- Applies objective read and claim responses while the objective screen owns presentation.
-		if event.Topic ~= "REQUEST_RESULT" or not self.ScreenRoot.Enable or (event.Action ~= "GetObjectives" and event.Action ~= "ClaimObjective" and event.Action ~= "ClaimAllObjectives" and event.Action ~= "AcceptQuest" and event.Action ~= "AbandonQuest" and event.Action ~= "TrackQuest") then return end
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or not envelope.ok then
-			self.StatusText.Text = envelope ~= nil and envelope.code or "INVALID_RESPONSE"
-			return
-		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		if event.Action == "GetObjectives" then self.Rows = payload.objectives or {} else self:Refresh() return end
-		self:FilterRows()
+		-- Release handlers on both fixed controls and recycled rows.
+		_UIScreenRequestSessionLogic:Close(self.RequestSession)
+		for _, binding in pairs(self.Bindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
+		self.Bindings, self.CellRows = {}, {}
+		self.ObjectiveRecyclerEntity.RecycleScrollView.onUpdateCell = nil
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Rebind visible recycled text when the language changes.
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self.ScreenRoot.Enable then
-			self:FilterRows()
+			self:FilterRows(false)
+			self.StatusText.Text = self:Copy("reset_hint")
 		end
 	end
 
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRequestResult(UIPresentationEvent event)
+		-- Ignore responses from older popup sessions and refresh after any claim outcome.
+		if event.Topic ~= "REQUEST_RESULT" or not self.ScreenRoot.Enable then return end
+		if event.Action ~= "GetObjectives" and event.Action ~= "ClaimObjective" and event.Action ~= "ClaimAllObjectives" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		local expected = event.Action == "GetObjectives" and self.PendingRequestId or self.PendingClaimId
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		local responseId = payload ~= nil and payload.requestId or envelope.clientActionId
+		if expected == "" or responseId ~= expected then return end
+		if not _UIScreenRequestSessionLogic:Accept(self.RequestSession, event.Action, responseId) then return end
+		if event.Action == "GetObjectives" then
+			self.PendingRequestId = ""
+			if envelope.ok and payload ~= nil and payload.objectives ~= nil then
+				self.Rows = payload.objectives
+				_UIScreenRequestSessionLogic:ConfirmRecovery(self.RequestSession)
+				self.StatusText.Text = self:Copy("reset_hint")
+			else self.StatusText.Text = self:Copy("retry") end
+			self:FilterRows(false)
+		else
+			self.PendingClaimId = ""
+			self.StatusText.Text = self:Copy(envelope.ok and "claim_success" or "retry")
+			self:Refresh()
+		end
+	end
 end

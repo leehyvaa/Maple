@@ -9,7 +9,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 		if self.PayloadJson == "" then
 			return
 		end
@@ -24,7 +24,7 @@ script PlayerRunStateComponent extends Component
 		if manual ~= nil and type(data.run.combatantSnapshots) == "table" then
 			local parties = type(manual.parties) == "table" and manual.parties or {}
 			local playerParty = parties[manual.playerPartyId or ""]
-			if playerParty ~= nil then
+			if type(playerParty) == "table" then
 				if type(playerParty.snapshots) ~= "table" then
 					playerParty.snapshots = data.run.combatantSnapshots
 				end
@@ -44,7 +44,7 @@ script PlayerRunStateComponent extends Component
 			end
 		end
 		if changed then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			log("DE-MANUAL ACTIVITY_TOKEN_MIGRATED run=" .. tostring(data.run.runId))
 		end
 	end
@@ -63,14 +63,15 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean IsNonNegativeInteger(any value)
 		-- Returns whether the current state satisfies the non negative integer condition.
-		return type(value) == "number" and value >= 0 and math.floor(value) == value
+		return type(value) == "number" and value >= 0 and _CoreSchemaLogic:IsRequestInteger(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRunMemberIds(any memberIds)
 		-- Validates run member ids before dependent work continues.
-		if type(memberIds) ~= "table" or #memberIds
-			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+		local expectedCount = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT")
+		if type(memberIds) ~= "table" or not _CoreSchemaLogic:IsDenseArray(memberIds, expectedCount)
+			or #memberIds ~= expectedCount then
 			return false
 		end
 		local seen = {}
@@ -116,14 +117,14 @@ script PlayerRunStateComponent extends Component
 			or not self:ValidateRunMemberIds(run.memberIds) or type(run.manual) ~= "table" then
 			return false
 		end
-		local playerParty = run.manual.parties ~= nil
+		local playerParty = type(run.manual.parties) == "table"
 			and run.manual.parties[run.manual.playerPartyId or ""] or nil
-		if playerParty == nil or type(playerParty.snapshots) ~= "table" then
+		if type(playerParty) ~= "table" or type(playerParty.snapshots) ~= "table" then
 			return false
 		end
 		-- Finished settlement must prove a real player/manual terminal cause (shared predicate).
 		if data.state == "FINISHED_UNCLAIMED"
-			and not _PlayerRunStateSupportLogic:SupportIsPlayerTerminalForSettlement(
+			and not _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(
 				playerParty, run.manual) then
 			return false
 		end
@@ -244,7 +245,7 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if type(data) ~= "table" then return { ok = false, changed = false, code = "LOAD_NOT_READY" } end
 		local run = type(data.run) == "table" and data.run or nil
 		local manual = run ~= nil and type(run.manual) == "table" and run.manual or nil
@@ -326,7 +327,7 @@ script PlayerRunStateComponent extends Component
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			self.PayloadJson = self:EncodeData(data, "ACTIVE_RUN_CURRENT_MIGRATION")
+			self:RestorePayload(self:EncodeData(data, "ACTIVE_RUN_CURRENT_MIGRATION"))
 		end
 		return { ok = true, changed = changed, code = "OK" }
 	end
@@ -384,7 +385,7 @@ script PlayerRunStateComponent extends Component
 	method table StartRun(table manualStartRequest)
 		-- Accepts one named manual-start request while preserving the existing support-logic contract.
 		manualStartRequest = manualStartRequest or {}
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerRunStateSupportLogic:SupportStartRun(
 			data,
 			self.Entity,
@@ -402,7 +403,7 @@ script PlayerRunStateComponent extends Component
 			manualStartRequest.requestedRewardMode or "STANDARD",
 			manualStartRequest.rivalSnapshotCandidates or {})
 		if result.mutated == true and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -433,7 +434,7 @@ script PlayerRunStateComponent extends Component
 		-- Backfills member display names into frozen combat snapshots so in-run presentation never
 		-- falls back to the raw characterId. A run frozen before the snapshot carried identity fields
 		-- would otherwise show code-like names in the combat report for its whole remaining lifetime.
-		local data = characterData ~= nil and self:GetData() or nil
+		local data = characterData ~= nil and self:CreateWorkingCopy() or nil
 		local manual = data ~= nil and type(data.run) == "table" and type(data.run.manual) == "table"
 			and data.run.manual or nil
 		local party = manual ~= nil and type(manual.parties) == "table"
@@ -454,7 +455,7 @@ script PlayerRunStateComponent extends Component
 			end
 		end
 		if count > 0 then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			log("DE-RUN_IDENTITY SNAPSHOT_NAMES_BACKFILLED count=" .. tostring(count)
 				.. " runId=" .. tostring(data.run.runId))
 		end
@@ -476,7 +477,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
 		-- Delegates ApplyManualCommand while this class preserves its public compatibility boundary.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerRunStateSupportLogic:SupportApplyManualCommand(
 			data,
 			self.Entity,
@@ -488,7 +489,7 @@ script PlayerRunStateComponent extends Component
 			expectedVersion,
 			clientActionId)
 		if result.mutated == true and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -496,7 +497,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CancelBeforeFirstAction(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
 		-- Delegates CancelBeforeFirstAction while this class preserves its public compatibility boundary.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		local result = _PlayerRunStateSupportLogic:SupportCancelBeforeFirstAction(
 			data,
 			self.Entity,
@@ -508,7 +509,7 @@ script PlayerRunStateComponent extends Component
 			resources,
 			characterData)
 		if result.mutated == true and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -566,7 +567,7 @@ script PlayerRunStateComponent extends Component
 	method table PrepareRunClaim(string ownerProfileCode, string runId, integer expectedVersion)
 		-- Validates only this aggregate's claim invariant. Cross-domain settlement belongs
 		-- to ExplorationSettlementApplicationLogic.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", version = 0 }
 		end
@@ -585,7 +586,7 @@ script PlayerRunStateComponent extends Component
 		local manual = data.run.manual
 		local playerParty = manual ~= nil and manual.parties ~= nil
 			and manual.parties[manual.playerPartyId or ""] or nil
-		if not _PlayerRunStateSupportLogic:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+		if not _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(playerParty, manual) then
 			log_error("DE-MANUAL CLAIM_REJECTED_NON_TERMINAL run=" .. tostring(data.run.runId)
 				.. " playerState=" .. tostring(playerParty ~= nil and playerParty.state or "nil")
 				.. " manualState=" .. tostring(manual ~= nil and manual.state or "nil"))
@@ -609,7 +610,7 @@ script PlayerRunStateComponent extends Component
 		data.run.state = "CLAIMED"
 		data.run.version = nextVersion
 		data.run.rewardAmount = settlementResult.settlement.cargo.gold
-		self.PayloadJson = self:EncodeData(data, "SETTLEMENT_COMPLETE")
+		self:RestorePayload(self:EncodeData(data, "SETTLEMENT_COMPLETE"))
 		local result = self:Success(data.run, nextVersion, true)
 		result.saveOk = false
 		result.cargo = settlementResult.settlement.cargo
@@ -641,6 +642,27 @@ script PlayerRunStateComponent extends Component
 			mutated = false,
 			run = { runId = "" }
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

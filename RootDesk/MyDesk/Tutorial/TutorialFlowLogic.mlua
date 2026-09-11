@@ -40,6 +40,8 @@ script TutorialFlowLogic extends Logic
 	property string LatestPersistRequestId = ""
 	property string UnavailableStepId = ""
 	property boolean Ready = false
+	property boolean StarterReady = false
+	property number LayoutElapsed = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -106,18 +108,6 @@ script TutorialFlowLogic extends Logic
 			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/InstantButton")
 		elseif targetKey == "SCOUT.REVEAL_DISMISS" then
 			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutRevealOverlay/DismissButton")
-		elseif targetKey == "DISPATCH.AVAILABLE_SQUAD" then
-			local buttons = { _ExpeditionDispatchUILogic.Squad1Button }
-			for index, button in ipairs(buttons) do
-				local squad = _ExpeditionDispatchUILogic:GetSquad(index)
-				local available = squad ~= nil
-					and _ExpeditionDispatchUILogic.ManualSquadId ~= squad.squadId
-					and _ExpeditionDispatchUILogic:FindAutoJob(squad.squadId) == nil
-					and _ExpeditionDispatchUILogic:GetSquadJobLockReason(squad) == ""
-				if available and button ~= nil and isvalid(button.Entity) and button.Entity.Enable and button.Enable then
-					return button.Entity
-				end
-			end
 		elseif targetKey == "DISPATCH.DUNGEON_1" then
 			local button = _ExpeditionDispatchUILogic ~= nil and _ExpeditionDispatchUILogic.Dungeon1Button or nil
 			return button ~= nil and isvalid(button.Entity) and button.Entity or nil
@@ -125,9 +115,6 @@ script TutorialFlowLogic extends Logic
 			return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/ConfirmMembersButton")
 		elseif targetKey == "DISPATCH.MEMBER_LIST" then
 			return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll")
-		elseif targetKey == "DISPATCH.MANUAL" then
-			local button = _ExpeditionDispatchUILogic ~= nil and _ExpeditionDispatchUILogic.ManualButton or nil
-			return button ~= nil and isvalid(button.Entity) and button.Entity or nil
 		end
 		return nil
 	end
@@ -147,8 +134,11 @@ script TutorialFlowLogic extends Logic
 		local steps = self.StepsByFlow[self.ActiveFlowId]
 		self.ActiveStepId = state.stepId ~= nil and state.stepId ~= "" and state.stepId
 			or (steps ~= nil and steps[1].stepId or "")
+		local canonicalIndex = self.StepIndexById[self.ActiveFlowId .. ":" .. self.ActiveStepId]
+		if canonicalIndex ~= nil and steps ~= nil then self.ActiveStepId = steps[canonicalIndex].stepId end
 		self.Completed = state.completed == true
 		self.Skipped = state.skipped == true
+		self.StarterReady = state.rewardGranted == true
 		self.GrantGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
 		if self.Completed or self.Skipped then
 			self:Hide()
@@ -163,13 +153,14 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowIfScreenMatches()
 		-- Shows the current step when its owning screen and semantic target are both ready.
+		if not self.StarterReady or self.Completed or self.Skipped or not _UITransitionStatusLogic:IsIdle() then self:Hide() return end
 		local step = self:CurrentStep()
 		if step == nil or not step.enabled or step.requiredScreen ~= _UIScreenStateLogic.CurrentScreen then
 			self:Hide()
 			return
 		end
 		local target = self:ResolveTarget(step.targetKey)
-		if not isvalid(target) or not target.Enable then
+		if not isvalid(target) or not target.EnabledInHierarchy or not target.VisibleInHierarchy then
 			if self.UnavailableStepId ~= step.stepId then
 				self.UnavailableStepId = step.stepId
 				log_warning("DE-TUTORIAL TARGET_UNAVAILABLE step=" .. tostring(step.stepId)
@@ -189,12 +180,14 @@ script TutorialFlowLogic extends Logic
 		self:BindTarget(step.targetKey, target)
 		self.TitleText.Text = step.title
 		self.BodyText.Text = step.body
+		local wasVisible = self.TutorialRoot.Enable
 		self.TutorialRoot.Enable = true
 		if not self:PositionMask(target) then
 			self:Hide()
 			self:ScheduleTargetRetry()
 			return
 		end
+		if not wasVisible then _UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN") end
 		log("DE-TUTORIAL STEP flow=" .. step.flowId .. " step=" .. step.stepId
 			.. " target=" .. step.targetKey)
 	end
@@ -212,14 +205,36 @@ script TutorialFlowLogic extends Logic
 		self.TargetRetryTimerId = _TimerService:SetTimerRepeat(function()
 			if self.Completed or self.Skipped then self:ClearTargetRetry() return end
 			self.TargetRetryAttempts += 1
-			if self.TargetRetryAttempts >= maximumAttempts then
-				log_error("DE-TUTORIAL TARGET_TIMEOUT step=" .. tostring(self.ActiveStepId))
-				self:ClearTargetRetry()
-				self:Advance(true)
-				return
+			if self.TargetRetryAttempts == maximumAttempts then
+				log_warning("DE-TUTORIAL TARGET_WAITING step=" .. tostring(self.ActiveStepId))
 			end
 			self:ShowIfScreenMatches()
 		end, retrySeconds)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Tracks layout changes and hides guidance during transitions without replaying entrance motion.
+		self.LayoutElapsed += delta
+		if self.LayoutElapsed < 0.1 then return end
+		self.LayoutElapsed = 0
+		if not self.Ready or self.Completed or self.Skipped then return end
+		if not _UITransitionStatusLogic:IsIdle() then self:Hide() return end
+		if self.TutorialRoot.Enable then
+			local step = self:CurrentStep()
+			local target = step ~= nil and self:ResolveTarget(step.targetKey) or nil
+			if step == nil or step.requiredScreen ~= _UIScreenStateLogic.CurrentScreen
+				or not isvalid(target) or not target.EnabledInHierarchy or not target.VisibleInHierarchy then
+				self:Hide()
+				return
+			end
+			if (target.ButtonComponent ~= nil and not target.ButtonComponent.Enable) or not self:PositionMask(target) then
+				self:Hide()
+				self:ScheduleTargetRetry()
+			end
+		elseif self.TargetRetryTimerId == 0 then
+			self:ShowIfScreenMatches()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -305,6 +320,11 @@ script TutorialFlowLogic extends Logic
 			log_error("DE-TUTORIAL OVERLAY_SIZE_INVALID")
 			return false
 		end
+		minimumX = math.max(-screenWidth / 2, minimumX)
+		maximumX = math.min(screenWidth / 2, maximumX)
+		minimumY = math.max(-screenHeight / 2, minimumY)
+		maximumY = math.min(screenHeight / 2, maximumY)
+		if maximumX <= minimumX or maximumY <= minimumY then return false end
 		self:SetMaskElementsEnabled(true)
 		self:SetRect(self.DimmerTop, 0, (maximumY + screenHeight / 2) / 2,
 			screenWidth, math.max(0, screenHeight / 2 - maximumY))
@@ -323,12 +343,21 @@ script TutorialFlowLogic extends Logic
 			border, maximumY - minimumY)
 		self:SetRect(self.HighlightRight, maximumX, (minimumY + maximumY) / 2,
 			border, maximumY - minimumY)
-		local messageY = minimumY - 120
-		if messageY < -390 then messageY = maximumY + 120 end
-		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(0, messageY)
-		_UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN")
-		log("DE-TUTORIAL OVERLAY_READY width=" .. tostring(screenWidth)
-			.. " height=" .. tostring(screenHeight) .. " target=" .. tostring(self.ActiveStepId))
+		local panelSize = self.MessagePanel.UITransformComponent.RectSize
+		local halfWidth, halfHeight = panelSize.x / 2, panelSize.y / 2
+		local gap = 20
+		local messageX, messageY = 0, minimumY - halfHeight - gap
+		if messageY - halfHeight < -screenHeight / 2 + gap then
+			messageY = maximumY + halfHeight + gap
+			if messageY + halfHeight > screenHeight / 2 - gap then
+				messageY = (minimumY + maximumY) / 2
+				messageX = maximumX + halfWidth + gap
+				if messageX + halfWidth > screenWidth / 2 - gap then messageX = minimumX - halfWidth - gap end
+			end
+		end
+		messageX = math.max(-screenWidth / 2 + halfWidth + gap, math.min(screenWidth / 2 - halfWidth - gap, messageX))
+		messageY = math.max(-screenHeight / 2 + halfHeight + gap, math.min(screenHeight / 2 - halfHeight - gap, messageY))
+		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(messageX, messageY)
 		return true
 	end
 

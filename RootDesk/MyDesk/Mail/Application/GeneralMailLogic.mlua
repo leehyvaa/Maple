@@ -10,7 +10,7 @@ script GeneralMailLogic extends Logic
 		if not _MailCatalogLogic:EnsureLoaded() then return false end
 		local template = _MailCatalogLogic.MailTemplates ~= nil and _MailCatalogLogic.MailTemplates[templateId] or nil
 		if component == nil or template == nil or not template.enabled or deliveryId == "" then return false end
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		if data.delivered[deliveryId] ~= nil then return true end
 		local activeCount = 0
 		local countNow = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -86,12 +86,12 @@ script GeneralMailLogic extends Logic
 			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
 		})
 		if not unit.ok then return unit end
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		for storedId, mail in pairs(data.mails) do
 			if storedId ~= "schemaVersion" and mail.mailId == mailId and not mail.revoked and mail.expiresAtUtcMs > _UtcSchedulePolicyLogic:NowUtcMs() then
 				mail.read = true
 				component:Store(data)
-				return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_READ", saveAll = true })
+				return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_READ"})
 			end
 		end
 		_PersistenceUnitOfWorkLogic:Rollback(unit)
@@ -106,7 +106,7 @@ script GeneralMailLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if component == nil or resources == nil then return { ok = false, code = "MAIL_DOMAIN_MISSING" } end
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		local target = nil
 		for storedId, mail in pairs(data.mails) do
 			if storedId ~= "schemaVersion" and mail.mailId == mailId then target = mail break end
@@ -130,7 +130,7 @@ script GeneralMailLogic extends Logic
 		target.claimed, target.read = true, true
 		data.claimed[mailId] = _UtcSchedulePolicyLogic:NowUtcMs()
 		component:Store(data)
-		return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_CLAIM", saveAll = true })
+		return _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_CLAIM"})
 	end
 
 	@ExecSpace("ServerOnly")
@@ -148,7 +148,7 @@ script GeneralMailLogic extends Logic
 		if inventory ~= nil then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unit.ok then return unit end
-		local data = component:GetData()
+		local data = component:CreateWorkingCopy()
 		local now, claimedCount = _UtcSchedulePolicyLogic:NowUtcMs(), 0
 		for mailId, mail in pairs(data.mails) do
 			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed and mail.expiresAtUtcMs > now then
@@ -161,9 +161,22 @@ script GeneralMailLogic extends Logic
 			end
 		end
 		component:Store(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_CLAIM_ALL", saveAll = true })
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "GENERAL_MAIL_CLAIM_ALL"})
 		if not committed.ok then return committed end
 		return { ok = true, code = "OK", claimedCount = claimedCount }
 	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Registers this application's login responsibility through the ordered lifecycle port.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("WELCOME_MAIL", 200, function(owner) self:OnAccountLogin(owner) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnAccountLogin(Entity owner)
+		-- Runs only after the account has completed storage recovery.
+		self:DeliverTemplate(owner, "WELCOME_MAIL", "welcome:v1")
+	end
+
 
 end

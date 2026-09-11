@@ -32,7 +32,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 			(party.supply or 0) <= 0, run.dungeonTheme or "")
 		table.insert(run.traces[nodeId], { partyId = party.partyId, fromNodeId = fromNodeId,
 			toNodeId = toNodeId, createdTurn = run.turn, expiresTurn = run.turn + duration,
-			hiderSense = _ExplorationRunQueryLogic:GetBestSense(party), action = action })
+			hiderSense = _ExplorationRunQueryLogic:GetBestSense(party), action = action,
+			condition = _ExplorationJournalDomainLogic:CaptureCondition(party) })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -158,6 +159,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 				end
 
 				if tier ~= "NOT_FOUND" then
+					_ExplorationJournalDomainLogic:ObserveTrace(run, moverParty, trace, tier, targetNodeId)
 					local targetPartyId = trace.partyId
 					local existingIntel = moverParty.rivalIntelByPartyId[targetPartyId]
 					if existingIntel == nil then
@@ -424,9 +426,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 		if not hpResult.ok then return hpResult end
 		if restKind == "REST_NODE" then
 			if party.restSupplyClaimed[party.nodeId] ~= true then
-				party.supply = math.min(party.maxSupply
+				_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.min(party.maxSupply
 					or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply
-					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_SUPPLY_GAIN"))
+					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_SUPPLY_GAIN")))
 				party.restSupplyClaimed[party.nodeId] = true
 			end
 			party.trace = math.max(0, party.trace
@@ -464,7 +466,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		if run == nil or party == nil then
 			return { ok = false, code = "ARGUMENT_MISSING", forfeited = false }
 		end
-		local forfeit = _ManualExplorationBossDomainLogic:ForfeitBossContributionOnExit(run, party, reason)
+		local forfeit = _BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, reason)
 		if forfeit ~= nil and forfeit.ok == false then
 			return { ok = false, code = forfeit.code or "BOSS_CONTRIBUTION_FORFEIT_FAILED", forfeited = false }
 		end
@@ -584,7 +586,12 @@ script ManualExplorationPartyDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetPartySchemaMobility(table party, string themeId)
-		return _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+		-- Event bonuses are applied after the ordinary theme formula and retain its final bounds.
+		return _DungeonExplorationRulesLogic:ClampInteger(
+			_DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+			+ _ExplorationResourceDeltaDomainLogic:GetMobilityBonus(party),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
 	end
 
 	@ExecSpace("ServerOnly")

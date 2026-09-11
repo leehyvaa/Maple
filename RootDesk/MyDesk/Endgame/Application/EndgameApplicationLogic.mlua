@@ -154,9 +154,9 @@ script EndgameApplicationLogic extends Logic
 	method table BuildOwnedPublicSnapshot(Entity owner)
 		-- Builds the regular three-person anonymous expedition snapshot; special formations never replace it.
 		local player = owner.PlayerComponent
-		local squads = owner:GetComponent("script.SquadDataComponent"):GetData()
+		local squads = owner:GetComponent("script.SquadDataComponent"):CreateWorkingCopy()
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local characterData = characters:GetData()
+		local characterData = characters:CreateWorkingCopy()
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local active = nil
 		for _, squad in ipairs(squads.squads) do
@@ -210,7 +210,7 @@ script EndgameApplicationLogic extends Logic
 		if characters == nil or inventory == nil or pendingJobs == nil or core == nil then
 			return nil
 		end
-		local characterData = characters:GetData()
+		local characterData = characters:CreateWorkingCopy()
 		if characterData == nil then
 			return nil
 		end
@@ -293,7 +293,7 @@ script EndgameApplicationLogic extends Logic
 		if squads == nil then
 			return { ok = false, code = "RAID_FORMATION_INVALID" }
 		end
-		local squadData = squads:GetData()
+		local squadData = squads:CreateWorkingCopy()
 		local active = nil
 		for _, squad in ipairs(squadData ~= nil and (squadData.squads or {}) or {}) do
 			if squad.squadId == squadData.activeSquadId then
@@ -348,7 +348,7 @@ script EndgameApplicationLogic extends Logic
 		result.personalSaveOk = true
 		if grant.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "ALLIANCE_WAR_CLAIM", saveAll = true, forceSave = false })
+				{ reason = "ALLIANCE_WAR_CLAIM", forceSave = false })
 			result.personalSaveOk = committed.ok
 		end
 		if not result.personalSaveOk then
@@ -532,52 +532,6 @@ script EndgameApplicationLogic extends Logic
 		return result
 	end
 
-	@ExecSpace("ServerOnly")
-	method table MutateSeason(Entity owner, string action, string argument, string clientActionId)
-		-- Executes mutate season and returns a stable operation result.
-		if action ~= "COSMETIC" then
-			return { ok = false, code = "SEASON_SERVER_SCHEDULED_ONLY" }
-		end
-		local profileCode = owner.PlayerComponent.ProfileCode
-		local operationId = _ChampionsLeagueLogic:OperationKey(profileCode, "COSMETIC", clientActionId)
-		if operationId == "" then
-			return { ok = false, code = "OPERATION_ID_INVALID" }
-		end
-		-- Apply the lower entitlement policy inside this use case's own transaction;
-		-- peer application services never call one another.
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if resources == nil then
-			return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" }
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" }
-		end
-		local resourceData = resources:GetData()
-		local cosmetic = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, argument,
-			operationId, DateTime.UtcNow.Elapsed)
-		if not cosmetic.ok then
-			return cosmetic
-		end
-		if cosmetic.mutated then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "CHAMPIONS_HOME_COSMETIC", saveAll = true, forceSave = false })
-			cosmetic.saveOk = committed.ok
-			if not cosmetic.saveOk then
-				return { ok = false, code = "HOME_COSMETIC_SAVE_FAILED", retryable = true }
-			end
-		end
-		local result = self:GetSeason(owner)
-		if not result.ok then
-			return result
-		end
-		result.cosmeticApplied = argument
-		result.competitivePower = 0
-		return result
-	end
 
 	@ExecSpace("ServerOnly")
 	method table RegisterSeason(Entity owner, string league, string rosterJson, string clientActionId)
@@ -665,10 +619,8 @@ script EndgameApplicationLogic extends Logic
 		if core == nil then
 			return { ok = false, code = "CHAMPIONS_DOMAIN_MISSING" }
 		end
-		local decodeOk, decoded = pcall(function()
-			return _HttpService:JSONDecode(planJson or "")
-		end)
-		if not decodeOk or type(decoded) ~= "table" then
+		local decoded = _RequestPayloadCodecLogic:DecodeRequestJson(planJson)
+		if decoded == nil then
 			return { ok = false, code = "CHAMPIONS_ROUND_PLAN_INVALID" }
 		end
 		local ownerToken = core:GetOrCreatePublicOwnerId()

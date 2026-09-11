@@ -1,0 +1,285 @@
+@Logic
+script IllustratedLoadingLogic extends Logic
+
+	property Entity Root = "71f1f088-dd64-425d-a369-52af880f12a9"
+	property CanvasGroupComponent Canvas = "71f1f088-dd64-425d-a369-52af880f12a9"
+	property SpriteGUIRendererComponent Artwork = "b71717f2-be97-4835-bcdc-f37033bc8b87"
+	property SpriteGUIRendererComponent Bar = "8a1d51ce-3849-49eb-9586-5137a9472cf2"
+	property UITransformComponent BarTransform = "8a1d51ce-3849-49eb-9586-5137a9472cf2"
+	property TextGUIRendererComponent Tip = "e1853103-5191-43ef-bc4a-da5372d64664"
+	property TextGUIRendererComponent Percent = "13cc8727-2aa0-4e5f-b5df-9602d5b26a5d"
+	property TextGUIRendererComponent Caption = "8ef7de57-5de9-4b8a-9317-e4d92e0cf50e"
+	property table Themes = nil
+	property table TipPools = nil
+	property string Mode = ""
+	property string Ticket = ""
+	property string Theme = ""
+	property string TipPool = ""
+	property string TipKey = ""
+	property string QueuedAction = ""
+	property string QueuedPayload = ""
+	property integer Generation = 0
+	property number Elapsed = 0
+	property number VisibleElapsed = 0
+	property number FadeElapsed = 0
+	property boolean AssetsReady = false
+	property boolean ContentReady = false
+	property boolean Revealing = false
+	property boolean RoutePending = false
+	property string ArtworkTier = ""
+	property string ArtworkRuid = ""
+	property integer ArtworkRequest = 0
+	property boolean ArtworkPending = false
+	property number ResolutionPoll = 0
+	property number ResolutionStable = 0
+	property number ResolutionRetry = 0
+	property number ObservedWidth = 0
+	property number ObservedHeight = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Mode = ""
+		self.Themes = {}
+		self.TipPools = {}
+		local data = _DataService:GetTable("LoadingScreenData")
+		for i = 1, data:GetRowCount() do
+			self.Themes[data:GetCell(i, "themeId")] = { ruid = data:GetCell(i, "ruid"),
+				phoneRuid = data:GetCell(i, "phoneRuid"), tabletRuid = data:GetCell(i, "tabletRuid"),
+				nameKey = data:GetCell(i, "nameKey") }
+		end
+		local tips = _DataService:GetTable("LoadingTipData")
+		for i = 1, tips:GetRowCount() do
+			if tips:GetCell(i, "enabled") == "true" then
+				local pool = tips:GetCell(i, "routeTag")
+				if self.TipPools[pool] == nil then self.TipPools[pool] = {} end
+				table.insert(self.TipPools[pool], tips:GetCell(i, "localeKey"))
+			end
+		end
+		self.Root.Enable = false
+		log("DE-LOADING READY themes=5")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveArtworkTier(number width, number height, string currentTier)
+		-- Full-size desktop viewports use the original; smaller windows use softened copies.
+		if width <= 0 or height <= 0 then return currentTier ~= "" and currentTier or "PHONE" end
+		local effectiveWidth = math.min(width, height * 16 / 9)
+		if currentTier == "ORIGINAL" then
+			if effectiveWidth >= 1760 then return "ORIGINAL" end
+			return effectiveWidth < 1320 and "PHONE" or "TABLET"
+		end
+		if currentTier ~= "" and effectiveWidth >= 1880 then return "ORIGINAL" end
+		if currentTier == "" and effectiveWidth >= 1840 then return "ORIGINAL" end
+		if currentTier == "PHONE" then return effectiveWidth > 1560 and "TABLET" or "PHONE" end
+		if currentTier == "TABLET" then return effectiveWidth < 1320 and "PHONE" or "TABLET" end
+		return effectiveWidth > 1440 and "TABLET" or "PHONE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveArtworkRuid(string tier)
+		-- Original artwork is the large-screen tier and the compatibility fallback.
+		local row = self.Themes[self.Theme]
+		if tier == "ORIGINAL" then return row.ruid end
+		local ruid = tier == "TABLET" and row.tabletRuid or row.phoneRuid
+		if ruid == nil or ruid == "" then ruid = row.phoneRuid end
+		if ruid == nil or ruid == "" then ruid = row.ruid end
+		return ruid
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickArtworkResolution(number delta, number width, number height)
+		-- Debounce resizing, keep the current image while loading, and reject stale callbacks.
+		if self.Mode == "" or not self.AssetsReady or self.Revealing then return end
+		self.ResolutionRetry = math.max(0, self.ResolutionRetry - delta)
+		self.ResolutionPoll += delta
+		if self.ResolutionPoll < 0.2 then return end
+		local sampledDelta = self.ResolutionPoll
+		self.ResolutionPoll = 0
+		if width ~= self.ObservedWidth or height ~= self.ObservedHeight then
+			self.ObservedWidth = width
+			self.ObservedHeight = height
+			self.ResolutionStable = 0
+			self.ArtworkRequest += 1
+			self.ArtworkPending = false
+			return
+		end
+		if width <= 0 or height <= 0 then return end
+		self.ResolutionStable += sampledDelta
+		if self.ResolutionStable < 0.3 or self.ArtworkPending or self.ResolutionRetry > 0 then return end
+		local tier = self:ResolveArtworkTier(width, height, self.ArtworkTier)
+		if tier == self.ArtworkTier then return end
+		local ruid = self:ResolveArtworkRuid(tier)
+		if ruid == self.ArtworkRuid then self.ArtworkTier = tier return end
+		local generation = self.Generation
+		self.ArtworkRequest += 1
+		local request = self.ArtworkRequest
+		self.ArtworkPending = true
+		_ResourceService:PreloadAsync({ ruid }, function(statuses)
+			if self.Generation ~= generation or self.ArtworkRequest ~= request or self.Mode == "" then return end
+			self.ArtworkPending = false
+			if self.Revealing then return end
+			-- The viewport can change between the last poll and this callback.
+			if _UILogic.ScreenWidth ~= width or _UILogic.ScreenHeight ~= height then return end
+			if statuses == nil or statuses[1] ~= PreloadResultStatus.Success then
+				self.ResolutionRetry = 2
+				log("DE-LOADING ARTWORK_KEEP tier=" .. self.ArtworkTier .. " failed=" .. tier)
+				return
+			end
+			self.Artwork.ImageRUID = DataRef(ruid)
+			self.ArtworkRuid = ruid
+			self.ArtworkTier = tier
+			log("DE-LOADING ARTWORK_SWAP tier=" .. tier .. " ruid=" .. ruid)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NormalizeTheme(string theme)
+		local key = string.upper(theme or "")
+		if key == "VOLCANO" then key = "LAVA" end
+		if key == "GLACIER" then key = "SNOW" end
+		if key == "UNDERWATER" then key = "CANYON" end
+		if self.Themes[key] == nil then key = "FOREST" end
+		return key
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectTip(number poolRoll, number itemRoll)
+		-- Choose the pool first, so unequal pool sizes cannot change the 50:50 odds.
+		self.TipPool = poolRoll < 0.5 and self.Theme or "COMMON"
+		local pool = self.TipPools[self.TipPool] or self.TipPools.COMMON
+		local index = math.min(#pool, math.floor(itemRoll * #pool) + 1)
+		self.TipKey = pool[index]
+		self.Tip.Text = _PresentationCopyCatalogLogic:Text(self.TipKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(string mode, string theme, string ticket)
+		if self.Mode ~= "" then self:Cancel("SUPERSEDED") end
+		self.Generation += 1
+		local generation = self.Generation
+		self.Mode = mode
+		self.Ticket = ticket
+		self.Theme = self:NormalizeTheme(theme)
+		if mode == "STARTUP" then
+			local keys = { "FOREST", "LAVA", "SNOW", "RUINS", "CANYON" }
+			self.Theme = keys[math.random(1, #keys)]
+		end
+		self.Elapsed = 0
+		self.VisibleElapsed = 0
+		self.FadeElapsed = 0
+		self.AssetsReady = false
+		self.ContentReady = false
+		self.Revealing = false
+		self.RoutePending = false
+		self.QueuedAction = ""
+		self.QueuedPayload = ""
+		self:SelectTip(math.random(), math.random())
+		self.ArtworkTier = self:ResolveArtworkTier(_UILogic.ScreenWidth, _UILogic.ScreenHeight, "")
+		local artworkRuid = self:ResolveArtworkRuid(self.ArtworkTier)
+		self.ArtworkRuid = artworkRuid
+		self.ArtworkRequest += 1
+		self.ArtworkPending = false
+		self.ResolutionPoll = 0
+		self.ResolutionStable = 0
+		self.ResolutionRetry = 0
+		self.ObservedWidth = _UILogic.ScreenWidth
+		self.ObservedHeight = _UILogic.ScreenHeight
+		self.Artwork.Enable = false
+		self.Caption.Text = _PresentationCopyCatalogLogic:Text(mode == "STARTUP"
+			and "ui.loading.startup" or self.Themes[self.Theme].nameKey)
+		self.Canvas.GroupAlpha = 1
+		self.Canvas.BlocksRaycasts = true
+		self.Root.Enable = true
+		self:SetProgress(0)
+		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", true)
+		_ResourceService:PreloadAsync({ artworkRuid, "9c90236aa2d2448e9ebb0836e75025ed" }, function(statuses)
+			if self.Generation ~= generation or self.Mode == "" then return end
+			self.AssetsReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
+				and statuses[2] == PreloadResultStatus.Success
+			log("DE-LOADING ASSETS ready=" .. tostring(self.AssetsReady) .. " theme=" .. self.Theme)
+			if not self.AssetsReady then self:Cancel("ASSET_FAILED") return end
+			self.Artwork.ImageRUID = DataRef(artworkRuid)
+			self.Artwork.Enable = true
+			log("DE-LOADING ARTWORK_READY tier=" .. self.ArtworkTier .. " ruid=" .. artworkRuid)
+		end)
+		log("DE-LOADING BEGIN mode=" .. mode .. " theme=" .. self.Theme .. " pool=" .. self.TipPool
+			.. " tip=" .. self.TipKey .. " ticket=" .. ticket)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Complete(string mode, string ticket, string action, string payload)
+		if self.Mode ~= mode or self.Ticket ~= ticket then return false end
+		self.ContentReady = true
+		self.QueuedAction = action or ""
+		self.QueuedPayload = payload or ""
+		log("DE-LOADING CONTENT_READY mode=" .. mode .. " ticket=" .. ticket)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetProgress(number value)
+		-- The generated crystal strip is resized, retaining an anchored left edge.
+		self.BarTransform.RectSize = Vector2(1740 * value, 250)
+		self.Percent.Text = tostring(math.floor(value * 100)) .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.Mode == "" then return end
+		self.Elapsed += delta
+		self:TickArtworkResolution(delta, _UILogic.ScreenWidth, _UILogic.ScreenHeight)
+		if self.AssetsReady then self.VisibleElapsed += delta end
+		if self.Elapsed >= 30 then self:Cancel("TIMEOUT") return end
+		local hold = self.Mode == "STARTUP" and 0 or 4
+		if not self.Revealing then
+			self:SetProgress(math.min(0.95, self.VisibleElapsed / math.max(1, hold) * 0.9)
+				+ (self.ContentReady and 0.03 or 0))
+			if not self.AssetsReady or not self.ContentReady or self.VisibleElapsed < hold then return end
+			if self.QueuedAction ~= "" then
+				local action = self.QueuedAction
+				self.QueuedAction = ""
+				self.RoutePending = true
+				_UIScreenStateLogic:Navigate(action, self.QueuedPayload)
+				return
+			end
+			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then return end
+			self.Revealing = true
+			self:SetProgress(1)
+			log("DE-LOADING REVEAL mode=" .. self.Mode .. " theme=" .. self.Theme
+				.. " visibleSeconds=" .. tostring(self.VisibleElapsed) .. " elapsed=" .. tostring(self.Elapsed))
+		else
+			self.FadeElapsed += delta
+			self.Canvas.GroupAlpha = math.max(0, 1 - self.FadeElapsed / 0.25)
+			if self.FadeElapsed >= 0.25 then self:Cancel("DONE") end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(string reason)
+		if self.Mode == "" then return end
+		local recoveryAction = (reason == "TIMEOUT" or reason == "ASSET_FAILED") and self.QueuedAction or ""
+		local recoveryPayload = self.QueuedPayload
+		log("DE-LOADING END mode=" .. self.Mode .. " reason=" .. reason)
+		self.Generation += 1
+		self.Mode = ""
+		self.Ticket = ""
+		self.Root.Enable = false
+		self.Canvas.BlocksRaycasts = false
+		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", false)
+		if recoveryAction ~= "" then _UIScreenStateLogic:Navigate(recoveryAction, recoveryPayload) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnNavigation(UIPresentationEvent event)
+		if event.Topic ~= "NAVIGATION" or self.Mode == "" then return end
+		local expected = self.Mode == "STARTUP" and "OPEN_PRODUCT_HOME"
+			or (self.Mode == "MANUAL" and "OPEN_MANUAL" or "OPEN_AUTO_REPLAY")
+		if event.Action ~= expected then self:Cancel("NAVIGATION") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Cancel("SESSION_END")
+	end
+end

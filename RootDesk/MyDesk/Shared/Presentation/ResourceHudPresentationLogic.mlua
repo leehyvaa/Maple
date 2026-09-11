@@ -4,7 +4,7 @@ script ResourceHudPresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms shared resource HUD formatting is available to home and expedition surfaces.
-		log("DE-ARCH RESOURCE_HUD_PRESENTATION_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH RESOURCE_HUD_PRESENTATION_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -64,9 +64,9 @@ script ResourceHudPresentationLogic extends Logic
 	method void LogApplied(any gold, any energy, any wallet, string sourceTag)
 		-- Emits one diagnostic line after HUD refresh for play verification.
 		local fields = self:ParseWalletFields(energy, wallet)
-		log("DE-" .. tostring(sourceTag or "RESOURCE") .. " RESOURCE_HUD gold=" .. tostring(gold or 0)
+		if _DiagnosticLogLogic:ShouldLogClient("UI") then log("DE-" .. tostring(sourceTag or "RESOURCE") .. " RESOURCE_HUD gold=" .. tostring(gold or 0)
 			.. " energy=" .. tostring(fields.energyCurrent) .. "/" .. tostring(fields.energyMax)
-			.. " dimensionCrystal=" .. tostring(fields.dimensionCrystal))
+			.. " dimensionCrystal=" .. tostring(fields.dimensionCrystal)) end
 	end
 
 end

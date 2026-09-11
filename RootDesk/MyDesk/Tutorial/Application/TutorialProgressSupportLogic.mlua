@@ -6,7 +6,7 @@ script TutorialProgressSupportLogic extends Logic
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if resource == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "{}", version = 1 } end
 		local previousPayload = resource.PayloadJson
-		local data = resource:GetData()
+		local data = resource:CreateWorkingCopy()
 		local state = data.tutorialState or {}
 		local currentGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
 		if grantGeneration ~= currentGeneration then
@@ -15,8 +15,8 @@ script TutorialProgressSupportLogic extends Logic
 		if state.rewardGranted ~= true then
 			local grant = resource:AddWalletOnce("tutorial-starter-grant:" .. tostring(currentGeneration),
 				{ scout_ticket = 1, scout_instant_ticket = 1 })
-			if grant.ok ~= true then resource.PayloadJson = previousPayload return { ok = false, code = grant.code or "GRANT_FAILED", payloadJson = "{}", version = 1 } end
-			data = resource:GetData()
+			if grant.ok ~= true then resource:RestorePayload(previousPayload) return { ok = false, code = grant.code or "GRANT_FAILED", payloadJson = "{}", version = 1 } end
+			data = resource:CreateWorkingCopy()
 			state = data.tutorialState or state
 			state.rewardGranted = true
 			state.grantGeneration = currentGeneration
@@ -25,7 +25,7 @@ script TutorialProgressSupportLogic extends Logic
 			resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
 			save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
 			if not save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_GRANT") then
-				resource.PayloadJson = previousPayload
+				resource:RestorePayload(previousPayload)
 				return { ok = false, code = "SAVE_FAILED", payloadJson = "{}", version = 1 }
 			end
 		end
@@ -43,7 +43,7 @@ script TutorialProgressSupportLogic extends Logic
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if resource == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "{}", version = 1 } end
 		local previousPayload = resource.PayloadJson
-		local data = resource:GetData()
+		local data = resource:CreateWorkingCopy()
 		local previous = data.tutorialState or {}
 		local serverGeneration = math.max(1, math.floor(tonumber(previous.grantGeneration) or 1))
 		if grantGeneration ~= serverGeneration then return { ok = false, code = "TUTORIAL_SAVE_STALE_GENERATION", payloadJson = "{}", version = 1 } end
@@ -58,7 +58,7 @@ script TutorialProgressSupportLogic extends Logic
 		resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
 		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
 		if not save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_PROGRESS") then
-			resource.PayloadJson = previousPayload
+			resource:RestorePayload(previousPayload)
 			return { ok = false, code = "SAVE_FAILED", payloadJson = "{}", version = 1 }
 		end
 		return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }

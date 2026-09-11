@@ -3,10 +3,11 @@ script GameRequestBridgeComponent extends Component
 
 	property table PlacementCells = nil
 
-	@ExecSpace("Server")
-	method void RequestPlacement(integer first, integer second, integer third)
-		-- Sender identity comes from the RPC context, never a client supplied user ID.
-		if self.Entity.PlayerComponent.UserId ~= senderUserId then return end
+	property boolean SecurityReady = false
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPlacement(integer first, integer second, integer third)
+		-- Only the authenticated exploration bridge can submit a validated placement.
 		local cells, seen = {first, second, third}, {}
 		for _, cell in ipairs(cells) do
 			if cell < 1 or cell > _PlacementCombatGridLogic.CellCount or seen[cell] or _PlacementCombatGridLogic:IsReserved(cell) then return end
@@ -30,10 +31,6 @@ script GameRequestBridgeComponent extends Component
 
 	property integer ResultSequence = 0
 
-	property integer LoadRetryCount = 0
-
-	property integer LoadRetryTimerId = 0
-
 	property boolean SnapshotCacheValid = false
 
 	property string CachedSnapshotJson = ""
@@ -43,10 +40,22 @@ script GameRequestBridgeComponent extends Component
 	property boolean StaticBundleDelivered = false
 
 	property string CachedStaticContentJson = ""
+	property string CachedDomainStamp = ""
+	property number SnapshotCacheAge = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Bound freshness even if a timer changes the server while no response is in flight.
+		self.SnapshotCacheAge += math.max(0, delta)
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes game request bridge component and its owned runtime resources.
+		self._T.dispatchCache = {}
+		self._T.dispatchPending = {}
+		self._T.entryCacheEpoch = 0
+		self._T.entryDomainStamp = ""
 		local readyText = _PresentationCopyCatalogLogic:Text("foundation.ready")
 		if readyText == nil or readyText == "" then
 			log_error("DE-PH1 LOCALE_INVALID")
@@ -59,11 +68,14 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ClientOnly")
 	method void RequestLoadCached(string requestId, boolean requireFresh)
 		-- Reuses one server-authored snapshot for presentation-only screen changes and falls back after every mutation.
-		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" then
+		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" and self.SnapshotCacheAge < 5 then
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_HIT action=" .. tostring(requestId)
 				.. " version=" .. tostring(self.CachedSnapshotVersion))
+			local cacheAge = self.SnapshotCacheAge
+			local replayStarted = _UtilLogic.ElapsedSeconds
 			_GameRequestBridgeSupportLogic:ApplyResult(self, "Load", true, "OK", "", self.CachedSnapshotJson,
 				self.CachedSnapshotVersion, requestId)
+			self.SnapshotCacheAge = cacheAge + math.max(0, _UtilLogic.ElapsedSeconds - replayStarted)
 			return
 		end
 		log("DE-OPT CLIENT_SNAPSHOT_CACHE_MISS action=" .. tostring(requestId)
@@ -71,17 +83,54 @@ script GameRequestBridgeComponent extends Component
 		_GameRequestBridgeSessionLogic:RequestLoad(self, requestId)
 	end
 
-	@ExecSpace("ClientOnly")
-	method boolean IsSnapshotCacheSafeRead(string operation)
-		-- Classifies read-only feature snapshots that cannot change the player-domain snapshot cached here.
-		return operation == "GetConvenience" or operation == "GetRunHistory"
-			or operation == "ManualRunDetail" or operation == "ManualReplay" or operation == "GetShop"
-			or operation == "GetAlliance" or operation == "GetAllianceSocial" or operation == "GetSeason"
+	@ExecSpace("ServerOnly")
+	method string BuildSnapshotDomainStamp()
+		-- This projection depends on seven account domains; objectives/mail alone do not invalidate it.
+		local coordinator = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if coordinator == nil or manager == nil or not manager.RequestReady then return "" end
+		local registry = _PersistenceDomainRegistryLogic
+		local versions = { tostring(manager.LoadAttempt) }
+		for _, key in ipairs({ registry.CharactersKey, registry.SquadsKey, registry.ActiveRunKey,
+			registry.ResourcesKey, registry.InventoryKey, registry.PendingJobsKey, registry.PlayerCoreKey }) do
+			table.insert(versions, tostring((coordinator.DomainGenerations or {})[key] or 0))
+		end
+		return table.concat(versions, ":")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string forUserId)
+		-- Carry the domain version with the same response, avoiding a separate out-of-order RPC.
+		self:ReceiveVersionedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
+			clientActionId, self:BuildSnapshotDomainStamp(), forUserId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendLegacyResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string forUserId)
+		-- Legacy feature payloads also participate in the versioned cache contract.
+		self:SendTrackedResult(operation, ok, code, messageKey, payloadJson, currentVersion,
+			self._T.authorizedRequestId or "", forUserId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveVersionedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string domainStamp)
+		-- Consume metadata before publishing the ordinary screen result.
+		local waiters = _GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, ok,
+			payloadJson, currentVersion, clientActionId, domainStamp)
+		self._T.responseDomainStamp = domainStamp
+		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+		for _, waitingId in ipairs(waiters) do
+			self._T.responseDomainStamp = domainStamp
+			_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, waitingId)
+		end
+		self._T.responseDomainStamp = nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method void InvalidateSnapshotCache(string reason)
 		-- Drops the presentation snapshot cache after character-meta mutations such as InstantScout.
+		self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
+		self._T.dispatchCache = {}
 		self.SnapshotCacheValid = false
 		self.CachedSnapshotJson = ""
 		self.CachedSnapshotVersion = 0
@@ -89,25 +138,52 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ScheduleLoadRetry(string requestId, table retryPolicy)
-		-- Retries bootstrap load through the session RPC without creating a support/session dependency cycle.
+	method boolean ScheduleLoadRetry(string requestId, table retryPolicy)
+		-- Each read keeps its own timer and budget: bootstrap and screen loads can overlap.
 		if retryPolicy == nil or (retryPolicy.maxAttempts or 0) <= 0
 			or (retryPolicy.delayMs or 0) <= 0 or (retryPolicy.millisecondsPerSecond or 0) <= 0
-			or self.LoadRetryCount >= retryPolicy.maxAttempts then
-			return
+			or requestId == nil or requestId == "" then
+			return false
 		end
-		self.LoadRetryCount += 1
-		if self.LoadRetryTimerId > 0 then
-			_TimerService:ClearTimer(self.LoadRetryTimerId)
+		self._T.loadRetries = self._T.loadRetries or {}
+		local retry = self._T.loadRetries[requestId]
+		if retry == nil then
+			retry = { attempts = 0, timerId = 0 }
+			self._T.loadRetries[requestId] = retry
 		end
-		local retryActionId = requestId
-		if retryActionId == nil or retryActionId == "" then
-			retryActionId = "load-retry-" .. _UtilLogic:NewGuid()
-		end
-		self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
-			self.LoadRetryTimerId = 0
-			_GameRequestBridgeSessionLogic:RequestLoad(self, retryActionId)
+		-- Duplicate failure deliveries while waiting do not consume another attempt.
+		if retry.timerId > 0 then return true end
+		if retry.attempts >= retryPolicy.maxAttempts then return false end
+		retry.attempts += 1
+		retry.timerId = _TimerService:SetTimerOnce(function()
+			if not isvalid(self) then return end
+			if (self._T.loadRetries or {})[requestId] ~= retry then return end
+			retry.timerId = 0
+			_GameRequestBridgeSessionLogic:RequestLoad(self, requestId)
 		end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
+		return retry.timerId > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelLoadRetry(string requestId)
+		local retries = self._T.loadRetries or {}
+		local retry = retries[requestId]
+		if retry == nil then return end
+		retries[requestId] = nil
+		if retry.timerId > 0 then _TimerService:ClearTimer(retry.timerId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release outstanding readers and cached account projections at world-session end.
+		self._T.dispatchCache = {}
+		self._T.dispatchPending = {}
+		self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
+		local retries = self._T.loadRetries or {}
+		self._T.loadRetries = {}
+		for _, retry in pairs(retries) do
+			if retry.timerId > 0 then _TimerService:ClearTimer(retry.timerId) end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -133,7 +209,7 @@ script GameRequestBridgeComponent extends Component
 				result = claim
 			end
 		end
-		self:ReceiveResult(operation, result.ok, result.code, "", result.payloadJson or "", result.version or 0, forUserId)
+		self:SendLegacyResult(operation, result.ok, result.code, "", result.payloadJson or "", result.version or 0, forUserId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -155,6 +231,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ServerOnly")
 	method string ValidateCaller(string userId, string clientActionId, boolean requireLoad)
 		-- Validates caller before dependent work continues.
+		if not self.SecurityReady then return "SECURITY_NOT_READY" end
 		local player = self.Entity.PlayerComponent
 		if player == nil or player.UserId ~= userId then
 			return "AUTH_INVALID"
@@ -171,7 +248,7 @@ script GameRequestBridgeComponent extends Component
 		end
 		if requireLoad then
 			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			if manager == nil or not manager.LoadComplete then
+			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or not manager.RequestReady then
 				return "LOAD_NOT_READY"
 			end
 		end
@@ -181,6 +258,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Receives a response whose clientActionId must round-trip to the owning UI request.
+		_GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, false, "", 0, clientActionId, "")
 		_GameRequestBridgeSupportLogic:ApplyResult(self,
 			operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
 	end
@@ -188,6 +266,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
 		-- Keeps legacy callers compatible while explicitly marking their result as untracked.
+		_GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, false, "", 0, "", "")
 		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, "")
 	end
 
@@ -203,11 +282,19 @@ script GameRequestBridgeComponent extends Component
 		-- Invalidates the bridge-owned cache without making the character-meta channel depend on this component.
 		if event.Topic == "CHARACTER_META_RESULT" and event.Action ~= "Snapshot"
 			and event.Action ~= "PreviewAppearance" then
+			self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
+			self._T.dispatchCache = {}
 			self.SnapshotCacheValid = false
 			self.CachedSnapshotJson = ""
 			self.CachedSnapshotVersion = 0
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATE reason=CharacterMeta:" .. tostring(event.Action))
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseRequestState()
+		-- The attached Bridge releases its account queue and admission state before logout persistence.
+		_GameRequestBridgeSupportLogic:ReleaseRequestState(self.Entity)
 	end
 
 end

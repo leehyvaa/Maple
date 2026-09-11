@@ -4,7 +4,7 @@ script SquadApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes squad application logic and its owned runtime resources.
-		log("DE-ARCH SQUAD_APPLICATION_READY pattern=ApplicationService presets=3")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH SQUAD_APPLICATION_READY pattern=ApplicationService presets=3") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -33,7 +33,7 @@ script SquadApplicationLogic extends Logic
 			expectedVersion, clientActionId, characters, pending)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "SQUAD_UPDATE", saveAll = false, forceSave = false })
+				{ reason = "SQUAD_UPDATE", forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"

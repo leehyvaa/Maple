@@ -84,6 +84,9 @@ script ClientAudioSettingsPersistenceLogic extends Logic
 				log("DE-AUDIO SETTINGS_SAVED")
 			else
 				log_warning("DE-AUDIO SETTINGS_SAVE_FAILED code=" .. tostring(envelope.code))
+				-- Consume this response before scheduling a retry so duplicate delivery cannot
+				-- spend retry budget multiple times for the same request generation.
+				self.PendingSaveRequestId = ""
 				self:RetryLatestSave()
 			end
 		end

@@ -1,0 +1,33 @@
+@Logic
+script UITransitionStatusLogic extends Logic
+
+	property table BusyOwners = nil
+
+	@ExecSpace("ClientOnly")
+	method void SetBusy(string owner, boolean busy)
+		-- Publishes transition activity without exposing either transition controller to its views.
+		if self.BusyOwners == nil then self.BusyOwners = {} end
+		self.BusyOwners[owner] = busy
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBusy(string owner)
+		return self.BusyOwners ~= nil and self.BusyOwners[owner] == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsIdle()
+		-- Returns whether every transition driver has released presentation ownership.
+		for _, busy in pairs(self.BusyOwners or {}) do
+			if busy then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Clears the read model when the client world session ends.
+		self.BusyOwners = nil
+	end
+
+end

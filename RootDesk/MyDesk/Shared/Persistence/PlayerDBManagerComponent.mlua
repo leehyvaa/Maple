@@ -1,5 +1,6 @@
 @Component
 script PlayerDBManagerComponent extends Component
+	property boolean RequestReady = false
 
 	property boolean LoadComplete = false
 
@@ -77,6 +78,13 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CommitBootstrapWrites(table storageContext, table batch)
 		-- Commits every staged bootstrap mutation in a single transaction so login writes stay at one.
+		if batch.invalid == true or batch.validated ~= true or #batch.keys > 20 then
+			return { ok = false, code = "BOOTSTRAP_BATCH_INVALID", transacts = 0 }
+		end
+		local report = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):BuildByteReport(batch.values, batch.keys)
+		if report.overLimitKey ~= "" then
+			return { ok = false, code = "BOOTSTRAP_PAYLOAD_LIMIT_" .. report.overLimitKey, transacts = 0 }
+		end
 		local outcome = nil
 		if _PersistenceBootstrapWriteBatchLogic:IsEmpty(batch) then
 			outcome = _PersistenceBootstrapWriteBatchLogic:BuildCommitOutcome(batch, 0, nil, 0)
@@ -174,6 +182,7 @@ script PlayerDBManagerComponent extends Component
 			return
 		end
 		self.LoadAttempt += 1
+		self.RequestReady = false
 		self.IsLoading = true
 		self.LoadComplete = false
 		self.LoadSucceeded = false
@@ -221,7 +230,12 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("PROFILE_KEY_COUNT_INVALID")
 			return
 		end
-		local staged = self:RunBootstrapMigrationStages(storageContext, payloads, keys)
+		local prepared, staged = pcall(function() return self:RunBootstrapMigrationStages(storageContext, payloads, keys) end)
+		if not prepared then
+			self:FailLoad("BOOTSTRAP_EXCEPTION")
+			log_error("DE-PERSIST BOOTSTRAP_EXCEPTION detail=" .. tostring(staged))
+			return
+		end
 		if not staged.ok then
 			self:FailLoad(staged.code)
 			return
@@ -247,6 +261,18 @@ script PlayerDBManagerComponent extends Component
 		end
 		local decodedPayloads = decoded.values
 		self:LogCodecProfileCensus(decoded, #keys, storageContext.player.ProfileCode)
+		-- Capture old purchase evidence before any domain migration can evict transient operations.
+		local coreKey = _PersistenceDomainRegistryLogic.PlayerCoreKey
+		local coreData = _HttpService:JSONDecode(decodedPayloads[coreKey])
+		local oldResources = _HttpService:JSONDecode(decodedPayloads[_PersistenceDomainRegistryLogic.ResourcesKey])
+		local coreMigration = _PaidCrystalLedgerLogic:MigrateCore(coreData, oldResources, _UtcSchedulePolicyLogic:NowUtcMs())
+		if not coreMigration.ok then return { ok = false, code = coreMigration.code } end
+		if coreMigration.changed then
+			decodedPayloads[coreKey] = _HttpService:JSONEncode(coreData)
+			self:StageBootstrapWrites(batch, decodedPayloads, { coreKey }, "paidLedger")
+			log("DE-PERSIST PAID_LEDGER_MIGRATED coverage=" .. coreData.paidCrystalLedger.coverage
+				.. " receipts=" .. tostring(coreData.paidCrystalLedger.receiptCount))
+		end
 		local schemaMigration = self:MigrateDomainPayloads(decodedPayloads, batch)
 		if not schemaMigration.ok then
 			return { ok = false, code = schemaMigration.code }
@@ -259,6 +285,15 @@ script PlayerDBManagerComponent extends Component
 		if not publicOwner.ok then
 			return { ok = false, code = publicOwner.code }
 		end
+		-- No storage write is allowed until EVERY resulting domain passed its semantic validator.
+		if not self:HydrateDomains(decodedPayloads) then
+			return { ok = false, code = "BOOTSTRAP_VALIDATION_FAILED" }
+		end
+		local validated = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, batch.keys)
+		if not validated.ok then return { ok = false, code = validated.code } end
+		batch.values = validated.values
+		batch.validated = true
+		log("DE-PERSIST BOOTSTRAP_VALIDATED domains=" .. tostring(#keys))
 		local committed = self:CommitBootstrapWrites(storageContext, batch)
 		if not committed.ok then
 			return { ok = false, code = committed.code }
@@ -275,15 +310,7 @@ script PlayerDBManagerComponent extends Component
 		self.LoadSucceeded = true
 		self.LoadComplete = true
 		self.IsLoading = false
-		self:EnsureAutosaveTimer()
-		local loginDay = math.floor(_UtcSchedulePolicyLogic:NowUtcMs() / 86400000)
-		if _GameplayFactOutboxLogic:Append(self.Entity, "login:" .. tostring(self.Entity.PlayerComponent.UserId)
-			.. ":day:" .. tostring(loginDay), "LOGIN", 1, "{}") then
-			_GameplayFactOutboxLogic:Drain(self.Entity)
-		end
-		_GeneralMailLogic:DeliverTemplate(self.Entity, "WELCOME_MAIL", "welcome:v1")
-		_GlobalMailCampaignLogic:DeliverActiveCampaigns(self.Entity)
-		_PersonalMailDeliveryLogic:Ingest(self.Entity, self.Entity.PlayerComponent.UserId)
+
 		if lockRepair.changed then
 			-- C-1: reconcile only touches the roster, so persist that one domain instead of
 			-- re-serializing and re-writing all eight account aggregates.
@@ -303,6 +330,12 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("LOGIN_WRITE_BUDGET_EXCEEDED")
 			return
 		end
+		if not _AccountLoginHookRegistryLogic:RunLogin(self.Entity) then
+			self:FailLoad("LOGIN_HOOK_FAILED")
+			return
+		end
+		self:EnsureAutosaveTimer()
+		self.RequestReady = true
 		log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 			.. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 			.. " storage=ProfileCode owner=ProfileCode")
@@ -335,59 +368,6 @@ script PlayerDBManagerComponent extends Component
 		return _CharacterDataSupportLogic:BuildStarterRoster(ownerProfileCode)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildFirstLoginPayloads(string ownerProfileCode)
-		-- Builds first-login state from the starter roster and character masters.
-		local roster = self:SupportBuildStarterRoster(ownerProfileCode)
-		if roster.ok ~= true then
-			return {}
-		end
-		local values = {}
-		values[_PersistenceDomainRegistryLogic.PlayerCoreKey] = _HttpService:JSONEncode({
-			schemaVersion = 1,
-			dataVersion = 1,
-			initialized = true,
-			ownerProfileCode = ownerProfileCode,
-			publicOwnerId = _UtilLogic:NewGuid()
-		})
-		values[_PersistenceDomainRegistryLogic.CharactersKey] = _HttpService:JSONEncode({
-			schemaVersion = 1,
-			dataVersion = 1,
-			characters = roster.characters
-		})
-		values[_PersistenceDomainRegistryLogic.SquadsKey] = _HttpService:JSONEncode({
-			schemaVersion = 1,
-			dataVersion = 1,
-			activeSquadId = roster.squadId,
-			squads = roster.defaultSquads,
-			specialFormations = {
-				schemaVersion = 2,
-				RAID = { schemaVersion = 2, formationKind = "RAID", version = 1, lastActionId = "", sourceSquadId = "" },
-				LEAGUE = { schemaVersion = 2, formationKind = "LEAGUE", version = 1, lastActionId = "", sourceSquadId = "" },
-				CHAMPIONS_A = { schemaVersion = 2, formationKind = "CHAMPIONS_A", version = 1, lastActionId = "", sourceSquadId = "" },
-				CHAMPIONS_B = { schemaVersion = 2, formationKind = "CHAMPIONS_B", version = 1, lastActionId = "", sourceSquadId = "" }
-			}
-		})
-		values[_PersistenceDomainRegistryLogic.ActiveRunKey] = _HttpService:JSONEncode({
-			schemaVersion = 1,
-			dataVersion = 1,
-			ownerProfileCode = ownerProfileCode,
-			state = "NONE",
-			version = 0,
-			run = { runId = "" }
-		})
-		values[_PersistenceDomainRegistryLogic.ResourcesKey] = _HttpService:JSONEncode({
-			schemaVersion = 1,
-			dataVersion = 1,
-			gold = 0,
-			appliedOps = { schemaVersion = 1 }
-		})
-		local expansion = self:BuildExpansionPayloads()
-		for key, value in pairs(expansion) do
-			values[key] = value
-		end
-		return values
-	end
 
 	@ExecSpace("ServerOnly")
 	method integer ResolveStarterHighPotentialIndex(string ownerProfileCode)
@@ -395,114 +375,7 @@ script PlayerDBManagerComponent extends Component
 		return _CharacterDataSupportLogic:ResolveStarterHighPotentialIndex(ownerProfileCode)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table BuildExpansionPayloads()
-		-- Creates default payloads for domains added after the original account schema.
-		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
-		local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
-		local runHistory = self.Entity:GetComponent("script.RunHistoryComponent")
-		local quests = self.Entity:GetComponent("script.PlayerQuestProgressComponent")
-		local achievements = self.Entity:GetComponent("script.PlayerAchievementProgressComponent")
-		local mail = self.Entity:GetComponent("script.PlayerGeneralMailComponent")
-		local outbox = self.Entity:GetComponent("script.PlayerGameplayFactOutboxComponent")
-		local league = self.Entity:GetComponent("script.PlayerLeagueComponent")
-		if inventory == nil or pendingJobs == nil or runHistory == nil or quests == nil
-			or achievements == nil or mail == nil or outbox == nil or league == nil then
-			return {}
-		end
-		local values = {}
-		values[_PersistenceDomainRegistryLogic.InventoryKey] = inventory:BuildDefaultPayload()
-		values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
-		values[_PersistenceDomainRegistryLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
-		values[_PersistenceDomainRegistryLogic.QuestProgressKey] = quests:BuildDefaultPayload()
-		values[_PersistenceDomainRegistryLogic.AchievementProgressKey] = achievements:BuildDefaultPayload()
-		values[_PersistenceDomainRegistryLogic.GeneralMailKey] = mail:BuildDefaultPayload()
-		values[_PersistenceDomainRegistryLogic.GameplayFactOutboxKey] = outbox:BuildDefaultPayload()
-		values[_PersistenceDomainRegistryLogic.LeagueKey] = league:BuildDefaultPayload()
-		return values
-	end
 
-	@ExecSpace("ServerOnly")
-	method table MigrateDomainPayloads(table payloads, table batch)
-		-- Migrates hydrated aggregates and stages only the payloads whose schema actually changed.
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
-		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
-		local squads = self.Entity:GetComponent("script.SquadDataComponent")
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
-		if characters == nil or resources == nil or inventory == nil or squads == nil or pending == nil
-			or activeRun == nil then
-			return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
-		end
-		characters:Hydrate(payloads[_PersistenceDomainRegistryLogic.CharactersKey])
-		resources:Hydrate(payloads[_PersistenceDomainRegistryLogic.ResourcesKey])
-		inventory:Hydrate(payloads[_PersistenceDomainRegistryLogic.InventoryKey])
-		squads:Hydrate(payloads[_PersistenceDomainRegistryLogic.SquadsKey])
-		pending:Hydrate(payloads[_PersistenceDomainRegistryLogic.PendingJobsKey])
-		activeRun:Hydrate(payloads[_PersistenceDomainRegistryLogic.ActiveRunKey])
-		local charResult = characters:MigrateToCurrent()
-		local resourceResult = resources:MigrateToCurrent()
-		local inventoryResult = inventory:MigrateToCurrent()
-		local squadResult = squads:MigrateToCurrent()
-		local pendingResult = pending:MigrateToCurrent()
-		local activeRunResult = activeRun:MigrateToCurrent()
-		if not charResult.ok
-			or not resourceResult.ok
-			or not inventoryResult.ok
-			or not squadResult.ok
-			or not pendingResult.ok or not activeRunResult.ok then
-			return { ok = false, code = "DOMAIN_MIGRATION_FAILED", changedCount = 0 }
-		end
-		local characterData = characters:GetData()
-		local inventoryData = inventory:GetData()
-		if _SkillProjectionDomainLogic:FoldLegacyCharacterFragmentBalances(characterData, inventoryData) then
-			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
-			characters.PayloadJson = _HttpService:JSONEncode(characterData)
-			inventory.PayloadJson = _HttpService:JSONEncode(inventoryData)
-			charResult.changed = true
-			inventoryResult.changed = true
-		end
-		local values = {}
-		local keys = {}
-		if charResult.changed then
-			values[_PersistenceDomainRegistryLogic.CharactersKey] = characters.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.CharactersKey)
-		end
-		if resourceResult.changed then
-			values[_PersistenceDomainRegistryLogic.ResourcesKey] = resources.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.ResourcesKey)
-		end
-		if inventoryResult.changed then
-			values[_PersistenceDomainRegistryLogic.InventoryKey] = inventory.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.InventoryKey)
-		end
-		if squadResult.changed then
-			values[_PersistenceDomainRegistryLogic.SquadsKey] = squads.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.SquadsKey)
-		end
-		if pendingResult.changed then
-			values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pending.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.PendingJobsKey)
-		end
-		if activeRunResult.changed then
-			values[_PersistenceDomainRegistryLogic.ActiveRunKey] = activeRun.PayloadJson
-			table.insert(keys, _PersistenceDomainRegistryLogic.ActiveRunKey)
-		end
-		if #keys > 0 then
-			local encoded = _PersistenceDomainRegistryLogic:EncodePayloads(values, keys)
-			if not encoded.ok then
-				return { ok = false, code = "DOMAIN_MIGRATION_CODEC_" .. tostring(encoded.code), changedCount = 0 }
-			end
-			self:StageBootstrapWrites(batch, encoded.values, keys, "domainMigration")
-			for key, value in pairs(values) do
-				payloads[key] = value
-			end
-			log("DE-PH4 DOMAIN_MIGRATION_OK changedKeys=" .. tostring(#keys))
-		end
-		return { ok = true, code = "OK", changedCount = #keys }
-	end
 
 	@ExecSpace("ServerOnly")
 	method void LogCodecProfileCensus(table decodedPayloads, integer keyCount, string profileCode)
@@ -666,8 +539,28 @@ script PlayerDBManagerComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SavePaidCrystalAndWait(table keys, string reason, table receipt)
+		-- Persists one paid grant through the same loaded-account and atomic-save boundaries.
+		if not self.LoadComplete or not self.LoadSucceeded then return false end
+		return self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):SavePaidCrystalAndWait(keys, reason, receipt)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BlockUnsafeSaves(string reason)
+		-- An uncertain write outcome must be resolved by a fresh load, never a stale autosave.
+		self.RequestReady = false
+		self.LoadComplete = false
+		self.LoadSucceeded = false
+		self.IsLoading = false
+		if self.AutosaveTimerId > 0 then _TimerService:ClearTimer(self.AutosaveTimerId) end
+		self.AutosaveTimerId = 0
+		self:HandleTerminalLoadFailure(reason)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void FailLoad(string reason)
 		-- Resets load state, schedules an eligible jittered retry, or escalates a terminal failure.
+		self.RequestReady = false
 		self.IsLoading = false
 		self.LoadComplete = false
 		self.LoadSucceeded = false
@@ -701,6 +594,43 @@ script PlayerDBManagerComponent extends Component
 		if Environment:IsPublishedPlay() and self.Entity.PlayerComponent ~= nil then
 			_UserService:KickUser(self.Entity.PlayerComponent.UserId, KickReason.WorldError)
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildFirstLoginPayloads(string ownerProfileCode)
+		-- Requests account defaults without owning gameplay schema or starter roster rules.
+		return _AccountInitializationLogic:BuildFirstLoginPayloads(self.Entity, ownerProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildExpansionPayloads()
+		-- Requests defaults for domains absent from older accounts.
+		return _AccountInitializationLogic:BuildExpansionPayloads(self.Entity)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateDomainPayloads(table payloads, table batch)
+		-- Stages the application migration result through the same validated bootstrap write batch.
+		local result = _AccountMigrationLogic:MigrateDomainPayloads(self.Entity, payloads)
+		if not result.ok or result.changedCount == 0 then return result end
+		local encoded = _PersistenceDomainRegistryLogic:EncodePayloads(result.values, result.keys)
+		if not encoded.ok then
+			return { ok = false, code = "DOMAIN_MIGRATION_CODEC_" .. tostring(encoded.code), changedCount = 0 }
+		end
+		self:StageBootstrapWrites(batch, encoded.values, result.keys, "domainMigration")
+		for key, value in pairs(result.values) do payloads[key] = value end
+		log("DE-PH4 DOMAIN_MIGRATION_OK changedKeys=" .. tostring(result.changedCount))
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildExpeditionHeader()
+		-- Read account-owned state at the persistence component boundary for the public DTO.
+		local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
+		if core == nil then return nil end
+		local profile = _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile())
+		profile.progression = core:GetExpeditionProgression()
+		return profile
 	end
 
 end

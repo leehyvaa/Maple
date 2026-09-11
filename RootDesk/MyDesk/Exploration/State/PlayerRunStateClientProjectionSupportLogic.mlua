@@ -7,7 +7,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		-- how a party, node, cargo or environment row is narrowed, and what a rival marker may reveal.
 		-- These are pure functions of the payload, so the exploration projection policy calls this class
 		-- directly instead of receiving the run-state component as a projector handle.
-		log("DE-ARCH PLAYER_RUN_STATE_CLIENT_PROJECTION_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PLAYER_RUN_STATE_CLIENT_PROJECTION_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -199,6 +199,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		if party == nil then
 			return nil
 		end
+		local knownFootprints = _ExplorationJournalDomainLogic:ProjectFootprints(manual, party)
+		local explorationJournal = party.explorationJournal or {}
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
 		local hpSummary = _ExplorationPartyHpDomainLogic:BuildOrderedMemberHpSummary(party)
@@ -226,6 +228,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			state = party.state or "ACTIVE", supply = party.supply or supplyDefault,
 			maxSupply = party.maxSupply or supplyDefault,
 			mobility = party.mobility or 0,
+			resourceDeltaSequence = party.resourceDeltaSequence or 0,
+			-- Omit empty event arrays: the native encoder cannot infer an empty table type.
+			resourceDeltas = #(party.resourceDeltas or {}) > 0
+				and _AsyncSnapshotLogic:CopyValue(party.resourceDeltas) or nil,
 			actionGauge = party.actionGauge or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY"),
 			-- Node-function action delay: while frozen the gauge does not charge at all, so the HUD must
 			-- show "busy" instead of a stalled bar. remainingTicks is server-computed elapsed ticks.
@@ -266,6 +272,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			visited = party.visited or { schemaVersion = 1 },
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
+			knownFootprints = #knownFootprints > 0 and knownFootprints or nil,
+			explorationJournal = #explorationJournal > 0 and _AsyncSnapshotLogic:CopyValue(explorationJournal) or nil,
+			journalSequence = party.journalSequence or 0,
 			lastEventResult = party.lastEventResult ~= nil and self:CopyClientSafe(party.lastEventResult) or nil,
 			pendingWorldNotificationLocaleKey = party.pendingWorldNotificationLocaleKey or "",
 			pendingWorldNotificationTurn = party.pendingWorldNotificationTurn or 0

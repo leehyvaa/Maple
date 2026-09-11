@@ -250,6 +250,12 @@ script ManualProgressionCargoSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void AppendAuthoredMonsterDrops(table items, table run, table party, integer retainedBp, integer basisPoints)
+		-- Keeps the settlement contract; presentation may request only one battle's sources.
+		self:AppendAuthoredMonsterDropsForBattle(items, run, party, retainedBp, basisPoints, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendAuthoredMonsterDropsForBattle(table items, table run, table party, integer retainedBp, integer basisPoints, string battleKey)
 		-- Resolves authored monster item drops; callers decide which item kinds they can carry immediately.
 		local snapshots = party.snapshots or {}
 		-- A hidden boss is the same monster in every grade of its theme, so the dungeon grade is what
@@ -262,6 +268,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local hiddenDropChanceBp = _ExplorationRuleCatalogLogic:GetInteger(
 			"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder))
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
+			if battleKey ~= "" and source.battleKey ~= battleKey then continue end
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
@@ -279,6 +286,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 					local quantity = minimum + _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. ":quantity", math.max(1, maximum - minimum + 1))
 					local item = { templateId = entry.itemTemplateId, kind = entry.itemKind, quantity = quantity,
 						monsterId = source.monsterId, dropContext = context, dropKey = salt }
+					if battleKey ~= "" then item.presentationSourceIndex = source.sourceIndex end
 					if entry.itemKind == "SKILL_STONE" then item.skillId = string.gsub(entry.itemTemplateId or "", "^skill_stone%.", "") end
 					table.insert(items, item)
 				end

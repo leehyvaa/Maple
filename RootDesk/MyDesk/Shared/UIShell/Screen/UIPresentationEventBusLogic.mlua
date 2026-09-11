@@ -1,6 +1,22 @@
 @Logic
 script UIPresentationEventBusLogic extends Logic
 
+	property string CachedRequestAction = ""
+	property string CachedRequestJson = ""
+	property table CachedRequestEnvelope = nil
+	property boolean HasCachedRequest = false
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the single cached response when the client session ends.
+		self.CachedRequestAction = ""
+		self.CachedRequestJson = ""
+		self.CachedRequestEnvelope = nil
+		self.HasCachedRequest = false
+		self._T.snapshotJson = nil
+		self._T.snapshotObject = nil
+	end
+
 	@ExecSpace("ClientOnly")
 	method void Publish(string topic, string action, string payloadJson)
 		-- Lowest-level client presentation port. Producers know only this event contract,
@@ -36,20 +52,47 @@ script UIPresentationEventBusLogic extends Logic
 		if topic ~= expectedTopic then
 			return nil
 		end
+		-- REQUEST_RESULT contains a large immutable payloadJson string inside a small envelope.
+		-- Keep only the latest envelope; detach it for each subscriber to preserve isolation.
+		local cacheRequest = topic == "REQUEST_RESULT"
+		if cacheRequest and self.HasCachedRequest and self.CachedRequestAction == action
+			and self.CachedRequestJson == (payloadJson or "") then
+			return _MasterDataValueLogic:CopyValue(self.CachedRequestEnvelope)
+		end
 		local decodeOk, envelope = pcall(function()
 			return _HttpService:JSONDecode(payloadJson or "")
 		end)
+		if cacheRequest then
+			self.HasCachedRequest = true
+			self.CachedRequestAction = action
+			self.CachedRequestJson = payloadJson or ""
+			self.CachedRequestEnvelope = nil
+		end
 		if not decodeOk or type(envelope) ~= "table" then
 			log_error("DE-UI EVENT_PAYLOAD_INVALID topic=" .. tostring(expectedTopic)
 				.. " action=" .. tostring(action))
 			return nil
 		end
+		if cacheRequest then
+			self.CachedRequestEnvelope = envelope
+			return _MasterDataValueLogic:CopyValue(envelope)
+		end
 		return envelope
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RememberSnapshot(string payloadJson, table snapshot)
+		-- Retains one decoded server snapshot; callers always receive detached copies.
+		self._T.snapshotJson = payloadJson
+		self._T.snapshotObject = _MasterDataValueLogic:CopyValue(snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table DecodeObject(string payloadJson, string context)
 		-- Request envelopes carry their authoritative DTO as a nested JSON string.
+		if self._T.snapshotObject ~= nil and self._T.snapshotJson == payloadJson then
+			return _MasterDataValueLogic:CopyValue(self._T.snapshotObject)
+		end
 		local decodeOk, payload = pcall(function()
 			return _HttpService:JSONDecode(payloadJson or "")
 		end)

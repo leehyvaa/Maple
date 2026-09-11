@@ -4,7 +4,7 @@ script PlayerRunStateSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that player run-state support is registered before run mutations begin.
-		log("DE-ARCH PLAYER_RUN_STATE_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PLAYER_RUN_STATE_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -56,6 +56,8 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		data.run.manual.cooperationResponseContext = cooperationContext
 		local commandPartyBefore = data.run.manual.parties[data.run.manual.playerPartyId]
+		local journalNodeId = commandPartyBefore ~= nil and commandPartyBefore.nodeId or ""
+		local journalKind = _ExplorationJournalDomainLogic:CommandKind(command, argument, commandPartyBefore, data.run.manual)
 		local commandRewardBefore = commandPartyBefore ~= nil and _ManualRewardSummaryDomainLogic:CaptureParty(commandPartyBefore) or nil
 		local rewardWindowBefore = nil
 		local rewardWindowSourceKind = nil
@@ -118,6 +120,8 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 		end
 		local playerParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		_ExplorationJournalDomainLogic:RecordOutcome(data.run.manual, playerParty, commandRewardBefore,
+			command == "MOVE_PARTY" and playerParty.nodeId or journalNodeId, journalKind)
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)
 		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
 		data.run.currentNodeId = playerParty.nodeId
@@ -157,28 +161,6 @@ script PlayerRunStateSupportLogic extends Logic
 			command, clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method boolean SupportIsPlayerTerminalForSettlement(table party, table manual)
-		-- True only when the player party or the manual run itself has a real terminal cause.
-		-- Do not trust injuryCause alone while party.state is still ACTIVE (stale/partial markers).
-		-- Shared by finalizer, ValidatePayload, PrepareRunClaim, and NPC settlement scoping.
-		if manual ~= nil and manual.state == "TIMEOUT" then
-			return true
-		end
-		if party == nil then
-			return false
-		end
-		local state = party.state or ""
-		if state == "FINISHED_PORT" or state == "FINISHED_ESCAPE" or state == "FINISHED_CENTRAL_GATE"
-			or state == "FINISHED_BOSS" then
-			return true
-		end
-		if state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED" or state == "FORCED_RETIRED"
-			or state == "DEFEATED" then
-			return true
-		end
-		return false
-	end
 
 	@ExecSpace("ServerOnly")
 	method string SupportReadResultReportExitCode(table run)
@@ -212,7 +194,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if playerParty == nil or (playerParty.state or "") ~= "ACTIVE" then
 			return false
 		end
-		if self:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+		if _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(playerParty, manual) then
 			return false
 		end
 		local exitCode = self:SupportReadResultReportExitCode(run)
@@ -249,7 +231,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return false
 		end
 		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId or ""] or nil
-		if self:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+		if _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(playerParty, manual) then
 			return false
 		end
 		data.state = "ACTIVE_WAITING_INPUT"
@@ -277,7 +259,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return
 		end
 		local settledParty = data.run.manual.parties[data.run.manual.playerPartyId]
-		if not self:SupportIsPlayerTerminalForSettlement(settledParty, data.run.manual) then
+		if not _ExplorationRunQueryLogic:IsPlayerTerminalForSettlement(settledParty, data.run.manual) then
 			-- Reject leaked NPC-local SETTLEMENT (or any ACTIVE-player finalize) so the UI cannot
 			-- open a 실패·IN_PROGRESS report while the expedition is still playable.
 			log_error("DE-MANUAL SETTLEMENT_REJECTED playerState="
@@ -398,6 +380,8 @@ script PlayerRunStateSupportLogic extends Logic
 			manual = manualRun
 		}
 		run.manual.currentNodeType = "START"
+		_ExplorationJournalDomainLogic:Append(manualRun, manualRun.parties[manualRun.playerPartyId],
+			run.currentNodeId, "ARRIVAL", {})
 		data.state = run.state
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -462,7 +446,7 @@ script PlayerRunStateSupportLogic extends Logic
 			.. " generatedRivals=" .. tostring(matched.npcCount) .. " injectedCandidates=" .. tostring(rivalMatch.eligibleRivalCount)
 			.. " lower=" .. tostring(matched.bandCounts.LOW)
 			.. " similar=" .. tostring(matched.bandCounts.SIMILAR) .. " stronger=" .. tostring(matched.bandCounts.HIGH))
-		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resourcesHandle:GetData(),
+		local dungeonConvenience = _CommerceEntitlementLogic:GetDungeonModifiers(resourcesHandle:GetData(),
 			rivalMatch.nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.dungeonConvenience = dungeonConvenience
@@ -675,6 +659,8 @@ script PlayerRunStateSupportLogic extends Logic
 			return { ok = true, replay = nil, applied = applied, duplicate = true, outcome = duplicate }
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(playerParty)
+		local journalCombatNodeId = playerParty.nodeId
+		local dropBattleKey = playerParty.pendingNodeBattle ~= nil and (playerParty.pendingNodeBattle.battleKey or "") or ""
 		local storedResolution = rivalBattleMeta ~= nil and rivalBattleMeta.resolution or nil
 		if storedResolution ~= nil and type(storedResolution.battle) == "table" then
 			replay = _AsyncSnapshotLogic:CopyValue(storedResolution.battle)
@@ -731,6 +717,7 @@ script PlayerRunStateSupportLogic extends Logic
 				if not bossDrops.ok then return { ok = false, code = bossDrops.code, version = data.version } end
 			end
 			local spanBefore = rewardWindowBefore
+			_CombatDropPresentationLogic:Attach(data.run, playerParty, replay, dropBattleKey, rewardBefore)
 			local spanKind = rewardWindowSourceKind or ""
 			if spanBefore ~= nil and spanKind ~= "" then
 				-- EVENT_CHOICE→REPLAY: one window from pre-event cargo to post-combat cargo.
@@ -773,6 +760,11 @@ script PlayerRunStateSupportLogic extends Logic
 				end
 			end
 		end
+		local finalParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		local journalKind = replay.presentationKind == "RIVAL" and "RIVAL" or "MONSTER"
+		if replay.winner ~= "PARTY" then journalKind = journalKind .. "_LOSS" end
+		_ExplorationJournalDomainLogic:RecordOutcome(data.run.manual, finalParty, rewardBefore,
+			journalCombatNodeId, journalKind)
 		return { ok = true, replay = replay, applied = applied }
 	end
 
@@ -780,7 +772,8 @@ script PlayerRunStateSupportLogic extends Logic
 	method table SupportStartPreparedCombat(table data, Entity ownerEntity, PlayerRunStateComponent runState, string argument, string clientActionId)
 		-- Validate final formation and resolve the persisted encounter once inside the existing transaction.
 		local decoded, cells = pcall(function() return _HttpService:JSONDecode(argument) end)
-		if not decoded or type(cells) ~= "table" or #cells ~= 3 then return runState:Failure("PLACEMENT_INVALID", data.version) end
+		if not decoded or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(cells, 3)
+			or #cells ~= 3 then return runState:Failure("PLACEMENT_INVALID", data.version) end
 		local seen = {}
 		for _, cell in ipairs(cells) do
 			if type(cell) ~= "number" or cell ~= math.floor(cell) or cell < 1

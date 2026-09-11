@@ -103,7 +103,7 @@ b.addComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
 });
 b.panel("ScreenRoot/Dim", { anchor: "stretch", color: "#080604", alpha: 0.9, raycast: true });
 b.sprite("ScreenRoot/Window", { pos: [0, -90], rect_size: [1660, 900], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
-text("ScreenRoot/Window/Title", "대원 기록 · 관계 · 외형", {
+text("ScreenRoot/Window/Title", "대원 기록 · 충성도 · 외형", {
   anchor: "top-center", pos: [-80, -42], rect_size: [980, 64], size: 42, bold: true,
   color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3, min_size: 34,
 });
@@ -148,14 +148,13 @@ b.patchComponent("ScreenRoot/Window/Left/RenameInput", "MOD.Core.TextGUIRenderer
 });
 button("ScreenRoot/Window/Left/RenameButton", "이름 변경", { anchor: "top-center", pos: [150, -676], pivot: [0.5, 1], rect_size: [160, 88], font_size: 22, image_ruid: R.ok });
 
-button("ScreenRoot/Window/Center/CareerTabButton", "성장 기록", { anchor: "top-center", pos: [-185, -55], rect_size: [170, 88], font_size: 23, image_ruid: R.ok });
-button("ScreenRoot/Window/Center/BondTabButton", "유대", { anchor: "top-center", pos: [0, -55], rect_size: [170, 88], font_size: 23 });
-button("ScreenRoot/Window/Center/HallTabButton", "명예의 전당", { anchor: "top-center", pos: [185, -55], rect_size: [170, 88], font_size: 23 });
+if (b.find("ScreenRoot/Window/Center/BondTabButton")) b.remove("ScreenRoot/Window/Center/BondTabButton");
+button("ScreenRoot/Window/Center/ActiveCareerButton", "현역", { anchor: "top-center", pos: [-135, -55], rect_size: [250, 88], font_size: 23, image_ruid: R.ok });
+button("ScreenRoot/Window/Center/RetiredCareerButton", "은퇴", { anchor: "top-center", pos: [135, -55], rect_size: [250, 88], font_size: 23 });
 text("ScreenRoot/Window/Center/DetailText", "탐험 기록을 불러오는 중입니다.", {
   anchor: "top-center", pos: [0, -160], rect_size: [520, 350], pivot: [0.5, 1], size: 25,
   color: "#4E321D", overflow: 2, best_fit: false, min_size: 23,
 });
-button("ScreenRoot/Window/Center/InteractButton", "오늘 대화하기", { pos: [0, -205], rect_size: [340, 88], font_size: 26, image_ruid: R.ok });
 text("ScreenRoot/Window/Center/StatusText", "서버에서 대원 정보를 확인합니다.", {
   anchor: "bottom-center", pos: [0, 20], rect_size: [520, 96], size: 23, color: "#6B3C20", overflow: 2,
 });
@@ -230,9 +229,9 @@ b.write(UI_PATH, {
       RosterText: "ScreenRoot/Window/Left/RosterText",
       RenameInput: "ScreenRoot/Window/Left/RenameInput", RenameButton: "ScreenRoot/Window/Left/RenameButton",
       PrevButton: "ScreenRoot/Window/Left/PrevButton", NextButton: "ScreenRoot/Window/Left/NextButton",
-      CareerTabButton: "ScreenRoot/Window/Center/CareerTabButton", BondTabButton: "ScreenRoot/Window/Center/BondTabButton",
-      HallTabButton: "ScreenRoot/Window/Center/HallTabButton", DetailText: "ScreenRoot/Window/Center/DetailText",
-      InteractButton: "ScreenRoot/Window/Center/InteractButton", StatusText: "ScreenRoot/Window/Center/StatusText",
+      ActiveCareerButton: "ScreenRoot/Window/Center/ActiveCareerButton",
+      RetiredCareerButton: "ScreenRoot/Window/Center/RetiredCareerButton", DetailText: "ScreenRoot/Window/Center/DetailText",
+      StatusText: "ScreenRoot/Window/Center/StatusText",
       HairPrevButton: "ScreenRoot/Window/Right/HairPartRow/Prev",
       HairNextButton: "ScreenRoot/Window/Right/HairPartRow/Next",
       HairValueText: "ScreenRoot/Window/Right/HairPartRow/Value",
@@ -281,4 +280,5 @@ b.write(UI_PATH, {
   },
 });
 
+require("./patch_unified_career_ui.cjs");
 console.log(JSON.stringify({ output: UI_PATH, entities: b.listEntities().length }));

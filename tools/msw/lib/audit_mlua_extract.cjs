@@ -2,60 +2,77 @@
 
 const fs = require("node:fs");
 
-function stripMluaForScan(text) {
-  const lines = text.split(/\r?\n/);
-  const out = [];
-  let inBlock = false;
-  for (const line of lines) {
-    let chunk = "";
-    let index = 0;
-    while (index < line.length) {
-      if (inBlock) {
-        const end = line.indexOf("]]", index);
-        if (end < 0) break;
-        inBlock = false;
-        index = end + 2;
-        continue;
+function scanMluaTokens(text) {
+  // Keep literal tokens until their syntax is known. Removing every string before looking for
+  // GetComponent("script.X") erased the dependency the audit was supposed to detect.
+  const tokens = [];
+  let index = 0;
+  while (index < text.length) {
+    const start = index;
+    const comment = text.startsWith("--", index);
+    const longStart = index + (comment ? 2 : 0);
+    const long = text.slice(longStart).match(/^\[(=*)\[/);
+    if (long) {
+      const close = `]${long[1]}]`;
+      const end = text.indexOf(close, longStart + long[0].length);
+      index = end < 0 ? text.length : end + close.length;
+      tokens.push({ kind: comment ? "comment" : "string", start, end: index,
+        value: text.slice(longStart + long[0].length, end < 0 ? text.length : end) });
+    } else if (comment) {
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? text.length : end;
+      tokens.push({ kind: "comment", start, end: index, value: text.slice(start, index) });
+    } else if (text[index] === '"' || text[index] === "'") {
+      const quote = text[index++];
+      while (index < text.length) {
+        if (text[index] === "\\") index += 2;
+        else if (text[index++] === quote) break;
       }
-      if (line.startsWith("--[[", index)) {
-        inBlock = true;
-        index += 4;
-        continue;
-      }
-      if (line.startsWith("--", index)) break;
-      const char = line[index];
-      if (char === "\"" || char === "'") {
-        const quote = char;
-        index += 1;
-        while (index < line.length) {
-          if (line[index] === "\\") {
-            index += 2;
-            continue;
-          }
-          if (line[index] === quote) {
-            index += 1;
-            break;
-          }
-          index += 1;
-        }
-        chunk += " ";
-        continue;
-      }
-      chunk += char;
+      tokens.push({ kind: "string", start, end: index, value: text.slice(start + 1, index - 1) });
+    } else if (/[A-Za-z_]/.test(text[index])) {
       index += 1;
-    }
-    out.push(chunk);
+      while (index < text.length && /[A-Za-z0-9_]/.test(text[index])) index += 1;
+      tokens.push({ kind: "identifier", start, end: index, value: text.slice(start, index) });
+    } else if (/\s/.test(text[index])) index += 1;
+    else tokens.push({ kind: "punctuation", start, end: ++index, value: text[start] });
   }
-  return out.join("\n");
+  return tokens;
 }
 
-function extractDependencies(strippedText, className, classSet) {
-  const deps = new Set();
-  for (const match of strippedText.matchAll(/_([A-Za-z0-9_]+(?:Logic|Component))\b/g)) {
-    if (classSet.has(match[1]) && match[1] !== className) deps.add(match[1]);
+function stripMluaForScan(text) {
+  const chunks = [];
+  let cursor = 0;
+  for (const token of scanMluaTokens(text)) {
+    if (token.kind !== "string" && token.kind !== "comment") continue;
+    chunks.push(text.slice(cursor, token.start), text.slice(token.start, token.end).replace(/[^\r\n]/g, " "));
+    cursor = token.end;
   }
-  for (const match of strippedText.matchAll(/GetComponent\("script\.([A-Za-z0-9_]+)"\)/g)) {
-    if (classSet.has(match[1]) && match[1] !== className) deps.add(match[1]);
+  chunks.push(text.slice(cursor));
+  return chunks.join("");
+}
+
+function extractDependencies(text, className, classSet) {
+  // Accept SOURCE, never the stripped representation. Typed properties/parameters/constructors
+  // are compile-time dependencies too, regardless of a class's suffix.
+  const deps = new Set();
+  const add = name => { if (classSet.has(name) && name !== className) deps.add(name); };
+  const tokens = scanMluaTokens(text).filter(t => t.kind !== "comment");
+  const componentLookup = /^(?:GetComponent|AddComponent|GetChildComponentsByTypeName|GetFirstChildComponentByTypeName)$/;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.kind !== "identifier") continue;
+    if (token.value.startsWith("_")) add(token.value.slice(1));
+    if (componentLookup.test(token.value) && tokens[i + 1]?.value === "(") {
+      const argument = tokens[i + 2];
+      if (argument?.kind === "string" && /^script\.[A-Za-z0-9_]+$/.test(argument.value)) add(argument.value.slice(7));
+      if (argument?.kind === "identifier") add(argument.value);
+    }
+    if (tokens[i + 1]?.value === "(" || ["property", "extends", "method"].includes(tokens[i - 1]?.value)) add(token.value);
+  }
+  for (const block of collectMethodBlocks(stripMluaForScan(text))) {
+    for (const parameter of parseParams(block.params)) {
+      for (const name of parameter.type.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []) add(name);
+    }
   }
   return deps;
 }
@@ -63,7 +80,7 @@ function extractDependencies(strippedText, className, classSet) {
 function extractSelfInjectionSupportEdges(strippedText, callerName, classSet) {
   const edges = new Set();
   for (const match of strippedText.matchAll(
-    /_([A-Za-z0-9_]+(?:Support|Loader)Logic):(Support[A-Za-z0-9_]+)\(\s*self\b/g
+    /_([A-Za-z0-9_]+(?:Support|Loader)Logic):([A-Za-z0-9_]+)\([^()]*?\bself\s*[,)]/g
   )) {
     const support = match[1];
     if (classSet.has(support) && support !== callerName) edges.add(`${support}->${callerName}`);

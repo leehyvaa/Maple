@@ -1,5 +1,6 @@
 @Logic
 script GameplayFactOutboxLogic extends Logic
+	property integer AttendanceCheckTimerId = 0
 
 	@ExecSpace("ServerOnly")
 	method boolean Stage(Entity owner, string factId, string factType, integer amount, string payloadJson)
@@ -7,7 +8,7 @@ script GameplayFactOutboxLogic extends Logic
 		-- component in the same persistence UoW as the source-domain mutation.
 		local outbox = owner ~= nil and owner:GetComponent("script.PlayerGameplayFactOutboxComponent") or nil
 		if outbox == nil or factId == "" or factType == "" or amount <= 0 then return false end
-		local data = outbox:GetData()
+		local data = outbox:CreateWorkingCopy()
 		if data.receipts[factId] ~= nil then return true end
 		if data.pending[factId] ~= nil then return true end
 		local decodedOk, payload = pcall(function() return _HttpService:JSONDecode(payloadJson or "{}") end)
@@ -41,15 +42,26 @@ script GameplayFactOutboxLogic extends Logic
 		local quests = owner ~= nil and owner:GetComponent("script.PlayerQuestProgressComponent") or nil
 		local achievements = owner ~= nil and owner:GetComponent("script.PlayerAchievementProgressComponent") or nil
 		if outbox == nil or quests == nil or achievements == nil then return end
+		local hasPending = false
+		for id, _ in pairs(outbox:GetData().pending) do if id ~= "schemaVersion" then hasPending = true break end end
+		if not hasPending then return end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey },
 			{ target = achievements, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey },
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
 		})
 		if not unit.ok then log_error("DE-P2 FACTS_DRAIN_UOW_FAILED") return end
-		local data = outbox:GetData()
+		local data = outbox:CreateWorkingCopy()
 		local applied = 0
-		for factId, fact in pairs(data.pending) do
+		local pendingIds = {}
+		for id, _ in pairs(data.pending) do if id ~= "schemaVersion" then table.insert(pendingIds, id) end end
+		table.sort(pendingIds, function(a, b)
+			local left, right = data.pending[a].occurredAtUtcMs or 0, data.pending[b].occurredAtUtcMs or 0
+			if left ~= right then return left < right end
+			return a < b
+		end)
+		for _, factId in ipairs(pendingIds) do
+			local fact = data.pending[factId]
 			if factId ~= "schemaVersion" and data.receipts[fact.factId] == nil then
 				if _ObjectiveProgressLogic:ApplyFactRecord(owner, fact) then
 					data.receipts[fact.factId] = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -68,12 +80,99 @@ script GameplayFactOutboxLogic extends Logic
 			for index = 257, #ids do data.receipts[ids[index]] = nil end
 		end
 		outbox:Store(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN", saveAll = true })
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN"})
 		if not committed.ok then
 			log_error("DE-P2 FACTS_DRAIN_SAVE_FAILED count=" .. tostring(applied))
 			return
 		end
 		if applied > 0 then log("DE-P2 FACTS_DRAINED count=" .. tostring(applied)) end
 	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StageLifecycle(Entity owner, table result)
+		-- The source claim and its fact share one UoW; retries reuse the durable job id.
+		if result == nil or not result.ok or not result.mutated or result.duplicate or result.job == nil then return true end
+		local types = { SCOUT = "CHARACTER_RECRUIT", RETIRE = "CHARACTER_RETIRE", PROMOTE = "CHARACTER_PROMOTE" }
+		local factType = types[result.job.kind]
+		if factType == nil then return true end
+		return self:Stage(owner, "lifecycle:" .. result.job.jobId, factType, 1, "{}")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Registers this application's login responsibility through the ordered lifecycle port.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("LOGIN_FACT", 100, function(owner) self:OnAccountLogin(owner) end)
+		self.AttendanceCheckTimerId = _TimerService:SetTimerRepeat(function()
+			self:CheckOnlineAttendance()
+		end, 60, 60)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release the online attendance check with the world session.
+		if self.AttendanceCheckTimerId > 0 then _TimerService:ClearTimer(self.AttendanceCheckTimerId) end
+		self.AttendanceCheckTimerId = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CheckOnlineAttendance()
+		-- Memory-only due checks; use the existing durable login fact path only when due.
+		local boundary = _UtcSchedulePolicyLogic:GetCycleStartUtcMs("DAY", _UtcSchedulePolicyLogic:NowUtcMs())
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(owner) then
+				local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+				local progress = owner:GetComponent("script.PlayerAchievementProgressComponent")
+				if manager ~= nil and manager.LoadComplete and manager.LoadSucceeded and progress ~= nil
+					and (progress:GetData().lastAttendanceDay or -1) < boundary then
+					local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+					if coordinator ~= nil then
+						coordinator:RunAccountOperation("ONLINE_ATTENDANCE", false, function()
+							self:OnAccountLogin(owner)
+							return { ok = true }
+						end)
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnAccountLogin(Entity owner)
+		-- Runs only after the account has completed storage recovery.
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local loginDay = _UtcSchedulePolicyLogic:GetGameDayIndex(now)
+		local boundary = _UtcSchedulePolicyLogic:GetCycleStartUtcMs("DAY", now)
+		local progress = owner:GetComponent("script.PlayerAchievementProgressComponent")
+		if progress ~= nil and (progress:GetData().lastAttendanceDay or -1) >= boundary then
+			self:Drain(owner)
+			return
+		end
+		local loginId = "login:" .. tostring(owner.PlayerComponent.UserId) .. ":day:" .. tostring(loginDay)
+		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
+		if outbox ~= nil and quests ~= nil and progress ~= nil and outbox:GetData().receipts[loginId] ~= nil then
+			-- Upgrade today's existing login receipt without counting a second attendance.
+			local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey },
+				{ target = progress, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey }
+			})
+			if not unit.ok or not _ObjectiveCatalogLogic:EnsureLoaded() then return end
+			local q, a = quests:GetData(), progress:GetData()
+			_ObjectiveProgressLogic:ApplyCycleReset(q, a)
+			_ObjectiveProgressLogic:SeedLifetimeCounters(a)
+			a.lastAttendanceDay = boundary
+			a.facts.LOGIN = math.max(1, a.facts.LOGIN or 0)
+			q.facts.LOGIN = 1
+			_ObjectiveProgressLogic:RefreshMilestones(owner, q, a)
+			quests:Store(q) progress:Store(a)
+			_PersistenceUnitOfWorkLogic:Commit(unit, { reason = "ATTENDANCE_RECEIPT_UPGRADE" })
+			self:Drain(owner)
+			return
+		end
+		if self:Append(owner, loginId, "LOGIN", 1, _HttpService:JSONEncode({ occurredAtUtcMs = now })) then
+			self:Drain(owner)
+		end
+	end
+
 
 end

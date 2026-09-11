@@ -1,6 +1,7 @@
 @Logic
 script UtcSchedulePolicyLogic extends Logic
 	property integer UnixEpochOffsetMs = 62135596800000
+	property integer GameDayOffsetMs = 18000000
 
 	method integer NowUtcMs()
 		-- MSW DateTime.Elapsed is measured from 0001-01-01. Package schedules and
@@ -19,10 +20,41 @@ script UtcSchedulePolicyLogic extends Logic
 	end
 
 	method integer GetCycleStartUtcMs(string cycle, integer atUtcMs)
-		local dayMs = 86400000
-		local dayStart = math.floor(math.max(0, atUtcMs) / dayMs) * dayMs
-		if cycle == "WEEK" then return math.floor(dayStart / (7 * dayMs)) * (7 * dayMs) end
-		return dayStart
+		-- Daily KST 04:00 (UTC 19:00); weekly Monday KST 04:00 (Sunday UTC 19:00).
+		local now = self:NormalizePersistedUtcMs(atUtcMs)
+		local span = cycle == "WEEK" and 604800000 or 86400000
+		local anchor = -self.GameDayOffsetMs
+		if cycle == "WEEK" then anchor -= 259200000 end
+		return math.floor((now - anchor) / span) * span + anchor
+	end
+
+	method integer GetGameDayIndex(integer atUtcMs)
+		-- Preserve the caller's persisted epoch numbering while sharing the reset boundary.
+		local index = math.floor((self:NormalizePersistedUtcMs(atUtcMs) + self.GameDayOffsetMs) / 86400000)
+		if atUtcMs >= self.UnixEpochOffsetMs then index += 719162 end
+		return index
+	end
+
+	method integer GetGameWeekIndex(integer atUtcMs)
+		-- Engine epoch starts on Monday; retain its existing week identifiers.
+		local index = math.floor((self:NormalizePersistedUtcMs(atUtcMs) + self.GameDayOffsetMs + 259200000) / 604800000)
+		if atUtcMs >= self.UnixEpochOffsetMs then index += 102737 end
+		return index
+	end
+
+	method integer GetCycleStartInInputEpoch(string cycle, integer atUtcMs)
+		-- Legacy domains keep engine-epoch expiry timestamps; only their boundary changes.
+		local start = self:GetCycleStartUtcMs(cycle, atUtcMs)
+		if atUtcMs >= self.UnixEpochOffsetMs then start += self.UnixEpochOffsetMs end
+		return start
+	end
+
+	method boolean IsCurrentCycleOrLater(string storedId, string cycle, integer atUtcMs)
+		-- Honor an already-granted old UTC-midnight cycle until the next new boundary.
+		local prefix = cycle .. ":"
+		if string.sub(storedId or "", 1, #prefix) ~= prefix then return false end
+		local start = tonumber(string.sub(storedId, #prefix + 1))
+		return start ~= nil and start >= self:GetCycleStartUtcMs(cycle, atUtcMs)
 	end
 
 	method string GetCycleId(string cycle, integer atUtcMs)

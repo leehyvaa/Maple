@@ -43,7 +43,7 @@ if (b.find("ScreenRoot/Window/CommandPanel/GaugeText")) b.remove("ScreenRoot/Win
 b.empty("ScreenRoot",{anchor:"stretch",enable:false});
 b.panel("ScreenRoot/Dim",{anchor:"stretch",color:"#000000",alpha:0.35,raycast:true});
 b.panel("ScreenRoot/Window",{rect_size:[1840,1000],color:"#4A2E18",alpha:1,raycast:true});
-// Large expedition title removed — dungeon name lives in ThemeBadge at top-center.
+// The journal title owns the dungeon name; the legacy ThemeBadge remains hidden.
 text("ScreenRoot/Window/Title","",{anchor:"top-center",pos:[0,-54],rect_size:[1050,70],size:44,bold:true,color:"#FFF1C8",outline:true,outline_color:"#241308",outline_width:4,display_order:900,enable:false});
 closeButton("ScreenRoot/Window/CloseButton");
 b.panel("ScreenRoot/Window/ThemeBadge",{anchor:"top-center",pos:[0,-54],pivot:[0.5,1],rect_size:[420,58],color:"#274C24",alpha:0.94,raycast:false,display_order:900});
@@ -260,9 +260,9 @@ button("ScreenRoot/EncounterRoot/Window/AttackButton","전투개시",{anchor:"bo
 button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28});
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 
-// Abandon expedition button (Pinned to the bottom-left inside MapPanel)
-if (b.find("ScreenRoot/Window/AbandonButton")) b.remove("ScreenRoot/Window/AbandonButton");
-button("ScreenRoot/Window/MapPanel/AbandonButton","원정 포기",{anchor:"bottom-left",pos:[16,16],rect_size:[170,92],font_size:24,display_order:1500});
+// Abandon expedition button, in the upper-right header beside Close.
+if (b.find("ScreenRoot/Window/MapPanel/AbandonButton")) b.remove("ScreenRoot/Window/MapPanel/AbandonButton");
+button("ScreenRoot/Window/AbandonButton","원정 포기",{anchor:"top-right",pos:[-122,-18],rect_size:[190,88],font_size:24,display_order:1500});
 
 // Abandon expedition confirmation popup
 b.empty("ScreenRoot/AbandonConfirmRoot",{anchor:"stretch",enable:false,display_order:4000});
@@ -299,12 +299,13 @@ if (b.find("ScreenRoot/EncounterRoot/Window/Rival2")) b.remove("ScreenRoot/Encou
 if (b.find("ScreenRoot/EncounterRoot/Window/Rival3")) b.remove("ScreenRoot/EncounterRoot/Window/Rival3");
 if (b.find("ScreenRoot/EncounterRoot/Window/Slash")) b.remove("ScreenRoot/EncounterRoot/Window/Slash");
 
+require('./patch_exploration_journal_ui.cjs').patchJournal(b);
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action1CooldownText:"ScreenRoot/Window/CommandPanel/Action1CooldownText",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",Action2CooldownText:"ScreenRoot/Window/CommandPanel/Action2CooldownText",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
-  AbandonButton:"ScreenRoot/Window/MapPanel/AbandonButton",RuleCodexButton:"ScreenRoot/Window/RuleCodexButton",
+  AbandonButton:"ScreenRoot/Window/AbandonButton",RuleCodexButton:"ScreenRoot/Window/RuleCodexButton",
   AbandonConfirmRoot:"ScreenRoot/AbandonConfirmRoot",AbandonConfirmTitle:"ScreenRoot/AbandonConfirmRoot/Window/Title",AbandonConfirmBody:"ScreenRoot/AbandonConfirmRoot/Window/Body",
   AbandonConfirmYesButton:"ScreenRoot/AbandonConfirmRoot/Window/YesButton",AbandonConfirmNoButton:"ScreenRoot/AbandonConfirmRoot/Window/NoButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",

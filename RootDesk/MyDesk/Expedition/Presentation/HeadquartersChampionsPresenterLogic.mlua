@@ -247,8 +247,13 @@ script HeadquartersChampionsPresenterLogic extends Logic
 				and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.075"))
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.076"))
+		local requestId = "season-register-" .. _UtilLogic:NewGuid()
+		facadeView._T.hqMutationIds = facadeView._T.hqMutationIds or {}
+		facadeView._T.hqMutationScreens = facadeView._T.hqMutationScreens or {}
+		facadeView._T.hqMutationIds.RegisterSeason = requestId
+		facadeView._T.hqMutationScreens.RegisterSeason = "CHAMPIONS"
 		_GameRequestBridgeSeasonLogic:RequestRegisterChampionsRoster(bridge, facadeView.SelectedLeague,
-			self:EncodeRosterJson(facade), "season-register-" .. _UtilLogic:NewGuid())
+			self:EncodeRosterJson(facade), requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -259,7 +264,12 @@ script HeadquartersChampionsPresenterLogic extends Logic
 			return
 		end
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.080"))
-		_GameRequestBridgeSeasonLogic:RequestJoinChampionsQueue(bridge, "season-queue-" .. _UtilLogic:NewGuid())
+		local requestId = "season-queue-" .. _UtilLogic:NewGuid()
+		facadeView._T.hqMutationIds = facadeView._T.hqMutationIds or {}
+		facadeView._T.hqMutationScreens = facadeView._T.hqMutationScreens or {}
+		facadeView._T.hqMutationIds.JoinChampionsQueue = requestId
+		facadeView._T.hqMutationScreens.JoinChampionsQueue = "CHAMPIONS"
+		_GameRequestBridgeSeasonLogic:RequestJoinChampionsQueue(bridge, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -277,8 +287,12 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		local roundIndex = playerMatch ~= nil and playerMatch.roundIndex or 1
 		local plan = _StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(facade, memberIds, matchId, roundIndex)
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.081"))
-		_GameRequestBridgeSeasonLogic:RequestSubmitChampionsRound(bridge, plan,
-			"season-round-" .. _UtilLogic:NewGuid())
+		local requestId = "season-round-" .. _UtilLogic:NewGuid()
+		facadeView._T.hqMutationIds = facadeView._T.hqMutationIds or {}
+		facadeView._T.hqMutationScreens = facadeView._T.hqMutationScreens or {}
+		facadeView._T.hqMutationIds.SubmitChampionsRound = requestId
+		facadeView._T.hqMutationScreens.SubmitChampionsRound = "CHAMPIONS"
+		_GameRequestBridgeSeasonLogic:RequestSubmitChampionsRound(bridge, plan, requestId)
 	end
 
 	@ExecSpace("ClientOnly")

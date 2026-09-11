@@ -246,7 +246,6 @@ function finishPhase12Rest() {
       ["TransferMarketButton", -135],
       ["ShopButton", 135],
       ["MailboxButton", 405],
-      ["ConvenienceButton", 675],
     ];
     for (const [name, x] of dock) {
       const e = ents.find((x) => x.name === name);

@@ -1,0 +1,80 @@
+@Logic
+script ExplorationResourceDeltaDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Record(table party, string resource, integer before, integer after)
+		-- Keeps ordered actual deltas, including opposite changes within a single command.
+		if before == after then return end
+		party.resourceDeltaSequence = (party.resourceDeltaSequence or 0) + 1
+		party.resourceDeltas = party.resourceDeltas or {}
+		table.insert(party.resourceDeltas, { sequence = party.resourceDeltaSequence,
+			resource = resource, before = before, after = after, amount = after - before })
+		while #party.resourceDeltas > 128 do table.remove(party.resourceDeltas, 1) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetSupply(table party, number value)
+		-- Records the final clamped amount supplied by the owning gameplay rule.
+		local before = math.floor(party.supply or 0)
+		party.supply = math.max(0, math.floor(value))
+		self:Record(party, "SUPPLY", before, party.supply)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMobilityBonus(table party)
+		-- Run-scoped modifiers are additive; individual temporary grants expire independently.
+		local bonus = 0
+		for _, effect in ipairs(party.mobilityEffects or {}) do bonus += effect.amount or 0 end
+		return bonus
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RefreshMobility(table run, table party)
+		-- Recomputes from snapshots rather than subtracting a clamped grant at expiration.
+		local before = math.floor(party.mobility or 0)
+		party.mobility = _ManualExplorationPartyDomainLogic:GetPartySchemaMobility(party, run.dungeonTheme or "")
+		self:Record(party, "MOBILITY", before, party.mobility)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GrantMobility(table run, table party, integer amount, integer durationTicks)
+		-- Zero duration means this run only; positive duration counts subsequent dungeon ticks.
+		if amount == 0 or durationTicks < 0 then return end
+		party.mobilityEffects = party.mobilityEffects or {}
+		table.insert(party.mobilityEffects, { amount = amount,
+			expiresTick = durationTicks > 0 and ((run.elapsedTicks or 0) + durationTicks) or 0 })
+		self:RefreshMobility(run, party)
+		log("DE-EXPLORATION MOBILITY_GRANT amount=" .. tostring(amount) .. " ticks=" .. tostring(durationTicks))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExpireMobility(table run, table party)
+		-- Called after charging the final affected tick, including ticks spent frozen/in combat.
+		local changed = false
+		for index = #(party.mobilityEffects or {}), 1, -1 do
+			local effect = party.mobilityEffects[index]
+			if (effect.expiresTick or 0) > 0 and effect.expiresTick <= (run.elapsedTicks or 0) then
+				table.remove(party.mobilityEffects, index)
+				changed = true
+			end
+		end
+		if changed then
+			self:RefreshMobility(run, party)
+			log("DE-EXPLORATION MOBILITY_EXPIRE tick=" .. tostring(run.elapsedTicks))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaptureReplay(table run)
+		-- Captures only new owner deltas; scoring rows never rewind the observer's resources.
+		local party = run.parties ~= nil and run.parties[run.playerPartyId or ""] or nil
+		if party == nil then return nil end
+		local rows = {}
+		for _, row in ipairs(party.resourceDeltas or {}) do
+			if row.sequence > (run.resourceTraceSequence or 0) then table.insert(rows, _AsyncSnapshotLogic:CopyValue(row)) end
+		end
+		run.resourceTraceSequence = party.resourceDeltaSequence or 0
+		return { partyId = party.partyId, supply = party.supply or 0, mobility = party.mobility or 0,
+			sequence = party.resourceDeltaSequence or 0, rows = rows }
+	end
+end

@@ -22,7 +22,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that expedition-dispatch UI lifecycle support is available on the client.
-		log("DE-ARCH EXPEDITION_DISPATCH_UI_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH EXPEDITION_DISPATCH_UI_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -47,11 +47,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.MemberCellBindings = {}
 		view.RosterCharacters = {}
 		view.SelectedMemberIds = {}
-		view.RemainLabels = {
-			done = _PresentationCopyCatalogLogic:Text("ui.dispatch.003"),
-			prefix = _PresentationCopyCatalogLogic:Text("ui.dispatch.004"),
-			minute = _PresentationCopyCatalogLogic:Text("ui.dispatch.005")
-		}
 		local membersStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep"
 		view.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
 		view.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
@@ -116,7 +111,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.MemberRecycler.onUpdateCell = function(index, entity)
 			_ExpeditionDispatchRosterViewSupportLogic:UpdateMemberRecycleCell(view, index, entity)
 		end
-		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=4")
+		log("DE-DISPATCH UI_READY rosterMode=RECYCLE steps=2 recovery=SQUADS")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -156,6 +151,14 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				-- Invokes SelectDungeon with the value captured for this button.
 				view:SelectDungeon(3)
 			end)
+		view.Handlers.dungeon4 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon4Button.Entity,
+			function()
+				view:SelectDungeon(4)
+			end)
+		view.Handlers.dungeon5 = _UIScreenStateLogic:BindClick(view.Handlers, view.Dungeon5Button.Entity,
+			function()
+				view:SelectDungeon(5)
+			end)
 		view.Handlers.squad1 = _UIScreenStateLogic:BindClick(view.Handlers, view.Squad1Button.Entity, function()
 			-- Selects the expedition squad assigned to this button.
 			view:SelectSquad(1)
@@ -175,8 +178,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.ManualEmergencyConfirmYesButton.Entity, view.ConfirmManualEmergencyExit)
 		view.Handlers.manualEmergencyNo = _UIScreenStateLogic:BindClick(view.Handlers,
 			view.ManualEmergencyConfirmNoButton.Entity, view.CloseManualEmergencyExit)
-		view.Handlers.manual = _UIScreenStateLogic:BindClick(view.Handlers, view.ManualButton.Entity, view.StartManual)
-		view.Handlers.auto = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoButton.Entity, view.StartAuto)
+		view.AutoExploreToggle = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/AutoExploreToggle")
+		view.Handlers.autoToggle = _UIScreenStateLogic:BindClick(view.Handlers, view.AutoExploreToggle, view.ToggleAutomaticExploration)
 		if isvalid(view.ConfirmMembersEntity) then
 			view.Handlers.confirmMembers = _UIScreenStateLogic:BindClick(view.Handlers, view.ConfirmMembersEntity,
 				view.ConfirmCurrentStep)
@@ -194,6 +197,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 		-- Opens the dispatch flow and keeps visible automatic-job countdowns live.
 		view.SessionActive = true
+		view._T.dispatchReadId = ""
+		view._T.dispatchReadScope = ""
+		_UIScreenRequestSessionLogic:Close(view._T.dispatchSession)
+		view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
 		view.ScreenRoot.Enable = true
 		view.SelectedSquadId = ""
 		view.SelectedDungeon = nil
@@ -204,6 +211,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.ManualEmergencyConfirmRoot.Enable = false
 		view.VisibleDungeons = nil
 		view.DungeonPage = 1
+		view.AutomaticExploration = false
+		view.MemberCascadePlayed = false
 		view.RequestPhase = "LOADING:INITIAL"
 		log("DE-U4 DISPATCH_REQUEST_PHASE phase=" .. view.RequestPhase)
 		view.RosterAvatarsReady = false
@@ -213,26 +222,16 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view.DetailAvatarEntity.Enable = false
 		end
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
-		view:SetStep("SQUADS")
-		if view.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(view.AutoCountdownTimerId)
-		end
-		view.AutoOverviewSignature = ""
-		view.AutoCountdownTimerId = _TimerService:SetTimerRepeat(function()
-			if not view.SessionActive or view.CurrentStep ~= "SQUADS" or view.Snapshot == nil then
-				return
-			end
-			self:SupportTickSquadOverviewCountdown(view)
-		end, 1.0)
+		view:SetStep("LOADING")
 		local bridge = view:GetBridge()
 		if bridge ~= nil then
-			bridge:RequestLoadCached("squad-overview-" .. _UtilLogic:NewGuid(), false)
+			self:RequestDispatchData(view, bridge, "DISPATCH_OVERVIEW")
 		else
 			view.RequestPhase = "IDLE"
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
 		end
 		local squadRules = view.Snapshot ~= nil and view.Snapshot.squadRules or nil
-		log("DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE maxSquads="
+		log("DE-DUNGEON-UI OPEN flow=RECOVERY-OR-DUNGEON-MEMBERS maxSquads="
 			.. tostring(squadRules ~= nil and (squadRules.regularSquadCount or 0) or 0))
 	end
 
@@ -248,7 +247,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local changedGrade = view.SelectedGrade ~= grade or view.VisibleDungeons == nil
 		view.SelectedGrade = grade
 		local bucket = view.CatalogByGrade[grade]
-		local dungeonButtons = { view.Dungeon1Button, view.Dungeon2Button, view.Dungeon3Button }
+		local dungeonButtons = { view.Dungeon1Button, view.Dungeon2Button, view.Dungeon3Button, view.Dungeon4Button, view.Dungeon5Button }
 		local pageSize = #dungeonButtons
 		view.DungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
 		if changedGrade then
@@ -262,7 +261,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			table.insert(view.VisibleDungeons, bucket[index])
 		end
 		view.SelectedDungeon = nil
-		local pageSuffix = " " .. tostring(view.DungeonPage) .. "/" .. tostring(view.DungeonPageCount)
+		local pageSuffix = view.DungeonPageCount > 1
+			and (" " .. tostring(view.DungeonPage) .. "/" .. tostring(view.DungeonPageCount)) or ""
 		view:SetButtonText(view.LowerButton,
 			grade == "LOWER"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.018")
@@ -287,6 +287,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			view:RenderDungeonButton(button, index)
 		end
 		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
+		log("DE-DISPATCH DUNGEON_LIST grade=" .. grade .. " visible=" .. tostring(#view.VisibleDungeons)
+			.. " pages=" .. tostring(view.DungeonPageCount))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -299,6 +301,11 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		view.SessionActive = false
+		view._T.dispatchReadId = ""
+		view._T.dispatchReadScope = ""
+		_UIScreenRequestSessionLogic:Close(view._T.dispatchSession)
+		view._T.dispatchSession = _UIScreenRequestSessionLogic:Begin()
+		view:CancelMemberCascade()
 		view.RosterAvatarsReady = false
 		if view.AvatarRevealTimerId > 0 then
 			_TimerService:ClearTimer(view.AvatarRevealTimerId)
@@ -306,12 +313,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if view.DetailAvatarTimerId > 0 then
 			_TimerService:ClearTimer(view.DetailAvatarTimerId)
 		end
-		if view.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(view.AutoCountdownTimerId)
-		end
 		view.AvatarRevealTimerId = 0
 		view.DetailAvatarTimerId = 0
-		view.AutoCountdownTimerId = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -329,12 +332,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if view.DetailAvatarTimerId > 0 then
 			_TimerService:ClearTimer(view.DetailAvatarTimerId)
 		end
-		if view.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(view.AutoCountdownTimerId)
-		end
 		view.AvatarRevealTimerId = 0
 		view.DetailAvatarTimerId = 0
-		view.AutoCountdownTimerId = 0
 		if view.Handlers == nil then
 			return
 		end
@@ -348,37 +347,6 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		local unwired = _UIScreenStateLogic:UnbindAll(view.Handlers)
 		log("DE-U7 DISPATCH_UNWIRED handlers=" .. tostring(unwired))
 		view.Handlers = nil
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SupportTickSquadOverviewCountdown(ExpeditionDispatchUILogic view)
-		-- Patches only the per-second squad labels; a full render runs on state transitions.
-		-- The signature folds each squad's derived display state so a real transition
-		-- (DISPATCHED -> CLAIMABLE, job appearing/disappearing) still triggers one full render.
-		local signature = ""
-		local statuses = {}
-		for index = 1, 3 do
-			local squad = view:GetSquad(index)
-			if squad == nil then
-				signature = signature .. index .. ":-|"
-			else
-				local job = view:FindAutoJob(squad.squadId)
-				local displayState = view:ResolveAutoDisplayState(job)
-				signature = signature .. index .. ":" .. displayState .. "|"
-				if job ~= nil and displayState == "DISPATCHED" then
-					statuses[index] = _PresentationCopyCatalogLogic:Text("ui.dispatch.011")
-						.. view:FormatRemain(job.completeAtUtcMs)
-				end
-			end
-		end
-		if signature ~= view.AutoOverviewSignature then
-			view.AutoOverviewSignature = signature
-			view:RenderSquadOverview()
-			return
-		end
-		for index, status in pairs(statuses) do
-			_ExpeditionDispatchRosterViewSupportLogic:UpdateSquadRowStatus(index, status)
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -424,7 +392,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 					elseif displayState == "CLAIMABLE" then
 						status = _PresentationCopyCatalogLogic:Text("ui.auto.008")
 					else
-						status = _PresentationCopyCatalogLogic:Text("ui.dispatch.011") .. view:FormatRemain(job.completeAtUtcMs)
+						status = _PresentationCopyCatalogLogic:Text("ui.auto.049")
 					end
 				elseif lockReason ~= "" then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
@@ -434,7 +402,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				_ExpeditionDispatchRosterViewSupportLogic:RenderSquadRow(view, index, squad, status)
 			end
 		end
-		if view.RosterAvatarsReady then
+		if view.CurrentStep == "SQUADS" then
 			_ExpeditionDispatchRosterViewSupportLogic:ApplySquadPreviewAvatars(view)
 		end
 		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
@@ -445,6 +413,17 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
+	method void RequestDispatchData(ExpeditionDispatchUILogic view, GameRequestBridgeComponent bridge, string scope)
+		-- Record a unique visit/request identity and expected projection before dispatch.
+		local requestId = "dispatch-" .. _UtilLogic:NewGuid()
+		view._T.dispatchSession = view._T.dispatchSession or _UIScreenRequestSessionLogic:Begin()
+		if not _UIScreenRequestSessionLogic:Track(view._T.dispatchSession, "GetDispatchData", requestId) then return end
+		view._T.dispatchReadId = requestId
+		view._T.dispatchReadScope = scope
+		_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, scope, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyDispatchRequestResult(ExpeditionDispatchUILogic view, UIPresentationEvent event, table envelope)
 		-- Applies one decoded dispatch response: ownership of the in-flight request, the failure status
 		-- text, and the step the screen lands on. Moved out of the view so the handler stays plumbing.
@@ -452,9 +431,24 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			return
 		end
 		local operation = event.Action
-		local ownsInitialLoad = operation == "Load" and view.RequestPhase == "LOADING:INITIAL"
-		local ownsRefreshLoad = operation == "Load" and view.RequestPhase == "LOADING:REFRESH"
+		local decodedDispatchPayload = nil
+		if operation == "GetDispatchData" then
+			if (view._T.dispatchReadId or "") == "" or envelope.clientActionId ~= view._T.dispatchReadId then return end
+			if envelope.ok then
+				local payload = view._T.dispatchSnapshotJson == envelope.payloadJson
+					and view._T.dispatchSnapshotRef == view.Snapshot and view.Snapshot
+					or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+				decodedDispatchPayload = payload
+				if payload == nil or payload.dispatchOverview ~= (view._T.dispatchReadScope == "DISPATCH_OVERVIEW") then return end
+			end
+			if not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
+			if envelope.ok then _UIScreenRequestSessionLogic:ConfirmRecovery(view._T.dispatchSession) end
+			view._T.dispatchReadId = ""
+		end
+		local ownsInitialLoad = operation == "GetDispatchData" and view.RequestPhase == "LOADING:INITIAL"
+		local ownsRefreshLoad = operation == "GetDispatchData" and view.RequestPhase == "LOADING:REFRESH"
 		local ownsSetSquad = operation == "SetSquad" and view.RequestPhase == "COMMAND:SET_SQUAD"
+		if ownsSetSquad and not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, operation, envelope.clientActionId) then return end
 		local ownsEmergencyAbandon = operation == "ManualCommand"
 			and view.RequestPhase == "COMMAND:ABANDON_MANUAL_EMERGENCY"
 		local ownsEmergencyClaim = operation == "ClaimResult"
@@ -479,7 +473,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code)
 				local recoveryBridge = view:GetBridge()
 				if recoveryBridge ~= nil then
-					recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), false)
+					recoveryBridge:RequestLoadCached("dispatch-manual-emergency-recovery-" .. _UtilLogic:NewGuid(), true)
 				else
 					view.RequestPhase = "IDLE"
 				end
@@ -493,10 +487,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			end
 			view.RequestPhase = "COMMAND:CLAIM_MANUAL_EMERGENCY"
 			_GameRequestBridgeExplorationLogic:RequestClaimResult(claimBridge,
-				view.PendingManualEmergencyRunId, envelope.version,
+				view.PendingManualEmergencyRunId, envelope.currentVersion,
 				"dispatch-manual-emergency-claim-" .. _UtilLogic:NewGuid())
 			log("DE-DISPATCH MANUAL_EMERGENCY_ABANDONED runId=" .. tostring(view.PendingManualEmergencyRunId)
-				.. " version=" .. tostring(envelope.version))
+				.. " version=" .. tostring(envelope.currentVersion))
 			return
 		end
 		if ownsEmergencyClaim then
@@ -506,7 +500,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
 			local reloadBridge = view:GetBridge()
 			if reloadBridge ~= nil then
-				reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), false)
+				reloadBridge:RequestLoadCached("dispatch-manual-emergency-reload-" .. _UtilLogic:NewGuid(), true)
 			else
 				view.RequestPhase = "IDLE"
 			end
@@ -531,7 +525,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			end
 			return
 		end
-		view.Snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		view.Snapshot = decodedDispatchPayload or _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		view._T.dispatchSnapshotJson = envelope.payloadJson
+		view._T.dispatchSnapshotRef = view.Snapshot
 		if view.Snapshot == nil then
 			view.RequestPhase = "IDLE"
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
@@ -560,16 +556,14 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				return
 			end
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
-			view:SetStep("MODE")
+			-- Route only after the authoritative formation save succeeds.
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_CONFIRMED")
 			local squadRules = view.Snapshot.squadRules or {}
 			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. view.SelectedSquadId
 				.. " count=" .. tostring(squadRules.regularMemberRequired or 0))
+			if view.AutomaticExploration then view:StartAuto() else view:StartManual() end
 		elseif ownsRefreshLoad then
 			view.RequestPhase = "IDLE"
-			-- Pass the view, not this support logic: WarmRosterAvatars reads view.Snapshot and would
-			-- bail out silently on the wrong receiver, leaving every roster avatar hidden.
-			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
 			view:SetStep("MEMBERS")
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.090")
 			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(view.SelectedDetailCharacterId))
@@ -581,8 +575,8 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				log("DE-DISPATCH MANUAL_EMERGENCY_RELOADED active="
 					.. tostring(view.Snapshot.activeRun ~= nil and view.Snapshot.activeRun.state or "NONE"))
 			end
+			view:SelectEntryStep()
 			_ExpeditionDispatchRosterViewSupportLogic:WarmRosterAvatars(view)
-			view:SetStep("SQUADS")
 		end
 	end
 

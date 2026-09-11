@@ -306,6 +306,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
+		-- A new visit cannot inherit confirmation state or request ownership from the prior route.
+		self._T.maintenanceRequestIds = {}
+		self.PendingReleaseVersion = 0
+		self.PendingCharacterAction = ""
+		if isvalid(self.ReleaseConfirm) then self.ReleaseConfirm.Enable = false end
+		if isvalid(self.PromotionConfirmPopup) then self.PromotionConfirmPopup.Enable = false end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpen("default")
 	end
 
@@ -337,8 +343,42 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
-		-- Delegates SelectTab while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectTab("default", tab)
+		if tab ~= self.CurrentTab then
+			_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()
+			_ExpeditionMaintenanceGridPresenterLogic:SupportResetEquipmentMotion()
+		end
+		if tab == "EQUIPMENT" and (self.CurrentTab ~= tab or not self.EquipmentTab.Enable) then
+			_ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal()
+		end
+		if tab == "GROWTH_ITEMS" and (self.CurrentTab ~= tab or not self.GrowthItemsTab.Enable) then
+			_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
+		end
+
+		-- Switches one management content page and hides the character rail on the full-width special page.
+		self:HideSkillTooltip()
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+		self.CurrentTab = tab
+		if tab == "EQUIPMENT" then
+			local category = self.EquipmentBrowseSlot ~= "" and self.EquipmentBrowseSlot or (self.SelectedSlot ~= "" and self.SelectedSlot or "WEAPON")
+			self:SelectEquipmentCategory(category)
+		else
+			self.EquipmentBrowseSlot = ""
+		end
+		self:SetTabVisual(self.CharacterTabButton, tab == "CHARACTER")
+		self:SetTabVisual(self.InstructorTabButton, tab == "INSTRUCTOR")
+		self:SetTabVisual(self.EquipmentTabButton, tab == "EQUIPMENT")
+		self:SetTabVisual(self.GrowthTabButton, tab == "GROWTH")
+		self:SetTabVisual(self.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
+		self:SetTabVisual(self.SpecialTabButton, tab == "SPECIAL")
+		self.CharacterTab.Enable = tab == "CHARACTER"
+		self.InstructorTab.Enable = tab == "INSTRUCTOR"
+		self.EquipmentTab.Enable = tab == "EQUIPMENT"
+		self.GrowthTab.Enable = tab == "GROWTH"
+		self.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
+		self.SpecialTab.Enable = tab == "SPECIAL"
+		self.CharacterRail.Enable = tab ~= "SPECIAL"
+		self:Render()
+		log("DE-U2 TAB_SELECTED tab=" .. tostring(tab))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -417,14 +457,40 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCharacter(string characterId)
-		-- Delegates SelectCharacter while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectCharacter("default", characterId)
+
+		-- Updates client presentation state for select character.
+		self:HideSkillTooltip()
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+		self.SelectedCharacterId = characterId
+		for index, id in ipairs(self.CharacterIds or {}) do
+			if id == characterId then
+				self.CharacterIndex = index
+				break
+			end
+		end
+		self.CustomCharacterId = ""
+		self.PolicyEditorMode = "PRESET"
+		if self.CurrentTab ~= "EQUIPMENT" then
+			self.EquipmentBrowseSlot = ""
+		end
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectInstructor(string instructorId)
-		-- Selects one instructor from the shared maintenance rail.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectInstructor("default", instructorId)
+		if _ExpeditionMaintenanceRosterPolicyLogic:FindInstructor(self.Snapshot, instructorId) == nil then
+			return
+		end
+		self.SelectedInstructorId = instructorId
+		for index, id in ipairs(self.InstructorIds or {}) do
+			if id == instructorId then
+				self.InstructorIndex = index
+				break
+			end
+		end
+		self:Render()
+		log("DE-MAINT INSTRUCTOR_SELECTED id=" .. tostring(instructorId)
+			.. " index=" .. tostring(self.InstructorIndex))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -439,14 +505,43 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshDynamicSelections()
-		-- Delegates RefreshDynamicSelections while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshDynamicSelections("default")
+
+		-- Updates client presentation state for refresh dynamic selections.
+		local selection = _ExpeditionMaintenanceRosterPolicyLogic:BuildDynamicSelections(
+			self.Snapshot, self.SelectedCharacterId, self.SelectedItemId, self.SelectedSlot)
+		self.CharacterIds = selection.characterIds
+		self.CharacterIndex = selection.characterIndex
+		self.SelectedCharacterId = selection.selectedCharacterId
+		self.SelectedItemId = selection.selectedItemId
+		self.SelectedSlot = selection.selectedSlot
+		self.ItemIdsBySlot = selection.itemIdsBySlot
+		local instructorSelection = _ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorSelections(
+			self.Snapshot, self.SelectedInstructorId)
+		self.InstructorIds = instructorSelection.instructorIds
+		self.InstructorIndex = instructorSelection.instructorIndex
+		self.SelectedInstructorId = instructorSelection.selectedInstructorId
+		if self.CurrentTab == "EQUIPMENT" then
+			self.EquipmentBrowseSlot = self.EquipmentBrowseSlot ~= "" and self.EquipmentBrowseSlot or self.SelectedSlot
+		end
+		self:RefreshRosterEntries()
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectRosterIndex(integer index)
-		-- Delegates SelectRosterIndex while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectRosterIndex("default", index)
+
+		if self.CurrentTab == "INSTRUCTOR" then
+			if self.InstructorIds == nil or self.InstructorIds[index] == nil then return end
+			self.InstructorIndex = index
+			self:SelectInstructor(self.InstructorIds[index])
+			return
+		end
+		-- Every non-instructor page keeps the rail as the active squad-member selector.
+		if self.CharacterIds == nil or self.CharacterIds[index] == nil then
+			return
+		end
+		self.CharacterIndex = index
+		self:SelectCharacter(self.CharacterIds[index])
 	end
 
 	@ExecSpace("ClientOnly")
@@ -456,6 +551,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local ids = instructorMode and self.InstructorIds or self.CharacterIds
 		local selectedId = instructorMode and self.SelectedInstructorId or self.SelectedCharacterId
 		local count = ids ~= nil and #ids or 0
+		local rosterKey = tostring(instructorMode) .. ":" .. tostring(selectedId)
+		if self._T.rosterSnapshot == self.Snapshot and self._T.rosterKey == rosterKey then return end
+		self._T.rosterSnapshot = self.Snapshot
+		self._T.rosterKey = rosterKey
 		local entries = instructorMode
 			and _ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorEntries(
 				self.Snapshot, ids, selectedId, count)
@@ -488,8 +587,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentBrowser(string slot)
-		-- Delegates OpenEquipmentBrowser while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpenEquipmentBrowser("default", slot)
+
+		-- Category buttons now switch the center grid while the left rail stays on squad members.
+		self:SelectEquipmentCategory(slot)
+		self.StatusText.Text = self:SlotLabel(slot) .. " · " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		self:SelectTab("EQUIPMENT")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -507,9 +609,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectEquipmentGridSlot(integer index)
 		-- Selects the item identity carried by the current equipment-grid DTO.
-		local slots = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentGridSlots
-		local entry = slots ~= nil and slots[index] or nil
-		local itemId = entry ~= nil and (entry.itemId or "") or ""
+		local itemId = _ExpeditionMaintenanceGridPresenterLogic:GetEquipmentItemId(index)
 		if itemId == "" then
 			return
 		end
@@ -663,7 +763,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectStorageCategory(string category)
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectStorageCategory("default", category)
+		local target = category ~= "" and category or "CONSUMABLE"
+		if target == self.StorageCategory then return end
+		_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
+		self.StorageCategory = target
+		self.SelectedGrowthSlotIndex = 1
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -693,8 +798,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		self.GrowthSlotDtos.selectedSlotIndex = self.SelectedGrowthSlotIndex
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshGrowthGrid(
-			"default", previousIndex, self.SelectedGrowthSlotIndex)
+		_ExpeditionMaintenanceGridPresenterLogic:SupportRefreshGrowthGrid( previousIndex, self.SelectedGrowthSlotIndex)
 		local selectedSlot = slots ~= nil and slots[self.SelectedGrowthSlotIndex] or nil
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItemDetailCard(
 			self:BuildGrowthItemDetailPresenterView(), selectedSlot)
@@ -712,7 +816,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Render()
-		-- Delegates Render while this class preserves its public compatibility boundary.
+		-- Defer dynamic rendering while the opening shell is still loading.
+		if self._T.maintenanceLoading == true then return end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
 		self:RefreshCharacterActions()
 	end
@@ -941,6 +1046,51 @@ script ExpeditionMaintenanceUILogic extends Logic
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportOnEndPlay("default")
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Show the authored shell first; fetch during the fade and apply data once it settles.
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		if self._T.maintenanceLoadQueued == true then
+			self._T.maintenanceLoadQueued = false
+			if self.Bridge ~= nil then self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false) end
+			return
+		end
+		local payloadJson = self._T.maintenancePendingPayload
+		if payloadJson == nil or not _UITransitionStatusLogic:IsIdle() then return end
+		self._T.maintenancePendingPayload = nil
+		self._T.maintenanceLoading = false
+		self:ApplyLoadedSnapshot(payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLoadedSnapshot(string payloadJson)
+		-- Applies the owned response only after the generic panels have appeared.
+		local unchanged = self.Snapshot ~= nil and self._T.maintenanceSnapshotRef == self.Snapshot
+			and self._T.maintenanceSnapshotJson == payloadJson
+		local nextSnapshot = unchanged and self.Snapshot
+			or _UIPresentationEventBusLogic:DecodeObject(payloadJson, "Load")
+		if nextSnapshot == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. "INVALID_PAYLOAD"
+			return
+		end
+		self.SnapshotLoadSerial += 1
+		self.Snapshot = nextSnapshot
+		self._T.maintenanceSnapshotJson = payloadJson
+		self._T.maintenanceSnapshotRef = self.Snapshot
+		if not unchanged then
+			self:RefreshDynamicSelections()
+			self.SpecialSelections = nil
+		else
+			log("DE-OPT MAINTENANCE_SNAPSHOT_REUSE")
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
+		self:Render()
+		log("DE-UI LOAD_SCOPE screen=MAINTENANCE tab=" .. self.CurrentTab .. " fullRosterPreload=false")
+		log("DE-MAINT DATA_READY tab=" .. self.CurrentTab .. " shellElapsed="
+			.. tostring(_UtilLogic.ElapsedSeconds - (self._T.maintenanceOpenedAt or _UtilLogic.ElapsedSeconds)))
+	end
+
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnMaintenanceRequestResult(UIPresentationEvent event)
@@ -962,9 +1112,21 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 		end
 		local operation = event.Action
+		if operation == "Load" then
+			local expectedId = tostring(self._T.maintenanceLoadId or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			self._T.maintenanceLoadId = ""
+		elseif operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
+			local requestIds = self._T.maintenanceRequestIds or {}
+			local expectedId = tostring(requestIds[operation] or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			-- Consume before handling success/failure so duplicates cannot replay UI side effects.
+			requestIds[operation] = nil
+		end
 		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
 				"default", operation, envelope) then return end
 		if envelope.ok ~= true then
+			if operation == "Load" then self._T.maintenanceLoading = false end
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 			if operation == "UseInjuryRemedy" and envelope.code == "CHARACTER_RUN_LOCKED" then
 				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.139")
@@ -976,28 +1138,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		if operation == "Load" and envelope.payloadJson ~= "" then
-			local nextSnapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if nextSnapshot == nil then
-				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. "INVALID_PAYLOAD"
-				return
-			end
-			self.SnapshotLoadSerial += 1
-			local requestSerial = self.SnapshotLoadSerial
-			if isvalid(self.CharacterAvatar) then
-				self.CharacterAvatar.Enable = false
-			end
-			_AvatarAppearanceUILogic:PreloadCharacters(nextSnapshot.characters, function(loaded)
-				if requestSerial ~= self.SnapshotLoadSerial or not self.ScreenRoot.Enable then
-					return
-				end
-				self.Snapshot = nextSnapshot
-				self:RefreshDynamicSelections()
-				self.SpecialSelections = nil
-				self.StatusText.Text = loaded
-					and _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
-					or _PresentationCopyCatalogLogic:Text("ui.maintenance.003")
-				self:Render()
-			end)
+			-- Keep decoding, list construction and avatar rendering out of the opening fade.
+			self._T.maintenancePendingPayload = envelope.payloadJson
 		elseif operation == "EquipItem" or operation == "SwapEquipment" or operation == "UnequipItem"
 			or operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy"
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"
@@ -1019,19 +1161,55 @@ script ExpeditionMaintenanceUILogic extends Logic
 				log("DE-MAINT DISMANTLE_RESULT code=" .. tostring(envelope.code))
 			end
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
-			self.Bridge:RequestLoadCached("ui-load-" .. _UtilLogic:NewGuid(), false)
+			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
+			self._T.maintenanceLoadId = requestId
+			self.Bridge:RequestLoadCached(requestId, false)
 		end
 	end
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
-		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self.ScreenRoot.Enable then self:Render() end
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
+			self._T.rosterSnapshot = nil
+			self._T.characterRenderedSnapshot = nil
+			if self.ScreenRoot.Enable then self:Render() end
+		end
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		self._T.maintenanceRequestIds = {}
+		self.PendingReleaseVersion = 0
+		self.PendingCharacterAction = ""
+		if isvalid(self.ReleaseConfirm) then self.ReleaseConfirm.Enable = false end
+		if isvalid(self.PromotionConfirmPopup) then self.PromotionConfirmPopup.Enable = false end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportResetSession("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectEquipmentCategory(string slot)
+		local category = slot ~= "" and slot or "WEAPON"
+		if self.EquipmentBrowseSlot ~= category then
+			_ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal()
+		end
+		local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[category] or {}
+		self.EquipmentBrowseSlot = category
+		self.SelectedSlot = category
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+		local selectedItem = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil
+			and self.Snapshot.inventory.items ~= nil and self.Snapshot.inventory.items[self.SelectedItemId] or nil
+		if selectedItem == nil or selectedItem.slot ~= category then
+			local equippedField = category == "WEAPON" and "weapon" or (category == "ARMOR" and "armor" or "accessory")
+			local slots = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil
+				and self.Snapshot.inventory.equippedByCharacter ~= nil
+				and self.Snapshot.inventory.equippedByCharacter[self.SelectedCharacterId] or nil
+			local equippedId = slots ~= nil and (slots[equippedField] or "") or ""
+			self.SelectedItemId = equippedId ~= "" and equippedId or (ids[1] or "")
+		end
+		if #ids == 0 then
+			self.SelectedItemId = ""
+		end
 	end
 
 end

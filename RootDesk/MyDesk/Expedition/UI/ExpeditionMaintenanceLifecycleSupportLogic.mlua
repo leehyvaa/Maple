@@ -18,7 +18,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that expedition-maintenance UI lifecycle support is available on the client.
-		log("DE-ARCH EXPEDITION_MAINTENANCE_UI_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH EXPEDITION_MAINTENANCE_UI_SUPPORT_READY") end
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
@@ -242,8 +242,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
 		view.ReleaseConfirm.Enable = true
 		view.ReleaseConfirmButton.Entity.Enable = false
+		local requestId = "market-release-quote-" .. _UtilLogic:NewGuid()
+		view._T.maintenanceRequestIds = view._T.maintenanceRequestIds or {}
+		view._T.maintenanceRequestIds.MarketReleaseQuote = requestId
 		_GameRequestBridgeMarketLogic:RequestGetMarketReleaseQuote(view.Bridge, view.SelectedCharacterId,
-			"market-release-quote-" .. _UtilLogic:NewGuid())
+			requestId)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportConfirmRelease(string sessionKey)
@@ -256,8 +259,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view.PendingReleaseVersion <= 0 or view.SelectedCharacterId == "" or view.Bridge == nil then return end
 		view.ReleaseConfirmButton.Entity.Enable = false
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
+		local requestId = "market-release-" .. _UtilLogic:NewGuid()
+		view._T.maintenanceRequestIds = view._T.maintenanceRequestIds or {}
+		view._T.maintenanceRequestIds.ReleaseCharacter = requestId
 		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(view.Bridge, view.SelectedCharacterId,
-			view.PendingReleaseVersion, "market-release-" .. _UtilLogic:NewGuid())
+			view.PendingReleaseVersion, requestId)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportCancelRelease(string sessionKey)
@@ -266,6 +272,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.ReleaseConfirm.Enable = false
 		view.PendingReleaseVersion = 0
 		view.PendingCharacterAction = ""
+		local requestIds = view._T.maintenanceRequestIds or {}
+		requestIds.MarketReleaseQuote = nil
 	end
 	@ExecSpace("ClientOnly")
 	method boolean SupportHandleCharacterActionResult(string sessionKey, string operation, table envelope)
@@ -310,7 +318,9 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.PendingReleaseVersion = 0
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
 				.. tostring(payload.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-			view.Bridge:RequestLoadCached("ui-load-" .. _UtilLogic:NewGuid(), false)
+			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
+			view._T.maintenanceLoadId = requestId
+			view.Bridge:RequestLoadCached(requestId, false)
 		else
 			view.Snapshot = payload
 			view:RefreshDynamicSelections()
@@ -553,10 +563,19 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Updates client presentation state for prepare character avatar.
-		if not isvalid(view.CharacterAvatar) or appearance == nil then
+		if not isvalid(view.CharacterAvatar) then return end
+		view.AvatarApplySerial += 1
+		if view.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			view.AvatarSettleTimerId = 0
+		end
+		if appearance == nil then view.CharacterAvatar.Enable = false; return end
+		if _AvatarAppearanceUILogic:IsApplied(view.CharacterAvatar, appearance) then
+			view.CharacterAvatar.Enable = view.CurrentTab == "CHARACTER"
+			log("DE-OPT MAINTENANCE_AVATAR_REUSE")
 			return
 		end
-		view.AvatarApplySerial += 1
+		view.CharacterAvatar.Enable = false
 		local requestSerial = view.AvatarApplySerial
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if requestSerial ~= view.AvatarApplySerial or not view.ScreenRoot.Enable then
@@ -651,16 +670,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.SelectedGrowthSlotIndex = 1
 		end
 		dto.selectedSlotIndex = view.SelectedGrowthSlotIndex
-		local layoutSame = _ExpeditionMaintenanceInteractionSupportLogic:SupportGrowthSlotLayoutEquals(
-			previousSlots, dto.slots)
-		local canUpdateInPlace = layoutSame and isvalid(_ExpeditionMaintenanceInteractionSupportLogic.GrowthItemGridView)
-			and _ExpeditionMaintenanceInteractionSupportLogic.GrowthItemGridView.TotalCount == #(dto.slots or {})
 		view.GrowthSlotDtos = dto
-		if canUpdateInPlace then
-			_ExpeditionMaintenanceInteractionSupportLogic:SupportApplyVisibleGrowthTiles(view, dto)
-		else
-			_ExpeditionMaintenanceInteractionSupportLogic:SupportConfigureGrowthGrid("default", view, dto)
-		end
+		local canUpdateInPlace = _ExpeditionMaintenanceGridPresenterLogic:UpdateGrowth(
+			view.GrowthItemSlot1.Entity, dto, function(index) view:SelectGrowthSlot(index) end,
+			function() return view.CurrentTab == "GROWTH_ITEMS" and view.ScreenRoot.Enable end, view.StorageCategory)
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, view:BuildGrowthItemsPresenterView())
 		local fragmentParts = {}
 		local zeroCount = 0
@@ -678,7 +691,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			.. " selected=" .. tostring(view.SelectedGrowthSlotIndex)
 			.. " character=" .. tostring(view.SelectedCharacterId)
 			.. " inplace=" .. tostring(canUpdateInPlace)
-			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceInteractionSupportLogic.GrowthFullRefreshCount)
+			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceGridPresenterLogic.GrowthFullRefreshCount)
 			.. " zeroCount=" .. tostring(zeroCount)
 			.. " fragments=" .. tostring(#fragmentParts)
 			.. " fragmentSlots=" .. table.concat(fragmentParts, ",")
@@ -689,11 +702,18 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	method void SupportClose(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
+		_ExpeditionMaintenanceGridPresenterLogic:ResetSession()
 
 		-- Invalidates pending avatar callbacks before returning to the owning screen.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		local returnRoute = view.ReturnRoute
 		view.ReturnRoute = "PRODUCT_HOME"
+		view._T.maintenanceLoadId = ""
+		view._T.maintenanceRequestIds = {}
+		view.PendingReleaseVersion = 0
+		view.PendingCharacterAction = ""
+		if isvalid(view.ReleaseConfirm) then view.ReleaseConfirm.Enable = false end
+		if isvalid(view.PromotionConfirmPopup) then view.PromotionConfirmPopup.Enable = false end
 		view.SnapshotLoadSerial += 1
 		view.AvatarApplySerial += 1
 		if view.AvatarSettleTimerId > 0 then

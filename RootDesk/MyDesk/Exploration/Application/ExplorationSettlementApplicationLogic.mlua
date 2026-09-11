@@ -4,7 +4,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes exploration settlement application logic and its owned runtime resources.
-		log("DE-ARCH EXPLORATION_SETTLEMENT_APPLICATION_READY pattern=ApplicationService+UnitOfWork")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH EXPLORATION_SETTLEMENT_APPLICATION_READY pattern=ApplicationService+UnitOfWork") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -23,7 +23,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if characters == nil or runState == nil or runData == nil then
 			return false
 		end
-		local characterData = charactersHandle:GetData()
+		local characterData = charactersHandle:CreateWorkingCopy()
 		if characterData == nil then
 			return false
 		end
@@ -38,18 +38,16 @@ script ExplorationSettlementApplicationLogic extends Logic
 			characterChanged = true
 		end
 		local reportChanged = false
-		if facts ~= nil and runData.run ~= nil and runData.run.resultReport ~= nil then
-			local attached = _DungeonResultReportLogic:AttachBondDialogues(runData.run.resultReport,
-				characterData.characterMeta, facts.runId)
-			reportChanged = attached.changed == true
+		if runData.run ~= nil and runData.run.resultReport ~= nil then
+			reportChanged = _DungeonResultReportLogic:PruneRetiredFields(runData.run.resultReport)
 		end
 		if characterChanged then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			charactersHandle.PayloadJson = _HttpService:JSONEncode(characterData)
+			charactersHandle:ReplaceData(characterData)
 		end
 		if reportChanged then
 			runData.dataVersion = (runData.dataVersion or 1) + 1
-			runStateHandle.PayloadJson = runStateHandle:EncodeData(runData, "META_MANUAL_REPORT")
+			runStateHandle:RestorePayload(runStateHandle:EncodeData(runData, "META_MANUAL_REPORT"))
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=MANUAL run="
@@ -67,7 +65,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if characters == nil or pending == nil or pendingData == nil or job == nil then
 			return false
 		end
-		local characterData = charactersHandle:GetData()
+		local characterData = charactersHandle:CreateWorkingCopy()
 		if characterData == nil then
 			return false
 		end
@@ -84,18 +82,16 @@ script ExplorationSettlementApplicationLogic extends Logic
 			characterChanged = true
 		end
 		local reportChanged = false
-		if facts ~= nil and job.result ~= nil and job.result.report ~= nil then
-			local attached = _DungeonResultReportLogic:AttachBondDialogues(job.result.report,
-				characterData.characterMeta, facts.runId)
-			reportChanged = attached.changed == true
+		if job.result ~= nil and job.result.report ~= nil then
+			reportChanged = _DungeonResultReportLogic:PruneRetiredFields(job.result.report)
 		end
 		if characterChanged then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			charactersHandle.PayloadJson = _HttpService:JSONEncode(characterData)
+			charactersHandle:ReplaceData(characterData)
 		end
 		if reportChanged then
 			pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
-			pendingHandle.PayloadJson = _HttpService:JSONEncode(pendingData)
+			pendingHandle:ReplaceData(pendingData)
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=AUTO run="
@@ -194,8 +190,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local characters, inventory = owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.PlayerInventoryComponent")
 		local history = owner:GetComponent("script.RunHistoryComponent")
 		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if runState == nil or resources == nil or characters == nil
-			or inventory == nil or history == nil or factOutbox == nil then
+			or inventory == nil or history == nil or factOutbox == nil or core == nil then
 			return { ok = false, code = "SETTLEMENT_DOMAIN_MISSING", version = expectedVersion, mutated = false }
 		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -204,7 +201,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
-			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
+			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
 		})
 		if not unitOfWork.ok then return runState:Failure(unitOfWork.code, expectedVersion) end
 		local prepared = runState:PrepareRunClaim(ownerProfileCode, runId, expectedVersion)
@@ -232,27 +230,19 @@ script ExplorationSettlementApplicationLogic extends Logic
 				history = history
 			})
 			if not settlement.ok then
-				runState.PayloadJson = runState:EncodeData(data, "SETTLEMENT_BLOCKED")
+				runState:RestorePayload(runState:EncodeData(data, "SETTLEMENT_BLOCKED"))
 				result = runState:Failure(settlement.code, data.version)
 			else
+				core:GrantExpeditionExperience(settlement.settlement, data.run.rewardMode or "STANDARD")
 				result = runState:CommitRunClaim(data, clientActionId, settlement)
 				characters:ClearRunLock(runId)
 				result.gold = resources:GetData().gold
-				if (data.run.rewardMode or "STANDARD") ~= "PRACTICE" then
-					local resourceData = resources:GetData()
-					result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
-						"manual:" .. runId,
-						_SeasonPassEntitlementLogic:GetRuleInteger("MANUAL_EXPLORATION_SETTLEMENT_XP"),
-						DateTime.UtcNow.Elapsed)
-					if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-						resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-					end
-				end
 			end
 		end
 		if result ~= nil and result.ok then
 			self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode)
-			if not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
+			if not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
+				and not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ subjectProfileCode = ownerProfileCode,
 					dimensions = { runId = runId }, sourceOperationId = clientActionId,
 					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
@@ -261,7 +251,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			end
 		end
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = "SETTLEMENT_ACK", saveAll = true, forceSave = false })
+			{ reason = "SETTLEMENT_ACK", forceSave = false })
 		result.saveOk = commit.ok
 		if not commit.ok then
 			result.ok = false
@@ -271,7 +261,6 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.run = nil
 			result.cargo = nil
 			result.reportFacts = nil
-			result.seasonPassXp = nil
 			log_error("DE-PH1 SETTLEMENT_ACK_SAVE_FAILED run=" .. runId)
 		else
 			_GameplayFactOutboxLogic:Drain(owner)
@@ -314,7 +303,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			end
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-			local retryData = pending:GetData()
+			local retryData = pending:CreateWorkingCopy()
 			local retryJob = pending:GetAutoJobFromData(retryData, squadId)
 			return { result = { ok = false, code = settled.code, mutated = false, job = retryJob },
 				refreshed = refreshed }
@@ -364,34 +353,26 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if not archive.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-			local retryData = pending:GetData()
+			local retryData = pending:CreateWorkingCopy()
 			local retryJob = pending:GetAutoJobFromData(retryData, squadId)
 			return { result = { ok = false, code = archive.code, mutated = false, job = retryJob },
 				refreshed = refreshed }
 		end
+		domains.core:GrantExpeditionExperience(settled.settlement, job.rewardMode or "STANDARD")
 		job.state = "SETTLEMENT"
 		job.version += 1
-		job.result = { status = "COMPLETE", code = settled.code,
+		-- Replay/report branches contain optional empty tables; normalize before the pending payload encode.
+		job.result = _MasterDataValueLogic:CopyJsonSafe({ status = "COMPLETE", code = settled.code,
 			signature = simulation.signature, traceCount = simulation.traceCount,
 			settlement = settled.settlement, report = archive.record.report or simulation.report,
 			snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
 			replay = archive.record.replay or { schemaVersion = 1,
-				dungeonId = job.dungeonId, dungeonName = job.dungeonName } }
+				dungeonId = job.dungeonId, dungeonName = job.dungeonName } })
 		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
 		pending:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
-		pending.PayloadJson = _HttpService:JSONEncode(data)
+		pending:ReplaceData(data)
 		local result = { ok = true, code = settled.code, mutated = true, job = job }
-		if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
-			local resourceData = resources:GetData()
-			result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
-				"auto:" .. jobId,
-				_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
-				DateTime.UtcNow.Elapsed)
-			if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-				resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			end
-		end
 		return { result = result, refreshed = refreshed }
 	end
 
@@ -416,10 +397,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result.job.result.replay = nil
 				result.job.snapshot = { schemaVersion = 1, archived = true,
 					storageKey = result.job.snapshotStorageKey or "" }
-				pending.PayloadJson = _HttpService:JSONEncode(data)
+				pending:ReplaceData(data)
 			end
 		end
-		if result ~= nil and result.ok then
+		if result ~= nil and result.ok and result.mutated and result.job ~= nil
+			and (result.job.rewardMode or "STANDARD") ~= "PRACTICE" then
 			local factId = result.job ~= nil and result.job.jobId or jobId
 			if not _GameplayFactOutboxLogic:Stage(owner, "auto-clear:" .. tostring(factId), "DUNGEON_CLEAR", 1,
 				_HttpService:JSONEncode({ dimensions = { jobId = tostring(factId) },
@@ -433,7 +415,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if payloadChanged and (result.ok or result.mutated or refreshed.mutated) then
 			local saveReason = (result.ok or result.mutated) and "AUTO_SETTLEMENT" or "AUTO_LAZY_READY"
 			local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = saveReason, saveAll = true, forceSave = false })
+				{ reason = saveReason, forceSave = false })
 			result.saveOk = commit.ok
 			if not result.saveOk then
 				result.ok = false
@@ -465,19 +447,21 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local history = owner:GetComponent("script.RunHistoryComponent")
 		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if pending == nil or resources == nil or inventory == nil or characters == nil
-			or history == nil or factOutbox == nil then
+			or history == nil or factOutbox == nil or core == nil then
 			return self:AutoEnvelope({ ok = false, code = "SETTLEMENT_DOMAIN_MISSING" }, "")
 		end
 		local domains = { pending = pending, resources = resources, inventory = inventory,
-			characters = characters, history = history }
+			characters = characters, history = history, core = core }
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
-			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
+			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
 		})
 		if not unitOfWork.ok then
 			return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "")
@@ -486,7 +470,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if not refreshed.ok then
 			return self:AutoEnvelope(refreshed, "")
 		end
-		local data = pending:GetData()
+		local data = pending:CreateWorkingCopy()
 		local job = pending:GetAutoJobFromData(data, squadId)
 		if job == nil or job.jobId ~= jobId then
 			return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = job }, "")
@@ -509,4 +493,3 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 end
-

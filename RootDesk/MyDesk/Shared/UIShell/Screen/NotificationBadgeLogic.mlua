@@ -1,18 +1,10 @@
 @Logic
 script NotificationBadgeLogic extends Logic
 
-	property Entity BadgeLayerRoot = "80690a61-3520-42cb-9f11-947757bd764d"
-	property Entity TargetManagement = "7233cd8c-8928-4d53-88ed-8b015f0253c1"
-	property Entity TargetExploration = "d203b603-5f38-43c3-aba6-43012a5e4022"
-	property Entity TargetMail = "12ca1a09-fa3c-44ae-b448-2d1c31d35cb8"
-	property Entity TargetSeason = "185b9db8-4dfc-4c7b-8ec2-f1c64c3d2b8f"
-	property Entity TargetQuest = "cc7f5780-d521-44cd-b770-699e2be5604d"
-
-	property Entity ManagementBadgeRoot = "20058b17-2c73-4201-9cda-5a4322d1432f"
-	property Entity ExplorationBadgeRoot = "0de34a2b-d279-4f8e-97ca-796d809de56d"
-	property Entity MailBadgeRoot = "d7873c9f-91b9-4062-8fcc-29f20a29d829"
-	property Entity SeasonBadgeRoot = "107556de-0449-4b74-8b5a-a2ea16afdc98"
-	property Entity QuestBadgeRoot = "c5e2fdb8-c50b-46a6-b6c6-1ea981d991b9"
+	property Entity ManagementBadgeRoot = "3baac84c-6698-4ae3-8c60-41297ce61ec6"
+	property Entity ExplorationBadgeRoot = "ac552e4c-ee68-4937-a5fc-5fc71b27c58b"
+	property Entity MailBadgeRoot = "0bd3648a-fed7-4652-9335-7279179740a1"
+	property Entity QuestBadgeRoot = "832fd057-2e50-446e-b122-6bb74f131069"
 
 	property table Definitions = nil
 	property table SourceCounts = nil
@@ -23,18 +15,16 @@ script NotificationBadgeLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Bind button-owned dots; their parent tree owns visibility, fades and render order.
 		self.Definitions = {}
 		self.SourceCounts = {}
 		self.ParentBindings = {
 			MENU_MANAGEMENT = { root = self.ManagementBadgeRoot },
 			MENU_EXPLORATION = { root = self.ExplorationBadgeRoot },
 			MENU_SOCIAL = { root = self.MailBadgeRoot },
-			MENU_SEASON = { root = self.SeasonBadgeRoot },
 			MENU_QUEST = { root = self.QuestBadgeRoot }
 		}
 		self.Ready = self:LoadDefinitions()
-		self:ApplyDotAsset()
-		if isvalid(self.BadgeLayerRoot) then self.BadgeLayerRoot.Enable = false end
 		self:RenderAll()
 		if self.Ready then log("DE-UI BADGE_READY definitions=" .. tostring(self:DefinitionCount()))
 		else log_error("DE-UI BADGE_CATALOG_INVALID") end
@@ -85,20 +75,10 @@ script NotificationBadgeLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderAll()
+		-- Only notification counts control local enable; each button controls inherited visibility.
 		for parentKey, binding in pairs(self.ParentBindings or {}) do
 			local count = self:CountFor(parentKey)
 			if isvalid(binding.root) then binding.root.Enable = count > 0 end
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyDotAsset()
-		local ruid = _PresentationAssetCatalogLogic:GetRuid("UI.NOTIFICATION_DOT")
-		if ruid == nil or ruid == "" then return end
-		for _, binding in pairs(self.ParentBindings or {}) do
-			if isvalid(binding.root) and binding.root.SpriteGUIRendererComponent ~= nil then
-				binding.root.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
-			end
 		end
 	end
 
@@ -117,34 +97,12 @@ script NotificationBadgeLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ObserveNavigation(string action)
-		local visible = _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
+		-- Refresh counts on home entry without overriding the owning button's presentation.
+		local home = _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
 			or _UIScreenStateLogic.CurrentScreen == "HOME"
-		if isvalid(self.BadgeLayerRoot) then self.BadgeLayerRoot.Enable = visible end
-		if visible then
-			self:PositionBadges()
+		if home then
 			self:RequestRefresh("NAVIGATION:" .. action)
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PositionBadges()
-		self:PositionBadge(self.ManagementBadgeRoot, self.TargetManagement)
-		self:PositionBadge(self.ExplorationBadgeRoot, self.TargetExploration)
-		self:PositionBadge(self.MailBadgeRoot, self.TargetMail)
-		self:PositionBadge(self.SeasonBadgeRoot, self.TargetSeason)
-		self:PositionBadge(self.QuestBadgeRoot, self.TargetQuest)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PositionBadge(Entity badge, Entity target)
-		if not isvalid(badge) or badge.UITransformComponent == nil
-			or not isvalid(target) or target.UITransformComponent == nil
-			or not isvalid(self.BadgeLayerRoot) or self.BadgeLayerRoot.UITransformComponent == nil then return end
-		local corners = target.UITransformComponent:GetWorldCorners()
-		if corners == nil or #corners < 3 then return end
-		local corner = corners[3]
-		local topRight = self.BadgeLayerRoot.UITransformComponent:ToLocalPoint(Vector3(corner.x, corner.y, 0))
-		badge.UITransformComponent.anchoredPosition = Vector2(topRight.x - 8, topRight.y - 8)
 	end
 
 	@ExecSpace("ClientOnly")

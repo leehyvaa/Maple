@@ -50,29 +50,26 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 ### Support 분리 원칙
 
-`*SupportLogic` 분리는 큰 클래스가 메서드·클래스 줄 예산을 지키면서도 `self`를 다른 객체처럼 주입하는
-부채를 만들지 않기 위한 의도적 패턴이다. 소유 클래스와 Support 사이의 상태 전달은 임의의 개별 인자
-확장보다 `sessionKey` 또는 `view` 번들 계약을 우선한다. 단, 역할 허용표 안에서 실제 소유자를 직접
-호출할 수 있는 한 줄 pass-through는 이 패턴의 대상이 아니므로 만들지 않는다.
+`*SupportLogic`으로 파일을 나누거나 `sessionKey` 뒤에 전체 view를 등록하는 것만으로는 캡슐화가 되지 않는다. 새 분리는 소유 상태와 정리 책임을 함께 옮기고, 호출자에게는 필요한 DTO·선택 결과·완료 콜백만 전달한다. 기존 전체 view 계약은 아직 남아 있으며 결합 감사 대상이다. 한 줄 pass-through를 늘려 줄 예산을 맞추지 않는다.
 
 ### 공용 UI 프레젠테이션 계층
 
-최상위 화면 진입의 정본은 계속 `UIScreenStateLogic:Navigate()`이며, 실제 화면 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. `UITransitionLogic`은 `UITransitionRouteData`에 등록된 Navigate 액션을 받아 **먼저 `UITransitionStyleSupportLogic:Present()`에 위임을 시도하고**, 그 스타일 presenter가 소유하지 않는 route만 기존 검은 화면 페이드 아웃·입력 차단·라우팅·페이드 인 상태 머신으로 처리한다. timeout 또는 라우팅 예외가 발생하면 입력 차단을 반드시 해제한다. 개별 화면의 `Open()`은 이 계층을 우회하므로 외부 화면 진입에 사용하지 않는다.
+최상위 화면 진입은 `UIScreenStateLogic:Navigate()`를 사용하고, 실제 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. 등록된 일반 화면은 크기 L·M·S와 무관하게 `UITransitionLogic`의 `PREPARING → CROSS_FADING`을 거친다. 이전 루트를 보존한 채 RouteImmediate를 실행하고, 한 타이머의 같은 진행률로 이전 화면 알파를 1→0, 새 화면 알파를 0→1로 동시에 변경한다. 시간은 FADE_IN 프리셋을 사용한다. 전환 중에는 두 화면의 입력을 잠그고 완료·취소 시 이전 루트와 입력 상태를 정리한다. `TransitionGroup` 준비 화면이나 확대 모션을 사용하지 않는다. 기존 본부 배경 보존 규칙과 완료·취소·타임아웃 처리는 유지한다.
 
-M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를 우선 적용한다. POPUP_OUT → route → POPUP_IN 경로는 TransitionGroup을 Claim하지 않고 기존 UIMotionLogic의 FADE_OUT/FADE_IN을 재사용한다. M·S에서 부모 L로 복귀할 때도 준비 화면과 부모 진입 확대 효과를 생략한다. 완료·취소·타임아웃은 공통 전환 수명주기를 사용한다. 본부에서 스카우트·우편함을 열 때는 기존 배경 보존 규칙이 유지된다. SkillMasteryUI와 공용 NoticePopup은 자체 열기/닫기에서 같은 페이드 프리셋을 사용한다. 숙련도 팝업의 시작·세션 초기화·부모 화면 이탈은 애니메이션을 취소하고 루트를 즉시 숨겨 초기화 순서에 의존하지 않는다. 정비 화면에서 열린 팝업을 닫을 때만 페이드아웃한다.
+전체 일러스트는 별도 `IllustratedLoadingLogic`/`IllustratedLoadingUI`가 소유한다. 최초 본부 진입은 5개 테마 중 무작위 선택하고 본부 자원 데이터 완료를 기다린다. 수동 탐험은 파견 확정 시 생성한 `loadingTicket`을 뷰까지 전달하고 초기 데이터/시작 요청 체인이 IDLE에 도달하면 준비 완료한다. 자동 탐험은 전략 확정 후 서버 출발 요청부터 표시하고 성공 응답의 `OPEN_AUTO_REPLAY` 내비게이션을 최소 대기 이후에 실행한다. 던전 선택·전략 선택·기존 탐험 조회·전투 재생 전환에는 새 일러스트를 띄우지 않는다.
 
-두 전환 머신은 같은 `TransitionGroup` 오버레이를 구동하므로 **오버레이 자체의 소유권은 `UITransitionOverlaySupportLogic` 하나가 갖는다.** 각 머신은 `Claim("LEGACY")` / `Claim("STYLE")`로 시트를 가져가고 `Release(자기 이름)`으로만 되돌리므로, 뒤늦게 끝난 이전 route가 자기를 대체한 route의 시트를 걷어 버리는 경로가 없다. 진행 중인 전환에 새 Navigate가 들어오면 `UITransitionLogic:AbortInFlight()`가 스타일 route(`AbortIfBusy`)와 검은 화면 route를 순서대로 회수한 뒤에야 새 소유자가 시작한다. 회수는 완료가 아니므로 `DE-UI TRANSITION_DONE`이 아니라 `DE-UI TRANSITION_SUPERSEDED` / `DE-UI TRANSITION_STYLE_SUPERSEDED`를 남긴다. 스타일 route도 검은 화면 route와 같은 `UI_TRANSITION_TIMEOUT_SECONDS` watchdog을 갖고, 만료 시 `DE-UI TRANSITION_STYLE_RECOVER`를 남기며 `Finish()`로 오버레이를 돌려준다. 화면이 실제로 불투명 시트에 덮여 있는지는 이 소유자에게 `IsCovered()`로 묻는다 — 두 머신 중 어느 쪽이 돌고 있는지 묻는 호출자가 없다.
+탐험은 이미지와 바의 preload 성공 이후 최소 4초 동안 표시한다. 요청 완료와 일반 화면 전환 완료도 모두 기다린 후 진행률 100%와 0.25초 페이드로 닫는다. 진행률은 다운로드 바이트 비율이 아니라 최소 대기와 준비 완료를 결합한 연출 값이며, 준비 전 100%가 되지 않는다. 테마별 팁과 공용 팁을 먼저 50:50으로 선택한 뒤 해당 목록에서 균등 선택한다. 요청 티켓과 세대 번호로 오래된 완료·프리로드 콜백을 무시한다. 화면 이탈·세션 종료·리소스 실패·30초 제한 시 입력 차단을 해제한다. 대기 중 자동 탐험 결과가 이미 있다면 제한/리소스 실패 복구에서도 해당 내비게이션을 잃지 않는다.
 
-`UITransitionStyleSupportLogic`이 소유하는 `presetKey`는 `TRUE_CROSS_FADE`·`PAGE_TURN`·`CURTAIN`·`STAGGER`·`DISMISS_QUICK` 다섯 개뿐이고, `CROSS_FADE`·`QUICK`은 계속 `UITransitionLogic`의 로딩 화면 경로를 쓴다. 전투·탐험 진입처럼 큰 화면 전환은 의도적으로 후자에 남겨 로딩 팁을 유지한다. 다섯 스타일은 모두 `UIMotionPresetCatalogLogic`의 preset만 재생하며 자체 수치를 갖지 않는다. `PAGE_TURN`만 다단 phase(cover → route+reveal → end)를 쓰고 오버레이를 실제로 `Claim`하는 유일한 스타일이다. 종료·회수·timeout 세 경로가 모두 같은 `Finish()` → `ReleaseOverlay()`를 지나므로 페이지 색·위치는 스타일이, `GroupAlpha`·입력 차단·로딩 팁 표시는 오버레이 소유자가 authored 상태로 되돌린다. 나머지 네 스타일은 화면을 덮지 않으므로 오버레이를 건드리지 않는다. 어느 스타일이든 완료 시 검은 화면 경로와 동일한 `DE-UI TRANSITION_DONE action=… layer=… screen=…` 계약을 emit하므로 런타임 검증 절차는 갈라지지 않는다. 스타일 route는 `UIPresentationMotionLogic`이 미리 심어 둔 `SCREEN_ENTER`를 `PrepareIncoming()`에서 `Cancel`해 한 화면에 두 모션 엔진이 동시에 붙지 않게 한다.
+`UITransitionStatusLogic:IsIdle()`은 STANDARD·STYLE·ILLUSTRATED 소유자를 모두 포함한다. `IsBusy(owner)`는 일러스트가 자기 자신을 기다리는 교착 없이 일반 페이드 완료를 확인하는 데 사용한다. 기존 스타일/검은 화면 presenter는 호환 코드로 남지만 등록된 일반 Navigate는 그 경로에 진입하지 않는다. 완료 증거는 일반 전환의 `TRANSITION_DONE`과 일러스트의 `DE-LOADING REVEAL/END`를 함께 확인한다.
 
 공용 프레젠테이션 기능은 다음 경계를 따른다.
 
-- `UIPresentationMotionLogic`: `SCREEN_ENTER`/`POP_IN`/`PRESS`를 소유한다. 모달 `SCREEN_ENTER`는 `OpenExclusive()`가 대상 root를 활성화하기 전에 초기 alpha 0과 scale 1.06을 선적용하고, 전환 reveal 단계에서 원래 alpha·scale로 복원한다. 따라서 완성 화면이 먼저 렌더된 뒤 투명해지는 중간 프레임을 허용하지 않는다. `POP_IN` 대상도 자체 `CanvasGroup`에서 초기 alpha와 시작 scale을 함께 적용한다. 대화 초상화 역할·로컬 패널 흔들림은 `UIPresentationWidgetMotionLogic`(SUPPORT)이 실행하고 MotionLogic은 같은 공개 API로만 위임한다. transform target과 alpha target을 분리하고, child `PRESS`는 scale만 바꾸며 parent CanvasGroup alpha를 암시적으로 걷지 않는다. 실행 중 대상이 사라지면 `AbortMotionKey`가 타이머와 원본 상태를 버리고 죽은 엔티티에 Restore하지 않는다.
+- `UIPresentationMotionLogic`: `SCREEN_ENTER`/`POP_IN`/`PRESS`를 소유한다. `PresentRoot(rootPath)`는 호출자가 결정한 루트만 받아 `UIScreenStateLogic`을 역참조하지 않는다. 모달 `SCREEN_ENTER`는 `OpenExclusive()`가 대상 root를 활성화하기 전에 초기 alpha 0과 scale 1.06을 선적용하고, 전환 reveal 단계에서 원래 alpha·scale로 복원한다. 따라서 완성 화면이 먼저 렌더된 뒤 투명해지는 중간 프레임을 허용하지 않는다. `POP_IN` 대상도 자체 `CanvasGroup`에서 초기 alpha와 시작 scale을 함께 적용한다. 대화 초상화 역할·로컬 패널 흔들림은 `UIPresentationWidgetMotionLogic`(SUPPORT)이 실행하고 MotionLogic은 같은 공개 API로만 위임한다. transform target과 alpha target을 분리하고, child `PRESS`는 scale만 바꾸며 parent CanvasGroup alpha를 암시적으로 걷지 않는다. 실행 중 대상이 사라지면 `AbortMotionKey`가 타이머와 원본 상태를 버리고 죽은 엔티티에 Restore하지 않는다.
 - `UIMotionLogic` + `UIMotionPresetCatalogLogic` + `UIMotionPresetData`: 범용 UI 모션의 **단일 공개 진입점**이다. 화면은 `Play(entity, presetId)` 한 줄이면 되고, 수치를 바꿔야 하면 `PlayTuned(entity, presetId, overrides)`로 그 호출만 재조정한다. 모든 preset(재생 채널·duration·delay·easing·from/to scale·from/to alpha·offset·stagger·입력 차단·복원 여부·SFX cue)은 `UIMotionPresetData.csv`가 소유하므로 운영자가 코드를 건드리지 않고 감각을 조절한다. 카탈로그는 채널·easing 화이트리스트와 수치 범위를 fail-closed 검증하고, 코드가 이름으로 참조하는 preset이 하나라도 없으면 전체 publish를 거부한다. `overrides`도 병합 후 같은 검증을 다시 통과해야 한다. 부착형 사용은 `UIMotionComponent`가 담당하며 `.ui` 엔티티에 컴포넌트 하나만 붙이면 진입·닫기 모션이 붙는다. 실제 프레임 적용은 `UIMotionRunnerSupportLogic`, 다단·반복·카운트업은 `UIMotionSequenceSupportLogic`, 화면 전환 스타일은 `UITransitionStyleSupportLogic`, 전환 오버레이 시트와 로딩 팁은 `UITransitionOverlaySupportLogic`, 배너·스킬 카드·보상 폭죽 오버레이는 `UIMotionOverlayPresenterLogic`이 각각 소유한다. 폭죽 파티클의 텍스처는 `.ui`에 authored하지 않는다 — `UISpriteParticleComponent`는 엔티티 인스턴스화 중에 `SpriteRUID`를 해석하므로 authored RUID는 월드 스트리밍 중에 요청되어 `RUID(...) is unavailable now`를 남긴다. `.ui`는 `SpriteRUID=""`·`PlayOnEnable=false`로 두고 presenter가 첫 재생 때 `UI.REWARD_SPARKLE`을 대입한 뒤 `Play()`를 부르며, 유지 시간이 파티클 수명보다 짧게 조절되어도 다음 폭죽이 죽지 않도록 숨길 때 `Stop()`으로 emitter를 정지시킨다. `UIMotionComponent`는 `.ui` 엔티티에 붙는 컴포넌트이지만 게임플레이 use case가 아니라 셸 모션을 구동하므로 `class_roles.csv` 역할은 `UIScreenKeyboardInputComponent`와 같은 `UISHELL`이다. `PlayNow()`는 캡처 전에 `_UIPresentationMotionLogic:Cancel(self.Entity)`을 먼저 부른다 — `SCREEN_ENTER`·`POP_IN`·`PRESS`도 같은 카탈로그 행이라 작성자가 그 preset을 가리키면 두 엔진이 같은 엔티티의 authored pose를 두고 경쟁할 수 있다.
 - Runner의 두 가지 계약이 겹침 사고를 막는다. (1) `Capture`는 preset이 선언한 **채널만** 기록하고 `Restore`도 그 채널만 되돌리므로, 모션 중에 일어난 무관한 레이아웃 변경을 덮어쓰지 않는다. (2) alpha는 `alphaBase`(현재 alpha가 0이면 1로 대체)에 곱해 적용하므로, 앞선 hide가 alpha 0으로 세워 둔 대상이 이후 모든 fade를 0에 고정하는 상태를 만들지 않는다. `restoreOnFinish=false` preset이 의도적으로 남긴 변위는 `Pending` 원장에 남고 다음 `Cancel`·`Hide` 시 해제한다. `reducedMotion`이면 타이머 없이 종료 상태로 즉시 정착한다. 틱 간격은 `UIPresentationRuleData`의 `UI_MOTION_TICK_SECONDS`가 소유한다.
 - `BGMStateLogic` + `BGMTrackData`: 화면 액션을 의미 상태로 변환하고 상태별 복수 MSW 음원, 가중치, 최근 곡 중복 방지와 순차 페이드를 관리한다. 저장된 Master/BGM 설정이 준비되기 전에는 첫 재생을 보류하고, 빠른 연속 route에서도 현재 fade 출력에서 다음 전환을 이어 간다.
 - `AudioCueLogic` + `AudioCueData`: UI·결과·조언·몬스터 전투 SFX를 의미 cue key로 재생하고 priority, concurrency group, max voices, cooldown, 실제 점유 시간(`occupancyMs`), cue volume을 중앙 적용한다. 일회음과 owner 기반 loop는 같은 그룹 한도·우선순위를 사용하며 shared RUID를 파괴적으로 중단해야 하는 교체는 거부한다. `UICompoundButton`의 동적 클릭음도 이 경로를 사용한다. 최종 음량은 BGM=`MasterVolume × BGMVolume × track.volume`, SFX=`MasterVolume × SFXVolume × cue.volumeScale`이고 세 사용자 설정은 `Resources.audioSettings`에 저장한다.
-- `UITransitionLogic` + `UITransitionRouteData` + `LoadingTipData`: route별 `loadingMode`(`NONE`=로컬 화면·리플레이·결과, `DATA`=서버 데이터 진입, `SCENE`=향후 실제 맵·씬 전환)에 따라 최소 유지 시간과 팁 표시 여부만 결정한다. 팁 선택·회전·렌더링 자체는 상태 텍스트 엔티티를 소유하는 `UITransitionOverlaySupportLogic`(`BeginTips`/`AdvanceTips`)이 실행하고, 전환 머신은 어느 팁을 어느 시점에 요청할지만 정한다. 회전 간격은 코드 리터럴이 아니라 `UIPresentationRuleData`의 `UI_TRANSITION_TIP_ROTATE_SECONDS`가 소유하며, `Rest()`는 팁 표시 상태까지 authored 값으로 되돌려 스타일 route가 팁을 숨긴 채 끝난 세션이 다음 세션의 검은 화면 경로에서 팁 없는 로딩을 만들지 않게 한다. 현재 CSV에는 `SCENE` 행이 없다. 실제 서버 요청·콘텐츠 준비율은 각 화면의 `LoadingOverlay`가 소유하며, 전환 화면은 가짜 퍼센트나 별도 task 원장을 만들지 않는다.
+- `IllustratedLoadingLogic` + `LoadingScreenData` + `LoadingTipData`: 최초 실행·확정 탐험 진입만 일러스트를 표시한다. 테마 RUID와 이름 키, 공용/테마별 팁은 데이터로 분리한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. `UITransitionRouteData`의 기존 preset/loadingMode는 호환 필드이며 일반 화면은 크기와 관계없이 로컬 페이드가 우선한다.
 - `AudioSettingsApplicationLogic`: 서버의 `Resources.audioSettings` 읽기·쓰기만 소유한다. 클라이언트 bootstrap 상관관계와 재시도는 `ClientAudioSettingsPersistenceLogic`, 화면 렌더링은 `HeadquartersSettingsSupportLogic`으로 분리한다.
 - `DisplaySettingsApplicationLogic`: 서버의 `Resources.displaySettings`(`schemaVersion`, `reducedMotion`) 읽기·쓰기만 소유한다. 접근성 값은 `audioSettings`에 섞지 않는다. 클라이언트 적용은 `ClientDisplaySettingsLogic`, debounce 저장은 `ClientDisplaySettingsPersistenceLogic`, 설정 토글 렌더링은 `HeadquartersSettingsSupportLogic`이 담당한다.
 - `UIScreenFocusPresenterLogic` + `UIScreenFocusPolicyData`: `ApplyOwner(screen, rootPath)`만 받는다. 현재 owner 화면 내부 Dim만 opt-in 제어하며, 숨긴 이전 owner를 다시 켜는 범용 정책은 없다. `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`만 `OWNER_DIM` 행이 있다. **Dim의 실제 적용은 프레젠터가 직접 alpha를 쓰지 않고 `_UIMotionLogic:Spotlight(dimEntity, policy.dimAlphaBp / 10000, policy.blockDimInput)`에 위임한다.** 프레젠터는 정책 해석과 경로 결정만 소유하고, 어둡기·입력 봉인·페이드 인은 모션 모듈이 소유하므로 dim이 스냅으로 켜지지 않는다. `Spotlight`는 두 불투명 채널 중 **정확히 하나만** 정책 alpha를 나르게 한다. `CanvasGroup`이 있으면 sprite alpha는 1로 두고 group이 alpha를 애니메이션하며, 없으면 애니메이션할 대상이 없으므로 sprite가 직접 그 alpha를 든다. 두 채널이 함께 곱해져 요청보다 어두워지는 경로는 없다. 그래서 페이드가 가능한 네 모달의 `ScreenRoot/Dim`에는 authored `.ui`에 `CanvasGroupComponent`(`GroupAlpha=1`)가 들어 있다 — 런타임 `AddComponent`로 만들지 않는다.
@@ -80,23 +77,25 @@ M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를
 - `DialogCatalogLogic` + `DialogParticipantData` + `DialogScriptData.speakerSlot`: 선택형 2인 대화 모듈의 좌·우 참여자와 현재 화자 슬롯을 소유한다. 같은 `dialogId`의 LEFT·RIGHT가 모두 활성일 때만 모듈이 켜지고, 한쪽만 활성인 데이터는 거부한다. 현재 `INTRO` 두 행은 비활성이며 `DungeonDialogUILogic`은 구 `Portrait`를 LEFT 단일 초상화 fallback으로 쓴다. 패널 hit area는 `Next()`와 같다.
 - `PowerChangeFeedbackLogic`: 서버 작성 snapshot의 matching power만 before/after로 비교해 비차단 토스트를 띄운다. pending generation을 교체하고 마지막 성공만 표시한다. mutation 실패·버전 충돌·Bridge 없음·fresh Load 실패·snapshot 디코드 실패는 Pending을 지운다. 편성은 소대 멤버만 합산한다. 클라이언트가 전투력을 재계산하지 않으며 Notice FIFO를 막지 않는다.
 - `HeadquartersUILogic`은 기존 UI UUID·공개 콜백을 보존하는 화면 facade다. 내부 화면 전환·상태 문구·뒤로가기·런 히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명과 연결 해제는 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`, HOME 리그 순위표 렌더링과 진입·충전 액션은 `HeadquartersLeaguePresenterLogic`이 각각 소유한다.
-- **탐험대 리그(`RootDesk/MyDesk/League/`)는 챔피언십과 분리된 독립 도메인이다.** `ChampionsMatchDomainLogic`/`ChampionsLeagueLogic`을 확장하지 않는다 — 콘텐츠 설계(상시 승강제 12팀 30라운드 vs 운영 일정 12일 토너먼트)와 역할 의존이 다르므로 한 도메인으로 묶으면 두 시스템이 서로의 규칙을 끌어온다. 계층은 `LeagueCatalogLogic`(CATALOG) → `LeagueTeamDomainLogic`·`LeagueScheduleDomainLogic`·`LeagueMatchDomainLogic`·`LeagueSeasonDomainLogic`·`LeaguePromotionDomainLogic`(DOMAIN) → `LeagueTicketPolicyLogic`·`LeagueDungeonSelectionPolicyLogic`(POLICY) → `LeagueApplicationLogic`(APPLICATION)이고, 계정 영구 상태는 `PlayerLeagueComponent`(`League` 저장 도메인), 클라이언트 기본 DTO와 수동/자동 성과 요약은 `LeagueProjectionSupportLogic`, 결산 DTO와 순위 변동 투영은 `LeagueSettlementProjectionSupportLogic`이 소유한다. 클라이언트 진입 표면은 `GameRequestBridgeLeagueLogic`과 `LeagueEntryUILogic`이고, 미확인 경기 정산 표시는 `LeagueSettlementFlowLogic` → `LeagueMatchSettlementUILogic` → (정규 리그만) `LeagueStandingsTransitionUILogic`이 소유한다. HOME의 `HeadquartersLeaguePresenterLogic`은 pending settlement를 자동으로 열지 않고, 사용자가 `OPEN_LEAGUE_ENTRY`로 명시 진입했을 때만 entry snapshot의 `settlement.available`을 보고 flow를 재개한다. 자동 탐험 완료 직후 정산 시에는 `OPEN_PRODUCT_HOME`을 returnAction으로 지정해 정산 후 안전 복귀하도록 보장하며, 후속 성장 큐(`PostSettlementGrowthQueueLogic`)가 활성화된 경우 성장 큐 완료 후 목적지로 전이한다. ACK 완료 시 두 결산 모달(`LeagueStandingsTransitionUI`, `LeagueMatchSettlementUI`)을 명시적으로 닫아 화면 잔상을 방지하고 `returnAction`으로 화면 소유권을 복구한다.
+- **탐험대 리그(`RootDesk/MyDesk/League/`)는 챔피언십과 분리된 독립 도메인이다.** `ChampionsMatchDomainLogic`/`ChampionsLeagueLogic`을 확장하지 않는다 — 콘텐츠 설계(상시 승강제 12팀 30라운드 vs 운영 일정 12일 토너먼트)와 역할 의존이 다르므로 한 도메인으로 묶으면 두 시스템이 서로의 규칙을 끌어온다. 계층은 `LeagueCatalogLogic`(CATALOG) → `LeagueTeamDomainLogic`·`LeagueScheduleDomainLogic`·`LeagueMatchDomainLogic`·`LeagueSeasonDomainLogic`·`LeaguePromotionDomainLogic`(DOMAIN) → `LeagueTicketPolicyLogic`·`LeagueDungeonSelectionPolicyLogic`(POLICY) → `LeagueApplicationLogic`(APPLICATION)이고, 계정 영구 상태는 `PlayerLeagueComponent`(`League` 저장 도메인), 클라이언트 기본 DTO와 수동/자동 성과 요약은 `LeagueProjectionSupportLogic`, 결산 DTO와 순위 변동 투영은 `LeagueSettlementProjectionSupportLogic`이 소유한다. 클라이언트 진입 표면은 `GameRequestBridgeLeagueLogic`과 `LeagueEntryUILogic`이고, 미확인 경기 정산 표시는 `LeagueSettlementFlowLogic` → `LeagueMatchSettlementUILogic` → (정규 리그만) `LeagueStandingsTransitionUILogic`이 소유한다. HOME의 `HeadquartersLeaguePresenterLogic`은 pending settlement를 자동으로 열지 않고, 사용자가 `OPEN_LEAGUE_ENTRY`로 명시 진입했을 때만 entry snapshot의 `settlement.available`을 보고 flow를 재개한다. 자동 탐험 완료 직후 정산 시에는 `OPEN_PRODUCT_HOME`을 returnAction으로 지정해 정산 후 안전 복귀하도록 보장하며, 후속 성장 큐(`PostSettlementGrowthQueueLogic`)가 활성화된 경우 성장 큐 완료 후 목적지로 전이한다. ACK 완료 시 `RegisterStage`로 등록된 단계별 닫기 콜백을 실행하고 `returnAction`으로 화면 소유권을 복구한다. Flow는 두 결산 화면의 전역 인스턴스를 직접 호출하지 않는다.
 - **리그는 진행 스택을 새로 만들지 않고 기존 탐험 스택 둘 중 하나를 고르되, 편성 소유권은 일반 탐험과 분리한다.** 계정의 일반 탐험은 정규 `squad-01` 하나만 유지하고, 리그 출전 3명은 `SquadDataComponent.specialFormations.LEAGUE`에 별도 저장되어 dispatch ID `squad-league`로만 해석된다. `SquadDataComponent:ResolveDispatchSquad()`가 정규/리그 dispatch DTO를 한 경계에서 반환하므로 manual/auto 탐험의 기존 자격·스냅샷·lock 규칙은 재사용하되 리그가 정규 소대를 덮어쓰지 않는다. 출전 편성 화면의 자동진행 토글이 pendingMatch의 `progressMode`(`MANUAL`/`AUTO`)를 확정하고, 리그는 그 모드에 맞는 화면으로 넘긴다 — `MANUAL`은 `BeginMatch`가 pendingMatch를 저장한 뒤 같은 `RequestStartLeagueMatch`의 후속 단계에서 `ManualExplorationApplicationLogic:StartRun`으로 `squad-league` ActiveRun을 만들고 `OPEN_MANUAL`, `AUTO`는 run을 만들지 않고 `OPEN_AUTO`로 보내 `FacilityJobApplicationLogic`이 `squad-league` 잡·에너지·리플레이를 소유하게 한다. 리그 전용 시뮬레이터나 리그 전용 수동 진행을 새로 만들지 않은 이유는 그것이 두 탐험 스택의 규칙(에너지·정산·리플레이·스냅샷 공개)을 복제하기 때문이다. 대신 정산 훅만 양쪽 claim 경계에 하나씩 둔다: `GameRequestBridgeExplorationLogic`의 `RequestClaimResult`가 `SettleMatch`, `RequestClaimAutoExploration`이 `SettleAutoMatch`를 부르고, 두 진입은 `LeagueApplicationLogic:ResolveSettlementTarget`에서 pendingMatch의 모드와 대조되므로 반대쪽 claim은 채점하지 않는다. 성과 점수 정규화는 `LeagueProjectionSupportLogic`의 `BuildRunSummary`(수동 claim 결과)와 `BuildAutoRunSummary`(자동 잡의 `result.settlement`·`result.report`)가 각각 담당하고, 그 뒤 라운드 해소는 `ApplyMatchSettlement` 하나를 공유한다.
+- **원정대 레벨·경험치**: `PlayerCoreDataComponent.expeditionProgression`의 `level/xp/acknowledgedLevel`을 `ExpeditionProgressionDomainLogic`이 계산한다. 선택 필드가 없는 기존 계정은 Lv1·0 XP·확인 레벨 1로 읽는다. `ExplorationSettlementApplicationLogic`은 완료된 수동/자동 결산의 XP 영수증과 PlayerCore를 기존 보상 UoW에 함께 포함한다. `PlayerDBManagerComponent:BuildExpeditionHeader()`는 계정 상태를 공개 DTO로 읽고 `PlayerClientSnapshotProjectorLogic`은 전체 스냅샷과 RESOURCE_HUD에 `expedition`을 포함한다. 전체 스냅샷 캐시 키에 PlayerCore 버전을 포함해 이름·마크·XP 변경 시 무효화한다. `ExpeditionHeaderUILogic`은 이 DTO만 표시한다. `PostSettlementGrowthQueueLogic`이 캐릭터 성장 큐 종료 후 `SHOW_EXPEDITION_LEVEL_UP` Navigate로 공용 안내 팝업을 표시하며 확인 시 인증·정수 검증·요청 제한을 적용한 `RequestAcknowledgeExpeditionLevel`로 단조 증가하는 확인 레벨만 저장한다. 클라이언트는 XP나 레벨을 지급할 수 없다.
 - **탐험대 이름·마크는 리그가 아니라 계정 프로필이 소유한다.** 소유 경계는 `PlayerCoreDataComponent`(저장) → `ExpeditionProfileDomainLogic`(DOMAIN: 트림·길이·금칙어·보유 검증·표시 폴백) → `ExpeditionProfileApplicationLogic`(APPLICATION: UoW commit) → `GameRequestBridgeProfileLogic`(BRIDGE) → `ExpeditionProfileUILogic`(UI)이고, 마크 카탈로그는 `LeagueEmblemCatalogLogic`(CATALOG, `serveronly=false`)이다. UI는 제출 중 `Submitting`과 `ConfirmButton.Enable=false`를 함께 적용하고, Get/Set 응답의 `envelope.clientActionId`가 현재 `PendingRequestId`와 정확히 일치할 때만 상태를 갱신한다. 이벤트 전용 마크는 공개 Client RPC가 아니라 서버의 trusted `EXPEDITION_EMBLEM` entitlement 경계에서만 지급하며, `Resources`의 entitlement 멱등 기록과 `PlayerCore.ownedEmblemIds`를 하나의 UnitOfWork로 원자 저장한다. 리그 저장 도메인에 두지 않은 이유는 이 값이 리그 전용이 아니라는 것이다 — 친구·랭킹·우편·이적시장·DIAMOND 고스트가 모두 같은 값을 읽으므로, 리그가 소유하면 소셜 기능이 리그 도메인을 역참조해야 한다. 리그 쪽은 `LeagueApplicationLogic:ResolveProfile()`로 live 프로필을 읽어 순위표 행에 실을 뿐 복사하지 않는다.
 - **공개 스냅샷의 익명 경계는 `AsyncSnapshotLogic:Publish`의 명시적 프로젝션이다.** 팀 단위 identity(`expeditionName`/`emblemId`)는 의도적으로 이 경계를 넘고 대원 개인 식별자는 `ProjectPublicCombatant`가 계속 익명화한다. **Publish는 화이트리스트 방식이므로 `source`에만 담고 반환 테이블에 이름을 쓰지 않은 필드는 오류 없이 조용히 사라진다** — 스냅샷에 새 필드를 실을 때는 반드시 반환 테이블도 함께 고친다.
 - 리그 한 경기는 **모드 확정 단계 + 기존 탐험 스택 단계 + 정산 훅**이다. `BeginMatch`는 새 경기에서만 진행권 소모·던전 배정·리그 전용 `squad-league`·`progressMode`를 pendingMatch에 기록한다. 수동은 시작 전에 ActiveRun 슬롯을 검사하고, 그 뒤 별도 `StartRun` 단계가 실패하거나 `payloadJson.run`이 없으면 `AbortMatch`가 진행권을 환불하고 pendingMatch를 해제한다. 자동은 ActiveRun을 만들지 않는다. 열린 pendingMatch의 재요청은 수동이면 run의 상태·소대·던전·대원·시작 action을 모두 대조하고, 자동이면 같은 던전·소대 계약을 돌려주므로 어느 쪽도 진행권을 다시 소모하지 않는다. 이 구조는 단일 트랜잭션이 아니라 실패 시 보상과 엄격한 재개 검증을 갖는 2단계 경계다.
 - `CombatReportProjectorLogic` + `CombatReportUILogic`: 서버 전투 결과를 읽기 전용 표시 모델로 변환하고 독립 `CombatReportUI.ui`에 렌더한다. `HeadlessCombatEffectLogic`은 유효 회복을 시전자 내부 `healingDone`, 실제 보호막 흡수를 보호막 제공자 `protectionDone`에 귀속하며, 공개 `partyStates`에서는 전자를 `healing`으로 내보낸다. 리포트는 가한 피해·받은 피해·지원량 3개 통계를 수치와 파티 내 점유율로 표시한다. 대원 행 왼쪽은 전투 결과 `appearance` 초상화와 그 아래 작은 `displayName`이다. 초상화는 맵 노드 파티 HUD와 같은 얼굴 크롭이며, `PortraitMask`(Mask) 안에 더 큰 `Avatar`를 두고 `PreserveAvatar=None`으로 잘라 낸다. 크롭 치수는 `PartyStatusHudPresentationRuleData.csv`의 마스크·아바타 값을 행 폭에 맞춰 축소해 `build_combat_report_member_row.cjs`가 저작하므로 두 화면의 프레이밍이 갈라지지 않는다. 행에 대원 현재 체력은 표시하지 않는다. 지원량은 `healing + protectionDone`이고, 지원 막대는 회복(초록)·보호막(파랑) 구간을 파티 전체 지원량이라는 같은 분모로 누적하며 행 텍스트에는 지원 총량·총점유율과 회복·보호막 수치만 표시한다. UI는 전투 원수치나 보스 기여도를 새로 계산하지 않는다. 출정 명단·우편·보상 요약·전투 리포트 대원 행·규칙 도감 주제 목록은 `RecycleScrollView`를 쓰고, 상점 페이지 번호는 `UICenteredPagination`(페이지당 상품 6개)을 쓴다. 던전 노드 graph는 RecycleScrollView를 쓰지 않는다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
-- `AutoBattlerAdoptionCatalogLogic`, `RuleCodexUILogic`, `ContextAdviceLogic`: 도움말·문맥 binding·로딩 팁·SFX·조언 데이터를 클라이언트 카탈로그로 읽는다. 규칙 도감과 전투 리포트는 각각 `OPEN_RULE_CODEX`, `OPEN_COMBAT_REPORT` Navigate 소유권을 사용한다. 규칙 도감 상시 버튼은 `ManualExplorationUI` 헤더의 던전명 배지(`ThemeBadge`) 오른쪽 [도움말]이 소유하고 `EXPLORATION_ADVICE` 주제로 연 뒤 `RESUME_MANUAL`로 활성 탐험에 복귀한다. 던전 노드 그래프는 서버 snapshot의 authored `nodeLayout` 좌표를 별도 축소 없이 사용해 develop 기준 간격을 보존한다. `GraphClip`의 사각 `MaskComponent`가 노드·간선·경쟁 소대·파티 마커를 `MapPanel` 안에서만 렌더링하고, `ApplyMapCamera()`는 현재 소대 좌표의 반대 방향으로 그래프 레이어를 이동해 진행 위치를 프레임 중앙에 유지한다. 전투 리포트에는 상시 도감 버튼을 두지 않고 결과에 따른 상황 조언의 자세히 보기만 도감으로 연결한다. 전투 리포트 진입 버튼은 전투 직후 `RewardSummaryUI` 하단이 소유하고, report 닫기는 보존한 확정 보상 payload로 같은 결산창을 다시 검증·복원한다. 조언은 12단계 본편 튜토리얼 상태를 변경하지 않는다.
+- `AutoBattlerAdoptionCatalogLogic`, `RuleCodexUILogic`, `ContextAdviceLogic`: 도움말·문맥 binding·로딩 팁·SFX·조언 데이터를 클라이언트 카탈로그로 읽는다. 규칙 도감과 전투 리포트는 각각 `OPEN_RULE_CODEX`, `OPEN_COMBAT_REPORT` Navigate 소유권을 사용한다. 규칙 도감 상시 버튼은 `ManualExplorationUI` 상단 갈색 헤더 오른쪽 [도움말]이 소유하고 `EXPLORATION_ADVICE` 주제로 연 뒤 `RESUME_MANUAL`로 활성 탐험에 복귀한다. 던전 노드 그래프는 서버 snapshot의 authored `nodeLayout` 좌표를 별도 축소 없이 사용해 develop 기준 간격을 보존한다. `GraphClip`의 사각 `MaskComponent`가 노드·간선·경쟁 소대·파티 마커를 `MapPanel` 안에서만 렌더링하고, `ApplyMapCamera()`는 현재 소대 좌표의 반대 방향으로 그래프 레이어를 이동해 진행 위치를 프레임 중앙에 유지한다. 전투 리포트에는 상시 도감 버튼을 두지 않고 결과에 따른 상황 조언의 자세히 보기만 도감으로 연결한다. 전투 리포트 진입 버튼은 전투 직후 `RewardSummaryUI` 하단이 소유하고, report 닫기는 보존한 확정 보상 payload로 같은 결산창을 다시 검증·복원한다. 조언은 10단계 본편 튜토리얼 상태를 변경하지 않는다.
+- `RuleCodexUILogic.ContextPanels`: 스카우트·자동 탐험 2개 화면의 창 자식 안내 카드를 `ContextHelpBindingData`로 연결한다. `HelpTopicData`는 전투 수치·기여도·탈출 규칙 3개와 화면별 규칙 2개로 총 5개이며 binding은 전투 리포트를 포함해 3개다. 안내 열기·닫기는 화면 소유권을 바꾸지 않아 기존 선택을 보존하고 화면 전환 시 닫힌다.
 - `PresentationAssetVariantCatalogLogic` + `PresentationAssetVariantData`: 하나의 logical asset key에 PC/mobile RUID 슬롯을 분리한다. 현재 60개 키는 두 슬롯이 동일하고, 이후 모바일 문제가 있는 키만 데이터에서 교체한다.
-- `NotificationBadgeLogic` + `NotificationBadgeData`: 클라이언트 shell은 `GameRequestBridgeNotificationLogic`의 rate-limited tracked request만 호출하고, 서버의 `NotificationBadgeProjectionLogic`이 general mail/market mail/season/objective/auto/facility 상태를 leaf source로 집계한다. 최신 request ID와 일치하는 응답만 본부의 관리·탐험·우편함·시즌·목표 5개 메뉴에 빨간 점으로 투영한다. 이적시장 결과는 우편함 화면의 MARKET 탭에서 읽으므로 별도 시장 버튼 배지를 만들지 않고 일반 우편과 함께 `MENU_SOCIAL`에 집계한다. badge graph는 DOT-only·부모 존재·순환 없음 계약으로 검증하며, 같은 source 갱신은 overwrite하므로 중복 누적하지 않는다.
-- `TutorialFlowLogic` + `TutorialStepData`: 12단계 `FLOW_MAIN`이 스카우트 1회와 수동 탐험 진입까지 화면·대상 key·성공 신호를 데이터로 읽는다. navigation 단계가 완료되면 다음 단계의 화면 소유권과 비동기 UI target을 데이터의 retry/timeout 규칙으로 재확인하며, 제한 시간을 넘기면 무한 타이머 대신 안전하게 흐름을 종료한다. 비활성 행은 catalog에서 제외되고 completion mode별 expected action, 중복 step, 순서를 fail-closed 검증한다. 저장·초기 지급은 `GameRequestBridgeTutorialLogic`의 rate-limited tracked request와 `TutorialProgressSupportLogic`을 거치며, 서버가 `grantGeneration`과 step order를 함께 검사해 초기화 전 요청·역행 저장·terminal 회귀를 거부한다. 본부 HUD의 generic `Load`도 같은 세대의 낮은 step order를 `LOAD_STALE_IGNORED`로 거부한다. 네 조각 dimmer는 stretch root의 저장 `RectSize`가 `(0,0)`이어도 root와 부모 UIGroup의 world corner를 overlay local 좌표로 변환해 실제 화면 크기를 구하며 alpha 0.32를 사용한다. 크기를 아직 계산하지 못한 프레임에는 dimmer·highlight를 먼저 숨겨 중앙에 기본 10×10 highlight 점이 남지 않게 하고 target retry로 재시도한다. `SkipButton`은 `MessagePanel`의 오른쪽 아래 자식이며 패널 배경 Sprite는 `RaycastTarget=false`라 건너뛰기 버튼만 입력을 받는다. 완료·건너뛰기·현재 step·지급 세대는 Resources aggregate의 `tutorialState`에 저장한다. 첫 실행과 개발용 `tutorialreset` 세대마다 스카우트권 1장·즉시완료권 1장을 중복 방지 operation으로 지급한다.
+- `NotificationBadgeLogic` + `NotificationBadgeData`: 클라이언트 shell은 `GameRequestBridgeNotificationLogic`의 rate-limited tracked request만 호출하고, 서버의 `NotificationBadgeProjectionLogic`이 general mail/market mail/objective/auto/facility 상태를 leaf source로 집계한다. 최신 request ID와 일치하는 응답만 본부의 관리·탐험·우편함·시즌·목표 5개 메뉴에 무광 주황색 점으로 투영한다. 이적시장 결과는 우편함 화면의 MARKET 탭에서 읽으므로 별도 시장 버튼 배지를 만들지 않고 일반 우편과 함께 `MENU_SOCIAL`에 집계한다. badge graph는 DOT-only·부모 존재·순환 없음 계약으로 검증하며, 같은 source 갱신은 overwrite하므로 중복 누적하지 않는다.
+- `TutorialFlowLogic` + `TutorialStepData`: 10단계 `FLOW_MAIN`이 스카우트 1회와 수동 탐험 진입까지 화면·대상 key·성공 신호를 데이터로 읽는다. navigation 단계가 완료되면 다음 단계의 화면 소유권과 비동기 UI target을 데이터의 retry/timeout 규칙으로 재확인하며, 10초 대기 기준을 넘기면 TARGET_WAITING 진단만 남기고 현재 단계를 계속 기다린다. 대상 누락으로 완료·건너뛰기 상태를 저장하지 않는다. 비활성 행은 catalog에서 제외되고 completion mode별 expected action, 중복 step, 순서를 fail-closed 검증한다. 저장·초기 지급은 `GameRequestBridgeTutorialLogic`의 rate-limited tracked request와 `TutorialProgressSupportLogic`을 거치며, 서버가 `grantGeneration`과 step order를 함께 검사해 초기화 전 요청·역행 저장·terminal 회귀를 거부한다. 본부 HUD의 generic `Load`도 같은 세대의 낮은 step order를 `LOAD_STALE_IGNORED`로 거부한다. 네 조각 dimmer는 stretch root의 저장 `RectSize`가 `(0,0)`이어도 root와 부모 UIGroup의 world corner를 overlay local 좌표로 변환해 실제 화면 크기를 구하며 alpha 0.32를 사용한다. 크기를 아직 계산하지 못한 프레임에는 dimmer·highlight를 먼저 숨겨 중앙에 기본 10×10 highlight 점이 남지 않게 하고 target retry로 재시도한다. `SkipButton`은 `MessagePanel`의 오른쪽 아래 자식이며 패널 배경 Sprite는 `RaycastTarget=false`라 건너뛰기 버튼만 입력을 받는다. 완료·건너뛰기·현재 step·지급 세대는 Resources aggregate의 `tutorialState`에 저장한다. 첫 실행과 개발용 `tutorialreset` 세대마다 스카우트권 1장·즉시완료권 1장을 중복 방지 operation으로 지급한다.
 
-`CombatReportUI.ui`와 `RuleCodexUI.ui`는 각각 canvas `GroupOrder` 28·29의 독립 모달 파일이며 공용 오버레이와 파일을 공유하지 않는다. `NotificationBadgeGroup.ui`, `MotionOverlayGroup.ui`, `TransitionGroup.ui`, `TutorialGroup.ui`는 각각 authored order 28, 34, 40, 45의 독립 공용 오버레이다. `MotionOverlayGroup`은 `UIMotionOverlayPresenterLogic`이 소유하는 얇은 알림 배너(`Banner/Bar`), 스킬 사용 카드(`SkillCard/{Frame,Portrait,Name}`), 보상 폭죽(`RewardBurst`)만 담는다. 토스트 큐와 수명·중복 정책이 다르므로 `ToastGroup`을 재사용하지 않고 별도 루트를 둔다. `TransitionGroup`은 모달 화면도 가릴 수 있도록 `UIType`이며, `TransitionRoot`와 `Backdrop`은 MSW의 중첩 stretch가 0×0으로 남지 않도록 각각 1920×1080 전체 화면 rect를 명시한다. `Backdrop`은 그 rect에서 패널 스프라이트의 중심까지 채우는 불투명 `Sliced + FillCenter` 렌더링으로 전체 화면을 검게 덮는다. 배지는 Chu Chu Burger의 28×28 `RedDot` 원본(`UI.NOTIFICATION_DOT`)을 사용하며 숫자 Text 컴포넌트를 갖지 않는다. 본부 버튼 자식으로 박지 않고 UIBuilder가 주입한 target의 world corner를 따라가므로 본부 UI 파일과의 병합 충돌을 줄인다. 네 그룹은 기존 content(최대 27), popup(50), toast(60) 계층 사이에서 동작한다. Wood Reference UI는 이 계층 도입 대상에서 제외하고 유지한다.
+`CombatReportUI.ui`와 `RuleCodexUI.ui`는 각각 canvas `GroupOrder` 28·29의 독립 모달 파일이며 공용 오버레이와 파일을 공유하지 않는다. `MotionOverlayGroup.ui`, `TransitionGroup.ui`, `TutorialGroup.ui`는 각각 authored order 34, 40, 45의 독립 공용 오버레이다. 기존 `NotificationBadgeGroup.ui`는 자식이 없는 비활성 루트로 남기고 알림 점은 본부 버튼이 소유한다. `MotionOverlayGroup`은 `UIMotionOverlayPresenterLogic`이 소유하는 얇은 알림 배너(`Banner/Bar`), 스킬 사용 카드(`SkillCard/{Frame,Portrait,Name}`), 보상 폭죽(`RewardBurst`)만 담는다. 토스트 큐와 수명·중복 정책이 다르므로 `ToastGroup`을 재사용하지 않고 별도 루트를 둔다. `TransitionGroup`은 모달 화면도 가릴 수 있도록 `UIType`이며, `TransitionRoot`와 `Backdrop`은 MSW의 중첩 stretch가 0×0으로 남지 않도록 각각 1920×1080 전체 화면 rect를 명시한다. `Backdrop`은 그 rect에서 패널 스프라이트의 중심까지 채우는 불투명 `Sliced + FillCenter` 렌더링으로 전체 화면을 검게 덮는다. 배지는 14×14 무광 주황색(`#F28C28`) 원을 `PolygonGUIRendererComponent`로 그리며 숫자 Text 컴포넌트를 갖지 않는다. 크기·색상은 `tools/msw/builders/patch_notification_badges.cjs`가 관리하며 반사광·그라데이션·그림자를 사용하지 않는다. 각 점은 `HeadquartersUI.ui`의 해당 버튼 아래 `NotificationBadge` 자식이며 오른쪽 위 8px 안쪽에 고정한다. 버튼·상위 화면의 Enable, CanvasGroup 페이드와 렌더 순서를 상속하므로 화면 전환·탭 변경 때 함께 사라지고 복귀 때 함께 나타난다. `NotificationBadgeLogic`은 알림 건수만 갱신하며 별도 전환 타이머나 월드 좌표 추적을 사용하지 않는다. 세 그룹은 기존 content(최대 27), popup(50), toast(60) 계층 사이에서 동작한다. Wood Reference UI는 이 계층 도입 대상에서 제외하고 유지한다.
 
 ## 3. 적용된 디자인 패턴
 
 - **Application Service**: 한 사용자 행동의 순서와 실패 계약을 한곳에 둡니다.
-- **Unit of Work**: 여러 플레이어 도메인의 mutation을 `PersistenceUnitOfWorkLogic`으로 묶고 commit 실패 시 메모리 상태를 복원합니다.
+- **Unit of Work**: 여러 플레이어 도메인의 mutation을 `PersistenceUnitOfWorkLogic`으로 묶습니다. 일반 commit은 변경된 참여 key만 `SaveDomainsAtomicAndWait`로 저장하고, 유료 영수증은 기존 전용 원자 저장을 사용합니다. `atomic`·`saveAll` 옵션은 없습니다. 독립 dirty 자동 저장의 Batch 경계는 유지합니다. 실패 시 참여자의 `RestorePayload`로 메모리를 복원하며, 저장 결과가 불확실하면 기존 SaveCoordinator가 후속 저장을 차단합니다. 메모리 rollback만으로 서버 저장 취소를 보장하지 않습니다.
 - **Repository/Catalog**: 운영 데이터는 typed UserDataSet이 소유하며 Catalog가 원자적으로 검증해 게시합니다.
 - **Ports and Adapters**: 공유 이적시장·연맹·시즌 Storage는 raw state와 CAS token만 처리합니다. 업무 명령과 재시도 판단은 Application/Domain에 남습니다.
 - **Infrastructure Policy Catalog**: GlobalDataStorage 이름·상태 key·CAS 한도는 `SharedStoragePolicyData` 한 곳에서 관리하고 `SharedStoragePolicyCatalogLogic`이 엄격히 검증합니다. `TransferMarketStorageLogic`은 이 정책만 아래 방향으로 읽으며 `MarketCatalogLogic`이나 시장 Domain을 참조하지 않습니다. 저장소 이름 또는 `MARKET_STATE_KEY` 변경은 기존 데이터 이관을 동반해야 하고, DataStorage 결과 코드 `1000002`/`2000000`은 운영값이 아닌 MSW 프로토콜 계약이므로 코드에 유지합니다.
@@ -104,23 +103,38 @@ M·S 화면 전환은 UITransitionLogic의 IsPopupAction/IsPopupScreen 분류를
 - **Versioned Deterministic Strategy**: `DeterministicRandomLogic`의 `LegacyCharacter*V1`은 저장 seed를 다시 같은 결과로 만드는 불변 알고리즘 계약입니다. 캐릭터 Catalog는 알고리즘 계수를 복제하지 않고 이 Strategy에 위임하며, 부위별 salt·offset·확률 분모는 범위와 `ruleKind`를 가진 `CharacterGenerationRuleData`가 소유합니다. `COMPATIBILITY_LOCKED` 행은 min=value=max와 V1 fingerprint를 모두 통과해야 합니다. 계수를 조정값처럼 CSV로 옮기거나 기존 V1을 수정하지 않고, 변경 시 새 버전 메서드·fingerprint와 migration을 함께 추가합니다.
 - **Projector**: UI는 aggregate 전체가 아니라 화면용 DTO만 받습니다. Entity, Component, function은 DTO에 넣지 않습니다.
 - **Observer/Event Bus**: Bridge와 캐릭터 메타 응답은 `UIPresentationEventBusLogic`의 `REQUEST_RESULT`/`CHARACTER_META_RESULT` topic으로 발행합니다. 화면은 전역 sequence를 polling하지 않고 topic/operation을 구독하며, 수동 탐험처럼 동시 요청 가능성이 있는 흐름은 `clientActionId`, 탐험 시작 경로는 `requestContext`까지 확인합니다. `audit_release.cjs`가 UI의 `ResultSequence`/`ClientSequence` 재도입을 차단합니다.
-- **Client polling policy (F5)**: 서버 상태 조회는 **topic/이벤트 우선**입니다. `_TimerService:SetTimerRepeat`으로 서버 요청(`_GameRequest*`·Bridge `Request*`)을 반복 발신하는 경우만 “서버 요청 폴링”으로 간주하며, `tools/msw/polling_allowlist.csv`에 `className,method,reason,note`로 등록해야 합니다. 감사기(`POLLING_UNREGISTERED` / `POLLING_ALLOWLIST_STALE`)는 `SetTimerRepeat(self.<method>, …)` 콜백이 (최대 5단계 추적으로) 서버 요청에 도달하는지 검사합니다. **클라이언트 내부 애니메이션·연출·카운트다운 표시용 타이머는 폴링 규칙 대상이 아닙니다.** 등록된 허용 예: `AutoExplorationUILogic.Poll`(장기 자동 탐험 완료 시 `RequestGetAutoExploration`), `ManualExplorationUILogic.Poll`(요청 타임아웃 복구용 `RequestLoadCached`).
+  `REQUEST_RESULT`의 바깥 JSON 봉투는 동일 action·payload 문자열에 대해 마지막 한 건만 해석해 재사용합니다. 각 구독자에게는 중첩 `requestContext`까지 복사한 별도 table을 돌려주고, 큰 `payloadJson`은 불변 문자열로 유지합니다. 요청 ID 검증·topic 필터·내부 payload 해석은 기존 화면의 책임이며, `OnEndPlay`에서 캐시를 해제합니다.
+- **Client polling policy (F5)**: 서버 상태 조회는 **topic/이벤트 우선**입니다. `_TimerService:SetTimerRepeat`으로 서버 요청(`_GameRequest*`·Bridge `Request*`)을 반복 발신하는 경우만 “서버 요청 폴링”으로 간주하며, `tools/msw/polling_allowlist.csv`에 `className,method,reason,note`로 등록해야 합니다. 감사기(`POLLING_UNREGISTERED` / `POLLING_ALLOWLIST_STALE`)는 `SetTimerRepeat(self.<method>, …)` 콜백이 (최대 5단계 추적으로) 서버 요청에 도달하는지 검사합니다. **클라이언트 내부 애니메이션·연출·카운트다운 표시용 타이머는 폴링 규칙 대상이 아닙니다.** 등록된 허용 예: `ManualExplorationUILogic.Poll`(요청 타임아웃 복구용 `RequestLoadCached`). 자동 탐험은 예약 완료 시각·카운트다운 및 이에 따른 조회 타이머를 제거했으며 `AutoExplorationUILogic.Poll`은 리플레이 재생만 갱신한다.
 - **Facade**: 큰 기존 API를 한 번에 깨지 않고 얇은 호환 표면으로 유지합니다. 새 코드는 Facade가 아니라 명시적인 Domain/Application을 호출합니다.
 - **Presentation Facade**: `.ui` UUID와 기존 공개 메서드는 `*UILogic`에 유지하되, facade가 바인딩 context를 만들어 Formation/Motion/Cue leaf presenter로 전달합니다. leaf는 facade 전역을 참조하지 않으며 데이터 조정값은 client-safe typed catalog에서 읽습니다.
 - **Manual Presentation Boundary**: `ManualExplorationUILogic`은 요청·화면 생명주기만 조정하고 RequestViewPolicy, MapViewPolicy, MapPresenter, ActivityPresenter에 위임합니다. 이 leaf들은 facade를 역참조하지 않으며 `ManualExplorationPresentationCatalogLogic`의 방어적 DTO만 읽습니다. Catalog는 수동 탐험 전용 5개 client-safe 표를 원자 검증하고, 공통 motion은 `ExpeditionPresentationRuleCatalogLogic`에 아래 방향으로 위임합니다. 포트 개방·붕괴 상태는 서버 projector가 제공하므로 클라이언트 표현 계층이 도메인 기본값을 다시 소유하지 않습니다. 반복 렌더는 DTO를 먼저 전부 만들지 않고 graph/fog/edge와 rival/trace/encounter의 **raw dirty signature**를 먼저 비교하며, 변한 부분만 DTO 생성·렌더합니다. 엔티티 경로와 화살표는 화면 open 시 캐시하고 close 시 비워 tick마다 `GetEntityByPath`를 반복하지 않습니다.
-- **Server Authoritative Viewer Intel & Privacy Boundary**: 수동 탐험과 Champions/PvP 계열 탐험 정보는 서버 권위 상태인 `party.rivalIntelByPartyId`에 viewer-scoped로 저장되며 클라이언트 투영 및 해당 POV 리플레이 아카이브는 오직 viewer에게 인지·승인된 known node 위치만 노출합니다. 상대 파티의 실제 미감지 위치, 숨겨진 raw 이동 trace, 미발견 노드 유형은 해당 경계 밖으로 전송되지 않으며, 거리 2 이상 이탈 시 근접 감지 상태는 즉시 소멸합니다. **일반 자동 탐험 완료 리플레이는 별도의 전지적 spectator 예외**로, 모든 노드가 공개된 요약 맵에서 라이벌의 `startOrder` 기반 시작 위치와 서버가 스크럽한 이동/행동 행을 재생합니다. 플레이어 쪽은 기존 replay player party에 보존된 자기 squad snapshot에서 외형을 클라이언트가 transient `memberHud`로 재구성하고, 같은 보존 party에서 상단 헤더 자원(`maxSupply`·`mobility`·`exhaustionCount`)을, 보존된 player `AUTO_DECISION` trace row에서 행동 시점 `supply`를 읽어 보급품·기동력 chip을 재구성합니다(라이벌 쪽 자원은 아카이브에서 스크럽되어 0으로 남습니다). 서버가 각 player trace row에 비식별 `memberHpSummary`를 보존해 자동 리플레이 맵의 3인 HUD와 이동 마커를 수동 탐험과 같은 투영 경로로 갱신합니다. 관측자 화면은 완료된 아카이브를 재생하므로 폐쇄 경고·붕괴·보급 고갈·지진·월드 공지처럼 진행 중 런을 전제한 공지는 admit하지 않습니다. 이 예외에서도 라이벌 `AUTO_DECISION`의 후보 점수·전술 텔레메트리와 방문/발견 상태는 아카이브에서 제거합니다.
+- **Server Authoritative Viewer Intel & Privacy Boundary**: 수동 탐험과 Champions/PvP 계열 탐험 정보는 서버 권위 상태인 `party.rivalIntelByPartyId`에 viewer-scoped로 저장되며 클라이언트 투영 및 해당 POV 리플레이 아카이브는 오직 viewer에게 인지·승인된 known node 위치만 노출합니다. 상대 파티의 실제 미감지 위치, 숨겨진 raw 이동 trace, 미발견 노드 유형은 해당 경계 밖으로 전송되지 않으며, 거리 2 이상 이탈 시 근접 감지 상태는 즉시 소멸합니다. **일반 자동 탐험 완료 리플레이는 별도의 전지적 spectator 예외**로, 모든 노드가 공개된 요약 맵에서 라이벌의 `startOrder` 기반 시작 위치와 서버가 스크럽한 이동/행동 행을 재생합니다. 플레이어 쪽은 기존 replay player party에 보존된 자기 squad snapshot에서 외형을 클라이언트가 transient `memberHud`로 재구성하고, 같은 보존 party에서 `maxSupply`·`exhaustionCount`를 읽고, 새 아카이브의 `resourceSnapshot`에서 행동 시점 보급품·기동력과 순서 있는 증감 내역을 읽어 chip을 재구성합니다. 해당 필드가 없는 기존 아카이브만 player `AUTO_DECISION.supply`와 최종 party 기동력을 사용합니다(라이벌 쪽 자원은 아카이브에서 스크럽되어 0으로 남습니다). 서버가 각 player trace row에 비식별 `memberHpSummary`를 보존해 자동 리플레이 맵의 3인 HUD와 이동 마커를 수동 탐험과 같은 투영 경로로 갱신합니다. 관측자 화면은 완료된 아카이브를 재생하므로 폐쇄 경고·붕괴·보급 고갈·지진·월드 공지처럼 진행 중 런을 전제한 공지는 admit하지 않습니다. 이 예외에서도 라이벌 `AUTO_DECISION`의 후보 점수·전술 텔레메트리와 방문/발견 상태는 아카이브에서 제거합니다.
 - **Manual Immediate Reward Summary**: 전투 승리, 최종 채굴 및 보스 토벌 전리품 지급은 도메인에서 before/after 순증분 후보만 만들고, `ManualExplorationApplicationLogic`이 같은 요청의 UnitOfWork commit 성공을 확인한 뒤에만 `schemaVersion=1` 공개 계약으로 승격합니다. Client는 응답의 `sourceActionId`가 소유 중인 `clientActionId`와 일치할 때만 단회 handoff에 저장하며, 전투 replay 종료 또는 채굴/보스 처치 완료 뒤 `RewardSummaryUI`를 거쳐 기존 수동 탐험 세션으로 복귀합니다. 저장 실패·중복 응답·불일치·미지원 source는 팝업을 만들지 않습니다.
 - **Facility Presentation Boundary**: `FacilityManagementUILogic`은 입력·화면 생명주기를 유지하고 문자열 구성은 `FacilityManagementPresentationPolicyLogic`에 위임합니다. 이 client-only leaf는 facade를 역참조하지 않고 서버 snapshot DTO만 포맷하며, facade의 reveal settle·countdown refresh는 `FacilityPresentationRuleCatalogLogic`의 검증된 값만 읽습니다. 정찰 선호 해금·순서·소요 시간·잠재력 구간·확률과 표시 단위는 서버의 기존 시설/정찰 Catalog가 snapshot DTO로 투영하므로, UI가 도메인 숫자를 다시 소유하거나 server-only Catalog를 직접 참조하지 않습니다.
-- **Shared UI Presentation Boundary**: 여러 화면에서 사람이 조정할 로컬 settle/poll/replay/toast 시간, 표시 행 수, 빠른 기부량, 대화 초상화·타자 간격은 client-safe `UIPresentationRuleData`(29개 값)를 `UIPresentationRuleCatalogLogic`이 원자 검증해 제공합니다. 소대 cardinality, 시장 입찰 규칙, 은퇴 최소 스킬 레벨, 미니게임 점수 상한, 챔피언십 예선 수는 각각의 server-only Catalog가 DTO로 투영하며 공용 UI 표에 복제하지 않습니다. 실시간 단위 변환은 도메인 밸런스가 아닌 `PresentationUnitConversionLogic`의 측정 계약입니다.
-- **Saga + Outbox**: 개인 재화와 GlobalDataStorage를 동시에 바꾸는 이적시장·연맹 작업은 reserve/commit/ack 또는 compensate 순서를 사용합니다.
-- **Registry**: 영속 도메인 key·컴포넌트·스키마·크기 정책은 `PersistenceDomainData.csv`에서 관리합니다.
+- **Shared UI Presentation Boundary**: 여러 화면에서 사람이 조정할 로컬 settle/poll/replay/toast 시간, 표시 행 수, 빠른 기부량, 대화 초상화·타자 간격은 client-safe `UIPresentationRuleData`(현재 CSV 39행; manifest는 최소 14행을 검증)를 `UIPresentationRuleCatalogLogic`이 원자 검증해 제공합니다. 소대 cardinality, 시장 입찰 규칙, 은퇴 최소 스킬 레벨, 미니게임 점수 상한, 챔피언십 예선 수는 각각의 server-only Catalog가 DTO로 투영하며 공용 UI 표에 복제하지 않습니다. 실시간 단위 변환은 도메인 밸런스가 아닌 `PresentationUnitConversionLogic`의 측정 계약입니다.
+- **Saga + Outbox**: 개인 재화와 GlobalDataStorage를 동시에 바꾸는 이적시장·연맹 작업은 reserve/commit/ack 또는 compensate 순서를 사용합니다. 시장 입찰은 Resources에 차감과 거래 내용 지문을 먼저 원자 저장하고, 서버 발급 ID의 전역 입찰 결정 → 로컬 COMMITTED/COMPENSATED 저장 → 전역 ACK 순서로 복구합니다. 저장 결과가 불확실하면 즉시 환불하지 않습니다. 방출 활성화 실패도 이미 저장한 대원 제거·보상을 과거 스냅샷으로 되돌리지 않으며 outbox를 유지합니다. 입찰 차감 전 예상 payload 용량을 검사하고 확인한 전역 marketVersion을 의도에 저장합니다. 다른 버전에서 새 입찰로 재실행하지 않으며, 기존 결정 또는 이전 CAS를 차단한 버전 증거로 종결합니다. 방출 복구는 성공적으로 로드되고 저장 중이 아닌 계정의 outbox와 자기 RELEASE_PENDING 예약을 한 번의 CAS로 대조해 활성화 또는 예약·인덱스 제거를 수행합니다.
+- **Registry**: 영속 도메인 key·컴포넌트·스키마·크기·`lifecyclePolicy`는 `PersistenceDomainData.csv`에서 관리합니다. 보존 정책이 없거나 잘못된 도메인은 등록을 거부합니다. `SELECTIVE`/`REVIEW`는 전체 삭제 허가가 아니며, 실제 리셋 실행기는 아직 없습니다.
+- **영구 결제 원장**: `PlayerCore` schema 2의 `paidCrystalLedger`가 초회 보너스를 포함한 누적 실지급량과 상품별 `benefitEpoch` 수령 상태를 보존합니다. `PaidCrystalLedgerLogic`은 이관·검증을, `PaidCrystalReceiptStorageLogic`은 건별 `PaidCrystalV1:*` 조회를 담당합니다. 새 영수증은 `Resources.appliedOps`에 넣지 않습니다. `Resources`·`PlayerCore`·영수증 3개 키가 같은 `TransactSetAndWait`로 저장됩니다. 기존 영수증은 재화 원장 정리 전에 고정 `legacyReceipts`로 이관하고, 복구할 수 없는 과거 기록은 `LEGACY_PARTIAL`로 표시합니다.
+- **저장 전 검증과 실패 격리**: bootstrap은 모든 도메인의 hydrate/의미 검증 및 최종 인코딩 후에만 크기·20-key 제한을 검사하고 커밋합니다. 일반 저장도 스키마/의미 검증을 거칩니다. `WriteInProgress`가 계정 내 중첩 저장을 거부하며, 원자 저장 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 중단하고 재접속 후 재로드를 요구합니다. 보존·이관·향후 리셋 범위는 [부록 02 §4.3~4.7](GDD_Appendices/02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장), 장애 대응은 [런북](Operations/Release_Runbook.md#저장-장애)을 따릅니다.
 - **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다. 로그인 bootstrap write는 1회, 선택적 run-lock reconcile은 1회, dirty autosave는 1회 batch를 현재 상한으로 두며 `PersistenceBootstrapWriteBatchLogic`의 7개 storage-write fixture와 실제 저장 경로 카운터가 회귀를 감시합니다. clean login/timer tick의 0회 write는 정상입니다. `PlayerRunStateComponent:EncodeData`는 런타임에 조립된 리플레이/정산/결과 리포트(`START_RUN`, `MANUAL_COMMAND`, `SETTLEMENT_COMPLETE`, `META_MANUAL_REPORT`)를 저장할 때 `_MasterDataValueLogic:CopyJsonSafe`를 통과시켜 MSW JSON 직렬화 불가 타입(`LuaTableToJsonType.UnknownType`) 누출을 방지합니다.
 - **Squad Cardinality Policy**: 일반 탐험 소대 슬롯은 1개이고 정규/리그 편성은 각각 3명, RAID/Champions 특수 편성은 4명입니다. 이 수치는 `SquadRuleData.csv`의 `REGULAR_SQUAD_COUNT`, `REGULAR_MEMBER_*`, `LEAGUE_MEMBER_REQUIRED`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED`가 단독 소유하고 `SquadRuleCatalogLogic`이 정확한 6행·타입·상호 관계를 원자 검증합니다. `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap은 이 하위 Catalog만 읽으며 Catalog는 이 소비자나 UI·Storage를 역참조하지 않습니다. Catalog는 대기 소대의 안정 ID만 생성하고, 저장 payload DTO와 schema/version은 상위 Aggregate·bootstrap이 계속 소유합니다. 클라이언트는 server-only Catalog를 직접 호출하지 않고 `PlayerClientSnapshotProjectorLogic.squadRules`의 방어적 DTO만 읽으며, DTO가 없거나 잘못되면 로스터 정책은 인원 수 `0`과 `INCOMPLETE`로 닫힙니다.
 - **Shared UIShell Notice Queue Architecture**: 공용 `PopupGroup`은 단일 활성 슬롯 overwrite 방식에서 `NoticePopupLogic`이 소유하는 **FIFO 큐(Queue) 상태 머신**으로 관리됩니다. 대기열은 최대 10개(Cap)를 허용하며, `dedupKey` 기반 2단계 중복 제거(Semantic Key 및 0.25초 Burst Key)를 적용합니다. 알림 전환 시 0.08초 알파 갭과 입력 잠금을 거쳐 자연스러운 닫힘/열림을 연출하며, 화면 전환(`UIScreenCoordinatorLogic:ResetConflictingUiSession`) 시 일반 알림은 `DROP`, 세션 종료 안내(예: 타임아웃 강제 퇴각)는 `KEEP_ONCE` 정책으로 1회 보존됩니다. 매칭 전투력 증감은 이 큐에 넣지 않고 `PowerChangeFeedbackLogic`이 `ToastPresenterLogic`으로 띄웁니다.
 - **배치 준비 경계**: 수동 몬스터 전투 입장 시 `PlayerRunStateSupportLogic`이 `manual.preparedCombat`에 준비 상태와 스폰 미리보기를 저장합니다. `START_COMBAT` 명령에서 최종 배치를 검증하고 기존 전투 계산·정산 경로를 실행합니다. UI는 `START_MANUAL_REPLAY` Navigate 경로에서 `preparation` 미리보기를 구분하며, 전투 시작 버튼 전에는 Director 시계를 시작하지 않습니다.
 - **배치 전투 재생 경계**: `PlacementCombatGridLogic`은 56칸·무기별 사거리·아군·몬스터 공통 경로 탐색을 소유합니다. `PlacementCombatManaLogic`은 아군의 MP 초기화·피해 이벤트별 충전·최대 MP 소모·테스트 스킬 실행 지점을 소유합니다. 기존 서버 피해·상태·정산 계산에 MP 충전과 행동 결정 시 테스트 스킬 분기를 연결합니다. 클라이언트의 `PlacementCombatPresenterLogic:PlayManaSkill`은 `MANA_SKILL` cue를 `skill_power_strike`의 시전자의 `swingO1` 동작과 `targetId`가 지정한 공격 대상의 `PowerStrikeEffect`로 표시하고, 0.6초 동안 일반 공격·이동 모션의 덮어쓰기를 막습니다. 서버의 테스트 스킬 실행 지점은 추가 피해를 만들지 않으며, 테스트용 기본 `MaxMp`는 5입니다. 일반 공격은 `WINDUP`/`ATTACK` 쌍을 한 번만 재생하고 동작 종료 시간을 별도로 관리합니다. 문구 숨김 타이머는 애니메이션을 변경하지 않으며, 연속 걷기 요청은 동작을 강제 초기화하지 않습니다. `ExpeditionCombatSessionOrchestratorLogic`은 `PlacementCombatPresenterLogic`으로만 cue를 보내며, 기존 횡스크롤 무대 생성·인트로·이동 타이머는 주석 처리한 경로로 보존합니다. 새로운 리플레이 버전은 `placement-hex-56-weapons-v5`이고 이전 버전은 재시뮬레이션 없이 결과만 표시합니다.
+
+
+- **전투 드롭 연출 경계**: 서버 `CombatDropPresentationLogic.Attach`는 기존 보상 판정 결과를 DEATH cue의 선택적 `drops`에 연결합니다. 전투 RNG·보상 지급을 변경하지 않습니다. 클라이언트 `PlacementCombatPresenterLogic`은 아이콘을 사전 준비하고 공통 `UIFloatingIconFxLogic.PlayDrop`으로 사망 위치에서 띄웁니다.
 - **Combat Replay Damage Number Boundary**: 서버의 피해·HP가 유일한 권위입니다. 배치 보드의 `PartyHP/MonsterHP`와 `PartyCue/MonsterCue` 텍스트로 현재 HP·피해·회복을 표시하고 MSW 기본 공격 모션을 재사용합니다. 기존 `DamageNumberPresenterLogic`·횡스크롤 hit/projectile 프레젠터는 새 전투 경로에서 호출하지 않습니다. 지연 표시 타이머는 세대 번호와 종료 시 일괄 해제로 다음 전투에 누출되지 않습니다.
 - **Manual Exploration Empowered Boss State**: 수동 탐험 중 테마별 채집 이벤트(`evt_luminous_bloom_*`)에서 [채집한다] 선택 시 발동 소대에게 테마 희귀 채집 재료를 지급하고, 던전 일반 보스를 `EMPOWERED` 상태(HP 1.5배 비례 스케일링, 공격력/마력 1.5배, 보상 1.25배)로 원자적 전이(`ManualExplorationBossDomainLogic:EmpowerMainBoss`)시키며, 던전 내 모든 소대에게 분노한 포효 월드 알림을 전파합니다. 원샷 필터링을 통해 보스가 생존하고 아직 강화되지 않은 상태에서만 이벤트가 출현합니다.
+
+### 서버 요청과 경제 보안 경계
+
+- 공개 Server RPC는 등록된 GameRequestBridge Logic에서만 노출합니다. 대원 대화 RPC 제거 후 123개이며 실제 선언과 RequestRateLimitData 집합을 대조합니다. 진입 즉시 엔진 senderUserId와 실제 Player Entity/부착 Bridge 및 입력을 검증하고 계정별 FIFO(대기 최대 16개)를 거칩니다. 준비된 계정의 실행은 `RunAccountOperation`을 통과하며 월정액·출석 타이머와 유료 구매 콜백도 이 계정 경계를 공유합니다. 외부 저장 대기와 롤백까지 점유하고 자동 저장은 점유 중 실행하지 않습니다. 로그인 훅은 RequestReady를 열기 전 bootstrap 구간에서 수행합니다.
+- RequestRateLimitData의 functionName/logicName이 실제 선언의 단일 매핑입니다. bootstrap은 Room당 한 번 native 총량·함수별 제한을 등록하고 SecurityReady를 엽니다. 서버 로컬 token bucket도 같은 정책을 적용합니다. 데이터가 필요한 외부 요청은 LoadComplete·LoadSucceeded·RequestReady가 모두 참이어야 하며, Closing 상태에서는 새 계정 작업을 받지 않습니다.
+- 문자열 한 개 16 KiB, 요청 값 합산 예산 32 KiB, 노드 512개, 테이블 깊이 8을 입력 경계로 둡니다. 정수·유한수·dense array 검증은 용도별 서버 정책과 함께 적용하며, JSON 문자열은 파싱 전 길이·중첩을 제한합니다.
+- 시장의 미해결 입찰 및 전역 ACK 전 로컬 기록, 환불 영수증은 일반 최근 이력 정리에서 제외합니다. 공개 DTO는 내부 financialOps/bidOperations 및 소유자 식별자를 포함하지 않아야 합니다.
+- 운영자 권한은 stale 저장 캐시를 거절합니다. 결제는 영구 영수증을 먼저 대조하며 판매 종료 CHARGE 상품의 정의를 별도 보존해 이미 성립한 구매를 이행합니다. 신규 판매 노출과 구매 이행 여부는 별도 카탈로그 인덱스가 소유합니다.
+- WorldConfig의 PlayerEntityAuthorityCheck/ServiceAuthorityCheck/RestrictedPlayerEntitySync를 활성화했습니다. 이후 Maker 검증은 [병합 당시 기록](../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)의 범위에 한정되며 Published 저장·실결제 성공을 뜻하지 않습니다. 현행 복구·검증 절차는 [런북](Operations/Release_Runbook.md#이적시장-미완료-거래-복구)과 [Private Release 매트릭스](Operations/Private_Release_Verification.md), 도입 근거는 [당시 보안 기록](../Archive/Operations/20260911/Security_Hardening_20260908.md)으로 구분합니다.
 
 ### Expedition과 Exploration 용어 경계
 
@@ -184,6 +198,8 @@ API이며, 라우팅이 해법이고 이전이 아닙니다.
 
 ### ProjectReadiness의 basis-points convention gate
 
+`ProjectReadinessLogic:EnsureReady()`는 Catalog·영속 도메인 registry·basis-points·콘텐츠 유효성 검증만 수행합니다. 전체 도메인 fixture와 자동 탐험/챔피언십 성능 시뮬레이션은 서버 시작 경로에서 실행하지 않습니다. Maker QA는 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하며, 이 진입점은 readiness 성공 후 기존 `RunDomainFixtures()` 전체를 실행하고 published 환경에서는 거부합니다. 정상 시작과 QA 실행의 시간은 따로 측정합니다.
+
 여러 도메인에 같은 단위 계약이 있어도 하위 Catalog가 서로를 참조해 검증하지 않습니다. 상위 composition
 root인 `ProjectReadinessLogic`이 각 Catalog의 `EnsureLoaded()` 성공 후 다음 값을 한 번에 비교합니다.
 
@@ -195,6 +211,18 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 `ProjectReadinessLogic → 각 Repository/Catalog` 방향의 상위 convention gate이며, 하위 Catalog끼리의
 상호참조나 순환 의존을 만들지 않습니다. 새 공통 단위 계약도 같은 방식으로 상위 gate에 추가합니다.
 
+### 챔피언십 아카이브와 LiveOps 갱신 비용
+
+첫 LiveOps 로딩이 실행 중이면 다른 `EnsureLoaded()` 호출은 그 로딩의 완료를 기다립니다. 0.05초의 대기는 스케줄러 양보이며 저장소를 재조회하지 않습니다. 로딩 중이라는 이유로 readiness를 실패시키지 않고, 원래 로딩 실패나 세션 종료는 실패로 전달합니다.
+
+`ChampionsReplayArchiveStorageLogic`이 리플레이 키 사전 코덱·분할 저장·읽기 캐시를 소유합니다. `SharedEndgameStorageLogic`의 기존 저장/조회/삭제 API는 이 소유자로 위임하며, 조회 결과는 원래의 리플레이 table입니다. 원본 시뮬레이션의 `lastCombatReplay`는 유지하고, 아카이브 party에서만 `battleReplays`와 중복되는 사본을 제외합니다. 반복 필드명을 `CHAMPIONS_REPLAY_KEYS_1` 사전으로 저장하고 읽을 때 복원하므로 cue 값과 viewer별 공개 경계는 바뀌지 않습니다. `MasterDataValueLogic:CopyJsonSafe`는 직렬화할 수 없는 값과 빈 분기를 기존처럼 걸러내되, 유효한 boolean `false`는 객체 필드에서도 보존합니다.
+
+공유 저장 정책의 값당 상한 안에서 UTF-8 조각 최대 19개와 manifest를 하나의 `TransactSetAndWait`로 저장하고 모든 성공 키를 확인합니다. 전체 아카이브 확정 전 라운드 `ApplyRound`를 호출하지 않습니다. 캐시는 직렬화 문자열에 대해 2 MiB와 기존 항목 수 상한을 함께 적용하는 FIFO이며, 조회자는 매번 분리된 table을 받습니다. 덮어쓰기·삭제·세션 종료는 캐시 세대를 갱신하여 이전 조회가 뒤늦게 캐시를 채우지 못하게 합니다. 포맷·한계·기존 데이터 호환은 [TDD §18.3](GDD_Appendices/18_Technical_Design_Document.md#183-챔피언십-아카이브-저장-계약)에 정의합니다.
+
+조회 중 다른 인스턴스가 같은 아카이브를 덮어써 조각 누락·체크섬 불일치가 생기면, `LoadChampionshipReplay`는 manifest부터 전체 조회를 다시 시작합니다. 최초 시도 포함 최대 3회이며 정상 조회에는 추가 호출이 없습니다. 계속 불일치하면 실패를 유지하고 캐시에 넣지 않습니다.
+
+`LiveOpsCatalogLogic`은 매 프레임 누적 후 5초마다 읽던 경로를 제거했습니다. 운영 변경의 CAS 성공 후 `LiveOpsRevisionChangedEvent`로 policy key·revision만 인스턴스에 알리고, 수신자는 0.1초 동안 알림을 합쳐 권위 저장소를 읽습니다. 알림 유실은 30초 주기 재조회로 복구합니다. 한 번에 조회 쌍 하나만 실행하고, revision이 같으면 재구성하지 않으며 달라지면 이미 읽은 두 문서로 후보를 검증합니다. 실패하면 마지막 정상 카탈로그를 유지합니다. 명시 `Reload`는 진행 중인 조회가 끝나기를 기다린 뒤 직접 새 조회·후보 적용을 마쳐야 성공을 반환합니다. 운영 명령은 이 적용 실패와 세션 종료도 실패로 전달하며, CAS 성공 방송은 로컬 갱신 대기 전에 보냅니다. 실행 중 들어온 알림은 후속 작업으로 보존합니다. 세션 종료 시 두 타이머와 대기 플래그를 해제하고 이전 세대의 응답을 버립니다. 2 MiB·19개·조회 3회는 메모리/원자 저장/경합 복구 계약, 30초·0.1초는 일관성 복구/알림 병합 계약이며 게임 밸런스 값이 아닙니다.
+
 패턴은 이름을 붙이기 위한 장식이 아니라 실패 경계를 명확히 하기 위해 사용합니다. 한 메서드 안에서 UI, 데이터셋 로드, 업무 판정, 저장을 모두 처리하면 위 역할 중 하나로 분리합니다.
 
 `MasterDataRepositoryLogic`은 기존 공개 API와 프로젝트 전체 준비도 검사를 위한 호환·조합 경계입니다. 새 기능 코드는 이 넓은 파사드를 참조하지 않고, 캐릭터 성장·시설은 `CharacterProgressionRepositoryLogic`/`SkillGrowthRuleCatalogLogic`, 캐릭터 부상·실전 상한은 `CharacterLifecycleCatalogLogic`, 자동탐험은 `AutoExplorationPolicyCatalogLogic`, 공용 UTC 단위는 `CalendarRuleCatalogLogic`, 전투 정의는 `CombatDefinitionRepositoryLogic`, 던전 콘텐츠는 `DungeonContentRepositoryLogic`, 던전 전투 조합은 `DungeonCombatCatalogLogic`, 값 복사·파싱은 `MasterDataValueLogic`에 직접 의존합니다. 이 원칙은 기능 코드가 필요하지 않은 데이터 영역까지 로드하게 만들거나 중앙 저장소의 fan-in이 다시 커지는 일을 막습니다.
@@ -203,11 +231,11 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 예전 `OperationalRuleRepositoryLogic`/`RuntimeRuleData`처럼 서로 다른 도메인의 숫자와 자동탐험 지시문을 한 표에서 제공하는 범용 저장소는 제거했습니다. 자동탐험 trace·step·지시문은 자동탐험 카탈로그가, 수동탐험 boss·closure 값은 탐험 카탈로그가, 성장 가중치·상한은 성장 카탈로그가, 최대 레벨은 레벨 성장표가 각각 소유합니다. 소비자는 범용 문자열 조회 API가 아니라 해당 소유자의 명시적 query만 호출합니다.
 
-`DungeonCombatCatalogLogic`은 selector/op 매핑과 결정론적 seed stride 같은 알고리즘 계약만 소유합니다. 운영자가 조정하는 몬스터 수, 패턴 시간·회복·쿨다운, 등급 스케일, 방어·속도·사거리, 편성 위치, 상태·속성 저항은 `CombatRuntimeRuleData.csv`가 소유하고 `CombatRuntimeCatalogLogic`이 원자적으로 검증합니다. 공통 basis point·반복 상한·기본 windup/recovery·근접 속도·기본 스탯은 기존 CombatDefinition/Runtime 규칙을 재사용하며, Dungeon catalog는 `_DataService`나 CSV를 직접 참조하지 않습니다.
+`DungeonCombatCatalogLogic`은 selector/op 매핑과 결정론적 seed stride 같은 알고리즘 계약만 소유합니다. 운영자가 조정하는 몬스터 수, 패턴 시간·회복·쿨다운, 등급 스케일, 방어·속도·사거리, 편성 위치, 상태 저항은 `CombatRuntimeRuleData.csv`가 소유하고 `CombatRuntimeCatalogLogic`이 원자적으로 검증합니다. 공통 basis point·반복 상한·기본 windup/recovery·근접 속도·기본 스탯은 기존 CombatDefinition/Runtime 규칙을 재사용하며, Dungeon catalog는 `_DataService`나 CSV를 직접 참조하지 않습니다. 몬스터 속성 기획은 `ContentThemeData.weakElement`의 테마별 약점 하나를 사용합니다. `DungeonCombatCatalogLogic.BuildThemeElementDefense`와 `HeadlessCombatUnitTargetLogic.AppendMonsterUnits`가 이를 적용하며, 유적·차원보스와 약점 외 속성은 중립입니다.
 
 캐릭터 생성도 같은 경계를 사용합니다. `CharacterGenerationCatalogLogic`은 이름·아바타 풀과 `CharacterGenerationRuleData`를 원자 검증하고, 확률·suffix modulus·부위별 salt/offset을 typed integer rule로 읽습니다. RUID가 소문자 16진 32자인지는 리소스 식별자 schema contract이므로 코드 validator에 남습니다. 대원 기록의 외형 좌우 선택은 클라이언트가 RUID를 제출하지 않고 헤어·얼굴 및 7개 복장 부위의 인덱스와 `outfitMode`만 `RequestCharacterAppearancePartsPreview`로 보내며, 서버가 같은 Catalog로 17슬롯 외형을 조립해 반환합니다. 일반 망토와 보유 날개는 서버에서 같은 Cape 슬롯 우선순위를 해석하고, 최신 요청 ID만 프리로드·적용되며 이 읽기 경로는 저장 스냅샷 캐시를 무효화하지 않습니다. seed mixer의 소수·계수·modulus는 밸런스 DB가 아니라 `DeterministicRandomLogic.LegacyCharacter*V1`의 불변 알고리즘 계약이며 Catalog나 소비자를 역참조하지 않습니다.
 
-장비의 월드 단위 사거리 투영·원거리 판정·선호 거리와 전투의 동일/약점 속성 배율·회피 상한·결정론적 피해 편차·snapshot 스탯 계수도 같은 typed runtime catalog에서 읽습니다. `EquipmentCatalogLogic`과 `CombatFormulaLogic`은 수치 원본을 소유하지 않으며, 피해 편차의 `31`/`17`처럼 저장 replay를 결정하는 salt만 코드의 알고리즘 계약으로 유지합니다.
+현재 배치 전투의 일반 공격 사거리는 기본 1칸 + `EquipmentCatalogData.rangeBonusCells`이며, 양 팀 접근과 `CombatColliderLogic`이 같은 `rangeCells`를 사용합니다. 기존 월드 단위 사거리·선호 거리는 호환 필드로 남고 새 보드 판정을 대신하지 않습니다. 속성 약점 배율·개별 저항 상한·회피 상한·결정론적 피해 편차·snapshot 스탯 계수는 typed runtime catalog에서 읽습니다. `EquipmentCatalogLogic`과 `CombatFormulaLogic`은 수치 원본을 소유하지 않으며, 피해 편차의 `31`/`17`처럼 저장 replay를 결정하는 salt만 코드의 알고리즘 계약으로 유지합니다.
 
 같은 기준으로 `SkillCatalogLogic`은 프로젝트 준비도와 여러 스킬 데이터 영역을 합치는 migration·projection 호환 기능만 제공합니다. 일반 호출자는 정의·alias·tag에 `SkillDefinitionCatalogLogic`, 등급 경제·각인·초기 장비에 `SkillEconomyCatalogLogic`, 성장 수치·슬롯·power rule에 `SkillGrowthRuleCatalogLogic`, 장착 판정에 `SkillLoadoutPolicyLogic`, 후보 추첨에 `SkillSelectionPolicyLogic`을 사용합니다.
 
@@ -237,7 +265,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 | `PRESENTATION` | Catalog, Repository, Domain, Policy, 동급 Presentation, UIShell, Bridge | 권위 상태 변경, Application, Facade |
 | `UISHELL` | UI 화면, Presentation, Catalog, Bridge | Application, Domain, Storage |
 | `UI` | Bridge, Presentation, UIShell, Catalog, Policy | `_DataService`, `_DataStorageService`, Domain mutation |
-| `SUPPORT` | 자신을 소유한 facade와 동일 | UI (1차 기준. 소유자별로 좁혀갈 예정) |
+| `SUPPORT` | `tools/msw/support_contracts.csv`의 클래스별 실제 역할 | 계약 미등록·와일드카드 권한. 호출자와 피호출자 양쪽에 실제 역할 적용 |
 | `VALIDATOR` | 검증 대상 전 계층 읽기 | 쓰기 전부 |
 | `FIXTURE` | 전 계층 | 프로덕션 경로에서 호출되는 것 |
 
@@ -282,11 +310,11 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 | 그래프 | 구성 | 판정 | 성격 |
 | --- | --- | --- | --- |
-| **토큰 그래프** (`entry.deps`) | `.mlua` 본문의 `_XxxLogic` / `GetComponent("script.Xxx")` 토큰 | `MUTUAL_DEPENDENCY`, `DEPENDENCY_SCC` (**실패**), `LAYER_DIRECTION` 계열 | 정적 참조 |
+| **토큰 그래프** (`entry.deps`) | `.mlua` 원문의 `_클래스명`, 리터럴 컴포넌트 조회, 생성자·상속·구체 속성/인자/반환 타입 | `MUTUAL_DEPENDENCY`, `DEPENDENCY_SCC` (**실패**), `LAYER_DIRECTION` 계열 | 정적 참조 |
 | **결합 그래프** (`couplingAdjacency`) | 토큰 그래프 + support self-injection 엣지 | `ROLE_DEPENDENCY` (**실패**) | 지식 결합 |
 | **확장 그래프** (`augmentedAdjacency`) | 결합 그래프 + presentation topic 엣지(발행자→구독자) | `AUGMENTED_MUTUAL_DEPENDENCY`, `AUGMENTED_DEPENDENCY_SCC` (경고) | 런타임 도달성 |
 
-- **support self-injection 엣지**는 `_XxxSupportLogic:SupportYyy(self)` 형태입니다. support가 `self`를 받아 호출자의 메서드를 되부르므로 실제로 그 클래스를 압니다. 지식 결합이므로 역할 표의 적용 대상입니다.
+- **support self-injection 엣지**는 `_XxxSupportLogic:SupportYyy(self)`뿐 아니라 `RegisterView("session", self)`와 접두사 없는 메서드도 검사합니다. support가 `self`를 받아 호출자의 메서드를 되부르므로 실제로 그 클래스를 압니다. 지식 결합이므로 역할 표의 적용 대상입니다.
 - **topic 엣지**는 지식 결합이 **아닙니다**. 발행자는 구독자를 참조하지 않고, 그렇게 떼어놓는 것이 버스의 존재 이유입니다. 그래서 `ROLE_DEPENDENCY`에 넣지 않습니다 — 넣으면 UI 클래스를 하나도 참조하지 않는 클래스에 `SUPPORT->UI`가 찍히고, 함의된 수정(버스 제거)이 의도와 반대가 됩니다. 대신 허용되지 않은 역할 쌍을 건너는 topic 엣지는 `TOPIC_ROLE_CROSSING` 경고로 따로 보고하고, 순환 검출에는 그대로 반영합니다. 해소 방향은 구독자 이동 또는 topic 재지정입니다.
 - 확장 그래프의 순환을 실패로 올리지 않은 이유는 선재 부채이기 때문입니다. 기준선 숫자로 덮지 않고 경고로 노출합니다.
 
@@ -368,7 +396,7 @@ CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cj
 
 1. payload를 소유할 `*DataComponent`에 schema, migration, validation을 구현합니다.
 2. 플레이어 model에 Component를 부착합니다.
-3. `PersistenceDomainData.csv`에 안정 `domainKey`, component type, 순서와 크기 한도를 추가합니다.
+3. `PersistenceDomainData.csv`에 안정 `domainKey`, component type, 순서, 크기 한도와 명시적인 `lifecyclePolicy`를 추가합니다. 혼합 도메인은 보존할 하위 경로를 문서화하고, 아직 결정하지 않은 항목은 `REVIEW`로 둡니다.
 4. mutation은 전용 Application + UoW를 통해서만 수행합니다.
 5. 최초 계정, 구버전 migration, 중복 operation, 저장 실패 복원을 검증합니다.
 
@@ -376,9 +404,9 @@ CSV 생성 공통 유틸리티 `tools/msw/builders/dataset_generation_support.cj
 
 UIBuilder로 `.ui`를 만들고 `*UILogic`은 DTO 렌더링만 담당하게 합니다. 콘텐츠 표시명과 아이콘은 presentation catalog에서 조회합니다. 서버 mutation은 Bridge의 새 요청과 전용 Application 유스케이스로 연결합니다.
 
-UI 에디터에서 만든 커스텀 그룹은 `UIGroupType.UIType`을 사용하고, 월드가 자동 생성한 삭제 불가 `DefaultGroup`만 `DefaultType`을 유지합니다. 그룹별 `GroupOrder`는 중복 없이 배정합니다. 독립 화면은 별도 `.ui`로 두되 숨김 상태에서 컨트롤러 생명주기가 멈추지 않도록 UIGroup 내부 컨트롤러가 아니라 항상 실행되는 UIShell `@Logic`이 자식 `ScreenRoot.Enable`을 관리합니다.
+UI 에디터에서 만든 커스텀 그룹은 `UIGroupType.UIType`을 사용합니다. 미사용 기본 HUD `DefaultGroup`과 WoodReference 5종은 `ui/ReferenceUI.ui`의 일반 컨테이너로 통합하며, 이 파일에는 최상위 `ReferenceUI`만 UIGroup을 가집니다. 참고 UI는 DefaultShow=false와 시작 시 숨김 처리로 플레이에서 비활성 상태를 유지합니다. 그룹별 `GroupOrder`는 중복 없이 배정합니다. 독립 화면은 별도 `.ui`로 두되 숨김 상태에서 컨트롤러 생명주기가 멈추지 않도록 UIGroup 내부 컨트롤러가 아니라 항상 실행되는 UIShell `@Logic`이 자식 `ScreenRoot.Enable`을 관리합니다.
 
-최상위 화면 진입은 `_UIScreenStateLogic:Navigate(...)`만 사용합니다. 모달의 화면 ID와 루트 경로는 `UIScreenStateLogic:GetModalRootMap()`이 단독 소유하며, `ResolveModalRootPath()`와 `HideModalRoots()`가 같은 맵을 사용해야 합니다. 새 모달을 추가하면서 별도 닫기 목록을 만들지 않습니다. `CountEnabledModalRoots()`는 이 정본의 실제 `ScreenRoot.Enable` 상태를 세고, 기본 화면은 0개·독립 모달은 1개, 본부에서 연 SCOUT·MAILBOX는 입력이 잠긴 본부 배경을 포함해 2개라는 소유권 불변식을 `LogOwnershipInvariant()`로 기록합니다. 등록 경로가 사라지면 `SetEnabled()`가 `DE-UI ROOT_MISSING`을 남겨 조용한 표시 실패를 허용하지 않습니다. State는 OverlayOwner를 역참조하지 않고, OverlayOwner만 State의 공개 조회를 사용합니다.
+최상위 화면 진입은 `_UIScreenStateLogic:Navigate(...)`만 사용합니다. 모달 ID·루트 경로·세션 정리 콜백은 `UIScreenRegistryLogic`의 같은 등록 항목이 소유합니다. `UIScreenCoordinatorLogic:RegisterScreenLifecycles()`가 시작 시 등록하고, State의 `GetModalRootMap()`과 `UIScreenSessionResetLogic:TryResetCurrent()`가 이 정본을 사용합니다. 등록 누락은 전환을 중단하고 진단 로그를 남깁니다. 새 모달을 추가하면서 별도 닫기 목록을 만들지 않습니다. `CountEnabledModalRoots()`는 이 정본의 실제 `ScreenRoot.Enable` 상태를 세고, 기본 화면은 0개·독립 모달은 1개, 본부에서 연 SCOUT·MAILBOX는 입력이 잠긴 본부 배경을 포함해 2개라는 소유권 불변식을 `LogOwnershipInvariant()`로 기록합니다. 등록 경로가 사라지면 `SetEnabled()`가 `DE-UI ROOT_MISSING`을 남겨 조용한 표시 실패를 허용하지 않습니다. State는 OverlayOwner를 역참조하지 않고, OverlayOwner만 State의 공개 조회를 사용합니다.
 
 ~~`origin/feature/UI&UX`와 병합하기 전에는 해당 브랜치가 소유한 `AutoExplorationUI.ui`, `ExpeditionDispatchUI.ui`, `ManualExplorationUI.ui`의 대량 Builder 재직렬화를 피합니다.~~ **(2026-08-27 해제)** `feature/UI&UX`는 PR #1(`95105202`)로 `develop`에 병합되고 `feature/League`가 `f82216ef`로 그 `develop`을 흡수했으며, 원격 브랜치도 삭제됐습니다(`git fetch --prune` 확인). **이 제약은 더 이상 유효하지 않으므로 `.ui` 대량 재직렬화를 미룰 이유가 없습니다.** 세 그룹의 `UIType` 전환은 현재 `feature/League` 상태를 기준으로 UIBuilder를 실행해 적용합니다.
 
@@ -398,7 +426,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=SettlementLogic --all
 node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 ```
 
-첫 명령은 위반이 있으면 실패하는 release gate이며, 내부에서 회귀·감사 스크립트 **22종**을 실행합니다.
+첫 명령은 위반이 있으면 실패하는 release gate이며, 내부에서 회귀·감사 스크립트 **29종**(2026-09-11 통합 기준)을 실행합니다.
 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이고, 실측 목록은
 `node tools/msw/audit_release.cjs`의 `gateScripts.wired`로 확인합니다 — 여기에 이름을 복제해 두면
 스크립트가 늘 때마다 낡습니다.
@@ -498,7 +526,7 @@ node tools/msw/inventory/log_tier_inventory.cjs --write   # 산출물 갱신
   표면이 함께 쓰는 계약이므로 클래스 개명과 같은 커밋에서 바꾸지 않습니다. 실제 보존 사례와 근거는
   [`GDD_Appendices/03_API_List.md`](GDD_Appendices/03_API_List.md)가 소유합니다.
 
-정적 감사 통과만으로 런타임 성공을 주장하지 않습니다. 최종 순서는 Maker Stop → Refresh Workspace → Build Error 0 확인 → Play → runtime Error 0 및 `ProjectReady` 확인입니다. 버튼이나 화면 동작을 검증했다면 실제 Maker 입력과 screenshot을 남깁니다. 완료 판정의 정본 절차는 [`Operations/Release_Runbook.md`](Operations/Release_Runbook.md)이고, 지표 실측값은 [`Architecture_Audit_Report.md`](Architecture_Audit_Report.md)가 소유합니다. 이 문서는 **규칙**만 규정하며 숫자를 이중으로 두지 않습니다.
+정적 감사 통과만으로 런타임 성공을 주장하지 않습니다. 최종 순서는 Maker Stop → Refresh Workspace → Build Error 0 확인 → Play → runtime Error 0 및 `ProjectReady` 확인입니다. 화면 진입은 `UIScreenStateLogic:Navigate()`로 실행하고 전환 완료·소유권 로그 뒤에 상태를 확인합니다. 화면 내부 조작은 실제 버튼 바인딩과 동등한 경로를 사용합니다. screenshot은 사용자가 요청한 경우에만 보조 근거로 남기며, 작은 텍스트·선택 상태의 판정 근거로 사용하지 않습니다. 완료 판정의 정본 절차는 [`Operations/Release_Runbook.md`](Operations/Release_Runbook.md)이고, 지표 실측값은 [`Architecture_Audit_Report.md`](Architecture_Audit_Report.md)가 소유합니다. 이 문서는 **규칙**만 규정하며 숫자를 이중으로 두지 않습니다.
 
 ## 9. 리팩터링 체크리스트
 
@@ -636,7 +664,132 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 본부 배경 복귀: 스카우트·우편함 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. 이 경로는 HeadquartersUILogic.Open 및 PrepareScreenEnter를 호출하지 않으며 기존 본부 섹션을 보존한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
 
 
-스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.
+스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다. 신규 스카우트 수령은 PendingJobSupportLogic → PlayerInventoryComponent.GrantRecruitWeapon → PlayerInventorySupportLogic.BuildRecruitWeaponGrant에서 기본 힘·지능으로 무기를 선택하고 자동 장착하며, 기존 ClaimLifecycleJob 트랜잭션이 Characters·Inventory·PendingJobs를 함께 저장한다. 무기 지급 실패 시 합류가 확정되지 않도록 SCOUT 작업 복사본을 사용한다.
+
+
+탐험 진입: ExpeditionDispatchUILogic.SelectEntryStep는 저장된 수동 run·자동 job이 있으면 SQUADS 복귀 화면, 없으면 기본 소대를 내부 선택해 DUNGEON으로 진입한다. AutomaticExploration은 진입 시 false이며 던전 단계 체크박스가 소유한다. SetSquad 성공 후 수동은 StartManual, 자동은 StartAuto로 연결하고 MODE 엔티티·바인딩은 제거한다.
+
+던전 목록: ExpeditionDispatchLifecycleSupportLogic.SupportSelectGrade는 Dungeon1Button~Dungeon5Button에 등급별 던전 5개를 한 페이지로 투영한다. 5개 버튼 모두 선택 콜백과 단일 선택 강조를 공유한다. 단일 페이지일 때 등급 버튼의 페이지 번호는 생략하며, UI 재생성 시 patch_dispatch_five_dungeons.cjs가 5줄 배치와 추가 버튼을 복원한다.
+
+복귀 화면의 원정 종료는 ManualCommand 응답의 currentVersion으로 ClaimResult를 요청하고, 종료·정산 뒤에는 서버 상태를 새로 조회한다. LocalizedUIBindingData 재생성은 실제 연결 행 수와 DataSetManifestData의 최소 행 수를 함께 갱신한다.
+
+자동 정산의 SupportFinalizeAutoSettleJob은 리플레이·리포트의 선택적 빈 분기를 CopyJsonSafe로 정규화한 후 PendingJobs에 인코딩한다. 대원 선택의 RefreshMemberSelectionState(false)는 스크롤 셀 초기화와 아바타 재적용 없이 선택 상태를 반영한다.
+
+공용 목록 모션은 `_UIMotionLogic:Cascade(parent, options)`를 사용한다. `riseHeightRatio`를 양수로 지정하면 각 자식의 RectSize.y와 UIScale.y로 계산한 높이에 비례해 아래에서 올라온다. 예: `{ riseHeightRatio = 1 / 4 }`. 대원·창고 목록은 이동 0.32초, `alphaDurationSeconds = 0.2`, 간격 0.035초, `maxStartDelaySeconds = 0.25`를 사용한다. 페이드 시간이 생략되면 기존처럼 이동과 같은 시간을 쓰며, 지정 시 0초 초과·전체 지속 시간 이하로 검증한다. 시작 지연 상한은 목록의 각 카드에 적용한다. 지연·시간·페이드 옵션과 함께 재사용할 수 있으며, 셀의 CanvasGroupComponent가 투명도를 담당한다. 채널 추가도 UIMotionPresetCatalogLogic의 overrides 검증을 거친다.
+
+가상 그리드는 Cascade의 `options.targets`에 표시 인덱스 순으로 정렬한 Entity 배열을 전달할 수 있다. 창고는 GrowthVisibleByIndex의 각 셀에서 MotionContent 자식을 모아 이 배열을 만들고, 렌더 완료 후 한 번 재생한다. GridView는 바깥 셀의 배치를 소유하고, MotionContent의 프레임·수량·아이콘만 함께 이동·페이드인한다. 창고의 분류·탭 이동과 닫기는 `ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()`으로 진행 중 모션과 예약 타이머를 취소하고 즉시 처리한다. 탐험 대원 목록도 이탈 시 즉시 숨기며, 두 목록 모두 페이드아웃은 사용하지 않는다.
+
+화면별 읽기 경계: GameRequestBridgeSessionLogic.RequestScreenData는 인증 후 GetResourceHud/GetEngravingData/GetDispatchData로 응답한다. 클라이언트 RequestCachedDispatch는 DISPATCH_OVERVIEW와 DISPATCH_MEMBERS를 분리해 요청 시작 기준 5초 동안 재사용하고, 같은 범위의 진행 중 요청에 합류한 방문에는 각자 요청 ID로 응답을 전달한다. 캐시 기한이 지나도 이미 합류한 요청의 응답 전달은 유지한다. 도메인 stamp 변경·캐릭터 메타 무효화·세션 종료로 캐시를 폐기하며, 변경 관측 이전에 시작된 응답은 다시 캐시하지 않는다. 부분 응답은 전체 Load 캐시에 저장하지 않고, GetDispatchData는 레거시 정적 스냅샷 병합도 건너뛴다. PlayerClientSnapshotProjectorLogic의 BuildScreenDataJson·BuildFacilityJson·BuildDispatchDataJson이 필요한 도메인만 투영한다. 일반 Load 계약과 변경 명령의 권위·버전 검증은 유지한다.
+
+외형의 표시 시점 로딩: AvatarAppearanceUILogic.ApplyVisible은 부모의 EnabledInHierarchy를 확인하고 셀별 외형 서명과 요청 객체로 중복 및 재활용 응답을 차단한다. 0.01초 표시 요청 큐를 FlushVisibleQueue로 묶어 공통 RUID를 한 번만 사전 로딩하며, 큐 처리 전에 숨겨진 카드는 요청 원장에서 제거해 재진입을 허용한다. 화면 전환 ResetSession은 요청 원장을 초기화하며 성공한 RUID 캐시와 실제 적용 외형은 유지한다. PreloadAppearancesDetailed는 진행 중 RUID별 대기자를 공유하고 이전 화면 콜백만 무효화한다. IsApplied는 캐시의 엔티티 참조와 실제 CostumeManager 필드를 함께 검사하며, 재사용 시 해당 셀의 이전 요청도 취소한다. 월드 종료는 리소스·엔티티 캐시를 모두 해제한다. HeadquartersLifecycleSupportLogic은 HOME에서 0.35초 뒤 탐험 개요와 기본 배경, 정비 선택 대원·첫 4명·현재 소대 3명의 중복 제거 외형(최대 8명)만 준비한다. 전체 roster preload 게이트는 사용하지 않으며 멤버 후보 데이터·숨은 탭·목록 밖 카드는 필요할 때 준비한다. 정비는 동일 스냅샷/선택의 DTO·로스터·캐릭터 화면을 재사용하고 언어 변경 시 이를 무효화한다.
+
+
+## 2026-09-08 구조 개선 계약
+
+- 13개 저장 Component는 `RestorePayload`·`ReplaceData`·`CreateWorkingCopy`를 제공한다. `GetData()`는 읽기 캐시이며, 변경은 저장 JSON에서 새로 디코딩한 작업 사본으로 수행한다. `RestorePayload`는 JSON이 이전과 같아도 `CachedJson`·`CachedData`를 모두 무효화한다. Hydrate의 migration과 실패 rollback은 서로 다른 경계다.
+- DBManager는 로드·검증·저장 순서를 조정한다. 최초 계정/확장 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 로그인 fact·우편 후처리는 각 Application이 `AccountLoginHookRegistryLogic:RegisterOrdered()`로 등록한다. Registry는 필수 등록을 확인하고 priority·ID 순서로 실행하며 DBManager는 개별 후처리 구현을 참조하지 않는다.
+- 정비 화면의 장비/창고 GridView DTO·가시 셀·선택 표시·이벤트 연결·예약 모션은 `ExpeditionMaintenanceGridPresenterLogic`이 소유한다. 화면 전체를 전달하지 않고 DTO·template Entity·선택 콜백을 전달한다. 탭과 대원 선택 상태 변경은 화면 소유자에 남는다.
+- 마법각인은 방문마다 `UIScreenRequestSessionLogic`으로 요청 수명을 만들고 operation과 actionId가 모두 일치하는 응답 한 번만 소비한다. 12초 무응답이면 변경 요청을 재전송하지 않고 조회 복구 상태로 전환한다. 정상 `GetEngravingData` 스냅샷을 적용한 뒤에만 변경 입력을 다시 허용한다. 화면 이탈 시 세션·그리드 콜백·동적 버튼·하위 팝업을 정리한다. 이미 서버에 전송된 명령 취소를 의미하지 않는다.
+- 배치 전투 재생 완료는 `PlacementCombatPresenterLogic:BeginWithCompletion()`의 콜백으로 전달한다. Presenter는 `ExpeditionCombatSessionOrchestratorLogic`을 직접 호출하지 않는다.
+- `architecture_contract_regression.cjs`는 저장 소유권 우회, 화면 생명주기 등록 누락, 위 역참조의 재유입, Support 계약 누락을 실패로 판정하고 release 감사에 연결된다. 추출기는 Lua 긴 문자열·긴 주석·이스케이프를 구분한다.
+- 전체 release 감사의 크기·의존성·UI·로케일 규칙은 완화하지 않는다. 검사 범위가 넓어져 드러난 기존 결합은 숨기지 않으며, 이 변경이 프로젝트 전체의 순환 제거를 뜻하지는 않는다.
+
+
+### 2026-09-08 UI 통합 리뷰 보완
+
+- `PlayerResourceComponent`의 자원·시장 지원 함수는 읽기 캐시 대신 `CreateWorkingCopy()`를 전달하고 `ApplySupportPayload()`에서만 결과를 게시한다. 실패·예외가 기존 읽기 참조를 오염시키지 않는다.
+- `PlayerResourceSupportLogic:SupportNormalizeAppliedLedger()`는 중복 순서를 정리하고 가장 오래된 일반 영수증부터 제거한다. 최신 요청 영수증과 `marketAckPending`·trusted entitlement pin은 유지한다. 없는 legacy 순서도 재구성하며 같은 입력의 정규화 결과는 안정적이다.
+- 길이·깊이·노드 수를 제한하는 `DecodeRequestJson`·`IsRequestEnvelope` 구현은 `RequestPayloadCodecLogic`이 소유한다. 공용 `CoreSchemaLogic`에는 일반 값·정수·배열 검증만 둔다. Endgame Application은 Bridge 지원 로직을 참조하지 않는다. RPC 진입점의 같은 검증 제한은 유지한다.
+- 로그아웃 시 `PlayerBootstrapLogic`은 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 해당 계정 대기 요청과 rate 상태를 정리한 뒤 저장한다.
+
+
+### UI 통합 리뷰: 아카이브 체크섬 계산 (2026-09-08)
+
+`ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md`를 따른다.
+
+### 임무·업적 누적과 일일 활동 (2026-09-10)
+`GameplayFactOutboxLogic`는 탐험 결산 및 캐릭터 영입·은퇴·승급 확정과 같은 저장 단위에 사실을 적재한다. 결산 재요청·연습 탐험·중복 생애주기 수령은 누적에서 제외한다. Drain은 발생 시각 순서로 사실을 적용하고 진행도와 outbox 영수증을 함께 저장한다. `ObjectiveProgressLogic`는 평생 누적(`AchievementProgress.facts`)과 오늘 누적(`QuestProgress.facts`)을 분리하고 원정대 레벨은 PlayerCore에서 투영한다. 출석은 한국 04:00(UTC 19:00) 게임일별 한 번이며 로그인 훅과 연속 접속 중 60초 주기 확인이 같은 영수증 경로를 사용한다. 오래된 지연 사실은 오늘 임무에 반영하지 않는다. 각 보상은 진행 상태와 재화를 같은 UoW로 저장하며 모두 받기는 보상별 원자 처리 결과를 합산한다(부분 실패 시 성공한 보상 유지). UI 조회 응답은 requestId로 현재 요청과 대조한다.
+
+### 원정대 레벨업 에너지 (2026-09-10)
+
+원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한이 아니다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
+
+### 게임 일일·주간 경계
+
+`UtcSchedulePolicyLogic`이 모든 게임일 경계를 소유한다. 일일은 한국 04:00(UTC 19:00), 주간은 월요일 한국 04:00(일요일 UTC 19:00)이다. 임무·리그·월정액·출석·시장과 `CalendarRuleCatalogLogic`을 경유하는 연맹·탐험 주간 시드가 이를 공유한다. Calendar 어댑터는 기존 MSW epoch 날짜·주 번호를 유지하며, 공통 경계 시각은 Unix ms를 반환한다. `GetCycleStartInInputEpoch`는 시장의 기존 만료 시각 단위를 유지한다. 기존 UTC 자정 수령 기록은 다음 새 경계까지 인정하여 중복 지급을 방지한다. 연속 접속 출석과 월정액은 각 서버 타이머가 60초 주기로 확인하고 미접속일을 소급 지급하지 않는다. 이벤트 절대 일정, 월정액 30일 만료, 에너지 회복 및 경매의 경과 시간은 달력 경계와 별개다.
+
+### 탐험 자원 증감 표시 (2026-09-10)
+
+`ExplorationResourceDeltaDomainLogic`은 보급품의 실제 변경과 이벤트 기동력 효과를 서버에서 처리하고, 파티별 단조 증가 `resourceDeltaSequence` 및 최근 128건 `resourceDeltas`를 보관한다. `PlayerRunStateClientProjectionSupportLogic`은 본인 파티의 내역만 투영한다. 내역이 없는 경우 `resourceDeltas` 필드를 생략해 MSW JSON 변환의 빈 테이블 오류를 방지하며, 클라이언트는 누락을 빈 목록으로 취급한다. 자동 trace의 `resourceSnapshot`은 직전 기록 이후 증감만 복사하며, `AutoSnapshotRetentionLogic`은 관측자와 다른 `partyId`의 자원 스냅샷을 제거한다.
+
+`ManualExplorationMapGraphPresenterLogic.SupportRender`가 `ExplorationResourceDeltaPresenterLogic.Observe`로 전달한다. 최초 진입은 기준점만 저장하고, 이후 새 sequence만 큐에 넣어 0.18초 간격으로 생성한다. `ManualExplorationUI.ui`의 두 `DeltaTemplate`을 복제해 이동·축소·CanvasGroup 페이드를 적용하고 1.1초 후 제거한다. 화면 종료/재진입과 월드 종료에서 큐·복제 엔티티를 정리한다.
+
+`MOBILITY_FLAT` 효과는 파티의 `mobilityEffects`에 저장한다. `ManualExplorationRunDomainLogic.AdvanceDungeonTick`은 게이지 충전 후 만료를 처리한다. `GetPartySchemaMobility`는 활성 효과 합을 포함하여 재접속 시에도 동일한 수치를 복원한다. 다음 Run 생성에는 효과를 복사하지 않는다.
+
+### 계정 작업 경계와 UI 응답 복구 (2026-09-10)
+
+`PlayerSaveCoordinatorComponent.RunAccountOperation`은 RPC 작업, 월정액·온라인 출석 타이머, 실제 구매 콜백에 같은 계정 소유권을 부여한다. `OperationInProgress`는 외부 저장 대기와 UoW 롤백까지 유지하며, 이 동안 주기 dirty 저장을 건너뛴다. `WriteInProgress`는 그 내부의 실제 저장 중첩을 막는다. 대기 요청은 최대 30초 기다리며, 주기 타이머는 혼잡 시 다음 주기에 확인한다. 예외로 메모리 상태가 불확실해지면 `BlockUnsafeSaves`로 격리한다.
+
+`PlayerDBManagerComponent.RequestReady`는 hydrate 완료 플래그와 별개다. 복구 저장과 로그인 훅까지 끝난 뒤 외부 요청을 허용한다. `PlayerBootstrapLogic.OnUserLeave`는 `FlushOnLeave`로 `Closing`을 설정하고 신규 작업을 차단한다. 진행 중 작업·저장·bootstrap을 최대 30초 기다린 다음 남은 dirty 도메인을 다시 수집한다. 제한 시간 초과와 최종 저장 실패는 명시적으로 오류 로그를 남긴다. 엔진이 종료 대기를 보장하지 않는 강제 종료까지 보장하는 계약은 아니다.
+
+출정 조회는 `dispatchReadId`와 `dispatchReadScope`를 전송 전에 보관하고 응답 ID 및 `dispatchOverview` 범위가 모두 일치해야 적용한다. 재방문·종료 시 소유권을 비워 과거 응답을 무효화한다. 문맥 도움말은 화면 레지스트리가 늦게 준비되어도 재시도하며, 이미 연결한 컨텍스트에는 이벤트를 중복 연결하지 않는다.
+
+`TransferMarketLogic.PruneUnbidSystemListings`는 종료된 `SYSTEM_DAILY` 중 입찰액·입찰자·판매자·개별 처리 영수증이 없는 행만 목록과 인덱스에서 제거한다. 추가로 `PlanRetiredListings`/`CompactRetiredState`는 이미 저장된 종료 매물 중 미수령 권리·미확인 입찰이 없는 행을 정리한다. `TransferMarketStorageLogic.ArchiveRetiredRecords`가 전역 listing 증거와 판매자별 operation 영수증을 보관한 다음 live CAS 목록을 줄인다. 보관 실패 시 삭제하지 않고, 미수령 권리는 만료시키지 않는다. 중복 출품과 release outbox 복구는 분리된 영수증을 조회한다.
+
+### UI 리뷰 후속 성능·수명 계약 (2026-09-10)
+
+`DiagnosticLogLogic`은 Maker의 선택적 상세 로그만 제어한다. ARCH(개별 등록 준비), APPEARANCE(무기 외형), SKILL(변화 없는 슬롯 보류), GRAPH(그래프 구성), UI(바인딩/스크롤 준비/헤더·자원 렌더)는 기본 비활성화다. 실행 컨텍스트에서 `ConfigureServer("APPEARANCE|SKILL")` 또는 `ConfigureClient("UI")`로 필요한 분야만 켠다. 분야별 최대 200회 출력하며 재설정하면 예산을 초기화한다. 빈 문자열로 끄며 게시 플레이에서는 상세 로그를 출력하지 않는다. 설정은 계정 저장이나 원격 RPC를 사용하지 않는다.
+
+실제 PROJECT_READY, 저장·요청 실패, Warning/Error, 화면 전환 완료·소유권 검증, 실제 스킬 이동 로그는 이 스위치를 통과하지 않는다. 카탈로그 재검증 동작 및 기존 전투 고빈도 진단 설정도 유지한다. UI 바인더 생성기와 로그 감사기는 새 상세 가드를 인식한다.
+
+`ObjectiveProgressLogic.ClaimAll`은 `ApplyClaim(..., false)`로 개별 성공분을 모으고 한 번의 UoW 저장으로 확정한다. 항목별 검증 실패는 해당 항목만 롤백하며 마지막 저장 실패는 묶음 전체를 롤백한다. 기존 부분 성공 응답을 유지한다.
+
+### 테스트 실행과 판정 경계
+
+`audit_release.cjs`가 UI·번역 감사를 한 번씩 실행한다. Priority1/2 감사는 전체 실행에서 `--skip-integration`을 받고, 단독 실행에서는 UI·번역 검사를 포함한다. Priority1의 JavaScript 경로 모형 비교는 `--algorithm-experiment`로 명시적으로 실행한다. 실제 경로 탐색 회귀 근거는 `TestingFixtureRunnerLogic.RunPathfindingFixture`의 게임 메서드 호출이다.
+
+성격 선택·HP·부상·패배·약탈·명령 실패 처리·자동 정산의 행동 검사는 `optimization_regression.py`에서 실제 mLua 본문을 실행한다. 테스트 내부에서 결과를 직접 만드는 `AuditDualPendingClear`·`AuditAutoSettlementJobGate`와 해당 CSV 등록은 제거했다. 저장 호환성 fixture는 유지한다. 보고서 정규화 대상이 없으면 실행 건수 0, `skipped=1`, `NOT_RUN`으로 집계하며 전체 suite도 PASS가 될 수 없다.
+
+보안·UI 호스트 검사는 `mlua_test_harness.py`의 공용 로더를 사용하고 별도의 실행 진입점을 갖는다. UI 검사를 import하거나 실행하는 과정에서 보안 시나리오를 실행하지 않는다. 전투 source pin은 전이적 스크립트와 그 코드에서 명시한 카탈로그를 추적한다. 동적으로 조합하는 표 이름을 추가하면 `dynamicCatalogs`에도 호출 근거와 함께 등록한다. 표시 언어 설정인 `LanguageOptionData`는 제외하지만 전투 코드·규칙 변경은 기존 런타임 증거를 무효화한다.
+
+`GameRequestBridgeComponent.SendTrackedResult`/`SendLegacyResult`는 `ReceiveVersionedResult`에 `BuildSnapshotDomainStamp`를 동봉한다. 전체 Load 투영의 Characters/Squads/ActiveRun/Resources/Inventory/PendingJobs/PlayerCore 세대 및 로드 시도를 비교하고, 불명확한 응답은 보수적으로 캐시를 폐기한다. 캐시 TTL은 5초이며 클라이언트 적중으로 원래 만료 시각을 연장하지 않는다. 조회 이름이 아닌 실제 변경 도메인으로 판정한다.
+
+각인·임무/업적·출정 조회/편성은 공통 요청 세션의 ID·닫힘·12초 만료·조회 복구 계약을 사용한다. 출정은 개요/대원 범위도 비교한다. 변경 명령은 무응답만으로 자동 재전송하지 않는다.
+
+`ChampionsReplayArchiveStorageLogic.SaveChampionshipReplay`는 manifest와 사용/미사용 조각을 최대 20개 키의 동일 원자 저장에 포함한다. 미사용 조각은 빈 값으로 대체해 동시 덮어쓰기와 안전하게 정리한다. 빈 키의 물리 삭제는 최종 삭제 경로가 담당한다.
+
+### 객체 소유권·입력 불변식 보강 (2026-09-10)
+
+`PersistenceUnitOfWorkLogic.Begin`은 도메인 이름만 신뢰하지 않는다. `PersistenceDomainRegistryLogic`의 descriptor에 선언된 componentType을 소유 Entity에서 조회하여 participant의 실제 target과 같아야 시작한다. 다른 계정 객체 또는 잘못 붙인 도메인 이름은 mutation 전에 거부한다. 테스트 더블도 `PersistenceDomainData.csv`의 동일 매핑과 실제 소유 객체를 제공해야 한다.
+
+`CoreSchemaLogic.IsDenseArray`는 Lua의 `#table`을 연속성 증거로 사용하지 않는다. 유효한 양의 정수 키의 개수와 최댓값이 같아야 한다. 따라서 빈 배열과 false 원소는 허용하면서, 내부 인덱스가 빠진 배열은 테이블 생성 방식과 무관하게 거부한다. 우선순위 큐의 `Peek`도 false 데이터와 빈 큐(nil)를 구분한다.
+
+활성 탐험 저장의 버전은 `CoreSchemaLogic.IsRequestInteger` 범위의 비음수 정수여야 하며, 중첩 manual/party 값의 형식을 검사한 뒤 접근한다. 저장 검증을 통과한 버전이 클라이언트 요청의 expectedVersion 범위 밖이 되는 불일치를 허용하지 않는다. 원장의 수량 및 골드·지갑 변경은 소수·비유한 값·잘못된 저장 종류·합산 범위 초과를 검증한다. 에너지 수치가 같아도 회복 예약 시각이 바뀌면 dataVersion을 갱신하여 화면 캐시가 이전 예약을 재사용하지 않는다.
+
+카탈로그의 `MasterDataValueLogic.IsInteger`는 양·음의 무한대도 명시적으로 거부한다. CSV 숫자 변환이 오버플로되어도 유효한 초기 재화나 정렬 순서로 게시하지 않는다. `ResourceLedgerCatalogLogic.FindInvalidAttachmentEntry`는 공용 `CoreSchemaLogic.IsRequestInteger`와 비음수 조건으로 실제 지급 분류기와 같은 범위를 사용한다. 로딩 때 허용한 보상량을 수령 때만 거부하는 기준 불일치를 없애며, 프로토콜 최댓값을 카탈로그에 다시 복사하지 않는다. 지급량·밸런스 변경이 아니라 이미 존재하는 정수 프로토콜의 검증 경계를 맞춘 것이다.
+
+### UI 조회 응답의 방문 소유권 (2026-09-10)
+
+정비 화면은 기본 패널을 즉시 켜고 Load 요청 ID를 캐시 조회 호출 **전에** 기록한다. 조회는 다음 프레임에 발행하고, 응답 payload는 전환 완료까지 보류한 뒤 디코드·렌더한다. reset/종료 시 미발행 조회와 보류 payload도 폐기한다. 동기 캐시 적중, 늦은 응답, 화면 재방문이 같은 요청 소유권을 사용한다. 본부의 편의·기록·시즌·자원·기능 조회는 operation별 최신 요청 ID와 요청한 화면을 함께 대조한다. 전역 Load는 본부 bootstrap 요청만 수용한다. 화면 reset/종료 시 방문별 ID를 비운다. 시즌 열기와 수동 새로고침은 `RefreshSeason` 하나로 발행·상관관계를 관리한다.
+
+본부의 `GetLeague`와 리그 티켓 충전·챔피언스 등록/대기/라운드 제출도 요청 ID와 요청한 내부 화면을 함께 대조한다. 성공·실패 모두 첫 일치 응답에서 ID를 소비한다. 내부 탭을 떠나는 `Navigate`에서도 화면에 속한 조회·변경 ID를 폐기하므로, 같은 탭에 돌아온 후 이전 응답이 프로필 설정이나 자동 리플레이를 열지 못한다. 화면에 종속되지 않는 기능 조회는 내부 탭 전환 중에도 유지한다. `Open`은 화면 소유권을 확정한 다음 조회를 발행한다. 내부 화면에서 HOME으로 뒤로 가기·닫기를 할 때와 SCOUT·MAILBOX의 본부 배경을 복원할 때 모두 `Open("HOME")`으로 새 조회 방문을 시작한다. 배경 복원의 입력 소유권은 State가 먼저 복원하며, State가 구체적인 본부 UI를 역참조하지 않는다. 기능 조회는 HOME 열기가 소유하고, 일회성 버튼 연결 단계에서는 중복 발행하지 않는다.
+
+정비의 `MarketReleaseQuote`와 `ReleaseCharacter`는 발행 전에 ID를 기록하고 첫 일치 응답만 적용한다. 열기·reset·닫기·종료는 이전 판매 버전, 진행 중 화면 동작, 판매/승급 확인 팝업을 비운다. 판매 확인을 취소하면 진행 중 견적의 UI 소유권을 무효화한다. 이는 서버에서 이미 처리 중인 변경 명령을 취소하거나 자동 재전송하는 계약이 아니다.
+
+오디오·디스플레이 저장 실패 응답은 현재 요청 ID를 먼저 소비하고 재시도를 예약한다. 같은 실패 응답을 다시 받아도 재시도 예산을 중복 소비하지 않는다. `GameRequestBridgeComponent`의 Load 재시도는 `_T.loadRetries`에서 요청 ID별 타이머와 횟수를 관리한다. 완료된 요청의 타이머만 취소하고 다른 화면의 대기는 보존한다. 타이머 대기 중 중복 실패는 예산을 소비하지 않으며, 재시도를 예약하지 못하거나 한도를 소진하면 원래 ID의 실패를 UI에 전달한다. 콜백은 컴포넌트 속성 접근 전에 `isvalid`를 검사하고, 종료 시 모든 타이머와 이미 대기열에 들어간 콜백의 소유권을 해제한다. 도움말 reset은 문맥 팝업도 닫고, 파티 HUD 종료는 sink의 핸들러 참조도 해제한다. 같은 음량 상태의 재수신은 재생 중 SFX를 다시 갱신하지 않는다.
+
+### 전투 계산·생성 도구·검사 범위 (2026-09-10)
+
+`PlacementCombatGridLogic`은 초기 배치와 실제 이동 때 이미 계산한 좌표를 재사용한다. 적 대상 수집은 거리 행을 한 번 조회하며 대상별 Distance 메서드 디스패치를 반복하지 않는다. 후보 순서·거리·경로 탐색·난수 소비와 배치 규칙은 유지한다. 호출 횟수 검사는 FPS 벤치마크와 구분한다.
+
+`write_loading_catalogs.cjs`는 기본 dry-run이며 `--publish`로만 원본을 갱신한다. 공용 CSV 파서로 여러 줄 번역을 보존하고 출력 다섯 파일을 모두 계획한 뒤 공용 staging/publish 트랜잭션으로 적용한다. LoadingScreenData와 manifest 자체의 정확한 행 수를 함께 등록한다. 이미지 생성 출처 manifest는 카탈로그 생성기의 수정 대상이 아니다.
+
+2026-09-11 검토: 로딩 생성기는 공유 번역 파일에서 자신이 소유한 `ui.loading.*` 레코드만 갱신하고, 다른 문구의 행 순서·공백·인용부호·여러 줄 셀을 보존한다. 로딩 에셋 무결성 검사는 다섯 테마의 manifest·카탈로그 RUID, 원본/배포 PNG의 해시와 크기, UIBuilder로 읽은 실제 UI 컴포넌트의 이미지 참조를 대조한다. 이는 로컬 파일 간 일치 여부 검증이며 원격 리소스 접근이나 실제 표시 품질의 검증은 아니다.
+
+고아 코드블록 검사는 RootDesk의 정확한 디렉터리 경계를 사용한다. 루트의 `.git`, `.builder-work`, `.ai-bridge` 개발 작업물은 제외하지만 RootDesk-backup 같은 형제 폴더와 다른 숨김 폴더의 실제 고아 파일은 계속 거부한다. 아키텍처 인벤토리는 extends 없는 Struct도 포함하고 주석 속 컴포넌트 이름을 의존성으로 세지 않는다. 릴리스 감사는 임시 파일을 만드는 `tools/msw/tests/*.test.cjs`를 라이브 데이터 생성기로 분류하지 않는다.
+
+통합 호스트 검사는 `node tools/msw/tests/run_architecture_review.cjs`로 실행한다. lupa가 격리 설치되어 있으면 `--lua-deps <경로>`를 사용한다. 이 검사는 실제 mLua 본문을 실행하되 네이티브·저장 포트는 테스트 더블이며, Maker 빌드와 실제 Play 검증을 대체하지 않는다. 당시 변경·재검토는 [구조 검토 이력](../Archive/Operations/20260911/Architecture_Review_20260910.md)에 보존한다. 현행 설계 부채는 [아키텍처 감사 보고서](Architecture_Audit_Report.md), 실기 미결은 [Private Release 매트릭스](Operations/Private_Release_Verification.md)에서 갱신한다.
+
 
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
@@ -648,7 +801,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
-- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+- 분류별 수와 미확인 목록: `Archive/Operations/20260911/Weapon_Source_Import_20260909.md`.
 
 
 ## 원본 스킬트리 카탈로그 (2026-09-09)
@@ -658,4 +811,18 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
-- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+- 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+
+### 교관·은퇴기록의 충성도 폐기 (2026-09-11 재검토)
+
+교관은 충성도가 없으며 은퇴기록에도 충성도를 남기지 않는다. `PreserveRetiredCareer`는 공적 기록만 보존하고, 기존 기록의 `loyalty`·`favorability`는 제거한다. `ClearRetiredLoyalty`는 은퇴 대기 스냅샷 생성·갱신 및 기록 정규화에 적용하며, 현역 원본은 은퇴 확정 전까지 보존한다. `NormalizeCharacterLoyalty`의 점수 이관은 현역에만 적용하고 은퇴 상태에는 필드를 재생성하지 않는다. `ClaimJob_HandleRetire`는 은퇴 확정 시 원본의 충성도를 제거하고, `FacilityStatePolicyLogic.NormalizeState`는 기존 교관·은퇴 보상 기록에 남은 필드를 정리한다. 현역 원정 완료당 +1, 상한 100 및 기존 저장 코덱 별칭은 유지한다.
+
+### 탐험일지 표시와 검증
+
+`ExplorationJournalDomainLogic` records player-visible command/combat outcomes and individually discovered footprints inside the ActiveRun transaction. `PlayerRunStateClientProjectionSupportLogic` projects the player's journal and a privacy-filtered, non-expired footprint list. `ExplorationJournalPresenterLogic` owns the virtualized bottom log, paired hover handlers, map-camera-following footprint pool, and one-shot glow. The client never reads raw `run.traces` or resolves hidden rival positions. Strength display remains deferred; historical health and injury evidence are disclosed only at `DIRECTION_AGE_AND_INJURY`.
+
+2026-09-11 검토: 발자국 회전은 네이티브 `UIRotation` 계약에 맞춰 `Vector3(0, 0, angle)`로 적용한다. 일지 갱신이 지연 스크롤 적용 전에 연속 도착하면 대기 중인 목표 위치를 이어받아 최신 기록 추적과 과거 기록 열람 위치를 보존한다. 보상 표시 이름이 빈 문자열이면 `templateId`를 표시한다. 탐험일지의 세 클래스는 역할 레지스트리에 등록하며, `ExplorationJournalFixtureLogic.Run`은 시작 시 자동 실행하지 않고 명시적 `RunDomainFixtures`에서만 집계한다. `tools/msw/tests/exploration_journal_regression.py`와 충성도 회귀 검사는 공용 `run_architecture_review.cjs`에 포함한다. 호스트의 Lua 실행·네이티브 테스트 더블 검증은 Maker 빌드·실제 Play 검증과 구분한다.
+
+### 발자국의 과거 체력·부상 정보
+
+흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.

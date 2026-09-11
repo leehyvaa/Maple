@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { extractDependencies } = require("./lib/audit_mlua_extract.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const combatDir = path.join(root, "RootDesk/MyDesk/Combat");
@@ -92,19 +93,35 @@ function validateFingerprint(id, fingerprint, origin, failures) {
 }
 
 function computeSourcePin() {
-  const sourceFiles = walkMlua(combatDir);
-  sourceFiles.push(
-    path.join(root, "RootDesk/MyDesk/Skill/Catalog/CombatSkillCatalogLogic.mlua"),
-    path.join(root, "RootDesk/MyDesk/Exploration/Domain/ManualExplorationEncounterDomainLogic.mlua"),
-    path.join(root, "RootDesk/MyDesk/Exploration/Policy/ManualExplorationRivalPlunderPolicyLogic.mlua"),
-    path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv"),
-    path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatFormulaData.csv"),
-    path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatSpatialRuleData.csv"),
-    path.join(root, "RootDesk/MyDesk/Data/Catalogs/WeaponReachRuleData.csv"),
-    path.join(root, "RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv"),
-    path.join(root, "RootDesk/MyDesk/Data/Catalogs/MonsterFullData.csv"),
-    path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatEffectData.csv"),
-  );
+  // Include the transitive script graph, not only Combat/ filenames. Changes to shared
+  // copying, personality, appearance, and catalog decoding also change fixture execution.
+  const allScripts = new Map(walkMlua(path.join(root, "RootDesk/MyDesk"))
+    .map(file => [path.basename(file, ".mlua"), file]));
+  const names = new Set(allScripts.keys());
+  const selected = new Set(walkMlua(combatDir));
+  const queue = [...selected];
+  for (let index = 0; index < queue.length; index += 1) {
+    const file = queue[index];
+    for (const dependency of extractDependencies(read(file), path.basename(file, ".mlua"), names)) {
+      const target = allScripts.get(dependency);
+      if (!selected.has(target)) { selected.add(target); queue.push(target); }
+    }
+  }
+  // Preserve the transitive code boundary. Data are narrower: pin tables named by
+  // those scripts (including configurable dataset-name properties), plus an explicit
+  // escape hatch for names assembled dynamically. Display-only language preferences
+  // do not participate in the combat fingerprints.
+  const dataDir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
+  const referencedText = [...selected].map(file => read(file)).join("\n");
+  const dynamicCatalogs = new Set(); // Add runtime-composed dataset names here with their caller.
+  const displayOnlyCatalogs = new Set(["LanguageOptionData"]);
+  const sourceFiles = [...selected, ...fs.readdirSync(dataDir)
+    .filter(name => name.endsWith(".csv"))
+    .filter(name => {
+      const table = name.slice(0, -4);
+      return !displayOnlyCatalogs.has(table) && (dynamicCatalogs.has(table)
+        || referencedText.includes('"' + table + '"'));
+    }).map(name => path.join(dataDir, name))];
   sourceFiles.sort();
   const payload = sourceFiles.map((filePath) => {
     let body = normalize(read(filePath));
@@ -162,7 +179,10 @@ for (const scenario of scenarioIds) {
 const sourcePin = computeSourcePin();
 const authoredPin = fixture.match(/property string SourcePin = "([^"]+)"/)?.[1] || "";
 if (authoredPin !== sourcePin) failures.push("SOURCE_PIN_PROPERTY_STALE");
-const simRuleVersion = runtimeRules.get("SIM_RULE_VERSION");
+// The executing simulator owns its version; the legacy catalog label can lag a mode migration.
+const headlessSource = read(path.join(combatDir, "HeadlessCombatLogic.mlua"));
+const simRuleVersion = headlessSource.match(/self\.SimRuleVersion\s*=\s*"([^"]+)"/)?.[1]
+  || runtimeRules.get("SIM_RULE_VERSION");
 
 let expected = null;
 try {
@@ -229,19 +249,19 @@ else {
   const contractKeys = [
     "collider", "taunt", "expiry", "selectorInside", "outsideIgnored", "tauntInside",
     "chainCap", "projectileHit", "projectileReplacement", "projectileMiss",
-    "engageImmediately",
-    // noPatrolCues: owned solely by RunDiagnostics scenario cue scan (not RunContractFixtures).
-    "noPatrolCues",
-    "retreatOnlyOnCooldown", "attackWhenReady", "retreatKeepsBox", "zeroHpDeath", "cueReserve",
-    "budgetOk", "damageCueCoverage", "windupWindow",
-    "moveGoalSane", "noKiteOscillation", "zeroHpEntry",
-    "noStalemate", "firstMoveGoalTick", "standoffStart", "moveGoalTimed", "slowMoveGoalTimed",
+    "attackWhenReady", "partyFixedOnCooldown", "partyApproaches", "monsterApproaches",
+    "zeroHpDeath", "cueReserve", "validTeams", "adjacentMoves", "uniqueOccupancy",
+    "attackRange", "noLegacyMovement", "noActionsAfterDeath", "endCue", "movement",
+    "budgetOk", "damageCueCoverage", "zeroHpEntry", "noStalemate",
   ];
   const contractLine = [...logText.matchAll(/DE-COMBAT-FIXTURE CONTRACT ([^\r\n]+)/g)]
     .map((match) => match[1])
     .join(" ");
   for (const key of contractKeys) {
-    if (!contractLine.includes(`${key}=true`)) failures.push(`RUNTIME_CONTRACT_FAILED:${key}`);
+    const values = [...contractLine.matchAll(new RegExp(`(?:^|\\s)${key}=(true|false)(?=\\s|$)`, "g"))];
+    if (values.length === 0 || values.some(match => match[1] !== "true")) {
+      failures.push(`RUNTIME_CONTRACT_FAILED:${key}`);
+    }
   }
 }
 

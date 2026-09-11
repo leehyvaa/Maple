@@ -3,7 +3,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		log("DE-ARCH MANUAL_EXPLORATION_MAP_GRAPH_REQUEST_PRESENTER_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH MANUAL_EXPLORATION_MAP_GRAPH_REQUEST_PRESENTER_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -52,6 +52,10 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		state = plan.state
 		self:SupportSyncViewFromPlanState(view, state)
 		self:SupportApplyViewPlanActions(view, plan)
+		if view.RequestPhase == "IDLE" and view.LoadingTicket ~= "" then
+			_IllustratedLoadingLogic:Complete("MANUAL", view.LoadingTicket, "", "")
+			view.LoadingTicket = ""
+		end
 	end
 
 	@ExecSpace("ClientOnly")

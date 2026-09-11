@@ -24,17 +24,9 @@ script WorldShopEntitlementAdapterLogic extends Logic
 			log_error("DE-WORLDSHOP USER_MISSING userId=" .. tostring(purchaseInfo.UserId))
 			return false
 		end
-		local product = _MonetizationCatalogLogic:FindShopProduct(purchaseInfo.ProductId)
-		if product == nil or product.category ~= "CHARGE" or product.walletKey ~= "dimension_crystal" then
-			log_error("DE-WORLDSHOP PRODUCT_NOT_AUTHORED product=" .. tostring(purchaseInfo.ProductId))
-			return false
-		end
-		local platformProduct = _WorldShopService:GetProductAndWait(purchaseInfo.ProductId)
-		if platformProduct == nil or platformProduct.Status ~= WorldShopProductStatus.Ing then
-			log_error("DE-WORLDSHOP PRODUCT_NOT_FOR_SALE product=" .. tostring(purchaseInfo.ProductId))
-			return false
-		end
-		local result = _SeasonPassApplicationLogic:ApplyWorldShopCrystalPurchase(owner,
+		-- The trusted platform callback proves a purchase already happened. Receipt reconciliation
+		-- runs before the retained paid-SKU definition; current sale visibility is irrelevant.
+		local result = _CommerceApplicationLogic:ApplyWorldShopCrystalPurchase(owner,
 			purchaseInfo.PurchaseId, purchaseInfo.ProductId)
 		if result == nil or result.ok ~= true or (result.mutated == true and result.saveOk ~= true) then
 			log_error("DE-WORLDSHOP GRANT_FAILED product=" .. tostring(purchaseInfo.ProductId)
@@ -46,7 +38,7 @@ script WorldShopEntitlementAdapterLogic extends Logic
 			result.duplicate == true and "DuplicateSuccess" or "Success")
 		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
 		if bridge ~= nil and result.payloadJson ~= nil and result.payloadJson ~= "" then
-			bridge:ReceiveResult("WorldShopCrystal", true, "OK", "",
+			bridge:SendLegacyResult("WorldShopCrystal", true, "OK", "",
 				result.payloadJson, result.version or 0, purchaseInfo.UserId)
 		end
 		log("DE-WORLDSHOP GRANT_OK product=" .. tostring(purchaseInfo.ProductId)

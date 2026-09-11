@@ -28,14 +28,54 @@ script TransferMarketApplicationLogic extends Logic
 			if not loaded.ok then
 				return loaded
 			end
-			local state = _TransferMarketLogic:NormalizeState(loaded.state)
+			local state = _TransferMarketLogic:NormalizeState(_TransferMarketStorageLogic:CloneJsonTable(loaded.state))
+			if action == "RESERVE_RELEASE" then
+				local key = _TransferMarketStorageLogic:RetiredReleaseKey(args.sellerProfileCode, args.operationId)
+				local prior = _TransferMarketStorageLogic:ReadRetiredRecord(args.sellerProfileCode, key)
+				if not prior.ok then return prior end
+				if not prior.missing then return { ok = false, code = "OPERATION_ALREADY_TERMINAL" } end
+			end
+			if action == "RECONCILE_RELEASES" then
+				args.retiredCommittedIds = {}
+				for listingId, _ in pairs(args.committedIds or {}) do
+					if state.listings[listingId] == nil then
+						local prior = _TransferMarketStorageLogic:ReadRetiredRecord("", "retired:" .. listingId)
+						if not prior.ok then return prior end
+						if not prior.missing and prior.record.sellerProfileCode == args.profileCode then
+							args.retiredCommittedIds[listingId] = true
+						end
+					end
+				end
+			end
+			-- Archive only terminal facts already committed in the loaded CAS version.
+			local retired = _TransferMarketLogic:PlanRetiredListings(state)
 			local result = _TransferMarketLogic:ApplyAction(state, action, args, nowUtcMs)
 			result.state = result.state or state
 			result.durable = loaded.durable == true
+			if action ~= "BID" and action ~= "RESERVE_RELEASE" then
+				local archived = _TransferMarketStorageLogic:ArchiveRetiredRecords(retired)
+				if not archived.ok then return archived end
+				if _TransferMarketLogic:CompactRetiredState(result.state, retired, nowUtcMs) then result.mutated = true end
+			end
 			if not result.mutated then
 				return result
 			end
-			local saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
+			local saved = nil
+			if action == "RECONCILE_RELEASES" then
+				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, result.state)
+			else
+				saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
+			end
+			if action == "BID" and saved.capacity == true then
+				-- Change the exact CAS token before refunding; an older timed-out bid cannot commit afterwards.
+				local fence = _TransferMarketLogic:NormalizeState(loaded.state)
+				fence.version = fence.version + 1
+				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, fence)
+				if saved.ok then
+					log("DE-MARKET BID_CAPACITY_FENCED")
+					return { ok = false, code = "MARKET_STORAGE_CAPACITY", bidRecorded = true, durable = saved.durable }
+				end
+			end
 			if saved.ok then
 				result.durable = saved.durable == true
 				result.attempts = attempt
@@ -54,34 +94,39 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReconcileReleaseOutbox(Entity owner)
-		-- Executes reconcile release outbox and returns a stable operation result.
+		-- Complete every yielding global activation before capturing the local rollback snapshot.
 		local pending = owner:GetComponent("script.PendingJobComponent")
+		if pending == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded
+			or coordinator == nil or coordinator.WriteInProgress then
+			return { ok = false, code = "LOAD_NOT_READY", reconciled = 0 }
+		end
+		local committedIds = {}
+		for _, entry in ipairs(pending:GetMarketReleaseOutbox()) do committedIds[entry.listingId] = true end
+		local recovered = self:ExecuteMarketCommand("RECONCILE_RELEASES", {
+			profileCode = owner.PlayerComponent.ProfileCode, committedIds = committedIds })
+		if not recovered.ok then return { ok = false, code = recovered.code, reconciled = 0 } end
+		local activatedIds = recovered.activatedIds or {}
+		if (recovered.cancelled or 0) > 0 then
+			log("DE-MARKET RELEASE_ORPHANS_REMOVED count=" .. tostring(recovered.cancelled))
+		end
+		if #activatedIds == 0 then return { ok = true, code = "OK", reconciled = 0 } end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
-		if not unitOfWork.ok then
-			return { ok = false, code = unitOfWork.code, reconciled = 0 }
-		end
-		local reconciled = 0
-		for _, entry in ipairs(pending:GetMarketReleaseOutbox()) do
-			local activated = self:ExecuteMarketCommand("ACTIVATE_RELEASE", { listingId = entry.listingId })
-			if activated.ok then
-				local ack = pending:AckMarketRelease(entry.listingId, "market-release-reconcile:" .. entry.listingId)
-				if ack.ok then
-					reconciled += 1
-				end
-			else
-				log_warning("DE-MARKET RELEASE_RECONCILE_PENDING listing=" .. entry.listingId .. " code=" .. activated.code)
+		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code, reconciled = 0 } end
+		for _, listingId in ipairs(activatedIds) do
+			local ack = pending:AckMarketRelease(listingId, "market-release-reconcile:" .. listingId)
+			if not ack.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return { ok = false, code = ack.code, reconciled = 0 }
 			end
 		end
-		if reconciled > 0 then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "MARKET_RELEASE_OUTBOX_RECONCILE", saveAll = true, forceSave = false })
-			if not committed.ok then
-				return { ok = false, code = "MARKET_RELEASE_OUTBOX_SAVE_FAILED", reconciled = reconciled }
-			end
-		end
-		return { ok = true, code = "OK", reconciled = reconciled }
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "MARKET_RELEASE_OUTBOX_RECONCILE", forceSave = false })
+		return { ok = committed.ok, code = committed.code, reconciled = committed.ok and #activatedIds or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -237,49 +282,19 @@ script TransferMarketApplicationLogic extends Logic
 			return { ok = false, code = payout.code }
 		end
 		local releaseCommitted = _PersistenceUnitOfWorkLogic:Commit(releaseUnitOfWork,
-			{ reason = "MARKET_RELEASE", saveAll = true, forceSave = false })
+			{ reason = "MARKET_RELEASE", forceSave = false })
 		if not releaseCommitted.ok then
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			-- A timeout may have committed the outbox; cancelling the listing would lose the character.
 			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
 		end
 		return { ok = true, payout = payout, releaseUnitOfWork = releaseUnitOfWork }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReleaseCharacter_ActivateListing(Entity owner, string listingId, table reserved, table releaseUnitOfWork, string profileCode)
+	method table ReleaseCharacter_ActivateListing(string listingId)
+		-- A committed release is irreversible here: retain its outbox across uncertain activation results.
 		local activated = self:ExecuteMarketCommand("ACTIVATE_RELEASE", { listingId = listingId })
-		if not activated.ok then
-			local isListingConfirmed = false
-			local check = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
-			if check.ok then
-				for _, publicListing in ipairs(check.market.listings or {}) do
-					if publicListing.listingId == listingId then
-						isListingConfirmed = true
-						break
-					end
-				end
-			end
-			if not isListingConfirmed then
-				local recoveryUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-					{ target = owner:GetComponent("script.CharacterDataComponent"),
-						domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
-					{ target = owner:GetComponent("script.PendingJobComponent"),
-						domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-					{ target = owner:GetComponent("script.PlayerResourceComponent"),
-						domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-				})
-				local restored = false
-				if recoveryUnitOfWork.ok then
-					_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-					local recoveryCommitted = _PersistenceUnitOfWorkLogic:Commit(recoveryUnitOfWork,
-						{ reason = "MARKET_RELEASE_ACTIVATE_ROLLBACK", saveAll = true, forceSave = false })
-					restored = recoveryCommitted.ok
-				end
-				self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-				return { ok = false, code = restored and activated.code or "MARKET_RELEASE_RECOVERY_REQUIRED" }
-			end
-			activated = { ok = true, listing = reserved.listing }
-		end
+		if not activated.ok then return { ok = false, code = "MARKET_RELEASE_ACTIVATION_PENDING" } end
 		return { ok = true, listing = activated.listing }
 	end
 
@@ -297,10 +312,12 @@ script TransferMarketApplicationLogic extends Logic
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local reserved = self:ExecuteMarketCommand("RESERVE_RELEASE", { listingId = listingId,
 			sellerProfileCode = profileCode, sellerExpeditionName = self:ExpeditionName(owner),
-			character = snapshot, operationId = clientActionId })
+			character = snapshot, operationId = "release:" .. profileCode .. ":" .. clientActionId,
+			releaseFingerprint = _HttpService:JSONEncode({ profileCode, characterId, expectedVersion }) })
 		if not reserved.ok then
 			return self:Result(false, reserved.code, nil)
 		end
+		listingId = reserved.listing.listingId
 		local confirmed = self:ValidateReleaseEligibility(owner, characterId)
 		if not confirmed.ok then
 			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
@@ -311,7 +328,7 @@ script TransferMarketApplicationLogic extends Logic
 		if not committed.ok then
 			return self:Result(false, committed.code, nil)
 		end
-		local activated = self:ReleaseCharacter_ActivateListing(owner, listingId, reserved, committed.releaseUnitOfWork, profileCode)
+		local activated = self:ReleaseCharacter_ActivateListing(listingId)
 		if not activated.ok then
 			return self:Result(false, activated.code, nil)
 		end
@@ -323,7 +340,7 @@ script TransferMarketApplicationLogic extends Logic
 			local outboxAck = pending:AckMarketRelease(listingId, "market-release-ack:" .. listingId)
 			if outboxAck.mutated then
 				local ackCommitted = _PersistenceUnitOfWorkLogic:Commit(ackUnitOfWork,
-					{ reason = "MARKET_RELEASE_OUTBOX_ACK", saveAll = true, forceSave = false })
+					{ reason = "MARKET_RELEASE_OUTBOX_ACK", forceSave = false })
 				if not ackCommitted.ok then
 					log_warning("DE-MARKET OUTBOX_ACK_DEFERRED listing=" .. listingId)
 				end
@@ -358,6 +375,11 @@ script TransferMarketApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { mutated = false, claimedIds = ids }
 		end
+		for operationId, receipt in pairs(resources:GetData().appliedOps or {}) do
+			if type(receipt) == "table" and receipt.marketAckPending == true then
+				ids[operationId], hasIds = true, true
+			end
+		end
 		for _, refund in ipairs(entitlements.refunds or {}) do
 			local result = resources:AddGoldOnce(refund.entitlementId, refund.amount)
 			if result.ok then
@@ -387,10 +409,9 @@ script TransferMarketApplicationLogic extends Logic
 		end
 		if hasIds then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "MARKET_ENTITLEMENTS", saveAll = true, forceSave = false })
+				{ reason = "MARKET_ENTITLEMENTS", forceSave = false })
 			if committed.ok then
-				self:ExecuteMarketCommand("ACK_ENTITLEMENTS", {
-				profileCode = owner.PlayerComponent.ProfileCode, ids = ids })
+				self:AcknowledgeEntitlements(owner, ids)
 			end
 		elseif mutated then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -400,7 +421,9 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table QueryMarket(Entity owner)
-		-- Executes query market and returns a stable operation result.
+		-- Recover incomplete bids before presenting balances or claiming market refunds.
+		local recovered = self:ReconcileBids(owner)
+		if not recovered.ok then return self:Result(false, recovered.code, nil) end
 		self:ReconcileReleaseOutbox(owner)
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local first = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
@@ -418,75 +441,65 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PlaceBid(Entity owner, string listingId, integer amount, string clientActionId)
-		-- Executes place bid and returns a stable operation result.
-		self:ReconcileReleaseOutbox(owner)
-		local profileCode = owner.PlayerComponent.ProfileCode
-		local query = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
-		if not query.ok then
-			return self:Result(false, query.code, nil)
+		-- Bind retries to the complete bid, then persist a server-generated command before sending it.
+		if not _CoreSchemaLogic:IsOperationId(clientActionId) or not _CoreSchemaLogic:IsStableId(listingId)
+			or not _CoreSchemaLogic:IsFiniteInteger(amount, 1, _TransferMarketLogic:Rule("BID_AMOUNT_MAX")) then
+			return self:Result(false, "BID_AMOUNT_INVALID", nil)
 		end
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local key = "market-bid:" .. clientActionId
+		local fingerprint = _HttpService:JSONEncode({ profileCode, listingId, amount })
+		local existing = resources:GetData().financialOps[key]
+		if existing ~= nil and existing.fingerprint ~= fingerprint then
+			return self:Result(false, "OPERATION_FINGERPRINT_CONFLICT", nil)
+		end
+		local recovered = self:ReconcileBids(owner)
+		if not recovered.ok then return self:Result(false, recovered.code, nil) end
+		existing = resources:GetData().financialOps[key]
+		if existing ~= nil then
+			if existing.status == "COMMITTED" then return self:QueryMarket(owner) end
+			return self:Result(false, existing.resultCode or "MARKET_BID_PENDING", nil)
+		end
+		local query = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
+		if not query.ok then return self:Result(false, query.code, nil) end
 		self:SyncEntitlements(owner, query)
 		local target = nil
 		for _, listing in ipairs(query.market.listings or {}) do
-			if listing.listingId == listingId then
-				target = listing
-				break
-			end
+			if listing.listingId == listingId then target = listing break end
 		end
-		if target == nil then
-			return self:Result(false, "LISTING_NOT_AVAILABLE", nil)
-		end
-		if amount < target.minimumBid then
-			return self:Result(false, "BID_AMOUNT_INVALID", { minimumBid = target.minimumBid })
-		end
+		if target == nil then return self:Result(false, "LISTING_NOT_AVAILABLE", nil) end
+		if amount < target.minimumBid then return self:Result(false, "BID_AMOUNT_INVALID", nil) end
 		local debit = target.myHighestBid and (amount - target.currentBid) or amount
-		if debit <= 0 then
-			return self:Result(false, "BID_AMOUNT_INVALID", nil)
-		end
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local debitUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local intent = { operationId = "bid:" .. _UtilLogic:NewGuid(), fingerprint = fingerprint,
+			profileCode = profileCode, listingId = listingId, amount = amount, debit = debit,
+			clientActionId = clientActionId, expeditionName = self:ExpeditionName(owner) }
+		local prepared = self:PrepareBid(intent)
+		if not prepared.ok then return self:Result(false, prepared.code, nil) end
+		intent.marketVersion = prepared.marketVersion
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not debitUnitOfWork.ok then
-			return self:Result(false, "MARKET_BID_SAVE_FAILED", nil)
+		if not unitOfWork.ok then return self:Result(false, unitOfWork.code, nil) end
+		local spent = resources:BeginMarketBid(clientActionId, intent)
+		if not spent.ok then return self:Result(false, spent.code, nil) end
+		local saved = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "MARKET_BID_DEBIT", forceSave = false })
+		if not saved.ok then return self:Result(false, "MARKET_BID_SAVE_FAILED", nil) end
+		recovered = self:ReconcileBids(owner)
+		if not recovered.ok then return self:Result(false, recovered.code, nil) end
+		existing = resources:GetData().financialOps[key]
+		if existing == nil or existing.status ~= "COMMITTED" then
+			return self:Result(false, existing ~= nil and existing.resultCode or "MARKET_BID_PENDING", nil)
 		end
-		local spent = resources:SpendGoldOnce("market-bid-debit:" .. clientActionId, debit)
-		if not spent.ok then
-			return self:Result(false, spent.code, { minimumBid = target.minimumBid, gold = spent.gold })
-		end
-		local debitCommitted = _PersistenceUnitOfWorkLogic:Commit(debitUnitOfWork,
-			{ reason = "MARKET_BID_DEBIT", saveAll = true, forceSave = false })
-		if not debitCommitted.ok then
-			return self:Result(false, "MARKET_BID_SAVE_FAILED", nil)
-		end
-		local bid = self:ExecuteMarketCommand("BID", { listingId = listingId,
-			bidderProfileCode = profileCode, bidderExpeditionName = self:ExpeditionName(owner),
-			amount = amount, expectedDebit = debit, operationId = clientActionId })
-		if not bid.ok then
-			local refundUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-			})
-			if refundUnitOfWork.ok then
-				local refund = resources:AddGoldOnce("market-bid-rollback:" .. clientActionId, debit)
-				if refund.ok and refund.mutated then
-					local refundCommitted = _PersistenceUnitOfWorkLogic:Commit(refundUnitOfWork,
-						{ reason = "MARKET_BID_ROLLBACK", saveAll = true, forceSave = false })
-					if not refundCommitted.ok then
-						log_error("DE-MARKET BID_ROLLBACK_SAVE_FAILED listing=" .. listingId)
-					end
-				end
-			else
-				log_error("DE-MARKET BID_ROLLBACK_UOW_FAILED listing=" .. listingId)
-			end
-			return self:Result(false, bid.code, { minimumBid = bid.minimumBid or 0 })
-		end
-		log("DE-MARKET BID listing=" .. listingId .. " amount=" .. tostring(amount) .. " debit=" .. tostring(debit))
 		return self:QueryMarket(owner)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table QueryMailbox(Entity owner)
-		-- Executes query mailbox and returns a stable operation result.
+		-- Recover incomplete bid decisions before processing shared entitlements.
+		local recovered = self:ReconcileBids(owner)
+		if not recovered.ok then return self:Result(false, recovered.code, nil) end
 		self:ReconcileReleaseOutbox(owner)
 		local result = self:ExecuteMarketCommand("REFRESH", { profileCode = owner.PlayerComponent.ProfileCode })
 		if not result.ok then
@@ -503,6 +516,96 @@ script TransferMarketApplicationLogic extends Logic
 		local result = self:ExecuteMarketCommand("READ_MAIL", {
 			profileCode = owner.PlayerComponent.ProfileCode, mailId = mailId })
 		return self:MailboxResult(result.ok, result.code, result.mailbox)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReconcileBids(Entity owner)
+		-- Login and market reads resume persisted work; no client retry payload is needed for recovery.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local data = resources ~= nil and resources:GetData() or nil
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local entries = _MasterDataValueLogic:CopyValue(data.financialOps)
+		for key, entry in pairs(entries or {}) do
+			if type(entry) == "table" and entry.kind == "MARKET_BID"
+				and (entry.status == "DEBITED" or entry.marketAckPending == true) then
+				local result = self:ReconcileOneBid(owner, key, entry)
+				if not result.ok then return result end
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReconcileOneBid(Entity owner, string key, table entry)
+		-- A failed/timeout CAS stays pending until a receipt or confirmed revision fence proves the outcome.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if entry.profileCode ~= owner.PlayerComponent.ProfileCode then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+		end
+		if entry.status == "DEBITED" then
+			local bid = self:ExecuteMarketCommand("BID", self:BidArguments(entry))
+			if bid.bidRecorded ~= true then return { ok = false, code = "MARKET_BID_PENDING" } end
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			})
+			if not unitOfWork.ok then return { ok = false, code = "MARKET_BID_PENDING" } end
+			local result = resources:ResolveMarketBid(key, entry.fingerprint, bid.ok == true, bid.code)
+			if not result.ok then return result end
+			local saved = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "MARKET_BID_RESOLVE", forceSave = false })
+			if not saved.ok then return { ok = false, code = "MARKET_BID_PENDING" } end
+		end
+		local acknowledged = self:ExecuteMarketCommand("ACK_BID", {
+			operationId = entry.operationId, fingerprint = entry.fingerprint, profileCode = entry.profileCode })
+		if not acknowledged.ok then return { ok = false, code = "MARKET_BID_PENDING" } end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then return { ok = false, code = "MARKET_BID_PENDING" } end
+		local result = resources:AcknowledgeMarketBid(key, entry.fingerprint)
+		if not result.ok then return result end
+		local saved = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "MARKET_BID_ACK", forceSave = false })
+		return { ok = saved.ok, code = saved.ok and "OK" or "MARKET_BID_PENDING" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeEntitlements(Entity owner, table ids)
+		-- Failed acknowledgements leave refund receipt pins recoverable on the next market read.
+		local ack = self:ExecuteMarketCommand("ACK_ENTITLEMENTS", { profileCode = owner.PlayerComponent.ProfileCode, ids = ids })
+		if not ack.ok then return ack end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then return unitOfWork end
+		resources:AcknowledgeMarketRefunds(ids)
+		return _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "MARKET_REFUND_ACK", forceSave = false })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BidArguments(table entry)
+		-- Replays the server-owned intent, including the immutable market revision captured before debit.
+		return { listingId = entry.listingId, bidderProfileCode = entry.profileCode,
+			bidderExpeditionName = entry.expeditionName, amount = entry.amount, expectedDebit = entry.debit,
+			operationId = entry.operationId, fingerprint = entry.fingerprint, expectedMarketVersion = entry.marketVersion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareBid(table intent)
+		-- Simulate the complete bid before touching gold; bind the eventual CAS to this market revision.
+		local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
+		if not loaded.ok then return loaded end
+		local state = _TransferMarketLogic:NormalizeState(loaded.state)
+		local version = state.version
+		local result = _TransferMarketLogic:ApplyAction(state, "BID", self:BidArguments(intent), DateTime.UtcNow.Elapsed)
+		if not result.ok then return result end
+		if not _TransferMarketStorageLogic:CanStoreBidState(result.state) then
+			log_warning("DE-MARKET BID_CAPACITY_REJECTED_BEFORE_DEBIT")
+			return { ok = false, code = "MARKET_STORAGE_CAPACITY" }
+		end
+		return { ok = true, code = "OK", marketVersion = version }
 	end
 
 end

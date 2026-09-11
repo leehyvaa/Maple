@@ -81,7 +81,7 @@ script AutoSnapshotRetentionLogic extends Logic
 		local frozen = job.dispatchSnapshot or job.snapshot or {}
 		local detailedInput = { schemaVersion = 1, explorationId = job.jobId, userPartyId = job.snapshot.squadId,
 			dungeonId = job.dungeonId, nodeMapId = job.nodeMapId, directive = job.directive,
-			startedAtUtcMs = job.startedAtUtcMs, completeAtUtcMs = job.completeAtUtcMs, seed = job.seed,
+			startedAtUtcMs = job.startedAtUtcMs, seed = job.seed,
 			partySnapshot = frozen.combatants, rivalRoster = frozen.rivalRoster,
 			dungeonLayout = frozen.dungeonLayout, equipmentSkillSummary = frozen.equipmentSkillSummary,
 			environmentSnapshot = frozen.environmentSnapshot,
@@ -164,9 +164,16 @@ script AutoSnapshotRetentionLogic extends Logic
 		for _, row in ipairs(trace or {}) do
 			if type(row) == "table" then
 				if row.partyId == playerPartyId then
-					table.insert(scrubbed, _MasterDataValueLogic:CopyValue(row))
+					local safeRow = _MasterDataValueLogic:CopyValue(row)
+					if safeRow.resourceSnapshot ~= nil and safeRow.resourceSnapshot.partyId ~= playerPartyId then
+						safeRow.resourceSnapshot = nil
+					end
+					table.insert(scrubbed, safeRow)
 				elseif row.traceKind ~= "AUTO_DECISION" then
 					local safeRow = _MasterDataValueLogic:CopyValue(row)
+					if safeRow.resourceSnapshot ~= nil and safeRow.resourceSnapshot.partyId ~= playerPartyId then
+						safeRow.resourceSnapshot = nil
+					end
 					if safeRow.traceKind == "MOVE_PARTY" then
 						safeRow.command = "MOVE_PARTY"
 						if safeRow.argument == nil or safeRow.argument == "" then
@@ -215,6 +222,10 @@ script AutoSnapshotRetentionLogic extends Logic
 			return nil
 		end
 		local load = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
+		if load.ok and type(load.value) == "table" then
+			_DungeonResultReportLogic:PruneRetiredFields(load.value.report)
+			_DungeonResultReportLogic:PruneRetiredFields(load.value.resultSummary)
+		end
 		return load.ok and load.value or nil
 	end
 

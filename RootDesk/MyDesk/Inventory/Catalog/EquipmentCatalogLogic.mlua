@@ -231,7 +231,7 @@ script EquipmentCatalogLogic extends Logic
 			if entry.slot == "WEAPON" then
 				if (entry.damage_type ~= "physical" and entry.damage_type ~= "magic")
 					or (entry.element ~= "none" and entry.element ~= "fire" and entry.element ~= "ice"
-						and entry.element ~= "electric" and entry.element ~= "poison")
+						and entry.element ~= "wind" and entry.element ~= "earth")
 					or (entry.attack or 0) <= 0 or (entry.base_attack_interval_sec or 0) <= 0
 					or (entry.range or 0) <= 0 or (entry.critical_rate or -1) < 0 or entry.critical_rate > 1
 					or (entry.element_ratio or -1) < 0 or entry.element_ratio > 1 then
@@ -257,8 +257,8 @@ script EquipmentCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ElementKey(string element)
 		-- Performs element key within the script's declared authority.
-		element = string.upper(element or "")
-		if element == "FIRE" or element == "ICE" or element == "ELECTRIC" or element == "POISON" then
+		element = _CombatFormulaLogic:NormalizeElementKey(element)
+		if element == "FIRE" or element == "ICE" or element == "WIND" or element == "EARTH" then
 			return element
 		end
 		return ""
@@ -316,7 +316,7 @@ script EquipmentCatalogLogic extends Logic
 		local bonuses = {
 			str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0, attack = 0, magic = 0,
 			criticalBp = 0, physicalReductionBp = 0, magicReductionBp = 0, statusReductionBp = 0,
-			elementResistBp = { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 }
+			elementResistBp = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 }
 		}
 		if entry.slot == "WEAPON" then
 			if entry.damage_type == "magic" then

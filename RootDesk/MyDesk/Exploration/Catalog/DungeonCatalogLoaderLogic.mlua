@@ -4,7 +4,7 @@ script DungeonCatalogLoaderLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that the catalog loader is registered before catalog validation starts.
-		log("DE-ARCH DUNGEON_CATALOG_LOADER_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH DUNGEON_CATALOG_LOADER_READY") end
 	end
 
 
@@ -210,7 +210,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			local seen = {}
 			for _, poolEntry in ipairs(rows) do
 				local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(poolEntry.monsterId)
-				if definition == nil or definition.themeId ~= dungeon.themeId or seen[poolEntry.monsterId] then
+				if definition == nil or seen[poolEntry.monsterId] then
 					return _ValidationResultLogic:Fail("DE-DATA MONSTER_POOL_REF_INVALID:" .. dungeonId, "", 0, "")
 				end
 				seen[poolEntry.monsterId] = true
@@ -228,10 +228,10 @@ script DungeonCatalogLoaderLogic extends Logic
 			if graphError ~= "" then
 				return _ValidationResultLogic:Fail("DE-DATA " .. graphError .. ":" .. graphId, "", 0, "")
 			end
-			if not Environment:IsPublishedPlay() then log("DE-GRAPH_LAYOUT graph=" .. tostring(graphId)
+			if not Environment:IsPublishedPlay() then if _DiagnosticLogLogic:ShouldLogServer("GRAPH") then log("DE-GRAPH_LAYOUT graph=" .. tostring(graphId)
 				.. " nodes=" .. tostring(graph.nodeCount)
 				.. " starts=" .. tostring(#(graph.startOrder or {}))
-				.. " source=AUTHORED") end
+				.. " source=AUTHORED") end end
 		end
 		for _, dungeonId in ipairs(dungeonOrder) do
 			local dungeon = dungeonsById[dungeonId]

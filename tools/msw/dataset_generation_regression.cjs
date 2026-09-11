@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const support = require("./builders/dataset_generation_support.cjs");
+const { execFileSync } = require("node:child_process");
 
 // W10 compatibility oracle: the pre-change physical-line parser. This intentionally
 // does not support multiline cells; use it only for the existing single-line corpus.
@@ -35,6 +36,11 @@ function runRegression() {
   }
   const { parseCsvText, parseCsvLine, serializeCsv, existingTextFormat } = support;
   const shape = ({ headers, rows }) => ({ headers, rows });
+
+  test("loading builder preserves multiline locales and supports read-only generation", () => {
+    execFileSync(process.execPath, ["--test", path.join(__dirname,"tests/loading_catalog_generation.test.cjs")],
+      {encoding:"utf8"});
+  });
 
   test("literal multiline records preserve LF, CRLF, CR and escaped quotes", () => {
     const input = '\uFEFFid,text,empty\r\none,"첫째\n둘째\r\n셋째\r넷째, ""인용""",\r\ntwo,끝,\r\n';

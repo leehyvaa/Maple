@@ -225,10 +225,15 @@ script AudioCueLogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "AUDIO_SETTINGS")
 		if payload == nil then return end
-		self.MasterVolume = math.max(0, math.min(1, tonumber(payload.masterVolume) or 1))
-		self.SFXVolume = math.max(0, math.min(1, tonumber(payload.sfxVolume) or 1))
-		self.SettingsReady = payload.loaded == true
-		self:OnSFXVolumeChanged()
+		local nextMaster = math.max(0, math.min(1, tonumber(payload.masterVolume) or 1))
+		local nextSFX = math.max(0, math.min(1, tonumber(payload.sfxVolume) or 1))
+		local nextReady = payload.loaded == true
+		local changed = self.MasterVolume ~= nextMaster or self.SFXVolume ~= nextSFX
+			or self.SettingsReady ~= nextReady
+		self.MasterVolume = nextMaster
+		self.SFXVolume = nextSFX
+		self.SettingsReady = nextReady
+		if changed then self:OnSFXVolumeChanged() end
 	end
 
 	@ExecSpace("ClientOnly")

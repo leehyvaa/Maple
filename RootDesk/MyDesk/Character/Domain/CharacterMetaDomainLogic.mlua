@@ -138,11 +138,8 @@ script CharacterMetaDomainLogic extends Logic
 			data.characterMeta = { schemaVersion = 1, rosterBaseCapacity = baseCapacity, rosterExtraSlots = 0,
 				processedRuns = { schemaVersion = 1 }, processedRunOrder = { "__ORDER_SENTINEL__" },
 				lastClaimedManualRunId = "", lastSettledAutoRunIds = { schemaVersion = 1 },
-				bonds = { schemaVersion = 1 },
-					hallOfFame = { schemaVersion = 1,
-					entries = { schemaVersion = 1 },
-					order = { "__ORDER_SENTINEL__" },
-					passiveBp = 0 },
+				retiredCareers = { schemaVersion = 1, entries = { schemaVersion = 1 },
+					order = { "__ORDER_SENTINEL__" } },
 				retirementSnapshots = { schemaVersion = 1 },
 					appliedOps = { schemaVersion = 1 },
 					appliedOpOrder = { "__ORDER_SENTINEL__" } }
@@ -160,22 +157,15 @@ script CharacterMetaDomainLogic extends Logic
 		end
 		meta.lastClaimedManualRunId = meta.lastClaimedManualRunId or ""
 		meta.lastSettledAutoRunIds = meta.lastSettledAutoRunIds or { schemaVersion = 1 }
-		meta.bonds = meta.bonds or { schemaVersion = 1 }
-		if meta.lastSpecialBondDialogues ~= nil and #meta.lastSpecialBondDialogues == 0 then
+		-- Discard retired pair-progression fields from older saves; never recreate them.
+		if meta.bonds ~= nil or meta.lastSpecialBondDialogues ~= nil then
+			meta.bonds = nil
 			meta.lastSpecialBondDialogues = nil
 			changed = true
 		end
-		meta.hallOfFame = meta.hallOfFame or { schemaVersion = 1,
-			entries = { schemaVersion = 1 },
-			order = { "__ORDER_SENTINEL__" },
-			passiveBp = 0 }
-		meta.hallOfFame.entries = meta.hallOfFame.entries or { schemaVersion = 1 }
-		meta.hallOfFame.order = meta.hallOfFame.order or { "__ORDER_SENTINEL__" }
-		if meta.hallOfFame.order[1] ~= "__ORDER_SENTINEL__" then
-			table.insert(meta.hallOfFame.order, 1, "__ORDER_SENTINEL__")
+		if self:NormalizeCareerArchive(meta) then
 			changed = true
 		end
-		meta.hallOfFame.passiveBp = meta.hallOfFame.passiveBp or 0
 		meta.retirementSnapshots = meta.retirementSnapshots or { schemaVersion = 1 }
 		meta.appliedOps = meta.appliedOps or { schemaVersion = 1 }
 		meta.appliedOpOrder = meta.appliedOpOrder or { "__ORDER_SENTINEL__" }
@@ -224,6 +214,13 @@ script CharacterMetaDomainLogic extends Logic
 		for _, character in ipairs(data.characters or {}) do
 			if self:NormalizeCharacter(character, ownerProfileCode) then
 				changed = true
+			end
+		end
+		for _, entries in ipairs({ meta.retiredCareers.entries, meta.retirementSnapshots }) do
+			for _, character in pairs(entries) do
+				if type(character) == "table" and _CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(character) then
+					changed = true
+				end
 			end
 		end
 		if self:DeduplicateGeneratedNames(data, ownerProfileCode) then
@@ -283,42 +280,12 @@ script CharacterMetaDomainLogic extends Logic
 		return { ok = true, code = "OK", current = current, capacity = capacity }
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer RelationshipLevel(integer points)
-		-- Maps relationship points to the five non-combat story tiers.
-		return _CharacterRelationshipCatalogLogic:RelationshipLevel(points)
-	end
 
-	@ExecSpace("ServerOnly")
-	method integer ApplyRelationshipGain(table recordIn, integer basePoints, integer passiveBp)
-		local record = recordIn
-		-- Applies Hall-of-Fame relationship acceleration through a deterministic fractional carry.
-		local scale = _CharacterRelationshipCatalogLogic:GetInteger("RELATIONSHIP_CARRY_SCALE")
-		local passiveDivisor = _CharacterRelationshipCatalogLogic:GetInteger("PASSIVE_BP_TO_MILLI_DIVISOR")
-		if scale < 1 or passiveDivisor < 1 then
-			return 0
-		end
-		local carry = (record.relationshipCarryMilli or 0) + math.max(0, basePoints) * scale
-			+ math.floor(math.max(0, basePoints) * math.max(0, passiveBp) / passiveDivisor)
-		local gained = math.floor(carry / scale)
-		record.relationshipCarryMilli = carry % scale
-		record.points = (record.points or 0) + gained
-		record.level = self:RelationshipLevel(record.points)
-		return gained
-	end
 
-	@ExecSpace("ServerOnly")
-	method string PairKey(string firstId, string secondId)
-		-- Returns one canonical key for a character pair regardless of party order.
-		if firstId < secondId then
-			return firstId .. "|" .. secondId
-		end
-		return secondId .. "|" .. firstId
-	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkRunProcessed(table meta, string runId)
-		-- Records a bounded idempotency key after all career and relationship changes are applied.
+		-- Records a bounded idempotency key after all career and loyalty changes are applied.
 		meta.processedRuns[runId] = true
 		table.insert(meta.processedRunOrder, runId)
 		local historyLimit = _CharacterRelationshipCatalogLogic:GetInteger("PROCESSED_RUN_HISTORY_LIMIT")
@@ -333,7 +300,7 @@ script CharacterMetaDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ProcessExpedition(table data, table facts)
-		-- Applies one claimed manual or settled automatic expedition to careers, favorability, and pair bonds.
+		-- Applies one claimed manual or settled automatic expedition to careers and player-to-character loyalty.
 		return _CharacterMetaDomainSupportLogic:BuildProcessExpedition(data, facts).ok
 	end
 
@@ -414,6 +381,7 @@ script CharacterMetaDomainLogic extends Logic
 				and data.characterMeta.retirementSnapshots[jobId] == nil and byId[job.characterId] ~= nil then
 				local encodedSnapshot = _HttpService:JSONEncode(byId[job.characterId])
 				data.characterMeta.retirementSnapshots[jobId] = _HttpService:JSONDecode(encodedSnapshot)
+				_CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(data.characterMeta.retirementSnapshots[jobId])
 				changed = true
 			end
 		end
@@ -421,18 +389,61 @@ script CharacterMetaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsHallEligible(table character)
-		-- Requires meaningful growth or expedition accomplishments before memorial registration.
-		local career = character.career or {}
-		return (character.promotion or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_PROMOTION")
-			or (character.level or 1) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_LEVEL")
-			or (career.expeditionCount or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_EXPEDITIONS")
-			or (career.bossWins or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_BOSS_WINS")
+	method boolean NormalizeCareerArchive(table meta)
+		local changed = false
+		if meta.retiredCareers == nil then
+			meta.retiredCareers = { schemaVersion = 1, entries = { schemaVersion = 1 },
+				order = { "__ORDER_SENTINEL__" } }
+			changed = true
+		end
+		-- Preserve old memorial records, but discard its eligibility and passive fields.
+		if meta.hallOfFame ~= nil then
+			local legacy = meta.hallOfFame
+			for _, characterId in ipairs(legacy.order or {}) do
+				local entry = (legacy.entries or {})[characterId]
+				if type(entry) == "table" then self:PreserveRetiredCareer(meta, entry, entry.retiredAtUtcMs or 0) end
+			end
+			for _, entry in pairs(legacy.entries or {}) do
+				if type(entry) == "table" then self:PreserveRetiredCareer(meta, entry, entry.retiredAtUtcMs or 0) end
+			end
+			meta.hallOfFame = nil
+			changed = true
+		end
+		return changed
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ReconcileHallOfFame(table data, table pendingData)
-		-- Converts claimed retirement snapshots into immutable Hall-of-Fame entries and recalculates its passive.
+	method boolean PreserveRetiredCareer(table meta, table character, integer retiredAtUtcMs)
+		-- Keeps final career facts without persisting loyalty or legacy favorability.
+		local id = character.characterId or ""
+		if id == "" then return false end
+		local existing = meta.retiredCareers.entries[id]
+		local loyaltyChanged = existing ~= nil and _CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(existing)
+		if existing ~= nil and existing.career ~= nil and character.career == nil then
+			if (existing.retiredAtUtcMs or 0) == 0 and retiredAtUtcMs > 0 then
+				existing.retiredAtUtcMs = retiredAtUtcMs
+				return true
+			end
+			return loyaltyChanged
+		end
+		if existing ~= nil and not (existing.career == nil and character.career ~= nil)
+			and not ((existing.retiredAtUtcMs or 0) == 0 and retiredAtUtcMs > 0) then return loyaltyChanged end
+		local entry = { schemaVersion = 1, characterId = id, retired = true,
+			displayName = character.displayName or character.baseName or id,
+			baseName = character.baseName or character.displayName or id, nameSource = character.nameSource or "CUSTOM",
+			templateId = character.templateId or "", level = character.level or 1, promotion = character.promotion or 0,
+			personalityTag = character.personalityTag or "", appearance = character.appearance,
+			career = character.career, retiredAtUtcMs = retiredAtUtcMs }
+		meta.retiredCareers.entries[id] = _HttpService:JSONDecode(_HttpService:JSONEncode(entry))
+		local saved = meta.retiredCareers.entries[id]
+		if saved.career ~= nil then saved.career.relationshipCarryMilli = nil end
+		if existing == nil then table.insert(meta.retiredCareers.order, id) end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReconcileRetiredCareers(table data, table pendingData)
+		-- Every completed retirement keeps its final career; no achievement threshold or reward modifier.
 		if pendingData == nil or pendingData.lifecycle == nil then
 			return false
 		end
@@ -442,15 +453,8 @@ script CharacterMetaDomainLogic extends Logic
 			if jobId ~= "schemaVersion" then
 				local job = pendingData.lifecycle.jobs ~= nil and pendingData.lifecycle.jobs[jobId] or nil
 				if job ~= nil and job.state == "CLAIMED" then
-					if meta.hallOfFame.entries[snapshot.characterId] == nil and self:IsHallEligible(snapshot) then
-						meta.hallOfFame.entries[snapshot.characterId] = {
-							schemaVersion = 1, characterId = snapshot.characterId, displayName = snapshot.displayName,
-							templateId = snapshot.templateId or "", level = snapshot.level or 1, promotion = snapshot.promotion or 0,
-							personalityTag = snapshot.personalityTag or "", appearance = snapshot.appearance,
-							career = snapshot.career, retiredAtUtcMs = job.claimedAtUtcMs or DateTime.UtcNow.Elapsed }
-						table.insert(meta.hallOfFame.order, snapshot.characterId)
-						changed = true
-					end
+					self:PreserveRetiredCareer(meta, snapshot, job.claimedAtUtcMs or DateTime.UtcNow.Elapsed)
+					log("DE-CAREER RETIREMENT_ARCHIVED character=" .. snapshot.characterId)
 					meta.retirementSnapshots[jobId] = nil
 					changed = true
 				elseif job ~= nil and job.state == "CANCELLED" then
@@ -459,13 +463,10 @@ script CharacterMetaDomainLogic extends Logic
 				end
 			end
 		end
-		local count = math.max(0, #meta.hallOfFame.order - 1)
-		local passiveBp = math.min(
-			_CharacterRelationshipCatalogLogic:GetInteger("HALL_PASSIVE_MAX_BP"),
-			count * _CharacterRelationshipCatalogLogic:GetInteger("HALL_PASSIVE_PER_CHARACTER_BP"))
-		if passiveBp ~= meta.hallOfFame.passiveBp then
-			meta.hallOfFame.passiveBp = passiveBp
-			changed = true
+		for _, entry in pairs(pendingData.lifecycle.retirementRecords or {}) do
+			if type(entry) == "table" and self:PreserveRetiredCareer(meta, entry, entry.retiredAtUtcMs or 0) then
+				changed = true
+			end
 		end
 		return changed
 	end
@@ -567,14 +568,13 @@ script CharacterMetaDomainLogic extends Logic
 			return { ok = true, code = "OK", changed = false }
 		end
 		local normalized = self:NormalizeMeta(data, ownerProfileCode)
-		if normalized.meta.retirementSnapshots[jobId] ~= nil then
-			return { ok = true, code = "OK", changed = normalized.changed }
-		end
+		-- Refresh at claim time even if a prior screen visit captured an earlier snapshot.
 		local character = self:FindCharacter(data, job.characterId)
 		if character == nil then
 			return { ok = false, code = "CHARACTER_NOT_FOUND", changed = normalized.changed }
 		end
 		normalized.meta.retirementSnapshots[jobId] = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		_CharacterMetaDomainSupportLogic:ClearRetiredLoyalty(normalized.meta.retirementSnapshots[jobId])
 		log("DE-GDD09 RETIREMENT_SNAPSHOT_READY job=" .. jobId .. " character=" .. character.characterId)
 		return { ok = true, code = "OK", changed = true, characterId = character.characterId }
 	end

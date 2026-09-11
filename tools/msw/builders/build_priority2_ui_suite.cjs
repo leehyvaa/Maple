@@ -68,30 +68,8 @@ function recycler(b, path, header, itemKey) {
   text(b, "BannerRoot/SafeArea/Frame/MessageText", "", { anchor: "stretch", size: 29, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3 });
   b.write("ui/GMMessageBannerUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/LiveOps/UI/GMMessageBannerUILogic.mlua", props: { BannerRoot: "BannerRoot", MessageText: "BannerRoot/SafeArea/Frame/MessageText" } } });
 }
-{
-  const b = create("QuestAchievementUI"); shell(b, "ui.p2.objectives.title");
-  button(b, "ScreenRoot/SafeArea/Window/QuestTab", "ui.p2.objectives.quest", { anchor: "top-left", pos: [235, -125], rect_size: [240, 88] });
-  button(b, "ScreenRoot/SafeArea/Window/AchievementTab", "ui.p2.objectives.achievement", { anchor: "top-left", pos: [495, -125], rect_size: [240, 88] });
-  recycler(b, "ScreenRoot/SafeArea/Window/CategoryList", "ui.p2.objectives.category", "ui.p2.objectives.category_item"); b.patch("ScreenRoot/SafeArea/Window/CategoryList", { pos: [-570, -55], rect_size: [240, 500] });
-  recycler(b, "ScreenRoot/SafeArea/Window/ObjectiveList", "ui.p2.objectives.list", "ui.p2.objectives.item"); b.patch("ScreenRoot/SafeArea/Window/ObjectiveList", { pos: [-305, -55], rect_size: [270, 500] });
-  b.panel("ScreenRoot/SafeArea/Window/Detail", { pos: [330, -55], rect_size: [650, 500], color: "#FFF3D6", alpha: 1, raycast: true });
-  text(b, "ScreenRoot/SafeArea/Window/Detail/TitleText", "ui.p2.objectives.select", { anchor: "top-center", pos: [0, -45], rect_size: [570, 60], size: 32, bold: true, color: "#55351B" });
-  text(b, "ScreenRoot/SafeArea/Window/Detail/SeriesText", "", { anchor: "top-center", pos: [0, -112], rect_size: [560, 42], size: 21, color: "#8A5B22" });
-  text(b, "ScreenRoot/SafeArea/Window/Detail/DescriptionText", "", { anchor: "top-center", pos: [0, -150], rect_size: [560, 75], size: 24, color: "#4B3A28" });
-  b.sprite("ScreenRoot/SafeArea/Window/Detail/ProgressBar", { pos: [0, -35], rect_size: [520, 34], image_ruid: R.progressBack, color: "#FFFFFF", raycast: false });
-  b.sprite("ScreenRoot/SafeArea/Window/Detail/ProgressBar/Fill", { anchor: "stretch", image_ruid: R.progressEXP, color: "#FFFFFF", raycast: false });
-  b.patchComponent("ScreenRoot/SafeArea/Window/Detail/ProgressBar/Fill", "MOD.Core.SpriteGUIRendererComponent", { Type: 3, FillMethod: 0, FillAmount: 0 });
-  b.upsertComponent("/ui/QuestAchievementUI/ScreenRoot/SafeArea/Window/Detail/ProgressBar", "script.UIFilledProgressBar", { Value: 0, MaxValue: 1, RenderTextType: 0, UseAnimation: true, AnimationTime: 0.2 });
-  text(b, "ScreenRoot/SafeArea/Window/Detail/ProgressText", "", { pos: [0, -35], rect_size: [560, 50], size: 26, bold: true, color: "#6A4325" });
-  b.gridView("ScreenRoot/SafeArea/Window/Detail/RewardGrid", { pos: [0, -105], rect_size: [520, 96], color: "#F6E2B8", alpha: 0.72, raycast: true, total_count: 0, cell_size: { x: 160, y: 88 }, fixed_count: 3, fixed_type: 0, spacing: { x: 12, y: 0 }, padding: [0, 0, 0, 0], use_scroll: false });
-  button(b, "ScreenRoot/SafeArea/Window/Detail/RewardItemTemplate", "ui.p2.objectives.reward", { pos: [0, -105], rect_size: [160, 88], font_size: 24, enable: false });
-  button(b, "ScreenRoot/SafeArea/Window/Detail/AcceptButton", "ui.p2.objectives.accept", { anchor: "bottom-center", pos: [-225, 10], rect_size: [135, 88], image_ruid: R.ok, color: "#653122" });
-  button(b, "ScreenRoot/SafeArea/Window/Detail/AbandonButton", "ui.p2.objectives.abandon", { anchor: "bottom-center", pos: [-75, 10], rect_size: [135, 88] });
-  button(b, "ScreenRoot/SafeArea/Window/Detail/TrackButton", "ui.p2.objectives.track", { anchor: "bottom-center", pos: [75, 10], rect_size: [135, 88] });
-  button(b, "ScreenRoot/SafeArea/Window/Detail/ClaimButton", "ui.p2.objectives.claim", { anchor: "bottom-center", pos: [225, 10], rect_size: [135, 88], image_ruid: R.ok, color: "#653122" });
-  button(b, "ScreenRoot/SafeArea/Window/Detail/ClaimAllButton", "ui.p2.objectives.claim_all", { anchor: "bottom-right", pos: [-105, 105], rect_size: [185, 88], image_ruid: R.ok, color: "#653122" });
-  b.write("ui/QuestAchievementUI.ui", { lint: true, strict: true, bind: { mlua: "RootDesk/MyDesk/Objectives/UI/QuestAchievementUILogic.mlua", props: { ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/SafeArea/Window/CloseButton", QuestTab: "ScreenRoot/SafeArea/Window/QuestTab", AchievementTab: "ScreenRoot/SafeArea/Window/AchievementTab", CategoryRecyclerEntity: "ScreenRoot/SafeArea/Window/CategoryList", ObjectiveRecyclerEntity: "ScreenRoot/SafeArea/Window/ObjectiveList", TitleText: "ScreenRoot/SafeArea/Window/Detail/TitleText", SeriesText: "ScreenRoot/SafeArea/Window/Detail/SeriesText", DescriptionText: "ScreenRoot/SafeArea/Window/Detail/DescriptionText", ProgressBarEntity: "ScreenRoot/SafeArea/Window/Detail/ProgressBar", ProgressText: "ScreenRoot/SafeArea/Window/Detail/ProgressText", RewardGrid: "ScreenRoot/SafeArea/Window/Detail/RewardGrid", RewardItemTemplate: "ScreenRoot/SafeArea/Window/Detail/RewardItemTemplate", AcceptButton: "ScreenRoot/SafeArea/Window/Detail/AcceptButton", AbandonButton: "ScreenRoot/SafeArea/Window/Detail/AbandonButton", TrackButton: "ScreenRoot/SafeArea/Window/Detail/TrackButton", ClaimButton: "ScreenRoot/SafeArea/Window/Detail/ClaimButton", ClaimAllButton: "ScreenRoot/SafeArea/Window/Detail/ClaimAllButton", StatusText: "ScreenRoot/SafeArea/Window/StatusText" } } });
-}
+require("./build_objectives_ui.cjs").buildObjectivesUI();
+
 {
   const b = create("DialogUI");
   b.empty("ScreenRoot", { anchor: "stretch", enable: false });

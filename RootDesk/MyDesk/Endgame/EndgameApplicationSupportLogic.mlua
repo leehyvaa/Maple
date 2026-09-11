@@ -4,7 +4,7 @@ script EndgameApplicationSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that endgame application support is registered before endgame commands begin.
-		log("DE-ARCH ENDGAME_APPLICATION_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH ENDGAME_APPLICATION_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -42,7 +42,7 @@ script EndgameApplicationSupportLogic extends Logic
 		end
 		if debit.mutated then
 			local debitCommitted = _PersistenceUnitOfWorkLogic:Commit(debitUnitOfWork,
-				{ reason = "ALLIANCE_DONATION_DEBIT", saveAll = true, forceSave = false })
+				{ reason = "ALLIANCE_DONATION_DEBIT", forceSave = false })
 			if not debitCommitted.ok then
 				return { ok = false, code = "DONATION_DEBIT_SAVE_FAILED", retryable = true, personalSaveOk = false }
 			end
@@ -66,7 +66,7 @@ script EndgameApplicationSupportLogic extends Logic
 		local commitSaved = true
 		if commit.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(commitUnitOfWork,
-				{ reason = "ALLIANCE_DONATION_COMMIT", saveAll = true, forceSave = false })
+				{ reason = "ALLIANCE_DONATION_COMMIT", forceSave = false })
 			commitSaved = committed.ok
 		end
 		local safe = _EndgameAllianceCommandLogic:ToAllianceClientResult(rawResult, profileCode)
@@ -97,7 +97,7 @@ script EndgameApplicationSupportLogic extends Logic
 		local compensationSaved = compensation.ok
 		if compensation.ok and compensation.mutated then
 			local compensationCommitted = _PersistenceUnitOfWorkLogic:Commit(compensationUnitOfWork,
-				{ reason = "ALLIANCE_DONATION_COMPENSATE", saveAll = true, forceSave = false })
+				{ reason = "ALLIANCE_DONATION_COMPENSATE", forceSave = false })
 			compensationSaved = compensationCommitted.ok
 		end
 		local safeFailure = _EndgameAllianceCommandLogic:ToAllianceClientResult(rawResult, profileCode)
@@ -138,11 +138,10 @@ script EndgameApplicationSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportDecodeRosterIds(string rosterJson)
-		local decodeOk, decoded = pcall(function()
-			return _HttpService:JSONDecode(rosterJson or "")
-		end)
+		-- The native JSON parser only receives a bounded payload with bounded nesting.
+		local decoded = _RequestPayloadCodecLogic:DecodeRequestJson(rosterJson)
 		local rosterSize = _ChampionsLeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
-		if not decodeOk or type(decoded) ~= "table" or rosterSize < 1 or #decoded ~= rosterSize then
+		if not _CoreSchemaLogic:IsDenseArray(decoded, rosterSize) or rosterSize < 1 or #decoded ~= rosterSize then
 			return nil
 		end
 		local ids = {}
@@ -162,7 +161,7 @@ script EndgameApplicationSupportLogic extends Logic
 		if characters == nil then
 			return {}
 		end
-		local data = characters:GetData()
+		local data = characters:CreateWorkingCopy()
 		local list = {}
 		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
 			if character.retired ~= true then
@@ -332,9 +331,9 @@ script EndgameApplicationSupportLogic extends Logic
 		if registration.settledRewardTier == nil or registration.settledRewardTier == "" then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
 		end
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		local operationId = _ChampionsLeagueLogic:OperationKey(ownerToken, "REWARD", season.seasonId)
-		local grant = _SeasonPassEntitlementLogic:GrantChampionsRewardState(resourceData, season.seasonId,
+		local grant = _CommerceEntitlementLogic:GrantChampionsRewardState(resourceData, season.seasonId,
 			registration.league, registration.settledStageId or "", registration.settledPlacement or 0,
 			registration.settledRewardTier, operationId, nowUtcMs)
 		if not grant.ok then
@@ -342,9 +341,9 @@ script EndgameApplicationSupportLogic extends Logic
 		end
 		grant.saveOk = true
 		if grant.mutated == true then
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources:ReplaceData(resourceData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "CHAMPIONS_REWARD", saveAll = true, forceSave = false })
+				{ reason = "CHAMPIONS_REWARD", forceSave = false })
 			grant.saveOk = committed.ok
 			if not grant.saveOk then
 				grant.ok = false
@@ -401,7 +400,7 @@ script EndgameApplicationSupportLogic extends Logic
 		local grantSaved = true
 		if grant.mutated then
 			local grantCommitted = _PersistenceUnitOfWorkLogic:Commit(grantUnitOfWork,
-				{ reason = "ALLIANCE_SHOP_GRANT", saveAll = true, forceSave = false })
+				{ reason = "ALLIANCE_SHOP_GRANT", forceSave = false })
 			grantSaved = grantCommitted.ok
 			if not grantSaved then
 				return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId,

@@ -4,7 +4,7 @@ script HeadquartersNavigationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that headquarters navigation support is available on the client.
-		log("DE-ARCH HEADQUARTERS_NAV_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH HEADQUARTERS_NAV_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -13,7 +13,12 @@ script HeadquartersNavigationSupportLogic extends Logic
 		if view == nil then return end
 		local bridge = view:GetBridge()
 		if bridge == nil then return end
-		bridge:RequestLoadCached("hq-resource-load-" .. _UtilLogic:NewGuid(), false)
+		local requestId = "hq-resource-load-" .. _UtilLogic:NewGuid()
+		view._T.hqReadIds = view._T.hqReadIds or {}
+		view._T.hqReadScreens = view._T.hqReadScreens or {}
+		view._T.hqReadIds.GetResourceHud = requestId
+		view._T.hqReadScreens.GetResourceHud = "HOME"
+		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "RESOURCE_HUD", requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -23,6 +28,19 @@ script HeadquartersNavigationSupportLogic extends Logic
 		if view.ScreenEntities[screenId] == nil then
 			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.002"))
 			return
+		end
+		if view.CurrentScreen ~= screenId then
+			-- Leaving an internal tab ends its visit even when the top-level root stays visible.
+			local readIds = view._T.hqReadIds or {}
+			local readScreens = view._T.hqReadScreens or {}
+			for operation, ownerScreen in pairs(readScreens) do
+				if ownerScreen ~= "" then
+					readIds[operation] = nil
+					readScreens[operation] = nil
+				end
+			end
+			view._T.hqMutationIds = {}
+			view._T.hqMutationScreens = {}
 		end
 		if pushHistory and view.CurrentScreen ~= screenId then table.insert(view.History, view.CurrentScreen) end
 		for id, entity in pairs(view.ScreenEntities) do entity.Enable = id == screenId end
@@ -34,7 +52,9 @@ script HeadquartersNavigationSupportLogic extends Logic
 			ALLIANCE = _PresentationCopyCatalogLogic:Text("ui.headquarters.004"),
 			ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
 			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
-		view.HeaderText.Text = names[screenId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.003")
+		view.HeaderText.Text = names[screenId] or ""
+		view.HeaderText.Entity.Enable = screenId ~= "HOME"
+		_ExpeditionHeaderUILogic.HeaderRoot.Enable = screenId == "HOME"
 		if Environment:IsPublishedPlay() then
 			view.StateText.Text = ""
 			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = false end
@@ -94,10 +114,11 @@ script HeadquartersNavigationSupportLogic extends Logic
 	method void Back(HeadquartersUILogic view)
 		-- Returns to the previous internal headquarters screen or HOME when history is empty.
 		if view == nil then return end
-		if #view.History == 0 then view:Navigate("HOME", "CONTENT", false) return end
+		if #view.History == 0 then view:Open("HOME") return end
 		local target = view.History[#view.History]
 		table.remove(view.History, #view.History)
-		view:Navigate(target, "CONTENT", false)
+		if target == "HOME" then view:Open("HOME")
+		else view:Navigate(target, "CONTENT", false) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -110,7 +131,12 @@ script HeadquartersNavigationSupportLogic extends Logic
 			view:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
 			return
 		end
-		_GameRequestBridgeExplorationLogic:RequestGetRunHistory(bridge, "history-" .. _UtilLogic:NewGuid())
+		local requestId = "history-" .. _UtilLogic:NewGuid()
+		view._T.hqReadIds = view._T.hqReadIds or {}
+		view._T.hqReadScreens = view._T.hqReadScreens or {}
+		view._T.hqReadIds.GetRunHistory = requestId
+		view._T.hqReadScreens.GetRunHistory = "REPORT"
+		_GameRequestBridgeExplorationLogic:RequestGetRunHistory(bridge, requestId)
 	end
 
 	@ExecSpace("ClientOnly")

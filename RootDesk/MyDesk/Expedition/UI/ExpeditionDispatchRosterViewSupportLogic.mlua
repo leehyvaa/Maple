@@ -6,7 +6,7 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		-- Owns how the dispatch screen paints roster and squad cards: avatar warm-up and reveal timing,
 		-- one squad row, the selected-character detail panel, and the detail avatar slot. The screen keeps
 		-- its bindings and selection state and passes itself in.
-		log("DE-ARCH EXPEDITION_DISPATCH_ROSTER_VIEW_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH EXPEDITION_DISPATCH_ROSTER_VIEW_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -84,39 +84,9 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void WarmRosterAvatars(ExpeditionDispatchUILogic view)
-		-- Updates client presentation state for warm roster avatars.
-		if view.Snapshot == nil then
-			return
-		end
-		view.RosterAvatarsReady = false
-		view.AvatarWarmSerial += 1
-		local requestSerial = view.AvatarWarmSerial
-		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(view.MemberAvatarEntities)
-		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(view.SquadPreviewAvatarEntities)
-		_AvatarAppearanceUILogic:PreloadCharacters(view.Snapshot.characters, function(loaded)
-			if requestSerial ~= view.AvatarWarmSerial or not view.SessionActive then
-				return
-			end
-			self:ApplyRosterAvatars(view)
-			if not loaded then
-				view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.044")
-			end
-			if view.AvatarRevealTimerId > 0 then
-				_TimerService:ClearTimer(view.AvatarRevealTimerId)
-			end
-			view.AvatarRevealTimerId = _TimerService:SetTimerOnce(function()
-				view.AvatarRevealTimerId = 0
-				if requestSerial ~= view.AvatarWarmSerial or not view.SessionActive then
-					return
-				end
-				view.RosterAvatarsReady = true
-				_ExpeditionDispatchRosterPresenterLogic:RevealRosterAvatars(
-					view.RosterCharacters, view.MemberAvatarEntities)
-				self:ApplySquadPreviewAvatars(view)
-				log("DE-DISPATCH ROSTER_AVATAR_READY count="
-					.. tostring(view.RosterCharacters ~= nil and #view.RosterCharacters or 0))
-			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS"))
-		end)
+		-- Only recovery squad previews are visible before the member-selection step.
+		if view.CurrentStep == "SQUADS" then self:ApplySquadPreviewAvatars(view) end
+		log("DE-UI LOAD_SCOPE screen=DISPATCH step=" .. view.CurrentStep .. " fullRosterPreload=false")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -132,6 +102,15 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			return
 		end
 		local appearance = character.renderAppearance or character.appearance
+		if view.DetailAvatarTimerId > 0 then
+			_TimerService:ClearTimer(view.DetailAvatarTimerId)
+			view.DetailAvatarTimerId = 0
+		end
+		if _AvatarAppearanceUILogic:IsApplied(view.DetailAvatarEntity, appearance) then
+			view.DetailAvatarEntity.Enable = view.CurrentStep == "MEMBERS"
+			log("DE-OPT DISPATCH_DETAIL_REUSE")
+			return
+		end
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if requestSerial ~= view.DetailAvatarSerial or not view.SessionActive then
 				return
@@ -174,9 +153,11 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UpdateMemberRecycleCell(ExpeditionDispatchUILogic view, integer index, Entity entity)
 		if not isvalid(entity) then return end
+		if entity.CanvasGroupComponent == nil then entity:AddComponent(CanvasGroupComponent) end
 		local entityKey = tostring(entity.Id)
 		local previousIndex = view.MemberCellIndexes[entityKey]
 		if previousIndex ~= nil and previousIndex ~= index then
+			_UIMotionLogic:Cancel(entity)
 			view.MemberAvatarEntities[previousIndex] = nil
 		end
 		view.MemberCellIndexes[entityKey] = index

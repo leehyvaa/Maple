@@ -1,0 +1,45 @@
+@Logic
+script UIScreenRegistryLogic extends Logic
+
+	property table Screens = nil
+
+	@ExecSpace("ClientOnly")
+	method void Register(string screen, string rootPath, any resetCallback)
+		-- Receives a complete lifecycle from the composition root without retaining a concrete view.
+		if screen == "" or resetCallback == nil or (screen ~= "BASE" and rootPath == "") then
+			log_error("DE-UI SCREEN_REGISTRATION_INVALID screen=" .. tostring(screen))
+			return
+		end
+		if self.Screens == nil then self.Screens = {} end
+		self.Screens[screen] = { rootPath = rootPath, reset = resetCallback }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetModalRootMap()
+		-- Returns modal roots only; BASE uses the existing base-screen resolver.
+		local roots = {}
+		for key, entry in pairs(self.Screens or {}) do
+			if key ~= "BASE" then roots[key] = entry.rootPath end
+		end
+		return roots
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Reset(string screen)
+		-- Refuses unregistered exits instead of silently retaining handlers or request state.
+		local entry = self.Screens ~= nil and self.Screens[screen] or nil
+		if entry == nil then
+			log_error("DE-UI SCREEN_LIFECYCLE_MISSING screen=" .. tostring(screen))
+			return false
+		end
+		entry.reset()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases captured callbacks before a later Maker play session.
+		self.Screens = nil
+	end
+
+end

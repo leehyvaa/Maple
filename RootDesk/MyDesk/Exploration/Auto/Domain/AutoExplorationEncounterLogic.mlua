@@ -59,6 +59,18 @@ script AutoExplorationEncounterLogic extends Logic
 			return "NONE"
 		end
 		local other = run.parties[pending.otherPartyId]
+		if other ~= nil and other.nodeId ~= party.nodeId then
+			-- The scheduler may already have resolved the reciprocal encounter and moved the rival.
+			-- Consume only this stale decision; resume the deferred arrival on the next auto step.
+			party.pendingEncounter = { kind = "NONE" }
+			if party.deferredNodeFunction == true and party.deferredNodeReason == "SQUAD_ENCOUNTER" then
+				party.deferredNodeReason = "ARRIVAL_WINDOW"
+			end
+			log("DE-AUTO STALE_ENCOUNTER_CLEARED party=" .. tostring(party.partyId)
+				.. " other=" .. tostring(other.partyId) .. " node=" .. tostring(party.nodeId)
+				.. " otherNode=" .. tostring(other.nodeId))
+			return "NONE"
+		end
 		if other == nil or other.state ~= "ACTIVE" then
 			party.pendingEncounter = { kind = "NONE" }
 			return "NONE"
@@ -345,8 +357,8 @@ script AutoExplorationEncounterLogic extends Logic
 			end
 			return { ok = true, code = "OK", stopReason = "NONE" }
 		end
-		party.supply = math.max(0, (party.supply or 0)
-			- _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_SUPPLY_DAMAGE"))
+		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0)
+			- _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_SUPPLY_DAMAGE")))
 		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
 			_AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_HP_DELTA_BP"))
 		if not hpResult.ok then return hpResult end
@@ -354,5 +366,4 @@ script AutoExplorationEncounterLogic extends Logic
 	end
 
 end
-
 

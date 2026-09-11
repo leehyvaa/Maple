@@ -363,65 +363,8 @@ if (b.find("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")) {
   b.remove("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton");
 }
 
-b.empty("ScreenRoot/Window/Content/ModeStep", {
-  anchor: "stretch",
-  enable: false,
-});
-text("ScreenRoot/Window/Content/ModeStep/Guide", "탐험 방식을 선택하세요", {
-  anchor: "top-center",
-  pos: [0, -36],
-  rect_size: [1120, 58],
-  size: 34,
-  bold: true,
-  color: C.cream,
-});
-text(
-  "ScreenRoot/Window/Content/ModeStep/Hint",
-  "수동 탐험은 계정당 한 소대만 진행할 수 있습니다.",
-  {
-    anchor: "top-center",
-    pos: [0, -100],
-    rect_size: [1120, 46],
-    size: 24,
-    color: C.cream,
-  },
-);
-b.empty("ScreenRoot/Window/Content/ModeStep/ManualSlot", {
-  pos: [-310, 5],
-  rect_size: [540, 240],
-});
-panel("ScreenRoot/Window/Content/ModeStep/ManualSlot/ManualUnavailableCard", {
-  pos: [0, 0],
-  rect_size: [540, 240],
-  image_ruid: R.button,
-});
-text("ScreenRoot/Window/Content/ModeStep/ManualSlot/ManualUnavailableCard/Text", "수동 탐험 이용 중\n다른 소대는 자동 탐험만 가능합니다", {
-  rect_size: [470, 150],
-  size: 29,
-  bold: true,
-  color: C.cream,
-  overflow: 2,
-});
-button(
-  "ScreenRoot/Window/Content/ModeStep/ManualSlot/ManualButton",
-  "수동 탐험\n행동마다 멈추고 직접 지휘",
-  {
-    pos: [0, 0],
-    rect_size: [540, 240],
-    font_size: 30,
-    image_ruid: R.ok,
-  },
-);
-button(
-  "ScreenRoot/Window/Content/ModeStep/AutoButton",
-  "자동 탐험\n남은 시간과 결과를 소대별로 확인",
-  {
-    pos: [310, 5],
-    rect_size: [540, 240],
-    font_size: 30,
-    image_ruid: R.ok,
-  },
-);
+require("./patch_dispatch_two_step_flow.cjs").apply(b);
+require("./patch_dispatch_five_dungeons.cjs").apply(b);
 
 b.write("ui/ExpeditionDispatchUI.ui", {
   lint: true,
@@ -433,7 +376,6 @@ b.write("ui/ExpeditionDispatchUI.ui", {
       ScreenRoot: "ScreenRoot",
       DungeonStep: "ScreenRoot/Window/Content/DungeonStep",
       SquadStep: "ScreenRoot/Window/Content/SquadStep",
-      ModeStep: "ScreenRoot/Window/Content/ModeStep",
       CloseButton: "ScreenRoot/Window/CloseButton",
       BackButton: "ScreenRoot/Window/BackButton",
       LowerButton: "ScreenRoot/Window/Content/DungeonStep/LowerButton",
@@ -443,6 +385,8 @@ b.write("ui/ExpeditionDispatchUI.ui", {
       Dungeon1Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon1Button",
       Dungeon2Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon2Button",
       Dungeon3Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon3Button",
+      Dungeon4Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon4Button",
+      Dungeon5Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon5Button",
       Squad1Button: "ScreenRoot/Window/Content/SquadStep/Squad1Button",
       Squad2Button: "ScreenRoot/Window/Content/SquadStep/Squad2Button",
       Squad3Button: "ScreenRoot/Window/Content/SquadStep/Squad3Button",
@@ -457,8 +401,6 @@ b.write("ui/ExpeditionDispatchUI.ui", {
       ManualEmergencyConfirmBody: "ScreenRoot/ManualEmergencyConfirmRoot/Window/Body",
       ManualEmergencyConfirmYesButton: "ScreenRoot/ManualEmergencyConfirmRoot/Window/YesButton",
       ManualEmergencyConfirmNoButton: "ScreenRoot/ManualEmergencyConfirmRoot/Window/NoButton",
-      ManualButton: "ScreenRoot/Window/Content/ModeStep/ManualSlot/ManualButton",
-      AutoButton: "ScreenRoot/Window/Content/ModeStep/AutoButton",
       StepText: "ScreenRoot/Window/StepText",
       DetailText: "ScreenRoot/Window/Content/DetailText",
       StatusText: "ScreenRoot/Window/StatusText",

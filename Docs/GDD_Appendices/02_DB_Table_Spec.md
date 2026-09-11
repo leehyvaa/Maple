@@ -24,10 +24,10 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | key | 주요 내용 |
 |---|---|
 | PlayerCore | 최초 생성 상태와 계정 공통 식별·진행 정보. 탐험대 공개 identity(`expeditionName`/`emblemId`/`ownedEmblemIds`)도 여기 있다 |
-| Characters | 보유 대원, 성장, 부상, 성격, 관계와 외형 식별자 |
+| Characters | 보유 대원, 성장, 부상, 성격, 탐험대장 충성도와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
-| Resources | 재화, 차원 결정 상점·원정 보급 편의권, 시즌·월정액·장식 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 월드샵 영수증/중복 지급 방지 기록 |
+| Resources | 재화, 차원 결정 상점·원정 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·스킬 파편 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 시설 작업 |
 | RunHistory | 최근 원정 정산 기록 20건 |
@@ -52,6 +52,8 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | `legacy` | 구형 일괄 저장 호환 key 여부. 문자열 `true`/`false`만 허용한다. |
 | `validate` | hydrate 후 `ValidatePayload` 호출 여부. 문자열 `true`/`false`만 허용한다. |
 | `warnBytes` / `maxBytes` | 도메인별 JSON 경고·차단 크기. 양의 정수이고 `warnBytes < maxBytes <= PersistenceRuntimePolicyCatalogLogic의 DataStorage set 상한`이어야 한다. 현재 플랫폼 상한 검증 범위는 30,720~300,000바이트이며 `ActiveRun`은 정상 수동 탐험 체크포인트 실측을 반영해 163,840/196,608바이트를 사용한다. |
+| `codecId` | 저장 인코딩 식별자. 기존 TEXT_KEYS_3 alias를 재해석하지 않으며 신규 코덱은 이전 decoder와 함께 도입한다. |
+| `lifecyclePolicy` | `PRESERVE`/`SELECTIVE`/`RESET`/`DRAIN`/`REVIEW` 중 필수 값. 향후 리셋 검토 분류이며 실행 명령이 아니다. 누락·오타는 등록 실패다. |
 | `enabled` | 레지스트리 포함 여부. 기존 영구 key를 비활성화하려면 먼저 명시적 데이터 migration이 필요하다. |
 | `maintainerNote` | 사람이 도메인 소유 범위와 변경 위험을 바로 판단할 수 있는 설명. 비워 두지 않는다. |
 
@@ -73,6 +75,8 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 ## 4. 최초 계정과 마이그레이션
 
+초기 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 기능별 로그인 후처리는 `AccountLoginHookRegistryLogic`이 소유한다. `PlayerDBManagerComponent`는 이들을 조정한다. PlayerCore schema 2의 `resetEpoch`·`paidCrystalLedger`와 별도 `PaidCrystalV1:*` 영수증의 이관·보존 규칙은 [아래 §4.3~4.7](#43-영구-결제-증거와-저장-확장)을 따른다.
+
 ### 4.1 최초 계정
 
 - 시작 대원 3명을 한 번만 생성한다.
@@ -89,17 +93,72 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - migration은 존재하는 캐릭터, 장비, 재화, 정산 결과를 초기화하지 않는다.
 - 같은 payload에 migration을 반복 적용해도 두 번 생성하거나 두 번 지급하지 않는다.
 
+### 4.3 영구 결제 증거와 저장 확장
+
+- 기존 ProfileCode UserDataStorage의 13개 도메인 키를 유지한다. PlayerCore의 결제 원장은 schema 1 → 2 이관으로 도입했다.
+- `PlayerCore.resetEpoch`는 현재 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며 이를 증가시키는 실행 경로는 없다.
+- `paidCrystalLedger`는 schema 1이다. `receiptCount`, `totalBaseQuantity`, `totalBonusQuantity`, `totalGrantedQuantity`에 구매 당시 확정된 수량을 누적한다. 초회 2배의 추가 지급량도 bonus/total에 포함된다. 무료 보상·현재 잔액·재지급 보상은 이 구매 누계에 합산하지 않는다.
+- `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 현재 epoch는 0이며 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
+- 신규 영수증은 `PaidCrystalV1:*` 건별 키로 영구 보존한다. 일반 autosave 목록과 `Resources.appliedOps` 정리 대상에 넣지 않는다. 건당 4,000 bytes, 키 100 bytes를 넘으면 저장 전에 거부한다.
+- 영수증은 원래 `purchaseId`, `productId`, `ownerProfileCode`, `baseQuantity`, `bonusQuantity`, `grantedQuantity`, `firstPurchaseBonus`, `purchasedAtUtcMs`, `benefitEpoch`, `resetEpoch`를 보관한다. `purchasedAtUtcMs`는 플랫폼 주문 시간이 아니라 서버 지급 처리 시각이다(현재 콜백은 주문 시각을 제공하지 않음).
+- 키는 V1 해시 두 개와 원본 ID 길이를 이용한 조회 인덱스다. 권위는 원본 ID/소유자/상품이 일치하는 영수증이며 해시가 충돌하거나 데이터가 손상되면 덮어쓰기·재지급 없이 거부한다. 키 생성 V1을 변경하거나 ID를 재사용하지 않는다.
+- 빈 map도 MSW JSON에 저장할 수 있도록 `firstPurchaseClaims`와 `legacyReceipts`에 `schemaVersion=1` 표식을 둔다. 상품/영수증 키는 `product:`/`receipt:` 접두사를 사용해 메타데이터와 충돌하지 않는다.
+
+### 4.4 이전 결제 증거 이관
+
+`PaidCrystalLedgerLogic.MigrateCore`는 **Resources 마이그레이션/원장 정리 전에** 남아 있는 `worldshop-crystal:*` 영수증과 `worldshop-first:*` 표식을 읽는다. 영수증은 `PlayerCore.paidCrystalLedger.legacyReceipts`의 고정 보관분으로 복사한다. 신규 구매는 이 보관분을 늘리지 않는다. 알려지지 않은 기존 필드는 보존하며 같은 migration을 다시 실행해도 누계를 중복 합산하지 않는다.
+
+이전 영수증의 수량이 손상되면 현재 상품 CSV로 추측하지 않고 로드를 중단한다. 새로 생성되는 계정은 `coverage=COMPLETE`, 기존 schema 1 계정은 `coverage=LEGACY_PARTIAL`이다. 기존 데이터에서는 과거 정리 과정으로 삭제된 영수증이 있는지 증명할 수 없기 때문이다. `LEGACY_PARTIAL`의 합계는 **확인 가능한 금액의 합계**이며 전체 과금액이라고 간주하면 안 된다. 이미 사라진 ID의 과거 중복 콜백도 현재 DB만으로는 판별할 수 없다. 출시 전/리셋 전 플랫폼 결제 로그와 대사해 누락된 증거를 복구하는 별도 운영 절차가 필요하다. 완전성 표식을 임의로 COMPLETE로 바꾸지 않는다.
+
+PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확장된 영수증 보관분을 수용하기 위한 한도다. 새 구매 이력은 별도 키로 증가하므로 PlayerCore에 전체 신규 이력을 모으지 않는다. 전체 영수증 내보내기는 같은 UserDataStorage의 키 목록에서 `PaidCrystalV1:*`를 수집하고 고정 legacy 보관분을 함께 합산한다. 자동 내보내기 도구는 미구현이다.
+
+### 4.5 저장 순서와 실패 격리
+
+1. 로그인은 decode → 이전 결제 증거 보존 → domain migration → 모든 도메인 hydrate/의미 검증 → 최종 codec 인코딩 → 크기/20-key 제한 확인 → 변경 키의 단일 트랜잭션 순서다. 하나라도 실패하면 bootstrap 쓰기를 하지 않는다.
+2. 일반 저장도 실제 payload의 스키마와 도메인 검증을 통과해야 한다. 일부 도메인의 `validate=false`라도 schemaVersion 일치는 필수다.
+3. 구매 콜백은 RPC·월정액 타이머와 동일한 `RunAccountOperation` 경계 안에서 실행하고 영구 영수증을 먼저 조회한다. 첫 결제 성공은 Resources·PlayerCore·영수증의 3-key 트랜잭션으로 확정한다. 모든 키가 확인돼야 성공 ACK를 반환한다.
+4. `WriteInProgress`는 실제 저장을, `OperationInProgress`는 외부 대기·UoW 종료까지의 계정 업무를 보호한다. 업무 중 autosave는 건너뛴다. hydrate의 LoadComplete/LoadSucceeded와 외부 요청의 RequestReady를 구분하고, 복구 저장·로그인 훅 이후에만 RequestReady를 연다. 종료 시 Closing으로 신규 작업을 막고 `FlushOnLeave`가 진행 중 작업을 최대 30초 기다린 뒤 dirty 집합을 재수집해 저장한다. timeout/실패는 기록한다. 서버 세션 내부 직렬화이며 분산 lease/CAS나 강제 종료의 저장 보장은 아니다.
+5. 원자 저장의 오류·누락 ACK·예외는 저장 여부가 불확실할 수 있다. `BlockUnsafeSaves`가 LoadComplete/LoadSucceeded를 내리고 자동 저장을 중단한다. 게시 월드에서는 접속을 종료하고, 재접속 로드 후 영구 영수증으로 재처리 여부를 결정한다. 오래된 메모리 rollback 상태를 다시 저장하지 않는다.
+
+### 4.6 데이터 추가와 생명주기 분류
+
+- 아이템·스탯·저장 키·codec alias ID를 삭제 후 다른 의미로 재사용하지 않는다. 새 필드 기본값은 과거 데이터 migration에 명시하고, 캐릭터의 외형·성격·고유특성처럼 기존 값은 복사해 유지한다.
+- 실제 스키마 변경은 component validator와 registry schemaVersion, 순차 migration, 구형/현재형/미래형/손상형 fixture를 함께 갱신한다. 미래 버전은 다운그레이드하지 않는다.
+- 기존 TEXT_KEYS_3 alias 사전은 fingerprint가 저장 데이터에 들어가므로 기존 사전을 고치면 과거 payload 해독이 실패한다. 새 필드는 원래 키로 저장하거나, 필요 시 새 codec ID와 과거 decoder를 함께 추가한다.
+- `PersistenceDomainData.lifecyclePolicy` 누락/오타는 등록 실패다. 이 분류는 검토 계약이며 리셋 실행 명령이 아니다.
+
+| 현재 도메인 | 정책 | 향후 처리 시 주의 |
+|---|---|---|
+| PlayerCore | PRESERVE | 계정 식별자·영구 결제 누계/증거 보존 |
+| Characters | SELECTIVE | characterId·외형·성격·고유특성 보존; 성장·스킬·능력치 변환은 별도 규칙 필요 |
+| Resources | SELECTIVE | 재화 외 설정·권리·진행 정보가 섞여 있으므로 통째 삭제 금지 |
+| Inventory | RESET | 장비 참조를 가진 Characters/진행 중 선택 상태도 함께 처리해야 함 |
+| PendingJobs | SELECTIVE | `lifecycle.instructors`와 관련 교관 메타데이터 보존; 작업/배치 상태 별도 처리 |
+| ActiveRun / GameplayFactOutbox | DRAIN | 진행/보상/전달 중 작업을 먼저 종료 또는 정산 |
+| Squads / RunHistory / QuestProgress / AchievementProgress / GeneralMail / League | REVIEW | 정책 확정 전 자동 삭제 불가 |
+
+### 4.7 향후 리셋 구현 과제 (미구현)
+
+현재는 계정/도메인/이력 구분만 준비했다. 전체 계정·오프라인 계정 적용, 점검 중 쓰기 차단, 리셋 ID별 진행 원장, 실행 전 원본 백업과 복구 리허설, 변환 dry-run/참조 검증, 중단 후 재개, 우편 재지급의 중복 방지는 별도 구현해야 한다. 현재 마이그레이션에 별도 영구 백업 생성기는 없다.
+
+사용자가 제시한 잠재력 상한 90·어빌 총합 50 재분배·성장/스킬 초기화·외형/성격/고유특성/교관 보존은 향후 변환 규칙으로 적용한다. 새 스탯이 생겼을 때 분배 대상도 명시해야 한다. 과금 환급은 잔액 대신 검증된 누적 **실지급량**을 기준으로 계산하고, 환급 우편은 다시 과금 누계에 더하지 않는다.
+
+계정의 13개 키만 대상으로 삼으면 충분하지 않다. `TransferMarketStorageLogic`의 이적시장 보관·정산, `SharedEndgameStorageLogic`의 별도 개인/공용 스냅샷, `PersonalMailDeliveryLogic`의 배송 큐와 `GlobalMailCampaignLogic`의 전역 우편도 점검 대상으로 포함한다. 이전 우편/진행 작업이 리셋 뒤 재화를 되살리지 않도록 구 epoch의 보상 전달 정책을 먼저 확정해야 한다.
+
+이 분류는 리셋 실행 승인이 아니다. 실제 적용 전 별도 구현·기획 확정·운영 검증이 필요하다. 저장 장애 대응은 [배포·복구 런북](../Operations/Release_Runbook.md#저장-장애), 게시 환경 검증은 [Private Release 매트릭스](../Operations/Private_Release_Verification.md)를 따른다.
+
 ## 5. 도메인 계약
 
 ### 5.1 Characters
 
 - `characterId`는 계정 내에서 고유하다.
-- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 관계 상태를 가진다.
+- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 탐험대장 충성도 상태를 가진다.
 - `appearance`는 생성 seed와 `hairIndex`·`faceIndex`뿐 아니라 `capIndex`·`coatIndex`·`longcoatIndex`·`pantsIndex`·`gloveIndex`·`shoesIndex`·`capeIndex`, `outfitMode(COAT_PANTS|LONGCOAT)`, 각 17슬롯 RUID를 저장한다. `appearanceStyle(MASCULINE|FEMININE)`은 착용 제한이 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 schema 5 마이그레이션에서 기존 seed와 외형을 기준으로 독립 부위 인덱스를 보강한다.
 - 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 - 탐험·치료·승급·은퇴·방출 작업에 잠긴 대원은 충돌하는 mutation에 사용할 수 없다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
-- 관계 레벨 임계값, 원정·상호작용 획득량, 쿨다운, 처리 이력 보존량, 명예의 전당 조건·상한과 특수 대사 템플릿은 `CharacterRelationshipRuleData`에서 관리한다.
+- 대원별 `loyalty`는 0~100의 정수이며 신규 대원은 0점이다. 원정 완료 정산마다 참여 대원에게 +1점만 지급하고 같은 원정은 중복 지급하지 않는다. `CharacterRelationshipRuleData`는 `EXPEDITION_LOYALTY_POINTS=1`, `LOYALTY_MAX_POINTS=100`과 활동 기록의 처리 이력 보존량을 관리한다. 별도 충성도 레벨·효과·대화·쿨다운은 없다. 이전 저장본의 `favorability.points`는 0~100으로 제한해 `loyalty`로 이관하고 기존 레벨·대화 상태를 포함한 `favorability` 객체는 제거한다. 현역 대원에게만 점수 이관을 적용한다. 교관은 충성도가 없으며, 은퇴기록과 은퇴 대기 스냅샷에도 `loyalty`·`favorability`를 저장하지 않는다. 기존 저장본에 남은 해당 필드는 정규화 시 제거하며 0으로 재생성하지 않는다. 은퇴 대기 중인 현역 원본의 충성도는 은퇴 확정 전까지 유지한다. 기존 압축 저장본을 읽기 위한 `PersistenceCodecAliasData`의 고정 별칭은 유지하며 새 저장본에는 충성도만 기록한다. 대원끼리의 관계 점수·레벨·특수 대사는 저장하거나 전송하지 않는다.
+- 은퇴 대원의 공적 기록(현역의 활동 기록과 같은 항목)은 `Characters.characterMeta.retiredCareers`의 `entries`와 `order`에 보관한다. 명예의 전당을 사용하던 구형 저장본의 기록은 이곳으로 이전하고 보너스 필드와 소수점 이월값은 폐기한다. 은퇴 확정과 기록 보존은 같은 저장 트랜잭션으로 처리하며, UI 응답의 `retiredCareers`는 편성 가능한 `characters` 목록과 분리한다.
 - `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 `CharacterMetaApplicationLogic`의 `PersistenceUnitOfWorkLogic` 경계가 담당한다.
 
 ### 5.2 Squads
@@ -119,9 +178,10 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 ### 5.4 PendingJobs
 
 - 자동 탐험은 소대별 항목으로 저장한다.
-- dungeonId, 지침, 출전 대원 snapshot, 시작·완료 UTC, 상태, 결과 참조를 가진다.
+- dungeonId, 지침, 출전 대원 snapshot 참조, 시작 시각 `startedAtUtcMs`, 상태, 결과 참조를 가진다. 신규 자동 탐험은 CLAIMABLE/result.PENDING으로 저장하며 예약 완료 시각 `completeAtUtcMs`를 생성하지 않는다. 수령·정산 경로에서 고정 snapshot을 시뮬레이션한다.
 - 취소가 성공하면 시작 전 상태로 되돌리고 보상과 탐험 완료 기록을 만들지 않는다.
 - 완료·수령·취소는 동일 action의 재요청으로 두 번 적용되지 않는다.
+- 신규 스카우트 수령 시 Inventory에 기본 힘·지능 기준 무기 1개와 장착 연결을 생성하고 Characters·PendingJobs와 같은 트랜잭션으로 저장한다. Inventory.appliedOps의 `recruit-weapon:<characterId>`가 재지급을 막으며 장비는 canonical templateId로 저장한다.
 - 소대별 자동 탐험(전략·결과 DTO) 외에 스카우트·치료·승급의 시설 수명주기 Job, 이적시장 outbox, 멱등성 보장을 위한 appliedOperationIds를 함께 포함하며, 페이로드 한도는 `PersistenceDomainData.csv`에 따라 `warnBytes = 49152 (48KB)`, `maxBytes = 65536 (64KB)`로 관리된다.
 
 ### 5.5 Resources·Inventory·RunHistory
@@ -162,6 +222,17 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 방출 고정 보상은 캐릭터 육성도에 따른 시스템 지급이며 낙찰금과 연결하지 않는다.
 
+이적시장 재시도 기록은 다음과 같이 보존한다. 기존 저장 schema 번호는 유지하고 해당 상태 필드를 선택적으로 이관한다.
+
+| 소유 위치 | 기록 | 보존 조건 |
+|---|---|---|
+| Resources.financialOps | market-bid:<clientActionId>, kind=MARKET_BID, profileCode/listingId/amount 지문, debit, 차감 전 확인한 marketVersion, 서버 operationId, DEBITED/COMMITTED/COMPENSATED, marketAckPending | DEBITED 또는 ACK 전 상태는 일반 최근 64건 정리에서 제외 |
+| Global 시장 bidOperations | 서버 operationId별 계정·지문·성공/거절 결과 | 로컬 terminal 상태 저장 후 ACK_BID까지 유지; 매물 삭제와 독립 |
+| Resources.appliedOps | refund:<entitlementId> → amount, marketAckPending | 전역 환불 ACK 전 개수/바이트 정리에서 제외; ACK 후 pin 해제 |
+| PendingJobs.marketReleaseOutbox | 제거 저장과 함께 기록한 활성화 의도 | 전역 활성화와 로컬 정리 저장이 확인될 때까지 유지 |
+
+구형 boolean 환불 기록은 남아 있는 항목만 재지급 없이 이관한다. fingerprint가 없는 구형 입찰 차감 기록으로 새 입찰을 실행하지 않는다. 내부 거래 원장은 공개 snapshot DTO에 추가하지 않는다. marketVersion은 구형 MARKET_BID 의도에는 없을 수 있으며 새 의도에는 양의 안전 정수로 저장한다. 용량 부족의 환불은 확인된 CAS 버전 변경으로 과거 요청을 차단한 뒤에만 허용한다. outbox에 없는 자기 RELEASE_PENDING 예약은 저장 상태가 확정된 계정의 복구에서 매물·순서·operation 인덱스를 함께 제거한다.
+
 ### 6.1 연맹 정적 DB 유지보수
 
 연맹의 GlobalDataStorage payload에는 선택 결과와 진행 상태만 저장한다. 운영 수치와 콘텐츠 정의는 아래 UserDataSet이 단일 원본이며 `AllianceLogic`에 ID별 조건문을 추가하지 않는다.
@@ -186,10 +257,10 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 | 영역 | 단일 원본 | 소비 경계 |
 |---|---|---|
-| 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
+| 캐릭터 생성·대장 충성도·부상·승급·은퇴 | `Character*` (`CharacterRelationshipRuleData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
 | 일반 소대 프리셋 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, 최초 로그인 bootstrap |
 | 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의 | `ResourceLedgerData` | `ResourceLedgerCatalogLogic` → `ResourceLedgerDomainLogic`, `ResourceEconomyCatalogLogic`, `InventoryOperationCatalogLogic`, `AllianceCatalogLogic` |
-| 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
+| 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `CommerceRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` → `CommerceShopPurchaseSupportLogic` |
 | 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
 | 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
 | 자동 탐험 결정 | `AutoExplorationScalarRuleData`, `AutoExplorationBandRuleData`, `AutoExplorationScoreRuleData` | `AutoExplorationPolicyCatalogLogic` |
@@ -210,8 +281,9 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 | 탐험대 마크 목록·기본 개방 여부·활성 여부 | `LeagueEmblemData` | `LeagueEmblemCatalogLogic` → 서버는 `emblemId` 보유 검증, 클라이언트는 RUID 해석. `serveronly=false`이며 id/RUID 중복·RUID 길이(32자)·기본 개방 행 존재를 fail-closed 검증한다. **`sortOrder` 연속성은 `enabled=true` 행만 걸러낸 뒤 검사**하므로 비활성 행은 번호를 활성 행 뒤로 몰아야 한다 |
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 공용 에셋·플랫폼 변형 | `PresentationAssetData`, `PresentationAssetVariantData`, `*VisualData`, `AvatarPart*Data` | `PresentationAssetCatalogLogic` → `PresentationAssetVariantCatalogLogic`, 전용 visual catalog |
-| 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. `loadingMode`는 `NONE`/`DATA`/`SCENE`만 허용한다 |
-| 도움말·SFX cue·로딩 팁·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/Transition tip/ContextAdvice. 전투 리포트 수치는 `CombatReportProjectorLogic`이 서버 결과만 투영한다 |
+| 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
+| 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. 전투 리포트는 서버 결과만 투영한다 |
+| 최초 실행·탐험 일러스트 및 팁 | `LoadingScreenData`, `LoadingTipData` | `IllustratedLoadingLogic` → 5개 테마에 고유 이미지 3장(숲10·빙하8·유적10, 화산·협곡은 유적10 임시 공유); 원본 `ruid`·`phoneRuid`·`tabletRuid`로 원본/720p/540p를 자동 선택. COMMON/테마별 팁 50:50 선택. 예전 전환 presenter의 팁 카탈로그 경로는 호환용이다 |
 | UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
 | 서버 생성 문구 | `SystemTextData` | `SystemTextCatalogLogic` |
 | 공유·이적시장 GlobalDataStorage 이름, 상태 key·안전 한도 | `SharedStoragePolicyData` | `SharedStoragePolicyCatalogLogic` → `SharedEndgameStorageLogic`, `TransferMarketStorageLogic` |
@@ -249,7 +321,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 
 파티 HUD presentation DB도 `serverOnly=false`이며 마스크·아바타·HP 슬롯 치수를 `ruleId`로 소유한다. `PartyStatusHudPresentationCatalogLogic`이 필수 행·범위·정수를 검증한 뒤 cache를 게시한다. 전투 리포트 대원 행은 이 표의 마스크·아바타 값만 행 폭에 맞춰 축소 저작하고, HP 슬롯 규칙은 맵 노드 HUD 전용이다.
 
-공용 UI presentation DB도 `serverOnly=false`이지만 화면에만 의미가 있는 29개 값을 소유한다. `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
+공용 UI presentation DB도 `serverOnly=false`이지만 화면 표시·모션·대기 시간을 위한 39개 값을 소유한다(현재 CSV 실측; manifest는 최소 14행을 검증). `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
 정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 이 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다.
 
@@ -275,6 +347,9 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 - 중복 action, stale version, 부분 저장 실패가 이중 지급이나 진행 초기화를 만들지 않는지 확인한다.
 - 로그에 ProfileCode, 전체 payload, seed와 개인정보가 출력되지 않는지 확인한다.
 
+### 임무 활동 누적 필드 (2026-09-10)
+QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시작 시각(ms), `facts`는 오늘 사실별 횟수이다. AchievementProgress의 `facts`는 평생 횟수, `counterSchema=1`은 기존 업적 진행도에서 최소 확인 누적을 이관했음을 뜻하고 `lastAttendanceDay`는 마지막 출석 날짜다. 기존 업적 행의 수령 상태는 유지한다. 과거 저장에 존재하지 않는 영입·은퇴·승급 전체 이력은 추측해 복구하지 않으며 새 확정 이벤트부터 누적한다. 저장 키는 추가하지 않는다.
+
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
 
@@ -285,7 +360,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
-- 분류별 수와 미확인 목록: `Docs/Operations/Weapon_Source_Import_20260909.md`.
+- 분류별 수와 미확인 목록: `Archive/Operations/20260911/Weapon_Source_Import_20260909.md`.
 
 
 ## 원본 스킬트리 카탈로그 (2026-09-09)
@@ -295,4 +370,12 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
-- 상세 결과와 재검토 대상: `Docs/Operations/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+- 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+
+### 수동 원정 탐험 기록과 발자국 관측
+
+플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 턴/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `age / fromNodeId / toNodeId`만 투영합니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
+
+### 발자국의 과거 체력·부상 정보
+
+흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.

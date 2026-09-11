@@ -1,17 +1,20 @@
 @Logic
 script CombatDeterminismFixtureLogic extends Logic
-
-	property string SourcePin = "10cb08023f937ea1eb478de5d89816c6c5c01a2846c651ecc6cdd70f5fd43a0c"
+	property string SourcePin = "7c070aeba6a4c9c6e5b24ac115eaf16c8c2fbae3d7e24ad3ffa1d29781a1d1f3"
 
 	@ExecSpace("ServerOnly")
 	method table BuildScenarios()
 		-- These scenarios exercise the real registered mLua combat graph. They are intentionally
 		-- assembled from production repositories instead of mirroring combat math in test code.
 		local readiness = _HeadlessCombatLogic:BuildReadinessSnapshots()
-		for _, snapshot in ipairs(readiness) do
+		local appearanceIds = {"CHAR_GUARDIAN", "CHAR_SCOUT", "CHAR_MAGE"}
+		for index, snapshot in ipairs(readiness) do
 			snapshot.maxHp = 600
 			snapshot.attack = 140
 			snapshot.magic = 140
+			-- Combat tests use validated catalog avatars, avoiding procedural generation in setup.
+			snapshot.appearance = _PresentationAssetCatalogLogic:GetAvatarVisual(appearanceIds[index])
+			assert(snapshot.appearance ~= nil, "FIXTURE_APPEARANCE_MISSING")
 		end
 		local function quickEncounter(kind, hp)
 			local encounter = _CombatDefinitionRepositoryLogic:BuildCombatEncounter(kind)
@@ -46,11 +49,12 @@ script CombatDeterminismFixtureLogic extends Logic
 		local zeroHpSnapshots = _MasterDataValueLogic:CopyValue(readiness)
 		if zeroHpSnapshots[1] ~= nil then
 			zeroHpSnapshots[1].currentHpBp = 0
+			zeroHpSnapshots[1].placementCell = 4 -- Adjacent to the first enemy, so this member really acts and dies.
 		end
 		if zeroHpSnapshots[2] ~= nil then
-			-- One authored bow so the cooldown-only retreat rule is exercised by a real battle,
+			-- One authored bow exercises the stationary ranged-party rule in a real battle,
 			-- not only by the direct StepUnits contracts.
-			zeroHpSnapshots[2].weaponType = "BOW"
+			zeroHpSnapshots[2].combatProfile = {weaponType = "BOW"}
 		end
 		return {
 			{ id = "MIXED_ATTRIBUTES", seed = 11021, snapshots = readiness,
@@ -83,8 +87,8 @@ script CombatDeterminismFixtureLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildRetreatFixturePair(integer archerPositionMilli, integer monsterPositionMilli, integer nextActionTick)
-		-- Authors the attack box width explicitly so the retreat clamp is readable from the fixture itself.
+	method table BuildActionFixturePair(integer archerPositionMilli, integer monsterPositionMilli, integer nextActionTick)
+		-- Build a ranged actor and an enemy for explicit placement and attack contracts.
 		local skill = { id = "FIXTURE_RANGED", targetRule = "NEAREST", windupTicks = 1, recoveryTicks = 1,
 			cooldownTicks = 20,
 			targetParams = { hitType = "SINGLE", boxWidthMilli = 3000, maxTargets = 1 },
@@ -119,31 +123,9 @@ script CombatDeterminismFixtureLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RunRetreatContracts()
-		-- D2 through the real FSM: ready means attack, cooldown means a box-preserving retreat, never both.
-		_HeadlessCombatActionLogic:SetCombatConstsScratch({})
-		local rng = { state = 19, drawIndex = 0 }
-		local readyCase = self:BuildRetreatFixturePair(0, 2000, 1)
-		_HeadlessCombatActionLogic:StepUnits({ readyCase.archer }, readyCase.units, {}, {}, 1, rng, {})
-		local attackWhenReady = readyCase.archer.state == "WINDUP"
-		local retreatOnlyOnCooldown = readyCase.archer.positionMilli == 0
-		local cooldownCase = self:BuildRetreatFixturePair(0, 2000, 40)
-		_HeadlessCombatActionLogic:StepUnits({ cooldownCase.archer }, cooldownCase.units, {}, {}, 1, rng, {})
-		local retreated = cooldownCase.archer.positionMilli < 0
-		local stepLimit = cooldownCase.archer.speedPerTick
-			* _CombatSpatialCatalogLogic:GetInteger("MOVE_STEP_MAX_TICKS")
-		local retreatKeepsBox = retreated
-			and math.abs(cooldownCase.archer.positionMilli) <= stepLimit
-			and _CombatColliderLogic:IsTargetInAttackBox(cooldownCase.archer,
-				cooldownCase.monster, cooldownCase.skill)
-		return { retreatOnlyOnCooldown = retreatOnlyOnCooldown, attackWhenReady = attackWhenReady,
-			retreatKeepsBox = retreatKeepsBox }
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean RunZeroHpDeathContract()
 		-- D1 second half: an entry-corrected unit that reaches 0 HP dies exactly once and never acts again.
-		local pair = self:BuildRetreatFixturePair(0, 2000, 1)
+		local pair = self:BuildActionFixturePair(0, 2000, 1)
 		local entryMinHp = math.max(1, _CombatSpatialCatalogLogic:GetInteger("COMBAT_ENTRY_MIN_HP"))
 		pair.archer.maxHp = entryMinHp
 		pair.archer.hp = 0
@@ -189,191 +171,33 @@ script CombatDeterminismFixtureLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EvaluateMovementContracts(table result)
-		-- v8 replaces periodic MOVE_SAMPLE snapshots with MOVE_TO destinations, so the invariants change:
-		--   moveGoalSane      every destination is inside the arena and is spaced by at least
-		--                     MOVEMENT_CUE_INTERVAL_TICKS per unit, proving the emitter honours its budget.
-		--   noKiteOscillation a party unit's destination must not flip direction more often than it decides.
-		local arenaMin = _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
-		local arenaMax = _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
-		local cueInterval = math.max(1, _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS"))
-		local partyIds = {}
-		for _, cue in ipairs(result.cues or {}) do
-			if cue.type == "SPAWN" and cue.team == "PARTY" then
-				partyIds[cue.unitId] = true
-			end
-		end
-		local lastTick = {}
-		local lastGoal = {}
-		local lastDirection = {}
-		local directionChanges = {}
-		local moveGoalSane = true
-		local goalCueCount = 0
-		local maxGoalShift = 0
-		for _, cue in ipairs(result.cues or {}) do
-			if cue.type == "MOVE_TO" then
-				goalCueCount += 1
-				local unitId = cue.unitId or ""
-				local goal = cue.positionMilli or 0
-				if goal < arenaMin or goal > arenaMax then
-					moveGoalSane = false
-				end
-				if lastTick[unitId] ~= nil and (cue.tick or 0) - lastTick[unitId] < cueInterval then
-					moveGoalSane = false
-				end
-				if lastGoal[unitId] ~= nil then
-					local delta = goal - lastGoal[unitId]
-					if math.abs(delta) > maxGoalShift then
-						maxGoalShift = math.abs(delta)
-					end
-					if delta ~= 0 and partyIds[unitId] == true then
-						local direction = delta > 0 and 1 or -1
-						if lastDirection[unitId] ~= nil and lastDirection[unitId] ~= direction then
-							directionChanges[unitId] = (directionChanges[unitId] or 0) + 1
-						end
-						lastDirection[unitId] = direction
-					end
-				end
-				lastGoal[unitId] = goal
-				lastTick[unitId] = cue.tick or 0
-			end
-		end
-		local decisionTicks = math.max(1, result.aiDecisionIntervalTicks or 1)
-		local changeLimit = math.ceil((result.endTick or 1) / decisionTicks) + 1
-		local worstChanges = 0
-		for _, count in pairs(directionChanges) do
-			if count > worstChanges then
-				worstChanges = count
-			end
-		end
-		return { moveGoalSane = moveGoalSane, noKiteOscillation = worstChanges <= changeLimit,
-			goalCues = goalCueCount, maxGoalShift = maxGoalShift,
-			directionChanges = worstChanges, changeLimit = changeLimit }
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsPublishedSlowMoveTooFast(boolean previousArrived, integer remainingMilli,
-		integer speedForTiming, integer actualTicks, integer expectedTicks)
-		-- Ignores post-arrival retargets: cue interpolation cannot see micro-steps between published goals.
-		if previousArrived then
-			return false
-		end
-		return remainingMilli >= speedForTiming and actualTicks < expectedTicks
-	end
-
-	@ExecSpace("ServerOnly")
-	method table EvaluateMoveGoalTimingContracts(table result)
-		-- Validates MOVE_TO.arriveTick against simulated position and effective move speed.
-		local unitSpawnPos = {}
-		local unitSpeedPerTick = {}
-		local unitSlowActive = {}
-		local unitMoveState = {}
-		local moveGoalTimed = true
-		local slowMoveGoalTimed = true
-		local function isSlowActive(unitId, tick)
-			local expireTick = unitSlowActive[unitId]
-			return expireTick ~= nil and tick < expireTick
-		end
-		local function positionAt(unitId, tick)
-			local state = unitMoveState[unitId]
-			if state == nil then
-				return unitSpawnPos[unitId] or 0
-			end
-			if tick >= state.arriveTick then
-				return state.goalMilli
-			end
-			if tick <= state.startTick or state.arriveTick <= state.startTick then
-				return state.startMilli
-			end
-			local speed = unitSpeedPerTick[unitId] or 1
-			if isSlowActive(unitId, tick) then
-				speed = math.max(1, math.floor(speed / 2))
-			end
-			local elapsed = tick - state.startTick
-			local distance = math.abs(state.goalMilli - state.startMilli)
-			local traveled = math.min(speed * elapsed, distance)
-			local direction = state.goalMilli >= state.startMilli and 1 or -1
-			return state.startMilli + direction * traveled
-		end
-		for _, cue in ipairs(result.cues or {}) do
-			if cue.type == "SPAWN" then
-				unitSpawnPos[cue.unitId] = cue.positionMilli or 0
-				unitSpeedPerTick[cue.unitId] = math.max(1, cue.speedMilliPerTick or 1)
-			elseif cue.type == "STATUS_ADD" and cue.statusId == "SLOW" then
-				unitSlowActive[cue.targetId] = cue.expireTick or 0
-			elseif cue.type == "STATUS_EXPIRE" and cue.statusId == "SLOW" then
-				unitSlowActive[cue.targetId] = nil
-			elseif cue.type == "MOVE_TO" then
-				local unitId = cue.unitId or ""
-				local tick = cue.tick or 0
-				local goalMilli = cue.positionMilli or 0
-				local arriveTick = cue.arriveTick or 0
-				if arriveTick <= tick then
-					moveGoalTimed = false
-				else
-					local currentMilli = positionAt(unitId, tick)
-					local remainingMilli = math.abs(goalMilli - currentMilli)
-					local baseSpeed = unitSpeedPerTick[unitId] or 1
-					local speedForTiming = baseSpeed
-					if isSlowActive(unitId, tick) then
-						speedForTiming = math.max(1, math.floor(baseSpeed / 2))
-					end
-					local expectedTicks = math.max(1, math.ceil(remainingMilli / speedForTiming))
-					local actualTicks = arriveTick - tick
-					local tolerance = math.max(12, math.ceil(expectedTicks * 0.6))
-					local previous = unitMoveState[unitId]
-					local previousArrived = previous == nil or tick >= previous.arriveTick
-					if isSlowActive(unitId, tick) then
-						if self:IsPublishedSlowMoveTooFast(previousArrived, remainingMilli, speedForTiming,
-							actualTicks, expectedTicks) then
-							slowMoveGoalTimed = false
-						end
-					elseif remainingMilli >= speedForTiming
-						and math.abs(actualTicks - expectedTicks) > tolerance then
-						moveGoalTimed = false
-					end
-					unitMoveState[unitId] = {
-						startTick = tick,
-						arriveTick = arriveTick,
-						startMilli = currentMilli,
-						goalMilli = goalMilli
-					}
-				end
-			end
-		end
-		return { moveGoalTimed = moveGoalTimed, slowMoveGoalTimed = slowMoveGoalTimed }
-	end
-
-	@ExecSpace("ServerOnly")
 	method table EvaluateZeroHpEntry(table result)
-		-- D1: the 0 HP member joins at COMBAT_ENTRY_MIN_HP, really acts, dies normally, and never revives.
-		local entryMinHp = _CombatSpatialCatalogLogic:GetInteger("COMBAT_ENTRY_MIN_HP")
-		local unitId = ""
+		-- The first member must enter at minimum HP, deal damage, die once, and never act after death.
+		local entryMinHp = math.max(1, _CombatSpatialCatalogLogic:GetInteger("COMBAT_ENTRY_MIN_HP"))
+		local unitId = "C01"
+		local spawnCount, deathCount, deathTick = 0, 0, 0
+		local entered, acted, dealtDamage, revived = false, false, false, false
 		for _, cue in ipairs(result.cues or {}) do
-			if cue.type == "SPAWN" and cue.team == "PARTY" and (cue.currentHp or 0) == entryMinHp then
-				unitId = cue.unitId
-				break
-			end
-		end
-		if unitId == "" then
-			return { ok = false, unitId = "", acted = false, deathTick = 0, revived = false }
-		end
-		local acted = false
-		local deathTick = 0
-		local revived = false
-		for _, cue in ipairs(result.cues or {}) do
-			if (cue.type == "WINDUP" or cue.type == "DAMAGE") and cue.sourceId == unitId then
+			if cue.type == "SPAWN" and cue.unitId == unitId then
+				spawnCount += 1
+				entered = cue.team == "PARTY" and cue.currentHp == entryMinHp
+				if deathCount > 0 then revived = true end
+			elseif (cue.type == "WINDUP" or cue.type == "DAMAGE") and cue.sourceId == unitId then
 				acted = true
-				if deathTick > 0 then
-					revived = true
-				end
-			end
-			if cue.type == "DEATH" and cue.unitId == unitId then
+				if cue.type == "DAMAGE" and (cue.amount or 0) > 0 then dealtDamage = true end
+				if deathCount > 0 then revived = true end
+			elseif cue.type == "DEATH" and cue.unitId == unitId then
+				deathCount += 1
 				deathTick = cue.tick or 0
 			end
 		end
-		return { ok = acted and not revived, unitId = unitId, acted = acted,
-			deathTick = deathTick, revived = revived }
+		local passed = entered and spawnCount == 1 and acted and dealtDamage
+			and deathCount == 1 and deathTick > 0 and not revived
+		log("DE-COMBAT-FIXTURE ZERO_ENTRY ok=" .. tostring(passed) .. " entered=" .. tostring(entered)
+			.. " acted=" .. tostring(acted) .. " damage=" .. tostring(dealtDamage)
+			.. " deaths=" .. tostring(deathCount) .. " deathTick=" .. tostring(deathTick)
+			.. " revived=" .. tostring(revived))
+		return {ok = passed, unitId = unitId, acted = acted, deathTick = deathTick, revived = revived}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -475,310 +299,148 @@ script CombatDeterminismFixtureLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SameValue(any first, any second)
+		-- Compare every cue and nested field without depending on JSON object key ordering.
+		local function equal(a, b)
+			if type(a) ~= type(b) then return false end
+			if type(a) ~= "table" then return a == b end
+			for key, value in pairs(a) do if not equal(value, b[key]) then return false end end
+			for key, _ in pairs(b) do if a[key] == nil then return false end end
+			return true
+		end
+		return equal(first, second)
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean RunContractFixtures()
-		local rng = { state = 17, drawIndex = 0 }
-		local fixtureUnits = self:BuildContractFixtureUnits()
-		local tauntCollider = self:RunContractTauntAndColliderTests(fixtureUnits.units,
-			fixtureUnits.tank, fixtureUnits.nearAlly, rng)
-		local selectorProjectile = self:RunContractSelectorProjectileTests(rng)
-		local engageParty = { id = "EP", team = "PARTY", stableIndex = 1, alive = true,
-			positionMilli = _CombatSpatialCatalogLogic:GetInteger("PARTY_SPAWN_X_1") }
-		local engageMonster = { id = "EM", team = "MONSTER", stableIndex = 101, alive = true,
-			positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X") }
-		local engageUnits = { engageParty, engageMonster }
-		local engageImmediately = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(engageUnits, engageParty, 1) ~= nil
-			and _HeadlessCombatEngagementLogic:ResolveEnemyTarget(engageUnits, engageMonster, 1) ~= nil
-		local retreat = self:RunRetreatContracts()
+		-- Both teams approach enemies; equipped range determines when movement stops.
+		local rng = {state = 17, drawIndex = 0}
+		local units = self:BuildContractFixtureUnits()
+		local collider = self:RunContractTauntAndColliderTests(units.units, units.tank, units.nearAlly, rng)
+		local selector = self:RunContractSelectorProjectileTests(rng)
+		local ready = self:BuildActionFixturePair(0, 0, 1)
+		ready.archer.rangeCells = 2
+		_PlacementCombatGridLogic:InitializeUnits(ready.units, {{placementCell = 20}})
+		_HeadlessCombatActionLogic:SetCombatConstsScratch({})
+		_HeadlessCombatActionLogic:StepUnits({ready.archer}, ready.units, {}, {}, 1, rng, {})
+		local attackWhenReady = ready.archer.state == "WINDUP" and ready.archer.cell == 20
+		local waiting = self:BuildActionFixturePair(0, 0, 40)
+		waiting.archer.rangeCells = 2
+		_PlacementCombatGridLogic:InitializeUnits(waiting.units, {{placementCell = 20}})
+		_HeadlessCombatActionLogic:StepUnits({waiting.archer}, waiting.units, {}, {}, 1, rng, {})
+		local partyFixedOnCooldown = waiting.archer.cell == 20 and waiting.archer.state ~= "WINDUP"
+		local far = self:BuildActionFixturePair(0, 0, 1)
+		_PlacementCombatGridLogic:InitializeUnits(far.units, {{placementCell = 1}})
+		_HeadlessCombatActionLogic:StepUnits({far.archer}, far.units, {}, {}, 1, rng, {})
+		local partyApproaches = _PlacementCombatGridLogic:Distance(1, far.archer.cell) == 1 and far.archer.state ~= "WINDUP"
+		local fromCell = far.monster.cell
+		_HeadlessCombatActionLogic:StepUnits({far.monster}, far.units, {}, {}, 1, rng, {})
+		local monsterApproaches = _PlacementCombatGridLogic:Distance(fromCell, far.monster.cell) == 1
 		local zeroHpDeath = self:RunZeroHpDeathContract()
 		local cueReserve = self:RunCueReserveContract()
-		log("DE-COMBAT-FIXTURE CONTRACT retreatOnlyOnCooldown=" .. tostring(retreat.retreatOnlyOnCooldown)
-			.. " attackWhenReady=" .. tostring(retreat.attackWhenReady)
-			.. " retreatKeepsBox=" .. tostring(retreat.retreatKeepsBox)
-			.. " zeroHpDeath=" .. tostring(zeroHpDeath)
+		log("DE-COMBAT-FIXTURE CONTRACT collider=" .. tostring(collider.collider)
+			.. " taunt=" .. tostring(collider.locked) .. " expiry=" .. tostring(collider.expired)
+			.. " selectorInside=" .. tostring(selector.selectorInside) .. " outsideIgnored=" .. tostring(selector.outsideIgnored)
+			.. " tauntInside=" .. tostring(selector.tauntInside) .. " chainCap=" .. tostring(selector.chainCap)
+			.. " projectileHit=" .. tostring(selector.projectileHit) .. " projectileReplacement=" .. tostring(selector.projectileReplacement)
+			.. " projectileMiss=" .. tostring(selector.projectileMissed))
+		log("DE-COMBAT-FIXTURE CONTRACT attackWhenReady=" .. tostring(attackWhenReady)
+			.. " partyFixedOnCooldown=" .. tostring(partyFixedOnCooldown) .. " partyApproaches=" .. tostring(partyApproaches)
+			.. " monsterApproaches=" .. tostring(monsterApproaches) .. " zeroHpDeath=" .. tostring(zeroHpDeath)
 			.. " cueReserve=" .. tostring(cueReserve))
-		log("DE-COMBAT-FIXTURE CONTRACT collider=" .. tostring(tauntCollider.collider)
-			.. " taunt=" .. tostring(tauntCollider.locked)
-			.. " expiry=" .. tostring(tauntCollider.expired)
-			.. " selectorInside=" .. tostring(selectorProjectile.selectorInside)
-			.. " outsideIgnored=" .. tostring(selectorProjectile.outsideIgnored)
-			.. " tauntInside=" .. tostring(selectorProjectile.tauntInside)
-			.. " chainCap=" .. tostring(selectorProjectile.chainCap)
-			.. " projectileHit=" .. tostring(selectorProjectile.projectileHit)
-			.. " projectileReplacement=" .. tostring(selectorProjectile.projectileReplacement)
-			.. " projectileMiss=" .. tostring(selectorProjectile.projectileMissed)
-			.. " engageImmediately=" .. tostring(engageImmediately))
-		return tauntCollider.collider and tauntCollider.locked and tauntCollider.expired
-			and selectorProjectile.selectorInside and selectorProjectile.outsideIgnored
-			and selectorProjectile.tauntInside and selectorProjectile.chainCap
-			and selectorProjectile.projectileHit and selectorProjectile.projectileReplacement
-			and selectorProjectile.projectileMissed and engageImmediately
-			and retreat.retreatOnlyOnCooldown and retreat.attackWhenReady and retreat.retreatKeepsBox
-			and zeroHpDeath and cueReserve
+		return collider.collider and collider.locked and collider.expired and selector.selectorInside
+			and selector.outsideIgnored and selector.tauntInside and selector.chainCap and selector.projectileHit
+			and selector.projectileReplacement and selector.projectileMissed and attackWhenReady
+			and partyFixedOnCooldown and partyApproaches and monsterApproaches and zeroHpDeath and cueReserve
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RunDiagnosticScenarioBattles(table scenario)
-		local first = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
-		local second = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
-		local firstFingerprint = self:BuildFingerprint(first)
-		local secondFingerprint = self:BuildFingerprint(second)
-		local matches = firstFingerprint == secondFingerprint
-		return {
-			first = first,
-			second = second,
-			firstFingerprint = firstFingerprint,
-			secondFingerprint = secondFingerprint,
-			matches = matches
-		}
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ScanDiagnosticScenarioCues(table scenario, table first)
-		local scenarioNoPatrol = true
-		local scenarioFirstMoveTick = 999999
-		local scenarioMoveTimed = true
-		local aliveUnitIds = {}
-		for _, cue in ipairs(first.cues or {}) do
-			if cue.type == "PATROL_BEGIN" or cue.type == "PATROL_STEP" then
-				scenarioNoPatrol = false
-			end
-			if cue.type == "SPAWN" and (cue.team == "PARTY" or cue.team == "MONSTER") then
-				aliveUnitIds[cue.unitId] = true
-			end
-			if cue.type == "DEATH" then
-				aliveUnitIds[cue.unitId] = false
-			end
-			if cue.type == "MOVE_TO" then
-				if (cue.tick or 0) == 1 and aliveUnitIds[cue.unitId] == true then
-					scenarioFirstMoveTick = math.min(scenarioFirstMoveTick, cue.tick or 999999)
-				end
-				if (cue.arriveTick or 0) <= (cue.tick or 0) then
-					scenarioMoveTimed = false
-				end
+	method table ValidatePlacementReplay(table result)
+		-- Reconstruct occupancy from production cues and reject illegal movement or actions after death.
+		local cells, teams, ranges, occupied, dead = {}, {}, {}, {}, {}
+		local checks = {validTeams = true, adjacentMoves = true, uniqueOccupancy = true,
+			attackRange = true, noLegacyMovement = true, noActionsAfterDeath = true, endCue = true}
+		local moveCount, endCount = 0, 0
+		for _, cue in ipairs(result.cues or {}) do
+			local id = cue.unitId or cue.sourceId or ""
+			if cue.type == "SPAWN" then
+				local cell = cue.cell or 0
+				if cell < 1 or cell > _PlacementCombatGridLogic.CellCount or cell ~= math.floor(cell) or occupied[cell] ~= nil then checks.uniqueOccupancy = false end
+				cells[id], teams[id], occupied[cell] = cell, cue.team, id
+				ranges[id] = cue.rangeCells or 1
+			elseif cue.type == "CELL_MOVE" then
+				moveCount += 1
+				if teams[id] ~= "MONSTER" and teams[id] ~= "PARTY" then checks.validTeams = false end
+				if dead[id] then checks.noActionsAfterDeath = false end
+				if cells[id] ~= cue.fromCell or _PlacementCombatGridLogic:Distance(cue.fromCell, cue.cell) ~= 1 then checks.adjacentMoves = false end
+				if occupied[cue.cell] ~= nil then checks.uniqueOccupancy = false end
+				occupied[cue.fromCell], occupied[cue.cell], cells[id] = nil, id, cue.cell
+			elseif cue.type == "WINDUP" then
+				if dead[id] then checks.noActionsAfterDeath = false end
+				local target = cue.targetId
+				if cells[id] == nil or cells[target] == nil or dead[target] then checks.attackRange = false
+				elseif teams[id] ~= teams[target] and _PlacementCombatGridLogic:Distance(cells[id], cells[target]) > ranges[id] then checks.attackRange = false end
+			elseif cue.type == "DEATH" then
+				if dead[id] then checks.noActionsAfterDeath = false end
+				dead[id] = true
+				if cells[id] ~= nil then occupied[cells[id]] = nil end
+			elseif cue.type == "END" then
+				endCount += 1
+				if cue.tick ~= result.endTick or cue.winner ~= result.winner then checks.endCue = false end
+			elseif cue.type == "MOVE_TO" or cue.type == "MOVE_SAMPLE" or cue.type == "PATROL_BEGIN" or cue.type == "PATROL_STEP" then
+				checks.noLegacyMovement = false
 			end
 		end
-		if scenarioFirstMoveTick == 999999 then
-			scenarioFirstMoveTick = 0
-		end
-		local scenarioStandoff = true
-		if scenario.id == "RIVAL" then
-			scenarioStandoff = self:EvaluateDiagnosticScenarioRivalStandoff(first)
-		end
-		return {
-			noPatrol = scenarioNoPatrol,
-			firstMoveTick = scenarioFirstMoveTick,
-			moveTimed = scenarioMoveTimed,
-			standoff = scenarioStandoff,
-			engageImmediate = scenarioFirstMoveTick == 1
-		}
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean EvaluateDiagnosticScenarioRivalStandoff(table first)
-		local halfGap = math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2)
-		local spacing = _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING")
-		local partyCount = 0
-		local monsterCount = 0
-		local partyByIndex = {}
-		local monsterByIndex = {}
-		for _, cue in ipairs(first.cues or {}) do
-			if cue.type == "SPAWN" and cue.tick == 0 then
-				local slotIndex = tonumber(string.sub(cue.unitId or "", 2)) or 0
-				if cue.team == "PARTY" then
-					partyCount += 1
-					partyByIndex[slotIndex] = cue.positionMilli
-				elseif cue.team == "MONSTER" then
-					monsterCount += 1
-					monsterByIndex[slotIndex] = cue.positionMilli
-				end
-			end
-		end
-		for index = 1, partyCount do
-			local expected = -halfGap + math.floor((2 * index - partyCount - 1) * spacing / 2)
-			if partyByIndex[index] ~= expected then
-				return false
-			end
-		end
-		for index = 1, monsterCount do
-			local expected = halfGap + math.floor((2 * index - monsterCount - 1) * spacing / 2)
-			if monsterByIndex[index] ~= expected then
-				return false
-			end
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildDiagnosticScenarioResult(table scenario, table battles, table cueScan, table movement,
-		table moveTiming, table zeroHp, boolean matches, boolean budgetOk, integer dropped,
-		boolean damageCueCoverage, boolean windupWindow, boolean scenarioNoStalemate, string firstFingerprint)
-		local first = battles.first
-		local scenarioOk = matches and budgetOk and dropped == 0
-			and damageCueCoverage and windupWindow
-			and movement.moveGoalSane and movement.noKiteOscillation
-			and cueScan.noPatrol and cueScan.engageImmediate and scenarioNoStalemate
-			and cueScan.firstMoveTick == 1 and cueScan.standoff and cueScan.moveTimed
-			and moveTiming.moveGoalTimed and moveTiming.slowMoveGoalTimed
-			and (zeroHp == nil or zeroHp.ok)
-		return {
-			summary = {
-				id = scenario.id,
-				fingerprint = firstFingerprint,
-				matches = matches,
-				cues = #(first.cues or {}),
-				dropped = first.droppedCues or 0,
-				budgetOk = budgetOk,
-				damageCueCount = first.damageCueCount or 0,
-				damageEventCount = first.damageEventCount or 0,
-				firstWindupTick = first.firstWindupTick or 0
-			},
-			aggregate = {
-				budgetOk = budgetOk,
-				dropped = dropped,
-				noPatrolCues = cueScan.noPatrol,
-				engageImmediately = cueScan.engageImmediate,
-				noStalemate = scenarioNoStalemate,
-				firstMoveGoalTick = cueScan.firstMoveTick == 1,
-				standoffStart = cueScan.standoff,
-				moveGoalTimed = cueScan.moveTimed and moveTiming.moveGoalTimed,
-				slowMoveGoalTimed = moveTiming.slowMoveGoalTimed,
-				damageCueCoverage = damageCueCoverage,
-				windupWindow = windupWindow,
-				moveGoalSane = movement.moveGoalSane,
-				noKiteOscillation = movement.noKiteOscillation,
-				zeroHpEntryOk = zeroHp == nil or zeroHp.ok
-			},
-			scenarioOk = scenarioOk
-		}
-	end
-
-	@ExecSpace("ServerOnly")
-	method table EvaluateDiagnosticScenario(table scenario, integer cueBudgetLimit, integer windupMinNode,
-			integer windupMaxNode, integer windupMinRival, integer windupMaxRival)
-		-- Runs one determinism scenario twice and evaluates movement and cue contracts.
-		local battles = self:RunDiagnosticScenarioBattles(scenario)
-		local first = battles.first
-		local second = battles.second
-		local matches = battles.matches
-		local firstFingerprint = battles.firstFingerprint
-		local budgetOk = first.budgetOk == true and second.budgetOk == true
-			and #(first.cues or {}) <= cueBudgetLimit
-			and #(second.cues or {}) <= cueBudgetLimit
-		local dropped = (first.droppedCues or 0) + (second.droppedCues or 0)
-		local damageCueCoverage = (first.damageCueCount or 0) == (first.damageEventCount or 0)
-			and (second.damageCueCount or 0) == (second.damageEventCount or 0)
-		local encounterKind = string.upper(scenario.encounter.kind or "NORMAL")
-		local windupMin = encounterKind == "RIVAL" and windupMinRival or windupMinNode
-		local windupMax = encounterKind == "RIVAL" and windupMaxRival or windupMaxNode
-		local windupWindow = (first.firstWindupTick or 0) >= windupMin
-			and (first.firstWindupTick or 0) <= windupMax
-			and (second.firstWindupTick or 0) == (first.firstWindupTick or 0)
-		local cueScan = self:ScanDiagnosticScenarioCues(scenario, first)
-		local scenarioNoStalemate = (first.damageCueCount or 0) > 0
-			or (first.endTick or 0) <= windupMax
-		local movement = self:EvaluateMovementContracts(first)
-		local moveTiming = self:EvaluateMoveGoalTimingContracts(first)
-		local zeroHp = scenario.id == "ZERO_HP_ENTRY" and self:EvaluateZeroHpEntry(first) or nil
-		if zeroHp ~= nil then
-			log("DE-COMBAT-FIXTURE ZERO_HP_ENTRY unit=" .. tostring(zeroHp.unitId)
-				.. " entryHp=" .. tostring(_CombatSpatialCatalogLogic:GetInteger("COMBAT_ENTRY_MIN_HP"))
-				.. " acted=" .. tostring(zeroHp.acted)
-				.. " deathTick=" .. tostring(zeroHp.deathTick)
-				.. " revived=" .. tostring(zeroHp.revived))
-		end
-		log("DE-COMBAT-FIXTURE scenario=" .. scenario.id
-			.. " match=" .. tostring(matches)
-			.. " fingerprint=" .. firstFingerprint
-			.. " cues=" .. tostring(#(first.cues or {}))
-			.. " dropped=" .. tostring(first.droppedCues or 0)
-			.. " budgetOk=" .. tostring(budgetOk)
-			.. " damageCues=" .. tostring(first.damageCueCount or 0)
-			.. " damageEvents=" .. tostring(first.damageEventCount or 0)
-			.. " firstWindup=" .. tostring(first.firstWindupTick or 0)
-			.. " firstMoveTick=" .. tostring(cueScan.firstMoveTick)
-			.. " goalCues=" .. tostring(movement.goalCues)
-			.. " maxGoalShift=" .. tostring(movement.maxGoalShift)
-			.. " dirChanges=" .. tostring(movement.directionChanges)
-			.. " dirLimit=" .. tostring(movement.changeLimit)
-			.. " dealt=" .. tostring(first.partyDamageDealt or 0)
-			.. " taken=" .. tostring(first.partyDamageTaken or 0)
-			.. " winner=" .. tostring(first.winner)
-			.. " endTick=" .. tostring(first.endTick))
-		return self:BuildDiagnosticScenarioResult(scenario, battles, cueScan, movement, moveTiming, zeroHp,
-			matches, budgetOk, dropped, damageCueCoverage, windupWindow, scenarioNoStalemate, firstFingerprint)
+		checks.endCue = checks.endCue and endCount == 1
+		checks.movement = moveCount > 0
+		checks.damageCueCoverage = (result.damageCueCount or 0) == (result.damageEventCount or 0)
+		checks.noStalemate = (result.damageEventCount or 0) > 0
+		checks.budgetOk = result.budgetOk == true and (result.droppedCues or 0) == 0
+			and #(result.cues or {}) <= math.floor(_CombatRuntimeCatalogLogic:GetInteger("MAX_CUES") * 6 / 10)
+		return checks
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RunDiagnostics()
-		if not Environment:IsMakerPlay() then
-			log_error("DE-COMBAT-FIXTURE DENIED reason=MAKER_ONLY")
-			return { ok = false, code = "MAKER_ONLY", scenarios = {} }
-		end
-		local summaries = {}
+		-- Execute the registered combat graph twice per scenario, including every replay cue.
+		if not Environment:IsMakerPlay() then return {ok = false, code = "MAKER_ONLY", scenarios = {}} end
 		local allMatch = self:RunContractFixtures()
-		local cueBudgetLimit = math.floor(_CombatRuntimeCatalogLogic:GetInteger("MAX_CUES") * 6 / 10)
-		local aggregateBudgetOk = true
-		local aggregateDropped = 0
-		local noPatrolCuesOk = true
-		local engageImmediatelyOk = true
-		local noStalemateOk = true
-		local firstMoveGoalTickOk = true
-		local standoffStartOk = true
-		local moveGoalTimedOk = true
-		local slowMoveGoalTimedOk = true
-		local damageCueCoverageOk = true
-		local windupWindowOk = true
-		local moveGoalSaneOk = true
-		local noKiteOscillationOk = true
-		local zeroHpEntryOk = true
-		local windupMinNode = _CombatSpatialCatalogLogic:GetInteger("FIRST_WINDUP_TICK_MIN_NODE")
-		local windupMaxNode = _CombatSpatialCatalogLogic:GetInteger("FIRST_WINDUP_TICK_MAX_NODE")
-		local windupMinRival = _CombatSpatialCatalogLogic:GetInteger("FIRST_WINDUP_TICK_MIN_RIVAL")
-		local windupMaxRival = _CombatSpatialCatalogLogic:GetInteger("FIRST_WINDUP_TICK_MAX_RIVAL")
-		log("DE-COMBAT-FIXTURE META simRuleVersion="
-			.. _CombatRuntimeCatalogLogic:GetString("SIM_RULE_VERSION")
-			.. " sourcePin=" .. self.SourcePin)
+		log("DE-COMBAT-FIXTURE PREPARE sourcePin=" .. self.SourcePin)
+		local summaries, aggregate = {}, {}
+		local version = ""
 		for _, scenario in ipairs(self:BuildScenarios()) do
-			local evaluated = self:EvaluateDiagnosticScenario(scenario, cueBudgetLimit, windupMinNode,
-				windupMaxNode, windupMinRival, windupMaxRival)
-			local aggregate = evaluated.aggregate
-			aggregateBudgetOk = aggregateBudgetOk and aggregate.budgetOk
-			aggregateDropped += aggregate.dropped
-			noPatrolCuesOk = noPatrolCuesOk and aggregate.noPatrolCues
-			engageImmediatelyOk = engageImmediatelyOk and aggregate.engageImmediately
-			noStalemateOk = noStalemateOk and aggregate.noStalemate
-			firstMoveGoalTickOk = firstMoveGoalTickOk and aggregate.firstMoveGoalTick
-			standoffStartOk = standoffStartOk and aggregate.standoffStart
-			moveGoalTimedOk = moveGoalTimedOk and aggregate.moveGoalTimed
-			slowMoveGoalTimedOk = slowMoveGoalTimedOk and aggregate.slowMoveGoalTimed
-			damageCueCoverageOk = damageCueCoverageOk and aggregate.damageCueCoverage
-			windupWindowOk = windupWindowOk and aggregate.windupWindow
-			moveGoalSaneOk = moveGoalSaneOk and aggregate.moveGoalSane
-			noKiteOscillationOk = noKiteOscillationOk and aggregate.noKiteOscillation
-			if not aggregate.zeroHpEntryOk then
-				zeroHpEntryOk = false
+			log("DE-COMBAT-FIXTURE RUN id=" .. scenario.id .. " repetition=1")
+			local first = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
+			if version == "" then
+				version = first.simRuleVersion or ""
+				log("DE-COMBAT-FIXTURE META simRuleVersion=" .. version .. " sourcePin=" .. self.SourcePin)
 			end
-			allMatch = allMatch and evaluated.scenarioOk
-			table.insert(summaries, evaluated.summary)
+			log("DE-COMBAT-FIXTURE RUN id=" .. scenario.id .. " repetition=2")
+			local second = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
+			local firstFingerprint, secondFingerprint = self:BuildFingerprint(first), self:BuildFingerprint(second)
+			local matches = firstFingerprint == secondFingerprint and self:SameValue(first.cues, second.cues)
+				and first.simRuleVersion == version and second.simRuleVersion == version
+			local checks = self:ValidatePlacementReplay(first)
+			local repeatedChecks = self:ValidatePlacementReplay(second)
+			for key, passed in pairs(checks) do
+				passed = passed and repeatedChecks[key] == true
+				aggregate[key] = aggregate[key] ~= false and passed
+				if not passed then log_error("DE-COMBAT-FIXTURE CHECK_FAILED id=" .. scenario.id .. " check=" .. key) end
+				allMatch = allMatch and passed
+			end
+			if scenario.id == "ZERO_HP_ENTRY" then
+				local zero = self:EvaluateZeroHpEntry(first)
+				aggregate.zeroHpEntry = zero.ok and self:EvaluateZeroHpEntry(second).ok
+				allMatch = allMatch and aggregate.zeroHpEntry
+			end
+			allMatch = allMatch and matches
+			log("DE-COMBAT-FIXTURE scenario=" .. scenario.id .. " match=" .. tostring(matches)
+				.. " fingerprint=" .. firstFingerprint .. " cues=" .. tostring(#(first.cues or {}))
+				.. " dropped=" .. tostring(first.droppedCues or 0) .. " budgetOk=" .. tostring(checks.budgetOk))
+			table.insert(summaries, {id = scenario.id, fingerprint = firstFingerprint, matches = matches})
 		end
-		log("DE-COMBAT-FIXTURE CONTRACT budgetOk=" .. tostring(aggregateBudgetOk)
-			.. " dropped=" .. tostring(aggregateDropped)
-			.. " noPatrolCues=" .. tostring(noPatrolCuesOk)
-			.. " engageImmediately=" .. tostring(engageImmediatelyOk)
-			.. " noStalemate=" .. tostring(noStalemateOk)
-			.. " firstMoveGoalTick=" .. tostring(firstMoveGoalTickOk)
-			.. " standoffStart=" .. tostring(standoffStartOk)
-			.. " moveGoalTimed=" .. tostring(moveGoalTimedOk)
-			.. " slowMoveGoalTimed=" .. tostring(slowMoveGoalTimedOk)
-			.. " damageCueCoverage=" .. tostring(damageCueCoverageOk)
-			.. " windupWindow=" .. tostring(windupWindowOk)
-			.. " moveGoalSane=" .. tostring(moveGoalSaneOk)
-			.. " noKiteOscillation=" .. tostring(noKiteOscillationOk)
-			.. " zeroHpEntry=" .. tostring(zeroHpEntryOk))
-		allMatch = allMatch and zeroHpEntryOk
-		log("DE-COMBAT-FIXTURE SUMMARY ok=" .. tostring(allMatch)
-			.. " scenarios=" .. tostring(#summaries))
-		return { ok = allMatch, code = allMatch and "OK" or "NON_DETERMINISTIC", scenarios = summaries }
+		for key, passed in pairs(aggregate) do log("DE-COMBAT-FIXTURE CONTRACT " .. key .. "=" .. tostring(passed)) end
+		log("DE-COMBAT-FIXTURE SUMMARY ok=" .. tostring(allMatch) .. " scenarios=" .. tostring(#summaries))
+		return {ok = allMatch, code = allMatch and "OK" or "REGRESSION_FAILED", scenarios = summaries}
 	end
-
 end

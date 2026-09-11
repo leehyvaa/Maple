@@ -39,7 +39,7 @@ script OperatorCommandLogic extends Logic
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if resource == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING" } end
 		local previousPayload = resource.PayloadJson
-		local data = resource:GetData()
+		local data = resource:CreateWorkingCopy()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
 		local previousState = data.tutorialState or {}
 		local generation = math.max(1, math.floor(tonumber(previousState.grantGeneration) or 1)) + 1
@@ -51,7 +51,7 @@ script OperatorCommandLogic extends Logic
 		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
 		local saved = save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_RESET")
 		if not saved then
-			resource.PayloadJson = previousPayload
+			resource:RestorePayload(previousPayload)
 			return { ok = false, code = "SAVE_FAILED" }
 		end
 		_TutorialFlowLogic:ReceiveResetResult(state, owner.PlayerComponent.UserId)
@@ -68,7 +68,7 @@ script OperatorCommandLogic extends Logic
 		local leagueComponent = owner:GetComponent("script.PlayerLeagueComponent")
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if leagueComponent == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING" } end
-		local data = leagueComponent:GetData()
+		local data = leagueComponent:CreateWorkingCopy()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
 		local amount = 10
 		if tokens ~= nil and tokens[2] ~= nil and tokens[2] ~= "" then
@@ -97,7 +97,7 @@ script OperatorCommandLogic extends Logic
 				local profile = domains ~= nil and _LeagueApplicationLogic:ResolveProfile(domains) or nil
 				local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, profile)
 				local payload = { ok = true, code = "OK", league = view }
-				bridge:ReceiveResult("RechargeLeagueTicket", true, "OK", "", bridge:EncodeJsonSafe(payload), 1, owner.PlayerComponent.UserId)
+				bridge:SendLegacyResult("RechargeLeagueTicket", true, "OK", "", bridge:EncodeJsonSafe(payload), 1, owner.PlayerComponent.UserId)
 			end)
 		end
 		return { ok = true, code = "OK", balance = data.ticket.balance, granted = amount }

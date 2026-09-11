@@ -1,5 +1,6 @@
 @Logic
 script ManualExplorationUILogic extends Logic
+	property string LoadingTicket = ""
 	-- Support entry contract: presenter/poll support logics receive this facade as a typed view.
 	-- Facade delegation index:
 	--   request lifecycle/replay -> ManualExplorationRequestPollSupportLogic
@@ -28,7 +29,7 @@ script ManualExplorationUILogic extends Logic
 	property ButtonComponent NodeFunctionChoiceYesButton = "2f905919-8c19-4558-918a-bf022ed41909"
 	property ButtonComponent NodeFunctionChoiceNoButton = "e9e56ea3-e94b-41c6-b59c-83fecc5d0203"
 	property boolean NodeFunctionChoiceOpen = false
-	property ButtonComponent AbandonButton = "debe04fd-592d-423c-9ba2-388bc26bbd6a"
+	property ButtonComponent AbandonButton = "464d480e-90aa-4262-b10f-dd1bcaf57300"
 	property Entity AbandonConfirmRoot = "064defa7-7534-44e2-80ac-639b79da8e1d"
 	property TextGUIRendererComponent AbandonConfirmTitle = "4d047409-c3fa-4456-919b-3af0c30bedc9"
 	property TextGUIRendererComponent AbandonConfirmBody = "24d09158-25ce-41d2-ae70-5d6edaf44e3b"
@@ -177,6 +178,34 @@ script ManualExplorationUILogic extends Logic
 	property integer AutoReplayIndex = 0
 	property integer AutoReplayTimerId = 0
 	property integer AutoReplaySpeed = 1
+	property Entity AutoProgressRoot = "e3ad4ae4-8da4-4801-bcc8-69a870b9a826"
+	property UITransformComponent AutoProgressIcon = "9a776587-0097-4ed7-8b10-f1de39aca6d2"
+	property number AutoProgressAngle = 0
+	property Entity AutoProgressMap = "d8fe8d87-6531-4a20-b8a6-5deddaf422f5"
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Shows map progress only while the automatic observer owns a visible map; rotates only the icon.
+		if not isvalid(self.AutoProgressRoot) or not isvalid(self.AutoProgressIcon) then return end
+		local mapPanel = self.AutoProgressMap
+		local active = self.AutoReplayActive and self.SessionActive and not self.AutoReplayWaitingForBattle
+			and _UIScreenStateLogic.CurrentScreen == "AUTO_REPLAY"
+			and isvalid(mapPanel) and mapPanel.EnabledInHierarchy and mapPanel.VisibleInHierarchy
+		if self.AutoProgressRoot.Enable ~= active then
+			self.AutoProgressRoot.Enable = active
+			if not Environment:IsPublishedPlay() then
+				log("DE-AUTO MAP_PROGRESS active=" .. tostring(active))
+			end
+		end
+		if not active then
+			if self.AutoProgressAngle ~= 0 then
+				self.AutoProgressAngle = 0
+				self.AutoProgressIcon.UIRotation = Vector3(0, 0, 0)
+			end
+			return
+		end
+		self.AutoProgressAngle = (self.AutoProgressAngle + delta * 120) % 360
+		self.AutoProgressIcon.UIRotation = Vector3(0, 0, -self.AutoProgressAngle)
+	end
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		_ManualExplorationUIViewBindingLogic:Bind(self)
@@ -402,15 +431,14 @@ script ManualExplorationUILogic extends Logic
 		local theme = _ManualExplorationMapViewPolicyLogic:BuildTheme(dungeonId)
 		_ManualExplorationMapPresenterLogic:ApplyTheme(theme, self.ThemeBackdrop, self.ThemeBadge,
 			self.ThemeBadgeText, self.ActivityForest, self.EventForest)
-		-- ThemeBadge shows dungeon map name (not zone theme copy); ApplyTheme may stamp theme.label.
+		-- Keep the legacy theme badge hidden; map names belong to the journal.
+		if isvalid(self.ThemeBadge) then self.ThemeBadge.Enable = false end
 		local dungeonName = self.SelectedDungeonName
 		if self.Run ~= nil and self.Run.dungeonId ~= nil and self.Run.dungeonId ~= "" then
 			dungeonName = _PresentationCopyCatalogLogic:ContentText("dungeon", tostring(self.Run.dungeonId),
 				dungeonName or "")
 		end
-		if isvalid(self.ThemeBadgeText) then
-			self.ThemeBadgeText.Text = tostring(dungeonName or "")
-		end
+		_ExplorationJournalPresenterLogic:SetDungeonName(tostring(dungeonName or ""))
 		if isvalid(self.TitleText) and isvalid(self.TitleText.Entity) then
 			self.TitleText.Entity.Enable = false
 		end
@@ -477,6 +505,7 @@ script ManualExplorationUILogic extends Logic
 	method void ApplyMapCamera(Vector2 focusPosition)
 		-- Slides the authored graph beneath the clipped MapPanel viewport while the party stays centered.
 		local offset = Vector2(-focusPosition.x, -focusPosition.y)
+		_ExplorationJournalPresenterLogic:ApplyCamera(offset)
 		if not isvalid(self.CachedEdgeLayer)
 			or not isvalid(self.CachedNodeLayer)
 			or not isvalid(self.CachedRivalLayer) then
@@ -877,6 +906,8 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_ExplorationJournalPresenterLogic:ResetSession()
+		_ExplorationResourceDeltaPresenterLogic:ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.

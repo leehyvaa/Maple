@@ -1,0 +1,47 @@
+@Logic
+script AccountLoginHookRegistryLogic extends Logic
+	property table Hooks = {}
+	property table RequiredHookIds = {"LOGIN_FACT", "WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"}
+
+	@ExecSpace("ServerOnly")
+	method void RegisterOrdered(string hookId, integer priority, any callback)
+		-- Applications register ordered behavior without persistence importing their implementations.
+		if hookId == nil or hookId == "" or type(callback) ~= "function" then
+			log_error("DE-ACCOUNT LOGIN_HOOK_INVALID")
+			return
+		end
+		self.Hooks[hookId] = {id = hookId, priority = priority, callback = callback}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunLogin(Entity owner)
+		-- Check required hooks before side effects and snapshot a stable order for this login.
+		for _, hookId in ipairs(self.RequiredHookIds) do
+			if self.Hooks[hookId] == nil then
+				log_error("DE-ACCOUNT LOGIN_HOOK_MISSING id=" .. hookId)
+				return false
+			end
+		end
+		local ordered = {}
+		for _, hook in pairs(self.Hooks) do table.insert(ordered, hook) end
+		table.sort(ordered, function(a, b)
+			if a.priority ~= b.priority then return a.priority < b.priority end
+			return a.id < b.id
+		end)
+		for _, hook in ipairs(ordered) do
+			local executed = pcall(function() hook.callback(owner) end)
+			if not executed then
+				log_error("DE-ACCOUNT LOGIN_HOOK_FAILED id=" .. hook.id)
+				return false
+			end
+		end
+		log("DE-ACCOUNT LOGIN_HOOKS_DONE count=" .. tostring(#ordered))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release captured callbacks with the world session.
+		self.Hooks = {}
+	end
+end

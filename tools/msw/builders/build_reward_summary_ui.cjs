@@ -109,6 +109,12 @@ text("ScreenRoot/SettlementHudProxy/GoldText", "", {
   anchor: "middle-left", pos: [56, 0], pivot: [0, 0.5], rect_size: [290, 44], size: 20, bold: true, color: "#FFFFFF",
 });
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
   bind: { mlua: "RootDesk/MyDesk/Exploration/UI/RewardSummaryUILogic.mlua", props: {

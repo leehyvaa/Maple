@@ -498,6 +498,66 @@ for (const shortcut of [
 }
 if (b.find("OpenButton")) b.remove("OpenButton");
 
+// Screen transitions cross-fade this root, including every child renderer.
+b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
+  "@type": "MOD.Core.CanvasGroupComponent", Enable: true,
+  GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
+});
+
+function moveEquipmentVisual(b, from, to) {
+  const source = b.find(from).path;
+  const subtree = b.listEntities().filter(e => e.path === source || e.path.startsWith(source + "/"))
+    .sort((a, z) => a.depth - z.depth)
+    .map(e => ({ suffix: e.path.slice(source.length), data: structuredClone(b.find(e.path).jsonString) }));
+  b.remove(from);
+  for (const { suffix, data } of subtree) {
+    const target = to + suffix;
+    b.empty(target, { enable: data.enable });
+    for (const component of data["@components"]) b.upsertComponent(target, component["@type"], component);
+    b.patch(target, { visible: data.visible, localize: data.localize, display_order: data.displayOrder });
+  }
+}
+
+// Keep GridView's cell transform stationary; animate its visual children only.
+const equipmentCell = "ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1";
+const equipmentContent = equipmentCell + "/MotionContent";
+if (!b.find(equipmentContent)) {
+  const size = b.getComponent(equipmentCell, "MOD.Core.UITransformComponent").RectSize;
+  b.empty(equipmentContent, { rect_size: [size.x, size.y], pos: [0, 0] });
+  for (const type of ["MOD.Core.SpriteGUIRendererComponent", "MOD.Core.TextGUIRendererComponent"]) {
+    const component = b.getComponent(equipmentCell, type);
+    if (component) b.addComponent(equipmentContent, type, structuredClone(component));
+  }
+  b.patchComponent(equipmentContent, "MOD.Core.SpriteGUIRendererComponent", { RaycastTarget: false });
+  b.addComponent(equipmentContent, "MOD.Core.CanvasGroupComponent", {
+    "@type": "MOD.Core.CanvasGroupComponent", Enable: true, GroupAlpha: 1,
+    Interactable: true, BlocksRaycasts: true,
+  });
+}
+for (const child of ["Icon", "OwnerLabel", "EquippedBadge"]) {
+  if (b.find(equipmentCell + "/" + child)) {
+    moveEquipmentVisual(b, equipmentCell + "/" + child, equipmentContent + "/" + child);
+  }
+}
+b.patchComponent(equipmentCell, "MOD.Core.SpriteGUIRendererComponent", { Color: { r: 1, g: 1, b: 1, a: 0 } });
+b.patchComponent(equipmentCell, "MOD.Core.TextGUIRendererComponent", { Text: "" });
+b.patchComponent(equipmentCell, "MOD.Core.ButtonComponent", { Transition: 0 });
+
+// Four larger cards fit inside the panel, including padding and the scrollbar.
+const equipmentGridPath = "ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid";
+b.patch(equipmentGridPath, { rect_size: [600, 438], pos: [0, -39] });
+b.patchComponent(equipmentGridPath, "MOD.Core.GridViewComponent", {
+  CellSize: { x: 136, y: 136 }, FixedCount: 4,
+  Spacing: { x: 6, y: 12 }, Padding: { left: 12, right: 12, top: 8, bottom: 12 },
+  ScrollBarThickness: 12,
+});
+b.patch(equipmentCell, { rect_size: [136, 136] });
+b.patch(equipmentContent, { rect_size: [136, 136], pos: [0, 0] });
+b.patch(equipmentContent + "/Icon", { rect_size: [96, 96], pos: [0, 7] });
+b.patch(equipmentContent + "/OwnerLabel", { rect_size: [120, 18], pos: [0, -55] });
+b.patch(equipmentContent + "/EquippedBadge", { rect_size: [32, 24], pos: [-6, -6] });
+b.patch(equipmentContent + "/EquippedBadge/Label", { rect_size: [32, 24], pos: [0, 0] });
+
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua", props: {

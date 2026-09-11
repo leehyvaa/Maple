@@ -14,6 +14,8 @@ script LeagueSettlementFlowLogic extends Logic
 
 	property boolean AckTimedOut = false
 
+	property table StagePorts = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms league settlement flow coordinator ready on client.
@@ -100,9 +102,8 @@ script LeagueSettlementFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RestoreAckInput()
 		-- Restores the existing confirmation control without replaying a screen transition.
-		local buttonEntity = self.AckReturnStage == "STAGE2"
-			and _LeagueStandingsTransitionUILogic.ActionButtonEntity
-			or _LeagueMatchSettlementUILogic.NextButtonEntity
+		local port = self.StagePorts ~= nil and self.StagePorts[self.AckReturnStage] or nil
+		local buttonEntity = port ~= nil and port.button or nil
 		if isvalid(buttonEntity) and buttonEntity.ButtonComponent ~= nil then
 			buttonEntity.ButtonComponent.Enable = true
 		end
@@ -125,6 +126,7 @@ script LeagueSettlementFlowLogic extends Logic
 		self:ClearAckTracking()
 		self.ActiveFlow = nil
 		self.AckReturnStage = ""
+		self.StagePorts = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -141,7 +143,8 @@ script LeagueSettlementFlowLogic extends Logic
 			return
 		end
 
-		local bridge = player.GameRequestBridgeComponent
+		---@type GameRequestBridgeComponent
+		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
 		if bridge == nil then
 			self:RestoreAckInput()
 			return
@@ -194,8 +197,9 @@ script LeagueSettlementFlowLogic extends Logic
 		self.ActiveFlow = nil
 		self.AckReturnStage = ""
 
-		_LeagueStandingsTransitionUILogic:Close()
-		_LeagueMatchSettlementUILogic:Close()
+		for _, port in pairs(self.StagePorts or {}) do
+			if port.close ~= nil then port.close() end
+		end
 
 		if onFinished ~= nil then
 			onFinished()
@@ -208,6 +212,13 @@ script LeagueSettlementFlowLogic extends Logic
 			log("DE-LEAGUE SETTLEMENT_DEFAULT_RETURN id=" .. tostring(finishedSettlementId))
 			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterStage(string stage, Entity button, any closeCallback)
+		-- Binds stage-owned controls without retaining a concrete screen controller.
+		if self.StagePorts == nil then self.StagePorts = {} end
+		self.StagePorts[stage] = { button = button, close = closeCallback }
 	end
 
 end

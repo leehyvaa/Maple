@@ -10,6 +10,12 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent ResourceHudText = "cdcfc539-81bc-47a4-858e-2342b0e557b3"
 
+	property TextGUIRendererComponent EnergyHudText = "fdc6979c-2d60-4ae6-b924-fda0e9465f84"
+
+	property TextGUIRendererComponent DimensionCrystalHudText = "3d58adb3-1a5f-4725-a99a-95a45bdeef32"
+
+	property SpriteGUIRendererComponent DimensionCrystalIcon = "bbcbdb77-76ec-4986-ac2c-0dc2e60382e4"
+
 	property TextGUIRendererComponent StateText = "1777dccf-779b-4182-8170-481e472f85fb"
 
 	property ButtonComponent CloseButton = "97e9b86a-f5bf-4483-b2bf-35f37528447c"
@@ -24,7 +30,6 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent MailboxButton = "12ca1a09-fa3c-44ae-b448-2d1c31d35cb8"
 
-	property ButtonComponent ConvenienceButton = "185b9db8-4dfc-4c7b-8ec2-f1c64c3d2b8f"
 
 	property ButtonComponent AllianceButton = "345378cd-41f2-4e73-80b2-9ff8ff4e3274"
 
@@ -34,7 +39,6 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent OperationsButton = "6757e86c-5138-4500-b3a2-3e3832856834"
 
-	property TextGUIRendererComponent HomeCosmeticText = "99b4a565-f0fd-4335-91b6-9a925bdca738"
 
 	property TextGUIRendererComponent LeagueSummaryText = "f3e3bd05-11f4-45e2-aed9-c381934e7bac"
 
@@ -104,7 +108,6 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent MinorLeagueButton = "29111e82-85ae-4643-815b-e2312d9be573"
 
-	property ButtonComponent SeasonCosmeticButton = "7620484b-55ba-43b1-aa37-3530e7be4210"
 
 	property string SelectedLeague = "TRACK_A"
 
@@ -203,13 +206,30 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		_HeadquartersUIViewBindingLogic:Bind(self)
 		self:EnsureInitialized()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyResourceHud(any gold, any energy, any wallet)
 		-- Always-on product-home strip: gold, energy, and premium cash.
-		_ResourceHudPresentationLogic:ApplyToText(self.ResourceHudText, gold, energy, wallet, true)
+		local fields = _ResourceHudPresentationLogic:ParseWalletFields(energy, wallet)
+		if isvalid(self.ResourceHudText) then
+			self.ResourceHudText.Text = tostring(gold or 0)
+		end
+		if isvalid(self.EnergyHudText) then
+			self.EnergyHudText.Text = tostring(fields.energyCurrent) .. "/" .. tostring(fields.energyMax)
+		end
+		if isvalid(self.DimensionCrystalHudText) then
+			self.DimensionCrystalHudText.Text = tostring(fields.dimensionCrystal)
+		end
+		if isvalid(self.DimensionCrystalIcon) then
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			local ruid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, "dimension_crystal")
+			if ruid ~= "" then
+				self.DimensionCrystalIcon.ImageRUID = DataRef(ruid)
+			end
+		end
 		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "HQ")
 	end
 
@@ -222,32 +242,43 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string screenId)
 		-- Opens the owning client UI surface.
+		-- A top-level open starts a new response-correlation epoch. Dynamic _T state keeps this
+		-- visit-only concern out of the public serialized UI contract.
+		self._T.hqReadIds = {}
+		self._T.hqReadScreens = {}
+		self._T.hqMutationIds = {}
+		self._T.hqMutationScreens = {}
 		self:EnsureInitialized()
 		self.ScreenRoot.Enable = true
+		-- Establish the visit before issuing reads, including any synchronous response path.
+		self:Navigate(screenId, "CONTENT", false)
 		if screenId == "HOME" then
 			self.History = {}
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
-				_GameRequestBridgeSeasonLogic:RequestGetConvenience(bridge,"home-cosmetic-get-" .. _UtilLogic:NewGuid())
-				_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, "features:" .. _UtilLogic:NewGuid())
+				local convenienceId = "home-cosmetic-get-" .. _UtilLogic:NewGuid()
+				self._T.hqReadIds.GetConvenience = convenienceId
+				self._T.hqReadScreens.GetConvenience = "HOME"
+				_GameRequestBridgeSeasonLogic:RequestGetConvenience(bridge, convenienceId)
+				local featureId = "features:" .. _UtilLogic:NewGuid()
+				self._T.hqReadIds.GetPriority2Features = featureId
+				self._T.hqReadScreens.GetPriority2Features = ""
+				_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, featureId)
 			end
 			self:RefreshResourceHud()
 			self:RefreshLeague()
+			_HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup(self)
 		end
 		if screenId == "CHAMPIONS" then
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, "season-get-" .. _UtilLogic:NewGuid())
-			end
+			-- Opening and refreshing share one request-correlation owner.
+			self:RefreshSeason()
 		end
-		self:Navigate(screenId, "CONTENT", false)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Product home is the root screen. Closing a child returns here instead of exposing the legacy prototype title.
-		self.ScreenRoot.Enable = true
-		self:Navigate("HOME", "CONTENT", false)
+		self:Open("HOME")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -539,7 +570,12 @@ script HeadquartersUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
 			self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066"))
-			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge,"season-get-" .. _UtilLogic:NewGuid())
+			local requestId = "season-get-" .. _UtilLogic:NewGuid()
+			self._T.hqReadIds = self._T.hqReadIds or {}
+			self._T.hqReadScreens = self._T.hqReadScreens or {}
+			self._T.hqReadIds.GetSeason = requestId
+			self._T.hqReadScreens.GetSeason = "CHAMPIONS"
+			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, requestId)
 		end
 	end
 
@@ -574,15 +610,6 @@ script HeadquartersUILogic extends Logic
 		end
 	end
 
-	@ExecSpace("ClientOnly")
-	method void PurchaseSeasonCosmetic()
-		-- Updates client presentation state for purchase season cosmetic.
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.073"))
-			_GameRequestBridgeSeasonLogic:RequestPurchaseSeasonCosmetic(bridge,"HOME_TREE", "season-cosmetic-" .. _UtilLogic:NewGuid())
-		end
-	end
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSeason()
@@ -641,13 +668,6 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean HandleHeadquartersConvenienceResult(table result)
-		local home = result.convenience ~= nil and result.convenience.homeCosmetic or nil
-		if self.HomeCosmeticText ~= nil and isvalid(self.HomeCosmeticText.Entity) then
-			self.HomeCosmeticText.Text = home ~= nil
-				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077")
-				.. _PresentationCopyCatalogLogic:ContentText("home_cosmetic", home.selectedId, home.selectedName))
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.078")
-		end
 		local reward = result.convenience ~= nil and result.convenience.firstEscapeReward or nil
 		if reward ~= nil and reward.offerId ~= nil and reward.offerId ~= ""
 			and reward.offerId ~= self.FirstEscapePromptedOfferId then
@@ -724,11 +744,6 @@ script HeadquartersUILogic extends Logic
 		local lines = self:BuildHeadquartersSeasonLines(season, registration, offSeason, result.calendar or season.calendar)
 		self.ChampionsBody.Text = table.concat(lines, "\n")
 		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
-		if operation == "SeasonCosmetic" then
-			if self.HomeCosmeticText ~= nil and isvalid(self.HomeCosmeticText.Entity) then
-				self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109")
-			end
-		end
 		if (operation == "SubmitChampionsRound" or operation == "GetSeason")
 			and result.championshipJob ~= nil
 			and result.championshipJob.result ~= nil and result.championshipJob.result.replay ~= nil then
@@ -767,6 +782,15 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		local operation = event.Action
+		if operation == "GetDispatchData" and self.CurrentScreen == "HOME"
+			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
+			self._T.entryWarmId = ""
+			if envelope.ok then
+				_HeadquartersLifecycleSupportLogic:WarmEntryAppearances(
+					_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation))
+			end
+			return
+		end
 		if operation ~= "CreateAlliance" and operation ~= "GetRunHistory"
 				and operation ~= "GetAlliance"
 				and operation ~= "JoinAlliance"
@@ -781,10 +805,37 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "AllianceIdentity"
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
 			and operation ~= "JoinChampionsQueue" and operation ~= "SubmitChampionsRound"
-			and operation ~= "SeasonCosmetic" and operation ~= "GetConvenience"
+			and operation ~= "GetConvenience"
 			and operation ~= "GetLeague" and operation ~= "RechargeLeagueTicket"
-			and operation ~= "SetHomeCosmetic" and operation ~= "Load" and operation ~= "GetPriority2Features" then
+			and operation ~= "GetResourceHud" and operation ~= "Load" and operation ~= "GetPriority2Features" then
 			return
+		end
+		if operation == "Load" then
+			-- Load is a process-wide event. Headquarters only owns the bridge bootstrap load;
+			-- maintenance/formation/manual cached loads have their own screens and must not repaint HOME.
+			local requestId = tostring(envelope.clientActionId or "")
+			if string.sub(requestId, 1, 5) ~= "load-" then return end
+		elseif operation == "GetConvenience" or operation == "GetRunHistory"
+				or operation == "GetSeason" or operation == "GetResourceHud"
+				or operation == "GetPriority2Features" or operation == "GetLeague" then
+			local readIds = self._T.hqReadIds or {}
+			local readScreens = self._T.hqReadScreens or {}
+			local expectedId = tostring(readIds[operation] or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			local expectedScreen = tostring(readScreens[operation] or "")
+			readIds[operation] = nil
+			readScreens[operation] = nil
+			if expectedScreen ~= "" and self.CurrentScreen ~= expectedScreen then return end
+		elseif operation == "RechargeLeagueTicket" or operation == "RegisterSeason"
+				or operation == "JoinChampionsQueue" or operation == "SubmitChampionsRound" then
+			local mutationIds = self._T.hqMutationIds or {}
+			local mutationScreens = self._T.hqMutationScreens or {}
+			local expectedId = tostring(mutationIds[operation] or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			local expectedScreen = tostring(mutationScreens[operation] or "")
+			mutationIds[operation] = nil
+			mutationScreens[operation] = nil
+			if expectedScreen ~= "" and self.CurrentScreen ~= expectedScreen then return end
 		end
 		if envelope.ok ~= true then
 			if envelope.code == "OWNER_CANNOT_LEAVE_MULTI_MEMBER" then
@@ -800,8 +851,9 @@ script HeadquartersUILogic extends Logic
 			self:SetState("ERROR", self:FormatErrorMessage("INVALID_PAYLOAD"))
 			return
 		end
-		if operation == "Load" then
+		if operation == "Load" or operation == "GetResourceHud" then
 			self:ApplyResourceHud(result.gold, result.energy, result.wallet)
+			_IllustratedLoadingLogic:Complete("STARTUP", "STARTUP", "", "")
 			return
 		end
 		if operation == "GetPriority2Features" then
@@ -809,7 +861,7 @@ script HeadquartersUILogic extends Logic
 			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility(self)
 			return
 		end
-		if operation == "GetConvenience" or operation == "SetHomeCosmetic" then
+		if operation == "GetConvenience" then
 			if self:HandleHeadquartersConvenienceResult(result) then
 				return
 			end
@@ -826,7 +878,7 @@ script HeadquartersUILogic extends Logic
 			or operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
 			or operation == "AllianceIdentity" then
 			self:HandleHeadquartersAllianceResult(operation, result)
-		elseif operation == "RegisterSeason" or operation == "GetSeason" or operation == "SeasonCosmetic"
+		elseif operation == "RegisterSeason" or operation == "GetSeason"
 			or operation == "JoinChampionsQueue" or operation == "SubmitChampionsRound" then
 			self:HandleHeadquartersSeasonResult(operation, result)
 		elseif operation == "GetLeague" or operation == "RechargeLeagueTicket" then

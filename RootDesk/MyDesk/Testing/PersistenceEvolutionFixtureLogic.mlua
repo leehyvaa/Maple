@@ -1,0 +1,155 @@
+@Logic
+script PersistenceEvolutionFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table NewCore()
+		-- Synthetic account only; these fixtures never acquire a DataStorage handle.
+		return { schemaVersion = 2, dataVersion = 1, ownerProfileCode = "fixture-owner",
+			publicOwnerId = "fixture-public", initialized = true, resetEpoch = 0,
+			paidCrystalLedger = _PaidCrystalLedgerLogic:NewLedger(true, 1000) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewResources()
+		-- Builds a minimal synthetic resource aggregate, independent of the connected player.
+		return { schemaVersion = 4, dataVersion = 1, gold = 0, wallet = { dimension_crystal = 0 },
+			appliedOps = { schemaVersion = 1 }, appliedOpOrder = { "__ORDER_SENTINEL__" },
+			energySpendAmounts = { schemaVersion = 1 }, energyRefunds = { schemaVersion = 1 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Check(table results, string scenario, boolean passed)
+		-- Emits positive per-scenario evidence and records failures without stopping later assertions.
+		results.cases += 1
+		if not passed then results.failed += 1 end
+		log("DE-TEST PERSIST_EVOLUTION scenario=" .. scenario .. " passed=" .. tostring(passed) .. " storageCalls=0")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Run()
+		-- Exercises production domain/codec/migration code on synthetic data; explicitly Maker-only.
+		if not Environment:IsMakerPlay() then return { ok = false, code = "MAKER_REQUIRED" } end
+		local results = { cases = 0, failed = 0 }
+		local productId = "1BFMEVQ54"
+		local core, resources = self:NewCore(), self:NewResources()
+		local first = _WorldShopCrystalDomainLogic:ApplyPurchaseState(resources, core, nil, "fixture-paid-001", productId, 1000)
+		self:Check(results, "FIRST_X2", first.ok and first.grantedQuantity == 4
+			and core.paidCrystalLedger.totalBaseQuantity == 2 and core.paidCrystalLedger.totalBonusQuantity == 2)
+		local second = _WorldShopCrystalDomainLogic:ApplyPurchaseState(resources, core, nil, "fixture-paid-002", productId, 1001)
+		self:Check(results, "REPEAT_BASE", second.ok and second.grantedQuantity == 2
+			and core.paidCrystalLedger.totalGrantedQuantity == 6 and core.paidCrystalLedger.receiptCount == 2)
+		for index = 1, 200 do
+			local operationId = "fixture-gameplay:" .. tostring(index)
+			resources.appliedOps[operationId] = true
+			table.insert(resources.appliedOpOrder, operationId)
+		end
+		_PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(resources, {})
+		_PlayerResourceSupportLogic:SupportEnforceByteWatermark(resources, 1, {})
+		local replay = _WorldShopCrystalDomainLogic:ApplyPurchaseState(resources, core, first.receipt, "fixture-paid-001", productId, 2000)
+		self:Check(results, "TRIM_THEN_REPLAY", replay.ok and replay.duplicate and not replay.mutated
+			and resources.wallet.dimension_crystal == 6 and core.paidCrystalLedger.totalGrantedQuantity == 6
+			and not _PaidCrystalLedgerLogic:IsFirstPurchaseAvailable(core, productId))
+		local wrong = _WorldShopCrystalDomainLogic:ApplyPurchaseState(resources, core, first.receipt, "fixture-paid-003", productId, 2001)
+		self:Check(results, "RECEIPT_COLLISION_REJECTED", not wrong.ok and resources.wallet.dimension_crystal == 6)
+		core.paidCrystalLedger.benefitEpoch = 1
+		core.resetEpoch = 1
+		local afterEpoch = _WorldShopCrystalDomainLogic:ApplyPurchaseState(resources, core, first.receipt, "fixture-paid-001", productId, 2002)
+		local newEpoch = _WorldShopCrystalDomainLogic:ApplyPurchaseState(resources, core, nil, "fixture-paid-004", productId, 2003)
+		self:Check(results, "EPOCH_KEEPS_HISTORY", afterEpoch.duplicate and newEpoch.firstPurchaseBonus
+			and core.paidCrystalLedger.totalGrantedQuantity == 10 and first.receipt.benefitEpoch == 0)
+		self:RunLegacyCases(results, first.receipt)
+		local tiny = self:NewCore()
+		local originalBytes = #_HttpService:JSONEncode(tiny)
+		for index = 1, 100 do
+			local receipt = _MasterDataValueLogic:CopyValue(first.receipt)
+			receipt.purchaseId = "fixture-many-" .. tostring(index)
+			receipt.firstPurchaseBonus = index == 1
+			receipt.bonusQuantity = index == 1 and 2 or 0
+			receipt.grantedQuantity = receipt.baseQuantity + receipt.bonusQuantity
+			_PaidCrystalLedgerLogic:AddReceipt(tiny.paidCrystalLedger, receipt)
+		end
+		self:Check(results, "HISTORY_OUTSIDE_HOT_PAYLOAD", tiny.paidCrystalLedger.receiptCount == 100
+			and tiny.paidCrystalLedger.totalGrantedQuantity == 202 and tiny.paidCrystalLedger.legacyReceipts.schemaVersion == 1
+			and #_HttpService:JSONEncode(tiny) < originalBytes + 200)
+		self:Check(results, "EXPLICIT_DOMAIN_POLICY", not _PersistenceDomainRegistrySupportLogic:IsLifecyclePolicy("")
+			and _PersistenceDomainRegistrySupportLogic:IsLifecyclePolicy("SELECTIVE")
+			and _PersistenceDomainRegistryLogic:GetDescriptor("PendingJobs").lifecyclePolicy == "SELECTIVE")
+		log("DE-TEST PERSIST_EVOLUTION_DONE cases=" .. tostring(results.cases) .. " failed=" .. tostring(results.failed) .. " storageCalls=0")
+		return results
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunLegacyCases(table results, table receipt)
+		-- Imports available old evidence once and preserves fields unknown to this migration.
+		local legacy = { schemaVersion = 1, dataVersion = 1, ownerProfileCode = "fixture-owner",
+			futureField = { addedStat = 77 } }
+		local resources = self:NewResources()
+		resources.appliedOps["worldshop-crystal:" .. receipt.purchaseId] = _MasterDataValueLogic:CopyValue(receipt)
+		resources.appliedOps["worldshop-first:" .. receipt.productId] = true
+		local migrated = _PaidCrystalLedgerLogic:MigrateCore(legacy, resources, 4000)
+		local again = _PaidCrystalLedgerLogic:MigrateCore(legacy, resources, 4001)
+		self:Check(results, "LEGACY_ONCE_AND_PARTIAL", migrated.ok and migrated.changed and again.ok and not again.changed
+			and legacy.paidCrystalLedger.receiptCount == 1 and legacy.paidCrystalLedger.totalGrantedQuantity == 4
+			and legacy.paidCrystalLedger.coverage == "LEGACY_PARTIAL" and legacy.futureField.addedStat == 77)
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor("PlayerCore")
+		local encoded = _PersistencePayloadCodecLogic:EncodePayload(_HttpService:JSONEncode(legacy), descriptor)
+		local decoded = _PersistencePayloadCodecLogic:DecodePayload(encoded.storedJson, descriptor)
+		local roundTrip = _HttpService:JSONDecode(decoded.logicalJson)
+		self:Check(results, "UNKNOWN_FIELD_ROUNDTRIP", encoded.ok and decoded.ok and roundTrip.futureField.addedStat == 77)
+		local future = { schemaVersion = 3, future = 19 }
+		local rejected = _PaidCrystalLedgerLogic:MigrateCore(future, resources, 4002)
+		self:Check(results, "FUTURE_SCHEMA_REJECTED", not rejected.ok and future.schemaVersion == 3 and future.future == 19)
+		local corrupt = { schemaVersion = 1, dataVersion = 1, ownerProfileCode = "fixture-owner" }
+		resources.appliedOps["worldshop-crystal:" .. receipt.purchaseId].grantedQuantity = 999
+		local invalid = _PaidCrystalLedgerLogic:MigrateCore(corrupt, resources, 4003)
+		self:Check(results, "CORRUPT_LEGACY_REJECTED", not invalid.ok and corrupt.schemaVersion == 1 and corrupt.paidCrystalLedger == nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunBootstrapFailureCases(Entity owner)
+		-- Uses the real manager and validators with a fake storage endpoint; restores all live payloads.
+		if not Environment:IsMakerPlay() then return { ok = false, code = "MAKER_REQUIRED" } end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local originals = {}
+		local keys = _PersistenceDomainRegistryLogic:GetStorageKeys()
+		for _, descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
+			originals[descriptor.key] = owner:GetComponent(descriptor.componentType).PayloadJson
+		end
+		local beforeWrites = manager.LoginBootstrapWriteCalls
+		local wasComplete, wasSucceeded = manager.LoadComplete, manager.LoadSucceeded
+		manager.LoadComplete = false
+		manager.LoadSucceeded = false
+		local results = { cases = 0, failed = 0 }
+		for _, scenario in ipairs({ "INVALID_CORE", "OVERSIZE_CORE" }) do
+			local payloads = {}
+			for key, raw in pairs(originals) do payloads[key] = raw .. " " end
+			local core = _HttpService:JSONDecode(payloads.PlayerCore)
+			if scenario == "INVALID_CORE" then core.ownerProfileCode = ""
+			else core.futurePayload = string.rep("x", 140000) end
+			payloads.PlayerCore = _HttpService:JSONEncode(core)
+			local calls = 0
+			local fakeStorage = { TransactSetAndWait = function(receiver, values) calls += 1 return 0, keys end }
+			local batch = _PersistenceBootstrapWriteBatchLogic:NewBatch()
+			_PersistenceBootstrapWriteBatchLogic:Stage(batch, payloads, keys, "fixture")
+			local executed, result = pcall(function()
+				if scenario == "OVERSIZE_CORE" then
+					batch.keys = { "PlayerCore" }
+					batch.validated = true
+					return manager:CommitBootstrapWrites({ storage = fakeStorage }, batch)
+				end
+				return manager:RunBootstrapMigrationStages({ storage = fakeStorage, batch = batch,
+					player = { ProfileCode = owner.PlayerComponent.ProfileCode } }, payloads, keys)
+			end)
+			for _, descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
+				owner:GetComponent(descriptor.componentType):Hydrate(originals[descriptor.key])
+			end
+			manager.LoginBootstrapWriteCalls = beforeWrites
+			self:Check(results, scenario .. "_ZERO_WRITES", executed and not result.ok and calls == 0)
+		end
+		manager.LoadComplete = wasComplete
+		manager.LoadSucceeded = wasSucceeded
+		log("DE-TEST BOOTSTRAP_FAILURE_DONE cases=" .. tostring(results.cases) .. " failed=" .. tostring(results.failed) .. " storageCalls=0")
+		return results
+	end
+
+end

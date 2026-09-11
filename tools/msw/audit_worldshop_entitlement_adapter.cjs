@@ -34,44 +34,73 @@ try {
     fail("WorldShop callback is not registered by the entitlement adapter");
   }
   for (const pattern of [
-    /GetUserEntityByUserId/, /FindShopProduct/, /product\.category\s*~=\s*"CHARGE"/,
-    /product\.walletKey\s*~=\s*"dimension_crystal"/,
-    /WorldShopService:GetProductAndWait/, /WorldShopProductStatus\.Ing/,
-    /SeasonPassApplicationLogic:ApplyWorldShopCrystalPurchase\s*\(\s*owner\s*,/,
+    /GetUserEntityByUserId/,
+    /CommerceApplicationLogic:ApplyWorldShopCrystalPurchase\s*\(\s*owner\s*,/,
     /LogStorageService:LogPurchaseInfo/,
   ]) if (!pattern.test(purchase)) fail(`WorldShop purchase contract missing: ${pattern}`);
 
+  if (/GetProductAndWait|WorldShopProductStatus/.test(purchase)) fail("paid fulfillment must not depend on current sale status");
+  const retainedCatalog = read("RootDesk/MyDesk/Season/Catalog/MonetizationCatalogLogic.mlua");
+  if (!/enabled == "true" or currencyKey == "world_coin"/.test(retainedCatalog)
+    || !retainedCatalog.includes('paidShopProductById[product.worldProductId] = product')) fail("disabled paid SKU fulfillment definition lost");
   const shopUi = read("RootDesk/MyDesk/Season/UI/ShopUILogic.mlua");
   const purchaseSelected = methodBody(shopUi, "PurchaseSelected");
-  if (!/product\.category\s*==\s*"CHARGE"[\s\S]*WorldShopService:PromptPurchase\s*\(\s*product\.productId\s*\)/.test(purchaseSelected)) {
+  if (!/product\.currencyKey\s*==\s*"world_coin"[\s\S]*WorldShopService:PromptPurchase\s*\(\s*product\.worldProductId\s*\)/.test(purchaseSelected)) {
     fail("Dimension Crystal charge UI does not enter WorldShopService.PromptPurchase");
   }
-  if (!/product\.category\s*~=\s*"CHARGE"\s*and\s*bridge\s*==\s*nil/.test(purchaseSelected)) {
+  if (!/product\.currencyKey\s*~=\s*"world_coin"\s*and\s*bridge\s*==\s*nil/.test(purchaseSelected)) {
     fail("Dimension Crystal charge prompt is still coupled to the internal request bridge");
   }
 
-  const application = read("RootDesk/MyDesk/Season/Application/SeasonPassApplicationLogic.mlua");
-  const applyCrystal = methodBody(application, "ApplyWorldShopCrystalPurchase");
+  const application = read("RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua");
+  const applyCrystal = methodBody(application, "ApplyWorldShopCrystalPurchaseAndWait");
   if (!/if\s+not\s+committed\.ok[\s\S]*result\.ok\s*=\s*false[\s\S]*SAVE_FAILED/.test(applyCrystal)) {
     fail("Dimension Crystal receipt grant does not fail closed when persistence commit fails");
   }
 
   const commerce = read("RootDesk/MyDesk/Season/Domain/CommerceEntitlementDomainLogic.mlua");
   const internalPurchase = methodBody(commerce, "PurchaseShopProductState");
-  if (!/product\.category\s*==\s*"CHARGE"[\s\S]*WORLD_SHOP_REQUIRED/.test(internalPurchase)) {
+  if (!/product\.currencyKey\s*==\s*"world_coin"[\s\S]*WORLD_SHOP_REQUIRED/.test(internalPurchase)) {
     fail("internal wallet purchase RPC can grant paid crystal packages without WorldShop");
   }
   const crystalDomain = read("RootDesk/MyDesk/Season/Domain/WorldShopCrystalDomainLogic.mlua");
   const receiptGrant = methodBody(crystalDomain, "ApplyPurchaseState");
   for (const pattern of [
-    /worldshop-crystal:/, /worldshop-first:/,
+    /PaidCrystalLedgerLogic:AddReceipt/, /paidCrystalLedger/, /FindPaidShopProduct/,
+    /product\.grantItemId\s*~=\s*"dimension_crystal"/,
     /firstPurchaseBonus\s+and\s+baseQuantity\s*\*\s*2\s+or\s+baseQuantity/,
     /resourceData\.wallet\.dimension_crystal/,
   ]) if (!pattern.test(receiptGrant)) fail(`Dimension Crystal receipt rule missing: ${pattern}`);
 
+  const ledger = read("RootDesk/MyDesk/Season/Domain/PaidCrystalLedgerLogic.mlua");
+  const migration = methodBody(ledger, "MigrateCore");
+  for (const pattern of [/worldshop-crystal:/, /worldshop-first:/, /legacyReceipts/, /ValidateReceipt/]) {
+    if (!pattern.test(migration)) fail(`legacy paid receipt preservation missing: ${pattern}`);
+  }
+  if (/appliedOps\s*\[/.test(receiptGrant)) fail("new paid receipts still enter the bounded resource operation ledger");
+  if (!/paidReceipt\s*=\s*result\.receipt/.test(applyCrystal)) fail("purchase does not enlist its permanent receipt");
+  const saves = read("RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua");
+  const atomic = methodBody(saves, "WriteAtomicKeysAndWait");
+  for (const pattern of [/values\[receiptKey\]\s*=\s*rawReceipt/, /TransactSetAndWait\(values\)/,
+    /ContainsEveryKey\(successKeys, committedKeys\)/, /BlockUnsafeSaves/]) {
+    if (!pattern.test(atomic)) fail(`atomic paid receipt persistence missing: ${pattern}`);
+  }
+  const manager = read("RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
+  const bootstrap = methodBody(manager, "RunBootstrapMigrationStages");
+  if (bootstrap.indexOf("MigrateCore") > bootstrap.indexOf("MigrateDomainPayloads")) fail("receipt migration follows resource eviction");
+  if (bootstrap.indexOf("HydrateDomains") < 0 || bootstrap.indexOf("HydrateDomains") > bootstrap.indexOf("CommitBootstrapWrites")) {
+    fail("bootstrap writes precede semantic validation");
+  }
+  const domains = readCsv("RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv");
+  for (const domain of domains) {
+    if (!["PRESERVE", "SELECTIVE", "RESET", "DRAIN", "REVIEW"].includes(domain.lifecyclePolicy)) {
+      fail(`missing explicit lifecycle policy: ${domain.domainKey}`);
+    }
+  }
+
   const products = readCsv("RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv");
-  const chargeProducts = products.filter((row) => row.category === "CHARGE" && row.enabled === "true");
-  if (chargeProducts.length !== 6) fail(`expected 6 enabled Dimension Crystal charge packages, found ${chargeProducts.length}`);
+  const chargeProducts = products.filter((row) => row.category === "CHARGE");
+  if (chargeProducts.length !== 6) fail(`expected 6 retained Dimension Crystal charge packages, found ${chargeProducts.length}`);
   const expectedChargeTiers = [
     ["1BFMEVQ54", 2, 100, 0],
     ["DCW2GCWB3", 8, 400, 0],
@@ -100,7 +129,7 @@ try {
       fail(`invalid Dimension Crystal charge package contract: ${product.productId}`);
     }
   }
-  const crystalShopProducts = products.filter((row) => row.category === "CASH" && row.enabled === "true");
+  const crystalShopProducts = products.filter((row) => row.category === "CASH" && row.grantKind !== "MONTHLY" && row.enabled === "true");
   if (crystalShopProducts.length === 0) fail("no enabled Dimension Crystal shop products found");
   for (const product of crystalShopProducts) {
     if (product.currencyKey !== "dimension_crystal") {

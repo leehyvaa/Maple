@@ -4,7 +4,7 @@ script FacilityJobApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that the job application-service boundary is registered on the server.
-		log("DE-ARCH JOB_APPLICATION_READY pattern=ApplicationService")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH JOB_APPLICATION_READY pattern=ApplicationService") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -35,7 +35,6 @@ script FacilityJobApplicationLogic extends Logic
 		if payloadChanged and (result.ok or result.mutated) then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = finalizeOptions.reason or "",
-				saveAll = finalizeOptions.saveAll == true,
 				forceSave = false
 			})
 			result.saveOk = committed.ok
@@ -106,7 +105,7 @@ script FacilityJobApplicationLogic extends Logic
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_DISPATCH", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs" })
 		if result.saveOk == false then
 			result.job = nil
 		end
@@ -162,7 +161,7 @@ script FacilityJobApplicationLogic extends Logic
 			local refund = resources:RefundConsumedEnergy(claimRequest.energyOperationId,
 				"auto-energy-claim-fail:" .. tostring(claimRequest.clientActionId), DateTime.UtcNow.Elapsed)
 			self:FinalizeUnitOfWork(refundWork, refund,
-				{ reason = "AUTO_ENERGY_REFUND", saveAll = true, failureDomain = "Resources" })
+				{ reason = "AUTO_ENERGY_REFUND", failureDomain = "Resources" })
 		end
 	end
 
@@ -179,13 +178,13 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:GetAutoExploration(squadId, nowUtcMs)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_LAZY_READY", saveAll = false, failureDomain = "PendingJobs" })
+			{ reason = "AUTO_LAZY_READY", failureDomain = "PendingJobs" })
 		if result.saveOk == false then
 			result.job = nil
 		end
 		local clientJob = result.job ~= nil
 			and pending:ProjectAutoJobForClient(result.job, { includeReplay = false })
-			or { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
+			or { state = "NONE", jobId = "", squadId = squadId }
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
@@ -220,15 +219,6 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:CancelAutoExploration(
 			squadId, jobId, clientActionId)
 		if result.ok and result.mutated then
-			if result.ok and result.cancelledAcceleratorConsumed == true then
-				result.acceleratorRefund = resources:AddWalletOnce(
-					"auto-accelerator-refund:" .. clientActionId, { exploration_accelerator = 1 })
-				if not result.acceleratorRefund.ok then
-					result.ok = false
-					result.code = result.acceleratorRefund.code
-					result.mutated = false
-				end
-			end
 			if result.ok and (result.entryEnergyOperationId or "") ~= "" then
 				result.energyRefund = resources:RefundConsumedEnergy(result.entryEnergyOperationId,
 					"auto-energy-cancel:" .. clientActionId, DateTime.UtcNow.Elapsed)
@@ -240,7 +230,7 @@ script FacilityJobApplicationLogic extends Logic
 			end
 		end
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_CANCEL", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
 		if result.saveOk == false then
 			result.job = nil
 		end
@@ -267,7 +257,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_SETTLEMENT_ACK", saveAll = false, failureDomain = "PendingJobs" })
+			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)
 	end
@@ -284,10 +274,11 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:GetLifecycle(DateTime.UtcNow.Elapsed)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "LIFECYCLE_LAZY_READY", saveAll = false, failureDomain = "PendingJobs" })
+			{ reason = "LIFECYCLE_LAZY_READY", failureDomain = "PendingJobs" })
 		if scoutOnly and result.ok then
 			return self:Result(result, _PlayerClientSnapshotProjectorLogic:BuildScoutJson(owner), 0)
 		end
+		if result.ok then return self:Result(result, _PlayerClientSnapshotProjectorLogic:BuildFacilityJson(owner), 0) end
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -308,7 +299,7 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:StartLifecycleJob(kind, characterId, clientActionId,
 			owner:GetComponent("script.CharacterDataComponent"), resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "LIFECYCLE_START", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "LIFECYCLE_START", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -320,7 +311,9 @@ script FacilityJobApplicationLogic extends Logic
 		local squads = owner:GetComponent("script.SquadDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
@@ -332,8 +325,8 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		-- Capture retirement metadata inside this same persistence boundary. The bridge must
 		-- not perform this mutation before the application snapshot is taken.
-		local characterData = characters:GetData()
-		local pendingData = pending:GetData()
+		local characterData = characters:CreateWorkingCopy()
+		local pendingData = pending:CreateWorkingCopy()
 		local prepared = _CharacterMetaDomainLogic:PrepareRetirementSnapshot(characterData, pendingData,
 			jobId, owner.PlayerComponent.ProfileCode)
 		if not prepared.ok then
@@ -342,31 +335,35 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		if prepared.changed then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			characters:ReplaceData(characterData)
 		end
 		local result = pending:ClaimLifecycleJob(jobId, clientActionId, characters, squads, inventory, resources)
 		if result.ok and result.retirementCleanup then
-			local currentCharacterData = characters:GetData()
-			local currentPendingData = pending:GetData()
+			local currentCharacterData = characters:CreateWorkingCopy()
+			local currentPendingData = pending:CreateWorkingCopy()
 			local normalized = _CharacterMetaDomainLogic:NormalizeMeta(currentCharacterData,
 				owner.PlayerComponent.ProfileCode)
-			local hallChanged = _CharacterMetaDomainLogic:ReconcileHallOfFame(
+			local careerChanged = _CharacterMetaDomainLogic:ReconcileRetiredCareers(
 				currentCharacterData, currentPendingData)
-			if (normalized ~= nil and normalized.changed == true) or hallChanged then
+			if (normalized ~= nil and normalized.changed == true) or careerChanged then
 				currentCharacterData.dataVersion = (currentCharacterData.dataVersion or 1) + 1
-				characters.PayloadJson = _HttpService:JSONEncode(currentCharacterData)
+				characters:ReplaceData(currentCharacterData)
 				log("DE-OPT META_EVENT_APPLIED kind=RETIREMENT job=" .. tostring(jobId))
 			end
 		end
+		if result.ok and not _GameplayFactOutboxLogic:StageLifecycle(owner, result) then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:SnapshotResult(owner, { ok = false, code = "FACT_STAGE_FAILED", mutated = false })
+		end
 		self:FinalizeUnitOfWork(unitOfWork, result, {
 			reason = result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM",
-			saveAll = true,
 			failureDomain = "PendingJobs"
 		})
 		if result.retirementCleanup then
 			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
 				.. " mutated=" .. tostring(result.cleanupMutated == true) .. " saveOk=" .. tostring(result.saveOk == true))
 		end
+		if result.ok and result.saveOk then _GameplayFactOutboxLogic:Drain(owner) end
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -384,7 +381,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:UpgradeLifecycleFacility(facility, clientActionId, resources)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "LIFECYCLE_FACILITY_UPGRADE", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "LIFECYCLE_FACILITY_UPGRADE", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -404,7 +401,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:CancelLifecycleJob(jobId, clientActionId, resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "LIFECYCLE_CANCEL", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "LIFECYCLE_CANCEL", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -422,7 +419,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:AcceleratePromotionJob(jobId, clientActionId, resources)
 		local payloadChanged = self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "PROMOTION_ACCELERATE", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "PROMOTION_ACCELERATE", failureDomain = "PendingJobs" })
 		if payloadChanged and (result.ok or result.saveOk == false) then
 			log("DE-ECON PROMOTION_ACCELERATE job=" .. jobId .. " code=" .. result.code
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -444,7 +441,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:AssignLifecycleInstructor(instructorId, characterId, clientActionId, characters)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "LIFECYCLE_INSTRUCTOR_ASSIGN", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "LIFECYCLE_INSTRUCTOR_ASSIGN", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -462,7 +459,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:UnassignLifecycleInstructor(characterId, clientActionId, characters)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "LIFECYCLE_INSTRUCTOR_UNASSIGN", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "LIFECYCLE_INSTRUCTOR_UNASSIGN", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -498,7 +495,7 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:StartRetirementJob(characterId, legacySkillId, rewardKind, clientActionId,
 			owner:GetComponent("script.CharacterDataComponent"), resources, inventory)
 		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "RETIREMENT_START", saveAll = true, failureDomain = "PendingJobs" })
+			{ reason = "RETIREMENT_START", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 

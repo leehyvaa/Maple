@@ -1,26 +1,10 @@
 @Logic
 script PersistencePayloadCacheLogic extends Logic
 
-	-- C-5. Every persisted domain component stored its state as one JSON string (PayloadJson) and
-	-- exposed it through GetData(), which ran a full _HttpService:JSONDecode on EVERY call. Reads
-	-- were charged the same price as writes: PlayerDBManagerComponent:BuildClientProjectionSignature
-	-- decoded all six player domains - 141,926 bytes - purely to read six integers, measured at
-	-- 72.75 ms per call, and it runs on every snapshot build.
-	--
-	-- The cache is keyed on the payload STRING, not on a dirty flag. That choice is deliberate:
-	-- roughly 123 sites across the codebase assign `component.PayloadJson = JSONEncode(data)`
-	-- directly, so any explicit invalidate/MarkDirty protocol would be silently bypassed by writers
-	-- that forgot to call it - and a stale cache here means serving wrong player state. Comparing
-	-- the payload string cannot go stale: if the bytes differ the cache misses, whoever wrote them.
-	-- A string compare on unchanged payloads is a length check plus memcmp, versus a parse whose
-	-- cost scales with document size.
-	--
-	-- Consequence callers must know: the returned table is SHARED, not a per-call copy. Two
-	-- GetData() calls on the same unchanged payload now return the SAME table, so a mutation that
-	-- is abandoned without persisting stays visible to the next reader. Every mutate-then-abandon
-	-- path was audited before this landed; the three that exist are idempotent default-fills
-	-- (`data.x = data.x or {}`), which are safe to retain. New early-return paths must not leave
-	-- meaningful partial mutations behind - persist them or do not make them.
+	-- GetData serves a shared read cache keyed by persisted bytes. Commands use
+	-- CreateWorkingCopy and publish through ReplaceData/RestorePayload on the owner.
+	-- RestorePayload always invalidates the memo, including byte-identical rollbacks.
+	-- This retains decode avoidance for projections without leaking abandoned drafts.
 
 	property integer HitCount = 0
 	property integer MissCount = 0
@@ -28,7 +12,7 @@ script PersistencePayloadCacheLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes persistence payload cache logic and its owned runtime resources.
-		log("DE-ARCH PERSISTENCE_PAYLOAD_CACHE_READY strategy=PayloadKeyedMemo scope=server")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PERSISTENCE_PAYLOAD_CACHE_READY strategy=PayloadKeyedMemo scope=server") end
 	end
 
 	-- Kept as ONE call on purpose. A three-call shape (IsHit / CountHit / Decode) was tried so a

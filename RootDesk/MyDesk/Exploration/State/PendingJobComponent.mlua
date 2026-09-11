@@ -9,7 +9,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
-		self.PayloadJson = payloadJson or ""
+		self:RestorePayload(payloadJson or "")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -162,7 +162,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
 		-- Performs migrate to current within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, changed = false }
 		end
@@ -211,7 +211,7 @@ script PendingJobComponent extends Component
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			log("DE-DATA PENDING_JOB_MIGRATED autoScope=per-squad lifecycleSchema=4")
 		end
 		return { ok = true, changed = changed }
@@ -229,7 +229,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean HasActiveJobForCharacter(string characterId)
 		-- Returns whether the current state satisfies the active job for character condition.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil or data.jobs == nil then
 			return false
 		end
@@ -266,7 +266,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ReleaseCharacterLinks(string characterId, string clientActionId)
 		-- Performs release character links within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -284,11 +284,11 @@ script PendingJobComponent extends Component
 			changed = true
 		end
 		if changed then
-			data = self:GetData()
+			data = self:CreateWorkingCopy()
 			data.lifecycle = lifecycle
 			data.dataVersion += 1
 			data.lastActionId = clientActionId
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return { ok = true, code = "OK", mutated = changed }
 	end
@@ -315,7 +315,7 @@ script PendingJobComponent extends Component
 	method table PreflightAutoExploration(table autoStartRequest)
 		-- Accepts one named auto-start request while preserving the existing support-logic contract.
 		autoStartRequest = autoStartRequest or {}
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		return _PendingJobSupportLogic:SupportPreflightAutoExploration(
 			data,
 			self.Entity,
@@ -334,7 +334,7 @@ script PendingJobComponent extends Component
 	method table StartAutoExploration(table autoStartRequest)
 		-- Accepts one named auto-start request while preserving the existing support-logic contract.
 		autoStartRequest = autoStartRequest or {}
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -354,15 +354,33 @@ script PendingJobComponent extends Component
 			autoStartRequest.rivalSnapshotCandidates or {},
 			autoStartRequest.strategyPlan)
 		if result.mutated == true and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean NormalizeAutoExplorationState(table job, integer nowUtcMs)
+		-- Upgrade saved scheduled dispatches without imposing the retired deadline.
+		if job == nil or job.jobType ~= "AUTO_EXPLORATION" then
+			return false
+		end
+		local changed = job.completeAtUtcMs ~= nil
+		job.completeAtUtcMs = nil
+		if job.state == "DISPATCHED" then
+			job.state = "CLAIMABLE"
+			job.version = (job.version or 0) + 1
+			job.transitionTrace = job.transitionTrace or {}
+			table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs })
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RefreshAutoExploration(string squadId, string jobId, integer nowUtcMs)
 		-- Performs refresh auto exploration within the script's declared authority.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -390,45 +408,22 @@ script PendingJobComponent extends Component
 			data.dataVersion += 1
 			mutated = true
 		end
-		if job.state == "DISPATCHED" and nowUtcMs >= job.completeAtUtcMs then
-			job.state = "CLAIMABLE"
-			job.version += 1
-			table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs })
+		if self:NormalizeAutoExplorationState(job, nowUtcMs) then
 			data.dataVersion += 1
 			mutated = true
 		end
 		if mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return { ok = true, code = "OK", mutated = mutated, job = job }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table AccelerateAutoExploration(string squadId, string jobId, string clientActionId,
-			PlayerResourceComponent resources)
-		-- Consumes one accelerator only after the server has verified the exact unsettled job.
-		-- `resources` is typed so the audit gate sees the cross-component `.PayloadJson` write;
-		-- the sole caller (SeasonPassApplicationLogic) resolves it via GetComponent already.
-		local data = self:GetData()
-		local nowUtcMs = DateTime.UtcNow.Elapsed
-		if data == nil or resources == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		local resourceData = resources:GetData()
-		local result = _SeasonPassEntitlementLogic:AccelerateAutoJobState(data, resourceData,
-			squadId, jobId, clientActionId, nowUtcMs)
-		if result.ok and result.mutated then
-			self.PayloadJson = _HttpService:JSONEncode(data)
-			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-		end
-		return result
-	end
 
 	@ExecSpace("ServerOnly")
 	method table CancelAutoExploration(string squadId, string jobId, string clientActionId)
 		-- Removes an unsettled auto exploration without rewards, history, or residual character locks.
-		local data = self:GetData()
-		local cleared = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
+		local data = self:CreateWorkingCopy()
+		local cleared = { state = "NONE", jobId = "", squadId = squadId }
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, job = cleared }
 		end
@@ -440,7 +435,7 @@ script PendingJobComponent extends Component
 		if job == nil then
 			self:MarkAppliedOperation(data, clientActionId)
 			data.dataVersion += 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 			return { ok = true, code = "OK", mutated = true, duplicate = true, job = cleared }
 		end
 		if job.jobId ~= jobId then
@@ -452,27 +447,25 @@ script PendingJobComponent extends Component
 		if job.state == "SIMULATING" then
 			return { ok = false, code = "AUTO_JOB_BUSY", mutated = false, job = job }
 		end
-		local cancelledAcceleratorConsumed = job.acceleratorConsumed == true
 		local entryEnergyOperationId = job.entryEnergyOperationId or ""
 		data.jobs[jobKey] = nil
 		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true, duplicate = false, job = cleared,
-			cancelledAcceleratorConsumed = cancelledAcceleratorConsumed,
 			entryEnergyOperationId = entryEnergyOperationId }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeAutoExploration(string squadId, string jobId, string clientActionId)
 		-- Releases a viewed settlement slot while its separately archived report remains retained.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		if self:HasAppliedOperation(data, clientActionId) then
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
-				job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+				job = { state = "NONE", jobId = "", squadId = squadId } }
 		end
 		local key = self:AutoJobKey(squadId)
 		local job = data.jobs[key]
@@ -488,27 +481,27 @@ script PendingJobComponent extends Component
 		data.jobs[key] = nil
 		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", mutated = true,
-			job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+			job = { state = "NONE", jobId = "", squadId = squadId } }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAutoExploration(string squadId, integer nowUtcMs)
 		-- Returns auto exploration for the current caller.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local cleanup = _AutoSnapshotRetentionLogic:Cleanup(self.Entity, data, nowUtcMs)
 		if cleanup.changed == true then
 			data.dataVersion += 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		local job = self:GetAutoJobFromData(data, squadId)
 		if job == nil then
 			return { ok = true, code = "OK", mutated = cleanup.changed == true,
-			job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+			job = { state = "NONE", jobId = "", squadId = squadId } }
 		end
 		return self:RefreshAutoExploration(squadId, job.jobId, nowUtcMs)
 	end
@@ -516,20 +509,20 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table EnsureLifecycle()
 		-- Ensures the lifecycle contract is loaded and valid before use.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return nil
 		end
 		if data.lifecycle == nil then
 			data.lifecycle = _FacilityLogic:CreateState()
 			data.dataVersion += 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		else
 			local oldVersion = data.lifecycle.schemaVersion or 1
 			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
 			if oldVersion < 4 then
 				data.dataVersion += 1
-				self.PayloadJson = _HttpService:JSONEncode(data)
+				self:RestorePayload(_HttpService:JSONEncode(data))
 			end
 		end
 		return data.lifecycle
@@ -550,10 +543,10 @@ script PendingJobComponent extends Component
 			end
 		end
 		if mutated then
-			local data = self:GetData()
+			local data = self:CreateWorkingCopy()
 			data.lifecycle = lifecycle
 			data.dataVersion += 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
+			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return { ok = true, code = "OK", mutated = mutated, lifecycle = lifecycle }
 	end
@@ -561,14 +554,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table StartLifecycleJob(string kind, string characterId, string clientActionId, any characterData, any resources, any inventory)
 		-- Keeps the aggregate API stable while lifecycle mutation runs in its support leaf.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartLifecycleJob(
 			data, self, kind, characterId, clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -576,7 +569,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources, any inventory)
 		-- Keeps retirement validation and lifecycle mutation inside the same support boundary.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -584,7 +577,7 @@ script PendingJobComponent extends Component
 			data, self, characterId, legacySkillId, retirementRewardKind,
 			clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -592,7 +585,7 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ClaimLifecycleJob(string jobId, string clientActionId, any characterData, any squadData, any inventory, any resources)
 		-- Delegates ClaimLifecycleJob while this class preserves its public compatibility boundary.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
@@ -607,7 +600,7 @@ script PendingJobComponent extends Component
 			inventory,
 			resources)
 		if result.mutated == true and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -615,14 +608,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table CancelLifecycleJob(string jobId, string clientActionId, any resources, any inventory)
 		-- Keeps the aggregate API stable while cancellation and refund run in the support leaf.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportCancelLifecycleJob(
 			data, self, jobId, clientActionId, resources, inventory)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -630,14 +623,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AcceleratePromotionJob(string jobId, string clientActionId, any resources)
 		-- Delegates AcceleratePromotionJob while this class preserves its public compatibility boundary.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportAcceleratePromotionJob(
 			data, self.Entity, self, jobId, clientActionId, resources)
 		if result.mutated == true and result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -645,14 +638,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AssignLifecycleInstructor(string instructorId, string characterId, string clientActionId, any characterData)
 		-- Keeps instructor assignment behind the lifecycle support boundary.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportAssignLifecycleInstructor(
 			data, self, instructorId, characterId, clientActionId, characterData)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -660,14 +653,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table UnassignLifecycleInstructor(string characterId, string clientActionId, any characterData)
 		-- Keeps instructor release behind the lifecycle support boundary.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportUnassignLifecycleInstructor(
 			data, self, characterId, clientActionId, characterData)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -675,14 +668,14 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table UpgradeLifecycleFacility(string facility, string clientActionId, any resources)
 		-- Keeps facility validation, spending, and mutation inside the lifecycle support leaf.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportUpgradeLifecycleFacility(
 			data, self, facility, clientActionId, resources)
 		if result.payloadJson ~= nil then
-			self.PayloadJson = result.payloadJson
+			self:RestorePayload(result.payloadJson)
 		end
 		return result
 	end
@@ -690,8 +683,29 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
 		-- Validates payload before dependent work continues.
-		local data = self:GetData()
+		local data = self:CreateWorkingCopy()
 		return data ~= nil and data.schemaVersion == 1 and data.jobs ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RestorePayload(string payloadJson)
+		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceData(table data)
+		-- Publishes a completed working copy through the aggregate-owned serialization boundary.
+		self:RestorePayload(_HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWorkingCopy()
+		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
+		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 end

@@ -2,9 +2,57 @@
 script PlayerInventorySupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method table BuildRecruitWeaponGrant(table data, table character)
+		-- Grants and equips one account-bound weapon from base STR/INT, once per recruit.
+		if data == nil or data.items == nil or data.equippedByCharacter == nil
+			or data.appliedOps == nil or character == nil or character.stats == nil
+			or (character.characterId or "") == "" then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local characterId = character.characterId
+		local operationId = "recruit-weapon:" .. characterId
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local strength = tonumber(character.stats.str)
+		local intelligence = tonumber(character.stats.int)
+		if strength == nil or intelligence == nil then
+			return { ok = false, code = "SCOUT_GENERATION_DATA_INVALID", mutated = false }
+		end
+		local itemId = "recruit-" .. characterId .. "-weapon"
+		local slots = data.equippedByCharacter[characterId]
+		if data.items[itemId] ~= nil or (slots ~= nil and (slots.weapon or "") ~= "") then
+			return { ok = false, code = "ITEM_INSTANCE_DUPLICATE", mutated = false }
+		end
+		local count = 0
+		for id, _ in pairs(data.items) do
+			if id ~= "schemaVersion" then count += 1 end
+		end
+		if count >= (data.capacity or 0) then
+			return { ok = false, code = "INVENTORY_FULL", mutated = false }
+		end
+		local ranged = intelligence > strength
+		local item = _EquipmentCatalogLogic:BuildInventoryItem(itemId,
+			ranged and "recruit_ranged" or "recruit_melee", true)
+		if item == nil or item.slot ~= "WEAPON" or item.equipmentLevel ~= 1
+			or item.bonuses.weaponType ~= (ranged and "RANGED" or "MELEE") then
+			return { ok = false, code = "EQUIPMENT_TEMPLATE_NOT_FOUND", mutated = false }
+		end
+		item.boundCharacterId = characterId
+		data.items[itemId] = item
+		slots = slots or { weapon = "", armor = "", accessory = "" }
+		slots.weapon = itemId
+		data.equippedByCharacter[characterId] = slots
+		data.appliedOps[operationId] = true
+		data.dataVersion = (data.dataVersion or 0) + 1
+		data.lastActionId = operationId
+		return { ok = true, code = "OK", mutated = true, item = item }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that inventory aggregate support is registered before mutations begin.
-		log("DE-ARCH PLAYER_INVENTORY_SUPPORT_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PLAYER_INVENTORY_SUPPORT_READY") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -836,9 +884,9 @@ script PlayerInventorySupportLogic extends Logic
 			magicDamageBp = 0, healingDoneBp = 0, activeCooldownBp = 0, activeAttackSkillDamageBp = 0,
 			shieldEffectBp = 0, ambushDamageBp = 0, injuryResistBp = 0, precisionHitBp = 0,
 			accuracyBp = 0, evasionBp = 0,
-			elementAttackFlat = { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 },
+			elementAttackFlat = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
 			powerScore = 0, engravingPowerScore = 0, masterOptions = {}, equipmentEntries = {}, scoutEntries = {},
-			elementResistBp = { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 },
+			elementResistBp = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
 			rangeMilli = 0, preferredRangeMilli = 0, speedPerTick = 0, attackIntervalMs = 0,
 			weaponType = "", attackType = "", attackElement = "", elementShareBp = 0,
 			weaponTemplateId = "", roleLabel = "", combatSkillId = ""
@@ -883,8 +931,8 @@ script PlayerInventorySupportLogic extends Logic
 				local elementResists = bonuses.elementResistBp or {}
 				result.elementResistBp.FIRE += elementResists.FIRE or bonuses.fireResistBp or 0
 				result.elementResistBp.ICE += elementResists.ICE or bonuses.iceResistBp or 0
-				result.elementResistBp.ELECTRIC += elementResists.ELECTRIC or bonuses.electricResistBp or 0
-				result.elementResistBp.POISON += elementResists.POISON or bonuses.poisonResistBp or 0
+				result.elementResistBp.WIND += elementResists.WIND or elementResists.ELECTRIC or bonuses.windResistBp or bonuses.electricResistBp or 0
+				result.elementResistBp.EARTH += elementResists.EARTH or elementResists.POISON or bonuses.earthResistBp or bonuses.poisonResistBp or 0
 
 				-- Socket Engraving bonuses
 				self:EnsureItemEngravingSockets(item)
@@ -902,9 +950,9 @@ script PlayerInventorySupportLogic extends Logic
 							elseif opt == "ELEMENT_RESIST_ICE" then
 								result.elementResistBp.ICE += val
 							elseif opt == "ELEMENT_RESIST_ELECTRIC" then
-								result.elementResistBp.ELECTRIC += val
+								result.elementResistBp.WIND += val
 							elseif opt == "ELEMENT_RESIST_POISON" then
-								result.elementResistBp.POISON += val
+								result.elementResistBp.EARTH += val
 							elseif opt == "ACCURACY" then
 								result.accuracyBp += val
 							elseif opt == "EVASION" then
@@ -915,9 +963,9 @@ script PlayerInventorySupportLogic extends Logic
 							elseif opt == "ELEMENT_ATTACK_ICE" then
 								result.elementAttackFlat.ICE = (result.elementAttackFlat.ICE or 0) + val
 							elseif opt == "ELEMENT_ATTACK_ELECTRIC" then
-								result.elementAttackFlat.ELECTRIC = (result.elementAttackFlat.ELECTRIC or 0) + val
+								result.elementAttackFlat.WIND = (result.elementAttackFlat.WIND or 0) + val
 							elseif opt == "ELEMENT_ATTACK_POISON" then
-								result.elementAttackFlat.POISON = (result.elementAttackFlat.POISON or 0) + val
+								result.elementAttackFlat.EARTH = (result.elementAttackFlat.EARTH or 0) + val
 							end
 							local socketPower = _SkillEconomyCatalogLogic:ResolveEngravingPower(opt, socket.tier)
 							result.powerScore += socketPower
@@ -935,7 +983,7 @@ script PlayerInventorySupportLogic extends Logic
 					result.weaponType = bonuses.weaponType or ""
 					result.attackType = bonuses.attackType or ""
 					result.weaponTemplateId = item.templateId or ""
-					result.attackElement = bonuses.attackElement or ""
+					result.attackElement = _CombatFormulaLogic:NormalizeElementKey(bonuses.attackElement)
 					result.elementShareBp = bonuses.elementShareBp or 0
 					result.roleLabel = bonuses.roleLabel or ""
 					result.combatSkillId = bonuses.combatSkillId or ""

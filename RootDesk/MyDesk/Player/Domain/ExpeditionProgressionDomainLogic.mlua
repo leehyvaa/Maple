@@ -1,0 +1,60 @@
+@Logic
+script ExpeditionProgressionDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Project(table data)
+		-- Old accounts begin at level one without a destructive save migration.
+		local progress = data ~= nil and data.expeditionProgression or {}
+		local level = math.max(1, math.floor(progress.level or 1))
+		local xp = math.max(0, math.floor(progress.xp or 0))
+		local step = _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_STEP")
+		local required = math.max(1, level * step)
+		return { level = level, xp = xp, requiredXp = required,
+			fill = math.min(1, xp / required), acknowledgedLevel = progress.acknowledgedLevel or 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplySettlement(table data, table settlement, string rewardMode)
+		-- The receipt and account write commit together in the settlement unit of work.
+		if settlement == nil or settlement.state ~= "COMPLETE" or rewardMode == "PRACTICE"
+			or settlement.expeditionProgression ~= nil then
+			return { changed = false }
+		end
+		local before = self:Project(data)
+		local award = math.max(0, math.floor(_ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_SETTLEMENT_XP")))
+		local step = math.max(1, _ResourceEconomyCatalogLogic:GetSettlementNumber("EXPEDITION_LEVEL_XP_STEP"))
+		local level, xp = before.level, before.xp + award
+		while xp >= level * step do
+			xp -= level * step
+			level += 1
+		end
+		data.expeditionProgression = { level = level, xp = xp, acknowledgedLevel = before.acknowledgedLevel }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		settlement.expeditionProgression = { fromLevel = before.level, level = level, gainedXp = award }
+		return { changed = true, fromLevel = before.level, level = level, gainedXp = award }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyLevelEnergy(table resources, table progression, integer nowUtcMs)
+		-- Each newly earned level adds 100 energy; the regeneration cap never truncates rewards.
+		local levels = progression.changed and math.max(0, progression.level - progression.fromLevel) or 0
+		if levels == 0 then return 0 end
+		_PlayerResourceSupportLogic:SupportRefreshEnergy(resources, nowUtcMs)
+		local amount = levels * 100
+		resources.energy.current += amount
+		if resources.energy.current >= resources.energy.max then
+			resources.energy.nextRechargeAtUtcMs = 0
+		end
+		resources.dataVersion = (resources.dataVersion or 1) + 1
+		return amount
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Acknowledge(table data, integer level)
+		local current = self:Project(data)
+		if level <= current.acknowledgedLevel or level > current.level then return false end
+		data.expeditionProgression = { level = current.level, xp = current.xp, acknowledgedLevel = level }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return true
+	end
+end

@@ -241,8 +241,12 @@ script UIMotionRunnerSupportLogic extends Logic
 					+ (preset.toOffsetY - preset.fromOffsetY) * eased)
 		end
 		if channels.ALPHA == true and captured.canvas ~= nil then
+			local alphaEased = eased
+			if preset.alphaDurationSeconds ~= nil then
+				alphaEased = self:Ease(preset.easeKind, progress * preset.durationSeconds / preset.alphaDurationSeconds)
+			end
 			captured.canvas.GroupAlpha = captured.alphaBase
-				* (preset.fromAlpha + (preset.toAlpha - preset.fromAlpha) * eased)
+				* (preset.fromAlpha + (preset.toAlpha - preset.fromAlpha) * alphaEased)
 		end
 	end
 

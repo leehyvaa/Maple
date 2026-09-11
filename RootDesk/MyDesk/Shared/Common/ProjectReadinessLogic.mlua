@@ -107,10 +107,8 @@ script ProjectReadinessLogic extends Logic
 		if not self:Require(validation.ok == true, validation.code or "CONTENT_VALIDATION_FAILED") then
 			return nil
 		end
-		local fixtures = _TestingFixtureRunnerLogic:RunDomainFixtures()
-		if not self:Require(fixtures.ok == true, "DOMAIN_FIXTURE_FAILED") then
-			return nil
-		end
+		-- Full simulations belong to the explicit QA run, not every server/player bootstrap.
+		-- Catalog and content validation above still fail closed before any player is loaded.
 		self.IsReady = true
 		self.LastCode = "OK"
 		return true

@@ -72,14 +72,14 @@ script CalendarRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetUtcDayIndex(integer nowUtcMs)
-		-- Returns utc day index for the current caller.
-		return math.floor(nowUtcMs / math.max(1, self:GetInteger("UTC_DAY_MILLISECONDS")))
+		-- Compatibility facade: all gameplay boundaries belong to the shared schedule policy.
+		return _UtcSchedulePolicyLogic:GetGameDayIndex(nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetUtcWeekIndex(integer nowUtcMs)
-		-- Returns utc week index for the current caller.
-		return math.floor(nowUtcMs / math.max(1, self:GetInteger("UTC_WEEK_MILLISECONDS")))
+		-- Monday KST 04:00, retaining existing engine-epoch week identifiers.
+		return _UtcSchedulePolicyLogic:GetGameWeekIndex(nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")

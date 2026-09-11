@@ -44,6 +44,87 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
+	method table BuildExpeditionHeader(Entity owner)
+		---@type PlayerDBManagerComponent
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		return manager ~= nil and manager:BuildExpeditionHeader() or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildScreenDataJson(Entity owner, string scope)
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then return "" end
+		local result = nil
+		if scope == "RESOURCE_HUD" then
+			resources:RefreshEnergy(DateTime.UtcNow.Elapsed)
+			local data = resources:GetData()
+			result = { gold = data.gold, energy = data.energy, wallet = data.wallet,
+				expedition = self:BuildExpeditionHeader(owner) }
+		elseif scope == "ENGRAVING" then
+			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+			if inventory == nil then return "" end
+			result = { gold = resources:GetData().gold, inventory = self:ProjectInventory(inventory:GetData()),
+				skillRules = _SkillProjectionDomainLogic:BuildClientRuleSnapshot() }
+		else
+			return ""
+		end
+		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
+		log("DE-UI SNAPSHOT_SCOPE scope=" .. scope .. " bytes=" .. tostring(#json))
+		return json
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildFacilityJson(Entity owner)
+		local result = _HttpService:JSONDecode(self:BuildScoutJson(owner))
+		result.scoutOnly = false
+		result.wallet = owner:GetComponent("script.PlayerResourceComponent"):GetData().wallet
+		result.characters = {}
+		for _, character in ipairs(owner:GetComponent("script.CharacterDataComponent"):GetData().characters or {}) do
+			table.insert(result.characters, { characterId = character.characterId, displayName = character.displayName,
+				level = character.level, promotion = character.promotion, potential = character.potential,
+				injury = character.injury, retired = character.retired })
+		end
+		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
+		log("DE-UI SNAPSHOT_SCOPE scope=FACILITY bytes=" .. tostring(#json))
+		return json
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDispatchDataJson(Entity owner, boolean members)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local squadData = owner:GetComponent("script.SquadDataComponent"):GetData()
+		local pending = owner:GetComponent("script.PendingJobComponent"):GetData()
+		local roster = characters:GetData()
+		if not members then
+			local ids = {}
+			local squad = (squadData.squads or {})[1]
+			for _, id in ipairs(squad ~= nil and squad.memberIds or {}) do ids[id] = true end
+			local subset = {}
+			for _, character in ipairs(roster.characters or {}) do
+				if ids[character.characterId] then table.insert(subset, character) end
+			end
+			roster = { characters = subset }
+		end
+		local details = { schemaVersion = 1 }
+		local projected = self:SupportProjectCharacterRoster({ characterComponent = characters,
+			inventoryComponent = inventory }, roster, inventory:GetData(), details,
+			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
+		local result = { dispatchOverview = not members, characters = projected,
+			squads = squadData.squads, squadDataVersion = squadData.dataVersion,
+			activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
+			activeRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientSummaryData(),
+			pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
+			dungeons = _DungeonCatalogLogic:GetDungeons(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot() }
+		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
+		if members then result.inventory = self:ProjectInventory(inventory:GetData()) result.combatDetails = details end
+		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
+		log("DE-UI SNAPSHOT_SCOPE scope=DISPATCH members=" .. tostring(members)
+			.. " characters=" .. tostring(#projected) .. " bytes=" .. tostring(#json))
+		return json
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildScoutJson(Entity owner)
 		-- Scout reads avoid roster, inventory, combat details and static-content expansion.
 		local pending = owner:GetComponent("script.PendingJobComponent")
@@ -104,7 +185,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				inventoryComponent = inventoryComponent
 			},
 			characterData, inventoryData, combatDetails, reductionCapBp)
-		local result = { characters = projectedCharacters,
+		local result = { expedition = self:BuildExpeditionHeader(owner), characters = projectedCharacters,
 			characterDataVersion = characterData.dataVersion,
 			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
 			specialFormations = squadData.specialFormations,
@@ -294,7 +375,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		-- Combines public aggregate versions into the cache key for the full client projection.
 		local componentNames = { "script.CharacterDataComponent", "script.SquadDataComponent",
 			"script.PlayerRunStateComponent", "script.PlayerResourceComponent",
-			"script.PlayerInventoryComponent", "script.PendingJobComponent" }
+			"script.PlayerInventoryComponent", "script.PendingJobComponent", "script.PlayerCoreDataComponent" }
 		local parts = {}
 		for _, componentName in ipairs(componentNames) do
 			local component = manager.Entity:GetComponent(componentName)

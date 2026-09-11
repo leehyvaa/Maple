@@ -15,6 +15,7 @@ const {
 } = require("./audit_mlua_extract.cjs");
 const { loadClassRoles, roleOf } = require("./audit_roles.cjs");
 const { runDatasetParamAudit } = require("./audit_dataset_params.cjs");
+const { findOrphanCodeblocks } = require("./audit_workspace.cjs");
 
 function readAuditBudgets(baselinePath) {
   if (!fs.existsSync(baselinePath)) return {};
@@ -204,7 +205,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
 
   for (const [name, entry] of classes) {
     const stripped = stripMluaForScan(entry.text);
-    const deps = require("./audit_mlua_extract.cjs").extractDependencies(stripped, name, classSet);
+    const deps = require("./audit_mlua_extract.cjs").extractDependencies(entry.text, name, classSet);
     strippedEdges += deps.size;
     if (classes.has(entry.parent) && entry.parent !== name) strippedEdges += 1;
   }
@@ -252,17 +253,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
     }
   }
 
-  const orphanCodeblocks = [];
-  const rootDesk = path.join(root, "RootDesk");
-  const walkCodeblocks = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const target = path.join(dir, entry.name);
-      if (entry.isDirectory()) walkCodeblocks(target);
-      else if (entry.name.endsWith(".codeblock") && !target.startsWith(rootDesk)) orphanCodeblocks.push(target);
-    }
-  };
-  walkCodeblocks(root);
-  for (const file of orphanCodeblocks) {
+  for (const file of findOrphanCodeblocks(root)) {
     failures.push(`ORPHAN_CODEBLOCK_OUTSIDE_ROOTDESK:${path.relative(root, file)}`);
   }
 

@@ -20,7 +20,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		log("DE-ARCH MANUAL_EXPLORATION_MAP_GRAPH_PRESENTER_READY")
+		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH MANUAL_EXPLORATION_MAP_GRAPH_PRESENTER_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -46,6 +46,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				"dungeon", selection.dungeonId or view.SelectedDungeonId,
 				selection.dungeonName or view.SelectedDungeonName)
 			view.SelectedSquadId = selection.squadId or view.SelectedSquadId
+			view.LoadingTicket = selection.loadingTicket or ""
 		end
 		view:ApplyDungeonTheme()
 		view.SessionActive = true
@@ -175,10 +176,14 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			return
 		end
 		local party = header.party
+		_ExplorationJournalPresenterLogic:Render(view.Run, view.Manual, party)
+		_ExplorationResourceDeltaPresenterLogic:Observe(tostring(view.Run ~= nil and view.Run.runId or "manual"), party)
 		view.Manual.currentNodeType = header.currentNodeType
 		view.MoveTargets = header.moves
 		_ManualExplorationMapPresenterLogic:ApplyHeader(header, view.TitleText, view.StatusText, view.HeaderStatusRoot, view.HeaderSupplyText, view.HeaderMobilityText, view.HeaderClosureText, view.HeaderPortText)
-		-- Large Window/Title stays authored Enable=false; ThemeBadge shows dungeon map name.
+		_ExplorationJournalPresenterLogic:SetDungeonName(tostring(header.dungeonName or ""))
+		if isvalid(view.ThemeBadge) then view.ThemeBadge.Enable = false end
+		-- The journal now owns the dungeon title.
 		if isvalid(view.TitleText) and isvalid(view.TitleText.Entity) then
 			view.TitleText.Entity.Enable = false
 		end
@@ -648,31 +653,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Trace intel is presented as text only; it never creates a rival marker.
-		local intel = party ~= nil and party.traceIntel or nil
-		if intel == nil or intel.kind ~= "TRACE" then
-			return
-		end
-		local traceLabel = _PresentationCopyCatalogLogic:Text("ui.manual.090")
-		local message = traceLabel .. " · " .. _PresentationCopyCatalogLogic:Text("ui.manual.058")
-		if intel.tier == "APPROXIMATE_AGE" then
-			message = traceLabel .. " · " .. tostring(intel.age or 0)
-				.. " · " .. _PresentationCopyCatalogLogic:Text("ui.manual.058")
-		elseif intel.tier == "EXACT_AGE_AND_DIRECTION" or intel.tier == "DIRECTION_AGE_AND_INJURY" then
-			message = traceLabel .. " · " .. tostring(intel.age or 0) .. " · "
-				.. tostring(intel.fromNodeId or "?") .. " → " .. tostring(intel.toNodeId or "?")
-			if intel.injuryVisible == true then
-				message = message .. _PresentationCopyCatalogLogic:Text("ui.maintenance.053")
-			end
-		end
-		if isvalid(view.RivalSummaryText) then
-			view.RivalSummaryText.Text = message
-		end
-		if view.LastTraceNoticeKey ~= tostring(intel.noticeKey or "") then
-			view.LastTraceNoticeKey = tostring(intel.noticeKey or "")
-			log("DE-MANUAL TRACE_NOTICE tier=" .. tostring(intel.tier)
-				.. " age=" .. tostring(intel.age or -1))
-		end
+		-- Footprints and discovery messages are rendered by ExplorationJournalPresenterLogic.
 	end
 
 	@ExecSpace("ClientOnly")

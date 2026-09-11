@@ -183,14 +183,14 @@ for (const uiName of registry.productionUi || []) {
   const builder = UIBuilder.read(projectPath(`ui/${uiName}`));
   forbidInertVisibleSprites(builder, uiName,
     uiName === "ExpeditionMaintenanceUI.ui"
-      ? ["/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1/Icon"]
+      ? ["/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1/MotionContent/Icon"]
       : []);
 }
 
 const { SAMPLE_BY_SCREEN, sampleStructureProfile } = require("./builders/lib/simplefantasy_catalog.cjs");
 for (const screen of [
   "HeadquartersUI", "ExpeditionDispatchUI", "ExpeditionMaintenanceUI", "CharacterDetailUI",
-  "ShopUI", "MailboxUI", "SeasonPassUI", "SkillChoiceUI", "RewardSummaryUI",
+  "ShopUI", "MailboxUI", "SkillChoiceUI", "RewardSummaryUI",
   "ExpeditionPresentationUI", "PartyStatusHudUI", "ManualExplorationUI", "AutoExplorationUI",
 ]) {
   if (!Array.isArray(SAMPLE_BY_SCREEN[screen]) || SAMPLE_BY_SCREEN[screen].length === 0) failures.push(`SIMPLEFANTASY_SAMPLE_PROFILE:${screen}`);
@@ -256,14 +256,16 @@ for (const excluded of [
   if (fs.existsSync(projectPath(excluded))) failures.push(`EXCLUDED_FILE_PRESENT:${excluded}`);
 }
 
-const behavior = runPriority1BehaviorAudit(root);
+const behavior = process.argv.includes("--algorithm-experiment")
+  ? runPriority1BehaviorAudit(root)
+  : { skipped: true, reason: "JS model experiment; runtime Dijkstra fixtures remain authoritative", failures: [] };
 for (const failure of behavior.failures) failures.push(`PRIORITY_QUEUE_GOLDEN:${failure}`);
 
 const integrationAudits = {};
-for (const [script, label] of [
+for (const [script, label] of (process.argv.includes("--skip-integration") ? [] : [
   ["tools/msw/audit_ui_qa.cjs", "UI_QA"],
   ["tools/msw/audit_localization.cjs", "LOCALIZATION"],
-]) {
+])) {
   const result = spawnSync(process.execPath, [projectPath(script)], { cwd: root, encoding: "utf8" });
   integrationAudits[label] = result.status === 0;
   if (result.status !== 0) failures.push(`INTEGRATION_AUDIT_FAILED:${label}`);

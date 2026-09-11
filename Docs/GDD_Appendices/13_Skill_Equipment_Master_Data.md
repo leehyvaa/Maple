@@ -90,11 +90,11 @@ Lv10의 `0`이 상한 표시입니다. Lv1→Lv10 총비용은 6,200 exp(= 숙�
 | skill_shadow_attack | 그림자 습격 | 영웅 | 액티브 | 후열 적 우선 | 8초 | 물리 기준값×1.35 + 감각×0.7 + 민첩×0.7. 기습 전투면 최종 피해 +15%. | 물리 무기, 감각 10 |
 | skill_lucky_heal | 행운의 치유 | 영웅 | 액티브 | HP 비율 최저 아군 / 70% 미만 | 10초 | (기본 회복 20 + 지능×3)×1.00 + 운×1.0. 행운형. | 지능 10 |
 | skill_shield_bash | 방패 강타 | 영웅 | 액티브 | 전열 적 | 9초 | 물리 기준값×1.10 + 체력×0.8, 기절 0.8초. | 근접 물리 무기, 체력 10 |
-| skill_chain_lightning | 연쇄 번개 | 영웅 | 액티브 | 적 최대 3명 | 10초 | 주 대상 마법×1.15, 추가 대상 2명에 각각 ×0.65. 전기 50%. | 마법 무기, 지능 11 |
-| skill_ice_lance | 빙결창 | 영웅 | 액티브 | 가장 가까운 적 | 8초 | 마법 기준값×1.30, 냉기 50%, 둔화 20% 4초. | 마법 무기, 지능 11 |
+| skill_chain_lightning | 연쇄 돌풍 | 영웅 | 액티브 | 적 최대 3명 | 10초 | 주 대상 마법×1.15, 추가 대상 2명에 각각 ×0.65. 바람 50%. | 마법 무기, 지능 11 |
+| skill_ice_lance | 빙결창 | 영웅 | 액티브 | 가장 가까운 적 | 8초 | 마법 기준값×1.30, 얼음 50%, 둔화 20% 4초. | 마법 무기, 지능 11 |
 | skill_field_triage | 응급 처치 | 영웅 | 액티브 | 모든 아군 / 평균 HP 70% 미만 | 14초 | 각 대상 (기본 회복 10 + 지능×3)×0.55 + 감각×0.5. | 지능 10 |
 | skill_hunters_mark | 사냥꾼의 표식 | 영웅 | 액티브 | 최대 HP가 가장 높은 적 | 12초 | 공격 기준값×0.40 피해 후 취약 12%, 6초. 무기 타입 적용. | 감각 10 |
-| skill_detox_method | 해독술 | 영웅 | 패시브 | 자신 | - | 상태이상 지속 감소 +15%, 독 저항 +10%. | 체력 10 |
+| skill_detox_method | 대지의 가호 | 영웅 | 패시브 | 자신 | - | 상태이상 지속 감소 +15%, 땅 저항 +10%. | 체력 10 |
 | skill_veteran_gatherer | 노련한 채집가 | 영웅 | 패시브 | 소대 | - | 파밍 Stage 1~2의 하급/상급 광석 수량 ×1.12. 희귀 확률에는 미적용. | 힘 11 |
 | skill_guardian_challenge | 수호자의 도전 | 영웅 | 액티브 | 자신 (반경 6.5 내 적 최대 6명) | 12초 | 반경 6.5 내 적을 최대 6명까지 도발해 8초 동안 자신을 노리게 만듭니다. 피해는 없습니다. | 체력 10 |
 | skill_rally | 집결 | 영웅 | 액티브 | 모든 아군 / 전투 시작 2초 후 | 15초 | 주는 피해 +8%, 회복량 +8%, 5초. | 감각 또는 지능 10 |
@@ -134,7 +134,7 @@ Lv10의 `0`이 상한 표시입니다. Lv1→Lv10 총비용은 6,200 exp(= 숙�
 | `skill_shadow_attack` | `NEAREST_ENEMY` | `physical, scout, precision` |
 | `skill_lucky_heal` | `LOWEST_HP_RATE_ALLY` | `magic, heal, lucky, fortune` |
 | `skill_shield_bash` | `NEAREST_ENEMY` | `physical, guard, defense` |
-| `skill_chain_lightning` | `CHAIN_NEAREST_ENEMIES` | `magic, electric` |
+| `skill_chain_lightning` | `CHAIN_NEAREST_ENEMIES` | `magic, wind` |
 | `skill_ice_lance` | `NEAREST_ENEMY` | `magic, precision, ice` |
 | `skill_field_triage` | `ALL_ALLIES` | `magic, heal, support` |
 | `skill_hunters_mark` | `HIGHEST_MAX_HP_ENEMY` | `physical, scout, support` |
@@ -211,7 +211,13 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 
 ## 2. 실제 장비 마스터 데이터
 
+현재 `WeaponSourceData`·`WeaponSourceVisualData`의 478행은 무기 원본·표시 자료입니다. 이것이 478종 모두 획득 가능하다는 뜻은 아닙니다. 런타임 `EquipmentCatalogData`는 전체 장비 72행이며, 그중 출시 한손검·스태프는 아래 §2.2의 20종입니다. 원본 자료, 출시 장비, 저장 호환 템플릿의 범위를 구분합니다.
+
+공격 타입·무기 보정·드롭 허용 여부는 런타임 장비 카탈로그를 따릅니다. 기본 공격 사거리는 1칸에 `rangeBonusCells`를 더하며, 공격 간격은 실제 장비의 `base_attack_interval_sec` → `attackIntervalMs` 전달 경로를 따릅니다. 민첩으로 무기 공격 속도를 다시 계산하지 않습니다. 사거리의 이동·타기팅 반영과 효과별 예외는 [부록 17의 배치 좌표 계약](17_Runtime_Implementation_Contract.md#배치-좌표-계약)에 둡니다.
+
 ### 2.1 시작 캐릭터 장비
+
+신규 스카우트 영입은 아래 최초 시작 대원 세트와 별도로 **기본 힘 ≥ 지능 → `wp_rust_sword`(근접), 지능 > 힘 → `wp_ash_wand`(원거리)** 무기 1개를 지급·자동 장착합니다. 직업·역할 라벨로 선택하지 않습니다. 선택용 별칭은 `EquipmentAliasData`의 `recruit_melee`·`recruit_ranged`이며 저장값은 canonical `templateId`입니다.
 
 | 역할 라벨 | 무기 | 방어구 | 장신구 | 의도 |
 | --- | --- | --- | --- | --- |
@@ -267,21 +273,21 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 | wp_ash_wand | 잿빛 완드 | 1 | magic | none / 0% | 12 | 1.20초 | 5.5 | 2% | 지능 +1 |
 | wp_scout_dagger | 길잡이 단검 | 2 | physical | none / 0% | 15 | 0.72초 | 0.5 | 6% | 민첩 +1 |
 | wp_guard_mace | 보초 철퇴 | 2 | physical | none / 0% | 18 | 1.30초 | 0.65 | 2% | 체력 +1, 보호막 효과 +3% |
-| wp_spark_rod | 전광 막대 | 3 | magic | electric / 30% | 22 | 1.15초 | 5.2 | 3% | 전기 스킬 피해 +4% |
+| wp_spark_rod | 돌풍 막대 | 3 | magic | wind / 30% | 22 | 1.15초 | 5.2 | 3% | 바람 스킬 피해 +4% |
 | wp_frost_spear | 서리창 | 3 | physical | ice / 30% | 23 | 1.20초 | 1.2 | 3% | 정밀형 명중 +3%p |
 | wp_mercenary_greatsword | 용병 대검 | 4 | physical | none / 0% | 30 | 1.55초 | 0.9 | 4% | 액티브 공격 스킬 피해 +4% |
 | wp_runic_wand | 룬 완드 | 4 | magic | none / 0% | 28 | 1.10초 | 5.5 | 3% | 액티브 쿨타임 -3% |
 | wp_eagle_longbow | 매눈 장궁 | 5 | physical | none / 0% | 34 | 1.00초 | 7.0 | 7% | 정밀형 명중 +6%p |
 | wp_flame_blade | 화염 장검 | 5 | physical | fire / 30% | 36 | 1.08초 | 0.75 | 4% | 화염 스킬 피해 +5% |
-| wp_plague_staff | 역병 지팡이 | 6 | magic | poison / 30% | 43 | 1.30초 | 5.7 | 3% | 약화 지속시간 +15% |
-| wp_thunder_hammer | 뇌광 망치 | 6 | physical | electric / 50% | 45 | 1.55초 | 0.7 | 3% | 기절 지속시간 +0.2초 |
+| wp_plague_staff | 대지 지팡이 | 6 | magic | earth / 30% | 43 | 1.30초 | 5.7 | 3% | 약화 지속시간 +15% |
+| wp_thunder_hammer | 질풍 망치 | 6 | physical | wind / 50% | 45 | 1.55초 | 0.7 | 3% | 기절 지속시간 +0.2초 |
 | wp_shadow_twinblade | 그림자 쌍검 | 7 | physical | none / 0% | 50 | 0.62초 | 0.5 | 9% | 기습 피해 +7% |
 | wp_guardian_blade | 수호자의 검 | 7 | physical | none / 0% | 54 | 1.08초 | 0.75 | 4% | 체력 +2, 보호막 효과 +6% |
 | wp_frost_archon_staff | 서리군주 지팡이 | 8 | magic | ice / 50% | 65 | 1.35초 | 5.8 | 4% | 둔화 효과 +5%p |
 | wp_volcanic_greatsword | 화산심장 대검 | 8 | physical | fire / 50% | 66 | 1.50초 | 0.95 | 5% | 화염 피해 +8% |
-| wp_tempest_longbow | 폭풍 장궁 | 9 | physical | electric / 30% | 72 | 0.90초 | 7.2 | 9% | 감각 +2, 정밀 명중 +10%p |
-| wp_worldroot_blade | 세계수 검 | 10 | physical | poison / 50% | 86 | 1.00초 | 0.8 | 6% | 힘 +4, 체력 +2, 부상 저항 +8%p |
-| wp_starfall_focus | 성락 핵 | 10 | magic | electric / 50% | 88 | 1.15초 | 6.0 | 6% | 지능 +4, 감각 +2, 액티브 쿨타임 -5% |
+| wp_tempest_longbow | 폭풍 장궁 | 9 | physical | wind / 30% | 72 | 0.90초 | 7.2 | 9% | 감각 +2, 정밀 명중 +10%p |
+| wp_worldroot_blade | 세계수 검 | 10 | physical | earth / 50% | 86 | 1.00초 | 0.8 | 6% | 힘 +4, 체력 +2, 부상 저항 +8%p |
+| wp_starfall_focus | 성락 핵 | 10 | magic | wind / 50% | 88 | 1.15초 | 6.0 | 6% | 지능 +4, 감각 +2, 액티브 쿨타임 -5% |
 
 
 ### 2.3 방어구 템플릿
@@ -293,16 +299,16 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 | ar_apprentice_robe | 수습 로브 | 1 | 2% | 8% | - | 상태이상 지속 감소 3% |
 | ar_tracker_leather | 추적자 가죽옷 | 2 | 7% | 5% | - | 상태이상 지속 감소 5% |
 | ar_ember_vest | 불씨 조끼 | 3 | 7% | 6% | 화염 저항 15% | 환경 화염 피해 -5% |
-| ar_frostlined_coat | 서리안감 외투 | 3 | 6% | 7% | 냉기 저항 15% | 상태 지속 감소 6% |
-| ar_runeweave_robe | 룬직조 로브 | 4 | 5% | 14% | 전기 저항 12% | 상태이상 지속 감소 8% |
+| ar_frostlined_coat | 서리안감 외투 | 3 | 6% | 7% | 얼음 저항 15% | 상태 지속 감소 6% |
+| ar_runeweave_robe | 룬직조 로브 | 4 | 5% | 14% | 바람 저항 12% | 상태이상 지속 감소 8% |
 | ar_bulwark_plate | 방벽 판금갑 | 5 | 20% | 7% | - | 상태이상 지속 감소 8% |
-| ar_tideweave_coat | 해류직조 외투 | 5 | 10% | 14% | 전기 저항 18% | 수중 전투 후 보급 소모 -1 |
-| ar_shockmesh | 전류망 갑옷 | 6 | 14% | 14% | 전기 저항 24% | 상태 지속 감소 10% |
-| ar_plaguewarden | 역병감시 흉갑 | 7 | 22% | 14% | 독 저항 32% | 상태이상 지속 감소 12% |
-| ar_glacier_mantle | 빙하 망토 | 8 | 13% | 25% | 냉기 저항 36% | 빙하 기동력 페널티 10%p 완화 |
-| ar_ancient_sentinel | 고대 파수 판금 | 9 | 32% | 20% | 전기 저항 30% | 기절 지속 감소 20% |
+| ar_tideweave_coat | 바람직조 외투 | 5 | 10% | 14% | 바람 저항 18% | 협곡 전투 후 보급 소모 -1 |
+| ar_shockmesh | 방풍 갑옷 | 6 | 14% | 14% | 바람 저항 24% | 상태 지속 감소 10% |
+| ar_plaguewarden | 대지수호 흉갑 | 7 | 22% | 14% | 땅 저항 32% | 상태이상 지속 감소 12% |
+| ar_glacier_mantle | 빙하 망토 | 8 | 13% | 25% | 얼음 저항 36% | 빙하 기동력 페널티 10%p 완화 |
+| ar_ancient_sentinel | 고대 파수 판금 | 9 | 32% | 20% | 바람 저항 30% | 기절 지속 감소 20% |
 | ar_phoenix_robe | 불사조 로브 | 9 | 18% | 32% | 화염 저항 40% | 회복량 +6% |
-| ar_world_aegis | 세계수 방벽갑 | 10 | 38% | 30% | 독 저항 50% | 환경 피해 감소 15%, 상태이상 지속 감소 20% |
+| ar_world_aegis | 세계수 방벽갑 | 10 | 38% | 30% | 땅 저항 50% | 환경 피해 감소 15%, 상태이상 지속 감소 20% |
 
 
 ### 2.4 장신구 템플릿
@@ -315,13 +321,13 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 | ac_ration_pouch | 보급 주머니 | 1 | 시작/최대 보급품 +3. 파티 합산 최대 +10 |
 | ac_miner_charm | 광부의 부적 | 2 | 힘 +1, 채광량 ×1.05 |
 | ac_ember_talisman | 불씨 부적 | 3 | 화염 저항 10%, 화산 환경 피해 -5% |
-| ac_frost_talisman | 서리 부적 | 3 | 냉기 저항 10%, 빙하 기동력 페널티 5%p 완화 |
+| ac_frost_talisman | 서리 부적 | 3 | 얼음 저항 10%, 빙하 기동력 페널티 5%p 완화 |
 | ac_runic_decoder | 룬 해독기 | 4 | 지능 +2, 유적/마법 기믹 +6%p |
 | ac_healer_brooch | 치유사의 브로치 | 4 | 지능 +1, 회복량 +5% |
 | ac_path_compass | 길잡이 나침반 | 5 | 감각 +2, 발견한 노드의 인접 링크 위험도 공개 |
 | ac_swift_anklet | 질주 발찌 | 5 | 민첩 +2, 파티 기동력 +1. 동일 효과는 최고값만 |
-| ac_antidote_seal | 해독 인장 | 6 | 독 저항 18%, 상태 지속 감소 12% |
-| ac_pearl_breather | 진주 호흡기 | 6 | 체력 +2, 수중 이동 보급품 비용 -2 |
+| ac_antidote_seal | 대지 인장 | 6 | 땅 저항 18%, 상태 지속 감소 12% |
+| ac_pearl_breather | 등반 부적 | 6 | 체력 +2, 협곡 이동 보급품 비용 -2 |
 | ac_treasure_ring | 보물감응 반지 | 7 | 운 +3, 희귀 보상 가중치 +8% |
 | ac_escape_sigil | 탈출 인장 | 8 | 민첩 +3, 후퇴 판정 기동력 +2, 성공 비용 -2 |
 | ac_watchers_monocle | 감시자의 단안경 | 9 | 감각 +4, 정밀 명중 +8%p, 흔적 해석 결과 +1단계 |

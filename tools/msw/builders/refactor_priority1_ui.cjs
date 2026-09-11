@@ -42,10 +42,6 @@ const INERT_PRODUCTION_LEAVES = Object.freeze({
     "ScreenRoot/Window/FacilityPanel/WoodSeparator",
     "ScreenRoot/Window/JobPanel/WoodSeparator",
   ],
-  SeasonPassUI: [
-    "ScreenRoot/Window/LeftPanel/WoodSeparator",
-    "ScreenRoot/Window/RightPanel/WoodSeparator",
-  ],
   SkillChoiceUI: ["ScreenRoot/Window/Body/WoodSeparator"],
   TransferMarketUI: ["ScreenRoot/Window/DetailPanel/WoodSeparator"],
 });

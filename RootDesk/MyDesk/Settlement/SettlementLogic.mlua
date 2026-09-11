@@ -1,7 +1,7 @@
 @Logic
 script SettlementLogic extends Logic
 
-	property string SettlementRuleVersion = "settlement-v6-personality-gold-bonus"
+	property string SettlementRuleVersion = "settlement-v7-monthly-meso"
 
 	-- Reward-roll policy (GetExplorationParty / StableRewardRoll / RetainDiscreteDrop) is owned by
 	-- SettlementRewardPolicyLogic. This FACADE calls it directly instead of keeping a second copy:
@@ -54,13 +54,20 @@ script SettlementLogic extends Logic
 		end
 		local walletRewards = self:BuildRecoveredWallet(run, party, retainedBp)
 		local manaReceipt = _ManaStoneSettlementPolicyLogic:BuildConversionReceipt(walletRewards)
-		local finalGold = gold + (manaReceipt.totalMeso or 0)
+		local baseMeso = gold + (manaReceipt.totalMeso or 0)
+		local firstSnapshot = party ~= nil and (party.snapshots or {})[1] or nil
+		local convenience = firstSnapshot ~= nil and firstSnapshot.dungeonConvenience or nil
+		local multiplierBp = (run.manual ~= nil or run.autoSimulation ~= nil)
+			and convenience ~= nil and convenience.mesoMultiplierBp == 15000 and 15000 or 10000
+		local finalGold = math.floor(baseMeso * multiplierBp / 10000)
+		local mesoBonus = { schemaVersion = 1, multiplierBp = multiplierBp,
+			baseMeso = baseMeso, bonusMeso = finalGold - baseMeso, totalMeso = finalGold }
 		local cleanedWalletRewards = _ManaStoneSettlementPolicyLogic:RemoveConvertedManaStones(walletRewards)
 		local cargo = { schemaVersion = 1,
 			settlementRuleVersion = self.SettlementRuleVersion,
 			cargoId = "cargo:" .. run.runId,
 			gold = finalGold,
-			manaSettlement = manaReceipt,
+			manaSettlement = manaReceipt, mesoBonus = mesoBonus,
 			expPerCharacter = 0, retainedBp = retainedBp, explorationScore = explorationScore,
 			walletRewards = cleanedWalletRewards }
 		if #items > 0 then
@@ -208,7 +215,7 @@ script SettlementLogic extends Logic
 		local run = runIn
 		-- Creates the resumable settlement envelope once.
 		if run.settlement ~= nil then
-			-- Existing pre-v6 cargo and operation ids are immutable across every retry.
+			-- Existing saved cargo and operation ids are immutable across every retry.
 			return run.settlement
 		end
 		run.settlement = { schemaVersion = 1, settlementId = "settlement:" .. run.runId, state = "APPLY_RETENTION",
@@ -270,7 +277,7 @@ script SettlementLogic extends Logic
 		---@type CharacterDataComponent
 		local characters = domains.characters
 		local history = domains.history
-		local resourceData = resources:GetData()
+		local resourceData = resources:CreateWorkingCopy()
 		local result = _SettlementRewardSupportLogic:SupportApplyCurrentStage(
 			run,
 			settlement,
@@ -279,7 +286,7 @@ script SettlementLogic extends Logic
 			characters,
 			history)
 		if result.resourcePayloadJson ~= nil then
-			resources.PayloadJson = result.resourcePayloadJson
+			resources:RestorePayload(result.resourcePayloadJson)
 		end
 		return result
 	end

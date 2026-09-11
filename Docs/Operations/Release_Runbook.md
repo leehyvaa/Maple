@@ -1,15 +1,30 @@
 # DungeonExplorers 배포·복구 런북
 
+## Operations 문서 안내
+
+이 폴더에는 반복해서 사용하는 지침과 아직 검증해야 할 항목만 둔다. 날짜별 작업 보고·완료 기록·원본 수집 내역은 [Archive 색인](../../Archive/README.md#2026-09-11-operations-정리)에서 찾는다. 기록의 보관은 미결 과제의 완료 판정이 아니다.
+
+| 문서 | 용도 |
+|---|---|
+| [Release_Runbook.md](Release_Runbook.md) | 배포·복구 순서, 완료 판정과 문서 보관 규칙 |
+| [Private_Release_Verification.md](Private_Release_Verification.md) | 게시 환경·다중 사용자·실결제 검증과 미결 항목 |
+| [Runtime_UI_Verification.md](Runtime_UI_Verification.md) | Navigate 진입, 화면 소유권·비동기 완료 확인 |
+| [Maker_Runtime_Performance.md](Maker_Runtime_Performance.md) | 성능 계측 절차와 과거 측정 해석 시 주의점 |
+| [Any_Parameter_Migration.md](Any_Parameter_Migration.md) | 파라미터 타입 변경의 필수 사전 확인 |
+| [ChatGPT_Oracle_Routing.md](ChatGPT_Oracle_Routing.md) | 명시적 GPT/Oracle 요청의 실행 경로 |
+
+기획·데이터 계약은 GDD와 부록, 구조 규칙은 Architecture_Guide, 최신 감사 수치·구조 미결은 Architecture_Audit_Report가 소유한다. 운영 지침 대신 새 날짜별 보고서를 이 폴더에 계속 추가하지 않는다.
+
 ## "완료"의 정의
 
 정적 게이트 통과는 **컴파일 성공을 의미하지 않는다.** `audit_release.cjs`는 mLua를 파싱하지 않고 텍스트로 스캔하므로 시그니처·반환형 불일치와 애노테이션 유실을 **원리적으로 검출하지 못한다.** 아래 4개를 **모두** 충족해야 완료다.
 
 1. `node tools/msw/audit_release.cjs` → `ok=true`, `failures: []`
-2. 회귀 스크립트 전부 통과 (1번이 내부에서 실행한다)
+2. 연결된 회귀·감사 29종 통과. 보안·최적화 Python 회귀는 별도 실행한다(아래 QA 절)
 3. Maker Stop → Refresh Workspace → **Build Error 0**
-4. Play → **Runtime Error 0** + `ProjectReady` + **변경 모듈의 positive log(READY 마커) 확인**
+4. Play → **Runtime Error 0** + `PROJECT_READY` + **변경 경로의 실제 실행·상태 확인 로그**
 
-4번의 READY 마커가 별 항목인 이유: `@Logic` 애노테이션이 유실되면 컴파일은 통과하고(3번 초록) 게이트 지표는 오히려 개선될 수 있는데, 싱글턴이 등록되지 않아 `_LogicName`이 런타임 `nil`이 된다. 이 유형은 READY 마커 부재로만 드러난다. 1·2·3번만 보고 완료로 판정하는 것이 2026-07-26 사고의 직접 원인이었다.
+4번의 실행 증거가 별 항목인 이유: `@Logic` 애노테이션이 유실되면 컴파일은 통과하고(3번 초록) 게이트 지표는 오히려 개선될 수 있는데, 싱글턴이 등록되지 않아 `_LogicName`이 런타임 `nil`이 된다. 이 유형은 해당 싱글턴의 존재와 실제 호출 결과를 확인해야 드러난다. `DiagnosticLogLogic`으로 기본 비활성화된 등록·렌더 로그가 없다는 이유만으로 실패로 판정하지 않는다. 필요하면 해당 진단 채널을 켜거나 한 번의 상태 프로브로 확인한다. 1·2·3번만 보고 완료로 판정하는 것이 2026-07-26 사고의 직접 원인이었다.
 
 **작업 전/후 Build Error 개수를 숫자로 기록한다.** "에러 없음"이라는 서술은 측정 기록이 아니다.
 
@@ -52,7 +67,7 @@
 2) Maker Stop → Refresh Workspace
 3) maker_logs(kind="build")                → Error 0
 4) Maker Play
-5) maker_logs(kind="normal")               → Error 0 + ProjectReady + 대상 클래스 positive log
+5) maker_logs(kind="normal")               → Error 0 + PROJECT_READY + 변경 경로 실행·상태 증거
 ```
 
 - 5번을 `clear_logs`로 비우고 프로브만 읽는 것은 충족이 아니다.
@@ -75,44 +90,43 @@
 실제로 있었다(`Archive/…_20260728.md` §24의 `LEA 1103` ×4). 판정은 **절대값이 아니라 델타**다.
 타입별 가능·불가 판정은 `Docs/Architecture_Guide.md` §9.4를 본다.
 
-### 작업 환경 주의 (이 워크스페이스 고유)
+### 작업 환경과 증거 수집
 
-- 셸 출력이 오염되고 Exit Code가 신뢰할 수 없다. `node .builder-work/run.cjs "<cmd>"`로 감싸 실행하고
-  결과는 `.builder-work/out.txt`를 읽는다. 명령 실행과 결과 파일 읽기는 **순차로** 한다(같은 배치에
-  넣으면 이전 실행의 결과를 읽는다). 기존 터미널을 재사용하면 실행되지 않고 이전 출력만 되돌아온다.
-- `;` 연결 금지. PowerShell이 `^`를 먹으므로 `git diff a^ b` 대신 `a~1`. inline `node -e` 금지 —
-  헬퍼 `.cjs` 파일을 만들어 실행한다. 정규식에 `|`가 들어가면 인용이 깨지므로 패턴을 파일로 넘긴다.
-- `maker_logs`는 severity 필터·`lines` 옵션이 사실상 없다. 1회 호출에 전량이 온다(build 380~430 /
-  normal 150~310). `maker_clear_logs`는 normal만 지운다.
-- 대기는 `maker_mouse_input`의 `[{action:"wait",duration:20000}]` 1회(30000은 MCP 타임아웃).
-- 이 프로젝트에서는 Maker **Save를 누르지 않는 편이 안정적**이라는 운영 판단이 있다.
-- `.builder-work/`는 gitignore된 작업 폴더다. 헬퍼를 자유롭게 추가해도 좋다.
+- 호스트 Codex는 로컬 파일·PowerShell·Git·Node 도구를 사용한다. DevSpace를 파일 접근 대체 수단으로 사용하지 않는다. 도구 경계는 루트 `AGENTS.md`가 정본이다.
+- 과거 특정 터미널의 출력 재사용 문제에 썼던 `.builder-work/run.cjs`·고정 `out.txt`는 현재 환경의 필수 실행 경로가 아니다. 명령·종료 코드·현재 출력 파일을 함께 확인한다. 결과 파일을 쓰는 명령과 그 파일 읽기는 순서대로 실행한다.
+- `.builder-work/`는 Git에서 제외된 검증 작업 폴더다. 로그는 실행별 이름과 대상 커밋을 기록하고 한국어 출력의 UTF-8 인코딩을 확인한다.
+- `maker_logs`는 실제 연결 도구의 스키마로 호출하고 build/normal을 구분한다. 과거의 로그 수나 지원되지 않는 필터를 고정 가정하지 않으며, 기존 로그를 지워 실패 증거를 감추지 않는다.
+- 비동기 전환은 짧은 대기와 로그 재조회로 완료를 확인한다. `maker_mouse_input`의 가상 wait 액션이나 UI 버튼 좌표 추정을 사용하지 않는다. UI는 [Navigate 검증 규칙](Runtime_UI_Verification.md)을 따른다.
+- 문서만 변경했다면 Maker 실행은 면제한다. 엔진 파일을 바꾼 경우 Stop → Refresh → build → Play → normal → Stop의 실제 호출을 기록한다.
 
 ## 배포 전 고정 순서
 
 1. Maker Edit mode에서 workspace refresh
 2. Build Error/Warning 0 확인 (작업 전/후 개수를 숫자로 기록)
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
-4. 수동 탐험, 자동 deadline/취소/완료, settlement, character job, snapshot match를 각각 실행
+4. 수동 탐험의 배치 준비/START_COMBAT/재생 복귀, 자동 CLAIMABLE 생성·계산·수령/취소/복구, settlement, character deadline job, snapshot match를 각각 실행
 5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
-   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **22종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
+   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **29종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
    `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다. `deferredGateScripts`는 현재 비어 있다.
-6. 서버 positive log(변경 모듈 READY 마커)와 payload/Credit 측정 기록
+6. 서버 변경 경로의 실행·상태 증거와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
 
-### 공용 프레젠테이션 기반 positive log
+### 공용 프레젠테이션 실행 증거
 
-전환·배지·플랫폼 에셋·BGM·온보딩을 건드린 릴리스는 일반 `PROJECT_READY` 외에 다음
-초기화 로그가 모두 있어야 한다. 개수는 현재 데이터 스냅샷이며 CSV 변경 시 실측값을 갱신한다.
+기본 부팅의 `PROJECT_READY`와 오류·실패 로그를 확인한 뒤, 변경한 화면의 `TRANSITION_DONE`·OWNER 및 데이터 로드 결과를 확인한다. 단순 클래스 등록·바인딩·렌더 성공은 `DiagnosticLogLogic` 채널로 기본 출력이 제한되므로 모든 모듈의 READY를 상시 요구하지 않는다.
 
-```text
-DE-UI TRANSITION_READY routes=37
-DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS
-DE-UI BADGE_READY definitions=11
-DE-ASSET VARIANT_READY entries=55
-DE-AUDIO BGM_READY states=8
-DE-TUTORIAL READY flows=1
-```
+전환·배지·플랫폼 에셋·BGM·온보딩에는 다음 준비 마커도 존재한다. 숫자는 해당 카탈로그의 현재 결과를 확인하고 과거 행 수를 합격 조건으로 고정하지 않는다.
+
+| 대상 | 확인 로그 |
+|---|---|
+| 전환 | `DE-UI TRANSITION_READY routes=...` |
+| 기본 모션 | `DE-UI MOTION_READY presets=SCREEN_ENTER,POP_IN,PRESS,PORTRAIT` |
+| 배지 | `DE-UI BADGE_READY definitions=...` |
+| 플랫폼 자산 | `DE-ASSET VARIANT_READY entries=...` |
+| BGM | `DE-AUDIO BGM_READY states=...` |
+| 온보딩 | `DE-TUTORIAL READY flows=...` |
+
+진단이 필요하면 해당 실행 공간에서 `DiagnosticLogLogic.ConfigureServer/ConfigureClient`로 대상 채널만 켜고, 검증 뒤 기본 설정으로 복구한다. 화면 소유권 실패·저장 실패를 상세 채널에 숨기지 않는다.
 
 Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼쪽 위의 `운영` 버튼(이벤트·목표·가이드 다음 네 번째 바로가기)에서 `운영 관리 → 운영자 콘솔`로 들어가 입력칸에 `tutorialreset`을 쓰고 Enter 또는 `실행` 버튼을 누른다. 이 명령은 출시 환경에서 차단되며, 현재 플레이어의 다른 저장 도메인은 보존한 채 `Resources.tutorialState`의 진행·지급 세대만 초기화한다. 새 세대에는 스카우트권 1장과 즉시완료권 1장을 다시 지급한다. 성공 증거는 `DE-TUTORIAL RESET_OK`, `RESET_AUDIT_BYPASS`, `RESET_APPLIED`, `GRANT_OK`, `STEP ... step=OPEN_SCOUT` 순서다.
 
@@ -126,21 +140,45 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 `DE-UI TRANSITION_DONE action=<ACTION> layer=<LAYER> screen=<SCREEN>`을 기다린 뒤 소유권을
 판정한다. 세부 절차는 `Docs/Operations/Runtime_UI_Verification.md` §0.1을 따른다.
 
+## 정상 부팅과 명시 QA
+
+`PROJECT_READY`는 Catalog·registry·콘텐츠 검증 완료다. 서버 부팅에서 전체 시뮬레이션 fixture를 자동 실행하지 않는다. Maker Server에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하고 `READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`, 하위 fixture 결과 및 완료 로그를 보존한다. 모든 `maker_execute_script` 뒤 normal 로그를 확인한다. 정상 부팅 시간과 QA 수행 시간은 분리한다.
+
+`audit_release.cjs`의 하위 검사 목록은 `gateScripts.wired`가 정본이다. 보안·UI·최적화와 저장·요청 수명 회귀는 프로젝트 루트에서 `node tools/msw/tests/run_architecture_review.cjs --lua-deps <lupa 설치 경로>`로 묶어 실행한다. 기존 로컬 의존성 경로를 확인하고 사용하며 `.builder-work/ui-review-deps`는 한 환경의 예시다. 별도 실행은 `python tools/msw/security_hardening_regression.py`와 `python tools/msw/optimization_regression.py --lua-deps <lupa 설치 경로>`를 사용한다. Python 환경에 Lupa가 없다면 분리된 가상환경에 `tools/msw/security_test_requirements.txt`의 의존성을 설치한다.
+
+이 호스트 검사는 실제 mLua 본문에 엔진·저장 서비스 대역을 연결한다. MSW 타입 검사·RPC 직렬화·컴포넌트 프록시와 실제 저장·결제를 증명하지 않는다. 명령·대상 커밋·추가 변경 유무·의존성 경로·종료 코드와 결과를 함께 보존하고, Maker·Private Release는 각자의 검증 절차로 확인한다.
+
+저장 이관의 Maker 합성 검증은 `_PersistenceEvolutionFixtureLogic:Run()`과 `RunBootstrapFailureCases(owner)`를 사용한다. 후자는 테스트 계정의 gate와 payload를 잠시 변경한 뒤 복구하므로 격리된 검증 계정에서만 수행한다. 실제 결제·계정 저장 API 성공을 뜻하지 않으며, 각 호출 뒤 normal 로그의 scenario와 DONE, 원본 상태 복구를 확인한다. 실행 계획의 사용자 입력·계정 소유권은 현재 fixture 계약을 확인해 준비한다.
+
 ## 저장 장애
 
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
-- 자동 탐험은 UTC deadline을 저장하며 Timer가 아니라 login/query/claim에서 READY로 전이한다.
+- 자동 탐험은 시작 스냅샷을 저장하고 즉시 `CLAIMABLE` 작업을 만든다. claim/resume에서 남은 계산·정산을 재개하며 현실 시간 deadline이나 가속권을 사용하지 않는다. 스카우트·치료·승급의 deadline 작업과 구분한다.
 - 이전 UserId 저장은 첫 로그인에서 ProfileCode 저장소로 복사하고 원본은 자동 삭제하지 않는다.
 - 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.
   clean login/timer tick의 0회 write는 정상이다. `DE-TEST STORAGE_WRITE_BUDGET_OK cases=7`과 실제
   `LOGIN_WRITE_BUDGET ... ok=true`를 함께 확인하며, fixture 검증을 위해 DataStorage를 추가 호출하지 않는다.
 
+### 원자 저장·결제 오류 대응
+
+- 저장 여부가 불확실한 오류·누락 ACK·예외에서는 `BlockUnsafeSaves`로 저장 gate가 닫힌 상태를 유지한다. 게시 월드는 재접속 후 저장소를 다시 읽고 영구 영수증을 대조한다. 메모리 롤백본을 임의 저장하거나 영수증을 삭제해 재지급하지 않는다.
+- `RunAccountOperation`이 RPC·정기 지급·구매 콜백을 직렬화한다. 종료 시 `Closing`으로 신규 작업을 차단하고 `FlushOnLeave`가 최대 30초 대기 후 남은 dirty 집합을 다시 저장한다. 시간 초과·실패를 무시하지 않는다. 이 경계는 한 서버 세션 내부이며 강제 종료·서버 간 배타권의 보장은 아니다.
+- 과거 `LEGACY_PARTIAL` 결제 누계는 확인 가능한 영수증 합계다. 실제 과금 총액으로 단정하거나 `COMPLETE`로 덮지 않는다. 누락 증거는 플랫폼 결제 기록과 별도로 대사한다. 전체 수집은 `PaidCrystalV1:*` 키와 고정 legacy 보관분을 함께 대상으로 하며 자동 내보내기·리셋·환급 도구는 미구현이다.
+- 필드·보존·이관 순서는 [부록 02 §4.3~4.7](../GDD_Appendices/02_DB_Table_Spec.md#43-영구-결제-증거와-저장-확장), 실결제·응답 유실 시험은 [Private Release 매트릭스](Private_Release_Verification.md)를 따른다.
+
+### 이적시장 미완료 거래 복구
+
+- UI의 실패 응답만으로 환불하지 않는다. 로컬 `DEBITED` 금융 의도와 전역 operation의 매물·금액·소유권 지문, COMMITTED/COMPENSATED 결정을 대조한다. 판단이 불확실하면 미완료 상태를 유지하고 로그인/시장/우편 복구 경로로 재확인한다.
+- 전역 결정을 확인하고 로컬 결과를 저장한 뒤 ACK한다. 미확정 입찰·ACK 전 기록·환불 영수증·방출 outbox는 일반 이력 정리 대상에서 제외한다. 로컬 저장이 확인되지 않은 방출은 활성화하지 않고, 다른 계정의 예약을 임의 정리하지 않는다.
+- 용량 부족을 해결하려고 미완료 거래·미수령 권리·영수증을 삭제하지 않는다. 일반 payload 49,968 bytes와 복구 50,000 bytes 경계, version 여유 32 bytes를 유지한다. 장애 조사에서는 새 변경 요청을 제한하고 저장 증거를 대조하되 원문 개인 식별자·전체 저장 JSON을 콘솔에 남기지 않는다.
+- 첫 전역 key의 동시 초기화, 서로 다른 서버의 CAS, 저장/ACK 전후 중단은 게시 환경에서 검증해야 한다. 호스트 대역의 성공을 실제 `UpdateAndWait` 동작 확정으로 쓰지 않는다. [저장 계약](../GDD_Appendices/02_DB_Table_Spec.md)과 [복구 상태 전이](../StateMachine_Matrix.md)를 함께 확인한다.
+
 ## 챔피언십·연맹 장애
 
 - 진행 중 Run과 등록 snapshot의 ruleVersion은 변경하지 않는다.
-- snapshot pool 장애는 개인 8-key 저장을 롤백하거나 수정하지 않는다.
+- snapshot pool 장애는 개인 13개 도메인 저장을 롤백하거나 수정하지 않는다.
 - 연맹 보상은 사용자별 claim을 독립 재시도하며 전역 ACID/exactly-once를 주장하지 않는다.
 - ranking은 정확한 순위 보상 대신 확정된 score 구간 보상을 사용한다.
 
@@ -149,7 +187,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 - RPC는 sender, PlayerComponent.UserId, ProfileCode ownership, state, version, action ID를 검증한다.
 - client에는 private UserId, DataStorage key, seed, 미발견 정보, 전체 장비 내부값을 보내지 않는다.
 - 로그에 ProfileCode, token, 전체 save JSON을 남기지 않는다.
-- 출시 전 모든 Server RPC에 component rate limit이 적용됐는지 확인한다.
+- 모든 Server RPC의 선언 Logic과 `RequestRateLimitData.logicName`을 대조한다. `SetServerFunctionRateLimitForLogic`의 함수별 제한과 총량 제한을 Room당 한 번 등록하고 계정별 로컬 token bucket도 같은 정책을 적용한다. Component 대상 등록으로 대체하지 않는다.
 
 ## 예산
 
@@ -164,27 +202,28 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 | 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
 | 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 96 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
 | 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
-| Server RPC rate limit | `RequestRateLimitData` | 행별 한도(예: 2회/0.2초, 4회/1초) | 전역 N/초 상한 없음. 신규 Server RPC 추가 시 이 CSV에 행이 있는지 확인(아래 보안 절과 연결) |
+| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (대원 대화 RPC 제거 후 123행) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
+| Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
 | 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
-| 공유 저장 payload 상한 | `SharedStoragePolicyData` · `MAX_PAYLOAD_BYTES` | 32768 | GlobalDataStorage 등 공유 payload 직렬화 상한(개인 8-key와 별개) |
-| 개인 8-key 실측 참고 | `PlayerSaveCoordinatorComponent` probe | 합계 ~5000 bytes 내외 | 내부 목표치가 아닌 운영 관측 기준. 상한은 `DATASTORAGE_SET_MAX_BYTES` |
+| 일반 공유 저장 payload 상한 | `SharedStoragePolicyData` · `MAX_PAYLOAD_BYTES` | 32768 | 개인 13개 도메인과 별개. 챔피언십 아카이브·시장은 전용 경계 적용 |
+| 챔피언십 아카이브 | `ChampionsReplayArchiveStorageLogic` | manifest + 최대 19개 조각 | UTF-8 바이트 분할·전체 키 원자 저장. 상세 계약은 부록 18 §18.3 |
+| 시장 저장 payload | `TransferMarketStorageLogic` | 일반 49,968 / 복구 50,000 bytes | 버전 갱신에 32 bytes 예약. 미완료 거래 삭제로 크기를 맞추지 않는다 |
+| 개인 저장 크기 | `PersistenceDomainData` 및 SaveCoordinator 계측 | 13개 도메인별 측정 | 과거 8-key/~5000 bytes 관측을 현행 용량으로 재사용하지 않는다 |
 | 저장소 로드 재시도 | `PersistenceRuntimePolicyData` · `LOAD_RETRY_MAX_ATTEMPTS` | 3 | 일시적 읽기 실패 시 총 로드 시도 상한. 저장 CAS 재시도는 별 경로 |
 
 ## 출시 전 확인(미결 과제)
 
-구조 부채 항목은 2026-07-30 7차 계획까지 **전부 종결**됐다
-(`audit_release.cjs` ok=true / failures=0).
-경고 수준의 관찰 항목과 종결 이력은 [`Docs/Architecture_Audit_Report.md`](../Architecture_Audit_Report.md) §9가 소유한다.
+2026-09-11 통합 코드 `59fdece9`의 병합 검증 기준 전체 게이트는 **실패 532건·경고 118건**이다. 7월 종결 판정은 당시 이력이며 현재 출시 준비 완료를 뜻하지 않는다. 현행 지표는 [아키텍처 감사 보고서](../Architecture_Audit_Report.md) §2, Maker 검증 범위는 [통합 검증 기록](../../Archive/Operations/20260911/Develop_UI_Merge_Verification_20260911.md)을 따른다.
 
 | 항목 | 관리 주체 | 확인 방법 |
 |---|---|---|
 | 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
 | `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
-| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | **종결 (2026-07-30)**. 실측 142 = 기준선 142로 여유 0이며 1건만 늘어도 실패한다. 추가 하향은 실제 후보를 제거한 뒤에만 한다 |
+| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-11 실측 1,180 / 기준선 143으로 실패. 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다 |
 
 ## 문서 보관 규칙
 
-회차 검증 기록은 최근 2회차만 `Docs/Operations/Private_Release_Verification.md` 본문에 유지하고, 이전 회차는 `Archive/Verification/<날짜>-<회차>.md`로 이동한다.
+회차 검증 기록은 최근 2회차의 요약·대상·한계만 `Docs/Operations/Private_Release_Verification.md` 본문에 유지한다. 상세 결과는 `Archive/Verification/<주제>_YYYYMMDD.md`, 여러 기능을 함께 다룬 작업 보고는 `Archive/Operations/<보관일>/`에 두고 연결한다. 이전 회차에서 아직 유효한 미결 검증은 현행 매트릭스에 남긴다.
 
 종결된 계획·집행·복구 문서는 `Archive/`로 보관하고 `Docs/`에는 정본만 남긴다. 보관 규칙:
 
@@ -194,8 +233,8 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 4. 보관 문서에서 **여전히 유효한 규칙은 정본으로 이관**한다. 아카이브를 뒤져야 규칙을 알 수 있는 상태로 두지 않는다.
 5. `Archive/README.md`의 목록과 "살아남은 규칙이 어디로 갔는가" 표를 같은 커밋에서 갱신한다.
 
-`Docs/` 루트에 남는 정본은 5개다: `Architecture_Guide.md`(규칙) · `Architecture_Audit_Report.md`(실측·미결) ·
+`Docs/`의 기본 정본은 다음과 같다: `Architecture_Guide.md`(규칙) · `Architecture_Audit_Report.md`(실측·미결) ·
 `Hardcode_Tuning_Exceptions.md`(예외 등록) · `Asset_Management_Guide.md`(콘텐츠 교체 절차) ·
-`GameDesignDocument.md`(+ `GDD_Appendices/`). 여기에 실행 지시서를 새로 만들면 수명이 끝난 뒤 반드시 보관한다.
+`GameDesignDocument.md`(+ `GDD_Appendices/`). 전투 요약은 [GDD §5](../GameDesignDocument.md#5-전투와-결과-정산-요약), 상세는 기존 부록 10·13·14·16·17·18의 담당 절에 통합한다. 최초 외부 참고 분석은 [부록 18 §14.11](../GDD_Appendices/18_Technical_Design_Document.md#1411-최초-auto-battler-참고-분석-2026-08-31-이력)에 날짜와 함께 보존하며 현재 구현 계약과 구분한다. 실행 지시서는 수명이 끝난 뒤 보관하고 날짜가 있는 검증 결과를 현재 실행 결과로 소급해서 바꾸지 않는다.
 
 PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간 Private Release soak를 출시 전 확인한다.

@@ -4,106 +4,136 @@ script GameRequestBridgeLeagueLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that league-scoped bridge routing is registered before RPC handling begins.
-		log("DE-ARCH GAME_REQUEST_BRIDGE_LEAGUE_READY")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_LEAGUE_READY") end
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetLeague(GameRequestBridgeComponent s, string requestId)
-		-- Reads the league standings, tier, and pass balance for the owning client.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetLeague", userId, requestId, function()
-			return _LeagueApplicationLogic:GetSnapshot(s.Entity)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetLeague", function()
+			-- Reads the league standings, tier, and pass balance for the owning client.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetLeague", userId, requestId, function()
+				return _LeagueApplicationLogic:GetSnapshot(s.Entity)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetLeagueEntry(GameRequestBridgeComponent s, string requestId)
-		-- Reads the selectable members plus every rival team's fixed roster for the entry screen.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetLeagueEntry", userId, requestId, function()
-			return _LeagueApplicationLogic:GetEntryOptions(s.Entity)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetLeagueEntry", function()
+			-- Reads the selectable members plus every rival team's fixed roster for the entry screen.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetLeagueEntry", userId, requestId, function()
+				return _LeagueApplicationLogic:GetEntryOptions(s.Entity)
+			end)
 		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestRechargeLeagueTicket(GameRequestBridgeComponent s, string clientActionId)
-		-- Buys one additional league pass with dimension crystals inside the daily limit.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "RechargeLeagueTicket", userId, clientActionId,
-			function()
-				return _LeagueApplicationLogic:RechargeTicket(s.Entity, clientActionId)
-			end)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestRechargeLeagueTicket", function()
+			-- Buys one additional league pass with dimension crystals inside the daily limit.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "RechargeLeagueTicket", userId, clientActionId,
+				function()
+					return _LeagueApplicationLogic:RechargeTicket(s.Entity, clientActionId)
+				end)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAcknowledgeLeagueSettlement(GameRequestBridgeComponent s, string settlementId,
 			string clientActionId)
-		-- Acknowledges the presented league match settlement and advances season rollover if due.
-		local userId = senderUserId
-		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AcknowledgeLeagueSettlement", userId, clientActionId,
-			function()
-				return _LeagueApplicationLogic:AcknowledgeSettlement(s.Entity, settlementId, clientActionId)
-			end)
+		-- Verify caller ownership before reading the supplied component.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ settlementId, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestAcknowledgeLeagueSettlement", function()
+			-- Acknowledges the presented league match settlement and advances season rollover if due.
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AcknowledgeLeagueSettlement", userId, clientActionId,
+				function()
+					return _LeagueApplicationLogic:AcknowledgeSettlement(s.Entity, settlementId, clientActionId)
+				end)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartLeagueMatch(GameRequestBridgeComponent s, string rosterJson,
 			boolean autoProgress, string clientActionId)
-		-- Consumes one league pass, then hands the chosen three members to the progress stack the
-		-- player picked: the auto-exploration dispatch they watch, or a manual node run they drive.
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveTrackedResult("StartLeagueMatch", false, authCode, "error.auth_invalid", "", 0,
-				clientActionId, userId)
-			return
-		end
-		local begun = _LeagueApplicationLogic:BeginMatch(s.Entity, rosterJson, clientActionId, autoProgress)
-		if not begun.ok then
-			s:ReceiveTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
-			return
-		end
-		if begun.resume == true then
-			local resumedPayload = { schemaVersion = 1, run = begun.run, squadId = begun.squadId,
+		-- Verify caller ownership before reading the supplied component.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ rosterJson, autoProgress, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartLeagueMatch", function()
+			-- Consumes one league pass, then hands the chosen three members to the progress stack the
+			-- player picked: the auto-exploration dispatch they watch, or a manual node run they drive.
+			local userId = callerUserId
+			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
+			if authCode ~= "OK" then
+				s:SendTrackedResult("StartLeagueMatch", false, authCode, "error.auth_invalid", "", 0,
+					clientActionId, userId)
+				return
+			end
+			local begun = _LeagueApplicationLogic:BeginMatch(s.Entity, rosterJson, clientActionId, autoProgress)
+			if not begun.ok then
+				s:SendTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
+				return
+			end
+			if begun.resume == true then
+				local resumedPayload = { schemaVersion = 1, run = begun.run, squadId = begun.squadId,
+					dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
+					roundIndex = begun.roundIndex, progressMode = begun.progressMode, resumed = true }
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(resumedPayload),
+					begun.version or 0, clientActionId, userId)
+				return
+			end
+			if begun.progressMode == "AUTO" then
+				-- The auto stack owns its own dispatch: the auto screen spends energy and starts the job
+				-- once the player confirms a strategy, so no ActiveRun is created here.
+				local autoPayload = { schemaVersion = 1, squadId = begun.squadId,
+					dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
+					roundIndex = begun.roundIndex, progressMode = "AUTO", resumed = false }
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(autoPayload),
+					begun.expectedVersion or 0, clientActionId, userId)
+				return
+			end
+			local run = _ManualExplorationApplicationLogic:StartRun(s.Entity, begun.expectedVersion,
+				clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId)
+			if not run.ok then
+				_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_START_" .. tostring(run.code))
+				s:SendTrackedResult("StartLeagueMatch", false, run.code, run.messageKey or "", "",
+					run.version or 0, clientActionId, userId)
+				return
+			end
+			-- StartRun answers with the bridge envelope, so the started run lives inside payloadJson.
+			-- Reading run.run instead would silently ship a payload with no run and strand the entry screen.
+			local runView = self:DecodeStartedRun(run.payloadJson or "")
+			if runView == nil then
+				_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_PAYLOAD_MISSING")
+				log_error("DE-LEAGUE MATCH_RUN_PAYLOAD_MISSING action=" .. tostring(clientActionId))
+				s:SendTrackedResult("StartLeagueMatch", false, "LEAGUE_RUN_PAYLOAD_MISSING", "", "",
+					run.version or 0, clientActionId, userId)
+				return
+			end
+			local payload = { schemaVersion = 1, run = runView, squadId = begun.squadId,
 				dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
-				roundIndex = begun.roundIndex, progressMode = begun.progressMode, resumed = true }
-			s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(resumedPayload),
-				begun.version or 0, clientActionId, userId)
-			return
-		end
-		if begun.progressMode == "AUTO" then
-			-- The auto stack owns its own dispatch: the auto screen spends energy and starts the job
-			-- once the player confirms a strategy, so no ActiveRun is created here.
-			local autoPayload = { schemaVersion = 1, squadId = begun.squadId,
-				dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
-				roundIndex = begun.roundIndex, progressMode = "AUTO", resumed = false }
-			s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(autoPayload),
-				begun.expectedVersion or 0, clientActionId, userId)
-			return
-		end
-		local run = _ManualExplorationApplicationLogic:StartRun(s.Entity, begun.expectedVersion,
-			clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId)
-		if not run.ok then
-			_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_START_" .. tostring(run.code))
-			s:ReceiveTrackedResult("StartLeagueMatch", false, run.code, run.messageKey or "", "",
+				roundIndex = begun.roundIndex, progressMode = "MANUAL", resumed = false }
+			s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload),
 				run.version or 0, clientActionId, userId)
-			return
-		end
-		-- StartRun answers with the bridge envelope, so the started run lives inside payloadJson.
-		-- Reading run.run instead would silently ship a payload with no run and strand the entry screen.
-		local runView = self:DecodeStartedRun(run.payloadJson or "")
-		if runView == nil then
-			_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_PAYLOAD_MISSING")
-			log_error("DE-LEAGUE MATCH_RUN_PAYLOAD_MISSING action=" .. tostring(clientActionId))
-			s:ReceiveTrackedResult("StartLeagueMatch", false, "LEAGUE_RUN_PAYLOAD_MISSING", "", "",
-				run.version or 0, clientActionId, userId)
-			return
-		end
-		local payload = { schemaVersion = 1, run = runView, squadId = begun.squadId,
-			dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
-			roundIndex = begun.roundIndex, progressMode = "MANUAL", resumed = false }
-		s:ReceiveTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload),
-			run.version or 0, clientActionId, userId)
+		end)
 	end
 
 	@ExecSpace("ServerOnly")

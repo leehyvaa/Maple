@@ -20,7 +20,7 @@
 `SupportRegisterScreenActionHandlers` / `SupportRegisterReplayActionHandlers`를 직접 읽는다.
 
 `CLOSE_OVERLAY` · `OPEN_AUTO` · `OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` ·
-`OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_CONVENIENCE` · `OPEN_DIALOG` ·
+`OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_DIALOG` ·
 `OPEN_DUNGEON_EXPEDITION` · `OPEN_EXPEDITION_PROFILE` · `OPEN_FIRST_ESCAPE_REWARD` ·
 `OPEN_LEAGUE_ENTRY` · `OPEN_LEVEL_UP_SUMMARY` ·
 `OPEN_LIFECYCLE` · `OPEN_LIVEOPS` · `OPEN_MAILBOX` · `OPEN_MANAGEMENT` ·
@@ -36,8 +36,8 @@
 
 ### 0.1 비동기 전환 완료 뒤 소유권을 판정한다
 
-현재 등록된 Navigate 액션은 `UITransitionRouteData` 정책에 따라
-`FADING_OUT → LOADING → FADING_IN → IDLE`을 비동기로 거친다. 따라서
+현재 등록된 일반 Navigate 액션은 크기와 관계없이
+`PREPARING → CROSS_FADING → IDLE` 동시 페이드를 비동기로 거친다. 전환 중에는 이전 시각 루트가 추가로 활성화될 수 있으며 입력은 잠긴다. 완료 뒤 기존 활성 루트 개수 불변식으로 복귀한다. 따라서
 `Navigate()` 직후 같은 실행문에서 `CurrentLayer`/`CurrentScreen`을 찍으면 이전 화면을
 관찰할 수 있다. 이는 진입 실패의 증거가 아니다.
 
@@ -45,7 +45,7 @@
 
 1. `_UIScreenStateLogic:Navigate("<ACTION>", "<payloadJson>")`을 호출한다.
 2. normal 로그에서 `DE-UI TRANSITION_DONE action=<ACTION> layer=<LAYER> screen=<SCREEN>`을 기다린다.
-3. 필요하면 별도 실행으로 `UITransitionLogic.State == "IDLE"`을 확인한 뒤 `CHK layer=... screen=...`을 남긴다.
+3. 필요하면 별도 실행으로 `_UITransitionStatusLogic:IsIdle()`을 확인한 뒤 `CHK layer=... screen=...`을 남긴다.
 
 `OPEN_EXPEDITION_PROFILE`의 기대 소유권은 `MODAL/EXPEDITION_PROFILE`이며, 진입 증거는
 `DE-UI TRANSITION_DONE action=OPEN_EXPEDITION_PROFILE layer=MODAL screen=EXPEDITION_PROFILE`
@@ -53,11 +53,15 @@
 `SelectSlot(index)` 직접 호출이 버튼 클릭과 동등하다 — `WireSlot`이 그 메서드를 그대로 감싸
 연결하기 때문이며, 이 근거를 확인하지 않은 다른 메서드는 직접 호출하지 않는다.
 
+마법각인 진입 액션은 `OPEN_MAGIC_ENGRAVING`, 복귀는 `RETURN_MAGIC_ENGRAVING_PARENT`다. 진입 payload는 선택적으로 `parentScreen`, `selectedItemId`, `selectedCharacterId`, `itemId`를 받는다. 기대 소유권은 `MODAL/MAGIC_ENGRAVING`이며, 전환 완료 뒤 요청 세션의 대기가 끝나고 Snapshot이 채워졌는지 별도로 확인한다.
+
 현재 추가된 읽기 전용 모달 액션은 `OPEN_COMBAT_REPORT`(기대 `MODAL/COMBAT_REPORT`)와 `OPEN_RULE_CODEX`(기대 `MODAL/RULE_CODEX`)다. 전투 리포트는 먼저 `CombatReportProjectorLogic:Capture()`에 유효한 서버 결과가 있어야 열리며, 도감 payload는 `topicKey` 또는 `contextKey`와 선택적 `returnAction`을 JSON으로 전달한다. 수동 탐험 맵에서 연 도감은 `topicKey=EXPLORATION_ADVICE`, `returnAction=RESUME_MANUAL`을 사용한다. 두 화면도 `Open()` 직접 호출은 가시성 검증으로 인정하지 않는다.
 4. 같은 normal 로그에서 `TRANSITION_ROUTE_FAILED`, `TRANSITION_RECOVER`, runtime error가 없는지 함께 확인한다.
 
 `DE-UI TRANSITION_DONE`은 전환 종료와 화면 소유권을 한 로그에서 증명하므로 현재의 기본
 증거다. 타이머 시간을 임의로 가정해 즉시 판정하지 않는다.
+
+최초 실행·확정 탐험 출발은 `IllustratedLoadingLogic`이 별도 오버레이를 소유한다. 이 경우 `TRANSITION_DONE`뿐 아니라 `DE-LOADING REVEAL`과 `END reason=DONE`도 확인한다. 수동/자동 출발의 `visibleSeconds`는 4 이상이어야 한다. `ASSETS ready=true`와 콘텐츠 완료를 함께 확인하며, `UITransitionStatusLogic:IsIdle()`은 일러스트 대기도 포함한다.
 
 ### 0.2 활성 모달 개수 불변식을 함께 확인한다
 

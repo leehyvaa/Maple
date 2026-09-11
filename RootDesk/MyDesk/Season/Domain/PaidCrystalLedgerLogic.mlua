@@ -1,0 +1,157 @@
+@Logic
+script PaidCrystalLedgerLogic extends Logic
+
+	property string ReceiptPrefix = "PaidCrystalV1:"
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCount(any value)
+		-- Bounds exact integer arithmetic used by lifetime purchase totals.
+		return type(value) == "number" and value >= 0 and value <= 9007199254740991
+			and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ReceiptKey(string purchaseId)
+		-- Compact lookup only: the full receipt ID is always checked to reject hash collisions.
+		return self.ReceiptPrefix .. string.format("%.0f", _DeterministicRandomLogic:HashV1(8923, purchaseId))
+			.. ":" .. string.format("%.0f", _DeterministicRandomLogic:HashV1(12911, purchaseId))
+			.. ":" .. tostring(#purchaseId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateReceipt(table receipt)
+		-- Validates historical amounts without consulting today's product prices or quantities.
+		if type(receipt) == "table" and receipt.schemaVersion == 2 then
+			return receipt.grantKind == "MONTHLY"
+				and type(receipt.purchaseId) == "string" and #receipt.purchaseId > 0 and #receipt.purchaseId <= 120
+				and type(receipt.productId) == "string" and receipt.productId ~= ""
+				and type(receipt.ownerProfileCode) == "string" and receipt.ownerProfileCode ~= ""
+				and self:IsCount(receipt.purchasedAtUtcMs) and self:IsCount(receipt.expiresAtUtcMs)
+				and self:IsCount(receipt.durationMs) and receipt.durationMs > 0
+				and receipt.expiresAtUtcMs >= receipt.purchasedAtUtcMs + receipt.durationMs
+		end
+		return type(receipt) == "table" and receipt.schemaVersion == 1
+			and type(receipt.purchaseId) == "string" and #receipt.purchaseId > 0 and #receipt.purchaseId <= 120
+			and type(receipt.productId) == "string" and receipt.productId ~= ""
+			and type(receipt.ownerProfileCode) == "string" and receipt.ownerProfileCode ~= ""
+			and self:IsCount(receipt.baseQuantity) and receipt.baseQuantity > 0
+			and self:IsCount(receipt.bonusQuantity) and self:IsCount(receipt.grantedQuantity)
+			and receipt.grantedQuantity == receipt.baseQuantity + receipt.bonusQuantity
+			and type(receipt.firstPurchaseBonus) == "boolean"
+			and receipt.bonusQuantity == (receipt.firstPurchaseBonus and receipt.baseQuantity or 0)
+			and self:IsCount(receipt.purchasedAtUtcMs) and self:IsCount(receipt.benefitEpoch)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewLedger(boolean newAccount, integer nowUtcMs)
+		-- Legacy coverage is deliberately incomplete; a missing old receipt cannot be reconstructed.
+		return { schemaVersion = 1, coverage = newAccount and "COMPLETE" or "LEGACY_PARTIAL",
+			coverageStartedUtcMs = nowUtcMs, receiptCount = 0, totalBaseQuantity = 0,
+			totalBonusQuantity = 0, totalGrantedQuantity = 0, benefitEpoch = 0,
+			firstPurchaseClaims = { schemaVersion = 1 }, legacyReceipts = { schemaVersion = 1 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateLedger(table ledger)
+		-- This permanent summary and fixed legacy archive never join transient operation eviction.
+		if type(ledger) ~= "table" or ledger.schemaVersion ~= 1
+			or (ledger.coverage ~= "COMPLETE" and ledger.coverage ~= "LEGACY_PARTIAL")
+			or not self:IsCount(ledger.coverageStartedUtcMs) or not self:IsCount(ledger.benefitEpoch)
+			or not self:IsCount(ledger.receiptCount) or not self:IsCount(ledger.totalBaseQuantity)
+			or not self:IsCount(ledger.totalBonusQuantity) or not self:IsCount(ledger.totalGrantedQuantity)
+			or ledger.totalGrantedQuantity ~= ledger.totalBaseQuantity + ledger.totalBonusQuantity
+			or type(ledger.firstPurchaseClaims) ~= "table" or type(ledger.legacyReceipts) ~= "table" then
+			return false
+		end
+		if ledger.firstPurchaseClaims.schemaVersion ~= 1 or ledger.legacyReceipts.schemaVersion ~= 1 then return false end
+		for productId, epoch in pairs(ledger.firstPurchaseClaims) do
+			if productId == "schemaVersion" then continue end
+			if type(productId) ~= "string" or string.sub(productId, 1, 8) ~= "product:" or not self:IsCount(epoch)
+				or epoch > ledger.benefitEpoch then return false end
+		end
+		local count, base, bonus = 0, 0, 0
+		for purchaseId, receipt in pairs(ledger.legacyReceipts) do
+			if purchaseId == "schemaVersion" then continue end
+			if not self:ValidateReceipt(receipt) or receipt.schemaVersion ~= 1
+				or purchaseId ~= "receipt:" .. receipt.purchaseId then return false end
+			count += 1
+			base += receipt.baseQuantity
+			bonus += receipt.bonusQuantity
+		end
+		return ledger.receiptCount >= count and ledger.totalBaseQuantity >= base
+			and ledger.totalBonusQuantity >= bonus
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsFirstPurchaseAvailable(table coreData, string productId)
+		-- Eligibility belongs to a benefit epoch; immutable receipts remain valid across epochs.
+		local ledger = type(coreData) == "table" and coreData.paidCrystalLedger or nil
+		return self:ValidateLedger(ledger)
+			and ledger.firstPurchaseClaims["product:" .. productId] ~= ledger.benefitEpoch
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddReceipt(table ledger, table receipt)
+		-- Only a new, validated receipt advances the lifetime totals and current benefit claim.
+		ledger.receiptCount += 1
+		ledger.totalBaseQuantity += receipt.baseQuantity
+		ledger.totalBonusQuantity += receipt.bonusQuantity
+		ledger.totalGrantedQuantity += receipt.grantedQuantity
+		ledger.firstPurchaseClaims["product:" .. receipt.productId] = receipt.benefitEpoch
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateCore(table coreData, table resourceData, integer nowUtcMs)
+		-- Captures every surviving old receipt BEFORE Resources migration can trim appliedOps.
+		if type(coreData) ~= "table" or type(resourceData) ~= "table" then
+			return { ok = false, code = "PAID_LEDGER_MIGRATION_INPUT" }
+		end
+		if coreData.schemaVersion == 2 then
+			local valid = self:ValidateLedger(coreData.paidCrystalLedger)
+			return { ok = valid, changed = false, code = valid and "OK" or "PAID_LEDGER_INVALID" }
+		end
+		if coreData.schemaVersion ~= 1 or coreData.paidCrystalLedger ~= nil then
+			return { ok = false, code = "PLAYER_CORE_SCHEMA_UNSUPPORTED" }
+		end
+		local ledger = self:NewLedger(false, nowUtcMs)
+		local receiptPrefix = "worldshop-crystal:"
+		local firstPrefix = "worldshop-first:"
+		for operationId, prior in pairs(resourceData.appliedOps or {}) do
+			if type(operationId) == "string" and string.sub(operationId, 1, #receiptPrefix) == receiptPrefix then
+				if type(prior) ~= "table" then return { ok = false, code = "LEGACY_PAID_RECEIPT_INVALID" } end
+				local receipt = _MasterDataValueLogic:CopyValue(prior)
+				receipt.schemaVersion = 1
+				receipt.purchaseId = string.sub(operationId, #receiptPrefix + 1)
+				receipt.ownerProfileCode = coreData.ownerProfileCode
+				receipt.benefitEpoch = 0
+				receipt.resetEpoch = 0
+				if type(receipt.grantedQuantity) == "number" and type(receipt.baseQuantity) == "number" then
+					receipt.bonusQuantity = receipt.grantedQuantity - receipt.baseQuantity
+				end
+				if not self:ValidateReceipt(receipt) then return { ok = false, code = "LEGACY_PAID_RECEIPT_INVALID" } end
+				ledger.legacyReceipts["receipt:" .. receipt.purchaseId] = receipt
+				self:AddReceipt(ledger, receipt)
+			elseif type(operationId) == "string" and string.sub(operationId, 1, #firstPrefix) == firstPrefix then
+				if prior ~= true then return { ok = false, code = "LEGACY_PAID_FIRST_INVALID" } end
+				ledger.firstPurchaseClaims["product:" .. string.sub(operationId, #firstPrefix + 1)] = 0
+			end
+		end
+		if not self:ValidateLedger(ledger) then return { ok = false, code = "PAID_LEDGER_INVALID" } end
+		coreData.paidCrystalLedger = ledger
+		coreData.resetEpoch = 0
+		coreData.schemaVersion = 2
+		coreData.dataVersion = (coreData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", changed = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CheckReceipt(table receipt, string profileCode, string purchaseId, string productId)
+		-- A collision, corrupt value, or a mismatched owner/SKU fails closed without overwriting history.
+		if not self:ValidateReceipt(receipt) or receipt.ownerProfileCode ~= profileCode
+			or receipt.purchaseId ~= purchaseId or receipt.productId ~= productId then
+			return { ok = false, code = "PAID_RECEIPT_CONFLICT" }
+		end
+		return { ok = true, code = "OK", receipt = receipt }
+	end
+
+end

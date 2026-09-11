@@ -160,11 +160,15 @@ script PersistenceDomainRegistryLogic extends Logic
 		end
 		local seenKeys = {}
 		local seenComponents = {}
+		if #self.CachedDescriptors > 20 then return { ok = false, code = "TRANSACTION_KEY_LIMIT" } end
 		local platformSetMaxBytes = _PersistenceRuntimePolicyCatalogLogic:GetDataStorageSetMaxBytes()
 		if platformSetMaxBytes < 30720 or platformSetMaxBytes > 300000 then
 			return { ok = false, code = "PLATFORM_BYTE_LIMIT_INVALID" }
 		end
 		for index, descriptor in ipairs(self.CachedDescriptors) do
+			if not _PersistenceDomainRegistrySupportLogic:IsLifecyclePolicy(descriptor.lifecyclePolicy or "") then
+				return { ok = false, code = "LIFECYCLE_POLICY_MISSING_OR_INVALID", key = descriptor.key }
+			end
 			if not self:IsDomainKey(descriptor.key) or descriptor.domainKey ~= descriptor.key
 				or seenKeys[descriptor.key] or not self:IsComponentType(descriptor.componentType)
 				or seenComponents[descriptor.componentType] or descriptor.sortOrder == nil
@@ -301,6 +305,10 @@ script PersistenceDomainRegistryLogic extends Logic
 			local component = owner:GetComponent(descriptor.componentType)
 			if component == nil then
 				return { ok = false, code = "PERSIST_CODEC_COMPONENT", key = descriptor.key, values = values }
+			end
+			if not self:MatchesSchemaVersion(component.PayloadJson, descriptor)
+				or (descriptor.validate and not component:ValidatePayload()) then
+				return { ok = false, code = "PERSIST_PAYLOAD_INVALID", key = descriptor.key, values = values }
 			end
 			local encoded = _PersistencePayloadCodecLogic:EncodePayload(component.PayloadJson, descriptor)
 			if not encoded.ok then

@@ -4,7 +4,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes persistence unit of work logic and its owned runtime resources.
-		log("DE-ARCH PERSISTENCE_UNIT_OF_WORK_READY pattern=UnitOfWork")
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH PERSISTENCE_UNIT_OF_WORK_READY pattern=UnitOfWork") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -14,12 +14,25 @@ script PersistenceUnitOfWorkLogic extends Logic
 		if manager == nil then
 			return { ok = false, code = "PERSISTENCE_MANAGER_MISSING", entries = {} }
 		end
+		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if not manager.LoadComplete or not manager.LoadSucceeded or coordinator == nil
+			or coordinator.WriteInProgress then
+			return { ok = false, code = "PERSISTENCE_NOT_READY", entries = {} }
+		end
 		local entries = {}
 		for _, participant in ipairs(participants or {}) do
 			local target = participant.target
 			local domainKey = participant.domainKey or ""
-			if target == nil or domainKey == "" then
+			if target == nil or domainKey == "" or target.RestorePayload == nil then
 				return { ok = false, code = "PERSISTENCE_PARTICIPANT_INVALID", entries = entries }
+			end
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(domainKey)
+			if descriptor == nil or descriptor.componentType == nil or descriptor.componentType == "" then
+				return { ok = false, code = "PERSISTENCE_PARTICIPANT_INVALID", entries = entries }
+			end
+			if owner:GetComponent(descriptor.componentType) ~= target then
+				log_error("DE-PERSIST UOW_OWNERSHIP_MISMATCH key=" .. tostring(domainKey))
+				return { ok = false, code = "PERSISTENCE_PARTICIPANT_OWNERSHIP", entries = entries }
 			end
 			table.insert(entries, {
 				target = target,
@@ -35,13 +48,8 @@ script PersistenceUnitOfWorkLogic extends Logic
 		-- Performs rollback within the script's declared authority.
 		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
 			if entry.target ~= nil then
-				-- Hydrate also clears memoized decoded tables. Restoring only PayloadJson leaves
-				-- a mutated CachedData reference visible after a failed transaction.
-				if entry.target.Hydrate ~= nil then
-					entry.target:Hydrate(entry.payloadJson or "")
-				else
-					entry.target.PayloadJson = entry.payloadJson or ""
-				end
+				-- Rollback is lossless; load-time migrations belong only to Hydrate.
+				entry.target:RestorePayload(entry.payloadJson or "")
 			end
 		end
 	end
@@ -63,7 +71,6 @@ script PersistenceUnitOfWorkLogic extends Logic
 		-- Marks only mutated aggregates dirty, persists once, and restores every participant atomically on failure.
 		commitOptions = commitOptions or {}
 		local reason = commitOptions.reason or ""
-		local saveAll = commitOptions.saveAll == true
 		local forceSave = commitOptions.forceSave == true
 		if unitOfWork == nil or not unitOfWork.ok or unitOfWork.manager == nil then
 			return { ok = false, code = "PERSISTENCE_UNIT_OF_WORK_INVALID", mutated = false }
@@ -83,11 +90,12 @@ script PersistenceUnitOfWorkLogic extends Logic
 		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
 		local saved = false
-		if saveAll then
-			-- Atomic means every participant in this unit, not every unrelated account aggregate.
-			saved = unitOfWork.manager:SaveDomainsAtomicAndWait(keys, reason)
+		if commitOptions.paidReceipt ~= nil then
+			saved = unitOfWork.manager:SavePaidCrystalAndWait(keys, reason, commitOptions.paidReceipt)
 		else
-			saved = unitOfWork.manager:SaveDirtyAndWait(reason)
+			-- A business transaction always commits its participant keys atomically.
+			-- Independent periodic dirty flushes remain a coordinator responsibility.
+			saved = unitOfWork.manager:SaveDomainsAtomicAndWait(keys, reason)
 		end
 		if not saved then
 			self:Rollback(unitOfWork)

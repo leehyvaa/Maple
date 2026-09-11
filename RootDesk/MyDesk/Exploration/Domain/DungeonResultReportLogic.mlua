@@ -231,64 +231,42 @@ script DungeonResultReportLogic extends Logic
 		return result
 	end
 
-	@ExecSpace("ServerOnly")
-	method table AttachBondDialogues(table reportIn, table characterMeta, string runId)
-		local report = reportIn
-		-- Character bonds are updated only after a settlement is claimed. Enrich the
-		-- already-built three-stage report at that point without rerunning expedition logic.
-		if report == nil or report.summary == nil or characterMeta == nil or runId == nil or runId == "" then
-			return { ok = false, code = "BOND_REPORT_INPUT_INVALID", changed = false, count = 0 }
+
+	method boolean PruneRetiredFields(table report)
+		-- Migration only: strip retired pair-dialogue payloads from saved reports on either side.
+		if type(report) ~= "table" then return false end
+		local changed = report.bondHighlights ~= nil
+		report.bondHighlights = nil
+		if type(report.summary) == "table" and report.summary.specialBondDialogueCount ~= nil then
+			report.summary.specialBondDialogueCount = nil
+			changed = true
 		end
-		if report.bondHighlights ~= nil and report.bondHighlights.schemaVersion ~= nil then
-			local migratedHighlights = {}
-			for _, row in ipairs(report.bondHighlights) do
-				table.insert(migratedHighlights, row)
+		if report.specialBondDialogueCount ~= nil then
+			report.specialBondDialogueCount = nil
+			changed = true
+		end
+		if type(report.keyTimeline) == "table" then
+			if report.keyTimeline.schemaVersion ~= nil then
+				report.keyTimeline.schemaVersion = nil
+				changed = true
 			end
-			report.bondHighlights = #migratedHighlights > 0 and migratedHighlights or nil
-		end
-		if report.keyTimeline ~= nil and report.keyTimeline.schemaVersion ~= nil then
-			local migratedTimeline = {}
-			for _, row in ipairs(report.keyTimeline) do
-				table.insert(migratedTimeline, row)
-			end
-			report.keyTimeline = #migratedTimeline > 0 and migratedTimeline or nil
-		end
-		local known = {}
-		for _, row in ipairs(report.bondHighlights or {}) do
-			known[(row.pairKey or "") .. ":" .. (row.runId or "") .. ":" .. (row.context or "")] = true
-		end
-		local changed = false
-		local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
-		for _, source in ipairs(characterMeta.lastSpecialBondDialogues or {}) do
-			if source.runId == runId and (source.dialogue or "") ~= "" then
-				local key = (source.pairKey or "") .. ":" .. runId .. ":" .. (source.context or "")
-				if known[key] ~= true then
-					local highlight = { schemaVersion = 1, pairKey = source.pairKey or "", runId = runId,
-						context = source.context or "", dialogue = source.dialogue }
-					report.bondHighlights = report.bondHighlights or {}
-					table.insert(report.bondHighlights, highlight)
-					-- Place the relationship beat immediately after expedition start so compact
-					-- clients that show only the first three key rows still surface the actual line.
-					report.keyTimeline = report.keyTimeline or {}
-					local insertIndex = math.min(2, #report.keyTimeline + 1)
-					table.insert(report.keyTimeline, insertIndex, { turn = report.summary.turns or 0,
-						code = "BOND_DIALOGUE", partyId = "", command = "BOND_DIALOGUE",
-						argument = source.pairKey or "", outcome = source.context or "",
-						reason = source.dialogue, dialogue = source.dialogue })
-					while #report.keyTimeline > timelineMax do
-						table.remove(report.keyTimeline, #report.keyTimeline)
-					end
-					known[key] = true
+			for index = #report.keyTimeline, 1, -1 do
+				local row = report.keyTimeline[index]
+				if type(row) == "table" and (row.code == "BOND_DIALOGUE" or row.command == "BOND_DIALOGUE") then
+					table.remove(report.keyTimeline, index)
 					changed = true
 				end
 			end
+			if #report.keyTimeline == 0 then
+				report.keyTimeline = nil
+				changed = true
+			end
 		end
-		report.summary.specialBondDialogueCount = #(report.bondHighlights or {})
-		if changed then
-			report.reportVersion = "gdd10-report-v2-bonds"
-			log("DE-GDD09 BOND_REPORT_ATTACHED run=" .. runId .. " count=" .. tostring(#(report.bondHighlights or {})))
+		if report.reportVersion == "gdd10-report-v2-bonds" then
+			report.reportVersion = "gdd10-report-v3"
+			changed = true
 		end
-		return { ok = true, code = "OK", changed = changed, count = #(report.bondHighlights or {}), report = report }
+		return changed
 	end
 
 	@ExecSpace("ServerOnly")
@@ -331,7 +309,7 @@ script DungeonResultReportLogic extends Logic
 			collapseTriggered = run.environment ~= nil and run.environment.collapseActive == true }
 		local timeline = self:BuildTimeline(run)
 		local hints = self:BuildHints(run, party, summary)
-		local report = { schemaVersion = 1, reportVersion = "gdd10-report-v2-bonds",
+		local report = { schemaVersion = 1, reportVersion = "gdd10-report-v3",
 			summary = summary, keyTimeline = timeline, improvementHints = hints }
 		log("DE-GDD10 REPORT_OK outcome=" .. tostring(summary.outcomeCode) .. " exit=" .. tostring(summary.exitCode)
 			.. " timeline=" .. tostring(#timeline) .. " hints=" .. tostring(#hints)

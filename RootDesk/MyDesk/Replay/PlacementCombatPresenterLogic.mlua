@@ -1,6 +1,7 @@
 @Logic
 script PlacementCombatPresenterLogic extends Logic
 
+	property any CompletionCallback = nil
 	property boolean Active = false
 	property boolean Preparing = false
 	property boolean StartPending = false
@@ -9,6 +10,9 @@ script PlacementCombatPresenterLogic extends Logic
 	property integer Generation = 0
 	property integer PartyCount = 0
 	property integer MonsterCount = 0
+	property table DropIcons = {}
+	property Entity DropRoot = "8226f0bd-e9a2-41c8-ac79-2c6865e4ee83"
+	property Entity DropTemplate = "037ea8b4-cb58-4e81-a626-ddb02ac32402"
 	property table Moves = nil
 	property number CellMoveSeconds = 0.25
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
@@ -111,6 +115,7 @@ script PlacementCombatPresenterLogic extends Logic
 			local actor = self:Find("/GridSurface/" .. name)
 			if isvalid(actor) then _UILogic:SetSiblingIndex(actor.UITransformComponent, 1000000) end
 		end
+		if isvalid(self.DropRoot) then _UILogic:SetSiblingIndex(self.DropRoot.UITransformComponent, 1000000) end
 		for _, prefix in ipairs({"PartyHP", "MonsterHP", "PartyCue", "MonsterCue"}) do
 			for index = 1, 5 do
 				local label = self:Find("/GridSurface/" .. prefix .. tostring(index))
@@ -134,6 +139,8 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Stop()
 		-- Every delayed cue is generation-scoped, including callbacks from a previous battle.
+		_UIFloatingIconFxLogic:CancelOwner(self.DropRoot)
+		self.DropIcons = {}
 		for _, record in pairs(self.Units or {}) do
 			self:ResetSkillEffect(record)
 		end
@@ -147,6 +154,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self.Moves = {}
 		self.Generation += 1
 		self.Active = false
+		self.CompletionCallback = nil
 		for _, timer in pairs(self.Timers or {}) do
 			if timer > 0 then _TimerService:ClearTimer(timer) end
 		end
@@ -155,13 +163,15 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Begin(ExpeditionPresentationUILogic facade, table replay)
+	method void BeginWithCompletion(ExpeditionPresentationUILogic facade, table replay, any onCompleted)
 		self:Stop()
 		self.Active = true
+		self.CompletionCallback = onCompleted
 		self.PartyCount, self.MonsterCount = 0, 0
 		facade.ReplayComplete = false
 		self:HideLegacy(facade)
 		self:PrepareBoardGraphics()
+		self:PrepareDrops(replay)
 		local selector = self:Find("/UnitSelector")
 		if isvalid(selector) then selector.Enable = false end
 		for index = 1, 5 do
@@ -180,12 +190,62 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveDropIcon(table item, table catalog)
+		-- Uses the same item visuals as the reward summary, only for this replay's awarded rows.
+		if item.kind == "RESOURCE_ITEM" then
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(item.resourceId or "")
+			return presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey or "") or ""
+		elseif item.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId or "")
+			return visual ~= nil and (visual.iconImageRuid or "") or ""
+		end
+		return _GrowthItemCatalogLogic:ItemIconRuid(catalog, item.templateId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareDrops(table replay)
+		-- Resolve once before the intro; no catalog scan or blocking asset load at a monster's death.
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		local preload, seen = {}, {}
+		for _, cue in ipairs(replay.cues or {}) do
+			if string.upper(cue.type or "") == "DEATH" and cue.drops ~= nil then
+				local icons = {}
+				for _, item in ipairs(cue.drops) do
+					local ruid = self:ResolveDropIcon(item, catalog)
+					if ruid ~= "" and (item.quantity or 0) > 0 then
+						table.insert(icons, ruid)
+						if not seen[ruid] then seen[ruid] = true table.insert(preload, ruid) end
+					end
+				end
+				self.DropIcons[cue.unitId] = icons
+			end
+		end
+		if #preload > 0 then _ResourceService:PreloadAsync(preload, function() end) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowDeathDrops(string unitId, table record, boolean skipped)
+		-- The dedicated sibling layer outlives the corpse; duplicate death cues cannot relaunch it.
+		if record.team ~= "MONSTER" or record.avatar or skipped then return end
+		local icons = self.DropIcons[unitId] or {}
+		local point = _PlacementCombatGridLogic:Cell(record.cell)
+		local origin = Vector2(point.x, point.y + 22)
+		for index, ruid in ipairs(icons) do
+			-- 32px icons land almost touching (2px gap), with a narrow shared-origin fan.
+			local offset = (index - (#icons + 1) / 2) * 34
+			local landing = Vector2(point.x + offset, point.y + 16)
+			_UIFloatingIconFxLogic:PlayDrop(self.DropRoot, self.DropRoot, self.DropTemplate, ruid,
+				origin, landing, 3 + index % 2)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PreparePlacement(ExpeditionPresentationUILogic facade, table preview)
 		-- Enter through Navigate, showing spawn previews without starting the replay clock.
 		facade:SetScreen("NODE")
 		facade:SetCombatPresentation(true)
 		facade.BattlePanel.Enable = true
-		self:Begin(facade, preview)
+		self:BeginWithCompletion(facade, preview, nil)
 		for _, cue in ipairs(preview.cues or {}) do
 			if cue.type == "SPAWN" then
 				self:Spawn(facade, cue)
@@ -508,15 +568,17 @@ script PlacementCombatPresenterLogic extends Logic
 			local status = (kind == "SHIELD_ADD" or kind == "SHIELD_EXPIRE") and "SHIELD" or (cue.statusId or "")
 			local action = (kind == "STATUS_ADD" or kind == "SHIELD_ADD") and "ADD" or "EXPIRE"
 			_PartyStatusHudSinkLogic:ApplyReplayStatusCue(unitId, status, action, facade.CombatPresentationKind)
-		elseif kind == "DEATH" and record ~= nil then
+		elseif kind == "DEATH" and record ~= nil and not record.dead then
+			self:ShowDeathDrops(unitId, record, cue.suppressAudio == true)
 			record.hp, record.dead = 0, true
 			self:Render(record)
 			if isvalid(record.cueText) then record.cueText.Enable = false end
 		elseif kind == "END" then
 			local guide = self:Find("/Guide")
 			if isvalid(guide) then guide.TextGUIRendererComponent.Text = cue.winner == "PARTY" and "전투 승리" or "전투 종료" end
-			facade.ReplayComplete = true
-			_ExpeditionCombatSessionOrchestratorLogic:SchedulePostCombatTransition(facade)
+			local completed = self.CompletionCallback
+			self.CompletionCallback = nil
+			if completed ~= nil then completed() end
 			log("DE-PLACEMENT REPLAY_END winner=" .. tostring(cue.winner) .. " legacyHidden=true")
 		end
 	end
