@@ -195,7 +195,12 @@ class EntryLoadingRegression(unittest.TestCase):
             local view={_T={}, ScreenRoot={Enable=false}, StatusText={}, CurrentTab='CHARACTER',
                 SnapshotLoadSerial=0, AvatarApplySerial=0, AvatarSettleTimerId=0}
             support.GetRegisteredView=function() return view end
-            _ExpeditionMaintenanceGridPresenterLogic={ResetSession=function() end}
+            local reveals=0
+            _ExpeditionMaintenanceGridPresenterLogic={ResetSession=function() end,
+                PrepareEquipmentReveal=function()
+                    assert(not view.ScreenRoot.Enable, "reveal must arm before reopening root")
+                    reveals=reveals+1
+                end}
             _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
             requestsStarted, applied=0,0
             view.Bridge={RequestLoadCached=function(self,id)
@@ -228,6 +233,14 @@ class EntryLoadingRegression(unittest.TestCase):
             support:SupportResetSession('default')
             update(view,0.016)
             assert(requestsStarted==2, 'leaving before next frame must cancel queued read')
+            view.ScreenRoot.Enable=false
+            view.CurrentTab='GROWTH_ITEMS'
+            support:SupportOpen('default')
+            assert(reveals==0, 'storage reopening keeps its original presentation')
+            view.ScreenRoot.Enable=false
+            view.CurrentTab='EQUIPMENT'
+            support:SupportOpen('default')
+            assert(reveals==1, 'retained equipment tab must replay its entrance')
         """)
 
 
@@ -341,6 +354,119 @@ class EntryLoadingRegression(unittest.TestCase):
             assert(dto.dungeons[1].id == 'd1' and dto.skillRules.v == 1)
             dto.dungeons[1].id='consumer-change'
             assert(bus:DecodeObject(merged,'Load').dungeons[1].id == 'd1')
+        """)
+
+
+    def test_storage_reveal_preserves_original_timing_and_rejects_old_timer(self):
+        self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
+        self.lua.execute("""
+            local g=_ExpeditionMaintenanceGridPresenterLogic
+            local root={CanvasGroupComponent={GroupAlpha=1}}
+            local content={Enable=true,UITransformComponent={}}
+            local entity={Id='card',Enable=true,GetChildByName=function() return content end}
+            g.GrowthItemGridView={Entity=root}
+            g.GrowthVisibleByIndex={[1]=entity}
+            g.GrowthDto={slots={{itemId='a'}}}
+            g.IsStorageActive=function() return true end
+            local cascades=0
+            _UIMotionLogic={
+                Cancel=function(self,e)
+                    if e==content then assert(root.CanvasGroupComponent.GroupAlpha==1) end
+                end,
+                Cascade=function(self,e,options)
+                    assert(root.CanvasGroupComponent.GroupAlpha==1)
+                    cascades=cascades+1; return #options.targets
+                end
+            }
+            g:PrepareStorageReveal()
+            g:SupportScheduleStorageReveal()
+            local stale=timers[g.StorageRevealTimer]
+            g:PrepareStorageReveal()
+            stale()
+            assert(cascades==0 and root.CanvasGroupComponent.GroupAlpha==1)
+            g:SupportScheduleStorageReveal()
+            g.StorageRefreshInFlight=1
+            timers[g.StorageRevealTimer]()
+            assert(cascades==0 and g.StorageRevealTimer>0)
+            g.StorageRefreshInFlight=0
+            timers[g.StorageRevealTimer]()
+            assert(cascades==1 and root.CanvasGroupComponent.GroupAlpha==1)
+            assert(not g.StorageRevealPending)
+            g:PrepareStorageReveal()
+            g.GrowthVisibleByIndex={}
+            g.GrowthDto={slots={}}
+            g:SupportScheduleStorageReveal()
+            timers[g.StorageRevealTimer]()
+            assert(not g.StorageRevealPending and root.CanvasGroupComponent.GroupAlpha==1)
+        """)
+
+    def test_equipment_reveal_hides_until_ready_and_rejects_old_timer(self):
+        self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
+        self.lua.execute("""
+            local g=_ExpeditionMaintenanceGridPresenterLogic
+            local root={CanvasGroupComponent={GroupAlpha=1}}
+            local content={Enable=true,UITransformComponent={}}
+            local entity={Id='card',Enable=true,GetChildByName=function() return content end}
+            g.EquipmentGridView={Entity=root}
+            g.EquipmentVisibleByIndex={[1]=entity}
+            g.EquipmentGridSlots={{itemId='a'}}
+            g.IsEquipmentActive=function() return true end
+            local cascades=0
+            _UIMotionLogic={
+                Cancel=function(self,e)
+                    if e==content then assert(root.CanvasGroupComponent.GroupAlpha==0) end
+                end,
+                Cascade=function(self,e,options)
+                    assert(root.CanvasGroupComponent.GroupAlpha==0)
+                    cascades=cascades+1; return #options.targets
+                end
+            }
+            g:PrepareEquipmentReveal()
+            g:SupportScheduleEquipmentReveal()
+            local stale=timers[g.EquipmentRevealTimer]
+            g:PrepareEquipmentReveal()
+            stale()
+            assert(cascades==0 and root.CanvasGroupComponent.GroupAlpha==0)
+            g:SupportScheduleEquipmentReveal()
+            g.EquipmentRefreshInFlight=1
+            timers[g.EquipmentRevealTimer]()
+            assert(cascades==0 and g.EquipmentRevealTimer>0)
+            g.EquipmentRefreshInFlight=0
+            timers[g.EquipmentRevealTimer]()
+            assert(cascades==1 and root.CanvasGroupComponent.GroupAlpha==1)
+            assert(not g.EquipmentRevealPending)
+            g:PrepareEquipmentReveal()
+            g.EquipmentVisibleByIndex={}
+            g.EquipmentGridSlots={}
+            g:SupportScheduleEquipmentReveal()
+            timers[g.EquipmentRevealTimer]()
+            assert(not g.EquipmentRevealPending and root.CanvasGroupComponent.GroupAlpha==1)
+        """)
+
+    def test_storage_layout_refresh_preserves_motion_but_recycling_cancels(self):
+        self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
+        self.lua.execute("""
+            local g=_ExpeditionMaintenanceGridPresenterLogic
+            local content={}
+            local entity={Id='card',Enable=true,GetChildByName=function() return content end}
+            local canceled=0
+            _UIMotionLogic={Cancel=function() canceled=canceled+1 end}
+            _ExpeditionMaintenancePresenterLogic={ApplyGrowthGridEntity=function() end}
+            g.SupportBindGridEntity=function() end
+            g.GrowthItemGridView={Entity={},CellSize={x=140,y=140},Spacing={x=8,y=8},
+                FixedType='ColumnCountFixed', FixedCount=5,Refresh=function() end}
+            g:SupportConfigureGrowthGrid({}, {slots={{itemId='a'},{itemId='b'}}},
+                function() end,function() return true end,'CONSUMABLE')
+            g.GrowthItemGridView.OnRefresh(0,entity)
+            assert(canceled==1)
+            g.GrowthItemGridView.OnRefresh(0,entity)
+            assert(canceled==1, 'same cell layout refresh must preserve entrance')
+            g.GrowthItemGridView.OnRefresh(1,entity)
+            assert(canceled==2, 'new item must restore the recycled pose')
+            g.GrowthItemGridView.OnClear(0,entity)
+            assert(canceled==2, 'stale clear must not interrupt a reused cell')
+            g.GrowthItemGridView.OnClear(1,entity)
+            assert(canceled==3 and g.StorageRefreshInFlight==0)
         """)
 
 

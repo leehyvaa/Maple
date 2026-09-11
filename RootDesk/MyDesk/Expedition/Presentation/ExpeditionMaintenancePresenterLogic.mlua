@@ -265,9 +265,11 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if button == nil or not isvalid(button.Entity) then
 			return
 		end
-		local icon = button.Entity:GetChildByName("Icon", false)
-		local ownerLabel = button.Entity:GetChildByName("OwnerLabel", false)
-		local equippedBadge = button.Entity:GetChildByName("EquippedBadge", false)
+		local content = button.Entity:GetChildByName("MotionContent", false)
+		if not isvalid(content) then content = button.Entity end
+		local icon = content:GetChildByName("Icon", false)
+		local ownerLabel = content:GetChildByName("OwnerLabel", false)
+		local equippedBadge = content:GetChildByName("EquippedBadge", false)
 		local equippedBadgeLabel = isvalid(equippedBadge) and equippedBadge:GetChildByName("Label", false) or nil
 		if slot == nil or slot.visible ~= true then
 			button.Entity.Enable = false
@@ -277,7 +279,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			return
 		end
 		button.Entity.Enable = true
-		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			slot.selected == true and frameRuids.active or frameRuids.inactive)
 		if isvalid(equippedBadge) then
 			equippedBadge.Enable = slot.equippedBySelectedCharacter == true
@@ -313,12 +315,14 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyEquipmentSelectionState(Entity entity, boolean selected)
-		-- Changes only the root frame of one visible equipment tile.
+		-- Updates the frame inside the animated content without replaying its entrance.
 		if not isvalid(entity) or not isvalid(entity.SpriteGUIRendererComponent) then
 			return
 		end
+		local content = entity:GetChildByName("MotionContent", false)
+		if not isvalid(content) then content = entity end
 		local assetKey = selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
-		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			_PresentationAssetCatalogLogic:GetRuid(assetKey))
 	end
 

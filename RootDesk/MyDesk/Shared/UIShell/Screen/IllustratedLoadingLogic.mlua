@@ -26,6 +26,15 @@ script IllustratedLoadingLogic extends Logic
 	property boolean ContentReady = false
 	property boolean Revealing = false
 	property boolean RoutePending = false
+	property string ArtworkTier = ""
+	property string ArtworkRuid = ""
+	property integer ArtworkRequest = 0
+	property boolean ArtworkPending = false
+	property number ResolutionPoll = 0
+	property number ResolutionStable = 0
+	property number ResolutionRetry = 0
+	property number ObservedWidth = 0
+	property number ObservedHeight = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -35,6 +44,7 @@ script IllustratedLoadingLogic extends Logic
 		local data = _DataService:GetTable("LoadingScreenData")
 		for i = 1, data:GetRowCount() do
 			self.Themes[data:GetCell(i, "themeId")] = { ruid = data:GetCell(i, "ruid"),
+				phoneRuid = data:GetCell(i, "phoneRuid"), tabletRuid = data:GetCell(i, "tabletRuid"),
 				nameKey = data:GetCell(i, "nameKey") }
 		end
 		local tips = _DataService:GetTable("LoadingTipData")
@@ -47,6 +57,79 @@ script IllustratedLoadingLogic extends Logic
 		end
 		self.Root.Enable = false
 		log("DE-LOADING READY themes=5")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveArtworkTier(number width, number height, string currentTier)
+		-- Full-size desktop viewports use the original; smaller windows use softened copies.
+		if width <= 0 or height <= 0 then return currentTier ~= "" and currentTier or "PHONE" end
+		local effectiveWidth = math.min(width, height * 16 / 9)
+		if currentTier == "ORIGINAL" then
+			if effectiveWidth >= 1760 then return "ORIGINAL" end
+			return effectiveWidth < 1320 and "PHONE" or "TABLET"
+		end
+		if currentTier ~= "" and effectiveWidth >= 1880 then return "ORIGINAL" end
+		if currentTier == "" and effectiveWidth >= 1840 then return "ORIGINAL" end
+		if currentTier == "PHONE" then return effectiveWidth > 1560 and "TABLET" or "PHONE" end
+		if currentTier == "TABLET" then return effectiveWidth < 1320 and "PHONE" or "TABLET" end
+		return effectiveWidth > 1440 and "TABLET" or "PHONE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveArtworkRuid(string tier)
+		-- Original artwork is the large-screen tier and the compatibility fallback.
+		local row = self.Themes[self.Theme]
+		if tier == "ORIGINAL" then return row.ruid end
+		local ruid = tier == "TABLET" and row.tabletRuid or row.phoneRuid
+		if ruid == nil or ruid == "" then ruid = row.phoneRuid end
+		if ruid == nil or ruid == "" then ruid = row.ruid end
+		return ruid
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickArtworkResolution(number delta, number width, number height)
+		-- Debounce resizing, keep the current image while loading, and reject stale callbacks.
+		if self.Mode == "" or not self.AssetsReady or self.Revealing then return end
+		self.ResolutionRetry = math.max(0, self.ResolutionRetry - delta)
+		self.ResolutionPoll += delta
+		if self.ResolutionPoll < 0.2 then return end
+		local sampledDelta = self.ResolutionPoll
+		self.ResolutionPoll = 0
+		if width ~= self.ObservedWidth or height ~= self.ObservedHeight then
+			self.ObservedWidth = width
+			self.ObservedHeight = height
+			self.ResolutionStable = 0
+			self.ArtworkRequest += 1
+			self.ArtworkPending = false
+			return
+		end
+		if width <= 0 or height <= 0 then return end
+		self.ResolutionStable += sampledDelta
+		if self.ResolutionStable < 0.3 or self.ArtworkPending or self.ResolutionRetry > 0 then return end
+		local tier = self:ResolveArtworkTier(width, height, self.ArtworkTier)
+		if tier == self.ArtworkTier then return end
+		local ruid = self:ResolveArtworkRuid(tier)
+		if ruid == self.ArtworkRuid then self.ArtworkTier = tier return end
+		local generation = self.Generation
+		self.ArtworkRequest += 1
+		local request = self.ArtworkRequest
+		self.ArtworkPending = true
+		_ResourceService:PreloadAsync({ ruid }, function(statuses)
+			if self.Generation ~= generation or self.ArtworkRequest ~= request or self.Mode == "" then return end
+			self.ArtworkPending = false
+			if self.Revealing then return end
+			-- The viewport can change between the last poll and this callback.
+			if _UILogic.ScreenWidth ~= width or _UILogic.ScreenHeight ~= height then return end
+			if statuses == nil or statuses[1] ~= PreloadResultStatus.Success then
+				self.ResolutionRetry = 2
+				log("DE-LOADING ARTWORK_KEEP tier=" .. self.ArtworkTier .. " failed=" .. tier)
+				return
+			end
+			self.Artwork.ImageRUID = DataRef(ruid)
+			self.ArtworkRuid = ruid
+			self.ArtworkTier = tier
+			log("DE-LOADING ARTWORK_SWAP tier=" .. tier .. " ruid=" .. ruid)
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -91,7 +174,17 @@ script IllustratedLoadingLogic extends Logic
 		self.QueuedAction = ""
 		self.QueuedPayload = ""
 		self:SelectTip(math.random(), math.random())
-		self.Artwork.ImageRUID = DataRef(self.Themes[self.Theme].ruid)
+		self.ArtworkTier = self:ResolveArtworkTier(_UILogic.ScreenWidth, _UILogic.ScreenHeight, "")
+		local artworkRuid = self:ResolveArtworkRuid(self.ArtworkTier)
+		self.ArtworkRuid = artworkRuid
+		self.ArtworkRequest += 1
+		self.ArtworkPending = false
+		self.ResolutionPoll = 0
+		self.ResolutionStable = 0
+		self.ResolutionRetry = 0
+		self.ObservedWidth = _UILogic.ScreenWidth
+		self.ObservedHeight = _UILogic.ScreenHeight
+		self.Artwork.Enable = false
 		self.Caption.Text = _PresentationCopyCatalogLogic:Text(mode == "STARTUP"
 			and "ui.loading.startup" or self.Themes[self.Theme].nameKey)
 		self.Canvas.GroupAlpha = 1
@@ -99,12 +192,15 @@ script IllustratedLoadingLogic extends Logic
 		self.Root.Enable = true
 		self:SetProgress(0)
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", true)
-		_ResourceService:PreloadAsync({ self.Themes[self.Theme].ruid, "9c90236aa2d2448e9ebb0836e75025ed" }, function(statuses)
+		_ResourceService:PreloadAsync({ artworkRuid, "9c90236aa2d2448e9ebb0836e75025ed" }, function(statuses)
 			if self.Generation ~= generation or self.Mode == "" then return end
 			self.AssetsReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
 				and statuses[2] == PreloadResultStatus.Success
 			log("DE-LOADING ASSETS ready=" .. tostring(self.AssetsReady) .. " theme=" .. self.Theme)
-			if not self.AssetsReady then self:Cancel("ASSET_FAILED") end
+			if not self.AssetsReady then self:Cancel("ASSET_FAILED") return end
+			self.Artwork.ImageRUID = DataRef(artworkRuid)
+			self.Artwork.Enable = true
+			log("DE-LOADING ARTWORK_READY tier=" .. self.ArtworkTier .. " ruid=" .. artworkRuid)
 		end)
 		log("DE-LOADING BEGIN mode=" .. mode .. " theme=" .. self.Theme .. " pool=" .. self.TipPool
 			.. " tip=" .. self.TipKey .. " ticket=" .. ticket)
@@ -131,6 +227,7 @@ script IllustratedLoadingLogic extends Logic
 	method void OnUpdate(number delta)
 		if self.Mode == "" then return end
 		self.Elapsed += delta
+		self:TickArtworkResolution(delta, _UILogic.ScreenWidth, _UILogic.ScreenHeight)
 		if self.AssetsReady then self.VisibleElapsed += delta end
 		if self.Elapsed >= 30 then self:Cancel("TIMEOUT") return end
 		local hold = self.Mode == "STARTUP" and 0 or 4

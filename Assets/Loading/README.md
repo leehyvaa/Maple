@@ -16,3 +16,9 @@
 이미지는 내장 image_gen.imagegen으로 생성한 리뷰 결과다. 세부 생성 기록은 SourceAssets의 review_20260911_party_v8 및 review_20260911_party_v10/prompts.json을 참조한다. 모델 버전은 내장 도구에서 노출하지 않는다.
 
 교체 시 LoadingScreenData.csv, manifest.json, 이 폴더 PNG, write_loading_catalogs.cjs 기본값, build_illustrated_loading_ui.cjs 및 IllustratedLoadingUI의 기본 숲 RUID를 함께 갱신한다. 기존 팁 보존을 위해 전체 카탈로그 생성기는 이번 교체에 실행하지 않았다.
+
+## 화면 크기별 자동 선택
+
+로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다.
+
+축소본 6장의 등록 정보는 manifest.json의 registeredVariants 및 themes[].variants에 기록한다. 기본 UI 이미지도 PHONE 숲 버전이며, 원본 RUID는 큰 화면의 ORIGINAL 단계 및 축소본 열이 비어 있을 때 호환용으로 사용한다.

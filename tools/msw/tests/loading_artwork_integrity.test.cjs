@@ -35,6 +35,8 @@ test("loading artwork manifest, catalogs, source files and generated UI referenc
     const row = byTheme.get(theme.themeId);
     assert.ok(row, `LoadingScreenData is missing ${theme.themeId}`);
     assert.equal(row.ruid, theme.ruid, `${theme.themeId} catalog RUID must match the artwork manifest`);
+    assert.equal(row.phoneRuid, theme.variants.phone.ruid);
+    assert.equal(row.tabletRuid, theme.variants.tablet.ruid);
     assert.deepEqual(pngSize(`Assets/Loading/${theme.file}`), [theme.width, theme.height]);
     assert.equal(
       sha256(`Assets/Loading/${theme.file}`),
@@ -43,7 +45,7 @@ test("loading artwork manifest, catalogs, source files and generated UI referenc
     );
   }
 
-  const forestRuid = manifest.themes.find((theme) => theme.themeId === "FOREST").ruid;
+  const forestRuid = manifest.themes.find((theme) => theme.themeId === "FOREST").variants.phone.ruid;
   const ui = UIBuilder.load(path.join(root, "ui/IllustratedLoadingUI.ui"));
   const artwork = ui.getComponent("/ui/IllustratedLoadingUI/LoadingRoot/Artwork", "MOD.Core.SpriteGUIRendererComponent");
   const bar = ui.getComponent("/ui/IllustratedLoadingUI/LoadingRoot/Bar", "MOD.Core.SpriteGUIRendererComponent");

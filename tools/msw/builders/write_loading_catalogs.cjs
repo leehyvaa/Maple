@@ -10,6 +10,28 @@ const themes = [
  ['RUINS','e62a7380be03459993aafc3feea0a735','고대 유적을 향하여','Into the ancient ruins'],
  ['CANYON','e62a7380be03459993aafc3feea0a735','바람의 협곡을 향하여','Into the windswept canyon']
 ];
+const artworkVariants = {
+  "SNOW": {
+    "phone": "169236c30cad475b9642b8a40cbc9d28",
+    "tablet": "705f6b05ef704a64b97733f413258d31"
+  },
+  "FOREST": {
+    "phone": "e3e29a87d12e422385e1b8e8764619d6",
+    "tablet": "c221202e5ce54f3bb66283fada4038cf"
+  },
+  "RUINS": {
+    "phone": "73faeed6eaf040b3b0aec93975f85302",
+    "tablet": "ff059566b9614ed48b8e040c83d13981"
+  },
+  "LAVA": {
+    "phone": "73faeed6eaf040b3b0aec93975f85302",
+    "tablet": "ff059566b9614ed48b8e040c83d13981"
+  },
+  "CANYON": {
+    "phone": "73faeed6eaf040b3b0aec93975f85302",
+    "tablet": "ff059566b9614ed48b8e040c83d13981"
+  }
+};
 const tips = {
  COMMON:[['출발 전 소대 편성과 장비를 확인하세요. 던전마다 유리한 조합이 달라집니다.','Check your squad and equipment before departure. Each dungeon favors different strengths.'],['보급품과 체력을 살피며 탈출 경로를 계획하세요.','Watch your supplies and HP, and plan your escape route.'],['정찰로 얻은 정보는 다음 행동을 선택하는 데 도움이 됩니다.','Scouting information helps you choose your next move.'],['일일임무 점수를 모으면 40·60·80·100점마다 보상을 받을 수 있습니다.','Daily mission rewards unlock at 40, 60, 80 and 100 points.']],
  FOREST:[['숲에서는 매복과 기습을 조심하세요. 높은 감각과 정찰이 도움이 됩니다.','Beware of forest ambushes. Perception and scouting can help.'],['숲에서는 흔적이 더 오래 남습니다. 주변 흔적을 살펴보세요.','Tracks linger longer in the forest. Keep an eye on nearby traces.']],
@@ -94,8 +116,9 @@ const outputs = new Map();
 function output(name, headers, rows) {
  outputs.set(name, serializeCsv(headers, rows, existingTextFormat(path.join(dir, name))));
 }
-output('LoadingScreenData.csv', ['themeId','ruid','nameKey'], themes.map(([id,ruid])=>({
- themeId:id, ruid, nameKey:'ui.loading.theme.'+stableId(id).toLowerCase()
+output('LoadingScreenData.csv', ['themeId','ruid','nameKey','phoneRuid','tabletRuid'], themes.map(([id,ruid])=>({
+ themeId:id, ruid, nameKey:'ui.loading.theme.'+stableId(id).toLowerCase(),
+ phoneRuid:artworkVariants[id].phone, tabletRuid:artworkVariants[id].tablet
 })));
 if(!fs.existsSync(dir+'LoadingScreenData.userdataset')) {
  const d=JSON.parse(fs.readFileSync(dir+'LoadingTipData.userdataset','utf8')); const id=crypto.randomUUID();

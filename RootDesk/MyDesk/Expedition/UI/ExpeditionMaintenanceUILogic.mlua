@@ -343,7 +343,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
-		if tab ~= self.CurrentTab then _ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion() end
+		if tab ~= self.CurrentTab then
+			_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()
+			_ExpeditionMaintenanceGridPresenterLogic:SupportResetEquipmentMotion()
+		end
+		if tab == "EQUIPMENT" and (self.CurrentTab ~= tab or not self.EquipmentTab.Enable) then
+			_ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal()
+		end
 		if tab == "GROWTH_ITEMS" and (self.CurrentTab ~= tab or not self.GrowthItemsTab.Enable) then
 			_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
 		end
@@ -759,7 +765,6 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void SelectStorageCategory(string category)
 		local target = category ~= "" and category or "CONSUMABLE"
 		if target == self.StorageCategory then return end
-		_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()
 		_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
 		self.StorageCategory = target
 		self.SelectedGrowthSlotIndex = 1
@@ -1185,6 +1190,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectEquipmentCategory(string slot)
 		local category = slot ~= "" and slot or "WEAPON"
+		if self.EquipmentBrowseSlot ~= category then
+			_ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal()
+		end
 		local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[category] or {}
 		self.EquipmentBrowseSlot = category
 		self.SelectedSlot = category

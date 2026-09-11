@@ -11,7 +11,7 @@ function add(kind, name, options) {
 }
 add('panel', 'LoadingRoot', { anchor:'stretch', rect_size:[1920,1080], enable:false });
 if (!b.getComponent('LoadingRoot', 'MOD.Core.CanvasGroupComponent')) b.addComponent('LoadingRoot', 'MOD.Core.CanvasGroupComponent', {GroupAlpha:1, Interactable:true, BlocksRaycasts:true});
-add('sprite','LoadingRoot/Artwork',{anchor:'stretch',rect_size:[1920,1080],image_ruid:'56e0993fe4b648f0b58961c515b51bc1',raycast:true});
+add('sprite','LoadingRoot/Artwork',{anchor:'stretch',rect_size:[1920,1080],image_ruid:'e3e29a87d12e422385e1b8e8764619d6',raycast:true});
 b.patchComponent('LoadingRoot/Artwork',S,{Type:0});
 add('sprite','LoadingRoot/Rail',{anchor:'bottom-center',pivot:[0.5,0],pos:[0,0],rect_size:[1920,180],image_ruid:'d7982a45762a4fb2b74cdbecf65dff17',color:'#101C30',alpha:0.86,raycast:false});
 add('text','LoadingRoot/Caption',{anchor:'bottom-left',pivot:[0,0.5],pos:[105,153],rect_size:[700,36],text:'',font_size:26,font_color:'#EDE6D5',horizontal_alignment:1});

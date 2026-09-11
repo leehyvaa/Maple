@@ -183,7 +183,7 @@ for (const uiName of registry.productionUi || []) {
   const builder = UIBuilder.read(projectPath(`ui/${uiName}`));
   forbidInertVisibleSprites(builder, uiName,
     uiName === "ExpeditionMaintenanceUI.ui"
-      ? ["/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1/Icon"]
+      ? ["/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1/MotionContent/Icon"]
       : []);
 }
 
