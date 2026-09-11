@@ -152,7 +152,8 @@ b.patch(H+'/FacilityPanel/Title', {anchor:'top-center', pivot:[0.5,0.5], pos:[0,
 font(H+'/FacilityPanel/Title', 32);
 
 // Facility 6 buttons: starting at y=222 (~half-button height lower to sit cleanly inside the white inner frame)
-const facility = ['AllianceButton','ChampionsButton','HistoryButton','OperationsButton','LeagueProfileButton'];
+if (b.find(H+'/LeagueProfileButton')) b.remove(H+'/LeagueProfileButton');
+const facility = ['AllianceButton','ChampionsButton','HistoryButton','OperationsButton'];
 for (let i = 0; i < facility.length; i++) {
   rect(H+'/'+facility[i], 1288 + (i % 2) * 192, 222 + Math.floor(i / 2) * 92, 184, 84);
   b.patchComponent(H+'/'+facility[i], T, {FontSize: 26, MinSize: 18, MaxSize: 28, BestFit: true, FontColor: b.getComponent(H+'/AllianceButton', T).FontColor});

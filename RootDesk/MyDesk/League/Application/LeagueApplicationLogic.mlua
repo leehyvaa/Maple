@@ -466,6 +466,31 @@ script LeagueApplicationLogic extends Logic
 		if not target.ok then
 			return target.answer
 		end
+		local pending = target.data.pendingMatch
+		local runData = target.domains.runState:GetData()
+		local run = runData ~= nil and runData.run or nil
+		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
+			and run ~= nil and type(run.memberIds) == "table" and #pending.memberIds == #run.memberIds
+		if membersMatch then
+			for index, memberId in ipairs(pending.memberIds) do
+				if run.memberIds[index] ~= memberId then
+					membersMatch = false
+					break
+				end
+			end
+		end
+		local expectedStartActionId = pending ~= nil and tostring(pending.clientActionId or "") .. "-run" or ""
+		local matches = runId ~= nil and runId ~= "" and runData ~= nil and run ~= nil
+			and runData.state == "CLAIMED" and run.state == "CLAIMED" and tostring(run.runId or "") == runId
+			and tostring(run.squadId or "") == tostring(pending.squadId or "")
+			and tostring(run.dungeonId or "") == tostring(pending.dungeonId or "")
+			and expectedStartActionId ~= "-run" and tostring(run.startActionId or "") == expectedStartActionId
+			and membersMatch
+		if not matches then
+			log_warning("DE-LEAGUE SETTLE_RUN_MISMATCH run=" .. tostring(runId)
+				.. " actual=" .. tostring(run ~= nil and run.runId or "nil"))
+			return self:Failure("LEAGUE_MATCH_RUN_MISMATCH")
+		end
 		return self:ApplyMatchSettlement(target.domains, target.data, runId,
 			_LeagueProjectionSupportLogic:BuildRunSummary(claimResult), clientActionId)
 	end
@@ -476,6 +501,46 @@ script LeagueApplicationLogic extends Logic
 		local target = self:ResolveSettlementTarget(owner, "AUTO")
 		if not target.ok then
 			return target.answer
+		end
+		local pending = target.data.pendingMatch
+		local snapshot = type(autoJob) == "table" and type(autoJob.snapshot) == "table" and autoJob.snapshot or nil
+		local identitySnapshot = snapshot
+		if type(autoJob) == "table" and (identitySnapshot == nil
+				or tostring(identitySnapshot.squadId or "") == ""
+				or type(identitySnapshot.memberIds) ~= "table") then
+			local dispatchStorageKey = tostring(autoJob.dispatchStorageKey or "")
+			if dispatchStorageKey ~= "" then
+				local archived = _AutoSnapshotRetentionLogic:LoadArchive(owner, dispatchStorageKey)
+				if type(archived) == "table" then
+					identitySnapshot = archived
+				end
+			end
+		end
+		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
+			and identitySnapshot ~= nil and type(identitySnapshot.memberIds) == "table"
+			and #pending.memberIds == #identitySnapshot.memberIds
+		if membersMatch then
+			for index, memberId in ipairs(pending.memberIds) do
+				if identitySnapshot.memberIds[index] ~= memberId then
+					membersMatch = false
+					break
+				end
+			end
+		end
+		local pendingStartedAtUtcMs = pending ~= nil and tonumber(pending.startedAtUtcMs) or nil
+		local jobStartedAtUtcMs = type(autoJob) == "table" and tonumber(autoJob.startedAtUtcMs) or nil
+		local matches = jobId ~= nil and jobId ~= "" and type(autoJob) == "table"
+			and tostring(autoJob.jobId or "") == jobId and autoJob.jobType == "AUTO_EXPLORATION"
+			and autoJob.state == "SETTLEMENT" and type(autoJob.result) == "table" and autoJob.result.status == "COMPLETE"
+			and tostring(autoJob.dungeonId or "") == tostring(pending.dungeonId or "")
+			and identitySnapshot ~= nil and tostring(identitySnapshot.squadId or "") == tostring(pending.squadId or "")
+			and pendingStartedAtUtcMs ~= nil and jobStartedAtUtcMs ~= nil and jobStartedAtUtcMs >= pendingStartedAtUtcMs
+			and tostring(target.data.lastSettledRunId or "") ~= jobId
+			and membersMatch
+		if not matches then
+			log_warning("DE-LEAGUE SETTLE_JOB_MISMATCH job=" .. tostring(jobId)
+				.. " actual=" .. tostring(type(autoJob) == "table" and autoJob.jobId or "nil"))
+			return self:Failure("LEAGUE_MATCH_JOB_MISMATCH")
 		end
 		return self:ApplyMatchSettlement(target.domains, target.data, jobId,
 			_LeagueProjectionSupportLogic:BuildAutoRunSummary(autoJob), clientActionId)
@@ -568,7 +633,15 @@ script LeagueApplicationLogic extends Logic
 			-- Exact replay of an already applied ACK: idempotent success
 		elseif pending.settlementId ~= settlementId then
 			return self:Failure("LEAGUE_SETTLEMENT_ID_MISMATCH")
-		else
+		end
+
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = domains.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey }
+		})
+		if not unitOfWork.ok then
+			return self:Failure(unitOfWork.code)
+		end
+		if pending ~= nil then
 			domains.league:ClearPendingSettlement(data)
 			data.lastAcknowledgedSettlementId = settlementId
 		end
@@ -576,14 +649,16 @@ script LeagueApplicationLogic extends Logic
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
 		if not ensured.ok then
-			if pending ~= nil and pending.settlementId == settlementId then
-				domains.league:SetPendingSettlement(data, pending)
-				data.lastAcknowledgedSettlementId = previousAck
-			end
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:Failure(ensured.code)
 		end
 
 		domains.league:Store(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "LEAGUE_SETTLEMENT_ACK", forceSave = false })
+		if not committed.ok then
+			return self:Failure(committed.code)
+		end
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
 		log("DE-LEAGUE SETTLEMENT_ACKNOWLEDGED id=" .. tostring(settlementId))
 		return { ok = true, code = "OK", league = view }
@@ -591,7 +666,7 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RechargeTicket(Entity owner, string clientActionId)
-		-- Buys one additional league pass with dimension crystals inside the daily limit.
+		-- The paid pass and its debit receipt must commit together before acknowledging success.
 		local domains = self:ResolveDomains(owner)
 		if domains == nil then
 			return self:Failure("LEAGUE_DOMAIN_MISSING")
@@ -599,25 +674,40 @@ script LeagueApplicationLogic extends Logic
 		if not _LeagueCatalogLogic:EnsureLoaded() then
 			return self:Failure(_LeagueCatalogLogic:GetLastErrorCode())
 		end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = domains.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey },
+			{ target = domains.resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unit.ok then return self:Failure(unit.code) end
 		local data = domains.league:GetData()
 		if data == nil then
 			return self:Failure("LEAGUE_PAYLOAD_INVALID")
 		end
+		local resourceData = domains.resources:GetData()
+		if resourceData == nil then return self:Failure("LOAD_NOT_READY") end
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+		local operationId = clientActionId .. "-league-ticket"
+		-- A retry is not a new purchase, even after the daily limit or ticket ceiling was reached.
+		if resourceData.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", league = _LeagueProjectionSupportLogic:BuildLeagueView(
+				data, nowUtcMs, self:ResolveProfile(domains)) }
+		end
 		local evaluated = _LeagueTicketPolicyLogic:EvaluateRecharge(data.ticket, nowUtcMs)
 		if not evaluated.ok then
-			domains.league:Store(data)
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
 			return self:Failure(evaluated.code)
 		end
 		local costs = { schemaVersion = 1 }
 		costs[evaluated.currencyId] = evaluated.cost
-		local debit = domains.resources:SpendWalletOnce(clientActionId .. "-league-ticket", costs)
+		local debit = domains.resources:SpendWalletOnce(operationId, costs)
 		if not debit.ok then
-			domains.league:Store(data)
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
 			return self:Failure(debit.code or "LEAGUE_TICKET_PAYMENT_FAILED")
 		end
 		_LeagueTicketPolicyLogic:CommitRecharge(data.ticket)
 		domains.league:Store(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "LEAGUE_TICKET_RECHARGE" })
+		if not committed.ok then return self:Failure(committed.code) end
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
 		return { ok = true, code = "OK", league = view }
 	end

@@ -73,7 +73,8 @@ class Harness:
         path = next((ROOT / "RootDesk/MyDesk").rglob(name + ".mlua"))
         source = path.read_text(encoding="utf-8-sig")
         lines = source.splitlines()
-        chunks = [f"_{name} = {{}}"]
+        # MSW supplies each script's transient table even without an authored property.
+        chunks = [f"_{name} = {{_T={{}}}}"]
         for line in lines:
             prop = re.match(r"\s*property\s+\S+\s+(\w+)\s*=\s*(.*)", line)
             if prop:
@@ -395,9 +396,13 @@ class OptimizationTests(unittest.TestCase):
         for _ in range(3):
             self.assertIsNone(bus.DecodePresentationEnvelope(bus, "REQUEST_RESULT", "Load", "broken", "REQUEST_RESULT"))
         self.assertEqual(h.decode_count, 4)
+        bus._T.snapshotJson = "cached snapshot"
+        bus._T.snapshotObject = h.table({"version": 1})
         bus.OnEndPlay(bus)
         self.assertFalse(bus.HasCachedRequest)
         self.assertEqual(bus.CachedRequestJson, "")
+        self.assertIsNone(bus._T.snapshotJson)
+        self.assertIsNone(bus._T.snapshotObject)
 
     def test_archive_codec_round_trip_and_byte_cache(self):
         h = self.h

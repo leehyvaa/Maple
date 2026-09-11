@@ -166,3 +166,5 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
+
+- 탐험대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.

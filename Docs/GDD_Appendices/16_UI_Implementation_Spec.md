@@ -38,7 +38,7 @@
 
 운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`, HOME 리그 순위표는 `HeadquartersLeaguePresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 
-2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 탐험대 이름·마크 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
+2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시설 버튼 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
 
 2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 13개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, ShopUI, TransferMarketUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 계획서의 버튼 재편·탭 이동·색상 변경은 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다.
 
@@ -55,7 +55,7 @@ M 창 중첩: 본부에서 OPEN_SCOUT·OPEN_MAILBOX 진입 시 본부를 배경�
 
 HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그 자리는 탐험대 리그 순위표가 차지한다.
 
-- 구성: `LeaguePanel`(등급·라운드·내 순위 요약) + `HeaderText`(열 제목, `ui.league.060`) + `Row1`~`Row12` + `Row1Emblem`~`Row12Emblem` + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전); `LeagueProfileButton`(`탐험대 이름·마크`)은 오른쪽 시설 바로가기 영역에 배치한다.
+- 구성: `LeaguePanel`(등급·라운드·내 순위 요약) + `HeaderText`(열 제목, `ui.league.060`) + `Row1`~`Row12` + `Row1Emblem`~`Row12Emblem` + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전); 프로필 편집은 상단 이름 오른쪽 편집 버튼으로만 진입한다.
 - 컬럼 순서는 **순위 · 마크 · 탐험대 · 경기 · 승점 · 탐험 성과**다. 탐험 성과를 맨 뒤에 남기는 이유는 동점 tiebreaker 근거를 순위표에서 바로 읽히게 하려는 것이다.
 - **12행은 행당 엠블럼 스프라이트 1개 + 텍스트 엔티티 1개**로 렌더하고, 텍스트 안에서 순위·팀명·경기·승점·누적 성과를 공백 패딩으로 열 정렬한다(`MeasureWidth`/`PadRight`, 전각 글리프는 2열로 계산). 행별로 컬럼마다 엔티티를 쪼개면 `budgets.uiEntityMax`를 넘긴다.
 - 마크 컬럼은 글리프가 아니라 실제 스프라이트다. 그래서 행 텍스트는 그 자리에 공백 구간만 남기고(`HeadquartersLeaguePresenterLogic.MarkPadWidth`) 스프라이트가 그 위에 앉는다(`patch_headquarters_layout_v2.cjs`의 x=84, 32×32 배치). **두 값은 한 간격의 양쪽 절반이므로 같이 움직여야 하며, 한쪽만 바꾸면 컬럼이 어긋난다.**
@@ -87,16 +87,16 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 
 계정의 탐험대 이름과 마크를 정하는 화면이다. 첫 플레이 지정과 이후 변경이 **같은 화면·같은 서버 경로**를 쓴다.
 
-- 구성: `Window/Title` + `Notice`(언제든 바꿀 수 있다는 안내) + `NameLabel`·`NameInput`·`NameHint`(2~12자) + `EmblemLabel` + `EmblemGrid/Slot1`~`Slot22` + `StatusText` + `ConfirmButton` + `CloseButton` = 35엔티티.
+- 구성: `Window/Title` + `Notice`(최초 미설정 프로필에서만 표시) + `NameLabel`·`NameInput`·`NameHint`(2~12자) + `EmblemLabel` + `EmblemGrid/Slot1`~`Slot22` + `StatusText` + `ConfirmButton` + `CloseButton` + `RenameCost`(아이콘·아이템명·보유/필요 수량·소모 설명) = 40엔티티. 창은 1000×880이며 밝은 본문 배경에는 짙은 글자, 남색 제목·버튼에는 밝은 글자를 쓴다.
 - 마크 슬롯은 카탈로그의 **활성** 문장 전체를 보여 준다(현재 13종). 미보유(이벤트 지급 전용) 문장도 흐리게 노출해 목표로 보이게 하고, 누르면 무반응이 아니라 미보유 문구를 띄운다. 선택 강조는 알파 3단(선택 1.0 / 보유 0.45 / 미보유 0.2)이다.
 - 슬롯 엔티티는 **22개를 저작**하고 남는 슬롯은 런타임에 `Enable=false`가 된다. 활성 문장 수가 아니라 CSV 행 수에 맞춘 것이며(`build_expedition_profile_ui.cjs`의 `SLOT_COUNT`), 현재 비활성 9종은 저장 FK와 검토 기록을 보존하고 이후 새 활성 마크를 추가할 때 화면을 다시 빌드하지 않아도 되게 남겨 둔 여유다. `EMB_JUSTICEEVENT`는 6개 프레임 모두 파란 공지 막대가 포함되어 프레임 교체로 복구할 수 없다. 행이 22개를 넘어가면 `SLOT_COUNT`를 함께 올린다.
 - 저장된 `emblemId`가 비활성 행을 가리키게 되면 화면과 순위표는 폴백 문장으로 그린다(`IsKnownEmblemId`가 false → `ResolveDisplay`/`GetEmblemRuid` 폴백). 빈 칸이나 오류로 남지 않는다.
-- **`SetProfile`에는 "이미 설정됨" 게이트를 두지 않는다.** 화면이 약속하는 "언제든지 변경 가능"을 코드로 보장하기 위한 의도적 결정이며, 게이트를 넣는 순간 안내 문구가 거짓이 된다.
+- 최초 설정은 무료이며 이후 트림한 이름이 기존 이름과 달라질 때 `Resources.wallet.expedition_rename_ticket` 1개를 소비한다. 마크만 변경하거나 같은 이름을 확정하면 무료다. 프로필 응답 전에는 두 안내를 모두 숨기고 확정을 막는다. 설정된 계정에는 최초 안내 대신 `RenameCost`를 표시한다. 변경권 부족은 `RESOURCE_LOW_expedition_rename_ticket`을 현지화해 안내한다.
 - 이름은 서버가 트림·길이(2~12자)·문자·금칙어를 재검증하고, 마크는 보유 여부를 재검증한다. 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이며, UI는 내부 enum을 그대로 노출하지 않고 대응 로케일 문구를 표시한다.
 - `Confirm`은 `Submitting` 논리 가드와 `ConfirmButton.Enable=false`를 함께 써 중복 요청을 막는다. Get/Set 응답은 Bridge가 원 `clientActionId`를 되돌려 주며, 화면은 현재 `PendingRequestId`와 정확히 일치하는 응답만 적용하고 늦게 도착한 응답은 `DE-PROFILE RESPONSE_IGNORED`로 버린다.
 - 진입은 `_UIScreenStateLogic:Navigate("OPEN_EXPEDITION_PROFILE", "")`만 쓴다. 두 진입점이 이 한 경로로 모인다.
   - **첫 플레이 게이트**: HOME 리그 스냅샷의 `profile.configured`가 `false`면 `HeadquartersLeaguePresenterLogic:PromptProfileIfUnset`이 이 화면으로 보낸다. **클라이언트 세션당 1회만 발동한다** — 닫기가 `OPEN_PRODUCT_HOME`으로 돌아가고 HOME 진입이 리그를 다시 조회하므로, 래치(`ProfilePrompted`)가 없으면 미설정 계정이 이 화면을 영구히 반복하고 플레이어가 거절할 수 없다.
-  - **상시 진입점**: HOME 시설 바로가기 영역의 `LeagueProfileButton`(`탐험대 이름·마크`). 상단 이름 오른쪽 `ExpeditionHeader/ProfileButton`에서도 같은 `OPEN_EXPEDITION_PROFILE` Navigate로 진입한다.
+  - **상시 진입점**: 상단 이름 오른쪽 `ExpeditionHeader/ProfileButton`에서 `OPEN_EXPEDITION_PROFILE` Navigate로 진입한다. HOME 시설 영역의 중복 버튼과 바인딩은 제거했다.
 - 미설정 상태로 닫는 것을 허용한다. 이름이 비면 순위표는 로컬라이즈된 생성 팀명으로 폴백하므로 빈 이름이 화면에 노출되지 않는다.
 
 ### 2.4 리그 매치 결산 화면 (`LeagueMatchSettlementUI`)

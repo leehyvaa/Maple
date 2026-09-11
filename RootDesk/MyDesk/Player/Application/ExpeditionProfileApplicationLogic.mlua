@@ -45,11 +45,14 @@ script ExpeditionProfileApplicationLogic extends Logic
 			return self:Failure(_LeagueEmblemCatalogLogic:GetLastErrorCode())
 		end
 		local profile = core:GetExpeditionProfile()
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
 		local view = {
 			schemaVersion = 1,
 			name = profile.name,
 			emblemId = profile.emblemId,
 			configured = profile.configured,
+			renameTicketCount = resourceData ~= nil and (resourceData.wallet or {}).expedition_rename_ticket or 0,
 			nameMinLength = _ExpeditionProfileDomainLogic.NameMinLength,
 			nameMaxLength = _ExpeditionProfileDomainLogic.NameMaxLength,
 			options = self:BuildOptionView(profile)
@@ -82,9 +85,7 @@ script ExpeditionProfileApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SetProfile(Entity owner, string expeditionName, string emblemId, string clientActionId)
-		-- Validates and commits one identity change. This is the same path for first-play setup and
-		-- for a later rename, so there is no "already configured" gate: the identity is editable
-		-- for the life of the account, which is what the setup screen promises the player.
+		-- First setup and mark-only edits are free; later name changes spend one ticket.
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if core == nil then
 			return self:Failure("PROFILE_DOMAIN_MISSING")
@@ -92,6 +93,13 @@ script ExpeditionProfileApplicationLogic extends Logic
 		if not _LeagueEmblemCatalogLogic:EnsureLoaded() then
 			return self:Failure(_LeagueEmblemCatalogLogic:GetLastErrorCode())
 		end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		if resourceData == nil or resourceData.wallet == nil then return self:Failure("LOAD_NOT_READY") end
+		if clientActionId == nil or clientActionId == "" then return self:Failure("INVALID_REQUEST") end
+		local operationId = "expedition-profile:" .. clientActionId
+		-- Replays must not reapply an old name after a later successful edit.
+		if (resourceData.appliedOps or {})[operationId] == true then return self:GetProfile(owner) end
 		local profile = core:GetExpeditionProfile()
 		local validated = _ExpeditionProfileDomainLogic:Validate(expeditionName, emblemId,
 			profile.ownedEmblemIds)
@@ -99,10 +107,20 @@ script ExpeditionProfileApplicationLogic extends Logic
 			return self:Failure(validated.code)
 		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
+			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
 		if not unitOfWork.ok then
 			return self:Failure(unitOfWork.code or "PROFILE_SAVE_UNAVAILABLE")
+		end
+		local costs = {}
+		local requiresTicket = profile.configured == true and validated.name ~= profile.name
+		if requiresTicket then costs.expedition_rename_ticket = 1 end
+		-- Record even free edits so retrying first setup can never become a paid rename.
+		local spent = resources:SpendWalletOnce(operationId, costs)
+		if not spent.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Failure(spent.code)
 		end
 		if not core:ApplyExpeditionProfile(validated.name, validated.emblemId) then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -115,6 +133,7 @@ script ExpeditionProfileApplicationLogic extends Logic
 		end
 		log("DE-PROFILE WRITE name=" .. tostring(validated.name)
 			.. " emblem=" .. tostring(validated.emblemId)
+			.. " ticketSpent=" .. tostring(requiresTicket)
 			.. " action=" .. tostring(clientActionId))
 		return self:GetProfile(owner)
 	end

@@ -295,9 +295,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		self._T.requestQueues[key] = queue
 		while #queue.items > 0 do
 			local work = table.remove(queue.items, 1)
-			work.bridge._T.authorizedRequestId = ""
 			local executed = pcall(function()
 				if self:IsCallerBridge(work.bridge, work.userId) then
+					work.bridge._T.authorizedRequestId = ""
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
@@ -312,7 +312,8 @@ script GameRequestBridgeSupportLogic extends Logic
 					end
 				end
 			end)
-			work.bridge._T.authorizedRequestId = ""
+			-- Storage waits can outlive logout; stale handles must not interrupt queue cleanup.
+			if isvalid(work.bridge) then work.bridge._T.authorizedRequestId = "" end
 			if not executed then
 				-- An application may have mutated memory before throwing; do not autosave uncertain state.
 				local owner = work.owner

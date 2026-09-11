@@ -27,13 +27,15 @@ const SLOT = 92;
 const SLOT_GAP = 8;
 const FALLBACK_EMBLEM_RUID = "3522ebd2050842f5920575404e4fa180";
 
-const b = new UIBuilder("ExpeditionProfileUI");
+const fs = require("node:fs");
+const b = fs.existsSync("ui/ExpeditionProfileUI.ui")
+  ? UIBuilder.read("ui/ExpeditionProfileUI.ui") : new UIBuilder("ExpeditionProfileUI");
 
 function text(path, value, options = {}) {
   const size = options.size || 24;
   b.text(path, value, {
     size,
-    color: C.cream,
+    color: C.ink,
     bestfit: false,
     min_size: options.min_size || Math.min(20, size),
     max_size: options.max_size || size,
@@ -65,7 +67,7 @@ function button(path, value, options = {}) {
     font_size: fontSize,
     image_ruid: imageRuid,
     bg_color: C.white,
-    color: imageRuid === R.ok ? C.ink : C.cream,
+    color: C.cream,
     ...options,
   });
   b.patchComponent(path, "MOD.Core.SpriteGUIRendererComponent", {
@@ -92,7 +94,7 @@ b.empty(ROOT, { anchor: "stretch", enable: false });
 b.panel(WINDOW, {
   anchor: "center",
   pos: [0, 0],
-  rect_size: [1000, 720],
+  rect_size: [1000, 880],
   image_ruid: R.panel,
   color: C.white,
   alpha: 1,
@@ -106,19 +108,18 @@ localizedText(`${WINDOW}/Title`, "ui.profile.001", {
   pos: [0, -44],
   rect_size: [900, 40],
   size: 32,
+  color: C.cream,
   bold: true,
   alignment: 1,
 });
 
-// The promise that this is not a one-time irreversible choice. Stated on the screen itself so a
-// first-play player is not afraid to commit, and it stays true because SetProfile has no
-// already-configured gate.
+// Visible only after the server identifies an account awaiting its first setup.
 localizedText(`${WINDOW}/Notice`, "ui.profile.002", {
   anchor: "top-center",
   pos: [0, -88],
   rect_size: [900, 30],
   size: 20,
-  color: C.gold,
+  color: C.muted,
   alignment: 1,
 });
 
@@ -136,6 +137,15 @@ b.textInput(`${WINDOW}/NameInput`, {
   rect_size: [520, 64],
   placeholder: "탐험대 이름을 입력하세요",
   font_size: 26,
+});
+b.patchComponent(`${WINDOW}/NameInput`, "MOD.Core.TextGUIRendererComponent", {
+  FontColor: { r: 0.16, g: 0.20, b: 0.28, a: 1 },
+});
+b.patchComponent(`${WINDOW}/NameInput`, "MOD.Core.SpriteGUIRendererComponent", {
+  Color: { r: 1, g: 1, b: 1, a: 1 },
+});
+b.patchComponent(`${WINDOW}/NameInput`, "MOD.Core.TextGUIRendererInputComponent", {
+  PlaceHolderColor: { r: 0.32, g: 0.37, b: 0.44, a: 1 },
 });
 
 localizedText(`${WINDOW}/NameHint`, "ui.profile.012", {
@@ -178,6 +188,14 @@ for (let slot = 1; slot <= SLOT_COUNT; slot += 1) {
   });
 }
 
+const COST = `${WINDOW}/RenameCost`;
+b.empty(COST, { anchor: "bottom-left", pos: [56, 180], rect_size: [888, 84], enable: false });
+b.sprite(`${COST}/Icon`, { anchor: "left-center", pos: [0, 0], rect_size: [64, 64], image_ruid: "0bc052c88b2d4ed0ae084a994f966747", color: C.white });
+localizedText(`${COST}/Name`, "ui.profile.022", { anchor: "top-left", pos: [80, 0], rect_size: [500, 32], size: 24, bold: true });
+text(`${COST}/Count`, "", { anchor: "top-right", pos: [0, 0], rect_size: [280, 32], size: 21, alignment: 2 });
+localizedText(`${COST}/Description`, "ui.profile.023", { anchor: "bottom-left", pos: [80, 0], rect_size: [804, 42], size: 20 });
+b.patch(`${WINDOW}/Notice`, { enable: false });
+
 // Sits above the confirm row (button top edge is at y=128) so the status line never overlaps it,
 // and uses middle-left so the glyphs hug the anchor side rather than the rect's top edge.
 text(`${WINDOW}/StatusText`, "", {
@@ -185,7 +203,7 @@ text(`${WINDOW}/StatusText`, "", {
   pos: [56, 136],
   rect_size: [880, 30],
   size: 20,
-  color: C.gold,
+  color: C.muted,
   alignment: 3,
 });
 
@@ -216,6 +234,10 @@ b.write("ui/ExpeditionProfileUI.ui", {
     mlua: "RootDesk/MyDesk/Player/UI/ExpeditionProfileUILogic.mlua",
     props: {
       ScreenRoot: ROOT,
+      FirstSetupNotice: `${WINDOW}/Notice`,
+      RenameCostRoot: COST,
+      RenameTicketIcon: `${COST}/Icon`,
+      RenameTicketCountText: `${COST}/Count`,
       NameInput: `${WINDOW}/NameInput`,
       StatusText: `${WINDOW}/StatusText`,
       ConfirmButton: `${WINDOW}/ConfirmButton`,

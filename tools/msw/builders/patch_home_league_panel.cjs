@@ -157,19 +157,8 @@ button(`${HOME}/LeagueRechargeButton`, "진행권 충전", {
   font_size: 24,
   color: C.cream,
 });
-// The standing entry point back into the identity screen. The first-play gate opens that screen
-// once per client session; after that this button is how the promise "changeable at any time" is
-// actually reachable. Its caption is a locale key because the presenter never rewrites this label,
-// unlike the two buttons above whose text carries live pass counts.
-button(`${HOME}/LeagueProfileButton`, "ui.profile.017", {
-  pos: [80, -195],
-  rect_size: [220, 88],
-  font_size: 24,
-  color: C.cream,
-});
-b.patchComponent(`${HOME}/LeagueProfileButton`, "MOD.Core.TextGUIRendererComponent", {
-  IsLocalizationKey: true,
-});
+// Profile editing is owned by the small header edit button.
+if (b.find(`${HOME}/LeagueProfileButton`)) b.remove(`${HOME}/LeagueProfileButton`);
 
 b.write("ui/HeadquartersUI.ui", {
   lint: true,
@@ -180,7 +169,6 @@ b.write("ui/HeadquartersUI.ui", {
       LeagueSummaryText: `${HOME}/LeaguePanel`,
       LeagueStartButton: `${HOME}/LeagueStartButton`,
       LeagueRechargeButton: `${HOME}/LeagueRechargeButton`,
-      LeagueProfileButton: `${HOME}/LeagueProfileButton`,
     },
   },
 });

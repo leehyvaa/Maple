@@ -1,10 +1,7 @@
 @Logic
 script ExpeditionProfileUILogic extends Logic
 
-	-- The expedition identity screen. Serves two entries with one implementation: the first-play
-	-- gate (nothing configured yet) and the later edit (already configured). Nothing here branches
-	-- on which one it is, because the server accepts both through the same write path — which is
-	-- exactly what lets the screen promise the choice is reversible.
+	-- First setup is free. Later name edits show and consume an expedition rename ticket.
 
 	property Entity ScreenRoot = "32bc3a6a-57c0-4dc3-abcf-2e3797b8a3a0"
 
@@ -39,6 +36,13 @@ script ExpeditionProfileUILogic extends Logic
 	property boolean SessionActive = false
 
 	property boolean Configured = false
+
+	property Entity FirstSetupNotice = "2aabbc30-7270-44bf-b750-e0b91649fa6b"
+	property Entity RenameCostRoot = "e1d1725a-2b93-4a14-bf62-1edf71ab9952"
+	property SpriteGUIRendererComponent RenameTicketIcon = "3061ccb4-47da-4ae0-be61-cf620ce5efda"
+	property TextGUIRendererComponent RenameTicketCountText = "aa97fe6f-9f67-4d49-ba45-c78d8c1c89a8"
+	property integer RenameTicketCount = 0
+	property boolean ProfileLoaded = false
 
 	-- Slot dimming levels. Three tiers so a glance separates "this is my mark" from "available" from
 	-- "event-only, not yours". Kept as properties rather than inline literals so the presentation
@@ -81,6 +85,7 @@ script ExpeditionProfileUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FailureStatusKey(string code)
 		-- Maps stable server validation codes to player-facing copy without exposing internal enums.
+		if code == "RESOURCE_LOW_expedition_rename_ticket" then return "ui.profile.024" end
 		if code == "EXPEDITION_NAME_LENGTH_INVALID" then return "ui.profile.018" end
 		if code == "EXPEDITION_NAME_CHARACTER_INVALID" then return "ui.profile.019" end
 		if code == "EXPEDITION_NAME_RESERVED" then return "ui.profile.020" end
@@ -96,6 +101,9 @@ script ExpeditionProfileUILogic extends Logic
 		self.PendingRequestId = ""
 		self:SetSubmitting(false)
 		self.ScreenRoot.Enable = true
+		self.ProfileLoaded = false
+		if isvalid(self.FirstSetupNotice) then self.FirstSetupNotice.Enable = false end
+		if isvalid(self.RenameCostRoot) then self.RenameCostRoot.Enable = false end
 		if isvalid(self.NameInput) then
 			self.NameInput.PlaceHolder = _PresentationCopyCatalogLogic:Text("ui.profile.016")
 		end
@@ -224,6 +232,9 @@ script ExpeditionProfileUILogic extends Logic
 		-- Renders the identity and the mark catalog returned by the server.
 		self.Options = {}
 		self.Configured = profile.configured == true
+		self.ProfileLoaded = true
+		self.RenameTicketCount = tonumber(profile.renameTicketCount) or 0
+		self:RenderRenameCost()
 		self.SelectedEmblemId = tostring(profile.emblemId or "")
 		if isvalid(self.NameInput) then
 			self.NameInput.Text = tostring(profile.name or "")
@@ -248,8 +259,23 @@ script ExpeditionProfileUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderRenameCost()
+		if isvalid(self.FirstSetupNotice) then self.FirstSetupNotice.Enable = self.ProfileLoaded and not self.Configured end
+		if isvalid(self.RenameCostRoot) then self.RenameCostRoot.Enable = self.ProfileLoaded and self.Configured end
+		if isvalid(self.RenameTicketCountText) then
+			self.RenameTicketCountText.Text = _PresentationCopyCatalogLogic:Text("ui.profile.025")
+				.. " " .. tostring(self.RenameTicketCount) .. " / 1"
+		end
+		if isvalid(self.RenameTicketIcon) then
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			self.RenameTicketIcon.ImageRUID = DataRef(_GrowthItemCatalogLogic:ItemIconRuid(catalog, "expedition_rename_ticket"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- Submits the identity once. Client-side checks are courtesy only; the server remains authoritative.
+		if not self.ProfileLoaded then return end
 		if self.Submitting then
 			log_warning("DE-PROFILE SUBMIT_IGNORED reason=already-pending action="
 				.. tostring(self.PendingRequestId))
@@ -283,6 +309,7 @@ script ExpeditionProfileUILogic extends Logic
 			self.NameInput.PlaceHolder = _PresentationCopyCatalogLogic:Text("ui.profile.016")
 		end
 		self:RenderStatus()
+		self:RenderRenameCost()
 	end
 
 	@ExecSpace("ClientOnly")

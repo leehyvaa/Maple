@@ -253,21 +253,20 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 |---|---|---|---|---|
 | `UNCONFIGURED` | HOME 리그 스냅샷 도착 | `profile.configured == false`이고 이 클라이언트 세션에서 아직 안내하지 않음 | `ProfilePrompted` 래치, `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `UNCONFIGURED` | HOME 리그 스냅샷 재도착 | 같은 세션에서 이미 안내함 | 없음 — 미설정 계정이 화면에 갇히지 않는다 | `UNCONFIGURED` |
-| `UNCONFIGURED` / `CONFIGURED` | HOME 상단 이름 옆 설정 또는 시설 바로가기 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
+| `UNCONFIGURED` / `CONFIGURED` | HOME 상단 탐험대 이름 옆 편집 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true`이고 `envelope.clientActionId == PendingRequestId` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
 | `EDITING` / `SUBMITTING` | Get/Set 응답 | `envelope.clientActionId != PendingRequestId` | 상태를 바꾸지 않고 `DE-PROFILE RESPONSE_IGNORED` 기록 | 현재 상태 유지 |
 | `EDITING` | 미보유 마크 슬롯 선택 | `option.unlocked ~= true` | 미보유 문구 표시, 선택은 바뀌지 않음 | `EDITING` |
 | `EDITING` | `확정` | 마크가 선택됐고 `Submitting == false` | `SetSubmitting(true)`로 논리 guard와 `ConfirmButton.Enable=false`를 함께 적용, 새 `PendingRequestId`로 `RequestSetExpeditionProfile` 호출 — 서버가 트림·길이(2~12자)·허용 문자·예약 이름·마크 보유를 재검증 | `SUBMITTING` |
 | `SUBMITTING` | `확정` 재호출 | `Submitting == true` | 요청을 보내지 않고 `DE-PROFILE SUBMIT_IGNORED` 기록 | `SUBMITTING` |
-| `SUBMITTING` | 서버 성공 | exact `clientActionId` 일치 | `PlayerCore` 원자 저장(`EXPEDITION_PROFILE_SET`), `dataVersion` 증가, 갱신된 프로필 재렌더, 제출 guard 해제 | `CONFIGURED` |
+| `SUBMITTING` | 서버 성공 | exact `clientActionId` 일치 | `PlayerCore`와 `Resources` 원자 저장(`EXPEDITION_PROFILE_SET`; 최초 설정·마크만 변경은 무료, 이후 이름 변경은 변경권 1개 소비), `dataVersion` 증가, 갱신된 프로필 재렌더, 제출 guard 해제 | `CONFIGURED` |
 | `SUBMITTING` | 서버 실패 | exact `clientActionId` 일치 및 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN` | 화면을 닫지 않고 내부 enum suffix 없이 로컬라이즈된 플레이어 문구를 표시하고 제출 guard 해제 | `EDITING` |
 | `UNCONFIGURED` / `CONFIGURED` | trusted `EXPEDITION_EMBLEM` entitlement | 활성·known·event-only 마크이며 entitlement operation이 미처리 | `Resources`의 entitlement 멱등 기록과 `PlayerCore.ownedEmblemIds`를 같은 UnitOfWork로 원자 저장, `GrantEmblem()`이 `dataVersion` 증가 | 기존 프로필 상태 유지 |
 | `CONFIGURED` | 이름 변경으로 상대 팀과 마크가 겹침 | `EnsureSeason`의 `ReconcileEmblems` | **해당 상대 1팀만** 미사용 문장으로 교체(`DE-LEAGUE EMBLEM_RECONCILED`) | `CONFIGURED` |
 | `CONFIGURED` | 시즌에 저장된 상대 마크 id가 카탈로그에서 비활성화됨 | 같은 `ReconcileEmblems` | 빈 값과 동일하게 취급해 시즌 시드에서 상대 마크 전체를 다시 채운다. 그러지 않으면 폴백 문장으로 여러 상대가 몰린다 | `CONFIGURED` |
 | `CONFIGURED` | 공개 스냅샷 게시 (`BuildOwnedPublicSnapshot`) | 활성 소대 3명 유효 | 팀 단위 identity(`expeditionName`/`emblemId`)만 익명 경계를 넘김. 대원 개인 식별자는 계속 익명화 | `CONFIGURED` |
 
-`SetProfile`에는 "이미 설정됨" 게이트가 없다. 첫 플레이와 이후 변경이 같은 경로를 쓰므로 화면이 약속하는
-"언제든지 변경 가능"이 코드로 보장된다. 카탈로그가 팀 수보다 작으면 마크 중복을 허용한다 — 장식 문제로
+`SetProfile`은 최초 설정과 이후 편집을 같은 경로로 처리한다. 이후 이름 변경에 변경권이 없으면 프로필을 바꾸지 않는다. `Resources.appliedOps`의 `expedition-profile:<clientActionId>`는 무료 편집도 기록해 재시도로 재소비하거나 이전 이름을 덮어쓰지 않는다. 저장 실패 시 프로필·수량·영수증을 함께 되돌린다. 카탈로그가 팀 수보다 작으면 마크 중복을 허용한다 — 장식 문제로
 시즌 생성을 실패시키지 않는다.
 
 ## LiveOps 카탈로그 갱신 (2026-09-08)

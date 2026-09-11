@@ -30,12 +30,19 @@ script ScoutPreferenceApplicationLogic extends Logic
 			data.lifecycle = lifecycle
 			data.dataVersion = (data.dataVersion or 0) + 1
 			pending:ReplaceData(data)
+		end
+		local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
+		if result.ok and payloadChanged then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "SCOUT_PREFERENCE", forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = committed.code or "SAVE_FAILED"
 			end
+		elseif payloadChanged then
+			-- EnsureLifecycle may publish a lazy schema normalization before the preference
+			-- itself is validated. Do not leave that unrelated write live when this command is rejected.
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 		end
 		result.payloadJson = result.ok and manager:BuildClientSnapshotJson() or ""
 		result.version = 0

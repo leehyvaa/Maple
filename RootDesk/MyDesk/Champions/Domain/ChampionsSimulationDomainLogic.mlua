@@ -292,15 +292,20 @@ script ChampionsSimulationDomainLogic extends Logic
 		projectedGraph.nodeLayout = self:ProjectReplayNodeLayout(projectedGraph, frozen, simulationRun)
 		local replayParties = {}
 		for partyId, party in pairs(simulationRun.parties or {}) do
-			local archivedParty = {}
-			for key, value in pairs(party) do
-				-- The live party needs this for boss resolution; replay playback uses battleReplays.
-				-- Skip before copying so the last battle is neither duplicated nor serialized twice.
-				if key ~= "lastCombatReplay" then
-					archivedParty[key] = _MasterDataValueLogic:CopyValue(value)
+			if partyId == "schemaVersion" then
+				-- This map's version is metadata, not a party record to traverse.
+				replayParties[partyId] = party
+			else
+				local archivedParty = {}
+				for key, value in pairs(party) do
+					-- The live party needs this for boss resolution; replay playback uses battleReplays.
+					-- Skip before copying so the last battle is neither duplicated nor serialized twice.
+					if key ~= "lastCombatReplay" then
+						archivedParty[key] = _MasterDataValueLogic:CopyValue(value)
+					end
 				end
+				replayParties[partyId] = archivedParty
 			end
-			replayParties[partyId] = archivedParty
 		end
 		local rawReplay = {
 			schemaVersion = 1,

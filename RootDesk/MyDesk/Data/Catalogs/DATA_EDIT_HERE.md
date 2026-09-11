@@ -332,3 +332,6 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 ### 발자국의 과거 체력·부상 정보
 
 흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.
+
+### 탐험대 이름 변경권
+`ResourceLedgerData.csv`의 `expedition_rename_ticket`은 WALLET/COSMETIC 아이템이며 초기 수량과 Maker 최소 수량은 0이다. `GrowthItemCatalogData.csv`가 아이템명·설명·아이콘과 소모품 탭 표시를 정의한다. 캐릭터 개명용 `rename_token`과는 별개다. 최초 프로필 설정과 마크만 변경은 무료이며 이후 이름 변경에 1개 소비한다. 지급·판매 경로와 가격은 아직 지정하지 않았다.

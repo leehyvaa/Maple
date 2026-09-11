@@ -475,10 +475,19 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		if #nodeIds < 2 then return { forced = false } end
 		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		local forcedMoveHappened = false
+		local pendingRivalBattle = run.pendingRivalBattle
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
+			local activityBlocksRelocation = party ~= nil and party.pendingActivity ~= nil
+				and party.pendingActivity.kind ~= "NONE"
+			local encounterBlocksRelocation = party ~= nil and party.pendingEncounter ~= nil
+				and party.pendingEncounter.kind == "SQUAD"
+			local rivalBattleBlocksRelocation = party ~= nil and pendingRivalBattle ~= nil
+				and (pendingRivalBattle.attackerPartyId == party.partyId
+					or pendingRivalBattle.defenderPartyId == party.partyId)
 			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
-				and party.pendingNodeBattle == nil and party.pendingNodeActivity == nil then
+				and party.pendingNodeBattle == nil and not activityBlocksRelocation
+				and not encounterBlocksRelocation and not rivalBattleBlocksRelocation then
 				local lastTick = party.collapseLastRelocationTick or nowTick
 				if (nowTick - lastTick) >= forceLimit then
 					local targetNodeId = _DungeonExplorationRulesLogic:GetCollapseDestination(
