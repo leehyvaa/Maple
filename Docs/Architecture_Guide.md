@@ -670,7 +670,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 (2026-07-29: 702 → 707).
 
 
-본부 배경 복귀: 스카우트·우편함 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. 이 경로는 HeadquartersUILogic.Open 및 PrepareScreenEnter를 호출하지 않으며 기존 본부 섹션을 보존한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
+본부 배경 복귀: 스카우트·우편함·임무·이벤트·설정 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. State가 입력 소유권을 복원한 뒤 Coordinator가 HeadquartersUILogic.Open("HOME")으로 새 조회 방문을 시작한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
 
 
 스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다. 신규 스카우트 수령은 PendingJobSupportLogic → PlayerInventoryComponent.GrantRecruitWeapon → PlayerInventorySupportLogic.BuildRecruitWeaponGrant에서 기본 힘·지능으로 무기를 선택하고 자동 장착하며, 기존 ClaimLifecycleJob 트랜잭션이 Characters·Inventory·PendingJobs를 함께 저장한다. 무기 지급 실패 시 합류가 확정되지 않도록 SCOUT 작업 복사본을 사용한다.

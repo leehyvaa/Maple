@@ -197,8 +197,8 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenExclusive(string screen)
-		-- Grants input ownership to one screen; Scout/Mailbox may retain home behind it.
-		local keepHome = (screen == "SCOUT" or screen == "MAILBOX")
+		-- Grants input ownership to one screen; M windows may retain home behind them.
+		local keepHome = (screen == "SCOUT" or screen == "MAILBOX" or screen == "OBJECTIVES" or screen == "LIVEOPS" or screen == "SETTINGS")
 			and self.CurrentLayer == "MODAL"
 			and (self.CurrentScreen == "PRODUCT_HOME" or self.ProductHomeUnderlay)
 		local homePath = self:ResolveModalRootPath("PRODUCT_HOME")
@@ -233,6 +233,24 @@ script UIScreenStateLogic extends Logic
 				_UIPresentationMotionLogic:PrepareScreenEnter(root)
 			end
 			self:SetEnabled(rootPath, true)
+			if keepHome then
+				-- Maker can normalize GroupOrder on import; actual rendering uses sibling order.
+				local homeGroup = self:Find("/ui/HeadquartersUI")
+				local popupGroup = self:Find(string.match(rootPath, "^(/ui/[^/]+)"))
+				if popupGroup == homeGroup then
+					homeGroup = self:Find("/ui/HeadquartersUI/ScreenRoot")
+					popupGroup = root
+				end
+				if isvalid(homeGroup) and isvalid(popupGroup) then
+					local homeIndex = _UILogic:GetSiblingIndex(homeGroup.UITransformComponent)
+					if _UILogic:GetSiblingIndex(popupGroup.UITransformComponent) <= homeIndex then
+						_UILogic:SetSiblingIndex(popupGroup.UITransformComponent, homeIndex)
+					end
+					log("DE-UI HOME_POPUP_ORDER screen=" .. screen
+						.. " home=" .. tostring(_UILogic:GetSiblingIndex(homeGroup.UITransformComponent))
+						.. " popup=" .. tostring(_UILogic:GetSiblingIndex(popupGroup.UITransformComponent)))
+				end
+			end
 		else
 			log_warning("DE-UI OWNER_ROOT_UNREGISTERED screen=" .. tostring(screen))
 		end

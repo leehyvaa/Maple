@@ -156,21 +156,21 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent SettingsButton = "037cd955-698b-4984-9e82-3ebef22c74a2"
 
-	property Entity LanguageDropdownEntity = "066d58cb-1d50-4f1c-871c-add98ae271c3"
+	property Entity LanguageDropdownEntity = "417e3ffa-7b06-4f1f-a759-b4d1443332b9"
 
-	property Entity VolumeSliderEntity = "cb9b0426-9bbe-4e32-a607-3d492a8f8ce0"
-	property Entity BGMVolumeSliderEntity = "8ad47100-b976-4f0f-9243-2b6f1fb7b918"
-	property Entity SFXVolumeSliderEntity = "7716a003-0393-4fec-badc-d4ee9b5c8ff0"
+	property Entity VolumeSliderEntity = "085d097a-7cac-4ba3-b8b2-0a444f515349"
+	property Entity BGMVolumeSliderEntity = "fa199bde-ba55-4a34-830a-19c0e5e27512"
+	property Entity SFXVolumeSliderEntity = "87d5bf0c-3733-45df-89a7-9ecfeb6041a4"
 
 	property Entity LoadingSpinnerEntity = "db4a9c7e-f26e-4a51-80a0-cb86cb7abf79"
 
-	property TextGUIRendererComponent SettingsBodyText = "1f9423ea-7bb9-4799-b691-f28337b21efc"
+	property TextGUIRendererComponent SettingsBodyText = "a8e9dd45-1e69-44b4-9552-94200afbbf65"
 
-	property TextGUIRendererComponent LanguageFieldLabel = "3aa3bbfa-9f6c-4b40-8df6-25ed412fc99d"
+	property TextGUIRendererComponent LanguageFieldLabel = "d2aa5a2e-d7b2-48b2-a17e-65ebcdd2ea7e"
 
-	property ButtonComponent ReducedMotionButton = "51d4d232-6cbc-46a0-bcde-0d8997272b0a"
+	property ButtonComponent ReducedMotionButton = "f1a4fb17-9bfa-486d-a5c4-e2c52f2570cf"
 
-	property ButtonComponent SettingsBackButton = "b7380c69-9362-4d72-b800-8f6d581a02ab"
+	property ButtonComponent SettingsBackButton = "69e24b80-4d12-4e7b-9a87-6bb3ad7a3b30"
 
 	property any ScreenEntities = nil
 
@@ -191,7 +191,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table GetScreenOrder()
 		-- Returns screen order for the current caller.
-		return { "HOME", "SETTINGS", "ALLIANCE", "ALLIANCE_SOCIAL", "CHAMPIONS", "REPORT" }
+		return { "HOME", "ALLIANCE", "ALLIANCE_SOCIAL", "CHAMPIONS", "REPORT" }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -308,7 +308,11 @@ script HeadquartersUILogic extends Logic
 	method void RefreshLocalizedView()
 		-- Reapplies locale copy, including championship strategy captions when that tab is open.
 		self:RefreshSettingsChrome()
-		self:Navigate(self.CurrentScreen, self.CurrentState, false)
+		if _UIScreenStateLogic.CurrentScreen == "SETTINGS" then
+			self:RefreshSettingsScreen()
+		else
+			self:Navigate(self.CurrentScreen, self.CurrentState, false)
+		end
 		if self.CurrentScreen == "CHAMPIONS" then
 			_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
 		end
@@ -317,7 +321,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenSettings()
 		-- Opens the product-home settings screen for display preferences.
-		self:Navigate("SETTINGS", "CONTENT", true)
+		_UIScreenStateLogic:Navigate("OPEN_SETTINGS", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -334,7 +338,7 @@ script HeadquartersUILogic extends Logic
 	method void SelectLanguageOption(integer index)
 		-- Applies a validated locale option and redraws the visible settings screen.
 		if _HeadquartersSettingsSupportLogic:SelectLanguage(self, index) then
-			self:Navigate("SETTINGS", "CONTENT", false)
+			self:RefreshSettingsScreen()
 		end
 	end
 
@@ -902,7 +906,7 @@ script HeadquartersUILogic extends Logic
 		-- Synchronizes visible sliders after the accepted server snapshot or a local audio edit.
 		if event.Topic ~= "AUDIO_SETTINGS"
 			or (event.Action ~= "LOADED" and event.Action ~= "LOCAL_CHANGED") then return end
-		if self.CurrentScreen == "SETTINGS" then self:RefreshSettingsScreen() end
+		if _UIScreenStateLogic.CurrentScreen == "SETTINGS" then self:RefreshSettingsScreen() end
 	end
 
 

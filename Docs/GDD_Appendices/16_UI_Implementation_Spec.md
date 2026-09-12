@@ -38,17 +38,17 @@
 
 운영실 `.ui` UUID와 공개 버튼 콜백은 `HeadquartersUILogic` facade가 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 언어·오디오·감소 모션 설정은 `HeadquartersSettingsSupportLogic`, 버튼 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구는 `HeadquartersChampionsPresenterLogic`, HOME 리그 순위표는 `HeadquartersLeaguePresenterLogic`이 소유한다. 감소 모션은 `Resources.displaySettings`에 저장하고 `audioSettings`에 섞지 않는다.
 
-2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 설정(160×88)을 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시설 버튼 아래에 이벤트·목표·안내·운영을 같은 디자인으로 배치한다. 하단은 정비하기·탐험하기·이적시장·상점·스카우트·우편함의 216×96 버튼 6개다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
+2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 이벤트·우편·설정 아이콘(각 88×88)을 왼쪽부터 순서대로 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시설 버튼 아래에는 안내·운영을 유지하고, 이벤트는 헤더로, 목표(임무/업적)는 하단으로 옮긴다. 현재 하단은 정비하기·탐험하기·이적시장·상점·스카우트·임무 버튼 6개다. 임무는 이전 우편함의 234×120 타일 모양을 유지하며 기존 임무/업적 화면을 연다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
 
 2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 13개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, ShopUI, TransferMarketUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 계획서의 버튼 재편·탭 이동·색상 변경은 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다.
 
-M등급 예외: 우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부 1920×1080·배경 2048×1152로 복원하므로 전체 시설 관리는 L을 유지한다.
+M등급 예외: 이벤트(`LiveOpsEventBoardUI`)·설정(`HeadquartersUI/SettingsRoot`)·임무(`QuestAchievementUI`)·우편함(`MailboxUI`)과 스카우트(`FacilityManagementUI`의 `SCOUT` 모드)는 중앙 1720×900으로 표시하며 배경 LocalScale은 1이다. 기존 내부 계층·좌표를 보존하고 창 UIScale로 비례 조정한다. 우편함 ScreenRoot/Dim/SafeArea의 전체 Stretch는 유지한다. 시설 UI의 `SetOpenMode`는 SCOUT 진입 시 M 크기를 적용하고 ALL 전환 시 L 내부 1920×1080·배경 2048×1152로 복원하므로 전체 시설 관리는 L을 유지한다.
 
 화면 전환 효과: L·M·S 크기와 무관하게 일반 화면 교체는 `UITransitionLogic`의 `PREPARING → CROSS_FADING`으로 처리한다. 기존 화면을 유지한 채 새 화면을 준비하고, `FADE_IN` 프리셋의 시간 동안 같은 진행률로 이전 알파 1→0·새 알파 0→1을 동시에 적용한다. 전환 중 두 루트의 입력을 잠그며, 완료·취소 시 이전 루트를 끄고 알파·입력을 복원한다. 등록된 화면의 ScreenRoot에는 CanvasGroup이 있어야 한다. 유지되는 본부 underlay와 동일 루트 재진입은 중복 페이드하지 않는다. 전체 일러스트 로딩은 최초 실행과 선택을 모두 마친 탐험 출발에서만 표시한다. `UITransitionRouteData`의 기존 preset/loadingMode 값은 일반 화면에 준비 화면을 다시 켜는 설정이 아니다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
 
 현재 HOME 상단은 `숫자 레벨과 경험치 링 → 탐험대 마크 → 탐험대 이름 → 대각선 세 줄 설정 버튼` 순서다. `원정대 운영실` 제목을 이 위치에 표시하지 않는다. 링은 현재 레벨 XP 비율을 표시하고, 설정 버튼은 기존 이름·마크 편집으로 연결한다. 아래 2026-09-06 배치 수치와 2026-09-07 확대 기록은 기반 배치의 이력이며, 상단 헤더와 `QuestAchievementUI`의 현재 예외를 재생성 시 함께 적용해야 한다.
 
-M 창 중첩: 본부에서 OPEN_SCOUT·OPEN_MAILBOX 진입 시 본부를 배경으로 유지하고 CanvasGroup.Interactable만 잠근다. 활성 루트는 2개이고 입력 소유자는 M 창 하나다. 닫기·다른 L 화면 전환 시 보존 상태와 입력 잠금을 해제한다. 우편함 GroupOrder는 19로 본부(17) 위에 표시한다.
+M 창 중첩: 임무(QuestAchievementUI)는 중앙 1720×900, 배경 LocalScale 1이다. 본부에서 OPEN_SCOUT·OPEN_MAILBOX·OPEN_OBJECTIVES·OPEN_LIVEOPS·OPEN_SETTINGS 진입 시 본부를 배경으로 유지하고 CanvasGroup.Interactable만 잠근다. 활성 루트는 2개이고 입력 소유자는 M 창 하나다. 닫기·다른 L 화면 전환 시 보존 상태와 입력 잠금을 해제한다. GroupOrder는 Maker에서 정규화될 수 있으므로 진입 시 _UILogic의 실제 sibling 순서를 확인해 M 창 그룹을 본부 바로 앞으로 올린다. 임무·스카우트·우편함·이벤트·설정 모두 동일하게 적용하며, 닫으면 본부 입력을 복구한다. 설정은 HeadquartersUI/SettingsRoot를 ScreenRoot의 형제 루트로 분리하여 본부 입력 잠금의 영향을 받지 않는다. SETTINGS와 LIVEOPS 창도 M(1720×900, 배경 LocalScale 1) 규격이다. OPEN_SETTINGS는 기존 언어·오디오·감소 모션 설정 소유자를 재사용하며, 언어 변경 후에도 팝업을 유지한다. 설정 아이콘은 테두리 없는 생성 톱니바퀴로 교체했다. 재생성 후 patch_home_popups.cjs를 적용한다.
 
 
 ### 2.1 HOME 리그 순위표 패널
@@ -408,7 +408,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 8. 마지막에는 Maker를 Edit mode로 종료한다.
 
 
-본부 배경 복귀: 스카우트·우편함 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. 이 경로는 HeadquartersUILogic.Open 및 PrepareScreenEnter를 호출하지 않으며 기존 본부 섹션을 보존한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
+본부 배경 복귀: 스카우트·우편함·임무·이벤트·설정 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. State가 입력 소유권을 복원한 뒤 Coordinator가 HeadquartersUILogic.Open("HOME")으로 새 조회 방문을 시작한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
 
 
 스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.
@@ -458,7 +458,7 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 월정액 결산은 하단 기본 메소 확정 뒤 작은 `x1.5` 표시와 0.85초 추가 카운트업을 재생하고 기존 상단 메소 HUD 비행 연출을 이어간다. 월정액 구매는 상점 CASH 탭에서 월드코인으로 처리하며 미등록 상품은 판매 준비 중으로 표시한다.
 
 ### QuestAchievementUI 팝업 예외 (2026-09-10)
-기존 L형 전체 화면 확대 규칙에서 `QuestAchievementUI`를 제외한다. 현재 창은 1480×800, 중심 (0, -40), 배율 1이며 `build_objectives_ui.cjs`가 재생성을 담당한다. 상단 일일임무/업적 탭, 왼쪽 304×550 요약, 오른쪽 1080×550 재활용 스크롤 목록, 하단 상태/모두 받기로 구성한다. 업적 행 아래 540px 게이지는 현재값/목표값 비율로 채우고 텍스트 수치도 함께 표시한다. 기존 `Detail/ProgressBar`와 분리 상세 패널은 사용하지 않는다. 보상 버튼을 누르면 공용 안내 팝업으로 미리보기한다.
+기존 L형 전체 화면 확대 규칙에서 `QuestAchievementUI`를 제외한다. 내부 디자인 좌표는 1480×800을 유지하되, 현재 표시 크기는 M등급 1720×900, 중심 (0, 0)이다. `build_objectives_ui.cjs`가 재생성 후 `patchMissionWindow()`로 M 크기를 적용한다. 본부에서 열면 본부를 뒤에 유지하고 임무 창만 입력을 받는다. 상단 일일임무/업적 탭, 왼쪽 304×550 요약, 오른쪽 1080×550 재활용 스크롤 목록, 하단 상태/모두 받기로 구성한다. 업적 행 아래 540px 게이지는 현재값/목표값 비율로 채우고 텍스트 수치도 함께 표시한다. 기존 `Detail/ProgressBar`와 분리 상세 패널은 사용하지 않는다. 보상 버튼을 누르면 공용 안내 팝업으로 미리보기한다.
 
 ### 수동 탐험 하단 기록과 흔적 표시
 

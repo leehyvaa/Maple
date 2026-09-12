@@ -168,3 +168,9 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
 
 - 탐험대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
+
+## 본부 헤더 아이콘 (2026-09-12)
+
+원본: `SourceAssets/Home_Navigation_20260912/`. 이벤트 `2532d84c76374be680b06a000df602c4`, 우편 `d78f512b28fe41408256606cd3b5b1cf`은 생성 이미지 등록본이며 설정 `9f77afb7bf01465aad58e2f554f0f82f`도 생성 이미지 등록본이다. 설정 원본은 `settings.png`이며 사각 받침 없이 투명 배경에 톱니바퀴만 표시한다. 적용은 `tools/msw/builders/patch_home_navigation_icons.cjs`에서 관리한다. 상단 이벤트→우편→설정, 하단 마지막 임무 배치를 유지한다.
+
+그룹 월드이므로 생성 아이콘은 그룹 `D3vBO` 보관함 소유여야 한다. 개인 보관함 RUID는 이 월드에서 Unauthorized가 발생한다. 아이콘의 PreserveSprite는 None으로 원본의 바깥쪽 pivot이 UI 위치를 밀지 않게 한다.

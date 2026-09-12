@@ -237,3 +237,8 @@ if (rechIdx >= 0) {
 b.write('ui/HeadquartersUI.ui');
 console.log('HQ_LAYOUT entities=' + b.listEntities().length);
 require('./patch_expedition_header.cjs').patchExpeditionHeader();
+
+// Keep the current home navigation after regenerating the base layout.
+require("./patch_home_navigation_icons.cjs").patchHomeNavigationIcons();
+
+require("./patch_home_popups.cjs").patchHomePopups();
