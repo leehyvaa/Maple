@@ -306,6 +306,24 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		if not isvalid(self.EquipmentGridView) or not isvalid(self.EquipmentGridSlot1) then
 			return
 		end
+		local sameCategory = self.EquipmentGridSlots ~= nil and self.EquipmentGridCategory == (category or "")
+		local sameLayout = sameCategory and self:SupportGrowthSlotLayoutEquals(self.EquipmentGridSlots, slots or {})
+		if sameLayout and self.EquipmentGridView.TotalCount == #(slots or {}) then
+			-- Keep the native recycled cells and scroll offset for count/stat/selection-only updates.
+			self.OnEquipmentSelected = onSelected
+			self.EquipmentGridSlots = _MasterDataValueLogic:CopyValue(slots or {})
+			local visibleCount = 0
+			for index, entity in pairs(self.EquipmentVisibleByIndex or {}) do
+				if isvalid(entity) then
+					_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, self.EquipmentGridSlots[index])
+					visibleCount += 1
+				end
+			end
+			self:SupportScheduleEquipmentReveal()
+			log("DE-MAINT EQUIPMENT_GRID_UPDATED total=" .. tostring(#self.EquipmentGridSlots)
+				.. " visible=" .. tostring(visibleCount) .. " fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
+			return
+		end
 		self:SupportResetVisibleCache(true)
 		self.OnEquipmentSelected = onSelected
 		self.EquipmentGridSlots = _MasterDataValueLogic:CopyValue(slots or {})
@@ -341,7 +359,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		end
 		self.EquipmentGridView.TotalCount = #self.EquipmentGridSlots
 		self.EquipmentFullRefreshCount += 1
-		self.EquipmentGridView:Refresh(true, true)
+		self.EquipmentGridView:Refresh(not sameCategory, true)
 		self:SupportScheduleEquipmentReveal()
 		log("DE-MAINT EQUIPMENT_GRID_READY total=" .. tostring(#self.EquipmentGridSlots)
 			.. " virtualized=true fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))

@@ -363,7 +363,15 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			collapseTurn = source.collapseTurn or 0,
 			closureWarningTicks = source.closureWarningTicks or 0,
 			closureUnstableTicks = source.closureUnstableTicks or 0,
-			collapseActive = source.collapseActive == true,
+			invasionActive = source.invasionActive == true,
+			invasionStartTick = source.invasionStartTick or 0,
+			erosionRevision = source.erosionRevision or 0,
+			erodedNodes = self:CopyClientSafe(source.erodedNodes),
+			dimensionalInvader = source.dimensionalBoss ~= nil and {
+				nodeId = source.dimensionalBoss.nodeId or "", active = source.dimensionalBoss.active == true,
+				defeated = source.dimensionalBoss.defeated == true,
+				hpPercent = math.floor(math.max(0, source.dimensionalBoss.hp or 0) * 100
+					/ math.max(1, source.dimensionalBoss.maxHp or 100)) } or nil,
 			centralGateOpen = source.centralGateOpen == true,
 			portsUsed = source.portsUsed or { schemaVersion = 1 },
 			closedEdges = source.closedEdges or { schemaVersion = 1 },

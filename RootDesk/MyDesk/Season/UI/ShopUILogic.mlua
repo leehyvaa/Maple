@@ -595,7 +595,8 @@ script ShopUILogic extends Logic
 		if isvalid(self.ConfirmPayBalance) then
 			self.ConfirmPayBalance.Entity.Enable = not isWorldShop
 			self.ConfirmPayBalance.Text = self:CurrencyCopy(product.currencyKey)
-				.. " " .. tostring(self:PayBalance(product))
+				.. " " .. tostring(self:PayBalance(product)) .. " → "
+				.. tostring(self:PayBalance(product) - totalPrice)
 		end
 		self.ConfirmPrice.Text = product.purchaseAvailable == false
 			and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
@@ -789,15 +790,17 @@ script ShopUILogic extends Logic
 		self.CashTabButton.Enable = not self.PurchaseInFlight
 		self.SupplyTabButton.Enable = not self.PurchaseInFlight
 		self.ChargeTabButton.Enable = not self.PurchaseInFlight
-		self.CashTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "CASH"
-			and _PresentationCopyCatalogLogic:Text("ui.shop.019")
-			or _PresentationCopyCatalogLogic:Text("ui.shop.020")
-		self.SupplyTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "SUPPLY"
-			and _PresentationCopyCatalogLogic:Text("ui.shop.021")
-			or _PresentationCopyCatalogLogic:Text("ui.shop.022")
-		self.ChargeTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "CHARGE"
-			and _PresentationCopyCatalogLogic:Text("ui.shop.038")
-			or _PresentationCopyCatalogLogic:Text("ui.shop.039")
+		local tabs = {self.CashTabButton, self.SupplyTabButton, self.ChargeTabButton}
+		local categories = {"CASH", "SUPPLY", "CHARGE"}
+		local copyKeys = {"ui.shop.020", "ui.shop.022", "ui.shop.039"}
+		for i, tab in ipairs(tabs) do
+			local selected = self.Category == categories[i]
+			tab.Entity.SpriteGUIRendererComponent.Color = selected
+				and Color(0.961, 0.773, 0.192, 1) or Color(0.227, 0.282, 0.408, 1)
+			tab.Entity.TextGUIRendererComponent.FontColor = selected
+				and Color(0.169, 0.184, 0.227, 1) or Color(1, 0.973, 0.902, 1)
+			tab.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(copyKeys[i])
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -829,6 +832,17 @@ script ShopUILogic extends Logic
 				bonusText.Entity.Enable = showFirstPurchaseBonus
 			end
 			if visible then
+				local iconFrame = button.Entity:GetChildByName("IconFrame")
+				if isvalid(iconFrame) then
+					local icon = iconFrame:GetChildByName("Icon")
+					local itemId = tostring(product.grantItemId or "")
+					if itemId == "" and product.category == "CHARGE" then itemId = "dimension_crystal" end
+					local ruid = _GrowthItemCatalogLogic:ItemIconRuid(_GrowthItemCatalogLogic:GetSnapshot(), itemId)
+					if isvalid(icon) then
+						icon.Enable = ruid ~= nil and ruid ~= ""
+						if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+					end
+				end
 				nameText.Text = self:ProductCopy(product, "name")
 				if product.category == "CHARGE" then
 					descText.Text = ""

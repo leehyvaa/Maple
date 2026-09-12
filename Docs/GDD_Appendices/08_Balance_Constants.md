@@ -363,7 +363,9 @@
 | 평균 체력 20~24 | 80% |
 | 평균 체력 25 이상 | 70% |
 
-## 탈출/폐쇄/붕괴
+## 탈출/폐쇄/차원 침략
+
+차원 침략 수치는 ExplorationNumericRuleData가 소유합니다: INVASION_CHANCE_BP=100(탐험당 1%), INVASION_TRIGGER_TICK_RANGE=20, INVASION_EROSION_INTERVAL_TICKS=30, INVASION_MONSTER_STAT_BP=15000, INVASION_ELITE_CHANCE_BP=2000, INVASION_FRAGMENT_EXCHANGE_COST=100. MonsterDropData는 침략 몬스터 5%·파편 3/5/10/15개, 보스 차원 결정 1개 확정을 소유합니다. 보스 처치 후에도 침식은 지속됩니다.
 
 | 키 | 값 |
 |----|---:|
@@ -377,15 +379,8 @@
 | `CLOSURE_WARNING_TICKS_BEFORE` | 80 |
 | `CLOSURE_UNSTABLE_TICKS_BEFORE` | 40 |
 | `CLOSURE_UNSTABLE_SUPPLY_INCREASE` | +50% |
-| `DUNGEON_COLLAPSE_RATE_NORMAL` | 1% 이하 |
-| `COLLAPSE_IDLE_FORCE_MOVE_TICKS` | 30 (붕괴 중 미이동 정체 시 강제 무작위 이동) |
-| `COLLAPSE_MINING_RARE_CHANCE_MULTIPLIER` | 3 (붕괴 중 광산 채광 희귀 자원 확률 3배) |
-| `COLLAPSE_ESCAPE_EXP_MULTIPLIER` | 2 (붕괴 중 긴급 탈출 경험치 2배) |
-| `COLLAPSE_AI_COOP_BONUS` | +50%p |
-| `COLLAPSE_AI_COOP_MIN` | 80% |
-| `COLLAPSE_AI_COOP_MAX` | 95% |
 
-## 차원 보스 및 몬스터 팩 밸런스
+## 차원 침략자 및 몬스터 팩 밸런스
 
 | 키 | 값 | 설명 |
 |----|---:|------|
@@ -393,27 +388,18 @@
 | `DUNGEON_NORMAL_MONSTER_COUNT_MAX` | 4 | 평상시 일반 몬스터 노드 최대 등장 개체 수 (단일 종 팩) |
 | `DUNGEON_ELITE_MINION_COUNT_MIN` | 2 | 평상시 엘리트 노드 최소 일반 미니언 수 |
 | `DUNGEON_ELITE_MINION_COUNT_MAX` | 2 | 평상시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 2) |
-| `DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MIN` | 5 | 붕괴 시 일반 몬스터 노드 최소 등장 개체 수 |
-| `DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MAX` | 5 | 붕괴 시 일반 몬스터 노드 최대 등장 개체 수 (다품종 혼합 팩) |
-| `DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MIN` | 4 | 붕괴 시 엘리트 노드 최소 일반 미니언 수 |
-| `DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MAX` | 4 | 붕괴 시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 4) |
-| `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 보스 HP 배율 (250%) |
-| `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 보스 물리 공격력 배율 (160%) |
-| `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 보스 마법 공격력 배율 (160%) |
-| `DIMENSIONAL_BOSS_DEFENSE_FLAT` | 12 | 차원 보스 방어력 고정 추가 |
-| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 보스 일반 마법 방어력(`resist`) 고정 추가. 4속성 저항과 별개 |
-| `DIMENSIONAL_BOSS_PHYSICAL_REDUCTION_BONUS_BP` | 1200 | 차원 보스 물리 피해감소 추가 (+12%p) |
-| `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 보스 마법 피해감소 추가 (+12%p) |
-| `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 보스 물리 관통 (+10%p) |
-| `DIMENSIONAL_BOSS_MAGIC_PENETRATION_BP` | 1000 | 차원 보스 마법 관통 (+10%p) |
-| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 1000 | 차원 보스 최대 회피 상한 (10%p) |
-| `DIMENSIONAL_BOSS_DODGE_BONUS_BP` | 500 | 차원 보스 회피 보너스 (+5%p) |
-| `DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP` | 8000 | 차원 보스 패턴 쿨다운 배율 (80%) |
-| `MANUAL_ITEM_DIMENSIONAL_BOSS_UNITS` | 40 | 차원 보스 처치 마나석 화물 기본 단위 |
-| `MANUAL_DIMENSIONAL_BOSS_RESOURCE_SCORE` | 416 | 차원 보스 처치 자원 기본 점수 |
-| `MANUAL_DIMENSIONAL_BOSS_RARE_RESOURCE` | 4 | 차원 보스 처치 희귀 자원 기본 개수 |
-| `MANUAL_DIMENSIONAL_BOSS_SKILL_STONE_BONUS_BP` | 4000 | 차원 보스 처치 스킬스톤 드롭 보너스 (+40%p) |
-| `MANUAL_DIMENSIONAL_BOSS_EQUIPMENT_BONUS_BP` | 4000 | 차원 보스 처치 장비 드롭 보너스 (+40%p) |
+| `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 침략자 HP 배율 (250%) |
+| `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 침략자 물리 공격력 배율 (160%) |
+| `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 침략자 마법 공격력 배율 (160%) |
+| `DIMENSIONAL_BOSS_DEFENSE_FLAT` | 12 | 차원 침략자 방어력 고정 추가 |
+| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 침략자 일반 마법 방어력(`resist`) 고정 추가. 4속성 저항과 별개 |
+| `DIMENSIONAL_BOSS_PHYSICAL_REDUCTION_BONUS_BP` | 1200 | 차원 침략자 물리 피해감소 추가 (+12%p) |
+| `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 침략자 마법 피해감소 추가 (+12%p) |
+| `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 침략자 물리 관통 (+10%p) |
+| `DIMENSIONAL_BOSS_MAGIC_PENETRATION_BP` | 1000 | 차원 침략자 마법 관통 (+10%p) |
+| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 1000 | 차원 침략자 최대 회피 상한 (10%p) |
+| `DIMENSIONAL_BOSS_DODGE_BONUS_BP` | 500 | 차원 침략자 회피 보너스 (+5%p) |
+| `DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP` | 8000 | 차원 침략자 패턴 쿨다운 배율 (80%) |
 
 ## 던전 테마
 

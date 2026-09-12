@@ -396,7 +396,12 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectNextSimulationActor(table runIn, integer maxAdvanceSteps)
+		-- Selects an actor only while no invasion battle awaits player presentation.
 		local run = runIn
+		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+			run.stopReason = "REPLAY"
+			return nil
+		end
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local guard = 0
 		while guard < maxAdvanceSteps do
@@ -478,6 +483,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+				run.stopReason = "REPLAY"
+				return nil
+			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
 				return nil
 			end
@@ -487,7 +496,12 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectNextActingParty(table runIn, integer maxAdvanceSteps)
+		-- Selects an actor only while no invasion battle awaits player presentation.
 		local run = runIn
+		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+			run.stopReason = "REPLAY"
+			return nil
+		end
 		-- Implements the SelectNextActingParty responsibility behind the manual exploration facade.
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
@@ -518,6 +532,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+				run.stopReason = "REPLAY"
+				return nil
+			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
 				return nil
 			end
@@ -527,7 +545,12 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectNextRivalParty(table runIn)
+		-- Selects an actor only while no invasion battle awaits player presentation.
 		local run = runIn
+		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+			run.stopReason = "REPLAY"
+			return nil
+		end
 		-- Implements the SelectNextRivalParty responsibility behind the manual exploration facade.
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local actionGaugeGuard = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_GUARD")
@@ -555,6 +578,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 			guard += 1
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
+			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+				run.stopReason = "REPLAY"
+				return nil
+			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
 				return nil
 			end

@@ -149,7 +149,11 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		local kind = slot.kind or ""
-		if kind == "SKILL_STONE" then
+		if kind == "DIMENSION_FRAGMENT" then
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.dimension_exchange_pending")
+			_GameRequestBridgeCharacterLogic:RequestExchangeDimensionFragments(bridge, "ui-dimension-fragment-" .. _UtilLogic:NewGuid())
+			return { handled = true }
+		elseif kind == "SKILL_STONE" then
 			local payload = slot.actionPayload or {}
 			local skillId = payload.skillId or ""
 			if skillId == "" then

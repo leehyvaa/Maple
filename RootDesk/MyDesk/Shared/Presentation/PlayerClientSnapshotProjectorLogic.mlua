@@ -191,6 +191,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			specialFormations = squadData.specialFormations,
 			squadDataVersion = squadData.dataVersion, activeRun = runData,
 			gold = resourceData.gold, wallet = resourceData.wallet,
+			dimensionFragmentExchangeCost = _ExplorationRuleCatalogLogic:GetInteger("INVASION_FRAGMENT_EXCHANGE_COST"),
 			energy = resourceData.energy,
 			audioSettings = self:CopyValue(resourceData.audioSettings or {
 				schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }),
@@ -259,6 +260,24 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 					finalPhysicalReductionBp = math.min(reductionCapBp, math.max(0, totalPhysical)),
 					finalMagicReductionBp = math.min(reductionCapBp, math.max(0, totalMagic)), capBp = reductionCapBp
 				}
+				-- The maintenance sheet shares the combat unit's derived-stat calculation.
+				local derived = _HeadlessCombatUnitTargetLogic:BuildPartyUnitDerivedCombatStats(
+					snapshot, snapshot.stats or {}, equipment, {}, 1,
+					_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"),
+					_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"),
+					_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
+					_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
+					_CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP"),
+					_CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP"),
+					_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP"))
+				local detail = combatDetails[character.characterId]
+				detail.practicalStats = snapshot.stats or {}
+				detail.derivedStats = derived
+				for _, statKey in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+					local value = math.max(0, tonumber(detail.practicalStats[statKey]) or 0)
+					combatDetails.radarScaleMax = math.max(combatDetails.radarScaleMax or 20,
+						math.ceil(value / 10) * 10)
+				end
 			end
 		end
 		return projectedCharacters

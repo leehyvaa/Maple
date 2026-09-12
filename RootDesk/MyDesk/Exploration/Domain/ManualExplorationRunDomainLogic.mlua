@@ -111,7 +111,7 @@ script ManualExplorationRunDomainLogic extends Logic
 				maxHp = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")),
 				nodeId = "", triggerIds = { schemaVersion = 1 },
 				triggerEvents = { schemaVersion = 1 }, triggerNodes = { schemaVersion = 1 } },
-			collapseActive = false,
+			invasionActive = false,
 			bossSession = { schemaVersion = 2, status = "IDLE",
 				maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES"),
 				durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS"),
@@ -485,7 +485,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			local dimMobility = dimensional.mobility or 6
 			dimensional.actionGauge = math.min(gaugeMax, (dimensional.actionGauge or 0) + dimMobility)
 		end
-		_ManualExplorationEnvironmentDomainLogic:CheckCollapseIdleForcedRelocation(run)
+		_DimensionalInvasionDomainLogic:Advance(run)
 		return { ok = true, timeout = false }
 	end
 
@@ -502,6 +502,10 @@ script ManualExplorationRunDomainLogic extends Logic
 		if actingParty.actionGauge == nil then
 			actingParty.actionGauge = gaugeReady
 		end
+		if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+			run.stopReason = "REPLAY"
+			return { ok = true, code = "OK", ready = false, interrupted = true }
+		end
 		local guard = 0
 		-- A frozen acting party cannot charge, so the plain "until gauge is ready" loop would only burn
 		-- guardMax ticks and return unready. Keep ticking while it is frozen OR still short of READY; the
@@ -514,6 +518,10 @@ script ManualExplorationRunDomainLogic extends Logic
 				if not Environment:IsPublishedPlay() then log("DE-MANUAL CLOSURE_GAUGE_CUTOFF party=" .. tostring(actingParty.partyId)
 					.. " tick=" .. tostring(run.elapsedTicks)) end
 				return { ok = false, code = "DUNGEON_TIMEOUT", ready = false }
+			end
+			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+				run.stopReason = "REPLAY"
+				return { ok = true, code = "OK", ready = false, interrupted = true }
 			end
 		end
 		local isReady = (actingParty.actionGauge or 0) >= gaugeReady

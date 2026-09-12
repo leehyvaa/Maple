@@ -3,81 +3,53 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenMiniGame(any facade, string miniGameKind)
+		-- Resets the previous session before entering one of the four activity interactions.
 		local facadeView = facade
+		_ManualExplorationMiniGameTimingLogic:Cancel()
+		if facadeView.MiniGameTimerId > 0 then _TimerService:ClearTimer(facadeView.MiniGameTimerId) end
+		facadeView.MiniGameTimerId = 0
 		facadeView.MiniGameKind = miniGameKind
 		facadeView.MiniGameElapsed = 0
 		facadeView.MiniGameHits = 0
 		facadeView.MiniGameDragLogged = false
-		facadeView.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
+		facadeView.MiniGameValue = 0
 		facadeView.MiniGameDirection = 1
 		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameView(facadeView.ActiveActivity, miniGameKind)
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameView(dto, facadeView.MiniGamePopup, facadeView.MiningPanel,
 			facadeView.LockPanel, facadeView.SpikePanel, facadeView.ArrowPanel, facadeView.MiniGameActionButton,
 			facadeView.MiniGameTitle, facadeView.MiniGameInstruction, facadeView.MiniGameScore)
+		local steps = _ManualExplorationMiniGameTimingLogic:FindPart("Steps")
+		if isvalid(steps) then steps.Enable = miniGameKind == "MINING" or miniGameKind == "LOCKPICK" end
+		_ManualExplorationMiniGameTimingLogic:SetProgress(0)
+		_ManualExplorationMiniGameTimingLogic:SetLabel("RoundText", "")
+		_ManualExplorationMiniGameTimingLogic:SetLabel("FeedbackText", "")
+		_ManualExplorationMiniGameTimingLogic:SetLabel("InputHint", _PresentationCopyCatalogLogic:Text(
+			(miniGameKind == "MINING" or miniGameKind == "LOCKPICK")
+				and "ui.minigame.input_hint_timing" or "ui.minigame.input_hint_drag"))
 		local actionRate = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_ACTION_PLAY_RATE")
 		facadeView:PlayAvatarCustomAction(facadeView.GatherGuardian, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
 		facadeView:PlayAvatarCustomAction(facadeView.GatherScout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
 		facadeView:PlayAvatarCustomAction(facadeView.GatherMage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, actionRate)
-		if miniGameKind == "MINING" then
-			self:StartNeedleTimer(facade, facadeView.MiningNeedle)
-		elseif miniGameKind == "LOCKPICK" then
-			self:StartNeedleTimer(facade, facadeView.LockNeedle)
+		if miniGameKind == "MINING" or miniGameKind == "LOCKPICK" then
+			_ManualExplorationMiniGameTimingLogic:Begin()
 		elseif miniGameKind == "SPIKE_PATH" then
-			facadeView.SpikePathStep = 1
-			local cursorStart = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("SPIKE_CURSOR_START", "CURSOR")
-			if cursorStart == nil then
-				return
-			end
-			facadeView.SpikeCursor.UITransformComponent.anchoredPosition = Vector2(cursorStart.x, cursorStart.y)
-			self:SetSpikeCellsRevealed(true)
-			facadeView.MiniGameTimerId = _TimerService:SetTimerOnce(function()
-				facadeView.MiniGameTimerId = 0
-				if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.MiniGameKind == "" then
-					return
-				end
-				self:SetSpikeCellsRevealed(false)
-				facadeView.MiniGameInstruction.Text = _PresentationCopyCatalogLogic:Text("ui.manual.124")
-			end, dto.revealSeconds)
+			_ManualExplorationMiniGameHazardLogic:InitializeSpike(facade)
 		elseif miniGameKind == "ARROW_DODGE" then
-			local playerStart = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("ARROW_PLAYER_START", "PLAYER")
-			if playerStart == nil then
-				return
-			end
-			facadeView.ArrowPlayer.UITransformComponent.anchoredPosition = Vector2(playerStart.x, playerStart.y)
-			self:StartArrowTimer(facade)
+			_ManualExplorationMiniGameHazardLogic:InitializeArrow(facade)
 		end
+		log("DE-MINIGAME OPEN kind=" .. miniGameKind .. " visible=" .. tostring(facadeView.MiniGamePopup.EnabledInHierarchy))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartNeedleTimer(any facade, Entity needleIn)
-		local needle = needleIn
-		local facadeView = facade
-		local senseBp = facadeView.ActiveActivity ~= nil and (facadeView.ActiveActivity.senseModifierBp or 0) or 0
-		local previous = _UtilLogic.ElapsedSeconds
-		facadeView.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
-			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.MiniGameKind == "" then
-				_TimerService:ClearTimer(facadeView.MiniGameTimerId)
-				facadeView.MiniGameTimerId = 0
-				return
-			end
-			local now = _UtilLogic.ElapsedSeconds
-			local frame = _ManualExplorationMiniGameMotionLogic:StepNeedle(facadeView.MiniGameValue,
-				facadeView.MiniGameDirection, now - previous, senseBp)
-			previous = now
-			facadeView.MiniGameValue = frame.value
-			facadeView.MiniGameDirection = frame.direction
-			needle.UITransformComponent.anchoredPosition = frame.position
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		-- Preserves the compatibility entry point for the new multi-check sequence.
+		_ManualExplorationMiniGameTimingLogic:Begin()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnMiniGameAction(any facade)
-		local facadeView = facade
-		if facadeView.MiniGameKind ~= "MINING" and facadeView.MiniGameKind ~= "LOCKPICK" then
-			return
-		end
-		self:CompleteMiniGame(facade, _ManualExplorationMiniGameMotionLogic:ScoreNeedle(facadeView.MiniGameKind,
-			facadeView.MiniGameValue, facadeView.ActiveActivity))
+		-- Button and keyboard input share one edge-triggered timing judge.
+		_ManualExplorationMiniGameTimingLogic:Press()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -87,143 +59,62 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnSpikeTouchDown(any facade, UITouchDownEvent event)
-		local facadeView = facade
-		facadeView.SpikePathStep = 1
-		local cursorStart = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("SPIKE_CURSOR_START", "CURSOR")
-		if cursorStart ~= nil then
-			facadeView.SpikeCursor.UITransformComponent.anchoredPosition = Vector2(cursorStart.x, cursorStart.y)
-		end
+		-- Routes the authored touch handler through the current hazard sequence.
+		_ManualExplorationMiniGameHazardLogic:OnSpikeTouchDown(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnSpikeDrag(any facade, UITouchDragEvent event)
-		local facadeView = facade
-		if facadeView.MiniGameKind ~= "SPIKE_PATH" or facadeView.MiniGameTimerId > 0 then
-			return
-		end
-		if not facadeView.MiniGameDragLogged then
-			facadeView.MiniGameDragLogged = true
-			log("DE-MINIGAME DRAG_START kind=SPIKE_PATH touchId=" .. tostring(event.TouchId))
-		end
-		local projection = _ManualExplorationMiniGameMotionLogic:ProjectSpikeDrag(event.TouchPoint,
-			facadeView.SpikePanel.UITransformComponent, facadeView.SpikePathStep)
-		facadeView.SpikeCursor.UITransformComponent.anchoredPosition = projection.position
-		facadeView.SpikePathStep = projection.step
-		if projection.text ~= "" then
-			facadeView.MiniGameScore.Text = projection.text
-		end
-		if projection.complete then
-			self:CompleteMiniGame(facade, math.floor(facadeView.ActiveActivity ~= nil
-				and facadeView.ActiveActivity.displayUnits ~= nil
-				and (facadeView.ActiveActivity.displayUnits.minigameScoreMax or 0)
-				or 0))
-		end
+		-- Routes the authored touch handler through the current hazard sequence.
+		_ManualExplorationMiniGameHazardLogic:OnSpikeDrag(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnSpikeTouchUp(any facade, UITouchUpEvent event)
-		local facadeView = facade
-		local routeCount = _ManualExplorationPresentationCatalogLogic:GetPatternCount("SPIKE_ROUTE")
-		if facadeView.MiniGameKind == "SPIKE_PATH" and facadeView.SpikePathStep < routeCount and facadeView.MiniGameTimerId == 0 then
-			local minimum = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_INCOMPLETE_MIN_SCORE")
-			local perStep = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_STEP_SCORE")
-			self:CompleteMiniGame(facade, math.max(minimum, facadeView.SpikePathStep * perStep))
-		end
+		-- Routes the authored touch handler through the current hazard sequence.
+		_ManualExplorationMiniGameHazardLogic:OnSpikeTouchUp(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnArrowTouchDown(any facade, UITouchDownEvent event)
-		local facadeView = facade
-		if facadeView.MiniGameKind ~= "ARROW_DODGE" then
-			return
-		end
-		if not facadeView.MiniGameDragLogged then
-			facadeView.MiniGameDragLogged = true
-			log("DE-MINIGAME DRAG_START kind=ARROW_DODGE touchId=" .. tostring(event.TouchId))
-		end
-		self:MoveArrowPlayer(facade, event.TouchPoint)
+		-- Routes the authored touch handler through the current hazard sequence.
+		_ManualExplorationMiniGameHazardLogic:OnArrowTouchDown(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnArrowDrag(any facade, UITouchDragEvent event)
-		local facadeView = facade
-		if facadeView.MiniGameKind ~= "ARROW_DODGE" then
-			return
-		end
-		if not facadeView.MiniGameDragLogged then
-			facadeView.MiniGameDragLogged = true
-			log("DE-MINIGAME DRAG_START kind=ARROW_DODGE touchId=" .. tostring(event.TouchId))
-		end
-		self:MoveArrowPlayer(facade, event.TouchPoint)
+		-- Routes the authored touch handler through the current hazard sequence.
+		_ManualExplorationMiniGameHazardLogic:OnArrowDrag(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void MoveArrowPlayer(any facade, Vector2 touchPoint)
-		local facadeView = facade
-		facadeView.ArrowPlayer.UITransformComponent.anchoredPosition =
-			_ManualExplorationMiniGameMotionLogic:ProjectArrowPlayer(touchPoint, facadeView.ArrowPanel.UITransformComponent)
+		-- Keeps the public touch projection entry point.
+		_ManualExplorationMiniGameHazardLogic:MoveArrowPlayer(facade, touchPoint)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnArrowTouchUp(any facade, UITouchUpEvent event)
-		local facadeView = facade
-		if facadeView.MiniGameKind ~= "ARROW_DODGE" then
-			return
-		end
+		-- Routes the authored touch handler through the current hazard sequence.
+		_ManualExplorationMiniGameHazardLogic:OnArrowTouchUp(facade, event)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartArrowTimer(any facade)
-		local facadeView = facade
-		local round = _ManualExplorationMiniGameMotionLogic:BuildArrowRound(facadeView.ActiveActivity)
-		local previous = _UtilLogic.ElapsedSeconds
-		facadeView.MiniGameElapsed = 0
-		for index = 1, round.arrowCount do
-			local arrow = facadeView:GetArrowEntity(index)
-			arrow.UITransformComponent.anchoredPosition = _ManualExplorationMiniGameMotionLogic:ArrowInitialPosition(index)
-		end
-		facadeView.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
-			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.MiniGameKind == "" then
-				_TimerService:ClearTimer(facadeView.MiniGameTimerId)
-				facadeView.MiniGameTimerId = 0
-				return
-			end
-			local now = _UtilLogic.ElapsedSeconds
-			local delta = now - previous
-			previous = now
-			facadeView.MiniGameElapsed += delta
-			local playerPosition = facadeView.ArrowPlayer.UITransformComponent.anchoredPosition
-			for index = 1, round.arrowCount do
-				local arrow = facadeView:GetArrowEntity(index)
-				local frame = _ManualExplorationMiniGameMotionLogic:StepArrow(index,
-					arrow.UITransformComponent.anchoredPosition, facadeView.MiniGameElapsed, round.speedRate, delta,
-					playerPosition)
-				if frame.hit then
-					facadeView.MiniGameHits += 1
-					facadeView.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.manual.129")
-						.. tostring(facadeView.MiniGameHits)
-						.. _PresentationCopyCatalogLogic:Text("ui.manual.130")
-				end
-				arrow.UITransformComponent.anchoredPosition = frame.position
-			end
-			if facadeView.MiniGameElapsed >= round.duration then
-				local scoreMax = math.max(0,
-					math.floor(facadeView.ActiveActivity ~= nil
-						and facadeView.ActiveActivity.displayUnits ~= nil
-						and (facadeView.ActiveActivity.displayUnits.minigameScoreMax or 0)
-						or 0))
-				self:CompleteMiniGame(facade, math.max(0, scoreMax - facadeView.MiniGameHits * round.hitPenalty))
-			end
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		-- Starts the warned arrow waves for the active scene.
+		_ManualExplorationMiniGameHazardLogic:StartArrowTimer(facade)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CompleteMiniGame(any facade, integer score)
+		-- Shows one result and submits only while the same activity still owns this timer.
 		local facadeView = facade
 		if facadeView.MiniGameKind == "" then
 			return
 		end
 		local resultKind = facadeView.MiniGameKind
+		local resultToken = facadeView.ActiveActivity ~= nil and facadeView.ActiveActivity.activityToken or ""
+		_ManualExplorationMiniGameTimingLogic:Cancel()
 		facadeView.MiniGameKind = ""
 		if facadeView.MiniGameTimerId > 0 then
 			_TimerService:ClearTimer(facadeView.MiniGameTimerId)
@@ -236,13 +127,22 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameResult(resultKind, score)
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, facadeView.MiniGameTitle,
 			facadeView.MiniGameInstruction, facadeView.MiniGameScore)
+		_ManualExplorationMiniGameTimingLogic:SetProgress(1)
+		_ManualExplorationMiniGameTimingLogic:SetLabel("FeedbackText", _PresentationCopyCatalogLogic:Text("ui.minigame.complete"))
 		local startedAt = _UtilLogic.ElapsedSeconds
 		local resultView = { ore1 = facadeView.Ore1, ore2 = facadeView.Ore2, ore3 = facadeView.Ore3, sealedChest = facadeView.SealedChest }
-		facadeView.ActivityTimerId = _TimerService:SetTimerRepeat(function()
+		if facadeView.ActivityTimerId > 0 then _TimerService:ClearTimer(facadeView.ActivityTimerId) end
+		local resultTimerId = 0
+		resultTimerId = _TimerService:SetTimerRepeat(function()
+			if facadeView.ActivityTimerId ~= resultTimerId then
+				_TimerService:ClearTimer(resultTimerId)
+				return
+			end
 			-- Do not gate submit on ScreenRoot.Enable: result flash can race a hide and silently
 			-- drop MINIGAME_COMPLETE (no reward summary, no activity log).
-			if not facadeView.SessionActive or facadeView.ActiveActivity == nil then
-				_TimerService:ClearTimer(facadeView.ActivityTimerId)
+			if not facadeView.SessionActive or facadeView.ActiveActivity == nil
+				or facadeView.ActiveActivity.activityToken ~= resultToken then
+				_TimerService:ClearTimer(resultTimerId)
 				facadeView.ActivityTimerId = 0
 				log_warning("DE-MINIGAME SUBMIT_ABORTED kind=" .. tostring(resultKind)
 					.. " session=" .. tostring(facadeView.SessionActive)
@@ -252,7 +152,7 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
 			_ManualExplorationActivityPresenterLogic:ApplyMiniGameResultProgress(resultKind, elapsed, dto, resultView)
 			if elapsed >= dto.submitSeconds then
-				_TimerService:ClearTimer(facadeView.ActivityTimerId)
+				_TimerService:ClearTimer(resultTimerId)
 				facadeView.ActivityTimerId = 0
 				local activityToken = facadeView.ActiveActivity ~= nil and (facadeView.ActiveActivity.activityToken or "") or ""
 				local scoreMax = math.max(0,
@@ -268,6 +168,7 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 					math.min(scoreMax, score))))
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		facadeView.ActivityTimerId = resultTimerId
 	end
 
 	@ExecSpace("ClientOnly")

@@ -1,0 +1,45 @@
+
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {readCsv} = require("./builders/dataset_generation_support.cjs");
+const root = path.resolve(__dirname,"../..");
+const rows = name => readCsv(path.join(root,"RootDesk/MyDesk/Data/Catalogs",name+".csv")).rows;
+const monsters = rows("MonsterFullData"), drops = rows("MonsterDropData");
+const bosses = rows("DungeonDimensionalBossPoolData");
+const rules = new Map(rows("ExplorationNumericRuleData").map(r=>[r.ruleId,Number(r.value)]));
+for(const [key,value] of Object.entries({INVASION_CHANCE_BP:100,INVASION_TRIGGER_TICK_RANGE:20,
+ INVASION_EROSION_INTERVAL_TICKS:30,INVASION_MONSTER_STAT_BP:15000,INVASION_ELITE_CHANCE_BP:2000,
+ INVASION_FRAGMENT_EXCHANGE_COST:100})) assert.equal(rules.get(key),value,key);
+const tiers = ["LOW","MID","UP","TOP"], amounts=[3,5,10,15], distinctBosses=new Set();
+for(let grade=1;grade<=4;grade++){
+ const roster=monsters.filter(m=>m.monsterId.startsWith("invader_g"+grade+"_"));
+ assert.equal(roster.filter(m=>m.monsterKind==="NORMAL").length,2);
+ assert.equal(roster.filter(m=>m.monsterKind==="ELITE").length,1);
+ for(const monster of roster){
+  assert.equal(Number(monster.sourceGradeOrder),grade);
+  const drop=drops.filter(d=>d.monsterId===monster.monsterId);
+  assert.equal(drop.length,1);
+  assert.deepEqual([drop[0].dropContext,drop[0].itemTemplateId,drop[0].itemKind,Number(drop[0].chanceBp),
+   Number(drop[0].minQuantity),Number(drop[0].maxQuantity)],["BASE","dimension_crystal_fragment","MATERIAL",500,amounts[grade-1],amounts[grade-1]]);
+ }
+ const pool=bosses.filter(b=>b.dungeonId.startsWith("DUN_"+tiers[grade-1]+"_"));
+ assert.equal(pool.length,5);
+ assert.equal(new Set(pool.map(b=>b.monsterId)).size,1);
+ const id=pool[0].monsterId;distinctBosses.add(id);
+ const drop=drops.filter(d=>d.monsterId===id);
+ assert.equal(drop.length,1);
+ assert.deepEqual([drop[0].itemTemplateId,Number(drop[0].chanceBp),Number(drop[0].minQuantity),Number(drop[0].maxQuantity)],
+  ["dimension_crystal",10000,1,1]);
+}
+assert.equal(distinctBosses.size,4);
+for(const name of ["CombatRuntimeRuleData","ExplorationNumericRuleData","AutoExplorationScoreRuleData"]){
+ const data=rows(name), manifest=rows("DataSetManifestData").find(r=>r.dataSetName===name);
+ assert.ok(manifest,"manifest "+name);
+ assert.equal(Number(manifest.minRows),data.length,"row count "+name);
+}
+const locale=rows("LocaleAdventureData").find(r=>r.Key==="ui.manual.168");
+assert.equal(locale.ko,"불길한 기분이 들고 주변의 마나가 탁해지고 있습니다.");
+assert.ok(rows("ResourceLedgerData").some(r=>r.itemId==="dimension_crystal_fragment"));
+console.log("DIMENSIONAL_INVASION_REGRESSION_PASS grades=4 roster=12 bosses=4 fragments=3/5/10/15");

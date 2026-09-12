@@ -65,6 +65,14 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 도착 상태를 먼저 확정하고 Client가 간선 이동과 도착 연출을 재생한다.
 - 클라이언트는 상대 파티의 실제 미감지 `otherParty.nodeId`를 직접 수신하지 않으며, 서버 권위 상태(`rivalIntelByPartyId`)에서 viewer에게 승인된 known node 위치만 수신할 수 있다.
 
+### 4.1 차원 침략의 행동 정지점
+
+- 수동·자동 탐험은 같은 `DimensionalInvasionDomainLogic`을 사용한다. 침략 시작·침식 확산·전용 몬스터 드롭·실패 손실은 서버가 결정한다.
+- `PrepareActionGauge`와 시뮬레이션 큐는 `HasPendingPlayerBattle`로 차원 침략자 보스 전투를 확인한다. 수동 전투가 열리면 대기 중 이동을 실행하거나 틱을 더 소비하지 않고 `REPLAY`에서 정지한다.
+- 침식된 노드는 조회 결과가 `MONSTER`이며 고정 그래프 원본을 바꾸지 않는다. 진행 중 채집·휴식은 중단하지만 이미 시작한 전투는 보존한다. 보스가 사망해도 침식 상태와 확산은 유지한다.
+- 침식된 현재 노드에서는 비상 탈출·탈출 포트·중앙 게이트를 사용할 수 없다. 해당 지점의 탐험 실패로 `invasionCargoLost`가 설정되면 이번 Run 전리품을 모두 잃는다.
+- Client는 `invasionActive`·`invasionStartTick`·`erosionRevision`·`erodedNodes`와 공개 `dimensionalInvader`를 받아 지도와 1회 시작 팝업을 표시한다. Client의 표시 상태가 보상·침식 판정을 변경하지 않는다.
+
 ## 5. 자동 탐험
 
 - 파견 시 소대, dungeon, 지침과 경쟁 roster를 snapshot으로 고정한다. 완료 예정 시각을 기다리는 방식은 사용하지 않는다.

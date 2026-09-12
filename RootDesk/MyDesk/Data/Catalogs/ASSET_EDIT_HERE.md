@@ -25,7 +25,7 @@
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
 | 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
-| 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
+| 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 상품 카드·구매 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
 | 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다 |
 | 전투 스킬 수치·쿨다운 | `CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `CombatEffectData.csv` |
@@ -33,7 +33,25 @@
 | 던전 선택 화면의 던전별 UI 패널 배경 | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
+| 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
+
+## 원정대 관리 세부 스탯 아이콘 (2026-09-12)
+
+`node tools/msw/builders/patch_maintenance_character_profile.cjs`가 캐릭터 탭 확대 배치와 아래 아이콘을 UIBuilder로 적용한다. `ui/ExpeditionMaintenanceUI.ui`의 `ScreenRoot/Window/CharacterTab/DetailPanel/DetailedStats/Row1..10/Icon`이 표시 위치다. 모두 공식 MSW 검색·상세 조회와 원본 이미지 확인을 마친 32×32 `sprite`이며, `ImageRUID`에 직접 적용한다. 원본 UI를 다시 생성했다면 이 패치를 재적용한다. 교체 시 빌더의 `icons` 배열과 이 표를 함께 갱신한다.
+
+| 행 | 세부 스탯 | RUID |
+|---|---|---|
+| 1 | 물리공격력 | `471169fe552a4ecb98802b42cacfb4d5` |
+| 2 | 마법공격력 | `59184bbb6ff54f709613088271ef3248` |
+| 3 | 물리방어력 | `f7b8fd9fe52f43d78e25ef9695eeb046` |
+| 4 | 마법저항력 | `4f157bfbe39a499482ef4ef35f54684c` |
+| 5 | 치명타 확률 | `871195d996f34cae92088b733097c70a` |
+| 6 | 회피율 | `08818e83a57f4b379229632220e60fb4` |
+| 7 | 화염 공격력 | `03c93bcb39454e75a31254f0381bfda9` |
+| 8 | 빙결 공격력 | `16071c48ac6f47608f3c97146138afa5` |
+| 9 | 바람 공격력 | `d2af27e7aaa54d37b417c9133168bee3` |
+| 10 | 대지 공격력 | `45093c8b81af43fc81384a23bed84675` |
 
 ## 월드 맵 에셋을 한눈에 찾기
 
@@ -174,3 +192,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 원본: `SourceAssets/Home_Navigation_20260912/`. 이벤트 `2532d84c76374be680b06a000df602c4`, 우편 `d78f512b28fe41408256606cd3b5b1cf`은 생성 이미지 등록본이며 설정 `9f77afb7bf01465aad58e2f554f0f82f`도 생성 이미지 등록본이다. 설정 원본은 `settings.png`이며 사각 받침 없이 투명 배경에 톱니바퀴만 표시한다. 적용은 `tools/msw/builders/patch_home_navigation_icons.cjs`에서 관리한다. 상단 이벤트→우편→설정, 하단 마지막 임무 배치를 유지한다.
 
 그룹 월드이므로 생성 아이콘은 그룹 `D3vBO` 보관함 소유여야 한다. 개인 보관함 RUID는 이 월드에서 Unauthorized가 발생한다. 아이콘의 PreserveSprite는 None으로 원본의 바깥쪽 pivot이 UI 위치를 밀지 않게 한다.
+
+### 차원 침략 표시
+
+침략 몬스터 12종(invader_g1~g4_scout/raider/elite)은 `MonsterVisualData.csv`의 별도 리소스 팩을 사용합니다. 제타그레이·플라티안·메카티안 / 바나드그레이·뉴그레이 화이트·울트라그레이 / 뉴그레이 블랙·개조된 허세로이드·원로그레이 / 거대 거미·다크 와이번·검은 켄타우로스 계열입니다. 검증된 검색 결과는 `Docs/plan/invasion-assets.json`을 참조합니다. 스프라이트와 피격·사망 사운드는 해당 행에서 교체합니다. 보라색 노드 침식은 `ManualExplorationMapPresenterLogic`이 `Visual`·`Visited`·`Ready`·`Current` 네 상태 스프라이트에 `Color(0.66,0.28,0.90,1)`을 적용합니다. 파편 아이콘은 `GrowthItemCatalogData.csv`, `PresentationAssetData.csv`, `PresentationAssetVariantData.csv`의 `dimension_crystal_fragment` 매핑에서 관리합니다. 보스 표시명은 차원 침략자이며 `boss_dimensional_*` ID와 기존 보스 자산 연결은 호환을 위해 유지합니다.

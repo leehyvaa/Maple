@@ -803,13 +803,13 @@ script PlayerRunStateSupportLogic extends Logic
 		local encounterKind = "NORMAL"
 		local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
 			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
-		if pendingBattleKind == "HIDDEN_BOSS" then
-			encounterKind = "HIDDEN_BOSS"
+		if pendingBattleKind == "HIDDEN_BOSS" or pendingBattleKind == "DIMENSIONAL_BOSS" then
+			encounterKind = pendingBattleKind
 		end
 		if currentNode ~= nil and currentNode.encounterId ~= nil and currentNode.encounterId ~= "" then
 			local encounter = _ManualExplorationLogic:GetEncounterForRun(data.run.manual, currentNode.encounterId)
 			if encounter ~= nil and encounter.mobTier ~= nil and encounter.mobTier ~= "" and encounter.mobTier ~= "NONE" then
-				if pendingBattleKind ~= "HIDDEN_BOSS" then
+				if pendingBattleKind ~= "HIDDEN_BOSS" and pendingBattleKind ~= "DIMENSIONAL_BOSS" then
 					encounterKind = encounter.mobTier
 				end
 			end
@@ -826,20 +826,22 @@ script PlayerRunStateSupportLogic extends Logic
 			and data.run.manual.environment ~= nil and data.run.manual.environment.hiddenBoss ~= nil then
 			hiddenMonsterId = tostring(data.run.manual.environment.hiddenBoss.monsterId or "")
 		end
-		local collapseActive = data.run.manual ~= nil and data.run.manual.environment ~= nil
-			and data.run.manual.environment.collapseActive == true
+		if encounterKind == "DIMENSIONAL_BOSS" then
+			hiddenMonsterId = tostring(data.run.manual.environment.dimensionalBoss.monsterId or "")
+		end
+		local eroded = playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eroded == true
 		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			dungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
 			dungeon ~= nil and dungeon.gradeOrder or 0,
 			dungeon ~= nil and dungeon.themeId or "",
 			hiddenMonsterId,
-			collapseActive)
+			eroded)
 		combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 			combatEncounter, data.run.manual.environment, encounterKind,
 			dungeon ~= nil and dungeon.gradeOrder or 0)
 		-- A dungeon boss never heals. Whatever HP the previous challenger left it at is the HP the
 		-- next expedition faces, so the persisted value overrides the freshly built spec.
-		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" then
+		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(
 				data.run.manual, combatEncounter, encounterKind)
 		end

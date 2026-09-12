@@ -367,4 +367,5 @@ b.write("ui/ShopUI.ui", {
   lint_verbose: true,
   bind: { mlua: "RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", props },
 });
+require('./patch_shop_market_layout_v2.cjs').patchShop();
 console.log(JSON.stringify({ output: "ui/ShopUI.ui", entities: b.listEntities().length }));

@@ -50,6 +50,24 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
+## Manual Exploration Mini-games
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| Timing inactive | Open `MINING` or `LOCKPICK` | Active activity token and matching mini-game kind | Reset prior timer, create 4-strike or 5-check sequence, disable action input | `READY` |
+| `READY` | 0.65 seconds elapse | Same activity token, screen session, and mini-game kind | Enable button/SPACE and start the round clock | `ACTIVE` |
+| `ACTIVE` | Button pressed / SPACE key-down or round timeout | Same sequence still owns input and mini-game popup is enabled in hierarchy | Freeze input, score once, update feedback/progress and cumulative cracks or lock pins | `FEEDBACK` |
+| `FEEDBACK` | 0.55 seconds elapse | More attempts remain | Advance the attempt and randomize the next lock target when applicable | `READY` |
+| `FEEDBACK` | 0.55 seconds elapse | All attempts judged | Floor the attempt average and stage one result | Result presentation |
+| Spike `MEMORIZE` | Reveal time elapses | Same screen session and `SPIKE_PATH` owner | Hide the six-cell route and require input on the start cell | Spike `READY` |
+| Spike `READY` | Drag crosses the next safe segment | Captured touch, valid continuous segment | Advance progress; a rejected segment stops at the last valid point until the pointer returns | Spike `READY` or result presentation |
+| Spike `READY` | Captured drag is released | The attempt started on the start cell | Stage the existing partial score; a completed route stages the score maximum | Result presentation |
+| Arrow active | 1/60-second timer tick during the 6-second round | Same screen session and `ARROW_DODGE` owner | Update six warned arrows, swept collision, remaining time and provisional score | Arrow active |
+| Arrow active | Valid collision outside protection | Protection time elapsed | Deduct 20 points, respawn that arrow behind a 0.7-second warning, protect for 0.65 seconds | Arrow active |
+| Arrow active | 6 seconds elapse | Same owner | Stage score maximum minus accumulated hit penalties | Result presentation |
+| Result presentation | Result-specific submit delay elapses | `ActivityTimerId` still owns this callback, session remains active, and activity token matches | Send one bounded `MINIGAME_COMPLETE` command; a stale replaced callback clears only itself | Command pending |
+| Any active mini-game | Screen/activity owner changes | Timing token or hazard state identity, kind, or session guard fails | Clear the owned timer and reject stale callbacks | Inactive |
+
 ## Scout Recruit Claim
 
 | Current state | Trigger | Guard | Side effect | Next state |
@@ -103,7 +121,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `TRANSITIONING` | 0.08s transition timer expires | `SessionGeneration` match | Execute notice callback via `pcall`, dequeue next item if available | `SHOWING` (next) or `IDLE` |
 | `ANY` | Screen route change (`ResetSession(action)`) | Always | Increment `SessionGeneration`, clear transition timer, keep `KEEP_ONCE` records (promoted to `DROP`), discard `DROP` records | `SHOWING` or `IDLE` |
 
-`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·붕괴·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
+`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·침략·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
 
 ## Empowered Boss State
 
@@ -357,3 +375,9 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 ## 탐험 기동력 효과 수명 (2026-09-10)
 
 `MOBILITY_FLAT` 성공 적용 → 파티별 `mobilityEffects` 활성화 → 현재 기동력 재계산 및 증감 기록. `count > 0`이면 `expiresTick = elapsedTicks + count`로 저장하고 해당 마지막 틱의 행동 게이지 충전 후 제거한다. 동결·전투 중에도 던전 전역 틱이 진행하면 수명은 줄어든다. `count = 0`은 탐험 종료까지 유지하며 다음 Run에는 이월하지 않는다. 효과가 만료되면 남은 효과를 합산하여 재계산하고 실제 기동력 감소만 HUD에 전달한다.
+
+### 차원 침략 상태
+
+`invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 공개 RPC의 요청 제한 정책 누락은 [차원 침략 작업 기록](plan/Dimensional_Invasion_20260912.md)의 미해결 항목입니다.
+
+수동 게이지 대기·시뮬레이션 중 차원 침략자 보스와 교전하면 `HasPendingPlayerBattle`이 `REPLAY` 정지점을 우선합니다. 전투가 열린 뒤에는 대기 중 이동을 실행하거나 추가 틱을 진행하지 않습니다.

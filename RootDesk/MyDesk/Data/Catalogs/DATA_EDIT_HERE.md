@@ -45,7 +45,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 최초 실행·탐험 진입 일러스트와 팁 | `LoadingScreenData.csv`, `LoadingTipData.csv`, `LocaleAdventureData.csv`의 `ui.loading.*`. 아래 로딩 편집 계약 참고 |
 | 구 전환 presenter의 팁 회전 간격(호환) | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS`. 현재 IllustratedLoadingLogic은 시작 시 한 팁을 선택하며 이 간격을 사용하지 않음 |
 | 상황형 조언 trigger·cooldown·복귀 action | `ContextAdviceData.csv`. 본편 `TutorialStepData`와 섞지 않는다 |
-| 수동 탐험 사건·선택 결과 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`. `ManualExplorationActivityPresenterLogic`에 한국어를 직접 두지 않는다 |
+| 수동 탐험 사건·선택 결과·미니게임 문구 | `LocaleAdventureData.csv`의 `ui.manual.*`, `ui.minigame.*`. 준비·판정·타격·경로·회피 문구도 이 표에서 관리하며 Activity presenter와 MiniGame Timing/Hazard Logic에 한국어를 직접 두지 않는다 |
 | 상태별 BGM 후보·가중치·음량·페이드 | `BGMTrackData.csv` |
 | 메뉴 알림 주황색 점 parent/source 연결 | `NotificationBadgeData.csv` (`DOT` 고정, 시장 결과는 `MENU_SOCIAL`). 크기·색·버튼 자식 배치는 `ASSET_EDIT_HERE.md` 참조 |
 | 온보딩 10단계·화면·강조 대상·성공 신호·완료 조건 | `TutorialStepData.csv` (`tutorialreset`은 단계가 아니라 개발 명령). 마지막 `CONFIRM_MEMBERS`는 `OPEN_MANUAL` 진입으로 완료한다 |
@@ -69,6 +69,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
+| 이적시장 목록 열·짧은 출처·최소 입찰가·정책 문구 | `LocaleEconomyData.csv`의 `ui.market.column_*`, `ui.market.source_*_short`, `ui.market.minimum_bid`, `ui.market.policy_compact`와 `ContentLocaleKeys.csv` |
 | 플레이어 저장 key·스키마·크기·보존 정책 | `PersistenceDomainData.csv`의 `warnBytes`/`maxBytes` (바이트) 및 필수 `lifecyclePolicy`. 현재 PlayerCore schema 2는 65536/131072, ActiveRun 163840/196608, Inventory 65536/131072, PendingJobs 49152/65536 |
 | 플레이어 자동 저장·서버 로드 재시도·클라이언트 로드 polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData.csv` |
 | 공유·이적시장 저장소 이름, 이적시장 상태 key, payload/CAS/조회 안전 한도 | `SharedStoragePolicyData.csv` |
@@ -158,8 +159,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 - `DungeonMonsterPoolData.csv`: 던전별 일반/정예/일반 보스 후보와 가중치.
 - `DungeonHiddenBossPoolData.csv`: 던전별 히든 보스 후보와 가중치. 후보 몬스터는 같은 테마의 `BOSS`여야 합니다.
-- `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 모든 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 몬스터별 경험치 열은 만들지 않습니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
-  - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반 몬스터는 `BASE` 1200bp로 1개, 히든/차원 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
+- `MonsterDropData.csv`: 몬스터별 `BASE`/`HIDDEN` 아이템 드롭. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 이 파일이 특정 스킬과 확률을 직접 소유합니다. 일반 던전 몬스터는 `BASE` 스킬석 행이 필요하고 히든 보스 후보는 `HIDDEN` 스킬석 행도 필요합니다. 확률은 basis point(`10000=100%`)이며 몬스터별 경험치 열은 만들지 않습니다. 장비 확률·슬롯·레벨 분포는 여기로 옮기지 말고 `SettlementProgressionGradeData.csv`의 공통 장비 규칙을 유지합니다.
+  - 숙련의 돌도 이 파일이 소유합니다: `entryId=mastery_stone`, `itemTemplateId=mastery_stone`, `itemKind=MATERIAL`. 일반 몬스터는 `BASE` 1200bp로 1개, 히든 보스는 `HIDDEN` 10000bp로 2~4개입니다. 등급 분화가 없으므로 행은 몬스터당 하나입니다.
 - `EventPoolData.csv`: `dungeonId`별 공용/테마 이벤트 목록. 던전마다 A/B 봉인 이벤트를 정확히 하나씩 포함합니다.
 - `EventData.csv`: 봉인 이벤트에는 `hiddenBossTriggerId=A|B`와 `notificationLocaleKey`를 함께 적습니다. 알림 문구는 `LocaleAdventureData.csv`에서 수정합니다.
 
@@ -187,7 +188,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 봉인 이벤트(`evt_hidden_seal_*`) 80행은 그 및더가 생성합니다. 던전을 추가할 때는 CSV를 직접 늘리지 말고 및더의 `messages` 사전에 ko/en 문구 2줄을 추가한 뒤 재생성합니다.
 
-수동 탐험의 화면 전용 값은 `Manual*Presentation*`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData`에서 바꿉니다. 이동 애니메이션 공통 tick·walk/idle 재생률·복귀 시간은 중복 행을 만들지 않고 `ExpeditionPresentationRuleData.csv`를 재사용합니다. 포트 개방 턴·붕괴 경고처럼 판정에 영향을 주는 값은 서버 `ExplorationNumericRuleData.csv`가 단독 소유하며, 클라이언트는 서버가 투영한 상태만 표시합니다.
+수동 탐험의 화면 전용 값은 `Manual*Presentation*`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData`에서 바꿉니다. 이동 애니메이션 공통 tick·walk/idle 재생률·복귀 시간은 중복 행을 만들지 않고 `ExpeditionPresentationRuleData.csv`를 재사용합니다. 포트 개방 틱·폐쇄 경고처럼 판정에 영향을 주는 값은 서버 `ExplorationNumericRuleData.csv`가 단독 소유하며, 클라이언트는 서버가 투영한 상태만 표시합니다.
+
+수동 미니게임은 자물쇠 5회 판정·채광 4회 타격의 평균 점수를 마지막에 한 번 제출합니다. 반복 횟수·준비/피드백 시간·자물쇠 원형 성공 구간 등 클라이언트 조작 수치는 `ManualPresentationRuleData.csv`, 쇠창살 안전 경로와 화살 패턴은 `ManualMiniGamePatternData.csv`에서 관리합니다. 점수 상한은 `ActiveActivity.displayUnits.minigameScoreMax`를 사용하며 서버 성공 임계값·보상 수식을 연출 표에 복제하지 않습니다. 안내와 평가 문구는 `LocaleAdventureData.csv`의 `ui.minigame.*`이며 새 키는 `ContentLocaleKeys.csv`에도 등록합니다.
 
 같은 표의 `BASIS_POINTS_FULL=10000`, `PERCENT_FULL=100`은 저장 payload와 계산 단위를 설명하는 고정 스키마 행입니다. `minValue=maxValue`로 잠겨 있으며 밸런스 조정 대상이 아닙니다. 확률을 바꿀 때는 이 두 행이 아니라 의미가 붙은 `*_BP`, `*_PERCENT`, `*_RATE` 행을 수정합니다.
 
@@ -283,14 +286,14 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ### 테마별 몬스터 약점 (2026-09-10)
 
-순환 상성은 사용하지 않습니다. 숲=바람(WIND), 용암=얼음(ICE), 설원=화염(FIRE), 협곡=땅(EARTH), 유적=없음입니다. 해당 던전의 모든 일반·엘리트·일반 보스·히든 보스에 같은 약점을 적용합니다. 차원보스는 테마에 관계없이 모든 속성 중립입니다. 몬스터 속성 기획에는 테마별 약점 하나만 존재하며 약점 외 속성은 중립입니다. 약점은 속성 피해 부분만 기존 배율 2배로 계산합니다(총 피해 100, 속성 비중 30%라면 130). 테마 공격은 용암=화염, 설원=얼음, 숲=땅, 협곡=바람입니다. 일반·엘리트·일반 보스·히든 보스의 기본 공격과 피해 패턴에 해당 테마 속성을 적용하며 속성 비중은 기존 테마 비중을 따릅니다. 유적 기본 공격은 무속성이고 차원보스 패턴은 이 테마 공격 덮어쓰기에서 제외합니다.
+순환 상성은 사용하지 않습니다. 숲=바람(WIND), 용암=얼음(ICE), 설원=화염(FIRE), 협곡=땅(EARTH), 유적=없음입니다. 해당 던전의 모든 일반·엘리트·일반 보스·히든 보스에 같은 약점을 적용합니다. 차원 침략자 보스는 테마에 관계없이 모든 속성 중립입니다. 몬스터 속성 기획에는 테마별 약점 하나만 존재하며 약점 외 속성은 중립입니다. 약점은 속성 피해 부분만 기존 배율 2배로 계산합니다(총 피해 100, 속성 비중 30%라면 130). 테마 공격은 용암=화염, 설원=얼음, 숲=땅, 협곡=바람입니다. 일반·엘리트·일반 보스·히든 보스의 기본 공격과 피해 패턴에 해당 테마 속성을 적용하며 속성 비중은 기존 테마 비중을 따릅니다. 유적 기본 공격은 무속성이고 차원 침략자 보스 패턴은 이 테마 공격 덮어쓰기에서 제외합니다.
 
-`ContentThemeData.csv.weakElement`는 FIRE/ICE/WIND/EARTH 중 하나이며 RUINS는 빈 값입니다. `combatElement`는 공격 속성 필드이므로 약점 설정에 사용하지 않습니다. 등장 테마가 원본 몬스터 테마와 달라도 등장 테마가 우선합니다. 차원보스 중립 규칙은 역할 판정으로 강제합니다.
+`ContentThemeData.csv.weakElement`는 FIRE/ICE/WIND/EARTH 중 하나이며 RUINS는 빈 값입니다. `combatElement`는 공격 속성 필드이므로 약점 설정에 사용하지 않습니다. 등장 테마가 원본 몬스터 테마와 달라도 등장 테마가 우선합니다. 차원 침략자 보스 중립 규칙은 역할 판정으로 강제합니다.
 
 
 ### 플레이어 속성 계산 (2026-09-10)
 
-플레이어는 화염·얼음·바람·땅의 속성 강화와 속성 저항만 사용합니다. 무기 속성이나 편성 위치로 방어 속성을 부여하지 않습니다. 동일 속성 반감, 자연·물 순환 상성, 빛·어둠 상성은 없습니다. 속성 강화는 해당 속성 피해에 반영하고, 상대의 해당 속성 저항은 속성 피해 부분에만 적용하며 최종 상한은 90%입니다. 몬스터는 별도로 등장 던전 테마의 약점 하나를 적용하고 유적·차원보스는 중립입니다. 저장된 과거 방어 속성 값은 피해 배율에 사용하지 않습니다. 4대 속성이 아닌 과거 공격 속성 값은 속성 보정 없이 계산합니다.
+플레이어는 화염·얼음·바람·땅의 속성 강화와 속성 저항만 사용합니다. 무기 속성이나 편성 위치로 방어 속성을 부여하지 않습니다. 동일 속성 반감, 자연·물 순환 상성, 빛·어둠 상성은 없습니다. 속성 강화는 해당 속성 피해에 반영하고, 상대의 해당 속성 저항은 속성 피해 부분에만 적용하며 최종 상한은 90%입니다. 몬스터는 별도로 등장 던전 테마의 약점 하나를 적용하고 유적·차원 침략자 보스는 중립입니다. 저장된 과거 방어 속성 값은 피해 배율에 사용하지 않습니다. 4대 속성이 아닌 과거 공격 속성 값은 속성 보정 없이 계산합니다.
 
 협곡의 일반 출현 풀은 비행 여부와 무관한 동일 가중치이며 모든 비차원 몬스터에 회피 +500bp를 적용합니다. 명시적 던전 풀은 원본 테마가 다른 종을 재사용할 수 있으며 등장 던전의 공격 속성과 약점이 우선합니다. 기본 공격과 스킬의 DAMAGE 노드는 테마 공격 속성과 DUNGEON_THEME_ELEMENT_SHARE_BP를 사용합니다.
 
@@ -335,3 +338,15 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ### 탐험대 이름 변경권
 `ResourceLedgerData.csv`의 `expedition_rename_ticket`은 WALLET/COSMETIC 아이템이며 초기 수량과 Maker 최소 수량은 0이다. `GrowthItemCatalogData.csv`가 아이템명·설명·아이콘과 소모품 탭 표시를 정의한다. 캐릭터 개명용 `rename_token`과는 별개다. 최초 프로필 설정과 마크만 변경은 무료이며 이후 이름 변경에 1개 소비한다. 지급·판매 경로와 가격은 아직 지정하지 않았다.
+
+### 차원 침략 데이터
+
+- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 106행, `MonsterDropData` 703행입니다. `ExplorationNumericRuleData` 315행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다.
+
+- 몬스터 원본: `master/monsters.json`의 invader_g1~g4_scout/raider/elite 각 등급 3종. 생성된 `MonsterFullData.csv`를 런타임이 읽습니다. 원본 HP·공격력에 INVASION_MONSTER_STAT_BP=15000을 한 번 적용합니다.
+- `MonsterDropData.csv`: 침략 일반·엘리트는 BASE의 dimension_crystal_fragment MATERIAL 500bp, minQuantity=maxQuantity=등급별 3/5/10/15. boss_dimensional_*는 BASE dimension_crystal CURRENCY 10000bp·1개입니다. 이 전용 행들은 기존 스킬석·숙련의 돌 드롭 커버리지 예외이며 다른 드롭을 섞지 않습니다.
+- `DungeonDimensionalBossPoolData.csv`: 던전 등급당 지정 보스 1종, 던전당 1행. 기존 보스 난이도 수치는 유지합니다.
+- `ExplorationNumericRuleData.csv`: INVASION_CHANCE_BP=100, TRIGGER_TICK_RANGE=20, EROSION_INTERVAL_TICKS=30, MONSTER_STAT_BP=15000, ELITE_CHANCE_BP=2000, FRAGMENT_EXCHANGE_COST=100(모두 INVASION_ 접두사). 드롭 확률·수량은 MonsterDropData 단일 권위입니다.
+- `ResourceLedgerData.csv`의 `dimension_crystal_fragment`는 WALLET/MATERIAL입니다. `GrowthItemCatalogData.csv`는 `kind=DIMENSION_FRAGMENT`, `storageCategory=MATERIAL`, `quantitySource=WALLET`과 아이템명·아이콘·설명을 소유합니다. 창고 정책은 `dimension_crystal_fragment` 아이템 ID를 교환 슬롯으로 분류합니다. 비용은 `INVASION_FRAGMENT_EXCHANGE_COST=100`에서 읽으며 1회 결정 1개를 지급합니다. 일반 드롭의 행운·반복 처치 배율은 침략 전용 드롭에 적용하지 않습니다.
+- 전용 일반·엘리트에도 등장 던전 테마의 약점·공격 속성을 적용합니다. 중립 및 원본 패턴 보존은 역할이 `DIMENSIONAL_BOSS`인 보스에게만 적용합니다.
+- 신규 교환 RPC는 `RequestRateLimitData.csv`에 같은 함수명과 소유 로직을 등록하고 `DataSetManifestData` 행 수를 맞춰야 합니다. 2026-09-12 문서 재검토에서 `RequestExchangeDimensionFragments` 정책 누락을 확인했으며, 현재 미해결 상태는 `Docs/plan/Dimensional_Invasion_20260912.md`에 기록합니다.

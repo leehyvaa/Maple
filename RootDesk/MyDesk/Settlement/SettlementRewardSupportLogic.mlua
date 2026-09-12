@@ -622,7 +622,7 @@ script SettlementRewardSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RecordDefeatedMonsterDrops(table party, table battle, table pendingBattle, table run)
 		-- Records defeated monster identities once so settlement can resolve their authored drop rows.
-		if party == nil or battle == nil or battle.winner ~= "PARTY" then return end
+		if party == nil or battle == nil then return end
 		local defeatedMonsterIds = battle.defeatedMonsterIds or {}
 		if #defeatedMonsterIds < 1 then return end
 		local pending = pendingBattle or {}
@@ -635,6 +635,9 @@ script SettlementRewardSupportLogic extends Logic
 		local context = isHiddenBoss and "HIDDEN" or "BASE"
 		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		for index, monsterId in ipairs(defeatedMonsterIds) do
+			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
+				_DimensionalInvasionDomainLogic:RecordMonsterDrop(run, party, battleKey, index, monsterId)
+			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
 			table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
 				encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
 				rewardBp = rewardBp })
@@ -657,6 +660,7 @@ script SettlementRewardSupportLogic extends Logic
 				end
 			end
 		end
+			end
 		party.monsterDropBattleKeys[battleKey] = true
 		log("DE-DROP MONSTER_SOURCES_RECORDED battle=" .. tostring(battleKey)
 			.. " context=" .. tostring(context) .. " count=" .. tostring(#defeatedMonsterIds)

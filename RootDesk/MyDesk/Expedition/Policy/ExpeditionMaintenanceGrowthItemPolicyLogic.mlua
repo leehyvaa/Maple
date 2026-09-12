@@ -331,13 +331,18 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AppendGrowthMaterialSlots(table snapshot, table catalog, table slots, any pushSlot)
-		for itemId, entry in pairs(catalog.items or {}) do
+		-- Projects wallet and stackable materials, including the fragment exchange action.
+		for itemId, entry in pairs(catalog.entries or {}) do
 			if entry.storageCategory == "MATERIAL" then
-				local count = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
+				local count = entry.quantitySource == "WALLET" and ((snapshot.wallet or {})[itemId] or 0)
+					or _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
+				local isDimensionFragment = itemId == "dimension_crystal_fragment"
+				local exchangeCost = snapshot.dimensionFragmentExchangeCost or 100
 				if count > 0 then
 					pushSlot({
-						kind = "MATERIAL", itemId = itemId,
-						count = count, usable = false, disabledReason = "",
+						kind = isDimensionFragment and "DIMENSION_FRAGMENT" or "MATERIAL", itemId = itemId,
+						count = count, usable = isDimensionFragment and count >= exchangeCost, disabledReason = "",
+						exchangeCost = exchangeCost,
 						actionPayload = {}
 					})
 				end

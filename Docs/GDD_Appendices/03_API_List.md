@@ -42,7 +42,7 @@ ClientOnly UI
 | `RESOURCE_HUD` | `GetResourceHud` | 갱신한 에너지·골드·지갑 |
 | `ENGRAVING` | `GetEngravingData` | 골드·투영 인벤토리·skillRules |
 | `DISPATCH_OVERVIEW` | `GetDispatchData` | 첫 소대의 대원 요약·편성·작업·던전·규칙 |
-| `DISPATCH_MEMBERS` | `GetDispatchData` | 전체 대원 투영과 인벤토리·combatDetails를 포함한 선택 화면 데이터 |
+| `DISPATCH_MEMBERS` | `GetDispatchData` | 전체 대원 투영과 인벤토리·`combatDetails`를 포함한 선택 화면 데이터. 대원별 `practicalStats`·`derivedStats`와 전체 공통 `radarScaleMax`를 제공 |
 
 `requestId`를 그대로 돌려주며 알 수 없는 scope는 처리하지 않는다. 부분 응답을 전체 `Load` snapshot으로 간주하지 않는다. 스카우트·시설은 별도 lifecycle 조회에서 `BuildScoutJson`/`BuildFacilityJson`을 사용한다. 공개 RPC를 새로 추가할 때는 `RequestRateLimitData`의 선언 Logic 매핑도 함께 갱신한다.
 
@@ -93,7 +93,7 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다. 실제 도메인별 검증 순서는 각 handler가 소유하되, 공통 입력/소유권 경계는 모든 Server RPC에서 먼저 실행한다.
 
-공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 대원 대화 RPC 제거 후 각각 123개이며, 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
+공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. 2026-09-12 문서 재검토에서는 `RequestExchangeDimensionFragments`의 정책 행 누락을 확인했다. 해당 RPC의 선언만으로 공개 요청 경로의 정상 동작을 보장하지 않으며, 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위와 미해결 항목은 [차원 침략 작업 기록](../plan/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
 
 기본 예산은 총량 80회/초당 40회 충전과 CSV의 함수별 예산이다. 값은 token bucket 용량/충전율이며 동시 실행 개수나 분당 저장 크레딧을 뜻하지 않는다. native 등록과 서버 로컬 제한을 함께 사용하고 대기열은 계정당 16개로 제한한다.
 
@@ -132,6 +132,8 @@ Server는 localized 문장을 저장하거나 조립하지 않는다. Client는 
 - 전투·미니게임 결과 제출과 다음 정지점 진행
 - 비상 탈출과 정산 결과 수령
 
+침식된 현재 노드에서는 `EMERGENCY_ESCAPE`, `OPEN_REST_PORTS`, `USE_CENTRAL_GATE`를 서버가 모두 거절한다. 게이지 대기·시뮬레이션 중 차원 침략자 보스 전투가 열리면 대기 중 명령보다 `REPLAY` 정지점을 우선한다.
+
 ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐험 중이면 새 수동 시작은 거절하지만 조건을 만족하는 자동 탐험 선택은 유지한다.
 
 ### 5.3 자동 탐험
@@ -149,6 +151,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
 - 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 부상 치료
+- 차원 결정 파편 교환: `GameRequestBridgeCharacterLogic.RequestExchangeDimensionFragments(bridge, clientActionId)` → `ResourceExchangeApplicationLogic.ExchangeDimensionFragments(owner, clientActionId)` → `operation=ExchangeDimensionFragments`. 클라이언트는 비용·지급 수량을 제출하지 않는다. 서버가 파편 100개를 차감하고 결정 1개를 지급하며, 부족하면 `DIMENSION_FRAGMENT_INSUFFICIENT`를 반환한다. `Resources` UoW와 `dimension-fragment-exchange:<clientActionId>` 기록으로 중복 적용을 막고 결과 snapshot으로 잔액을 갱신한다. 공개 요청 경로의 미등록 rate 정책 문제는 §3의 검증 항목에 남아 있다.
 - 장비 3소켓 마법각인:
   - `RequestPrepareChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서를 1개 소비하여 지정 소켓에 새로운 옵션·수치 후보를 추첨하고 서버에 임시 보관(Pending)합니다.
   - `RequestResolveChaosEngraving(decision, clientActionId)`: 보관 중인 혼돈 각인 후보에 대해 이전 옵션 유지(`KEEP`) 또는 새 옵션 적용(`APPLY`)을 확정합니다.

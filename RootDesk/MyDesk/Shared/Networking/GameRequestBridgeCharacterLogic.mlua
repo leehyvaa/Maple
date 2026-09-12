@@ -521,4 +521,17 @@ script GameRequestBridgeCharacterLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestExchangeDimensionFragments(GameRequestBridgeComponent s, string clientActionId)
+		-- Verifies the caller and serializes a warehouse exchange with all other account mutations.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestExchangeDimensionFragments", function()
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ExchangeDimensionFragments", callerUserId, clientActionId, function()
+				return _ResourceExchangeApplicationLogic:ExchangeDimensionFragments(s.Entity, clientActionId)
+			end)
+		end)
+	end
+
 end

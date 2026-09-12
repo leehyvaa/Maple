@@ -515,6 +515,15 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			selectedItemId = selectedItemId or "" }
 		dto.characterName = self:CharacterFullDisplayName(character) .. "  Lv." .. tostring(character.level)
 		dto.characterStats = _ClientDisplaySettingsLogic:FormatCharacterStats(character.stats)
+		local combatDetails = snapshot.combatDetails or {}
+		local detail = combatDetails[selectedCharacterId] or {}
+		dto.characterId = selectedCharacterId
+		dto.radarStats = detail.practicalStats or character.stats or {}
+		dto.radarScaleMax = combatDetails.radarScaleMax or 20
+		dto.derivedStats = detail.derivedStats
+		local tag = _CharacterPersonalityDisplaySupportLogic:NormalizePersonalityTag(character.personalityTag or "")
+		dto.personalityName = tag ~= "" and _PresentationCopyCatalogLogic:Text(
+			"personality." .. string.lower(tag) .. ".name") or "없음"
 		dto.characterPromotion = _PresentationCopyCatalogLogic:Text("ui.maintenance.151")
 			.. tostring(character.promotion)
 		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")

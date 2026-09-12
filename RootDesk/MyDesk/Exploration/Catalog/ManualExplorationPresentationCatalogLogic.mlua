@@ -109,6 +109,8 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			"EDGE_CONNECTED_WIDTH", "EDGE_REVEALED_RISK_WIDTH", "EDGE_UNAVAILABLE_WIDTH", "EDGE_DEFAULT_WIDTH",
 			"BOSS_HP_LOW_PERCENT",
 			"GATHER_ACTION_PLAY_RATE", "GATHER_CONTINUE_DELAY_SECONDS", "MINIGAME_ACTION_PLAY_RATE",
+			"LOCK_CHECK_COUNT", "MINING_STRIKE_COUNT", "TIMING_READY_SECONDS", "TIMING_FEEDBACK_SECONDS",
+			"LOCK_NORMAL_HALF_ANGLE", "LOCK_PERFECT_HALF_ANGLE", "LOCK_DEGREES_PER_SECOND", "MINING_CHECK_TIMEOUT_SECONDS",
 			"GATHER_TOTAL_SECONDS", "GATHER_TRAP_NOTICE_SECONDS", "GATHER_TRAP_PAUSE_END_SECONDS",
 			"GATHER_TRAP_PAUSE_PROGRESS", "GATHER_TRAP_RESUME_SECONDS",
 			"MINIGAME_REVEAL_MIN_SECONDS", "MINIGAME_REVEAL_MAX_SECONDS", "MINIGAME_REVEAL_BASE_SECONDS",
@@ -134,7 +136,8 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				return { ok = false }
 			end
 		end
-		if numberRules.MANUAL_PARTY_COUNT_MIN > numberRules.MANUAL_PARTY_COUNT_MAX then
+		if numberRules.LOCK_PERFECT_HALF_ANGLE >= numberRules.LOCK_NORMAL_HALF_ANGLE
+			or numberRules.MANUAL_PARTY_COUNT_MIN > numberRules.MANUAL_PARTY_COUNT_MAX then
 			return { ok = false }
 		end
 		if numberRules.MINIGAME_REVEAL_MIN_SECONDS > numberRules.MINIGAME_REVEAL_BASE_SECONDS
@@ -513,8 +516,16 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 	end
 
 	method table GetRecoveredResourcePresentation(string resourceId)
-		-- Centralizes the six client cargo labels, descriptions, and existing reward icon keys.
+		-- Centralizes the client cargo labels, descriptions, and existing reward icon keys.
 		local normalized = string.lower(resourceId or "")
+		if normalized == "dimension_crystal_fragment" then return { resourceId = normalized,
+			label = _PresentationCopyCatalogLogic:Text("ui.growthitem.dimension_crystal_fragment.name"),
+			description = _PresentationCopyCatalogLogic:Text("ui.growthitem.dimension_crystal_fragment.desc"),
+			assetKey = "UI.REWARD_ITEM.DIMENSION_CRYSTAL_FRAGMENT" } end
+		if normalized == "dimension_crystal" then return { resourceId = normalized,
+			label = _PresentationCopyCatalogLogic:Text("shop.currency.dimension_crystal"),
+			description = _PresentationCopyCatalogLogic:Text("ui.growthitem.dimension_crystal.desc"),
+			assetKey = "UI.REWARD_ITEM.DIMENSION_CRYSTAL" } end
 		if normalized == "low_mana_stone" then return { resourceId = normalized,
 			label = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_mana_stone"),
 			description = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.description.low_mana_stone"), assetKey = "UI.REWARD_ITEM.LOW_MANA_STONE" } end
@@ -574,4 +585,3 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 	end
 
 end
-

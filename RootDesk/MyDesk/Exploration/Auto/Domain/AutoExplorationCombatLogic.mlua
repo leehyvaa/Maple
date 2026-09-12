@@ -73,8 +73,8 @@ script AutoExplorationCombatLogic extends Logic
 		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
 		if battle.winner == "PARTY" then return "NONE" end
 		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
-			local defeatKind = encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS" or "MONSTER"
-			local injuryCause = encounterKind == "HIDDEN_BOSS" and "HIDDEN_BOSS_FAILURE" or "MONSTER_DEFEAT"
+			local defeatKind = (encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS") and encounterKind or "MONSTER"
+			local injuryCause = defeatKind == "MONSTER" and "MONSTER_DEFEAT" or (defeatKind .. "_FAILURE")
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
 				run, party, monsterBattleKey, defeatKind, injuryCause,
 				{ schemaVersion = 1, applied = false })
@@ -86,6 +86,7 @@ script AutoExplorationCombatLogic extends Logic
 		end
 		party.state = "ROUTED"
 		party.retainedRewardBp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFEAT_RETAINED_REWARD_BP")
+		_DimensionalInvasionDomainLogic:ApplyFailureLoss(run, party)
 		return "SETTLEMENT"
 	end
 
@@ -103,11 +104,11 @@ script AutoExplorationCombatLogic extends Logic
 		local monsterBattleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, party, pendingBattle)
 		local duplicate = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, monsterBattleKey)
 		if duplicate ~= nil then return duplicate.stopReason or "NONE" end
-		local encounterKind = pendingBattleKind == "HIDDEN_BOSS" and "HIDDEN_BOSS" or "NORMAL"
+		local encounterKind = (pendingBattleKind == "HIDDEN_BOSS" or pendingBattleKind == "DIMENSIONAL_BOSS") and pendingBattleKind or "NORMAL"
 		if node ~= nil and node.encounterId ~= nil and node.encounterId ~= "" then
 			local encounterRow = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId)
 			if encounterRow ~= nil and encounterRow.mobTier ~= nil and encounterRow.mobTier ~= ""
-				and encounterRow.mobTier ~= "NONE" and pendingBattleKind ~= "HIDDEN_BOSS" then
+				and encounterRow.mobTier ~= "NONE" and pendingBattleKind ~= "HIDDEN_BOSS" and pendingBattleKind ~= "DIMENSIONAL_BOSS" then
 				encounterKind = encounterRow.mobTier
 			end
 		end
@@ -120,11 +121,14 @@ script AutoExplorationCombatLogic extends Logic
 		local resolvedDungeonId = frozenDungeon.dungeonId or run.dungeonId or dungeonId or ""
 		local resolvedGradeOrder = frozenDungeon.gradeOrder or run.dungeonGradeOrder or 0
 		local resolvedTheme = frozenDungeon.themeId or run.dungeonTheme or ""
-		local collapseActive = run.environment ~= nil and run.environment.collapseActive == true
+		local hiddenMonsterId = ""
+		if encounterKind == "HIDDEN_BOSS" then hiddenMonsterId = tostring(run.environment.hiddenBoss.monsterId or "") end
+		if encounterKind == "DIMENSIONAL_BOSS" then hiddenMonsterId = tostring(run.environment.dimensionalBoss.monsterId or "") end
+		local eroded = pendingBattle.eroded == true
 		local encounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			resolvedDungeonId, repositoryKind, battleSeed,
 			resolvedGradeOrder, resolvedTheme, hiddenMonsterId,
-			collapseActive)
+			eroded)
 		encounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 			encounter, run.environment, encounterKind, resolvedGradeOrder)
 		local mutation = run.environment.weeklyMutation
@@ -138,7 +142,7 @@ script AutoExplorationCombatLogic extends Logic
 		end
 		encounter.themeId = run.dungeonTheme or ""
 		-- Same no-regeneration rule as manual exploration: enter at whatever HP the boss was left at.
-		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" then
+		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(run, encounter, encounterKind)
 		end
 		local snapshotResult = self:BuildContinuousCombatSnapshots(party)
@@ -159,10 +163,11 @@ script AutoExplorationCombatLogic extends Logic
 			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
 				and (battle.monsterDefeated or 0) or 0
 			party.monsterKills = (party.monsterKills or 0) + (battle.monsterDefeated or 0)
-			_SettlementRewardSupportLogic:RecordDefeatedMonsterDrops(party, battle, pendingBattle, run)
+
 		else
 			party.lastBattleMonsterDefeated = 0
 		end
+		_SettlementRewardSupportLogic:RecordDefeatedMonsterDrops(party, battle, pendingBattle, run)
 		local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
 			party, run.dungeonTheme or "", "COMBAT_END")
 		if not themeResult.ok then

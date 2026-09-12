@@ -35,7 +35,10 @@ script SettlementLogic extends Logic
 				promotion_seal = 0, ascension_core = 0 } }
 			end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
-		local retainedBp = party ~= nil and (party.retainedRewardBp or reward.retainedBp) or reward.retainedBp
+		local manual = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run or nil)
+		if manual ~= nil then _DimensionalInvasionDomainLogic:ApplyFailureLoss(manual, party) end
+		local retainedBp = party ~= nil and party.invasionCargoLost == true and 0
+			or (party ~= nil and (party.retainedRewardBp or reward.retainedBp) or reward.retainedBp)
 		local explorationScore = party ~= nil and (party.resourceScore or 0) or 0
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local goldBonusBp = 0
@@ -116,6 +119,8 @@ script SettlementLogic extends Logic
 			result.rare_resource = math.floor(math.max(0,
 				recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
 		end
+		result.dimension_crystal_fragment = math.floor(math.max(0, recovered.dimension_crystal_fragment or 0) * retainedBp / basisPoints)
+		result.dimension_crystal = math.floor(math.max(0, recovered.dimension_crystal or 0) * retainedBp / basisPoints)
 		result.expedition_token = math.floor(math.max(0,
 			recovered.expedition_token or 0) * retainedBp / basisPoints)
 		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
@@ -202,10 +207,6 @@ script SettlementLogic extends Logic
 				or (tier == "HIDDEN" and gradeRule.bossExpHidden
 				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard))) or 0
 			experience += math.floor((bossValue * contributionRateBp + math.floor(basisPoints / 2)) / basisPoints)
-		end
-		if party ~= nil and party.exitCause == "EMERGENCY_ESCAPE" and environment ~= nil and environment.collapseActive == true then
-			local escapeExpMultiplier = _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_ESCAPE_EXP_MULTIPLIER") or 2
-			experience = experience * escapeExpMultiplier
 		end
 		return math.max(0, experience)
 	end

@@ -47,7 +47,7 @@ script TransferMarketUILogic extends Logic
 
 	property TextGUIRendererComponent PageText = "a5395811-f177-4075-aabf-c915e50a8d55"
 
-	property TextGUIRendererComponent DetailText = "81a0756c-040d-416e-b4d9-e5feb44670da"
+	property TextGUIRendererComponent DetailText = "a72661db-6fce-49ff-8c2f-37594f86c296"
 
 	property TextGUIRendererComponent BidText = "64fd250d-ec11-47f4-9ff3-9967559fb7fa"
 
@@ -77,7 +77,7 @@ script TransferMarketUILogic extends Logic
 		-- Prefer the redesigned row list; fall back to legacy boxes if rows are unbound.
 		if isvalid(self.ListingRow1) then
 			return { self.ListingRow1, self.ListingRow2, self.ListingRow3, self.ListingRow4,
-				self.ListingRow5, self.ListingRow6, self.ListingRow7, self.ListingRow8 }
+				self.ListingRow5, self.ListingRow6 }
 		end
 		return { self.ListingButton1,
 			self.ListingButton2,
@@ -88,27 +88,43 @@ script TransferMarketUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FormatListingRow(table listing)
-		-- One auction-style row: source/name/level/six stats/power/price/time.
-		local source = listing.sourceType == "SYSTEM_DAILY" and _PresentationCopyCatalogLogic:Text("ui.market.006")
-			or _PresentationCopyCatalogLogic:Text("ui.market.007")
+	method number ListingPower(table listing)
 		local character = listing.character or {}
 		local stats = character.stats or {}
-		local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
-		local power = character.powerScore or character.power or ((character.level or 1) * 10
+		return character.powerScore or character.power or ((character.level or 1) * 10
 			+ (stats.str or 0) + (stats.agi or 0) + (stats.int or 0) + (stats.vit or 0)
 			+ (stats.sense or 0) + (stats.luck or 0))
-		local name = tostring(character.displayName or character.characterId or "?")
-		if string.len(name) > 8 then
-			name = string.sub(name, 1, 8)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetChildText(Entity parent, string name, string text)
+		if not isvalid(parent) then return end
+		local child = parent:GetChildByName(name)
+		if isvalid(child) and isvalid(child.TextGUIRendererComponent) then
+			child.TextGUIRendererComponent.Text = text
 		end
-		return source .. " " .. name
-			.. " Lv" .. tostring(character.level or 1)
-			.. " " .. tostring(stats.str or 0) .. "/" .. tostring(stats.agi or 0) .. "/" .. tostring(stats.int or 0)
-			.. "/" .. tostring(stats.vit or 0) .. "/" .. tostring(stats.sense or 0) .. "/" .. tostring(stats.luck or 0)
-			.. " P" .. tostring(power)
-			.. " " .. tostring(price)
-			.. " " .. self:FormatRemaining(listing.remainingMs)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderListingRow(ButtonComponent button, table listing, boolean selected)
+		local row = button.Entity
+		local c = listing.character or {}
+		local stats = c.stats or {}
+		row.TextGUIRendererComponent.Text = ""
+		row.SpriteGUIRendererComponent.Color = selected
+			and Color(0.961, 0.773, 0.192, 1) or Color(1, 0.973, 0.902, 1)
+		self:SetChildText(row, "Source", _PresentationCopyCatalogLogic:Text(listing.sourceType == "SYSTEM_DAILY"
+			and "ui.market.source_daily_short" or "ui.market.source_user_short"))
+		-- Let the renderer wrap/ellipsize Unicode names without slicing UTF-8 bytes.
+		self:SetChildText(row, "Name", tostring(c.displayName or c.characterId or "?"))
+		self:SetChildText(row, "Level", tostring(c.level or 1))
+		self:SetChildText(row, "Stats", tostring(stats.str or 0) .. " / " .. tostring(stats.agi or 0)
+			.. " / " .. tostring(stats.int or 0) .. "\n" .. tostring(stats.vit or 0)
+			.. " / " .. tostring(stats.sense or 0) .. " / " .. tostring(stats.luck or 0))
+		self:SetChildText(row, "Power", tostring(self:ListingPower(listing)))
+		local price = (listing.currentBid or 0) > 0 and listing.currentBid or listing.startPrice
+		self:SetChildText(row, "Price", tostring(price or 0))
+		self:SetChildText(row, "Remaining", self:FormatRemaining(listing.remainingMs))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -119,6 +135,16 @@ script TransferMarketUILogic extends Logic
 		local start = (self.PageIndex - 1) * pageSize + 1
 		local pages = math.max(1, math.ceil(#self.Listings / pageSize))
 		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
+		self.PreviousButton.Enable = self.PageIndex > 1
+		self.NextButton.Enable = self.PageIndex < pages
+		local panel = self.PageText.Entity.Parent
+		for _, name in ipairs({"Source", "Name", "Level", "Power", "Price", "Remaining"}) do
+			self:SetChildText(panel, "Column" .. name, _PresentationCopyCatalogLogic:Text("ui.market.column_" .. string.lower(name)))
+		end
+		self:SetChildText(panel, "ColumnStats", _ClientDisplaySettingsLogic:StatLabel("str") .. " / "
+			.. _ClientDisplaySettingsLogic:StatLabel("agi") .. " / " .. _ClientDisplaySettingsLogic:StatLabel("int")
+			.. "\n" .. _ClientDisplaySettingsLogic:StatLabel("vit") .. " / "
+			.. _ClientDisplaySettingsLogic:StatLabel("sense") .. " / " .. _ClientDisplaySettingsLogic:StatLabel("luck"))
 		for slot, button in ipairs(rows) do
 			if not isvalid(button) then
 				continue
@@ -126,7 +152,7 @@ script TransferMarketUILogic extends Logic
 			local listing = self.Listings[start + slot - 1]
 			button.Entity.Enable = listing ~= nil
 			if listing ~= nil then
-				button.Entity.TextGUIRendererComponent.Text = self:FormatListingRow(listing)
+				self:RenderListingRow(button, listing, self.SelectedIndex == start + slot - 1)
 			else
 				button.Entity.TextGUIRendererComponent.Text = ""
 			end
@@ -186,6 +212,7 @@ script TransferMarketUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.PageIndex = 1
 		self.SelectedIndex = 0
+		self:Render()
 		self:Refresh()
 	end
 
@@ -217,8 +244,10 @@ script TransferMarketUILogic extends Logic
 	method void RenderDetail()
 		-- Renders a selected listing with shared presentation catalogs instead of sibling UI calls.
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		self:RenderDetailPreview(listing)
 		if listing == nil then
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.market.010")
+			self:ResizeDetailContent()
 			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.011")
 			self.BidButton.Entity.Enable = false
 			if isvalid(self.BidAmountInput) then
@@ -241,7 +270,7 @@ script TransferMarketUILogic extends Logic
 		table.sort(skills)
 		self.DetailText.Text = tostring(c.displayName or c.characterId) .. "  ·  " .. source
 				.. _PresentationCopyCatalogLogic:Text("ui.market.008")
-				.. tostring(listing.currentBid or 0)
+				.. tostring((listing.currentBid or 0) > 0 and listing.currentBid or listing.startPrice or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.market.009")
 				.. self:FormatRemaining(listing.remainingMs)
 				.. "\nLv."
@@ -262,14 +291,44 @@ script TransferMarketUILogic extends Logic
 				", ") or _PresentationCopyCatalogLogic:Text("ui.market.020"))
 			.. _PresentationCopyCatalogLogic:Text("ui.market.021") .. self:FormatRemaining(listing.remainingMs)
 			.. (listing.myHighestBid and _PresentationCopyCatalogLogic:Text("ui.market.022") or "")
-		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.023")
-			.. _PresentationCopyCatalogLogic:Text("ui.market.024")
-			.. tostring(listing.minimumBid)
+		self:ResizeDetailContent()
+		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.minimum_bid") .. " " .. tostring(listing.minimumBid)
 		self.BidButton.Entity.Enable = true
 		if isvalid(self.BidAmountInput) then
 			self.BidAmountInput.Entity.Enable = true
 			self.BidAmountInput.Text = tostring(self.BidAmount)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDetailPreview(table listing)
+		local panel = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/DetailPanel")
+		if not isvalid(panel) then return end
+		local avatar = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/DetailPanel/PortraitFrame/Avatar")
+		self:SetChildText(panel, "PolicyText", _PresentationCopyCatalogLogic:Text("ui.market.policy_compact"))
+		if listing == nil then
+			for _, name in ipairs({"CharacterName", "PowerSummary", "PriceSummary", "TimeSummary"}) do
+				self:SetChildText(panel, name, "")
+			end
+			_AvatarAppearanceUILogic:ApplyVisible(avatar, nil)
+			return
+		end
+		local c = listing.character or {}
+		self:SetChildText(panel, "CharacterName", tostring(c.displayName or c.characterId or "?"))
+		self:SetChildText(panel, "PowerSummary", _PresentationCopyCatalogLogic:Text("ui.market.column_power") .. " " .. tostring(self:ListingPower(listing)))
+		local price = (listing.currentBid or 0) > 0 and listing.currentBid or listing.startPrice
+		self:SetChildText(panel, "PriceSummary", _PresentationCopyCatalogLogic:Text("ui.market.column_price") .. " " .. tostring(price or 0))
+		self:SetChildText(panel, "TimeSummary", self:FormatRemaining(listing.remainingMs))
+		_AvatarAppearanceUILogic:ApplyVisible(avatar, c.renderAppearance or c.appearance)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResizeDetailContent()
+		-- A fixed viewport keeps long skill lists away from the bid controls.
+		local height = math.max(224, self.DetailText:GetPreferredHeight(self.DetailText.Text, 416) + 16)
+		self.DetailText.Entity.UITransformComponent.RectSize = Vector2(416, height)
+		local scroll = self.DetailText.Entity.Parent.ScrollLayoutGroupComponent
+		if isvalid(scroll) then scroll:ResetScrollPosition(UITransformAxis.Vertical) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -282,7 +341,7 @@ script TransferMarketUILogic extends Logic
 		self.SelectedIndex = index
 		self.BidAmount = self.Listings[index].minimumBid
 		log("DE-MARKET SELECT_ROW index=" .. tostring(index) .. " minBid=" .. tostring(self.BidAmount))
-		self:RenderDetail()
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -426,7 +485,7 @@ script TransferMarketUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		-- This screen owns no session timer, so routing away releases nothing.
+		self:RenderDetailPreview(nil)
 	end
 
 end

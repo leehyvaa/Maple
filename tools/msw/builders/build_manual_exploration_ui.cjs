@@ -185,50 +185,7 @@ text("ScreenRoot/ActivityRoot/SealedChest/Label","봉인 상자",{pos:[0,-30],re
 b.panel("ScreenRoot/ActivityRoot/TrapNotice",{pos:[0,100],rect_size:[820,150],color:"#3B1A10",alpha:0.96,raycast:false,enable:false});
 text("ScreenRoot/ActivityRoot/TrapNotice/Text","함정 감지! 정찰 대원이 해체를 시작합니다.",{rect_size:[760,110],size:32,bold:true,color:"#FFD96A",outline:true,outline_color:"#000000",outline_width:3});
 
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup",{rect_size:[960,660],color:"#FFF3D6",alpha:1,raycast:true,enable:false,display_order:4000});
-b.upsertComponent("ScreenRoot/ActivityRoot/MiniGamePopup","MOD.Core.UITouchReceiveComponent",{
-  "@type":"MOD.Core.UITouchReceiveComponent",Enable:true
-});
-text("ScreenRoot/ActivityRoot/MiniGamePopup/GameTitle","채광하기",{anchor:"top-center",pos:[0,-66],rect_size:[760,70],size:42,bold:true,color:"#55351B"});
-text("ScreenRoot/ActivityRoot/MiniGamePopup/Instruction","표시된 목표에 맞춰 조작하세요.",{anchor:"top-center",pos:[0,-145],rect_size:[820,80],size:26,bold:true,color:"#6A4B2B"});
-text("ScreenRoot/ActivityRoot/MiniGamePopup/ScoreText","",{anchor:"bottom-left",pos:[42,38],rect_size:[260,48],size:24,bold:true,color:"#8A5B22",bestfit:true,min_font_size:19,overflow:1,alignment:3});
-button("ScreenRoot/ActivityRoot/MiniGamePopup/ActionButton","타이밍!",{anchor:"bottom-center",pos:[0,48],rect_size:[300,96],image_ruid:R.ok,font_size:28});
-
-b.empty("ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel",{rect_size:[820,330],enable:false});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Gauge",{pos:[0,-20],rect_size:[700,70],color:"#5B432D",alpha:1,raycast:false});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Gauge/Target",{pos:[270,0],rect_size:[130,62],color:"#66D56B",alpha:1,raycast:false});
-text("ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Gauge/Target/Max","MAX",{rect_size:[120,54],size:24,bold:true,color:"#17351D",outline:true,outline_color:"#FFFFFF",outline_width:2,display_order:2});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Gauge/Needle",{pos:[-330,0],rect_size:[18,86],color:"#FFD43B",alpha:1,raycast:false});
-text("ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Hint","오른쪽 최대 지점에 가까울수록 더 많은 광석을 얻습니다.",{pos:[0,90],rect_size:[760,60],size:25,bold:true,color:"#55351B"});
-
-b.empty("ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel",{rect_size:[820,330],enable:false});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Track",{pos:[0,-20],rect_size:[700,70],color:"#5B432D",alpha:1,raycast:false});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Track/Target",{pos:[170,0],rect_size:[115,62],color:"#5CCBEA",alpha:1,raycast:false});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Track/Needle",{pos:[-330,0],rect_size:[18,86],color:"#FFD43B",alpha:1,raycast:false});
-text("ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Hint","푸른 안전 구간 안에서 자물쇠를 해제하세요.",{pos:[0,90],rect_size:[760,60],size:25,bold:true,color:"#55351B"});
-
-b.empty("ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel",{rect_size:[820,350],enable:false});
-// One authored spike cell is cloned by ManualExplorationActivityPresenterLogic at runtime.
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/Cell1",{pos:[-270,90],rect_size:[150,82],color:"#8B7552",alpha:1,raycast:false});
-// A UITouchReceiveComponent needs a raycastable renderer on the same entity in
-// this popup.  The previous touchReceive-only entity sat behind the popup's
-// raycast target, so pointer drags never reached the minigame handlers.
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragSurface",{
-  anchor:"middle-center",pos:[0,0],rect_size:[720,320],color:"#FFFFFF",alpha:0.01,
-  raycast:true,display_order:100
-});
-b.upsertComponent("ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragSurface","MOD.Core.UITouchReceiveComponent",{
-  "@type":"MOD.Core.UITouchReceiveComponent",Enable:true
-});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragCursor",{pos:[-270,90],rect_size:[42,42],color:"#FFD43B",alpha:1,raycast:false,display_order:10});
-
-b.empty("ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel",{pos:[0,-72],rect_size:[820,270],enable:false});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Arena",{rect_size:[720,240],color:"#DDE9D2",alpha:0.85,raycast:false});
-b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Player",{pos:[-280,0],rect_size:[54,70],color:"#57D96B",alpha:1,raycast:false,display_order:20});
-for(let i=1;i<=6;i++) {
-  b.panel(`ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Arrow${i}`,{pos:[-300+(i-1)*120,-110+((i*73)%220)],rect_size:[94,22],color:"#8D245B",alpha:1,raycast:false,display_order:10});
-  text(`ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Arrow${i}/Head`,">",{pos:[52,0],rect_size:[38,48],size:38,bold:true,color:"#F05B9A",outline:true,outline_color:"#4B1230",outline_width:2,display_order:11});
-}
+require('./patch_exploration_minigames_ui.cjs').patchMinigames(b);
 
 b.empty("ScreenRoot/EventRoot",{anchor:"stretch",enable:false,display_order:3500});
 b.panel("ScreenRoot/EventRoot/Dim",{anchor:"stretch",color:"#071108",alpha:0.82,raycast:true});

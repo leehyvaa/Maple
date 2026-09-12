@@ -174,6 +174,9 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 - `runId`, 소유 ProfileCode, version, dungeonId, squad snapshot, 그래프와 현재 행동 정지점을 저장한다.
 - 진행 중 룰 변경의 영향을 막기 위해 필요한 rule version과 최소 snapshot을 고정한다.
 - Client에는 미발견 노드, seed, 다른 사용자 식별자를 제거한 view만 보낸다.
+- 차원 침략은 Run의 `environment`에 `invasionActive`, `invasionStartTick`, `invasionStartNodeId`, `erosionRevision`, `erodedNodes`를 저장한다. `erodedNodes[nodeId]`는 최초 침식 틱이며 0도 유효한 침식이다. 원본 `frozenNodeLayout`은 유지하고 조회 시 기능만 `MONSTER`로 덮어쓴다.
+- 보스 상태의 저장 키 `dimensionalBoss`와 전투 역할 `DIMENSIONAL_BOSS`는 호환을 위해 유지한다. Client projection에는 보스의 공개 상태를 `dimensionalInvader`로 전달한다. 과거 `collapseActive`·`suddenCollapseTriggered`는 침략 활성 상태로 이관하고 제거하며, 폐쇄 제한시간 `collapseTick`은 별도로 유지한다.
+- 침식 지점에서 실패한 party에는 `invasionCargoLost=true`, `retainedRewardBp=0`을 기록한다. `SettlementLogic.BuildRewardCargo`가 이번 Run에서 회수한 지갑 재화·장비·아이템 전체에 유지율 0을 적용하며, 탐험 전에 창고에 있던 재산은 차감하지 않는다.
 
 ### 5.4 PendingJobs
 
@@ -187,6 +190,9 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 ### 5.5 Resources·Inventory·RunHistory
 
 - 재화와 수량은 0 이상의 integer다.
+- 차원 결정 파편은 `Resources.wallet.dimension_crystal_fragment`에 저장한다. `ResourceLedgerData`의 `store=WALLET`, `category=MATERIAL`이며 `Inventory.stackables` 아이템으로 중복 저장하지 않는다. 차원 결정은 기존 `wallet.dimension_crystal`을 사용한다.
+- 탐험 중 파편·결정은 party의 `recoveredResources`에 적재하고 탐험 정산에서 보존율을 적용한 뒤 지갑에 합산한다. 침략 보스 처치 경험치는 기존 보스 티어 성과 규칙을 따른다.
+- 파편 교환은 `ResourceExchangeApplicationLogic` → `PlayerResourceComponent.ExchangeDimensionFragments` → `PlayerResourceSupportLogic.SupportExchangeDimensionFragments` 경로다. `Resources` UoW에서 100개 차감과 결정 1개 지급, `dataVersion` 증가, `appliedOps`의 `dimension-fragment-exchange:<clientActionId>` 기록을 함께 처리한다. 기존 bounded operation 기록을 사용하며 유료 구매용 영구 영수증은 만들지 않는다. 공개 RPC 정책 미등록 상태는 부록 03 §3과 작업 기록에서 추적한다.
 - 지급·소비 operation ID는 bounded 기록으로 중복 적용을 막는다.
 - 장비 소유권과 장착 상태는 함께 검증한다.
 - 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다.
@@ -315,7 +321,7 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 
 Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타입, PK·FK, `sortOrder`, 확률 합, min/max를 모두 검증한 뒤 cache를 한 번에 교체한다. 실패한 부분 로드는 이전 정상 cache를 오염시키지 않는다. getter는 재귀 복사한 DTO만 반환하며 소비자가 내부 cache를 수정할 수 없다. UI와 Domain은 `_DataService`를 직접 호출하지 않고 Catalog/Repository를 통해서만 읽는다.
 
-수동 탐험 presentation DB는 모두 `serverOnly=false`인 클라이언트 안전 데이터다. 각 PK는 `ruleId`, `themeId`, `(layoutId, slotId)`, `(patternId, itemOrder)`, `styleId`이며, Catalog는 필수 행·범위·RGBA·우선순위·연속 순서·경로 중복을 전부 검증한 뒤 다섯 cache를 한 번에 게시한다. 공통 avatar motion 값은 `ExpeditionPresentationRuleData`를 위임 조회하고, 포트·붕괴·보급 같은 도메인 기본값은 서버 projector가 채우므로 presentation 표에 복제하지 않는다.
+수동 탐험 presentation DB는 모두 `serverOnly=false`인 클라이언트 안전 데이터다. 각 PK는 `ruleId`, `themeId`, `(layoutId, slotId)`, `(patternId, itemOrder)`, `styleId`이며, Catalog는 필수 행·범위·RGBA·우선순위·연속 순서·경로 중복을 전부 검증한 뒤 다섯 cache를 한 번에 게시한다. 공통 avatar motion 값은 `ExpeditionPresentationRuleData`를 위임 조회하고, 포트·침식·보급 같은 도메인 기본값은 서버 projector가 채우므로 presentation 표에 복제하지 않는다.
 
 시설 presentation DB는 `serverOnly=false`이며 화면 전용 reveal settle과 countdown refresh 두 값만 소유한다. `FacilityPresentationRuleCatalogLogic`은 정확한 필수 행·엄격한 boolean·범위·정수 여부를 모두 검증한 뒤 cache를 원자 교체한다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 기존 server-only 시설/정찰 Catalog가 단독 소유하고 snapshot projector가 typed DTO로 내린다. 시간·basis-point 표시 단위도 DTO에 포함하므로 클라이언트 표나 UI에 도메인 숫자를 복제하지 않는다.
 

@@ -256,11 +256,6 @@ script ManualExplorationBossDomainLogic extends Logic
 	method table ResolveDimensionalBossBattle(table runIn, table partyIn, boolean won)
 		local run = runIn
 		local party = partyIn
-		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local resourceScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_RESOURCE_SCORE") or 416
-		local rareResource = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_RARE_RESOURCE") or 4
-		local skillBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_SKILL_STONE_BONUS_BP") or 4000
-		local equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_EQUIPMENT_BONUS_BP") or 4000
 		local dimensional = run.environment.dimensionalBoss
 		if dimensional == nil then
 			log_error("DE-GDD10 DIMENSIONAL_BOSS_RESOLVE_FAILED code=DIMENSIONAL_BOSS_MISSING party="
@@ -275,6 +270,9 @@ script ManualExplorationBossDomainLogic extends Logic
 					.. " party=" .. tostring(party.partyId))
 			end
 		end
+		if dimensional.defeated == true then return { ok = true, code = "OK", settled = false } end
+		party.bossEngaged = false
+		dimensional.engagedPartyId = nil
 		if won then
 			dimensional.active = false
 			dimensional.defeated = true
@@ -284,21 +282,9 @@ script ManualExplorationBossDomainLogic extends Logic
 			dimensional.defeatedByPartyId = party.partyId
 			run.environment.dimensionalBossDefeated = true
 			party.lastBossTier = "DIMENSIONAL"
-			party.bossContributionBp = bpFull
-			party.bossRewardEligible = true
-			party.resourceScore = (party.resourceScore or 0) + resourceScore
-			party.rareResourceCount = (party.rareResourceCount or 0) + rareResource
-			local itemBundle = _ManualRewardSummaryDomainLogic:BuildDimensionalBossResourceBundle(rareResource)
-			_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
-			party.dimensionalBossReward = { schemaVersion = 1,
-				resourceRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP") or 20000,
-				skillStoneBonusBp = skillBonusBp, equipmentBonusBp = equipmentBonusBp,
-				resourceScore = resourceScore, rareResource = rareResource }
-			party.equipmentBonusBp = math.max(party.equipmentBonusBp or 0, equipmentBonusBp)
-			party.skillStoneBonusBp = math.max(party.skillStoneBonusBp or 0, skillBonusBp)
-			log("DE-GDD10 DIMENSIONAL_BOSS_DEFEATED party=" .. tostring(party.partyId)
-				.. " resource=" .. tostring(resourceScore) .. " rare=" .. tostring(rareResource)
-				.. " skillBonusBp=" .. tostring(skillBonusBp) .. " equipmentBonusBp=" .. tostring(equipmentBonusBp))
+			_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, { dimension_crystal = 1 })
+			party.dimensionalBossReward = { schemaVersion = 2, dimensionCrystal = 1 }
+			log("DE-INVASION BOSS_DEFEATED crystal=1 erosionContinues=" .. tostring(run.environment.invasionActive == true))
 			-- Step 17-d (R-1, mutual 7/9): see ResolveHiddenBossBattle -- the trace append is the
 			-- caller's job so this class keeps no Party dependency.
 			return { ok = true, code = "OK", settled = false, traceAction = "COMBAT" }
