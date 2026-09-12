@@ -139,9 +139,9 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| IDLE | 등록된 Navigate | — | 이전 루트 보존·입력 잠금, RouteImmediate 1회 | PREPARING |
-| PREPARING | route 반환 | 현재 세대 | 이전/새 루트 동시 페이드 시작 | CROSS_FADING |
-| CROSS_FADING | 공통 진행률 1 | 현재 세대 | 이전 루트 정리, 입력·알파 복원, TRANSITION_DONE | IDLE |
+| IDLE | 등록된 Navigate | — | 이전 루트 보존·입력 잠금. 본부 배경 복귀는 RouteImmediate를 완료 시점으로 지연, 나머지는 즉시 1회 실행 | PREPARING |
+| PREPARING | route 반환 또는 본부 배경 복귀 준비 | 현재 세대 | 일반 교체는 동시 페이드, 본부 배경 복귀는 전면 창만 퇴장 페이드 | CROSS_FADING |
+| CROSS_FADING | 공통 진행률 1 | 현재 세대 | 퇴장 알파 0 확정, 지연한 본부 복귀 RouteImmediate 1회, 이전 루트 정리·입력 복원·TRANSITION_DONE | IDLE |
 | ANY | 교체·오류·시간 초과 | — | 모션 취소, 입력 해제 | IDLE |
 
 ### Illustrated Loading

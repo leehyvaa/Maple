@@ -54,7 +54,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 ### 공용 UI 프레젠테이션 계층
 
-최상위 화면 진입은 `UIScreenStateLogic:Navigate()`를 사용하고, 실제 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. 등록된 일반 화면은 크기 L·M·S와 무관하게 `UITransitionLogic`의 `PREPARING → CROSS_FADING`을 거친다. 이전 루트를 보존한 채 RouteImmediate를 실행하고, 한 타이머의 같은 진행률로 이전 화면 알파를 1→0, 새 화면 알파를 0→1로 동시에 변경한다. 시간은 FADE_IN 프리셋을 사용한다. 전환 중에는 두 화면의 입력을 잠그고 완료·취소 시 이전 루트와 입력 상태를 정리한다. `TransitionGroup` 준비 화면이나 확대 모션을 사용하지 않는다. 기존 본부 배경 보존 규칙과 완료·취소·타임아웃 처리는 유지한다.
+최상위 화면 진입은 `UIScreenStateLogic:Navigate()`를 사용하고, 실제 교체는 `UIScreenCoordinatorLogic:RouteImmediate()`가 담당한다. 등록된 일반 화면은 크기 L·M·S와 무관하게 `UITransitionLogic`의 `PREPARING → CROSS_FADING`을 거친다. 이전 루트를 보존한 채 RouteImmediate를 실행하고, 한 타이머의 같은 진행률로 이전 화면 알파를 1→0, 새 화면 알파를 0→1로 동시에 변경한다. 시간은 FADE_IN 프리셋을 사용한다. 전환 중에는 두 화면의 입력을 잠그고 완료·취소 시 이전 루트와 입력 상태를 정리한다. `TransitionGroup` 준비 화면이나 확대 모션을 사용하지 않는다. 기존 본부 배경 보존 규칙과 완료·취소·타임아웃 처리는 유지한다. 본부를 배경으로 유지한 M 창에서 OPEN_PRODUCT_HOME으로 닫을 때는 RouteImmediate를 퇴장 알파 0 이후로 미룬다. 따라서 세션 정리 콜백이 루트를 끄거나 본부 데이터를 갱신해도 닫는 도중 창을 다시 켜지 않는다.
 
 전체 일러스트는 별도 `IllustratedLoadingLogic`/`IllustratedLoadingUI`가 소유한다. 최초 본부 진입은 5개 테마 중 무작위 선택하고 본부 자원 데이터 완료를 기다린다. 수동 탐험은 파견 확정 시 생성한 `loadingTicket`을 뷰까지 전달하고 초기 데이터/시작 요청 체인이 IDLE에 도달하면 준비 완료한다. 자동 탐험은 전략 확정 후 서버 출발 요청부터 표시하고 성공 응답의 `OPEN_AUTO_REPLAY` 내비게이션을 최소 대기 이후에 실행한다. 던전 선택·전략 선택·기존 탐험 조회·전투 재생 전환에는 새 일러스트를 띄우지 않는다.
 
@@ -670,7 +670,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 (2026-07-29: 702 → 707).
 
 
-본부 배경 복귀: 스카우트·우편함·임무·이벤트·설정 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. State가 입력 소유권을 복원한 뒤 Coordinator가 HeadquartersUILogic.Open("HOME")으로 새 조회 방문을 시작한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
+본부 배경 복귀: 스카우트·우편함·임무·이벤트·설정 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. State가 입력 소유권을 복원한 뒤 Coordinator가 HeadquartersUILogic.Open("HOME")으로 새 조회 방문을 시작한다. 전면 창은 CROSS_FADING의 퇴장 알파가 0이 될 때까지 활성 상태·입력 잠금을 유지한다. 그 뒤 전환 모듈이 RouteImmediate를 실행하여 세션 정리와 본부 복귀를 완료하므로, 종료 콜백의 비활성화 후 루트를 다시 켜는 과정이 없다.
 
 
 스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules·스카우트 티켓 2종만 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 슬롯만 갱신하며, ALL 전환은 전체 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다. 신규 스카우트 수령은 PendingJobSupportLogic → PlayerInventoryComponent.GrantRecruitWeapon → PlayerInventorySupportLogic.BuildRecruitWeaponGrant에서 기본 힘·지능으로 무기를 선택하고 자동 장착하며, 기존 ClaimLifecycleJob 트랜잭션이 Characters·Inventory·PendingJobs를 함께 저장한다. 무기 지급 실패 시 합류가 확정되지 않도록 SCOUT 작업 복사본을 사용한다.

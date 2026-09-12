@@ -30,6 +30,8 @@ script UITransitionLogic extends Logic
 
 	property table CrossFade = nil
 
+	property table RestingFadeAlphas = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes the shared transition presenter and its generation-scoped route state.
@@ -74,11 +76,11 @@ script UITransitionLogic extends Logic
 		log("DE-UI TRANSITION_SUPERSEDED action=" .. tostring(self.PendingAction)
 			.. " state=" .. self.State .. " reason=" .. tostring(reason))
 		self.Generation += 1
-		self:ReleaseOverlay()
+		self:ReleaseOverlay(true)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ReleaseOverlay()
+	method void ReleaseOverlay(boolean preserveOwnerAlpha)
 		-- Clears the fade timer and returns the overlay to rest without claiming a route finished.
 		if self.TimerId > 0 then
 			_TimerService:ClearTimer(self.TimerId)
@@ -86,7 +88,7 @@ script UITransitionLogic extends Logic
 		self.TimerId = 0
 		if isvalid(self.LocalMotionRoot) then _UIMotionLogic:Cancel(self.LocalMotionRoot) end
 		self.LocalMotionRoot = nil
-		self:ReleaseCrossFade()
+		self:ReleaseCrossFade(preserveOwnerAlpha)
 		self.State = "IDLE"
 		_UITransitionStatusLogic:SetBusy("STANDARD", false)
 		_UITransitionOverlaySupportLogic:Release("LEGACY")
@@ -123,14 +125,23 @@ script UITransitionLogic extends Logic
 		_UIPresentationMotionLogic:Cancel(root)
 		_UIMotionLogic:Cancel(root)
 		local canvas = root.CanvasGroupComponent
-		local captured = { root = root, alpha = canvas.GroupAlpha, interactable = canvas.Interactable }
+		local startAlpha = canvas.GroupAlpha
+		local alpha = startAlpha
+		local key = tostring(root.Id)
+		if self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] ~= nil then
+			-- Recover the resting opacity without changing the live opacity of an interrupted fade.
+			alpha = self.RestingFadeAlphas[key]
+			self.RestingFadeAlphas[key] = nil
+		end
+		local captured = { root = root, alpha = alpha, startAlpha = startAlpha,
+			interactable = canvas.Interactable }
 		canvas.Interactable = false
 		return captured
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ReleaseCrossFade()
-		-- Restores input/opacity and keeps only the current owner and its intentional home underlay.
+	method void ReleaseCrossFade(boolean preserveOwnerAlpha)
+		-- Keep retired roots transparent even while their disable reaches the renderer.
 		local fade = self.CrossFade
 		self.CrossFade = nil
 		_UIScreenStateLogic.TransitionRetainedRoot = nil
@@ -142,13 +153,25 @@ script UITransitionLogic extends Logic
 			local entry = fade[key]
 			if entry ~= nil and isvalid(entry.root) then
 				local underlay = _UIScreenStateLogic.ProductHomeUnderlay and entry.root == home
-				entry.root.Enable = entry.root == owner or underlay
+				local visible = entry.root == owner or underlay
 				local canvas = entry.root.CanvasGroupComponent
 				if canvas ~= nil then
-					canvas.GroupAlpha = entry.alpha
+					if self.RestingFadeAlphas == nil then self.RestingFadeAlphas = {} end
+					local rootKey = tostring(entry.root.Id)
+					if visible and preserveOwnerAlpha and entry.root == owner then
+						-- A new route inherits the on-screen opacity instead of flashing to full brightness.
+						self.RestingFadeAlphas[rootKey] = entry.alpha
+					elseif visible then
+						self.RestingFadeAlphas[rootKey] = nil
+						canvas.GroupAlpha = entry.alpha
+					else
+						self.RestingFadeAlphas[rootKey] = entry.alpha
+						canvas.GroupAlpha = 0
+					end
 					canvas.Interactable = entry.interactable
 					if underlay then canvas.Interactable = false end
 				end
+				entry.root.Enable = visible
 			end
 		end
 	end
@@ -156,6 +179,12 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestPopup(string action, string payloadJson)
 		-- Prepares the next screen while retaining the old one, then starts both fades together.
+		if self.State ~= "IDLE" and self.PendingAction == action
+			and self.PendingPayloadJson == (payloadJson or "") then
+			log("DE-UI TRANSITION_DUPLICATE_IGNORED action=" .. action
+				.. " generation=" .. tostring(self.Generation))
+			return
+		end
 		self:AbortInFlight(action)
 		self.Generation += 1
 		local generation = self.Generation
@@ -177,16 +206,24 @@ script UITransitionLogic extends Logic
 			outgoing.Enable = true
 			_UIScreenStateLogic.TransitionRetainedRoot = outgoing
 		end
-		self:DispatchPendingRoute()
-		if self.Generation ~= generation or self.State == "IDLE" then return end
-		path = _UIScreenStateLogic:ResolvePresentationRootPath(
-			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
-		self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
+		local home = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolveModalRootPath("PRODUCT_HOME"))
+		fade.deferHomeReturn = action == "OPEN_PRODUCT_HOME" and fade.homeWasUnderlay
+			and isvalid(home) and home.Enable and outgoing ~= home
+		if fade.deferHomeReturn then
+			-- The home is already visible. Keep exit callbacks from hiding and rebuilding the
+			-- foreground until its fade is over; ResetSession may disable its root directly.
+			self.LocalMotionRoot = home
+		else
+			self:DispatchPendingRoute()
+			if self.Generation ~= generation or self.State == "IDLE" then return end
+			path = _UIScreenStateLogic:ResolvePresentationRootPath(
+				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
+			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
+		end
 		if self.LocalMotionRoot == outgoing then
 			self:Finish()
 			return
 		end
-		local home = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolveModalRootPath("PRODUCT_HOME"))
 		if not (fade.homeWasUnderlay and self.LocalMotionRoot == home) then
 			fade.incoming = self:CaptureFadeRoot(self.LocalMotionRoot)
 		end
@@ -203,12 +240,17 @@ script UITransitionLogic extends Logic
 		self.State = "CROSS_FADING"
 		self.StateElapsed = 0
 		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
-		log("DE-UI CROSS_FADE_BEGIN action=" .. action .. " simultaneous=true")
+		log("DE-UI CROSS_FADE_BEGIN action=" .. action .. " simultaneous=true"
+			.. " generation=" .. tostring(generation)
+			.. " deferredHomeReturn=" .. tostring(fade.deferHomeReturn)
+			.. " outgoingAlpha=" .. tostring(fade.outgoing ~= nil and fade.outgoing.startAlpha or 0))
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then
 			self:Finish()
 			return
 		end
-		self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end, 1 / 60)
+		self.TimerId = _TimerService:SetTimerRepeat(function()
+			if self.Generation == generation then self:Tick() end
+		end, 1 / 60)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -218,7 +260,17 @@ script UITransitionLogic extends Logic
 		if fade == nil then self:Finish(); return end
 		local progress = math.min(1, self.StateElapsed / math.max(0.001, fade.duration))
 		if fade.outgoing ~= nil and isvalid(fade.outgoing.root) and not fade.keepHome then
-			fade.outgoing.root.CanvasGroupComponent.GroupAlpha = fade.outgoing.alpha * (1 - progress)
+			local canvas = fade.outgoing.root.CanvasGroupComponent
+			local previous = fade.lastOutgoingAlpha or fade.outgoing.startAlpha
+			if canvas.GroupAlpha > previous + 0.01 and not fade.reboundLogged then
+				fade.reboundLogged = true
+				log_warning("DE-UI FADE_ALPHA_REBOUND action=" .. self.PendingAction
+					.. " generation=" .. tostring(self.Generation)
+					.. " previous=" .. tostring(previous) .. " current=" .. tostring(canvas.GroupAlpha))
+			end
+			local alpha = fade.outgoing.startAlpha * (1 - progress)
+			canvas.GroupAlpha = alpha
+			fade.lastOutgoingAlpha = alpha
 		end
 		if fade.incoming ~= nil and isvalid(fade.incoming.root) then
 			fade.incoming.root.CanvasGroupComponent.GroupAlpha = fade.incoming.alpha * progress
@@ -346,7 +398,16 @@ script UITransitionLogic extends Logic
 	method void Finish()
 		-- Releases transition ownership after the current generation finishes.
 		local action = self.PendingAction
-		self:ReleaseOverlay()
+		local fade = self.CrossFade
+		if fade ~= nil and fade.deferHomeReturn and not self.RouteDispatched then
+			-- Also settle opacity for reduced motion before any exit callback changes visibility.
+			if fade.outgoing ~= nil and isvalid(fade.outgoing.root) then
+				fade.outgoing.root.CanvasGroupComponent.GroupAlpha = 0
+			end
+			self:DispatchPendingRoute()
+			if self.State == "IDLE" or self.CrossFade ~= fade then return end
+		end
+		self:ReleaseOverlay(false)
 		_UIScreenStateLogic:LogOwnershipInvariant(_UIScreenStateLogic.CurrentLayer,
 			_UIScreenStateLogic.CurrentScreen, _UIScreenStateLogic.CurrentLayer == "MODAL"
 				and (_UIScreenStateLogic.ProductHomeUnderlay and 2 or 1) or 0)
@@ -389,7 +450,7 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases the shared transition timer at world-session shutdown.
-		self:ReleaseOverlay()
+		self:ReleaseOverlay(false)
 	end
 
 end
