@@ -192,7 +192,7 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 - 재화와 수량은 0 이상의 integer다.
 - 차원 결정 파편은 `Resources.wallet.dimension_crystal_fragment`에 저장한다. `ResourceLedgerData`의 `store=WALLET`, `category=MATERIAL`이며 `Inventory.stackables` 아이템으로 중복 저장하지 않는다. 차원 결정은 기존 `wallet.dimension_crystal`을 사용한다.
 - 탐험 중 파편·결정은 party의 `recoveredResources`에 적재하고 탐험 정산에서 보존율을 적용한 뒤 지갑에 합산한다. 침략 보스 처치 경험치는 기존 보스 티어 성과 규칙을 따른다.
-- 파편 교환은 `ResourceExchangeApplicationLogic` → `PlayerResourceComponent.ExchangeDimensionFragments` → `PlayerResourceSupportLogic.SupportExchangeDimensionFragments` 경로다. `Resources` UoW에서 100개 차감과 결정 1개 지급, `dataVersion` 증가, `appliedOps`의 `dimension-fragment-exchange:<clientActionId>` 기록을 함께 처리한다. 기존 bounded operation 기록을 사용하며 유료 구매용 영구 영수증은 만들지 않는다. 공개 RPC 정책 미등록 상태는 부록 03 §3과 작업 기록에서 추적한다.
+- 파편 교환은 `ResourceExchangeApplicationLogic` → `PlayerResourceComponent.ExchangeDimensionFragments` → `PlayerResourceSupportLogic.SupportExchangeDimensionFragments` 경로다. `Resources` UoW에서 100개 차감과 결정 1개 지급, `dataVersion` 증가, `appliedOps`의 `dimension-fragment-exchange:<clientActionId>` 기록을 함께 처리한다. 기존 bounded operation 기록을 사용하며 유료 구매용 영구 영수증은 만들지 않는다. 공개 RPC는 Character bridge 정책에 등록되어 있다. 저장 실패 시 두 잔액과 appliedOps를 함께 복구하며, 동일 요청 재시도는 현재 dataVersion으로 무변경 성공한다.
 - 지급·소비 operation ID는 bounded 기록으로 중복 적용을 막는다.
 - 장비 소유권과 장착 상태는 함께 검증한다.
 - 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다.

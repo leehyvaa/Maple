@@ -1361,7 +1361,7 @@ TestRunner는 Maker play에서만 실행되도록 guard한다.
 
 정상 서버 시작의 `ProjectReadinessLogic:EnsureReady()`는 Catalog·registry·basis-points·콘텐츠 검증을 유지하고 전체 시뮬레이션 fixture는 실행하지 않는다. QA는 Maker의 Server 컨텍스트에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하여 기존 `RunDomainFixtures()` 전체를 실행한다. `DE-TEST READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`과 반환 결과·하위 fixture 로그를 함께 확인한다. QA는 서버 시작 시간 측정과 분리하며, 로컬 Lua 회귀 시험은 Maker 빌드·플레이를 대체하지 않는다.
 
-Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `TestingFixtureRunnerLogic:RequestStartupSmokeAfterLoad()`가 서버당 한 번만 예약된다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
 
 
 ### 22.2 필수 루프
@@ -1471,7 +1471,7 @@ stop
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
 | RequestClaimFirstEscapeReward | 계정당 1회 pending offer의 허용 스킬석 세 후보 중 하나를 원자 지급 |
 | RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 분해식 적용 |
-| RequestExchangeDimensionFragments | 서버가 파편 100개 차감·결정 1개 지급을 Resources UoW로 처리하고 operation ID로 중복 차단. 현재 rate 정책 누락은 부록 03 §3의 미해결 항목 |
+| RequestExchangeDimensionFragments | 서버가 파편 100개 차감·결정 1개 지급을 Resources UoW로 처리하고 operation ID로 중복 차단. Character bridge 소유권·rate 정책을 통과해야 실행하며 저장 실패 시 두 잔액·receipt를 함께 복구. 캐릭터 선택 불필요, 중복 요청은 현재 자원 버전 반환 |
 | RequestAcceleratePromotionJob | 진행 중 승급 Job을 승급 가속권 1개당 6시간 단축 |
 
 모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 스카우트·성장·장비·시장·우편·연맹·시즌 RPC도 같은 Bridge와 검증 순서를 사용한다.
@@ -2013,7 +2013,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 저장 Component 13종은 `GetData()` 읽기 캐시와 `CreateWorkingCopy()` 변경 사본을 구분한다. 완료된 사본은 `ReplaceData()`로 게시하며, rollback은 migration 없는 `RestorePayload()`로 원래 JSON과 캐시를 복구한다. 다중 도메인 UoW는 변경된 참여 key의 원자 저장을 항상 사용하고 dirty 자동 저장의 Batch와 분리한다. 불확실한 저장 결과는 후속 저장 차단 및 재접속 복구 대상이며 메모리 복원으로 durable rollback을 단정하지 않는다.
 
-화면 ID·루트·정리 함수는 `UIScreenRegistryLogic`에 함께 등록한다. 정비 GridView는 `ExpeditionMaintenanceGridPresenterLogic`이 셀·DTO·이벤트 수명을 소유하며 UI에서 필요한 데이터와 선택 콜백만 받는다. `PlayerClientSnapshotProjectorLogic`의 `DISPATCH_MEMBERS` 응답은 대원별 `combatDetails.practicalStats`·`derivedStats`와 전체 공통 `combatDetails.radarScaleMax`를 투영한다. 파생값은 `HeadlessCombatUnitTargetLogic.BuildPartyUnitDerivedCombatStats`를 재사용하며, 클라이언트의 `ExpeditionMaintenanceRosterPolicyLogic`과 `ExpeditionMaintenancePresenterLogic`은 이 값을 육각 능력치와 세부 스탯으로만 표현한다. 마법각인의 `UIScreenRequestSessionLogic`은 방문별 operation/actionId를 일치시켜 늦은 응답·중복 응답을 거부한다. 전환 상태 조회는 `UITransitionStatusLogic:IsIdle()`, 전투 재생 완료는 `BeginWithCompletion()`의 콜백 계약을 사용한다.
+화면 ID·루트·정리 함수는 `UIScreenRegistryLogic`에 함께 등록한다. 정비 GridView는 `ExpeditionMaintenanceGridPresenterLogic`이 셀·DTO·이벤트 수명을 소유하며 UI에서 필요한 데이터·선택 콜백·장비/창고 탭 활성 여부 콜백을 받는다. 지연된 그리드 공개는 이 활성 콜백을 다시 확인하며 화면 로직을 전역 역참조하지 않는다. `PlayerClientSnapshotProjectorLogic`의 `DISPATCH_MEMBERS` 응답은 대원별 `combatDetails.practicalStats`·`derivedStats`와 전체 공통 `combatDetails.radarScaleMax`를 투영한다. 파생값은 `HeadlessCombatUnitTargetLogic.BuildPartyUnitDerivedCombatStats`를 재사용하며, 클라이언트의 `ExpeditionMaintenanceRosterPolicyLogic`과 `ExpeditionMaintenancePresenterLogic`은 이 값을 육각 능력치와 세부 스탯으로만 표현한다. 마법각인의 `UIScreenRequestSessionLogic`은 방문별 operation/actionId를 일치시켜 늦은 응답·중복 응답을 거부한다. 전환 상태 조회는 `UITransitionStatusLogic:IsIdle()`, 전투 재생 완료는 `BeginWithCompletion()`의 콜백 계약을 사용한다.
 
 로그인 후처리는 `GameplayFactOutboxLogic`·`GeneralMailLogic`·`GlobalMailCampaignLogic`·`PersonalMailDeliveryLogic`이 시작 시 `RegisterOrdered`로 등록한다. 기본 순서는 100·200·300·400이며 동일 priority는 hook ID로 정렬한다. 새 hook도 priority·ID 순서로 실행되고 같은 ID 재등록은 이전 콜백을 대체한다. 등록 목록은 월드 세션 종료 시 해제한다.
 

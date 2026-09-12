@@ -26,6 +26,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	property any OnEquipmentSelected = nil
 	property any OnGrowthSelected = nil
 	property any IsStorageActive = nil
+	property any EquipmentActiveQuery = nil
 	property string StorageCategory = ""
 
 	@ExecSpace("ClientOnly")
@@ -153,8 +154,8 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsEquipmentActive()
-		local view = _ExpeditionMaintenanceUILogic
-		return isvalid(view.ScreenRoot) and view.ScreenRoot.Enable and view.CurrentTab == "EQUIPMENT"
+		-- Ask the owning screen through its supplied callback, including delayed reveal checks.
+		return self.EquipmentActiveQuery ~= nil and self.EquipmentActiveQuery() == true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -301,8 +302,9 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportConfigureEquipmentGrid(table slots, string category, any onSelected)
+	method void SupportConfigureEquipmentGrid(table slots, string category, any onSelected, any isActive)
 		-- Configures the virtualized equipment grid for one deterministic category list.
+		self.EquipmentActiveQuery = isActive
 		if not isvalid(self.EquipmentGridView) or not isvalid(self.EquipmentGridSlot1) then
 			return
 		end
@@ -536,6 +538,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self.OnEquipmentSelected = nil
 		self.OnGrowthSelected = nil
 		self.IsStorageActive = nil
+		self.EquipmentActiveQuery = nil
 	end
 
 	@ExecSpace("ClientOnly")

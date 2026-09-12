@@ -145,10 +145,12 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	method table UseSelectedGrowthSlot(any bridge, table snapshot, table character, string selectedCharacterId, string selectedItemId, table slot, TextGUIRendererComponent statusTextIn)
 		local statusText = statusTextIn
 		-- Performs use selected growth slot within the script's declared authority.
-		if bridge == nil or snapshot == nil or character == nil or slot == nil or slot.usable ~= true then
+		if bridge == nil or snapshot == nil or slot == nil or slot.usable ~= true then
 			return { handled = false }
 		end
 		local kind = slot.kind or ""
+		-- Fragment conversion belongs to the account wallet and has no character target.
+		if kind ~= "DIMENSION_FRAGMENT" and character == nil then return { handled = false } end
 		if kind == "DIMENSION_FRAGMENT" then
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.dimension_exchange_pending")
 			_GameRequestBridgeCharacterLogic:RequestExchangeDimensionFragments(bridge, "ui-dimension-fragment-" .. _UtilLogic:NewGuid())

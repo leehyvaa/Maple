@@ -12,6 +12,7 @@ def main():
     lua.globals().security_resource_get_data = classes['PlayerResourceComponent'].GetData
     lua.execute((ROOT / 'tools/msw/security_hardening_cases.lua').read_text(encoding='utf-8'))
     rpc_boundary_checks = 0
+    payload_boundary_checks = 0
     checked_endpoints = set()
     support = classes['GameRequestBridgeSupportLogic']
     original_runner = support.RunRequest
@@ -34,14 +35,18 @@ def main():
             obj[name](obj, *values)
             rpc_boundary_checks += 1
             lua.globals().senderUserId = 'owner-user'
+            # A bridge-only Maker diagnostic has no client payload to corrupt; ownership checks still apply.
+            if len(params) == 1:
+                continue
             index = next((i for i,p in enumerate(params) if p[0] == 'string'), 1)
             values[index] = 'x' * 16385 if params[index][0] == 'string' else float('nan')
             obj[name](obj, *values)
             rpc_boundary_checks += 1
+            payload_boundary_checks += 1
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/RequestRateLimitData.csv').open(encoding='utf-8-sig', newline='') as rows:
         expected_endpoints = {row['functionName'] for row in csv.DictReader(rows)}
     assert checked_endpoints == expected_endpoints, ('RPC coverage mismatch', checked_endpoints ^ expected_endpoints)
-    assert rpc_boundary_checks == 3 * len(expected_endpoints) and not unexpected_dispatches, 'RPC ingress reached application with invalid caller/payload'
+    assert rpc_boundary_checks == 2 * len(expected_endpoints) + payload_boundary_checks and not unexpected_dispatches, 'RPC ingress reached application with invalid caller/payload'
     support.RunRequest = original_runner
     print(json.dumps({'ok': True, 'compiledMethods': harness.compiled(), 'scenarios': lua.globals().security_tests,
                       'rpcBoundaryChecks': rpc_boundary_checks,

@@ -54,6 +54,19 @@ script GameRequestBridgeSessionLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestStartupSmokeAfterLoad(GameRequestBridgeComponent bridge)
+		-- Keeps Maker diagnostics behind the same owned, bounded session ingress as other RPCs.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({}) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestStartupSmokeAfterLoad", function()
+			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if manager == nil or not manager.LoadSucceeded or not manager.RequestReady then return end
+			_TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestScreenData(GameRequestBridgeComponent bridge, string scope, string requestId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end

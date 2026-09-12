@@ -32,9 +32,9 @@ script TestingFixtureRunnerLogic extends Logic
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH TESTING_FIXTURE_RUNNER_READY") end
 	end
 
-	@ExecSpace("Server")
-	method void RequestStartupSmokeAfterLoad()
-		-- Accepts the first loaded Maker client's signal, never a published-game request.
+	@ExecSpace("ServerOnly")
+	method void ScheduleStartupSmokeAfterLoad()
+		-- Schedules the first authenticated Maker load signal forwarded by the session bridge.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeScheduled then return end
 		self.StartupSmokeScheduled = true
 		log("DE-TEST STARTUP_SMOKE_SCHEDULED trigger=HOME_READY delaySeconds=1")

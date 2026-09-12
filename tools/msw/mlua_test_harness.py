@@ -86,6 +86,11 @@ def create_harness():
                        for row in csv.DictReader(rows) if row['enabled'] == 'true'}
     lua.globals()._PersistenceDomainRegistryLogic.GetDescriptor = (
         lambda _, key: lua.table_from(descriptors[key]) if key in descriptors else None)
+    # Snapshot projections expose the authored invasion exchange cost; keep this catalog port data-backed.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        exploration_values = {row['ruleId']: int(row['value']) for row in csv.DictReader(rows)}
+    lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
+        'GetInteger': lambda _, key: exploration_values[key]})
     for name in ['DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',

@@ -19,10 +19,12 @@
 
 ## 작업 상태
 
+- ✅ 세션 코드 리뷰: 수정, 자동 회귀, Maker 보상·교환 요청·장비 탭 검증 및 전투 전체 지문 확인 완료.
+
 - ✅ 이벤트·침식·이동 왜곡 제거 및 상태 호환
 - ✅ 등급별 몬스터·난이도·드롭
 - ✅ 탈출 제한·실패 전리품 소실
-- 🟡 창고 교환: 도메인·UI fixture 검증은 통과했으나 공개 RPC의 요청 제한 정책 등록과 해당 경로 재검증이 남음
+- ✅ 창고 교환: 요청 정책·manifest 수정, 실제 클라이언트의 파편 부족 응답 및 캐릭터 미선택 요청 확인. 교환·중복 요청·저장 실패 복구는 분리 fixture 검증.
 - ✅ 지도·팝업·문서 최신화
 - ✅ 침략 콘텐츠·코어 회귀 검사 및 Maker 분리 fixture 실행 검증
 
@@ -46,10 +48,26 @@
 - 기술 문서의 이동 왜곡 처리 순서를 현재 틱·침식 처리로 교체하고, 저장 필드·탈출 차단 명령·전투 정지점·보라색 지도 표시·창고 교환 API를 보완했다. Archive와 .ai-bridge의 과거 기록은 수정하지 않았다.
 - GDD 본문·부록·구조/상태 문서·데이터/자산 편집 안내·이 작업 기록까지 16개 문서를 수정했다. 실제 CSV 행 수·4등급 드롭·서버 명령 식별자·추가한 로컬 링크 검사를 통과했으며 `git diff --check`에서 공백 오류가 없었다. 문서만 수정한 이번 검토에서는 Maker를 다시 실행하지 않았다.
 
-### 공개 교환 경로 미해결 항목
+### 공개 교환 경로 재검토 결과
 
-`RequestExchangeDimensionFragments`는 구현되어 있으나 `RequestRateLimitData.csv`의 정책 행이 없다. `GameRequestBridgeSupportLogic.AdmitRequest`는 정책이 없으면 false를 반환하고 `RunRequest`는 application 호출 전 종료한다. 따라서 분리된 도메인 fixture와 버튼 활성화 확인만으로 실제 교환 요청 성공을 주장할 수 없다. 기존 완료 표기의 교환 항목을 미완료로 정정했다.
+문서 검토 당시 교환 RPC의 rate 정책 누락을 확인했으며, 이 코드 리뷰에서 수정했다. `RequestExchangeDimensionFragments`를 Character bridge에 등록하고 DataSetManifestData EXACT 행 수를 동기화했다. 기존 Maker 시작 검사 RPC는 Session bridge로 이동해 소유권·입력 경계·계정 직렬화·요청 제한을 적용했으며 fixture 실행은 ServerOnly로 유지했다. 공개 Server RPC 125개와 rate 행 125개가 일치한다.
 
-필요한 후속 작업은 함수 소유자 `GameRequestBridgeCharacterLogic`의 rate 정책 등록, `DataSetManifestData` 수량 정합성 수정, 공개 요청 경로 및 저장 복구 검증이다. 이번 문서 검토에서는 코드·CSV를 변경하지 않았다.
+### 코드 리뷰 수정 (2026-09-12)
 
-실행한 `audit_security_hardening.cjs`는 실패했다. 검사 시점의 공개 Server RPC는 125개, rate 행은 123개였으며, 침략 교환 외에 별도 작업의 `TestingFixtureRunnerLogic.RequestStartupSmokeAfterLoad`도 정책·소유권·요청 경계 검사에서 실패했다. 이 시점 수치는 다른 작업의 추가·삭제에 따라 바뀔 수 있으므로 고정 계약으로 사용하지 않는다.
+- P1: 파편 교환 요청이 정책 미등록으로 응답 없이 종료되던 문제 수정.
+- P1: 최신 schemaVersion=4 보상 요약에서 차원 결정 파편·결정이 거절되던 문제 수정.
+- P1: 침략 처치가 일반 장비 추가 추첨 횟수에도 포함되던 문제 수정.
+- P1: 직접 보스를 처치해도 일반 보스 기여도가 0이면 경험치가 누락되던 문제와, 라이벌 처치로 플레이어의 보스 경험치가 승격되던 문제 수정. 처치 소대 ID로 귀속하며 일반 보스 기여도는 유지한다.
+- P2: 창고 파편 교환에 선택 캐릭터를 요구하던 조건과 중복 요청 응답의 자원 버전 누락 수정.
+- P2: Maker 시작 검사 요청의 공통 보안 경계 누락 수정. 실제 카탈로그는 GameRequestBridge 계열 소유자만 허용하므로 Session bridge에 공개 요청을 배치했다.
+- 구조 정합성: 미니게임 Timing/Hazard 로직 2개의 PRESENTATION 역할 등록과 장비 GridPresenter의 UI 전역 역참조 제거. 화면 소유자가 활성 여부 callback을 주입하고 세션 종료 시 해제한다.
+
+수정 전 동작 검사 6건 실패를 재현했으며 수정 후 8개 모두 통과했다. 기존 저장 실패 롤백도 검사했다. 공개 요청 보안 검사 172개 시나리오·374개 진입 경계, 전체 구조 검사, 데이터 생성·던전 콘텐츠·전투 패배·노드 배치·라이벌 AI 검사를 통과했다. Maker에서 빌드 Error 0 / 기존 Warning 15, 프로젝트 준비 및 rate 함수 125개 등록을 확인했다. 실제 클라이언트 요청은 `DIMENSION_FRAGMENT_INSUFFICIENT` 응답을 받았으며 캐릭터 미선택 요청도 서버까지 전달됐다.
+
+Maker의 분리된 런 fixture는 schema v4 보상 JSON 왕복, 처치 소대 경험치·라이벌 처치 제외, 일반 장비 추첨 제외, 침식 중 채집 취소·전투 유지, 실제 강제 리타이어 경로의 전리품 0%를 확인했다. 기존 침식 30틱·보스 사망 후 확산·교환 멱등성·게이지/큐 전투 우선 정지 검사도 통과했다. 계정 재화는 지급·소비하지 않았고 실제 계정의 성공 교환 후 저장·재접속 검증은 수행하지 않았다.
+
+- 전투 엔진 6개 시나리오를 각각 2회 실행해 cue 결정성과 기존 지문 일치를 확인했다. `combat_regression.cjs` 통과. 소스 지문 및 실측 로그만 갱신했다.
+- 정비 화면 Navigate 완료 후 장비 카드 16개 공개와 활성 여부 callback, 창고 탭 이동 후 장비 비활성 판정을 확인했다. `ui_entry_loading_regression.py` 18개, 미니게임 타이밍 10개 및 위험 게임 28개 세부 검사를 통과했다.
+- 최종 Maker 빌드 Error 0 / 기존 Warning 15, 런타임 Error 0. 시작 smoke의 기능·재현성은 통과했으나 실행 시간 240ms 경고 기준은 초과했다. 이 기능 검증을 성능 통과로 해석하지 않는다.
+- 리뷰 실측 로그: `tools/msw/tests/dimensional_invasion_review_runtime.log`. 자동 회귀: `tools/msw/tests/dimensional_invasion_review_regression.py`.
+- 현재 코드와 API에 맞춰 GDD 부록 02/03/10/16/17/18, Architecture Guide, StateMachine Matrix, DATA_EDIT_HERE 및 이 작업 기록까지 문서 10개를 최신화했다. 이전 기록의 검사 실패는 위 코드 리뷰에서 해결했다.

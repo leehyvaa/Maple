@@ -368,7 +368,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			local nodeState = run.nodeStates[pending.nodeId]
 			local defeatedCount = math.max(0, party.lastBattleMonsterDefeated or 0)
-			if pending.encounterKind == "MONSTER" and defeatedCount > 0 then
+			-- Invasion enemies award their authored fragment drops, without ordinary equipment rolls.
+			if pending.encounterKind == "MONSTER" and pending.eroded ~= true and defeatedCount > 0 then
 				local repeatClear = (pending.repeatRewardBp or bpFull) < bpFull
 				party.monsterRewardLedger = party.monsterRewardLedger or {}
 				table.insert(party.monsterRewardLedger, { nodeId = pending.nodeId, turn = run.turn,

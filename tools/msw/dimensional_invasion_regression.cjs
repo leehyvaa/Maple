@@ -34,7 +34,11 @@ for(let grade=1;grade<=4;grade++){
   ["dimension_crystal",10000,1,1]);
 }
 assert.equal(distinctBosses.size,4);
-for(const name of ["CombatRuntimeRuleData","ExplorationNumericRuleData","AutoExplorationScoreRuleData"]){
+const exchangePolicies=rows("RequestRateLimitData").filter(r=>r.functionName==="RequestExchangeDimensionFragments");
+assert.equal(exchangePolicies.length,1,"exchange RPC must be admitted by one policy");
+assert.equal(exchangePolicies[0].logicName,"GameRequestBridgeCharacterLogic");
+assert.ok(Number(exchangePolicies[0].maxCalls)>0 && Number(exchangePolicies[0].refillPerSecond)>0);
+for(const name of ["CombatRuntimeRuleData","ExplorationNumericRuleData","AutoExplorationScoreRuleData","RequestRateLimitData"]){
  const data=rows(name), manifest=rows("DataSetManifestData").find(r=>r.dataSetName===name);
  assert.ok(manifest,"manifest "+name);
  assert.equal(Number(manifest.minRows),data.length,"row count "+name);
