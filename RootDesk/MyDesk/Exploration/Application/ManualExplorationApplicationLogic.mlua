@@ -24,6 +24,8 @@ script ManualExplorationApplicationLogic extends Logic
 			return self:Failure(domainResult.code or "ENCODE_FAILED", domainResult.messageKey or "",
 				domainResult.version or 0)
 		end
+		-- Component handoff bytes contain the full private ActiveRun; only projected fields cross the wire.
+		safe.payloadJson = nil
 		return {
 			ok = domainResult.ok,
 			code = domainResult.code,
@@ -83,6 +85,11 @@ script ManualExplorationApplicationLogic extends Logic
 		end
 		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
 		if preflight.duplicate ~= true then
+			local preserved = _LeagueApplicationLogic:PreserveClaimedRunBeforeDispatch(owner)
+			if not preserved.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:Failure(preserved.code, "", expectedVersion)
+			end
 			rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "",
 				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
 				preflight.selectedPower or 0)

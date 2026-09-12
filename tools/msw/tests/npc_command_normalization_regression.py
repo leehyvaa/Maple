@@ -1,0 +1,250 @@
+"""NPC normalization preserves decisions before the shared command transaction.
+
+Executes authored strategy tick/forced survival/encounter overlay/hide decisions,
+NPC step/normalizer, command preconditions/copy/commit/trace/terminal dispatch.
+Reuses the data-backed graph fixture from the decision-cache regression.
+Ports isolate catalogs/native JSON, scheduler gauge admission, environment ticks,
+HP/schema services, encounter resolution, and rest effects. Maker verification is
+separate; these tests do not claim real combat or persistent reward delivery.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from auto_decision_cache_regression import build_harness as build_cache_harness, scores
+
+
+def build_harness():
+    h = build_cache_harness()
+    methods = {
+        'AutoExplorationPathfindingLogic': {
+            'FindNearestEscapeRoute', 'GetKnownEscapeNodes', 'DijkstraFirstStepForRun'},
+        'AutoExplorationDecisionLogic': {
+            'GetForcedSurvivalTarget', 'BtForcedSurvival', 'BtMoveToward',
+            'ChooseNextNode', 'BtPartyListOverlays', 'BtHideAndReapproach'},
+        'ExplorationRunQueryLogic': {
+            'AreAdjacentForRun', 'IsAvailableMove', 'BuildAvailableMoves',
+            'IsPlayerTerminalForSettlement'},
+        'ExplorationRunVersionLogic': {'IsRivalSymmetryEnabled'},
+        'ManualExplorationRunDomainLogic': {
+            'BuildInitialPartyState', 'EnsureRunPartySchema', 'EnsureGraphSchema'},
+        'ManualExplorationCommandDomainLogic': {
+            'GetCommandAllowList', 'ValidateApplyCommandPreconditions',
+            'ResolvePendingActivityGateCode', 'ExecuteApplyCommandAction',
+            'SupportExecuteEncounterChoice', 'ApplyCommand', 'SupportApplyCommandCore',
+            'AppendTrace', 'Failure', 'ReplaceTableContents'},
+        'ManualExplorationSimulationDomainLogic': {
+            'SupportAdvanceNpcPartyStep', 'SupportClearNpcStrategyObjective',
+            'SupportResolveNpcMoveStep', 'SupportTryReuseNpcStrategyObjective',
+            'SupportNormalizeNpcStrategyDecision', 'SupportResolveNpcStopReason',
+            'TryResolveDeferredNodeFunctionIfReady'},
+        'ManualExplorationEnvironmentDomainLogic': {'GetPortClockState'},
+    }
+    for name, selected in methods.items():
+        old = h.classes.pop(name, None)
+        current = h.load_class(name, selected)
+        if old is not None:
+            for key, value in old.items():
+                if current[key] is None:
+                    current[key] = value
+    h.lua.globals().fallbackTicks = scores['ESCAPE_FALLBACK_TICKS', 'ANY', 'LOWER', 'DEFAULT']
+    h.lua.execute("""
+    _AutoExplorationPolicyCatalogLogic.GetEscapeFallbackTicks=function() return fallbackTicks end
+    _AsyncSnapshotLogic={CopyValue=function(_,v) return copy(v) end}
+    _ExplorationPartyHpDomainLogic={
+        BuildFullMemberHpMap=function() return {ok=true,memberHpBp={}} end,
+        EnsurePartyHp=function() return {ok=true} end}
+    _ManualRewardSummaryDomainLogic={
+        CreateRecoveredResources=function() return {} end,
+        CaptureParty=function(_,p) return copy(p) end}
+    _ManualProgressionCargoSupportLogic={CreateRecoveredItems=function() return {} end}
+    _ExplorationCombatDefeatDomainLogic={EnsureCombatDefeatPolicy=function()
+        return {ok=true,policy={algorithm='player-combat-defeat-v1'}} end}
+    _ManualExplorationActivityDomainLogic={EnsureActivityToken=function() end}
+    _TreasureChestDomainLogic={EnsureKeyState=function() end}
+    _ManualExplorationPartyDomainLogic.EnsureWaitRecoveryPolicy=function() return {ok=true} end
+    _ManualExplorationPartyDomainLogic.GetPartySchemaMobility=function(_,p) return p.mobility end
+    _ManualExplorationPartyDomainLogic.GetPartySchemaExhaustionPenalty=function()
+        return {powerBp=10000,healingBp=10000} end
+    _ManualExplorationPartyDomainLogic.GetPartyVisionRadius=function() return 1 end
+    _ManualExplorationPartyDomainLogic.EnsureDiscoveredNodeTypes=function(_,p)
+        p.discoveredNodeTypes=p.discoveredNodeTypes or {} end
+    _ManualExplorationPartyDomainLogic.ApplyExhaustionIfNeeded=function() end
+    _ManualExplorationPartyDomainLogic.ApplyWaitRecovery=function() return {ok=true} end
+    _ManualExplorationPartyDomainLogic.ApplyRest=function(_,r,p,kind)
+        p.observedRestKind=kind;return {ok=true} end
+    _ManualExplorationEnvironmentDomainLogic.UpdateEarthquake=function() end
+    _ManualExplorationEnvironmentDomainLogic.UpdateEnvironment=function() end
+    _ManualExplorationRunEnvironmentSchemaSupportLogic={SupportEnsurePortClockSchema=function() end}
+    _ManualExplorationEncounterDomainLogic.UpdateAlliances=function() end
+    _DungeonExplorationRulesLogic.ApplyThemeAction=function() return {ok=true} end
+    _DimensionalInvasionDomainLogic.HasPendingPlayerBattle=function() return false end
+    _DimensionalInvasionDomainLogic.ApplyFailureLoss=function() end
+    _ManualExplorationRunDomainLogic.PrepareActionGauge=function(_,r,p)
+        p.actionGauge=100;return {ok=true} end
+    _BossContributionDomainLogic={ForfeitBossContributionOnExit=function(_,r,p,c)
+        r.forfeitCalls=(r.forfeitCalls or 0)+1;r.forfeitCause=c end}
+    -- Policy classification is a port; the authored overlay must choose the action.
+    _RivalEncounterPolicyLogic.ClassifyPartyListKind=function(_,r) return r.testRelation end
+    _RivalEncounterPolicyLogic.PassesHuntWinGate=function() return true end
+    _RivalEncounterPolicyLogic.EstimateLegalWin=function() return {winBp=10000} end
+    _AutoExplorationDecisionLogic.BtOverlayPursuit=function() return nil end
+    _AutoExplorationDecisionLogic.BtIncidentalFarming=function() return nil end
+    _AutoExplorationDecisionLogic.BtMainStrategy=function(self,r,p,plan)
+        if r.testHide then
+            return self:BtHideAndReapproach(r,p,{mode='HIDE',recheckAfterTick=r.elapsedTicks+5})
+        end
+        return nil
+    end
+    local actualTick=_AutoExplorationDecisionLogic.TickStrategyPlan
+    _AutoExplorationDecisionLogic.TickStrategyPlan=function(self,r,p)
+        local d=actualTick(self,r,p)
+        r.selectedCommand=d.command;r.selectedArgument=d.argument;r.selectedReason=d.reason
+        return d
+    end
+    function npcRun(kind)
+        local r=newRun()
+        r.autoMode=false;r.graphSchemaVersion=8;r.runtimeGraphSchemaReady=true
+        r.runRuleVersion=_ExplorationRunVersionLogic.RunRuleVersion
+        r.runRulesVersion=_ExplorationRunVersionLogic.RunRulesVersion
+        r.decisionTrace={};r.stopReason='NONE'
+        local nodeId=kind=='CENTRAL' and 'N21' or 'N34'
+        if kind=='PORT' or kind=='EMERGENCY' then r.frozenNodeLayout[nodeId].nodeType='PORT' end
+        local built=_ManualExplorationRunDomainLogic:BuildInitialPartyState({
+            partyId='R',sourceKind='GENERATED',displayName='Rival',startNodeId=nodeId,
+            snapshots=r.parties.R.snapshots,startingSupply=100,partyMobility=100,
+            gaugeReady=100,percentCap=100,bpFull=10000,revealAdjacentLinkRisk=false})
+        assert(built.ok)
+        local npc=built.party
+        npc.directive='TREASURE';npc.strategyPlan={strategyId='TREASURE'}
+        for _,n in ipairs(r.graph.nodeOrder) do
+            npc.visited[n]=true;npc.discoveredNodeTypes[n]=r.frozenNodeLayout[n].nodeType
+        end
+        r.parties.R=npc
+        assert(npc.pendingEncounter.kind=='NONE' and npc.pendingActivity.kind=='NONE')
+        assert(_ExplorationRunVersionLogic:IsRivalSymmetryEnabled(r.runRuleVersion))
+        r.environment.collapseTick=r.elapsedTicks+2
+        r.environment.portClockVersion=2;r.environment.portOpenTick=0
+        r.environment.centralGateOpen=kind=='CENTRAL';r.environment.bossDefeated=kind=='CENTRAL'
+        if kind=='EMERGENCY' then r.environment.portsUsed[nodeId]=true end
+        if kind=='ROUT' then npc.supply=0;npc.exhaustionCount=3;r.environment.collapseTick=1000 end
+        if kind=='ENCOUNTER' or kind=='HIDE' then r.environment.collapseTick=1000 end
+        return r
+    end
+    function advanceNpc(r)
+        local before=r.parties.R
+        local result=_ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(
+            r,before,'P',8,r.runRuleVersion,r.runRulesVersion)
+        assert(result.ok, 'NPC step failed: '..tostring(result.code))
+        assert(r.parties.R~=before, 'shared command must commit a detached copy')
+        assert(#r.decisionTrace==1, 'exactly one command must be applied')
+        assert(r.parties.P.state=='ACTIVE' and r.state=='ACTIVE' and r.stopReason=='NONE',
+            'NPC outcome must not end the active player run')
+        assert(r.parties.R.autoStrategyState.currentObjectiveNodeId=='',
+            'non-move command must discard the previous movement objective')
+    end
+    """)
+    return h
+
+
+class NpcCommandNormalizationRegression(unittest.TestCase):
+    def test_forced_exit_decisions_reach_party_local_terminal_states(self):
+        h = build_harness()
+        for kind, command, state, turn_delta in (
+            ('CENTRAL', 'USE_CENTRAL_GATE', 'FINISHED_CENTRAL_GATE', 0),
+            ('PORT', 'OPEN_REST_PORTS', 'FINISHED_PORT', 0),
+            ('EMERGENCY', 'EMERGENCY_ESCAPE', 'FINISHED_ESCAPE', 0),
+            ('ROUT', 'ROUT', 'ROUTED', 1),
+        ):
+            for legacy in (False, True):
+                with self.subTest(kind=kind, legacy=legacy):
+                    h.lua.globals().case = h.lua.table_from(dict(
+                        kind=kind, command=command, state=state, turnDelta=turn_delta, legacy=legacy))
+                    h.lua.execute("""
+                    local r=npcRun(case.kind);local oldTurn=r.turn
+                    if case.legacy then r.parties.R.strategyPlan=nil end
+                    advanceNpc(r)
+                    assert(r.selectedCommand==case.command, 'fixture chose '..tostring(r.selectedCommand))
+                    assert(r.decisionTrace[1].command==case.command,
+                        'selected '..case.command..' became '..r.decisionTrace[1].command)
+                    assert(r.parties.R.state==case.state)
+                    assert(r.turn==oldTurn+case.turnDelta and r.forfeitCalls==1)
+                    """)
+
+    def test_pending_encounter_preserves_each_selected_action(self):
+        h = build_harness()
+        for relation, action in (('AVOID', 'RETREAT'), ('COOPERATE', 'COOPERATE'), ('HUNT', 'ATTACK')):
+            with self.subTest(action=action):
+                h.lua.globals().case = h.lua.table_from(dict(relation=relation, action=action))
+                h.lua.execute("""
+                local r=npcRun('ENCOUNTER');local oldTurn=r.turn
+                r.testRelation=case.relation
+                r.parties.R.pendingEncounter={kind='SQUAD',otherPartyId='P'}
+                advanceNpc(r)
+                assert(r.selectedCommand=='ENCOUNTER_CHOICE' and r.selectedArgument==case.action)
+                assert(r.decisionTrace[1].command=='ENCOUNTER_CHOICE')
+                assert(r.observedAction==case.action and r.parties.R.pendingEncounter.kind=='NONE')
+                assert(r.turn==oldTurn, 'encounter reply must not become a new WAIT turn')
+                """)
+
+    def test_hide_strategy_dispatches_watch_rest(self):
+        h = build_harness()
+        h.lua.execute("""
+        local r=npcRun('HIDE');r.testHide=true
+        local oldTurn=r.turn
+        advanceNpc(r)
+        assert(r.selectedCommand=='WATCH_REST' and r.selectedReason=='PARTY_HUNT_HIDE')
+        assert(r.decisionTrace[1].command=='WATCH_REST', 'hide recovery became WAIT')
+        assert(r.parties.R.observedRestKind=='WATCH' and r.turn==oldTurn+1)
+        """)
+
+    def test_movement_and_legacy_aliases_keep_existing_contract(self):
+        h = build_harness()
+        h.lua.execute("""
+        local r=npcRun('HIDE');local p=r.parties.R
+        local sim=_ManualExplorationSimulationDomainLogic
+        local path=_AutoExplorationPathfindingLogic:DijkstraFirstStepForRun(r,p.nodeId,'N21')
+        assert(path.ok and path.nextNodeId~='N21', 'fixture needs a multi-hop goal')
+        for _,d in ipairs({{command='MOVE_PARTY',argument='N21'},
+            {command='MOVE_PARTY',targetNodeId='N21'},
+            {command='LEGACY_MOVE',nodeId='N21'},
+            {command='MOVE_PARTY',argument=path.nextNodeId}}) do
+            p.autoStrategyState={currentObjectiveNodeId='N21'}
+            local n=sim:SupportNormalizeNpcStrategyDecision(r,p,d)
+            assert(n.command=='MOVE_PARTY' and n.argument==path.nextNodeId)
+            assert(p.autoStrategyState.currentObjectiveNodeId=='N21')
+        end
+        for _,command in ipairs({'REST','USE_NODE','WAIT','RESOLVE_BOSS_TICK'}) do
+            p.autoStrategyState={currentObjectiveNodeId='N21'}
+            local n=sim:SupportNormalizeNpcStrategyDecision(r,p,{command=command,argument='ignored'})
+            assert(n.command==(command=='REST' and 'USE_NODE' or command) and n.argument=='')
+            assert(p.autoStrategyState.currentObjectiveNodeId=='')
+        end
+        for _,d in ipairs({{command='MOVE_PARTY',argument=p.nodeId},
+            {command='MOVE_PARTY',argument='MISSING'}, {command='UNKNOWN'}}) do
+            p.autoStrategyState={currentObjectiveNodeId='N21'}
+            local n=sim:SupportNormalizeNpcStrategyDecision(r,p,d)
+            assert(n.command=='WAIT' and n.argument=='' and p.autoStrategyState.currentObjectiveNodeId=='')
+        end
+        """)
+
+    def test_nonmove_commands_ignore_stale_movement_targets(self):
+        h = build_harness()
+        h.lua.execute("""
+        local r=npcRun('HIDE');local p=r.parties.R
+        for _,command in ipairs({'USE_CENTRAL_GATE','OPEN_REST_PORTS','EMERGENCY_ESCAPE',
+            'ROUT','WATCH_REST','ENCOUNTER_CHOICE'}) do
+            p.autoStrategyState={currentObjectiveNodeId='N21'}
+            local n=_ManualExplorationSimulationDomainLogic:SupportNormalizeNpcStrategyDecision(r,p,
+                {command=command,argument='RETREAT',nodeId='N21',targetNodeId='N21'})
+            assert(n.command==command, 'stale target rewrote '..command..' to '..n.command)
+            assert(n.argument==(command=='ENCOUNTER_CHOICE' and 'RETREAT' or ''))
+            assert(p.autoStrategyState.currentObjectiveNodeId=='')
+        end
+        """)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

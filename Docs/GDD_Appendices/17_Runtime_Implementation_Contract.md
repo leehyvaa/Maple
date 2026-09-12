@@ -97,6 +97,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 감각 성공은 해체 연출 후 채집을 계속한다.
 - 감각 실패는 쇠창살 또는 화살 회피 입력을 요구한다.
 - 미니게임 점수는 서버가 허용 범위와 현재 activity token을 검증해 결과로 변환한다.
+- `FARMING`과 `TREASURE_CHEST`의 공개 pending activity는 현재 `activityToken`, 서버가 계산한 `senseModifierBp`, `displayUnits.basisPointsPerPercent`·`displayUnits.minigameScoreMax`를 전달한다. Client는 이 값을 조작 보정과 점수 제출에 사용하며, 서버는 현재 token과 결과 종류·점수 범위를 다시 검증한다. `claimToken`, 함정 정의와 내부 판정 입력은 공개하지 않는다.
 
 ### 6.3 사건과 조우
 
@@ -136,8 +137,11 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - PlayerDBManager가 로그인 때 stable key를 일괄 로드한다.
 - hydrate·migration 이후 LoadComplete/LoadSucceeded를 설정하고, Run lock 복구 저장·로그인 훅까지 성공한 뒤 RequestReady로 외부 요청 gate를 연다.
+- 로그인 Registry는 DBManager가 전달한 유효성·로드 성공 조건을 실행 시작 전과 각 훅 완료 뒤 확인한다. 훅 저장 실패로 계정이 차단되면 뒤 훅과 autosave 등록·LOAD_OK를 생략하고 원래 terminal 실패를 유지한다. 훅 실행 중 RequestReady=false 자체는 실패가 아니다.
+- ProfileCode 저장소와 UserId 구주소 저장소의 일괄 조회·페이지 조회 오류에는 같은 서버 로드 재시도 정책을 적용한다. 크레딧 소진(1000005), 시도 상한, 비활성 대기 정책은 종료하며 부분 계정·payload 해석 오류를 자동 재시도하지 않는다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
 - checkpoint와 autosave는 변경 key만 저장한다.
+- 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자의 `GetData()`는 읽기 경계다. 변경은 `CreateWorkingCopy()`에서 수행하고 성공한 결과만 소유자 메서드로 반영한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
@@ -151,6 +155,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 모든 mutation은 sender, 소유권, version, action ID와 현재 상태를 검사한다.
 - ProfileCode, seed, 전체 저장 payload, 다른 사용자의 원본 snapshot을 Client나 로그에 노출하지 않는다.
 - ActiveRun Client projector는 내 소대의 표시 상태와 발견된 지도 정보만 내보냅니다. 미발견 노드, seed·trace, 상대 원본 능력치·스킬·장비·소유자 식별자, 정산 내부 원장을 제거하고 감각 판정으로 공개된 상대 요약만 허용합니다.
+- `ManualExplorationApplicationLogic.Result()`는 Component의 상태 반영에 사용하는 내부 `domainResult.payloadJson`을 응답용 복사본에서 제거한 뒤 직렬화한다. 성공과 `SAVE_FAILED` 모두 전체 ActiveRun 저장 문자열을 중첩 응답으로 보내지 않는다. 바깥 응답 `payloadJson`과 정상 결과의 공개 `run`·`manual` 계약은 유지한다.
 - DataSet은 Run 시작 전에 cache하고 simulation loop에서 다시 읽지 않는다.
 - 사용자별 state를 UI Entity, 공유 map-root 또는 process 전역 mutable table에 두지 않는다.
 

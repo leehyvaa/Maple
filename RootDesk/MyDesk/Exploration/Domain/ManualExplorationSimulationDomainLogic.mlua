@@ -278,13 +278,18 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportNormalizeNpcStrategyDecision(table run, table npc, table decision)
-		-- Keep legacy manual-NPC command compatibility, but never pass a multi-hop node as MOVE_PARTY.
+		-- Preserve strategy actions; only movement and legacy node choices need first-hop translation.
 		local command = decision ~= nil and (decision.command or "WAIT") or "WAIT"
 		local argument = decision ~= nil and (decision.argument or "") or ""
 		if command == "USE_NODE" or command == "REST" then
 			self:SupportClearNpcStrategyObjective(npc); return { command = "USE_NODE", argument = "" }
 		end
-		if command == "WAIT" or command == "RESOLVE_BOSS_TICK" then
+		if command == "ENCOUNTER_CHOICE" then
+			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = argument }
+		end
+		if command == "WAIT" or command == "RESOLVE_BOSS_TICK" or command == "WATCH_REST"
+			or command == "USE_CENTRAL_GATE" or command == "OPEN_REST_PORTS"
+			or command == "EMERGENCY_ESCAPE" or command == "ROUT" then
 			self:SupportClearNpcStrategyObjective(npc); return { command = command, argument = "" }
 		end
 		local requestedNodeId = command == "MOVE_PARTY" and argument or (decision ~= nil and (decision.nodeId or "") or "")

@@ -512,7 +512,7 @@ UserEnter
   → 모든 domain Component hydrate/의미 검증 → 최종 codec 인코딩 및 크기 검증
   → 변경된 bootstrap key만 한 번의 TransactSetAndWait로 저장
   → LoadComplete / LoadSucceeded = true (hydrate 완료)
-  → Run lock 복구 저장 → 순서가 정해진 로그인 훅 실행
+  → Run lock 복구 저장 → 시작 전·각 훅 완료 뒤 로드 성공·유효성을 확인하며 순서대로 실행
   → autosave 타이머 준비 → RequestReady = true (외부 요청 허용)
 
 플레이 중
@@ -527,6 +527,10 @@ UserLeaveEvent
   → 남은 dirty key를 다시 수집하여 최종 저장
   → 대기 timeout·저장 실패를 기록 (강제 종료 시 저장 보장을 뜻하지 않음)
 ~~~
+
+위 로그인 성공 경로는 훅이 로드 상태를 실패로 바꾸면 즉시 중단한다. `RunLogin(owner, canContinue)`의 조건 함수는 DBManager가 제공하므로 Registry는 저장 Component나 개별 Application에 의존하지 않는다. `BlockUnsafeSaves` 이후에는 원래 terminal 실패를 유지하고 뒤 훅·autosave 등록·LOAD_OK를 실행하지 않는다.
+
+`FailLoad`의 제한 재시도는 현재 ProfileCode 주소의 `BATCH_GET_*`와 구주소 이관의 `LEGACY_BATCH_GET_*`에 동일하게 적용한다(다음 페이지 조회 포함). `1000005` 크레딧 소진은 재시도하지 않으며, 시도 상한·대기 비활성화·타이머 예약 실패의 종료 처리를 유지한다. 부분 계정·payload 해석·bootstrap 저장 오류는 이 읽기 재시도 대상이 아니다.
 
 금지:
 
@@ -880,6 +884,10 @@ ForcedRuleChain
 - 유일한 port가 곧 닫히면 survival 우선
 
 DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유만 보존한다.
+
+`AutoExplorationDecisionLogic.TickStrategyPlan`은 한 소대의 한 번의 판단 동안 간선 인덱스와 출발 노드 기준 경로 테이블을 공유합니다. `FinishBtTick`은 명령과 진단을 확정한 뒤 `ClearDecisionCaches`로 판단용 캐시를 폐기하며, 이후 조우와 다음 소대의 경로 조회는 현재 위치·상태·통로를 기준으로 계산합니다. 이 캐시 정리 자체는 전략 목표를 삭제하지 않습니다. 다만 수동 탐험 라이벌의 `SupportTryReuseNpcStrategyObjective`는 pending 객체가 있으면 목표를 지우고 전체 전략을 재평가하며, 현재 정상 초기화·명령 적용 뒤의 `{kind="NONE"}`도 차단합니다. 이 조건만 완화하면 미발견 경로·생존 판단을 건너뛸 수 있으므로 목표 재사용 활성화는 별도 보류 사항입니다.
+
+수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`WATCH_REST`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`의 인접 첫걸음 변환과 기존 `REST → USE_NODE` 별칭은 유지합니다. NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../Operations/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
 
 ## 14. 전투
 
@@ -1455,13 +1463,13 @@ stop
 |---|---|
 | RequestLoad | load gate를 통과한 서버 cache 반환, 반복 DataStorage read 금지 |
 | RequestSetSquad | 단일 일반 탐험 소대의 대원 lock·expectedSquadVersion 검증 |
-| RequestStartRun | 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
+| RequestStartRun | 사전 검증 후 `PreserveClaimedRunBeforeDispatch`로 이전 CLAIMED run에 연결된 미확인 리그 결과를 먼저 복구·저장. 실패 시 기존 완료 run 유지. 이후 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
 | RequestChooseNode | 이전 Client 호환용으로만 받고 실제 canonical `MOVE_PARTY` command 검증 경로에 위임 |
 | RequestManualCommand | ProfileCode + runId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 진행. 첫 행동 전 `CANCEL_RUN`은 충전·잠금·ActiveRun을 원자 복구 |
 | RequestStartAutoExploration | 대상 소대 lock·던전·전략 검증 후 `PendingJobs`에 소대별 자동 탐험 Job 저장 |
 | RequestCancelAutoExploration | 취소 가능한 자동 탐험 Job을 보상·완료 기록 없이 출전 전 상태로 복구 |
-| RequestClaimResult | FINISHED_UNCLAIMED 수동 탐험을 idempotent 정산하고, 같은 모드의 리그 pendingMatch가 있으면 `SettleMatch`를 한 번 호출 |
-| RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환 |
+| RequestClaimResult | FINISHED_UNCLAIMED 수동 탐험을 정산하며 저장된 CLAIMED 완료 결과의 중복 요청도 수용. claim 성공 뒤 `SettleMatch`가 같은 MANUAL pendingMatch의 식별을 검증하고, 기존 공개 run 투영과 저장된 COMPLETE cargo로 성과 점수를 반영 |
+| RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환. GetLeagueEntry만 열린 수동 경기와 일치하는 저장된 CLAIMED·COMPLETE cargo로 결산 대기를 먼저 복구; HOME GetLeague는 복구하지 않음 |
 | RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 `progressMode`를 고정. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 저장된 모드로 재개 |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
 | RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |

@@ -190,7 +190,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 수동 탐험의 화면 전용 값은 `Manual*Presentation*`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData`에서 바꿉니다. 이동 애니메이션 공통 tick·walk/idle 재생률·복귀 시간은 중복 행을 만들지 않고 `ExpeditionPresentationRuleData.csv`를 재사용합니다. 포트 개방 틱·폐쇄 경고처럼 판정에 영향을 주는 값은 서버 `ExplorationNumericRuleData.csv`가 단독 소유하며, 클라이언트는 서버가 투영한 상태만 표시합니다.
 
-수동 미니게임은 자물쇠 5회 판정·채광 4회 타격의 평균 점수를 마지막에 한 번 제출합니다. 반복 횟수·준비/피드백 시간·자물쇠 원형 성공 구간 등 클라이언트 조작 수치는 `ManualPresentationRuleData.csv`, 쇠창살 안전 경로와 화살 패턴은 `ManualMiniGamePatternData.csv`에서 관리합니다. 점수 상한은 `ActiveActivity.displayUnits.minigameScoreMax`를 사용하며 서버 성공 임계값·보상 수식을 연출 표에 복제하지 않습니다. 안내와 평가 문구는 `LocaleAdventureData.csv`의 `ui.minigame.*`이며 새 키는 `ContentLocaleKeys.csv`에도 등록합니다.
+수동 미니게임은 자물쇠 5회 판정·채광 4회 타격의 평균 점수를 마지막에 한 번 제출합니다. 반복 횟수·준비/피드백 시간·자물쇠 원형 성공 구간 등 클라이언트 조작 수치는 `ManualPresentationRuleData.csv`, 쇠창살 안전 경로와 화살 패턴은 `ManualMiniGamePatternData.csv`에서 관리합니다. `FARMING`·`TREASURE_CHEST`의 점수 상한은 서버 공개 DTO의 `ActiveActivity.displayUnits.minigameScoreMax`를 사용하고, 감각 보정과 단위는 같은 activity의 `senseModifierBp`·`displayUnits.basisPointsPerPercent`를 사용합니다. 서버 성공 임계값·보상 수식을 연출 표에 복제하지 않습니다. 안내와 평가 문구는 `LocaleAdventureData.csv`의 `ui.minigame.*`이며 새 키는 `ContentLocaleKeys.csv`에도 등록합니다.
 
 같은 표의 `BASIS_POINTS_FULL=10000`, `PERCENT_FULL=100`은 저장 payload와 계산 단위를 설명하는 고정 스키마 행입니다. `minValue=maxValue`로 잠겨 있으며 밸런스 조정 대상이 아닙니다. 확률을 바꿀 때는 이 두 행이 아니라 의미가 붙은 `*_BP`, `*_PERCENT`, `*_RATE` 행을 수정합니다.
 

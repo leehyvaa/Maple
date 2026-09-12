@@ -79,6 +79,8 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 - **자동진행 여부는 진행 스택을 고른다.** 미체크는 수동 노드 탐험(`OPEN_MANUAL`), 체크는 일반 탐험과 같은 자동 파견 화면(`OPEN_AUTO`)으로 보낸다. 선택은 `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`로 넘어가 pending match의 `progressMode`(`MANUAL`/`AUTO`)로 저장되며, 정산도 그 모드에서만 일어난다(수동은 `ClaimResult`, 자동은 `ClaimAutoExploration`). 이미 열린 매치를 재진입할 때는 저장된 모드를 그대로 따른다 — 진행권을 이미 쓴 뒤에 모드를 갈아타지 못한다.
 - 새 매치 시작 시 진행권 1장이 소모된다. `MANUAL`은 다른 ActiveRun이 있으면 진행권 소모 전에 `LEAGUE_RUN_IN_PROGRESS`로 차단하고, 통과하면 같은 `RequestStartLeagueMatch`의 **후속 2단계**에서 run을 시작한다. 같은 pending match와 일치하는 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED` run이 남아 있으면 진행권이나 run을 다시 만들지 않고 기존 수동 탐험 또는 정산 화면으로 이어간다. pending의 소대·던전·대원·시작 action이 현재 run과 다르면 자동 복구하거나 취소하지 않고 `LEAGUE_MATCH_ALREADY_OPEN`으로 차단한다. 새 run 응답은 `StartRun` 결과의 `payloadJson.run`을 디코드해 전달하며, run payload가 없으면 `AbortMatch`로 진행권을 환불하고 `LEAGUE_RUN_PAYLOAD_MISSING`을 표시한다. `AUTO`는 자동 파견 화면이 에너지와 잡을 직접 소유하므로 리그가 run을 미리 만들지 않고, 재진입 시 같은 던전을 다시 건네 파견을 다시 시도하게 한다. 그 밖의 서버 실패도 화면을 닫지 않고 실패 코드를 표시한다.
 
+- 명시적 `OPEN_LEAGUE_ENTRY` 조회에서 서버가 기존 수동 경기와 일치하는 저장된 CLAIMED·COMPLETE 결과를 복구하면, entry는 `settlement.available`을 우선 처리해 기존 경기 정산 화면으로 연결한다. ACK 후 복귀 액션은 `OPEN_LEAGUE_ENTRY`이며 진행권을 추가 소비하지 않는다. HOME 조회는 이 복구나 정산 모달 자동 열기를 실행하지 않는다. 기존 경기의 식별이 다르거나 완료 cargo가 없으면 복구를 거절한다.
+
 ### 2.2.1 메인 메뉴 계정 헤더
 
 `ExpeditionHeader`는 HOME에서만 표시한다. 왼쪽부터 78px 레벨 링(62px 안쪽 원과 숫자), 52px 마크, 탐험대 이름, 42px 정사각형 대각선 세 줄 설정 아이콘을 배치한다. 설정의 현재 입력 영역은 56×80px이다(UIBuilder로 저장된 UI 확인). 시각 아이콘 크기와 입력 영역은 별개이며, 이 수치가 모바일 최소 터치 영역 기준을 충족한다는 뜻은 아니다. 링은 `SpriteGUIRendererComponent`의 Filled / Radial360 / FillOrigin=2 / FillClockWise=true이며 `FillAmount = xp / requiredXp`로 표시한다. HOME의 기존 `HeaderText` 제목은 숨긴다. 다른 본부 섹션은 기존 제목을 사용한다.
@@ -295,6 +297,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 | 감각 판정에 실패한 함정 | 쇠창살 피하기 또는 화살 피하기 |
 
 - 채광·자물쇠는 버튼을 누르는 순간(`ButtonPressedEvent`) 또는 실제 SPACE의 `InputService.KeyDownEvent`에 판정한다. 버튼 `KeyCode`는 `None`으로 두며, 활성 팝업·현재 활동·`ACTIVE` 회차에서만 입력을 받는다. 준비·판정·피드백 단계를 구분하고 마지막에 평균 점수를 한 번 제출한다. 서버 결과 전 자물쇠 문구는 조작 평가만 표시한다.
+- `FARMING`·`TREASURE_CHEST`는 공개 activity DTO의 `activityToken`과 `displayUnits.minigameScoreMax`로 완료 요청을 구성한다. 조작 속도 보정은 같은 DTO의 `senseModifierBp`, 감각 보정 표시의 단위는 `displayUnits.basisPointsPerPercent`를 사용하며 서버 업무 규칙을 클라이언트 연출 표에 복제하지 않는다.
 - 쇠창살 피하기와 화살 피하기는 마우스·터치 drag를 모두 지원한다.
 - 쇠창살은 출발 칸에서 시작하고 칸 사이 이동도 검사한다. 경로 이탈은 마지막 유효 지점에서 이동을 차단하고 그 지점으로 돌아와야 이어갈 수 있으며, 시작한 드래그를 놓으면 부분 점수로 종료한다.
 - 화살은 여섯 개를 사용하며 시작·재발사마다 실제 충돌 차선에 최소 0.7초 예고선을 표시한다. HUD에는 남은 시간과 현재 회피 점수를 표시한다. 화살과 플레이어의 프레임 사이 이동 구간까지 충돌 검사하고, 피격 후 0.65초 보호와 점멸을 적용하며 6초 회피와 1회당 20점 차감 규칙을 유지한다.

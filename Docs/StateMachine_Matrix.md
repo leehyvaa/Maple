@@ -227,9 +227,9 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 한 경기를 어느 진행 스택이 소유하는지는 `data.pendingMatch.progressMode`(`MANUAL` / `AUTO`)가 정하고,
 `BeginMatch`의 `autoProgress` 인자가 이를 한 번만 확정한다. 값이 없는 옛 pendingMatch는 `MANUAL`로 읽는다.
-**정산은 그 모드의 claim에서만 일어난다** — 수동은 `RequestClaimResult`, 자동은 `RequestClaimAutoExploration`이며,
+**최초 정산은 그 모드의 claim에서 일어난다** — 수동은 `RequestClaimResult`, 자동은 `RequestClaimAutoExploration`이며,
 반대쪽 claim은 `LEAGUE_MATCH_MODE_MISMATCH`로 아무것도 하지 않고 빠진다. 한 진행권이 두 번 채점되지 않게
-하려는 경계다.
+하려는 경계다. 수동 claim이 이미 저장됐지만 리그 반영이 남은 경우에는 `GetEntryOptions`가 같은 완료 기록과 경기 식별 검증으로 결산 대기를 복구한다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
@@ -242,9 +242,11 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | 현재 ActiveRun이 pendingMatch와 불일치 | 자동 취소·덮어쓰기 없이 `LEAGUE_MATCH_ALREADY_OPEN` | 상태 유지 |
 | pendingMatch 열림 (`AUTO`) | `BeginMatch` 재요청 | `progressMode == "AUTO"` | 진행권·ActiveRun을 만들지 않고 같은 던전·소대·진행 모드 반환 | 자동 파견 화면 재진입 |
 | pendingMatch 열림 | 소대 배정 실패, `StartRun` 실패, 또는 시작된 run payload 누락 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
-| pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성이고 `progressMode == "MANUAL"` | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | 저장된 바깥/run 상태 CLAIMED, COMPLETE settlement cargo 존재, runId·소대·던전·대원 순서·최초 진입 action 일치 | 기존 공개 run 투영과 완료 cargo를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제·pendingSettlement 생성 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` + 결산 대기 |
+| 저장된 pendingMatch 열림 (`MANUAL`) + ActiveRun `CLAIMED` | 명시적 리그 입장 `GetEntryOptions` | `SettleMatch`의 동일한 완료·경기 식별 검증 | `EnsureSeason` 전에 저장된 완료 cargo로 리그 반영을 복구. 보상·진행권·run은 변경하지 않고 별도 즉시 저장도 추가하지 않음. 불일치는 거절 | pendingMatch 해제 + pendingSettlement; 기존 정산 화면·ACK로 연결 |
 | pendingMatch 열림 (`AUTO`) | 자동 파견 정산 (`RequestClaimAutoExploration` → `SettleAutoMatch`) | pendingMatch 활성이고 `progressMode == "AUTO"` | 자동 잡의 `result.settlement.cargo`와 `result.report.summary.outcomeCode`를 같은 성과 점수로 환산한 뒤 수동과 동일한 라운드 해소 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
 | pendingSettlement 활성 | `BeginMatch` | 미확인 결산 존재 | `LEAGUE_SETTLEMENT_PENDING`, 진행권 소비·다음 경기 시작 차단 | 현재 상태 유지 |
+| ActiveRun `CLAIMED` + 연결된 미확인 리그 결과 | 새 수동 `StartRun`의 사전 검증 통과 | 동일 시작 action의 pendingMatch 또는 현재 runId의 pendingSettlement | `PreserveClaimedRunBeforeDispatch`가 같은 정산 검증으로 복구하고 `League`를 먼저 저장. 실패 시 run 교체·새 탐험 비용 차감 전에 종료 | 성공: 결산 보존 후 새 탐험 생성; 실패: CLAIMED run·결산 대기 유지 |
 | `COMPLETE` + pendingSettlement 활성 | `EnsureSeason` | 미확인 결산 존재 | 시즌 교체를 보류하여 결산 DTO 보존 | `COMPLETE` 유지 |
 | pendingSettlement 활성 | `AcknowledgeLeagueSettlement` | settlementId 일치 | pending 비활성화·`lastAcknowledgedSettlementId` 저장 후 `EnsureSeason` 호출(시즌 완료 시 즉시 롤오버). 실패 시 pending/이전 ACK를 복구; 같은 ID 재요청은 중복 ACK로 처리 | 결산 확인 완료 또는 새 시즌 `REGULAR` |
 | pendingSettlement 활성 + HOME | HOME 리그 snapshot 렌더 | `settlement.available == true` | HOME 순위표만 렌더하고 정산 모달은 자동으로 열지 않는다 | HOME 유지 |
@@ -366,7 +368,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ## 계정 작업 및 요청 복구 (2026-09-10)
 
-계정 요청 경계는 로드 중(`RequestReady=false`) → 로그인 훅 완료(`RequestReady=true`) → 계정 작업 점유(`OperationInProgress=true`) → 작업 종료 순서다. 접속 종료는 `Closing=true`로 신규 진입을 차단하고 진행 중 작업·저장을 배출한 뒤 최종 dirty 저장을 시도한다. 30초 대기 초과 또는 저장 실패를 성공으로 취급하지 않는다.
+계정 요청 경계는 로드 중(`RequestReady=false`) → 로그인 훅 성공(`RequestReady=true`) → 계정 작업 점유(`OperationInProgress=true`) → 작업 종료 순서다. 로그인 훅 중 저장 결과가 불확실해 계정이 차단되면 `LoadComplete`·`LoadSucceeded`·`RequestReady`가 false로 유지되고, 뒤 훅과 autosave 등록·LOAD_OK를 실행하지 않는다. 접속 종료는 `Closing=true`로 신규 진입을 차단하고 진행 중 작업·저장을 배출한 뒤 최종 dirty 저장을 시도한다. 30초 대기 초과 또는 저장 실패를 성공으로 취급하지 않는다.
 
 각인·임무/업적·출정 조회/편성 요청은 대기 → 일치 응답 수용 또는 12초 만료 → 조회 복구 → 정상 스냅샷 수용 후 입력 허용 순서다. 복구 중 변경 요청은 금지하며 변경 명령을 자동 재전송하지 않는다. 출정 조회는 단계 상태 외에 현재 요청 ID와 개요/대원 범위 일치가 필수다. 화면 종료는 이전 요청 소유권을 무효화하며 서버 명령 취소를 뜻하지 않는다.
 

@@ -297,18 +297,22 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 _LeagueApplicationLogic.ApplyMatchSettlement
             local pending = {active=true, progressMode='MANUAL', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry'}
+            -- ResumeAll completes this same persisted settlement before CommitRunClaim runs.
+            local settlement = {state='COMPLETE', cargo={gold=0}, reportFacts={}}
             local claimedRun = {state='FINISHED_UNCLAIMED', runId='run-league', dungeonId='D-LEAGUE', squadId='squad-league',
-                startActionId='league-entry-run', memberIds={'C1','C2','C3'}}
+                startActionId='league-entry-run', memberIds={'C1','C2','C3'}, settlement=settlement}
             local claimOwner = setmetatable({
                 EncodeData=function(self, data) return _HttpService:JSONEncode(data) end,
                 Success=function() return {ok=true} end
             }, {__index=_PlayerRunStateComponent})
             claimOwner:CommitRunClaim({state='FINISHED_UNCLAIMED', version=1, run=claimedRun},
-                'claim-league', {ok=true, settlement={cargo={gold=0}, reportFacts={}}})
+                'claim-league', {ok=true, settlement=settlement})
             local claimedState = _HttpService:JSONDecode(claimOwner.PayloadJson)
             assert(claimedState.run.state == 'CLAIMED' and claimedState.state == 'CLAIMED')
             _LeagueApplicationLogic.ResolveSettlementTarget = function()
-                return {ok=true, data={pendingMatch=pending}, domains={runState={GetData=function() return claimedState end}}}
+                return {ok=true, data={pendingMatch=pending}, domains={runState={
+                    GetData=function() return claimedState end,
+                    BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}}}
             end
             local applyCalls = 0
             _LeagueApplicationLogic.ApplyMatchSettlement = function()
@@ -333,12 +337,15 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 EncodeData=function(self, data) return _HttpService:JSONEncode(data) end,
                 Success=function() return {ok=true} end
             }, {__index=_PlayerRunStateComponent})
+            -- Keep the stored COMPLETE cargo, matching the preceding ResumeAll stage.
+            local settlement = {state='COMPLETE', cargo={gold=0}, reportFacts={}}
             claimOwner:CommitRunClaim({state='FINISHED_UNCLAIMED', version=1, run={
                 state='FINISHED_UNCLAIMED', runId='run-league', dungeonId='D-LEAGUE',
-                squadId='squad-league', startActionId='league-entry-run', memberIds={'C1','C2','C3'}}},
-                'claim-league', {ok=true, settlement={cargo={gold=0}, reportFacts={}}})
+                squadId='squad-league', startActionId='league-entry-run', memberIds={'C1','C2','C3'}, settlement=settlement}},
+                'claim-league', {ok=true, settlement=settlement})
             local claimedState = _HttpService:JSONDecode(claimOwner.PayloadJson)
-            local domains = {league=league, runState={GetData=function() return claimedState end}}
+            local domains = {league=league, runState={GetData=function() return claimedState end,
+                BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}}
             _LeagueApplicationLogic.ResolveDomains = function() return domains end
             _LeagueApplicationLogic.EnsureSeason = function() return {ok=true, code='OK'} end
 

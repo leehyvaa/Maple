@@ -151,7 +151,8 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeCargoExperience(table run, table cargo, table party)
-		-- Performs compute cargo experience within the script's declared authority.
+		-- Abandoning an expedition forfeits all character XP, including already defeated bosses.
+		if party ~= nil and party.exitCause == "ABANDON_RUN" then return 0 end
 		local wallet = cargo.walletRewards or {}
 		local resourceWeights = _ResourceEconomyCatalogLogic:GetSettlementJson("RESOURCE_EXP_WEIGHTS") or {}
 		local equipmentExp = _ResourceEconomyCatalogLogic:GetSettlementJson("EQUIPMENT_EXP_BY_LEVEL") or {}

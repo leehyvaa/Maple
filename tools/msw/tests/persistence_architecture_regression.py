@@ -151,6 +151,8 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         self.harness.load_class("UIPresentationEventBusLogic")
         self.lua.execute(
             """
+            -- Exercise Load retry ownership outside the separate Maker startup-smoke path.
+            Environment.IsMakerPlay = function() return false end
             timers, cleared, requests, results = {}, {}, {}, {}
             next_timer = 0
             _TimerService = {

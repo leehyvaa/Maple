@@ -101,10 +101,16 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		if activity == nil then
 			return { kind = "NONE" }
 		end
+		local minigameActivity = activity.kind == "FARMING" or activity.kind == "TREASURE_CHEST"
+		local displayUnits = activity.displayUnits or {}
 		return {
 			kind = activity.kind or "NONE", nodeId = activity.nodeId or "", phase = activity.phase or "",
 			siteKind = activity.siteKind or "", miniGameKind = activity.miniGameKind or "",
-			activityToken = activity.kind == "FARMING" and (activity.activityToken or "") or "",
+			activityToken = minigameActivity and (activity.activityToken or "") or "",
+			senseModifierBp = minigameActivity and (activity.senseModifierBp or 0) or nil,
+			displayUnits = minigameActivity and {
+				basisPointsPerPercent = displayUnits.basisPointsPerPercent or 0,
+				minigameScoreMax = displayUnits.minigameScoreMax or 0 } or nil,
 			trapTriggered = activity.trapTriggered == true, trapDetected = activity.trapDetected == true,
 			bestSense = activity.bestSense or 0, eventId = activity.eventId or "",
 			displayName = activity.displayName or "", localeKey = activity.localeKey or "",

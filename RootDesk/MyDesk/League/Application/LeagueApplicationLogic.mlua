@@ -461,7 +461,7 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SettleMatch(Entity owner, string runId, table claimResult, string clientActionId)
-		-- Scores one finished manual league run through the shared season advance.
+		-- Scores the matching completed run from persisted facts, including retries with a reduced claim response.
 		local target = self:ResolveSettlementTarget(owner, "MANUAL")
 		if not target.ok then
 			return target.answer
@@ -482,6 +482,8 @@ script LeagueApplicationLogic extends Logic
 		local expectedStartActionId = pending ~= nil and tostring(pending.clientActionId or "") .. "-run" or ""
 		local matches = runId ~= nil and runId ~= "" and runData ~= nil and run ~= nil
 			and runData.state == "CLAIMED" and run.state == "CLAIMED" and tostring(run.runId or "") == runId
+			and type(run.settlement) == "table" and run.settlement.state == "COMPLETE"
+			and type(run.settlement.cargo) == "table"
 			and tostring(run.squadId or "") == tostring(pending.squadId or "")
 			and tostring(run.dungeonId or "") == tostring(pending.dungeonId or "")
 			and expectedStartActionId ~= "-run" and tostring(run.startActionId or "") == expectedStartActionId
@@ -492,7 +494,8 @@ script LeagueApplicationLogic extends Logic
 			return self:Failure("LEAGUE_MATCH_RUN_MISMATCH")
 		end
 		return self:ApplyMatchSettlement(target.domains, target.data, runId,
-			_LeagueProjectionSupportLogic:BuildRunSummary(claimResult), clientActionId)
+			_LeagueProjectionSupportLogic:BuildRunSummary({
+				run = target.domains.runState:BuildClientRun(run), cargo = run.settlement.cargo }), clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -544,6 +547,40 @@ script LeagueApplicationLogic extends Logic
 		end
 		return self:ApplyMatchSettlement(target.domains, target.data, jobId,
 			_LeagueProjectionSupportLogic:BuildAutoRunSummary(autoJob), clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreserveClaimedRunBeforeDispatch(Entity owner)
+		-- Persists an unacknowledged league result before a new manual run replaces its recovery source.
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local runData = runState ~= nil and runState:GetData() or nil
+		local run = runData ~= nil and runData.run or nil
+		if runData == nil or runData.state ~= "CLAIMED" or type(run) ~= "table" then
+			return { ok = true, code = "OK" }
+		end
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		if league == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
+		local data = league:GetData()
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		local pending = data.pendingMatch
+		if pending ~= nil and pending.active == true and self:ResolveProgressMode(pending) == "MANUAL"
+			and tostring(run.startActionId or "") == tostring(pending.clientActionId or "") .. "-run" then
+			local recovered = self:SettleMatch(owner, run.runId, {}, runData.lastActionId or "")
+			if not recovered.ok then return recovered end
+			data = league:GetData()
+		end
+		if tostring(data.lastSettledRunId or "") ~= tostring(run.runId or "")
+			or not league:HasPendingSettlement(data) then
+			return { ok = true, code = "OK" }
+		end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager:SaveDomainsAtomicAndWait(
+			{ _PersistenceDomainRegistryLogic.LeagueKey }, "LEAGUE_BEFORE_MANUAL_DISPATCH") then
+			-- Keep both the CLAIMED run and dirty settlement intact so the same request can retry.
+			return self:Failure("SAVE_FAILED")
+		end
+		log("DE-LEAGUE CLAIMED_RUN_PRESERVED run=" .. tostring(run.runId))
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -725,6 +762,16 @@ script LeagueApplicationLogic extends Logic
 		local data = domains.league:GetData()
 		if data == nil then
 			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		end
+		-- A completed claim can outlive the dirty League update; recover it before season rollover.
+		local pending = data.pendingMatch
+		if pending ~= nil and pending.active == true and self:ResolveProgressMode(pending) == "MANUAL" then
+			local runData = domains.runState:GetData()
+			if runData ~= nil and runData.state == "CLAIMED" and type(runData.run) == "table" then
+				local recovered = self:SettleMatch(owner, tostring(runData.run.runId or ""), {}, tostring(runData.lastActionId or ""))
+				if not recovered.ok then return recovered end
+				data = domains.league:GetData()
+			end
 		end
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)

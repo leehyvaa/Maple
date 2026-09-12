@@ -114,6 +114,10 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 Server는 localized 문장을 저장하거나 조립하지 않는다. Client는 실패 시 code와 최신 snapshot을 기준으로 화면을 복구한다.
 
+수동 탐험의 바깥 `payloadJson`은 공개 결과를 담는 JSON 문자열이다. 내부 Component 인계용 동명 필드에는 전체 ActiveRun 저장 문자열이 들어가므로, Application은 이를 공개 결과에서 제거한다. `StartRun` 결과의 바깥 `payloadJson`을 디코드하여 `run`을 읽는 계약은 유지한다.
+
+새 `StartRun`은 사전 검증을 통과하면 이전 CLAIMED run의 미확인 리그 결산을 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 run을 교체한다. 이 보존 저장이 실패하면 `SAVE_FAILED`이며 새 run 생성·탐험 에너지 차감으로 진행하지 않는다. 이미 ACK한 결산, AUTO 경기, 다른 시작 action의 새 리그 입장은 이전 수동 경기로 재정산하지 않는다.
+
 ## 5. 현재 operation 그룹
 
 ### 5.1 로드·편성
@@ -197,7 +201,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.9 탐험대 리그
 
 - `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
-- `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다.
+- `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
 - `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장) 및 일일 충전 한도(5회)를 검증하고 차원 결정 60개를 지갑에서 원자적으로 차감한 뒤 리그 진행권 1장을 추가 지급합니다.
 - `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기는 기존 모드로 재개합니다.
 - `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.

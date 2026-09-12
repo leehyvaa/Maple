@@ -209,7 +209,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 왼
 | 챔피언십 아카이브 | `ChampionsReplayArchiveStorageLogic` | manifest + 최대 19개 조각 | UTF-8 바이트 분할·전체 키 원자 저장. 상세 계약은 부록 18 §18.3 |
 | 시장 저장 payload | `TransferMarketStorageLogic` | 일반 49,968 / 복구 50,000 bytes | 버전 갱신에 32 bytes 예약. 미완료 거래 삭제로 크기를 맞추지 않는다 |
 | 개인 저장 크기 | `PersistenceDomainData` 및 SaveCoordinator 계측 | 13개 도메인별 측정 | 과거 8-key/~5000 bytes 관측을 현행 용량으로 재사용하지 않는다 |
-| 저장소 로드 재시도 | `PersistenceRuntimePolicyData` · `LOAD_RETRY_MAX_ATTEMPTS` | 3 | 일시적 읽기 실패 시 총 로드 시도 상한. 저장 CAS 재시도는 별 경로 |
+| 저장소 로드 재시도 | `PersistenceRuntimePolicyData` · `LOAD_RETRY_MAX_ATTEMPTS` | 3 | ProfileCode·구 UserId 주소의 일괄/페이지 읽기 실패에 같은 총 시도 상한 적용. 크레딧 소진(1000005)·대기 비활성화는 재시도하지 않음. 저장 CAS 재시도는 별 경로 |
 
 ## 출시 전 확인(미결 과제)
 
