@@ -478,4 +478,23 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 
 ### 이적시장 가독성 및 탐험대 프로필 M 팝업 (2026-09-12)
 
-TransferMarketUI의 HeaderBar 검은 배경은 비활성화하고 Title·BalanceText·StatusText는 어두운 남색으로 표시한다. ExpeditionProfileUI는 중앙 1720×900 M 창으로 표시하며 ScreenRoot/Dim은 MailboxUI와 동일한 어두운 배경 및 입력 차단을 사용한다. 본부에서 EXPEDITION_PROFILE 진입 시 본부를 유지하고 입력은 프로필 창이 소유한다. 기존 이름·마크 선택 및 변경권 로직은 유지하며 닫기는 우측 상단 공통 X 버튼이다.
+TransferMarketUI의 기존 검은 HeaderBar는 본부와 동일한 파란 재화 헤더로 교체한다. Title·BalanceText는 밝게, 하단 StatusText는 어두운 남색으로 표시한다. ExpeditionProfileUI는 중앙 1720×900 M 창으로 표시하며 ScreenRoot/Dim은 MailboxUI와 동일한 어두운 배경 및 입력 차단을 사용한다. 본부에서 EXPEDITION_PROFILE 진입 시 본부를 유지하고 입력은 프로필 창이 소유한다. 기존 이름·마크 선택 및 변경권 로직은 유지하며 닫기는 우측 상단 공통 X 버튼이다.
+
+### 재화 헤더 통일 (2026-09-12)
+
+상점·이적시장 상단 바는 본부 HeaderBg의 1920×102, 색상(0.176,0.247,0.337)을 재사용한다. 부모 창 배율을 보정하여 메소 아이콘/수치는 top-center (-245,-50)/(-218,-50), 차원결정은 (215,-50)/(242,-50)에 맞춘다. 상점 원정대 토큰은 본부 에너지 자리 (-45,-50)/(-18,-50)를 사용한다. 신규 토큰 RUID는 cdb33c8958134b088627c56ba0731bbd, 파일은 SourceAssets/Home_Navigation_20260912/expedition_token.png다. ShopUILogic은 BalanceText에 토큰 수치, DimensionCrystalHudText에 결정 수치를 분리 표시한다. 스카우트는 기존 1720×900 M 팝업을 유지하며 별도의 전체 폭 재화 헤더를 추가하지 않는다. 본부 ObjectivesButton 글자색은 옆 ShopButton과 동일하다.
+
+
+### 최종 정산 후 화면 복귀 (2026-09-12)
+
+최종 보상 팝업 확인 후에는 성장 큐가 비어 있어도 OPEN_DUNGEON_EXPEDITION으로 이동하여 REWARD_SUMMARY 모달 소유권을 해제한다. 성장 선택이 있으면 기존 큐를 진행한 뒤 복귀한다. 팝업 없이 표시하는 결과 화면은 기존 동작을 유지한다. RewardSummaryUILogic은 walletRewards의 schemaVersion 메타데이터를 보상 행에서 제외하며, RewardSummaryUI/ScreenRoot/Window의 CanvasGroupComponent가 REWARD_POP 투명도를 담당한다.
+
+
+### 탐험 중 즉시 보상 팝업 (2026-09-12)
+
+이벤트·채광 등 IMMEDIATE_REWARD 보상창은 1720×900 M 창으로 표시한다. 탐험 화면은 뒤에 유지하되 입력을 차단한다. OPEN_REWARD_SUMMARY(최종 정산 제외)와 보상창에서 RESUME_MANUAL로 복귀할 때는 페이드·확대 연출 없이 즉시 전환하고 Dim도 즉시 적용한다. FINAL_SETTLEMENT의 크기와 정산 연출은 유지한다.
+
+
+### 시작 시 UI 초기화 (2026-09-12)
+
+HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 UUID를 사용한다. HeadquartersUILogic은 EnsureInitialized에서 한 번만 바인딩한다. NotificationBadgeLogic은 성공한 Load 응답 이후 PlayerDataReady를 설정하고 최초 배지 요약을 요청하여 로딩 전 홈 진입 요청을 방지한다.

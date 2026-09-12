@@ -99,6 +99,8 @@ script ExpeditionPresentationSupportLogic extends Logic
 			local newGold = result.snapshot ~= nil and result.snapshot.gold or (prevGold + (result.cargo and result.cargo.gold or 0))
 
 			local function ContinueClaimResult()
+				-- The final reward popup has closed; its modal owner must be replaced even with no growth offers.
+				local returnFromReward = _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
 				if result.snapshot ~= nil then
 					view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
 					view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
@@ -109,7 +111,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 				view.SettlementShown = true
 				view.LeagueSettlementFlowOwnsResult = false
 				view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
-				view:SetScreen("RESULT")
+				if not returnFromReward then view:SetScreen("RESULT") end
 				log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
 
 				local hasLeagueSettlement = result.league ~= nil
@@ -136,9 +138,9 @@ script ExpeditionPresentationSupportLogic extends Logic
 				else
 					local nextRoute = "OPEN_DUNGEON_EXPEDITION"
 					if result.snapshot ~= nil then
-						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, false)
+						_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, returnFromReward)
 					else
-						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, false)
+						_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions(nextRoute, returnFromReward)
 					end
 				end
 			end

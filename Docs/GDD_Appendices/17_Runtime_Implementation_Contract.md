@@ -164,6 +164,9 @@ maker_stop
 
 정상 부팅은 Catalog·registry·콘텐츠 검증만 수행한다. 전체 도메인 fixture는 Maker Server의 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`로 명시 실행하고 BEGIN·하위 fixture·완료 로그를 확인한다. `PROJECT_READY`만으로 fixture 통과를 판정하지 않는다.
 
+Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `TestingFixtureRunnerLogic:RequestStartupSmokeAfterLoad()`가 서버당 한 번만 예약된다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+
+
 필수 확인:
 
 - 메인 메뉴의 원정대 레벨·마크·이름 헤더와 실제 보유 소대 현황

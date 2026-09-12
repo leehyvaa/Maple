@@ -14,10 +14,79 @@ script TestingFixtureRunnerLogic extends Logic
 		return self:RunDomainFixtures()
 	end
 
+	property boolean StartupSmokeScheduled = false
+	property integer StartupSmokeTimerId = 0
+	property integer StartupSmokeStep = 0
+	property string StartupSmokeSignature = ""
+	property boolean StartupSmokeOk = true
+	property number StartupSmokeWorstMs = 0
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Confirms that the explicit QA entry point is registered; startup runs no fixture suite.
+		-- Resets the once-per-server Maker smoke check; the full suite remains explicit.
+		self.StartupSmokeScheduled = false
+		self.StartupSmokeStep = 0
+		self.StartupSmokeSignature = ""
+		self.StartupSmokeOk = true
+		self.StartupSmokeWorstMs = 0
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH TESTING_FIXTURE_RUNNER_READY") end
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartupSmokeAfterLoad()
+		-- Accepts the first loaded Maker client's signal, never a published-game request.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeScheduled then return end
+		self.StartupSmokeScheduled = true
+		log("DE-TEST STARTUP_SMOKE_SCHEDULED trigger=HOME_READY delaySeconds=1")
+		self.StartupSmokeTimerId = _TimerService:SetTimerOnce(function() self:RunStartupSmokeStep() end, 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunStartupSmokeStep()
+		-- Runs one synthetic simulation per timer tick without touching player saves or rewards.
+		self.StartupSmokeTimerId = 0
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeStep >= 3 then return end
+		if not _ProjectReadinessLogic.IsReady then
+			log_warning("DE-TEST STARTUP_SMOKE_SKIPPED reason=PROJECT_NOT_READY")
+			return
+		end
+		self.StartupSmokeStep += 1
+		local step = self.StartupSmokeStep
+		local seed = step == 2 and 7 or 1
+		local directive = step == 2 and "BOSS" or "SAFE"
+		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 },
+			{ characterId = "C003", power = 90 } }
+		local startedAtMs = DateTime.UtcNow.Elapsed
+		local executed, result = pcall(function() return _AutoExplorationLogic:Simulate(seed, snapshots, directive) end)
+		local elapsedMs = math.max(0, DateTime.UtcNow.Elapsed - startedAtMs)
+		self.StartupSmokeWorstMs = math.max(self.StartupSmokeWorstMs, elapsedMs)
+		local passed = executed and type(result) == "table" and result.ok == true
+		if passed and step == 1 then self.StartupSmokeSignature = result.signature or "" end
+		if step == 3 then
+			passed = passed and self.StartupSmokeSignature ~= "" and result.signature == self.StartupSmokeSignature
+		end
+		self.StartupSmokeOk = self.StartupSmokeOk and passed
+		local message = "DE-TEST STARTUP_SMOKE_STEP step=" .. tostring(step) .. " seed=" .. tostring(seed)
+			.. " directive=" .. directive .. " ok=" .. tostring(passed) .. " elapsedMs=" .. tostring(elapsedMs)
+		if passed then log(message) else log_warning(message .. " detail=" .. tostring(result)) end
+		if step < 3 then
+			self.StartupSmokeTimerId = _TimerService:SetTimerOnce(function() self:RunStartupSmokeStep() end, 0.5)
+			return
+		end
+		local summary = " samples=2 replayChecks=1 ok=" .. tostring(self.StartupSmokeOk)
+			.. " replayMatch=" .. tostring(passed) .. " worstRunMs=" .. tostring(self.StartupSmokeWorstMs)
+		if not self.StartupSmokeOk or self.StartupSmokeWorstMs > 240 then
+			log_warning("DE-TEST STARTUP_SMOKE_WARN" .. summary)
+		else
+			log("DE-TEST STARTUP_SMOKE_OK" .. summary)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Cancels pending smoke steps when the Maker session ends.
+		if self.StartupSmokeTimerId ~= 0 then _TimerService:ClearTimer(self.StartupSmokeTimerId) end
+		self.StartupSmokeTimerId = 0
 	end
 
 	@ExecSpace("ServerOnly")

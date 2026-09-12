@@ -110,7 +110,11 @@ script RewardSummaryUILogic extends Logic
 		self.ConfirmButton.Enable = true
 		self.ScreenRoot.Enable = true
 		self:Render()
-		_UIMotionOverlayPresenterLogic:PlayReward(self.RewardWindow)
+		self.PresentationMode = "IMMEDIATE_REWARD"
+		self.RewardWindow.UITransformComponent.RectSize = Vector2(1720, 900)
+		self.RewardWindow.UITransformComponent.UIScale = Vector3.one
+		self.RewardWindow.CanvasGroupComponent.GroupAlpha = 1
+		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
 		log("DE-REWARD POPUP_OPEN run=" .. tostring(self.CurrentSummary.runId)
 			.. " source=" .. tostring(self.CurrentSummary.sourceKind)
 			.. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
@@ -258,6 +262,7 @@ script RewardSummaryUILogic extends Logic
 	method boolean OpenFinalSettlement(table payload)
 		self:ResetSession()
 		self.PresentationMode = "FINAL_SETTLEMENT"
+		self.RewardWindow.UITransformComponent.RectSize = Vector2(760, 840)
 		self.SettlementPayload = payload or {}
 		self.RowEntityByResourceId = {}
 		self.RowEntityByIndex = {}
@@ -283,7 +288,8 @@ script RewardSummaryUILogic extends Logic
 
 		local wallet = cargo.walletRewards or {}
 		for resId, qty in pairs(wallet) do
-			if qty > 0 and not _ManaStoneSettlementPolicyLogic:IsManaStone(resId) then
+			if resId ~= "schemaVersion" and type(qty) == "number" and qty > 0
+				and not _ManaStoneSettlementPolicyLogic:IsManaStone(resId) then
 				table.insert(rows, {
 					kind = "RESOURCE_ITEM",
 					resourceId = resId,

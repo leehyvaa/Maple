@@ -2,6 +2,9 @@
 script UIScreenStateLogic extends Logic
 
 	property boolean Ready = false
+	property boolean ImmediatePresentation = false
+	property boolean ManualRewardUnderlay = false
+	property boolean ManualWasInteractable = true
 
 	property string CurrentLayer = "MODAL"
 
@@ -88,7 +91,12 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HideModalRoots()
-		-- Releases the retained home input lock before hiding modal roots.
+		-- Releases retained popup underlay input locks before hiding modal roots.
+		if self.ManualRewardUnderlay then
+			local manual = self:Find(self:ResolveModalRootPath("MANUAL_DUNGEON"))
+			if isvalid(manual) then manual.CanvasGroupComponent.Interactable = self.ManualWasInteractable end
+			self.ManualRewardUnderlay = false
+		end
 		if self.ProductHomeUnderlay then
 			local home = self:Find(self:ResolveModalRootPath("PRODUCT_HOME"))
 			if isvalid(home) then home.CanvasGroupComponent.Interactable = self.ProductHomeWasInteractable end
@@ -115,6 +123,7 @@ script UIScreenStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void LogOwnershipInvariant(string layer, string screen, integer expectedModalCount)
 		-- Emits a positive result only when measured modal ownership matches the contract.
+		if self.ManualRewardUnderlay then expectedModalCount += 1 end
 		local actualModalCount = self:CountEnabledModalRoots()
 		local retained = self.TransitionRetainedRoot
 		local owner = self:Find(self:ResolvePresentationRootPath(layer, screen))
@@ -197,7 +206,10 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenExclusive(string screen)
-		-- Grants input ownership to one screen; M windows may retain home behind them.
+		-- Keeps the manual map visible but non-interactive behind immediate reward popups.
+		local keepManual = screen == "REWARD_SUMMARY" and self.ImmediatePresentation
+			and (self.CurrentScreen == "MANUAL_DUNGEON" or self.ManualRewardUnderlay)
+		local manual = self:Find(self:ResolveModalRootPath("MANUAL_DUNGEON"))
 		local keepHome = (screen == "SCOUT" or screen == "MAILBOX" or screen == "OBJECTIVES" or screen == "LIVEOPS" or screen == "SETTINGS" or screen == "EXPEDITION_PROFILE")
 			and self.CurrentLayer == "MODAL"
 			and (self.CurrentScreen == "PRODUCT_HOME" or self.ProductHomeUnderlay)
@@ -216,6 +228,12 @@ script UIScreenStateLogic extends Logic
 		else
 			self:HideModalRoots()
 		end
+		if keepManual and isvalid(manual) then
+			self.ManualWasInteractable = manual.CanvasGroupComponent.Interactable
+			self.ManualRewardUnderlay = true
+			manual.Enable = true
+			manual.CanvasGroupComponent.Interactable = false
+		end
 		self:HideLegacyControls()
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", false)
@@ -229,10 +247,17 @@ script UIScreenStateLogic extends Logic
 		local rootPath = self:ResolveModalRootPath(screen)
 		if rootPath ~= "" then
 			local root = self:Find(rootPath)
-			if isvalid(root) and root ~= self.TransitionRetainedRoot then
+			if isvalid(root) and root ~= self.TransitionRetainedRoot and not self.ImmediatePresentation then
 				_UIPresentationMotionLogic:PrepareScreenEnter(root)
 			end
 			self:SetEnabled(rootPath, true)
+			if keepManual then
+				local manualGroup = self:Find("/ui/ManualExplorationUI")
+				local popupGroup = self:Find("/ui/RewardSummaryUI")
+				if isvalid(manualGroup) and isvalid(popupGroup) then
+					_UILogic:SetSiblingIndex(popupGroup.UITransformComponent, _UILogic:GetSiblingIndex(manualGroup.UITransformComponent))
+				end
+			end
 			if keepHome then
 				-- Maker can normalize GroupOrder on import; actual rendering uses sibling order.
 				local homeGroup = self:Find("/ui/HeadquartersUI")
