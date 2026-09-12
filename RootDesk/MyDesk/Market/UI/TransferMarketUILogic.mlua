@@ -210,6 +210,22 @@ script TransferMarketUILogic extends Logic
 	method void Open()
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
+		-- Market title and balance are siblings of the header, unlike the shop.
+		local header = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/HeaderBar")
+		if isvalid(header) then
+			_UILogic:SetSiblingIndex(header.UITransformComponent, 999999)
+		end
+		local title = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/Title")
+		if isvalid(title) then
+			_UILogic:SetSiblingIndex(title.UITransformComponent, 1000000)
+		end
+		if isvalid(self.BalanceText) then
+			_UILogic:SetSiblingIndex(self.BalanceText.Entity.UITransformComponent, 1000000)
+		end
+		if isvalid(self.CloseButton) then
+			_UILogic:SetSiblingIndex(self.CloseButton.Entity.UITransformComponent, 1000000)
+			log("DE-MARKET CLOSE_FRONT index=" .. tostring(_UILogic:GetSiblingIndex(self.CloseButton.Entity.UITransformComponent)))
+		end
 		self.PageIndex = 1
 		self.SelectedIndex = 0
 		self:Render()
