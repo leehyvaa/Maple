@@ -157,6 +157,14 @@ script FacilityManagementUILogic extends Logic
 			local width = scoutOpen and 1720 or 1920
 			local height = scoutOpen and 900 or 1080
 			transform.UIScale = Vector3(width / transform.RectSize.x, height / transform.RectSize.y, 1)
+			-- Match the mission close button at both scout and facility window sizes.
+			if isvalid(self.CloseButton) then
+				local closeTransform = self.CloseButton.Entity.UITransformComponent
+				local closeScaleX = (1720 / 1480) / transform.UIScale.x
+				local closeScaleY = (900 / 800) / transform.UIScale.y
+				closeTransform.UIScale = Vector3(closeScaleX, closeScaleY, 1)
+				closeTransform.anchoredPosition = Vector2(-74 * closeScaleX, -56 * closeScaleY)
+			end
 			local backgroundScale = scoutOpen and 1 or (16 / 15)
 			window.SpriteGUIRendererComponent.LocalScale = Vector2(backgroundScale, backgroundScale)
 			log("DE-UI FACILITY_SIZE mode=" .. self.OpenMode .. " content=" .. tostring(width)

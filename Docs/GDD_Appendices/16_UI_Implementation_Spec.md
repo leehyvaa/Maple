@@ -471,3 +471,11 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 정비 화면의 기본 패널은 `SupportOpen`에서 즉시 활성화합니다. 실제 조회는 다음 `OnUpdate`에서 시작하며, 동기 캐시 응답도 `maintenancePendingPayload`에 보관했다가 `UITransitionStatusLogic.IsIdle` 이후 `ApplyLoadedSnapshot`으로 디코드·목록·상세를 반영합니다. 진입 중 탭 선택에 따른 동적 Render는 보류하며, 화면 reset/종료는 미발행 조회와 보류 응답을 함께 폐기합니다. 데이터 준비 총시간이 없어지는 것은 아니며 `SHELL_READY`와 `DATA_READY`로 표시 순서를 구분합니다.
 
 `PartyStatusHudUILogic.PresentManual`은 실행 중 `_UILogic.GetSiblingIndex/SetSiblingIndex`로 HUD를 `ManualExplorationUI` 바로 앞에 배치합니다. `GroupOrder` 속성 변경만으로 실제 형제 순서가 바뀐다고 가정하지 않습니다. 파일에 저장된 순서와 Maker 실행 순서가 달라도 좌상단 대원 초상화 세 개가 지도 뒤에 놓이지 않게 합니다. 다른 화면으로 나갈 때의 HUD 소유권 해제는 기존 reset 경로를 따릅니다.
+
+### 공통 닫기 버튼 (2026-09-12)
+
+이벤트·우편함·설정·정비·탐험 선택·이적시장·상점·스카우트·연맹·챔피언십·원정기록·시설관리·안내·운영의 주 닫기 버튼은 QuestAchievementUI의 네모 프레임(50426b5b1ee44bc5a1c10355b0e9ad03)과 X(07096261a9944312b01dee501fed7599)를 사용한다. 기준은 버튼 88×88, 내부 X 42×42이며, 임무 창 부모 배율(1720/1480, 900/800)을 포함한 실제 표시 크기를 동일하게 유지하도록 각 부모 배율을 보정한다. 우측 상단 기준 중심 오프셋도 임무의 (-74,-56)에 같은 보정을 적용한다. 기존 엔티티 UUID와 닫기 핸들러를 유지하며 텍스트 렌더러는 비활성화해 번역 갱신 시 닫기 문구가 겹치지 않게 한다. 설정 BackButton은 하단에서 우측 상단으로 이동한다. FacilityManagementUILogic.SetOpenMode는 스카우트/시설관리 크기 전환 시 닫기 배율·오프셋을 다시 보정한다. 재생성 시에도 이 규격을 재적용해야 한다.
+
+### 이적시장 가독성 및 탐험대 프로필 M 팝업 (2026-09-12)
+
+TransferMarketUI의 HeaderBar 검은 배경은 비활성화하고 Title·BalanceText·StatusText는 어두운 남색으로 표시한다. ExpeditionProfileUI는 중앙 1720×900 M 창으로 표시하며 ScreenRoot/Dim은 MailboxUI와 동일한 어두운 배경 및 입력 차단을 사용한다. 본부에서 EXPEDITION_PROFILE 진입 시 본부를 유지하고 입력은 프로필 창이 소유한다. 기존 이름·마크 선택 및 변경권 로직은 유지하며 닫기는 우측 상단 공통 X 버튼이다.
