@@ -16,4 +16,4 @@ python -B tools/msw/probes/lifecycle_start_receipt_eviction_probe_20260913.py --
 
 `--output`의 대상 파일이 이미 있으면 거절한다. 과거 증거를 새 결과로 덮어쓰지 말고 새 파일명을 지정한다. 의미 있는 재현 결과만 증거 폴더에 보관한다.
 
-이 도구는 `tools/msw/tests/`에서 같은 깊이의 이 폴더로 이동했다. 코드·프로젝트 루트 탐색·입력·판정은 그대로이며 테스트 실행기에 자동 등록하지 않는다. 관련 회귀는 `lifecycle_start_cost_binding_regression.py`다.
+이 도구는 `tools/msw/tests/`에서 같은 깊이의 이 폴더로 이동했다. 코드·프로젝트 루트 탐색·입력·판정은 그대로이며 테스트 실행기에 자동 등록하지 않는다. 관련 회귀는 [lifecycle_start_cost_binding_regression.py](../tests/lifecycle/lifecycle_start_cost_binding_regression.py)다.

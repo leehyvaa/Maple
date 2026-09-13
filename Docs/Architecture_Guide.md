@@ -815,7 +815,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 고아 코드블록 검사는 RootDesk의 정확한 디렉터리 경계를 사용한다. 루트의 `.git`, `.builder-work`, `.ai-bridge` 개발 작업물은 제외하지만 RootDesk-backup 같은 형제 폴더와 다른 숨김 폴더의 실제 고아 파일은 계속 거부한다. 아키텍처 인벤토리는 extends 없는 Struct도 포함하고 주석 속 컴포넌트 이름을 의존성으로 세지 않는다. 릴리스 감사는 임시 파일을 만드는 `tools/msw/tests/*.test.cjs`를 라이브 데이터 생성기로 분류하지 않는다.
 
-통합 호스트 검사는 `node tools/msw/tests/run_architecture_review.cjs`로 실행한다. lupa가 격리 설치되어 있으면 `--lua-deps <경로>`를 사용한다. 이 검사는 실제 mLua 본문을 실행하되 네이티브·저장 포트는 테스트 더블이며, Maker 빌드와 실제 Play 검증을 대체하지 않는다. 당시 변경·재검토는 [구조 검토 이력](../Archive/Operations/20260911/Architecture_Review_20260910.md)에 보존한다. 현행 설계 부채는 [아키텍처 감사 보고서](Architecture_Audit_Report.md), 실기 미결은 [Private Release 매트릭스](Operations/Private_Release_Verification.md)에서 갱신한다.
+통합 호스트 검사는 `node tools/msw/tests/run_architecture_review.cjs`로 실행한다. 기본값은 등록된 호스트 검사 전체이며, `--suite core`는 데이터·재화 보호 검사, `--suite <기능>`은 해당 기능의 검사, `--list`는 실행 없는 목록 조회다. 분류 기준과 개별 검사는 [테스트 안내](../tools/msw/tests/README.md), 실행 목록은 [test_catalog.json](../tools/msw/tests/test_catalog.json)에서 관리한다. 새 테스트의 분류 누락은 실행 전에 오류로 처리한다. lupa가 격리 설치되어 있으면 `--lua-deps <경로>`를 사용한다. mLua 동작 검사의 네이티브·저장 포트는 테스트 더블이며, Maker 빌드와 실제 Play 검증을 대체하지 않는다. Maker 스니펫은 자동 실행에서 제외하고 미실행 목록으로 표시한다. 당시 변경·재검토는 [구조 검토 이력](../Archive/Operations/20260911/Architecture_Review_20260910.md)에 보존한다. 현행 설계 부채는 [아키텍처 감사 보고서](Architecture_Audit_Report.md), 실기 미결은 [Private Release 매트릭스](Operations/Private_Release_Verification.md)에서 갱신한다.
 
 
 
@@ -850,7 +850,7 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 `ExplorationJournalDomainLogic` records player-visible command/combat outcomes and individually discovered footprints inside the ActiveRun transaction. `PlayerRunStateClientProjectionSupportLogic` projects the player's journal and a privacy-filtered, non-expired footprint list. `ExplorationJournalPresenterLogic` owns the virtualized bottom log, paired hover handlers, map-camera-following footprint pool, and one-shot glow. The client never reads raw `run.traces` or resolves hidden rival positions. Strength display remains deferred; historical health and injury evidence are disclosed only at `DIRECTION_AGE_AND_INJURY`.
 
-2026-09-11 검토: 발자국 회전은 네이티브 `UIRotation` 계약에 맞춰 `Vector3(0, 0, angle)`로 적용한다. 일지 갱신이 지연 스크롤 적용 전에 연속 도착하면 대기 중인 목표 위치를 이어받아 최신 기록 추적과 과거 기록 열람 위치를 보존한다. 보상 표시 이름이 빈 문자열이면 `templateId`를 표시한다. 탐험일지의 세 클래스는 역할 레지스트리에 등록하며, `ExplorationJournalFixtureLogic.Run`은 시작 시 자동 실행하지 않고 명시적 `RunDomainFixtures`에서만 집계한다. `tools/msw/tests/exploration_journal_regression.py`와 충성도 회귀 검사는 공용 `run_architecture_review.cjs`에 포함한다. 호스트의 Lua 실행·네이티브 테스트 더블 검증은 Maker 빌드·실제 Play 검증과 구분한다.
+2026-09-11 검토: 발자국 회전은 네이티브 `UIRotation` 계약에 맞춰 `Vector3(0, 0, angle)`로 적용한다. 일지 갱신이 지연 스크롤 적용 전에 연속 도착하면 대기 중인 목표 위치를 이어받아 최신 기록 추적과 과거 기록 열람 위치를 보존한다. 보상 표시 이름이 빈 문자열이면 `templateId`를 표시한다. 탐험일지의 세 클래스는 역할 레지스트리에 등록하며, `ExplorationJournalFixtureLogic.Run`은 시작 시 자동 실행하지 않고 명시적 `RunDomainFixtures`에서만 집계한다. `tools/msw/tests/exploration/exploration_journal_regression.py`와 충성도 회귀 검사는 공용 `run_architecture_review.cjs`에 포함한다. 호스트의 Lua 실행·네이티브 테스트 더블 검증은 Maker 빌드·실제 Play 검증과 구분한다.
 
 ### 발자국의 과거 체력·부상 정보
 

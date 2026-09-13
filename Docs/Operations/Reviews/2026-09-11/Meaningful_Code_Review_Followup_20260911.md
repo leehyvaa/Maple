@@ -60,9 +60,9 @@
 추가 회귀는 요청 수명 4 + 강제 이동 제외 4 + 리그 정산 13 = **21개**이며 모두 집계 실행기에 등록했다. 직전 검토의 14개 회귀는 유지했다.
 
 ```powershell
-python -B tools/msw/tests/review2_request_lifecycle_regression.py
+python -B tools/msw/tests/storage/review2_request_lifecycle_regression.py
 python -B tools/msw/tests/review2_relocation_activity_regression.py
-python -B tools/msw/tests/review2_league_match_integrity.py
+python -B tools/msw/tests/league/review2_league_match_integrity.py
 node tools/msw/tests/run_architecture_review.cjs --lua-deps .builder-work/ui-review-deps
 node tools/msw/audit_release.cjs
 git diff --check

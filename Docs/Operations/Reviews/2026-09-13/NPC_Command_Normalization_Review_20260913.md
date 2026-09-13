@@ -36,7 +36,7 @@
 | Maker NPC 서버 검사 | **13/13 통과**. `DE-NPC-NORM SUITE_PASS count=13`. 최종 normal 로그에 Error 0 / Warning 0. |
 | Maker 로그인 훅 fixture | `ok=true callbacks=6 restored=true storageCalls=0`. |
 
-로컬 회귀는 authored 전략 판단·정규화·NPC step·명령 gate/copy/commit/trace를 실행한다. catalog/native JSON, gauge admission, 환경·HP/schema, encounter resolver 및 rest 효과에는 명시적 대역이 있다. 대역 범위는 [테스트 파일](../../../../tools/msw/tests/npc_command_normalization_regression.py) 머리말에 기록했다.
+로컬 회귀는 authored 전략 판단·정규화·NPC step·명령 gate/copy/commit/trace를 실행한다. catalog/native JSON, gauge admission, 환경·HP/schema, encounter resolver 및 rest 효과에는 명시적 대역이 있다. 대역 범위는 [테스트 파일](../../../../tools/msw/tests/exploration/npc_command_normalization_regression.py) 머리말에 기록했다.
 
 Maker는 `map01`, CoreVersion `26.7.0.0`, `server_main`에서 실제 로드된 Logic과 native 서비스를 사용했다. 격리된 합성 탐험 DTO를 사용하며 계정 Component 수정·저장 API 호출을 fixture에 넣지 않았다. 통상적인 Play 시작 시 로그인/자동 저장 동작과는 별개다. 실행 뒤 `maker_logs(kind="normal")`로 완료·assertion·오류를 확인했고 끝나면 `maker_stop`으로 종료했다.
 
@@ -64,8 +64,8 @@ Registry의 계속 실행 조건·저장 실패 차단 정책·메서드 시그�
 
 ## 재현 자산
 
-- 로컬: `python -B tools/msw/tests/npc_command_normalization_regression.py`
-- Maker: [서버 검사 Lua](../../../../tools/msw/tests/npc_command_normalization_runtime.lua)를 빌드 오류 없는 Play의 `server_main`에서 `maker_execute_script`로 실행하고, normal 로그의 `SUITE_PASS count=13`과 오류 유무를 확인한다. dispatch ok만으로 통과 판정하지 않는다.
+- 로컬: `python -B tools/msw/tests/exploration/npc_command_normalization_regression.py`
+- Maker: [서버 검사 Lua](../../../../tools/msw/tests/maker/npc_command_normalization_runtime.lua)를 빌드 오류 없는 Play의 `server_main`에서 `maker_execute_script`로 실행하고, normal 로그의 `SUITE_PASS count=13`과 오류 유무를 확인한다. dispatch ok만으로 통과 판정하지 않는다.
 - [실제 도구 결과·로그·원문 SHA-256](../../ReviewEvidence/2026-09-13/npc_command_normalization_maker_review_20260913.json)
 
 UI 입력·실제 계정 보상 지급·저장 장애·재접속까지의 종단 검증 및 프로젝트 전체 검토 완료를 주장하지 않는다. 이 검토의 종결 범위는 NPC 전략 명령이 정규화에서 유실되는 결함과 그 회귀 방지다.

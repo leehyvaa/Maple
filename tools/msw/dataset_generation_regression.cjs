@@ -38,7 +38,7 @@ function runRegression() {
   const shape = ({ headers, rows }) => ({ headers, rows });
 
   test("loading builder preserves multiline locales and supports read-only generation", () => {
-    execFileSync(process.execPath, ["--test", path.join(__dirname,"tests/loading_catalog_generation.test.cjs")],
+    execFileSync(process.execPath, ["--test", path.join(__dirname,"tests/tooling/loading_catalog_generation.test.cjs")],
       {encoding:"utf8"});
   });
 

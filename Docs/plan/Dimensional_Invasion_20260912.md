@@ -69,5 +69,5 @@ Maker의 분리된 런 fixture는 schema v4 보상 JSON 왕복, 처치 소대 �
 - 전투 엔진 6개 시나리오를 각각 2회 실행해 cue 결정성과 기존 지문 일치를 확인했다. `combat_regression.cjs` 통과. 소스 지문 및 실측 로그만 갱신했다.
 - 정비 화면 Navigate 완료 후 장비 카드 16개 공개와 활성 여부 callback, 창고 탭 이동 후 장비 비활성 판정을 확인했다. `ui_entry_loading_regression.py` 18개, 미니게임 타이밍 10개 및 위험 게임 28개 세부 검사를 통과했다.
 - 최종 Maker 빌드 Error 0 / 기존 Warning 15, 런타임 Error 0. 시작 smoke의 기능·재현성은 통과했으나 실행 시간 240ms 경고 기준은 초과했다. 이 기능 검증을 성능 통과로 해석하지 않는다.
-- 리뷰 실측 로그: `Docs/Operations/ReviewEvidence/undated/dimensional_invasion_review_runtime.log`. 자동 회귀: `tools/msw/tests/dimensional_invasion_review_regression.py`.
+- 리뷰 실측 로그: `Docs/Operations/ReviewEvidence/undated/dimensional_invasion_review_runtime.log`. 자동 회귀: `tools/msw/tests/exploration/dimensional_invasion_review_regression.py`.
 - 현재 코드와 API에 맞춰 GDD 부록 02/03/10/16/17/18, Architecture Guide, StateMachine Matrix, DATA_EDIT_HERE 및 이 작업 기록까지 문서 10개를 최신화했다. 이전 기록의 검사 실패는 위 코드 리뷰에서 해결했다.

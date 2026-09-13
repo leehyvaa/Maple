@@ -33,11 +33,11 @@
 
 | 테스트 | 개수 | 핵심 증거 |
 |---|---:|---|
-| `tools/msw/tests/league_transaction_review.py` | 7 | 수정 전 6개 실패/1개 통과. 중복 충전, 한도 후 재요청, 저장 실패/복원/재시도, 저장 후 재로드, 로드 미완료, 재화 부족, 시즌 1–12 기록 보존. 수정 후 모두 통과. |
-| `tools/msw/tests/growth_settlement_review_regression.py` | 4 | 환급 실패, 희소 편성, 중복 대원 오류 유지, 거절된 스카우트 선호도 요청의 payload 복원. |
-| `tools/msw/tests/gameplay_domain_review_combat_range_regression.py` | 1 | 실제 collider가 허용한 2칸 효과는 적용되고, 사거리를 1로 낮추면 같은 적에게 적용되지 않는다. |
-| `tools/msw/tests/gameplay_domain_review_exploration_projection_regression.py` | 1 | 살아 있는 숨겨진 보스 hp=250/maxHp=1000의 DTO는 boolean이 아닌 숫자 25다. |
-| `tools/msw/tests/champions_replay_review_regression.py` | 1 | 수정 전 Maker와 같은 `pairs(number)` 예외를 재현했다. 수정 후 맵 버전·파티 복사 격리·단일 전투 리플레이 보존을 검증한다. |
+| `tools/msw/tests/league/league_transaction_review.py` | 7 | 수정 전 6개 실패/1개 통과. 중복 충전, 한도 후 재요청, 저장 실패/복원/재시도, 저장 후 재로드, 로드 미완료, 재화 부족, 시즌 1–12 기록 보존. 수정 후 모두 통과. |
+| `tools/msw/tests/lifecycle/growth_settlement_review_regression.py` | 4 | 환급 실패, 희소 편성, 중복 대원 오류 유지, 거절된 스카우트 선호도 요청의 payload 복원. |
+| `tools/msw/tests/exploration/gameplay_domain_review_combat_range_regression.py` | 1 | 실제 collider가 허용한 2칸 효과는 적용되고, 사거리를 1로 낮추면 같은 적에게 적용되지 않는다. |
+| `tools/msw/tests/exploration/gameplay_domain_review_exploration_projection_regression.py` | 1 | 살아 있는 숨겨진 보스 hp=250/maxHp=1000의 DTO는 boolean이 아닌 숫자 25다. |
+| `tools/msw/tests/league/champions_replay_review_regression.py` | 1 | 수정 전 Maker와 같은 `pairs(number)` 예외를 재현했다. 수정 후 맵 버전·파티 복사 격리·단일 전투 리플레이 보존을 검증한다. |
 
 `tools/msw/tests/run_architecture_review.cjs`에 새 테스트들을 등록했다.
 

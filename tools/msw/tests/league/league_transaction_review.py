@@ -1,0 +1,170 @@
+"""Execute production League/Resources/UoW methods; replace only engine IO and catalogs."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+LOCAL_DEPS = ROOT / ".builder-work" / "ui-review-deps"
+if LOCAL_DEPS.is_dir():
+    sys.path.insert(0, str(LOCAL_DEPS))
+sys.path.insert(0, str(ROOT / "tools" / "msw"))
+from mlua_test_harness import create_harness
+
+
+class LeagueTransactionReview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.harness = create_harness()
+        cls.lua = cls.harness.lua
+        cls.harness.load_class("LeagueApplicationLogic", {"Failure", "RechargeTicket"})
+        cls.harness.load_class("LeagueTicketPolicyLogic")
+        cls.harness.load_class("PlayerLeagueComponent")
+
+    def setUp(self):
+        self.lua.execute("""
+            day, save_ok, writes, persisted, dirty = 1, true, {}, {}, {}
+            _MasterDataValueLogic.CopyJsonSafe = _MasterDataValueLogic.CopyValue
+            _LeagueCatalogLogic = {
+                EnsureLoaded = function() return true end,
+                GetRuleInteger = function(self, key)
+                    return ({TICKET_MAX=10, TICKET_RECHARGE_COST=30,
+                        TICKET_RECHARGE_DAILY_LIMIT=3, TICKET_DAILY_GRANT=1})[key] or 0
+                end
+            }
+            _UtcSchedulePolicyLogic = {
+                NowUtcMs = function() return day * 86400000 end,
+                GetCycleId = function() return tostring(day) end,
+                IsCurrentCycleOrLater = function(self, id) return id == tostring(day) end,
+                GetNextBoundaryUtcMs = function() return (day+1) * 86400000 end
+            }
+            _ResourceLedgerCatalogLogic = {
+                AcceptsIntoStore = function(self, store, key)
+                    return store == 'WALLET' and key == 'dimension_crystal'
+                end
+            }
+            _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 256 end
+            _PersistenceDomainRegistryLogic.LeagueKey = 'League'
+            _PersistenceDomainRegistryLogic.ResourcesKey = 'Resources'
+            _PersistenceDomainRegistryLogic.GetDescriptor = function(self, key)
+                local names = {League='script.PlayerLeagueComponent', Resources='script.PlayerResourceComponent'}
+                return names[key] and {componentType=names[key]} or nil
+            end
+            coordinator = {WriteInProgress=false,
+                MarkDomainDirty=function(self, key) dirty[key]=true end}
+            manager = {LoadComplete=true, LoadSucceeded=true, RequestReady=true,
+                MarkDomainsDirty=function(self, keys)
+                    for _, key in ipairs(keys) do dirty[key]=true end
+                end,
+                SaveDomainsAtomicAndWait=function(self, keys, reason)
+                    table.insert(writes, {keys=keys, reason=reason})
+                    if not save_ok then return false end
+                    for _, key in ipairs(keys) do
+                        local name = _PersistenceDomainRegistryLogic:GetDescriptor(key).componentType
+                        persisted[key] = owner:GetComponent(name).PayloadJson
+                    end
+                    return true
+                end}
+            league = setmetatable({CachedJson='', _T={}, SeasonHistoryLimit=6}, {__index=_PlayerLeagueComponent})
+            resources = setmetatable({CachedJson='', _T={}}, {__index=_PlayerResourceComponent})
+            owner = {GetComponent=function(self, name)
+                return ({['script.PlayerDBManagerComponent']=manager,
+                    ['script.PlayerSaveCoordinatorComponent']=coordinator,
+                    ['script.PlayerLeagueComponent']=league,
+                    ['script.PlayerResourceComponent']=resources})[name]
+                end}
+            league.Entity, resources.Entity = owner, owner
+            league:Hydrate(_HttpService:JSONEncode({schemaVersion=1, dataVersion=1, hasSeason=false,
+                ticket={balance=1, grantCycleId='1', rechargeCycleId='1', rechargeCount=0},
+                seasonHistory={schemaVersion=1}}))
+            resources:Hydrate(_HttpService:JSONEncode({schemaVersion=4, dataVersion=1, gold=0,
+                wallet={schemaVersion=1, dimension_crystal=1000},
+                appliedOps={schemaVersion=1}, appliedOpOrder={'__ORDER_SENTINEL__'}}))
+            _LeagueApplicationLogic.ResolveDomains = function() return {league=league, resources=resources} end
+            _LeagueApplicationLogic.ResolveProfile = function() return {} end
+            _LeagueProjectionSupportLogic.BuildLeagueView = function(self, data)
+                return {ticket=_MasterDataValueLogic:CopyValue(data.ticket)}
+            end
+            purchase = function(id) return _LeagueApplicationLogic:RechargeTicket(owner, id) end
+        """)
+
+    def test_repeated_action_never_grants_a_second_ticket(self):
+        self.lua.execute("""
+            assert(purchase('recharge-123').ok)
+            assert(purchase('recharge-123').ok)
+            assert(league:GetData().ticket.balance == 2, 'replayed payment granted another ticket')
+            assert(league:GetData().ticket.rechargeCount == 1, 'replay spent another daily purchase')
+            assert(resources:GetData().wallet.dimension_crystal == 970)
+        """)
+
+    def test_success_atomically_saves_both_domains_and_survives_reload(self):
+        self.lua.execute("""
+            assert(purchase('recharge-123').ok)
+            assert(#writes == 1, 'purchase acknowledged without an atomic save')
+            assert(#writes[1].keys == 2 and persisted.League and persisted.Resources,
+                'ticket and debit must share the same commit')
+            league:Hydrate(persisted.League)
+            resources:Hydrate(persisted.Resources)
+            assert(league:GetData().ticket.balance == 2)
+            assert(resources:GetData().wallet.dimension_crystal == 970)
+            assert(purchase('recharge-123').ok)
+            assert(league:GetData().ticket.balance == 2 and #writes == 1)
+        """)
+
+    def test_failed_save_rolls_back_ticket_wallet_and_receipt(self):
+        self.lua.execute("""
+            local beforeLeague, beforeResources = league.PayloadJson, resources.PayloadJson
+            save_ok = false
+            local result = purchase('recharge-123')
+            assert(not result.ok and result.code == 'SAVE_FAILED', 'must not acknowledge an unsaved purchase')
+            assert(league.PayloadJson == beforeLeague and resources.PayloadJson == beforeResources,
+                'failed save left a partial debit or grant')
+            save_ok = true
+            assert(purchase('recharge-123').ok)
+            assert(league:GetData().ticket.balance == 2 and resources:GetData().wallet.dimension_crystal == 970)
+        """)
+
+    def test_replay_after_daily_limit_is_noop_success(self):
+        self.lua.execute("""
+            for index=1,3 do assert(purchase('recharge-00'..index).ok) end
+            local beforeLeague, beforeResources = league.PayloadJson, resources.PayloadJson
+            assert(purchase('recharge-001').ok, 'already-paid operation is not a new daily purchase')
+            assert(league.PayloadJson == beforeLeague and resources.PayloadJson == beforeResources)
+            assert(#writes == 3)
+            assert(not purchase('recharge-004').ok)
+        """)
+
+    def test_unready_persistence_does_not_mutate_either_domain(self):
+        self.lua.execute("""
+            manager.LoadSucceeded = false
+            local beforeLeague, beforeResources = league.PayloadJson, resources.PayloadJson
+            assert(not purchase('recharge-123').ok)
+            assert(league.PayloadJson == beforeLeague and resources.PayloadJson == beforeResources)
+            assert(#writes == 0)
+        """)
+
+    def test_insufficient_funds_does_not_issue_a_ticket(self):
+        self.lua.execute("""
+            local data = resources:CreateWorkingCopy()
+            data.wallet.dimension_crystal = 0
+            resources:ReplaceData(data)
+            local result = purchase('recharge-123')
+            assert(not result.ok and result.code == 'RESOURCE_LOW_dimension_crystal')
+            assert(league:GetData().ticket.balance == 1 and league:GetData().ticket.rechargeCount == 0)
+            assert(resources:GetData().appliedOps['recharge-123-league-ticket'] == nil)
+            assert(#writes == 0)
+        """)
+
+    def test_history_keeps_numerically_newest_seasons_past_nine(self):
+        self.lua.execute("""
+            local data = league:GetData()
+            for index=1,12 do
+                league:PushSeasonHistory(data, {seasonIndex=index, tierId='BRONZE',
+                    outcome={rank=1, classification='STAYED'}})
+            end
+            for index=1,6 do assert(data.seasonHistory['S'..index] == nil, 'old history retained') end
+            for index=7,12 do assert(data.seasonHistory['S'..index] ~= nil, 'recent history evicted') end
+        """)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

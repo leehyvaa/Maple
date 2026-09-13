@@ -280,7 +280,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 `LoadingScreenData.csv`: FOREST/LAVA/SNOW/RUINS/CANYON 테마별 원본 `ruid`, 이름 키, `phoneRuid`·`tabletRuid`를 관리한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다.  `LoadingTipData.csv`: `routeTag`는 COMMON 또는 테마 ID, `localeKey`는 `LocaleAdventureData.csv`의 ui.loading.*. 풀 선택이 먼저 50:50이고 내부는 균등 선택이므로 weight는 호환 열로 1을 유지한다. 초기 14개 팁은 수정·추가 가능하며 공용과 각 테마에는 최소 한 행을 유지한다. `tools/msw/builders/write_loading_catalogs.cjs`는 초기 콘텐츠 재생성용으로 수동 수정한 팁을 덮어쓰므로 주의한다.
 
-로딩 재생성은 기본 dry-run이며 `--publish`를 명시할 때만 저장한다. 공유 번역의 `ui.loading.*` 이외 레코드는 원래 순서와 셀 표현을 보존하고, 공용 CSV 파서가 허용하는 마지막 빈 줄도 유지한다. 변경 후 `node --test tools/msw/tests/loading_catalog_generation.test.cjs tools/msw/tests/loading_artwork_integrity.test.cjs`로 재생성 멱등성과 에셋 연결을 확인한다.
+로딩 재생성은 기본 dry-run이며 `--publish`를 명시할 때만 저장한다. 공유 번역의 `ui.loading.*` 이외 레코드는 원래 순서와 셀 표현을 보존하고, 공용 CSV 파서가 허용하는 마지막 빈 줄도 유지한다. 변경 후 `node --test tools/msw/tests/tooling/loading_catalog_generation.test.cjs tools/msw/tests/tooling/loading_artwork_integrity.test.cjs`로 재생성 멱등성과 에셋 연결을 확인한다.
 
 협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 전체 번역 키 목록의 정규 정렬은 `generate_phase10_locale_visual_data.cjs`가 소유한다. 새 번역 키를 추가한 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다.
 

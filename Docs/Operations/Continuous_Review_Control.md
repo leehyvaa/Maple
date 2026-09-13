@@ -4,8 +4,9 @@
 
 ## 현재 작업 — 2026-09-13 KST
 
+- **테스트 폴더 정리 DONE**: 58개를 `tools/msw/tests/<기능>/`의 8개 폴더로 이동. [현행 목록·명령](../../tools/msw/tests/README.md)을 사용한다. 경로/import·도구 내부 호출·문서 링크 수정 후 전체 호스트 57/57 통과, 외부 작업 폴더에서 도구 7/7 및 데이터 생성 검사 8개 통과. Maker 5개는 내용 보존·미실행. 과거 테스트 경로·해시 차이만으로 완료한 기능 검토를 다시 열지 않는다.
 - **Loop 쓰기 제한**: Operations 바로 아래는 `Continuous_Review_Contract.md`·`Continuous_Review_Control.md`·`Continuous_Review_Status.md`만 허용한다. [Contract의 2026-09-13 추가 지시](Continuous_Review_Contract.md)를 재개 시 확인한다. Contract는 사용자 지시가 바뀔 때만 수정한다.
-- 추가 기록은 꼭 필요한 경우에만 `Reviews/YYYY-MM-DD/`·`ReviewEvidence/YYYY-MM-DD/`, 조사 코드는 `tools/msw/probes/`, 회귀는 `tools/msw/tests/`, 임시 출력은 시스템 임시 폴더에 둔다. 단순 분석·기각은 Status에 짧게 남기며 새 채팅마다 보고서를 만들지 않는다. 다른 Operations 상위 파일은 Loop에서 읽기 전용이다.
+- 추가 기록은 꼭 필요한 경우에만 `Reviews/YYYY-MM-DD/`·`ReviewEvidence/YYYY-MM-DD/`, 조사 코드는 `tools/msw/probes/`, 회귀는 `tools/msw/tests/<기능>/`, 임시 출력은 시스템 임시 폴더에 둔다. 새 회귀는 `test_catalog.json`과 테스트 안내 목록도 갱신한다. 단순 분석·기각은 Status에 짧게 남기며 새 채팅마다 보고서를 만들지 않는다. 다른 Operations 상위 파일은 Loop에서 읽기 전용이다.
 - 자료 정리 완료: 회귀는 `tools/msw/tests/`, 조사 도구는 `tools/msw/probes/`, 과거 증거 49개는 [ReviewEvidence 색인](ReviewEvidence/README.md)으로 분리했다. 이전 커밋 21개 포함, 원본 내용·해시 보존. 옛 경로는 색인으로 연결하며 이동만으로 DONE 항목을 재개하지 않는다.
 - **DONE**: [두 번째 미스테이지 검토 보고서](Reviews/2026-09-13/Loop_Unstaged_Change_Review_20260913.md), [파일별 판정·검증 증거](ReviewEvidence/2026-09-13/loop_unstaged_review_20260913.json). 앞선 39개 변경 검토와 별개다.
 - 18개 로컬 회귀 스위트/105 methods 통과. Maker 빌드 Error 0/Warning 15, 실제 함수 4개 검증 그룹 통과. 은퇴 cleanup은 table 대역 3개를 사용했으며 모든 RPC·실제 저장·재접속을 검증한 것은 아니다. Maker 편집 모드 복귀.

@@ -23,7 +23,7 @@ Loop는 위 세 파일 외의 파일을 Operations 바로 아래에 생성·덮�
 | 복잡한 수정·실측의 독립 검토 보고서 | `Docs/Operations/Reviews/YYYY-MM-DD/<문제ID>.md` |
 | 재사용할 실제 실행 증거·로그 | `Docs/Operations/ReviewEvidence/YYYY-MM-DD/<문제ID>_<실행식별자>.json` 또는 `.log`·`.txt` |
 | 원인 조사·관측 코드 | `tools/msw/probes/` |
-| 실제 결함의 회귀 테스트 | `tools/msw/tests/` |
+| 실제 결함의 회귀 테스트 | `tools/msw/tests/<기능>/` — [테스트 안내](../../tools/msw/tests/README.md)의 기존 기능 폴더 사용, `test_catalog.json`과 목록 함께 갱신. `tests/` 바로 아래에는 새 테스트를 생성하지 않음 |
 | 일회성 명령 출력·임시 파일 | 프로젝트 밖 시스템 임시 폴더 |
 
 단순 분석·기각·보류는 Status의 짧은 항목으로 끝낸다. 별도 Markdown·JSON·probe·테스트 생성은 작업 완료 조건이 아니다. 같은 문제의 기존 보고서가 있으면 그 파일을 재사용하고 날짜·세션이 바뀌었다고 새 보고서를 만들지 않는다. 원본 증거는 기존 결과를 덮어쓰지 않으며, 같은 전체 로그·소스 해시 목록을 후속 문서마다 복제하지 않는다. 상세 본문은 한 곳에 두고 Control·Status는 요약과 링크를 사용한다. 기존 색인·상시 문서를 매번 고칠 필요 없이 새 결과의 링크는 Control·Status에 남긴다.
