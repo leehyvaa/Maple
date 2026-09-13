@@ -887,7 +887,7 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 `AutoExplorationDecisionLogic.TickStrategyPlan`은 한 소대의 한 번의 판단 동안 간선 인덱스와 출발 노드 기준 경로 테이블을 공유합니다. `FinishBtTick`은 명령과 진단을 확정한 뒤 `ClearDecisionCaches`로 판단용 캐시를 폐기하며, 이후 조우와 다음 소대의 경로 조회는 현재 위치·상태·통로를 기준으로 계산합니다. 이 캐시 정리 자체는 전략 목표를 삭제하지 않습니다. 다만 수동 탐험 라이벌의 `SupportTryReuseNpcStrategyObjective`는 pending 객체가 있으면 목표를 지우고 전체 전략을 재평가하며, 현재 정상 초기화·명령 적용 뒤의 `{kind="NONE"}`도 차단합니다. 이 조건만 완화하면 미발견 경로·생존 판단을 건너뛸 수 있으므로 목표 재사용 활성화는 별도 보류 사항입니다.
 
-수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`WATCH_REST`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`의 인접 첫걸음 변환과 기존 `REST → USE_NODE` 별칭은 유지합니다. NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../Operations/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
+수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`WATCH_REST`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`의 인접 첫걸음 변환과 기존 `REST → USE_NODE` 별칭은 유지합니다. NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../Operations/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
 
 ## 14. 전투
 
@@ -2021,9 +2021,13 @@ SpawnByModelId parent는 nil이 아니다.
 
 저장 Component 13종은 `GetData()` 읽기 캐시와 `CreateWorkingCopy()` 변경 사본을 구분한다. 완료된 사본은 `ReplaceData()`로 게시하며, rollback은 migration 없는 `RestorePayload()`로 원래 JSON과 캐시를 복구한다. 다중 도메인 UoW는 변경된 참여 key의 원자 저장을 항상 사용하고 dirty 자동 저장의 Batch와 분리한다. 불확실한 저장 결과는 후속 저장 차단 및 재접속 복구 대상이며 메모리 복원으로 durable rollback을 단정하지 않는다.
 
+위 사본 API의 제공이 모든 기존 호출자의 전환 완료를 뜻하지는 않는다. `ObjectiveProgressLogic.ApplyClaim`은 공유 캐시에 `ApplyCycleReset`·`RefreshMilestones`를 적용한 뒤 자격 부족으로 UoW 시작 전에 반환할 수 있다. 이때 저장 문자열은 그대로이고 다음 `BuildSnapshot`도 변화가 없으면 게시를 생략한다. 해당 계산은 기존 facts·진행 rows·core 및 현재 주기에서 재구성된다. 후속 유효한 수령은 quest/achievement의 `Store`와 보상 UoW Commit으로 게시하며, 기존 출석 receipt 보정도 별도 UoW에서 두 진행 payload를 저장한다. 이 경로의 캐시 계산을 새로운 사실의 저장 완료나 조기 반환 rollback으로 해석하지 않는다.
+
 화면 ID·루트·정리 함수는 `UIScreenRegistryLogic`에 함께 등록한다. 정비 GridView는 `ExpeditionMaintenanceGridPresenterLogic`이 셀·DTO·이벤트 수명을 소유하며 UI에서 필요한 데이터·선택 콜백·장비/창고 탭 활성 여부 콜백을 받는다. 지연된 그리드 공개는 이 활성 콜백을 다시 확인하며 화면 로직을 전역 역참조하지 않는다. `PlayerClientSnapshotProjectorLogic`의 `DISPATCH_MEMBERS` 응답은 대원별 `combatDetails.practicalStats`·`derivedStats`와 전체 공통 `combatDetails.radarScaleMax`를 투영한다. 파생값은 `HeadlessCombatUnitTargetLogic.BuildPartyUnitDerivedCombatStats`를 재사용하며, 클라이언트의 `ExpeditionMaintenanceRosterPolicyLogic`과 `ExpeditionMaintenancePresenterLogic`은 이 값을 육각 능력치와 세부 스탯으로만 표현한다. 마법각인의 `UIScreenRequestSessionLogic`은 방문별 operation/actionId를 일치시켜 늦은 응답·중복 응답을 거부한다. 전환 상태 조회는 `UITransitionStatusLogic:IsIdle()`, 전투 재생 완료는 `BeginWithCompletion()`의 콜백 계약을 사용한다.
 
 로그인 후처리는 `GameplayFactOutboxLogic`·`GeneralMailLogic`·`GlobalMailCampaignLogic`·`PersonalMailDeliveryLogic`이 시작 시 `RegisterOrdered`로 등록한다. 기본 순서는 100·200·300·400이며 동일 priority는 hook ID로 정렬한다. 새 hook도 priority·ID 순서로 실행되고 같은 ID 재등록은 이전 콜백을 대체한다. 등록 목록은 월드 세션 종료 시 해제한다.
+
+`GLOBAL_MAIL` 훅은 최신 전역 캠페인 조회에 성공해야 완료된다. `LoadCampaignState`는 저장 어댑터의 `stale` 표시를 보존하며, `DeliverActiveCampaigns`는 조회 실패·손상된 스키마·오래된 대체값을 훅 오류로 전달한다. Registry의 기존 예외 처리와 DBManager의 `LOGIN_HOOK_FAILED`가 후속 훅·요청 허용을 막는다. 정상 NotFound와 기능 비활성화는 오류로 취급하지 않는다. 정상 재접속에서는 저장되지 못했던 미수령 우편의 철회를 메모리에 복구하고 dirty로 남겨 후속 저장 대상으로 삼으며, 이미 수령한 보상은 회수하지 않는다.
 
 
 ### 2026-09-08 UI 통합 리뷰 보완

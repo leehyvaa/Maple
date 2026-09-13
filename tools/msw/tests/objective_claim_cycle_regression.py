@@ -1,0 +1,216 @@
+"""Objective claims across independently persisted cycle markers.
+
+Runs authored catalog, cycle, projection, claim, ledger, payload and UoW methods.
+Entity/JSON/clock/catalog hydration and atomic save are explicit local ports.
+Mixed cycle markers are accepted persisted inputs; this does not simulate a full
+native partial BatchSet/reconnect or Maker scheduling/type checking.
+"""
+import csv
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+
+class ObjectiveClaimCycleRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class("ObjectiveProgressLogic", {
+            "CycleStartUtcMs", "ApplyCycleReset", "SeedLifetimeCounters", "IsCounterMilestone",
+            "RefreshMilestones", "IsAvailable", "EnsureConditionValues", "RefreshCompletion",
+            "BuildSnapshot", "Claim", "ApplyClaim", "ClaimAll"})
+        for name in ("ObjectiveCatalogLogic",
+                     "PlayerQuestProgressComponent", "PlayerAchievementProgressComponent",
+                     "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
+                     "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic"):
+            self.h.load_class(name)
+        self.lua = self.h.lua
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            entries = {row["itemId"]: {"store": row["store"]}
+                       for row in csv.DictReader(source) if row["enabled"] == "true"}
+        catalog = self.lua.globals()._ResourceLedgerCatalogLogic
+        catalog.EntriesById = self.lua.table_from(entries, recursive=True)
+        catalog.OrderedIds = self.lua.table_from(list(entries))
+        catalog.IdsByStore, catalog.IsReady = self.lua.table(), True
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ObjectiveDefinitionData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            rows = list(csv.DictReader(source))
+        dataset = self.lua.table_from({
+            "GetRowCount": lambda _: len(rows),
+            "GetCell": lambda _, index, column: rows[index - 1].get(column, ""),
+        })
+        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        self.lua.execute('''
+            _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+            _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 64 end
+            _PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
+            _PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
+            assert(_ObjectiveCatalogLogic:EnsureLoaded(), _ObjectiveCatalogLogic.LastErrorCode)
+            progress = _ObjectiveProgressLogic
+            quests, achievements = _PlayerQuestProgressComponent, _PlayerAchievementProgressComponent
+            resources = _PlayerResourceComponent
+            coordinator = { WriteInProgress = false, MarkDomainDirty = function() end }
+            manager = { LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end }
+            owner = { GetComponent = function(self, name)
+                if name == "script.PlayerQuestProgressComponent" then return quests end
+                if name == "script.PlayerAchievementProgressComponent" then return achievements end
+                if name == "script.PlayerResourceComponent" then return resources end
+                if name == "script.PlayerDBManagerComponent" then return manager end
+                if name == "script.PlayerSaveCoordinatorComponent" then return coordinator end
+            end }
+            quests.Entity, achievements.Entity, resources.Entity = owner, owner, owner
+            function manager:SaveDomainsAtomicAndWait(keys, reason)
+                saveAttempts = saveAttempts + 1
+                if saveFails then return false end
+                local pending = {}
+                for _, key in ipairs(keys) do
+                    local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+                    pending[key] = owner:GetComponent(descriptor.componentType).PayloadJson
+                end
+                for key, value in pairs(pending) do saved[key] = value end
+                return true
+            end
+            function setNow(value)
+                now = value
+                DateTime.UtcNow.Elapsed = value + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            end
+            function fixture(achievementStale, claimed, legacyEpoch)
+                setNow(1800000000000)
+                day = progress:CycleStartUtcMs("DAY", now)
+                week = progress:CycleStartUtcMs("WEEK", now)
+                local offset = legacyEpoch and _UtcSchedulePolicyLogic.UnixEpochOffsetMs or 0
+                quests:Hydrate(_HttpService:JSONEncode({schemaVersion = 1,
+                    facts = {schemaVersion = 1, LOGIN = 1, DUNGEON_CLEAR = 3},
+                    quests = {schemaVersion = 1, DAILY_REWARD_40 = {
+                        values = {schemaVersion = 1, DAILY_POINTS = 50}, value = 40,
+                        state = claimed and "CLAIMED" or "COMPLETABLE", claimCount = claimed and 1 or 0}},
+                    claimed = {schemaVersion = 1}, activityDay = day,
+                    cycleReset = {schemaVersion = 1, DAY = day + offset, WEEK = week + offset},
+                    resetAtUtcMs = day + offset}))
+                achievements:Hydrate(_HttpService:JSONEncode({schemaVersion = 1,
+                    facts = {schemaVersion = 1, LOGIN = 1, DUNGEON_CLEAR = 3}, counterSchema = 1,
+                    achievements = {schemaVersion = 1, ACH_LOGIN_1 = {
+                        value = 1, values = {schemaVersion = 1, LOGIN = 1}, state = "CLAIMED", claimCount = 1}},
+                    claimed = {schemaVersion = 1}, lastAttendanceDay = day,
+                    cycleReset = {schemaVersion = 1, DAY = day + offset - (achievementStale and 86400000 or 0),
+                        WEEK = week + offset}, resetAtUtcMs = day + offset}))
+                resources:Hydrate('{"schemaVersion":1,"dataVersion":1,"gold":500,"appliedOps":{"schemaVersion":1}}')
+                saveAttempts, saveFails = 0, false
+                saved = {QuestProgress = quests.PayloadJson, AchievementProgress = achievements.PayloadJson,
+                    Resources = resources.PayloadJson}
+                assert(quests:ValidatePayload() and achievements:ValidatePayload(), "invalid persisted input")
+            end
+            function balance() return resources:GetData().gold end
+            function claim(command)
+                if command == "ClaimAll" then return progress:ClaimAll(owner, "QUEST", "retry") end
+                return progress:Claim(owner, "DAILY_REWARD_40", "retry")
+            end
+        ''')
+
+    def test_stale_achievement_marker_cannot_reopen_claimed_daily_reward(self):
+        for command in ("Claim", "ClaimAll"):
+            for legacy in (False, True):
+                with self.subTest(command=command, legacy_epoch=legacy):
+                    self.lua.globals().command, self.lua.globals().legacy = command, legacy
+                    self.lua.execute('''
+                        fixture(true, true, legacy)
+                        local result = claim(command)
+                        assert(balance() == 500, "already claimed current-day reward paid again")
+                        assert(quests:GetData().quests.DAILY_REWARD_40.state == "CLAIMED")
+                        assert(saveAttempts == 0, "terminal daily reward caused a payout save")
+                    ''')
+
+    def test_current_markers_and_lifetime_claim_survive_repeated_snapshot(self):
+        self.lua.execute('''
+            fixture(false, true, false)
+            progress:BuildSnapshot(owner)
+            local q, a = quests.PayloadJson, achievements.PayloadJson
+            progress:BuildSnapshot(owner)
+            assert(quests.PayloadJson == q and achievements.PayloadJson == a)
+            assert(quests:GetData().quests.DAILY_REWARD_40.state == "CLAIMED")
+            assert(achievements:GetData().achievements.ACH_LOGIN_1.state == "CLAIMED")
+            assert(balance() == 500 and saveAttempts == 0)
+        ''')
+
+    def test_reset_only_removes_rows_owned_by_the_stale_domain(self):
+        for cycle in ("DAY", "WEEK"):
+            for stale_kind in ("QUEST", "ACHIEVEMENT"):
+                with self.subTest(cycle=cycle, stale_kind=stale_kind):
+                    self.lua.globals().cycle, self.lua.globals().staleKind = cycle, stale_kind
+                    self.lua.execute('''
+                        fixture(false, true, false)
+                        -- Synthetic WEEK rows exercise the catalog-supported weekly reset branch;
+                        -- the shipped catalog currently uses DAY quests and NONE achievements.
+                        _ObjectiveCatalogLogic.Objectives.Q_CYCLE = {kind = "QUEST", cycle = cycle}
+                        _ObjectiveCatalogLogic.Objectives.A_CYCLE = {kind = "ACHIEVEMENT", cycle = cycle}
+                        local q, a = quests:GetData(), achievements:GetData()
+                        local span = cycle == "WEEK" and 604800000 or 86400000
+                        local boundary = progress:CycleStartUtcMs(cycle, now)
+                        q.quests.Q_CYCLE = {state = "CLAIMED", claimCount = 1}
+                        a.achievements.A_CYCLE = {state = "CLAIMED", claimCount = 1}
+                        local stale = staleKind == "QUEST" and q or a
+                        local current = staleKind == "QUEST" and a or q
+                        stale.cycleReset[cycle] = boundary - span
+                        current.cycleReset[cycle] = boundary + 1
+                        assert(progress:ApplyCycleReset(q, a))
+                        if staleKind == "QUEST" then
+                            assert(q.quests.Q_CYCLE == nil and a.achievements.A_CYCLE ~= nil,
+                                "quest reset erased current achievement")
+                        else
+                            assert(a.achievements.A_CYCLE == nil and q.quests.Q_CYCLE ~= nil,
+                                "achievement reset erased current quest")
+                        end
+                        assert(stale.cycleReset[cycle] == boundary)
+                        assert(current.cycleReset[cycle] == boundary + 1, "fresh marker moved backward")
+                        assert(not progress:ApplyCycleReset(q, a), "reset was not idempotent")
+                    ''')
+
+    def test_game_day_boundary_expires_old_reward_and_allows_new_day_reward(self):
+        self.lua.execute('''
+            fixture(false, false, false)
+            setNow(day + 86400000 - 1)
+            assert(claim("Claim").ok and balance() == 1000)
+            setNow(day + 86400000)
+            local expired = claim("Claim")
+            assert(not expired.ok and expired.code == "OBJECTIVE_NOT_COMPLETABLE")
+            assert(balance() == 1000)
+            -- Supply earned facts for the new day; outbox delivery is outside this fixture.
+            local q = quests:GetData()
+            q.facts.LOGIN, q.facts.DUNGEON_CLEAR = 1, 3
+            quests:Store(q)
+            local nextReward = progress:Claim(owner, "DAILY_REWARD_40", "new-day")
+            assert(nextReward.ok and balance() == 1500)
+            assert(achievements:GetData().achievements.ACH_LOGIN_1.state == "CLAIMED")
+        ''')
+
+    def test_save_failure_restores_progress_and_receipt_then_retry_pays_once(self):
+        for command in ("Claim", "ClaimAll"):
+            with self.subTest(command=command):
+                self.lua.globals().command = command
+                self.lua.execute('''
+                    fixture(false, false, false)
+                    -- Materialize the read projection, which ClaimAll performs before its UoW.
+                    progress:BuildSnapshot(owner)
+                    local q, a, r = quests.PayloadJson, achievements.PayloadJson, resources.PayloadJson
+                    saveFails = true
+                    local failed = claim(command)
+                    assert(not failed.ok and failed.code == "SAVE_FAILED")
+                    assert(quests.PayloadJson == q and achievements.PayloadJson == a and resources.PayloadJson == r)
+                    assert(quests.CachedData == nil and achievements.CachedData == nil and resources.CachedData == nil)
+                    assert(balance() == 500)
+                    saveFails = false
+                    assert(claim(command).ok and balance() == 1000)
+                    quests:Hydrate(saved.QuestProgress)
+                    achievements:Hydrate(saved.AchievementProgress)
+                    resources:Hydrate(saved.Resources)
+                    claim(command)
+                    assert(balance() == 1000 and saveAttempts == 2)
+                ''')
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

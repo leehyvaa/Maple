@@ -1,0 +1,185 @@
+{
+  "issue_id": "GROWTH-POLICY-AUTO-20260913",
+  "scope": "One server entry, GameRequestBridgeCharacterLogic.RequestSetGrowthPolicy, for an otherwise valid CLAIMABLE AUTO_EXPLORATION member with empty runLockId.",
+  "selection": "User asked to reuse an already-reviewed committed-release activation recovery boundary and then take Control's next unreviewed action. Activation recovery reused under release_reservation_failure_review_20260913.json/followups/COMMITTED_RELEASE_ACTIVATION_RECOVERY_REUSE; current 17 related hashes matched a9da8c.",
+  "reachable_behavior": "Fresh action, current character dataVersion, valid preset present in GrowthPolicyRules, empty runLockId: SetPresetPolicy can save the character growthPolicy despite PendingJobs CLAIMABLE occupancy. This is a code-reachable condition, not an executed RPC or local test.",
+  "evidence": [
+    {
+      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
+      "lines": "92-104",
+      "fact": "Caller/envelope/version validation, account serialization and mutation authorization call GrowthApplicationLogic.SetPresetPolicy."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/Application/GrowthApplicationLogic.mlua",
+      "lines": "385-412",
+      "fact": "Only Characters participates in the UoW; delegates preset validation/mutation to Characters.SetGrowthPolicy, saves on mutation, reports SAVE_FAILED if commit fails. It does not retrieve PendingJobs or rewrite dispatch archive."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua",
+      "lines": "424-453",
+      "fact": "Completed lastActionId no-op, expectedVersion, catalog preset, target and runLockId checks; changes growthPolicy/dataVersion/lastActionId only. No HasActiveJobForCharacter and no stat/offer mutation."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
+      "lines": "230-263",
+      "fact": "Existing CLAIMABLE snapshot.memberIds occupancy evidence reused. The preset entry does not consult this method."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+      "lines": "282-337",
+      "fact": "Claimable simulation reloads dispatchStorageKey archive and calls SimulateWithFrozenSnapshot using frozen combatants; builds run with stored member IDs and frozen combatants, then resumes settlement."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/Domain/CharacterDataSupportLogic.mlua",
+      "lines": "60-85",
+      "fact": "Combatant core contains stats/level/skills and other combat data, no growthPolicy field. More fundamentally, preset mutation does not rewrite this already-persisted snapshot."
+    },
+    {
+      "file": "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua",
+      "lines": "347-378,525-539",
+      "fact": "Experience is granted to current Characters selected by run.memberIds. Grant creates growth offers; following stage may wait for user choice. This path does not invoke GrowthLogic.ResolvePendingOffer."
+    },
+    {
+      "file": "RootDesk/MyDesk/Settlement/Policy/SettlementRewardPolicyLogic.mlua",
+      "lines": "394-446",
+      "fact": "Experience processing grants mastery XP, advances level/exp/overflow and creates PENDING offers; it does not read growthPolicy or apply policy-weighted stat gains."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
+      "lines": "124-134",
+      "fact": "Later level-up request supplies its own policyKind to ResolveLevelUp."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/Application/GrowthApplicationLogic.mlua",
+      "lines": "125-170,175-233,237-254",
+      "fact": "Offer resolution uses current character working copy plus current equipment context and requested policyKind, then persists through its separate UoW."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/GrowthLogic.mlua",
+      "lines": "146-174,178-193,254,258-292",
+      "fact": "Existing resolved/skill-choice offer returns duplicate before applying gains. A pending ordered offer resolves policy/probabilities at this later command and applies stat gains; persisted character policy is updated then."
+    },
+    {
+      "file": "RootDesk/MyDesk/Expedition/Policy/ExpeditionMaintenanceGrowthPolicyLogic.mlua",
+      "lines": "301-345",
+      "fact": "Observed current caller plan chooses policyKind from current character.growthPolicy for a PENDING offer. Read only to trace command input ownership, not UI optimization."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/Policy/GrowthPolicyRulesLogic.mlua",
+      "lines": "207-244",
+      "fact": "Preset/custom policy is resolved from current character and rule DTO at resolution; no dispatch policy argument."
+    }
+  ],
+  "verdict": {
+    "retroactive_combat_or_xp_change": "REJECTED for this preset setter by code evidence: it changes neither frozen dispatch snapshot nor current stats, and XP offer generation does not consume growthPolicy.",
+    "claimable_mutation_permission": "DEFERRED policy scope: no explicit contract found requiring or allowing growth-policy changes for a CLAIMABLE auto member. Generic snapshot locking does not specify growth-policy inclusion or choice timing. Do not add a blanket PendingJobs guard.",
+    "alternatives": "An explicit contract could allow pending growth choices to use the current chosen policy, or freeze growth intent at dispatch/block edits. The latter would change current input ownership and needs a specified rule, not an inferred bug fix.",
+    "reopen": "New code that rewrites/reads live growthPolicy into an existing dispatch result, concrete retroactive combat/stat counterexample, or explicit design for CLAIMABLE growth-setting admission and applicable growth event."
+  },
+  "contract": [
+    {
+      "file": "Docs/GDD_Appendices/09_Character_Growth_Details.md",
+      "lines": "981-1009,1045-1057,1073-1074",
+      "fact": "Growth policy affects level-up probabilities; current weapon/operation tags guide offense policy; user selection updates final probability before resolution. Does not specify CLAIMABLE admission or dispatch policy binding."
+    },
+    {
+      "file": "Docs/GDD_Appendices/03_API_List.md",
+      "lines": "128-130,150,244",
+      "fact": "Growth-policy mutation is listed; nearby explicit lock condition belongs to squad save. Automatic combat snapshot is fixed, without a growth-policy field-level rule."
+    },
+    {
+      "file": "Docs/GDD_Appendices/02_DB_Table_Spec.md",
+      "lines": "158-160,185",
+      "fact": "Conflicting mutations and automatic snapshot ownership are described; whether editing pending growth intent is conflicting is not specified."
+    },
+    {
+      "file": "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+      "lines": "669,1114-1121",
+      "fact": "Snapshot/lock and XP offers/user-choice staging rules; no dispatch-versus-current growth policy resolution rule."
+    }
+  ],
+  "validation": {
+    "kind": "Source and contract only",
+    "new_game_changes": 0,
+    "new_tests": 0,
+    "executed_tests": 0,
+    "document_impact": "No gameplay document changes; preserve intent and record exact policy gap.",
+    "limits": [
+      "No Maker/runtime/native storage/RPC/automatic full simulation executed.",
+      "Existing treatment regression remains unchanged and was not reused as execution evidence for growth.",
+      "Custom policy, level-up booster and skill-choice admission are not comprehensively reviewed by this preset-entry unit."
+    ]
+  },
+  "independent_review": {
+    "agent": "/root/fragment_contract_check",
+    "action": "Read narrow GDD09/02/03/18 and Architecture/StateMachine growth-policy timing/admission text.",
+    "result": "Explicit growth rules found; CLAIMABLE permission and policy binding time unspecified; no files changed or tests run."
+  },
+  "next_action": {
+    "target": "PendingJobSupportLogic.SupportAcceleratePromotionJob",
+    "action": "Trace one promotion acceleration request's job/receipt binding and failed-save/completed retry behavior. Confirm code/contract or a concrete counterexample before any change."
+  },
+  "captured_at_utc": "2026-09-12T23:43:51.986879+00:00",
+  "sha256": {
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "2b75f9a5095fc3b76002061bad248a6a913523dd14786123c80138088335fd61",
+    "RootDesk/MyDesk/Facility/Application/GrowthApplicationLogic.mlua": "c8db7c38bf3d226d7559e2055052cd1324a7d737668f27114fe511add437fbc3",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "11c56dbe1dbc8063ddc5180074e8a4f37860d3672950da5660ed3684e49b1a22",
+    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "23ac94b6fa20008cb76ef28095d2cf66d74b04ab0bbf2d58ed0d069f10d881f0",
+    "RootDesk/MyDesk/Character/Domain/CharacterDataSupportLogic.mlua": "9536dbc8e5ffb654320ef78f4c3b3963796f04a59263e3aeb82bcb28c6ceaba4",
+    "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua": "3ae70a4a0b0edcd7b19ac43869866f197e6c177c4c76ba6f390b2eba24292d0e",
+    "RootDesk/MyDesk/Settlement/Policy/SettlementRewardPolicyLogic.mlua": "60cc2d7dcc8503b2838f661bf70bd55f67d698d8e3bd6c5042e232ab0980e9df",
+    "RootDesk/MyDesk/Facility/GrowthLogic.mlua": "cb85a5d08d6e813138fe8b4b09eb4e05a96037e8e2a30b8fb1b592013a1674fe",
+    "RootDesk/MyDesk/Expedition/Policy/ExpeditionMaintenanceGrowthPolicyLogic.mlua": "b603fc152b437dd8ac0441ac444e341439e0ac569e914ab3265ffb133e2e5e17",
+    "RootDesk/MyDesk/Character/Policy/GrowthPolicyRulesLogic.mlua": "9908694c14e323008635f20640b0e779afbe988370d39fb3975f636e7dcf5b19",
+    "Docs/GDD_Appendices/09_Character_Growth_Details.md": "df03e82e80562c515fe831f91c9988e9a1b7aa8e20c4242af3d277ff32eb6bbc",
+    "Docs/GDD_Appendices/03_API_List.md": "f54b627ae36559ae571cf090341c410d6b34d004b32d128bb30951a2ba3280d5",
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md": "56d76bf177d332a8873f9e72040a3499c205fa3d7df13d7aa47b217ca3c5d5fe",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "Docs/Architecture_Guide.md": "44a77a31a40541c5a3ea4a7e5e454a6daf6124a019373b5887cad99d9312f356",
+    "Docs/StateMachine_Matrix.md": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8"
+  },
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "initial_status": [
+    " M Docs/Architecture_Guide.md",
+    " M Docs/GDD_Appendices/02_DB_Table_Spec.md",
+    " M Docs/GDD_Appendices/09_Character_Growth_Details.md",
+    " M Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md",
+    " M Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md",
+    " M Docs/GDD_Appendices/18_Technical_Design_Document.md",
+    " M Docs/Operations/Continuous_Review_Control.md",
+    " M Docs/Operations/Continuous_Review_Status.md",
+    " M Docs/StateMachine_Matrix.md",
+    " M RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+    " M RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua",
+    " M RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogic.mlua",
+    " M RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua",
+    " M RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua",
+    " M RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua",
+    "?? Docs/Operations/Continuous_Review_Contract.md",
+    "?? tools/msw/tests/campaign_revoke_regression.py",
+    "?? tools/msw/tests/campaign_revoke_review_20260913.json",
+    "?? tools/msw/tests/engraving_refine_regression.py",
+    "?? tools/msw/tests/engraving_refine_review_20260913.json",
+    "?? tools/msw/tests/injury_facility_completion_regression.py",
+    "?? tools/msw/tests/injury_facility_completion_review_20260913.json",
+    "?? tools/msw/tests/injury_remedy_review_20260913.json",
+    "?? tools/msw/tests/inventory_dismantle_regression.py",
+    "?? tools/msw/tests/inventory_dismantle_review_20260913.json",
+    "?? tools/msw/tests/mail_working_copy_regression.py",
+    "?? tools/msw/tests/mail_working_copy_review_20260913.json",
+    "?? tools/msw/tests/objective_claim_cache_regression.py",
+    "?? tools/msw/tests/objective_claim_cache_review_20260913.json",
+    "?? tools/msw/tests/objective_claim_cycle_regression.py",
+    "?? tools/msw/tests/objective_claim_cycle_review_20260913.json",
+    "?? tools/msw/tests/personal_mail_ack_regression.py",
+    "?? tools/msw/tests/personal_mail_ack_review_20260913.json",
+    "?? tools/msw/tests/release_auto_occupancy_review_20260913.json",
+    "?? tools/msw/tests/release_reservation_failure_review_20260913.json",
+    "?? tools/msw/tests/skill_fragment_exchange_regression.py",
+    "?? tools/msw/tests/skill_fragment_exchange_review_20260913.json",
+    "?? tools/msw/tests/skill_mastery_spend_review_20260913.json"
+  ]
+}

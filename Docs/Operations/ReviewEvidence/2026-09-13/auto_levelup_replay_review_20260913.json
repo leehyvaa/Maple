@@ -1,0 +1,209 @@
+{
+  "issue_id": "AUTO-LEVELUP-REPLAY-20260913",
+  "scope": "A standard (non-booster) RequestResolveLevelUp between a successfully saved BLOCKED_USER_CHOICE checkpoint of an AUTO_EXPLORATION CLAIMABLE job and a later claim of the same job. No unrelated operation stream is assumed.",
+  "prior_check": "bc59c3 found no prior completed review of this exact sequence. Existing growth-policy review covered policy input ownership, not the persisted partial-settlement/actual stat mutation/replay boundary. No previous test rerun.",
+  "reachability": [
+    "New dispatch normally rejects characters with pendingLevelUps.count>0: actual auto validation calls GetEligibility, whose CharacterDomain check returns CHARACTER_LEVELUP_PENDING.",
+    "A first STANDARD auto claim can grant enough XP to create at least one PENDING offer while all five skill slots are occupied. CREATE_LEVELUP_OFFERS then returns BLOCKED_USER_CHOICE. Auto application reverts the job to CLAIMABLE and returns mutated=true.",
+    "ClaimAutoFinalizeResponse commits changed participants even for this ok=false/mutated=true result. With a successful local save, Characters holds updated level/XP/offers and the experience operation receipt while the job remains CLAIMABLE.",
+    "RequestResolveLevelUp is authorized and serialized but its GrowthApplication/ValidateOffer path has no PendingJobs occupancy guard. A real pending lowest-level offer plus a valid policy can therefore be resolved while this job is CLAIMABLE."
+  ],
+  "sequence": [
+    {
+      "point": "Saved blocked checkpoint",
+      "state": "Same job remains CLAIMABLE. Characters contains granted XP, advanced level, stable PENDING offer IDs and settlement:<jobId>:experience receipt. Actual native persistence not executed; this is the successful-commit branch."
+    },
+    {
+      "point": "Standard level-up succeeds",
+      "state": "Current Characters working copy gains stats/ability and stores offer.result; offer becomes RESOLVED or SKILL_CHOICE. Level/XP previously granted remain. RESOLVED decrements pending count; SKILL_CHOICE remains pending. Completed/resolved or skill-choice duplicate request returns before additional stat gains."
+    },
+    {
+      "point": "Same auto job claimed again",
+      "state": "A new run is built from the same frozen archive/job ID. EnsureSettlement can create a fresh envelope, but settlementId remains settlement:<jobId>. SupportGrantExperience checks the persisted Characters receipt before invoking XP/offer creation and returns. Existing stats/levels/XP/offers are not restored from frozen combatants."
+    },
+    {
+      "point": "Choices remain / all choices clear",
+      "state": "Unresolved choices can block again without regranting XP. Once the blocking condition clears, injury/history/finalization stages proceed. New claim UoW snapshots current post-level-up payloads, so its known local rollback restores those newer payloads rather than a pre-level-up version."
+    }
+  ],
+  "evidence": [
+    {
+      "file": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+      "lines": "192-216,660-670",
+      "fact": "Auto start/preflight consult current Characters.GetEligibility."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua",
+      "lines": "255-273,308-329",
+      "fact": "Pending offer count is normalized from non-RESOLVED offers; pending offers reject dispatch."
+    },
+    {
+      "file": "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua",
+      "lines": "347-378,525-539",
+      "fact": "Stable experience operation guards current-character grant. Full skill slots plus pending offers stop later stage before injuries/history."
+    },
+    {
+      "file": "RootDesk/MyDesk/Settlement/Policy/SettlementRewardPolicyLogic.mlua",
+      "lines": "364-377,394-446",
+      "fact": "Full-five-slot block predicate; XP adds levels/overflow/mastery and unique operation+character+level offer IDs. Offers are added only if absent."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+      "lines": "272-337,403-431,442-492",
+      "fact": "BLOCKED_USER_CHOICE returns mutated=true and reverts job to CLAIMABLE; final response commits changed participants. Reclaims snapshot current domains and reconstruct same run ID from frozen archive."
+    },
+    {
+      "file": "RootDesk/MyDesk/Settlement/SettlementLogic.mlua",
+      "lines": "222-275",
+      "fact": "Fresh auto run envelope uses settlement:<runId>; this path relies on domain receipts when stages are reconstructed."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
+      "lines": "124-134",
+      "fact": "Standard level-up entry forwards explicit offer/policy to GrowthApplication under authorized serialized request."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/Application/GrowthApplicationLogic.mlua",
+      "lines": "126-170,175-233",
+      "fact": "Current Characters working copy, no PendingJobs occupancy rejection, offer resolution, resolved-offer cleanup and save; does not add a new root Character operation for standard level-up."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/GrowthLogic.mlua",
+      "lines": "146-174,178-254,258-292",
+      "fact": "Validates offer existence/state/order, duplicate returns before stat gains; changes current stats/ability/offer result and pending count."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua",
+      "lines": "480-497",
+      "fact": "Working copy decodes current payload; ReplaceData publishes and invalidates cache."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
+      "lines": "11-55,70-104",
+      "fact": "Each claim snapshots current participants; known failed commit restores that claim's own captured payload."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/Policy/CharacterPersistencePolicyLogic.mlua",
+      "lines": "13-15,39-123,133-196",
+      "fact": "Root operation FIFO is separate from the root-level resolvedOfferOrder FIFO shared across all characters. Its receipt keys identify character and offer; the retention limit is not per character. Standard level-up only invokes resolved-offer cleanup; it does not evict the XP receipt by adding operations."
+    },
+    {
+      "file": "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv",
+      "lines": "4-5",
+      "fact": "Character operation retention64, resolved offer retention8, independently checked by subagent."
+    },
+    {
+      "file": "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua",
+      "lines": "163-241",
+      "fact": "Later injury stage starts from current Characters and applies injury fields; frozen VIT is used for injury calculation without copying frozen stats into current character."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+      "lines": "60-90",
+      "fact": "Character meta phase starts from current working copy rather than dispatch character payload."
+    }
+  ],
+  "contract": [
+    {
+      "file": "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+      "lines": "1114-1121,1143-1165",
+      "fact": "XP creates staged offers, user choice can pause settlement, and already-applied settlement IDs are no-op on resume."
+    },
+    {
+      "file": "Docs/GDD_Appendices/03_API_List.md",
+      "lines": "143-150",
+      "fact": "Auto starts persist frozen snapshot and CLAIMABLE job, with simulation/settlement on claim."
+    }
+  ],
+  "receipt_scope": {
+    "normal_sequence": "Latest XP operation survives any number of standard level-up resolves because they do not append root appliedOps. Removing old RESOLVED offers does not remove the experience receipt.",
+    "not_proved": "Character root FIFO has no active-auto XP pin. A longer sequence with enough other successful Character operations might evict it; this unit does not infer reachability or a defect from capacity alone.",
+    "existing_test_limit": "tools/msw/tests/growth_settlement_review_regression.py:62-66 stubs NormalizeOperationLedger/HasOperation/MarkOperation, so it cannot prove real receipt retention or replay idempotency. Not run or used as proof."
+  },
+  "verdict": "REJECTED by source/contract for the stated successfully saved checkpoint -> standard level-up -> same-job claim sequence: no level/stat overwrite or duplicate XP/offers found.",
+  "reopen": "A changed XP operation identity, receipt loss through an actual supported intervening-operation sequence, a claim that replaces Characters from dispatch snapshot, a concrete failed-save/native scheduling counterexample, or changed growth/settlement writer.",
+  "validation": {
+    "kind": "Source and contract analysis",
+    "new_game_changes": 0,
+    "new_tests": 0,
+    "executed_tests": 0,
+    "document_impact": "None; user-choice pause and same-settlement no-op contract agrees.",
+    "limits": [
+      "No Maker refresh/typecheck/build/play/logs, native atomic-save/CAS, RPC/reconnect or full auto simulation execution.",
+      "Successful local save is an explicit branch condition, not a measured durable result.",
+      "General source checks are not broadened to arbitrary long receipt-eviction sequences or all booster/skill-choice behavior."
+    ]
+  },
+  "independent_review": {
+    "agent": "/root/fragment_contract_check",
+    "action": "Read Character operation/offer ledger and catalog; verify standard level-up cannot remove experience receipt through resolved-offer cleanup.",
+    "result": "Separate64/8 FIFOs; no XP pin, no root operation addition by standard resolve; existing mocked regression excluded."
+  },
+  "next_action": {
+    "target": "PendingJobSupportLogic.SupportAcceleratePromotionJob",
+    "action": "Trace job/receipt binding and failed-save/completed-request replay for one promotion acceleration boundary."
+  },
+  "captured_at_utc": "2026-09-12T23:50:06.265037+00:00",
+  "sha256": {
+    "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "c33dba37202da0f781047158c9beb3d3921e7cacbdaed0a58641502d1e003352",
+    "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua": "2ec821893b07c341319eaae66675bb4df3ce7837fd292fb305e1a82959538d9b",
+    "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua": "3ae70a4a0b0edcd7b19ac43869866f197e6c177c4c76ba6f390b2eba24292d0e",
+    "RootDesk/MyDesk/Settlement/Policy/SettlementRewardPolicyLogic.mlua": "60cc2d7dcc8503b2838f661bf70bd55f67d698d8e3bd6c5042e232ab0980e9df",
+    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "23ac94b6fa20008cb76ef28095d2cf66d74b04ab0bbf2d58ed0d069f10d881f0",
+    "RootDesk/MyDesk/Settlement/SettlementLogic.mlua": "1b15fa239634bd5a0763bb32512f0dea6ee10aa900a459dda4bc8a060b62538c",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "2b75f9a5095fc3b76002061bad248a6a913523dd14786123c80138088335fd61",
+    "RootDesk/MyDesk/Facility/Application/GrowthApplicationLogic.mlua": "c8db7c38bf3d226d7559e2055052cd1324a7d737668f27114fe511add437fbc3",
+    "RootDesk/MyDesk/Facility/GrowthLogic.mlua": "cb85a5d08d6e813138fe8b4b09eb4e05a96037e8e2a30b8fb1b592013a1674fe",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Character/Policy/CharacterPersistencePolicyLogic.mlua": "49515bb1e78a697eabf5c6a5f75aa0af512facaafaa2acf8f44bb6acadacc4bc",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+    "Docs/GDD_Appendices/03_API_List.md": "f54b627ae36559ae571cf090341c410d6b34d004b32d128bb30951a2ba3280d5",
+    "tools/msw/tests/growth_settlement_review_regression.py": "3c6b09faa6562c37b1fa799a758eae9a0d30dfae0918d2863384053710a33960",
+    "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainSupportLogic.mlua": "8eff36e7661073980e770c1caa125ea2e259e535ba675db941360d9468559a03"
+  },
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "initial_status": [
+    " M Docs/Architecture_Guide.md",
+    " M Docs/GDD_Appendices/02_DB_Table_Spec.md",
+    " M Docs/GDD_Appendices/09_Character_Growth_Details.md",
+    " M Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md",
+    " M Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md",
+    " M Docs/GDD_Appendices/18_Technical_Design_Document.md",
+    " M Docs/Operations/Continuous_Review_Control.md",
+    " M Docs/Operations/Continuous_Review_Status.md",
+    " M Docs/StateMachine_Matrix.md",
+    " M RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+    " M RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua",
+    " M RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogic.mlua",
+    " M RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua",
+    " M RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua",
+    " M RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua",
+    "?? Docs/Operations/Continuous_Review_Contract.md",
+    "?? tools/msw/tests/campaign_revoke_regression.py",
+    "?? tools/msw/tests/campaign_revoke_review_20260913.json",
+    "?? tools/msw/tests/engraving_refine_regression.py",
+    "?? tools/msw/tests/engraving_refine_review_20260913.json",
+    "?? tools/msw/tests/growth_policy_auto_review_20260913.json",
+    "?? tools/msw/tests/injury_facility_completion_regression.py",
+    "?? tools/msw/tests/injury_facility_completion_review_20260913.json",
+    "?? tools/msw/tests/injury_remedy_review_20260913.json",
+    "?? tools/msw/tests/inventory_dismantle_regression.py",
+    "?? tools/msw/tests/inventory_dismantle_review_20260913.json",
+    "?? tools/msw/tests/mail_working_copy_regression.py",
+    "?? tools/msw/tests/mail_working_copy_review_20260913.json",
+    "?? tools/msw/tests/objective_claim_cache_regression.py",
+    "?? tools/msw/tests/objective_claim_cache_review_20260913.json",
+    "?? tools/msw/tests/objective_claim_cycle_regression.py",
+    "?? tools/msw/tests/objective_claim_cycle_review_20260913.json",
+    "?? tools/msw/tests/personal_mail_ack_regression.py",
+    "?? tools/msw/tests/personal_mail_ack_review_20260913.json",
+    "?? tools/msw/tests/release_auto_occupancy_review_20260913.json",
+    "?? tools/msw/tests/release_reservation_failure_review_20260913.json",
+    "?? tools/msw/tests/skill_fragment_exchange_regression.py",
+    "?? tools/msw/tests/skill_fragment_exchange_review_20260913.json",
+    "?? tools/msw/tests/skill_mastery_spend_review_20260913.json"
+  ]
+}

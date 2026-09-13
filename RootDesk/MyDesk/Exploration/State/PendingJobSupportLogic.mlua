@@ -296,6 +296,13 @@ script PendingJobSupportLogic extends Logic
 		if lifecycle == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
+		-- Auto expeditions own members through PendingJobs, without a character runLockId.
+		-- Preserve completed start retries before rejecting a conflicting lifecycle job.
+		if (kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" or kind == "RETIRE")
+			and lifecycle.appliedOps[clientActionId] ~= true
+			and pendingJobs:HasActiveJobForCharacter(characterId) then
+			return { ok = false, code = "CHARACTER_BUSY", mutated = false, lifecycle = lifecycle }
+		end
 		local characters = self:SupportBuildCharacterMap(characterData)
 		local character = characters[characterId]
 		local rule = _FacilityLogic:GetJobRuleForState(kind, lifecycle, character)
@@ -311,7 +318,7 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
-		-- One charge for the whole cost, whatever mix of gold, currency, and warehouse items it is.
+		-- Each new job owns its full cost, even after the bounded start receipt expires.
 		-- This used to be three classify-then-charge blocks with three rollbacks; the ledger decides
 		-- routing and proves affordability across every store before it writes, so there is one
 		-- failure path and no partially applied charge to unwind.
@@ -320,7 +327,7 @@ script PendingJobSupportLogic extends Logic
 		local charged = costs
 		if costs.ok then
 			charged = _ResourceLedgerSupportLogic:Spend(resourcesHandle, inventoryHandle,
-				"lifecycle-cost:" .. clientActionId, costs.entries)
+				"lifecycle-job-cost:" .. result.job.jobId, costs.entries)
 		end
 		if not charged.ok then
 			lifecycle.jobs[result.job.jobId] = nil
@@ -426,15 +433,13 @@ script PendingJobSupportLogic extends Logic
 			end
 			if weapon.mutated then recruited.equipmentVersion = (recruited.equipmentVersion or 0) + 1 end
 		end
-		-- Retirement cleanup deliberately re-runs on a duplicate claim. Every mutation inside it is
-		-- keyed by jobId through the Once helpers, so a replay is idempotent, and re-entering the
-		-- block is the only path that recovers a claim whose persistence failed after ClaimJob had
-		-- already marked the job complete in memory.
+		-- Duplicate retirement claims can repair stale links, but their wallet reward already
+		-- shares the durable CLAIMED transaction. Its bounded resource receipt may have expired.
 		local retirementCleanup = result.job ~= nil and result.job.kind == "RETIRE"
 		local cleanupMutated = false
 		local retirementRewardMutated = false
 		if retirementCleanup then
-			local cleanup = self:SupportApplyRetirementCleanup(result.job, squadData, inventory, resources)
+			local cleanup = self:SupportApplyRetirementCleanup(result.job, squadData, inventory, resources, not result.duplicate)
 			if not cleanup.ok then
 				return { ok = false, code = cleanup.code, mutated = false, lifecycle = lifecycle, job = result.job }
 			end
@@ -458,10 +463,9 @@ script PendingJobSupportLogic extends Logic
 			payloadJson = payloadJson, data = data }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportApplyRetirementCleanup(table job, any squadData, any inventory, any resources)
+	method table SupportApplyRetirementCleanup(table job, any squadData, any inventory, any resources, boolean grantWalletReward)
 		-- Detaches a retired character from every squad and from market-facing inventory links, then
-		-- credits the retirement wallet reward. Every write is idempotency-keyed by jobId so the whole
-		-- method is safe to replay on a duplicate claim.
+		-- credits the wallet only for a first claim. Link removal remains safe on duplicate claims.
 		local squadDataHandle = squadData
 		local inventoryHandle = inventory
 		local resourcesHandle = resources
@@ -473,7 +477,7 @@ script PendingJobSupportLogic extends Logic
 		end
 		local cleanupMutated = squadResult.mutated == true or inventoryResult.mutated == true
 		local walletReward = job.result ~= nil and job.result.walletReward or nil
-		if walletReward == nil then
+		if walletReward == nil or not grantWalletReward then
 			return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = false }
 		end
 		local rewardResult = resourcesHandle:AddWalletOnce("retirement-reward:" .. tostring(job.jobId), walletReward)
@@ -507,7 +511,7 @@ script PendingJobSupportLogic extends Logic
 		local refunded = refunds
 		if refunds.ok then
 			refunded = _ResourceLedgerSupportLogic:Grant(resourcesHandle, inventoryHandle,
-				"lifecycle-refund:" .. clientActionId, refunds.entries)
+				"lifecycle-job-refund:" .. jobId, refunds.entries)
 		end
 		if not refunded.ok then
 			-- Same reason as the charge path: `false` here is what drives the unit of work to roll
@@ -599,7 +603,12 @@ script PendingJobSupportLogic extends Logic
 		if costs == nil then
 			return { ok = false, code = "FACILITY_MAX", mutated = false, lifecycle = lifecycle }
 		end
-		local spent = resourcesHandle:SpendWalletOnce("facility-cost:" .. clientActionId, costs)
+		-- The lifecycle and resource receipt lists can expire independently.
+		if lifecycle.appliedOps[clientActionId] == true then
+			return { ok = true, code = "OK", mutated = false, lifecycle = lifecycle, level = current }
+		end
+		local spent = resourcesHandle:SpendWalletOnce(
+			"facility-upgrade-cost:" .. facility .. ":" .. tostring(current + 1), costs)
 		if not spent.ok then
 			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
 		end
@@ -694,7 +703,9 @@ script PendingJobSupportLogic extends Logic
 		if job.kind ~= "PROMOTE" then
 			return { ok = false, code = "PROMOTION_JOB_REQUIRED", mutated = false, job = job }
 		end
-		if job.state ~= "RUNNING" then
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		-- A deadline can pass before the next lifecycle refresh publishes READY.
+		if job.state ~= "RUNNING" or nowUtcMs >= (job.completeAtUtcMs or nowUtcMs) then
 			return { ok = false, code = "JOB_NOT_ACCELERATABLE", mutated = false, job = job }
 		end
 		local acceleration = _FacilityLogic:GetPromotionAccelerationRule()
@@ -714,7 +725,6 @@ script PendingJobSupportLogic extends Logic
 		if not spent.ok then
 			return { ok = false, code = spent.code, mutated = false, job = job }
 		end
-		local nowUtcMs = DateTime.UtcNow.Elapsed
 		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - acceleration.reductionMs)
 		if job.completeAtUtcMs <= nowUtcMs then
 			job.state = "READY"

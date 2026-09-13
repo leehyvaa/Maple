@@ -1,0 +1,93 @@
+{
+  "issue_id": "MAIL-WORKING-COPY-NORMALIZATION-20260913",
+  "scope": "Legacy mailbox command normalization; local verification complete, Maker/runtime pending",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "environment": {
+    "python": "3.13.14",
+    "lupa": "2.6",
+    "lua": "5.4",
+    "platform": "Windows"
+  },
+  "baseline_component_git_blob_sha256": "0986b58f5a7f5fa1dfc1c9ccf2d19d94beea35e7d1e77f65fe2cb5485cbb0ded",
+  "sha256": {
+    "RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua": "e99453c6bd054658f70cbbe9fe8eb6eb56a03f5171c74f1d2b5a89c2ef0f1d27",
+    "RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua": "0bc2139712b7b4b5ed1c11679cef936e3b9d8494bbb074e37c6452e659231d07",
+    "RootDesk/MyDesk/Shared/Common/UtcSchedulePolicyLogic.mlua": "f476d4ca10c446ef4c94e9c4efe5ed094179ce89396bbfdb585515bb55155331",
+    "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+    "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua": "c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308",
+    "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua": "9339da9dc59a28a74e7d597f044a8599eea078cb5397b619e07bb8c5d4719cba",
+    "RootDesk/MyDesk/Economy/Catalog/ResourceLedgerCatalogLogic.mlua": "03187f4317958850a721a84cf9428246250640a293f5de38743b62b3bca49023",
+    "RootDesk/MyDesk/Economy/Domain/ResourceLedgerDomainLogic.mlua": "894df1c07bef9c947f499fcffe7163c1100f28951dc473fea1c5a79c01c6738e",
+    "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "7ee9ba6710243711c391d5ceb6a0f029daf2163999a791ba959286ee0c66a020",
+    "RootDesk/MyDesk/Player/Application/AccountMigrationLogic.mlua": "3652a8b13b75aaf2539935892cc4b099f84b9c80e8d17234263271a8d8a95ddd",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceDomainRegistryLogic.mlua": "2be152fc092bff48f682084e5e414fcc541bf996a5b6b39841e82f09854dface",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeGeneralMailLogic.mlua": "53a3ef556bd4e900143edf68815b50683e69de64e82770c8d16dea4092253632",
+    "tools/msw/tests/mail_working_copy_regression.py": "c714c3dda06a6df105505ce072ebd5abb57d2f50c5008113746f9c9b0a8c43fb",
+    "tools/msw/mlua_test_harness.py": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+    "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv": "fa0df0d15a038b6f3ea0d8346c382ffd6b74ef216b69aa16ac8da98e379c5a89",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+    "Environment/config": "bc3bf0f504275ae30dd4554fac8568ec97ab5c9e4cdd75b1b610d0e5b3fd8a50",
+    "Docs/Architecture_Guide.md": "789fec2398f05ec88d6ed1b07ab3512c78063fa42c6e5f765b763df212a31287"
+  },
+  "recorded_session": "2026-09-12-ff7f1ce9",
+  "baseline": {
+    "command": "python -B tools/msw/tests/mail_working_copy_regression.py",
+    "tool_call": "T38",
+    "chunk_id": "2f0882",
+    "exit_code": 1,
+    "test_methods": 7,
+    "error_count": 7,
+    "seconds": 11.036,
+    "notes": "Six methods expose the defect (expired Read/Claim are two subtest errors); exact-byte rollback already passed. No test edits between baseline and final."
+  },
+  "final": {
+    "command": "python -B tools/msw/tests/mail_working_copy_regression.py",
+    "start_tool_call": "T3N",
+    "terminal_tool_call": "T3O",
+    "background_session_id": 37621,
+    "exit_code": 0,
+    "test_methods": 7,
+    "seconds": 11.08
+  },
+  "architecture": {
+    "command": "node tools/msw/architecture_contract_regression.cjs",
+    "terminal_tool_call": "T3O",
+    "exit_code": 0,
+    "scripts": 542,
+    "payloadOwners": 13,
+    "registeredScreens": 30,
+    "supportContracts": 70,
+    "failures": []
+  },
+  "diff_check": {
+    "command": "git diff --check",
+    "terminal_tool_call": "T3O",
+    "exit_code": 0
+  },
+  "executed": "Authored GeneralMail application, mail aggregate, UTC normalization, resource ledger routing, gold writer/receipt logic, and UoW begin/commit/rollback. Cases cover expired/at-boundary/live/revoked/claimed mail, delivery capacity, legacy array/default maps, independent drafts, saved-byte reload, and rejected-save retry.",
+  "ports": [
+    "Python JSON instead of native JSON",
+    "Entity component lookup",
+    "DateTime fixture: Unix now 1800000000000 plus MSW epoch offset",
+    "Enabled operational flag and synthetic TEST mail template (25 gold / 7 days)",
+    "Resource catalog hydration from current CSV; operation history limit 64",
+    "Ready manager/coordinator with an atomic save port that captures all requested bytes or rejects them"
+  ],
+  "not_verified": [
+    "Maker refresh/typecheck/build/play/logs",
+    "Native DataStorage/JSON and actual reconnect",
+    "Network admission/auth/FIFO/response delivery",
+    "Equipment and stackable attachment grants",
+    "Personal delivery/global campaign acknowledgment",
+    "Real player save-data prevalence of legacy mail"
+  ],
+  "independent_review": {
+    "agent": "/root/mail_contract_check",
+    "writes": false,
+    "test_reruns": false,
+    "result": "No additional defect found; actual epoch interpretation and bootstrap raw-byte persistence independently confirmed. Diff and regression QA completed."
+  }
+}
+

@@ -31,10 +31,10 @@ script ResourceLedgerSupportLogic extends Logic
 		-- keys (`<action>:wallet`, `<action>:stack:<itemId>`) are reproduced exactly, so receipts
 		-- already persisted in player payloads keep matching after this class took over the writes.
 		--
-		-- Lifecycle keys are deliberately NOT preserved: they were `lifecycle-<store>-cost:<action>`
-		-- and become `lifecycle-cost:<action>:<store>`. The asymmetry is safe for a reason mail does
-		-- not have -- `lifecycle.appliedOps[clientActionId]` is checked before any store write, so it
-		-- is the duplicate guard and these per-store keys are only a second line. Mail has no such
+		-- Lifecycle costs use `lifecycle-job-cost:<serverJobId>:<store>`. A retained
+		-- `lifecycle.appliedOps[clientActionId]` stops a repeated start before any store write.
+		-- After that bounded receipt expires, a new job must own a new cost receipt; an old
+		-- client-action cost receipt must not waive its cost. Mail has no such
 		-- outer guard: a claim's only proof it already paid out is the per-store receipt itself, so
 		-- changing its key shape would re-pay every unclaimed-looking mail once.
 		return tostring(actionId) .. ":" .. token

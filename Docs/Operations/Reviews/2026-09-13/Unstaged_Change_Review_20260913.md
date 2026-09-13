@@ -42,6 +42,6 @@
 
 ## 문서와 다음 루프
 
-이번 보완은 Architecture Guide, 부록 03·11·17·18, StateMachine Matrix와 현재 연속 검토 제어/상태에 반영했다. 이전 루프의 나머지 문서 변경은 구현과 일치하여 유지했다. 현재 소스 해시·실행 증거는 [검증 JSON](../../tools/msw/tests/unstaged_change_review_20260913.json), Maker 재현 스니펫은 [runtime fixture](../../tools/msw/tests/unstaged_change_review_runtime_20260913.lua)에 있다.
+이번 보완은 Architecture Guide, 부록 03·11·17·18, StateMachine Matrix와 현재 연속 검토 제어/상태에 반영했다. 이전 루프의 나머지 문서 변경은 구현과 일치하여 유지했다. 현재 소스 해시·실행 증거는 [검증 JSON](../../ReviewEvidence/2026-09-13/unstaged_change_review_20260913.json), Maker 재현 스니펫은 [runtime fixture](../../../../tools/msw/tests/unstaged_change_review_runtime_20260913.lua)에 있다.
 
 `UNSTAGED-REVIEW-20260913`과 `NPC-CMD-NORMALIZATION-20260913`은 새 관련 증거가 없으면 **건너뛴다**. 새 세션·모델 변경·문맥 축약·과거 인계문의 미완료 표현은 재개 사유가 아니다. 이 완료는 검토한 미커밋 변경 범위에 대한 판정이며 프로젝트 전체 무결성이나 출시 승인 판정은 아니다.

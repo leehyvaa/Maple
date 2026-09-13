@@ -1,0 +1,275 @@
+"""Campaign revocation must survive a failed account save and a failed login read.
+
+Runs actual campaign, mail, ledger, UoW, save coordinator and login-finalization
+methods in Lua 5.4. Native JSON/Entity/clock/catalog/codec/storage/timer ports are
+local substitutes. Storage compares exact campaign bytes and can return a definite
+noncommit or an unavailable read. Reload uses captured account bytes, not an engine
+reconnect. Other login hooks are no-ops to isolate the required GLOBAL_MAIL hook.
+"""
+import csv
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+
+class CampaignRevokeRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "GlobalMailCampaignLogic",
+                     "SharedStorageLogic", "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
+                     "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
+                     "AccountLoginHookRegistryLogic", "PlayerSaveCoordinatorComponent"):
+            self.h.load_class(name)
+        self.h.load_class("PlayerDBManagerComponent", {
+            "SupportFinalizeBootstrapSuccess", "EnsureAutosaveTimer", "SaveDomainsAtomicAndWait",
+            "BlockUnsafeSaves", "FailLoad", "HandleTerminalLoadFailure", "MarkDomainsDirty"})
+        self.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "ContainsEveryKey"})
+        self.h.load_class("PersistenceBootstrapWriteBatchLogic", {
+            "EvaluateLoginWriteBudget", "ReportLoginWriteBudget"})
+        self.lua = self.h.lua
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            entries = {r["itemId"]: {"store": r["store"]}
+                       for r in csv.DictReader(source) if r["enabled"] == "true"}
+        catalog = self.lua.globals()._ResourceLedgerCatalogLogic
+        catalog.EntriesById = self.lua.table_from(entries, recursive=True)
+        catalog.OrderedIds = self.lua.table_from(list(entries))
+        catalog.IdsByStore, catalog.IsReady = self.lua.table(), True
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            descriptors = {r["domainKey"]: {"componentType": r["componentType"],
+                "maxBytes": int(r["maxBytes"]), "warnBytes": int(r["warnBytes"])}
+                for r in csv.DictReader(source) if r["enabled"] == "true"}
+        self.lua.globals().descriptors = self.lua.table_from(descriptors, recursive=True)
+        self.lua.execute("""
+            now = 1800000000000
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            enabled, readCode, accountCode, casConflict = true, 0, 0, false
+            accountWrites, globalReads, casCalls, notifications, timers, personalHooks = 0, 0, 0, 0, 0, 0
+            _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
+            _MailCatalogLogic = { EnsureLoaded = function() return true end, MailTemplates = {
+                TEST = { enabled = true, title = "Campaign", message = "Original", sender = "System",
+                    attachmentJson = '{"items":{"gold":25}}', retentionDays = 7 } } }
+            _SharedStoragePolicyCatalogLogic = { EnsureLoaded = function() return true end,
+                GetInteger = function() return 30720 end, GetString = function() return "" end,
+                WaitBeforeCasRetry = function() end }
+            _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 64 end
+            _PersistenceRuntimePolicyCatalogLogic.GetAutosaveIntervalSeconds = function() return 300 end
+            _PersistenceRuntimePolicyCatalogLogic.GetLoadRetryMaxAttempts = function() return 3 end
+            _PersistenceRuntimePolicyCatalogLogic.GetLoadRetryDelaySeconds = function() return 1 end
+            _PersistenceDomainRegistryLogic.GeneralMailKey = "GeneralMail"
+            _PersistenceDomainRegistryLogic.GetStorageKeys = function() return {"GeneralMail", "Resources"} end
+            _PersistenceDomainRegistryLogic.GetDescriptor = function(self, key) return descriptors[key] end
+            -- Payload collection bypasses native codecs, not aggregate or save behavior.
+            _PersistenceDomainRegistryLogic.CollectPayloadsResult = function(self, entity, keys)
+                local values = {}
+                for _, key in ipairs(keys) do
+                    values[key] = entity:GetComponent(descriptors[key].componentType).PayloadJson
+                end
+                return {ok = true, values = values}
+            end
+            _TimerService = { SetTimerRepeat = function() timers = timers + 1 return timers end,
+                ClearTimer = function() end,
+                SetTimerOnce = function() error("unexpected retry policy") end }
+            mail, resources = _PlayerGeneralMailComponent, _PlayerResourceComponent
+            campaign, manager, coordinator = _GlobalMailCampaignLogic, _PlayerDBManagerComponent,
+                _PlayerSaveCoordinatorComponent
+            owner = { PlayerComponent = {UserId = "recipient", ProfileCode = "profile"},
+                GetComponent = function(self, name) return components[name] end }
+            components = { ["script.PlayerGeneralMailComponent"] = mail,
+                ["script.PlayerResourceComponent"] = resources,
+                ["script.PlayerDBManagerComponent"] = manager,
+                ["script.PlayerSaveCoordinatorComponent"] = coordinator,
+                ["script.CharacterDataComponent"] = {ReconcileRunLocks = function() return {changed=false} end},
+                ["script.PlayerRunStateComponent"] = {GetData = function() return {} end},
+                ["script.GameRequestBridgeComponent"] = {
+                    NotifyGeneralMailChanged = function() notifications = notifications + 1 end} }
+            mail.Entity, resources.Entity, manager.Entity, coordinator.Entity = owner, owner, owner, owner
+            _UserService = {UserEntities = {Values = {owner}}}
+            manager.LoadComplete, manager.LoadSucceeded, manager.RequestReady = true, true, true
+            manager.LoadAttempt = 1
+            coordinator:Initialize()
+            mail:Hydrate(mail:BuildDefaultPayload())
+            resources:Hydrate('{"schemaVersion":1,"dataVersion":1,"gold":0,"appliedOps":{"schemaVersion":1}}')
+            assert(_GeneralMailLogic:DeliverTemplate(owner, "TEST", "campaign:first"))
+            persisted = {GeneralMail = mail.PayloadJson, Resources = resources.PayloadJson}
+            coordinator:Initialize()
+            oldRaw = _HttpService:JSONEncode({schemaVersion=1, revision=1, campaigns={
+                {campaignId="first", templateId="TEST", createdAtUtcMs=now, revoked=false}}})
+            globalRaw = oldRaw
+            globalStore = {
+                GetAndWait = function(self, key)
+                    globalReads = globalReads + 1
+                    assert(key == "campaigns")
+                    return readCode, readCode == 0 and globalRaw or ""
+                end,
+                UpdateAndWait = function(self, key, expected, replacement)
+                    casCalls = casCalls + 1
+                    assert(key == "campaigns")
+                    if casConflict or expected ~= globalRaw then return 2000000, globalRaw end
+                    globalRaw = replacement
+                    return 0, replacement
+                end }
+            _DataStorageService = {
+                GetGlobalDataStorage = function() return globalStore end,
+                GetUserDataStorage = function(self, profile)
+                    assert(profile == "profile")
+                    return {TransactSetAndWait = function(self, values)
+                        accountWrites = accountWrites + 1
+                        if accountCode ~= 0 then return accountCode, nil end
+                        local keys = {}
+                        for key, value in pairs(values) do persisted[key] = value table.insert(keys, key) end
+                        return 0, keys
+                    end}
+                end }
+            registry = _AccountLoginHookRegistryLogic
+            registry.Hooks = {}
+            registry:RegisterOrdered("LOGIN_FACT", 100, function() end)
+            registry:RegisterOrdered("WELCOME_MAIL", 200, function() end)
+            campaign:OnBeginPlay()
+            registry:RegisterOrdered("PERSONAL_MAIL", 400, function() personalHooks = personalHooks + 1 end)
+            function storedMail() return _HttpService:JSONDecode(persisted.GeneralMail) end
+            function balance() return resources:GetData().gold end
+            function finishLogin()
+                mail:Hydrate(persisted.GeneralMail)
+                resources:Hydrate(persisted.Resources)
+                manager.RequestReady = false
+                manager:SupportFinalizeBootstrapSuccess({"GeneralMail", "Resources"}, 0, {changedCount=0})
+            end
+            function revokeWithFailedSave()
+                accountCode = 1000001
+                assert(campaign:Revoke("first").ok)
+                assert(_HttpService:JSONDecode(globalRaw).campaigns[1].revoked)
+                assert(mail:GetData().mails["mail:campaign:first"].revoked)
+                assert(not storedMail().mails["mail:campaign:first"].revoked)
+                assert(not manager.RequestReady and coordinator:IsDirty())
+                assert(accountWrites == 1 and notifications == 0)
+                accountCode = 0
+            end
+            function assertUnavailableLogin(expectedCode)
+                local before = persisted.GeneralMail
+                finishLogin()
+                -- The baseline erroneously opens readiness and permits this real payout.
+                if manager.RequestReady then
+                    local claim = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "after-reconnect")
+                    assert(not claim.ok, "revoked campaign paid " .. tostring(balance()) .. " gold after failed reconciliation")
+                end
+                assert(not manager.RequestReady and not manager.LoadComplete and not manager.LoadSucceeded)
+                assert(personalHooks == 0 and timers == 0 and accountWrites == 1)
+                assert(balance() == 0 and persisted.GeneralMail == before)
+                local errors = table.concat(security_error_logs, "|")
+                assert(errors:find("DE-P2 GLOBAL_MAIL_RECONCILE_FAILED code=" .. expectedCode, 1, true))
+                assert(errors:find("DE-ACCOUNT LOGIN_HOOK_FAILED id=GLOBAL_MAIL", 1, true))
+            end
+        """)
+
+    def test_failed_online_save_then_fresh_login_reconciles_and_persists(self):
+        self.lua.execute("""
+            revokeWithFailedSave()
+            finishLogin()
+            assert(manager.RequestReady and personalHooks == 1 and coordinator:IsDirty())
+            assert(mail:GetData().mails["mail:campaign:first"].revoked)
+            assert(not _GeneralMailLogic:Claim(owner, "mail:campaign:first", "blocked").ok)
+            assert(_GeneralMailLogic:ClaimAll(owner, "all").claimedCount == 0 and balance() == 0)
+            assert(storedMail().mails["mail:campaign:first"].revoked)
+        """)
+
+    def test_uncached_read_failure_cannot_reopen_claims(self):
+        self.lua.execute("""
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood = {}
+            readCode = 1000004
+            assertUnavailableLogin("STORAGE_READ_FAILED")
+        """)
+
+    def test_stale_pre_revoke_cache_cannot_reopen_claims(self):
+        self.lua.execute("""
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood["DE_GLOBAL_MAIL_V1|campaigns"] = oldRaw
+            readCode = 1000004
+            assertUnavailableLogin("MAIL_CAMPAIGN_STALE")
+        """)
+
+    def test_stale_empty_cache_cannot_reopen_claims(self):
+        self.lua.execute("""
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood["DE_GLOBAL_MAIL_V1|campaigns"] = ""
+            readCode = 1000004
+            assertUnavailableLogin("MAIL_CAMPAIGN_STALE")
+        """)
+
+    def test_corrupt_registry_cannot_reopen_claims(self):
+        self.lua.execute("""
+            revokeWithFailedSave()
+            globalRaw = '{"schemaVersion":999,"campaigns":{}}'
+            assertUnavailableLogin("MAIL_CAMPAIGN_SCHEMA_INVALID")
+            assert(_SharedStorageLogic.Quarantine["DE_GLOBAL_MAIL_V1|campaigns"] ~= nil)
+        """)
+
+    def test_reconnect_after_read_recovers_reconciles_without_new_delivery(self):
+        self.lua.execute("""
+            revokeWithFailedSave()
+            _SharedStorageLogic.LastKnownGood = {}
+            readCode = 1000004
+            assertUnavailableLogin("STORAGE_READ_FAILED")
+            readCode = 0
+            finishLogin()
+            assert(manager.RequestReady and mail:GetData().mails["mail:campaign:first"].revoked)
+            assert(campaign:SaveOnlineMail(owner, "RECOVERY_TEST", 2))
+            assert(storedMail().delivered["campaign:first"] == now)
+            assert(storedMail().mails["mail:campaign:first"].revoked and balance() == 0)
+        """)
+
+    def test_true_missing_registry_is_not_a_read_failure(self):
+        self.lua.execute("""
+            readCode = 1000002
+            finishLogin()
+            assert(manager.RequestReady and personalHooks == 1 and accountWrites == 0)
+        """)
+
+    def test_claimed_campaign_keeps_paid_reward_and_history(self):
+        self.lua.execute("""
+            assert(_GeneralMailLogic:Claim(owner, "mail:campaign:first", "before-revoke").ok)
+            assert(balance() == 25)
+            assert(campaign:Revoke("first").ok)
+            finishLogin()
+            local row = mail:GetData().mails["mail:campaign:first"]
+            assert(row.claimed and not row.revoked and balance() == 25)
+            assert(_GeneralMailLogic:Claim(owner, "mail:campaign:first", "retry").code == "ALREADY_CLAIMED")
+        """)
+
+    def test_failed_cas_never_applies_online_revocation(self):
+        self.lua.execute("""
+            casConflict = true
+            assert(campaign:Revoke("first").code == "MAIL_CAMPAIGN_CONFLICT")
+            assert(casCalls == 3 and accountWrites == 0 and globalRaw == oldRaw)
+            assert(not mail:GetData().mails["mail:campaign:first"].revoked)
+        """)
+
+    def test_busy_save_keeps_dirty_revocation_for_later_save(self):
+        self.lua.execute("""
+            coordinator.WriteInProgress = true
+            assert(campaign:Revoke("first").ok)
+            assert(accountWrites == 0 and coordinator:IsDirty() and manager.RequestReady)
+            assert(campaign:Revoke("first").code == "ALREADY_REVOKED")
+            assert(not _GeneralMailLogic:Claim(owner, "mail:campaign:first", "blocked").ok)
+            coordinator.WriteInProgress = false
+            assert(campaign:SaveOnlineMail(owner, "RETRY_TEST", 2))
+            assert(storedMail().mails["mail:campaign:first"].revoked and not coordinator:IsDirty())
+        """)
+
+    def test_feature_disabled_keeps_login_optional(self):
+        self.lua.execute("""
+            enabled, readCode = false, 1000004
+            finishLogin()
+            assert(manager.RequestReady and personalHooks == 1 and globalReads == 0)
+            assert(not _GeneralMailLogic:Claim(owner, "mail:campaign:first", "blocked").ok)
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

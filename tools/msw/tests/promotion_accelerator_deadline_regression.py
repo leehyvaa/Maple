@@ -1,0 +1,196 @@
+"""Promotion acceleration at the authoritative completion deadline.
+
+Runs authored application, PendingJobs, facility normalization/catalogs, wallet debit,
+and UoW methods. JSON, entity, clock, CSV hydration, snapshot and atomic storage are
+local ports. This is not a Maker/native storage or RPC timing integration test.
+"""
+from pathlib import Path
+import csv
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+
+class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        for name, methods in {
+            "MasterDataValueLogic": {"CopyValue", "Count"},
+            "FacilityJobApplicationLogic": {"AcceleratePromotionJob", "FinalizeUnitOfWork", "SnapshotResult", "Result"},
+            "PendingJobComponent": {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy",
+                                   "EnsureLifecycle", "AcceleratePromotionJob"},
+            "PendingJobSupportLogic": {"SupportAcceleratePromotionJob"},
+            "FacilityLogic": {"CreateState", "NormalizeState", "GetPromotionAccelerationRule"},
+            "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
+            "FacilityStatePolicyLogic": None,
+            "FacilityTrainingDomainLogic": {"GetPromotionAccelerationRule"},
+            "FacilityPromotionCatalogLogic": {"GetPromotionAccelerationRule"},
+            "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
+                "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
+            "ResourceLedgerCatalogLogic": None,
+        }.items():
+            self.h.load_class(name, methods)
+        self.lua = self.h.lua
+        g = self.lua.globals()
+
+        def rows(name):
+            with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / name).open(encoding="utf-8-sig", newline="") as source:
+                return list(csv.DictReader(source))
+
+        def dataset(name):
+            entries = rows(name)
+            return self.lua.table_from({
+                "GetRowCount": lambda _: len(entries),
+                "GetCell": lambda _, index, column: entries[index - 1].get(column, ""),
+            })
+
+        repo = g._CharacterProgressionRepositoryLogic
+        assert repo.LoadLifecycleFacilityCatalog(repo, dataset("LifecycleFacilityData.csv"), dataset("LifecycleJobData.csv"))
+        repo.IsReady = True
+        repo.GrowthPolicies, repo.GrowthPolicyOrder = self.lua.table(), self.lua.table()
+        ledger = g._ResourceLedgerCatalogLogic
+        entries = {row["itemId"]: {"store": row["store"]} for row in rows("ResourceLedgerData.csv") if row["enabled"] == "true"}
+        ledger.EntriesById = self.lua.table_from(entries, recursive=True)
+        ledger.OrderedIds, ledger.IdsByStore, ledger.IsReady = self.lua.table_from(list(entries)), self.lua.table(), True
+        policies = {row["policyKey"]: int(row["numberValue"]) for row in rows("PersistenceRuntimePolicyData.csv")
+                    if row["valueType"] == "INTEGER"}
+        g._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
+        self.lua.execute("""
+            app, pending, resources = _FacilityJobApplicationLogic, _PendingJobComponent, _PlayerResourceComponent
+            coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+            manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
+                BuildClientSnapshotJson = function() return "{}" end}
+            owner = {GetComponent = function(self, name)
+                if name == "script.PendingJobComponent" then return pending end
+                if name == "script.PlayerResourceComponent" then return resources end
+                if name == "script.PlayerDBManagerComponent" then return manager end
+                if name == "script.PlayerSaveCoordinatorComponent" then return coordinator end
+            end}
+            pending.Entity, resources.Entity = owner, owner
+            function payloads()
+                return {PendingJobs = pending.PayloadJson, Resources = resources.PayloadJson}
+            end
+            function assertUnchanged(before)
+                for key, value in pairs(payloads()) do assert(value == before[key], key .. " changed") end
+            end
+            function manager:SaveDomainsAtomicAndWait(keys, reason)
+                saveAttempts = saveAttempts + 1
+                assert(reason == "PROMOTION_ACCELERATE")
+                assert(#keys == 2, "ticket and deadline must share the save")
+                if saveFails then return false end
+                for _, key in ipairs(keys) do
+                    local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+                    saved[key] = owner:GetComponent(descriptor.componentType).PayloadJson
+                end
+                return true
+            end
+            function fixture(offset, state, tickets)
+                DateTime.UtcNow.Elapsed = 100000
+                local lifecycle = _FacilityStatePolicyLogic:CreateState()
+                lifecycle.jobs.JOB_1 = {jobId = "JOB_1", kind = "PROMOTE", characterId = "hero",
+                    state = state or "RUNNING", seed = 1, startedAtUtcMs = 1, completeAtUtcMs = 100000 + offset}
+                lifecycle.jobs.JOB_2 = {jobId = "JOB_2", kind = "PROMOTE", characterId = "other",
+                    state = "RUNNING", seed = 2, startedAtUtcMs = 1, completeAtUtcMs = 86400100}
+                pending:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 7,
+                    jobs = {schemaVersion = 1}, lifecycle = lifecycle}))
+                resources:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 2,
+                    gold = 0, wallet = {schemaVersion = 1, promotion_speed_ticket = tickets or 3},
+                    appliedOps = {schemaVersion = 1}}))
+                saveAttempts, saveFails, saved = 0, false, payloads()
+            end
+            function accelerate(jobId, actionId)
+                return app:AcceleratePromotionJob(owner, jobId or "JOB_1", actionId or "speed-one")
+            end
+            function assertOneCharge(expectedDeadline)
+                local job = pending:GetData().lifecycle.jobs.JOB_1
+                assert(resources:GetData().wallet.promotion_speed_ticket == 2)
+                assert(job.completeAtUtcMs == expectedDeadline)
+                assert(job.promotionAcceleratorUses == 1)
+                assert(pending:GetData().lifecycle.appliedOps["promotion-speed:speed-one"] == "JOB_1")
+                assert(resources:GetData().appliedOps["promotion-speed-cost:speed-one"] == true)
+                for key, value in pairs(payloads()) do assert(saved[key] == value, key .. " not saved") end
+            end
+        """)
+
+    def test_elapsed_or_exact_deadline_rejects_without_ticket_or_save(self):
+        for offset in (-1, 0):
+            with self.subTest(offset=offset):
+                self.lua.globals().offset = offset
+                self.lua.execute("""
+                    fixture(offset)
+                    local before = payloads()
+                    local result = accelerate()
+                    assert(not result.ok and result.code == "JOB_NOT_ACCELERATABLE",
+                        "elapsed promotion consumed accelerator: " .. tostring(result.code))
+                    assertUnchanged(before)
+                    assert(saveAttempts == 0)
+                """)
+
+    def test_future_deadlines_and_successful_retry(self):
+        for offset in (1, 21600000, 21600001):
+            with self.subTest(offset=offset):
+                self.lua.globals().offset = offset
+                self.lua.execute("""
+                    fixture(offset)
+                    assert(accelerate().ok)
+                    local expectedDeadline = math.max(100000, 100000 + offset - 21600000)
+                    assertOneCharge(expectedDeadline)
+                    local job = pending:GetData().lifecycle.jobs.JOB_1
+                    assert(job.state == (expectedDeadline <= 100000 and "READY" or "RUNNING"))
+                    local before = payloads()
+                    DateTime.UtcNow.Elapsed = expectedDeadline + 1
+                    assert(accelerate().ok)
+                    assertUnchanged(before)
+                    assert(saveAttempts == 1)
+                """)
+
+    def test_receipt_rejects_reuse_for_another_job(self):
+        self.lua.execute("""
+            fixture(86400000)
+            assert(accelerate().ok)
+            local before = payloads()
+            local result = accelerate("JOB_2", "speed-one")
+            assert(not result.ok and result.code == "OPERATION_ID_REUSED")
+            assertUnchanged(before)
+            assert(saveAttempts == 1)
+        """)
+
+    def test_returned_save_failure_restores_both_payloads_then_retry_charges_once(self):
+        self.lua.execute("""
+            fixture(86400000)
+            local before = payloads()
+            saveFails = true
+            local result = accelerate()
+            assert(not result.ok and result.code == "SAVE_FAILED")
+            assertUnchanged(before)
+            for key, value in pairs(saved) do assert(value == before[key]) end
+            saveFails = false
+            assert(accelerate().ok)
+            assertOneCharge(64900000)
+            before = payloads()
+            assert(accelerate().ok)
+            assertUnchanged(before)
+            assert(saveAttempts == 2)
+        """)
+
+    def test_terminal_jobs_and_insufficient_wallet_preserve_payloads(self):
+        for state, tickets in (("READY", 3), ("CLAIMED", 3), ("CANCELLED", 3), ("RUNNING", 0)):
+            with self.subTest(state=state, tickets=tickets):
+                self.lua.globals().state, self.lua.globals().tickets = state, tickets
+                self.lua.execute("""
+                    fixture(86400000, state, tickets)
+                    local before = payloads()
+                    local result = accelerate()
+                    assert(not result.ok)
+                    assert(result.code == (state == "RUNNING" and "RESOURCE_LOW_promotion_speed_ticket"
+                        or "JOB_NOT_ACCELERATABLE"))
+                    assertUnchanged(before)
+                    assert(saveAttempts == 0)
+                """)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

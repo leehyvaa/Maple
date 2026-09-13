@@ -198,9 +198,11 @@ PersistenceRuntimePolicyCatalogLogic`, `SettlementLogic → ResourceEconomyCatal
 
 도메인은 두 가지 적용 방식을 제공하며 쓰임이 다릅니다.
 
-- `Grant` / `Spend` — 컴포넌트 핸들을 받아 store별 `*Once` writer로 **자체 영수증**을 남깁니다. 우편 수령, 시설 작업
-  비용·환불처럼 외부 멱등 가드가 없는 경로가 씁니다. `Spend`는 어떤 store도 쓰기 전에 전 store 지불 가능성을 먼저 증명해
-  부분 차감을 남기지 않습니다.
+- `Grant` / `Spend` — 컴포넌트 핸들을 받아 store별 `*Once` writer로 **자체 영수증**을 남깁니다. 우편 수령과 시설 작업 비용·환불에 사용합니다.
+  시설 시작은 보존된 lifecycle 영수증으로 먼저 중복을 막고, 신규 작업의 비용은 `lifecycle-job-cost:<jobId>`로 결합합니다. 시작 영수증과 재화 영수증의 정리 시점이 달라도 새 작업의 비용을 이전 요청의 영수증으로 생략하지 않습니다.
+  시설 업그레이드도 보존된 완료 영수증을 차감 전에 확인하고, `facility-upgrade-cost:<facility>:<targetLevel>`로 비용을 해당 시설의 목표 레벨에 결합합니다. 기존 시설·최대 레벨 오류와 레벨/비용의 원자 저장 경계는 유지합니다.
+  시설 취소는 작업의 `CANCELLED` 상태로 재전송을 먼저 막고, 환불 영수증은 `lifecycle-job-refund:<jobId>`로 작업마다 구분해 다른 요청 대상의 환불을 누락하지 않습니다.
+  `Spend`는 어떤 store도 쓰기 전에 전 store 지불 가능성을 먼저 증명해 부분 차감을 남기지 않습니다.
 - `ApplyToPayloads` — raw payload table에 직접 더합니다. 상점 주문처럼 **이미 외부 영수증**(`shop-purchase:<actionId>`)을
   원자 트랜잭션 안에서 들고 있는 경로가 씁니다. 여기서 store별 영수증을 또 남기면 원장 normalizer가 나중에 정리해야 하는
   잉여가 됩니다.
@@ -702,8 +704,11 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 ## 2026-09-08 구조 개선 계약
 
-- 13개 저장 Component는 `RestorePayload`·`ReplaceData`·`CreateWorkingCopy`를 제공한다. `GetData()`는 읽기 캐시이며, 변경은 저장 JSON에서 새로 디코딩한 작업 사본으로 수행한다. `RestorePayload`는 JSON이 이전과 같아도 `CachedJson`·`CachedData`를 모두 무효화한다. Hydrate의 migration과 실패 rollback은 서로 다른 경계다.
+- 13개 저장 Component는 `RestorePayload`·`ReplaceData`·`CreateWorkingCopy`를 제공한다. `GetData()`는 공유 읽기 캐시를 반환하고, `CreateWorkingCopy()`는 저장 JSON에서 분리된 명령 사본을 만든다. 모든 호출자가 사본 경로로 전환된 것은 아니다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 UoW 시작 전 공유 캐시에 주기 초기화·milestone 계산을 적용하므로 거절 뒤 캐시와 `PayloadJson`이 다를 수 있다. 이 계산은 저장된 facts·진행 rows·core와 현재 주기로 재구성하며, 실제 수령 상태·보상은 UoW 안에서 `Store`와 Commit으로 확정한다. `RestorePayload`는 JSON이 이전과 같아도 `CachedJson`·`CachedData`를 모두 무효화한다. Hydrate의 migration과 실패 rollback은 서로 다른 경계다.
+- `PlayerGeneralMailComponent.NormalizeData`는 조회 캐시와 새 명령 사본에 같은 우편 호환 규칙을 적용한다. 배열 우편은 `mailId` 맵으로, 누락된 배송·수령 원장은 버전 맵으로, 구 MSW epoch 밀리초는 Unix 밀리초로 정규화한다. 조회·배송 한도·읽음·단일/일괄 수령이 같은 만료 기준과 우편 ID를 사용하며, 사본 생성은 저장 원문을 바꾸거나 읽기 캐시를 공유하지 않는다. 실패 rollback은 정규화 전 원문까지 그대로 복원한다.
+- `PersonalMailDeliveryLogic.Ingest`는 우편·배송 영수증의 로컬 저장 성공 후 전역 배송 큐를 ACK한다. `GeneralMailLogic.DeliverTemplate`는 기존 배송 영수증을 템플릿 조회·활성 검사보다 먼저 확인하므로, ACK 실패 뒤 템플릿이 비활성화·제거되거나 카탈로그 조회가 실패해도 이미 저장된 배송은 재생성 없이 ACK를 완료한다. 신규 배송은 기존 템플릿 검증·우편함 한도를 적용하고 `GENERAL_MAIL_ENABLED` 게이트는 모든 호출에 유지한다.
 - DBManager는 로드·검증·저장 순서를 조정한다. 최초 계정/확장 payload 생성은 `AccountInitializationLogic`, 구버전 변환은 `AccountMigrationLogic`, 로그인 fact·우편 후처리는 각 Application이 `AccountLoginHookRegistryLogic:RegisterOrdered()`로 등록한다. Registry는 필수 등록을 확인하고 priority·ID 순서로 실행한다. `RunLogin(owner, canContinue)`는 실행 시작 전과 각 훅 완료 뒤에 호출자가 전달한 계속 실행 조건을 확인하며, Registry가 저장 Component나 개별 Application을 직접 참조하지 않는다.
+- `GlobalMailCampaignLogic.DeliverActiveCampaigns`는 로그인 시 `LoadCampaignState`의 성공·최신 여부를 확인한 뒤 배송·철회를 반영한다. 조회 실패·잘못된 스키마·`stale` 대체값(빈 캐시 포함)은 `GLOBAL_MAIL` 훅 오류로 전달하여 `RequestReady`가 열리지 않게 한다. 실제 NotFound는 정상 빈 레지스트리이며, `GENERAL_MAIL_ENABLED`가 꺼져 있으면 기존처럼 훅을 건너뛴다. 전역 철회 후 온라인 계정 저장에 실패해도 다음 정상 조회에서 미수령 우편을 철회하고 dirty로 남긴다. 로그인 훅 자체가 즉시 영속 저장을 보장하지 않으며, 기수령 우편의 보상·기록은 유지한다.
 - 정비 화면의 장비/창고 GridView DTO·가시 셀·선택 표시·이벤트 연결·예약 모션은 `ExpeditionMaintenanceGridPresenterLogic`이 소유한다. 화면 전체를 전달하지 않고 DTO·template Entity·선택 콜백을 전달한다. 탭과 대원 선택 상태 변경은 화면 소유자에 남는다.
 - 마법각인은 방문마다 `UIScreenRequestSessionLogic`으로 요청 수명을 만들고 operation과 actionId가 모두 일치하는 응답 한 번만 소비한다. 12초 무응답이면 변경 요청을 재전송하지 않고 조회 복구 상태로 전환한다. 정상 `GetEngravingData` 스냅샷을 적용한 뒤에만 변경 입력을 다시 허용한다. 화면 이탈 시 세션·그리드 콜백·동적 버튼·하위 팝업을 정리한다. 이미 서버에 전송된 명령 취소를 의미하지 않는다.
 - 배치 전투 재생 완료는 `PlacementCombatPresenterLogic:BeginWithCompletion()`의 콜백으로 전달한다. Presenter는 `ExpeditionCombatSessionOrchestratorLogic`을 직접 호출하지 않는다.
@@ -761,6 +766,10 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 실제 PROJECT_READY, 저장·요청 실패, Warning/Error, 화면 전환 완료·소유권 검증, 실제 스킬 이동 로그는 이 스위치를 통과하지 않는다. 카탈로그 재검증 동작 및 기존 전투 고빈도 진단 설정도 유지한다. UI 바인더 생성기와 로그 감사기는 새 상세 가드를 인식한다.
 
 `ObjectiveProgressLogic.ClaimAll`은 `ApplyClaim(..., false)`로 개별 성공분을 모으고 한 번의 UoW 저장으로 확정한다. 항목별 검증 실패는 해당 항목만 롤백하며 마지막 저장 실패는 묶음 전체를 롤백한다. 기존 부분 성공 응답을 유지한다.
+
+`SkillEquipmentApplicationLogic.DismantleEquipment`는 인벤토리와 재화를 같은 UoW에 참여시킨다. 분해 Component가 완료된 동일 장비·action을 `duplicate=true`로 반환하면 보상 writer·추가 저장을 호출하지 않고 성공 결과를 반환한다. 인벤토리 영수증은 최근 분해 건수, 재화 영수증은 전체 일반 재화 작업 건수로 각각 정리되므로 두 영수증의 수명을 같다고 가정하지 않는다. 최초 분해의 보상 적용 실패·저장 실패는 양쪽 payload를 복원하며, 불확실한 native 저장은 기존 readiness 차단과 재접속 재로드 계약을 따른다.
+
+`SkillEquipmentApplicationLogic.ApplyEngravingRefine`는 인벤토리의 정제 결과를 보호 비용 차감보다 먼저 확인한다. 완료된 action이면 정제석·골드·대원 장비 버전을 변경하거나 추가 저장하지 않고 성공을 반환한다. 일반 재화 영수증이 정리되었거나 완료 ID에서 보호 옵션만 바뀌어도 비용을 새로 차감하지 않는다. 새 정제의 보호 비용 부족은 UoW로 인벤토리를 복원하고, 저장 실패는 모든 참여 payload를 복원한다. 최초 정제·정제석 소비·선택한 보호 비용·대원 장비 버전은 같은 원자 저장으로 확정한다.
 
 ### 테스트 실행과 판정 경계
 
@@ -830,6 +839,8 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
 - 기존 전투용 `SkillCatalogData` 57행과 분리된 참고 카탈로그다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
+
+은퇴 수령은 PendingJobs·Characters·Squads·Inventory·Resources·GameplayFactOutbox를 같은 UoW에 포함합니다. 완료 job의 중복 수령은 소대·장비 연결 정리를 재실행할 수 있지만 재화 지급은 실행하지 않습니다. `CLAIMED` 상태가 보상 재지급을 막는 기준이므로, 재화 원장의 `retirement-reward:<jobId>` 영수증이 정리되어도 같은 은퇴 보상이 다시 지급되지 않습니다. 저장 실패 시 전체 참여 payload가 복원되어 최초 수령 경로를 다시 실행합니다.
 
 ### 교관·은퇴기록의 충성도 폐기 (2026-09-11 재검토)
 

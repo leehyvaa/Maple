@@ -15,14 +15,18 @@ script ObjectiveProgressLogic extends Logic
 		achievementData.cycleReset = achievementData.cycleReset or { schemaVersion = 1, DAY = achievementData.resetAtUtcMs or 0, WEEK = 0 }
 		for _, cycle in ipairs({ "DAY", "WEEK" }) do
 			local cycleStart = self:CycleStartUtcMs(cycle, now)
-			if (questData.cycleReset[cycle] or 0) < cycleStart or (achievementData.cycleReset[cycle] or 0) < cycleStart then
+			-- Dirty saves can persist these domains independently; a stale peer cannot reset current claims.
+			local resetQuests = (questData.cycleReset[cycle] or 0) < cycleStart
+			local resetAchievements = (achievementData.cycleReset[cycle] or 0) < cycleStart
+			if resetQuests or resetAchievements then
 				for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 					if objective.cycle == cycle then
-					if objective.kind == "QUEST" then questData.quests[id] = nil else achievementData.achievements[id] = nil end
+						if objective.kind == "QUEST" and resetQuests then questData.quests[id] = nil end
+						if objective.kind == "ACHIEVEMENT" and resetAchievements then achievementData.achievements[id] = nil end
 					end
 				end
-				questData.cycleReset[cycle] = cycleStart
-				achievementData.cycleReset[cycle] = cycleStart
+				if resetQuests then questData.cycleReset[cycle] = cycleStart end
+				if resetAchievements then achievementData.cycleReset[cycle] = cycleStart end
 				changed = true
 			end
 		end

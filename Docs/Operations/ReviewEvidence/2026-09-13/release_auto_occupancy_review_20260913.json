@@ -1,0 +1,125 @@
+{
+  "issue_id": "RELEASE-AUTO-OCCUPANCY-20260913",
+  "verdict": "Rejected by source/contract evidence: a CLAIMABLE auto member cannot be newly released through the reviewed server entry. No game code or test change.",
+  "scope": "GameRequestBridgeMarketLogic.RequestReleaseCharacter for an owned, hydrated account with a current AUTO_EXPLORATION CLAIMABLE job whose snapshot.memberIds contains the target and whose character runLockId may be empty.",
+  "prior_results": "Treatment admission fix and 20-scenario regression were not rerun or reopened. Prior HasActiveJobForCharacter/GetEligibility implementation evidence was reused.",
+  "evidence": [
+    {
+      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMarketLogic.mlua",
+      "lines": "25-40",
+      "fact": "Caller/bridge and bounded envelope/integer version validation, account FIFO and mutation authorization precede TransferMarketApplicationLogic.ReleaseCharacter."
+    },
+    {
+      "file": "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua",
+      "lines": "180-220,302-329",
+      "fact": "Validates eligibility before BuildMarketSnapshot, RESERVE_RELEASE or local release. Passes actual PendingJobComponent to Characters.GetEligibility. Revalidates after yielding global reservation before local commit."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua",
+      "lines": "337-342",
+      "fact": "GetEligibility derives hasActiveJob using the supplied PendingJobs component; not limited to runLockId."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
+      "lines": "230-263",
+      "fact": "CLAIMABLE is active and AUTO_EXPLORATION snapshot.memberIds contains the target, so HasActiveJobForCharacter returns true even when job.characterId is absent."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua",
+      "lines": "308-329",
+      "fact": "A hydrated, otherwise eligible target with hasActiveJob true returns CHARACTER_JOB_LOCKED; another disqualifying state may reject even earlier."
+    },
+    {
+      "file": "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua",
+      "lines": "247-290",
+      "fact": "Local commit passes PendingJobs to RemoveForMarket, then calls ReleaseCharacterLinks before enqueue/payout. Failed lower guards roll back the local UoW and cancel the reservation."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua",
+      "lines": "254-299",
+      "fact": "RemoveForMarket checks version/min roster and target run lock plus PendingJobs occupancy before table.remove/dataVersion/payload replacement. Its completed-action branch is no-op, not removal."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
+      "lines": "267-293",
+      "fact": "ReleaseCharacterLinks also rejects active occupancy before mutating instructor assignments."
+    },
+    {
+      "file": "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua",
+      "lines": "96-129,304",
+      "fact": "Earlier ReconcileReleaseOutbox may recover unrelated previously committed listings/outbox. Rejection of the current target does not mean the entire entry performs no reconciliation/storage."
+    }
+  ],
+  "reachability": [
+    "Authenticated request can reach ReleaseCharacter; the absence of a UI guard is irrelevant to server eligibility.",
+    "If CLAIMABLE membership exists at initial validation, no current target snapshot reservation, character removal or new payout follows.",
+    "If occupancy appears by post-reservation validation, server cancels the reservation and returns the eligibility code before local removal.",
+    "The local removal/link boundaries carry their own active-job checks. Native CAS cancellation durability/concurrency was not executed or proved."
+  ],
+  "contract": [
+    {
+      "file": "Docs/GDD_Appendices/09_Character_Growth_Details.md",
+      "lines": "1303-1309",
+      "fact": "Explicitly forbids release of characters locked by current exploration/squad/equipment/treatment/promotion; valid release removes the roster member and pays a fixed system reward."
+    },
+    {
+      "file": "Docs/GDD_Appendices/02_DB_Table_Spec.md",
+      "lines": "158-160 (after treatment note)",
+      "fact": "Common occupancy contract includes PendingJobs/ActiveRun."
+    },
+    {
+      "file": "Docs/GDD_Appendices/07_Screens_User_Flows.md",
+      "lines": "279-285",
+      "fact": "Release confirmation cleans eligible roster/links and lists the character; cleanup is not an exception to active-run restrictions."
+    },
+    {
+      "file": "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+      "lines": "1927-1928",
+      "fact": "Reservation/local removal+outbox/activation are separate durable steps."
+    }
+  ],
+  "validation": {
+    "kind": "Code and contract analysis only",
+    "new_tests": 0,
+    "new_game_changes": 0,
+    "document_impact": "None; existing explicit release prohibition and implementation agree.",
+    "limits": [
+      "No Maker, native global/user storage, RPC scheduling, actual reconnect or local release regression run.",
+      "No claim that unrelated old-outbox reconciliation is mutation-free.",
+      "Existing treatment tests are not represented as ReleaseCharacter execution evidence."
+    ]
+  },
+  "independent_review": {
+    "agent": "/root/fragment_contract_check",
+    "scope": "Release-specific GDD prohibition, outcome and recovery contract; no files changed or tests run."
+  },
+  "reopen": "Changed eligibility or required PendingJobs argument; new raw entry bypassing these checks; a concrete release of an active member; native counterexample affecting the stated code ordering.",
+  "next_action": {
+    "target": "GameRequestBridgeCharacterLogic.RequestSetGrowthPolicy",
+    "action": "If still unreviewed, trace PendingJobs occupancy and snapshot-vs-live ownership for changing growth policy of a CLAIMABLE auto member; decide whether the mutation conflicts with current settlement behavior before adding any guard."
+  },
+  "sha256": {
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMarketLogic.mlua": "c938e0c79e8d6122709992bcb357d55574f94b42cf84c4d7ffdea9f8b91d8759",
+    "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua": "d8cbbe6385417d8b4560500ef6dfa4d7245f370dab134f78b7f6ec263e695f2a",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "11c56dbe1dbc8063ddc5180074e8a4f37860d3672950da5660ed3684e49b1a22",
+    "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua": "2ec821893b07c341319eaae66675bb4df3ce7837fd292fb305e1a82959538d9b",
+    "Docs/GDD_Appendices/09_Character_Growth_Details.md": "df03e82e80562c515fe831f91c9988e9a1b7aa8e20c4242af3d277ff32eb6bbc",
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md": "56d76bf177d332a8873f9e72040a3499c205fa3d7df13d7aa47b217ca3c5d5fe",
+    "Docs/GDD_Appendices/07_Screens_User_Flows.md": "1e70de3624ff461b9e13e59aeff32c9d486d497938e482e852cd9ead8fdf2ea9",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311"
+  },
+  "verified_at_utc": "2026-09-12T23:28:31.728319+00:00",
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "starting_changed_paths": 36,
+  "evidence_chunks": [
+    "89857d",
+    "de90b4",
+    "e4ea7f",
+    "af57fc",
+    "a34411"
+  ]
+}

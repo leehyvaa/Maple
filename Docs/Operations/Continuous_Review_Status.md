@@ -1,12 +1,20 @@
 # 연속 검토 상태
 
-## 최신 판정 — 2026-09-13
+현재 판정과 다음 행동은 [Control](Continuous_Review_Control.md)을 따른다. 이 파일은 누적 이력이므로 필요한 문제 ID의 절만 읽는다. 문서 위치·기록 기준은 [운영 문서 안내](README.md)에 있다.
 
-**`UNSTAGED-REVIEW-20260913`: 완료(DONE). 시작 시 미스테이지/미추적 39개 파일의 변경을 검토하고 타당한 수정을 유지했다. 새 일반 탐험이 리그 정산 복구 근거를 덮는 누락을 보완하고 로컬 회귀 61개·Maker 서버 검사 10개를 확인했다. [최종 검토 보고서](Unstaged_Change_Review_20260913.md)의 저장 경계와 검증 범위를 따른다. stage·commit은 하지 않았다. 아래 과거 “다음 조사”를 동일 작업 재개 지시로 사용하지 않는다.**
+## 초기 종결 요약 — 2026-09-13 (누적 이력)
+
+**`MAIL-CAMPAIGN-REVOKE-20260913`: 코드·로컬 검증 종결, 엔진 검증 대기. 전역 철회 후 계정 저장 실패·재접속 조회 장애를 거치면 철회 우편이 25 gold를 지급하는 반례를 재현했다. 최신 조회 실패를 필수 로그인 훅 실패로 전달하도록 최소 수정했다. 캠페인 11개 고유 사례·기존 로그인 11개 통과. 상세 전후 실행과 다음 행동은 아래 동명 절·Control을 따른다.**
+
+**`MAIL-PERSONAL-ACK-20260913`: 코드·로컬 검증 종결, 엔진 검증 대기. 로컬 배송 저장 후 전역 ACK 실패 사이에 템플릿이 비활성화·제거되면 큐가 정리되지 않는 결함을 재현하고 영수증 검사 순서를 최소 수정했다. 새 회귀 8개·기존 우편 회귀 7개 통과. 최신 근거는 아래 동명 절과 Control을 따른다.**
+
+**`MAIL-WORKING-COPY-NORMALIZATION-20260913`: 코드·로컬 검증 종결, 엔진 검증 대기. 우편 조회와 명령 사본의 구버전 정규화 차이를 최소 수정하고 전후 회귀 7개를 확인했다. 최신 근거와 다음 행동은 Control 및 아래 동명 문제 절을 따른다.**
+
+**`UNSTAGED-REVIEW-20260913`: 완료(DONE). 시작 시 미스테이지/미추적 39개 파일의 변경을 검토하고 타당한 수정을 유지했다. 새 일반 탐험이 리그 정산 복구 근거를 덮는 누락을 보완하고 로컬 회귀 61개·Maker 서버 검사 10개를 확인했다. [최종 검토 보고서](Reviews/2026-09-13/Unstaged_Change_Review_20260913.md)의 저장 경계와 검증 범위를 따른다. stage·commit은 하지 않았다. 아래 과거 “다음 조사”를 동일 작업 재개 지시로 사용하지 않는다.**
 
 **`NPC-CMD-NORMALIZATION-20260913`: 완료(DONE). NPC 명령 정규화 결함의 수정·로컬 회귀·Maker 서버 검증·문서 갱신을 마쳤다. 다음 루프의 진행 중 작업으로 이월하지 않는다.**
 
-- 먼저 [현재 검토 제어 기록](Continuous_Review_Control.md)을 읽는다. 상세 근거는 [완료 보고서](NPC_Command_Normalization_Review_20260913.md)에 있다.
+- 먼저 [현재 검토 제어 기록](Continuous_Review_Control.md)을 읽는다. 상세 근거는 [완료 보고서](Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있다.
 - 아래 2026-09-12의 환경 차단·NPC “미확정”·“다음 조사” 문구는 당시 이력이다. 이번 완료 범위의 현재 차단 사유나 재개 명령으로 사용하지 않는다.
 - 목표 캐시 활성화는 별도 보류 최적화다. 명령 정규화 완료를 이유로 pending NONE 차단을 해제하거나 캐시 조사를 다음 필수 작업으로 자동 이월하지 않는다.
 - 새 회귀 실패, 관련 명령 계약을 바꾼 코드 변경, 사용자의 구체적 재현이 있을 때만 해당 근거를 기록하고 이 항목을 다시 연다. 채팅·루트 변경이나 문맥 축약 자체는 재검토 사유가 아니다.
@@ -53,9 +61,9 @@
 |---|---|---|
 | 세션 `2026-09-12-2c0503d3` | 당시 Core 신원 확인 실패로 저장소 접근과 실제 검토를 시작하지 못함 | 이번 회차에서는 접근 성공. 당시 실패를 현재 상태로 보고하지 않음 |
 | 세션 `2026-09-11-963235e3` 및 `Meaningful_Code_Review_Followup_20260911.md` | Bridge 종료 경계, 강제 이동의 활동 상태 검사, 리그 정산 대상 검사와 저장 경계 등 후속 작업을 보고함 | 이후 롤백 기록이 존재하므로 이 세션의 최종 답변만으로 현재 동작을 판단하지 않음 |
-| [Unstaged_Change_Review_20260912.md](Unstaged_Change_Review_20260912.md) | 수동 보상 수령 후 별도 League UoW 저장 실패 시 `CLAIMED` run과 열린 경기의 조합으로 `LEAGUE_MATCH_ALREADY_OPEN`이 발생하는 회귀를 재현했고, `ApplyMatchSettlement`를 당시 HEAD와 동일하게 복원했다고 기록함 | 실패 뒤 상태 복원만 검사한 시험은 실제 재진입 가능성을 증명하지 못함. 재수정 시 claim → 정산 → 재진입 → ACK 전체 계약을 확인해야 함 |
+| [Unstaged_Change_Review_20260912.md](Reviews/2026-09-12/Unstaged_Change_Review_20260912.md) | 수동 보상 수령 후 별도 League UoW 저장 실패 시 `CLAIMED` run과 열린 경기의 조합으로 `LEAGUE_MATCH_ALREADY_OPEN`이 발생하는 회귀를 재현했고, `ApplyMatchSettlement`를 당시 HEAD와 동일하게 복원했다고 기록함 | 실패 뒤 상태 복원만 검사한 시험은 실제 재진입 가능성을 증명하지 못함. 재수정 시 claim → 정산 → 재진입 → ACK 전체 계약을 확인해야 함 |
 | 같은 롤백 보고서 | 대상 일치 검사, ACK 저장·재시도, 충전 중복 방지는 유지. 최종 Maker 빌드 오류 0·경고 15, 호스트 검사 22묶음 중 21통과. 단일 호출 종합 진단은 시간 초과였고 후속 검사를 별도로 실행함 | 과거 측정이며 이번 HEAD의 빌드 성공이나 전체 검증 통과로 표기하지 않음 |
-| [Exploration_Minigame_Review_20260912.md](Exploration_Minigame_Review_20260912.md) | 미니게임 입력 연결·한국어 문구 결함 수정, 중복 입력·오래된 콜백·화면 이탈 후 타이머 정리 등의 검증을 기록함 | 임시 클라이언트 활동으로 시험하고 서버 점수 전송 전에 차단했으므로 실제 계정의 보상 지급·저장까지 이어지는 종단 검증은 미수행 |
+| [Exploration_Minigame_Review_20260912.md](Reviews/2026-09-12/Exploration_Minigame_Review_20260912.md) | 미니게임 입력 연결·한국어 문구 결함 수정, 중복 입력·오래된 콜백·화면 이탈 후 타이머 정리 등의 검증을 기록함 | 임시 클라이언트 활동으로 시험하고 서버 점수 전송 전에 차단했으므로 실제 계정의 보상 지급·저장까지 이어지는 종단 검증은 미수행 |
 | `git log -4` | `7d01a941` 제목에 던전 붕괴 기획 취소·차원 침략 기획 추가·미니게임 4종 개선이 명시됨. 이후 `c541f1c0`, `2c3c6670` 존재 | 커밋 제목은 변경 단서일 뿐 현재 구현 증거가 아님. 과거 붕괴 강제 이동 후보를 현재 미해결 결함으로 그대로 이월하지 않음 |
 
 ## 발견한 문제·수정·이번 회차 검증
@@ -408,4 +416,370 @@ probe는 위 authored 도메인 메서드를 실행했으며 native JSON, catalo
 
 ### NPC 명령 정규화 종결 — 2026-09-13
 
-위 후속 조사에서 미확정이던 명령 정규화는 **NPC-CMD-NORMALIZATION-20260913 / DONE**으로 종결했다. 수정 후 로컬 NPC 회귀 5개와 Maker 서버 사례 13개가 통과했고 빌드 Error 0을 확인했다. [완료 보고서](NPC_Command_Normalization_Review_20260913.md)와 [제어 기록](Continuous_Review_Control.md)에 검증 범위·원문 지문·재검토 조건을 남겼다. 새 실패나 관련 계약 변경 없이 이 조사를 재개하지 않는다. 목표 캐시 활성화는 별도 보류 최적화로 구분했다.
+위 후속 조사에서 미확정이던 명령 정규화는 **NPC-CMD-NORMALIZATION-20260913 / DONE**으로 종결했다. 수정 후 로컬 NPC 회귀 5개와 Maker 서버 사례 13개가 통과했고 빌드 Error 0을 확인했다. [완료 보고서](Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)와 [제어 기록](Continuous_Review_Control.md)에 검증 범위·원문 지문·재검토 조건을 남겼다. 새 실패나 관련 계약 변경 없이 이 조사를 재개하지 않는다. 목표 캐시 활성화는 별도 보류 최적화로 구분했다.
+
+### 우편 명령 사본 정규화 — MAIL-WORKING-COPY-NORMALIZATION-20260913 (2026-09-13 KST)
+
+- 재개 Git은 `feature/ui2` / `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, tracked/untracked 변경 0이었다. 기존 DONE 항목은 새 실패 근거 없이 반복하지 않았다. 누락 Contract는 현재 사용자 원문을 녹화 `2026-09-12-ff7f1ce9`에서 추출해 보존했다.
+- 발생 조건: GeneralMail 저장본에 구 MSW epoch 밀리초, 배열형 mails 또는 생략된 delivered/claimed 원장이 남아 있다. 기존 Hydrate는 원문을 유지하고 ValidatePayload는 GetData 캐시만 정규화하므로 정상 로드 검사 뒤에도 raw 명령 사본이 남을 수 있다.
+- 근거: `PlayerGeneralMailComponent.GetData/CreateWorkingCopy`, `GeneralMailLogic.DeliverTemplate/Read/Claim/ClaimAll`, `UtcSchedulePolicyLogic.NormalizePersistedUtcMs`를 대조했다. AccountMigrationLogic의 6개 이관 도메인에 우편이 없고 Registry의 Hydrate→Validate→Collect도 캐시 정규화 값을 원문에 게시하지 않음을 확인했다. 독립 읽기 검증 `/root/mail_contract_check`도 같은 경계를 확인했다.
+- 수정 전 실제 authored-method 실행에서 만료 우편 Read/Claim 허용, 일괄 수령의 만료 경계 포함, 만료 legacy 우편 100개로 신규 배송 차단, 배열 인덱스를 영수증 키로 기록, 명령 사본의 배열 유지, 누락 claimed nil 접근을 확인했다. 초 단위 변환 가설은 정책 원문 확인 뒤 기각했다. 실제 정책은 offset `62135596800000`을 빼는 MSW epoch ms→Unix ms 변환이다.
+- 최소 수정: 우편 Component의 기존 정규화 본문을 `NormalizeData(table resolved)`로 공유하고 GetData와 raw JSONDecode 기반 CreateWorkingCopy 양쪽에서 호출한다(소스 7행 추가·1행 교체). 조회와 명령의 해석을 맞추며 원문·읽기 캐시·독립 사본의 소유권과 기존 rollback은 유지한다. 만료 비교식·보상량·보존 기간·기획·엔진 API·데이터 값은 바꾸지 않았다.
+- 검증: `python -B tools/msw/tests/mail_working_copy_regression.py` baseline T38/`2f0882`는 7 methods 중 6에서 총 7 errors, 11.036s, exit 1. 수정 후 동일 테스트는 T3O의 background 37621 완료 결과에서 **7/7**, 11.080s, exit 0. 원문 rollback method는 baseline도 통과한 기존 보장 유지 검사다. native JSON 혼합 키의 실제 유실까지는 주장하지 않는다.
+- 같은 T3O 묶음에서 architecture contract는 scripts 542 / payloadOwners 13 / registeredScreens 30 / supportContracts 70 / failures 0, diffcheck도 exit 0. 완료 결과가 독립 작업자의 read 결과에 먼저 전달돼 root poll은 unavailable이었고, root가 세션 T3O 및 continuation으로 terminal 전체를 회수했다. 재시험하지 않았다.
+- 회귀는 실제 우편 application·aggregate, UTC, resource ledger 분류·gold writer/receipt, UoW를 실행한다. 만료/경계/미만료/철회/기수령, 한도, 사본 격리, 정상 25 gold 1회 지급, 저장본 재hydrate·중복 요청, 저장 거절의 원문 복구·재시도를 확인했다. JSON·Entity 조회·clock·feature flag·template/catalog 준비·원자 저장 응답은 명시적 로컬 port다.
+- 문서: Architecture_Guide의 현행 저장 소유권 계약에 우편 정규화를 명시했다. GDD 본문·부록·StateMachine·관련 DATA_EDIT_HERE/ASSET_EDIT_HERE를 식별자로 검색·대조했고 추가 충돌 없음. 그 외 문서 영향 없음. 하위 에이전트의 diff/회귀 QA는 추가 결함 없이 완료했으며 파일 변경·테스트 독립 재실행은 없었다.
+- 판정: **종결(코드·로컬 검증), 엔진 검증 대기**. Maker refresh/typecheck/build/play/logs, native DataStorage/JSON, 실제 네트워크·재접속, 장비/stackable 지급은 확인하지 않았다. 사용자의 환경 예외에 따라 Maker 대체 조작을 탐색하지 않았다.
+- 전후 실행·관련 SHA-256·입력/환경·port·제외 범위: [검증 증거](ReviewEvidence/2026-09-13/mail_working_copy_review_20260913.json). 재현은 [회귀](../../tools/msw/tests/mail_working_copy_regression.py). 동일 소스/의존성/입력/환경이면 재사용하고 새 반례·관련 변경이 있을 때만 다시 연다.
+- 다음 행동은 PersonalMailDeliveryLogic.Ingest의 로컬 우편 저장 성공 뒤 전역 ACK CAS 실패·재진입 경계 확인이다. 해당 경계는 이번 회귀에 포함되지 않는다. 연속 정체 0.
+
+### 개인 우편 ACK 복구 — MAIL-PERSONAL-ACK-20260913 (2026-09-13 KST)
+
+- 재개: `feature/ui2` / `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, 기존 미커밋 7개 파일을 인수·보존했다. 지침 12개 해시는 Control과 동일했으며 Foundation은 사용자 재개 예외로 복원, scripting/datastorage/verify/packages/any 원문을 필요한 범위로 로드했다. Contract §8·§9는 이번 실제 사용자 원문과 달라 해당 부분만 최신화했다. 현재 도구 목록에 `session_finish`는 없다.
+- 정상 경계 확인: `Ingest`는 로컬 우편·배송 영수증 저장을 완료한 뒤 전역 CAS를 수행한다. 기존 영수증이 capacity 검사보다 앞서므로 일반 ACK 실패·재진입, 우편함 포화, 동시 pending 추가 자체로 중복 생성·유실이 생긴다는 가설은 코드와 로컬 실행 범위에서 배제했다. 로컬 영수증은 전역 256개 receipts 압축과 별개이며 삭제 경로를 찾지 못했다(압축 실행은 미검증).
+- 확정 조건: 로컬 저장 성공 → ACK 3회 실패 → 템플릿 비활성화/제거/카탈로그 조회 불가 → 재진입. 기존 `GeneralMailLogic.DeliverTemplate`의 템플릿 검사가 영수증보다 먼저 실패해 이미 전달된 우편도 pending에 남고 64개 큐 한도에 계속 포함된다. `MailCatalogLogic.BuildCandidate`는 disabled를 정상 데이터로 허용한다. 중복 지급·우편 유실로 판정한 문제가 아니라 ACK 복구와 큐 용량 점유 결함이다.
+- 최소 수정: `GeneralMailLogic.DeliverTemplate`의 로컬 영수증 확인을 템플릿 조회 앞으로 이동했다. 기존 feature/component/ID gate 및 신규 배송의 template/capacity 검사는 유지하고, 사본이 없는 경우 false를 반환한다. 영수증 확인은 새 우편 생성·내용 덮어쓰기·추가 계정 저장 없이 true를 반환하므로 `Ingest`가 기존 ACK를 완료한다. 환영 우편과 캠페인 호출자는 반환값을 사용하지 않으며 캠페인 철회는 별도 경로다.
+- 전후 실행: `python -B tools/msw/tests/personal_mail_ack_regression.py` baseline `25361`/`be9280`는 8 methods 중 retired-template의 disabled/removed/catalog_unavailable 3 subcases에서 assertion error, 21.689s, exit 1. 나머지 7 methods는 통과했다. 수정 후 동일 파일은 `8940`/`77f5be`에서 **8/8**, 21.985s, exit 0. GeneralMail 실제 변경 때문에 기존 `mail_working_copy_regression.py`도 **7/7**, 11.386s로 재검증했다. 같은 묶음의 architecture contract failures 0, diffcheck exit 0.
+- 새 회귀는 authored Ingest·DeliverTemplate·Component·UoW·SharedStorage를 실행한다. 실제 CAS 실패 주입과 exact raw 비교 저장 port, 성공 ACK 응답 유실, 동시 추가 결과, full mailbox, 저장 거절 rollback, 신규 비활성 템플릿 차단을 확인했다. JSON·Entity·clock·catalog·account atomic save·global storage·retry wait는 로컬 대체다. 동시 Queue 호출 자체, 실제 reconnect/login, 엔진 스케줄링·write lock·불확실한 local commit은 검증하지 않았다.
+- 문서: `Architecture_Guide.md`에 영수증 우선 ACK 복구 계약을 추가했다. GDD 본문·부록·StateMachine·관련 DATA_EDIT_HERE/ASSET_EDIT_HERE 식별자 검색에서 추가 충돌은 없었다. 그 외 문서 영향 없음. 기존 정규화 코드·테스트·증거 JSON은 바꾸지 않았다.
+- 독립 읽기 QA `/root/mail_ack_contract`는 합법적인 템플릿 퇴역, 영수증/호출자 계약 및 수정·회귀 포트의 비순환성을 확인했다. 파일 변경·테스트 재실행 없음. 원본 분석은 세션의 agent 결과이며 핵심과 검증 한계는 [검증 JSON](ReviewEvidence/2026-09-13/personal_mail_ack_review_20260913.json)에 인수했다.
+- 판정: **종결(코드·로컬 검증), 엔진 검증 대기**. Maker refresh/typecheck/build/play/logs·native 저장·실제 재접속은 미실행. 마지막 새 실행 결과 `77f5be`, 상태 지문 확인 `2026-09-12T18:58:10Z`. 관련 31개 파일 SHA-256과 전체 542 mlua 집합 지문은 위 JSON에 있다. 지문 차이는 관련 diff를 확인할 단서이며 무관한 변경만으로 완료 항목을 다시 열지 않는다.
+- 다음 행동 하나: `GlobalMailCampaignLogic.Revoke → ReconcileCampaigns → SaveOnlineMail`에서 전역 철회 CAS 성공 후 온라인 계정 저장 실패·재요청/재접속 경계를 대조한다. 후보 ID `MAIL-CAMPAIGN-REVOKE-20260913`, 분석 전이며 결함으로 확정하지 않았다. 연속 정체 0.
+
+### 전역 우편 철회 재접속 복구 — MAIL-CAMPAIGN-REVOKE-20260913 (2026-09-13 KST)
+
+- 재개: `feature/ui2` / `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, 기존 미커밋 10개를 보존했다. Control의 다음 행동에서 시작했고 지침 12개 SHA-256은 `a58ec9`에서 동일 확인했다. Contract는 현재 실제 원문과 같아 변경하지 않았다. Foundation은 재개 예외로 복원하고 scripting/datastorage/verify/packages/any 원문을 로드했다. `session_finish`는 현재 도구에 없다.
+- 정상 경계: 전역 CAS 실패는 온라인 우편을 바꾸지 않는다. 온라인 저장 busy는 철회 상태를 dirty로 유지하고, 실제 transaction 실패는 `BlockUnsafeSaves`로 기존 세션을 닫는다. 전역 조회가 정상인 재접속은 미수령 우편을 철회하고 dirty로 남긴다. 기수령 보상·영수증은 유지한다. 이 경계 자체를 새 결함으로 취급하지 않았다.
+- 확정 조건: 전역 철회 CAS 성공 → 온라인 계정 저장 noncommit → 구 우편 bytes 재hydrate → 전역 조회 실패/오래된 캐시/손상 스키마. `LoadCampaigns`가 실패를 빈 레지스트리로 바꾸거나 `LoadCampaignState`가 stale 표시를 버려 필수 훅이 성공했다. 실제 `RunLogin → SupportFinalizeBootstrapSuccess`가 RequestReady를 열었고 실제 Claim이 25 gold를 지급했다. 새 회귀 baseline `89059`/`d55dc5`에서 10개 중 4개가 동일 지급 반례로 실패(17.639s, exit 1), 나머지 6개는 통과했다.
+- 최소 수정: `GlobalMailCampaignLogic`의 정상/빈 결과에 stale을 보존하고 `DeliverActiveCampaigns`에서 상태 조회 결과를 직접 확인한다. 실패·stale은 원인 로그 후 예외로 기존 GLOBAL_MAIL hook pcall/LOGIN_HOOK_FAILED에 연결한다. 정상 NotFound와 기능 off는 기존처럼 허용한다. Register/Revoke/운영 목록 조회 계약은 바꾸지 않았다. 전역 조회 장애 시 해당 로그인 시도는 종료되며 자동 재시도를 새로 만들지 않는다.
+- 전후 검증: 동일 10개 테스트 파일 SHA-256 `7a8b7157d71304c57b14861b300b102e106fdd1287fe9d62474f1a55d279aeaf`로 수정 후 10/10 통과(17.766s). 묶음 `89765`/`abbd78`에서 기존 login_hook_failure 11/11(1.654s), architecture 542 scripts / failures 0, diffcheck exit 0도 확인했다. terminal은 후속 Core patch 응답의 Background command results에 전달됐다.
+- 독립 QA `/root/campaign_revoke_contract`가 제안한 stale 빈 캐시와 정확한 실패 코드 assertion을 보강했다. 변경된 기존 4개 + 신규 1개만 `7274`/`bb0739`로 재검증하여 5/5(9.016s). 나머지 6개 test method/setup과 production은 동일해 결과를 재사용한다. 최종 **11개 고유 캠페인 사례 모두 통과**이며 새 전체 11개 일괄 실행으로 표현하지 않는다.
+- 실행 범위: authored Revoke/Get/CAS, GeneralMail·gold ledger·UoW, save coordinator의 dirty/atomic failure, 실제 GLOBAL_MAIL 등록·registry·DB 최종화. JSON/Entity/clock/template/catalog hydration/codec 수집/native 저장·timer는 명시적 로컬 port다. account transaction은 실제 noncommit 입력만 모델링했고, 나머지 로그인 hook은 no-op으로 격리했다. 전체 bootstrap/RPC/실제 재접속·published kick·MSW 예외 전파·native 동시 실행은 미검증이다.
+- 문서: Architecture_Guide와 TDD 부록18에 최신 캠페인 조회 실패 전달·로그인 종료·정상 재접속 dirty 복구 계약을 추가했다. GDD 본문/나머지 부록/StateMachine 및 Data Markdown 식별자 검색에서 추가 충돌 없음. 기획·보상 정책 변경 없음.
+- 지문: `e42ef9` / `2026-09-12T19:32:41Z`, 관련 37개 파일 및 전체 542 mlua 지문은 [검증 JSON](ReviewEvidence/2026-09-13/campaign_revoke_review_20260913.json). 이전 ACK 지문에서 달라진 관련 파일은 이번 수정한 GlobalMail/Architecture뿐이며, 완료된 ACK·우편 정규화 회귀를 불필요하게 반복하지 않았다.
+- 판정: **종결(코드·로컬 검증), 엔진 검증 대기**. 연속 정체 0. 다음 행동 하나는 `ObjectiveProgressLogic.ApplyClaim/ClaimAll`의 `ApplyCycleReset` 및 보상 저장 실패·재시도 경계를 대조하는 것이다(후보 `OBJECTIVE-CLAIM-CYCLE-20260913`, 분석 전). 기존 완료된 fact Drain/정산 전달 경계는 새 반례 없이 재개하지 않는다.
+
+### 도메인별 주기와 보상 수령 — OBJECTIVE-CLAIM-CYCLE-20260913 (2026-09-13 KST)
+
+- 재개: `feature/ui2` / `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, 기존 변경 14개 보존. `/dungeonexplorers` = `C:\DungeonExplorers` 확인. Control의 다음 행동에서 시작했고 지침 12개 SHA-256 동일(`b83332`), Contract는 현재 원문과 같아 보존했다. 이번 도구에는 session_finish가 있어 구현 후 최종 검증 전에 호출하여 HELD를 받았다.
+- 정상 계약: Claim/ClaimAll은 보상·영수증·진행 상태를 UoW로 함께 저장한다. 저장 전 실패는 bytes·캐시 복구 후 재시도 가능하며, 실제 transaction 응답 불확실성은 SaveCoordinator가 readiness를 내려 차단한다. 후자는 읽기 전용 계약 확인이다. 일반 dirty 저장은 `PlayerSaveCoordinatorComponent.WriteDirtyAndWait`의 BatchSetAndWait 및 성공 key별 acknowledge라 주기 marker의 동일성을 보장하지 않는다. `UserDataStorage.d.mlua`의 Batch/Transact 반환 계약도 대조했다.
+- 확정 입력·결과: QuestProgress의 주기는 현재, DAILY_REWARD_40은 CLAIMED, activity facts는 현재 게임일 50점이며 AchievementProgress.DAY만 이전인 유효 payload. 기존 ApplyCycleReset의 OR 조건이 현재 퀘스트까지 삭제하고 RefreshMilestones가 수령 가능 상태를 다시 만들어 500 gold를 재지급했다. Claim/ClaimAll × Unix/engine epoch에서 같은 반례를 얻었다. 불일치 상태를 직접 Hydrate했으며 native 부분 저장→재접속 전체를 재현했다고 주장하지 않는다.
+- 수정: `ObjectiveProgressLogic.ApplyCycleReset`의 각 cycle에 resetQuests/resetAchievements를 계산하여 해당 도메인의 rows 삭제와 marker 갱신만 허용한다. 현재/미래 marker와 현재 수령 상태를 보존하며 정상 DAY/WEEK 경계·보상·카탈로그·스키마는 유지한다. 신규 API·저장 호출·게임 기획 변경 없음.
+- 실행: 최초 harness 전체 method 로드의 ApplyConditionValue 변환 오류는 테스트 범위 문제로 처리하여 실제 사용하는 claim/projection method만 로드했다. baseline `52703`/`058d0f`에서 정상 3 methods 통과 및 재지급 4 subcases 실패(6.687s); 도메인 독립 method 추가 후 해당 method만 `84256`/`2c8e34`에서 4 subcases 실패(1.739s). 수정 후 최종 전체 `91925`/`30b6f2`: **5 methods / subtest 포함 12 scenarios 통과**, 8.258s. `44235`/`ae0874`: architecture 542 scripts / failures 0, diffcheck exit 0.
+- 검증 범위: authored catalog CSV 로더·reset/projection/claim·ledger·payload·UoW 실행. 단건/모두 받기, 2 epoch, 반복 snapshot, 경계 직전/정각/새 날 보상, exact rollback·캐시 폐기·재시도·hydrate 후 중복 차단 확인. JSON/Entity/clock/catalog hydration/atomic save는 로컬 port. saveFails는 저장 전 거절이며 불확실 ACK는 실행하지 않았다. WEEK 및 주기형 업적은 합성 입력, 새 날 earned facts는 직접 공급했다. outbox 전달·native DataStorage·RPC·Maker refresh/typecheck/build/play/logs는 미검증.
+- 문서: DB 명세 부록02에 도메인별 cycle marker 소유권을 추가하고 StateMachine_Matrix의 일일 초기화 조건을 구체화했다. GDD·Architecture·TDD·보상 부록·관련 DATA_EDIT_HERE/ASSET_EDIT_HERE의 식별자 검색에서 추가 충돌은 없었다. 그 외 문서 영향 없음.
+- 독립 읽기 QA `/root/objective_claim_contract`: UoW rollback·불확실 ACK 차단·Batch 부분성공과 수정 guard의 적용 범위, 테스트가 guard를 재구현하지 않음을 확인했다. 파일 변경/실행 없음. 결과는 [검증 JSON](ReviewEvidence/2026-09-13/objective_claim_cycle_review_20260913.json)에 저장했다. 이 JSON에 47개 관련 파일·전체 542 mlua 지문 및 실행/대체 경계가 있다(`2026-09-12T20:02:26Z`). 이전 캠페인 검증의 37개 파일은 모두 동일하여 기존 완료 회귀는 재사용했다.
+- 판정: **종결(코드·로컬 검증), 엔진 검증 대기**. 연속 정체 0. 다음 행동은 ApplyClaim 자격 검사 전 공유 캐시 변경이 조기 반환 뒤 BuildSnapshot·저장에 미치는 영향의 추적이다. 이는 미확정 후보이며 이번에 수정한 도메인별 reset·완료된 rollback을 새 근거 없이 다시 조사하지 않는다.
+
+### 거절된 수령의 캐시 계산 경계 — OBJECTIVE-CLAIM-CACHE-20260913 (2026-09-13 KST)
+
+- 사용자가 앱의 도구 상세 포함 설정을 끈 뒤 지시한 Control의 다음 단위에서 재개했다. branch/HEAD 동일, 기존 19개 미커밋 변경 보존. 완료된 주기 reset·수령 rollback 회귀는 반복하지 않았다.
+- 새 코드 근거: ApplyClaim은 공유 GetData→ApplyCycleReset→RefreshMilestones 뒤 OBJECTIVE_NOT_COMPLETABLE 등으로 Begin 전에 반환할 수 있다. 출석 처리 완료·pending 없음이면 GetObjectives의 OnAccountLogin/Drain도 게시하지 않고, 후속 BuildSnapshot은 이미 계산된 캐시에서 reset/refreshed=false로 Store를 생략한다. 이 경계는 UoW rollback으로 보호되는 것이 아니다.
+- 판정: **선정한 진행 유실·오지급 가설 기각**. 조기 반환 전 변경은 기존 facts·진행 rows·core와 주기로 재구성되는 계산이다. 실제 수령 상태·보상 변경은 Begin 이후이며 두 progress Store와 Commit을 거친다. 새 fact의 정상 적용·기존 출석 receipt 보정에도 명시적 Store가 있다는 소스 계약을 대조했다. 모든 입력·저장 실패가 안전하다는 일반 증명으로 확대하지 않는다.
+- 새 실행: `python -B tools/msw/tests/objective_claim_cache_regression.py`, `95202`/`8d368c`, **3/3**, 5.735s, exit 0. 캐시에만 row가 생긴 미완료 거절→실제 OnAccountLogin/빈 Drain/BuildSnapshot의 Store 생략을 확인한 뒤 원본 재hydrate의 공개 snapshot과 비교했다. 후속 유효 수령·저장본의 facts/CLAIMED·재수령 차단, 새 날 자동 포인트 거절의 reset 재계산, legacy 출석+기존 receipt의 warm skip/cold UoW 보정도 확인했다.
+- 테스트 범위: 기존 cycle 테스트의 setUp만 재사용하고 그 완료된 테스트들은 실행하지 않았다. production/harness 변경 없음. JSON·Entity·시각·catalog hydration·atomic save는 명시적 local port. snapshot 동등성은 모든 내부 필드·dirty 세대 동등성을 뜻하지 않는다. receipt 없는 신규 로그인·새 fact 전달·RPC/codec/native 저장·Maker refresh/typecheck/build/play/logs·실제 재접속은 미실행이다.
+- 확인된 문서 불일치 수정: Architecture_Guide, 부록17 Runtime_Implementation_Contract, 부록18 TDD에 사본 API 제공과 전체 호출자 전환 완료를 구분하고 현재 ObjectiveProgressLogic의 파생 캐시/Store/UoW 경계를 적었다. 현재 구현 사실의 정정이며 기획 의도·코드 변경은 없다. GDD 본문·다른 부록·StateMachine·Data Markdown 검색에서 추가 충돌 없음.
+- 독립 QA `/root/objective_claim_contract`는 캐시만 바뀐 실제 경로 및 테스트의 실제 메서드 실행을 확인했고 판정 범위를 공개 snapshot·선정된 facts/수령 상태로 제한했다. 작업자 파일 변경/실행 없음. 상태 지문과 한계는 [검증 JSON](ReviewEvidence/2026-09-13/objective_claim_cache_review_20260913.json)에 인수했다. 기존 47개 지문 중 45개 동일, 달라진 2개는 이번 문서이며 전체 542 mlua 지문은 동일하다. 첫 집계의 문자열 정렬 차이는 WindowsPath 정렬로 대조해 소스 변경이 아님을 확인했다.
+- 연속 정체 0. 재개 조건은 durable 데이터에서 복원 불가능한 구체 입력 또는 파생 캐시만 소비하고 progress 게시를 생략하는 새 fact/보상 경로다. 다음 행동은 `SkillEquipmentApplicationLogic.DismantleEquipment → PlayerInventoryComponent.DismantleEquipment`의 장착/버전 검사·보상/저장 실패 경계 대조이며, 후보 `INVENTORY-DISMANTLE-COMMIT-20260913`는 아직 분석 전이다.
+- 최종 확인: `df2ca6` diffcheck exit 0, `dc0ef5` 관련 53개 지문 일치·542 mlua 동일·Control 72행·총 22개 변경·staged 없음. session_finish HELD 뒤 후속 장비 분해 검토 지시를 수신했으며, 이 항목은 종결하고 해당 다음 단위로 진행한다.
+
+### 장비 분해 거절·복원·재시도 — INVENTORY-DISMANTLE-COMMIT-20260913 (2026-09-13 KST)
+
+- Control의 다음 단위를 후속 지시로 수행했다. branch/HEAD 동일, 직전 미커밋 22개 보존. any 규정 전문을 먼저 재조회했으며 타입 변경 없음. 기존 캐시/주기 완료 검사는 반복하지 않았다.
+- 정상 경계의 새 근거: RequestDismantleEquipment(BridgeCharacter 362–373)는 caller/envelope/integer 검사 뒤 직렬화·인가 경로로 진입한다. Inventory 287–321의 분리된 사본에서 duplicate/action 일치 → version → 존재/귀속/잠금/장착 검사 후 330–343에서만 삭제·영수증을 게시한다. 슬롯 참조 또는 boundCharacterId 하나만 장착을 나타내도 거절한다. UoW 시작 이후여도 이 거절은 사본을 버리므로 참가 payload가 바뀌지 않는다.
+- 보상·저장 실패: Application 529–555는 Inventory/Resources를 함께 UoW에 넣고, 지급 실패는 Rollback, Commit 실패는 UoW 98–102의 원문 복원을 거친다. SaveCoordinator 305–310의 native 오류/불완전 ACK는 DBManager 557–565로 readiness를 닫는다. 저장 전 확정 거절의 재시도는 실행했고, 불확실 native 저장 후 차단·실제 재접속은 소스 계약만 확인했다.
+- 확정 결함: 정상 분해 원자 저장 후 다른 일반 재화 작업 64건이 분해 지급 receipt를 FIFO에서 제거한다(정책 CSV). Inventory는 최근 분해 50건 기준이라 같은 요청의 분해 receipt가 남는다. Inventory duplicate 응답의 rewards를 Application이 다시 AddWalletOnce에 전달해 추가 보상을 지급·저장했다. 동일 item/action의 version 검사가 duplicate 뒤인 것도 확인했다. 실제 AddGoldOnce로 eviction을 유발했으며 receipt를 직접 삭제해 만든 반례가 아니다.
+- 최소 수정: SkillEquipmentApplicationLogic.DismantleEquipment의 거절 반환 조건에 `result.duplicate == true`를 추가(설명 주석 포함 +3/−1). 완료 분해는 기존 성공 결과만 반환한다. 최초 삭제·보상/영수증 원자 저장·실패 복원·금액·기획은 유지한다.
+- 실행: 최초 fixture 준비의 정책 CSV 컬럼명 오류(`35841`/`425587`)는 앱 실행 전 오류로 구분해 실제 policyKey/numberValue로 고쳤다. 수정 전 `31427`/`aa56b3`: 5 methods 중 정상 4개 통과, eviction warm/reload 2 subcases가 재지급으로 실패, 7.456s. 동일 test SHA-256 `f5ffc8e1f6496bee5c09cfed610bf362d4b40b6099f5b1096d7bcbcff56e7e83`로 수정 후 `9023`: **5 methods/11 scenarios 통과**, 7.481s. 결과는 작업자 read `TAE`의 background 출력으로 먼저 전달돼 같은 기록의 continuation에서 회수했다. unavailable write_stdin 때문에 테스트를 재시작하지 않았다.
+- 대조: stale version·슬롯 장착·bound 장착·잠금·각인 대기·귀속 거절 6사례, 같은 action/다른 장비 거절, wallet 범위 오류 후 장비 복원·재시도, 저장 전 실패의 양쪽 exact bytes/캐시 폐기·저장본 보존·재시도, eviction 후 warm/reload 재전송을 확인했다. `18643`/`f71b03` architecture 542 scripts/13 payloadOwners/30 screens/70 supportContracts/failures 0 및 diffcheck exit 0.
+- 검증 한계: actual Application/Inventory/Resource writer/Support/UoW 본문을 실행했다. CSV 기반 catalog hydration·Entity·JSON·client snapshot·atomic storage는 local port이며 catalog loader 검증·full character payload는 제외했다. 64회 AddGoldOnce 후 Resources 1회 저장이며 64개 native transaction이 아니다. Maker refresh/typecheck/build/play/logs·RPC scheduling·native timeout/late commit/실제 재접속은 미실행이다.
+- 문서: 경제 부록12 분해 규칙과 Architecture_Guide의 저장 계약에 완료 분해 재지급 차단을 반영했다. GDD 본문·다른 부록·StateMachine·관련 DATA_EDIT_HERE/ASSET_EDIT_HERE 식별자 검색에서 추가 충돌 없음. 기존 문서 hunk와 다른 미커밋 변경을 보존했다.
+- 읽기 QA `/root/objective_claim_contract`: 수정/test의 필수 누락 없음, 별도 비원자 legacy 복구 계약 없음. 확인한 도입 버전 d3bd1f80도 saveAll 원자 저장이며 전체 과거 운영 데이터 검증으로 확대하지 않는다. 파일 변경/실행 없음. 전후 실행·한계·29개 관련 해시·전체 mlua 지문은 [검증 JSON](ReviewEvidence/2026-09-13/inventory_dismantle_review_20260913.json), 지문 시각 `2026-09-12T20:48:48Z`.
+- 판정: **코드·로컬 검증 종결, 엔진 검증 대기**. 연속 정체 0. 다음 행동은 보호 정제 `ApplyEngravingRefine`의 비용 선차감·inventory duplicate·저장 실패 재시도 경계 확인(`ENGRAVING-REFINE-RETRY-20260913`, 분석 전). 새 관련 변경·반례 없이 이번 분해와 앞서 완료한 항목을 재개하지 않는다.
+- 후속 최종 확인 `1c1567`: 관련 29개 해시 일치, 테스트는 baseline/수정 후 동일, 전체 542 mlua 중 직전 캐시 단위 이후 변경은 이번 SkillEquipmentApplicationLogic 하나뿐이다. 5개/11사례 결과를 재사용했다. Control 73행, 총 미커밋 26개, staged 없음, diffcheck exit 0. 완료 분해/영수증 식별자로 live GDD·Architecture·StateMachine·Data Markdown을 다시 좁게 대조했다. StateMachine의 공간 확보 후 정산 재개, starter 분해 금지, TDD 요청 guard, Data의 WALLET/보존 정책은 현재 구현과 일치해 추가 문서 영향 없음. 미래 계획·과거 기록은 변경하지 않았다.
+
+### 보호 정제 완료 요청의 비용 재차감 — ENGRAVING-REFINE-RETRY-20260913 (2026-09-13 KST)
+
+- Control의 다음 대상을 이어갔다. `/dungeonexplorers` = `C:\DungeonExplorers`, branch `feature/ui2`, HEAD `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, 시작 미커밋 26개 보존. 지침 12개 해시를 `9bf136`으로 대조했고 동일 Foundation은 사용자 재개 예외로 복원했다. any 원문 선조회, 타입 변경 없음.
+- 확정 조건: 보호 정제 완료 뒤 다른 일반 재화 작업 64건이 Resources의 `refine-protect:<action>`을 정리해도 Inventory의 완료 기록은 남는다. Application의 선차감→Inventory 중복 반환→goldResult.mutated 저장 순서 때문에 추가 10,000 메소와 대원 장비 버전이 반영될 수 있었다. 잔액 부족이면 완료 요청에 GOLD_LOW를 반환했다. 같은 ID의 비보호→보호 재전송도 정제 없이 비용을 차감했다.
+- 근거: BridgeCharacter `RequestApplyEngravingRefine`→Support `RunRequest`/`DispatchMutation`→`ValidateCaller`는 소유권·입력·직렬화·속도만 검사해 완료 ID 재진입이 가능하다. InventorySupport `BuildApplyEngravingRefine`는 appliedOps를 버전보다 먼저 확인한다. ResourceSupport `SupportIndexAppliedOperation`과 정책 CSV는 일반 영수증 64개를 유지하고 해당 비용은 pin 대상이 아니다. UoW→DBManager→Coordinator→`UserDataStorage.TransactSetAndWait` 계약상 최초 정제/비용은 원자 저장이다.
+- 최소 수정: `SkillEquipmentApplicationLogic.ApplyEngravingRefine`에서 Inventory 결과를 비용 앞에서 확인하고, 성공하되 mutated=false이면 즉시 반환한다. 신규 정제 비용 부족은 UoW rollback으로 Inventory도 복원한다. 기존 저장 실패 복원·정제석·보호 티어/금액은 유지했다. 기존 분해 hunk는 그대로 보존했다.
+- 수정 전 실행 `33832`/`86d818`: 정상 3 methods 통과, 영수증 정리 warm/reload×충분/부족 잔액 4사례와 보호 옵션 변경 1사례가 실제 Lua assertion에서 실패, 7.786s. 앞선 `1019`는 fixture CSV 컬럼명 오류로 앱 동작을 실행하지 못한 준비 실패이며 결함 재현으로 세지 않는다.
+- 수정 후 동일 test SHA-256 `10a142777582916a049b1eb828bbdc9d9c28ff8fc68ce0185590f8943bd31aeb`, `25332`: **5 methods/18 scenarios 통과**, 7.806s. 완료 출력은 세션 `2026-09-12-a6dc5efe`의 `T2Y` read background에 전달되어 session.read continuation으로 회수했다. 같은 배치 architecture는 542 scripts/13 payloadOwners/30 screens/70 supportContracts/failures 0, diffcheck exit 0. 완료된 이전 회귀는 반복하지 않았다.
+- 검증 범위: 정상 보호/비보호·즉시 중복, 저장 전 실패와 모든 참여 payload exact bytes/저장본 보존·재시도, stale/잠금/각인대기/빈 소켓/정제석 부족/잘못된 소켓/없는 장비/골드 부족/저장 중 거절, 실제 AddGoldOnce 64회 뒤 재전송을 확인했다. 골드·정제석·각인 옵션/티어·장비 버전·저장/추첨 횟수를 대조했다.
+- 관찰 가능한 순서 차이: 새 요청의 골드 부족은 Inventory 검사/추첨 뒤 복원되고, Inventory 오류가 함께 있으면 해당 오류가 먼저 반환된다. 완료 요청은 추첨하지 않는다. 상태/비용/정제 규칙 변경은 없다. local JSON/Entity/client snapshot/catalog hydration/atomic save와 결정적 RNG 입력을 사용했으며, 실제 native ACK·RPC·Maker refresh/typecheck/build/play/logs·재접속은 미실행이다. 64회 재화 메서드 후 Resources 1회 저장이며 native 거래 64회가 아니다.
+- 문서: 성장 부록09·경제 부록12·Architecture_Guide에 원자 저장/완료 비용 차단/실패 복원을 반영했다. 다른 GDD·StateMachine·DATA_EDIT_HERE/ASSET_EDIT_HERE는 식별자 검색상 추가 충돌 없음. 기획·CSV·과거 기록 변경 없음. 독립 읽기 QA `/root/refine_contract_check`는 호출 도달/원자 저장 계약과 수정/회귀의 중대한 누락 없음을 확인했다. 파일 변경·테스트 실행은 주 에이전트만 수행했다.
+- [검증 JSON](ReviewEvidence/2026-09-13/engraving_refine_review_20260913.json), 지문 시각 `2026-09-12T21:21:01Z`, 관련 38개 SHA-256과 전체 542 mlua 지문 기록. 직전 완료 지문을 복원 대조해 실제 source 변경은 Application 하나임을 확인했다. 정체 0. 코드·로컬 검증 종결/엔진 대기이며, 재개 조건은 관련 변경·새 반례·검증 결함이다. 다음 독립 후보는 `ExchangeSkillFragments` 비용/중복/저장 실패 경계(`SKILL-FRAGMENT-EXCHANGE-20260913`, 분석 전).
+- 최종 대조 `778edb`: 관련 38개 지문 일치, 전체 542 mlua 동일, 전후 test 동일, 총 미커밋 29개 모두 미스테이지, diffcheck exit 0, Control 74행. session_finish HELD 이후 남은 검증·문서 정리를 완료했으며 후속 지시/RELEASED를 기다린다.
+
+### 스킬 파편 교환 실패 경계 검토 — SKILL-FRAGMENT-EXCHANGE-20260913 (2026-09-13 KST)
+
+- 기존 Control의 다음 대상을 이어갔다. 시작 branch `feature/ui2`, HEAD `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, 미커밋 29개 보존. `50523d` 지침 12개, `abbc25` 직전 관련 38개 및 전체 542 mlua 지문 동일. 게임 코드 수정 없음.
+- 새 코드 근거: Application 107~144행→Inventory 366~406행은 완료 receipt를 버전/잔액보다 먼저 확인하고, 검증 후 인벤토리 작업 사본에 비용·스킬석·receipt를 함께 게시한다. UoW 70~104행은 실패 시 모든 참여 payload를 RestorePayload로 복원한다. Bridge FIFO는 완료 ID를 제거하지 않아 재전송이 실제 Application에 도달할 수 있다.
+- 새 실행 `python -B tools/msw/tests/skill_fragment_exchange_regression.py`, `6406`/`07cc81`: **4 methods/25 scenarios PASS, 6.188s**. 등급×정식/별칭 8, 거절 11, 저장 전 실패 복원/재시도 4, 완료 중복 즉시/재수화 2. 비용·지급·영수증·payload·held cache·저장 횟수로 가설을 기각했다. 실제 authored 본문을 실행하며 CSV hydration/JSON/Entity/snapshot/atomic save는 local port. native 불확실 ACK·RPC·coordinator dirty 재처리·Maker·실제 재접속 미실행. 중복 응답 code/version은 실행 assertion 밖이다.
+- 문서 수정 전 근거: SkillGradeEconomyData.csv 2~6행, 경제 부록12 217·540~549행, 부록13 207행이 일반/희귀/영웅/전설 6/8/10/12 교환을 확정한다. 성장 부록09 453·1285행 두 곳만 일반~전설로 정정했다. 현재 동작 설명이며 기획·미래 계획·과거 기록은 변경하지 않았다. 역치환 검증 `3146e1`이 시작 SHA-256과 일치해 기존 정제 문구를 포함한 나머지 내용 보존을 확인했다.
+- [검증 JSON](ReviewEvidence/2026-09-13/skill_fragment_exchange_review_20260913.json), `2026-09-12T22:41:41Z`/`c76582`: 관련 44개 해시, 542 mlua 지문과 시험 원문 동일성, 시작 변경 보존 기록. 25사례 실행을 재사용하고 전체 architecture/과거 회귀를 반복하지 않았다. 독립 읽기 QA `/root/fragment_contract_check`가 요청 도달·시험 판정 범위를 확인했으며 파일 수정/실행 없음.
+- 판정: **코드 가설 기각, 문서 정정 종결**. 은퇴/출정 상태의 계정 교환 허용 여부는 명시 계약이 없어 임의 제한하지 않았다. 정체 0. 다음 독립 경계는 `UseMasteryStones`의 spends 입력·부분 실패이며, 이번 항목은 관련 변경·새 반례·검증 결함만 재개한다. session_finish HELD 후 문서 마무리 후속 지시를 수행했다.
+- 최종 정합성 `85f064`/`2026-09-12T22:44:03Z`: 관련 44개 지문 일치, 시험 입력/하네스 변경 없음, Status 기존 내용의 prefix SHA-256 일치, 미커밋 31개·staged 없음·diffcheck 0·Control 75행. 후속 검사를 새로 실행하지 않고 동일 25사례 결과를 재사용했다.
+
+### 숙련석 배치 소비의 후반 거절 — SKILL-MASTERY-SPEND-20260913 (2026-09-13 KST)
+
+- 후속 지시로 Control의 다음 경계를 조사했다. 관련 diff `5512a2`는 기존 정제/분해 변경뿐이며 시작 미커밋 31개를 보존한다. 앞 교환/문서 항목의 시험·해시 검사를 반복하지 않았다.
+- 가설: 첫 spend는 유효하고 뒤 spend가 잘못되면 앞 숙련도/돌 소비가 원본에 남는가. `PlanStoneSpend` 150~194는 모든 항목을 읽기 검증한 뒤 로컬 plan만 반환한다. `CoreSchemaLogic` 183~210은 비유한/소수 count와 sparse/object 목록을 막고, Policy는 합계·중복 슬롯·알 수 없는 key·빈/최대 슬롯을 적용 전에 거절한다.
+- 호출/소유권 근거: UI Confirm 489~499→BridgeCharacter 199~210→Application 425~467→Inventory 463~502. Application의 character는 CreateWorkingCopy에서 온 분리된 초안이다. Policy ApplyStoneSpendPlan은 입력 table을 직접 변경하며 자체 rollback이 없지만, 유일한 Inventory 호출자는 전체 plan/잔액을 먼저 확인하고 적용 성공 뒤에만 차감·receipt·payload를 게시한다. Character 게시도 ok && mutated 아래에 있어 가정상의 후반 적용 실패가 원본에 남지 않는다. 참조 검색 `f9ae69`, 독립 검증 `d04feb`.
+- 저장 실패/재전송은 UoW 47~104의 참여 payload 복원과 Inventory 473~475의 선행 완료 receipt로 판단했다. native 불확실 ACK는 Coordinator 305~310의 BlockUnsafeSaves 대상이며 일반 즉시 재시도로 간주하지 않는다. 이번 판정은 **코드·계약 분석만**이며 신규 Lua·회귀·Maker·엔진·실제 재접속 실행 없음. 앞 교환25사례를 숙련석 증거로 사용하지 않았다.
+- **가설 기각, 코드·테스트 수정 없음, 문서 영향 없음**. 부록13 36~74·부록08 123~126·DATA_EDIT_HERE 26의 기존 숙련도 계약과 일치한다. 임의 plan/shared character를 넘기는 새 호출자·성공 전 게시 변경·새 반례/검증 결함이 재개 조건이다. catalog 초기 로드·native scheduling은 미확인이다.
+- [코드 검토 JSON](ReviewEvidence/2026-09-13/skill_mastery_spend_review_20260913.json), `180056`/`2026-09-12T22:49:36Z`, 관련 18개 SHA-256과 한계를 저장했다. 독립 읽기 담당 `/root/fragment_contract_check`도 같은 범위의 기각 근거를 확인했으며 파일 변경/실행 없음. 정체0. 다음은 `UseInjuryRemedy`의 비용·치료·저장 실패/완료 재전송 경계이며 session_finish HELD 지시를 따른다.
+
+### 회복제 비용·부상 저장과 재전송 — INJURY-REMEDY-RETRY-20260913 (2026-09-13 KST)
+
+- HELD 후속 지시의 숙련석 저장 false/예외 경계는 직전 JSON의 UoW·Coordinator 근거를 재사용했다. 다음 회복제 경계로 이동했으며 시작 미커밋 32개 보존, 게임 코드·테스트·GDD 변경 없음.
+- Application 471~524는 Resources 완료 receipt를 비용/부상 검사보다 먼저 확인한다. Resources Support 517~546은 전체 비용/잔액을 검증한 뒤에만 차감·receipt·payload를 생성한다. Application은 Resources/Characters의 기존 payload를 UoW로 잡은 뒤 약품 1개 차감·부상 NONE 게시·두 도메인 저장을 수행한다. 알려진 저장 거절은 비용·부상·receipt를 함께 복원한다. 보존 receipt 재전송과 알려진 실패 손실 가설은 **코드 근거로 기각**.
+- 새 보존 경계: Resources Support 16~56/73~75/95~184, Component 29~101에서 일반 receipt는 FIFO 상한64 및 byte watermark로 정리된다. 회복제에는 별도 pin이 없고, 64는 최소 보존 보장이 아니다. 정리 후 새 동일 부상+약품 잔액이 있으면 오래된 요청도 새 치료로 처리될 수 있다. 현재 일반 이력 계약을 넘어서는 영구 멱등성 요구는 찾지 못했다.
+- **정리 후 정책 보류**: 부족한 근거는 회복제 action ID에 요구되는 장기 보존 범위다. 대안은 일반 제한 보존 유지 또는 요구 확정 후 부상 세대 결합/완료 이력 보존이다. 영구 pin·스키마 추가는 기획/운영 정책 변화이므로 구현하지 않았다. 더 강한 계약, 보존 중 재차감 반례 또는 관련 코드 변경 시 재개한다.
+- 문서 영향 없음: 경제 부록12 425~430은 경상/중상 각각 소형/대형 회복제 1개로 즉시 정상 상태가 되는 현재 구현과 일치한다. Architecture 720의 일반 FIFO/pin 설명은 과거 기록 그대로 유지했다. 새 Lua·회귀·Maker·native 저장·실제 재접속 실행 없음. 불확실 ACK는 Coordinator의 unsafe-save 차단 대상이며 로컬 복원이 실제 저장 결과를 확정하지 않는다.
+- [코드 검토 JSON](ReviewEvidence/2026-09-13/injury_remedy_review_20260913.json), `1f3ddf`/`2026-09-12T22:55:49Z`, 관련 14개 SHA-256·조건·한계 저장. `/root/fragment_contract_check` 독립 읽기도 같은 일반 보존 정책을 확인했으며 파일 변경/실행 없음. 정체0. 다음은 `FacilityJobDomainLogic`의 이전 치료 작업 완료가 이후 부상을 변경할 수 있는지 확인한다.
+
+#### 같은 문제 후속 — 요청 수명과 명시 보장 범위
+
+- 새 caller 근거 `b17202`/`285372`: 유일한 authored 치료 RPC 호출은 MaintenanceActionController 125~141/200~201에서 매 동작 새 GUID를 생성한다. 회복제 ID를 pending에 보관하거나 재전송하는 호출자는 없다. 결과 처리 MaintenanceUI 1115~1167은 실패 표시 또는 새 Load 조회만 수행한다. Bridge의 자동 재시도는 Load/LOAD_NOT_READY 한정이며 LastClientActionId는 선언/대입 외 읽는 곳이 없다. 서버 FIFO는 처리/로그아웃 때 대기 closure를 제거하지만 만료 ID 증거를 저장하지 않는다. native 전송 수명은 미검증이다.
+- 서버 수락 범위: 본인 Bridge·envelope·rate/queue·계정 준비·ID 길이8~80/제어문자 제외를 통과하고 receipt가 없으며, 소유 캐릭터가 존재·비은퇴·비출정이고 현재 부상과 약품 종류가 일치·잔액1개·UoW 준비 조건을 만족해야 새 처리가 가능하다. 성공 확정에는 commit도 필요하다. 요청 시각/부상 세대/expectedVersion 인수나 검사는 없다. 새 부상이라는 사실만으로 실패를 확정하지 않았다.
+- 새 계약 근거: GDD03 25~34와 TDD18 390~402/1340은 동일 ID의 기존 결과/no-op을 명시한다. GDD02 195~196과 같은 상위 TDD18 2036은 일반 이력 정리를 명시한다. 따라서 앞 “영구 보장 요구 미확정”은 **중복 계약 부재가 아니라 정리 후 처리와 보장 범위를 연결한 규정의 부재**로 한정한다. GDD03 237~239의 자동 mutation 반복 금지·12초 화면 소유권은 서버 ID 만료 기간을 정하지 않는다.
+- 판정: 보존 receipt 재전송은 명시 보장 안에서 무변경 처리한다. 정리 후 현재 부상 불일치는 거절한다. 정리 후 모든 현재 조건이 맞는 재처리는 보존된 증거 범위 밖이지만 일반 no-op 문구의 명시 예외도 아니다. 무조건 준수/위반 또는 무기한 보장으로 확정하지 않고 **계약 공백 보류**. 필요한 결정은 보장 경계와 경계 밖 stale 거절/재조회/새 처리 여부, 치료의 부상 세대 결합 필요성이다. 정책 확정·보존 중 반례·authored 장기 재시도 경로·관련 변경이 재개 조건이다.
+- 동일 JSON `REQUEST_LIFETIME_CONTRACT`, `55cb88`/`2026-09-12T23:03:57Z`에 후속15개 SHA-256 및 독립 문서 검토를 저장했다. 코드·테스트·GDD 수정/새 실행 없음. 정체0. 저장 실패와 보존 중 재전송의 기존 근거는 재사용했고 다음 독립 시설 완료 경계로 이동한다.
+
+### 이전 시설 치료와 뒤늦은 자동 정산 — INJURY-FACILITY-COMPLETION-20260913 (2026-09-13 KST)
+
+- 앞 회복제 보존 계약은 보류하고 재독하지 않았다. `2fd156`에서 직전 JSON 유효·Control77행·미커밋33개·staged없음·문서 diffcheck0 확인. 시설/캐릭터 코드는 시작 diff없음. 관련 Skill Application에는 기존 정제/분해 변경만 있다.
+- 요청 순서의 정상 시작 조건: 회복제로 injury가 NONE이 되어도 시설 job의 RUNNING/READY는 남는다. PendingJobComponent 230~263→CharacterData.GetEligibility→CharacterDomain 308~329가 이를 CHARACTER_JOB_LOCKED로 판정한다. 수동/자동 신규 출정의 preflight와 실제 시작 모두 이 검사를 사용한다. 취소된 옛 job은 ClaimJob에서 JOB_NOT_READY, 이미 수령한 job은 duplicate로 반환되어 이후 부상을 지우지 않는다.
+- 새 반례: 먼저 출정한 자동 탐험이 즉시 정산 실패로 CLAIMABLE에 남은 상태다. auto는 snapshot.memberIds로 점유하고 runLockId를 설정하지 않는다. BridgeComponent 190~211·SettlementApplication 282~337은 archive 조회/시뮬레이션 실패 시 CLAIMABLE을 남길 수 있다. 수정 전 치료 시작의 Support→Domain은 runLockId와 lifecycle.jobs만 검사해 해당 대원에게 비용을 받고 치료 작업을 만들었다. 이후 회복제→자동 재정산의 부상 적용→READY 치료 claim은 characterId만으로 현재 부상을 지울 수 있다. 실제 native 실패/재정산 전체 실행은 하지 않았으며 이 연결은 조건부 코드 근거다.
+- 수정 전 계약: GDD02 158~159는 탐험·치료의 충돌 mutation 금지와 PendingJobs/ActiveRun 점유 판정을 명시한다. GDD12 441은 치료 중 신규 탐험 금지, TDD18 667~677은 작업 잠금 및 claim 시 효과 적용을 규정한다. 독립 문서 검토도 같은 근거를 확인했다.
+- 최소 수정: `PendingJobSupportLogic.SupportStartLifecycleJob`에 7행 추가. HEAL_LIGHT/HEAL_HEAVY이며 완료 lifecycle.appliedOps가 없는 요청에 기존 HasActiveJobForCharacter 검사를 적용해 비용/작업 생성 전에 기존 CHARACTER_BUSY로 거절한다. 완료 시작 ID는 기존 duplicate 경로를 유지한다. 다른 생애주기 종류·회복제 정책·job 형식·비용·시간은 변경하지 않았다.
+- 실제 authored 회귀 `python -B tools/msw/tests/injury_facility_completion_regression.py`: 수정 전 `d04341`, 6 methods/20 scenarios 중 active-auto10사례가 `accepted: OK` assertion으로 실패, 나머지10통과(12.308s). 수정 후 root `34e3b7`/session59339 **20사례 전부 PASS,12.238s,exit0,lua_errors[]**. 완료 출력1366bytes는 `/root/fragment_contract_check`의 Support280~355/회귀파일 독립 read 끝에 전달됐고 원 JSON을 인수했다. 완료 chunk/정확한 호출 시각은 미제공. 결과가 root write_stdin에 없다는 이유로 재실행하지 않았다.
+- 검증 범위: 경상/중상×active auto5상태 거절10, 정상·같은 시작 ID2, 타 대원/종료 auto4, 저장 전 실패 복원·재시도1, 회복제 결과 이후 시설 잠금1, 취소/완료 옛 job의 이후 부상 보존2. 실제 Application·PendingSupport·Domain·점유·원장·payload·UoW 본문을 실행했다. JSON/Entity/시간·CSV hydration·일부 미사용 catalog 준비 필드·snapshot·atomic save는 local port다. 하네스 의존성/CSV 읽기 초기 오류는 비교 전에 해결했고 게임 결함 증거로 세지 않았다.
+- 문서 확인: GDD02 Characters에 현재 치료 점유 검사와 완료 시작 ID 재전송 설명1항목 추가. GDD 본문·09/12/18·Architecture·StateMachine·DATA/ASSET_EDIT_HERE 관련 서술은 추가 변경 필요 없음. 과거 기록/미래 계획을 소급 수정하지 않았다. Maker refresh/typecheck/build/play/logs·native archive/저장·RPC·실제 재접속 미실행.
+- [검토 JSON](ReviewEvidence/2026-09-13/injury_facility_completion_review_20260913.json) `4bad49`/`2026-09-12T23:20:22Z`: 소스·하네스·CSV·문서49개 SHA-256, 전후 동일 시험 SHA `50fc306d…aba5d`, 기존 비대상25개 지문 일치. 독립 QA는 새 가드의 범위·완료 재전송·실제 본문 assertions를 확인했고 별도 실행/파일 변경 없음. 신규 시작 차단은 수정 완료, 엔진 검증 대기.
+- **보류**: 이미 저장된 auto+치료 공존 상태의 취소·환불·완료 순서와 부상 세대 이관은 명시 복구 정책/실제 영향 데이터가 부족하다. 자동 데이터 정리는 하지 않았다. 실제 공존 저장본·복구 정책·새 우회 호출·native 반례·관련 변경 시 재개한다. 정체0. 다음 행동 하나는 SupportAcceleratePromotionJob의 job 결합·비용·저장 실패/완료 재전송 검토다.
+- 최종 확인 `834093`/`2026-09-12T23:23:53Z`: Support7행·GDD02 한 항목을 역치환한 해시가 각각 시작 상태와 일치, 시험 원문 동일, Control80행·변경36개·staged없음·diffcheck0. 뒤늦게 도착한 “수정 후 실행 중 검사 마무리” 후속 지시는 이미 전달된 session59339 완료 결과로 충족했다. 동일 회귀를 반복하지 않았으며 최종 판정·출력 위치를 Control에 정합시켰다.
+
+## RELEASE-AUTO-OCCUPANCY-20260913 — 방출 진입점의 자동 미정산 점유 가설 기각
+
+- `GameRequestBridgeMarketLogic.RequestReleaseCharacter` 한 진입점을 추적했다. Application180~220/302~329는 실제 PendingJobs를 GetEligibility에 전달해 예약 전에 검사하고, 예약 후에도 재검사한다. PendingJobs230~263의 CLAIMABLE/snapshot.memberIds 점유는 runLockId가 비어도 true다. 기존 치료20사례를 재실행하거나 방출 실행 증거로 사용하지 않았다.
+- 하위 `CharacterData.RemoveForMarket`254~299는 버전·최소 로스터·runLockId·PendingJobs 점유를 제거 전에 검사한다. `PendingJobs.ReleaseCharacterLinks`267~293도 점유를 연결 변경 전에 검사한다. 신규 방출 대상의 제거/보상 경로는 차단된다. 단, 진입부 ReconcileReleaseOutbox는 과거 작업을 복구할 수 있으므로 진입 전체가 무변경이라는 주장은 하지 않는다.
+- GDD09 1306의 탐험·치료 등 잠금 대원 방출 금지 및 GDD02 점유 계약과 일치한다. GDD07 279~285의 확정 후 연결 정리는 금지의 예외가 아니다. 독립 문서 검토도 같은 계약을 확인했다. **코드·계약 근거로 기각**, 새 가드·테스트·게임/GDD 변경 없음. native CAS·RPC·Maker 및 로컬 방출 실행은 미실행.
+- [검토 JSON](ReviewEvidence/2026-09-13/release_auto_occupancy_review_20260913.json), `209444`/`2026-09-12T23:28:31Z`, 관련11개 SHA. 새 우회 호출·관련 변경·구체적 점유 대원 방출 반례만 재개한다. 정체0.
+- 후속 사용자 지시로 다음 행동은 시장 예약 성공 후 재검사/로스터 제거 거절의 예약·대원 상태와 취소/복구/재시도 경계다. `22ba5c`에서 기존 Status에 같은 실패 경계의 종결 기록이 없음을 확인했다. 성장 정책 변경 및 승급 가속은 미검토로 남긴다.
+
+## RELEASE-RESERVATION-FAILURE-20260913 — 예약 후 로스터 제거 거절과 복구
+
+- `22ba5c`의 Status 검색에는 같은 pre-commit 거절의 종결 기록이 없었다. 이후 security_hardening_cases332~401과 과거 Security_Hardening117~118에서 인접한 로컬 저장 실패·고아 예약/미확정 ACK 복구 근거를 찾았다. 이를 재사용했으며 기존 전체 시험을 반복하지 않았다. 그 시험은 실제 RemoveForMarket의 버전 거절을 실행하지 않는다.
+- 구체적 도달 입력: 다른 자격은 유효하고 action ID는 새 값이지만 expectedVersion만 오래된 요청이다. Application180~220은 버전을 받지 않으므로 313~320의 예약이 성공할 수 있고, 실제 CharacterData254~265가 VERSION_CONFLICT로 거절한다. Application260~264는 UoW payload를 복원하고 CANCEL_RELEASE를 시도한 뒤 원래 거절 코드를 반환한다. outbox 생성272/보상278/Commit284에는 도달하지 않는다.
+- 예약 후 점유 재검사 거절321~325도 추적했지만, 같은 계정 RPC는 RunRequest FIFO·RunAccountOperation이 yield 전체를 직렬화한다. 일반적인 두 RPC의 점유 경합을 재현했다고 주장하지 않는다. 이번 확정 실패 조건은 stale version이다.
+- 취소 성공은 실제 `DELETED` 상태와 character=nil이다(MarketLogic542~556). CANCELLED라는 상태는 이 경로에 없다. 취소 I/O/CAS 미확정이면 PENDING 또는 이미 DELETED일 수 있다. 두 상태 모두 시장 조회445~468·입찰503~507·만료 처리334~355에서 거래 대상이 아니므로 방출 미확정 대원이 활성화되지 않는다.
+- 다음 안전한 owner reconciliation은 committed outbox에 없는 자기 PENDING만 지우고 listingOrder/appliedOps도 제거한다(700~734). 계정 로드 실패·쓰기 중에는 실행하지 않으며, 확정 outbox가 있으면 활성화한다. 로컬 Commit 응답 미확정286~288에서 임의로 취소하지 않는 기존 분기는 유지한다.
+- **자산 일관성 가설 기각/소스·계약 근거**. StateMachine344~347, GDD02 241·GDD18 1927~1928, ReleaseRunbook173~176과 일치하며 게임·GDD 변경 없음. native CAS/RPC/재접속·Maker 및 이번 로컬 회귀는 미실행. 저장 장애 동안의 무조건적인 복구 완료는 주장하지 않는다.
+- **정책 보류**: 취소 확정 ID는 live DELETED일 때 OPERATION_FINGERPRINT_CONFLICT, 퇴역 기록 후 OPERATION_ALREADY_TERMINAL이다. 미확정 취소의 고아 정리는 operation 인덱스도 지워 ID 재사용이 가능하다. 기존 문서가 실패 action의 재사용·응답 통일 방식을 정하지 않으므로 어느 쪽으로도 임의 변경하지 않았다. 명시 정책이나 구체적인 재시도 장애가 재개 조건이다.
+- [검토 JSON](ReviewEvidence/2026-09-13/release_reservation_failure_review_20260913.json) `e16919`/`2026-09-12T23:37:18Z`: 최초16개 지문 및 GDD03 정확 경로 보완. 독립 문서 확인 결과 인수, 실행 테스트0·새 테스트0·게임 변경0. 기존 치료20사례와 방출 점유 기각은 보존했다. 정체0. 다음 행동 하나는 RequestSetGrowthPolicy의 CLAIMABLE snapshot/live 정산 계약 확인이다.
+
+- 마감 확인 `9b13f5`/`2026-09-12T23:39:29Z`: Control83행·관련17개 지문·미커밋38개·staged없음·diffcheck0·기존 Status prefix 보존. 후속 저장 후 활성화 실패 요청은 같은 Application/Domain/회귀 소스17개 지문 일치 및 과거 보안 기록118/현재 cases220·227~228·373~401로 재사용했다. 실패 시 확정 로스터 제거·보상·outbox를 유지하고, 같은 listing ID의 PENDING→LISTED 또는 이미 LISTED를 ACK한다. 복구는 새 예약·보상·대원 복원을 호출하지 않는다. 신규/반복 실행 없음; native CAS·재접속 한계 유지. 세부는 같은 JSON의 COMMITTED_RELEASE_ACTIVATION_RECOVERY_REUSE. 지시대로 다음 미검토 성장 정책 경계로 이동했다.
+
+## GROWTH-POLICY-AUTO-20260913 — 미정산 자동 대원의 성장 정책 설정
+
+- 저장 후 방출 활성화 실패는 앞 재사용 기록으로 충족하고, Control의 미검토 preset 설정 한 진입점을 조사했다. BridgeCharacter92~104→GrowthApplication385~412→CharacterData424~453. 새로운 유효 action·현재 dataVersion·catalog preset·빈 runLockId이면 CLAIMABLE 점유에도 저장 가능하다. PendingJobs 검사 없음은 코드 사실이며 실제 RPC 실행은 하지 않았다.
+- 이 setter는 growthPolicy·dataVersion·lastActionId만 바꾸고 현재 stats·offers·frozen dispatch는 변경하지 않는다. ClaimAuto316~337은 dispatchStorageKey의 frozen combatants로 기존 탐험을 계산한다. SettlementRewardSupport347~378/525~539와 RewardPolicy394~446의 XP 처리는 현재 roster에 XP·레벨·PENDING offer를 적용하며 growthPolicy로 스탯을 뽑지 않는다.
+- 스탯 성장은 별도 RequestResolveLevelUp124~134→GrowthApplication125~170/175~233→GrowthLogic258~292에서 해당 요청의 policyKind와 현재 character/장비 context를 사용한다. MaintenanceGrowthPolicy301~345의 현재 caller도 character.growthPolicy.kind를 넘긴다. 기확정 offer는 기존 duplicate 분기로 처리된다. 해당 호출 추적 외 UI 변경/최적화는 없다.
+- **소급 전투/XP 변경 가설은 기각**한다. preset 설정만으로 이전 frozen 전투나 XP 계산이 바뀐다는 근거는 없다. **CLAIMABLE 설정 허용·적용 시점은 정책 보류**: GDD09 981~1009·1045~1057·1073~1074는 성장 방침과 정산 전 선택을 설명하지만 CLAIMABLE 허용/금지나 출정 시 방침 고정을 직접 정하지 않는다. GDD03 130의 lock 문구는 소대 저장 규칙이며 성장 setter 계약으로 확장하지 않았다.
+- 기존 동작 유지, 새 가드·snapshot 필드·게임/GDD·테스트 변경 없음. 독립 문서 확인도 직접 규정 부재를 확인했다. 명시된 성장 설정 수명/점유 정책, 기존 snapshot·stats 소급 변경 반례 또는 관련 소비원 변경 시 재개한다. custom/booster/skill-choice 전체 진입점 검토로 확대하지 않는다.
+- [검토 JSON](ReviewEvidence/2026-09-13/growth_policy_auto_review_20260913.json), `1a54d9`/`2026-09-12T23:43:51Z`, 관련18개 지문. 소스·계약 분석만 수행, 신규/실행 테스트0. Maker/native 저장·RPC·재접속·전체 자동 시뮬레이션 미실행. 정체0. 다음 행동 하나는 SupportAcceleratePromotionJob의 job/영수증 결합과 저장 실패/완료 재전송 확인이다.
+
+## AUTO-LEVELUP-REPLAY-20260913 — 실제 레벨업 후 자동 경험치 재처리
+
+- 이전 성장 설정 단위 최종 확인 `127f66`/`2026-09-12T23:45:52Z`: Control84행·두 JSON유효·변경39개·staged없음·diffcheck0·기존 Status prefix 보존. `bc59c3`에서 이번 실제 레벨업/checkpoint 순서의 기존 종결·회귀는 없었으므로 새 경계만 추적했다.
+- 새 출정은 기존 pending offer를 거절한다(CharacterDomain317~318, PendingSupport206). 하지만 첫 STANDARD auto 정산에서 XP로 PENDING offer를 만들고 스킬5칸이 차 있으면 BLOCKED_USER_CHOICE가 발생한다. AutoApplication300~302는 job을 CLAIMABLE로 되돌리고 mutated=true를 반환하며, FinalizeResponse414~428은 이 변경을 commit한다. 저장 성공 시 XP·현재레벨·offer·experience receipt와 CLAIMABLE job이 함께 남는 분기다.
+- 일반 RequestResolveLevelUp은 유효한 최저 PENDING offer를 실제 처리할 수 있다. GrowthApplication125~170/175~233·GrowthLogic146~174/258~292는 현재 캐릭터 사본으로 stats/ability/offer.result를 저장한다. RESOLVED는 pending count감소, SKILL_CHOICE는 계속 대기하며, 기존 RESOLVED/SKILL_CHOICE 요청은 추가 스탯 전에 duplicate 반환한다. 레벨 숫자는 이미 XP 단계에서 올린 상태다.
+- 재정산은 frozen combatants에서 전투를 다시 계산할 수 있지만 현재 Characters를 그 사본으로 교체하지 않는다. 같은 job.runId→settlementId→experience ID를 사용하고, SupportGrantExperience355~374가 저장된 receipt를 확인해 XP·offer 재생성 전에 반환한다. 현재 레벨·stats·XP·남은 offers가 유지된다. 선택지가 남으면 다시 정산 대기, 해소되면 후속 단계를 진행한다. 다음 claim의 rollback snapshot도 레벨업 후 현재 payload다.
+- 독립 원장 확인: CharacterPersistencePolicy root operation FIFO64와 resolved offer FIFO8은 별개다. 일반 레벨업은 NormalizeResolvedOffers만 수행하고 root operation을 추가하지 않으므로 이 순서만으로 XP receipt가 밀려나지 않는다. active-auto XP pin은 없으며 많은 별도 신규 mutation을 섞은 순서는 별도 실제 입력 근거가 필요하다.
+- **선정 순서의 덮어쓰기·경험치/offer 중복 가설 기각**, TDD18 1114~1121/1143~1165 계약과 일치, 문서 영향 없음. 게임·테스트 변경0/실행0. 기존 growth_settlement_review_regression62~66의 Policy 대역은 실제 receipt 검증 근거에서 제외했다. Maker/native 저장·RPC·재접속·전체 auto 미실행; 로컬 저장 성공을 실제 측정으로 표현하지 않는다.
+- [검토 JSON](ReviewEvidence/2026-09-13/auto_levelup_replay_review_20260913.json), `ab4869`/`2026-09-12T23:50:06Z`, 관련17개 지문. 재개 조건은 실제 지원 mutation 순서의 XP receipt 소실, frozen 캐릭터 덮어쓰기 변경, native/저장 반례다. 정체0. 다음 행동 하나는 SupportAcceleratePromotionJob의 job/영수증 결합·실패/완료 재전송이다.
+
+## LEVELUP-COMMIT-RETRY-20260913 — 표준 레벨업 저장 실패·동일 offer 재전송
+
+- 이전 AUTO-LEVELUP-REPLAY는 `046f92`/`2026-09-12T23:52:10Z`에서 Control85행·JSON유효·변경40개·staged없음·diffcheck0·Status prefix 보존을 확인해 종결했다. `b59ffa`의 관련 diff없음 및 기존 기록에서 이번 저장 실패 경계는 별도임을 확인했다.
+- GrowthApplication175~233은 현재 Characters 분리 사본을 얻고, 필요한 lifecycle 정규화는 별도 PendingJobs UoW로 먼저 처리한다. 성장 UoW 포착 뒤 GrowthLogic이 stats/ability/offer.result·state/count를 바꾸며, NormalizeResolvedOffers의 과거 완료 offer 삭제까지 같은 Characters 사본에 포함해 ReplaceData한다(126~170). level/XP는 이전 auto checkpoint에서 이미 적용한 값이다.
+- 저장 호출은 UoW70~104→DBManager451~456→Coordinator209~239/243~319다. 저장 전 codec/크기 실패는 native 호출 전에 false를 반환한다. false 반환 시 UoW47~55가 성장 전 전체 Characters payload를 복원하고 RestorePayload480~484가 캐시를 무효화하므로 stats·ability·level/XP·offer 상태/count·삭제했던 완료 offer도 함께 돌아온다.
+- native 오류/불완전 ACK는 ATOMIC_COMMIT_UNCERTAIN, Coordinator pcall 내부 저장 예외는 SAVE_EXCEPTION으로 manager readiness를 내리고 false를 반환한다. 정상 unwind는 같은 rollback에 도달한다. **메모리 복원을 영속 복원으로 간주하지 않는다**: 이미 저장됐을 가능성이 있어 후속 mutation/자동저장을 막고 새 로드가 필요하다. 엔진 terminal 처리/예외 후 continuation은 실행하지 않았고 무조건 정상 반환한다고 보장하지 않는다.
+- 성공 후 동일 offer는 GrowthLogic146~174에서 RESOLVED/SKILL_CHOICE를 추가 stat gain 전에 duplicate로 반환한다. Application은 duplicate에서 게시/Commit하지 않는다. 표준 API의 중복 기준은 Growth로 전달되는 characterId+offerId이며 clientActionId 자체는 전달되지 않는다. 완료 offer가 보존 한도 뒤 정리된 경우 NOT_FOUND로 거절하므로 추가 성장/재소비하지 않는다.
+- **검토한 정상 false 반환·성공 replay의 부분복원/중복 가설 기각**, native 불확실 결과와 재로드는 미검증 한계다. 게임·GDD·테스트 변경0/실행0, 문서 영향 없음. 기존 shared-save Status293~308은 인접 과거 근거로만 재사용했다. 독립 검토에서 growth_settlement_review_regression25~114는 ResolveSkillChoice와 Character/UoW 대역이며 Commit 항상성공/Rollback횟수만 확인하므로 이번 실제 payload 복원·예외 증거에서 제외했다.
+- [검토 JSON](ReviewEvidence/2026-09-13/levelup_commit_retry_review_20260913.json), `a0c875`/`2026-09-12T23:57:03Z`, 관련11개 지문. read-only rg 묶음1회는 HTTP504로 결과가 없었고 재실행/성공판정하지 않았다. 파일 저장은 정상 완료했다. 재개 조건은 실제 false반환 뒤 복원 누락, 완료 offer 추가상승, 관련 guard/저장 변경, native 재접속 반례다. 정체0. 다음 행동 하나는 SupportAcceleratePromotionJob의 job/영수증 결합·실패/완료 재전송이다.
+
+### LEVELUP-COMMIT-RETRY-20260913 — NATIVE_RELOAD_CONTRACT 후속
+
+- 직전 `f5607f`/`2026-09-12T23:59:16Z`는 Control86행·JSON유효·변경41개·staged없음·diffcheck0·Status prefix 보존. 저장 전 실패/메모리 복원은 종결 상태로 두고, 동일 문제의 영속 단위·차단해제·재로드만 추가 조사했다.
+- PersistenceDomainData3행은 Characters→CharacterDataComponent/CHARACTERS_TEXT_KEYS_3이다. 레벨·stats·선택지 상태/result/count가 같은 PayloadJson에 포함되고, TextKeyCodec25~121은 하나의 wrapper 문자열만 만든다. Registry294~319가 이 문자열 하나를 values[Characters]로 수집해 Coordinator의 단일 TransactSetAndWait에 넣는다.
+- **부분 저장 가설 기각의 새 원문 근거**: 로컬 공식 `Docs/MapleStoryWorldsOfficialDocs/docs/01-basic/p692.md`718~720은 Transact가 모두 성공하지 않으면 모두 실패 처리하고 “요청 이전의 데이터를 유지”한다고 규정한다. `Environment/NativeScripts/Misc/UserDataStorage.d.mlua`100~103과 로컬 API p716도 Dictionary<string,string>/모든 요청 성공 계약에 일치한다. 같은 호출의 일부 key 또는 JSON 내부 stats/offer만 새 값으로 저장되는 모델을 이 계약에 적용하지 않는다.
+- 실제 차단/해제: DBManager557~566의 세 flag false와600~606의 published KickUser 요청, Bridge ValidateCaller232~255의 requireLoad 검사. RequestLoad는 flag를 켜거나 bootstrap을 호출하지 않는다. 새 컴포넌트 OnBeginPlay→LoadAndBootstrap179~250/254~350에서 저장을 읽고 codec/migration/Hydrate·검증·필요 저장·run-lock repair·login hooks 후에만 RequestReady=true가 된다.
+- 새로 읽은 완료 Characters 값의 RESOLVED/SKILL_CHOICE offer는 기존 pre-stat duplicate, 정리된 완료 offer는 NOT_FOUND로 추가 상승을 막는다. 미저장 이전 값이면 원래 stats와 PENDING이 한 값으로 남아 이후 정상 요청에서 한 번 적용된다. CharacterData.Hydrate10~13/480~497가 저장값과 캐시를 교체하며, current schema migration이 GrowthLogic을 다시 실행하지 않는다. 이 두 분기는 온전한 해당 값이 로드됐다는 조건의 코드 판정이다.
+- **native 종단간 순서는 보류**: p692471~486은 TimedOut이 오래 걸린 요청의 오류라는 설명까지만 제공한다. commit취소·완료·반환 뒤 지연 commit과 재접속 read의 선후 관계는 확인한 원문에 없다. 따라서 timeout=무조건미저장 또는 지연commit이 실제MSW에서관측됨으로 쓰지 않는다. 앱의 보수적인 불확정 처리와 공식 보장을 구분한다.
+- 재개 조건은 공식 timeout완료/read순서 규정 또는 허용된 native 장애·ACK유실·지연완료/재접속 실행 증거다. 전체 Characters와 동일offer 처리가 요구 조건을 만족하는지 그때 확인한다. 같은 코드 재독으로 이를 해소하지 않는다. 코드/GDD/시험 변경·실행0, Maker/native/KickUser/재접속 미실행, 문서 영향 없음.
+- `3d61f6`/`2026-09-13T00:04:45Z`: 기존 JSON followup NATIVE_RELOAD_CONTRACT에 새 관련14개 지문·기존11개 소스 지문 일치와 공식 원문 SHA 인수. 독립 확인 `1f731d` 포함. 정체0. 다음 행동 하나는 승급 가속의 job/영수증 결합·실패/완료 재전송이다.
+
+## 2026-09-13 KST — AUTO-SETTLEMENT-FINAL-RETRY-20260913 최종 저장 후 재전송
+
+- 새 근거 `708620`/`2026-09-13T00:14:16Z`: [검토 JSON](ReviewEvidence/2026-09-13/auto_settlement_final_retry_review_20260913.json)에 실제 소스·저장 카탈로그·문서18개 SHA를 저장했다. 앞선 레벨업 native 후속 최종 확인은 `8cc01b`이며, 그 보류를 다시 조사하지 않았다.
+- **REJECTED / 선택한 코드·계약 조건**: 최종 자동 정산은 PendingJobs 완료 마커와 보상·XP·fact의 변경된 참여 key를 함께 원자 저장한다. replay archive는 앞선 별도 저장이다. commit 이후 Drain/응답 처리의 실패는 주 정산 UoW를 되돌리지 않으며, 같은 current job 재요청은 SETTLEMENT/COMPLETE 분기에서 주 보상·XP 적용을 건너뛴다.
+- 재로드 및 Refresh/Normalize/retention은 current COMPLETE를 보존한다. legacy BLOCKED/DISPATCHED 수리만 CLAIMABLE로 전이한다. 목적 슬롯 충돌 없는 일반 입력에 대한 판정이며, migration179~184의 legacy jobs.AUTO/current AUTO:<squad> 혼합 충돌은 실제 저장본·생성 경로가 확인될 때 재개한다. 이 입력이 현행 경로에서 생긴다고 단정하지 않는다.
+- 중복 진입의 meta 정규화·archive 조회·리그 후속까지 모두 무변경이라고 확대하지 않았다. 선택한 주 보상 재지급/완료 마커 소실 가설만 기각했다. native timeout 완료와 재접속 읽기 순서는 기존 보류 유지.
+- 게임·테스트·GDD 수정/테스트 실행0. 문서 영향 없음. Maker refresh/typecheck/build/play/logs 및 native 저장·응답 유실·예외·재접속 미실행. 독립 에이전트의 완료 상태 보존 경로 확인을 인수했고 변경·남은 행동은 없다.
+- 다음: 후속 지시 우선, 없으면 SupportAcceleratePromotionJob의 job/영수증·비용·실패 재시도 경계. 같은 완료 조건의 반복 분석/재시험은 하지 않는다.
+
+
+### AUTO-SETTLEMENT-FINAL-RETRY-20260913 — MIXED_LEGACY_JOB_INPUT 후속
+
+- 실제 코드/역사 근거와 corrected probe `54964f`(worker session `2026-09-13-5a4b62b2` T1U), 2026-09-13T00:45:33Z, root검토 `b66243`를 기존 [auto 검토 JSON](ReviewEvidence/2026-09-13/auto_settlement_final_retry_review_20260913.json)의 followup에 보존했다. [5입력 probe](ReviewEvidence/2026-09-13/auto_mixed_job_migration_probe_20260913.json) SHA `643eab156580efdb4c2536c99c29c6a48a502ebacf7eeecbb9c6c7ec34c093cb`.
+- canonical 목적지 충돌은 ID·완료상태 비교 없이 legacy우선. 같은ID current COMPLETE의 job내 XP receipt 소실, 반대방향 legacy COMPLETE 유지, 서로 다른unfinished ID는 currentjob 소실/legacy CLAIMABLE. root Pending receipt는 유지한다.
+- jobs.AUTO의 prototype snapshot+canonical 입력은 SQUAD_ID_MIGRATION_CONFLICT/changed=false로 원본 보존/정규화 미실행. legacyonly 대조 정상. 다섯 입력 예외0; Resources/Characters는 실제 Hydrate 후 PayloadJson 전후 관측. facility포트 대체·synthetic XP표식은 명시하고 지급/bootstrap/native 실행으로 확대하지 않았다.
+- 2038ca2f는 per-squad writer·legacy삭제 migration·로그인호출/저장을 함께 도입했다. 현재 writer/wholepayload bootstrap에서도 정상forward 혼합생성 경로를 찾지 못했다. 해독 가능한 신형payload를 구버전이 읽는 역행은 조건부 가능하나 실제 배포/피해본 미확인.
+- **DEFERRED / 도달성·복구정책**: 실제 mixed저장본+버전/codec/배포경로와 job/보상/archive 보존정책이 재개 조건. 임의winner/병합/환불/archive복원 무수정. 옛 inlinejob은 dispatch archive가 없어 claim실패 가능하나 CLAIMABLE 취소 가능. nestedreceipt소실만으로 중복XP/영구취소불가를 입증하지 않았다.
+- 혼합 단위 게임/GDD 수정 없음, 정상완료 재시도/기존 native순서 보류 유지. 초기probe의 다른4번입력/상수flag/실행설명은 실제입력·관측·원문실행으로 정정한 후 인수했다.
+
+## 2026-09-13 KST — PROMOTION-ACCELERATOR-DEADLINE-20260913
+
+- **확정 조건**: 실제 StartJob은 RUNNING+절대완료시각을 저장한다. READY반영은 GetLifecycle/RefreshJob의 별도경로인데 가속RPC·직렬화큐·Application은 선행 refresh하지 않는다. 완료시각과 같거나 지난 fresh요청도 이전 Support는 1장을 차감한 뒤 completeAt을 현재로 바꿨다.
+- root 실제 Application/Pending/시설정규화·catalog/Resources/UoW probe `753ef3`에서 deadline offset -1/0은 ticket3→2·uses1·두key저장1회였다. 미래 대조 정상단축. [보고서](ReviewEvidence/2026-09-13/promotion_accelerator_deadline_review_20260913.json)에 입력·출력·inline script·소스해시 보존.
+- 최소 수정은 PendingJobSupportLogic 차감 전 UTC/완료시각 검사. reacheddeadline은 기존 JOB_NOT_ACCELERATABLE로 거절, 적용된 요청의 job-ID결합/duplicate는 먼저 처리, 정상단축도 같은 admission시각 사용. 기존 치료7행·다른 미커밋 보존.
+- [동일 회귀](../../tools/msw/tests/promotion_accelerator_deadline_regression.py) 수정전 `e234e6` 5methods/11scenarios 중 해당2조건만 실패8.758초 → 수정후 `69accd`/session40170 전체통과8.307초. 미래3경계+각성공재전송, 다른jobID, 저장false 뒤 두payload복원/1회소비, terminal3종/잔액부족 포함. 초기 하네스 Count누락은 fixture수정 후 결함증거에서 제외.
+- GDD12 622행에 완료시각 이후 미소비와 영수증 보존 중 동일요청 미소비 명시. GDD본문/관련부록/Architecture/StateMachine/DATA_EDIT_HERE/ASSET_EDIT_HERE 확인, 다른충돌 없음. JSON/entity/clock/catalog/storage/snapshot은 로컬포트. Maker/native/실제RPC시간흐름 미실행.
+- **DONE / 엔진 대기**, 정체0. 새코드/계약/반례 없이 같은 회귀 반복하지 않는다. 다음은 scout_instant_ticket 실제 소비경로와 늦은READY/비용경계, 후속지시 우선.
+
+- 최종 무결성 `a90354`: 현재 보고서 source41개/probe12개 SHA 일치, 관련없는 시작dirty37개 보존, Support·GDD12 이번수정의 계산상 역적용으로 시작해시 일치, 기존 auto보고서 본문 bytes 보존, staged없음·diffcheck0·45개 미커밋 확인. 게임 회귀는 통과 이후 재실행하지 않았다.
+
+## 2026-09-13 KST — SCOUT-INSTANT-DEADLINE-20260913
+
+- **발생 조건**: StartJob이 저장한 RUNNING 스카우트의 완료시각이 지났지만 GetLifecycle이 아직 READY를 게시하지 않은 상태. 즉시완료 RPC·인증·요청 큐는 선행 refresh하지 않고 HandleInstantScout는 상태만 보고 티켓을 차감했다. 기존 ClaimJob은 그 뒤 RefreshJob에서 같은 만료 작업을 정상 수령한다. root와 worker-1이 도달 경로·시간만 단축 계약을 확인했다.
+- [실제 본문 회귀](../../tools/msw/tests/scout_instant_deadline_regression.py) 수정전 `89682f`/13184 → `fb9e62`: 4methods/11scenarios 중 deadline -1/0×ticket0/3의4조건 실패7.931초. 잔액이 있으면 불필요한 차감, 없으면 RESOURCE_LOW_scout_instant_ticket로 수령 거절. 처음 실행의 대조군 오류코드 기대값 오기는 정정하고 전후 같은 테스트로 다시 확인했다.
+- 최소 수정은 CharacterMetaApplicationLogic.HandleInstantScout의 차감 전 now<completeAt 검사와 동일시각 사용. 만료 작업은 티켓을 쓰지 않고 기존 수령 흐름으로 진행. CLAIMED·READY·용량검사·영수증·UoW 구조는 유지했다.
+- 수정후 `a8a7dc`/13001 전체11사례 통과7.613초. 만료4조건은 Resources bytes 그대로 정상 수령/원래 deadline 유지. 미래1ms/1h·READY, 동일작업 성공재전송, 저장false 후6payload복원/재시도, 무기실패·로스터가득참·잔액부족 포함. 통과 이후 재실행 없음.
+- App/Pending/Facility claim·refresh/Resources/Characters·Inventory payload/Outbox/UoW는 실제 본문. scout 캐릭터 생성·무기 생성 및 native/entity/JSON/clock/catalog/response/storage 포트는 대역으로 명시. Maker/native/실제RPC큐/확률·아이템 생성 검증은 미실행.
+- GDD09 874행만 미소비/기존 수령을 명시. GDD본문·관련부록·Architecture_Guide·StateMachine_Matrix·DATA_EDIT_HERE·ASSET_EDIT_HERE의 관련 서술을 확인했고 다른 충돌 없음. 기존 GDD09 fragment 정정 및 기존 게임 변경 보존.
+- [보고서](ReviewEvidence/2026-09-13/scout_instant_deadline_review_20260913.json)에 source50 SHA·실행·대역·시작45dirty 기준 저장. **DONE / 엔진 대기**, 정체0. 승급 PASS·혼합 DEFERRED·정상 current auto 재시도 종결은 유지. 다음은 다른 SCOUT job의 동일 operationId 재사용과 비용/receipt 결합 경계(미판정).
+- 최종 보존 `ba8303`(2026-09-13T01:14:02Z): source50 SHA 일치, 비대상 시작파일42개·Status 기존 접두 보존, App/GDD09 이번변경만 계산상 역적용해 시작해시 일치. Control93행·미커밋48개·staged없음·diffcheck0·branch/HEAD 유지. 통과한 회귀 재실행 없음.
+
+## 2026-09-13 KST — SCOUT-INSTANT-JOB-BINDING-20260913
+
+- **확정 조건**: 미래 RUNNING 스카우트 A를 즉시완료한 뒤 같은 operationId로 B를 요청. wallet once는 기존 차감 영수증 때문에 OK/mutatedfalse인데 App이 B의 대기를 종료하고 수령까지 저장했다. 전역 요청ID 검사는 형식만, claim 영수증은 각 job 소유다.
+- 실제 lv4 카탈로그2슬롯·5시간 입력의 [회귀](../../tools/msw/tests/scout_instant_job_binding_regression.py) 수정전 `73cd33`/57115에서 4methods/5scenarios 중 tickets1/3의2재사용조건 실패7.587초. 최초 lv1 두job probe의 slot0 상태는 도달성 근거에서 제외, 올바른 슬롯 입력으로 재현했다.
+- 최소 수정은 HandleInstantScout의 성공 cost 결과가 mutatedtrue가 아니면 OPERATION_ID_REUSED로 기존rollback 분기에 전달하는3행. 새ledger/schema/migration 없이 기존receipt를 활용. 같은CLAIMED job은 선행반환, 만료/READY 무료수령은 비용블록을 건너뛴다.
+- 수정후 `474d8d`/79322 동일5사례 전체통과7.496초. 다른job 거절 때6payload/대기시각/생성수/저장횟수 유지 및 원래job retry; 별도action 각각차감; B무기실패 복원 후재시도; B자연완료무료수령 확인. 기존 시간회귀는 setup/teardown만 사용했고 testmethods 재실행 없음.
+- worker-1은 계약 및 제안한 최소가드의 정상경로 호환성을 독립읽기로 확인했다. 같은job 성공은CLAIMED, 정상실패는UoW복원하므로 지원되는 retry를 막는 반례 없음. 정상반환 밖 application예외·native불확실복구·receipt정리 뒤globalID영구성은 검증/보장하지 않는다.
+- GDD09 875행에 retainedreceipt의 다른 대기작업 거절, 같은완료재전송/자연완료 보존 명시. 직전 GDD/Architecture/StateMachine/DATA/ASSET의 좁은 문서검토와 unchangedhash를 재사용, 다른충돌없음. 확률·무기생성/네이티브 포트는 대역, Maker/native/실제RPC 미실행.
+- [보고서](ReviewEvidence/2026-09-13/scout_instant_job_binding_review_20260913.json)에 source52 SHA·전후실행·지원입력·보존기준 기록. **DONE / 엔진 대기**, 정체0. 기존 시간11PASS·승급PASS·혼합DEFERRED·auto종결 유지. 다음은 시설취소환불의 job/receipt/실패재시도 경계(미검토).
+- 최종 보존 `888e06`(2026-09-13T01:30:48Z): source52 SHA 일치, 비대상45파일·Status 기존 접두 보존, 새가드3행/GDD09 한 항목만 계산상 역적용해 직전해시 일치. Control95행·미커밋50개·staged없음·diffcheck0·branch/HEAD 유지. 기존 PASS 재실행 없음.
+
+## 2026-09-13 KST — LIFECYCLE-CANCEL-REFUND-BINDING-20260913
+
+- **확정 조건**: 같은clientActionId로서로다른job취소 시 per-job Cancel은성공하지만 action기반refund store key가겹쳐 두번째환불을no-op로만듦. Support는refunded.ok이면CANCELLED를저장한다. worker도wallet전체/gold·stack일부지급누락의소스경로를독립확인.
+- 정상lv4 2슬롯SCOUT·환불1ticket의 [동일회귀](../../tools/msw/tests/lifecycle_cancel_refund_regression.py) 최종5methods/5scenarios: 수정전 `2f5d3b`/13901 → `651700` 재사용/구형receipt경계2실패8.489초, 수정후 `29eb9d`/75836 전체통과8.503초. 처음4사례 뒤 옛clientID=새jobID 호환성대조1사례를추가하고게임수정전5사례재현했다.
+- 수정은 SupportCancelLifecycleJob Grant의key1행을 lifecycle-job-refund:<server jobId>로변경. 새접두사는옛클라이언트입력namespace와분리. 같은CANCELLED작업은Grant전에반환하므로이전취소를재지급하지않는다. 취소별환불률/금액·승인정책·스키마변경없음.
+- 통과범위: 서로다른2job환불, 같은job의같은/다른request미재지급, savefalse3payload복원/같은ID retry, 구형완료job+옛receipt/다른job환불, 옛clientID JOB_1000과새JOB_1000 충돌방지. 실제 FacilityApp/Pending/CancelJob/Ledger/Resources/UoW, native/entity/JSON/CSV/storage/snapshot대역. gold/stack실지급·Maker/native 미실행.
+- GDD02 job별환불/terminal/원자저장항목과 Architecture관련문단을현재계약으로수정. 기존치료GDD02·Architecture다른수정보존. GDD09/12·본문·기술부록·StateMachine·DATA/ASSET 좁은확인/unchangedhash재사용, 다른영향없음.
+- [보고서](ReviewEvidence/2026-09-13/lifecycle_cancel_refund_review_20260913.json) source39 SHA·전후실행·baseline보존. **DONE / 엔진대기**, 정체0. 과거이미환불누락된CANCELLED저장본복구는실제피해자료/중복없는보상정책필요로DEFERRED; receipt정리로미지급을추정해자동지급하지않음.
+- 기존치료·승급·2scout회귀재실행없음, 혼합복구보류/정상auto종결/native순서보류유지. 다음은시설시작요청의다른kind/character와같은action 비용/outerreceipt순서(미검토).
+- 최종 보존 `cf7f90`(2026-09-13T01:42:24Z): source39 SHA 일치, 비대상45파일·Status 기존 접두 보존. Support 환불key1행과 문서 두 곳의 이번 변경만 계산상 역적용해 직전해시 일치. 전후 test 동일, Control96행·dirty52개·staged없음·diffcheck0·branch/HEAD 유지, 통과 회귀 재실행 없음.
+
+## 2026-09-13 KST — LIFECYCLE-START-RETAINED-RETRY-20260913
+
+- **기각 / 소스·계약**: 정규화 후 보존된 lifecycle.appliedOps[clientActionId]가 true인 시설 시작 요청은 kind/character를 바꿔도 새 job이나 추가 비용을 만들지 않는다. 유효 규칙은 StartJob의155-156 duplicate → Support318-319 반환이며, job 생성과 비용 처리는 그 뒤다.
+- 선행 CharacterMap은 detached copy를 읽고, 규칙 조회는 카탈로그/전달 lifecycle만 다룬다. invalid kind/없는 PROMOTE 대원은 JOB_KIND_INVALID로 먼저 거절될 수 있지만 비용은 없다. EnsureLifecycle의 구형 schema 정규화 저장은 가능하므로 전체 entry 무변경/동일응답 보장으로 확대하지 않는다.
+- worker-1도 같은 경로와 선행 side effect를 읽기 전용 확인했다. [보고서](ReviewEvidence/2026-09-13/lifecycle_start_retained_retry_review_20260913.json), `a4dbbd` source15 SHA. 게임·테스트·GDD 수정 및 새 테스트 실행 없음, 문서 영향 없음. 기존 치료 회귀를 새 changed-kind 실행 결과로 주장하지 않는다.
+- **종결**, 정체0. 다음은 실제 mutation으로 lifecycle 시작 영수증이 정리되고 Resources 비용 영수증은 남는 지원 경로의 도달성/최소 입력. 한도 크기만으로 버그 단정하지 않는다. Maker/native 및 기존 보류·종결 경계 유지.
+- 최종 무결성 `7d8e99`(2026-09-13T01:47:51Z): 현재 source15·직전 취소 source39 동일, 이전 Status 접두 보존, Control94행, dirty53/staged없음/diff-check0/branch·HEAD 동일. 재개 `fc4596`에서도 상태53경로와 diff-check0 확인; 테스트 재실행 없음.
+
+재전달된 `SCOUT-INSTANT-DEADLINE-20260913` 지시의 완료 여부만 대조했다. `4b8e11`/`085566`에서 test·harness 동일, 후속 App 요청결합3행을 메모리에서 제거하면 당시 수정 후 SHA가 정확히 재현되고 Support 차이는 취소 환불키1행뿐임을 확인했다. 현재 만료 RUNNING은 차감 블록을 건너뛰며 기존 claim으로 진입한다. 원 보고서의 동일11입력 실행(전 `89682f`4실패/7통과, 후 `a8a7dc`11PASS7.613s)과 대원수령/티켓보존·정상대기·재전송·실패복원 증거를 재사용하며 보고서를 다시 쓰거나 테스트를 반복하지 않았다. GDD09 완료시각 규정과 후속 요청결합 규정 유지, 새 게임·문서 변경 없음. 이는 완료상태 동기화이며 새 코드 검토 진척으로 세지 않는다. 다음 미검토 행동은 Control의 실제 분리 원장 영수증 정리 순서로 유지한다.
+
+## 2026-09-13 KST — LIFECYCLE-START-RETAINED-RETRY-20260913 / EVICTED_START_RECEIPT
+
+- **새 실제 도달성·비용 누락 확인**: 스카우트 시작(뽑기권3→2) 후 실제 교관 배정/해제64회와 같은 시작ID 요청은 JOB_2를 저장하면서 뽑기권2개를 유지했다. 64회 직후 보존된 외부 시작 receipt는 재시도 정규화에서 지워진다. 65회 뒤에는 저장된 lifecycle에서도 사라져 같은 결과가 발생한다.
+- 생산자는 UI의 새 GUID 배정/해제→Bridge→App(PendingJobs/Characters UoW)다. 실제 반복 중 Resources bytes 불변을 확인했다. receipt를 직접 삭제하거나 크기만으로 도달성을 추정하지 않았다. ResourceLedger Spend는 잔액을 먼저 검사한 뒤 예전 lifecycle-cost:<action>:wallet receipt의 무차감 성공을 받고, Support가 신규 job을 게시한다.
+- 당시 실행 `python -B tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.py` (현재 [조사 도구](../../tools/msw/probes/lifecycle_start_receipt_eviction_probe_20260913.py)): `832cb6`/session13955→`cf3e5e`, 5입력, exit0/Lua오류없음. 다른 대조는 반복0회 기존job/no-save, 65회+새ID 신규job/티켓2→1, 65회+잔액0은 RESOURCE_LOW_scout_ticket/신규job없음. 이것은 결함 관측 실행이며 수정 후 PASS가 아니다.
+- probe JSON SHA `0f66ab22dbd38f57c722596c263e11e9a76cf7b81c3acd7bb9953b09ce644f98`; 본문·하네스·입력74 SHA와 5개 actual output 보존. `bc2be9`2026-09-13T02:03:08Z 모두 동일. 실제 App/Pending/Facility/Character정규화/Resources/Ledger/UoW, JSON/entity/CSV/clock/snapshot/native저장 대역. 기존 교관·대원을 전제하며 교관 생성·실제RPC·스카우트 결과 지급은 미실행.
+- worker-1은 동일 생산자와 65번째 게시 정리를 독립 소스 확인했다. 파일/테스트 변경 없음, sleeping. 선택적 마지막 git-status 요청은 tool-blocked였고 재시도하지 않아 그 검사 성공으로 기록하지 않는다.
+- 기존 보고서에 후속 `EVICTED_START_RECEIPT`를 추가(`184822`), 원래 정규화 후 보존된 영수증 경계의 기각 결론은 유지한다. 게임/GDD 변경 없음; GDD09 신규 스카우트당 뽑기권1개 규정과 현재 결과 충돌. 다음 하나는 서버 jobId 비용결합의 기존저장 호환성·보존중duplicate·저장실패 복원 검토 및 최소 수정/동일입력 검증. 수정 미적용, 정체0.
+
+### 같은 후속의 비용결합 수정·검증 완료
+
+- **최소 수정**: PendingJobSupportLogic 비용 action1행을 `lifecycle-job-cost:<result.job.jobId>`로 변경하고 관련 설명주석을 정정했다. 보존된 lifecycle 시작receipt는 여전히 새job/비용 전에 반환한다. 정리 후 실제 새job을 만드는 기존 경로는 유지하되 각 job의 frozen cost가 고유한 영수증으로 차감된다. 이전 `lifecycle-cost:<action>:<store>`와 새 namespace가 겹치지 않는다.
+- 독립 worker 소스 확인: 정상 nextSequence 단조증가, 비용실패/저장실패에서 job·sequence·참여receipt 동시복원, 비용0 RETIRE와 다중store 분류 유지. 실제 새 runtime 검증은 SCOUT에 한정하며 다른 종류를 실행PASS로 확대하지 않는다.
+- 같은 `lifecycle_start_cost_binding_regression.py` SHA `d7535b2ada4a6df23df9fee420c75020b552f6ff1ede180668dc1ac07a0230ea`, harness `e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f`. 전 `2b3855`/4863→`e437b0`: 5methods/7scenarios중 의도4실패(64/65 무차감·실패후retry·legacyreceipt),3통과. 후 `d8f911`/19476, `d5002e`자동완료출력: **7/7PASS**, runner0.238s(하네스초기화 제외). 같은파일로 전후 실행했고 예상 savefalse 로그 외 Lua오류 없음.
+- 회귀는 신규job1차감, 보존시duplicate무변경/no-save, 새ID정상차감, 잔액0 tentativejob복원, 저장false때4payload·영수증과 durable대역 복원/재시도1차감, 옛receipt보존을 확인했다. 자연64/65호출 입력은 영수증을 조작하지 않으며 별도legacy 호환fixture만 옛저장형식을 명시한다.
+- GDD02 PendingJobs 및 Architecture ledger 설명 각1항목 갱신. `d5002e`의 GDD본문/09/12/17/18·StateMachine·DATA/ASSET 검색에서 추가 현재서술 충돌 없음. 게임기획·비용수치·UI·API/schema 변경 없음. 기존 치료/스카우트/승급/취소 변경·회귀는 보존, 불필요한 재실행 없음.
+- 기존 보고서 implementation에 현재86 SHA(`3bccf4`02:11:37Z)·전후 결과·대역·한계 추가, `5aa51b` 저장. 원 probe는 pre 증거로 유지. 처음 worker가 선택적status 차단을 보고했으나 후속에서는 원문 근거를 확인하지 못해 그 주장을 검증에서 제외한다; root의 실제 Git 검사와 구분한다.
+- **DONE / 로컬 검증 / 엔진 대기**. 과거 무차감job의 소급정산은 하지 않았으며 실제영향 저장본·복구정책이 있어야 별도재개한다. 다음 하나는 미검토 `SupportUpgradeLifecycleFacility` 비용처리/완료중복 순서. Maker/native/RPC 미실행, 정체0.
+- 최종 `989648`02:15:35Z: source86·동일test·비대상49파일·원retained보고서·pre probe·Status접두 보존, dirty57/staged없음/diff-check0/branch·HEAD 동일, Control96행. 소스2개는 의도한 비용키/주석 변경만 역으로 제거하면 이전SHA 일치. 문서 추가전용 hunk를 빈줄로 역변환한 검증기 오류는 `16cd88`에서 수정해 두 문서의 이전SHA 일치를 확인했으며 실제 문서는 재수정하지 않았다.
+
+## 2026-09-13 KST — FACILITY-UPGRADE-RETRY-20260913
+
+- **확정 재현**: 실제 scout1→2(U), SCOUT Start/Cancel32쌍으로 Resources의 U비용receipt가 정리되고 lifecycle U는남는 입력에서 같은U의scout/clinic 재요청이 비용을다시차감하고level을유지했다. 반대입력인 실제교관배정/해제65회 뒤에는 lifecycle U만정리되고비용receipt는남아 다음레벨이무차감상승했다. 원장에직접넘침/삭제를주입하지 않았다. 시작/취소는서버RPC지원이며현재SCOUT UI의취소버튼을가정하지 않는다.
+- **최소 수정**: 기존시설·최대레벨검사를유지한뒤 보존된lifecycle U를비용전에반환, 새비용은 `facility-upgrade-cost:<facility>:<current+1>`로구분. 기존원자저장/비용계산/레벨증가본체/API/schema 유지.
+- 같은 회귀 SHA `69d3cddb023f34003fdb47da024ffdce6877245b93e0f59d11a9854414f029bd`, 하네스 `e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f`. 전 `1ee0d6`/session42456→`f221c9`:7methods/8scenarios중의도3실패/5통과. 후 `33130d`/55953→`6cac63`자동완료: **8/8PASS**, runner0.215s(초기화제외). 정상시설별비용·신규단계·잔액부족·잘못된시설·savefalse복원/retry1차감·최대레벨FACILITY_MAX유지 확인.
+- 최초 `ce2ce1`/33323→`ad3100`은 CharacterLifecycle 카탈로그대역의 미사용readiness필드누락으로비용검증전에실패해 결함근거에서제외했다. 실제CSV probabilityScale과미사용branch대역을완성했다. 초기최대레벨OK기대는기존FACILITY_MAX보존으로좁혔고, 그 뒤 최종동일회귀 전후쌍만판정에썼다.
+- 실제App/Pending/Facility/Character정규화/ResourceLedger/Resources/UoW 실행, JSON/entity/clock/snapshot/CSV/native저장대역 명시. worker-1 독립소스검토는양방향경로와목표레벨키호환성을확인하고기존max검사유지를권고했으며반영했다. 파일·시험변경없이sleeping.
+- GDD02 및 Architecture 관련규정각1추가, `6cac63` GDD본문/09/12/17/18/StateMachine/DATA/ASSET 검색추가충돌없음. 테스트·소스·입력89SHA `c3f23b`02:24:49Z를 `facility_upgrade_retry_review_20260913.json`에기록. 기존미커밋/이전회귀보존, UI·비용수치·기획변경없음.
+- **DONE / 로컬 검증 / 엔진 대기**. 과거피해복구는실제저장본과정책필요, 소급차감·환불하지않음. 다음하나는은퇴시작의자동미정산대원점유검사. Maker/native/실제RPC 미실행, 정상auto종결/혼합보류유지, 정체0.
+- 최종 `6fbaf8`02:29:17Z: 현재source89/동일test/비대상53파일/Status접두 보존, 코드·문서2개 역검증 모두이전SHA일치, Control98행, dirty59/staged없음/diff-check0/branch·HEAD 동일. 새 검사 실패나 추가 회귀 실행 없음.
+
+## 2026-09-13 KST — RETIREMENT-AUTO-OCCUPANCY-20260913 자동 탐험 대원 은퇴 시작
+
+- 조건: 최대레벨·미해결성장없음·runLock빈 대원이 AUTO CLAIMABLE snapshot에 있을 때, 은퇴의 공통 시작 경로가 HEAL 전용 점유검사를 우회했다. GDD02:158 충돌 mutation 금지와 불일치. Claim/PrepareRetirementSnapshot에도 늦은 자동점유검사 없음은 source로 확인했다.
+- 최소 수정: PendingJobSupportLogic299-304의 기존 guard에 RETIRE 추가 및 comment1행 수정. 보존 중 lifecycle.appliedOps 재전송 우회, 기존 치료 조건·비용·UoW는 유지했다.
+- 같은 회귀5methods/10scenarios: 전 `0bcb7d`/24513→`1bd56a`에서 CURRENCY/FACILITY/RECORD/generic RETIRE의 4의도실패(`auto member retirement accepted: OK`), 나머지6통과. 후 `754836`/84154→`c13613` 자동출력은10/10PASS, runner0.007s(모듈준비제외). test SHA `2ab93518174cca0a031cfc2fc4bec2d46ccb352653cd33d36e4da8b8d36b35fc`.
+- 점유 거절 payload4개불변/저장0회, 정상·다른대원·완료auto의 은퇴시작/보존중재전송, savefalse전체복원후1job, 기존수동잠금/최대레벨거절을 확인. 실제 App/Pending/Facility/Character/Resources/Ledger/UoW 및 실제CSV 최대레벨10을 사용했다.
+- native JSON/entity/clock/catalogdelivery/snapshot/save는 로컬대역. 최소auto필드는 점유입력이며 전체bootstrap/simulation을 재현하지 않는다. 실제은퇴claim·대원삭제·보상·INSTRUCTOR생성/Maker/native는 미실행.
+- worker-1 source독립확인: 유효INSTRUCTOR 및 선행검증통과한 retained시작은 새guard와양립. 기존 FindCharacter/reward/candidate가 duplicate보다 먼저이므로 claim뒤원래시작요청의 CHARACTER_NOT_FOUND 등은 그대로이며 전체entry무조건duplicate를 보장하지 않는다.
+- GDD02:159만 치료·은퇴 점유/retained우회로갱신. GDD본문/09/12/17/18/Architecture/StateMachine/DATA/ASSET 관련검색 추가충돌없음. UI/API/schema/밸런스 변경없음.
+- [검증 보고서](ReviewEvidence/2026-09-13/retirement_auto_occupancy_review_20260913.json): 소스90SHA `cfdffe`02:43:19Z, 보존기준 `180f6d`02:41:27Z. 과거auto+retire공존복구는 실제저장자료·정책확보까지DEFERRED. 다음 별도 미검토 경계는 은퇴claim cleanup/reward receipt/실패복원.
+- 최종 `5dd285`02:46:11Z: 소스90/동일test/비대상56파일/Status접두 보존, Support와GDD02의 이번수정만역제거해 이전SHA일치. Control98행, dirty61/staged없음/diffcheck0/HEAD·branch동일. 보고서 SHA `164a2e2fc7615bb0f6fd065271c51dd1a2892fceadcf4dc6b75088ac396d765f`. 추가회귀 재실행없음.
+
+## 2026-09-13 KST — RETIREMENT-CLAIM-RETRY-20260913 완료 은퇴 보상 재지급
+
+- 실제 CURRENCY 은퇴시작/최초수령 후 SCOUT 시작·취소32쌍으로 일반 재화receipt64개를 추가하자 은퇴reward영수증은정리되고 CLAIMED job은보존됐다. 같은job의 같은/새action 재수령이 wallet을다시늘렸다. 직접receipt삭제없는 실제현재경로이며,32는깨끗한fixture기준/서버RPC지원이고 SCOUT UI 취소버튼은없다.
+- 최소 수정: SupportClaimLifecycleJob에서 기존duplicate판정을 내부cleanup helper의 boolean grantWalletReward로전달. 완료중복은 wallet만생략하고 기존소대/장비unlink는유지했다. 최초CLAIMED와돈은6domain UoW로저장되며 정상savefalse·Stagefalse는원래READY로복원되어 첫수령재시도가가능하다. 기존comment의 중복지급을통한저장실패복구 설명도현재계약에맞췄다.
+- 동일5methods/6scenarios: 전 `6b7ceb`/3201→`ad20e8`의 의도3실패/3통과가 후 `c1e557`/35572→`1e8d7e`자동완료에서6PASS. runner0.332s(준비제외), test SHA `41b080f065acb86a5aa9e92497ee75dab7b348a1e7f9a118b945b3305e197ff8`. 초기022871/95400a의 실제메서드선택누락은 결함증거에서제외했다.
+- 즉시중복, 실제영수증정리후중복2종, 최초저장false/사실적재false의6payload복원후1지급, 명시적으로재도입한옛일반소대/장비링크정리유지를검증했다. 옛링크fixture는복구호환대조이며 정상발생경로의증거가아니다.
+- 실제 App/Pending/Facility reward/Resources ledger/일반Squad·Inventory/UoW 수행. native JSON/entity/clock/catalogdelivery/storage 및 career NormalizeMeta/Reconcile, 빈specialformation, fact Stage/Drain은명시대역. 전체경력·특수편성·업적통합/Maker/native/RPC실행은미검증. worker-1은 job보존/원자실패복원/수정호환을source로독립확인했고시험·파일변경없음.
+- GDD02·Architecture의수령원자성/중복재화억제설명추가. GDD본문/09/17/18/StateMachine/DATA/ASSET 관련검색추가충돌없음. 공개RPC/저장schema/밸런스/UI변경없음.
+- [검증 보고서](ReviewEvidence/2026-09-13/retirement_claim_retry_review_20260913.json): 소스94SHA `39fab0`02:56:21Z,보존기준 `417a85`02:54:11Z. 과거중복지급또는비정상CLAIMED미지급복구는실제자료·정책필요DEFERRED; bounded영수증부재만으로미지급추론/재지급하지않음. 다음미검토는 승급시작 자동점유/성장상태 경계.
+
+## 2026-09-13 KST — 네트워크 중단 후 호스트 재개·종결 확인
+
+- 사용자 사진은 스카우트 즉시완료 조사 시작 시점이었다. 실제 저장 기록에는 `SCOUT-INSTANT-DEADLINE-20260913`의 로컬 11사례, `SCOUT-INSTANT-JOB-BINDING-20260913`의 로컬 5사례 통과 및 후속 작업이 이미 남아 있다. 현재 `HandleInstantScout`의 남은 시간 검사와 비용 영수증 재사용 거절 분기를 확인했다. 완료 시각이 지난 RUNNING/READY 작업은 티켓 소비 없이 기존 수령 경로를 사용한다.
+- 실제 마지막 단위는 `RETIREMENT-CLAIM-RETRY-20260913`이다. 기존 로컬 6사례 통과 뒤 루프 최종 도구 `fba765`가 02:59:25Z에 소스 94개, 비대상 변경 57개, 동일 시험, 기존 Status 접두, 최소 변경 역검증 3개를 확인했다. 보고서의 `final_integrity_pending`도 이미 false였다. Control에 남은 “최종 보존 확인 대기”만 뒤처진 상태였다.
+- 호스트에서 03:06:49Z에 보고서의 소스 94개 SHA-256과 현재 파일을 대조해 모두 일치, 비대상 변경 57개도 모두 일치했다. 시험 파일 해시와 기존 Status 접두 보존을 확인했고, branch `feature/ui2` 및 HEAD `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, staged 없음, `git diff --check` 통과도 확인했다.
+- 이번 호스트 재개에서는 게임 코드·시험을 다시 수정하거나 통과한 시험을 반복하지 않았다. Control의 대기 문구를 완료로 고치고 이 종결 기록을 추가했다. 기획문서에 새 구현 영향은 없다.
+- 판정은 **구현·로컬 검증·문서 종결 완료 / 엔진 검증 대기**다. 기존 회귀의 명시적 대역, native 저장·실제 RPC·재접속 및 전체 통합 미검증 범위를 그대로 유지한다. 이번 재개에서 Maker play/실제 저장 검증은 수행하지 않았다.
+- 다음 루프는 사진이나 낡은 인계문의 대기 표현만으로 위 스카우트·은퇴 단위를 다시 시작하지 않는다. 새로운 반례 또는 관련 계약 변경이 있을 때만 재개한다. 기존 다음 조사 후보인 승급 시작 자동 점유/성장 상태 경계는 아직 미검토이며, 이번 중단 작업 마무리에서 새로 착수하지 않았다. commit/amend/push/staging/기존 변경 되돌리기 없음.
+
+
+## 2026-09-13 KST — UNSTAGED-REVIEW-20260913 / LOOP-BATCH-2 사용자 요청 검토 완료
+
+- 시작 시 미스테이지/미추적 63개(게임 소스 8, 기존 문서 9, 작업 계약 1, Python 18, JSON 27)의 의도·현재 구현·기존 재현 근거를 검토했다. branch `feature/ui2`, HEAD `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`, staged 없음이 기준이다. 앞선 39개 변경 검토와 별개다.
+- 게임 동작 15건은 중복 비용·보상, 영수증 정리 후 요청 재사용, 자동 탐험 점유, 완료 시각, 우편/주기 정규화의 결함 수정으로 유지했다. 게임 소스 8개는 시작 원문과 같다. 전역 우편 조회 실패 시 로그인을 막는 운영 영향은 기존 필수 로그인 훅 계약과 일치하며 보고서에 명시했다.
+- P2 보완: 조사 probe가 과거 수정 전 JSON을 덮어쓰지 않도록 기본 stdout, 명시적 새 파일 출력, 기존 경로 거절로 변경했다. 실제 CLI 3분기와 역사적 JSON 원문 보존을 확인했다. P3 보완: auto levelup 검토 기록의 resolved-offer FIFO를 대원별이 아니라 모든 대원이 공유하는 루트 `resolvedOfferOrder`로 정정했다. 원래 기각 결론은 유지한다.
+- 관련 로컬 회귀 18개 스위트/105 unittest methods 모두 통과. Maker MCP refresh/build/play/logs에서 빌드 Error 0/Warning 15/Info 703, normal Error 0. 실제 주기 초기화 2그룹·우편 정규화 1그룹·은퇴 cleanup 분기 1그룹 통과. 마지막 그룹은 table 대역 3개를 사용했다. 15개 빌드 경고는 이번에 변경되지 않은 5개 소스에 있으며 시작 smoke에는 325ms 성능 경고 1개가 있었다. Maker는 stop 후 편집 모드로 복귀했다.
+- 실제 로그의 accountPayloadUnchanged/storageCalls=0은 검증 probe의 범위이며 일반 Play 시작의 IO까지 없었다는 뜻이 아니다. 모든 수정의 실제 RPC·저장 장애·늦은 완료·재접속·다중 계정 경쟁·과거 손상 복구는 미검증이다. 이전 단위의 엔진 대기 전체를 완료로 바꾸지 않는다.
+- [완료 보고서](Reviews/2026-09-13/Loop_Unstaged_Change_Review_20260913.md)와 [파일별 판정·실행 증거](ReviewEvidence/2026-09-13/loop_unstaged_review_20260913.json)에 상세 근거를 기록했다. 새 게임 변경이 없으므로 기획문서 추가 영향 없음. commit/amend/push/staging/branch 전환/기존 게임 변경 롤백 없음.
+- 같은 63개 변경은 새 세션이라는 이유로 다시 검토하지 않는다. 새 관련 diff·구체적인 반례·판정을 뒤집는 실행 근거가 있을 때 해당 부분만 재개한다. 기존 다음 후보인 승급 시작 점유/성장 상태 경계는 이번 사용자 검토에서 착수하지 않았다.
+
+## 2026-09-13 KST — 회귀 테스트·조사 도구·증거 위치 정리 완료
+
+- 사용자 요청으로 이전 커밋의 자료까지 분류했다. 과거 증거 49개(기존 커밋 21개, 미커밋 28개)는 [ReviewEvidence](ReviewEvidence/README.md)의 날짜별 폴더로, 관측 Python 1개는 [tools/msw/probes](../../tools/msw/probes/README.md)로 이동했다. 증거·도구의 이동 전후 원문 SHA-256은 모두 같다. 원본 JSON 내부의 과거 경로·해시·실행 결과는 수정하지 않았으며 색인에서 옛 경로를 현재 위치로 연결한다.
+- 테스트 폴더의 검증 코드·실행기·Maker 스니펫 60개와 남은 fixture 12개는 원문·경로를 보존했다. 직접 읽는 전투 로그·기대값과 기존 인벤토리 도구의 관리 스냅샷을 역사적 결과와 구분했다. 관련 문서 7개의 참조를 새 위치로 연결하고 tests/probes 사용 안내를 추가했다. 과거 Status의 실제 실행 명령은 당시 경로라고 표시하고 현재 도구 링크를 덧붙였다.
+- 이동한 도구는 프로젝트 밖 작업 디렉터리에서도 5개 관측 입력을 실행했고, 기존 증거 경로 출력은 거절했다. 관련 시설 시작 비용 회귀 5개와 전투 fixture 회귀 통과, 변경한 문서 링크 94개 확인. RootDesk 아래 1,627개 파일의 시작 SHA-256과 현재 값 일치를 확인했다. 전체 회귀 및 Maker를 재실행한 결과로 확대하지 않는다.
+- 게임 구현·테스트 판정·과거 검토 결론 변경 없음, 기획문서 영향 없음. 경로 이동이나 이 문서의 링크 갱신에 따른 해시 차이만으로 완료한 검토를 재개하지 않는다. commit/amend/push/staging 없음.
+
+## 2026-09-13 — Operations 보고서 위치 정리
+
+날짜별 보고서 8개를 `Reviews/`로 이동하고 [운영 문서 안내](README.md)에 상시 문서·재개 파일·과거 기록의 위치와 중복 기록 방지 기준을 연결했다. 본문 사실과 판정은 유지하며 상대 링크만 정정했다. 이 Status의 누적 내용은 보존하고 오래된 상단 요약을 현재 지시로 오인하지 않게 표시했다. 게임 구현 변경 없음, 기획문서는 부록 18의 보고서 링크만 갱신했다.
+
+## 2026-09-13 — 사용자 지정 Loop 기록 경로 제한
+
+Operations 상위 쓰기를 Contract·Control·Status 세 파일로 제한하는 사용자 지시를 Contract 상단에 추가하고 Control에 연결했다. 추가 산출물은 지정된 Reviews/ReviewEvidence/probes/tests 및 시스템 임시 폴더로 구분한다. Contract는 사용자 지시 변경 시에만 갱신하며, 매 턴 세 문서를 모두 수정하거나 새 보고서를 만들지 않는다. 기존 사용자 원문과 누적 기록을 보존했다. 이 변경은 문서상 작업 규칙이며 앱의 파일 접근 권한을 기술적으로 차단한 것은 아니다.

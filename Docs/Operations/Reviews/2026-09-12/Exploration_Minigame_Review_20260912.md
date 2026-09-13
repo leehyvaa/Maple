@@ -37,7 +37,7 @@ Maker 동작 시험은 열린 수동 탐험 화면에 **클라이언트 임시 �
 
 스크린샷의 작은 텍스트를 판독하지 않았고, 모든 execute_script 뒤 normal 로그에서 오류와 관찰값을 확인했다.
 
-검증 로그: [exploration_minigame_maker_review_20260912.json](../../tools/msw/tests/exploration_minigame_maker_review_20260912.json)
+검증 로그: [exploration_minigame_maker_review_20260912.json](../../ReviewEvidence/2026-09-12/exploration_minigame_maker_review_20260912.json)
 
 ## 문서 반영
 
