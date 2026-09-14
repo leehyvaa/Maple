@@ -255,7 +255,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### MP 시험 발동 계약
 
-- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=5`, 적 기본 `maxMp=0`으로 초기화한다.
+- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=3`, 적 기본 `maxMp=0`으로 초기화한다.
 - 상대 팀에 실제 HP 피해를 준 이벤트마다 공격자는 +1, 생존 피격자는 +0.5를 얻는다. 지속 피해도 포함한다. 빗나감·0 피해·보호막 전부 흡수는 충전하지 않는다.
 - `TryCast`는 기절·선딜·회복·쿨다운 처리를 지난 행동 가능한 결정에서 실행한다. MP가 가득 차면 일반 공격 선택보다 먼저 전량 소모하고 발동 횟수를 증가시킨다. 다음 행동·결정 틱을 의사결정 주기 뒤로 잡고 `RECOVERY`로 전환한다.
 - `ExecuteSkill`은 `MANA_SKILL(skillId=mana_test, targetId, castCount)` cue와 진단 로그만 만든다. 유효한 대상이 없으면 빈 targetId일 수 있으며, 현재 피해 효과를 호출하지 않는다. 클라이언트는 대상이 유효할 때만 파워스트라이크 이펙트를 표시한다.
