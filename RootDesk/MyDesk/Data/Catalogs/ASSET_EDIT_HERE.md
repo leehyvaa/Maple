@@ -168,3 +168,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
+
+### 전투 캐릭터 크기·시전 효과 정렬 (2026-09-14)
+
+배치 보드 아군 5명과 라이벌 아바타 5명의 `UIScale`은 1.3으로, 기존보다 30% 확대합니다. 발밑 Pivot과 셀 위치는 유지합니다. `PowerStrikeChargeEffect`는 캐릭터 하단 중앙 anchor·발밑 위치 `(0, 0)`에 두고 `PreserveSprite=NativeSize`로 원본 프레임 크기와 기준점을 사용합니다. 부모 배율을 함께 상속하며 고정 사각형으로 매 프레임을 늘리지 않습니다. 최대 MP는 `PlacementCombatManaLogic.MaxMp=30`이며 MP 바는 cue의 `maxMp`를 기준으로 채워집니다.
