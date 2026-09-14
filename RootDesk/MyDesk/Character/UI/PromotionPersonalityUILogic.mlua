@@ -1,0 +1,252 @@
+@Logic
+script PromotionPersonalityUILogic extends Logic
+
+	property Entity PopupRoot = "427b7c5f-ca4a-433c-a3b3-368947ed1641"
+	property Entity OwnerRoot = "773a11ac-5fc6-47dd-bb77-13a3261e5245"
+	property TextGUIRendererComponent TitleText = "4db62414-b779-42e7-a39d-faf0b8555446"
+	property TextGUIRendererComponent StatusText = "fd1f1b30-0841-4fed-a9bd-08181502615d"
+	property TextGUIRendererComponent PreviousName = "d9120ad6-46d2-4926-a66a-30014c7c8ce8"
+	property TextGUIRendererComponent PreviousDetail = "e4440edf-03f5-4af1-8183-5cdecfb1811b"
+	property TextGUIRendererComponent CandidateName = "6f5d1da1-dccd-4ec3-8981-7d33dbcacd81"
+	property TextGUIRendererComponent CandidateDetail = "852a1c70-5a23-4504-a633-1b7e45f9925c"
+	property ButtonComponent KeepButton = "d1017cf7-3631-4f5c-813a-8a8cfe787404"
+	property ButtonComponent ApplyButton = "04b68363-34f2-4868-b5b5-963cee47c96b"
+	property ButtonComponent RetryButton = "7d72b183-e8a5-421c-af8c-e5d4f00785f5"
+	property ButtonComponent CloseButton = "41907b00-0445-4e7d-a42d-8226fbba4e32"
+	property table Connections = {}
+	property string ClaimRequestId = ""
+	property string CharacterId = ""
+	property table Snapshot = nil
+	property table Choice = nil
+	property string ResolveId = ""
+	property boolean ApplyCandidate = false
+	property boolean Busy = false
+	property number ResponseTimeout = 0
+	property number OwnerVisitStamp = 0
+	property table OwnerContext = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Own only the promotion comparison controls; the maintenance screen owns navigation.
+		self:ResetSession()
+		self.Connections = {
+			self.KeepButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Resolve(false) end),
+			self.ApplyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Resolve(true) end),
+			self.RetryButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Retry() end),
+			self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Dismiss() end)
+		}
+		log("DE-UI PROMOTION_PERSONALITY_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TrackClaim(string characterId, string requestId, table ownerContext)
+		-- Capture the promoted member before the RPC, independent of later roster selection.
+		if self.ClaimRequestId ~= "" or self.PopupRoot.Enable then return false end
+		self:ResetSession()
+		self.CharacterId = characterId
+		self.ClaimRequestId = requestId
+		self.OwnerContext = ownerContext
+		self.OwnerVisitStamp = ownerContext.currentVisit()
+		self.ResponseTimeout = 30
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Forget client presentation state without consuming the server's pending candidate.
+		if isvalid(self.PopupRoot) then self.PopupRoot.Enable = false end
+		self.ClaimRequestId = ""
+		self.CharacterId = ""
+		self.Snapshot = nil
+		self.OwnerContext = nil
+		self.Choice = nil
+		self.ResolveId = ""
+		self.Busy = false
+		self.ResponseTimeout = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Dismiss()
+		-- A dismissed comparison remains selectable in member records; never imply KEEP.
+		if self.Busy then return end
+		self:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetBusy(boolean busy)
+		-- Disable both submissions until authoritative data or a matching resolution arrives.
+		self.Busy = busy
+		self.ResponseTimeout = busy and 30 or 0
+		self.KeepButton.Enable = not busy and self.Choice ~= nil and self.ResolveId == ""
+		self.ApplyButton.Enable = self.KeepButton.Enable
+		self.CloseButton.Enable = not busy
+		self.RetryButton.Entity.Enable = not busy and (self.Choice == nil or self.ResolveId ~= "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Retry()
+		-- Retry an uncertain save with the same operation ID and the same chosen alternative.
+		if self.Busy or not self.PopupRoot.EnabledInHierarchy then return end
+		local bridge = self.OwnerContext.bridge
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
+			return
+		end
+		self:SetBusy(true)
+		if self.ResolveId ~= "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.009")
+			_GameRequestBridgeCharacterLogic:RequestCharacterMetaPersonality(bridge, self.CharacterId,
+				self.ApplyCandidate, self.ResolveId)
+		else
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.001")
+			_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge, "promotion-preview-" .. _UtilLogic:NewGuid())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Resolve(boolean applyCandidate)
+		-- Submit only the fixed member/candidate shown in this comparison.
+		if self.Busy or self.Choice == nil or self.ResolveId ~= "" or not self.PopupRoot.EnabledInHierarchy then return end
+		self.ApplyCandidate = applyCandidate
+		self.ResolveId = "promotion-personality-" .. _UtilLogic:NewGuid()
+		self:Retry()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindCharacter(table snapshot)
+		-- Meta snapshots contain a roster array; never fall back to the currently selected member.
+		for _, character in ipairs(snapshot.characters or {}) do
+			if character.characterId == self.CharacterId then return character end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderComparison(table character)
+		-- Reuse the same personality descriptions/modifier formatting as member records.
+		local display = _CharacterPersonalityDisplaySupportLogic
+		local choice = character.pendingPersonalityChoice
+		self.Choice = choice
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_title")
+			.. " · " .. (character.baseName or character.displayName or "")
+		self.PreviousName.Text = display:PersonalityNameFromSnapshot(self.Snapshot, choice.currentTag or character.personalityTag or "")
+		self.CandidateName.Text = display:PersonalityNameFromSnapshot(self.Snapshot, choice.candidateTag or "")
+		self.PreviousDetail.Text = display:PersonalityDescriptionFromSnapshot(self.Snapshot, choice.currentTag or "")
+			.. "\n\n" .. display:FormatPersonalityModifiersFromSnapshot(self.Snapshot, choice.currentTag or "")
+		self.CandidateDetail.Text = display:PersonalityDescriptionFromSnapshot(self.Snapshot, choice.candidateTag or "")
+			.. "\n\n" .. display:FormatPersonalityModifiersFromSnapshot(self.Snapshot, choice.candidateTag or "")
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_hint")
+		self:SetBusy(false)
+		log("DE-UI PROMOTION_PERSONALITY_OPEN character=" .. self.CharacterId .. " promotion=" .. tostring(choice.promotion)
+			.. " previous=" .. tostring(choice.currentTag) .. " candidate=" .. tostring(choice.candidateTag))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleClaimResult(table envelope)
+		-- Only the exact promotion claim initiated in this screen visit may open the popup.
+		if self.ClaimRequestId == "" or envelope.clientActionId ~= self.ClaimRequestId then return end
+		self.ClaimRequestId = ""
+		self.ResponseTimeout = 0
+		if envelope.ok ~= true or not self.OwnerRoot.EnabledInHierarchy
+			or _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT"
+			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit() then self:ResetSession() return end
+		self.PopupRoot.Enable = true
+		self.PreviousName.Text = ""
+		self.PreviousDetail.Text = ""
+		self.CandidateName.Text = ""
+		self.CandidateDetail.Text = ""
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_title")
+		self:SetBusy(false)
+		self:Retry()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleMetaResult(string operation, table envelope)
+		-- Keep the popup on failed or unrelated results; close only for our saved operation.
+		if not self.PopupRoot.EnabledInHierarchy then return end
+		if operation ~= "Snapshot" and operation ~= "Personality" then return end
+		if operation == "Snapshot" and (self.Choice ~= nil or self.ResolveId ~= "") then return end
+		if operation == "Personality" and self.ResolveId == "" then return end
+		if envelope.ok ~= true then
+			self:SetBusy(false)
+			self.StatusText.Text = _CharacterDetailUILogic:CodeMessage(envelope.code or "")
+			return
+		end
+		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if snapshot == nil then
+			self:SetBusy(false)
+			self.StatusText.Text = _CharacterDetailUILogic:CodeMessage("INVALID_PAYLOAD")
+			return
+		end
+		local character = self:FindCharacter(snapshot)
+		local choice = character ~= nil and character.pendingPersonalityChoice or nil
+		if operation == "Personality" then
+			if choice == nil or choice.state ~= "RESOLVED" or choice.operationId ~= self.ResolveId then return end
+			log("DE-UI PROMOTION_PERSONALITY_SAVED character=" .. self.CharacterId .. " applied=" .. tostring(choice.appliedCandidate))
+			local refresh = self.OwnerContext.refresh
+			self:ResetSession()
+			refresh()
+			return
+		end
+		if choice == nil or choice.state ~= "PENDING" then
+			self:ResetSession()
+			return
+		end
+		self.Snapshot = snapshot
+		self:RenderComparison(character)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Bound a missing network response without polling storage or silently choosing an option.
+		if self.CharacterId ~= "" and (not self.OwnerRoot.EnabledInHierarchy
+			or self.OwnerVisitStamp ~= self.OwnerContext.currentVisit()) then
+			self:ResetSession()
+			return
+		end
+		if self.ResponseTimeout <= 0 then return end
+		self.ResponseTimeout -= delta
+		if self.ResponseTimeout > 0 then return end
+		if self.ClaimRequestId ~= "" then self:ResetSession() return end
+		self:SetBusy(false)
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.promotion_choice_retry")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPresentation(UIPresentationEvent event)
+		-- Observe only promotion completion and this popup's meta response channel.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" then
+			if self.PopupRoot.EnabledInHierarchy and self.Snapshot ~= nil and not self.Busy then
+				local character = self:FindCharacter(self.Snapshot)
+				if character ~= nil then self:RenderComparison(character) end
+			end
+			return
+		end
+		if event.Topic == "SCREEN_STATE" and event.Action == "CHANGED" then
+			if _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT" then self:ResetSession() end
+			return
+		end
+		if event.Topic == "REQUEST_RESULT" and event.Action == "ClaimLifecycleJob" then
+			local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+			if envelope ~= nil then self:HandleClaimResult(envelope) end
+		elseif event.Topic == "CHARACTER_META_RESULT" then
+			local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
+			if envelope ~= nil then self:HandleMetaResult(event.Action, envelope) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release exactly the four button handlers owned by this popup.
+		local buttons = { self.KeepButton, self.ApplyButton, self.RetryButton, self.CloseButton }
+		for index, button in ipairs(buttons) do
+			if isvalid(button) and self.Connections[index] ~= nil then
+				button.Entity:DisconnectEvent(ButtonClickEvent, self.Connections[index])
+			end
+		end
+		self.Connections = {}
+		self:ResetSession()
+	end
+
+end

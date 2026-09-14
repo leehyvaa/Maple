@@ -1233,4 +1233,18 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 	end
 
+	@ExecSpace("ClientOnly")
+	method boolean TrackPromotionClaim(string characterId, string requestId)
+		-- The screen coordinates its child comparison before the controller sends the claim.
+		local context = {
+			bridge = self.Bridge,
+			currentVisit = function() return self._T.maintenanceOpenedAt or 0 end,
+			refresh = function()
+				self._T.maintenanceLoadId = "ui-load-" .. _UtilLogic:NewGuid()
+				self.Bridge:RequestLoadCached(self._T.maintenanceLoadId, false)
+			end
+		}
+		return _PromotionPersonalityUILogic:TrackClaim(characterId, requestId, context)
+	end
+
 end

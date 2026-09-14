@@ -429,11 +429,13 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string RequestPromotionOperation(GameRequestBridgeComponent bridge, string characterId, string mode, string jobId)
+	method string RequestPromotionOperation(ExpeditionMaintenanceUILogic view, string characterId, string mode, string jobId)
+		local bridge = view.Bridge
 		if bridge == nil or characterId == "" then return "ui.facility.030" end
 		if mode == "CLAIM" then
-			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId,
-				"lifecycle-claim-" .. _UtilLogic:NewGuid())
+			local requestId = "lifecycle-claim-" .. _UtilLogic:NewGuid()
+			if not view:TrackPromotionClaim(characterId, requestId) then return "ui.character.009" end
+			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId, requestId)
 			return "ui.facility.034"
 		end
 		if mode == "ACCELERATE" then
@@ -455,7 +457,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if plan.mode == "RUNNING" then
 			if not plan.canAccelerate then view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.039"); return end
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-				self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "ACCELERATE", plan.jobId))
+				self:RequestPromotionOperation(view, view.SelectedCharacterId, "ACCELERATE", plan.jobId))
 			return
 		end
 		if plan.mode == "PROMOTION_MAX" then
@@ -498,7 +500,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if mode == "CLAIM" then
 			if jobId == "" then return false end
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-				self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "CLAIM", jobId))
+				self:RequestPromotionOperation(view, view.SelectedCharacterId, "CLAIM", jobId))
 			view.PendingCharacterAction = ""
 			if isvalid(view.PromotionConfirmPopup) then view.PromotionConfirmPopup.Enable = false end
 			return true
@@ -522,7 +524,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			view.PromotionConfirmPopup.Enable = false
 		end
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-			self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "START", ""))
+			self:RequestPromotionOperation(view, view.SelectedCharacterId, "START", ""))
 		return true
 	end
 	@ExecSpace("ClientOnly")
@@ -532,7 +534,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if readyId == "" then return false end
 		view.PendingCharacterAction = "CLAIM_WAIT"
 		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
-			self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "CLAIM", readyId))
+			self:RequestPromotionOperation(view, view.SelectedCharacterId, "CLAIM", readyId))
 		return true
 	end
 
