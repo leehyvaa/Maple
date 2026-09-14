@@ -966,7 +966,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.MembersStep.Enable = step == "MEMBERS"
 		end
 		self:RefreshAutoExploreToggle()
-		self.BackButton.Entity.Enable = step == "MEMBERS"
+		self.BackButton.Entity.Enable = false -- The top-left control owns every back step.
 		if isvalid(self.ConfirmMembersEntity) then
 			self.ConfirmMembersEntity.Enable = step == "DUNGEON" or step == "MEMBERS"
 			if step == "DUNGEON" then
@@ -1014,6 +1014,8 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Updates client presentation state for back.
 		if self.CurrentStep == "MEMBERS" then
 			self:SetStep("DUNGEON")
+		elseif self.CurrentStep == "DUNGEON" then
+			self:SetStep("SQUADS")
 		else
 			self:Close()
 		end

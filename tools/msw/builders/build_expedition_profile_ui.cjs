@@ -135,7 +135,7 @@ b.textInput(`${WINDOW}/NameInput`, {
   anchor: "top-left",
   pos: [56, -180],
   rect_size: [520, 64],
-  placeholder: "탐험대 이름을 입력하세요",
+  placeholder: "원정대 이름을 입력하세요",
   font_size: 26,
 });
 b.patchComponent(`${WINDOW}/NameInput`, "MOD.Core.TextGUIRendererComponent", {

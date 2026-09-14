@@ -14,23 +14,12 @@
 
 ---
 
-## 0. 등록된 액션명 전체 (`UIScreenCoordinatorLogic.mlua`)
+## 0. 등록된 액션명 전체 (`UIScreenCoordinatorLogic.mlua`·`UIScreenRouteLogic.mlua`)
 
 이 목록은 **스냅샷이다.** 권위는 코드에 있으므로, 불일치가 의심되면
-`SupportRegisterScreenActionHandlers` / `SupportRegisterReplayActionHandlers`를 직접 읽는다.
+`SupportRegisterScreenActionHandlers` / `SupportRegisterReplayActionHandlers` 및 위임받은 `UIScreenRouteLogic.Register`를 직접 읽는다.
 
-`CLOSE_OVERLAY` · `OPEN_AUTO` · `OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` ·
-`OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_DIALOG` ·
-`OPEN_DUNGEON_EXPEDITION` · `OPEN_EXPEDITION_PROFILE` · `OPEN_FIRST_ESCAPE_REWARD` ·
-`OPEN_LEAGUE_ENTRY` · `OPEN_LEVEL_UP_SUMMARY` ·
-`OPEN_LIFECYCLE` · `OPEN_LIVEOPS` · `OPEN_MAILBOX` · `OPEN_MANAGEMENT` ·
-`OPEN_MANAGEMENT_FOR_DISPATCH` · `OPEN_MANUAL` · `OPEN_OBJECTIVES` ·
-`OPEN_OPERATIONS_ADMIN` · `OPEN_OPERATOR_COMMAND` · `OPEN_PRODUCT_HOME` ·
-`OPEN_RETIREMENT` · `OPEN_REWARD_SUMMARY` · `OPEN_SCOUT` · `OPEN_SHOP` ·
-`OPEN_SKILL_CHOICE` · `OPEN_SQUAD_FORMATION` · `OPEN_TRANSFER_MARKET` ·
-`RESUME_AUTO_REPLAY` · `RESUME_MANUAL` · `RETURN_DUNGEON_EXPEDITION` ·
-`RETURN_SKILL_PARENT` · `SHOW_AUTO_SETTLEMENT` · `SHOW_BASE` ·
-`SHOW_MANUAL_SETTLEMENT` · `START_AUTO_BATTLE_REPLAY` · `START_MANUAL_REPLAY`
+`CLOSE_OVERLAY` · `OPEN_AUTO` · `OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` · `OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_COMBAT_REPORT` · `OPEN_DIALOG` · `OPEN_DUNGEON_EXPEDITION` · `OPEN_EXPEDITION_PROFILE` · `OPEN_FIRST_ESCAPE_REWARD` · `OPEN_LEAGUE_ENTRY` · `OPEN_LEAGUE_MATCH_SETTLEMENT` · `OPEN_LEAGUE_STANDINGS_TRANSITION` · `OPEN_LEVEL_UP_SUMMARY` · `OPEN_LIFECYCLE` · `OPEN_LIVEOPS` · `OPEN_MAGIC_ENGRAVING` · `OPEN_MAILBOX` · `OPEN_MANAGEMENT` · `OPEN_MANAGEMENT_FOR_DISPATCH` · `OPEN_MANUAL` · `OPEN_MINIGAME_TEST` · `OPEN_OBJECTIVES` · `OPEN_OPERATIONS_ADMIN` · `OPEN_OPERATOR_COMMAND` · `OPEN_PRODUCT_HOME` · `OPEN_RETIREMENT` · `OPEN_REWARD_SUMMARY` · `OPEN_RULE_CODEX` · `OPEN_SCOUT` · `OPEN_SETTINGS` · `OPEN_SHOP` · `OPEN_SKILL_CHOICE` · `OPEN_SQUAD_FORMATION` · `OPEN_TRANSFER_MARKET` · `RESUME_AUTO_REPLAY` · `RESUME_MANUAL` · `RETURN_DUNGEON_EXPEDITION` · `RETURN_MAGIC_ENGRAVING_PARENT` · `RETURN_SKILL_PARENT` · `SHOW_AUTO_SETTLEMENT` · `SHOW_BASE` · `SHOW_EXPEDITION_LEVEL_UP` · `SHOW_MANUAL_SETTLEMENT` · `START_AUTO_BATTLE_REPLAY` · `START_MANUAL_REPLAY` · `START_MINIGAME_TEST`
 
 미등록 액션은 `DE-UI ROUTE_UNKNOWN` 경고만 남기고 조용히 무시된다.
 
@@ -147,3 +136,14 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 - **R2** (화면 소유권을 로그로 증명) — `CurrentLayer` / `CurrentScreen` 확인
 - **R3** (스크린샷으로 화면 내용을 판정하지 않는다) — 축소되어 판독 불가
 - **R5** (서술 무결성) — 확인 못 한 것은 "확인하지 못했다"고 쓴다
+
+## 치료소·미니게임 진입과 종료 확인 (2026-09-14)
+
+| 목적 | Navigate 액션 | 완료 후 소유권 |
+|---|---|---|
+| 치료소 | OPEN_LIFECYCLE | MODAL/LIFECYCLE (기존 화면 키 유지, OpenMode=ALL) |
+| 스카우트 | OPEN_SCOUT | MODAL/SCOUT (OpenMode=SCOUT) |
+| 미니게임 설정 | OPEN_MINIGAME_TEST | MODAL/MINIGAME_TEST (Maker 전용) |
+| 미니게임 실행 | START_MINIGAME_TEST | MODAL/MINIGAME_TEST_RUN (유효 미리보기 필요) |
+
+치료소의 슬롯 선택·업그레이드·취소 팝업은 FacilityManagementUI 내부 FacilityDialog이며 별도 Navigate 액션이 없다. FacilityClinicUILogic.Bind가 연결한 SlotAction·OpenUpgrade·CancelSlot·Confirm 경로를 확인한 뒤 내부 조작을 수행한다. X·바깥·ESC로 이 팝업을 닫아도 치료소 또는 스카우트 소유권은 유지된다. 소유권 로그와 실제 대원·작업·재료 상태를 각각 확인한다.

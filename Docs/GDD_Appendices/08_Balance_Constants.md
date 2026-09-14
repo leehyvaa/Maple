@@ -126,15 +126,17 @@
 | `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
 | `숙련도 Lv1→Lv10 총비용` | 6,200 exp (= 숙련의 돌 62개) |
 | `숙련도 Lv10 powerBp / sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
-| 숙련의 돌 보급 상점가 | 원정 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
+| 숙련의 돌 보급 상점가 | 원정대 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
 | 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
-| 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 5 / 1개 (`CASH_ENGRAVING_CHAOS`) |
-| 마법각인 정제석 캐시 상점가 | 차원 결정 6 / 1개 (`CASH_ENGRAVING_REFINE`) |
+| 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 2 / 1개 (`CASH_ENGRAVING_CHAOS`) |
+| 마법각인 정제석 캐시 상점가 | 차원 결정 1 / 1개 (`CASH_ENGRAVING_REFINE`) |
+| `ENGRAVING_INHERIT_GOLD_COST` | 10,000 메소 / 장비 1회 계승 |
+| `CASH_STARTER_WEAPON` | 6,800 월드코인 / 차원 결정 170개 + Lv.7 무기 1개 선택, 계정당 평생 1회 |
 | `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 10,000 Meso (정제석 수치 하락 방지 보호 비용) |
 
 숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
 `SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
-상점가는 `ShopProductData`가 소유합니다. 관측된 환산비(원정 토큰 60 = 차원 결정 1)에 캐시 묶음
+상점가는 `ShopProductData`가 소유합니다. 관측된 환산비(원정대 토큰 60 = 차원 결정 1)에 캐시 묶음
 20% 할인을 적용한 값이고, 두 행 모두 `grantKind=ITEM`·`grantItemId=mastery_stone`입니다.
 
 ## 전투
@@ -324,7 +326,7 @@
 | `ENERGY_COST_PER_EXPEDITION` | 10 (STANDARD 수동·자동 시작 시 소비) |
 | `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% (PRACTICE는 에너지 미소비) |
 
-- 자동 탐험 시작 시 에너지 10을 소비하고 **즉시 시뮬레이션**한다(구 60초 DISPATCHED 대기 없음). 클라이언트는 리플레이 감상 → 정산 확인 → 원정 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다.
+- 자동 탐험 시작 시 에너지 10을 소비하고 **즉시 시뮬레이션**한다(구 60초 DISPATCHED 대기 없음). 클라이언트는 리플레이 감상 → 정산 확인 → 탐험 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다.
 
 ## 보급품
 
@@ -448,8 +450,6 @@
 | 수동 탐험 평균 보상 우위 | 자동 대비 5~15% | 미니게임 배율·위험 선택 보상 |
 | 같은 레벨 무속성 무기 30초 평타 DPS 편차 | 15% 이하 | 무기 기본 공격력 우선 조정 |
 | 자연 회복 기준 정상 보상 공급 | 수동·자동 합계 하루 24회분 | 에너지 240/일, 탐험당 10; 회복 상한 손실 제외 |
-| 2차 승급 인장 6개 | 중급 보스 약 9~14회 | 40% 드롭과 2실패 보호 확인 |
-| 3차 승급 초월 핵 3개 | 상급 보스 약 14~20회 | 12% 드롭과 7실패 보호 확인 |
 
 
 ### 조정 금지 원칙

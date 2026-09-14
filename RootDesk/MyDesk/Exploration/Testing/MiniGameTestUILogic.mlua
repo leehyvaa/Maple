@@ -1,0 +1,305 @@
+@Logic
+script MiniGameTestUILogic extends Logic
+
+	property Entity ScreenRoot = "8f817c21-1882-447e-a69f-de346b289918"
+	property TextGUIRendererInputComponent PrimaryInput = "7e3aeac3-aadb-49a5-8d02-065e929f5888"
+	property TextGUIRendererInputComponent SenseInput = "0796100d-1c21-4a21-a90d-f006fc929407"
+	property table Connections = {}
+	property table Preview = nil
+	property table SavedVisibility = nil
+	property string Kind = "MINING"
+	property integer GradeIndex = 1
+	property string Theme = "FOREST"
+	property integer Generation = 0
+	property integer PendingRequest = 0
+	property number RequestRemaining = 0
+	property boolean IsRunning = false
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		return _PresentationCopyCatalogLogic:Text("ui.minigame.test." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Part(string path)
+		return _EntityService:GetEntityByPath("/ui/MiniGameTestUI/ScreenRoot/Window/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(string path, string value)
+		local entity = self:Part(path)
+		if isvalid(entity) then entity.TextGUIRendererComponent.Text = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Connections = {}
+		self.IsRunning = false
+		self.ScreenRoot.Enable = false
+		self.PrimaryInput.Text = "10"
+		self.SenseInput.Text = "10"
+		local actions = { MINING = function() self:SelectKind("MINING") end,
+			LOCKPICK = function() self:SelectKind("LOCKPICK") end,
+			SPIKE_PATH = function() self:SelectKind("SPIKE_PATH") end,
+			ARROW_DODGE = function() self:SelectKind("ARROW_DODGE") end,
+			Grade = function() self.GradeIndex = self.GradeIndex % 4 + 1 self:Invalidate() end,
+			Theme = function() self.Theme = self.Theme == "FOREST" and "RUINS" or "FOREST" self:Invalidate() end,
+			Apply = function() self:RequestPreview() end,
+			Start = function() self:Launch() end,
+			Close = function() self:Back() end }
+		for name, callback in pairs(actions) do
+			local entity = self:Part(name)
+			local onClick = callback
+			table.insert(self.Connections, { entity = entity, eventType = "BUTTON",
+				connection = entity:ConnectEvent(ButtonClickEvent, function()
+					_AudioCueLogic:Play("UI_CLICK_PRIMARY")
+					onClick()
+				end) })
+		end
+		for _, name in ipairs({ "Top", "Bottom", "Left", "Right" }) do
+			local entity = _EntityService:GetEntityByPath("/ui/MiniGameTestUI/ScreenRoot/Dim" .. name)
+			table.insert(self.Connections, { entity = entity, eventType = "BUTTON",
+				connection = entity:ConnectEvent(ButtonClickEvent, function() self:Back() end) })
+		end
+		for _, input in ipairs({ self.PrimaryInput, self.SenseInput }) do
+			local entity = input.Entity
+			table.insert(self.Connections, { entity = entity, eventType = "INPUT",
+				connection = entity:ConnectEvent(TextInputValueChangeEvent, function() self:Invalidate() end) })
+		end
+		for _, name in ipairs({ "Back", "Retry" }) do
+			local entity = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/" .. name)
+			local action = name
+			table.insert(self.Connections, { entity = entity, eventType = "BUTTON",
+				connection = entity:ConnectEvent(ButtonClickEvent, function()
+					if action == "Back" then self:Back()
+					elseif self.IsRunning and _UITransitionStatusLogic:IsIdle() then self:StartPractice() end
+				end) })
+		end
+		log("DE-MINIGAME_TEST READY kinds=4")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		if Environment:IsPublishedPlay() then return end
+		self.ScreenRoot.Enable = true
+		self:Invalidate()
+		log("DE-MINIGAME_TEST MENU kind=" .. self.Kind)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectKind(string kind)
+		if not self:IsSupported(kind) then return end
+		self.Kind = kind
+		self:Invalidate()
+	end
+
+	method boolean IsSupported(string kind)
+		return kind == "MINING" or kind == "LOCKPICK" or kind == "SPIKE_PATH" or kind == "ARROW_DODGE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Invalidate()
+		self.Preview = nil
+		self.PendingRequest = 0
+		self.RequestRemaining = 0
+		self:Part("Start").ButtonComponent.Enable = false
+		self:Part("Apply").ButtonComponent.Enable = true
+		self:SetText("Preview", self:Copy("unapplied"))
+		self:RefreshLabels()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshLabels()
+		self:Part("SenseRow").Enable = self.Kind ~= "LOCKPICK"
+		self:SetText("PrimaryRow/Label", self:Copy(self.Kind == "MINING" and "str" or self.Kind == "LOCKPICK" and "sense" or "agi"))
+		self:SetText("Description", self:Copy("description_" .. self.Kind))
+		self:SetText("Grade", self:Copy("grade_" .. tostring(self.GradeIndex)))
+		self:SetText("Theme", self:Copy("theme_" .. self.Theme))
+		for _, kind in ipairs({ "MINING", "LOCKPICK", "SPIKE_PATH", "ARROW_DODGE" }) do
+			self:Part(kind).TextGUIRendererComponent.FontColor = kind == self.Kind and Color(1, 0.82, 0.35, 1) or Color.white
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestPreview()
+		if Environment:IsPublishedPlay() or _UIScreenStateLogic.CurrentScreen ~= "MINIGAME_TEST" then return end
+		local primary = tonumber(self.PrimaryInput.Text)
+		local sense = self.Kind == "LOCKPICK" and primary or tonumber(self.SenseInput.Text)
+		if primary == nil or sense == nil or primary ~= primary or sense ~= sense
+			or primary < 1 or primary > 9999 or sense < 1 or sense > 9999
+			or primary ~= math.floor(primary) or sense ~= math.floor(sense) then
+			self:SetText("Preview", self:Copy("invalid"))
+			return
+		end
+		self.Generation += 1
+		self.PendingRequest = self.Generation
+		self.RequestRemaining = 10
+		self:Part("Apply").ButtonComponent.Enable = false
+		self:SetText("Preview", self:Copy("loading"))
+		local grades = { "LOWER", "MIDDLE", "UPPER", "HIGHEST" }
+		self:Calculate(self.PendingRequest, self.Kind, primary, sense, grades[self.GradeIndex], self.Theme)
+	end
+
+	@ExecSpace("Server")
+	method void Calculate(integer requestId, string kind, integer primary, integer sense, string grade, string theme)
+		-- Pure production rule evaluation against synthetic snapshots; no account/run writes.
+		local userId = senderUserId
+		if Environment:IsPublishedPlay() or userId == nil or userId == ""
+			or not _OperatorAuthorizationLogic:HasCapability(userId, "FEATURE_ADMIN") then return end
+		if not self:IsSupported(kind) or primary < 1 or primary > 9999 or sense < 1 or sense > 9999 then return end
+		if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end
+		if theme ~= "FOREST" and theme ~= "RUINS" then return end
+		if kind == "LOCKPICK" then sense = primary end
+		local snapshots = {}
+		for index = 1, 3 do
+			table.insert(snapshots, { characterId = "practice-" .. tostring(index), personalityApplied = true,
+				stats = { str = primary, agi = primary, int = primary, sense = sense }, explorationModifiers = {} })
+		end
+		local envelope = _DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(1, 1, "practice", kind, snapshots, grade, theme, 0)
+		envelope.grade = grade
+		envelope.theme = theme
+		envelope.basisPointsPerPercent = _DungeonExplorationRulesSupportLogic:BasisPointsPerPercent()
+		self:ReceivePreview(requestId, _HttpService:JSONEncode(envelope), userId)
+		log("DE-MINIGAME_TEST CALCULATED kind=" .. kind .. " primary=" .. tostring(envelope.primaryStat)
+			.. " sense=" .. tostring(envelope.senseValue) .. " required=" .. tostring(envelope.requiredStat)
+			.. " threshold=" .. tostring(envelope.inputThreshold) .. " senseBp=" .. tostring(envelope.senseModifierBp))
+	end
+
+	@ExecSpace("Client")
+	method void ReceivePreview(integer requestId, string payloadJson)
+		if requestId ~= self.PendingRequest or requestId == 0 or _UIScreenStateLogic.CurrentScreen ~= "MINIGAME_TEST" then return end
+		self.PendingRequest = 0
+		self.RequestRemaining = 0
+		self.Preview = _HttpService:JSONDecode(payloadJson)
+		self:RenderPreview()
+		self:Part("Apply").ButtonComponent.Enable = true
+		self:Part("Start").ButtonComponent.Enable = true
+		log("DE-MINIGAME_TEST PREVIEW kind=" .. self.Preview.kind .. " threshold=" .. tostring(self.Preview.inputThreshold))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPreview()
+		local value = self.Preview
+		if value == nil then return end
+		self:SetText("Preview", self:Copy("required") .. " " .. tostring(value.requiredStat)
+			.. "    |    " .. self:Copy("threshold") .. " " .. tostring(value.inputThreshold) .. " / " .. tostring(value.scoreCeiling)
+			.. "\n" .. self:Copy("sense_bonus") .. " " .. tostring(value.senseModifierBp / value.basisPointsPerPercent) .. "%")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.ScreenRoot.Enable then return end
+		self:RefreshLabels()
+		if self.Preview ~= nil then self:RenderPreview()
+		else self:SetText("Preview", self:Copy(self.PendingRequest > 0 and "loading" or "unapplied")) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Launch()
+		if self.Preview == nil or not _UITransitionStatusLogic:IsIdle() then return end
+		_UIScreenStateLogic:Navigate("START_MINIGAME_TEST", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartPractice()
+		if Environment:IsPublishedPlay() or self.Preview == nil or _UIScreenStateLogic.CurrentScreen ~= "MINIGAME_TEST_RUN" then return end
+		self:StopPractice()
+		local view = _ManualExplorationUILogic
+		view:ResetSession()
+		self.SavedVisibility = {}
+		for _, child in ipairs(view.ScreenRoot.Children:ToTable()) do
+			table.insert(self.SavedVisibility, { entity = child, enabled = child.Enable })
+			child.Enable = child.Name == "ActivityRoot" or child.Name == "Dim" or child.Name == "TestControls"
+		end
+		for _, child in ipairs(view.ActivityRoot.Children:ToTable()) do
+			table.insert(self.SavedVisibility, { entity = child, enabled = child.Enable })
+			child.Enable = child.Name == "Forest" or child.Name == "Shade" or child.Name == "MiniGamePopup"
+		end
+		self.IsRunning = true
+		self.Generation += 1
+		view.SessionActive = true
+		view.ScreenRoot.Enable = true
+		view.ActiveActivity = { activityToken = "minigame-test:" .. tostring(self.Generation),
+			senseModifierBp = self.Preview.senseModifierBp, siteKind = "PRACTICE",
+			displayUnits = { minigameScoreMax = self.Preview.scoreCeiling, basisPointsPerPercent = self.Preview.basisPointsPerPercent } }
+		local result = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/Result")
+		result.TextGUIRendererComponent.Text = self:Copy("threshold") .. " " .. tostring(self.Preview.inputThreshold)
+			.. " / " .. tostring(self.Preview.scoreCeiling) .. "    |    " .. self:Copy("isolated")
+		_ManualExplorationMiniGameControllerLogic:OpenMiniGame(view, self.Preview.kind)
+		log("DE-MINIGAME_TEST START kind=" .. self.Preview.kind .. " token=" .. view.ActiveActivity.activityToken)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Complete(integer score)
+		if not self.IsRunning or self.Preview == nil then return end
+		local view = _ManualExplorationUILogic
+		if view.MiniGameKind == "" then return end
+		_ManualExplorationMiniGameTimingLogic:Cancel()
+		if view.MiniGameTimerId > 0 then _TimerService:ClearTimer(view.MiniGameTimerId) end
+		view.MiniGameTimerId = 0
+		view.MiniGameKind = ""
+		view.MiniGameActionButton.Entity.Enable = false
+		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameResult(self.Preview.kind, score)
+		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, view.MiniGameTitle, view.MiniGameInstruction, view.MiniGameScore)
+		_ManualExplorationMiniGameTimingLogic:SetProgress(1)
+		local result = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/Result")
+		result.TextGUIRendererComponent.Text = self:Copy(score >= self.Preview.inputThreshold and "passed" or "failed")
+			.. "  " .. tostring(score) .. " / " .. tostring(self.Preview.scoreCeiling)
+			.. "    |    " .. self:Copy("threshold") .. " " .. tostring(self.Preview.inputThreshold)
+		log("DE-MINIGAME_TEST COMPLETE kind=" .. self.Preview.kind .. " score=" .. tostring(score)
+			.. " success=" .. tostring(score >= self.Preview.inputThreshold) .. " submitted=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopPractice()
+		if not self.IsRunning then return end
+		_ManualExplorationUILogic:ResetSession()
+		for _, entry in ipairs(self.SavedVisibility or {}) do
+			if isvalid(entry.entity) then entry.entity.Enable = entry.enabled end
+		end
+		local controls = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls")
+		if isvalid(controls) then controls.Enable = false end
+		self.SavedVisibility = nil
+		self.IsRunning = false
+		log("DE-MINIGAME_TEST STOP")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		self.PendingRequest = 0
+		self.RequestRemaining = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Back()
+		if not _UITransitionStatusLogic:IsIdle() then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen == "MINIGAME_TEST_RUN" then _UIScreenStateLogic:Navigate("OPEN_MINIGAME_TEST", "")
+		elseif screen == "MINIGAME_TEST" then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.RequestRemaining <= 0 then return end
+		self.RequestRemaining -= delta
+		if self.RequestRemaining <= 0 then
+			self.PendingRequest = 0
+			self:Part("Apply").ButtonComponent.Enable = true
+			self:SetText("Preview", self:Copy("timeout"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:StopPractice()
+		self:ResetSession()
+		for _, entry in ipairs(self.Connections) do
+			if isvalid(entry.entity) then
+				if entry.eventType == "INPUT" then entry.entity:DisconnectEvent(TextInputValueChangeEvent, entry.connection)
+				else entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
+			end
+		end
+		self.Connections = {}
+	end
+end

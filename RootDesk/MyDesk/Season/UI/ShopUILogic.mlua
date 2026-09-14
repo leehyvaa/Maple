@@ -5,6 +5,8 @@ script ShopUILogic extends Logic
 
 	property ButtonComponent CloseButton = "ed6b9369-dc67-4316-bd32-70752f39a1ec"
 
+	property ButtonComponent PackageTabButton = "bdbe6eec-ce72-40dd-adc2-46d79fd533fa"
+
 	property ButtonComponent CashTabButton = "54623b58-8567-46f1-92c6-8e5719d91ad5"
 
 	property ButtonComponent SupplyTabButton = "71c90d83-e364-4d02-85b9-4e27e4a0109d"
@@ -141,7 +143,7 @@ script ShopUILogic extends Logic
 
 	property table VisibleProducts = nil
 
-	property string Category = "CASH"
+	property string Category = "PACKAGE"
 
 	property string SelectedProductId = ""
 
@@ -182,6 +184,7 @@ script ShopUILogic extends Logic
 			self.ProductBonusAmount4, self.ProductBonusAmount5, self.ProductBonusAmount6 }
 		self:CloseConfirmPopup()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.package = self.PackageTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetCategory("PACKAGE") end)
 		self.Handlers.cash = self.CashTabButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the shop category assigned to this tab.
 			self:SetCategory("CASH")
@@ -319,6 +322,11 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ProductCopy(table product, string field)
+		if product ~= nil and product.productId == "CASH_STARTER_WEAPON" then
+			if field == "name" then return "원정대 개척 패키지" end
+			if field == "description" then return product.accountPurchased == true and "계정당 1회 · 구매 완료" or "계정당 1회 · 무기는 구매 후 선택" end
+			if field == "grant" then return "차원 결정 170개 + Lv.7 무기 선택권 1개" end
+		end
 		if product == nil or product.productId == nil or product.productId == "" then
 			return ""
 		end
@@ -333,9 +341,10 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		_StarterWeaponUILogic:Install()
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
-		self.Category = "CASH"
+		self.Category = "PACKAGE"
 		self.Page = 1
 		self.SelectedProductId = ""
 		self.SelectedQuantity = 1
@@ -384,6 +393,7 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		_StarterWeaponUILogic:Dispose()
 		-- Closes the owning client UI surface.
 		self.ScreenRoot.Enable = false
 		self.PurchaseInFlight = false
@@ -412,7 +422,7 @@ script ShopUILogic extends Logic
 		if self.PurchaseInFlight then
 			return
 		end
-		if category == "SUPPLY" or category == "CHARGE" then
+		if category == "PACKAGE" or category == "SUPPLY" or category == "CHARGE" then
 			self.Category = category
 		else
 			self.Category = "CASH"
@@ -543,22 +553,29 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ProductIconRuid(table product)
+		if product.productId == "CASH_MONTHLY_PASS" then
+			return "34a85d26b2e044a6857986de2f2900c5"
+		end
+		local itemId = tostring(product.grantItemId or "")
+		if itemId == "" and product.category == "CHARGE" then itemId = "dimension_crystal" end
+		return _GrowthItemCatalogLogic:ItemIconRuid(_GrowthItemCatalogLogic:GetSnapshot(), itemId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyConfirmIcon(table product)
 		-- Binds the confirm popup icon from the growth-item catalog or a fallback sprite.
 		if not isvalid(self.ConfirmIcon) then
 			return
 		end
-		local itemId = tostring(product.grantItemId or "")
-		if itemId == "" and product.category == "CHARGE" then
-			itemId = "dimension_crystal"
-		end
-		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-		local ruid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, itemId)
+		local ruid = self:ProductIconRuid(product)
 		if ruid == nil or ruid == "" then
 			self.ConfirmIcon.Entity.Enable = false
 			return
 		end
 		self.ConfirmIcon.ImageRUID = DataRef(ruid)
+		local iconScale = product.productId == "CASH_MONTHLY_PASS" and 2 or 1
+		self.ConfirmIcon.LocalScale = Vector2(iconScale, iconScale)
 		self.ConfirmIcon.Entity.Enable = true
 	end
 
@@ -603,6 +620,12 @@ script ShopUILogic extends Logic
 			or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(totalPrice))
 		self.ConfirmPrompt.Text = _PresentationCopyCatalogLogic:Text(product.purchaseAvailable == false
 			and "ui.shop.monthly_pending" or "ui.shop.044")
+		if product.grantKind == "STARTER" then
+			self.ConfirmOwned.Text = product.accountPurchased and "계정당 1회 · 구매 완료" or "계정당 1회 구매 가능"
+			self.ConfirmPrice.Text = "월드코인 " .. tostring(totalPrice)
+			self.ConfirmPrompt.Text = product.accountPurchased and "구매 완료 · 미수령 무기는 상점에서 선택해 받으세요."
+				or (product.purchaseAvailable == false and "판매 준비 중" or "차원 결정 즉시 지급 · 무기는 구매 후 1개 선택")
+		end
 		self:ApplyConfirmIcon(product)
 		if isvalid(self.ConfirmQuantityRow) then
 			self.ConfirmQuantityRow.Enable = not isWorldShop
@@ -740,6 +763,11 @@ script ShopUILogic extends Logic
 			end
 		end
 		local messages = { SHOP_ALREADY_OWNED = _PresentationCopyCatalogLogic:Text("ui.shop.010"),
+			STARTER_ALREADY_PURCHASED = "계정당 한 번만 구매할 수 있습니다.",
+			STARTER_NOT_PURCHASED = "패키지 구매 후 무기를 선택할 수 있습니다.",
+			STARTER_ALREADY_CLAIMED = "이미 무기를 수령했습니다.",
+			STARTER_WEAPON_INVALID = "선택 가능한 7레벨 무기를 골라 주세요.",
+			INVENTORY_FULL = "창고가 가득 찼습니다. 빈 칸을 만든 뒤 다시 받아 주세요.",
 			ROSTER_CAPACITY_MAX = _PresentationCopyCatalogLogic:Text("ui.shop.011"),
 			SHOP_PRODUCT_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.012"),
 			SHOP_QUANTITY_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.013"),
@@ -758,6 +786,7 @@ script ShopUILogic extends Logic
 		self:RenderProductGrid()
 		self:RenderPurchaseControls()
 		self:RenderConfirmPopup()
+		_StarterWeaponUILogic:Refresh()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -787,12 +816,13 @@ script ShopUILogic extends Logic
 			self.InventoryText.Text = ""
 		end
 		log("DE-SHOP HUD inventoryHidden=true balance=" .. tostring(self.BalanceText.Text))
+		self.PackageTabButton.Enable = not self.PurchaseInFlight
 		self.CashTabButton.Enable = not self.PurchaseInFlight
 		self.SupplyTabButton.Enable = not self.PurchaseInFlight
 		self.ChargeTabButton.Enable = not self.PurchaseInFlight
-		local tabs = {self.CashTabButton, self.SupplyTabButton, self.ChargeTabButton}
-		local categories = {"CASH", "SUPPLY", "CHARGE"}
-		local copyKeys = {"ui.shop.020", "ui.shop.022", "ui.shop.039"}
+		local tabs = {self.PackageTabButton, self.CashTabButton, self.SupplyTabButton, self.ChargeTabButton}
+		local categories = {"PACKAGE", "CASH", "SUPPLY", "CHARGE"}
+		local copyKeys = {"ui.shop.package", "ui.shop.020", "ui.shop.022", "ui.shop.039"}
 		for i, tab in ipairs(tabs) do
 			local selected = self.Category == categories[i]
 			tab.Entity.SpriteGUIRendererComponent.Color = selected
@@ -835,10 +865,10 @@ script ShopUILogic extends Logic
 				local iconFrame = button.Entity:GetChildByName("IconFrame")
 				if isvalid(iconFrame) then
 					local icon = iconFrame:GetChildByName("Icon")
-					local itemId = tostring(product.grantItemId or "")
-					if itemId == "" and product.category == "CHARGE" then itemId = "dimension_crystal" end
-					local ruid = _GrowthItemCatalogLogic:ItemIconRuid(_GrowthItemCatalogLogic:GetSnapshot(), itemId)
+					local ruid = self:ProductIconRuid(product)
 					if isvalid(icon) then
+						local iconScale = product.productId == "CASH_MONTHLY_PASS" and 2 or 1
+						icon.SpriteGUIRendererComponent.LocalScale = Vector2(iconScale, iconScale)
 						icon.Enable = ruid ~= nil and ruid ~= ""
 						if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
 					end
@@ -894,10 +924,12 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by shop ui logic.
+		_StarterWeaponUILogic:Dispose()
 		if self.Handlers == nil then
 			return
 		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.PackageTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.package)
 		self.CashTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cash)
 		self.SupplyTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.supply)
 		self.ChargeTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.charge)
@@ -937,9 +969,10 @@ script ShopUILogic extends Logic
 			return
 		end
 		local operation = event.Action
-		if operation ~= "GetShop" and operation ~= "PurchaseShop" and operation ~= "WorldShopCrystal" then
+		if operation ~= "GetShop" and operation ~= "PurchaseShop" and operation ~= "WorldShopCrystal" and operation ~= "ClaimStarterWeapon" then
 			return
 		end
+		if operation == "ClaimStarterWeapon" then _StarterWeaponUILogic.Waiting = false end
 		if envelope.ok ~= true then
 			if operation == "PurchaseShop" then
 				self.PurchaseInFlight = false
@@ -979,6 +1012,8 @@ script ShopUILogic extends Logic
 			end
 			self.SelectedProductId = ""
 			self.SelectedQuantity = 1
+		elseif operation == "ClaimStarterWeapon" then
+			self.StatusText.Text = "선택한 7레벨 무기를 창고에 지급했습니다."
 		else
 			self.StatusText.Text = self.Snapshot.makerTestBalance
 				and _PresentationCopyCatalogLogic:Text("ui.shop.036")
@@ -999,6 +1034,7 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_StarterWeaponUILogic:Dispose()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.

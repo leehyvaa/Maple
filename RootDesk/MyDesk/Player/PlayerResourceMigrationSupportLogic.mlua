@@ -53,6 +53,16 @@ script PlayerResourceMigrationSupportLogic extends Logic
 				changed = true
 			end
 		end
+		-- Retire legacy stored mana stones without compensation; new run cargo converts at settlement.
+		local clearedMana = false
+		for _, key in ipairs({ "low_mana_stone", "mid_mana_stone", "high_mana_stone" }) do
+			if data.wallet[key] ~= 0 then
+				data.wallet[key] = 0
+				changed = true
+				clearedMana = true
+			end
+		end
+		if clearedMana then log("DE-DATA LEGACY_MANA_CLEARED compensation=0") end
 		if data.energy == nil then
 			if type(data.rewardCharge) == "table" then
 				local legacyCurrent = data.rewardCharge.current or 0

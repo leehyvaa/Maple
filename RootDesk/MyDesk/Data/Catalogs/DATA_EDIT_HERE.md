@@ -14,16 +14,17 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 |---|---|
 | 캐릭터 이름·생성 확률·스탯·외형 후보 | `CharacterNamePoolData.csv`, `CharacterGenerationRuleData.csv`, `ScoutGenerationBandData.csv`, `AvatarPartCategoryData.csv`, `AvatarPartPoolData.csv` |
 | 캐릭터 이름 금칙어·비교 방식 | `CharacterReservedNameData.csv` |
-| 현역 대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 교관 충성도·은퇴기록 충성도 보존 없음. 레벨·대화·효과 없음 |
+| 현역 대원 충성도(탐험 완료 +1, 최대 100점)·활동 기록·공적 기록 | `CharacterRelationshipRuleData.csv`. 교관 충성도·은퇴기록 충성도 보존 없음. 레벨·대화·효과 없음 |
 | 탐험 편성 프리셋 슬롯 수·정원·완성 인원 | `SquadRuleData.csv` |
-| 탐험대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다 |
-| 탐험대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다 |
-| 탐험대 리그 상대 팀 이름 풀 | `LeagueTeamNameData.csv`. `sortOrder` 순서가 시드 기반 팀명 배정의 안정 기준이므로 기존 행 순서를 바꾸지 말고 뒤에 추가한다. 활성 행 수는 최소 `TEAM_COUNT - 1`(현재 11) 이상이어야 하며 부족하면 `LEAGUE_TEAM_NAME_POOL_TOO_SMALL`이다 |
-| 탐험대 마크 목록·기본 개방 여부·활성 여부 | `LeagueEmblemData.csv`. **`sortOrder`는 `enabled=true` 행에서 1부터 빈칸 없이 이어져야 한다** — `LeagueEmblemCatalogLogic`이 비활성 행을 먼저 걸러낸 뒤 `sortOrder == index`를 검사하므로, 중간 행을 비활성화하고 번호를 그대로 두면 `LEAGUE_EMBLEM_ORDER_INVALID`로 카탈로그 전체가 로드에 실패한다. 비활성 행은 활성 행 뒤로 번호를 몰아 둔다. `emblemId`는 저장된 플레이어 보유 마크가 가리키는 영구 FK이므로 **번호가 아니라 원본 계열명에서 파생**한다(`EMB_UNIONMISSION` 등) — 번호를 쓰면 새 문장을 중간에 넣을 때 id가 밀려 플레이어의 마크가 다른 그림으로 바뀐다. 그림이 마크로 쓸 수 없다고 판정되면 행을 지우지 말고 `enabled=false`로 둔다(저장 FK 보존, 재검토 여지). 저장된 `emblemId`가 비활성 행을 가리키면 표시가 폴백 문장으로 대체되므로 깨지지 않는다. `spriteRuid`는 32자, `defaultUnlocked=false`는 이벤트 지급 전용이다. 기본 개방 행이 하나도 없으면 `LEAGUE_EMBLEM_NO_DEFAULT`, 활성 행이 없으면 `LEAGUE_EMBLEM_EMPTY`로 거부된다. 활성 수가 리그 팀 수(12) 아래로 내려가면 상대 팀 마크에 중복이 생긴다(시즌 생성은 실패하지 않는다). 표시 이름은 이 표가 아니라 `LocaleHeadquartersData.csv`의 `league_emblem.<소문자 emblemId>` key다. 행이 22개를 넘으면 `build_expedition_profile_ui.cjs`의 `SLOT_COUNT`도 같이 올려야 새 문장이 화면에 나온다 |
+| 원정대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다 |
+| 원정대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다 |
+| 원정대 리그 상대 팀 이름 풀 | `LeagueTeamNameData.csv`. `sortOrder` 순서가 시드 기반 팀명 배정의 안정 기준이므로 기존 행 순서를 바꾸지 말고 뒤에 추가한다. 활성 행 수는 최소 `TEAM_COUNT - 1`(현재 11) 이상이어야 하며 부족하면 `LEAGUE_TEAM_NAME_POOL_TOO_SMALL`이다 |
+| 원정대 마크 목록·기본 개방 여부·활성 여부 | `LeagueEmblemData.csv`. **`sortOrder`는 `enabled=true` 행에서 1부터 빈칸 없이 이어져야 한다** — `LeagueEmblemCatalogLogic`이 비활성 행을 먼저 걸러낸 뒤 `sortOrder == index`를 검사하므로, 중간 행을 비활성화하고 번호를 그대로 두면 `LEAGUE_EMBLEM_ORDER_INVALID`로 카탈로그 전체가 로드에 실패한다. 비활성 행은 활성 행 뒤로 번호를 몰아 둔다. `emblemId`는 저장된 플레이어 보유 마크가 가리키는 영구 FK이므로 **번호가 아니라 원본 계열명에서 파생**한다(`EMB_UNIONMISSION` 등) — 번호를 쓰면 새 문장을 중간에 넣을 때 id가 밀려 플레이어의 마크가 다른 그림으로 바뀐다. 그림이 마크로 쓸 수 없다고 판정되면 행을 지우지 말고 `enabled=false`로 둔다(저장 FK 보존, 재검토 여지). 저장된 `emblemId`가 비활성 행을 가리키면 표시가 폴백 문장으로 대체되므로 깨지지 않는다. `spriteRuid`는 32자, `defaultUnlocked=false`는 이벤트 지급 전용이다. 기본 개방 행이 하나도 없으면 `LEAGUE_EMBLEM_NO_DEFAULT`, 활성 행이 없으면 `LEAGUE_EMBLEM_EMPTY`로 거부된다. 활성 수가 리그 팀 수(12) 아래로 내려가면 상대 팀 마크에 중복이 생긴다(시즌 생성은 실패하지 않는다). 표시 이름은 이 표가 아니라 `LocaleHeadquartersData.csv`의 `league_emblem.<소문자 emblemId>` key다. 행이 22개를 넘으면 `build_expedition_profile_ui.cjs`의 `SLOT_COUNT`도 같이 올려야 새 문장이 화면에 나온다 |
 | 성장 방침·레벨·잠재력·스킬 선택 확률 | `GrowthPolicyData.csv`, `GrowthStatTagData.csv`, `LevelGrowthData.csv`, `PotentialGrowthData.csv`, `SkillGradeRollData.csv`, `SkillPowerScoreData.csv`, `SkillSystemRuleData.csv` |
 | 스킬 슬롯 승급 해금 차수·슬롯 성격 | `SkillSlotUnlockData.csv`. `minPromotion`이 해금 승급 차수, `slotCount`가 해금 후 슬롯 수(= 그 행이 여는 슬롯 번호), `activeAllowed`가 액티브 허용, `topAllowed`가 최상급 등급 허용입니다. `activeAllowed` 개수는 `SkillSystemRuleData.MAX_EQUIPPED_ACTIVE`와, `topAllowed` 개수는 `MAX_EQUIPPED_TOP`과 일치해야 하며 어긋나면 카탈로그가 `DE-DATA SKILL_GROWTH_RULE_INVALID`로 로드에 실패합니다 |
 | 스킬 정의·표시·연출·구버전 ID | `SkillCatalogData.csv`, `SkillPresentationData.csv`, `SkillVisualData.csv`, `SkillAliasData.csv` |
 | 슬롯 스킬 숙련도 곡선·배율 | `SkillMasteryRuleData.csv`. `requiredExp`는 **그 레벨에서 다음 레벨로** 가는 비용이고 최대 레벨 행은 `0`으로 상한을 표시합니다. `powerBp`는 피해·회복·보너스 스탯 같은 출력 필드를, `sensitiveBp`는 경감·저항·지속시간에 쓰이며 쿨타임에는 나눠서 적용합니다. 상한·돌 경험치·런 분배 비율·교체 환급 비율은 `SkillSystemRuleData.csv`의 `MASTERY_MAX_LEVEL`·`MASTERY_STONE_EXP`·`MASTERY_RUN_EXP_SHARE_BP`·`MASTERY_SWAP_REFUND_BP`입니다 |
+| 장비 각인 계승 비용 | `SkillSystemRuleData.csv`의 `ENGRAVING_INHERIT_GOLD_COST` (10,000 메소) |
 | 마법각인 정제 하락 방지 비용 | `SkillSystemRuleData.csv`의 `ENGRAVING_PROTECTED_REFINE_GOLD_COST` (현재 10,000 메소) |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
 | 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
@@ -65,7 +66,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 상위 등급 마나석 추가 드롭 | `ExplorationNumericRuleData.csv`의 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP` (현재 400bp, 허용 300~500bp). 하급/중급 몬스터 대상이며 보상 감쇠 전투는 제외 |
 | 정산·경험치 환산 | `SettlementRuleData.csv`, `SettlementProgressionGradeData.csv`, `SettlementRewardData.csv` |
 | 계수 자원·상점·entitlement 검증·월정액·보상 | `ResourceLedgerData.csv`, `ShopProductData.csv`, `EntitlementProductData.csv`, `EntitlementPolicyData.csv`, `CommerceRuleData.csv`, `ChampionsRewardData.csv` |
-| 원정 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
+| 탐험 에너지(최대·회복 간격·출격 비용)·고급 승급 재료 천장 | `PlayerResourceRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 챔피언십 일정·트랙 A/B·명단·매칭·라운드·점수·보상 | `Champions*Data.csv` 계열 |
 | 이적시장 가격·시간·입찰·NPC 생성 | `MarketRuleData.csv`, `MarketNpcArchetypeData.csv` |
@@ -114,7 +115,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 - `grantKind=ITEM`, `grantItemId=<원장 itemId>`. 상점은 그 ID가 재화인지 창고 아이템인지 몰라도 됩니다.
 - `currencyKey`는 **가격을 받을** 재화(`dimension_crystal` / `expedition_token` / `world_coin`), `grantItemId`는 **지급할** 아이템입니다. 둘을 혼동하지 않습니다.
-- `category`는 상점 탭(`CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
+- `category`는 상점 탭(`PACKAGE` / `CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
 - locale key 4개가 필요합니다: `shop.product.<소문자 productId>.name` / `.description` / `.grant`, 그리고 지급 아이템 이름인 `shop.wallet.<소문자 grantItemId>`. 마지막 키는 `tools/msw/audit_localization.cjs`가 상점 행마다 강제하며 없으면 `LOCALE_SHOP_GRANT_KEY_MISSING:<grantItemId>`로 실패합니다. 접두사가 `wallet`인 건 과거 이름이 남은 것이고, 지금은 창고 아이템에도 같은 접두사를 씁니다 — 키 전체를 개칭하면 로케일 표와 키 레지스트리만 대량으로 흔들리고 검증 대상은 그대로여서 그대로 뒀습니다.
 - `grantItemId`가 원장에 없으면 `MonetizationCatalogLogic`이 시작 시 로드를 거부합니다. 오타는 플레이어가 사서 아무것도 못 받는 대신 부팅에서 걸립니다.
 - `MONTHLY`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `CommerceApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
@@ -169,7 +170,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 ### 이벤트 효과 수정 절차
 
-보급품 ±, 아이템 지급, 탐험대 생명력 감소, 버프 지급은 모두 `EventEffectData.csv` 한 곳에서 조정합니다.
+보급품 ±, 아이템 지급, 원정대 생명력 감소, 버프 지급은 모두 `EventEffectData.csv` 한 곳에서 조정합니다.
 
 1. `EventEffectData.csv`에서 해당 `choiceId` 행을 찾습니다. 값 수정은 셀 하나, 효과 추가는 행 하나입니다.
    - `phase`: `COST`(지불) · `SUCCESS` · `FAILURE` · `MAJOR_FAILURE`
@@ -258,7 +259,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ### 월정액 구매·일일 지급·정산 정책 (2026-09-10)
 
-- 상점 CASH 탭의 월정액은 30일 이용권이며 월드코인으로만 구매한다. 월정액의 통화는 `world_coin`이고 `worldProductId`가 실제 Maker 등록 상품 ID다. 가격은 800월드코인으로 확정했다. Maker 등록 상품 ID는 미등록 상태이며, ID 등록 전에는 판매 준비 상태로 표시하고 구매를 차단한다. 차원결정 차감 경로와 서버 일반 entitlement 지급 경로는 월정액 구매를 허용하지 않는다.
+- 상점 PACKAGE(패키지) 탭의 월정액은 30일 이용권이며 월드코인으로만 구매한다. 월정액의 통화는 `world_coin`이고 `worldProductId`가 실제 Maker 등록 상품 ID다. 가격은 800월드코인으로 확정했다. Maker 등록 상품 ID는 `H7TIPAQXX`로 연결되어 있다. 실제 결제·영수증 지급 검증은 별도로 수행한다. 차원결정 차감 경로와 서버 일반 entitlement 지급 경로는 월정액 구매를 허용하지 않는다.
 - 구매 성공 시 `max(현재 시각, 기존 만료 시각) + 30일`로 만료를 연장한다. 한국 04:00(UTC 19:00)부터 다음 초기화까지의 게임일에 접속하면 하루 한 번 차원결정 2개를 자동 지급하며, 접속하지 않은 날은 적립하지 않는다. 구매 당일에도 같은 일일 지급 규칙을 적용한다. 연속 접속 중 날짜가 바뀌면 60초 이내 확인한다.
 - `Resources.convenience.monthlyPass`에 `expiresAtUtcMs`와 `lastDailyGrantDay`를 저장한다. 일일 지급 표식과 재화는 하나의 원자 저장으로 확정한다. 월드샵 결제는 구매 ID별 영구 영수증과 만료 연장을 원자 저장한 뒤 성공 응답하므로 재전송으로 중복 연장하지 않는다.
 - 일반 수동·자동 탐험 시작 시 `dungeonConvenience.mesoMultiplierBp`를 10000 또는 15000으로 고정한다. 정산 시 마석 환산분을 포함한 기본 메소 전체에 적용하고 소수점은 버린다. 연습전과 챔피언스 리그에는 적용하지 않는다. 기존 저장 정산은 재산출하지 않는다.
@@ -336,10 +337,12 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 흔적 생성 시 `ExplorationJournalDomainLogic.CaptureCondition`이 `condition.health`(HEALTHY/WORN/EXHAUSTED/UNKNOWN)와 `condition.injuryEvidence`를 저장합니다. 기존 HP 집계의 대원별 HP 비율 평균으로 70% 초과/30% 초과/이하를 분류합니다. `DIRECTION_AGE_AND_INJURY`에서만 `knownFootprints`와 탐험 기록에 대략적인 과거 상태를 공개합니다. 전력·정확한 HP·대원 정보는 공개하지 않습니다. 부상 징후는 노드 표식의 `BloodDrop`과 툴팁에 표시하며 간선에는 표시하지 않습니다. 생성 당시 정보가 없는 기존 흔적은 상태 미상입니다. 문구는 `ui.manual.journal.health.*`와 `ui.manual.journal.injury`를 사용합니다.
 
-### 탐험대 이름 변경권
+### 원정대 이름 변경권
 `ResourceLedgerData.csv`의 `expedition_rename_ticket`은 WALLET/COSMETIC 아이템이며 초기 수량과 Maker 최소 수량은 0이다. `GrowthItemCatalogData.csv`가 아이템명·설명·아이콘과 소모품 탭 표시를 정의한다. 캐릭터 개명용 `rename_token`과는 별개다. 최초 프로필 설정과 마크만 변경은 무료이며 이후 이름 변경에 1개 소비한다. 지급·판매 경로와 가격은 아직 지정하지 않았다.
 
 ### 차원 침략 데이터
+
+Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `invasion.next`)을 실행하면 다음 수동·자동 탐험 1회의 첫 진행 틱에 차원 침략이 확정 발생한다. 반복 입력은 1회 예약을 유지하며 진행 중인 탐험에는 적용하지 않는다. 출발 실패·중복 요청은 예약을 소모하지 않고, 다음 출발 성공 시 소모한 뒤 이후 탐험은 기본 확률로 돌아간다.
 
 - 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 106행, `MonsterDropData` 703행입니다. `ExplorationNumericRuleData` 315행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다.
 
@@ -350,3 +353,29 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - `ResourceLedgerData.csv`의 `dimension_crystal_fragment`는 WALLET/MATERIAL입니다. `GrowthItemCatalogData.csv`는 `kind=DIMENSION_FRAGMENT`, `storageCategory=MATERIAL`, `quantitySource=WALLET`과 아이템명·아이콘·설명을 소유합니다. 창고 정책은 `dimension_crystal_fragment` 아이템 ID를 교환 슬롯으로 분류합니다. 비용은 `INVASION_FRAGMENT_EXCHANGE_COST=100`에서 읽으며 1회 결정 1개를 지급합니다. 일반 드롭의 행운·반복 처치 배율은 침략 전용 드롭에 적용하지 않습니다.
 - 전용 일반·엘리트에도 등장 던전 테마의 약점·공격 속성을 적용합니다. 중립 및 원본 패턴 보존은 역할이 `DIMENSIONAL_BOSS`인 보스에게만 적용합니다.
 - 신규 교환 RPC는 `RequestRateLimitData.csv`에 같은 함수명과 소유 로직을 등록하고 `DataSetManifestData` 행 수를 맞춰야 합니다. `RequestExchangeDimensionFragments`의 소유자는 `GameRequestBridgeCharacterLogic`이며 정책은 maxCalls=3/refillPerSecond=0.5입니다. Maker 시작 검사 요청도 `GameRequestBridgeSessionLogic`에 등록합니다. `PersistenceRuntimePolicyCatalogLogic.LoadRequestRateLimitSpecs`는 GameRequestBridge 계열 소유자만 허용하므로 fixture 로직 이름을 직접 등록하지 않습니다. 검증 기록은 `Docs/plan/Dimensional_Invasion_20260912.md`를 따릅니다.
+
+### 원정대 개척 패키지 등록
+
+`ShopProductData.csv`의 `CASH_STARTER_WEAPON`은 `world_coin`, 가격 `6800`, `STARTER`, 수량 `170`, 1회 주문 최대 `1`이다. 실제 Maker 월드샵 상품을 같은 가격과 계정당 총 구매 제한 1회로 등록하고 그 ID를 `worldProductId`에 연결한다. 빈 ID는 판매 준비 상태다. 서버의 영구 `PlayerCore.starterPackage` 구매 기록도 중복 지급을 막는다. 판매 중단 시 행을 지우지 말고 `enabled=false`로 바꿔 지연 결제 이행 정의를 보존한다.
+
+인트로는 `DialogScriptData.csv`의 `dialogId=INTRO` 대화와 `LocaleCoreExperienceData.csv`의 `dialog.intro.*` 문구를 사용한다. 신규 계정 첫 접속 시 1회 자동 표시하며 메인 안내 버튼은 없다. 재생 확인은 운영자 콘솔에서 `intro`(별칭 `intro.play`, `introreset`)를 실행한다. 명령 정의는 `CommandDefinitionData.csv`; 기존 `tutorialreset`과 같은 Maker 전용 권한 경로를 쓴다.
+
+미니게임 테스트는 `LocaleAdventureData.csv`의 `ui.minigame.test.*` 문구를 사용합니다. UI 재생성은 기존 화면 빌더 뒤에 `node tools/msw/builders/patch_minigame_test_ui.cjs`를 실행합니다. 테스트는 기존 Exploration 등급·테마·미니게임 규칙을 서버에서 그대로 계산하므로 별도 난이도 공식을 추가하지 않습니다. 테스트 스탯은 플레이 중 입력하며 실제 저장 데이터에 기록하지 않습니다.
+
+### 치료소·스카우트 시설 분리 (2026-09-14)
+
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 비용·시간 확인 → 확인 순서로 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨 및 보유/필요 재료를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+
+### 치료소·스카우트 데이터 저작 계약
+
+- `LifecycleFacilityData.csv`: 스카우트 레벨별 확률·슬롯·선호 보정, 시설 강화 재료와 치료소 비용·시간 배율. `LifecycleJobData.csv`: 치료 시작 비용·기간·환불과 승급 비용. UI 팝업은 서버 `facilityRules.facilityUpgrades`·`clinicRules`를 표시하며 가격표를 별도로 복제하지 않는다.
+- 치료소 5슬롯은 `ClinicSlotPolicyLogic`과 `FacilityClinicUILogic`의 고정 계약이다. 시설 레벨로 슬롯 수를 바꾸는 데이터 설정은 없다. `clinicSlotIndex`는 PendingJobs 작업에 저장한다.
+- `GrowthItemCatalogData.csv`의 `low_ore/high_ore/rare_resource`는 `category=MATERIAL`, `quantitySource=WALLET`이다. 창고 표시를 위해 Inventory에 같은 수량을 복제하지 않는다.
+- `ShopProductData.csv`의 `CASH_PROMOTION_SPEED`·`SUPPLY_PROMOTION_SPEED`는 `enabled=false`를 유지한다. 저장 호환용 `promotion_speed_ticket`·`promotion_seal`·`ascension_core` 필드나 예전 스키마 행이 존재해도 현행 사용·판매·드롭 대상으로 해석하지 않는다.
+- 치료소 UI 저작은 `tools/msw/builders/patch_facility_clinic_ui.cjs`가 소유한다. 기존 `build_facility_management_ui.cjs` 마지막에서도 호출한다. 신규 문구는 `LocaleHeadquartersData.csv`의 `ui.facility.clinic.*`, 정적 연결은 `LocalizedUIBindingData.csv`에서 관리한다.
+
+마나석 3종의 `GrowthItemCatalogData` 창고 표시 행은 제거했다. `ResourceLedgerData` 등의 키와 탐험 카고·환산 규칙은 정산 호환을 위해 유지한다. `PlayerResourceMigrationSupportLogic`이 기존 지갑 잔액만 보상 없이 0으로 정리하므로 창고 행을 재생성하지 않는다.
+
+### 운영 관리 화면 문구
+
+운영 폼·오류·테스트 바로가기 문구는 `LocaleOperationsData.csv`의 `ui.p2.admin2.*`, 기존 탭 이름은 `ui.p2.admin.*`에서 편집한다. 정적 컨트롤 바인딩은 `LocalizedUIBindingData.csv`이며 `patch_operations_admin_ui.cjs`가 재등록한다. 운영 화면의 날짜 입력은 한국 시간이며 저장되는 일정 데이터와 명령 인자는 기존 Unix UTC 밀리초를 유지한다.

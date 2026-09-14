@@ -108,7 +108,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [injury_facility_completion_regression.py](lifecycle/injury_facility_completion_regression.py) | 핵심 | 치료·시설 완료와 대원 점유 |
 | [lifecycle_cancel_refund_regression.py](lifecycle/lifecycle_cancel_refund_regression.py) | 핵심 | 작업 취소 환불 |
 | [lifecycle_start_cost_binding_regression.py](lifecycle/lifecycle_start_cost_binding_regression.py) | 핵심 | 작업별 시작 비용 연결 |
-| [promotion_accelerator_deadline_regression.py](lifecycle/promotion_accelerator_deadline_regression.py) | 핵심 | 승급 완료 시점의 가속권 소모 |
+| [promotion_accelerator_deadline_regression.py](lifecycle/promotion_accelerator_deadline_regression.py) | 핵심 | 호환용 하위 로직의 승급 완료 시점 가속권 소모 회귀. 현행 Application은 FEATURE_DISABLED이며 사용·판매하지 않음 |
 | [retirement_auto_occupancy_regression.py](lifecycle/retirement_auto_occupancy_regression.py) | 핵심 | 자동 탐험 중 은퇴 제한 |
 | [retirement_claim_retry_regression.py](lifecycle/retirement_claim_retry_regression.py) | 핵심 | 은퇴 보상 재수령 |
 | [scout_instant_deadline_regression.py](lifecycle/scout_instant_deadline_regression.py) | 핵심 | 스카우트 완료 시점의 티켓 소모 |

@@ -218,7 +218,7 @@ script MagicEngravingUILogic extends Logic
 
 		if operation ~= "ApplyTargetedEngraving" and operation ~= "ApplyMagicEngraving"
 			and operation ~= "ApplyEngravingRefine" and operation ~= "PrepareChaosEngraving"
-			and operation ~= "ResolveChaosEngraving" then
+			and operation ~= "ResolveChaosEngraving" and operation ~= "InheritEngraving" then
 			return
 		end
 
@@ -255,7 +255,11 @@ script MagicEngravingUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ErrorMessage(string code)
-		if code == "GOLD_LOW" then
+		if code == "INHERIT_ITEM_BUSY" then return "두 장비의 장착·잠금과 진행 중인 각인을 해제해 주세요."
+		elseif code == "INHERIT_EMPTY" then return "원본 장비에 옮길 각인이 없습니다."
+		elseif code == "INHERIT_LEVEL_OR_SLOT" then return "같은 부위의 동급 이상 장비만 계승할 수 있습니다."
+		elseif code == "INHERIT_ITEM_INVALID" then return "서로 다른 원본·대상 장비를 선택해 주세요."
+		elseif code == "GOLD_LOW" then
 			return _PresentationCopyCatalogLogic:Text("ui.engraving.gold_low")
 		elseif code == "ENGRAVING_SCROLL_LOW" then
 			return _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_low")
@@ -308,6 +312,7 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		self:ConnectEvents()
+		_EngravingInheritanceUILogic:Install()
 		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = true end
 		self:FetchSnapshotAndRefresh()
 	end
@@ -978,6 +983,7 @@ script MagicEngravingUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_EngravingInheritanceUILogic:Dispose()
 		-- Clears visit-owned handlers, virtual cells, requests, and popup state on every route exit.
 		_UIScreenRequestSessionLogic:Close(self.RequestSession)
 		self.RequestSession = nil

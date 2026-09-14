@@ -342,6 +342,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Back()
+		-- One top-left back control also leaves the nested custom growth editor first.
+		if self.CurrentTab == "GROWTH" and self.PolicyEditorMode ~= "PRESET" then
+			self:CloseCustomPolicyEditor()
+			return
+		end
+		self:Close()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
 		if tab ~= self.CurrentTab then
 			_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()

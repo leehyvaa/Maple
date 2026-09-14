@@ -1,0 +1,29 @@
+@Logic
+script ClinicSlotPolicyLogic extends Logic
+	method table BuildSlots(table lifecycle)
+		-- Keeps persisted bed numbers stable and assigns legacy jobs in deterministic order.
+		local slots, legacy = {}, {}
+		for id, job in pairs((lifecycle or {}).jobs or {}) do
+			if type(job) == "table" and (job.kind == "HEAL_LIGHT" or job.kind == "HEAL_HEAVY")
+				and (job.state == "RUNNING" or job.state == "READY") then
+				local slot = job.clinicSlotIndex or 0
+				if slot >= 1 and slot <= 5 and slots[slot] == nil then slots[slot] = job
+				else table.insert(legacy, job) end
+			end
+		end
+		 table.sort(legacy, function(a, b) return a.jobId < b.jobId end)
+		for _, job in ipairs(legacy) do
+			for slot = 1, 5 do
+				if slots[slot] == nil then slots[slot] = job break end
+			end
+		end
+		return slots
+	end
+
+	method integer FirstFree(table lifecycle)
+		-- All entry paths share the five-bed capacity limit.
+		local slots = self:BuildSlots(lifecycle)
+		for slot = 1, 5 do if slots[slot] == nil then return slot end end
+		return 0
+	end
+end

@@ -75,7 +75,7 @@ b.panel(`${HOME}/LeaguePanel`, {
   image_ruid: R.paper,
   color: C.white,
   alpha: 1,
-  text: "탐험대 리그 · 리그 정보를 불러오는 중입니다.",
+  text: "원정대 리그 · 리그 정보를 불러오는 중입니다.",
   text_size: 27,
   text_bold: true,
   // R.paper (Base_Info_01) is a dark navy plate. C.ink on it is the unreadable pairing
@@ -110,7 +110,7 @@ const FALLBACK_EMBLEM_RUID = "3522ebd2050842f5920575404e4fa180";
 
 text(
   `${HOME}/LeaguePanel/HeaderText`,
-  "순위   마크    탐험대                              경기      승점      탐험 성과",
+  "순위   마크    원정대                              경기      승점      탐험 성과",
   {
     anchor: "top-left",
     pos: [26, -58],

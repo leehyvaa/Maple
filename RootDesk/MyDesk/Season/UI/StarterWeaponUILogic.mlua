@@ -1,0 +1,115 @@
+@Logic
+script StarterWeaponUILogic extends Logic
+	property Entity Panel = "4b73502f-d8b4-488b-ac01-d61c4fde08c2"
+	property ButtonComponent ClaimButton = "5be98b93-5b07-4945-8676-b4989d1d746c"
+	property ButtonComponent CancelButton = "318fe98a-2670-41a6-bc29-d651e0e39d2e"
+	property ButtonComponent PreviousButton = "13442156-d38f-46cd-9b88-a50d8116a60e"
+	property ButtonComponent NextButton = "d9734a66-a238-42a6-b931-4a8dfd22b585"
+	property ButtonComponent ConfirmButton = "ca06d89d-b6de-4241-b12e-85fc94807396"
+	property TextGUIRendererComponent WeaponText = "6eb56e60-140a-4856-b00d-cdd6040d1605"
+	property TextGUIRendererComponent NoticeText = "1822f6eb-12e1-4420-9174-60d84bc3a857"
+	property table Connections = {}
+	property integer SelectedIndex = 1
+	property boolean Armed = false
+	property boolean Waiting = false
+	property number WaitSeconds = 0
+
+	@ExecSpace("ClientOnly")
+	method void Install()
+		-- Installs only the package claim controls for this shop visit.
+		self:Dispose()
+		local actions = {{self.ClaimButton, function() self:Open() end},
+			{self.CancelButton, function() self:Close() end},
+			{self.PreviousButton, function() self:Select(-1) end},
+			{self.NextButton, function() self:Select(1) end},
+			{self.ConfirmButton, function() self:Confirm() end}}
+		for _, action in ipairs(actions) do
+			if isvalid(action[1]) then table.insert(self.Connections, {entity = action[1].Entity,
+				connection = action[1].Entity:ConnectEvent(ButtonClickEvent, action[2])}) end
+		end
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Dispose()
+		-- Releases all callbacks when another screen takes ownership.
+		self:Close()
+		for _, entry in ipairs(self.Connections or {}) do
+			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
+		end
+		self.Connections = {}
+		self.Waiting = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Recovers a lost claim response with a fresh authoritative shop read.
+		if not self.Waiting then return end
+		self.WaitSeconds += delta
+		if self.WaitSeconds >= 12 then self.Waiting = false _ShopUILogic:Refresh() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		-- Keeps an unclaimed purchased weapon accessible after closing or reconnecting.
+		local snapshot = _ShopUILogic.Snapshot
+		local pending = snapshot ~= nil and snapshot.starterWeaponPending == true
+		if isvalid(self.ClaimButton) then self.ClaimButton.Entity.Enable = pending end
+		if not pending then self:Close() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Leaves the permanent server entitlement untouched.
+		if isvalid(self.Panel) then self.Panel.Enable = false end
+		self.Armed = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Shows the authored level-seven weapon choices before the final claim.
+		local snapshot = _ShopUILogic.Snapshot
+		if snapshot == nil or snapshot.starterWeaponPending ~= true then return end
+		self.SelectedIndex = 1
+		self.Armed = false
+		self.Panel.Enable = true
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(integer delta)
+		-- Changing the weapon invalidates the previous confirmation.
+		if self.Waiting then return end
+		local choices = _ShopUILogic.Snapshot.starterWeaponChoices or {}
+		if #choices > 0 then self.SelectedIndex = ((self.SelectedIndex - 1 + delta) % #choices) + 1 end
+		self.Armed = false
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Explains the permanent selection and distinguishes the weapon from its engraving tier.
+		local choices = _ShopUILogic.Snapshot.starterWeaponChoices or {}
+		local choice = choices[self.SelectedIndex]
+		self.WeaponText.Text = choice ~= nil and (choice.name .. "\n장비 레벨 7 · 계정 귀속\n각인 3칸은 비어 있습니다") or "선택 가능한 무기가 없습니다"
+		self.NoticeText.Text = "전체 " .. tostring(#choices) .. "종 중 1개 선택 · 수령 후 변경 불가\n차원 결정 170개는 패키지 구매 시 지급됩니다."
+		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = self.Armed and "이 무기로 확정하고 받기" or "선택 내용 확인"
+		self.ConfirmButton.Enable = choice ~= nil and not self.Waiting
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm()
+		-- Sends only a template identifier; paid ownership is rechecked on the server.
+		if self.Waiting then return end
+		local choice = (_ShopUILogic.Snapshot.starterWeaponChoices or {})[self.SelectedIndex]
+		if choice == nil then return end
+		if not self.Armed then self.Armed = true self:Render() return end
+		local bridge = _ShopUILogic:GetBridge()
+		if bridge == nil then return end
+		self.Waiting = true
+		self.WaitSeconds = 0
+		_GameRequestBridgeCharacterLogic:RequestClaimStarterWeapon(bridge, choice.templateId, "starter-claim-" .. _UtilLogic:NewGuid())
+		self:Close()
+	end
+
+end

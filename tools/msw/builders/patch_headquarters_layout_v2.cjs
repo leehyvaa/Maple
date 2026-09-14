@@ -109,7 +109,7 @@ b.patchComponent(H+'/LeaguePanel', T, {
   Padding: { left: 16, right: 16, top: 16, bottom: 0 }
 });
 
-// Table header labels (순위, 탐험대, 경기, 승점, 탐험 성과)
+// Table header labels (순위, 원정대, 경기, 승점, 탐험 성과)
 b.patch(H+'/LeaguePanel/HeaderText', {anchor:'top-left', pivot:[0,1], pos:[26, -78], rect_size:[960, 34]});
 font(H+'/LeaguePanel/HeaderText', 26);
 b.patchComponent(H+'/LeaguePanel/HeaderText', T, {Text:'ui.league.060', IsLocalizationKey:true, VerticalAlignment:512, Overflow:0});
@@ -125,7 +125,7 @@ for (let i = 1; i <= 12; i++) {
   // Emblem sprite slot
   b.patch(p+'Emblem', {anchor:'top-left', pivot:[0,1], pos:[86, y - 7], rect_size:[34, 34]});
   
-  // Team name column (탐험대)
+  // Team name column (원정대)
   if (!b.find(p+'Name')) b.text(p+'Name', '', {anchor:'top-left', pivot:[0,1], pos:[128, y], rect_size:[280, 48], size:28});
   else b.patch(p+'Name', {anchor:'top-left', pivot:[0,1], pos:[128, y], rect_size:[280, 48]});
   b.patchComponent(p+'Name', T, {VerticalAlignment: 512, HorizontalAlignment: 1, BestFit: false, FontSize: 28, MinSize: 28, MaxSize: 28});
@@ -159,8 +159,9 @@ for (let i = 0; i < facility.length; i++) {
   b.patchComponent(H+'/'+facility[i], T, {FontSize: 26, MinSize: 18, MaxSize: 28, BestFit: true, FontColor: b.getComponent(H+'/AllianceButton', T).FontColor});
 }
 
-// Aux 4 buttons: starting at y=512, comfortably spaced below facility buttons
-const aux = ['LiveOpsButton','ObjectivesButton','GuideButton','AdminButton'];
+// Aux buttons: starting at y=512, comfortably spaced below facility buttons
+if (b.find(W+'/GuideButton')) b.remove(W+'/GuideButton');
+const aux = ['LiveOpsButton','ObjectivesButton','MiniGameTestButton','AdminButton'];
 for (let i = 0; i < aux.length; i++) {
   const p = W+'/'+aux[i];
   rect(p, 1288 + (i % 2) * 192, 512 + Math.floor(i / 2) * 92, 184, 84);

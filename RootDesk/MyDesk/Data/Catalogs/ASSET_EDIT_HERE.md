@@ -124,7 +124,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 ## 메인 메뉴 원정대 헤더
 
-`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 공식 리소스 검색에서 확인한 흰색 원형 스프라이트 `2bb44432852d428fb2f0096de736cb28`(40×40)을 바탕/채움/안쪽 원에 사용한다. 채움은 Radial360이며 색은 `#57D6C1`, 비어 있는 링은 `#718299`다. 탐험대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
+`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 공식 리소스 검색에서 확인한 흰색 원형 스프라이트 `2bb44432852d428fb2f0096de736cb28`(40×40)을 바탕/채움/안쪽 원에 사용한다. 채움은 Radial360이며 색은 `#57D6C1`, 비어 있는 링은 `#718299`다. 원정대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
 
 ## 최초 실행·탐험 로딩
 
@@ -185,7 +185,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
 
-- 탐험대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
+- 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
 
 ## 본부 헤더 아이콘 (2026-09-12)
 
@@ -196,3 +196,12 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 ### 차원 침략 표시
 
 침략 몬스터 12종(invader_g1~g4_scout/raider/elite)은 `MonsterVisualData.csv`의 별도 리소스 팩을 사용합니다. 제타그레이·플라티안·메카티안 / 바나드그레이·뉴그레이 화이트·울트라그레이 / 뉴그레이 블랙·개조된 허세로이드·원로그레이 / 거대 거미·다크 와이번·검은 켄타우로스 계열입니다. 검증된 검색 결과는 `Docs/plan/invasion-assets.json`을 참조합니다. 스프라이트와 피격·사망 사운드는 해당 행에서 교체합니다. 보라색 노드 침식은 `ManualExplorationMapPresenterLogic`이 `Visual`·`Visited`·`Ready`·`Current` 네 상태 스프라이트에 `Color(0.66,0.28,0.90,1)`을 적용합니다. 파편 아이콘은 `GrowthItemCatalogData.csv`, `PresentationAssetData.csv`, `PresentationAssetVariantData.csv`의 `dimension_crystal_fragment` 매핑에서 관리합니다. 보스 표시명은 차원 침략자이며 `boss_dimensional_*` ID와 기존 보스 자산 연결은 호환을 위해 유지합니다.
+
+
+원정대 지원 계약 (`CASH_MONTHLY_PASS`)의 상품 카드·구매 확인 아이콘은 `ShopUILogic.ProductIconRuid`에서 생성 시안 V4 계약서 07의 투명 아이콘의 RUID `34a85d26b2e044a6857986de2f2900c5`를 공용으로 사용한다. 원본은 `SourceAssets/UI/Shop/MonthlySupportContract/monthly-support-contract.png`이며, 120×120 RGBA PNG로 임포트한 흰 두루마리·붉은 리본 아이콘이다. 월드샵 등록 썸네일 파일과는 별도의 인게임 표시 설정이다. 계약서 아이콘은 상품 카드와 구매 확인창에서 가로·세로 각각 2배(`LocalScale = Vector2(2, 2)`)로 표시하며, 다른 상품을 표시할 때는 기본 배율 1로 복원한다.
+
+### 크기별 종료·치료소 UI 자산 (2026-09-14)
+
+L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사용한다. M 창의 X는 기존 공통 리소스 `07096261a9944312b01dee501fed7599`를 재사용한다. S 창에는 종료 아이콘을 추가하지 않는다. 종료 UI 재적용은 `tools/msw/builders/patch_ui_dismiss_policy.cjs`가 소유한다.
+
+치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 광석·희귀 자원 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.

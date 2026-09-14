@@ -330,18 +330,18 @@ probe는 위 authored 도메인 메서드를 실행했으며 native JSON, catalo
 
 경험치 계약도 별도로 읽었다. 부록05·12는 최종 회수 자원/아이템 경험치와 보스 처치 경험치를 별도 항으로 정의하고, 침략 손실은 지갑·장비·아이템 보존율 0%로 명시한다. 부록10의 침략자 보스 경험치는 기존 티어 규칙을 유지한다. 따라서 invasionCargoLost만으로 보스 경험치나 별도 COMPLETE 정산당 원정대 XP를 모두 0으로 바꾸는 변경은 근거 부족으로 하지 않는다.
 
-다음 구체적 후보는 **보스 처치 후 ABANDON_RUN 원정 포기 → 신규 cargo의 캐릭터 경험치**다. 부록10의 포기 계약은 경험치 0%를 명시하지만 ComputeCargoExperience의 별도 보스 경험치 항에는 포기 검사 없이 처치·기여도를 읽는 경로가 있다. 실제 포기 전이가 기여도/처치 소유권을 소거하는지부터 authored-method probe로 확인 중이며 아직 결함 확정이나 source 변경을 하지 않았다. 일반 침략 실패·정상 탈출·원정대 XP로 범위를 확대하지 않는다.
+다음 구체적 후보는 **보스 처치 후 ABANDON_RUN 탐험 포기 → 신규 cargo의 캐릭터 경험치**다. 부록10의 포기 계약은 경험치 0%를 명시하지만 ComputeCargoExperience의 별도 보스 경험치 항에는 포기 검사 없이 처치·기여도를 읽는 경로가 있다. 실제 포기 전이가 기여도/처치 소유권을 소거하는지부터 authored-method probe로 확인 중이며 아직 결함 확정이나 source 변경을 하지 않았다. 일반 침략 실패·정상 탈출·원정대 XP로 범위를 확대하지 않는다.
 
-### 원정 포기 후 보스 캐릭터 경험치 잔존 수정 — 2026-09-12
+### 탐험 포기 후 보스 캐릭터 경험치 잔존 수정 — 2026-09-12
 
 - 위 후보 기록 이후 실제 재현·최소 source 수정·회귀 검증·문서 4개 반영까지 완료했다. 다음 문맥에서 이를 회수하고 현재 source·새 회귀 전문과 문서 diff를 확인했다. 재개 Git은 `feature/ui2`, HEAD `2c3c667075d8e500de66adf7736f255ee0de9846`, tracked 21개·untracked 9개, 총 30개 경로였다(`1b1e21`, exit 0). 이전 변경과 미추적 파일은 모두 보존한다.
 - 새 문맥의 지정 원문은 AGENTS → general → UI → platform → workspace → entity → authoring 순서로 읽고 scripting·verify-checklist·datastorage·Any·platform-maple을 로딩했다. scripting 출력의 347–499행 누락은 별도 read로 보완했으며 CoreVersion은 `26.7.0.0`이다. 원래 연속 검토 시작 시각과 종료 조건을 재설정하지 않는다.
 
 #### 확정 결함과 수정의 네 조건
 
-1. 발생 상황: 보스를 처치한 소대가 `ABANDON_RUN`으로 원정을 포기하면 자원은 0이지만 일반·히든·자기 소대가 처치한 차원 보스의 캐릭터 경험치는 남았다. 부록10의 탈출 표와 원정 포기 안내는 획득 자원 0%·경험치 0%를 명시한다.
+1. 발생 상황: 보스를 처치한 소대가 `ABANDON_RUN`으로 탐험을 포기하면 자원은 0이지만 일반·히든·자기 소대가 처치한 차원 보스의 캐릭터 경험치는 남았다. 부록10의 탈출 표와 탐험 포기 안내는 획득 자원 0%·경험치 0%를 명시한다.
 2. 근거: 실제 `ManualExplorationCommandDomainLogic.ApplyCommand → ExecuteApplyCommandAction → BossContributionDomainLogic.ForfeitBossContributionOnExit → DimensionalInvasionDomainLogic.ApplyFailureLoss → SettlementLogic.BuildRewardCargo/BuildRecoveredWallet → ComputeCargoExperience`를 실행했다. 포기 전이는 `FINISHED_ESCAPE`, `exitCause=ABANDON_RUN`, `retainedRewardBp=0`을 기록하지만 이미 죽은 보스의 기여도와 차원 보스 처치 소유권은 보존한다. 기존 XP 산식에는 별도 보스 항의 포기 제외가 없었다. 현재 하급 CSV 기준 수정 전 일반 180·히든 420·차원 1,200(미침식/침식 각 1개)이 남는 assertion 오류 4개를 확인했다.
-3. 개선: 신규 cargo를 만들 때 원정 포기의 캐릭터 탐험 경험치를 보스 처치분까지 0으로 확정하여 기존 포기 계약과 실제 계산을 일치시킨다. 전투 기여도·처치 소유권 자체를 지우지 않는다.
+3. 개선: 신규 cargo를 만들 때 탐험 포기의 캐릭터 탐험 경험치를 보스 처치분까지 0으로 확정하여 기존 포기 계약과 실제 계산을 일치시킨다. 전투 기여도·처치 소유권 자체를 지우지 않는다.
 4. 변경·검증 범위: `SettlementLogic.ComputeCargoExperience` 시작에 `party ~= nil and party.exitCause == "ABANDON_RUN"`이면 0을 반환하는 guard 한 줄과 설명 주석만 반영했다(diff 2행 추가·1행 제거). 새 actual-method 회귀의 포기 5사례·다른 종료 3사례·기존 cargo 보존 1사례로 검증했다. UI·계수·CSV·스키마·SettlementRuleVersion과 공통 기여도 포기 규칙은 변경하지 않았다.
 
 #### 로컬 검증과 범위
@@ -363,12 +363,12 @@ probe는 위 authored 도메인 메서드를 실행했으며 native JSON, catalo
 
 #### 문서 반영과 다음 조사
 
-- 부록05 `Formulas`와 부록09 `Character_Growth_Details`의 경험치 공식에 원정 포기 예외를 명시했다. 부록12 `Progression_Economy_Master_Data`에는 포기 시 모든 보스 처치분을 포함한 캐릭터 XP 0을 명시하고, 기존 일반·강화·히든 보스 기여도 band와 차원 보스 실제 처치 소대의 100% 적용을 구분했다. 후자는 기존 구현 설명의 명확화이며 이번에 추가한 보상이나 밸런스 변경이 아니다. `Architecture_Guide`에는 신규 cargo 경계·전투 사실 보존·기존 cargo 불변성·계정 XP 독립성을 기록했다.
+- 부록05 `Formulas`와 부록09 `Character_Growth_Details`의 경험치 공식에 탐험 포기 예외를 명시했다. 부록12 `Progression_Economy_Master_Data`에는 포기 시 모든 보스 처치분을 포함한 캐릭터 XP 0을 명시하고, 기존 일반·강화·히든 보스 기여도 band와 차원 보스 실제 처치 소대의 100% 적용을 구분했다. 후자는 기존 구현 설명의 명확화이며 이번에 추가한 보상이나 밸런스 변경이 아니다. `Architecture_Guide`에는 신규 cargo 경계·전투 사실 보존·기존 cargo 불변성·계정 XP 독립성을 기록했다.
 - 앞선 식별자 검색·문서 대조에서 GDD 본문, 부록10·16의 이미 올바른 포기 안내, StateMachine_Matrix, DATA_EDIT_HERE·ASSET_EDIT_HERE는 추가 변경이 필요하지 않았다. Archive/.ai-bridge와 과거 기록은 보존했다. 구조 파일·Environment·자동 생성 메타데이터 변경은 없다.
 - 런타임 확인 필요: Maker refresh/typecheck/build/play/logs, 실제 보스 전투·포기 UI 입력·전체 캐릭터 지급·native 저장·재접속. 로컬 대역 통과를 실제 게임 또는 서비스 장애 검증으로 표시하지 않는다.
 - 다음 독립 영역은 자동 탐험 경로 탐색·후보 평가의 반복 비용과 cache 수명이다. 이전 agent 기록은 caller 조사까지였고 완료 probe가 없어 현재 읽기 전용 작업자가 이어받았다. `ChooseNextNode`와 `TickStrategyPlan → FinishBtTick`의 cache 정리 차이만으로 결함을 확정하지 않고, 이후 encounter가 현재 소대·위치와 다른 route cache를 소비하는지 actual caller/probe로 확인한다.
 
-원정 포기 문서·source·회귀의 독립 최종 QA는 추가 수정이 필요한 문제 없이 끝났다(`4a61f4`, 읽기 전용; 재시험 없음). 기록 반영 후 전체 `git diff --check`, branch/HEAD/status/stat은 모두 exit 0(`0a4145`의 명령 1–5)이며 21 tracked·9 untracked, 98행 추가·30행 제거다. 같은 묶음의 기록 검사만 한국어 제목을 PowerShell stdin에 직접 넣은 비교에서 실패했고, 파일을 변경하지 않고 동일 제목을 Unicode escape로 전달한 검사는 350행·62,399bytes, 후행 공백·EOF·절 중복 없음으로 통과했다(`fc0c72`, exit 0). 파일 내용이나 게임 코드 실패가 아니며 전체 묶음을 모두 성공했다고 표시하지 않는다. commit/amend/push·staging·branch 전환·줄바꿈 정규화는 수행하지 않았다.
+탐험 포기 문서·source·회귀의 독립 최종 QA는 추가 수정이 필요한 문제 없이 끝났다(`4a61f4`, 읽기 전용; 재시험 없음). 기록 반영 후 전체 `git diff --check`, branch/HEAD/status/stat은 모두 exit 0(`0a4145`의 명령 1–5)이며 21 tracked·9 untracked, 98행 추가·30행 제거다. 같은 묶음의 기록 검사만 한국어 제목을 PowerShell stdin에 직접 넣은 비교에서 실패했고, 파일을 변경하지 않고 동일 제목을 Unicode escape로 전달한 검사는 350행·62,399bytes, 후행 공백·EOF·절 중복 없음으로 통과했다(`fc0c72`, exit 0). 파일 내용이나 게임 코드 실패가 아니며 전체 묶음을 모두 성공했다고 표시하지 않는다. commit/amend/push·staging·branch 전환·줄바꿈 정규화는 수행하지 않았다.
 
 ### 자동 탐험 판단 캐시 수명 수정 — 2026-09-12
 
@@ -790,3 +790,7 @@ Operations 상위 쓰기를 Contract·Control·Status 세 파일로 제한하는
 58개 테스트·Maker 스니펫을 tests 아래 8개 기능 폴더로 이동했다. 경로 계산·교차 import·공통 도구 내부 호출·실행 목록·현재 문서 링크를 수정했다. 이동 전후 본문은 경로/import 수정 외 동일하며 Maker 5개는 바이트 동일하다. 전체 호스트 재실행 57/57, 외부 작업 폴더 도구 7/7, 데이터 생성 검사 8개(192 CSV), 이동 파일 문서 링크 67개 확인. 원본 증거·Archive·.ai-bridge는 유지하고 옛 경로는 [테스트 안내](../../tools/msw/tests/README.md)의 같은 파일명에서 찾는다. Maker 실전 재검증과 게임 소스 변경은 없다. 경로·해시 변경만으로 기존 DONE 판정을 다시 열지 않는다.
 
 재검토: 이동 58개 본문 보존·현재 링크 67개·실행 목록 62개와 모든 선택 모드를 다시 확인했다. 목록에 등록하면 상위/다른 기능 폴더 배치를 허용하던 실행기 검증을 보완했다. 잘못된 폴더·누락·중복·실패 전파·Maker 제외 격리 시험과 도구 7/7 재실행 통과. 직전 전체 호스트 57/57 이후 게임 코드·회귀 본문 변경은 없으며 이번에는 전체 호스트를 다시 반복 실행하지 않았다.
+
+### 2026-09-14 후속 기능 폐지에 따른 해석
+
+위 2026-09-13 승급 가속 회귀와 다음 행동 기록은 당시 소스의 이력이다. 현재는 사용자 요청으로 승급 가속권 사용·판매를 폐지했고 `FacilityJobApplicationLogic.AcceleratePromotionJob`은 `FEATURE_DISABLED`를 반환한다. 예전 가속 경로를 다시 활성화하거나 당시 엔진 대기를 현행 기능의 미완료 구현으로 해석하지 않는다. 스카우트 즉시완료권은 별개로 유지한다.

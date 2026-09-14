@@ -369,7 +369,7 @@ script ManualExplorationUILogic extends Logic
 		self.AutoReplayWaitingForBattle = false
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
-		self.CloseButton.Entity.Enable = true
+		self.CloseButton.Entity.Enable = false -- Exploration exits use the explicit run actions, not back.
 		log("DE-AUTO REPLAY_FINISHED job=" .. tostring(self.AutoReplayJob ~= nil and self.AutoReplayJob.jobId or ""))
 		if self.AutoReplayJob ~= nil and self.AutoReplayJob.championshipRound == true then
 			log("DE-CHAMPIONS REPLAY_RETURN_TAB")
@@ -874,6 +874,10 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SendCommand(string command, string argument)
+		if _MiniGameTestUILogic.IsRunning then
+			log_warning("DE-MINIGAME_TEST COMMAND_BLOCKED command=" .. command)
+			return
+		end
 		-- Delegates SendCommand while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportSendCommand("default", command, argument)
 	end

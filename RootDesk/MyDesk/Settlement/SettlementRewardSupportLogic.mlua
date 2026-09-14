@@ -43,55 +43,10 @@ script SettlementRewardSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportResolveBossMaterialPityOnce(table data, string settlementId, boolean eligible, string grade, table walletRewardsIn)
-		local walletRewards = walletRewardsIn
-		-- Applies boss material pity while owning only persisted progression-pity mutation.
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		local operationId = "boss-material-pity:" .. settlementId
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false }
-		end
-		if not eligible then
-			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
-		end
-		data.progressionPity = data.progressionPity or { schemaVersion = 1,
-			midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
-		local pity = data.progressionPity
-		grade = string.upper(grade or "")
-		local guaranteed = ""
-		if grade == "MID" then
-			if (walletRewards.promotion_seal or 0) > 0 then
-				pity.midPromotionSealFailures = 0
-			elseif (pity.midPromotionSealFailures or 0) >= 2 then
-				walletRewards.promotion_seal = 1
-				pity.midPromotionSealFailures = 0
-				guaranteed = "promotion_seal"
-			else
-				pity.midPromotionSealFailures = (pity.midPromotionSealFailures or 0) + 1
-			end
-		elseif grade == "HIGH" then
-			if (walletRewards.ascension_core or 0) > 0 then
-				pity.highAscensionCoreFailures = 0
-			elseif (pity.highAscensionCoreFailures or 0)
-				>= _ResourceEconomyCatalogLogic:GetNumber("HIGH_ASCENSION_CORE_PITY_FAILURES") then
-				walletRewards.ascension_core = 1
-				pity.highAscensionCoreFailures = 0
-				guaranteed = "ascension_core"
-			else
-				pity.highAscensionCoreFailures = (pity.highAscensionCoreFailures or 0) + 1
-			end
-		else
-			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
-		end
-		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(data, operationId, true, nil)
-		data.dataVersion = (data.dataVersion or 1) + 1
-		log("DE-ECON BOSS_PITY grade=" .. grade .. " guaranteed=" .. guaranteed
-			.. " midFail=" .. tostring(pity.midPromotionSealFailures)
-			.. " highFail=" .. tostring(pity.highAscensionCoreFailures))
-		return { ok = true, code = "OK", mutated = true, guaranteed = guaranteed,
-			payloadJson = _HttpService:JSONEncode(data) }
+		-- Legacy seal/core pity is retired together with those reward types.
+		walletRewardsIn.promotion_seal = 0
+		walletRewardsIn.ascension_core = 0
+		return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
 	end
 
 	@ExecSpace("ServerOnly")

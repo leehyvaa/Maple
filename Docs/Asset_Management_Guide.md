@@ -383,7 +383,7 @@ node tools/msw/audit_release.cjs
 | 치료소 시간·비용·시설 업그레이드 계수 | `LifecycleFacilityData.csv` |
 | 정찰·치료·승급 작업 시간·비용·즉시완료권 | `LifecycleJobData.csv` |
 | 소비 아이템의 실제 효과 | `ResourceLedgerData.csv`의 `effectKind`, `effectValue` |
-| 탐험대장–대원 충성도(원정 완료 +1, 최대 100점)·활동 기록·공적 기록 규칙 | `CharacterRelationshipRuleData.csv` |
+| 원정대장–대원 충성도(탐험 완료 +1, 최대 100점)·활동 기록·공적 기록 규칙 | `CharacterRelationshipRuleData.csv` |
 | 연맹 규칙·임무·상점·전쟁 | `Alliance*Data.csv` 계열 |
 | 이적시장 시간·가격·입찰 규칙 | `MarketRuleData.csv` |
 | 자동 탐험 판단·경로·보상·위험 점수 | `AutoExplorationScalarRuleData.csv`, `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv` |

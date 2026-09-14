@@ -152,6 +152,9 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 ### 5.4 대원·시설·성장
 
 - 스카우트, 치료, 승급, 은퇴 작업
+- 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_LIGHT:1` 또는 `HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
+- 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 비용·기간은 `clinicRules[레벨 문자열].light/heavy`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
+- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`의 진입점은 호환용으로 남지만 Application은 `FEATURE_DISABLED`를 반환하고 가속권을 소비하지 않는다. 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
 - 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 부상 치료
@@ -183,7 +186,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 연맹 가입·기여·공동 목표·대항전
 - 시즌 등록·조회·보상
 
-### 5.7 차원 결정 충전·차원 결정 상점·원정 보급
+### 5.7 차원 결정 충전·차원 결정 상점·원정대 보급
 
 - `RequestGetShop(requestId)`: 서버 카탈로그와 현재 `dimension_crystal`·`expedition_token`, 보유 편의 아이템을 조회합니다.
 - `RequestPurchaseShopProduct(productId, orderQuantity, clientActionId)`: 상품 ID와 주문 수량을 받고, 가격·통화·단위 지급량·수량 상한은 서버 카탈로그로 검증합니다. 월드코인 상품의 실제 구매는 별도 플랫폼 결제 경계를 사용합니다.
@@ -198,7 +201,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - `RequestSetDisplaySettings(bridge, reducedMotion, requestId)`: 감소 모션만 `Resources.displaySettings`에 저장한다. 접근성 값을 `audioSettings`에 섞지 않는다.
 - 두 요청 모두 sender/rate limit/tracked `requestId`를 거치며 실패 시 서버 snapshot으로 화면을 복구한다.
 
-### 5.9 탐험대 리그
+### 5.9 원정대 리그
 
 - `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
 - `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.

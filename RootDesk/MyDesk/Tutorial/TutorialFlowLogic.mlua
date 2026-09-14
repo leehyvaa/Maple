@@ -153,6 +153,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowIfScreenMatches()
 		-- Shows the current step when its owning screen and semantic target are both ready.
+		if _DungeonDialogUILogic:IsIntroBlockingTutorial() then self:Hide() return end
 		if not self.StarterReady or self.Completed or self.Skipped or not _UITransitionStatusLogic:IsIdle() then self:Hide() return end
 		local step = self:CurrentStep()
 		if step == nil or not step.enabled or step.requiredScreen ~= _UIScreenStateLogic.CurrentScreen then
@@ -220,6 +221,7 @@ script TutorialFlowLogic extends Logic
 		self.LayoutElapsed = 0
 		if not self.Ready or self.Completed or self.Skipped then return end
 		if not _UITransitionStatusLogic:IsIdle() then self:Hide() return end
+		if _DungeonDialogUILogic:IsIntroBlockingTutorial() then self:Hide() return end
 		if self.TutorialRoot.Enable then
 			local step = self:CurrentStep()
 			local target = step ~= nil and self:ResolveTarget(step.targetKey) or nil
@@ -549,6 +551,7 @@ script TutorialFlowLogic extends Logic
 		if event.Action ~= "Load" then return end
 		if envelope == nil or envelope.ok ~= true then return end
 		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "TUTORIAL_LOAD")
+		if snapshot ~= nil then _DungeonDialogUILogic:QueueFirstLoginIntro(snapshot.introPending == true) end
 		if snapshot ~= nil and self:ShouldApplyLoadedSnapshot(snapshot.tutorialState) then
 			self:ApplySnapshot(snapshot.tutorialState)
 		end

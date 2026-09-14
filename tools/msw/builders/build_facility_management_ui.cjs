@@ -351,7 +351,7 @@ text("ScreenRoot/Window/ScoutRevealOverlay/StatsText", "새 대원 정보를 공
   min_size: 22,
 });
 b.patch("ScreenRoot/Window/ScoutRevealOverlay/StatsText", { display_order: 10 });
-button("ScreenRoot/Window/ScoutRevealOverlay/DismissButton", "탐험대에 합류", {
+button("ScreenRoot/Window/ScoutRevealOverlay/DismissButton", "원정대에 합류", {
   pos: [310, -320],
   rect_size: [430, 88],
   image_ruid: R.ok,
@@ -401,3 +401,6 @@ console.log(
     entities: b.listEntities().length,
   }),
 );
+
+// Reapply the clinic/scout redesign after base regeneration.
+require("./patch_facility_clinic_ui.cjs");

@@ -50,6 +50,19 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
+## Maker Mini-game Test
+
+| 현재 상태 | 입력 | 처리 | 다음 상태 |
+|---|---|---|---|
+| HOME | 미니게임 테스트 | Maker 전용 4종 선택과 스탯 입력 표시 | MINIGAME_TEST |
+| MINIGAME_TEST | 설정 적용 | 서버가 중립 파티로 실제 요구 스탯·성공 점수·감각 보정 계산 | 미리보기 준비 |
+| 미리보기 준비 | 종류·스탯·등급·테마 변경 | 미리보기와 대기 응답 무효화; 시작 비활성 | MINIGAME_TEST |
+| 미리보기 준비 | 테스트 시작 | 기존 미니게임 연출을 테스트 activity로 실행 | MINIGAME_TEST_RUN |
+| MINIGAME_TEST_RUN | 조작 완료 | 로컬 성공/실패·점수 표시; 서버 제출 없음 | 결과 유지 |
+| 실행 또는 결과 | 같은 설정으로 재도전 | 이전 타이머 정리 후 새 activity token 생성 | MINIGAME_TEST_RUN |
+| 실행 또는 결과 | 선택 버튼·ESC | 테스트 타이머·세션 정리와 UI 복원 | MINIGAME_TEST |
+| MINIGAME_TEST | X·바깥 클릭·ESC | 늦은 응답 무효화 | PRODUCT_HOME |
+
 ## Manual Exploration Mini-games
 
 | Current state | Trigger | Guard | Side effect | Next state |
@@ -101,13 +114,13 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 |---|---|---|---|---|
 | `SEALED (0/2)` | 던전 전용 A 또는 B 이벤트가 이벤트 노드에서 선정됨 | 해당 trigger ID가 아직 전역 미발동 | Run의 `triggerIds`/`triggerEvents`에 종류별 1회 기록, 모든 소대에 던전별 알림 key 게시 | `SEALED (1/2)` |
 | `SEALED (1/2)` | 남은 종류의 이벤트가 선정됨 | A와 B가 모두 참, 히든 보스 미처치 | `DungeonHiddenBossPoolData`에서 `{ monsterId, mobility }` 동결, 스폰 노드에 오버레이 배치, 광역 혼란 적용 및 이동 액터 활성화 | `AWAKENED` |
-| `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 탐험대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
-| `AWAKENED` | 보스가 탐험대 노드로 이동하거나, 탐험대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음 | `HIDDEN_BOSS` 전투 인카운터 시작. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
+| `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
+| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음 | `HIDDEN_BOSS` 전투 인카운터 시작. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
-| `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 탐험대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
+| `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 원정대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
 
-A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 탐험대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 탐험대를 적극적으로 추격합니다.
+A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 원정대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 원정대를 적극적으로 추격합니다.
 
 ## Notice Popup Queue
 
@@ -152,6 +165,8 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 과거의 `INIT_REPLAY → PRELOADING → 1.8초 timeout → REPLAY_ACTIVE` 일괄 아바타 게이트는 같은 메서드의 비활성 횡스크롤 초기화 블록에 남아 있다. 현재 보드 시작 상태로 판정하지 않는다. 개별 아바타 비동기 로드·세대 검사는 해당 아바타 로직의 계약을 따르며, 그 완료를 전투 결과 확정 조건으로 사용하지 않는다.
 
 ## UI Transition
+
+종료 입력은 UIScreenDismissLogic이 처리한다. 일반 L 뒤로가기는 `<` 문양이다. 완료된 L 경로 깊이가 2 이상이면 오른쪽 홈 버튼을 표시하고, 클릭 시 OPEN_PRODUCT_HOME으로 복귀하여 경로를 초기화한다. 이전 경로로 뒤로가면 그 이후 경로는 제거하며 M·S 팝업은 깊이에 포함하지 않는다. MANUAL_DUNGEON·AUTO_REPLAY·NODE는 뒤로가기 버튼과 화면 수준 ESC 종료가 없는 예외다. 보조 창이 열렸으면 ESC로 그 창만 닫고, 없으면 현재 탐험 화면을 유지한다. ESC는 가장 위의 보조 창을 먼저 닫고, L에서는 좌상단 뒤로가기와 같은 기존 복귀 동작을 실행한다. PRODUCT_HOME/HOME은 종료하지 않는다. M의 우상단 X와 M·S 바깥 클릭은 같은 취소/닫기 경로를 사용하며 전환 중 입력은 무시한다. LEAGUE_STANDINGS_TRANSITION 뒤로가기는 LEAGUE_MATCH_SETTLEMENT로, 경기 정산 뒤로가기는 HOME으로 이동하며 ACK 없이 pendingSettlement를 유지한다.
 
 일반 L·M·S 화면은 로컬 알파 페이드만 사용한다. 최초 실행과 확정 탐험 진입은 별도 일러스트 오버레이가 일반 화면 위에서 대기한다.
 
@@ -217,6 +232,8 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 등록 화면 | `OPEN_DIALOG` | 유효 `dialogId` | 좌·우 참여자, UTF-8 타자, 패널 클릭=`Next()`, 선택지 중 hit area 비활성 | `MODAL/DIALOG` |
+| 신규 계정 HOME | 성공한 Load + 전환 완료 | Resources.introPending=true, 세션 내 미시도 | OPEN_DIALOG/INTRO; 시작 시 플래그 false 저장; 튜토리얼 강조 보류 | MODAL/DIALOG |
+| 운영자 콘솔 | intro / intro.play / introreset | Maker, FEATURE_ADMIN | 튜토리얼 상태 보존; HOME 복귀 후 INTRO 재생 | MODAL/DIALOG |
 | 리플레이 피격 | DAMAGE cue | `bossImpact` 또는 critical | `bossImpact`면 `HIT_BOSS`, 아니면 치명타만 `HIT_CRITICAL`. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결 없음 | 리플레이 유지 |
 | 서버 mutation 성공 | 장비·스킬·편성·성장 응답 | 현재 pending generation의 `clientActionId`와 일치하는 fresh snapshot | 비차단 전투력 토스트. mutation 실패·Load 실패·디코드 실패·Bridge 없음은 Pending 삭제. Notice FIFO에 넣지 않음 | 현재 화면 유지 |
 
@@ -265,7 +282,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## Expedition Identity (Name / Mark)
 
-계정의 탐험대 이름과 마크는 리그가 아니라 **계정 프로필**(`PlayerCoreDataComponent` schema 2 페이로드의 선택 필드
+계정의 원정대 이름과 마크는 리그가 아니라 **계정 프로필**(`PlayerCoreDataComponent` schema 2 페이로드의 선택 필드
 `expeditionName` / `emblemId` / `ownedEmblemIds`)이 소유한다. 소셜·랭킹·DIAMOND 고스트가 같은 값을 읽기
 때문이며, 리그 저장 도메인에 두면 우편·이적시장에서 쓸 때 도메인 경계가 어긋난다.
 
@@ -273,7 +290,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 |---|---|---|---|---|
 | `UNCONFIGURED` | HOME 리그 스냅샷 도착 | `profile.configured == false`이고 이 클라이언트 세션에서 아직 안내하지 않음 | `ProfilePrompted` 래치, `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `UNCONFIGURED` | HOME 리그 스냅샷 재도착 | 같은 세션에서 이미 안내함 | 없음 — 미설정 계정이 화면에 갇히지 않는다 | `UNCONFIGURED` |
-| `UNCONFIGURED` / `CONFIGURED` | HOME 상단 탐험대 이름 옆 편집 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
+| `UNCONFIGURED` / `CONFIGURED` | HOME 상단 원정대 이름 옆 편집 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true`이고 `envelope.clientActionId == PendingRequestId` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
 | `EDITING` / `SUBMITTING` | Get/Set 응답 | `envelope.clientActionId != PendingRequestId` | 상태를 바꾸지 않고 `DE-PROFILE RESPONSE_IGNORED` 기록 | 현재 상태 유지 |
 | `EDITING` | 미보유 마크 슬롯 선택 | `option.unlocked ~= true` | 미보유 문구 표시, 선택은 바뀌지 않음 | `EDITING` |
@@ -383,3 +400,47 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 `invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 교환 요청은 Character bridge의 소유권·rate 정책을 거치고, 저장 실패 시 두 잔액과 receipt를 함께 복구합니다. 중복 요청은 자원을 다시 차감하지 않고 현재 dataVersion으로 응답합니다. 보스 경험치의 DIMENSIONAL 티어는 처치 소대 ID가 일치할 때만 적용하며, 다른 소대의 처치는 자신의 일반 보스 경험치를 승격하지 않습니다.
 
 수동 게이지 대기·시뮬레이션 중 차원 침략자 보스와 교전하면 `HasPendingPlayerBattle`이 `REPLAY` 정지점을 우선합니다. 전투가 열린 뒤에는 대기 중 이동을 실행하거나 추가 틱을 진행하지 않습니다.
+
+## 각인 계승·개척 무기 수령 (2026-09-14)
+
+| 상태 | 입력/결과 | 다음 상태 |
+|---|---|---|
+| 계승 미리보기 | 대상 선택 | 미리보기, 확인 해제 |
+| 계승 미리보기 | 첫 확인 | 원본 소모 최종 확인 |
+| 최종 확인 | 두 번째 확인 | InheritEngraving PENDING (기존 화면 요청 세션) |
+| PENDING | 성공 | 새 Inventory 스냅샷·대상 선택 |
+| PENDING | 비용 부족/저장 실패 | 장비·메소 보존, 오류 안내 |
+| 패키지 미구매 | 신뢰된 결제 영수증 저장 성공 | 결정 170 지급 + 무기 미수령 권한 |
+| 무기 미수령 | 선택 후 두 번 확인 | ClaimStarterWeapon 대기 |
+| 수령 대기 | 창고 부족/저장 실패 | 미수령 권한 유지 |
+| 수령 대기 | 저장 성공 | 무기 1개 지급 + 영구 수령 완료 |
+| 수령 완료 | 동일 선택 재요청 | 추가 지급 없이 성공 |
+| 수령 대기 | 12초 무응답 | 상점 조회로 권한 재확인, 자동 재지급 요청 없음 |
+
+### 차원 침략 테스트 예약
+
+| 현재 상태 | 입력 | 결과 |
+|---|---|---|
+| 미예약/예약 | Maker `invasion` | Resources에 다음 탐험 1회 예약 저장(누적 없음) |
+| 예약 | 수동/자동 출발 성공 | 예약 소모 + 해당 탐험 첫 틱 강제 침략 |
+| 예약 | 출발 실패/중복 요청 | 예약 유지 |
+| 소모 후 | 다음 출발 | 기본 침략 확률 적용 |
+
+### 치료소·스카우트 시설 분리 (2026-09-14)
+
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 비용·시간 확인 → 확인 순서로 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨 및 보유/필요 재료를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+
+### 치료 슬롯 및 시설 팝업 전이
+
+| 현재 상태 | 입력·조건 | 결과 |
+|---|---|---|
+| LIFECYCLE 빈 슬롯 | + | 같은 화면 내부 FacilityDialog SELECT, 대원 6명씩 페이지 표시 |
+| SELECT | 치료 가능한 대원 선택·확인 | 서버 검증·비용 차감·슬롯 저장 후 RUNNING |
+| RUNNING | 완료 시각 도달 후 조회 갱신 | READY, 수령 전까지 슬롯 점유 |
+| READY | 해당 슬롯 완료 수령 | 부상 회복·CLAIMED, 슬롯 해제 |
+| RUNNING/READY | 취소 확인·서버 성공 | CANCELLED, 규칙에 따른 환불·슬롯 해제 |
+| SCOUT/LIFECYCLE | 업그레이드 | 같은 화면 내부 UPGRADE, 보유/필요 재료·다음 레벨 표시 |
+| SELECT/UPGRADE/CANCEL | X·바깥 클릭·ESC | 내부 팝업만 닫음; 새로운 변경 요청 없음 |
+| SCOUT | 성장 선호 변경 | 기존 RequestSetScoutPreference로 서버 검증·응답 반영 |
+
+Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInvasion=true → 다음 출발 성공 → false`다. 출발한 탐험의 `environment.testForceInvasion=true`가 첫 진행 틱 침략을 보장한다. 반복 명령은 예약 1회를 유지하고, 출발 실패는 트랜잭션 복원으로 예약을 보존한다. 기존 일반 플레이의 1% 판정은 유지한다.

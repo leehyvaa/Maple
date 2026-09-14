@@ -219,14 +219,14 @@ button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"b
 
 // Abandon expedition button, in the upper-right header beside Close.
 if (b.find("ScreenRoot/Window/MapPanel/AbandonButton")) b.remove("ScreenRoot/Window/MapPanel/AbandonButton");
-button("ScreenRoot/Window/AbandonButton","원정 포기",{anchor:"top-right",pos:[-122,-18],rect_size:[190,88],font_size:24,display_order:1500});
+button("ScreenRoot/Window/AbandonButton","탐험 포기",{anchor:"top-right",pos:[-122,-18],rect_size:[190,88],font_size:24,display_order:1500});
 
 // Abandon expedition confirmation popup
 b.empty("ScreenRoot/AbandonConfirmRoot",{anchor:"stretch",enable:false,display_order:4000});
 b.panel("ScreenRoot/AbandonConfirmRoot/Dim",{anchor:"stretch",color:"#100B08",alpha:0.75,raycast:true});
 b.panel("ScreenRoot/AbandonConfirmRoot/Window",{rect_size:[880,480],color:"#1C130E",alpha:1,raycast:true,image_ruid:"360816ef52c648b788f50821e360e732"});
-text("ScreenRoot/AbandonConfirmRoot/Window/Title","원정 포기",{anchor:"top-center",pos:[0,-42],rect_size:[760,60],size:38,bold:true,color:"#FFA8A8",outline:true,outline_color:"#2A0808",outline_width:3});
-text("ScreenRoot/AbandonConfirmRoot/Window/Body","원정을 포기하시겠습니까?\n원정에서 얻은 자원과 경험치를 모두 잃고,\n원정에 소모된 에너지는 돌려받을 수 없습니다.",{anchor:"middle-center",pos:[0,15],rect_size:[780,180],size:25,bold:true,color:"#FFF0E6",alignment:4,bestfit:true,min_font_size:20,overflow:1});
+text("ScreenRoot/AbandonConfirmRoot/Window/Title","탐험 포기",{anchor:"top-center",pos:[0,-42],rect_size:[760,60],size:38,bold:true,color:"#FFA8A8",outline:true,outline_color:"#2A0808",outline_width:3});
+text("ScreenRoot/AbandonConfirmRoot/Window/Body","탐험을 포기하시겠습니까?\n탐험에서 얻은 자원과 경험치를 모두 잃고,\n탐험에 소모된 에너지는 돌려받을 수 없습니다.",{anchor:"middle-center",pos:[0,15],rect_size:[780,180],size:25,bold:true,color:"#FFF0E6",alignment:4,bestfit:true,min_font_size:20,overflow:1});
 button("ScreenRoot/AbandonConfirmRoot/Window/YesButton","예",{anchor:"bottom-center",pos:[-140,55],rect_size:[220,92],font_size:28,image_ruid:R.button});
 button("ScreenRoot/AbandonConfirmRoot/Window/NoButton","아니오",{anchor:"bottom-center",pos:[140,55],rect_size:[220,92],font_size:28,image_ruid:R.ok});
 

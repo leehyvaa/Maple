@@ -215,7 +215,9 @@ script CommerceEntitlementDomainLogic extends Logic
 				grantKind = product.grantKind, grantItemId = product.grantItemId or "",
 				cosmeticId = product.cosmeticId or "",
 				worldProductId = product.worldProductId or "",
-				purchaseAvailable = product.currencyKey ~= "world_coin" or (product.worldProductId or "") ~= "",
+				purchaseAvailable = (product.currencyKey ~= "world_coin" or (product.worldProductId or "") ~= "")
+					and not (product.grantKind == "STARTER" and coreData ~= nil and coreData.starterPackage ~= nil),
+				accountPurchased = product.grantKind == "STARTER" and coreData ~= nil and coreData.starterPackage ~= nil,
 				firstPurchaseBonusAvailable = firstPurchaseBonusAvailable,
 				firstPurchaseQuantity = firstPurchaseBonusAvailable and product.quantity * 2 or product.quantity,
 				batchable = maxPerOrder > 1, maxPerOrder = maxPerOrder })
@@ -241,6 +243,8 @@ script CommerceEntitlementDomainLogic extends Logic
 			makerTestBalance = not Environment:IsPublishedPlay(), products = products,
 			balances = balances, balanceRows = balanceRows, inventoryRows = inventoryRows,
 			wallet = resourceData.wallet, rosterCapacity = rosterCapacity,
+			starterWeaponPending = coreData ~= nil and coreData.starterPackage ~= nil and coreData.starterPackage.weaponClaimed ~= true,
+			starterWeaponChoices = _StarterPackageLogic:WeaponChoices(),
 			monthlyPassActive = (resourceData.convenience.monthlyPass.expiresAtUtcMs or 0) > nowUtcMs,
 			monthlyPassExpiresAtUtcMs = resourceData.convenience.monthlyPass.expiresAtUtcMs or 0 }
 	end

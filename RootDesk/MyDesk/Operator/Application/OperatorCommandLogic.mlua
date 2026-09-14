@@ -61,6 +61,17 @@ script OperatorCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ExecuteIntroReplay(Entity owner)
+		-- Uses the tutorial command's Maker-only owner authorization without changing progression.
+		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
+		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		_DungeonDialogUILogic:ReceiveIntroReplay(owner.PlayerComponent.UserId)
+		log("DE-INTRO REPLAY_COMMAND owner=" .. tostring(owner.PlayerComponent.UserId))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ExecuteLeagueTicketRecharge(Entity owner, table tokens)
 		-- Recharges league passes for developer and QA testing (default 10).
 		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
@@ -118,6 +129,12 @@ script OperatorCommandLogic extends Logic
 		self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteAnnouncement(tokens[2] or "") end
 		self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
 			return self:ExecuteTutorialReset(_CharacterMetaApplicationLogic:FindOwner(forUserId))
+		end
+		self.ServerHandlers.INTRO_REPLAY = function(tokens, forUserId)
+			return self:ExecuteIntroReplay(_CharacterMetaApplicationLogic:FindOwner(forUserId))
+		end
+		self.ServerHandlers.INVASION_NEXT = function(tokens, forUserId)
+			return _ExplorationTestOverrideLogic:ArmInvasion(_CharacterMetaApplicationLogic:FindOwner(forUserId))
 		end
 		self.ServerHandlers.LEAGUE_TICKET_RECHARGE = function(tokens, forUserId)
 			return self:ExecuteLeagueTicketRecharge(_CharacterMetaApplicationLogic:FindOwner(forUserId), tokens)
@@ -247,7 +264,8 @@ script OperatorCommandLogic extends Logic
 		if not self:ValidateArguments(command, tokens) then return self:Finish(userId, command, tokens, { ok = false, code = "ARGUMENT_INVALID" }) end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, command.requiredCapability) then return self:Finish(userId, command, tokens, { ok = false, code = "CAPABILITY_FORBIDDEN" }) end
 		local executor = self.ServerHandlers[command.handlerId]
-		if (command.handlerId == "TUTORIAL_RESET" or command.handlerId == "LEAGUE_TICKET_RECHARGE") and not Environment:IsPublishedPlay() then
+		if (command.handlerId == "TUTORIAL_RESET" or command.handlerId == "INTRO_REPLAY" or command.handlerId == "INVASION_NEXT"
+			or command.handlerId == "LEAGUE_TICKET_RECHARGE") and not Environment:IsPublishedPlay() then
 			local makerResult = executor ~= nil and executor(tokens, userId)
 				or { ok = false, code = "COMMAND_HANDLER_MISSING" }
 			makerResult.auditId = ""

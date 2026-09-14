@@ -161,6 +161,11 @@ script FacilityJobDomainLogic extends Logic
 			return characterResult
 		end
 		character = characterResult.character
+		local clinicSlotIndex = 0
+		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
+			clinicSlotIndex = _ClinicSlotPolicyLogic:FirstFree(state)
+			if clinicSlotIndex == 0 then return { ok = false, code = "CLINIC_FULL", state = state } end
+		end
 		local scoutSlotIndex = 0
 		if kind == "SCOUT" then
 			local scoutResult = self:StartJob_ResolveScoutSlot(state, characterId)
@@ -187,7 +192,7 @@ script FacilityJobDomainLogic extends Logic
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + rule.durationMs,
 			claimOperationId = "", cancelOperationId = "",
 			seed = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(nowUtcMs, state.nextSequence),
-			scoutSlotIndex = scoutSlotIndex }
+			scoutSlotIndex = scoutSlotIndex, clinicSlotIndex = clinicSlotIndex }
 		state.appliedOps[operationId] = true
 		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
 	end

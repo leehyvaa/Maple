@@ -139,6 +139,9 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local wallet = resourceData.wallet or {}
 		local result = { scoutOnly = true, lifecycle = lifecycle, facilityRules = rules,
 			wallet = { scout_ticket = wallet.scout_ticket or 0,
+				expedition_token = wallet.expedition_token or 0,
+				low_ore = wallet.low_ore or 0, high_ore = wallet.high_ore or 0,
+				rare_resource = wallet.rare_resource or 0,
 				scout_instant_ticket = wallet.scout_instant_ticket or 0 } }
 		local json = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(result))
 		log("DE-SCOUT SNAPSHOT bytes=" .. tostring(#json))
@@ -197,6 +200,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }),
 			displaySettings = self:CopyValue(resourceData.displaySettings or {
 				schemaVersion = 1, reducedMotion = false }),
+			introPending = resourceData.introPending == true,
 			tutorialState = self:CopyValue(resourceData.tutorialState or {
 				schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "OPEN_SCOUT",
 				completed = false, skipped = false, grantGeneration = 1, rewardGranted = false }),

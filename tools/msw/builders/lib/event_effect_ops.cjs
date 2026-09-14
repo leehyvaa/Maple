@@ -18,7 +18,7 @@ const OPS = {
   RESOURCE_FLAT_CHANCE: { params: { resourceId: "string", value: "number", rate: "rate" }, required: ["resourceId", "value", "rate"], note: "rate 확률로 정액 지급" },
   RESOURCE_RATE_LOSS: { params: { resourceId: "string", rate: "rate", value: "number", valueMax: "number" }, required: ["resourceId", "rate"], note: "보유량의 rate 비율 손실. value=min, valueMax=max 클램프" },
   PARTY_HEAL_MAX_HP_RATE: { params: { value: "rate" }, required: ["value"], note: "최대 HP 대비 비율 회복" },
-  PARTY_MAX_HP_DAMAGE_RATE: { params: { value: "rate" }, required: ["value"], note: "최대 HP 대비 비율 피해(탐험대 전체)" },
+  PARTY_MAX_HP_DAMAGE_RATE: { params: { value: "rate" }, required: ["value"], note: "최대 HP 대비 비율 피해(원정대 전체)" },
   TARGET_MAX_HP_DAMAGE_RATE: { params: { value: "rate" }, required: ["value"], note: "PARTY_MAX_HP_DAMAGE_RATE와 동일 처리" },
   DROP_SKILL_STONE: { params: { grade: "string", rate: "rate" }, required: ["grade", "rate"], note: "스킬석 보류 보상 +1. grade=COMMON|RARE|EPIC|LEGENDARY|ULTIMATE" },
   ROLL_EQUIPMENT_DROP: { params: { count: "integer" }, required: ["count"], note: "장비 굴림 횟수 추가(최소 1)" },

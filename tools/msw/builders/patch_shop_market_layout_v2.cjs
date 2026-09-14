@@ -72,7 +72,8 @@ function patchShop() {
   label(W+'/HeaderBar/DimensionCrystalHudText','0',1376,40,156,48,30,C.card,4,true);
   for(const n of ['Title','TokenIcon','DimensionCrystalIcon','BalanceText','DimensionCrystalHudText']) b.patch(W+'/HeaderBar/'+n,{display_order:10});
   box(W+'/TopBar',240,136,1440,88,true); skin(W+'/TopBar',C.paper);
-  ['CashTabButton','SupplyTabButton','ChargeTabButton'].forEach((n,i)=>button(W+'/TopBar/'+n,i*488,0,464,80,i===0?C.gold:C.navy));
+  if(!b.find(W+'/TopBar/PackageTabButton')) b.button(W+'/TopBar/PackageTabButton','패키지',{});
+  ['PackageTabButton','CashTabButton','SupplyTabButton','ChargeTabButton'].forEach((n,i)=>button(W+'/TopBar/'+n,i*366,0,342,80,i===0?C.gold:C.navy));
   b.patch(W+'/TopBar/InventoryText',{enable:false});
   panel(W+'/InnerFill',264,248,1416,688,C.paper2,true,0);
   for(let i=1;i<=6;i++) {

@@ -1,0 +1,147 @@
+// Reapply through UIBuilder; preserve existing button UUIDs and callback ownership.
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '../../..');
+const { UIBuilder } = require(path.join(root, '.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs'));
+const T = 'MOD.Core.UITransformComponent', S = 'MOD.Core.SpriteGUIRendererComponent';
+const B = 'MOD.Core.ButtonComponent', X = 'MOD.Core.TextGUIRendererComponent';
+const cache = new Map(), entries = [];
+function ui(name) { if (!cache.has(name)) cache.set(name, UIBuilder.read(path.join(root, 'ui', name + '.ui'))); return cache.get(name); }
+const shop = ui('ShopUI');
+const skin = structuredClone(shop.getComponent('ScreenRoot/Window/CloseButton', S));
+const button = structuredClone(shop.getComponent('ScreenRoot/Window/CloseButton', B));
+function abs(n,p) { return '/ui/' + n + '/' + p; }
+function hide(b,p) {
+  if (!b.find(p)) throw Error('Missing control ' + p);
+  for (const c of [S,X]) if (b.hasComponent(p,c)) b.setComponentEnabled(p,c,false);
+  for (const e of b.listEntities().filter(e=>e.path.startsWith(b.find(p).path+'/'))) b.patch(e.path,{enable:false});
+}
+function chrome(b,p,size) {
+  if (!b.find(p)) b.button(p,'',{rect_size:[88,88]});
+  b.upsertComponent(p,S,skin).upsertComponent(p,B,button);
+  if (b.hasComponent(p,X)) b.setComponentEnabled(p,X,false);
+  for (const e of b.listEntities().filter(e=>e.path.startsWith(b.find(p).path+'/'))) b.patch(e.path,{enable:false});
+  const parent = b.find(p).path.split('/').slice(0,-1).join('/');
+  let sx=1,sy=1, cursor=parent;
+  while(b.find(cursor)) {const t=b.getComponent(cursor,T);sx*=t?.UIScale?.x||1;sy*=t?.UIScale?.y||1;cursor=cursor.split('/').slice(0,-1).join('/');}
+  b.patch(p,{anchor:size==='L'?'top-left':'top-right',pivot:[.5,.5],pos:[(size==='L'?64:-64)/sx,-64/sy],rect_size:[88,88],display_order:990});
+  b.patchComponent(p,T,{UIScale:{x:1/sx,y:1/sy,z:1}});
+  b.sprite(p+'/Icon',{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[88,88],image_ruid:'07096261a9944312b01dee501fed7599',sprite_type:0,color:'#FFFFFF',enable:size!=='L'});
+  b.polygon(p+'/BackArrow',{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[44,44],color:'#FFFFFF',points:[[8,22],[14,16],[-8,0],[14,-16],[8,-22],[-20,0]],enable:size==='L'});
+}
+function clickSurface(b,p) {
+  if(!b.find(p)) throw Error('Missing dim '+p);
+  if(!b.hasComponent(p,S)) b.upsertComponent(p,S,{...skin,Color:{r:0,g:0,b:0,a:0},RaycastTarget:true});
+  b.patchComponent(p,S,{RaycastTarget:true});
+  b.upsertComponent(p,B,{...button,Transition:0,KeyCode:0});
+}
+function main(n,screen,size,win='ScreenRoot/Window',target='CloseButton',dim='ScreenRoot/Dim') {
+  const b=ui(n),p=win+'/'+target;
+  chrome(b,p,size);
+  if(size==='M' || n==='FacilityManagementUI') {clickSurface(b,dim);clickSurface(b,win);}
+  entries.push({screen,owner:abs(n,win),target:abs(n,p),size,dim:size==='M'||n==='FacilityManagementUI'?abs(n,dim):''});
+}
+main('HeadquartersUI','PRODUCT_HOME','L');
+main('ExpeditionMaintenanceUI','MANAGEMENT','L');
+main('ExpeditionDispatchUI','DUNGEON_EXPEDITION','L');
+// Active exploration has no screen-level back/ESC dismissal. Local popups still dismiss.
+hide(ui('ManualExplorationUI'),'ScreenRoot/Window/CloseButton');
+ui('ManualExplorationUI').patch('ScreenRoot/Window/CloseButton',{enable:false});
+main('ShopUI','SHOP','L'); main('TransferMarketUI','TRANSFER_MARKET','L');
+main('LeagueEntryUI','LEAGUE_ENTRY','L','ScreenRoot/Window','BackButton');
+ui('LeagueEntryUI').patch('ScreenRoot/Window/HeaderText',{pos:[228,-46]});
+ui('ExpeditionDispatchUI').patch('ScreenRoot/Window/Title',{pos:[228,-42]});
+ui('PartyStatusHudUI').patch('ScreenRoot/PlayerPartyRoot',{pos:[24,-24]});
+main('FacilityManagementUI','LIFECYCLE|SCOUT','L');
+for(const [n,s] of [['AutoExplorationUI','AUTO_EXPLORATION'],['CharacterDetailUI','CHARACTER_META'],['ExpeditionProfileUI','EXPEDITION_PROFILE'],['SkillChoiceUI','SKILL_CHOICE|FIRST_ESCAPE_REWARD|RETIREMENT']]) main(n,s,'M');
+main('MagicEngravingUI','MAGIC_ENGRAVING','M','ScreenRoot/Window','CloseButton','ScreenRoot/Dimmer');
+for(const [n,s] of [['CombatReportUI','COMBAT_REPORT'],['LiveOpsEventBoardUI','LIVEOPS'],['MailboxUI','MAILBOX'],['OperationsAdminUI','OPERATIONS_ADMIN'],['OperatorCommandConsoleUI','OPERATOR_COMMAND'],['QuestAchievementUI','OBJECTIVES'],['RuleCodexUI','RULE_CODEX']]) main(n,s,'M','ScreenRoot/SafeArea/Window');
+main('HeadquartersUI','SETTINGS','M','SettingsRoot/Window/Content','BackButton','SettingsRoot/Dim');
+clickSurface(ui('HeadquartersUI'),'SettingsRoot/Window');
+main('SkillMasteryUI','*','M','Window','CloseButton','Backdrop');
+// Lower action bars retain their forward actions; back is a top-left alias of the original handler.
+function alias(n,screen,owner,target,action='') {
+  const b=ui(n),p=owner+'/DismissBackButton'; chrome(b,p,'L');
+  entries.push({screen,owner:abs(n,owner),target:target?abs(n,target):'',size:'L',dim:'',alias:abs(n,p),action});
+}
+alias('ExpeditionPresentationUI','SQUAD','SafeArea/SquadScreen','SafeArea/SquadScreen/Window/ActionBar/BackButton');
+hide(ui('ExpeditionPresentationUI'),'SafeArea/SquadScreen/Window/ActionBar/BackButton');
+if(ui('ExpeditionPresentationUI').find('SafeArea/NodeScreen/DismissBackButton'))
+  ui('ExpeditionPresentationUI').patch('SafeArea/NodeScreen/DismissBackButton',{enable:false});
+hide(ui('ExpeditionPresentationUI'),'SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton');
+alias('ExpeditionPresentationUI','RESULT','SafeArea/ResultScreen','', 'RESULT_BACK');
+alias('LeagueMatchSettlementUI','LEAGUE_MATCH_SETTLEMENT','ScreenRoot/Window','','LEAGUE_BACK');
+alias('LeagueStandingsTransitionUI','LEAGUE_STANDINGS_TRANSITION','ScreenRoot/Window','','LEAGUE_STAGE_BACK');
+ui('ExpeditionDispatchUI').patch('ScreenRoot/Window/BackButton',{enable:false});
+hide(ui('ExpeditionMaintenanceUI'),'ScreenRoot/Window/GrowthTab/CustomBackButton');
+// Full backdrop popups use their existing cancel/close callbacks, never confirm callbacks.
+const popups=[];
+function popup(n,owner,target,dim,panel,action='') {
+  const b=ui(n); clickSurface(b,dim);clickSurface(b,panel);
+  popups.push({screen:'*',owner:abs(n,owner),target:target?abs(n,target):'',size:'S',dim:abs(n,dim),action});
+  if(target && /CloseButton$/.test(target)) hide(b,target);
+}
+popup('PopupGroup','PopupBack','','PopupBack','PopupBack/PopupPanel','NOTICE_CANCEL');
+popup('ShopUI','ScreenRoot/ConfirmPopup','ScreenRoot/ConfirmPopup/Panel/NoButton','ScreenRoot/ConfirmPopup/Dim','ScreenRoot/ConfirmPopup/Panel');
+popup('CharacterDetailUI','ScreenRoot/AppearanceConfirm','ScreenRoot/AppearanceConfirm/Panel/NoButton','ScreenRoot/AppearanceConfirm/Dim','ScreenRoot/AppearanceConfirm/Panel');
+popup('ExpeditionDispatchUI','ScreenRoot/ManualEmergencyConfirmRoot','ScreenRoot/ManualEmergencyConfirmRoot/Window/NoButton','ScreenRoot/ManualEmergencyConfirmRoot/Dim','ScreenRoot/ManualEmergencyConfirmRoot/Window');
+for(const name of ['AbandonConfirmRoot','NodeFunctionChoiceRoot']) popup('ManualExplorationUI','ScreenRoot/'+name,'ScreenRoot/'+name+'/Window/NoButton','ScreenRoot/'+name+'/Dim','ScreenRoot/'+name+'/Window');
+popup('ManualExplorationUI','ScreenRoot/EventRoot','','ScreenRoot/EventRoot/Dim','ScreenRoot/EventRoot/Window','EVENT_DISMISS');
+popup('ManualExplorationUI','ScreenRoot/EncounterRoot','','ScreenRoot/EncounterRoot/Dim','ScreenRoot/EncounterRoot/Window','ENCOUNTER_DISMISS');
+popup('SkillChoiceUI','ScreenRoot/SkillConfirmPopup','ScreenRoot/SkillConfirmPopup/Panel/CancelButton','ScreenRoot/SkillConfirmPopup/Dimmer','ScreenRoot/SkillConfirmPopup/Panel');
+popup('MagicEngravingUI','ScreenRoot/ScrollPickerPopup','ScreenRoot/ScrollPickerPopup/Window/CloseButton','ScreenRoot/ScrollPickerPopup','ScreenRoot/ScrollPickerPopup/Window');
+popup('MagicEngravingUI','ScreenRoot/ChaosChoicePopup','','ScreenRoot/ChaosChoicePopup','ScreenRoot/ChaosChoicePopup/Window','CHAOS_DISMISS');
+popup('RewardSummaryUI','ScreenRoot','ScreenRoot/Window/ConfirmButton','ScreenRoot/Dim','ScreenRoot/Window');
+popup('DialogUI','ScreenRoot','ScreenRoot/SafeArea/CloseButton','ScreenRoot/Dim','ScreenRoot/SafeArea/DialogPanel');
+// Four exterior rectangles add a dim without covering the panel's own renderer.
+function exterior(n,owner,target,size='S') {
+  const b=ui(n),r=b.getComponent(owner,T).RectSize,w=r.x,h=r.y;
+  // A child cannot draw above its parent's siblings. Raise local popup containers,
+  // including the below-header content tab, so the dim covers the window's back/X.
+  let foreground=owner;
+  while(foreground && !foreground.endsWith('/Window')) {
+    b.patch(foreground,{display_order:2200});
+    foreground=foreground.split('/').slice(0,-1).join('/');
+  }
+  const pv=b.getComponent(owner,T).Pivot||{x:.5,y:.5};
+  const cx=(.5-pv.x)*w,cy=(.5-pv.y)*h;
+  const strips=[['Left',cx-w/2-2000,cy,4000,8000],['Right',cx+w/2+2000,cy,4000,8000],['Top',cx,cy+h/2+2000,w,4000],['Bottom',cx,cy-h/2-2000,w,4000]];
+  const dims=[];
+  for(const [suffix,x,y,sw,sh] of strips){const p=owner+'/DismissOutside'+suffix;b.sprite(p,{anchor:'middle-center',pivot:[.5,.5],pos:[x-cx,y-cy],rect_size:[sw,sh],color:{r:0,g:0,b:0,a:.65},raycast:true});b.patch(p,{display_order:900});clickSurface(b,p);dims.push(abs(n,p));}
+  clickSurface(b,owner);
+  popups.push({screen:'*',owner:abs(n,owner),target:abs(n,target),size,dim:dims.join('|')});
+  if(size==='M')chrome(b,target,'M');
+  else if(/CloseButton$|DismissButton$/.test(target))hide(b,target);
+}
+exterior('ManualExplorationUI','ScreenRoot/Window/InventoryRoot','ScreenRoot/Window/InventoryRoot/CloseButton');
+exterior('ExpeditionMaintenanceUI','ScreenRoot/Window/CharacterTab/PromotionConfirmPopup','ScreenRoot/Window/CharacterTab/PromotionConfirmPopup/CancelButton');
+exterior('ExpeditionMaintenanceUI','ScreenRoot/Window/CharacterTab/ReleaseConfirm','ScreenRoot/Window/CharacterTab/ReleaseConfirm/ReleaseCancelButton');
+exterior('ExpeditionMaintenanceUI','ScreenRoot/Window/EquipmentTab/ConfirmPopup','ScreenRoot/Window/EquipmentTab/ConfirmPopup/CancelButton');
+exterior('OperationsAdminUI','ScreenRoot/SafeArea/Window/ConfirmPopup','ScreenRoot/SafeArea/Window/ConfirmPopup/CancelButton');
+for(const n of ['AutoExplorationUI','FacilityManagementUI']) {
+ const o='ScreenRoot/Window/ContextHelpPanel';
+ hide(ui(n),o+'/CloseButton'); exterior(n,o+'/Card',o+'/Card/DismissButton');
+}
+exterior('FacilityManagementUI','ScreenRoot/Window/ScoutRevealOverlay','ScreenRoot/Window/ScoutRevealOverlay/DismissButton','M');
+// Home is adjacent to back but starts hidden; the runtime shows it only after a second L step.
+for(const e of entries.filter(e=>e.size==='L')) {
+  const b=ui(e.owner.split('/')[2]),back=e.alias||e.target;
+  const home=back.split('/').slice(0,-1).join('/')+'/DismissHomeButton';
+  const tr=structuredClone(b.getComponent(back,T));
+  b.button(home,'',{rect_size:[88,88],enable:false});
+  b.upsertComponent(home,S,skin).upsertComponent(home,B,button).upsertComponent(home,T,tr);
+  b.setComponentEnabled(home,X,false);
+  b.patch(home,{pos:[tr.anchoredPosition.x+104*tr.UIScale.x,tr.anchoredPosition.y],display_order:991,enable:false});
+  const opts={anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[44,44],color:'#FFFFFF'};
+  b.polygon(home+'/Roof',{...opts,points:[[-24,1],[0,23],[24,1],[18,-5],[0,12],[-18,-5]]});
+  b.polygon(home+'/House',{...opts,points:[[-17,1],[-17,-21],[-5,-21],[-5,-7],[5,-7],[5,-21],[17,-21],[17,1],[0,16]]});
+  e.home=home;
+}
+// NoticePopup is globally above all screen-local popups.
+const ordered=[popups[0],...popups.slice(1),...entries.filter(e=>e.screen==='*'),...entries.filter(e=>e.screen!=='*')];
+for(const e of ordered) for(const field of ['owner','target','alias','home']) if(e[field]) {const parts=e[field].split('/');if(!ui(parts[2]).find(e[field]))throw Error('Invalid '+field+' '+e[field]);}
+for(const [name,b] of cache)b.write(path.join(root,'ui',name+'.ui'));
+const q=JSON.stringify;
+const rows=ordered.map(e=>'\t\t\t{ '+['screen','owner','target','size','dim','alias','action','home'].map(k=>k+' = '+q(e[k]||'')).join(', ')+' }').join(',\n');
+fs.writeFileSync(path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua'),'@Logic\nscript UIScreenDismissCatalogLogic extends Logic\n\n\t@ExecSpace("ClientOnly")\n\tmethod table GetEntries()\n\t\t-- Generated by tools/msw/builders/patch_ui_dismiss_policy.cjs. Popup order precedes screens.\n\t\treturn {\n'+rows+'\n\t\t}\n\tend\n\nend\n');
+console.log('Dismiss catalog:',ordered.length,'entries;',cache.size,'UI files');

@@ -123,29 +123,7 @@ script SettlementLogic extends Logic
 		result.dimension_crystal = math.floor(math.max(0, recovered.dimension_crystal or 0) * retainedBp / basisPoints)
 		result.expedition_token = math.floor(math.max(0,
 			recovered.expedition_token or 0) * retainedBp / basisPoints)
-		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
-			and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
-		-- Boss contribution drops require escaping AFTER the boss died. ForfeitBossContributionOnExit
-		-- zeroes contributionBp on an earlier exit, and the flag keeps that decision auditable here.
-		local contributionBp = party.bossContributionForfeited == true and 0 or (party.bossContributionBp or 0)
-		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true)
-			and contributionBp >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP") then
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-promotion-seal", basisPoints)
-				< gradeRule.promotionSealChanceBp
-				and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal") then
-				result.promotion_seal = 1
-			end
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-promotion-seal-extra", basisPoints)
-				< gradeRule.extraPromotionSealChanceBp
-				and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal-extra") then
-				result.promotion_seal += 1
-			end
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-ascension-core", basisPoints)
-				< gradeRule.ascensionCoreChanceBp
-				and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, "boss-ascension-core") then
-				result.ascension_core = 1
-			end
-		end
+		-- Promotion uses dungeon-farmed materials; legacy seals and cores no longer drop.
 		return result
 	end
 
