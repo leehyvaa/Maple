@@ -171,4 +171,4 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 ### 전투 캐릭터 크기·시전 효과 정렬 (2026-09-14)
 
-배치 보드 아군 5명과 라이벌 아바타 5명의 이미지 표시 영역 `RectSize`는 216×282로, 직전 108×141에서 가로·세로를 각각 2배 확대합니다. `PreserveAvatar=AspectOnly`로 이미지 비율을 유지하고, 부모 `UIScale`은 1로 복원해 자식 효과를 함께 확대하지 않습니다. 발밑 Pivot과 셀 위치는 유지합니다. `PowerStrikeChargeEffect`는 캐릭터 중앙 anchor·중앙 Pivot·상대 위치 `(0, 0)`의 96×92 영역에 표시하고 `PreserveSprite=None`을 사용합니다. 원본 NativeSize 배치를 제거해 효과 중심을 캐릭터 표시 영역 중심에 고정합니다. 효과는 캐릭터의 자식으로 이동을 따라가며, 확대된 이미지 표시 영역의 중앙에 위치합니다. 효과 자체의 96×92 크기는 유지합니다. 최대 MP는 `PlacementCombatManaLogic.MaxMp=3`이며 MP 바는 cue의 `maxMp`를 기준으로 채워집니다.
+`GuardianAvatar`·`ScoutAvatar`·`MageAvatar`는 두 그룹 모두 크기 변경 전 원래 `RectSize`에서 70% 확대합니다. `AvatarStage`의 세 아바타는 350×500 → 595×850, `GridSurface`의 세 아바타는 72×94 → 122.4×159.8입니다. 부모 `UIScale`과 `PreserveAvatar`는 크기 변경 전 값으로 복원합니다. `PartyAvatar4/5`·`RivalAvatar1..5`는 원래 72×94로 복원하며, 기 모으기 `PowerStrikeChargeEffect`도 원래 160×148 크기로 복원합니다. 효과의 캐릭터 중앙 anchor·중앙 Pivot·상대 위치 `(0, 0)` 및 `PreserveSprite=None` 정렬은 유지합니다. 최대 MP는 `PlacementCombatManaLogic.MaxMp=3`입니다.
