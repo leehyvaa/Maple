@@ -1,71 +1,175 @@
 @Logic
 script RunHistoryPresenterLogic extends Logic
-
 	property TextGUIRendererComponent ReportBody = "3e7467e5-7c18-4c8e-b24d-b22534fbb003"
-
 	property ButtonComponent PreviousButton = "1684de38-f246-43e7-ad14-354af36b459d"
-
 	property ButtonComponent NextButton = "247b73e0-8bc5-4d5d-b362-92bde92d087e"
-
 	property any Entries = nil
-
+	property any Handlers = nil
 	property integer Index = 1
 
 	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		return _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/REPORT/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		return _PresentationCopyCatalogLogic:Text("ui.runhistory." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		for i = 1, 6 do
+			local slot = i
+			local button = self:Control("ListCard/Row" .. tostring(slot))
+			self.Handlers[slot] = button:ConnectEvent(ButtonClickEvent, function()
+				self.Index = math.floor((self.Index - 1) / 6) * 6 + slot
+				self:Render()
+			end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for i, connection in pairs(self.Handlers or {}) do
+			local button = self:Control("ListCard/Row" .. tostring(i))
+			if isvalid(button) then button:DisconnectEvent(ButtonClickEvent, connection) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SetEntries(table records)
-		-- Updates client presentation state for set entries.
 		self.Entries = {}
 		for id, entry in pairs(records or {}) do
-			if id ~= "schemaVersion" then
-				table.insert(self.Entries, entry)
-			end
+			if id ~= "schemaVersion" and type(entry) == "table" then table.insert(self.Entries, entry) end
 		end
 		table.sort(self.Entries, function(a, b) return (a.sequence or 0) > (b.sequence or 0) end)
 		self.Index = 1
 	end
 
 	@ExecSpace("ClientOnly")
-	method table Render()
-		-- Updates client presentation state for render.
-		local count = self.Entries ~= nil and #self.Entries or 0
-		if count == 0 then
-			self.ReportBody.Text = _PresentationCopyCatalogLogic:Text("ui.runhistory.001")
-			self.PreviousButton.Entity.Enable = false
-			self.NextButton.Entity.Enable = false
-			return { state = "EMPTY", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.002") }
+	method string Dungeon(table entry)
+		local summary = entry.summary or {}
+		if summary.dungeonName ~= nil and summary.dungeonName ~= "" then return summary.dungeonName end
+		return self:Copy("unknownDungeon")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Outcome(table entry)
+		local outcome = entry.settlementOutcome or ""
+		if outcome == "SUCCESS" then return self:Copy("success") end
+		if outcome == "EMERGENCY_ESCAPE" then return self:Copy("escape") end
+		if outcome == "" and entry.winner == "PARTY" then return self:Copy("success") end
+		return self:Copy("failure")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Details(table entry)
+		local lines = {}
+		local names = {}
+		local summary = entry.summary
+		if summary ~= nil then
+			table.insert(lines, self:Copy("members"))
+			for _, participant in ipairs(summary.members or {}) do
+				local name = participant.displayName or ""
+				if name == "" then name = self:Copy("unknownMember") end
+				names[participant.characterId or ""] = name
+				table.insert(lines, "  " .. name .. ((participant.level or 0) > 0 and (" · Lv." .. tostring(participant.level)) or ""))
+			end
+			if #(summary.members or {}) == 0 then table.insert(lines, self:Copy("notRecorded")) end
+			table.insert(lines, "\n" .. self:Copy("rewards"))
+			table.insert(lines, self:Copy("gold") .. "  " .. tostring(summary.gold or 0))
+			table.insert(lines, self:Copy("experience") .. "  " .. tostring(summary.expPerCharacter or 0))
+			table.insert(lines, self:Copy("retained") .. "  " .. tostring((summary.retainedBp or 0) / 100) .. "%")
+			table.insert(lines, self:Copy("score") .. "  " .. tostring(summary.explorationScore or 0))
+			local mana = summary.manaSettlement or {}
+			if (mana.totalMeso or 0) > 0 then table.insert(lines, self:Copy("mana") .. "  " .. tostring(mana.totalMeso)) end
+			local bonus = summary.mesoBonus or {}
+			if (bonus.bonusMeso or 0) > 0 then table.insert(lines, self:Copy("bonus") .. "  " .. tostring(bonus.bonusMeso)) end
+			table.insert(lines, "\n" .. self:Copy("items"))
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			for _, item in ipairs(summary.items or {}) do
+				table.insert(lines, "  " .. _GrowthItemCatalogLogic:ItemName(catalog, item.templateId or "") .. " × " .. tostring(item.quantity or 1))
+			end
+			if #(summary.items or {}) == 0 then table.insert(lines, self:Copy("none")) end
+		else
+			table.insert(lines, self:Copy("legacy"))
 		end
+		table.insert(lines, "\n" .. self:Copy("facts"))
+		for _, fact in ipairs(entry.reportFacts or {}) do
+			local values = {}
+			for key, value in pairs(fact.values or {}) do values[key] = value end
+			if values.characterId ~= nil and names[values.characterId] ~= nil then values.characterId = names[values.characterId] end
+			if fact.messageKey == "report.injury" then
+				local severityKeys = { LIGHT = "ui.partyhud.injury.light", HEAVY = "ui.partyhud.injury.heavy" }
+				if severityKeys[values.severity] ~= nil then values.severity = _PresentationCopyCatalogLogic:Text(severityKeys[values.severity]) end
+			end
+			local copy = {}
+			for key, value in pairs(fact) do copy[key] = value end
+			copy.values = values
+			local projected = _ReportProjectorLogic:ProjectFact(copy)
+			if projected ~= "" then table.insert(lines, "  " .. projected) end
+		end
+		if #(entry.reportFacts or {}) == 0 then table.insert(lines, self:Copy("notRecorded")) end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Render()
+		local count = self.Entries ~= nil and #self.Entries or 0
 		self.Index = math.max(1, math.min(count, self.Index))
-		local entry = self.Entries[self.Index]
-		self.ReportBody.Text = tostring(self.Index)
-			.. " / "
-			.. tostring(count)
-			.. "  ·  "
-			.. tostring(entry.settlementId)
-			.. "\n"
-			.. _ReportProjectorLogic:Project(entry.reportFacts
-			or {},
-			nil)
+		self:Control("Title").TextGUIRendererComponent.Text = self:Copy("title")
+		local offset = math.floor((self.Index - 1) / 6) * 6
+		for slot = 1, 6 do
+			local row = self:Control("ListCard/Row" .. tostring(slot))
+			local index = offset + slot
+			row.Enable = index <= count
+			if index <= count then
+				local entry = self.Entries[index]
+				row.TextGUIRendererComponent.Text = (index == self.Index and "> " or "") .. tostring(index) .. ". " .. self:Dungeon(entry) .. "\n" .. self:Outcome(entry)
+			end
+		end
 		self.PreviousButton.Entity.Enable = self.Index > 1
 		self.NextButton.Entity.Enable = self.Index < count
-		return { state = "CONTENT", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.003") }
+		self:Control("Page").TextGUIRendererComponent.Text = count > 0 and (tostring(self.Index) .. " / " .. tostring(count) .. "  ·  " .. self:Copy("scroll")) or ""
+		local detail = self:Control("DetailCard/Scroll/Details")
+		if count == 0 then
+			self.ReportBody.Text = self:Copy("001")
+			detail.TextGUIRendererComponent.Text = ""
+			return { state = "EMPTY", message = self:Copy("002") }
+		end
+		local entry = self.Entries[self.Index]
+		local summary = entry.summary or {}
+		local mode = summary.mode == "MANUAL" and self:Copy("manual") or (summary.mode == "AUTO" and self:Copy("auto") or self:Copy("notRecorded"))
+		if summary.rewardMode == "PRACTICE" then mode = mode .. " · " .. self:Copy("practice") end
+		local date = self:Copy("notRecorded")
+		if (summary.recordedAtUtcMs or 0) > 0 then
+			date = DateTime(math.floor(summary.recordedAtUtcMs + DateTime(1970, 1, 1).Elapsed + 32400000)):ToFormattedString("yyyy-MM-dd HH:mm") .. " KST"
+		end
+		self.ReportBody.Text = self:Dungeon(entry) .. "  ·  " .. self:Outcome(entry) .. "\n" .. mode .. "  ·  " .. self:Copy("turn") .. " " .. tostring(summary.endTurn or entry.endTick or 0) .. "\n" .. self:Copy("date") .. "  " .. date
+		local body = self:Details(entry)
+		detail.TextGUIRendererComponent.Text = body
+		local lineCount = 0
+		for line in string.gmatch(body .. "\n", "([^\n]*)\n") do
+			-- Byte length deliberately overestimates wrapped Korean lines, avoiding clipping.
+			lineCount += math.max(1, math.ceil(#line / 90))
+		end
+		detail.UITransformComponent.RectSize = Vector2(990, math.max(404, lineCount * 36 + 32))
+		self:Control("DetailCard/Scroll").ScrollLayoutGroupComponent:ResetScrollPosition(UITransformAxis.Vertical)
+		log("DE-HISTORY RENDER count=" .. tostring(count) .. " index=" .. tostring(self.Index) .. " summary=" .. tostring(entry.summary ~= nil) .. " lines=" .. tostring(lineCount))
+		return { state = "CONTENT", message = self:Copy("003") }
 	end
 
 	@ExecSpace("ClientOnly")
 	method table Previous()
-		-- Updates client presentation state for previous.
-		if self.Index > 1 then
-			self.Index -= 1
-		end
+		self.Index = math.max(1, self.Index - 1)
 		return self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
 	method table Next()
-		-- Updates client presentation state for next.
-		if self.Entries ~= nil and self.Index < #self.Entries then
-			self.Index += 1
-		end
+		self.Index += 1
 		return self:Render()
 	end
-
 end

@@ -88,6 +88,10 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 `PersistenceRuntimePolicyData.csv`는 플레이어 저장 payload 형식과 분리된 운영 정책입니다. `AUTOSAVE_*`와 `LOAD_RETRY_*`는 서버 저장·로드, `CLIENT_LOAD_POLL_*`은 서버가 클라이언트 DTO로 투영하는 최초 로드 polling, `AUTO_SNAPSHOT_*`은 자동 탐험 상세/요약 보존을 소유합니다. `schemaVersion`, DataStorage 결과 코드, 안정 저장 key는 이 표에서 바꾸지 않습니다.
 
+신규 live 자동 탐험의 진행 체크포인트·전투 이력은 `ExplorationCheckpointStorageLogic`의 별도 키에 저장하며, `PendingJobs`에는 참조만 둡니다. 큰 정산 기록은 schemaVersion=3 manifest로 이 분할 본문을 참조합니다. 코드의 290000바이트 전투/단일 정산 기준과 청크당 280000바이트·최대 8개 한도를 도메인 CSV나 `AUTO_SNAPSHOT_*` 보존 일수로 바꿀 수는 없습니다. 키·버전·복원·정리는 [DB 명세](../../../../Docs/GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따릅니다. 같은 시드의 재계산은 저장된 전투 복원의 대체 경로가 아닙니다.
+
+수동 전환 버튼과 자동 진행 상태 문구는 `LocaleAdventureData.csv`의 `ui.auto.takeover`·`ui.auto.takeover_pending`·`ui.auto.live_running` 및 `ContentLocaleKeys.csv`가 소유합니다. 새 자동 진행의 요청·복구 간격은 현재 `LiveAutoExplorationUILogic`과 `LiveAutoExplorationApplicationLogic` 코드에 있으며, 기존 `UIPresentationRuleData`의 완료 리플레이 간격과 구분합니다.
+
 ## 계수 자원 원장 — 새 아이템 추가·상점 등록·복구
 
 세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 메소(골드)는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.

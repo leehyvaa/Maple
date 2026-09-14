@@ -1,0 +1,305 @@
+@Logic
+script LiveAutoExplorationApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Initialize(Entity owner, table job, table frozen)
+		-- Creates an ongoing automatic run without calculating or settling future actions.
+		local session = _AutoExplorationSimulationLogic:CreateFrozenSession(job.seed, frozen.combatants,
+			job.directive, frozen.rivalRoster, job.dungeonId, frozen)
+		if not session.ok then return session end
+		session.schemaVersion = 1
+		session.jobId = job.jobId
+		session.run.runId = job.jobId
+		session.run.liveAuto = true
+		session.steps = 0
+		session.noProgressRepeat = 0
+		session.acknowledgedBattles = 0
+		local saved = self:SaveSession(owner, session)
+		if not saved.ok then return saved end
+		job.liveAuto = true
+		job.squadId = job.snapshot.squadId
+		job.state = "RUNNING"
+		job.liveCheckpoint = saved.reference
+		job.transitionTrace = { { state = "RUNNING", atUtcMs = job.startedAtUtcMs } }
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SaveSession(Entity owner, table session)
+		-- Rewrites battle history only when a battle is added; ordinary actions persist its immutable reference.
+		local replays = session.run.autoBattleReplays or {}
+		if #replays > 0 and (session.battleReplayCheckpoint == nil or session.savedBattleReplayCount ~= #replays) then
+			local archive = _ExplorationCheckpointStorageLogic:Save(owner, {
+				schemaVersion = 1, jobId = session.jobId, replays = replays })
+			if not archive.ok then return archive end
+			session.battleReplayCheckpoint = archive.reference
+			session.savedBattleReplayCount = #replays
+		end
+		local stored = _AsyncSnapshotLogic:CopyValue(session)
+		stored.run.autoBattleReplays = nil
+		return _ExplorationCheckpointStorageLogic:Save(owner, stored)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadSession(Entity owner, table job)
+		-- Caches the immutable committed checkpoint for this player entity's lifetime.
+		---@type PendingJobComponent
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if pending == nil or job.liveCheckpoint == nil then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		pending._T.liveAutoSessions = pending._T.liveAutoSessions or {}
+		local cached = pending._T.liveAutoSessions[job.jobId]
+		if cached == nil or cached.prefix ~= job.liveCheckpoint.prefix then
+			local loaded = _ExplorationCheckpointStorageLogic:Load(owner, job.liveCheckpoint)
+			if not loaded.ok then return loaded end
+			if loaded.value.jobId ~= job.jobId or loaded.value.run == nil then
+				return { ok = false, code = "CHECKPOINT_JOB_MISMATCH" }
+			end
+			if loaded.value.battleReplayCheckpoint ~= nil then
+				local archive = _ExplorationCheckpointStorageLogic:Load(owner, loaded.value.battleReplayCheckpoint)
+				if not archive.ok then return archive end
+				if archive.value.schemaVersion ~= 1 or archive.value.jobId ~= job.jobId
+					or type(archive.value.replays) ~= "table"
+					or #archive.value.replays ~= loaded.value.savedBattleReplayCount then
+					return { ok = false, code = "CHECKPOINT_REPLAY_MISMATCH" }
+				end
+				loaded.value.run.autoBattleReplays = archive.value.replays
+			end
+			cached = { prefix = job.liveCheckpoint.prefix, value = loaded.value }
+			pending._T.liveAutoSessions[job.jobId] = cached
+		end
+		return { ok = true, code = "OK", value = _AsyncSnapshotLogic:CopyValue(cached.value) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeleteSession(Entity owner, table job)
+		-- Called only after terminal removal commits; archives used by run history have separate ownership.
+		local loaded = self:LoadSession(owner, job)
+		if loaded.ok then
+			_ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.battleReplayCheckpoint)
+		else
+			log_warning("DE-AUTO CHECKPOINT_CLEANUP_DEFERRED code=" .. tostring(loaded.code))
+		end
+		_ExplorationCheckpointStorageLogic:Delete(owner, job.liveCheckpoint)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PendingBattle(table session)
+		-- Selects the earliest committed battle whose playback has not been acknowledged.
+		local index = (session.acknowledgedBattles or 0) + 1
+		local row = (session.run.autoBattleReplays or {})[index]
+		if row == nil then return nil end
+		return { battleId = session.jobId .. ":" .. tostring(index), replay = row.replay }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRun(Entity owner, table job, table session, integer version)
+		-- Wraps the same run for the shared fog-of-war projection and eventual manual ownership.
+		local manual = session.run
+		local player = manual.parties[manual.playerPartyId]
+		return { schemaVersion = 1, runId = job.jobId, ownerProfileCode = owner.PlayerComponent.ProfileCode,
+			state = "ACTIVE_WAITING_INPUT", version = version, seed = job.seed,
+			simRuleVersion = _HeadlessCombatLogic.SimRuleVersion, runRulesVersion = manual.runRulesVersion,
+			balanceVersion = _ManualExplorationLogic.BalanceVersion, contentVersion = _ManualExplorationLogic.ContentVersion,
+			startActionId = job.jobId, entryChargeOperationId = job.entryEnergyOperationId or "",
+			settlementId = "claim:" .. job.jobId, rewardAmount = 0, rewardMode = job.rewardMode or "STANDARD",
+			winner = "PENDING", currentNodeId = player.nodeId, squadId = job.squadId or job.snapshot.squadId,
+			memberIds = job.snapshot.memberIds, dungeonId = job.dungeonId, dungeonName = job.dungeonName,
+			dungeonGrade = job.dungeonGrade, dungeonTheme = job.dungeonTheme, nodeMapId = job.nodeMapId,
+			combat = { status = "PENDING" }, manual = manual }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Response(Entity owner, table job, table session)
+		-- Exposes current player-visible state and only the next past battle, never the private checkpoint.
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local run = runState:BuildClientRun(self:BuildRun(owner, job, session, job.version))
+		local battle = self:PendingBattle(session)
+		run.pendingBattleId = battle ~= nil and battle.battleId or ""
+		local result = _ManualExplorationApplicationLogic:Result({ ok = true, code = "OK", run = run,
+			version = job.version, liveAuto = true, takeoverRequested = job.takeoverRequested == true,
+			autoFinished = session.finished == true and battle == nil,
+			replay = battle ~= nil and _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(battle.replay) or nil })
+		result.updateActiveVersion = false
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Advance(table session, table job)
+		-- Advances one scheduler action with the same deterministic rules and watchdog as batch simulation.
+		local run = session.run
+		local player = run.parties[run.playerPartyId]
+		if run.state == "TIMEOUT" or player.state ~= "ACTIVE" then session.finished = true; return { ok = true } end
+		if session.steps >= _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_MAX_STEPS") then
+			return { ok = false, code = "AUTO_STEP_BUDGET_EXHAUSTED" }
+		end
+		local step = _AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run, session.summary, job.directive, job.dungeonId)
+		if not step.ok then return step end
+		session.steps += 1
+		session.noProgressRepeat = (step.shouldContinue ~= true or step.progressChanged == true) and 0 or (session.noProgressRepeat or 0) + 1
+		if session.noProgressRepeat >= _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_NO_PROGRESS_REPEAT_LIMIT") then
+			return { ok = false, code = "AUTO_NO_PROGRESS_GUARD" }
+		end
+		player = run.parties[run.playerPartyId]
+		session.finished = not step.shouldContinue or run.state == "TIMEOUT" or player.state ~= "ACTIVE"
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Execute(Entity owner, string jobId, string command, string argument, integer expectedVersion, string clientActionId)
+		-- Uses the existing authenticated, serialized manual-command RPC for ongoing automatic runs.
+		local decoded, input = pcall(function() return _HttpService:JSONDecode(argument) end)
+		if not decoded or type(input) ~= "table" or type(input.squadId) ~= "string"
+			or input.squadId == "" or (input.battleId ~= nil and type(input.battleId) ~= "string") then
+			return _ManualExplorationApplicationLogic:Failure("INVALID_PAYLOAD", "", expectedVersion)
+		end
+		---@type PendingJobComponent
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local data = pending ~= nil and pending:CreateWorkingCopy() or nil
+		local job = data ~= nil and pending:GetAutoJobFromData(data, input.squadId) or nil
+		if job == nil or job.jobId ~= jobId or job.liveAuto ~= true then
+			-- A lost handoff response is recovered from the atomically committed ActiveRun.
+			local runState = owner:GetComponent("script.PlayerRunStateComponent")
+			local active = runState ~= nil and runState:GetData() or nil
+			if active ~= nil and active.run ~= nil and active.run.runId == jobId
+				and active.run.squadId == input.squadId and active.run.transferredFromAuto == true
+				and active.run.ownerProfileCode == owner.PlayerComponent.ProfileCode then
+				return _ManualExplorationApplicationLogic:Result(runState:Success(active.run, active.version, false))
+			end
+			return _ManualExplorationApplicationLogic:Failure("JOB_NOT_FOUND", "", expectedVersion)
+		end
+		local loaded = self:LoadSession(owner, job)
+		if not loaded.ok then return _ManualExplorationApplicationLogic:Failure(loaded.code, "", job.version) end
+		local session = loaded.value
+		local oldBattleReplayReference = session.battleReplayCheckpoint
+		if command == "AUTO_LOAD" or job.lastLiveAction == clientActionId then return self:Response(owner, job, session) end
+		if job.state == "SETTLEMENT" then return self:Response(owner, job, session) end
+		if job.version ~= expectedVersion then return _ManualExplorationApplicationLogic:Failure("VERSION_CONFLICT", "", job.version) end
+		local battle = self:PendingBattle(session)
+		if command == "AUTO_STEP" then
+			if battle ~= nil or session.finished or DateTime.UtcNow.Elapsed < (job.nextStepUtcMs or 0) then return self:Response(owner, job, session) end
+			local advanced = self:Advance(session, job)
+			if not advanced.ok then return _ManualExplorationApplicationLogic:Failure(advanced.code, "", job.version) end
+			job.nextStepUtcMs = DateTime.UtcNow.Elapsed + 1000
+		elseif command == "AUTO_ACK_REPLAY" then
+			if battle == nil and session.lastAcknowledgedBattleId == input.battleId and input.battleId ~= "" then
+				return self:Response(owner, job, session)
+			end
+			if battle == nil or battle.battleId ~= input.battleId then
+				return _ManualExplorationApplicationLogic:Failure("BATTLE_REPLAY_ID_MISMATCH", "", job.version)
+			end
+			session.acknowledgedBattles = (session.acknowledgedBattles or 0) + 1
+			session.lastAcknowledgedBattleId = battle.battleId
+		elseif command == "AUTO_TAKEOVER" then
+			local activeRun = owner:GetComponent("script.PlayerRunStateComponent"):GetData()
+			if activeRun == nil or (activeRun.state ~= "NONE" and activeRun.state ~= "CLAIMED") then
+				return _ManualExplorationApplicationLogic:Failure("ACTIVE_RUN_EXISTS", "", job.version)
+			end
+			job.takeoverRequested = true
+		else
+			return _ManualExplorationApplicationLogic:Failure("COMMAND_NOT_ALLOWED", "", job.version)
+		end
+		if job.takeoverRequested and self:PendingBattle(session) == nil and not session.finished then
+			return self:TakeOver(owner, pending, data, job, session, clientActionId)
+		end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } })
+		if not work.ok then return _ManualExplorationApplicationLogic:Failure(work.code, "", job.version) end
+		local oldReference = job.liveCheckpoint
+		if command ~= "AUTO_TAKEOVER" then
+			local saved = self:SaveSession(owner, session)
+			if not saved.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(work)
+				return _ManualExplorationApplicationLogic:Failure(saved.code, "", job.version)
+			end
+			job.liveCheckpoint = saved.reference
+		end
+		job.version += 1
+		job.lastLiveAction = clientActionId
+		local nextBattle = self:PendingBattle(session)
+		job.pendingBattleId = nextBattle ~= nil and nextBattle.battleId or ""
+		if session.finished and self:PendingBattle(session) == nil then job.state = "CLAIMABLE" end
+		data.dataVersion += 1
+		pending:ReplaceData(data)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = command, forceSave = false })
+		if not committed.ok then return _ManualExplorationApplicationLogic:Failure("SAVE_FAILED", "", expectedVersion) end
+		pending._T.liveAutoSessions[job.jobId] = { prefix = job.liveCheckpoint.prefix, value = session }
+		if oldReference.prefix ~= job.liveCheckpoint.prefix then _ExplorationCheckpointStorageLogic:Delete(owner, oldReference) end
+		if oldBattleReplayReference ~= nil and session.battleReplayCheckpoint ~= nil
+			and oldBattleReplayReference.prefix ~= session.battleReplayCheckpoint.prefix then
+			_ExplorationCheckpointStorageLogic:Delete(owner, oldBattleReplayReference)
+		end
+		log("DE-AUTO LIVE_COMMITTED command=" .. command .. " run=" .. jobId .. " version=" .. tostring(job.version))
+		return self:Response(owner, job, session)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TakeOver(Entity owner, PendingJobComponent pending, table data, table job, table session, string clientActionId)
+		-- Atomically transfers the existing expedition and locks; entry energy and rewards are untouched.
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		---@type CharacterDataComponent
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local active = runState:CreateWorkingCopy()
+		if active == nil or (active.state ~= "NONE" and active.state ~= "CLAIMED") then
+			return _ManualExplorationApplicationLogic:Failure("ACTIVE_RUN_EXISTS", "", job.version)
+		end
+		local participants = {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } }
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local leagueData = league ~= nil and league:CreateWorkingCopy() or nil
+		local match = leagueData ~= nil and leagueData.pendingMatch or nil
+		local leagueTakeover = job.snapshot.squadId == "squad-league"
+		if leagueTakeover then
+			if match == nil or match.active ~= true or match.progressMode ~= "AUTO"
+				or match.squadId ~= job.snapshot.squadId or match.dungeonId ~= job.dungeonId
+				or (match.clientActionId or "") == "" or #(match.memberIds or {}) ~= #job.snapshot.memberIds then
+				return _ManualExplorationApplicationLogic:Failure("LEAGUE_MATCH_RUN_MISMATCH", "", job.version)
+			end
+			for index, memberId in ipairs(job.snapshot.memberIds) do
+				if match.memberIds[index] ~= memberId then
+					return _ManualExplorationApplicationLogic:Failure("LEAGUE_MATCH_RUN_MISMATCH", "", job.version)
+				end
+			end
+			table.insert(participants, { target = league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey })
+		end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not work.ok then return _ManualExplorationApplicationLogic:Failure(work.code, "", job.version) end
+		local preserved = _LeagueApplicationLogic:PreserveClaimedRunBeforeDispatch(owner)
+		if not preserved.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ManualExplorationApplicationLogic:Failure(preserved.code, "", job.version)
+		end
+		if not characters:SetRunLock(job.snapshot.memberIds, job.jobId) then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ManualExplorationApplicationLogic:Failure("CHARACTER_LOCK_FAILED", "", job.version)
+		end
+		session.run.autoMode = false
+		session.run.liveAuto = false
+		session.run.autoBattleReplays = nil
+		active.version += 1
+		active.run = self:BuildRun(owner, job, session, active.version)
+		active.run.transferredFromAuto = true
+		if leagueTakeover then
+			match.progressMode = "MANUAL"
+			active.run.startActionId = match.clientActionId .. "-run"
+			leagueData.dataVersion = (leagueData.dataVersion or 0) + 1
+			league:ReplaceData(leagueData)
+		end
+		active.state = active.run.state
+		active.lastActionId = clientActionId
+		active.lastActionKind = "AUTO_TAKEOVER"
+		data.jobs[pending:AutoJobKey(job.snapshot.squadId)] = nil
+		data.dataVersion += 1
+		pending:ReplaceData(data)
+		runState:RestorePayload(runState:EncodeData(active, "MANUAL_COMMAND"))
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "AUTO_TAKEOVER", forceSave = false })
+		if not committed.ok then return _ManualExplorationApplicationLogic:Failure("SAVE_FAILED", "", job.version) end
+		_ExplorationCheckpointStorageLogic:Delete(owner, session.battleReplayCheckpoint)
+		_ExplorationCheckpointStorageLogic:Delete(owner, job.liveCheckpoint)
+		pending._T.liveAutoSessions[job.jobId] = nil
+		log("DE-AUTO TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
+		return _ManualExplorationApplicationLogic:Result(runState:Success(active.run, active.version, true))
+	end
+
+end

@@ -79,6 +79,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
+| [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
 | [bootstrap_load_retry_regression.py](storage/bootstrap_load_retry_regression.py) | 핵심 | 저장 데이터 로딩 재시도 |
 | [login_hook_failure_regression.py](storage/login_hook_failure_regression.py) | 핵심 | 로그인 중 실패 후 처리 중단 |
 | [persistence_architecture_regression.py](storage/persistence_architecture_regression.py) | 핵심 | 저장 경계와 요청 재시도 |
@@ -132,7 +133,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 |---|---|---|
 | [abandon_run_experience_regression.py](exploration/abandon_run_experience_regression.py) | 핵심 | 탐험 포기 시 경험치 제외 |
 | [minigame_persistence_regression.py](exploration/minigame_persistence_regression.py) | 핵심 | 미니게임 결과 저장·재시도 |
-| [manual_command_response_regression.py](exploration/manual_command_response_regression.py) | 핵심 | 탐험 명령 응답 정보 |
+| [manual_command_response_regression.py](exploration/manual_command_response_regression.py) | 핵심 | 탐험 명령 응답·확정 전투 저장·재접속/중복 ACK |
+| [live_auto_checkpoint_regression.py](exploration/live_auto_checkpoint_regression.py) | 핵심 | 자동 행동 저장·전투 확인·수동 인계 |
 | [auto_decision_cache_regression.py](exploration/auto_decision_cache_regression.py) | 기능 | 이동·판단 캐시 수명 |
 | [dimensional_invasion_review_regression.py](exploration/dimensional_invasion_review_regression.py) | 핵심 | 차원 침략 보상·교환 규칙 |
 | [exploration_journal_regression.py](exploration/exploration_journal_regression.py) | 기능 | 탐험 기록·표시 갱신 |
@@ -149,6 +151,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | 테스트 | 중요도 | 확인하는 내용 |
 |---|---|---|
 | [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도 처리 |
+| [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
 | [ui_architecture_regression.py](ui/ui_architecture_regression.py) | 기능 | 화면 수명·상태 초기화 |
 | [ui_entry_loading_regression.py](ui/ui_entry_loading_regression.py) | 기능 | 화면 진입·자원 로딩 |
 | [ui_request_ownership_regression.py](ui/ui_request_ownership_regression.py) | 기능 | 화면 변경 전후 응답 소유권 |

@@ -106,7 +106,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 ## Auto Dispatch Entry
 
-자동 파견 화면은 서버 `GetAuto` 조회 중 새 파견을 비활성화한다. 현재 소대가 `NONE`이면 새 파견을 허용하고, `CLAIMABLE`이면 남아 있는 결과 받기를 표시한다. `AUTO_JOB_ACTIVE` 또는 첫 시뮬레이션 실패 응답 뒤에도 상태를 다시 조회해 기존 작업으로 복귀한다. UI 표시 변경만으로 서버 작업을 삭제하거나 새 작업으로 덮어쓰지 않는다.
+자동 파견 화면은 서버 `GetAuto` 조회 중 새 파견을 비활성화한다. 현재 소대가 `NONE`이면 새 파견을 허용하고, live 작업은 RUNNING/CLAIMABLE 모두 저장된 공용 노드맵으로 복귀한다. 기존 비-live CLAIMABLE은 결과 받기를 표시한다. 파견 실패나 `AUTO_JOB_ACTIVE` 응답 뒤에도 상태를 다시 조회해 기존 작업으로 복귀한다. UI 표시 변경만으로 서버 작업을 삭제하거나 새 작업으로 덮어쓰지 않는다.
 
 ## Hidden Boss Seal
 
@@ -151,9 +151,10 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | 조우 준비 | 등록된 전투 Navigate | 준비용 preview | SPAWN만 표시, 대원·빈칸 선택 및 시작 버튼 활성 | `Preparing=true` |
 | 준비 | 대원·셀 선택 | 왼쪽 28칸, 다른 아군과 비중복 | 로컬 시작 배치·강조 표시 변경 | 준비 유지 |
 | 준비 | `StartPreparedBattle` | 수동 뷰 유효, 요청 IDLE | 세 칸을 `START_COMBAT`으로 제출, 중복 입력 잠금 | `StartPending=true` |
-| 시작 요청 | 서버 명령 처리 | 소유자·버전·3개 연속 정수 셀·영역·중복 검증 | 서버 계산 후 확정 replay 전달 | 전투 재생 |
-| 시작 요청 | 요청 실패 후 복구 | 현재 세션 유효 | 시작 잠금·강조를 현재 준비 상태로 복구 | 준비 |
-| 전투 재생 | END 및 완료 callback | 현재 재생 세대 | 결과·보상·지도 복귀 경로 1회 진행 | 전투 종료 |
+| 시작 요청 | 서버 명령 처리 | 소유자·버전·3개 연속 정수 셀·영역·중복 검증 | 서버 결과·재생 기록·pendingBattle 저장 성공 후 전달 | 전투 재생 |
+| 시작 요청 | 일반 실패 응답 | 현재 세션 유효 | 오류 표시·현재 준비 상태 렌더링 | 준비 |
+| 시작 요청 | BATTLE_REPLAY_PENDING 또는 버전 충돌로 재조회 | 현재 세션 유효 | 조회 결과에 미확인 전투가 있으면 저장 기록 재생, 없으면 현재 준비 상태 복구 | 전투 재생 또는 준비 |
+| 전투 재생 | END 및 완료 callback | 현재 재생 세대 | 결과 표시 후 ACK 저장, 피해·화물 재적용 없이 지도 또는 정산으로 진행 | 전투 확인 완료 |
 | ANY | 종료·세션 교체 | — | Stop으로 모션·타이머·드롭·callback 정리 | 비활성 |
 
 자동 탐험·기록 리플레이는 `BeginWithCompletion`으로 전투 재생에 진입한다. 사용자 재배치가 잠겨도 전투 중 양 팀의 서버 `CELL_MOVE`는 계속된다.
@@ -444,3 +445,26 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | SCOUT | 성장 선호 변경 | 기존 RequestSetScoutPreference로 서버 검증·응답 반영 |
 
 Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInvasion=true → 다음 출발 성공 → false`다. 출발한 탐험의 `environment.testForceInvasion=true`가 첫 진행 틱 침략을 보장한다. 반복 명령은 예약 1회를 유지하고, 출발 실패는 트랜잭션 복원으로 예약을 보존한다. 기존 일반 플레이의 1% 판정은 유지한다.
+
+## 확정 전투 재생 및 live 자동 탐험
+
+| 현재 상태 | 요청/사건 | 결과 |
+|---|---|---|
+| 수동 전투 실행 | 서버 계산 및 저장 성공 | 피해·보상 확정 + pendingBattle 기록 후 재생 |
+| 미확인 전투 | 종료·재접속 | 같은 battleId와 기록을 처음부터 재생 |
+| 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
+| 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
+| RUNNING 자동 작업 | AUTO_STEP | 다음 행동 계산·저장 후 공개, 미확인 전투가 있으면 대기 |
+| RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없고 미확인 전투도 없으면 즉시 인계, 전투 중이면 예약 저장 후 모든 재생 확인 뒤 미종료 탐험 인계 |
+| 자동→수동 인계 | commit 성공 | PendingJobs 제거·ActiveRun·Characters 잠금을 원자 변경. 리그는 League의 AUTO→MANUAL까지 함께 저장 |
+| 자동→수동 인계 응답 유실 | AUTO_LOAD | 같은 ID·소대·소유자의 transferredFromAuto ActiveRun으로 복구 |
+| RUNNING 자동 작업 | 화면 이탈·접속 종료 | 마지막 저장 지점에서 대기 |
+| 탐험 종료·모든 전투 확인 | ClaimAuto | 저장된 결과를 정산, 재시뮬레이션 없음 |
+| 종료된 자동 탐험·전환 예약 | 마지막 전투 ACK | 수동 Run을 새로 만들지 않고 CLAIMABLE 정산으로 진행 |
+| 자동 UI 요청 대기 | 수동 전환 클릭 | DeferredTakeover 보존, 현재 요청 종료 후 전송 |
+| 자동 요청 실패·시간 초과 | 복구 예약 | 다음 STEP 정지, 완료 재생 ACK 보존, 2/4/8초 뒤 최대 3회 AUTO_LOAD |
+| 자동 복구 조회 성공 | 같은 pendingBattleId | 이미 재생을 마쳤으면 ACK 재전송. 조회 성공만으로 재시도 횟수를 초기화하지 않음 |
+| 자동 복구 한도 소진 | 추가 실패 | 오류 표시 후 대기, 화면 재진입으로 재조회 |
+| 수동 ACK 실패·BATTLE_REPLAY_PENDING | ManualRunDetail | 저장된 미확인 전투 우선 재생. 상세 조회 실패는 자동 반복하지 않음 |
+
+새 live 작업의 CancelAuto 요청은 AUTO_TAKEOVER_REQUIRED로 거절한다. 수동 전환 후 기존 포기·정산 경로로 종료한다.

@@ -29,6 +29,14 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local projected = self:CopyValue(jobs or {})
 		for key, job in pairs(projected) do
 			if key ~= "schemaVersion" and type(job) == "table" and job.jobType == "AUTO_EXPLORATION" then
+				if job.liveAuto == true then
+					job.liveCheckpoint = nil
+					job.seed = nil
+					job.dispatchStorageKey = nil
+					job.snapshotStorageKey = nil
+					job.lastLiveAction = nil
+					job.nextStepUtcMs = nil
+				end
 				local snapshot = job.snapshot or {}
 				job.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or job.squadId or "" }
 				if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then
@@ -320,6 +328,15 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local activeRun = runComponent ~= nil and runComponent:BuildClientData() or nil
 		if activeRun == nil then
 			return ""
+		end
+		local stored = runComponent:GetData()
+		if stored ~= nil and stored.run ~= nil and stored.run.pendingBattle ~= nil then
+			local loaded = _ExplorationBattleReplayPersistenceLogic:Load(owner, stored.run)
+			if not loaded.ok then
+				log_warning("DE-BATTLE REPLAY_LOAD_FAILED code=" .. tostring(loaded.code))
+				return ""
+			end
+			activeRun.run.pendingBattleReplay = loaded.replay
 		end
 		return _HttpService:JSONEncode({ activeRun = activeRun })
 	end

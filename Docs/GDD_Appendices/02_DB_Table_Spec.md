@@ -184,8 +184,8 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 ### 5.4 PendingJobs
 
 - 자동 탐험은 소대별 항목으로 저장한다.
-- dungeonId, 지침, 출전 대원 snapshot 참조, 시작 시각 `startedAtUtcMs`, 상태, 결과 참조를 가진다. 신규 자동 탐험은 CLAIMABLE/result.PENDING으로 저장하며 예약 완료 시각 `completeAtUtcMs`를 생성하지 않는다. 수령·정산 경로에서 고정 snapshot을 시뮬레이션한다.
-- 취소가 성공하면 시작 전 상태로 되돌리고 보상과 탐험 완료 기록을 만들지 않는다.
+- dungeonId, 지침, 출전 대원 snapshot 참조, 시작 시각 `startedAtUtcMs`, 상태, 결과 참조를 가진다. 신규 자동 탐험은 RUNNING/result.PENDING 및 `liveAuto=true`로 저장한다. `liveCheckpoint`는 서버 전용 분할 저장 참조이고 `pendingBattleId`·`takeoverRequested`·`lastLiveAction`·`version`으로 재생 확인과 전환을 제어한다. `completeAtUtcMs` 없이 행동마다 고정 snapshot의 진행 상태를 저장하며 완료 후 CLAIMABLE이 된다.
+- 신규 live 자동 작업은 취소로 초기화하지 않는다. 수동 인계는 미확인 전투가 없는 미종료 상태에서 `PendingJobs` 항목 제거·`ActiveRun` 생성·대원 잠금을 함께 저장하며, 리그 작업이면 현재 경기 모드도 같은 트랜잭션으로 변경한다. 기존 비-live 자동 작업에만 종전 취소 규칙을 적용한다.
 - 완료·수령·취소는 동일 action의 재요청으로 두 번 적용되지 않는다.
 - 치료 `HEAL_LIGHT`·`HEAL_HEAVY`는 `RUNNING`·`READY` 동안 슬롯을 점유한다. `ClinicSlotPolicyLogic`이 최대 5개를 관리하고, 수령·취소로 빈자리를 만든다. 슬롯 번호가 없는 과거 작업은 `jobId` 순서로 빈자리에 배치하며 기존 작업을 삭제하지 않는다. 클라이언트가 지정한 자리와 서버 작업 생성 결과를 같은 PendingJobs 저장에 반영한다.
 - 시설 시작 영수증이 보존된 요청은 작업 생성·비용 처리 전에 반환한다. 시작 영수증이 정리되어 신규 작업을 만드는 경우 비용은 서버 `jobId`별 `lifecycle-job-cost:<jobId>`로 차감해, 남아 있는 과거 요청의 비용 영수증이 신규 작업의 차감을 생략하지 않도록 한다. 신규 작업과 비용은 같은 트랜잭션에 저장한다.
@@ -399,3 +399,19 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 ### 기존 마나석 지갑 정리 (2026-09-14)
 
 `PlayerResourceMigrationSupportLogic.SupportMigrateResourceEnergyWallet`은 Resources 로드 시 `wallet.low_mana_stone/mid_mana_stone/high_mana_stone`을 0으로 정규화한다. 메소나 대체 보상은 지급하지 않으며 다른 잔액은 이 정리에서 변경하지 않는다. 실제 잔액이 바뀐 경우에만 기존 migration changed 경로로 저장하며 재로드 시 같은 정리로 추가 변경을 만들지 않는다. 진행 중 탐험의 카고는 이 지갑 정리 대상이 아니고 기존 정산의 메소 환산을 그대로 적용한다.
+
+### 정산 기록의 표시용 요약 (2026-09-14)
+
+SettlementRewardSupportLogic.SupportUpdateHistory는 기존 기록 필드와 reportFacts에 선택적 summary(schemaVersion=1)를 추가한다. BuildHistorySummary는 정산 시각(Unix UTC ms), 던전 ID/이름/등급, 수동/자동 및 보상 모드, 종료 턴, 참가자의 ID/이름/당시 레벨, 최종 메소·대원별 경험치·보존율·점수·아이템·지갑 보상·마나 환전·메소 보너스를 기록한다. 자동 정산 run에도 job의 던전 ID/이름을 전달한다. 전체 시뮬레이션은 복사하지 않으며 기존 UPDATE_HISTORY 단계와 최근 기록 보관 한도/중복 방지를 그대로 사용한다. 추가 DataStorage 쓰기는 없다. summary가 없는 기존 기록은 마이그레이션 없이 reportFacts로 표시한다.
+
+RunHistory의 summary는 빈 보상 하위 테이블을 생략하는 JSON-safe 형태로 저장한다.
+
+### 탐험 전투 재생과 분할 체크포인트
+
+수동 전투의 ActiveRun.run.pendingBattle은 battleId와 서버 전용 storageKey를 보관한다. 재생 원문은 `battle-replay:<battleId>`에 먼저 저장하고, 참조와 전투 결과를 같은 ActiveRun commit으로 확정한 뒤 공개한다. 원문은 JSON-safe 정규화 후 290000바이트 이하만 허용하며 ACK commit 성공 후 삭제한다. ACK는 `lastAcknowledgedBattleId`를 남기고 피해·화물 변경을 반복하지 않는다.
+
+자동 진행은 `PendingJobs`의 소대별 job에 있는 `liveCheckpoint`에 `{prefix, count, bytes}` 참조를 보관한다. `ExplorationCheckpointStorageLogic`은 `exploration-checkpoint:` 접두사의 불변 레코드에 UTF-8 경계를 지킨 280000바이트 이하 청크를 최대 8개 저장한다. 새 본문 저장 성공 후 소유 aggregate의 참조를 commit하며, 조회는 청크 개수·누락·총 바이트 수·코덱을 검증한다. 교체된 참조는 commit 뒤 정리한다. 저장 도중 서버가 비정상 종료되어 어떤 aggregate도 참조하지 않는 임시 레코드는 남을 수 있으며 자동 청소는 미구현이다. 이 레코드는 탐험 복원·보상 판정에 사용하지 않는다.
+
+자동 진행 체크포인트에는 `battleReplayCheckpoint`와 `savedBattleReplayCount`를 저장한다. 전투 이력 본문은 `{schemaVersion=1, jobId, replays}` 형태의 별도 분할 기록이다. 새 전투가 없으면 참조를 재사용하며, 복원 시 jobId와 개수가 맞지 않거나 청크가 없으면 진행을 막는다. 기존 `run.autoBattleReplays` 인라인 저장도 읽고 다음 변경 저장에서 분리한다.
+
+자동 정산 상세가 290000바이트를 넘는 경우 `auto-snapshot:*` 키에는 `{schemaVersion=3, explorationId, storageKey, purgeAtUtcMs, detailCheckpoint}` manifest를 저장한다. `detailCheckpoint`는 `{schemaVersion=1, archive=<기존 상세>}`를 가리킨다. 기존 작은 정산 기록과 출발 snapshot은 종전 형식으로 읽고 쓴다. 청크는 각각 280000바이트 이하·최대 8개이며, 정리 실패 시 manifest를 보존한다. 전투 원문도 크기 검사 전에 JSON-safe 정규화를 수행해 비어 있는 선택 필드의 native JSONEncode 오류를 막는다.

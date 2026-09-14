@@ -35,7 +35,7 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent ChampionsButton = "75d48810-126f-4c2d-9c10-d1f827f3bd07"
 
-	property ButtonComponent HistoryButton = "0a3a8ff5-236f-4895-a356-4c463737bf3b"
+	property ButtonComponent HistoryButton = "24790cac-8c95-4091-a8fe-de6554b75b0d"
 
 	property ButtonComponent OperationsButton = "6757e86c-5138-4500-b3a2-3e3832856834"
 
@@ -378,7 +378,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenHistory()
 		-- Delegates run-history opening while keeping the bound callback stable.
-		_HeadquartersNavigationSupportLogic:OpenHistory(self)
+		_UIScreenStateLogic:Navigate("OPEN_RUN_HISTORY", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -856,6 +856,7 @@ script HeadquartersUILogic extends Logic
 		end
 		if operation == "Load" or operation == "GetResourceHud" then
 			self:ApplyResourceHud(result.gold, result.energy, result.wallet)
+			if _LiveAutoExplorationUILogic:ResumeCommittedBattle(result) then return end
 			_IllustratedLoadingLogic:Complete("STARTUP", "STARTUP", "", "")
 			return
 		end

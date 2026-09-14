@@ -621,6 +621,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
 		-- Releases session timers and pending request state when another screen takes over.
+		_LiveAutoExplorationUILogic:Configure({})
 		-- Static button wiring is owned by the Logic lifetime and survives routing. Pooled node
 		-- entities are session-owned, so their handlers must be removed before the pool is released.
 		local view = self:GetRegisteredView(sessionKey)
@@ -741,6 +742,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		local now = _UtilLogic.ElapsedSeconds
+		if _LiveAutoExplorationUILogic:Poll(view) then return end
 		if view.RequestDeadline <= 0 or now < view.RequestDeadline then
 			-- Safety net: no request is in flight and no blocking overlay is up, yet commands are still locked.
 			-- Any future ordering slip between phase release and the lock re-apply would strand the

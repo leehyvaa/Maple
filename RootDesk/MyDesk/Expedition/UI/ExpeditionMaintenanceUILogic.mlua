@@ -305,6 +305,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		_WarehouseItemDialogLogic:Close()
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		-- A new visit cannot inherit confirmation state or request ownership from the prior route.
 		self._T.maintenanceRequestIds = {}
@@ -321,7 +322,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:Open()
 		self.ReturnRoute = "DISPATCH"
 		self.SelectedCharacterId = characterId
-		self:SelectTab("EQUIPMENT")
+		self:SelectTab("CHARACTER")
 		log("DE-MAINT OPEN_FOR_DISPATCH character=" .. tostring(characterId))
 	end
 
@@ -331,18 +332,21 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:Open()
 		self.ReturnRoute = "LEAGUE"
 		self.SelectedCharacterId = characterId
-		self:SelectTab("EQUIPMENT")
+		self:SelectTab("CHARACTER")
 		log("DE-MAINT OPEN_FOR_LEAGUE character=" .. tostring(characterId))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		_WarehouseItemDialogLogic:Close()
 		-- Delegates Close while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportClose("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Back()
+		if _WarehouseItemDialogLogic:Back() then return end
+		if _WarehousePresentationLogic.PickerOpen then _WarehousePresentationLogic:ClosePicker(); return end
 		-- One top-left back control also leaves the nested custom growth editor first.
 		if self.CurrentTab == "GROWTH" and self.PolicyEditorMode ~= "PRESET" then
 			self:CloseCustomPolicyEditor()
@@ -387,6 +391,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
 		self.SpecialTab.Enable = tab == "SPECIAL"
 		self.CharacterRail.Enable = tab ~= "SPECIAL"
+		_WarehousePresentationLogic:Apply()
 		self:Render()
 		log("DE-U2 TAB_SELECTED tab=" .. tostring(tab))
 	end
@@ -467,6 +472,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCharacter(string characterId)
+		_WarehousePresentationLogic.PickerOpen = false
 
 		-- Updates client presentation state for select character.
 		self:HideSkillTooltip()
@@ -597,11 +603,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentBrowser(string slot)
-
-		-- Category buttons now switch the center grid while the left rail stays on squad members.
-		self:SelectEquipmentCategory(slot)
-		self.StatusText.Text = self:SlotLabel(slot) .. " · " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
-		self:SelectTab("EQUIPMENT")
+		_WarehouseItemDialogLogic:OpenEquipment(slot)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -819,6 +821,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Updates client presentation state for use selected growth item.
 		local slots = self.GrowthSlotDtos ~= nil and self.GrowthSlotDtos.slots or nil
 		local slot = slots ~= nil and slots[self.SelectedGrowthSlotIndex] or nil
+		if slot ~= nil and slot.kind ~= "ENGRAVING" and slot.kind ~= "DIMENSION_FRAGMENT" and slot.kind ~= "MATERIAL" then
+			_WarehouseItemDialogLogic:OpenUse(slot)
+			return
+		end
 		local result = _ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(
 			self.Bridge, self.Snapshot, self:FindCharacter(), self.SelectedCharacterId,
 			self.SelectedItemId, slot, self.StatusText)
@@ -830,6 +836,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if self._T.maintenanceLoading == true then return end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
 		self:RefreshCharacterActions()
+		_WarehouseItemDialogLogic:RefreshSlots()
+		_WarehousePresentationLogic:Apply()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1187,6 +1195,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_WarehouseItemDialogLogic:Close()
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		self._T.maintenanceRequestIds = {}

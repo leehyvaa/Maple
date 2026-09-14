@@ -46,6 +46,19 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationFailure(string operation, string resultCode, table state, table plan)
+		-- Recover the durable battle after a failed acknowledgement instead of leaving a locked map.
+		if operation == "ManualCommand" and (self:GetPendingCommand(state.requestPhase) == "ACK_BATTLE_REPLAY"
+			or resultCode == "BATTLE_REPLAY_PENDING") then
+			state.requestPhase = self:LoadingPhase("BATTLE_RECOVERY")
+			state.requestDeadline = state.now + state.requestTimeoutSeconds
+			state.pendingRequestId = ""
+			state.pendingMoveFrom = ""
+			state.pendingMoveTo = ""
+			state.pendingCommandResult = nil
+			plan.interactionEnabled = false
+			plan.request = { kind = "DETAIL", prefix = "manual-battle-recovery-" }
+			return plan
+		end
 		if operation == "Load" or operation == "ManualRunDetail" then
 			state.requestPhase = "IDLE"
 		end
@@ -106,7 +119,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			return plan
 		end
 		if operation == "Load" and active.state ~= "CLAIMED" and active.state ~= "NONE"
-			and active.state ~= "FINISHED_UNCLAIMED" and active.run ~= nil
+			and active.run ~= nil
+			and (active.state ~= "FINISHED_UNCLAIMED" or (active.run.pendingBattleId or "") ~= "")
 			and active.run.manual ~= nil and active.run.manual.graph == nil then
 			state.requestPhase = self:LoadingPhase("DETAIL:" .. tostring(loadKind))
 			state.requestDeadline = state.now + state.requestTimeoutSeconds
@@ -137,7 +151,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if active.state == "CLAIMED" or active.state == "NONE" then
 			return self:ProcessLoadOperationStartRequest(active, state, plan)
 		end
-		if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil then
+		if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil
+			and (active.run.pendingBattleId or "") == "" then
 			state.sessionActive = false
 			plan.screenEnabled = false
 			-- A run already finalized by the turn-limit TIMEOUT must still tell the user why it

@@ -82,6 +82,8 @@ script PendingJobSupportLogic extends Logic
 			.. " generated=" .. tostring(matchedRivals.npcCount) .. " injectedCandidates=" .. tostring(eligibleRivalCount))
 		log("DE-AUTO DISPATCH_SNAPSHOT_STORED key=" .. dispatchStorageKey .. " immediateClaimable=true")
 		local jsonSafeJob = _MasterDataValueLogic:CopyJsonSafe(job)
+		local live = _LiveAutoExplorationApplicationLogic:Initialize(ownerEntity, jsonSafeJob, jsonSafeFrozenSnapshot)
+		if not live.ok then return { ok = false, code = live.code, mutated = false } end
 		local jobKey = pendingJobs:AutoJobKey(squadId)
 		data.jobs[jobKey] = jsonSafeJob
 		pendingJobs:MarkAppliedOperation(data, clientActionId)

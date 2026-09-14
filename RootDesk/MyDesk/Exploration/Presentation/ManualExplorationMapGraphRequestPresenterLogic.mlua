@@ -15,6 +15,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		if not view.SessionActive or resultEnvelope == nil then
 			return
 		end
+		if _LiveAutoExplorationUILogic:HandleResult(view, operation, resultEnvelope) then return end
 		local bridge = view:GetBridge()
 		if bridge == nil then
 			return
@@ -90,12 +91,20 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			view.EventRoot.Enable = plan.eventEnabled
 		end
 		if plan.action == "RENDER" then
+			if view.Run ~= nil and view.Run.pendingBattleReplay ~= nil then
+				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({replay = view.Run.pendingBattleReplay}))
+				return
+			end
 			if view.Run ~= nil and view.Run.combatPreparation ~= nil then
 				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({replay = view.Run.combatPreparation}))
 				return
 			end
 			view:Render()
 		elseif plan.action == "RENDER_AND_PENDING" then
+			if view.Run ~= nil and view.Run.pendingBattleReplay ~= nil then
+				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({replay = view.Run.pendingBattleReplay}))
+				return
+			end
 			if view.Run ~= nil and view.Run.combatPreparation ~= nil then
 				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({replay = view.Run.combatPreparation}))
 				return

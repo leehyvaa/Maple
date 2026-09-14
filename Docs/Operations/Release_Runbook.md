@@ -104,7 +104,7 @@
 1. Maker Edit mode에서 workspace refresh
 2. Build Error/Warning 0 확인 (작업 전/후 개수를 숫자로 기록)
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
-4. 수동 탐험의 배치 준비/START_COMBAT/재생 복귀, 자동 CLAIMABLE 생성·계산·수령/취소/복구, settlement, character deadline job, snapshot match를 각각 실행
+4. 수동 배치 준비/START_COMBAT/확정 전투 재접속·ACK, 신규 자동 RUNNING/행동별 저장/수동 인계/완료 정산·복구와 취소 거절, 기존 비-live 자동 작업의 계산·수령·취소 호환, settlement, character deadline job, snapshot match를 각각 실행
 5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
    `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트는 현재 **29종**이다. 목록의 정본은 `audit_release.cjs`의 `regressionScripts`이며, 실측 목록은 실행 결과의 `gateScripts.wired`에서 확인한다. 여기에는 UI 전반 QA뿐 아니라 모든 버튼의 조상 CanvasGroup과 모션 알파 대상을 검사하는 `audit_ui_motion_input.cjs`도 포함된다.
    `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다. `deferredGateScripts`는 현재 비어 있다.
@@ -155,7 +155,9 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
-- 자동 탐험은 시작 스냅샷을 저장하고 즉시 `CLAIMABLE` 작업을 만든다. claim/resume에서 남은 계산·정산을 재개하며 현실 시간 deadline이나 가속권을 사용하지 않는다. 스카우트·치료·승급의 deadline 작업과 구분한다.
+- 신규 자동 탐험은 시작 스냅샷과 `RUNNING` 작업을 저장한다. `AUTO_LOAD`로 마지막 체크포인트를 복구하고 `AUTO_STEP`으로 행동별 계산·저장을 진행한다. 미확인 전투는 같은 기록을 재생·확인한 뒤 진행하며, 종료·모든 전투 확인 후 `CLAIMABLE` 정산은 저장된 결과만 사용한다. 화면 이탈·접속 종료 중에는 진행하지 않는다. 기존 비-live 작업의 일괄 계산·정산 재개와 스카우트·치료·승급의 deadline 작업을 구분한다.
+- 미확인 전투·자동 진행 복구 시 `pendingBattle`·`liveCheckpoint`·`battleReplayCheckpoint`를 지우거나 새 탐험으로 대체하지 않는다. 기록 저장 실패·누락·크기 초과는 진행을 막는 실패다. 수동 전환은 기존 Run과 잠금을 인계하며 리그 모드도 함께 저장한다. 인계 응답 유실은 `AUTO_LOAD`로 복구한다. 신규 live 작업을 취소해 초기화·환불하는 경로는 없다.
+- 큰 자동 정산의 `auto-snapshot:*` 값은 schemaVersion=3 manifest일 수 있다. `AutoSnapshotRetentionLogic.LoadArchive/DeleteArchive` 경로를 사용해 상세를 복원·정리한다. 청크 삭제 실패 시 manifest를 보존하여 다시 정리할 수 있게 한다. 비정상 종료 후 참조 없는 임시 레코드의 자동 청소는 미구현이며, 저장 키 접두사만 보고 진행 중 기록을 일괄 삭제하지 않는다. 키·형식은 [저장 명세](../GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 이전 UserId 저장은 첫 로그인에서 ProfileCode 저장소로 복사하고 원본은 자동 삭제하지 않는다.
 - 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.
   clean login/timer tick의 0회 write는 정상이다. `DE-TEST STORAGE_WRITE_BUDGET_OK cases=7`과 실제
@@ -191,7 +193,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 
 ## 예산
 
-값은 참고용이다. 판단·변경의 정본은 **소유 데이터셋·키**(`RootDesk/MyDesk/Data/Catalogs/*.csv`)이다.
+값은 참고용이다. 판단·변경의 정본은 아래 **소유 데이터셋·키 또는 명시한 구현 경계**다. 코드의 저장·복구 한도를 밸런스 CSV 값으로 간주하지 않는다.
 
 | 항목 | 소유 데이터셋·키 | 현재 값 | 성격 |
 |---|---|---:|---|
@@ -205,6 +207,9 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 | Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (대원 대화 RPC 제거 후 123행) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
 | Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
 | 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
+| 수동 미확인 전투 기록 | `ExplorationBattleReplayPersistenceLogic.Prepare` | 290000 bytes | JSON-safe 정규화 후 검사. 초과 시 결과 공개 차단 |
+| 자동 진행·전투 이력·대형 정산 본문 | `ExplorationCheckpointStorageLogic` | 청크당 280000 bytes / 기록당 최대 8개 | UTF-8 경계 분할, 누락·총 바이트·코덱 검증. 정산은 290000 bytes 초과 시 manifest 사용 |
+| 자동 UI 복구 | `LiveAutoExplorationUILogic.ScheduleRecovery` | 2/4/8초 뒤 최대 3회 | STEP 정지·서버 재조회, 조회 성공만으로 횟수 초기화하지 않음 |
 | 일반 공유 저장 payload 상한 | `SharedStoragePolicyData` · `MAX_PAYLOAD_BYTES` | 32768 | 개인 13개 도메인과 별개. 챔피언십 아카이브·시장은 전용 경계 적용 |
 | 챔피언십 아카이브 | `ChampionsReplayArchiveStorageLogic` | manifest + 최대 19개 조각 | UTF-8 바이트 분할·전체 키 원자 저장. 상세 계약은 부록 18 §18.3 |
 | 시장 저장 payload | `TransferMarketStorageLogic` | 일반 49,968 / 복구 50,000 bytes | 버전 갱신에 32 bytes 예약. 미완료 거래 삭제로 크기를 맞추지 않는다 |
@@ -257,4 +262,4 @@ PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간
 
 Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·등급·테마 설정→설정 적용→테스트 시작 순서다. 채광은 힘·감각, 자물쇠는 감각, 쇠창살 경로·화살 회피는 민첩·감각을 설정한다. `DE-MINIGAME_TEST CALCULATED/PREVIEW/START/COMPLETE`로 요청·실행을 구분한다. 설정 변경 시 이전 미리보기를 무효화하며, 실행 중 ESC는 테스트 타이머 정리 후 선택창으로 돌아간다. 실제 대원·보상·탐험은 변경하지 않는다.
 
-운영자 콘솔에서 `invasion`(별칭 `invasionnext`, `invasion.next`)을 입력하면 `DE-INVASION TEST_ARMED remaining=1`이 남는다. 이후 정상 출발한 수동 또는 자동 탐험 한 번에 `TEST_ATTACHED firstTick=1`과 `DE-INVASION START ... tick=1 forced=true`를 확인한다. 자동은 출발 즉시 전체 시뮬레이션을 완료하는 구조가 아니므로 수령·재개 계산 경로까지 진행한다. 반복 명령은 예약을 누적하지 않고 출발 실패·중복 요청은 예약을 추가 소비하지 않는다. 다음 탐험부터 기본 확률로 돌아간다. `intro`·`tutorialreset`·`invasion`은 FEATURE_ADMIN 권한과 Maker 전용 제한을 사용한다.
+운영자 콘솔에서 `invasion`(별칭 `invasionnext`, `invasion.next`)을 입력하면 `DE-INVASION TEST_ARMED remaining=1`이 남는다. 이후 정상 출발한 수동 또는 자동 탐험 한 번에 `TEST_ATTACHED firstTick=1`과 `DE-INVASION START ... tick=1 forced=true`를 확인한다. 신규 자동 탐험은 `RUNNING` 진입 후 정상 `AUTO_STEP`으로 첫 진행 틱까지 진행한다. 출발 응답만으로 침략 시작을 확인했다고 하지 않는다. 반복 명령은 예약을 누적하지 않고 출발 실패·중복 요청은 예약을 추가 소비하지 않는다. 다음 탐험부터 기본 확률로 돌아간다. `intro`·`tutorialreset`·`invasion`은 FEATURE_ADMIN 권한과 Maker 전용 제한을 사용한다.

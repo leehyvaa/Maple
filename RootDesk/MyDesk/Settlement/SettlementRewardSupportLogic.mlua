@@ -358,7 +358,8 @@ script SettlementRewardSupportLogic extends Logic
 			replayStorageKey = manual.replayAvailable == true and (manual.replayStorageKey or "") or "",
 			nodeLayoutVersion = manual.nodeLayoutVersion or 0,
 			layoutFingerprint = manual.layoutFingerprint or "",
-			reportFacts = settlement.reportFacts }
+			reportFacts = settlement.reportFacts,
+			summary = self:BuildHistorySummary(run, settlement) }
 		local count = 0
 		local oldestId = ""
 		local oldestSequence = 2147483647
@@ -386,6 +387,30 @@ script SettlementRewardSupportLogic extends Logic
 		historyHandle:ReplaceData(data)
 		log("DE-SETTLEMENT HISTORY_UPDATED settlement=" .. tostring(settlement.settlementId)
 			.. " sequence=" .. tostring(data.nextSequence) .. " entries=" .. tostring(count))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHistorySummary(table run, table settlement)
+		-- Freeze display facts in the existing settlement write; never retain a whole simulation.
+		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
+		local manual = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run or nil) or {}
+		local members = {}
+		for _, snapshot in ipairs(party ~= nil and (party.snapshots or {}) or {}) do
+			table.insert(members, { characterId = snapshot.characterId or "", displayName = snapshot.displayName or "",
+				level = snapshot.level or 0 })
+		end
+		if #members == 0 then
+			for _, id in ipairs(run.memberIds or {}) do table.insert(members, { characterId = id, displayName = "", level = 0 }) end
+		end
+		local cargo = settlement.cargo or {}
+		return _MasterDataValueLogic:CopyJsonSafe({ schemaVersion = 1, recordedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+			dungeonId = run.dungeonId or "", dungeonName = run.dungeonName or "", dungeonGrade = run.dungeonGrade or "",
+			mode = run.manual ~= nil and "MANUAL" or "AUTO", rewardMode = run.rewardMode or "",
+			endTurn = manual.turn or 0, members = members,
+			gold = cargo.gold or 0, expPerCharacter = cargo.expPerCharacter or 0,
+			retainedBp = cargo.retainedBp or 0, explorationScore = cargo.explorationScore or 0,
+			items = cargo.items or {}, walletRewards = cargo.walletRewards or {},
+			manaSettlement = cargo.manaSettlement or {}, mesoBonus = cargo.mesoBonus or {} })
 	end
 
 	@ExecSpace("ServerOnly")

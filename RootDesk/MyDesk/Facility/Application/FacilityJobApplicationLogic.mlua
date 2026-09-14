@@ -128,7 +128,11 @@ script FacilityJobApplicationLogic extends Logic
 				.. result.code)
 			return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 		end
-		-- The bridge coordinates the second application use case after this transaction commits.
+		if result.job.liveAuto == true then
+			local payload = { job = pending:ProjectAutoJobForClient(result.job, { includeReplay = false }) }
+			return self:Result(result, _HttpService:JSONEncode(payload), result.job.version)
+		end
+		-- The bridge coordinates legacy completed jobs after this transaction commits.
 		local envelope = self:Result(result, "", result.job.version or 0)
 		envelope.claimRequest = {
 			squadId = squadId,
@@ -185,6 +189,9 @@ script FacilityJobApplicationLogic extends Logic
 		local clientJob = result.job ~= nil
 			and pending:ProjectAutoJobForClient(result.job, { includeReplay = false })
 			or { state = "NONE", jobId = "", squadId = squadId }
+		-- The request selected this authoritative job key, including old compacted settlement records.
+		clientJob.squadId = squadId
+		if clientJob.snapshot ~= nil then clientJob.snapshot.squadId = squadId end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
@@ -255,9 +262,14 @@ script FacilityJobApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
+		local before = pending:GetAutoJobFromData(pending:GetData(), squadId)
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
+		if result.ok and result.saveOk == true and before ~= nil and before.liveCheckpoint ~= nil then
+			_LiveAutoExplorationApplicationLogic:DeleteSession(owner, before)
+			if pending._T.liveAutoSessions ~= nil then pending._T.liveAutoSessions[jobId] = nil end
+		end
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)
 	end

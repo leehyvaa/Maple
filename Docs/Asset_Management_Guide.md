@@ -81,6 +81,8 @@
 
 아바타 공개 대기, 자동탐험 poll/replay 간격, HQ toast 시간, 캐릭터 상세·랭킹·타임라인 표시 행 수처럼 화면에만 의미가 있는 값은 `UIPresentationRuleData.csv`에서 `ruleId`를 찾아 `value`만 수정합니다. `minValue`/`maxValue`, `integerOnly`, `enabled`는 검증 계약이므로 의미를 확인하지 않고 완화하지 않습니다. 시설 정찰 화면 전용 두 값은 `FacilityPresentationRuleData.csv`, 수동탐험 연출은 `ManualPresentationRuleData.csv`, 전투 리플레이 배치·연출은 `ExpeditionPresentationRuleData.csv`가 각각 소유합니다.
 
+신규 live 자동 진행의 요청 간격·실패 복구는 위 완료 리플레이 설정과 별개입니다. 현재 `LiveAutoExplorationUILogic`의 다음 행동 요청은 응답 후 1.25초, 복구 조회는 2/4/8초 뒤 최대 3회이며 서버의 최소 행동 간격은 `LiveAutoExplorationApplicationLogic`의 1000ms입니다. 이 값은 현재 코드가 소유하므로 기존 poll/replay CSV 값을 바꿔도 변경되지 않습니다.
+
 UI 모션의 재생 감각(진입·닫기·팝업·배너·스킬 카드·보상·화면 전환)은 `UIPresentationRuleData.csv`가 아니라 `UIMotionPresetData.csv`에서 해당 `presetId` 행의 `durationSeconds`·`delaySeconds`·`easeKind`·`from/to` 값을 고칩니다. `presetId`는 코드가 이름으로 참조하므로 교체하지 말고 행을 추가하고, `channels`·`easeKind`는 화이트리스트 밖 값을 쓰면 카탈로그 전체 로드가 거부됩니다. 공용 틱 간격과 배너·카드 유지 시간만 `UIPresentationRuleData.csv`의 `UI_MOTION_*` 행이 소유합니다. `UIMotionRunnerSupportLogic:Ease`의 곡선 계수는 조절값이 아니라 곡선 정의이므로 CSV로 열지 않습니다(`Docs/Hardcode_Tuning_Exceptions.md` 참조).
 
 소대 인원, 입찰 증가율, 은퇴 가능 레벨, 미니게임 점수 상한은 서버 규칙입니다. 화면 값을 바꾸려는 목적으로 UI presentation 표에 같은 숫자를 추가하지 말고, 각각 `SquadRuleData.csv`, `MarketRuleData.csv`, `SkillSystemRuleData.csv`, `ExplorationNumericRuleData.csv`의 기존 행을 수정합니다. 서버 projector가 내려 주는 DTO가 모든 화면에 동일하게 반영합니다.
@@ -287,7 +289,7 @@ node tools/msw/inventory/asset_inventory.cjs map01 --summary
 - `sortOrder`는 1부터 전체 행 수까지 중복이나 빈 번호 없이 유지합니다.
 - `componentType`은 `script.XxxComponent` 형식이며 실제 플레이어 엔티티에 부착된 payload 컴포넌트를 가리켜야 합니다.
 - `legacy`, `validate`, `enabled`는 반드시 소문자 `true` 또는 `false`만 입력합니다.
-- `warnBytes < maxBytes <= 30720`을 유지합니다. 크기 한도를 올려 문제를 숨기지 말고 먼저 payload의 무제한 배열과 중복 snapshot을 줄입니다.
+- `warnBytes < maxBytes <= DATASTORAGE_SET_MAX_BYTES`를 유지합니다. 현재 플랫폼 set 상한은 300000바이트이며 도메인별 제한은 `PersistenceDomainData.csv`가 소유합니다. 분리된 전투 기록·자동 체크포인트는 별도 키와 더 작은 청크 한도를 사용하므로 도메인 CSV의 크기를 올려 우회하지 않습니다. 정확한 경계는 [DB 명세](GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따릅니다.
 - 기존 8개 key를 비활성화하거나 삭제하려면 저장 migration을 먼저 설계해야 합니다. 레지스트리는 실수로 빠진 기존 key를 시작 시 거부합니다.
 
 새 도메인을 추가할 때는 저장 컴포넌트·migration·`ValidatePayload`, 플레이어 모델 부착, 레지스트리 행, manifest 행 수를 함께 반영하고 Maker Play에서 hydrate와 save를 모두 확인합니다. 상세 열 계약은 `Docs/GDD_Appendices/02_DB_Table_Spec.md`를 따릅니다.

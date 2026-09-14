@@ -963,6 +963,23 @@ script AutoExplorationUILogic extends Logic
 				.. " state=" .. tostring(payload.job.state))
 		end
 		self.Job = payload.job
+		if operation == "ClaimAuto" and self.Job ~= nil and self.Job.liveAuto == true then return end
+		if operation == "GetAuto" and self.Job ~= nil and self.Job.liveAuto == true and self.Job.state == "SETTLEMENT" then
+			self:ClearTimer()
+			_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", envelope.payloadJson)
+			return
+		end
+		if (operation == "StartAuto" or operation == "GetAuto") and self.Job ~= nil
+			and self.Job.liveAuto == true and self.Job.state ~= "SETTLEMENT" then
+			self:ClearTimer()
+			self.ScreenRoot.Enable = false
+			local livePayload = _HttpService:JSONEncode({ liveAutoJobId = self.Job.jobId,
+				squadId = self.Job.snapshot.squadId, dungeonId = self.Job.dungeonId, dungeonName = self.Job.dungeonName })
+			if not _IllustratedLoadingLogic:Complete("AUTO", self.LoadingTicket, "OPEN_MANUAL", livePayload) then
+				_UIScreenStateLogic:Navigate("OPEN_MANUAL", livePayload)
+			end
+			return
+		end
 		if payload.rivalTokens ~= nil then
 			_StrategyPlanSelectionLogic:SetRivalTokens(self, payload.rivalTokens)
 			self:RefreshStrategySummary()

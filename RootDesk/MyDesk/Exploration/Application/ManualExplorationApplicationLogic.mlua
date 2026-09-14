@@ -44,11 +44,14 @@ script ManualExplorationApplicationLogic extends Logic
 		end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local player = owner.PlayerComponent
+		---@type PlayerRunStateComponent
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
 		local squads = owner:GetComponent("script.SquadDataComponent")
+		---@type CharacterDataComponent
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
+		---@type PlayerResourceComponent
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if core == nil or player == nil or runState == nil or squads == nil or characters == nil
 			or inventory == nil or pending == nil or resources == nil then
@@ -127,6 +130,7 @@ script ManualExplorationApplicationLogic extends Logic
 	method table ChooseNode(Entity owner, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
 		-- Executes choose node and returns a stable operation result.
 		local player = owner.PlayerComponent
+		---@type PlayerRunStateComponent
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
 		if player == nil or runState == nil then
 			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
@@ -137,7 +141,16 @@ script ManualExplorationApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Failure(unitOfWork.code, "", expectedVersion)
 		end
+		local current = runState:GetData()
+		if current ~= nil and current.run ~= nil and current.run.pendingBattle ~= nil then
+			return self:Failure("BATTLE_REPLAY_PENDING", "", current.version)
+		end
 		local result = runState:ChooseNode(player.ProfileCode, runId, targetNodeId, expectedVersion, clientActionId)
+		local prepared = _ExplorationBattleReplayPersistenceLogic:Prepare(owner, runState, result)
+		if not prepared.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Failure(prepared.code, "", expectedVersion)
+		end
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "LEGACY_CHOOSE_NODE", forceSave = false })
@@ -148,6 +161,7 @@ script ManualExplorationApplicationLogic extends Logic
 				result.version = expectedVersion
 				result.run = nil
 				result.replay = nil
+				result.pendingBattleId = nil
 				log_error("DE-PH1 CHOOSE_NODE_SAVE_FAILED")
 			end
 		end
@@ -163,12 +177,33 @@ script ManualExplorationApplicationLogic extends Logic
 			or argument == nil or #argument > _CoreSchemaLogic:ManualArgumentMaximumLength() then
 			return self:Failure("INVALID_PAYLOAD", "", expectedVersion)
 		end
+		if string.sub(command, 1, 5) == "AUTO_" then
+			return _LiveAutoExplorationApplicationLogic:Execute(owner, runId, command, argument, expectedVersion, clientActionId)
+		end
 		local player = owner.PlayerComponent
+		---@type PlayerRunStateComponent
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		---@type PlayerResourceComponent
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		---@type CharacterDataComponent
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		if player == nil or runState == nil or resources == nil or characters == nil then
 			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
+		end
+		local previous = runState:GetData()
+		local previousBattle = previous ~= nil and previous.run ~= nil and previous.run.pendingBattle or nil
+		if previousBattle ~= nil and command ~= "ACK_BATTLE_REPLAY" then
+			if previous.run.runId ~= runId or previous.run.ownerProfileCode ~= player.ProfileCode then
+				return self:Failure("NOT_OWNER", "", previous.version)
+			end
+			if previous.lastActionId ~= clientActionId then
+				return self:Failure("BATTLE_REPLAY_PENDING", "", previous.version)
+			end
+			local loaded = _ExplorationBattleReplayPersistenceLogic:Load(owner, previous.run)
+			if not loaded.ok then return self:Failure(loaded.code, "", previous.version) end
+			local duplicate = runState:Success(previous.run, previous.version, false)
+			duplicate.replay = loaded.replay
+			return self:Result(duplicate)
 		end
 		local participants = { { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey } }
 		if command == "CANCEL_RUN" then
@@ -192,6 +227,11 @@ script ManualExplorationApplicationLogic extends Logic
 		end
 		local rewardSummaryCandidate = result.rewardSummaryCandidate
 		result.rewardSummaryCandidate = nil
+		local prepared = _ExplorationBattleReplayPersistenceLogic:Prepare(owner, runState, result)
+		if not prepared.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Failure(prepared.code, "", expectedVersion)
+		end
 		local commitPerformed, commitSucceeded = false, false
 		if result.ok and (result.mutated or result.requiresSave == true or identityRepair.changed) then
 			commitPerformed = true
@@ -209,10 +249,15 @@ script ManualExplorationApplicationLogic extends Logic
 				result.run = nil
 				result.manual = nil
 				result.replay = nil
+				result.pendingBattleId = nil
 				result.stateDelta = nil
 				result.rewardSummary = nil
 				log_error("DE-PH7 MANUAL_COMMAND_SAVE_FAILED command=" .. command)
 			end
+		end
+		if commitSucceeded and command == "ACK_BATTLE_REPLAY" and previousBattle ~= nil then
+			_SharedEndgameStorageLogic:DeleteUserJson(owner, previousBattle.storageKey)
+			log("DE-BATTLE REPLAY_ACK_COMMITTED run=" .. runId .. " battle=" .. previousBattle.battleId)
 		end
 		if rewardSummaryCandidate ~= nil then
 			if result.ok and result.mutated == true and commitPerformed and commitSucceeded and result.run ~= nil then

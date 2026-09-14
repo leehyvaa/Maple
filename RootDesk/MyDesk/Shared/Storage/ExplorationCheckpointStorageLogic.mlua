@@ -1,0 +1,88 @@
+@Logic
+script ExplorationCheckpointStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Save(Entity owner, table value)
+		-- Writes immutable chunks first; the owning aggregate publishes their reference only after all succeed.
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
+		local safe = _MasterDataValueLogic:CopyJsonSafe(value)
+		if safe == nil then return { ok = false, code = "CHECKPOINT_INVALID" } end
+		local encoded = _PersistencePayloadCodecLogic:EncodePayload(_HttpService:JSONEncode(safe), descriptor)
+		if not encoded.ok then return encoded end
+		local raw = encoded.storedJson
+		local prefix = "exploration-checkpoint:" .. _UtilLogic:NewGuid()
+		local values = {}
+		local count, first = 0, 1
+		while first <= #raw do
+			local last = math.min(first + 279999, #raw)
+			-- Storage values must each remain valid UTF-8; never split a Korean character.
+			while last < #raw and string.byte(raw, last + 1) >= 128 and string.byte(raw, last + 1) < 192 do
+				last -= 1
+			end
+			count += 1
+			if count > 8 then return { ok = false, code = "CHECKPOINT_TOO_LARGE" } end
+			values[prefix .. ":" .. tostring(count)] = string.sub(raw, first, last)
+			first = last + 1
+		end
+		if count == 0 then return { ok = false, code = "CHECKPOINT_INVALID" } end
+		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local code, written = storage:BatchSetAndWait(values)
+		if code ~= 0 or written == nil or #written ~= count then
+			return { ok = false, code = "CHECKPOINT_SAVE_FAILED" }
+		end
+		local verified = {}
+		for index = 1, #written do
+			local key = written[index]
+			if values[key] == nil or verified[key] then return { ok = false, code = "CHECKPOINT_SAVE_FAILED" } end
+			verified[key] = true
+		end
+		return { ok = true, code = "OK", reference = { prefix = prefix, count = count, bytes = #raw } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Load(Entity owner, table reference)
+		-- Reassembles only server-owned references and fails closed on a missing chunk.
+		if reference == nil or type(reference.prefix) ~= "string" or type(reference.count) ~= "number"
+			or string.sub(reference.prefix, 1, 23) ~= "exploration-checkpoint:"
+			or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0 then
+			return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+		end
+		local keys = {}
+		for index = 1, reference.count do table.insert(keys, reference.prefix .. ":" .. tostring(index)) end
+		local storage = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode)
+		local code, pages = storage:BatchGetAndWait(keys)
+		if code ~= 0 or pages == nil then return { ok = false, code = "CHECKPOINT_LOAD_FAILED" } end
+		local values = {}
+		while true do
+			for _, item in ipairs(pages:GetCurrentPageDatas() or {}) do values[item.KeyInfo.Key] = item.Value end
+			if pages.IsLastPage then break end
+			if pages:LoadNextPageAndWait() ~= 0 then return { ok = false, code = "CHECKPOINT_LOAD_FAILED" } end
+			pages:MoveToNextPageAndWait()
+		end
+		local chunks = {}
+		for _, key in ipairs(keys) do
+			if type(values[key]) ~= "string" then return { ok = false, code = "CHECKPOINT_CHUNK_MISSING" } end
+			table.insert(chunks, values[key])
+		end
+		local raw = table.concat(chunks)
+		if #raw ~= reference.bytes then return { ok = false, code = "CHECKPOINT_SIZE_MISMATCH" } end
+		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
+		local decoded = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
+		if not decoded.ok then return decoded end
+		local value = _HttpService:JSONDecode(decoded.logicalJson)
+		if type(value) ~= "table" then return { ok = false, code = "CHECKPOINT_INVALID" } end
+		return { ok = true, code = "OK", value = value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Delete(Entity owner, table reference)
+		-- Removes superseded chunks only after their replacement pointer has durably committed.
+		if reference == nil then return true end
+		local keys = {}
+		for index = 1, reference.count do table.insert(keys, reference.prefix .. ":" .. tostring(index)) end
+		local code = _DataStorageService:GetUserDataStorage(owner.PlayerComponent.ProfileCode):BatchDeleteAndWait(keys)
+		if code ~= 0 and code ~= 1000002 then log_warning("DE-AUTO CHECKPOINT_CLEANUP_FAILED code=" .. tostring(code)) end
+		return code == 0 or code == 1000002
+	end
+
+end

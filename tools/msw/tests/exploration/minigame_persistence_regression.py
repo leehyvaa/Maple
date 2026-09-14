@@ -43,6 +43,7 @@ class MinigamePersistenceRegression(unittest.TestCase):
             "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe", "ContainsEveryKey"},
         }.items():
             cls.h.load_class(name, methods)
+        cls.h.load_class("ExplorationBattleReplayPersistenceLogic")
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv").open(
                 encoding="utf-8-sig", newline="") as rows:
             cls.descriptors = {r["domainKey"]: {

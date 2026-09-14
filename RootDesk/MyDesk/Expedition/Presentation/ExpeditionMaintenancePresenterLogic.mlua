@@ -197,7 +197,11 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			return
 		end
 		button.Entity.Enable = true
-		content.TextGUIRendererComponent.Text = tostring(slot.count or 0)
+		local quantity = content:GetChildByName("Quantity", false)
+		if isvalid(quantity) then
+			content.TextGUIRendererComponent.Text = ""
+			quantity.TextGUIRendererComponent.Text = tostring(slot.count or 0)
+		else content.TextGUIRendererComponent.Text = tostring(slot.count or 0) end
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			selected and frameRuids.active or frameRuids.inactive)
 		if isvalid(icon) then
@@ -270,7 +274,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				view.useActionButton.Entity.Enable = false
 			else
 				view.useActionButton.Entity.Enable = true
-				view.useActionButton.Enable = slot.usable == true
+				view.useActionButton.Enable = slot.usable == true or ((slot.count or 0) > 0 and (slot.kind == "SKILL_STONE" or slot.kind == "FRAGMENT" or slot.kind == "AWAKENING" or slot.kind == "REMEDY"))
 				local label = view.useActionButton.Entity.TextGUIRendererComponent
 				if not isvalid(label) then label = view.useActionButton.Entity:GetFirstChildComponentByTypeName("MOD.Core.TextGUIRendererComponent", true) end
 				if isvalid(label) then
@@ -407,12 +411,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.itemInfoText.Text = dto.itemInfo
 		end
 		if view.equipButton ~= nil and isvalid(view.equipButton) then
-			view.equipButton.Entity.Enable = dto.selectedItemId ~= ""
-				and dto.selectedItemEquippedBySelectedCharacter ~= true
+			view.equipButton.Entity.Enable = false
 		end
 		if view.unequipButton ~= nil and isvalid(view.unequipButton) then
-			view.unequipButton.Entity.Enable = dto.selectedItemId ~= ""
-				and dto.selectedItemEquippedBySelectedCharacter == true
+			view.unequipButton.Entity.Enable = false
 		end
 		if view.engravingButton ~= nil and isvalid(view.engravingButton) then
 			view.engravingButton.Enable = dto.selectedItemId ~= ""

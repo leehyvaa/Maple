@@ -1,0 +1,104 @@
+@Logic
+script WarehousePresentationLogic extends Logic
+	property any Connections = nil
+	property boolean PickerOpen = false
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		return _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window" .. (path ~= "" and ("/" .. path) or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsWarehouse()
+		local tab = _ExpeditionMaintenanceUILogic.CurrentTab
+		return tab == "EQUIPMENT" or tab == "GROWTH_ITEMS"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Connections = {}
+		for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
+			local selected = category
+			local entity = self:Control("WarehouseTabs/" .. selected)
+			table.insert(self.Connections, { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:SelectCategory(selected) end) })
+		end
+		local toggle = self:Control("WarehouseCharacterButton")
+		table.insert(self.Connections, {entity=toggle,connection=toggle:ConnectEvent(ButtonClickEvent,function() self.PickerOpen = not self.PickerOpen; self:Apply() end)})
+		local dim = self:Control("WarehousePickerDim")
+		table.insert(self.Connections, {entity=dim,connection=dim:ConnectEvent(ButtonClickEvent,function() self:ClosePicker() end)})
+		local main = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/WarehouseButton")
+		table.insert(self.Connections, {entity=main,connection=main:ConnectEvent(ButtonClickEvent,function() _UIScreenStateLogic:Navigate("OPEN_WAREHOUSE", "") end)})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectCategory(string category)
+		local view = _ExpeditionMaintenanceUILogic
+		self.PickerOpen = false
+		if category == "WEAPON" or category == "ARMOR" or category == "ACCESSORY" then
+			view:SelectEquipmentCategory(category)
+			view:SelectTab("EQUIPMENT")
+		else
+			view:SelectStorageCategory(category)
+			view:SelectTab("GROWTH_ITEMS")
+		end
+		self:Apply()
+		log("DE-WAREHOUSE CATEGORY category=" .. category)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClosePicker()
+		self.PickerOpen = false
+		self:Apply()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply()
+		local view = _ExpeditionMaintenanceUILogic
+		local active = self:IsWarehouse()
+		if not active then self.PickerOpen = false end
+		local window = self:Control("")
+		window.UITransformComponent.RectSize = active and Vector2(1920,1080) or Vector2(1670,900)
+		window.UITransformComponent.UIScale = active and Vector3(1,1,1) or Vector3(1.14970064,1.2,1)
+		local scale = window.UITransformComponent.UIScale
+		view.CloseButton.Entity.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
+		view.CloseButton.Entity.UITransformComponent.anchoredPosition = Vector2(64 / scale.x, -64 / scale.y)
+		local home = self:Control("DismissHomeButton")
+		if isvalid(home) then
+			home.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
+			home.UITransformComponent.anchoredPosition = Vector2(168 / scale.x, -64 / scale.y)
+		end
+		self:Control("WarehouseTabs").Enable = active
+		self:Control("WarehouseCharacterButton").Enable = false
+		self:Control("WarehouseHeader").Enable = active
+		if active then
+			view.EquipButton.Entity.Enable = false
+			view.UnequipButton.Entity.Enable = false
+		end
+		self:Control("TabBar").Enable = not active
+		view.EquipmentTabButton.Entity.Enable = false
+		view.GrowthItemsTabButton.Entity.Enable = false
+		self:Control("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(active and "ui.warehouse.title" or "ui.warehouse.maintenance")
+		self:Control("WarehousePickerDim").Enable = active and self.PickerOpen
+		view.CharacterRail.Enable = active and self.PickerOpen or (not active and view.CurrentTab ~= "SPECIAL")
+		view.CharacterRail.UITransformComponent.anchoredPosition = active and Vector2(0,0) or Vector2(-640,-90)
+		local empty = self:Control("EquipmentTab/EquipmentGridPanel/EmptyText")
+		empty.Enable = active and view.CurrentTab == "EQUIPMENT" and view._T.maintenanceLoading ~= true
+			and #(_ExpeditionMaintenanceGridPresenterLogic.EquipmentGridSlots or {}) == 0
+		empty.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.warehouse.empty")
+		if active then
+			local selected = view.CurrentTab == "EQUIPMENT" and view.EquipmentBrowseSlot or view.StorageCategory
+			for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
+				view:SetTabVisual(self:Control("WarehouseTabs/" .. category).ButtonComponent, category == selected)
+			end
+			local character = view:FindCharacter()
+			self:Control("WarehouseCharacterButton").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.warehouse.character") .. "  " .. (character ~= nil and view:CharacterDisplayName(character) or "-")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		for _, binding in ipairs(self.Connections or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+	end
+end

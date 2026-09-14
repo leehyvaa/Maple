@@ -231,6 +231,14 @@ script AutoExplorationEncounterLogic extends Logic
 			battle.winner == "PARTY", plunder.battleKey, plunder.summary)
 		if not outcome.ok then return outcome end
 		transaction.pendingRivalBattle = nil
+		if transaction.liveAuto == true and battle.resolutionMode ~= "NPC_PROXY"
+			and (txParty.partyId == transaction.playerPartyId or txRival.partyId == transaction.playerPartyId) then
+			local replay = _AsyncSnapshotLogic:CopyValue(battle)
+			replay.presentationKind = "RIVAL"
+			transaction.autoBattleReplays = transaction.autoBattleReplays or {}
+			table.insert(transaction.autoBattleReplays, { turn = transaction.turn,
+				partyId = transaction.playerPartyId, nodeId = txParty.nodeId, encounterKind = "RIVAL", replay = replay })
+		end
 		local plunderReason = "ticks=" .. tostring(battle.endTick)
 			.. ";plunderSupply=" .. tostring(plunder.summary.supplyAmount or 0)
 			.. ";plunderItems=" .. tostring(plunder.summary.itemUnits or 0)
@@ -366,4 +374,3 @@ script AutoExplorationEncounterLogic extends Logic
 	end
 
 end
-

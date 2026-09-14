@@ -315,7 +315,7 @@
 | 보스 실패 | 45% | 55% |
 | 던전 폐쇄 | 40% | 60% |
 
-## 수동·자동 탐험 에너지 / 즉시 자동 탐험
+## 수동·자동 탐험 에너지 / 행동 단위 자동 탐험
 
 소유: `PlayerResourceRuleData.csv` · `ResourceEconomyCatalogLogic`
 
@@ -326,7 +326,7 @@
 | `ENERGY_COST_PER_EXPEDITION` | 10 (STANDARD 수동·자동 시작 시 소비) |
 | `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% (PRACTICE는 에너지 미소비) |
 
-- 자동 탐험 시작 시 에너지 10을 소비하고 **즉시 시뮬레이션**한다(구 60초 DISPATCHED 대기 없음). 클라이언트는 리플레이 감상 → 정산 확인 → 탐험 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다.
+- STANDARD 자동 탐험 시작 시 에너지 10을 소비하고 `RUNNING` 작업을 저장한다. 서버가 행동별 진행과 전투 결과를 저장한 뒤 클라이언트에 표시하며, 미확인 전투가 있으면 재생 확인을 기다린다. 탐험 종료·전투 확인 후 정산하고 탐험 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다. 예약 완료 시각이나 오프라인 누적 진행은 없다. 수동 전환은 같은 탐험을 인계하므로 에너지를 다시 소비하지 않으며, 신규 live 작업은 자동 취소 환불을 허용하지 않는다.
 
 ## 보급품
 

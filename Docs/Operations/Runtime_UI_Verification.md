@@ -147,3 +147,9 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 | 미니게임 실행 | START_MINIGAME_TEST | MODAL/MINIGAME_TEST_RUN (유효 미리보기 필요) |
 
 치료소의 슬롯 선택·업그레이드·취소 팝업은 FacilityManagementUI 내부 FacilityDialog이며 별도 Navigate 액션이 없다. FacilityClinicUILogic.Bind가 연결한 SlotAction·OpenUpgrade·CancelSlot·Confirm 경로를 확인한 뒤 내부 조작을 수행한다. X·바깥·ESC로 이 팝업을 닫아도 치료소 또는 스카우트 소유권은 유지된다. 소유권 로그와 실제 대원·작업·재료 상태를 각각 확인한다.
+
+### 탐험 기록 버튼 검증
+
+`OPEN_DUNGEON_EXPEDITION` 전환 완료 후 `ExpeditionDispatchUI/ScreenRoot/Window/HistoryButton`의 ButtonClickEvent를 전달한다. `OPEN_RUN_HISTORY` 전환 완료 및 `CurrentScreen=PRODUCT_HOME`, `CurrentProductSection=REPORT`를 확인하고 GetRunHistory 응답 후 내용 상태를 확인한다. 메인 HOME에는 기존 HistoryButton 엔티티가 없다.
+
+- OPEN_WAREHOUSE: MANAGEMENT 소유권으로 통합 창고(EQUIPMENT/GROWTH_ITEMS)를 연다. WarehousePresentationLogic.SelectCategory는 6개 분류 버튼과 동일한 내부 조작 경로다. OPEN_MANAGEMENT는 CHARACTER로 복귀한다.

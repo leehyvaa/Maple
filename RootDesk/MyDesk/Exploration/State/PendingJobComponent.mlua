@@ -128,6 +128,14 @@ script PendingJobComponent extends Component
 			return nil
 		end
 		local snapshot = projected.snapshot or {}
+		if projected.liveAuto == true then
+			projected.liveCheckpoint = nil
+			projected.seed = nil
+			projected.dispatchStorageKey = nil
+			projected.snapshotStorageKey = nil
+			projected.lastLiveAction = nil
+			projected.nextStepUtcMs = nil
+		end
 		projected.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or projected.squadId or "" }
 		if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then
 			projected.snapshot.memberIds = snapshot.memberIds
@@ -440,6 +448,9 @@ script PendingJobComponent extends Component
 		end
 		if job.jobId ~= jobId then
 			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
+		end
+		if job.liveAuto == true then
+			return { ok = false, code = "AUTO_TAKEOVER_REQUIRED", mutated = false, job = job }
 		end
 		if job.state == "SETTLEMENT" then
 			return { ok = false, code = "AUTO_JOB_SETTLED", mutated = false, job = job }

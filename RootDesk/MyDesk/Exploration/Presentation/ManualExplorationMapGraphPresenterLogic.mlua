@@ -39,8 +39,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		view:ResetTransientPresentation("OPEN")
 		_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_OPEN")
+		_LiveAutoExplorationUILogic:Configure({})
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
+			_LiveAutoExplorationUILogic:Configure(selection)
 			view.SelectedDungeonId = selection.dungeonId or view.SelectedDungeonId
 			view.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
 				"dungeon", selection.dungeonId or view.SelectedDungeonId,
@@ -73,6 +75,12 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
 		view.PendingRequestId = requestId
 		-- Node/combat entry requires a fresh snapshot; a cache hit can serve an older fog-of-war graph.
+		if _LiveAutoExplorationUILogic.JobId ~= "" then
+			view.RequestPhase = "IDLE"
+			view.PendingRequestId = ""
+			_LiveAutoExplorationUILogic:Send(view, "AUTO_LOAD", "")
+			return
+		end
 		bridge:RequestLoadCached(requestId, true)
 	end
 
@@ -734,6 +742,15 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if not view.SessionActive or view.Run == nil then
 			log_warning("DE-REWARD RESUME_ABORT reason=SESSION_INACTIVE active="
 				.. tostring(view.SessionActive) .. " hasRun=" .. tostring(view.Run ~= nil))
+			return
+		end
+		if _LiveAutoExplorationUILogic.JobId ~= "" then
+			_LiveAutoExplorationUILogic:Resume(view)
+			return
+		end
+		if (view.Run.pendingBattleId or "") ~= "" then
+			view.ScreenRoot.Enable = true
+			view:SendCommand("ACK_BATTLE_REPLAY", view.Run.pendingBattleId)
 			return
 		end
 		-- Authoritative finished state only. Do not open settlement from leaked stopReason=SETTLEMENT

@@ -32,6 +32,7 @@
 - [MSW 개발·출시 정책 참고](MSW_Development_Policy_Reference.md)
 - [비공개 출시 검증 매트릭스](Private_Release_Verification.md)
 - [배포·복구 런북](Release_Runbook.md)
+- [전투 확정·재접속·자동→수동 전환 검증](Exploration_Battle_Commit_Verification.md) — 2026-09-14 호스트·Maker 확인 범위와 남은 검증
 
 ## 날짜별 검토 보고서
 

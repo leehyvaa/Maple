@@ -28,6 +28,45 @@ script RuleCodexUILogic extends Logic
 		end
 		log("DE-CODEX UI_READY")
 		self:BindContextPanels()
+		local manualHelp = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/RuleCodexButton")
+		if isvalid(manualHelp) then self:PositionHelpButton(manualHelp, true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PositionHelpButton(Entity button, boolean expedition)
+		-- All help entries share an 88px target, independent of the window's authored scale.
+		if not isvalid(button) or not isvalid(button.Parent) then return end
+		local window = button.Parent
+		local transform = button.UITransformComponent
+		local scale = window.UITransformComponent.UIScale
+		local sx, sy = math.max(0.01, scale.x), math.max(0.01, scale.y)
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.RectSize = Vector2(88 / sx, 88 / sy)
+		local neighbor = nil
+		if expedition then neighbor = window:GetChildByName("AbandonButton", false)
+		else
+			local back = window:GetChildByName("CloseButton", false)
+			local home = window:GetChildByName("DismissHomeButton", false)
+			if isvalid(home) and home.Enable then neighbor = home
+			elseif isvalid(back) and back.Enable and back.UITransformComponent.AnchorsMin.x == 0 then
+				neighbor = isvalid(home) and home or back
+			end
+		end
+		if isvalid(neighbor) then
+			local source = neighbor.UITransformComponent
+			transform.AnchorsMin = source.AnchorsMin
+			transform.AnchorsMax = source.AnchorsMax
+			local x = source.anchoredPosition.x
+			local width = source.RectSize.x * source.UIScale.x
+			local height = source.RectSize.y * source.UIScale.y
+			if expedition then x = x - source.Pivot.x * width - 60 / sx
+			else x = x + (1 - source.Pivot.x) * width + 60 / sx end
+			transform.anchoredPosition = Vector2(x, source.anchoredPosition.y + (0.5 - source.Pivot.y) * height)
+		else
+			transform.AnchorsMin = Vector2(0, 1)
+			transform.AnchorsMax = Vector2(0, 1)
+			transform.anchoredPosition = Vector2(64 / sx, -64 / sy)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -96,6 +135,7 @@ script RuleCodexUILogic extends Logic
 			or _UIScreenStateLogic.CurrentScreen ~= self.OpenContextKey) then self:CloseContext() end
 		for key, entry in pairs(self.ContextPanels) do
 			entry.button.Enable = _UIScreenStateLogic.CurrentScreen == key
+			if entry.button.Enable then self:PositionHelpButton(entry.button, false) end
 		end
 	end
 
