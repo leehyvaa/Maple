@@ -700,9 +700,9 @@ git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
 
 자동 정산의 SupportFinalizeAutoSettleJob은 리플레이·리포트의 선택적 빈 분기를 CopyJsonSafe로 정규화한 후 PendingJobs에 인코딩한다. 대원 선택의 RefreshMemberSelectionState(false)는 스크롤 셀 초기화와 아바타 재적용 없이 선택 상태를 반영한다.
 
-공용 목록 모션은 `_UIMotionLogic:Cascade(parent, options)`를 사용한다. `riseHeightRatio`를 양수로 지정하면 각 자식의 RectSize.y와 UIScale.y로 계산한 높이에 비례해 아래에서 올라온다. 예: `{ riseHeightRatio = 1 / 4 }`. 대원·창고 목록은 이동 0.32초, `alphaDurationSeconds = 0.2`, 간격 0.035초, `maxStartDelaySeconds = 0.25`를 사용한다. 페이드 시간이 생략되면 기존처럼 이동과 같은 시간을 쓰며, 지정 시 0초 초과·전체 지속 시간 이하로 검증한다. 시작 지연 상한은 목록의 각 카드에 적용한다. 지연·시간·페이드 옵션과 함께 재사용할 수 있으며, 셀의 CanvasGroupComponent가 투명도를 담당한다. 채널 추가도 UIMotionPresetCatalogLogic의 overrides 검증을 거친다.
+공용 목록 모션은 `_UIMotionLogic:Cascade(parent, options)`를 사용한다. `riseHeightRatio`를 양수로 지정하면 각 자식의 RectSize.y와 UIScale.y로 계산한 높이에 비례해 아래에서 올라온다. 예: `{ riseHeightRatio = 1 / 4 }`. 대원·창고 목록은 이동 0.32초, `alphaDurationSeconds = 0.2`, 간격 0.035초를 사용한다. 대원 목록의 `maxStartDelaySeconds = 0.25`는 유지하고, 창고 장비·아이템 목록은 이 상한을 지정하지 않고 `columns = GridView.FixedCount`, `rowStaggerSeconds = 0.035`를 전달한다. 시작 지연은 0부터 센 (행+열)×0.035초로 계산해 왼쪽 위에서 오른쪽 아래로 대각선 물결을 만든다. 8열×5행 40개 기준 마지막 시작은 0.385초, 이동 완료는 0.705초다. 페이드 시간이 생략되면 기존처럼 이동과 같은 시간을 쓰며, 지정 시 0초 초과·전체 지속 시간 이하로 검증한다. 시작 지연 상한은 목록의 각 카드에 적용한다. 지연·시간·페이드 옵션과 함께 재사용할 수 있으며, 셀의 CanvasGroupComponent가 투명도를 담당한다. 채널 추가도 UIMotionPresetCatalogLogic의 overrides 검증을 거친다.
 
-가상 그리드는 Cascade의 `options.targets`에 표시 인덱스 순으로 정렬한 Entity 배열을 전달할 수 있다. 창고는 GrowthVisibleByIndex의 각 셀에서 MotionContent 자식을 모아 이 배열을 만들고, 렌더 완료 후 한 번 재생한다. GridView는 바깥 셀의 배치를 소유하고, MotionContent의 프레임·수량·아이콘만 함께 이동·페이드인한다. 창고의 분류·탭 이동과 닫기는 `ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()`으로 진행 중 모션과 예약 타이머를 취소하고 즉시 처리한다. 탐험 대원 목록도 이탈 시 즉시 숨기며, 두 목록 모두 페이드아웃은 사용하지 않는다.
+가상 그리드는 Cascade의 `options.targets`에 표시 인덱스 순으로 정렬한 Entity 배열을 전달할 수 있다. 창고는 GrowthVisibleByIndex의 각 셀에서 MotionContent 자식을 모아 이 배열을 만들고, 렌더 완료 후 한 번 재생한다. GridView는 바깥 셀의 배치를 소유하고, MotionContent의 프레임·수량·아이콘·장비 레벨 배지가 함께 이동·페이드인한다. 창고의 분류·탭 이동과 닫기는 `ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()`으로 진행 중 모션과 예약 타이머를 취소하고 즉시 처리한다. 탐험 대원 목록도 이탈 시 즉시 숨기며, 두 목록 모두 페이드아웃은 사용하지 않는다.
 
 화면별 읽기 경계: GameRequestBridgeSessionLogic.RequestScreenData는 인증 후 GetResourceHud/GetEngravingData/GetDispatchData로 응답한다. 클라이언트 RequestCachedDispatch는 DISPATCH_OVERVIEW와 DISPATCH_MEMBERS를 분리해 요청 시작 기준 5초 동안 재사용하고, 같은 범위의 진행 중 요청에 합류한 방문에는 각자 요청 ID로 응답을 전달한다. 캐시 기한이 지나도 이미 합류한 요청의 응답 전달은 유지한다. 도메인 stamp 변경·캐릭터 메타 무효화·세션 종료로 캐시를 폐기하며, 변경 관측 이전에 시작된 응답은 다시 캐시하지 않는다. 부분 응답은 전체 Load 캐시에 저장하지 않고, GetDispatchData는 레거시 정적 스냅샷 병합도 건너뛴다. PlayerClientSnapshotProjectorLogic의 BuildScreenDataJson·BuildFacilityJson·BuildDispatchDataJson이 필요한 도메인만 투영한다. 일반 Load 계약과 변경 명령의 권위·버전 검증은 유지한다.
 
@@ -908,3 +908,12 @@ WarehousePresentationLogic은 OPEN_WAREHOUSE의 6개 분류·창고 레이아웃
 
 
 창고 장비 상세는 WarehousePresentationLogic.RenderEquipmentDetail/EquipmentStatLines가 담당하며, 각인 문구는 MagicEngravingPresenterLogic.FormatSocketLine을 공유한다. ExpeditionMaintenanceInteractionSupportLogic의 EQUIPMENT 분기는 장비 목록/상세만 렌더링하고 BuildMainView는 캐릭터 화면에서 사용한다. OPEN_WAREHOUSE/OPEN_MANAGEMENT는 SelectTab 전에 maintenanceLoading을 설정하여 이전 데이터 선행 렌더를 방지한다. 공통 L 뒤로가기 모양·크기 재적용은 patch_warehouse_detail_and_back.cjs가 ShopUI 원본에서 복사한다.
+
+
+창고 첫 진입의 GridView 셀은 여러 프레임에 걸쳐 생성될 수 있다. `ExpeditionMaintenanceGridPresenterLogic.SupportRevealCellsReady`가 뷰포트 높이·카드 높이·간격·열 수로 필요한 셀 범위를 계산하고, 해당 셀들의 MotionContent 등록 및 진행 중 갱신 완료 후 대각선 등장 연출을 시작한다. 0.05초 타이머는 준비 여부 재확인 주기이며 최초 생성 완료를 뜻하지 않는다. 장비·소모품 모두 카드 시작 자세를 설정한 뒤에만 목록 루트의 투명도를 복원한다.
+
+장비 정렬의 권위는 ExpeditionMaintenanceRosterPolicyLogic.BuildDynamicSelections의 itemIdsBySlot이다. 레벨 → templateId → itemId 순서를 BuildEquipmentGrid와 클릭 인덱스가 공유한다. DTO의 equipmentLevel은 equipmentLevel/minLevel/1 순서로 결정하며 ApplyEquipmentGridTile은 창고·정비 선택창의 MotionContent/LevelBadge를 셀 갱신마다 업데이트한다.
+
+WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격 방식·사거리·공격력·공격 간격·치명타·스탯·속성·전투력 순으로 정렬한다. FormatEquipmentValue는 유효 숫자 12자리로 작은 값의 0 반올림을 피한다. 각인 행은 FormatSocketLine의 optionText만 사용하여 번호 접두사를 붙이지 않는다. ShowAttackTypeHelp는 현재 언어 문구의 GetPreferredWidth/GetPreferredHeight 실측값에 여백을 더해 크기를 설정한다. 선택 변경과 마우스 이탈 시 툴팁을 닫는다. 치수·색상·사용자 표시 계약은 [UI 명세](GDD_Appendices/16_UI_Implementation_Spec.md)의 창고 장비 상세 절을 따른다.
+
+메인 원정대 레벨 링은 ExpeditionHeaderUILogic.UpdateExperienceRing이 PolygonGUI의 점 목록을 갱신한다. LevelText는 LevelRing/Value/Label 자식에 바인딩하여 중앙 덮개와 렌더 순서를 분리한다. patch_expedition_header.cjs가 구조와 바인딩을 재생성하며, 창고·이적시장 버튼은 patch_warehouse_ui.cjs에서 각각 상점·연맹 TextGUI 스타일을 복사한다. 창고 빌더 적용 순서는 patch_warehouse_ui.cjs → patch_warehouse_interactions.cjs → patch_warehouse_detail_and_back.cjs다.

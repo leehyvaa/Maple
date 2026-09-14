@@ -58,11 +58,10 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 			if generation ~= self.StorageRevealGeneration or not isvalid(root) then return end
 			self.StorageRevealTimer = 0
 			if self.IsStorageActive == nil or not self.IsStorageActive() then return end
-			if self.StorageRefreshInFlight > 0 then
+			if self.StorageRefreshInFlight > 0 or not self:SupportRevealCellsReady(self.GrowthItemGridView, self.GrowthVisibleByIndex) then
 				self:SupportScheduleStorageReveal()
 				return
 			end
-			root.CanvasGroupComponent.GroupAlpha = 1
 			local targets = {}
 			local visibleIndices = {}
 			for index, _ in pairs(self.GrowthVisibleByIndex or {}) do table.insert(visibleIndices, index) end
@@ -83,8 +82,11 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 			end
 			self.StorageRevealPending = false
 			local count = _UIMotionLogic:Cascade(self.GrowthItemGridView.Entity, {
-				targets = targets, durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2, maxStartDelaySeconds = 0.25,
+				targets = targets, columns = self.GrowthItemGridView.FixedCount, rowStaggerSeconds = 0.035,
+				durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2,
 				easeKind = "OUT_QUAD", fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
+			if generation ~= self.StorageRevealGeneration then return end
+			root.CanvasGroupComponent.GroupAlpha = 1
 			log("DE-MAINT STORAGE_CASCADE slots=" .. tostring(count) .. " category=" .. self.StorageCategory)
 		end, 0.05)
 	end
@@ -119,7 +121,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 			if generation ~= self.EquipmentRevealGeneration or not isvalid(root) then return end
 			self.EquipmentRevealTimer = 0
 			if not self:IsEquipmentActive() then return end
-			if self.EquipmentRefreshInFlight > 0 then
+			if self.EquipmentRefreshInFlight > 0 or not self:SupportRevealCellsReady(self.EquipmentGridView, self.EquipmentVisibleByIndex) then
 				self:SupportScheduleEquipmentReveal()
 				return
 			end
@@ -143,13 +145,36 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 			end
 			self.EquipmentRevealPending = false
 			local count = _UIMotionLogic:Cascade(self.EquipmentGridView.Entity, {
-				targets = targets, durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2, maxStartDelaySeconds = 0.25,
+				targets = targets, columns = self.EquipmentGridView.FixedCount, rowStaggerSeconds = 0.035,
+				durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2,
 				easeKind = "OUT_QUAD", fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
 			-- Cascade initializes every card at its hidden starting pose before the grid is revealed.
 			if generation ~= self.EquipmentRevealGeneration then return end
 			root.CanvasGroupComponent.GroupAlpha = 1
 			log("DE-MAINT EQUIPMENT_CASCADE slots=" .. tostring(count) .. " category=" .. self.EquipmentGridCategory)
 		end, 0.05)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportRevealCellsReady(GridViewComponent grid, table visible)
+		-- First mount creates cells over several frames. Wait for the viewport, not a timer gap.
+		local total = grid.TotalCount
+		if total == 0 then return true end
+		local columns = math.max(1,grid.FixedCount)
+		local height = grid.Entity.UITransformComponent.RectSize.y - grid.Padding.top - grid.Padding.bottom
+		local rows = math.max(1,math.ceil((height + grid.Spacing.y) / math.max(1,grid.CellSize.y + grid.Spacing.y)))
+		local first = total + 1
+		for index,entity in pairs(visible or {}) do
+			if isvalid(entity) and entity.Enable and index < first then first = index end
+		end
+		if first > total then return false end
+		local last = math.min(total,first + rows * columns - 1)
+		for index=first,last do
+			local entity = visible[index]
+			if not isvalid(entity) or not entity.Enable or not isvalid(entity:GetChildByName("MotionContent",false)) then return false end
+		end
+		log("DE-MAINT REVEAL_CELLS_READY first="..tostring(first).." last="..tostring(last).." total="..tostring(total))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")

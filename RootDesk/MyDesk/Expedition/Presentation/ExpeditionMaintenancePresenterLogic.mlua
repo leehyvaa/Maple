@@ -338,6 +338,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local content = button.Entity:GetChildByName("MotionContent", false)
 		if not isvalid(content) then content = button.Entity end
 		local icon = content:GetChildByName("Icon", false)
+		local levelBadge = content:GetChildByName("LevelBadge", false)
 		local ownerLabel = content:GetChildByName("OwnerLabel", false)
 		local equippedBadge = content:GetChildByName("EquippedBadge", false)
 		local equippedBadgeLabel = isvalid(equippedBadge) and equippedBadge:GetChildByName("Label", false) or nil
@@ -347,6 +348,11 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			if isvalid(ownerLabel) then ownerLabel.TextGUIRendererComponent.Text = "" end
 			if isvalid(equippedBadge) then equippedBadge.Enable = false end
 			return
+		end
+		if isvalid(levelBadge) then
+			levelBadge.Enable = true
+			local label = levelBadge:GetChildByName("Label")
+			label.TextGUIRendererComponent.Text = "Lv."..tostring(slot.equipmentLevel or 1)
 		end
 		button.Entity.Enable = true
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(

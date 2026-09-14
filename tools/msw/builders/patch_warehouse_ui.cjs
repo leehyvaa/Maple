@@ -2,11 +2,14 @@ const {UIBuilder}=require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_
 const {R}=require('./lib/dungeon_explorers_theme.cjs');
 const b=UIBuilder.read('ui/ExpeditionMaintenanceUI.ui'), h=UIBuilder.read('ui/HeadquartersUI.ui');
 const W='ScreenRoot/Window', H=W+'/ContentRoot/HOME', T='MOD.Core.TextGUIRendererComponent', X='MOD.Core.UITransformComponent';
-h.button(H+'/WarehouseButton','창고',{pos:[-123,-468],rect_size:[234,120],font_size:30,color:'#FFF1C8',bg_color:'#FFFFFF',image_ruid:R.button});
+h.button(H+'/WarehouseButton','창고',{pos:[-123,-468],rect_size:[234,120],font_size:30,color:'#26324A',bg_color:'#FFFFFF',image_ruid:R.button});
 h.upsertComponent(H+'/WarehouseButton','MOD.Core.SpriteGUIRendererComponent',h.getComponent(H+'/TransferMarketButton','MOD.Core.SpriteGUIRendererComponent'));
 h.patch(H+'/TransferMarketButton',{pos:[420,184],rect_size:[184,84]});
 h.patchComponent(H+'/TransferMarketButton',T,{FontSize:26,BestFit:true,MinSize:22,MaxSize:26});
 h.patchComponent(H+'/WarehouseButton',T,{Font:'Maple'});
+for(const [target,source] of [['WarehouseButton','ShopButton'],['TransferMarketButton','AllianceButton']]) {
+ const current=h.getComponent(H+'/'+target,T);h.upsertComponent(H+'/'+target,T,{...h.getComponent(H+'/'+source,T),Text:current.Text});
+}
 h.write('ui/HeadquartersUI.ui');
 function rect(p,x,y,w,h){b.patch(p,{anchor:'center',pivot:[.5,.5],pos:[x,y],rect_size:[w,h]});}
 function font(p,size){b.patchComponent(p,T,{Font:'Maple',FontColor:{r:.286,g:.216,b:.145,a:1},FontSize:size,BestFit:false,Underlay:false,OutlineWidth:0});}

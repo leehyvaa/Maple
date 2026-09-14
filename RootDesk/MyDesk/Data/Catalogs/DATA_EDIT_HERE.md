@@ -383,3 +383,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 ### 운영 관리 화면 문구
 
 운영 폼·오류·테스트 바로가기 문구는 `LocaleOperationsData.csv`의 `ui.p2.admin2.*`, 기존 탭 이름은 `ui.p2.admin.*`에서 편집한다. 정적 컨트롤 바인딩은 `LocalizedUIBindingData.csv`이며 `patch_operations_admin_ui.cjs`가 재등록한다. 운영 화면의 날짜 입력은 한국 시간이며 저장되는 일정 데이터와 명령 인자는 기존 Unix UTC 밀리초를 유지한다.
+
+### 창고 장비 표시 데이터 (2026-09-14)
+
+카드 레벨과 정렬은 보유 장비의 equipmentLevel(없으면 minLevel, 기본 1)을 사용한다. 같은 레벨은 templateId, 동일 종류는 개별 itemId 순서로 묶으며 별도 저장 필드는 추가하지 않는다. bonuses의 0은 상세에서 숨기고 미세한 비영 값은 표시한다. P/M 설명은 LocaleAdventureData.csv의 ui.warehouse.attack_physical_help / ui.warehouse.attack_magic_help이며 ContentLocaleKeys.csv에 등록한다. 번역별 박스 크기는 뷰에서 실측하므로 수동으로 지정하지 않는다.

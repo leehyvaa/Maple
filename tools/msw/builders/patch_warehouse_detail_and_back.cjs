@@ -13,4 +13,21 @@ b.scrollLayout(D+'/StatsScroll',{pos:[0,-18],rect_size:[368,266],layout_type:1,c
 b.text(D+'/StatsScroll/Body','',{rect_size:[350,900],size:23,color:'#493725',alignment:0});b.patchComponent(D+'/StatsScroll/Body',X,{Font:'Maple',IsRichText:false,BestFit:false});
 for(let i=1;i<=3;i++){const p=D+'/Engraving'+i;b.panel(p,{pos:[0,-179-(i-1)*49],rect_size:[366,44],color:'#8C7960',image_ruid:'d7982a45762a4fb2b74cdbecf65dff17'});b.panel(p+'/Fill',{rect_size:[362,40],color:'#FFF3D4',image_ruid:'d7982a45762a4fb2b74cdbecf65dff17'});b.text(p+'/Label','',{rect_size:[346,38],size:21,color:'#493725'});b.patchComponent(p+'/Label',X,{Font:'Maple',IsRichText:false,BestFit:false});}
 b.patch(W+'/EngravingButton',{pos:[425,-350],rect_size:[190,88]});b.patch(W+'/DismantleButton',{pos:[635,-350],rect_size:[190,88]});b.patchComponent(W+'/DismantleButton',S,{ImageRUID:shop.getComponent(ref,S).ImageRUID,Color:{r:.72,g:.19,b:.17,a:1}});b.patchComponent(W+'/DismantleButton',X,{FontColor:{r:1,g:1,b:1,a:1}});
+
+// Attack type belongs beside the title; hover explanation stays below the badge.
+const A=D+'/AttackTypeBadge',H=A+'/Tooltip';
+b.text(D+'/EquipmentLevel','',{pos:[-147,271],rect_size:[82,48],size:23,color:'#493725'});b.patchComponent(D+'/EquipmentLevel',X,{Font:'Maple',IsRichText:false});
+b.patch(D+'/Title',{pos:[0,271],rect_size:[230,58]});
+b.panel(A,{pos:[144,271],rect_size:[54,48],color:'#2B3650',image_ruid:'d7982a45762a4fb2b74cdbecf65dff17',raycast:true,enable:false});
+b.upsertComponent(A,'MOD.Core.UITouchReceiveComponent');
+b.text(A+'/Label','P',{rect_size:[54,48],size:28.8,color:'#FFF3D4'});b.patchComponent(A+'/Label',X,{Font:'Maple',IsRichText:false});b.patch(A,{display_order:50});
+b.panel(H,{anchor:'bottom-right',pivot:[1,1],pos:[0,-6],rect_size:[1000,62],color:'#2B3650',image_ruid:'d7982a45762a4fb2b74cdbecf65dff17',enable:false});
+b.text(H+'/Label','',{rect_size:[968,54],size:24,color:'#FFF3D4'});b.patchComponent(H+'/Label',X,{Font:'Maple',IsRichText:false,BestFit:false});b.patch(D,{display_order:20});
+for(const c of ['ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1/MotionContent','ScreenRoot/ItemDialogs/Picker/Window/EquipmentGrid/Template/MotionContent']) {
+ const p=c+'/LevelBadge';
+ b.panel(p,{anchor:'top-left',pivot:[0,1],pos:[7,-7],rect_size:[60,28],color:{r:.12,g:.16,b:.23,a:.88},image_ruid:'d7982a45762a4fb2b74cdbecf65dff17'});
+ b.patch(p,{display_order:50});
+ b.text(p+'/Label','Lv.1',{rect_size:[56,28],size:20,bold:true,color:'#FFFFFF',bestfit:true,min_size:16,max_size:20});
+ b.patchComponent(p+'/Label',X,{Font:'Maple',IsRichText:false});
+}
 for(const [name,b]of cache)b.write('ui/'+name+'.ui');console.log('Unified '+targets.length+' back buttons');

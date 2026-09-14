@@ -2,6 +2,7 @@
 script WarehousePresentationLogic extends Logic
 	property any Connections = nil
 	property boolean PickerOpen = false
+	property table AttackBadgeBindings = nil
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -17,6 +18,11 @@ script WarehousePresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.Connections = {}
+		local badge = self:Control("EquipmentTab/CurrentPanel/AttackTypeBadge")
+		self.AttackBadgeBindings = {
+			enter = badge:ConnectEvent(UITouchEnterEvent,function() self:ShowAttackTypeHelp(true) end),
+			exit = badge:ConnectEvent(UITouchExitEvent,function() self:ShowAttackTypeHelp(false) end)
+		}
 		for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
 			local selected = category
 			local entity = self:Control("WarehouseTabs/" .. selected)
@@ -110,6 +116,14 @@ script WarehousePresentationLogic extends Logic
 		local icon = root:GetChildByName("ItemIcon")
 		icon.Enable = item ~= nil
 		if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
+		local attackType = item ~= nil and item.slot == "WEAPON" and string.upper((item.bonuses or {}).attackType or "") or ""
+		local badge = root:GetChildByName("AttackTypeBadge")
+		badge.Enable = attackType == "PHYSICAL" or attackType == "MAGIC"
+		badge.SpriteGUIRendererComponent.Color = attackType == "PHYSICAL" and Color(0.72,0.19,0.17,1) or Color(0.1686,0.2118,0.3137,1)
+		root:GetChildByName("EquipmentLevel").TextGUIRendererComponent.Text = item ~= nil and ("Lv."..tostring(item.equipmentLevel or item.minLevel or 1)) or ""
+		badge:GetChildByName("Label").TextGUIRendererComponent.Text = attackType == "PHYSICAL" and "P" or "M"
+		badge:GetChildByName("Tooltip").Enable = false
+		badge:GetChildByName("Tooltip"):GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(attackType == "PHYSICAL" and "ui.warehouse.attack_physical_help" or "ui.warehouse.attack_magic_help")
 		view.EquipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
 		local lines = self:EquipmentStatLines(item)
@@ -119,7 +133,7 @@ script WarehousePresentationLogic extends Logic
 		for index=1,3 do
 			local socket = item ~= nil and item.engravingSockets ~= nil and item.engravingSockets[index] or nil
 			local formatted = _MagicEngravingPresenterLogic:FormatSocketLine(socket)
-			root:GetChildByName("Engraving"..tostring(index)):GetChildByName("Label").TextGUIRendererComponent.Text = tostring(index).."  "..formatted.optionText
+			root:GetChildByName("Engraving"..tostring(index)):GetChildByName("Label").TextGUIRendererComponent.Text = formatted.optionText
 		end
 		view.EquipButton.Entity.Enable = false
 		view.UnequipButton.Entity.Enable = false
@@ -131,31 +145,43 @@ script WarehousePresentationLogic extends Logic
 	method table EquipmentStatLines(table item)
 		if item == nil then return {} end
 		local policy = _ExpeditionMaintenanceRosterPolicyLogic
-		local lines = { policy:SlotLabel(item.slot or "").." · Lv."..tostring(item.equipmentLevel or item.minLevel or 1) }
+		local lines = {}
 		local labels = {attack="물리 공격력",magic="마법 공격력",defense="물리 방어력",resist="마법 저항력",armor="물리 방어력",magicResist="마법 저항력",maxHp="최대 체력",criticalBp="치명타 확률",criticalDamageBp="치명타 피해",dodgeBp="회피율",physicalReductionBp="물리 피해 감소",magicReductionBp="마법 피해 감소",statusReductionBp="상태이상 감소",magicDamageBp="마법 피해 증가",healingDoneBp="회복량 증가",activeCooldownBp="액티브 재사용 대기시간 보정",activeAttackSkillDamageBp="액티브 공격 피해",ambushDamageBp="기습 피해 증가",shieldEffectBp="보호막 효과",attackIntervalMs="공격 간격(초)",rangeMilli="사거리",rangeBonusCells="추가 사거리(칸)",attackType="공격 유형",weaponType="공격 방식",attackElement="공격 속성",elementShareBp="속성 비율",powerScore="전투력",str="힘",agi="민첩",int="지능",vit="체력",sense="감각",luck="행운"}
 		local bonuses = item.bonuses or {}
-		local hidden = {masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true}
+		local hidden = {attackType=true,masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true}
 		local elements = {FIRE="화염",ICE="빙결",WIND="바람",EARTH="대지",NONE="무속성"}
 		local keys = {}
-		for key,value in pairs(bonuses) do if not hidden[key] then table.insert(keys,key) end end
-		table.sort(keys)
+		for key,value in pairs(bonuses) do
+			if not hidden[key] and value ~= 0 and value ~= "" and value ~= "NONE" then table.insert(keys,key) end
+		end
+		local primary = bonuses.attackType == "MAGIC" and "magic" or "attack"
+		local priority = {weaponType=10,rangeMilli=20,rangeBonusCells=21,attack=31,magic=31,attackIntervalMs=40,
+			criticalBp=50,criticalDamageBp=51,str=60,agi=61,int=62,vit=63,sense=64,luck=65,
+			maxHp=66,defense=67,armor=67,resist=68,magicResist=68,dodgeBp=69,
+			attackElement=70,elementShareBp=71,elementResistBp=72,powerScore=90}
+		priority[primary] = 30
+		table.sort(keys,function(a,b)
+			local left = priority[a] or 69
+			local right = priority[b] or 69
+			if left ~= right then return left < right end
+			return a < b
+		end)
 		for _,key in ipairs(keys) do
 			local value = bonuses[key]
 			local label = labels[key] or key
 			if type(value) == "table" then
 				local nested = {}
-				for k,v in pairs(value) do table.insert(nested,k) end
+				for k,v in pairs(value) do if type(v) == "number" and v ~= 0 then table.insert(nested,k) end end
 				table.sort(nested)
 				for _,k in ipairs(nested) do
 					local v = value[k]
-					local formatted = string.find(key,"Bp") ~= nil and string.format("%.1f%%",(tonumber(v) or 0)/100) or tostring(v)
+					local formatted = self:FormatEquipmentValue(key,v)
 					table.insert(lines,(elements[k] or k).." "..(key == "elementResistBp" and "속성 저항" or label).."  "..formatted)
 				end
 			else
 				local formatted = tostring(value)
 				if type(value) == "number" then
-					if string.find(key,"Bp") ~= nil then formatted=string.format("%.1f%%",value/100)
-					elseif key == "attackIntervalMs" or key == "rangeMilli" then formatted=string.format("%.2f",value/1000) end
+					formatted = self:FormatEquipmentValue(key,value)
 				elseif elements[value] ~= nil then formatted=elements[value]
 				elseif value == "PHYSICAL" then formatted="물리"
 				elseif value == "MAGIC" then formatted="마법"
@@ -164,14 +190,43 @@ script WarehousePresentationLogic extends Logic
 				table.insert(lines,label.."  "..formatted)
 			end
 		end
-		if item.powerScore ~= nil and bonuses.powerScore == nil then table.insert(lines,"전투력  "..tostring(item.powerScore)) end
+		if item.powerScore ~= nil and item.powerScore ~= 0 and bonuses.powerScore == nil then table.insert(lines,"전투력  "..tostring(item.powerScore)) end
 		table.insert(lines,"")
 		table.insert(lines,item.description or item.descriptionText or (policy:SlotLabel(item.slot or "").._PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
 		return lines
 	end
 
 	@ExecSpace("ClientOnly")
+	method string FormatEquipmentValue(string key, number value)
+		if string.find(key,"Bp") ~= nil then return string.format("%.12g",value/100).."%" end
+		if key == "attackIntervalMs" or key == "rangeMilli" then return string.format("%.12g",value/1000) end
+		return string.format("%.12g",value)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowAttackTypeHelp(boolean show)
+		local badge = self:Control("EquipmentTab/CurrentPanel/AttackTypeBadge")
+		local tooltip = badge:GetChildByName("Tooltip")
+		if show and badge.EnabledInHierarchy then
+			local label = tooltip:GetChildByName("Label")
+			local renderer = label.TextGUIRendererComponent
+			local text = _PresentationCopyCatalogLogic:Text(badge:GetChildByName("Label").TextGUIRendererComponent.Text == "P" and "ui.warehouse.attack_physical_help" or "ui.warehouse.attack_magic_help")
+			renderer.Text = text
+			local width = math.max(1,math.min(1320,math.ceil(renderer:GetPreferredWidth(text))))
+			local height = math.max(32,math.ceil(renderer:GetPreferredHeight(text,width)))
+			label.UITransformComponent.RectSize = Vector2(width,height)
+			tooltip.UITransformComponent.RectSize = Vector2(width+32,height+20)
+		end
+		tooltip.Enable = show and badge.EnabledInHierarchy
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		local badge = self:Control("EquipmentTab/CurrentPanel/AttackTypeBadge")
+		if isvalid(badge) and self.AttackBadgeBindings ~= nil then
+			badge:DisconnectEvent(UITouchEnterEvent,self.AttackBadgeBindings.enter)
+			badge:DisconnectEvent(UITouchExitEvent,self.AttackBadgeBindings.exit)
+		end
 		for _, binding in ipairs(self.Connections or {}) do
 			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
 		end

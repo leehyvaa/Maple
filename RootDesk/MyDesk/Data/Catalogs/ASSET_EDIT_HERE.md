@@ -124,7 +124,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 ## 메인 메뉴 원정대 헤더
 
-`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 공식 리소스 검색에서 확인한 흰색 원형 스프라이트 `2bb44432852d428fb2f0096de736cb28`(40×40)을 바탕/채움/안쪽 원에 사용한다. 채움은 Radial360이며 색은 `#57D6C1`, 비어 있는 링은 `#718299`다. 원정대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
+`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 96분할 PolygonGUI 바탕(반경 39)·경험치 부채꼴·중앙 덮개(반경 33)로 표시한다. 이전 원형 스프라이트 렌더러는 비활성이다. 채움은 #57D6C1, 빈 링은 #718299, 중앙은 #2D3F56이다. 숫자는 LevelRing/Value/Label 자식 TextGUI에 바인딩하여 도형보다 위에 그린다. 원정대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
 
 ## 최초 실행·탐험 로딩
 
@@ -205,3 +205,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사용한다. M 창의 X는 기존 공통 리소스 `07096261a9944312b01dee501fed7599`를 재사용한다. S 창에는 종료 아이콘을 추가하지 않는다. 종료 UI 재적용은 `tools/msw/builders/patch_ui_dismiss_policy.cjs`가 소유한다.
 
 치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 광석·희귀 자원 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.
+
+### 창고 카드·배지 리소스 (2026-09-14)
+
+장비 카드 LevelBadge와 P/M 배경은 기존 d7982a45762a4fb2b74cdbecf65dff17을 재사용한다. 카드 레벨은 MotionContent 자식으로 아이콘보다 위에 표시한다. patch_warehouse_detail_and_back.cjs가 창고·정비 M 장비 카드 레벨과 상세 P/M·툴팁을 재생성한다. 문구는 CSV, 크기·배치·색상은 빌더와 뷰 로직이 소유한다.
