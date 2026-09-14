@@ -211,6 +211,7 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyEngravingRefine(Entity owner, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedInventoryVersion, string clientActionId)
+		-- Commits a new refine and its protection cost together; completed actions never spend again.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -227,21 +228,24 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
-		local goldResult = nil
-		if protectDowngrade == true then
-			local goldCost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
-			goldResult = resources:SpendGoldOnce("refine-protect:" .. clientActionId, goldCost)
-			if not goldResult.ok then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedInventoryVersion })
-			end
-		end
 		local result = inventory:ApplyEngravingRefine(itemInstanceId, socketIndex, protectDowngrade, expectedInventoryVersion, clientActionId)
 		if not result.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:Result(owner, result)
 		end
-		if result.mutated or (goldResult ~= nil and goldResult.mutated == true) then
+		-- Inventory completion outlives ordinary resource receipts and already includes the saved cost.
+		if not result.mutated then
+			return self:Result(owner, result)
+		end
+		if protectDowngrade == true then
+			local goldCost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
+			local goldResult = resources:SpendGoldOnce("refine-protect:" .. clientActionId, goldCost)
+			if not goldResult.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedInventoryVersion })
+			end
+		end
+		if result.mutated then
 			if boundCharacterId ~= "" then
 				characters:BumpEquipmentVersion(boundCharacterId)
 			end
@@ -534,7 +538,9 @@ script SkillEquipmentApplicationLogic extends Logic
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
 		local result = inventory:DismantleEquipment(itemInstanceId, expectedInventoryVersion, clientActionId, characters)
-		if not result.ok then
+		-- The inventory receipt commits with the payout; a duplicate must not replay it
+		-- after unrelated economy operations evict the resource receipt.
+		if not result.ok or result.duplicate == true then
 			return self:Result(owner, result)
 		end
 		local rewardResult = nil

@@ -183,7 +183,7 @@ for (const [index, y] of [[1, 165], [2, 10], [3, -145]]) {
   );
   button(
     `ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit${index}Button`,
-    "원정 종료",
+    "탐험 종료",
     {
       pos: [575, y],
       rect_size: [250, 118],
@@ -211,7 +211,7 @@ b.panel("ScreenRoot/ManualEmergencyConfirmRoot/Dim", {
 panel("ScreenRoot/ManualEmergencyConfirmRoot/Window", {
   rect_size: [760, 440], image_ruid: R.modal, raycast: true,
 });
-text("ScreenRoot/ManualEmergencyConfirmRoot/Window/Title", "원정 종료", {
+text("ScreenRoot/ManualEmergencyConfirmRoot/Window/Title", "탐험 종료", {
   anchor: "top-center", pos: [0, -42], pivot: [0.5, 1], rect_size: [660, 66],
   size: 36, bold: true, color: C.ink,
 });

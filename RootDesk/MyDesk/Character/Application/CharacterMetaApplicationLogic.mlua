@@ -805,13 +805,18 @@ script CharacterMetaApplicationLogic extends Logic
 					if not capacity.ok then
 						code = capacity.code
 					else
-						if job.state == "RUNNING" then
+						local nowUtcMs = DateTime.UtcNow.Elapsed
+						-- A queued request may arrive after the wait ends but before READY is refreshed.
+						if job.state == "RUNNING" and nowUtcMs < job.completeAtUtcMs then
 							local spent = resources:SpendWalletOnce("scout-instant:" .. operationId,
 								{ scout_instant_ticket = 1 })
 							if not spent.ok then
 								code = spent.code
+							elseif spent.mutated ~= true then
+								-- A retained cost receipt cannot finish another waiting job.
+								code = "OPERATION_ID_REUSED"
 							else
-								job.completeAtUtcMs = DateTime.UtcNow.Elapsed
+								job.completeAtUtcMs = nowUtcMs
 								job.state = "READY"
 								job.version = (job.version or 1) + 1
 								data.dataVersion = (data.dataVersion or 1) + 1

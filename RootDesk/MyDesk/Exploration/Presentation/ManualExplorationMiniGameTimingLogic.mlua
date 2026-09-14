@@ -1,0 +1,317 @@
+@Logic
+script ManualExplorationMiniGameTimingLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method Entity FindPart(string path)
+		-- Caches authored minigame parts for the current client session.
+		if self._T.parts == nil then self._T.parts = {} end
+		local part = self._T.parts[path]
+		if not isvalid(part) then
+			part = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/" .. path)
+			self._T.parts[path] = part
+		end
+		return part
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetLabel(string path, string textValue)
+		-- Writes an optional authored status label without creating runtime UI.
+		local part = self:FindPart(path)
+		if isvalid(part) and part.TextGUIRendererComponent ~= nil then
+			part.TextGUIRendererComponent.Text = textValue
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetProgress(number ratio)
+		-- Resizes the left-anchored sliced progress fill to the authored track width.
+		local track = self:FindPart("ProgressTrack")
+		local fill = self:FindPart("ProgressTrack/Fill")
+		if isvalid(track) and isvalid(fill) then
+			fill.UITransformComponent.RectSize = Vector2(math.max(0.01,
+				track.UITransformComponent.RectSize.x * math.max(0, math.min(1, ratio))),
+				fill.UITransformComponent.RectSize.y)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Feedback(string textValue, boolean good)
+		-- Separates immediate manipulation feedback from the later server reward result.
+		self:SetLabel("FeedbackText", textValue)
+		local part = self:FindPart("FeedbackText")
+		if isvalid(part) then
+			part.TextGUIRendererComponent.FontColor = good and Color(1, 0.83, 0.42, 1) or Color(1, 0.42, 0.38, 1)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DrawArc(string path, number center, number halfWidth, Color colorValue, number width)
+		-- Uses the same clockwise angle convention as the input judge: zero points upward.
+		local part = self:FindPart(path)
+		if not isvalid(part) or part.LineGUIRendererComponent == nil then return end
+		local points = part.LineGUIRendererComponent.Points
+		points:Clear()
+		for index = 0, 24 do
+			local radians = (center - halfWidth + halfWidth * 2 * index / 24) * math.pi / 180
+			points:Add(LinePoint(Vector2(math.sin(radians) * 146, math.cos(radians) * 146), colorValue, width))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ScoreLock(number angle, number target, number normalWidth, number perfectWidth, integer scoreMax)
+		-- Scores a circular target without a discontinuity at zero degrees.
+		local distance = math.abs((angle - target + 180) % 360 - 180)
+		if distance <= perfectWidth then return scoreMax end
+		if distance > normalWidth then return 0 end
+		local accuracy = 1 - (distance - perfectWidth) / math.max(0.01, normalWidth - perfectWidth)
+		return math.floor(scoreMax * (0.72 + 0.20 * accuracy))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number MiningValue(number elapsed, number speedRate)
+		-- Computes a reflected sweep from elapsed time, including late timer frames.
+		local bound = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
+		local speed = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_UNITS_PER_SECOND") * speedRate
+		local phase = (math.max(0, elapsed) * speed) % (bound * 4)
+		return phase <= bound * 2 and (phase - bound) or (bound * 3 - phase)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin()
+		-- Starts one client-owned sequence; only its final average crosses the server boundary.
+		local view = _ManualExplorationUILogic
+		local kind = view.MiniGameKind
+		local activity = view.ActiveActivity
+		if activity == nil or (kind ~= "MINING" and kind ~= "LOCKPICK") then return end
+		self:Cancel()
+		local totalKey = kind == "LOCKPICK" and "LOCK_CHECK_COUNT" or "MINING_STRIKE_COUNT"
+		local sense = kind == "LOCKPICK" and 0 or (activity.senseModifierBp or 0)
+		local speedRate = math.max(_ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN"),
+			math.min(_ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX"),
+			1 - sense / _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")))
+		local round = { kind = kind, activityToken = activity.activityToken, index = 1, completed = 0,
+			total = _ManualExplorationPresentationCatalogLogic:GetInteger(totalKey), sum = 0, scores = {},
+			scoreMax = math.max(0, math.floor(activity.displayUnits ~= nil and (activity.displayUnits.minigameScoreMax or 0) or 0)),
+			speedRate = speedRate, phase = "READY", phaseAt = _UtilLogic.ElapsedSeconds }
+		self._T.round = round
+		for index = 1, 4 do
+			local crack = self:FindPart("MiningPanel/OreArt/Crack" .. tostring(index))
+			if isvalid(crack) then crack.Enable = false end
+		end
+		self:SetProgress(0)
+		self:UpdateSteps(round)
+		self:PrepareCheck(round)
+		view.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
+			self:Tick()
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		self._T.timerId = view.MiniGameTimerId
+		log("DE-MINIGAME SEQUENCE_BEGIN kind=" .. kind .. " rounds=" .. tostring(round.total)
+			.. " token=" .. tostring(round.activityToken))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareCheck(table round)
+		-- Gives every check a short cue and a fresh lock target before accepting input.
+		local view = _ManualExplorationUILogic
+		round.phase = "READY"
+		round.phaseAt = _UtilLogic.ElapsedSeconds
+		round.target = _UtilLogic:RandomIntegerRange(95, 285)
+		round.normalWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_HALF_ANGLE")
+		round.perfectWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_PERFECT_HALF_ANGLE")
+		view.MiniGameActionButton.Enable = false
+		local label = _PresentationCopyCatalogLogic:Text(round.kind == "LOCKPICK" and "ui.minigame.check" or "ui.minigame.strike")
+		self:SetLabel("RoundText", label .. "  " .. tostring(round.index) .. " / " .. tostring(round.total))
+		self:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.ready"), true)
+		if round.kind == "LOCKPICK" then
+			view.LockNeedle.UITransformComponent.anchoredPosition = Vector2(0, 0)
+			view.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0)
+			self:DrawArc("LockPanel/Track/TargetArc", round.target, round.normalWidth, Color(0.25, 0.77, 1, 1), 18)
+			self:DrawArc("LockPanel/Track/PerfectArc", round.target, round.perfectWidth, Color(1, 0.84, 0.4, 1), 20)
+		else
+			view.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(self:MiningValue(0, round.speedRate), 0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateSteps(table round)
+		-- Shows each judged attempt independently so a miss never looks like an unplayed step.
+		for index = 1, 5 do
+			local score = round.scores[index]
+			local tint = Color(0.25, 0.3, 0.36, 1)
+			if score ~= nil then
+				tint = score >= round.scoreMax * 0.7 and Color(1, 0.79, 0.3, 1) or Color(0.75, 0.32, 0.28, 1)
+			end
+			local part = self:FindPart("Steps/Step" .. tostring(index))
+			if isvalid(part) then
+				part.Enable = index <= round.total
+				if part.SpriteGUIRendererComponent ~= nil then
+					part.SpriteGUIRendererComponent.Color = tint
+				end
+			end
+			if round.kind == "LOCKPICK" then
+				-- These pins mirror local check quality; they do not claim the server unlocked the chest.
+				local pin = self:FindPart("LockPanel/Track/Pin" .. tostring(index))
+				if isvalid(pin) and pin.SpriteGUIRendererComponent ~= nil then
+					pin.SpriteGUIRendererComponent.Color = tint
+				end
+			end
+		end
+		self:SetProgress(round.completed / math.max(1, round.total))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrent(table round)
+		-- Rejects timer callbacks from a closed screen, previous activity, or replayed session.
+		local view = _ManualExplorationUILogic
+		return round ~= nil and view.SessionActive and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable
+			and isvalid(view.MiniGamePopup) and view.MiniGamePopup.EnabledInHierarchy
+			and view.MiniGameKind == round.kind and view.ActiveActivity ~= nil
+			and view.ActiveActivity.activityToken == round.activityToken
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Tick()
+		-- Advances cue, sweep, and impact phases without accepting duplicate input during feedback.
+		local round = self._T.round
+		if not self:IsCurrent(round) then self:Cancel() return end
+		local view = _ManualExplorationUILogic
+		local now = _UtilLogic.ElapsedSeconds
+		local elapsed = math.max(0, now - round.phaseAt)
+		if round.phase == "READY" then
+			if elapsed >= _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_READY_SECONDS") then
+				round.phase = "ACTIVE"
+				round.phaseAt = now
+				view.MiniGameActionButton.Enable = true
+				self:SetLabel("FeedbackText", _PresentationCopyCatalogLogic:Text("ui.minigame.input"))
+				_AudioCueLogic:Play("UI_PANEL_SLIDE")
+			end
+			return
+		end
+		if round.phase == "FEEDBACK" then
+			self:AnimateImpact(round, elapsed)
+			if elapsed >= _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_FEEDBACK_SECONDS") then
+				if round.completed >= round.total then
+					local finalScore = math.floor(round.sum / math.max(1, round.total))
+					log("DE-MINIGAME SEQUENCE_END kind=" .. round.kind .. " rounds=" .. tostring(round.completed)
+						.. " score=" .. tostring(finalScore))
+					self:Cancel()
+					_ManualExplorationMiniGameControllerLogic:CompleteMiniGame(view, finalScore)
+				else
+					round.index += 1
+					self:PrepareCheck(round)
+				end
+			end
+			return
+		end
+		self:Sample(round, elapsed)
+		if self:IsExpired(round, elapsed) then self:Judge(round, 0, true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsExpired(table round, number elapsed)
+		-- A missed sweep is a real attempt; inactivity cannot stall a gathering activity forever.
+		if round.kind == "LOCKPICK" then return round.value >= 360 end
+		return elapsed >= _ManualExplorationPresentationCatalogLogic:GetNumber("MINING_CHECK_TIMEOUT_SECONDS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Sample(table round, number elapsed)
+		-- Rendering and button judgment share this clock-based value, independent of frame rate.
+		local view = _ManualExplorationUILogic
+		if round.kind == "LOCKPICK" then
+			round.value = math.min(360, elapsed * _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_DEGREES_PER_SECOND"))
+			view.LockNeedle.UITransformComponent.UIRotation = Vector3(0, 0, 0 - round.value)
+		else
+			round.value = self:MiningValue(elapsed, round.speedRate)
+			view.MiningNeedle.UITransformComponent.anchoredPosition = Vector2(round.value, 0)
+		end
+		view.MiniGameValue = round.value
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnTimingKeyDown(KeyDownEvent event)
+		-- Button KeyCode emits keys; physical keyboard input needs its own press-edge route.
+		if event.key == KeyboardKey.Space then self:Press() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Press()
+		-- Resolves one attempt on the button/space edge and freezes it before the next input can fire.
+		local round = self._T.round
+		if not self:IsCurrent(round) or round.phase ~= "ACTIVE" then return end
+		local elapsed = math.max(0, _UtilLogic.ElapsedSeconds - round.phaseAt)
+		self:Sample(round, elapsed)
+		if self:IsExpired(round, elapsed) then self:Judge(round, 0, true) return end
+		local score = 0
+		if round.kind == "LOCKPICK" then
+			score = self:ScoreLock(round.value, round.target, round.normalWidth, round.perfectWidth, round.scoreMax)
+		else
+			score = _ManualExplorationMiniGameMotionLogic:ScoreNeedle("MINING", round.value, _ManualExplorationUILogic.ActiveActivity)
+		end
+		self:Judge(round, score, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Judge(table round, integer score, boolean timeout)
+		-- Accumulates bounded attempts and shows their quality before final submission.
+		if round.phase ~= "ACTIVE" then return end
+		round.phase = "FEEDBACK"
+		round.phaseAt = _UtilLogic.ElapsedSeconds
+		round.completed += 1
+		round.scores[round.completed] = math.max(0, math.min(round.scoreMax, score))
+		round.sum += round.scores[round.completed]
+		local view = _ManualExplorationUILogic
+		view.MiniGameActionButton.Enable = false
+		local good = score >= round.scoreMax * 0.7 and not timeout
+		local key = timeout and "ui.minigame.timeout" or (score >= round.scoreMax * 0.97 and "ui.minigame.perfect"
+			or (good and "ui.minigame.good" or "ui.minigame.miss"))
+		self:Feedback(_PresentationCopyCatalogLogic:Text(key) .. "  " .. tostring(score), good)
+		view.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.score")
+			.. " " .. tostring(math.floor(round.sum / round.completed))
+		self:UpdateSteps(round)
+		_AudioCueLogic:Play(good and "UI_CLICK_PRIMARY" or "UI_NOTICE_BANNER")
+		log("DE-MINIGAME CHECK kind=" .. round.kind .. " index=" .. tostring(round.completed)
+			.. " score=" .. tostring(score) .. " timeout=" .. tostring(timeout)
+			.. " value=" .. tostring(round.value) .. " target=" .. tostring(round.target))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AnimateImpact(table round, number elapsed)
+		-- Pulses the mechanism/ore and reveals cumulative mining cracks after each strike.
+		local path = round.kind == "LOCKPICK" and "LockPanel/Track/Mechanism" or "MiningPanel/OreArt"
+		local part = self:FindPart(path)
+		if isvalid(part) then
+			local pulse = math.sin(math.min(1, elapsed / 0.25) * math.pi) * 0.09
+			part.UITransformComponent.UIScale = Vector3(1 + pulse, 1 + pulse, 1)
+		end
+		if round.kind == "MINING" then
+			for index = 1, 4 do
+				local crack = self:FindPart("MiningPanel/OreArt/Crack" .. tostring(index))
+				if isvalid(crack) then crack.Enable = index <= round.completed end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel()
+		-- Releases sequence timers; the facade still owns other minigame and result timers.
+		local timerId = self._T.timerId or 0
+		if timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+			if _ManualExplorationUILogic.MiniGameTimerId == timerId then
+				_ManualExplorationUILogic.MiniGameTimerId = 0
+			end
+		end
+		self._T.timerId = 0
+		self._T.round = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Drops cached UI references and callbacks when the world session ends.
+		self:Cancel()
+		self._T.parts = nil
+	end
+
+end

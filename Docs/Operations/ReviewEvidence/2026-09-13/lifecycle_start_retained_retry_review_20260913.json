@@ -1,0 +1,379 @@
+{
+  "issue_id": "LIFECYCLE-START-RETAINED-RETRY-20260913",
+  "status": "REJECTED_SOURCE_CONTRACT",
+  "captured_utc": "2026-09-13T01:44:58.507978+00:00",
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "hypothesis": "A retained successful lifecycle-start clientActionId reused with a changed kind or character might create a second job or debit another cost before duplicate detection.",
+  "boundary": "The operation remains true in lifecycle.appliedOps after the normalizers. Receipt eviction, malformed payloads, unsupported content and native exceptions/late-write ordering are not included.",
+  "findings": [
+    {
+      "file": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+      "lines": "295-319",
+      "finding": "EnsureLifecycle precedes the request. Completed receipt skips the existing treatment busy guard. Detached Character map and rule lookup happen before StartJob. A nil rule returns JOB_KIND_INVALID with no new job or debit. A valid rule reaches StartJob's duplicate then returns before cost handling."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua",
+      "lines": "152-192",
+      "finding": "After NormalizeState, retained appliedOps true returns duplicate at155-156. Character validation, slot selection, sequence increment and job creation are all later."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+      "lines": "260-268,321-349",
+      "finding": "Character map only indexes a working copy. Actual cost classification and ledger Spend are after the duplicate return. The ordinary new-start failure removes tentative lifecycle job/operation and returns mutatedfalse to drive UoW rollback."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua",
+      "lines": "14-53",
+      "finding": "Rule lookup normalizes supplied lifecycle and reads catalog data; no Resources or Inventory writer."
+    },
+    {
+      "file": "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
+      "lines": "510-529",
+      "finding": "Old schema lifecycle may be normalized/published before duplicate. This prevents claiming the whole entry is always byte-for-byte unchanged, but does not create a changed-target job or resource debit."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua",
+      "lines": "30-51,286-303",
+      "finding": "PendingJobs, Resources and Inventory UoW may commit maintenance normalization on an otherwise successful duplicate. Actual failure with changed payloads rolls back. This is not a native timeout-order guarantee."
+    }
+  ],
+  "conclusion": "No source defect in the retained-receipt additional-job/additional-debit hypothesis. Do not add a new guard or move existing validation without a behavioral need.",
+  "response_scope": "A changed invalid kind or PROMOTE with no character may fail the precomputed rule lookup rather than return duplicate OK. No universal identical response promise was found or assumed; this does not debit or create a job.",
+  "changes": {
+    "game_files": [],
+    "tests": [],
+    "gameplay_docs": []
+  },
+  "validation": {
+    "mode": "source and contract only",
+    "tests_executed": false,
+    "existing_test_reuse": "The treatment-occupancy regression remains unchanged, including its completed-start retry behavior. It was not rerun or represented as a newly executed changed-kind/character test.",
+    "independent_worker": "Core worker-1 read-only verified duplicate-before-cost, detached character map and old-schema-only maintenance write; no files/tests modified.",
+    "worker_state": "sleeping",
+    "recording": "2026-09-13-5a4b62b2"
+  },
+  "docs": "GDD02 same-action no double application and Architecture UoW behavior remain consistent. No gameplay documentation change required.",
+  "limitations": [
+    "Not a Maker refresh/typecheck/build/play/logs execution",
+    "No new local runtime test",
+    "Receipt eviction/divergent ledgers and native uncertainty are outside this verdict"
+  ],
+  "next_action": "Inspect an actual supported sequence that evicts lifecycle start appliedOps while retaining the Resources lifecycle-cost receipt. Need real producers/ordering/minimal input before judging; sizes alone do not establish a defect.",
+  "reopen_when": [
+    "Relevant start/normalizer/ledger contract changes",
+    "A concrete retained-after-normalization input executes a new job or debit",
+    "An actual source side effect before the duplicate is discovered"
+  ],
+  "sources": {
+    "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "222b87a9c3c3b20647b6c218fe2cc6437c77d589b56f9fc0d22e79b1e363a92c",
+    "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "11c56dbe1dbc8063ddc5180074e8a4f37860d3672950da5660ed3684e49b1a22",
+    "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua": "5c9f15048511e280bbd047ac12fc9b7f9dd5b8e9455a92569d25cfe02b64e4d4",
+    "RootDesk/MyDesk/Facility/Policy/FacilityStatePolicyLogic.mlua": "10462ecfaf3cbf8fc97d240d2050dc8f142ad2f4bc3298259ca6a749f337094a",
+    "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua": "4cf554eb796a7971740564f65afcc9b0dd9319262ad95d1dd28c41a03ea2776e",
+    "RootDesk/MyDesk/Facility/FacilityLogic.mlua": "394e5664858881c23a36d1d70fc7ad3205f49e6ad5d54f3b89ab39569105d0fc",
+    "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "7ee9ba6710243711c391d5ceb6a0f029daf2163999a791ba959286ee0c66a020",
+    "RootDesk/MyDesk/Economy/Domain/ResourceLedgerDomainLogic.mlua": "894df1c07bef9c947f499fcffe7163c1100f28951dc473fea1c5a79c01c6738e",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua": "4fbd291196155356f35100ae1ac187641937621a97d4a82aac1270d8e9e7ee40",
+    "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md": "465f6141d28252e1da1b63b4728580cd229561ca5d7da4d19dacbe1a31218246",
+    "Docs/Architecture_Guide.md": "89a835afc28415b44bfb2f86016c3529ec8bd430c6b0f438bf11693a0059fe4e",
+    "tools/msw/tests/injury_facility_completion_regression.py": "50fc306da2d36f25539ceb99ca1e1b959e704a477b7fa8482b29ebccc40aba5d"
+  },
+  "record_baseline": {
+    "Docs/Operations/Continuous_Review_Control.md": {
+      "sha256": "46e2dfcf169eab2c4828d70f0bd2cc65b240d59146867cd416f5aefaea79aa44",
+      "bytes": 15531
+    },
+    "Docs/Operations/Continuous_Review_Status.md": {
+      "sha256": "9d1a0772625bc4e6d818cb52561ad9a3c3cba90596a8017c874f31e26856cf4a",
+      "bytes": 157192
+    }
+  },
+  "followups": [
+    {
+      "id": "EVICTED_START_RECEIPT",
+      "status": "DONE_LOCAL_VERIFIED_ENGINE_PENDING",
+      "captured_utc": "2026-09-13T02:03:08.264333+00:00",
+      "condition": "After a paid SCOUT start, 64 supported alternating instructor assign/unassign calls advance only lifecycle receipts. The following start normalizes away the old start receipt while Resources retains its wallet cost receipt.",
+      "execution": {
+        "command": "python -B tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.py",
+        "start_chunk": "832cb6",
+        "session_id": 13955,
+        "completion_chunk": "cf3e5e",
+        "exit_code": 0,
+        "observed_scenarios": 5,
+        "lua_errors": [],
+        "probe": "tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.json",
+        "probe_sha256": "0f66ab22dbd38f57c722596c263e11e9a76cf7b81c3acd7bb9953b09ce644f98",
+        "source_count": 74
+      },
+      "observations": [
+        "No instructor mutations: same start receipt preserved, only JOB_1, tickets2, no second save.",
+        "64 instructor mutations: old receipt still present before retry but removed by retry normalization; JOB_2 RUNNING slot2 saved, tickets stay2 instead of paying its one-ticket cost.",
+        "65 instructor mutations: old receipt already absent before retry; same unpaid JOB_2 result. First observed published eviction is65.",
+        "65 mutations + fresh start action: JOB_2 saved and tickets2->1.",
+        "65 mutations + no remaining tickets: CanAfford rejects RESOURCE_LOW_scout_ticket, no new job/save. Do not claim no-balance free starts."
+      ],
+      "production_path": [
+        "UI ExpeditionMaintenanceLifecycleSupportLogic200-224 generates fresh IDs for actual assign/unassign toggles.",
+        "Bridge Facility95-120 calls App431-463. Only PendingJobs and Characters participate; no Resources or Inventory writes.",
+        "TrainingPolicy143-187 adds appliedOps after NormalizeState. Policy41-67 appends missing entries on next normalization, FIFO64.",
+        "Start Support295-330 -> Domain154-192 allocates a new job after outer receipt eviction, then Ledger Spend231-264.",
+        "CanAfford checks balances first. Resources SupportSpendWalletOnce522-523 acknowledges retained lifecycle-cost:<action>:wallet without debit. Support accepts charged.ok regardless of mutated and publishes the new job."
+      ],
+      "contract": "GDD09:871 requires one scout ticket per newly started scout job. This result is cost omission for a new server job, not proof of duplicate scout claim/reward.",
+      "ports": [
+        "Python JSON/entity/readiness/clock/snapshot",
+        "CSV-backed catalog getters",
+        "native atomic storage replaced with successful participant-checked durable map"
+      ],
+      "limitations": [
+        "Existing valid instructor and active starter character are initial state; retirement creation not executed.",
+        "No actual RPC, native storage or scout claim/reward generation.",
+        "Historical damage/long-term action-ID policy not decided.",
+        "Worker first reported an optional status request as tool-blocked, but later could not substantiate that report and said its visible agents status had succeeded. Neither statement is used as final Git verification; root verification is separately captured."
+      ],
+      "independent_worker": {
+        "id": "worker-1",
+        "recording": "2026-09-13-5a4b62b2",
+        "status": "sleeping",
+        "result": "Supported assign/unassign producer and65th published eviction confirmed source-only.",
+        "files_modified": [],
+        "tests_run": false
+      },
+      "next_action": "Inspect SupportUpgradeLifecycleFacility debit-before-duplicate and receipt binding on the actual call/UoW path. Not yet reviewed.",
+      "additional_sources": {
+        "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceLifecycleSupportLogic.mlua": "b44c61da4930b080750b6edf5f973528ffdc92add5065ea37d36e07d95ca74b6",
+        "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua": "4fbd291196155356f35100ae1ac187641937621a97d4a82aac1270d8e9e7ee40",
+        "Docs/GDD_Appendices/09_Character_Growth_Details.md": "d91df31cb4460e6561551a52bbc05d6128c4f2e5fc6462d3530ff96313b2895f",
+        "Docs/GDD_Appendices/02_DB_Table_Spec.md": "465f6141d28252e1da1b63b4728580cd229561ca5d7da4d19dacbe1a31218246",
+        "Docs/Architecture_Guide.md": "89a835afc28415b44bfb2f86016c3529ec8bd430c6b0f438bf11693a0059fe4e",
+        "Docs/StateMachine_Matrix.md": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8"
+      },
+      "record_baseline": {
+        "Docs/Operations/Continuous_Review_Control.md": {
+          "sha256": "f96c07bd1acf289b0663cb1a18353fa08c9fb76b8025152619418d8b07e8c714",
+          "bytes": 15259
+        },
+        "Docs/Operations/Continuous_Review_Status.md": {
+          "sha256": "e5d20086226d64b22ab50e73dd252556727365a0915ecfaba05ee725924ec7c3",
+          "bytes": 159807
+        }
+      },
+      "preserved": "Original retained-after-normalization verdict remains closed. Scout deadline/binding/promotion fixes unchanged; mixed/native deferrals unchanged.",
+      "reachability_changes": {
+        "game": [],
+        "gameplay_docs": [],
+        "added": [
+          "tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.py",
+          "tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.json"
+        ]
+      },
+      "implementation": {
+        "status": "DONE_LOCAL_VERIFIED_ENGINE_PENDING",
+        "captured_utc": "2026-09-13T02:11:37.962381+00:00",
+        "fix": {
+          "file": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+          "change": "One cost action root changed from lifecycle-cost:<clientActionId> to lifecycle-job-cost:<result.job.jobId>. The retained lifecycle start duplicate still returns first; an actually new job always owns distinct store receipts.",
+          "executable_changed_lines": 1,
+          "comments": "Support charge explanation plus ResourceLedgerSupportLogic BuildOperationId lifecycle documentation corrected. No ledger behavior changed."
+        },
+        "compatibility": {
+          "supported": "Server nextSequence allocates a new jobId before cost. Charge failure cleanup and failed UoW save restore job/sequence/receipts together. New namespace cannot match old action-root receipt keys.",
+          "bounded_id_policy": "No infinite clientActionId retention added. Existing behavior that can create a new job after outer receipt expiry is preserved; its frozen cost is paid.",
+          "zero_and_multi_store": "Source-only: zero-cost RETIRE still uses plan.count0 and writes no cost receipt; one server job root still expands into gold/wallet/stack receipts for paid multi-store jobs. Those families were not newly executed.",
+          "worker": "worker-1 read-only found no supported-path counterexample, then sleeping; no files/tests."
+        },
+        "validation": {
+          "file": "tools/msw/tests/lifecycle_start_cost_binding_regression.py",
+          "sha256": "d7535b2ada4a6df23df9fee420c75020b552f6ff1ede180668dc1ac07a0230ea",
+          "harness_sha256": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+          "command": "python -B tools/msw/tests/lifecycle_start_cost_binding_regression.py",
+          "before": {
+            "start_chunk": "2b3855",
+            "session_id": 4863,
+            "completion_chunk": "e437b0",
+            "methods": 5,
+            "scenarios": 7,
+            "expected_failed_scenarios": 4,
+            "other_passed": 3,
+            "exit_code": 1,
+            "test_runner_seconds": 0.244,
+            "failures": [
+              "64 mutations then sameID: tickets2 instead of1",
+              "65 mutations then sameID: tickets2 instead of1",
+              "save false restores correctly but retry repeats unpaid new job",
+              "legacy cost receipt suppresses new job debit"
+            ]
+          },
+          "after": {
+            "start_chunk": "d8f911",
+            "session_id": 19476,
+            "completion_delivered_in": "d5002e",
+            "methods": 5,
+            "scenarios": 7,
+            "passed": 7,
+            "exit_code": 0,
+            "test_runner_seconds": 0.238,
+            "unexpected_lua_errors": []
+          },
+          "expected_error_log": "Injected save false emits DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs; no other log errors accepted.",
+          "limits": "Authored paths and native ports match the reachability probe. Natural eviction cases do not alter receipts. One separate explicit legacy save fixture uses the prior writer's receipt shape. No Maker/native/RPC or retirement/multi-store runtime claim. Timing excludes module-level harness setup.",
+          "preserved": [
+            "retained same start: no new job/debit/save",
+            "fresh action after65 operations: new job charged",
+            "no balance: tentative job/sequence restored and no save",
+            "failed save: all4 observed payloads match pre-commit durable map, retry chargesonce, laterduplicate nochange",
+            "legacy cost receipt survives and cannot waive new job cost"
+          ],
+          "other_suites": "No completed scout/promotion/treatment/cancellation suites rerun."
+        },
+        "documentation": {
+          "changed": [
+            "Docs/GDD_Appendices/02_DB_Table_Spec.md: PendingJobs cost binding bullet",
+            "Docs/Architecture_Guide.md: ledger facility-start cost paragraph"
+          ],
+          "checked": "d5002e narrow GDD main/09/12/17/18/StateMachine/DATA_EDIT_HERE/ASSET_EDIT_HERE identifiers. No other current statement conflicts; no UI/balance/catalog/schema change."
+        },
+        "sources": {
+          "Docs/Architecture_Guide.md": "a0ac12a422b179ab7bf2e530445522169b0c9508bb73ad305e1db3e81500aa43",
+          "Docs/GDD_Appendices/02_DB_Table_Spec.md": "e5fcc6dc3013b8dc6b75d5d10098847ffec740081b49a7511732cb8a376420ac",
+          "Docs/GDD_Appendices/09_Character_Growth_Details.md": "d91df31cb4460e6561551a52bbc05d6128c4f2e5fc6462d3530ff96313b2895f",
+          "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md": "4e62566b4132c9bd894aa3434dc6d29dc1fb0a28865075f430bb5db5a4fc4d47",
+          "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md": "e87af0b869253fcd4d592c37f8774b3be8b7ca31f661394ca63b94f691036406",
+          "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+          "Docs/GameDesignDocument.md": "76d39c30b48425e931ee964be2f125ab55d6741a2805f295fd065f8e5dfd866e",
+          "Docs/StateMachine_Matrix.md": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8",
+          "RootDesk/MyDesk/Character/Catalog/CharacterProgressionRepositoryLogic.mlua": "8733718867df025406befadf8ad62e35620984fb9ca9d0112521601425fb5649",
+          "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua": "2ec821893b07c341319eaae66675bb4df3ce7837fd292fb305e1a82959538d9b",
+          "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+          "RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md": "988c4f293d0b22bad796843b71475e2481bb2d4a30f1bfe9c2832db467a44c66",
+          "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md": "5a23bd948818dc9cb2b2a6a699c56b35c50f719ac2ff96d43a4e770fa5777ba3",
+          "RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv": "cb3f204f6b876f1242d25c262cb471bc5911ee0bf3140598b432a46c972809ac",
+          "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv": "cd65191740065f1705857021f2a5075394113fc6c2fe45c8b3464e27c1a9d7c5",
+          "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+          "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv": "fa0df0d15a038b6f3ea0d8346c382ffd6b74ef216b69aa16ac8da98e379c5a89",
+          "RootDesk/MyDesk/Data/Catalogs/SkillSlotUnlockData.csv": "b99f7f5063cdb7f35982839e710570744f2ff214218cef74a399b7c0e4ad872b",
+          "RootDesk/MyDesk/Data/Catalogs/SkillSystemRuleData.csv": "e502b448ec21551a0996c02174962ef21025b9ac53acc351aa07ccac6912a11c",
+          "RootDesk/MyDesk/Data/Catalogs/StarterRosterData.csv": "4eb1a379c01659649b289f92a68bb71555a2c7e8e41b7a4deeab2ec432940359",
+          "RootDesk/MyDesk/Economy/Catalog/ResourceLedgerCatalogLogic.mlua": "03187f4317958850a721a84cf9428246250640a293f5de38743b62b3bca49023",
+          "RootDesk/MyDesk/Economy/Domain/ResourceLedgerDomainLogic.mlua": "894df1c07bef9c947f499fcffe7163c1100f28951dc473fea1c5a79c01c6738e",
+          "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "20bec074f42e7baec8f499dccb267b925666bac3f8b50be225875a10065022e6",
+          "RootDesk/MyDesk/Endgame/Application/EndgameApplicationLogic.mlua": "b3dbf247d1561e37d8f487128e5085fa4e6bad2c8a4798613dc32575300083f9",
+          "RootDesk/MyDesk/Endgame/EndgameApplicationSupportLogic.mlua": "a462778bd9532faf4959045c93afbc9fbf8699342b0f978ece4001634007065b",
+          "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceLifecycleSupportLogic.mlua": "b44c61da4930b080750b6edf5f973528ffdc92add5065ea37d36e07d95ca74b6",
+          "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "11c56dbe1dbc8063ddc5180074e8a4f37860d3672950da5660ed3684e49b1a22",
+          "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "9c582c589e36079bde8d9980a760714c96a27ba6f7fb9c7afc65df8aff46e2e4",
+          "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua": "4cf554eb796a7971740564f65afcc9b0dd9319262ad95d1dd28c41a03ea2776e",
+          "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua": "5c9f15048511e280bbd047ac12fc9b7f9dd5b8e9455a92569d25cfe02b64e4d4",
+          "RootDesk/MyDesk/Facility/Domain/FacilityStateDomainLogic.mlua": "15217457c3e71328d60fdaa36c2fce603b6fb44791405cdb97bfae66ce98d673",
+          "RootDesk/MyDesk/Facility/Domain/FacilityTrainingDomainLogic.mlua": "21e59d863c5505dbcd86eeaf92846c583b89abda4a8a92872b3da973fbefa0c8",
+          "RootDesk/MyDesk/Facility/FacilityLogic.mlua": "394e5664858881c23a36d1d70fc7ad3205f49e6ad5d54f3b89ab39569105d0fc",
+          "RootDesk/MyDesk/Facility/Policy/FacilityScoutPolicyLogic.mlua": "d776afd37ca63ff28c6912a36b87f14791f5e1897fecd73d47b1c2f6e7fee30b",
+          "RootDesk/MyDesk/Facility/Policy/FacilityStatePolicyLogic.mlua": "10462ecfaf3cbf8fc97d240d2050dc8f142ad2f4bc3298259ca6a749f337094a",
+          "RootDesk/MyDesk/Facility/Policy/FacilityTrainingPolicyLogic.mlua": "11d96817b7090e485347e055ba2528387c14e95743c7f092ea9268687de34f47",
+          "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua": "23f1c1eebd38cd0e5f8a4b874f137b24bc1c7b818477a7b6589a25d08082ec1a",
+          "RootDesk/MyDesk/League/LeagueProjectionSupportLogic.mlua": "9ce57dc70e7a260f273d33b09a07c43a6dca09a9b93c74751e9e57df88d36d59",
+          "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua": "d8cbbe6385417d8b4560500ef6dfa4d7245f370dab134f78b7f6ec263e695f2a",
+          "RootDesk/MyDesk/Market/Storage/TransferMarketStorageLogic.mlua": "25dd188760b586253ce6b227010cfbfacbfc3a8d54cf6e4b2609788f05ee5045",
+          "RootDesk/MyDesk/Market/TransferMarketLogic.mlua": "7064b7245a22acb9b398e86b9f3935a7c8f216b5364a02be35715120a81a4bd3",
+          "RootDesk/MyDesk/Operator/Storage/OperatorRosterStorageLogic.mlua": "bc4f3d2717d59205fa598134e991805b98378fd2853e28328fa2be3c040bcf11",
+          "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua": "8b387dcf709669f23abe8b7cd15172d82c116cd61da8de0a62681078503df4b1",
+          "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua": "c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308",
+          "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua": "9339da9dc59a28a74e7d597f044a8599eea078cb5397b619e07bb8c5d4719cba",
+          "RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua": "09959175a69990f875475e53055eaeb5a1fc1def71e0645db682419e5a19398e",
+          "RootDesk/MyDesk/Season/Catalog/MonetizationCatalogLogic.mlua": "0f79bf13690c589da06bb2efe70fc1bda73a5b12e9bc635da14e2d8c1f91086b",
+          "RootDesk/MyDesk/Season/Domain/PaidCrystalLedgerLogic.mlua": "b2c84b4a971bc74a8dbc4118a39e74aa9ed8c718eefb3590400e100cf35c2be4",
+          "RootDesk/MyDesk/Season/Domain/WorldShopCrystalDomainLogic.mlua": "350d00f352a93125d635054655854b6fa7db4b3848d4184c47625f659234e03c",
+          "RootDesk/MyDesk/Season/Integration/WorldShopEntitlementAdapterLogic.mlua": "d6cfb1484afc4a20200de8a558e404837a510be81c69819164c1e8b102adced6",
+          "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+          "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+          "RootDesk/MyDesk/Shared/Common/DiagnosticLogLogic.mlua": "4caf389aeea668ddef9b80165329b64c9e037496961842f67c95f0ac77ff9409",
+          "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeAllianceLogic.mlua": "31b72d1b3e9715be8de52c8b1fe0ae251e86c627a2d1943bac5367975a443fcb",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeAudioLogic.mlua": "b5cfd70f601d46d1eccccf39a9ea9331f44537744d523ab1a376d7f2d250ba82",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "2b75f9a5095fc3b76002061bad248a6a913523dd14786123c80138088335fd61",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeDialogLogic.mlua": "add060c4eede9c25fb603b9d2d0762a3c83ae1e5750c493979b69ab44367f963",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeDisplayLogic.mlua": "7f548c90bb4b72e4a77bd9b363ca0dc10e3228a470fee774ee2536b0c89d25da",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeEndgameLogic.mlua": "5f5dd908dcb004e98452b2ea0aeb63d7a7e2e2dc147100f8a7039e2614d98dc7",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "9971ba28ce4dd33cf871972256e0077c0d25a7c789596072afc37582911bec90",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua": "4fbd291196155356f35100ae1ac187641937621a97d4a82aac1270d8e9e7ee40",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFeatureLogic.mlua": "2956bd25879d9b84073536c76d3f8f084da05bb5ec219793ebcfd22af1433691",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeGeneralMailLogic.mlua": "53a3ef556bd4e900143edf68815b50683e69de64e82770c8d16dea4092253632",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua": "6bf7faea80e375029bc7e589032fc73b755cda3a20e406e96cb5923911d26a0f",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLiveOpsLogic.mlua": "8a1939c4282f0f8b70eb03e80c5e379e33977b6f82da48a0b5ba88e58a1cdc8c",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMarketLogic.mlua": "c938e0c79e8d6122709992bcb357d55574f94b42cf84c4d7ffdea9f8b91d8759",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeNotificationLogic.mlua": "5fbd76cb20a6a414eae66ba63cac8263a42c35a36321d017fae4ecc05cf24349",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObjectiveLogic.mlua": "14a8145e71696999ef0cd464e602a0c79095d802887b19897eecd802987ca437",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua": "2dca5f09f7d180e950790f70e7c673091e0e862034143eb7acbacebe73d06a91",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeProfileLogic.mlua": "717a62a5d15b021c279862198ede5d70b3daa697f99d3bbda593b97ad3e38a2b",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua": "0c6ce1a946cd210c28fd511f84a559837e1cffc0535eb76257af3ba268b0ba1f",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua": "ff316dd683410fb12cfce61947dde930229c919d221e341dc211fe6165efd7ca",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+          "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeTutorialLogic.mlua": "186b2ad459e25024bc4b26b579b247a56f3b624fcb29fd9f7b0442cb434c7de5",
+          "RootDesk/MyDesk/Shared/Networking/RequestPayloadCodecLogic.mlua": "1284a710452d2580503edc0f000862ffcc7903fbddaa3cf13e12915aee46ec60",
+          "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua": "344391e3186017acd77519ead999d5ce207d2a2d9a8f54daeea99342ded14090",
+          "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+          "RootDesk/MyDesk/Shared/Presentation/PlayerClientSnapshotProjectorLogic.mlua": "b33eb55952bdb9cd3c6fd55dfefd38c579fe0973983a088ed60eeb09e566f185",
+          "RootDesk/MyDesk/Skill/Catalog/SkillGrowthRuleCatalogLogic.mlua": "85f9636677e3c374b3fe4d8fd4a9acc2e8ea10a2a08207c07994690f676e5c06",
+          "RootDesk/MyDesk/Skill/Policy/SkillMasteryProgressPolicyLogic.mlua": "41656d559d0461a16aff240c50a812bd9026270ec9345ae37b81b7bf0491d648",
+          "tools/msw/mlua_test_harness.py": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+          "tools/msw/tests/lifecycle_start_cost_binding_regression.py": "d7535b2ada4a6df23df9fee420c75020b552f6ff1ede180668dc1ac07a0230ea",
+          "tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.py": "76b57e87952f2e937031b20027b4501b590dc4f3dd45c91bb3f6dfca42993e4e"
+        },
+        "before_source_sha256": {
+          "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "222b87a9c3c3b20647b6c218fe2cc6437c77d589b56f9fc0d22e79b1e363a92c",
+          "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "7ee9ba6710243711c391d5ceb6a0f029daf2163999a791ba959286ee0c66a020",
+          "tools/msw/tests/lifecycle_start_cost_binding_regression.py": "d7535b2ada4a6df23df9fee420c75020b552f6ff1ede180668dc1ac07a0230ea",
+          "tools/msw/mlua_test_harness.py": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f"
+        },
+        "baseline": {
+          "chunk": "86cb0b",
+          "captured_utc": "2026-09-13T02:06:41.471108+00:00",
+          "dirty_paths": 55,
+          "branch": "feature/ui2",
+          "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58"
+        },
+        "next_action": "Inspect SupportUpgradeLifecycleFacility debit-before-duplicate and receipt binding on the actual call/UoW path. Not yet reviewed.",
+        "deferred": "No retroactive charge or cancellation of historically undercharged jobs; real affected saves and recovery policy needed. Existing native/mixed deferrals unchanged.",
+        "final_integrity": {
+          "captured_utc": "2026-09-13T02:15:35.089807+00:00",
+          "inverse_changes_match": {
+            "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": true,
+            "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": true,
+            "Docs/GDD_Appendices/02_DB_Table_Spec.md": false,
+            "Docs/Architecture_Guide.md": false
+          },
+          "preserved_other_files": 49,
+          "other_file_mismatch": [],
+          "source_count": 86,
+          "source_mismatch": [],
+          "same_pre_post_test": true,
+          "original_retained_report_preserved": true,
+          "original_probe_preserved": true,
+          "status_prefix_preserved": true,
+          "control_lines": 96,
+          "dirty_paths": 57,
+          "staged": [],
+          "diff_check": 0,
+          "branch": "feature/ui2",
+          "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+          "chunk": "989648",
+          "doc_inverse_confirmation": {
+            "chunk": "16cd88",
+            "doc_inverse": {
+              "Docs/GDD_Appendices/02_DB_Table_Spec.md": true,
+              "Docs/Architecture_Guide.md": true
+            },
+            "previous_false_reason": "The generic inverse verifier replaced an addition-only hunk with a blank line instead of empty bytes; actual documents required no correction."
+          }
+        }
+      }
+    }
+  ]
+}

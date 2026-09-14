@@ -1,0 +1,414 @@
+{
+  "issue_id": "SCOUT-INSTANT-DEADLINE-20260913",
+  "status": "DONE_LOCAL_VERIFIED_ENGINE_PENDING",
+  "captured_utc": "2026-09-13T01:10:23.502869+00:00",
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "condition": "SCOUT persisted as RUNNING with completeAtUtcMs <= server DateTime.UtcNow.Elapsed reaches HandleInstantScout before a separate lifecycle refresh. The old entry point spent one scout_instant_ticket before the authored claim's RefreshJob could recognize elapsed time.",
+  "evidence": [
+    {
+      "path": "RootDesk/MyDesk/Character/Application/CharacterMetaApplicationLogic.mlua",
+      "lines_before": "771-853",
+      "finding": "ValidateRequest gates owner/load/content only. Working-copy state is read at 794-795; CLAIMED returns the stored result; RUNNING or READY pass capacity; old 808-818 charged every RUNNING state then forced READY. ClaimLifecycleJob is later at 822."
+    },
+    {
+      "path": "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua",
+      "lines": "183-190,196-206,339-378",
+      "finding": "Start stores RUNNING and an absolute completion deadline. Time passage alone does not publish READY. ClaimJob invokes RefreshJob first; elapsed RUNNING is claimable and successful claim becomes CLAIMED."
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+      "lines": "390-465",
+      "finding": "Elapsed RUNNING SCOUT is treated as claimable for capacity and detached lifecycle copy. Actual domain ClaimJob precedes weapon grant; failed grant returns without publishing character-map/job completion. Application UoW restores all participant payloads on failure."
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
+      "lines": "510-551,586-607",
+      "finding": "GetLifecycle optionally publishes READY; EnsureLifecycle only normalizes state. Claim entry delegates the actual SupportClaimLifecycleJob and publishes its returned payload."
+    },
+    {
+      "path": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
+      "lines": "511-521",
+      "finding": "Request routes through RunRequest and DispatchMetaMutation to CharacterMetaLogic.HandleInstantScout; no mandatory lifecycle refresh."
+    },
+    {
+      "path": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua",
+      "lines": "38-42,159-168,283-313",
+      "finding": "Auth and account request serialization do not guarantee READY before this mutation."
+    },
+    {
+      "path": "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
+      "lines": "11-54,70-104",
+      "finding": "Application captures PendingJobs, Resources, Characters, Squads, Inventory and GameplayFactOutbox. Changed keys are one atomic save. Save false restores captured bytes locally; no native uncertainty ordering claim."
+    },
+    {
+      "path": "Environment/NativeScripts/Misc/DateTime.d.mlua",
+      "lines": "14-16,44-45",
+      "finding": "Actual definition verifies integer millisecond Elapsed and static UtcNow; uses the same existing clock/deadline basis."
+    }
+  ],
+  "design_contract": {
+    "primary": "Docs/GDD_Appendices/09_Character_Growth_Details.md:872-876,1297",
+    "support": "RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv:3,25",
+    "finding": "Tickets shorten waiting time only. The existing READY path already permits free claim. Normal expiration must not require a ticket just because the stored state has not been refreshed."
+  },
+  "fix": {
+    "file": "RootDesk/MyDesk/Character/Application/CharacterMetaApplicationLogic.mlua",
+    "method": "HandleInstantScout",
+    "lines_after": "808-821",
+    "change": "Sample server now before the existing spend block and enter that block only for RUNNING with now < completeAtUtcMs. Reuse sampled now for genuine instant completion. Elapsed RUNNING continues unchanged into the existing claim/refresh path.",
+    "preserved": "CLAIMED early return, READY free claim, positive remaining wait's one-ticket debit, capacity gates, claim/weapon/fact handling, UoW participants and operation prefixes.",
+    "before_sha256": "72c02bf7eee1f8a141c3f65c32bf50ed017d3842ad279caeff12a8d79de7adf9",
+    "after_sha256": "41356b81c975de5204aef22f9892c59ba0d273d309d4c877d88c1296d745c4dc"
+  },
+  "validation": {
+    "test_file": "tools/msw/tests/scout_instant_deadline_regression.py",
+    "test_sha256": "593b3b37a8e200897c210fcd9ba8f723f44e32be54703f70bf2850b5b95b93fd",
+    "harness_sha256": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+    "existing_regression_search": "No executable existing HandleInstantScout/deadline regression found in tools/msw/tests. Existing scout-preference mock test does not cover this entry. Added a bounded regression; promotion and other completed suites were not rerun.",
+    "command": "python -B tools/msw/tests/scout_instant_deadline_regression.py",
+    "before": {
+      "start_chunk": "89682f",
+      "session_id": 13184,
+      "progress_chunk": "707574",
+      "completion_delivered_in": "fb9e62",
+      "exit_code": 1,
+      "methods": 4,
+      "scenarios": 11,
+      "expected_failure_scenarios": 4,
+      "other_scenarios_passed": 7,
+      "seconds": 7.931,
+      "failures": [
+        "offset -1ms, tickets0: RESOURCE_LOW_scout_instant_ticket blocks an elapsed claim",
+        "offset 0ms, tickets0: same denial",
+        "offset -1ms, tickets3: wallet no longer equals3 after claim, one-ticket spend path executes",
+        "offset 0ms, tickets3: same unwanted debit"
+      ],
+      "note": "Lua assertions are surfaced by unittest as ERROR. These four are the intended defect reproductions, not engine errors."
+    },
+    "after": {
+      "start_chunk": "a8a7dc",
+      "session_id": 13001,
+      "completion_delivered_in": "GDD09 apply_patch result immediately before 3bc146",
+      "exit_code": 0,
+      "methods": 4,
+      "scenarios": 11,
+      "passed": 11,
+      "seconds": 7.613,
+      "python_lua_exceptions": 0,
+      "lua_error_logs": []
+    },
+    "scenarios": [
+      {
+        "count": 4,
+        "input": "offset -1/0 ms x tickets0/3, RUNNING",
+        "checks": "successful existing claim, ticket payload byte-for-byte unchanged, original completion timestamp preserved, one recruit/weapon/fact and one save"
+      },
+      {
+        "count": 3,
+        "input": "future1ms/future1h RUNNING with3tickets; READY with0tickets",
+        "checks": "future spends1 and claims; READY spends0; same action and another action on the same CLAIMED job preserve all payload bytes, one generation/one save"
+      },
+      {
+        "count": 1,
+        "input": "future1ms, atomic-save port returnsfalse then success",
+        "checks": "all6 captured payloads restored, durable-port map unchanged; retry chargesonce/claims, later duplicate savesnothing"
+      },
+      {
+        "count": 3,
+        "input": "future1ms weapon-grant failure, roster full, no ticket",
+        "checks": "appropriate rejection, all6 captured payloads unchanged, no save"
+      }
+    ],
+    "authored_executed": "CharacterMetaApplication FindOwner/ValidateRequest/HandleInstantScout/CommitUnitOfWork; actual Resources wallet logic; actual component CRUD/cache; Pending claim wrapper/support/character-map publication; Facility claim/refresh/normalization and claim-result assembly; capacity rules; GameplayFactOutbox StageLifecycle/Stage/Store; actual UoW. See test method selections.",
+    "substituted_ports": [
+      "Python JSON and native entity/owner/readiness/relationship catalog availability",
+      "CSV hydration of real facility, generation-capacity, ledger, runtime-policy and persistence mappings",
+      "Controlled DateTime; response projection returns a simple envelope after mutation",
+      "Deterministic downstream scout character factory and weapon grant with failure switch; probabilities/item construction are outside this regression",
+      "Atomic storage boolean + durable-payload map; no MSW DataStorage calls"
+    ],
+    "notes": [
+      "Actual Drain executes but returns for absent Quest/Achievement components; objective projection is not tested.",
+      "Test fixtures contain only fields consumed on the selected path, not bootstrap schema-validation scenarios.",
+      "Initial 4824aa/session19434 reproduced the four deadline failures but also had one incorrect expected balance-error string. Corrected fixture expectation to the actual RESOURCE_LOW_scout_instant_ticket, then reran pre-fix. Only 89682f and a8a7dc form the identical-test before/after pair.",
+      "Malformed/missing completion timestamps, cross-job operation-ID reuse and receipt eviction are outside this completed deadline unit."
+    ]
+  },
+  "documentation": {
+    "changed": "GDD09 line874 extends the existing instant-ticket sentence: reached server deadline consumes no ticket despite stored RUNNING and uses existing claim conditions.",
+    "unchanged_checked": [
+      "Docs/GameDesignDocument.md",
+      "Docs/Architecture_Guide.md",
+      "Docs/StateMachine_Matrix.md",
+      "Docs/GDD_Appendices/02_DB_Table_Spec.md",
+      "Docs/GDD_Appendices/03_API_List.md",
+      "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md",
+      "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md",
+      "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+      "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md",
+      "RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md"
+    ],
+    "finding": "No other conflicting statement found in the scoped identifier/domain search. No UI/catalog/balance/asset/schema changes; prior GDD09 fragment-grade edits preserved."
+  },
+  "independent_review": {
+    "worker": "Core worker-1",
+    "recording": "2026-09-13-5a4b62b2",
+    "scope": "read-only pre-spend reachability, design contract and existing-test search",
+    "result": "confirmed no guaranteed pre-spend READY refresh",
+    "files_modified": [],
+    "runtime_tests": false,
+    "state": "sleeping"
+  },
+  "engine_verification": "NOT RUN: Maker refresh/typecheck/build/play/logs, actual RPC queue timing, native storage, reconnect/late-write ordering, actual generation/weapon engine integration.",
+  "preserved_closed_units": "Promotion deadline passed 5 methods/11 scenarios unchanged, mixed legacy input remains DEFERRED, normal current auto retry remains closed, native timeout ordering remains DEFERRED. No repeated tests or speculative migration recovery.",
+  "next_action": "Inspect a different SCOUT job reusing an already successful instant operationId: actual caller contract and SpendWalletOnce/claim receipt binding. Not yet judged or modified.",
+  "reopening_conditions": [
+    "Relevant deadline/claim/clock contract changes",
+    "New failure in this exact regression or concrete supported counterexample",
+    "Engine evidence contradicting the explicitly substituted-port assumptions"
+  ],
+  "sources": {
+    "Docs/Architecture_Guide.md": "44a77a31a40541c5a3ea4a7e5e454a6daf6124a019373b5887cad99d9312f356",
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md": "56d76bf177d332a8873f9e72040a3499c205fa3d7df13d7aa47b217ca3c5d5fe",
+    "Docs/GDD_Appendices/03_API_List.md": "f54b627ae36559ae571cf090341c410d6b34d004b32d128bb30951a2ba3280d5",
+    "Docs/GDD_Appendices/09_Character_Growth_Details.md": "e0289b6aab363136d569dc0e01b228c956d55b8568b658cc23845a12b625e61b",
+    "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md": "4e62566b4132c9bd894aa3434dc6d29dc1fb0a28865075f430bb5db5a4fc4d47",
+    "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md": "e87af0b869253fcd4d592c37f8774b3be8b7ca31f661394ca63b94f691036406",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+    "Docs/GameDesignDocument.md": "76d39c30b48425e931ee964be2f125ab55d6741a2805f295fd065f8e5dfd866e",
+    "Docs/StateMachine_Matrix.md": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8",
+    "Environment/NativeScripts/Misc/DateTime.d.mlua": "b5963f632e2df5edc1d547ba20d185d9e6f23899183970b39a7b85ae37ce39a6",
+    "RootDesk/MyDesk/Character/Application/CharacterMetaApplicationLogic.mlua": "41356b81c975de5204aef22f9892c59ba0d273d309d4c877d88c1296d745c4dc",
+    "RootDesk/MyDesk/Character/Catalog/CharacterGenerationCatalogLogic.mlua": "5a1e69f28e5ae37f7a5796769424a1679a107d6b4f3bec770d105e8772eca8a9",
+    "RootDesk/MyDesk/Character/Catalog/CharacterProgressionRepositoryLogic.mlua": "8733718867df025406befadf8ad62e35620984fb9ca9d0112521601425fb5649",
+    "RootDesk/MyDesk/Character/CharacterMetaLogic.mlua": "9918e0ea3152d7fa012fd2f3f9403161d01c5e598c019c254bec1c8f2518bbaa",
+    "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua": "2ec821893b07c341319eaae66675bb4df3ce7837fd292fb305e1a82959538d9b",
+    "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua": "76c6796500c61fd5c7cb1392e0497a80cc980193c422b7a77e66bf7c57bb0ea1",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md": "988c4f293d0b22bad796843b71475e2481bb2d4a30f1bfe9c2832db467a44c66",
+    "RootDesk/MyDesk/Data/Catalogs/CharacterGenerationRuleData.csv": "b208647839d7cb3ed6a817bbec626bf55e1a2584bc1f2bc77bf265d731a086ff",
+    "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md": "5a23bd948818dc9cb2b2a6a699c56b35c50f719ac2ff96d43a4e770fa5777ba3",
+    "RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv": "cb3f204f6b876f1242d25c262cb471bc5911ee0bf3140598b432a46c972809ac",
+    "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv": "cd65191740065f1705857021f2a5075394113fc6c2fe45c8b3464e27c1a9d7c5",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+    "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv": "fa0df0d15a038b6f3ea0d8346c382ffd6b74ef216b69aa16ac8da98e379c5a89",
+    "RootDesk/MyDesk/Data/Catalogs/ShopProductData.csv": "fd85c509f0308c00c288044ef5a6bbf98b21f51f92ab96bfd8f4a33d4d8a545a",
+    "RootDesk/MyDesk/Economy/Catalog/ResourceLedgerCatalogLogic.mlua": "03187f4317958850a721a84cf9428246250640a293f5de38743b62b3bca49023",
+    "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "11c56dbe1dbc8063ddc5180074e8a4f37860d3672950da5660ed3684e49b1a22",
+    "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "5706f3340ad23574f4c2df9d2f8b8a72ee15e97df6a6f43764fe2e3d7d7f4061",
+    "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua": "5c9f15048511e280bbd047ac12fc9b7f9dd5b8e9455a92569d25cfe02b64e4d4",
+    "RootDesk/MyDesk/Facility/Domain/FacilityStateDomainLogic.mlua": "15217457c3e71328d60fdaa36c2fce603b6fb44791405cdb97bfae66ce98d673",
+    "RootDesk/MyDesk/Facility/FacilityLogic.mlua": "394e5664858881c23a36d1d70fc7ad3205f49e6ad5d54f3b89ab39569105d0fc",
+    "RootDesk/MyDesk/Facility/Policy/FacilityStatePolicyLogic.mlua": "10462ecfaf3cbf8fc97d240d2050dc8f142ad2f4bc3298259ca6a749f337094a",
+    "RootDesk/MyDesk/Facility/Policy/FacilityTrainingPolicyLogic.mlua": "11d96817b7090e485347e055ba2528387c14e95743c7f092ea9268687de34f47",
+    "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua": "23f1c1eebd38cd0e5f8a4b874f137b24bc1c7b818477a7b6589a25d08082ec1a",
+    "RootDesk/MyDesk/Objectives/Application/GameplayFactOutboxLogic.mlua": "437aba5ba57787eaf6782311429a9338ffdd88ada04649232368c13299a05b89",
+    "RootDesk/MyDesk/Objectives/State/PlayerGameplayFactOutboxComponent.mlua": "016b0a63399151441828a9d7265fa0ea4a47feb1f0d1c4fafec6f05a82883e89",
+    "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua": "c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308",
+    "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua": "9339da9dc59a28a74e7d597f044a8599eea078cb5397b619e07bb8c5d4719cba",
+    "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+    "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+    "RootDesk/MyDesk/Shared/Common/UtcSchedulePolicyLogic.mlua": "f476d4ca10c446ef4c94e9c4efe5ed094179ce89396bbfdb585515bb55155331",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "2b75f9a5095fc3b76002061bad248a6a913523dd14786123c80138088335fd61",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+    "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Squad/SquadDataComponent.mlua": "57278c175e37330b5da8f30ddea22e45cf62541a94ce275c360d8c60eb7d3645",
+    "tools/msw/mlua_test_harness.py": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+    "tools/msw/tests/scout_instant_deadline_regression.py": "593b3b37a8e200897c210fcd9ba8f723f44e32be54703f70bf2850b5b95b93fd"
+  },
+  "baseline_before": {
+    "captured_utc": "2026-09-13T01:06:17.589758+00:00",
+    "chunk": "f0940f",
+    "files": {
+      "Docs/Architecture_Guide.md": {
+        "sha256": "44a77a31a40541c5a3ea4a7e5e454a6daf6124a019373b5887cad99d9312f356",
+        "bytes": 167238
+      },
+      "Docs/GDD_Appendices/02_DB_Table_Spec.md": {
+        "sha256": "56d76bf177d332a8873f9e72040a3499c205fa3d7df13d7aa47b217ca3c5d5fe",
+        "bytes": 57032
+      },
+      "Docs/GDD_Appendices/09_Character_Growth_Details.md": {
+        "sha256": "df03e82e80562c515fe831f91c9988e9a1b7aa8e20c4242af3d277ff32eb6bbc",
+        "bytes": 103309
+      },
+      "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md": {
+        "sha256": "4e62566b4132c9bd894aa3434dc6d29dc1fb0a28865075f430bb5db5a4fc4d47",
+        "bytes": 48938
+      },
+      "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md": {
+        "sha256": "e87af0b869253fcd4d592c37f8774b3be8b7ca31f661394ca63b94f691036406",
+        "bytes": 33767
+      },
+      "Docs/GDD_Appendices/18_Technical_Design_Document.md": {
+        "sha256": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+        "bytes": 136871
+      },
+      "Docs/Operations/Continuous_Review_Control.md": {
+        "sha256": "6c8e25a2d10265a71fd58fa012df846ad95da6656056d6dc2093982161f92b99",
+        "bytes": 15577
+      },
+      "Docs/Operations/Continuous_Review_Status.md": {
+        "sha256": "b3589594d91f88107ce6af6eac327fac7d690f765f7ed672c1ddf7615069c0ab",
+        "bytes": 149148
+      },
+      "Docs/StateMachine_Matrix.md": {
+        "sha256": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8",
+        "bytes": 55591
+      },
+      "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": {
+        "sha256": "5706f3340ad23574f4c2df9d2f8b8a72ee15e97df6a6f43764fe2e3d7d7f4061",
+        "bytes": 39350
+      },
+      "RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua": {
+        "sha256": "5f52011da75efb23c8daecf0d32dd88d38d36e15d26ecd9215aed5b0a7ede91b",
+        "bytes": 10474
+      },
+      "RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogic.mlua": {
+        "sha256": "8cabd51b4be06484e7106f95fad0b01efc624dd635fe8e1e8074398041431aab",
+        "bytes": 7105
+      },
+      "RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua": {
+        "sha256": "e99453c6bd054658f70cbbe9fe8eb6eb56a03f5171c74f1d2b5a89c2ef0f1d27",
+        "bytes": 4092
+      },
+      "RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua": {
+        "sha256": "2e3724dc9747558be16b60553f53588c1d1b94b3dc0087c6f9f794b6f9e0cabc",
+        "bytes": 26077
+      },
+      "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua": {
+        "sha256": "db82e2340f65de5c3caf00448dc29d26c956b5d2085640f1c40f6105ed3122f2",
+        "bytes": 32882
+      },
+      "Docs/Operations/Continuous_Review_Contract.md": {
+        "sha256": "0d39c1fec1f6462704309506440cce52a6d32e4d2fece765a323df6bb00edec9",
+        "bytes": 15792
+      },
+      "tools/msw/tests/auto_levelup_replay_review_20260913.json": {
+        "sha256": "344dda3b6373de7c55e52e3d90d31cece49fb2a63edf50c0c8f8a38219a14209",
+        "bytes": 14827
+      },
+      "tools/msw/tests/auto_mixed_job_migration_probe_20260913.json": {
+        "sha256": "643eab156580efdb4c2536c99c29c6a48a502ebacf7eeecbb9c6c7ec34c093cb",
+        "bytes": 53399
+      },
+      "tools/msw/tests/auto_settlement_final_retry_review_20260913.json": {
+        "sha256": "fc832ccb84a1a4a5753474c4c1f2ed85bc072b86f6345f3aa25611f122b49b33",
+        "bytes": 30088
+      },
+      "tools/msw/tests/campaign_revoke_regression.py": {
+        "sha256": "2647b827171f0d7d521bad0629427299c628124eb970cef35826c49810f0f633",
+        "bytes": 15635
+      },
+      "tools/msw/tests/campaign_revoke_review_20260913.json": {
+        "sha256": "0d3f8ff4a815a7acbcc1c28618959ddcf00a06a4aa42df811a4fbc8e6d82bb8d",
+        "bytes": 11071
+      },
+      "tools/msw/tests/engraving_refine_regression.py": {
+        "sha256": "10a142777582916a049b1eb828bbdc9d9c28ff8fc68ce0185590f8943bd31aeb",
+        "bytes": 13219
+      },
+      "tools/msw/tests/engraving_refine_review_20260913.json": {
+        "sha256": "477551e98fb392d986ce4f6fb08dd47583afc7675bcff383b53fd3af091b79a9",
+        "bytes": 12864
+      },
+      "tools/msw/tests/growth_policy_auto_review_20260913.json": {
+        "sha256": "91685e0b330fd4f6520c0fe70fc5ae95c8c686b558fc9c0949c1ad1fb4d1c3a3",
+        "bytes": 13136
+      },
+      "tools/msw/tests/injury_facility_completion_regression.py": {
+        "sha256": "50fc306da2d36f25539ceb99ca1e1b959e704a477b7fa8482b29ebccc40aba5d",
+        "bytes": 15508
+      },
+      "tools/msw/tests/injury_facility_completion_review_20260913.json": {
+        "sha256": "cdd9f871d155f47129314ed58f8dbfded4d3a89ce47542b25f2c4171c68d073c",
+        "bytes": 15659
+      },
+      "tools/msw/tests/injury_remedy_review_20260913.json": {
+        "sha256": "40f729db55c939793751e88819401394a36fb94bf1f203d3280488275de942d0",
+        "bytes": 17905
+      },
+      "tools/msw/tests/inventory_dismantle_regression.py": {
+        "sha256": "f5ffc8e1f6496bee5c09cfed610bf362d4b40b6099f5b1096d7bcbcff56e7e83",
+        "bytes": 12779
+      },
+      "tools/msw/tests/inventory_dismantle_review_20260913.json": {
+        "sha256": "185471d2032e0b411c6fcf2720336f2001261a947abae5b1f52af1f58c769c6e",
+        "bytes": 9812
+      },
+      "tools/msw/tests/levelup_commit_retry_review_20260913.json": {
+        "sha256": "dc73ce1a3f01fb122862f75e4dbe74dedc731508f5d8a62d747c5064613a34df",
+        "bytes": 24163
+      },
+      "tools/msw/tests/mail_working_copy_regression.py": {
+        "sha256": "c714c3dda06a6df105505ce072ebd5abb57d2f50c5008113746f9c9b0a8c43fb",
+        "bytes": 12233
+      },
+      "tools/msw/tests/mail_working_copy_review_20260913.json": {
+        "sha256": "5aa4ff2a260eb438e33a71e678ab3b769a5d6c7f733987c705303ed2de637ad9",
+        "bytes": 5520
+      },
+      "tools/msw/tests/objective_claim_cache_regression.py": {
+        "sha256": "76cef82f53c0778e13daba02b386e3b3de70004825d99e33be191fb3354d99ef",
+        "bytes": 7051
+      },
+      "tools/msw/tests/objective_claim_cache_review_20260913.json": {
+        "sha256": "3c8e12a4a433e4a1f3b33c2991283d5bf78052bd11d2ddbbe116495fbd851b96",
+        "bytes": 4267
+      },
+      "tools/msw/tests/objective_claim_cycle_regression.py": {
+        "sha256": "dd613f73646879d5ab1134766e33deb5ee22b9c4d23ae1225629e38e449d31bb",
+        "bytes": 13062
+      },
+      "tools/msw/tests/objective_claim_cycle_review_20260913.json": {
+        "sha256": "c0c4b8335fe1f1c08b54be076edd627f1df5a4cf22520c7691652c218f270446",
+        "bytes": 10316
+      },
+      "tools/msw/tests/personal_mail_ack_regression.py": {
+        "sha256": "0c3858da2df5d02103aaec435ee0775022a01f5a504608b64e2b819b3f4803f1",
+        "bytes": 11450
+      },
+      "tools/msw/tests/personal_mail_ack_review_20260913.json": {
+        "sha256": "2a1c83869c57a009e345bf32c830c9463c67e3229ac9d6e6b5256584dba8133c",
+        "bytes": 9328
+      },
+      "tools/msw/tests/promotion_accelerator_deadline_regression.py": {
+        "sha256": "ce73c1d15c5d082251bb2a7dc6eb3aea5cba2e6c62e7a3960cbb61542261e5ef",
+        "bytes": 10499
+      },
+      "tools/msw/tests/promotion_accelerator_deadline_review_20260913.json": {
+        "sha256": "f0746c282beebd33515722a737d871caf6e26030dd168bd2d06c92e9a1773132",
+        "bytes": 26931
+      },
+      "tools/msw/tests/release_auto_occupancy_review_20260913.json": {
+        "sha256": "24ad0e7e608c62a56271942b5c67e7b69a3ea8e46dc865dc9e6a2b33b60b82d2",
+        "bytes": 8003
+      },
+      "tools/msw/tests/release_reservation_failure_review_20260913.json": {
+        "sha256": "978a274f5efbd2c599a508997b8c7cf99ec653dc1a3539f2b208915c9f49daec",
+        "bytes": 16341
+      },
+      "tools/msw/tests/skill_fragment_exchange_regression.py": {
+        "sha256": "87970339e75aa2b15f7c8f8eeb0c399c84594e64cc7565feb43aade9746a1109",
+        "bytes": 12679
+      },
+      "tools/msw/tests/skill_fragment_exchange_review_20260913.json": {
+        "sha256": "d1504248c5912d410aab352ead2c6298563c1d21ae352627f30020ca2097d57b",
+        "bytes": 20670
+      },
+      "tools/msw/tests/skill_mastery_spend_review_20260913.json": {
+        "sha256": "49f0170f53af7e64304c81b3c810ad2866070b0d8e32dc3afd67e69ec98059dc",
+        "bytes": 8625
+      },
+      "RootDesk/MyDesk/Character/Application/CharacterMetaApplicationLogic.mlua": {
+        "sha256": "72c02bf7eee1f8a141c3f65c32bf50ed017d3842ad279caeff12a8d79de7adf9",
+        "bytes": 38211
+      }
+    },
+    "status": " M Docs/Architecture_Guide.md\n M Docs/GDD_Appendices/02_DB_Table_Spec.md\n M Docs/GDD_Appendices/09_Character_Growth_Details.md\n M Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md\n M Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md\n M Docs/GDD_Appendices/18_Technical_Design_Document.md\n M Docs/Operations/Continuous_Review_Control.md\n M Docs/Operations/Continuous_Review_Status.md\n M Docs/StateMachine_Matrix.md\n M RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua\n M RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua\n M RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogic.mlua\n M RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua\n M RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua\n M RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua\n?? Docs/Operations/Continuous_Review_Contract.md\n?? tools/msw/tests/auto_levelup_replay_review_20260913.json\n?? tools/msw/tests/auto_mixed_job_migration_probe_20260913.json\n?? tools/msw/tests/auto_settlement_final_retry_review_20260913.json\n?? tools/msw/tests/campaign_revoke_regression.py\n?? tools/msw/tests/campaign_revoke_review_20260913.json\n?? tools/msw/tests/engraving_refine_regression.py\n?? tools/msw/tests/engraving_refine_review_20260913.json\n?? tools/msw/tests/growth_policy_auto_review_20260913.json\n?? tools/msw/tests/injury_facility_completion_regression.py\n?? tools/msw/tests/injury_facility_completion_review_20260913.json\n?? tools/msw/tests/injury_remedy_review_20260913.json\n?? tools/msw/tests/inventory_dismantle_regression.py\n?? tools/msw/tests/inventory_dismantle_review_20260913.json\n?? tools/msw/tests/levelup_commit_retry_review_20260913.json\n?? tools/msw/tests/mail_working_copy_regression.py\n?? tools/msw/tests/mail_working_copy_review_20260913.json\n?? tools/msw/tests/objective_claim_cache_regression.py\n?? tools/msw/tests/objective_claim_cache_review_20260913.json\n?? tools/msw/tests/objective_claim_cycle_regression.py\n?? tools/msw/tests/objective_claim_cycle_review_20260913.json\n?? tools/msw/tests/personal_mail_ack_regression.py\n?? tools/msw/tests/personal_mail_ack_review_20260913.json\n?? tools/msw/tests/promotion_accelerator_deadline_regression.py\n?? tools/msw/tests/promotion_accelerator_deadline_review_20260913.json\n?? tools/msw/tests/release_auto_occupancy_review_20260913.json\n?? tools/msw/tests/release_reservation_failure_review_20260913.json\n?? tools/msw/tests/skill_fragment_exchange_regression.py\n?? tools/msw/tests/skill_fragment_exchange_review_20260913.json\n?? tools/msw/tests/skill_mastery_spend_review_20260913.json\n"
+  }
+}

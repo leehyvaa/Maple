@@ -16,7 +16,14 @@ script ExplorationRunQueryLogic extends Logic
 	method table GetNodeForRun(table run, string nodeId)
 		-- Provides the shared exploration query contract for GetNodeForRun.
 		if run ~= nil then
-			return run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
+			local node = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
+			if node ~= nil and _DimensionalInvasionDomainLogic:IsEroded(run, nodeId) then
+				local eroded = _AsyncSnapshotLogic:CopyValue(node)
+				eroded.eroded = true; eroded.nodeType = "MONSTER"; eroded.resourceSiteKind = "NONE"
+				eroded.encounterId = "DIMENSIONAL_INVASION_MONSTER"
+				return eroded
+			end
+			return node
 		end
 		return _DungeonCatalogLogic:GetNode(nodeId)
 	end
@@ -65,7 +72,10 @@ script ExplorationRunQueryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetEncounterForRun(table run, string encounterId)
-		-- Provides the shared exploration query contract for GetEncounterForRun.
+		-- Supplies the erosion encounter without mutating the frozen authored layout.
+		if encounterId == "DIMENSIONAL_INVASION_MONSTER" then
+			return { encounterId = encounterId, handlerKind = "MONSTER", mobTier = "NORMAL", supplyDelta = 0, traceDelta = 0 }
+		end
 		if run ~= nil then
 			return run.frozenEncounterLayout ~= nil and run.frozenEncounterLayout[encounterId] or nil
 		end

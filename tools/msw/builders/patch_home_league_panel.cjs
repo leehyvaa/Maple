@@ -75,7 +75,7 @@ b.panel(`${HOME}/LeaguePanel`, {
   image_ruid: R.paper,
   color: C.white,
   alpha: 1,
-  text: "탐험대 리그 · 리그 정보를 불러오는 중입니다.",
+  text: "원정대 리그 · 리그 정보를 불러오는 중입니다.",
   text_size: 27,
   text_bold: true,
   // R.paper (Base_Info_01) is a dark navy plate. C.ink on it is the unreadable pairing
@@ -110,7 +110,7 @@ const FALLBACK_EMBLEM_RUID = "3522ebd2050842f5920575404e4fa180";
 
 text(
   `${HOME}/LeaguePanel/HeaderText`,
-  "순위   마크    탐험대                              경기      승점      탐험 성과",
+  "순위   마크    원정대                              경기      승점      탐험 성과",
   {
     anchor: "top-left",
     pos: [26, -58],
@@ -157,19 +157,8 @@ button(`${HOME}/LeagueRechargeButton`, "진행권 충전", {
   font_size: 24,
   color: C.cream,
 });
-// The standing entry point back into the identity screen. The first-play gate opens that screen
-// once per client session; after that this button is how the promise "changeable at any time" is
-// actually reachable. Its caption is a locale key because the presenter never rewrites this label,
-// unlike the two buttons above whose text carries live pass counts.
-button(`${HOME}/LeagueProfileButton`, "ui.profile.017", {
-  pos: [80, -195],
-  rect_size: [220, 88],
-  font_size: 24,
-  color: C.cream,
-});
-b.patchComponent(`${HOME}/LeagueProfileButton`, "MOD.Core.TextGUIRendererComponent", {
-  IsLocalizationKey: true,
-});
+// Profile editing is owned by the small header edit button.
+if (b.find(`${HOME}/LeagueProfileButton`)) b.remove(`${HOME}/LeagueProfileButton`);
 
 b.write("ui/HeadquartersUI.ui", {
   lint: true,
@@ -180,7 +169,6 @@ b.write("ui/HeadquartersUI.ui", {
       LeagueSummaryText: `${HOME}/LeaguePanel`,
       LeagueStartButton: `${HOME}/LeagueStartButton`,
       LeagueRechargeButton: `${HOME}/LeagueRechargeButton`,
-      LeagueProfileButton: `${HOME}/LeagueProfileButton`,
     },
   },
 });

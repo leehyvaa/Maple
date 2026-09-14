@@ -330,7 +330,15 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("LOGIN_WRITE_BUDGET_EXCEEDED")
 			return
 		end
-		if not _AccountLoginHookRegistryLogic:RunLogin(self.Entity) then
+		local owner = self.Entity
+		local canContinue = function()
+			return isvalid(self) and isvalid(owner) and self.LoadComplete and self.LoadSucceeded
+		end
+		local hooksSucceeded = _AccountLoginHookRegistryLogic:RunLogin(owner, canContinue)
+		-- A hook may already have blocked unsafe saves or lost its owner while storage was pending.
+		-- Preserve that terminal outcome instead of reopening readiness or replacing its reason.
+		if not isvalid(self) or not isvalid(owner) or not self.LoadComplete or not self.LoadSucceeded then return end
+		if not hooksSucceeded then
 			self:FailLoad("LOGIN_HOOK_FAILED")
 			return
 		end
@@ -567,6 +575,7 @@ script PlayerDBManagerComponent extends Component
 		log_error("DE-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
 		local retryable = reason == "CATALOG_NOT_READY"
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
+			or string.find(reason, "LEGACY_BATCH_GET_", 1, true) == 1
 		local exhausted = string.find(reason, "1000005", 1, true) ~= nil
 		local maxAttempts = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryMaxAttempts()
 		local retryDelaySeconds = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryDelaySeconds()

@@ -145,11 +145,17 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	method table UseSelectedGrowthSlot(any bridge, table snapshot, table character, string selectedCharacterId, string selectedItemId, table slot, TextGUIRendererComponent statusTextIn)
 		local statusText = statusTextIn
 		-- Performs use selected growth slot within the script's declared authority.
-		if bridge == nil or snapshot == nil or character == nil or slot == nil or slot.usable ~= true then
+		if bridge == nil or snapshot == nil or slot == nil or slot.usable ~= true then
 			return { handled = false }
 		end
 		local kind = slot.kind or ""
-		if kind == "SKILL_STONE" then
+		-- Fragment conversion belongs to the account wallet and has no character target.
+		if kind ~= "DIMENSION_FRAGMENT" and character == nil then return { handled = false } end
+		if kind == "DIMENSION_FRAGMENT" then
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.dimension_exchange_pending")
+			_GameRequestBridgeCharacterLogic:RequestExchangeDimensionFragments(bridge, "ui-dimension-fragment-" .. _UtilLogic:NewGuid())
+			return { handled = true }
+		elseif kind == "SKILL_STONE" then
 			local payload = slot.actionPayload or {}
 			local skillId = payload.skillId or ""
 			if skillId == "" then
@@ -321,11 +327,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean CanAcceleratePromotion(table snapshot, string runningId)
-		if snapshot == nil or runningId == "" then return false end
-		local acceleration = snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionAcceleration or {}
-		local wallet = snapshot.wallet or {}
-		return (acceleration.reductionMs or 0) > 0
-			and (wallet[acceleration.itemId or ""] or 0) >= (acceleration.itemAmount or 1)
+		-- Promotion accelerator use has been removed.
+		return false
 	end
 
 	@ExecSpace("ClientOnly")

@@ -293,11 +293,15 @@ script GrowthApplicationLogic extends Logic
 			if refundStones > 0 then
 				local credited = inventory:AddStackableOnce(clientActionId .. ":masteryRefund",
 					_SkillMasteryProgressPolicyLogic:GetStoneItemId(), refundStones, inventory:GetData().dataVersion)
-				result.masteryRefundStones = credited.ok and refundStones or 0
-				if not credited.ok then
+				if credited == nil or credited.ok ~= true then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 					log_error("DE-SKILL MASTERY_REFUND_CREDIT_FAILED character=" .. tostring(characterId)
-						.. " code=" .. tostring(credited.code))
+						.. " code=" .. tostring(credited ~= nil and credited.code or "INVENTORY_GRANT_FAILED"))
+					return self:Result(owner,
+						{ ok = false, code = credited ~= nil and credited.code or "INVENTORY_GRANT_FAILED" },
+						versionBefore)
 				end
+				result.masteryRefundStones = refundStones
 			end
 			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)

@@ -4,7 +4,7 @@
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
 > 최종 갱신: 2026-09-11 (전투 문서 통합·현행 계약 대조)
-> 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
+> 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 던전 규모별 13·18·21노드 그래프를 사용하며, 신규 자동 탐험은 행동별 저장·확정 전투 재생을 거쳐 진행하고 수동 인계를 지원한다. 완료 아카이브의 결정 trace 요약 재생은 별도 경로다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 > mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
 ## 0. 문서 목적과 최종 결정
@@ -30,7 +30,7 @@
 | 직접 조작형 확장 전투 | 별도 콘텐츠로 승인할 때만 AttackComponent → HitComponent → HitEvent 적용 |
 | 실시간 격리 | 향후 live/co-op 콘텐츠에만 Instance Room 검토 |
 | UI | UIBuilder로 작성한 .ui + ClientOnly UI Logic |
-| 리플레이 | 세션 이벤트 재생·요약 저장, 챔피언십은 키 사전 코덱과 원자 분할 아카이브(§18.3) |
+| 리플레이 | 미확인 탐험 전투의 영속 기록·재접속 재생, 자동 진행·대형 정산의 분할 저장(§18.4), 챔피언십은 키 사전 코덱과 원자 분할 아카이브(§18.3) |
 | 검증 | Maker refresh → build logs → play → positive runtime logs → stop |
 
 현재 “수동 Run”은 플레이어가 노드와 행동을 선택하고 진행을 승인한다는 뜻이다. 전투 중 캐릭터를 직접 조작한다는 뜻이 아니며, 수동 Run의 전투도 동일한 20Hz headless 판정과 Client replay를 사용한다.
@@ -479,15 +479,15 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 | Characters | 캐릭터 인스턴스·성장·상태 | 필요 시 분할 |
 | Resources | 재화·AppliedOperationIds | 4KB 안팎 |
 | Squads | 정규 소대 1개·리그 전용 편성·자동 탐험 연결·구형 특수편성 호환 데이터 | 24KiB 경고 / 30KiB 상한 |
-| ActiveRun | 계정당 수동 Run 1개·version·bounded replay. 자동 Run은 저장하지 않음 | 160KiB 경고 / 192KiB 상한 |
+| ActiveRun | 계정당 수동 Run 1개·version·미확인 전투 참조. 자동→수동 인계 후에도 같은 runId 사용 | 160KiB 경고 / 192KiB 상한 |
 | Inventory | 장비·소비·잠금·기간·pendingEngravingChoice | 64KiB 경고 / 128KiB 상한 |
-| PendingJobs | 소대별 자동 탐험(전략·결과 DTO)·시설 수명주기 잡·이적시장 outbox·AppliedOps | 48KiB 경고 / 64KiB 상한 |
+| PendingJobs | 소대별 자동 탐험(전략·진행 체크포인트·미확인 전투·전환 예약·결과 참조)·시설 수명주기 잡·이적시장 outbox·AppliedOps | 48KiB 경고 / 64KiB 상한 |
 | RunHistory | 최근 N개 bounded ring | bounded |
 | QuestProgress | 퀘스트 진행·주기·보상 수령 | bounded |
 | AchievementProgress | 업적 진행·주기·보상 수령 | bounded |
 | GeneralMail | 일반·전역 우편·읽음·수령 상태 | bounded |
 | GameplayFactOutbox | commit 이후 전달할 bounded gameplay fact | bounded |
-| League | 탐험대 리그 시즌·순위·고정 로스터·진행권·pendingMatch·pendingSettlement | bounded |
+| League | 원정대 리그 시즌·순위·고정 로스터·진행권·pendingMatch·pendingSettlement | bounded |
 
 공식 API 제약:
 
@@ -512,7 +512,7 @@ UserEnter
   → 모든 domain Component hydrate/의미 검증 → 최종 codec 인코딩 및 크기 검증
   → 변경된 bootstrap key만 한 번의 TransactSetAndWait로 저장
   → LoadComplete / LoadSucceeded = true (hydrate 완료)
-  → Run lock 복구 저장 → 순서가 정해진 로그인 훅 실행
+  → Run lock 복구 저장 → 시작 전·각 훅 완료 뒤 로드 성공·유효성을 확인하며 순서대로 실행
   → autosave 타이머 준비 → RequestReady = true (외부 요청 허용)
 
 플레이 중
@@ -527,6 +527,10 @@ UserLeaveEvent
   → 남은 dirty key를 다시 수집하여 최종 저장
   → 대기 timeout·저장 실패를 기록 (강제 종료 시 저장 보장을 뜻하지 않음)
 ~~~
+
+위 로그인 성공 경로는 훅이 로드 상태를 실패로 바꾸면 즉시 중단한다. `RunLogin(owner, canContinue)`의 조건 함수는 DBManager가 제공하므로 Registry는 저장 Component나 개별 Application에 의존하지 않는다. `BlockUnsafeSaves` 이후에는 원래 terminal 실패를 유지하고 뒤 훅·autosave 등록·LOAD_OK를 실행하지 않는다.
+
+`FailLoad`의 제한 재시도는 현재 ProfileCode 주소의 `BATCH_GET_*`와 구주소 이관의 `LEGACY_BATCH_GET_*`에 동일하게 적용한다(다음 페이지 조회 포함). `1000005` 크레딧 소진은 재시도하지 않으며, 시도 상한·대기 비활성화·타이머 예약 실패의 종료 처리를 유지한다. 부분 계정·payload 해석·bootstrap 저장 오류는 이 읽기 재시도 대상이 아니다.
 
 금지:
 
@@ -595,7 +599,7 @@ Settlement:<runId> load
 
 ## 10. 장기 작업
 
-스카우트·치료·승급 대기에 영구 worker를 사용하지 않는다. 자동 탐험은 예약 완료 시각 없이 즉시 CLAIMABLE로 생성하고 결과 계산을 요청하므로 아래 장기 대기 흐름에 포함하지 않는다.
+스카우트·치료·승급 대기에 영구 worker를 사용하지 않는다. 자동 탐험은 예약 완료 시각 없이 RUNNING으로 생성하고 인증된 요청마다 한 행동을 확정하므로 아래 장기 대기 흐름에 포함하지 않는다. 미확인 전투 및 접속 종료 시 저장 지점에서 대기한다.
 
 ~~~text
 start
@@ -623,7 +627,7 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 일반 수동·자동 탐험 공용 에너지·재화·차원 결정 상점/원정 보급 편의권·월정액 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 일반 자동 탐험은 수동 탐험과 같은 에너지 원장을 사용한다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 일반 수동·자동 탐험 공용 에너지·재화·차원 결정 상점/원정대 보급 편의권·월정액 상태와 계정 오디오 설정(`audioSettings`: master/bgm/sfx), 계정 표시 설정(`displaySettings`: schemaVersion/reducedMotion)은 현재 `Resources` stable key 안의 bounded 하위 구조다. 접근성 값은 `audioSettings`에 섞지 않는다. 일반 자동 탐험은 수동 탐험과 같은 에너지 원장을 사용한다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
@@ -672,10 +676,11 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 - 교관 스냅샷은 정비하기 목록·상세 표시를 위해 은퇴 당시 대원 이름과 원본 대원 ID를 함께 보존한다.
 - claim에서만 캐릭터 생성·부상 회복·승급 효과를 적용한다.
 
-### 11.6 차원 결정 상점·원정 보급·차원 결정 충전
+### 11.6 차원 결정 상점·원정대 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 차원 결정 상점은 MSW 월드샵에서 충전한 `dimension_crystal`, 원정 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·승급 가속권·전승 보조제·외형 변경권을 제공한다.
+- 차원 결정 상점은 `dimension_crystal`, 원정대 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·전승 보조제·외형 변경권을 제공한다.
+- `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치로 1개를 획득하거나 창고에서 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
 - 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
 - WorldShop 콜백은 현재 판매 상태를 조회하기 전에 영구 영수증과 기존 지급 결과를 대조한다. MonetizationCatalogLogic은 disabled CHARGE 정의를 PaidShopProductById에 보존하되 일반 판매 목록에는 노출하지 않는다. 미지의 SKU는 거절하며, 기존 SKU ID를 재사용하거나 과거 지급 수량을 변경하지 않는다.
@@ -727,7 +732,7 @@ snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 ~~~text
 CREATING
   ├─ manual → ACTIVE_WAITING_INPUT ↔ ADVANCING
-  └─ auto → CLAIMABLE → SIMULATING
+  └─ auto → RUNNING → 행동별 확정/전투 재생 확인 → CLAIMABLE → SIMULATING(확정 결과 정산)
 
 ADVANCING
   ├─ ACTIVE_WAITING_INPUT
@@ -744,9 +749,9 @@ SETTLING → SETTLEMENT_BLOCKED | COMPLETED
 
 불변식:
 
-- terminal 상태에서 새 명령을 받지 않는다.
+- terminal 상태에서 새로운 탐험 행동을 받지 않는다. 종료 후 남은 전투 재생 ACK·결과 조회·정산은 별도 허용 경계다.
 - 수동 입력은 ACTIVE_WAITING_INPUT 또는 해당 PENDING choice에서만 받는다.
-- 성공한 외부 요청마다 version을 정확히 1 증가시킨다.
+- 상태를 변경해 commit한 요청은 해당 도메인 version을 1 증가시킨다. 조회·중복 확인·대기 중 AUTO_STEP처럼 상태가 바뀌지 않은 성공 응답은 version을 올리지 않는다.
 - PENDING_SETTLEMENT 뒤 simulation 상태를 바꾸지 않는다.
 - business workflow에는 StateComponent 대신 서버 property와 guarded transition을 쓴다.
 
@@ -767,6 +772,11 @@ SETTLING → SETTLEMENT_BLOCKED | COMPLETED
 | OPEN_REST_PORTS | open tick | port 활성 |
 | CLOSE_DUNGEON | timeout | 남은 팀 retire |
 | RESOLVE_BOSS_TICK | boss active | combat delta |
+| ACK_BATTLE_REPLAY | 소유 run·version·pendingBattle ID 일치 | 전투 대기 참조 해제, 결과 재적용 없음 |
+| AUTO_LOAD | 소유 job ID·squadId 일치 | 저장된 자동 상태 또는 인계된 수동 Run 조회 |
+| AUTO_STEP | RUNNING, 미확인 전투 없음, 서버 다음 행동 시각 경과 | 다음 탐험 행동 저장·공개 |
+| AUTO_ACK_REPLAY | 현재 미확인 battleId 일치 | 확인 위치 저장 후 다음 전투·인계·정산으로 진행 |
+| AUTO_TAKEOVER | 다른 활성 수동 Run 없음 | 전투 확인 대기 예약 또는 미종료 Run 원자 인계 |
 
 action type은 허용 목록으로 dispatch한다. client가 보낸 함수명, 비용, 결과를 사용하지 않는다.
 
@@ -826,18 +836,20 @@ return delta + version
 
 ### 12.9 환경
 
+`ManualExplorationRunDomainLogic.AdvanceDungeonTick`의 순서는 다음과 같다.
+
 ~~~text
-expire temporary effects
-→ open/consume escape ports
-→ closure warning
-→ node/edge closure
-→ collapse displacement
-→ supply/hazard
-→ alliance expiry
-→ terminal check
+elapsedTicks + 1
+→ UpdateDungeonGlobalClocks (폐쇄·보스 세션 시계, TIMEOUT이면 즉시 반환)
+→ 활동 가능 소대 게이지 충전
+→ 소대 기동력 효과 만료
+→ 교전 중이 아닌 히든/차원 침략자 보스 게이지 충전
+→ DimensionalInvasionDomainLogic.Advance
 ~~~
 
-같은 tick 후보는 stable ID로 정렬한다.
+`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 1%로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
+
+침식은 불변 `frozenNodeLayout`을 수정하지 않고 `GetNodeForRun`의 `MONSTER` 기능으로 덮어쓴다. 침식된 노드의 자원·휴식·사건·탈출 기능은 사라지며 보스 처치 후에도 확산한다. 폐쇄 제한시간과 침략 시작·침식 시계는 독립적이다. 플레이어 이동 왜곡은 없으며, 게이지 대기·시뮬레이션 중 차원 침략자 보스 전투가 열리면 대기 명령 실행보다 `REPLAY` 정지점을 우선한다.
 
 ## 13. 자동 탐험 AI
 
@@ -877,6 +889,10 @@ ForcedRuleChain
 - 유일한 port가 곧 닫히면 survival 우선
 
 DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유만 보존한다.
+
+`AutoExplorationDecisionLogic.TickStrategyPlan`은 한 소대의 한 번의 판단 동안 간선 인덱스와 출발 노드 기준 경로 테이블을 공유합니다. `FinishBtTick`은 명령과 진단을 확정한 뒤 `ClearDecisionCaches`로 판단용 캐시를 폐기하며, 이후 조우와 다음 소대의 경로 조회는 현재 위치·상태·통로를 기준으로 계산합니다. 이 캐시 정리 자체는 전략 목표를 삭제하지 않습니다. 다만 수동 탐험 라이벌의 `SupportTryReuseNpcStrategyObjective`는 pending 객체가 있으면 목표를 지우고 전체 전략을 재평가하며, 현재 정상 초기화·명령 적용 뒤의 `{kind="NONE"}`도 차단합니다. 이 조건만 완화하면 미발견 경로·생존 판단을 건너뛸 수 있으므로 목표 재사용 활성화는 별도 보류 사항입니다.
+
+수동 탐험 라이벌의 `SupportAdvanceNpcPartyStep → SupportNormalizeNpcStrategyDecision → ApplyCommand` 경로는 `USE_CENTRAL_GATE`·`OPEN_REST_PORTS`·`EMERGENCY_ESCAPE`·`ROUT`·`WATCH_REST`를 그대로 전달하고, `ENCOUNTER_CHOICE`는 선택 인자까지 유지합니다. 이 명령들은 잔류 `nodeId`·`targetNodeId` 때문에 이동이나 대기로 바뀌지 않으며 이전 이동 목표를 지웁니다. `MOVE_PARTY`의 인접 첫걸음 변환과 기존 `REST → USE_NODE` 별칭은 유지합니다. NPC의 종료는 플레이어가 계속 ACTIVE인 탐험 전체를 종료시키지 않습니다. 검증 범위와 재검토 조건은 [NPC 명령 정규화 완료 기록](../Operations/Reviews/2026-09-13/NPC_Command_Normalization_Review_20260913.md)에 있습니다.
 
 ## 14. 전투
 
@@ -1193,7 +1209,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | 탐험하기 | 정규 소대 1개 현황 → 던전 선택 → 수동/자동 방식 선택 |
 | 수동 노드맵 | 규모별 그래프, 대원 marker 이동, 발견 정보와 경쟁 소대 표시 |
 | 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |
-| 정산·자동 결과 | 결과 수령, 취소, 재접속 복구와 원정 지도 복귀 |
+| 정산·자동 결과 | 확정 결과 수령, 미확인 전투 우선 재생·재접속 복구와 탐험 지도 복귀. 신규 live 작업은 수동 전환, 기존 비-live 작업만 취소 호환 |
 | 전투 리포트 | 서버 확정 자기 소대 통계, 공개된 보스 기여도, 결과 기반 상황 조언 |
 | 규칙 도감 | 수동 탐험 맵 헤더 던전명 배지 오른쪽 [도움말] 진입, 데이터 기반 주제 목록·상세·관련 주제와 원래 화면 복귀 |
 
@@ -1227,7 +1243,10 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 14×14 무광 주황색 점 표시, source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 `HeadquartersUI.ui`의 해당 버튼 아래 `NotificationBadge` 자식으로 오른쪽 위 8px 안쪽에 배치한다. 버튼과 상위 화면의 Enable·CanvasGroup 페이드·렌더 순서를 상속하므로 전환 중에도 버튼과 같은 시점에 사라진다. 별도 좌표 추적·전환 완료 후 숨김은 사용하지 않으며, 기존 `NotificationBadgeGroup.ui`는 자식 없는 비활성 루트다.
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
-- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 자동 선택된 출정 소대에서 던전·대원 3명 선택 후 수동 탐험 진입까지 10단계로 안내한다. 클릭 자체가 아니라 스카우트·원정 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
+- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 자동 선택된 출정 소대에서 던전·대원 3명 선택 후 수동 탐험 진입까지 10단계로 안내한다. 클릭 자체가 아니라 스카우트·탐험 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
+
+신규 계정은 최초 bootstrap에서 `Resources.introPending=true`로 시작한다. 성공한 `Load` 이후 메인 HOME 전환이 끝나면 `DungeonDialogUILogic`이 `OPEN_DIALOG/INTRO`를 한 번 요청한다. 인트로 시작 응답을 보내기 전에 서버 `DialogFlowLogic`이 같은 Resources 저장 경로로 플래그를 false로 저장하며, 저장 실패 시 표시를 진행하지 않고 다음 접속에서 재시도한다. 필드가 없는 기존 계정은 자동 재생하지 않는다. 인트로 대기·표시 동안 튜토리얼 강조를 숨기고 닫기·건너뛰기·대화 완료 후 기존 진행을 이어간다. 메인 `GuideButton`은 제거한다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 메인으로 돌아와 같은 인트로를 다시 열며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
+
 - `UITransitionRouteData.loadingMode`는 `NONE`/`DATA`/`SCENE`의 호환 필드입니다. 현재 등록 route는 로컬 페이드가 우선하므로 이 필드로 일러스트를 켜거나 팁을 회전시키지 않습니다. `IllustratedLoadingLogic`은 최초 실행 시 5개 테마 중 무작위로, 확정된 수동·자동 탐험 출발 시 선택 테마로 시작합니다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. `LoadingScreenData`의 이미지와 `LoadingTipData`의 COMMON/테마 풀을 읽고 풀부터 50:50으로 선택한 뒤 내부에서 균등하게 한 팁을 고릅니다. 탐험은 이미지 준비 이후 최소 4초와 콘텐츠 완료를 모두 기다리고, 최초 실행에는 인위적 4초 대기가 없습니다. 진행 바는 시간·준비 상태 기반의 연출 진행률이며 실제 다운로드/RPC 완료율이 아닙니다. 준비 전에는 100%를 표시하지 않고 목적지 전환 후 공개하며 실패/30초 timeout에는 오버레이를 해제합니다. 일반 화면의 데이터 로딩은 각 화면 내부의 LoadingOverlay가 맡습니다.
 - `AudioCueLogic`은 `AudioCueData`를 통해 cue별 priority·concurrency·cooldown·occupancy·volume·loop 허용 정책을 적용한다. 일회음과 loop를 같은 concurrency group으로 계산하고 shared RUID의 파괴적 선점은 거부한다. BGM은 `Master × BGM × track`, SFX는 `Master × SFX × cue`로 계산하며 계정 음량은 `Resources.audioSettings`에 원자적으로 저장한다. 감소 모션은 별도 `Resources.displaySettings`다. 설정 application·클라이언트 persistence·본부 설정 렌더링은 각각 별도 Logic이 소유한다.
 - 본부 UI facade는 UUID와 공개 콜백만 유지한다. 내부 화면 전환·상태·히스토리는 `HeadquartersNavigationSupportLogic`, 설정 렌더링(언어·오디오·감소 모션)은 `HeadquartersSettingsSupportLogic`, 이벤트 연결 수명은 `HeadquartersLifecycleSupportLogic`, 챔피언십 상태 문구 조립은 `HeadquartersChampionsPresenterLogic`으로 분리한다.
@@ -1251,6 +1270,8 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 | Live cue | session memory | VFX/SFX용 event |
 | Run summary | UserDataStorage | 시작·핵심 결정·결과 |
 | Recent replay | session 또는 bounded JSON | 제한 핵심 event |
+| Pending exploration battle | ProfileCode UserDataStorage | 수동 `battle-replay:*` 또는 자동 전투 이력 체크포인트. 결과 공개 전 저장, 재접속 시 동일 기록 재생 |
+| Live auto checkpoint / settlement archive | ProfileCode UserDataStorage | `PendingJobs`의 진행 참조, 별도 전투 이력, 큰 `auto-snapshot:*`의 manifest와 분할 본문(§18.4) |
 | Championship archive | 공유 GlobalDataStorage + bounded byte cache | 서버 확정 리플레이를 사전 코덱으로 저장하고 viewer별로 투영(§18.3) |
 | Full per-tick | native 범위 밖 | 필요 시 외부 별도 설계 |
 
@@ -1277,6 +1298,19 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 - manifest의 byte 수와 `HashV1(7919, encoded)`는 **저장한 바이트열의 재결합 검증**에만 쓴다. 별도로 JSON을 재직렬화한 결과의 동일성·시뮬레이션 결정성·보안 서명을 증명하는 값이 아니다. BatchGet의 모든 페이지를 읽는다. 동시 덮어쓰기로 조각 누락·체크섬 불일치가 생기면 `LoadChampionshipReplay`가 `ReadChampionshipReplayOnce`를 통해 manifest부터 다시 조회한다. `ReplayReadAttemptMax=3`은 최초 시도를 포함한 한도다. 정상 조회와 일반 저장소·페이지 오류에는 재시도를 추가하지 않는다. 3회 후에도 불일치하면 retryable 실패를 반환하고 캐시하지 않는다.
 - 읽기 캐시는 Lua 객체 그래프 대신 직렬화 문자열을 보관한다. FIFO 항목 수는 기존 `SIMULATION_CACHE_MAX`, 전체 문자열 예산은 2 MiB다. 반환 table은 요청마다 분리되고, 덮어쓰기·삭제·종료 시 캐시를 무효화한다. 2 MiB는 캐시 문자열의 합계로, 일시적인 디코딩 메모리나 프로세스 전체 메모리의 상한은 아니다.
 - Maker에서는 동일 포맷·조각 reader를 프로세스 메모리로 시험한다. Maker 메모리의 성공은 published DataStorage 내구성 증거가 아니며, 실제 저장 및 인스턴스 간 전달은 별도 검증한다. 공개 리플레이의 viewer 정보 필터는 복원 이후 기존 경계에서 계속 적용한다.
+
+### 18.4 탐험 전투 확정·자동 체크포인트
+
+- `ExplorationBattleReplayPersistenceLogic`은 수동 전투 결과 공개 전에 재생 기록을 저장하고, `ActiveRun.run.pendingBattle` 참조와 HP·화물을 같은 commit으로 확정한다. ACK 성공 후 재생 원문을 삭제한다. 재접속은 미확인 기록을 처음부터 재생하며 같은 시드로 전투를 다시 계산하지 않는다.
+- `LiveAutoExplorationApplicationLogic`은 출발 시 `RUNNING` 세션을 만들고 `AUTO_STEP`마다 서버 탐험 행동 하나를 저장한다. 내부 전투 tick마다 저장하는 구조가 아니다. 다음 STEP의 서버 최소 간격은 1000ms, 정상 클라이언트 요청 간격은 응답 후 1.25초다. 미확인 전투·화면 이탈·접속 종료 중에는 다음 행동을 진행하지 않는다.
+- `SaveSession`은 전투 이력을 별도 `battleReplayCheckpoint`로 저장하고 새 전투가 없는 행동·ACK에서 참조를 재사용한다. `LoadSession`은 저장된 작업 ID와 전투 개수를 대조해 이력을 복원한다. 기존 인라인 이력은 읽은 뒤 다음 변경 저장에서 분리한다.
+- `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약한다. 확인 후 미종료 탐험의 `PendingJobs` 제거·`ActiveRun`·`Characters`를 함께 commit하고, 리그는 `League.pendingMatch.progressMode`와 수동 시작 action 연결까지 포함한다. 같은 ID·HP·보급·화물·게이지·입력을 유지하며 진행권·에너지를 다시 소비하지 않는다. 다른 활성 수동 Run이 있으면 거절하고 종료된 자동 Run은 자동 정산한다.
+- 신규 live 작업의 claim은 완료 체크포인트에서 정산 결과를 만들며 탐험을 재시뮬레이션하지 않는다. 기존 비-live 작업과 챔피언십의 일괄 계산 경로는 유지한다.
+- 작은 자동 정산 기록은 기존 단일 `auto-snapshot:*` 값을 사용한다. 큰 기록은 `AutoSnapshotRetentionLogic`이 같은 키에 schemaVersion=3 manifest를 저장하고 원문은 schemaVersion=1 봉투 안에서 분할 저장한다. 조회 반환 형식은 기존 상세와 같다. 정확한 키·바이트 한도·청크 검증·삭제 순서는 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
+
+### 18.5 재생 확인 실패 복구
+
+자동 UI는 요청 대기 중 전환 의도와 완료된 전투 ACK를 보존한다. 실패·시간 초과 시 STEP을 멈추고 2/4/8초 뒤 최대 3회 `AUTO_LOAD`로 서버 상태를 재조회한다. 같은 전투 확인이 남았으면 ACK를 다시 보내며, 조회 성공만으로 실패 횟수를 초기화하지 않는다. 수동 ACK 실패는 상세 조회로 저장 기록을 다시 연다. 화면 소유권·재시도 종료 조건은 [부록 16](16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속), 전이표는 [StateMachine Matrix](../StateMachine_Matrix.md#확정-전투-재생-및-live-자동-탐험)를 따른다.
 
 ## 19. 보안
 
@@ -1336,6 +1370,9 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 | Room 이동 실패 | Static Room 유지, rollback/retry |
 | DataSet row 오류 | 시작 차단 + error log |
 | Replay version 불일치 | summary만 표시 |
+| 탐험 전투 중 종료 | 저장된 미확인 전투를 처음부터 재생, ACK까지 다음 행동·정산 보류 |
+| 자동 수동 인계 응답 유실 | AUTO_LOAD에서 같은 job ID·소대·소유자의 transferredFromAuto ActiveRun 복구 |
+| 자동 체크포인트 누락·크기 초과 | 진행 실패를 반환하고 임의 재계산·기록 절삭으로 복구하지 않음 |
 
 ## 22. 테스트와 Maker 검증
 
@@ -1357,6 +1394,9 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 TestRunner는 Maker play에서만 실행되도록 guard한다.
 
 정상 서버 시작의 `ProjectReadinessLogic:EnsureReady()`는 Catalog·registry·basis-points·콘텐츠 검증을 유지하고 전체 시뮬레이션 fixture는 실행하지 않는다. QA는 Maker의 Server 컨텍스트에서 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`를 명시 호출하여 기존 `RunDomainFixtures()` 전체를 실행한다. `DE-TEST READINESS_DIAGNOSTICS_BEGIN trigger=EXPLICIT`과 반환 결과·하위 fixture 로그를 함께 확인한다. QA는 서버 시작 시간 측정과 분리하며, 로컬 Lua 회귀 시험은 Maker 빌드·플레이를 대체하지 않는다.
+
+Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+
 
 ### 22.2 필수 루프
 
@@ -1397,11 +1437,11 @@ stop
 ## 23. 현재 제품 구현 기준
 
 - 신규 로그인 → 시작 캐릭터 3명 자동 지급 → 정규 소대 1개와 원정대 운영실 진입
-- 계정당 수동 탐험 1개, 소대별 자동 탐험 저장·취소·완료·재개
+- 계정당 수동 탐험 1개, 소대별 자동 탐험의 행동별 저장·전투 확인·수동 인계·완료·재개(기존 비-live 작업만 취소 호환)
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
-- 성장·장비·시설·자동 AI·이적시장·우편함·연맹·탐험대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정 보급 도메인
+- 성장·장비·시설·자동 AI·이적시장·우편함·연맹·원정대 리그·챔피언십·시즌 혜택·차원 결정 상점/원정대 보급 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
 모든 기능 변경의 종료 조건은 Stop → Refresh → build log → Play → runtime log → 실제 화면 상호작용 → Stop이다.
@@ -1449,23 +1489,24 @@ stop
 |---|---|
 | RequestLoad | load gate를 통과한 서버 cache 반환, 반복 DataStorage read 금지 |
 | RequestSetSquad | 단일 일반 탐험 소대의 대원 lock·expectedSquadVersion 검증 |
-| RequestStartRun | 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
+| RequestStartRun | 사전 검증 후 `PreserveClaimedRunBeforeDispatch`로 이전 CLAIMED run에 연결된 미확인 리그 결과를 먼저 복구·저장. 실패 시 기존 완료 run 유지. 이후 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
 | RequestChooseNode | 이전 Client 호환용으로만 받고 실제 canonical `MOVE_PARTY` command 검증 경로에 위임 |
-| RequestManualCommand | ProfileCode + runId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 진행. 첫 행동 전 `CANCEL_RUN`은 충전·잠금·ActiveRun을 원자 복구 |
+| RequestManualCommand | ProfileCode + runId/jobId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 또는 AUTO_LOAD/STEP/ACK_REPLAY/TAKEOVER 처리. 수동 ACK_BATTLE_REPLAY는 미확인 전투만 해제. 기존 자격을 충족한 첫 행동 전 CANCEL_RUN은 에너지·잠금·ActiveRun을 원자 복구 |
 | RequestStartAutoExploration | 대상 소대 lock·던전·전략 검증 후 `PendingJobs`에 소대별 자동 탐험 Job 저장 |
-| RequestCancelAutoExploration | 취소 가능한 자동 탐험 Job을 보상·완료 기록 없이 출전 전 상태로 복구 |
-| RequestClaimResult | FINISHED_UNCLAIMED 수동 탐험을 idempotent 정산하고, 같은 모드의 리그 pendingMatch가 있으면 `SettleMatch`를 한 번 호출 |
-| RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환 |
-| RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 `progressMode`를 고정. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 저장된 모드로 재개 |
+| RequestCancelAutoExploration | 신규 live 작업은 AUTO_TAKEOVER_REQUIRED로 거절. 기존 비-live 작업만 취소 자격에 따라 보상·완료 기록 없이 출전 전 상태로 복구 |
+| RequestClaimResult | 미확인 전투가 없는 FINISHED_UNCLAIMED 수동 탐험을 정산하며 저장된 CLAIMED 완료 결과의 중복 요청도 수용. claim 성공 뒤 `SettleMatch`가 같은 MANUAL pendingMatch의 식별을 검증하고, 기존 공개 run 투영과 저장된 COMPLETE cargo로 성과 점수를 반영 |
+| RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환. GetLeagueEntry만 열린 수동 경기와 일치하는 저장된 CLAIMED·COMPLETE cargo로 결산 대기를 먼저 복구; HOME GetLeague는 복구하지 않음 |
+| RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 자동→수동 인계까지 반영한 현재 저장 모드로 재개 |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
 | RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |
 | RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 운영자 권한을 검증하고 등록된 개발/QA 허용 커맨드(`tutorialreset`, `leagueticket`) 실행 및 후보 목록 반환 |
-| RequestClaimAutoExploration | 완료된 자동 탐험 Job을 idempotent 정산하고, 같은 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch`를 한 번 호출 |
+| RequestClaimAutoExploration | 신규 live 작업은 종료·모든 전투 확인 후 확정 체크포인트를 정산. 기존 비-live 작업은 종전 계산·정산 경로 사용. 멱등 정산 후 같은 AUTO 모드의 리그 pendingMatch가 있으면 `SettleAutoMatch` 호출 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
 | RequestClaimFirstEscapeReward | 계정당 1회 pending offer의 허용 스킬석 세 후보 중 하나를 원자 지급 |
 | RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 분해식 적용 |
-| RequestAcceleratePromotionJob | 진행 중 승급 Job을 승급 가속권 1개당 6시간 단축 |
+| RequestExchangeDimensionFragments | 서버가 파편 100개 차감·결정 1개 지급을 Resources UoW로 처리하고 operation ID로 중복 차단. Character bridge 소유권·rate 정책을 통과해야 실행하며 저장 실패 시 두 잔액·receipt를 함께 복구. 캐릭터 선택 불필요, 중복 요청은 현재 자원 버전 반환 |
+| RequestAcceleratePromotionJob | 폐지된 요청. FEATURE_DISABLED를 반환하며 재화를 소비하지 않음 |
 
 모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 스카우트·성장·장비·시장·우편·연맹·시즌 RPC도 같은 Bridge와 검증 순서를 사용한다.
 
@@ -1492,13 +1533,14 @@ stop
 - encounter.resolved
 - alliance.activated
 - alliance.expired
-- dungeon.collapse_triggered
 - dungeon.closure_warning
 - boss.combat_started
 - boss.defeated
 - party.escaped
 - party.retired
 - run.finished
+
+차원 침략의 현재 관측 지점은 진단 로그 `DE-INVASION START`, `DE-INVASION ERODED`, `DE-INVASION BOSS_DEFEATED`, `DE-INVASION FRAGMENT_DROP`, `DE-INVASION CARGO_LOST`다. 이 표기를 영속 이벤트 버스나 저장된 event ID로 해석하지 않는다.
 
 ### 26.2 Combat event
 
@@ -1776,7 +1818,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 시작 캐릭터 3명 | Characters payload | first login default·중복 지급 없음 |
 | 일반 탐험 소대 1개·3명 + 리그 별도 3명 편성 | Squads payload | 편성·대원 lock·3→1 구형 저장 migration·LEAGUE 보정 |
 | 수동 1개·자동 소대별 | ActiveRun + PendingJobs | 동시 제한·취소·재접속 복구 |
-| 탐험대 리그 수동·자동 선택 | League.pendingMatch + ActiveRun/PendingJobs | 진행권 중복 소모 없음·모드 고정 재개·반대 모드 claim 무효·수동 run 불일치 차단 |
+| 원정대 리그 수동·자동 선택 | League.pendingMatch + ActiveRun/PendingJobs | 진행권 중복 소모 없음·저장 모드로 재개·자동→수동 인계 시 모드와 run을 원자적으로 변경·현재 모드와 다른 claim 무효·수동 run 불일치 차단 |
 | 13·18·21노드 | UserDataSet | 규모별 node·edge validator |
 | 총 4·6·8개 경쟁 소대 | 공개 snapshot + 생성 소대 | 외곽 시작점·중앙 보스·개인정보 비노출 |
 | 등급·테마별 다수 몬스터 | headless encounter snapshot | 일반 후보 풀 최소 2종·복수 적 배치 |
@@ -1954,7 +1996,7 @@ SpawnByModelId parent는 nil이 아니다.
 4. 빈 RUID·중복 키·끊긴 참조를 콘텐츠 검증기가 차단하도록 유지한다.
 5. Stop → Refresh → build log → Play → runtime log → 실제 화면 순서로 검증한다.
 
-`map01`은 기존 가져오기 맵의 지형·장식을 제거한 최소 실행 맵이다. MapLayerComponent와 TileMapComponent는 없으며 단색 Background와 SpawnLocation만 맵 루트 아래에 둔다. 탐험대 조우·채광 장면은 ManualExplorationUI의 ActivityRoot에서 표시한다.
+`map01`은 기존 가져오기 맵의 지형·장식을 제거한 최소 실행 맵이다. MapLayerComponent와 TileMapComponent는 없으며 단색 Background와 SpawnLocation만 맵 루트 아래에 둔다. 원정대 조우·채광 장면은 ManualExplorationUI의 ActivityRoot에서 표시한다.
 
 ## 38. 씬 객체 소유권과 계층
 
@@ -2005,9 +2047,13 @@ SpawnByModelId parent는 nil이 아니다.
 
 저장 Component 13종은 `GetData()` 읽기 캐시와 `CreateWorkingCopy()` 변경 사본을 구분한다. 완료된 사본은 `ReplaceData()`로 게시하며, rollback은 migration 없는 `RestorePayload()`로 원래 JSON과 캐시를 복구한다. 다중 도메인 UoW는 변경된 참여 key의 원자 저장을 항상 사용하고 dirty 자동 저장의 Batch와 분리한다. 불확실한 저장 결과는 후속 저장 차단 및 재접속 복구 대상이며 메모리 복원으로 durable rollback을 단정하지 않는다.
 
-화면 ID·루트·정리 함수는 `UIScreenRegistryLogic`에 함께 등록한다. 정비 GridView는 `ExpeditionMaintenanceGridPresenterLogic`이 셀·DTO·이벤트 수명을 소유하며 UI에서 필요한 데이터와 선택 콜백만 받는다. 마법각인의 `UIScreenRequestSessionLogic`은 방문별 operation/actionId를 일치시켜 늦은 응답·중복 응답을 거부한다. 전환 상태 조회는 `UITransitionStatusLogic:IsIdle()`, 전투 재생 완료는 `BeginWithCompletion()`의 콜백 계약을 사용한다.
+위 사본 API의 제공이 모든 기존 호출자의 전환 완료를 뜻하지는 않는다. `ObjectiveProgressLogic.ApplyClaim`은 공유 캐시에 `ApplyCycleReset`·`RefreshMilestones`를 적용한 뒤 자격 부족으로 UoW 시작 전에 반환할 수 있다. 이때 저장 문자열은 그대로이고 다음 `BuildSnapshot`도 변화가 없으면 게시를 생략한다. 해당 계산은 기존 facts·진행 rows·core 및 현재 주기에서 재구성된다. 후속 유효한 수령은 quest/achievement의 `Store`와 보상 UoW Commit으로 게시하며, 기존 출석 receipt 보정도 별도 UoW에서 두 진행 payload를 저장한다. 이 경로의 캐시 계산을 새로운 사실의 저장 완료나 조기 반환 rollback으로 해석하지 않는다.
+
+화면 ID·루트·정리 함수는 `UIScreenRegistryLogic`에 함께 등록한다. 정비 GridView는 `ExpeditionMaintenanceGridPresenterLogic`이 셀·DTO·이벤트 수명을 소유하며 UI에서 필요한 데이터·선택 콜백·장비/창고 탭 활성 여부 콜백을 받는다. 지연된 그리드 공개는 이 활성 콜백을 다시 확인하며 화면 로직을 전역 역참조하지 않는다. `PlayerClientSnapshotProjectorLogic`의 `DISPATCH_MEMBERS` 응답은 대원별 `combatDetails.practicalStats`·`derivedStats`와 전체 공통 `combatDetails.radarScaleMax`를 투영한다. 파생값은 `HeadlessCombatUnitTargetLogic.BuildPartyUnitDerivedCombatStats`를 재사용하며, 클라이언트의 `ExpeditionMaintenanceRosterPolicyLogic`과 `ExpeditionMaintenancePresenterLogic`은 이 값을 육각 능력치와 세부 스탯으로만 표현한다. 마법각인의 `UIScreenRequestSessionLogic`은 방문별 operation/actionId를 일치시켜 늦은 응답·중복 응답을 거부한다. 전환 상태 조회는 `UITransitionStatusLogic:IsIdle()`, 전투 재생 완료는 `BeginWithCompletion()`의 콜백 계약을 사용한다.
 
 로그인 후처리는 `GameplayFactOutboxLogic`·`GeneralMailLogic`·`GlobalMailCampaignLogic`·`PersonalMailDeliveryLogic`이 시작 시 `RegisterOrdered`로 등록한다. 기본 순서는 100·200·300·400이며 동일 priority는 hook ID로 정렬한다. 새 hook도 priority·ID 순서로 실행되고 같은 ID 재등록은 이전 콜백을 대체한다. 등록 목록은 월드 세션 종료 시 해제한다.
+
+`GLOBAL_MAIL` 훅은 최신 전역 캠페인 조회에 성공해야 완료된다. `LoadCampaignState`는 저장 어댑터의 `stale` 표시를 보존하며, `DeliverActiveCampaigns`는 조회 실패·손상된 스키마·오래된 대체값을 훅 오류로 전달한다. Registry의 기존 예외 처리와 DBManager의 `LOGIN_HOOK_FAILED`가 후속 훅·요청 허용을 막는다. 정상 NotFound와 기능 비활성화는 오류로 취급하지 않는다. 정상 재접속에서는 저장되지 못했던 미수령 우편의 철회를 메모리에 복구하고 dirty로 남겨 후속 저장 대상으로 삼으며, 이미 수령한 보상은 회수하지 않는다.
 
 
 ### 2026-09-08 UI 통합 리뷰 보완
@@ -2021,3 +2067,11 @@ SpawnByModelId parent는 nil이 아니다.
 ### UI 통합 리뷰: 아카이브 체크섬 계산 (2026-09-08)
 
 `ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md`를 따른다.
+
+### 치료소·테스트 도구 현재 계약 (2026-09-14)
+
+치료소는 새 저장 도메인이나 RPC를 만들지 않는다. `OPEN_LIFECYCLE`과 `FacilityManagementUI`의 ALL 모드를 유지하고, `FacilityClinicUILogic`이 5슬롯 및 SELECT/UPGRADE/CANCEL 내부 팝업을 표시한다. `RequestStartLifecycleJob`의 치료 kind에 `:1`~`:5`를 붙여 원하는 자리를 전달하며 작업의 `clinicSlotIndex`와 비용을 같은 저장 단위로 확정한다. 점유·중복 대원·재료 검증은 서버가 소유한다. 자세한 요청·저장 계약은 [부록 03](03_API_List.md#54-대원시설성장), [부록 02](02_DB_Table_Spec.md#54-pendingjobs)를 따른다.
+
+스카우트 조회는 티켓 2종 외에 업그레이드 재료 잔액도 반환한다. 시설 비용·치료 시간은 서버 facilityRules DTO가 소유한다. 승급 가속 Application은 FEATURE_DISABLED이며 상점의 두 가속 상품은 비활성이다. 승급 인장·초월 핵은 신규 지급을 중지하고 저장 호환 필드만 남긴다.
+
+`MiniGameTestUILogic`은 Maker 전용 설정·미리보기·로컬 시험 결과를 소유하며 실제 탐험 제출·보상을 만들지 않는다. `invasion` 명령은 `ExplorationTestOverrideLogic`을 통해 Resources에 다음 탐험 1회 예약을 저장하고 출발 UoW에서 수동·자동 탐험 환경으로 소비한다. 게시 플레이에서는 차단된다. 실제 조작·로그 확인 절차는 [릴리스 실행 안내](../Operations/Release_Runbook.md)를 따른다.

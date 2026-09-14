@@ -25,7 +25,7 @@
 | 캐시 날개 실제 RUID | `PresentationAssetData.csv`의 `COSMETIC.<cosmeticId>` |
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
 | 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
-| 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
+| 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 상품 카드·구매 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
 | 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다 |
 | 전투 스킬 수치·쿨다운 | `CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `CombatEffectData.csv` |
@@ -33,7 +33,25 @@
 | 던전 선택 화면의 던전별 UI 패널 배경 | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
+| 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
+
+## 원정대 관리 세부 스탯 아이콘 (2026-09-12)
+
+`node tools/msw/builders/patch_maintenance_character_profile.cjs`가 캐릭터 탭 확대 배치와 아래 아이콘을 UIBuilder로 적용한다. `ui/ExpeditionMaintenanceUI.ui`의 `ScreenRoot/Window/CharacterTab/DetailPanel/DetailedStats/Row1..10/Icon`이 표시 위치다. 모두 공식 MSW 검색·상세 조회와 원본 이미지 확인을 마친 32×32 `sprite`이며, `ImageRUID`에 직접 적용한다. 원본 UI를 다시 생성했다면 이 패치를 재적용한다. 교체 시 빌더의 `icons` 배열과 이 표를 함께 갱신한다.
+
+| 행 | 세부 스탯 | RUID |
+|---|---|---|
+| 1 | 물리공격력 | `471169fe552a4ecb98802b42cacfb4d5` |
+| 2 | 마법공격력 | `59184bbb6ff54f709613088271ef3248` |
+| 3 | 물리방어력 | `f7b8fd9fe52f43d78e25ef9695eeb046` |
+| 4 | 마법저항력 | `4f157bfbe39a499482ef4ef35f54684c` |
+| 5 | 치명타 확률 | `871195d996f34cae92088b733097c70a` |
+| 6 | 회피율 | `08818e83a57f4b379229632220e60fb4` |
+| 7 | 화염 공격력 | `03c93bcb39454e75a31254f0381bfda9` |
+| 8 | 빙결 공격력 | `16071c48ac6f47608f3c97146138afa5` |
+| 9 | 바람 공격력 | `d2af27e7aaa54d37b417c9133168bee3` |
+| 10 | 대지 공격력 | `45093c8b81af43fc81384a23bed84675` |
 
 ## 월드 맵 에셋을 한눈에 찾기
 
@@ -108,13 +126,13 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 ## 메인 메뉴 원정대 헤더
 
-`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 공식 리소스 검색에서 확인한 흰색 원형 스프라이트 `2bb44432852d428fb2f0096de736cb28`(40×40)을 바탕/채움/안쪽 원에 사용한다. 채움은 Radial360이며 색은 `#57D6C1`, 비어 있는 링은 `#718299`다. 탐험대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
+`tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 96분할 PolygonGUI 바탕(반경 39)·경험치 부채꼴·중앙 덮개(반경 33)로 표시한다. 이전 원형 스프라이트 렌더러는 비활성이다. 채움은 #57D6C1, 빈 링은 #718299, 중앙은 #2D3F56이다. 숫자는 LevelRing/Value/Label 자식 TextGUI에 바인딩하여 도형보다 위에 그린다. 원정대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
 
 ## 최초 실행·탐험 로딩
 
 테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 현재 고유 그림은 3종으로 원본(1672×941)과 PHONE/TABLET 축소본 6장을 보유한다. 축소본은 `SourceAssets/Selected_Loading_Resized/`에 있고 그룹 RUID는 manifest에 기록한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. 사용자 선택 원본은 SourceAssets/party_10_forest.png, party_08_snow.png, party_10_ruins.png다. FOREST는 포레스트10, SNOW는 스노우8, RUINS는 루인10을 사용하고 LAVA·CANYON은 루인10 RUID를 임시 공유한다. 기존 5개 RUID는 사용 목록에서 제외했다. 배경에 팁·진행바를 굽지 않고 하단 약 18%에 별도 UI로 표시한다. RUID를 바꾸면 카탈로그 생성기의 기본값과 UI 빌더의 기본 숲 RUID도 함께 갱신한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
 
-로딩 그림 교체 후 `node --test tools/msw/tests/loading_artwork_integrity.test.cjs`를 실행한다. manifest·카탈로그·SourceAssets 원본·UIBuilder로 조회한 실제 UI 참조를 비교하며, 원격 RUID 가용성과 Maker에서의 표시 상태는 별도로 확인한다.
+로딩 그림 교체 후 `node --test tools/msw/tests/tooling/loading_artwork_integrity.test.cjs`를 실행한다. manifest·카탈로그·SourceAssets 원본·UIBuilder로 조회한 실제 UI 참조를 비교하며, 원격 RUID 가용성과 Maker에서의 표시 상태는 별도로 확인한다.
 
 ### 숲 던전 테스트 몬스터 외형 (2026-09-09)
 
@@ -168,6 +186,31 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
+
+- 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
+
+## 본부 헤더 아이콘 (2026-09-12)
+
+원본: `SourceAssets/Home_Navigation_20260912/`. 이벤트 `2532d84c76374be680b06a000df602c4`, 우편 `d78f512b28fe41408256606cd3b5b1cf`은 생성 이미지 등록본이며 설정 `9f77afb7bf01465aad58e2f554f0f82f`도 생성 이미지 등록본이다. 설정 원본은 `settings.png`이며 사각 받침 없이 투명 배경에 톱니바퀴만 표시한다. 적용은 `tools/msw/builders/patch_home_navigation_icons.cjs`에서 관리한다. 상단 이벤트→우편→설정, 하단 마지막 임무 배치를 유지한다.
+
+그룹 월드이므로 생성 아이콘은 그룹 `D3vBO` 보관함 소유여야 한다. 개인 보관함 RUID는 이 월드에서 Unauthorized가 발생한다. 아이콘의 PreserveSprite는 None으로 원본의 바깥쪽 pivot이 UI 위치를 밀지 않게 한다.
+
+### 차원 침략 표시
+
+침략 몬스터 12종(invader_g1~g4_scout/raider/elite)은 `MonsterVisualData.csv`의 별도 리소스 팩을 사용합니다. 제타그레이·플라티안·메카티안 / 바나드그레이·뉴그레이 화이트·울트라그레이 / 뉴그레이 블랙·개조된 허세로이드·원로그레이 / 거대 거미·다크 와이번·검은 켄타우로스 계열입니다. 검증된 검색 결과는 `Docs/plan/invasion-assets.json`을 참조합니다. 스프라이트와 피격·사망 사운드는 해당 행에서 교체합니다. 보라색 노드 침식은 `ManualExplorationMapPresenterLogic`이 `Visual`·`Visited`·`Ready`·`Current` 네 상태 스프라이트에 `Color(0.66,0.28,0.90,1)`을 적용합니다. 파편 아이콘은 `GrowthItemCatalogData.csv`, `PresentationAssetData.csv`, `PresentationAssetVariantData.csv`의 `dimension_crystal_fragment` 매핑에서 관리합니다. 보스 표시명은 차원 침략자이며 `boss_dimensional_*` ID와 기존 보스 자산 연결은 호환을 위해 유지합니다.
+
+
+원정대 지원 계약 (`CASH_MONTHLY_PASS`)의 상품 카드·구매 확인 아이콘은 `ShopUILogic.ProductIconRuid`에서 생성 시안 V4 계약서 07의 투명 아이콘의 RUID `34a85d26b2e044a6857986de2f2900c5`를 공용으로 사용한다. 원본은 `SourceAssets/UI/Shop/MonthlySupportContract/monthly-support-contract.png`이며, 120×120 RGBA PNG로 임포트한 흰 두루마리·붉은 리본 아이콘이다. 월드샵 등록 썸네일 파일과는 별도의 인게임 표시 설정이다. 계약서 아이콘은 상품 카드와 구매 확인창에서 가로·세로 각각 2배(`LocalScale = Vector2(2, 2)`)로 표시하며, 다른 상품을 표시할 때는 기본 배율 1로 복원한다.
+
+### 크기별 종료·치료소 UI 자산 (2026-09-14)
+
+L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사용한다. M 창의 X는 기존 공통 리소스 `07096261a9944312b01dee501fed7599`를 재사용한다. S 창에는 종료 아이콘을 추가하지 않는다. 종료 UI 재적용은 `tools/msw/builders/patch_ui_dismiss_policy.cjs`가 소유한다.
+
+치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 광석·희귀 자원 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.
+
+### 창고 카드·배지 리소스 (2026-09-14)
+
+장비 카드 LevelBadge와 P/M 배경은 기존 d7982a45762a4fb2b74cdbecf65dff17을 재사용한다. 카드 레벨은 MotionContent 자식으로 아이콘보다 위에 표시한다. patch_warehouse_detail_and_back.cjs가 창고·정비 M 장비 카드 레벨과 상세 P/M·툴팁을 재생성한다. 문구는 CSV, 크기·배치·색상은 빌더와 뷰 로직이 소유한다.
 
 ### 전투 캐릭터 크기·시전 효과 정렬 (2026-09-14)
 

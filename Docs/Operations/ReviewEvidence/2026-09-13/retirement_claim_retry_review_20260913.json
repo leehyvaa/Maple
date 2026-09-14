@@ -1,0 +1,379 @@
+{
+  "issue_id": "RETIREMENT-CLAIM-RETRY-20260913",
+  "status": "DONE_LOCAL_ENGINE_PENDING",
+  "captured_utc": "2026-09-13T02:56:21.871280+00:00",
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "condition": "A legitimately claimed CURRENCY retirement job remains CLAIMED while its ordinary Resources retirement-reward:<jobId> receipt is evicted by subsequent supported operations. Duplicate job claims previously reran AddWalletOnce, regranting the saved reward after receipt loss.",
+  "reachability": [
+    "Actual StartRetirementMode + ClaimLifecycleJob creates and claims the retirement, including actual ClaimJob_HandleRetire, BuildRetirementReward, wallet grant, character removal, regular squad and inventory unlink.",
+    "Actual SCOUT StartLifecycleJob/CancelLifecycleJob 32 pairs add 64 ordinary Resources receipts, keep scout tickets unchanged, and evict the old retirement reward receipt by the actual FIFO policy; no direct receipt deletion.",
+    "The clean fixture's 32-pair boundary is not a universal count for arbitrary accounts. Server Bridge supports cancellation; current SCOUT UI lacks a cancel button, so this is a supported server request sequence rather than a pure UI-click sequence.",
+    "FacilityStatePolicyLogic normalizes appliedOps independently and retains CLAIMED jobs. ClaimJob returns duplicate for any claim action when job.state==CLAIMED. Outer receipt or removed character is not required.",
+    "PrepareRetirementSnapshot returns unchanged for CLAIMED. Duplicate still reaches SupportApplyRetirementCleanup; before fix, bounded resource receipt was its only wallet replay guard."
+  ],
+  "change": {
+    "file": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+    "before_sha256": "fa9d1ee8fd4597de3012810fa55a577a6d83541c596353f85645af33dba3e17c",
+    "after_sha256": "4bf8d9c655d1aabd2b4f1ac5247d9e5fbac192cf5341e7de3797d544b0dd707c",
+    "description": "Pass not result.duplicate to internal cleanup helper as boolean grantWalletReward. Preserve regular/special squad and inventory cleanup calls; skip only wallet reward for duplicate claims. Update stale comments about Once helpers and save-failure recovery.",
+    "no_new_persisted_marker": true,
+    "no_schema_balance_ui_change": true,
+    "internal_helper_signature_changed": true,
+    "public_rpc_signature_changed": false
+  },
+  "atomic_contract": {
+    "participants": [
+      "GameplayFactOutbox",
+      "PendingJobs",
+      "Characters",
+      "Squads",
+      "Inventory",
+      "Resources"
+    ],
+    "evidence": [
+      "FacilityJobApplicationLogic315-322 begins before PrepareRetirementSnapshot and retirement mutation.",
+      "StageLifecycle failure354-356 explicitly rolls back all participants.",
+      "FinalizeUnitOfWork30-50 -> PersistenceUnitOfWork.Commit70-104 savedfalse -> Rollback47-54 restores original payload bytes; retry sees READY and duplicate=false.",
+      "Normal successful first claim saves CLAIMED and wallet together. Preserved state prevents repayment even after resource receipt expiry."
+    ],
+    "limitation": "Local boolean save-failure model and code contract, not proof of native timeout/late-write/reconnect ordering or arbitrary exception unwinding."
+  },
+  "validation": {
+    "test": "tools/msw/tests/retirement_claim_retry_regression.py",
+    "test_sha256": "41b080f065acb86a5aa9e92497ee75dab7b348a1e7f9a118b945b3305e197ff8",
+    "harness": "tools/msw/mlua_test_harness.py",
+    "harness_sha256": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+    "methods": 5,
+    "scenarios": 6,
+    "excluded_setup_attempts": [
+      {
+        "chunk": "022871",
+        "start": "8d74a7",
+        "session": 2907,
+        "reason": "Selected-method harness omitted actual BuildRetirementReward; failed before reward path, not defect evidence."
+      },
+      {
+        "chunk": "95400a",
+        "start": "afcbb3",
+        "session": 23836,
+        "reason": "Selected-method harness omitted actual ResourceLedgerSupportLogic.Grant needed by cancellation producer. Three non-eviction controls passed, but attempt excluded from final paired proof."
+      }
+    ],
+    "pre": {
+      "start": "6b7ceb",
+      "session": 3201,
+      "result": "ad20e8",
+      "exit_code": 1,
+      "expected_assertion_errors": 3,
+      "passed": 3,
+      "message": "wallet repeated: low_ore",
+      "runner_seconds": 0.315
+    },
+    "post": {
+      "start": "c1e557",
+      "session": 35572,
+      "result_delivered_with": "1e8d7e",
+      "exit_code": 0,
+      "passed": 6,
+      "runner_seconds": 0.332
+    },
+    "cases": [
+      {
+        "count": 2,
+        "input": "Real claim then real 32 SCOUT start/cancel pairs, same/fresh claim action for retained job",
+        "expect": "No reward increase, six payloads unchanged, no save attempt"
+      },
+      {
+        "count": 1,
+        "input": "Immediate same/fresh-action duplicate",
+        "expect": "Reward, character removal, squad and equipment state unchanged"
+      },
+      {
+        "count": 1,
+        "input": "First claim savefalse then retry",
+        "expect": "Six payloads/durable map restored; READY retained; retry one reward and duplicate no-op"
+      },
+      {
+        "count": 1,
+        "input": "Fact Stage failure after retirement mutations then retry",
+        "expect": "Six payloads restored, no commit, then one reward"
+      },
+      {
+        "count": 1,
+        "input": "After legitimate claim/real receipt eviction, explicitly reintroduced stale regular squad/equipment links",
+        "expect": "Duplicate still removes links without regrant; this inconsistent link fixture is a compatibility check, not a natural corruption producer"
+      }
+    ],
+    "actual_bodies": [
+      "FacilityJobApplicationLogic StartRetirementMode/StartLifecycleJob/CancelLifecycleJob/ClaimLifecycleJob/FinalizeUnitOfWork",
+      "Pending component/support, Facility state/job/retirement reward rules, actual Character normalization and PrepareRetirementSnapshot",
+      "Resources ordinary FIFO/AddWalletOnce; actual catalog-backed ResourceLedger, regular Squad RemoveCharacterFromAllSquads and Inventory DetachCharacterForMarket",
+      "Six-domain PersistenceUnitOfWork and StageLifecycle duplicate gate"
+    ],
+    "ports": [
+      "Native JSON, entity/component/readiness, clock, client snapshot and CSV delivery.",
+      "SaveDomainsAtomicAndWait boolean ACK plus participant-checked simulated durable map; no actual storage.",
+      "CharacterMeta NormalizeMeta minimal snapshot holder and ReconcileRetiredCareers no-op: full career archive excluded.",
+      "Empty special formation removal port, with assertion fixture has no special formation; actual regular squad removal executes.",
+      "Fact Stage stores a test outbox payload or returns false; Drain is a counter. Full objective progression and outbox retention excluded."
+    ],
+    "not_run": [
+      "Maker refresh/typecheck/build/play/logs",
+      "native storage/RPC/UI-driven run/reconnect",
+      "full career archive/special formation/objective progression integration",
+      "INSTRUCTOR/FACILITY/RECORD retirement reward generation in this regression"
+    ],
+    "runtime": "Python3.13.14/Lupa2.6/Lua5.4. Runner timings exclude module setup. Only expected savefalse error log is permitted by teardown.",
+    "old_passed_suites_rerun": false
+  },
+  "independent_review": {
+    "worker": "worker-1",
+    "recording": "2026-09-13-5a4b62b2",
+    "status": "source-only completed; no writes/tests",
+    "findings": [
+      "No completed RETIRE job pruning found in relevant normalization/retention. Job-local CLAIMED/claimOperationId determines duplicate.",
+      "No concrete regression in first claim, normal savefalse/factstagefalse retry or completed duplicate; normal rollback restores original preclaim state.",
+      "Previous comment that duplicate cleanup was the only persistence-failure recovery path is stale under current normal UoW rollback contract. Historical partial writes and native exceptions remain outside this conclusion."
+    ]
+  },
+  "docs": {
+    "changed": [
+      "Docs/GDD_Appendices/02_DB_Table_Spec.md: PendingJobs retirement claim atomic/duplicate reward contract",
+      "Docs/Architecture_Guide.md: six-domain retirement claim and completed reward suppression"
+    ],
+    "searches": [
+      "384dc4",
+      "1e8d7e"
+    ],
+    "other_impact": "GDD main/09/17/18, StateMachine, DATA_EDIT_HERE/ASSET_EDIT_HERE checked narrowly; no other conflicting current prose found. CSV unchanged."
+  },
+  "deferred": [
+    {
+      "scope": "Historically duplicated retirement payouts or abnormal CLAIMED payload with genuinely missing reward",
+      "reason": "No affected save/history or reconciliation policy. Missing bounded receipt alone cannot distinguish unpaid from already paid.",
+      "reopen": "Concrete affected payload plus trusted grant/history evidence and approved recovery policy. No automatic compensation, balance reversal, or inferred regrant."
+    }
+  ],
+  "preservation_baseline": {
+    "chunk": "417a85",
+    "captured_utc": "2026-09-13T02:54:11.467458+00:00",
+    "dirty_paths": 62,
+    "files": {
+      "Docs/Architecture_Guide.md": "7c4abcde2f845dc963744a1b8b2ac364197a883c00055936e7758dbc797349fe",
+      "Docs/GDD_Appendices/02_DB_Table_Spec.md": "3785b750cf6acdc3cefdf63a6a06030a2e8c6b3dbff68cc5c51ec021174e2f63",
+      "Docs/GDD_Appendices/09_Character_Growth_Details.md": "d91df31cb4460e6561551a52bbc05d6128c4f2e5fc6462d3530ff96313b2895f",
+      "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md": "4e62566b4132c9bd894aa3434dc6d29dc1fb0a28865075f430bb5db5a4fc4d47",
+      "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md": "e87af0b869253fcd4d592c37f8774b3be8b7ca31f661394ca63b94f691036406",
+      "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+      "Docs/Operations/Continuous_Review_Contract.md": "0d39c1fec1f6462704309506440cce52a6d32e4d2fece765a323df6bb00edec9",
+      "Docs/Operations/Continuous_Review_Control.md": "82a39bf1c35501f681e88c28ff8d8c777586d656f58bc4d990f2ab9c49cb7854",
+      "Docs/Operations/Continuous_Review_Status.md": "fec79eb60da52f1db11bc9364a78f8ea1549aed4563252617eeff348185bcc39",
+      "Docs/StateMachine_Matrix.md": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8",
+      "RootDesk/MyDesk/Character/Application/CharacterMetaApplicationLogic.mlua": "aebff2cfaf01a1d5d385fbbc4db41c66c65fde9213ee60770cbda3beb7b3373a",
+      "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "20bec074f42e7baec8f499dccb267b925666bac3f8b50be225875a10065022e6",
+      "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "fa9d1ee8fd4597de3012810fa55a577a6d83541c596353f85645af33dba3e17c",
+      "RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua": "5f52011da75efb23c8daecf0d32dd88d38d36e15d26ecd9215aed5b0a7ede91b",
+      "RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogic.mlua": "8cabd51b4be06484e7106f95fad0b01efc624dd635fe8e1e8074398041431aab",
+      "RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua": "e99453c6bd054658f70cbbe9fe8eb6eb56a03f5171c74f1d2b5a89c2ef0f1d27",
+      "RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua": "2e3724dc9747558be16b60553f53588c1d1b94b3dc0087c6f9f794b6f9e0cabc",
+      "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua": "db82e2340f65de5c3caf00448dc29d26c956b5d2085640f1c40f6105ed3122f2",
+      "tools/msw/tests/auto_levelup_replay_review_20260913.json": "344dda3b6373de7c55e52e3d90d31cece49fb2a63edf50c0c8f8a38219a14209",
+      "tools/msw/tests/auto_mixed_job_migration_probe_20260913.json": "643eab156580efdb4c2536c99c29c6a48a502ebacf7eeecbb9c6c7ec34c093cb",
+      "tools/msw/tests/auto_settlement_final_retry_review_20260913.json": "fc832ccb84a1a4a5753474c4c1f2ed85bc072b86f6345f3aa25611f122b49b33",
+      "tools/msw/tests/campaign_revoke_regression.py": "2647b827171f0d7d521bad0629427299c628124eb970cef35826c49810f0f633",
+      "tools/msw/tests/campaign_revoke_review_20260913.json": "0d3f8ff4a815a7acbcc1c28618959ddcf00a06a4aa42df811a4fbc8e6d82bb8d",
+      "tools/msw/tests/engraving_refine_regression.py": "10a142777582916a049b1eb828bbdc9d9c28ff8fc68ce0185590f8943bd31aeb",
+      "tools/msw/tests/engraving_refine_review_20260913.json": "477551e98fb392d986ce4f6fb08dd47583afc7675bcff383b53fd3af091b79a9",
+      "tools/msw/tests/facility_upgrade_retry_regression.py": "69d3cddb023f34003fdb47da024ffdce6877245b93e0f59d11a9854414f029bd",
+      "tools/msw/tests/facility_upgrade_retry_review_20260913.json": "c574b899de32f77dcb08c880853d1bdf2727b2d45a9c367b987804ecf58aa098",
+      "tools/msw/tests/growth_policy_auto_review_20260913.json": "91685e0b330fd4f6520c0fe70fc5ae95c8c686b558fc9c0949c1ad1fb4d1c3a3",
+      "tools/msw/tests/injury_facility_completion_regression.py": "50fc306da2d36f25539ceb99ca1e1b959e704a477b7fa8482b29ebccc40aba5d",
+      "tools/msw/tests/injury_facility_completion_review_20260913.json": "cdd9f871d155f47129314ed58f8dbfded4d3a89ce47542b25f2c4171c68d073c",
+      "tools/msw/tests/injury_remedy_review_20260913.json": "40f729db55c939793751e88819401394a36fb94bf1f203d3280488275de942d0",
+      "tools/msw/tests/inventory_dismantle_regression.py": "f5ffc8e1f6496bee5c09cfed610bf362d4b40b6099f5b1096d7bcbcff56e7e83",
+      "tools/msw/tests/inventory_dismantle_review_20260913.json": "185471d2032e0b411c6fcf2720336f2001261a947abae5b1f52af1f58c769c6e",
+      "tools/msw/tests/levelup_commit_retry_review_20260913.json": "dc73ce1a3f01fb122862f75e4dbe74dedc731508f5d8a62d747c5064613a34df",
+      "tools/msw/tests/lifecycle_cancel_refund_regression.py": "5f6ad87cfd29a4639946670e9af82880285de718484228c63bcd123ee8c70382",
+      "tools/msw/tests/lifecycle_cancel_refund_review_20260913.json": "4aa45183a4605ad7c530d74940b52cc2861b052fe4ff2dca9af43bb3b29d1c28",
+      "tools/msw/tests/lifecycle_start_cost_binding_regression.py": "d7535b2ada4a6df23df9fee420c75020b552f6ff1ede180668dc1ac07a0230ea",
+      "tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.json": "0f66ab22dbd38f57c722596c263e11e9a76cf7b81c3acd7bb9953b09ce644f98",
+      "tools/msw/tests/lifecycle_start_receipt_eviction_probe_20260913.py": "76b57e87952f2e937031b20027b4501b590dc4f3dd45c91bb3f6dfca42993e4e",
+      "tools/msw/tests/lifecycle_start_retained_retry_review_20260913.json": "3fa258a27bd9a754976001ed2e9e3c6116736cd3800cd158d58fe8e4afcd9230",
+      "tools/msw/tests/mail_working_copy_regression.py": "c714c3dda06a6df105505ce072ebd5abb57d2f50c5008113746f9c9b0a8c43fb",
+      "tools/msw/tests/mail_working_copy_review_20260913.json": "5aa4ff2a260eb438e33a71e678ab3b769a5d6c7f733987c705303ed2de637ad9",
+      "tools/msw/tests/objective_claim_cache_regression.py": "76cef82f53c0778e13daba02b386e3b3de70004825d99e33be191fb3354d99ef",
+      "tools/msw/tests/objective_claim_cache_review_20260913.json": "3c8e12a4a433e4a1f3b33c2991283d5bf78052bd11d2ddbbe116495fbd851b96",
+      "tools/msw/tests/objective_claim_cycle_regression.py": "dd613f73646879d5ab1134766e33deb5ee22b9c4d23ae1225629e38e449d31bb",
+      "tools/msw/tests/objective_claim_cycle_review_20260913.json": "c0c4b8335fe1f1c08b54be076edd627f1df5a4cf22520c7691652c218f270446",
+      "tools/msw/tests/personal_mail_ack_regression.py": "0c3858da2df5d02103aaec435ee0775022a01f5a504608b64e2b819b3f4803f1",
+      "tools/msw/tests/personal_mail_ack_review_20260913.json": "2a1c83869c57a009e345bf32c830c9463c67e3229ac9d6e6b5256584dba8133c",
+      "tools/msw/tests/promotion_accelerator_deadline_regression.py": "ce73c1d15c5d082251bb2a7dc6eb3aea5cba2e6c62e7a3960cbb61542261e5ef",
+      "tools/msw/tests/promotion_accelerator_deadline_review_20260913.json": "f0746c282beebd33515722a737d871caf6e26030dd168bd2d06c92e9a1773132",
+      "tools/msw/tests/release_auto_occupancy_review_20260913.json": "24ad0e7e608c62a56271942b5c67e7b69a3ea8e46dc865dc9e6a2b33b60b82d2",
+      "tools/msw/tests/release_reservation_failure_review_20260913.json": "978a274f5efbd2c599a508997b8c7cf99ec653dc1a3539f2b208915c9f49daec",
+      "tools/msw/tests/retirement_auto_occupancy_regression.py": "2ab93518174cca0a031cfc2fc4bec2d46ccb352653cd33d36e4da8b8d36b35fc",
+      "tools/msw/tests/retirement_auto_occupancy_review_20260913.json": "164a2e2fc7615bb0f6fd065271c51dd1a2892fceadcf4dc6b75088ac396d765f",
+      "tools/msw/tests/retirement_claim_retry_regression.py": "41b080f065acb86a5aa9e92497ee75dab7b348a1e7f9a118b945b3305e197ff8",
+      "tools/msw/tests/scout_instant_deadline_regression.py": "593b3b37a8e200897c210fcd9ba8f723f44e32be54703f70bf2850b5b95b93fd",
+      "tools/msw/tests/scout_instant_deadline_review_20260913.json": "b7695d1e4255db0ed9bd7eb3163058336b26b9992b26e0d4adc172cda64994af",
+      "tools/msw/tests/scout_instant_job_binding_regression.py": "43889a0a75f2d56df860ac8644f78de710125210312abf82d2362395b7a706a3",
+      "tools/msw/tests/scout_instant_job_binding_review_20260913.json": "b5182a9ba0ed4e680babcf9ffb82cdae7f8f9f756ba68e9dc45d9cbb6107a312",
+      "tools/msw/tests/skill_fragment_exchange_regression.py": "87970339e75aa2b15f7c8f8eeb0c399c84594e64cc7565feb43aade9746a1109",
+      "tools/msw/tests/skill_fragment_exchange_review_20260913.json": "d1504248c5912d410aab352ead2c6298563c1d21ae352627f30020ca2097d57b",
+      "tools/msw/tests/skill_mastery_spend_review_20260913.json": "49f0170f53af7e64304c81b3c810ad2866070b0d8e32dc3afd67e69ec98059dc"
+    },
+    "record_bytes": {
+      "Docs/Operations/Continuous_Review_Control.md": {
+        "bytes": 15302,
+        "sha256": "82a39bf1c35501f681e88c28ff8d8c777586d656f58bc4d990f2ab9c49cb7854"
+      },
+      "Docs/Operations/Continuous_Review_Status.md": {
+        "bytes": 170826,
+        "sha256": "fec79eb60da52f1db11bc9364a78f8ea1549aed4563252617eeff348185bcc39"
+      }
+    }
+  },
+  "source_capture": {
+    "chunk": "39fab0",
+    "captured_utc": "2026-09-13T02:56:21.871280+00:00",
+    "sources": {
+      "Docs/Architecture_Guide.md": "40552ff4bba73c79ef24c5c47c23eebdf94161352ee2bf5853cb0ce187033a52",
+      "Docs/GDD_Appendices/02_DB_Table_Spec.md": "bd97492ba0fa35cbdfbefc02105799efa9454a5732bb33afa414a25f5f37180f",
+      "Docs/GDD_Appendices/09_Character_Growth_Details.md": "d91df31cb4460e6561551a52bbc05d6128c4f2e5fc6462d3530ff96313b2895f",
+      "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md": "4e62566b4132c9bd894aa3434dc6d29dc1fb0a28865075f430bb5db5a4fc4d47",
+      "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md": "e87af0b869253fcd4d592c37f8774b3be8b7ca31f661394ca63b94f691036406",
+      "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+      "Docs/GameDesignDocument.md": "76d39c30b48425e931ee964be2f125ab55d6741a2805f295fd065f8e5dfd866e",
+      "Docs/StateMachine_Matrix.md": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8",
+      "RootDesk/MyDesk/Character/Catalog/CharacterLifecycleCatalogLogic.mlua": "67a9b91b0dd2629efc2eb14ca99b78474bafe656b63bf834d0bf1855f953d572",
+      "RootDesk/MyDesk/Character/Catalog/CharacterProgressionRepositoryLogic.mlua": "8733718867df025406befadf8ad62e35620984fb9ca9d0112521601425fb5649",
+      "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua": "2ec821893b07c341319eaae66675bb4df3ce7837fd292fb305e1a82959538d9b",
+      "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua": "76c6796500c61fd5c7cb1392e0497a80cc980193c422b7a77e66bf7c57bb0ea1",
+      "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainSupportLogic.mlua": "8eff36e7661073980e770c1caa125ea2e259e535ba675db941360d9468559a03",
+      "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+      "RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md": "988c4f293d0b22bad796843b71475e2481bb2d4a30f1bfe9c2832db467a44c66",
+      "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md": "5a23bd948818dc9cb2b2a6a699c56b35c50f719ac2ff96d43a4e770fa5777ba3",
+      "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "a4bc34c96f17f5b35ed1b5d99e397744cc42da2730119668c446246db27aa81c",
+      "RootDesk/MyDesk/Data/Catalogs/LevelGrowthData.csv": "788d80469b5cf308ed93d3bcd79fd7d13e46c41e61fe80d8443f0419f979216d",
+      "RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv": "cb3f204f6b876f1242d25c262cb471bc5911ee0bf3140598b432a46c972809ac",
+      "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv": "cd65191740065f1705857021f2a5075394113fc6c2fe45c8b3464e27c1a9d7c5",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+      "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv": "fa0df0d15a038b6f3ea0d8346c382ffd6b74ef216b69aa16ac8da98e379c5a89",
+      "RootDesk/MyDesk/Data/Catalogs/RetirementGrowthRuleData.csv": "cabfc70ce5bd7f3b64778af483c498ee08c096b66793b90f1c3318aa74a38e88",
+      "RootDesk/MyDesk/Data/Catalogs/RetirementRewardRuleData.csv": "62e991194bc744a72face3a8b496c0fb339d89bb69df1b439856c156466c5c58",
+      "RootDesk/MyDesk/Data/Catalogs/SkillSlotUnlockData.csv": "b99f7f5063cdb7f35982839e710570744f2ff214218cef74a399b7c0e4ad872b",
+      "RootDesk/MyDesk/Data/Catalogs/SkillSystemRuleData.csv": "e502b448ec21551a0996c02174962ef21025b9ac53acc351aa07ccac6912a11c",
+      "RootDesk/MyDesk/Data/Catalogs/StarterRosterData.csv": "4eb1a379c01659649b289f92a68bb71555a2c7e8e41b7a4deeab2ec432940359",
+      "RootDesk/MyDesk/Economy/Catalog/ResourceLedgerCatalogLogic.mlua": "03187f4317958850a721a84cf9428246250640a293f5de38743b62b3bca49023",
+      "RootDesk/MyDesk/Economy/Domain/ResourceLedgerDomainLogic.mlua": "894df1c07bef9c947f499fcffe7163c1100f28951dc473fea1c5a79c01c6738e",
+      "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "20bec074f42e7baec8f499dccb267b925666bac3f8b50be225875a10065022e6",
+      "RootDesk/MyDesk/Endgame/Application/EndgameApplicationLogic.mlua": "b3dbf247d1561e37d8f487128e5085fa4e6bad2c8a4798613dc32575300083f9",
+      "RootDesk/MyDesk/Endgame/EndgameApplicationSupportLogic.mlua": "a462778bd9532faf4959045c93afbc9fbf8699342b0f978ece4001634007065b",
+      "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "11c56dbe1dbc8063ddc5180074e8a4f37860d3672950da5660ed3684e49b1a22",
+      "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "4bf8d9c655d1aabd2b4f1ac5247d9e5fbac192cf5341e7de3797d544b0dd707c",
+      "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua": "4cf554eb796a7971740564f65afcc9b0dd9319262ad95d1dd28c41a03ea2776e",
+      "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua": "5c9f15048511e280bbd047ac12fc9b7f9dd5b8e9455a92569d25cfe02b64e4d4",
+      "RootDesk/MyDesk/Facility/Domain/FacilityStateDomainLogic.mlua": "15217457c3e71328d60fdaa36c2fce603b6fb44791405cdb97bfae66ce98d673",
+      "RootDesk/MyDesk/Facility/Domain/FacilityTrainingDomainLogic.mlua": "21e59d863c5505dbcd86eeaf92846c583b89abda4a8a92872b3da973fbefa0c8",
+      "RootDesk/MyDesk/Facility/FacilityLogic.mlua": "394e5664858881c23a36d1d70fc7ad3205f49e6ad5d54f3b89ab39569105d0fc",
+      "RootDesk/MyDesk/Facility/Policy/FacilityScoutPolicyLogic.mlua": "d776afd37ca63ff28c6912a36b87f14791f5e1897fecd73d47b1c2f6e7fee30b",
+      "RootDesk/MyDesk/Facility/Policy/FacilityStatePolicyLogic.mlua": "10462ecfaf3cbf8fc97d240d2050dc8f142ad2f4bc3298259ca6a749f337094a",
+      "RootDesk/MyDesk/Facility/Policy/FacilityTrainingPolicyLogic.mlua": "11d96817b7090e485347e055ba2528387c14e95743c7f092ea9268687de34f47",
+      "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua": "23f1c1eebd38cd0e5f8a4b874f137b24bc1c7b818477a7b6589a25d08082ec1a",
+      "RootDesk/MyDesk/League/LeagueProjectionSupportLogic.mlua": "9ce57dc70e7a260f273d33b09a07c43a6dca09a9b93c74751e9e57df88d36d59",
+      "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua": "d8cbbe6385417d8b4560500ef6dfa4d7245f370dab134f78b7f6ec263e695f2a",
+      "RootDesk/MyDesk/Market/Storage/TransferMarketStorageLogic.mlua": "25dd188760b586253ce6b227010cfbfacbfc3a8d54cf6e4b2609788f05ee5045",
+      "RootDesk/MyDesk/Market/TransferMarketLogic.mlua": "7064b7245a22acb9b398e86b9f3935a7c8f216b5364a02be35715120a81a4bd3",
+      "RootDesk/MyDesk/Objectives/Application/GameplayFactOutboxLogic.mlua": "437aba5ba57787eaf6782311429a9338ffdd88ada04649232368c13299a05b89",
+      "RootDesk/MyDesk/Operator/Storage/OperatorRosterStorageLogic.mlua": "bc4f3d2717d59205fa598134e991805b98378fd2853e28328fa2be3c040bcf11",
+      "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua": "8b387dcf709669f23abe8b7cd15172d82c116cd61da8de0a62681078503df4b1",
+      "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua": "c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308",
+      "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua": "9339da9dc59a28a74e7d597f044a8599eea078cb5397b619e07bb8c5d4719cba",
+      "RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua": "09959175a69990f875475e53055eaeb5a1fc1def71e0645db682419e5a19398e",
+      "RootDesk/MyDesk/Season/Catalog/MonetizationCatalogLogic.mlua": "0f79bf13690c589da06bb2efe70fc1bda73a5b12e9bc635da14e2d8c1f91086b",
+      "RootDesk/MyDesk/Season/Domain/PaidCrystalLedgerLogic.mlua": "b2c84b4a971bc74a8dbc4118a39e74aa9ed8c718eefb3590400e100cf35c2be4",
+      "RootDesk/MyDesk/Season/Domain/WorldShopCrystalDomainLogic.mlua": "350d00f352a93125d635054655854b6fa7db4b3848d4184c47625f659234e03c",
+      "RootDesk/MyDesk/Season/Integration/WorldShopEntitlementAdapterLogic.mlua": "d6cfb1484afc4a20200de8a558e404837a510be81c69819164c1e8b102adced6",
+      "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+      "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+      "RootDesk/MyDesk/Shared/Common/DiagnosticLogLogic.mlua": "4caf389aeea668ddef9b80165329b64c9e037496961842f67c95f0ac77ff9409",
+      "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeAllianceLogic.mlua": "31b72d1b3e9715be8de52c8b1fe0ae251e86c627a2d1943bac5367975a443fcb",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeAudioLogic.mlua": "b5cfd70f601d46d1eccccf39a9ea9331f44537744d523ab1a376d7f2d250ba82",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "2b75f9a5095fc3b76002061bad248a6a913523dd14786123c80138088335fd61",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeDialogLogic.mlua": "add060c4eede9c25fb603b9d2d0762a3c83ae1e5750c493979b69ab44367f963",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeDisplayLogic.mlua": "7f548c90bb4b72e4a77bd9b363ca0dc10e3228a470fee774ee2536b0c89d25da",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeEndgameLogic.mlua": "5f5dd908dcb004e98452b2ea0aeb63d7a7e2e2dc147100f8a7039e2614d98dc7",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "9971ba28ce4dd33cf871972256e0077c0d25a7c789596072afc37582911bec90",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua": "4fbd291196155356f35100ae1ac187641937621a97d4a82aac1270d8e9e7ee40",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFeatureLogic.mlua": "2956bd25879d9b84073536c76d3f8f084da05bb5ec219793ebcfd22af1433691",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeGeneralMailLogic.mlua": "53a3ef556bd4e900143edf68815b50683e69de64e82770c8d16dea4092253632",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua": "6bf7faea80e375029bc7e589032fc73b755cda3a20e406e96cb5923911d26a0f",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLiveOpsLogic.mlua": "8a1939c4282f0f8b70eb03e80c5e379e33977b6f82da48a0b5ba88e58a1cdc8c",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMarketLogic.mlua": "c938e0c79e8d6122709992bcb357d55574f94b42cf84c4d7ffdea9f8b91d8759",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeNotificationLogic.mlua": "5fbd76cb20a6a414eae66ba63cac8263a42c35a36321d017fae4ecc05cf24349",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObjectiveLogic.mlua": "14a8145e71696999ef0cd464e602a0c79095d802887b19897eecd802987ca437",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua": "2dca5f09f7d180e950790f70e7c673091e0e862034143eb7acbacebe73d06a91",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeProfileLogic.mlua": "717a62a5d15b021c279862198ede5d70b3daa697f99d3bbda593b97ad3e38a2b",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua": "0c6ce1a946cd210c28fd511f84a559837e1cffc0535eb76257af3ba268b0ba1f",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua": "ff316dd683410fb12cfce61947dde930229c919d221e341dc211fe6165efd7ca",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeTutorialLogic.mlua": "186b2ad459e25024bc4b26b579b247a56f3b624fcb29fd9f7b0442cb434c7de5",
+      "RootDesk/MyDesk/Shared/Networking/RequestPayloadCodecLogic.mlua": "1284a710452d2580503edc0f000862ffcc7903fbddaa3cf13e12915aee46ec60",
+      "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+      "RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua": "344391e3186017acd77519ead999d5ce207d2a2d9a8f54daeea99342ded14090",
+      "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+      "RootDesk/MyDesk/Shared/Presentation/PlayerClientSnapshotProjectorLogic.mlua": "b33eb55952bdb9cd3c6fd55dfefd38c579fe0973983a088ed60eeb09e566f185",
+      "RootDesk/MyDesk/Skill/Catalog/SkillGrowthRuleCatalogLogic.mlua": "85f9636677e3c374b3fe4d8fd4a9acc2e8ea10a2a08207c07994690f676e5c06",
+      "RootDesk/MyDesk/Skill/Policy/SkillMasteryProgressPolicyLogic.mlua": "41656d559d0461a16aff240c50a812bd9026270ec9345ae37b81b7bf0491d648",
+      "RootDesk/MyDesk/Squad/SquadDataComponent.mlua": "57278c175e37330b5da8f30ddea22e45cf62541a94ce275c360d8c60eb7d3645",
+      "tools/msw/mlua_test_harness.py": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+      "tools/msw/tests/retirement_claim_retry_regression.py": "41b080f065acb86a5aa9e92497ee75dab7b348a1e7f9a118b945b3305e197ff8"
+    },
+    "description": "Static source/input hashes include harness-preloaded classes; inclusion does not mean every captured body was executed."
+  },
+  "tool_notes": [
+    "One guessed RetirementGrowthRewardData.csv path was absent (ddd8b9); rg --files found RetirementGrowthRuleData.csv and correct file was read. No command mutation occurred."
+  ],
+  "final_integrity_pending": false,
+  "next_action": "Review promotion start's auto exploration occupancy and mutation of current growth state; separate from completed retirement units.",
+  "final_integrity": {
+    "captured_utc": "2026-09-13T02:59:25.595359+00:00",
+    "source_count": 94,
+    "source_mismatches": [],
+    "non_target_count": 57,
+    "non_target_mismatches": [],
+    "minimal_inverse": {
+      "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": true,
+      "Docs/GDD_Appendices/02_DB_Table_Spec.md": true,
+      "Docs/Architecture_Guide.md": true
+    },
+    "status_prefix_preserved": true,
+    "control_lines": 100,
+    "dirty_paths": 63,
+    "staged": {
+      "exit": 0,
+      "output": "",
+      "error": ""
+    },
+    "diff_check": {
+      "exit": 0,
+      "output": "",
+      "error": ""
+    },
+    "branch": {
+      "exit": 0,
+      "output": "feature/ui2\n",
+      "error": ""
+    },
+    "head": {
+      "exit": 0,
+      "output": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58\n",
+      "error": ""
+    },
+    "same_test": true
+  }
+}

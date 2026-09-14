@@ -175,7 +175,7 @@ script MonetizationCatalogLogic extends Logic
 		local index = { shopProducts = shopProducts, shopProductById = shopProductById,
 			paidShopProductById = paidShopProductById, walletDefaults = walletDefaults }
 		-- ITEM replaced WALLET: a row names a ledger id, and the ledger owns which store it lands in.
-		local allowedGrantKinds = { ITEM = true, MONTHLY = true,
+		local allowedGrantKinds = { ITEM = true, MONTHLY = true, STARTER = true,
 			ROSTER_SLOT = true, COSMETIC = true }
 		for row = 1, shopDataRows:GetRowCount() do
 			local productId = shopDataRows:GetCell(row, "productId") or ""
@@ -439,11 +439,11 @@ script MonetizationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean RegisterShopProduct(table index, table product, boolean enabled)
 		-- Build separate sale and permanent fulfillment indexes before publishing the loaded catalog.
-		if product.grantKind == "MONTHLY" and product.currencyKey ~= "world_coin" then return false end
+		if (product.grantKind == "MONTHLY" or product.grantKind == "STARTER") and product.currencyKey ~= "world_coin" then return false end
 		if product.currencyKey == "world_coin" then
 			local crystal = product.category == "CHARGE" and product.grantKind == "ITEM"
 				and product.grantItemId == "dimension_crystal"
-			if (not crystal and product.grantKind ~= "MONTHLY") or product.maxOrderQuantity ~= 1 then return false end
+			if (not crystal and product.grantKind ~= "MONTHLY" and product.grantKind ~= "STARTER") or product.maxOrderQuantity ~= 1 then return false end
 			if product.worldProductId ~= "" then
 				if product.price < 1 or index.paidShopProductById[product.worldProductId] ~= nil then return false end
 				index.paidShopProductById[product.worldProductId] = product

@@ -10,7 +10,7 @@ script ManualRewardSummaryDomainLogic extends Logic
 	method table GetOrderedResourceIds()
 		-- Returns the complete schema-v2 resource vocabulary in presentation order.
 		return { "low_mana_stone", "mid_mana_stone", "high_mana_stone",
-			"low_ore", "high_ore", "rare_resource" }
+			"low_ore", "high_ore", "rare_resource", "dimension_crystal_fragment", "dimension_crystal" }
 	end
 
 	method table GetOrderedAuxiliaryKinds()
@@ -120,7 +120,7 @@ script ManualRewardSummaryDomainLogic extends Logic
 				table.insert(rows, { kind = kind, quantity = auxiliaryTotals[kind] })
 			end
 		end
-		if #rows > 8 then
+		if #rows > (#self:GetOrderedResourceIds() + 1) then
 			return { ok = false, code = "REWARD_SUMMARY_ROW_COUNT_INVALID", rows = {} }
 		end
 		return { ok = true, code = "OK", rows = rows }
@@ -128,7 +128,7 @@ script ManualRewardSummaryDomainLogic extends Logic
 
 	method table ValidateFinalizedRows(table rows)
 		-- Rejects untrusted duplicates, malformed resource ids, nonpositive values, and out-of-order rows.
-		if type(rows) ~= "table" or #rows > 8 then
+		if type(rows) ~= "table" or #rows > (#self:GetOrderedResourceIds() + 1) then
 			return { ok = false, code = "REWARD_SUMMARY_ROW_COUNT_INVALID" }
 		end
 		local seen = {}
@@ -401,15 +401,6 @@ script ManualRewardSummaryDomainLogic extends Logic
 	method table BuildHiddenBossResourceBundle(integer rareAmount)
 		-- Builds the fixed hidden-boss mana bundle plus its existing discrete rare quantity.
 		local totalUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_HIDDEN_BOSS_UNITS")
-		local resources = self:SplitBattleResourceUnits(totalUnits)
-		resources.rare_resource = math.max(0, math.floor(rareAmount or 0))
-		return { resources = resources, totalUnits = totalUnits }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildDimensionalBossResourceBundle(integer rareAmount)
-		-- Builds the fixed dimensional-boss mana bundle plus its discrete rare quantity (~2x hidden+normal boss).
-		local totalUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_DIMENSIONAL_BOSS_UNITS") or 40
 		local resources = self:SplitBattleResourceUnits(totalUnits)
 		resources.rare_resource = math.max(0, math.floor(rareAmount or 0))
 		return { resources = resources, totalUnits = totalUnits }

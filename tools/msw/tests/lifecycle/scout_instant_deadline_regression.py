@@ -1,0 +1,232 @@
+"""Scout instant completion at the authoritative deadline.
+
+Authored application, wallet, claim/refresh, payload components and UoW execute
+in Lua 5.4. Recruit generation and weapon creation are deterministic downstream
+ports; their probabilities/items are not under test. Entity, clock, CSV hydration,
+response projection and atomic storage are local ports, not Maker/native services.
+"""
+from pathlib import Path
+import csv
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+
+class ScoutInstantDeadlineRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        crud = {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"}
+        for name, methods in {
+            "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe", "Count"},
+            "CharacterMetaApplicationLogic": {"FindOwner", "ValidateRequest", "CommitUnitOfWork", "HandleInstantScout"},
+            "CharacterMetaDomainLogic": {"CountActiveCharacters", "ValidateRosterCapacityData"},
+            "PendingJobComponent": crud | {"EnsureLifecycle", "ClaimLifecycleJob"},
+            "PendingJobSupportLogic": {"SupportClaimLifecycleJob", "SupportBuildCharacterMap", "SupportCommitCharacterMap"},
+            "CharacterDataComponent": crud | {"ValidateRosterCapacity"},
+            "PlayerInventoryComponent": crud,
+            "SquadDataComponent": crud,
+            "PlayerGameplayFactOutboxComponent": crud | {"Store", "BuildDefaultPayload"},
+            "GameplayFactOutboxLogic": {"Stage", "StageLifecycle", "Drain"},
+            "UtcSchedulePolicyLogic": {"NowUtcMs"},
+            "FacilityLogic": {"CreateState", "NormalizeState", "ClaimJob"},
+            "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
+            "FacilityStatePolicyLogic": None,
+            "FacilityJobDomainLogic": {"RefreshJob", "ClaimJob", "ClaimJob_HandleScout"},
+            "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
+            "CharacterDomainLogic": {"NormalizeCharacter"},
+            "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
+                "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
+            "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots"},
+            "ResourceLedgerCatalogLogic": None,
+        }.items():
+            self.h.load_class(name, methods)
+        self.lua = self.h.lua
+        g = self.lua.globals()
+
+        def rows(name):
+            with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / name).open(encoding="utf-8-sig", newline="") as source:
+                return list(csv.DictReader(source))
+
+        def dataset(name):
+            entries = rows(name)
+            return self.lua.table_from({
+                "GetRowCount": lambda _: len(entries),
+                "GetCell": lambda _, index, column: entries[index - 1].get(column, ""),
+            })
+
+        repo = g._CharacterProgressionRepositoryLogic
+        assert repo.LoadLifecycleFacilityCatalog(repo, dataset("LifecycleFacilityData.csv"), dataset("LifecycleJobData.csv"))
+        repo.IsReady = True
+        repo.GrowthPolicies, repo.GrowthPolicyOrder = self.lua.table(), self.lua.table()
+        generation = g._CharacterGenerationCatalogLogic
+        generation.Rules = self.lua.table_from({r["ruleId"]: int(r["numberValue"]) for r in rows("CharacterGenerationRuleData.csv")})
+        generation.IsReady = True
+        ledger = g._ResourceLedgerCatalogLogic
+        entries = {r["itemId"]: {"store": r["store"]} for r in rows("ResourceLedgerData.csv") if r["enabled"] == "true"}
+        ledger.EntriesById = self.lua.table_from(entries, recursive=True)
+        ledger.OrderedIds, ledger.IdsByStore, ledger.IsReady = self.lua.table_from(list(entries)), self.lua.table(), True
+        policies = {r["policyKey"]: int(r["numberValue"]) for r in rows("PersistenceRuntimePolicyData.csv") if r["valueType"] == "INTEGER"}
+        g._PersistenceRuntimePolicyCatalogLogic.GetInteger = lambda _, key: policies[key]
+        self.lua.execute("""
+            app, pending, resources = _CharacterMetaApplicationLogic, _PendingJobComponent, _PlayerResourceComponent
+            characters, squads, inventory = _CharacterDataComponent, _SquadDataComponent, _PlayerInventoryComponent
+            outbox = _PlayerGameplayFactOutboxComponent
+            _PersistenceDomainRegistryLogic.SquadsKey = "Squads"
+            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
+            coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
+            manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end}
+            components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
+                ["script.CharacterDataComponent"] = characters, ["script.SquadDataComponent"] = squads,
+                ["script.PlayerInventoryComponent"] = inventory, ["script.PlayerGameplayFactOutboxComponent"] = outbox,
+                ["script.PlayerDBManagerComponent"] = manager, ["script.PlayerSaveCoordinatorComponent"] = coordinator,
+                ["script.PlayerIdentityComponent"] = {MatchesCurrentPlayer = function() return true end}}
+            owner = {PlayerComponent = {UserId = "test-user"}, GetComponent = function(self, name) return components[name] end}
+            for _, component in pairs(components) do component.Entity = owner end
+            _UserService = {UserEntities = {Values = {owner}}}
+            _CharacterRelationshipCatalogLogic = {EnsureLoaded = function() return true end}
+            function app:BuildResponse(operation, ok, code, entity, reveal)
+                return {ok = ok, code = code, reveal = reveal}
+            end
+            -- Downstream fixture ports do not decide eligibility, time, debit or claim state.
+            _FacilityScoutPolicyLogic = {BuildScoutCharacter = function(self, state, map, seed, jobId)
+                generated = generated + 1
+                return {characterId = "SCOUT_" .. jobId, displayName = "Recruit", templateId = "fixture",
+                    appearance = {schemaVersion = 1}, stats = {str = 1, int = 1}, potential = 1, ability = 1,
+                    growthPolicy = {kind = "BALANCED"}, personalityTag = "fixture", roleTag = "fixture",
+                    uniqueSkillId = "fixture", uniqueSkillGrade = "NORMAL", uniqueSkillLevel = 1}
+            end}
+            function inventory:GrantRecruitWeapon(recruit)
+                if weaponFails then return {ok = false, code = "INVENTORY_FULL"} end
+                local data = self:CreateWorkingCopy()
+                data.items[#data.items + 1] = {itemId = "weapon:" .. recruit.characterId}
+                data.dataVersion = data.dataVersion + 1
+                self:ReplaceData(data)
+                return {ok = true, mutated = true}
+            end
+            function payloads()
+                return {PendingJobs = pending.PayloadJson, Resources = resources.PayloadJson,
+                    Characters = characters.PayloadJson, Squads = squads.PayloadJson,
+                    Inventory = inventory.PayloadJson, GameplayFactOutbox = outbox.PayloadJson}
+            end
+            function assertUnchanged(before)
+                for key, value in pairs(payloads()) do assert(value == before[key], key .. " changed") end
+            end
+            function manager:SaveDomainsAtomicAndWait(keys, reason)
+                saveAttempts = saveAttempts + 1
+                assert(reason == "SCOUT_INSTANT_COMPLETE_AND_CLAIM")
+                local selected = {}
+                for _, key in ipairs(keys) do selected[key] = true end
+                assert(selected.PendingJobs and selected.Characters and selected.Inventory and selected.GameplayFactOutbox)
+                if resources.PayloadJson ~= initial.Resources then assert(selected.Resources, "ticket omitted from save") end
+                if saveFails then return false end
+                for _, key in ipairs(keys) do
+                    local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+                    saved[key] = owner:GetComponent(descriptor.componentType).PayloadJson
+                end
+                return true
+            end
+            function fixture(offset, state, tickets)
+                DateTime.UtcNow.Elapsed = 100000
+                local lifecycle = _FacilityStatePolicyLogic:CreateState()
+                lifecycle.jobs.JOB_1 = {jobId = "JOB_1", kind = "SCOUT", characterId = "",
+                    state = state or "RUNNING", seed = 1, startedAtUtcMs = 1, completeAtUtcMs = 100000 + offset}
+                pending:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 7,
+                    jobs = {schemaVersion = 1}, lifecycle = lifecycle}))
+                resources:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 2,
+                    gold = 0, wallet = {schemaVersion = 1, scout_instant_ticket = tickets or 3},
+                    appliedOps = {schemaVersion = 1}}))
+                characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 3, characters = {}}))
+                squads:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 4, squads = {}}))
+                inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 5, items = {}}))
+                outbox:Hydrate(outbox:BuildDefaultPayload())
+                saveAttempts, saveFails, weaponFails, generated = 0, false, false, 0
+                initial, saved = payloads(), payloads()
+            end
+            function instant(actionId)
+                return app:HandleInstantScout("test-user", "JOB_1", actionId or "instant-one")
+            end
+            function assertClaimed(tickets)
+                local job = pending:GetData().lifecycle.jobs.JOB_1
+                assert(job.state == "CLAIMED")
+                assert(resources:GetData().wallet.scout_instant_ticket == tickets, "elapsed scout consumed ticket")
+                assert(#characters:GetData().characters == 1 and #inventory:GetData().items == 1)
+                assert(outbox:GetData().pending["lifecycle:JOB_1"] ~= nil)
+                for key, value in pairs(payloads()) do assert(saved[key] == value, key .. " not saved") end
+            end
+        """)
+
+    def tearDown(self):
+        self.assertEqual([], list(self.lua.globals().security_error_logs.values()))
+
+    def test_elapsed_running_claims_without_ticket(self):
+        for offset in (-1, 0):
+            for tickets in (0, 3):
+                with self.subTest(offset=offset, tickets=tickets):
+                    self.lua.execute(f"""
+                        fixture({offset}, "RUNNING", {tickets})
+                        local result = instant()
+                        assert(result.ok, "elapsed scout refused free claim: " .. tostring(result.code))
+                        assertClaimed({tickets})
+                        assert(pending:GetData().lifecycle.jobs.JOB_1.completeAtUtcMs == 100000 + {offset})
+                        assert(resources.PayloadJson == initial.Resources)
+                        assert(saveAttempts == 1)
+                    """)
+
+    def test_future_and_ready_claims_then_retries(self):
+        for offset, state, tickets, expected in ((1, "RUNNING", 3, 2), (3600000, "RUNNING", 3, 2), (-1, "READY", 0, 0)):
+            with self.subTest(offset=offset, state=state):
+                self.lua.execute(f"""
+                    fixture({offset}, "{state}", {tickets})
+                    assert(instant().ok)
+                    assertClaimed({expected})
+                    local after = payloads()
+                    DateTime.UtcNow.Elapsed = 9000000
+                    assert(instant().ok and instant("another-action").ok)
+                    assertUnchanged(after)
+                    assert(saveAttempts == 1 and generated == 1)
+                """)
+
+    def test_save_failure_restores_and_retry_charges_once(self):
+        self.lua.execute("""
+            fixture(1, "RUNNING", 3)
+            saveFails = true
+            local result = instant()
+            assert(not result.ok and result.code == "SAVE_FAILED")
+            assertUnchanged(initial)
+            for key, value in pairs(initial) do assert(saved[key] == value) end
+            saveFails = false
+            assert(instant().ok)
+            assertClaimed(2)
+            local after = payloads()
+            assert(instant().ok)
+            assertUnchanged(after)
+            assert(saveAttempts == 2)
+        """)
+
+    def test_precommit_failures_preserve_ticket_and_job(self):
+        for failure in ("weapon", "capacity", "balance"):
+            with self.subTest(failure=failure):
+                self.lua.execute(f"""
+                    fixture(1, "RUNNING", "{failure}" == "balance" and 0 or 3)
+                    if "{failure}" == "weapon" then weaponFails = true end
+                    if "{failure}" == "capacity" then
+                        local data = characters:CreateWorkingCopy()
+                        data.characterMeta = {{rosterBaseCapacity = 0}}
+                        characters:ReplaceData(data)
+                        initial, saved = payloads(), payloads()
+                    end
+                    local result = instant()
+                    local expected = {{weapon = "INVENTORY_FULL", capacity = "ROSTER_CAPACITY_FULL",
+                        balance = "RESOURCE_LOW_scout_instant_ticket"}}
+                    assert(not result.ok, "{failure} unexpectedly succeeded")
+                    assert(result.code == expected["{failure}"], tostring(result.code))
+                    assertUnchanged(initial)
+                    assert(saveAttempts == 0)
+                """)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

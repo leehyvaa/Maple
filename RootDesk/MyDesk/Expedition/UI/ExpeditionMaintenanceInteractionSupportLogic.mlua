@@ -44,20 +44,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then return end
 		local category = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
 		_ExpeditionMaintenanceGridPresenterLogic:UpdateEquipmentSelection(previousItemId, view.SelectedItemId, category)
-		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
-			view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
-			view.CharacterIds, view.CharacterIndex)
-		if dto ~= nil then
-			dto.selectedItemEquippedBySelectedCharacter =
-				self:SupportEquippedOwnerId(sessionKey, view.SelectedItemId) == view.SelectedCharacterId
-			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentSelectionDetail(dto, {
-				equipmentTitleText = view.EquipmentTitleText,
-				itemInfoText = view.ItemInfoText,
-				equipButton = view.EquipButton,
-				unequipButton = view.UnequipButton,
-				engravingButton = view.EngravingButton
-			})
-		end
+		_WarehousePresentationLogic:RenderEquipmentDetail()
 		log("CHK layer=UI feature=EQUIPMENT_SELECTION previousItem=" .. tostring(previousItemId)
 			.. " currentItem=" .. tostring(view.SelectedItemId)
 			.. " fullRefresh=" .. tostring(_ExpeditionMaintenanceGridPresenterLogic.EquipmentFullRefreshCount))
@@ -352,8 +339,18 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			if isvalid(view.CharacterAvatar) then view.CharacterAvatar.Enable = false end
 			return
 		end
-		if tab ~= "SPECIAL" then
+		if tab ~= "SPECIAL" and tab ~= "EQUIPMENT" and tab ~= "GROWTH_ITEMS" then
 			view:RefreshRosterEntries()
+		end
+		if tab == "EQUIPMENT" then
+			local category = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or "WEAPON"
+			local rows = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(view.Snapshot,view.SelectedCharacterId,view.SelectedItemId,category,view.ItemIdsBySlot)
+			_ExpeditionMaintenanceGridPresenterLogic:SupportConfigureEquipmentGrid(rows,category,
+				function(itemId, slot) view:SelectItem(itemId, slot) end,
+				function() return isvalid(view.ScreenRoot) and view.ScreenRoot.Enable and view.CurrentTab == "EQUIPMENT" end)
+			_WarehousePresentationLogic:RenderEquipmentDetail()
+			log("DE-OPT WAREHOUSE_RENDER equipmentOnly=true count="..tostring(#rows))
+			return
 		end
 		if tab == "INSTRUCTOR" then
 			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildInstructorView(
@@ -391,7 +388,8 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				dto.equipmentGrid = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(
 					view.Snapshot, view.SelectedCharacterId, view.SelectedItemId, dto.equipmentCategory, view.ItemIdsBySlot)
 				_ExpeditionMaintenanceGridPresenterLogic:SupportConfigureEquipmentGrid(dto.equipmentGrid, dto.equipmentCategory,
-					function(itemId, category) view:SelectItem(itemId, category) end)
+					function(itemId, category) view:SelectItem(itemId, category) end,
+					function() return isvalid(view.ScreenRoot) and view.ScreenRoot.Enable and view.CurrentTab == "EQUIPMENT" end)
 			end
 			if tab == "CHARACTER" then
 				view:PrepareCharacterAvatar(dto.appearance)

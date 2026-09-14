@@ -9,6 +9,9 @@ script IllustratedLoadingLogic extends Logic
 	property TextGUIRendererComponent Tip = "e1853103-5191-43ef-bc4a-da5372d64664"
 	property TextGUIRendererComponent Percent = "13cc8727-2aa0-4e5f-b5df-9602d5b26a5d"
 	property TextGUIRendererComponent Caption = "8ef7de57-5de9-4b8a-9317-e4d92e0cf50e"
+	property Entity StartupBlackout = "e59e4b30-87b5-4677-98c4-78f2826dfddc"
+	property CanvasGroupComponent StartupBlackoutCanvas = "e59e4b30-87b5-4677-98c4-78f2826dfddc"
+	property boolean BlackoutReached = false
 	property table Themes = nil
 	property table TipPools = nil
 	property string Mode = ""
@@ -22,6 +25,10 @@ script IllustratedLoadingLogic extends Logic
 	property number Elapsed = 0
 	property number VisibleElapsed = 0
 	property number FadeElapsed = 0
+	property number Progress = 0
+	property number FinishStartedAt = -1
+	property number FinishStartProgress = 0
+	property number FinishDuration = 0
 	property boolean AssetsReady = false
 	property boolean ContentReady = false
 	property boolean Revealing = false
@@ -157,6 +164,9 @@ script IllustratedLoadingLogic extends Logic
 		if self.Mode ~= "" then self:Cancel("SUPERSEDED") end
 		self.Generation += 1
 		local generation = self.Generation
+		self.StartupBlackout.Enable = false
+		self.StartupBlackoutCanvas.GroupAlpha = 0
+		self.BlackoutReached = false
 		self.Mode = mode
 		self.Ticket = ticket
 		self.Theme = self:NormalizeTheme(theme)
@@ -167,6 +177,9 @@ script IllustratedLoadingLogic extends Logic
 		self.Elapsed = 0
 		self.VisibleElapsed = 0
 		self.FadeElapsed = 0
+		self.FinishStartedAt = -1
+		self.FinishStartProgress = 0
+		self.FinishDuration = 0
 		self.AssetsReady = false
 		self.ContentReady = false
 		self.Revealing = false
@@ -219,8 +232,27 @@ script IllustratedLoadingLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetProgress(number value)
 		-- The generated crystal strip is resized, retaining an anchored left edge.
+		self.Progress = value
 		self.BarTransform.RectSize = Vector2(1740 * value, 250)
 		self.Percent.Text = tostring(math.floor(value * 100)) .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
+	method number AdvanceStartupProgress(number delta, boolean ready)
+		-- Keep four visible seconds; a slow load keeps moving beyond 80% until ready.
+		if ready and self.FinishStartedAt < 0 then
+			self.FinishStartedAt = math.max(0, self.VisibleElapsed - delta)
+			self.FinishStartProgress = self.Progress
+			self.FinishDuration = self.FinishStartedAt < 4 and math.max(0.001, 4 - self.FinishStartedAt) or 0.45
+			log("DE-LOADING FINISH_START visibleSeconds=" .. tostring(self.VisibleElapsed) .. " progress=" .. tostring(self.Progress))
+		end
+		if self.FinishStartedAt >= 0 then
+			local t = math.min(1, (self.VisibleElapsed - self.FinishStartedAt) / self.FinishDuration)
+			return self.FinishStartProgress + (1 - self.FinishStartProgress) * t
+		end
+		if self.VisibleElapsed <= 3.2 then return self.VisibleElapsed * 0.25 end
+		local tail = self.VisibleElapsed - 3.2
+		return 0.8 + 0.19 * tail / (tail + 0.8)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -230,10 +262,16 @@ script IllustratedLoadingLogic extends Logic
 		self:TickArtworkResolution(delta, _UILogic.ScreenWidth, _UILogic.ScreenHeight)
 		if self.AssetsReady then self.VisibleElapsed += delta end
 		if self.Elapsed >= 30 then self:Cancel("TIMEOUT") return end
-		local hold = self.Mode == "STARTUP" and 0 or 4
+		local hold = 4
 		if not self.Revealing then
-			self:SetProgress(math.min(0.95, self.VisibleElapsed / math.max(1, hold) * 0.9)
-				+ (self.ContentReady and 0.03 or 0))
+			if self.Mode == "STARTUP" then
+				local ready = self.AssetsReady and self.ContentReady
+					and not _UITransitionStatusLogic:IsBusy("STANDARD") and not _UITransitionStatusLogic:IsBusy("STYLE")
+				self:SetProgress(self:AdvanceStartupProgress(delta, ready))
+				if self.Progress < 1 then return end
+			else
+				self:SetProgress(math.min(0.95, self.VisibleElapsed / hold * 0.9) + (self.ContentReady and 0.03 or 0))
+			end
 			if not self.AssetsReady or not self.ContentReady or self.VisibleElapsed < hold then return end
 			if self.QueuedAction ~= "" then
 				local action = self.QueuedAction
@@ -244,14 +282,34 @@ script IllustratedLoadingLogic extends Logic
 			end
 			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then return end
 			self.Revealing = true
+			if self.Mode == "STARTUP" then self.StartupBlackout.Enable = true end
 			self:SetProgress(1)
 			log("DE-LOADING REVEAL mode=" .. self.Mode .. " theme=" .. self.Theme
 				.. " visibleSeconds=" .. tostring(self.VisibleElapsed) .. " elapsed=" .. tostring(self.Elapsed))
 		else
+			if self.Mode == "STARTUP" then self:TickStartupBlackout(delta) return end
 			self.FadeElapsed += delta
 			self.Canvas.GroupAlpha = math.max(0, 1 - self.FadeElapsed / 0.25)
 			if self.FadeElapsed >= 0.25 then self:Cancel("DONE") end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TickStartupBlackout(number delta)
+		-- Cover the illustration fully before hiding it, then reveal home from black.
+		self.FadeElapsed += delta
+		if not self.BlackoutReached then
+			self.StartupBlackoutCanvas.GroupAlpha = math.min(1, self.FadeElapsed / 0.25)
+			if self.FadeElapsed >= 0.25 then
+				self.BlackoutReached = true
+				self.FadeElapsed = 0
+				self.Root.Enable = false
+				log("DE-LOADING BLACKOUT alpha=" .. tostring(self.StartupBlackoutCanvas.GroupAlpha) .. " loadingHidden=" .. tostring(not self.Root.Enable))
+			end
+			return
+		end
+		self.StartupBlackoutCanvas.GroupAlpha = math.max(0, 1 - self.FadeElapsed / 0.25)
+		if self.FadeElapsed >= 0.25 then self:Cancel("DONE") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -264,6 +322,9 @@ script IllustratedLoadingLogic extends Logic
 		self.Mode = ""
 		self.Ticket = ""
 		self.Root.Enable = false
+		self.StartupBlackout.Enable = false
+		self.StartupBlackoutCanvas.GroupAlpha = 0
+		self.BlackoutReached = false
 		self.Canvas.BlocksRaycasts = false
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", false)
 		if recoveryAction ~= "" then _UIScreenStateLogic:Navigate(recoveryAction, recoveryPayload) end

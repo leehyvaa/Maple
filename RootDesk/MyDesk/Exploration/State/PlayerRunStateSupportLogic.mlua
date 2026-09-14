@@ -17,11 +17,20 @@ script PlayerRunStateSupportLogic extends Logic
 		if data == nil then
 			return runState:Failure("LOAD_NOT_READY", 0)
 		end
+		if data.run == nil or data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
+			return runState:Failure("NOT_OWNER", data.version)
+		end
 		if data.lastActionId == clientActionId then
 			return runState:Success(data.run, data.version, false)
 		end
 		if data.version ~= expectedVersion then
 			return runState:Failure("VERSION_CONFLICT", data.version)
+		end
+		if command == "ACK_BATTLE_REPLAY" then
+			return _ExplorationBattleReplayPersistenceLogic:Acknowledge(data, runState, argument, clientActionId)
+		end
+		if data.run.pendingBattle ~= nil then
+			return runState:Failure("BATTLE_REPLAY_PENDING", data.version)
 		end
 		if data.state ~= "ACTIVE_WAITING_INPUT" then
 			return runState:Failure("STATE_INVALID", data.version)
@@ -471,6 +480,9 @@ script PlayerRunStateSupportLogic extends Logic
 		if chargeResult.ok ~= true then
 			return chargeResult.result
 		end
+		---@type PlayerResourceComponent
+		local invasionResources = resourcesHandle
+		_ExplorationTestOverrideLogic:ConsumeInvasion(invasionResources, manualRun.environment)
 		local created = self:SupportCreateManualRunRecord(data, runState, ownerProfileCode, nextVersion,
 			clientActionId, runId, manualSeed, activeSquad, activeMemberIds, dungeon, manualRun, rewardMode,
 			chargeResult.chargeOperationId)
@@ -565,6 +577,7 @@ script PlayerRunStateSupportLogic extends Logic
 			return runState:Failure("NOT_OWNER", data.version)
 		end
 		local manual = data.run.manual
+		if data.run.pendingBattle ~= nil then return runState:Failure("BATTLE_REPLAY_PENDING", data.version) end
 		if manual == nil then
 			return runState:Failure("MANUAL_RUN_MISSING", data.version)
 		end
@@ -803,13 +816,13 @@ script PlayerRunStateSupportLogic extends Logic
 		local encounterKind = "NORMAL"
 		local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
 			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
-		if pendingBattleKind == "HIDDEN_BOSS" then
-			encounterKind = "HIDDEN_BOSS"
+		if pendingBattleKind == "HIDDEN_BOSS" or pendingBattleKind == "DIMENSIONAL_BOSS" then
+			encounterKind = pendingBattleKind
 		end
 		if currentNode ~= nil and currentNode.encounterId ~= nil and currentNode.encounterId ~= "" then
 			local encounter = _ManualExplorationLogic:GetEncounterForRun(data.run.manual, currentNode.encounterId)
 			if encounter ~= nil and encounter.mobTier ~= nil and encounter.mobTier ~= "" and encounter.mobTier ~= "NONE" then
-				if pendingBattleKind ~= "HIDDEN_BOSS" then
+				if pendingBattleKind ~= "HIDDEN_BOSS" and pendingBattleKind ~= "DIMENSIONAL_BOSS" then
 					encounterKind = encounter.mobTier
 				end
 			end
@@ -826,20 +839,22 @@ script PlayerRunStateSupportLogic extends Logic
 			and data.run.manual.environment ~= nil and data.run.manual.environment.hiddenBoss ~= nil then
 			hiddenMonsterId = tostring(data.run.manual.environment.hiddenBoss.monsterId or "")
 		end
-		local collapseActive = data.run.manual ~= nil and data.run.manual.environment ~= nil
-			and data.run.manual.environment.collapseActive == true
+		if encounterKind == "DIMENSIONAL_BOSS" then
+			hiddenMonsterId = tostring(data.run.manual.environment.dimensionalBoss.monsterId or "")
+		end
+		local eroded = playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eroded == true
 		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			dungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
 			dungeon ~= nil and dungeon.gradeOrder or 0,
 			dungeon ~= nil and dungeon.themeId or "",
 			hiddenMonsterId,
-			collapseActive)
+			eroded)
 		combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 			combatEncounter, data.run.manual.environment, encounterKind,
 			dungeon ~= nil and dungeon.gradeOrder or 0)
 		-- A dungeon boss never heals. Whatever HP the previous challenger left it at is the HP the
 		-- next expedition faces, so the persisted value overrides the freshly built spec.
-		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" then
+		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
 			_ManualExplorationBossDomainLogic:ApplyPersistentBossHpToEncounter(
 				data.run.manual, combatEncounter, encounterKind)
 		end

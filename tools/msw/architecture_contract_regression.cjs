@@ -97,8 +97,8 @@ try {
   const inventory = JSON.parse(execFileSync(process.execPath,
     [path.join(__dirname, "inventory/architecture_inventory.cjs"), "--summary"], {encoding:"utf8"}));
   check(inventory.classCount === scripts.size, `INVENTORY_MISSING_SCRIPTS:${inventory.classCount}:${scripts.size}`);
-  execFileSync(process.execPath, ["--test", path.join(__dirname, "tests/architecture_extract.test.cjs"),
-    path.join(__dirname, "tests/audit_workspace.test.cjs")], { encoding: "utf8" });
+  execFileSync(process.execPath, ["--test", path.join(__dirname, "tests/tooling/architecture_extract.test.cjs"),
+    path.join(__dirname, "tests/tooling/audit_workspace.test.cjs")], { encoding: "utf8" });
 } catch (error) {
   failures.push(`EXTRACTOR_TESTS:${error.stdout || error.message}`);
 }

@@ -148,7 +148,10 @@ script PlayerLeagueComponent extends Component
 		if #keys <= self.SeasonHistoryLimit then
 			return
 		end
-		table.sort(keys)
+		-- S10 sorts before S2 as text; retention must follow the actual season number.
+		table.sort(keys, function(first, second)
+			return (tonumber(string.sub(first, 2)) or 0) < (tonumber(string.sub(second, 2)) or 0)
+		end)
 		for index = 1, #keys - self.SeasonHistoryLimit do
 			data.seasonHistory[keys[index]] = nil
 		end

@@ -336,6 +336,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if manual == nil or party == nil or nodeId == nil or nodeId == "" then return invisible end
 		local graph = manual.graph or {}
 		local environment = manual.environment or {}
+		local invader = environment.dimensionalInvader
+		if invader ~= nil and invader.active == true and invader.nodeId == nodeId then
+			return { visible = true, hpPercent = invader.hpPercent or 0, defeated = false, tier = "DIMENSIONAL" }
+		end
+		if _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId) then return invisible end
 		local isBossNode = graph.bossNodeId ~= nil and graph.bossNodeId ~= "" and graph.bossNodeId == nodeId
 		local isHiddenNode = graph.hiddenBossNodeId ~= nil and graph.hiddenBossNodeId ~= ""
 			and graph.hiddenBossNodeId == nodeId
@@ -376,6 +381,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
 				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
 				wasVisited = wasVisited, discoveredType = discoveredType,
+				eroded = _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId),
 				typeLabel = self:BuildNodeDisplayTypeLabel(manual, nodeId, discoveredType),
 				bossVisible = bossVisible, bossTier = bossHealth.tier,
 				bossHpPercent = bossHealth.hpPercent, bossDefeated = bossHealth.defeated,

@@ -48,6 +48,7 @@ script BGMStateLogic extends Logic
 			OPEN_REWARD_SUMMARY = "RESULT", SHOW_BASE = "HOME",
 			OPEN_MAGIC_ENGRAVING = "MANAGEMENT", RETURN_MAGIC_ENGRAVING_PARENT = "MANAGEMENT" }
 		self.StateByScreen = {
+			MINIGAME_TEST = "HOME", MINIGAME_TEST_RUN = "EXPLORATION",
 			NODE = "COMBAT", RESULT = "RESULT", COMBAT_REPORT = "RESULT",
 			LEAGUE_MATCH_SETTLEMENT = "RESULT", LEAGUE_STANDINGS_TRANSITION = "RESULT",
 			MANAGEMENT = "MANAGEMENT", LIFECYCLE = "MANAGEMENT", SCOUT = "MANAGEMENT",
@@ -88,7 +89,7 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ResolveState(string action, string screen)
 		-- Maps every canonical screen route to a stable music state while overlays preserve their owner state.
-		if screen == "RULE_CODEX" then return self.CurrentState end
+		if screen == "RULE_CODEX" or screen == "SETTINGS" then return self.CurrentState end
 		local actionState = self.StateByAction ~= nil and self.StateByAction[action] or nil
 		if actionState ~= nil then return actionState end
 		local screenState = self.StateByScreen ~= nil and self.StateByScreen[screen] or nil

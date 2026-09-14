@@ -39,8 +39,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		view:ResetTransientPresentation("OPEN")
 		_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_OPEN")
+		_LiveAutoExplorationUILogic:Configure({})
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
+			_LiveAutoExplorationUILogic:Configure(selection)
 			view.SelectedDungeonId = selection.dungeonId or view.SelectedDungeonId
 			view.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
 				"dungeon", selection.dungeonId or view.SelectedDungeonId,
@@ -73,6 +75,12 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
 		view.PendingRequestId = requestId
 		-- Node/combat entry requires a fresh snapshot; a cache hit can serve an older fog-of-war graph.
+		if _LiveAutoExplorationUILogic.JobId ~= "" then
+			view.RequestPhase = "IDLE"
+			view.PendingRequestId = ""
+			_LiveAutoExplorationUILogic:Send(view, "AUTO_LOAD", "")
+			return
+		end
 		bridge:RequestLoadCached(requestId, true)
 	end
 
@@ -92,7 +100,12 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			tostring(hiddenHealth ~= nil and (hiddenHealth.hpPercent or 0) or -1),
 			tostring(hiddenHealth ~= nil and hiddenHealth.defeated == true),
 			tostring(hiddenHealth ~= nil and hiddenHealth.awakened == true),
-			tostring(graph ~= nil and (graph.hiddenBossNodeId or "") or "") }
+			tostring(graph ~= nil and (graph.hiddenBossNodeId or "") or ""),
+			tostring(environment ~= nil and (environment.erosionRevision or 0) or 0),
+			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
+				and environment.dimensionalInvader.nodeId or ""),
+			tostring(environment ~= nil and environment.dimensionalInvader ~= nil
+				and environment.dimensionalInvader.hpPercent or -1) }
 		for _, node in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
 			local nodeId = node.nodeId or ""
 			table.insert(parts, tostring(nodeId)
@@ -228,9 +241,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- The node-function choice popup renders on every pass (not only detail changes) so it
 		-- follows server state transitions and localization changes immediately.
 		view:RenderNodeFunctionChoice(party)
-		-- Exploration notices are enqueued in FIFO admission order (closure -> collapse -> supply-exhausted -> earthquake -> world-notification).
+		-- Exploration notices are enqueued in FIFO admission order (closure -> invasion -> supply-exhausted -> earthquake -> world-notification).
 		self:SupportPresentClosureWarningPopup(view)
-		self:SupportPresentCollapseActivePopup(view)
+		self:SupportPresentInvasionActivePopup(view)
 		self:SupportPresentSupplyExhaustedPopup(view)
 		self:SupportPresentEarthquakePopup(view)
 		self:SupportPresentWorldNotificationPopup(view)
@@ -257,7 +270,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean IsLiveRunNoticeAdmissible(ManualExplorationUILogic viewIn)
-		-- Live-run notices (closure warning / collapse / supply exhausted / earthquake / world
+		-- Live-run notices (closure warning / invasion / supply exhausted / earthquake / world
 		-- notification) describe a run the player is still steering. The automatic-exploration
 		-- observer replays a finished archive whose party projection is a reconstruction, so
 		-- admitting them there raises false alarms - most visibly a "supplies exhausted" popup on the
@@ -316,24 +329,24 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPresentCollapseActivePopup(ManualExplorationUILogic viewIn)
+	method void SupportPresentInvasionActivePopup(ManualExplorationUILogic viewIn)
 		local view = viewIn
-		-- One-shot notice when rare dungeon collapse (random move) becomes active for this run.
+		-- One-shot notice when dimensional invasion becomes active for this run.
 		if view == nil or view.Manual == nil or view.Manual.environment == nil then
 			return
 		end
-		if view.Manual.environment.collapseActive ~= true then
+		if view.Manual.environment.invasionActive ~= true then
 			return
 		end
 		local runId = tostring((view.Run ~= nil and view.Run.runId)
 			or view.Manual.runId
 			or view.Manual.id
 			or "")
-		if runId ~= "" and view.CollapseActivePopupRunId ~= runId then
-			view.CollapseActivePopupRunId = runId
-			view.CollapseActivePopupShown = false
+		if runId ~= "" and view.InvasionActivePopupRunId ~= runId then
+			view.InvasionActivePopupRunId = runId
+			view.InvasionActivePopupShown = false
 		end
-		if view.CollapseActivePopupShown == true then
+		if view.InvasionActivePopupShown == true then
 			return
 		end
 		if not self:IsLiveRunNoticeAdmissible(view) then
@@ -341,18 +354,18 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		if not _NoticePopupLogic:ShowNotice({
 			message = _PresentationCopyCatalogLogic:Text("ui.manual.168"),
-			reason = "MANUAL_DUNGEON_COLLAPSE_ACTIVE",
-			dedupKey = "MANUAL_DUNGEON_COLLAPSE_ACTIVE:" .. runId,
+			reason = "MANUAL_DIMENSIONAL_INVASION",
+			dedupKey = "MANUAL_DIMENSIONAL_INVASION:" .. runId,
 			priority = 0,
 			resetPolicy = "DROP"
 		}) then
 			return
 		end
-		view.CollapseActivePopupShown = true
+		view.InvasionActivePopupShown = true
 		if runId ~= "" then
-			view.CollapseActivePopupRunId = runId
+			view.InvasionActivePopupRunId = runId
 		end
-		log("DE-MANUAL COLLAPSE_ACTIVE_POPUP turn=" .. tostring(view.Manual.turn or 0)
+		log("DE-MANUAL INVASION_ACTIVE_POPUP turn=" .. tostring(view.Manual.turn or 0)
 			.. " runId=" .. runId)
 	end
 
@@ -729,6 +742,15 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if not view.SessionActive or view.Run == nil then
 			log_warning("DE-REWARD RESUME_ABORT reason=SESSION_INACTIVE active="
 				.. tostring(view.SessionActive) .. " hasRun=" .. tostring(view.Run ~= nil))
+			return
+		end
+		if _LiveAutoExplorationUILogic.JobId ~= "" then
+			_LiveAutoExplorationUILogic:Resume(view)
+			return
+		end
+		if (view.Run.pendingBattleId or "") ~= "" then
+			view.ScreenRoot.Enable = true
+			view:SendCommand("ACK_BATTLE_REPLAY", view.Run.pendingBattleId)
 			return
 		end
 		-- Authoritative finished state only. Do not open settlement from leaked stopReason=SETTLEMENT

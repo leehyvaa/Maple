@@ -40,8 +40,19 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
 			_HeadquartersUILogic:Open("HOME")
 		end
+		handlers.OPEN_SETTINGS = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SETTINGS")
+			_HeadquartersUILogic:RefreshSettingsChrome()
+			_HeadquartersUILogic:RefreshSettingsScreen()
+		end
+		handlers.OPEN_RUN_HISTORY = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
+			_HeadquartersUILogic:Open("HOME")
+			_HeadquartersNavigationSupportLogic:OpenHistory(_HeadquartersUILogic)
+		end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
-		handlers.OPEN_MANAGEMENT = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic:Open() end
+		handlers.OPEN_MANAGEMENT = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _ExpeditionMaintenanceUILogic:SelectTab("CHARACTER"); _ExpeditionMaintenanceUILogic:Open() end
+		handlers.OPEN_WAREHOUSE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open() end
 		handlers.OPEN_CHARACTER_META = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CHARACTER_META"); _CharacterDetailUILogic:Open(payloadJson) end
 		handlers.SHOW_EXPEDITION_LEVEL_UP = function(payloadJson) _PostSettlementGrowthQueueLogic:ShowLevelUp(payloadJson) end
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
@@ -272,7 +283,15 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterScreenLifecycles()
+		_UIScreenRegistryLogic:Register("MINIGAME_TEST", "/ui/MiniGameTestUI/ScreenRoot", function() _MiniGameTestUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("MINIGAME_TEST_RUN", "/ui/ManualExplorationUI/ScreenRoot", function() _MiniGameTestUILogic:StopPractice() end)
 		-- Defines each modal root together with its exit contract at the composition boundary.
+		_UIScreenRegistryLogic:Register("SETTINGS", "/ui/HeadquartersUI/SettingsRoot", function()
+			local list = _EntityService:GetEntityByPath("/ui/HeadquartersUI/SettingsRoot/Window/Content/LanguageDropdown/GridView")
+			local outline = _EntityService:GetEntityByPath("/ui/HeadquartersUI/SettingsRoot/Window/Content/LanguageDropdown/Img_Outline")
+			if isvalid(list) then list.Enable = false end
+			if isvalid(outline) then outline.Enable = false end
+		end)
 		_UIScreenRegistryLogic:Register("PRODUCT_HOME", "/ui/HeadquartersUI/ScreenRoot", function() _HeadquartersUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MANAGEMENT", "/ui/ExpeditionMaintenanceUI/ScreenRoot", function() _ExpeditionMaintenanceUILogic:ResetSession() _SkillMasteryUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("DUNGEON_EXPEDITION", "/ui/ExpeditionDispatchUI/ScreenRoot", function() _ExpeditionDispatchUILogic:ResetSession() end)

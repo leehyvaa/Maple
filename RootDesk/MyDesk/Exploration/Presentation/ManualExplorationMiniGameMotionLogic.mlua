@@ -39,6 +39,7 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetSpikeCellsRevealed(boolean revealed)
+		-- Recolors the authored grid and reveals the ordered route without runtime clones.
 		local spikeRoutePattern = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
 		local safe = {}
 		for _, row in ipairs(spikeRoutePattern) do
@@ -57,21 +58,8 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 		local rows = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
 		local cellCount = columns * rows
 		local cellPath = "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/Cell"
-		local template = _EntityService:GetEntityByPath(cellPath .. "1")
-		local columnOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_COLUMN_ORIGIN_X")
-		local cellWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_WIDTH")
-		local rowOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_ROW_ORIGIN_Y")
-		local cellHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_HEIGHT")
 		for index = 1, cellCount do
 			local cell = _EntityService:GetEntityByPath(cellPath .. tostring(index))
-			if not isvalid(cell) and isvalid(template) then
-				cell = template:Clone("Cell" .. tostring(index))
-				local column = ((index - 1) % columns) + 1
-				local row = math.floor((index - 1) / columns) + 1
-				cell.UITransformComponent.anchoredPosition = Vector2(
-					0 - columnOrigin + cellWidth / 2 + (column - 1) * cellWidth,
-					rowOrigin - cellHeight / 2 - (row - 1) * cellHeight)
-			end
 			if isvalid(cell) then
 				if not revealed then
 					cell.SpriteGUIRendererComponent.Color = hiddenValue
@@ -80,59 +68,114 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 				else
 					cell.SpriteGUIRendererComponent.Color = dangerValue
 				end
+				local marker = cell:GetChildByName("Marker")
+				if isvalid(marker) then
+					marker.TextGUIRendererComponent.Text = ""
+					for routeIndex, routeRow in ipairs(spikeRoutePattern) do
+						if routeRow.cellIndex == index then
+							if revealed then
+								marker.TextGUIRendererComponent.Text = tostring(routeIndex)
+							elseif routeIndex == 1 then
+								marker.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.start")
+							elseif routeIndex == #spikeRoutePattern then
+								marker.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.finish")
+							end
+						end
+					end
+				end
 			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method table ProjectSpikeDrag(Vector2 touchPoint, UITransformComponent panelTransform, integer currentStep)
-		local pointer = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
-		local boundX = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_BOUND_X")
-		local boundY = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_BOUND_Y")
+		-- Compatibility entry validates a complete segment from the last committed route cell.
+		local routeRows = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
+		local currentRow = routeRows[math.max(1, currentStep)]
+		local start = self:SpikeCellCenter(currentRow ~= nil and currentRow.cellIndex or 1)
+		return self:ProjectSpikeSegment(start, _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform), currentStep)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 SpikeCellCenter(integer cellIndex)
+		-- Catalog spacing matches the authored grid: 180 by 90, with a 720 by 270 footprint.
+		local columns = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
+		local columnOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_COLUMN_ORIGIN_X")
+		local cellWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_WIDTH")
+		local rowOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_ROW_ORIGIN_Y")
+		local cellHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_HEIGHT")
+		return Vector2(0 - columnOrigin + cellWidth / 2 + ((cellIndex - 1) % columns) * cellWidth,
+			rowOrigin - cellHeight / 2 - math.floor((cellIndex - 1) / columns) * cellHeight)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer SpikeCellAt(Vector2 point)
+		-- Outside coordinates are rejected instead of being clamped onto a valid route cell.
 		local columns = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
 		local rows = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
 		local columnOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_COLUMN_ORIGIN_X")
 		local cellWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_WIDTH")
 		local rowOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_ROW_ORIGIN_Y")
 		local cellHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_HEIGHT")
-		local position = Vector2(math.max(0 - boundX, math.min(boundX, pointer.x)),
-			math.max(0 - boundY, math.min(boundY, pointer.y)))
-		local col = math.max(1, math.min(columns, math.floor((position.x + columnOrigin) / cellWidth) + 1))
-		local row = math.max(1, math.min(rows, math.floor((rowOrigin - position.y) / cellHeight) + 1))
-		local cellIndex = (row - 1) * columns + col
+		if point.x < 0 - columnOrigin or point.x >= 0 - columnOrigin + columns * cellWidth
+			or point.y > rowOrigin or point.y <= rowOrigin - rows * cellHeight then
+			return 0
+		end
+		return math.floor((rowOrigin - point.y) / cellHeight) * columns
+			+ math.floor((point.x + columnOrigin) / cellWidth) + 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ProjectSpikeSegment(Vector2 origin, Vector2 target, integer currentStep)
+		-- Samples the swept cursor path; each next cell must be reached through its central area.
 		local routeRows = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
-		local route = {}
-		for _, routeRow in ipairs(routeRows) do
-			table.insert(route, routeRow.cellIndex)
+		local step = currentStep
+		local position = origin
+		local sampleCount = math.max(1, math.ceil(math.max(math.abs(target.x - origin.x), math.abs(target.y - origin.y)) / 6))
+		for sampleIndex = 1, sampleCount do
+			local fraction = sampleIndex / sampleCount
+			local point = Vector2(origin.x + (target.x - origin.x) * fraction, origin.y + (target.y - origin.y) * fraction)
+			local cellIndex = self:SpikeCellAt(point)
+			local currentRow = routeRows[step]
+			local nextRow = routeRows[step + 1]
+			if currentRow ~= nil and cellIndex == currentRow.cellIndex then
+				position = point
+			elseif nextRow ~= nil and cellIndex == nextRow.cellIndex then
+				local center = self:SpikeCellCenter(cellIndex)
+				position = point
+				if math.abs(point.x - center.x) <= 62 and math.abs(point.y - center.y) <= 28 then
+					step += 1
+				end
+			else
+				local safeRow = routeRows[math.max(1, step)]
+				return { position = self:SpikeCellCenter(safeRow.cellIndex), step = step,
+					rejected = true, complete = false, text = _PresentationCopyCatalogLogic:Text("ui.minigame.spike_wrong") }
+			end
 		end
-		local nextStep = currentStep
-		local textValue = ""
-		if cellIndex == route[currentStep + 1] then
-			nextStep += 1
-			textValue = _PresentationCopyCatalogLogic:Text("ui.manual.127") .. tostring(nextStep) .. " / " .. tostring(#route)
-		elseif cellIndex ~= route[currentStep] then
-			textValue = _PresentationCopyCatalogLogic:Text("ui.manual.128")
-		end
-		return { position = position, step = nextStep, text = textValue, complete = nextStep >= #route }
+		return { position = position, step = step, rejected = false, complete = step >= #routeRows, text = "" }
 	end
 
 	@ExecSpace("ClientOnly")
 	method Vector2 ProjectArrowPlayer(Vector2 touchPoint, UITransformComponent panelTransform)
+		-- Constrains the player's whole marker within the authored arrow arena.
 		local position = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
-		local boundX = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X")
-		local boundY = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y")
+		local boundX = math.min(350, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X"))
+		local boundY = math.min(110, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y"))
 		return Vector2(math.max(0 - boundX, math.min(boundX, position.x)),
 			math.max(0 - boundY, math.min(boundY, position.y)))
 	end
 
 	@ExecSpace("ClientOnly")
 	method Vector2 ArrowInitialPosition(integer index)
+		-- Arrows enter from the right edge only, after a separately timed lane warning.
 		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
-		return row ~= nil and Vector2(row.initialX, row.initialY) or Vector2(0, 0)
+		return Vector2(_ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X"),
+			row ~= nil and math.max(-110, math.min(110, row.initialY)) or 0)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildArrowRound(table activity)
+		-- Preserves the existing six-second score and sense-speed rules.
 		local senseBp = activity ~= nil and (activity.senseModifierBp or 0) or 0
 		local speedMin = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN")
 		local speedMax = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX")
@@ -145,6 +188,7 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table StepArrow(integer index, Vector2 current, number elapsed, number speedRate, number delta, Vector2 playerPosition)
+		-- Wraps only after swept collision is tested; a wrap is never treated as a cross-arena hit.
 		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
 		if row == nil then
 			return { position = current, hit = false }
@@ -156,16 +200,40 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 		local phaseRate = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_FRAMES_PER_SECOND")
 		local hitWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_WIDTH")
 		local hitHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_HEIGHT")
-		local position = Vector2(current.x - row.speedPerSecond * speedRate * delta, current.y)
-		if position.x < wrapMin then
-			position = Vector2(respawnX, baseY + ((row.respawnPhase + math.floor(elapsed * phaseRate)) % laneModulus))
+		local position = Vector2(current.x - row.speedPerSecond * speedRate * math.max(0, delta), current.y)
+		local hit = self:SweptArrowHit(current, position, playerPosition, playerPosition, hitWidth, hitHeight)
+		local wrapped = position.x < wrapMin
+		if wrapped then
+			position = Vector2(respawnX, math.max(-110, math.min(110,
+				baseY + ((row.respawnPhase + math.floor(elapsed * phaseRate)) % math.max(1, laneModulus)))))
 		end
-		local hit = math.abs(position.x - playerPosition.x) < hitWidth
-			and math.abs(position.y - playerPosition.y) < hitHeight
-		if hit then
-			position = Vector2(respawnX, position.y)
+		return { position = position, hit = hit, wrapped = wrapped }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SweptArrowHit(Vector2 arrowFrom, Vector2 arrowTo, Vector2 playerFrom, Vector2 playerTo, number halfWidth, number halfHeight)
+		-- Relative-motion slab intersection catches fast arrows and pointer jumps between timer ticks.
+		local enter = 0
+		local leave = 1
+		local origin = { arrowFrom.x - playerFrom.x, arrowFrom.y - playerFrom.y }
+		local motion = { arrowTo.x - playerTo.x - origin[1], arrowTo.y - playerTo.y - origin[2] }
+		local bounds = { halfWidth, halfHeight }
+		for axis = 1, 2 do
+			if math.abs(motion[axis]) < 0.00001 then
+				if math.abs(origin[axis]) >= bounds[axis] then
+					return false
+				end
+			else
+				local first = (-bounds[axis] - origin[axis]) / motion[axis]
+				local last = (bounds[axis] - origin[axis]) / motion[axis]
+				enter = math.max(enter, math.min(first, last))
+				leave = math.min(leave, math.max(first, last))
+				if enter >= leave then
+					return false
+				end
+			end
 		end
-		return { position = position, hit = hit }
+		return enter < leave
 	end
 
 end

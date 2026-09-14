@@ -1,0 +1,313 @@
+@Logic
+script UIScreenDismissLogic extends Logic
+
+	property table Entries = nil
+	property table Connections = nil
+	property number InputCooldown = 0
+	property table HomeTrail = nil
+	property table HomeEntries = nil
+	property string NavigationLocation = ""
+	property number HomeLookupDelay = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Bind authored backdrop controls once for this client session.
+		self.Entries = _UIScreenDismissCatalogLogic:GetEntries()
+		self.Connections = {}
+		self.InputCooldown = 0
+		self.HomeTrail = {}
+		self.HomeEntries = {}
+		self.NavigationLocation = ""
+		self.HomeLookupDelay = 0
+		-- Maker may restore authored entities as enabled on import; enforce the exploration exception.
+		for _, path in ipairs({ "/ui/ManualExplorationUI/ScreenRoot/Window/CloseButton",
+			"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/DismissBackButton" }) do
+			local button = _EntityService:GetEntityByPath(path)
+			if isvalid(button) then button.Enable = false end
+		end
+		for _, entry in ipairs(self.Entries) do
+			local captured = entry
+			entry.ownerEntity = _EntityService:GetEntityByPath(entry.owner)
+			if entry.target ~= "" then entry.targetEntity = _EntityService:GetEntityByPath(entry.target) end
+			for sourcePath in string.gmatch(entry.dim or "", "[^|]+") do
+				self:BindSource(sourcePath, captured, "OUTSIDE")
+			end
+			if entry.alias ~= "" then self:BindSource(entry.alias, captured, "BACK") end
+			if (entry.home or "") ~= "" then
+				entry.homeEntity = _EntityService:GetEntityByPath(entry.home)
+				if isvalid(entry.homeEntity) then entry.homeEntity.Enable = false end
+				entry.homeBound = false
+				table.insert(self.HomeEntries, entry)
+			end
+		end
+		log("DE-UI DISMISS_READY entries=" .. tostring(#self.Entries))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindSource(string path, table entry, string source)
+		-- Keep the returned event connection alive until the session ends.
+		local entity = _EntityService:GetEntityByPath(path)
+		if not isvalid(entity) then
+			log_error("DE-UI DISMISS_SOURCE_MISSING path=" .. path)
+			return
+		end
+		local connection = entity:ConnectEvent(ButtonClickEvent, function()
+			if source == "HOME" then self:GoHome(entry)
+			else self:DismissEntry(entry, source) end
+		end)
+		table.insert(self.Connections, { entity = entity, connection = connection })
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsActive(table entry)
+		-- A preserved HOME underlay is never the foreground input owner.
+		local owner = entry.ownerEntity
+		if not isvalid(owner) then
+			owner = _EntityService:GetEntityByPath(entry.owner)
+			entry.ownerEntity = owner
+		end
+		if not isvalid(owner) or not owner.EnabledInHierarchy then return false end
+		if entry.screen == "*" then return true end
+		for screen in string.gmatch(entry.screen, "[^|]+") do
+			if screen == _UIScreenStateLogic.CurrentScreen then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetActiveEntry()
+		-- Catalog order gives local dialogs priority over their containing screen.
+		for _, entry in ipairs(self.Entries or {}) do
+			if self:IsActive(entry) then return entry end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Back()
+		if _WarehouseItemDialogLogic:Back() then return end
+		if (_UIScreenStateLogic.CurrentScreen == "LIFECYCLE" or _UIScreenStateLogic.CurrentScreen == "SCOUT")
+			and _FacilityClinicUILogic:CloseDialog() then return end
+		if _UIScreenStateLogic.CurrentScreen == "MINIGAME_TEST" or _UIScreenStateLogic.CurrentScreen == "MINIGAME_TEST_RUN" then
+			_MiniGameTestUILogic:Back()
+			return
+		end
+		-- Escape shares the foreground button's behavior and leaves HOME intact.
+		local entry = self:GetActiveEntry()
+		if entry ~= nil then self:DismissEntry(entry, "ESC") return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" or screen == "NODE" then
+			log("DE-UI DISMISS_EXPLORATION_BLOCKED screen=" .. screen)
+			return
+		end
+		if _UIScreenStateLogic.CurrentScreen == "DIALOG" and _UITransitionStatusLogic:IsIdle() then
+			_DungeonDialogUILogic:Close()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DismissEntry(table entry, string source)
+		-- Resolve the topmost owner first; a covered window cannot consume the same input.
+		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() then return end
+		if not self:IsActive(entry) or self:GetActiveEntry() ~= entry then return end
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen == "PRODUCT_HOME" and _UIScreenStateLogic.CurrentProductSection == "HOME" and entry.screen == "PRODUCT_HOME" then
+			log("DE-UI DISMISS_HOME_FLOOR")
+			return
+		end
+		if source == "OUTSIDE" and entry.size == "L" and screen ~= "SCOUT" then return end
+		if entry.action == "" then
+			local target = _EntityService:GetEntityByPath(entry.target)
+			if not isvalid(target) or not target.EnabledInHierarchy then return end
+			if target.ButtonComponent == nil or not target.ButtonComponent.Enable then return end
+			self.InputCooldown = 0.15
+			-- Identical callback and cleanup to the existing button, including submission guards.
+			target:SendEvent(ButtonClickEvent(target))
+		else
+			self.InputCooldown = 0.15
+			self:DismissSpecial(entry.action)
+		end
+		local size = entry.screen == "LIFECYCLE|SCOUT" and screen == "SCOUT" and "M" or entry.size
+		log("DE-UI DISMISS source=" .. source .. " size=" .. size .. " screen=" .. screen .. " owner=" .. entry.owner)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DismissSpecial(string action)
+		-- Preserve pending choices when a surface has no existing cancel button.
+		if action == "NOTICE_CANCEL" then
+			_NoticePopupLogic:HandleCancel()
+		elseif action == "CHAOS_DISMISS" then
+			-- Leave the server's pending choice untouched; no implicit keep/apply on dismissal.
+			_MagicEngravingUILogic.ChaosChoicePopup.Enable = false
+		elseif action == "EVENT_DISMISS" then
+			if _ManualExplorationUILogic.IsShowingEventResult then
+				_ManualExplorationEventPresentationSupportLogic:SupportDismissEventResult("default")
+			else
+				_ManualExplorationUILogic.EventRoot.Enable = false
+			end
+		elseif action == "ENCOUNTER_DISMISS" then
+			_ManualExplorationUILogic.EncounterRoot.Enable = false
+		elseif action == "LEAGUE_STAGE_BACK" then
+			local flow = _LeagueSettlementFlowLogic:GetCurrentSettlement()
+			if flow ~= nil and flow.settlement ~= nil then
+				_UIScreenStateLogic:Navigate("OPEN_LEAGUE_MATCH_SETTLEMENT", _HttpService:JSONEncode({settlement = flow.settlement}))
+			else
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+			end
+		elseif action == "LEAGUE_BACK" then
+			-- Back leaves the settlement pending; only its explicit confirm action sends ACK.
+			if _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		elseif action == "RESULT_BACK" then
+			-- Returning must not implicitly claim an unclaimed reward.
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFacilityChrome(boolean scout)
+		-- The shared facility window changes between full-size L and scout M.
+		local path = "/ui/FacilityManagementUI/ScreenRoot/Window/CloseButton"
+		local entity = _EntityService:GetEntityByPath(path)
+		local window = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
+		if not isvalid(entity) or not isvalid(window) then return end
+		local transform = entity.UITransformComponent
+		local scale = window.UITransformComponent.UIScale
+		local anchor = Vector2(scout and 1 or 0, 1)
+		transform.AnchorsMin = anchor
+		transform.AnchorsMax = anchor
+		transform.Pivot = Vector2(0.5, 0.5)
+		transform.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
+		transform.anchoredPosition = Vector2((scout and -64 or 64) / scale.x, -64 / scale.y)
+		local icon = _EntityService:GetEntityByPath(path .. "/Icon")
+		local arrow = _EntityService:GetEntityByPath(path .. "/BackArrow")
+		if isvalid(icon) then icon.Enable = scout end
+		if isvalid(arrow) then arrow.Enable = not scout end
+		local home = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/DismissHomeButton")
+		if isvalid(home) then
+			home.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
+			home.UITransformComponent.anchoredPosition = Vector2(168 / scale.x, -64 / scale.y)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Avoid processing the same dismissal twice during one transition frame.
+		self.InputCooldown = math.max(0, self.InputCooldown - delta)
+		self.HomeLookupDelay -= delta
+		if self.HomeLookupDelay <= 0 then
+			self.HomeLookupDelay = 0.2
+			self:ResolveHomeButtons()
+		end
+		self:UpdateHomeNavigation()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResolveHomeButtons()
+		-- Newly imported or lazily mounted UI groups can become available after Logic.OnBeginPlay.
+		for _, entry in ipairs(self.HomeEntries or {}) do
+			if entry.homeBound ~= true then
+				local entity = _EntityService:GetEntityByPath(entry.home)
+				if isvalid(entity) then
+					entry.homeEntity = entity
+					entity.Enable = false
+					self:BindSource(entry.home, entry, "HOME")
+					entry.homeBound = true
+					log("DE-UI HOME_BOUND path=" .. entry.home)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetNavigationLocation()
+		-- Include nested full-screen steps without counting ordinary tabs or M/S dialogs.
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen == "PRODUCT_HOME" then
+			return "PRODUCT_HOME:" .. _UIScreenStateLogic.CurrentProductSection
+		elseif screen == "DUNGEON_EXPEDITION" then
+			local step = _ExpeditionDispatchUILogic.CurrentStep
+			if step ~= "DUNGEON" and step ~= "MEMBERS" then step = "SQUADS" end
+			return screen .. ":" .. step
+		elseif screen == "MANAGEMENT" and _ExpeditionMaintenanceUILogic.CurrentTab == "GROWTH"
+			and _ExpeditionMaintenanceUILogic.PolicyEditorMode ~= "PRESET" then
+			return "MANAGEMENT:CUSTOM"
+		end
+		return screen
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateHomeNavigation()
+		-- Track completed L visits; returning to an existing step truncates its descendants.
+		if self.HomeEntries == nil then return end
+		local idle = _UITransitionStatusLogic:IsIdle()
+		local active = nil
+		if idle and _UIScreenStateLogic.CurrentScreen ~= "SCOUT" then
+			for _, entry in ipairs(self.HomeEntries) do
+				if self:IsActive(entry) then active = entry break end
+			end
+		end
+		if active ~= nil then
+			local location = self:GetNavigationLocation()
+			if location ~= self.NavigationLocation then
+				if location == "PRODUCT_HOME:HOME" then
+					self.HomeTrail = {}
+				else
+					local found = 0
+					for index, value in ipairs(self.HomeTrail) do
+						if value == location then found = index break end
+					end
+					if found > 0 then
+						while #self.HomeTrail > found do table.remove(self.HomeTrail) end
+					else table.insert(self.HomeTrail, location) end
+				end
+				self.NavigationLocation = location
+				log("DE-UI HOME_DEPTH location=" .. location .. " depth=" .. tostring(#self.HomeTrail))
+			end
+		end
+		local foreground = active ~= nil and self:GetActiveEntry() or nil
+		for _, entry in ipairs(self.HomeEntries) do
+			if isvalid(entry.homeEntity) then
+				local visible = idle and active == entry and foreground == entry and #self.HomeTrail > 1
+				if entry.homeEntity.Enable ~= visible then entry.homeEntity.Enable = visible end
+				if visible and entry.target ~= "" then
+					local back = entry.targetEntity
+					local enabled = isvalid(back) and back.ButtonComponent ~= nil and back.ButtonComponent.Enable
+					if entry.homeEntity.ButtonComponent.Enable ~= enabled then entry.homeEntity.ButtonComponent.Enable = enabled end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void GoHome(table entry)
+		-- Use the canonical HOME route so the previous screen releases its session and timers.
+		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() then return end
+		if not isvalid(entry.homeEntity) or not entry.homeEntity.EnabledInHierarchy then return end
+		if not entry.homeEntity.ButtonComponent.Enable or self:GetActiveEntry() ~= entry then return end
+		if #self.HomeTrail <= 1 or _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
+		self.InputCooldown = 0.15
+		log("DE-UI HOME_SHORTCUT from=" .. self.NavigationLocation .. " depth=" .. tostring(#self.HomeTrail))
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnKeyDown(KeyDownEvent event)
+		if event.key == KeyboardKey.Escape then self:Back() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release only connections owned by this input policy.
+		for _, binding in ipairs(self.Connections or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Connections = nil
+		self.Entries = nil
+		self.HomeEntries = nil
+		self.HomeTrail = nil
+		self.NavigationLocation = ""
+	end
+
+end

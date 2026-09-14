@@ -1,0 +1,324 @@
+{
+  "issue_id": "LEVELUP-COMMIT-RETRY-20260913",
+  "scope": "Standard RequestResolveLevelUp for a valid PENDING offer produced by a saved auto BLOCKED_USER_CHOICE checkpoint; trace publishing, saving, save exception handling and identical offer replay. Separate from the completed AUTO-LEVELUP-REPLAY XP regrant boundary.",
+  "prior_review": "b59ffa confirms no relevant game diff. Current Control's previous unit covered successful resolve then auto replay. Prior Status293-308 supports the shared save-failure gate design but is an adjacent historical test, not execution of this level-up entry.",
+  "mutation_order": [
+    "ResolveLevelUpMode starts from current Characters.CreateWorkingCopy (decoded payload) and locates the selected character.",
+    "EnsureLifecycle normalization, if needed, is an earlier PendingJobs-only UoW. The growth UoW then snapshots Characters and available Resources before stat mutation.",
+    "GrowthLogic validates offer existence/state/order before stat gains. It mutates only the working character: stats/ability/policy/offer.result and offer state/count. Character level/XP were already applied by the earlier saved auto checkpoint.",
+    "NormalizeResolvedOffers may remove old RESOLVED offers in the same working Characters aggregate. ReplaceData publishes the complete draft and invalidates decoded cache before UoW.Commit.",
+    "Commit saves changed domain keys via PlayerDBManager.SaveDomainsAtomicAndWait -> coordinator SaveAtomicKeysAndWait -> RunSerializedSave -> WriteAtomicKeysAndWait. A false result rolls back all captured participant payload bytes before GrowthApplication returns SAVE_FAILED."
+  ],
+  "outcomes": [
+    {
+      "case": "Pre-native validation/codec/size gate returns false",
+      "memory": "UoW restores complete captured Characters payload, including original stats/ability/current level/XP, pending offer state/count/result and any pruned old offers. Cache invalidated by RestorePayload.",
+      "durable": "No native write occurred in this branch; persisted level-up state is unchanged.",
+      "retry": "Current PENDING offer can be attempted again. Failed uncommitted random gains need not be replayed as a successful result."
+    },
+    {
+      "case": "Native error, timeout or incomplete ACK",
+      "memory": "Coordinator marks manager unsafe and returns false; normal return unwinds through UoW rollback and application SAVE_FAILED.",
+      "durable": "Outcome is uncertain and may already contain the whole completed growth payload. Do not claim durable rollback.",
+      "retry": "RequestReady/LoadComplete/LoadSucceeded are cleared; further account mutations/autosaves require fresh load. After load, a PENDING offer can be resolved, while a saved completed offer is duplicate."
+    },
+    {
+      "case": "Exception inside coordinator protected save invocation",
+      "memory": "RunSerializedSave pcall catches it, clears WriteInProgress, calls BlockUnsafeSaves(SAVE_EXCEPTION), returns false, and normal unwind reaches UoW rollback.",
+      "durable": "Uncertain if native write was attempted. Actual terminal-load handling/engine continuation was not executed.",
+      "retry": "Same unsafe-account/reload rule. This is not an unconditional guarantee that every arbitrary external/engine exception handler returns normally."
+    },
+    {
+      "case": "Save succeeds then identical request repeats",
+      "memory": "Idempotency is bound to characterId+offerId, not forwarded clientActionId in standard ResolveLevelUp. Existing RESOLVED/SKILL_CHOICE returns duplicate before stat gains, policy application or pending-count decrement. Application skips ReplaceData/Commit for duplicate.",
+      "durable": "Previously saved result retained; no second growth save for that duplicate.",
+      "retry": "An old RESOLVED offer later removed by bounded history returns LEVELUP_OFFER_NOT_FOUND, which also does not reconsume or regenerate it."
+    }
+  ],
+  "evidence": [
+    {
+      "file": "RootDesk/MyDesk/Facility/Application/GrowthApplicationLogic.mlua",
+      "lines": "84-92,126-170,175-233",
+      "fact": "Standard mode, detached draft, independent lifecycle normalization, growth UoW, publish-before-commit, SAVE_FAILED handling and no duplicate commit."
+    },
+    {
+      "file": "RootDesk/MyDesk/Facility/GrowthLogic.mlua",
+      "lines": "146-174,178-254,258-292",
+      "fact": "Offer-state duplicate guard precedes all gains; mutation of stats/ability/offer and count occurs on the supplied draft."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua",
+      "lines": "480-497",
+      "fact": "Exact payload restoration invalidates cached references; working copies decode current payload."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/Policy/CharacterPersistencePolicyLogic.mlua",
+      "lines": "133-196",
+      "fact": "Completed-offer pruning is inside the same Characters draft/payload restored on failure."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
+      "lines": "11-55,70-104",
+      "fact": "Captures participant bytes and restores them if saved is false."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+      "lines": "451-456,557-566",
+      "fact": "Save wrapper forwards false; unsafe save clears all readiness flags before terminal handling."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua",
+      "lines": "17-39,209-239,243-319,323-326",
+      "fact": "Serialized protected save, exception-to-false path, codec/limit failures before native call, uncertain native ACK gates, and operation-owned autosave exclusion."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
+      "lines": "124-134",
+      "fact": "Standard request forwards offerId and policyKind to GrowthApplication under authenticated account serialization."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua",
+      "lines": "283-330",
+      "fact": "Account operation remains owned across yielding save and rollback; exceptions outside normal save unwinding gate unsafe future saves."
+    }
+  ],
+  "contract": [
+    {
+      "file": "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+      "lines": "1114-1121,1157-1165",
+      "fact": "Pending choices survive pauses and already-applied settlement steps are idempotent; no invented response/policy change."
+    },
+    {
+      "file": "Docs/Operations/Continuous_Review_Status.md",
+      "lines": "293-308",
+      "fact": "Existing historical shared-save failure review distinguishes codec failure from uncertain ACK/native exception and blocks unsafe follow-up mutations. It is not a current level-up execution result."
+    }
+  ],
+  "verdict": "No defect established in the reviewed authored control flow: known false saves restore complete local growth payload; successful identical-offer replay does not grow or consume twice. Native uncertain outcome/exception continuation remains an engine verification limit, not evidence of durable rollback.",
+  "validation": {
+    "kind": "Source/contract analysis; no game changes, new tests or test runs.",
+    "existing_test_limit": "growth_settlement_review_regression.py loads ResolveSkillChoice, not ResolveLevelUp, and replaces Characters/UoW/GrowthChoice/ledger; Commit always succeeds and Rollback only counts. Not evidence of actual level-up payload restoration or save exceptions.",
+    "historical_test_reuse": "Only shared code/gate interpretation reused; no assertion that a historical probe is the current level-up runtime.",
+    "transport_limit": "One read-only rg batch timed out with Core HTTP504, without command completion output. It was not rerun and is not counted as an execution/check result.",
+    "document_impact": "No gameplay doc change; uncertainty and conditional engine behavior recorded in this evidence only."
+  },
+  "independent_review": {
+    "agent": "/root/fragment_contract_check",
+    "action": "Inspect existing growth-settlement regression coverage and its overrides.",
+    "result": "No real GrowthApplication standard level-up + UoW + Character payload save-failure/replay coverage in the inspected suite. Further optional searches stopped after root's timeout notice."
+  },
+  "reopen": "Concrete missing rollback after a normally returned false save; a completed offer gaining/consuming again; changed offer duplicate/restore/save exception code; native storage/reconnect counterexample. Do not rerun completed XP replay analysis without new evidence.",
+  "next_action": {
+    "target": "PendingJobSupportLogic.SupportAcceleratePromotionJob",
+    "action": "Trace one promotion acceleration job/receipt binding and failed-save/completed-retry boundary."
+  },
+  "captured_at_utc": "2026-09-12T23:57:03.590919+00:00",
+  "sha256": {
+    "RootDesk/MyDesk/Facility/Application/GrowthApplicationLogic.mlua": "c8db7c38bf3d226d7559e2055052cd1324a7d737668f27114fe511add437fbc3",
+    "RootDesk/MyDesk/Facility/GrowthLogic.mlua": "cb85a5d08d6e813138fe8b4b09eb4e05a96037e8e2a30b8fb1b592013a1674fe",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Character/Policy/CharacterPersistencePolicyLogic.mlua": "49515bb1e78a697eabf5c6a5f75aa0af512facaafaa2acf8f44bb6acadacc4bc",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua": "351fc0db88f77888c37441801d4f4f68077d94af9ecbcde1eab9751ce6c6cc04",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "2b75f9a5095fc3b76002061bad248a6a913523dd14786123c80138088335fd61",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+    "tools/msw/tests/growth_settlement_review_regression.py": "3c6b09faa6562c37b1fa799a758eae9a0d30dfae0918d2863384053710a33960"
+  },
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "initial_status": [
+    " M Docs/Architecture_Guide.md",
+    " M Docs/GDD_Appendices/02_DB_Table_Spec.md",
+    " M Docs/GDD_Appendices/09_Character_Growth_Details.md",
+    " M Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md",
+    " M Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md",
+    " M Docs/GDD_Appendices/18_Technical_Design_Document.md",
+    " M Docs/Operations/Continuous_Review_Control.md",
+    " M Docs/Operations/Continuous_Review_Status.md",
+    " M Docs/StateMachine_Matrix.md",
+    " M RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+    " M RootDesk/MyDesk/Mail/Application/GeneralMailLogic.mlua",
+    " M RootDesk/MyDesk/Mail/Application/GlobalMailCampaignLogic.mlua",
+    " M RootDesk/MyDesk/Mail/State/PlayerGeneralMailComponent.mlua",
+    " M RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua",
+    " M RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua",
+    "?? Docs/Operations/Continuous_Review_Contract.md",
+    "?? tools/msw/tests/auto_levelup_replay_review_20260913.json",
+    "?? tools/msw/tests/campaign_revoke_regression.py",
+    "?? tools/msw/tests/campaign_revoke_review_20260913.json",
+    "?? tools/msw/tests/engraving_refine_regression.py",
+    "?? tools/msw/tests/engraving_refine_review_20260913.json",
+    "?? tools/msw/tests/growth_policy_auto_review_20260913.json",
+    "?? tools/msw/tests/injury_facility_completion_regression.py",
+    "?? tools/msw/tests/injury_facility_completion_review_20260913.json",
+    "?? tools/msw/tests/injury_remedy_review_20260913.json",
+    "?? tools/msw/tests/inventory_dismantle_regression.py",
+    "?? tools/msw/tests/inventory_dismantle_review_20260913.json",
+    "?? tools/msw/tests/mail_working_copy_regression.py",
+    "?? tools/msw/tests/mail_working_copy_review_20260913.json",
+    "?? tools/msw/tests/objective_claim_cache_regression.py",
+    "?? tools/msw/tests/objective_claim_cache_review_20260913.json",
+    "?? tools/msw/tests/objective_claim_cycle_regression.py",
+    "?? tools/msw/tests/objective_claim_cycle_review_20260913.json",
+    "?? tools/msw/tests/personal_mail_ack_regression.py",
+    "?? tools/msw/tests/personal_mail_ack_review_20260913.json",
+    "?? tools/msw/tests/release_auto_occupancy_review_20260913.json",
+    "?? tools/msw/tests/release_reservation_failure_review_20260913.json",
+    "?? tools/msw/tests/skill_fragment_exchange_regression.py",
+    "?? tools/msw/tests/skill_fragment_exchange_review_20260913.json",
+    "?? tools/msw/tests/skill_mastery_spend_review_20260913.json"
+  ],
+  "followups": [
+    {
+      "key": "NATIVE_RELOAD_CONTRACT",
+      "scope": "Same LEVELUP-COMMIT-RETRY-20260913 issue; pre-native failure/local rollback is closed. Examine uncertain save -> account gate -> reload -> same offer/ID, with official local storage contract.",
+      "same_storage_unit": [
+        "Current PersistenceDomainData.csv row3 maps Characters to one CharacterDataComponent payload using CHARACTERS_TEXT_KEYS_3.",
+        "Growth changes and offer result/state/count plus retained-history edits are published together in that component.PayloadJson. Codec aliases keys within one wrapper JSON string; it does not write stat/offer fields separately.",
+        "Registry CollectPayloadsResult stores the complete encoded string at values[Characters]. WriteAtomicKeysAndWait sends the dictionary once to UserDataStorage.TransactSetAndWait."
+      ],
+      "gate_lifecycle": [
+        "BlockUnsafeSaves clears RequestReady, LoadComplete and LoadSucceeded before calling HandleTerminalLoadFailure. Published branch requests KickUser(WorldError). It does not itself schedule a timed unlock.",
+        "RequestLoad is a readiness/snapshot endpoint; when flags are false it replies LOAD_NOT_READY and does not call LoadAndBootstrap. A repeated level-up remains blocked by ValidateCaller(requireLoad=true).",
+        "New component OnBeginPlay invokes LoadAndBootstrap. Ordinary load retry callbacks may also invoke it after eligible load failures; this is not an unconditional retry scheduled by a save failure.",
+        "Bootstrap gets UserDataStorage(ProfileCode), loads/decode/migrates/validates/hydrates complete logical payloads, performs required bootstrap writes and lock repair, then login hooks. Only after hooks and unchanged successful load flags does SupportFinalizeBootstrapSuccess set RequestReady=true.",
+        "CharacterData.Hydrate restores the loaded payload and clears cache. Current schema migration preserves offer states (with existing completed-history pruning); it does not rerun GrowthLogic."
+      ],
+      "reloaded_branches": [
+        {
+          "loaded": "Committed complete Characters payload",
+          "replay": "Offer state RESOLVED or SKILL_CHOICE reaches duplicate before stat gains. If a bounded RESOLVED history entry is absent, LEVELUP_OFFER_NOT_FOUND also prevents another grant. Same clientActionId alone does not override loaded offer state."
+        },
+        {
+          "loaded": "Original Characters payload because the transaction did not commit",
+          "replay": "Original level/stats/XP and PENDING offer are loaded together. The normal request can apply growth once; a subsequent successful same-offer retry becomes duplicate."
+        },
+        {
+          "loaded": "Missing/corrupt/schema-invalid value",
+          "replay": "Decode/hydrate validation fails and readiness remains false; invalid payload is not treated as a valid unconsumed offer."
+        }
+      ],
+      "official_contract": [
+        {
+          "file": "Docs/MapleStoryWorldsOfficialDocs/docs/01-basic/p692.md",
+          "lines": "718-720",
+          "fact": "Transact is atomic: unless every included request succeeds, all fail and data before the request is retained. Maximum20keys."
+        },
+        {
+          "file": "Environment/NativeScripts/Misc/UserDataStorage.d.mlua",
+          "lines": "100-103",
+          "fact": "TransactSetAndWait(Dictionary<string,string>) returns int32,List<string>; key values are strings."
+        },
+        {
+          "file": "Docs/ApiReference/api/misc/p716--userdatastorage.md",
+          "lines": "195-199,282",
+          "fact": "Official local API mirror agrees with native Transact signature and all-success rule."
+        },
+        {
+          "file": "Docs/MapleStoryWorldsOfficialDocs/docs/01-basic/p692.md",
+          "lines": "471-486,488-489,613-615",
+          "fact": "0 means request completion; TimedOut1000004 says request took too long. Latest version is selected without a version parameter; no detailed ordering guarantee relative to a timed-out write."
+        },
+        {
+          "file": "Environment/NativeScripts/Misc/UserDataStorage.d.mlua",
+          "lines": "10-13,50-53",
+          "fact": "BatchGetAndWait/GetAndWait return stored values; no explicit guarantee that a read drains a previously timed-out write."
+        }
+      ],
+      "new_source_evidence": [
+        {
+          "file": "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv",
+          "lines": "3",
+          "fact": "Single Characters domain value and codec."
+        },
+        {
+          "file": "RootDesk/MyDesk/Shared/Persistence/PersistenceDomainRegistryLogic.mlua",
+          "lines": "190-203,257-319",
+          "fact": "One encoded complete value per key; hydration/schema gates before readiness."
+        },
+        {
+          "file": "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua",
+          "lines": "65-117",
+          "fact": "Whole logical JSON delegated to text-key codec; whole wrapper decoded."
+        },
+        {
+          "file": "RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua",
+          "lines": "25-121",
+          "fact": "One aliased payload wrapper and whole-string decode; no separate per-field storage writes."
+        },
+        {
+          "file": "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+          "lines": "42-44,179-250,254-350,557-566,600-606",
+          "fact": "Load entry, read/hydrate/migration, post-hook readiness gate, unsafe-save flags and published kick request."
+        },
+        {
+          "file": "RootDesk/MyDesk/Player/Application/AccountMigrationLogic.mlua",
+          "lines": "5-50",
+          "fact": "Hydrates stored Characters and migrates aggregate; stages complete Characters value only."
+        },
+        {
+          "file": "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua",
+          "lines": "10-13,157-201,480-497",
+          "fact": "Loaded bytes replace live/cache state; migration and later working copy start from that aggregate."
+        },
+        {
+          "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua",
+          "lines": "15-43",
+          "fact": "Load RPC polls readiness; it does not clear save-error flags or rerun bootstrap."
+        },
+        {
+          "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua",
+          "lines": "232-255",
+          "fact": "Same request ID still needs valid caller and all three successful-load/readiness flags."
+        }
+      ],
+      "verdict": {
+        "partial_transaction": "REJECTED by official contract and actual one-Characters-value writer. A single transaction's partially saved keys or split stats/offer fields are not allowed by this storage contract.",
+        "loaded_old_or_new_value": "Source supports consistent processing of either fully committed or uncommitted Characters value, with completed-offer duplicate guard.",
+        "timeout_reload_end_to_end": "DEFERRED / native storage ordering evidence missing. Confirmed atomicity does not establish whether TimedOut means commit cancellation/completion, whether delayed commit can follow the response, or whether reconnect read is ordered after every outstanding write.",
+        "clarification": "Earlier reports' possible-commit treatment describes the application's conservative assumption; it is not evidence that a late MSW commit was observed. No inference that TimedOut always committed or always aborted."
+      },
+      "reopen": "Authoritative platform clarification of write-timeout completion/read ordering, or an allowed native test record covering pre-commit failure, committed write with lost response and any delayed completion before/after reconnect, together with whole Characters and same-offer replay outcomes. Do not repeat code-only reads to resolve this native fact.",
+      "independent_review": {
+        "agent": "/root/fragment_contract_check",
+        "result": "Local official atomicity and Native signature verified; write-timeout/fresh-read ordering not specified in inspected original sources.",
+        "hash_chunk": "1f731d"
+      },
+      "validation": {
+        "new_game_changes": 0,
+        "new_tests": 0,
+        "executed_tests": 0,
+        "document_impact": "No gameplay document change. Same issue followup and explicit engine-blocked requirement recorded.",
+        "limits": [
+          "No Maker/native storage/KickUser/reconnect behavior executed.",
+          "No assumption that Batch partial-success behavior applies to Transact.",
+          "No assertion that a timeout proves commit or abort."
+        ]
+      },
+      "next_action": {
+        "target": "PendingJobSupportLogic.SupportAcceleratePromotionJob",
+        "action": "Continue the next unreviewed source-verifiable promotion acceleration job/receipt boundary; leave this native-only requirement deferred."
+      },
+      "captured_at_utc": "2026-09-13T00:04:45.493639+00:00",
+      "sha256": {
+        "Docs/MapleStoryWorldsOfficialDocs/docs/01-basic/p692.md": "7ceef4242149300583e6494095e9e9ba48ecd65a3dd5e518d823dffe30c6e63b",
+        "Environment/NativeScripts/Misc/UserDataStorage.d.mlua": "9f8e7f7d926466ea852499f77c8a250698136bc545909c544035cb47c042526f",
+        "Docs/ApiReference/api/misc/p716--userdatastorage.md": "1ad9813477fca7e4653655b728f0957476bfda725677b8ace7aa9aa3fb01b690",
+        "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+        "RootDesk/MyDesk/Shared/Persistence/PersistenceDomainRegistryLogic.mlua": "2be152fc092bff48f682084e5e414fcc541bf996a5b6b39841e82f09854dface",
+        "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCodecLogic.mlua": "0f6a91fdf0330532fbc5f31dd4b438afa81233e2c8828804290b8693253a4c53",
+        "RootDesk/MyDesk/Shared/Persistence/PersistenceTextKeyCodecLogic.mlua": "41c9070c5b344c59069deb548f900b37f2f2cd6d9d7102c75300f660895d6416",
+        "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+        "RootDesk/MyDesk/Player/Application/AccountMigrationLogic.mlua": "3652a8b13b75aaf2539935892cc4b099f84b9c80e8d17234263271a8d8a95ddd",
+        "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+        "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua": "ff316dd683410fb12cfce61947dde930229c919d221e341dc211fe6165efd7ca",
+        "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311",
+        "Docs/MapleStoryWorldsOfficialDocs/_source/pages/p692.md": "2aed32a7c827465940c20bd2842145b7c9638441790676400a1d74cd1f71de41",
+        "Docs/ApiReference/_source/pages/p716.md": "ec18683caba158108b9a68371bfd37315fc5410557e7c71fcdf2c715d3067f66"
+      },
+      "prior_source_hashes_unchanged": 11
+    }
+  ]
+}

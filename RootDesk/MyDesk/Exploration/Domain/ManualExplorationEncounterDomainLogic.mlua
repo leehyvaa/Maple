@@ -457,9 +457,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		end
 		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"NPC_COLLISION:" .. entrant.partyId .. ":" .. other.partyId) % bpFull
-		local cooperationChanceBp = _DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COOPERATION_BASE_BP"),
-			run.environment.collapseActive == true)
+		local cooperationChanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COOPERATION_BASE_BP")
 		if run.environment.cooperationTrace == nil then
 			run.environment.cooperationTrace = {}
 		end
@@ -476,7 +474,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			end
 			table.insert(run.environment.cooperationTrace, { turn = run.turn, proposerPartyId = entrant.partyId,
 				responderPartyId = other.partyId, chanceBp = cooperationChanceBp, roll = roll,
-				collapseActive = run.environment.collapseActive == true, accepted = true })
+				accepted = true })
 		elseif roll < cooperationChanceBp + math.floor((bpFull - cooperationChanceBp)
 			/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR")) then
 			local prevNode = entrant.nodeId

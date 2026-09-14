@@ -128,7 +128,11 @@ script FacilityJobApplicationLogic extends Logic
 				.. result.code)
 			return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 		end
-		-- The bridge coordinates the second application use case after this transaction commits.
+		if result.job.liveAuto == true then
+			local payload = { job = pending:ProjectAutoJobForClient(result.job, { includeReplay = false }) }
+			return self:Result(result, _HttpService:JSONEncode(payload), result.job.version)
+		end
+		-- The bridge coordinates legacy completed jobs after this transaction commits.
 		local envelope = self:Result(result, "", result.job.version or 0)
 		envelope.claimRequest = {
 			squadId = squadId,
@@ -185,6 +189,9 @@ script FacilityJobApplicationLogic extends Logic
 		local clientJob = result.job ~= nil
 			and pending:ProjectAutoJobForClient(result.job, { includeReplay = false })
 			or { state = "NONE", jobId = "", squadId = squadId }
+		-- The request selected this authoritative job key, including old compacted settlement records.
+		clientJob.squadId = squadId
+		if clientJob.snapshot ~= nil then clientJob.snapshot.squadId = squadId end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
@@ -255,9 +262,14 @@ script FacilityJobApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
+		local before = pending:GetAutoJobFromData(pending:GetData(), squadId)
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
+		if result.ok and result.saveOk == true and before ~= nil and before.liveCheckpoint ~= nil then
+			_LiveAutoExplorationApplicationLogic:DeleteSession(owner, before)
+			if pending._T.liveAutoSessions ~= nil then pending._T.liveAutoSessions[jobId] = nil end
+		end
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)
 	end
@@ -285,6 +297,8 @@ script FacilityJobApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table StartLifecycleJob(Entity owner, string kind, string characterId, string clientActionId)
 		-- Starts one lifecycle job and records every affected aggregate.
+		local requestedSlot = tonumber(string.match(kind or "", "^HEAL_[A-Z]+:(%d+)$")) or 0
+		if requestedSlot > 0 then kind = string.match(kind, "^(HEAL_[A-Z]+):") end
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -296,8 +310,22 @@ script FacilityJobApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
+		if requestedSlot > 0 then
+			local lifecycle = pending:EnsureLifecycle()
+			if lifecycle == nil then return self:SnapshotResult(owner, { ok = false, code = "LOAD_NOT_READY" }) end
+			if lifecycle.appliedOps[clientActionId] ~= true and (requestedSlot > 5
+				or _ClinicSlotPolicyLogic:BuildSlots(lifecycle)[requestedSlot] ~= nil) then
+				return self:SnapshotResult(owner, { ok = false, code = "CLINIC_SLOT_OCCUPIED" })
+			end
+		end
 		local result = pending:StartLifecycleJob(kind, characterId, clientActionId,
 			owner:GetComponent("script.CharacterDataComponent"), resources, inventory)
+		if result.ok and result.mutated and requestedSlot > 0 and result.job ~= nil then
+			local updated = pending:CreateWorkingCopy()
+			updated.lifecycle.jobs[result.job.jobId].clinicSlotIndex = requestedSlot
+			pending:ReplaceData(updated)
+			log("DE-CLINIC REGISTER slot=" .. tostring(requestedSlot) .. " character=" .. characterId)
+		end
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "LIFECYCLE_START", failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
@@ -407,24 +435,8 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AcceleratePromotionJob(Entity owner, string jobId, string clientActionId)
-		-- Accelerates a promotion while committing the ticket debit and job deadline together.
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not unitOfWork.ok then
-			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
-		end
-		local result = pending:AcceleratePromotionJob(jobId, clientActionId, resources)
-		local payloadChanged = self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "PROMOTION_ACCELERATE", failureDomain = "PendingJobs" })
-		if payloadChanged and (result.ok or result.saveOk == false) then
-			log("DE-ECON PROMOTION_ACCELERATE job=" .. jobId .. " code=" .. result.code
-				.. " saveOk=" .. tostring(result.saveOk == true))
-		end
-		return self:SnapshotResult(owner, result)
+		-- Promotion acceleration is retired; stale clients cannot spend retained tickets.
+		return self:Result({ ok = false, code = "FEATURE_DISABLED" }, "", 0)
 	end
 
 	@ExecSpace("ServerOnly")

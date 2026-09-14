@@ -134,7 +134,7 @@ text("ScreenRoot/Window/StandingsPanel/HeaderRank", "순위", {
   color: C.muted,
 });
 
-text("ScreenRoot/Window/StandingsPanel/HeaderTeam", "탐험대", {
+text("ScreenRoot/Window/StandingsPanel/HeaderTeam", "원정대", {
   anchor: "middle-left",
   pivot: [0, 0.5],
   pos: [210, HEADER_Y],

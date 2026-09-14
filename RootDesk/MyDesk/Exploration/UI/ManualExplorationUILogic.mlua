@@ -38,8 +38,8 @@ script ManualExplorationUILogic extends Logic
 	property boolean AbandonConfirmOpen = false
 	property boolean ClosureWarningPopupShown = false
 	property string ClosureWarningPopupRunId = ""
-	property boolean CollapseActivePopupShown = false
-	property string CollapseActivePopupRunId = ""
+	property boolean InvasionActivePopupShown = false
+	property string InvasionActivePopupRunId = ""
 	property boolean SupplyExhaustedPopupShown = false
 	property string SupplyExhaustedPopupRunId = ""
 	property integer EarthquakePopupCycleShown = 0
@@ -369,7 +369,7 @@ script ManualExplorationUILogic extends Logic
 		self.AutoReplayWaitingForBattle = false
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
-		self.CloseButton.Entity.Enable = true
+		self.CloseButton.Entity.Enable = false -- Exploration exits use the explicit run actions, not back.
 		log("DE-AUTO REPLAY_FINISHED job=" .. tostring(self.AutoReplayJob ~= nil and self.AutoReplayJob.jobId or ""))
 		if self.AutoReplayJob ~= nil and self.AutoReplayJob.championshipRound == true then
 			log("DE-CHAMPIONS REPLAY_RETURN_TAB")
@@ -830,6 +830,7 @@ script ManualExplorationUILogic extends Logic
 		-- closed, and no node-function choice popup is open. Context actions additionally AND their
 		-- per-action availability mask so a node-function cooldown keeps the button disabled even
 		-- while the run is interactive.
+		enabled = enabled and _LiveAutoExplorationUILogic.JobId == ""
 		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen and not self.AbandonConfirmOpen
 		self:SetNodeButtonsEnabled(interactionEnabled)
 		if isvalid(self.Action1Button) and isvalid(self.Action1Button.Entity) then
@@ -874,6 +875,10 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SendCommand(string command, string argument)
+		if _MiniGameTestUILogic.IsRunning then
+			log_warning("DE-MINIGAME_TEST COMMAND_BLOCKED command=" .. command)
+			return
+		end
 		-- Delegates SendCommand while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportSendCommand("default", command, argument)
 	end

@@ -1,0 +1,268 @@
+"""Decision caches must expire before moves, encounters, and later party queries.
+
+Actual authored methods: strategy tick/finish, weighted pathfinding and edge index,
+auto simulation step/stop, move/relocation, encounter preparation and score/action
+selection. The encounter graph, scalar rules, and scores come from current CSVs.
+The earthquake test uses a five-node graph with actual finish, closure/restore,
+and NPC objective-reuse methods; its idle pending fields stay nil.
+
+Ports isolate scheduler admission, one selected strategy leaf, native catalog/JSON,
+command outer validation/gauge debit, sensing/appearance/trace projection, and
+encounter action application. This does not execute combat, Maker, or storage.
+"""
+import csv
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / '.builder-work/ui-review-deps'))
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+p=ROOT / 'RootDesk/MyDesk/Data/Catalogs'
+def rows(n):
+ with (p/(n+'.csv')).open(encoding='utf-8-sig',newline='') as f:return list(csv.DictReader(f))
+scalar={r['ruleId']:int(r['integerValue']) for r in rows('AutoExplorationScalarRuleData') if r['enabled']=='true'}
+scores={(r['scoreKind'],r['policyKey'],r['nodeKind'],r['variant']):int(r['integerValue']) for r in rows('AutoExplorationScoreRuleData') if r['enabled']=='true'}
+nodes=[r['nodeId'] for r in rows('DungeonGraphNodeData') if r['graphId']=='GRAPH_39_LOWER' and r['enabled']=='true']
+edges=[dict(edgeId=e['edgeId'],fromNodeId=e['fromNodeId'],toNodeId=e['toNodeId'],cost=float(e['cost'])) for e in rows('DungeonEdgeData') if e['fromNodeId'] in nodes and e['toNodeId'] in nodes]
+adj={n:[] for n in nodes}
+for e in edges:adj[e['fromNodeId']].append(e['toNodeId']);adj[e['toNodeId']].append(e['fromNodeId'])
+for v in adj.values():v.sort()
+graph=dict(graphId='GRAPH_39_LOWER',nodeOrder=nodes,adjacency=adj,edgeOrder=edges,bossNodeId='N21',partyCount=4)
+
+def build_harness():
+    h=create_harness(); lua=h.lua
+    P=h.load_class('AutoExplorationPathfindingLogic',{'GetNodeIds','EnsureSearchCounts','AddSearchCount','GetRemainingClosureTicks','GetMoveTicks','GetClosureTimeFactor10','GetEntryRiskCost','GetKnownNodeType','GetIndexedEdgeCost','IsIndexedEdgeOpen','ResolveSearchEdgeIndex','SupportRunDijkstraSearch','SupportRunDijkstraSearchLegacy','IsLegalTraversal','DijkstraWeightedForParty','ReadRouteMetricsFromTable','GetBossProximity','GetDiscoveredBossNodeId','GetBossNodeId','IsBossSlotAvailable','HasHeavyInjury','GetBossRecommendedPower','ChooseVacantRetreatNeighbor','GetAvailableNeighbors'})
+    h.load_class('AutoExplorationRouteTableSupportLogic',{'BuildPartyRouteTable'})
+    h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
+    h.load_class('ExplorationRunQueryLogic',{'BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
+    h.load_class('AutoExplorationDecisionLogic',{'EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
+    h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})
+    h.load_class('AutoExplorationEncounterLogic',{'ResolveActingDirective','ResolveAutoEncounter','ChooseEncounterActionDetail','BuildCooperationResponseContext'})
+    h.load_class('RivalEncounterPolicyLogic',{'GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})
+    h.load_class('ManualExplorationCommandDomainLogic',{'ApplyMovePartyCommand'})
+    h.load_class('ManualExplorationPartyDomainLogic',{'AfterPartyRelocated'})
+    h.load_class('ManualExplorationEncounterDomainLogic',{'PrepareSquadEncounter'})
+    lua.globals().scalar=lua.table_from(scalar)
+    base={d:{a:scores['ENCOUNTER_BASE',d,a,'DEFAULT'] for a in ('ATTACK','COOPERATE','RETREAT')} for d in ('SAFE','FAST','TREASURE','BOSS')}
+    ctx={v:{a:scores['ENCOUNTER_CONTEXT','ANY',a,v] for a in ('ATTACK','COOPERATE','RETREAT')} for v in ('LOW_HP','LOW_SUPPLY','UNILATERAL_DETECTION','BOSS_VERY_CLOSE','TREASURE_FARMING_STAGE0')}
+    lua.globals().bases=lua.table_from(base,recursive=True);lua.globals().contexts=lua.table_from(ctx,recursive=True)
+    lua.globals().graphTemplate=lua.table_from(graph,recursive=True)
+    lua.execute("""
+    Environment.IsPublishedPlay=function() return true end
+    _UtilLogic.ElapsedSeconds=0
+    _AutoExplorationPolicyCatalogLogic={
+     GetInteger=function(_,k) assert(scalar[k]~=nil,k);return scalar[k] end,
+     ResolveBand=function(_,kind,value) if kind=='CLOSURE_TIME_FACTOR_10' then return value<=40 and 25 or (value<=80 and 15 or 10) end; error(kind) end,
+     NormalizeStrategyPlan=function(_,plan)return plan end,
+     HasStrategyPlan=function(_,party)return party.strategyPlan~=nil end,
+     GetGradeRecommendedPower=function()return 2100 end,
+     GetDirective=function(_,d)return {directiveId=d} end,
+     GetEncounterDirectiveScores=function(_,d)return copy(bases[d]) end,
+     GetEncounterContextAdjustment=function(_,v)return copy(contexts[v]) end,
+     GetEncounterActions=function()return {'ATTACK','COOPERATE','RETREAT'} end,
+     GetDirectiveForProfile=function()return 'TREASURE' end,
+     GetSurvivalDirective=function()return 'SAFE' end}
+    _PersonalityPolicyLogic={BuildPartyAdjustedSnapshots=function(_,s)return s end,GetDungeonPartyModifiers=function()return {} end}
+    _DungeonExplorationRulesLogic={GetMoveSupplyCost=function()return 1 end,HashDeterministic=function()return 0 end}
+    _RivalEncounterPolicyLogic.ResolveActingDirective=function(_,run,p,d)return p.directive end
+    _RivalEncounterPolicyLogic.GetKnownRivalNodeId=function()return '' end
+    _RivalEncounterPolicyLogic.EstimateLegalWin=function()return {known=false} end
+    _DimensionalInvasionDomainLogic={IsEroded=function()return false end}
+    _ManualExplorationEnvironmentDomainLogic={ResolveMoveDestination=function(_,r,p,n)return n end}
+    _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,p,v)p.supply=v end}
+    _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(_,r,p)return p.partyId==r.playerPartyId end}
+    _ManualExplorationPartyDomainLogic.RecordPartyTrace=function()end
+    _ManualExplorationPartyDomainLogic.ResolveArrivalTraceIntel=function()end
+    _ManualExplorationPartyDomainLogic.RefreshProximityIntelAfterRelocation=function()end
+    _ManualExplorationEncounterDomainLogic.BuildSquadEncounterIntel=function()return {} end
+    _ManualExplorationEncounterDomainLogic.ResolveEncounterChoice=function(_,r,p,action)
+     r.observedAction=action;p.pendingEncounter={kind='NONE'};return 'NONE'
+    end
+    _RivalEncounterPolicyLogic.CanSenseAdjacentRival=function()return true end
+    _AppearanceCodeLogic={EnsureCode=function()return '' end,Decode=function()return {} end}
+    _AvatarEquipmentAppearanceLogic={BuildWithWeaponTemplate=function()return {} end}
+    _CombatSpatialCatalogLogic={GetInteger=function()return 1000 end}
+    _AutoExplorationTraceLogic={AttachDecisionContext=function(_,r,p,c)return c end,AppendAutoTrace=function()end,AppendAutoDecisionTrace=function()end,
+     AppendAutoEncounterTrace=function(_,r,p,o,detail,stop)r.observedDetail=detail end}
+    _ExplorationRunVersionLogic={}
+    _ManualExplorationSimulationDomainLogic={SelectNextActingParty=function(_,r)return r.parties.P end}
+    _AutoExplorationSimulationLogic.BuildSchedulerProgressSignature=function()return '' end
+    _AutoExplorationSimulationLogic.BuildAutoStepProgressResult=function()return {ok=true,shouldContinue=true} end
+    _AutoExplorationSimulationLogic.IsAutoSimulationHardFailure=function()return false end
+    _AutoExplorationDecisionLogic.BuildLegalIntelView=function()return {} end
+    local actualSearch=_AutoExplorationPathfindingLogic.SupportRunDijkstraSearch
+    pathSearchCount=0
+    _AutoExplorationPathfindingLogic.SupportRunDijkstraSearch=function(self,...)
+     pathSearchCount=pathSearchCount+1;return actualSearch(self,...)
+    end
+    _AutoExplorationDecisionLogic.BtForcedSurvival=function(_,r,p,plan)
+     local m=_AutoExplorationPathfindingLogic:ReadRouteMetricsFromTable(r.cachedOwnRoutes,p.nodeId,'N21')
+     assert(m.ok and m.edgeCount==3,'fixture must start three edges away')
+     local before=pathSearchCount
+     local proximity=_AutoExplorationPathfindingLogic:GetBossProximity(r,p)
+     assert(proximity.path.edgeCount==3 and pathSearchCount==before,
+      'queries within one strategy tick must reuse its route table')
+     r.probeReuseVerified=true
+     if r.probeWait then return {status='SUCCESS',command='WAIT',reason='PROBE_WAIT'} end
+     return {status='SUCCESS',command='MOVE_PARTY',nodeId=m.nextNodeId,targetNodeId='N21',reason='PROBE_SELECTED_MOVE'}
+    end
+    _ManualExplorationCommandDomainLogic.ApplyCommandForAutoSimulation=function(self,r,id,command,arg)
+     assert(command=='MOVE_PARTY');local p=r.parties[id];p.actionGauge=0
+     return {ok=true,stopReason=self:ApplyMovePartyCommand(r,p,arg,100,'N21')}
+    end
+    function newRun()
+     local r={graph=copy(graphTemplate),autoMode=true,playerPartyId='P',partyOrder={'P','R','I1','I2'},
+      parties={},frozenNodeLayout={},frozenEncounterLayout={},environment={closedEdges={},portsUsed={},collapseTick=1000,
+      bossHp=1000,bossMaxHp=1000,bossSession={durationTicks=10,participantOrder={},maxParties=3}},
+      dungeonGrade='LOWER',dungeonTheme='',elapsedTicks=10,turn=1,seed=1,state='ACTIVE',nodeStates={},resourceStages={}}
+     for _,n in ipairs(r.graph.nodeOrder)do r.frozenNodeLayout[n]={nodeType=n=='N21' and 'BOSS' or 'REST'}end
+     for _,id in ipairs(r.partyOrder)do
+      local p={partyId=id,nodeId='N17',lastNodeId='N17',state=(id=='P' or id=='R') and 'ACTIVE' or 'FINISHED_ESCAPE',
+       supply=100,mobility=100,actionGauge=100,hpPercent=100,snapshots={{power=2100,stats={sense=50}}},
+       trace=0,allianceId='',discoveredNodeTypes={},visited={},directive='TREASURE',strategyPlan={strategyId='TREASURE'},pendingEncounter={kind='NONE'}}
+      for _,n in ipairs(r.graph.nodeOrder)do p.visited[n]=true;p.discoveredNodeTypes[n]=r.frozenNodeLayout[n].nodeType end
+      r.parties[id]=p
+     end
+     local m=_AutoExplorationPathfindingLogic:DijkstraWeightedForParty(r,r.parties.P,'N17','N21')
+     assert(m.edgeCount==3);r.parties.R.nodeId=m.nextNodeId
+     return r
+    end
+    """)
+    return h
+
+
+class AutoDecisionCacheRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = build_harness()
+
+    def test_moved_party_pending_encounter_uses_current_boss_distance(self):
+        self.h.lua.execute("""
+        local r=newRun();local p=r.parties.P
+        local s={playerMoveCount=0,rivalMoveCount=0,encounterCount=0,cooperationCount=0}
+        local first=_AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(r,s,'TREASURE','D')
+        assert(first.ok and p.nodeId=='N34' and p.pendingEncounter.kind=='SQUAD')
+        assert(r.probeReuseVerified and r.searchCounts.ownRouteTables==1)
+        local second=_AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(r,s,'TREASURE','D')
+        assert(second.ok and s.encounterCount==1)
+        assert(r.observedDetail.bossVeryClose==true, 'moved party retained old three-edge boss distance')
+        assert(r.observedAction=='COOPERATE', 'moved party chose '..tostring(r.observedAction))
+        assert(r.observedDetail.scores.ATTACK==0 and r.observedDetail.scores.COOPERATE==20
+            and r.observedDetail.scores.RETREAT==15, 'encounter lost current boss-proximity adjustment')
+        local current=_AutoExplorationPathfindingLogic:GetBossProximity(r,p)
+        assert(current.path.edgeCount==2 and current.veryClose)
+        """)
+
+    def test_arrival_prepares_other_party_with_its_current_route(self):
+        self.h.lua.execute("""
+        local r=newRun();local p=r.parties.P;local other=r.parties.R
+        assert(p.nodeId=='N17' and other.nodeId=='N34')
+        local s={playerMoveCount=0,rivalMoveCount=0,encounterCount=0,cooperationCount=0}
+        local first=_AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(r,s,'TREASURE','D')
+        assert(first.ok and p.pendingEncounter.kind=='SQUAD')
+        assert(p.pendingEncounter.otherPartyId=='R')
+        assert(p.pendingEncounter.rivalChoice=='COOPERATE',
+            'arrival froze other party choice from acting party route: '..tostring(p.pendingEncounter.rivalChoice))
+        local context=_AutoExplorationEncounterLogic:BuildCooperationResponseContext(r,p,other,'TREASURE')
+        assert(context.scores.ATTACK==0 and context.scores.COOPERATE==20 and context.scores.RETREAT==15,
+            'cooperation responder reused previous decision routes')
+        """)
+
+    def test_wait_reuses_routes_inside_tick_and_releases_all_decision_caches(self):
+        self.h.lua.execute("""
+        local r=newRun();r.probeWait=true;local p=r.parties.P
+        -- These legacy fields also share the existing cleanup helper's lifetime.
+        r.cachedDecisionRisk=77;r.cachedOuterHopByNode={N17=99};r.cachedEscapeIndex={eta={N17=99}}
+        local searchesBefore=pathSearchCount
+        local choice=_AutoExplorationDecisionLogic:TickStrategyPlan(r,p)
+        assert(choice.command=='WAIT' and p.autoStrategyState.lastCommand=='WAIT')
+        assert(r.probeReuseVerified and pathSearchCount==searchesBefore+1,
+            'one tick rebuilt a shared route more than once')
+        assert(r.searchCounts.ownRouteTables==1 and r.searchCounts.perCandidateFullSearch==0)
+        assert(r.legalPathParty==nil)
+        for _,key in ipairs({'cachedEdgeIndex','cachedOwnRoutes','cachedDecisionRisk',
+            'cachedOuterHopByNode','cachedEscapeIndex'})do
+            assert(r[key]==nil, 'completed WAIT retained '..key)
+        end
+        -- One later query must read the new party state rather than the finished tick.
+        p.nodeId='N34';p.actionGauge=0
+        local current=_AutoExplorationPathfindingLogic:GetBossProximity(r,p)
+        assert(current.path.edgeCount==2 and current.veryClose)
+        assert(pathSearchCount==searchesBefore+2)
+        """)
+
+    def test_npc_objective_reuse_reads_closed_and_restored_edges_after_finish(self):
+        # Keep the dynamic-edge fixture independent of the encounter-only ports above.
+        h = create_harness()
+        for name, methods in {
+            'AutoExplorationDecisionLogic': {'FinishBtTick', 'ClearDecisionCaches'},
+            'ExplorationRunQueryLogic': {'BuildRunEdgeIndex', 'GetRunNeighbors',
+                'BuildAvailableMoves', 'IsAvailableMove', 'IsEdgeClosed'},
+            'AutoExplorationPathfindingLogic': {'DijkstraFirstStepForRun',
+                'ResolveSearchEdgeIndex', 'IsIndexedEdgeOpen', 'IsLegalTraversal',
+                'GetNodeIds', 'HasHeavyInjury'},
+            'ManualExplorationEnvironmentDomainLogic': {'IsEarthquakeActive',
+                'SupportCollectEarthquakeEdgeCandidates', 'TriggerEarthquake', 'UpdateEarthquake'},
+            'ManualExplorationSimulationDomainLogic': {'SupportTryReuseNpcStrategyObjective',
+                'SupportResolveNpcMoveStep', 'SupportClearNpcStrategyObjective'},
+        }.items():
+            h.load_class(name, methods)
+        h.lua.globals()._AutoExplorationPolicyCatalogLogic = h.lua.table_from({
+            'GetInteger': lambda _, key: scalar[key]})
+        h.lua.execute("""
+        function newDynamicRun()
+            local r={seed=1,turn=10,elapsedTicks=10,graph={nodeOrder={'A','B','C','D','E'},
+                adjacency={A={'B','C'},B={'A','E'},C={'A','D'},D={'C','E'},E={'B','D'}},
+                edgeOrder={
+                    {edgeId='AB',fromNodeId='A',toNodeId='B',closeable=true,cost=1},
+                    {edgeId='BE',fromNodeId='B',toNodeId='E',closeable=true,cost=1},
+                    {edgeId='AC',fromNodeId='A',toNodeId='C',closeable=true,cost=1},
+                    {edgeId='CD',fromNodeId='C',toNodeId='D',closeable=true,cost=1},
+                    {edgeId='DE',fromNodeId='D',toNodeId='E',closeable=true,cost=1}}},
+                environment={closedEdges={schemaVersion=1},
+                    gimmicks={earthquake={edgeIds={'BE'},durationTicks=1}}}}
+            local npc={partyId='P02',state='ACTIVE',nodeId='A',supply=100,
+                exhaustionCount=0,snapshots={},autoStrategyState={btVisits=1}}
+            return r,npc
+        end
+        """)
+        for reopens in (False, True):
+            with self.subTest(change='restore' if reopens else 'close'):
+                h.lua.globals().quakeReopens = reopens
+                h.lua.execute("""
+                local r,npc=newDynamicRun()
+                local query=_ExplorationRunQueryLogic
+                local environment=_ManualExplorationEnvironmentDomainLogic
+                local simulation=_ManualExplorationSimulationDomainLogic
+                if quakeReopens then assert(environment:TriggerEarthquake(r)) end
+                r.cachedEdgeIndex=query:BuildRunEdgeIndex(r)
+                local before=_AutoExplorationPathfindingLogic:DijkstraFirstStepForRun(r,'A','E')
+                assert(before.ok and before.nextNodeId==(quakeReopens and 'C' or 'B'),
+                    'dynamic fixture must start on the expected open route')
+                r.legalPathParty=npc
+                _AutoExplorationDecisionLogic:FinishBtTick(r,npc,{strategyId='TREASURE_HUNTER'},
+                    {command='MOVE_PARTY',nodeId=before.nextNodeId,targetNodeId='E',reason='BT_OBJECTIVE'})
+                assert(r.legalPathParty==nil and npc.autoStrategyState.currentObjectiveNodeId=='E',
+                    'finishing one decision must preserve the strategic objective')
+                if quakeReopens then
+                    r.elapsedTicks=11
+                    environment:UpdateEarthquake(r)
+                    assert(not query:IsEdgeClosed(r,'B','E'))
+                else
+                    assert(environment:TriggerEarthquake(r))
+                    assert(query:IsEdgeClosed(r,'B','E'))
+                end
+                -- A-B remains a legal first edge even when the later B-E edge closes.
+                assert(query:IsAvailableMove(r,'A','B') and query:IsAvailableMove(r,'A','C'))
+                assert(npc.pendingEncounter==nil and npc.pendingActivity==nil)
+                local reused=simulation:SupportTryReuseNpcStrategyObjective(r,npc)
+                local expected=quakeReopens and 'B' or 'C'
+                assert(reused.ok and reused.nextNodeId==expected,
+                    'NPC objective reused stale edge index: expected '..expected..', got '..tostring(reused.nextNodeId))
+                assert(reused.targetNodeId=='E' and npc.autoStrategyState.currentObjectiveNodeId=='E')
+                """)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

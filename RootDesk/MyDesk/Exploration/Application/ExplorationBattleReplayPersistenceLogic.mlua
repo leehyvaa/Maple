@@ -1,0 +1,65 @@
+@Logic
+script ExplorationBattleReplayPersistenceLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Prepare(Entity owner, PlayerRunStateComponent runState, table result)
+		-- Saves immutable presentation data before the transaction publishes the combat outcome.
+		if not result.ok or not result.mutated or result.replay == nil or result.replay.preparation == true then
+			return { ok = true, code = "OK" }
+		end
+		local data = runState:CreateWorkingCopy()
+		if data == nil or data.run == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local battleId = _UtilLogic:NewGuid()
+		local record = _MasterDataValueLogic:CopyJsonSafe({ schemaVersion = 1, battleId = battleId, runId = data.run.runId,
+			replay = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(result.replay) })
+		if record == nil or record.replay == nil then return { ok = false, code = "BATTLE_REPLAY_INVALID" } end
+		if #_HttpService:JSONEncode(record) > 290000 then
+			return { ok = false, code = "BATTLE_REPLAY_TOO_LARGE" }
+		end
+		local storageKey = "battle-replay:" .. battleId
+		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, storageKey, record)
+		if not saved.ok then return saved end
+		data.run.pendingBattle = { battleId = battleId, storageKey = storageKey }
+		runState:RestorePayload(runState:EncodeData(data, "MANUAL_COMMAND"))
+		result.run = runState:BuildClientRun(data.run)
+		result.pendingBattleId = battleId
+		log("DE-BATTLE REPLAY_STAGED run=" .. data.run.runId .. " battle=" .. battleId)
+		return { ok = true, code = "OK", storageKey = storageKey }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Load(Entity owner, table run)
+		-- Only the authoritative run can select the replay record; clients never supply storage keys.
+		local pending = run ~= nil and run.pendingBattle or nil
+		if pending == nil then return { ok = true, code = "OK" } end
+		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, pending.storageKey or "")
+		if not loaded.ok then return loaded end
+		local record = loaded.value
+		if record.schemaVersion ~= 1 or record.runId ~= run.runId
+			or record.battleId ~= pending.battleId or type(record.replay) ~= "table" then
+			return { ok = false, code = "BATTLE_REPLAY_INVALID" }
+		end
+		return { ok = true, code = "OK", replay = record.replay }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Acknowledge(table data, PlayerRunStateComponent runState, string battleId, string clientActionId)
+		-- Acknowledgement only releases presentation; HP, loot and the battle result are already committed.
+		local run = data.run
+		if run.pendingBattle == nil then
+			if run.lastAcknowledgedBattleId == battleId and battleId ~= "" then
+				return runState:Success(run, data.version, false)
+			end
+			return runState:Failure("BATTLE_REPLAY_NOT_PENDING", data.version)
+		end
+		if run.pendingBattle.battleId ~= battleId then
+			return runState:Failure("BATTLE_REPLAY_ID_MISMATCH", data.version)
+		end
+		run.lastAcknowledgedBattleId = battleId
+		run.pendingBattle = nil
+		return _PlayerRunStateSupportLogic:SupportBuildManualCommandResult(data, runState,
+			{ stopReason = run.manual ~= nil and (run.manual.stopReason or "NONE") or "NONE" }, nil,
+			"ACK_BATTLE_REPLAY", clientActionId)
+	end
+
+end

@@ -7,11 +7,14 @@ script GeneralMailLogic extends Logic
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return false end
 		-- Delivers a template once using a durable delivery receipt.
 		local component = owner ~= nil and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+		if component == nil or deliveryId == "" then return false end
+		local data = component:CreateWorkingCopy()
+		if data == nil then return false end
+		-- A saved delivery still needs its queue ACK after the template is retired.
+		if data.delivered[deliveryId] ~= nil then return true end
 		if not _MailCatalogLogic:EnsureLoaded() then return false end
 		local template = _MailCatalogLogic.MailTemplates ~= nil and _MailCatalogLogic.MailTemplates[templateId] or nil
-		if component == nil or template == nil or not template.enabled or deliveryId == "" then return false end
-		local data = component:CreateWorkingCopy()
-		if data.delivered[deliveryId] ~= nil then return true end
+		if template == nil or not template.enabled then return false end
 		local activeCount = 0
 		local countNow = _UtcSchedulePolicyLogic:NowUtcMs()
 		for mailId, mail in pairs(data.mails) do

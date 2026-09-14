@@ -81,7 +81,7 @@ sprite("MainWindow", { pos: [0, -18], rect_size: [1380, 900], image_ruid: R.larg
 b.empty("SafeArea", { anchor: "stretch" });
 
 b.empty("SafeArea/HomeScreen", { anchor: "stretch", enable: false });
-title("SafeArea/HomeScreen", "던전 원정대");
+title("SafeArea/HomeScreen", "던전 탐험대");
 text("SafeArea/HomeScreen/SubTitle", "세 명의 모험가와 숲의 슬라임을 돌파하세요!", {
   anchor: "top-center", pos: [0, -168], rect_size: [980, 48], size: 27, color: "#E7F6FF" });
 sprite("SafeArea/HomeScreen/GoldPanel", { anchor: "top-right", pos: [-260, -185], rect_size: [320, 78], image_ruid: R.info });
@@ -100,7 +100,7 @@ text("SafeArea/HomeScreen/GoldPanel/GoldText", "메소  0", { anchor: "middle-ri
   text(p + "/Role", role, { anchor: "bottom-center", pos: [0, 24], rect_size: [280, 34], size: 24, color: "#52738D" });
   avatar(p + "/Avatar", look, { pos: [0, -145], pivot: [0.5, 0], rect_size: [260, 300] });
 });
-button("SafeArea/HomeScreen/HomeStartButton", "원정 준비", { anchor: "bottom-center", pos: [-245, 86],
+button("SafeArea/HomeScreen/HomeStartButton", "탐험 준비", { anchor: "bottom-center", pos: [-245, 86],
   rect_size: [430, 108], font_size: 33, image_ruid: R.start, bg_color: "#FFFFFF" });
 button("SafeArea/HomeScreen/SystemMenuButton", "운영 메뉴", { anchor: "bottom-center", pos: [245, 86],
   rect_size: [430, 108], font_size: 31, image_ruid: R.button, bg_color: "#FFFFFF" });
@@ -149,7 +149,7 @@ button("SafeArea/SquadScreen/SquadConfirmButton", "이 편성 저장", { anchor:
 }
 
 // NodeScreen is the combat-stage container only. The prototype 3-node route
-// (N01 야영지 → N02 슬라임 숲 → N03 정산 지점) and its "숲의 원정로" banner are gone:
+// (N01 야영지 → N02 슬라임 숲 → N03 정산 지점) and its "숲의 탐험로" banner are gone:
 // live exploration owns its map graph in ManualExplorationUI, where even the smallest
 // dungeon has 20+ nodes. These removes migrate any previously authored .ui.
 b.empty("SafeArea/NodeScreen", { anchor: "stretch", enable: false });
@@ -309,7 +309,7 @@ for (const key of ["SpeedButton", "ReplayExitButton"]) {
 }
 [
   ["SpeedButton", -190, "속도 1.0×", R.button, 300],
-  ["ReplayExitButton", 190, "원정 지도로 복귀", R.ok, 380],
+  ["ReplayExitButton", 190, "탐험 지도로 복귀", R.ok, 380],
 ].forEach(([key, x, label, image, width]) => button("SafeArea/NodeScreen/BattlePanel/ControlDock/" + key, label, {
   pos: [x, 0], rect_size: [width, 88], font_size: 28, image_ruid: image, bg_color: "#FFFFFF" }));
 b.patch("SafeArea/NodeScreen/BattlePanel/ControlDock", { display_order: 700 });
@@ -324,14 +324,14 @@ b.upsertComponent("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", "MOD.Cor
   BlocksRaycasts: true,
   Enable: true,
 });
-title("SafeArea/ResultScreen", "원정 완료!");
+title("SafeArea/ResultScreen", "탐험 완료!");
 sprite("SafeArea/ResultScreen/RewardPanel", { rect_size: [900, 570], image_ruid: R.panel, color: "#FFF0C7" });
 sprite("SafeArea/ResultScreen/RewardPanel/Effect", { pos: [0, 90], rect_size: [420, 360], image_ruid: R.result, color: "#B9D8FF", alpha: 0.82 });
 sprite("SafeArea/ResultScreen/RewardPanel/GoldIcon", { pos: [0, 90], rect_size: [120, 120], image_ruid: R.gold, color: "#F2B43A" });
 text("SafeArea/ResultScreen/RewardPanel/GoldIcon/Label", "M", {
   rect_size: [84, 84], size: 48, bold: true, color: "#6B3C08",
   bestfit: true, min_size: 36, max_size: 48, overflow: 1, display_order: 2 });
-text("SafeArea/ResultScreen/RewardPanel/ResultText", "원정 성공\n메소 +100", {
+text("SafeArea/ResultScreen/RewardPanel/ResultText", "탐험 성공\n메소 +100", {
   pos: [0, -100], rect_size: [700, 130], size: 38, bold: true, color: "#7B4B12",
   bestfit: true, min_size: 28, max_size: 38, overflow: 2 });
 button("SafeArea/ResultScreen/ResultClaimButton", "보상 받고 돌아가기", { anchor: "bottom-center",

@@ -133,7 +133,7 @@ text("ScreenRoot/Window/MatchPanel/HeaderRank", "순위", {
   color: C.muted,
 });
 
-text("ScreenRoot/Window/MatchPanel/HeaderTeam", "탐험대", {
+text("ScreenRoot/Window/MatchPanel/HeaderTeam", "원정대", {
   anchor: "middle-left",
   pivot: [0.5, 0.5],
   pos: [320, 295],
@@ -250,7 +250,7 @@ panel("ScreenRoot/Window/PlayerSummary", {
   image_ruid: R.paper,
 });
 
-text("ScreenRoot/Window/PlayerSummary/SummaryTitle", "내 탐험대 성적", {
+text("ScreenRoot/Window/PlayerSummary/SummaryTitle", "내 원정대 성적", {
   anchor: "middle-center",
   pivot: [0.5, 0.5],
   pos: [0, 295],
@@ -312,7 +312,7 @@ const breakdownRows = [
   { id: "Base", label: "기본 점수", y: 130 },
   { id: "Resource", label: "자원 점수", y: 86 },
   { id: "Token", label: "토큰 점수", y: 42 },
-  { id: "RivalDefeat", label: "경쟁 탐험대 격파", y: -2 },
+  { id: "RivalDefeat", label: "경쟁 원정대 격파", y: -2 },
   { id: "BossBonus", label: "보스 격파 보너스", y: -46 },
 ];
 

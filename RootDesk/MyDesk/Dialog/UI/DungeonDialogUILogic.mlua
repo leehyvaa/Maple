@@ -33,6 +33,53 @@ script DungeonDialogUILogic extends Logic
 	property integer TypewriterTimerId = 0
 	property boolean IsTyping = false
 	property table CurrentNode = {}
+	property boolean IntroPending = false
+	property boolean IntroAttempted = false
+	property boolean IntroReplay = false
+
+	@ExecSpace("ClientOnly")
+	method void QueueFirstLoginIntro(boolean pending)
+		-- Queues the new-account introduction once after an authoritative player load.
+		if not pending or self.IntroAttempted then return end
+		self.IntroPending = true
+		_TutorialFlowLogic:Hide()
+		log("DE-INTRO QUEUED source=FIRST_LOGIN")
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveIntroReplay()
+		-- Replays the introduction for the authorized operator without resetting tutorial progress.
+		self.IntroPending = true
+		self.IntroReplay = true
+		_TutorialFlowLogic:Hide()
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		log("DE-INTRO QUEUED source=COMMAND")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsIntroBlockingTutorial()
+		-- Keeps onboarding highlights behind the queued or visible introduction.
+		return self.IntroPending or (self.PendingDialogId == "INTRO"
+			and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Waits for the completed home transition before opening through the canonical route.
+		if not self.IntroPending or not _UITransitionStatusLogic:IsIdle() then return end
+		if _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
+			or _HeadquartersUILogic.CurrentScreen ~= "HOME" then return end
+		if not _FeatureClientLogic:IsEnabled("DIALOG_ENABLED") then
+			self.IntroPending = false
+			log("DE-INTRO DEFERRED reason=FEATURE_DISABLED")
+			return
+		end
+		self.IntroPending = false
+		self.IntroAttempted = true
+		log("DE-INTRO START source=" .. (self.IntroReplay and "COMMAND" or "FIRST_LOGIN"))
+		self.IntroReplay = false
+		_UIScreenStateLogic:Navigate("OPEN_DIALOG", "INTRO")
+	end
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -63,6 +110,8 @@ script DungeonDialogUILogic extends Logic
 		-- Do not expose a previous dual-dialog pose while the next server node is pending.
 		self:HideParticipantSlots()
 		self.ScreenRoot.Enable = true
+		self.CurrentScriptId = ""
+		self.CurrentNode = {}
 		self.PendingDialogId = dialogId
 		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
@@ -234,6 +283,7 @@ script DungeonDialogUILogic extends Logic
 		-- Applies speaker text, dual portraits, and choices from one validated dialog node.
 		self.CurrentNode = node
 		self.CurrentScriptId = node.scriptId
+		if node.dialogId == "INTRO" then log("DE-INTRO NODE script=" .. tostring(node.scriptId)) end
 		self.SpeakerText.Text = self:ResolveLocalized(node.speakerKey, node.speaker)
 		local sourceText = self:ResolveLocalized(node.textKey, node.text)
 		local tokenStart, tokenEnd = string.find(sourceText, "@Nick", 1, true)
@@ -300,6 +350,7 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Ends the dialog and restores the screen that owned presentation before the overlay.
+		if self.PendingDialogId == "INTRO" then log("DE-INTRO CLOSED script=" .. tostring(self.CurrentScriptId)) end
 		self:CancelServerSession()
 		self:StopTypewriter()
 		self.CurrentScriptId = ""

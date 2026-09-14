@@ -734,18 +734,7 @@ script DungeonExplorationRulesLogic extends Logic
 		return encounter
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer GetCollapseCooperationChanceBp(integer baseChanceBp, boolean collapseActive)
-		-- Returns collapse cooperation chance bp for the current caller.
-		local base = self:ClampInteger(baseChanceBp, 0, self:BasisPoints())
-		if collapseActive ~= true then
-			return base
-		end
-		-- GDD 8.2: +50%p and then clamp the final AI cooperation probability to 80~95%.
-		return self:ClampInteger(base + _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_COOP_BONUS_BP"),
-			_ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_COOP_MIN_BP"),
-			_ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_COOP_MAX_BP"))
-	end
+
 
 	@ExecSpace("ServerOnly")
 	method integer GetResourceStageRewardBp(string grade, integer stage)
@@ -923,31 +912,31 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ShouldTriggerCollapse(integer seed, integer turn, boolean alreadyCollapsed, integer chanceBp)
-		-- Performs should trigger collapse within the script's declared authority.
-		if alreadyCollapsed then
+	method boolean ShouldTriggerInvasion(integer seed, integer turn, boolean alreadyInvaded, integer chanceBp)
+		-- Checks the once-per-run invasion eligibility and early reveal tick.
+		if alreadyInvaded then
 			return false
 		end
 		-- Roll eligibility once per run, then reveal it at a deterministic turn. Calling this every turn
 		-- therefore keeps the total expedition probability at <= 1%, instead of compounding 1% per turn.
 		local chance = self:ClampInteger(chanceBp, 0,
-			_ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_CHANCE_INPUT_MAX_BP"))
-		local runRoll = self:HashDeterministic(seed, "COLLAPSE_RUN") % self:BasisPoints()
-		local triggerTurn = 1 + (self:HashDeterministic(seed, "COLLAPSE_TURN")
-			% _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_TRIGGER_TURN_RANGE"))
+			_ExplorationRuleCatalogLogic:GetInteger("INVASION_CHANCE_BP"))
+		local runRoll = self:HashDeterministic(seed, "INVASION_RUN") % self:BasisPoints()
+		local triggerTurn = 1 + (self:HashDeterministic(seed, "INVASION_TICK")
+			% _ExplorationRuleCatalogLogic:GetInteger("INVASION_TRIGGER_TICK_RANGE"))
 		return runRoll < chance and turn >= triggerTurn
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetCollapseTriggerTurn(integer seed)
-		-- Returns collapse trigger turn for the current caller.
-		return 1 + (self:HashDeterministic(seed, "COLLAPSE_TURN")
-			% _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_TRIGGER_TURN_RANGE"))
+	method integer GetInvasionTriggerTick(integer seed)
+		-- Returns the early invasion trigger tick.
+		return 1 + (self:HashDeterministic(seed, "INVASION_TICK")
+			% _ExplorationRuleCatalogLogic:GetInteger("INVASION_TRIGGER_TICK_RANGE"))
 	end
 
 	@ExecSpace("ServerOnly")
-	method string GetCollapseDestination(integer seed, integer turn, string partyId, table nodeIds, string sourceNodeId)
-		-- Returns collapse destination for the current caller, filtering out source node if possible.
+	method string GetDimensionalInvaderDestination(integer seed, integer turn, string partyId, table nodeIds, string sourceNodeId)
+		-- Chooses the invader destination, filtering out its current node if possible.
 		if nodeIds == nil or #nodeIds <= 0 then
 			return ""
 		end
@@ -961,7 +950,7 @@ script DungeonExplorationRulesLogic extends Logic
 		if #candidates < 1 then
 			candidates = nodeIds
 		end
-		local state = self:HashDeterministic(seed, "COLLAPSE_MOVE:" .. tostring(turn) .. ":" .. tostring(partyId))
+		local state = self:HashDeterministic(seed, "INVADER_MOVE:" .. tostring(turn) .. ":" .. tostring(partyId))
 		local selected = candidates[1 + (state % #candidates)]
 		if type(selected) == "table" then
 			return selected.nodeId or ""

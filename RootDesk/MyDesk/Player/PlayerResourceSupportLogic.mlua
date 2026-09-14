@@ -878,4 +878,28 @@ script PlayerResourceSupportLogic extends Logic
 		return { ok = true, code = "OK", mutated = true, payloadJson = self:SupportEncodePayload(data) }
 	end
 
+	@ExecSpace("ServerOnly")
+	method table SupportExchangeDimensionFragments(table data, string operationId)
+		-- Fixed 100-to-one recipe; one receipt commits both balances and prevents retry duplication.
+		if data == nil or data.wallet == nil or data.appliedOps == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if operationId == nil or operationId == "" then return { ok = false, code = "ACTION_ID_REQUIRED", mutated = false } end
+		local key = "dimension-fragment-exchange:" .. operationId
+		if data.appliedOps[key] == true then return { ok = true, code = "OK", mutated = false, version = data.dataVersion } end
+		local cost = _ExplorationRuleCatalogLogic:GetInteger("INVASION_FRAGMENT_EXCHANGE_COST")
+		local shards = data.wallet.dimension_crystal_fragment or 0
+		local crystals = data.wallet.dimension_crystal or 0
+		if cost < 1 or not _CoreSchemaLogic:IsFiniteInteger(shards, 0, 9007199254740991)
+			or not _CoreSchemaLogic:IsFiniteInteger(crystals, 0, 9007199254740990) then
+			return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
+		end
+		if shards < cost then return { ok = false, code = "DIMENSION_FRAGMENT_INSUFFICIENT", mutated = false } end
+		data.wallet.dimension_crystal_fragment = shards - cost
+		data.wallet.dimension_crystal = crystals + 1
+		self:SupportIndexAppliedOperation(data, key, true, nil)
+		data.dataVersion += 1
+		log("DE-INVASION EXCHANGE shards=" .. tostring(shards - cost) .. " crystals=" .. tostring(crystals + 1))
+		return { ok = true, code = "OK", mutated = true, version = data.dataVersion,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
 end

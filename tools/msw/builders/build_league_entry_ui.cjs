@@ -268,7 +268,7 @@ button(`${DETAIL_PANEL}/EquipmentChangeButton`, "장비 교체", {
 
 // Right column: rival scouting.
 panel(RIVAL_PANEL, { pos: [660, 30], rect_size: [400, 536], image_ruid: R.paper });
-text(`${RIVAL_PANEL}/Title`, "다른 탐험대 출전 선수", {
+text(`${RIVAL_PANEL}/Title`, "다른 원정대 출전 선수", {
   anchor: "top-left",
   pos: [20, -20],
   rect_size: [160, 40],

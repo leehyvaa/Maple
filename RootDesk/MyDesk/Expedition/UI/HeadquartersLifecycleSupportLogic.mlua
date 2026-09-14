@@ -77,20 +77,20 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		view.Handlers.operations = view.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() view.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
 		local featureRouteActions = {
+			MiniGameTestButton = { action = "OPEN_MINIGAME_TEST", developerOnly = true },
 			LiveOpsButton = { action = "OPEN_LIVEOPS", flagId = "EVENT_BOARD_ENABLED" },
 			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
-			GuideButton = { action = "OPEN_DIALOG", flagId = "DIALOG_ENABLED" },
 			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_CONSOLE_ENABLED" }
 		}
 		view.Handlers.featureRoutes = {}
 		for buttonName, route in pairs(featureRouteActions) do
 			local entity = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/" .. buttonName)
 			if isvalid(entity) then
-				entity.Enable = true
+				entity.Enable = route.developerOnly ~= true or not Environment:IsPublishedPlay()
 				local connection = entity:ConnectEvent(ButtonClickEvent, function()
-					_UIScreenStateLogic:Navigate(route.action, route.action == "OPEN_DIALOG" and "INTRO" or "")
+					_UIScreenStateLogic:Navigate(route.action, "")
 				end)
-				table.insert(view.Handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId })
+				table.insert(view.Handlers.featureRoutes, { entity = entity, connection = connection, flagId = route.flagId, developerOnly = route.developerOnly })
 			end
 		end
 		local scoutPath = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ScoutButton"
@@ -200,10 +200,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			view.Handlers.leagueRecharge = view.LeagueRechargeButton.Entity:ConnectEvent(ButtonClickEvent,
 				view.RechargeLeagueTicket)
 		end
-		if isvalid(view.LeagueProfileButton) then
-			view.Handlers.leagueProfile = view.LeagueProfileButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.OpenExpeditionProfile)
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -214,9 +210,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		end
 		if view.Handlers.leagueRecharge ~= nil and isvalid(view.LeagueRechargeButton) then
 			view.LeagueRechargeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leagueRecharge)
-		end
-		if view.Handlers.leagueProfile ~= nil and isvalid(view.LeagueProfileButton) then
-			view.LeagueProfileButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.leagueProfile)
 		end
 	end
 
@@ -265,21 +258,21 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		end
 		if isvalid(view.SettingsBackButton) then
 			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				view:Back()
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			end)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyFeatureVisibility(HeadquartersUILogic view)
-		-- Keeps the four product-home tiles visible below the facility identity buttons.
+		-- Keeps the remaining product-home shortcuts visible below the facility buttons.
 		-- Route guards still block a click when the matching feature flag is off.
 		local visible = view.CurrentScreen == "HOME"
 		local visibleCount = 0
 		for _, binding in ipairs(view.Handlers.featureRoutes or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
-				binding.entity.Enable = visible
-				if visible then visibleCount += 1 end
+				binding.entity.Enable = visible and (binding.developerOnly ~= true or not Environment:IsPublishedPlay())
+				if binding.entity.Enable then visibleCount += 1 end
 			end
 		end
 		log("DE-P2 HOME_TILES visible=" .. tostring(visible) .. " count=" .. tostring(visibleCount))

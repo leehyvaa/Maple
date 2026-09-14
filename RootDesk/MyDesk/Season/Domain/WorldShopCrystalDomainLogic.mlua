@@ -28,6 +28,9 @@ script WorldShopCrystalDomainLogic extends Logic
 			return { ok = false, code = ensured.code, mutated = false }
 		end
 		local product = _MonetizationCatalogLogic:FindPaidShopProduct(productId)
+		if product ~= nil and product.grantKind == "STARTER" then
+			return _StarterPackageLogic:ApplyPurchase(resourceData, coreData, product, purchaseId, nowUtcMs)
+		end
 		if product ~= nil and product.grantKind == "MONTHLY" then
 			return _CommerceEntitlementDomainLogic:ApplyMonthlyPurchaseState(resourceData, coreData,
 				product, purchaseId, nowUtcMs)

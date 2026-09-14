@@ -1,0 +1,246 @@
+@Logic
+script LiveAutoExplorationUILogic extends Logic
+
+	property string JobId = ""
+	property string SquadId = ""
+	property string PlayingBattleId = ""
+	property string DeferredAcknowledgement = ""
+	property boolean DeferredTakeover = false
+	property integer RecoveryAttempts = 0
+	property number RecoveryAt = 0
+	property boolean StepPaused = false
+	property boolean TakeoverRequested = false
+	property number NextStepAt = 0
+	property Entity MapTakeoverButton = "2c5506cd-a193-4455-b5b0-6fbfb647ee56"
+	property Entity CombatTakeoverButton = "fe910f00-7e89-4ff1-b6a5-de34dcee86a0"
+	property table ButtonHandlers = {}
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Both map and combat controls request the same server-authoritative handoff.
+		self.JobId = ""
+		self.ButtonHandlers = {}
+		self._T.bootstrapResumeIssued = false
+		for _, entity in ipairs({ self.MapTakeoverButton, self.CombatTakeoverButton }) do
+			if isvalid(entity) then
+				local connection = entity:ConnectEvent(ButtonClickEvent, function()
+					_AudioCueLogic:Play("UI_CLICK_DYNAMIC")
+					self:Send(_ManualExplorationUILogic, "AUTO_TAKEOVER", "")
+				end)
+				table.insert(self.ButtonHandlers, { entity = entity, connection = connection })
+			end
+		end
+		self:RenderControls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases subscriptions and session state on disconnect.
+		for _, item in ipairs(self.ButtonHandlers) do
+			if isvalid(item.entity) then item.entity:DisconnectEvent(ButtonClickEvent, item.connection) end
+		end
+		self.ButtonHandlers = {}
+		self.JobId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ResumeCommittedBattle(table snapshot)
+		-- Bootstrap prioritizes an unfinished playback before the home screen becomes interactive.
+		if self._T.bootstrapResumeIssued == true then return true end
+		local active = snapshot.activeRun
+		local run = active ~= nil and active.run or nil
+		local selection = nil
+		if run ~= nil and (run.pendingBattleId or "") ~= "" then
+			selection = { squadId = run.squadId, dungeonId = run.dungeonId, dungeonName = run.dungeonName }
+		else
+			local selected = nil
+			for _, job in pairs(snapshot.pendingJobs or {}) do
+				if type(job) == "table" and job.liveAuto == true and (job.pendingBattleId or "") ~= ""
+					and (selected == nil or job.jobId < selected.jobId) then selected = job end
+			end
+			if selected ~= nil then
+				selection = { liveAutoJobId = selected.jobId, squadId = selected.snapshot.squadId,
+					dungeonId = selected.dungeonId, dungeonName = selected.dungeonName }
+			end
+		end
+		if selection == nil then return false end
+		self._T.bootstrapResumeIssued = true
+		local payload = _HttpService:JSONEncode(selection)
+		if not _IllustratedLoadingLogic:Complete("STARTUP", "STARTUP", "OPEN_MANUAL", payload) then
+			_UIScreenStateLogic:Navigate("OPEN_MANUAL", payload)
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Configure(table selection)
+		-- A live-job selection opens the shared map without starting a second manual run.
+		self.JobId = selection.liveAutoJobId or ""
+		self.SquadId = selection.squadId or ""
+		self.PlayingBattleId = ""
+		self.DeferredAcknowledgement = ""
+		self.DeferredTakeover = false
+		self.RecoveryAttempts = 0
+		self.RecoveryAt = 0
+		self.StepPaused = false
+		self.TakeoverRequested = false
+		self.NextStepAt = 0
+		self:RenderControls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderControls()
+		-- Keeps the handoff request visible while its accepted battle finishes playing.
+		for _, entity in ipairs({ self.MapTakeoverButton, self.CombatTakeoverButton }) do
+			if isvalid(entity) then
+				entity.Enable = self.JobId ~= ""
+				entity.ButtonComponent.Enable = not self.TakeoverRequested
+				entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+					self.TakeoverRequested and "ui.auto.takeover_pending" or "ui.auto.takeover")
+			end
+		end
+		local view = _ManualExplorationUILogic
+		if self.JobId ~= "" and isvalid(view.EscapeButton) then view.EscapeButton.Entity.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Resume(ManualExplorationUILogic view)
+		-- Keeps playback confirmation queued if the takeover request is still in flight.
+		view.ScreenRoot.Enable = true
+		if self.PlayingBattleId ~= "" then
+			self.DeferredAcknowledgement = self.PlayingBattleId
+			if view.RequestPhase == "IDLE" then self:Send(view, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement) end
+		else
+			view:Render()
+			self:RenderControls()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Send(ManualExplorationUILogic view, string command, string battleId)
+		-- Sends identity and intent only; simulation state never comes from the client.
+		if command == "AUTO_TAKEOVER" and self.JobId ~= "" then self.DeferredTakeover = true end
+		if self.JobId == "" or view.RequestPhase ~= "IDLE" then return end
+		local bridge = view:GetBridge()
+		if bridge == nil then return end
+		view.RequestPhase = "COMMAND:" .. command
+		view.PendingRequestId = "live-auto-" .. _UtilLogic:NewGuid()
+		view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
+		local version = view.Run ~= nil and (view.Run.version or 0) or 0
+		_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge, self.JobId, command,
+			_HttpService:JSONEncode({ squadId = self.SquadId, battleId = battleId or "" }), version, view.PendingRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleRecovery(ManualExplorationUILogic view, string code)
+		-- Keeps a completed playback's acknowledgement across failures and bounds automatic retries.
+		view.StatusText.Text = _AutoExplorationUILogic:FormatRequestError(code)
+		self.StepPaused = true
+		self.RecoveryAttempts += 1
+		self.RecoveryAt = self.RecoveryAttempts <= 3 and (_UtilLogic.ElapsedSeconds + 2 ^ self.RecoveryAttempts) or 0
+		log_warning("DE-AUTO UI_RECOVERY code=" .. code .. " attempt=" .. tostring(self.RecoveryAttempts))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Poll(ManualExplorationUILogic view)
+		-- Presentation completion drives each next action; disconnected or hidden screens do not advance.
+		if self.JobId == "" then return false end
+		local now = _UtilLogic.ElapsedSeconds
+		if view.RequestPhase ~= "IDLE" and view.RequestDeadline > 0 and now >= view.RequestDeadline then
+			view.RequestPhase = "IDLE"
+			view.PendingRequestId = ""
+			view.RequestDeadline = 0
+			self:ScheduleRecovery(view, "REQUEST_TIMEOUT")
+		elseif view.RequestPhase == "IDLE" and self.StepPaused then
+			if self.RecoveryAt > 0 and now >= self.RecoveryAt then
+				self.RecoveryAt = 0
+				self:Send(view, "AUTO_LOAD", "")
+			end
+		elseif view.RequestPhase == "IDLE" and self.DeferredTakeover and not self.TakeoverRequested then
+			self:Send(view, "AUTO_TAKEOVER", "")
+		elseif view.RequestPhase == "IDLE" and self.DeferredAcknowledgement ~= "" then
+			self:Send(view, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
+		elseif view.RequestPhase == "IDLE" and not self.StepPaused and view.ScreenRoot.Enable
+			and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON" and now >= self.NextStepAt
+			and (view.Run == nil or (view.Run.pendingBattleId or "") == "") then
+			self:Send(view, "AUTO_STEP", "")
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleResult(ManualExplorationUILogic view, string operation, table envelope)
+		-- Owns only the matching in-flight live request and preserves battle playback on takeover responses.
+		if self.JobId == "" or envelope == nil or view.PendingRequestId == ""
+			or envelope.clientActionId ~= view.PendingRequestId then return false end
+		if operation ~= "ManualCommand" and operation ~= "ClaimAuto" then return false end
+		local command = view.RequestPhase
+		view.RequestPhase = "IDLE"
+		view.PendingRequestId = ""
+		view.RequestDeadline = 0
+		self.NextStepAt = _UtilLogic.ElapsedSeconds + 1.25
+		if not envelope.ok then
+			if envelope.code == "ACTIVE_RUN_EXISTS" then self.DeferredTakeover = false end
+			self:ScheduleRecovery(view, envelope.code or "")
+			return true
+		end
+		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if result == nil then self:ScheduleRecovery(view, "INVALID_PAYLOAD"); return true end
+		if operation == "ClaimAuto" then
+			self.JobId = ""
+			self:RenderControls()
+			view.SessionActive = false
+			view:ClearPollTimer()
+			_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", envelope.payloadJson)
+			return true
+		end
+		if result.run == nil or result.run.runId ~= self.JobId then
+			self:ScheduleRecovery(view, "INVALID_PAYLOAD")
+			return true
+		end
+		view.Run = result.run
+		view.Manual = result.run.manual
+		self.StepPaused = false
+		self.RecoveryAt = 0
+		if command ~= "COMMAND:AUTO_LOAD" then self.RecoveryAttempts = 0 end
+		if (result.run.pendingBattleId or "") ~= self.DeferredAcknowledgement then self.DeferredAcknowledgement = "" end
+		self.TakeoverRequested = result.takeoverRequested == true
+		if self.TakeoverRequested then self.DeferredTakeover = false end
+		if result.liveAuto ~= true then
+			self.JobId = ""
+			self:RenderControls()
+			view:Render()
+			view:SetRunInteractionEnabled(true)
+			view:PresentPendingActivityIfNeeded()
+			log("DE-AUTO UI_TAKEOVER_COMPLETE run=" .. result.run.runId)
+			return true
+		end
+		self:RenderControls()
+		if result.autoFinished == true then
+			local bridge = view:GetBridge()
+			view.RequestPhase = "COMMAND:AUTO_CLAIM"
+			view.PendingRequestId = "live-auto-claim-" .. _UtilLogic:NewGuid()
+			view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
+			_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(bridge, self.SquadId, self.JobId, view.PendingRequestId)
+			return true
+		end
+		if result.replay ~= nil then
+			if self.DeferredAcknowledgement ~= "" then
+				self:Send(view, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
+			elseif self.PlayingBattleId ~= result.run.pendingBattleId then
+				self.PlayingBattleId = result.run.pendingBattleId
+				_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", _HttpService:JSONEncode({ replay = result.replay }))
+			end
+			return true
+		end
+		self.PlayingBattleId = ""
+		view.ScreenRoot.Enable = true
+		local mapWindow = view:GetMapWindow()
+		if isvalid(mapWindow) then mapWindow.Enable = true end
+		view:Render()
+		self:RenderControls()
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.live_running")
+		return true
+	end
+
+end

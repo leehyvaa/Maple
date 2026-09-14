@@ -1,6 +1,66 @@
 @Logic
 script ExpeditionMaintenancePresenterLogic extends Logic
 
+	property Entity CharacterRadarRoot = "766d25e5-75fe-4ac3-9209-12ae2ebacab1"
+	property Entity CharacterDetailedStats = "79cca7e6-ba67-450b-974f-0a12d941560c"
+	property TextGUIRendererComponent CharacterTraitText = "9f33d72a-126b-4d51-91db-839af62981f2"
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCharacterProfile(table dto)
+		-- Renders the six practical stats and the server-projected combat values for the selected member.
+		if isvalid(self.CharacterTraitText) then
+			self.CharacterTraitText.Text = "성격특성  ·  " .. (dto.personalityName or "없음")
+		end
+		local radar = self.CharacterRadarRoot
+		if not isvalid(radar) then return end
+		local stats = dto.radarStats or {}
+		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local names = { "힘", "민첩", "지능", "체력", "감각", "행운" }
+		local maximum = math.max(1, dto.radarScaleMax or 20)
+		local fill = radar:GetChildByName("ValueFill", false).PolygonGUIRendererComponent
+		local outline = radar:GetChildByName("ValueOutline", false).LineGUIRendererComponent
+		fill.Points:Clear()
+		outline.Points:Clear()
+		local values = {}
+		for index, key in ipairs(keys) do
+			local value = math.max(0, tonumber(stats[key]) or 0)
+			local ratio = math.min(1, value / maximum)
+			local angle = math.pi / 2 + (index - 1) * math.pi / 3
+			local point = Vector2(math.cos(angle) * 110 * ratio, math.sin(angle) * 110 * ratio)
+			fill.Points:Add(point)
+			outline.Points:Add(LinePoint(point, Color(0.17, 0.51, 0.48, 1), 3))
+			local label = radar:GetChildByName("Axis" .. tostring(index), false)
+			label.TextGUIRendererComponent.Text = names[index] .. " " .. tostring(math.floor(value))
+			table.insert(values, key .. "=" .. tostring(value))
+		end
+		fill.Enable = fill:IsDrawable()
+		outline.Enable = fill.Enable
+		radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
+			"눈금 0–" .. tostring(maximum) .. "  ·  장비·특성 반영"
+		local derived = dto.derivedStats
+		local fields = { "attack", "magic", "defense", "resist", "criticalBp", "dodgeBp", "FIRE", "ICE", "WIND", "EARTH" }
+		local detailValues = {}
+		if isvalid(self.CharacterDetailedStats) then
+			for index, key in ipairs(fields) do
+				local row = self.CharacterDetailedStats:GetChildByName("Row" .. tostring(index), false)
+				local valueText = "—"
+				if derived ~= nil then
+					local value = index >= 7 and ((derived.elementAttackFlat or {})[key] or 0) or (derived[key] or 0)
+					if index == 5 or index == 6 then
+						valueText = string.format("%.1f%%", value / 100)
+					else
+						valueText = tostring(math.floor(value))
+					end
+				end
+				if isvalid(row) then row:GetChildByName("Value", false).TextGUIRendererComponent.Text = valueText end
+				table.insert(detailValues, key .. "=" .. valueText)
+			end
+		end
+		log("DE-MAINT CHARACTER_STATS character=" .. tostring(dto.characterId)
+			.. " scale=" .. tostring(maximum) .. " drawable=" .. tostring(fill.Enable)
+			.. " axes=" .. table.concat(values, ",") .. " details=" .. table.concat(detailValues, ","))
+	end
+
 	@ExecSpace("ClientOnly")
 	method Color ResolveColor(string styleId)
 		-- Updates client presentation state for resolve color.
@@ -137,7 +197,11 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			return
 		end
 		button.Entity.Enable = true
-		content.TextGUIRendererComponent.Text = tostring(slot.count or 0)
+		local quantity = content:GetChildByName("Quantity", false)
+		if isvalid(quantity) then
+			content.TextGUIRendererComponent.Text = ""
+			quantity.TextGUIRendererComponent.Text = tostring(slot.count or 0)
+		else content.TextGUIRendererComponent.Text = tostring(slot.count or 0) end
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			selected and frameRuids.active or frameRuids.inactive)
 		if isvalid(icon) then
@@ -210,7 +274,13 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				view.useActionButton.Entity.Enable = false
 			else
 				view.useActionButton.Entity.Enable = true
-				view.useActionButton.Enable = slot.usable == true
+				view.useActionButton.Enable = slot.usable == true or ((slot.count or 0) > 0 and (slot.kind == "SKILL_STONE" or slot.kind == "FRAGMENT" or slot.kind == "AWAKENING" or slot.kind == "REMEDY"))
+				local label = view.useActionButton.Entity.TextGUIRendererComponent
+				if not isvalid(label) then label = view.useActionButton.Entity:GetFirstChildComponentByTypeName("MOD.Core.TextGUIRendererComponent", true) end
+				if isvalid(label) then
+					label.Text = _PresentationCopyCatalogLogic:Text(slot.kind == "DIMENSION_FRAGMENT"
+						and "ui.maintenance.dimension_exchange" or "ui.maintenance.use_item")
+				end
 			end
 		end
 	end
@@ -268,6 +338,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local content = button.Entity:GetChildByName("MotionContent", false)
 		if not isvalid(content) then content = button.Entity end
 		local icon = content:GetChildByName("Icon", false)
+		local levelBadge = content:GetChildByName("LevelBadge", false)
 		local ownerLabel = content:GetChildByName("OwnerLabel", false)
 		local equippedBadge = content:GetChildByName("EquippedBadge", false)
 		local equippedBadgeLabel = isvalid(equippedBadge) and equippedBadge:GetChildByName("Label", false) or nil
@@ -277,6 +348,11 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			if isvalid(ownerLabel) then ownerLabel.TextGUIRendererComponent.Text = "" end
 			if isvalid(equippedBadge) then equippedBadge.Enable = false end
 			return
+		end
+		if isvalid(levelBadge) then
+			levelBadge.Enable = true
+			local label = levelBadge:GetChildByName("Label")
+			label.TextGUIRendererComponent.Text = "Lv."..tostring(slot.equipmentLevel or 1)
 		end
 		button.Entity.Enable = true
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
@@ -341,12 +417,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.itemInfoText.Text = dto.itemInfo
 		end
 		if view.equipButton ~= nil and isvalid(view.equipButton) then
-			view.equipButton.Entity.Enable = dto.selectedItemId ~= ""
-				and dto.selectedItemEquippedBySelectedCharacter ~= true
+			view.equipButton.Entity.Enable = false
 		end
 		if view.unequipButton ~= nil and isvalid(view.unequipButton) then
-			view.unequipButton.Entity.Enable = dto.selectedItemId ~= ""
-				and dto.selectedItemEquippedBySelectedCharacter == true
+			view.unequipButton.Entity.Enable = false
 		end
 		if view.engravingButton ~= nil and isvalid(view.engravingButton) then
 			view.engravingButton.Enable = dto.selectedItemId ~= ""
@@ -462,6 +536,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		end
 		view.characterNameText.Text = dto.characterName
 		view.characterStatsText.Text = dto.characterStats
+		if view.isEquipmentTab ~= true then self:ApplyCharacterProfile(dto) end
 		self:ApplyCharacterSkillBoxes(dto.skillEntries, view.skillButtons, view.lockedSkillLabel or "")
 		if view.characterPromotionText ~= nil and isvalid(view.characterPromotionText) then
 			view.characterPromotionText.Text = dto.characterPromotion or ""

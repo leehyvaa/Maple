@@ -94,7 +94,7 @@ text("ScreenRoot/Window/HeaderBar/Title", "원정대 상점", {
 b.patchComponent("ScreenRoot/Window/HeaderBar/Title", "MOD.Core.TextGUIRendererComponent", {
   HorizontalAlignment: 1, VerticalAlignment: 512,
 });
-text("ScreenRoot/Window/HeaderBar/BalanceText", "보유 원정 토큰 0  ·  차원 결정 0", {
+text("ScreenRoot/Window/HeaderBar/BalanceText", "보유 원정대 토큰 0  ·  차원 결정 0", {
   anchor: "top-left", pos: [36, -66], rect_size: [1100, 40], size: 26, bold: true,
   color: C.gold, outline: true, outline_color: C.ink, outline_width: 3, pivot: [0, 1],
   alignment: 3,
@@ -117,10 +117,11 @@ b.patch("ScreenRoot/Window/CloseButton/Icon", { display_order: 1001 });
 
 panel("ScreenRoot/Window/TopBar", { anchor: "top-center", pos: [0, -160], rect_size: [1580, 96], image_ruid: R.menu, pivot: [0.5, 1] });
 b.patch("ScreenRoot/Window/TopBar", { display_order: 50 });
-button("ScreenRoot/Window/TopBar/CashTabButton", "✓ 캐시샵", { pos: [-500, 0], rect_size: [280, 88], image_ruid: R.ok, color: C.ink });
-button("ScreenRoot/Window/TopBar/SupplyTabButton", "아이템샵", { pos: [0, 0], rect_size: [280, 88], color: C.ink });
+button("ScreenRoot/Window/TopBar/PackageTabButton", "패키지", { pos: [-549, 0], rect_size: [342, 88], image_ruid: R.ok, color: C.ink });
+button("ScreenRoot/Window/TopBar/CashTabButton", "✓ 캐시샵", { pos: [-183, 0], rect_size: [342, 88], image_ruid: R.ok, color: C.ink });
+button("ScreenRoot/Window/TopBar/SupplyTabButton", "아이템샵", { pos: [183, 0], rect_size: [342, 88], color: C.ink });
 button("ScreenRoot/Window/TopBar/ChargeTabButton", "차원 결정 충전", {
-  pos: [500, 0], rect_size: [280, 88], font_size: 24, color: C.ink,
+  pos: [549, 0], rect_size: [342, 88], font_size: 24, color: C.ink,
 });
 text("ScreenRoot/Window/TopBar/InventoryText", "", {
   pos: [740, 0], rect_size: [1, 1], size: 18, color: C.ink, enable: false,
@@ -328,6 +329,7 @@ text("ScreenRoot/ConfirmPopup/Panel/Prompt", "구매하시겠습니까?", {
 const props = {
   ScreenRoot: "ScreenRoot",
   CloseButton: "ScreenRoot/Window/CloseButton",
+  PackageTabButton: "ScreenRoot/Window/TopBar/PackageTabButton",
   CashTabButton: "ScreenRoot/Window/TopBar/CashTabButton",
   SupplyTabButton: "ScreenRoot/Window/TopBar/SupplyTabButton",
   ChargeTabButton: "ScreenRoot/Window/TopBar/ChargeTabButton",
@@ -367,4 +369,5 @@ b.write("ui/ShopUI.ui", {
   lint_verbose: true,
   bind: { mlua: "RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", props },
 });
+require('./patch_shop_market_layout_v2.cjs').patchShop();
 console.log(JSON.stringify({ output: "ui/ShopUI.ui", entities: b.listEntities().length }));

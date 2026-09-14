@@ -19,7 +19,16 @@ script UIScreenFocusPresenterLogic extends Logic
 		end
 		-- The motion module owns the dim from here: it seals input, applies this policy's alpha to
 		-- the dim sprite, and fades the backdrop in instead of snapping it on.
-		_UIMotionLogic:Spotlight(dimEntity, policy.dimAlphaBp / 10000, policy.blockDimInput)
+		if _UIScreenStateLogic.ImmediatePresentation then
+			_UIMotionLogic:Cancel(dimEntity)
+			local sprite = dimEntity.SpriteGUIRendererComponent
+			local color = sprite.Color
+			sprite.Color = Color(color.r, color.g, color.b, policy.dimAlphaBp / 10000)
+			sprite.RaycastTarget = policy.blockDimInput
+			dimEntity.Enable = true
+		else
+			_UIMotionLogic:Spotlight(dimEntity, policy.dimAlphaBp / 10000, policy.blockDimInput)
+		end
 		log("DE-FOCUS OWNER_DIM screen=" .. tostring(screen)
 			.. " alphaBp=" .. tostring(policy.dimAlphaBp)
 			.. " blockInput=" .. tostring(policy.blockDimInput))

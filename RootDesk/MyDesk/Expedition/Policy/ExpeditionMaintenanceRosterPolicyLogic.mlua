@@ -30,7 +30,17 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			end
 		end
 		for _, ids in pairs(itemIdsBySlot) do
-			table.sort(ids)
+			table.sort(ids,function(a,b)
+				local left = inventory.items[a]
+				local right = inventory.items[b]
+				local leftLevel = left.equipmentLevel or left.minLevel or 1
+				local rightLevel = right.equipmentLevel or right.minLevel or 1
+				if leftLevel ~= rightLevel then return leftLevel < rightLevel end
+				local leftType = left.templateId or ""
+				local rightType = right.templateId or ""
+				if leftType ~= rightType then return leftType < rightType end
+				return a < b
+			end)
 		end
 		local selected = inventory ~= nil and inventory.items ~= nil and inventory.items[selectedItemId] or nil
 		if selected ~= nil and itemIdsBySlot[selected.slot] ~= nil then
@@ -277,6 +287,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			local entry = { visible = item ~= nil, itemId = itemId or "", ownerName = "",
 				iconRuid = "", equippedBySelectedCharacter = false, selected = itemId == selectedItemId }
 			if item ~= nil then
+				entry.equipmentLevel = item.equipmentLevel or item.minLevel or 1
 				entry.ownerName = self:EquippedOwnerName(snapshot, itemId)
 				entry.iconRuid = self:EquipmentIconRuid(item)
 				entry.equippedBySelectedCharacter = selectedEquippedId ~= "" and selectedEquippedId == itemId
@@ -515,6 +526,15 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			selectedItemId = selectedItemId or "" }
 		dto.characterName = self:CharacterFullDisplayName(character) .. "  Lv." .. tostring(character.level)
 		dto.characterStats = _ClientDisplaySettingsLogic:FormatCharacterStats(character.stats)
+		local combatDetails = snapshot.combatDetails or {}
+		local detail = combatDetails[selectedCharacterId] or {}
+		dto.characterId = selectedCharacterId
+		dto.radarStats = detail.practicalStats or character.stats or {}
+		dto.radarScaleMax = combatDetails.radarScaleMax or 20
+		dto.derivedStats = detail.derivedStats
+		local tag = _CharacterPersonalityDisplaySupportLogic:NormalizePersonalityTag(character.personalityTag or "")
+		dto.personalityName = tag ~= "" and _PresentationCopyCatalogLogic:Text(
+			"personality." .. string.lower(tag) .. ".name") or "없음"
 		dto.characterPromotion = _PresentationCopyCatalogLogic:Text("ui.maintenance.151")
 			.. tostring(character.promotion)
 		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")

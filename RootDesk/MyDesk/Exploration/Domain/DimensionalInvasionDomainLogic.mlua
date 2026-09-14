@@ -1,0 +1,183 @@
+@Logic
+script DimensionalInvasionDomainLogic extends Logic
+
+	method boolean IsEroded(table run, string nodeId)
+		-- Reads the persistent erosion marker independently of the invader's life state.
+		local env = run ~= nil and run.environment or nil
+		return env ~= nil and env.erodedNodes ~= nil and env.erodedNodes[nodeId] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasPendingPlayerBattle(table run)
+		-- Pauses time advancement before an invasion battle can be overwritten.
+		if run == nil or run.autoMode == true then return false end
+		local party = (run.parties or {})[run.playerPartyId or ""]
+		local pending = party ~= nil and party.pendingNodeBattle or nil
+		return party ~= nil and party.state == "ACTIVE" and pending ~= nil
+			and pending.encounterKind == "DIMENSIONAL_BOSS"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseCornerNode(table run)
+		-- Chooses one of the four bounding-box corners, then the nearest graph node with stable ties.
+		local ids = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
+		if #ids == 0 then return "" end
+		local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+		for _, id in ipairs(ids) do
+			local node = run.frozenNodeLayout[id]
+			minX = math.min(minX, node.x or 0); maxX = math.max(maxX, node.x or 0)
+			minY = math.min(minY, node.y or 0); maxY = math.max(maxY, node.y or 0)
+		end
+		local corner = _DungeonExplorationRulesLogic:HashDeterministic(run.seed, "INVASION_CORNER") % 4
+		local x = corner % 2 == 0 and minX or maxX
+		local y = corner < 2 and minY or maxY
+		local best, distance = "", math.huge
+		for _, id in ipairs(ids) do
+			local node = run.frozenNodeLayout[id]
+			local candidate = ((node.x or 0) - x)^2 + ((node.y or 0) - y)^2
+			if candidate < distance or (candidate == distance and (best == "" or id < best)) then
+				best = id; distance = candidate
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ErodeNode(table run, string nodeId, integer tick)
+		-- Replaces this node's function once; erosion never restores after combat or boss death.
+		if run == nil or run.environment == nil or self:IsEroded(run, nodeId) then return false end
+		local node = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
+		if node == nil then return false end
+		local env = run.environment
+		env.erodedNodes = env.erodedNodes or {}
+		env.erodedNodes[nodeId] = math.max(0, tick)
+		env.erosionRevision = (env.erosionRevision or 0) + 1
+		-- Keep the frozen layout intact; the query layer overlays the eroded monster function.
+		run.nodeStates = run.nodeStates or {}
+		local state = run.nodeStates[nodeId] or {}
+		state.consumed = false
+		state.lastClearPartyId = nil
+		state.lastMonsterClearTurn = nil
+		state.cooldownReadyTick = 0
+		state.cooldownKind = ""
+		if state.activeClaimKind ~= "MONSTER" then
+			state.activeClaimPartyId = ""; state.activeClaimKind = ""; state.activeClaimToken = ""
+		end
+		run.nodeStates[nodeId] = state
+		for _, party in pairs(run.parties or {}) do
+			if type(party) == "table" then
+				if party.discoveredNodeTypes ~= nil and party.discoveredNodeTypes[nodeId] ~= nil then
+					party.discoveredNodeTypes[nodeId] = "MONSTER"
+				end
+				if party.nodeId == nodeId and party.state == "ACTIVE" then
+					local activity = party.pendingActivity
+					if activity ~= nil and activity.kind ~= "NONE" then
+						_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(
+							run, party, nodeId, activity.claimToken or activity.activityToken or "", "INVASION_EROSION")
+						party.pendingActivity = { kind = "NONE" }
+					end
+					_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+					if party.partyId == run.playerPartyId then run.currentNodeType = "MONSTER" end
+				end
+			end
+		end
+		log("DE-INVASION ERODED node=" .. nodeId .. " tick=" .. tostring(tick))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Advance(table run)
+		-- One roll per run, early deterministic reveal, then simultaneous neighbor expansion every 30 ticks.
+		if run == nil or run.environment == nil or run.state == "TIMEOUT" then return end
+		local env = run.environment
+		local tick = math.max(0, run.elapsedTicks or 0)
+		if env.invasionActive ~= true then
+			local forced = not Environment:IsPublishedPlay() and env.testForceInvasion == true and tick >= 1
+			if not forced and not _DungeonExplorationRulesLogic:ShouldTriggerInvasion(run.seed, tick, false,
+				_ExplorationRuleCatalogLogic:GetInteger("INVASION_CHANCE_BP")) then return end
+			local pool = _DungeonContentRepositoryLogic:GetDungeonDimensionalBossPool(run.dungeonId or "")
+			local nodeId = self:ChooseCornerNode(run)
+			if #pool == 0 or nodeId == "" then
+				log_error("DE-INVASION SPAWN_DATA_MISSING dungeon=" .. tostring(run.dungeonId))
+				return
+			end
+			local picked = pool[1]
+			local hp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
+			env.dimensionalBoss = { schemaVersion = 1, active = true, defeated = false,
+				encounterState = "NONE", monsterId = picked.monsterId, mobility = picked.mobility or 6,
+				nodeId = nodeId, lastNodeId = "", actionGauge = 0, actionIndex = 0, hp = hp, maxHp = hp }
+			env.invasionActive = true
+			env.invasionStartTick = tick
+			env.invasionStartNodeId = nodeId
+			run.graph.dimensionalBossNodeId = nodeId
+			self:ErodeNode(run, nodeId, tick)
+			log("DE-INVASION START node=" .. nodeId .. " tick=" .. tostring(tick) .. " forced=" .. tostring(forced))
+			_ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(run, env.dimensionalBoss, nodeId, nodeId)
+		end
+		if env.erodedNodes == nil then
+			-- Migrate already-active saved events using the boss's current position.
+			local boss = env.dimensionalBoss
+			if boss ~= nil then self:ErodeNode(run, boss.nodeId or "", tick) end
+		end
+		local interval = _ExplorationRuleCatalogLogic:GetInteger("INVASION_EROSION_INTERVAL_TICKS")
+		local pending = {}
+		for _, id in ipairs(run.graph.nodeOrder or {}) do
+			local erodedAt = (env.erodedNodes or {})[id]
+			if erodedAt ~= nil and tick >= erodedAt + interval then
+				for _, neighbor in ipairs((run.graph.adjacency or {})[id] or {}) do
+					if not self:IsEroded(run, neighbor) then pending[neighbor] = true end
+				end
+			end
+		end
+		for _, id in ipairs(run.graph.nodeOrder or {}) do
+			if pending[id] == true then self:ErodeNode(run, id, tick) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyFailureLoss(table run, table party)
+		-- Marks terminal failure at an eroded location so every settlement reward uses zero retention.
+		if party == nil or party.state == "ACTIVE" then return end
+		local state = party.state or ""
+		local failure = state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED"
+			or state == "FORCED_RETIRED" or state == "DEFEATED" or party.exitCause == "ABANDON_RUN"
+		if failure and self:IsEroded(run, party.nodeId or "") then
+			party.invasionCargoLost = true
+			party.retainedRewardBp = 0
+			log("DE-INVASION CARGO_LOST party=" .. tostring(party.partyId) .. " node=" .. tostring(party.nodeId))
+		end
+	end
+	@ExecSpace("ServerOnly")
+	method table GetMonsterPool(integer gradeOrder, string role)
+		-- Reads the two normal species or one elite belonging to this dungeon grade.
+		local pool = {}
+		local prefix = "invader_g" .. tostring(math.floor(gradeOrder)) .. "_"
+		for id, definition in pairs(_DungeonContentRepositoryLogic:GetMonsterDefinitions()) do
+			if string.sub(id, 1, #prefix) == prefix and definition.monsterKind == role then
+				table.insert(pool, { monsterId = id, monsterRole = role, weight = 1 })
+			end
+		end
+		table.sort(pool, function(a, b) return a.monsterId < b.monsterId end)
+		return pool
+	end
+
+	method boolean IsInvadingMonster(string monsterId)
+		-- Identifies the invasion roster without affecting ordinary dungeon drop tables.
+		return string.match(monsterId or "", "^invader_g[1-4]_") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordMonsterDrop(table run, table party, string battleKey, integer sourceIndex, string monsterId)
+		-- Each defeated invader gets one fixed five-percent roll, independent of luck and repeat bonuses.
+		local rows = _DungeonContentRepositoryLogic:GetMonsterDropEntries(monsterId, "BASE")
+		local entry = rows[1]
+		if entry == nil then return end
+		local seed = run ~= nil and run.seed or 0
+		local salt = "INVASION_DROP:" .. battleKey .. ":" .. tostring(sourceIndex) .. ":" .. monsterId
+		local roll = _DeterministicRandomLogic:HashV1(seed, salt) % 10000
+		if roll >= entry.chanceBp then return end
+		_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, { [entry.itemTemplateId] = entry.minQuantity })
+		log("DE-INVASION FRAGMENT_DROP monster=" .. monsterId .. " quantity=" .. tostring(entry.minQuantity))
+	end
+
+end

@@ -24,7 +24,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent PromotionButton = "95060a87-d292-401a-a39f-bd5b096c2362"
 	property ButtonComponent InstructorAssignButton = "763fedcf-5c8c-4062-a8c0-3d54dc6f8394"
-	property ButtonComponent MasteryOpenButton = "59e8df22-cc88-4086-a5ce-8b6ede432f80"
+	property ButtonComponent MasteryOpenButton = "f6e43494-0b43-4766-9443-9b7e8a459d56"
 	property ButtonComponent RetireButton = "2836ea77-4c7c-455f-8069-0591fb2478ef"
 	property ButtonComponent ReleaseButton = "6a40e98d-bf71-4b68-90ea-5a8b6677f12e"
 	property Entity ReleaseConfirm = "9a93dd92-6bb2-451b-b44f-73d95aefce73"
@@ -172,9 +172,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property table GrowthSlotDtos = nil
 
-	property TextGUIRendererComponent CharacterNameText = "d1187590-ea81-46b7-9f1a-703572c73120"
+	property TextGUIRendererComponent CharacterNameText = "d1fcb71b-d5b9-4141-bff8-34437ecd88e4"
 
-	property TextGUIRendererComponent CharacterPromotionText = "b9a18b98-54a6-4922-9ff9-968b01ab4438"
+	property TextGUIRendererComponent CharacterPromotionText = "916aeca0-4a80-4e00-acb2-fe535215d765"
 
 	property TextGUIRendererComponent CharacterStatsText = "b2b64f5f-815e-44b0-99fc-094f9019969c"
 
@@ -194,9 +194,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent SelectedInstructorUnassignButton = "3b6721ca-7761-4ca1-af85-686d7ce3400f"
 
-	property Entity SkillBoxContainer = "d5cbf555-62f6-4ffe-90bf-4c6b86ffab71"
+	property Entity SkillBoxContainer = "3c616861-1f5d-4362-830a-76cd5b89d93c"
 
-	property Entity SkillBoxTemplate = "4766c2d7-d16c-4ea3-840b-39b730a6dd67"
+	property Entity SkillBoxTemplate = "ada664f7-5f95-4aad-85ad-ce2be08008d7"
 
 	property Entity SkillTooltip = "c5c8e07f-ce9f-4932-bd7b-638754c31387"
 
@@ -305,6 +305,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		_WarehouseItemDialogLogic:Close()
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		-- A new visit cannot inherit confirmation state or request ownership from the prior route.
 		self._T.maintenanceRequestIds = {}
@@ -321,7 +322,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:Open()
 		self.ReturnRoute = "DISPATCH"
 		self.SelectedCharacterId = characterId
-		self:SelectTab("EQUIPMENT")
+		self:SelectTab("CHARACTER")
 		log("DE-MAINT OPEN_FOR_DISPATCH character=" .. tostring(characterId))
 	end
 
@@ -331,14 +332,27 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:Open()
 		self.ReturnRoute = "LEAGUE"
 		self.SelectedCharacterId = characterId
-		self:SelectTab("EQUIPMENT")
+		self:SelectTab("CHARACTER")
 		log("DE-MAINT OPEN_FOR_LEAGUE character=" .. tostring(characterId))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		_WarehouseItemDialogLogic:Close()
 		-- Delegates Close while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportClose("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Back()
+		if _WarehouseItemDialogLogic:Back() then return end
+		if _WarehousePresentationLogic.PickerOpen then _WarehousePresentationLogic:ClosePicker(); return end
+		-- One top-left back control also leaves the nested custom growth editor first.
+		if self.CurrentTab == "GROWTH" and self.PolicyEditorMode ~= "PRESET" then
+			self:CloseCustomPolicyEditor()
+			return
+		end
+		self:Close()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -377,6 +391,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
 		self.SpecialTab.Enable = tab == "SPECIAL"
 		self.CharacterRail.Enable = tab ~= "SPECIAL"
+		_WarehousePresentationLogic:Apply()
 		self:Render()
 		log("DE-U2 TAB_SELECTED tab=" .. tostring(tab))
 	end
@@ -457,6 +472,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCharacter(string characterId)
+		_WarehousePresentationLogic.PickerOpen = false
 
 		-- Updates client presentation state for select character.
 		self:HideSkillTooltip()
@@ -587,11 +603,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentBrowser(string slot)
-
-		-- Category buttons now switch the center grid while the left rail stays on squad members.
-		self:SelectEquipmentCategory(slot)
-		self.StatusText.Text = self:SlotLabel(slot) .. " · " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
-		self:SelectTab("EQUIPMENT")
+		_WarehouseItemDialogLogic:OpenEquipment(slot)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -809,6 +821,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Updates client presentation state for use selected growth item.
 		local slots = self.GrowthSlotDtos ~= nil and self.GrowthSlotDtos.slots or nil
 		local slot = slots ~= nil and slots[self.SelectedGrowthSlotIndex] or nil
+		if slot ~= nil and slot.kind ~= "ENGRAVING" and slot.kind ~= "DIMENSION_FRAGMENT" and slot.kind ~= "MATERIAL" then
+			_WarehouseItemDialogLogic:OpenUse(slot)
+			return
+		end
 		local result = _ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(
 			self.Bridge, self.Snapshot, self:FindCharacter(), self.SelectedCharacterId,
 			self.SelectedItemId, slot, self.StatusText)
@@ -819,7 +835,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Defer dynamic rendering while the opening shell is still loading.
 		if self._T.maintenanceLoading == true then return end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
-		self:RefreshCharacterActions()
+		if self.CurrentTab == "CHARACTER" then
+			self:RefreshCharacterActions()
+			_WarehouseItemDialogLogic:RefreshSlots()
+		end
+		_WarehousePresentationLogic:Apply()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1148,7 +1168,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			or operation == "ApplyChaosEngraving" or operation == "ApplyTargetedEngraving"
 			or operation == "ApplyEngravingRefine"
 			or operation == "UseAwakeningStone" or operation == "UseInjuryRemedy"
-			or operation == "DismantleEquipment"
+			or operation == "DismantleEquipment" or operation == "ExchangeDimensionFragments"
 			or operation == "SetSpecialFormation" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")
 			if operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy" then
@@ -1177,6 +1197,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_WarehouseItemDialogLogic:Close()
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		self._T.maintenanceRequestIds = {}

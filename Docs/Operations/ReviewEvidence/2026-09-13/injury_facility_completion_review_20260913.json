@@ -1,0 +1,193 @@
+{
+  "issue_id": "INJURY-FACILITY-COMPLETION-20260913",
+  "verdict": "Confirmed treatment-admission gap fixed; local regression passed. Engine validation pending. Existing invalid coexistence repair policy is not changed.",
+  "sequence": [
+    {
+      "step": "Treatment then remedy with no older unsettled exploration",
+      "state": "Job remains RUNNING/READY and Characters injury becomes NONE.",
+      "evidence": "SkillEquipmentApplicationLogic 471-524 does not change PendingJobs. HasActiveJobForCharacter 230-263 counts lifecycle RUNNING/READY; CharacterDomainLogic 308-329 rejects job-locked dispatch."
+    },
+    {
+      "step": "New expedition after remedy while treatment remains",
+      "state": "Manual and auto admission reject CHARACTER_JOB_LOCKED; no new run begins.",
+      "evidence": "Manual preflight/state support and auto preflight/start support all call CharacterDataComponent.GetEligibility with PendingJobs."
+    },
+    {
+      "step": "Cancel or claim old treatment before new expedition",
+      "state": "CANCELLED old job cannot claim; CLAIMED returns duplicate before healing. Later injury is preserved.",
+      "evidence": "FacilityJobDomainLogic CancelJob 210-240 and ClaimJob 339-378; local terminal cases."
+    },
+    {
+      "step": "Counterexample input: an older automatic expedition remains CLAIMABLE",
+      "state": "Auto start saves snapshot/job before immediate claim. Missing archive or simulation failure returns job to CLAIMABLE. Automatic jobs hold snapshot memberIds without setting character runLockId.",
+      "evidence": "PendingJobSupportLogic 41-88; FacilityJobApplicationLogic 62-143; BridgeComponent 190-211; ExplorationSettlementApplicationLogic 282-337. Native transient failure/recovery is source-conditional, not executed."
+    },
+    {
+      "step": "Before fix: start treatment for that auto member",
+      "state": "A LIGHT injured member with no runLock, pending level choice or lifecycle job passes treatment creation and cost deduction despite active PendingJobs ownership.",
+      "evidence": "SupportStartLifecycleJob formerly checked only lifecycle StartJob guards. Local same-source regression reproduced accepted OK for all 10 active-auto cases."
+    },
+    {
+      "step": "Remedy then delayed older auto settlement then old treatment claim",
+      "state": "Source permits remedy clearing injury without touching job. A later successful STANDARD auto settlement can apply injury to its memberIds; READY treatment targets characterId and clears current injury without an injury-generation comparison.",
+      "evidence": "UseInjuryRemedy 471-524; ClaimAuto 442-492; SettlementRewardSupportLogic 163-240; FacilityJobDomainLogic 339-378. Full simulation/native sequence was not run."
+    }
+  ],
+  "contract": [
+    {
+      "file": "Docs/GDD_Appendices/02_DB_Table_Spec.md",
+      "before_lines": "158-159",
+      "fact": "Locked members cannot be used by conflicting mutations; occupancy is derived using PendingJobs and ActiveRun, not runLockId alone."
+    },
+    {
+      "file": "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md",
+      "lines": "425-443",
+      "fact": "Healing cost/result; treatment blocks new expeditions; cancellation refunds 80%."
+    },
+    {
+      "file": "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+      "lines": "667-677",
+      "fact": "Job occupancy is a dispatch restriction; healing effect belongs to claim."
+    },
+    {
+      "file": "Docs/GDD_Appendices/09_Character_Growth_Details.md",
+      "lines": "683-698",
+      "fact": "Dungeon injury remains separate from HP and is treated outside the dungeon."
+    }
+  ],
+  "change": {
+    "file": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+    "method": "SupportStartLifecycleJob",
+    "added_lines": 7,
+    "behavior": "Only HEAL_LIGHT/HEAL_HEAVY starts with no completed lifecycle receipt call the existing HasActiveJobForCharacter before character planning, cost deduction or job creation. Occupied members return existing CHARACTER_BUSY. Completed start IDs keep the prior duplicate path.",
+    "benefit": "Prevents a new treatment job from coexisting with an already active automatic expedition for the same member; protects injury ownership without changing job schema or duration/cost."
+  },
+  "verification": {
+    "command": "python -B tools/msw/tests/injury_facility_completion_regression.py",
+    "methods": 6,
+    "scenarios": 20,
+    "pre_fix": {
+      "chunk": "d04341",
+      "exit_code": 1,
+      "seconds": 12.308,
+      "expected_assertions": 10,
+      "message": "active auto member accepted: OK",
+      "other_scenarios_passed": 10
+    },
+    "post_fix": {
+      "start_chunk": "34e3b7",
+      "session_id": 59339,
+      "exit_code": 0,
+      "seconds": 12.238,
+      "summary": "Ran 6 tests; OK; lua_errors=[]",
+      "output_location": "The completion output (1366 bytes) was delivered to /root/fragment_contract_check's first independent-QA Core read of PendingJobSupportLogic.mlua:280-355 and injury_facility_completion_regression.py. Agent forwarded the exact JSON. No completion chunk/call time was provided. No rerun."
+    },
+    "cases": {
+      "active_auto_rejections": 10,
+      "normal_and_start_replay": 2,
+      "other_member_or_terminal_auto": 4,
+      "prewrite_failure_retry": 1,
+      "remaining_job_dispatch_lock": 1,
+      "terminal_old_claim": 2
+    },
+    "authored": "Application, PendingJob component/support, Facility domain/state, character normalization/eligibility, resource ledger/writers, payload cache and UoW method bodies.",
+    "local_ports": "JSON/Entity/time, CSV hydration (actual lifecycle loader used), unqueried catalog readiness maps, client snapshot and atomic save. Save port writes exact participant payloads or returns false before writes.",
+    "initial_setup_errors": "Missing forwarding-class load, CSV enabled filter on CSVs without enabled column, unused readiness maps and a missing loaded growth accessor were corrected before the recorded pre/post comparison. These setup errors are not game-defect evidence.",
+    "limits": [
+      "No Maker refresh/typecheck/build/play/logs, native archive/storage or RPC scheduling/reconnect.",
+      "Pre-existing CLAIMABLE input is seeded from the source-reviewed failure shape; actual native failure/recovery and complete auto simulation were not executed.",
+      "The remaining-job test supplies the separately reviewed remedy output injury state. It does not rerun UseInjuryRemedy.",
+      "Terminal old-job tests exercise authored domain claim with a later injury input; they do not run the whole expedition."
+    ]
+  },
+  "documents": {
+    "updated": "GDD02 Characters contract: one current-implementation bullet explains PendingJobs treatment admission and completed start replay.",
+    "unchanged": "GameDesignDocument, GDD09/12/18, Architecture_Guide, StateMachine_Matrix, DATA_EDIT_HERE and ASSET_EDIT_HERE were checked narrowly; no conflicting current description requires an edit. No historic/future plan rewrite."
+  },
+  "deferred": {
+    "existing_coexistence": "No automatic cancellation/refund, completion or injury-generation migration is applied to already-invalid persisted auto+treatment coexistence. This requires an explicit recovery policy and evidence of affected data.",
+    "reopen": "Concrete persisted coexistence or required recovery policy; native counterexample; a new entry point bypassing this shared treatment support; relevant source/contract change.",
+    "alternatives": [
+      "Keep existing invalid records pending explicit recovery evidence/policy.",
+      "Define operator recovery ordering and refund/claim rules before a migration; do not silently cancel paid treatment or overwrite injury state."
+    ]
+  },
+  "independent_review": {
+    "agent": "/root/fragment_contract_check",
+    "mode": "Read-only, no own test execution",
+    "result": "Confirmed occupancy contract and narrow guard, duplicate bypass, real authored assertions; no material issue found. Forwarded root background test result."
+  },
+  "next_action": {
+    "target": "PendingJobSupportLogic.SupportAcceleratePromotionJob",
+    "action": "Review completed acceleration replay, job binding and cost/save-failure boundary as a new unreviewed facility operation; do not reopen completed remedy or treatment admission without new evidence."
+  },
+  "sha256": {
+    "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "c33dba37202da0f781047158c9beb3d3921e7cacbdaed0a58641502d1e003352",
+    "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "11c56dbe1dbc8063ddc5180074e8a4f37860d3672950da5660ed3684e49b1a22",
+    "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua": "4cf554eb796a7971740564f65afcc9b0dd9319262ad95d1dd28c41a03ea2776e",
+    "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua": "5c9f15048511e280bbd047ac12fc9b7f9dd5b8e9455a92569d25cfe02b64e4d4",
+    "RootDesk/MyDesk/Facility/Domain/FacilityStateDomainLogic.mlua": "15217457c3e71328d60fdaa36c2fce603b6fb44791405cdb97bfae66ce98d673",
+    "RootDesk/MyDesk/Facility/FacilityLogic.mlua": "394e5664858881c23a36d1d70fc7ad3205f49e6ad5d54f3b89ab39569105d0fc",
+    "RootDesk/MyDesk/Facility/Policy/FacilityStatePolicyLogic.mlua": "10462ecfaf3cbf8fc97d240d2050dc8f142ad2f4bc3298259ca6a749f337094a",
+    "RootDesk/MyDesk/Facility/Policy/FacilityTrainingPolicyLogic.mlua": "11d96817b7090e485347e055ba2528387c14e95743c7f092ea9268687de34f47",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua": "2ec821893b07c341319eaae66675bb4df3ce7837fd292fb305e1a82959538d9b",
+    "RootDesk/MyDesk/Character/Catalog/CharacterProgressionRepositoryLogic.mlua": "8733718867df025406befadf8ad62e35620984fb9ca9d0112521601425fb5649",
+    "RootDesk/MyDesk/Character/Catalog/CharacterLifecycleCatalogLogic.mlua": "67a9b91b0dd2629efc2eb14ca99b78474bafe656b63bf834d0bf1855f953d572",
+    "RootDesk/MyDesk/Skill/Catalog/SkillGrowthRuleCatalogLogic.mlua": "85f9636677e3c374b3fe4d8fd4a9acc2e8ea10a2a08207c07994690f676e5c06",
+    "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua": "db82e2340f65de5c3caf00448dc29d26c956b5d2085640f1c40f6105ed3122f2",
+    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua": "23ac94b6fa20008cb76ef28095d2cf66d74b04ab0bbf2d58ed0d069f10d881f0",
+    "RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua": "6aaaacb98af9ff8a175c5fb463c123fa698d35565bd59572f97bb8cb88af87ea",
+    "RootDesk/MyDesk/Exploration/State/PlayerRunStateSupportLogic.mlua": "0a72d98e1d3c1f1f37e6594cda0b8f97d1cbdac71efca771435de03acd5536b8",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua": "4fbd291196155356f35100ae1ac187641937621a97d4a82aac1270d8e9e7ee40",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua": "3ae70a4a0b0edcd7b19ac43869866f197e6c177c4c76ba6f390b2eba24292d0e",
+    "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "7ee9ba6710243711c391d5ceb6a0f029daf2163999a791ba959286ee0c66a020",
+    "RootDesk/MyDesk/Economy/Domain/ResourceLedgerDomainLogic.mlua": "894df1c07bef9c947f499fcffe7163c1100f28951dc473fea1c5a79c01c6738e",
+    "RootDesk/MyDesk/Economy/Catalog/ResourceLedgerCatalogLogic.mlua": "03187f4317958850a721a84cf9428246250640a293f5de38743b62b3bca49023",
+    "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua": "c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308",
+    "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua": "9339da9dc59a28a74e7d597f044a8599eea078cb5397b619e07bb8c5d4719cba",
+    "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua": "23f1c1eebd38cd0e5f8a4b874f137b24bc1c7b818477a7b6589a25d08082ec1a",
+    "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+    "RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv": "cb3f204f6b876f1242d25c262cb471bc5911ee0bf3140598b432a46c972809ac",
+    "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv": "cd65191740065f1705857021f2a5075394113fc6c2fe45c8b3464e27c1a9d7c5",
+    "RootDesk/MyDesk/Data/Catalogs/SkillSystemRuleData.csv": "e502b448ec21551a0996c02174962ef21025b9ac53acc351aa07ccac6912a11c",
+    "RootDesk/MyDesk/Data/Catalogs/SkillSlotUnlockData.csv": "b99f7f5063cdb7f35982839e710570744f2ff214218cef74a399b7c0e4ad872b",
+    "RootDesk/MyDesk/Data/Catalogs/CharacterLifecycleRuleData.csv": "3825641469559376c15a72f60762b5b7071a3c7fa78ed751658370a387757098",
+    "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv": "fa0df0d15a038b6f3ea0d8346c382ffd6b74ef216b69aa16ac8da98e379c5a89",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+    "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+    "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "a4bc34c96f17f5b35ed1b5d99e397744cc42da2730119668c446246db27aa81c",
+    "tools/msw/tests/injury_facility_completion_regression.py": "50fc306da2d36f25539ceb99ca1e1b959e704a477b7fa8482b29ebccc40aba5d",
+    "tools/msw/tests/inventory_dismantle_regression.py": "f5ffc8e1f6496bee5c09cfed610bf362d4b40b6099f5b1096d7bcbcff56e7e83",
+    "tools/msw/mlua_test_harness.py": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+    "Docs/GDD_Appendices/02_DB_Table_Spec.md": "56d76bf177d332a8873f9e72040a3499c205fa3d7df13d7aa47b217ca3c5d5fe",
+    "Docs/GDD_Appendices/09_Character_Growth_Details.md": "df03e82e80562c515fe831f91c9988e9a1b7aa8e20c4242af3d277ff32eb6bbc",
+    "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md": "1396a36ece36cee980d6674c1ce912b6686372cb57890d116b8d5a4af6b98306",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md": "2cb3ffeeb69a9bae06699c3acf7ad01716540cbbb742943ccfd1eb5061e0d48d",
+    "Docs/GameDesignDocument.md": "76d39c30b48425e931ee964be2f125ab55d6741a2805f295fd065f8e5dfd866e",
+    "Docs/Architecture_Guide.md": "44a77a31a40541c5a3ea4a7e5e454a6daf6124a019373b5887cad99d9312f356",
+    "Docs/StateMachine_Matrix.md": "1f3263fc842b8ea1b60c519ad022a261a5e73275ea46d4587414fd850a8ad4b8",
+    "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md": "5a23bd948818dc9cb2b2a6a699c56b35c50f719ac2ff96d43a4e770fa5777ba3",
+    "RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md": "988c4f293d0b22bad796843b71475e2481bb2d4a30f1bfe9c2832db467a44c66"
+  },
+  "verified_at_utc": "2026-09-12T23:20:22.322101+00:00",
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "preservation": {
+    "starting_changed_paths": 33,
+    "original_unchanged_paths_checked": 25,
+    "unexpected_mismatches": [],
+    "pre_support_sha256": "8953793731e645b8bf21234f03971db74f92cb084667f5a71aa70e2dcbcabf66"
+  },
+  "final_record_check": {
+    "utc": "2026-09-12T23:23:53.612810+00:00",
+    "source_inverse_sha_matches": true,
+    "gdd02_inverse_sha_matches": true,
+    "unchanged_test_sha": true,
+    "control_lines": 80,
+    "staged": [],
+    "changed_paths": 36
+  }
+}

@@ -157,6 +157,7 @@ script FacilityManagementUILogic extends Logic
 			local width = scoutOpen and 1720 or 1920
 			local height = scoutOpen and 900 or 1080
 			transform.UIScale = Vector3(width / transform.RectSize.x, height / transform.RectSize.y, 1)
+			_UIScreenDismissLogic:ApplyFacilityChrome(scoutOpen)
 			local backgroundScale = scoutOpen and 1 or (16 / 15)
 			window.SpriteGUIRendererComponent.LocalScale = Vector2(backgroundScale, backgroundScale)
 			log("DE-UI FACILITY_SIZE mode=" .. self.OpenMode .. " content=" .. tostring(width)
@@ -166,15 +167,18 @@ script FacilityManagementUILogic extends Logic
 			self.WindowTitleEntity.Enable = not scoutOpen
 		end
 		if isvalid(self.FacilityPanelEntity) then
-			self.FacilityPanelEntity.Enable = not scoutOpen
+			self.FacilityPanelEntity.Enable = false
 		end
 		if isvalid(self.JobPanelEntity) then
-			self.JobPanelEntity.Enable = not scoutOpen
+			self.JobPanelEntity.Enable = false
 		end
 		if isvalid(self.ScoutFocusPanelEntity) then
 			self.ScoutFocusPanelEntity.Enable = scoutOpen
 		end
 		self.StatusText.Entity.Enable = not scoutOpen
+		_FacilityClinicUILogic:Show("Clinic", not scoutOpen)
+		_FacilityClinicUILogic:CloseDialog()
+		_FacilityClinicUILogic.Busy = false
 		if not scoutOpen and isvalid(self.ScoutRevealOverlayEntity) then
 			self.ScoutRevealOverlayEntity.Enable = false
 		end
@@ -325,6 +329,7 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Invalidates pending reveal callbacks before closing the facility modal.
+		if _FacilityClinicUILogic:CloseDialog() then return end
 		self.ScoutRevealSerial += 1
 		if self.ScoutRevealTimerId > 0 then
 			_TimerService:ClearTimer(self.ScoutRevealTimerId)
@@ -351,7 +356,7 @@ script FacilityManagementUILogic extends Logic
 			_TimerService:ClearTimer(self.ScoutClockTimerId)
 			self.ScoutClockTimerId = 0
 		end
-		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" then
+		if not self.ScreenRoot.Enable then
 			return
 		end
 		local refreshSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_CLOCK_REFRESH_SECONDS")
@@ -359,7 +364,8 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		self.ScoutClockTimerId = _TimerService:SetTimerRepeat(function()
-			if self.ScreenRoot.Enable and self.OpenMode == "SCOUT" and self.Snapshot ~= nil then
+			if self.ScreenRoot.Enable and self.Snapshot ~= nil then
+				_FacilityClinicUILogic:Render()
 				_FacilityManagementLifecycleSupportLogic:SupportRefreshScoutCountdowns("default")
 			end
 		end, refreshSeconds)
@@ -689,8 +695,10 @@ script FacilityManagementUILogic extends Logic
 		if not watched then
 			return
 		end
+		if operation ~= "GetLifecycle" then _FacilityClinicUILogic:OnResult(envelope.ok == true) end
 		if envelope.ok ~= true then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
+			_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)

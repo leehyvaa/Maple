@@ -42,7 +42,7 @@ ClientOnly UI
 | `RESOURCE_HUD` | `GetResourceHud` | 갱신한 에너지·골드·지갑 |
 | `ENGRAVING` | `GetEngravingData` | 골드·투영 인벤토리·skillRules |
 | `DISPATCH_OVERVIEW` | `GetDispatchData` | 첫 소대의 대원 요약·편성·작업·던전·규칙 |
-| `DISPATCH_MEMBERS` | `GetDispatchData` | 전체 대원 투영과 인벤토리·combatDetails를 포함한 선택 화면 데이터 |
+| `DISPATCH_MEMBERS` | `GetDispatchData` | 전체 대원 투영과 인벤토리·`combatDetails`를 포함한 선택 화면 데이터. 대원별 `practicalStats`·`derivedStats`와 전체 공통 `radarScaleMax`를 제공 |
 
 `requestId`를 그대로 돌려주며 알 수 없는 scope는 처리하지 않는다. 부분 응답을 전체 `Load` snapshot으로 간주하지 않는다. 스카우트·시설은 별도 lifecycle 조회에서 `BuildScoutJson`/`BuildFacilityJson`을 사용한다. 공개 RPC를 새로 추가할 때는 `RequestRateLimitData`의 선언 Logic 매핑도 함께 갱신한다.
 
@@ -93,7 +93,7 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 실패한 단계가 있으면 뒤 단계의 mutation을 실행하지 않는다. 실제 도메인별 검증 순서는 각 handler가 소유하되, 공통 입력/소유권 경계는 모든 Server RPC에서 먼저 실행한다.
 
-공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 대원 대화 RPC 제거 후 각각 123개이며, 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
+공개 Server RPC와 `RequestRateLimitData`의 functionName/logicName 집합을 `audit_security_hardening.cjs`가 대조한다. 고정 개수보다 실제 선언과 정책의 누락·중복 없는 일치가 계약이다. `RequestExchangeDimensionFragments`는 Character bridge의 정책에 등록되어 있다. Maker 시작 테스트 요청 `RequestStartupSmokeAfterLoad(bridge)`도 Session bridge에서 소유권·요청 경계·계정 직렬화를 거치며, 내부 `TestingFixtureRunnerLogic.ScheduleStartupSmokeAfterLoad`는 ServerOnly다. 정책 미등록 요청은 공통 진입부에서 거절한다. 상세 검증 범위는 [차원 침략 작업 기록](../plan/Dimensional_Invasion_20260912.md)을 따른다. RequestPlacement는 GameRequestBridgeExplorationLogic의 Server RPC이며, GameRequestBridgeComponent:ApplyPlacement는 ServerOnly 내부 메서드다.
 
 기본 예산은 총량 80회/초당 40회 충전과 CSV의 함수별 예산이다. 값은 token bucket 용량/충전율이며 동시 실행 개수나 분당 저장 크레딧을 뜻하지 않는다. native 등록과 서버 로컬 제한을 함께 사용하고 대기열은 계정당 16개로 제한한다.
 
@@ -114,6 +114,10 @@ P2-4에서 `GameRequestBridgePriority2Logic` → `GameRequestBridgeFeatureLogic`
 
 Server는 localized 문장을 저장하거나 조립하지 않는다. Client는 실패 시 code와 최신 snapshot을 기준으로 화면을 복구한다.
 
+수동 탐험의 바깥 `payloadJson`은 공개 결과를 담는 JSON 문자열이다. 내부 Component 인계용 동명 필드에는 전체 ActiveRun 저장 문자열이 들어가므로, Application은 이를 공개 결과에서 제거한다. `StartRun` 결과의 바깥 `payloadJson`을 디코드하여 `run`을 읽는 계약은 유지한다.
+
+새 `StartRun`은 사전 검증을 통과하면 이전 CLAIMED run의 미확인 리그 결산을 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 run을 교체한다. 이 보존 저장이 실패하면 `SAVE_FAILED`이며 새 run 생성·탐험 에너지 차감으로 진행하지 않는다. 이미 ACK한 결산, AUTO 경기, 다른 시작 action의 새 리그 입장은 이전 수동 경기로 재정산하지 않는다.
+
 ## 5. 현재 operation 그룹
 
 ### 5.1 로드·편성
@@ -129,8 +133,10 @@ Server는 localized 문장을 저장하거나 조립하지 않는다. Client는 
 
 - 선택한 소대와 dungeonId로 Run 시작
 - 노드 이동·정찰·대기·조우 선택
-- 전투·미니게임 결과 제출과 다음 정지점 진행
+- 전투 시작·배치 제출, 서버 확정 전투 재생 확인(`ACK_BATTLE_REPLAY`), 미니게임 결과 제출과 다음 정지점 진행
 - 비상 탈출과 정산 결과 수령
+
+침식된 현재 노드에서는 `EMERGENCY_ESCAPE`, `OPEN_REST_PORTS`, `USE_CENTRAL_GATE`를 서버가 모두 거절한다. 게이지 대기·시뮬레이션 중 차원 침략자 보스 전투가 열리면 대기 중 명령보다 `REPLAY` 정지점을 우선한다.
 
 ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐험 중이면 새 수동 시작은 거절하지만 조건을 만족하는 자동 탐험 선택은 유지한다.
 
@@ -138,17 +144,24 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 - 소대별 파견 시작
 - 소대별 상태 조회
-- 완료 결과 계산·수령
-- 시작 전 상태로 취소
+- 행동별 진행·전투 재생 확인·수동 전환
+- 종료된 탐험의 확정 결과 수령
+- 기존 비-live 작업의 취소 호환(신규 live 작업은 `AUTO_TAKEOVER_REQUIRED`)
 
-자동 탐험은 시작 요청에서 고정 snapshot과 CLAIMABLE Job을 저장하고 수령·정산 경로에서 시뮬레이션한다. 신규 Job에는 예약 완료 시각 `completeAtUtcMs`가 없으며 현실 시간 대기 상품이 아니다. 결과와 정산 가능 여부는 서버가 확정한다.
+자동 탐험은 시작 요청에서 고정 snapshot과 RUNNING Job을 저장한다. 인증된 RequestManualCommand에 AUTO_LOAD·AUTO_STEP·AUTO_ACK_REPLAY·AUTO_TAKEOVER를 보내 저장된 작업을 진행한다. CLAIMABLE 수령은 완료된 체크포인트만 정산한다. 신규 Job에는 예약 완료 시각 `completeAtUtcMs`가 없으며 현실 시간 대기 상품이 아니다. 결과와 정산 가능 여부는 서버가 확정한다.
+
+이 명령은 `runId` 자리에 서버 job ID, `argument`에 `{squadId, battleId}` JSON, 기존 `expectedVersion`·`clientActionId`를 전달한다. `battleId`는 재생 확인 대상이며 그 외에는 빈 문자열을 사용한다. 서버는 소유자·작업·소대·버전과 전투 ID를 검증하고, 클라이언트가 보낸 HP·보상·시드·저장 참조를 진행 근거로 사용하지 않는다. `AUTO_LOAD`는 저장된 상태를 조회하며, 인계 응답이 유실되어도 같은 ID의 수동 Run으로 복구한다. `AUTO_STEP`은 미확인 전투·종료 상태·서버의 다음 행동 허용 시각 이전에는 진행하지 않는다. `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약하고, 확인 완료 후 미종료 탐험만 인계한다. 수동 전투 ACK도 저장된 대기 표시만 해제하며 피해·화물을 재적용하지 않는다.
 
 ### 5.4 대원·시설·성장
 
 - 스카우트, 치료, 승급, 은퇴 작업
+- 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_LIGHT:1` 또는 `HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
+- 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 비용·기간은 `clinicRules[레벨 문자열].light/heavy`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
+- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`의 진입점은 호환용으로 남지만 Application은 `FEATURE_DISABLED`를 반환하고 가속권을 소비하지 않는다. 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
 - 스킬 선택/교체, 창고(소모품·재료·스킬석) 아이템 사용, 부상 치료
+- 차원 결정 파편 교환: `GameRequestBridgeCharacterLogic.RequestExchangeDimensionFragments(bridge, clientActionId)` → `ResourceExchangeApplicationLogic.ExchangeDimensionFragments(owner, clientActionId)` → `operation=ExchangeDimensionFragments`. 클라이언트는 비용·지급 수량을 제출하지 않는다. 서버가 파편 100개를 차감하고 결정 1개를 지급하며, 부족하면 `DIMENSION_FRAGMENT_INSUFFICIENT`를 반환한다. `Resources` UoW와 `dimension-fragment-exchange:<clientActionId>` 기록으로 중복 적용을 막고 결과 snapshot으로 잔액을 갱신한다. 선택 캐릭터는 필요하지 않다. 재시도는 현재 자원 버전으로 무변경 성공하며 저장 실패 시 두 잔액과 영수증을 함께 복구한다.
 - 장비 3소켓 마법각인:
   - `RequestPrepareChaosEngraving(characterId, equipmentSlot, targetSocketIndex, clientActionId)`: 혼돈의 마법각인 주문서를 1개 소비하여 지정 소켓에 새로운 옵션·수치 후보를 추첨하고 서버에 임시 보관(Pending)합니다.
   - `RequestResolveChaosEngraving(decision, clientActionId)`: 보관 중인 혼돈 각인 후보에 대해 이전 옵션 유지(`KEEP`) 또는 새 옵션 적용(`APPLY`)을 확정합니다.
@@ -176,7 +189,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 연맹 가입·기여·공동 목표·대항전
 - 시즌 등록·조회·보상
 
-### 5.7 차원 결정 충전·차원 결정 상점·원정 보급
+### 5.7 차원 결정 충전·차원 결정 상점·원정대 보급
 
 - `RequestGetShop(requestId)`: 서버 카탈로그와 현재 `dimension_crystal`·`expedition_token`, 보유 편의 아이템을 조회합니다.
 - `RequestPurchaseShopProduct(productId, orderQuantity, clientActionId)`: 상품 ID와 주문 수량을 받고, 가격·통화·단위 지급량·수량 상한은 서버 카탈로그로 검증합니다. 월드코인 상품의 실제 구매는 별도 플랫폼 결제 경계를 사용합니다.
@@ -191,10 +204,10 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - `RequestSetDisplaySettings(bridge, reducedMotion, requestId)`: 감소 모션만 `Resources.displaySettings`에 저장한다. 접근성 값을 `audioSettings`에 섞지 않는다.
 - 두 요청 모두 sender/rate limit/tracked `requestId`를 거치며 실패 시 서버 snapshot으로 화면을 복구한다.
 
-### 5.9 탐험대 리그
+### 5.9 원정대 리그
 
 - `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
-- `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다.
+- `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
 - `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장) 및 일일 충전 한도(5회)를 검증하고 차원 결정 60개를 지갑에서 원자적으로 차감한 뒤 리그 진행권 1장을 추가 지급합니다.
 - `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기는 기존 모드로 재개합니다.
 - `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
@@ -243,5 +256,5 @@ timeout 뒤 mutation을 새 action ID로 자동 반복하지 않는다. 먼저 �
 - 다른 사용자가 Player Bridge를 호출했을 때 상태가 변하지 않는지 확인한다.
 - 같은 action 재전송과 stale version이 이중 진행·이중 지급을 만들지 않는지 확인한다.
 - 수동 1개 제한과 소대별 자동 탐험이 동시에 올바르게 적용되는지 확인한다.
-- 자동 취소 후 보상·완료 기록·대원 lock이 남지 않는지 확인한다.
+- 신규 자동 작업의 취소 우회가 AUTO_TAKEOVER_REQUIRED로 거부되는지, 수동 전환 후 정상 포기·정산으로만 종료되는지 확인한다. 기존 비-live 작업의 취소 호환은 유지한다.
 - result payload와 로그에 ProfileCode, seed, 전체 저장 JSON이 없는지 확인한다.

@@ -476,6 +476,7 @@ script ContentValidatorLogic extends Logic
 		local monsterDropCoverage = {}
 		local baseSkillStoneCoverage = {}
 		local hiddenSkillStoneCoverage = {}
+		local invasionDropCounts = {}
 		for row = 1, monsterDrops:GetRowCount() do
 			local monsterId = monsterDrops:GetCell(row, "monsterId")
 			local dropContext = monsterDrops:GetCell(row, "dropContext")
@@ -483,6 +484,22 @@ script ContentValidatorLogic extends Logic
 			local itemTemplateId = monsterDrops:GetCell(row, "itemTemplateId") or ""
 			if monsterIds[monsterId] ~= true then return { ok = false, code = "MONSTER_DROP_REF_INVALID" } end
 			if dropContext == "BASE" then monsterDropCoverage[monsterId] = true end
+			local invasionGrade = tonumber(string.match(monsterId or "", "^invader_g([1-4])_"))
+			local invasionBoss = string.match(monsterId or "", "^boss_dimensional_") ~= nil
+			if invasionGrade ~= nil or invasionBoss then
+				local expectedItem = invasionBoss and "dimension_crystal" or "dimension_crystal_fragment"
+				local expectedKind = invasionBoss and "CURRENCY" or "MATERIAL"
+				local expectedChance = invasionBoss and 10000 or 500
+				local quantities = { 3, 5, 10, 15 }
+				local expectedQuantity = invasionBoss and 1 or quantities[invasionGrade]
+				if dropContext ~= "BASE" or itemTemplateId ~= expectedItem or itemKind ~= expectedKind
+					or tonumber(monsterDrops:GetCell(row, "chanceBp")) ~= expectedChance
+					or tonumber(monsterDrops:GetCell(row, "minQuantity")) ~= expectedQuantity
+					or tonumber(monsterDrops:GetCell(row, "maxQuantity")) ~= expectedQuantity then
+					return { ok = false, code = "INVASION_DROP_CONTRACT_INVALID", monsterId = monsterId }
+				end
+				invasionDropCounts[monsterId] = (invasionDropCounts[monsterId] or 0) + 1
+			end
 			if itemKind == "SKILL_STONE" then
 				local skillId = _ResourceLedgerCatalogLogic:DynamicStackableSkillId(itemTemplateId)
 				if canonicalSkillStoneIds[skillId] ~= true then
@@ -494,7 +511,12 @@ script ContentValidatorLogic extends Logic
 		end
 		for monsterId, _ in pairs(monsterIds) do
 			if monsterDropCoverage[monsterId] ~= true then return { ok = false, code = "MONSTER_DROP_COVERAGE_INVALID" } end
-			if baseSkillStoneCoverage[monsterId] ~= true then
+			local invasion = _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId)
+				or string.match(monsterId or "", "^boss_dimensional_") ~= nil
+			if invasion and invasionDropCounts[monsterId] ~= 1 then
+				return { ok = false, code = "INVASION_DROP_COUNT_INVALID", monsterId = monsterId }
+			end
+			if not invasion and baseSkillStoneCoverage[monsterId] ~= true then
 				return { ok = false, code = "MONSTER_DROP_SKILL_STONE_COVERAGE_INVALID" }
 			end
 		end

@@ -101,10 +101,16 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		if activity == nil then
 			return { kind = "NONE" }
 		end
+		local minigameActivity = activity.kind == "FARMING" or activity.kind == "TREASURE_CHEST"
+		local displayUnits = activity.displayUnits or {}
 		return {
 			kind = activity.kind or "NONE", nodeId = activity.nodeId or "", phase = activity.phase or "",
 			siteKind = activity.siteKind or "", miniGameKind = activity.miniGameKind or "",
-			activityToken = activity.kind == "FARMING" and (activity.activityToken or "") or "",
+			activityToken = minigameActivity and (activity.activityToken or "") or "",
+			senseModifierBp = minigameActivity and (activity.senseModifierBp or 0) or nil,
+			displayUnits = minigameActivity and {
+				basisPointsPerPercent = displayUnits.basisPointsPerPercent or 0,
+				minigameScoreMax = displayUnits.minigameScoreMax or 0 } or nil,
 			trapTriggered = activity.trapTriggered == true, trapDetected = activity.trapDetected == true,
 			bestSense = activity.bestSense or 0, eventId = activity.eventId or "",
 			displayName = activity.displayName or "", localeKey = activity.localeKey or "",
@@ -342,6 +348,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		local hiddenMaxHp = math.max(1, hidden.maxHp
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"))
 		local hiddenHpPercent = hidden.defeated == true and 0
+			or math.floor(math.max(0, math.min(hiddenMaxHp, hidden.hp or hiddenMaxHp)) * 100 / hiddenMaxHp)
 		local session = source.bossSession or {}
 		local isV1Session = session.schemaVersion == 1 or (session.endTurn ~= nil and session.endTick == nil)
 		local bossSessionDto = {
@@ -362,7 +369,15 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			collapseTurn = source.collapseTurn or 0,
 			closureWarningTicks = source.closureWarningTicks or 0,
 			closureUnstableTicks = source.closureUnstableTicks or 0,
-			collapseActive = source.collapseActive == true,
+			invasionActive = source.invasionActive == true,
+			invasionStartTick = source.invasionStartTick or 0,
+			erosionRevision = source.erosionRevision or 0,
+			erodedNodes = self:CopyClientSafe(source.erodedNodes),
+			dimensionalInvader = source.dimensionalBoss ~= nil and {
+				nodeId = source.dimensionalBoss.nodeId or "", active = source.dimensionalBoss.active == true,
+				defeated = source.dimensionalBoss.defeated == true,
+				hpPercent = math.floor(math.max(0, source.dimensionalBoss.hp or 0) * 100
+					/ math.max(1, source.dimensionalBoss.maxHp or 100)) } or nil,
 			centralGateOpen = source.centralGateOpen == true,
 			portsUsed = source.portsUsed or { schemaVersion = 1 },
 			closedEdges = source.closedEdges or { schemaVersion = 1 },

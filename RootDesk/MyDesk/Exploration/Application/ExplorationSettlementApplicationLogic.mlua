@@ -208,6 +208,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local prepared = runState:PrepareRunClaim(ownerProfileCode, runId, expectedVersion)
 		if not prepared.ok then return runState:Failure(prepared.code, prepared.version or expectedVersion) end
 		local data = prepared.data
+		if data.run.pendingBattle ~= nil then return runState:Failure("BATTLE_REPLAY_PENDING", data.version) end
 		local result = nil
 		if prepared.duplicate then
 			characters:ClearRunLock(runId)
@@ -323,13 +324,26 @@ script ExplorationSettlementApplicationLogic extends Logic
 			return { ok = false, result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job } }
 		end
 		local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
-		local simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
-			frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
+		local simulation = nil
+		if job.liveAuto == true then
+			local loaded = _LiveAutoExplorationApplicationLogic:LoadSession(owner, job)
+			if not loaded.ok or loaded.value.finished ~= true
+				or _LiveAutoExplorationApplicationLogic:PendingBattle(loaded.value) ~= nil then
+				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+				return { ok = false, result = { ok = false, code = "AUTO_NOT_FINISHED", mutated = false, job = job } }
+			end
+			local session = loaded.value
+			simulation = _AutoExplorationSimulationLogic:BuildFrozenSimulationResult(session.run, session.summary, job.directive, session.normalized)
+		else
+			simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
+				frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
+		end
 		if not simulation.ok then
 			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 			return { ok = false, result = { ok = false, code = simulation.code, mutated = false, job = job } }
 		end
 		local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
+			dungeonId = job.dungeonId, dungeonName = job.dungeonName,
 			winner = simulation.winner, state = "FINISHED_UNCLAIMED",
 			rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
 			combatantSnapshots = frozenSnapshot.combatants,
@@ -396,6 +410,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				-- simulation input now have exactly one durable copy in their separate storage key.
 				result.job.result.replay = nil
 				result.job.snapshot = { schemaVersion = 1, archived = true,
+					squadId = result.job.snapshot.squadId or result.job.squadId or "",
 					storageKey = result.job.snapshotStorageKey or "" }
 				pending:ReplaceData(data)
 			end

@@ -5,7 +5,7 @@
 
 ## 1. 실행 topology
 
-- `map01`은 `TileMapMode = 0`, Gravity=0인 최소 실행 공간이다. 기존 맵 레이어·지형·장식은 제거하고 맵 본체·단색 배경·시작 위치만 유지한다. 탐험대 조우·채광은 ClientOnly UI에서 표시한다.
+- `map01`은 `TileMapMode = 0`, Gravity=0인 최소 실행 공간이다. 기존 맵 레이어·지형·장식은 제거하고 맵 본체·단색 배경·시작 위치만 유지한다. 원정대 조우·채광은 ClientOnly UI에서 표시한다.
 - 월드 동적 Entity에는 해당 맵 규칙에 맞는 Body를 사용한다.
 - 노드 그래프, 소대 AI와 전투 결과는 ServerOnly 논리 상태다.
 - 공유 map-root는 사용자별 Run, RNG, 보상과 NPC HP를 소유하지 않는다.
@@ -26,7 +26,7 @@ autoRuns = PendingJobs에서 squadId별 한 개
 - 자동 탐험은 소대별로 독립 저장한다.
 - 대원이 수동 Run 또는 자동 Job에 잠겨 있으면 다른 충돌 출전을 막는다.
 - 진행 중인 소대를 열면 저장된 정지점 또는 자동 상태에서 이어간다.
-- 자동 취소는 보상·완료 history 없이 출전 전 상태로 복구한다.
+- 신규 live 자동 작업은 취소로 출전 전 상태를 복구하지 않는다. 같은 탐험을 수동으로 넘긴 뒤 정상 포기·정산하며 입장 비용을 다시 소모하지 않는다. 기존 비-live 작업의 취소 호환은 유지한다.
 
 ## 3. Run 시작과 경쟁 roster
 
@@ -65,13 +65,21 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 도착 상태를 먼저 확정하고 Client가 간선 이동과 도착 연출을 재생한다.
 - 클라이언트는 상대 파티의 실제 미감지 `otherParty.nodeId`를 직접 수신하지 않으며, 서버 권위 상태(`rivalIntelByPartyId`)에서 viewer에게 승인된 known node 위치만 수신할 수 있다.
 
+### 4.1 차원 침략의 행동 정지점
+
+- 수동·자동 탐험은 같은 `DimensionalInvasionDomainLogic`을 사용한다. 침략 시작·침식 확산·전용 몬스터 드롭·실패 손실은 서버가 결정한다.
+- `PrepareActionGauge`와 시뮬레이션 큐는 `HasPendingPlayerBattle`로 차원 침략자 보스 전투를 확인한다. 수동 전투가 열리면 대기 중 이동을 실행하거나 틱을 더 소비하지 않고 `REPLAY`에서 정지한다.
+- 침식된 노드는 조회 결과가 `MONSTER`이며 고정 그래프 원본을 바꾸지 않는다. 진행 중 채집·휴식은 중단하지만 이미 시작한 전투는 보존한다. 보스가 사망해도 침식 상태와 확산은 유지한다.
+- 침식된 현재 노드에서는 비상 탈출·탈출 포트·중앙 게이트를 사용할 수 없다. 해당 지점의 탐험 실패로 `invasionCargoLost`가 설정되면 이번 Run 전리품을 모두 잃는다.
+- Client는 `invasionActive`·`invasionStartTick`·`erosionRevision`·`erodedNodes`와 공개 `dimensionalInvader`를 받아 지도와 1회 시작 팝업을 표시한다. Client의 표시 상태가 보상·침식 판정을 변경하지 않는다.
+
 ## 5. 자동 탐험
 
 - 파견 시 소대, dungeon, 지침과 경쟁 roster를 snapshot으로 고정한다. 완료 예정 시각을 기다리는 방식은 사용하지 않는다.
 - 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
-- 시작 시 고정 snapshot과 CLAIMABLE Job을 저장하고 수령·정산 경로에서 같은 탐험 core로 전체 진행을 계산한다. 현실 시간 완료 타이머를 기다리지 않으며 클라이언트는 확정된 리플레이와 정산을 이어서 표시한다.
+- 시작 시 고정 snapshot과 RUNNING Job을 저장한다. LiveAutoExplorationApplicationLogic이 같은 탐험 core를 한 행동씩 실행하고 저장 성공 뒤 공개 상태와 전투 기록을 전달한다. 미확인 전투 동안 다음 행동은 차단된다. 접속 종료·화면 이탈 중에는 마지막 저장 지점에서 대기한다. 종료 및 재생 확인 후 CLAIMABLE 정산은 확정된 체크포인트를 사용한다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
-- 취소는 시작 전 상태로 되돌리고 출전 lock을 해제한다.
+- 신규 live 작업은 `AUTO_TAKEOVER`로 같은 run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투가 있으면 전환을 예약하고, 다른 ActiveRun이 있으면 거절한다. 리그 인계는 현재 경기 모드 변경까지 같은 UoW로 저장한다. 신규 작업의 취소는 거절하며 기존 비-live 작업만 종전 취소·잠금 해제 규칙을 유지한다.
 - 기존 자동 저장은 소대별 Job 구조로 migration한다.
 
 ## 6. 노드 활동
@@ -89,6 +97,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 감각 성공은 해체 연출 후 채집을 계속한다.
 - 감각 실패는 쇠창살 또는 화살 회피 입력을 요구한다.
 - 미니게임 점수는 서버가 허용 범위와 현재 activity token을 검증해 결과로 변환한다.
+- `FARMING`과 `TREASURE_CHEST`의 공개 pending activity는 현재 `activityToken`, 서버가 계산한 `senseModifierBp`, `displayUnits.basisPointsPerPercent`·`displayUnits.minigameScoreMax`를 전달한다. Client는 이 값을 조작 보정과 점수 제출에 사용하며, 서버는 현재 token과 결과 종류·점수 범위를 다시 검증한다. `claimToken`, 함정 정의와 내부 판정 입력은 공개하지 않는다.
 
 ### 6.3 사건과 조우
 
@@ -116,26 +125,30 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ## 8. Client replay
 
-- 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. 확정 전투는 서버가 결과와 cue를 먼저 만들고 클라이언트가 이를 재생한다.
+- 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. 확정 전투는 서버가 결과와 cue를 만들고 저장을 완료한 뒤 클라이언트에 공개한다. 수동은 `pendingBattle` 참조, 자동은 진행 체크포인트와 전투 이력으로 복구하며, 저장 실패 시 새 결과를 공개하지 않는다.
 - `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
 - 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 내부 재생 시간·배속 처리가 남아 있다고 숨긴 버튼을 현재 사용자 흐름으로 문서화하지 않는다.
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
 - 완료 리플레이는 `BeginWithCompletion`으로 재생한다. 종료·화면 이탈 시 드래그·타이머·이동·스킬 이펙트·드롭·완료 콜백을 정리한다. 화면 이탈은 서버 명령 취소와 같지 않다.
+- 미확인 전투는 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 확인 전에는 다음 행동·포기·정산을 진행하지 않으며 마지막 전투도 같은 규칙을 따른다. UI 재시도·전환 요청 보존은 [부록 16](16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속)을 따른다.
 - 클라이언트는 피해·target·RNG·승패를 다시 계산하지 않는다. 화면의 크기·자산·레이어 상세는 [부록 10 §6.9](10_Dungeon_Exploration_Details.md#69-현재-2d-표시와-후속-플랫폼-확장), UI 흐름은 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면)에 둔다.
 
 ## 9. 저장과 복구
 
 - PlayerDBManager가 로그인 때 stable key를 일괄 로드한다.
 - hydrate·migration 이후 LoadComplete/LoadSucceeded를 설정하고, Run lock 복구 저장·로그인 훅까지 성공한 뒤 RequestReady로 외부 요청 gate를 연다.
+- 로그인 Registry는 DBManager가 전달한 유효성·로드 성공 조건을 실행 시작 전과 각 훅 완료 뒤 확인한다. 훅 저장 실패로 계정이 차단되면 뒤 훅과 autosave 등록·LOAD_OK를 생략하고 원래 terminal 실패를 유지한다. 훅 실행 중 RequestReady=false 자체는 실패가 아니다.
+- ProfileCode 저장소와 UserId 구주소 저장소의 일괄 조회·페이지 조회 오류에는 같은 서버 로드 재시도 정책을 적용한다. 크레딧 소진(1000005), 시도 상한, 비활성 대기 정책은 종료하며 부분 계정·payload 해석 오류를 자동 재시도하지 않는다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
 - checkpoint와 autosave는 변경 key만 저장한다.
+- 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
-- 13개 payload 소유자의 `GetData()`는 읽기 경계다. 변경은 `CreateWorkingCopy()`에서 수행하고 성공한 결과만 소유자 메서드로 반영한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
+- 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
 - UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
-- DataStorage를 전투 step, OnUpdate와 짧은 animation timer에서 호출하지 않는다.
+- DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 내부 전투 tick과 달리 완료된 행동 상태를 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
 
 ## 10. 보안·성능
@@ -143,6 +156,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 모든 mutation은 sender, 소유권, version, action ID와 현재 상태를 검사한다.
 - ProfileCode, seed, 전체 저장 payload, 다른 사용자의 원본 snapshot을 Client나 로그에 노출하지 않는다.
 - ActiveRun Client projector는 내 소대의 표시 상태와 발견된 지도 정보만 내보냅니다. 미발견 노드, seed·trace, 상대 원본 능력치·스킬·장비·소유자 식별자, 정산 내부 원장을 제거하고 감각 판정으로 공개된 상대 요약만 허용합니다.
+- `ManualExplorationApplicationLogic.Result()`는 Component의 상태 반영에 사용하는 내부 `domainResult.payloadJson`을 응답용 복사본에서 제거한 뒤 직렬화한다. 성공과 `SAVE_FAILED` 모두 전체 ActiveRun 저장 문자열을 중첩 응답으로 보내지 않는다. 바깥 응답 `payloadJson`과 정상 결과의 공개 `run`·`manual` 계약은 유지한다.
 - DataSet은 Run 시작 전에 cache하고 simulation loop에서 다시 읽지 않는다.
 - 사용자별 state를 UI Entity, 공유 map-root 또는 process 전역 mutable table에 두지 않는다.
 
@@ -164,6 +178,9 @@ maker_stop
 
 정상 부팅은 Catalog·registry·콘텐츠 검증만 수행한다. 전체 도메인 fixture는 Maker Server의 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`로 명시 실행하고 BEGIN·하위 fixture·완료 로그를 확인한다. `PROJECT_READY`만으로 fixture 통과를 판정하지 않는다.
 
+Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+
+
 필수 확인:
 
 - 메인 메뉴의 원정대 레벨·마크·이름 헤더와 실제 보유 소대 현황
@@ -172,7 +189,7 @@ maker_stop
 - 4·6·8소대 시작점과 지도 이동
 - 다수 몬스터 전투와 지도 복귀
 - 채광·자물쇠·쇠창살·화살 미니게임 입력
-- 자동 취소와 정산 멱등성
+- 신규 live 자동의 취소 거절·수동 인계·전투 재접속·ACK 멱등성, 기존 비-live 작업의 취소 호환과 정산 멱등성
 - 재접속 복구와 build/runtime error 부재
 
 검증이 끝나면 Maker를 Edit mode로 종료한다. UI 진입은 `Navigate` 경로와 전환 완료·소유권 로그로 검증하며 스크린샷에서 작은 텍스트·상태를 읽었다고 판정하지 않는다. 문서만 수정한 작업은 [릴리스 런북](../Operations/Release_Runbook.md)의 문서 변경 예외에 따라 링크·소스 대조를 검증한다.
@@ -238,7 +255,7 @@ maker_stop
 
 ### MP 시험 발동 계약
 
-- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=5`, 적 기본 `maxMp=0`으로 초기화한다.
+- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=3`, 적 기본 `maxMp=0`으로 초기화한다.
 - 상대 팀에 실제 HP 피해를 준 이벤트마다 공격자는 +1, 생존 피격자는 +0.5를 얻는다. 지속 피해도 포함한다. 빗나감·0 피해·보호막 전부 흡수는 충전하지 않는다.
 - `TryCast`는 기절·선딜·회복·쿨다운 처리를 지난 행동 가능한 결정에서 실행한다. MP가 가득 차면 일반 공격 선택보다 먼저 전량 소모하고 발동 횟수를 증가시킨다. 다음 행동·결정 틱을 의사결정 주기 뒤로 잡고 `RECOVERY`로 전환한다.
 - `ExecuteSkill`은 `MANA_SKILL(skillId=mana_test, targetId, castCount)` cue와 진단 로그만 만든다. 유효한 대상이 없으면 빈 targetId일 수 있으며, 현재 피해 효과를 호출하지 않는다. 클라이언트는 대상이 유효할 때만 파워스트라이크 이펙트를 표시한다.

@@ -1,0 +1,132 @@
+{
+  "issue_id": "SKILL-MASTERY-SPEND-20260913",
+  "hypothesis": "A valid first spend followed by a rejected spend leaves partial mastery or stone consumption in authoritative account state.",
+  "verdict": "REJECTED for the current production call path by code and ownership evidence. No gameplay change.",
+  "evidence": [
+    {
+      "file": "RootDesk/MyDesk/Skill/UI/SkillMasteryUILogic.mlua",
+      "lines": "489-499",
+      "fact": "One spends list and one request with inventory version and action ID."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua",
+      "lines": "199-210",
+      "fact": "Caller/envelope/integer gates then account FIFO/DispatchMutation forwarding to Application."
+    },
+    {
+      "file": "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua",
+      "lines": "425-467",
+      "fact": "Character obtained from CreateWorkingCopy; missing/retired/run-locked rejected. Only ok && mutated publishes character and commits Inventory+Characters; failed commit returns SAVE_FAILED."
+    },
+    {
+      "file": "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua",
+      "lines": "480-497",
+      "fact": "CreateWorkingCopy JSON-decodes authoritative bytes into an isolated table. RestorePayload invalidates owner cache."
+    },
+    {
+      "file": "RootDesk/MyDesk/Skill/Policy/SkillMasteryProgressPolicyLogic.mlua",
+      "lines": "150-194",
+      "fact": "PlanStoneSpend only changes local entries/total/seen. Whole list validation precedes apply; trailing invalid counts/unknown keys/duplicate slots/empty/max slots cannot change mastery."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua",
+      "lines": "183-210",
+      "fact": "Nonfinite/noninteger counts and sparse/object keys rejected. Plan bounds total before multiplication."
+    },
+    {
+      "file": "RootDesk/MyDesk/Skill/Policy/SkillMasteryProgressPolicyLogic.mlua",
+      "lines": "65-82,204-219",
+      "fact": "ApplySlotMastery mutates its input; ApplyStoneSpendPlan has no independent rollback. Caller ownership matters."
+    },
+    {
+      "file": "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua",
+      "lines": "463-502",
+      "fact": "Full plan and balance checked before apply. Charge/receipt/payload publication follow apply success. Completed receipt checked before version/balance/plan."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua",
+      "lines": "47-54,70-104",
+      "fact": "Commit saves participant keys atomically; failed save restores captured owner payloads."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+      "lines": "451-456",
+      "fact": "Load gate then coordinator SaveAtomicKeysAndWait."
+    },
+    {
+      "file": "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua",
+      "lines": "222-239,243-319",
+      "fact": "Serialized native TransactSetAndWait; uncertain completion blocks unsafe saves/requests and is not ordinary immediate retry."
+    }
+  ],
+  "call_reference_search": {
+    "main_chunk": "f9ae69",
+    "independent_chunk": "d04feb",
+    "result": "ApplyStoneSpendPlan production caller is Inventory.UseMasteryStones only, itself called only by Application.UseMasteryStones."
+  },
+  "independent_review": {
+    "agent": "/root/fragment_contract_check",
+    "mode": "Read only; no file changes/tests",
+    "conclusion": "Agrees. Unchecked arbitrary plan can partially mutate supplied table, but current sole caller provides isolated character draft and publishes only after success."
+  },
+  "document_impact": {
+    "result": "No document change required",
+    "references": [
+      "Docs/GDD_Appendices/13_Skill_Equipment_Master_Data.md:36-74",
+      "Docs/GDD_Appendices/08_Balance_Constants.md:123-126",
+      "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md:26"
+    ],
+    "fact": "Slot-owned mastery, 100 exp/stone, level 10 ceiling, discarded excess and training of locked slots agree with current policy."
+  },
+  "validation": {
+    "kind": "Code/contract analysis only",
+    "new_test_runs": 0,
+    "new_test_files": 0,
+    "gameplay_files_changed": 0,
+    "reason": "Explicit rejection and publication boundaries allow a bounded source verdict; no failing condition warrants a production patch or synthetic failure mock."
+  },
+  "limits": [
+    "No new Lua/runtime execution; the earlier 25 exchange scenarios are not mastery evidence and were not rerun.",
+    "Scope is normally hydrated account data; initial catalog loading/native scheduling not executed.",
+    "Policy mutates its input working table; new shared-state/direct callers reopen this verdict.",
+    "Native uncertain ACK/reconnect and coordinator dirty recovery not exercised; source blocks unsafe saving rather than assuming no commit.",
+    "Maker refresh/typecheck/build/play/logs were not run and no replacement was probed."
+  ],
+  "reopen_conditions": [
+    "New caller supplies shared/authoritative character table.",
+    "Related change publishes either owner before full validation/apply success.",
+    "Concrete counterexample or deficient ownership/serialization evidence."
+  ],
+  "next_action": {
+    "candidate": "INJURY-REMEDY-RETRY-20260913",
+    "method": "SkillEquipmentApplicationLogic.UseInjuryRemedy",
+    "action": "Trace resource spend/injury update through known save failure and completed replay.",
+    "completion": "Judge whether rejection and replay preserve correct cost and healing state from code/contract or reproduction."
+  },
+  "sha256": {
+    "RootDesk/MyDesk/Skill/UI/SkillMasteryUILogic.mlua": "e7f2f5700fd604dc1bee31fd415687f0ac4ccbfb17762dbd75327425aa497e9e",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "2b75f9a5095fc3b76002061bad248a6a913523dd14786123c80138088335fd61",
+    "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua": "db82e2340f65de5c3caf00448dc29d26c956b5d2085640f1c40f6105ed3122f2",
+    "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+    "RootDesk/MyDesk/Skill/Policy/SkillMasteryProgressPolicyLogic.mlua": "41656d559d0461a16aff240c50a812bd9026270ec9345ae37b81b7bf0491d648",
+    "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+    "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua": "23f1c1eebd38cd0e5f8a4b874f137b24bc1c7b818477a7b6589a25d08082ec1a",
+    "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua": "351fc0db88f77888c37441801d4f4f68077d94af9ecbcde1eab9751ce6c6cc04",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311",
+    "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+    "RootDesk/MyDesk/Skill/Catalog/SkillGrowthRuleCatalogLogic.mlua": "85f9636677e3c374b3fe4d8fd4a9acc2e8ea10a2a08207c07994690f676e5c06",
+    "RootDesk/MyDesk/Data/Catalogs/SkillMasteryRuleData.csv": "47f176e68d101963d895f5da3337d916bb765029a24c35fd2eff80ecae3fa8ba",
+    "RootDesk/MyDesk/Data/Catalogs/SkillSystemRuleData.csv": "e502b448ec21551a0996c02174962ef21025b9ac53acc351aa07ccac6912a11c",
+    "Docs/GDD_Appendices/13_Skill_Equipment_Master_Data.md": "b02b558520dc8d1423fa23187be7f4b85579ceedb97280c0bb4ffcd0f874a197",
+    "Docs/GDD_Appendices/08_Balance_Constants.md": "cd7c48e5bba97d2319b547340ff15f90bdfa1f944851cc8a423d2949b213608b",
+    "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md": "5a23bd948818dc9cb2b2a6a699c56b35c50f719ac2ff96d43a4e770fa5777ba3"
+  },
+  "verified_at_utc": "2026-09-12T22:49:36.919952+00:00",
+  "branch": "feature/ui2",
+  "head": "2e885139870ca20ec8d9404ab6ffeb6e1a1aae58",
+  "related_diff_review": "5512a2: preexisting unrelated refine/dismantle hunks in Application; no Inventory or InventorySupport hunk.",
+  "starting_changed_files": 31,
+  "prior_completed_item": "tools/msw/tests/skill_fragment_exchange_review_20260913.json retained complete; no rerun or new hash audit."
+}

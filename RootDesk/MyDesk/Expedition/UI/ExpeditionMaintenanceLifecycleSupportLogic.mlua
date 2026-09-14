@@ -81,7 +81,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportWireOpenCloseButtons(ExpeditionMaintenanceUILogic view)
-		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
+		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Back)
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportWireCharacterActions(ExpeditionMaintenanceUILogic view)
@@ -119,14 +119,14 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportWireCharacterSkillTooltips(ExpeditionMaintenanceUILogic view)
 		-- Builds six boxes from one UI template, then mirrors the character-record personality hover behavior.
-		local xPositions = { -165, -55, 55, 165, -58, 58 }
-		local yPositions = { -55, -55, -55, -55, 55, 55 }
+		-- Display the unique slot first, followed by the five original basic slots.
+		-- Logical indices stay intact for permissions, mastery and tooltip handlers.
+		local xPositions = { -135, -45, 45, 135, 225, -225 }
 		for index = 1, 6 do
 			local entity = _SpawnService:SpawnByEntity(view.SkillBoxTemplate,
 				"SkillBox" .. tostring(index), Vector3.zero, view.SkillBoxContainer)
-			entity.UITransformComponent.anchoredPosition = Vector2(xPositions[index], yPositions[index])
-			local size = index >= 5 and 104 or 96
-			entity.UITransformComponent.RectSize = Vector2(size, size)
+			entity.UITransformComponent.anchoredPosition = Vector2(xPositions[index], 0)
+			entity.UITransformComponent.RectSize = Vector2(82, 88)
 			entity.Enable = true
 			entity.ButtonComponent.Enable = true
 			table.insert(view.SkillBoxButtons, entity.ButtonComponent)

@@ -69,16 +69,14 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 			run.environment.weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed,
 				run.dungeonId or "DUN_LOW_FOREST")
 		end
-		if run.environment.collapseActive == nil then
-			run.environment.collapseActive = run.environment.suddenCollapseTriggered == true
+		if run.environment.invasionActive == nil then
+			run.environment.invasionActive = run.environment.collapseActive == true
+				or run.environment.suddenCollapseTriggered == true
 		end
-		if run.environment.collapseHistory ~= nil then
-			local migratedCollapseHistory = {}
-			for _, collapseRow in ipairs(run.environment.collapseHistory or {}) do
-				table.insert(migratedCollapseHistory, collapseRow)
-			end
-			run.environment.collapseHistory = #migratedCollapseHistory > 0 and migratedCollapseHistory or nil
-		end
+		run.environment.collapseActive = nil
+		run.environment.suddenCollapseTriggered = nil
+		run.environment.suddenCollapseTurn = nil
+		run.environment.collapseHistory = nil
 		if run.environment.cooperationTrace ~= nil then
 			local migratedCooperationTrace = {}
 			for _, cooperationRow in ipairs(run.environment.cooperationTrace or {}) do

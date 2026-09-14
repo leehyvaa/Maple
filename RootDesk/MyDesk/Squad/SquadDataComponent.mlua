@@ -498,6 +498,16 @@ script SquadDataComponent extends Component
 			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED") then
 			return { ok = false, code = "SQUAD_MEMBER_COUNT", version = squad.version, mutated = false }
 		end
+		local seen = {}
+		for _, characterId in ipairs(memberIds) do
+			if seen[characterId] then
+				return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
+			end
+			seen[characterId] = true
+		end
+		if not self:ValidateRegularMemberIds(memberIds) then
+			return { ok = false, code = "SQUAD_MEMBER_COUNT", version = squad.version, mutated = false }
+		end
 		local currentMemberIds = squad.memberIds or {}
 		local unchanged = #currentMemberIds == #memberIds
 		if unchanged then
@@ -510,13 +520,6 @@ script SquadDataComponent extends Component
 		end
 		if unchanged then
 			return { ok = true, code = "OK", version = squad.version, mutated = false }
-		end
-		local seen = {}
-		for _, characterId in ipairs(memberIds) do
-			if seen[characterId] then
-				return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
-			end
-			seen[characterId] = true
 		end
 		for _, characterId in ipairs(memberIds) do
 			local eligibility = characterDataRows:GetEligibility(characterId, pendingJobs)

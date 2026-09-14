@@ -44,7 +44,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if dimStop ~= "" then
 			return dimStop
 		end
-		local hiddenStop = self:SupportHandleHiddenBossNode(run, party, node)
+		local hiddenStop = node.eroded == true and "" or self:SupportHandleHiddenBossNode(run, party, node)
 		if hiddenStop ~= "" then
 			return hiddenStop
 		end
@@ -121,9 +121,6 @@ script ManualExplorationNodeDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string SupportHandleDimensionalBossNode(table run, table party, table node)
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
-		if dimensional ~= nil and dimensional.nodeId == node.nodeId and dimensional.defeated == true then
-			return "NODE_CONSUMED"
-		end
 		if dimensional == nil or dimensional.active ~= true
 			or dimensional.nodeId ~= node.nodeId or dimensional.encounterState == "ENGAGED" then
 			return ""
@@ -132,7 +129,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		dimensional.engagedPartyId = party.partyId
 		dimensional.engagedTurn = run.turn
 		party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "DIMENSIONAL_BOSS", bossTier = "DIMENSIONAL",
-			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DIMENSIONAL_BOSS_REPEAT_REWARD_BP") or 20000 }
+			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"), eroded = true }
 		party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 			run, party, party.pendingNodeBattle)
 		if not Environment:IsPublishedPlay() then log("DE-GDD10 DIMENSIONAL_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId)) end
@@ -276,7 +273,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply + encounter.supplyDelta)))
 		party.trace = math.max(0, math.min(percentCap, party.trace + encounter.traceDelta))
 		if encounter.handlerKind == "MONSTER" then
-			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "MONSTER",
+			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "MONSTER", eroded = node.eroded == true,
 				repeatRewardBp = nodeState.lastClearPartyId == party.partyId
 					and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_REPEAT_REWARD_BP") or bpFull }
 			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
@@ -371,7 +368,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			local nodeState = run.nodeStates[pending.nodeId]
 			local defeatedCount = math.max(0, party.lastBattleMonsterDefeated or 0)
-			if pending.encounterKind == "MONSTER" and defeatedCount > 0 then
+			-- Invasion enemies award their authored fragment drops, without ordinary equipment rolls.
+			if pending.encounterKind == "MONSTER" and pending.eroded ~= true and defeatedCount > 0 then
 				local repeatClear = (pending.repeatRewardBp or bpFull) < bpFull
 				party.monsterRewardLedger = party.monsterRewardLedger or {}
 				table.insert(party.monsterRewardLedger, { nodeId = pending.nodeId, turn = run.turn,
@@ -389,9 +387,11 @@ script ManualExplorationNodeDomainLogic extends Logic
 			nodeState.lastMonsterClearTurn = run.turn
 			nodeState.lastClearPartyId = party.partyId
 			party.lastBattleRewardBp = pending.repeatRewardBp or bpFull
+			if pending.eroded ~= true then
 			party.resourceScore = (party.resourceScore or 0)
 				+ math.floor(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_RESOURCE_SCORE")
 					* party.lastBattleRewardBp / bpFull)
+			end
 			if pending.encounterKind == "MONSTER" then
 				_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
 					pending.battleKey or "", "MONSTER_CLEAR")
@@ -405,8 +405,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 				run.resourceStages[pending.nodeId] = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
 				if not Environment:IsPublishedPlay() then log("DE-GDD10 RUINS_MONSTER_CLEARED_CONSUMED node=" .. tostring(pending.nodeId)) end
 			end
-			if pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
-				or pending.encounterKind == "ELITE" then
+			if pending.eroded ~= true and (pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
+				or pending.encounterKind == "ELITE") then
 				local itemBundle = _ManualRewardSummaryDomainLogic:BuildBattleResourceBundle(
 					party.lastBattleRewardBp, false)
 				_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)

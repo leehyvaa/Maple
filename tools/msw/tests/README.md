@@ -1,0 +1,211 @@
+# MSW 회귀 테스트
+
+테스트는 기능별 하위 폴더에 두고 [test_catalog.json](test_catalog.json)에서 기능과 실행 우선순위를 관리한다.
+이 목록은 실행기의 기준이다. 새 테스트가 분류에서 빠지거나 등록 파일이 사라지면 실행 전에 실패한다. `tests/` 안의 파일은 등록한 기능 폴더와 실제 위치가 다르거나 상위에 놓여 있어도 실행 전에 실패한다.
+
+```text
+tests/
+├─ storage/      저장·로그인
+├─ economy/      재화·장비·우편·보상
+├─ lifecycle/    시설·대원·스카우트
+├─ league/       리그·정산
+├─ exploration/  탐험·NPC·미니게임·전투
+├─ ui/           화면·로딩
+├─ tooling/      개발 도구 검사
+├─ maker/        Maker 검증 스니펫
+├─ README.md
+├─ test_catalog.json
+└─ run_architecture_review.cjs
+```
+
+2026-09-13 폴더 정리로 기존 `tests/<파일명>` 58개를 아래 목록의 기능 폴더로 이동했다.
+파일명은 유지하므로 과거 보고서·증거의 옛 경로는 아래 파일명 링크로 현재 위치를 찾는다.
+`Archive/`·`.ai-bridge/`와 원본 증거 JSON·로그의 경로·해시는 당시 기록으로 보존한다.
+경로 변경으로 생긴 해시 차이만으로 완료한 기능 검토를 다시 열지 않는다.
+기존 `tools/msw/`의 공통 검사 4개는 원래 위치에서 실행 목록에 계속 포함한다.
+
+## 무엇을 언제 실행하나
+
+| 선택 | 용도 | 실행 시점 |
+|---|---|---|
+| `core` | 데이터 유실·중복 지급/차감·로그인·정산 보호 | 저장·재화 공통 경로 변경 시, 출시 전 |
+| 기능 이름 | 해당 기능의 핵심·기능 검사 모두 | 해당 기능 수정 시 |
+| `tooling` | 구조·목록 생성·검사 도구 회귀 | 관련 도구 변경 시 |
+| `all` (기본값) | 등록된 호스트 자동 검사 전체 | 폭넓은 변경 후, 출시 전 |
+| `maker --list` | 수동 Maker 검증 목록 | 실제 엔진 검증 필요 시 |
+
+`core`는 빠른 맛보기 검사가 아니라 피해가 큰 실패를 우선 확인하는 묶음이다.
+기능 검사도 정상 동작을 보호하므로 삭제 대상이 아니다. 중요도와 검증 방식은 별개다.
+호스트 검사는 Maker 빌드·실제 저장·재접속 검증을 대신하지 않는다.
+
+## 실행 명령
+
+프로젝트 루트에서 실행한다. 다른 폴더에서 실행기의 절대 경로를 호출해도 프로젝트 루트를 기준으로 실행한다.
+
+```powershell
+# 핵심 데이터·재화 검사
+node tools/msw/tests/run_architecture_review.cjs --suite core
+
+# 시설·대원·스카우트 검사
+node tools/msw/tests/run_architecture_review.cjs --suite lifecycle
+
+# 호스트 자동 검사 전체 (기존 명령 유지, 실행 범위 확대)
+node tools/msw/tests/run_architecture_review.cjs
+
+# 실행 없이 대상과 목적 확인
+node tools/msw/tests/run_architecture_review.cjs --suite economy --list
+node tools/msw/tests/run_architecture_review.cjs --suite maker --list
+
+# 개별 검사
+python -B tools/msw/tests/lifecycle/scout_instant_deadline_regression.py
+node --test tools/msw/tests/tooling/architecture_extract.test.cjs
+```
+
+Python·Node와 기존 Lupa 의존성이 필요하다. Python 실행 파일은 `PYTHON` 환경변수,
+별도 의존성 폴더는 기존 `--lua-deps PATH` 옵션으로 지정한다.
+파일별 제한 시간은 180초다. 실패해도 다음 검사를 실행하고 마지막에 전체 결과와 실패 종료 코드를 반환한다.
+실행기 자체는 결과 파일을 생성하지 않고 표준 출력·오류로 내보낸다. 개별 검사의 임시 자료 처리 방식은 그대로다.
+Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시한다.
+`--suite maker` 단독 실행은 성공으로 처리하지 않으며 `--list` 사용을 안내한다.
+
+## 기능별 목록
+
+**핵심**은 `core`, **기능**은 해당 기능 변경 시, **도구**는 관련 도구 변경 시,
+**Maker**는 지정된 Maker MCP 실행 환경에서 검증한다는 뜻이다.
+
+
+### 저장·로그인·요청 수명 — `storage`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [active_run_integer_boundary_regression.py](storage/active_run_integer_boundary_regression.py) | 핵심 | 탐험 요청 정수 범위 |
+| [exploration_checkpoint_archive_regression.py](storage/exploration_checkpoint_archive_regression.py) | 핵심 | 자동 체크포인트·대형 정산 분할 저장과 복구 |
+| [bootstrap_load_retry_regression.py](storage/bootstrap_load_retry_regression.py) | 핵심 | 저장 데이터 로딩 재시도 |
+| [login_hook_failure_regression.py](storage/login_hook_failure_regression.py) | 핵심 | 로그인 중 실패 후 처리 중단 |
+| [persistence_architecture_regression.py](storage/persistence_architecture_regression.py) | 핵심 | 저장 경계와 요청 재시도 |
+| [review2_request_lifecycle_regression.py](storage/review2_request_lifecycle_regression.py) | 핵심 | 연결 종료와 대기 요청 정리 |
+| [security_hardening_regression.py](../security_hardening_regression.py) | 핵심 | 기존 보안 검사 |
+
+### 재화·장비·우편·목표 보상 — `economy`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [catalog_integer_boundary_regression.py](economy/catalog_integer_boundary_regression.py) | 핵심 | 재화·카탈로그 숫자 범위 |
+| [campaign_revoke_regression.py](economy/campaign_revoke_regression.py) | 핵심 | 전체 우편 철회와 조회 실패 |
+| [engraving_refine_regression.py](economy/engraving_refine_regression.py) | 핵심 | 정제 보호 비용 중복 차감 |
+| [engraving_inheritance_regression.py](economy/engraving_inheritance_regression.py) | 핵심 | 각인 전승 비용·저장 실패 복원 및 재시도 |
+| [inventory_dismantle_regression.py](economy/inventory_dismantle_regression.py) | 핵심 | 분해 보상 중복 지급 |
+| [mail_working_copy_regression.py](economy/mail_working_copy_regression.py) | 핵심 | 구형 우편 데이터 처리 |
+| [objective_claim_cache_regression.py](economy/objective_claim_cache_regression.py) | 핵심 | 보상 거절 후 상태와 재로딩 일치 |
+| [objective_claim_cycle_regression.py](economy/objective_claim_cycle_regression.py) | 핵심 | 일일·주간 목표 보상 초기화 |
+| [personal_mail_ack_regression.py](economy/personal_mail_ack_regression.py) | 핵심 | 개인 우편 배달 확인 재시도 |
+| [skill_fragment_exchange_regression.py](economy/skill_fragment_exchange_regression.py) | 핵심 | 스킬 조각 교환 비용·복구 |
+
+### 시설·대원·스카우트 — `lifecycle`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [expedition_profile_ticket_regression.py](lifecycle/expedition_profile_ticket_regression.py) | 핵심 | 프로필 변경권 차감·복구 |
+| [facility_upgrade_retry_regression.py](lifecycle/facility_upgrade_retry_regression.py) | 핵심 | 시설 업그레이드 재시도 비용 |
+| [injury_facility_completion_regression.py](lifecycle/injury_facility_completion_regression.py) | 핵심 | 치료·시설 완료와 대원 점유 |
+| [lifecycle_cancel_refund_regression.py](lifecycle/lifecycle_cancel_refund_regression.py) | 핵심 | 작업 취소 환불 |
+| [lifecycle_start_cost_binding_regression.py](lifecycle/lifecycle_start_cost_binding_regression.py) | 핵심 | 작업별 시작 비용 연결 |
+| [promotion_accelerator_deadline_regression.py](lifecycle/promotion_accelerator_deadline_regression.py) | 핵심 | 호환용 하위 로직의 승급 완료 시점 가속권 소모 회귀. 현행 Application은 FEATURE_DISABLED이며 사용·판매하지 않음 |
+| [retirement_auto_occupancy_regression.py](lifecycle/retirement_auto_occupancy_regression.py) | 핵심 | 자동 탐험 중 은퇴 제한 |
+| [promotion_auto_occupancy_regression.py](lifecycle/promotion_auto_occupancy_regression.py) | 핵심 | 자동 탐험 대원의 승급 점유·중복 시작·저장 실패 복원 |
+| [promotion_overflow_claim_regression.py](lifecycle/promotion_overflow_claim_regression.py) | 핵심 | 승급 초과 XP 이월·레벨업 선택·숙련도 보존·수령 실패 복원 |
+| [retirement_claim_retry_regression.py](lifecycle/retirement_claim_retry_regression.py) | 핵심 | 은퇴 보상 재수령 |
+| [scout_instant_deadline_regression.py](lifecycle/scout_instant_deadline_regression.py) | 핵심 | 스카우트 완료 시점의 티켓 소모 |
+| [scout_instant_job_binding_regression.py](lifecycle/scout_instant_job_binding_regression.py) | 핵심 | 즉시완료 요청의 작업별 연결 |
+| [character_loyalty_regression.py](lifecycle/character_loyalty_regression.py) | 기능 | 충성도 이전·정리와 탐험 입력 |
+| [growth_settlement_review_regression.py](lifecycle/growth_settlement_review_regression.py) | 핵심 | 성장·분대 규칙 |
+
+### 리그·정산·재생 — `league`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [league_entry_recovery_regression.py](league/league_entry_recovery_regression.py) | 핵심 | 리그 입장 전 정산 복구 |
+| [league_transaction_review.py](league/league_transaction_review.py) | 핵심 | 리그 거래·정산 이력 |
+| [manual_claim_recovery_regression.py](league/manual_claim_recovery_regression.py) | 핵심 | 수동 탐험 수령·리그 복구 |
+| [review2_league_match_integrity.py](league/review2_league_match_integrity.py) | 핵심 | 경기와 정산 대상 일치 |
+| [champions_replay_review_regression.py](league/champions_replay_review_regression.py) | 기능 | 재생 지도 정보 유지 |
+
+### 탐험·NPC·미니게임·전투 — `exploration`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [abandon_run_experience_regression.py](exploration/abandon_run_experience_regression.py) | 핵심 | 탐험 포기 시 경험치 제외 |
+| [minigame_persistence_regression.py](exploration/minigame_persistence_regression.py) | 핵심 | 미니게임 결과 저장·재시도 |
+| [manual_command_response_regression.py](exploration/manual_command_response_regression.py) | 핵심 | 탐험 명령 응답·확정 전투 저장·재접속/중복 ACK |
+| [live_auto_checkpoint_regression.py](exploration/live_auto_checkpoint_regression.py) | 핵심 | 자동 행동 저장·전투 확인·수동 인계 |
+| [auto_decision_cache_regression.py](exploration/auto_decision_cache_regression.py) | 기능 | 이동·판단 캐시 수명 |
+| [dimensional_invasion_review_regression.py](exploration/dimensional_invasion_review_regression.py) | 핵심 | 차원 침략 보상·교환 규칙 |
+| [exploration_journal_regression.py](exploration/exploration_journal_regression.py) | 기능 | 탐험 기록·표시 갱신 |
+| [exploration_minigame_hazard_regression.py](exploration/exploration_minigame_hazard_regression.py) | 기능 | 미니게임 위험 판정·입력 |
+| [exploration_minigame_timing_regression.py](exploration/exploration_minigame_timing_regression.py) | 기능 | 자물쇠·채광 반복 타이밍 |
+| [gameplay_architecture_regression.py](exploration/gameplay_architecture_regression.py) | 핵심 | 공통 게임 동작 |
+| [gameplay_domain_review_combat_range_regression.py](exploration/gameplay_domain_review_combat_range_regression.py) | 기능 | 장착 무기의 전투 사거리 |
+| [gameplay_domain_review_exploration_projection_regression.py](exploration/gameplay_domain_review_exploration_projection_regression.py) | 기능 | 탐험 보스 체력 전달 |
+| [minigame_projection_regression.py](exploration/minigame_projection_regression.py) | 기능 | 미니게임 요청 정보 전달 |
+| [npc_command_normalization_regression.py](exploration/npc_command_normalization_regression.py) | 기능 | NPC 명령 의미 유지 |
+
+### 화면 상태·로딩 — `ui`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도 처리 |
+| [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
+| [ui_architecture_regression.py](ui/ui_architecture_regression.py) | 기능 | 화면 수명·상태 초기화 |
+| [ui_entry_loading_regression.py](ui/ui_entry_loading_regression.py) | 기능 | 화면 진입·자원 로딩 |
+| [ui_request_ownership_regression.py](ui/ui_request_ownership_regression.py) | 기능 | 화면 변경 전후 응답 소유권 |
+| [ui_review_regression.py](../ui_review_regression.py) | 기능 | 기존 화면 회귀 검사 |
+
+### 구조·검사 도구 — `tooling`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [architecture_extract.test.cjs](tooling/architecture_extract.test.cjs) | 도구 | 구조 추출 도구 |
+| [audit_workspace.test.cjs](tooling/audit_workspace.test.cjs) | 도구 | 워크스페이스 검사 도구 |
+| [equipment_motion_hierarchy.test.cjs](tooling/equipment_motion_hierarchy.test.cjs) | 도구 | 장비 모션 계층 검사 |
+| [loading_artwork_integrity.test.cjs](tooling/loading_artwork_integrity.test.cjs) | 도구 | 로딩 이미지 연결 무결성 |
+| [loading_catalog_generation.test.cjs](tooling/loading_catalog_generation.test.cjs) | 도구 | 로딩 목록 생성 |
+| [optimization_regression.py](../optimization_regression.py) | 도구 | 기존 최적화 회귀 검사 |
+| [architecture_contract_regression.cjs](../architecture_contract_regression.cjs) | 도구 | 기존 구조 계약 검사 |
+
+### Maker 실전 검증 — `maker`
+
+| 테스트 | 중요도 | 확인하는 내용 |
+|---|---|---|
+| [dimensional_invasion_content_runtime.lua](maker/dimensional_invasion_content_runtime.lua) | Maker | 차원 침략 콘텐츠 |
+| [dimensional_invasion_core_runtime.lua](maker/dimensional_invasion_core_runtime.lua) | Maker | 차원 침략 핵심 동작 |
+| [dimensional_invasion_review_runtime.lua](maker/dimensional_invasion_review_runtime.lua) | Maker | 차원 침략 검토 시나리오 |
+| [npc_command_normalization_runtime.lua](maker/npc_command_normalization_runtime.lua) | Maker | NPC 명령 실전 검증 |
+| [unstaged_change_review_runtime_20260913.lua](maker/unstaged_change_review_runtime_20260913.lua) | Maker | 2026-09-13 수정 검증 스니펫 |
+
+## 추가·통합 규칙
+
+2026-09-13 정리: `review2_relocation_activity_regression.py`는 삭제했다.
+검사 대상 `CheckCollapseIdleForcedRelocation`과 붕괴 강제 이동은 `7d01a941`에서 기획 폐기와 함께 제거됐다.
+이 테스트의 과거 본문은 Git 이력에 보존되며, 실패를 해결하려고 폐기된 게임 기능을 복원하지 않는다.
+보스 체력 전달 테스트는 실제 `CopyClientSafe` 의존 메서드를 함께 로드하도록,
+로딩 해상도 테스트는 현재 시작 화면의 네이티브 오버레이 대체 객체를 준비하도록 보완했다.
+두 테스트의 기존 동작 판정은 유지한다.
+
+- 새 회귀는 기존 검사에 같은 실패 조건이 있는지 먼저 확인한다.
+- 별도 파일이 필요하면 해당 기능 하위 폴더에 만들고 `test_catalog.json`에 기능·중요도·목적을 등록한 뒤 이 목록도 갱신한다. 테스트를 `tests/` 바로 아래에 새로 쌓지 않는다.
+- 핵심 검사의 중요도를 낮추거나 검사를 제거해 실행을 통과시키지 않는다. 실패 원인을 먼저 확인한다.
+- 같은 기능도 재시도·저장 실패·마감 시간처럼 실패 조건이 다르면 유지한다.
+- 경로 깊이와 테스트 간 import 의존성이 있으므로 이동·이름 변경 시 참조를 함께 확인한다.
+- Maker 스니펫은 각 파일의 전제·실행 측·격리/복구 절차를 읽고 실행한다. 과거 성공 기록은 새 실행 증거가 아니다.
+
+## 자료 보관 위치
+
+| 자료 | 위치 |
+|---|---|
+| 실행할 회귀 테스트·실행기·분류 목록 | 이 폴더 |
+| 비교 기준·재사용 입력·Maker 입력 스니펫 | `../fixtures/` |
+| 원인 조사·관측 도구 | [../probes/](../probes/README.md) |
+| 과거 실행 결과·Maker 로그·검토 근거 | [검토 증거 색인](../../../Docs/Operations/ReviewEvidence/README.md) |
+
+조사 결과 JSON·로그는 테스트 입력이 아니면 이 폴더에 추가하지 않는다.
+2026-09-13 증거 정리 이전 경로가 필요하면 증거 색인의 이전 경로 대응표를 확인한다.

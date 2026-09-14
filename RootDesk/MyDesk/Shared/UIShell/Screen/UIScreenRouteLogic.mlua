@@ -3,6 +3,16 @@ script UIScreenRouteLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Register(table handlers)
+		handlers.OPEN_MINIGAME_TEST = function(payloadJson)
+			if Environment:IsPublishedPlay() then return end
+			_UIScreenStateLogic:OpenExclusive("MINIGAME_TEST")
+			_MiniGameTestUILogic:Open()
+		end
+		handlers.START_MINIGAME_TEST = function(payloadJson)
+			if Environment:IsPublishedPlay() or _MiniGameTestUILogic.Preview == nil then return end
+			_UIScreenStateLogic:OpenExclusive("MINIGAME_TEST_RUN")
+			_MiniGameTestUILogic:StartPractice()
+		end
 		handlers.OPEN_LIVEOPS = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("LIVEOPS")
 			_LiveOpsEventBoardUILogic:Open()

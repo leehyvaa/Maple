@@ -14,8 +14,10 @@ script AccountLoginHookRegistryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean RunLogin(Entity owner)
+	method boolean RunLogin(Entity owner, any canContinue)
 		-- Check required hooks before side effects and snapshot a stable order for this login.
+		-- The caller owns readiness; keep storage and component dependencies outside this registry.
+		if type(canContinue) ~= "function" or not canContinue() then return false end
 		for _, hookId in ipairs(self.RequiredHookIds) do
 			if self.Hooks[hookId] == nil then
 				log_error("DE-ACCOUNT LOGIN_HOOK_MISSING id=" .. hookId)
@@ -34,6 +36,7 @@ script AccountLoginHookRegistryLogic extends Logic
 				log_error("DE-ACCOUNT LOGIN_HOOK_FAILED id=" .. hook.id)
 				return false
 			end
+			if not canContinue() then return false end
 		end
 		log("DE-ACCOUNT LOGIN_HOOKS_DONE count=" .. tostring(#ordered))
 		return true

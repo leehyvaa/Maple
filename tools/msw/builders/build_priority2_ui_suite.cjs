@@ -127,3 +127,5 @@ require("./build_objectives_ui.cjs").buildObjectivesUI();
 }
 
 console.log(JSON.stringify({ ok: true, suite: "priority2", uiCount: 6 }));
+
+require("./patch_home_popups.cjs").patchHomePopups();

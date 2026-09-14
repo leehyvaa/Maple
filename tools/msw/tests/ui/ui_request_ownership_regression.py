@@ -1,0 +1,654 @@
+"""Actual-body regressions for Headquarters/Maintenance request ownership interleavings.
+
+Run from the repository root with:
+    python tools/msw/tests/ui/ui_request_ownership_regression.py
+
+These execute authored mLua bodies through mlua_test_harness. They intentionally model
+late responses after route reset/reopen and synchronous bridge callbacks.
+"""
+
+from pathlib import Path
+import re
+import sys
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools" / "msw"))
+
+from mlua_test_harness import create_harness  # noqa: E402
+
+
+def load_authored_handler(harness, class_name, handler_name):
+    matches = list((ROOT / "RootDesk" / "MyDesk").rglob(class_name + ".mlua"))
+    assert len(matches) == 1, (class_name, matches)
+    text = matches[0].read_text(encoding="utf-8-sig")
+    found = re.search(
+        rf"^\thandler\s+{re.escape(handler_name)}\((.*?)\)[ \t]*\n(.*?)^\tend[ \t]*$",
+        text,
+        re.M | re.S,
+    )
+    assert found is not None, (class_name, handler_name)
+    params, body = found.groups()
+    names = [p.strip().split()[-1] for p in params.split(",") if p.strip()]
+
+    def assignment(match):
+        lhs, op, rhs = match.groups()
+        expression, sep, comment = rhs.partition("--")
+        ending = ""
+        if expression.rstrip().endswith(" end"):
+            expression = expression.rstrip()[:-4]
+            ending = " end"
+        return (
+            lhs
+            + " = "
+            + lhs
+            + " "
+            + op
+            + " ("
+            + expression.rstrip()
+            + ")"
+            + ending
+            + (" --" + comment if sep else "")
+        )
+
+    body = re.sub(
+        r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*([^\n]+)",
+        assignment,
+        body,
+    )
+    obj = harness.classes[class_name]
+    obj[handler_name] = harness.lua.eval(
+        "function(self"
+        + (", " + ", ".join(names) if names else "")
+        + ")\n"
+        + body
+        + "\nend"
+    )
+    return obj
+
+
+class UIRequestOwnershipRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.harness = create_harness()
+        self.lua = self.harness.lua
+        self.hq = self.harness.load_class(
+            "HeadquartersUILogic",
+            {"OnBeginPlay", "EnsureInitialized", "Open", "ResetSession", "HandleHeadquartersLeagueResult"},
+        )
+        load_authored_handler(self.harness, "HeadquartersUILogic", "OnHeadquartersRequestResult")
+        self.hq_lifecycle = self.harness.load_class(
+            "HeadquartersLifecycleSupportLogic",
+            {
+                "RegisterView",
+                "GetRegisteredView",
+                "SupportOnBeginPlay",
+                "SupportResetSession",
+                "SupportWireHeadquartersNavigation",
+            },
+        )
+        self.hq_league = self.harness.load_class(
+            "HeadquartersLeaguePresenterLogic", {"RefreshLeague", "RechargeTicket"}
+        )
+        self.hq_champions = self.harness.load_class(
+            "HeadquartersChampionsPresenterLogic", {"RegisterSeason", "JoinQueue", "SubmitRound", "EnsureRosterIds", "EncodeRosterJson"}
+        )
+        self.maintenance = self.harness.load_class("ExpeditionMaintenanceUILogic", {"Open", "ResetSession", "OnUpdate"})
+        load_authored_handler(self.harness, "ExpeditionMaintenanceUILogic", "OnMaintenanceRequestResult")
+        self.maintenance_lifecycle = self.harness.load_class(
+            "ExpeditionMaintenanceLifecycleSupportLogic",
+            {"GetRegisteredView", "SupportOpenReleaseQuote", "SupportConfirmRelease", "SupportCancelRelease", "SupportHandleCharacterActionResult", "SupportClose"},
+        )
+        self.maintenance_interaction = self.harness.load_class(
+            "ExpeditionMaintenanceInteractionSupportLogic", {"GetRegisteredView", "SupportOpen", "SupportResetSession"}
+        )
+        self.coordinator = self.harness.load_class(
+            "UIScreenCoordinatorLogic", {"SupportRegisterHubScreenHandlers"}
+        )
+        self.lua.execute(
+            """
+            _PresentationCopyCatalogLogic = { Text = function(self,key) return key end }
+            _IllustratedLoadingLogic = { Complete = function() end }
+            _FeatureClientLogic = { ApplySnapshot = function() end }
+            _HeadquartersLifecycleSupportLogic.ScheduleEntryWarmup = function() end
+            _HeadquartersNavigationSupportLogic = { RefreshResourceHud = function() end, Navigate = function() end }
+            _HeadquartersSettingsSupportLogic = { RefreshChrome = function() end }
+            _ExpeditionHeaderUILogic = { HeaderRoot = { Enable = false } }
+            _ExpeditionMaintenanceGridPresenterLogic = { ResetSession = function() end, SupportResetStorageMotion = function() end }
+            _ExpeditionMaintenanceActionControllerLogic = {
+                ConfirmPromotionAction = function() return false end,
+                TryAutoClaimPromotion = function() return false end
+            }
+            _ExpeditionMaintenanceRosterPolicyLogic = {
+                FindInstructor = function() return nil end
+            }
+            _test_decode_calls = 0
+            _test_hq_open_calls = 0
+            _test_feature_calls = 0
+            _test_feature_id = ''
+            _test_league_calls = 0
+            _test_league_id = ''
+            _test_recharge_id = ''
+            _test_champion_ids = {}
+            _test_quote_id = ''
+            _test_release_id = ''
+            _test_render_calls = 0
+            _test_navigation_calls = 0
+            _test_champion_side_effects = 0
+            _test_load_id = ''
+            """
+        )
+
+    def _event(self, action):
+        return self.lua.table_from(
+            {"Topic": "REQUEST_RESULT", "Action": action, "PayloadJson": "{}"}
+        )
+
+    def _prepare_internal_navigation(self):
+        self.harness.load_class("HeadquartersNavigationSupportLogic", {"Navigate", "Back"})
+        self.lua.execute("""
+            local view = _HeadquartersUILogic
+            view._T.hqReadIds, view._T.hqReadScreens = {}, {}
+            view._T.hqMutationIds, view._T.hqMutationScreens = {}, {}
+            view.ScreenEntities = {HOME={}, SETTINGS={}, CHAMPIONS={}}
+            view.CurrentScreen, view.History = 'CHAMPIONS', {}
+            view.ScreenRoot = {Enable=true}
+            view.LoadingSpinnerEntity = nil
+            view.HeaderText, view.StateText = {Entity={}}, {Entity={}}
+            view.CloseButton = {Entity={}}
+            view.LayoutSettingsChrome, view.RefreshSettingsScreen = function() end, function() end
+            view.EnsureInitialized = function() end
+            view.Navigate = function(self, screen, state, push)
+                _HeadquartersNavigationSupportLogic:Navigate(self, screen, state, push)
+            end
+            view.GetBridge = function() return {} end
+            view.RefreshResourceHud = function(self)
+                _test_home_refreshes = _test_home_refreshes + 1
+                _test_screen_at_request = self.CurrentScreen
+            end
+            view.RefreshLeague = function() end
+            _test_home_refreshes = 0
+            _HeadquartersLifecycleSupportLogic.ApplyFeatureVisibility = function() end
+            _UIScreenStateLogic = {SetProductSection=function() end}
+            _GameRequestBridgeSeasonLogic = {RequestGetConvenience=function() end}
+            _GameRequestBridgeFeatureLogic = {RequestGetPriority2Features=function() end}
+        """)
+        return self.hq
+
+    def test_internal_round_trip_invalidates_previous_champions_visit(self):
+        view = self._prepare_internal_navigation()
+        view._T.hqMutationIds.SubmitChampionsRound = "round-old-123"
+        view._T.hqMutationScreens.SubmitChampionsRound = "CHAMPIONS"
+        view._T.hqReadIds.GetSeason = "season-old-123"
+        view._T.hqReadScreens.GetSeason = "CHAMPIONS"
+        view._T.hqReadIds.GetPriority2Features = "features-current"
+        view._T.hqReadScreens.GetPriority2Features = ""
+        view.Navigate(view, "HOME", "CONTENT", False)
+        view.Navigate(view, "CHAMPIONS", "CONTENT", True)
+        self.assertIsNone(view._T.hqMutationIds.SubmitChampionsRound)
+        self.assertIsNone(view._T.hqReadIds.GetSeason)
+        self.assertEqual("features-current", view._T.hqReadIds.GetPriority2Features)
+
+    def test_internal_home_return_refreshes_after_establishing_screen_ownership(self):
+        view = self._prepare_internal_navigation()
+        view.Open(view, "HOME")
+        self.assertEqual("HOME", self.lua.globals()._test_screen_at_request)
+        self.assertEqual(1, self.lua.globals()._test_home_refreshes)
+        view.Navigate(view, "SETTINGS", "CONTENT", True)
+        navigation = self.harness.classes["HeadquartersNavigationSupportLogic"]
+        navigation.Back(navigation, view)
+        self.assertEqual("HOME", view.CurrentScreen)
+        self.assertEqual(2, self.lua.globals()._test_home_refreshes)
+
+    def test_startup_onbeginplay_plus_home_open_issues_one_feature_request(self):
+        view = self.hq
+        view._T.hqReadIds = self.lua.table()
+        view._T.hqReadScreens = self.lua.table()
+        view.ScreenRoot = self.lua.table_from({"Enable": False})
+        view.ScreenEntities = None
+        view.Handlers = None
+        view.History = self.lua.table()
+        bridge = self.lua.table()
+        self.lua.globals()._test_hq_bridge = bridge
+        view.GetBridge = self.lua.eval("function() return _test_hq_bridge end")
+        view.Navigate = self.lua.eval("function(self,screen) self.CurrentScreen=screen end")
+        view.RefreshResourceHud = self.lua.eval("function() end")
+        view.RefreshLeague = self.lua.eval("function() end")
+        lifecycle = self.hq_lifecycle
+        lifecycle.RegisteredViews = self.lua.table()
+        self.lua.execute(
+            """
+            _HeadquartersUIViewBindingLogic = { Bind = function() end }
+            _HeadquartersLifecycleSupportLogic.SupportInitializeHeadquartersView = function(self,view)
+                view.ScreenEntities = { HOME = {} }
+                view.Handlers = { featureRoutes = {} }
+            end
+            _HeadquartersLifecycleSupportLogic.SupportWireHeadquartersAlliance = function() end
+            _HeadquartersLifecycleSupportLogic.SupportWireHeadquartersChampions = function() end
+            _HeadquartersLifecycleSupportLogic.SupportWireHeadquartersLeague = function() end
+            _HeadquartersLifecycleSupportLogic.SupportWireHeadquartersSettings = function() end
+            _EntityService = { GetEntityByPath = function() return nil end }
+            _GameRequestBridgeFeatureLogic = {
+                RequestGetPriority2Features = function(self,owner,requestId)
+                    _test_feature_calls = _test_feature_calls + 1
+                    _test_feature_id = requestId
+                end
+            }
+            _GameRequestBridgeSeasonLogic = { RequestGetConvenience = function() end }
+            local function button()
+                local entity = { Enable = true }
+                entity.ConnectEvent = function(self,event,callback) return {} end
+                return { Entity = entity }
+            end
+            _HeadquartersUILogic.CloseButton = button()
+            _HeadquartersUILogic.ManagementButton = button()
+            _HeadquartersUILogic.ManualButton = button()
+            _HeadquartersUILogic.TransferMarketButton = button()
+            _HeadquartersUILogic.ShopButton = button()
+            _HeadquartersUILogic.MailboxButton = button()
+            _HeadquartersUILogic.HistoryButton = button()
+            _HeadquartersUILogic.OperationsButton = button()
+            _HeadquartersUILogic.ReportPreviousButton = button()
+            _HeadquartersUILogic.ReportNextButton = button()
+            _HeadquartersUILogic.Back = function() end
+            _HeadquartersUILogic.OpenHistory = function() end
+            _HeadquartersUILogic.ReportPrevious = function() end
+            _HeadquartersUILogic.ReportNext = function() end
+            """
+        )
+
+        view.OnBeginPlay(view)
+        view.Open(view, "HOME")
+
+        self.assertEqual(self.lua.globals()._test_feature_calls, 1)
+        self.assertEqual(view._T.hqReadIds.GetPriority2Features, self.lua.globals()._test_feature_id)
+
+    def test_restored_product_home_underlay_reopens_hq_after_state_restore(self):
+        handlers = self.lua.table()
+        coordinator = self.coordinator
+        self.lua.execute(
+            """
+            _UIScreenStateLogic = {
+                restored = false,
+                RestoreProductHomeUnderlay = function(self) self.restored = true return true end,
+                OpenExclusive = function() error('must not open exclusive on restore') end
+            }
+            _HeadquartersUILogic = {
+                Open = function(self,screen)
+                    assert(_UIScreenStateLogic.restored == true)
+                    assert(screen == 'HOME')
+                    _test_hq_open_calls = _test_hq_open_calls + 1
+                end
+            }
+            """
+        )
+        coordinator.SupportRegisterHubScreenHandlers(coordinator, handlers)
+        handlers.OPEN_PRODUCT_HOME("")
+        self.assertEqual(self.lua.globals()._test_hq_open_calls, 1)
+
+    def test_hq_league_read_and_recharge_are_correlated_and_consumed_once(self):
+        view = self.hq
+        bridge = self.lua.table()
+        self.lua.globals()._test_hq_bridge = bridge
+        view.GetBridge = self.lua.eval("function() return _test_hq_bridge end")
+        view.SetState = self.lua.eval("function() end")
+        view.ScreenRoot = self.lua.table_from({"Enable": True})
+        view.CurrentScreen = "HOME"
+        view._T.hqReadIds = self.lua.table()
+        view._T.hqReadScreens = self.lua.table()
+        view._T.hqMutationIds = self.lua.table()
+        self.lua.execute(
+            """
+            _GameRequestBridgeLeagueLogic = {
+                RequestGetLeague = function(self,owner,id) _test_league_calls=_test_league_calls+1; _test_league_id=id end,
+                RequestRechargeLeagueTicket = function(self,owner,id) _test_recharge_id=id end
+            }
+            _UIPresentationEventBusLogic = {
+                DecodePresentationEnvelope = function(topic,action,payload,expected)
+                    return _test_envelope
+                end,
+                DecodeObject = function(self,payload,operation)
+                    _test_decode_calls = _test_decode_calls + 1
+                    return { league = { hasSeason = false } }
+                end
+            }
+            _UIScreenStateLogic = {
+                Navigate = function(self,action,payload) _test_navigation_calls=_test_navigation_calls+1 end
+            }
+            _HeadquartersLeaguePresenterLogic.RenderLeagueResult = function()
+                _test_render_calls=_test_render_calls+1
+                _UIScreenStateLogic:Navigate('OPEN_EXPEDITION_PROFILE','')
+            end
+            """
+        )
+
+        self.hq_league.RefreshLeague(self.hq_league, view)
+        read_id = self.lua.globals()._test_league_id
+        self.assertEqual(view._T.hqReadIds.GetLeague, read_id)
+        self.assertEqual(view._T.hqReadScreens.GetLeague, "HOME")
+
+        # The exact matching read is obsolete once an internal child owns the visible content.
+        # Without screen ownership this reaches RenderLeague and can trigger the first-profile route.
+        view.CurrentScreen = "SETTINGS"
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": read_id}
+        )
+        view.OnHeadquartersRequestResult(view, self._event("GetLeague"))
+        self.assertIsNone(view._T.hqReadIds.GetLeague)
+        self.assertEqual(self.lua.globals()._test_decode_calls, 0)
+        self.assertEqual(self.lua.globals()._test_render_calls, 0)
+        self.assertEqual(self.lua.globals()._test_navigation_calls, 0)
+
+        # A fresh HOME request still applies exactly once.
+        view.CurrentScreen = "HOME"
+        self.hq_league.RefreshLeague(self.hq_league, view)
+        current_id = self.lua.globals()._test_league_id
+        self.assertNotEqual(current_id, read_id)
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": current_id}
+        )
+        view.OnHeadquartersRequestResult(view, self._event("GetLeague"))
+        self.assertIsNone(view._T.hqReadIds.GetLeague)
+        self.assertEqual(self.lua.globals()._test_render_calls, 1)
+        self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
+        view.OnHeadquartersRequestResult(view, self._event("GetLeague"))
+        self.assertEqual(self.lua.globals()._test_render_calls, 1)
+        self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
+
+        self.hq_league.RechargeTicket(self.hq_league, view)
+        mutation_id = self.lua.globals()._test_recharge_id
+        self.assertEqual(view._T.hqMutationIds.RechargeLeagueTicket, mutation_id)
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": False, "code": "TEMP", "payloadJson": "", "clientActionId": mutation_id}
+        )
+        view.FormatErrorMessage = self.lua.eval("function() return 'error' end")
+        view.OnHeadquartersRequestResult(view, self._event("RechargeLeagueTicket"))
+        self.assertIsNone(view._T.hqMutationIds.RechargeLeagueTicket)
+        previous = self.lua.globals()._test_render_calls
+        view.OnHeadquartersRequestResult(view, self._event("RechargeLeagueTicket"))
+        self.assertEqual(self.lua.globals()._test_render_calls, previous)
+
+    def test_hq_champion_mutation_ids_are_owned_before_dispatch_and_reset_invalidates(self):
+        view = self.hq
+        bridge = self.lua.table()
+        self.lua.globals()._test_hq_bridge = bridge
+        view.GetBridge = self.lua.eval("function() return _test_hq_bridge end")
+        view.SetState = self.lua.eval("function() end")
+        view.GetSeason = self.lua.eval("function() return {playerMatch={matchId='m',roundIndex=1}} end")
+        view.SelectedLeague = "TRACK_A"
+        view._T.hqMutationIds = self.lua.table()
+        view.ChampionsRosterIds = self.lua.table_from(
+            ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"]
+        )
+        self.lua.execute(
+            """
+            _StrategyPlanSelectionLogic = { EncodeChampionsSubmitJson = function() return '{}' end }
+            _GameRequestBridgeSeasonLogic = {
+                RequestRegisterChampionsRoster = function(self,owner,league,roster,id)
+                    assert(_HeadquartersUILogic._T.hqMutationIds.RegisterSeason == id)
+                    _test_champion_ids.RegisterSeason = id
+                end,
+                RequestJoinChampionsQueue = function(self,owner,id)
+                    assert(_HeadquartersUILogic._T.hqMutationIds.JoinChampionsQueue == id)
+                    _test_champion_ids.JoinChampionsQueue = id
+                end,
+                RequestSubmitChampionsRound = function(self,owner,plan,id)
+                    assert(_HeadquartersUILogic._T.hqMutationIds.SubmitChampionsRound == id)
+                    _test_champion_ids.SubmitChampionsRound = id
+                end
+            }
+            """
+        )
+
+        self.hq_champions.RegisterSeason(self.hq_champions, view)
+        self.hq_champions.JoinQueue(self.hq_champions, view)
+        self.hq_champions.SubmitRound(self.hq_champions, view)
+        ids = self.lua.globals()._test_champion_ids
+        self.assertEqual(view._T.hqMutationIds.RegisterSeason, ids.RegisterSeason)
+        self.assertEqual(view._T.hqMutationIds.JoinChampionsQueue, ids.JoinChampionsQueue)
+        self.assertEqual(view._T.hqMutationIds.SubmitChampionsRound, ids.SubmitChampionsRound)
+        old_submit_id = str(ids.SubmitChampionsRound)
+
+        view.ScreenRoot = self.lua.table_from({"Enable": True})
+        view.FormatErrorMessage = self.lua.eval("function() return 'error' end")
+        self.lua.execute(
+            """
+            _UIScreenStateLogic = {
+                Navigate = function(self,action,payload) _test_navigation_calls=_test_navigation_calls+1 end
+            }
+            _UIPresentationEventBusLogic = {
+                DecodePresentationEnvelope = function() return _test_envelope end,
+                DecodeObject = function(self,payload,operation)
+                    _test_decode_calls=_test_decode_calls+1
+                    return { championshipJob = { jobId='late', result={ replay={} } } }
+                end
+            }
+            _HeadquartersUILogic.HandleHeadquartersSeasonResult = function(self,operation,result)
+                _test_champion_side_effects=_test_champion_side_effects+1
+                _UIScreenStateLogic:Navigate('OPEN_AUTO_REPLAY','{}')
+            end
+            """
+        )
+
+        # A matching mutation response from the CHAMPIONS visit must not execute after Back -> HOME.
+        view.CurrentScreen = "HOME"
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": old_submit_id}
+        )
+        view.OnHeadquartersRequestResult(view, self._event("SubmitChampionsRound"))
+        self.assertIsNone(view._T.hqMutationIds.SubmitChampionsRound)
+        self.assertEqual(self.lua.globals()._test_decode_calls, 0)
+        self.assertEqual(self.lua.globals()._test_champion_side_effects, 0)
+        self.assertEqual(self.lua.globals()._test_navigation_calls, 0)
+
+        # A newly submitted current CHAMPIONS response still applies exactly once.
+        view.CurrentScreen = "CHAMPIONS"
+        self.hq_champions.SubmitRound(self.hq_champions, view)
+        current_submit_id = self.lua.globals()._test_champion_ids.SubmitChampionsRound
+        self.assertNotEqual(current_submit_id, old_submit_id)
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": current_submit_id}
+        )
+        view.OnHeadquartersRequestResult(view, self._event("SubmitChampionsRound"))
+        self.assertEqual(self.lua.globals()._test_decode_calls, 1)
+        self.assertEqual(self.lua.globals()._test_champion_side_effects, 1)
+        self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
+        view.OnHeadquartersRequestResult(view, self._event("SubmitChampionsRound"))
+        self.assertEqual(self.lua.globals()._test_decode_calls, 1)
+        self.assertEqual(self.lua.globals()._test_champion_side_effects, 1)
+        self.assertEqual(self.lua.globals()._test_navigation_calls, 1)
+
+        # Matching failures consume their mutation ownership before error rendering as well.
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": False, "code": "TEMP", "payloadJson": "", "clientActionId": ids.RegisterSeason}
+        )
+        view.OnHeadquartersRequestResult(view, self._event("RegisterSeason"))
+        self.assertIsNone(view._T.hqMutationIds.RegisterSeason)
+        view.OnHeadquartersRequestResult(view, self._event("RegisterSeason"))
+        self.assertIsNone(view._T.hqMutationIds.RegisterSeason)
+
+        lifecycle = self.hq_lifecycle
+        lifecycle.RegisteredViews = self.lua.table_from({"default": view})
+        view._T.hqReadIds = self.lua.table()
+        view._T.hqReadScreens = self.lua.table()
+        view.Handlers = self.lua.table_from({"sentinel": "keep"})
+        lifecycle.SupportResetSession(lifecycle, "default")
+        self.assertIsNone(view._T.hqMutationIds.RegisterSeason)
+        self.assertIsNone(view._T.hqMutationIds.JoinChampionsQueue)
+        self.assertIsNone(view._T.hqMutationIds.SubmitChampionsRound)
+        self.assertEqual(view.Handlers.sentinel, "keep")
+
+    def test_maintenance_quote_and_mutation_ids_reject_previous_visit_and_consume_failure(self):
+        view = self.maintenance
+        lifecycle = self.maintenance_lifecycle
+        interaction = self.maintenance_interaction
+        lifecycle.RegisteredViews = self.lua.table_from({"default": view})
+        interaction.RegisteredViews = self.lua.table_from({"default": view})
+        view._T.maintenanceRequestIds = self.lua.table()
+        view._T.maintenanceLoadId = ""
+        view.ScreenRoot = self.lua.table_from({"Enable": True})
+        view.Bridge = self.lua.eval(
+            "{ RequestLoadCached=function(self,id,fresh) _test_load_id=id end }"
+        )
+        view.SelectedCharacterId = "character-new"
+        view.PendingReleaseVersion = 0
+        view.PendingCharacterAction = ""
+        view.ReleaseConfirm = self.lua.table_from({"Enable": False})
+        view.PromotionConfirmPopup = self.lua.table_from({"Enable": False})
+        view.ReleaseConfirmButton = self.lua.table_from({"Entity": self.lua.table_from({"Enable": True})})
+        view.ReleaseTitleText = self.lua.table_from({"Text": ""})
+        view.ReleaseQuoteText = self.lua.table_from({"Text": ""})
+        view.StatusText = self.lua.table_from({"Text": ""})
+        view.FindCharacter = self.lua.eval("function() return {characterId='character-new'} end")
+        view.Render = self.lua.eval("function() _test_render_calls=_test_render_calls+1 end")
+        view.SnapshotLoadSerial = 0
+        view.AvatarApplySerial = 0
+        view.AvatarSettleTimerId = 0
+        view.CharacterAvatar = None
+        self.lua.execute(
+            """
+            _GameRequestBridgeMarketLogic = {
+                RequestGetMarketReleaseQuote = function(self,owner,character,id)
+                    assert(_ExpeditionMaintenanceUILogic._T.maintenanceRequestIds.MarketReleaseQuote == id)
+                    _test_quote_id = id
+                end,
+                RequestReleaseCharacter = function(self,owner,character,version,id)
+                    assert(_ExpeditionMaintenanceUILogic._T.maintenanceRequestIds.ReleaseCharacter == id)
+                    _test_release_id = id
+                end
+            }
+            _UIPresentationEventBusLogic = {
+                DecodePresentationEnvelope = function() return _test_envelope end,
+                DecodeObject = function(self,payload,operation)
+                    _test_decode_calls=_test_decode_calls+1
+                    return { characterDataVersion=7, characterName='new', releasePayout=3, startPrice=4 }
+                end
+            }
+            """
+        )
+
+        lifecycle.SupportOpenReleaseQuote(lifecycle, "default")
+        quote_a = self.lua.globals()._test_quote_id
+        self.assertEqual(view._T.maintenanceRequestIds.MarketReleaseQuote, quote_a)
+
+        # Route reset must discard quote A and all visible release/promotion transient state.
+        view.PendingCharacterAction = "START_WAIT"
+        view.PendingReleaseVersion = 99
+        view.ReleaseConfirm.Enable = True
+        view.PromotionConfirmPopup.Enable = True
+        view.ResetSession(view)
+        self.assertIsNone(view._T.maintenanceRequestIds.MarketReleaseQuote)
+        self.assertEqual(view.PendingCharacterAction, "")
+        self.assertEqual(view.PendingReleaseVersion, 0)
+        self.assertFalse(view.ReleaseConfirm.Enable)
+        self.assertFalse(view.PromotionConfirmPopup.Enable)
+
+        view.Open(view)
+        view.OnUpdate(view, 0.016)
+        self.assertTrue(str(self.lua.globals()._test_load_id).startswith("ui-open-"))
+        view.SelectedCharacterId = "character-b"
+        view.FindCharacter = self.lua.eval("function() return {characterId='character-b'} end")
+        lifecycle.SupportOpenReleaseQuote(lifecycle, "default")
+        quote_b = self.lua.globals()._test_quote_id
+        self.assertNotEqual(quote_b, quote_a)
+        self.assertEqual(view._T.maintenanceRequestIds.MarketReleaseQuote, quote_b)
+
+        # Late quote A from the previous visit must not arm B's confirmation.
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": quote_a}
+        )
+        view.OnMaintenanceRequestResult(view, self._event("MarketReleaseQuote"))
+        self.assertEqual(view.PendingReleaseVersion, 0)
+        self.assertFalse(view.ReleaseConfirmButton.Entity.Enable)
+        self.assertEqual(self.lua.globals()._test_decode_calls, 0)
+
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": quote_b}
+        )
+        view.OnMaintenanceRequestResult(view, self._event("MarketReleaseQuote"))
+        self.assertEqual(view.PendingReleaseVersion, 7)
+        self.assertIsNone(view._T.maintenanceRequestIds.MarketReleaseQuote)
+        self.assertTrue(view.ReleaseConfirmButton.Entity.Enable)
+
+        # Same-visit cancel also invalidates only the obsolete quote ownership.
+        view.SelectedCharacterId = "character-c"
+        view.FindCharacter = self.lua.eval("function() return {characterId='character-c'} end")
+        lifecycle.SupportOpenReleaseQuote(lifecycle, "default")
+        canceled_quote = self.lua.globals()._test_quote_id
+        lifecycle.SupportCancelRelease(lifecycle, "default")
+        self.assertIsNone(view._T.maintenanceRequestIds.MarketReleaseQuote)
+        view.SelectedCharacterId = "character-d"
+        view.FindCharacter = self.lua.eval("function() return {characterId='character-d'} end")
+        lifecycle.SupportOpenReleaseQuote(lifecycle, "default")
+        current_quote = self.lua.globals()._test_quote_id
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": canceled_quote}
+        )
+        decode_before = self.lua.globals()._test_decode_calls
+        view.OnMaintenanceRequestResult(view, self._event("MarketReleaseQuote"))
+        self.assertEqual(view.PendingReleaseVersion, 0)
+        self.assertFalse(view.ReleaseConfirmButton.Entity.Enable)
+        self.assertEqual(self.lua.globals()._test_decode_calls, decode_before)
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": True, "code": "OK", "payloadJson": "{}", "clientActionId": current_quote}
+        )
+        view.OnMaintenanceRequestResult(view, self._event("MarketReleaseQuote"))
+        self.assertEqual(view.PendingReleaseVersion, 7)
+
+        lifecycle.SupportConfirmRelease(lifecycle, "default")
+        release_id = self.lua.globals()._test_release_id
+        self.assertEqual(view._T.maintenanceRequestIds.ReleaseCharacter, release_id)
+        lifecycle.SupportCancelRelease(lifecycle, "default")
+        # Canceling presentation must not pretend an already-dispatched mutation was canceled.
+        self.assertEqual(view._T.maintenanceRequestIds.ReleaseCharacter, release_id)
+        self.lua.globals()._test_envelope = self.lua.table_from(
+            {"ok": False, "code": "VERSION_CONFLICT", "payloadJson": "", "clientActionId": release_id}
+        )
+        view.OnMaintenanceRequestResult(view, self._event("ReleaseCharacter"))
+        self.assertIsNone(view._T.maintenanceRequestIds.ReleaseCharacter)
+        before = view.StatusText.Text
+        view.OnMaintenanceRequestResult(view, self._event("ReleaseCharacter"))
+        self.assertEqual(view.StatusText.Text, before)
+
+        view._T.maintenanceRequestIds.MarketReleaseQuote = "visit-old"
+        view._T.maintenanceRequestIds.ReleaseCharacter = "mutation-old"
+        view.PendingCharacterAction = "CLAIM_WAIT"
+        view.PendingReleaseVersion = 5
+        view.ReleaseConfirm.Enable = True
+        view.PromotionConfirmPopup.Enable = True
+        view.ResetSession(view)
+        self.assertIsNone(view._T.maintenanceRequestIds.MarketReleaseQuote)
+        self.assertIsNone(view._T.maintenanceRequestIds.ReleaseCharacter)
+        self.assertEqual(view.PendingCharacterAction, "")
+        self.assertEqual(view.PendingReleaseVersion, 0)
+        self.assertFalse(view.ReleaseConfirm.Enable)
+        self.assertFalse(view.PromotionConfirmPopup.Enable)
+
+        view._T.maintenanceRequestIds.MarketReleaseQuote = "visit-close"
+        view._T.maintenanceRequestIds.ReleaseCharacter = "mutation-close"
+        view.PendingCharacterAction = "RELEASE"
+        view.PendingReleaseVersion = 6
+        view.ReleaseConfirm.Enable = True
+        view.PromotionConfirmPopup.Enable = True
+        view.ReturnRoute = "PRODUCT_HOME"
+        view.SnapshotLoadSerial = 0
+        view.AvatarApplySerial = 0
+        view.AvatarSettleTimerId = 0
+        view.CharacterAvatar = None
+        self.lua.execute(
+            """
+            _ExpeditionMaintenanceInteractionSupportLogic.SupportCancelEquipmentConfirm = function() end
+            _UIScreenStateLogic = { Navigate = function() end }
+            """
+        )
+        lifecycle.SupportClose(lifecycle, "default")
+        self.assertIsNone(view._T.maintenanceRequestIds.MarketReleaseQuote)
+        self.assertIsNone(view._T.maintenanceRequestIds.ReleaseCharacter)
+        self.assertEqual(view.PendingCharacterAction, "")
+        self.assertEqual(view.PendingReleaseVersion, 0)
+        self.assertFalse(view.ReleaseConfirm.Enable)
+        self.assertFalse(view.PromotionConfirmPopup.Enable)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -35,6 +35,132 @@ script OperationsAdminUILogic extends Logic
 	property table CellBindings = {}
 	property table CellIndexes = {}
 	property integer SelectedIndex = 0
+	property table ExtraBindings = {}
+	property boolean ToggleValue = true
+	property table FieldLabels = {}
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FeatureName(string id)
+		local names = { LIVEOPS_ENABLED = true, EVENT_BOARD_ENABLED = true, GM_MESSAGE_ENABLED = true,
+			OBJECTIVES_ENABLED = true, GENERAL_MAIL_ENABLED = true, DIALOG_ENABLED = true, OPERATOR_CONSOLE_ENABLED = true }
+		return names[id] and self:Copy("flag_" .. id) or id
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		return _EntityService:GetEntityByPath("/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method TextGUIRendererInputComponent Field(integer index)
+		if index == 0 then return self.KeyInput end
+		if index == 1 then return self.ValueInput end
+		return self:Control("Content/Editor/Field" .. tostring(index)).TextGUIRendererInputComponent
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatDate(number utcMs)
+		return DateTime(math.floor(utcMs + DateTime(1970, 1, 1).Elapsed + 32400000)):ToFormattedString("yyyy-MM-dd HH:mm")
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ParseDate(string value)
+		if string.match(value, "^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d$") == nil then return -1 end
+		local ok, parsed = pcall(function() return DateTime(value, "yyyy-MM-dd HH:mm").Elapsed - DateTime(1970, 1, 1).Elapsed - 32400000 end)
+		if not ok or parsed < 0 then return -1 end
+		if self:FormatDate(parsed) ~= value then return -1 end
+		return parsed
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetToggle(boolean value)
+		self.ToggleValue = value
+		self:Control("Content/Editor/Toggle").TextGUIRendererComponent.Text = self:Copy(value and "on" or "off")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfigureForm()
+		local tab = self.CurrentTab
+		local labels = {}
+		if tab == "EVENT" then labels = {"event_id", "preview", "start", "end", "close", "enabled"}
+		elseif tab == "MESSAGE" then labels = {"message_id", "start", "end", "interval", "duration", "priority", "message_text"}
+		elseif tab == "FLAG" then labels = {"flag_id", "enabled"}
+		elseif tab == "MAIL" then labels = {"campaign_id", "template_id"} end
+		self.FieldLabels = labels
+		for i = 0, 6 do
+			local label = labels[i + 1]
+			self:Field(i).Entity.Enable = label ~= nil and label ~= "enabled"
+			self:Field(i).Text = ""
+			local title = self:Control("Content/Editor/Label" .. tostring(i))
+			title.Enable = label ~= nil
+			if label ~= nil then title.TextGUIRendererComponent.Text = self:Copy(label) end
+		end
+		local toggle = self:Control("Content/Editor/Toggle")
+		toggle.Enable = tab == "EVENT" or tab == "FLAG"
+		toggle.UITransformComponent.anchoredPosition = Vector2(150, tab == "EVENT" and -127 or 81)
+		self:SetToggle(true)
+		self.BodyText.Text = self:Copy("guide_" .. tab)
+		self.StatusText.Text = self:Copy("steps")
+		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
+		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
+		self.DeleteButton.Entity.Enable = false
+		self:Control("New").Enable = tab == "EVENT" or tab == "MESSAGE" or tab == "MAIL"
+		self:Control("New").TextGUIRendererComponent.Text = self:Copy("new_" .. tab)
+		self.ConfirmPopup.Enable = false
+		self.PendingCommand = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSelection()
+		for id, binding in pairs(self.CellBindings) do
+			local index = self.CellIndexes[id]
+			if isvalid(binding.entity) and index ~= nil then self:UpdateGridCell(index, binding.entity) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NewEntry()
+		self.SelectedIndex = 0
+		self:ConfigureForm()
+		local now = DateTime.UtcNow.Elapsed - DateTime(1970, 1, 1).Elapsed
+		if self.CurrentTab == "EVENT" then
+			self:Field(1).Text = self:FormatDate(now)
+			self:Field(2).Text = self:FormatDate(now)
+			self:Field(3).Text = self:FormatDate(now + 604800000)
+			self:Field(4).Text = self:FormatDate(now + 691200000)
+		elseif self.CurrentTab == "MESSAGE" then
+			self:Field(1).Text = self:FormatDate(now)
+			self:Field(2).Text = self:FormatDate(now + 86400000)
+			self:Field(3).Text = "300"
+			self:Field(4).Text = "8"
+			self:Field(5).Text = "1"
+		end
+		self:RefreshSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReviewCommand(string draft, string explanation)
+		self.PendingCommand = draft
+		self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n" .. self:Copy("review_note")
+		self.ConfirmPopup.Enable = true
+		log("DE-OPS REVIEW tab=" .. self.CurrentTab .. " draftReady=" .. tostring(draft ~= ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WireExtra(string path, string action)
+		local entity = self:Control(path)
+		local connection = entity:ConnectEvent(ButtonClickEvent, function()
+			if action == "NEW" then self:NewEntry()
+			elseif action == "TOGGLE" then self:SetToggle(not self.ToggleValue)
+			else self:ReviewCommand(action, self:Copy("test_" .. action)) end
+		end)
+		table.insert(self.ExtraBindings, { entity = entity, connection = connection })
+	end
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -58,6 +184,11 @@ script OperationsAdminUILogic extends Logic
 		self.Handlers.confirm = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmApply)
 		self.Handlers.cancel = self.CancelButton.Entity:ConnectEvent(ButtonClickEvent, function() self.ConfirmPopup.Enable = false end)
 		self.GridRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateGridCell(index, entity) end
+		self:WireExtra("New", "NEW")
+		self:WireExtra("Content/Editor/Toggle", "TOGGLE")
+		self:WireExtra("Intro", "intro")
+		self:WireExtra("Tutorial", "tutorialreset")
+		self:WireExtra("Invasion", "invasion")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -73,7 +204,7 @@ script OperationsAdminUILogic extends Logic
 		self.GridRows = {}
 		if tab == "EVENT" then
 			for _, item in ipairs(self.AdminSnapshot.events or {}) do table.insert(self.GridRows, {
-				label = item.eventId .. "  [" .. tostring(item.status) .. "]", key = item.eventId,
+				label = item.eventId .. " | " .. self:Copy(item.enabled and ("event_status_" .. tostring(item.status or 0)) or "off_short"), key = item.eventId,
 				value = tostring(item.previewUtcMs) .. "," .. tostring(item.startUtcMs) .. "," .. tostring(item.endUtcMs)
 					.. "," .. tostring(item.closeUtcMs) .. "," .. tostring(item.enabled),
 				detail = "UTC preview/start/end/close | revision=" .. tostring(self.AdminSnapshot.eventRevision or 0) }) end
@@ -85,35 +216,33 @@ script OperationsAdminUILogic extends Logic
 				detail = "UTC start/end | interval/show/priority/message | revision=" .. tostring(self.AdminSnapshot.announcementRevision or 0) }) end
 		elseif tab == "FLAG" then
 			for _, item in ipairs(self.AdminSnapshot.flags or {}) do table.insert(self.GridRows, {
-				label = item.flagId .. " = " .. tostring(item.value), key = item.flagId,
+				label = self:FeatureName(item.flagId) .. " | " .. self:Copy(tostring(item.value) == "true" and "on_short" or "off_short"), key = item.flagId,
 				value = tostring(item.value), detail = item.clientSync and "PUBLIC" or "SERVER_ONLY" }) end
 		elseif tab == "MAIL" then
 			for _, item in ipairs(self.AdminSnapshot.campaigns or {}) do table.insert(self.GridRows, {
-				label = item.campaignId .. "  " .. item.templateId, key = item.campaignId,
+				label = item.campaignId .. " | " .. self:Copy(item.revoked and "revoked" or "active"), key = item.campaignId,
 				value = item.templateId, revoked = item.revoked == true,
 				detail = item.revoked and "REVOKED" or "ACTIVE" }) end
 		elseif tab == "AUDIT" then
 			for _, item in ipairs(self.AdminSnapshot.audit or {}) do table.insert(self.GridRows, {
-				label = tostring(item.action) .. "  " .. tostring(item.code), key = "", value = "",
-				detail = tostring(item.atUtcMs) .. " | " .. tostring(item.target) .. " | " .. (item.ok and "OK" or "FAIL") }) end
+				label = self:Copy(item.ok and "success" or "failed") .. " | " .. tostring(item.action), key = "", value = "",
+				detail = self:FormatDate(item.atUtcMs or 0) .. " KST\n" .. tostring(item.action) .. " | " .. tostring(item.target) .. "\n" .. tostring(item.code) }) end
 		end
 		self.GridRecyclerEntity.RecycleScrollView:SetTotalCount(#self.GridRows, false)
-		self.KeyInput.Text = ""
-		self.ValueInput.Text = ""
-		self.BodyText.Text = tab == "AUDIT" and "Read-only audit overview" or "Select a server-authored row, then review the allowlisted command."
-		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
-		self.DeleteButton.Entity.Enable = tab == "EVENT" or tab == "MESSAGE" or tab == "MAIL"
+		self:ConfigureForm()
+		if #self.GridRows > 0 then self:SelectRow(1)
+		else self:NewEntry() self.StatusText.Text = self:Copy("empty_" .. tab) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PrepareDelete()
 		local row = self.GridRows[self.SelectedIndex]
-		if row == nil or (row.key or "") == "" then self.StatusText.Text = "SELECTION_REQUIRED" return end
+		if row == nil or (row.key or "") == "" then self.StatusText.Text = self:Copy("select_required") return end
 		if self.CurrentTab == "EVENT" then self.PendingCommand = "eventdelete " .. row.key
 		elseif self.CurrentTab == "MESSAGE" then self.PendingCommand = "messagedelete " .. row.key
 		elseif self.CurrentTab == "MAIL" and row.revoked ~= true then self.PendingCommand = "mailrevoke " .. row.key
-		else self.StatusText.Text = "DELETE_NOT_ALLOWED" return end
-		self.ConfirmPopup.Enable = true
+		else return end
+		self:ReviewCommand(self.PendingCommand, self:Copy("delete_" .. self.CurrentTab) .. "\n" .. row.key)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -128,38 +257,82 @@ script OperationsAdminUILogic extends Logic
 		end
 		local row = self.GridRows[index]
 		entity.Enable = row ~= nil
-		if row ~= nil then entity.TextGUIRendererComponent.Text = row.label end
+		if row ~= nil then entity.TextGUIRendererComponent.Text = (index == self.SelectedIndex and "> " or "") .. row.label end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectRow(integer index)
 		local row = self.GridRows[index]
 		if row == nil then return end
+		self:ConfigureForm()
 		self.SelectedIndex = index
 		self.KeyInput.Text = row.key or ""
-		self.ValueInput.Text = row.value or ""
-		self.BodyText.Text = row.detail or ""
+		if self.CurrentTab == "EVENT" or self.CurrentTab == "MESSAGE" then
+			local i = 1
+			local pattern = self.CurrentTab == "EVENT" and "[^,]+" or "[^|]+"
+			for part in string.gmatch(row.value, pattern) do
+				if self.CurrentTab == "EVENT" and i == 5 then self:SetToggle(part == "true")
+				elseif (self.CurrentTab == "EVENT" and i <= 4) or (self.CurrentTab == "MESSAGE" and i <= 2) then self:Field(i).Text = self:FormatDate(tonumber(part) or 0)
+				elseif i <= 6 then self:Field(i).Text = part end
+				i = i + 1
+			end
+		elseif self.CurrentTab == "FLAG" then self:SetToggle(row.value == "true")
+		elseif self.CurrentTab == "MAIL" then
+			self.ValueInput.Text = row.value
+			self.ApplyButton.Entity.Enable = false
+			self.BodyText.Text = self:Copy(row.revoked and "mail_revoked" or "mail_active")
+		else self.BodyText.Text = row.detail end
+		self.DeleteButton.Entity.Enable = self.CurrentTab == "EVENT" or self.CurrentTab == "MESSAGE" or (self.CurrentTab == "MAIL" and not row.revoked)
+		self.DeleteButton.Entity.TextGUIRendererComponent.Text = self:Copy(self.CurrentTab == "MAIL" and "revoke" or "delete")
+		self:RefreshSelection()
 	end
 
 	@ExecSpace("ClientOnly")
 	method string BuildCommandDraft()
-		local key, value = self.KeyInput.Text or "", self.ValueInput.Text or ""
-		if self.CurrentTab == "EVENT" and key ~= "" and value ~= "" then return "eventupsert " .. key .. " \"" .. value .. "\"" end
-		if self.CurrentTab == "MESSAGE" and key ~= "" and value ~= "" then return "messageupsert " .. key .. " \"" .. value .. "\"" end
-		if self.CurrentTab == "FLAG" and key ~= "" and value ~= "" then return "flag " .. key .. " " .. value end
-		if self.CurrentTab == "MAIL" and key ~= "" then
-			local selected = self.GridRows[self.SelectedIndex]
-			if selected ~= nil and selected.revoked ~= true then return "mailrevoke " .. key end
-			if value ~= "" then return "mailglobal " .. value .. " " .. key end
+		local key = self.KeyInput.Text or ""
+		self.StatusText.Text = self:Copy("invalid_id")
+		if string.match(key, "^[%w_%-%.]+$") == nil then return "" end
+		local tab = self.CurrentTab
+		if tab == "FLAG" then return "flag " .. key .. " " .. tostring(self.ToggleValue) end
+		if tab == "MAIL" then
+			local template = self.ValueInput.Text or ""
+			if self.SelectedIndex ~= 0 or string.match(template, "^[%w_%-%.]+$") == nil then return "" end
+			return "mailglobal " .. template .. " " .. key
 		end
-		return ""
+		if tab ~= "EVENT" and tab ~= "MESSAGE" then return "" end
+		local times = {}
+		for i = 1, (tab == "EVENT" and 4 or 2) do
+			local parsed = self:ParseDate(self:Field(i).Text or "")
+			if parsed < 0 then self.StatusText.Text = self:Copy(self.FieldLabels[i+1]) .. ": " .. self:Copy("invalid_date") return "" end
+			table.insert(times, parsed)
+		end
+		if tab == "EVENT" then
+			if times[1] > times[2] or times[2] >= times[3] or times[3] > times[4] then self.StatusText.Text = self:Copy("invalid_order") return "" end
+			return "eventupsert " .. key .. " \"" .. tostring(times[1]) .. "," .. tostring(times[2]) .. "," .. tostring(times[3]) .. "," .. tostring(times[4]) .. "," .. tostring(self.ToggleValue) .. "\""
+		end
+		if times[1] >= times[2] then self.StatusText.Text = self:Copy("invalid_order") return "" end
+		local numbers = {}
+		for i = 3, 5 do
+			local value = tonumber(self:Field(i).Text)
+			if value == nil or value ~= math.floor(value) or value < (i == 5 and 0 or 1) then self.StatusText.Text = self:Copy(self.FieldLabels[i+1]) .. ": " .. self:Copy("invalid_number") return "" end
+			table.insert(numbers, value)
+		end
+		local message = self:Field(6).Text or ""
+		if message == "" or string.find(message, '[|\\"\r\n]') ~= nil then self.StatusText.Text = self:Copy("invalid_message") return "" end
+		return "messageupsert " .. key .. " \"" .. tostring(times[1]) .. "|" .. tostring(times[2]) .. "|" .. tostring(numbers[1]) .. "|" .. tostring(numbers[2]) .. "|" .. tostring(numbers[3]) .. "|" .. message .. "\""
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PrepareApply()
 		self.PendingCommand = self:BuildCommandDraft()
-		if self.PendingCommand == "" then self.StatusText.Text = "ARGUMENT_INVALID" return end
-		self.ConfirmPopup.Enable = true
+		if self.PendingCommand == "" then return end
+		local summary = self:Copy("review_" .. self.CurrentTab)
+		for i, label in ipairs(self.FieldLabels) do
+			local value = label == "enabled" and self:Copy(self.ToggleValue and "on_short" or "off_short") or self:Field(i-1).Text
+			summary = summary .. "\n" .. self:Copy(label) .. ": " .. value
+		end
+		self.StatusText.Text = self:Copy("steps")
+		self:ReviewCommand(self.PendingCommand, summary)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -199,6 +372,9 @@ script OperationsAdminUILogic extends Logic
 	method void ResetSession()
 		-- Hides the operator modal without disconnecting lifetime handlers.
 		self.ScreenRoot.Enable = false
+		self.ConfirmPopup.Enable = false
+		self.PendingCommand = ""
+		self.AuthorizationRequestId = ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -220,6 +396,10 @@ script OperationsAdminUILogic extends Logic
 		end
 		self.CellBindings = {}
 		self.CellIndexes = {}
+		for _, binding in ipairs(self.ExtraBindings) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.ExtraBindings = {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -234,8 +414,14 @@ script OperationsAdminUILogic extends Logic
 		if payload == nil or payload.admin == nil then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
 		self.AdminSnapshot = payload.admin
 		self.AuthorizedCommandCandidates = payload.candidates or {}
+		local allowed = {}
+		for _, candidate in ipairs(self.AuthorizedCommandCandidates) do allowed[candidate.keyword] = true end
+		self:Control("Intro").Enable = allowed.intro == true
+		self:Control("Tutorial").Enable = allowed.tutorialreset == true
+		self:Control("Invasion").Enable = allowed.invasion == true
 		self.ScreenRoot.Enable = true
 		self:SelectTab("EVENT")
+		log("DE-OPS READY rows=" .. tostring(#self.GridRows))
 	end
 
 end

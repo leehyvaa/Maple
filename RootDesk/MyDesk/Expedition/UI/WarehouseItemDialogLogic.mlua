@@ -1,0 +1,256 @@
+@Logic
+script WarehouseItemDialogLogic extends Logic
+	property string Mode = ""
+	property string Stage = ""
+	property string Category = ""
+	property string TargetCharacterId = ""
+	property string PendingItemId = ""
+	property string PendingKind = ""
+	property table Rows = nil
+	property integer SelectedIndex = 0
+	property table Connections = nil
+	property table CellConnections = nil
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		return _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/ItemDialogs" .. (path ~= "" and ("/" .. path) or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		return _PresentationCopyCatalogLogic:Text("ui.warehouse.dialog." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Bind(Entity entity, any callback)
+		table.insert(self.Connections, {entity=entity,connection=entity:ConnectEvent(ButtonClickEvent,callback)})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Connections = {}
+		self.CellConnections = {}
+		self:Bind(self:Control("Picker/Window/Close"),function() self:Close() end)
+		self:Bind(self:Control("Picker/Dim"),function() self:Close() end)
+		self:Bind(self:Control("Picker/Window/Confirm"),function() self:ConfirmSelection() end)
+		self:Bind(self:Control("Picker/Window/Unequip"),function() self:Unequip() end)
+		self:Bind(self:Control("Confirm/Dim"),function() self:Back() end)
+		self:Bind(self:Control("Confirm/Window/Cancel"),function() self:Back() end)
+		self:Bind(self:Control("Confirm/Window/Confirm"),function() self:Commit() end)
+		for _, key in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
+			local category = key
+			local entity = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/Equipment" .. key)
+			self:Bind(entity,function() self:OpenEquipment(category) end)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.Stage = ""
+		self.Mode = ""
+		self.Rows = nil
+		self.PendingItemId = ""
+		self.PendingKind = ""
+		self.SelectedIndex = 0
+		local root = self:Control("")
+		if isvalid(root) then root.Enable = false end
+		for _, binding in pairs(self.CellConnections or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent,binding.connection) end
+		end
+		self.CellConnections = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Back()
+		if self.Stage == "" then return false end
+		if not self:Control("").EnabledInHierarchy then self:Close(); return false end
+		if self.Stage == "CONFIRM" then
+			self.Stage = "PICKER"
+			self:Control("Confirm").Enable = false
+			self:Control("Picker").Enable = true
+		else self:Close() end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenUse(table slot)
+		self:Close()
+		if slot == nil or _ExpeditionMaintenanceUILogic.Snapshot == nil then return end
+		self.Mode = "USE"
+		self.PendingItemId = slot.itemId or ""
+		self.PendingKind = slot.kind or ""
+		self.Category = _ExpeditionMaintenanceUILogic.StorageCategory
+		self.Rows = {}
+		for _, character in ipairs(_ExpeditionMaintenanceUILogic.Snapshot.characters or {}) do table.insert(self.Rows,character) end
+		self:ShowPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenEquipment(string category)
+		self:Close()
+		local view = _ExpeditionMaintenanceUILogic
+		if view.Snapshot == nil or view.SelectedCharacterId == "" then return end
+		self.Mode = "EQUIP"
+		self.Category = category
+		self.TargetCharacterId = view.SelectedCharacterId
+		self.Rows = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(view.Snapshot,self.TargetCharacterId,"",category,view.ItemIdsBySlot)
+		self:ShowPicker()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPicker()
+		self.Stage = "PICKER"
+		self:Control("").Enable = true
+		self:Control("Picker").Enable = true
+		self:Control("Confirm").Enable = false
+		local characterGrid = self:Control("Picker/Window/CharacterGrid")
+		local equipmentGrid = self:Control("Picker/Window/EquipmentGrid")
+		characterGrid.Enable = self.Mode == "USE"
+		equipmentGrid.Enable = self.Mode == "EQUIP"
+		local root = self.Mode == "USE" and characterGrid or equipmentGrid
+		local grid = root.GridViewComponent
+		grid.ItemEntity = root:GetChildByName("Template")
+		grid.OnRefresh = function(index,entity) self:RenderCell(index+1,entity) end
+		grid.TotalCount = #(self.Rows or {})
+		grid:Refresh(true,true)
+		self:Control("Picker/Window/Title").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("choose_character") or (self:Copy("choose_equipment") .. " · " .. _ExpeditionMaintenanceUILogic:SlotLabel(self.Category))
+		self:Control("Picker/Window/Confirm").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("confirm") or self:Copy("equip")
+		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = false
+		self:Control("Picker/Window/Unequip").Enable = self.Mode == "EQUIP"
+		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = #self.Rows == 0 and self:Copy("empty") or self:Copy("select")
+		log("DE-WAREHOUSE PICKER mode=" .. self.Mode .. " count=" .. tostring(#self.Rows))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCell(integer index, Entity entity)
+		local row = self.Rows ~= nil and self.Rows[index] or nil
+		if row == nil then entity.Enable = false; return end
+		entity.Enable = true
+		if self.Mode == "USE" then
+			_ExpeditionMaintenanceUILogic:SetTabVisual(entity.ButtonComponent,index == self.SelectedIndex)
+			entity:GetChildByName("Name").TextGUIRendererComponent.Text = _ExpeditionMaintenanceUILogic:CharacterDisplayName(row) .. " · Lv." .. tostring(row.level or 1)
+			_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(entity:GetChildByName("Avatar"),row,true)
+		else
+			row.selected = index == self.SelectedIndex
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity,row)
+		end
+		local key = tostring(entity.Id)
+		local previous = self.CellConnections[key]
+		if previous ~= nil and isvalid(previous.entity) then previous.entity:DisconnectEvent(ButtonClickEvent,previous.connection) end
+		self.CellConnections[key] = {entity=entity,connection=entity:ConnectEvent(ButtonClickEvent,function() self:Select(index) end)}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolveUseSlot()
+		local view = _ExpeditionMaintenanceUILogic
+		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(view.Snapshot,self.TargetCharacterId)
+		if character == nil then return nil end
+		local dto = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView(view.Snapshot,character,self.TargetCharacterId,view.SelectedItemId,self.Category)
+		for _, slot in ipairs(dto ~= nil and (dto.slots or {}) or {}) do
+			if slot.itemId == self.PendingItemId and slot.kind == self.PendingKind then return slot end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(integer index)
+		if self.Stage ~= "PICKER" or self.Rows[index] == nil then return end
+		local old = self.SelectedIndex
+		self.SelectedIndex = index
+		local row = self.Rows[index]
+		local status = ""
+		local allowed = true
+		if self.Mode == "USE" then
+			self.TargetCharacterId = row.characterId
+			local slot = self:ResolveUseSlot()
+			allowed = slot ~= nil and slot.usable == true
+			status = allowed and _ExpeditionMaintenanceUILogic:CharacterDisplayName(row) or (slot ~= nil and slot.disabledReason or self:Copy("unavailable"))
+		else
+			self.PendingItemId = row.itemId
+			local item = _ExpeditionMaintenanceUILogic.Snapshot.inventory.items[row.itemId]
+			status = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item)
+		end
+		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = allowed
+		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = status or self:Copy("unavailable")
+		local grid = self:Control(self.Mode == "USE" and "Picker/Window/CharacterGrid" or "Picker/Window/EquipmentGrid").GridViewComponent
+		if old > 0 then grid:RefreshIndex(old-1) end
+		grid:RefreshIndex(index-1)
+		log("DE-WAREHOUSE SELECT mode="..self.Mode.." index="..tostring(index).." allowed="..tostring(allowed))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmSelection()
+		if self.Stage ~= "PICKER" or self.SelectedIndex == 0 then return end
+		local view = _ExpeditionMaintenanceUILogic
+		local message = ""
+		if self.Mode == "USE" then
+			local slot = self:ResolveUseSlot()
+			if slot == nil or slot.usable ~= true then self:Select(self.SelectedIndex); return end
+			message = string.format(self:Copy("use_question"),view:CharacterNameById(self.TargetCharacterId),slot.name or self.PendingItemId)
+		else
+			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(view.Snapshot,self.PendingItemId)
+			if owner == "" or owner == self.TargetCharacterId then self:Commit(); return end
+			message = string.format(self:Copy("swap_question"),view:CharacterNameById(owner),view:CharacterNameById(self.TargetCharacterId))
+		end
+		self.Stage = "CONFIRM"
+		self:Control("Picker").Enable = false
+		self:Control("Confirm").Enable = true
+		self:Control("Confirm/Window/Message").TextGUIRendererComponent.Text = message
+		log("DE-WAREHOUSE CONFIRM_READY mode=" .. self.Mode .. " target=" .. self.TargetCharacterId .. " item=" .. self.PendingItemId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Commit()
+		if self.Stage == "" then return end
+		if self.Mode == "USE" and self.Stage ~= "CONFIRM" then return end
+		local view = _ExpeditionMaintenanceUILogic
+		local slot = self.Mode == "USE" and self:ResolveUseSlot() or nil
+		if self.Mode == "USE" and (slot == nil or slot.usable ~= true) then self:Back(); return end
+		local mode, target, itemId = self.Mode,self.TargetCharacterId,self.PendingItemId
+		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(view.Snapshot,target)
+		self:Close()
+		if mode == "USE" then
+			_ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(view.Bridge,view.Snapshot,character,target,view.SelectedItemId,slot,view.StatusText)
+		else
+			local item = view.Snapshot.inventory.items[itemId]
+			if item == nil then return end
+			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(view.Snapshot,itemId)
+			if owner ~= "" and owner ~= target then
+				_ExpeditionMaintenanceActionControllerLogic:SwapSelected(view.Bridge,view.Snapshot,target,itemId,view.StatusText)
+			else _ExpeditionMaintenanceActionControllerLogic:EquipSelected(view.Bridge,view.Snapshot,target,itemId,view.StatusText) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Unequip()
+		if self.Mode ~= "EQUIP" or self.Stage ~= "PICKER" then return end
+		local view = _ExpeditionMaintenanceUILogic
+		local target,category = self.TargetCharacterId,self.Category
+		self:Close()
+		_ExpeditionMaintenanceActionControllerLogic:UnequipSelected(view.Bridge,view.Snapshot,target,category,view.StatusText)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSlots()
+		local view = _ExpeditionMaintenanceUILogic
+		if view.Snapshot == nil or view.Snapshot.inventory == nil then return end
+		local equipped = (view.Snapshot.inventory.equippedByCharacter or {})[view.SelectedCharacterId] or {}
+		for _, category in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
+			local root = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/Equipment" .. category)
+			local id = equipped[string.lower(category)] or ""
+			local item = view.Snapshot.inventory.items[id]
+			root:GetChildByName("Plus").Enable = item == nil
+			local icon = root:GetChildByName("Icon")
+			icon.Enable = item ~= nil
+			if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Close()
+		for _, binding in ipairs(self.Connections or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent,binding.connection) end
+		end
+	end
+end

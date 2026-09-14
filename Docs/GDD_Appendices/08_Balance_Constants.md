@@ -126,15 +126,17 @@
 | `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
 | `숙련도 Lv1→Lv10 총비용` | 6,200 exp (= 숙련의 돌 62개) |
 | `숙련도 Lv10 powerBp / sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
-| 숙련의 돌 보급 상점가 | 원정 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
+| 숙련의 돌 보급 상점가 | 원정대 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
 | 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
-| 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 5 / 1개 (`CASH_ENGRAVING_CHAOS`) |
-| 마법각인 정제석 캐시 상점가 | 차원 결정 6 / 1개 (`CASH_ENGRAVING_REFINE`) |
+| 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 2 / 1개 (`CASH_ENGRAVING_CHAOS`) |
+| 마법각인 정제석 캐시 상점가 | 차원 결정 1 / 1개 (`CASH_ENGRAVING_REFINE`) |
+| `ENGRAVING_INHERIT_GOLD_COST` | 10,000 메소 / 장비 1회 계승 |
+| `CASH_STARTER_WEAPON` | 6,800 월드코인 / 차원 결정 170개 + Lv.7 무기 1개 선택, 계정당 평생 1회 |
 | `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 10,000 Meso (정제석 수치 하락 방지 보호 비용) |
 
 숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
 `SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
-상점가는 `ShopProductData`가 소유합니다. 관측된 환산비(원정 토큰 60 = 차원 결정 1)에 캐시 묶음
+상점가는 `ShopProductData`가 소유합니다. 관측된 환산비(원정대 토큰 60 = 차원 결정 1)에 캐시 묶음
 20% 할인을 적용한 값이고, 두 행 모두 `grantKind=ITEM`·`grantItemId=mastery_stone`입니다.
 
 ## 전투
@@ -313,7 +315,7 @@
 | 보스 실패 | 45% | 55% |
 | 던전 폐쇄 | 40% | 60% |
 
-## 수동·자동 탐험 에너지 / 즉시 자동 탐험
+## 수동·자동 탐험 에너지 / 행동 단위 자동 탐험
 
 소유: `PlayerResourceRuleData.csv` · `ResourceEconomyCatalogLogic`
 
@@ -324,7 +326,7 @@
 | `ENERGY_COST_PER_EXPEDITION` | 10 (STANDARD 수동·자동 시작 시 소비) |
 | `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% (PRACTICE는 에너지 미소비) |
 
-- 자동 탐험 시작 시 에너지 10을 소비하고 **즉시 시뮬레이션**한다(구 60초 DISPATCHED 대기 없음). 클라이언트는 리플레이 감상 → 정산 확인 → 원정 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다.
+- STANDARD 자동 탐험 시작 시 에너지 10을 소비하고 `RUNNING` 작업을 저장한다. 서버가 행동별 진행과 전투 결과를 저장한 뒤 클라이언트에 표시하며, 미확인 전투가 있으면 재생 확인을 기다린다. 탐험 종료·전투 확인 후 정산하고 탐험 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다. 예약 완료 시각이나 오프라인 누적 진행은 없다. 수동 전환은 같은 탐험을 인계하므로 에너지를 다시 소비하지 않으며, 신규 live 작업은 자동 취소 환불을 허용하지 않는다.
 
 ## 보급품
 
@@ -363,7 +365,9 @@
 | 평균 체력 20~24 | 80% |
 | 평균 체력 25 이상 | 70% |
 
-## 탈출/폐쇄/붕괴
+## 탈출/폐쇄/차원 침략
+
+차원 침략 수치는 ExplorationNumericRuleData가 소유합니다: INVASION_CHANCE_BP=100(탐험당 1%), INVASION_TRIGGER_TICK_RANGE=20, INVASION_EROSION_INTERVAL_TICKS=30, INVASION_MONSTER_STAT_BP=15000, INVASION_ELITE_CHANCE_BP=2000, INVASION_FRAGMENT_EXCHANGE_COST=100. MonsterDropData는 침략 몬스터 5%·파편 3/5/10/15개, 보스 차원 결정 1개 확정을 소유합니다. 보스 처치 후에도 침식은 지속됩니다.
 
 | 키 | 값 |
 |----|---:|
@@ -377,15 +381,8 @@
 | `CLOSURE_WARNING_TICKS_BEFORE` | 80 |
 | `CLOSURE_UNSTABLE_TICKS_BEFORE` | 40 |
 | `CLOSURE_UNSTABLE_SUPPLY_INCREASE` | +50% |
-| `DUNGEON_COLLAPSE_RATE_NORMAL` | 1% 이하 |
-| `COLLAPSE_IDLE_FORCE_MOVE_TICKS` | 30 (붕괴 중 미이동 정체 시 강제 무작위 이동) |
-| `COLLAPSE_MINING_RARE_CHANCE_MULTIPLIER` | 3 (붕괴 중 광산 채광 희귀 자원 확률 3배) |
-| `COLLAPSE_ESCAPE_EXP_MULTIPLIER` | 2 (붕괴 중 긴급 탈출 경험치 2배) |
-| `COLLAPSE_AI_COOP_BONUS` | +50%p |
-| `COLLAPSE_AI_COOP_MIN` | 80% |
-| `COLLAPSE_AI_COOP_MAX` | 95% |
 
-## 차원 보스 및 몬스터 팩 밸런스
+## 차원 침략자 및 몬스터 팩 밸런스
 
 | 키 | 값 | 설명 |
 |----|---:|------|
@@ -393,27 +390,18 @@
 | `DUNGEON_NORMAL_MONSTER_COUNT_MAX` | 4 | 평상시 일반 몬스터 노드 최대 등장 개체 수 (단일 종 팩) |
 | `DUNGEON_ELITE_MINION_COUNT_MIN` | 2 | 평상시 엘리트 노드 최소 일반 미니언 수 |
 | `DUNGEON_ELITE_MINION_COUNT_MAX` | 2 | 평상시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 2) |
-| `DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MIN` | 5 | 붕괴 시 일반 몬스터 노드 최소 등장 개체 수 |
-| `DUNGEON_COLLAPSE_NORMAL_MONSTER_COUNT_MAX` | 5 | 붕괴 시 일반 몬스터 노드 최대 등장 개체 수 (다품종 혼합 팩) |
-| `DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MIN` | 4 | 붕괴 시 엘리트 노드 최소 일반 미니언 수 |
-| `DUNGEON_COLLAPSE_ELITE_MINION_COUNT_MAX` | 4 | 붕괴 시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 4) |
-| `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 보스 HP 배율 (250%) |
-| `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 보스 물리 공격력 배율 (160%) |
-| `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 보스 마법 공격력 배율 (160%) |
-| `DIMENSIONAL_BOSS_DEFENSE_FLAT` | 12 | 차원 보스 방어력 고정 추가 |
-| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 보스 일반 마법 방어력(`resist`) 고정 추가. 4속성 저항과 별개 |
-| `DIMENSIONAL_BOSS_PHYSICAL_REDUCTION_BONUS_BP` | 1200 | 차원 보스 물리 피해감소 추가 (+12%p) |
-| `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 보스 마법 피해감소 추가 (+12%p) |
-| `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 보스 물리 관통 (+10%p) |
-| `DIMENSIONAL_BOSS_MAGIC_PENETRATION_BP` | 1000 | 차원 보스 마법 관통 (+10%p) |
-| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 1000 | 차원 보스 최대 회피 상한 (10%p) |
-| `DIMENSIONAL_BOSS_DODGE_BONUS_BP` | 500 | 차원 보스 회피 보너스 (+5%p) |
-| `DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP` | 8000 | 차원 보스 패턴 쿨다운 배율 (80%) |
-| `MANUAL_ITEM_DIMENSIONAL_BOSS_UNITS` | 40 | 차원 보스 처치 마나석 화물 기본 단위 |
-| `MANUAL_DIMENSIONAL_BOSS_RESOURCE_SCORE` | 416 | 차원 보스 처치 자원 기본 점수 |
-| `MANUAL_DIMENSIONAL_BOSS_RARE_RESOURCE` | 4 | 차원 보스 처치 희귀 자원 기본 개수 |
-| `MANUAL_DIMENSIONAL_BOSS_SKILL_STONE_BONUS_BP` | 4000 | 차원 보스 처치 스킬스톤 드롭 보너스 (+40%p) |
-| `MANUAL_DIMENSIONAL_BOSS_EQUIPMENT_BONUS_BP` | 4000 | 차원 보스 처치 장비 드롭 보너스 (+40%p) |
+| `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 침략자 HP 배율 (250%) |
+| `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 침략자 물리 공격력 배율 (160%) |
+| `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 침략자 마법 공격력 배율 (160%) |
+| `DIMENSIONAL_BOSS_DEFENSE_FLAT` | 12 | 차원 침략자 방어력 고정 추가 |
+| `DIMENSIONAL_BOSS_RESIST_FLAT` | 12 | 차원 침략자 일반 마법 방어력(`resist`) 고정 추가. 4속성 저항과 별개 |
+| `DIMENSIONAL_BOSS_PHYSICAL_REDUCTION_BONUS_BP` | 1200 | 차원 침략자 물리 피해감소 추가 (+12%p) |
+| `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 침략자 마법 피해감소 추가 (+12%p) |
+| `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 침략자 물리 관통 (+10%p) |
+| `DIMENSIONAL_BOSS_MAGIC_PENETRATION_BP` | 1000 | 차원 침략자 마법 관통 (+10%p) |
+| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 1000 | 차원 침략자 최대 회피 상한 (10%p) |
+| `DIMENSIONAL_BOSS_DODGE_BONUS_BP` | 500 | 차원 침략자 회피 보너스 (+5%p) |
+| `DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP` | 8000 | 차원 침략자 패턴 쿨다운 배율 (80%) |
 
 ## 던전 테마
 
@@ -462,8 +450,6 @@
 | 수동 탐험 평균 보상 우위 | 자동 대비 5~15% | 미니게임 배율·위험 선택 보상 |
 | 같은 레벨 무속성 무기 30초 평타 DPS 편차 | 15% 이하 | 무기 기본 공격력 우선 조정 |
 | 자연 회복 기준 정상 보상 공급 | 수동·자동 합계 하루 24회분 | 에너지 240/일, 탐험당 10; 회복 상한 손실 제외 |
-| 2차 승급 인장 6개 | 중급 보스 약 9~14회 | 40% 드롭과 2실패 보호 확인 |
-| 3차 승급 초월 핵 3개 | 상급 보스 약 14~20회 | 12% 드롭과 7실패 보호 확인 |
 
 
 ### 조정 금지 원칙

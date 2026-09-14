@@ -35,7 +35,10 @@ script SettlementLogic extends Logic
 				promotion_seal = 0, ascension_core = 0 } }
 			end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
-		local retainedBp = party ~= nil and (party.retainedRewardBp or reward.retainedBp) or reward.retainedBp
+		local manual = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run or nil)
+		if manual ~= nil then _DimensionalInvasionDomainLogic:ApplyFailureLoss(manual, party) end
+		local retainedBp = party ~= nil and party.invasionCargoLost == true and 0
+			or (party ~= nil and (party.retainedRewardBp or reward.retainedBp) or reward.retainedBp)
 		local explorationScore = party ~= nil and (party.resourceScore or 0) or 0
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local goldBonusBp = 0
@@ -116,37 +119,18 @@ script SettlementLogic extends Logic
 			result.rare_resource = math.floor(math.max(0,
 				recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
 		end
+		result.dimension_crystal_fragment = math.floor(math.max(0, recovered.dimension_crystal_fragment or 0) * retainedBp / basisPoints)
+		result.dimension_crystal = math.floor(math.max(0, recovered.dimension_crystal or 0) * retainedBp / basisPoints)
 		result.expedition_token = math.floor(math.max(0,
 			recovered.expedition_token or 0) * retainedBp / basisPoints)
-		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
-			and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
-		-- Boss contribution drops require escaping AFTER the boss died. ForfeitBossContributionOnExit
-		-- zeroes contributionBp on an earlier exit, and the flag keeps that decision auditable here.
-		local contributionBp = party.bossContributionForfeited == true and 0 or (party.bossContributionBp or 0)
-		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true)
-			and contributionBp >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP") then
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-promotion-seal", basisPoints)
-				< gradeRule.promotionSealChanceBp
-				and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal") then
-				result.promotion_seal = 1
-			end
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-promotion-seal-extra", basisPoints)
-				< gradeRule.extraPromotionSealChanceBp
-				and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal-extra") then
-				result.promotion_seal += 1
-			end
-			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-ascension-core", basisPoints)
-				< gradeRule.ascensionCoreChanceBp
-				and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, "boss-ascension-core") then
-				result.ascension_core = 1
-			end
-		end
+		-- Promotion uses dungeon-farmed materials; legacy seals and cores no longer drop.
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeCargoExperience(table run, table cargo, table party)
-		-- Performs compute cargo experience within the script's declared authority.
+		-- Abandoning an expedition forfeits all character XP, including already defeated bosses.
+		if party ~= nil and party.exitCause == "ABANDON_RUN" then return 0 end
 		local wallet = cargo.walletRewards or {}
 		local resourceWeights = _ResourceEconomyCatalogLogic:GetSettlementJson("RESOURCE_EXP_WEIGHTS") or {}
 		local equipmentExp = _ResourceEconomyCatalogLogic:GetSettlementJson("EQUIPMENT_EXP_BY_LEVEL") or {}
@@ -181,11 +165,16 @@ script SettlementLogic extends Logic
 			and run.autoSimulation.run ~= nil
 			and run.autoSimulation.run.environment
 			or nil)
+		-- A roaming invader can be killed by a rival. Only its recorded killer earns that tier's XP;
+		-- do not overwrite the independent shared-boss contribution used for ordinary boss loot.
+		local ownDimensionalKill = environment ~= nil and environment.dimensionalBossDefeated == true
+			and environment.dimensionalBoss ~= nil and party ~= nil and (party.partyId or "") ~= ""
+			and environment.dimensionalBoss.defeatedByPartyId == party.partyId
 		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true
-			or environment.dimensionalBossDefeated == true) then
+			or ownDimensionalKill) then
 			local grade = run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
 				or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOWER"))
-			local tier = environment.dimensionalBossDefeated == true
+			local tier = ownDimensionalKill
 				and "DIMENSIONAL"
 				or (environment.hiddenBossDefeated == true
 				and "HIDDEN"
@@ -193,7 +182,8 @@ script SettlementLogic extends Logic
 				and "EMPOWERED"
 				or "STANDARD"))
 			local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
-			local contributionBp = party ~= nil and (party.bossContributionBp
+			local contributionBp = ownDimensionalKill and _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+				or party ~= nil and (party.bossContributionBp
 				or _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")) or 0
 			local contributionRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_EXP_RATE_BANDS",
 				contributionBp)
@@ -202,10 +192,6 @@ script SettlementLogic extends Logic
 				or (tier == "HIDDEN" and gradeRule.bossExpHidden
 				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard))) or 0
 			experience += math.floor((bossValue * contributionRateBp + math.floor(basisPoints / 2)) / basisPoints)
-		end
-		if party ~= nil and party.exitCause == "EMERGENCY_ESCAPE" and environment ~= nil and environment.collapseActive == true then
-			local escapeExpMultiplier = _ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_ESCAPE_EXP_MULTIPLIER") or 2
-			experience = experience * escapeExpMultiplier
 		end
 		return math.max(0, experience)
 	end

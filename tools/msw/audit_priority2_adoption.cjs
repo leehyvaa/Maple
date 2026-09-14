@@ -200,10 +200,10 @@ for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OP
 if (!coordinator.includes("_UIScreenRouteLogic:Register") || !coordinator.includes("_UIScreenSessionResetLogic:TryResetCurrent")) failures.push("UI_COORDINATOR_DELEGATION_MISSING");
 const headquarters = UIBuilder.read("ui/HeadquartersUI.ui");
 const headquartersLifecycle = read("RootDesk/MyDesk/Expedition/UI/HeadquartersLifecycleSupportLogic.mlua");
-for (const entry of ["LiveOpsButton", "ObjectivesButton", "GuideButton", "AdminButton"]) {
+for (const entry of ["LiveOpsButton", "ObjectivesButton", "AdminButton"]) {
   if (!headquarters.listEntities().some((entity) => entity.path.endsWith(`/Window/${entry}`))) failures.push(`PRODUCT_ENTRY_MISSING:${entry}`);
 }
-for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_DIALOG", "OPEN_OPERATIONS_ADMIN"]) {
+for (const action of ["OPEN_LIVEOPS", "OPEN_OBJECTIVES", "OPEN_OPERATIONS_ADMIN"]) {
   if (!headquartersLifecycle.includes(action)) failures.push(`PRODUCT_ENTRY_ACTION_MISSING:${action}`);
 }
 const domainCatalogPaths = {

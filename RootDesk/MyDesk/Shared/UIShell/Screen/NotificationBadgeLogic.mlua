@@ -12,10 +12,13 @@ script NotificationBadgeLogic extends Logic
 	property integer RequestGeneration = 0
 	property string LatestSummaryRequestId = ""
 	property boolean Ready = false
+	property boolean PlayerDataReady = false
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Bind button-owned dots; their parent tree owns visibility, fades and render order.
+		self.PlayerDataReady = false
+		self.LatestSummaryRequestId = ""
 		self.Definitions = {}
 		self.SourceCounts = {}
 		self.ParentBindings = {
@@ -84,7 +87,8 @@ script NotificationBadgeLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestRefresh(string reason)
-		if not self.Ready then return end
+		-- Initial home navigation can precede the successful player Load response.
+		if not self.Ready or not self.PlayerDataReady then return end
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
@@ -123,6 +127,7 @@ script NotificationBadgeLogic extends Logic
 		end
 		if envelope == nil or envelope.ok ~= true then return end
 		if event.Action == "Load" then
+			self.PlayerDataReady = true
 			self:RequestRefresh("LOAD")
 			return
 		end

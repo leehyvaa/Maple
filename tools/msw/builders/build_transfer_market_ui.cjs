@@ -305,6 +305,7 @@ b.write(UI_PATH, {
   lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Market/UI/TransferMarketUILogic.mlua", props },
 });
+require('./patch_shop_market_layout_v2.cjs').patchMarket();
 console.log(
   JSON.stringify({
     output: "ui/TransferMarketUI.ui",

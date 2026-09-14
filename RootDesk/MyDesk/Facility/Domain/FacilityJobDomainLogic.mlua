@@ -161,6 +161,11 @@ script FacilityJobDomainLogic extends Logic
 			return characterResult
 		end
 		character = characterResult.character
+		local clinicSlotIndex = 0
+		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
+			clinicSlotIndex = _ClinicSlotPolicyLogic:FirstFree(state)
+			if clinicSlotIndex == 0 then return { ok = false, code = "CLINIC_FULL", state = state } end
+		end
 		local scoutSlotIndex = 0
 		if kind == "SCOUT" then
 			local scoutResult = self:StartJob_ResolveScoutSlot(state, characterId)
@@ -187,7 +192,7 @@ script FacilityJobDomainLogic extends Logic
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + rule.durationMs,
 			claimOperationId = "", cancelOperationId = "",
 			seed = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(nowUtcMs, state.nextSequence),
-			scoutSlotIndex = scoutSlotIndex }
+			scoutSlotIndex = scoutSlotIndex, clinicSlotIndex = clinicSlotIndex }
 		state.appliedOps[operationId] = true
 		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
 	end
@@ -270,8 +275,12 @@ script FacilityJobDomainLogic extends Logic
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
 			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
 		character.level = 1
-		character.exp = 0
+		character.exp = character.overflowExp or 0
 		character.overflowExp = 0
+		if character.exp > 0 then
+			-- Overflow already granted run mastery at settlement; only consume the banked character XP.
+			_SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, 0, "promotion-overflow:" .. job.jobId)
+		end
 		character.uniqueSkillLevel = math.min(maximumUniqueSkillLevel, character.uniqueSkillLevel + 1)
 		local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
 			_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))

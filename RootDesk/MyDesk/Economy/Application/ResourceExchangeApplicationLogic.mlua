@@ -1,0 +1,25 @@
+@Logic
+script ResourceExchangeApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ExchangeDimensionFragments(Entity owner, string clientActionId)
+		-- Saves the single-resource-aggregate exchange through the normal unit-of-work boundary.
+		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND", payloadJson = "", version = 0 } end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if manager == nil or resources == nil or manager.LoadComplete ~= true then
+			return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 }
+		end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not work.ok then return { ok = false, code = work.code, payloadJson = "", version = 0 } end
+		local result = resources:ExchangeDimensionFragments(clientActionId)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "DIMENSION_FRAGMENT_EXCHANGE", forceSave = false })
+			if not committed.ok then result.ok = false; result.code = committed.code or "SAVE_FAILED" end
+		end
+		return { ok = result.ok, code = result.code, version = result.version or 0,
+			payloadJson = result.ok and manager:BuildClientSnapshotJson() or "" }
+	end
+end

@@ -108,10 +108,12 @@ panel("ScreenRoot/Window", {
 });
 b.patch("ScreenRoot/Window", { display_order: 10 });
 
+if (b.find("ScreenRoot/Window/GuideButton")) b.remove("ScreenRoot/Window/GuideButton");
+
 [
   ["LiveOpsButton", "ui.p2.home.events"],
   ["ObjectivesButton", "ui.p2.home.objectives"],
-  ["GuideButton", "ui.p2.home.guide"],
+  ["MiniGameTestButton", "ui.minigame.test.title"],
   ["AdminButton", "ui.p2.home.admin"],
 ].forEach(([name, key], index) => {
   const path = `ScreenRoot/Window/${name}`;
@@ -216,7 +218,7 @@ const copy = {
     "A 또는 B 중 하나만 9명 명단을 제출합니다. 예선 3판, 본선 1판이며 라운드마다 3명을 고릅니다.",
   ],
   REPORT: [
-    "최근 원정 기록",
+    "최근 탐험 기록",
     "서버 저장 기준 최근 20건의 정산 결과를 최신 순서로 표시합니다.",
   ],
 };
@@ -272,7 +274,7 @@ panel("ScreenRoot/Window/ContentRoot/HOME/LeaguePanel", {
   pos: [-270, 55],
   rect_size: [1060, 400],
   image_ruid: R.paper,
-  text: "탐험대 리그 · 리그 정보를 불러오는 중입니다.",
+  text: "원정대 리그 · 리그 정보를 불러오는 중입니다.",
   text_size: 27,
   text_bold: true,
   // R.paper (Base_Info_01) is a dark navy plate, so C.ink body text on it is unreadable.
@@ -295,7 +297,7 @@ b.patchComponent(
 );
 text(
   "ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/HeaderText",
-  "순위   탐험대                                     경기      승점      탐험 성과",
+  "순위   원정대                                     경기      승점      탐험 성과",
   {
     anchor: "top-left",
     pos: [26, -58],
@@ -370,7 +372,7 @@ button("ScreenRoot/Window/ContentRoot/HOME/ChampionsButton", "챔피언십", {
   font_size: 27,
   color: C.cream,
 });
-button("ScreenRoot/Window/ContentRoot/HOME/HistoryButton", "원정 기록", {
+button("ScreenRoot/Window/ContentRoot/HOME/HistoryButton", "탐험 기록", {
   pos: [450, -5],
   rect_size: [200, 88],
   font_size: 27,

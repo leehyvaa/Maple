@@ -43,55 +43,10 @@ script SettlementRewardSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportResolveBossMaterialPityOnce(table data, string settlementId, boolean eligible, string grade, table walletRewardsIn)
-		local walletRewards = walletRewardsIn
-		-- Applies boss material pity while owning only persisted progression-pity mutation.
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		local operationId = "boss-material-pity:" .. settlementId
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false }
-		end
-		if not eligible then
-			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
-		end
-		data.progressionPity = data.progressionPity or { schemaVersion = 1,
-			midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
-		local pity = data.progressionPity
-		grade = string.upper(grade or "")
-		local guaranteed = ""
-		if grade == "MID" then
-			if (walletRewards.promotion_seal or 0) > 0 then
-				pity.midPromotionSealFailures = 0
-			elseif (pity.midPromotionSealFailures or 0) >= 2 then
-				walletRewards.promotion_seal = 1
-				pity.midPromotionSealFailures = 0
-				guaranteed = "promotion_seal"
-			else
-				pity.midPromotionSealFailures = (pity.midPromotionSealFailures or 0) + 1
-			end
-		elseif grade == "HIGH" then
-			if (walletRewards.ascension_core or 0) > 0 then
-				pity.highAscensionCoreFailures = 0
-			elseif (pity.highAscensionCoreFailures or 0)
-				>= _ResourceEconomyCatalogLogic:GetNumber("HIGH_ASCENSION_CORE_PITY_FAILURES") then
-				walletRewards.ascension_core = 1
-				pity.highAscensionCoreFailures = 0
-				guaranteed = "ascension_core"
-			else
-				pity.highAscensionCoreFailures = (pity.highAscensionCoreFailures or 0) + 1
-			end
-		else
-			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
-		end
-		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(data, operationId, true, nil)
-		data.dataVersion = (data.dataVersion or 1) + 1
-		log("DE-ECON BOSS_PITY grade=" .. grade .. " guaranteed=" .. guaranteed
-			.. " midFail=" .. tostring(pity.midPromotionSealFailures)
-			.. " highFail=" .. tostring(pity.highAscensionCoreFailures))
-		return { ok = true, code = "OK", mutated = true, guaranteed = guaranteed,
-			payloadJson = _HttpService:JSONEncode(data) }
+		-- Legacy seal/core pity is retired together with those reward types.
+		walletRewardsIn.promotion_seal = 0
+		walletRewardsIn.ascension_core = 0
+		return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -403,7 +358,8 @@ script SettlementRewardSupportLogic extends Logic
 			replayStorageKey = manual.replayAvailable == true and (manual.replayStorageKey or "") or "",
 			nodeLayoutVersion = manual.nodeLayoutVersion or 0,
 			layoutFingerprint = manual.layoutFingerprint or "",
-			reportFacts = settlement.reportFacts }
+			reportFacts = settlement.reportFacts,
+			summary = self:BuildHistorySummary(run, settlement) }
 		local count = 0
 		local oldestId = ""
 		local oldestSequence = 2147483647
@@ -431,6 +387,30 @@ script SettlementRewardSupportLogic extends Logic
 		historyHandle:ReplaceData(data)
 		log("DE-SETTLEMENT HISTORY_UPDATED settlement=" .. tostring(settlement.settlementId)
 			.. " sequence=" .. tostring(data.nextSequence) .. " entries=" .. tostring(count))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHistorySummary(table run, table settlement)
+		-- Freeze display facts in the existing settlement write; never retain a whole simulation.
+		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
+		local manual = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run or nil) or {}
+		local members = {}
+		for _, snapshot in ipairs(party ~= nil and (party.snapshots or {}) or {}) do
+			table.insert(members, { characterId = snapshot.characterId or "", displayName = snapshot.displayName or "",
+				level = snapshot.level or 0 })
+		end
+		if #members == 0 then
+			for _, id in ipairs(run.memberIds or {}) do table.insert(members, { characterId = id, displayName = "", level = 0 }) end
+		end
+		local cargo = settlement.cargo or {}
+		return _MasterDataValueLogic:CopyJsonSafe({ schemaVersion = 1, recordedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+			dungeonId = run.dungeonId or "", dungeonName = run.dungeonName or "", dungeonGrade = run.dungeonGrade or "",
+			mode = run.manual ~= nil and "MANUAL" or "AUTO", rewardMode = run.rewardMode or "",
+			endTurn = manual.turn or 0, members = members,
+			gold = cargo.gold or 0, expPerCharacter = cargo.expPerCharacter or 0,
+			retainedBp = cargo.retainedBp or 0, explorationScore = cargo.explorationScore or 0,
+			items = cargo.items or {}, walletRewards = cargo.walletRewards or {},
+			manaSettlement = cargo.manaSettlement or {}, mesoBonus = cargo.mesoBonus or {} })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -622,7 +602,7 @@ script SettlementRewardSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RecordDefeatedMonsterDrops(table party, table battle, table pendingBattle, table run)
 		-- Records defeated monster identities once so settlement can resolve their authored drop rows.
-		if party == nil or battle == nil or battle.winner ~= "PARTY" then return end
+		if party == nil or battle == nil then return end
 		local defeatedMonsterIds = battle.defeatedMonsterIds or {}
 		if #defeatedMonsterIds < 1 then return end
 		local pending = pendingBattle or {}
@@ -635,6 +615,9 @@ script SettlementRewardSupportLogic extends Logic
 		local context = isHiddenBoss and "HIDDEN" or "BASE"
 		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		for index, monsterId in ipairs(defeatedMonsterIds) do
+			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
+				_DimensionalInvasionDomainLogic:RecordMonsterDrop(run, party, battleKey, index, monsterId)
+			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
 			table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
 				encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
 				rewardBp = rewardBp })
@@ -657,6 +640,7 @@ script SettlementRewardSupportLogic extends Logic
 				end
 			end
 		end
+			end
 		party.monsterDropBattleKeys[battleKey] = true
 		log("DE-DROP MONSTER_SOURCES_RECORDED battle=" .. tostring(battleKey)
 			.. " context=" .. tostring(context) .. " count=" .. tostring(#defeatedMonsterIds)

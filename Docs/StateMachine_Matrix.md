@@ -50,6 +50,37 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
+## Maker Mini-game Test
+
+| 현재 상태 | 입력 | 처리 | 다음 상태 |
+|---|---|---|---|
+| HOME | 미니게임 테스트 | Maker 전용 4종 선택과 스탯 입력 표시 | MINIGAME_TEST |
+| MINIGAME_TEST | 설정 적용 | 서버가 중립 파티로 실제 요구 스탯·성공 점수·감각 보정 계산 | 미리보기 준비 |
+| 미리보기 준비 | 종류·스탯·등급·테마 변경 | 미리보기와 대기 응답 무효화; 시작 비활성 | MINIGAME_TEST |
+| 미리보기 준비 | 테스트 시작 | 기존 미니게임 연출을 테스트 activity로 실행 | MINIGAME_TEST_RUN |
+| MINIGAME_TEST_RUN | 조작 완료 | 로컬 성공/실패·점수 표시; 서버 제출 없음 | 결과 유지 |
+| 실행 또는 결과 | 같은 설정으로 재도전 | 이전 타이머 정리 후 새 activity token 생성 | MINIGAME_TEST_RUN |
+| 실행 또는 결과 | 선택 버튼·ESC | 테스트 타이머·세션 정리와 UI 복원 | MINIGAME_TEST |
+| MINIGAME_TEST | X·바깥 클릭·ESC | 늦은 응답 무효화 | PRODUCT_HOME |
+
+## Manual Exploration Mini-games
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| Timing inactive | Open `MINING` or `LOCKPICK` | Active activity token and matching mini-game kind | Reset prior timer, create 4-strike or 5-check sequence, disable action input | `READY` |
+| `READY` | 0.65 seconds elapse | Same activity token, screen session, and mini-game kind | Enable button/SPACE and start the round clock | `ACTIVE` |
+| `ACTIVE` | Button pressed / SPACE key-down or round timeout | Same sequence still owns input and mini-game popup is enabled in hierarchy | Freeze input, score once, update feedback/progress and cumulative cracks or lock pins | `FEEDBACK` |
+| `FEEDBACK` | 0.55 seconds elapse | More attempts remain | Advance the attempt and randomize the next lock target when applicable | `READY` |
+| `FEEDBACK` | 0.55 seconds elapse | All attempts judged | Floor the attempt average and stage one result | Result presentation |
+| Spike `MEMORIZE` | Reveal time elapses | Same screen session and `SPIKE_PATH` owner | Hide the six-cell route and require input on the start cell | Spike `READY` |
+| Spike `READY` | Drag crosses the next safe segment | Captured touch, valid continuous segment | Advance progress; a rejected segment stops at the last valid point until the pointer returns | Spike `READY` or result presentation |
+| Spike `READY` | Captured drag is released | The attempt started on the start cell | Stage the existing partial score; a completed route stages the score maximum | Result presentation |
+| Arrow active | 1/60-second timer tick during the 6-second round | Same screen session and `ARROW_DODGE` owner | Update six warned arrows, swept collision, remaining time and provisional score | Arrow active |
+| Arrow active | Valid collision outside protection | Protection time elapsed | Deduct 20 points, respawn that arrow behind a 0.7-second warning, protect for 0.65 seconds | Arrow active |
+| Arrow active | 6 seconds elapse | Same owner | Stage score maximum minus accumulated hit penalties | Result presentation |
+| Result presentation | Result-specific submit delay elapses | `ActivityTimerId` still owns this callback, session remains active, and activity token matches | Send one bounded `MINIGAME_COMPLETE` command; a stale replaced callback clears only itself | Command pending |
+| Any active mini-game | Screen/activity owner changes | Timing token or hazard state identity, kind, or session guard fails | Clear the owned timer and reject stale callbacks | Inactive |
+
 ## Scout Recruit Claim
 
 | Current state | Trigger | Guard | Side effect | Next state |
@@ -75,7 +106,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 ## Auto Dispatch Entry
 
-자동 파견 화면은 서버 `GetAuto` 조회 중 새 파견을 비활성화한다. 현재 소대가 `NONE`이면 새 파견을 허용하고, `CLAIMABLE`이면 남아 있는 결과 받기를 표시한다. `AUTO_JOB_ACTIVE` 또는 첫 시뮬레이션 실패 응답 뒤에도 상태를 다시 조회해 기존 작업으로 복귀한다. UI 표시 변경만으로 서버 작업을 삭제하거나 새 작업으로 덮어쓰지 않는다.
+자동 파견 화면은 서버 `GetAuto` 조회 중 새 파견을 비활성화한다. 현재 소대가 `NONE`이면 새 파견을 허용하고, live 작업은 RUNNING/CLAIMABLE 모두 저장된 공용 노드맵으로 복귀한다. 기존 비-live CLAIMABLE은 결과 받기를 표시한다. 파견 실패나 `AUTO_JOB_ACTIVE` 응답 뒤에도 상태를 다시 조회해 기존 작업으로 복귀한다. UI 표시 변경만으로 서버 작업을 삭제하거나 새 작업으로 덮어쓰지 않는다.
 
 ## Hidden Boss Seal
 
@@ -83,13 +114,13 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 |---|---|---|---|---|
 | `SEALED (0/2)` | 던전 전용 A 또는 B 이벤트가 이벤트 노드에서 선정됨 | 해당 trigger ID가 아직 전역 미발동 | Run의 `triggerIds`/`triggerEvents`에 종류별 1회 기록, 모든 소대에 던전별 알림 key 게시 | `SEALED (1/2)` |
 | `SEALED (1/2)` | 남은 종류의 이벤트가 선정됨 | A와 B가 모두 참, 히든 보스 미처치 | `DungeonHiddenBossPoolData`에서 `{ monsterId, mobility }` 동결, 스폰 노드에 오버레이 배치, 광역 혼란 적용 및 이동 액터 활성화 | `AWAKENED` |
-| `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 탐험대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
-| `AWAKENED` | 보스가 탐험대 노드로 이동하거나, 탐험대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음 | `HIDDEN_BOSS` 전투 인카운터 시작. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
+| `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
+| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음 | `HIDDEN_BOSS` 전투 인카운터 시작. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
-| `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 탐험대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
+| `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 원정대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
 
-A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 탐험대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 탐험대를 적극적으로 추격합니다.
+A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 원정대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 원정대를 적극적으로 추격합니다.
 
 ## Notice Popup Queue
 
@@ -103,7 +134,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | `TRANSITIONING` | 0.08s transition timer expires | `SessionGeneration` match | Execute notice callback via `pcall`, dequeue next item if available | `SHOWING` (next) or `IDLE` |
 | `ANY` | Screen route change (`ResetSession(action)`) | Always | Increment `SessionGeneration`, clear transition timer, keep `KEEP_ONCE` records (promoted to `DROP`), discard `DROP` records | `SHOWING` or `IDLE` |
 
-`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·붕괴·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
+`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·침략·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
 
 ## Empowered Boss State
 
@@ -120,9 +151,10 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | 조우 준비 | 등록된 전투 Navigate | 준비용 preview | SPAWN만 표시, 대원·빈칸 선택 및 시작 버튼 활성 | `Preparing=true` |
 | 준비 | 대원·셀 선택 | 왼쪽 28칸, 다른 아군과 비중복 | 로컬 시작 배치·강조 표시 변경 | 준비 유지 |
 | 준비 | `StartPreparedBattle` | 수동 뷰 유효, 요청 IDLE | 세 칸을 `START_COMBAT`으로 제출, 중복 입력 잠금 | `StartPending=true` |
-| 시작 요청 | 서버 명령 처리 | 소유자·버전·3개 연속 정수 셀·영역·중복 검증 | 서버 계산 후 확정 replay 전달 | 전투 재생 |
-| 시작 요청 | 요청 실패 후 복구 | 현재 세션 유효 | 시작 잠금·강조를 현재 준비 상태로 복구 | 준비 |
-| 전투 재생 | END 및 완료 callback | 현재 재생 세대 | 결과·보상·지도 복귀 경로 1회 진행 | 전투 종료 |
+| 시작 요청 | 서버 명령 처리 | 소유자·버전·3개 연속 정수 셀·영역·중복 검증 | 서버 결과·재생 기록·pendingBattle 저장 성공 후 전달 | 전투 재생 |
+| 시작 요청 | 일반 실패 응답 | 현재 세션 유효 | 오류 표시·현재 준비 상태 렌더링 | 준비 |
+| 시작 요청 | BATTLE_REPLAY_PENDING 또는 버전 충돌로 재조회 | 현재 세션 유효 | 조회 결과에 미확인 전투가 있으면 저장 기록 재생, 없으면 현재 준비 상태 복구 | 전투 재생 또는 준비 |
+| 전투 재생 | END 및 완료 callback | 현재 재생 세대 | 결과 표시 후 ACK 저장, 피해·화물 재적용 없이 지도 또는 정산으로 진행 | 전투 확인 완료 |
 | ANY | 종료·세션 교체 | — | Stop으로 모션·타이머·드롭·callback 정리 | 비활성 |
 
 자동 탐험·기록 리플레이는 `BeginWithCompletion`으로 전투 재생에 진입한다. 사용자 재배치가 잠겨도 전투 중 양 팀의 서버 `CELL_MOVE`는 계속된다.
@@ -135,13 +167,15 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## UI Transition
 
+종료 입력은 UIScreenDismissLogic이 처리한다. 일반 L 뒤로가기는 `<` 문양이다. 완료된 L 경로 깊이가 2 이상이면 오른쪽 홈 버튼을 표시하고, 클릭 시 OPEN_PRODUCT_HOME으로 복귀하여 경로를 초기화한다. 이전 경로로 뒤로가면 그 이후 경로는 제거하며 M·S 팝업은 깊이에 포함하지 않는다. MANUAL_DUNGEON·AUTO_REPLAY·NODE는 뒤로가기 버튼과 화면 수준 ESC 종료가 없는 예외다. 보조 창이 열렸으면 ESC로 그 창만 닫고, 없으면 현재 탐험 화면을 유지한다. ESC는 가장 위의 보조 창을 먼저 닫고, L에서는 좌상단 뒤로가기와 같은 기존 복귀 동작을 실행한다. PRODUCT_HOME/HOME은 종료하지 않는다. M의 우상단 X와 M·S 바깥 클릭은 같은 취소/닫기 경로를 사용하며 전환 중 입력은 무시한다. LEAGUE_STANDINGS_TRANSITION 뒤로가기는 LEAGUE_MATCH_SETTLEMENT로, 경기 정산 뒤로가기는 HOME으로 이동하며 ACK 없이 pendingSettlement를 유지한다.
+
 일반 L·M·S 화면은 로컬 알파 페이드만 사용한다. 최초 실행과 확정 탐험 진입은 별도 일러스트 오버레이가 일반 화면 위에서 대기한다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| IDLE | 등록된 Navigate | — | 이전 루트 보존·입력 잠금, RouteImmediate 1회 | PREPARING |
-| PREPARING | route 반환 | 현재 세대 | 이전/새 루트 동시 페이드 시작 | CROSS_FADING |
-| CROSS_FADING | 공통 진행률 1 | 현재 세대 | 이전 루트 정리, 입력·알파 복원, TRANSITION_DONE | IDLE |
+| IDLE | 등록된 Navigate | — | 이전 루트 보존·입력 잠금. 본부 배경 복귀는 RouteImmediate를 완료 시점으로 지연, 나머지는 즉시 1회 실행 | PREPARING |
+| PREPARING | route 반환 또는 본부 배경 복귀 준비 | 현재 세대 | 일반 교체는 동시 페이드, 본부 배경 복귀는 전면 창만 퇴장 페이드 | CROSS_FADING |
+| CROSS_FADING | 공통 진행률 1 | 현재 세대 | 퇴장 알파 0 확정, 지연한 본부 복귀 RouteImmediate 1회, 이전 루트 정리·입력 복원·TRANSITION_DONE | IDLE |
 | ANY | 교체·오류·시간 초과 | — | 모션 취소, 입력 해제 | IDLE |
 
 ### Illustrated Loading
@@ -199,6 +233,8 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 등록 화면 | `OPEN_DIALOG` | 유효 `dialogId` | 좌·우 참여자, UTF-8 타자, 패널 클릭=`Next()`, 선택지 중 hit area 비활성 | `MODAL/DIALOG` |
+| 신규 계정 HOME | 성공한 Load + 전환 완료 | Resources.introPending=true, 세션 내 미시도 | OPEN_DIALOG/INTRO; 시작 시 플래그 false 저장; 튜토리얼 강조 보류 | MODAL/DIALOG |
+| 운영자 콘솔 | intro / intro.play / introreset | Maker, FEATURE_ADMIN | 튜토리얼 상태 보존; HOME 복귀 후 INTRO 재생 | MODAL/DIALOG |
 | 리플레이 피격 | DAMAGE cue | `bossImpact` 또는 critical | `bossImpact`면 `HIT_BOSS`, 아니면 치명타만 `HIT_CRITICAL`. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결 없음 | 리플레이 유지 |
 | 서버 mutation 성공 | 장비·스킬·편성·성장 응답 | 현재 pending generation의 `clientActionId`와 일치하는 fresh snapshot | 비차단 전투력 토스트. mutation 실패·Load 실패·디코드 실패·Bridge 없음은 Pending 삭제. Notice FIFO에 넣지 않음 | 현재 화면 유지 |
 
@@ -209,9 +245,9 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 한 경기를 어느 진행 스택이 소유하는지는 `data.pendingMatch.progressMode`(`MANUAL` / `AUTO`)가 정하고,
 `BeginMatch`의 `autoProgress` 인자가 이를 한 번만 확정한다. 값이 없는 옛 pendingMatch는 `MANUAL`로 읽는다.
-**정산은 그 모드의 claim에서만 일어난다** — 수동은 `RequestClaimResult`, 자동은 `RequestClaimAutoExploration`이며,
+**최초 정산은 그 모드의 claim에서 일어난다** — 수동은 `RequestClaimResult`, 자동은 `RequestClaimAutoExploration`이며,
 반대쪽 claim은 `LEAGUE_MATCH_MODE_MISMATCH`로 아무것도 하지 않고 빠진다. 한 진행권이 두 번 채점되지 않게
-하려는 경계다.
+하려는 경계다. 수동 claim이 이미 저장됐지만 리그 반영이 남은 경우에는 `GetEntryOptions`가 같은 완료 기록과 경기 식별 검증으로 결산 대기를 복구한다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
@@ -224,9 +260,11 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | 현재 ActiveRun이 pendingMatch와 불일치 | 자동 취소·덮어쓰기 없이 `LEAGUE_MATCH_ALREADY_OPEN` | 상태 유지 |
 | pendingMatch 열림 (`AUTO`) | `BeginMatch` 재요청 | `progressMode == "AUTO"` | 진행권·ActiveRun을 만들지 않고 같은 던전·소대·진행 모드 반환 | 자동 파견 화면 재진입 |
 | pendingMatch 열림 | 소대 배정 실패, `StartRun` 실패, 또는 시작된 run payload 누락 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
-| pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | pendingMatch 활성이고 `progressMode == "MANUAL"` | 정산 결과를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
+| pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | 저장된 바깥/run 상태 CLAIMED, COMPLETE settlement cargo 존재, runId·소대·던전·대원 순서·최초 진입 action 일치 | 기존 공개 run 투영과 완료 cargo를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제·pendingSettlement 생성 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` + 결산 대기 |
+| 저장된 pendingMatch 열림 (`MANUAL`) + ActiveRun `CLAIMED` | 명시적 리그 입장 `GetEntryOptions` | `SettleMatch`의 동일한 완료·경기 식별 검증 | `EnsureSeason` 전에 저장된 완료 cargo로 리그 반영을 복구. 보상·진행권·run은 변경하지 않고 별도 즉시 저장도 추가하지 않음. 불일치는 거절 | pendingMatch 해제 + pendingSettlement; 기존 정산 화면·ACK로 연결 |
 | pendingMatch 열림 (`AUTO`) | 자동 파견 정산 (`RequestClaimAutoExploration` → `SettleAutoMatch`) | pendingMatch 활성이고 `progressMode == "AUTO"` | 자동 잡의 `result.settlement.cargo`와 `result.report.summary.outcomeCode`를 같은 성과 점수로 환산한 뒤 수동과 동일한 라운드 해소 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` |
 | pendingSettlement 활성 | `BeginMatch` | 미확인 결산 존재 | `LEAGUE_SETTLEMENT_PENDING`, 진행권 소비·다음 경기 시작 차단 | 현재 상태 유지 |
+| ActiveRun `CLAIMED` + 연결된 미확인 리그 결과 | 새 수동 `StartRun`의 사전 검증 통과 | 동일 시작 action의 pendingMatch 또는 현재 runId의 pendingSettlement | `PreserveClaimedRunBeforeDispatch`가 같은 정산 검증으로 복구하고 `League`를 먼저 저장. 실패 시 run 교체·새 탐험 비용 차감 전에 종료 | 성공: 결산 보존 후 새 탐험 생성; 실패: CLAIMED run·결산 대기 유지 |
 | `COMPLETE` + pendingSettlement 활성 | `EnsureSeason` | 미확인 결산 존재 | 시즌 교체를 보류하여 결산 DTO 보존 | `COMPLETE` 유지 |
 | pendingSettlement 활성 | `AcknowledgeLeagueSettlement` | settlementId 일치 | pending 비활성화·`lastAcknowledgedSettlementId` 저장 후 `EnsureSeason` 호출(시즌 완료 시 즉시 롤오버). 실패 시 pending/이전 ACK를 복구; 같은 ID 재요청은 중복 ACK로 처리 | 결산 확인 완료 또는 새 시즌 `REGULAR` |
 | pendingSettlement 활성 + HOME | HOME 리그 snapshot 렌더 | `settlement.available == true` | HOME 순위표만 렌더하고 정산 모달은 자동으로 열지 않는다 | HOME 유지 |
@@ -245,7 +283,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## Expedition Identity (Name / Mark)
 
-계정의 탐험대 이름과 마크는 리그가 아니라 **계정 프로필**(`PlayerCoreDataComponent` schema 2 페이로드의 선택 필드
+계정의 원정대 이름과 마크는 리그가 아니라 **계정 프로필**(`PlayerCoreDataComponent` schema 2 페이로드의 선택 필드
 `expeditionName` / `emblemId` / `ownedEmblemIds`)이 소유한다. 소셜·랭킹·DIAMOND 고스트가 같은 값을 읽기
 때문이며, 리그 저장 도메인에 두면 우편·이적시장에서 쓸 때 도메인 경계가 어긋난다.
 
@@ -253,21 +291,20 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 |---|---|---|---|---|
 | `UNCONFIGURED` | HOME 리그 스냅샷 도착 | `profile.configured == false`이고 이 클라이언트 세션에서 아직 안내하지 않음 | `ProfilePrompted` 래치, `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `UNCONFIGURED` | HOME 리그 스냅샷 재도착 | 같은 세션에서 이미 안내함 | 없음 — 미설정 계정이 화면에 갇히지 않는다 | `UNCONFIGURED` |
-| `UNCONFIGURED` / `CONFIGURED` | HOME 상단 이름 옆 설정 또는 시설 바로가기 `탐험대 이름·마크` 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
+| `UNCONFIGURED` / `CONFIGURED` | HOME 상단 원정대 이름 옆 편집 버튼 | 항상 | `OPEN_EXPEDITION_PROFILE` Navigate | `EDITING` |
 | `EDITING` | `RequestGetExpeditionProfile` 응답 | `ok == true`이고 `envelope.clientActionId == PendingRequestId` | 이름·현재 마크·활성 문장 전체(현재 13종)·보유 여부 렌더 | `EDITING` |
 | `EDITING` / `SUBMITTING` | Get/Set 응답 | `envelope.clientActionId != PendingRequestId` | 상태를 바꾸지 않고 `DE-PROFILE RESPONSE_IGNORED` 기록 | 현재 상태 유지 |
 | `EDITING` | 미보유 마크 슬롯 선택 | `option.unlocked ~= true` | 미보유 문구 표시, 선택은 바뀌지 않음 | `EDITING` |
 | `EDITING` | `확정` | 마크가 선택됐고 `Submitting == false` | `SetSubmitting(true)`로 논리 guard와 `ConfirmButton.Enable=false`를 함께 적용, 새 `PendingRequestId`로 `RequestSetExpeditionProfile` 호출 — 서버가 트림·길이(2~12자)·허용 문자·예약 이름·마크 보유를 재검증 | `SUBMITTING` |
 | `SUBMITTING` | `확정` 재호출 | `Submitting == true` | 요청을 보내지 않고 `DE-PROFILE SUBMIT_IGNORED` 기록 | `SUBMITTING` |
-| `SUBMITTING` | 서버 성공 | exact `clientActionId` 일치 | `PlayerCore` 원자 저장(`EXPEDITION_PROFILE_SET`), `dataVersion` 증가, 갱신된 프로필 재렌더, 제출 guard 해제 | `CONFIGURED` |
+| `SUBMITTING` | 서버 성공 | exact `clientActionId` 일치 | `PlayerCore`와 `Resources` 원자 저장(`EXPEDITION_PROFILE_SET`; 최초 설정·마크만 변경은 무료, 이후 이름 변경은 변경권 1개 소비), `dataVersion` 증가, 갱신된 프로필 재렌더, 제출 guard 해제 | `CONFIGURED` |
 | `SUBMITTING` | 서버 실패 | exact `clientActionId` 일치 및 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN` | 화면을 닫지 않고 내부 enum suffix 없이 로컬라이즈된 플레이어 문구를 표시하고 제출 guard 해제 | `EDITING` |
 | `UNCONFIGURED` / `CONFIGURED` | trusted `EXPEDITION_EMBLEM` entitlement | 활성·known·event-only 마크이며 entitlement operation이 미처리 | `Resources`의 entitlement 멱등 기록과 `PlayerCore.ownedEmblemIds`를 같은 UnitOfWork로 원자 저장, `GrantEmblem()`이 `dataVersion` 증가 | 기존 프로필 상태 유지 |
 | `CONFIGURED` | 이름 변경으로 상대 팀과 마크가 겹침 | `EnsureSeason`의 `ReconcileEmblems` | **해당 상대 1팀만** 미사용 문장으로 교체(`DE-LEAGUE EMBLEM_RECONCILED`) | `CONFIGURED` |
 | `CONFIGURED` | 시즌에 저장된 상대 마크 id가 카탈로그에서 비활성화됨 | 같은 `ReconcileEmblems` | 빈 값과 동일하게 취급해 시즌 시드에서 상대 마크 전체를 다시 채운다. 그러지 않으면 폴백 문장으로 여러 상대가 몰린다 | `CONFIGURED` |
 | `CONFIGURED` | 공개 스냅샷 게시 (`BuildOwnedPublicSnapshot`) | 활성 소대 3명 유효 | 팀 단위 identity(`expeditionName`/`emblemId`)만 익명 경계를 넘김. 대원 개인 식별자는 계속 익명화 | `CONFIGURED` |
 
-`SetProfile`에는 "이미 설정됨" 게이트가 없다. 첫 플레이와 이후 변경이 같은 경로를 쓰므로 화면이 약속하는
-"언제든지 변경 가능"이 코드로 보장된다. 카탈로그가 팀 수보다 작으면 마크 중복을 허용한다 — 장식 문제로
+`SetProfile`은 최초 설정과 이후 편집을 같은 경로로 처리한다. 이후 이름 변경에 변경권이 없으면 프로필을 바꾸지 않는다. `Resources.appliedOps`의 `expedition-profile:<clientActionId>`는 무료 편집도 기록해 재시도로 재소비하거나 이전 이름을 덮어쓰지 않는다. 저장 실패 시 프로필·수량·영수증을 함께 되돌린다. 카탈로그가 팀 수보다 작으면 마크 중복을 허용한다 — 장식 문제로
 시즌 생성을 실패시키지 않는다.
 
 ## LiveOps 카탈로그 갱신 (2026-09-08)
@@ -344,12 +381,12 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 일일임무 | IN_PROGRESS → COMPLETABLE | 목표 충족 즉시 activityPoints 자동 적립; 별도 수령 불가 |
 | 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
-| 일일 초기화 | 오늘 임무·점수 보상 → IN_PROGRESS | UTC 19:00(한국시간 04:00), 로그인 또는 연속 접속 중 60초 주기 확인으로 새 게임일 출석 반영 |
+| 일일 초기화 | 지난 게임일 임무·점수 보상 → IN_PROGRESS | UTC 19:00(한국시간 04:00), 해당 도메인의 cycleReset.DAY가 지난 경우만 초기화. 다른 도메인의 오래된 marker는 현재 진행·수령 상태에 영향 없음. 로그인 또는 연속 접속 중 60초 주기 확인으로 새 게임일 출석 반영 |
 | 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |
 
 ## 계정 작업 및 요청 복구 (2026-09-10)
 
-계정 요청 경계는 로드 중(`RequestReady=false`) → 로그인 훅 완료(`RequestReady=true`) → 계정 작업 점유(`OperationInProgress=true`) → 작업 종료 순서다. 접속 종료는 `Closing=true`로 신규 진입을 차단하고 진행 중 작업·저장을 배출한 뒤 최종 dirty 저장을 시도한다. 30초 대기 초과 또는 저장 실패를 성공으로 취급하지 않는다.
+계정 요청 경계는 로드 중(`RequestReady=false`) → 로그인 훅 성공(`RequestReady=true`) → 계정 작업 점유(`OperationInProgress=true`) → 작업 종료 순서다. 로그인 훅 중 저장 결과가 불확실해 계정이 차단되면 `LoadComplete`·`LoadSucceeded`·`RequestReady`가 false로 유지되고, 뒤 훅과 autosave 등록·LOAD_OK를 실행하지 않는다. 접속 종료는 `Closing=true`로 신규 진입을 차단하고 진행 중 작업·저장을 배출한 뒤 최종 dirty 저장을 시도한다. 30초 대기 초과 또는 저장 실패를 성공으로 취급하지 않는다.
 
 각인·임무/업적·출정 조회/편성 요청은 대기 → 일치 응답 수용 또는 12초 만료 → 조회 복구 → 정상 스냅샷 수용 후 입력 허용 순서다. 복구 중 변경 요청은 금지하며 변경 명령을 자동 재전송하지 않는다. 출정 조회는 단계 상태 외에 현재 요청 ID와 개요/대원 범위 일치가 필수다. 화면 종료는 이전 요청 소유권을 무효화하며 서버 명령 취소를 뜻하지 않는다.
 
@@ -358,3 +395,87 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 ## 탐험 기동력 효과 수명 (2026-09-10)
 
 `MOBILITY_FLAT` 성공 적용 → 파티별 `mobilityEffects` 활성화 → 현재 기동력 재계산 및 증감 기록. `count > 0`이면 `expiresTick = elapsedTicks + count`로 저장하고 해당 마지막 틱의 행동 게이지 충전 후 제거한다. 동결·전투 중에도 던전 전역 틱이 진행하면 수명은 줄어든다. `count = 0`은 탐험 종료까지 유지하며 다음 Run에는 이월하지 않는다. 효과가 만료되면 남은 효과를 합산하여 재계산하고 실제 기동력 감소만 HUD에 전달한다.
+
+### 차원 침략 상태
+
+`invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 교환 요청은 Character bridge의 소유권·rate 정책을 거치고, 저장 실패 시 두 잔액과 receipt를 함께 복구합니다. 중복 요청은 자원을 다시 차감하지 않고 현재 dataVersion으로 응답합니다. 보스 경험치의 DIMENSIONAL 티어는 처치 소대 ID가 일치할 때만 적용하며, 다른 소대의 처치는 자신의 일반 보스 경험치를 승격하지 않습니다.
+
+수동 게이지 대기·시뮬레이션 중 차원 침략자 보스와 교전하면 `HasPendingPlayerBattle`이 `REPLAY` 정지점을 우선합니다. 전투가 열린 뒤에는 대기 중 이동을 실행하거나 추가 틱을 진행하지 않습니다.
+
+## 각인 계승·개척 무기 수령 (2026-09-14)
+
+| 상태 | 입력/결과 | 다음 상태 |
+|---|---|---|
+| 계승 미리보기 | 대상 선택 | 미리보기, 확인 해제 |
+| 계승 미리보기 | 첫 확인 | 원본 소모 최종 확인 |
+| 최종 확인 | 두 번째 확인 | InheritEngraving PENDING (기존 화면 요청 세션) |
+| PENDING | 성공 | 새 Inventory 스냅샷·대상 선택 |
+| PENDING | 비용 부족/저장 실패 | 장비·메소 보존, 오류 안내 |
+| 패키지 미구매 | 신뢰된 결제 영수증 저장 성공 | 결정 170 지급 + 무기 미수령 권한 |
+| 무기 미수령 | 선택 후 두 번 확인 | ClaimStarterWeapon 대기 |
+| 수령 대기 | 창고 부족/저장 실패 | 미수령 권한 유지 |
+| 수령 대기 | 저장 성공 | 무기 1개 지급 + 영구 수령 완료 |
+| 수령 완료 | 동일 선택 재요청 | 추가 지급 없이 성공 |
+| 수령 대기 | 12초 무응답 | 상점 조회로 권한 재확인, 자동 재지급 요청 없음 |
+
+### 차원 침략 테스트 예약
+
+| 현재 상태 | 입력 | 결과 |
+|---|---|---|
+| 미예약/예약 | Maker `invasion` | Resources에 다음 탐험 1회 예약 저장(누적 없음) |
+| 예약 | 수동/자동 출발 성공 | 예약 소모 + 해당 탐험 첫 틱 강제 침략 |
+| 예약 | 출발 실패/중복 요청 | 예약 유지 |
+| 소모 후 | 다음 출발 | 기본 침략 확률 적용 |
+
+### 치료소·스카우트 시설 분리 (2026-09-14)
+
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 비용·시간 확인 → 확인 순서로 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨 및 보유/필요 재료를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+
+### 치료 슬롯 및 시설 팝업 전이
+
+| 현재 상태 | 입력·조건 | 결과 |
+|---|---|---|
+| LIFECYCLE 빈 슬롯 | + | 같은 화면 내부 FacilityDialog SELECT, 대원 6명씩 페이지 표시 |
+| SELECT | 치료 가능한 대원 선택·확인 | 서버 검증·비용 차감·슬롯 저장 후 RUNNING |
+| RUNNING | 완료 시각 도달 후 조회 갱신 | READY, 수령 전까지 슬롯 점유 |
+| READY | 해당 슬롯 완료 수령 | 부상 회복·CLAIMED, 슬롯 해제 |
+| RUNNING/READY | 취소 확인·서버 성공 | CANCELLED, 규칙에 따른 환불·슬롯 해제 |
+| SCOUT/LIFECYCLE | 업그레이드 | 같은 화면 내부 UPGRADE, 보유/필요 재료·다음 레벨 표시 |
+| SELECT/UPGRADE/CANCEL | X·바깥 클릭·ESC | 내부 팝업만 닫음; 새로운 변경 요청 없음 |
+| SCOUT | 성장 선호 변경 | 기존 RequestSetScoutPreference로 서버 검증·응답 반영 |
+
+Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInvasion=true → 다음 출발 성공 → false`다. 출발한 탐험의 `environment.testForceInvasion=true`가 첫 진행 틱 침략을 보장한다. 반복 명령은 예약 1회를 유지하고, 출발 실패는 트랜잭션 복원으로 예약을 보존한다. 기존 일반 플레이의 1% 판정은 유지한다.
+
+## 확정 전투 재생 및 live 자동 탐험
+
+| 현재 상태 | 요청/사건 | 결과 |
+|---|---|---|
+| 수동 전투 실행 | 서버 계산 및 저장 성공 | 피해·보상 확정 + pendingBattle 기록 후 재생 |
+| 미확인 전투 | 종료·재접속 | 같은 battleId와 기록을 처음부터 재생 |
+| 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
+| 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
+| RUNNING 자동 작업 | AUTO_STEP | 다음 행동 계산·저장 후 공개, 미확인 전투가 있으면 대기 |
+| RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없고 미확인 전투도 없으면 즉시 인계, 전투 중이면 예약 저장 후 모든 재생 확인 뒤 미종료 탐험 인계 |
+| 자동→수동 인계 | commit 성공 | PendingJobs 제거·ActiveRun·Characters 잠금을 원자 변경. 리그는 League의 AUTO→MANUAL까지 함께 저장 |
+| 자동→수동 인계 응답 유실 | AUTO_LOAD | 같은 ID·소대·소유자의 transferredFromAuto ActiveRun으로 복구 |
+| RUNNING 자동 작업 | 화면 이탈·접속 종료 | 마지막 저장 지점에서 대기 |
+| 탐험 종료·모든 전투 확인 | ClaimAuto | 저장된 결과를 정산, 재시뮬레이션 없음 |
+| 종료된 자동 탐험·전환 예약 | 마지막 전투 ACK | 수동 Run을 새로 만들지 않고 CLAIMABLE 정산으로 진행 |
+| 자동 UI 요청 대기 | 수동 전환 클릭 | DeferredTakeover 보존, 현재 요청 종료 후 전송 |
+| 자동 요청 실패·시간 초과 | 복구 예약 | 다음 STEP 정지, 완료 재생 ACK 보존, 2/4/8초 뒤 최대 3회 AUTO_LOAD |
+| 자동 복구 조회 성공 | 같은 pendingBattleId | 이미 재생을 마쳤으면 ACK 재전송. 조회 성공만으로 재시도 횟수를 초기화하지 않음 |
+| 자동 복구 한도 소진 | 추가 실패 | 오류 표시 후 대기, 화면 재진입으로 재조회 |
+| 수동 ACK 실패·BATTLE_REPLAY_PENDING | ManualRunDetail | 저장된 미확인 전투 우선 재생. 상세 조회 실패는 자동 반복하지 않음 |
+
+새 live 작업의 CancelAuto 요청은 AUTO_TAKEOVER_REQUIRED로 거절한다. 수동 전환 후 기존 포기·정산 경로로 종료한다.
+
+### 창고 카드 준비·P/M 설명 표시 (2026-09-14)
+
+| 현재 상태 | 이벤트·조건 | 처리 | 결과 |
+|---|---|---|---|
+| 카드 준비 중 | 그리드 갱신 완료 및 뷰포트 대상 셀/MotionContent 등록 완료 | 시작 자세 설정 후 목록 공개, 대각선 Cascade | 카드 등장 중 |
+| 카드 준비·등장 중 | 분류 변경·화면 이탈·세션 종료 | 모션·예약 타이머 취소, 이전 세대 콜백 무효화 | 숨김/새 분류 준비 |
+| P/M 설명 숨김 | 활성 무기 배지 마우스 진입 | 현재 언어 문구 실측, 여백 포함 크기 설정 | 설명 표시 |
+| P/M 설명 표시 | 마우스 이탈 또는 장비 선택 변경 | 툴팁 비활성화 | 설명 숨김 |
+
+카드 레벨은 가상화 셀 갱신 시 현재 장비 DTO로 갱신한다. 레벨 배지·정렬·툴팁 변경은 표시 상태이며 아이템 소유권이나 저장 구조를 변경하지 않는다.

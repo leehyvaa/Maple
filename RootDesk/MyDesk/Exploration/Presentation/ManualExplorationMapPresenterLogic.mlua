@@ -323,6 +323,13 @@ script ManualExplorationMapPresenterLogic extends Logic
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
 				end
+				-- Tint every state sprite so selection and movement readiness preserve erosion.
+				for _, stateSprite in ipairs({ visual, visited, ready, current }) do
+					if isvalid(stateSprite) and isvalid(stateSprite.SpriteGUIRendererComponent) then
+						stateSprite.SpriteGUIRendererComponent.Color = dto.eroded == true
+							and Color(0.66, 0.28, 0.90, 1) or Color.white
+					end
+				end
 				self:ApplyBossNodeMarker(node, dto)
 			end
 		end

@@ -124,14 +124,14 @@ function checkOperations(operations, label) {
 }
 
 const expectedCounts = {
-  MonsterFullData: 94,
+  MonsterFullData: 106,
   MonsterEncounterPoolData: 14,
   DungeonCatalogData: 20,
   DungeonMonsterPoolData: 105,
   DungeonHiddenBossPoolData: 20,
   DungeonDimensionalBossPoolData: 20,
-  // Existing 553 drops plus 12 LAVA/RUINS ELITE variants x 8 and 11 NORMAL variants x 7.
-  MonsterDropData: 726,
+  // Ordinary drops plus twelve invaders and five legacy dimensional boss definitions.
+  MonsterDropData: 703,
   EventData: 65,
   EventChoiceData: 69,
   EventPoolData: 300,
@@ -281,7 +281,26 @@ for (const row of data.MonsterDropData) {
 }
 for (const monsterId of monsterIds) {
   check(baseDropCoverage.has(monsterId), `${monsterId} missing BASE drop table`);
-  check(baseSkillStoneCoverage.has(monsterId), `${monsterId} missing BASE skill stone`);
+  const grade = Number(monsterId.match(/^invader_g([1-4])_/)?.[1] || 0);
+  const invasionBoss = monsterId.startsWith("boss_dimensional_");
+  if (grade || invasionBoss) {
+    const rows = data.MonsterDropData.filter(row => row.monsterId === monsterId);
+    const quantity = invasionBoss ? 1 : [0, 3, 5, 10, 15][grade];
+    check(rows.length === 1, monsterId + " must have exactly one invasion drop");
+    const row = rows[0] || {};
+    check(row.dropContext === "BASE" && row.itemTemplateId === (invasionBoss ? "dimension_crystal" : "dimension_crystal_fragment")
+      && row.itemKind === (invasionBoss ? "CURRENCY" : "MATERIAL")
+      && Number(row.chanceBp) === (invasionBoss ? 10000 : 500)
+      && Number(row.minQuantity) === quantity && Number(row.maxQuantity) === quantity,
+      monsterId + " invasion drop contract invalid");
+  } else {
+    check(baseSkillStoneCoverage.has(monsterId), monsterId + " missing BASE skill stone");
+  }
+}
+for (let grade = 1; grade <= 4; grade++) {
+  const roster = monsters.filter(row => row.monsterId.startsWith("invader_g" + grade + "_"));
+  check(roster.length === 3 && roster.filter(row => row.monsterKind === "NORMAL").length === 2
+    && roster.filter(row => row.monsterKind === "ELITE").length === 1, "invasion grade " + grade + " roster invalid");
 }
 for (const monsterId of hiddenBossMonsterIds) {
   check(hiddenDropCoverage.has(monsterId), `${monsterId} missing HIDDEN drop table`);

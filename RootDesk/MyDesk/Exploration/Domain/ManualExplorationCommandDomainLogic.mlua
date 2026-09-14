@@ -36,6 +36,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 		_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
 		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		if (command == "OPEN_REST_PORTS" or command == "EMERGENCY_ESCAPE" or command == "USE_CENTRAL_GATE")
+			and _DimensionalInvasionDomainLogic:IsEroded(run, party.nodeId) then
+			return { ok = false, failure = self:Failure("INVASION_ESCAPE_BLOCKED", run) }
+		end
 		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" and command ~= "ENCOUNTER_CHOICE" and command ~= "ABANDON_RUN" then
 			return { ok = false, failure = self:Failure("ENCOUNTER_CHOICE_REQUIRED", run) }
 		end
@@ -155,6 +159,13 @@ script ManualExplorationCommandDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExecuteApplyCommandAction(table run, table party, string command, string argument, integer percentCap,
 			string bossNodeId)
+		-- Recheck the effective node after action ticks can spread erosion.
+		if _DimensionalInvasionDomainLogic:IsEroded(run, party.nodeId) then
+			if command == "OPEN_REST_PORTS" or command == "EMERGENCY_ESCAPE" or command == "USE_CENTRAL_GATE" then
+				return { ok = false, code = "INVASION_ESCAPE_BLOCKED" }
+			end
+			if command == "REST" then return { ok = false, code = "REST_NODE_REQUIRED" } end
+		end
 		local stop = "NONE"
 		if command == "MOVE_PARTY" then
 			stop = self:ApplyMovePartyCommand(run, party, argument, percentCap, bossNodeId)
@@ -265,6 +276,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.state = "ROUTED"
 			stop = "SETTLEMENT"
 		end
+		_DimensionalInvasionDomainLogic:ApplyFailureLoss(run, party)
 		local failurePrefix = "FAILURE:"
 		if string.sub(stop or "", 1, string.len(failurePrefix)) == failurePrefix then
 			return { ok = false, code = string.sub(stop, string.len(failurePrefix) + 1) }
@@ -350,6 +362,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 				run.stopReason = "SETTLEMENT"
 				return { ok = true, code = "OK", run = run, stopReason = "SETTLEMENT" }
 			end
+			if prepared ~= nil and prepared.interrupted == true then
+				return { ok = true, code = "OK", run = run, stopReason = "REPLAY" }
+			end
 			party.actionGauge = math.max(0, (party.actionGauge or gaugeReady) - gaugeReady)
 			party.commandIndex += 1
 			run.turn += 1
@@ -381,6 +396,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		if run.state == "TIMEOUT" then
 			stop = "SETTLEMENT"
+		elseif _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
+			stop = "REPLAY"
 		elseif isPlayerParty
 			and (party.state == "FORCED_ROUTED" or party.state == "FORCED_RETIRED") then
 			stop = "SETTLEMENT"
@@ -435,9 +452,6 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local arrivedNode = _ExplorationRunQueryLogic:GetNodeForRun(run, destinationNodeId)
 		party.discoveredNodeTypes[destinationNodeId] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
 		_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, destinationNodeId, party.lastNodeId, true)
-		if run.environment.collapseActive == true then
-			_ManualExplorationEnvironmentDomainLogic:RecordCollapseMove(run, party, requestedNodeId, destinationNodeId)
-		end
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 		if other ~= nil then
 			-- A squad collision always precedes the destination node function. Boss nodes are exempt.

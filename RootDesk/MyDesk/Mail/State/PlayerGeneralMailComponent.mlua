@@ -20,6 +20,12 @@ script PlayerGeneralMailComponent extends Component
 		local resolved = _PersistencePayloadCacheLogic:Resolve("GeneralMail", payloadJson, self.CachedJson, self.CachedData)
 		self.CachedJson = payloadJson
 		self.CachedData = resolved
+		return self:NormalizeData(resolved)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeData(table resolved)
+		-- Applies the same legacy shape and UTC policy to read caches and detached command drafts.
 		if resolved ~= nil then
 			resolved.mails = resolved.mails or {}
 			if #resolved.mails > 0 then
@@ -92,7 +98,7 @@ script PlayerGeneralMailComponent extends Component
 	method table CreateWorkingCopy()
 		-- Gives a command a detached draft; abandoning it cannot mutate the shared read cache.
 		if self.PayloadJson == nil or self.PayloadJson == "" then return nil end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		return self:NormalizeData(_HttpService:JSONDecode(self.PayloadJson))
 	end
 
 end

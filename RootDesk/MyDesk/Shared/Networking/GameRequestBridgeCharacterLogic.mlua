@@ -521,4 +521,44 @@ script GameRequestBridgeCharacterLogic extends Logic
 		end)
 	end
 
+	@ExecSpace("Server")
+	method void RequestExchangeDimensionFragments(GameRequestBridgeComponent s, string clientActionId)
+		-- Verifies the caller and serializes a warehouse exchange with all other account mutations.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestExchangeDimensionFragments", function()
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ExchangeDimensionFragments", callerUserId, clientActionId, function()
+				return _ResourceExchangeApplicationLogic:ExchangeDimensionFragments(s.Entity, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestInheritEngraving(GameRequestBridgeComponent s, string sourceId, string destinationId, integer expectedVersion, string clientActionId)
+		-- Serializes ownership-checked requests through the existing mutation queue.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({sourceId, destinationId, expectedVersion, clientActionId}) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestInheritEngraving", function()
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "InheritEngraving", callerUserId, clientActionId, function()
+				return _EngravingInheritanceLogic:Transfer(s.Entity, sourceId, destinationId, expectedVersion, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimStarterWeapon(GameRequestBridgeComponent s, string templateId, string clientActionId)
+		-- The server owns the permanent entitlement and the allowed weapon list.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({templateId, clientActionId}) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimStarterWeapon", function()
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimStarterWeapon", callerUserId, clientActionId, function()
+				return _StarterPackageLogic:Claim(s.Entity, templateId)
+			end)
+		end)
+	end
+
 end

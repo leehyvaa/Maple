@@ -87,7 +87,8 @@ script ArchitectureContractFixtureLogic extends Logic
 			registry:RegisterOrdered("NEW_FEATURE_B", 250, function() table.insert(order, "REPLACED") end)
 			registry:RegisterOrdered("NEW_FEATURE_A", 250, function() table.insert(order, "NEW_FEATURE_A") end)
 			registry:RegisterOrdered("NEW_FEATURE_B", 250, function() table.insert(order, "NEW_FEATURE_B") end)
-			assert(registry:RunLogin(owner), "HOOK_EXECUTION_FAILED")
+			local canContinue = function() return isvalid(owner) end
+			assert(registry:RunLogin(owner, canContinue), "HOOK_EXECUTION_FAILED")
 			assert(table.concat(order, ",") == "LOGIN_FACT,WELCOME_MAIL,NEW_FEATURE_A,NEW_FEATURE_B,GLOBAL_MAIL,PERSONAL_MAIL",
 				"ORDER_OR_REPLACEMENT_FAILED")
 		end)

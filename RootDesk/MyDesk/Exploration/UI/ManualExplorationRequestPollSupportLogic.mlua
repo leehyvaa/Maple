@@ -309,7 +309,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.Handlers.inventoryClose = view.InventoryCloseButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
 		end)
-		view.Handlers.miniAction = view.MiniGameActionButton.Entity:ConnectEvent(ButtonClickEvent, function()
+		view.Handlers.miniAction = view.MiniGameActionButton.Entity:ConnectEvent(ButtonPressedEvent, function()
 			_ManualExplorationMiniGameControllerLogic:OnMiniGameAction(view)
 		end)
 		view.Handlers.eventContinue = view.EventContinueButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -621,6 +621,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
 		-- Releases session timers and pending request state when another screen takes over.
+		_LiveAutoExplorationUILogic:Configure({})
 		-- Static button wiring is owned by the Logic lifetime and survives routing. Pooled node
 		-- entities are session-owned, so their handlers must be removed before the pool is released.
 		local view = self:GetRegisteredView(sessionKey)
@@ -696,7 +697,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.InventoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventory)
 		view.InventoryCloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventoryClose)
 		_ManualExplorationProjectionPolicyLogic:SupportClearInventoryGrid(view)
-		view.MiniGameActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.miniAction)
+		view.MiniGameActionButton.Entity:DisconnectEvent(ButtonPressedEvent, view.Handlers.miniAction)
 		view.EventContinueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.eventContinue)
 		if view.Handlers.eventPass ~= nil and isvalid(view.EventPassButton) and isvalid(view.EventPassButton.Entity) then
 			view.EventPassButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.eventPass)
@@ -741,6 +742,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		local now = _UtilLogic.ElapsedSeconds
+		if _LiveAutoExplorationUILogic:Poll(view) then return end
 		if view.RequestDeadline <= 0 or now < view.RequestDeadline then
 			-- Safety net: no request is in flight and no blocking overlay is up, yet commands are still locked.
 			-- Any future ordering slip between phase release and the lock re-apply would strand the

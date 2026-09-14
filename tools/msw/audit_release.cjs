@@ -916,7 +916,7 @@ const regressionScripts=[
   // LIA-1115 Info among hundreds and an LEA-2011 at runtime. It shipped that way twice.
   ["audit_self_call_resolution.cjs","SELF_CALL_RESOLUTION_AUDIT_FAILED"],
   ["exploration_node_layout_regression.cjs","EXPLORATION_NODE_LAYOUT_REGRESSION_FAILED"],
-  ["monster_formation_collapse_regression.cjs","MONSTER_FORMATION_COLLAPSE_REGRESSION_FAILED"],
+  ["dimensional_invasion_regression.cjs","DIMENSIONAL_INVASION_REGRESSION_FAILED"],
   ["rival_symmetry_ai_regression.cjs","RIVAL_SYMMETRY_AI_REGRESSION_FAILED"],
   ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],
   ["audit_ui_motion_input.cjs","UI_MOTION_INPUT_AUDIT_FAILED"],

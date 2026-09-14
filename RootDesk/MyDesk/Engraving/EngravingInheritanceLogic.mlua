@@ -1,0 +1,84 @@
+@Logic
+script EngravingInheritanceLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ApplyState(table data, string sourceId, string destinationId, integer expectedVersion, string operationId)
+		-- Moves all sockets on a working copy; consuming the source makes replay intrinsically safe.
+		if data == nil or data.items == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		local version = data.dataVersion or 0
+		local fingerprint = sourceId .. ":" .. destinationId
+		data.inheritanceReceipts = data.inheritanceReceipts or { schemaVersion = 1 }
+		local prior = data.inheritanceReceipts[operationId]
+		if prior ~= nil then
+			return { ok = prior == fingerprint, code = prior == fingerprint and "OK" or "OPERATION_ID_REUSED",
+				mutated = false, duplicate = true, version = version }
+		end
+		if version ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = version } end
+		local source, destination = data.items[sourceId], data.items[destinationId]
+		if sourceId == destinationId or source == nil or destination == nil
+			or source.kind ~= "EQUIPMENT" or destination.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "INHERIT_ITEM_INVALID", version = version }
+		end
+		if source.slot ~= destination.slot or (destination.equipmentLevel or 0) < (source.equipmentLevel or 1) then
+			return { ok = false, code = "INHERIT_LEVEL_OR_SLOT", version = version }
+		end
+		for _, item in ipairs({ source, destination }) do
+			if item.locked == true or (item.boundCharacterId or "") ~= ""
+				or _PlayerInventorySupportLogic:HasPendingEngravingChoice(data, item.itemInstanceId) then
+				return { ok = false, code = "INHERIT_ITEM_BUSY", version = version }
+			end
+		end
+		local occupied = false
+		_PlayerInventorySupportLogic:EnsureItemEngravingSockets(source)
+		for i = 1, 3 do
+			local socket = source.engravingSockets[i]
+			if socket ~= nil and socket.occupied == true then occupied = true end
+		end
+		if not occupied then return { ok = false, code = "INHERIT_EMPTY", version = version } end
+		destination.engravingSockets = _MasterDataValueLogic:CopyValue(source.engravingSockets)
+		destination.engraving = nil
+		if source.accountBound == true then destination.accountBound = true destination.decomposable = false end
+		data.items[sourceId] = nil
+		data.inheritanceReceipts[operationId] = fingerprint
+		data.inheritanceReceiptOrder = data.inheritanceReceiptOrder or {}
+		table.insert(data.inheritanceReceiptOrder, operationId)
+		while #data.inheritanceReceiptOrder > 64 do
+			data.inheritanceReceipts[table.remove(data.inheritanceReceiptOrder, 1)] = nil
+		end
+		data.dataVersion = version + 1
+		data.lastActionId = operationId
+		return { ok = true, code = "OK", mutated = true, version = data.dataVersion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Transfer(Entity owner, string sourceId, string destinationId, integer expectedVersion, string operationId)
+		-- Saves source consumption, destination sockets and meso payment in the existing atomic unit.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey } })
+		if not work.ok then return { ok = false, code = work.code, payloadJson = "", version = expectedVersion } end
+		local data = inventory:CreateWorkingCopy()
+		local result = self:ApplyState(data, sourceId, destinationId, expectedVersion, operationId)
+		if result.ok and result.mutated then
+			if inventory:FindEquippedOwner(inventory:GetData(), sourceId) ~= ""
+				or inventory:FindEquippedOwner(inventory:GetData(), destinationId) ~= "" then
+				return _SkillEquipmentApplicationLogic:Result(owner, { ok = false, code = "INHERIT_ITEM_BUSY" })
+			end
+			local cost = _SkillGrowthRuleCatalogLogic:GetSystemNumber("ENGRAVING_INHERIT_GOLD_COST")
+			if cost <= 0 then return _SkillEquipmentApplicationLogic:Result(owner, { ok = false, code = "CATALOG_NOT_READY" }) end
+			local paid = resources:SpendGoldOnce("engraving-inherit:" .. operationId, cost)
+			if not paid.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(work)
+				return _SkillEquipmentApplicationLogic:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedVersion })
+			end
+			inventory:RestorePayload(_HttpService:JSONEncode(data))
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "ENGRAVING_INHERIT", forceSave = false })
+			if not committed.ok then result = { ok = false, code = "SAVE_FAILED", version = expectedVersion } end
+			log("DE-INHERIT APPLY source=" .. sourceId .. " destination=" .. destinationId .. " ok=" .. tostring(result.ok))
+		end
+		return _SkillEquipmentApplicationLogic:Result(owner, result)
+	end
+
+end

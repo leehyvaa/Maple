@@ -1,0 +1,944 @@
+{
+  "reviewId": "UNSTAGED-REVIEW-20260913",
+  "branch": "feature/ui2",
+  "head": "2c3c667075d8e500de66adf7736f255ee0de9846",
+  "startingPaths": [
+    "Docs/Architecture_Guide.md",
+    "Docs/GDD_Appendices/03_API_List.md",
+    "Docs/GDD_Appendices/05_Formulas.md",
+    "Docs/GDD_Appendices/06_Auto_Exploration_AI.md",
+    "Docs/GDD_Appendices/09_Character_Growth_Details.md",
+    "Docs/GDD_Appendices/11_Social_Endgame_Details.md",
+    "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md",
+    "Docs/GDD_Appendices/16_UI_Implementation_Spec.md",
+    "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md",
+    "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+    "Docs/Operations/Release_Runbook.md",
+    "Docs/StateMachine_Matrix.md",
+    "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md",
+    "RootDesk/MyDesk/Exploration/Application/ManualExplorationApplicationLogic.mlua",
+    "RootDesk/MyDesk/Exploration/Auto/Policy/AutoExplorationDecisionLogic.mlua",
+    "RootDesk/MyDesk/Exploration/Domain/ManualExplorationSimulationDomainLogic.mlua",
+    "RootDesk/MyDesk/Exploration/State/PlayerRunStateClientProjectionSupportLogic.mlua",
+    "RootDesk/MyDesk/League/Application/LeagueApplicationLogic.mlua",
+    "RootDesk/MyDesk/Player/AccountLoginHookRegistryLogic.mlua",
+    "RootDesk/MyDesk/Settlement/SettlementLogic.mlua",
+    "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+    "RootDesk/MyDesk/Testing/ArchitectureContractFixtureLogic.mlua",
+    "tools/msw/tests/persistence_architecture_regression.py",
+    "tools/msw/tests/review2_league_match_integrity.py",
+    "Docs/Operations/Continuous_Review_Control.md",
+    "Docs/Operations/Continuous_Review_Status.md",
+    "Docs/Operations/NPC_Command_Normalization_Review_20260913.md",
+    "tools/msw/tests/abandon_run_experience_regression.py",
+    "tools/msw/tests/auto_decision_cache_regression.py",
+    "tools/msw/tests/bootstrap_load_retry_regression.py",
+    "tools/msw/tests/league_entry_recovery_regression.py",
+    "tools/msw/tests/login_hook_failure_regression.py",
+    "tools/msw/tests/manual_claim_recovery_regression.py",
+    "tools/msw/tests/manual_command_response_regression.py",
+    "tools/msw/tests/minigame_persistence_regression.py",
+    "tools/msw/tests/minigame_projection_regression.py",
+    "tools/msw/tests/npc_command_normalization_maker_review_20260913.json",
+    "tools/msw/tests/npc_command_normalization_regression.py",
+    "tools/msw/tests/npc_command_normalization_runtime.lua"
+  ],
+  "dispatchBefore": {
+    "chunk_id": "cf4cc2",
+    "wall_time_seconds": 1.9472934,
+    "exit_code": 1,
+    "original_token_count": 1524,
+    "output": "test_ack_failure_retry_reload_and_same_ack_preserve_single_round (__main__.LeagueEntryRecoveryRegression.test_ack_failure_retry_reload_and_same_ack_preserve_single_round) ... ok\r\ntest_active_auto_and_existing_settlement_keep_their_current_scope (__main__.LeagueEntryRecoveryRegression.test_active_auto_and_existing_settlement_keep_their_current_scope) ... ok\r\ntest_completed_season_waits_for_ack_before_rollover (__main__.LeagueEntryRecoveryRegression.test_completed_season_waits_for_ack_before_rollover) ... ok\r\ntest_dispatch_preserves_recovery_before_replacing_claimed_run (__main__.LeagueEntryRecoveryRegression.test_dispatch_preserves_recovery_before_replacing_claimed_run) ... \r\n  test_dispatch_preserves_recovery_before_replacing_claimed_run (__main__.LeagueEntryRecoveryRegression.test_dispatch_preserves_recovery_before_replacing_claimed_run) (already_recovered_in_memory=False) ... ERROR\r\n  test_dispatch_preserves_recovery_before_replacing_claimed_run (__main__.LeagueEntryRecoveryRegression.test_dispatch_preserves_recovery_before_replacing_claimed_run) (already_recovered_in_memory=True) ... ERROR\r\ntest_dispatch_save_failure_retains_claimed_run_for_retry (__main__.LeagueEntryRecoveryRegression.test_dispatch_save_failure_retains_claimed_run_for_retry) ... ERROR\r\ntest_entry_restores_claimed_match_with_zero_tickets_and_existing_ui_handoff (__main__.LeagueEntryRecoveryRegression.test_entry_restores_claimed_match_with_zero_tickets_and_existing_ui_handoff) ... ok\r\ntest_lost_unsaved_entry_reply_recovers_from_the_same_saved_pair (__main__.LeagueEntryRecoveryRegression.test_lost_unsaved_entry_reply_recovers_from_the_same_saved_pair) ... ok\r\ntest_mismatched_or_incomplete_claimed_records_do_not_advance (__main__.LeagueEntryRecoveryRegression.test_mismatched_or_incomplete_claimed_records_do_not_advance) ... ok\r\ntest_stale_direct_start_cannot_replace_claimed_match_or_pending_settlement (__main__.LeagueEntryRecoveryRegression.test_stale_direct_start_cannot_replace_claimed_match_or_pending_settlement) ... ok\r\n\r\n======================================================================\r\nERROR: test_dispatch_preserves_recovery_before_replacing_claimed_run (__main__.LeagueEntryRecoveryRegression.test_dispatch_preserves_recovery_before_replacing_claimed_run) (already_recovered_in_memory=False)\r\n----------------------------------------------------------------------\r\nTraceback (most recent call last):\r\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\league_entry_recovery_regression.py\", line 380, in test_dispatch_preserves_recovery_before_replacing_claimed_run\r\n    self.lua.execute(\"\"\"\r\n    ~~~~~~~~~~~~~~~~^^^^\r\n        assert(dispatch().ok)\r\n        ^^^^^^^^^^^^^^^^^^^^^\r\n    ...<7 lines>...\r\n        assert(rounds==1 and league:GetData().ticket.balance==0)\r\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\r\n    \"\"\")\r\n    ^^^^\r\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\r\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\r\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\r\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\r\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\r\nlupa.lua54.LuaError: [string \"<python>\"]:7: ordinary dispatch discarded the only recoverable League claim\r\nstack traceback:\r\n\t[string \"<python>\"]:7: in main chunk\r\n\t[C]: in function 'assert'\r\n\r\n======================================================================\r\nERROR: test_dispatch_preserves_recovery_before_replacing_claimed_run (__main__.LeagueEntryRecoveryRegression.test_dispatch_preserves_recovery_before_replacing_claimed_run) (already_recovered_in_memory=True)\r\n----------------------------------------------------------------------\r\nTraceback (most recent call last):\r\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\league_entry_recovery_regression.py\", line 380, in test_dispatch_preserves_recovery_before_replacing_claimed_run\r\n    self.lua.execute(\"\"\"\r\n    ~~~~~~~~~~~~~~~~^^^^\r\n        assert(dispatch().ok)\r\n        ^^^^^^^^^^^^^^^^^^^^^\r\n    ...<7 lines>...\r\n        assert(rounds==1 and league:GetData().ticket.balance==0)\r\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\r\n    \"\"\")\r\n    ^^^^\r\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\r\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\r\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\r\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\r\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\r\nlupa.lua54.LuaError: [string \"<python>\"]:7: ordinary dispatch discarded the only recoverable League claim\r\nstack traceback:\r\n\t[string \"<python>\"]:7: in main chunk\r\n\t[C]: in function 'assert'\r\n\r\n======================================================================\r\nERROR: test_dispatch_save_failure_retains_claimed_run_for_retry (__main__.LeagueEntryRecoveryRegression.test_dispatch_save_failure_retains_claimed_run_for_retry)\r\n----------------------------------------------------------------------\r\nTraceback (most recent call last):\r\n  File \"C:\\DungeonExplorers\\tools\\msw\\tests\\league_entry_recovery_regression.py\", line 394, in test_dispatch_save_failure_retains_claimed_run_for_retry\r\n    self.lua.execute(\"\"\"\r\n    ~~~~~~~~~~~~~~~~^^^^\r\n        save_ok=false\r\n        ^^^^^^^^^^^^^\r\n    ...<8 lines>...\r\n        assert(entry().league.settlement.available)\r\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\r\n    \"\"\")\r\n    ^^^^\r\n  File \"lupa/lua54.pyx\", line 441, in lupa.lua54.LuaRuntime.execute\r\n  File \"lupa/lua54.pyx\", line 1872, in lupa.lua54.run_lua\r\n  File \"lupa/lua54.pyx\", line 1886, in lupa.lua54.call_lua\r\n  File \"lupa/lua54.pyx\", line 1913, in lupa.lua54.execute_lua_call\r\n  File \"lupa/lua54.pyx\", line 1794, in lupa.lua54.raise_lua_error\r\nlupa.lua54.LuaError: [string \"<python>\"]:5: failed League preservation reached new run generation\r\nstack traceback:\r\n\t[string \"<python>\"]:5: in main chunk\r\n\t[C]: in function 'assert'\r\n\r\n----------------------------------------------------------------------\r\nRan 9 tests in 1.757s\r\n\r\nFAILED (errors=3)\r\n"
+  },
+  "dispatchAfter": {
+    "status": "fulfilled",
+    "value": {
+      "chunk_id": "e22045",
+      "wall_time_seconds": 2.2291563,
+      "exit_code": 0,
+      "original_token_count": 611,
+      "output": "test_ack_failure_retry_reload_and_same_ack_preserve_single_round (__main__.LeagueEntryRecoveryRegression.test_ack_failure_retry_reload_and_same_ack_preserve_single_round) ... ok\r\ntest_active_auto_and_existing_settlement_keep_their_current_scope (__main__.LeagueEntryRecoveryRegression.test_active_auto_and_existing_settlement_keep_their_current_scope) ... ok\r\ntest_completed_season_waits_for_ack_before_rollover (__main__.LeagueEntryRecoveryRegression.test_completed_season_waits_for_ack_before_rollover) ... ok\r\ntest_dispatch_does_not_settle_auto_or_new_manual_entry_or_acknowledged_result (__main__.LeagueEntryRecoveryRegression.test_dispatch_does_not_settle_auto_or_new_manual_entry_or_acknowledged_result) ... ok\r\ntest_dispatch_failure_after_preservation_keeps_durable_settlement_and_claim (__main__.LeagueEntryRecoveryRegression.test_dispatch_failure_after_preservation_keeps_durable_settlement_and_claim) ... ok\r\ntest_dispatch_preserves_recovery_before_replacing_claimed_run (__main__.LeagueEntryRecoveryRegression.test_dispatch_preserves_recovery_before_replacing_claimed_run) ... ok\r\ntest_dispatch_save_failure_retains_claimed_run_for_retry (__main__.LeagueEntryRecoveryRegression.test_dispatch_save_failure_retains_claimed_run_for_retry) ... ok\r\ntest_entry_restores_claimed_match_with_zero_tickets_and_existing_ui_handoff (__main__.LeagueEntryRecoveryRegression.test_entry_restores_claimed_match_with_zero_tickets_and_existing_ui_handoff) ... ok\r\ntest_incomplete_matching_claim_blocks_replacement_without_grants (__main__.LeagueEntryRecoveryRegression.test_incomplete_matching_claim_blocks_replacement_without_grants) ... ok\r\ntest_invalid_dispatch_does_not_recover_or_save_league (__main__.LeagueEntryRecoveryRegression.test_invalid_dispatch_does_not_recover_or_save_league) ... ok\r\ntest_lost_unsaved_entry_reply_recovers_from_the_same_saved_pair (__main__.LeagueEntryRecoveryRegression.test_lost_unsaved_entry_reply_recovers_from_the_same_saved_pair) ... ok\r\ntest_mismatched_or_incomplete_claimed_records_do_not_advance (__main__.LeagueEntryRecoveryRegression.test_mismatched_or_incomplete_claimed_records_do_not_advance) ... ok\r\ntest_stale_direct_start_cannot_replace_claimed_match_or_pending_settlement (__main__.LeagueEntryRecoveryRegression.test_stale_direct_start_cannot_replace_claimed_match_or_pending_settlement) ... ok\r\n\r\n----------------------------------------------------------------------\r\nRan 13 tests in 1.937s\r\n\r\nOK\r\n"
+    }
+  },
+  "localReview": {
+    "currentMethods": 61,
+    "currentSuites": 8,
+    "reusedUnchangedMethods": 26,
+    "reusedSource": "npc_command_normalization_maker_review_20260913.json"
+  },
+  "makerClean": {
+    "status": "ok",
+    "kind": "normal",
+    "count": 13,
+    "logs": [
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:54:56",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS MINIGAME_PUBLIC_FARMING",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 11,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:54:56",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS MINIGAME_PUBLIC_TREASURE_CHEST",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 11,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:54:56",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS MANUAL_RESPONSE_PRIVATE_BYTES_REMOVED",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 18,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:54:56",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS ABANDON_CHARACTER_XP_ZERO",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 20,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:54:56",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS LEAGUE_FIXTURE_READY",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 38,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:54:57",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-LEAGUE ROUND_RESOLVED tier=BRONZE round=17 placement=6 points=1",
+        "stackTrace": [
+          {
+            "methodName": "LeagueSeasonDomainLogic.ApplyRegularRound",
+            "methodLineNum": 35,
+            "codeBlockFileId": "ffa2e72f-29cc-45a2-a5dc-3be15228f6fc"
+          },
+          {
+            "methodName": "LeagueApplicationLogic.ApplyMatchSettlement",
+            "methodLineNum": 10,
+            "codeBlockFileId": "f9b662f5-df09-4367-860d-c39e6091d472"
+          },
+          {
+            "methodName": "LeagueApplicationLogic.PreserveClaimedRunBeforeDispatch",
+            "methodLineNum": 15,
+            "codeBlockFileId": "f9b662f5-df09-4367-860d-c39e6091d472"
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 54,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:55:06",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-LEAGUE MATCH_SETTLED run=review-complete mode=MANUAL phase=REGULAR score=21800 placement=6 settlementId=S1:REGULAR:R17",
+        "stackTrace": [
+          {
+            "methodName": "LeagueApplicationLogic.ApplyMatchSettlement",
+            "methodLineNum": 52,
+            "codeBlockFileId": "f9b662f5-df09-4367-860d-c39e6091d472"
+          },
+          {
+            "methodName": "LeagueApplicationLogic.PreserveClaimedRunBeforeDispatch",
+            "methodLineNum": 15,
+            "codeBlockFileId": "f9b662f5-df09-4367-860d-c39e6091d472"
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 54,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:55:06",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS LEAGUE_SAVE_GATE_RETAINS_CLAIMED_RUN",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 55,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:55:06",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS LEAGUE_RECOVERED_ONCE_BEFORE_DISPATCH",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 58,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:55:06",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS LEAGUE_STORED_CARGO_SCORE",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 62,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:55:06",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS LEAGUE_RETRY_NO_DOUBLE_SCORE",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 65,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:55:06",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW PASS PLAYER_STATE_RESTORED",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 4,
+            "codeBlockFileId": null
+          },
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 75,
+            "codeBlockFileId": null
+          }
+        ]
+      },
+      {
+        "logType": "Info",
+        "dateTime": "2026-09-13T02:55:06",
+        "isGeneratedFromServer": true,
+        "isLogByMaker": true,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": null,
+        "message": "DE-REVIEW DONE checks=10 storageCalls=0",
+        "stackTrace": [
+          {
+            "methodName": "MakerScript",
+            "methodLineNum": 81,
+            "codeBlockFileId": null
+          }
+        ]
+      }
+    ]
+  },
+  "makerBuild": {
+    "count": 719,
+    "errors": [],
+    "warnings": [
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "AppendAuthoredMonsterDropsForBattle",
+            "methodLineNum": 32,
+            "codeBlockFileId": "codeblock://4b8a4978-61e5-4d89-9b4b-e511b3d31072"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "ParseUnlockArgument",
+            "methodLineNum": 3,
+            "codeBlockFileId": "codeblock://ebf1c782-f094-47af-b540-04a4d931259c"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "JsonString",
+            "methodLineNum": 2,
+            "codeBlockFileId": "codeblock://ebb08f53-d0af-47fd-ba5f-470d727d65b7"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "JsonString",
+            "methodLineNum": 3,
+            "codeBlockFileId": "codeblock://ebb08f53-d0af-47fd-ba5f-470d727d65b7"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "JsonString",
+            "methodLineNum": 4,
+            "codeBlockFileId": "codeblock://ebb08f53-d0af-47fd-ba5f-470d727d65b7"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "JsonString",
+            "methodLineNum": 5,
+            "codeBlockFileId": "codeblock://ebb08f53-d0af-47fd-ba5f-470d727d65b7"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "JsonString",
+            "methodLineNum": 6,
+            "codeBlockFileId": "codeblock://ebb08f53-d0af-47fd-ba5f-470d727d65b7"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "JsonString",
+            "methodLineNum": 7,
+            "codeBlockFileId": "codeblock://ebb08f53-d0af-47fd-ba5f-470d727d65b7"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "JsonString",
+            "methodLineNum": 8,
+            "codeBlockFileId": "codeblock://ebb08f53-d0af-47fd-ba5f-470d727d65b7"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>1</MODIssueArg><MODIssueArg>2</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "EnsureLoaded",
+            "methodLineNum": 20,
+            "codeBlockFileId": "codeblock://765c4cf7-ddfd-4701-9422-a417deeb0336"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "Fill",
+            "methodLineNum": 3,
+            "codeBlockFileId": "codeblock://af56be65-fbb9-4980-828d-c2b7f5631098"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "Fill",
+            "methodLineNum": 4,
+            "codeBlockFileId": "codeblock://af56be65-fbb9-4980-828d-c2b7f5631098"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "Fill",
+            "methodLineNum": 5,
+            "codeBlockFileId": "codeblock://af56be65-fbb9-4980-828d-c2b7f5631098"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "Fill",
+            "methodLineNum": 6,
+            "codeBlockFileId": "codeblock://af56be65-fbb9-4980-828d-c2b7f5631098"
+          }
+        ]
+      },
+      {
+        "logType": "Warning",
+        "dateTime": "2026-09-13T02:52:14",
+        "isGeneratedFromServer": false,
+        "isLogByMaker": false,
+        "owner": null,
+        "subOwner": null,
+        "ownerId": "",
+        "message": "<MODIssueFormat>LWA&Default&1111&0</MODIssueFormat><MODIssueArg>2</MODIssueArg><MODIssueArg>1</MODIssueArg>",
+        "stackTrace": [
+          {
+            "methodName": "Fill",
+            "methodLineNum": 7,
+            "codeBlockFileId": "codeblock://af56be65-fbb9-4980-828d-c2b7f5631098"
+          }
+        ]
+      }
+    ],
+    "lastLogTime": "2026-09-13T02:52:14"
+  },
+  "makerStartup": [
+    {
+      "logType": "Info",
+      "dateTime": "2026-09-13T02:52:38",
+      "isGeneratedFromServer": true,
+      "isLogByMaker": true,
+      "owner": null,
+      "subOwner": null,
+      "ownerId": "501e6e65-f38f-46a6-a3ca-a31f54289364",
+      "message": "DE-ACCOUNT LOGIN_HOOKS_DONE count=5",
+      "stackTrace": [
+        {
+          "methodName": "AccountLoginHookRegistryLogic.RunLogin",
+          "methodLineNum": 24,
+          "codeBlockFileId": "f4a1af38-65af-4032-a7b4-70215fa8b0ba"
+        },
+        {
+          "methodName": "PlayerDBManagerComponent.SupportFinalizeBootstrapSuccess",
+          "methodLineNum": 32,
+          "codeBlockFileId": "dcfe5b1e-492d-4b50-b5f3-3b234b574dfc"
+        },
+        {
+          "methodName": "PlayerDBManagerComponent.LoadAndBootstrap",
+          "methodLineNum": 71,
+          "codeBlockFileId": "dcfe5b1e-492d-4b50-b5f3-3b234b574dfc"
+        },
+        {
+          "methodName": "PlayerDBManagerComponent.OnBeginPlay",
+          "methodLineNum": 2,
+          "codeBlockFileId": "dcfe5b1e-492d-4b50-b5f3-3b234b574dfc"
+        }
+      ]
+    },
+    {
+      "logType": "Info",
+      "dateTime": "2026-09-13T02:52:38",
+      "isGeneratedFromServer": true,
+      "isLogByMaker": true,
+      "owner": null,
+      "subOwner": null,
+      "ownerId": "501e6e65-f38f-46a6-a3ca-a31f54289364",
+      "message": "DE-PH3 LOAD_OK keys=13 migratedKeys=0 schemaMigrated=0 storage=ProfileCode owner=ProfileCode",
+      "stackTrace": [
+        {
+          "methodName": "PlayerDBManagerComponent.SupportFinalizeBootstrapSuccess",
+          "methodLineNum": 42,
+          "codeBlockFileId": "dcfe5b1e-492d-4b50-b5f3-3b234b574dfc"
+        },
+        {
+          "methodName": "PlayerDBManagerComponent.LoadAndBootstrap",
+          "methodLineNum": 71,
+          "codeBlockFileId": "dcfe5b1e-492d-4b50-b5f3-3b234b574dfc"
+        },
+        {
+          "methodName": "PlayerDBManagerComponent.OnBeginPlay",
+          "methodLineNum": 2,
+          "codeBlockFileId": "dcfe5b1e-492d-4b50-b5f3-3b234b574dfc"
+        }
+      ]
+    }
+  ],
+  "initialFixtureError": {
+    "method": "ProjectActivity",
+    "correctedTo": "ProjectClientPendingActivity",
+    "time": "2026-09-13T02:54:04",
+    "productionChange": false
+  },
+  "limits": [
+    "Local storage success/failure/reload uses explicit ports; run generation is a port.",
+    "Maker tested actual recovery and DBManager load-gate failure with memory restoration; no storage calls in that fixture.",
+    "No forced-process-exit or published storage timeout tested."
+  ],
+  "stageOrCommit": false,
+  "fileHashes": [
+    {
+      "path": "Docs/Architecture_Guide.md",
+      "beforeSha256": "dc784b981c4f8155976442e3274f2d84264db1b61031a60226e03f7aa1f1f47d",
+      "afterSha256": "7ee138b2c98197e952472422c390d5dcf44477b1e4efc50a4a9e02de1630d6f1",
+      "changedByThisReview": true
+    },
+    {
+      "path": "Docs/GDD_Appendices/03_API_List.md",
+      "beforeSha256": "882ea67da6a777ec7497906c1b68e77ed843544ef4589f92be8437504719dc0d",
+      "afterSha256": "f54b627ae36559ae571cf090341c410d6b34d004b32d128bb30951a2ba3280d5",
+      "changedByThisReview": true
+    },
+    {
+      "path": "Docs/GDD_Appendices/05_Formulas.md",
+      "beforeSha256": "4da1f4902821c3a05c9917230388a5d9cfb8424e43caeb6fc470a581d4cb07b7",
+      "afterSha256": "4da1f4902821c3a05c9917230388a5d9cfb8424e43caeb6fc470a581d4cb07b7",
+      "changedByThisReview": false
+    },
+    {
+      "path": "Docs/GDD_Appendices/06_Auto_Exploration_AI.md",
+      "beforeSha256": "4e0f9fb824bfc72abac0be638405111179fa1a1796222ad55215344e221fc12a",
+      "afterSha256": "4e0f9fb824bfc72abac0be638405111179fa1a1796222ad55215344e221fc12a",
+      "changedByThisReview": false
+    },
+    {
+      "path": "Docs/GDD_Appendices/09_Character_Growth_Details.md",
+      "beforeSha256": "fce195c063bdd98389de0065ad4c5109a177687db854b13aafdea264095844fd",
+      "afterSha256": "fce195c063bdd98389de0065ad4c5109a177687db854b13aafdea264095844fd",
+      "changedByThisReview": false
+    },
+    {
+      "path": "Docs/GDD_Appendices/11_Social_Endgame_Details.md",
+      "beforeSha256": "56ad28617afaa1cd9352dbb12b02bb65c7f1298db05e2f6edfd42ae730e4ec3e",
+      "afterSha256": "f6aab6d2cf665ee0855f821055c365cc58495af1b8aae74b15a3f4b7b69624a3",
+      "changedByThisReview": true
+    },
+    {
+      "path": "Docs/GDD_Appendices/12_Progression_Economy_Master_Data.md",
+      "beforeSha256": "9c112cffb7a205bdd798ee0b26ea7231dd702c1f686142d06e773cb35bec2388",
+      "afterSha256": "9c112cffb7a205bdd798ee0b26ea7231dd702c1f686142d06e773cb35bec2388",
+      "changedByThisReview": false
+    },
+    {
+      "path": "Docs/GDD_Appendices/16_UI_Implementation_Spec.md",
+      "beforeSha256": "e58bbf7571b8c32c224b219b17c8207ccc43d59b43026a0cac844abaccb75243",
+      "afterSha256": "e58bbf7571b8c32c224b219b17c8207ccc43d59b43026a0cac844abaccb75243",
+      "changedByThisReview": false
+    },
+    {
+      "path": "Docs/GDD_Appendices/17_Runtime_Implementation_Contract.md",
+      "beforeSha256": "ad9de17eb6d85fc983b7c45915dbedb6a769354c2f747bd18e59e6289c6ae0da",
+      "afterSha256": "87fd58e9df7cd919abdf805c5156b2059d3f0c3a888095f977f5787d174a8013",
+      "changedByThisReview": true
+    },
+    {
+      "path": "Docs/GDD_Appendices/18_Technical_Design_Document.md",
+      "beforeSha256": "bafb954bb45df08ee9c43207457aafb56c06b67047943b4b15cf48c59b6a3f0e",
+      "afterSha256": "9b170b78f018bf30589e9a60550baa82427adc5a24daae951b63d0c481cb5210",
+      "changedByThisReview": true
+    },
+    {
+      "path": "Docs/Operations/Release_Runbook.md",
+      "beforeSha256": "65e01e6749e20bb831829443481e199e92da12574b60c28ab029a57d19c4026c",
+      "afterSha256": "65e01e6749e20bb831829443481e199e92da12574b60c28ab029a57d19c4026c",
+      "changedByThisReview": false
+    },
+    {
+      "path": "Docs/StateMachine_Matrix.md",
+      "beforeSha256": "6971bd483e8a6cbfdd3a69292c4cddb068af959bfa93c5d8d01d809739b807b7",
+      "afterSha256": "e1074726bda7c7b161f887fbbbabcf15c143b53922d7ef2a94d402cdf8e727b8",
+      "changedByThisReview": true
+    },
+    {
+      "path": "RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md",
+      "beforeSha256": "5a23bd948818dc9cb2b2a6a699c56b35c50f719ac2ff96d43a4e770fa5777ba3",
+      "afterSha256": "5a23bd948818dc9cb2b2a6a699c56b35c50f719ac2ff96d43a4e770fa5777ba3",
+      "changedByThisReview": false
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/Application/ManualExplorationApplicationLogic.mlua",
+      "beforeSha256": "449f6f1625b85a170104dc76105cced8cbc2b66c6930f97e9fa7601818136c01",
+      "afterSha256": "012ae7ff836a94941105f27eb43034e860bfeb69aa78a8c0e5601fd6c8a4e056",
+      "changedByThisReview": true
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/Auto/Policy/AutoExplorationDecisionLogic.mlua",
+      "beforeSha256": "f4872511838352c3c99b70c54300d4716efae9a2d7fd933704f51d871bedf91a",
+      "afterSha256": "f4872511838352c3c99b70c54300d4716efae9a2d7fd933704f51d871bedf91a",
+      "changedByThisReview": false
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/Domain/ManualExplorationSimulationDomainLogic.mlua",
+      "beforeSha256": "223f9239ca6f1667fecd6fd964beeed42988f2354f7575b466f537e28d7460dd",
+      "afterSha256": "223f9239ca6f1667fecd6fd964beeed42988f2354f7575b466f537e28d7460dd",
+      "changedByThisReview": false
+    },
+    {
+      "path": "RootDesk/MyDesk/Exploration/State/PlayerRunStateClientProjectionSupportLogic.mlua",
+      "beforeSha256": "d57cf7bb5ee9e51e1b00e4a047e39266275c8913c9b6b6a372b83ace11fbdf8b",
+      "afterSha256": "d57cf7bb5ee9e51e1b00e4a047e39266275c8913c9b6b6a372b83ace11fbdf8b",
+      "changedByThisReview": false
+    },
+    {
+      "path": "RootDesk/MyDesk/League/Application/LeagueApplicationLogic.mlua",
+      "beforeSha256": "13aefaec990939b24c88bb7d68b867f6ed41092e0fb11ff8cbdfe32436241960",
+      "afterSha256": "c1dc8e0f06bf3370c65e4889dc81e995acfd7eb80befcfe1b833909c5026f98c",
+      "changedByThisReview": true
+    },
+    {
+      "path": "RootDesk/MyDesk/Player/AccountLoginHookRegistryLogic.mlua",
+      "beforeSha256": "a8eac3dc81a1f3f59cd86f27c5322c67f25ffbe4dc58c434b0837be4358b7809",
+      "afterSha256": "a8eac3dc81a1f3f59cd86f27c5322c67f25ffbe4dc58c434b0837be4358b7809",
+      "changedByThisReview": false
+    },
+    {
+      "path": "RootDesk/MyDesk/Settlement/SettlementLogic.mlua",
+      "beforeSha256": "1b15fa239634bd5a0763bb32512f0dea6ee10aa900a459dda4bc8a060b62538c",
+      "afterSha256": "1b15fa239634bd5a0763bb32512f0dea6ee10aa900a459dda4bc8a060b62538c",
+      "changedByThisReview": false
+    },
+    {
+      "path": "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua",
+      "beforeSha256": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+      "afterSha256": "0090c812aafc376e6e849331ad927bc63637aec5a69e42928e1c3a61718c70da",
+      "changedByThisReview": false
+    },
+    {
+      "path": "RootDesk/MyDesk/Testing/ArchitectureContractFixtureLogic.mlua",
+      "beforeSha256": "4ae9f78eba00d013b98effed421fb2143d565e271afb60bcde207e9984ce424b",
+      "afterSha256": "4ae9f78eba00d013b98effed421fb2143d565e271afb60bcde207e9984ce424b",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/persistence_architecture_regression.py",
+      "beforeSha256": "c3fba1b5dd1e371ab55fe349ecd388233f0d66f74436db21d6e5969c2ac453b1",
+      "afterSha256": "c3fba1b5dd1e371ab55fe349ecd388233f0d66f74436db21d6e5969c2ac453b1",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/review2_league_match_integrity.py",
+      "beforeSha256": "c68054f98c9b7a33ffb70bb78a05ebd401c6cb98d1e3c7aa8d1ac9354fdd68a4",
+      "afterSha256": "c68054f98c9b7a33ffb70bb78a05ebd401c6cb98d1e3c7aa8d1ac9354fdd68a4",
+      "changedByThisReview": false
+    },
+    {
+      "path": "Docs/Operations/Continuous_Review_Control.md",
+      "beforeSha256": "584d8f9cc9e4e5a33f8dc5d54a02a27a943e393ecfa27e3953f69defde0c6595",
+      "afterSha256": "a95c80a7f14e8d1e7e746ddba321bab1f4ab25332e9ecee15950fb487d945881",
+      "changedByThisReview": true
+    },
+    {
+      "path": "Docs/Operations/Continuous_Review_Status.md",
+      "beforeSha256": "127e719906497a4ee01b0a43bc2509515962084373aa047c6bbc3d228cc97946",
+      "afterSha256": "bd242cadb0e86a86ee439eff39714b673fb5f0d5e826e274dc7eabe92a2ee633",
+      "changedByThisReview": true
+    },
+    {
+      "path": "Docs/Operations/NPC_Command_Normalization_Review_20260913.md",
+      "beforeSha256": "165d3d78573cbd0f55034987429ee99561e1ae479ef6d272d14096182351472b",
+      "afterSha256": "165d3d78573cbd0f55034987429ee99561e1ae479ef6d272d14096182351472b",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/abandon_run_experience_regression.py",
+      "beforeSha256": "cfb9b6b057202a0ca4cea4e0ba592c7a9e5373fd218c96e1e4c676a54285b51e",
+      "afterSha256": "cfb9b6b057202a0ca4cea4e0ba592c7a9e5373fd218c96e1e4c676a54285b51e",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/auto_decision_cache_regression.py",
+      "beforeSha256": "c70cc7bc11451e2352ec129e513385b6713378843f94d3b90b73a394f089a67f",
+      "afterSha256": "c70cc7bc11451e2352ec129e513385b6713378843f94d3b90b73a394f089a67f",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/bootstrap_load_retry_regression.py",
+      "beforeSha256": "dcaf7b3d002407accfb9f16d03938b267789dbbc572d2777bf7c57ef2547dda7",
+      "afterSha256": "dcaf7b3d002407accfb9f16d03938b267789dbbc572d2777bf7c57ef2547dda7",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/league_entry_recovery_regression.py",
+      "beforeSha256": "12bbaf25f03ccf9cf572ee6e8f77a182f326047f612e4230302c6eb6dafbcf42",
+      "afterSha256": "717f8bbd23ed18990eb74d7a60b450246412ecf58cb7cc6751c237b1d094acd6",
+      "changedByThisReview": true
+    },
+    {
+      "path": "tools/msw/tests/login_hook_failure_regression.py",
+      "beforeSha256": "d56e87e56f14a785002af91407b3dd4bb7b01e0045882b7565c80b12c72ac464",
+      "afterSha256": "d56e87e56f14a785002af91407b3dd4bb7b01e0045882b7565c80b12c72ac464",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/manual_claim_recovery_regression.py",
+      "beforeSha256": "1b4d27ae2eb656be2f185c697c4979d52986801d3f2cfc01292aea3182d0e51b",
+      "afterSha256": "1b4d27ae2eb656be2f185c697c4979d52986801d3f2cfc01292aea3182d0e51b",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/manual_command_response_regression.py",
+      "beforeSha256": "790e1abc12318b1c6f4bde5ebc48da677e1d83c6931fadd12345184961031e93",
+      "afterSha256": "790e1abc12318b1c6f4bde5ebc48da677e1d83c6931fadd12345184961031e93",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/minigame_persistence_regression.py",
+      "beforeSha256": "f67fa0b5daddccfa81c3bc85b67c147f41398af8e317360c1c04b830039f86de",
+      "afterSha256": "f67fa0b5daddccfa81c3bc85b67c147f41398af8e317360c1c04b830039f86de",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/minigame_projection_regression.py",
+      "beforeSha256": "80f48cd46ab1f24e30ed5bca40d3baff36de589e86c230bdc2f8b723d25e2be9",
+      "afterSha256": "80f48cd46ab1f24e30ed5bca40d3baff36de589e86c230bdc2f8b723d25e2be9",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/npc_command_normalization_maker_review_20260913.json",
+      "beforeSha256": "c87a12292786485dbe9b1f674e3cbe6a9cd1de032707ca604f07dd9a7df49546",
+      "afterSha256": "c87a12292786485dbe9b1f674e3cbe6a9cd1de032707ca604f07dd9a7df49546",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/npc_command_normalization_regression.py",
+      "beforeSha256": "d8146f8e52077ee5c5e57dee87d2b612947fa36bbfe07f57684ee7a8f514e8b4",
+      "afterSha256": "d8146f8e52077ee5c5e57dee87d2b612947fa36bbfe07f57684ee7a8f514e8b4",
+      "changedByThisReview": false
+    },
+    {
+      "path": "tools/msw/tests/npc_command_normalization_runtime.lua",
+      "beforeSha256": "fddd583cfdae984c7eb7df723f33653386f13aced72ff03c6550cf18e9d86339",
+      "afterSha256": "fddd583cfdae984c7eb7df723f33653386f13aced72ff03c6550cf18e9d86339",
+      "changedByThisReview": false
+    }
+  ],
+  "runtimeSha256": "8af4b89a644fabfd96de9b2e164a5e02a239f49f2e031207ad520dc4516c8076"
+}

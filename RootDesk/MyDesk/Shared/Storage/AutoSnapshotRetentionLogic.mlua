@@ -201,7 +201,7 @@ script AutoSnapshotRetentionLogic extends Logic
 		-- Performs archive within the script's declared authority.
 		self:EnsureBuckets(data)
 		local record = self:BuildArchiveRecord(job, simulation, completedAtUtcMs)
-		local save = _SharedEndgameStorageLogic:SaveUserJson(owner, record.storageKey, record)
+		local save = self:SaveArchive(owner, record)
 		if not save.ok then
 			return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(save.code) }
 		end
@@ -216,17 +216,57 @@ script AutoSnapshotRetentionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SaveArchive(Entity owner, table record)
+		-- Large battle histories use a small manifest so settlement cannot exceed the per-key storage limit.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(record)
+		if safe == nil then return { ok = false, code = "AUTO_ARCHIVE_INVALID" } end
+		if #_HttpService:JSONEncode(safe) <= 290000 then
+			return _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, safe)
+		end
+		local detail = _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = safe })
+		if not detail.ok then return detail end
+		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, {
+			schemaVersion = 3, explorationId = safe.explorationId, storageKey = safe.storageKey,
+			purgeAtUtcMs = safe.purgeAtUtcMs, detailCheckpoint = detail.reference })
+		if not saved.ok then return saved end
+		log("DE-AUTO ARCHIVE_CHUNKED job=" .. tostring(safe.explorationId) .. " chunks=" .. tostring(detail.reference.count))
+		return { ok = true, code = "OK", value = safe }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table LoadArchive(Entity owner, string storageKey)
 		-- Performs load archive within the script's declared authority.
 		if storageKey == nil or storageKey == "" then
 			return nil
 		end
 		local load = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
+		if load.ok and type(load.value) == "table" and load.value.detailCheckpoint ~= nil then
+			local detail = _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
+			local archive = detail.ok and detail.value.archive or nil
+			if type(archive) ~= "table" or archive.explorationId ~= load.value.explorationId
+				or archive.storageKey ~= storageKey then return nil end
+			load.value = archive
+		end
 		if load.ok and type(load.value) == "table" then
 			_DungeonResultReportLogic:PruneRetiredFields(load.value.report)
 			_DungeonResultReportLogic:PruneRetiredFields(load.value.resultSummary)
 		end
 		return load.ok and load.value or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteArchive(Entity owner, string storageKey)
+		-- Keeps the manifest retryable when chunk deletion fails during retention cleanup.
+		local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
+		if not loaded.ok then
+			if loaded.code == "USER_JSON_LOAD_1000002" then return { ok = true, code = "OK" } end
+			return loaded
+		end
+		if loaded.value.detailCheckpoint ~= nil
+			and not _ExplorationCheckpointStorageLogic:Delete(owner, loaded.value.detailCheckpoint) then
+			return { ok = false, code = "AUTO_ARCHIVE_CHUNK_DELETE_FAILED" }
+		end
+		return _SharedEndgameStorageLogic:DeleteUserJson(owner, storageKey)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -269,7 +309,7 @@ script AutoSnapshotRetentionLogic extends Logic
 				local storageKey = job.snapshotStorageKey or ""
 				local deleteSucceeded = false
 				if storageKey ~= "" then
-					local deleted = _SharedEndgameStorageLogic:DeleteUserJson(owner, storageKey)
+					local deleted = self:DeleteArchive(owner, storageKey)
 					deleteSucceeded = deleted.ok
 					if not deleteSucceeded then
 						log_warning("DE-GDD10 AUTO_SNAPSHOT_PURGE_FAILED job=" .. tostring(job.jobId)
