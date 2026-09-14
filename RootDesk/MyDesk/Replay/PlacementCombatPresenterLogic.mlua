@@ -408,6 +408,7 @@ script PlacementCombatPresenterLogic extends Logic
 			cueText = self:Find("/GridSurface/" .. prefix .. "Cue" .. tostring(index))}
 		self.Units[cue.unitId] = record
 		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
+		record.chargeEffect = entity:GetChildByName("PowerStrikeChargeEffect")
 		if isvalid(record.skillEffect) then
 			record.skillEffectHomePosition = record.skillEffect.UITransformComponent.anchoredPosition
 		end
@@ -458,6 +459,8 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSkillEffect(table record)
+		-- Stop both the caster charge and target hit on expiry, recast, or battle exit.
+		if isvalid(record.chargeEffect) then record.chargeEffect.Enable = false end
 		local effect = record.skillEffect
 		if not isvalid(effect) then return end
 		effect.Enable = false
@@ -489,6 +492,13 @@ script PlacementCombatPresenterLogic extends Logic
 		record.attackRemaining = 0
 		record.windupTarget = nil
 		record.skillRemaining = 0.6
+		local charge = record.chargeEffect
+		if isvalid(charge) then
+			charge.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+			charge.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
+			charge.Enable = true
+			log("DE-MANA POWER_STRIKE_CHARGE_BEGIN unit=" .. unitId)
+		end
 		local effect = record.skillEffect
 		effect.Enable = false
 		effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.effectRuid)
