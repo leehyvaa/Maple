@@ -38,7 +38,11 @@ script WarehousePresentationLogic extends Logic
 			view:SelectEquipmentCategory(category)
 			view:SelectTab("EQUIPMENT")
 		else
-			view:SelectStorageCategory(category)
+			if view.StorageCategory ~= category then
+				_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
+				view.StorageCategory = category
+				view.SelectedGrowthSlotIndex = 1
+			end
 			view:SelectTab("GROWTH_ITEMS")
 		end
 		self:Apply()
@@ -57,6 +61,8 @@ script WarehousePresentationLogic extends Logic
 		local active = self:IsWarehouse()
 		if not active then self.PickerOpen = false end
 		local window = self:Control("")
+		if self._T.layoutMode ~= active then
+		self._T.layoutMode = active
 		window.UITransformComponent.RectSize = active and Vector2(1920,1080) or Vector2(1670,900)
 		window.UITransformComponent.UIScale = active and Vector3(1,1,1) or Vector3(1.14970064,1.2,1)
 		local scale = window.UITransformComponent.UIScale
@@ -66,6 +72,7 @@ script WarehousePresentationLogic extends Logic
 		if isvalid(home) then
 			home.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
 			home.UITransformComponent.anchoredPosition = Vector2(168 / scale.x, -64 / scale.y)
+		end
 		end
 		self:Control("WarehouseTabs").Enable = active
 		self:Control("WarehouseCharacterButton").Enable = false
@@ -90,9 +97,77 @@ script WarehousePresentationLogic extends Logic
 			for _, category in ipairs({"WEAPON", "ARMOR", "ACCESSORY", "CONSUMABLE", "MATERIAL", "SKILL_STONE"}) do
 				view:SetTabVisual(self:Control("WarehouseTabs/" .. category).ButtonComponent, category == selected)
 			end
-			local character = view:FindCharacter()
-			self:Control("WarehouseCharacterButton").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.warehouse.character") .. "  " .. (character ~= nil and view:CharacterDisplayName(character) or "-")
+
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderEquipmentDetail()
+		local view = _ExpeditionMaintenanceUILogic
+		local inventory = view.Snapshot ~= nil and view.Snapshot.inventory or {}
+		local item = inventory.items ~= nil and inventory.items[view.SelectedItemId] or nil
+		local root = self:Control("EquipmentTab/CurrentPanel")
+		local icon = root:GetChildByName("ItemIcon")
+		icon.Enable = item ~= nil
+		if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
+		view.EquipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
+		local lines = self:EquipmentStatLines(item)
+		body.TextGUIRendererComponent.Text = table.concat(lines,"\n")
+		body.UITransformComponent.RectSize = Vector2(350, math.max(258,#lines*32+96))
+		root:GetChildByName("StatsScroll").ScrollLayoutGroupComponent:ResetScrollPosition(UITransformAxis.Vertical)
+		for index=1,3 do
+			local socket = item ~= nil and item.engravingSockets ~= nil and item.engravingSockets[index] or nil
+			local formatted = _MagicEngravingPresenterLogic:FormatSocketLine(socket)
+			root:GetChildByName("Engraving"..tostring(index)):GetChildByName("Label").TextGUIRendererComponent.Text = tostring(index).."  "..formatted.optionText
+		end
+		view.EquipButton.Entity.Enable = false
+		view.UnequipButton.Entity.Enable = false
+		view.EngravingButton.Enable = item ~= nil
+		log("DE-WAREHOUSE DETAIL item="..view.SelectedItemId.." lines="..tostring(#lines).." sockets=3")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EquipmentStatLines(table item)
+		if item == nil then return {} end
+		local policy = _ExpeditionMaintenanceRosterPolicyLogic
+		local lines = { policy:SlotLabel(item.slot or "").." · Lv."..tostring(item.equipmentLevel or item.minLevel or 1) }
+		local labels = {attack="물리 공격력",magic="마법 공격력",defense="물리 방어력",resist="마법 저항력",armor="물리 방어력",magicResist="마법 저항력",maxHp="최대 체력",criticalBp="치명타 확률",criticalDamageBp="치명타 피해",dodgeBp="회피율",physicalReductionBp="물리 피해 감소",magicReductionBp="마법 피해 감소",statusReductionBp="상태이상 감소",magicDamageBp="마법 피해 증가",healingDoneBp="회복량 증가",activeCooldownBp="액티브 재사용 대기시간 보정",activeAttackSkillDamageBp="액티브 공격 피해",ambushDamageBp="기습 피해 증가",shieldEffectBp="보호막 효과",attackIntervalMs="공격 간격(초)",rangeMilli="사거리",rangeBonusCells="추가 사거리(칸)",attackType="공격 유형",weaponType="공격 방식",attackElement="공격 속성",elementShareBp="속성 비율",powerScore="전투력",str="힘",agi="민첩",int="지능",vit="체력",sense="감각",luck="행운"}
+		local bonuses = item.bonuses or {}
+		local hidden = {masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true}
+		local elements = {FIRE="화염",ICE="빙결",WIND="바람",EARTH="대지",NONE="무속성"}
+		local keys = {}
+		for key,value in pairs(bonuses) do if not hidden[key] then table.insert(keys,key) end end
+		table.sort(keys)
+		for _,key in ipairs(keys) do
+			local value = bonuses[key]
+			local label = labels[key] or key
+			if type(value) == "table" then
+				local nested = {}
+				for k,v in pairs(value) do table.insert(nested,k) end
+				table.sort(nested)
+				for _,k in ipairs(nested) do
+					local v = value[k]
+					local formatted = string.find(key,"Bp") ~= nil and string.format("%.1f%%",(tonumber(v) or 0)/100) or tostring(v)
+					table.insert(lines,(elements[k] or k).." "..(key == "elementResistBp" and "속성 저항" or label).."  "..formatted)
+				end
+			else
+				local formatted = tostring(value)
+				if type(value) == "number" then
+					if string.find(key,"Bp") ~= nil then formatted=string.format("%.1f%%",value/100)
+					elseif key == "attackIntervalMs" or key == "rangeMilli" then formatted=string.format("%.2f",value/1000) end
+				elseif elements[value] ~= nil then formatted=elements[value]
+				elseif value == "PHYSICAL" then formatted="물리"
+				elseif value == "MAGIC" then formatted="마법"
+				elseif value == "MELEE" then formatted="근접"
+				elseif value == "RANGED" then formatted="원거리" end
+				table.insert(lines,label.."  "..formatted)
+			end
+		end
+		if item.powerScore ~= nil and bonuses.powerScore == nil then table.insert(lines,"전투력  "..tostring(item.powerScore)) end
+		table.insert(lines,"")
+		table.insert(lines,item.description or item.descriptionText or (policy:SlotLabel(item.slot or "").._PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
+		return lines
 	end
 
 	@ExecSpace("ClientOnly")

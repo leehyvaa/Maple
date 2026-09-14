@@ -905,3 +905,6 @@ RunHistoryPresenterLogic은 OPEN_RUN_HISTORY → Headquarters REPORT 진입 후 
 ### 통합 창고 화면 (2026-09-14)
 
 WarehousePresentationLogic은 OPEN_WAREHOUSE의 6개 분류·창고 레이아웃·메인 창고 버튼 연결을 담당한다. WarehouseItemDialogLogic은 캐릭터 대상 아이템의 M 아바타 목록/S 사용 확인, 정비 장비 슬롯의 M 8열 장비 선택, 장착·해제 요청 연결을 담당한다. 대상/아이템 ID를 고정하고 최종 확인 시 사용 가능 여부를 다시 계산한다. 취소·화면 이탈은 요청 없이 상태를 정리하며, ESC와 바깥 클릭은 최상위 하위 창부터 닫는다. ExpeditionMaintenanceUILogic의 EQUIPMENT/GROWTH_ITEMS 상태와 기존 GridView presenter 및 요청 처리 경로를 재사용한다. OPEN_MANAGEMENT는 CHARACTER로 진입하므로 창고 방문 상태를 정비 탭에 이어받지 않는다. 창고에서는 1920×1080에 배율 1, 정비에서는 기존 창 크기/배율로 복귀한다. 저장 구조와 아이템 권한은 변경하지 않는다.
+
+
+창고 장비 상세는 WarehousePresentationLogic.RenderEquipmentDetail/EquipmentStatLines가 담당하며, 각인 문구는 MagicEngravingPresenterLogic.FormatSocketLine을 공유한다. ExpeditionMaintenanceInteractionSupportLogic의 EQUIPMENT 분기는 장비 목록/상세만 렌더링하고 BuildMainView는 캐릭터 화면에서 사용한다. OPEN_WAREHOUSE/OPEN_MANAGEMENT는 SelectTab 전에 maintenanceLoading을 설정하여 이전 데이터 선행 렌더를 방지한다. 공통 L 뒤로가기 모양·크기 재적용은 patch_warehouse_detail_and_back.cjs가 ShopUI 원본에서 복사한다.
