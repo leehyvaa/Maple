@@ -92,7 +92,7 @@
 
 ### 배치 전투 표시 (2026-09-11 통합 기준)
 
-파워스트라이크의 몬스터 타격 이펙트는 `SkillVisualData.csv`의 `skill_power_strike.effectRuid`에서 수정합니다. 공식 파워 스트라이크 팩 `skill/800033.img/skill/80003316`의 `hit/0` 애니메이션 `dad03b3a528348bf98295b01edd621a4`(붉은 타격 효과)를 사용합니다. 노란색·주황색 `effect`는 시전자 효과이므로 대상 타격 효과와 구분합니다. `PlacementCombatPresenterLogic:PlayManaSkill`이 이 값을 읽어 공격 대상에 한 번 재생합니다.
+파워스트라이크의 몬스터 타격 이펙트는 `SkillVisualData.csv`의 `skill_power_strike.effectRuid`에서 수정합니다. 공식 파워 스트라이크 팩 `skill/800033.img/skill/80003316`의 `hit/0` 애니메이션 `dad03b3a528348bf98295b01edd621a4`(붉은 타격 효과)를 사용합니다. 노란색·주황색 `effect`(`522793cef4ff4b79bdf73b9eda9386f8`)는 아군 5명의 `PowerStrikeChargeEffect`에서 시전자 효과로 재생합니다. 이 노드는 캐릭터 자식으로 유지되며 붉은 대상 타격 효과와 동시에 한 번 재생되고, 0.6초 경과·재시전·전투 종료 시 함께 숨깁니다. UI 노드의 RUID·배치 변경은 UIBuilder로 수행합니다. `PlacementCombatPresenterLogic:PlayManaSkill`이 이 값을 읽어 공격 대상에 한 번 재생합니다.
 
 보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸·배치 강조·경기장 배경은 `ExpeditionPresentationUI.ui`의 `SpriteGUIRendererComponent`로 Auto Battler 원본 스프라이트를 표시합니다. PixelGUI 생성 강조는 제거됐습니다. 자산·크기 기준은 `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md` §6.9를 따릅니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
 
