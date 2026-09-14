@@ -92,6 +92,8 @@
 
 ### 배치 전투 표시 (2026-09-11 통합 기준)
 
+파워스트라이크의 몬스터 타격 이펙트는 `SkillVisualData.csv`의 `skill_power_strike.effectRuid`에서 수정합니다. 공식 파워 스트라이크 팩 `skill/800033.img/skill/80003316`의 `hit/0` 애니메이션 `dad03b3a528348bf98295b01edd621a4`(붉은 타격 효과)를 사용합니다. 노란색·주황색 `effect`는 시전자 효과이므로 대상 타격 효과와 구분합니다. `PlacementCombatPresenterLogic:PlayManaSkill`이 이 값을 읽어 공격 대상에 한 번 재생합니다.
+
 보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸·배치 강조·경기장 배경은 `ExpeditionPresentationUI.ui`의 `SpriteGUIRendererComponent`로 Auto Battler 원본 스프라이트를 표시합니다. PixelGUI 생성 강조는 제거됐습니다. 자산·크기 기준은 `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md` §6.9를 따릅니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
 
 56칸 보드의 드롭 아이콘은 `GridSurface/DropFx/IconTemplate`을 복제합니다. 템플릿은 `enable=true`, 스프라이트 알파 0, `RaycastTarget=false`로 작성합니다. 비활성 템플릿은 이번 Maker 실행에서 엔티티 조회·바인딩이 되지 않았습니다. 생성된 아이콘의 색상은 `UIFloatingIconFxLogic:PlayDrop`이 복원하며, `PlacementCombatPresenterLogic`은 배우 위·텍스트 아래에 드롭 레이어를 배치하고 화면 종료 시 복제본을 정리합니다. UI 구조 변경은 UIBuilder로 수행합니다.
