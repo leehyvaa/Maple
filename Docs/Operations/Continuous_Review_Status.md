@@ -794,3 +794,25 @@ Operations 상위 쓰기를 Contract·Control·Status 세 파일로 제한하는
 ### 2026-09-14 후속 기능 폐지에 따른 해석
 
 위 2026-09-13 승급 가속 회귀와 다음 행동 기록은 당시 소스의 이력이다. 현재는 사용자 요청으로 승급 가속권 사용·판매를 폐지했고 `FacilityJobApplicationLogic.AcceleratePromotionJob`은 `FEATURE_DISABLED`를 반환한다. 예전 가속 경로를 다시 활성화하거나 당시 엔진 대기를 현행 기능의 미완료 구현으로 해석하지 않는다. 스카우트 즉시완료권은 별개로 유지한다.
+
+## 2026-09-14 KST — PROMOTION-AUTO-OCCUPANCY-20260914 승급 시작 점유
+
+- 조건·근거: 만렙/승급 가능·runLockId 빈 대원이 미정산 자동 snapshot에 포함되어도, SupportStartLifecycleJob 가드가 치료·은퇴만 포함해 승급 시작·비용 소비를 허용했다. 상위 RPC/계정 직렬화에는 별도 대원 점유 검사가 없고, 하위 StartJob은 lifecycle.jobs만 검사한다. GDD02 §5.1의 충돌 mutation 금지와 어긋난다.
+- 최소 수정: PendingJobSupportLogic의 기존 guard에 PROMOTE 한 조건 추가. 같은 appliedOps 시작 ID 재전송은 기존 예외를 유지한다. 점유 중 비용/작업 생성 거절로 탐험과 승급의 동시 진행을 차단한다. 비용·밸런스·API·any 타입·schema·UI 변경 없음.
+- 동일 신규 회귀 SHA `cff12d25992eaf20d5d031ff7ad1176e55004e2134ed44e8e038c49503f50a72`: 전 `97cfe7`은 5개 자동 상태에서 `occupied auto member promotion accepted: OK` 의도 실패, 기타9사례 통과. 후 `f380fb`은 **5methods/14scenarios 통과**. 정상/타 대원/SETTLEMENT·보존된 시작 재전송·저장false 복원 후1차감·기존 성장/수동 잠금·재화 부족 확인.
+- 기존 은퇴 점유 회귀5methods/10scenarios도 통과. 치료 회귀는 현행 ClinicSlotPolicyLogic 로드 누락으로 정상 경로10사례가 중단되어, 실제 FirstFree/BuildSlots 로드1행 보완 후6methods/20scenarios 통과(`0d857b`, recording `2026-09-14-d30930c5` T3X·T3Y). assertion 약화·치료 production 변경 없음.
+- 목록 검증을 막던 engraving_inheritance 회귀는 시작 HEAD에도 존재한 단독 미등록 파일(`313a93`)이었다. 파일 본문은 유지하고 test_catalog/README에 등록했다. 신규 승급 회귀도 등록; lifecycle --list 정상 종료(13항목). 전체 lifecycle/economy 실행이나 각인 기능 재검증 판정은 아니다.
+- 소스/입력78개 전후 SHA는 support1개만 다름(10:16:47Z). [실행·지문 증거](ReviewEvidence/2026-09-14/promotion_auto_occupancy_20260914.json)에 환경, 전후 결과, 대역, 원인, 범위, 재개 조건 보존. 초기 fixture의 GOLD 색인/미처리 offer 누락(`850679`)은 수정 전후 근거에서 제외했다.
+- 문서: GDD02 §5.1의 점유 설명에 승급 추가. GDD본문·부록·Architecture·StateMachine·Data Markdown 식별자 검색 추가 충돌 없음. Contract는 실제 지시와 같아 유지. Control은 현재 HEAD·결과·다음 행동으로 갱신.
+- 한계: 실제 메서드를 Lua5.4로 실행했으며 JSON/Entity/clock/카탈로그 hydration/atomic 저장은 명시 대역이다. **이번 웹 단위의 Maker refresh/build/play/logs·엔진·실제 저장·재접속·전체 live auto/승급 수령 통합은 미실행**. 과거 공존 저장본 복구는 실제 자료·복구 정책 필요로 보류.
+- **DONE / 엔진 대기**, 정체0. 독립 검증 `/root/promotion_guard_check`는 상위 가드 부재와 live auto 저장 경계 확인 후 종료, 파일 수정 없음. 다음 하나는 승급 완료의 현재 성장상태/overflowExp 계약·소비 경계 대조이며 시작 점유 재검토는 새 반례·관련 변경만 허용한다. 시작 작업 트리 깨끗함; commit/amend/push/staging/branch 전환/reset/clean 없음.
+
+## 2026-09-14 KST — PROMOTION-OVERFLOW-CLAIM-20260914 승급 초과 XP 이월
+
+- 근거: GDD12:90은 Lv10 초과 XP를 다음 승급 Lv1→2 필요량까지 보관해 승급 직후 적용한다. 실제 SettlementRewardPolicyLogic:394–446이 보관하지만 기존 FacilityJobDomainLogic:278–279가 수령 시 지웠다. 0→1승급 부분139 XP→0, 상한140 XP→Lv1 재현; 나머지3구간도 동일.
+- 최소 수정: ClaimJob_HandlePromote에서 overflow를 새 exp로 옮기고, 신규XP0으로 기존 레벨업 변환기를 호출한다. 이미 정산한 슬롯 숙련도를 재지급하지 않으며 승급job namespace로 이전 정산/승급의 Lv2 offer와 분리한다. 기존 CLAIMED 중복 방어와 Characters/PendingJobs UoW 유지. 비용·밸런스·schema·UI 변경 없음.
+- 같은 최종 회귀 SHA `e49cc6b62191cdabe161447a6a206c8545babc71d43d3034dabb0507247ec467` 전 `455bed/43eb44`: 이월17실패/기타5통과 → 후 `616f33/0b1e09`: **6methods/22scenarios 통과**. 실제 XP/슬롯숙련도 생산, 4승급×0/부분/상한/상한초과, 같은/다른 claim ID, 저장false/Stagefalse 복원·retry, 미완료 거절, 과거 RESOLVED offer 보존 확인.
+- 91개 소스/입력 전후 SHA는 승급 수령 소스1개만 다름(10:37:10Z). [실행·지문 증거](ReviewEvidence/2026-09-14/promotion_overflow_claim_20260914.json). 최초 fixture의 미정규화 skillSlots와 JSON 키순서 의존 비교는 수정한 뒤 동일 최종 테스트로 전후 재확인했으며 결함 근거에서 제외했다.
+- 문서: GDD 본문·09의 레벨 초기화 요약에 후속 이월을 명시, GDD12에 부분 XP/성장 선택/숙련도 미재지급 설명. Architecture·StateMachine·Data/Asset 편집 안내 추가 영향 없음. tests/lifecycle에 신규 회귀·catalog/README 등록, lifecycle --list 14항목 통과. 기존 공유 start/retire/heal 메서드와 입력은 바뀌지 않아 앞선 결과 재사용.
+- 대역/한계: 실제 domain start로 job을 만들고 실제 Application claim/UoW/XP/mastery를 실행했다. 비용 차감은 직전 회귀 범위이며 여기서 재시험하지 않았다. CSV hydration·JSON·Entity·clock·personality 선택·outbox 저장/Drain·atomic 저장은 로컬 대역, 과거 RESOLVED offer는 명시 fixture다. **Maker/엔진/native 저장/재접속/성장 선택 전체 실행은 미검증**.
+- **DONE / 엔진 대기**, 정체0. 독립 검증 `/root/promotion_guard_check`는 0XP·offer 소비/보존 호환 확인 완료, 파일 변경 없음. 과거 손실분 복구는 정확한 값과 복구정책 확보 전 보류. 다음 하나: 승급 성격 선택과 성장 선택의 저장 경계. 이전 단위 변경 유지, 금지 Git 작업 없음.

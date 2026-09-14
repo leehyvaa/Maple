@@ -93,6 +93,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [catalog_integer_boundary_regression.py](economy/catalog_integer_boundary_regression.py) | 핵심 | 재화·카탈로그 숫자 범위 |
 | [campaign_revoke_regression.py](economy/campaign_revoke_regression.py) | 핵심 | 전체 우편 철회와 조회 실패 |
 | [engraving_refine_regression.py](economy/engraving_refine_regression.py) | 핵심 | 정제 보호 비용 중복 차감 |
+| [engraving_inheritance_regression.py](economy/engraving_inheritance_regression.py) | 핵심 | 각인 전승 비용·저장 실패 복원 및 재시도 |
 | [inventory_dismantle_regression.py](economy/inventory_dismantle_regression.py) | 핵심 | 분해 보상 중복 지급 |
 | [mail_working_copy_regression.py](economy/mail_working_copy_regression.py) | 핵심 | 구형 우편 데이터 처리 |
 | [objective_claim_cache_regression.py](economy/objective_claim_cache_regression.py) | 핵심 | 보상 거절 후 상태와 재로딩 일치 |
@@ -111,6 +112,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [lifecycle_start_cost_binding_regression.py](lifecycle/lifecycle_start_cost_binding_regression.py) | 핵심 | 작업별 시작 비용 연결 |
 | [promotion_accelerator_deadline_regression.py](lifecycle/promotion_accelerator_deadline_regression.py) | 핵심 | 호환용 하위 로직의 승급 완료 시점 가속권 소모 회귀. 현행 Application은 FEATURE_DISABLED이며 사용·판매하지 않음 |
 | [retirement_auto_occupancy_regression.py](lifecycle/retirement_auto_occupancy_regression.py) | 핵심 | 자동 탐험 중 은퇴 제한 |
+| [promotion_auto_occupancy_regression.py](lifecycle/promotion_auto_occupancy_regression.py) | 핵심 | 자동 탐험 대원의 승급 점유·중복 시작·저장 실패 복원 |
+| [promotion_overflow_claim_regression.py](lifecycle/promotion_overflow_claim_regression.py) | 핵심 | 승급 초과 XP 이월·레벨업 선택·숙련도 보존·수령 실패 복원 |
 | [retirement_claim_retry_regression.py](lifecycle/retirement_claim_retry_regression.py) | 핵심 | 은퇴 보상 재수령 |
 | [scout_instant_deadline_regression.py](lifecycle/scout_instant_deadline_regression.py) | 핵심 | 스카우트 완료 시점의 티켓 소모 |
 | [scout_instant_job_binding_regression.py](lifecycle/scout_instant_job_binding_regression.py) | 핵심 | 즉시완료 요청의 작업별 연결 |

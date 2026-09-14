@@ -30,6 +30,7 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "StartJob", "StartJob_ValidateCharacter",
                 "StartJob_ValidateKindRequirements", "RefreshJob", "ClaimJob", "CancelJob"},
             "FacilityStatePolicyLogic": None,
+            "ClinicSlotPolicyLogic": {"FirstFree", "BuildSlots"},
             "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
             "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
             "CharacterDomainLogic": None,

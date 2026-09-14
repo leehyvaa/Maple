@@ -275,8 +275,12 @@ script FacilityJobDomainLogic extends Logic
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
 			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
 		character.level = 1
-		character.exp = 0
+		character.exp = character.overflowExp or 0
 		character.overflowExp = 0
+		if character.exp > 0 then
+			-- Overflow already granted run mastery at settlement; only consume the banked character XP.
+			_SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, 0, "promotion-overflow:" .. job.jobId)
+		end
 		character.uniqueSkillLevel = math.min(maximumUniqueSkillLevel, character.uniqueSkillLevel + 1)
 		local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
 			_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))

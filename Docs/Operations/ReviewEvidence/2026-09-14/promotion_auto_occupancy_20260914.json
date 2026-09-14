@@ -1,0 +1,202 @@
+{
+  "issueId": "PROMOTION-AUTO-OCCUPANCY-20260914",
+  "status": "LOCAL_VERIFIED_ENGINE_PENDING",
+  "recording": "2026-09-14-d30930c5",
+  "branch": "feature/ui2",
+  "head": "90efeabc3fc8f78300b6a09660168edf7425d924",
+  "initialWorktree": "clean tracked/untracked/index; Core 5b9734",
+  "problem": {
+    "condition": "Owned max-level promotable member appears in an unsettled automatic-expedition snapshot, runLockId empty, no lifecycle job, enough promotion cost.",
+    "evidence": [
+      "PendingJobSupportLogic.SupportStartLifecycleJob omitted PROMOTE from HasActiveJobForCharacter guard.",
+      "FacilityJobDomainLogic.StartJob_ValidateCharacter only sees lifecycle jobs and runLockId.",
+      "RPC authorization/serialization checks do not enforce member occupancy; independent /root/promotion_guard_check completed.",
+      "Local production-method replay returned OK in all five unsettled occupancy states."
+    ],
+    "benefit": "Reject conflicting promotion before job creation or gold/material debit; preserve completed start receipt retries.",
+    "scope": "One OR condition in existing support guard. No API, types, schema, balance, accelerator, UI, engine metadata changes."
+  },
+  "validation": {
+    "command": "python -B tools/msw/tests/lifecycle/promotion_auto_occupancy_regression.py",
+    "before": {
+      "tool": "97cfe7 / T2T",
+      "exitCode": 1,
+      "methods": 5,
+      "scenarios": 14,
+      "expectedRejectionsFailed": 5,
+      "otherScenariosPassed": 9,
+      "assertion": "occupied auto member promotion accepted: OK",
+      "states": [
+        "RUNNING",
+        "READY",
+        "DISPATCHED",
+        "CLAIMABLE",
+        "SIMULATING"
+      ]
+    },
+    "after": {
+      "tool": "f380fb / T3E",
+      "commandExitCode": 0,
+      "methodsPassed": 5,
+      "scenariosPassed": 14
+    },
+    "coverage": [
+      "busy auto: five active states, no save/job/debit/character mutation",
+      "no auto, different auto member, SETTLEMENT: normal promotion and retained start retries",
+      "atomic save false: all enlisted payloads restored; retry pays exactly once",
+      "manual runLockId, pending offer, insufficient level, maximum promotion: existing rejection behavior unchanged",
+      "insufficient gold: tentative job and receipts restored"
+    ],
+    "supplementary": [
+      {
+        "test": "retirement_auto_occupancy_regression.py",
+        "tool": "f380fb / T3E command 2",
+        "exitCode": 0,
+        "methodsPassed": 5,
+        "scenariosPassed": 10
+      },
+      {
+        "test": "injury_facility_completion_regression.py",
+        "first": "T3E command 3: ten Lua errors due to missing ClinicSlotPolicyLogic in fixture, before assertions; pre-existing caller dependency",
+        "change": "load actual FirstFree/BuildSlots; no assertion or production healing change",
+        "final": "0d857b / T3X with background completion on T3Y",
+        "exitCode": 0,
+        "methodsPassed": 6,
+        "scenariosPassed": 20
+      },
+      {
+        "check": "run_architecture_review.cjs --suite lifecycle --list",
+        "before": "b27d55: unclassified engraving_inheritance_regression.py",
+        "proof": "313a93: same sole unclassified tracked test in HEAD catalog",
+        "change": "Register existing test in test_catalog.json and README; register new promotion test",
+        "after": "T3Y background completion: exit 0, lifecycle entries 13",
+        "scope": "Catalog validation and listing; does not claim full suite execution"
+      },
+      {
+        "check": "git diff --check / index",
+        "tool": "beedf6",
+        "exitCode": 0,
+        "index": "empty"
+      }
+    ],
+    "excludedSetupAttempt": "850679: new fixture lacked GOLD catalog store index and provided pending count without an unresolved offer; fixed fixture before final identical before/after pair; not defect evidence.",
+    "ports": [
+      "Lua 5.4 extracted mLua method bodies",
+      "Python JSON codec; table Entity/clock/client snapshot",
+      "CSV-backed catalog hydration/readiness",
+      "table manager atomic save success/failure and payload bookkeeping; no real storage"
+    ],
+    "notRun": [
+      "Maker refresh/build/play/logs",
+      "engine type checker/native scheduling",
+      "native DataStorage, actual reconnect or concurrent account requests",
+      "full live expedition simulation or promotion claim pipeline"
+    ]
+  },
+  "beforeManifest": {
+    "compiled": 645,
+    "platform": "Windows-11-10.0.26100-SP0",
+    "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+    "sha256": {
+      "RootDesk/MyDesk/Character/Catalog/CharacterLifecycleCatalogLogic.mlua": "67a9b91b0dd2629efc2eb14ca99b78474bafe656b63bf834d0bf1855f953d572",
+      "RootDesk/MyDesk/Character/Catalog/CharacterProgressionRepositoryLogic.mlua": "8733718867df025406befadf8ad62e35620984fb9ca9d0112521601425fb5649",
+      "RootDesk/MyDesk/Character/Domain/CharacterDomainLogic.mlua": "2ec821893b07c341319eaae66675bb4df3ce7837fd292fb305e1a82959538d9b",
+      "RootDesk/MyDesk/Character/State/CharacterDataComponent.mlua": "b817abffaaac3efb374bd06301d63819d5b0398b279b12888ad9889280d38883",
+      "RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv": "a4bc34c96f17f5b35ed1b5d99e397744cc42da2730119668c446246db27aa81c",
+      "RootDesk/MyDesk/Data/Catalogs/LevelGrowthData.csv": "788d80469b5cf308ed93d3bcd79fd7d13e46c41e61fe80d8443f0419f979216d",
+      "RootDesk/MyDesk/Data/Catalogs/LifecycleFacilityData.csv": "cb3f204f6b876f1242d25c262cb471bc5911ee0bf3140598b432a46c972809ac",
+      "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv": "cd65191740065f1705857021f2a5075394113fc6c2fe45c8b3464e27c1a9d7c5",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv": "214585d0e954bebcd23190c557a53903015020c3953437187a3e1a174f5fb2b5",
+      "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv": "55b2f72e313bf0ac798aa48cfac377fd574b72480133fa09e31691ffe457b84d",
+      "RootDesk/MyDesk/Data/Catalogs/PromotionProgressionData.csv": "8940c1336a144efcabcf0a2a6898d578b087cc1b0fa4eafc3727bf3cb74abe04",
+      "RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv": "fa0df0d15a038b6f3ea0d8346c382ffd6b74ef216b69aa16ac8da98e379c5a89",
+      "RootDesk/MyDesk/Data/Catalogs/SkillSlotUnlockData.csv": "b99f7f5063cdb7f35982839e710570744f2ff214218cef74a399b7c0e4ad872b",
+      "RootDesk/MyDesk/Data/Catalogs/SkillSystemRuleData.csv": "b978429c8ddbd52142138e5a98de33f8ecdaf7e41b4a7ebad671b04995453514",
+      "RootDesk/MyDesk/Data/Catalogs/StarterRosterData.csv": "4eb1a379c01659649b289f92a68bb71555a2c7e8e41b7a4deeab2ec432940359",
+      "RootDesk/MyDesk/Economy/Catalog/ResourceLedgerCatalogLogic.mlua": "03187f4317958850a721a84cf9428246250640a293f5de38743b62b3bca49023",
+      "RootDesk/MyDesk/Economy/Domain/ResourceLedgerDomainLogic.mlua": "894df1c07bef9c947f499fcffe7163c1100f28951dc473fea1c5a79c01c6738e",
+      "RootDesk/MyDesk/Economy/ResourceLedgerSupportLogic.mlua": "20bec074f42e7baec8f499dccb267b925666bac3f8b50be225875a10065022e6",
+      "RootDesk/MyDesk/Endgame/Application/EndgameApplicationLogic.mlua": "b3dbf247d1561e37d8f487128e5085fa4e6bad2c8a4798613dc32575300083f9",
+      "RootDesk/MyDesk/Endgame/EndgameApplicationSupportLogic.mlua": "a462778bd9532faf4959045c93afbc9fbf8699342b0f978ece4001634007065b",
+      "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua": "73e5e7ef07bf4e13bc5495964a06b260c978fc2a391f870c8cbdf8fd2742a2d0",
+      "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua": "d77e2f33ccd2d6ee879c9b05da960cf17b7fdd497629b9e3a236c46c2e02c907",
+      "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua": "5c74b88e93c1d954702e78fe6e052ea5e37fadb689d6a659f6587ffdd54752cc",
+      "RootDesk/MyDesk/Facility/Catalog/FacilityPromotionCatalogLogic.mlua": "9b688a5ab94346e92caf458af275305a658b381377f47a520f792f8698a1afab",
+      "RootDesk/MyDesk/Facility/Domain/FacilityJobDomainLogic.mlua": "45a0f043ec0256af5c0a01a0c238f2b63b7b5b0d474892964197f2193c8f7b25",
+      "RootDesk/MyDesk/Facility/Domain/FacilityStateDomainLogic.mlua": "15217457c3e71328d60fdaa36c2fce603b6fb44791405cdb97bfae66ce98d673",
+      "RootDesk/MyDesk/Facility/FacilityLogic.mlua": "394e5664858881c23a36d1d70fc7ad3205f49e6ad5d54f3b89ab39569105d0fc",
+      "RootDesk/MyDesk/Facility/Policy/FacilityStatePolicyLogic.mlua": "10462ecfaf3cbf8fc97d240d2050dc8f142ad2f4bc3298259ca6a749f337094a",
+      "RootDesk/MyDesk/Facility/Policy/FacilityTrainingPolicyLogic.mlua": "11d96817b7090e485347e055ba2528387c14e95743c7f092ea9268687de34f47",
+      "RootDesk/MyDesk/Inventory/PlayerInventoryComponent.mlua": "23f1c1eebd38cd0e5f8a4b874f137b24bc1c7b818477a7b6589a25d08082ec1a",
+      "RootDesk/MyDesk/League/LeagueProjectionSupportLogic.mlua": "9ce57dc70e7a260f273d33b09a07c43a6dca09a9b93c74751e9e57df88d36d59",
+      "RootDesk/MyDesk/Market/Application/TransferMarketApplicationLogic.mlua": "d8cbbe6385417d8b4560500ef6dfa4d7245f370dab134f78b7f6ec263e695f2a",
+      "RootDesk/MyDesk/Market/Storage/TransferMarketStorageLogic.mlua": "25dd188760b586253ce6b227010cfbfacbfc3a8d54cf6e4b2609788f05ee5045",
+      "RootDesk/MyDesk/Market/TransferMarketLogic.mlua": "7064b7245a22acb9b398e86b9f3935a7c8f216b5364a02be35715120a81a4bd3",
+      "RootDesk/MyDesk/Operator/Storage/OperatorRosterStorageLogic.mlua": "bc4f3d2717d59205fa598134e991805b98378fd2853e28328fa2be3c040bcf11",
+      "RootDesk/MyDesk/Player/Application/PlayerBootstrapLogic.mlua": "8b387dcf709669f23abe8b7cd15172d82c116cd61da8de0a62681078503df4b1",
+      "RootDesk/MyDesk/Player/PlayerResourceComponent.mlua": "c75ce4372ee151baf01283d6e139e066066c7b3b45c2879899d406d44f170308",
+      "RootDesk/MyDesk/Player/PlayerResourceSupportLogic.mlua": "9339da9dc59a28a74e7d597f044a8599eea078cb5397b619e07bb8c5d4719cba",
+      "RootDesk/MyDesk/Season/Application/CommerceApplicationLogic.mlua": "8b1a3b1a030cedf6d534613c9f22a581565329c1b3bdfb0befdeed331f3394cb",
+      "RootDesk/MyDesk/Season/Catalog/MonetizationCatalogLogic.mlua": "fa733005a29ec129c925713d35c3b238a1f5703a44348dd12e9e9c2ef0a16eef",
+      "RootDesk/MyDesk/Season/Domain/PaidCrystalLedgerLogic.mlua": "b2c84b4a971bc74a8dbc4118a39e74aa9ed8c718eefb3590400e100cf35c2be4",
+      "RootDesk/MyDesk/Season/Domain/WorldShopCrystalDomainLogic.mlua": "f4224fbb2086829fd5e10792fec84819788323e011b86fba67aeabfabc3b56ff",
+      "RootDesk/MyDesk/Season/Integration/WorldShopEntitlementAdapterLogic.mlua": "d6cfb1484afc4a20200de8a558e404837a510be81c69819164c1e8b102adced6",
+      "RootDesk/MyDesk/Shared/Common/CoreSchemaLogic.mlua": "a3abae119b89477557870ab0d085a47ee0d4cb9213802b294863f969951a741b",
+      "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua": "9035885f84894aab77318781bf19e34989bd828da615d1388c57f1b080c8ccf2",
+      "RootDesk/MyDesk/Shared/Common/DiagnosticLogLogic.mlua": "4caf389aeea668ddef9b80165329b64c9e037496961842f67c95f0ac77ff9409",
+      "RootDesk/MyDesk/Shared/Common/MasterDataValueLogic.mlua": "56b7a04475def75253dafa0175f26ee1e4d9c13cccb9240822325cef1ba22877",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeAllianceLogic.mlua": "31b72d1b3e9715be8de52c8b1fe0ae251e86c627a2d1943bac5367975a443fcb",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeAudioLogic.mlua": "b5cfd70f601d46d1eccccf39a9ea9331f44537744d523ab1a376d7f2d250ba82",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeCharacterLogic.mlua": "6f639d53980a723ad9fe043b021beec23e05264c34a85eea3dd0c19844ac6c42",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeComponent.mlua": "5d9fb097d8aab32840d7e8178a3effd28b2ddb5cb371edf6c5156c5deb918311",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeDialogLogic.mlua": "add060c4eede9c25fb603b9d2d0762a3c83ae1e5750c493979b69ab44367f963",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeDisplayLogic.mlua": "7f548c90bb4b72e4a77bd9b363ca0dc10e3228a470fee774ee2536b0c89d25da",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeEndgameLogic.mlua": "5f5dd908dcb004e98452b2ea0aeb63d7a7e2e2dc147100f8a7039e2614d98dc7",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeExplorationLogic.mlua": "9971ba28ce4dd33cf871972256e0077c0d25a7c789596072afc37582911bec90",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFacilityLogic.mlua": "4fbd291196155356f35100ae1ac187641937621a97d4a82aac1270d8e9e7ee40",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeFeatureLogic.mlua": "2956bd25879d9b84073536c76d3f8f084da05bb5ec219793ebcfd22af1433691",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeGeneralMailLogic.mlua": "53a3ef556bd4e900143edf68815b50683e69de64e82770c8d16dea4092253632",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLeagueLogic.mlua": "6bf7faea80e375029bc7e589032fc73b755cda3a20e406e96cb5923911d26a0f",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeLiveOpsLogic.mlua": "8a1939c4282f0f8b70eb03e80c5e379e33977b6f82da48a0b5ba88e58a1cdc8c",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMarketLogic.mlua": "c938e0c79e8d6122709992bcb357d55574f94b42cf84c4d7ffdea9f8b91d8759",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeNotificationLogic.mlua": "5fbd76cb20a6a414eae66ba63cac8263a42c35a36321d017fae4ecc05cf24349",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeObjectiveLogic.mlua": "14a8145e71696999ef0cd464e602a0c79095d802887b19897eecd802987ca437",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeOperatorLogic.mlua": "2dca5f09f7d180e950790f70e7c673091e0e862034143eb7acbacebe73d06a91",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeProfileLogic.mlua": "717a62a5d15b021c279862198ede5d70b3daa697f99d3bbda593b97ad3e38a2b",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSeasonLogic.mlua": "0c6ce1a946cd210c28fd511f84a559837e1cffc0535eb76257af3ba268b0ba1f",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSessionLogic.mlua": "ff316dd683410fb12cfce61947dde930229c919d221e341dc211fe6165efd7ca",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua": "3701d8f19b61ce905aadb7a407dd9cd5557c59710216956fa6b2e8520719c767",
+      "RootDesk/MyDesk/Shared/Networking/GameRequestBridgeTutorialLogic.mlua": "186b2ad459e25024bc4b26b579b247a56f3b624fcb29fd9f7b0442cb434c7de5",
+      "RootDesk/MyDesk/Shared/Networking/RequestPayloadCodecLogic.mlua": "1284a710452d2580503edc0f000862ffcc7903fbddaa3cf13e12915aee46ec60",
+      "RootDesk/MyDesk/Shared/Persistence/PersistencePayloadCacheLogic.mlua": "206cb7bcb825800f1402cd999378f9ae0a4233728cb3bd5e0f2c6d03468e9fb5",
+      "RootDesk/MyDesk/Shared/Persistence/PersistenceRuntimePolicyCatalogLogic.mlua": "344391e3186017acd77519ead999d5ce207d2a2d9a8f54daeea99342ded14090",
+      "RootDesk/MyDesk/Shared/Persistence/PersistenceUnitOfWorkLogic.mlua": "4bcf14f9765fbc06954ab32f1ac0869563484f459a36918aa215bd4a45729b20",
+      "RootDesk/MyDesk/Shared/Presentation/PlayerClientSnapshotProjectorLogic.mlua": "df4b983b4934223333364eaac2c5182a6ba0f4174719a6ec670cb407aaa7650e",
+      "RootDesk/MyDesk/Skill/Catalog/SkillGrowthRuleCatalogLogic.mlua": "85f9636677e3c374b3fe4d8fd4a9acc2e8ea10a2a08207c07994690f676e5c06",
+      "RootDesk/MyDesk/Skill/Policy/SkillMasteryProgressPolicyLogic.mlua": "41656d559d0461a16aff240c50a812bd9026270ec9345ae37b81b7bf0491d648",
+      "tools/msw/mlua_test_harness.py": "e599ff4f2b5bf18bc0b6c4a5c429e057c49fc27809ee816c75526e83405b516f",
+      "tools/msw/tests/lifecycle/promotion_auto_occupancy_regression.py": "cff12d25992eaf20d5d031ff7ad1176e55004e2134ed44e8e038c49503f50a72"
+    },
+    "utc": "2026-09-14T10:13:12.156835+00:00"
+  },
+  "afterFingerprint": {
+    "utc": "2026-09-14T10:16:47.505599+00:00",
+    "checkedFiles": 78,
+    "changed": [
+      {
+        "file": "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
+        "sha256": "c30c04d748ed0807d14c3488696db8f3da50fdddfb607ca6335a3b39b6831f0b"
+      }
+    ],
+    "allOthersIdentical": true
+  },
+  "documents": {
+    "changed": "Docs/GDD_Appendices/02_DB_Table_Spec.md:159",
+    "checked": "GDD main/appendices, Architecture_Guide, StateMachine_Matrix, Data Markdown by changed identifiers",
+    "otherImpact": "No additional current-description conflicts identified; plans/history unchanged."
+  },
+  "deferred": {
+    "pastCoexistingJobs": "Do not rewrite legacy coexisting promotion/auto records without actual affected saves and an agreed recovery rule."
+  },
+  "next": "Check ClaimJob_HandlePromote current growth state and overflowExp behavior against GDD09/12 and actual growth consumers; do not reopen verified start occupancy without changed related code/new counterexample."
+}

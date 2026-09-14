@@ -1,41 +1,31 @@
 # 연속 검토 제어 기록
 
-갱신: 2026-09-13 KST. 사용자 요청 `UNSTAGED-REVIEW-20260913 / LOOP-BATCH-2` 검토 완료. 시작 변경 63개 중 게임 소스 8개·동작 변경 15건 유지, 조사 도구/보고서 2건 보완. 실제 저장·재접속 통합 검증은 별도 대기.
+갱신: 2026-09-14 10:39 UTC (19:39 KST). 권위: [Contract](Continuous_Review_Contract.md)의 사용자 원문·추가 지시. 실제 지시 변경이 없어 Contract 유지.
 
-## 현재 작업 — 2026-09-13 KST
+## 현재 작업
 
-- **테스트 폴더 정리 DONE**: 58개를 `tools/msw/tests/<기능>/`의 8개 폴더로 이동. [현행 목록·명령](../../tools/msw/tests/README.md)을 사용한다. 경로/import·도구 내부 호출·문서 링크 수정 후 전체 호스트 57/57 통과, 외부 작업 폴더에서 도구 7/7 및 데이터 생성 검사 8개 통과. Maker 5개는 내용 보존·미실행. 과거 테스트 경로·해시 차이만으로 완료한 기능 검토를 다시 열지 않는다.
-- **Loop 쓰기 제한**: Operations 바로 아래는 `Continuous_Review_Contract.md`·`Continuous_Review_Control.md`·`Continuous_Review_Status.md`만 허용한다. [Contract의 2026-09-13 추가 지시](Continuous_Review_Contract.md)를 재개 시 확인한다. Contract는 사용자 지시가 바뀔 때만 수정한다.
-- 추가 기록은 꼭 필요한 경우에만 `Reviews/YYYY-MM-DD/`·`ReviewEvidence/YYYY-MM-DD/`, 조사 코드는 `tools/msw/probes/`, 회귀는 `tools/msw/tests/<기능>/`, 임시 출력은 시스템 임시 폴더에 둔다. 새 회귀는 `test_catalog.json`과 테스트 안내 목록도 갱신한다. 단순 분석·기각은 Status에 짧게 남기며 새 채팅마다 보고서를 만들지 않는다. 다른 Operations 상위 파일은 Loop에서 읽기 전용이다.
-- 자료 정리 완료: 회귀는 `tools/msw/tests/`, 조사 도구는 `tools/msw/probes/`, 과거 증거 49개는 [ReviewEvidence 색인](ReviewEvidence/README.md)으로 분리했다. 이전 커밋 21개 포함, 원본 내용·해시 보존. 옛 경로는 색인으로 연결하며 이동만으로 DONE 항목을 재개하지 않는다.
-- **DONE**: [두 번째 미스테이지 검토 보고서](Reviews/2026-09-13/Loop_Unstaged_Change_Review_20260913.md), [파일별 판정·검증 증거](ReviewEvidence/2026-09-13/loop_unstaged_review_20260913.json). 앞선 39개 변경 검토와 별개다.
-- 18개 로컬 회귀 스위트/105 methods 통과. Maker 빌드 Error 0/Warning 15, 실제 함수 4개 검증 그룹 통과. 은퇴 cleanup은 table 대역 3개를 사용했으며 모든 RPC·실제 저장·재접속을 검증한 것은 아니다. Maker 편집 모드 복귀.
-- 과거 probe JSON 덮어쓰기 방지 및 resolvedOfferOrder의 루트 공유 FIFO 설명 정정. 게임 소스 8개는 검토 시작 원문 그대로 유지. commit/staging 없음.
-- 다음 루프는 같은 63개 변경의 의도 검토를 반복하지 않는다. 새 관련 diff·구체적인 반례·판정을 뒤집는 실행 증거가 있을 때 해당 부분만 재개한다. 다음 독립 후보는 기존 승급 시작 점유/성장 상태 경계이며 아직 미착수다.
+- 진행 중 `PROMOTION-CHOICE-STATE-20260914`, 단계 분석. 성격 선택/레벨업 선택이 같은 Characters 저장 상태를 덮어쓸 가능성을 실제 caller·현재값 조회·원자 저장으로 대조한다. 직전 두 수정은 완료 유지. 독립 검증 `/root/promotion_guard_check`는 성격 선택 경로 읽기만 담당하며 산출물 수정 없음; 주 에이전트는 성장 선택 경로 담당.
+- `/dungeonexplorers` = `C:\DungeonExplorers`; branch `feature/ui2`, HEAD `90efeabc3fc8f78300b6a09660168edf7425d924`. 최초 tracked/untracked/index 깨끗함(`5b9734`), 현재 아래 두 단위 미커밋 변경 유지. commit/staging/branch 전환 없음.
+- 현재 ID `PROMOTION-OVERFLOW-CLAIM-20260914`; 단계 **로컬 검증·문서 완료 / 엔진 대기**. GDD12:90의 승급 직후 XP 이월과 달리 기존 ClaimJob_HandlePromote가 실제 정산 보관분을 삭제하던 결함.
+- 최소 수정: FacilityJobDomainLogic의 승급 수령에서 overflow→exp 이전 후 신규XP0으로 기존 XP 변환기 호출. 기존 CLAIMED 중복 방어·UoW 유지, 숙련도 추가 지급 없음. 정상 Lv10 생산분은 새 승급 Lv1→2 상한.
+- 같은 최종 회귀 `e49cc6b62191cdabe161447a6a206c8545babc71d43d3034dabb0507247ec467`: 전 `455bed/43eb44` 이월 관련17실패/기타5통과 → 후 `616f33/0b1e09` **6methods/22scenarios 통과**. 4승급 구간×0/부분/정확/상한초과, 중복2, 저장/사실기록 실패복원2, 미완료1, 보존된 성장offer1.
+- 마지막 새 근거: 10:37:10Z 소스·입력91개 지문 중 FacilityJobDomainLogic만 변경. [이월 검증 증거](ReviewEvidence/2026-09-14/promotion_overflow_claim_20260914.json)에 전후지문·실행·대역·시험 준비 오류 구분. 같은 파일의 Claim 수정은 완료된 시작 점유를 다시 여는 근거가 아니다.
+- 문서: GDD 본문·09·12에 이월 후 Lv2 선택 대기를 명확히 했다. Architecture/StateMachine/관련 DATA_EDIT_HERE·ASSET_EDIT_HERE 추가 충돌 없음. 신규 회귀와 catalog/README 등록; lifecycle --list 14항목 통과(전체 suite 실행 아님).
+- 직전 `PROMOTION-AUTO-OCCUPANCY-20260914` **DONE 유지**: support guard에 PROMOTE 추가, 로컬14사례 + 은퇴10 + 치료20 통과. 상세는 [첫 증거](ReviewEvidence/2026-09-14/promotion_auto_occupancy_20260914.json)와 Status. 기존 injury fixture 실제 dependency1행·HEAD부터 누락된 engraving 회귀 등록 보완도 보존.
+- 현재 변경군: 게임 source2, GDD4, 테스트 신규2/기존1, catalog/README, Control/Status, 위 evidence2. 첫 단위9개 변경을 보존하고 두 번째 단위6개 파일 추가(총15).
+- 최종 보존 검사 `6b8c7d`: 91지문 일치, Control100행, Status 기존 본문 보존, 예상15파일만 변경, index 비어 있음, ClaimJob_HandlePromote 외 domain 메서드 동일, diff --check 통과.
+- 검증 한계: Lua5.4/Python 실제 메서드; CSV hydration·JSON·Entity·clock·personality 선택·outbox Stage/Drain 저장·atomic 저장은 명시 대역. **이번 웹 작업은 Maker refresh/build/play/logs·엔진/실제 저장/재접속 미실행**.
+- 재개 조건: 관련 동작 변경·새 도달 입력·회귀 결함만. 과거 XP 손실 복구는 정확한 과거값·복구정책 필요, 임의 보상 없음. 기존 auto/승급 공존 복구도 실제 저장본·정책 전까지 보류.
+- 미검토 영역/다음 행동 **하나**: 승급 완료 뒤 성격 선택과 레벨업 선택의 서버 저장 경계를 대조한다. 현재 캐릭터 상태를 덮어쓰는지, 재요청/실패복원이 문서와 맞는지 코드 근거로 판정. 완료 기준: 확정 결함 또는 근거 있는 기각·보류; UI 최적화 제외.
+- 연속 정체 **0**. 독립 검증 `/root/promotion_guard_check` 완료: 0신규XP 숙련도 미재지급, job별 offer namespace, 성장 소비·보존 호환 확인. 담당 파일은 SkillMasteryProgressPolicyLogic/GrowthLogic/CharacterPersistencePolicyLogic 읽기 전용; 파일/산출물 수정·남은 행동 없음, 결과는 이월 증거에 요약.
+- Loop: 10:37 session_finish는 HELD. 최종 결과·지문·기록 정리 후 후속 지시 대기. 사용자 중단/RELEASED 전 최종 답변으로 종료하지 않는다.
 
-## 직전 루프 단위 — 은퇴 보상 재수령
-
-- 권위: [Contract](Continuous_Review_Contract.md)의 사용자 원문·웹 예외. 단계: 로컬 검증·문서 완료 / 엔진 대기.
-- 실제 경로: `/dungeonexplorers` = `C:\DungeonExplorers`. branch `feature/ui2`, HEAD `2e885139870ca20ec8d9404ab6ffeb6e1a1aae58`.
-- **DONE / 엔진 대기**: CLAIMED 은퇴job은 보존되지만 재화 영수증은 정리되어, 완료job 재수령이 저장된재화를 다시지급하던 결함.
-- 실제 도달: StartRetirement+Claim 후 SCOUT start/cancel32쌍이 재화receipt64추가, 은퇴reward receipt만정리. 티켓잔액유지/CLAIMED보존. 영수증직접삭제없음.
-- 같은job·같은/새action 모두 재지급. 이32쌍은 깨끗한시험입력 기준. 서버RPC지원경로이며 현재SCOUT UI에는취소버튼없음.
-- 게임수정: SupportClaimLifecycleJob이 cleanup helper에 `not result.duplicate`를 grantWalletReward로전달. 중복wallet만생략, 소대/장비unlink유지. 내부bool인자·낡은comment변경, 새저장marker/schema/UI/밸런스없음.
-- 동일 `retirement_claim_retry_regression.py` SHA `41b080f065acb86a5aa9e92497ee75dab7b348a1e7f9a118b945b3305e197ff8`, **5methods/6scenarios**.
-- 전 `6b7ceb`/3201→`ad20e8`: 3의도실패(`wallet repeated: low_ore`)/3통과. 후 `c1e557`/35572→`1e8d7e`자동완료: **6/6PASS**, runner0.332s(준비제외).
-- 즉시중복·최초savefalse·factstagefalse의6domain복원후1지급 유지. 명시적옛링크fixture에서도 중복unlink유지/재지급없음.
-- 초기 `022871`/ `95400a`는 각각 실제BuildRetirementReward/Grant 메서드선택누락으로 목표실패전중단, 결함근거제외. 선택을고친 최종동일쌍만사용.
-- 실제 App/Pending/Facility reward/Resources ledger/일반Squad·Inventory cleanup/UoW. native JSON/entity/clock/storage와 career정규화/빈specialformation/factStage·Drain은명시대역.
-- source: App315-322 여섯참여자 원자저장, UoWsavedfalse/Stagefalse는 원래READY로복원. 중복수령재지급이 정상실패복구에필요하다는 기존comment는 current계약과불일치.
-- 문서: GDD02·Architecture에 최초수령원자성/완료job재화억제추가. GDDmain/09/17/18/StateMachine/DATA/ASSET narrow검색 추가충돌없음.
-- [보고서](ReviewEvidence/2026-09-13/retirement_claim_retry_review_20260913.json): 실제전후/대역/한계/소스94SHA `39fab0`02:56:21Z, 보존기준 `417a85`02:54:11Z.
-- 한계: 전체career/specialformation/objective·Maker/native 미실행. 과거중복지급·비정상CLAIMED미지급복구는 실제자료·정책필요 DEFERRED. receipt부재만으로미지급추론금지.
-- 최종 보존 확인 완료: 루프 `fba765`02:59:25Z에서 source94/동일test/비대상57/Status접두/최소역검증3개/staged없음/diffcheck0/HEAD 일치. 호스트 03:06:49Z에도 source94·비대상57·동일test·Status접두 일치. 사진의 스카우트11+5사례와 이 단위는 새 반례·관련 변경 없이 재개하지 않는다.
-- 다음 행동 **하나**: 승급 시작의 자동탐험 점유 및 현재 성장상태 변경 경계 확인. 아직미검토.
-- 연속정체0. worker-1 job보존/수정호환성source독립확인 완료, 파일·시험변경없음. recording `2026-09-13-5a4b62b2`.
+## 이전 완료 항목
 
 | 항목 | 현재 상태 | 다음 루프 처리 |
 |---|---|---|
+| `PROMOTION-OVERFLOW-CLAIM-20260914` | **DONE / 로컬22사례 / 엔진 대기** | 실제 이월 XP 적용·숙련도 미재지급·성장offer 생성. 과거손실 보상은 정확한 기록·정책 필요. |
+| `PROMOTION-AUTO-OCCUPANCY-20260914` | **DONE / 로컬14사례 / 엔진 대기** | 자동 점유 승급 가드 한 조건 추가. 정상/보존 중 재전송/실패 복원 유지. 실제 공존 저장본 복구는 정책·자료 필요. |
 | `UNSTAGED-REVIEW-20260913 / LOOP-BATCH-2` | **DONE / 63개 변경 유지·검증 도구/기록 2건 보완** | 로컬 105 methods 및 Maker 한정 4그룹 확인. 전체 저장/RPC 검증으로 확대하지 않으며 관련 새 근거 없이 반복하지 않는다. |
 | `RETIREMENT-CLAIM-RETRY-20260913` | **DONE / 로컬6사례 / 엔진 대기** | 완료job은중복wallet억제/unlink유지. 정상영수증정리·최초실패복원 검증. 과거피해복구보류. |
 | `RETIREMENT-AUTO-OCCUPANCY-20260913` | **DONE / 로컬10사례 / 엔진 대기** | 자동점유 은퇴시작 guard확장, 정상/retained/저장false보존. 과거공존복구정책보류. |
@@ -91,7 +81,7 @@
 - 다른 항목의 이력은 [연속 검토 상태](Continuous_Review_Status.md)에서 필요 부분만 확인한다. 이전 루프의 전체 미완료 목록을 이 파일에서 새로 확정하지 않는다.
 ## 지침 로드 기록
 
-2026-09-13 KST 최초 원문 로드 T37/10942b. 이번 재개 `edf155`에서 아래 12개 SHA-256 동일 확인. Foundation은 사용자 재개 예외로 복원하고 AGENTS 및 scripting/datastorage/verify/packages/any 원문을 읽었다. UserDataStorage.d.mlua 저장 계약도 조회했다. 경로는 프로젝트 루트 기준이다. 다음 재개도 해시를 비교하고 변경·누락·새 도메인에 필요한 원문만 읽는다.
+최초 원문 로드 2026-09-13 T37/10942b. 2026-09-14 재개 `93b315`에서 아래 12개 SHA-256 동일 확인. Foundation은 사용자 재개 예외로 복원, AGENTS·scripting·verify·datastorage·Any 규칙 원문 확인. 신규 엔진 API·타입 변경 없음. 다음 재개도 해시 및 실제 변경 도메인으로 필요한 원문만 읽는다.
 
 | 경로 | SHA-256 |
 |---|---|
