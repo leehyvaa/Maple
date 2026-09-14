@@ -706,6 +706,9 @@ script CharacterMetaApplicationLogic extends Logic
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
 				if character == nil then
 					code = "CHARACTER_NOT_FOUND"
+				elseif data.characterMeta.appliedOps[operationId] == true then
+					-- A later promotion may have replaced the resolved choice; retain the original request's no-op.
+					code = "OK"
 				else
 					local result = _FacilityLogic:ResolvePersonalityChoice(character, applyCandidate, operationId)
 					code = result.code

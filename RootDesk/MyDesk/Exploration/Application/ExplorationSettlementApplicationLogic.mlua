@@ -74,6 +74,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local normalized = _CharacterMetaDomainLogic:NormalizeMeta(characterData, ownerProfileCode)
 		local facts = _CharacterMetaDomainLogic:BuildAutoFacts(job)
 		local characterChanged = normalized ~= nil and normalized.changed == true
+		if _CharacterMetaDomainLogic:PruneSettledAutoRunIds(characterData, pendingData) then
+			characterChanged = true
+		end
 		if facts ~= nil and characterData.characterMeta.lastSettledAutoRunIds[job.jobId] ~= facts.runId then
 			if _CharacterMetaDomainLogic:ProcessExpedition(characterData, facts) then
 				characterChanged = true

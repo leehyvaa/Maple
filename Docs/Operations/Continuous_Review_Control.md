@@ -1,29 +1,37 @@
 # 연속 검토 제어 기록
 
-갱신: 2026-09-14 10:39 UTC (19:39 KST). 권위: [Contract](Continuous_Review_Contract.md)의 사용자 원문·추가 지시. 실제 지시 변경이 없어 Contract 유지.
+갱신: 2026-09-15 KST. 최신 사용자 요청은 Loop 중단 후 미커밋 변경 감사이며 완료했다. 원래 Contract는 보존한다.
 
 ## 현재 작업
 
-- 진행 중 `PROMOTION-CHOICE-STATE-20260914`, 단계 분석. 성격 선택/레벨업 선택이 같은 Characters 저장 상태를 덮어쓸 가능성을 실제 caller·현재값 조회·원자 저장으로 대조한다. 직전 두 수정은 완료 유지. 독립 검증 `/root/promotion_guard_check`는 성격 선택 경로 읽기만 담당하며 산출물 수정 없음; 주 에이전트는 성장 선택 경로 담당.
-- `/dungeonexplorers` = `C:\DungeonExplorers`; branch `feature/ui2`, HEAD `90efeabc3fc8f78300b6a09660168edf7425d924`. 최초 tracked/untracked/index 깨끗함(`5b9734`), 현재 아래 두 단위 미커밋 변경 유지. commit/staging/branch 전환 없음.
-- 현재 ID `PROMOTION-OVERFLOW-CLAIM-20260914`; 단계 **로컬 검증·문서 완료 / 엔진 대기**. GDD12:90의 승급 직후 XP 이월과 달리 기존 ClaimJob_HandlePromote가 실제 정산 보관분을 삭제하던 결함.
-- 최소 수정: FacilityJobDomainLogic의 승급 수령에서 overflow→exp 이전 후 신규XP0으로 기존 XP 변환기 호출. 기존 CLAIMED 중복 방어·UoW 유지, 숙련도 추가 지급 없음. 정상 Lv10 생산분은 새 승급 Lv1→2 상한.
-- 같은 최종 회귀 `e49cc6b62191cdabe161447a6a206c8545babc71d43d3034dabb0507247ec467`: 전 `455bed/43eb44` 이월 관련17실패/기타5통과 → 후 `616f33/0b1e09` **6methods/22scenarios 통과**. 4승급 구간×0/부분/정확/상한초과, 중복2, 저장/사실기록 실패복원2, 미완료1, 보존된 성장offer1.
-- 마지막 새 근거: 10:37:10Z 소스·입력91개 지문 중 FacilityJobDomainLogic만 변경. [이월 검증 증거](ReviewEvidence/2026-09-14/promotion_overflow_claim_20260914.json)에 전후지문·실행·대역·시험 준비 오류 구분. 같은 파일의 Claim 수정은 완료된 시작 점유를 다시 여는 근거가 아니다.
-- 문서: GDD 본문·09·12에 이월 후 Lv2 선택 대기를 명확히 했다. Architecture/StateMachine/관련 DATA_EDIT_HERE·ASSET_EDIT_HERE 추가 충돌 없음. 신규 회귀와 catalog/README 등록; lifecycle --list 14항목 통과(전체 suite 실행 아님).
-- 직전 `PROMOTION-AUTO-OCCUPANCY-20260914` **DONE 유지**: support guard에 PROMOTE 추가, 로컬14사례 + 은퇴10 + 치료20 통과. 상세는 [첫 증거](ReviewEvidence/2026-09-14/promotion_auto_occupancy_20260914.json)와 Status. 기존 injury fixture 실제 dependency1행·HEAD부터 누락된 engraving 회귀 등록 보완도 보존.
-- 현재 변경군: 게임 source2, GDD4, 테스트 신규2/기존1, catalog/README, Control/Status, 위 evidence2. 첫 단위9개 변경을 보존하고 두 번째 단위6개 파일 추가(총15).
-- 최종 보존 검사 `6b8c7d`: 91지문 일치, Control100행, Status 기존 본문 보존, 예상15파일만 변경, index 비어 있음, ClaimJob_HandlePromote 외 domain 메서드 동일, diff --check 통과.
-- 검증 한계: Lua5.4/Python 실제 메서드; CSV hydration·JSON·Entity·clock·personality 선택·outbox Stage/Drain 저장·atomic 저장은 명시 대역. **이번 웹 작업은 Maker refresh/build/play/logs·엔진/실제 저장/재접속 미실행**.
-- 재개 조건: 관련 동작 변경·새 도달 입력·회귀 결함만. 과거 XP 손실 복구는 정확한 과거값·복구정책 필요, 임의 보상 없음. 기존 auto/승급 공존 복구도 실제 저장본·정책 전까지 보류.
-- 미검토 영역/다음 행동 **하나**: 승급 완료 뒤 성격 선택과 레벨업 선택의 서버 저장 경계를 대조한다. 현재 캐릭터 상태를 덮어쓰는지, 재요청/실패복원이 문서와 맞는지 코드 근거로 판정. 완료 기준: 확정 결함 또는 근거 있는 기각·보류; UI 최적화 제외.
-- 연속 정체 **0**. 독립 검증 `/root/promotion_guard_check` 완료: 0신규XP 숙련도 미재지급, job별 offer namespace, 성장 소비·보존 호환 확인. 담당 파일은 SkillMasteryProgressPolicyLogic/GrowthLogic/CharacterPersistencePolicyLogic 읽기 전용; 파일/산출물 수정·남은 행동 없음, 결과는 이월 증거에 요약.
-- Loop: 10:37 session_finish는 HELD. 최종 결과·지문·기록 정리 후 후속 지시 대기. 사용자 중단/RELEASED 전 최종 답변으로 종료하지 않는다.
+- 최신 감사 ID UNSTAGED-REVIEW-20260915, 단계 **종결 / 게임4수정 유지·롤백0·테스트 설정1곳 보완**. 사용자가 Loop를 껐다고 확인했다.
+- branch feature/ui3, HEAD 6b92b8ca396dfda2e19f8cf47a29e220da0a47d0. 시작20파일을 보존하고 scout_instant_deadline_regression.py:31에 실제 NormalizeData 로딩을 추가했다.
+- 신규4파일16tests 통과 및 HEAD 결함 재현. 핵심45파일 최초41통과 + 보완후 스카우트2파일8tests 통과 = 최종43/45 확인. 전체재실행 아닌 관련재실행이며 나머지 결과 재사용.
+- 기존 HEAD 실패2파일: review2_request_lifecycle_regression.py(예외문자열 숨김), promotion_accelerator_deadline_regression.py(폐지 기능 기대). 게임 수정의 회귀와 구분한다.
+- Maker refresh build Error0/Warning16(기존동일). HEAD와동일한 monthly-support-contract.sprite의 LEA-3021 때문에 Play/native저장/실제접속 검증은 미완료. Maker는 edit 상태.
+- 근거·지문·제한: [감사 보고서](Reviews/2026-09-15/Unstaged_Change_Review_20260915.md), [증거](ReviewEvidence/2026-09-15/unstaged_change_review_20260915.json). 하위 에이전트 없음, 정체0.
+- 이전 Loop 위치는 FACT-OUTBOX-DRAIN-SET-BOUNDARY-20260914 / INPUT_REACHABILITY 종결이며 상세는 Status 보존. 원래 다음 조사 후보는 독립 Append 저장거절 후 로그인 hook/목표조회 호출자의 실패 전달·readiness 보존이다. 이번 감사에서 그 새 조사를 시작하지 않았다.
+- 완료 항목은 아래 이력을 유지한다. 감사결과의 새 실패/관련변경 없이 같은 문제를 다시 분석하거나 되돌리지 않는다.
 
 ## 이전 완료 항목
 
 | 항목 | 현재 상태 | 다음 루프 처리 |
 |---|---|---|
+| `FACT-OUTBOX-DRAIN-SET-BOUNDARY-20260914` | **REJECTED / 로컬6사례+생성/복구 코드근거·엔진 미검증** | ACK/정리 집합 동일, 정상 중첩·초과 생성/병합 없음. 기존 비정상 저장본은 출처/복구정책 확보 시만 재개. |
+| `MANUAL-SETTLEMENT-FACT-FAILURE-20260914` | **DONE / 새회귀4·기존실패7·수동12/자동12 로컬검증 / 엔진미검증** | legacy 배열 정규화를 detached draft에도 적용, fact소실 방지·거절복원/재로드/중복 보존. 새반례만 재개. |
+| `ACTIVE-RUN-SERIALIZATION-IDENTITY-20260914` | **REJECTED / 표현4사례·동시성 국소검증** | bytes는캐시/dirty 감지에 영향, codec·요청·재개 의미결과 보존. layout/alias 지문은필드/카탈로그. 새반례만 재개. |
+| `INVENTORY-BLOCKED-SETTLEMENT-20260914` | **REJECTED / 자동8+수동10사례·엔진 미검증** | 자동 rollback/재계산과 수동 저장cargo 재개를 구분. 중단/공간/최종 실패·재로드·연습·중복 보존. Matrix49 사실 정정, 새 반례만 재개. |
+| `PRACTICE-SETTLEMENT-FACTS-20260914` | **REJECTED / 로컬9사례·엔진 미검증** | 연습경제/XP/목표제외·history/경력/충성도기록·실패재로드/중복보존. 기존STANDARD fact Drain 구분. 새 반례만 재개. |
+| `AUTO-TAKEOVER-CANCEL-BOUNDARY-20260914` | **DONE / 로컬16사례+기존23tests / 엔진 미검증** | 행동 전 live 인계의 취소 환불 우회 차단. 최초수동/명시복구·실패복원/재로드 환불1회 보존. 새 반례만 재개. |
+| `AUTO-TAKEOVER-COMMIT-BOUNDARY-20260914` | **REJECTED / 로컬24사례·native 미검증** | 일반/리그 즉시·예약/마지막ACK의 실패복원과 재로드ActiveRun복구, 상태/비용 보존. 현재NONE·미종료 입력, 새 반례만 재개. |
+| `AUTO-START-COMMIT-BOUNDARY-20260914` | **REJECTED / 로컬7사례·native 미검증** | 소비 후 frozen/live/최종 저장 실패 복원 및 재로드 재시도의10소비·job/영수증 일치 확인. 현재job/영수증 보존 경계, 새 반례만 재개. |
+| `AUTO-CANCEL-REFUND-BOUNDARY-20260914` | **REJECTED / 로컬6사례·native 미검증** | 지원 비-live 취소의 두 도메인 복원·환불1회·불완전ACK 차단/재로드 확인. 신규 live는 거절 유지. 새 실제 반례만 재개. |
+| `AUTO-SETTLEMENT-ATOMIC-BOUNDARY-20260914` | **REJECTED / 로컬5사례·native 미검증** | 정산7도메인의 변경키 단일 Transact전달·일반실패복원·불완전ACK차단/재로드재시도 확인. 별도 archive와 후행Drain을 구분. 새 부분저장반례만 재개. |
+| `AUTO-ACK-SESSION-CLEANUP-20260914` | **REJECTED / 로컬6사례·업무예외 차단 유지** | 삭제 실패 뒤 job 재노출/중복 없음. 고아 청크 자동청소 미구현·예외 후 fresh load 필요는 명시 한계. 새 실제 도달성/저장반례/복구정책만 재개. |
+| `AUTO-META-RECEIPT-LIFETIME-20260914` | **DONE / 로컬4회귀 / 엔진 미검증** | ACK된 자동 작업의 누적 표식을 다음 메타 처리에서 정리. 현재 jobId/legacy 슬롯·누적 경력 보존, 실패 복원·용량 경계 통과. 새 소비/재삽입 경로·실패 반례만 재개. |
+| `EXPEDITION-META-REEXPOSURE-20260914` | **REJECTED / 실제 finalize 포함 로컬4사례** | 수동 lastRun표식·자동 replay 제거로 중복 없음. inline replay 저장본의 도달성·지원 계약 확보 시만 같은 ID 재개. |
+| `CHARACTER-META-RESPONSE-REFRESH-20260914` | **REJECTED / 코드·로컬2사례 / 엔진 미검증** | 선택 저장 이후 응답 갱신 false·재시도·복구에서 선택/영수증 보존. native timeout·불확실 ACK는 미검증. |
+| `PROMOTION-CHOICE-STATE-20260914` | **DONE / 로컬10사례 / 엔진 미검증** | 보존된 과거 선택 ID의 후속 승급 후보 소비 방지. 영수증 소실 후 세대 결합·과거 복구는 정책 보류. |
 | `PROMOTION-OVERFLOW-CLAIM-20260914` | **DONE / 로컬22사례 / 엔진 대기** | 실제 이월 XP 적용·숙련도 미재지급·성장offer 생성. 과거손실 보상은 정확한 기록·정책 필요. |
 | `PROMOTION-AUTO-OCCUPANCY-20260914` | **DONE / 로컬14사례 / 엔진 대기** | 자동 점유 승급 가드 한 조건 추가. 정상/보존 중 재전송/실패 복원 유지. 실제 공존 저장본 복구는 정책·자료 필요. |
 | `UNSTAGED-REVIEW-20260913 / LOOP-BATCH-2` | **DONE / 63개 변경 유지·검증 도구/기록 2건 보완** | 로컬 105 methods 및 Maker 한정 4그룹 확인. 전체 저장/RPC 검증으로 확대하지 않으며 관련 새 근거 없이 반복하지 않는다. |
@@ -81,7 +89,7 @@
 - 다른 항목의 이력은 [연속 검토 상태](Continuous_Review_Status.md)에서 필요 부분만 확인한다. 이전 루프의 전체 미완료 목록을 이 파일에서 새로 확정하지 않는다.
 ## 지침 로드 기록
 
-최초 원문 로드 2026-09-13 T37/10942b. 2026-09-14 재개 `93b315`에서 아래 12개 SHA-256 동일 확인. Foundation은 사용자 재개 예외로 복원, AGENTS·scripting·verify·datastorage·Any 규칙 원문 확인. 신규 엔진 API·타입 변경 없음. 다음 재개도 해시 및 실제 변경 도메인으로 필요한 원문만 읽는다.
+최초 원문 로드 2026-09-13 T37/10942b. 2026-09-14 재개 `572a63`에서 아래 Foundation·scripting·verify·datastorage·Any 11개 SHA-256 동일 확인(msw-packages는 이번에 재사용하지 않음). Foundation은 사용자 재개 예외로 복원, AGENTS·scripting·verify·datastorage·Any 규칙 원문 확인. 신규 엔진 API·타입 변경 없음. 다음 재개도 해시 및 실제 변경 도메인으로 필요한 원문만 읽는다.
 
 | 경로 | SHA-256 |
 |---|---|
@@ -99,4 +107,4 @@
 | `.agents/skills/msw-packages/SKILL.md` | `0eec1cb46e35de485693f7d2b3bd2ad0c0c9e3a99aec05c99c06ab682ce46809` |
 
 핵심 제약: UI 최적화·기획/밸런스 변경 제외. commit/amend/push/staging/branch 전환/reset/clean 금지. 시작 변경과 타 세션 작업 보존. Archive/.ai-bridge·지침·스킬·자동화 설정은 수정하지 않는다. 구조 파일은 builder 사용, Environment/.d.mlua·codeblock·directory·common 엔진 메타데이터 보호. any 작업은 지정 규정 선행. CoreVersion 26.7.0.0 확인. 이번 대상은 저장/시간 논리이며 맵·엔티티 배치·UI 구조 작업은 없다.
-이전 웹 루프의 예외·검증 이력: 로컬 스킬은 Core read로 읽음. Maker 연결 요청·대체 proxy/wrapper/HTTP 탐색 금지였으며 당시 Maker 및 실제 서비스·재접속은 미실행이었다. 이번 호스트 검토는 제공된 Maker MCP로 refresh/build/play/logs와 위 4그룹을 확인했다. 실제 서비스 장애·재접속은 여전히 미검증이다. 패키지 카탈로그는 확인했으나 기존 구현의 결함 수정이므로 신규 패키지 도입 없음.
+이전 웹 루프의 예외·검증 이력: 로컬 스킬은 Core read로 읽음. Maker 연결 요청·대체 proxy/wrapper/HTTP 탐색 금지였으며 당시 Maker 및 실제 서비스·재접속은 미실행이었다. 과거 호스트 검토 기록에는 제공된 Maker MCP 4그룹 확인이 있으나 이번 웹 단위의 실행 결과가 아니다. 실제 서비스 장애·재접속은 여전히 미검증이다. 패키지 카탈로그는 확인했으나 기존 구현의 결함 수정이므로 신규 패키지 도입 없음.

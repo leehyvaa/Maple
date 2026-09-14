@@ -299,6 +299,31 @@ script CharacterMetaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean PruneSettledAutoRunIds(table data, table pendingData)
+		-- Keeps completion receipts only while their job or legacy slot remains in PendingJobs.
+		if pendingData == nil or type(pendingData.jobs) ~= "table" then
+			return false
+		end
+		local retained = { schemaVersion = true }
+		for key, job in pairs(pendingData.jobs) do
+			if type(job) == "table" then
+				retained[key] = true
+				if type(job.jobId) == "string" and job.jobId ~= "" then
+					retained[job.jobId] = true
+				end
+			end
+		end
+		local changed = false
+		for key, _ in pairs(data.characterMeta.lastSettledAutoRunIds) do
+			if retained[key] ~= true then
+				data.characterMeta.lastSettledAutoRunIds[key] = nil
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean ProcessExpedition(table data, table facts)
 		-- Applies one claimed manual or settled automatic expedition to careers and player-to-character loyalty.
 		return _CharacterMetaDomainSupportLogic:BuildProcessExpedition(data, facts).ok

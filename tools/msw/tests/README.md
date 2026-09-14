@@ -96,6 +96,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [engraving_inheritance_regression.py](economy/engraving_inheritance_regression.py) | 핵심 | 각인 전승 비용·저장 실패 복원 및 재시도 |
 | [inventory_dismantle_regression.py](economy/inventory_dismantle_regression.py) | 핵심 | 분해 보상 중복 지급 |
 | [mail_working_copy_regression.py](economy/mail_working_copy_regression.py) | 핵심 | 구형 우편 데이터 처리 |
+| [fact_outbox_working_copy_regression.py](economy/fact_outbox_working_copy_regression.py) | 핵심 | 구형 fact 배열의 등록·재시도·중복 처리 보존 |
 | [objective_claim_cache_regression.py](economy/objective_claim_cache_regression.py) | 핵심 | 보상 거절 후 상태와 재로딩 일치 |
 | [objective_claim_cycle_regression.py](economy/objective_claim_cycle_regression.py) | 핵심 | 일일·주간 목표 보상 초기화 |
 | [personal_mail_ack_regression.py](economy/personal_mail_ack_regression.py) | 핵심 | 개인 우편 배달 확인 재시도 |
@@ -114,6 +115,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [retirement_auto_occupancy_regression.py](lifecycle/retirement_auto_occupancy_regression.py) | 핵심 | 자동 탐험 중 은퇴 제한 |
 | [promotion_auto_occupancy_regression.py](lifecycle/promotion_auto_occupancy_regression.py) | 핵심 | 자동 탐험 대원의 승급 점유·중복 시작·저장 실패 복원 |
 | [promotion_overflow_claim_regression.py](lifecycle/promotion_overflow_claim_regression.py) | 핵심 | 승급 초과 XP 이월·레벨업 선택·숙련도 보존·수령 실패 복원 |
+| [promotion_personality_retry_regression.py](lifecycle/promotion_personality_retry_regression.py) | 핵심 | 완료 성격 선택 재전송의 후속 승급 후보 보존·선택 실패 복원 |
+| [auto_meta_receipt_lifetime_regression.py](lifecycle/auto_meta_receipt_lifetime_regression.py) | 핵심 | 자동 탐험 ACK 후 메타 표식 수명·실제 codec 저장 한도·실패 복원 |
 | [retirement_claim_retry_regression.py](lifecycle/retirement_claim_retry_regression.py) | 핵심 | 은퇴 보상 재수령 |
 | [scout_instant_deadline_regression.py](lifecycle/scout_instant_deadline_regression.py) | 핵심 | 스카우트 완료 시점의 티켓 소모 |
 | [scout_instant_job_binding_regression.py](lifecycle/scout_instant_job_binding_regression.py) | 핵심 | 즉시완료 요청의 작업별 연결 |
@@ -138,6 +141,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [minigame_persistence_regression.py](exploration/minigame_persistence_regression.py) | 핵심 | 미니게임 결과 저장·재시도 |
 | [manual_command_response_regression.py](exploration/manual_command_response_regression.py) | 핵심 | 탐험 명령 응답·확정 전투 저장·재접속/중복 ACK |
 | [live_auto_checkpoint_regression.py](exploration/live_auto_checkpoint_regression.py) | 핵심 | 자동 행동 저장·전투 확인·수동 인계 |
+| [takeover_cancel_regression.py](exploration/takeover_cancel_regression.py) | 핵심 | 자동 인계 취소 우회 차단·최초 수동 취소/복구 환불·저장 실패 재시도 |
 | [auto_decision_cache_regression.py](exploration/auto_decision_cache_regression.py) | 기능 | 이동·판단 캐시 수명 |
 | [dimensional_invasion_review_regression.py](exploration/dimensional_invasion_review_regression.py) | 핵심 | 차원 침략 보상·교환 규칙 |
 | [exploration_journal_regression.py](exploration/exploration_journal_regression.py) | 기능 | 탐험 기록·표시 갱신 |

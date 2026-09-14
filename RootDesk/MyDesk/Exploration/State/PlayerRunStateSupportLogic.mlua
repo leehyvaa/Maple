@@ -586,7 +586,9 @@ script PlayerRunStateSupportLogic extends Logic
 		if not recoveryDiscard and party == nil then return runState:Failure("PARTY_NOT_FOUND", data.version) end
 		local pendingActivity = party ~= nil and party.pendingActivity or nil
 		local pendingEncounter = party ~= nil and party.pendingEncounter or nil
-		if not recoveryDiscard and ((manual.turn or 0) ~= 0 or (party.commandIndex or 0) ~= 0
+		-- A live handoff has already committed dispatch; only the explicit recovery exit may discard it.
+		if not recoveryDiscard and (data.run.transferredFromAuto == true
+			or (manual.turn or 0) ~= 0 or (party.commandIndex or 0) ~= 0
 			or #(manual.decisionTrace or {}) > 1 or (pendingActivity ~= nil and pendingActivity.kind ~= "NONE")
 			or (pendingEncounter ~= nil and pendingEncounter.kind ~= "NONE")) then
 			return runState:Failure("FIRST_ACTION_ALREADY_TAKEN", data.version)
