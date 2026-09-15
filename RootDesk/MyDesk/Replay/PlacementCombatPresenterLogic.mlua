@@ -480,7 +480,8 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		if kind == "SKILL" then self:PlayManaSkill(unitId, record, targetId)
 		elseif record.avatar then
-			_AvatarMotionPresenterLogic:PlayBasicAttack(record.entity, "", 1, 1)
+			_AvatarMotionPresenterLogic:PlayCustomAction(record.entity, record.basicMotion, record.basicMotion,
+				SpriteAnimClipPlayType.Onetime, 1)
 		else
 			self:MonsterState(record, "attack")
 			record.motionOneShot = true
@@ -505,6 +506,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not isvalid(entity) then return end
 		local prefix = party and "Party" or "Monster"
 		local record = {entity = entity, cell = cue.cell or _PlacementCombatGridLogic:DefaultCell(cue.team, index),
+			basicMotion = cue.basicMotion or "swingO1",
 			mp = cue.mp or 0, maxMp = cue.maxMp or (party and _PlacementCombatManaLogic.MaxMp or 0),
 			hp = cue.currentHp or cue.maxHp or 1, maxHp = cue.maxHp or 1, avatar = avatar,
 			team = cue.team, monsterId = cue.monsterId or "", dead = false,

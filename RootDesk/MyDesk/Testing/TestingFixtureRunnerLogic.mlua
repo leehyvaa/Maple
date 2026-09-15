@@ -2,6 +2,43 @@
 script TestingFixtureRunnerLogic extends Logic
 
 	@ExecSpace("Server")
+	method void RunPassiveCombatFixture()
+		-- Synthetic battle state only: checks passive costs, scheduled healing, caps and death.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local failed = 0
+		local quick = { id = "C01", team = "PARTY", cell = 1, alive = true, hp = 50, maxHp = 100,
+			uniqueSkillId = "unique_first_job_5000000", uniqueSkillLevel = 3, accuracyBp = 20, dodgeBp = 40 }
+		local heal = { id = "C02", team = "PARTY", cell = 2, alive = true, hp = 50, maxHp = 100,
+			uniqueSkillId = "unique_first_job_1000000", uniqueSkillLevel = 2,
+			state = "IDLE", nextActionTick = 10000, nextDecisionTick = 10000, statuses = {}, shieldStacks = {} }
+		_PlacementCombatManaLogic:Initialize(quick)
+		_PlacementCombatManaLogic:Initialize(heal)
+		if quick.accuracyBp ~= 320 or quick.dodgeBp ~= 340 or quick.maxMp ~= 0 or heal.maxMp ~= 0 then failed += 1 end
+		local cues = {}
+		_PlacementCombatManaLogic:Gain(quick, 3, cues, 1)
+		if quick.mp ~= 0 or #cues ~= 0 or _PlacementCombatManaLogic:TryCast({}, quick) then failed += 1 end
+		if quick.manaSkillCasts ~= 0 or quick.nextActionTick ~= nil then failed += 1 end
+		local due = heal.nextPassiveHealTick
+		if _HeadlessCombatLogic:FindNextRelevantBattleTick({heal}, {}, due - 1, 10000, 1) ~= due then failed += 1 end
+		_PlacementCombatManaLogic:TickPassives({heal}, cues, due - 1)
+		if heal.hp ~= 50 then failed += 1 end
+		_PlacementCombatManaLogic:TickPassives({heal}, cues, due)
+		if heal.hp ~= 56 or #cues ~= 1 or cues[1].type ~= "HEAL" or cues[1].amount ~= 6 then failed += 1 end
+		_PlacementCombatManaLogic:TickPassives({heal}, cues, due)
+		if heal.hp ~= 56 then failed += 1 end
+		heal.hp = 99
+		_PlacementCombatManaLogic:TickPassives({heal}, cues, due * 2)
+		if heal.hp ~= 100 or cues[2].amount ~= 1 then failed += 1 end
+		heal.hp = 0
+		_PlacementCombatManaLogic:TickPassives({heal}, cues, due * 3)
+		if heal.hp ~= 0 or #cues ~= 2 then failed += 1 end
+		local message = "DE-TEST PASSIVE_COMBAT failed=" .. tostring(failed)
+			.. " quickAccuracy=" .. tostring(quick.accuracyBp) .. " quickDodge=" .. tostring(quick.dodgeBp)
+			.. " healIntervalTicks=" .. tostring(due) .. " costs=0"
+		if failed == 0 then log(message) else log_error(message) end
+	end
+
+	@ExecSpace("Server")
 	method void RunFirstJobUniqueSkillFixture()
 		-- Maker-only synthetic generation: never reads or writes an account save.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end

@@ -110,7 +110,7 @@
 
 ### 배치 전투 표시 (2026-09-11 통합 기준)
 
-MP 고유 스킬 연출은 `SkillSourceAnimationData.csv`의 해당 sourceSkillKey에서 `effect`(없으면 `effect/0`)를 시전자, `hit/0`를 대상 이펙트로 선택합니다. `PowerStrikeChargeEffect`와 `PowerStrikeEffect` UI 노드는 이 원본 이펙트의 재생 공간으로 재사용합니다. `StartSkillEffects`가 아바타 Onetime 시작 신호에서 이름과 이펙트를 표시하고, 각 이펙트 종료·동작 종료·사망·화면 종료에서 숨깁니다. 패시브는 이름만 표시합니다. UI 노드 배치는 UIBuilder로 수정합니다.
+MP 고유 스킬 연출은 `SkillSourceAnimationData.csv`의 해당 sourceSkillKey에서 `effect`(없으면 `effect/0`)를 시전자, `hit/0`를 대상 이펙트로 선택합니다. `PowerStrikeChargeEffect`와 `PowerStrikeEffect` UI 노드는 이 원본 이펙트의 재생 공간으로 재사용합니다. `StartSkillEffects`가 아바타 Onetime 시작 신호에서 이름과 이펙트를 표시하고, 각 이펙트 종료·동작 종료·사망·화면 종료에서 숨깁니다. 패시브는 MP 발동에서 제외하며 HP회복량향상·퀵모션은 서버에서 상시 처리합니다. UI 노드 배치는 UIBuilder로 수정합니다.
 
 보드 배우는 기존 아바타 외형과 몬스터 visual 자산을 재사용합니다. 육각 칸·배치 강조·경기장 배경은 `ExpeditionPresentationUI.ui`의 `SpriteGUIRendererComponent`로 Auto Battler 원본 스프라이트를 표시합니다. PixelGUI 생성 강조는 제거됐습니다. 자산·크기 기준은 `Docs/GDD_Appendices/10_Dungeon_Exploration_Details.md` §6.9를 따릅니다. 이전 횡스크롤 무대·투사체·피해 숫자 연출 자산은 보존하지만 배치 전투의 재생 경로에서 호출하지 않습니다.
 
