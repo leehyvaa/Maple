@@ -28,6 +28,26 @@ script TestingFixtureRunnerLogic extends Logic
 		local state = _FacilityLogic:CreateState()
 		local scout = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, {}, 12345, "firstjob-fixture")
 		if scout == nil or not seen[scout.uniqueSkillId] then failed += 1 end
+		if scout ~= nil then
+			for _, missingKind in ipairs({ "ABSENT", "EMPTY" }) do
+				local missing = _MasterDataValueLogic:CopyJsonSafe(scout)
+				missing.uniqueSkillId = missingKind == "EMPTY" and "" or nil
+				missing.uniqueSkillLevel = 3
+				local sameInput = _MasterDataValueLogic:CopyJsonSafe(missing)
+				if not _CharacterDomainLogic:BackfillCharacterSkills(missing) then failed += 1 end
+				_CharacterDomainLogic:BackfillCharacterSkills(sameInput)
+				local assigned = missing.uniqueSkillId
+				if not seen[assigned] or sameInput.uniqueSkillId ~= assigned or missing.uniqueSkillLevel ~= 3 then failed += 1 end
+				_CharacterDomainLogic:BackfillCharacterSkills(missing)
+				if missing.uniqueSkillId ~= assigned or missing.uniqueSkillLevel ~= 3 then failed += 1 end
+			end
+			local existing = _MasterDataValueLogic:CopyJsonSafe(scout)
+			existing.uniqueSkillId = "unique_guard_stance"
+			existing.uniqueSkillLevel = 4
+			_CharacterDomainLogic:BackfillCharacterSkills(existing)
+			if existing.uniqueSkillId ~= "unique_guard_stance" or existing.uniqueSkillLevel ~= 4 then failed += 1 end
+			log("DE-TEST MISSING_UNIQUE_BACKFILL completed=true failed=" .. tostring(failed))
+		end
 		-- Exercise the save gate on detached recruits; never replace a player's payload.
 		local validator = nil
 		for _, entity in ipairs(_UserService.UserEntities.Values) do
