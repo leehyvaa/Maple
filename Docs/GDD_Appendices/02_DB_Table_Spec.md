@@ -151,6 +151,8 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 
 ### 5.1 Characters
 
+- 신규 스카우트는 생성 시 `skillFailStreak = 0`, `skillFragments = 0`을 포함한다. 일반 수령과 즉시 뽑기는 동일한 생성 정책을 사용하며, 두 값은 Characters 저장 검증의 필수 음이 아닌 정수다.
+
 - `characterId`는 계정 내에서 고유하다.
 - 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 원정대장 충성도 상태를 가진다.
 - `appearance`는 생성 seed와 `hairIndex`·`faceIndex`뿐 아니라 `capIndex`·`coatIndex`·`longcoatIndex`·`pantsIndex`·`gloveIndex`·`shoesIndex`·`capeIndex`, `outfitMode(COAT_PANTS|LONGCOAT)`, 각 17슬롯 RUID를 저장한다. `appearanceStyle(MASCULINE|FEMININE)`은 착용 제한이 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 schema 5 마이그레이션에서 기존 seed와 외형을 기준으로 독립 부위 인덱스를 보강한다.

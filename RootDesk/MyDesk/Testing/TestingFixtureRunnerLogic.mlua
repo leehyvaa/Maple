@@ -28,6 +28,36 @@ script TestingFixtureRunnerLogic extends Logic
 		local state = _FacilityLogic:CreateState()
 		local scout = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, {}, 12345, "firstjob-fixture")
 		if scout == nil or not seen[scout.uniqueSkillId] then failed += 1 end
+		-- Exercise the save gate on detached recruits; never replace a player's payload.
+		local validator = nil
+		for _, entity in ipairs(_UserService.UserEntities.Values) do
+			if entity.CharacterDataComponent ~= nil then validator = entity.CharacterDataComponent break end
+		end
+		local persistencePassed = validator ~= nil and scout ~= nil
+		if persistencePassed then
+			persistencePassed = validator:ValidateCharacter(scout)
+			local missingCounters = _MasterDataValueLogic:CopyJsonSafe(scout)
+			missingCounters.skillFailStreak = nil
+			missingCounters.skillFragments = nil
+			if validator:ValidateCharacter(missingCounters) then persistencePassed = false end
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor("Characters")
+			local raw = _HttpService:JSONEncode({ schemaVersion = 2, dataVersion = 1, characters = { scout } })
+			local encoded = _PersistencePayloadCodecLogic:EncodePayload(raw, descriptor)
+			if not encoded.ok then
+				persistencePassed = false
+			else
+				local decoded = _PersistencePayloadCodecLogic:DecodePayload(encoded.storedJson, descriptor)
+				if not decoded.ok then
+					persistencePassed = false
+				else
+					local restored = _HttpService:JSONDecode(decoded.logicalJson).characters[1]
+					if not validator:ValidateCharacter(restored) or restored.uniqueSkillId ~= scout.uniqueSkillId
+						or restored.skillFailStreak ~= 0 or restored.skillFragments ~= 0 then persistencePassed = false end
+				end
+			end
+		end
+		if not persistencePassed then failed += 1 end
+		log("DE-TEST SCOUT_PERSISTENCE valid=" .. tostring(persistencePassed))
 		local legacy = _CombatSkillCatalogLogic:NormalizeUniqueSkillId("unique_guard_stance")
 		if legacy ~= "unique_guard_stance" then failed += 1 end
 		local projection = _SkillProjectionDomainLogic:BuildClientRuleSnapshot()
