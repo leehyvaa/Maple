@@ -295,9 +295,10 @@ script ManualRewardSummaryDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreateRecoveredResources()
-		-- Creates the canonical six-resource recovered map for a new manual party.
-		return { schemaVersion = 2, low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
-			low_ore = 0, high_ore = 0, rare_resource = 0 }
+		-- Use the same vocabulary as transfer validation, including dimensional resources.
+		local resources = { schemaVersion = 2 }
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do resources[resourceId] = 0 end
+		return resources
 	end
 
 	@ExecSpace("ServerOnly")

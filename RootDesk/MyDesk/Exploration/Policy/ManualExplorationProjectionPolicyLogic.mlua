@@ -6,6 +6,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		-- Disconnects recycled cell handlers before GridView releases or reuses their entities.
 		local view = viewIn
 		if view == nil then return end
+		view._T.InventoryCargoSignature = nil
 		for entity, connection in pairs(view.InventoryCellHandlers or {}) do
 			if isvalid(entity) and connection ~= nil then
 				entity:DisconnectEvent(ButtonClickEvent, connection)
@@ -25,15 +26,32 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		local view = viewIn
 		if not isvalid(entity) then return end
 		local icon = entity:GetChildByName("Icon", false)
-		_ItemGradePresentationLogic:ApplyItemStripe(icon,
-			row ~= nil and (row.resourceId or row.templateId or "") or "",
-			row ~= nil and row.kind or "", 0)
+		local oldFrame = isvalid(icon) and icon:GetChildByName("GradeFrame", false) or nil
+		if isvalid(oldFrame) then oldFrame.Enable = false end
+		local stripe = entity:GetChildByName("ExplorationGradeStrip", false)
+		if isvalid(stripe) then
+			stripe.Enable = row ~= nil
+			if row ~= nil then
+				local grade = _ItemGradePresentationLogic:ResolveGrade(row.resourceId or row.templateId or "", row.kind or "", 0)
+				stripe.SpriteGUIRendererComponent.Color = Color.FromHexCode(_ItemGradePresentationLogic:FrameColorHex(grade))
+			end
+		end
 		local label = entity:GetChildByName("Label", false)
+		if isvalid(label) then
+			label.TextGUIRendererComponent.Text = ""
+			label.Enable = false
+		end
+		if entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = "" end
 		local quantity = entity:GetChildByName("Quantity", false)
 		if row == nil then
-			entity.Enable = false
+			entity.Enable = true
+			if isvalid(icon) then icon.Enable = false end
+			if isvalid(label) then label.TextGUIRendererComponent.Text = "" end
+			if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = "" end
+			if entity.ButtonComponent ~= nil then entity.ButtonComponent.Enable = false end
 			return
 		end
+		if entity.ButtonComponent ~= nil then entity.ButtonComponent.Enable = true end
 		local presentation = row.resourceId ~= nil
 			and _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId) or nil
 		local itemLabel = row.displayName or ""
@@ -57,7 +75,6 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			end
 		end
 		if presentation == nil and row.kind ~= "EQUIPMENT" and row.kind ~= "SKILL_STONE" and row.kind ~= "GATHERING_MATERIAL" then entity.Enable = false; return end
-		if isvalid(label) then label.TextGUIRendererComponent.Text = presentation ~= nil and presentation.label or itemLabel end
 		if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(row.quantity or 0) end
 		if isvalid(icon) then
 			local ruid = presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey) or itemIconRuid
@@ -96,12 +113,16 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		-- Rebuilds the local-only cargo grid from the latest projected player party.
 		local view = viewIn
 		if view == nil or view.InventoryGridView == nil or not isvalid(view.InventoryItemTemplate) then return end
-		self:SupportClearInventoryGrid(view)
 		local party = view:GetPlayerParty()
 		local cargo = party ~= nil and party.cargo or nil
-		view.InventoryRows = cargo ~= nil and (cargo.rows or {}) or {}
+		local rows = cargo ~= nil and (cargo.rows or {}) or {}
+		local signature = _HttpService:JSONEncode(rows)
+		if view._T.InventoryCargoSignature == signature then return end
+		self:SupportClearInventoryGrid(view)
+		view._T.InventoryCargoSignature = signature
+		view.InventoryRows = rows
 		self:SupportWireInventoryGrid(view)
-		view.InventoryGridView.TotalCount = #view.InventoryRows
+		view.InventoryGridView.TotalCount = math.max(12, #view.InventoryRows)
 		view.InventoryGridView:Refresh(true, true)
 		if view.SelectedInventoryResourceId == "" and #view.InventoryRows > 0 then
 			view.SelectedInventoryResourceId = view.InventoryRows[1].resourceId or view.InventoryRows[1].itemKey or ""
@@ -121,7 +142,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			if row.resourceId == resourceId or row.itemKey == resourceId then selectedRow = row; break end
 		end
 		if #(view.InventoryRows or {}) == 0 then
-			view.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.empty")
+			view.InventoryDetailText.Text = ""
 		elseif presentation ~= nil then
 			view.InventoryDetailText.Text = presentation.label .. "\n\n" .. presentation.description
 		elseif selectedRow ~= nil and selectedRow.kind == "SKILL_STONE" then
@@ -150,9 +171,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	method void SupportOpenInventory(any viewIn)
 		local view = viewIn
 		if view == nil or not view.SessionActive or view.Run == nil or not isvalid(view.InventoryRoot) then return end
-		view.InventoryOpen = true
+		view.InventoryOpen = false
 		view.InventoryRoot.Enable = true
-		view:SetRunInteractionEnabled(false)
 		self:SupportRefreshInventory(view)
 		log("DE-MANUAL INVENTORY_OPEN run=" .. tostring(view.Run.runId or ""))
 	end
@@ -164,7 +184,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		self:SupportClearInventoryGrid(view)
 		view.InventoryOpen = false
 		view.SelectedInventoryResourceId = ""
-		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = false end
+		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = view.SessionActive and view.Run ~= nil end
 		view:SetRunInteractionEnabled(view.SessionActive and view.RequestPhase == "IDLE")
 		log("DE-MANUAL INVENTORY_CLOSE")
 	end

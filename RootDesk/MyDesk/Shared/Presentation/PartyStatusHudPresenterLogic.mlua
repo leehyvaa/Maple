@@ -177,7 +177,11 @@ script PartyStatusHudPresenterLogic extends Logic
 					.. " index=" .. tostring(index))
 			end
 		end
-		if isvalid(hpBar) and hpBar.UIFilledProgressBar ~= nil then
+		if side == "player" and _PartyStatusHudUILogic.Owner == "MANUAL_MAP" and isvalid(fill) then
+			fill.UITransformComponent.RectSize = Vector2(156 * clamped * 0.0001, 26)
+			fill.SpriteGUIRendererComponent.Type = ImageType.Sliced
+			fill.SpriteGUIRendererComponent.Color = clamped <= dangerBp and Color(0.88, 0.32, 0.25, 1) or Color(0.22, 0.66, 0.48, 1)
+		elseif isvalid(hpBar) and hpBar.UIFilledProgressBar ~= nil then
 			hpBar.UIFilledProgressBar:SetValue(clamped)
 		elseif isvalid(fill) and fill.UITransformComponent ~= nil then
 			local size = fill.UITransformComponent.RectSize
@@ -211,6 +215,12 @@ script PartyStatusHudPresenterLogic extends Logic
 			return
 		end
 		local normalized = string.upper(severity or "NONE")
+		if badge.SpriteGUIRendererComponent ~= nil then
+			badge.SpriteGUIRendererComponent.Color = _ExpeditionMaintenancePresenterLogic:ResolveColor(normalized == "HEAVY"
+				and "MAINTENANCE_INJURY_HEAVY_BG" or "MAINTENANCE_INJURY_LIGHT_BG")
+			badge.TextGUIRendererComponent.FontColor = _ExpeditionMaintenancePresenterLogic:ResolveColor(normalized == "HEAVY"
+				and "MAINTENANCE_AVAILABLE_TEXT" or "MAINTENANCE_SELECTED_TEXT")
+		end
 		if normalized == "LIGHT" then
 			badge.Enable = true
 			badge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.partyhud.injury.light")

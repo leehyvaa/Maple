@@ -284,12 +284,27 @@ script UITransitionLogic extends Logic
 	method void Request(string action, string payloadJson)
 		-- Exploration rewards open and resume immediately; final settlement retains its animation.
 		local immediateReward = action == "OPEN_REWARD_SUMMARY" and payloadJson ~= "FINAL_SETTLEMENT"
-		local immediateReturn = action == "RESUME_MANUAL" and _UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
-		if immediateReward or immediateReturn then
+		local immediateHelp = action == "OPEN_RULE_CODEX" and _UIScreenStateLogic.CurrentScreen == "MANUAL_DUNGEON"
+		local immediateReturn = action == "RESUME_MANUAL" and (_UIScreenStateLogic.CurrentScreen == "REWARD_SUMMARY"
+			or (_UIScreenStateLogic.CurrentScreen == "RULE_CODEX" and _UIScreenStateLogic.ManualRewardUnderlay))
+		if immediateReward or immediateHelp or immediateReturn then
 			self:AbortInFlight(action)
 			_UIScreenStateLogic.ImmediatePresentation = true
 			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
 			_UIScreenStateLogic.ImmediatePresentation = false
+			-- Cross-fade retirement keeps hidden roots at alpha zero. Immediate routes must
+			-- consume that saved opacity too, although they do not run an incoming fade.
+			local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
+				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
+			if isvalid(owner) and owner.CanvasGroupComponent ~= nil then
+				_UIPresentationMotionLogic:Cancel(owner)
+				local key = tostring(owner.Id)
+				local alpha = self.RestingFadeAlphas ~= nil and self.RestingFadeAlphas[key] or nil
+				owner.CanvasGroupComponent.GroupAlpha = alpha or 1
+				owner.CanvasGroupComponent.Interactable = true
+				if self.RestingFadeAlphas ~= nil then self.RestingFadeAlphas[key] = nil end
+				log("DE-UI IMMEDIATE_OWNER_RESTORED action=" .. action .. " alpha=" .. tostring(owner.CanvasGroupComponent.GroupAlpha))
+			end
 			log("DE-UI TRANSITION_DONE action=" .. action .. " layer=" .. _UIScreenStateLogic.CurrentLayer
 				.. " screen=" .. _UIScreenStateLogic.CurrentScreen .. " immediate=true")
 			return

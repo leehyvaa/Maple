@@ -236,8 +236,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view.MapDetailRenderSignature = detailSignature
 			view:RenderRivalParties()
 			view:RenderTraceIntel(party)
-			view:RenderSquadEncounter(party)
 		end
+		-- Reconcile the chooser even when a rejected command leaves the snapshot unchanged.
+		view:RenderSquadEncounter(party)
 		-- The node-function choice popup renders on every pass (not only detail changes) so it
 		-- follows server state transitions and localization changes immediately.
 		view:RenderNodeFunctionChoice(party)
@@ -250,7 +251,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- Re-apply both the request-phase and inventory-overlay locks after every render.
 		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
 		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
-		if view.InventoryOpen then _ManualExplorationProjectionPolicyLogic:SupportRefreshInventory(view) end
+		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = true end
+		_ManualExplorationProjectionPolicyLogic:SupportRefreshInventory(view)
+		view:UpdateExplorationHudLayout(header)
 		if party ~= nil then
 			_PartyStatusHudSinkLogic:PresentManual(party)
 		end

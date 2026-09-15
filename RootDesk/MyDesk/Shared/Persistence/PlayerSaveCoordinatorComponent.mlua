@@ -42,6 +42,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean FlushOnLeave()
 		-- Reject new work, drain an in-flight operation/write, then recollect every dirty domain.
+		local playerEntity = self.Entity
 		self.Closing = true
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		local elapsed = 0
@@ -52,8 +53,14 @@ script PlayerSaveCoordinatorComponent extends Component
 				return false
 			end
 			wait(0.05)
+			-- Maker shutdown can destroy the component while this coroutine is suspended.
+			if not isvalid(playerEntity) or not isvalid(self) then
+				log_warning("DE-PERSIST LEAVE_ABORTED_ENTITY_DESTROYED")
+				return false
+			end
 			elapsed += 0.05
 		end
+		if not isvalid(playerEntity) or not isvalid(self) then return false end
 		local saved = self:SaveDirtyAndWait("USER_LEAVE")
 		if not saved then log_error("DE-PERSIST LEAVE_SAVE_FAILED") end
 		return saved

@@ -233,7 +233,9 @@ script IllustratedLoadingLogic extends Logic
 	method void SetProgress(number value)
 		-- The generated crystal strip is resized, retaining an anchored left edge.
 		self.Progress = value
-		self.BarTransform.RectSize = Vector2(1740 * value, 250)
+		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
+		self.BarTransform.RectSize = Vector2(1740, 250)
+		self.Bar.FillAmount = math.max(0, math.min(1, value))
 		self.Percent.Text = tostring(math.floor(value * 100)) .. "%"
 	end
 
