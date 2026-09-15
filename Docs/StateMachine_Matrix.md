@@ -327,7 +327,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 
 ## 배치 전투 상태 전이 (2026-09-07)
 
-`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(캐릭터 클릭 후 왼쪽 28칸 배치) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다.
+`HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(캐릭터 클릭 후 왼쪽 28칸 배치) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
 
 드롭 아이콘은 몬스터 DEATH에서 `AIRBORNE → LANDED`로 진행합니다. 0.85초 동안 최대 105 UI px 높이의 포물선과 3~4회 회전을 재생하고 착지 좌표·회전 0도로 고정합니다. 이동 루트와 중앙 Visual의 회전을 분리하며, 동일 출발점에서 바깥쪽일수록 낮은 좁은 부채꼴 궤적으로 퍼져 중심 간 34 UI px 간격으로 착지합니다. Visual은 원본 스프라이트 피벗 보존을 끄고 그림 자체 중앙에서 회전합니다. 착지한 아이콘은 전투 표시가 끝날 때까지 유지하며 Release/재시작에서 소유자 단위로 제거합니다. 중복 DEATH 및 건너뛰기 cue는 새 연출을 만들지 않고, 모션 감소 설정에서는 즉시 정방향으로 착지합니다.
