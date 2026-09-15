@@ -46,6 +46,25 @@ script SkillSourceCatalogLogic extends Logic
 		return _MasterDataValueLogic:CopyValue(self.FirstJobUniqueIds)
 	end
 
+	method table GetFirstJobPresentation(string skillId)
+		-- Use only the source skill's caster/hit clips; passive skills have no invented effects.
+		local source = self:GetFirstJobUnique(skillId)
+		if source == nil then return nil end
+		local visual = { name = source.name, sourceKind = source.sourceKind,
+			casterRuid = "", hitRuid = "" }
+		for _, clip in ipairs(self:GetAnimations(source.sourceSkillKey)) do
+			if clip.relativePath == "effect" then visual.casterRuid = clip.animationRuid end
+			if clip.relativePath == "effect/0" and visual.casterRuid == "" then visual.casterRuid = clip.animationRuid end
+			if clip.relativePath == "hit/0" then visual.hitRuid = clip.animationRuid end
+		end
+		visual.coreAction = "heal"
+		if visual.hitRuid ~= "" then
+			visual.coreAction = (source.family == "궁수" or source.sourceSkillId == "5001003") and "shoot1"
+				or (source.family == "마법사" and "heal" or "swingO1")
+		end
+		return visual
+	end
+
 	method boolean EnsureLoaded()
 		-- Loads source facts and resource candidates atomically without changing combat definitions.
 		if self.IsReady then

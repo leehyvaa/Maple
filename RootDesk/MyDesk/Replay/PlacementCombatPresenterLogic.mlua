@@ -404,6 +404,7 @@ script PlacementCombatPresenterLogic extends Logic
 				if record.motionKind == nil then return end
 				if event.PlayType == SpriteAnimClipPlayType.Onetime then
 					record.motionOneShot = true
+					if record.motionKind == "SKILL" then self:StartSkillEffects(record) end
 				elseif record.motionOneShot then
 					record.motionFinished = true
 					if record.motionKind == "SKILL" then self:ResetSkillEffect(record) end
@@ -440,7 +441,7 @@ script PlacementCombatPresenterLogic extends Logic
 		record.motionKind = nil
 		if finished == "SKILL" then
 			self:ResetSkillEffect(record)
-			log("DE-MANA POWER_STRIKE_END unit=" .. unitId)
+			log("DE-MANA SKILL_END unit=" .. unitId .. " skill=" .. (record.motionSkillId or ""))
 		end
 		if not Environment:IsPublishedPlay() then
 			log("DE-MOTION COMPLETE unit=" .. unitId .. " kind=" .. finished
@@ -448,22 +449,28 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		local pending = record.pendingMotion
 		record.pendingMotion = nil
-		if pending ~= nil then self:RequestMotion(unitId, record, pending.kind, pending.targetId)
+		if pending ~= nil then self:RequestMotion(unitId, record, pending.kind, pending.targetId, pending.skillId)
 		else self:RestoreLocomotion(record) end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RequestMotion(string unitId, table record, string kind, string targetId)
+	method void RequestMotion(string unitId, table record, string kind, string targetId, string skillId)
 		-- Keep one pending action, prioritizing the MP skill, so cues cannot cut a swing short.
 		if record.dead or not isvalid(record.entity) then return end
 		if record.motionKind ~= nil then
 			if record.pendingMotion == nil or kind == "SKILL" or record.pendingMotion.kind ~= "SKILL" then
-				record.pendingMotion = {kind = kind, targetId = targetId}
+				record.pendingMotion = {kind = kind, targetId = targetId, skillId = skillId or ""}
 			end
 			return
 		end
+		-- Catalog loading can yield on first use; start the motion clock only after it finishes.
+		local generation = self.Generation
+		local visual = kind == "SKILL" and _SkillSourceCatalogLogic:GetFirstJobPresentation(skillId or "") or nil
+		if generation ~= self.Generation or record.dead or not isvalid(record.entity) then return end
+		record.motionVisual = visual
 		self:ObserveMotion(record)
 		record.motionKind, record.motionElapsed = kind, 0
+		record.motionSkillId = skillId or ""
 		record.motionOneShot, record.motionFinished = false, false
 		local target = self.Units[targetId]
 		if target ~= nil and isvalid(target.entity) then
@@ -478,6 +485,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self:MonsterState(record, "attack")
 			record.motionOneShot = true
 		end
+		if kind == "ATTACK" then self:ShowCue(unitId, "공격", Color(1, 0.87, 0.35, 1)) end
 		if not Environment:IsPublishedPlay() then log("DE-MOTION BEGIN unit=" .. unitId .. " kind=" .. kind) end
 	end
 
@@ -576,6 +584,7 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSkillEffect(table record)
 		-- Stop both the caster charge and target hit on expiry, recast, or battle exit.
+		record.pendingSkillVisual = nil
 		if isvalid(record.chargeEffect) then record.chargeEffect.Enable = false end
 		local effect = record.skillEffect
 		if not isvalid(effect) then return end
@@ -588,43 +597,58 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlayManaSkill(string unitId, table record, string targetId)
-		-- MP-full cues use the authored Power Strike motion and effect without adding damage.
-		local visual = _PresentationAssetCatalogLogic:GetSkillVisual("skill_power_strike")
-		if not record.avatar or visual == nil or not isvalid(record.skillEffect) then
+		-- Stage the equipped skill; its visual starts on the native one-shot start event.
+		self:ResetSkillEffect(record)
+		local visual = record.motionVisual
+		if visual == nil then
 			record.motionFinished = true
-			log_warning("DE-MANA POWER_STRIKE_MISSING unit=" .. unitId)
+			log_warning("DE-MANA SKILL_VISUAL_MISSING unit=" .. unitId .. " skill=" .. record.motionSkillId)
 			return
 		end
-		local target = self.Units[targetId]
-		local hasTarget = target ~= nil and not target.dead and isvalid(target.entity)
-		if hasTarget then
-			record.entity.AvatarGUIRendererComponent.FlipX = target.entity.UITransformComponent.anchoredPosition.x
-				>= record.entity.UITransformComponent.anchoredPosition.x
+		if visual.sourceKind == "PASSIVE" then
+			self:ShowCue(unitId, visual.name, Color(0.45, 0.85, 1, 1))
+			record.motionFinished = true
+			return
 		end
-		self:ResetSkillEffect(record)
-		local played = _AvatarMotionPresenterLogic:PlayCustomAction(record.entity,
-			visual.coreActionCandidate, visual.coreActionCandidate, SpriteAnimClipPlayType.Onetime, 1)
-		if not played then record.motionFinished = true return end
+		record.pendingSkillVisual = { unitId = unitId, targetId = targetId, visual = visual }
+		local played = false
+		if record.avatar then
+			-- Explicit one-shots also work when the avatar's weapon preset would loop in alert.
+			played = _AvatarMotionPresenterLogic:PlayCustomAction(record.entity,
+				visual.coreAction, visual.coreAction, SpriteAnimClipPlayType.Onetime, 1)
+		end
+		if not played then
+			record.pendingSkillVisual = nil
+			record.motionFinished = true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartSkillEffects(table record)
+		-- Consume once, after the avatar reports the start of this attack/cast motion.
+		local pending = record.pendingSkillVisual
+		if pending == nil or record.dead then return end
+		record.pendingSkillVisual = nil
+		local visual = pending.visual
 		local charge = record.chargeEffect
-		if isvalid(charge) then
+		if isvalid(charge) and visual.casterRuid ~= "" then
 			charge.Enable = false
-			-- Anchor from the feet: torso is below the head, at 35% of the avatar rect.
 			charge.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
 			charge.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
 			charge.UITransformComponent.anchoredPosition = Vector2(0, record.entity.UITransformComponent.RectSize.y * 0.35)
+			charge.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.casterRuid)
 			charge.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
 			charge.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
 			charge.Enable = true
-			log("DE-MANA POWER_STRIKE_CHARGE_BEGIN unit=" .. unitId)
 		end
 		local effect = record.skillEffect
-		effect.Enable = false
-		effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.effectRuid)
-		effect.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
-		effect.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
-		-- Parent to the authoritative target so its movement carries the hit effect.
-		-- Each caster retains its own effect, including simultaneous hits on one monster.
-		if hasTarget and effect:AttachTo(target.entity) then
+		local target = self.Units[pending.targetId]
+		if isvalid(effect) and visual.hitRuid ~= "" and target ~= nil and not target.dead
+			and isvalid(target.entity) and effect:AttachTo(target.entity) then
+			effect.Enable = false
+			effect.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.hitRuid)
+			effect.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+			effect.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
 			effect.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
 			effect.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
 			effect.UITransformComponent.anchoredPosition = Vector2(0,
@@ -632,13 +656,14 @@ script PlacementCombatPresenterLogic extends Logic
 			_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
 			effect.Enable = true
 		end
-		self:ShowCue(unitId, "파워스트라이크!", Color(0.45, 0.85, 1, 1))
-		log("DE-MANA POWER_STRIKE_BEGIN unit=" .. unitId .. " target=" .. targetId .. " effect=" .. tostring(effect.Enable) .. " action=" .. visual.coreActionCandidate)
+		self:ShowCue(pending.unitId, visual.name .. "!", Color(0.45, 0.85, 1, 1))
+		log("DE-MANA SKILL_MOTION_SYNC unit=" .. pending.unitId .. " skill=" .. record.motionSkillId
+			.. " name=" .. visual.name .. " source=native-one-shot")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyCue(ExpeditionPresentationUILogic facade, table cue)
-		-- Plays authoritative combat cues, reserving the MP-full action for Power Strike.
+		-- Plays authoritative combat cues with the equipped unique skill identity.
 		if not self.Active then return end
 		self:HideLegacy(facade)
 		local kind = string.upper(cue.type or "")
@@ -663,7 +688,7 @@ script PlacementCombatPresenterLogic extends Logic
 			record.mp, record.maxMp = cue.mp or 0, cue.maxMp or record.maxMp
 			self:RenderBars(record)
 		elseif kind == "MANA_SKILL" and record ~= nil and not record.dead then
-			self:RequestMotion(unitId, record, "SKILL", cue.targetId or "")
+			self:RequestMotion(unitId, record, "SKILL", cue.targetId or "", cue.skillId or "")
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source = self.Units[cue.sourceId]
 			if source ~= nil and not source.dead then
@@ -674,8 +699,7 @@ script PlacementCombatPresenterLogic extends Logic
 					return
 				end
 				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
-				self:RequestMotion(cue.sourceId, source, "ATTACK", cue.targetId or "")
-				self:ShowCue(cue.sourceId, "공격", Color(1, 0.87, 0.35, 1))
+				self:RequestMotion(cue.sourceId, source, "ATTACK", cue.targetId or "", "")
 			end
 		elseif kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" then
 			if record ~= nil then

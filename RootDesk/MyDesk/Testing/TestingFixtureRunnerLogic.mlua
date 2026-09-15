@@ -15,6 +15,14 @@ script TestingFixtureRunnerLogic extends Logic
 			seen[id] = true
 			if id ~= _CombatSkillCatalogLogic:SelectUniqueSkillId("RARE", seed) then failed += 1 end
 			if _CombatSkillCatalogLogic:GetSkillAtLevel(id, 5, 100) == nil then failed += 1 end
+			local visual = _SkillSourceCatalogLogic:GetFirstJobPresentation(id)
+			if visual == nil or visual.name ~= _SkillSourceCatalogLogic:GetFirstJobUnique(id).name then failed += 1 end
+			local skillCue = nil
+			_PlacementCombatManaLogic:ExecuteSkill({ tick = 1,
+				resolveMovementTarget = function(unit) return { id = "M01", team = "MONSTER" } end,
+				pushCue = function(cue) skillCue = cue end },
+				{ id = "C01", team = "PARTY", uniqueSkillId = id, manaSkillCasts = 1 })
+			if skillCue == nil or skillCue.skillId ~= id or skillCue.targetId ~= "M01" then failed += 1 end
 		end
 		local roster = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
 		local retry = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
