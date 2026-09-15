@@ -1,5 +1,9 @@
 # DungeonExplorers 아키텍처·확장 가이드
 
+## 보유 스킬 UI 연결 (2026-09-15)
+
+`SkillLoadoutUILogic` / `SkillLoadoutUI`는 `OPEN_CHARACTER_SKILLS` Navigate 경로로 여는 보유 스킬 창이다. `UIScreenCoordinatorLogic`은 부모 세션을 유지하고 `UITransitionLogic`은 부모 화면 전환 없이 자식 창을 연다. 배치 화면은 `activeRun.run.memberIds[unitIndex]`로 실제 출전 대원을 해석하며, 본부에서는 선택 대원 ID를 사용한다. `BuildCharacterSkillEntries`를 재사용해 일반 슬롯 5개와 고유 스킬을 표시한다. 스킬석 변경은 기존 `RequestUseSkillStone` → `SkillEquipmentApplicationLogic.UseSkillStone` → `PersistenceUnitOfWorkLogic` 경로를 사용한다. 새 저장 키나 무료 변경 RPC는 추가하지 않는다. 스냅샷 조회·변경 응답은 `clientActionId`로 현재 창의 요청과 일치할 때만 반영한다. 부모 화면 이탈·전투 준비 종료·세션 종료 시 창을 닫는다.
+
 ## 현재 적용: 생성 고유 스킬 (2026-09-15)
 
 신규 생성 고유 스킬은 전사·도적·궁수·마법사·해적의 1차 스킬 29종(6/6/6/6/5) 중 스킬별 동일 확률로 1개를 지급합니다. 시작 대원과 스카우트 모두 적용하며, 직업 분기 간 중복은 원본 스킬 ID로 제거합니다. 계열별 동일 확률 추첨은 아닙니다. 생성 시드가 같으면 같은 결과를 반환하고, 기존 캐릭터의 18종 고유 스킬은 보존합니다. 저장 ID는 `unique_first_job_<원본ID>`입니다. 생성 Lv1·승급 Lv+1·최대 Lv5 및 전승 레벨 변환은 유지합니다. 랜덤 지급·저장·성장/전승 식별과 메이플 이름/아이콘 조회를 지원합니다. MP 발동 cue는 보유 고유 스킬 ID를 전달하고, 해당 원본의 시전자·타격 이펙트를 공격/시전 모션 시작 신호에 맞춰 한 번 재생합니다. 패시브는 MP·행동을 소모하지 않습니다. HP회복량향상은 전투 중 10초마다 Lv×3 HP를 회복하고 퀵모션은 명중·회피를 각각 Lv×1%p 증가시킵니다(Lv1~5). 다른 원본 스킬의 전투 효과는 미연결입니다.
