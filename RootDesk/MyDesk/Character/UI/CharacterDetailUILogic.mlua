@@ -305,7 +305,7 @@ script CharacterDetailUILogic extends Logic
 	method void SyncScreenState()
 		-- 대원 기록 is opened from the maintenance avatar panel, not a world HUD launcher.
 		if self.ScreenRoot.Enable and (_UIScreenStateLogic.CurrentLayer ~= "MODAL"
-			or _UIScreenStateLogic.CurrentScreen ~= "CHARACTER_META") then
+			or (_UIScreenStateLogic.CurrentScreen ~= "CHARACTER_META" and _UIScreenStateLogic.CurrentScreen ~= "APPEARANCE")) then
 			self.ScreenRoot.Enable = false
 		end
 	end
@@ -360,6 +360,7 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Returns through the coordinator to expedition maintenance, where 대원 기록 now lives.
+		if _UIScreenStateLogic.CurrentScreen == "APPEARANCE" then _MaintenanceDetailLayoutLogic:Back(); return end
 		self.SnapshotLoadSerial += 1
 		self.AvatarApplySerial += 1
 		self.TargetCharacterId = ""
@@ -630,6 +631,7 @@ script CharacterDetailUILogic extends Logic
 			self.InstructorCycleButton.Entity.TextGUIRendererComponent.Text = instructorCycleLabel
 				.. self:TendencyName(instructor.candidates[self.InstructorCandidateIndex])
 		end
+		_MaintenanceAppearanceLayoutLogic:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -731,6 +733,9 @@ script CharacterDetailUILogic extends Logic
 		self.AvatarPreview.Entity.Enable = false
 		self.Snapshot = nextSnapshot
 		if self.TargetCharacterId ~= "" then
+			for index,character in ipairs(self.Snapshot.retiredCareers or {}) do
+				if character.characterId==self.TargetCharacterId then self.CareerScope="RETIRED"; self.SelectedIndex=index; break end
+			end
 			for index, character in ipairs(self.Snapshot.characters or {}) do
 				if character.characterId == self.TargetCharacterId then
 					self.SelectedIndex = index
@@ -821,7 +826,7 @@ script CharacterDetailUILogic extends Logic
 			event.Action,
 			event.PayloadJson,
 			"CHARACTER_META_RESULT")
-		if envelope == nil or not self.ScreenRoot.Enable then
+		if envelope == nil or (not self.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" and _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT") then
 			return
 		end
 		if event.Action == "PreviewAppearance" then
@@ -829,6 +834,9 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self:ApplyCharacterMetaResult(event.Action, envelope)
+		_MaintenanceAppearanceLayoutLogic:HandleResult(event.Action,envelope.ok==true)
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then _MaintenanceDetailLayoutLogic:RenderRecord() end
+		if _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" then _MaintenanceDetailLayoutLogic:Render() end
 	end
 
 	@ExecSpace("ClientOnly")

@@ -84,6 +84,9 @@ script UIScreenDismissLogic extends Logic
 		-- Shared input gates apply before either a local popup or the L visit stack is dismissed.
 		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() or _UIScreenHistoryLogic:IsRestoring() then return end
 		if _WarehouseItemDialogLogic:Back() then return end
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" or _UIScreenStateLogic.CurrentScreen == "APPEARANCE" then
+			_MaintenanceDetailLayoutLogic:Back() return
+		end
 		if _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" and _WarehousePresentationLogic.PickerOpen then
 			_WarehousePresentationLogic:ClosePicker() return
 		end
@@ -232,6 +235,7 @@ script UIScreenDismissLogic extends Logic
 			if isvalid(entry.homeEntity) then
 				local visible = idle and foreground == entry and self:IsActive(entry)
 					and _UIScreenStateLogic.CurrentScreen ~= "SCOUT" and _UIScreenHistoryLogic:Depth() > 1
+				if _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" and not _WarehousePresentationLogic:IsWarehouse() then visible = false end
 				entry.homeEntity.Enable = visible
 				if visible and entry.target ~= "" then
 					local back = entry.targetEntity

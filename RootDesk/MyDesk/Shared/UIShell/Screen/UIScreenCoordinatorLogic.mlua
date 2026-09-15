@@ -53,9 +53,11 @@ script UIScreenCoordinatorLogic extends Logic
 			_HeadquartersNavigationSupportLogic:OpenHistory(_HeadquartersUILogic)
 		end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
-		handlers.OPEN_MANAGEMENT = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _ExpeditionMaintenanceUILogic:SelectTab("CHARACTER"); _ExpeditionMaintenanceUILogic:Open() end
+		handlers.OPEN_MANAGEMENT = function(payloadJson) _MaintenanceDetailLayoutLogic.Mode = "GALLERY"; _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _ExpeditionMaintenanceUILogic:SelectTab("CHARACTER"); _ExpeditionMaintenanceUILogic:Open() end
+		handlers.OPEN_MEMBER_DETAIL = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(payloadJson) end
+		handlers.OPEN_APPEARANCE = function(payloadJson) _MaintenanceAppearanceLayoutLogic:Open(payloadJson) end
 		handlers.OPEN_WAREHOUSE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open() end
-		handlers.OPEN_CHARACTER_META = function(payloadJson) _UIScreenStateLogic:OpenExclusive("CHARACTER_META"); _CharacterDetailUILogic:Open(payloadJson) end
+		handlers.OPEN_CHARACTER_META = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=payloadJson,tab="RECORD"})) end
 		handlers.SHOW_EXPEDITION_LEVEL_UP = function(payloadJson) _PostSettlementGrowthQueueLogic:ShowLevelUp(payloadJson) end
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
 		handlers.OPEN_DUNGEON_EXPEDITION = function(payloadJson) _UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION"); _ExpeditionDispatchUILogic:OpenWithPurpose(payloadJson or "") end
@@ -298,6 +300,8 @@ script UIScreenCoordinatorLogic extends Logic
 		end)
 		_UIScreenRegistryLogic:Register("PRODUCT_HOME", "/ui/HeadquartersUI/ScreenRoot", function() _HeadquartersUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MANAGEMENT", "/ui/ExpeditionMaintenanceUI/ScreenRoot", function() _ExpeditionMaintenanceUILogic:ResetSession() _SkillMasteryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("MEMBER_DETAIL", "/ui/ExpeditionMaintenanceUI/ScreenRoot", function() _ExpeditionMaintenanceUILogic:ResetSession() _SkillMasteryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("APPEARANCE", "/ui/CharacterDetailUI/ScreenRoot", function() _CharacterDetailUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("DUNGEON_EXPEDITION", "/ui/ExpeditionDispatchUI/ScreenRoot", function() _ExpeditionDispatchUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MANUAL_DUNGEON", "/ui/ManualExplorationUI/ScreenRoot", function() _ManualExplorationUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("AUTO_REPLAY", "/ui/ManualExplorationUI/ScreenRoot", function() _ManualExplorationUILogic:ResetSession() end)

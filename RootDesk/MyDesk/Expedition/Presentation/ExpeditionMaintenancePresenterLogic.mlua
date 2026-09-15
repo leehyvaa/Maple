@@ -262,7 +262,6 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.useDetailText.Text = slot.detail or slot.disabledReason or ""
 		end
 		if isvalid(view.tooltipIcon) then
-			_ItemGradePresentationLogic:ApplyItemStripe(view.tooltipIcon.Entity, slot.itemId or "", "", 0)
 			-- Mirror the slot-icon rule on the detail card so the tooltip never leaks
 			-- the previous item's art when the new selection resolves to an empty RUID.
 			local hasIcon = (slot.iconRuid or "") ~= ""
@@ -363,7 +362,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		content.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			slot.selected == true and frameRuids.active or frameRuids.inactive)
 		if isvalid(equippedBadge) then
-			equippedBadge.Enable = slot.equippedBySelectedCharacter == true
+			equippedBadge.Enable = slot.isEquipped == true or (slot.ownerName or "") ~= ""
 		end
 		if isvalid(equippedBadgeLabel) then
 			equippedBadgeLabel.TextGUIRendererComponent.Text = "E"
@@ -377,7 +376,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			end
 		end
 		if isvalid(ownerLabel) then
-			ownerLabel.TextGUIRendererComponent.Text = slot.ownerName or ""
+			ownerLabel.TextGUIRendererComponent.Text = ""
+			ownerLabel.Enable = false
 		end
 	end
 

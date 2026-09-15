@@ -1,0 +1,461 @@
+@Logic
+script MaintenanceDetailLayoutLogic extends Logic
+
+	property string Mode = "GALLERY"
+	property string DetailTab = "OVERVIEW"
+	property string Filter = "ALL"
+	property integer SortIndex = 1
+	property boolean Ascending = false
+	property integer Page = 1
+	property table Members = nil
+	property table Connections = nil
+	property boolean Rendering = false
+	property table CareerSource = nil
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves authored maintenance controls beneath the shared window.
+		return _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the retained eight-card gallery once per client session.
+		self.Connections = {}
+		local dim=self:Control("DetailDim")
+		table.insert(self.Connections,{entity=dim,connection=dim:ConnectEvent(ButtonClickEvent,function() self:Back() end)})
+		for i=1,4 do
+			local index=i
+			local e=self:Control("Gallery/SortMenu/Option"..tostring(i-1))
+			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,function()
+				if self.SortIndex==index then self.Ascending=not self.Ascending else self.SortIndex=index; self.Ascending=index==2 end
+				self.Page=1; self:Control("Gallery/SortMenu").Enable=false; self:Render()
+			end)})
+		end
+		for i,key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			local stat=key
+			for _,kind in ipairs({"Primary","Secondary"}) do
+				local primary=kind=="Primary"
+				local e=self:Control("GrowthTab/"..kind..tostring(i-1))
+				table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,function() self:SelectGrowthStat(stat,primary) end)})
+			end
+		end
+		for i = 1, 8 do
+			local index = i
+			local e = self:Control("Gallery/Cards/Card" .. tostring(i))
+			table.insert(self.Connections, { entity = e, connection = e:ConnectEvent(ButtonClickEvent, function() self:SelectCard(index) end) })
+		end
+		for i, key in ipairs({"ALL", "AVAILABLE", "INJURED", "RETIRED"}) do
+			local selected = key
+			local e = self:Control("Gallery/Filter" .. tostring(i - 1))
+			table.insert(self.Connections, { entity = e, connection = e:ConnectEvent(ButtonClickEvent, function() self.Filter = selected; self.Page = 1; self:Render() end) })
+		end
+		local actions = {
+			["MemberChrome/Header/Previous"] = function() self:CycleMember(-1) end,
+			["MemberChrome/Header/Next"] = function() self:CycleMember(1) end,
+			["MemberChrome/Header/Close"] = function() self:Back() end,
+			["MemberChrome/Header/Tab0"] = function() self:SelectDetailTab("OVERVIEW") end,
+			["MemberChrome/Header/Tab1"] = function() self:SelectDetailTab("GROWTH") end,
+			["MemberChrome/Header/Tab2"] = function() self:SelectDetailTab("RECORD") end,
+			["MemberChrome/Footer/Promote"] = function() self:SelectDetailTab("OVERVIEW"); _ExpeditionMaintenanceUILogic:HandlePromotionAction() end,
+			["MemberChrome/Footer/Instructor"] = function() _MaintenanceInstructorLayoutLogic:CyclePicker(0) end,
+			["MemberChrome/Footer/Retire"] = function() self:SelectDetailTab("OVERVIEW"); _ExpeditionMaintenanceUILogic:OpenRetirement() end,
+			["MemberChrome/Footer/Release"] = function() self:SelectDetailTab("OVERVIEW"); _ExpeditionMaintenanceUILogic:OpenReleaseQuote() end,
+			["MemberChrome/Record/Activity/Active"] = function() _CharacterDetailUILogic:SetCareerScope("ACTIVE"); self:RenderRecord() end,
+			["MemberChrome/Record/Activity/Retired"] = function() _CharacterDetailUILogic:SetCareerScope("RETIRED"); self:RenderRecord() end,
+			["MemberChrome/Record/Personality/Rename"] = function() _CharacterDetailUILogic.RenameInput.Text = self:Control("MemberChrome/Record/Personality/RenameInput").TextGUIRendererInputComponent.Text; _CharacterDetailUILogic:Rename() end,
+			["Gallery/Footer/Previous"] = function() self:CyclePage(-1) end,
+			["Gallery/Footer/Next"] = function() self:CyclePage(1) end,
+			["Gallery/Empty/Reset"] = function() if #(_ExpeditionMaintenanceUILogic.CharacterIds or {})==0 then _UIScreenStateLogic:Navigate("OPEN_SCOUT","") else self.Filter = "ALL"; self.Page = 1; self:Render() end end,
+			["Gallery/Sort"] = function() local menu=self:Control("Gallery/SortMenu"); menu.Enable=not menu.Enable; _UILogic:SetSiblingIndex(menu.UITransformComponent,1000000) end,
+			["Gallery/Quick/Detail"] = function() self:NavigateDetail("OVERVIEW") end,
+			["Gallery/Quick/Personality"] = function() self:NavigateDetail("RECORD") end,
+			["Gallery/Quick/Appearance"] = function() _UIScreenStateLogic:Navigate("OPEN_APPEARANCE", _ExpeditionMaintenanceUILogic.SelectedCharacterId) end
+		}
+		for path, action in pairs(actions) do
+			local e = self:Control(path)
+			table.insert(self.Connections, {entity=e,connection=e:ConnectEvent(ButtonClickEvent,action)})
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NavigateDetail(string tab)
+		-- Uses the registered navigation action for every detail entry.
+		local id = _ExpeditionMaintenanceUILogic.SelectedCharacterId
+		if id == "" then return end
+		_UIScreenStateLogic:Navigate("OPEN_MEMBER_DETAIL", _HttpService:JSONEncode({characterId=id,tab=tab}))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectCard(integer index)
+		-- A second tap on the selected card opens its detail without changing roster order.
+		local character = (self.Members or {})[(self.Page - 1) * 8 + index]
+		if character == nil then return end
+		local view = _ExpeditionMaintenanceUILogic
+		if character.characterId == view.SelectedCharacterId then self:NavigateDetail("OVERVIEW"); return end
+		view:SelectCharacter(character.characterId)
+		log("DE-MAINT GALLERY_SELECTED character=" .. character.characterId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildMembers()
+		-- Filters and sorts cached roster data; never issues storage calls from rendering.
+		local view = _ExpeditionMaintenanceUILogic
+		local list = {}
+		for _, character in ipairs(view.Snapshot ~= nil and view.Snapshot.characters or {}) do
+			local retired = character.retired == true
+			local injured = character.injury ~= nil and (character.injury.severity == "LIGHT" or character.injury.severity == "HEAVY")
+			if (self.Filter == "ALL" and not retired)
+				or (self.Filter == "AVAILABLE" and not retired and not character.runLocked and not injured)
+				or (self.Filter == "INJURED" and not retired and injured)
+				or (self.Filter == "RETIRED" and retired) then table.insert(list, character) end
+		end
+		if self.Filter=="RETIRED" then
+			for _,entry in ipairs(_CharacterDetailUILogic.Snapshot ~= nil and _CharacterDetailUILogic.Snapshot.retiredCareers or {}) do
+				local character={}
+				for key,value in pairs(entry) do character[key]=value end
+				character.retired=true
+				table.insert(list,character)
+			end
+		end
+		local key = ({"level", "displayName", "promotion", "loyalty"})[self.SortIndex]
+		table.sort(list,function(a,b)
+			local av = a[key] or (key == "displayName" and "" or 0)
+			local bv = b[key] or (key == "displayName" and "" or 0)
+			if av == bv then return a.characterId < b.characterId end
+			if self.Ascending then return av < bv end
+			return av > bv
+		end)
+		return list
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Applies the gallery frame while preserving the separate warehouse layout.
+		if self.Rendering then return end
+		local view = _ExpeditionMaintenanceUILogic
+		local gallery = self:Control("Gallery")
+		if not isvalid(gallery) then return end
+		local detail = self.Mode == "DETAIL" and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL"
+		self:Control("MemberChrome").Enable = detail
+		self:Control("DetailDim").Enable=detail
+		if detail then gallery.Enable = false; self:RenderDetail(); return end
+		local instructor = view.CurrentTab == "INSTRUCTOR"
+		local active = (view.CurrentTab == "CHARACTER" or instructor) and self.Mode == "GALLERY"
+		gallery.Enable = active
+		gallery.CanvasGroupComponent.Interactable=not detail
+		if not active then return end
+		self:Control("Gallery/Instructors").Enable = instructor
+		for _,name in ipairs({"Cards","Quick","Filter0","Filter1","Filter2","Filter3","Sort"}) do self:Control("Gallery/"..name).Enable = not instructor end
+		self.Rendering = true
+		if view.Snapshot ~= nil and self.CareerSource ~= view.Snapshot then
+			local bridge=_CharacterDetailUILogic:GetBridge()
+			if bridge ~= nil then
+				self.CareerSource=view.Snapshot
+				_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge,"meta-maintenance-gallery-".._UtilLogic:NewGuid())
+			end
+		end
+		local window = gallery.Parent
+		window.UITransformComponent.RectSize = Vector2(1920,1080)
+		window.UITransformComponent.UIScale = Vector3(1,1,1)
+		view.CharacterTab.Enable = false
+		view.InstructorTab.Enable = false
+		view.CloseButton.Entity.Enable = true
+		self:Control("TabBar").Enable = true
+		self:Control("Title").Enable = true
+		view.CharacterRail.Enable = false
+		view.GrowthTabButton.Entity.Enable = false
+		view.SpecialTabButton.Entity.Enable = false
+		local header = self:Control("WarehouseHeader")
+		header.Enable = true
+		local title = self:Control("Title")
+		title.UITransformComponent.Pivot = Vector2(0,1)
+		title.UITransformComponent.anchoredPosition = Vector2(-800,0)
+		title.UITransformComponent.RectSize = Vector2(900,128)
+		title.TextGUIRendererComponent.Text = "정비하기"
+		title.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Left
+		view.CloseButton.Entity.UITransformComponent.UIScale = Vector3(1,1,1)
+		view.CloseButton.Entity.UITransformComponent.anchoredPosition = Vector2(84,-64)
+		view.CloseButton.Entity.UITransformComponent.Pivot = Vector2(0.5,0.5)
+		local home = self:Control("DismissHomeButton")
+		if isvalid(home) then home.Enable = false end
+		self:Control("TabBar").UITransformComponent.anchoredPosition = Vector2(0,-176)
+		view.CharacterTabButton.Entity.UITransformComponent.anchoredPosition = Vector2(-162,0)
+		view.InstructorTabButton.Entity.UITransformComponent.anchoredPosition = Vector2(162,0)
+		view.CharacterTabButton.Entity.UITransformComponent.RectSize = Vector2(300,80)
+		view.InstructorTabButton.Entity.UITransformComponent.RectSize = Vector2(300,80)
+		_UILogic:SetSiblingIndex(header.UITransformComponent,1)
+		_UILogic:SetSiblingIndex(gallery.UITransformComponent,1000000)
+		_UILogic:SetSiblingIndex(title.UITransformComponent,1000000)
+		_UILogic:SetSiblingIndex(view.CloseButton.Entity.UITransformComponent,1000000)
+		_UILogic:SetSiblingIndex(self:Control("TabBar").UITransformComponent,1000000)
+		if instructor then
+			self:Control("Gallery/Empty").Enable=false
+			_MaintenanceInstructorLayoutLogic:Render()
+			self.Rendering=false
+			return
+		end
+		self.Members = self:BuildMembers()
+		for i,key in ipairs({"ALL","AVAILABLE","INJURED","RETIRED"}) do
+			self:Control("Gallery/Filter"..tostring(i-1)).SpriteGUIRendererComponent.Color=Color.FromHexCode(key==self.Filter and "#F5C531" or "#2B3650")
+		end
+		local pages = math.max(1, math.ceil(#self.Members / 8))
+		self.Page = math.min(pages,self.Page)
+		self:Control("Gallery/Footer/Page").TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(pages)
+		self:Control("Gallery/Footer/Previous").ButtonComponent.Enable = self.Page > 1
+		self:Control("Gallery/Footer/Next").ButtonComponent.Enable = self.Page < pages
+		self:Control("Gallery/Empty").Enable = #self.Members == 0
+		for i = 1, 8 do
+			local character = self.Members[(self.Page-1)*8+i]
+			local card = self:Control("Gallery/Cards/Card" .. tostring(i))
+			card.Enable = character ~= nil
+			if character ~= nil then
+				card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1
+				card.SpriteGUIRendererComponent.Color = Color.FromHexCode(character.characterId == view.SelectedCharacterId and "#F5C531" or "#FFF8E6")
+				card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
+				card:GetChildByName("Band"):GetChildByName("Promotion").TextGUIRendererComponent.Text = "승급 " .. tostring(character.promotion or 0)
+				card:GetChildByName("Level"):GetChildByName("Label").TextGUIRendererComponent.Text = "Lv." .. tostring(character.level or 1)
+				local injury = character.injury ~= nil and character.injury.severity or "NONE"
+				local status = character.retired and "은퇴" or (character.runLocked and "출정 중" or (injury == "LIGHT" and "경상" or (injury == "HEAVY" and "중상" or "")))
+				local badge = card:GetChildByName("Status")
+				badge.Enable = status ~= ""
+				badge:GetChildByName("Label").TextGUIRendererComponent.Text = status
+				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury ~= "NONE" and "#C94A3A" or "#3FB8A0")
+				local appearance = character.renderAppearance or character.appearance
+				local assigned=false
+				for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end
+				card:GetChildByName("Instructor").Enable=assigned
+				if appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"),appearance) end
+			end
+		end
+		local character = self:SelectedCharacter()
+		self:Control("Gallery/Quick").Enable = character ~= nil
+		if character ~= nil then
+			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.Snapshot,view.SelectedCharacterId,view.SelectedItemId,view.CharacterIds,view.CharacterIndex) or {radarStats=character.stats,appearance=character.appearance,personalityName="은퇴 대원"}
+			self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view:CharacterDisplayName(character)
+			self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = "Lv." .. tostring(character.level or 1) .. " · 승급 " .. tostring(character.promotion or 0)
+			self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = "성격 · " .. (dto.personalityName or "없음")
+			local stats = dto.radarStats or {}
+			self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = "힘 " .. tostring(stats.str or 0) .. "     민첩 " .. tostring(stats.agi or 0) .. "\n지능 " .. tostring(stats.int or 0) .. "     체력 " .. tostring(stats.vit or 0) .. "\n감각 " .. tostring(stats.sense or 0) .. "     행운 " .. tostring(stats.luck or 0)
+			if dto.appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance) end
+		end
+		self:Control("Gallery/Quick/Appearance").ButtonComponent.Enable=character~=nil and not character.retired and #self.Members>0
+		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
+		self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text=#(view.CharacterIds or {})==0 and "스카우트" or "필터 해제"
+		self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = "대원 " .. tostring(#(view.CharacterIds or {})) .. " / " .. tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-")
+		self:Control("Gallery/Sort").TextGUIRendererComponent.Text = ({"레벨","이름","승급","충성도"})[self.SortIndex]..(self.Ascending and " ↑" or " ↓")
+		self.Rendering = false
+		log("DE-MAINT GALLERY_RENDER count=" .. tostring(#self.Members) .. " page=" .. tostring(self.Page))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenDetail(string payloadJson)
+		-- Opens the authored M panel through its registered screen action.
+		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson,"OPEN_MEMBER_DETAIL") or {}
+		self.Mode = "DETAIL"
+		self.DetailTab = payload.tab or "OVERVIEW"
+		local view = _ExpeditionMaintenanceUILogic
+		view.SelectedCharacterId = payload.characterId or view.SelectedCharacterId
+		local character=self:SelectedCharacter()
+		if character ~= nil and character.retired then self.DetailTab="RECORD" end
+		_UIScreenStateLogic:OpenExclusive("MEMBER_DETAIL")
+		if character==nil or not character.retired then view:Open() else view.ScreenRoot.Enable=true end
+		view:SelectTab(self.DetailTab == "GROWTH" and "GROWTH" or "CHARACTER")
+		_CharacterDetailUILogic:Open(view.SelectedCharacterId)
+		_CharacterDetailUILogic.ScreenRoot.Enable = false
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectDetailTab(string tab)
+		-- Keeps local tabs out of L navigation history and locks unsaved custom edits.
+		local view = _ExpeditionMaintenanceUILogic
+		if view.PolicyEditorMode ~= "PRESET" then return end
+		self.DetailTab = tab
+		view:SelectTab(tab == "GROWTH" and "GROWTH" or "CHARACTER")
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleMember(integer direction)
+		-- Moves within the gallery filter order, preserving the current detail tab.
+		local view = _ExpeditionMaintenanceUILogic
+		if view.PolicyEditorMode ~= "PRESET" then return end
+		local members = self.Members or self:BuildMembers()
+		for i, character in ipairs(members) do
+			if character.characterId == view.SelectedCharacterId then
+				local nextMember = members[i + direction]
+				if nextMember == nil then return end
+				view:SelectCharacter(nextMember.characterId)
+				_CharacterDetailUILogic:Open(nextMember.characterId)
+				_CharacterDetailUILogic.ScreenRoot.Enable = false
+				self:RenderDetail()
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Back()
+		-- Dismisses the detail overlay; appearance resumes the same character overview.
+		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" and _CharacterDetailUILogic.AppearanceConfirmPopup.EnabledInHierarchy then _CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(_CharacterDetailUILogic); return end
+		local picker=self:Control("MemberChrome/InstructorPicker")
+		if isvalid(picker) and picker.EnabledInHierarchy then picker.Enable=false; return end
+		local entry=_UIScreenDismissLogic:GetActiveEntry()
+		if entry ~= nil and entry.size == "S" then _UIScreenDismissLogic:DismissEntry(entry,"BACK"); return end
+		if _ExpeditionMaintenanceUILogic.PolicyEditorMode ~= "PRESET" then return end
+		if _UIScreenStateLogic.CurrentScreen == "APPEARANCE" then self:NavigateDetail("OVERVIEW"); return end
+		self.Mode = "GALLERY"
+		_UIScreenHistoryLogic:Back()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDetail()
+		-- Uses the existing data presenters inside the three-column M layout.
+		local view = _ExpeditionMaintenanceUILogic
+		local chrome = self:Control("MemberChrome")
+		if not isvalid(chrome) then return end
+		chrome.Enable = true
+		local window = chrome.Parent
+		window.UITransformComponent.RectSize = Vector2(1920,1080)
+		window.UITransformComponent.UIScale = Vector3(1,1,1)
+		for _, name in ipairs({"CloseButton","DismissHomeButton","StatusText"}) do self:Control(name).Enable = false end
+		self:Control("Gallery").Enable=true
+		self:Control("Gallery").CanvasGroupComponent.Interactable=false
+		self:Control("DetailDim").Enable=true
+		_UILogic:SetSiblingIndex(self:Control("DetailDim").UITransformComponent,1000000)
+		view.CharacterRail.Enable = false
+		view.CharacterTab.Enable = self.DetailTab == "OVERVIEW"
+		view.GrowthTab.Enable = self.DetailTab == "GROWTH"
+		local root = self.DetailTab == "GROWTH" and view.GrowthTab or view.CharacterTab
+		_UILogic:SetSiblingIndex(root:GetChildByName("Surface").UITransformComponent,1)
+		_UILogic:SetSiblingIndex(root.UITransformComponent,1000000)
+		_UILogic:SetSiblingIndex(chrome.UITransformComponent,1000000)
+		self:Control("MemberChrome/Record").Enable = self.DetailTab == "RECORD"
+		_UILogic:SetSiblingIndex(self:Control("MemberChrome/Record").UITransformComponent,1)
+		_UILogic:SetSiblingIndex(self:Control("MemberChrome/Record/Surface").UITransformComponent,1)
+		local character = self:SelectedCharacter()
+		self:Control("MemberChrome/Header/Title").TextGUIRendererComponent.Text = character ~= nil and (view:CharacterDisplayName(character) .. " Lv." .. tostring(character.level or 1) .. " · 승급 " .. tostring(character.promotion or 0)) or "대원 상세"
+		local locked = view.PolicyEditorMode ~= "PRESET"
+		for _, name in ipairs({"Previous","Next","Close","Tab0","Tab1","Tab2"}) do self:Control("MemberChrome/Header/" .. name).ButtonComponent.Enable = not locked end
+		self:Control("MemberChrome/Header/Previous").ButtonComponent.Enable = false
+		self:Control("MemberChrome/Header/Next").ButtonComponent.Enable = false
+		for i, entry in ipairs(self.Members or {}) do
+			if entry.characterId == view.SelectedCharacterId then
+				self:Control("MemberChrome/Header/Previous").ButtonComponent.Enable = not locked and i > 1
+				self:Control("MemberChrome/Header/Next").ButtonComponent.Enable = not locked and i < #self.Members
+				break
+			end
+		end
+		for i, tab in ipairs({"OVERVIEW","GROWTH","RECORD"}) do self:Control("MemberChrome/Header/Tab"..tostring(i-1)).SpriteGUIRendererComponent.Color = Color.FromHexCode(tab == self.DetailTab and "#F5C531" or "#2B3650") end
+		if character~=nil and character.retired then self:Control("MemberChrome/Header/Tab0").ButtonComponent.Enable=false; self:Control("MemberChrome/Header/Tab1").ButtonComponent.Enable=false end
+		for _, name in ipairs({"Promote","Instructor","Retire","Release"}) do self:Control("MemberChrome/Footer/"..name).ButtonComponent.Enable = not locked and character ~= nil and not character.retired and not character.runLocked end
+		if self.DetailTab == "GROWTH" then self:RenderGrowthControls() end
+		for _, name in ipairs({"PromotionButton","InstructorAssignButton","RetireButton","ReleaseButton","CharacterStatsText","CharacterStatusText"}) do self:Control("CharacterTab/DetailPanel/"..name).Enable = false end
+		self:Control("CharacterTab/AvatarPanel/CharacterNameText").Enable = false
+		self:Control("CharacterTab/AvatarPanel/CharacterRecordButton").TextGUIRendererComponent.Text = "외모 변경"
+		if character ~= nil then
+			self:Control("CharacterTab/AvatarPanel/Loyalty").TextGUIRendererComponent.Text = "충성도 " .. tostring(character.loyalty or 0) .. " / 100"
+			self:Control("CharacterTab/AvatarPanel/LoyaltyBar/Fill").UITransformComponent.RectSize=Vector2(360*math.max(0,math.min(100,character.loyalty or 0))/100,18)
+			local label="교관: 없음"
+			for _,item in pairs(view.Snapshot.lifecycle ~= nil and view.Snapshot.lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then label="교관: ".._ExpeditionMaintenanceRosterPolicyLogic:InstructorDisplayName(item,1); break end end
+			self:Control("CharacterTab/AvatarPanel/Instructor").TextGUIRendererComponent.Text=label
+		end
+		if self.DetailTab == "RECORD" then self:RenderRecord() end
+		log("DE-MAINT MEMBER_DETAIL tab=" .. self.DetailTab .. " locked=" .. tostring(locked) .. " character=" .. view.SelectedCharacterId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SelectedCharacter()
+		-- Includes the read-only archive when the gallery's retired filter is selected.
+		local view=_ExpeditionMaintenanceUILogic
+		local character=view:FindCharacter()
+		if character~=nil then return character end
+		for _,entry in ipairs(self.Members or {}) do if entry.characterId==view.SelectedCharacterId then return entry end end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectGrowthStat(string key, boolean primary)
+		-- Edits the existing custom policy through its primary/secondary selection state machine.
+		local view=_ExpeditionMaintenanceUILogic
+		if view.PolicyEditorMode=="PRESET" then view:OpenCustomPolicyEditor() end
+		if primary then
+			if view.CustomPrimaryKey~="" then view.CustomGroups[view.CustomPrimaryKey]="OTHER" end
+			for i=#view.CustomSecondaryKeys,1,-1 do if view.CustomSecondaryKeys[i]==key then table.remove(view.CustomSecondaryKeys,i) end end
+			view.PolicyEditorMode="CUSTOM_PRIMARY"
+		elseif view.CustomPrimaryKey=="" then return end
+		view:SelectCustomStat(key)
+		if #view.CustomSecondaryKeys==2 then view.PolicyEditorMode="CUSTOM_READY" end
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderGrowthControls()
+		-- Keeps presets and custom choices visible and renders probabilities from the shared rules.
+		local view=_ExpeditionMaintenanceUILogic
+		local character=view:FindCharacter()
+		if character==nil then return end
+		view.PresetPanel.Enable=true
+		local editing=view.PolicyEditorMode~="PRESET"
+		view.PresetPanel.CanvasGroupComponent.GroupAlpha=editing and 0.45 or 1
+		self:Control("GrowthTab/GrowthPolicyButton").TextGUIRendererComponent.Text="커스텀 방침"
+		local groups=view.CustomGroups or {}
+		local primary,secondary={},{}
+		for _,key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			if groups[key]=="PRIMARY" then table.insert(primary,key) elseif groups[key]=="SECONDARY" then table.insert(secondary,key) end
+		end
+		local rules=view.Snapshot.growthPolicyRules
+		local probabilities=_GrowthPolicyRulesLogic:BuildProbabilityTableWithRules(character.stats or {},primary,secondary,rules)
+		for i,key in ipairs({"str","agi","int","vit","sense","luck"}) do
+			self:Control("GrowthTab/PolicyPanel/"..({"Str","Agi","Int","Vit","Sense","Luck"})[i].."PolicyButton").Enable=false
+			for _,kind in ipairs({"Primary","Secondary"}) do
+				local e=self:Control("GrowthTab/"..kind..tostring(i-1))
+				e.CanvasGroupComponent.GroupAlpha=editing and 1 or 0.45
+				local selected=groups[key]==string.upper(kind)
+				e.SpriteGUIRendererComponent.Color=Color.FromHexCode(selected and "#3FB8A0" or "#7C879E")
+				e.ButtonComponent.Enable=not character.retired and not character.runLocked and (kind=="Primary" or (view.CustomPrimaryKey~="" and view.CustomPrimaryKey~=key))
+			end
+			local bp=probabilities[key] or 0
+			local row=self:Control("GrowthTab/Probability"..tostring(i-1))
+			row:GetChildByName("Label").TextGUIRendererComponent.Text=_ClientDisplaySettingsLogic:StatLabel(key).."  "..string.format("%.1f",bp/math.max(1,rules.basisPointsPerPercent or 100)).."%"
+			row:GetChildByName("Fill").UITransformComponent.RectSize=Vector2(456*bp/math.max(1,rules.probabilityScale or 10000),12)
+		end
+		view.ProbabilityText.Text=string.match(view.ProbabilityText.Text,"[^\n]+") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CyclePage(integer direction)
+		-- Paginates the current gallery without mixing the two selection states.
+		if _ExpeditionMaintenanceUILogic.CurrentTab=="INSTRUCTOR" then
+			_MaintenanceInstructorLayoutLogic.Page=math.max(1,_MaintenanceInstructorLayoutLogic.Page+direction)
+		else self.Page=math.max(1,self.Page+direction) end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRecord()
+		-- Reuses the authoritative career and personality presenters in the inline record pane.
+		local view = _CharacterDetailUILogic
+		if view.Snapshot == nil then return end
+		view:RenderDetail()
+		_CharacterPersonalityDisplaySupportLogic:ShowPersonalityTooltip(view,nil)
+		self:Control("MemberChrome/Record/Activity/Detail").TextGUIRendererComponent.Text = view.DetailText.Text
+		self:Control("MemberChrome/Record/Activity/Status").TextGUIRendererComponent.Text = view.StatusText.Text
+		local tooltip = view.PersonalityTooltip
+		self:Control("MemberChrome/Record/Personality/Title").TextGUIRendererComponent.Text = tooltip:GetChildByName("Title").TextGUIRendererComponent.Text
+		self:Control("MemberChrome/Record/Personality/Description").TextGUIRendererComponent.Text = tooltip:GetChildByName("Description").TextGUIRendererComponent.Text
+		self:Control("MemberChrome/Record/Personality/Effects").TextGUIRendererComponent.Text = tooltip:GetChildByName("Effects").TextGUIRendererComponent.Text
+		self:Control("MemberChrome/Record/Personality/Rename").ButtonComponent.Enable = view.CareerScope ~= "RETIRED"
+		tooltip.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases all gallery event subscriptions.
+		for _, entry in ipairs(self.Connections or {}) do
+			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent,entry.connection) end
+		end
+		self.Connections = nil
+	end
+end

@@ -1,0 +1,125 @@
+@Logic
+script MaintenanceAppearanceLayoutLogic extends Logic
+
+	property integer Category = 1
+	property boolean CurrentPreview = false
+	property table Connections = nil
+	property boolean ApplyPersonality = false
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves appearance controls in the preserved character-meta UI.
+		return _EntityService:GetEntityByPath("/ui/CharacterDetailUI/ScreenRoot/Window/"..path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires category selection and non-destructive preview controls once.
+		self.Connections={}
+		local view=_CharacterDetailUILogic
+		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
+		table.insert(self.Connections,{entity=candidate,connection=candidate:ConnectEvent(ButtonClickEvent,function() self.ApplyPersonality=true; _CharacterAppearanceSelectionSupportLogic:ConfirmAppearanceChange(view) end)})
+		local actions={
+			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view); self:Render() end,
+			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view); self:Render() end,
+			Reset=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view) end,
+			Cancel=function() _MaintenanceDetailLayoutLogic:Back() end,
+			Save=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view) end,
+			Shop=function() _CharacterAppearanceSelectionSupportLogic:OpenAppearanceConfirm(view,"BUY") end,
+			RemoveLongcoat=function() view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view) end
+		}
+		for i=1,10 do local index=i; actions["Part"..tostring(i-1)]=function() self.Category=index; self:Render() end end
+		for name,action in pairs(actions) do
+			local e=self:Control("AppearanceLayout/"..name)
+			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,action)})
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderConfirmation(string mode)
+		-- Offers the personality choice without changing the authoritative token-spend pipeline.
+		self.ApplyPersonality=false
+		local view=_CharacterDetailUILogic
+		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
+		candidate.Enable=_UIScreenStateLogic.CurrentScreen=="APPEARANCE" and mode=="APPLY"
+		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
+			view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text=mode=="BUY" and "구매 후 변경" or "현재 성격 유지"
+			view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text="취소"
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleResult(string action, boolean success)
+		-- Resolves a generated personality choice only after the appearance transaction succeeds.
+		if not success or _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
+		local view=_CharacterDetailUILogic
+		if action=="Customize" then
+			local character=view:CurrentCharacter()
+			local choice=character ~= nil and character.pendingPersonalityChoice or nil
+			if choice~=nil and choice.state=="PENDING" then view:ResolvePersonality(self.ApplyPersonality) else _MaintenanceDetailLayoutLogic:Back() end
+		elseif action=="Personality" then _MaintenanceDetailLayoutLogic:Back() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string characterId)
+		-- Enters the L editor through its registered route, retaining the selected member.
+		self.CurrentPreview=false
+		self.Category=1
+		_ExpeditionMaintenanceUILogic.SelectedCharacterId=characterId
+		_UIScreenStateLogic:OpenExclusive("APPEARANCE")
+		_CharacterDetailUILogic:Open(characterId)
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Reuses the server-validated part cyclers in the plan's three-column L layout.
+		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
+		local view=_CharacterDetailUILogic
+		local window=self:Control("AppearanceLayout").Parent
+		window.UITransformComponent.RectSize=Vector2(1920,1080)
+		window.UITransformComponent.UIScale=Vector3(1,1,1)
+		window.UITransformComponent.anchoredPosition=Vector2(0,0)
+		_UILogic:SetSiblingIndex(self:Control("AppearanceLayout").UITransformComponent,1)
+		_UILogic:SetSiblingIndex(self:Control("AppearanceLayout/Surface").UITransformComponent,1)
+		for _,name in ipairs({"NameText","CharacterInfoText","PersonalityBadge","RosterText","PrevButton","NextButton","RenameInput","RenameButton"}) do self:Control("Left/"..name).Enable=false end
+		for _,name in ipairs({"DetailText","ActiveCareerButton","RetiredCareerButton"}) do self:Control("Center/"..name).Enable=false end
+		for _,name in ipairs({"AppearanceTitle","SaveAppearanceButton","InstructorCycleButton","InstructorConfirmButton"}) do self:Control("Right/"..name).Enable=false end
+		self:Control("Title").Enable=false; self:Control("RetiredInfoText").Enable=false
+		self:Control("CloseButton/Icon").Enable=false; self:Control("CloseButton/BackArrow").Enable=true
+		local rows={"HairPartRow","FacePartRow","CapRow","CoatRow","LongcoatRow","PantsRow","GloveRow","ShoesRow","CapeRow","WingPartRow"}
+		local labels={"헤어","얼굴","모자","상의","한벌옷","하의","장갑","신발","망토","날개"}
+		local fields={"hairIndex","faceIndex","capIndex","coatIndex","longcoatIndex","pantsIndex","gloveIndex","shoesIndex","capeIndex","wingCosmeticId"}
+		local values={view.HairIndex,view.FaceIndex,view.CapIndex,view.CoatIndex,view.LongcoatIndex,view.PantsIndex,view.GloveIndex,view.ShoesIndex,view.CapeIndex,_CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(view)}
+		local character=view:CurrentCharacter()
+		local saved=character ~= nil and character.appearance or {}
+		local busy=character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
+		for i,row in ipairs(rows) do
+			self:Control("Right/"..row).Enable=i==self.Category
+			local blocked=(i==4 or i==6) and view.OutfitMode=="LONGCOAT"
+			local tab=self:Control("AppearanceLayout/Part"..tostring(i-1))
+			local changed=values[i]~=(saved[fields[i]] or (i==10 and "NONE" or 0))
+			tab.TextGUIRendererComponent.Text=labels[i]..(changed and " •" or "")
+			tab.ButtonComponent.Enable=not busy and not blocked
+			tab.SpriteGUIRendererComponent.Color=Color.FromHexCode(blocked and "#7C879E" or (i==self.Category and "#F5C531" or (changed and "#3FB8A0" or "#2B3650")))
+			for _,direction in ipairs({"Prev","Next"}) do self:Control("Right/"..row.."/"..direction).ButtonComponent.Enable=not busy and not blocked and not self.CurrentPreview end
+		end
+		self:Control("AppearanceLayout/Category").TextGUIRendererComponent.Text=labels[self.Category]
+		self:Control("AppearanceLayout/Current").SpriteGUIRendererComponent.Color=Color.FromHexCode(self.CurrentPreview and "#F5C531" or "#7C879E")
+		self:Control("AppearanceLayout/After").SpriteGUIRendererComponent.Color=Color.FromHexCode(self.CurrentPreview and "#7C879E" or "#F5C531")
+		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
+		local tokens=view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
+		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text="외모 변경권 1개 사용\n보유 "..tostring(tokens).."개"
+		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.FontColor=Color.FromHexCode(tokens>0 and "#2B2F3A" or "#C94A3A")
+		self:Control("AppearanceLayout/Save").ButtonComponent.Enable=not busy and tokens>0
+		self:Control("AppearanceLayout/Shop").Enable=tokens<=0
+		log("DE-MAINT APPEARANCE_LAYOUT category="..tostring(self.Category).." current="..tostring(self.CurrentPreview).." tokens="..tostring(tokens))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases category and preview subscriptions.
+		for _,entry in ipairs(self.Connections or {}) do if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent,entry.connection) end end
+		self.Connections=nil
+	end
+end

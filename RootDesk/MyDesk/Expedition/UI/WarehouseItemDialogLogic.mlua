@@ -10,6 +10,7 @@ script WarehouseItemDialogLogic extends Logic
 	property integer SelectedIndex = 0
 	property table Connections = nil
 	property table CellConnections = nil
+	property integer Page = 1
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -37,6 +38,14 @@ script WarehouseItemDialogLogic extends Logic
 		self:Bind(self:Control("Confirm/Dim"),function() self:Back() end)
 		self:Bind(self:Control("Confirm/Window/Cancel"),function() self:Back() end)
 		self:Bind(self:Control("Confirm/Window/Confirm"),function() self:Commit() end)
+		self:Bind(self:Control("Picker/Window/EquipmentDetail/Previous"),function() self.Page=math.max(1,self.Page-1); self:ShowPicker() end)
+		self:Bind(self:Control("Picker/Window/EquipmentDetail/Next"),function() self.Page+=1; self:ShowPicker() end)
+		self:Bind(self:Control("Picker/Window/EquipmentDetail/Engrave"),function() self:OpenEquipmentAction(false) end)
+		self:Bind(self:Control("Picker/Window/EquipmentDetail/Dismantle"),function() self:OpenEquipmentAction(true) end)
+		for i,category in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
+			local key=category
+			self:Bind(self:Control("Picker/Window/EquipmentDetail/Type"..tostring(i-1)),function() self:OpenEquipment(key) end)
+		end
 		for _, key in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
 			local category = key
 			local entity = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/Equipment" .. key)
@@ -52,6 +61,7 @@ script WarehouseItemDialogLogic extends Logic
 		self.PendingItemId = ""
 		self.PendingKind = ""
 		self.SelectedIndex = 0
+		self.Page = 1
 		local root = self:Control("")
 		if isvalid(root) then root.Enable = false end
 		for _, binding in pairs(self.CellConnections or {}) do
@@ -110,14 +120,17 @@ script WarehouseItemDialogLogic extends Logic
 		local root = self.Mode == "USE" and characterGrid or equipmentGrid
 		local grid = root.GridViewComponent
 		grid.ItemEntity = root:GetChildByName("Template")
-		grid.OnRefresh = function(index,entity) self:RenderCell(index+1,entity) end
-		grid.TotalCount = #(self.Rows or {})
+		self.Page=math.min(self.Page,math.max(1,math.ceil(#(self.Rows or {})/12)))
+		local offset=self.Mode=="EQUIP" and (self.Page-1)*12 or 0
+		grid.OnRefresh = function(index,entity) self:RenderCell(index+1+offset,entity) end
+		grid.TotalCount = self.Mode=="EQUIP" and math.min(12,#(self.Rows or {})-offset) or #(self.Rows or {})
 		grid:Refresh(true,true)
 		self:Control("Picker/Window/Title").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("choose_character") or (self:Copy("choose_equipment") .. " · " .. _ExpeditionMaintenanceUILogic:SlotLabel(self.Category))
 		self:Control("Picker/Window/Confirm").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("confirm") or self:Copy("equip")
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = false
 		self:Control("Picker/Window/Unequip").Enable = self.Mode == "EQUIP"
 		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = #self.Rows == 0 and self:Copy("empty") or self:Copy("select")
+		self:ApplyEquipmentLayout()
 		log("DE-WAREHOUSE PICKER mode=" .. self.Mode .. " count=" .. tostring(#self.Rows))
 	end
 
@@ -173,9 +186,52 @@ script WarehouseItemDialogLogic extends Logic
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = allowed
 		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = status or self:Copy("unavailable")
 		local grid = self:Control(self.Mode == "USE" and "Picker/Window/CharacterGrid" or "Picker/Window/EquipmentGrid").GridViewComponent
-		if old > 0 then grid:RefreshIndex(old-1) end
-		grid:RefreshIndex(index-1)
+		local offset=self.Mode=="EQUIP" and (self.Page-1)*12 or 0
+		if old > offset and old <= offset+grid.TotalCount then grid:RefreshIndex(old-1-offset) end
+		grid:RefreshIndex(index-1-offset)
+		if self.Mode=="EQUIP" then
+			local view=_ExpeditionMaintenanceUILogic
+			local item=view.Snapshot.inventory.items[self.PendingItemId]
+			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text=_ExpeditionMaintenanceRosterPolicyLogic:FormatItemSpec(view.Snapshot,item)
+			self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=true
+			self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=true
+		end
 		log("DE-WAREHOUSE SELECT mode="..self.Mode.." index="..tostring(index).." allowed="..tostring(allowed))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentLayout()
+		-- Restricts the 1200x760 equipment layout to equipment picks, preserving consumable targeting.
+		local equip=self.Mode=="EQUIP"
+		self:Control("Picker/Window/EquipmentDetail").Enable=equip
+		self:Control("Picker/Window").UITransformComponent.RectSize=equip and Vector2(1200,760) or Vector2(1440,820)
+		self:Control("Picker/Window/Close").UITransformComponent.anchoredPosition=equip and Vector2(538,322) or Vector2(658,352)
+		self:Control("Picker/Window/Title").UITransformComponent.anchoredPosition=equip and Vector2(-40,340) or Vector2(0,350)
+		self:Control("Picker/Window/Title").UITransformComponent.RectSize=equip and Vector2(1000,62) or Vector2(1200,62)
+		self:Control("Picker/Window/Status").UITransformComponent.anchoredPosition=equip and Vector2(292,226) or Vector2(0,-254)
+		self:Control("Picker/Window/Status").UITransformComponent.RectSize=equip and Vector2(520,64) or Vector2(1260,62)
+		self:Control("Picker/Window/Confirm").UITransformComponent.anchoredPosition=equip and Vector2(156,-196) or Vector2(550,-344)
+		self:Control("Picker/Window/Unequip").UITransformComponent.anchoredPosition=equip and Vector2(428,-196) or Vector2(-550,-344)
+		_UILogic:SetSiblingIndex(self:Control("Picker/Window/EquipmentDetail").UITransformComponent,1)
+		if not equip then return end
+		self.SelectedIndex=0
+		self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text="장비를 선택하세요."
+		local pages=math.max(1,math.ceil(#self.Rows/12))
+		self:Control("Picker/Window/EquipmentDetail/Page").TextGUIRendererComponent.Text=tostring(self.Page).." / "..tostring(pages)
+		self:Control("Picker/Window/EquipmentDetail/Previous").ButtonComponent.Enable=self.Page>1
+		self:Control("Picker/Window/EquipmentDetail/Next").ButtonComponent.Enable=self.Page<pages
+		self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=false
+		self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenEquipmentAction(boolean dismantle)
+		-- Reuses the existing engraving and dismantle confirmation paths.
+		if self.Mode~="EQUIP" or self.PendingItemId=="" then return end
+		local view=_ExpeditionMaintenanceUILogic
+		view.SelectedItemId=self.PendingItemId
+		self:Close()
+		if dismantle then view:DismantleSelected() else view:OpenSelectedEquipmentEngraving() end
 	end
 
 	@ExecSpace("ClientOnly")

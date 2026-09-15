@@ -208,7 +208,7 @@ script SkillMasteryUILogic extends Logic
 			local dimmer = root:GetChildByName("Backdrop", false)
 			if isvalid(dimmer) then dimmer.Enable = true end
 			_UIMotionLogic:Show(root, "FADE_IN")
-		elseif wasOpen and _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" then
+		elseif wasOpen and (_UIScreenStateLogic.CurrentScreen == "MANAGEMENT" or _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL") then
 			_UIMotionLogic:Hide(root, "FADE_OUT")
 		else
 			-- Startup/reset must not depend on motion-runner initialization or a future timer.
@@ -446,7 +446,7 @@ script SkillMasteryUILogic extends Logic
 		if event.Topic ~= "SCREEN_STATE" or event.Action ~= "CHANGED" or not self.IsOpen then
 			return
 		end
-		if _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT" then
+		if _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT" and _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" then
 			self:Close()
 			log("DE-UI SKILL_MASTERY_AUTOCLOSE screen=" .. tostring(_UIScreenStateLogic.CurrentScreen))
 		end

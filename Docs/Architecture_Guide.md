@@ -56,7 +56,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 ### 공용 UI 프레젠테이션 계층
 
-`ItemGradePresentationLogic`은 아이템 등급 테두리와 스킬 이름의 5등급 팔레트를 소유한다. 테두리는 별도의 밝은 색상값을 사용한다. `LevelGrade`는 장비 템플릿 레벨을 2레벨 단위로 나누고, `ResolveGrade`는 장비·스킬석·마나석·성장 아이템 카탈로그를 조회한다. `GrowthItemCatalogData.visualGrade`는 레벨 없는 아이템의 표시 등급이며 게임 보상·능력치와 분리된다. `ApplyItemStripe`/`ApplyStripe`는 각 UIBuilder 템플릿의 `<슬롯명>GradeFrame` 형제를 갱신하고 빈 슬롯에서 숨긴다. 뒤쪽 박스는 앞쪽과 동일 크기·스프라이트를 복제하고 `OutlineWidth=2`의 윤곽선을 사용한다. `FrameColorHex`의 밝은 팔레트는 `OutlineColor`에만 적용한다. `SetSiblingIndex(frame, 1)`로 실제 형제 순서를 고정하고 `OnUpdate`가 원본 슬롯의 선택 이미지·크기·내부 렌더러 오프셋·애니메이션·투명도·숨김을 동기화한다. 메서드 이름은 기존 호출부 호환을 위해 유지한다. `SkillDescriptionPresenterLogic.GradeColorHex`도 같은 팔레트에 위임한다.
+`ItemGradePresentationLogic`은 아이템 등급과 테두리 색상을 해석한다. `LevelGrade`는 장비 2레벨 구간, `ResolveGrade`는 장비·스킬석·마나석·성장 아이템을 조회한다. `GrowthItemCatalogData.visualGrade`는 레벨 없는 아이템의 표시 등급이다. 기존 호출 호환을 위한 `ApplyItemStripe`/`ApplyStripe`는 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤의 등급색·아래 1/3 알파 0.96 고정·위 2/3 흰색 방향 RGB 보간과 CanvasGroup의 smoothstep 페이드·숨김과 수량·배지의 렌더 순서를 갱신한다. 하단 15.33168% 채움의 아래 양쪽 모서리는 비스듬히 깎고  부모 슬롯의 변환·투명도·숨김을 상속하므로 별도 `OnUpdate` 동기화는 없다. `FrameColorHex`는 테두리 전용 팔레트이며 `SkillDescriptionPresenterLogic.GradeColorHex`는 기존 스킬 글자색 팔레트를 사용한다.
 
 UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤로가기와 ESC는 UIScreenHistoryLogic.Visits의 직전 방문을 복원한다. 방문에는 화면·내부 단계·선택값을 저장하고 일반 이동으로 같은 화면을 다시 열어도 별도 항목을 push한다. RouteImmediate는 세션 정리 전에 현재 선택을 저장하며 내부 L 단계 변경에도 체크포인트를 남긴다. 로딩 임시 단계와 M·S 팝업은 기록하지 않는다. UIScreenHistoryStateLogic은 화면별 표시·선택 복원만 담당하며 이전 목적지를 지정하지 않는다. RESTORE_L_HISTORY는 정식 Navigate 액션으로 화면 소유권을 전환하고 필요한 조회·선택 복원이 끝난 뒤 한 항목을 pop한다. 복원 중 연속 뒤로가기·홈 입력은 차단한다. HOME 위 방문 깊이가 2 이상이면 홈 버튼을 표시하고 OPEN_PRODUCT_HOME 완료 시 기록을 초기화한다. 탐험 진행(MANUAL_DUNGEON·AUTO_REPLAY)·전투 재생(NODE·COMBAT)은 준비 화면 기록을 비우는 경계이며 화면 수준 ESC 종료를 허용하지 않는다. M은 우상단 X·바깥 클릭, S는 바깥 클릭으로 닫고 ESC는 최상위 팝업부터 처리한다. M·S의 기존 취소/닫기 ButtonClickEvent는 확인·구매·정산 ACK를 대신 실행하지 않는다. 버튼 연결은 OnBeginPlay에서 등록하고 OnEndPlay에서 해제하며 홈 버튼은 ResolveHomeButtons에서 지연 연결한다.
 
@@ -921,3 +921,11 @@ WarehousePresentationLogic은 OPEN_WAREHOUSE의 6개 분류·창고 레이아웃
 WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격 방식·사거리·공격력·공격 간격·치명타·스탯·속성·전투력 순으로 정렬한다. FormatEquipmentValue는 유효 숫자 12자리로 작은 값의 0 반올림을 피한다. 각인 행은 FormatSocketLine의 optionText만 사용하여 번호 접두사를 붙이지 않는다. ShowAttackTypeHelp는 현재 언어 문구의 GetPreferredWidth/GetPreferredHeight 실측값에 여백을 더해 크기를 설정한다. 선택 변경과 마우스 이탈 시 툴팁을 닫는다. 치수·색상·사용자 표시 계약은 [UI 명세](GDD_Appendices/16_UI_Implementation_Spec.md)의 창고 장비 상세 절을 따른다.
 
 메인 원정대 레벨 링은 ExpeditionHeaderUILogic.UpdateExperienceRing이 PolygonGUI의 점 목록을 갱신한다. LevelText는 LevelRing/Value/Label 자식에 바인딩하여 중앙 덮개와 렌더 순서를 분리한다. patch_expedition_header.cjs가 구조와 바인딩을 재생성하며, 창고·이적시장 버튼은 patch_warehouse_ui.cjs에서 각각 상점·연맹 TextGUI 스타일을 복사한다. 창고 빌더 적용 순서는 patch_warehouse_ui.cjs → patch_warehouse_interactions.cjs → patch_warehouse_detail_and_back.cjs다.
+
+
+장비 장착 표시는 ExpeditionMaintenanceRosterPolicyLogic.BuildEquipmentGrid의 isEquipped가 전체 장착 여부를 전달한다. ExpeditionMaintenancePresenterLogic은 카드 OwnerLabel을 숨기고 EquippedBadge를 갱신한다. WarehousePresentationLogic.RenderEquipmentDetail은 EquippedOwner에 장착자 이름을 표시하며 StatsScroll의 높이를 조정한다. 창고 상세 ItemIcon과 GrowthItemTooltip/IconBox에는 GradeFrame을 생성하거나 바인딩하지 않는다.
+
+
+### 정비 상세 UI 책임 (2026-09-15)
+
+`MaintenanceDetailLayoutLogic`은 갤러리 필터/정렬/페이지와 M 상세 탭을, `MaintenanceInstructorLayoutLogic`은 교관 갤러리·배정 선택을, `MaintenanceAppearanceLayoutLogic`은 외모 변경의 부위·미리보기·복귀를 소유한다. 기존 `ExpeditionMaintenanceUILogic`, 정책/프레젠터, CharacterMeta Bridge가 데이터와 명령을 계속 처리한다. 은퇴 외형·기록은 CharacterMeta의 `retiredCareers` 읽기 DTO를 사용한다. `MEMBER_DETAIL`은 정비 루트를, `APPEARANCE`는 CharacterDetail 루트를 재사용하는 등록 화면이다. 갤러리 필터·정렬·페이지는 L 이력 어댑터가 복원하며 상세의 로컬 탭은 방문을 추가하지 않는다. `WarehouseItemDialogLogic`의 장비 선택만 12개 페이지로 표시하며 소비 아이템 대상 선택은 기존 그리드를 유지한다.

@@ -36,6 +36,12 @@ script UIScreenHistoryStateLogic extends Logic
 				slot = view.SelectedSlot, storage = view.StorageCategory, growthSlot = view.SelectedGrowthSlotIndex,
 				instructor = view.SelectedInstructorId, editor = view.PolicyEditorMode, customCharacter = view.CustomCharacterId,
 				primary = view.CustomPrimaryKey, secondary = self:Copy(view.CustomSecondaryKeys), groups = self:Copy(view.CustomGroups)}
+			state.galleryFilter=_MaintenanceDetailLayoutLogic.Filter
+			state.gallerySort=_MaintenanceDetailLayoutLogic.SortIndex
+			state.galleryAscending=_MaintenanceDetailLayoutLogic.Ascending
+			state.galleryPage=_MaintenanceDetailLayoutLogic.Page
+			state.instructorFilter=_MaintenanceInstructorLayoutLogic.Filter
+			state.instructorPage=_MaintenanceInstructorLayoutLogic.Page
 			if _WarehousePresentationLogic:IsWarehouse() then location = screen .. ":WAREHOUSE"
 			elseif view.CurrentTab == "GROWTH" and view.PolicyEditorMode ~= "PRESET" then location = screen .. ":CUSTOM" end
 		elseif screen == "SHOP" then
@@ -142,6 +148,13 @@ script UIScreenHistoryStateLogic extends Logic
 			local view = _ExpeditionMaintenanceUILogic
 			if view._T.maintenanceLoading then return false end
 			view.SelectedCharacterId = state.character
+			_MaintenanceDetailLayoutLogic.Mode="GALLERY"
+			_MaintenanceDetailLayoutLogic.Filter=state.galleryFilter or "ALL"
+			_MaintenanceDetailLayoutLogic.SortIndex=state.gallerySort or 1
+			_MaintenanceDetailLayoutLogic.Ascending=state.galleryAscending==true
+			_MaintenanceDetailLayoutLogic.Page=state.galleryPage or 1
+			_MaintenanceInstructorLayoutLogic.Filter=state.instructorFilter or "ALL"
+			_MaintenanceInstructorLayoutLogic.Page=state.instructorPage or 1
 			view.SelectedItemId = state.item
 			view.SelectedSlot = state.slot
 			view.EquipmentBrowseSlot = state.slot
@@ -154,6 +167,7 @@ script UIScreenHistoryStateLogic extends Logic
 			view.CustomSecondaryKeys = self:Copy(state.secondary)
 			view.CustomGroups = self:Copy(state.groups)
 			view:RefreshDynamicSelections()
+			if state.galleryFilter=="RETIRED" then view.SelectedCharacterId=state.character end
 			view:SelectTab(state.tab)
 			view:Render()
 		elseif screen == "SHOP" then

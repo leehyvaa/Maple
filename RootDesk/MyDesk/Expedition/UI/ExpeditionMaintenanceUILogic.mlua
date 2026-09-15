@@ -319,7 +319,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenForDispatch(string characterId)
 		-- Reuses the full equipment editor while remembering the active dispatch session.
-		self:Open()
+		_MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=characterId,tab="OVERVIEW"}))
 		self.ReturnRoute = "DISPATCH"
 		self.SelectedCharacterId = characterId
 		self:SelectTab("CHARACTER")
@@ -329,7 +329,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenForLeague(string characterId)
 		-- Reuses the equipment editor while preserving the active league-entry selection behind it.
-		self:Open()
+		_MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=characterId,tab="OVERVIEW"}))
 		self.ReturnRoute = "LEAGUE"
 		self.SelectedCharacterId = characterId
 		self:SelectTab("CHARACTER")
@@ -407,6 +407,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		self.ActiveSkillTooltipIndex = index
+		if _UIScreenStateLogic.CurrentScreen=="MEMBER_DETAIL" then
+			_MaintenanceDetailLayoutLogic:Control("CharacterTab/AvatarPanel/SelectedSkill").TextGUIRendererComponent.Text=(entry.name or "").."\n"..(entry.detail or "")
+			self.SkillTooltip.Enable=false
+			return
+		end
 		_ExpeditionMaintenancePresenterLogic:ShowSkillTooltip(entry, self.SkillTooltip)
 	end
 
@@ -836,6 +841,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			_WarehouseItemDialogLogic:RefreshSlots()
 		end
 		_WarehousePresentationLogic:Apply()
+		_MaintenanceDetailLayoutLogic:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -857,6 +863,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenCharacterRecord()
 		-- Opens the selected member's record screen from the character avatar panel.
+		if _MaintenanceDetailLayoutLogic.Mode == "DETAIL" then
+			_UIScreenStateLogic:Navigate("OPEN_APPEARANCE", self.SelectedCharacterId)
+			return
+		end
 		_UIScreenStateLogic:Navigate("OPEN_CHARACTER_META", self.SelectedCharacterId or "")
 		log("DE-MAINT OPEN_CHARACTER_RECORD characterId=" .. tostring(self.SelectedCharacterId))
 	end
@@ -932,6 +942,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void RenderGrowth()
 		-- Delegates RenderGrowth while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowth("default")
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then _MaintenanceDetailLayoutLogic:RenderDetail() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -957,6 +968,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleCustomPolicyButton()
 		-- Handles the custom policy button event for the owning runtime object.
+		if _UIScreenStateLogic.CurrentScreen=="MEMBER_DETAIL" and self.PolicyEditorMode~="PRESET" then return end
 		if self.PolicyEditorMode == "PRESET" then
 			self:OpenCustomPolicyEditor()
 		else

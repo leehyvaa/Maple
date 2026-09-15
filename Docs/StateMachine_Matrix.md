@@ -479,3 +479,15 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | P/M 설명 표시 | 마우스 이탈 또는 장비 선택 변경 | 툴팁 비활성화 | 설명 숨김 |
 
 카드 레벨은 가상화 셀 갱신 시 현재 장비 DTO로 갱신한다. 레벨 배지·정렬·툴팁 변경은 표시 상태이며 아이템 소유권이나 저장 구조를 변경하지 않는다.
+
+
+### 정비 갤러리·대원 상세 (2026-09-15)
+
+| 현재 상태 | 입력 | 처리 | 결과 |
+|---|---|---|---|
+| MANAGEMENT 갤러리 | OPEN_MEMBER_DETAIL | 선택 대원·탭 인수 적용 | MEMBER_DETAIL M |
+| MEMBER_DETAIL | 개요/성장방침/기록 | 로컬 탭 갱신, L 이력 추가 없음 | 같은 M |
+| MEMBER_DETAIL 커스텀 편집 | 탭/대원/닫기/하단 행동 | 저장 또는 되돌리기 전 입력 차단 | 편집 유지 |
+| MEMBER_DETAIL | OPEN_APPEARANCE | 같은 대원의 서버 검증 외모 선택 초기화 | APPEARANCE L |
+| APPEARANCE | 취소/완료 | OPEN_MEMBER_DETAIL 개요로 전환 | 같은 대원 개요 |
+| MEMBER_DETAIL | 뒤로가기 | 열린 확인 창 우선 닫기, 이후 L 방문 스택 복귀 | 이전 갤러리/진입 화면 |

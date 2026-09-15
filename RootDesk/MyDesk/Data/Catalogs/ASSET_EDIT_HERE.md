@@ -26,7 +26,7 @@
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
 | 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
 | 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 상품 카드·구매 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
-| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다. 등급 테두리는 아이콘 이미지에 굽지 않고 원본과 같은 크기·모양의 `<슬롯명>GradeFrame`을 뒤에 배치하고 2px 윤곽선으로 표시합니다. 색상은 본체 틴트가 아닌 `OutlineColor`에 적용하므로 일반 등급은 중성 회색입니다. 색상은 `ItemGradePresentationLogic`, 재료·소비 아이템 배정은 `visualGrade` 열이 소유합니다 |
+| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다. 등급 테두리는 아이콘 이미지에 굽지 않고 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤으로 하단 15.33168%를 채우며 아래 양쪽 모서리를 비스듬히 깎습니다. 아래 1/3는 진하고 위 2/3에서만 투명해지는 알파를 적용해 원본 박스 질감과 섞습니다. 아이콘 본체를 틴트하지 않으며 일반 등급은 중성 회색입니다. 색상은 `ItemGradePresentationLogic`, 재료·소비 아이템 배정은 `visualGrade` 열이 소유합니다 |
 | 전투 스킬 수치·쿨다운 | `CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `CombatEffectData.csv` |
 | 던전 노드 위치·연결·그래프 변형 | `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
@@ -38,7 +38,7 @@
 
 ## 원정대 관리 세부 스탯 아이콘 (2026-09-12)
 
-`node tools/msw/builders/patch_maintenance_character_profile.cjs`가 캐릭터 탭 확대 배치와 아래 아이콘을 UIBuilder로 적용한다. `ui/ExpeditionMaintenanceUI.ui`의 `ScreenRoot/Window/CharacterTab/DetailPanel/DetailedStats/Row1..10/Icon`이 표시 위치다. 모두 공식 MSW 검색·상세 조회와 원본 이미지 확인을 마친 32×32 `sprite`이며, `ImageRUID`에 직접 적용한다. 원본 UI를 다시 생성했다면 이 패치를 재적용한다. 교체 시 빌더의 `icons` 배열과 이 표를 함께 갱신한다.
+`node tools/msw/builders/patch_maintenance_character_profile.cjs`가 캐릭터 탭 확대 배치와 아래 아이콘을 UIBuilder로 적용한다. `ui/ExpeditionMaintenanceUI.ui`의 `ScreenRoot/Window/CharacterTab/DetailPanel/DetailedStats/Row1..10/Icon`이 표시 위치다. 모두 공식 MSW 검색·상세 조회와 원본 이미지 확인을 마친 32×32 `sprite`이며, `ImageRUID`에 직접 적용한다. 2026-09-15부터 상세 배치는 `UIUX_Maintenance_Detail_Plan.html`의 C2를 따르므로 원본 UI 재생성 시 이전 전체 배치를 그대로 재적용하지 않는다. 아이콘 교체 범위만 반영한다. 교체 시 빌더의 `icons` 배열과 이 표를 함께 갱신한다.
 
 | 행 | 세부 스탯 | RUID |
 |---|---|---|
@@ -215,3 +215,6 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 ### 전투 캐릭터 크기·시전 효과 정렬 (2026-09-14)
 
 `GuardianAvatar`·`ScoutAvatar`·`MageAvatar`는 두 그룹 모두 크기 변경 전 원래 `RectSize`에서 70% 확대합니다. `AvatarStage`의 세 아바타는 350×500 → 595×850, `GridSurface`의 세 아바타는 72×94 → 122.4×159.8입니다. 부모 `UIScale`과 `PreserveAvatar`는 크기 변경 전 값으로 복원합니다. `PartyAvatar4/5`·`RivalAvatar1..5`는 원래 72×94로 복원하며, 기 모으기 `PowerStrikeChargeEffect`도 원래 160×148 크기로 복원합니다. 효과의 캐릭터 중앙 anchor·중앙 Pivot·상대 위치 `(0, 0)` 및 `PreserveSprite=None` 정렬은 유지합니다. 최대 MP는 `PlacementCombatManaLogic.MaxMp=3`입니다.
+
+
+정비 A2/B/C2 및 외모 D2는 기존 아바타 외형·장비·스킬 RUID를 재사용한다. 신규 패널 기본 RUID는 `2860136c06ab075439721c027de365af`이며 남색 `#3A4868`, 크림 `#FBF3DC`, 골드 `#F5C531`, 청록 `#3FB8A0`를 사용한다. 외모 후보 수는 계속 서버 `appearanceOptions`를 사용한다.
