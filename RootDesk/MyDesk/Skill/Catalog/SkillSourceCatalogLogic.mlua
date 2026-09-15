@@ -5,6 +5,46 @@ script SkillSourceCatalogLogic extends Logic
 	property table Entries = nil
 	property table ByKey = nil
 	property table AnimationsByKey = nil
+	property table FirstJobUniqueSkills = nil
+	property table FirstJobUniqueIds = nil
+
+	method boolean EnsureFirstJobUniqueSkills()
+		-- Deduplicate shared first-job rows by source ID, preserving source order.
+		if self.FirstJobUniqueSkills ~= nil then return true end
+		if not self:EnsureLoaded() then return false end
+		local definitions, ids = {}, {}
+		local families = { ["전사"] = true, ["도적"] = true, ["궁수"] = true, ["마법사"] = true, ["해적"] = true }
+		for _, source in ipairs(self.Entries) do
+			if families[source.family] and string.sub(source.jobLine, 1, 4) == "1차" then
+				if source.sourceSkillId == "" then return false end
+				local id = "unique_first_job_" .. source.sourceSkillId
+				if definitions[id] == nil then
+					definitions[id] = { id = id, name = source.displayName, generation_grade = "COMMON",
+						sourceSkillKey = source.sourceSkillKey, sourceSkillId = source.sourceSkillId,
+						family = source.family, sourceKind = source.skillKind, iconImageRuid = source.iconImageRuid,
+						combatEffectStatus = "UNCONNECTED", effects = {} }
+					table.insert(ids, id)
+				end
+			end
+		end
+		if #ids == 0 then return false end
+		self.FirstJobUniqueSkills, self.FirstJobUniqueIds = definitions, ids
+		log("DE-SKILL FIRST_JOB_UNIQUE_READY count=" .. tostring(#ids))
+		return true
+	end
+
+	method table GetFirstJobUnique(string skillId)
+		-- Resolve only source-backed first-job unique identities; never guess a combat effect.
+		if string.sub(skillId or "", 1, 17) ~= "unique_first_job_" then return nil end
+		if not self:EnsureFirstJobUniqueSkills() then return nil end
+		return _MasterDataValueLogic:CopyValue(self.FirstJobUniqueSkills[skillId])
+	end
+
+	method table GetFirstJobUniqueIds()
+		-- Return a detached, stable pool so retries select the same saved identity.
+		if not self:EnsureFirstJobUniqueSkills() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.FirstJobUniqueIds)
+	end
 
 	method boolean EnsureLoaded()
 		-- Loads source facts and resource candidates atomically without changing combat definitions.

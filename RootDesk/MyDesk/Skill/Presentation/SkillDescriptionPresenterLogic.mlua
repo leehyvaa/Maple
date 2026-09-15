@@ -434,6 +434,10 @@ script SkillDescriptionPresenterLogic extends Logic
 		if rule == nil then
 			return self:Copy("skill.desc.fallback")
 		end
+		if rule.combatEffectStatus == "UNCONNECTED" then
+			return "고유 스킬 Lv." .. tostring(math.max(1, level)) .. " · " .. (rule.sourceFamily or "")
+				.. " 1차\n생성 시 무작위로 부여된 스킬입니다.\n전투 효과는 아직 연결되지 않았습니다."
+		end
 		local lines = { self:HeadlineText(rule, level), "", self:TargetSentence(rule) }
 		for _, effect in ipairs(rule.effects or {}) do
 			local text = self:DescribeEffect(effect, level)

@@ -1,6 +1,42 @@
 @Logic
 script TestingFixtureRunnerLogic extends Logic
 
+	@ExecSpace("Server")
+	method void RunFirstJobUniqueSkillFixture()
+		-- Maker-only synthetic generation: never reads or writes an account save.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local failed = 0
+		local ids = _SkillSourceCatalogLogic:GetFirstJobUniqueIds()
+		local seen = {}
+		if #ids ~= 29 then failed += 1 end
+		for seed = 0, #ids - 1 do
+			local id = _CombatSkillCatalogLogic:SelectUniqueSkillId("COMMON", seed)
+			if seen[id] or id == "" then failed += 1 end
+			seen[id] = true
+			if id ~= _CombatSkillCatalogLogic:SelectUniqueSkillId("RARE", seed) then failed += 1 end
+			if _CombatSkillCatalogLogic:GetSkillAtLevel(id, 5, 100) == nil then failed += 1 end
+		end
+		local roster = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
+		local retry = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
+		if not roster.ok or not retry.ok then failed += 1 end
+		for index, character in ipairs(roster.characters or {}) do
+			if not seen[character.uniqueSkillId] or character.uniqueSkillId ~= retry.characters[index].uniqueSkillId then failed += 1 end
+			character.uniqueSkillLevel = 5
+			local candidate = _FacilityTrainingPolicyLogic:BuildRetirementCandidate(character, character.uniqueSkillId)
+			if not candidate.ok or candidate.legacyLevel ~= 4 then failed += 1 end
+		end
+		local state = _FacilityLogic:CreateState()
+		local scout = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, {}, 12345, "firstjob-fixture")
+		if scout == nil or not seen[scout.uniqueSkillId] then failed += 1 end
+		local legacy = _CombatSkillCatalogLogic:NormalizeUniqueSkillId("unique_guard_stance")
+		if legacy ~= "unique_guard_stance" then failed += 1 end
+		local projection = _SkillProjectionDomainLogic:BuildClientRuleSnapshot()
+		if projection == nil or #projection.uniqueSkillOptions ~= 47 then failed += 1 end
+		local summary = "DE-TEST FIRST_JOB_UNIQUE failed=" .. tostring(failed) .. " pool=" .. tostring(#ids)
+			.. " starters=" .. tostring(#(roster.characters or {})) .. " scout=" .. tostring(scout ~= nil)
+		if failed == 0 then log(summary) else log_error(summary) end
+	end
+
 	@ExecSpace("ServerOnly")
 	method table RunReadinessDiagnostics()
 		-- Runs the full release-evidence suite explicitly after normal readiness in Maker.
