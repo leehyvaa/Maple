@@ -8,6 +8,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	property table Entries = nil
 	property table Candidates = nil
 	property table Connections = nil
+	property table CellBindings = nil
+	property string GridKey = ""
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -19,6 +21,11 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	method void OnBeginPlay()
 		-- Shares the authoritative instructor assignment callbacks with both views.
 		self.Connections = {}
+		self.CellBindings={}
+		local grid=self:Control("RosterGrid").GridViewComponent
+		grid.ItemEntity=self:Control("RosterGrid/Template")
+		grid.OnRefresh=function(index,entity) self:RenderCard(index+1,entity) end
+		grid.OnClear=function(index,entity) _AvatarAppearanceUILogic:ApplyVisible(entity:GetChildByName("Avatar"):GetChildByName("Portrait"),nil) end
 		local actions = {
 			["Empty"] = function() _UIScreenStateLogic:Navigate("OPEN_SCOUT","") end,
 			["Detail/Assign"] = function() _ExpeditionMaintenanceUILogic:AssignSelectedInstructor() end,
@@ -29,10 +36,6 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		}
 		for i=1,6 do
 			local index=i
-			actions["Card"..tostring(i)] = function()
-				local id=(self.Entries or {})[(self.Page-1)*6+index]
-				if id ~= nil then _ExpeditionMaintenanceUILogic:SelectInstructor(id) end
-			end
 			actions["Detail/Member"..tostring(i)] = function()
 				local character=(self.Candidates or {})[(self.MemberPage-1)*6+index]
 				if character ~= nil then _ExpeditionMaintenanceUILogic:SelectCharacter(character.characterId) end
@@ -111,19 +114,19 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local selected=false
 		for _,id in ipairs(self.Entries) do if id==view.SelectedInstructorId then selected=true end end
 		if not selected then view.SelectedInstructorId=self.Entries[1] or "" end
-		for i=1,6 do
-			local id=self.Entries[(self.Page-1)*6+i]
-			local card=self:Control("Card"..tostring(i)); card.Enable=id~=nil
-			if id~=nil then
-				local item=policy:FindInstructor(view.Snapshot,id)
-				card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text=policy:InstructorDisplayName(item,i)
-				card:GetChildByName("Band"):GetChildByName("Grade").TextGUIRendererComponent.Text=policy:InstructorGradeName(item.grade)
-				card:GetChildByName("State").TextGUIRendererComponent.Text=(item.assignedCharacterId or "")~="" and "배정 중" or policy:InstructorTendencyName(item.tendency)
-				card:GetChildByName("Grade").SpriteGUIRendererComponent.Color=Color.FromHexCode(({NORMAL="#9AA3B2",SKILLED="#3FB8A0",MASTER="#F5C531",LEGEND="#7B5BB5"})[item.grade] or "#9AA3B2")
-				card.SpriteGUIRendererComponent.Color=Color.FromHexCode(id==view.SelectedInstructorId and "#F5C531" or "#FFF8E6")
-				self:ApplyPortrait(card:GetChildByName("Avatar"),item)
+		local grid=self:Control("RosterGrid").GridViewComponent
+		local key=self.Filter..tostring(self.Ascending)..":"..table.concat(self.Entries,":")
+		if self.GridKey~=key then
+			grid.TotalCount=#self.Entries
+			grid:Refresh(true,true)
+		else
+			for _,binding in pairs(self.CellBindings or {}) do
+				if isvalid(binding.entity) and binding.entity.EnabledInHierarchy then self:RenderCard(binding.index,binding.entity) end
 			end
 		end
+		self.GridKey=key
+		for i,keyIn in ipairs({"ALL","FREE","ASSIGNED"}) do _MaintenanceDetailLayoutLogic:SetGalleryButton(self:Control("Filter"..tostring(i-1)),self.Filter==keyIn) end
+		self:Control("Sort").TextGUIRendererComponent.Text="등급"..(self.Ascending and " ↑" or " ↓")
 		local dto=policy:BuildInstructorView(view.Snapshot,view.SelectedInstructorId,view.InstructorIndex,view.SelectedCharacterId)
 		self:Control("Detail/Name").TextGUIRendererComponent.Text=dto.name
 		self:Control("Detail/Summary").TextGUIRendererComponent.Text=dto.summary.."\n"..dto.legacy.."\n"..dto.assignment
@@ -139,7 +142,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		local selectedAvailable=false
 		for i=1,6 do
 			local character=self.Candidates[(self.MemberPage-1)*6+i]
-			local chip=self:Control("Detail/Member"..tostring(i)); chip.Enable=character~=nil
+			local chip=self:Control("Detail/Member"..tostring(i)); chip.Enable=character~=nil and item~=nil
 			if character~=nil then
 				local free=true
 				for _,id in ipairs(policy:BuildInstructorSelections(view.Snapshot,"").instructorIds) do
@@ -151,13 +154,47 @@ script MaintenanceInstructorLayoutLogic extends Logic
 				if character.characterId==view.SelectedCharacterId and free then selectedAvailable=true end
 			end
 		end
+		self:Control("Detail/Assign").TextGUIRendererComponent.Text="배정"
+		self:Control("Detail/Unassign").TextGUIRendererComponent.Text="배정 해제"
 		self:Control("Detail/Assign").ButtonComponent.Enable=dto.canAssign and selectedAvailable
 		self:Control("Detail/Unassign").ButtonComponent.Enable=dto.canUnassign
+		self:Control("MemberPrevious").ButtonComponent.Enable=self.MemberPage>1
+		self:Control("MemberNext").ButtonComponent.Enable=self.MemberPage<math.ceil(#self.Candidates/6)
+		self:Control("MemberPrevious").Enable=item~=nil and #self.Candidates>6
+		self:Control("MemberNext").Enable=item~=nil and #self.Candidates>6
 		local layout=_MaintenanceDetailLayoutLogic
 		layout:Control("Gallery/Footer/Page").TextGUIRendererComponent.Text=tostring(self.Page).." / "..tostring(pages)
 		layout:Control("Gallery/Footer/Previous").ButtonComponent.Enable=self.Page>1
 		layout:Control("Gallery/Footer/Next").ButtonComponent.Enable=self.Page<pages
 		log("DE-MAINT INSTRUCTOR_GALLERY count="..tostring(#self.Entries).." selected="..view.SelectedInstructorId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCard(integer index, Entity card)
+		-- Shares the character grid's card proportions and portrait structure.
+		local id=(self.Entries or {})[index]
+		if id==nil then return end
+		local view=_ExpeditionMaintenanceUILogic
+		local policy=_ExpeditionMaintenanceRosterPolicyLogic
+		local item=policy:FindInstructor(view.Snapshot,id)
+		local key=tostring(card.Id)
+		local binding=self.CellBindings[key]
+		if binding==nil then
+			binding={id=id,entity=card}; self.CellBindings[key]=binding
+			table.insert(self.Connections,{entity=card,connection=card:ConnectEvent(ButtonClickEvent,function() view:SelectInstructor(binding.id) end)})
+		end
+		binding.id=id
+		binding.index=index
+		card:GetChildByName("Band"):GetChildByName("Name").TextGUIRendererComponent.Text=policy:InstructorDisplayName(item,index)
+		card:GetChildByName("Band"):GetChildByName("Promotion").TextGUIRendererComponent.Text=policy:InstructorTendencyName(item.tendency)
+		card:GetChildByName("Level").TextGUIRendererComponent.Text=policy:InstructorGradeName(item.grade)
+		local status=card:GetChildByName("Status")
+		status.Enable=(item.assignedCharacterId or "")~=""
+		status:GetChildByName("Label").TextGUIRendererComponent.Text="배정 중"
+		status.SpriteGUIRendererComponent.Color=Color.FromHexCode("#43876B")
+		_MaintenanceDetailLayoutLogic:SetCardSelection(card,id==view.SelectedInstructorId)
+		card:GetChildByName("Instructor").Enable=false
+		self:ApplyPortrait(card:GetChildByName("Avatar"):GetChildByName("Portrait"),item)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -180,5 +217,8 @@ script MaintenanceInstructorLayoutLogic extends Logic
 		-- Releases the instructor controls' event subscriptions.
 		for _,entry in ipairs(self.Connections or {}) do if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent,entry.connection) end end
 		self.Connections=nil
+		self.CellBindings=nil
+		self:Control("RosterGrid").GridViewComponent.OnRefresh=nil
+		self:Control("RosterGrid").GridViewComponent.OnClear=nil
 	end
 end

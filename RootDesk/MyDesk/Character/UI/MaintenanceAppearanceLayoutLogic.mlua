@@ -5,6 +5,12 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	property boolean CurrentPreview = false
 	property table Connections = nil
 	property boolean ApplyPersonality = false
+	property integer Page = 1
+	property table PageData = nil
+	property table PageCache = nil
+	property string PageRequestId = ""
+	property string PageKey = ""
+	property number PageTimeout = 0
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -22,13 +28,16 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		local actions={
 			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view); self:Render() end,
 			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view); self:Render() end,
-			Reset=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view) end,
+			Reset=function() self.CurrentPreview=false; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view) end,
 			Cancel=function() _MaintenanceDetailLayoutLogic:Back() end,
 			Save=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view) end,
 			Shop=function() _CharacterAppearanceSelectionSupportLogic:OpenAppearanceConfirm(view,"BUY") end,
-			RemoveLongcoat=function() view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view) end
+			RemoveLongcoat=function() self.CurrentPreview=false; view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view) end
 		}
-		for i=1,10 do local index=i; actions["Part"..tostring(i-1)]=function() self.Category=index; self:Render() end end
+		for i=1,10 do local index=i; actions["Part"..tostring(i-1)]=function() self:SelectCategory(index) end end
+		actions.PreviousPage=function() self:ChangePage(-1) end
+		actions.NextPage=function() self:ChangePage(1) end
+		for i=1,12 do local index=i; actions["Cards/Card"..tostring(i)]=function() self:SelectOption(index) end end
 		for name,action in pairs(actions) do
 			local e=self:Control("AppearanceLayout/"..name)
 			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,action)})
@@ -65,55 +74,184 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		-- Enters the L editor through its registered route, retaining the selected member.
 		self.CurrentPreview=false
 		self.Category=1
+		self.Page=1; self.PageData=nil; self.PageCache={}; self.PageKey=""; self.PageRequestId=""
+		_CharacterDetailUILogic._T.appearanceLoading=true
 		_ExpeditionMaintenanceUILogic.SelectedCharacterId=characterId
+		self:PrepareShell()
 		_UIScreenStateLogic:OpenExclusive("APPEARANCE")
 		_CharacterDetailUILogic:Open(characterId)
 		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Render()
-		-- Reuses the server-validated part cyclers in the plan's three-column L layout.
-		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
-		local view=_CharacterDetailUILogic
-		local window=self:Control("AppearanceLayout").Parent
+	method void PrepareShell()
+		-- All visible editor content lives in one subtree; legacy full-screen panels stay inactive.
+		for _,name in ipairs({"Left","Center","Right","Title","RetiredInfoText"}) do self:Control(name).Enable=false end
+		local layout=self:Control("AppearanceLayout")
+		local window=layout.Parent
 		window.UITransformComponent.RectSize=Vector2(1920,1080)
 		window.UITransformComponent.UIScale=Vector3(1,1,1)
 		window.UITransformComponent.anchoredPosition=Vector2(0,0)
-		_UILogic:SetSiblingIndex(self:Control("AppearanceLayout").UITransformComponent,1)
-		_UILogic:SetSiblingIndex(self:Control("AppearanceLayout/Surface").UITransformComponent,1)
-		for _,name in ipairs({"NameText","CharacterInfoText","PersonalityBadge","RosterText","PrevButton","NextButton","RenameInput","RenameButton"}) do self:Control("Left/"..name).Enable=false end
-		for _,name in ipairs({"DetailText","ActiveCareerButton","RetiredCareerButton"}) do self:Control("Center/"..name).Enable=false end
-		for _,name in ipairs({"AppearanceTitle","SaveAppearanceButton","InstructorCycleButton","InstructorConfirmButton"}) do self:Control("Right/"..name).Enable=false end
-		self:Control("Title").Enable=false; self:Control("RetiredInfoText").Enable=false
-		self:Control("CloseButton/Icon").Enable=false; self:Control("CloseButton/BackArrow").Enable=true
-		local rows={"HairPartRow","FacePartRow","CapRow","CoatRow","LongcoatRow","PantsRow","GloveRow","ShoesRow","CapeRow","WingPartRow"}
+		layout.Enable=true
+		self:Control("CloseButton/Icon").Enable=false
+		self:Control("CloseButton/BackArrow").Enable=true
+		local back=self:Control("CloseButton")
+		if _UILogic:GetSiblingIndex(back.UITransformComponent)<_UILogic:GetSiblingIndex(layout.UITransformComponent) then
+			_UILogic:SetSiblingIndex(back.UITransformComponent,1000000)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Keeps legacy containers inert and renders the server-projected card page.
+		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
+		local view=_CharacterDetailUILogic
+		self:PrepareShell()
 		local labels={"헤어","얼굴","모자","상의","한벌옷","하의","장갑","신발","망토","날개"}
 		local fields={"hairIndex","faceIndex","capIndex","coatIndex","longcoatIndex","pantsIndex","gloveIndex","shoesIndex","capeIndex","wingCosmeticId"}
 		local values={view.HairIndex,view.FaceIndex,view.CapIndex,view.CoatIndex,view.LongcoatIndex,view.PantsIndex,view.GloveIndex,view.ShoesIndex,view.CapeIndex,_CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(view)}
 		local character=view:CurrentCharacter()
 		local saved=character ~= nil and character.appearance or {}
 		local busy=character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
-		for i,row in ipairs(rows) do
-			self:Control("Right/"..row).Enable=i==self.Category
-			local blocked=(i==4 or i==6) and view.OutfitMode=="LONGCOAT"
+		for i,label in ipairs(labels) do
 			local tab=self:Control("AppearanceLayout/Part"..tostring(i-1))
-			local changed=values[i]~=(saved[fields[i]] or (i==10 and "NONE" or 0))
-			tab.TextGUIRendererComponent.Text=labels[i]..(changed and " •" or "")
-			tab.ButtonComponent.Enable=not busy and not blocked
-			tab.SpriteGUIRendererComponent.Color=Color.FromHexCode(blocked and "#7C879E" or (i==self.Category and "#F5C531" or (changed and "#3FB8A0" or "#2B3650")))
-			for _,direction in ipairs({"Prev","Next"}) do self:Control("Right/"..row.."/"..direction).ButtonComponent.Enable=not busy and not blocked and not self.CurrentPreview end
+			local original=saved[fields[i]] or (i==10 and "NONE" or 0)
+			if i==10 and original=="" then original="NONE" end
+			local changed=values[i]~=original
+			tab.TextGUIRendererComponent.Text=label..(changed and " •" or "")
+			tab.ButtonComponent.Enable=not busy
+			tab.SpriteGUIRendererComponent.Color=Color.white
+			tab.SpriteGUIRendererComponent.ImageRUID=DataRef(i==self.Category and "c2660e96661c4a6e8dc8eaa17eb0655c" or "50426b5b1ee44bc5a1c10355b0e9ad03")
+			tab.ButtonComponent.Transition=TransitionType.None
 		end
 		self:Control("AppearanceLayout/Category").TextGUIRendererComponent.Text=labels[self.Category]
-		self:Control("AppearanceLayout/Current").SpriteGUIRendererComponent.Color=Color.FromHexCode(self.CurrentPreview and "#F5C531" or "#7C879E")
-		self:Control("AppearanceLayout/After").SpriteGUIRendererComponent.Color=Color.FromHexCode(self.CurrentPreview and "#7C879E" or "#F5C531")
+		for _,name in ipairs({"Current","After"}) do
+			local button=self:Control("AppearanceLayout/"..name)
+			local selected=(name=="Current")==self.CurrentPreview
+			button.SpriteGUIRendererComponent.Color=Color.white
+			button.SpriteGUIRendererComponent.ImageRUID=DataRef(selected and "c2660e96661c4a6e8dc8eaa17eb0655c" or "50426b5b1ee44bc5a1c10355b0e9ad03")
+			button.ButtonComponent.Transition=TransitionType.None
+		end
 		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
 		local tokens=view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
 		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text="외모 변경권 1개 사용\n보유 "..tostring(tokens).."개"
 		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.FontColor=Color.FromHexCode(tokens>0 and "#2B2F3A" or "#C94A3A")
 		self:Control("AppearanceLayout/Save").ButtonComponent.Enable=not busy and tokens>0
 		self:Control("AppearanceLayout/Shop").Enable=tokens<=0
+		if character~=nil and view.TargetCharacterId=="" then self:RequestPage() end
+		self:RenderCards()
 		log("DE-MAINT APPEARANCE_LAYOUT category="..tostring(self.Category).." current="..tostring(self.CurrentPreview).." tokens="..tostring(tokens))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CategoryKey()
+		-- Uses the same server catalog keys as the saved appearance fields.
+		return ({"HAIR","FACE","CAP","COAT","LONGCOAT","PANTS","GLOVE","SHOES","CAPE","WING"})[self.Category]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectCategory(integer index)
+		-- Switching categories never changes the unsaved appearance selection.
+		if index<1 or index>10 then return end
+		self.Category=index; self.Page=1; self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChangePage(integer direction)
+		-- Arrows page thumbnails rather than cycling the selected part.
+		if self.PageData==nil then return end
+		self.Page=math.max(1,math.min(math.max(1,math.ceil(self.PageData.totalCount/12)),self.Page+direction))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestPage()
+		-- Caches bounded pages for this editor session and rejects late responses by request id.
+		local view=_CharacterDetailUILogic
+		local character=view:CurrentCharacter()
+		local key=character.characterId..":"..self:CategoryKey()..":"..tostring(self.Page)
+		if key==self.PageKey then return end
+		self.PageKey=key; self.PageRequestId=""; self.PageData=(self.PageCache or {})[key]
+		if self.PageData~=nil then return end
+		local bridge=view:GetBridge()
+		if bridge==nil then self.PageKey=""; return end
+		self.PageRequestId="appearance-page-".._UtilLogic:NewGuid()
+		self.PageTimeout=8
+		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePage(bridge,character.characterId,self:CategoryKey(),self.Page,self.PageRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Leaves a recoverable page after a throttled or lost read request.
+		if self.PageRequestId=="" then return end
+		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then self.PageRequestId=""; return end
+		self.PageTimeout-=delta
+		if self.PageTimeout>0 then return end
+		self.PageRequestId=""; self.PageKey=""
+		self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text="탭을 다시 눌러 불러오세요"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReceivePage(table envelope)
+		-- A page response cannot replace the character snapshot or another category's cards.
+		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
+		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "","AppearancePage")
+		if payload==nil or payload.requestId~=self.PageRequestId then return end
+		self.PageRequestId=""
+		if not envelope.ok then
+			self.PageKey=""; self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text="목록 로딩 실패 · 탭을 다시 선택하세요"
+			return
+		end
+		self.PageData=payload; self.Page=payload.page
+		if self.PageCache==nil then self.PageCache={} end
+		self.PageCache[self.PageKey]=payload
+		self:RenderCards()
+		log("DE-MAINT APPEARANCE_PAGE category="..payload.category.." page="..tostring(payload.page).." count="..tostring(#payload.options))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCards()
+		-- Draws twelve native item cards; thumbnails and labels do not intercept clicks.
+		local view=_CharacterDetailUILogic
+		local fields={"HairIndex","FaceIndex","CapIndex","CoatIndex","LongcoatIndex","PantsIndex","GloveIndex","ShoesIndex","CapeIndex","WingIndex"}
+		local selected=view[fields[self.Category]]
+		local character=view:CurrentCharacter()
+		local busy=character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
+		for i=1,12 do
+			local option=self.PageData~=nil and self.PageData.options[i] or nil
+			local card=self:Control("AppearanceLayout/Cards/Card"..tostring(i))
+			card.Enable=option~=nil
+			if option~=nil then
+				card.ButtonComponent.Enable=not busy
+				_MaintenanceDetailLayoutLogic:SetCardSelection(card,selected==option.index)
+				local icon=card:GetChildByName("Icon")
+				icon.Enable=option.ruid~=""
+				icon.SpriteGUIRendererComponent.ImageRUID=option.ruid~="" and "thumbnail://"..option.ruid or ""
+				card:GetChildByName("Label").TextGUIRendererComponent.Text=option.label
+			end
+		end
+		local pages=self.PageData~=nil and math.max(1,math.ceil(self.PageData.totalCount/12)) or 1
+		self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text=self.PageData~=nil and (tostring(self.Page).." / "..tostring(pages)) or "불러오는 중…"
+		self:Control("AppearanceLayout/PreviousPage").ButtonComponent.Enable=self.PageData~=nil and self.Page>1
+		self:Control("AppearanceLayout/NextPage").ButtonComponent.Enable=self.PageData~=nil and self.Page<pages
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectOption(integer position)
+		-- Only a card click changes the preview; saving remains an explicit token transaction.
+		local option=self.PageData~=nil and self.PageData.options[position] or nil
+		local view=_CharacterDetailUILogic
+		local character=view:CurrentCharacter()
+		if option==nil or character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight then return end
+		local fields={"HairIndex","FaceIndex","CapIndex","CoatIndex","LongcoatIndex","PantsIndex","GloveIndex","ShoesIndex","CapeIndex","WingIndex"}
+		view[fields[self.Category]]=option.index
+		if self.Category==4 or self.Category==6 then view.OutfitMode="COAT_PANTS"; view.LongcoatIndex=0 end
+		if self.Category==5 then view.OutfitMode=option.index==0 and "COAT_PANTS" or "LONGCOAT" end
+		if self.Category==9 then view.WingIndex=1 end
+		self.CurrentPreview=false
+		view:RenderActionLabels()
+		_CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view)
+		log("DE-MAINT APPEARANCE_CARD category="..self:CategoryKey().." index="..tostring(option.index))
 	end
 
 	@ExecSpace("ClientOnly")

@@ -486,8 +486,12 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 현재 상태 | 입력 | 처리 | 결과 |
 |---|---|---|---|
 | MANAGEMENT 갤러리 | OPEN_MEMBER_DETAIL | 선택 대원·탭 인수 적용 | MEMBER_DETAIL M |
+| MANAGEMENT 캐릭터/교관 갤러리 | 세로 드래그 | 5열 GridView 스크롤, 셀 식별자 재연결 | 같은 목록 |
+| MANAGEMENT 캐릭터/교관 갤러리 | 필터/정렬 변경 | 캐시 목록 재구성, 스크롤 시작점 복귀 | 같은 갤러리 |
 | MEMBER_DETAIL | 개요/성장방침/기록 | 로컬 탭 갱신, L 이력 추가 없음 | 같은 M |
 | MEMBER_DETAIL 커스텀 편집 | 탭/대원/닫기/하단 행동 | 저장 또는 되돌리기 전 입력 차단 | 편집 유지 |
 | MEMBER_DETAIL | OPEN_APPEARANCE | 같은 대원의 서버 검증 외모 선택 초기화 | APPEARANCE L |
-| APPEARANCE | 취소/완료 | OPEN_MEMBER_DETAIL 개요로 전환 | 같은 대원 개요 |
+| APPEARANCE | 부위/좌우 페이지 | 최대 12개 후보 조회, 선택 외모는 유지 | 해당 부위 카드 페이지 |
+| APPEARANCE | 후보 카드 | 인덱스 변경 후 서버 검증 미리보기 | 저장되지 않은 변경 후 외모 |
+| APPEARANCE | 취소/완료 | 실제 직전 방문 복원 | 갤러리 또는 같은 대원·같은 상세 탭 |
 | MEMBER_DETAIL | 뒤로가기 | 열린 확인 창 우선 닫기, 이후 L 방문 스택 복귀 | 이전 갤러리/진입 화면 |

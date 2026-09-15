@@ -160,3 +160,23 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 ### 정비 상세 경로 (2026-09-15)
 
 `Navigate("OPEN_MEMBER_DETAIL", JSONEncode({characterId=id, tab="OVERVIEW"}))`는 `MODAL/MEMBER_DETAIL`, `Navigate("OPEN_APPEARANCE", id)`는 `MODAL/APPEARANCE` 완료 로그를 기다린다. 기존 `OPEN_CHARACTER_META`의 완료 화면도 이제 `MEMBER_DETAIL`(기록 탭)이다. 갤러리 `SelectTab("INSTRUCTOR")`, 상세 `SelectDetailTab`, 외모 부위 버튼은 등록된 실제 콜백을 확인한 뒤 사용한다. 외모 저장·교관 배정·장비 분해의 서버 명령은 레이아웃 확인만을 위해 실행하지 않는다.
+
+#### 2026-09-15 입력·목록·복귀 회귀 검증
+
+**검증 범위 정정**: 아래 최초 검증의 ButtonClickEvent 전달은 콜백 검증이며 물리 클릭·입력 가림 해결의 증거가 아니다. `FINAL_TAB_*`도 콜백이 끝난 상태만 관찰했으므로 중간 프레임의 구 패널 노출·검은 깜빡임을 배제하지 못했다.
+
+**후속 계층 수정 검증**:
+
+- `OPEN_MANAGEMENT` 완료 전 `DE-MAINT STAGED detail=false legacyRail=false gallery=true`가 남는다. `EntityEnabledInHierarchyChangedEvent`를 연결한 뒤 진입·캐릭터/교관 왕복을 관찰했으며 구 CharacterRail·InstructorTab이 활성화되는 이벤트는 없었다.
+- 상세 GROWTH/RECORD/OVERVIEW를 두 차례 순환했다. 모든 `VERIFY_DETAIL`에서 `dimOrderStable=true gallery=true appearanceRoot=false`였고, 전환 중 Gallery/DetailDim을 끄는 활성화 이벤트도 없었다.
+- 외모의 구 Left/Center/Right는 비활성, 새 AvatarPreview의 부모는 AppearanceLayout이며 활성 상태였다. 10개 부위 버튼의 활성·Button.Enable·RaycastTarget을 확인했고, 활성 AppearanceLayout 하위의 비버튼 스프라이트 중 입력을 차단하는 것은 `VERIFY_DECORATIVE_BLOCKERS=0`이었다.
+- 외모 → 상세 → 갤러리는 `RESTORE_L_HISTORY` 완료와 `HISTORY_RESTORED`로 확인했다. 뒤로가기 버튼 순서 보정 후 새 실행에서도 `FINAL_APPEARANCE backAbove=true oldLeft=false oldCenter=false oldRight=false`, FACE 페이지 응답과 완료 로그를 확인했다.
+- Maker 빌드 오류 0(경고 16), 후속 실행 로그 오류 0. 스크린샷은 화면 전체 구성과 가림 확인에 사용했다. 실제 마우스 클릭의 입력 전달은 Maker 도구 제약으로 검증하지 못했으며 콜백·컴포넌트 상태 확인과 구분한다.
+
+- 부위 버튼 `Part0..9` → `SelectCategory`, 카드 `Cards/Card1..12` → `SelectOption`, 좌우 버튼 → `ChangePage` 연결을 확인하고 ButtonClickEvent로 검증했다. 10개 부위 모두 활성 버튼과 일치하는 서버 페이지 응답을 확인했다.
+- `FINAL_PAGE_UNCHANGED true`: 페이지 이동은 선택 외모를 변경하지 않았다. 얼굴 카드 선택은 요청/서버 계산/미리보기 적용 모두 인덱스 14로 일치했다.
+- 전체 초기화 직후 이전 미리보기 응답은 `APPEARANCE_PREVIEW_DROPPED`로 무시됐으며 저장된 헤어 인덱스·실제 CostumeManager RUID가 일치했다.
+- 갤러리 → 외모 변경 → 취소는 MANAGEMENT로, 상세 RECORD → 외모 변경 → 취소는 MEMBER_DETAIL/RECORD로, 이후 뒤로가기는 MANAGEMENT로 복원됐다. `TRANSITION_DONE`과 `HISTORY_RESTORED`를 함께 확인했다.
+- 캐릭터/교관 버튼 왕복 시 `FINAL_TAB_I legacy=false`, `FINAL_TAB_C legacy=false portraits=12`를 두 차례 확인했다. 갱신할 필요 없는 GridView Refresh와 아바타 재적용을 제거했다.
+- 최종 Maker 빌드 오류 0, 기존 경고 16; 초기화한 실행 로그의 오류 0. 외모 카드 화면·갤러리 스크린샷을 확인했다. 변경권 사용·구매·교관 배정의 저장 거래는 실행하지 않았다.
+- 코드 리뷰에서 클릭 가림, 가상화 셀 재사용, 복귀 상태, 요청 소유권·정수 경계·페이지 상한·늦은 응답·캐시 무효화·초기화 취소를 점검했다. `audit_security_hardening.cjs`의 신규 페이지 RPC 항목은 해결됐지만 기존 `Exploration/Testing/MiniGameTestUILogic.Calculate`의 RPC 정책 및 전체 RPC 수 불일치 때문에 전역 검사는 실패 상태다.

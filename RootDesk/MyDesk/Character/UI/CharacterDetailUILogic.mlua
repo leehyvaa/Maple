@@ -5,7 +5,7 @@ script CharacterDetailUILogic extends Logic
 
 	property ButtonComponent CloseButton = "565d2e89-bf70-4ecf-967d-e58bd7a89792"
 
-	property AvatarGUIRendererComponent AvatarPreview = "84951fc4-ad25-425a-8425-2f53b6380511"
+	property AvatarGUIRendererComponent AvatarPreview = "929548b0-a9f7-4365-b44e-4d531bf41f5c"
 
 	property TextGUIRendererComponent NameText = "513a5248-2cc3-4b1e-b0e6-da6e41c04b35"
 
@@ -33,7 +33,7 @@ script CharacterDetailUILogic extends Logic
 	property TextGUIRendererComponent DetailText = "7b9723a3-f3d5-4f97-b265-527a3260f549"
 
 
-	property TextGUIRendererComponent StatusText = "dd8888fc-949b-42af-9bd0-12a15c044cf5"
+	property TextGUIRendererComponent StatusText = "ca9c890e-a3d8-4ff3-bcf0-dc301c86e393"
 
 	property ButtonComponent HairPrevButton = "d66e3c30-084f-4584-8b5c-885738f2abf5"
 
@@ -343,7 +343,8 @@ script CharacterDetailUILogic extends Logic
 		if characterId ~= nil and characterId ~= "" then
 			self.TargetCharacterId = characterId
 		end
-		self.ScreenRoot.Enable = true
+		-- Member detail requests the same data without ever exposing the appearance screen.
+		self.ScreenRoot.Enable = _UIScreenStateLogic.CurrentScreen == "APPEARANCE"
 		self.AvatarPreview.Entity.Enable = false
 		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self)
 		self.AppearancePurchaseInFlight = false
@@ -638,16 +639,17 @@ script CharacterDetailUILogic extends Logic
 	method void Render()
 		-- One career view, with a read-only archive scope.
 		local retired = self.CareerScope == "RETIRED"
-		self.AppearancePanel.Enable = not retired
+		-- The legacy editor is retained only for bindings, never as visible UI.
+		self.AppearancePanel.Enable = false
 		self.RetiredInfoText.Entity.Enable = retired
 		self.RetiredInfoText.Text = _PresentationCopyCatalogLogic:Text("ui.character.career.retired_notice")
 		self.ActiveCareerButton.Entity.SpriteGUIRendererComponent.Color = retired and Color(0.65, 0.65, 0.65, 1) or Color(1, 1, 1, 1)
 		self.RetiredCareerButton.Entity.SpriteGUIRendererComponent.Color = retired and Color(1, 1, 1, 1) or Color(0.65, 0.65, 0.65, 1)
 		self:RenderActionLabels()
 		self.AvatarApplySerial += 1
-		self.AvatarPreview.Entity.Enable = false
 		local character = self:CurrentCharacter()
 		if character == nil then
+			self.AvatarPreview.Entity.Enable = false
 			self.NameText.Text = _PresentationCopyCatalogLogic:Text("ui.character.045")
 			self.CharacterInfoText.Text = _PresentationCopyCatalogLogic:Text("ui.character.046")
 			self.PersonalityBadge.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.086") .. ": -"
@@ -730,7 +732,6 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self.SnapshotLoadSerial += 1
-		self.AvatarPreview.Entity.Enable = false
 		self.Snapshot = nextSnapshot
 		if self.TargetCharacterId ~= "" then
 			for index,character in ipairs(self.Snapshot.retiredCareers or {}) do
@@ -832,6 +833,15 @@ script CharacterDetailUILogic extends Logic
 		if event.Action == "PreviewAppearance" then
 			_CharacterAppearanceSelectionSupportLogic:ApplyAppearancePreviewResult(self, envelope)
 			return
+		end
+		if event.Action == "AppearancePage" then
+			_MaintenanceAppearanceLayoutLogic:ReceivePage(envelope)
+			return
+		end
+		if event.Action=="Snapshot" and _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
+			-- Background roster reads must not reset a preview the player is editing.
+			if self._T.appearanceLoading~=true then return end
+			if envelope.ok then self._T.appearanceLoading=false end
 		end
 		self:ApplyCharacterMetaResult(event.Action, envelope)
 		_MaintenanceAppearanceLayoutLogic:HandleResult(event.Action,envelope.ok==true)

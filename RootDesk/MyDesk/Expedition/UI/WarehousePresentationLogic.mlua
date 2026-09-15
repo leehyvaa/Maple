@@ -66,7 +66,14 @@ script WarehousePresentationLogic extends Logic
 		-- Applies the warehouse layout and keeps its header controls above the header background.
 		local view = _ExpeditionMaintenanceUILogic
 		local active = self:IsWarehouse()
-		if not active then self.PickerOpen = false end
+		if not active then
+			-- The renewed maintenance shell owns its geometry and visibility even while data loads.
+			self.PickerOpen = false
+			self._T.layoutMode = nil
+			for _, name in ipairs({"WarehouseTabs", "WarehouseCharacterButton", "WarehousePickerDim"}) do self:Control(name).Enable = false end
+			view.CharacterRail.Enable = false
+			return
+		end
 		local window = self:Control("")
 		if self._T.layoutMode ~= active then
 		self._T.layoutMode = active

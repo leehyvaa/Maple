@@ -353,6 +353,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void SelectTab(string tab)
 		-- Preserve the previous management or warehouse visit before changing its contents.
 		_UIScreenHistoryLogic:CaptureCurrent()
+		if _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR") then
+			self.CurrentTab=tab
+			self.CharacterTab.Enable=false
+			self.InstructorTab.Enable=false
+			self.CharacterRail.Enable=false
+			self:Render()
+			return
+		end
 		if tab ~= self.CurrentTab then
 			_ExpeditionMaintenanceGridPresenterLogic:SupportResetStorageMotion()
 			_ExpeditionMaintenanceGridPresenterLogic:SupportResetEquipmentMotion()
@@ -380,13 +388,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:SetTabVisual(self.GrowthTabButton, tab == "GROWTH")
 		self:SetTabVisual(self.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
 		self:SetTabVisual(self.SpecialTabButton, tab == "SPECIAL")
-		self.CharacterTab.Enable = tab == "CHARACTER"
-		self.InstructorTab.Enable = tab == "INSTRUCTOR"
+		local gallery = _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR")
+		self.CharacterTab.Enable = tab == "CHARACTER" and not gallery
+		self.InstructorTab.Enable = false
 		self.EquipmentTab.Enable = tab == "EQUIPMENT"
 		self.GrowthTab.Enable = tab == "GROWTH"
 		self.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
 		self.SpecialTab.Enable = tab == "SPECIAL"
-		self.CharacterRail.Enable = tab ~= "SPECIAL"
+		self.CharacterRail.Enable = false
 		_WarehousePresentationLogic:Apply()
 		self:Render()
 		log("DE-U2 TAB_SELECTED tab=" .. tostring(tab))
@@ -835,6 +844,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void Render()
 		-- Defer dynamic rendering while the opening shell is still loading.
 		if self._T.maintenanceLoading == true then return end
+		if _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (self.CurrentTab == "CHARACTER" or self.CurrentTab == "INSTRUCTOR") then
+			_MaintenanceDetailLayoutLogic:Render()
+			return
+		end
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
 		if self.CurrentTab == "CHARACTER" then
 			self:RefreshCharacterActions()

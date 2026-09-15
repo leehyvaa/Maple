@@ -635,6 +635,43 @@ script CharacterMetaApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table HandleAppearancePage(string userId, string characterId, string category, integer page, string operationId)
+		-- Projects at most twelve catalog thumbnails; no character or resource state is written.
+		local code=self:ValidateRequest(userId,operationId)
+		local payload={requestId=operationId,characterId=characterId,category=category,page=page,options={},totalCount=0}
+		local allowed={HAIR=true,FACE=true,CAP=true,COAT=true,LONGCOAT=true,PANTS=true,GLOVE=true,SHOES=true,CAPE=true,WING=true}
+		if allowed[category]~=true or page<1 or page>10000 then code="INVALID_PAYLOAD" end
+		if code=="OK" then
+			local owner=self:FindOwner(userId)
+			local characters=owner:GetComponent("script.CharacterDataComponent")
+			local character=_CharacterMetaDomainLogic:FindCharacter(characters:CreateWorkingCopy(),characterId)
+			if character==nil then code="CHARACTER_NOT_FOUND"
+			else
+				local optional=category=="CAP" or category=="COAT" or category=="LONGCOAT" or category=="PANTS" or category=="CAPE"
+				local wings={}
+				if category=="WING" then
+					local resources=owner:GetComponent("script.PlayerResourceComponent")
+					local owned=resources:CreateWorkingCopy()
+					wings=self:BuildSnapshotWingCosmetics({resourceData=owned}).wingCosmeticOptions
+					payload.totalCount=#wings
+				else payload.totalCount=_CharacterGenerationCatalogLogic:PoolCount(string.lower(category))+(optional and 1 or 0) end
+				payload.page=math.min(page,math.max(1,math.ceil(payload.totalCount/12)))
+				for ordinal=(payload.page-1)*12+1,math.min(payload.page*12,payload.totalCount) do
+					local index=ordinal-(optional and 1 or 0)
+					local ruid=""
+					local label=index==0 and "해제" or tostring(index)
+					if category=="WING" then
+						local wing=wings[ordinal]; label=wing.displayName or wing.id
+						ruid=wing.id~="NONE" and _CommerceEntitlementLogic:GetWingCosmeticRuid(wing.id) or ""
+					elseif index>0 then ruid=_CharacterGenerationCatalogLogic:PickRuid(string.lower(category),1,index) end
+					table.insert(payload.options,{index=index,ruid=ruid,label=label})
+				end
+			end
+		end
+		return {operation="AppearancePage",ok=code=="OK",code=code,payloadJson=_HttpService:JSONEncode(payload)}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table HandleAppearancePartsPreview(string userId, string characterId, string selectionCode, string wingCosmeticId, string operationId)
 		-- Builds a read-only preview from server-owned catalogs so clients never submit avatar RUIDs.
 		local code = self:ValidateRequest(userId, operationId)

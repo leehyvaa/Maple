@@ -928,4 +928,8 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 ### 정비 상세 UI 책임 (2026-09-15)
 
-`MaintenanceDetailLayoutLogic`은 갤러리 필터/정렬/페이지와 M 상세 탭을, `MaintenanceInstructorLayoutLogic`은 교관 갤러리·배정 선택을, `MaintenanceAppearanceLayoutLogic`은 외모 변경의 부위·미리보기·복귀를 소유한다. 기존 `ExpeditionMaintenanceUILogic`, 정책/프레젠터, CharacterMeta Bridge가 데이터와 명령을 계속 처리한다. 은퇴 외형·기록은 CharacterMeta의 `retiredCareers` 읽기 DTO를 사용한다. `MEMBER_DETAIL`은 정비 루트를, `APPEARANCE`는 CharacterDetail 루트를 재사용하는 등록 화면이다. 갤러리 필터·정렬·페이지는 L 이력 어댑터가 복원하며 상세의 로컬 탭은 방문을 추가하지 않는다. `WarehouseItemDialogLogic`의 장비 선택만 12개 페이지로 표시하며 소비 아이템 대상 선택은 기존 그리드를 유지한다.
+`PrepareShell`은 등록 액션의 `OpenExclusive` 전에 새 셸의 크기·표시 상태·레이어 순서를 준비한다. 갤러리 탭은 구 `SelectTab` 프레젠테이션 경로를 우회하며, `WarehousePresentationLogic.Apply`는 비창고 화면의 크기·헤더·구 목록을 복원하지 않는다. `SelectDetailTab`은 콘텐츠만 갱신하고 `DetailDim`과 갤러리의 순서를 유지한다. `CharacterDetailUILogic.Open`은 `MEMBER_DETAIL` 데이터 조회 시 외모 루트를 켜지 않는다. 외모의 `AvatarPreview`·`StatusText` 바인딩은 `AppearanceLayout` 내부로 옮겼으며 구 컨테이너는 참조 전용이다.
+
+`MaintenanceDetailLayoutLogic`은 갤러리 필터/정렬/5열 GridView와 M 상세 탭을, `MaintenanceInstructorLayoutLogic`은 교관 갤러리·배정 선택을, `MaintenanceAppearanceLayoutLogic`은 외모 변경의 부위·후보 카드 페이지·미리보기·복귀를 소유한다. 갤러리는 구 Character/Instructor 패널을 활성화하지 않으며 목록 구성·순서가 같으면 GridView를 재생성하지 않고 보이는 셀만 갱신한다. 기존 정책/프레젠터와 CharacterMeta Bridge가 데이터와 명령을 계속 처리한다. `RequestCharacterAppearancePage`는 서버 소유 카탈로그에서 최대 12개 썸네일만 투영하며 읽기 응답은 캐릭터 스냅샷 캐시를 무효화하지 않는다. 은퇴 외형·기록은 `retiredCareers` 읽기 DTO를 사용한다. `MEMBER_DETAIL`은 정비 루트를, `APPEARANCE`는 CharacterDetail 루트를 재사용하는 등록 화면이다. 공통 이력 어댑터는 갤러리 필터·정렬·스크롤과 상세 대원·탭 및 외모 편집 상태를 기록한다. 상세의 로컬 탭은 방문을 추가하지 않는다. 외모 변경에서 돌아올 화면은 실제 이전 방문으로 결정한다. `WarehouseItemDialogLogic`의 장비 선택은 12개 페이지로 표시하며 소비 아이템 대상 선택은 기존 그리드를 유지한다.
+
+정비 캐릭터/교관 카드의 GridView는 재활용 셀마다 클릭 연결을 한 번만 만들고 현재 대원/교관 식별자를 갱신한다. 초상화는 AvatarGUIRendererComponent와 CostumeManagerComponent를 함께 가지며 ApplyVisible의 비동기 외형 적용과 OnClear 무효화를 사용한다.

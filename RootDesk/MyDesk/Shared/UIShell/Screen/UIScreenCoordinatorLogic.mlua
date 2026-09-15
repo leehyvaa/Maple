@@ -53,7 +53,14 @@ script UIScreenCoordinatorLogic extends Logic
 			_HeadquartersNavigationSupportLogic:OpenHistory(_HeadquartersUILogic)
 		end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
-		handlers.OPEN_MANAGEMENT = function(payloadJson) _MaintenanceDetailLayoutLogic.Mode = "GALLERY"; _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _ExpeditionMaintenanceUILogic:SelectTab("CHARACTER"); _ExpeditionMaintenanceUILogic:Open() end
+		handlers.OPEN_MANAGEMENT = function(payloadJson)
+			_MaintenanceDetailLayoutLogic.Mode = "GALLERY"
+			_ExpeditionMaintenanceUILogic._T.maintenanceLoading = true
+			_MaintenanceDetailLayoutLogic:PrepareShell(false)
+			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			_ExpeditionMaintenanceUILogic:SelectTab("CHARACTER")
+			_ExpeditionMaintenanceUILogic:Open()
+		end
 		handlers.OPEN_MEMBER_DETAIL = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(payloadJson) end
 		handlers.OPEN_APPEARANCE = function(payloadJson) _MaintenanceAppearanceLayoutLogic:Open(payloadJson) end
 		handlers.OPEN_WAREHOUSE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open() end
