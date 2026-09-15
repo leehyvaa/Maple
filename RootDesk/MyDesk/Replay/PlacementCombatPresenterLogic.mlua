@@ -379,6 +379,12 @@ script PlacementCombatPresenterLogic extends Logic
 		if isvalid(record.entity) and record.monsterMotionConnection ~= nil then
 			record.entity:DisconnectEvent(SpriteGUIAnimPlayerEndEvent, record.monsterMotionConnection)
 		end
+		for _, connection in ipairs(record.skillEffectConnections or {}) do
+			if isvalid(connection.entity) then
+				connection.entity:DisconnectEvent(SpriteGUIAnimPlayerEndEvent, connection.subscription)
+			end
+		end
+		record.skillEffectConnections = nil
 		record.motionConnection, record.monsterMotionConnection = nil, nil
 		record.motionBody = nil
 		record.motionKind, record.pendingMotion = nil, nil
@@ -400,6 +406,7 @@ script PlacementCombatPresenterLogic extends Logic
 					record.motionOneShot = true
 				elseif record.motionOneShot then
 					record.motionFinished = true
+					if record.motionKind == "SKILL" then self:ResetSkillEffect(record) end
 				end
 			end)
 		elseif record.monsterMotionConnection == nil then
@@ -498,6 +505,17 @@ script PlacementCombatPresenterLogic extends Logic
 		self.Units[cue.unitId] = record
 		record.skillEffect = entity:GetChildByName("PowerStrikeEffect")
 		record.chargeEffect = entity:GetChildByName("PowerStrikeChargeEffect")
+		record.skillEffectConnections = {}
+		for _, effect in pairs({record.skillEffect, record.chargeEffect}) do
+			if isvalid(effect) then
+				local effectEntity = effect
+				local subscription = effectEntity:ConnectEvent(SpriteGUIAnimPlayerEndEvent, function(event)
+					effectEntity.Enable = false
+					log("DE-MANA EFFECT_END unit=" .. cue.unitId .. " effect=" .. effectEntity.Name)
+				end)
+				table.insert(record.skillEffectConnections, {entity = effectEntity, subscription = subscription})
+			end
+		end
 		if isvalid(record.skillEffect) then
 			record.skillEffectHomePosition = record.skillEffect.UITransformComponent.anchoredPosition
 		end
@@ -589,6 +607,11 @@ script PlacementCombatPresenterLogic extends Logic
 		if not played then record.motionFinished = true return end
 		local charge = record.chargeEffect
 		if isvalid(charge) then
+			charge.Enable = false
+			-- Anchor from the feet: torso is below the head, at 35% of the avatar rect.
+			charge.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
+			charge.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
+			charge.UITransformComponent.anchoredPosition = Vector2(0, record.entity.UITransformComponent.RectSize.y * 0.35)
 			charge.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
 			charge.SpriteGUIRendererComponent.FlipX = record.entity.AvatarGUIRendererComponent.FlipX
 			charge.Enable = true
@@ -602,7 +625,10 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Parent to the authoritative target so its movement carries the hit effect.
 		-- Each caster retains its own effect, including simultaneous hits on one monster.
 		if hasTarget and effect:AttachTo(target.entity) then
-			effect.UITransformComponent.anchoredPosition = Vector2(0, 0)
+			effect.UITransformComponent.AnchorsMin = Vector2(0.5, 0)
+			effect.UITransformComponent.AnchorsMax = Vector2(0.5, 0)
+			effect.UITransformComponent.anchoredPosition = Vector2(0,
+				target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
 			_UILogic:SetSiblingIndex(effect.UITransformComponent, 1000000)
 			effect.Enable = true
 		end
